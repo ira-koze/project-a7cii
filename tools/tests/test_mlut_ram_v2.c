@@ -45,6 +45,8 @@ static struct appfw_set_vfx_mlut_in g_last_vfx;
 
 static u32 g_disp_lut_val = 0u;
 static u32 g_sel_lut_val  = 0u;
+static u32 g_log_shoot_val = 3u; /* Cine EI default */
+static u32 g_embed_lut_val = 0u; /* Embed LUT Off default */
 static u32 g_redraws      = 0u;
 static u32 g_label_inits  = 0u;
 static char g_slot_labels[MLUT_MAX_SLOTS][32];
@@ -96,6 +98,13 @@ void host_set_ram_prop(u32 prop_id, u32 val) {
     if (prop_id == MLUT_PROP_DISP_LUT_ID) g_disp_lut_val = val;
     else if (prop_id == MLUT_PROP_SEL_LUT_ID) g_sel_lut_val = val;
 }
+u32 host_get_ram_prop(u32 prop_id) {
+    if (prop_id == MLUT_PROP_DISP_LUT_ID) return g_disp_lut_val;
+    if (prop_id == MLUT_PROP_SEL_LUT_ID) return g_sel_lut_val;
+    return 0u;
+}
+u32 host_log_shoot_val(void) { return g_log_shoot_val; }
+u32 host_embed_lut_val(void) { return g_embed_lut_val; }
 
 u32 host_label_init(void) {
     g_label_inits++;
@@ -211,7 +220,19 @@ int main(int argc, char **argv) {
         CHECK(max_q <= 1u); /* <= 1/8192 = 0.0122% << 0.5% */
         if (max_q > worst_q_all) worst_q_all = max_q;
     }
-    CHECK(mlut_synth_builtin_ipsx(MLUT_NBUILTINS, out_bin) == 0);
+    CHECK(mlut_synth_builtin_ipsx(MLUT_NBUILTINS_V3, out_bin) == 0);
+    /* Wave 23B Tier A built-ins #5 (IRE Spectrum) & #6 (Astro Night Red 8000/8000 G=0, B=0 purity!) */
+    CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_IRESPEC, out_bin) == 1);
+    CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, ref_bi[0] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
+    CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_ASTRORED, out_bin) == 1);
+    CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, ref_bi[0] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
+    for (u32 off = 0u; off < 16000u; off += 2u) {
+        u16 qr = get_le16(out_bin + 0u     + off);
+        u16 qg = get_le16(out_bin + 16000u + off);
+        u16 qb = get_le16(out_bin + 32000u + off);
+        CHECK(qr > 0u && qr <= 8192u);
+        CHECK(qg == 0u && qb == 0u); /* 8,000 / 8,000 nodes pure 650 nm scotopic red! */
+    }
     free(tmp_tbl); free(out_bin);
 
     /* 3. Menu Entrypoints & Mode Guard */
@@ -377,6 +398,39 @@ int main(int argc, char **argv) {
 
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_RAM_BASE + 15u) == 1u);
     CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_CYAN && strcmp(g_ux_bus.slots[0].text, "MLUT * USB_SLOT16 [#16]") == 0);
+
+    /* 9. Wave 23B Tier A Zero-Lag 60fps Scope Override Peer Hook (EmbedLUT==0 safety + atomic restore!) */
+    g_sysmode = 3u; /* Movie LV */
+    g_log_shoot_val = 0u; g_embed_lut_val = 0u;
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 0u);
+    CHECK(g_host_data.scope_peer.log_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
+
+    g_log_shoot_val = 3u; g_embed_lut_val = 1u; /* Embed LUT ON -> MUST REFUSE! */
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 0u);
+    CHECK(g_host_data.scope_peer.embed_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
+
+    /* Movie LV + Log ON + Embed LUT OFF: User currently on RAM slot #16 -> engage IRE Spectrum -> Astro Red -> atomic restore! */
+    g_embed_lut_val = 0u;
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 1u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 1u);
+    CHECK(g_host_data.scope_peer.override_builtin_id == MLUT_BUILTIN_IRESPEC);
+    CHECK(g_host_data.scope_peer.saved_valid == 1u && g_host_data.scope_peer.saved_ram_slot == 15u);
+    CHECK(g_host_data.active_mode == MLUT_ROW_RAM_BASE + 15u); /* user's active_mode untouched! */
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ASTRORED) == 1u);
+    CHECK(g_host_data.scope_peer.override_builtin_id == MLUT_BUILTIN_ASTRORED);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
+    CHECK(g_host_data.scope_peer.saved_valid == 0u && g_host_data.scope_peer.restore_cnt == 1u);
+    CHECK(g_host_data.builtin_active_id == 0u && pool->active_slot == 15u);
+    CHECK(memcmp(g_last_dmm_data, ofc, MLUT_IPSX_BIN_SIZE) == 0); /* RAM slot #16 atomically restored! */
+
+    /* User on Stock Off (DispLUT=0) -> engage EL Zone (DispLUT=1) -> atomic restore (DispLUT=0!) */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
+    CHECK(g_disp_lut_val == 0u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ELZONE) == 1u);
+    CHECK(g_disp_lut_val == 1u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
+    CHECK(g_disp_lut_val == 0u && g_host_data.builtin_active_id == 0u);
 
     free((void *)g_host_data.builtin_ptr);
     free(pool);

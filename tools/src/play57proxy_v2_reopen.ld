@@ -16,9 +16,11 @@ PROVIDE(decstop_close = 0x102e00);
 PROVIDE(decopen_cmp_cont  = 0x103744);
 PROVIDE(decopen_cmp_start = 0x103748);
 
+PROVIDE(mpr_str_assign_cstr = 0x0808c0);
+
 /* Cave 1 entrypoints (verified by build_play57proxy_v2.py against play57proxy_v2.elf!) */
-PROVIDE(og_proxy_redirect     = 0x2e4e54);
-PROVIDE(mpr_publish_pb_aspect = 0x2e4b08);
+PROVIDE(mpr_publish_pb_aspect = 0x2e4ac0);
+PROVIDE(mp4_probe_video       = 0x2e4c80);
 
 SECTIONS {
     . = 0x09be00;

@@ -3,15 +3,16 @@
 build_shutter_dial_v22.py (Wave 19 F-01 Staged) — Build, 3-Stage Host-Test, Capstone PIC-Audit,
 and stage Level 19 & Level 20 .so binaries strictly inside wave19_fixes/shutter_fix/ (zero external edits!).
 """
-import hashlib, re, struct, subprocess, sys
+import hashlib, os, re, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
 HERE     = Path(__file__).resolve().parent
-MOD_ROOT = HERE.parents[1]
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(HERE.parents[1]))).resolve()
+PY       = Path(os.environ.get("A7CII_PYTHON", sys.executable))
 APPFW    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
 HELPER   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_CT6  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
@@ -239,10 +240,51 @@ for lv in (19, 20):
     so_name = f"libJit_c2_level{lv}_shutter_dial_c2_v22.so"
     out_so = HERE / so_name
     run(cc_base + [f"-DLEVEL={lv}", "-I" + str(HERE), "-I" + str(HELPER),
-                   '-DMP_H="expected_mp_shutter_dial_c2_v22.h"',
+                   f'-DMP_H="{out_h.as_posix()}"',
                    "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck.c"), "-o", str(out_so)], cwd=HERE)
     data = out_so.read_bytes()
     assert len(data) <= 65520, f"{so_name} exceeds 65520 B: {len(data)} B"
     assert b"libJit.so\x00" in data, f"Missing DT_SONAME in {so_name}"
+    for _va, _old_b, _new_b in patches:
+        assert _new_b in data, f"HEADER SHADOWING: {so_name} missing Wave 23B patch @ 0x{_va:x}!"
     sha = hashlib.sha256(data).hexdigest()
     print(f"STAGED {so_name}: {len(data)} B (<= 65520, DT_SONAME=libJit.so), SHA256={sha}")
+
+# 3. Read-only Cross-Module Collision Audit against ALL active appFw.so peers
+RETIRED = {"expected_mp_lcdcycle_c2_v1.h", "expected_mp_shutter_dial_c2_v21.h", "expected_mp_shutter_dial_c2_v22.h"}
+SITE_RE = re.compile(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,")
+def parse_mp_sections(txt):
+    out = {"lm": [], "ld": []}
+    for arr in ("mp_lm", "mp_ld"):
+        am = re.search(rf"static\s+const\s+struct\s+mp_site\s+{arr}\[\]\s*=\s*\{{(.*?)\}};", txt, re.S)
+        if am:
+            for m in SITE_RE.finditer(am.group(1)):
+                out[arr[3:]].append((int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)))
+    return out
+
+mine = parse_mp_sections(hdr_text)
+peer_files = list((KIT_CT6 / "helper").glob("expected_mp_*.h")) + list((KIT_CT6 / "helper_pp").glob("expected_pb_*.h"))
+checked = 0
+for hp in sorted(set(peer_files)):
+    if hp.name in RETIRED:
+        continue
+    txt = hp.read_text(encoding="utf8", errors="ignore")
+    if '"appFw.so"' not in txt:
+        continue
+    checked += 1
+    if hp.name.startswith("expected_mp_"):
+        peer = parse_mp_sections(txt)
+        for sec in ("lm", "ld"):
+            for s1, l1, k1 in mine[sec]:
+                for s2, l2, k2 in peer[sec]:
+                    if k1 == 0 and k2 == 0: continue
+                    assert not (s1 < s2 + l2 and s2 < s1 + l1), f"COLLISION vs {hp.name} [{sec}]: 0x{s1:x}+{l1} vs 0x{s2:x}+{l2}"
+    else:
+        for m in SITE_RE.finditer(txt):
+            s2, l2, k2 = int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)
+            if s2 == 0 and k2 == 0: continue
+            sec = "ld" if s2 >= 0x5000000 else "lm"
+            for s1, l1, k1 in mine[sec]:
+                if k1 == 0 and k2 == 0: continue
+                assert not (s1 < s2 + l2 and s2 < s1 + l1), f"PB COLLISION vs {hp.name} [{sec}]: 0x{s1:x}+{l1} vs 0x{s2:x}+{l2}"
+print(f"Cross-module collision audit PASS: 0 overlaps across {checked} peer appFw headers!")

@@ -4,7 +4,7 @@
  *
  * Wave 19 Critical Fix (F-01 — 180 deg -> 1/40 3-Stage Async Overwrite Race):
  *   - NEVER calls appfw_shut_drive while *appfw_shut_busy() != 0 (removed flush_busy=1 override completely!).
- *   - Uses verified 4-byte aligned .bss padding word at (appfw_shut_busy() + 4) (appFw + 0x804a37c,
+ *   - Uses verified 4-byte aligned .bss padding word at (appfw_shut_busy() + 4) (appFw + 0x804937c,
  *     zero callers in appFw.so, 0 ADRP, 0 .data/.bss!) as `pending_exit_ang` (0=inactive, else ang_i+1).
  *   - On Angle -> Speed (C2/UI/Menu): commits mode=0, arms pending_exit_ang, calls sync_shutter(-1):
  *     if shut_busy==0 drives once immediately (clearing pending on 0 clicks); if shut_busy!=0 emits
@@ -37,7 +37,7 @@ extern u32 *appfw_shutter_angle(void);      /* 0x2868e54: 0x0A..0x1C */
 extern u32 *appfw_shutter_speed(void);      /* 0x28636ac: 9 x u32 */
 extern u32 *appfw_exp_step(void);           /* 0x2869174: 1=0.3EV, 0=0.5EV */
 extern u32 *appfw_no_bulb(void);            /* 0x289000c: BULB suppress flag */
-extern u8  *appfw_shut_busy(void);          /* 0x28a4e44: u8 @ 0x804a378; +4 @ 0x804a37c is verified 4B pad */
+extern u8  *appfw_shut_busy(void);          /* 0x28a4e44: u8 @ 0x8049378; +4 @ 0x804937c is verified 4B pad */
 extern int *appfw_shut_accum(void);         /* 0x285f130: in-flight signed SHUT_DRIVE clicks */
 extern u32 *appfw_movie_fmt(void);          /* 0x286608c */
 extern u32 *appfw_movie_fmt_bak(void);      /* 0x28660a0 */
@@ -312,10 +312,12 @@ const u8 *angle_inhibit_hook(void) {
 }
 
 /* Entry 8: Hooked at 0x1b08768 (physical shutter dial handler 0x1b08738, under appfw_lock).
+   Gates returning Angle (*mp) on is_angle_controllable() so switching Movie M/S -> P/A/iAuto/Flex-Auto
+   cleanly returns Speed (&ZERO_U32) instead of leaving a frozen stale 180.0 deg readout & dead dial.
    Clears pending_exit_ang=0 immediately whenever manual Speed dial runs, so manual Speed turns always win! */
 __attribute__((section(".text.entry_dial_mode")))
 const u32 *dial_mode_shutter_hook(void) {
-    if (*appfw_system_mode() == 3u && *appfw_var_shutter() != 0u) {
+    if (is_angle_controllable()) {
         const u32 *mp = appfw_mode_shutter();
         if (*mp != 0u) return mp;
     }

@@ -40,6 +40,8 @@ extern void  mpr_publish_pb_aspect(uint32_t pb_word);
 
 #define PB_ASPECT_16_9     0x50420000U
 #define PB_ASPECT_3_2      0x50420203U
+#define PB_ASPECT_4_3      0x50420304U
+#define PB_ASPECT_2_1      0x50420102U
 #define PB_ASPECT_24_1     0x5042050cU
 
 uint32_t mp4_probe_video(const char *path);

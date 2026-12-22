@@ -29,36 +29,18 @@ Strict verification performed on every build:
   - Compiled L19/L20 .so <= 65520 B, mirrored to helper_c2 & kit-v1/helper_c2
   - Full inline cross-step collision, guard-clash, and .rela.dyn overlap audit across 4K/5.7K/6.9K profiles!
 """
-import hashlib, re, shutil, struct, subprocess
+import hashlib, os, re, shutil, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
-import os as _os, sys as _sys
-
-
-def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
-
-
-REPO_TOOLS   = Path(__file__).resolve().parent.parent
-SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
-TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
+STAGE_DIR = Path(__file__).resolve().parent
+MOD_ROOT  = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
+PY        = Path(os.environ.get("A7CII_PYTHON", sys.executable))
 LIBMPR    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
 AVCAM     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+# STRICT ISOLATION: HELPER & KIT_H are READ-ONLY ONLY! ALL outputs are written strictly inside STAGE_DIR!
 HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_C2    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 mpr = LIBMPR.read_bytes()
 av  = AVCAM.read_bytes()
@@ -121,15 +103,25 @@ def verify_zero_rw_sections(elf_bytes: bytes):
             raise AssertionError(f"Unexpected .rodata section {nm} has size {sh_sz} > 0!")
 
 def verify_zero_adrp_adr(code_bytes: bytes, base_va: int):
+    LSE_PREFIXES = (
+        "cas", "casp", "swp",
+        "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
+        "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
+    )
     bad = []
+    lse_bad = []
     count = 0
     for ins in md64.disasm(code_bytes, base_va):
         count += 1
-        if ins.mnemonic in ("adrp", "adr"):
+        mn = ins.mnemonic.lower()
+        if mn in ("adrp", "adr"):
             bad.append(f"0x{ins.address:06x}: {ins.mnemonic} {ins.op_str}")
+        if any(mn.startswith(p) for p in LSE_PREFIXES):
+            lse_bad.append(f"0x{ins.address:06x}: {ins.mnemonic} {ins.op_str}")
     assert count * 4 == len(code_bytes), f"Undecoded bytes in cave: decoded {count*4} vs {len(code_bytes)}"
     assert not bad, f"FORBIDDEN ADRP/ADR found in cave: {bad}"
-    print(f"  Verified 0 ADRP / 0 ADR across all {count} AArch64 instructions ({len(code_bytes)} B)!")
+    assert not lse_bad, f"FORBIDDEN ARMv8.1 LSE found in cave: {lse_bad}"
+    print(f"  Verified 0 ADRP / 0 ADR / 0 LSE across all {count} AArch64 instructions ({len(code_bytes)} B)!")
 
 def get_rela_dyn_slots(elf_bytes: bytes):
     e_shoff = struct.unpack_from("<Q", elf_bytes, 0x28)[0]
@@ -183,6 +175,7 @@ def audit_collisions_and_rela(v2_header: Path):
         "expected_mp_ogfile69_proxy_c2_v5.h",
         "expected_mp_nrt_xml_32_4k_c2_v1.h",
         "expected_mp_nrt_xml_32_57k_c2_v1.h",
+        "expected_mp_scope120p_file_c2_v1.h",
     ]
     v2_writes = [(o, o + l) for o, l, k in v2_sites if k == 1]
     v2_guards = [(o, o + l) for o, l, k in v2_sites if k == 0]
@@ -210,13 +203,13 @@ def audit_collisions_and_rela(v2_header: Path):
     print(f"  ALL {checked} peer libmpr.so modules passed with ZERO collisions and ZERO guard clashes!")
 
 cc_cave = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-Oz", "-ffreestanding",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-fno-jump-tables", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops",
     "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror",
 ]
 cc_so = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
@@ -225,15 +218,23 @@ cc_so = [
 
 def compile_mp_so(design: str):
     shas = {}
+    hdr_p = STAGE_DIR / f"expected_mp_{design}.h"
+    cave1_bin = (STAGE_DIR / "play57proxy_v2.bin").read_bytes()
+    cave2_bin = (STAGE_DIR / "play57proxy_v2_reopen.bin").read_bytes()
     for lv in (19, 20):
-        out_so = HELPER_C2 / f"libJit_c2_level{lv}_{design}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DMP_H="expected_mp_{design}.h"',
-                     "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so)], cwd=HELPER)
+        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{design}.so"
+        run(cc_so + [f"-DLEVEL={lv}", "-I" + str(STAGE_DIR), "-I" + str(HELPER),
+                     f'-DMP_H="{hdr_p.as_posix()}"',
+                     "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck.c"), "-o", str(out_so)], cwd=STAGE_DIR)
         data = out_so.read_bytes()
         assert len(data) <= 65520, f"{out_so.name} too large: {len(data)}"
+        assert b"libJit.so\x00" in data, f"Missing DT_SONAME in {out_so.name}"
+        for _o in range(0, len(cave1_bin), 16):
+            assert cave1_bin[_o:_o+16] in data, f"HEADER SHADOWING: {out_so.name} missing Cave 1 chunk @ +0x{_o:x}!"
+        for _o in range(0, len(cave2_bin), 16):
+            assert cave2_bin[_o:_o+16] in data, f"HEADER SHADOWING: {out_so.name} missing Cave 2 chunk @ +0x{_o:x}!"
         sha = hashlib.sha256(data).hexdigest()
-        shutil.copy2(out_so, KIT_C2 / out_so.name)
-        print(f"BUILT {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha}")
+        print(f"STAGED {out_so.name}: {len(data)} bytes (<= 65520, DT_SONAME=libJit.so), SHA256={sha}")
         shas[lv] = sha
     return shas
 
@@ -673,13 +674,13 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
             end_pc = e.run(syms[snm], {1: MEM_BASE + 0x100})
             assert end_pc == ret_va and e.x[out_r] == want, f"{snm}({w}) -> {e.x[out_r]} != {want}"
 
-    # 3. Test cave_hook_decclose (must preserve live x1, publish 0x50420000 via 0x459f10, return w0=0x420!)
+    # 3. Test cave2_hook_decclose (must preserve live x1, publish 0x50420000 via 0x459f10, return w0=0x420!)
     e = Emu({})
-    end_pc = e.run(syms["cave_hook_decclose"], {1: 0x123456789abcdef0})
+    end_pc = e.run(syms2["cave2_hook_decclose"], {1: 0x123456789abcdef0})
     assert end_pc == 0xdead0000 and e.x[0] == 0x420 and e.x[1] == 0x123456789abcdef0
     assert e.pb_calls == [0x50420000], f"decclose pb_calls={e.pb_calls}"
 
-    # 4. Build synthetic MP4 helper & run end-to-end cave_hook_getpb / cave_hook_chg simulation!
+    # 4. Build synthetic MP4 helper & run end-to-end cave2_hook_getpb / cave2_hook_chg simulation!
     def mk_mp4(fcc, w, h, large_mdat=False, mdat_pad=128, moov_pad=48):
         ftyp = struct.pack(">I", 24) + b"ftypXAVC" + b"\x00" * 12
         if large_mdat:
@@ -701,14 +702,16 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
         ("4K_24_1",      3840, 1600, b"hvc1", None,    0,    0, b"",    0, "a:/M4ROOT/CLIP/C0001.MP4",     1, 0x5042050c, False),
         ("4K_3_2",       3840, 2560, b"hvc1", "prop",  1280, 720, b"avc1", 0, "a:/M4ROOT/CLIP/C0001.MP4",   1, 0x50420203, False),
         ("4K_16_9",      3840, 2160, b"hvc1", None,    0,    0, b"",    0, "a:/M4ROOT/CLIP/C0001.MP4",     1, 0x50420000, False),
+        ("4K_2_1_hev1",  3840, 1920, b"hev1", None,    0,    0, b"",    0, "a:/M4ROOT/CLIP/C0001.MP4",     1, 0x50420102, False),
         ("1080p_3_2",    1920, 1280, b"avc1", None,    0,    0, b"",    0, "a:/M4ROOT/CLIP/C0001.MP4",     0, 0x50420203, False),
+        ("5.7K_4_3_hev1",5760, 4320, b"hev1", "S03",   1920, 1080, b"hev1", 0, "a:/M4ROOT/SUB/C0001S03.MP4", 1, 0x50420304, True),
         ("5.7K_3_2_px",  5760, 3840, b"hvc1", "prop",  1280, 720, b"avc1", 0, "a:/M4ROOT/SUB/C0001S03.MP4", 0, 0x50420203, True),
         ("5.7K_24_1_S3", 5760, 2400, b"hvc1", "S03",   1920, 1080, b"hvc1", 64, "a:/M4ROOT/SUB/C0001S03.MP4", 1, 0x5042050c, True),
         ("6.9K_24_1_S1", 6912, 2880, b"hvc1", "S01",   1920, 1080, b"hvc1", 0, "a:/M4ROOT/SUB/C0001S01.MP4", 1, 0x5042050c, True),
         ("5.7K_noproxy", 5760, 3840, b"hvc1", None,    0,    0, b"",    0, "",                              2, 0x50420000, True),
     ]
     for nm, mw, mh, mfcc, pmode, pw, ph, pfcc, mchk, wpath, wcod, wpb, wnrt in cases:
-        vfs = {"a:/M4ROOT/CLIP/C0001.MP4": mk_mp4(mfcc, mw, mh, large_mdat=True, moov_pad=988)}
+        vfs = {"a:/M4ROOT/CLIP/C0001.MP4": mk_mp4(mfcc, mw, mh, large_mdat=True, moov_pad=2036)}
         if pmode in ("prop", "S03"):
             vfs["a:/M4ROOT/SUB/C0001S03.MP4"] = mk_mp4(pfcc, pw, ph, moov_pad=500)
         elif pmode == "S01":
@@ -722,9 +725,9 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
             e.wr(p_va + 0x20, 1, 1); e.wr(p_va + 0x28, 8, pa); e.wr(p_va + 0x30, 8, pl)
         na, nl = e.alloc_cstr("a:/M4ROOT/CLIP/C0001M01.XML")
         e.wr(p_va + 0x48, 8, na); e.wr(p_va + 0x50, 8, nl)
-        e.wr(p_va + 0x70, 4, 1 if mfcc == b"hvc1" else 0)
+        e.wr(p_va + 0x70, 4, 1 if mfcc in (b"hvc1", b"hev1") else 0)
         e.wr(p_va + 0x74, 4, 1)
-        end_pc = e.run(syms["cave_hook_getpb"], {19: p_va})
+        end_pc = e.run(syms2["cave2_hook_getpb"], {19: p_va})
         assert end_pc == 0xdead0000 and e.x[0] == 0x2313 and e.x[19] == p_va
         got_path = e.rd_cstr(e.rd(p_va + 0x00, 8))
         got_nrt  = e.rd_cstr(e.rd(p_va + 0x48, 8))
@@ -734,16 +737,16 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
         assert e.pb_calls == [wpb], f"{nm}: pb 0x{e.pb_calls[0]:x} != 0x{wpb:x}"
         assert (got_nrt == "") == wnrt, f"{nm}: nrt_xml {got_nrt!r} (want_cleared={wnrt})"
         assert e.opens == e.closes and not e.handles, f"{nm}: fd leak opens={e.opens} closes={e.closes}"
-    # Also test cave_hook_chg + long Cinema Clip Naming path (>170 B) + corrupt box + bridge-uninitialized safe no-op!
+    # Also test cave2_hook_chg + long Cinema Clip Naming path (>170 B) + corrupt box + bridge-uninitialized safe no-op!
     long_m = "a:/PRIVATE/M4ROOT/CLIP/A001C0008_261205_R1AB_OPEN_GATE_57K_CINEMA_REEL_NAME_EXCEEDING_160_BYTES_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789.MP4"
     long_s = "a:/PRIVATE/M4ROOT/SUB/A001C0008_261205_R1AB_OPEN_GATE_57K_CINEMA_REEL_NAME_EXCEEDING_160_BYTES_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789S03.MP4"
     e = Emu({long_m: mk_mp4(b"hvc1", 5760, 3840), long_s: mk_mp4(b"avc1", 1280, 720)})
     p_va = MEM_BASE + 0x200
     ma, ml = e.alloc_cstr(long_m)
     e.wr(p_va + 0x00, 8, ma); e.wr(p_va + 0x08, 8, ml)
-    e.wr(MEM_BASE + 0x180, 4, 0x12345678)
-    end_pc = e.run(syms["cave_hook_chg"], {19: p_va, 22: MEM_BASE + 0x180})
-    assert end_pc == 0xdead0000 and e.x[0] == 0x12345678 and e.rd_cstr(e.rd(p_va, 8)) == long_s
+    e.wr(MEM_BASE + 0x180, 4, 2)
+    end_pc = e.run(syms2["cave2_hook_chg"], {19: p_va, 22: MEM_BASE + 0x180})
+    assert end_pc == 0xdead0000 and e.x[0] == 2 and e.rd_cstr(e.rd(p_va, 8)) == long_s
     assert e.pb_calls == [0x50420203] and e.opens == e.closes == 2
     # Corrupt box + uninitialized bridge (magic == 0 -> safe no-op, no crash!)
     e = Emu({"a:/M4ROOT/CLIP/BAD.MP4": struct.pack(">I4s", 4, b"moov") + b"\x00" * 56})
@@ -751,7 +754,7 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
     p_va = MEM_BASE + 0x200
     ma, ml = e.alloc_cstr("a:/M4ROOT/CLIP/BAD.MP4")
     e.wr(p_va + 0x00, 8, ma); e.wr(p_va + 0x08, 8, ml)
-    end_pc = e.run(syms["cave_hook_getpb"], {19: p_va})
+    end_pc = e.run(syms2["cave2_hook_getpb"], {19: p_va})
     assert end_pc == 0xdead0000 and e.rd_cstr(e.rd(p_va, 8)) == "a:/M4ROOT/CLIP/BAD.MP4"
     assert e.pb_calls == [] and e.opens == e.closes == 1
 
@@ -970,9 +973,9 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
 
 def build_play57proxy_v2():
     print("\n================ Step 0: Host C Unit Tests (test_play57proxy_v2.c) ================")
-    host_exe = MOD_ROOT / "_test_play57proxy_v2_tmp.exe"
-    run([str(PY), "-m", "ziglang", "cc", "-DHOST_TEST", "-O2", "-Wall", "-Wextra", "-Werror",
-         str(SRC / "play57proxy_v2.c"), str(TESTS / "test_play57proxy_v2.c"), "-o", str(host_exe)])
+    host_exe = STAGE_DIR / "_test_play57proxy_v2_tmp.exe"
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-O2", "-Wall", "-Wextra", "-Werror",
+         str(STAGE_DIR / "play57proxy_v2.c"), str(STAGE_DIR / "test_play57proxy_v2.c"), "-o", str(host_exe)])
     try:
         print(run([str(host_exe)]).strip())
     finally:
@@ -981,27 +984,27 @@ def build_play57proxy_v2():
             if p.exists(): p.unlink()
 
     print("\n================ Building play57proxy_c2_v2 ================")
-    obj_s = MOD_ROOT / "play57proxy_v2_tramp.o"
-    elf_f = MOD_ROOT / "play57proxy_v2.elf"
-    bin_f = MOD_ROOT / "play57proxy_v2.bin"
+    obj_s = STAGE_DIR / "play57proxy_v2_tramp.o"
+    elf_f = STAGE_DIR / "play57proxy_v2.elf"
+    bin_f = STAGE_DIR / "play57proxy_v2.bin"
 
-    run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-         "-c", str(SRC / "play57proxy_v2_tramp.S"), "-o", str(obj_s)])
-    run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
-         f"-Wl,-T,{SRC / 'play57proxy_v2.ld'}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+         "-c", str(STAGE_DIR / "play57proxy_v2_tramp.S"), "-o", str(obj_s)])
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
+         f"-Wl,-T,{STAGE_DIR / 'play57proxy_v2.ld'}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(obj_s), "-o", str(elf_f)])
-    run([str(PY), "-m", "ziglang", "objcopy", "-O", "binary", str(elf_f), str(bin_f)])
+    run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_f), str(bin_f)])
 
     elf_bytes = elf_f.read_bytes()
     verify_zero_rw_sections(elf_bytes)
 
     want_syms = {
-        "cave_hook_getpb", "cave_hook_chg", "cave_hook_decclose", "mpr_publish_pb_aspect",
+        "mpr_publish_pb_aspect",
         "cave_decstart_audio", "cave_execopen_aac", "cave_mute_aac",
         "cave_prof_w3", "cave_prof_w0_422", "cave_prof_w0_420",
         "cave_chk_w3", "cave_w_convlib", "cave_w_cmpres", "cave_w_szenum",
         "cave_w_xavckey1", "cave_w_xavckey2", "cave_w_xavckey3",
-        "mp4_probe_video", "og_proxy_redirect",
+        "mp4_probe_video",
     }
     syms, sizes = parse_syms(elf_bytes)
     missing = want_syms - set(syms.keys())
@@ -1011,10 +1014,10 @@ def build_play57proxy_v2():
     pad = (-len(code)) & 15
     cave = code + b"\x00" * pad
     CAVE_BASE = 0x2e4ac0
-    assert syms["cave_hook_getpb"] == CAVE_BASE, f"Unexpected entry: {syms['cave_hook_getpb']:x}"
+    assert syms["mpr_publish_pb_aspect"] == CAVE_BASE, f"Unexpected entry: {syms['mpr_publish_pb_aspect']:x}"
     assert CAVE_BASE + len(cave) <= 0x2e5000, f"Cave overflow: 0x{CAVE_BASE + len(cave):x} > 0x2e5000"
     assert all(b == 0 for b in mpr[CAVE_BASE : CAVE_BASE + len(cave)]), "libmpr cave 0x2e4ac0.. not zero!"
-    print(f"Cave 0x{CAVE_BASE:x}..0x{CAVE_BASE + len(cave):x} ({len(code)} B raw, {len(cave)} B padded, {0x2e5000 - (CAVE_BASE + len(cave))} B free headroom)")
+    print(f"Cave 1 0x{CAVE_BASE:x}..0x{CAVE_BASE + len(cave):x} ({len(code)} B raw, {len(cave)} B padded, {0x2e5000 - (CAVE_BASE + len(cave))} B free headroom)")
     for k in sorted(want_syms, key=lambda s: syms[s]):
         print(f"  sym {k:22s} = 0x{syms[k]:06x}  (size={sizes.get(k, 0):4d})")
 
@@ -1032,18 +1035,20 @@ def build_play57proxy_v2():
     assert resolved_bridge == 0x459f10, f"PB bridge addr mismatch: 0x{resolved_bridge:x} != 0x459f10"
     print(f"  Verified mpr_publish_pb_aspect 0-ADRP/0-ADR bridge address == 0x{resolved_bridge:06x}!")
 
-    # Build Wave 14 Cave 2 (play57proxy_v2_reopen @ 0x09be00..0x09c340 inside dead mpr::dbg benchmark)
-    print("\n================ Building play57proxy_c2_v2 Cave 2 (Cross-Codec Reopen @ 0x09be00) ================")
-    obj2_s = MOD_ROOT / "play57proxy_v2_reopen.o"
-    elf2_f = MOD_ROOT / "play57proxy_v2_reopen.elf"
-    bin2_f = MOD_ROOT / "play57proxy_v2_reopen.bin"
-    run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-         "-c", str(SRC / "play57proxy_v2_reopen.S"), "-o", str(obj2_s)])
-    assert syms["og_proxy_redirect"] == 0x2e4e54 and syms["mpr_publish_pb_aspect"] == 0x2e4b08, "Update Cave 1 PROVIDE in play57proxy_v2_reopen.ld!"
-    run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
-         f"-Wl,-T,{SRC / 'play57proxy_v2_reopen.ld'}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
+    # Build Wave 14/23B Cave 2 (play57proxy_v2_reopen + og_proxy_redirect @ 0x09be00..0x09c340 inside dead mpr::dbg benchmark)
+    print("\n================ Building play57proxy_c2_v2 Cave 2 (Cross-Codec Reopen + og_proxy_redirect @ 0x09be00) ================")
+    obj2_s = STAGE_DIR / "play57proxy_v2_reopen.o"
+    elf2_f = STAGE_DIR / "play57proxy_v2_reopen.elf"
+    bin2_f = STAGE_DIR / "play57proxy_v2_reopen.bin"
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+         "-c", str(STAGE_DIR / "play57proxy_v2_reopen.S"), "-o", str(obj2_s)])
+    assert syms["mpr_publish_pb_aspect"] == 0x2e4ac0 and syms["mp4_probe_video"] == 0x2e4c80, \
+        f"Update Cave 1 PROVIDE in play57proxy_v2_reopen.ld: pub=0x{syms['mpr_publish_pb_aspect']:x}, probe=0x{syms['mp4_probe_video']:x}"
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
+         f"-Wl,-T,{STAGE_DIR / 'play57proxy_v2_reopen.ld'}",
+         "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(obj2_s), "-o", str(elf2_f)])
-    run([str(PY), "-m", "ziglang", "objcopy", "-O", "binary", str(elf2_f), str(bin2_f)])
+    run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf2_f), str(bin2_f)])
 
     elf2_bytes = elf2_f.read_bytes()
     verify_zero_rw_sections(elf2_bytes)
@@ -1051,7 +1056,7 @@ def build_play57proxy_v2():
         "reopen_rw_base", "reopen_calc_fmt", "cave2_hook_getpb", "cave2_hook_chg",
         "cave2_hook_decclose", "cave2_hook_decopen", "cave2_hook_decstop",
         "cave2_hook_decclose_fmt", "cave2_hook_playpb", "cave2_hook_decstop_cmp",
-        "cave2_hook_decopen_cmp", "cave2_hook_playstop_cmp",
+        "cave2_hook_decopen_cmp", "cave2_hook_playstop_cmp", "og_proxy_redirect",
     }
     syms2, sizes2 = parse_syms(elf2_bytes)
     assert not (want_syms2 - set(syms2.keys())), f"Missing cave2 syms: {want_syms2 - set(syms2.keys())}"
@@ -1074,7 +1079,8 @@ def build_play57proxy_v2():
     resolved_rw2 = rw2_insns[2].address + (((w2_hi >> 10) & 0xfff) << 12) + ((w2_lo >> 10) & 0xfff)
     assert resolved_rw2 == 0x459f20, f"Cave2 RW state addr mismatch: 0x{resolved_rw2:x} != 0x459f20"
     ps_off = syms2["cave2_hook_playstop_cmp"] - CAVE2_BASE
-    ps_subs = [i for i in md64.disasm(code2[ps_off:], syms2["cave2_hook_playstop_cmp"]) if i.mnemonic == "sub"]
+    ps_end = syms2["og_proxy_redirect"] - CAVE2_BASE
+    ps_subs = [i for i in md64.disasm(code2[ps_off:ps_end], syms2["cave2_hook_playstop_cmp"]) if i.mnemonic == "sub"]
     assert len(ps_subs) == 2
     sw_hi = struct.unpack_from("<I", code2, ps_subs[0].address - CAVE2_BASE)[0]
     sw_lo = struct.unpack_from("<I", code2, ps_subs[1].address - CAVE2_BASE)[0]
@@ -1181,10 +1187,9 @@ def build_play57proxy_v2():
         lines.append(f"    {{ 0x{fo:x}, {ln}, {k}, {{ {fmt16(ob)} }}, {{ {fmt16(nb)} }} }},")
     lines.append("};")
 
-    out_h = HELPER / f"expected_mp_{design}.h"
+    out_h = STAGE_DIR / f"expected_mp_{design}.h"
     out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
-    shutil.copy2(out_h, KIT_H / out_h.name)
-    print(f"\nWrote {out_h.name} + mirrored to kit-v1 (mp_lm={len(lm_entries)}, MP_MAX={mp_max})")
+    print(f"\nSTAGED {out_h.name} inside {STAGE_DIR.name}/ (mp_lm={len(lm_entries)}, MP_MAX={mp_max})")
 
     audit_collisions_and_rela(out_h)
     return compile_mp_so(design)

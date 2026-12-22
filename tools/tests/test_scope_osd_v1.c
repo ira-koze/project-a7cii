@@ -38,6 +38,14 @@ static u32 g_sysmode    = 3u;
 static u32 g_sid        = 0u; /* scr0132_0001 Movie LiveView */
 static u32 g_rec_status = 0u; /* 0=STANDBY, 1=START_PROC, 2=RECORDING, 3=STOP_PROC, 4=START_DELAY */
 static u32 g_disp_out   = 1u; /* 0=EVF (4:3), 1=LCD (3:2), 2=NONE/HDMI (16:9) */
+static u32 g_log_shoot  = 0u; /* 0=Off (so legacy Tier B tests run direct OSD; toggled in Wave 23B Tier A tests!) */
+static u32 g_embed_lut  = 0u; /* 0=Off, 1=On (MUST block Tier A!) */
+static u32 g_mock_mlut_peer_en = 0u;
+static u32 g_mock_mlut_active  = 0u;
+static u32 g_mock_mlut_id      = 0xFFFFFFFFu;
+static u32 g_mock_mlut_enters  = 0u;
+static u32 g_mock_mlut_restores = 0u;
+static int g_dmm_reject_fast   = 0; /* 1 -> simulate 61440 B refusal to test 4096 B fallback! */
 static u32 g_mock_og_reg  = 0x4F470000u; /* Default Off 16:9 for legacy tests; switched live in Wave 13 tests! */
 static u32 g_mock_dsq_reg = 0u;          /* 0=Off, else (mul_n<<8)|mul_d */
 static u32 g_mock_line_a  = 1u;          /* 0 -> single-mode 3:2 OG fallback when og_reg==0 */
@@ -148,13 +156,35 @@ u32 host_sysmode_direct(void) { return g_sysmode; }
 u32 host_active_screen_id(void) { return g_sid; }
 u32 host_rec_status_direct(void) { return g_rec_status; }
 u32 host_display_output_direct(void) { return g_disp_out; }
+u32 host_log_shoot_direct(void) { return g_log_shoot; }
+u32 host_embed_lut_direct(void) { return g_embed_lut; }
+static u32 host_mlut_override_cb(u32 cmd, u32 builtin_id) {
+    if (cmd == MLUT_SCOPE_CMD_QUERY) return g_mock_mlut_active;
+    if (cmd == MLUT_SCOPE_CMD_ENTER) {
+        g_mock_mlut_active = 1u;
+        g_mock_mlut_id = builtin_id;
+        g_mock_mlut_enters++;
+        return 1u;
+    }
+    if (cmd == MLUT_SCOPE_CMD_RESTORE) {
+        g_mock_mlut_active = 0u;
+        g_mock_mlut_id = 0xFFFFFFFFu;
+        g_mock_mlut_restores++;
+        return 1u;
+    }
+    return 0u;
+}
+mlut_scope_override_fn_t host_resolve_mlut_override(void) {
+    return g_mock_mlut_peer_en ? host_mlut_override_cb : 0;
+}
 u32 host_label_make(void) { g_label_calls++; g_host_state.label_id = 0x01000099u; return 1u; }
 int host_spawn_worker(void *(*fn)(void *)) { g_worker_fn = fn; g_worker_pending = 1; return 0; }
 int host_dmm_open(u32 size) {
     g_dmm_last_sz = size;
     if (size > g_dmm_max_sz) g_dmm_max_sz = size;
     if (g_dmm_force_fail) return -1;
-    if (size != 4096u) return -2;
+    if (size == SCOPE_DMM_FAST_SIZE && g_dmm_reject_fast) return -1;
+    if (size != SCOPE_DMM_SIZE && size != SCOPE_DMM_FAST_SIZE) return -2;
     g_dmm_opens++;
     return 0;
 }
@@ -162,7 +192,7 @@ void host_dmm_close(void) { g_dmm_closes++; }
 
 int host_cp_dma_read_only(u32 cp_addr, u8 *dst, u32 len) {
     g_dma_calls++;
-    if ((cp_addr & 0x3fu) || (len & 0x3fu) || len > SCOPE_DMM_SIZE) return -1;
+    if ((cp_addr & 0x3fu) || (len & 0x3fu) || len > SCOPE_DMM_FAST_SIZE) return -1;
     if (cp_addr >= CP_VPH_BASE && cp_addr + len <= CP_VPH_BASE + CP_VPH_LEN) {
         memcpy(dst, g_vph_win + (cp_addr - CP_VPH_BASE), len);
         return 0;
@@ -498,10 +528,10 @@ int main(void) {
         "DMM failure sleeps >= 300 ms cleanly with 0 leaks");
     g_dmm_force_fail = 0;
 
-    /* Run real CT6 VPH Ch0 frame capture with exact 4096 B per-frame DMM acquire/release */
+    /* Run real CT6 VPH Ch0 frame capture with ephemeral 61,440 B per-frame DMM acquire/release */
     CHK(scope_worker_step(&wio) == 1, "worker_step captures Waveform from real CT6 VPH Ch0");
-    CHK(g_dmm_opens == 1 && g_dmm_closes == 1 && g_dmm_max_sz == 4096u,
-        "per-frame DMM acquired exact 4096 B and freed IMMEDIATELY before render");
+    CHK(g_dmm_opens == 1 && g_dmm_closes == 1 && g_dmm_max_sz == SCOPE_DMM_FAST_SIZE,
+        "per-frame DMM acquired fast 61,440 B and freed IMMEDIATELY before render");
     CHK(g_host_state.detected_stride == 2944u && g_host_state.stride_locked == 1u,
         "worker auto-detected and locked 2944 B silicon row stride");
     CHK(g_host_state.frames_captured == 1u && g_host_state.ready_seq == 1u &&
@@ -846,12 +876,12 @@ int main(void) {
         CHK(dma_used <= 42,
             "Wave 12/13 Open Gate L1 320x213 used <= 42 DMAs (incl. 128B OG+DSQ read-only probe)!");
 
-        /* Duplicate prc_cnt skip: same prc_cnt=42 skips capture in ONLY 1 DMA! */
+        /* Duplicate prc_cnt skip (legacy fallback when Adam ring_count==0): skips pixel capture in <= 2 DMAs! */
         dma_before = g_dma_calls;
         u32 skips_dup_before = g_host_state.dup_prc_skips;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.dup_prc_skips == skips_dup_before + 1u &&
-            (g_dma_calls - dma_before) == 1 && g_dmm_opens == g_dmm_closes,
-            "Wave 12 prc_cnt duplicate-frame guard skips identical frame in 1 DMA (0 wasted capture!)");
+            (g_dma_calls - dma_before) <= 2 && g_dmm_opens == g_dmm_closes,
+            "Legacy prc_cnt fallback duplicate-frame guard skips identical frame with 0 pixel DMAs!");
 
         reset_offbmp();
         scope_hook_preswap();
@@ -868,21 +898,40 @@ int main(void) {
             g_offbmp16_guard.px[144u * BMP_W + 203u] == exp_red16,
             "Tier 2 L1 2x2 pre-packed RGBA4444 upscale preserves crisp Green/Red columns!");
 
-        /* 16:9 L1 320x180 Waveform: ONLY 15 uniform 6-row DMAs (+ 6 initial desc = 21 total, 17 steady state!) */
+        /* Wave 23B 16:9 L1 320x180 Waveform with 61,440 B DMM: captures ALL 180 rows in ONLY 2 pixel DMAs! */
         wr16(slot + 0x1au, 180u); wr16(slot + 0x1eu, 180u);
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 100u); /* enable Wave 23B completion-synchronized Adam token dedup! */
         g_mock_prc_cnt = 43u;
         CHK(scope_commit(3167u) == 1u, "commit Waveform for PRC L1 16:9 320x180 test");
         dma_before = g_dma_calls;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.src_kind == (u32)WF_SRC_PRC_ADAM &&
-            g_host_state.prc_w == 320u && g_host_state.prc_h == 180u && g_host_state.last_n_rows == 90u &&
-            (g_dma_calls - dma_before) <= 21 && g_dmm_opens == g_dmm_closes,
-            "Wave 12/13 Tier 2 Adam PRC L1 16:9 320x180 Waveform used <= 21 DMAs (5x fewer than Wave 11!)");
+            g_host_state.prc_w == 320u && g_host_state.prc_h == 180u && g_host_state.last_n_rows == 180u &&
+            (g_dma_calls - dma_before) <= 8 && g_dmm_opens == g_dmm_closes,
+            "Wave 23B Tier B Adam PRC L1 16:9 320x180 Waveform captured ALL 180 rows in <= 8 DMAs (2 pixel DMAs!)");
 
-        /* Steady-state next frame (prc_cnt=44): skips VPH + mode/gate overhead -> ONLY 17 DMAs total! */
-        g_mock_prc_cnt = 44u;
+        /* Duplicate Adam completion token (ring_count==100) skips in ONLY 1 DMA EVEN IF CP_PRC_CNT raced ahead to 99! */
+        g_mock_prc_cnt = 99u;
         dma_before = g_dma_calls;
-        CHK(scope_worker_step(&wio) == 1 && (g_dma_calls - dma_before) == 17 && g_dmm_opens == g_dmm_closes,
-            "Wave 12 steady-state Waveform frame uses exact 17 DMAs (1 prc_cnt + 1 adam + 15 chunks)!");
+        skips_dup_before = g_host_state.dup_prc_skips;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.dup_prc_skips == skips_dup_before + 1u &&
+            (g_dma_calls - dma_before) == 1 && g_dmm_opens == g_dmm_closes,
+            "Wave 23B Adam completion token dedup skips uncompleted CP_PRC_CNT race in EXACT 1 DMA!");
+
+        /* Steady-state next completed frame (ring_count=101): ONLY 3 DMAs total (1 adam + 2 pixel DMAs — 11x fewer than v3!) */
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 101u);
+        dma_before = g_dma_calls;
+        CHK(scope_worker_step(&wio) == 1 && (g_dma_calls - dma_before) == 3 && g_dmm_opens == g_dmm_closes,
+            "Wave 23B steady-state 320x180 frame uses EXACT 3 DMAs (1 adam + 2x 57,600B pixel DMAs)!");
+
+        /* Graceful 4,096 B fallback when 61,440 B alloc is refused */
+        g_dmm_reject_fast = 1;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 102u);
+        u32 fb_before = g_host_state.dmm_fallback_used;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.dmm_fallback_used == fb_before + 1u &&
+            g_dmm_last_sz == SCOPE_DMM_SIZE && g_dmm_opens == g_dmm_closes,
+            "Wave 23B graceful 4,096 B DMM fallback works transparently when 61,440 B is busy!");
+        g_dmm_reject_fast = 0;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 0u);
     }
 
     /* 8c. Tier 3 LC PRC L1 320x180 Fallback (when L0 is absent/zero) */
@@ -1259,6 +1308,71 @@ int main(void) {
         CHK(offbmp16_canaries_intact(), "Wave 19 EVF/LCD compact scope canaries intact");
     }
 
+    /* 8g. WAVE 23B TIER A (0.0 ms 60fps HW IPSX 3D MLUT + Static Legend + Embed-LUT Safety + Atomic Restore) */
+    {
+        g_sysmode = 3u;
+        g_sid = 0u;
+        g_rec_status = 0u;
+        g_offbmp_fmt = 1u;
+        g_mock_mlut_peer_en = 1u;
+        g_mock_mlut_active = 0u;
+        g_mock_mlut_enters = 0u;
+        g_mock_mlut_restores = 0u;
+
+        /* Embed LUT ON -> MUST REFUSE Tier A & stay on Tier B! */
+        g_log_shoot = 3u; g_embed_lut = 1u;
+        CHK(scope_commit(1537u) == 1u, "Wave 23B Tier A: commit IRE Spectrum (1537)");
+        u32 eb_before = g_host_state.tier_a_embed_blocks;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
+            g_host_state.tier_a_embed_blocks == eb_before + 1u && g_mock_mlut_enters == 0u,
+            "Wave 23B Tier A SAFETY GUARD: Embed LUT == ON strictly blocks HW MLUT & falls back to Tier B!");
+
+        /* Embed LUT OFF + Log ON -> ENGAGES Tier A with ZERO DMM allocs & ZERO DMAs! */
+        g_embed_lut = 0u;
+        int dmm_ta0 = g_dmm_opens, dma_ta0 = g_dma_calls;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u &&
+            g_mock_mlut_active == 1u && g_mock_mlut_id == MLUT_BUILTIN_IRESPEC &&
+            g_dmm_opens == dmm_ta0 && g_dma_calls == dma_ta0,
+            "Wave 23B Tier A ENGAGED for IRE Spectrum: 0 DMM allocs, 0 DMAs, HW IPSX MLUT #5 active!");
+
+        /* OffBitmap preswap in Tier A paints ONLY static 352x20 legend (0 full-screen pixel blits at y=200!) */
+        memset(g_offbmp16_guard.px, 0, sizeof(g_offbmp16_guard.px));
+        scope_hook_preswap();
+        CHK(g_offbmp16_guard.px[200u * BMP_W + 320u] == 0x0000u,
+            "Wave 23B Tier A: center video area stays 0x0000 transparent (0.0 ms HW IPSX colors video directly!)");
+        {
+            u32 leg_w = 0u;
+            for (u32 y = 414u; y <= 433u; y++) {
+                for (u32 x = 144u; x < 496u; x++) {
+                    if (g_offbmp16_guard.px[y * BMP_W + x] == 0xFFFFu) leg_w++;
+                }
+            }
+            CHK(leg_w >= 100u, "Wave 23B Tier A: static 352x20 IRE Legend Bar rendered cleanly on OffBitmap!");
+        }
+
+        /* Live toggle Embed LUT ON while active -> instant atomic MLUT restore! */
+        g_embed_lut = 1u;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
+            g_mock_mlut_active == 0u && g_mock_mlut_restores == 1u,
+            "Wave 23B Tier A: toggling Embed LUT ON immediately restores user's prior MLUT!");
+
+        /* Re-engage Astro Red (#6) then exit via Menu (sid=0x2e1) -> atomic restore! */
+        g_embed_lut = 0u;
+        CHK(scope_commit(131u) == 1u && scope_worker_step(&wio) == 1 &&
+            g_host_state.tier_a_active == 1u && g_mock_mlut_id == MLUT_BUILTIN_ASTRORED,
+            "Wave 23B Tier A: engages Astro Night Red (#6) 650nm HW IPSX!");
+        g_sid = 0x2e1u;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
+            g_mock_mlut_active == 0u && g_mock_mlut_restores == 2u,
+            "Wave 23B Tier A: entering Menu immediately restores user's prior MLUT!");
+
+        g_sid = 0u;
+        g_log_shoot = 0u;
+        g_mock_mlut_peer_en = 0u;
+        g_host_state.clear_ticks = 0u;
+        CHK(offbmp16_canaries_intact(), "Wave 23B Tier A canaries intact");
+    }
+
     /* 9. LINUX_DRAM bank fallback + 10-bit wordlen=1 chunked fallback */
     setup_real_ct6_silicon_frame();
     wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 0u);
@@ -1300,8 +1414,8 @@ int main(void) {
     scope_hook_preswap();
     CHK(g_host_state.worker_spawns == spawns_before && g_host_state.worker_state == WORKER_STOPPED,
         "Level 38 shutdown=1 strictly prevents lazy worker respawn");
-    CHK(g_dmm_max_sz == 4096u && g_dmm_opens == g_dmm_closes,
-        "global invariant: ALL DMM allocs == 4096 B and 100% balanced (0 leaks)");
+    CHK(g_dmm_max_sz == SCOPE_DMM_FAST_SIZE && g_dmm_opens == g_dmm_closes,
+        "global invariant: ALL DMM allocs <= 61,440 B and 100% balanced (0 leaks)");
     CHK(offbmp16_canaries_intact(), "RGBA4444 canaries intact globally");
 
     if (g_fails == 0) {

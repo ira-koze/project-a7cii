@@ -782,6 +782,9 @@
 
   function openSafetyModal() {
     if (state.safety) {
+      if (state.safety.disclaimer && $("safety-disclaimer-text")) {
+        $("safety-disclaimer-text").textContent = state.safety.disclaimer.text;
+      }
       const grid = $("safety-guarantees");
       grid.innerHTML = state.safety.guarantees
         .map(
@@ -1023,6 +1026,7 @@
       fn?.();
     });
     $("safety-badge").addEventListener("click", openSafetyModal);
+    $("footer-safety-btn")?.addEventListener("click", openSafetyModal);
     $("safety-close").addEventListener("click", () => $("safety-modal").classList.add("hidden"));
     $("safety-ok").addEventListener("click", () => $("safety-modal").classList.add("hidden"));
     document.addEventListener("keydown", (e) => {

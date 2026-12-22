@@ -133,20 +133,48 @@ int main(void) {
         CHECK(r == (ev ^ 0x5555u));
     }
 
-    /* 3. Verify leaf_icon_hook (De-Squeeze 0x414 + Cinema Scopes 0x415 fallback icons with zero writes to peer leaves!) */
-    CHECK(main_leaf_icon_hook(0xffffffffu, 0x414u) == 0x02004879u); /* De-Squeeze missing -> crisp 70x60 Aspect icon */
-    CHECK(main_leaf_icon_hook(0x02001234u, 0x414u) == 0x02001234u); /* If non-missing, preserve existing icon */
-    CHECK(main_leaf_icon_hook(0xffffffffu, 0x415u) == 0x02002f7bu); /* Cinema Scopes missing -> wordless 70x60 3D Scope/Graph Grid (NOT Audio 0x02002f72!) */
-    CHECK(main_leaf_icon_hook(0xffffffffu, 0x415u) != 0x02002f72u); /* Regression guard: never revert to Audio Level icon */
-    CHECK(main_leaf_icon_hook(0x02005678u, 0x415u) == 0x02005678u); /* If non-missing, preserve existing icon */
+    /* 3. Verify leaf_icon_hook (ALL 11 Cinema Lab fallback 70x60 icons with zero writes to peer leaves!) */
+    static const struct { u32 mid; u32 icon; } expected_icons[] = {
+        { 0x414u, 0x02004879u }, /* De-Squeeze Display  -> Aspect Marker frame */
+        { 0x415u, 0x02001d05u }, /* Cinema Scopes       -> wordless Metering Mode reticle (NOT Pixel Shift 0x02002f7b, NOT Audio 0x02002f72!) */
+        { 0x434u, 0x02003b52u }, /* FF 4K 60p           -> Rec Frame Rate */
+        { 0x41fu, 0x02002f73u }, /* Cinema Frame Guides -> Marker Display crosshairs */
+        { 0x421u, 0x02000de8u }, /* Frame Guide Matte   -> Aspect Ratio matte frames */
+        { 0x25au, 0x02003b43u }, /* Monitor LUT         -> Select LUT */
+        { 0x255u, 0x02002396u }, /* Focus Rack A-B      -> AF Transition Speed */
+        { 0x422u, 0x02002290u }, /* Film Recipes        -> Creative Look */
+        { 0x0d3u, 0x0200483fu }, /* Pano Crop (XPAN)    -> Crop frame */
+        { 0x143u, 0x02000de0u }, /* Stills FX           -> Picture Effect FX */
+        { 0x278u, 0x0200485bu }, /* Cinema HUD          -> Select Finder/Monitor HUD */
+    };
+    int icon_cases = 0;
+    for (unsigned i = 0; i < sizeof(expected_icons) / sizeof(expected_icons[0]); i++) {
+        u32 mid = expected_icons[i].mid;
+        u32 exp = expected_icons[i].icon;
+        u32 got = main_leaf_icon_hook(0xffffffffu, mid);
+        CHECK(got == exp);
+        CHECK(got != 0x02002f7bu); /* Regression guard: NEVER reuse Pixel Shift icon! */
+        CHECK(got != 0x02002f72u); /* Regression guard: NEVER reuse Audio Level icon! */
+        CHECK(main_leaf_icon_hook(0x02001234u, mid) == 0x02001234u); /* Existing icon always preserved */
+        icon_cases += 2;
+        /* Pairwise uniqueness across all 11 Cinema Lab fallback icons */
+        for (unsigned j = i + 1; j < sizeof(expected_icons) / sizeof(expected_icons[0]); j++) {
+            CHECK(expected_icons[i].mid != expected_icons[j].mid);
+            CHECK(expected_icons[i].icon != expected_icons[j].icon);
+        }
+    }
+    /* Non-Cinema-Lab / already-iconed leaves remain 100% untouched */
     CHECK(main_leaf_icon_hook(0xffffffffu, 0x413u) == 0xffffffffu); /* Neighbor Display LUT untouched */
     CHECK(main_leaf_icon_hook(0xffffffffu, 0x416u) == 0xffffffffu); /* Neighbor untouched */
+    CHECK(main_leaf_icon_hook(0xffffffffu, 0x12fu) == 0xffffffffu); /* Pixel Shift mid untouched */
+    CHECK(main_leaf_icon_hook(0x02002f7bu, 0x12fu) == 0x02002f7bu); /* Pixel Shift native icon preserved */
     CHECK(main_leaf_icon_hook(0x02004b57u, 0x09au) == 0x02004b57u); /* Stills Main 1 (1,19) Open Gate 4K AoV icon untouched */
     CHECK(main_leaf_icon_hook(0x020047deu, 0x09eu) == 0x020047deu); /* Embed LUT untouched */
     CHECK(main_leaf_icon_hook(0x02003aeau, 0x09cu) == 0x02003aeau); /* Log Shooting untouched */
     CHECK(main_leaf_icon_hook(0x02002f7du, 0x19fu) == 0x02002f7du); /* Shutter Mode untouched */
+    icon_cases += 8;
 
-    printf("ALL main_control_v2 host unit tests PASSED (%d descriptor cases + 14 event cases + 11 icon cases)!\n",
-           desc_cases);
+    printf("ALL main_control_v2 host unit tests PASSED (%d descriptor cases + 14 event cases + %d icon cases)!\n",
+           desc_cases, icon_cases);
     return 0;
 }

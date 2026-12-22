@@ -1,51 +1,41 @@
 #!/usr/bin/env python3
 """
 build_frame_guides_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check & Stage
-                           Wave 15.2: Pro Dual-Aspect Cinema Frame Guides, Matte Shading
-                           & Master 23-Grid Composition Atlas (Rule of Thirds, Golden Section,
-                           Spiral Section R/L, Fibonacci Matrix, Dynamic Symmetry, Diagonal Phi,
-                           Golden Tri R/L, Harmonious Tri, Compound Curve S, Pyramid, Circular,
-                           L-Arrangement, Radial, Diagonal, V-Arrangement, Focal Mass, Cross,
-                           Vanishing Point, Framing Depth, Leading Lines)
-                           (frame_guides_c2_v1 v3, Levels 36/37/38) for Sony ILCE-7CM2 (Ver. 2.01).
+                           Wave 15.1 Track B: Pro Dual-Aspect Cinema Frame Guides, Matte Shading
+                           & Golden/Symmetry Composition Grids (Phi, Fibonacci Spiral 4Q,
+                           Diagonal Phi, Dynamic Symmetry, Golden Triangle R/L)
+                           (frame_guides_c2_v1 v2, Levels 36/37/38) for Sony ILCE-7CM2 (Ver. 2.01).
+
+Strictly staged inside wave15_staging/w151_grids_golden/ (NEVER modifies production kits!).
 
 Triple Self-Contained Dead Donor Leaves (0 B new appFw.so RX cave, 0 NVRAM, 0 paid license bypass):
   - Leaf 1: 0x05a59068 (didx=0x42c, grp=1055, sid=0x7f1, +0x90==1 -> 0, 12 native iconless rows 3209..3220 @ 0x05a0df30)
       Custom Key: Tab 0 G12 Marker Display slot[2] (0x3e50884), exclusive dead event (0x02160026, 0x02160027) (mid=344)
   - Leaf 2: 0x05a53430 (didx=0x42e, grp=1057, sid=0x7f2, +0x90==0, 6 native iconless rows 3234..3239 @ 0x05a02330)
       Custom Key: Tab 0 G12 Marker Display slot[3] (0x3e50994), exclusive dead event (0x02160092, 0x02160093) (mid=361)
-  - Leaf 3: 0x05a86b50 (didx=0x166, grp=357, sid=0x605, +0x90==0, 23/48 native exclusive rows 1188..1210 @ 0x05a3f828)
-      Custom Key: Tab 0 G12 Marker Display slot[4] (0x3e50aa4), exclusive dead event (0x02160094, 0x02160095) (mid=497, 34 LiveView screens)
+  - Leaf 3: 0x059f9d10 (didx=0x109, grp=264, sid=0x5c0, +0x90==0, 11 native iconless rows 845..855 @ 0x05a0fa80)
+      Custom Key: Tab 0 G12 Marker Display slot[4] (0x3e50aa4), exclusive dead event (0x02160020, 0x02160021) (mid=321)
 """
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import capstone
 
-def _resolve_mod_root() -> Path:
-    import os as _os
-    env_root = _os.environ.get("A7CII_MOD_ROOT")
-    if env_root:
-        return Path(env_root).resolve()
-    here = Path(__file__).resolve().parent
-    for cand in (here, here.parent, here.parent.parent, here.parent.parent.parent, Path.cwd().resolve()):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    return here
-
-MOD_ROOT = _resolve_mod_root()
+MOD_ROOT  = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
 STAGE_DIR = Path(__file__).resolve().parent
 OUT_DIR   = STAGE_DIR / "out"
 OUT_PP    = OUT_DIR / "helper_pp"
 OUT_C2    = OUT_DIR / "helper_c2"
 OUT_DES   = OUT_DIR / "designs"
 
-PY        = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+PY        = Path(os.environ.get("A7CII_PYTHON", sys.executable))
 DEV       = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P   = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P  = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
@@ -122,16 +112,16 @@ LIBOBJ_IMPL            = 0x02EC9B8
 # 12 native contiguous rows of Leaf 1 (aliases 3209..3220)
 L1_ROWS = [
     ( 0, 3209, "Off"),
-    ( 1, 3210, "2.39:1 Scope"),
+    ( 1, 3210, "2.40:1 Scope"),
     ( 2, 3211, "1.85:1 Cinema"),
     ( 3, 3212, "16:9 Broadcast"),
     ( 4, 3213, "16:9 + 9:16"),
-    ( 5, 3214, "2.39 + 9:16"),
-    ( 6, 3215, "2.39 + 4:5"),
-    ( 7, 3216, "16:9 + 4:5"),
+    ( 5, 3214, "2.40 + 9:16"),
+    ( 6, 3215, "2.40 + 4:5"),
+    ( 7, 3216, "65:24 XPAN"),
     ( 8, 3217, "9:16 Vertical"),
     ( 9, 3218, "4:5 Portrait"),
-    (10, 3219, "Rule of Thirds"),
+    (10, 3219, "1:1 Square"),
     (11, 3220, "Action+Title"),
 ]
 

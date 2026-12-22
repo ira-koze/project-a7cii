@@ -40,26 +40,24 @@ RX cave budget: 0x1657300..0x16575ff (768 B, 0 B .data/.bss, strictly disjoint f
 """
 import bisect
 import hashlib
+import os
 import re
 import struct
 import subprocess
-import os
 import sys
 from pathlib import Path
 import capstone
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
+STAGE_DIR = Path(__file__).resolve().parent
+MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
 PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
 UNPACKED = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked"
 APPFW = UNPACKED / "lib" / "appFw.so"
+# Read-only reference directories (NEVER written to by Wave 23B staged build!)
 HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 HELPER_PP = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-DSQ_PB_H = HELPER_PP / "expected_pb_dsqmenu_c2_v1.h"
-SCOPE_PB_H = HELPER_PP / "expected_pb_scope_osd_c2_v1.h"
-OG_PB_H = HELPER_PP / "expected_pb_og_menu_c2_v1.h"
+WAVE23B_BUILD = STAGE_DIR.parent
 
 
 def run(cmd, cwd=None):
@@ -97,10 +95,21 @@ USED_ICONS = {
     0x02004812: "Write/Embed File ON (ic2)",
     0x020047f3: "Write/Embed File OFF (ic1)",
     0x02004887: "Write/Embed File OFF (ic2)",
-    0x02004879: "Aspect/Frame (De-Squeeze)",
-    0x02002f7b: "3D Scope/Graph Grid (Scopes)",
+    0x02004879: "Aspect Marker (De-Squeeze)",
+    0x02001d05: "Metering Mode Reticle (Cinema Scopes)",
+    0x02003b52: "Rec Frame Rate (FF 4K 60p)",
+    0x02002f73: "Marker Display (Cinema Frame Guides)",
+    0x02000de8: "Aspect Ratio (Frame Guide Matte)",
+    0x02003b43: "Select LUT (Monitor LUT)",
+    0x02002396: "AF Transition Speed (Focus Rack A-B)",
+    0x02002290: "Creative Look (Film Recipes)",
+    0x0200483f: "Crop Frame (Pano Crop XPAN)",
+    0x02000de0: "Picture Effect (Stills FX)",
+    0x0200485b: "Select Finder/Monitor (Cinema HUD)",
     0x02004b57: "4K AoV Frame (Open Gate)",
 }
+assert 0x02002f7b not in USED_ICONS, "FATAL: Pixel Shift icon 0x02002f7b must NOT be reused!"
+assert 0x02002f72 not in USED_ICONS, "FATAL: Audio Level icon 0x02002f72 must NOT be reused!"
 uxc_blobs = [(fn, (UNPACKED / "share" / "app" / fn).read_bytes())
              for fn in ("image_00_32_IPSX.uxc", "image_01_32_IPSX.uxc", "image_02_32_IPSX.uxc")]
 print(f"=== Verify ALL {len(USED_ICONS)} icon IDs exist as 70x60 (flg=0xc0000000) in image_*.uxc ===")
@@ -117,28 +126,29 @@ for ic, lbl in sorted(USED_ICONS.items()):
                 break
     assert ok, f"FATAL: icon 0x{ic:08x} ({lbl}) not found as 70x60 in image_*.uxc!"
 
-# 1. Compile and run host unit tests
-test_c = MOD_ROOT / "test_main_control_v2.c"
-c_file = MOD_ROOT / "main_control_v2.c"
-test_exe = MOD_ROOT / "test_main_control_v2.exe"
-run([str(PY), "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
+# 1. Compile and run host unit tests (strictly inside STAGE_DIR)
+test_c = STAGE_DIR / "test_main_control_v2.c"
+c_file = STAGE_DIR / "main_control_v2.c"
+test_exe = STAGE_DIR / "test_main_control_v2.exe"
+run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
      str(test_c), str(c_file), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
 
-# 2. Cross-compile main_control_v2.c -> .o -> .elf -> .bin (strictly 0 B .data/.bss)
-ld_file = MOD_ROOT / "main_control_v2.ld"
-o_file = MOD_ROOT / "main_control_v2.o"
-elf_file = MOD_ROOT / "main_control_v2.elf"
-bin_file = MOD_ROOT / "main_control_v2.bin"
+# 2. Cross-compile main_control_v2.c -> .o -> .elf -> .bin (strictly 0 B .data/.bss, ARMv8.0 Cortex-A53, 0 ADRP, 0 LSE)
+ld_file = STAGE_DIR / "main_control_v2.ld"
+o_file = STAGE_DIR / "main_control_v2.o"
+elf_file = STAGE_DIR / "main_control_v2.elf"
+bin_file = STAGE_DIR / "main_control_v2.bin"
 
-run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-Os", "-ffreestanding",
+run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz",
+     "-mcmodel=tiny", "-ffreestanding",
      "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
      "-fno-jump-tables", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror",
      "-c", str(c_file), "-o", str(o_file)])
-run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
+run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-nostdlib",
      f"-Wl,-T,{ld_file}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
      str(o_file), "-o", str(elf_file)])
-run([str(PY), "-m", "ziglang", "objcopy", "-O", "binary", str(elf_file), str(bin_file)])
+run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_file), str(bin_file)])
 
 # Resolve entry symbols from ELF symtab
 elf_bytes = elf_file.read_bytes()
@@ -147,10 +157,8 @@ e_shent, e_shnum = struct.unpack_from("<HH", elf_bytes, 0x3a)
 syms = {}
 want_syms = {
     "main_desc_cond_tramp",
-    "main_desc_cond_hook",
     "main_ev_to_mid_hook",
     "main_leaf_icon_tramp",
-    "main_leaf_icon_hook",
 }
 for i in range(e_shnum):
     sh = e_shoff + i * e_shent
@@ -165,21 +173,29 @@ for i in range(e_shnum):
                 syms[nm] = st_val
 
 CAVE_BASE = 0x1657300
-CAVE_LIMIT = 0x1657600
+CAVE_LIMIT = 0x16573e0  # Hard stop before markers_og_c2_v1 Slice A @ 0x16573e0!
 print("\nResolved cave symbols:", {k: hex(v) for k, v in sorted(syms.items())})
 assert set(syms.keys()) == want_syms
 assert syms["main_desc_cond_tramp"] == CAVE_BASE
 
 code_raw = bin_file.read_bytes()
 cave_bytes = code_raw + b"\x00" * ((-len(code_raw)) & 15)
-assert CAVE_BASE + len(cave_bytes) <= CAVE_LIMIT, f"Cave overflow: {len(cave_bytes)} B"
-print(f"RX cave: 0x{CAVE_BASE:x}..0x{CAVE_BASE + len(cave_bytes):x} ({len(code_raw)} B code, {len(cave_bytes)} B padded / 768 B budget)")
+assert CAVE_BASE + len(cave_bytes) <= CAVE_LIMIT, f"Cave overflow: {len(cave_bytes)} B (limit {CAVE_LIMIT - CAVE_BASE} B)"
+print(f"RX cave: 0x{CAVE_BASE:x}..0x{CAVE_BASE + len(cave_bytes):x} ({len(code_raw)} B code+rodata, {len(cave_bytes)} B padded / {CAVE_LIMIT - CAVE_BASE} B budget)")
 
+LSE_PREFIXES = (
+    "cas", "casp", "swp",
+    "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
+    "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
+)
+# Disassemble code up to the compact 44 B CINEMA_LAB_ICONS .rodata table at the tail
+code_end_va = CAVE_BASE + len(code_raw) - 44
 md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
-print("\n=== Capstone disassembly of main_control_v2 RX cave (verify 0 ADRP!) ===")
-for ins in md.disasm(code_raw, CAVE_BASE):
+print("\n=== Capstone disassembly of main_control_v2 RX cave (verify 0 ADRP & 0 LSE!) ===")
+for ins in md.disasm(code_raw[:len(code_raw) - 44], CAVE_BASE):
     print(f"  0x{ins.address:07x}: {ins.mnemonic:8s} {ins.op_str}")
     assert ins.mnemonic != "adrp", f"FATAL: ADRP found in cave at 0x{ins.address:x}!"
+    assert not any(ins.mnemonic.startswith(p) for p in LSE_PREFIXES), f"FATAL: ARMv8.1 LSE {ins.mnemonic} at 0x{ins.address:x}!"
 
 # 3. Load appFw.so & .rela.dyn / .rela.plt for verification
 appfw = APPFW.read_bytes()
@@ -431,9 +447,9 @@ total_ld = len(ld_guards) + len(ld_writes)
 mp_max = max(64, ((max(total_lm, total_ld) + 15) // 16) * 16)
 print(f"\nHeader counts: mp_lm={total_lm} ({len(lm_guards)} guards + {len(lm_writes)} writes), mp_ld={total_ld} ({len(ld_guards)} guards + {len(ld_writes)} writes), MP_MAX={mp_max}")
 
-out_h = HELPER / "expected_mp_main_control_c2_v2.h"
+out_h = STAGE_DIR / "expected_mp_main_control_c2_v2.h"
 lines = [
-    '/* Generated by build_main_control_v2.py for A7C II 2.01: Main 1 (1,16) & Main 2 (2,17) Cinema Scopes + Stills Main 1 (1,19) Open Gate + Main 2 Marker/De-Squeeze/Zebra/Peaking + distinct verified 70x60 icons (ZERO duplicate LUT icons!) + Fn/CK/Dial. Cave 0x1657300..0x16575ff, 0B .data/.bss. */',
+    '/* Generated by build_main_control_v2.py (Wave 23B staged) for A7C II 2.01: Main 1 (1,16) & Main 2 (2,17) Cinema Scopes (distinct 0x02001d05 Metering Mode reticle, NOT Pixel Shift 0x02002f7b!) + Stills Main 1 (1,19) Open Gate + Main 2 Marker/De-Squeeze/Zebra/Peaking + all 11 Cinema Lab leaf fallback 70x60 icons + Fn/CK/Dial. Cave 0x1657300..0x16573df (224 B, strictly before markers_og @ 0x16573e0), 0B .data/.bss. */',
     '#define MP_DESIGN "main_control_c2_v2"',
     '#define MP_LIB "appFw.so"',
     '#define MP_LM_ORDERED 1',
@@ -463,38 +479,34 @@ foffs = [hex(va - 0x10000) for va, _ in ld_guards] + [hex(va - 0x10000) for va, 
 lines.append(f'static const volatile u32 mp_ld_foff[] = {{ {", ".join(foffs)} }};')
 out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
 print(f"Wrote {out_h}")
-if KIT_HELPER.is_dir():
-    kit_h = KIT_HELPER / out_h.name
-    kit_h.write_text("\n".join(lines) + "\n", encoding="utf8")
-    print(f"Synced {kit_h}")
 
-# 8. Compile Level 19 & Level 20 shared objects & dual-deploy to BOTH helper_c2/ dirs!
+# 8. Compile Level 19 & Level 20 shared objects strictly inside STAGE_DIR!
 cc_base = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
-    "-Wl,-z,max-page-size=4096"
+    "-Wl,-z,max-page-size=4096",
+    f"-I{STAGE_DIR}", f"-I{KIT_HELPER}",
 ]
 for lv in (19, 20):
-    out_so = HELPER_C2 / f"libJit_c2_level{lv}_main_control_c2_v2.so"
-    run(cc_base + [f"-DLEVEL={lv}", '-DMP_H="expected_mp_main_control_c2_v2.h"',
-                   "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so)], cwd=HELPER)
+    out_so = STAGE_DIR / f"libJit_c2_level{lv}_main_control_c2_v2.so"
+    run(cc_base + [f"-DLEVEL={lv}", f'-DMP_H="{out_h.as_posix()}"',
+                   "-DAVCAM_PHYS=0x401000000UL", str(KIT_HELPER / "readcheck.c"), "-o", str(out_so)], cwd=STAGE_DIR)
     data = out_so.read_bytes()
     assert len(data) <= 65520, f"{out_so.name} exceeded 65520 B limit ({len(data)} B)!"
+    for _va, _old_b, _new_b in lm_writes:
+        assert _new_b in data, f"HEADER SHADOWING: {out_so.name} missing Wave 23B patch @ 0x{_va:x}!"
     sha = hashlib.sha256(data).hexdigest()
-    kit_dst = KIT_C2 / out_so.name
-    kit_dst.write_bytes(data)
-    assert hashlib.sha256(kit_dst.read_bytes()).hexdigest() == sha, "Kit copy SHA mismatch!"
-    print(f"BUILT {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha} (dual-deployed!)")
+    print(f"BUILT {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha}")
 
-# 9. Exhaustive cross-module collision & guard-clash audit against ALL active appFw.so headers + dsqmenu_c2_v1!
-print("\n=== CROSS-MODULE COLLISION & GUARD-CLASH AUDIT (main_control_c2_v2 vs ALL active peers + dsqmenu_c2_v1) ===")
-SITE_RE = re.compile(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,")
+# 9. Exhaustive cross-module collision & guard-clash audit against ALL active kit-v1 + Wave 23B appFw.so headers!
+print("\n=== CROSS-MODULE COLLISION & GUARD-CLASH AUDIT (main_control_c2_v2 vs ALL active appFw.so peers) ===")
+SITE_RE = re.compile(r"\{\s*(0x[0-9a-fA-F]+|\d+)u?\s*,\s*(\d+)u?\s*,\s*(\d+)u?\s*,")
 
 
 def parse_mp_h(path: Path):
-    txt = path.read_text(encoding="utf8")
+    txt = path.read_text(encoding="utf8", errors="ignore")
     m = re.search(r'#define MP_LIB "([^"]+)"', txt)
     lib = m.group(1) if m else "libmpr.so"
     out = {"lm": [], "ld": []}
@@ -507,27 +519,19 @@ def parse_mp_h(path: Path):
     return lib, out
 
 
-PEER_DESIGNS = [
-    "shutter_dial_c2_v21",
-    "shutter_dial_c2_v22",
-    "fx3_pack_c2_v2",
-    "fx3_pack_c2_v3",
-    "big6_home_c2_v2",
-    "cineei_ui_c2_v4",
-    "sleeper_pack_c2_v1",
-    "battery_ui_c2_v1",
-    "big6_pro_c2_v1",
-    "cinema_pro_pack_c2_v1",
-    "precap_ui_c2_v1",
-    "frontier_cinema_c2_v1",
-]
 _, mine = parse_mp_h(out_h)
 errs = 0
-for pname in PEER_DESIGNS:
-    pp = HELPER / f"expected_mp_{pname}.h"
-    if not pp.is_file():
-        print(f"  (skip absent/unbuilt peer: {pname})")
+mp_peers = []
+for pp in sorted(KIT_HELPER.glob("expected_mp_*.h")):
+    if "main_control" in pp.name or "lcdcycle" in pp.name:
         continue
+    mp_peers.append((pp.stem, pp))
+# Include our freshly-built Wave 23B shutter_dial_c2_v22
+w23_sd = WAVE23B_BUILD / "shutter_dial" / "expected_mp_shutter_dial_c2_v22.h"
+if w23_sd.is_file():
+    mp_peers.append(("w23b_shutter_dial_c2_v22", w23_sd))
+
+for pname, pp in mp_peers:
     lib, peer = parse_mp_h(pp)
     if lib != "appFw.so":
         continue
@@ -543,40 +547,32 @@ for pname in PEER_DESIGNS:
                     print(f"  FATAL CONFLICT vs {pname} [{sec}]: mine[0x{s1:x}..0x{e1:x}) k={k1} vs peer[0x{s2:x}..0x{e2:x}) k={k2}")
                     pc += 1
                     errs += 1
-    print(f"  vs {pname:24s}: lm={len(peer['lm']):3d}, ld={len(peer['ld']):2d} -> {pc} conflicts")
+    print(f"  vs {pname:34s}: lm={len(peer['lm']):3d}, ld={len(peer['ld']):2d} -> {pc} conflicts")
 
-# Also check ALL Level 37 PB peers (dsqmenu_c2_v1, scope_osd_c2_v1, og_menu_c2_v1)!
-DSQ_LM_RANGES = [(0x3ead860, 0x3eaddbc)]
-DSQ_LD_RANGES = [(0x599e768, 0x599eb00), (0x59ab578, 0x59ab788), (0x5a10c08, 0x5a10cb8)]
-dsq_errs = 0
-for va, old_b, _ in lm_writes:
-    for ds, de in DSQ_LM_RANGES:
-        if va < de and ds < va + len(old_b):
-            print(f"  FATAL DSQMENU LM COLLISION: 0x{va:x} vs [0x{ds:x}..0x{de:x})")
-            dsq_errs += 1
-for va, old_b, _ in ld_writes:
-    for ds, de in DSQ_LD_RANGES:
-        if va < de and ds < va + len(old_b):
-            print(f"  FATAL DSQMENU LD COLLISION: 0x{va:x} vs [0x{ds:x}..0x{de:x})")
-            dsq_errs += 1
-for pb_name, pb_path in [("dsqmenu_c2_v1", DSQ_PB_H), ("scope_osd_c2_v1", SCOPE_PB_H), ("og_menu_c2_v1", OG_PB_H)]:
+# Also check ALL Level 37 PB peers (kit-v1 + Wave 23B frame_guides_c2_v1)!
+pb_peers = [(p.stem, p) for p in sorted(HELPER_PP.glob("expected_pb_*.h"))]
+w23_fg = WAVE23B_BUILD / "frame_guides" / "out" / "helper_pp" / "expected_pb_frame_guides_c2_v1.h"
+if w23_fg.is_file():
+    pb_peers.append(("w23b_frame_guides_c2_v1", w23_fg))
+
+for pb_name, pb_path in pb_peers:
+    txt = pb_path.read_text(encoding="utf8", errors="ignore")
+    if '#define PB_LIB "appFw.so"' not in txt and '#define MP_LIB "appFw.so"' not in txt:
+        continue
     pb_errs = 0
-    if pb_path.exists():
-        for m in SITE_RE.finditer(pb_path.read_text(encoding="utf8", errors="ignore")):
-            s2, l2, k2 = int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)
-            if s2 < 0x1000000:
+    for m in SITE_RE.finditer(txt):
+        s2, l2, k2 = int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)
+        if s2 < 0x1000000:
+            continue
+        sec = "ld" if s2 >= 0x5000000 else "lm"
+        for s1, l1, k1 in mine[sec]:
+            if k1 == 0 and k2 == 0:
                 continue
-            sec = "ld" if s2 >= 0x5000000 else "lm"
-            for s1, l1, k1 in mine[sec]:
-                if k1 == 0 and k2 == 0:
-                    continue
-                if s1 < s2 + l2 and s2 < s1 + l1:
-                    print(f"  FATAL {pb_name} SITE COLLISION [{sec}]: mine[0x{s1:x}..0x{s1+l1:x}) k={k1} vs peer[0x{s2:x}..0x{s2+l2:x}) k={k2}")
-                    pb_errs += 1
+            if s1 < s2 + l2 and s2 < s1 + l1:
+                print(f"  FATAL {pb_name} SITE COLLISION [{sec}]: mine[0x{s1:x}..0x{s1+l1:x}) k={k1} vs peer[0x{s2:x}..0x{s2+l2:x}) k={k2}")
+                pb_errs += 1
     errs += pb_errs
-    print(f"  vs {pb_name:24s}: exact PB sites -> {pb_errs} conflicts")
-errs += dsq_errs
-print(f"  vs {'dsqmenu_c2_v1 ranges':24s}: exact ranges   -> {dsq_errs} conflicts")
+    print(f"  vs {pb_name:34s}: exact PB sites -> {pb_errs} conflicts")
 
 assert errs == 0, f"AUDIT FAILED with {errs} conflicts!"
-print("\nMAIN_CONTROL_C2_V2 BUILD + 70x60 ICON CHECK + HOST TESTS + .RELA.DYN + DUAL-DEPLOY + FULL CROSS-MODULE AUDIT PASSED 100%!")
+print("\nMAIN_CONTROL_C2_V2 BUILD + 70x60 ICON CHECK + HOST TESTS + .RELA.DYN + FULL CROSS-MODULE AUDIT PASSED 100%!")

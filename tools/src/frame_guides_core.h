@@ -33,19 +33,32 @@ typedef unsigned char      fg_u8;
 #define FG_PHI_INV        618034ULL
 #define FG_PHI_COMP       381966ULL
 
+/* Open Gate / CinemaScope mode encodings passed into fg_compute_active_viewport / fg_render_offbitmap */
+#define FG_OG_MODE_OFF_16_9   0u /* Stock 16:9 Movie */
+#define FG_OG_MODE_4K_3_2     1u /* 4K 3:2 Open Gate */
+#define FG_OG_MODE_57K_3_2    2u /* 5.7K 3:2 Open Gate */
+#define FG_OG_MODE_69K_240    3u /* 6.9K 2.40:1 CinemaScope */
+#define FG_OG_MODE_57K_240    4u /* 5.7K 2.40:1 CinemaScope */
+#define FG_OG_MODE_4K_240     5u /* 4K 2.40:1 CinemaScope */
+#define FG_OG_MODE_4_3_PAL    6u /* PAL 5.7K 4:3 Open Gate */
+#define FG_OG_MODE_SCOPE120P  7u /* Wave 22 2.40:1 CinemaScope 120p/100p */
+
 /* Leaf 1: Cinema Frame Guides (0x05a59068, didx=0x42c, grp=1055, rows 3209..3220) */
 typedef enum {
     FG_MODE_OFF           = 0,  /* 3209: Off */
-    FG_MODE_239_SCOPE     = 1,  /* 3210: 2.39:1 Scope */
+    FG_MODE_240_SCOPE     = 1,  /* 3210: 2.40:1 Scope (exact 12:5) */
+    FG_MODE_239_SCOPE     = 1,  /* legacy alias for 2.40:1 Scope */
     FG_MODE_185_CINEMA    = 2,  /* 3211: 1.85:1 Cinema */
     FG_MODE_16_9          = 3,  /* 3212: 16:9 Broadcast */
     FG_MODE_16_9_AND_9_16 = 4,  /* 3213: 16:9 + 9:16 Dual */
-    FG_MODE_239_AND_9_16  = 5,  /* 3214: 2.39 + 9:16 Dual */
-    FG_MODE_239_AND_4_5   = 6,  /* 3215: 2.39 + 4:5 Dual */
-    FG_MODE_16_9_AND_4_5  = 7,  /* 3216: 16:9 + 4:5 Dual */
+    FG_MODE_240_AND_9_16  = 5,  /* 3214: 2.40 + 9:16 Dual */
+    FG_MODE_239_AND_9_16  = 5,  /* legacy alias */
+    FG_MODE_240_AND_4_5   = 6,  /* 3215: 2.40 + 4:5 Dual */
+    FG_MODE_239_AND_4_5   = 6,  /* legacy alias */
+    FG_MODE_65_24_XPAN    = 7,  /* 3216: 65:24 XPAN (full blackout capable) */
     FG_MODE_9_16_VERT     = 8,  /* 3217: 9:16 Vertical (+ 90% safe) */
     FG_MODE_4_5_PORTRAIT  = 9,  /* 3218: 4:5 Portrait (+ 90% safe) */
-    FG_MODE_THIRDS        = 10, /* 3219: Rule of Thirds (full active viewport) */
+    FG_MODE_1_1_SQUARE    = 10, /* 3219: 1:1 Square (medium-format blackout capable) */
     FG_MODE_ACTION_TITLE  = 11, /* 3220: 90% Action + 80% Title Safe + Thirds */
 } fg_mode_t;
 

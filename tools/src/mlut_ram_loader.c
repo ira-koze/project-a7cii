@@ -304,6 +304,14 @@ static int pb_make_block(void) {
     if (code_ok && data_ok) {
         words[0] = pb_lo; words[1] = (u64)data;
         if (pb_wr((u64)code, pb_block, PB_BLOCK_BYTES) && pb_wr((u64)code + 8, words, 16) && pb_block_ok((u64)code)) {
+#ifdef PB_OFF_SCOPE_OVERRIDE
+            /* Wave 23B Tier A: Publish scope_peer header at data + 0x0600 immediately at L37 load time
+             * so Cinema Scopes Custom Key works even before the user ever opens Monitor LUT menu! */
+            struct { u32 magic; u32 ver; u64 fn_va; u32 act; u32 bid; } sp = {
+                0x50534C4Du, 1u, (u64)code + PB_OFF_SCOPE_OVERRIDE, 0u, 0xFFFFFFFFu
+            };
+            (void)pb_wr((u64)data + 0x0600UL, &sp, sizeof sp);
+#endif
             pb_block_at = (u64)code;
             puts_("block made at "); pb_x((u64)code); puts_(" (code, read+execute, "); putnum((i64)len); puts_(" bytes), data page ");
             pb_x((u64)data); puts_(" (read+write); written and read back\n");

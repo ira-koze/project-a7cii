@@ -94,8 +94,8 @@ CUSTOM_PINS = {
     # Wave 19b: Hardened Read-Only Screen Grabber L31 (VM_IO direct_vmio fallback + exact CT6 trailer + USB sysmode=4 PRC probe)
     (31, "screen_grab_c2_v1"):         "a8e3a9918270a0b6f4bc28c53e4f0260f0cab4d37e4aa41ba90900de848d5c1e",
     # Wave 14.1 (#278): Cave 2 0x09be00..0x09c090 cross-codec open_fmt/reopen_flag/reopen_open_pending (+0x459f28) + Hook #23 RecvCallbackDecOpenComplete (0x103740) + state-8 INTERNAL_PAUSE EOF reopen fix + 0x10c9a8 720p 24.00p sp=0x34->0x11 fix + zero-wedge No-Proxy recovery
-    (19, "play57proxy_c2_v2"):         "78a12109976808123f824567b6d328f2372ef730390afdf851922835f5ed78f4",
-    (20, "play57proxy_c2_v2"):         "0cb1784cd4b68e53a67a9d16e7597db77841fd065f18566fd405c1543861df6a",
+    (19, "play57proxy_c2_v2"):         "5b869e7676550cdc01a218e5c966612c4778f453bd3ca33966effc278631c8b6",
+    (20, "play57proxy_c2_v2"):         "7187eb7d09424d5152b9ef1d4574c9405b79ec6a14dd2d384b4ac091eeca17c3",
     (16, "og57cp_safe_c2_v2"):           "e64ff3f1325fbdd77632afbf28ea7e72442956d54af56563b4f7f4252f5cf0cd",
     (17, "og57cp_safe_c2_v2"):           "fd1f7ff86c76f70acfd0404d885dc2a76aaecd32312dd67b4e3f307973c8fdbd",
     (16, "og57cp_safe_pal_c2_v2"):       "8381bf76132bd5f6aeec841157061d0f4b803301ade6fb45a6ef695bc8cc7b0a",
@@ -123,8 +123,8 @@ CUSTOM_PINS = {
     (19, "ogfile5760x4224_proxy_c2_v1"): "07c00b06f4d48f02197568531b61c669995444fa63d528a6e82e43db937407e3",
     (20, "ogfile5760x4224_proxy_c2_v1"): "46993b2ec428dc02c5c118df5a1f8cd36d3d6b221eb2e969e6b1e0d27b89494f",
     # Wave 19 (#344 F-01): Shutter Angle v22 — zero-busy async exit convergence (pending_exit_ang @ appFw+0x804a37c, 0 flush_busy drives, 24,525/24,525 chaos PASS)
-    (19, "shutter_dial_c2_v22"):         "8248399917f6054573d0d3692ff653c42c008c64adf5dac5a8abb7446c2b5416",
-    (20, "shutter_dial_c2_v22"):         "60afd644aea05a55865bc1a0525f5f86f124c84be522d2432e0db73139d70db8",
+    (19, "shutter_dial_c2_v22"):         "26dfcdd6f7bab24c8def0e3f1939c464664cd5515fca9dffb5cf44965db64aca",
+    (20, "shutter_dial_c2_v22"):         "094ab8ecd11d86f8753fe0d153a95bf883e7904ae18a1bbc64108a61f912bd5a",
     (19, "fx3_pack_c2_v3"):              "15e7ba227ce412ecd9e86072115022d33188e071f1d508450d3e974797dd3a72",
     (20, "fx3_pack_c2_v3"):              "7cbdc781c2d343e1f27212479c5a5042000633d9cf5e2cd5b799e5422556371e",
     (19, "big6_home_c2_v2"):             "107b82e864d81ccb6c5c8fd897d325281b85cf3e38cb75b5924bc82e29e3da61",
@@ -134,8 +134,8 @@ CUSTOM_PINS = {
     # Wave 12 Track 1 (#231): Cine EI Peaking coring Tramp3 fixed (step wire_level DOWN, never touch mag_key)
     (19, "cineei_ui_c2_v4"):             "b95f500175003fa7f52044a94b3f9ad7be9f5ddc480eaa0616cb64bfdd842578",
     (20, "cineei_ui_c2_v4"):             "9a07abdd17803a631a1332771731da9b9619271d183514a96b673a7ff69031e3",
-    (19, "main_control_c2_v2"):          "4838cb012592282066172f9e03992f9f742f28d02eee87d0f81bc7638efe0664",
-    (20, "main_control_c2_v2"):          "3c93a6d833f317d6e22ec1488e8e300f980e81f9167712c80b6ac878c3d9445a",
+    (19, "main_control_c2_v2"):          "2aaf179f82b94b40b8be1e3cf2a34c9155f398d9935e4b7b90035b8891516f87",
+    (20, "main_control_c2_v2"):          "0b068f4937a1999cb086607a8744edf91f1611be1f5bd0b4464d05a79a7123dc",
     (19, "sleeper_pack_c2_v1"):          "500a35329a5ebf1383f766be5b4034eace76888bbdfb968b772de9b86e05e431",
     (20, "sleeper_pack_c2_v1"):          "b64dd45e7742755dfbce4ed24ac24f7ea1200c00fb19814fe0cfe360381cde50",
     (19, "battery_ui_c2_v1"):            "48294d631396f4dab09ca90656a3d9f79ee0af9d38390eb08bf0cca32b333f12",
@@ -147,13 +147,13 @@ CUSTOM_PINS = {
     (19, "frontier_cinema_c2_v1"):       "4a379859649308bd0e0786d1714dd5e56b51c96f18fb96f482982a114b8a8ac4",
     (20, "frontier_cinema_c2_v1"):       "36f0651f0276da7393c2b0e7654739880f3a48cb9b635d0eb732f6fc56c1f51d",
     # Wave 19 (#350): 11-Mode Cinema Scopes OSD v3 — pinned e_avail=0x50 (page_delta=0) + EVF margin_b=80 (0px HUD collision)
-    (36, "scope_osd_c2_v1"):             "7e6e4c1e93e0e2d80a07d21aeb65c8f2aee3a31fa17fac368ede366e4d84b3d7",
-    (37, "scope_osd_c2_v1"):             "5b633e94b886f3fd1afa8d55cbe0f9f121f145a5511c9aa24bbf6498b89d93a2",
-    (38, "scope_osd_c2_v1"):             "5cfafce96857dac1472d9c8628b061088dd1cc1e49f82d8754f75df91a038a2c",
+    (36, "scope_osd_c2_v1"):             "64abe44374cb8a60e8ed74b6da26d9e9c0488a9241140f52260243a158c2695e",
+    (37, "scope_osd_c2_v1"):             "be801593c8b4536a68add7b5278a05079208ae8c4355afae9d2ca2f15b9fe4a7",
+    (38, "scope_osd_c2_v1"):             "eb6ad2f3934e7eaf7dd1cb2fa81dcc0948582a55013f9c3fba20e534c1f5b8ce",
     # Wave 15.2 (#320): Master 23-Grid Composition Atlas, Dual-Aspect Cinema Frame Guides & NEON Matte (Leaf 3 0x166/0x05a86b50: 23 native exclusive rows 1188..1210, 0x02160094/95 CK)
-    (36, "frame_guides_c2_v1"):          "6fbf4e7cc3e7b4367ee163af63ce24ca7b74cc51018b47be05d81238d3206fbf",
-    (37, "frame_guides_c2_v1"):          "0037eaf1ece4bc0c8dfaaae4838c131476b625a7a5019f2a8697c5336ee320ad",
-    (38, "frame_guides_c2_v1"):          "05c9ce47f56a41132b62dccf6f2ec7d7b8d964b022918a06b6401acd23e7832d",
+    (36, "frame_guides_c2_v1"):          "632de9d831fb9d08d4c0882cca8b1237a54b1a7803f34632e4bb579902422b53",
+    (37, "frame_guides_c2_v1"):          "35f3aa06e31597ef022063bd48d3fe5e67610a5b7bd77ecae66000776c58407f",
+    (38, "frame_guides_c2_v1"):          "0b4104f9f2fb6a2ef7d6da34bec0d81a81f6b01efba3017f8506e322d56be9db",
     (19, "bitrate_4k_pro_c2_v1"):        "5669937106df0325c4ed9c36f779a282950dd0f1deca4adf5d2b615c2433724b",
     (20, "bitrate_4k_pro_c2_v1"):        "24380801addf748ee27d35931e0e363b97304cd560fca6c36ba90bdbbb4c3a4e",
     # Wave 12 Track 3 (#233): 6-Mode Live Open Gate + mode-independent 5.7K/6.9K MP4 parser + 0 runtime .text Line B writes
@@ -224,9 +224,9 @@ CUSTOM_PINS = {
     (37, "pixel_shift_c2_v1"):           "18ca01884c69970a256fac58ac0c25e348d0a1c620f717c5628ac8652490dd66",
     (38, "pixel_shift_c2_v1"):           "78c18005f879a637e2d6dec259c5e96d12029a61f045a194d6accc900e3fe2ba",
     # Wave 19 (#362): Zero-Lag 60fps Hardware 3D-MLUT v2 — 5 instant zero-USB built-ins + 16-slot volatile mmap pool (100% Wave 15 USB ABI compat)
-    (36, "mlut_ram_c2_v1"):              "ec3a73d8d170eb689914d314959d26f207a3a90ea32099c0de072d99a8b014b0",
-    (37, "mlut_ram_c2_v1"):              "50f717212889966e71e85e438ef17d18f4dbf1c2285674be8d0c177bff24668b",
-    (38, "mlut_ram_c2_v1"):              "7d29bd7bc185643a8190ea34e193862ce6204bc42e47b29768370d98c85b9c7c",
+    (36, "mlut_ram_c2_v1"):              "b53db1c59f030f6b31b6c670963a26f070ef27f77ce4000eacf9c2391bcc7bc3",
+    (37, "mlut_ram_c2_v1"):              "75459013a78afb497481993bc1c7e0cce1893a7033402bfe8031cabf6c83ca90",
+    (38, "mlut_ram_c2_v1"):              "570d6202ae65d90daa86ff4c80e6f8c60abb30332b2eb83d950d970db435d192",
     # Wave 19 (#344 F-05..08/10/18): 1:1 Standby Punch-In + Focus Rack — lv_armed HUD, Dekker SEQ_CST CAS, live punch_active, 0ms AF-C/AF-S pre-flight, 0 Playback>Image Jump leak
     (36, "focus_rack_c2_v1"):            "3b3052af59d027414383da9ed0b61792b24358c0068ddc780e3a25d32c93f07f",
     (37, "focus_rack_c2_v1"):            "40414390eb8109a169689e3c50afeed0f72606d48e1b99eee310b40880224cb0",
@@ -280,8 +280,8 @@ CUSTOM_PINS = {
     (19, "precap_ui_c2_v1"):             "76a960b482ada19fad7752f9ae1ceaa5a2af760d9cdfb4b6951fe8778fdb1a87",
     (20, "precap_ui_c2_v1"):             "5ce06942fb35c44d323d68885e21cbd453324df0a72ba799badfbda98ff026a2",
     # Wave 22: Opt-In Lab R&D Non-Licensed 100.00% FF 2x2-Binned 2.40:1 CinemaScope @ 119.88p / 100.00p (Stock FREE XAVC S HD 120p/100p, 0 LICENSE_TYPE_4K120P)
-    (16, "scope120p_cp_c2_v1"):          "ac7d080d5f00e4de34a6cdb0b424a7fd3fa6650b9a8c196fce0da6333e4e24ca",
-    (17, "scope120p_cp_c2_v1"):          "9c8682d8b322e890437c1e6a44ee0892c7564d6cec0455a5657b8b146b21cf8d",
+    (16, "scope120p_cp_c2_v1"):          "4b9a5d113413f0999bf74a2f7b65314d0d443727146c56550209d47cb50cfcee",
+    (17, "scope120p_cp_c2_v1"):          "66c442094fc9727a5db84ea8109c67663ad874a8fa80bb261971da77dca1b156",
     (19, "scope120p_file_c2_v1"):        "dec067276ee30709f886cd5ecb796b6e2007704882c04b4fb213d7c3990efcb4",
     (20, "scope120p_file_c2_v1"):        "6f6f6579bb3f6654cc93df44f2c50b112992ed78fc2ac08546e82dde5aafa9cf",
 }

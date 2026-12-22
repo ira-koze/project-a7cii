@@ -20,16 +20,14 @@ Checks:
 from __future__ import annotations
 
 import math
+import os
 import struct
 import sys
 from pathlib import Path
 
-import os
-
 TOOLS_DIR = Path(__file__).resolve().parent.parent
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(TOOLS_DIR.parent)))
+MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(TOOLS_DIR.parent))).resolve()
 sys.path.insert(0, str(TOOLS_DIR))
-sys.path.insert(0, str(MOD_ROOT / "wave15_staging" / "mlut_usb"))
 import ipsx_cube_compiler as ic  # noqa: E402
 
 # Published Sony S-Gamut3.Cine (D65) -> ITU-R BT.709 (D65) exact linear 3x3 matrix

@@ -1645,6 +1645,69 @@ html, body {
   gap: 4px;
 }
 
+/* ── DISCLAIMER CALLOUT & FOOTER ────────────────────────────────────────── */
+
+.disclaimer-box {
+  margin: 0 0 14px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--amber-dim);
+  border: 1px solid var(--amber-border);
+}
+
+.disclaimer-title {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--amber-bright);
+}
+
+.disclaimer-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.hub-footer {
+  position: relative;
+  z-index: 1;
+  border-top: 1px solid var(--hairline);
+  background: rgba(7, 9, 14, 0.72);
+  margin-top: 8px;
+}
+
+.hub-footer-inner {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 12px 20px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.footer-disclaimer {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  max-width: 1080px;
+}
+
+.footer-warn-label {
+  color: var(--amber-bright);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  margin-right: 6px;
+}
+
 .toast {
   position: fixed;
   right: 20px;

@@ -1,6 +1,7 @@
 /*
  * main_control_v2.c — Pure, stateless Main Control, Icon & Custom Key hooks for Sony ILCE-7CM2 (a7C II Ver. 2.01)
- * RX code cave: 0x1657300..0x16575ff (768 B budget, ZERO .data, ZERO .bss, 100% PC-relative / ASLR-safe).
+ * RX code cave: 0x1657300..0x16573df (224 B budget — strictly before markers_og_c2_v1 Slice A @ 0x16573e0,
+ * ZERO .data, ZERO .bss, 100% PC-relative / ASLR-safe, 0 ADRP, 0 LSE).
  *
  * Hook 1 (0x1b60750: blr x0 -> bl main_desc_cond_tramp inside Main 1/2 builder 0x1b606f0):
  *   - Descriptor [13] (idx_x8 == 13*8, repurposed dead ND Filter -> Shutter Mode on Main 1 slot (1,3)):
@@ -23,14 +24,23 @@
  *   - All other events: tail-call appfw_orig_ev_to_mid(util, ev).
  *
  * Hook 3 (0x1b63950: ldr w20, [x0, #0x60] -> bl main_leaf_icon_tramp inside leaf_icon_impl 0x1b6393c):
- *   - Supplies crisp native 70x60 Aspect/Frame icon (0x02004879) for De-Squeeze Display (mid=0x414)
- *     when leaf+0x60 == 0xffffffff, with ZERO bytes written inside dsqmenu_c2_v1's guarded leaf!
- *   - Supplies crisp native 70x60 3D Multi-Plane Scope/Graph Grid icon (0x02002f7b, dead Pixel Shift leaf)
- *     for Cinema Scopes (mid=0x415) when leaf+0x60 == 0xffffffff, with ZERO bytes written inside
- *     scope_osd_c2_v1's guarded leaf!
+ *   - Supplies distinct, visually verified 70x60 Sony icons for all 11 iconless (leaf+0x60 == 0xffffffff)
+ *     Cinema Lab leaves with ZERO bytes written inside any peer's guarded leaf:
+ *       * De-Squeeze Display  (mid=0x414) -> 0x02004879 (Aspect Marker frame)
+ *       * Cinema Scopes       (mid=0x415) -> 0x02001d05 (Metering Mode reticle — distinct from Pixel Shift 0x02002f7b!)
+ *       * FF 4K 60p           (mid=0x434) -> 0x02003b52 (Rec Frame Rate)
+ *       * Cinema Frame Guides (mid=0x41f) -> 0x02002f73 (Marker Display crosshairs)
+ *       * Frame Guide Matte   (mid=0x421) -> 0x02000de8 (Aspect Ratio matte frames)
+ *       * Monitor LUT         (mid=0x25a) -> 0x02003b43 (Select LUT)
+ *       * Focus Rack A-B      (mid=0x255) -> 0x02002396 (AF Transition Speed)
+ *       * Film Recipes        (mid=0x422) -> 0x02002290 (Creative Look)
+ *       * Pano Crop (XPAN)    (mid=0x0d3) -> 0x0200483f (Crop frame)
+ *       * Stills FX           (mid=0x143) -> 0x02000de0 (Picture Effect FX)
+ *       * Cinema HUD          (mid=0x278) -> 0x0200485b (Select Finder/Monitor HUD)
  */
 
 typedef unsigned char      u8;
+typedef unsigned short     u16;
 typedef unsigned int       u32;
 typedef unsigned long long u64;
 
@@ -51,21 +61,74 @@ extern u32 appfw_orig_ev_to_mid(void *util, u32 ev);
 
 #define MID_DESQUEEZE        0x414u
 #define MID_CINEMA_SCOPES    0x415u
+#define MID_FF60P            0x434u
+#define MID_FRAME_GUIDES     0x41fu
+#define MID_GUIDE_MATTE      0x421u
+#define MID_MONITOR_LUT      0x25au
+#define MID_FOCUS_RACK       0x255u
+#define MID_FILM_RECIPES     0x422u
+#define MID_PANO_CROP        0x0d3u
+#define MID_STILLS_FX        0x143u
+#define MID_CINEMA_HUD       0x278u
+
 #define ICON_MISSING         0xffffffffu
-#define ICON_DESQUEEZE_70X60 0x02004879u /* Verified 70x60 Aspect/Frame icon in image_02_32_IPSX.uxc */
-#define ICON_SCOPES_70X60    0x02002f7bu /* Visually verified 70x60 3D Multi-Plane Scope/Graph Grid icon in image_01_32_IPSX.uxc (wordless, vis9=0 on a7C II) */
+#define ICON_BASE_HI         0x02000000u
+#define ICON_DESQUEEZE_70X60 0x02004879u /* Verified 70x60 Aspect Marker frame in image_02_32_IPSX.uxc */
+#define ICON_SCOPES_70X60    0x02001d05u /* Verified 70x60 wordless Metering Mode reticle in image_00_32_IPSX.uxc (distinct from Pixel Shift 0x02002f7b & Audio 0x02002f72!) */
+
+typedef struct {
+    u16 mid;
+    u16 ic_lo;
+} leaf_icon_map_t;
+
+/* Compact 44 B read-only table inside RX cave (all Sony 70x60 icons share 0x0200xxxx prefix) */
+__attribute__((used, section(".rodata.icon_tbl")))
+static const leaf_icon_map_t CINEMA_LAB_ICONS[11] = {
+    { MID_DESQUEEZE,    0x4879u }, /* De-Squeeze Display  -> Aspect Marker frame   (image_02) */
+    { MID_CINEMA_SCOPES,0x1d05u }, /* Cinema Scopes       -> Metering Mode reticle (image_00) */
+    { MID_FF60P,        0x3b52u }, /* FF 4K 60p           -> Rec Frame Rate        (image_01) */
+    { MID_FRAME_GUIDES, 0x2f73u }, /* Cinema Frame Guides -> Marker Display frame  (image_01) */
+    { MID_GUIDE_MATTE,  0x0de8u }, /* Frame Guide Matte   -> Aspect Ratio frames   (image_00) */
+    { MID_MONITOR_LUT,  0x3b43u }, /* Monitor LUT         -> Select LUT            (image_01) */
+    { MID_FOCUS_RACK,   0x2396u }, /* Focus Rack A-B      -> AF Transition Speed   (image_01) */
+    { MID_FILM_RECIPES, 0x2290u }, /* Film Recipes        -> Creative Look         (image_01) */
+    { MID_PANO_CROP,    0x483fu }, /* Pano Crop (XPAN)    -> Crop frame            (image_02) */
+    { MID_STILLS_FX,    0x0de0u }, /* Stills FX           -> Picture Effect FX     (image_00) */
+    { MID_CINEMA_HUD,   0x485bu }, /* Cinema HUD          -> Select Finder/Monitor (image_02) */
+};
 
 #ifndef HOST_TEST
 __attribute__((naked, section(".text.entry_cond_tramp")))
 void main_desc_cond_tramp(void) {
     __asm__ volatile(
-        "mov x1, x22\n"
-        "b   main_desc_cond_hook\n"
+        "cmp  x22, #0x68\n"
+        "b.eq 1f\n"
+        "cmp  x22, #0x228\n"
+        "b.eq 1f\n"
+        "cmp  x22, #0xf0\n"
+        "b.eq 2f\n"
+        "cmp  x22, #0x208\n"
+        "b.eq 2f\n"
+        "br   x0\n"
+        "1:\n"
+        "str  x30, [sp, #-16]!\n"
+        "bl   appfw_cond_flex\n"
+        "cmp  x22, #0x68\n"
+        "b    3f\n"
+        "2:\n"
+        "str  x30, [sp, #-16]!\n"
+        "bl   appfw_cond_gamma_assist\n"
+        "cmp  x22, #0xf0\n"
+        "3:\n"
+        "cset w8, eq\n"
+        "tst  w0, #0xff\n"
+        "cset w0, ne\n"
+        "eor  w0, w0, w8\n"
+        "ldr  x30, [sp], #16\n"
+        "ret\n"
     );
 }
-#endif
-
-__attribute__((section(".text.entry_cond_hook")))
+#else
 u8 main_desc_cond_hook(cond_fn_t orig_cond, u64 idx_x8) {
     if (idx_x8 == MAIN_DESC_SHUTTER_MODE_M1_OFF) {
         return (u8)(appfw_cond_flex() == 0u);
@@ -81,6 +144,7 @@ u8 main_desc_cond_hook(cond_fn_t orig_cond, u64 idx_x8) {
     }
     return orig_cond();
 }
+#endif
 
 __attribute__((section(".text.entry_ev_to_mid")))
 u32 main_ev_to_mid_hook(void *util, u32 ev) {
@@ -94,26 +158,34 @@ u32 main_ev_to_mid_hook(void *util, u32 ev) {
 __attribute__((naked, section(".text.entry_icon_tramp")))
 void main_leaf_icon_tramp(void) {
     __asm__ volatile(
-        "ldr  w0, [x0, #0x60]\n"
-        "mov  w1, w21\n"
-        "stp  x29, x30, [sp, #-16]!\n"
-        "bl   main_leaf_icon_hook\n"
-        "mov  w20, w0\n"
-        "ldp  x29, x30, [sp], #16\n"
+        "ldr  w20, [x0, #0x60]\n"
+        "cmn  w20, #1\n"
+        "b.ne 2f\n"
+        "adr  x8, CINEMA_LAB_ICONS\n"
+        "mov  w9, #11\n"
+        "1:\n"
+        "ldr  w10, [x8], #4\n"
+        "cmp  w21, w10, uxth\n"
+        "b.eq 3f\n"
+        "subs w9, w9, #1\n"
+        "b.ne 1b\n"
+        "2:\n"
+        "ret\n"
+        "3:\n"
+        "lsr  w20, w10, #16\n"
+        "orr  w20, w20, #0x02000000\n"
         "ret\n"
     );
 }
-#endif
-
-__attribute__((section(".text.entry_icon_hook")))
+#else
 u32 main_leaf_icon_hook(u32 leaf_icon, u32 mid) {
     if (leaf_icon == ICON_MISSING) {
-        if (mid == MID_DESQUEEZE) {
-            return ICON_DESQUEEZE_70X60;
-        }
-        if (mid == MID_CINEMA_SCOPES) {
-            return ICON_SCOPES_70X60;
+        for (u32 i = 0u; i < (u32)(sizeof(CINEMA_LAB_ICONS) / sizeof(CINEMA_LAB_ICONS[0])); i++) {
+            if ((u32)CINEMA_LAB_ICONS[i].mid == mid) {
+                return ICON_BASE_HI | (u32)CINEMA_LAB_ICONS[i].ic_lo;
+            }
         }
     }
     return leaf_icon;
 }
+#endif

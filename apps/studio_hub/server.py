@@ -923,12 +923,28 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return None, "JSON object expected.", int(HTTPStatus.BAD_REQUEST)
             return parsed, None, int(HTTPStatus.OK)
 
+        def _drain_request_body(self, max_bytes: int = MAX_CUBE_BODY_BYTES) -> None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return
+            try:
+                length = int(raw_len)
+            except ValueError:
+                return
+            if 0 < length <= max_bytes:
+                try:
+                    self.rfile.read(length)
+                except OSError:
+                    pass
+
         def _check_mutating_auth(self) -> bool:
             if not _is_loopback_origin(self.headers.get("Origin")):
+                self._drain_request_body()
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
                 return False
             token = self.headers.get("X-Hub-Token")
             if not runtime.verify_token(token):
+                self._drain_request_body()
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid session token."})
                 return False
             return True

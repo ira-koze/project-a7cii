@@ -440,6 +440,17 @@ static void pb_run(void) {
             puts_(" pg="); putnum(dw[14] >> 16); puts_(","); putnum(dw[14] & 0xffffu);
             puts_(" "); putnum(dw[15] >> 16); puts_("x"); putnum(dw[15] & 0xffffu);
             puts_(" wake="); putnum(dw[17]);
+#ifdef PB_DATA_WORDS
+            {
+                u32 dwx[PB_DATA_WORDS];
+                if (pb_rd(dp, dwx, sizeof dwx)) {
+                    puts_("\ndata words:");
+                    for (u32 i = 0; i < PB_DATA_WORDS; i++) {
+                        puts_(" "); pb_x(dwx[i]);
+                    }
+                }
+            }
+#endif
         }
         puts_("\n");
     } else {

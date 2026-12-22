@@ -624,9 +624,62 @@ int main(void) {
     cur_st = 1U;
     CHECK(reopen_on_decopen_cmp_starts_reader(&g_rst, &cur_st) == 1, "T21b C4076 cold DecOpenComplete passes!");
 
+    /* Test 22 (Wave 23B P1-03): Exact aspect classification (4:3, 3:2, 16:9, 2.00:1, 2.40:1)
+     * + 'hev1' FourCC (0x31766568) probing + 2048 B moov chunk straddling! */
+    /* 22a: 5760x4320 (4:3 PAL Open Gate, hev1!) + 1280x720 proxy -> redirects & publishes PB_ASPECT_4_3 (0x50420304) */
+    vfs_reset();
+    vfs_add_mp4("a:/M4ROOT/CLIP/C4300.MP4", 0x68657631U, 5760, 4320, 1, 256, 2036); /* straddles 2048B boundary! */
+    vfs_add_mp4("a:/M4ROOT/SUB/C4300S03.MP4", 0x68657631U, 1920, 1080, 0, 128, 64); /* hev1 proxy -> codec=1 */
+    memset(&p, 0, sizeof(p));
+    set_str(&p.main_path, "a:/M4ROOT/CLIP/C4300.MP4");
+    p.has_proxy = 0; p.video_codec = 0; p.gop_struct = 1;
+    og_proxy_redirect(&p);
+    CHECK(strcmp(p.main_path.ptr, "a:/M4ROOT/SUB/C4300S03.MP4") == 0, "T22a 5760x4320 4:3 redirected to S03");
+    CHECK(p.video_codec == 1 && p.gop_struct == 0, "T22a hev1 proxy detected as HEVC (codec=1)");
+    CHECK(g_last_pb_aspect == PB_ASPECT_4_3, "T22a 5760x4320 publishes PB_ASPECT_4_3 (0x50420304)");
+    CHECK(g_open_count == g_close_count && g_open_count == 2, "T22a no fd leak");
+
+    /* 22b: 5760x3840 (3:2 OG, hev1) -> PB_ASPECT_3_2 (0x50420203) */
+    vfs_reset();
+    vfs_add_mp4("a:/M4ROOT/CLIP/C3200.MP4", 0x68657631U, 5760, 3840, 1, 128, 4092); /* multi-2048B chunk scan */
+    vfs_add_mp4("a:/M4ROOT/SUB/C3200S03.MP4", 0x61766331U, 1280, 720, 0, 64, 32);
+    memset(&p, 0, sizeof(p));
+    set_str(&p.main_path, "a:/M4ROOT/CLIP/C3200.MP4");
+    og_proxy_redirect(&p);
+    CHECK(strcmp(p.main_path.ptr, "a:/M4ROOT/SUB/C3200S03.MP4") == 0, "T22b 5760x3840 hev1 redirected");
+    CHECK(g_last_pb_aspect == PB_ASPECT_3_2, "T22b 5760x3840 publishes PB_ASPECT_3_2 (0x50420203)");
+
+    /* 22c: 3840x1920 (2.00:1 Univisium, hev1) -> native playback, PB_ASPECT_2_1 (0x50420102), NOT 2.40:1! */
+    vfs_reset();
+    vfs_add_mp4("a:/M4ROOT/CLIP/C2000.MP4", 0x68657631U, 3840, 1920, 0, 128, 48);
+    memset(&p, 0, sizeof(p));
+    set_str(&p.main_path, "a:/M4ROOT/CLIP/C2000.MP4");
+    p.video_codec = 1;
+    og_proxy_redirect(&p);
+    CHECK(strcmp(p.main_path.ptr, "a:/M4ROOT/CLIP/C2000.MP4") == 0, "T22c 3840x1920 native (<=4096)");
+    CHECK(g_last_pb_aspect == PB_ASPECT_2_1, "T22c 3840x1920 publishes PB_ASPECT_2_1 (0x50420102, NOT 2.40:1!)");
+
+    /* 22d: 6912x2880 (2.40:1) & 3840x2160 (16:9) & direct mp4_probe_video on hev1 */
+    vfs_reset();
+    vfs_add_mp4("a:/M4ROOT/CLIP/C2400.MP4", 0x68657631U, 6912, 2880, 1, 128, 64);
+    vfs_add_mp4("a:/M4ROOT/SUB/C2400S03.MP4", 0x68657631U, 1920, 1080, 0, 64, 32);
+    vfs_add_mp4("a:/M4ROOT/CLIP/C1609.MP4", 0x68657631U, 3840, 2160, 0, 64, 32);
+    uint32_t pr_hev1 = mp4_probe_video("a:/M4ROOT/CLIP/C2400.MP4");
+    CHECK(MP4_PROBE_W(pr_hev1) == 6912U && MP4_PROBE_H(pr_hev1) == 2880U && MP4_PROBE_CODEC(pr_hev1) == 1U,
+          "T22d mp4_probe_video decodes hev1 6912x2880 codec=1");
+    memset(&p, 0, sizeof(p));
+    set_str(&p.main_path, "a:/M4ROOT/CLIP/C2400.MP4");
+    og_proxy_redirect(&p);
+    CHECK(g_last_pb_aspect == PB_ASPECT_24_1 && p.video_codec == 1U, "T22d 6912x2880 publishes PB_ASPECT_24_1");
+    memset(&p, 0, sizeof(p));
+    set_str(&p.main_path, "a:/M4ROOT/CLIP/C1609.MP4");
+    og_proxy_redirect(&p);
+    CHECK(g_last_pb_aspect == PB_ASPECT_16_9, "T22d 3840x2160 hev1 publishes PB_ASPECT_16_9");
+    CHECK(g_open_count == g_close_count, "T22d no fd leak");
+
     vfs_reset();
     if (g_fails == 0) {
-        printf("ALL PLAY57PROXY_V2 HOST UNIT TESTS PASSED (21/21 suites, 0 failures)!\n");
+        printf("ALL PLAY57PROXY_V2 HOST UNIT TESTS PASSED (22/22 suites, 0 failures)!\n");
         return 0;
     }
     fprintf(stderr, "FAILED: %d assertions failed\n", g_fails);

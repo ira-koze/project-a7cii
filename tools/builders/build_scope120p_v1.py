@@ -725,7 +725,7 @@ def compile_thumb_driver():
         "tramp_cc_head", "tramp_cc_zaf", "tramp_dfe_get", "tramp_dfe_ptr",
         "tramp_sel_120p", "tramp_sel_60p_a", "tramp_sel_60p_b", "tramp_sel_60p_c",
         "tramp_rate_cls", "tramp_conv1", "tramp_conv2", "tramp_chk4bea",
-        "tramp_syncrc_120p", "tramp_yc_120p", "tramp_scaler_120p", "tramp_aspect_120p",
+        "tramp_syncrc_120p", "tramp_yc_120p", "tramp_scaler_120p", "tramp_aspect_120p", "tramp_flow_120p",
     ]
     ld_drv  = W22_DIR / "_tmp_s120_drv.ld"
     drv_c_o = W22_DIR / "_tmp_s120_drv_c.o"
@@ -757,6 +757,7 @@ sym_yc_4k_case        = 0x004be71d;
 sym_yc_hd_cont        = 0x004be765;
 sym_scaler_cont       = 0x004c0e1d;
 sym_aspect_call       = 0x00b392a5;
+sym_flow_120p_cont    = 0x004c098b;
 SECTIONS {{
     . = 0x{DRV_RX_BASE:08x};
     .text : {{
@@ -985,6 +986,7 @@ def build_cp_module() -> dict:
         (0x004BE75C, bytes.fromhex("43f23010c0f2a510"), enc_b_w_t4(0x004BE75C, syms["tramp_yc_120p"]) + enc_t16(0xBF00) * 2),
         (0x004C0E14, bytes.fromhex("43f2a432c0f2a512"), enc_b_w_t4(0x004C0E14, syms["tramp_scaler_120p"]) + enc_t16(0xBF00) * 2),
         (0x004D4DB6, bytes.fromhex("64f275f2"),         enc_bl_t1 (0x004D4DB6, syms["tramp_aspect_120p"])),
+        (0x004C0986, bytes.fromhex("41f22913"),         enc_b_w_t4(0x004C0986, syms["tramp_flow_120p"])),
     ]
 
     word_map, word_order = {}, []
@@ -1010,6 +1012,7 @@ def build_cp_module() -> dict:
         (0x004D4430, rd(0x004D4430, 16)), (0x004D4DBC, rd(0x004D4DBC, 16)),
         (0x004BE71C, rd(0x004BE71C, 16)), (0x004BE764, rd(0x004BE764, 16)),
         (0x004C0E04, rd(0x004C0E04, 16)), (0x004C0E1C, rd(0x004C0E1C, 16)),
+        (0x004C098C, rd(0x004C098C, 16)),
         (0x00DE99D4, rd(0x00DE99D4, 16)), (0x00DEE6B4, rd(0x00DEE6B4, 16)),
         (0x00116FF0, b"\x00" * 16),       (0x00123000, b"\x00" * 16),
     ]

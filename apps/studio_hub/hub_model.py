@@ -1894,6 +1894,16 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
     return {
         "target_model": TARGET_MODEL,
         "target_firmware": TARGET_FIRMWARE,
+        "disclaimer": {
+            "badge": "USE AT YOUR OWN RISK",
+            "title": "Your Choice, Your Risk — Not Responsible",
+            "text": (
+                "Project a7C II is an independent, unofficial open-source research project not affiliated with Sony. "
+                "Using any tool, script, or runtime modification is entirely your own choice and strictly at your own risk. "
+                "The author and contributors are not responsible or liable for anything that happens to your camera, lens, "
+                "SD card, footage, or warranty. Provided 'AS IS' without warranty of any kind."
+            ),
+        },
         "guarantees": [
             {
                 "id": "zero_nand",

@@ -45,6 +45,22 @@ typedef unsigned char      u8;
 #define MLUT_BUILTIN_KODAK2383  2u
 #define MLUT_BUILTIN_CLEAN709   3u
 #define MLUT_BUILTIN_TRIXBW     4u
+#define MLUT_BUILTIN_IRESPEC    5u  /* Wave 23B Tier A: 11-Band Stepped IRE Spectrum on S-Log3 IPSX */
+#define MLUT_BUILTIN_ASTRORED   6u  /* Wave 23B Tier A: 650 nm Scotopic Night Red (G==0, B==0 at all 8000 nodes) */
+#define MLUT_NBUILTINS_V3       7u
+
+/* Wave 23B Tier A Peer Coordination ABI (fixed offset inside 4 KB mlut_data page; keeps mlut_hdr 64B unchanged!) */
+#define MLUT_SCOPE_PEER_MAGIC   0x50534C4Du  /* 'MLSP' */
+#define MLUT_SCOPE_PEER_OFF     0x0600u
+#define MLUT_SCOPE_CMD_QUERY    0u
+#define MLUT_SCOPE_CMD_ENTER    1u
+#define MLUT_SCOPE_CMD_RESTORE  2u
+
+/* Verified Ver. 2.01 LogShooting & EmbedLUT volatile RAM getters (safety guards for Tier A!) */
+#define MLUT_FN_LOG_SHOOT_VAL   0x0286725CUL /* -> 0x07E6E478: 0=Off, 1=FlexISO, 2=CineEIQuick, 3=CineEI */
+#define MLUT_OFF_LOG_SHOOT_VAL  0x07E6E478UL
+#define MLUT_FN_EMBED_LUT_VAL   0x028672ACUL /* -> 0x07E6E4C0: 0=Off, 1=On (MUST be 0 for Tier A!) */
+#define MLUT_OFF_EMBED_LUT_VAL  0x07E6E4C0UL
 
 #define MLUT_IPSX_BIN_SIZE      0xBC00u      /* 48,128 B */
 #define MLUT_IPSX_MMAP_SIZE     0xC000u      /* 49,152 B (12 pages, page-aligned volatile mmap) */
@@ -231,6 +247,27 @@ struct mlut_data {
     u32 builtin_hw_idx;                        /* hardware user_idx (0..15) bound while built-in active */
     u32 builtin_synth_cnt;                     /* telemetry: total procedural LUT syntheses performed */
     u8  is_bin_overlay_bi[MLUT_MAX_SLOTS];     /* fallback overlay when pool==NULL & built-in active */
+    /* Pad cleanly to exact fixed peer offset +0x0600 inside 4 KB RW data page */
+    u8  _scope_peer_pad[MLUT_SCOPE_PEER_OFF - 0x04D0u];
+    /* +0x0600..: Wave 23B Tier A Zero-Lag 60fps Scope <-> MLUT Peer State (magic='MLSP') */
+    struct {
+        u32 magic;                  /* MLUT_SCOPE_PEER_MAGIC ('MLSP') */
+        u32 version;                /* 1 */
+        u64 override_fn_va;         /* runtime VA of mlut_scope_override(cmd, builtin_id) */
+        u32 override_active;        /* 1 while scope_osd owns the IPSX HW MLUT */
+        u32 override_builtin_id;    /* active scope built-in ID (0, 1, 5, 6) or 0xFFFFFFFF */
+        u32 saved_valid;
+        u32 saved_active_mode;
+        u32 saved_disp_lut;
+        u32 saved_sel_lut;
+        u32 saved_builtin_id;
+        u32 saved_ram_slot;
+        u32 enter_ok_cnt;
+        u32 enter_fail_cnt;
+        u32 restore_cnt;
+        u32 embed_guard_blocks;
+        u32 log_guard_blocks;
+    } scope_peer;
 };
 
 /* Patchable payload embedded in libJit_mlut_usb_template.so (.rodata, 48,256 B) */
@@ -266,6 +303,7 @@ _Static_assert(__builtin_offsetof(struct mlut_data, toast_accent) == 0x54u, "toa
 _Static_assert(__builtin_offsetof(struct mlut_data, toast_dur_ms) == 0x58u, "toast_dur_ms at +0x58");
 _Static_assert(__builtin_offsetof(struct mlut_data, toast_text) == 0x5cu, "toast_text at +0x5c");
 _Static_assert(__builtin_offsetof(struct mlut_data, label_dirty_mask) == 0x90u, "label_dirty_mask at +0x90 (Wave 15 USB ABI)");
+_Static_assert(__builtin_offsetof(struct mlut_data, scope_peer) == MLUT_SCOPE_PEER_OFF, "scope_peer pinned at +0x0600");
 _Static_assert(sizeof(struct mlut_data) <= 4096u, "mlut_data must fit in 4KB anonymous RW page");
 _Static_assert(sizeof(struct mlut_usb_payload) == 48256u, "mlut_usb_payload exact size");
 

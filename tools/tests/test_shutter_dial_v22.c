@@ -400,7 +400,7 @@ int main(void) {
                                   || ((em == 27u || em == 28u || em == 29u) && ftv == 1u);
                     int exp_ctrl = exp_dial_movie && exp_manual;
                     CHK((*angle_inhibit_hook() == 0u) == exp_ctrl, "S5: angle_inhibit");
-                    CHK((*dial_mode_shutter_hook() == 1u) == exp_dial_movie, "S5: dial_mode_shutter");
+                    CHK((*dial_mode_shutter_hook() == 1u) == exp_ctrl, "S5: dial_mode_shutter gated on is_angle_controllable");
                     g_drive_calls = 0; auto_resync_hook();
                     CHK((g_drive_calls == 1) == exp_ctrl, "S5: AE isolation");
                 }
@@ -581,6 +581,39 @@ int main(void) {
         cpapp_drain_async(); auto_resync_hook(); cpapp_drain_async();
         CHK(encode_ss_key(g_ss[0], g_ss[1]) == expected_target_key(find_ang_idx(g_ang), get_fps_num()),
             "S18: post-chaos exact convergence");
+    }
+
+    /* SUITE 19 (WAVE 23B P1-02): dial_mode_shutter_hook() returns Angle ONLY in Movie M/S/Flex-Manual,
+       and cleanly returns Speed (0) in Movie P/A/iAuto/Flex-Auto even when *mode_shutter == 1! */
+    {
+        /* Angle controllable modes: Movie S (15), Movie M (16), S&Q S/M (20,21), TL S/M (25,26), Flex-Manual (27..29, ftv=1) */
+        const u32 angle_ems[] = { 15u, 16u, 20u, 21u, 25u, 26u, 27u, 28u, 29u };
+        for (unsigned i = 0; i < sizeof(angle_ems) / sizeof(angle_ems[0]); i++) {
+            reset_default_movie();
+            g_sys = 3u; g_var_shut = 1u; g_mode = 1u; g_exp = angle_ems[i]; g_flex_tv = 1u;
+            const u32 *ret = dial_mode_shutter_hook();
+            CHK(ret == &g_mode && *ret == 1u, "S19: Movie M/S/Flex-Manual returns Angle (1)");
+        }
+        /* Non-controllable Movie AE modes: iAuto (0,1,12), Movie P (13), Movie A (14), S&Q P/A (18,19), TL P/A (23,24), Flex-Auto (27..29, ftv=0) */
+        const u32 ae_ems[] = { 0u, 1u, 12u, 13u, 14u, 18u, 19u, 23u, 24u, 27u, 28u, 29u };
+        for (unsigned i = 0; i < sizeof(ae_ems) / sizeof(ae_ems[0]); i++) {
+            reset_default_movie();
+            g_sys = 3u; g_var_shut = 1u; g_mode = 1u; g_exp = ae_ems[i]; g_flex_tv = 0u;
+            *pending_exit_ang_ptr() = 4u;
+            const u32 *ret = dial_mode_shutter_hook();
+            CHK(ret == &ZERO_U32 && *ret == 0u && *pending_exit_ang_ptr() == 0u,
+                "S19: Movie P/A/iAuto/Flex-Auto returns Speed (0) even when *mode_shutter == 1!");
+        }
+        /* Verify mode-dial transition Movie M (16, Angle=180 deg) -> Movie A (14) -> Movie P (13) -> Movie M (16) */
+        reset_default_movie();
+        g_sys = 3u; g_var_shut = 1u; g_mode = 1u; g_exp = 16u;
+        CHK(*dial_mode_shutter_hook() == 1u, "S19: Movie M starts in Angle");
+        g_exp = 14u; /* switch Mode Dial to Movie A */
+        CHK(*dial_mode_shutter_hook() == 0u, "S19: Movie M->A immediately yields Speed (0) with no frozen 180 deg!");
+        g_exp = 13u; /* switch Mode Dial to Movie P */
+        CHK(*dial_mode_shutter_hook() == 0u, "S19: Movie A->P stays Speed (0)");
+        g_exp = 16u; /* return to Movie M */
+        CHK(*dial_mode_shutter_hook() == 1u, "S19: Movie P->M cleanly resumes Angle (1)");
     }
 
     if (g_fails != 0) {

@@ -412,6 +412,17 @@
     </aside>
   </main>
 
+  <footer class="hub-footer" role="contentinfo">
+    <div class="hub-footer-inner">
+      <p class="footer-disclaimer">
+        <strong class="footer-warn-label">Use At Your Own Risk:</strong>
+        Independent, unofficial open-source project (not affiliated with Sony). Using these tools is entirely your own choice;
+        the author and contributors are not responsible for what happens to your camera, lens, SD card, footage, or warranty.
+      </p>
+      <button type="button" id="footer-safety-btn" class="btn-ghost-xs">Safety &amp; Disclaimer</button>
+    </div>
+  </footer>
+
   <!-- Live USB Pre-Flight Confirmation Modal -->
   <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-card">
@@ -423,6 +434,14 @@
         <button type="button" id="confirm-close" class="modal-close" aria-label="Close">×</button>
       </div>
       <p id="confirm-summary" class="modal-copy"></p>
+      <div class="disclaimer-box" role="note" aria-label="Use at your own risk disclaimer">
+        <p class="disclaimer-title">Use At Your Own Risk — Your Choice, Your Responsibility</p>
+        <p class="disclaimer-text">
+          Project a7C II is an independent, unofficial open-source project not affiliated with Sony.
+          Using any tool or runtime modification on your camera is <strong>entirely your own choice and at your own risk</strong>.
+          The author and contributors are <strong>not responsible or liable</strong> for anything that happens to your camera, lens, SD card, footage, or warranty.
+        </p>
+      </div>
       <ul class="checklist">
         <li>Camera displays <strong>Ver. 2.01</strong> (Menu &gt; Setup &gt; Setup Option &gt; Version).</li>
         <li>Mode dial is set to <strong>STILLS</strong> and USB Connection Mode is <strong>Mass Storage</strong>.</li>
@@ -434,7 +453,7 @@
       <div class="modal-actions">
         <button type="button" id="confirm-cancel" class="btn-ghost-sm">Cancel</button>
         <button type="button" id="confirm-simulate" class="btn-secondary-sm">Run Offline Selftest Instead</button>
-        <button type="button" id="confirm-go" class="btn-amber">Proceed Over USB</button>
+        <button type="button" id="confirm-go" class="btn-amber">I Accept Risk — Proceed Over USB</button>
       </div>
     </div>
   </div>
@@ -448,6 +467,14 @@
           <h3 id="safety-title" class="modal-title">0 NAND · 0 NVRAM · 100% Volatile RAM Safety</h3>
         </div>
         <button type="button" id="safety-close" class="modal-close" aria-label="Close">×</button>
+      </div>
+      <div id="safety-disclaimer" class="disclaimer-box" role="note" aria-label="Use at your own risk disclaimer">
+        <p class="disclaimer-title">Disclaimer — Use At Your Own Risk (Your Choice, Your Risk)</p>
+        <p id="safety-disclaimer-text" class="disclaimer-text">
+          Project a7C II is an independent, unofficial open-source research project not affiliated with Sony.
+          Using any tool, script, or runtime mod is <strong>entirely your own choice and strictly at your own risk</strong>.
+          The author and contributors are <strong>not responsible or liable for anything that happens to your camera, lens, SD card, footage, or warranty</strong>. Provided &ldquo;AS IS&rdquo; without warranty of any kind.
+        </p>
       </div>
       <div id="safety-guarantees" class="guarantee-grid"></div>
       <div class="driver-box">

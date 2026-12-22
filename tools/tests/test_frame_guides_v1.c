@@ -716,6 +716,132 @@ static void test_triple_leaf_callbacks(void) {
     CHK(fg_grid_commit(8888u) == 0u, "invalid grid alias rejected");
 }
 
+static void test_wave23b_vertical_dsq_og43_blackout_and_wakeup(void) {
+    /* (a) Vertical anamorphic 1.33x V .. 2.00x V (dsq_idx 6..10) MUST divide width -> pillarboxed narrower viewport! */
+    const fg_u32 exp_v_mul_n[5] = { 3u, 2u, 5u, 5u, 1u };
+    const fg_u32 exp_v_mul_d[5] = { 4u, 3u, 8u, 9u, 2u };
+    const fg_u32 exp_v_vw[5]    = { 480u, 426u, 400u, 356u, 320u };
+    for (fg_u32 k = 0u; k < 5u; k++) {
+        fg_u32 dsq_idx = 6u + k;
+        fg_rect_t vp;
+        fg_u32 sn = 0u, sd = 0u;
+        /* 3:2 Open Gate on 3:2 LCD 640x480: vertical anamorphic produces strictly pillarboxed vw < 640, vh == 480! */
+        fg_compute_active_viewport(640u, 480u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, dsq_idx, 0u, &vp, &sn, &sd);
+        CHK(sn == 3u * exp_v_mul_n[k] && sd == 2u * exp_v_mul_d[k],
+            "Vertical DSQ idx=%u ratio=%u/%u (expected %u/%u)",
+            dsq_idx, sn, sd, 3u * exp_v_mul_n[k], 2u * exp_v_mul_d[k]);
+        CHK(vp.y == 0u && vp.h == 480u && vp.w < 640u && vp.w == exp_v_vw[k] && vp.x == (640u - exp_v_vw[k]) / 2u,
+            "Vertical DSQ idx=%u pillarboxed viewport=%u,%u %ux%u (exp w=%u)",
+            dsq_idx, vp.x, vp.y, vp.w, vp.h, exp_v_vw[k]);
+        /* Verify strictly narrower than corresponding horizontal anamorphic (dsq_idx 1..5 -> letterboxed w==640, h<480)! */
+        fg_rect_t vp_h;
+        fg_compute_active_viewport(640u, 480u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 1u + k, 0u, &vp_h, 0, 0);
+        CHK(vp_h.w == 640u && vp_h.h < 480u && vp.w < vp_h.w,
+            "Vertical DSQ idx=%u (w=%u) strictly narrower than Horizontal DSQ idx=%u (w=%u,h=%u)",
+            dsq_idx, vp.w, 1u + k, vp_h.w, vp_h.h);
+    }
+
+    /* (b1) 4:3 PAL Open Gate (og_mode == 6) & Wave 22 scope120p (og_mode == 7, 2.40:1) active viewports */
+    fg_rect_t vp;
+    fg_u32 sn = 0u, sd = 0u;
+    fg_compute_active_viewport(640u, 480u, 3u, 3u, 2u, FG_OG_MODE_4_3_PAL, 0u, 0u, &vp, &sn, &sd);
+    CHK(sn == 4u && sd == 3u && vp.y == 0u && vp.h == 480u && vp.w == 568u && vp.x == 36u,
+        "4:3 PAL OG on 3:2 LCD: %u,%u %ux%u (%u/%u)", vp.x, vp.y, vp.w, vp.h, sn, sd);
+    fg_compute_active_viewport(640u, 480u, 3u, 4u, 3u, FG_OG_MODE_4_3_PAL, 0u, 0u, &vp, &sn, &sd);
+    CHK(sn == 4u && sd == 3u && vp.x == 0u && vp.y == 0u && vp.w == 640u && vp.h == 480u,
+        "4:3 PAL OG on 4:3 EVF full-bleed: %u,%u %ux%u", vp.x, vp.y, vp.w, vp.h);
+    fg_compute_active_viewport(1920u, 1080u, 3u, 16u, 9u, FG_OG_MODE_4_3_PAL, 0u, 0u, &vp, &sn, &sd);
+    CHK(vp.y == 0u && vp.h == 1080u && vp.w == 1440u && vp.x == 240u,
+        "4:3 PAL OG on 16:9 HDMI: %u,%u %ux%u", vp.x, vp.y, vp.w, vp.h);
+
+    fg_compute_active_viewport(640u, 480u, 3u, 3u, 2u, FG_OG_MODE_SCOPE120P, 0u, 0u, &vp, &sn, &sd);
+    CHK(sn == 12u && sd == 5u && vp.x == 0u && vp.w == 640u && vp.y == 90u && vp.h == 300u,
+        "scope120p 2.40:1 on 3:2 LCD: %u,%u %ux%u (%u/%u)", vp.x, vp.y, vp.w, vp.h, sn, sd);
+    fg_compute_active_viewport(1920u, 1080u, 3u, 16u, 9u, FG_OG_MODE_SCOPE120P, 0u, 0u, &vp, &sn, &sd);
+    CHK(sn == 12u && sd == 5u && vp.x == 0u && vp.w == 1920u && vp.y == 140u && vp.h == 800u,
+        "scope120p 2.40:1 on 16:9 HDMI exact 1920x800: %u,%u %ux%u", vp.x, vp.y, vp.w, vp.h);
+
+    /* (b2) 100% Solid Blackout Mask (FG_MATTE_100 -> 0x000F opaque black) for 2.40:1 (12:5), 1:1, 65:24
+     *      across BOTH 3:2 OG on 3:2 LCD AND 4:3 PAL OG on 4:3 EVF! */
+    enum { W = 640, H = 480 };
+    fg_u16 *fb = (fg_u16 *)calloc((size_t)(W * H), sizeof(fg_u16));
+    CHK(fb != NULL, "calloc blackout fb");
+    if (fb) {
+        struct {
+            fg_u32 mode, alias, disp_n, disp_d, og_mode;
+            fg_u32 ex, ey, ew, eh;
+            const char *name;
+        } cases[] = {
+            { FG_MODE_240_SCOPE,  3210u, 3u, 2u, FG_OG_MODE_4K_3_2,  0u,  90u, 640u, 300u, "2.40:1 on 3:2 OG" },
+            { FG_MODE_1_1_SQUARE, 3219u, 3u, 2u, FG_OG_MODE_4K_3_2, 107u,  0u, 426u, 480u, "1:1 on 3:2 OG" },
+            { FG_MODE_65_24_XPAN, 3216u, 3u, 2u, FG_OG_MODE_4K_3_2,  0u, 107u, 640u, 266u, "65:24 on 3:2 OG" },
+            { FG_MODE_240_SCOPE,  3210u, 4u, 3u, FG_OG_MODE_4_3_PAL, 0u, 107u, 640u, 266u, "2.40:1 on 4:3 PAL OG" },
+            { FG_MODE_1_1_SQUARE, 3219u, 4u, 3u, FG_OG_MODE_4_3_PAL, 80u,  0u, 480u, 480u, "1:1 on 4:3 PAL OG" },
+            { FG_MODE_65_24_XPAN, 3216u, 4u, 3u, FG_OG_MODE_4_3_PAL, 0u, 122u, 640u, 236u, "65:24 on 4:3 PAL OG" },
+        };
+        for (size_t ci = 0; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
+            reset_state();
+            CHK(fg_commit(cases[ci].alias) == 1u && fg_get() == cases[ci].mode,
+                "commit %s (alias %u)", cases[ci].name, cases[ci].alias);
+            CHK(fg_matte_commit(3238u) == 1u && fg_matte_get() == FG_MATTE_100, "commit FG_MATTE_100");
+            memset(fb, 0, (size_t)(W * H) * sizeof(fg_u16));
+            /* Place Sony HUD glyph inside blackout region to prove HUD preservation! */
+            fg_u32 hud_x = (cases[ci].ex > 10u) ? 5u : 20u;
+            fg_u32 hud_y = (cases[ci].ey > 10u) ? 5u : 20u;
+            fb[hud_y * W + hud_x] = 0xFFFFu;
+
+            fg_u32 drawn = fg_render_offbitmap(fb, W, H, W, 1u, 3u,
+                                               cases[ci].disp_n, cases[ci].disp_d,
+                                               cases[ci].og_mode, 0u, 0u, 0u);
+            CHK(drawn == 1u, "%s renders", cases[ci].name);
+
+            fg_layout_t lay;
+            fg_compute_layout(W, H, 3u, cases[ci].disp_n, cases[ci].disp_d,
+                              cases[ci].og_mode, 0u, 0u, cases[ci].mode, FG_MATTE_100, 0u, &lay);
+            CHK(lay.primary.x == cases[ci].ex && lay.primary.y == cases[ci].ey &&
+                lay.primary.w == cases[ci].ew && lay.primary.h == cases[ci].eh,
+                "%s rect=%u,%u %ux%u (exp %u,%u %ux%u)", cases[ci].name,
+                lay.primary.x, lay.primary.y, lay.primary.w, lay.primary.h,
+                cases[ci].ex, cases[ci].ey, cases[ci].ew, cases[ci].eh);
+
+            /* Verify EVERY pixel outside active primary rect (within vp) is exact 0x000F opaque black (except HUD)! */
+            int bad_border = 0, border_cnt = 0;
+            for (fg_u32 y = lay.vp.y; y < lay.vp.y + lay.vp.h; y++) {
+                for (fg_u32 x = lay.vp.x; x < lay.vp.x + lay.vp.w; x++) {
+                    int in_pri = (x >= cases[ci].ex && x < cases[ci].ex + cases[ci].ew &&
+                                  y >= cases[ci].ey && y < cases[ci].ey + cases[ci].eh);
+                    if (!in_pri) {
+                        border_cnt++;
+                        if (x == hud_x && y == hud_y) {
+                            if (fb[y * W + x] != 0xFFFFu) bad_border++;
+                        } else if (fb[y * W + x] != 0x000Fu) {
+                            bad_border++;
+                        }
+                    }
+                }
+            }
+            CHK(border_cnt > 10000 && bad_border == 0,
+                "%s 100%% blackout border exact 0x000F (border_px=%d bad=%d)", cases[ci].name, border_cnt, bad_border);
+            /* Verify interior away from hairlines/center cross remains 0x0000 transparent */
+            fg_u32 ix = cases[ci].ex + 25u, iy = cases[ci].ey + 25u;
+            CHK(fb[iy * W + ix] == 0x0000u, "%s interior pixel transparent (got 0x%04x)", cases[ci].name, fb[iy * W + ix]);
+        }
+        free(fb);
+    }
+
+    /* (c) Verify DRAW_STATE_B CAS writes 0u (zero-throttle wakeup bypassing appFw 25.33 ms cap!) */
+    volatile fg_u32 dsb = 3u;
+    CHK(fg_cas_draw_state_b(&dsb) == 1u && dsb == 0u, "DRAW_STATE_B 3 -> 0");
+    dsb = 2u;
+    CHK(fg_cas_draw_state_b(&dsb) == 1u && dsb == 0u, "DRAW_STATE_B 2 -> 0");
+    dsb = 1u;
+    CHK(fg_cas_draw_state_b(&dsb) == 1u && dsb == 0u, "DRAW_STATE_B 1 -> 0 (bypasses 25.33ms throttle!)");
+    dsb = 0u;
+    CHK(fg_cas_draw_state_b(&dsb) == 0u && dsb == 0u, "DRAW_STATE_B 0 stays 0 (no-op)");
+    dsb = 4u;
+    CHK(fg_cas_draw_state_b(&dsb) == 0u && dsb == 4u, "DRAW_STATE_B out-of-range 4 untouched");
+}
+
 int main(void) {
     test_viewport_and_aspect_geometry();
     test_golden_and_symmetry_math();
@@ -723,6 +849,7 @@ int main(void) {
     test_matte_blending_and_idempotency();
     test_offbitmap_render_all_modes_grids_and_canaries();
     test_triple_leaf_callbacks();
+    test_wave23b_vertical_dsq_og43_blackout_and_wakeup();
     if (g_fails != 0) {
         fprintf(stderr, "FAILED: %d / %d checks failed\n", g_fails, g_checks);
         return 1;

@@ -492,6 +492,80 @@ def run_stage2_transitions_and_hooks(base_ram: bytearray, base_meta: dict, jp: P
                         errs.append(f"[T6c] SCALER_120P_FAIL sp={is_split} sz={sz} fr={fr} reg=0x{reg_v:x}: r1={r[1]} r2=0x{r[2]:x}")
                         break
 
+    # 6d. Exhaustive 120p/100p Flow-Dispatch hook @ 0x004c0986 (T6d FLOW_120P):
+    #     Routes armed 0x0b21 (Fr in {5,6}, HD sz>=4, non-S&Q/TL) -> Normal2Core (0x004c79c1),
+    #     preserving r0=0x0b21 (NEVER 0x07e2!) and keeping stock <=60p, S&Q/TL, 0x0ae0 & OFF untouched!
+    sb_fl = 0x01B63200
+    cfg_fl = 0x01B63400
+    r7_fl = 0x01B7D000
+    sp_fl = 0x01B7CF00
+    sim.write_u32(sb_fl + 0x0C, cfg_fl)
+    sim.write_u32(cfg_fl + 0x434, 0xABCD0434)
+    sim.write_u32(r7_fl + 0x08, 0x11110008)
+    sim.write_u32(r7_fl + 0x20, 0x22220020)
+    # Part A: Direct register-preservation check on 0x004c0986 -> 0x004c098a (ALL regs except r3 preserved!)
+    for tag, mid, sz, b98, reg_v, exp_r3 in (
+        ("ARMED_0B21", 0x0B21, 5, 0, S120_REG_ON,  0x79C1),
+        ("OFF_0B21",   0x0B21, 5, 0, S120_REG_OFF, 0x1129),
+        ("SQ_0B21",    0x0B21, 5, 2, S120_REG_ON,  0x1129),
+        ("TL_0B21",    0x0B21, 5, 4, S120_REG_ON,  0x1129),
+        ("SQ6_0B21",   0x0B21, 5, 6, S120_REG_ON,  0x1129),
+        ("4K_0B21",    0x0B21, 3, 0, S120_REG_ON,  0x1129),
+        ("STK_0AE0",   0x0AE0, 5, 0, S120_REG_ON,  0x1129),
+    ):
+        sim.write_u32(S120_ADDR_REG, reg_v)
+        sim.write_u32(cfg_fl + 0x3C0, sz)
+        sim.write_u32(cfg_fl + 0xB98, b98)
+        init_r = {
+            0: 0xABCD0434, 1: 0x07E2, 2: 0x22334455, 3: 0xDEADBEEF,
+            4: 1, 5: 0x22220020, 6: mid, 7: r7_fl, 8: 0x88880000,
+            9: sb_fl, 10: 4, 11: 0xBBBB0000, 12: 0xCCCCCCCC, 13: sp_fl,
+        }
+        r = run_snippet(0x004C0986, 0x004C098A, init_r)
+        bad_regs = [k for k in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13) if r[k] != init_r[k]]
+        if r[3] != exp_r3 or bad_regs or r[14] != 0xDEAD0001:
+            errs.append(f"[T6d] FLOW_120P_REG_{tag}_FAIL: r3=0x{r[3]:x} want=0x{exp_r3:x} bad_regs={bad_regs} lr=0x{r[14]:x}")
+    # Part B: End-to-end dispatch 0x004c0932 -> 0x004c0a74 (for 120p/100p) or 0x004c095e (for <=60p stock)!
+    for fr in (1, 3, 5, 6):
+        for mid in (0x0B21, 0x0AE0, 0x07E2):
+            for sz in (3, 4, 5):
+                for b98 in (0, 1, 2, 4, 6):
+                    for reg_v in (S120_REG_ON, S120_REG_OFF):
+                        sim.write_u32(S120_ADDR_REG, reg_v)
+                        sim.write_u32(cfg_fl + 0x3C0, sz)
+                        sim.write_u32(cfg_fl + 0xB98, b98)
+                        stop_va = 0x004C0A74 if fr in (5, 6) else 0x004C095E
+                        r = run_snippet(
+                            0x004C0932, stop_va,
+                            {0: cfg_fl, 1: fr, 4: 1, 6: mid, 7: r7_fl, 8: 0x88880000,
+                             9: sb_fl, 10: 4, 11: 0xBBBB0000, 13: sp_fl},
+                        )
+                        if fr not in (5, 6):
+                            # <=60p cleanly takes stock 0x004c0936 bhi -> 0x004c095e without touching tramp_flow_120p!
+                            if r[6] != mid or r[9] != sb_fl or r[13] != sp_fl:
+                                errs.append(f"[T6d] FLOW_120P_60P_FAIL fr={fr} mid=0x{mid:x}: r6=0x{r[6]:x}")
+                                break
+                            continue
+                        if mid == 0x07E2:
+                            exp_fn = 0x004C79C1
+                        elif mid == 0x0B21 and sz >= 4 and (b98 & 7) not in (2, 4, 6) and reg_v != S120_REG_OFF:
+                            exp_fn = 0x004C79C1
+                        else:
+                            exp_fn = 0x004C1129
+                        stk_ok = (
+                            sim.read_u32(sp_fl + 0x00) == 0xBBBB0000
+                            and sim.read_u32(sp_fl + 0x04) == 4
+                            and sim.read_u32(sp_fl + 0x08) == 1
+                            and sim.read_u32(sp_fl + 0x0C) == 0xABCD0434
+                            and sim.read_u32(sp_fl + 0x10) == 0x22220020
+                        )
+                        if r[0] != mid or r[1] != 0x88880000 or r[2] != 0x11110008 or r[3] != exp_fn or not stk_ok:
+                            errs.append(
+                                f"[T6d] FLOW_120P_E2E_FAIL fr={fr} mid=0x{mid:x} sz={sz} b98={b98} reg=0x{reg_v:x}: "
+                                f"r0=0x{r[0]:x} r3=0x{r[3]:x} want=0x{exp_fn:x} stk_ok={stk_ok}"
+                            )
+                            break
+
     sim.write_u32(S120_ADDR_REG, S120_REG_ON)
 
     # 7. DfeCoreCtrl NULL safety + valid ON return for 0x0b21

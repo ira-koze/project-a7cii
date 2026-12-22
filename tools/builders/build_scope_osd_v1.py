@@ -17,22 +17,24 @@ UI Swap Hooks  : libObj ops[+0x20] (is_dirty, stock 0x159c28) & ops[+0xc8] (Prep
 """
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import capstone as C
 
-MOD_ROOT     = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
+MOD_ROOT     = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
 STAGE_DIR    = Path(__file__).resolve().parent
 OUT_DIR      = STAGE_DIR / "out"
 OUT_PP       = OUT_DIR / "helper_pp"
 OUT_C2       = OUT_DIR / "helper_c2"
 OUT_DESIGNS  = OUT_DIR / "designs"
 
-PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+PY           = Path(os.environ.get("A7CII_PYTHON", sys.executable))
 DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
@@ -103,6 +105,10 @@ APPFW_DISP_OUT_OFF      = 0x7EAF260
 APPFW_DRAW_STATE_B_FN   = 0x1E4C4DC
 APPFW_DRAW_STATE_B_GOT  = 0x5B884E0
 APPFW_DRAW_STATE_B_OFF  = 0x5C1EFE0
+APPFW_LOG_SHOOT_FN      = 0x286725C
+APPFW_LOG_SHOOT_OFF     = 0x7E6E478
+APPFW_EMBED_LUT_FN      = 0x28672AC
+APPFW_EMBED_LUT_OFF     = 0x7E6E4C0
 
 LIBOBJ_INST          = 0x174F78
 LIBOBJ_MKTEXT        = 0x12459C
@@ -234,6 +240,8 @@ def build_pool_header(pool_h: Path):
     g_rec_status   = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
     g_disp_out     = struct.unpack("<5I", appfw.at(APPFW_DISPLAY_OUTPUT, 20))
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
+    g_log_shoot    = struct.unpack("<5I", appfw.at(APPFW_LOG_SHOOT_FN, 20))
+    g_embed_lut    = struct.unpack("<5I", appfw.at(APPFW_EMBED_LUT_FN, 20))
 
     # Verify exact Ver. 2.01 libObj GraphicsEngine singleton & libsencore.so dynsym offsets!
     assert libobj.dynsym_va("_ZN2ux6gfxeng14GraphicsEngine15sys_getInstanceEv") == LIBOBJ_GFXENG_INST
@@ -252,6 +260,8 @@ def build_pool_header(pool_h: Path):
     assert g_rec_status[4] == 0xD65F03C0    # ret
     assert g_disp_out[4] == 0xD65F03C0      # ret
     assert g_draw_state_b[6] == 0xD65F03C0  # ret
+    assert g_log_shoot[4] == 0xD65F03C0     # ret
+    assert g_embed_lut[4] == 0xD65F03C0     # ret
 
     labels = [
         (LEAF_VA + 0x00,      LEAF_VA + 0x0C,      appfw.u32(LEAF_VA + 0x00),      appfw.u32(LEAF_VA + 0x0C),      "Cinema Scopes"),
@@ -286,6 +296,10 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DRAW_STATE_B_FN  0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT 0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF 0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_LOG_SHOOT_FN     0x{APPFW_LOG_SHOOT_FN:x}UL",
+        f"#define APPFW_LOG_SHOOT_OFF    0x{APPFW_LOG_SHOOT_OFF:x}UL",
+        f"#define APPFW_EMBED_LUT_FN     0x{APPFW_EMBED_LUT_FN:x}UL",
+        f"#define APPFW_EMBED_LUT_OFF    0x{APPFW_EMBED_LUT_OFF:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -313,6 +327,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_REC_STATUS[5]    = {{ {fmt_u32(g_rec_status)} }};",
         f"static const u32 G_DISP_OUT[5]      = {{ {fmt_u32(g_disp_out)} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
+        f"static const u32 G_LOG_SHOOT[5]     = {{ {fmt_u32(g_log_shoot)} }};",
+        f"static const u32 G_EMBED_LUT[5]     = {{ {fmt_u32(g_embed_lut)} }};",
         f"static const u32 G_DMM_ALLOC[8]     = {{ {fmt_u32(g_dmm_alloc)} }};",
         f"static const u32 G_DMM_FREE[8]      = {{ {fmt_u32(g_dmm_free)} }};",
         f"static const u32 G_DMA_XFER[8]      = {{ {fmt_u32(g_dma_xfer)} }};",
@@ -529,6 +545,9 @@ def compile_pic_block(pool_h: Path, block_rows):
         td = Path(td)
         (td / "waveform_fc_core.h").write_bytes((STAGE_DIR / "waveform_fc_core.h").read_bytes())
         (td / "waveform_fc_core.c").write_bytes((STAGE_DIR / "waveform_fc_core.c").read_bytes())
+        (td / "waveform_fc_core_v4.h").write_bytes((STAGE_DIR / "waveform_fc_core_v4.h").read_bytes())
+        (td / "waveform_fc_core_v4.c").write_bytes((STAGE_DIR / "waveform_fc_core_v4.c").read_bytes())
+        (td / "mlut_scope_peer_v3.h").write_bytes((STAGE_DIR / "mlut_scope_peer_v3.h").read_bytes())
         (td / "scope_osd_block.c").write_bytes((STAGE_DIR / "scope_osd_block.c").read_bytes())
         (td / "scope_osd_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
@@ -951,8 +970,18 @@ def main():
             "setter_va": hex(APPFW_DRAW_STATE_B_FN),
             "got_va": hex(APPFW_DRAW_STATE_B_GOT),
             "global_va": hex(APPFW_DRAW_STATE_B_OFF),
-            "cas_lower_from": [2, 3],
-            "cas_target": 1,
+            "cas_lower_from": [1, 2, 3],
+            "cas_target": 0,
+        },
+        "wave23b_v4": {
+            "tier_a_hw_ipsx_mlut": True,
+            "tier_a_peer_off": "0x0600",
+            "tier_a_log_shoot_off": hex(APPFW_LOG_SHOOT_OFF),
+            "tier_a_embed_lut_off": hex(APPFW_EMBED_LUT_OFF),
+            "tier_b_dmm_fast_bytes": 61440,
+            "tier_b_dmm_fallback_bytes": 4096,
+            "tier_b_adam_completion_dedup": True,
+            "tier_b_direct_rgba4444_neon": True,
         },
         "liveview_sids": {
             "mask_0_24": "0x019ffe3f",

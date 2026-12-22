@@ -120,12 +120,17 @@ extern void   host_fg_request_redraw(void);
 
 static void fg_dsq_mul(fg_u32 dsq_idx, fg_u32 *mul_n, fg_u32 *mul_d) {
     switch (dsq_idx) {
-    case 1u: case 6u:  *mul_n = 4u; *mul_d = 3u; break; /* 1.33x */
-    case 2u: case 7u:  *mul_n = 3u; *mul_d = 2u; break; /* 1.50x */
-    case 3u: case 8u:  *mul_n = 8u; *mul_d = 5u; break; /* 1.60x */
-    case 4u: case 9u:  *mul_n = 9u; *mul_d = 5u; break; /* 1.80x */
-    case 5u: case 10u: *mul_n = 2u; *mul_d = 1u; break; /* 2.00x */
-    default:           *mul_n = 1u; *mul_d = 1u; break; /* Off */
+    case 1u:  *mul_n = 4u; *mul_d = 3u; break; /* 1.33x H */
+    case 2u:  *mul_n = 3u; *mul_d = 2u; break; /* 1.50x H */
+    case 3u:  *mul_n = 8u; *mul_d = 5u; break; /* 1.60x H */
+    case 4u:  *mul_n = 9u; *mul_d = 5u; break; /* 1.80x H */
+    case 5u:  *mul_n = 2u; *mul_d = 1u; break; /* 2.00x H */
+    case 6u:  *mul_n = 3u; *mul_d = 4u; break; /* 1.33x V (90-deg lens: divides width!) */
+    case 7u:  *mul_n = 2u; *mul_d = 3u; break; /* 1.50x V (90-deg lens: divides width!) */
+    case 8u:  *mul_n = 5u; *mul_d = 8u; break; /* 1.60x V (90-deg lens: divides width!) */
+    case 9u:  *mul_n = 5u; *mul_d = 9u; break; /* 1.80x V (90-deg lens: divides width!) */
+    case 10u: *mul_n = 1u; *mul_d = 2u; break; /* 2.00x V (90-deg lens: divides width!) */
+    default:  *mul_n = 1u; *mul_d = 1u; break; /* Off */
     }
 }
 
@@ -144,9 +149,16 @@ void fg_compute_active_viewport(
         else if (xpan_mode == 2u) { base_n = 47u; base_d = 20u; }
         else                      { base_n = 3u;  base_d = 2u;  }
     } else {
-        if (og_mode == 1u || og_mode == 2u)      { base_n = 3u;  base_d = 2u; } /* 3:2 Open Gate */
-        else if (og_mode >= 3u && og_mode <= 5u) { base_n = 12u; base_d = 5u; } /* 2.4:1 CinemaScope */
-        else                                     { base_n = 16u; base_d = 9u; } /* Stock 16:9 Movie */
+        if (og_mode == FG_OG_MODE_4K_3_2 || og_mode == FG_OG_MODE_57K_3_2) {
+            base_n = 3u;  base_d = 2u; /* 3:2 Open Gate */
+        } else if ((og_mode >= FG_OG_MODE_69K_240 && og_mode <= FG_OG_MODE_4K_240) ||
+                   og_mode == FG_OG_MODE_SCOPE120P) {
+            base_n = 12u; base_d = 5u; /* 2.40:1 CinemaScope (4K/5.7K/6.9K + Wave 22 scope120p) */
+        } else if (og_mode == FG_OG_MODE_4_3_PAL) {
+            base_n = 4u;  base_d = 3u; /* 4:3 PAL Open Gate (5.7K 4:3) */
+        } else {
+            base_n = 16u; base_d = 9u; /* Stock 16:9 Movie */
+        }
     }
 
     fg_u32 mul_n = 1u, mul_d = 1u;
@@ -286,8 +298,8 @@ void fg_compute_layout_ex(
         fg_u32 want_matte = 1u;
 
         switch (guide_mode) {
-        case FG_MODE_239_SCOPE:
-            p_n = 239u; p_d = 100u; out->has_center_cross = 1u;
+        case FG_MODE_240_SCOPE:
+            p_n = 12u;  p_d = 5u;   out->has_center_cross = 1u;
             break;
         case FG_MODE_185_CINEMA:
             p_n = 185u; p_d = 100u; out->has_center_cross = 1u;
@@ -298,14 +310,14 @@ void fg_compute_layout_ex(
         case FG_MODE_16_9_AND_9_16:
             p_n = 16u;  p_d = 9u;   s_n = 9u; s_d = 16u; out->has_center_dot = 1u;
             break;
-        case FG_MODE_239_AND_9_16:
-            p_n = 239u; p_d = 100u; s_n = 9u; s_d = 16u; out->has_center_dot = 1u;
+        case FG_MODE_240_AND_9_16:
+            p_n = 12u;  p_d = 5u;   s_n = 9u; s_d = 16u; out->has_center_dot = 1u;
             break;
-        case FG_MODE_239_AND_4_5:
-            p_n = 239u; p_d = 100u; s_n = 4u; s_d = 5u;  out->has_center_dot = 1u;
+        case FG_MODE_240_AND_4_5:
+            p_n = 12u;  p_d = 5u;   s_n = 4u; s_d = 5u;  out->has_center_dot = 1u;
             break;
-        case FG_MODE_16_9_AND_4_5:
-            p_n = 16u;  p_d = 9u;   s_n = 4u; s_d = 5u;  out->has_center_dot = 1u;
+        case FG_MODE_65_24_XPAN:
+            p_n = 65u;  p_d = 24u;  out->has_center_cross = 1u;
             break;
         case FG_MODE_9_16_VERT:
             p_n = 9u;   p_d = 16u;  out->has_center_cross = 1u;
@@ -313,11 +325,8 @@ void fg_compute_layout_ex(
         case FG_MODE_4_5_PORTRAIT:
             p_n = 4u;   p_d = 5u;   out->has_center_cross = 1u;
             break;
-        case FG_MODE_THIRDS:
-            out->primary = out->vp;
-            out->has_primary = 1u;
-            out->has_thirds  = 1u;
-            want_matte = 0u;
+        case FG_MODE_1_1_SQUARE:
+            p_n = 1u;   p_d = 1u;   out->has_center_cross = 1u;
             break;
         case FG_MODE_ACTION_TITLE:
             fg_inset_percent(&out->vp, 90u, &out->primary);
@@ -1502,6 +1511,17 @@ static fg_u32 get_active_matte(volatile struct fg_data *d) {
     return (m < FG_NMATTE) ? m : FG_DEFAULT_MATTE;
 }
 
+/* Zero-throttle DRAW_STATE_B wakeup: lowers cur in [1..3] -> 0u (bypasses appFw 0x0179a3d0 25.33 ms cap!). */
+static inline fg_u32 fg_cas_draw_state_b(volatile fg_u32 *dsb) {
+    fg_u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
+    while (cur >= 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
 #ifndef HOST_TEST
 static int prologue_ok(fg_u64 base, fg_u64 off, const fg_u32 *exp, fg_u32 nwords) {
     const volatile fg_u32 *p = (const volatile fg_u32 *)(base + off);
@@ -1525,12 +1545,8 @@ static void fg_request_redraw(void) {
     fg_u64 dsb_va  = H.base + APPFW_DRAW_STATE_B_OFF;
     if (got_val != dsb_va) return;
     volatile fg_u32 *dsb = (volatile fg_u32 *)dsb_va;
-    fg_u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
-    while (cur > 1u && cur <= 3u) {
-        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            d->wakeup_calls++;
-            return;
-        }
+    if (fg_cas_draw_state_b(dsb)) {
+        d->wakeup_calls++;
     }
 }
 
@@ -1668,7 +1684,7 @@ fg_u32 fg_render_offbitmap(
     }
 
     /* 4. Primary Guide Box (solid crisp white hairline + 12px 2px-thick ARRI corner L-brackets) */
-    if (lay.has_primary && guide_mode != FG_MODE_THIRDS) {
+    if (lay.has_primary) {
         fg_draw_box(dst_virt, bmp_w, bmp_h, rowpx, fmt, &lay.primary,
                     0xEEEFu, 0xFFE8ECF0u, 0xFFFFu, 0xFFFFFFFFu, 0u, 12u, m16, m32);
     }

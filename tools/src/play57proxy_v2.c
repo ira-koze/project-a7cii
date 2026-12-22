@@ -10,7 +10,7 @@ static uint32_t scan_moov_chunk(const uint8_t *buf, uint32_t n) {
     for (uint32_t i = 4U; i + 32U <= n; i++) {
         const uint8_t *q = buf + i;
         uint32_t fcc = *(const u32_u *)q;
-        if (fcc != 0x31637661U && fcc != 0x31637668U) continue;
+        if (fcc != 0x31637661U && fcc != 0x31637668U && fcc != 0x31766568U) continue; /* avc1, hvc1, hev1 */
         if (rd_be32(q - 4U) - 86U >= 8192U) continue;
         if (*(const u64_u *)(q + 4U) != 0x0100000000000000ULL) continue;
         uint32_t wh = rd_be32(q + 0x1cU);
@@ -29,7 +29,7 @@ uint32_t mp4_probe_video(const char *path) {
 
     uint32_t res = 0U;
     uint64_t off = 0, cur = 0;
-    uint8_t  buf[548];
+    uint8_t  buf[2084]; /* 2048 B chunk + 36 B carry overlap (4x fewer SD reads) */
 
     for (int box = 32; box--; ) {
         if (mpr_fsys_seek(fh, (int64_t)off, 0, &cur) != 0) break;
@@ -50,7 +50,7 @@ uint32_t mp4_probe_video(const char *path) {
             if (mpr_fsys_seek(fh, (int64_t)(off + hl), 0, &cur) != 0) break;
             uint32_t carry = 0U;
             while (left) {
-                uint32_t want = left > 512U ? 512U : left;
+                uint32_t want = left > 2048U ? 2048U : left;
                 int got = mpr_fsys_read(fh, buf + carry, want);
                 if (got <= 0) break;
                 uint32_t tot = carry + (uint32_t)got;
@@ -107,8 +107,11 @@ void og_proxy_redirect(pb_start_param_t *p) {
     uint32_t main_h = MP4_PROBE_H(info);
 
     if (main_w && main_h) {
-        if (main_w >= (main_h << 1))                 pb_aspect = PB_ASPECT_24_1;
-        else if (main_w <= main_h + (main_h >> 1))   pb_aspect = PB_ASPECT_3_2;
+        uint32_t w10 = main_w * 10U;
+        if (w10 <= main_h * 14U)      pb_aspect = PB_ASPECT_4_3;
+        else if (w10 <= main_h * 16U) pb_aspect = PB_ASPECT_3_2;
+        else if (w10 >= main_h * 22U) pb_aspect = PB_ASPECT_24_1;
+        else if (w10 >= main_h * 19U) pb_aspect = PB_ASPECT_2_1;
     }
 
     if (main_w <= 4096U)

@@ -138,6 +138,9 @@ extern u32   host_lut_copy_to_dmm(const struct appfw_lut_buf *buf);
 extern u32   host_ipc_set_user_lut(const struct appfw_set_user_lut_in *in);
 extern u32   host_mpr_set_vfx_mlut(const struct appfw_set_vfx_mlut_in *in);
 extern void  host_set_ram_prop(u32 prop_id, u32 val);
+extern u32   host_get_ram_prop(u32 prop_id);
+extern u32   host_log_shoot_val(void);
+extern u32   host_embed_lut_val(void);
 extern u32   host_label_init(void);
 extern int   host_update_slot_label(u32 slot, const char *txt);
 extern void  host_request_redraw(void);
@@ -325,6 +328,31 @@ static void request_appfw_redraw(void) {
     }
 }
 
+static u32 read_ram_prop_volatile(u32 prop_id) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (prop_id == MLUT_PROP_DISP_LUT_ID) {
+        if (!prologue_ok(H.base, MLUT_FN_DISP_LUT_VAL, G_DISP_LUT_FN, 5u)) return 0u;
+        return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_DISP_LUT_VAL), __ATOMIC_ACQUIRE);
+    }
+    if (prop_id == MLUT_PROP_SEL_LUT_ID) {
+        if (!prologue_ok(H.base, MLUT_FN_SEL_LUT_VAL, G_SEL_LUT_FN, 5u)) return 0u;
+        return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_SEL_LUT_VAL), __ATOMIC_ACQUIRE);
+    }
+    return 0u;
+}
+
+static u32 read_log_shoot_val(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!prologue_ok(H.base, MLUT_FN_LOG_SHOOT_VAL, G_LOG_SHOOT_FN, 5u)) return 0u;
+    return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_LOG_SHOOT_VAL), __ATOMIC_ACQUIRE);
+}
+
+static u32 read_embed_lut_val(void) {
+    if (H.base < 0x10000ULL) return 1u; /* fail-closed (safe!) if base invalid */
+    if (!prologue_ok(H.base, MLUT_FN_EMBED_LUT_VAL, G_EMBED_LUT_FN, 5u)) return 1u; /* fail-closed! */
+    return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_EMBED_LUT_VAL), __ATOMIC_ACQUIRE);
+}
+
 /* Pure volatile-RAM property write + guarded observer notify (ZERO NVRAM writes!) */
 __attribute__((noinline)) static void set_ram_prop_volatile(u32 prop_id, u32 val) {
     if (H.base < 0x10000ULL) return;
@@ -502,6 +530,9 @@ __attribute__((noinline)) static int update_one_slot_label(u32 slot, const char 
 static u32  read_sysmode(void) { return host_sysmode(); }
 static void request_appfw_redraw(void) { host_request_redraw(); DATA()->wakeup_calls++; }
 static void set_ram_prop_volatile(u32 prop_id, u32 val) { host_set_ram_prop(prop_id, val); }
+static u32  read_ram_prop_volatile(u32 prop_id) { return host_get_ram_prop(prop_id); }
+static u32  read_log_shoot_val(void) { return host_log_shoot_val(); }
+static u32  read_embed_lut_val(void) { return host_embed_lut_val(); }
 static u32  ensure_dmm_ready(u32 *out_handle) { return host_ensure_dmm_ready(out_handle); }
 static u32  call_lut_copy_to_dmm(const struct appfw_lut_buf *buf) { return host_lut_copy_to_dmm(buf); }
 static u32  call_ipc_set_user_lut(const struct appfw_set_user_lut_in *in) { return host_ipc_set_user_lut(in); }
@@ -691,12 +722,14 @@ static float bt709_oetf_f(float v) {
 }
 
 /* Flat pure-.rodata tables (ZERO pointers / ZERO relocations / ZERO ADRP!) */
-static const char BUILTIN_NAMES[MLUT_NBUILTINS][20] = {
+static const char BUILTIN_NAMES[MLUT_NBUILTINS_V3][20] = {
     "EL Zone S-Log3",
     "ARRI False Color",
     "Kodak 2383 D65",
     "Clean Cine 709",
     "Tri-X B&W Print",
+    "IRE Spectrum",
+    "Astro Night Red",
 };
 
 static const float ELZ_THRESH[14] = {
@@ -723,6 +756,39 @@ static const float ELZ_RGB[15][3] = {
 };
 
 static void eval_builtin_rgb(u32 lut_id, float r, float g, float b, float out_rgb[3]) {
+    if (lut_id == MLUT_BUILTIN_ASTRORED) {
+        /* Wave 23B Tier A: 650 nm Scotopic Night Vision (+1.5 EV shadow lift, strictly G=0, B=0 at ALL 8,000 nodes!) */
+        float y = clamp01_f(0.2126f * r + 0.7152f * g + 0.0722f * b);
+        float y8 = y * 255.0f;
+        float r8;
+        if      (y8 <  16.0f) r8 = 12.0f  + y8 * 3.0f;
+        else if (y8 <  64.0f) r8 = 60.0f  + (y8 - 16.0f)  * (84.0f / 48.0f);
+        else if (y8 < 160.0f) r8 = 144.0f + (y8 - 64.0f)  * (64.0f / 96.0f);
+        else                  r8 = 208.0f + (y8 - 160.0f) * (32.0f / 95.0f);
+        if (r8 > 240.0f) r8 = 240.0f;
+        out_rgb[0] = r8 * (1.0f / 255.0f);
+        out_rgb[1] = 0.0f;
+        out_rgb[2] = 0.0f;
+        return;
+    }
+    if (lut_id == MLUT_BUILTIN_IRESPEC) {
+        /* Wave 23B Tier A: Full-Field 11-Band Stepped IRE Spectrum matching FC_PROFILE_IRE_SPECTRUM */
+        float y = clamp01_f(0.2126f * r + 0.7152f * g + 0.0722f * b);
+        if      (y < 0.040f) { out_rgb[0] = 0x7C / 255.0f; out_rgb[1] = 0x00 / 255.0f; out_rgb[2] = 0xB8 / 255.0f; }
+        else if (y < 0.100f) { out_rgb[0] = 0x00 / 255.0f; out_rgb[1] = 0x44 / 255.0f; out_rgb[2] = 0xEE / 255.0f; }
+        else if (y < 0.200f) { out_rgb[0] = 0x00 / 255.0f; out_rgb[1] = 0xBC / 255.0f; out_rgb[2] = 0xE6 / 255.0f; }
+        else if (y < 0.290f) { out_rgb[0] = 0x34 / 255.0f; out_rgb[1] = 0x3A / 255.0f; out_rgb[2] = 0x46 / 255.0f; }
+        else if (y < 0.380f) { out_rgb[0] = 0x54 / 255.0f; out_rgb[1] = 0x5C / 255.0f; out_rgb[2] = 0x6A / 255.0f; }
+        else if (y <= 0.440f){ out_rgb[0] = 0x22 / 255.0f; out_rgb[1] = 0xD4 / 255.0f; out_rgb[2] = 0x55 / 255.0f; }
+        else if (y < 0.510f) { out_rgb[0] = 0x78 / 255.0f; out_rgb[1] = 0x80 / 255.0f; out_rgb[2] = 0x8E / 255.0f; }
+        else if (y <= 0.570f){ out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0x6E / 255.0f; out_rgb[2] = 0xB4 / 255.0f; }
+        else if (y < 0.680f) { out_rgb[0] = 0x9E / 255.0f; out_rgb[1] = 0xA6 / 255.0f; out_rgb[2] = 0xB2 / 255.0f; }
+        else if (y < 0.780f) { out_rgb[0] = 0xC6 / 255.0f; out_rgb[1] = 0xCC / 255.0f; out_rgb[2] = 0xD6 / 255.0f; }
+        else if (y < 0.870f) { out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0xE0 / 255.0f; out_rgb[2] = 0x20 / 255.0f; }
+        else if (y < 0.940f) { out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0x88 / 255.0f; out_rgb[2] = 0x11 / 255.0f; }
+        else                 { out_rgb[0] = 0xF4 / 255.0f; out_rgb[1] = 0x18 / 255.0f; out_rgb[2] = 0x18 / 255.0f; }
+        return;
+    }
     if (lut_id == MLUT_BUILTIN_ARRIFC) {
         float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
         if (y < 0.100f) {
@@ -833,7 +899,7 @@ static void eval_builtin_rgb(u32 lut_id, float r, float g, float b, float out_rg
 static
 #endif
 int mlut_synth_builtin_ipsx(u32 builtin_idx, u8 *out_bin) {
-    if (builtin_idx >= MLUT_NBUILTINS || !out_bin) return 0;
+    if (builtin_idx >= MLUT_NBUILTINS_V3 || !out_bin) return 0;
 
     double d_max = u64_to_f64(0x3febced53ff64c59ULL); /* 0.8689981698283972 */
     double d_min = u64_to_f64(0x3fb7c5f17c5f17c6ULL); /* 0.09286412512218964 */
@@ -1629,6 +1695,10 @@ u32 mlut_commit(u32 alias) {
 
     u32 sm = read_sysmode();
     __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
+    /* Explicit user MLUT selection supersedes any active Tier A scope override snapshot */
+    __atomic_store_n(&d->scope_peer.override_active, 0u, __ATOMIC_RELEASE);
+    d->scope_peer.override_builtin_id = 0xFFFFFFFFu;
+    d->scope_peer.saved_valid = 0u;
     d->commits++;
     d->last_sm = sm;
 
@@ -1714,4 +1784,209 @@ u32 mlut_ck_cycle(void *ctx) {
     d->ck_cycles++;
     (void)mlut_commit(MLUT_ALIAS_BASE + next);
     return 1u; /* handled */
+}
+
+/* =========================================================================
+ * Wave 23B Tier A: Zero-Lag 60fps Hardware IPSX Scope Override Peer Hook
+ *   Published at `(u8*)H.data + 0x0600` (magic='MLSP') at Level 37 load time!
+ *   - Strict Defense-in-Depth Safety Guards: Movie LV + LogShooting!=0 + EmbedLUT==0!
+ *   - Atomic 1-time snapshot + clean restore of user's exact prior MLUT/RAM slot/DispLUT!
+ * ========================================================================= */
+static u32 mlut_push_ipsx_silent(
+    volatile struct mlut_data *d,
+    u32 hw_user_idx,
+    u8 *ipsx_bin,
+    const char *lut_name,
+    u32 disp_lut_target)
+{
+    u32 dmm_handle = 0u;
+    if (!ensure_dmm_ready(&dmm_handle)) return 0u;
+
+    struct appfw_lut_buf lbuf;
+    lbuf.size = MLUT_IPSX_BIN_SIZE;
+    lbuf.pad  = 0u;
+    lbuf.ptr  = ipsx_bin;
+    if (!call_lut_copy_to_dmm(&lbuf)) return 0u;
+
+    u32 sel_val = 3u + hw_user_idx;
+    set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, sel_val);
+    set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, disp_lut_target ? 1u : 0u);
+
+    struct appfw_set_user_lut_in ipc_in;
+    zero_bytes(&ipc_in, sizeof(ipc_in));
+    ipc_in.user_idx    = hw_user_idx;
+    ipc_in.pool_id     = MLUT_DMM_POOL_ID;
+    ipc_in.dmm_handle  = dmm_handle;
+    ipc_in.l3d_off     = 0u;
+    ipc_in.l3d_size    = MLUT_IPSX_SRAM_SIZE;
+    ipc_in.reg_off     = MLUT_IPSX_REG_OFF;
+    ipc_in.reg_size    = MLUT_IPSX_REG_SIZE;
+    ipc_in.is_ipsx_bin = 1u;
+    copy_str_lim(ipc_in.name, sizeof(ipc_in.name), lut_name);
+
+    u32 ipc_err = call_ipc_set_user_lut(&ipc_in);
+    d->ipc_err = ipc_err;
+    d->ipc_seq_ctr++;
+
+    struct appfw_set_vfx_mlut_in vfx_in;
+    vfx_in.select_lut = sel_val;
+    vfx_in.dmm_handle = dmm_handle;
+    vfx_in.l3d_off    = 0u;
+    vfx_in.zero_pad   = 0u;
+    vfx_in.l3d_size   = MLUT_IPSX_SRAM_SIZE;
+    vfx_in.reg_off    = MLUT_IPSX_REG_OFF;
+    vfx_in.reg_size   = MLUT_IPSX_REG_SIZE;
+    (void)call_mpr_set_vfx_mlut(&vfx_in);
+    return (ipc_err == 0u) ? 1u : 0u;
+}
+
+static u32 mlut_pick_free_hw_idx(volatile struct mlut_data *d) {
+    struct mlut_ram_pool *pool = get_pool_existing(d);
+    u32 hw_idx = MLUT_MAX_SLOTS - 1u;
+    if (pool) {
+        u32 vm = pool->valid_mask;
+        for (i32 s = (i32)MLUT_MAX_SLOTS - 1; s >= 0; s--) {
+            if (((vm >> (u32)s) & 1u) == 0u) {
+                hw_idx = (u32)s;
+                break;
+            }
+        }
+    }
+    return hw_idx;
+}
+
+__attribute__((noinline, used))
+u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
+    volatile struct mlut_data *d = DATA();
+    if (cmd == MLUT_SCOPE_CMD_QUERY) {
+        return __atomic_load_n(&d->scope_peer.override_active, __ATOMIC_ACQUIRE);
+    }
+
+    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQ_REL) != 0u) {
+        if (cmd == MLUT_SCOPE_CMD_ENTER) d->scope_peer.enter_fail_cnt++;
+        return 0u;
+    }
+
+    u32 ok = 0u;
+    if (cmd == MLUT_SCOPE_CMD_ENTER) {
+        u32 valid_id = (builtin_id == MLUT_BUILTIN_ELZONE ||
+                        builtin_id == MLUT_BUILTIN_ARRIFC ||
+                        builtin_id == MLUT_BUILTIN_IRESPEC ||
+                        builtin_id == MLUT_BUILTIN_ASTRORED) ? 1u : 0u;
+        if (!valid_id || read_sysmode() != 3u) {
+            d->scope_peer.enter_fail_cnt++;
+        } else if (read_log_shoot_val() == 0u) {
+            d->scope_peer.log_guard_blocks++;
+        } else if (read_embed_lut_val() != 0u) {
+            /* HARD SAFETY GUARD: NEVER engage scope MLUT while Embed LUT File is ON! */
+            d->scope_peer.embed_guard_blocks++;
+        } else if (!runtime_dmm_linked()) {
+            d->scope_peer.enter_fail_cnt++;
+        } else {
+            u8 *buf = get_or_alloc_builtin_buf(d);
+            if (!buf) {
+                d->scope_peer.enter_fail_cnt++;
+            } else {
+                u32 want_id = builtin_id + 1u;
+                int synth_ok = 1;
+                if (d->builtin_cached_id != want_id) {
+                    synth_ok = mlut_synth_builtin_ipsx(builtin_id, buf);
+                    if (synth_ok) {
+                        DMB_ISH();
+                        d->builtin_cached_id = want_id;
+                        d->builtin_synth_cnt++;
+                    }
+                }
+                if (synth_ok) {
+                    /* Capture user's prior MLUT state ONCE before first override */
+                    if (d->scope_peer.saved_valid == 0u) {
+                        struct mlut_ram_pool *pool = get_pool_existing(d);
+                        d->scope_peer.saved_active_mode = __atomic_load_n(&d->active_mode, __ATOMIC_ACQUIRE);
+                        d->scope_peer.saved_disp_lut    = read_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID);
+                        d->scope_peer.saved_sel_lut     = read_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID);
+                        d->scope_peer.saved_builtin_id  = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
+                        d->scope_peer.saved_ram_slot    = pool ? pool->active_slot : MLUT_SLOT_NONE;
+                        d->scope_peer.saved_valid       = 1u;
+                    }
+                    u32 prev_bi = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
+                    u32 prev_hw = d->builtin_hw_idx;
+                    u32 hw_idx  = mlut_pick_free_hw_idx(d);
+                    d->builtin_hw_idx = hw_idx;
+                    DMB_ISH();
+                    __atomic_store_n(&d->builtin_active_id, want_id, __ATOMIC_RELEASE);
+
+                    if (mlut_push_ipsx_silent(d, hw_idx, buf, BUILTIN_NAMES[builtin_id], 1u)) {
+                        d->scope_peer.override_builtin_id = builtin_id;
+                        DMB_ISH();
+                        __atomic_store_n(&d->scope_peer.override_active, 1u, __ATOMIC_RELEASE);
+                        d->scope_peer.enter_ok_cnt++;
+                        ok = 1u;
+                    } else {
+                        d->builtin_hw_idx = prev_hw;
+                        __atomic_store_n(&d->builtin_active_id, prev_bi, __ATOMIC_RELEASE);
+                        d->scope_peer.enter_fail_cnt++;
+                    }
+                } else {
+                    d->scope_peer.enter_fail_cnt++;
+                }
+            }
+        }
+    } else if (cmd == MLUT_SCOPE_CMD_RESTORE) {
+        if (!d->scope_peer.override_active && !d->scope_peer.saved_valid) {
+            ok = 1u;
+        } else {
+            u32 s_mode = d->scope_peer.saved_active_mode;
+            u32 s_disp = d->scope_peer.saved_disp_lut;
+            u32 s_sel  = d->scope_peer.saved_sel_lut;
+            u32 s_bi   = d->scope_peer.saved_builtin_id;
+            u32 s_slot = d->scope_peer.saved_ram_slot;
+            struct mlut_ram_pool *pool = get_pool_existing(d);
+
+            if (s_slot < MLUT_MAX_SLOTS && pool && ((pool->valid_mask >> s_slot) & 1u) != 0u) {
+                __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
+                char nm[64];
+                if (pool->names[s_slot][0] != '\0') copy_str_lim(nm, sizeof(nm), pool->names[s_slot]);
+                else copy_str_lim(nm, sizeof(nm), "RAM_LUT");
+                (void)mlut_push_ipsx_silent(d, s_slot, pool->slots[s_slot], nm, s_disp);
+                pool->active_slot = s_slot;
+            } else if (s_bi >= 1u && s_bi <= MLUT_NBUILTINS) {
+                u32 bi_idx = s_bi - 1u;
+                u8 *buf = get_or_alloc_builtin_buf(d);
+                if (buf) {
+                    if (d->builtin_cached_id != s_bi) {
+                        if (mlut_synth_builtin_ipsx(bi_idx, buf)) {
+                            DMB_ISH();
+                            d->builtin_cached_id = s_bi;
+                            d->builtin_synth_cnt++;
+                        }
+                    }
+                    u32 hw_idx = mlut_pick_free_hw_idx(d);
+                    d->builtin_hw_idx = hw_idx;
+                    DMB_ISH();
+                    __atomic_store_n(&d->builtin_active_id, s_bi, __ATOMIC_RELEASE);
+                    (void)mlut_push_ipsx_silent(d, hw_idx, buf, BUILTIN_NAMES[bi_idx], s_disp);
+                }
+            } else {
+                __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
+                set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, s_sel);
+                set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, s_disp);
+                if (s_mode == MLUT_ROW_S709 || s_sel <= 2u) {
+                    struct appfw_set_vfx_mlut_in vfx_in;
+                    zero_bytes(&vfx_in, sizeof(vfx_in));
+                    vfx_in.select_lut = (s_mode == MLUT_ROW_S709) ? 0u : s_sel;
+                    (void)call_mpr_set_vfx_mlut(&vfx_in);
+                }
+                if (pool) pool->active_slot = MLUT_SLOT_NONE;
+            }
+
+            __atomic_store_n(&d->scope_peer.override_active, 0u, __ATOMIC_RELEASE);
+            d->scope_peer.override_builtin_id = 0xFFFFFFFFu;
+            d->scope_peer.saved_valid         = 0u;
+            d->scope_peer.restore_cnt++;
+            ok = 1u;
+        }
+    }
+
+    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+    return ok;
 }

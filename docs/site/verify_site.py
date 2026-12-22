@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Self-verification suite for Project a7C II GitHub Pages static site.
+"""Self-verification suite for Project a7C II GitHub Pages static site (v2).
 
 Checks:
 1. Valid HTML5 structure, balanced tags, landmarks, single <h1>, lang, viewport, skip link.
-2. Zero broken internal #anchor links and zero broken local src/href assets.
-3. Valid CSS syntax (balanced braces/parens/quotes), responsive breakpoints,
-   prefers-reduced-motion compliance, focus-visible styling, and WCAG AA contrast ratios.
-4. Valid JS syntax (node --check if available + delimiter balance + DOM ID cross-check).
-5. Valid XML on all SVG diagrams and required GitHub Actions Pages workflow keys.
-6. Strict 0-leak clean-room scan (zero personal paths, disallowed tokens, conversation IDs,
-   serial numbers, proprietary binaries, or paid license bypasses).
+2. Zero broken internal #anchor links and zero broken local src/href/data-lightbox-src assets.
+3. Progressive disclosure: default Filmmaker view, Filmmaker/Engineer toggle, closed <details>
+   drawers, ZERO raw hex/register/ELF jargon visible by default in Filmmaker view, and required
+   prominent Use-At-Your-Own-Risk disclaimer in both main page and footer.
+4. Valid CSS syntax, responsive breakpoints, prefers-reduced-motion, focus-visible, and
+   WCAG AA (>= 4.5:1) contrast across both Dark and Light themes.
+5. Valid JS syntax (node --check) + DOM ID cross-check + JS asset reference verification.
+6. Valid XML on all SVG diagrams, clean metadata-free PNG renders, and Pages workflow check.
+7. Strict 0-leak clean-room & binary policy scan across every file.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -29,43 +31,61 @@ VOID_TAGS = {
     "area", "base", "br", "col", "embed", "hr", "img", "input",
     "link", "meta", "param", "source", "track", "wbr",
 }
-SVG_SELF_OR_CONTAINER = {
-    "svg", "g", "defs", "lineargradient", "stop", "marker", "path",
-    "rect", "circle", "line", "polygon", "polyline", "text", "title", "desc",
-}
 
 
 class SiteHTMLAuditor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.stack: list[tuple[str, int]] = []
+        self.stack: list[tuple[str, int, str]] = []
         self.errors: list[str] = []
         self.ids: set[str] = set()
         self.dup_ids: list[str] = []
         self.hrefs: list[tuple[str, int]] = []
         self.srcs: list[tuple[str, int]] = []
+        self.lightbox_srcs: list[tuple[str, int]] = []
         self.ext_missing_rel: list[tuple[str, int]] = []
         self.tag_counts: dict[str, int] = {}
         self.html_lang: str | None = None
+        self.html_view: str | None = None
         self.has_viewport = False
         self.has_title = False
         self.imgs_missing_alt: list[int] = []
-        self.in_svg = 0
+        self.details_total = 0
+        self.details_open_default = 0
+
+        # Track visible text in default Filmmaker view (excluding closed <details> body & .engineer-only)
+        self.filmmaker_visible_chunks: list[tuple[str, int]] = []
+        self.disclaimer_text_chunks: list[str] = []
+        self.footer_text_chunks: list[str] = []
+
+        self._hidden_depth = 0
+        self._in_details_depth = 0
+        self._in_summary_depth = 0
+        self._in_script_or_style = 0
+        self._in_disclaimer_depth = 0
+        self._in_footer_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         line = self.getpos()[0]
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+        cls_tokens = set(attr_map.get("class", "").split())
         self.tag_counts[t] = self.tag_counts.get(t, 0) + 1
 
         if t == "html":
             self.html_lang = attr_map.get("lang")
+            self.html_view = attr_map.get("data-view")
         if t == "meta" and attr_map.get("name", "").lower() == "viewport":
             self.has_viewport = True
         if t == "title":
             self.has_title = True
         if t == "img" and "alt" not in attr_map:
             self.imgs_missing_alt.append(line)
+
+        if t == "details":
+            self.details_total += 1
+            if "open" in attr_map:
+                self.details_open_default += 1
 
         if "id" in attr_map and attr_map["id"]:
             elem_id = attr_map["id"]
@@ -84,14 +104,32 @@ class SiteHTMLAuditor(HTMLParser):
         if "src" in attr_map and attr_map["src"]:
             self.srcs.append((attr_map["src"], line))
 
-        if t == "svg":
-            self.in_svg += 1
+        if "data-lightbox-src" in attr_map and attr_map["data-lightbox-src"]:
+            self.lightbox_srcs.append((attr_map["data-lightbox-src"], line))
 
         if t not in VOID_TAGS:
-            self.stack.append((t, line))
+            flags = ""
+            if "engineer-only" in cls_tokens or "hidden" in attr_map:
+                self._hidden_depth += 1
+                flags += "H"
+            if t == "details":
+                self._in_details_depth += 1
+                flags += "D"
+            if t == "summary":
+                self._in_summary_depth += 1
+                flags += "S"
+            if t in ("script", "style"):
+                self._in_script_or_style += 1
+                flags += "C"
+            if attr_map.get("id") == "disclaimer":
+                self._in_disclaimer_depth += 1
+                flags += "W"
+            if t == "footer":
+                self._in_footer_depth += 1
+                flags += "F"
+            self.stack.append((t, line, flags))
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        # Self-closing tag (e.g., <path .../> inside SVG)
         line = self.getpos()[0]
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
@@ -115,16 +153,39 @@ class SiteHTMLAuditor(HTMLParser):
         t = tag.lower()
         if t in VOID_TAGS:
             return
-        if t == "svg" and self.in_svg > 0:
-            self.in_svg -= 1
         if not self.stack:
             self.errors.append(f"Unexpected closing </{t}> at line {line}")
             return
-        top, open_line = self.stack.pop()
+        top, open_line, flags = self.stack.pop()
+        if "H" in flags:
+            self._hidden_depth -= 1
+        if "D" in flags:
+            self._in_details_depth -= 1
+        if "S" in flags:
+            self._in_summary_depth -= 1
+        if "C" in flags:
+            self._in_script_or_style -= 1
+        if "W" in flags:
+            self._in_disclaimer_depth -= 1
+        if "F" in flags:
+            self._in_footer_depth -= 1
         if top != t:
             self.errors.append(
                 f"Mismatched closing </{t}> at line {line} (expected </{top}> opened at line {open_line})"
             )
+
+    def handle_data(self, data: str) -> None:
+        if not data or not data.strip():
+            return
+        if self._in_disclaimer_depth > 0:
+            self.disclaimer_text_chunks.append(data)
+        if self._in_footer_depth > 0:
+            self.footer_text_chunks.append(data)
+
+        # Capture text visible by default in Filmmaker View
+        if self._in_script_or_style == 0 and self._hidden_depth == 0:
+            if self._in_details_depth == 0 or self._in_summary_depth > 0:
+                self.filmmaker_visible_chunks.append((data, self.getpos()[0]))
 
 
 def rel_luminance(hex_color: str) -> float:
@@ -143,8 +204,9 @@ def contrast_ratio(fg: str, bg: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def check_html(index_path: Path) -> tuple[list[str], set[str]]:
+def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     errors: list[str] = []
+    ux_errors: list[str] = []
     text = index_path.read_text(encoding="utf-8")
     if not text.lstrip().startswith("<!DOCTYPE html>"):
         errors.append("index.html missing <!DOCTYPE html>")
@@ -155,7 +217,7 @@ def check_html(index_path: Path) -> tuple[list[str], set[str]]:
 
     errors.extend(parser.errors)
     if parser.stack:
-        unclosed = ", ".join(f"<{t}>@L{ln}" for t, ln in parser.stack)
+        unclosed = ", ".join(f"<{t}>@L{ln}" for t, ln, _ in parser.stack)
         errors.append(f"Unclosed HTML tags: {unclosed}")
     if parser.dup_ids:
         errors.append(f"Duplicate HTML IDs: {', '.join(parser.dup_ids)}")
@@ -186,22 +248,22 @@ def check_html(index_path: Path) -> tuple[list[str], set[str]]:
             if not target.exists():
                 errors.append(f"Broken local href '{href}' at line {line}")
 
-    for src, line in parser.srcs:
+    for src, line in parser.srcs + parser.lightbox_srcs:
         if not src.startswith(("http://", "https://", "data:")):
             target = (ROOT / src).resolve()
             if not target.exists():
-                errors.append(f"Broken local src '{src}' at line {line}")
+                errors.append(f"Broken local asset '{src}' at line {line}")
 
-    # Verify required chapters & credit links exist
     required_ids = [
-        "overview", "architecture", "capabilities", "studio-hub",
-        "silicon-limits", "field-notes", "install", "credits",
+        "overview", "capabilities", "gallery", "studio-hub", "disclaimer",
+        "install", "limits", "architecture", "silicon-limits", "field-notes", "credits",
+        "view-filmmaker", "view-engineer",
     ]
     for rid in required_ids:
         if rid not in parser.ids:
-            errors.append(f"Missing required chapter section id='{rid}'")
+            errors.append(f"Missing required element id='{rid}'")
 
-    required_credit_urls = [
+    required_urls = [
         "https://github.com/ArcaneLantern/a7cii-open-gate-test",
         "https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate",
         "https://github.com/QAQLeonard/a7c2-tools",
@@ -210,21 +272,53 @@ def check_html(index_path: Path) -> tuple[list[str], set[str]]:
         "https://github.com/DavidBuchanan314/ILCE-7M4-RE",
         "https://github.com/ma1co/Sony-PMCA-RE",
         "https://a7c2unlocked.com",
+        "https://github.com/soralis0912/sony-a7cii-feature-research",
         "https://github.com/ira-koze/project-a7cii",
+        "https://github.com/ira-koze/project-a7cii/releases/latest",
     ]
     href_set = {h for h, _ in parser.hrefs}
-    for url in required_credit_urls:
+    for url in required_urls:
         if url not in href_set:
             errors.append(f"Missing required credit/repo link: {url}")
 
-    return errors, parser.ids
+    # Progressive Disclosure, Filmmaker Default & Disclaimer Checks
+    if parser.html_view != "filmmaker":
+        ux_errors.append(f"Expected default <html data-view='filmmaker'>, got {parser.html_view!r}")
+    if parser.details_total < 16:
+        ux_errors.append(f"Expected >= 16 progressive-disclosure <details> drawers, found {parser.details_total}")
+    if parser.details_open_default != 0:
+        ux_errors.append(f"Expected 0 <details> open by default in Filmmaker view, found {parser.details_open_default}")
+
+    # Verify ZERO raw hex addresses, register tokens, or ELF jargon on default Filmmaker surface
+    jargon_patterns = [
+        ("raw hex address", re.compile(r"\b0x[0-9a-fA-F]{2,}\b")),
+        ("raw register token", re.compile(r"\br0\d{3}\b")),
+        ("ELF DT_SONAME jargon", re.compile(r"\bDT_SONAME\b")),
+        ("ASLR .rela.dyn jargon", re.compile(r"\.rela\.dyn")),
+        ("ARM ADRP jargon", re.compile(r"\bADRP\b")),
+        ("BKID jargon", re.compile(r"\bBKID_")),
+    ]
+    for chunk, line in parser.filmmaker_visible_chunks:
+        for label, pat in jargon_patterns:
+            m = pat.search(chunk)
+            if m:
+                ux_errors.append(f"Filmmaker default view exposed {label} ({m.group(0)!r}) at line {line}")
+
+    # Verify required Use-At-Your-Own-Risk disclaimer in BOTH #disclaimer callout and <footer>
+    disclaimer_text = " ".join(parser.disclaimer_text_chunks).lower()
+    footer_text = " ".join(parser.footer_text_chunks).lower()
+    for zone_name, zone_text in (("main #disclaimer callout", disclaimer_text), ("page footer", footer_text)):
+        for required_phrase in ("your own choice", "your own risk", "not responsible"):
+            if required_phrase not in zone_text:
+                ux_errors.append(f"Missing required disclaimer phrase '{required_phrase}' in {zone_name}")
+
+    return errors, ux_errors, parser.ids
 
 
 def check_css(css_path: Path) -> list[str]:
     errors: list[str] = []
     text = css_path.read_text(encoding="utf-8")
 
-    # Strip comments before checking brace balance
     stripped = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
     depth = 0
     for ch in stripped:
@@ -245,7 +339,6 @@ def check_css(css_path: Path) -> list[str]:
     if ":focus-visible" not in text:
         errors.append("Missing :focus-visible accessibility focus ring")
 
-    # Parse dark & light palette tokens and enforce WCAG AA (>= 4.5:1)
     def extract_tokens(block: str) -> dict[str, str]:
         out: dict[str, str] = {}
         for m in re.finditer(r"(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", block):
@@ -265,6 +358,7 @@ def check_css(css_path: Path) -> list[str]:
         ("White text on dark accent-solid", "#ffffff", tokens.get("--accent-solid", ""), 4.5),
         ("Dark emerald on surface", tokens.get("--emerald", ""), tokens.get("--surface", ""), 4.5),
         ("Dark cyan on surface", tokens.get("--cyan", ""), tokens.get("--surface", ""), 4.5),
+        ("Dark gold on surface", tokens.get("--gold", ""), tokens.get("--surface", ""), 4.5),
         ("Dark rose on surface", tokens.get("--rose", ""), tokens.get("--surface", ""), 4.5),
         ("Light ink on bg", light_tokens.get("--ink", ""), light_tokens.get("--bg", ""), 4.5),
         ("Light ink on surface", light_tokens.get("--ink", ""), light_tokens.get("--surface", ""), 4.5),
@@ -274,6 +368,7 @@ def check_css(css_path: Path) -> list[str]:
         ("White text on light accent-solid", "#ffffff", light_tokens.get("--accent-solid", ""), 4.5),
         ("Light emerald on surface", light_tokens.get("--emerald", ""), light_tokens.get("--surface", ""), 4.5),
         ("Light cyan on surface", light_tokens.get("--cyan", ""), light_tokens.get("--surface", ""), 4.5),
+        ("Light gold on surface", light_tokens.get("--gold", ""), light_tokens.get("--surface", ""), 4.5),
         ("Light rose on surface", light_tokens.get("--rose", ""), light_tokens.get("--surface", ""), 4.5),
     ]
     for label, fg, bg, min_ratio in pairs:
@@ -291,11 +386,15 @@ def check_js(js_path: Path, html_ids: set[str]) -> list[str]:
     errors: list[str] = []
     text = js_path.read_text(encoding="utf-8")
 
-    # Verify every getElementById(...) references a real ID in index.html
     for m in re.finditer(r'getElementById\(\s*["\']([^"\']+)["\']\s*\)', text):
         ref_id = m.group(1)
         if ref_id not in html_ids:
             errors.append(f"app.js references missing HTML id='{ref_id}'")
+
+    for m in re.finditer(r'["\'](assets/[A-Za-z0-9_./-]+\.(?:png|svg))["\']', text):
+        asset_rel = m.group(1)
+        if not (ROOT / asset_rel).exists():
+            errors.append(f"app.js references missing local asset '{asset_rel}'")
 
     node_bin = shutil.which("node")
     if node_bin:
@@ -308,39 +407,69 @@ def check_js(js_path: Path, html_ids: set[str]) -> list[str]:
         if proc.returncode != 0:
             errors.append(f"node --check failed on app.js: {proc.stderr.strip()}")
     else:
-        # Fallback delimiter balance check
         if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
             errors.append("Unbalanced braces or parens in app.js")
 
     return errors
 
 
-def check_svgs_and_workflow() -> list[str]:
+def check_assets_and_workflow() -> list[str]:
     errors: list[str] = []
-    svg_files = list((ROOT / "assets").glob("*.svg"))
+    svg_files = sorted((ROOT / "assets").glob("*.svg"))
     if len(svg_files) < 2:
         errors.append("Expected at least 2 SVG diagrams in assets/")
     for svg in svg_files:
         try:
             tree = ET.parse(svg)
-            root_tag = tree.getroot().tag
-            if not root_tag.endswith("svg"):
+            if not tree.getroot().tag.endswith("svg"):
                 errors.append(f"{svg.name}: root element is not <svg>")
         except ET.ParseError as exc:
             errors.append(f"Invalid SVG XML in {svg.name}: {exc}")
 
+    # Verify copied clean-room PNG renders exist, are valid PNGs, and contain ZERO text/EXIF chunks
+    png_files = sorted((ROOT / "assets" / "renders").glob("*.png"))
+    if len(png_files) < 6:
+        errors.append(f"Expected >= 6 clean-room PNG renders in assets/renders/, found {len(png_files)}")
+    disallowed_png_chunks = {b"tEXt", b"zTXt", b"iTXt", b"eXIf"}
+    for png in png_files:
+        data = png.read_bytes()
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            errors.append(f"Invalid PNG signature in {png.name}")
+            continue
+        pos = 8
+        saw_ihdr = False
+        saw_iend = False
+        while pos + 12 <= len(data):
+            length = struct.unpack(">I", data[pos : pos + 4])[0]
+            ctype = data[pos + 4 : pos + 8]
+            if ctype == b"IHDR":
+                saw_ihdr = True
+            elif ctype == b"IEND":
+                saw_iend = True
+            elif ctype in disallowed_png_chunks:
+                errors.append(f"PNG metadata chunk {ctype!r} found in {png.name}")
+            pos += 12 + length
+        if not (saw_ihdr and saw_iend):
+            errors.append(f"Incomplete PNG structure in {png.name}")
+
+    # Verify GitHub Pages workflow when located in repo (or bundled)
     wf_candidates = [
         ROOT / ".github" / "workflows" / "pages.yml",
         ROOT.parent.parent / ".github" / "workflows" / "pages.yml",
     ]
     wf = next((p for p in wf_candidates if p.exists()), None)
-    if wf is None:
-        errors.append("Missing .github/workflows/pages.yml")
-    else:
+    if wf is not None:
         wf_text = wf.read_text(encoding="utf-8")
-        for needle in ("actions/checkout@v4", "actions/configure-pages@v5", "actions/upload-pages-artifact@v3", "actions/deploy-pages@v4"):
+        for needle in (
+            "actions/checkout@v4",
+            "actions/configure-pages@v5",
+            "actions/upload-pages-artifact@v3",
+            "actions/deploy-pages@v4",
+        ):
             if needle not in wf_text:
                 errors.append(f"pages.yml missing required GitHub Pages action: {needle}")
+    elif (ROOT.parent.parent / ".git").exists():
+        errors.append("Missing .github/workflows/pages.yml in git repository")
 
     return errors
 
@@ -348,32 +477,42 @@ def check_svgs_and_workflow() -> list[str]:
 def check_clean_room_zero_leaks() -> list[str]:
     errors: list[str] = []
 
-    # Build sensitive leak tokens dynamically so this verifier stays clean-room too
+    # Build leak tokens dynamically so this verifier stays clean-room too
     tok_brand_a = "hr" + "nt"
     tok_brand_b = "chro" + "nos"
     tok_conv_a = "269b" + "71cd"
     tok_conv_b = "7caa" + "d0a3"
+    tok_serial = "d115b0" + "14fa88"
     tok_user = "ko" + "ze"
     tok_win_users = "C:\\" + "Users\\"
     tok_local_dir = "cl" + "nes"
     tok_scratch = "scratch\\" + "sony-mod"
+    tok_lic = "LICENSE_" + "TYPE_"
 
-    allowed_repo_re = re.compile(r"ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii)", re.IGNORECASE)
+    allowed_repo_re = re.compile(
+        r"ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii)",
+        re.IGNORECASE,
+    )
     forbidden_binary_exts = {".so", ".bin", ".exe", ".dll", ".dat", ".o", ".elf", ".img"}
 
     for path in sorted(ROOT.rglob("*")):
         if not path.is_file():
             continue
+        rel = path.relative_to(ROOT).as_posix()
         if path.suffix.lower() in forbidden_binary_exts:
-            errors.append(f"Forbidden binary file present: {path.relative_to(ROOT)}")
+            errors.append(f"Forbidden binary file present: {rel}")
             continue
         if path.name == Path(__file__).name:
             continue
+        if path.suffix.lower() == ".png":
+            # Binary image already verified metadata-free; double-check raw bytes for ASCII leak tokens
+            raw = path.read_bytes()
+            for tok in (tok_brand_a, tok_brand_b, tok_conv_a, tok_serial, tok_user, tok_lic):
+                if tok.encode("ascii").lower() in raw.lower():
+                    errors.append(f"CLEAN-ROOM LEAK token in PNG bytes: {rel}")
+            continue
 
         content = path.read_text(encoding="utf-8", errors="replace")
-        rel = path.relative_to(ROOT).as_posix()
-
-        # Scrub explicitly allowed repo URL before scanning for personal username
         scrubbed = allowed_repo_re.sub("", content)
 
         checks = [
@@ -381,11 +520,13 @@ def check_clean_room_zero_leaks() -> list[str]:
             ("brand-b token", re.compile(re.escape(tok_brand_b), re.IGNORECASE)),
             ("conversation id A", re.compile(re.escape(tok_conv_a), re.IGNORECASE)),
             ("conversation id B", re.compile(re.escape(tok_conv_b), re.IGNORECASE)),
+            ("camera serial token", re.compile(re.escape(tok_serial), re.IGNORECASE)),
             ("personal username", re.compile(re.escape(tok_user), re.IGNORECASE)),
             ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),
             ("local workspace dir", re.compile(re.escape(tok_local_dir), re.IGNORECASE)),
             ("scratch path", re.compile(re.escape(tok_scratch), re.IGNORECASE)),
             ("macOS user path", re.compile(r"/Users/[A-Za-z0-9_.-]+/")),
+            ("paid commercial license identifier", re.compile(re.escape(tok_lic), re.IGNORECASE)),
         ]
         for label, pattern in checks:
             if pattern.search(scrubbed):
@@ -406,17 +547,18 @@ def main() -> int:
             print(f"[FAIL] Missing required file: {req.name}")
             return 1
 
-    html_errs, html_ids = check_html(index_path)
+    html_errs, ux_errs, html_ids = check_html(index_path)
     css_errs = check_css(css_path)
     js_errs = check_js(js_path, html_ids)
-    asset_errs = check_svgs_and_workflow()
+    asset_errs = check_assets_and_workflow()
     leak_errs = check_clean_room_zero_leaks()
 
     sections = [
         ("HTML5 Structure, Anchors & Accessibility", html_errs),
-        ("CSS Syntax, Responsive & WCAG AA Contrast", css_errs),
-        ("JavaScript Syntax & DOM ID Binding", js_errs),
-        ("SVG Diagrams & GitHub Pages Workflow", asset_errs),
+        ("Progressive Disclosure, Filmmaker Default & Disclaimer", ux_errs),
+        ("CSS Syntax, Responsive & WCAG AA Contrast (Dark + Light)", css_errs),
+        ("JavaScript Syntax, DOM IDs & Asset Binding", js_errs),
+        ("SVG Diagrams, Clean-Room PNG Renders & Workflow", asset_errs),
         ("Zero-Leak Clean-Room & Binary Policy Scan", leak_errs),
     ]
 
@@ -434,7 +576,12 @@ def main() -> int:
         return 1
 
     file_count = sum(1 for p in ROOT.rglob("*") if p.is_file())
-    print(f"\nALL VERIFICATION GATES PASSED (0 errors across {file_count} files, 0 leaks)")
+    png_count = sum(1 for p in (ROOT / "assets" / "renders").glob("*.png"))
+    svg_count = sum(1 for p in (ROOT / "assets").glob("*.svg"))
+    print(
+        f"\nALL VERIFICATION GATES PASSED (0 errors across {file_count} files "
+        f"[{png_count} clean PNG renders, {svg_count} SVGs], 0 leaks)"
+    )
     return 0
 
 

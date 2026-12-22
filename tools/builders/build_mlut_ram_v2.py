@@ -79,6 +79,8 @@ APPFW_FN_IPC_SET_USER  = 0x034CFAC8
 APPFW_FN_MPR_SET_VFX   = 0x034C6418
 APPFW_FN_DISP_LUT_VAL  = 0x028672D4
 APPFW_FN_SEL_LUT_VAL   = 0x028696C4
+APPFW_FN_LOG_SHOOT_VAL = 0x0286725C
+APPFW_FN_EMBED_LUT_VAL = 0x028672AC
 APPFW_FN_PROP_NOTIFY1  = 0x02506FF0
 APPFW_FN_PROP_NOTIFY2  = 0x02506218
 APPFW_FN_DRAW_STATE_B  = 0x01E4C4DC
@@ -339,6 +341,8 @@ def make_pool_header():
     g_mpr_set_vfx  = struct.unpack("<6I", appfw.at(APPFW_FN_MPR_SET_VFX, 24))
     g_disp_lut_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_DISP_LUT_VAL, 20))
     g_sel_lut_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_SEL_LUT_VAL, 20))
+    g_log_shoot_fn = struct.unpack("<5I", appfw.at(APPFW_FN_LOG_SHOOT_VAL, 20))
+    g_embed_lut_fn = struct.unpack("<5I", appfw.at(APPFW_FN_EMBED_LUT_VAL, 20))
     g_prop_n1      = struct.unpack("<6I", appfw.at(APPFW_FN_PROP_NOTIFY1, 24))
     g_prop_n2      = struct.unpack("<2I", appfw.at(APPFW_FN_PROP_NOTIFY2, 8))
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_FN_DRAW_STATE_B, 28))
@@ -378,6 +382,8 @@ def make_pool_header():
         f"static const u32 G_MPR_SET_VFX[6]   = {{ {fmt_u32(g_mpr_set_vfx)} }};",
         f"static const u32 G_DISP_LUT_FN[5]   = {{ {fmt_u32(g_disp_lut_fn)} }};",
         f"static const u32 G_SEL_LUT_FN[5]    = {{ {fmt_u32(g_sel_lut_fn)} }};",
+        f"static const u32 G_LOG_SHOOT_FN[5]  = {{ {fmt_u32(g_log_shoot_fn)} }};",
+        f"static const u32 G_EMBED_LUT_FN[5]  = {{ {fmt_u32(g_embed_lut_fn)} }};",
         f"static const u32 G_PROP_NOTIFY1[6]  = {{ {fmt_u32(g_prop_n1)} }};",
         f"static const u32 G_PROP_NOTIFY2[2]  = {{ {fmt_u32(g_prop_n2)} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
@@ -568,7 +574,7 @@ def compile_and_audit_pic_block():
         td = Path(td)
         (td / "mlut_ram_abi.h").write_text(abi_src, encoding="utf8", newline="\n")
         (td / "mlut_ram_pool.h").write_text(pool_hdr_txt, encoding="ascii", newline="\n")
-        (td / "ux_toast_bus.h").write_bytes(((STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (STAGE_DIR.parent / "ux_toast_bus.h")).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((STAGE_DIR / "ux_toast_bus.h").read_bytes())
         (td / "mlut_ram_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "link.ld").write_text(
             "ENTRY(mlut_avail)\nSECTIONS {\n  . = 0;\n"
@@ -582,11 +588,11 @@ def compile_and_audit_pic_block():
             "-fno-jump-tables", "-fno-tree-vectorize",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIE", "-fno-plt",
             "-ffixed-x18", "-ffp-contract=off", "-fno-asynchronous-unwind-tables", "-mno-outline-atomics",
-            "-ffunction-sections", "-Wall", "-Wextra", "-Werror", f"-I{STAGE_DIR.parent}",
+            "-ffunction-sections", "-Wall", "-Wextra", "-Werror", f"-I{STAGE_DIR}",
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "mlut_ram_block.c"), "-o", str(obj)])
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
-             f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", str(obj), "-o", str(elf)])
+             f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,-u,mlut_scope_override", str(obj), "-o", str(elf)])
         run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf), str(raw_bin)])
 
         eb = elf.read_bytes()
@@ -627,6 +633,7 @@ def compile_and_audit_pic_block():
             "hook_load":     syms["mlut_hook_load"],
             "hook_exist":    syms["mlut_hook_exist"],
             "hook_isbin":    syms["mlut_hook_isbin"],
+            "scope_override": syms["mlut_scope_override"],
         }
         struct.pack_into(
             "<10I", raw, 0x18,
@@ -674,6 +681,7 @@ def build_levels_36_37_38():
         f"#define PB_N_DS {len(pb_ds)}",
         f"#define PB_N_PTR {len(pb_ptrs)}",
         f"#define PB_N_TREE {len(pb_trees)}",
+        f"#define PB_OFF_SCOPE_OVERRIDE 0x{entry_offs['scope_override']:x}u",
         f"#define PB_BLOCK_BYTES {len(block_blob)}",
         "static const struct pb_site pb_s0[PB_N_S0] = {",
     ]
@@ -739,10 +747,10 @@ def build_levels_36_37_38():
 
     doc = {
         "design": DESIGN,
-        "version": "v2",
+        "version": "v3",
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "Wave 19: Zero-Lag 60fps Hardware 3D-MLUT v2 (5 Built-in Procedural MLUTs + 16-Slot USB/SD RAM Pool)",
+        "title": "Wave 23B: Zero-Lag 60fps Hardware 3D-MLUT v3 (Tier A Scope Peer + 7 Procedural IPSX MLUTs + 16-Slot RAM Pool + UXMB)",
         "kind": "pb_block",
         "artifact": "appFw.so volatile RAM pool (0 /usr/data/lut writes, 0 NVRAM, 0 cpapp patches)",
         "generated_by": "build_mlut_ram_v2.py",

@@ -1,7 +1,7 @@
 /*
  * main_control_v2.ld — Linker script for Sony a7C II Ver. 2.01 appFw.so RX code cave
- * Cave range: 0x1657300 .. 0x16575ff (768 B; strictly disjoint from shutter_dial
- * 0x1656b00..0x16572ff, cineei_ui 0x1656900..0x1656aff, sleeper_pack 0x1657600+)
+ * Cave range: 0x1657300 .. 0x16573df (224 B; strictly disjoint from shutter_dial
+ * 0x1656b00..0x16572ff, markers_og Slice A 0x16573e0..0x16575ff, sleeper_pack 0x1657600+)
  * Enforces ZERO .data / .bss so no mutable global can ever link into the r-xp cave.
  */
 
@@ -22,13 +22,13 @@ SECTIONS {
     . = ALIGN(4);
     KEEP(*(.text.entry_icon_hook))
     *(.text*)
-    . = ALIGN(8);
+    . = ALIGN(4);
     *(.rodata*)
   }
   .data : { *(.data*) }
   .bss  : { *(.bss*) *(COMMON) }
   ASSERT(SIZEOF(.data) == 0, "FATAL: mutable .data forbidden in r-xp code cave!")
   ASSERT(SIZEOF(.bss)  == 0, "FATAL: mutable .bss forbidden in r-xp code cave!")
-  ASSERT(ADDR(.text) + SIZEOF(.text) <= 0x1657600, "FATAL: code cave overflow past 0x16575ff!")
+  ASSERT(ADDR(.text) + SIZEOF(.text) <= 0x16573e0, "FATAL: code cave overflow past 0x16573df (markers_og Slice A @ 0x16573e0)!")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

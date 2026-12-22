@@ -1,4 +1,4 @@
-/* Project a7C II — Editorial Monograph Interactive Runtime
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v2)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -12,28 +12,86 @@
     window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* ------------------------------------------------------------------
-   * 1. Appearance Toggle (Obsidian Dark default, optional Light mode)
+   * 1. Global Filmmaker | Engineer View Switcher (Progressive Disclosure)
+   * ------------------------------------------------------------------ */
+  const viewBtns = Array.prototype.slice.call(document.querySelectorAll("[data-view-mode]"));
+  const switchBackBtn = document.getElementById("switch-back-filmmaker");
+  const allDrawers = Array.prototype.slice.call(document.querySelectorAll("details.hood, details.deep-dive"));
+
+  function applyViewMode(mode, shouldToggleDrawers) {
+    const next = mode === "engineer" ? "engineer" : "filmmaker";
+    root.setAttribute("data-view", next);
+
+    viewBtns.forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-view-mode") === next ? "true" : "false");
+    });
+
+    if (shouldToggleDrawers) {
+      allDrawers.forEach(function (det) {
+        det.open = next === "engineer";
+      });
+    }
+
+    try {
+      localStorage.setItem("a7cii-site-view", next);
+    } catch (_) {
+      /* Storage unavailable */
+    }
+  }
+
+  /* Honor ?view=engineer query param if explicitly linked, else default to Filmmaker */
+  (function initViewMode() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("view") === "engineer") {
+        applyViewMode("engineer", true);
+        return;
+      }
+    } catch (_) {
+      /* Ignore */
+    }
+    applyViewMode("filmmaker", false);
+  })();
+
+  viewBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      applyViewMode(btn.getAttribute("data-view-mode"), true);
+    });
+  });
+
+  if (switchBackBtn) {
+    switchBackBtn.addEventListener("click", function () {
+      applyViewMode("filmmaker", true);
+    });
+  }
+
+  /* ------------------------------------------------------------------
+   * 2. Appearance Toggle (Obsidian Dark default, optional Paper Light)
    * ------------------------------------------------------------------ */
   const themeBtn = document.getElementById("theme-toggle");
   const themeLabel = document.getElementById("theme-toggle-label");
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
 
   function applyTheme(mode) {
     const next = mode === "light" ? "light" : "dark";
     root.setAttribute("data-theme", next);
     if (themeLabel) {
-      themeLabel.textContent = next === "dark" ? "Light" : "Obsidian";
+      themeLabel.textContent = next === "dark" ? "Light" : "Dark";
+    }
+    if (themeMeta) {
+      themeMeta.setAttribute("content", next === "dark" ? "#0c0d10" : "#f3f2ee");
     }
     try {
-      localStorage.setItem("a7cii-monograph-theme", next);
+      localStorage.setItem("a7cii-site-theme", next);
     } catch (_) {
       /* Storage unavailable */
     }
   }
 
   try {
-    const saved = localStorage.getItem("a7cii-monograph-theme");
-    if (saved === "light" || saved === "dark") {
-      applyTheme(saved);
+    const savedTheme = localStorage.getItem("a7cii-site-theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      applyTheme(savedTheme);
     }
   } catch (_) {
     /* Ignore */
@@ -47,7 +105,7 @@
   }
 
   /* ------------------------------------------------------------------
-   * 2. Hairline Reading Progress Bar
+   * 3. Hairline Reading Progress Bar & Calm Reveal Animations
    * ------------------------------------------------------------------ */
   const progressBar = document.getElementById("read-progress-bar");
   if (progressBar && !prefersReduced) {
@@ -72,10 +130,17 @@
     updateProgress();
   }
 
-  /* ------------------------------------------------------------------
-   * 3. Scroll-Triggered Reveal Animations
-   * ------------------------------------------------------------------ */
   const revealNodes = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
+  function revealVisibleNow() {
+    const vh = window.innerHeight || 900;
+    revealNodes.forEach(function (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < vh * 1.15) {
+        el.classList.add("is-visible");
+      }
+    });
+  }
+
   if (prefersReduced || typeof IntersectionObserver === "undefined") {
     revealNodes.forEach(function (el) {
       el.classList.add("is-visible");
@@ -90,79 +155,439 @@
           }
         });
       },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.02 }
+      { rootMargin: "120px 0px -2% 0px", threshold: 0.01 }
     );
     revealNodes.forEach(function (el) {
       revealIO.observe(el);
     });
+    revealVisibleNow();
+    window.addEventListener("hashchange", function () {
+      window.setTimeout(revealVisibleNow, 60);
+    });
   }
 
   /* ------------------------------------------------------------------
-   * 4. Sticky Chapter Rail + Dynamic Plate Crossfade
+   * 4. Hero Live Camera Monitor Preview Switcher
    * ------------------------------------------------------------------ */
-  const railItems = Array.prototype.slice.call(document.querySelectorAll("#rail-nav-list .rail-nav__item"));
-  const plateSlides = Array.prototype.slice.call(document.querySelectorAll(".rail-plate__slide"));
-  const railFill = document.getElementById("rail-progress-fill");
-  const sectionIds = railItems.map(function (item) {
-    return item.getAttribute("data-section");
+  const HERO_PREVIEWS = {
+    ff60p: {
+      src: "assets/renders/ff60p_open_gate_toast.png",
+      alt: "Rendered Sony a7C II camera screen displaying Full-Frame 4K 60p 3:2 Open Gate confirmation toast cleanly below the recording timer",
+      tag: "640×480 OSD",
+      caption: "Full-Frame 4K 60p & Open Gate toast fades in cleanly below Sony's recording timer with zero overlap."
+    },
+    waveform: {
+      src: "assets/renders/focus_rack_waveform.png",
+      alt: "Rendered camera screen showing live A to B focus pull track in meters beside a compact live exposure waveform",
+      tag: "FOCUS + SCOPE",
+      caption: "Automated A↔B focus pull bar (in meters) tucked right next to a compact live exposure waveform."
+    },
+    elzone: {
+      src: "assets/renders/el_zone_exposure.png",
+      alt: "Rendered camera screen displaying 15-stop EL Zone color scale legend with focus pull track",
+      tag: "60 FPS EL ZONE",
+      caption: "15-stop EL Zone exposure mapping with an instant stop scale legend — zero lag in Wave 23B."
+    },
+    grain: {
+      src: "assets/renders/cinema_grain_full.png",
+      alt: "Synthetic clean-room test chart showing warm 35mm highlight halation and organic film grain with sharp untouched camera UI",
+      tag: "35MM TEXTURE",
+      caption: "Warm red highlight halation and organic 35mm film grain rendered while leaving focus boxes and audio meters razor sharp."
+    }
+  };
+
+  const heroTabs = Array.prototype.slice.call(document.querySelectorAll("[data-hero-preview]"));
+  const heroImg = document.getElementById("hero-preview-img");
+  const heroCaption = document.getElementById("hero-preview-caption");
+  const heroTag = document.getElementById("hero-preview-tag");
+
+  heroTabs.forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      const key = tab.getAttribute("data-hero-preview");
+      const item = HERO_PREVIEWS[key];
+      if (!item) return;
+
+      heroTabs.forEach(function (t) {
+        t.setAttribute("aria-selected", t === tab ? "true" : "false");
+      });
+
+      if (heroImg) {
+        heroImg.src = item.src;
+        heroImg.alt = item.alt;
+      }
+      if (heroCaption) heroCaption.textContent = item.caption;
+      if (heroTag) heroTag.textContent = item.tag;
+    });
   });
 
-  function setActiveChapter(id) {
-    const activeIdx = Math.max(0, sectionIds.indexOf(id));
-    railItems.forEach(function (item, idx) {
-      const isCurrent = idx === activeIdx;
-      const isPast = idx < activeIdx;
-      item.classList.toggle("is-active", isCurrent);
-      item.classList.toggle("is-past", isPast);
-      const link = item.querySelector("a");
-      if (link) {
-        if (isCurrent) {
-          link.setAttribute("aria-current", "location");
-        } else {
-          link.removeAttribute("aria-current");
-        }
+  /* ------------------------------------------------------------------
+   * 5. Capabilities Category Tabs
+   * ------------------------------------------------------------------ */
+  const capBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
+  const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
+  const capCount = document.getElementById("cap-count");
+
+  capBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const target = btn.getAttribute("data-cap-cat");
+      let shown = 0;
+
+      capBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+
+      capCards.forEach(function (card) {
+        const match = target === "all" || card.getAttribute("data-cat") === target;
+        card.hidden = !match;
+        if (match) shown += 1;
+      });
+
+      if (capCount) {
+        capCount.textContent = "Showing " + shown + " of " + capCards.length + " upgrades";
       }
     });
+  });
 
-    plateSlides.forEach(function (slide) {
-      slide.classList.toggle("is-active", slide.getAttribute("data-plate") === id);
+  /* ------------------------------------------------------------------
+   * 6. Visual Gallery Grain Toggle & Accessible Lightbox
+   * ------------------------------------------------------------------ */
+  const grainToggleBtns = Array.prototype.slice.call(document.querySelectorAll("[data-grain-view]"));
+  const grainCardImg = document.getElementById("grain-card-img");
+  const grainCardTrigger = document.getElementById("grain-card-trigger");
+
+  grainToggleBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const mode = btn.getAttribute("data-grain-view");
+      const isFull = mode === "full";
+      const src = isFull ? "assets/renders/cinema_grain_full.png" : "assets/renders/cinema_grain_grid.png";
+
+      grainToggleBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      if (grainCardImg) grainCardImg.src = src;
+      if (grainCardTrigger) grainCardTrigger.setAttribute("data-lightbox-src", src);
     });
+  });
 
-    if (railFill && sectionIds.length > 1) {
-      const pct = (activeIdx / (sectionIds.length - 1)) * 100;
-      railFill.style.height = pct.toFixed(1) + "%";
+  const lightbox = document.getElementById("lightbox");
+  const lightboxImg = document.getElementById("lightbox-img");
+  const lightboxTitle = document.getElementById("lightbox-title");
+  const lightboxCaption = document.getElementById("lightbox-caption");
+  const lightboxClose = document.getElementById("lightbox-close");
+  const lightboxTriggers = Array.prototype.slice.call(document.querySelectorAll("[data-lightbox-src]"));
+  let lastFocusedTrigger = null;
+
+  function closeLightbox() {
+    if (!lightbox || lightbox.hidden) return;
+    lightbox.hidden = true;
+    document.body.style.overflow = "";
+    if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function") {
+      lastFocusedTrigger.focus();
     }
   }
 
-  if (typeof IntersectionObserver !== "undefined" && sectionIds.length > 0) {
-    const chapterEls = sectionIds
-      .map(function (id) {
-        return document.getElementById(id);
-      })
-      .filter(Boolean);
+  lightboxTriggers.forEach(function (trigger) {
+    trigger.addEventListener("click", function () {
+      if (!lightbox) return;
+      lastFocusedTrigger = trigger;
+      const src = trigger.getAttribute("data-lightbox-src");
+      const title = trigger.getAttribute("data-lightbox-title") || "Camera Screen Preview";
+      const caption = trigger.getAttribute("data-lightbox-caption") || "";
 
-    const railIO = new IntersectionObserver(
-      function (entries) {
-        const visible = entries
-          .filter(function (e) {
-            return e.isIntersecting;
-          })
-          .sort(function (a, b) {
-            return a.boundingClientRect.top - b.boundingClientRect.top;
-          });
-        if (visible.length > 0) {
-          setActiveChapter(visible[0].target.id);
-        }
-      },
-      { rootMargin: "-30% 0px -55% 0px", threshold: 0 }
-    );
-    chapterEls.forEach(function (el) {
-      railIO.observe(el);
+      if (lightboxImg && src) {
+        lightboxImg.src = src;
+        lightboxImg.alt = title;
+      }
+      if (lightboxTitle) lightboxTitle.textContent = title;
+      if (lightboxCaption) lightboxCaption.textContent = caption;
+
+      lightbox.hidden = false;
+      document.body.style.overflow = "hidden";
+      if (lightboxClose) lightboxClose.focus();
+    });
+  });
+
+  if (lightboxClose) {
+    lightboxClose.addEventListener("click", closeLightbox);
+  }
+  if (lightbox) {
+    lightbox.addEventListener("click", function (e) {
+      if (e.target === lightbox) closeLightbox();
+    });
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeLightbox();
+  });
+
+  /* ------------------------------------------------------------------
+   * 7. Studio Hub Interactive Configurator + Power-User CLI Drawer
+   * ------------------------------------------------------------------ */
+  const hubState = {
+    os: "hub",
+    preset: "flagship",
+    region: "ntsc",
+    action: "selftest"
+  };
+
+  const osBtns = Array.prototype.slice.call(document.querySelectorAll("[data-os]"));
+  const presetBtns = Array.prototype.slice.call(document.querySelectorAll("[data-preset]"));
+  const regionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-region]"));
+  const actionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-action]"));
+
+  const optWakeHeal = document.getElementById("opt-wake-heal");
+  const optFf60p = document.getElementById("opt-ff60p");
+  const optPixelShift = document.getElementById("opt-pixel-shift");
+  const optScopes = document.getElementById("opt-scopes");
+  const optMlut = document.getElementById("opt-mlut");
+  const optFilm = document.getElementById("opt-film");
+  const optDsq = document.getElementById("opt-dsq");
+  const optStills = document.getElementById("opt-stills");
+  const wakeHealNote = document.getElementById("wake-heal-note");
+
+  const hubSummaryTitle = document.getElementById("hub-summary-title");
+  const hubSummaryMeta = document.getElementById("hub-summary-meta");
+  const cmdMeta = document.getElementById("cmd-meta");
+  const cmdOutput = document.getElementById("cmd-output");
+  const cmdCopyBtn = document.getElementById("cmd-copy-btn");
+  const cmdCopyStatus = document.getElementById("cmd-copy-status");
+
+  const allToggles = [optWakeHeal, optFf60p, optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills];
+
+  function applyPresetDefaults(preset) {
+    hubState.preset = preset;
+    if (preset === "flagship") {
+      allToggles.forEach(function (el) {
+        if (el) el.checked = true;
+      });
+    } else if (preset === "multi") {
+      if (optFf60p) optFf60p.checked = false;
+      if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
+      [optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills].forEach(function (el) {
+        if (el) el.checked = true;
+      });
+    } else {
+      if (optFf60p) optFf60p.checked = false;
+      if (optWakeHeal) optWakeHeal.checked = false;
+      [optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills].forEach(function (el) {
+        if (el) el.checked = true;
+      });
+    }
+    renderHubConfig();
+  }
+
+  function renderHubConfig() {
+    const modeMap = {
+      flagship: "multi",
+      multi: "multi",
+      menus: "menus-only",
+      "4k": "4k"
+    };
+    const presetLabels = {
+      flagship: "Cinema Flagship",
+      multi: "Open Gate Essentials",
+      menus: "Scopes & Menus Only",
+      "4k": "Simple 4K Open Gate"
+    };
+
+    const cliMode = modeMap[hubState.preset] || "multi";
+    const wantFf60p = Boolean(optFf60p && optFf60p.checked);
+    const wantWake = Boolean(optWakeHeal && optWakeHeal.checked);
+    const wakeActive =
+      wantWake &&
+      cliMode === "multi" &&
+      ((hubState.region === "ntsc" && wantFf60p) || (hubState.region === "pal" && !wantFf60p)) &&
+      Boolean(optDsq && optDsq.checked) &&
+      Boolean(optStills && optStills.checked);
+
+    if (wakeHealNote) {
+      if (wakeActive) {
+        wakeHealNote.textContent =
+          "Active: upgrades automatically wake back up after power-switch sleep while still writing zero bytes to permanent storage.";
+      } else if (wantWake) {
+        wakeHealNote.textContent =
+          "Tip: Wake-Heal activates automatically on NTSC Cinema Flagship or PAL Open Gate Essentials with De-Squeeze and XPAN checked.";
+      } else {
+        wakeHealNote.textContent =
+          "Standard mode: turning off or pulling the battery resets temporary camera memory back to factory stock.";
+      }
+    }
+
+    const enabledCount = allToggles.filter(function (el) {
+      return el && el.checked;
+    }).length;
+    const regionLabel = hubState.region === "pal" ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
+    const wakeTag = wakeActive ? "No-Battery-Pull Wake-Heal ON" : "Standard Reset Mode";
+
+    if (hubSummaryTitle) {
+      hubSummaryTitle.textContent =
+        (presetLabels[hubState.preset] || "Custom Profile") +
+        " Ready — " +
+        enabledCount +
+        " upgrade" +
+        (enabledCount === 1 ? "" : "s") +
+        " selected";
+    }
+    if (hubSummaryMeta) {
+      hubSummaryMeta.textContent = regionLabel + " · " + wakeTag + " · 100% Temporary Memory";
+    }
+
+    if (!cmdOutput || !cmdMeta) return;
+
+    if (hubState.os === "hub") {
+      cmdMeta.textContent = "Studio Hub Desktop · Local Web Interface · 0 Permanent Writes";
+      cmdOutput.textContent =
+        "# Launch Project a7C II Studio Hub (zero extra installs required)\n" +
+        "python3 -B apps/studio_hub/launcher.py\n" +
+        "# Opens visual camera manager with Wake-Heal toggle & drag-and-drop .cube LUT loader";
+      return;
+    }
+
+    const pyPrefix = hubState.os === "powershell" ? "python -B" : "python3 -B";
+    const sep = hubState.os === "powershell" ? "\\" : "/";
+
+    if (hubState.action === "telemetry") {
+      cmdMeta.textContent = "Read-Only Status Check · 0 Memory Writes · 1 USB Session";
+      cmdOutput.textContent = pyPrefix + " tools" + sep + "apply_a7cii_suite.py --telemetry all --go";
+      return;
+    }
+
+    if (hubState.action === "mlut") {
+      cmdMeta.textContent = "Load Custom .cube LUT into Camera RAM · 0 Flash Writes";
+      cmdOutput.textContent =
+        pyPrefix + " tools" + sep + "push_mlut_cube.py --cube luts" + sep + "a7cii_FalseColor_SLOG3.cube --slot 1 --go";
+      return;
+    }
+
+    const flags = ["--mode", cliMode];
+    if (hubState.region === "pal") flags.push("--pal");
+
+    if (wantFf60p && (cliMode === "multi" || cliMode === "menus-only")) {
+      flags.push("--lab-ff60p-2f");
+    } else if (!wantFf60p && cliMode === "multi") {
+      flags.push("--no-ff60p");
+    }
+
+    if (cliMode === "4k" || cliMode === "menus-only") flags.push("--pro-bitrate");
+    if (optPixelShift && !optPixelShift.checked) flags.push("--no-pixel-shift");
+    if (optScopes && !optScopes.checked) flags.push("--no-scopes");
+    if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram");
+    if (optFilm && !optFilm.checked) flags.push("--no-film-rolls", "--no-film-recipes");
+    if (optDsq && !optDsq.checked) flags.push("--no-dsq");
+    if (optStills && !optStills.checked) flags.push("--no-xpan", "--no-stills-fx");
+
+    flags.push(hubState.action === "apply" ? "--go" : "--selftest");
+
+    cmdMeta.textContent = regionLabel + " · Mode " + cliMode + " · " + wakeTag;
+    const baseCmd = pyPrefix + " tools" + sep + "apply_a7cii_suite.py " + flags.join(" ");
+    cmdOutput.textContent =
+      hubState.os === "powershell" ? "$env:PYTHONDONTWRITEBYTECODE='1'\n" + baseCmd : baseCmd;
+  }
+
+  osBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      hubState.os = btn.getAttribute("data-os");
+      osBtns.forEach(function (b) {
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+      renderHubConfig();
+    });
+  });
+
+  presetBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      presetBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      applyPresetDefaults(btn.getAttribute("data-preset"));
+    });
+  });
+
+  regionBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      hubState.region = btn.getAttribute("data-region");
+      regionBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      renderHubConfig();
+    });
+  });
+
+  actionBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      hubState.action = btn.getAttribute("data-action");
+      actionBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      renderHubConfig();
+    });
+  });
+
+  allToggles.forEach(function (el) {
+    if (el) el.addEventListener("change", renderHubConfig);
+  });
+
+  if (cmdCopyBtn) {
+    cmdCopyBtn.addEventListener("click", function () {
+      const text = cmdOutput ? cmdOutput.textContent : "";
+      if (!text) return;
+      function done() {
+        cmdCopyBtn.textContent = "Copied ✓";
+        if (cmdCopyStatus) cmdCopyStatus.textContent = "Command copied to clipboard.";
+        window.setTimeout(function () {
+          cmdCopyBtn.textContent = "Copy Command";
+        }, 1800);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(done);
+      } else {
+        done();
+      }
     });
   }
 
+  renderHubConfig();
+
   /* ------------------------------------------------------------------
-   * 5. Interactive 3-CPU Architecture Node Inspector
+   * 8. Checkable Setup Checklist
+   * ------------------------------------------------------------------ */
+  const checkInputs = Array.prototype.slice.call(document.querySelectorAll("#safety-checklist input[data-check]"));
+  const checkFill = document.getElementById("checklist-fill");
+  const checkStatus = document.getElementById("checklist-status");
+  const checkReady = document.getElementById("checklist-ready");
+
+  function updateChecklist() {
+    const total = checkInputs.length;
+    let count = 0;
+    checkInputs.forEach(function (inp, idx) {
+      const item = inp.closest(".checklist__item");
+      const badge = item ? item.querySelector(".checklist__check") : null;
+      if (inp.checked) {
+        count += 1;
+        if (item) item.classList.add("is-done");
+        if (badge) badge.textContent = "✓";
+      } else {
+        if (item) item.classList.remove("is-done");
+        if (badge) badge.textContent = String(idx + 1);
+      }
+    });
+    if (checkFill && total > 0) {
+      checkFill.style.width = ((count / total) * 100).toFixed(1) + "%";
+    }
+    if (checkStatus) {
+      checkStatus.textContent = count + " of " + total + " steps checked";
+    }
+    if (checkReady) {
+      checkReady.hidden = count !== total;
+    }
+  }
+
+  checkInputs.forEach(function (inp) {
+    inp.addEventListener("change", updateChecklist);
+  });
+  updateChecklist();
+
+  /* ------------------------------------------------------------------
+   * 9. Engineer Deep Dive — Interactive 3-CPU Processor Inspector
    * ------------------------------------------------------------------ */
   const CPU_DATA = {
     ap: {
@@ -172,8 +597,8 @@
       summary:
         "Hosts the Sony menu UI, media muxer, display compositor, and all 16 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab Hub &amp; UX:</strong> Dedicated top-level menu tab (14→16 leaves in Wave 23A), Shutter Angle v22, Big6 Home v2, Main Control v2, and lock-free UXMB v1 toast bus.",
-        "<strong>Real-Time NEON Graphics:</strong> 11-Mode Cinema Scopes OSD v3, 23-Grid Composition Atlas, 12 Dual-Aspect Frame Guides, and Wave 23 live halation/grain PoC composited under Sony HUD with 0 px overlap.",
+        "<strong>Cinema Lab Hub &amp; UX:</strong> Dedicated top-level menu tab (16 unique icons in Wave 23B), Shutter Angle v22, Big6 Home v2, Main Control v2, and lock-free UXMB v1 toast bus.",
+        "<strong>Zero-Lag 60fps Scopes v4:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 ARM64 NEON Waveform, Vectorscope &amp; RGB Parade.",
         "<strong>Coherent Bridge &amp; Safety:</strong> D-cache coherent per-clip aspect bridge (0x459f10), fail-closed Zero-NVRAM Pixel Shift guard (10/10 maps + 20/20 RB-trees), and optional Wave 21 CP Wake-Heal pool."
       ]
     },
@@ -186,7 +611,7 @@
       bullets: [
         "<strong>Volatile BOOT RAM Registers:</strong> Shared cache-coherent control lines at 0x00115780 (Open Gate), 0x001157c0/d0 (De-Squeeze / Playback Aspect), 0x00115800 (XPAN), and 0x00117000 (Gate 2G FF 60p).",
         "<strong>Concrete ARMv7-R Silicon Oracle:</strong> Every sensor/scaler change executes unmodified Ver. 2.01 cpapp-b.bin routines against Silicon Invariants A–P and all 7 live mode transitions before touching hardware.",
-        "<strong>Color, AF &amp; Reclaimed Subsystems:</strong> 14 Photo==Movie Film Roll color tables, Focus Map 45/45 fix (0x00a45344), True Cine EI LCG/HCG split, decoupled YKNR/CCNR grain path, and live TRINITY PID 0x40ee."
+        "<strong>Color, AF &amp; Normal2Core Flow:</strong> 14 Photo==Movie Film Roll color tables, Focus Map 45/45 fix (0x00a45344), True Cine EI LCG/HCG split, TRINITY PID 0x40ee, and Wave 23 Normal2Core @ 0x004c79c1."
       ]
     },
     imola2: {
@@ -266,311 +691,7 @@
   });
 
   /* ------------------------------------------------------------------
-   * 6. Filterable Capabilities Showcase
-   * ------------------------------------------------------------------ */
-  const capCatBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
-  const capStatusBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-status]"));
-  const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
-  const capCount = document.getElementById("cap-count");
-
-  let currentCapCat = "all";
-  let currentCapStatus = "all";
-
-  function filterCapabilities() {
-    let visible = 0;
-    capCards.forEach(function (card) {
-      const cat = card.getAttribute("data-cat");
-      const st = card.getAttribute("data-status");
-      const show =
-        (currentCapCat === "all" || cat === currentCapCat) &&
-        (currentCapStatus === "all" || st === currentCapStatus);
-      card.hidden = !show;
-      if (show) visible += 1;
-    });
-    if (capCount) {
-      capCount.textContent = "Showing " + visible + " of " + capCards.length + " items";
-    }
-  }
-
-  capCatBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      currentCapCat = btn.getAttribute("data-cap-cat");
-      capCatBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      filterCapabilities();
-    });
-  });
-
-  capStatusBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      currentCapStatus = btn.getAttribute("data-cap-status");
-      capStatusBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      filterCapabilities();
-    });
-  });
-
-  /* ------------------------------------------------------------------
-   * 7. Studio Hub & CLI Interactive Command Configurator
-   * ------------------------------------------------------------------ */
-  const state = {
-    os: "powershell",
-    preset: "flagship",
-    region: "ntsc",
-    action: "selftest"
-  };
-
-  const osBtns = Array.prototype.slice.call(document.querySelectorAll("[data-os]"));
-  const presetBtns = Array.prototype.slice.call(document.querySelectorAll("[data-preset]"));
-  const regionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-region]"));
-  const actionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-action]"));
-
-  const optWakeHeal = document.getElementById("opt-wake-heal");
-  const optFf60p = document.getElementById("opt-ff60p");
-  const optPixelShift = document.getElementById("opt-pixel-shift");
-  const optScopes = document.getElementById("opt-scopes");
-  const optMlut = document.getElementById("opt-mlut");
-  const optFilm = document.getElementById("opt-film");
-  const optDsq = document.getElementById("opt-dsq");
-  const optStills = document.getElementById("opt-stills");
-  const wakeHealNote = document.getElementById("wake-heal-note");
-
-  const cmdMeta = document.getElementById("cmd-meta");
-  const cmdOutput = document.getElementById("cmd-output");
-  const cmdCopyBtn = document.getElementById("cmd-copy-btn");
-  const cmdCopyStatus = document.getElementById("cmd-copy-status");
-
-  function applyPresetDefaults(preset) {
-    state.preset = preset;
-    if (preset === "flagship") {
-      if (optFf60p) optFf60p.checked = true;
-      if (optWakeHeal) optWakeHeal.checked = true;
-      if (optPixelShift) optPixelShift.checked = true;
-      if (optScopes) optScopes.checked = true;
-      if (optMlut) optMlut.checked = true;
-      if (optFilm) optFilm.checked = true;
-      if (optDsq) optDsq.checked = true;
-      if (optStills) optStills.checked = true;
-    } else if (preset === "multi") {
-      if (optFf60p) optFf60p.checked = false;
-      if (optWakeHeal) optWakeHeal.checked = state.region === "pal";
-      if (optPixelShift) optPixelShift.checked = true;
-      if (optScopes) optScopes.checked = true;
-      if (optMlut) optMlut.checked = true;
-      if (optFilm) optFilm.checked = true;
-      if (optDsq) optDsq.checked = true;
-      if (optStills) optStills.checked = true;
-    } else if (preset === "menus") {
-      if (optFf60p) optFf60p.checked = false;
-      if (optWakeHeal) optWakeHeal.checked = false;
-      if (optPixelShift) optPixelShift.checked = true;
-      if (optScopes) optScopes.checked = true;
-      if (optMlut) optMlut.checked = true;
-      if (optFilm) optFilm.checked = true;
-      if (optDsq) optDsq.checked = true;
-      if (optStills) optStills.checked = true;
-    } else if (preset === "4k") {
-      if (optFf60p) optFf60p.checked = false;
-      if (optWakeHeal) optWakeHeal.checked = false;
-      if (optPixelShift) optPixelShift.checked = true;
-      if (optScopes) optScopes.checked = true;
-      if (optMlut) optMlut.checked = true;
-      if (optFilm) optFilm.checked = true;
-      if (optDsq) optDsq.checked = true;
-      if (optStills) optStills.checked = true;
-    }
-    renderCommand();
-  }
-
-  function renderCommand() {
-    if (!cmdOutput || !cmdMeta) return;
-
-    const pyPrefix = state.os === "powershell" ? "& $PY -B" : "python3 -B";
-    const sep = state.os === "powershell" ? "\\" : "/";
-
-    if (state.os === "hub") {
-      const hubCmd =
-        "# Launch Project a7C II — Cinema Lab Studio Hub (zero extra pip installs)\n" +
-        "python3 -B apps/studio_hub/launcher.py\n" +
-        "# Opens local web UI with Live USB detection, Wake-Heal toggle & drag-and-drop .cube pusher";
-      cmdMeta.textContent = "Studio Hub Desktop · Localhost Web UI · 0 NAND Writes";
-      cmdOutput.textContent = hubCmd;
-      return;
-    }
-
-    if (state.action === "telemetry") {
-      cmdMeta.textContent = "Read-Only Level 36 Telemetry · 0 RAM Writes · 1 USB Session";
-      cmdOutput.textContent = pyPrefix + " tools" + sep + "apply_a7cii_suite.py --telemetry all --go";
-      return;
-    }
-
-    if (state.action === "mlut") {
-      cmdMeta.textContent = "Volatile RAM 33³ .cube MLUT Push · 0 /usr/data/lut Flash Writes";
-      cmdOutput.textContent =
-        pyPrefix + " tools" + sep + "push_mlut_cube.py --cube luts" + sep + "a7cii_FalseColor_SLOG3.cube --slot 1 --go";
-      return;
-    }
-
-    const modeMap = {
-      flagship: "multi",
-      multi: "multi",
-      menus: "menus-only",
-      "4k": "4k"
-    };
-    const cliMode = modeMap[state.preset] || "multi";
-    const flags = ["--mode", cliMode];
-    let estSteps = cliMode === "multi" ? 40 : cliMode === "4k" ? 31 : 25;
-
-    if (state.region === "pal") {
-      flags.push("--pal");
-    }
-
-    const wantFf60p = optFf60p && optFf60p.checked;
-    const wantWake = optWakeHeal && optWakeHeal.checked;
-
-    if (wantFf60p && (cliMode === "multi" || cliMode === "menus-only")) {
-      flags.push("--lab-ff60p-2f");
-      estSteps += 1;
-    } else if (!wantFf60p && cliMode === "multi") {
-      flags.push("--no-ff60p");
-      estSteps -= 2;
-    }
-
-    if (cliMode === "4k" || cliMode === "menus-only") {
-      flags.push("--pro-bitrate");
-      estSteps += 1;
-    }
-
-    if (optPixelShift && !optPixelShift.checked) {
-      flags.push("--no-pixel-shift");
-      estSteps -= 1;
-    }
-    if (optScopes && !optScopes.checked) {
-      flags.push("--no-scopes");
-      estSteps -= 1;
-    }
-    if (optMlut && !optMlut.checked) {
-      flags.push("--no-mlut-ram");
-      estSteps -= 1;
-    }
-    if (optFilm && !optFilm.checked) {
-      flags.push("--no-film-rolls", "--no-film-recipes");
-      estSteps -= 2;
-    }
-    if (optDsq && !optDsq.checked) {
-      flags.push("--no-dsq");
-      estSteps -= 2;
-    }
-    if (optStills && !optStills.checked) {
-      flags.push("--no-xpan", "--no-stills-fx");
-      estSteps -= 3;
-    }
-
-    const wakeActive =
-      wantWake &&
-      cliMode === "multi" &&
-      ((state.region === "ntsc" && wantFf60p) || (state.region === "pal" && !wantFf60p)) &&
-      optDsq && optDsq.checked && optStills && optStills.checked;
-
-    if (wakeHealNote) {
-      if (wakeActive) {
-        wakeHealNote.textContent =
-          "Active: Wave 21 CP Wake-Heal pool auto-included for this exact 7-module regional profile (survives Suspend-to-RAM with 0 NAND writes).";
-      } else if (wantWake) {
-        wakeHealNote.textContent =
-          "Tip: CP Wake-Heal activates automatically on full NTSC Flagship (--mode multi --lab-ff60p-2f) or PAL Multi (--mode multi --pal) with De-Squeeze & XPAN enabled.";
-      } else {
-        wakeHealNote.textContent =
-          "Standard cold-boot mode selected: pulling the battery resets all volatile RAM modules to factory stock.";
-      }
-    }
-
-    flags.push(state.action === "apply" ? "--go" : "--selftest");
-
-    const clampedSteps = Math.max(12, estSteps);
-    const regionLabel = state.region === "pal" ? "PAL 25p/50p" : "NTSC 24p/60p";
-    const wakeTag = wakeActive ? "Wake-Heal ON" : "Standard Volatile";
-    cmdMeta.textContent =
-      regionLabel + " · Mode " + cliMode + " · ~" + clampedSteps + " Steps · " + wakeTag + " · 0 Conflicts";
-
-    const baseCmd = pyPrefix + " tools" + sep + "apply_a7cii_suite.py " + flags.join(" ");
-    if (state.os === "powershell") {
-      cmdOutput.textContent = "$env:PYTHONDONTWRITEBYTECODE='1'\n" + baseCmd;
-    } else {
-      cmdOutput.textContent = baseCmd;
-    }
-  }
-
-  osBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      state.os = btn.getAttribute("data-os");
-      osBtns.forEach(function (b) {
-        b.setAttribute("aria-selected", b === btn ? "true" : "false");
-      });
-      renderCommand();
-    });
-  });
-
-  presetBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      presetBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      applyPresetDefaults(btn.getAttribute("data-preset"));
-    });
-  });
-
-  regionBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      state.region = btn.getAttribute("data-region");
-      regionBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      renderCommand();
-    });
-  });
-
-  actionBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      state.action = btn.getAttribute("data-action");
-      actionBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      renderCommand();
-    });
-  });
-
-  [optWakeHeal, optFf60p, optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills].forEach(
-    function (el) {
-      if (el) el.addEventListener("change", renderCommand);
-    }
-  );
-
-  if (cmdCopyBtn) {
-    cmdCopyBtn.addEventListener("click", function () {
-      const text = cmdOutput ? cmdOutput.textContent : "";
-      if (!text) return;
-      function done() {
-        cmdCopyBtn.textContent = "Copied ✓";
-        if (cmdCopyStatus) cmdCopyStatus.textContent = "Command copied to clipboard.";
-        window.setTimeout(function () {
-          cmdCopyBtn.textContent = "Copy Command";
-        }, 1800);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(done);
-      } else {
-        done();
-      }
-    });
-  }
-
-  renderCommand();
-
-  /* ------------------------------------------------------------------
-   * 8. Silicon Envelope Table Filter
+   * 10. Engineer Deep Dive — Envelope Table & Wave Phase Filters
    * ------------------------------------------------------------------ */
   const envBtns = Array.prototype.slice.call(document.querySelectorAll("[data-env-filter]"));
   const envRows = Array.prototype.slice.call(document.querySelectorAll("#envelope-table tbody tr"));
@@ -587,9 +708,6 @@
     });
   });
 
-  /* ------------------------------------------------------------------
-   * 9. Wave 1-23 Field Notes Phase Filter
-   * ------------------------------------------------------------------ */
   const phaseBtns = Array.prototype.slice.call(document.querySelectorAll("[data-phase]"));
   const waveCards = Array.prototype.slice.call(document.querySelectorAll("#wave-list .wave-card"));
 
@@ -604,43 +722,4 @@
       });
     });
   });
-
-  /* ------------------------------------------------------------------
-   * 10. Checkable Install & Safety Progress Checklist
-   * ------------------------------------------------------------------ */
-  const checkInputs = Array.prototype.slice.call(document.querySelectorAll("#safety-checklist input[data-check]"));
-  const checkFill = document.getElementById("checklist-fill");
-  const checkStatus = document.getElementById("checklist-status");
-  const checkReady = document.getElementById("checklist-ready");
-
-  function updateChecklist() {
-    const total = checkInputs.length;
-    let count = 0;
-    checkInputs.forEach(function (inp, idx) {
-      const item = inp.closest(".checklist__item");
-      const badge = item ? item.querySelector(".checklist__check") : null;
-      if (inp.checked) {
-        count += 1;
-        if (item) item.classList.add("is-done");
-        if (badge) badge.textContent = "✓";
-      } else {
-        if (item) item.classList.remove("is-done");
-        if (badge) badge.textContent = String(idx + 1);
-      }
-    });
-    if (checkFill && total > 0) {
-      checkFill.style.width = ((count / total) * 100).toFixed(1) + "%";
-    }
-    if (checkStatus) {
-      checkStatus.textContent = count + " of " + total + " steps checked";
-    }
-    if (checkReady) {
-      checkReady.hidden = count !== total;
-    }
-  }
-
-  checkInputs.forEach(function (inp) {
-    inp.addEventListener("change", updateChecklist);
-  });
-  updateChecklist();
 })();

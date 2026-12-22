@@ -483,3 +483,39 @@ tramp_aspect_120p:
 2:
     pop     {r0, r1, r2, r3, lr}
     b.w     sym_aspect_call
+
+/* Zero-collision 120p/100p Flow-Dispatch hook @ 0x004c0986 (replaces movw r3, #0x1129 -> 0x004c098b):
+ * Only reached when Fr in {5(120p), 6(100p)} and r6 != 0x07e2.
+ * Routes armed 0x0b21 (HD size_enum>=4, non-S&Q/TL, s120_reg_enabled()) to Sony's Normal2Core
+ * (0x004c79c1, matching Sony's native Dual-Core 4K 120p 0x07e2 @ 0x004c0946!) instead of
+ * SeqHS_CAM_2FrameFlow (0x004c1129), preventing 2-Frame-Batch 0x2d9 + Dual-Core 0x43e mem=7 exhaustion.
+ * Preserves r0..r2, r4..r12, sp, lr; returns to 0x004c098a so movt r3,#0x4c & mov r0,r6 (0x0b21) run! */
+.global tramp_flow_120p
+.thumb_func
+tramp_flow_120p:
+    movw    r3, #0x0b21
+    cmp     r6, r3
+    bne     1f
+    ldr.w   r3, [sb, #0x0c]     /* [sb,#0xc]: size_enum(+0x3c0), S&Q/TL(+0xb98) */
+    ldr.w   r3, [r3, #0x3c0]    /* size_enum >= 4 (HD) */
+    cmp     r3, #4
+    blo     1f
+    ldr.w   r3, [sb, #0x0c]
+    ldr.w   r3, [r3, #0xb98]
+    and     r3, r3, #7
+    cmp     r3, #2              /* S&Q */
+    beq     1f
+    cmp     r3, #4              /* Time-Lapse */
+    beq     1f
+    cmp     r3, #6              /* S&Q variant */
+    beq     1f
+    push    {r0, r1, r2, ip, lr}
+    bl      s120_reg_enabled
+    cmp     r0, #0
+    pop     {r0, r1, r2, ip, lr}
+    beq     1f
+    movw    r3, #0x79c1         /* Normal2Core (0x004c79c1 after movt r3,#0x4c @ 0x004c0992) */
+    b.w     sym_flow_120p_cont
+1:
+    movw    r3, #0x1129         /* Stock SeqHS_CAM_2FrameFlow (0x004c1129) */
+    b.w     sym_flow_120p_cont

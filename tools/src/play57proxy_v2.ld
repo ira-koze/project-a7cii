@@ -1,4 +1,4 @@
-ENTRY(cave_hook_getpb)
+ENTRY(mpr_publish_pb_aspect)
 
 /* libmpr.so AArch64 PLT & return addresses (a7C II Ver 2.01) */
 PROVIDE(mpr_fsys_stat       = 0x07bd00);

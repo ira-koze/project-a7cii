@@ -261,6 +261,10 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn(self.token, html)
         self.assertIn("No-Battery-Pull Suspend-to-RAM CP Wake-Heal", html)
         self.assertIn("0 NAND", html)
+        self.assertIn("Use At Your Own Risk", html)
+        self.assertIn("entirely your own choice", html)
+        self.assertIn("not responsible", html)
+        self.assertIn("hub-footer", html)
 
         for path, ctype in (("/styles.css", "text/css"), ("/app.js", "application/javascript")):
             st2, hdrs2, data2 = self._request("GET", path)
@@ -306,6 +310,9 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
 
         st2, safety = self._json("GET", "/api/safety")
         self.assertEqual(st2, 200)
+        self.assertIn("disclaimer", safety)
+        self.assertIn("not responsible", safety["disclaimer"]["text"].lower())
+        self.assertIn("your own choice", safety["disclaimer"]["text"].lower())
         g_ids = {g["id"] for g in safety["guarantees"]}
         self.assertTrue({"zero_nand", "zero_nvram", "zero_paid_licenses", "optional_wake_heal"} <= g_ids)
 
