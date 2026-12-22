@@ -396,6 +396,7 @@ class StudioHubRuntime:
                 "error": "Configuration validation failed.",
                 "errors": errors,
                 "warnings": [],
+                "preflight_hints": [],
             }
         steps = M.build_plan_steps(cfg)
         wh = M.wake_heal_eligibility(cfg)
@@ -417,6 +418,7 @@ class StudioHubRuntime:
             "cpu_breakdown": cpu_counts,
             "steps": [s.to_dict() for s in steps],
             "warnings": M.plan_warnings(cfg),
+            "preflight_hints": M.build_preflight_hints(cfg),
             "command": cli,
         }
 

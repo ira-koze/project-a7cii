@@ -571,6 +571,24 @@ def lab_rd_banner(args) -> str | None:
     return None
 
 
+def lab_preflight_checklist(args, family: str = "NTSC") -> str | None:
+    """Return a high-visibility pre-flight safety checklist for opt-in Lab R&D runs."""
+    if getattr(args, "lab_scope120p", False):
+        fps_target = "100p (PAL)" if family == "PAL" else "120p (NTSC)"
+        return "\n".join([
+            "!" * 78,
+            f"  PRE-FLIGHT CHECKLIST -- --lab-scope120p (2.40:1 CinemaScope {fps_target})",
+            "-" * 78,
+            "  1. Set Movie -> Proxy Recording = OFF before switching to XAVC S HD 120p",
+            "     (or 100p PAL). Sony fires VIDEO_ENC_OPEN on menu exit; leaving Proxy ON",
+            "     triggers Imola2 2CORE_ESRAM_SPEED (0x46f) contention & immediate reboot.",
+            "  2. Note: --mode menus-only --lab-scope120p runs standalone (no Open Gate / FF 60p menus in this session)",
+            "  3. Battery pull (10 s) always restores 100% stock",
+            "!" * 78,
+        ])
+    return None
+
+
 def ensure_custom_copied():
     for (lv, design) in CUSTOM_PINS:
         name = f"libJit_c2_level{lv}_{design}.so"
@@ -623,7 +641,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--legacy-4k", action="store_true", help="Use legacy unconditional outsz2560/ogfile2560 instead of auto-safe multi-format 4K")
     ap.add_argument("--precap", action="store_true", help="Opt-in (requires --no-sleepers): include experimental Pre-Capture (Stills e-shutter R&D)")
     ap.add_argument("--highfps-scope", action="store_true", help="Opt-in (--mode menus-only): Mode A S35 4K 2.4:1 (3840x1600) @ 50p/60p (highfps_scope_cp + highfps_scope_file + 1600p playback)")
-    ap.add_argument("--lab-scope120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 22 Non-Licensed 100%% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600) @ 119.88p/100p via Stock FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P)")
+    ap.add_argument("--lab-scope120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 22 Non-Licensed 100%% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600) @ 119.88p/100p via Stock FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P; PRE-FLIGHT: set Movie -> Proxy Recording = OFF)")
     ap.add_argument("--no-ff60p", action="store_true", help="Skip silicon-proven Gate 1 Uncropped FF 4K 60p (ff60p_base_c2_v1) + Cinema Lab live toggle (ff60p_menu_c2_v1)")
     ap.add_argument("--lab-pal50-ff", action="store_true", help="Opt-in Lab R&D (requires --mode multi --pal): Mode B PAL 50p 95%%-FF 2.4:1 (pal50_ff241_lab_c2_v1, 12-bit 19.46 ms)")
     ap.add_argument("--lab-ff60p-2f", action="store_true", help="Opt-in Lab R&D (--mode multi or menus-only): Wave 19e Native-0x0821 8-Lane Dual-Core Gate 2F FF 4K 60p (ff60p_2f_8lane_c2_v1: 8-lane MODE_SEL=0x08 r0111=0/r0652=3/r07d9=0 + live same-mode 0x0821->0x0821 SPI+SLVS-EC toggle in MainTick; default-OFF until toggled ON in Cinema Lab)")
@@ -1227,6 +1245,9 @@ def main():
         print("=" * 78)
         print(banner)
         print("=" * 78)
+    checklist = lab_preflight_checklist(args, family)
+    if checklist:
+        print(checklist)
     print(f"Plan ({args.mode}, {family}): {len(steps)} steps in ONE USB session:")
     for i, (lv, design, sha, _, what) in enumerate(steps, 1):
         print(f"  Step {i:2d}: L{lv} {design:24s} [{sha[:12]}...] - {what}")
@@ -1259,6 +1280,9 @@ def main():
     OG.one_session_apply(steps, P.FIRMWARE, family, clear)
     print("\n" + "=" * 78)
     print(f"ALL {len(steps)} STEPS APPLIED CLEANLY IN ONE USB SESSION!")
+    if getattr(args, "lab_scope120p", False):
+        fps_sel = "100p 100M (PAL)" if family == "PAL" else "120p 100M (NTSC)"
+        print(f"[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD -> {fps_sel}.")
     print("=" * 78)
 
 

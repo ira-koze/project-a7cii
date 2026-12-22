@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Project a7C II — Turn Your Sony a7C II Into a Pocket Cinema Camera</title>
-  <meta name="description" content="Unlock Full-Frame 4K 60p, Open Gate video, 60 fps live scopes, film rolls, XPAN stills, and automated focus pulls on your Sony a7C II — temporarily in camera memory over USB-C, with zero permanent firmware flashing.">
+  <title>Project a7C II — Cinema Capabilities for Sony a7C II</title>
+  <meta name="description" content="Full-Frame 4K 60p, Open Gate video, 60 fps hardware scopes, film rolls, XPAN stills, and automated focus pulls for the Sony a7C II — loaded in volatile RAM over USB-C.">
   <meta name="theme-color" content="#0c0d10">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Project a7C II — Pocket Cinema Upgrades for Sony a7C II">
-  <meta property="og:description" content="Runs temporarily in camera memory over USB-C. Pull the battery for 10 seconds and your Sony a7C II is 100% factory stock again.">
+  <meta property="og:title" content="Project a7C II — Cinema Capabilities for Sony a7C II">
+  <meta property="og:description" content="Loaded in RAM over USB-C. Never flashed. A 10-second battery pull restores factory Sony Ver. 2.01 firmware.">
   <meta property="og:url" content="https://ira-koze.github.io/project-a7cii/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -33,10 +33,10 @@
       </a>
 
       <nav aria-label="Primary navigation" class="topbar__nav">
-        <a href="#capabilities" class="topbar__link">What You Get</a>
+        <a href="#capabilities" class="topbar__link">Capabilities</a>
         <a href="#gallery" class="topbar__link">On Screen</a>
-        <a href="#studio-hub" class="topbar__link">How It Works</a>
-        <a href="#limits" class="topbar__link">Honest Limits</a>
+        <a href="#studio-hub" class="topbar__link">Studio Hub</a>
+        <a href="#limits" class="topbar__link">Hardware Limits</a>
         <a href="#credits" class="topbar__link">Credits</a>
       </nav>
 
@@ -57,64 +57,64 @@
     <div class="engineer-bar__inner">
       <div class="engineer-bar__text">
         <span class="engineer-bar__badge">Engineer View</span>
-        <span>All technical drawers, 3-CPU memory architecture, IMX710 72 MHz timing math, and Wave 1–23 proofs are expanded.</span>
+        <span>Technical drawers, 3-CPU architecture, IMX710 72 MHz timing envelope, and Wave 1–23 logs expanded.</span>
       </div>
-      <button type="button" class="engineer-bar__btn" id="switch-back-filmmaker">Switch to Filmmaker View</button>
+      <button type="button" class="engineer-bar__btn" id="switch-back-filmmaker">Filmmaker View</button>
     </div>
   </div>
 
   <main id="main-content" class="shell">
     <!-- ====================================================================
-         HERO — UNDERSTOOD IN 5 SECONDS
+         HERO
          ==================================================================== -->
     <section id="overview" class="section section--hero" aria-labelledby="hero-title">
       <div class="hero-grid">
         <div class="hero__copy">
           <div class="hero__kicker">
             <span class="hero__kicker-dot" aria-hidden="true"></span>
-            <span>Open-Source · Wave 23 · Sony a7C II (Ver. 2.01)</span>
+            <span>Sony a7C II · Ver. 2.01 · Release 23</span>
           </div>
 
-          <h1 id="hero-title" class="hero__title">Turn your Sony a7C II into a pocket cinema camera — without flashing firmware.</h1>
+          <h1 id="hero-title" class="hero__title">Cinema capabilities for the Sony a7C II.</h1>
 
           <p class="hero__subtitle">
-            Runs temporarily in camera memory over USB-C. Pull the battery for 10 seconds and your camera is 100% factory stock again.
+            Loaded in RAM. Never flashed. Remove the battery for 10 seconds to restore factory firmware.
           </p>
 
           <div class="hero__actions">
             <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-              <span>Get Studio Hub (v23.0)</span>
+              <span>Download Studio Hub (v23.1)</span>
               <span aria-hidden="true">↗</span>
             </a>
             <a href="#capabilities" class="btn btn--secondary">
-              <span>See What It Unlocks</span>
+              <span>Capabilities</span>
               <span aria-hidden="true">↓</span>
             </a>
             <a href="https://github.com/ira-koze/project-a7cii" class="btn btn--ghost" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
           </div>
 
-          <div class="hero__trust" aria-label="Core promises">
+          <div class="hero__trust" aria-label="Core guarantees">
             <div class="trust-item">
-              <span class="trust-item__title">Zero Permanent Changes</span>
-              <span class="trust-item__desc">Never flashes camera storage. Remove the battery for 10 seconds to restore stock.</span>
+              <span class="trust-item__title">Volatile RAM Only</span>
+              <span class="trust-item__desc">Zero bytes written to flash. Pull the battery for 10 seconds to return to stock.</span>
             </div>
             <div class="trust-item">
-              <span class="trust-item__title">30+ Cinema &amp; Stills Upgrades</span>
-              <span class="trust-item__desc">Full-Frame 4K 60p, Open Gate, 60 fps live scopes, film rolls, XPAN &amp; focus pulls.</span>
+              <span class="trust-item__title">Cinema &amp; Stills Suite</span>
+              <span class="trust-item__desc">Full-Frame 4K 60p, Open Gate, 60 fps scopes, film rolls, XPAN, and focus pulls.</span>
             </div>
             <div class="trust-item">
-              <span class="trust-item__title">100% Open Source &amp; Free</span>
-              <span class="trust-item__desc">No paid Sony commercial licenses unlocked. Every source file is public on GitHub.</span>
+              <span class="trust-item__title">Open Source</span>
+              <span class="trust-item__desc">No paid Sony commercial licenses unlocked. Clean-room source on GitHub.</span>
             </div>
           </div>
         </div>
 
         <!-- Real Rendered Camera Monitor Preview -->
-        <div class="monitor" aria-label="Live rendered camera screen preview">
+        <div class="monitor" aria-label="Rendered camera screen preview">
           <div class="monitor__bar">
             <span class="monitor__tally">
               <span class="monitor__tally-dot" aria-hidden="true"></span>
-              <span>REAL CAMERA OUTPUT</span>
+              <span>CAMERA RENDER</span>
             </span>
             <span id="hero-preview-tag">640×480 OSD</span>
           </div>
@@ -131,7 +131,7 @@
           </div>
 
           <p class="monitor__caption" id="hero-preview-caption">
-            Full-Frame 4K 60p &amp; Open Gate toast fades in cleanly below Sony's recording timer with zero overlap.
+            Full-Frame 4K 60p and Open Gate confirmation banner positioned below the recording timer.
           </p>
 
           <div class="monitor__tabs" role="tablist" aria-label="Choose camera screen preview">
@@ -145,26 +145,26 @@
     </section>
 
     <!-- ====================================================================
-         01 · WHAT YOUR CAMERA ACTUALLY GETS
+         01 · CAPABILITIES
          ==================================================================== -->
     <section id="capabilities" class="section reveal" aria-labelledby="h-caps">
       <div class="section-head">
-        <span class="section-head__eyebrow">What Your Camera Actually Gets</span>
-        <h2 id="h-caps" class="section-head__title">Big-cinema tools, explained like a human</h2>
+        <span class="section-head__eyebrow">Capabilities</span>
+        <h2 id="h-caps" class="section-head__title">Full-frame imaging, monitoring, and color.</h2>
         <p class="section-head__lead">
-          Browse by what you shoot. Every upgrade stays out of your way until you turn it on — and if you're curious how it works internally, open <strong>Under the hood</strong> on any card (or flip to <strong>Engineer</strong> view up top).
+          Each module stays inactive until enabled in the camera menu. Open <strong>Technical details</strong> on any card, or switch to <strong>Engineer</strong> view for architecture and silicon timing.
         </p>
       </div>
 
       <div class="cap-controls">
-        <div class="segmented" role="group" aria-label="Filter upgrades by category">
-          <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All Upgrades</button>
+        <div class="segmented" role="group" aria-label="Filter modules by category">
+          <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All</button>
           <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Cinema Video</button>
           <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; Focus</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="looks">Film Looks &amp; Stills</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="workflow">Safety &amp; Workflow</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="looks">Film &amp; Stills</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="workflow">Workflow</button>
         </div>
-        <span class="cap-count" id="cap-count" aria-live="polite">Showing 12 of 12 upgrades</span>
+        <span class="cap-count" id="cap-count" aria-live="polite">12 of 12 modules</span>
       </div>
 
       <div class="cap-grid" id="cap-grid">
@@ -172,14 +172,14 @@
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
             <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">Full-Frame 4K 60p with No 1.5× Crop</h3>
+          <h3 class="cap-card__title">Full-Frame 4K 60p</h3>
           <p class="cap-card__desc">
-            Shoot smooth 4K at 50p or 60p using the full width of your sensor — so your wide-angle lenses stay genuinely wide instead of cropping in 1.5×. Includes 16:9, 3:2 Open Gate, and 2.40:1 cinema options, kept off by default until you flip it on in the camera menu.
+            Capture 4K at 50p or 60p across the full sensor width without the 1.5× crop. Includes 16:9, 3:2 Open Gate, and 2.40:1 options, off by default until enabled in-camera.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p>Uses native 8-lane dual-core 2×2 sensor readout (<code>0x0821</code>, <code>T_ro = 12.41 ms</code>, <code>+4.27 ms</code> blanking margin, <code>dw=-576</code> 64-px RDC6 alignment). Proven zero-drop on physical hardware (<code>C4208.MP4</code>: 37.54 s, 2,250 frames, 10-bit 4:2:2 HEVC + Proxy).</p>
               <p>Wave 21.2 upgrades codec dispatch to <code>2CORE_ESRAM_SPEED</code> + HEVC/AVC Level 6.0 for 3:2 Open Gate 60p recording. Modules: <code>ff60p_2f_8lane_c2_v1</code>, <code>ff60p_menu_c2_v1</code>.</p>
@@ -190,14 +190,14 @@
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
             <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">Full-Sensor Open Gate Video (4K / 5.7K / 6.9K)</h3>
+          <h3 class="cap-card__title">3:2 Open Gate (4K / 5.7K / 6.9K)</h3>
           <p class="cap-card__desc">
-            Record the entire 3:2 height of your 33 MP sensor instead of throwing away the top and bottom. Film one take and comfortably deliver horizontal 16:9 YouTube, vertical 9:16 social video, and widescreen 2.40:1 cinema — switching live right inside the camera.
+            Record the full 3:2 height of the 33 MP sensor for simultaneous 16:9, 9:16, and 2.40:1 delivery. Switch rasters live inside the camera menu.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p>6-mode live switcher: Off (16:9), 4K 3:2 (<code>3840×2560</code>), 4K 2.40:1 (<code>3840×1600</code>), 5.7K 3:2 (<code>5760×3840</code>), 5.7K 2.40:1, and 6.9K 2.40:1 (<code>6912×2880</code>), plus oversampled 1080p 3:2 (<code>1920×1280</code>). 12-bit <code>7008×4672</code> readout clears 23.98p in <code>33.89 ms</code> (<code>+7.81 ms</code> margin).</p>
               <p>Auto-safe 16:9 fallback protects 30/50/60/120p, S&amp;Q, Time-Lapse, and Proxy modes. Includes native in-camera playback and PAL high-res / Wave 23 high-fps 1080p 3:2 (50p/60p/100p) research profiles. Modules: <code>og_multi_cp_w15</code>, <code>og_multi_file_w15</code>, <code>play2560_c2_v2</code>, <code>play57proxy_c2_v2</code>.</p>
@@ -208,14 +208,14 @@
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
             <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">True Cinema Shutter Angle &amp; Dual-ISO Cine EI</h3>
+          <h3 class="cap-card__title">Shutter Angle &amp; Dual-ISO Cine EI</h3>
           <p class="cap-card__desc">
-            Set shutter by cinema angle (180°, 172.8°, 90°) so your motion blur stays identical automatically whenever you switch frame rates. Pair it with true Dual-ISO Cine EI (800 and 3200) to protect highlights and keep S-Log3 shadows clean — just like Sony's FX cinema line.
+            Lock exposure cadence by shutter angle (180°, 172.8°, 90°) across frame rates, paired with Dual-ISO Cine EI at native bases 800 and 3200 for clean S-Log3 latitude.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>shutter_dial_c2_v22</code> runs closed-loop <code>SHUT_DRIVE</code> sync across all 13 cinema angles (5.6°–360°) and 8 frame rates (deterministic <code>180° → 1/50</code>, Movie-isolated, Wave 23B auto-disables cleanly in Movie P/A/iAuto; <code>24,550/24,550</code> checks).</p>
               <p><code>cineei_cp_c2_v1</code> + <code>cineei_ui_c2_v4</code> align directly with IMX710's dual conversion gain switch at ISO 800 (LCG) and ISO 3200 (HCG) at 0 dB gain, eliminating +5..+7 EV display LUT banding and lowering peaking noise floor.</p>
@@ -226,14 +226,14 @@
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
             <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">Pro 4K Bitrates, 10-Bit 30p/25p &amp; Clean Playback</h3>
+          <h3 class="cap-card__title">Pro 4K Bitrates, 10-Bit 30p/25p &amp; Playback</h3>
           <p class="cap-card__desc">
-            Give high-detail foliage, water, and dark scenes extra breathing room with higher 4K bitrates up to 280 Mbps, optional 10-bit 4:2:2 HEVC at 30p or 25p, and smooth in-camera playback that automatically shows your Open Gate and widescreen clips in their true proportions.
+            Raise 4K rate control up to 280 Mbps, record 10-bit 4:2:2 HEVC at 30p or 25p, and review Open Gate and widescreen footage in-camera at true aspect.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>bitrate_4k_pro_c2_v1</code> raises 4K rate-control profiles to 200M / 280M / 150M; <code>hevc25_c2_v1</code> adds 25p/30p 10-bit 4:2:2 HEVC; <code>avdec_og_c2_v2</code> adds 90-vsync VIPT underflow grace for Open Gate playback.</p>
               <p>Wave 23B <code>play57proxy_c2_v2</code> adds 4:3, 2.00:1, and <code>hev1</code> FourCC support alongside D-cache coherent per-clip aspect switching via <code>0x459f10</code>.</p>
@@ -245,14 +245,14 @@
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
             <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--ready">Ready to Test · Wave 23B</span>
+            <span class="status-pill status-pill--ready">Wave 23B</span>
           </div>
-          <h3 class="cap-card__title">Zero-Lag 60 fps Live Scopes &amp; False Color</h3>
+          <h3 class="cap-card__title">60 fps Hardware Scopes &amp; False Color</h3>
           <p class="cap-card__desc">
-            Nail exposure without rigging an external field monitor. Wave 23B runs False Color, 15-stop EL Zone, IRE Spectrum, and Astro Night Red directly through the camera's display hardware at a silky 60 fps — plus live Waveform, Vectorscope, Histogram, and RGB Parade while recording.
+            Hardware-accelerated False Color, 15-stop EL Zone, IRE Spectrum, and Astro Red at 60 fps, alongside live Waveform, Vectorscope, Histogram, and RGB Parade while recording.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p>Wave 23B <code>scope_osd_c2_v1</code> v4 + <code>mlut_ram_c2_v1</code> v3. Tier A renders False Color, EL Zone, IRE Spectrum, and 650 nm Astro Red (<code>G=B=0</code>) at <code>0.0 ms</code> CPU cost through the IPSX hardware 3D LUT path (peer handshake at <code>MLUT_SCOPE_PEER_OFF=0x0600</code>) with a compact <code>352×20</code> legend, strict <code>EmbedLUT==0</code> guard so false color never bakes into video, and atomic user-LUT restore.</p>
               <p>Tier B renders Waveform, Vectorscope, Histogram, and RGB Parade via direct-to-RGBA4444 ARM64 NEON kernels using ephemeral <code>61,440 B</code> DMM buffers (<code>30→2</code> pixel DMAs) with 0 px REC-timer overlap (<code>548+242</code> scope tests, <code>136,233/136,233</code> MLUT checks).</p>
@@ -263,14 +263,14 @@
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
             <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
           <h3 class="cap-card__title">Automated A↔B Focus Pulls &amp; 1:1 Punch-In</h3>
           <p class="cap-card__desc">
-            Mark focus point A on one subject and point B on another, then let your autofocus lens glide smoothly between them at cinema speeds (0.5 s to 4.0 s) — complete with a live distance bar in real meters on screen. Touch the focus ring anytime to take back instant manual control.
+            Store focus marks A and B for eased electronic focus pulls (0.5 s to 4.0 s) with a live distance readout in meters. Turn the focus ring at any point for manual override.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>focus_rack_c2_v1</code> drives closed-loop E-mount stepping over native lens IPC (<code>PID 0x414D / 0x4175</code>) with 5 cubic-eased durations, 1:1 standby magnification, and immediate manual-ring abort.</p>
               <p>Wave 23A adds live physical distance readouts (<code>A:1.2M ━━━●━━ B:3.8M</code>) placed cleanly above Sony's bottom exposure bar with 0 px scope collision.</p>
@@ -281,14 +281,14 @@
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
             <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">12 Dual-Aspect Frame Guides, 23 Grids &amp; Anamorphic De-Squeeze</h3>
+          <h3 class="cap-card__title">Frame Guides, 23 Grids &amp; Anamorphic De-Squeeze</h3>
           <p class="cap-card__desc">
-            Frame widescreen 2.39:1 and vertical 9:16 social video at the same time with dimmed edge mattes, pick from 23 free composition grids (Golden Ratio, Spirals, and more), and view anamorphic lenses (1.33× to 2.0×) properly unsqueezed on your viewfinder, screen, and HDMI.
+            Simultaneous dual-aspect framing with edge mattes, 23 composition grids, and 1.33×–2.0× anamorphic de-squeeze across EVF, rear LCD, and HDMI output.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>frame_guides_c2_v1</code> v3 (Wave 23B fixes vertical anamorphic ratio scaling, adds 4:3 PAL viewports and 100% solid blackout mattes; <code>5,428/5,428</code> tests) + <code>evffill_c2_v1</code> / <code>dsqmenu_c2_v2</code> (11 de-squeeze options across OLED EVF <code>1024×768</code>, LCD, and HDMI while preserving native AF tracking boxes).</p>
               <p>Also unlocks full-gate 45/45 Focus Map (<code>focusmap_og_c2_v1</code>) and Open Gate Shooting Markers (<code>markers_og_c2_v1</code>) without touching paid commercial custom grid lines.</p>
@@ -299,14 +299,14 @@
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
             <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">Tidy Cinema Lab Menu, Big6 Screen &amp; Pro HUD</h3>
+          <h3 class="cap-card__title">Cinema Lab Menu, Big6 &amp; Pro HUD</h3>
           <p class="cap-card__desc">
-            Every upgrade sits neatly inside one dedicated <strong>Cinema Lab</strong> menu tab instead of cluttering Sony's menus. Swipe down for an FX3-style 6-tile quick control screen, turn on an optional Depth-of-Field focus tape, enjoy subtle auto-fading confirmation toasts, and restore third-party battery percentage.
+            All modules live inside a single <strong>Cinema Lab</strong> menu tab alongside the FX3-style Big6 screen, optional Depth-of-Field focus tape, and third-party battery percentage.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>cinema_lab_c2_v1</code> organizes 16 cleanly titled menu leaves (Wave 23B assigns 16/16 unique LZ4K icons including Sony's <code>0x02001d05</code> Metering reticle for Scopes), paired with <code>big6_home_c2_v2</code>, <code>main_control_c2_v2</code>, and <code>battery_ui_c2_v1</code>.</p>
               <p>Wave 23A adds the lock-free 4-slot CAS <code>UXMB</code> v1 toast bus, 64-glyph cinema font, and Pure-Stock 0-px default Cinema HUD validated across <code>301/301</code> LCD/EVF safe-zone checks.</p>
@@ -317,15 +317,15 @@
         <!-- FILM LOOKS & STILLS -->
         <article class="cap-card" data-cat="looks">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film Looks &amp; Stills</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="cap-card__cat">Film &amp; Stills</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">12 Live Film Rolls, 9 Recipes &amp; Custom .cube LUTs</h3>
+          <h3 class="cap-card__title">12 Film Rolls, 9 Recipes &amp; .cube LUTs</h3>
           <p class="cap-card__desc">
-            Shoot with 12 photochemical film color profiles — inspired by classic Fuji, Ricoh, and Kodak cinema stocks — that match identically in both Photo and Video. Trigger 9 one-click Film Recipes or drag-and-drop up to 16 of your own <code>.cube</code> color LUTs straight into camera memory over USB.
+            Twelve photochemical color profiles matching identically across Photo and Video, nine one-tap recipes, and 16 volatile RAM slots for custom <code>.cube</code> LUTs over USB.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>film_rolls_c2_v1</code> swaps 14 verified CP color tables in volatile RAM with <code>1.00×</code> Photo==Movie parity and <code>0.00</code> neutral gray drift (min <code>5.72 dE2000</code>, 0 permanent storage writes). <code>film_recipes_c2_v1</code> coordinates Roll + WB Shift + Stills FX atomically.</p>
               <p><code>mlut_ram_c2_v1</code> includes 5 instant built-in 20³ hardware 3D LUTs plus a 16-slot volatile 33³ <code>.cube</code> RAM pool via <code>push_mlut_cube.py</code> (zero flash wear).</p>
@@ -335,15 +335,15 @@
 
         <article class="cap-card" data-cat="looks">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film Looks &amp; Stills</span>
-            <span class="status-pill status-pill--proven">Ready &amp; Proven</span>
+            <span class="cap-card__cat">Film &amp; Stills</span>
+            <span class="status-pill status-pill--proven">Proven</span>
           </div>
-          <h3 class="cap-card__title">XPAN Panoramas, 33 MP Double Exposure &amp; 35mm Grain</h3>
+          <h3 class="cap-card__title">XPAN Stills, Double Exposure &amp; 35mm Grain</h3>
           <p class="cap-card__desc">
-            Capture true wide cinematic 65:24 XPAN and 2.35:1 panoramic JPEGs directly in-camera, blend two full 33 MP frames with Double Exposure, and apply organic 35mm silver grain and warm red highlight halation in about a second — plus live video grain &amp; halation research in Wave 23.
+            In-camera 65:24 XPAN and 2.35:1 panoramic JPEGs, 33 MP double exposure, and sub-second 35mm silver grain with highlight halation.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>xpan_cp_c2_v1</code> + <code>xpan_stills_c2_v1</code> produce real cropped <code>7008×2592</code> (65:24) and <code>7008×2976</code> (2.35:1) JPEGs. <code>stills_fx_c2_v1</code> runs Direct-DCT 35mm grain (~0.75 s, 0 IDCT/FDCT) and highlight-only NEON halation (~1.1 s) within a 48 MB RAM cap.</p>
               <p>Wave 23's <code>live_halation_neon.c</code> (494 ARM64 NEON insns, <code>4.89 ms</code> QEMU, 0 HUD interference) pairs with decoupled CP luma NR bypass + Imola2 grain tuning (<code>HevcSaoMode=0</code>, <code>Dbf=-6</code>).</p>
@@ -353,33 +353,33 @@
 
         <article class="cap-card" data-cat="looks">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film Looks &amp; Stills</span>
-            <span class="status-pill status-pill--ready">Ready to Test</span>
+            <span class="cap-card__cat">Film &amp; Stills</span>
+            <span class="status-pill status-pill--ready">Beta</span>
           </div>
-          <h3 class="cap-card__title">Safe Pixel Shift Multi Shooting (4-Shot &amp; 16-Shot)</h3>
+          <h3 class="cap-card__title">RAM-Only Pixel Shift (4-Shot &amp; 16-Shot)</h3>
           <p class="cap-card__desc">
-            Unlock Sony's built-in tripod Pixel Shift capture — combining 4 frames for razor-sharp true-RGB color or 16 frames for ultra-high-resolution architecture and product stills across all 18 interval speeds — guarded so it never touches permanent camera settings.
+            Native tripod Pixel Shift for full-RGB color or high-resolution stills across 18 interval speeds, isolated so permanent camera settings are never altered.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
             <div class="hood__body">
               <p><code>pixel_shift_c2_v1</code> activates Sony's live stock CP <code>TRINITY</code> engine (<code>PID 0x40ee</code>, <code>cap_mode=0x17</code>, <code>MID 0x130</code> IBIS sensor stepping) while intercepting and neutralizing all 5 Backup NVRAM keys across <code>10/10</code> hash maps and <code>20/20</code> RB-trees (fail-closed Zero-NVRAM protection).</p>
             </div>
           </details>
         </article>
 
-        <!-- SAFETY & WORKFLOW -->
+        <!-- WORKFLOW -->
         <article class="cap-card" data-cat="workflow">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Safety &amp; Workflow</span>
-            <span class="status-pill status-pill--ready">Ready to Test</span>
+            <span class="cap-card__cat">Workflow</span>
+            <span class="status-pill status-pill--ready">Beta</span>
           </div>
-          <h3 class="cap-card__title">Optional "No Battery Pull" Wake-Heal + What's Next</h3>
+          <h3 class="cap-card__title">Suspend-to-RAM Wake-Heal</h3>
           <p class="cap-card__desc">
-            Want to switch your camera off between locations without re-plugging USB? Flip on optional Wake-Heal in Studio Hub so your upgrades automatically restore from sleep while still writing zero bytes to permanent storage — and pull the battery for 10 seconds anytime for a clean factory reset.
+            Optional persistence across sleep and power switches with zero bytes written to flash. Remove the battery for 10 seconds at any time to restore stock firmware.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · Wake-Heal &amp; Wave 23 Roadmap</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Wake-Heal &amp; Wave 23 Roadmap</span></summary>
             <div class="hood__body">
               <p><code>cp_wake_heal[_pal]_c2_v1</code> stores a compressed LZSS copy of all 7 active CP modules inside volatile AP RAM, detects Suspend-to-RAM wake events, restores CP RAM, and flushes the CP instruction cache cleanly (<code>1,924</code> NTSC / <code>1,594</code> PAL host checks, 0 NAND writes).</p>
               <img src="assets/renders/wake_heal_restored.png" alt="Rendered camera screen displaying Wake-Heal CP Restored OK confirmation toast" width="640" height="480" style="border-radius:10px;border:1px solid var(--ring);margin-top:4px;">
@@ -391,83 +391,83 @@
     </section>
 
     <!-- ====================================================================
-         02 · SEE IT ON SCREEN — REAL RENDERED CAMERA VISUAL GALLERY
+         02 · ON SCREEN — DIRECT CAMERA RENDERS
          ==================================================================== -->
     <section id="gallery" class="section reveal" aria-labelledby="h-gallery">
       <div class="section-head">
-        <span class="section-head__eyebrow">See It On Screen</span>
-        <h2 id="h-gallery" class="section-head__title">Real rendered camera frames — zero clutter, zero guesswork</h2>
+        <span class="section-head__eyebrow">On Screen</span>
+        <h2 id="h-gallery" class="section-head__title">Direct camera renders.</h2>
         <p class="section-head__lead">
-          These aren't mockups. Every image below was rendered directly by our compiled camera code over clean synthetic test charts so you can see exactly how overlays sit alongside Sony's native recording timer and exposure bar. Click any frame to inspect up close.
+          Rendered directly from compiled camera modules over synthetic test charts, preserving Sony's native recording timer and exposure bar. Select any frame to inspect.
         </p>
       </div>
 
       <div class="gallery-grid">
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/ff60p_open_gate_toast.png" data-lightbox-title="Full-Frame 4K 60p · Clean Mode Toast" data-lightbox-caption="Switching modes triggers a calm frosted toast right below Sony's REC timer so you always know what mode is active — then fades smoothly out of the way.">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/ff60p_open_gate_toast.png" data-lightbox-title="Full-Frame 4K 60p · Mode Confirmation" data-lightbox-caption="Brief frosted confirmation banner positioned beneath Sony's recording timer with zero HUD overlap.">
             <img class="gallery-card__img" src="assets/renders/ff60p_open_gate_toast.png" alt="Rendered camera screen showing Full-Frame 4K 60p 3:2 Open Gate toast below Sony recording timer" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">Clean Mode Confirmation Toast</h3>
-            <p class="gallery-card__caption">Brief frosted banner confirms Full-Frame 4K 60p Open Gate cleanly under the REC timer with zero overlap.</p>
+            <h3 class="gallery-card__title">Mode Confirmation Banner</h3>
+            <p class="gallery-card__caption">Transient banner confirms Full-Frame 4K 60p Open Gate cleanly below the REC timer.</p>
           </div>
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/focus_rack_waveform.png" data-lightbox-title="Automated A↔B Focus Pull + Live Waveform" data-lightbox-caption="Your live focus distance bar (A: 1.2m to B: 3.8m) sits cleanly beside a compact real-time exposure waveform — zero overlap with Sony's bottom exposure readout.">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/focus_rack_waveform.png" data-lightbox-title="Automated A↔B Focus Pull + Live Waveform" data-lightbox-caption="Live focus distance scale (A: 1.2 m to B: 3.8 m) paired beside a compact real-time exposure waveform above Sony's exposure readout.">
             <img class="gallery-card__img" src="assets/renders/focus_rack_waveform.png" alt="Rendered camera screen showing A to B focus pull track in meters next to compact live waveform scope" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">Focus Pull Track + Live Waveform</h3>
-            <p class="gallery-card__caption">Watch focus glide smoothly from A (1.2 m) to B (3.8 m) right beside a compact live exposure waveform.</p>
+            <h3 class="gallery-card__title">Focus Rack + Live Waveform</h3>
+            <p class="gallery-card__caption">Live focus scale from A (1.2 m) to B (3.8 m) paired beside a compact exposure waveform.</p>
           </div>
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/el_zone_exposure.png" data-lightbox-title="15-Stop EL Zone Exposure System" data-lightbox-caption="Check exposure in intuitive stops (-6 to +6 around middle gray) with a crisp stop legend at the bottom — running at 60 fps through display hardware in Wave 23B.">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/el_zone_exposure.png" data-lightbox-title="15-Stop EL Zone Exposure System" data-lightbox-caption="Exposure mapped in discrete stops (-6 to +6 around middle gray) with a compact bottom stop legend, hardware-accelerated at 60 fps.">
             <img class="gallery-card__img" src="assets/renders/el_zone_exposure.png" alt="Rendered camera screen displaying 15-stop EL Zone color scale legend with focus track" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">15-Stop EL Zone Exposure</h3>
-            <p class="gallery-card__caption">Read exposure in true camera stops (-6 to +6) with an instant bottom color legend and zero lag.</p>
+            <h3 class="gallery-card__title">15-Stop EL Zone</h3>
+            <p class="gallery-card__caption">Exposure mapped in stops (-6 to +6) with a compact bottom scale at 60 fps.</p>
           </div>
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/pro_dof_tape.png" data-lightbox-title="Optional Pro Cinema HUD &amp; Depth-of-Field Tape" data-lightbox-caption="Off by default for a clean stock screen; turn on Pro HUD to see your focal length, aperture, exact in-focus range (1.7–1.9 m), hyperfocal distance, body temperature, and battery voltage.">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/pro_dof_tape.png" data-lightbox-title="Pro Cinema HUD &amp; Depth-of-Field Tape" data-lightbox-caption="Disabled by default for a clean viewfinder; displays focal length, aperture, in-focus range (1.7–1.9 m), hyperfocal point, body temperature, and battery voltage.">
             <img class="gallery-card__img" src="assets/renders/pro_dof_tape.png" alt="Rendered camera screen showing Pro Depth-of-Field focus tape, lens data, temperature, and voltage" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">Pro Depth-of-Field Tape &amp; Telemetry</h3>
-            <p class="gallery-card__caption">Optional HUD shows your live focus distance, sharp zone (1.7–1.9 m), hyperfocal point, temperature, and voltage.</p>
+            <h3 class="gallery-card__title">Depth-of-Field Tape &amp; Telemetry</h3>
+            <p class="gallery-card__caption">Optional HUD displaying focus distance, sharp zone (1.7–1.9 m), hyperfocal mark, temperature, and voltage.</p>
           </div>
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/pixel_shift_safe.png" data-lightbox-title="Safe Pixel Shift Multi Shooting" data-lightbox-caption="Unlocks native 4-Shot and 16-Shot Pixel Shift directly in Stills mode while clearly confirming permanent camera storage stays untouched.">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/pixel_shift_safe.png" data-lightbox-title="RAM-Only Pixel Shift Multi Shooting" data-lightbox-caption="Native 4-Shot and 16-Shot Pixel Shift in Stills mode with active confirmation that permanent storage remains untouched.">
             <img class="gallery-card__img" src="assets/renders/pixel_shift_safe.png" alt="Rendered stills camera screen showing Pixel Shift 4-Shot safe confirmation toast" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">Safe Pixel Shift (4 &amp; 16-Shot)</h3>
-            <p class="gallery-card__caption">Native high-resolution Pixel Shift in Stills mode with an instant confirmation that permanent storage stays clean.</p>
+            <h3 class="gallery-card__title">RAM-Only Pixel Shift</h3>
+            <p class="gallery-card__caption">Native 4-Shot and 16-Shot Pixel Shift in Stills mode with permanent-storage isolation.</p>
           </div>
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" id="grain-card-trigger" data-lightbox-src="assets/renders/cinema_grain_grid.png" data-lightbox-title="35mm Film Grain &amp; Red Highlight Halation" data-lightbox-caption="Synthetic clean-room test chart comparing clean output, red highlight halation, organic 35mm film grain, and full cinema texture — leaving green AF boxes and audio meters untouched.">
+          <button type="button" class="gallery-card__trigger" id="grain-card-trigger" data-lightbox-src="assets/renders/cinema_grain_grid.png" data-lightbox-title="35mm Film Grain &amp; Highlight Halation" data-lightbox-caption="Clean-room test chart comparing stock output, highlight halation, 35mm film grain, and combined texture while preserving AF boxes and audio meters.">
             <img class="gallery-card__img" id="grain-card-img" src="assets/renders/cinema_grain_grid.png" alt="Four-panel comparison showing clean test chart, warm highlight halation, 35mm film grain, and full combined film look" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
             <div class="gallery-card__head">
-              <h3 class="gallery-card__title">35mm Film Grain &amp; Halation</h3>
+              <h3 class="gallery-card__title">35mm Grain &amp; Halation</h3>
             </div>
-            <p class="gallery-card__caption">Warm red glow around bright highlights and natural silver film texture while leaving focus boxes crisp.</p>
+            <p class="gallery-card__caption">Highlight halation and silver film texture applied without softening focus boxes or meters.</p>
             <div class="grain-toggle" role="group" aria-label="Switch film texture view">
               <button type="button" class="grain-toggle__btn" data-grain-view="grid" aria-pressed="true">4-Way Compare</button>
               <button type="button" class="grain-toggle__btn" data-grain-view="full" aria-pressed="false">Full Frame</button>
@@ -478,54 +478,54 @@
     </section>
 
     <!-- ====================================================================
-         03 · HOW IT WORKS IN 3 SIMPLE STEPS + STUDIO HUB CONFIGURATOR
+         03 · STUDIO HUB — ONE USB-C SESSION
          ==================================================================== -->
     <section id="studio-hub" class="section reveal" aria-labelledby="h-hub">
       <div class="section-head">
-        <span class="section-head__eyebrow">How It Works</span>
-        <h2 id="h-hub" class="section-head__title">Three simple steps — no coding required</h2>
+        <span class="section-head__eyebrow">Studio Hub</span>
+        <h2 id="h-hub" class="section-head__title">One USB-C session.</h2>
         <p class="section-head__lead">
-          You don't need to be a programmer or memorize terminal commands. The free <strong>Studio Hub</strong> desktop app guides you visually, runs safety checks first, and loads everything in one USB session.
+          <strong>Studio Hub</strong> validates every module offline first and loads your configuration into volatile camera memory over a single USB-C connection.
         </p>
       </div>
 
       <!-- 3-Step Visual Walkthrough -->
       <ol class="steps-grid" style="list-style:none;margin:0 0 44px;padding:0;">
         <li class="step-card">
-          <span class="step-card__num">STEP 01</span>
-          <h3 class="step-card__title">Plug in USB-C</h3>
-          <p class="step-card__desc">Turn your top dial to <strong>Stills</strong>, set your camera's USB Connection Mode to <strong>Mass Storage</strong>, and connect a USB-C cable to your Windows, Mac, or Linux computer.</p>
+          <span class="step-card__num">01</span>
+          <h3 class="step-card__title">Connect over USB-C</h3>
+          <p class="step-card__desc">Set the mode dial to <strong>Stills</strong>, set USB Connection Mode to <strong>Mass Storage</strong>, and connect to Windows, macOS, or Linux.</p>
         </li>
         <li class="step-card">
-          <span class="step-card__num">STEP 02</span>
-          <h3 class="step-card__title">Pick your upgrades in Studio Hub</h3>
-          <p class="step-card__desc">Open <strong>Project a7C II Studio Hub</strong>, choose a preset or toggle individual upgrades (like Full-Frame 4K 60p, Open Gate, or Wake-Heal), and click Apply.</p>
+          <span class="step-card__num">02</span>
+          <h3 class="step-card__title">Choose a preset</h3>
+          <p class="step-card__desc">Open <strong>Studio Hub</strong>, select Cinema Flagship, Proven Baseline, or Menus Only, toggle optional Wake-Heal, and click Apply.</p>
         </li>
         <li class="step-card">
-          <span class="step-card__num">STEP 03</span>
-          <h3 class="step-card__title">Shoot — reset anytime with a 10 s battery pull</h3>
-          <p class="step-card__desc">Unplug and shoot. Your upgrades live in a tidy <strong>Cinema Lab</strong> menu tab. Want factory Sony back? Pop out the battery for 10 seconds — nothing permanent was ever written.</p>
+          <span class="step-card__num">03</span>
+          <h3 class="step-card__title">Shoot or reset in 10 seconds</h3>
+          <p class="step-card__desc">Disconnect and shoot from the <strong>Cinema Lab</strong> tab. Pull the battery for 10 seconds at any time to restore factory firmware.</p>
         </li>
       </ol>
 
-      <!-- Approachable Studio Hub Configurator -->
+      <!-- Studio Hub Configurator -->
       <div class="panel">
         <div class="panel__head">
           <div>
-            <h3 class="panel__title">Preview Your Studio Hub Setup</h3>
-            <p class="panel__sub">Pick what you want on your camera — you can also expand the terminal command below if you prefer the command line.</p>
+            <h3 class="panel__title">Configure Studio Hub</h3>
+            <p class="panel__sub">Preview presets, regional standard, and individual modules.</p>
           </div>
-          <span class="status-pill status-pill--proven">Temporary Memory Only</span>
+          <span class="status-pill status-pill--proven">Volatile RAM</span>
         </div>
 
         <div class="config-group">
-          <span class="config-label">1 · Choose a Starting Preset &amp; Video Standard</span>
+          <span class="config-label">1 · Preset &amp; Region</span>
           <div class="config-row">
             <div class="segmented" role="group" aria-label="Choose suite preset">
-              <button type="button" class="pill-btn" aria-pressed="true" data-preset="flagship">Cinema Flagship (Recommended)</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-preset="multi">Open Gate Essentials</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-preset="menus">Scopes &amp; Menus Only</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-preset="4k">Simple 4K Open Gate</button>
+              <button type="button" class="pill-btn" aria-pressed="true" data-preset="flagship">Cinema Flagship</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-preset="multi">Proven Baseline</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-preset="menus">Menus Only</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-preset="4k">4K Open Gate</button>
             </div>
             <div class="segmented" role="group" aria-label="Choose video region standard">
               <button type="button" class="pill-btn" aria-pressed="true" data-region="ntsc">NTSC (24p / 60p)</button>
@@ -535,95 +535,95 @@
         </div>
 
         <div class="config-group">
-          <span class="config-label">2 · Toggle Individual Camera Upgrades</span>
+          <span class="config-label">2 · Modules</span>
           <div class="toggle-grid">
             <label class="toggle-card toggle-card--featured">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Keep mods awake after power-off (No Battery Pull)</span>
-                <span class="toggle-card__sub" id="wake-heal-note">Active: upgrades automatically wake back up after power-switch sleep while still writing zero bytes to permanent storage.</span>
+                <span class="toggle-card__title">Suspend-to-RAM Wake-Heal (No Battery Pull)</span>
+                <span class="toggle-card__sub" id="wake-heal-note">Active: restores modules automatically after sleep and power switches with zero flash writes.</span>
               </span>
               <input type="checkbox" id="opt-wake-heal" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Full-Frame 4K 50p/60p (No 1.5× Crop)</span>
-                <span class="toggle-card__sub">Uses full sensor width for 4K 60p; stays off until you turn it on inside Cinema Lab.</span>
+                <span class="toggle-card__title">Full-Frame 4K 50p/60p</span>
+                <span class="toggle-card__sub">Full sensor width at 50p/60p; stays off until enabled in Cinema Lab.</span>
               </span>
               <input type="checkbox" id="opt-ff60p" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Safe Pixel Shift (4-Shot &amp; 16-Shot)</span>
-                <span class="toggle-card__sub">Ultra-detail multi-shot tripod stills with permanent settings protection.</span>
+                <span class="toggle-card__title">RAM-Only Pixel Shift (4-Shot &amp; 16-Shot)</span>
+                <span class="toggle-card__sub">Multi-shot tripod stills with permanent settings protection.</span>
               </span>
               <input type="checkbox" id="opt-pixel-shift" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">60 fps Live Scopes &amp; False Color</span>
-                <span class="toggle-card__sub">False Color, EL Zone, Waveform, Vectorscope, RGB Parade &amp; Astro Night Red.</span>
+                <span class="toggle-card__title">60 fps Scopes &amp; False Color</span>
+                <span class="toggle-card__sub">False Color, EL Zone, Waveform, Vectorscope, RGB Parade, and Astro Red.</span>
               </span>
               <input type="checkbox" id="opt-scopes" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Custom .cube Color LUTs (16 Memory Slots)</span>
-                <span class="toggle-card__sub">5 built-in monitor LUTs plus drag-and-drop USB loading for your own LUTs.</span>
+                <span class="toggle-card__title">Custom .cube LUTs (16 RAM Slots)</span>
+                <span class="toggle-card__sub">Five built-in monitor LUTs plus USB loading for custom .cube files.</span>
               </span>
               <input type="checkbox" id="opt-mlut" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">12 Live Film Rolls &amp; 9 One-Click Recipes</span>
-                <span class="toggle-card__sub">Classic Fuji, Ricoh, and Kodak cinema looks matching across Photo and Video.</span>
+                <span class="toggle-card__title">12 Film Rolls &amp; 9 Recipes</span>
+                <span class="toggle-card__sub">Photochemical profiles matching across Photo and Video.</span>
               </span>
               <input type="checkbox" id="opt-film" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Anamorphic De-Squeeze (1.33× to 2.0×)</span>
-                <span class="toggle-card__sub">Proper unsqueezed preview on viewfinder, rear screen, HDMI, and playback.</span>
+                <span class="toggle-card__title">Anamorphic De-Squeeze (1.33×–2.0×)</span>
+                <span class="toggle-card__sub">Unsqueezed monitoring across EVF, rear LCD, HDMI, and playback.</span>
               </span>
               <input type="checkbox" id="opt-dsq" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">XPAN Panoramas, Double Exposure &amp; 35mm Stills FX</span>
-                <span class="toggle-card__sub">True 65:24 XPAN JPEGs, 33 MP double exposure, and sub-second film grain.</span>
+                <span class="toggle-card__title">XPAN, Double Exposure &amp; 35mm FX</span>
+                <span class="toggle-card__sub">65:24 XPAN JPEGs, 33 MP double exposure, and sub-second film grain.</span>
               </span>
               <input type="checkbox" id="opt-stills" checked>
             </label>
           </div>
         </div>
 
-        <!-- Clean Plain-English Summary Bar -->
+        <!-- Clean Summary Bar -->
         <div class="hub-summary">
           <div class="hub-summary__info">
-            <span class="hub-summary__title" id="hub-summary-title">Cinema Flagship Ready — 8 upgrades selected</span>
-            <span class="hub-summary__meta" id="hub-summary-meta">NTSC (24p / 60p) · No-Battery-Pull Wake-Heal ON · 100% Temporary Memory</span>
+            <span class="hub-summary__title" id="hub-summary-title">Cinema Flagship · 8 modules selected</span>
+            <span class="hub-summary__meta" id="hub-summary-meta">NTSC (24p / 60p) · Wake-Heal ON · Volatile RAM Only</span>
           </div>
           <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-            <span>Download Studio Hub (v23.0)</span>
+            <span>Download Studio Hub (v23.1)</span>
             <span aria-hidden="true">↗</span>
           </a>
         </div>
 
-        <!-- Progressive Disclosure CLI Preview for Power Users -->
+        <!-- Progressive Disclosure CLI Preview -->
         <details class="hood" id="cli-drawer">
-          <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Power users &amp; developers · Show exact Studio Hub / terminal command</span></summary>
+          <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Command-line reference</span></summary>
           <div class="hood__body" style="gap:16px;padding:18px;">
             <div class="config-row">
               <div class="segmented" role="tablist" aria-label="Target platform">
-                <button type="button" class="pill-btn" role="tab" aria-selected="true" data-os="hub">Studio Hub App</button>
+                <button type="button" class="pill-btn" role="tab" aria-selected="true" data-os="hub">Studio Hub</button>
                 <button type="button" class="pill-btn" role="tab" aria-selected="false" data-os="powershell">Windows PowerShell</button>
-                <button type="button" class="pill-btn" role="tab" aria-selected="false" data-os="bash">macOS / Linux Bash</button>
+                <button type="button" class="pill-btn" role="tab" aria-selected="false" data-os="bash">macOS / Linux</button>
               </div>
               <div class="segmented" role="group" aria-label="Command action">
                 <button type="button" class="pill-btn" aria-pressed="true" data-action="selftest">Offline Check</button>
@@ -635,7 +635,7 @@
 
             <div class="cmd-box">
               <div class="cmd-box__head">
-                <span class="cmd-box__meta" id="cmd-meta">Studio Hub Desktop · Localhost Web UI · 0 Permanent Writes</span>
+                <span class="cmd-box__meta" id="cmd-meta">Studio Hub · Local Interface · 0 Flash Writes</span>
                 <button type="button" class="cmd-box__copy" id="cmd-copy-btn">Copy Command</button>
               </div>
               <pre class="cmd-box__pre"><code id="cmd-output"></code></pre>
@@ -647,23 +647,23 @@
     </section>
 
     <!-- ====================================================================
-         04 · DISCLAIMER (REQUIRED) + DOWNLOAD & SAFE SETUP CHECKLIST
+         04 · DISCLAIMER + PRE-FLIGHT SETUP & BEFORE YOU SHOOT
          ==================================================================== -->
     <section id="install" class="section reveal" aria-labelledby="h-install">
       <!-- Prominent Use-At-Your-Own-Risk Disclaimer Callout -->
       <aside id="disclaimer" class="disclaimer-box" aria-labelledby="disclaimer-title">
-        <span class="disclaimer-box__eyebrow">Important Notice Before You Download</span>
-        <h2 id="disclaimer-title" class="disclaimer-box__title">Important Disclaimer — Use Entirely At Your Own Risk</h2>
+        <span class="disclaimer-box__eyebrow">Disclaimer</span>
+        <h2 id="disclaimer-title" class="disclaimer-box__title">Use Entirely At Your Own Risk</h2>
         <p class="disclaimer-box__body">
           Project a7C II is an independent, unofficial open-source research project and is not affiliated with, endorsed by, or supported by Sony Corporation. Using any software, tool, or modification from this repository is <strong>100% your own choice and entirely at your own risk</strong>. The author and contributors are <strong>not responsible or liable</strong> for anything that happens to your camera, lens, memory card, footage, warranty, or equipment.
         </p>
       </aside>
 
       <div class="section-head">
-        <span class="section-head__eyebrow">Download &amp; Safe Setup</span>
-        <h2 id="h-install" class="section-head__title">Before your first launch</h2>
+        <span class="section-head__eyebrow">Setup</span>
+        <h2 id="h-install" class="section-head__title">Pre-flight checklist.</h2>
         <p class="section-head__lead">
-          Tick each step off as you go. Every file is built locally from Sony's own official Ver. 2.01 update file on your computer, and nothing ever touches your camera's permanent flash storage.
+          Modules are prepared locally from Sony's official Ver. 2.01 update file. Zero bytes are written to permanent camera flash.
         </p>
       </div>
 
@@ -672,32 +672,32 @@
           <li class="checklist__item">
             <input type="checkbox" id="chk-0" class="sr-only" data-check="0">
             <label for="chk-0" class="checklist__check" aria-hidden="true">1</label>
-            <label for="chk-0" class="checklist__label">Confirm your camera is a <strong>Sony a7C II</strong> running official firmware <strong>Ver. 2.01</strong>, and download Sony's official Ver. 2.01 update file to your computer.</label>
+            <label for="chk-0" class="checklist__label">Verify the camera is a <strong>Sony a7C II</strong> running official firmware <strong>Ver. 2.01</strong>, and download Sony's official Ver. 2.01 update file locally.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-1" class="sr-only" data-check="1">
             <label for="chk-1" class="checklist__check" aria-hidden="true">2</label>
-            <label for="chk-1" class="checklist__label">Download <strong>Project a7C II v23.0</strong> from GitHub Releases and follow the Studio Hub guided unpack so all modules are prepared strictly offline on your own machine.</label>
+            <label for="chk-1" class="checklist__label">Download <strong>Project a7C II v23.1</strong> from GitHub Releases and unpack all modules offline on your computer.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-2" class="sr-only" data-check="2">
             <label for="chk-2" class="checklist__check" aria-hidden="true">3</label>
-            <label for="chk-2" class="checklist__label">Start from a fresh camera boot, set the top dial to <strong>Stills</strong>, and open <strong>Setup → USB → USB Connection Mode → Mass Storage</strong>.</label>
+            <label for="chk-2" class="checklist__label">Start from a fresh boot, set the mode dial to <strong>Stills</strong>, and set <strong>Setup → USB → USB Connection Mode → Mass Storage</strong>.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-3" class="sr-only" data-check="3">
             <label for="chk-3" class="checklist__check" aria-hidden="true">4</label>
-            <label for="chk-3" class="checklist__label">Click <strong>Run Safety Check</strong> inside Studio Hub first (zero USB changes) to confirm every integrity check passes cleanly.</label>
+            <label for="chk-3" class="checklist__label">Run <strong>Offline Check</strong> in Studio Hub first (zero USB traffic) to confirm every integrity check passes.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-4" class="sr-only" data-check="4">
             <label for="chk-4" class="checklist__check" aria-hidden="true">5</label>
-            <label for="chk-4" class="checklist__label">Plug in USB-C and click <strong>Apply</strong>. Your selected upgrades load into temporary camera memory in one clean session.</label>
+            <label for="chk-4" class="checklist__label">Connect USB-C and click <strong>Apply to Camera</strong> to load your selected modules into volatile RAM in one session.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-5" class="sr-only" data-check="5">
             <label for="chk-5" class="checklist__check" aria-hidden="true">6</label>
-            <label for="chk-5" class="checklist__label">To return to 100% factory Sony anytime: if you enabled Cine EI, switch <strong>Log Shooting</strong> back to <strong>Off</strong> or <strong>Flexible ISO</strong>, then remove the battery for <strong>10–15 seconds</strong>.</label>
+            <label for="chk-5" class="checklist__label">To return to factory firmware: if Cine EI was enabled, switch <strong>Log Shooting</strong> back to <strong>Off</strong> or <strong>Flexible ISO</strong>, then remove the battery for <strong>10–15 seconds</strong>.</label>
           </li>
         </ol>
 
@@ -706,11 +706,11 @@
         </div>
         <div class="progress-foot">
           <span id="checklist-status" aria-live="polite">0 of 6 steps checked</span>
-          <span class="ready-pill" id="checklist-ready" hidden>✓ Ready for 1-session USB launch</span>
+          <span class="ready-pill" id="checklist-ready" hidden>✓ Ready for USB session</span>
         </div>
 
         <details class="hood">
-          <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood · What resets on battery pull vs. native camera settings</span></summary>
+          <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Volatile memory vs. native settings</span></summary>
           <div class="hood__body">
             <div class="table-wrap">
               <table class="data-table">
@@ -744,41 +744,51 @@
         </details>
       </div>
 
-      <div class="callout" style="margin-top:20px;">
+      <div class="callout" style="margin-top:20px;border-color:var(--accent-border);">
+        <span class="callout__icon" aria-hidden="true">!</span>
+        <div class="callout__content">
+          <h3>Before You Shoot — Set Movie → Proxy Recording = Off for High-FPS Modes</h3>
+          <p>
+            Before switching to experimental high-FPS or 120p CinemaScope modes (and when shooting Full-Frame 4K 60p 3:2 Open Gate), set <strong>Movie → Image Quality/Rec → Proxy Settings → Proxy Recording = Off</strong>. Leaving Proxy Recording active opens a simultaneous second encoder channel that conflicts at high frame rates. Re-enable Proxy Recording only when you need in-camera proxy playback for 5.7K or 6.9K Open Gate clips.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout" style="margin-top:14px;">
         <span class="callout__icon" aria-hidden="true">i</span>
         <div class="callout__content">
-          <h3>Want False Color without running any software at all?</h3>
+          <h3>Stock False Color via SD Card</h3>
           <p>
-            Our repository includes ready-to-use False Color <code>.cube</code> LUTs for S-Log3 and Rec.709. Just copy them to your SD card and turn on Sony's built-in Display LUT — 100% stock camera, zero USB required.
+            Ready-to-use False Color <code>.cube</code> LUTs for S-Log3 and Rec.709 are included in the repository. Load them from an SD card through Sony's built-in Display LUT on unmodified stock firmware with no USB session required.
           </p>
         </div>
       </div>
     </section>
 
     <!-- ====================================================================
-         05 · HONEST LIMITS — WHAT SONY'S HARDWARE CAN'T DO
+         05 · HARDWARE LIMITS
          ==================================================================== -->
     <section id="limits" class="section reveal" aria-labelledby="h-limits">
       <div class="section-head">
-        <span class="section-head__eyebrow">Honest Limits</span>
-        <h2 id="h-limits" class="section-head__title">What your camera's hardware can't do — and what we won't touch</h2>
+        <span class="section-head__eyebrow">Hardware Limits</span>
+        <h2 id="h-limits" class="section-head__title">Physical ceilings and ethical boundaries.</h2>
         <p class="section-head__lead">
-          No hype, no empty promises. Some features hit hard physics inside the a7C II's sensor or chips, and anything Sony sells as a paid upgrade license is strictly off-limits here.
+          Sensor geometry, stripped firmware pipelines, and Sony's paid commercial licenses establish hard boundaries that this project does not cross.
         </p>
       </div>
 
       <div class="limits-grid">
         <article class="limit-card">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Physical Sensor Limit</span>
+            <span class="cap-card__cat">Sensor Geometry</span>
             <span class="status-pill status-pill--limit">Hardware Ceiling</span>
           </div>
           <h3 class="limit-card__title">No 8K Video</h3>
           <p class="limit-card__desc">
-            The a7C II's 33 MP sensor is 7,008 pixels wide, while 8K video requires 7,680 pixels across. No software update can invent extra pixels that aren't physically on the sensor.
+            The a7C II's 33 MP sensor spans 7,008 horizontal pixels; 8K requires 7,680. Physical photosite count sets a hard ceiling.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Why? Technical proof</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical proof</span></summary>
             <div class="hood__body">
               <p>IMX710 active full-frame readout is <code>7008×4672</code> (<code>7008 &lt; 7680</code>). Other hard body limits: 120 Hz EVF panel (no 240 Hz), 1/8000 s electronic shutter ceiling, no full mechanical front curtain, no physical REC tally lamp, and no internal fan.</p>
             </div>
@@ -788,14 +798,14 @@
         <article class="limit-card">
           <div class="cap-card__top">
             <span class="cap-card__cat">Stripped Pipeline</span>
-            <span class="status-pill status-pill--limit">5-Layer Firmware Wall</span>
+            <span class="status-pill status-pill--limit">5-Layer Wall</span>
           </div>
           <h3 class="limit-card__title">No 16-Bit External HDMI RAW</h3>
           <p class="limit-card__desc">
-            HDMI RAW isn't hidden behind a menu switch on the a7C II — Sony left out the RAW video packer, the HDMI RAW signal driver, and the memory buffers entirely when building this camera's firmware.
+            Sony omitted the RAW video packer, HDMI RAW output driver, and memory pools from the a7C II firmware image entirely.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Why? Technical proof</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical proof</span></summary>
             <div class="hood__body">
               <p>Verified 5-layer binary wall on Ver. 2.01: (1) <code>PID 0x4092</code> deleted from Cetus table; (2) VDF cap bit <code>0x010f54c4 == 0x07</code>; (3) <code>av-cam.bin</code> contains 0 RAW packer; (4) <code>HDMITX</code> lacks RAW mode &amp; Atomos/BMD VSIF; (5) <code>dcv_psf_table_movie_hdmiraw.bin</code> and DMM pools are absent.</p>
             </div>
@@ -804,15 +814,15 @@
 
         <article class="limit-card">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Ethical &amp; Timing Boundary</span>
-            <span class="status-pill status-pill--limit">Strictly Excluded</span>
+            <span class="cap-card__cat">Policy &amp; Timing</span>
+            <span class="status-pill status-pill--limit">Excluded</span>
           </div>
-          <h3 class="limit-card__title">No Paid Sony Commercial Licenses &amp; No 4K 120p</h3>
+          <h3 class="limit-card__title">No Paid Commercial Licenses or 4K 120p</h3>
           <p class="limit-card__desc">
-            We strictly refuse to unlock or bypass any paid commercial Sony upgrade license — including paid Custom Grid Lines, paid 4K 120p, C2PA Authenticity signatures, or Volume Photography. On top of that, sensor readout physics caps full-height Open Gate below 120 fps.
+            Paid Sony upgrade licenses—Custom Grid Lines, paid 4K 120p, C2PA signatures, and Volume Photography—are strictly excluded. Sensor timing also floors full-height Open Gate below 120 fps.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Why? Technical proof</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical proof</span></summary>
             <div class="hood__body">
               <p>Every build passes automated zero-paid-license policy scans. Physically, IMX710's 72 MHz clock floors 11-bit 3×3 1080p 3:2 readout at <code>HMAX=356</code> → <code>8.515 ms</code> (<code>117.4 fps</code> max &lt; <code>8.342 ms</code> required for 119.88p NTSC).</p>
             </div>
@@ -821,15 +831,15 @@
 
         <article class="limit-card">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Processor &amp; Memory Limit</span>
-            <span class="status-pill status-pill--limit">Confirmed Absent</span>
+            <span class="cap-card__cat">Processor &amp; Memory</span>
+            <span class="status-pill status-pill--limit">Absent</span>
           </div>
-          <h3 class="limit-card__title">No Multi-Frame Composite RAW Noise Reduction</h3>
+          <h3 class="limit-card__title">No Multi-Frame Composite RAW</h3>
           <p class="limit-card__desc">
-            Unlike Sony's newer flagship bodies, the a7C II lacks the dedicated multi-frame RAW alignment engine and extra working memory required to stack full 14-bit RAW files inside the camera.
+            The a7C II omits the multi-frame RAW alignment DSP and working RAM pool required to stack 14-bit RAW frames in-camera.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Why? Technical proof</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical proof</span></summary>
             <div class="hood__body">
               <p>Disassembly of <code>cpapp-b.bin</code> and <code>av-cam.bin</code> confirms 0 multi-frame RAW merge/alignment DSP code (<code>COMPRAW</code>), and AP RAM headroom blocks 14-bit <code>.ARW</code> stacking. Likewise, H.265 FGC SEI (<code>payloadType=19</code>) is hardcoded off in Imola2 and silently ignored by major NLEs.</p>
             </div>
@@ -839,14 +849,14 @@
     </section>
 
     <!-- ====================================================================
-         06 · FOR ENGINEERS — PROGRESSIVE-DISCLOSURE DEEP-DIVE LAB
+         06 · ENGINEERING — PROGRESSIVE-DISCLOSURE REFERENCE
          ==================================================================== -->
     <section id="engineering" class="section reveal" aria-labelledby="h-eng">
       <div class="section-head">
-        <span class="section-head__eyebrow">For Engineers &amp; Researchers</span>
-        <h2 id="h-eng" class="section-head__title">Peek inside the silicon, safety pyramid &amp; 23 waves of R&amp;D</h2>
+        <span class="section-head__eyebrow">Engineering</span>
+        <h2 id="h-eng" class="section-head__title">Architecture, silicon timing, and release history.</h2>
         <p class="section-head__lead">
-          Everything below is tucked away so everyday shooters aren't buried in memory maps — open any panel individually, or switch to <strong>Engineer</strong> mode in the top bar to view everything expanded at once.
+          Open any reference below, or select <strong>Engineer</strong> in the header to expand all technical documentation at once.
         </p>
       </div>
 
@@ -855,9 +865,9 @@
         <details class="deep-dive" id="architecture">
           <summary class="deep-dive__summary">
             <div class="deep-dive__meta">
-              <span class="deep-dive__tag">Deep Dive 01 · Architecture &amp; Safety</span>
-              <span class="deep-dive__title">3-CPU Camera Architecture &amp; 5-Layer Verification Pyramid</span>
-              <span class="deep-dive__hint">Interactive processor diagram (AP, CP, Imola2, IMX710) and our five automated safety gates.</span>
+              <span class="deep-dive__tag">01 · Architecture &amp; Verification</span>
+              <span class="deep-dive__title">3-CPU Architecture &amp; 5-Layer Verification Pyramid</span>
+              <span class="deep-dive__hint">Interactive AP, CP, Imola2, and IMX710 topology alongside the five automated safety gates.</span>
             </div>
             <span class="deep-dive__icon" aria-hidden="true">▸</span>
           </summary>
@@ -1003,9 +1013,9 @@
         <details class="deep-dive" id="silicon-limits">
           <summary class="deep-dive__summary">
             <div class="deep-dive__meta">
-              <span class="deep-dive__tag">Deep Dive 02 · Concrete Silicon Oracle</span>
-              <span class="deep-dive__title">IMX710 72 MHz Sensor Readout Envelope &amp; Overturned Forensics</span>
-              <span class="deep-dive__hint">28/28 concrete ARMv7-R timing evaluations comparing sensor readout against every frame budget.</span>
+              <span class="deep-dive__tag">02 · Silicon Envelope</span>
+              <span class="deep-dive__title">IMX710 72 MHz Sensor Readout Envelope</span>
+              <span class="deep-dive__hint">28 concrete ARMv7-R timing evaluations comparing readout duration against frame budgets.</span>
             </div>
             <span class="deep-dive__icon" aria-hidden="true">▸</span>
           </summary>
@@ -1106,9 +1116,9 @@
         <details class="deep-dive" id="field-notes">
           <summary class="deep-dive__summary">
             <div class="deep-dive__meta">
-              <span class="deep-dive__tag">Deep Dive 03 · Engineering Log</span>
-              <span class="deep-dive__title">Waves 1 → 23 Discovery Chronicle</span>
-              <span class="deep-dive__hint">How 23 disciplined verification waves built an audited cinema platform from bare Ver. 2.01 extraction.</span>
+              <span class="deep-dive__tag">03 · Release History</span>
+              <span class="deep-dive__title">Waves 1 → 23 Engineering Log</span>
+              <span class="deep-dive__hint">Twenty-three verification waves from Ver. 2.01 baseline mapping to Wave 23 hardware scopes.</span>
             </div>
             <span class="deep-dive__icon" aria-hidden="true">▸</span>
           </summary>
@@ -1157,10 +1167,10 @@
          ==================================================================== -->
     <section id="credits" class="section reveal" aria-labelledby="h-credits">
       <div class="section-head">
-        <span class="section-head__eyebrow">Credits &amp; Community Lineage</span>
-        <h2 id="h-credits" class="section-head__title">Built on the shoulders of the Sony reverse-engineering community</h2>
+        <span class="section-head__eyebrow">Credits</span>
+        <h2 id="h-credits" class="section-head__title">Community research &amp; lineage.</h2>
         <p class="section-head__lead">
-          None of this would exist without years of generous, open-source research from these pioneers. Our deepest thanks to every contributor and project below.
+          Built on open-source reverse engineering and camera tooling published by the Sony research community.
         </p>
       </div>
 
@@ -1171,7 +1181,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/ArcaneLantern/a7cii-open-gate-test</span>
-          <p class="credit-card__desc">Foundational a7C II Open Gate architecture, RAM-only loader design, one-session USB workflow, sensor scaling math, and De-Squeeze groundwork.</p>
+          <p class="credit-card__desc">Foundational a7C II Open Gate architecture, RAM-only loader design, one-session USB workflow, and de-squeeze groundwork.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate" target="_blank" rel="noopener noreferrer">
@@ -1180,7 +1190,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/leogenot/sony-a7m4-custom-firmware-open-gate</span>
-          <p class="credit-card__desc">Pioneering Sony 3:2 Open Gate video research, open-source documentation standards, and modern firmware analysis methodology.</p>
+          <p class="credit-card__desc">Pioneering Sony 3:2 Open Gate video research, open-source documentation standards, and modern firmware analysis.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/QAQLeonard/a7c2-tools" target="_blank" rel="noopener noreferrer">
@@ -1189,7 +1199,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/QAQLeonard/a7c2-tools</span>
-          <p class="credit-card__desc">Custom Film Rolls and Creative Look color-table discoveries on the a7C II that inspired our Photo==Movie photochemical film engine.</p>
+          <p class="credit-card__desc">Custom Film Rolls and Creative Look color-table discoveries on the a7C II.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/chocotan/a7c2-qemu" target="_blank" rel="noopener noreferrer">
@@ -1198,7 +1208,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/chocotan/a7c2-qemu</span>
-          <p class="credit-card__desc">Sony a7C II emulation research and Ver. 2.01 firmware asset architecture helping make offline verification possible.</p>
+          <p class="credit-card__desc">Sony a7C II emulation research and Ver. 2.01 firmware asset architecture for offline verification.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/xyzhangxin/sony-a6700-powerful" target="_blank" rel="noopener noreferrer">
@@ -1207,7 +1217,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/xyzhangxin/sony-a6700-powerful</span>
-          <p class="credit-card__desc">Modern BIONZ XR feature exploration and cross-camera insights across Sony's latest mirrorless bodies.</p>
+          <p class="credit-card__desc">BIONZ XR feature exploration and cross-camera research across current Sony mirrorless bodies.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/DavidBuchanan314/ILCE-7M4-RE" target="_blank" rel="noopener noreferrer">
@@ -1216,7 +1226,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/DavidBuchanan314/ILCE-7M4-RE</span>
-          <p class="credit-card__desc">BIONZ XR reverse-engineering, low-level recovery research, and modern Sony firmware unpacking support.</p>
+          <p class="credit-card__desc">BIONZ XR reverse engineering, recovery research, and Sony firmware unpacking tools.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/ma1co/Sony-PMCA-RE" target="_blank" rel="noopener noreferrer">
@@ -1225,7 +1235,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/ma1co/Sony-PMCA-RE</span>
-          <p class="credit-card__desc">The foundational Sony camera open-source tooling ecosystem, USB Service Mode transport, and firmware extraction tools.</p>
+          <p class="credit-card__desc">Foundational Sony camera open-source tooling, USB Service Mode transport, and firmware extraction.</p>
         </a>
 
         <a class="credit-card" href="https://a7c2unlocked.com" target="_blank" rel="noopener noreferrer">
@@ -1234,7 +1244,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">a7c2unlocked.com</span>
-          <p class="credit-card__desc">Community inspiration and shared exploration into what the Sony a7C II hardware is truly capable of achieving.</p>
+          <p class="credit-card__desc">Community exploration documenting the full capability envelope of the Sony a7C II platform.</p>
         </a>
 
         <a class="credit-card" href="https://github.com/soralis0912/sony-a7cii-feature-research" target="_blank" rel="noopener noreferrer">
@@ -1243,7 +1253,7 @@
             <span class="credit-card__arrow" aria-hidden="true">↗</span>
           </div>
           <span class="credit-card__repo">github.com/soralis0912/sony-a7cii-feature-research</span>
-          <p class="credit-card__desc">Early a7C II Ver. 2.01 baseline identification, menu table research, and initial firmware unpacker support.</p>
+          <p class="credit-card__desc">Initial a7C II Ver. 2.01 baseline identification, menu table research, and unpacker support.</p>
         </a>
       </div>
     </section>
@@ -1251,15 +1261,15 @@
     <!-- Closing CTA Band -->
     <section class="closing-cta reveal" aria-labelledby="closing-title">
       <div>
-        <h2 id="closing-title" class="closing-cta__title">Ready to explore Project a7C II?</h2>
-        <p class="closing-cta__desc">Download Studio Hub v23.0 or browse every clean-room source file, visual test, and wave report on GitHub.</p>
+        <h2 id="closing-title" class="closing-cta__title">Project a7C II · Release 23</h2>
+        <p class="closing-cta__desc">Download Studio Hub v23.1 or inspect the clean-room source and test suite on GitHub.</p>
       </div>
       <div class="hero__actions">
         <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-          <span>Get Studio Hub (v23.0)</span>
+          <span>Download Studio Hub (v23.1)</span>
           <span aria-hidden="true">↗</span>
         </a>
-        <a href="https://github.com/ira-koze/project-a7cii" class="btn btn--secondary" target="_blank" rel="noopener noreferrer">Browse GitHub ↗</a>
+        <a href="https://github.com/ira-koze/project-a7cii" class="btn btn--secondary" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </div>
     </section>
   </main>
@@ -1282,13 +1292,13 @@
   <footer class="site-footer">
     <div class="site-footer__top">
       <div>
-        <strong style="color:var(--ink-strong);">Project a7C II</strong> · Free &amp; Open-Source Research for Sony a7C II (Ver. 2.01) · Temporary RAM-Only · Zero Paid Licenses.
+        <strong style="color:var(--ink-strong);">Project a7C II</strong> · Sony a7C II (Ver. 2.01) · Volatile RAM-Only · Open Source · Zero Paid Licenses.
       </div>
       <nav aria-label="Footer links" class="site-footer__links">
-        <a href="https://github.com/ira-koze/project-a7cii/releases/latest" target="_blank" rel="noopener noreferrer">Releases (v23.0)</a>
+        <a href="https://github.com/ira-koze/project-a7cii/releases/latest" target="_blank" rel="noopener noreferrer">Releases (v23.1)</a>
         <a href="https://github.com/ira-koze/project-a7cii" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="#capabilities">What You Get</a>
-        <a href="#limits">Honest Limits</a>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#limits">Hardware Limits</a>
         <a href="#credits">Credits</a>
       </nav>
     </div>

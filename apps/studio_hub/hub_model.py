@@ -641,7 +641,7 @@ PRESETS: tuple[PresetSpec, ...] = (
         id="flagship",
         label="Cinema Flagship",
         badge="Recommended",
-        tagline="6-Mode Live Open Gate + Gate 2G v2 100% FF 60p + Full Cinema Lab + Pixel Shift + Optional Wake-Heal",
+        tagline="6-Mode Open Gate, Full-Frame 4K 60p, live scopes, film looks & Pixel Shift.",
         config={
             "mode": "multi",
             "ff60_engine": "gate2g",
@@ -658,9 +658,9 @@ PRESETS: tuple[PresetSpec, ...] = (
     ),
     PresetSpec(
         id="gate1_baseline",
-        label="Gate 1 Proven Baseline",
+        label="Proven Baseline",
         badge="12-Bit Stable",
-        tagline="6-Mode Live Open Gate + Silicon-Proven Gate 1 12-Bit FF 4K 60p + Complete Cinema Lab Suite",
+        tagline="6-Mode Open Gate, proven 12-bit FF 4K 60p & complete Cinema Lab suite.",
         config={
             "mode": "multi",
             "ff60_engine": "gate1",
@@ -677,9 +677,9 @@ PRESETS: tuple[PresetSpec, ...] = (
     ),
     PresetSpec(
         id="menus_only",
-        label="Menus & Tools Only",
+        label="Menus Only",
         badge="Stock 16:9",
-        tagline="Stock 16:9 video pipeline + Scopes, Shutter Angle, Cine EI, MLUTs, Film Rolls, XPAN & Pixel Shift",
+        tagline="Unmodified 16:9 video with scopes, Shutter Angle, Cine EI, LUTs & stills.",
         config={
             "mode": "menus-only",
             "ff60_engine": "stock_s35",
@@ -697,8 +697,8 @@ PRESETS: tuple[PresetSpec, ...] = (
     PresetSpec(
         id="custom",
         label="Custom Build",
-        badge="Modular",
-        tagline="Pick exact Open Gate rasters, FF 60p engines, individual mods, and optional Wake-Heal behavior",
+        badge="Custom",
+        tagline="Custom capture mode, high-FPS engine, and individual module selection.",
         config={},
     ),
 )
@@ -879,6 +879,7 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         )
     if cfg.ff60_engine == "scope120p":
         warnings.append(
+            "Set Movie -> Proxy Recording = Off before switching to XAVC S HD 120p/100p. "
             "Lab R&D 120p/100p CinemaScope upgrades only stock free XAVC S HD 120p/100p "
             "(zero paid Sony license touches, 100% volatile RAM)."
         )
@@ -887,6 +888,74 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
             "Gate 2G v2 starts Default-OFF (safe stock S35) until toggled ON inside Camera Menu > Cinema Lab > FF 4K 60p."
         )
     return warnings
+
+
+def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
+    """Return concise, context-aware pre-flight hints tailored to the active selection."""
+    hints: list[dict[str, str]] = []
+    if cfg.mode not in MODES_BY_ID:
+        return hints
+
+    # Priority warnings first so critical camera settings are never missed
+    if cfg.ff60_engine == "scope120p":
+        hints.append({
+            "id": "proxy_off_120p",
+            "severity": "warning",
+            "title": "Set Movie → Proxy Recording = Off",
+            "detail": (
+                "Required before selecting XAVC S HD 120p/100p — leaving Proxy Recording enabled "
+                "opens a second encoder channel that conflicts on menu exit."
+            ),
+        })
+    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff"):
+        hints.append({
+            "id": "proxy_off_highfps",
+            "severity": "warning",
+            "title": "Set Movie → Proxy Recording = Off",
+            "detail": (
+                "Turn Proxy Recording Off in the camera Movie menu before recording high-FPS CinemaScope modes."
+            ),
+        })
+
+    # Always surface minimal camera USB connection requirements
+    hints.append({
+        "id": "usb_setup",
+        "severity": "info",
+        "title": "Stills mode · USB Connection Mode = Mass Storage",
+        "detail": "Verify firmware Ver. 2.01 on camera before starting the 1-session USB transfer.",
+    })
+
+    # Contextual FF 4K 60p 3:2 reminder
+    if cfg.ff60_engine == "gate2g" and cfg.mode in ("multi", "menus-only"):
+        hints.append({
+            "id": "ff60p_32_reminder",
+            "severity": "info",
+            "title": "FF 4K 60p starts Off in Cinema Lab",
+            "detail": (
+                "Enable under Cinema Lab → FF 4K 60p. Keep Movie → Proxy Recording = Off "
+                "when shooting FF 4K 60p 3:2 Open Gate for full encoder headroom."
+            ),
+        })
+
+    # Dedicated >4K Open Gate media & proxy playback guidance
+    if cfg.mode in ("5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"):
+        hints.append({
+            "id": "highres_media",
+            "severity": "info",
+            "title": "V60/V90 SD card recommended (~300 Mbps)",
+            "detail": "Turn Proxy Recording On if you want instant in-camera proxy playback for >4K clips.",
+        })
+
+    # Wake-Heal active reminder
+    if cfg.wake_heal and wake_heal_eligibility(cfg)["eligible"]:
+        hints.append({
+            "id": "wake_heal_active",
+            "severity": "info",
+            "title": "Wake-Heal active · 0 permanent writes",
+            "detail": "Modules restore automatically in Stills mode after sleep; pull the battery for 10s anytime to reset.",
+        })
+
+    return hints
 
 
 def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
@@ -1942,9 +2011,21 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
         "preflight_checklist": [
             "Verify camera firmware is Ver. 2.01 (Menu > Setup > Setup Option > Version).",
             "Turn mode dial to STILLS and set Setup > USB > USB Connection Mode = Mass Storage.",
+            "Set Movie > Proxy Recording = Off before using experimental high-FPS / 120p modes or FF 4K 60p 3:2.",
             "For Safe Put-Back or re-apply in the same boot: set Open Gate = 4K 3:2, De-Squeeze = Off, Film Roll = Stock, Recipes = Off, XPAN = Off, Guides = Off, Stills FX = Off.",
         ],
         "driver_guide": platform_driver_notice(platform_name),
+        "credits": [
+            {"name": "ArcaneLantern", "role": "Foundational a7C II Open Gate architecture, RAM-only loader & USB workflow"},
+            {"name": "Léo Genot", "role": "Pioneering Sony 3:2 Open Gate video research & firmware analysis"},
+            {"name": "QAQLeonard", "role": "Custom Film Rolls & Creative Look color-table discoveries"},
+            {"name": "chocotan", "role": "Sony a7C II emulation research & Ver. 2.01 offline verification architecture"},
+            {"name": "xyzhangxin", "role": "Modern BIONZ XR feature exploration across Sony mirrorless bodies"},
+            {"name": "David Buchanan", "role": "BIONZ XR reverse engineering, recovery research & firmware unpacking"},
+            {"name": "ma1co & Contributors", "role": "Foundational Sony-PMCA-RE tooling & USB Service Mode transport"},
+            {"name": "solo-south / a7c2unlocked", "role": "Community exploration of Sony a7C II platform capabilities"},
+            {"name": "soralis0912", "role": "Initial a7C II Ver. 2.01 baseline mapping & menu table research"},
+        ],
     }
 
 

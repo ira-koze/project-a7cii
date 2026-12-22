@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub Client
+/* Project a7C II — Studio Hub Client (Calm 4-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · synced live with server.py REST & SSE APIs
  */
 (function () {
@@ -7,14 +7,18 @@
   const SESSION_TOKEN =
     (document.querySelector('meta[name="hub-session-token"]') || {}).content || "";
 
+  const PRIMARY_PRESET_IDS = ["flagship", "gate1_baseline", "menus_only"];
+  const VIEW_IDS = ["install", "luts", "diagnostics", "safety"];
+
   const state = {
     catalog: null,
     safety: null,
     status: null,
-    activeTab: "suite",
+    activeView: "install",
     activePreset: "flagship",
     activeCategory: "all",
     cliShell: "powershell",
+    customizeOpen: false,
     config: {
       mode: "multi",
       pal: false,
@@ -32,6 +36,7 @@
     lastPlan: null,
     activeJobId: null,
     activeSource: null,
+    modalJobMode: false,
     mlut: {
       cubeText: null,
       filename: null,
@@ -46,10 +51,19 @@
   let toastTimer = null;
   function showToast(msg) {
     const el = $("toast");
+    if (!el) return;
     el.textContent = msg;
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   async function apiGet(url) {
@@ -94,7 +108,27 @@
     };
   }
 
-  /* ── CONFLICT RESOLUTION & PRESETS ──────────────────────────────────── */
+  /* ── VIEW NAVIGATION ────────────────────────────────────────────────── */
+
+  function switchView(viewId) {
+    if (!VIEW_IDS.includes(viewId)) return;
+    state.activeView = viewId;
+    for (const id of VIEW_IDS) {
+      const active = id === viewId;
+      const nav = $(`nav-${id}`);
+      const panel = $(`view-${id}`);
+      if (nav) {
+        nav.classList.toggle("active", active);
+        nav.setAttribute("aria-selected", String(active));
+      }
+      if (panel) {
+        panel.classList.toggle("active", active);
+        panel.hidden = !active;
+      }
+    }
+  }
+
+  /* ── PRESETS & CONFLICT RESOLUTION ──────────────────────────────────── */
 
   function applyPreset(presetId) {
     const preset = (state.catalog?.presets || []).find((p) => p.id === presetId);
@@ -117,7 +151,6 @@
         precap: Boolean(c.precap),
         disabled_modules: [...(c.disabled_modules || [])],
       };
-      // PAL Flagship aligns Wake-Heal pool cleanly to Gate 1 unless user customizes
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
         state.config.ff60_engine = "gate1";
       }
@@ -130,7 +163,6 @@
 
   function autoResolveRegionChange(isPal) {
     state.config.pal = isPal;
-    // Flip HEVC flag cleanly between NTSC 30p and PAL 25p
     if (isPal && state.config.hevc30) {
       state.config.hevc30 = false;
       state.config.hevc25 = state.config.mode !== "6.5k";
@@ -138,7 +170,6 @@
       state.config.hevc25 = false;
       state.config.hevc30 = true;
     }
-    // Exit PAL-only modes when switching back to NTSC
     const modeSpec = (state.catalog?.modes || []).find((m) => m.id === state.config.mode);
     if (!isPal && modeSpec?.pal_only) {
       state.config.mode = "multi";
@@ -146,7 +177,6 @@
     if (!isPal && state.config.ff60_engine === "pal50_ff") {
       state.config.ff60_engine = "gate2g";
     }
-    // Keep Wake-Heal aligned with regional CP pool if enabled
     if (state.config.wake_heal && state.config.mode === "multi") {
       state.config.ff60_engine = isPal ? "gate1" : "gate2g";
     }
@@ -161,7 +191,7 @@
     state.config.disabled_modules = state.config.disabled_modules.filter((k) => !required.has(k));
     state.config.wake_heal = true;
     state.activePreset = "custom";
-    showToast(`Aligned ${fam} prerequisites for No-Battery-Pull Wake-Heal.`);
+    showToast(`Aligned ${fam} settings for Wake-Heal.`);
     syncAll();
   }
 
@@ -171,32 +201,31 @@
 
     if (currentlyEnabled) {
       disabled.add(key);
-      // Automatic cascade resolution matching apply_a7cii_suite.py guards
       if (key === "big6" && !disabled.has("big6_pro")) {
         disabled.add("big6_pro");
-        showToast("Auto-disabled Big6 Pro UX (depends on Big6 Home v2).");
+        showToast("Disabled Big6 Pro UX (requires Big6 Home).");
       }
       if (key === "fx3" && !disabled.has("main_ctrl")) {
         disabled.add("main_ctrl");
-        showToast("Auto-disabled Main Control v2 (depends on FX3 Pack v3).");
+        showToast("Disabled Main Control (requires FX3 Pack).");
       }
       if (state.config.wake_heal && ["xpan", "dsq", "focusmap_og", "cineei"].includes(key)) {
         state.config.wake_heal = false;
-        showToast("Disabled Wake-Heal (requires XPAN, De-Squeeze, Focus Map & Cine EI).");
+        showToast("Wake-Heal turned off (requires XPAN, De-Squeeze, Focus Map & Cine EI).");
       }
     } else {
       disabled.delete(key);
       if (key === "big6_pro" && disabled.has("big6")) {
         disabled.delete("big6");
-        showToast("Auto-enabled Big6 Home v2 (required by Big6 Pro UX).");
+        showToast("Enabled Big6 Home (required by Big6 Pro UX).");
       }
       if (key === "main_ctrl" && disabled.has("fx3")) {
         disabled.delete("fx3");
-        showToast("Auto-enabled FX3 Pack v3 (required by Main Control v2).");
+        showToast("Enabled FX3 Pack (required by Main Control).");
       }
       if (key === "sleepers" && state.config.precap) {
         state.config.precap = false;
-        showToast("Auto-disabled Pre-Capture (conflicts with 14 Sleepers).");
+        showToast("Disabled Pre-Capture (conflicts with Sleepers).");
       }
     }
 
@@ -225,7 +254,8 @@
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
     if (eng && !eng.requires_mode.includes(modeId)) {
-      state.config.ff60_engine = modeId === "multi" ? (effectiveFamily() === "PAL" ? "gate1" : "gate2g") : "stock_s35";
+      state.config.ff60_engine =
+        modeId === "multi" ? (effectiveFamily() === "PAL" ? "gate1" : "gate2g") : "stock_s35";
     }
     if (modeId !== "multi" && state.config.wake_heal) {
       state.config.wake_heal = false;
@@ -242,7 +272,7 @@
       const ok = (fam === "NTSC" && engineId === "gate2g") || (fam === "PAL" && engineId === "gate1");
       if (!ok) {
         state.config.wake_heal = false;
-        showToast("Wake-Heal turned off (selected FF 60p engine has no matching Wake-Heal pool).");
+        showToast("Wake-Heal turned off for this high-FPS engine.");
       }
     }
     syncAll();
@@ -253,23 +283,29 @@
   function renderPresets() {
     const grid = $("preset-grid");
     grid.innerHTML = "";
-    for (const p of state.catalog.presets) {
+    const shown = (state.catalog?.presets || []).filter((p) => PRIMARY_PRESET_IDS.includes(p.id));
+    for (const p of shown) {
+      const active = state.activePreset === p.id;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "preset-card" + (state.activePreset === p.id ? " active" : "");
+      btn.className = "preset-card" + (active ? " active" : "");
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", String(active));
       btn.dataset.preset = p.id;
+      const rec = p.id === "flagship" ? `<span class="preset-tag">Recommended</span>` : "";
       btn.innerHTML = `
         <div class="preset-top">
           <span class="preset-name">${escapeHtml(p.label)}</span>
-          <span class="preset-badge">${escapeHtml(p.badge)}</span>
+          ${rec}
         </div>
-        <span class="preset-tagline">${escapeHtml(p.tagline)}</span>
+        <span class="preset-desc">${escapeHtml(p.tagline)}</span>
       `;
       btn.addEventListener("click", () => applyPreset(p.id));
       grid.appendChild(btn);
     }
-    const active = state.catalog.presets.find((p) => p.id === state.activePreset);
-    $("active-preset-pill").textContent = active ? active.label : "Custom Build";
+
+    const customInd = $("custom-indicator");
+    customInd.classList.toggle("hidden", state.activePreset !== "custom");
   }
 
   function renderRegion() {
@@ -281,26 +317,25 @@
   }
 
   function renderWakeHeal() {
-    const card = $("wake-heal-card");
-    const toggle = $("wake-heal-toggle");
     const fam = effectiveFamily();
-    const requiredMissing = [];
-    if (state.config.mode !== "multi") requiredMissing.push("Mode = 6-Mode Live OG");
-    for (const [k, nm] of [["xpan", "XPAN"], ["dsq", "De-Squeeze"], ["focusmap_og", "Focus Map"], ["cineei", "Cine EI"]]) {
-      if (state.config.disabled_modules.includes(k)) requiredMissing.push(nm);
+    const missing = [];
+    if (state.config.mode !== "multi") missing.push("6-Mode Live OG");
+    for (const [k, nm] of [
+      ["xpan", "XPAN"],
+      ["dsq", "De-Squeeze"],
+      ["focusmap_og", "Focus Map"],
+      ["cineei", "Cine EI"],
+    ]) {
+      if (state.config.disabled_modules.includes(k)) missing.push(nm);
     }
-    if (fam === "NTSC" && state.config.ff60_engine !== "gate2g") requiredMissing.push("Gate 2G v2");
-    if (fam === "PAL" && state.config.ff60_engine !== "gate1") requiredMissing.push("Gate 1 Baseline");
+    if (fam === "NTSC" && state.config.ff60_engine !== "gate2g") missing.push("Gate 2G v2");
+    if (fam === "PAL" && state.config.ff60_engine !== "gate1") missing.push("Gate 1 Baseline");
 
-    toggle.checked = Boolean(state.config.wake_heal);
-    card.dataset.active = String(Boolean(state.config.wake_heal && requiredMissing.length === 0));
-    $("wake-state-label").textContent = state.config.wake_heal ? "ENABLED" : "COLD-BOOT";
-    $("wake-pool-badge").textContent = fam === "NTSC" ? "NTSC Gate 2G Pool" : "PAL Gate 1 Pool";
-
+    $("wake-heal-toggle").checked = Boolean(state.config.wake_heal);
     const bar = $("wake-prereq-bar");
-    if (requiredMissing.length > 0) {
+    if (missing.length > 0) {
       bar.classList.remove("hidden");
-      $("wake-prereq-text").textContent = `Wake-Heal needs: ${requiredMissing.join(" · ")}`;
+      $("wake-prereq-text").textContent = `Requires ${missing.join(", ")}.`;
     } else {
       bar.classList.add("hidden");
     }
@@ -314,12 +349,13 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "mode-pill" + (state.config.mode === m.id ? " active" : "");
-      btn.innerHTML = `<span>${escapeHtml(m.short_title)}</span><span class="pill-aspect">${escapeHtml(m.aspect)}</span>`;
+      btn.textContent = m.short_title;
+      btn.title = `${m.title} (${m.raster})`;
       btn.addEventListener("click", () => selectMode(m.id));
       modePills.appendChild(btn);
     }
     const curMode = state.catalog.modes.find((m) => m.id === state.config.mode);
-    $("mode-raster-badge").textContent = curMode ? curMode.raster : "";
+    $("mode-raster-badge").textContent = curMode ? curMode.aspect : "";
     $("mode-playback-note").textContent = curMode ? curMode.playback_note : "";
 
     const ffGrid = $("ff60-grid");
@@ -335,31 +371,29 @@
       btn.className = "engine-card" + (state.config.ff60_engine === eng.id ? " active" : "");
       btn.innerHTML = `
         <span class="engine-title">${escapeHtml(eng.label)}</span>
-        <span class="engine-badge">${escapeHtml(eng.badge)} · ${escapeHtml(eng.target_cpu)}</span>
+        <span class="engine-sub">${escapeHtml(eng.badge)}</span>
       `;
       btn.title = eng.summary;
       btn.addEventListener("click", () => selectFf60Engine(eng.id));
       ffGrid.appendChild(btn);
     }
 
-    // Codec toggles
     const proCb = $("opt-pro-bitrate");
     const proAllowed = state.config.mode === "4k" || state.config.mode === "menus-only";
     proCb.disabled = !proAllowed;
     proCb.checked = state.config.mode === "multi" ? true : Boolean(state.config.pro_bitrate);
     $("opt-pro-bitrate-note").textContent =
       state.config.mode === "multi"
-        ? "Built natively into 6-Mode Live Open Gate (200M/280M)"
+        ? "Included natively in 6-Mode Live Open Gate"
         : proAllowed
-        ? "Unlocks 200M 24/25/30p & 280M 50/60p 10-bit"
-        : "Available on 4K 3:2 or Menus-Only modes";
+        ? "Unlocks 200M / 280M 10-bit 4K bitrates"
+        : "Available in 4K 3:2 or Menus Only";
 
     const hevcCb = $("opt-hevc");
     const hevcDisabled = state.config.mode === "shutter-only" || (fam === "PAL" && state.config.mode === "6.5k");
     hevcCb.disabled = hevcDisabled;
     hevcCb.checked = fam === "PAL" ? Boolean(state.config.hevc25) : Boolean(state.config.hevc30);
-    $("opt-hevc-title").textContent =
-      fam === "PAL" ? "PAL 25p 10-Bit 4:2:2 HEVC (--hevc25)" : "NTSC 30p 10-Bit 4:2:2 HEVC (--hevc30)";
+    $("opt-hevc-title").textContent = fam === "PAL" ? "PAL 25p 10-Bit HEVC" : "NTSC 30p 10-Bit HEVC";
     $("opt-hevc-note").textContent =
       fam === "PAL"
         ? "Records XAVC S 4K 25p 140M as 10-bit 4:2:2 HEVC"
@@ -374,12 +408,15 @@
     const disabled = new Set(state.config.disabled_modules);
     const curMode = state.catalog.modes.find((m) => m.id === state.config.mode);
     const isShutterOnly = state.config.mode === "shutter-only";
+    const totalCount = state.catalog.modules.length;
+    const enabledCount = state.catalog.modules.filter((m) => !disabled.has(m.key)).length;
+
+    $("customize-count").textContent =
+      enabledCount === totalCount ? `(${totalCount})` : `(${enabledCount} of ${totalCount})`;
 
     const catTabs = $("category-tabs");
     catTabs.innerHTML = "";
-    const allCount = state.catalog.modules.length;
-    const allEnabled = state.catalog.modules.filter((m) => !disabled.has(m.key)).length;
-    const tabs = [{ id: "all", label: "All Modules", enabled: allEnabled, total: allCount }];
+    const tabs = [{ id: "all", label: "All", enabled: enabledCount, total: totalCount }];
     for (const cat of state.catalog.categories) {
       const items = state.catalog.modules.filter((m) => m.category === cat.id);
       const en = items.filter((m) => !disabled.has(m.key)).length;
@@ -410,50 +447,73 @@
         : mod.open_gate_only && !curMode?.open_gate && !["highfps_scope", "scope120p"].includes(state.config.ff60_engine);
       const enabled = !disabled.has(mod.key) && !na;
 
-      const card = document.createElement("div");
-      card.className = "mod-card" + (enabled ? " enabled" : " disabled-card") + (na ? " na-card" : "");
-      card.innerHTML = `
+      const row = document.createElement("div");
+      row.className = "mod-row" + (enabled ? "" : " disabled-card") + (na ? " na-card" : "");
+      row.innerHTML = `
         <div class="mod-info">
-          <div class="mod-title-row">
-            <span class="mod-title">${escapeHtml(mod.label)}</span>
-          </div>
+          <span class="mod-title">${escapeHtml(mod.short_label || mod.label)}</span>
           <p class="mod-desc">${escapeHtml(mod.description)}</p>
-          <div class="mod-meta">
-            <span class="hw-chip">${escapeHtml(mod.hw_tag)}</span>
-            <span>${escapeHtml(mod.ram_impact)}</span>
-            ${mod.depends_on.length ? `<span>req: ${escapeHtml(mod.depends_on.join(", "))}</span>` : ""}
-          </div>
         </div>
         <button type="button" class="mod-switch" role="switch" aria-checked="${enabled}" aria-label="Toggle ${escapeHtml(mod.label)}"></button>
       `;
-      card.querySelector(".mod-switch").addEventListener("click", () => toggleModule(mod.key));
-      grid.appendChild(card);
+      row.querySelector(".mod-switch").addEventListener("click", () => toggleModule(mod.key));
+      grid.appendChild(row);
+    }
+  }
+
+  function renderPreflightHints(hints, containerEl, compactCalm = false) {
+    containerEl.innerHTML = "";
+    const list = hints || [];
+    const warnings = list.filter((h) => h.severity === "warning");
+
+    // In calm Install mode with zero warnings, keep pre-flight to a quiet single summary line
+    if (compactCalm && warnings.length === 0 && list.length > 0) {
+      const parts = list.slice(0, 2).map((h) => h.title);
+      const div = document.createElement("div");
+      div.className = "hint-item";
+      const extra = list.find((h) => h.id === "ff60p_32_reminder")
+        ? " · Set Movie → Proxy Recording = Off for FF 4K 60p 3:2."
+        : "";
+      div.innerHTML = `<span class="hint-dot" aria-hidden="true"></span><div><strong>Pre-flight:</strong> ${escapeHtml(parts.join(" · "))}${escapeHtml(extra)}</div>`;
+      containerEl.appendChild(div);
+      return;
+    }
+
+    for (const h of list) {
+      const isWarn = h.severity === "warning";
+      const div = document.createElement("div");
+      div.className = "hint-item" + (isWarn ? " is-warning" : "");
+      div.innerHTML = isWarn
+        ? `<span class="hint-dot" aria-hidden="true"></span><div><strong>${escapeHtml(h.title)}</strong><span class="hint-detail">${escapeHtml(h.detail)}</span></div>`
+        : `<span class="hint-dot" aria-hidden="true"></span><div><strong>${escapeHtml(h.title)}</strong> — ${escapeHtml(h.detail)}</div>`;
+      containerEl.appendChild(div);
     }
   }
 
   async function refreshPlanFromServer() {
     const res = await apiPost("/api/plan", cloneConfigForApi("go"));
-    const alertBox = $("plan-alert-box");
+    const errBox = $("preflight-errors");
+    const hintsWrap = $("preflight-hints");
 
     if (!res.ok) {
       state.lastPlan = null;
-      $("plan-step-count").textContent = "—";
+      $("install-subtitle").textContent = "Resolve configuration conflict below";
       $("btn-apply").disabled = true;
       $("btn-selftest").disabled = true;
-      alertBox.className = "alert-box err";
-      alertBox.textContent = (res.data.errors || [res.data.error]).join(" ");
-      alertBox.classList.remove("hidden");
+      errBox.textContent = (res.data.errors || [res.data.error]).join(" ");
+      errBox.classList.remove("hidden");
+      hintsWrap.innerHTML = "";
       return;
     }
 
     const plan = res.data;
     state.lastPlan = plan;
-    $("plan-step-count").textContent = String(plan.total_steps);
-    $("plan-family-label").textContent = plan.family === "PAL" ? "PAL 25p/50p" : "NTSC 24p/60p";
-    $("plan-wake-label").textContent = plan.wake_heal.active ? "ON (No Battery Pull)" : "OFF (Cold-Boot Reset)";
-    $("plan-wake-label").className = plan.wake_heal.active ? "text-cyan" : "text-muted";
-    $("plan-eta-label").textContent = `~${plan.estimated_seconds}s · 0 B NAND`;
-    $("btn-apply-sub").textContent = `${plan.total_steps} volatile RAM steps · 0 NAND writes`;
+    errBox.classList.add("hidden");
+
+    const regionText = plan.family === "PAL" ? "PAL 25p/50p" : "NTSC 24p/60p";
+    const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
+    $("install-subtitle").textContent = `${regionText} · ${plan.total_steps} steps · ~${plan.estimated_seconds}s · ${wakeText}`;
+
     $("step-accordion-count").textContent = `${plan.total_steps} steps`;
     if (!state.activeJobId) {
       $("progress-counter").textContent = `0 / ${plan.total_steps}`;
@@ -462,22 +522,7 @@
     $("btn-apply").disabled = Boolean(state.activeJobId);
     $("btn-selftest").disabled = Boolean(state.activeJobId);
 
-    const chips = $("plan-cpu-chips");
-    chips.innerHTML = "";
-    for (const [cpu, cnt] of Object.entries(plan.cpu_breakdown || {})) {
-      const span = document.createElement("span");
-      span.className = "cpu-chip";
-      span.textContent = `${cpu} ×${cnt}`;
-      chips.appendChild(span);
-    }
-
-    if (plan.warnings && plan.warnings.length > 0) {
-      alertBox.className = "alert-box warn";
-      alertBox.textContent = plan.warnings.join(" ");
-      alertBox.classList.remove("hidden");
-    } else {
-      alertBox.classList.add("hidden");
-    }
+    renderPreflightHints(plan.preflight_hints || [], hintsWrap, true);
 
     const list = $("step-list");
     list.innerHTML = "";
@@ -503,6 +548,44 @@
     $("cli-command-code").textContent = state.cliShell === "posix" ? cmd.posix : cmd.powershell;
   }
 
+  function renderSafetyView() {
+    if (!state.safety) return;
+    if (state.safety.disclaimer?.text) {
+      $("safety-disclaimer-text").textContent = state.safety.disclaimer.text;
+    }
+
+    const gWrap = $("safety-guarantees");
+    gWrap.innerHTML = (state.safety.guarantees || [])
+      .map(
+        (g) => `
+        <div class="guarantee-item">
+          <div>
+            <h4 class="guarantee-title">${escapeHtml(g.title)}</h4>
+            <p class="guarantee-detail">${escapeHtml(g.detail)}</p>
+          </div>
+          <span class="guarantee-tag">${escapeHtml(g.badge)}</span>
+        </div>`
+      )
+      .join("");
+
+    const drv = state.safety.driver_guide;
+    if (drv) {
+      $("driver-title").textContent = drv.title;
+      $("driver-steps").innerHTML = (drv.steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+    }
+
+    const cWrap = $("safety-credits");
+    cWrap.innerHTML = (state.safety.credits || [])
+      .map(
+        (c) => `
+        <div class="credit-item">
+          <span class="credit-name">${escapeHtml(c.name)}</span>
+          <span class="credit-role">${escapeHtml(c.role)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
   function syncAll() {
     renderPresets();
     renderRegion();
@@ -512,7 +595,7 @@
     void refreshPlanFromServer();
   }
 
-  /* ── CAMERA CONNECTION POLLING ──────────────────────────────────────── */
+  /* ── CAMERA USB STATUS POLLING ──────────────────────────────────────── */
 
   async function pollStatus() {
     try {
@@ -521,11 +604,17 @@
       const conn = st.connection || {};
       const pill = $("conn-pill");
       pill.dataset.led = conn.led || "amber";
-      $("conn-pill-text").textContent = conn.pill || "Offline Simulation · 0 USB";
+      const labelMap = {
+        mass_storage: "Connected",
+        service_mode: "Service Mode",
+        stuck_service: "Replug USB",
+        offline_sim: "Offline Sim",
+      };
+      $("conn-pill-text").textContent = labelMap[conn.mode] || conn.pill || "Offline Sim";
       pill.title = conn.detail || "Click to rescan USB devices";
     } catch {
       $("conn-pill").dataset.led = "crimson";
-      $("conn-pill-text").textContent = "Local Server Disconnected";
+      $("conn-pill-text").textContent = "Disconnected";
     }
   }
 
@@ -543,45 +632,92 @@
     div.textContent = line;
     term.appendChild(div);
     term.scrollTop = term.scrollHeight;
+
+    if (state.modalJobMode) {
+      const tail = $("modal-prog-tail");
+      const mdiv = document.createElement("div");
+      mdiv.className = div.className;
+      mdiv.textContent = line;
+      tail.appendChild(mdiv);
+      while (tail.children.length > 6) tail.removeChild(tail.firstChild);
+      tail.scrollTop = tail.scrollHeight;
+    }
   }
 
-  function setJobBusy(busy, chipText = "STANDBY", chipClass = "neutral") {
-    $("btn-apply").disabled = busy;
-    $("btn-selftest").disabled = busy;
+  function setJobStateUi(statusKind, labelText) {
+    const busy = statusKind === "running";
+    $("btn-apply").disabled = busy || !state.lastPlan;
+    $("btn-selftest").disabled = busy || !state.lastPlan;
     $("btn-putback").disabled = busy;
-    $("btn-telemetry").disabled = busy;
-    $("btn-screengrab").disabled = busy;
     $("btn-cancel-job").classList.toggle("hidden", !busy);
+    $("install-job-cancel").classList.toggle("hidden", !busy);
+
     const chip = $("job-status-chip");
-    chip.textContent = chipText;
-    chip.className = `micro-pill ${chipClass}`;
+    chip.textContent = labelText;
+    chip.className = `status-tag ${statusKind}`;
+
+    const navDot = $("nav-diag-dot");
+    if (busy) {
+      navDot.classList.remove("hidden", "done");
+    } else if (statusKind === "passed") {
+      navDot.classList.remove("hidden");
+      navDot.classList.add("done");
+    }
+
+    const fills = [$("progress-fill"), $("install-job-fill"), $("modal-prog-fill")];
+    for (const f of fills) {
+      if (!f) continue;
+      f.classList.toggle("done", statusKind === "passed");
+      f.classList.toggle("fail", statusKind === "failed");
+    }
+
+    if (state.modalJobMode) {
+      const ms = $("modal-prog-status");
+      ms.textContent = labelText;
+      ms.className = `status-tag ${statusKind}`;
+      $("modal-prog-cancel").classList.toggle("hidden", !busy);
+      $("modal-prog-done").classList.toggle("hidden", busy);
+    }
   }
 
   function updateProgress(step, total, label) {
     const tot = Math.max(1, Number(total) || 1);
     const cur = Math.min(tot, Math.max(0, Number(step) || 0));
     const pct = Math.round((cur / tot) * 100);
+    const counter = `${cur} / ${tot}`;
+
     $("progress-fill").style.width = `${pct}%`;
     $("progress-bar-wrap").setAttribute("aria-valuenow", String(pct));
-    $("progress-counter").textContent = `${cur} / ${tot}`;
+    $("progress-counter").textContent = counter;
     if (label) $("progress-label").textContent = label;
+
+    $("install-job-fill").style.width = `${pct}%`;
+    $("install-job-counter").textContent = counter;
+    if (label) $("install-job-label").textContent = label;
+
+    if (state.modalJobMode) {
+      $("modal-prog-fill").style.width = `${pct}%`;
+      $("modal-prog-counter").textContent = counter;
+      if (label) $("modal-prog-label").textContent = label;
+    }
   }
 
   function renderTelemetryTable(rows) {
     const wrap = $("telemetry-table-wrap");
     if (!rows || rows.length === 0) return;
     const trs = rows
-      .map(
-        (r) => `
-      <tr>
-        <td>${escapeHtml(r.design)}</td>
-        <td><span class="micro-pill ${r.verdict.includes("APPLIED") || r.verdict.includes("VERIFIED") ? "emerald" : "amber"}">${escapeHtml(r.verdict)}</span></td>
-      </tr>`
-      )
+      .map((r) => {
+        const ok = r.verdict.includes("APPLIED") || r.verdict.includes("VERIFIED");
+        return `
+          <tr>
+            <td>${escapeHtml(r.design)}</td>
+            <td><span class="status-tag ${ok ? "passed" : "running"}">${escapeHtml(r.verdict)}</span></td>
+          </tr>`;
+      })
       .join("");
     wrap.innerHTML = `
       <table class="tele-table">
-        <thead><tr><th>Level 36 Module</th><th>Read-Only Verdict</th></tr></thead>
+        <thead><tr><th>Module</th><th>Status</th></tr></thead>
         <tbody>${trs}</tbody>
       </table>
     `;
@@ -599,9 +735,12 @@
     }
   }
 
-  function attachJobStream(job) {
+  function attachJobStream(job, showInlineStrip = false) {
     state.activeJobId = job.job_id;
-    setJobBusy(true, "RUNNING", "cyan");
+    if (showInlineStrip) {
+      $("install-job-strip").classList.remove("hidden");
+    }
+    setJobStateUi("running", "Running");
     updateProgress(job.step, job.total_steps, job.title);
     appendLog(`── ${job.title} ──`);
 
@@ -638,12 +777,12 @@
       try {
         const d = JSON.parse(ev.data);
         if (d.status === "succeeded") {
-          setJobBusy(false, "PASSED", "emerald");
-          showToast("Operation completed cleanly.");
+          setJobStateUi("passed", "Passed");
+          showToast("Completed cleanly.");
         } else if (d.status === "cancelled") {
-          setJobBusy(false, "CANCELLED", "amber");
+          setJobStateUi("neutral", "Cancelled");
         } else {
-          setJobBusy(false, "FAILED", "crimson");
+          setJobStateUi("failed", "Failed");
           showToast(d.error || "Operation reported an error.");
         }
         if (d.telemetry_rows && d.telemetry_rows.length) {
@@ -651,25 +790,24 @@
         }
         if (d.artifact_url) {
           void refreshScreenGrabImage();
-          switchTab("monitor");
         }
       } catch {
-        setJobBusy(false, "DONE", "neutral");
+        setJobStateUi("neutral", "Done");
       }
     });
 
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED && state.activeJobId) {
         state.activeJobId = null;
-        setJobBusy(false, "DISCONNECTED", "amber");
+        setJobStateUi("neutral", "Disconnected");
       }
     };
   }
 
-  async function launchJob(kind) {
+  async function launchJob(kind, options = {}) {
     if (state.activeJobId) {
       showToast("An operation is already running.");
-      return;
+      return false;
     }
     const res = await apiPost(
       "/api/jobs",
@@ -679,9 +817,10 @@
     if (!res.ok) {
       appendLog(`FAIL  ${res.data.error || "Request rejected."}`);
       showToast(res.data.error || "Could not start job.");
-      return;
+      return false;
     }
-    attachJobStream(res.data);
+    attachJobStream(res.data, Boolean(options.showInlineStrip));
+    return true;
   }
 
   /* ── MLUT .CUBE PUSHER ──────────────────────────────────────────────── */
@@ -693,6 +832,8 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "slot-btn" + (state.mlut.slot === i ? " active" : "");
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", String(state.mlut.slot === i));
       btn.textContent = String(i).padStart(2, "0");
       btn.addEventListener("click", () => {
         state.mlut.slot = i;
@@ -715,7 +856,7 @@
 
     $("mlut-preview").classList.remove("hidden");
     $("mlut-meta-title").textContent = res.data.title;
-    $("mlut-meta-sub").textContent = `${res.data.filename} · ${res.data.entries.toLocaleString()} triplets · ${res.data.ipsx_bytes.toLocaleString()} B IPSX`;
+    $("mlut-meta-sub").textContent = `${res.data.filename} · ${res.data.entries.toLocaleString()} triplets · ${res.data.ipsx_bytes.toLocaleString()} B`;
     $("mlut-grid-pill").textContent = res.data.grid_label;
     $("mlut-name-input").value = res.data.suggested_name;
 
@@ -734,7 +875,7 @@
   }
 
   async function pushMlut(liveUsb) {
-    if (!state.mlut.cubeText) return;
+    if (!state.mlut.cubeText) return false;
     const payload = {
       cube_text: state.mlut.cubeText,
       filename: state.mlut.filename || "custom.cube",
@@ -748,75 +889,65 @@
     if (!res.ok) {
       showToast(res.data.error || "MLUT push rejected.");
       appendLog(`FAIL  ${res.data.error || "MLUT push failed."}`);
-      return;
+      return false;
     }
-    attachJobStream(res.data);
+    attachJobStream(res.data, false);
+    return true;
   }
 
-  /* ── MODALS & TABS ──────────────────────────────────────────────────── */
+  /* ── PRE-FLIGHT + LIVE PROGRESS MODAL ───────────────────────────────── */
 
-  function switchTab(tabId) {
-    state.activeTab = tabId;
-    for (const id of ["suite", "mlut", "monitor"]) {
-      const active = id === tabId;
-      $(`tab-btn-${id}`).classList.toggle("active", active);
-      $(`tab-btn-${id}`).setAttribute("aria-selected", String(active));
-      const panel = $(`tab-${id}`);
-      panel.classList.toggle("active", active);
-      panel.hidden = !active;
-    }
-  }
+  function openConfirmModal(opts) {
+    state.modalJobMode = false;
+    state.pendingConfirm = opts;
 
-  function openConfirmModal(title, summary, cliText, onConfirm, onSimulate) {
-    $("confirm-title").textContent = title;
-    $("confirm-summary").textContent = summary;
-    $("confirm-cli").textContent = cliText;
-    state.pendingConfirm = { onConfirm, onSimulate };
+    $("confirm-eyebrow").textContent = opts.eyebrow || "Pre-Flight Check";
+    $("confirm-title").textContent = opts.title;
+    $("confirm-summary").textContent = opts.summary;
+    $("confirm-cli").textContent = opts.cliText;
+    $("confirm-go").textContent = opts.goLabel || "I Accept Risk — Proceed";
+
+    const hints = opts.hints || state.lastPlan?.preflight_hints || [];
+    renderPreflightHints(hints, $("modal-preflight-list"));
+
+    $("modal-confirm-body").classList.remove("hidden");
+    $("modal-progress-body").classList.add("hidden");
     $("confirm-modal").classList.remove("hidden");
+  }
+
+  function transitionModalToProgress(title) {
+    state.modalJobMode = true;
+    $("confirm-eyebrow").textContent = "Session Progress";
+    $("confirm-title").textContent = title;
+    $("modal-prog-tail").innerHTML = "";
+    $("modal-prog-fill").style.width = "0%";
+    $("modal-prog-fill").classList.remove("done", "fail");
+    $("modal-prog-label").textContent = "Starting session…";
+    $("modal-confirm-body").classList.add("hidden");
+    $("modal-progress-body").classList.remove("hidden");
   }
 
   function closeConfirmModal() {
     $("confirm-modal").classList.add("hidden");
+    state.modalJobMode = false;
     state.pendingConfirm = null;
   }
 
-  function openSafetyModal() {
-    if (state.safety) {
-      if (state.safety.disclaimer && $("safety-disclaimer-text")) {
-        $("safety-disclaimer-text").textContent = state.safety.disclaimer.text;
-      }
-      const grid = $("safety-guarantees");
-      grid.innerHTML = state.safety.guarantees
-        .map(
-          (g) => `
-        <div class="guarantee-card">
-          <span class="micro-pill emerald">${escapeHtml(g.badge)}</span>
-          <h4>${escapeHtml(g.title)}</h4>
-          <p>${escapeHtml(g.detail)}</p>
-        </div>`
-        )
-        .join("");
-      const drv = state.safety.driver_guide;
-      $("driver-title").textContent = drv.title;
-      $("driver-steps").innerHTML = drv.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
-    }
-    $("safety-modal").classList.remove("hidden");
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  async function cancelActiveJob() {
+    if (!state.activeJobId) return;
+    await apiPost(`/api/jobs/${state.activeJobId}/cancel`, {}, true);
+    showToast("Cancellation requested.");
   }
 
   /* ── EVENT WIRING ───────────────────────────────────────────────────── */
 
   function wireEvents() {
-    for (const btn of document.querySelectorAll(".tab-btn")) {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    for (const nav of document.querySelectorAll(".nav-item")) {
+      nav.addEventListener("click", () => switchView(nav.dataset.view));
     }
+
+    $("safety-pill").addEventListener("click", () => switchView("safety"));
+    $("footer-safety-btn").addEventListener("click", () => switchView("safety"));
 
     $("conn-pill").addEventListener("click", () => {
       void pollStatus();
@@ -832,18 +963,25 @@
       syncAll();
     });
 
+    $("reset-preset-btn").addEventListener("click", () => applyPreset("flagship"));
+
     $("wake-heal-toggle").addEventListener("change", (ev) => {
-      const want = ev.target.checked;
-      if (want) {
+      if (ev.target.checked) {
         alignWakeHealPrerequisites();
       } else {
         state.config.wake_heal = false;
         state.activePreset = "custom";
-        showToast("Wake-Heal disabled — cold-boot battery-pull mode active.");
+        showToast("Wake-Heal disabled — cold-boot reset active.");
         syncAll();
       }
     });
     $("wake-align-btn").addEventListener("click", alignWakeHealPrerequisites);
+
+    $("customize-toggle").addEventListener("click", () => {
+      state.customizeOpen = !state.customizeOpen;
+      $("customize-toggle").setAttribute("aria-expanded", String(state.customizeOpen));
+      $("customize-drawer").hidden = !state.customizeOpen;
+    });
 
     $("opt-pro-bitrate").addEventListener("change", (ev) => {
       state.config.pro_bitrate = ev.target.checked;
@@ -866,7 +1004,7 @@
       state.config.precap = ev.target.checked;
       if (ev.target.checked && !state.config.disabled_modules.includes("sleepers")) {
         state.config.disabled_modules.push("sleepers");
-        showToast("Auto-disabled 14 Sleepers (required by Pre-Capture).");
+        showToast("Auto-disabled Sleepers (required by Pre-Capture).");
       }
       state.activePreset = "custom";
       syncAll();
@@ -880,91 +1018,70 @@
     });
     $("mods-minimal").addEventListener("click", () => {
       const keep = new Set(["shutter", "cineei", "scopes", "mlut_ram", "play2560", "play57proxy", "play_cinema"]);
-      state.config.disabled_modules = state.catalog.modules
-        .map((m) => m.key)
-        .filter((k) => !keep.has(k));
+      state.config.disabled_modules = state.catalog.modules.map((m) => m.key).filter((k) => !keep.has(k));
       state.config.wake_heal = false;
       state.activePreset = "custom";
       syncAll();
     });
 
-    // Action deck
-    $("btn-selftest").addEventListener("click", () => void launchJob("selftest"));
+    // Install View Primary Actions
     $("btn-apply").addEventListener("click", () => {
       const cli = state.lastPlan?.command?.powershell || "";
       const steps = state.lastPlan?.total_steps || 0;
-      openConfirmModal(
-        "Apply Suite Over USB (1 Session)",
-        `Applies ${steps} volatile RAM modules to your Sony a7C II (Ver. 2.01). Zero bytes touch NAND or NVRAM.`,
-        cli,
-        () => void launchJob("apply"),
-        () => void launchJob("selftest")
-      );
-    });
-    $("btn-putback").addEventListener("click", () => {
-      openConfirmModal(
-        "Safe Put-Back (Restore Stock RAM)",
-        "Verifies reverse Put-Back levels (L38→L20→L17→L14→L6) or guides instant 10–15s battery-pull restoration.",
-        `python -B tools/apply_a7cii_suite.py --mode ${state.config.mode} --putback`,
-        () => void launchJob("putback"),
-        () => void launchJob("putback_selftest")
-      );
-    });
-    $("btn-telemetry").addEventListener("click", () => {
-      switchTab("monitor");
-      const ready = Boolean(state.status?.connection?.ready_for_usb);
-      if (ready) {
-        void launchJob("telemetry");
-      } else {
-        void launchJob("telemetry_selftest");
-      }
-    });
-    $("btn-screengrab").addEventListener("click", () => {
-      switchTab("monitor");
-      const ready = Boolean(state.status?.connection?.ready_for_usb);
-      if (ready) {
-        void launchJob("screen_grab");
-      } else {
-        void launchJob("screen_grab_selftest");
-      }
-    });
-
-    // Monitor tab buttons
-    $("grab-selftest-btn").addEventListener("click", () => void launchJob("screen_grab_selftest"));
-    $("grab-live-btn").addEventListener("click", () => void launchJob("screen_grab"));
-    $("tele-selftest-btn").addEventListener("click", () => void launchJob("telemetry_selftest"));
-    $("tele-live-btn").addEventListener("click", () => void launchJob("telemetry"));
-
-    // Console & CLI
-    $("btn-cancel-job").addEventListener("click", async () => {
-      if (!state.activeJobId) return;
-      await apiPost(`/api/jobs/${state.activeJobId}/cancel`, {}, true);
-      showToast("Cancellation requested.");
-    });
-    $("btn-clear-log").addEventListener("click", () => {
-      $("terminal-log").innerHTML = "";
-    });
-    $("btn-copy-log").addEventListener("click", async () => {
-      const txt = $("terminal-log").innerText;
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied console log.");
-    });
-    for (const tab of document.querySelectorAll(".cli-tab")) {
-      tab.addEventListener("click", () => {
-        state.cliShell = tab.dataset.shell;
-        for (const t of document.querySelectorAll(".cli-tab")) {
-          t.classList.toggle("active", t.dataset.shell === state.cliShell);
-        }
-        renderCliBox();
+      openConfirmModal({
+        eyebrow: "USB Pre-Flight",
+        title: "Apply to Camera",
+        summary: `Loads ${steps} volatile RAM modules in one USB session. Zero bytes touch NAND or NVRAM.`,
+        cliText: cli,
+        goLabel: "I Accept Risk — Apply Over USB",
+        onConfirm: async () => {
+          transitionModalToProgress("Applying to Camera");
+          const ok = await launchJob("apply", { showInlineStrip: true });
+          if (!ok) closeConfirmModal();
+        },
+        onSimulate: async () => {
+          transitionModalToProgress("Running Offline Check");
+          const ok = await launchJob("selftest", { showInlineStrip: true });
+          if (!ok) closeConfirmModal();
+        },
       });
-    }
-    $("btn-copy-cli").addEventListener("click", async () => {
-      const txt = $("cli-command-code").textContent || "";
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied CLI command.");
     });
 
-    // MLUT dropzone
+    $("btn-selftest").addEventListener("click", () => {
+      void launchJob("selftest", { showInlineStrip: true });
+    });
+
+    $("btn-putback").addEventListener("click", () => {
+      openConfirmModal({
+        eyebrow: "Stock Recovery",
+        title: "Restore Stock",
+        summary: "Verifies reverse Put-Back levels or guides an instant 10-second battery-pull reset to factory Ver. 2.01.",
+        cliText: `python -B tools/apply_a7cii_suite.py --mode ${state.config.mode} --putback`,
+        hints: [
+          {
+            severity: "info",
+            title: "Fastest reset: pull battery for 10 seconds",
+            detail: "If Cine EI was enabled, switch Log Shooting to Off or Flexible ISO first.",
+          },
+        ],
+        goLabel: "I Accept Risk — Run Put-Back",
+        onConfirm: async () => {
+          transitionModalToProgress("Restoring Stock RAM");
+          const ok = await launchJob("putback", { showInlineStrip: true });
+          if (!ok) closeConfirmModal();
+        },
+        onSimulate: async () => {
+          transitionModalToProgress("Verifying Reverse Put-Back");
+          const ok = await launchJob("putback_selftest", { showInlineStrip: true });
+          if (!ok) closeConfirmModal();
+        },
+      });
+    });
+
+    $("install-job-cancel").addEventListener("click", () => void cancelActiveJob());
+    $("install-job-openlog").addEventListener("click", () => switchView("diagnostics"));
+
+    // LUTs & Screen View Actions
     const dz = $("mlut-dropzone");
     const fileIn = $("mlut-file-input");
     const handleFile = (file) => {
@@ -1000,39 +1117,92 @@
       const data = await apiGet("/api/mlut/demo-cube");
       await loadCubeText(data.cube_text, "Cinema2383_Demo.cube");
     });
-    $("mlut-dryrun-btn").addEventListener("click", () => void pushMlut(false));
+    $("mlut-dryrun-btn").addEventListener("click", () => {
+      transitionModalToProgress("Dry-Run 3D MLUT");
+      $("confirm-modal").classList.remove("hidden");
+      void pushMlut(false).then((ok) => {
+        if (!ok) closeConfirmModal();
+      });
+    });
     $("mlut-push-btn").addEventListener("click", () => {
       const nm = $("mlut-name-input").value.trim() || "CUSTOM_LUT";
-      openConfirmModal(
-        `Push 3D MLUT to Volatile Slot ${String(state.mlut.slot).padStart(2, "0")}`,
-        `Compiles and pushes '${nm}' directly to volatile camera RAM slot ${state.mlut.slot} (0 /usr/data/lut NAND writes).`,
-        `python -B tools/push_mlut_cube.py --cube ${state.mlut.filename || "custom.cube"} --slot ${state.mlut.slot} --name "${nm}" --go --usb-send --firmware-shown 2.01`,
-        () => void pushMlut(true),
-        () => void pushMlut(false)
-      );
+      openConfirmModal({
+        eyebrow: "Volatile 3D MLUT",
+        title: `Push LUT to Slot ${String(state.mlut.slot).padStart(2, "0")}`,
+        summary: `Compiles and loads '${nm}' into volatile camera RAM slot ${state.mlut.slot} with zero flash writes.`,
+        cliText: `python -B tools/push_mlut_cube.py --cube ${state.mlut.filename || "custom.cube"} --slot ${state.mlut.slot} --name "${nm}" --go --usb-send --firmware-shown 2.01`,
+        hints: [
+          {
+            severity: "info",
+            title: "Stills mode · USB Connection Mode = Mass Storage",
+            detail: "Writes 0 bytes to /usr/data/lut — clears cleanly on battery pull.",
+          },
+        ],
+        goLabel: "I Accept Risk — Push to Camera",
+        onConfirm: async () => {
+          transitionModalToProgress(`Pushing '${nm}' to Slot ${String(state.mlut.slot).padStart(2, "0")}`);
+          const ok = await pushMlut(true);
+          if (!ok) closeConfirmModal();
+        },
+        onSimulate: async () => {
+          transitionModalToProgress(`Dry-Run '${nm}'`);
+          const ok = await pushMlut(false);
+          if (!ok) closeConfirmModal();
+        },
+      });
     });
 
-    // Modals
+    $("grab-selftest-btn").addEventListener("click", () => void launchJob("screen_grab_selftest"));
+    $("grab-live-btn").addEventListener("click", () => void launchJob("screen_grab"));
+
+    // Diagnostics View Actions
+    $("tele-selftest-btn").addEventListener("click", () => void launchJob("telemetry_selftest"));
+    $("tele-live-btn").addEventListener("click", () => void launchJob("telemetry"));
+    $("btn-cancel-job").addEventListener("click", () => void cancelActiveJob());
+    $("btn-clear-log").addEventListener("click", () => {
+      $("terminal-log").innerHTML = "";
+    });
+    $("btn-copy-log").addEventListener("click", async () => {
+      const txt = $("terminal-log").innerText;
+      await navigator.clipboard?.writeText(txt).catch(() => {});
+      showToast("Copied session output.");
+    });
+    for (const tab of document.querySelectorAll(".cli-tab")) {
+      tab.addEventListener("click", () => {
+        state.cliShell = tab.dataset.shell;
+        for (const t of document.querySelectorAll(".cli-tab")) {
+          t.classList.toggle("active", t.dataset.shell === state.cliShell);
+        }
+        renderCliBox();
+      });
+    }
+    $("btn-copy-cli").addEventListener("click", async () => {
+      const txt = $("cli-command-code").textContent || "";
+      await navigator.clipboard?.writeText(txt).catch(() => {});
+      showToast("Copied command.");
+    });
+
+    // Modal Controls
     $("confirm-close").addEventListener("click", closeConfirmModal);
     $("confirm-cancel").addEventListener("click", closeConfirmModal);
     $("confirm-go").addEventListener("click", () => {
       const fn = state.pendingConfirm?.onConfirm;
-      closeConfirmModal();
       fn?.();
     });
     $("confirm-simulate").addEventListener("click", () => {
       const fn = state.pendingConfirm?.onSimulate;
-      closeConfirmModal();
       fn?.();
     });
-    $("safety-badge").addEventListener("click", openSafetyModal);
-    $("footer-safety-btn")?.addEventListener("click", openSafetyModal);
-    $("safety-close").addEventListener("click", () => $("safety-modal").classList.add("hidden"));
-    $("safety-ok").addEventListener("click", () => $("safety-modal").classList.add("hidden"));
+    $("modal-prog-cancel").addEventListener("click", () => void cancelActiveJob());
+    $("modal-prog-log").addEventListener("click", () => {
+      closeConfirmModal();
+      switchView("diagnostics");
+    });
+    $("modal-prog-done").addEventListener("click", closeConfirmModal);
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !$("confirm-modal").classList.contains("hidden")) {
         closeConfirmModal();
-        $("safety-modal").classList.add("hidden");
       }
     });
   }
@@ -1046,6 +1216,7 @@
       const [catalog, safety] = await Promise.all([apiGet("/api/presets"), apiGet("/api/safety")]);
       state.catalog = catalog;
       state.safety = safety;
+      renderSafetyView();
       applyPreset("flagship");
     } catch (err) {
       appendLog(`FAIL  Failed to initialize Studio Hub API: ${err.message}`);

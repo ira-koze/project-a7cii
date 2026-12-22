@@ -265,6 +265,16 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("entirely your own choice", html)
         self.assertIn("not responsible", html)
         self.assertIn("hub-footer", html)
+        for view_id in ("view-install", "view-luts", "view-diagnostics", "view-safety", "customize-drawer"):
+            self.assertIn(f'id="{view_id}"', html)
+        self.assertIn('id="customize-drawer" class="customize-drawer" hidden', html)
+
+        # Cross-check every $("id") in static/app.js exists in static/index.html
+        import re as _re
+        js_text = (HERE / "static" / "app.js").read_text(encoding="utf-8")
+        html_ids = set(_re.findall(r'\bid="([^"]+)"', html))
+        for ref_id in sorted(set(_re.findall(r'\$\("([^"]+)"\)', js_text))):
+            self.assertIn(ref_id, html_ids, f"static/app.js references missing HTML id='{ref_id}'")
 
         for path, ctype in (("/styles.css", "text/css"), ("/app.js", "application/javascript")):
             st2, hdrs2, data2 = self._request("GET", path)
@@ -323,6 +333,37 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(default_plan["total_steps"], 41)
         self.assertTrue(default_plan["wake_heal"]["active"])
         self.assertEqual(default_plan["nand_bytes"], 0)
+        self.assertIn("preflight_hints", default_plan)
+        self.assertTrue(any("Mass Storage" in h["title"] for h in default_plan["preflight_hints"]))
+        self.assertTrue(any("Proxy Recording = Off" in h["detail"] for h in default_plan["preflight_hints"]))
+
+        # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off
+        st_120, p_120 = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "scope120p", "wake_heal": False},
+        )
+        self.assertEqual(st_120, 200)
+        self.assertTrue(
+            any(
+                h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
+                for h in p_120["preflight_hints"]
+            )
+        )
+
+        # POST /api/plan highfps_scope also warns Proxy Recording = Off
+        st_hf, p_hf = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "highfps_scope", "wake_heal": False},
+        )
+        self.assertEqual(st_hf, 200)
+        self.assertTrue(
+            any(
+                h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
+                for h in p_hf["preflight_hints"]
+            )
+        )
 
         # POST /api/plan NTSC wake_heal OFF
         st, p_off = self._json(

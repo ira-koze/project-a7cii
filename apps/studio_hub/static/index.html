@@ -5,484 +5,537 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
   <meta name="hub-session-token" content="__HUB_SESSION_TOKEN__" />
-  <title>Project a7C II — Cinema Lab Studio Hub</title>
+  <title>Project a7C II — Studio Hub</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="ambient-glow" aria-hidden="true"></div>
-
-  <header class="topbar" role="banner">
-    <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
-            <rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="1.6" opacity="0.45"/>
-            <circle cx="14" cy="14" r="6.2" stroke="#f59e0b" stroke-width="1.8"/>
-            <circle cx="14" cy="14" r="2.1" fill="#22d3ee"/>
-            <path d="M14 5.2v2.1M14 20.7v2.1M5.2 14h2.1M20.7 14h2.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.65"/>
+  <div class="app-shell">
+    <!-- Minimal 4-View Left Navigation Rail -->
+    <aside class="sidebar" aria-label="Studio Hub navigation">
+      <div class="sidebar-brand">
+        <span class="brand-glyph" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="1.5" opacity="0.45"/>
+            <circle cx="12" cy="12" r="4.8" stroke="#d98a3c" stroke-width="1.7"/>
+            <circle cx="12" cy="12" r="1.4" fill="#d98a3c"/>
           </svg>
         </span>
-        <div class="brand-copy">
-          <h1 class="brand-title">Project a7C II <span class="brand-sep">/</span> <span class="brand-sub">Cinema Lab Studio Hub</span></h1>
-          <p class="brand-meta">ILCE-7CM2 · Ver. 2.01 · Modular RAM Suite Manager</p>
+        <div class="brand-text">
+          <span class="brand-name">Project a7C II</span>
+          <span class="brand-ver">Ver. 2.01 · Studio Hub</span>
         </div>
       </div>
 
-      <button type="button" id="conn-pill" class="conn-pill" data-led="amber" title="Click to rescan USB devices">
-        <span class="led" aria-hidden="true"></span>
-        <span id="conn-pill-text" class="conn-pill-text">Scanning USB...</span>
-        <span class="conn-refresh" aria-hidden="true">↻</span>
-      </button>
-
-      <div class="topbar-controls">
-        <div class="segmented" role="group" aria-label="Broadcast region">
-          <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true">NTSC 24p/60p</button>
-          <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL 25p/50p</button>
-        </div>
-
-        <button type="button" id="safety-badge" class="safety-badge" title="Inspect 0-NAND guarantees &amp; USB driver guide">
-          <span class="safety-dot" aria-hidden="true"></span>
-          <span>0 NAND · 100% RAM-Only</span>
+      <nav class="nav-list" role="tablist" aria-label="Studio Hub views">
+        <button type="button" class="nav-item active" role="tab" id="nav-install" aria-selected="true" aria-controls="view-install" data-view="install">
+          <svg class="nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M10 3.2v9.4m0 0-3.2-3.2M10 12.6l3.2-3.2M4 15.8h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Install</span>
         </button>
-      </div>
-    </div>
-  </header>
 
-  <main class="workspace" id="main-workspace">
-    <!-- LEFT PRIMARY CANVAS -->
-    <section class="canvas" aria-label="Suite Configuration and Tools">
-      <nav class="workspace-tabs" role="tablist" aria-label="Studio Hub views">
-        <button type="button" class="tab-btn active" role="tab" id="tab-btn-suite" aria-selected="true" data-tab="suite">
-          <span class="tab-index">01</span>
-          <span>Mod Suite &amp; Unlocks</span>
+        <button type="button" class="nav-item" role="tab" id="nav-luts" aria-selected="false" aria-controls="view-luts" data-view="luts">
+          <svg class="nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="10.5" rx="2" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M7 17h6M6.5 10.8 9 8.3l2.2 2.2 2.4-2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>LUTs &amp; Screen</span>
         </button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-mlut" aria-selected="false" data-tab="mlut">
-          <span class="tab-index">02</span>
-          <span>3D MLUT Pusher</span>
-          <span class="tab-chip">.cube</span>
+
+        <button type="button" class="nav-item" role="tab" id="nav-diagnostics" aria-selected="false" aria-controls="view-diagnostics" data-view="diagnostics">
+          <svg class="nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M3.5 10.5h3l1.8-4.5 3.1 8 2-3.5h3.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Diagnostics</span>
+          <span id="nav-diag-dot" class="nav-dot hidden" aria-hidden="true"></span>
         </button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-monitor" aria-selected="false" data-tab="monitor">
-          <span class="tab-index">03</span>
-          <span>Screen Grab &amp; Telemetry</span>
+
+        <button type="button" class="nav-item" role="tab" id="nav-safety" aria-selected="false" aria-controls="view-safety" data-view="safety">
+          <svg class="nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M10 2.8 4.2 5.2v4.6c0 3.7 2.5 6.4 5.8 7.5 3.3-1.1 5.8-3.8 5.8-7.5V5.2L10 2.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          </svg>
+          <span>Safety</span>
         </button>
       </nav>
 
-      <!-- TAB 1: MOD SUITE -->
-      <div id="tab-suite" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-suite">
-        <!-- Preset Profile Bar -->
-        <section class="panel" aria-labelledby="presets-heading">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">PROFILE PRESETS</p>
-              <h2 id="presets-heading" class="panel-title">Select a starting build</h2>
-            </div>
-            <span id="active-preset-pill" class="micro-pill amber">Cinema Flagship</span>
+      <div class="sidebar-foot">
+        <span class="sidebar-ram-note">0 NAND · Volatile RAM</span>
+        <span class="sidebar-ver">v23.1</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="main-col">
+      <!-- Quiet Top Status Bar -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <button type="button" id="conn-pill" class="conn-pill" data-led="amber" title="Click to rescan USB devices">
+            <span class="led" aria-hidden="true"></span>
+            <span id="conn-pill-text">Offline Sim</span>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="segmented" role="group" aria-label="Broadcast region">
+            <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true" title="NTSC 24p / 60p">NTSC</button>
+            <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false" title="PAL 25p / 50p">PAL</button>
           </div>
-          <div id="preset-grid" class="preset-grid"></div>
+
+          <button type="button" id="safety-pill" class="subtle-pill" title="View volatile RAM guarantees and disclaimer">
+            0 NAND
+          </button>
+        </div>
+      </header>
+
+      <!-- Scrollable View Container -->
+      <main class="content-scroll" id="main-workspace">
+
+        <!-- ================================================================
+             VIEW 1 · INSTALL (Default — Calm Single Centered Column)
+             ================================================================ -->
+        <section id="view-install" class="view-panel active" role="tabpanel" aria-labelledby="nav-install">
+          <div class="install-wrap">
+            <div class="view-header">
+              <h1 class="view-title">Install Suite</h1>
+              <p class="view-sub" id="install-subtitle">NTSC · 41 volatile RAM steps · ~37s</p>
+            </div>
+
+            <!-- 3-Card Preset Selector -->
+            <div class="section-block">
+              <div class="block-label-row">
+                <span class="block-label">Preset</span>
+                <span id="custom-indicator" class="custom-indicator hidden">
+                  <span>Custom selection</span>
+                  <button type="button" id="reset-preset-btn" class="link-btn">Reset</button>
+                </span>
+              </div>
+              <div id="preset-grid" class="preset-grid" role="radiogroup" aria-label="Suite presets"></div>
+            </div>
+
+            <!-- Unified Calm Configuration Surface -->
+            <div class="surface-card">
+              <!-- Dedicated Wake-Heal Switch Row -->
+              <div class="surface-row wake-row">
+                <div class="row-copy">
+                  <div class="row-title-line">
+                    <span class="row-title">No-Battery-Pull Suspend-to-RAM CP Wake-Heal</span>
+                  </div>
+                  <p class="row-desc">Keep mods across sleep &amp; power-off — No battery pull, 0 permanent writes.</p>
+                  <div id="wake-prereq-bar" class="inline-prereq hidden">
+                    <span id="wake-prereq-text"></span>
+                    <button type="button" id="wake-align-btn" class="link-btn accent">Align prerequisites</button>
+                  </div>
+                </div>
+                <label class="switch" for="wake-heal-toggle">
+                  <input type="checkbox" id="wake-heal-toggle" class="switch-input" checked />
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                  <span class="sr-only">Toggle No-Battery-Pull Wake-Heal</span>
+                </label>
+              </div>
+
+              <!-- Smart Pre-Flight Card (shows only relevant hints) -->
+              <div class="surface-row preflight-row" id="preflight-card" aria-live="polite">
+                <div id="preflight-errors" class="preflight-error hidden" role="alert"></div>
+                <div id="preflight-hints" class="preflight-list"></div>
+              </div>
+
+              <!-- Collapsed-by-Default Customize Modules (26) Disclosure -->
+              <div class="surface-row customize-row">
+                <button type="button" id="customize-toggle" class="disclosure-trigger" aria-expanded="false" aria-controls="customize-drawer">
+                  <span class="disclosure-label">
+                    <span>Customize modules</span>
+                    <span id="customize-count" class="muted-count">(26)</span>
+                  </span>
+                  <span class="disclosure-chev" aria-hidden="true">›</span>
+                </button>
+
+                <div id="customize-drawer" class="customize-drawer" hidden>
+                  <!-- Capture Mode -->
+                  <div class="drawer-section">
+                    <div class="drawer-head">
+                      <span class="drawer-label">Capture Mode</span>
+                      <span id="mode-raster-badge" class="mono-quiet"></span>
+                    </div>
+                    <div id="mode-pills" class="pill-wrap"></div>
+                    <p id="mode-playback-note" class="drawer-note"></p>
+                  </div>
+
+                  <!-- High-FPS / FF 4K 60p Engine -->
+                  <div class="drawer-section">
+                    <div class="drawer-head">
+                      <span class="drawer-label">Full-Frame 4K 60p &amp; High-FPS Engine</span>
+                    </div>
+                    <div id="ff60-grid" class="engine-grid"></div>
+                  </div>
+
+                  <!-- Codec & Lab Options -->
+                  <div class="drawer-section">
+                    <div class="drawer-head">
+                      <span class="drawer-label">Codec &amp; Lab Options</span>
+                    </div>
+                    <div class="codec-grid">
+                      <label class="check-row" for="opt-pro-bitrate">
+                        <input type="checkbox" id="opt-pro-bitrate" />
+                        <span>
+                          <strong class="check-label">Pro 4K Bitrates (200M / 280M)</strong>
+                          <span id="opt-pro-bitrate-note" class="check-sub">Included in 6-Mode Live OG</span>
+                        </span>
+                      </label>
+                      <label class="check-row" for="opt-hevc">
+                        <input type="checkbox" id="opt-hevc" />
+                        <span>
+                          <strong id="opt-hevc-title" class="check-label">NTSC 30p 10-Bit HEVC</strong>
+                          <span id="opt-hevc-note" class="check-sub">Records XAVC S 4K 30p as 10-bit 4:2:2</span>
+                        </span>
+                      </label>
+                      <label class="check-row" for="opt-precap">
+                        <input type="checkbox" id="opt-precap" />
+                        <span>
+                          <strong class="check-label">Experimental Pre-Capture</strong>
+                          <span class="check-sub">Stills R&amp;D · auto-disables Sleepers</span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <!-- Categorized 26-Module Toggle Grid -->
+                  <div class="drawer-section">
+                    <div class="drawer-head">
+                      <span class="drawer-label">Individual Modules</span>
+                      <div class="drawer-actions">
+                        <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
+                        <button type="button" id="mods-minimal" class="link-btn">Essentials</button>
+                      </div>
+                    </div>
+                    <div id="category-tabs" class="cat-tabs" role="tablist" aria-label="Module categories"></div>
+                    <div id="module-grid" class="module-grid"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Primary Action Row (ONE clear primary CTA + two quiet actions) -->
+            <div class="action-row">
+              <button type="button" id="btn-apply" class="btn-primary">
+                Apply to Camera
+              </button>
+              <button type="button" id="btn-selftest" class="btn-secondary">
+                Offline Check
+              </button>
+              <button type="button" id="btn-putback" class="btn-ghost">
+                Restore Stock
+              </button>
+            </div>
+
+            <!-- Quiet Inline Progress Strip (hidden while idle) -->
+            <div id="install-job-strip" class="job-strip hidden" aria-live="polite">
+              <div class="job-strip-top">
+                <span id="install-job-label" class="job-strip-label">Running check…</span>
+                <div class="job-strip-right">
+                  <span id="install-job-counter" class="mono-quiet tabular">0 / 41</span>
+                  <button type="button" id="install-job-cancel" class="link-btn danger hidden">Cancel</button>
+                  <button type="button" id="install-job-openlog" class="link-btn">View log →</button>
+                </div>
+              </div>
+              <div class="progress-track">
+                <div id="install-job-fill" class="progress-fill"></div>
+              </div>
+            </div>
+          </div>
         </section>
 
-        <!-- Prominent Optional No-Battery-Pull Wake-Heal Card -->
-        <section id="wake-heal-card" class="panel wake-card" data-active="true" aria-labelledby="wake-heal-heading">
-          <div class="wake-head">
-            <div class="wake-copy">
-              <div class="wake-eyebrow-row">
-                <span class="micro-pill cyan">OPTIONAL · --wake-heal</span>
-                <span id="wake-pool-badge" class="micro-pill neutral">NTSC Gate 2G Pool</span>
+        <!-- ================================================================
+             VIEW 2 · LUTS & SCREEN (Focused 2-Column Workspace)
+             ================================================================ -->
+        <section id="view-luts" class="view-panel" role="tabpanel" aria-labelledby="nav-luts" hidden>
+          <div class="wide-wrap">
+            <div class="view-header">
+              <h2 class="view-title">LUTs &amp; Screen</h2>
+              <p class="view-sub">Load custom .cube 3D LUTs into camera RAM or capture the 640×480 display over USB.</p>
+            </div>
+
+            <div class="two-col-grid">
+              <!-- Column 1: .cube 3D MLUT USB Pusher -->
+              <div class="surface-card padded-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">3D MLUT Pusher</h3>
+                    <p class="card-sub">Slots 1–16 · volatile BIONZ XR IPSX RAM · 0 flash writes</p>
+                  </div>
+                </div>
+
+                <div id="mlut-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .cube LUT file or click to browse">
+                  <input type="file" id="mlut-file-input" accept=".cube,.CUBE" hidden />
+                  <p class="dropzone-title">Drop a 17³ or 33³ <code>.cube</code> file</p>
+                  <p class="dropzone-sub">Compiles 48,128 B hardware table · 1 USB step</p>
+                  <div class="dropzone-actions">
+                    <button type="button" id="mlut-browse-btn" class="btn-secondary btn-sm">Browse file</button>
+                    <button type="button" id="mlut-demo-btn" class="btn-ghost btn-sm">Load demo LUT</button>
+                  </div>
+                </div>
+
+                <div id="mlut-preview" class="mlut-preview hidden">
+                  <div class="mlut-preview-top">
+                    <div>
+                      <p id="mlut-meta-title" class="mlut-title">—</p>
+                      <p id="mlut-meta-sub" class="mlut-sub">—</p>
+                    </div>
+                    <span id="mlut-grid-pill" class="mono-quiet"></span>
+                  </div>
+                  <div id="mlut-swatches" class="swatch-strip" aria-label="LUT neutral ramp preview"></div>
+                </div>
+
+                <div class="field-group">
+                  <span class="field-label">Target RAM Slot (1–16)</span>
+                  <div id="mlut-slots" class="slot-grid" role="radiogroup" aria-label="RAM MLUT slot"></div>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="mlut-name-input">Camera Display Name</label>
+                  <input type="text" id="mlut-name-input" class="text-input" maxlength="32" placeholder="Cinema2383" />
+                </div>
+
+                <div class="mlut-checks">
+                  <label class="mini-check">
+                    <input type="checkbox" id="mlut-go-check" checked />
+                    <span>Activate immediately</span>
+                  </label>
+                  <label class="mini-check">
+                    <input type="checkbox" id="mlut-disp-check" checked />
+                    <span>Enable Display LUT</span>
+                  </label>
+                </div>
+
+                <div class="card-actions">
+                  <button type="button" id="mlut-push-btn" class="btn-primary btn-sm" disabled>Push to Camera RAM</button>
+                  <button type="button" id="mlut-dryrun-btn" class="btn-secondary btn-sm" disabled>Dry-Run Check</button>
+                </div>
               </div>
-              <h2 id="wake-heal-heading" class="wake-title">No-Battery-Pull Suspend-to-RAM CP Wake-Heal</h2>
-              <p class="wake-desc">
-                Keeps Open Gate, FF 4K 60p, De-Squeeze, Cine EI &amp; XPAN alive across Power OFF→ON and Auto-Sleep
-                with <strong>0 bytes written to NAND/NVRAM</strong>. Toggle OFF for standard cold-boot reset behavior.
+
+              <!-- Column 2: Live Camera Screen Grabber (640x480) -->
+              <div class="surface-card padded-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">Camera Screen Grabber</h3>
+                    <p class="card-sub">640×480 live OSD preview · read-only · 0 RAM writes</p>
+                  </div>
+                </div>
+
+                <div class="screen-frame">
+                  <img id="screen-grab-img" src="/api/screen-grab/latest" alt="640x480 camera OSD and live view frame" width="640" height="480" />
+                </div>
+
+                <div class="screen-meta">
+                  <span id="grab-meta-source" class="mono-quiet">640×480 · Simulated preview</span>
+                  <span id="grab-meta-note" class="screen-note">Read-only probe</span>
+                </div>
+
+                <div class="card-actions">
+                  <button type="button" id="grab-live-btn" class="btn-secondary btn-sm">Capture Live Screen</button>
+                  <button type="button" id="grab-selftest-btn" class="btn-ghost btn-sm">Simulate 640×480</button>
+                  <a id="grab-download-link" class="btn-ghost btn-sm" href="/api/screen-grab/latest" download="a7cii_screen_grab.png">Download PNG</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 3 · DIAGNOSTICS (Telemetry, Session Console & CLI Preview)
+             ================================================================ -->
+        <section id="view-diagnostics" class="view-panel" role="tabpanel" aria-labelledby="nav-diagnostics" hidden>
+          <div class="diag-wrap">
+            <div class="view-header">
+              <h2 class="view-title">Diagnostics</h2>
+              <p class="view-sub">Read-only module verification, session output console, and exact CLI reference.</p>
+            </div>
+
+            <!-- Read-Only Telemetry -->
+            <div class="surface-card padded-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Read-Only Telemetry</h3>
+                  <p class="card-sub">Inspect active camera modules with zero RAM or flash writes.</p>
+                </div>
+                <div class="head-actions">
+                  <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
+                  <button type="button" id="tele-selftest-btn" class="btn-ghost btn-sm">Selftest</button>
+                </div>
+              </div>
+              <div id="telemetry-table-wrap" class="tele-wrap">
+                <p class="empty-hint">Run a read-only check to inspect live module verdicts.</p>
+              </div>
+            </div>
+
+            <!-- Live Session Output Console -->
+            <div class="surface-card padded-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Session Output</h3>
+                  <p id="progress-label" class="card-sub">Standby — ready for Offline Check or USB Apply.</p>
+                </div>
+                <div class="head-actions">
+                  <span id="job-status-chip" class="status-tag neutral">Standby</span>
+                  <span id="progress-counter" class="mono-quiet tabular">0 / 41</span>
+                  <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
+                  <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
+                  <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
+                </div>
+              </div>
+
+              <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
+                <div id="progress-fill" class="progress-fill"></div>
+              </div>
+
+              <div id="terminal-log" class="terminal" aria-live="polite">
+                <div class="log-line muted">Project a7C II Studio Hub ready.</div>
+                <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
+              </div>
+            </div>
+
+            <!-- CLI Command Preview & Step Plan -->
+            <div class="surface-card padded-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">CLI Command Preview</h3>
+                  <p class="card-sub">Synced with your current Install selection.</p>
+                </div>
+                <div class="segmented" role="group" aria-label="Shell syntax">
+                  <button type="button" class="seg-btn cli-tab active" data-shell="powershell">PowerShell</button>
+                  <button type="button" class="seg-btn cli-tab" data-shell="posix">Bash</button>
+                </div>
+              </div>
+
+              <div class="cli-box">
+                <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --go</code>
+                <button type="button" id="btn-copy-cli" class="btn-secondary btn-sm">Copy</button>
+              </div>
+
+              <details class="step-accordion" id="step-accordion">
+                <summary class="step-summary">
+                  <span>Inspect ordered step plan</span>
+                  <span id="step-accordion-count" class="mono-quiet">41 steps</span>
+                </summary>
+                <ol id="step-list" class="step-list"></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 4 · SAFETY (Volatile RAM, Battery-Pull Reset, Disclaimer, Credits)
+             ================================================================ -->
+        <section id="view-safety" class="view-panel" role="tabpanel" aria-labelledby="nav-safety" hidden>
+          <div class="safety-wrap">
+            <div class="view-header">
+              <h2 class="view-title">Safety &amp; Disclaimer</h2>
+              <p class="view-sub">How volatile RAM works, instant 10-second recovery, and open-source lineage.</p>
+            </div>
+
+            <!-- Prominent Use-At-Your-Own-Risk Disclaimer -->
+            <div class="disclaimer-card" role="note" aria-label="Use at your own risk disclaimer">
+              <p class="disclaimer-eyebrow">Use At Your Own Risk</p>
+              <h3 class="disclaimer-title">Your Choice, Your Risk — Not Responsible</h3>
+              <p id="safety-disclaimer-text" class="disclaimer-body">
+                Project a7C II is an independent, unofficial open-source research project not affiliated with Sony.
+                Using any tool, script, or runtime modification is <strong>entirely your own choice and strictly at your own risk</strong>.
+                The author and contributors are <strong>not responsible or liable</strong> for anything that happens to your camera, lens, SD card, footage, or warranty. Provided &ldquo;AS IS&rdquo; without warranty of any kind.
               </p>
             </div>
-            <label class="switch-wrap" for="wake-heal-toggle">
-              <span id="wake-state-label" class="switch-state">ENABLED</span>
-              <input type="checkbox" id="wake-heal-toggle" class="switch-input" checked />
-              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-            </label>
-          </div>
 
-          <div class="wake-flow" aria-label="Suspend-to-RAM recovery sequence">
-            <div class="flow-node">
-              <span class="flow-step">1</span>
-              <span>Power OFF / Sleep → AP RAM preserved</span>
+            <!-- How Volatile RAM Works -->
+            <div class="surface-card padded-card">
+              <h3 class="card-title">How Volatile RAM Works</h3>
+              <p class="card-sub">Every module runs strictly in temporary memory with zero permanent flash writes.</p>
+              <div id="safety-guarantees" class="guarantee-list"></div>
             </div>
-            <span class="flow-arrow" aria-hidden="true">→</span>
-            <div class="flow-node">
-              <span class="flow-step">2</span>
-              <span>Power ON → Enter Stills mode</span>
-            </div>
-            <span class="flow-arrow" aria-hidden="true">→</span>
-            <div class="flow-node">
-              <span class="flow-step">3</span>
-              <span>7 CP modules auto-heal · No battery pull</span>
-            </div>
-          </div>
 
-          <div id="wake-prereq-bar" class="wake-prereq hidden">
-            <span id="wake-prereq-text"></span>
-            <button type="button" id="wake-align-btn" class="btn-inline-cyan">Auto-Align Prerequisites</button>
-          </div>
-        </section>
+            <!-- 10-Second Battery-Pull Reset & USB Drivers -->
+            <div class="surface-card padded-card">
+              <h3 class="card-title">10-Second Battery-Pull Reset</h3>
+              <p class="card-sub">Return your Sony a7C II to 100% factory firmware at any time without a computer.</p>
+              <ol class="plain-steps">
+                <li>If you enabled <strong>Cine EI</strong>, switch <strong>Log Shooting</strong> back to <strong>Off</strong> or <strong>Flexible ISO</strong> first.</li>
+                <li>Power the camera <strong>Off</strong> and remove the battery for <strong>10–15 seconds</strong>.</li>
+                <li>Reinsert the battery and power on — volatile RAM clears completely to factory Sony Ver. 2.01.</li>
+              </ol>
 
-        <!-- Sensor Raster & FF 60p Pipeline -->
-        <section class="panel" aria-labelledby="pipeline-heading">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">SENSOR &amp; VIDEO PIPELINE</p>
-              <h2 id="pipeline-heading" class="panel-title">Open Gate Raster &amp; Full-Frame 4K 50p/60p Engine</h2>
+              <div class="driver-divider"></div>
+              <h4 id="driver-title" class="driver-heading">USB Driver Setup</h4>
+              <ol id="driver-steps" class="plain-steps"></ol>
             </div>
-            <span id="mode-raster-badge" class="mono-tag">Off 16:9 · 4K · 5.7K · 6.9K</span>
-          </div>
 
-          <div class="sub-section">
-            <p class="sub-label">Capture Mode</p>
-            <div id="mode-pills" class="pill-grid"></div>
-            <p id="mode-playback-note" class="inline-note"></p>
-          </div>
-
-          <div class="sub-section">
-            <p class="sub-label">Full-Frame 4K 50p/60p &amp; High-FPS Engine</p>
-            <div id="ff60-grid" class="engine-grid"></div>
-          </div>
-
-          <div class="sub-section codec-row">
-            <div class="codec-item" id="opt-pro-bitrate-wrap">
-              <label class="check-card" for="opt-pro-bitrate">
-                <input type="checkbox" id="opt-pro-bitrate" />
-                <span class="check-box" aria-hidden="true"></span>
-                <span class="check-copy">
-                  <span class="check-title">Pro 4K Bitrates (200M / 280M)</span>
-                  <span id="opt-pro-bitrate-note" class="check-meta">Included natively in 6-Mode Live OG</span>
-                </span>
-              </label>
-            </div>
-            <div class="codec-item">
-              <label class="check-card" for="opt-hevc">
-                <input type="checkbox" id="opt-hevc" />
-                <span class="check-box" aria-hidden="true"></span>
-                <span class="check-copy">
-                  <span id="opt-hevc-title" class="check-title">NTSC 30p 10-Bit 4:2:2 HEVC (--hevc30)</span>
-                  <span id="opt-hevc-note" class="check-meta">Records XAVC S 4K 30p as 10-bit 4:2:2 HEVC</span>
-                </span>
-              </label>
-            </div>
-            <div class="codec-item">
-              <label class="check-card" for="opt-precap">
-                <input type="checkbox" id="opt-precap" />
-                <span class="check-box" aria-hidden="true"></span>
-                <span class="check-copy">
-                  <span class="check-title">Experimental Pre-Capture (--precap)</span>
-                  <span class="check-meta">Stills e-shutter R&amp;D · auto-disables Sleepers</span>
-                </span>
-              </label>
+            <!-- Credits -->
+            <div class="surface-card padded-card">
+              <h3 class="card-title">Credits</h3>
+              <p class="card-sub">Built on open-source research published by the Sony camera community.</p>
+              <div id="safety-credits" class="credits-grid"></div>
             </div>
           </div>
         </section>
 
-        <!-- Categorized Modular Mod Unlock Grid -->
-        <section class="panel" aria-labelledby="mods-heading">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">MODULAR UNLOCKS</p>
-              <h2 id="mods-heading" class="panel-title">Cinema Lab Modules</h2>
-            </div>
-            <div class="mod-bulk-actions">
-              <button type="button" id="mods-enable-all" class="btn-ghost-xs">Enable All</button>
-              <button type="button" id="mods-minimal" class="btn-ghost-xs">Essentials Only</button>
-            </div>
-          </div>
+      </main>
 
-          <div id="category-tabs" class="cat-tabs" role="tablist" aria-label="Module categories"></div>
-          <div id="module-grid" class="module-grid"></div>
-        </section>
-      </div>
-
-      <!-- TAB 2: 3D MLUT PUSHER -->
-      <div id="tab-mlut" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-mlut" hidden>
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">VOLATILE HARDWARE 3D MLUT LOADER</p>
-              <h2 class="panel-title">Drag &amp; Drop <code>.cube</code> → 20³ BIONZ XR IPSX RAM</h2>
-            </div>
-            <span class="micro-pill emerald">0 /usr/data/lut NAND Writes</span>
-          </div>
-
-          <div id="mlut-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .cube LUT file or click to browse">
-            <input type="file" id="mlut-file-input" accept=".cube,.CUBE" hidden />
-            <div class="dropzone-icon" aria-hidden="true">⬡</div>
-            <p class="dropzone-title">Drop a 17³ or 33³ Adobe <code>.cube</code> file here</p>
-            <p class="dropzone-sub">Compiles bit-exact 48,128 B IPSX hardware table · pushes in 1 USB step (&lt; 64 KB)</p>
-            <div class="dropzone-actions">
-              <button type="button" id="mlut-browse-btn" class="btn-secondary-sm">Browse .cube File</button>
-              <button type="button" id="mlut-demo-btn" class="btn-ghost-sm">Load Synthetic 17³ Demo LUT</button>
-            </div>
-          </div>
-
-          <div id="mlut-preview" class="mlut-preview hidden">
-            <div class="mlut-preview-head">
-              <div>
-                <p id="mlut-meta-title" class="mlut-title">—</p>
-                <p id="mlut-meta-sub" class="mlut-sub">—</p>
-              </div>
-              <span id="mlut-grid-pill" class="micro-pill cyan">33³ → 20³ IPSX</span>
-            </div>
-            <div id="mlut-swatches" class="swatch-strip" aria-label="LUT neutral ramp preview"></div>
-          </div>
-
-          <div class="mlut-controls">
-            <div>
-              <p class="sub-label">Target Volatile RAM Slot (1..16)</p>
-              <div id="mlut-slots" class="slot-grid" role="radiogroup" aria-label="RAM MLUT slot"></div>
-            </div>
-
-            <div class="mlut-form-grid">
-              <label class="field">
-                <span class="sub-label">Camera Display Name (max 32 ASCII)</span>
-                <input type="text" id="mlut-name-input" class="text-input" maxlength="32" placeholder="Cinema2383" />
-              </label>
-              <div class="mlut-toggles">
-                <label class="mini-check">
-                  <input type="checkbox" id="mlut-go-check" checked />
-                  <span>Activate immediately on camera (<code>--go</code>)</span>
-                </label>
-                <label class="mini-check">
-                  <input type="checkbox" id="mlut-disp-check" checked />
-                  <span>Enable Display LUT overlay</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="mlut-action-row">
-              <button type="button" id="mlut-dryrun-btn" class="btn-cyan" disabled>Dry-Run Compile &amp; Simulate (0 USB)</button>
-              <button type="button" id="mlut-push-btn" class="btn-amber" disabled>Push to Volatile Camera RAM (1 USB Step)</button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- TAB 3: SCREEN GRAB & TELEMETRY -->
-      <div id="tab-monitor" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-monitor" hidden>
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">READ-ONLY LIVE MONITOR · 0 RAM WRITES</p>
-              <h2 class="panel-title">Camera Screen Grabber (640×480 PNG)</h2>
-            </div>
-            <div class="monitor-actions">
-              <button type="button" id="grab-selftest-btn" class="btn-ghost-xs">Simulate 640×480</button>
-              <button type="button" id="grab-live-btn" class="btn-secondary-sm">Capture Live Screen</button>
-              <a id="grab-download-link" class="btn-ghost-xs" href="/api/screen-grab/latest" download="a7cii_screen_grab.png">Download PNG</a>
-            </div>
-          </div>
-
-          <div class="monitor-well">
-            <img id="screen-grab-img" src="/api/screen-grab/latest" alt="640x480 camera OSD and live view frame" width="640" height="480" />
-            <div class="monitor-bar">
-              <span id="grab-meta-source" class="mono-tag">640×480 · Simulated Preview</span>
-              <span id="grab-meta-note" class="monitor-note">Read-only L31 probe — writes 0 bytes to camera RAM or flash</span>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">LEVEL 36 INSPECTOR · 0 RAM WRITES</p>
-              <h2 class="panel-title">Read-Only Module Telemetry Matrix</h2>
-            </div>
-            <div class="monitor-actions">
-              <button type="button" id="tele-selftest-btn" class="btn-ghost-xs">Telemetry Selftest</button>
-              <button type="button" id="tele-live-btn" class="btn-secondary-sm">Run Live Telemetry</button>
-            </div>
-          </div>
-
-          <div id="telemetry-table-wrap" class="tele-wrap">
-            <p class="empty-hint">Run <strong>Telemetry Check</strong> or <strong>Telemetry Selftest</strong> to inspect live L36 module verdicts across all installed Cinema Lab blocks.</p>
-          </div>
-        </section>
-      </div>
-    </section>
-
-    <!-- RIGHT STICKY ACTION DECK & LIVE CONSOLE -->
-    <aside class="rail" aria-label="Build Summary, Action Deck, and Terminal Console">
-      <!-- Live Plan Summary -->
-      <section class="panel rail-summary">
-        <div class="summary-metrics">
-          <div class="metric-hero">
-            <span id="plan-step-count" class="metric-num">41</span>
-            <span class="metric-label">STEPS · 1 USB</span>
-          </div>
-          <div class="metric-stats">
-            <div class="stat-row">
-              <span>Region</span>
-              <strong id="plan-family-label" class="tabular">NTSC 24p/60p</strong>
-            </div>
-            <div class="stat-row">
-              <span>Wake-Heal</span>
-              <strong id="plan-wake-label" class="text-cyan">ON (No Battery Pull)</strong>
-            </div>
-            <div class="stat-row">
-              <span>Est. Session</span>
-              <strong id="plan-eta-label" class="tabular">~37s · 0 B NAND</strong>
-            </div>
-          </div>
-        </div>
-
-        <div id="plan-cpu-chips" class="cpu-chips"></div>
-        <div id="plan-alert-box" class="alert-box hidden" role="alert"></div>
-
-        <details class="step-accordion" id="step-accordion">
-          <summary>
-            <span>Inspect Ordered Step Plan</span>
-            <span id="step-accordion-count" class="mono-tag">41 steps</span>
-          </summary>
-          <ol id="step-list" class="step-list"></ol>
-        </details>
-      </section>
-
-      <!-- One-Click Action Deck -->
-      <section class="panel action-deck" aria-label="Execution Controls">
-        <button type="button" id="btn-apply" class="btn-amber btn-lg">
-          <span class="btn-main-label">Apply Suite (1-Session USB)</span>
-          <span id="btn-apply-sub" class="btn-sub-label">41 volatile RAM steps · 0 NAND writes</span>
-        </button>
-
-        <button type="button" id="btn-selftest" class="btn-cyan btn-md">
-          <span>Run Offline Selftest (0 USB)</span>
-          <span class="btn-badge">SAFE DRY-RUN</span>
-        </button>
-
-        <div class="utility-row">
-          <button type="button" id="btn-putback" class="btn-util" title="Restore stock volatile RAM or verify reverse put-back plan">
-            <span class="util-title">Safe Put-Back</span>
-            <span class="util-sub">Restore RAM</span>
-          </button>
-          <button type="button" id="btn-telemetry" class="btn-util" title="Run read-only Level 36 telemetry check (0 RAM writes)">
-            <span class="util-title">Telemetry</span>
-            <span class="util-sub">0 RAM Writes</span>
-          </button>
-          <button type="button" id="btn-screengrab" class="btn-util" title="Capture live 640x480 camera OSD + LiveView PNG">
-            <span class="util-title">Screen Grab</span>
-            <span class="util-sub">640×480 PNG</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- Live Progress & Streaming Terminal Console -->
-      <section class="panel console-panel" aria-label="Live Progress and Output Console">
-        <div class="progress-head">
-          <span id="progress-label" class="progress-label">Idle — ready for Offline Selftest or USB Apply</span>
-          <span id="progress-counter" class="mono-tag tabular">0 / 41</span>
-        </div>
-        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
-          <div id="progress-fill" class="progress-fill"></div>
-        </div>
-
-        <div class="console-toolbar">
-          <span id="job-status-chip" class="micro-pill neutral">STANDBY</span>
-          <div class="console-btns">
-            <button type="button" id="btn-cancel-job" class="btn-danger-xs hidden">Cancel</button>
-            <button type="button" id="btn-copy-log" class="btn-ghost-xs">Copy Log</button>
-            <button type="button" id="btn-clear-log" class="btn-ghost-xs">Clear</button>
-          </div>
-        </div>
-
-        <div id="terminal-log" class="terminal" aria-live="polite">
-          <div class="log-line muted">Project a7C II — Cinema Lab Studio Hub ready.</div>
-          <div class="log-line muted">All operations execute strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
-        </div>
-      </section>
-
-      <!-- Synced Exact CLI Command Box -->
-      <section class="panel cli-panel" aria-labelledby="cli-heading">
-        <div class="cli-head">
-          <span id="cli-heading" class="eyebrow">SYNCED EXACT CLI COMMAND</span>
-          <div class="cli-switches">
-            <button type="button" class="cli-tab active" data-shell="powershell">PowerShell</button>
-            <button type="button" class="cli-tab" data-shell="posix">macOS/Linux</button>
-          </div>
-        </div>
-        <div class="cli-box">
-          <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --go</code>
-          <button type="button" id="btn-copy-cli" class="btn-copy">Copy</button>
-        </div>
-      </section>
-    </aside>
-  </main>
-
-  <footer class="hub-footer" role="contentinfo">
-    <div class="hub-footer-inner">
-      <p class="footer-disclaimer">
-        <strong class="footer-warn-label">Use At Your Own Risk:</strong>
-        Independent, unofficial open-source project (not affiliated with Sony). Using these tools is entirely your own choice;
-        the author and contributors are not responsible for what happens to your camera, lens, SD card, footage, or warranty.
-      </p>
-      <button type="button" id="footer-safety-btn" class="btn-ghost-xs">Safety &amp; Disclaimer</button>
+      <!-- Quiet 1-Line Footer -->
+      <footer class="hub-footer" role="contentinfo">
+        <p class="footer-line">
+          <strong>Use At Your Own Risk:</strong> Unofficial open-source project (not affiliated with Sony). Usage is entirely your own choice; authors are not responsible for any damage or warranty.
+        </p>
+        <button type="button" id="footer-safety-btn" class="link-btn">Safety &amp; Disclaimer</button>
+      </footer>
     </div>
-  </footer>
+  </div>
 
-  <!-- Live USB Pre-Flight Confirmation Modal -->
+  <!-- Pre-Flight + Disclaimer + Live Progress Modal -->
   <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <p class="eyebrow">LIVE USB PRE-FLIGHT CHECK</p>
-          <h3 id="confirm-title" class="modal-title">Confirm 1-Session USB Operation</h3>
+          <p id="confirm-eyebrow" class="modal-eyebrow">Pre-Flight Check</p>
+          <h3 id="confirm-title" class="modal-title">Apply to Camera</h3>
         </div>
         <button type="button" id="confirm-close" class="modal-close" aria-label="Close">×</button>
       </div>
-      <p id="confirm-summary" class="modal-copy"></p>
-      <div class="disclaimer-box" role="note" aria-label="Use at your own risk disclaimer">
-        <p class="disclaimer-title">Use At Your Own Risk — Your Choice, Your Responsibility</p>
-        <p class="disclaimer-text">
-          Project a7C II is an independent, unofficial open-source project not affiliated with Sony.
-          Using any tool or runtime modification on your camera is <strong>entirely your own choice and at your own risk</strong>.
-          The author and contributors are <strong>not responsible or liable</strong> for anything that happens to your camera, lens, SD card, footage, or warranty.
-        </p>
-      </div>
-      <ul class="checklist">
-        <li>Camera displays <strong>Ver. 2.01</strong> (Menu &gt; Setup &gt; Setup Option &gt; Version).</li>
-        <li>Mode dial is set to <strong>STILLS</strong> and USB Connection Mode is <strong>Mass Storage</strong>.</li>
-        <li><strong>0 bytes written to NAND/NVRAM</strong> — battery pull (10–15s) always restores 100% stock.</li>
-      </ul>
-      <div class="cli-box modal-cli">
-        <code id="confirm-cli" class="cli-code"></code>
-      </div>
-      <div class="modal-actions">
-        <button type="button" id="confirm-cancel" class="btn-ghost-sm">Cancel</button>
-        <button type="button" id="confirm-simulate" class="btn-secondary-sm">Run Offline Selftest Instead</button>
-        <button type="button" id="confirm-go" class="btn-amber">I Accept Risk — Proceed Over USB</button>
-      </div>
-    </div>
-  </div>
 
-  <!-- Safety & Driver Guide Modal -->
-  <div id="safety-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="safety-title">
-    <div class="modal-card modal-wide">
-      <div class="modal-head">
-        <div>
-          <p class="eyebrow">ARCHITECTURAL GUARANTEES</p>
-          <h3 id="safety-title" class="modal-title">0 NAND · 0 NVRAM · 100% Volatile RAM Safety</h3>
+      <!-- Phase 1: Confirmation & Pre-Flight -->
+      <div id="modal-confirm-body">
+        <p id="confirm-summary" class="modal-copy"></p>
+
+        <div id="modal-preflight-list" class="modal-hints"></div>
+
+        <div class="modal-disclaimer" role="note">
+          <strong>Use At Your Own Risk:</strong> Using this software is entirely your own choice and at your own risk. Authors are not responsible or liable for anything that happens to your camera, lens, media, footage, or warranty.
         </div>
-        <button type="button" id="safety-close" class="modal-close" aria-label="Close">×</button>
+
+        <details class="modal-cli-details">
+          <summary>Inspect command</summary>
+          <pre class="modal-cli-pre"><code id="confirm-cli"></code></pre>
+        </details>
+
+        <div class="modal-actions">
+          <button type="button" id="confirm-cancel" class="btn-ghost btn-sm">Cancel</button>
+          <button type="button" id="confirm-simulate" class="btn-secondary btn-sm">Offline Check Instead</button>
+          <button type="button" id="confirm-go" class="btn-primary btn-sm">I Accept Risk — Proceed</button>
+        </div>
       </div>
-      <div id="safety-disclaimer" class="disclaimer-box" role="note" aria-label="Use at your own risk disclaimer">
-        <p class="disclaimer-title">Disclaimer — Use At Your Own Risk (Your Choice, Your Risk)</p>
-        <p id="safety-disclaimer-text" class="disclaimer-text">
-          Project a7C II is an independent, unofficial open-source research project not affiliated with Sony.
-          Using any tool, script, or runtime mod is <strong>entirely your own choice and strictly at your own risk</strong>.
-          The author and contributors are <strong>not responsible or liable for anything that happens to your camera, lens, SD card, footage, or warranty</strong>. Provided &ldquo;AS IS&rdquo; without warranty of any kind.
-        </p>
-      </div>
-      <div id="safety-guarantees" class="guarantee-grid"></div>
-      <div class="driver-box">
-        <p id="driver-title" class="sub-label"></p>
-        <ol id="driver-steps" class="driver-steps"></ol>
-      </div>
-      <div class="modal-actions">
-        <button type="button" id="safety-ok" class="btn-secondary-sm">Done</button>
+
+      <!-- Phase 2: Live Progress Inside Modal -->
+      <div id="modal-progress-body" class="hidden">
+        <div class="modal-prog-top">
+          <span id="modal-prog-status" class="status-tag running">Running</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 41</span>
+        </div>
+        <div class="progress-track">
+          <div id="modal-prog-fill" class="progress-fill"></div>
+        </div>
+        <p id="modal-prog-label" class="modal-prog-label">Starting session…</p>
+        <div id="modal-prog-tail" class="modal-prog-tail"></div>
+
+        <div class="modal-actions">
+          <button type="button" id="modal-prog-cancel" class="btn-ghost btn-sm danger">Cancel</button>
+          <button type="button" id="modal-prog-log" class="btn-secondary btn-sm">Open Diagnostics</button>
+          <button type="button" id="modal-prog-done" class="btn-primary btn-sm hidden">Done</button>
+        </div>
       </div>
     </div>
   </div>

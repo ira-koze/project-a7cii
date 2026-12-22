@@ -133,9 +133,14 @@
   const revealNodes = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
   function revealVisibleNow() {
     const vh = window.innerHeight || 900;
+    const hashId = window.location.hash ? window.location.hash.slice(1) : "";
+    const hashTarget = hashId ? document.getElementById(hashId) : null;
     revealNodes.forEach(function (el) {
+      if (el.classList.contains("is-visible")) return;
       const rect = el.getBoundingClientRect();
-      if (rect.top < vh * 1.15) {
+      if (rect.top < vh * 1.15 && rect.bottom > -200) {
+        el.classList.add("is-visible");
+      } else if (hashTarget && (el === hashTarget || el.contains(hashTarget))) {
         el.classList.add("is-visible");
       }
     });
@@ -155,14 +160,18 @@
           }
         });
       },
-      { rootMargin: "120px 0px -2% 0px", threshold: 0.01 }
+      { rootMargin: "160px 0px 80px 0px", threshold: 0.01 }
     );
     revealNodes.forEach(function (el) {
       revealIO.observe(el);
     });
     revealVisibleNow();
+    window.requestAnimationFrame(revealVisibleNow);
+    window.addEventListener("load", revealVisibleNow);
+    window.addEventListener("scroll", revealVisibleNow, { passive: true });
     window.addEventListener("hashchange", function () {
-      window.setTimeout(revealVisibleNow, 60);
+      revealVisibleNow();
+      window.setTimeout(revealVisibleNow, 80);
     });
   }
 
@@ -174,25 +183,25 @@
       src: "assets/renders/ff60p_open_gate_toast.png",
       alt: "Rendered Sony a7C II camera screen displaying Full-Frame 4K 60p 3:2 Open Gate confirmation toast cleanly below the recording timer",
       tag: "640×480 OSD",
-      caption: "Full-Frame 4K 60p & Open Gate toast fades in cleanly below Sony's recording timer with zero overlap."
+      caption: "Full-Frame 4K 60p and Open Gate confirmation banner positioned below the recording timer."
     },
     waveform: {
       src: "assets/renders/focus_rack_waveform.png",
       alt: "Rendered camera screen showing live A to B focus pull track in meters beside a compact live exposure waveform",
       tag: "FOCUS + SCOPE",
-      caption: "Automated A↔B focus pull bar (in meters) tucked right next to a compact live exposure waveform."
+      caption: "A↔B focus distance scale in meters paired beside a compact exposure waveform."
     },
     elzone: {
       src: "assets/renders/el_zone_exposure.png",
       alt: "Rendered camera screen displaying 15-stop EL Zone color scale legend with focus pull track",
       tag: "60 FPS EL ZONE",
-      caption: "15-stop EL Zone exposure mapping with an instant stop scale legend — zero lag in Wave 23B."
+      caption: "15-stop EL Zone exposure map with bottom stop legend, hardware-accelerated at 60 fps."
     },
     grain: {
       src: "assets/renders/cinema_grain_full.png",
       alt: "Synthetic clean-room test chart showing warm 35mm highlight halation and organic film grain with sharp untouched camera UI",
       tag: "35MM TEXTURE",
-      caption: "Warm red highlight halation and organic 35mm film grain rendered while leaving focus boxes and audio meters razor sharp."
+      caption: "Highlight halation and 35mm film grain applied without softening focus boxes or audio meters."
     }
   };
 
@@ -243,7 +252,7 @@
       });
 
       if (capCount) {
-        capCount.textContent = "Showing " + shown + " of " + capCards.length + " upgrades";
+        capCount.textContent = shown + " of " + capCards.length + " modules";
       }
     });
   });
@@ -384,9 +393,9 @@
     };
     const presetLabels = {
       flagship: "Cinema Flagship",
-      multi: "Open Gate Essentials",
-      menus: "Scopes & Menus Only",
-      "4k": "Simple 4K Open Gate"
+      multi: "Proven Baseline",
+      menus: "Menus Only",
+      "4k": "4K Open Gate"
     };
 
     const cliMode = modeMap[hubState.preset] || "multi";
@@ -402,13 +411,13 @@
     if (wakeHealNote) {
       if (wakeActive) {
         wakeHealNote.textContent =
-          "Active: upgrades automatically wake back up after power-switch sleep while still writing zero bytes to permanent storage.";
+          "Active: restores modules automatically after sleep and power switches with zero flash writes.";
       } else if (wantWake) {
         wakeHealNote.textContent =
-          "Tip: Wake-Heal activates automatically on NTSC Cinema Flagship or PAL Open Gate Essentials with De-Squeeze and XPAN checked.";
+          "Requires NTSC Cinema Flagship or PAL Proven Baseline with De-Squeeze and XPAN enabled.";
       } else {
         wakeHealNote.textContent =
-          "Standard mode: turning off or pulling the battery resets temporary camera memory back to factory stock.";
+          "Cold-boot mode: power-off or battery pull returns volatile camera memory to factory stock.";
       }
     }
 
@@ -416,29 +425,29 @@
       return el && el.checked;
     }).length;
     const regionLabel = hubState.region === "pal" ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
-    const wakeTag = wakeActive ? "No-Battery-Pull Wake-Heal ON" : "Standard Reset Mode";
+    const wakeTag = wakeActive ? "Wake-Heal ON" : "Cold-Boot Reset";
 
     if (hubSummaryTitle) {
       hubSummaryTitle.textContent =
         (presetLabels[hubState.preset] || "Custom Profile") +
-        " Ready — " +
+        " · " +
         enabledCount +
-        " upgrade" +
+        " module" +
         (enabledCount === 1 ? "" : "s") +
         " selected";
     }
     if (hubSummaryMeta) {
-      hubSummaryMeta.textContent = regionLabel + " · " + wakeTag + " · 100% Temporary Memory";
+      hubSummaryMeta.textContent = regionLabel + " · " + wakeTag + " · Volatile RAM Only";
     }
 
     if (!cmdOutput || !cmdMeta) return;
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub Desktop · Local Web Interface · 0 Permanent Writes";
+      cmdMeta.textContent = "Studio Hub · Local Interface · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub (zero extra installs required)\n" +
+        "# Launch Project a7C II Studio Hub\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
-        "# Opens visual camera manager with Wake-Heal toggle & drag-and-drop .cube LUT loader";
+        "# Opens the local camera manager with Wake-Heal and .cube LUT loader";
       return;
     }
 
