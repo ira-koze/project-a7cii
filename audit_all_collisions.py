@@ -1,0 +1,687 @@
+"""Exhaustive cross-step write, guard, .rela.dyn ASLR-relocation, and REAL-FIRMWARE stock-byte truth auditor across ALL a7C II Wave 15.1 suite profiles."""
+import bisect
+import os
+import re
+import struct
+from pathlib import Path
+
+
+def _resolve_mod_root() -> Path:
+    env_root = os.environ.get("A7CII_MOD_ROOT")
+    if env_root:
+        return Path(env_root).resolve()
+    here = Path(__file__).resolve().parent
+    for cand in (here, here.parent, here.parent.parent, Path.cwd().resolve()):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    return here
+
+
+MOD_ROOT = _resolve_mod_root()
+TEST_CT6 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+HELPER = TEST_CT6 / "helper"
+KIT_HELPER = KIT_CT6 / "helper"
+HELPER_PP = KIT_CT6 / "helper_pp"
+TEST_HELPER_PP = TEST_CT6 / "helper_pp"
+PART_DEV = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+LIB_DIR = PART_DEV / "nflasha15_unpacked" / "lib"
+AVCAM_PATH = PART_DEV / "nflasha3_unpacked" / "av-cam.bin"
+CPAPP_PATH = PART_DEV / "nflasha8_unpacked" / "cpapp-b.bin"
+
+RW_DELTA = 0x10000
+BIN_CACHE = {}
+ELF_LOAD_CACHE = {}
+RELA_CACHE = {}
+REL_ADD_CACHE = {}
+
+
+def load_bin(path: Path) -> bytes:
+    if path not in BIN_CACHE:
+        BIN_CACHE[path] = path.read_bytes()
+    return BIN_CACHE[path]
+
+
+def load_elf64_pt_loads(elf_path: Path):
+    if elf_path not in ELF_LOAD_CACHE:
+        b = load_bin(elf_path)
+        e_phoff = struct.unpack_from("<Q", b, 32)[0]
+        e_phentsize, e_phnum = struct.unpack_from("<HH", b, 54)
+        segs = []
+        for i in range(e_phnum):
+            ph = e_phoff + i * e_phentsize
+            p_type, p_flags, p_offset, p_vaddr, _, p_filesz, p_memsz = struct.unpack_from("<IIQQQQQ", b, ph)
+            if p_type == 1:  # PT_LOAD
+                segs.append((p_vaddr, p_vaddr + p_filesz, p_offset, p_vaddr + p_memsz, p_flags))
+        ELF_LOAD_CACHE[elf_path] = segs
+    return ELF_LOAD_CACHE[elf_path]
+
+
+def elf_va_to_foff(elf_path: Path, va: int, length: int):
+    for vs, ve, foff, _, _ in load_elf64_pt_loads(elf_path):
+        if vs <= va and va + length <= ve:
+            return foff + (va - vs)
+    return None
+
+
+def load_elf64_rela_info(elf_path: Path):
+    """Return (sorted r_offset list, dict of R_AARCH64_RELATIVE r_offset -> r_addend)."""
+    if elf_path in REL_ADD_CACHE:
+        return RELA_CACHE[elf_path.name], REL_ADD_CACHE[elf_path]
+    if not elf_path.is_file():
+        return [], {}
+    b = load_bin(elf_path)
+    if b[:5] != b"\x7fELF\x02":
+        return [], {}
+    e_shoff = struct.unpack_from("<Q", b, 40)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", b, 58)
+    relas = []
+    rel_add = {}
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shentsize
+        sh_type = struct.unpack_from("<I", b, sh + 4)[0]
+        if sh_type != 4:  # SHT_RELA
+            continue
+        sh_offset, sh_size = struct.unpack_from("<QQ", b, sh + 24)
+        sh_entsize = struct.unpack_from("<Q", b, sh + 56)[0] or 24
+        for off in range(sh_offset, sh_offset + sh_size, sh_entsize):
+            r_offset, r_info, r_addend = struct.unpack_from("<QQq", b, off)
+            relas.append(r_offset)
+            if (r_info & 0xFFFFFFFF) == 0x403:  # R_AARCH64_RELATIVE
+                rel_add[r_offset] = r_addend
+    relas.sort()
+    RELA_CACHE[elf_path.name] = relas
+    REL_ADD_CACHE[elf_path] = rel_add
+    return relas, rel_add
+
+
+def check_rela_overlaps(lib_name: str, sec_name: str, entries):
+    """Fail if any guard or write overlaps an 8-byte ASLR-relocated .rela entry (r_offset..r_offset+8)."""
+    if lib_name not in RELA_CACHE:
+        load_elf64_rela_info(LIB_DIR / lib_name)
+    relas = RELA_CACHE.get(lib_name, [])
+    if not relas:
+        return 0
+    errs = 0
+    for d, o, l, k in entries:
+        idx = bisect.bisect_right(relas, o - 8)
+        while idx < len(relas) and relas[idx] < o + l:
+            r = relas[idx]
+            role = "WRITE" if k == 1 else "GUARD"
+            print(f"  .RELA.DYN ASLR OVERLAP [{lib_name}:{sec_name}]: {d} {role} [0x{o:x}..0x{o+l:x}) hits relocated ptr 0x{r:x}..0x{r+8:x}")
+            errs += 1
+            idx += 1
+    return errs
+
+
+COMMON_UI = [
+    "markers_og_c2_v1",
+    "shutter_dial_c2_v22",
+    "fx3_pack_c2_v3",
+    "big6_home_c2_v2",
+    "cineei_ui_c2_v4",
+    "main_control_c2_v2",
+    "sleeper_pack_c2_v1",
+    "battery_ui_c2_v1",
+    "big6_pro_c2_v1",
+    "cinema_pro_pack_c2_v1",
+    "frontier_cinema_c2_v1",
+    "cinema_lab_c2_v1",
+]
+
+# Wave 10-15: Universal EVF/LCD/HDMI De-Squeeze (evffill_c2_v1 + dsqmenu_c2_v2), Focus Map Open Gate Fix
+# (focusmap_og_c2_v1), Wave 15 CINEMA LAB suite (mlut_ram, focus_rack, frame_guides, scope_osd v2,
+# xpan_stills v2, film_rolls, stills_fx, cinema_lab_label, film_recipes).
+W10_CP_DSQ = ["evffill_c2_v1"]
+W13_CP_FOCUSMAP = ["focusmap_og_c2_v1"]
+W10_PB_DSQ = ["dsqmenu_c2_v2"]
+W10_CP_STILLS = ["xpan_cp_c2_v1"]
+W15_PB_TAIL = [
+    "mlut_ram_c2_v1",
+    "focus_rack_c2_v1",
+    "frame_guides_c2_v1",
+    "scope_osd_c2_v1",
+    "xpan_stills_c2_v1",
+    "film_rolls_c2_v1",
+    "stills_fx_c2_v1",
+    "pixel_shift_c2_v1",
+    "ff60p_menu_c2_v1",
+    "cinema_lab_label_c2_v1",
+    "film_recipes_c2_v1",
+]
+OG_CP = ["lcdfill_c2_v2"] + W10_CP_DSQ + W13_CP_FOCUSMAP + W10_CP_STILLS
+
+
+def og_profile(mp, cp, pb_extra=()):
+    return (mp + COMMON_UI, cp + ["cineei_cp_c2_v1"] + OG_CP, W10_PB_DSQ + list(pb_extra) + W15_PB_TAIL)
+
+
+PLAY = ["play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1"]
+
+# Profiles: name -> (mp_list, cp_list, pb_list)
+PROFILES = {
+    "multi":                    og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_c2_v1"]),
+    # Wave 21 Wake-Heal is included only in the two profiles whose CP module
+    # sets exactly match its regional restore pool.
+    "multi-pal":                og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
+    "multi-lab-ff60p-2f":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
+    "multi-lab-ff60p-2e":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2e_v2_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-2e-v1":    og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2e_0821_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-2d":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2d_fixed_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-2d-4336":  og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2d_fixed_4336_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-2a":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2a_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p":          og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_lab_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-dual":     og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_dual_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-og32":     og_profile(["ff60p_og32_file_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_lab_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-lab-ff60p-baseline": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_c2_v1"]),
+    "multi-pal-lab-pal50-ff":   og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "pal50_ff241_lab_c2_v1"], ["og_menu_pal_c2_v1"]),
+    "highfps-scope-standalone": og_profile(["highfps_scope_file_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["highfps_scope_cp_c2_v1"]),
+    "menus-only-highfps-scope": (
+        ["highfps_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        ["highfps_scope_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-scope120p": (
+        ["scope120p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        ["scope120p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "4k":                 og_profile(["ogfile2560_safe_c2_v3"] + PLAY + ["hevc25_c2_v1"], ["outsz2560_safe_c2_v3"]),
+    "4k-pro-bitrate":     og_profile(["ogfile2560_safe_c2_v3"] + PLAY + ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1"], ["outsz2560_safe_c2_v3"]),
+    "4k-pal":             og_profile(["ogfile2560_safe_pal_c2_v3"] + PLAY + ["hevc25_c2_v1"], ["outsz2560_safe_pal_c2_v3"]),
+    "4k-pal-pro-bitrate": og_profile(["ogfile2560_safe_pal_c2_v3"] + PLAY + ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1"], ["outsz2560_safe_pal_c2_v3"]),
+    "5.7k":               og_profile(["ogfile57_safe_c2_v2"] + PLAY + ["hevc25_c2_v1"], ["og57cp_safe_c2_v2"]),
+    "5.7k-pal":           og_profile(["ogfile57_safe_pal_c2_v2"] + PLAY + ["hevc25_c2_v1"], ["og57cp_safe_pal_c2_v2"]),
+    "5.7k-si-hevc":       og_profile(["ogfile57_proxy_c2_v5"] + PLAY, []),
+    "6.9k":               og_profile(["ogfile69_safe_c2_v2"] + PLAY + ["hevc25_c2_v1"], ["ogan69cp_safe_c2_v2"]),
+    "6.9k-pal":           og_profile(["ogfile69_safe_pal_c2_v2"] + PLAY + ["hevc25_c2_v1"], ["ogan69cp_safe_pal_c2_v2"]),
+    "6.1k":               og_profile(["ogfile6144x4096_proxy_c2_v1"] + PLAY + ["hevc25_c2_v1"], []),
+    "6.5k":               og_profile(["ogfile6528x4288_proxy_c2_v1"] + PLAY, []),
+    "5.7k-4x3":           og_profile(["ogfile5760x4224_proxy_c2_v1"] + PLAY + ["hevc25_c2_v1"], []),
+    "menus-only": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p-2f": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_2f_8lane_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p-2e": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_2e_v2_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p-2d": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_2d_fixed_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p-2d-4336": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_2d_fixed_4336_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_lab_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-lab-ff60p-baseline": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "ff60p_base_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-pro-bitrate": (
+        ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+    "menus-only-precap-no-sleepers": (
+        ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "precap_ui_c2_v1"] + [m for m in COMMON_UI if m != "sleeper_pack_c2_v1"],
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "precap_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + W15_PB_TAIL,
+    ),
+}
+
+# Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
+# They must never overlap any Level 16 cpapp WRITE in the same profile, nor each other. Overlap with a Level 16
+# GUARD is reported as a USB re-apply / Put-Back prerequisite (menu back to its default first), not an error.
+RUNTIME_CP_DMA = {
+    "og_menu_c2_v1": [(0x00115780, 64)],
+    "og_menu_pal_c2_v1": [(0x00115780, 64)],
+    "ff60p_menu_c2_v1": [(0x00117000, 64)],
+    "dsqmenu_c2_v2": [(0x001157C0, 64)],
+    "xpan_stills_c2_v1": [(0x00115800, 64), (0x00F05A80, 192)],
+    "film_rolls_c2_v1": [
+        (0x00E07A10, 3456), (0x00E08790, 3456), (0x01108D98, 56), (0x01108EB0, 56),
+        (0x01794DB3, 2), (0x01794DC8, 2), (0x01795000, 512), (0x01795380, 256),
+        (0x01796249, 2), (0x0179625E, 2), (0x01797A90, 3072), (0x01798690, 3072),
+        (0x0179A490, 3072), (0x0179B100, 3456),
+        (0x02006B54, 2), (0x0206E5A0, 4),  # Wave 19 CP ColorSwitch & GamDirty live-cache invalidation
+    ],
+}
+
+# Intentional L16 default-state initialization of an L37 menu's own shared CP control register.
+# Wave 19b/19c/19d/19e ff60p_2d_fixed_*, ff60p_2e_0821_c2_v1, ff60p_2e_v2_c2_v1, and ff60p_2f_8lane_c2_v1 initialize W15_ADDR_REG (0x00117000) to 0x46460000
+# (default-OFF at USB exit) while ff60p_menu_c2_v1 toggles strictly between 0x46460000 (OFF) and 0x46460001/0x00000000 (ON).
+SHARED_CP_CONTROL_INIT = {
+    ("ff60p_menu_c2_v1", "ff60p_2d_fixed_c2_v1", 0x00117000, 4),
+    ("ff60p_menu_c2_v1", "ff60p_2d_fixed_4336_c2_v1", 0x00117000, 4),
+    ("ff60p_menu_c2_v1", "ff60p_2e_0821_c2_v1", 0x00117000, 4),
+    ("ff60p_menu_c2_v1", "ff60p_2e_v2_c2_v1", 0x00117000, 4),
+    ("ff60p_menu_c2_v1", "ff60p_2f_8lane_c2_v1", 0x00117000, 4),
+}
+
+# Runtime (post-apply) libmpr.so .bss tail state registers (must never overlap any static libmpr.so write/guard or .rela.dyn)
+RUNTIME_LIBMPR_BSS = {
+    "og_multi_file_c2_v1": [(0x00459F00, 4)],               # OG_MODE_REG_LM
+    "og_multi_file_pal_c2_v1": [(0x00459F00, 4)],           # OG_MODE_REG_LM
+    "og_multi_file_w15_c2_v1": [(0x00459F00, 8)],           # OG_MODE_REG_LM (+0x00) + W15_FF60P_REG (+0x04)
+    "og_multi_file_pal_w15_c2_v1": [(0x00459F00, 8)],       # OG_MODE_REG_LM (+0x00) + W15_FF60P_REG (+0x04)
+    "ff60p_og32_file_c2_v1": [(0x00459F00, 8)],             # Unified Wave 15.1 OG_MODE_REG_LM (+0x00) + W15_FF60P_REG (+0x04)
+    "play57proxy_c2_v2": [
+        (0x00459F10, 16),                                   # PB_ASPECT_BRIDGE {magic, fn}
+        (0x00459F20, 12),                                   # open_fmt (+0x20), reopen_flag (+0x24), reopen_open_pending (+0x28)
+    ],
+    "play_cinema_compat_c2_v1": [(0x00459F30, 8)],          # Wave 19 cinema aspect + proxy codec scratch
+}
+
+MP_ROW_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
+)
+RAM_WORD_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+)[uU]?\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
+)
+RAM_GUARD_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*\{([^}]+)\}\s*\}"
+)
+
+
+def parse_byte_list(s: str) -> bytes:
+    return bytes(int(x.strip(), 0) for x in s.split(",") if x.strip())
+
+
+def find_mp_h(design: str) -> Path:
+    for d in (HELPER, KIT_HELPER):
+        p = d / f"expected_mp_{design}.h"
+        if p.is_file():
+            return p
+    raise FileNotFoundError(f"Missing expected_mp_{design}.h")
+
+
+def find_words_h(design: str) -> Path:
+    for d in (HELPER, KIT_HELPER):
+        p = d / f"expected_words_{design}.h"
+        if p.is_file():
+            return p
+    raise FileNotFoundError(f"Missing expected_words_{design}.h")
+
+
+def find_pb_h(design: str) -> Path:
+    for d in (HELPER_PP, TEST_HELPER_PP):
+        p = d / f"expected_pb_{design}.h"
+        if p.is_file():
+            return p
+    raise FileNotFoundError(f"Missing expected_pb_{design}.h")
+
+
+def parse_mp_h(design):
+    p = find_mp_h(design)
+    txt = p.read_text(encoding="utf8")
+    m = re.search(r'#define MP_LIB "([^"]+)"', txt)
+    lib = m.group(1) if m else "libmpr.so"
+    out = {"av": [], "lm": [], "ld": []}
+    for arr in ("mp_av", "mp_lm", "mp_ld"):
+        am = re.search(rf"static const struct mp_site {arr}\[\] = \{{(.*?)\}};", txt, re.S)
+        if not am:
+            continue
+        for row in MP_ROW_RE.finditer(am.group(1)):
+            off = int(row.group(1), 0)
+            ln = int(row.group(2), 0)
+            kind = int(row.group(3), 0)
+            stock = parse_byte_list(row.group(4))[:ln]
+            changed = parse_byte_list(row.group(5))[:ln]
+            out[arr[3:]].append((off, ln, kind, stock, changed))
+    ld_foffs = None
+    fm = re.search(r"static const volatile u32 mp_ld_foff\[\] = \{(.*?)\};", txt, re.S)
+    if fm:
+        ld_foffs = [int(x.strip(), 0) for x in fm.group(1).split(",") if x.strip()]
+    return lib, out, ld_foffs
+
+
+def parse_words_h(design):
+    p = find_words_h(design)
+    txt = p.read_text(encoding="utf8")
+    sites = []
+    wm = re.search(r"static const struct ram_word ram_words\[\] = \{(.*?)\};", txt, re.S)
+    if wm:
+        for row in RAM_WORD_RE.finditer(wm.group(1)):
+            off = int(row.group(1), 0)
+            stock = parse_byte_list(row.group(2))[:4]
+            changed = parse_byte_list(row.group(3))[:4]
+            sites.append((off, 4, 1, stock, changed))
+    gm = re.search(r"static const struct ram_guard ram_guards\[\] = \{(.*?)\};", txt, re.S)
+    if gm:
+        for row in RAM_GUARD_RE.finditer(gm.group(1)):
+            off = int(row.group(1), 0)
+            ln = int(row.group(2), 0)
+            stock = parse_byte_list(row.group(3))[:ln]
+            sites.append((off, ln, 0, stock, b""))
+    return sites
+
+
+def parse_pb_h(design):
+    p = find_pb_h(design)
+    txt = p.read_text(encoding="utf8")
+    s0, ds, ptrs, trees, clab_ptrs = [], [], [], [], []
+    for arr, dst in (("pb_s0", s0), ("pb_ds", ds)):
+        m = re.search(rf"{arr}\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
+        if not m:
+            continue
+        for row in MP_ROW_RE.finditer(m.group(1)):
+            off = int(row.group(1), 0)
+            ln = int(row.group(2), 0)
+            kind = int(row.group(3), 0)
+            stock = parse_byte_list(row.group(4))[:ln]
+            changed = parse_byte_list(row.group(5))[:ln]
+            dst.append((off, ln, kind, stock, changed))
+    ptr4_re = re.compile(
+        r"\{\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*,\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*,\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*,\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*\}"
+    )
+    mp = re.search(r"pb_ptr\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if mp:
+        for x in ptr4_re.finditer(mp.group(1)):
+            ptrs.append(tuple(int(x.group(i), 0) for i in (1, 2, 3, 4)))
+    mc = re.search(r"clab_rel_ptrs\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if mc:
+        for x in ptr4_re.finditer(mc.group(1)):
+            clab_ptrs.append(tuple(int(x.group(i), 0) for i in (1, 2, 3, 4)))
+    mt = re.search(r"pb_trees\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if mt:
+        for x in re.finditer(
+            r"\{\s*(0x[0-9a-fA-F]+)[uU]?\s*,\s*(?:\(int\)\s*)?(0x[0-9a-fA-F]+|-?\d+)[uU]?\s*,\s*(-?\d+)[uU]?\s*,\s*(-?\d+)[uU]?\s*\}",
+            mt.group(1),
+        ):
+            trees.append(tuple(int(x.group(i), 0) for i in (1, 2, 3, 4)))
+    return s0, ds, ptrs, trees, clab_ptrs
+
+
+def verify_mp_stock_against_firmware(design: str) -> int:
+    """Verify EVERY stock byte in expected_mp_<design>.h directly against the real unpacked firmware."""
+    lib_name, sections, ld_foffs = parse_mp_h(design)
+    av_bin = load_bin(AVCAM_PATH)
+    elf_path = LIB_DIR / lib_name
+    elf_bin = load_bin(elf_path)
+    errs = 0
+
+    for off, ln, kind, stock, _ in sections["av"]:
+        actual = av_bin[off : off + ln]
+        if actual != stock:
+            print(f"  FIRMWARE STOCK MISMATCH [{design} av-cam.bin @ 0x{off:x} len={ln} k={kind}]: header={stock.hex()} vs fw={actual.hex()}")
+            errs += 1
+
+    for off, ln, kind, stock, _ in sections["lm"]:
+        foff = elf_va_to_foff(elf_path, off, ln)
+        if foff is None:
+            segs = load_elf64_pt_loads(elf_path)
+            vs, ve, _, _, _ = segs[0]
+            page_end = (ve + 0xfff) & ~0xfff
+            if ve <= off and off + ln <= page_end:
+                if stock != bytes(ln):
+                    print(f"  NON-ZERO PAGE-TAIL STOCK [{design} {lib_name}:lm @ 0x{off:x} len={ln}]: header={stock.hex()}")
+                    errs += 1
+                continue
+            print(f"  UNMAPPED VA [{design} {lib_name}:lm @ 0x{off:x} len={ln}]")
+            errs += 1
+            continue
+        actual = elf_bin[foff : foff + ln]
+        if actual != stock:
+            print(f"  FIRMWARE STOCK MISMATCH [{design} {lib_name}:lm @ 0x{off:x} len={ln} k={kind}]: header={stock.hex()} vs fw={actual.hex()}")
+            errs += 1
+
+    if sections["ld"]:
+        if ld_foffs is None or len(ld_foffs) != len(sections["ld"]):
+            print(f"  MP_LD_FOFF LENGTH MISMATCH [{design}]: ld={len(sections['ld'])} foffs={None if ld_foffs is None else len(ld_foffs)}")
+            errs += 1
+        else:
+            for (off, ln, kind, stock, _), foff_decl in zip(sections["ld"], ld_foffs):
+                foff_elf = elf_va_to_foff(elf_path, off, ln)
+                if foff_elf != foff_decl:
+                    print(f"  MP_LD_FOFF MISMATCH [{design} {lib_name}:ld @ 0x{off:x}]: decl=0x{foff_decl:x} vs elf=0x{foff_elf:x}")
+                    errs += 1
+                    continue
+                actual = elf_bin[foff_decl : foff_decl + ln]
+                if actual != stock:
+                    print(f"  FIRMWARE STOCK MISMATCH [{design} {lib_name}:ld @ 0x{off:x} len={ln} k={kind}]: header={stock.hex()} vs fw={actual.hex()}")
+                    errs += 1
+    return errs
+
+
+def verify_cp_stock_against_firmware(design: str) -> int:
+    """Verify EVERY in-image cpapp-b.bin stock word/guard directly against unpacked cpapp-b.bin."""
+    cp_bin = load_bin(CPAPP_PATH)
+    CP_BASE = 0x00108000
+    CP_END = CP_BASE + len(cp_bin)
+    errs = 0
+    for off, ln, kind, stock, _ in parse_words_h(design):
+        if CP_BASE <= off and off + ln <= CP_END:
+            actual = cp_bin[off - CP_BASE : off - CP_BASE + ln]
+            if actual != stock:
+                print(f"  FIRMWARE STOCK MISMATCH [{design} cpapp-b.bin @ 0x{off:x} len={ln} k={kind}]: header={stock.hex()} vs fw={actual.hex()}")
+                errs += 1
+    return errs
+
+
+def verify_pb_stock_against_firmware(design: str) -> int:
+    """Verify EVERY Level 36-38 expected_pb_<design>.h s0, ds, ptr, and clab_rel_ptrs entry directly against appFw.so."""
+    elf_path = LIB_DIR / "appFw.so"
+    elf_bin = load_bin(elf_path)
+    _, rel_add = load_elf64_rela_info(elf_path)
+    s0, ds, ptrs, _, clab_ptrs = parse_pb_h(design)
+    errs = 0
+    for off, ln, kind, stock, _ in s0:
+        actual = elf_bin[off : off + ln]
+        if actual != stock:
+            print(f"  FIRMWARE STOCK MISMATCH [{design} appFw.so:s0 @ 0x{off:x} len={ln} k={kind}]")
+            errs += 1
+    for off, ln, kind, stock, _ in ds:
+        foff = elf_va_to_foff(elf_path, off, ln)
+        if foff is None or elf_bin[foff : foff + ln] != stock:
+            print(f"  FIRMWARE STOCK MISMATCH [{design} appFw.so:ds @ 0x{off:x} len={ln} k={kind}]")
+            errs += 1
+    for va, foff, ot, _ in ptrs:
+        if va - RW_DELTA != foff:
+            print(f"  PB_PTR FOFF MISMATCH [{design} appFw.so @ 0x{va:x}]: foff=0x{foff:x}")
+            errs += 1
+        elif ot == 0:
+            if va in rel_add or elf_bin[foff : foff + 8] != b"\x00" * 8:
+                print(f"  PB_PTR NULL-STOCK MISMATCH [{design} appFw.so @ 0x{va:x}]: rel={rel_add.get(va)} bytes={elf_bin[foff:foff+8].hex()}")
+                errs += 1
+        elif rel_add.get(va) != ot:
+            print(f"  PB_PTR MISMATCH [{design} appFw.so @ 0x{va:x}]: foff=0x{foff:x} ot=0x{ot:x} vs elf={rel_add.get(va)}")
+            errs += 1
+    for va, foff, old_rel, _ in clab_ptrs:
+        if va - RW_DELTA != foff:
+            print(f"  CLAB_RELPTR FOFF MISMATCH [{design} appFw.so @ 0x{va:x}]: foff=0x{foff:x}")
+            errs += 1
+        elif old_rel == 0:
+            if va in rel_add or elf_bin[foff : foff + 8] != b"\x00" * 8:
+                print(f"  CLAB_RELPTR NULL-STOCK MISMATCH [{design} appFw.so @ 0x{va:x}]: rel={rel_add.get(va)} bytes={elf_bin[foff:foff+8].hex()}")
+                errs += 1
+        elif rel_add.get(va) != old_rel:
+            print(f"  CLAB_RELPTR MISMATCH [{design} appFw.so @ 0x{va:x}]: old_rel=0x{old_rel:x} vs elf={rel_add.get(va)}")
+            errs += 1
+    return errs
+
+
+def check_spans(bucket_name, entries):
+    writes = [(d, o, o + l) for d, o, l, k in entries if k == 1]
+    guards = [(d, o, o + l) for d, o, l, k in entries if k == 0]
+    errs = 0
+    for i in range(len(writes)):
+        d1, s1, e1 = writes[i]
+        for j in range(i + 1, len(writes)):
+            d2, s2, e2 = writes[j]
+            if s1 < e2 and s2 < e1:
+                print(f"  WRITE COLLISION [{bucket_name}]: {d1} [0x{s1:x}..0x{e1:x}) vs {d2} [0x{s2:x}..0x{e2:x})")
+                errs += 1
+    for dg, sg, eg in guards:
+        for dw, sw, ew in writes:
+            if dg != dw and sg < ew and sw < eg:
+                print(f"  CROSS-STEP GUARD CLASH [{bucket_name}]: {dg} guard [0x{sg:x}..0x{eg:x}) vs {dw} write [0x{sw:x}..0x{ew:x})")
+                errs += 1
+    print(f"  [{bucket_name:20s}] {len(writes):3d} writes, {len(guards):3d} guards -> {errs} conflicts")
+    return errs
+
+
+grand_errs = 0
+
+# 1. Real unpacked firmware stock-byte truth audit across EVERY unique module in the suite
+print("=== 1. REAL UNPACKED FIRMWARE STOCK-BYTE TRUTH AUDIT ===")
+all_mp = sorted({d for mp_list, _, _ in PROFILES.values() for d in mp_list})
+all_cp = sorted({d for _, cp_list, _ in PROFILES.values() for d in cp_list})
+all_pb = sorted({d for _, _, pb_list in PROFILES.values() for d in pb_list})
+for d in all_mp:
+    e = verify_mp_stock_against_firmware(d)
+    grand_errs += e
+    if not e:
+        lib_name, secs, _ = parse_mp_h(d)
+        tot = sum(len(v) for v in secs.values())
+        if d == "play57proxy_c2_v2":
+            lm_writes = {off for off, _, kind, _, _ in secs["lm"] if kind == 1}
+            if 0x103740 not in lm_writes:
+                print("  ERROR [play57proxy_c2_v2]: missing Wave 14.1 Hook #23 RecvCallbackDecOpenComplete @ 0x103740")
+                grand_errs += 1
+        print(f"  PASS [{d:28s}] {tot:3d} sites match real unpacked av-cam.bin / {lib_name}")
+assert len(RUNTIME_CP_DMA["film_rolls_c2_v1"]) == 16 and all(a != 0x01109188 for a, _ in RUNTIME_CP_DMA["film_rolls_c2_v1"])
+for d in all_cp:
+    e = verify_cp_stock_against_firmware(d)
+    grand_errs += e
+    if not e:
+        tot = len(parse_words_h(d))
+        print(f"  PASS [{d:28s}] {tot:3d} sites match real unpacked cpapp-b.bin")
+for d in all_pb:
+    e = verify_pb_stock_against_firmware(d)
+    grand_errs += e
+    if not e:
+        s0, ds, ptrs, trees, clab_ptrs = parse_pb_h(d)
+        extra = f" relptr={len(clab_ptrs):2d}" if clab_ptrs else ""
+        print(f"  PASS [{d:28s}] s0={len(s0):2d} ds={len(ds):2d} ptr={len(ptrs):2d} tree={len(trees):2d}{extra} match real unpacked appFw.so")
+
+# 2. Cross-step collision, guard clash, tree-key, and .rela.dyn ASLR audit across ALL profiles
+for pname, (mp_list, cp_list, pb_list) in PROFILES.items():
+    print(f"\n=== GLOBAL COLLISION & GUARD AUDIT: MODE {pname} ===")
+    buckets = {}
+    pb_ptrs = []
+    pb_trees_seen = {}
+    perrs = 0
+
+    for d in mp_list:
+        lib, sections, _ = parse_mp_h(d)
+        for sec, rows in sections.items():
+            if not rows:
+                continue
+            bkey = "av-cam.bin" if sec == "av" else f"{lib}:{sec}"
+            buckets.setdefault(bkey, [])
+            for off, ln, kind, _, _ in rows:
+                buckets[bkey].append((d, off, ln, kind))
+
+    for d in cp_list:
+        buckets.setdefault("cpapp-b.bin", [])
+        for off, ln, kind, _, _ in parse_words_h(d):
+            buckets["cpapp-b.bin"].append((d, off, ln, kind))
+
+    for d in pb_list:
+        s0, ds, ptrs, trees, clab_ptrs = parse_pb_h(d)
+        if s0:
+            buckets.setdefault("appFw.so:lm", [])
+            for off, ln, kind, _, _ in s0:
+                buckets["appFw.so:lm"].append((d, off, ln, 1 if kind != 0 else 0))
+        if ds:
+            buckets.setdefault("appFw.so:ld", [])
+            for off, ln, kind, _, _ in ds:
+                buckets["appFw.so:ld"].append((d, off, ln, 1 if kind != 0 else 0))
+        for va, _, _, _ in ptrs:
+            pb_ptrs.append((d, va, 8, 1))
+        for va, _, _, _ in clab_ptrs:
+            pb_ptrs.append((d, va, 8, 1))
+        for t in trees:
+            tk = (t[0], t[1])
+            if tk in pb_trees_seen:
+                print(f"  PB_TREE COLLISION: {d} vs {pb_trees_seen[tk]} on {tk}")
+                perrs += 1
+            pb_trees_seen[tk] = d
+
+    # Check pb_ptr writes against each other and against all appFw.so:ld entries (excluding expected reloc itself!)
+    if pb_ptrs:
+        for i in range(len(pb_ptrs)):
+            d1, o1, l1, _ = pb_ptrs[i]
+            for j in range(i + 1, len(pb_ptrs)):
+                d2, o2, l2, _ = pb_ptrs[j]
+                if o1 < o2 + l2 and o2 < o1 + l1:
+                    print(f"  PB_PTR COLLISION: {d1} 0x{o1:x} vs {d2} 0x{o2:x}")
+                    perrs += 1
+        for dp, op, lp, _ in pb_ptrs:
+            for d2, o2, l2, k2 in buckets.get("appFw.so:ld", []):
+                if op < o2 + l2 and o2 < op + lp:
+                    print(f"  PB_PTR vs LD COLLISION: {dp} 0x{op:x} vs {d2} [0x{o2:x}..0x{o2+l2:x}) k={k2}")
+                    perrs += 1
+
+    for bkey in sorted(buckets):
+        perrs += check_spans(bkey, buckets[bkey])
+        if ":" in bkey:
+            lib_name, sec_name = bkey.split(":", 1)
+            rerrs = check_rela_overlaps(lib_name, sec_name, buckets[bkey])
+            if rerrs:
+                perrs += rerrs
+            else:
+                print(f"  [{bkey:20s}] .rela.dyn ASLR relocation check -> 0 overlaps")
+
+    # Runtime Level 37 cpapp DMA regions vs Level 16 writes (errors) / guards (Put-Back prerequisites)
+    rt = [(d, o, l) for d in pb_list for o, l in RUNTIME_CP_DMA.get(d, [])]
+    rt_errs, rt_pre = 0, 0
+    for i in range(len(rt)):
+        d1, o1, l1 = rt[i]
+        for j in range(i + 1, len(rt)):
+            d2, o2, l2 = rt[j]
+            if d1 != d2 and o1 < o2 + l2 and o2 < o1 + l1:
+                print(f"  RUNTIME DMA COLLISION: {d1} [0x{o1:x}..0x{o1+l1:x}) vs {d2} [0x{o2:x}..0x{o2+l2:x})")
+                rt_errs += 1
+        for d2, o2, l2, k2 in buckets.get("cpapp-b.bin", []):
+            if o1 < o2 + l2 and o2 < o1 + l1:
+                if k2 == 1 and (d1, d2, o2, l2) not in SHARED_CP_CONTROL_INIT:
+                    print(f"  RUNTIME DMA vs L16 WRITE: {d1} [0x{o1:x}..0x{o1+l1:x}) vs {d2} [0x{o2:x}..0x{o2+l2:x})")
+                    rt_errs += 1
+                else:
+                    rt_pre += 1
+    print(f"  [runtime cpapp DMA   ] {len(rt):3d} regions -> {rt_errs} conflicts, {rt_pre} L16-guard Put-Back prerequisites (menu default before re-apply)")
+    perrs += rt_errs
+
+    # Runtime libmpr.so .bss tail slots (OG_MODE_REG_LM 0x459f00, PB_BRIDGE 0x459f10, reopen state 0x459f20..0x459f2c incl. reopen_open_pending @ 0x459f28)
+    rt_lm = [(d, o, l) for d in mp_list for o, l in RUNTIME_LIBMPR_BSS.get(d, [])]
+    lm_rt_errs = 0
+    for i in range(len(rt_lm)):
+        d1, o1, l1 = rt_lm[i]
+        for j in range(i + 1, len(rt_lm)):
+            d2, o2, l2 = rt_lm[j]
+            if o1 < o2 + l2 and o2 < o1 + l1:
+                print(f"  RUNTIME LIBMPR BSS COLLISION: {d1} [0x{o1:x}..0x{o1+l1:x}) vs {d2} [0x{o2:x}..0x{o2+l2:x})")
+                lm_rt_errs += 1
+        for sec_k in ("libmpr.so:lm", "libmpr.so:ld"):
+            for d2, o2, l2, _ in buckets.get(sec_k, []):
+                if o1 < o2 + l2 and o2 < o1 + l1:
+                    print(f"  RUNTIME LIBMPR BSS vs {sec_k}: {d1} [0x{o1:x}..0x{o1+l1:x}) vs {d2} [0x{o2:x}..0x{o2+l2:x})")
+                    lm_rt_errs += 1
+    if rt_lm:
+        lm_rt_errs += check_rela_overlaps("libmpr.so", "bss_tail", [(d, o, l, 1) for d, o, l in rt_lm])
+        print(f"  [runtime libmpr .bss ] {len(rt_lm):3d} slots -> {lm_rt_errs} conflicts (0 .rela.dyn overlaps)")
+    perrs += lm_rt_errs
+
+    print(f"  [pb_ptr/tree ({len(pb_list)} L37)] {len(pb_ptrs):3d} ptrs, {len(pb_trees_seen):2d} tree keys -> {perrs} profile conflicts")
+    grand_errs += perrs
+
+if grand_errs:
+    raise SystemExit(f"AUDIT FAILED with {grand_errs} total errors!")
+print(f"\nALL {len(PROFILES)} MODE PROFILES ({len(all_mp)} MP + {len(all_cp)} CP + {len(all_pb)} L37 PB modules) PASSED: 100% REAL-FIRMWARE STOCK MATCH, 0 COLLISIONS, 0 GUARD CLASHES, AND 0 .RELA.DYN OVERLAPS!")

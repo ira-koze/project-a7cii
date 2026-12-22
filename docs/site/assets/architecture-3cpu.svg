@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Sony ILCE-7CM2 3-CPU Volatile RAM Architecture</title>
+  <desc id="arch-desc">Schematic showing Host USB Service Mode connecting to AP Cortex-A53 Linux, CP Cortex-R5 BIONZ XR, Imola2 Video Codec DSP, and IMX710 33 MP Full-Frame CMOS Sensor in 100 percent volatile RAM.</desc>
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11141a"/>
+      <stop offset="100%" stop-color="#171b23"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97a3f"/>
+      <stop offset="100%" stop-color="#e0b05c"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97a3f"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="520" rx="20" fill="url(#bgGrad)" stroke="#2b313d" stroke-width="1.5"/>
+
+  <!-- Subtle technical grid -->
+  <g stroke="#ffffff" stroke-opacity="0.035" stroke-width="1">
+    <line x1="40" y1="80" x2="920" y2="80"/>
+    <line x1="40" y1="260" x2="920" y2="260"/>
+    <line x1="40" y1="440" x2="920" y2="440"/>
+    <line x1="240" y1="40" x2="240" y2="480"/>
+    <line x1="480" y1="40" x2="480" y2="480"/>
+    <line x1="720" y1="40" x2="720" y2="480"/>
+  </g>
+
+  <!-- Header label -->
+  <text x="36" y="42" fill="#d97a3f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.6">CXD90057 BIONZ XR · VER. 2.01 · 100% VOLATILE RAM BOUNDARY</text>
+  <rect x="748" y="24" width="176" height="24" rx="12" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.4"/>
+  <text x="836" y="40" text-anchor="middle" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700">0 NAND · 0 BRICK RISK</text>
+
+  <!-- Outer Volatile RAM Boundary -->
+  <rect x="242" y="68" width="684" height="416" rx="16" fill="#0d1016" fill-opacity="0.65" stroke="#d97a3f" stroke-opacity="0.35" stroke-dasharray="6 5" stroke-width="1.25"/>
+  <text x="262" y="92" fill="#c5cbd3" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2">SONY ILCE-7CM2 — VOLATILE CAMERA MEMORY (RESET ON 10–15s BATTERY PULL)</text>
+
+  <!-- Host Box -->
+  <g transform="translate(36, 178)">
+    <rect width="166" height="172" rx="14" fill="#1a1e26" stroke="#394150" stroke-width="1.25"/>
+    <text x="16" y="28" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1">HOST LAUNCHER</text>
+    <text x="16" y="52" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="15" font-weight="700">Studio Hub &amp; CLI</text>
+    <text x="16" y="76" fill="#aeb5bd" font-family="system-ui, sans-serif" font-size="11.5">Win · macOS · Linux</text>
+    <text x="16" y="94" fill="#aeb5bd" font-family="system-ui, sans-serif" font-size="11.5">Android OTG · Bridge</text>
+    <line x1="16" y1="112" x2="150" y2="112" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="16" y="132" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="10">054C:0E8A → 0336</text>
+    <text x="16" y="150" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">1-Session Jiritsu</text>
+  </g>
+
+  <!-- USB arrow Host -> AP -->
+  <line x1="202" y1="226" x2="274" y2="226" stroke="#d97a3f" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <text x="238" y="216" text-anchor="middle" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="9.5">USB-C</text>
+
+  <!-- AP Node -->
+  <g transform="translate(278, 114)">
+    <rect width="292" height="162" rx="14" fill="#181c24" stroke="#d97a3f" stroke-width="1.5"/>
+    <rect x="0" y="0" width="292" height="4" rx="2" fill="url(#amberGrad)"/>
+    <text x="18" y="28" fill="#d97a3f" font-family="ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.2">CPU 1 · AP LINUX (AARCH64)</text>
+    <text x="18" y="51" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="16" font-weight="700">Cortex-A53 · appFw / libmpr</text>
+    <text x="18" y="74" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">Cinema Lab Hub · 16 L37 mmap PIC Blocks</text>
+    <text x="18" y="93" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">NEON Scopes v3 · 23 Grids · 20³ HW MLUT</text>
+    <text x="18" y="112" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">Shutter v22 · Cine EI v4 · Focus Rack · UXMB</text>
+    <text x="18" y="140" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">≤65,520 B · 0 LSE · 0 ADRP · 0 NVRAM</text>
+  </g>
+
+  <!-- CP Node -->
+  <g transform="translate(614, 114)">
+    <rect width="292" height="162" rx="14" fill="#181c24" stroke="#38bdf8" stroke-width="1.5"/>
+    <rect x="0" y="0" width="292" height="4" rx="2" fill="url(#cyanGrad)"/>
+    <text x="18" y="28" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.2">CPU 2 · CP RTOS (ARMv7-R)</text>
+    <text x="18" y="51" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="16" font-weight="700">Cortex-R5 · cpapp-b.bin</text>
+    <text x="18" y="74" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">IMX710 SPI · 8-Lane SLVS-EC · Dual-Core LRC</text>
+    <text x="18" y="93" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">CamNrv 3DNR · MBL ISP · Cine EI · Focus Map</text>
+    <text x="18" y="112" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">TRINITY Pixel Shift · TimeshiftQueueController</text>
+    <text x="18" y="140" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">Base 0x00108000 · Regs 0x115780..117000</text>
+  </g>
+
+  <!-- Imola2 Node -->
+  <g transform="translate(278, 314)">
+    <rect width="292" height="148" rx="14" fill="#181c24" stroke="#e0b05c" stroke-opacity="0.8" stroke-width="1.5"/>
+    <text x="18" y="28" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.2">CPU 3 · CODEC DSP (MIPS32 / A64)</text>
+    <text x="18" y="51" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="16" font-weight="700">Imola2 · av-cam.bin</text>
+    <text x="18" y="74" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">2CORE_ESRAM_SPEED (994.3 MP/s Ceiling)</text>
+    <text x="18" y="93" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">HEVC L6.0 (0xB4) · AVC L6.0 (0x3C) · Pro BR</text>
+    <text x="18" y="112" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">4K/5.7K/6.9K OG · VIPT Safe · 90-Vsync PB</text>
+    <text x="18" y="134" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">Phys 0x401000000 · --tune grain Ready</text>
+  </g>
+
+  <!-- IMX710 Sensor Node -->
+  <g transform="translate(614, 314)">
+    <rect width="292" height="148" rx="14" fill="#181c24" stroke="#10b981" stroke-opacity="0.85" stroke-width="1.5"/>
+    <text x="18" y="28" fill="#34d399" font-family="ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.2">OPTICAL SILICON · 72 MHZ MCLK</text>
+    <text x="18" y="51" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="16" font-weight="700">IMX710 33 MP Full-Frame</text>
+    <text x="18" y="74" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">12-bit 7008×4672 (33.89 ms @ 24p/25p OG)</text>
+    <text x="18" y="93" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">11-bit 3504×2328 (12.41 ms @ 50p/60p FF)</text>
+    <text x="18" y="112" fill="#c5cbd3" font-family="system-ui, sans-serif" font-size="11.5">11-bit 3×3 2334×1554 (8.52 ms @ 50/60/100p)</text>
+    <text x="18" y="134" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">H≥356 (11b) · H≥488 (12b) · Dual-ISO 800/3200</text>
+  </g>
+
+  <!-- Interconnects -->
+  <!-- AP <-> CP -->
+  <line x1="570" y1="176" x2="610" y2="176" stroke="#38bdf8" stroke-width="1.8" marker-start="url(#arrowCyan)" marker-end="url(#arrowCyan)"/>
+  <text x="592" y="166" text-anchor="middle" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="9">IPC/DMA</text>
+
+  <!-- Wake-Heal AP -> CP -->
+  <line x1="570" y1="224" x2="610" y2="224" stroke="#10b981" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrowGreen)"/>
+  <text x="592" y="242" text-anchor="middle" fill="#34d399" font-family="ui-monospace, monospace" font-size="8.5">Wake-Heal</text>
+
+  <!-- AP <-> Imola2 -->
+  <line x1="424" y1="276" x2="424" y2="310" stroke="#d97a3f" stroke-width="1.8" marker-start="url(#arrowAmber)" marker-end="url(#arrowAmber)"/>
+  <text x="434" y="298" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="9.5">libmpr MP4 / 0x459f10</text>
+
+  <!-- IMX710 -> CP -->
+  <line x1="760" y1="314" x2="760" y2="280" stroke="#10b981" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <text x="770" y="298" fill="#34d399" font-family="ui-monospace, monospace" font-size="9.5">8-Lane SLVS-EC</text>
+
+  <!-- CP -> Imola2 diagonal DMM YC -->
+  <path d="M 614 252 L 592 252 L 592 388 L 574 388" fill="none" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrowCyan)"/>
+  <text x="592" y="346" text-anchor="middle" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="8.5" transform="rotate(-90 592 346)">DMM YC 4336×2438</text>
+</svg>

@@ -1,0 +1,2295 @@
+/*
+ * scope_osd_block.c — Wave 11 Reference-Monitor Live Waveform / Vectorscope / Histogram / False Color OSD
+ *                     Freestanding PIC AArch64 runtime block (Level 37 anonymous RX code + 1.5 MB RW state)
+ * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
+ *
+ * Mounted on verified 100%-dead donor leaf didx=0x422 (0x5a196d0, MENU > Setup > Display Option > Cinema Scopes,
+ * directly beneath De-Squeeze Display), PLUS Custom Key binding in Exposure/Color > Zebra Display (slot[2] 0x3e5f6f0).
+ *
+ * 6 In-Camera Modes:
+ *   0 (alias 3166) : Off          — 0 background DMA, 0 CPU overhead, 100% stock
+ *   1 (alias 3167) : Waveform     — Live 256x128 Luma Waveform Monitor (S-Log3 41%/94% guides, bottom-right)
+ *   2 (alias 1544) : Vectorscope  — Live 160x160 Chroma Vectorscope (123 deg Skin-Tone I-line + 6 Rec.709 targets)
+ *   3 (alias 1543) : Histogram    — Live 256x128 Luma Histogram (shadow crush blue + highlight clip red)
+ *   4 (alias 1542) : False Color  — ARRI/CineAlta Exposure Key (640px 1:1 horiz, transparent neutrals + IRE Legend Bar)
+ *   5 (alias 1537) : IRE Spectrum — Atomos/SmallHD Full-Field 11-Band IRE Spectrum Map (+ IRE Legend Bar)
+ *
+ * Wave 11 Zero-Ghosting & Reference-Monitor Architecture (100% Binary-Proven on Ver. 2.01):
+ *   1. ZERO-GHOSTING Full-Frame OffBitmap Clean Repaint + HUD-Underlay Compositor:
+ *        - Binary root-cause fixed: in libObj.so WidgetSystem::notifyDraw -> 0x173df4 -> drawFramebuffer (0x174dbc),
+ *          partial widget updates (e.g. 48x24 audio meter / timecode) set DirtyRegion[cur_slot] (gfxeng+0xfc) and
+ *          latched gfxeng[0x32a]=1 while stock ops[+0x20] stayed 0, causing 0x173fc4 to clear ONLY the 48x24 rect
+ *          and leaving 2-frame-old scope pixels across 95% of ping-pong OffBitmap!
+ *        - Now `scope_hook_is_dirty` inspects `GraphicsEngine` (`*(libObj + 0x2ec998)`), drains modified widget nodes
+ *          via `libObj + 0x173d6c`, unlatches `gfxeng[0x32a] = 0`, and returns 1 whenever any partial widget rect OR
+ *          new `ready_seq` is active — forcing `libObj + 0x12e478` to clear & repaint the FULL 640x480 OffBitmap
+ *          before every scope blit while returning 0 on completely idle frames!
+ *        - `blit_scope_to_offbitmap` composites scopes UNDER Sony's HUD via straight-alpha Porter-Duff `dst OVER src`
+ *          (`wf_composite_under_hud_rgba4444` / `abgr8888`), keeping Sony HUD glyphs/AF boxes 100% razor-sharp white
+ *          on top while transparent neutral midtones in `False Color` pass live 60 fps hardware video 100% lag-free!
+ *   2. 2x Sharper Horizontal Detail (640px PRC L0) & ~3.5 ms Low-Latency Capture (~28 Hz False Color):
+ *        - Tier 2/3 PRC now prefers L0 (`640x360` / `640x426`, 1280 B/row) with automatic fallback to L1 (`320x180`).
+ *        - Single `3,840 B` read-only DMA extracts 2 evenly-spaced 640px rows (`4*b+0` & `4*b+2`), capturing all
+ *          `180..213` uniform 640px rows in `90..107` DMAs with polite 1 ms yields every 24 DMAs (~3.5 ms total!).
+ *   3. 100% RAM-Only, 0 NVRAM, 0 ADRP, 0 ARMv8.1 LSE, 100% Read-Only DMA (`dir == 0`), Balanced 4096 B DMM.
+ */
+
+#include "waveform_fc_core.c"
+
+typedef void *(*dlsym_t)(void *handle, const char *name);
+typedef u32  *(*mode_t_)(void);
+typedef u64   (*alloc_t)(u32 size, u32 *handle);
+typedef u64   (*free_t)(u32 handle);
+typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
+typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+typedef int   (*gperm_finish_t)(void);
+typedef u32   (*is_dirty_t)(void);
+typedef void  (*preswap_t)(void);
+typedef void  (*drain_wgt_t)(void *gfxeng);
+typedef int   (*pt_attr_init_t)(void *attr);
+typedef int   (*pt_attr_setint_t)(void *attr, int val);
+typedef int   (*pt_attr_setparam_t)(void *attr, const void *param);
+typedef int   (*pt_attr_destroy_t)(void *attr);
+typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+typedef int   (*pt_detach_tid_t)(u64 tid);
+
+struct scope_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
+
+#include "scope_osd_pool.h"
+
+#define SCOPE_DMM_SIZE         4096u  /* 0x1000 B: exact battle-tested size (og_menu & scope_probe)! */
+#define SCOPE_DMA_CHUNK        3968u  /* <= 4096 - 128 B, 64B-aligned: safe for any unaligned lead+tail */
+#define SCOPE_MULTI_DMA_MAX    3840u  /* 64B-aligned contiguous multi-row DMA cap (3*1280=3840, 6*640=3840) */
+#define SCOPE_PRC_L0_STRIDE    1280u  /* 640px * 2 B/px packed UYVY */
+#define SCOPE_PRC_L0_MAX_ROWS  224u   /* covers 426/2 = 213 Open Gate L0 rows + margin */
+#define SCOPE_ROW_MAX_BYTES    4096u  /* covers up to 1920 * 2 = 3840 B */
+#define SCOPE_ROWS_BUF_BYTES   (SCOPE_PRC_L0_MAX_ROWS * SCOPE_PRC_L0_STRIDE) /* 286,720 B */
+#define SCOPE_HEAD_BYTES       12288u /* 3 rows at max 3072 B stride = 9216 B <= 12288 B */
+#define SCOPE_FC_W             640u   /* Native 1:1 horizontal match to 640x480 OffBitmap (2x sharper!) */
+#define SCOPE_FC_H             240u   /* Up to 1x2/2x2 -> full-bleed 640x480 3:2 Open Gate LCD! */
+#define SCOPE_FC_ALPHA         0xD0u  /* 4-bit alpha=0xD (~87%): vivid IRE bands, neutral zones 0x00 transparent */
+#define SCOPE_STALE_FAIL_LIMIT 3u     /* >= 3 consecutive source failures -> wipe stale front & arm 2-FB clear */
+
+/* Live Open Gate & Anamorphic De-Squeeze D-cache registers (100% READ-ONLY DMA, 64B aligned!) */
+#define CP_OG_DSQ_BASE         0x00115780u
+#define CP_OG_DSQ_LEN          0x80u  /* 128 B: +0x00 = OG_MODE_REG_CP, +0x40 = DSQ_REG_CP */
+#define CP_OG_REG_OFF          0x00u
+#define CP_DSQ_REG_OFF         0x40u
+#define CP_LINE_A_BASE         0x001f8f40u
+#define CP_LINE_A_OFF          0x0cu  /* 0x001f8f4c: single-mode OG fallback (0 -> 3:2 Open Gate) */
+
+/* Tier 1: VPH Ch0/Ch1 UpdateYuv descriptors (0x02269860 / 0x022698f8) */
+#define CP_VPH_BASE            0x02269840u
+#define CP_VPH_LEN             0x00000180u
+#define CP_VPH_CH0_OFF         0x20u
+#define CP_VPH_CH1_OFF         0xB8u
+
+/* Tier 2: AdamSequencer 4-slot PRC 5-level uncompressed UYVY ring (0x01211c90..0x01211e5f) */
+#define CP_PRC_ADAM_BASE       0x01211c80u
+#define CP_PRC_ADAM_OFF        0x10u
+#define CP_PRC_ADAM_LEN        0x200u /* 512 B (64B-aligned) */
+
+/* Tier 3: LC PRC 5-level uncompressed UYVY descriptor (0x0169d868..0x0169d8d7) */
+#define CP_PRC_LC_BASE         0x0169d840u
+#define CP_PRC_LC_OFF          0x28u
+#define CP_PRC_LC_LEN          0xC0u  /* 192 B (64B-aligned) */
+
+/* Movie PRC live diagnostics (cpapp-b.bin 0x004d2440, 0x004e430c, 0x0015e0ae) */
+#define CP_PRC_CNT_BASE        0x01a69c00u
+#define CP_PRC_CNT_OFF         0x10u  /* 0x01a69c10: Movie PRC frame counter */
+#define CP_PRC_MODE_BASE       0x01a6ae80u
+#define CP_PRC_MODE_OFF        0x2cu  /* 0x01a6aeac: Movie PRC mode (0=OFF, 1=inline, 2=SDEVYC->PRC) */
+#define CP_ADAM_GATE_BASE      0x01761a00u
+#define CP_ADAM_GATE_OFF       0x34u  /* 0x01761a34: Adam::SetInputImageInfo gate (0=writes enabled) */
+#define CP_DIAG_WORD_LEN       0x40u  /* 64 B aligned read */
+
+#define LIBOBJ_BMP_MAGIC     0x00ABCDEFu
+#define RAM_LO               0x400000000ULL
+#define RAM_HI               0x500000000ULL
+
+#define WORKER_STOPPED       0u
+#define WORKER_STARTING      1u
+#define WORKER_RUNNING       2u
+
+#define SPAWN_COOLDOWN_TICKS 120u   /* ~2-4s cooldown if pthread_create ever refuses */
+
+struct scope_hdr {
+    u32 magic, version;        /* +0x00, +0x04 (version = 2) */
+    u64 appfw_base;            /* +0x08 (filled by L37 loader) */
+    u64 data;                  /* +0x10 (1.5 MB RW state_mem, filled by L37 loader) */
+    u64 libobj_base;           /* +0x18 (filled by L37 loader) */
+    u64 libsencore_base;       /* +0x20 (filled by L37 loader) */
+    u32 e_avail;               /* +0x28 */
+    u32 e_get;                 /* +0x2c */
+    u32 e_set;                 /* +0x30 */
+    u32 e_commit;              /* +0x34 */
+    u32 e_cond;                /* +0x38 */
+    u32 e_is_dirty;            /* +0x3c */
+    u32 e_preswap;             /* +0x40 */
+    u32 rows_off;              /* +0x44 */
+    u32 nrows;                 /* +0x48 */
+    u32 e_worker;              /* +0x4c: offset of scope_worker_main from &H (0 GOT / 0 relocs!) */
+};
+
+_Static_assert(sizeof(struct scope_hdr) == 0x50u, "scope_hdr must be 80 bytes (0x50)");
+
+/*
+ * Lives in 1.5 MB anonymous RW state_mem (0x180000 B).
+ * First 64 u32 words (0x00..0xff) match Level 36 diagnostic layout verbatim!
+ */
+struct scope_state {
+    /* Standard diagnostic header (offsets 0x00..0x17) */
+    u32 staged, gets, commits, last, label, label_id;
+
+    /* Live control & lock-free worker/UI handshake (offsets 0x18..0x4f) */
+    volatile u32 mode;             /* 0=Off, 1=WF, 2=VS, 3=Hist, 4=False Color (Key), 5=IRE Spectrum */
+    volatile u32 shutdown;         /* 1 = Level 38 teardown requested */
+    volatile u32 worker_state;     /* 0=STOPPED, 1=STARTING, 2=RUNNING */
+    volatile u32 clear_ticks;      /* countdown (0..2) forcing full-screen clean redraw of both FBs */
+    volatile u32 ready_seq;        /* incremented by worker after publishing fb[front_idx] */
+    volatile u32 drawn_seq;        /* UI-thread: last ready_seq blitted */
+    volatile u32 scope_was_drawn;  /* UI-thread: 1 if scope was drawn on last frame */
+    volatile u32 last_drawn_mode;  /* UI-thread: mode of last blitted frame */
+    volatile u32 front_idx;        /* 0 or 1 */
+    volatile u32 front_mode;       /* 1..5 */
+    volatile u32 front_w;
+    volatile u32 front_h;
+    volatile u32 ui_reading_idx;   /* 0=idle, 1=reading fb[0], 2=reading fb[1] */
+    volatile u32 last_err;
+
+    /* Telemetry counters (printed by Level 36 check!) */
+    volatile u32 frames_captured;
+    volatile u32 frames_blitted;
+    volatile u32 dma_errors;
+    volatile u32 dcd_refusals;
+    volatile u32 last_vph_w;
+    volatile u32 last_vph_h;
+    volatile u32 last_vph_wordlen;
+    volatile u32 last_vph_dcd;
+    volatile u32 detected_stride;
+    volatile u32 stride_locked;
+    volatile u32 stride_w;
+    volatile u32 stride_wordlen;
+    volatile u32 last_sid;
+    volatile u32 last_sysmode;
+    volatile u32 worker_spawns;
+    volatile u32 worker_exits;
+
+    /* v2 granular diagnostics (offsets 0x90..0x9f) */
+    volatile u32 dmm_ok;
+    volatile u32 dmm_fail;
+    volatile u32 spawn_cooldown;
+    volatile u32 last_stage;       /* 1=enter, 2=dlsym_ok, 3=devmem_ok, 4=dmm_ok, 5=vph_ok, 6=render_ok, 9=exit */
+
+    /* Wave 8 live-gate & OffBitmap diagnostics (offsets 0xa0..0xd3, dw[40..52]) */
+    volatile u32 is_dirty_calls;
+    volatile u32 preswap_calls;
+    volatile u32 preswap_inactive;
+    volatile u32 preswap_rseq0;
+    volatile u32 offbmp_fail_reason; /* 0=ok, 1=gperm, 2=fbrm, 3=fimpl, 4=slot, 5=bmp, 6=desc/virt, 7=magic, 8=dims, 9=fmt */
+    volatile u32 offbmp_fmt_seen;
+    volatile u32 offbmp_wh_seen;     /* (bmp_w << 16) | (bmp_h & 0xffff) */
+    volatile u32 vph_last_status;    /* wf_vph_status_t */
+    volatile u32 vph_phys_hi;
+    volatile u32 vph_phys_lo;
+    volatile u32 pthread_rc;
+    volatile u32 rec_pauses;
+    volatile u32 wakeup_calls;
+
+    /* Wave 9/11 Hybrid PRC source & stale-frame guard diagnostics (offsets 0xd4..0xff, dw[53..63]) */
+    volatile u32 src_kind;         /* wf_src_kind_t: 0=NONE, 1=VPH, 2=PRC_ADAM, 3=PRC_LC */
+    volatile u32 prc_w;            /* active PRC valid_w (e.g. 640 L0 or 320 L1) */
+    volatile u32 prc_h;            /* active PRC valid_h (e.g. 360, 426, 180, 213) */
+    volatile u32 prc_phys_hi;      /* active PRC y_phys[63:32] */
+    volatile u32 prc_phys_lo;      /* active PRC y_phys[31:0] */
+    volatile u32 prc_cnt;          /* cpapp 0x01a69c10 Movie PRC frame counter */
+    volatile u32 prc_mode;         /* cpapp 0x01a6aeac Movie PRC mode (0/1/2) */
+    volatile u32 adam_gate;        /* cpapp 0x01761a34 Adam gate (0=active) */
+    volatile u32 consec_fail;      /* consecutive capture failures (wipe triggered at >= 3) */
+    volatile u32 stale_wipes;      /* count of zombie stale-frame invalidations */
+    volatile u32 last_n_rows;      /* actual rows captured on last successful frame */
+
+    /* Runtime label RecordPtrs (2 x u64 each, never released) */
+    u64 rec[2u * SCOPE_NLABELS];
+
+    /* Wave 11/12/13/15 internal diagnostics, fast-path flags, & live Open Gate viewport state (strictly after dw[0..63]!) */
+    volatile u32 partial_dirty_upgrades;
+    volatile u32 partial_preswap_skips;
+    volatile u32 last_cap_prc_cnt;
+    volatile u32 dup_prc_skips;
+    volatile u32 vph_probe_div;
+    volatile u32 diag_probe_div;
+    volatile u32 front_is_rgba4444;
+    volatile u32 live_og_mode;       /* 0..5 decoded from OG_MODE_REG_CP / LINE_A */
+    volatile u32 live_dsq_word;      /* raw DSQ_REG_CP word (0=Off, else lo8=mul_d, hi8=mul_n) */
+    volatile u32 live_panel_kind;    /* wf_panel_kind_t (0=LCD, 1=EVF, 2=HDMI) */
+    volatile u32 og_probe_div;       /* 0..3 cadence for 128B OG+DSQ read-only DMA */
+    volatile u32 last_drawn_vp_xy;   /* (vx << 16) | (vy & 0xffff) */
+    volatile u32 last_drawn_vp_wh;   /* (vw << 16) | (vh & 0xffff) */
+    volatile u32 last_tl_hi_x10;     /* Wave 15: highlight clip % * 10 */
+    volatile u32 last_tl_stages;     /* Wave 15: (s<<24)|(b<<16)|(g<<8)|r */
+    u32          pad_align;
+
+    /* Large scratch & double-buffered 640x240 ABGR8888 render surfaces (total <= 1.5 MB) */
+    u8  rows_buf[SCOPE_ROWS_BUF_BYTES];                 /* 286,720 B (224 x 1280 B full 640px UYVY rows) */
+    u8  head_buf[SCOPE_HEAD_BYTES];                     /*  12,288 B */
+    u8  scratch_dens[32768u];                           /*  32,768 B */
+    u32 fb[2][FC_W * FC_H];                             /* 1,228,800 B (2 * 640 * 240 * 4) */
+};
+
+_Static_assert(sizeof(struct scope_state) <= 0x180000UL, "scope_state must fit inside 1.5 MB state_mem");
+_Static_assert(__builtin_offsetof(struct scope_state, mode)            == 0x18u, "mode off");
+_Static_assert(__builtin_offsetof(struct scope_state, shutdown)        == 0x1cu, "shutdown off");
+_Static_assert(__builtin_offsetof(struct scope_state, worker_state)    == 0x20u, "worker_state off");
+_Static_assert(__builtin_offsetof(struct scope_state, clear_ticks)     == 0x24u, "clear_ticks off");
+_Static_assert(__builtin_offsetof(struct scope_state, frames_captured) == 0x50u, "frames_captured off");
+_Static_assert(__builtin_offsetof(struct scope_state, last_vph_dcd)    == 0x6cu, "last_vph_dcd off");
+_Static_assert(__builtin_offsetof(struct scope_state, detected_stride) == 0x70u, "detected_stride off");
+_Static_assert(__builtin_offsetof(struct scope_state, last_sid)        == 0x80u, "last_sid off");
+_Static_assert(__builtin_offsetof(struct scope_state, dmm_ok)          == 0x90u, "dmm_ok off");
+_Static_assert(__builtin_offsetof(struct scope_state, last_stage)      == 0x9cu, "last_stage off");
+_Static_assert(__builtin_offsetof(struct scope_state, is_dirty_calls)  == 0xa0u, "is_dirty_calls off");
+_Static_assert(__builtin_offsetof(struct scope_state, wakeup_calls)    == 0xd0u, "wakeup_calls off");
+_Static_assert(__builtin_offsetof(struct scope_state, src_kind)        == 0xd4u, "src_kind off");
+_Static_assert(__builtin_offsetof(struct scope_state, last_n_rows)     == 0xfcu, "last_n_rows off");
+
+#ifndef HOST_TEST
+__attribute__((section(".text.0hdr"), used))
+static const volatile struct scope_hdr H = {
+    SCOPE_MAGIC, 2u, 0ULL, 0ULL, 0ULL, 0ULL,
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, SCOPE_NMODES, 0u
+};
+#define STATE() ((struct scope_state *)(u64)H.data)
+#define APPFW_FN(type, addr)  ((type)(H.appfw_base + (addr)))
+#define LIBOBJ_FN(type, addr) ((type)(H.libobj_base + (addr)))
+#define DMB_ISH() __asm__ volatile("dmb ish" ::: "memory")
+#define DSB_SY()  __asm__ volatile("dsb sy"  ::: "memory")
+
+static inline long sc1(long n, long a) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
+    return x0;
+}
+static inline long sc2(long n, long a, long b) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory", "cc");
+    return x0;
+}
+static inline long sc3(long n, long a, long b, long c) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+    return x0;
+}
+static inline long sc4(long n, long a, long b, long c, long d) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory", "cc");
+    return x0;
+}
+static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    register long x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
+    return x0;
+}
+
+static void sleep_ms(u32 ms) {
+    struct { long sec; long nsec; } ts;
+    ts.sec  = (long)(ms / 1000u);
+    ts.nsec = (long)((ms % 1000u) * 1000000u);
+    (void)sc2(101, (long)&ts, 0); /* SYS_nanosleep */
+}
+#else
+/* Host test harness mocks (implemented in test_scope_osd_v1.c) */
+extern struct scope_state g_host_state;
+#define STATE() (&g_host_state)
+#define DMB_ISH() do {} while (0)
+#define DSB_SY()  do {} while (0)
+
+struct host_offbmp {
+    u32 magic, w, h, rowpx, fmt;
+    void *virt;
+};
+
+extern u32  host_sysmode_direct(void);
+extern u32  host_active_screen_id(void);
+extern u32  host_rec_status_direct(void);
+extern u32  host_display_output_direct(void);
+extern u32  host_label_make(void);
+extern int  host_spawn_worker(void *(*fn)(void *));
+extern int  host_dmm_open(u32 size);
+extern void host_dmm_close(void);
+extern int  host_cp_dma_read_only(u32 cp_addr, u8 *dst, u32 len);
+extern int  host_devmem_read_only(u64 phys_addr, u8 *dst, u32 len);
+extern void host_sleep_ms(u32 ms);
+extern int  host_gperm_finish(void);
+extern int  host_get_offbitmap(struct host_offbmp *out);
+extern u32  host_stock_is_dirty(void);
+extern void host_stock_preswap(void);
+extern void host_request_redraw(void);
+extern u32  host_gfxeng_has_partial_dirty(void);
+extern void host_gfxeng_prepare_full_repaint(u32 stock_dirty);
+extern void host_gfxeng_unlatch_0x32a(void);
+extern u32  host_gfxeng_was_full_clear(void);
+
+static void sleep_ms(u32 ms) { host_sleep_ms(ms); }
+#endif
+
+/* ========================================================================
+ * Platform Inspection & libObj GraphicsEngine Full-Dirty Helpers
+ * ======================================================================== */
+
+#ifndef HOST_TEST
+static u64 resolve_valid_gfxeng(void) {
+    if (H.libobj_base < 0x10000ULL) return 0ULL;
+    const volatile u32 *gi = (const volatile u32 *)(H.libobj_base + LIBOBJ_GFXENG_INST);
+    for (u32 k = 0u; k < 4u; k++) {
+        if (gi[k] != G_GFXENG_INST[k]) return 0ULL;
+    }
+    const volatile u32 *dw = (const volatile u32 *)(H.libobj_base + LIBOBJ_DRAIN_WGT);
+    for (u32 k = 0u; k < 8u; k++) {
+        if (dw[k] != G_DRAIN_WGT[k]) return 0ULL;
+    }
+    u64 gx = *(const volatile u64 *)(H.libobj_base + LIBOBJ_GFXENG_PTR);
+    return (gx >= 0x10000ULL) ? gx : 0ULL;
+}
+#endif
+
+/* Detect if Sony's WidgetSystem queued a partial dirty rect on GraphicsEngine:
+ *   CRITICAL WAVE 12 BINARY FIX (`libObj.so` Ver. 2.01):
+ *     Sony's Widget::invalidate() (`0x167e18` & `0x167f4c`) clears `gfxeng[0x310] = 0` WITHOUT
+ *     setting `gfxeng[0x2e0] & 1` or populating `DirtyRegion` yet! Wave 11 missed `gfxeng[0x310] == 0`,
+ *     so `ops[+0x20]` returned 0 and THEN `drawFramebuffer` (`0x174e90`) / `notifyDraw` (`0x173e6c`)
+ *     called `drain_wgt` (`0x173d6c`) -> added partial 48x24 rects -> cleared ONLY 48x24 of OffBitmap!
+ *   Fix: when `gfxeng[0x310] == 0` or `gfxeng[0x2e0] & 1`, drain modified widget nodes FIRST via
+ *   `0x173d6c`, then check `DirtyRegion[cur_i].count`! On truly idle frames count stays 0 -> returns 0! */
+static u32 gfxeng_drain_and_check_partial_dirty(u32 stock_dirty) {
+#ifndef HOST_TEST
+    u64 gx = resolve_valid_gfxeng();
+    if (!gx) return 0u;
+    if (stock_dirty == 0u &&
+        (*(const volatile u8 *)(gx + 0x310ULL) == 0u ||
+         (*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u)) {
+        LIBOBJ_FN(drain_wgt_t, LIBOBJ_DRAIN_WGT)((void *)gx);
+    }
+    if (*(const volatile u8 *)(gx + 0x32aULL) != 0u) return 1u;
+    if ((*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u) return 1u;
+    if (*(const volatile u8 *)(gx + 0x310ULL) == 0u) return 1u;
+    u32 nslots = (u32)(*(const volatile u8 *)(gx + 0xf9ULL));
+    u32 cur_i  = (u32)(*(const volatile u8 *)(gx + 0xfaULL));
+    if (nslots >= 1u && nslots <= 8u && cur_i < nslots) {
+        if (*(const volatile u8 *)(gx + 0xfcULL + (u64)cur_i * 0x44ULL) != 0u) {
+            return 1u;
+        }
+    }
+    return 0u;
+#else
+    (void)stock_dirty;
+    return host_gfxeng_has_partial_dirty();
+#endif
+}
+
+/* Belt-and-suspenders proof in `scope_hook_preswap()` (runs BEFORE `0x1133e4` rotates DirtyRegion):
+ * `DirtyRegion::setAll()` (`0x12e478 -> 0x12e36c(..., 1)`) sets `slot[i] + 2` (`is_full`) = 1, and
+ * `DirtyRegion::getUnionRect()` (`0x12e7b4`) unions ALL `nslots`. Therefore `0x173fc4` cleared all
+ * 640x480 pixels of OffBitmap to 0x0000 iff at least one slot has `is_full != 0`! */
+static u32 gfxeng_was_full_clear(void) {
+#ifndef HOST_TEST
+    u64 gx = resolve_valid_gfxeng();
+    if (!gx) return 1u;
+    u32 nslots = (u32)(*(const volatile u8 *)(gx + 0xf9ULL));
+    if (nslots < 1u || nslots > 8u) return 1u;
+    for (u32 i = 0u; i < nslots; i++) {
+        if (*(const volatile u8 *)(gx + 0xfcULL + (u64)i * 0x44ULL + 2ULL) != 0u) {
+            return 1u;
+        }
+    }
+    return 0u;
+#else
+    return host_gfxeng_was_full_clear();
+#endif
+}
+
+/* Drain pending modified-widget scene-graph nodes (`libObj + 0x173d6c`) identically to stock
+ * before returning 1 from `ops[+0x20]`, and unlatch `gfxeng[0x32a] = 0` so `drawFramebuffer`
+ * (`0x174de4..0x174e00`) always expands `DirtyRegion` (`0x12e478`) to full 640x480 OffBitmap! */
+static void gfxeng_prepare_full_clean_repaint(u32 stock_dirty) {
+#ifndef HOST_TEST
+    u64 gx = resolve_valid_gfxeng();
+    if (!gx) return;
+    if (stock_dirty == 0u &&
+        (*(const volatile u8 *)(gx + 0x310ULL) == 0u ||
+         (*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u)) {
+        LIBOBJ_FN(drain_wgt_t, LIBOBJ_DRAIN_WGT)((void *)gx);
+    }
+    *(volatile u8 *)(gx + 0x32aULL) = 0u;
+#else
+    host_gfxeng_prepare_full_repaint(stock_dirty);
+#endif
+}
+
+static void gfxeng_unlatch_from_worker(void) {
+#ifndef HOST_TEST
+    u64 gx = resolve_valid_gfxeng();
+    if (gx) {
+        __atomic_store_n((volatile u8 *)(gx + 0x32aULL), 0u, __ATOMIC_RELEASE);
+    }
+#else
+    host_gfxeng_unlatch_0x32a();
+#endif
+}
+
+static u32 read_sysmode_direct(void) {
+#ifndef HOST_TEST
+    if (H.appfw_base < 0x10000ULL) return 0u;
+    return *(const volatile u32 *)(H.appfw_base + APPFW_SYSMODE_OFF);
+#else
+    return host_sysmode_direct();
+#endif
+}
+
+static u32 read_active_screen_id(void) {
+#ifndef HOST_TEST
+    if (H.appfw_base < 0x10000ULL) return 0x4b7u;
+    /* Verify Ver. 2.01 ScreenManager::getActiveScreenId (0x1e4ba34) & getTopScreenId (0x1e4bd4c) prologues */
+    const volatile u32 *fn     = (const volatile u32 *)(H.appfw_base + APPFW_SCRMGR_GETID);
+    const volatile u32 *fn_top = (const volatile u32 *)(H.appfw_base + APPFW_SCRMGR_TOPID);
+    for (u32 k = 0u; k < 8u; k++) {
+        if (fn[k] != G_SCRMGR[k] || fn_top[k] != G_SCRMGR_TOP[k]) return 0x4b7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.appfw_base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0x4b7u;
+    /* Pure lock-free top-most z-order mirror of appFw + 0x1e4bd4c / 0x1e4ba34 across sm + 0x2e8..0x350:
+       auto-hides scopes whenever Group 2 system screens, Group 1 modal/caution dialogs, or Group 0 f18>=1
+       overlays (Main Menu 0x2e1, Fn Menu 0xc4..0xd1) open above Movie LiveView! */
+    return wf_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
+#else
+    return host_active_screen_id();
+#endif
+}
+
+static u32 read_rec_status_direct(void) {
+#ifndef HOST_TEST
+    if (H.appfw_base < 0x10000ULL) return 0u;
+    /* Verify Ver. 2.01 movie_recording_status getter (appFw + 0x285c1e0 -> appFw + 0x7e54c38) */
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_REC_STATUS_FN);
+    for (u32 k = 0u; k < 5u; k++) {
+        if (fn[k] != G_REC_STATUS[k]) return 0u;
+    }
+    return *(const volatile u32 *)(H.appfw_base + APPFW_REC_STATUS_OFF);
+#else
+    return host_rec_status_direct();
+#endif
+}
+
+/* Lock-free Ver. 2.01 PRM_display_output reader (appFw + 0x287ffb8 -> appFw + 0x7eaf260):
+   0 = DISPLAY_OUTPUT_EVF (4:3), 1 = DISPLAY_OUTPUT_MONITOR (3:2 LCD), 2 = NONE (HDMI-only). */
+static u32 read_display_output_direct(void) {
+#ifndef HOST_TEST
+    if (H.appfw_base < 0x10000ULL) return 1u;
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_DISPLAY_OUTPUT);
+    for (u32 k = 0u; k < 5u; k++) {
+        if (fn[k] != G_DISP_OUT[k]) return 1u;
+    }
+    return *(const volatile u32 *)(H.appfw_base + APPFW_DISP_OUT_OFF);
+#else
+    return host_display_output_direct();
+#endif
+}
+
+static void get_hint_bmp_dims(const struct scope_state *s, u32 *out_w, u32 *out_h) {
+    u32 wh = __atomic_load_n(&s->offbmp_wh_seen, __ATOMIC_ACQUIRE);
+    u32 bw = (wh >> 16u) & 0xFFFFu;
+    u32 bh = wh & 0xFFFFu;
+    if (bw < 320u || bw > 1920u || bh < 240u || bh > 1280u) {
+        bw = 640u; bh = 480u;
+    }
+    *out_w = bw;
+    *out_h = bh;
+}
+
+/* Pause DMM/DMA during Movie REC start/stop handshakes (1=START_PROCESSING, 3=STOP_PROCESSING, 4=START_DELAY)
+   so scope capture can NEVER contend with DMM pool 0x10f or CP IPC during REC startup/teardown.
+   Steady STANDBY (0) and steady RECORDING (2) run normally! */
+static u32 is_rec_transition(void) {
+    u32 rst = read_rec_status_direct();
+    return (rst == 1u || rst == 3u || rst == 4u) ? 1u : 0u;
+}
+
+static u32 is_live_scope_active(u32 mode, u32 *out_sm, u32 *out_sid) {
+    u32 sm  = read_sysmode_direct();
+    u32 sid = read_active_screen_id();
+    if (out_sm)  *out_sm  = sm;
+    if (out_sid) *out_sid = sid;
+    u32 is_lv = wf_is_movie_liveview_screen_id(sid);
+    return wf_should_render_osd(sm, is_lv, (wf_mode_t)mode);
+}
+
+/* Thread-safe, zero-lock, zero-IPC appFw UI render-loop wakeup (Ver. 2.01 0x1e4c4dc -> 0x5c1efe0).
+   Unlatches gfxeng[0x32a] first so drawFramebuffer always invokes ops[+0x20] -> full 640x480 clean clear. */
+static void request_appfw_redraw(void) {
+    struct scope_state *s = STATE();
+    gfxeng_unlatch_from_worker();
+#ifndef HOST_TEST
+    if (H.appfw_base < 0x10000ULL) return;
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_DRAW_STATE_B_FN);
+    for (u32 k = 0u; k < 7u; k++) {
+        if (fn[k] != G_DRAW_STATE_B[k]) return;
+    }
+    u64 got_val = *(const volatile u64 *)(H.appfw_base + APPFW_DRAW_STATE_B_GOT);
+    u64 dsb_va  = H.appfw_base + APPFW_DRAW_STATE_B_OFF;
+    if (got_val != dsb_va) return;
+    volatile u32 *dsb = (volatile u32 *)dsb_va;
+    u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
+    while (cur > 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            s->wakeup_calls++;
+            return;
+        }
+    }
+#else
+    host_request_redraw();
+    s->wakeup_calls++;
+#endif
+}
+
+#ifndef HOST_TEST
+__attribute__((noinline)) static u32 label_make(void) {
+    static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    static const char s_pm[] __attribute__((aligned(8))) = "/proc/self/mem";
+    struct scope_state *s = STATE();
+    u64 a = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
+    u64 lb = a - LIBOBJ_INST;
+    if (!a || (lb & 0xfffULL)) return 2u;
+    for (u32 k = 0u; k < 7u; k++)
+        if (((const volatile u32 *)(lb + LIBOBJ_INST))[k] != G_INST[k]) return 2u;
+    for (u32 k = 0u; k < 8u; k++)
+        if (((const volatile u32 *)(lb + LIBOBJ_MKTEXT))[k] != G_MKTEXT[k]) return 2u;
+    u64 impl  = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
+    u64 table = impl ? *(const volatile u64 *)(impl + 0x20ULL) : 0ULL;
+    if (!table) return 3u;
+
+    for (u32 k = 0u; k < SCOPE_NLABELS; k++) {
+        u32 va = *(const volatile u32 *)(H.appfw_base + SCOPE_LABELS[k].va_a);
+        u32 vb = *(const volatile u32 *)(H.appfw_base + SCOPE_LABELS[k].va_b);
+        if (!(va == SCOPE_LABELS[k].exp_a || (va >> 24) == 1u) ||
+            !(vb == SCOPE_LABELS[k].exp_b || (vb >> 24) == 1u)) return 4u;
+    }
+
+    long fd = sc3(56, -100, (long)s_pm, 2); /* O_RDWR */
+    if (fd < 0) return 5u;
+    u32 code = 1u;
+    for (u32 k = 0u; k < SCOPE_NLABELS && code == 1u; k++) {
+        int id = ((mktext_t)(lb + LIBOBJ_MKTEXT))((void *)table, SCOPE_LABELS[k].text, (void *)&s->rec[2u * k]);
+        if (id == -1 || ((u32)id >> 24) != 1u) { code = 3u; break; }
+        if (k == 0u) s->label_id = (u32)id;
+        volatile u32 v = (u32)id;
+        if (sc4(68, fd, (long)&v, 4, (long)(H.appfw_base + SCOPE_LABELS[k].va_a)) != 4 ||
+            sc4(68, fd, (long)&v, 4, (long)(H.appfw_base + SCOPE_LABELS[k].va_b)) != 4) {
+            code = 5u;
+        }
+    }
+    sc1(57, fd);
+    return code;
+}
+#else
+static u32 label_make(void) { return host_label_make(); }
+#endif
+
+static void ensure_labels(void) {
+    struct scope_state *s = STATE();
+    if (__atomic_load_n(&s->label, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 expected = 0u;
+    if (__atomic_compare_exchange_n(&s->label, &expected, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        u32 res = label_make();
+        __atomic_store_n(&s->label, res, __ATOMIC_RELEASE);
+    }
+}
+
+/* ========================================================================
+ * Strictly Read-Only Background Capture & Rendering Worker (4096 B DMM!)
+ * ======================================================================== */
+
+struct worker_io {
+#ifndef HOST_TEST
+    alloc_t   alloc;
+    free_t    dfree;
+    xfer_t    xfer;
+    long      devmem_fd;
+    /* Per-frame ephemeral 4096 B DMM mapping (acquired ONLY during active capture, freed before render!) */
+    u32       dmm_handle;
+    u64       dmm_phys;
+    u64       dmm_map_base;
+    u64       dmm_map_len;
+    const u8 *dmm_buf;
+#else
+    int       ready;
+    int       dmm_held;
+#endif
+};
+
+static int worker_dmm_acquire(struct worker_io *io) {
+    struct scope_state *s = STATE();
+#ifndef HOST_TEST
+    io->dmm_handle   = 0u;
+    io->dmm_phys     = 0ULL;
+    io->dmm_map_base = 0ULL;
+    io->dmm_map_len  = 0ULL;
+    io->dmm_buf      = 0;
+    if (!io->alloc || !io->dfree || io->devmem_fd < 0) return 0;
+
+    u32 handle = 0u;
+    u64 phys = io->alloc(SCOPE_DMM_SIZE, &handle);
+    if (!phys || (phys & 0x3fULL) != 0ULL || phys < RAM_LO || phys + SCOPE_DMM_SIZE > RAM_HI) {
+        if (phys) (void)io->dfree(handle);
+        s->dmm_fail++;
+        s->last_err = 4u;
+        return 0;
+    }
+    u64 lead   = phys & 0xFFFULL;
+    u64 maplen = (lead + SCOPE_DMM_SIZE + 0xFFFULL) & ~0xFFFULL;
+    long m = sc6(222, 0, (long)maplen, 1 /* PROT_READ */, 1 /* MAP_SHARED */, io->devmem_fd, (long)(phys - lead));
+    if ((m & 0xfffL) != 0 || (u64)m >= 0xfffffffffffff000ULL) {
+        (void)io->dfree(handle);
+        s->dmm_fail++;
+        s->last_err = 5u;
+        return 0;
+    }
+    io->dmm_handle   = handle;
+    io->dmm_phys     = phys;
+    io->dmm_map_base = (u64)m;
+    io->dmm_map_len  = maplen;
+    io->dmm_buf      = (const u8 *)((u64)m + lead);
+    s->dmm_ok++;
+    s->last_stage = 4u;
+    return 1;
+#else
+    io->dmm_held = 0;
+    if (host_dmm_open(SCOPE_DMM_SIZE) != 0) {
+        s->dmm_fail++;
+        s->last_err = 4u;
+        return 0;
+    }
+    io->dmm_held = 1;
+    s->dmm_ok++;
+    s->last_stage = 4u;
+    return 1;
+#endif
+}
+
+static void worker_dmm_release(struct worker_io *io) {
+#ifndef HOST_TEST
+    if (io->dmm_map_base) {
+        (void)sc2(215, (long)io->dmm_map_base, (long)io->dmm_map_len);
+        io->dmm_map_base = 0ULL;
+        io->dmm_map_len  = 0ULL;
+        io->dmm_buf      = 0;
+    }
+    if (io->dmm_phys && io->dfree) {
+        (void)io->dfree(io->dmm_handle);
+        io->dmm_phys   = 0ULL;
+        io->dmm_handle = 0u;
+    }
+#else
+    if (io->dmm_held) {
+        host_dmm_close();
+        io->dmm_held = 0;
+    }
+#endif
+}
+
+typedef u64 scope_u64_a __attribute__((aligned(1), may_alias));
+
+/* 128-bit ARM64 NEON / 64-bit aligned burst copy (16x fewer uncached O_SYNC DMM bus loads!) */
+static inline void scope_burst_copy(u8 *dst, const u8 *src, u32 len) {
+    u32 i = 0u;
+#ifdef __ARM_NEON
+    for (; i + 64u <= len; i += 64u) {
+        uint8x16_t v0 = vld1q_u8(src + i +  0u);
+        uint8x16_t v1 = vld1q_u8(src + i + 16u);
+        uint8x16_t v2 = vld1q_u8(src + i + 32u);
+        uint8x16_t v3 = vld1q_u8(src + i + 48u);
+        vst1q_u8(dst + i +  0u, v0);
+        vst1q_u8(dst + i + 16u, v1);
+        vst1q_u8(dst + i + 32u, v2);
+        vst1q_u8(dst + i + 48u, v3);
+    }
+    for (; i + 16u <= len; i += 16u) {
+        vst1q_u8(dst + i, vld1q_u8(src + i));
+    }
+#endif
+    for (; i + 8u <= len; i += 8u) {
+        *(scope_u64_a *)(dst + i) = *(const scope_u64_a *)(src + i);
+    }
+    for (; i < len; i++) dst[i] = src[i];
+}
+
+/* Read `len` bytes from 64B-aligned CP address (DIRECTION 0 ONLY: CP -> 4096 B DMM read buffer!) */
+__attribute__((noinline))
+static int worker_cp_read_ro(struct worker_io *io, u32 cp_addr, u8 *dst, u32 len) {
+    if (!dst || len == 0u || len > SCOPE_DMM_SIZE || (cp_addr & 0x3fu) || (len & 0x3fu)) {
+        return 0;
+    }
+#ifndef HOST_TEST
+    if (!io->xfer || !io->dmm_buf || !io->dmm_phys) return 0;
+    /* HARD INVARIANT: direction 0 ONLY! Never passes direction 1 anywhere! */
+    if (io->xfer(0u, (u64)cp_addr, io->dmm_phys, len) != 0u) return 0;
+    scope_burst_copy(dst, io->dmm_buf, len);
+    return 1;
+#else
+    (void)io;
+    return (host_cp_dma_read_only(cp_addr, dst, len) == 0) ? 1 : 0;
+#endif
+}
+
+/* Single <= 3968 B chunk read from VPH/PRC physical frame address (100% READ-ONLY!) */
+__attribute__((noinline))
+static int worker_vph_read_chunk_ro(
+    struct worker_io *io, const wf_vph_desc_t *vd, u64 rel_off, u8 *dst, u32 len)
+{
+    (void)io;
+    if (!vd || !dst || len == 0u || len > SCOPE_DMA_CHUNK) return 0;
+    u64 phys = vd->y_phys + rel_off;
+    if (phys < vd->y_phys) return 0; /* overflow guard */
+
+    if (vd->bank == WF_BANK_CP_DRAM_8G || vd->bank == WF_BANK_CP_DRAM_5G) {
+        u64 cp_end_lim = (vd->bank == WF_BANK_CP_DRAM_8G) ? 0x80000000ULL : 0xFE000000ULL;
+        u64 cp64 = (u64)vd->cp_addr + rel_off;
+        u64 a_lo = cp64 & ~63ULL;
+        u64 a_hi = (cp64 + (u64)len + 63ULL) & ~63ULL;
+        u32 n    = (u32)(a_hi - a_lo);
+        u32 lead = (u32)(cp64 - a_lo);
+        if (a_hi > cp_end_lim || n == 0u || n > SCOPE_DMM_SIZE) return 0;
+#ifndef HOST_TEST
+        if (!io->xfer || !io->dmm_buf || !io->dmm_phys) return 0;
+        if (io->xfer(0u, a_lo, io->dmm_phys, n) != 0u) return 0;
+        scope_burst_copy(dst, io->dmm_buf + lead, len);
+        return 1;
+#else
+        u8 tmp[SCOPE_DMM_SIZE];
+        if (host_cp_dma_read_only((u32)a_lo, tmp, n) != 0) return 0;
+        scope_burst_copy(dst, tmp + lead, len);
+        return 1;
+#endif
+    }
+
+    if (vd->bank == WF_BANK_LINUX_DRAM) {
+        if (phys < RAM_LO || phys + (u64)len > RAM_HI) return 0;
+#ifndef HOST_TEST
+        if (io->devmem_fd < 0) return 0;
+        u64 p_lo   = phys & ~0xFFFULL;
+        u64 lead   = phys - p_lo;
+        u64 maplen = (lead + (u64)len + 0xFFFULL) & ~0xFFFULL;
+        long m = sc6(222, 0, (long)maplen, 1 /* PROT_READ */, 1 /* MAP_SHARED */, io->devmem_fd, (long)p_lo);
+        if ((m & 0xfffL) != 0 || (u64)m >= 0xfffffffffffff000ULL) return 0;
+        const volatile u8 *p = (const volatile u8 *)(u64)m + lead;
+        for (u32 i = 0u; i < len; i++) dst[i] = p[i];
+        (void)sc2(215, m, (long)maplen);
+        return 1;
+#else
+        return (host_devmem_read_only(phys, dst, len) == 0) ? 1 : 0;
+#endif
+    }
+    return 0;
+}
+
+/* Chunked read for arbitrary spans (e.g., 2880 B single row -> 1 DMA; 9216 B stride probe -> 3 DMAs!) */
+static int worker_vph_read_span_ro(
+    struct worker_io *io, const wf_vph_desc_t *vd, u64 rel_off, u8 *dst, u32 len)
+{
+    if (!vd || !dst || len == 0u || len > SCOPE_HEAD_BYTES) return 0;
+    u32 pos = 0u;
+    while (pos < len) {
+        u32 chunk = len - pos;
+        if (chunk > SCOPE_DMA_CHUNK) chunk = SCOPE_DMA_CHUNK;
+        if (!worker_vph_read_chunk_ro(io, vd, rel_off + (u64)pos, dst + pos, chunk)) {
+            return 0;
+        }
+        pos += chunk;
+    }
+    return 1;
+}
+
+/* Atomically invalidate published front frame and arm 2-FB clean OSD wipe if anything was staged/drawn. */
+static void invalidate_front_and_wipe(struct scope_state *s, u32 wake_ui) {
+    u32 had = (__atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u) ||
+              (s->front_mode != 0u) || (s->scope_was_drawn != 0u);
+    __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
+    s->front_mode = 0u;
+    s->drawn_seq  = 0u;
+    if (had) {
+        s->stale_wipes++;
+        if (s->clear_ticks < 2u) s->clear_ticks = 2u;
+        if (wake_ui) request_appfw_redraw();
+    }
+}
+
+static void record_capture_failure(struct scope_state *s) {
+    s->consec_fail++;
+    if (s->consec_fail >= SCOPE_STALE_FAIL_LIMIT) {
+        invalidate_front_and_wipe(s, 1u);
+    }
+}
+
+static void read_prc_diag_words(struct worker_io *io, struct scope_state *s) {
+    u8 raw[CP_DIAG_WORD_LEN];
+    if (worker_cp_read_ro(io, CP_PRC_CNT_BASE, raw, CP_DIAG_WORD_LEN)) {
+        s->prc_cnt = rd_u32(raw + CP_PRC_CNT_OFF);
+    }
+    if (worker_cp_read_ro(io, CP_PRC_MODE_BASE, raw, CP_DIAG_WORD_LEN)) {
+        s->prc_mode = rd_u32(raw + CP_PRC_MODE_OFF);
+    }
+    if (worker_cp_read_ro(io, CP_ADAM_GATE_BASE, raw, CP_DIAG_WORD_LEN)) {
+        s->adam_gate = rd_u32(raw + CP_ADAM_GATE_OFF);
+    }
+}
+
+/* Read live Open Gate & Anamorphic De-Squeeze D-cache registers via a single 128B read-only DMA
+   (plus 64B LINE_A fallback ONLY when OG_MODE_REG_CP == 0 in single-mode OG profiles).
+   Returns 1 if either live_og_mode or live_dsq_word changed! */
+static u32 read_og_dsq_regs(struct worker_io *io, struct scope_state *s) {
+    u8 raw[CP_OG_DSQ_LEN];
+    if (!worker_cp_read_ro(io, CP_OG_DSQ_BASE, raw, CP_OG_DSQ_LEN)) {
+        return 0u;
+    }
+    u32 og_word  = rd_u32(raw + CP_OG_REG_OFF);
+    u32 dsq_word = rd_u32(raw + CP_DSQ_REG_OFF);
+    u32 line_a   = 1u; /* safe default -> 16:9 if fallback DMA fails */
+    if (og_word == 0u) {
+        u8 la_raw[CP_DIAG_WORD_LEN];
+        if (worker_cp_read_ro(io, CP_LINE_A_BASE, la_raw, CP_DIAG_WORD_LEN)) {
+            line_a = rd_u32(la_raw + CP_LINE_A_OFF);
+        }
+    }
+    u32 new_og  = wf_decode_og_mode(og_word, line_a);
+    u32 prev_og = __atomic_load_n(&s->live_og_mode, __ATOMIC_ACQUIRE);
+    u32 prev_dq = __atomic_load_n(&s->live_dsq_word, __ATOMIC_ACQUIRE);
+    if (new_og != prev_og || dsq_word != prev_dq) {
+        __atomic_store_n(&s->live_og_mode,  new_og,   __ATOMIC_RELEASE);
+        __atomic_store_n(&s->live_dsq_word, dsq_word, __ATOMIC_RELEASE);
+        return 1u;
+    }
+    return 0u;
+}
+
+/* Single capture + hybrid source resolution + render + double-buffer publish iteration (returns 0 to exit worker) */
+__attribute__((noinline))
+static int scope_worker_step(struct worker_io *io) {
+    struct scope_state *s = STATE();
+    u32 cur_mode = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+    if (s->shutdown || cur_mode == WF_MODE_OFF || cur_mode > WF_MODE_MAX) {
+        return 0;
+    }
+
+    u32 sm = 0u, sid = 0x4b7u;
+    u32 active = is_live_scope_active(cur_mode, &sm, &sid);
+    s->last_sysmode = sm;
+    s->last_sid     = sid;
+    if (!active) {
+        s->consec_fail      = 0u;
+        s->vph_probe_div    = 0u;
+        s->diag_probe_div   = 0u;
+        s->og_probe_div     = 0u;
+        s->last_cap_prc_cnt = 0u;
+        if (__atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u || s->front_mode != 0u) {
+            invalidate_front_and_wipe(s, 1u);
+        } else if (s->clear_ticks > 0u) {
+            request_appfw_redraw();
+        }
+        sleep_ms(120u);
+        return 1;
+    }
+    if (is_rec_transition()) {
+        s->rec_pauses++;
+        sleep_ms(120u);
+        return 1;
+    }
+
+    /* Track active display panel (LCD 3:2 / EVF 4:3 / HDMI 16:9) lock-free before capture */
+    {
+        u32 bw, bh;
+        get_hint_bmp_dims(s, &bw, &bh);
+        u32 cur_panel = (u32)wf_panel_kind_from_display_output(read_display_output_direct(), bw, bh, sid);
+        if (cur_panel != __atomic_load_n(&s->live_panel_kind, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&s->live_panel_kind, cur_panel, __ATOMIC_RELEASE);
+            s->last_cap_prc_cnt = 0u;
+        }
+    }
+
+    /* Acquire ephemeral 4096 B DMM buffer ONLY for the duration of this frame's capture (~3.5 ms)! */
+    if (!worker_dmm_acquire(io)) {
+        record_capture_failure(s);
+        u32 backoff = (s->dmm_fail >= 8u) ? 1000u : 300u;
+        sleep_ms(backoff);
+        return 1;
+    }
+
+    /* Refresh Open Gate & Anamorphic De-Squeeze registers (1x 128B read-only DMA every 4 frames + immediately on wake) */
+    if (s->og_probe_div == 0u) {
+        if (read_og_dsq_regs(io, s)) {
+            s->last_cap_prc_cnt = 0u;
+        }
+        s->og_probe_div = 3u;
+    } else {
+        s->og_probe_div--;
+    }
+
+    /* 1. Hybrid 3-Tier Uncompressed Source Selection (100% READ-ONLY DMA):
+     *      Tier 1: VPH Ch0/Ch1 (0x02269860 / 0x022698f8) when dcd == 0 (post-ISP uncompressed)
+     *      Tier 2: AdamSequencer PRC 4-slot ring (0x01211c90, prefers fast L1 320x180/213 -> fallback L0)
+     *      Tier 3: LC PRC descriptor (0x0169d868, prefers fast L1 320x180/213 -> fallback L0) */
+    wf_vph_desc_t vd;
+    wf_src_kind_t src_kind = WF_SRC_NONE;
+    u32 src_stride = 0u;
+    wf_vph_status_t vst = WF_VPH_ERR_DCD_ACTIVE;
+    u32 d0_w = s->last_vph_w, d0_h = s->last_vph_h, d0_wl = s->last_vph_wordlen, d0_dcd = s->last_vph_dcd;
+    u64 d0_phys = ((u64)s->vph_phys_hi << 32) | (u64)s->vph_phys_lo;
+    u32 probed_vph = 0u;
+
+    if (s->vph_probe_div == 0u || s->src_kind == (u32)WF_SRC_VPH || s->src_kind == (u32)WF_SRC_NONE) {
+        u8 vph_raw[CP_VPH_LEN];
+        if (!worker_cp_read_ro(io, CP_VPH_BASE, vph_raw, CP_VPH_LEN)) {
+            worker_dmm_release(io);
+            s->dma_errors++;
+            record_capture_failure(s);
+            sleep_ms(150u);
+            return 1;
+        }
+        probed_vph = 1u;
+        vst = wf_parse_and_validate_vph_desc(vph_raw + CP_VPH_CH0_OFF, 0u, &vd);
+        d0_w = vd.width; d0_h = vd.height; d0_wl = vd.wordlen; d0_dcd = vd.dcd;
+        d0_phys = vd.y_phys;
+        if (vst != WF_VPH_OK) {
+            wf_vph_status_t vst1 = wf_parse_and_validate_vph_desc(vph_raw + CP_VPH_CH1_OFF, 0u, &vd);
+            if (vst1 == WF_VPH_OK) {
+                vst = WF_VPH_OK;
+            }
+        }
+    } else {
+        s->vph_probe_div--;
+    }
+
+    if (vst == WF_VPH_OK) {
+        src_kind            = WF_SRC_VPH;
+        s->vph_probe_div    = 0u;
+        s->last_vph_w       = vd.width;
+        s->last_vph_h       = vd.height;
+        s->last_vph_wordlen = vd.wordlen;
+        s->last_vph_dcd     = vd.dcd;
+        s->vph_last_status  = (u32)WF_VPH_OK;
+        s->vph_phys_hi      = (u32)(vd.y_phys >> 32);
+        s->vph_phys_lo      = (u32)(vd.y_phys & 0xFFFFFFFFu);
+    } else {
+        if (probed_vph) {
+            s->last_vph_w       = d0_w;
+            s->last_vph_h       = d0_h;
+            s->last_vph_wordlen = d0_wl;
+            s->last_vph_dcd     = d0_dcd;
+            s->vph_last_status  = (u32)vst;
+            s->vph_phys_hi      = (u32)(d0_phys >> 32);
+            s->vph_phys_lo      = (u32)(d0_phys & 0xFFFFFFFFu);
+            if (vst == WF_VPH_ERR_DCD_ACTIVE) {
+                s->dcd_refusals++;
+                s->vph_probe_div = 31u; /* Skip redundant VPH DMA while DCD=1 active in Movie LV */
+            }
+        }
+
+        /* Check Movie PRC frame counter (1 DMA) FIRST in Movie mode so we NEVER waste DMAs on duplicate frames.
+         * (In Stills mode sm==2, Movie PRC counter does not advance, so always capture fresh Stills PRC!) */
+        if (sm == 3u) {
+            u8 cnt_raw[CP_DIAG_WORD_LEN];
+            if (worker_cp_read_ro(io, CP_PRC_CNT_BASE, cnt_raw, CP_DIAG_WORD_LEN)) {
+                u32 pcnt = rd_u32(cnt_raw + CP_PRC_CNT_OFF);
+                s->prc_cnt = pcnt;
+                if (pcnt != 0u && pcnt == s->last_cap_prc_cnt &&
+                    __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u &&
+                    s->front_mode == cur_mode && s->src_kind != (u32)WF_SRC_NONE) {
+                    worker_dmm_release(io);
+                    s->dup_prc_skips++;
+                    sleep_ms(6u);
+                    return 1;
+                }
+            }
+        }
+        if (s->diag_probe_div == 0u) {
+            u8 diag_raw[CP_DIAG_WORD_LEN];
+            if (worker_cp_read_ro(io, CP_PRC_MODE_BASE, diag_raw, CP_DIAG_WORD_LEN)) {
+                s->prc_mode = rd_u32(diag_raw + CP_PRC_MODE_OFF);
+            }
+            if (worker_cp_read_ro(io, CP_ADAM_GATE_BASE, diag_raw, CP_DIAG_WORD_LEN)) {
+                s->adam_gate = rd_u32(diag_raw + CP_ADAM_GATE_OFF);
+            }
+            s->diag_probe_div = 15u;
+        } else {
+            s->diag_probe_div--;
+        }
+
+        /* Wave 12 Low-Latency Preference: prefer PRC L1 (320x180/213, 640 B/row -> 15..30 DMAs, ~25-30 fps!)
+         * with automatic fallback to PRC L0 (640x360/426) whenever L1 is unavailable. */
+        wf_prc_desc_t pd;
+        u8 adam_raw[CP_PRC_ADAM_LEN];
+        if (worker_cp_read_ro(io, CP_PRC_ADAM_BASE, adam_raw, CP_PRC_ADAM_LEN) &&
+            wf_parse_prc_adam_ring_pref(adam_raw + CP_PRC_ADAM_OFF, WF_PRC_ADAM_SPAN_BYTES, 0u, &pd) == WF_PRC_OK) {
+            src_kind = WF_SRC_PRC_ADAM;
+        } else {
+            u8 lc_raw[CP_PRC_LC_LEN];
+            if (worker_cp_read_ro(io, CP_PRC_LC_BASE, lc_raw, CP_PRC_LC_LEN) &&
+                wf_parse_prc_lc_desc_pref(lc_raw + CP_PRC_LC_OFF, WF_PRC_LC_SPAN_BYTES, 0u, &pd) == WF_PRC_OK) {
+                src_kind = WF_SRC_PRC_LC;
+            }
+        }
+
+        if (src_kind == WF_SRC_NONE) {
+            read_prc_diag_words(io, s);
+            worker_dmm_release(io);
+            s->src_kind       = (u32)WF_SRC_NONE;
+            s->vph_probe_div  = 0u;
+            s->diag_probe_div = 0u;
+            s->prc_w          = 0u;
+            s->prc_h          = 0u;
+            s->prc_phys_hi    = 0u;
+            s->prc_phys_lo    = 0u;
+            record_capture_failure(s);
+            sleep_ms(150u);
+            return 1;
+        }
+
+        vd.y_phys        = pd.y_phys;
+        vd.width         = pd.valid_w;
+        vd.height        = pd.valid_h;
+        vd.dcd           = 0u;
+        vd.wordlen       = 0u;
+        vd.bank          = pd.bank;
+        vd.cp_addr       = pd.cp_addr;
+        vd.row_bytes_min = (u32)pd.valid_w * 2u;
+        src_stride       = pd.row_stride_bytes; /* 640 B (L1 320px) or 1280 B (L0 640px) */
+
+        s->prc_w       = (u32)pd.valid_w;
+        s->prc_h       = (u32)pd.valid_h;
+        s->prc_phys_hi = (u32)(pd.y_phys >> 32);
+        s->prc_phys_lo = (u32)(pd.y_phys & 0xFFFFFFFFu);
+    }
+
+    s->src_kind   = (u32)src_kind;
+    s->last_stage = 5u;
+
+    /* 2. Row stride selection */
+    if (src_kind == WF_SRC_VPH) {
+        if (vd.width != s->stride_w || vd.wordlen != s->stride_wordlen || !s->stride_locked) {
+            u32 base = (u32)vd.width * ((vd.wordlen == 1u) ? 4u : 2u);
+            u32 c0 = (base + 63u)  & ~63u;
+            u32 c2 = (base + 255u) & ~255u;
+            u32 locked = 0u;
+            u32 det = c0;
+            if (vd.wordlen == 0u && c0 != c2) {
+                u32 need = 2u * c2 + base;
+                if (need <= SCOPE_HEAD_BYTES && worker_vph_read_span_ro(io, &vd, 0ULL, s->head_buf, need)) {
+                    det = wf_detect_uyvy_row_stride(s->head_buf, need, vd.width, vd.wordlen, &locked);
+                } else {
+                    det = wf_detect_uyvy_row_stride(0, 0u, vd.width, vd.wordlen, &locked);
+                }
+            } else {
+                det = wf_detect_uyvy_row_stride(0, 0u, vd.width, vd.wordlen, &locked);
+            }
+            if (det >= vd.row_bytes_min) {
+                s->detected_stride = det;
+                s->stride_locked   = locked;
+                s->stride_w        = vd.width;
+                s->stride_wordlen  = vd.wordlen;
+            }
+        }
+        src_stride = s->detected_stride;
+        if (src_stride < vd.row_bytes_min) src_stride = vd.row_bytes_min;
+    } else {
+        s->detected_stride = src_stride;
+        s->stride_locked   = 1u;
+        s->stride_w        = vd.width;
+        s->stride_wordlen  = 0u;
+    }
+
+    /* 3. Capture rows into s->rows_buf (286,720 B):
+     *    - Path A (PRC L0 640x360 / 640x426, 1280 B/row):
+     *        One 3,840 B DMA (3 contiguous rows [y, y+1, y+2]) extracts 2 uniform even rows (y & y+2)!
+     *        -> 180..213 full 640px rows in 90..107 DMAs, 1 ms yield every 24 DMAs (~3.5 ms capture)!
+     *    - Path B (PRC L1 fallback 320x180 / 320x213, <= 768 B/row):
+     *        Contiguous 6-row 3,840 B DMAs (30..36 DMAs), 1 ms yield every 16 DMAs (~2 ms capture)!
+     *    - Path C (Tier 1 VPH 1440x1080 / 1920x1080 or generic strided):
+     *        68 rows (FC/Spectrum) or 32 rows (WF/VS/Hist), 1 ms yield every 16 rows! */
+    u32 packed_stride = (u32)vd.width * 2u;
+    u32 render_stride = packed_stride;
+    u32 n_rows        = 0u;
+    int cap_ok        = 1;
+    u32 is_fc_mode    = (cur_mode == WF_MODE_FALSE_COLOR || cur_mode == WF_MODE_FC_SPECTRUM ||
+                         cur_mode == WF_MODE_EL_ZONE || cur_mode == WF_MODE_ASTRO_RED) ? 1u : 0u;
+
+    if (src_kind != WF_SRC_VPH && vd.wordlen == 0u &&
+        src_stride == SCOPE_PRC_L0_STRIDE && packed_stride == SCOPE_PRC_L0_STRIDE &&
+        (u32)vd.height >= 180u && (u32)vd.height <= 448u) {
+        render_stride = SCOPE_PRC_L0_STRIDE;
+        u32 dma_idx = 0u;
+        for (u32 y = 0u; y < (u32)vd.height; y += 4u) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+                cap_ok = 0;
+                break;
+            }
+            u32 rem = (u32)vd.height - y;
+            if (rem >= 3u) {
+                if ((n_rows + 2u) * SCOPE_PRC_L0_STRIDE > SCOPE_ROWS_BUF_BYTES) break;
+                if (!worker_vph_read_chunk_ro(io, &vd, (u64)y * (u64)SCOPE_PRC_L0_STRIDE,
+                                              s->head_buf, 3u * SCOPE_PRC_L0_STRIDE)) {
+                    s->dma_errors++;
+                    cap_ok = 0;
+                    break;
+                }
+                u8 *d0 = s->rows_buf + n_rows * SCOPE_PRC_L0_STRIDE;
+                u8 *d1 = d0 + SCOPE_PRC_L0_STRIDE;
+                scope_burst_copy(d0, s->head_buf, SCOPE_PRC_L0_STRIDE);
+                scope_burst_copy(d1, s->head_buf + 2u * SCOPE_PRC_L0_STRIDE, SCOPE_PRC_L0_STRIDE);
+                n_rows += 2u;
+            } else {
+                if ((n_rows + 1u) * SCOPE_PRC_L0_STRIDE > SCOPE_ROWS_BUF_BYTES) break;
+                if (!worker_vph_read_chunk_ro(io, &vd, (u64)y * (u64)SCOPE_PRC_L0_STRIDE,
+                                              s->rows_buf + n_rows * SCOPE_PRC_L0_STRIDE, SCOPE_PRC_L0_STRIDE)) {
+                    s->dma_errors++;
+                    cap_ok = 0;
+                    break;
+                }
+                n_rows += 1u;
+            }
+            if ((dma_idx % 32u) == 31u && y + 4u < (u32)vd.height) {
+                sleep_ms(1u);
+            }
+            dma_idx++;
+        }
+    } else if (src_kind != WF_SRC_VPH && vd.wordlen == 0u &&
+               src_stride >= packed_stride && src_stride <= 768u &&
+               (u32)vd.height <= 240u && (u32)vd.height * src_stride <= SCOPE_ROWS_BUF_BYTES) {
+        render_stride = src_stride;
+        u32 rows_per_dma = SCOPE_MULTI_DMA_MAX / src_stride; /* 6 rows (3,840 B) at 640 B/row */
+        if (rows_per_dma == 0u) rows_per_dma = 1u;
+
+        /* Wave 12 Low-Latency PRC L1 Capture:
+         *   - False Color / IRE Spectrum: ALL 180..213 rows in ONLY 30..36 DMAs (3x fewer ioctls!)
+         *   - Waveform / Vectorscope / Histogram: 15..18 uniform 6-row bands (90..108 rows) in ONLY 15..18 DMAs (6x fewer!) */
+        u32 step_rows = (!is_fc_mode && (u32)vd.height >= rows_per_dma * 2u)
+                        ? (rows_per_dma * 2u) : rows_per_dma;
+        u32 out_r = 0u;
+        for (u32 r = 0u; r < (u32)vd.height; r += step_rows) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+                cap_ok = 0;
+                break;
+            }
+            u32 take = (u32)vd.height - r;
+            if (take > rows_per_dma) take = rows_per_dma;
+            if ((out_r + take) * src_stride > SCOPE_ROWS_BUF_BYTES) break;
+            u32 span = take * src_stride;
+            u64 rel_off = (u64)r * (u64)src_stride;
+            u8 *dst_blk = s->rows_buf + out_r * src_stride;
+            if (!worker_vph_read_chunk_ro(io, &vd, rel_off, dst_blk, span)) {
+                s->dma_errors++;
+                cap_ok = 0;
+                break;
+            }
+            out_r += take;
+        }
+        n_rows = out_r;
+    } else {
+        if (packed_stride == 0u || packed_stride > SCOPE_ROW_MAX_BYTES) {
+            worker_dmm_release(io);
+            record_capture_failure(s);
+            sleep_ms(150u);
+            return 1;
+        }
+        if (src_kind != WF_SRC_VPH) {
+            n_rows = is_fc_mode ? 128u : 48u;
+        } else {
+            n_rows = is_fc_mode ? 68u : 32u;
+        }
+        u32 max_fit = SCOPE_ROWS_BUF_BYTES / packed_stride;
+        if (n_rows > (u32)vd.height) n_rows = (u32)vd.height;
+        if (n_rows > max_fit) n_rows = max_fit;
+        if (n_rows == 0u) {
+            worker_dmm_release(io);
+            record_capture_failure(s);
+            sleep_ms(150u);
+            return 1;
+        }
+
+        for (u32 r = 0u; r < n_rows; r++) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+                cap_ok = 0;
+                break;
+            }
+            u32 sy = (r * (u32)vd.height) / n_rows;
+            u64 rel_off = (u64)sy * (u64)src_stride;
+            u8 *dst_row = s->rows_buf + r * packed_stride;
+
+            if (vd.wordlen == 0u) {
+                if (!worker_vph_read_span_ro(io, &vd, rel_off, dst_row, packed_stride)) {
+                    s->dma_errors++;
+                    cap_ok = 0;
+                    break;
+                }
+            } else {
+                u32 raw10_len = (u32)vd.width * 4u;
+                if (raw10_len > SCOPE_HEAD_BYTES ||
+                    !worker_vph_read_span_ro(io, &vd, rel_off, s->head_buf, raw10_len)) {
+                    s->dma_errors++;
+                    cap_ok = 0;
+                    break;
+                }
+                for (u32 k = 0u; k < packed_stride; k++) {
+                    u16 w10 = (u16)((u16)s->head_buf[k * 2u] | ((u16)s->head_buf[k * 2u + 1u] << 8));
+                    dst_row[k] = (u8)((w10 >> 2) & 0xffu);
+                }
+            }
+            if ((r & 15u) == 15u && r + 1u < n_rows) {
+                sleep_ms(1u);
+            }
+        }
+    }
+
+    /* IMMEDIATELY release DMM unit 0x192 BEFORE rendering/sleeping so pool 0x10f stays >90% free! */
+    worker_dmm_release(io);
+
+    if (!cap_ok || n_rows == 0u) {
+        if (!s->shutdown && __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) == cur_mode && !is_rec_transition()) {
+            record_capture_failure(s);
+        }
+        sleep_ms(100u);
+        return 1;
+    }
+
+    /* 4. Render into lock-free double-buffered ABGR8888 back surface */
+    u32 cur_front = __atomic_load_n(&s->front_idx, __ATOMIC_ACQUIRE);
+    u32 back = 1u - (cur_front & 1u);
+    if (__atomic_load_n(&s->ui_reading_idx, __ATOMIC_ACQUIRE) == back + 1u) {
+        sleep_ms(2u);
+        if (__atomic_load_n(&s->ui_reading_idx, __ATOMIC_ACQUIRE) == back + 1u) return 1;
+    }
+
+    u32 out_w = WF_W, out_h = WF_H;
+    if (cur_mode == WF_MODE_WAVEFORM) {
+        wf_render_uyvy8_waveform_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            WF_RANGE_FULL, 1u, WF_PIXFMT_ABGR8888, s->scratch_dens, s->fb[back]);
+        out_w = WF_W; out_h = WF_H;
+    } else if (cur_mode == WF_MODE_VECTORSCOPE) {
+        wf_render_uyvy8_vectorscope_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            WF_PIXFMT_ABGR8888, s->scratch_dens, s->fb[back]);
+        out_w = VS_W; out_h = VS_H;
+    } else if (cur_mode == WF_MODE_HISTOGRAM) {
+        wf_render_uyvy8_histogram_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            WF_RANGE_FULL, 1u, WF_PIXFMT_ABGR8888, (u32 *)s->scratch_dens, s->fb[back]);
+        out_w = WF_W; out_h = WF_H;
+    } else if (cur_mode == WF_MODE_RGB_PARADE) {
+        wf_traffic_stats_t tl;
+        wf_render_uyvy8_rgb_parade_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            WF_RANGE_FULL, 1u, WF_PIXFMT_ABGR8888, s->scratch_dens,
+            s->fb[back] + (TL_H + TL_GAP) * WF_W, &tl);
+        wf_stamp_docked_traffic_top(&tl, WF_PIXFMT_ABGR8888, s->fb[back]);
+        s->last_tl_hi_x10 = tl.hi_pct_x10;
+        s->last_tl_stages = ((u32)tl.stage_s << 24u) | ((u32)tl.stage_b << 16u) |
+                            ((u32)tl.stage_g << 8u)  | (u32)tl.stage_r;
+        out_w = WF_W; out_h = WF_DOCKED_H;
+    } else if (cur_mode == WF_MODE_TRAFFIC_LIGHT) {
+        wf_traffic_stats_t tl;
+        wf_compute_traffic_light_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, &tl);
+        wf_render_traffic_light_to_fmt(&tl, WF_PIXFMT_ABGR8888, s->fb[back]);
+        s->last_tl_hi_x10 = tl.hi_pct_x10;
+        s->last_tl_stages = ((u32)tl.stage_s << 24u) | ((u32)tl.stage_b << 16u) |
+                            ((u32)tl.stage_g << 8u)  | (u32)tl.stage_r;
+        out_w = TL_W; out_h = TL_H;
+    } else if (cur_mode == WF_MODE_WF_TRAFFIC) {
+        wf_traffic_stats_t tl;
+        wf_render_uyvy8_waveform_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            WF_RANGE_FULL, 1u, WF_PIXFMT_ABGR8888, s->scratch_dens,
+            s->fb[back] + (TL_H + TL_GAP) * WF_W);
+        wf_compute_traffic_light_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, &tl);
+        wf_stamp_docked_traffic_top(&tl, WF_PIXFMT_ABGR8888, s->fb[back]);
+        s->last_tl_hi_x10 = tl.hi_pct_x10;
+        s->last_tl_stages = ((u32)tl.stage_s << 24u) | ((u32)tl.stage_b << 16u) |
+                            ((u32)tl.stage_g << 8u)  | (u32)tl.stage_r;
+        out_w = WF_W; out_h = WF_DOCKED_H;
+    } else {
+        fc_profile_t prof = FC_PROFILE_CINE_KEY;
+        u8 fc_alpha = SCOPE_FC_ALPHA;
+        if (cur_mode == WF_MODE_FC_SPECTRUM)      { prof = FC_PROFILE_IRE_SPECTRUM; }
+        else if (cur_mode == WF_MODE_EL_ZONE)     { prof = FC_PROFILE_EL_ZONE; }
+        else if (cur_mode == WF_MODE_ASTRO_RED)   { prof = FC_PROFILE_ASTRO_RED; fc_alpha = 0xFFu; }
+        u32 bw, bh;
+        get_hint_bmp_dims(s, &bw, &bh);
+        u32 og_eff = (sm == 2u) ? 1u : __atomic_load_n(&s->live_og_mode, __ATOMIC_ACQUIRE);
+        wf_rect_t vp;
+        wf_compute_active_viewport(
+            og_eff,
+            __atomic_load_n(&s->live_dsq_word, __ATOMIC_ACQUIRE),
+            (wf_panel_kind_t)__atomic_load_n(&s->live_panel_kind, __ATOMIC_ACQUIRE),
+            bw, bh, &vp);
+        u32 fc_w = (vd.width <= 320u) ? 320u : SCOPE_FC_W;
+        u32 fc_h = (vp.h >= 2u) ? (vp.h >> 1u) : 1u;
+        if (fc_h > SCOPE_FC_H) fc_h = SCOPE_FC_H;
+        if (fc_h == 0u) fc_h = 1u;
+        fc_render_uyvy8_to_fmt(
+            s->rows_buf, vd.width, n_rows, render_stride,
+            fc_w, fc_h, prof, fc_alpha,
+            WF_PIXFMT_ABGR8888, s->fb[back]);
+        out_w = fc_w; out_h = fc_h;
+    }
+
+    /* Pre-pack directly into native 16-bit RGBA4444 on the worker thread whenever LCD OffBitmap fmt==1
+     * has been observed, eliminating 250,880 pixel conversions on the UI thread! */
+    u32 packed16 = 0u;
+    if (__atomic_load_n(&s->offbmp_fmt_seen, __ATOMIC_ACQUIRE) == 1u) {
+        wf_pack_buffer_abgr8888_to_rgba4444((u16 *)s->fb[back], s->fb[back], out_w * out_h);
+        packed16 = 1u;
+    }
+
+    if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode) {
+        return 1;
+    }
+
+    DMB_ISH();
+    s->front_w           = out_w;
+    s->front_h           = out_h;
+    s->front_mode        = cur_mode;
+    s->front_is_rgba4444 = packed16;
+    s->last_n_rows       = n_rows;
+    s->consec_fail       = 0u;
+    if (src_kind != WF_SRC_VPH) {
+        s->last_cap_prc_cnt = s->prc_cnt;
+    }
+    __atomic_store_n(&s->front_idx, back, __ATOMIC_RELEASE);
+    __atomic_store_n(&s->ready_seq, s->ready_seq + 1u, __ATOMIC_RELEASE);
+    s->frames_captured++;
+    s->last_stage = 6u;
+
+    /* Wake appFw UI render loop ONLY while active in Movie LiveView & not in REC transition! */
+    if (!s->shutdown && !is_rec_transition() && is_live_scope_active(cur_mode, 0, 0)) {
+        request_appfw_redraw();
+    }
+
+    /* Responsive ~30 fps capture (prc_cnt check skips duplicate hardware frames cleanly!) */
+    sleep_ms(is_fc_mode ? 8u : 16u);
+    return 1;
+}
+
+#ifndef HOST_TEST
+static void *resolve_sencore_fn(u64 off, const u32 guard[8], dlsym_t dl, const char *sym) {
+    if (H.libsencore_base >= 0x10000ULL && off >= 0x1000ULL) {
+        const volatile u32 *p = (const volatile u32 *)(H.libsencore_base + off);
+        u32 ok = 1u;
+        for (u32 k = 0u; k < 8u; k++) {
+            if (p[k] != guard[k]) { ok = 0u; break; }
+        }
+        if (ok) return (void *)(H.libsencore_base + off);
+    }
+    return dl ? dl(0, sym) : 0;
+}
+#endif
+
+__attribute__((used, noinline))
+void *scope_worker_main(void *arg) {
+    (void)arg;
+    struct scope_state *s = STATE();
+    s->last_stage = 1u;
+    __atomic_store_n(&s->worker_state, WORKER_RUNNING, __ATOMIC_RELEASE);
+
+#ifndef HOST_TEST
+    {
+        struct { int sched_priority; } sp;
+        sp.sched_priority = 0;
+        (void)sc3(119 /* SYS_sched_setscheduler */, 0, 0 /* SCHED_OTHER */, (long)&sp);
+    }
+
+    static const char s_alloc[] = "_Z9dmm_allocjPj";
+    static const char s_free[]  = "_Z8dmm_freej";
+    static const char s_xfer[]  = "sen_dma_transfer";
+    static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+
+    dlsym_t dl    = (H.appfw_base >= 0x10000ULL) ? APPFW_FN(dlsym_t, APPFW_DLSYM) : 0;
+    alloc_t alloc = (alloc_t)resolve_sencore_fn(SENCORE_DMM_ALLOC, G_DMM_ALLOC, dl, s_alloc);
+    free_t  dfree = (free_t) resolve_sencore_fn(SENCORE_DMM_FREE,  G_DMM_FREE,  dl, s_free);
+    xfer_t  xfer  = (xfer_t) resolve_sencore_fn(SENCORE_DMA_XFER,  G_DMA_XFER,  dl, s_xfer);
+
+    if (alloc && dfree && xfer) {
+        s->last_stage = 2u;
+        long fd = sc3(56, -100, (long)s_mem, 0 | 0x101000);
+        if (fd >= 0) {
+            s->last_stage = 3u;
+            struct worker_io io;
+            io.alloc        = alloc;
+            io.dfree        = dfree;
+            io.xfer         = xfer;
+            io.devmem_fd    = fd;
+            io.dmm_handle   = 0u;
+            io.dmm_phys     = 0ULL;
+            io.dmm_map_base = 0ULL;
+            io.dmm_map_len  = 0ULL;
+            io.dmm_buf      = 0;
+
+            while (scope_worker_step(&io)) {
+                /* exits cleanly on mode == OFF or shutdown == 1; NEVER spins! */
+            }
+
+            worker_dmm_release(&io);
+            (void)sc1(57, fd);
+        } else {
+            s->last_err = 5u;
+            sleep_ms(500u);
+        }
+    } else {
+        s->last_err = 3u;
+        sleep_ms(500u);
+    }
+#else
+    s->last_stage = 3u;
+    struct worker_io io;
+    io.ready    = 1;
+    io.dmm_held = 0;
+    while (scope_worker_step(&io)) {
+        /* exits cleanly when mode == OFF or shutdown == 1 */
+    }
+    worker_dmm_release(&io);
+#endif
+
+    s->last_stage = 9u;
+    s->worker_exits++;
+    if (s->clear_ticks > 0u) {
+        request_appfw_redraw();
+    }
+    __atomic_store_n(&s->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+    return 0;
+}
+
+__attribute__((noinline))
+static void ensure_worker_started(void) {
+    struct scope_state *s = STATE();
+    if (s->shutdown) return;
+
+    u32 expected = WORKER_STOPPED;
+    if (!__atomic_compare_exchange_n(
+            &s->worker_state, &expected, WORKER_STARTING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+
+#ifndef HOST_TEST
+    static const char s_pt_create[]     = "pthread_create";
+    static const char s_pt_init[]       = "pthread_attr_init";
+    static const char s_pt_detach[]     = "pthread_attr_setdetachstate";
+    static const char s_pt_inherit[]    = "pthread_attr_setinheritsched";
+    static const char s_pt_policy[]     = "pthread_attr_setschedpolicy";
+    static const char s_pt_param[]      = "pthread_attr_setschedparam";
+    static const char s_pt_destroy[]    = "pthread_attr_destroy";
+    static const char s_pt_detach_tid[] = "pthread_detach";
+
+    dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    pt_create_t p_create = (pt_create_t)dl(0, s_pt_create);
+    if (!p_create) {
+        s->last_err = 6u;
+        s->spawn_cooldown = SPAWN_COOLDOWN_TICKS;
+        __atomic_store_n(&s->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+        return;
+    }
+
+    pt_attr_init_t     p_init    = (pt_attr_init_t)dl(0, s_pt_init);
+    pt_attr_setint_t   p_detach  = (pt_attr_setint_t)dl(0, s_pt_detach);
+    pt_attr_setint_t   p_inherit = (pt_attr_setint_t)dl(0, s_pt_inherit);
+    pt_attr_setint_t   p_policy  = (pt_attr_setint_t)dl(0, s_pt_policy);
+    pt_attr_setparam_t p_param   = (pt_attr_setparam_t)dl(0, s_pt_param);
+    pt_attr_destroy_t  p_destroy = (pt_attr_destroy_t)dl(0, s_pt_destroy);
+
+    void *(*worker_fn)(void *) = (void *(*)(void *))((u64)&H + (u64)H.e_worker);
+    u64 tid = 0ULL;
+    u64 attr[16];
+    int rc = -1;
+
+    if (p_init && p_detach && p_inherit && p_policy && p_param && p_destroy) {
+        for (u32 i = 0u; i < 16u; i++) attr[i] = 0ULL;
+        if (p_init(attr) == 0) {
+            struct { int sched_priority; } sp;
+            sp.sched_priority = 0;
+            (void)p_detach(attr, 1);
+            (void)p_inherit(attr, 1);
+            (void)p_policy(attr, 0);
+            (void)p_param(attr, &sp);
+            rc = p_create(&tid, attr, worker_fn, 0);
+            (void)p_destroy(attr);
+        }
+    }
+
+    if (rc != 0 && p_init && p_detach && p_destroy) {
+        for (u32 i = 0u; i < 16u; i++) attr[i] = 0ULL;
+        if (p_init(attr) == 0) {
+            (void)p_detach(attr, 1);
+            rc = p_create(&tid, attr, worker_fn, 0);
+            (void)p_destroy(attr);
+        }
+    }
+
+    if (rc != 0) {
+        rc = p_create(&tid, 0, worker_fn, 0);
+        if (rc == 0) {
+            pt_detach_tid_t p_dt = (pt_detach_tid_t)dl(0, s_pt_detach_tid);
+            if (p_dt) (void)p_dt(tid);
+        }
+    }
+
+    if (rc != 0) {
+        s->pthread_rc = (u32)rc;
+        s->last_err = 7u;
+        s->spawn_cooldown = SPAWN_COOLDOWN_TICKS;
+        __atomic_store_n(&s->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+        return;
+    }
+    s->pthread_rc = 0u;
+    s->worker_spawns++;
+#else
+    if (host_spawn_worker(scope_worker_main) != 0) {
+        s->last_err = 7u;
+        s->spawn_cooldown = SPAWN_COOLDOWN_TICKS;
+        __atomic_store_n(&s->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+        return;
+    }
+    s->worker_spawns++;
+#endif
+}
+
+/* ========================================================================
+ * UI-Thread Hooks on libObj ops[+0x20] (is_dirty) & ops[+0xc8] (PrepareSwap)
+ * ======================================================================== */
+
+/* ops[+0x20] (stock libObj + 0x159c28): returns non-zero to trigger full 640x480 clean OffBitmap redraw */
+u32 scope_hook_is_dirty(void) {
+#ifndef HOST_TEST
+    u32 stock = LIBOBJ_FN(is_dirty_t, LIBOBJ_IS_DIRTY)();
+#else
+    u32 stock = host_stock_is_dirty();
+#endif
+    struct scope_state *s = STATE();
+    s->is_dirty_calls++;
+    u32 cur_mode = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+
+    /* Fast path when Off and cleanly wiped: 0 overhead, 100% stock partial-dirty preserved! */
+    if (cur_mode == WF_MODE_OFF && !s->scope_was_drawn && s->clear_ticks == 0u) {
+        return stock;
+    }
+
+    u32 sm = 0u, sid = 0x4b7u;
+    u32 active = (!s->shutdown && is_live_scope_active(cur_mode, &sm, &sid));
+    if (cur_mode != WF_MODE_OFF) {
+        s->last_sysmode = sm;
+        s->last_sid     = sid;
+    }
+
+    u32 rseq = __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE);
+
+    /* Detect live Open Gate / CinemaScope / De-Squeeze / LCD<->EVF viewport changes for 0-ghosting clean swap */
+    u32 vp_changed = 0u;
+    if (active && s->scope_was_drawn &&
+        (cur_mode == WF_MODE_FALSE_COLOR || cur_mode == WF_MODE_FC_SPECTRUM ||
+         cur_mode == WF_MODE_EL_ZONE || cur_mode == WF_MODE_ASTRO_RED)) {
+        u32 bw, bh;
+        get_hint_bmp_dims(s, &bw, &bh);
+        wf_panel_kind_t panel = wf_panel_kind_from_display_output(read_display_output_direct(), bw, bh, sid);
+        u32 og_eff = (sm == 2u) ? 1u : __atomic_load_n(&s->live_og_mode, __ATOMIC_ACQUIRE);
+        wf_rect_t vp;
+        wf_compute_active_viewport(
+            og_eff,
+            __atomic_load_n(&s->live_dsq_word, __ATOMIC_ACQUIRE),
+            panel, bw, bh, &vp);
+        u32 vp_xy = (vp.x << 16u) | (vp.y & 0xFFFFu);
+        u32 vp_wh = (vp.w << 16u) | (vp.h & 0xFFFFu);
+        if (vp_xy != s->last_drawn_vp_xy || vp_wh != s->last_drawn_vp_wh) {
+            vp_changed = 1u;
+        }
+    }
+
+    /* If scope was drawn on a prior frame and is now Off/hidden, mode/viewport changed, or front invalidated -> 2-FB clean wipe */
+    if (s->scope_was_drawn &&
+        (!active || cur_mode != s->last_drawn_mode || rseq == 0u || s->front_mode != cur_mode || vp_changed)) {
+        if (s->clear_ticks < 2u) s->clear_ticks = 2u;
+    }
+    if (s->clear_ticks > 0u) {
+        gfxeng_prepare_full_clean_repaint(stock);
+        return 1u;
+    }
+
+    if (active) {
+        if (__atomic_load_n(&s->worker_state, __ATOMIC_ACQUIRE) == WORKER_STOPPED &&
+            s->spawn_cooldown == 0u) {
+            gfxeng_prepare_full_clean_repaint(stock);
+            return 1u;
+        }
+        if (rseq != 0u && rseq != s->drawn_seq && s->front_mode == cur_mode) {
+            gfxeng_prepare_full_clean_repaint(stock);
+            return 1u;
+        }
+        /* CRITICAL ZERO-GHOSTING GUARD (Wave 12):
+         * Drain modified widgets FIRST (catching Sony's `gx[0x310] == 0` invalidation!) and if ANY
+         * partial rect exists (`DirtyRegion[cur_i].count != 0`, `gx[0x32a] != 0`, `gx[0x2e0] & 1`,
+         * or `stock != 0`), upgrade `DirtyRegion` to FULL 640x480 clean clear (`0x12e478`)!
+         * On 100% idle frames (0 dirty widgets & rseq == drawn_seq), returns 0 for zero wasted redraws. */
+        if ((s->scope_was_drawn || (rseq != 0u && s->front_mode == cur_mode)) &&
+            (stock != 0u || gfxeng_drain_and_check_partial_dirty(stock) != 0u)) {
+            s->partial_dirty_upgrades++;
+            gfxeng_prepare_full_clean_repaint(stock);
+            return 1u;
+        }
+    }
+
+    return stock;
+}
+
+/* Composite 4 RGBA4444 pixels (packed in 64-bit little-endian lane) under freshly-rendered Sony HUD row. */
+static inline void blit_quad_rgba4444_under_hud(
+    u16 *drow, u32 dx, u16 s0, u16 s1, u16 s2, u16 s3)
+{
+    if (((u32)(s0 | s1 | s2 | s3) & 0x000Fu) == 0u) {
+        return; /* All 4 pixels are transparent neutral video pass-through: 0 bus traffic! */
+    }
+    if ((((u64)&drow[dx]) & 7ULL) == 0ULL) {
+        scope_u64_a *d64p = (scope_u64_a *)&drow[dx];
+        u64 d64 = *d64p;
+        if (d64 == 0ULL) {
+            /* Fast path: all 4 OffBitmap pixels are pure cleared video (dst_a == 0)! */
+            *d64p = (u64)s0 | ((u64)s1 << 16u) | ((u64)s2 << 32u) | ((u64)s3 << 48u);
+            return;
+        }
+        u16 o0 = wf_composite_under_hud_rgba4444((u16)(d64 & 0xFFFFULL),         s0);
+        u16 o1 = wf_composite_under_hud_rgba4444((u16)((d64 >> 16u) & 0xFFFFULL), s1);
+        u16 o2 = wf_composite_under_hud_rgba4444((u16)((d64 >> 32u) & 0xFFFFULL), s2);
+        u16 o3 = wf_composite_under_hud_rgba4444((u16)((d64 >> 48u) & 0xFFFFULL), s3);
+        *d64p = (u64)o0 | ((u64)o1 << 16u) | ((u64)o2 << 32u) | ((u64)o3 << 48u);
+        return;
+    }
+    drow[dx + 0u] = wf_composite_under_hud_rgba4444(drow[dx + 0u], s0);
+    drow[dx + 1u] = wf_composite_under_hud_rgba4444(drow[dx + 1u], s1);
+    drow[dx + 2u] = wf_composite_under_hud_rgba4444(drow[dx + 2u], s2);
+    drow[dx + 3u] = wf_composite_under_hud_rgba4444(drow[dx + 3u], s3);
+}
+
+#ifdef __ARM_NEON
+/* Vectorized 8-pixel (128-bit) RGBA4444 Porter-Duff `dst_hud OVER src_scope`:
+ *   - 0 uncached OffBitmap reads/writes when all 8 scope pixels are transparent neutral (sa == 0)!
+ *   - Single 128-bit burst write when OffBitmap is freshly cleared (dv == 0) or pure opaque HUD (da == 0 or 0xF)!
+ *   - Exact scalar Porter-Duff fallback ONLY for rare anti-aliased Sony HUD edges (0 < da < 0xF). */
+__attribute__((noinline))
+static void blit_vec8_rgba4444_under_hud(u16 *drow, u32 dx, uint16x8_t sv) {
+    const uint16x8_t amask = vdupq_n_u16(0x000Fu);
+    uint16x8_t sa = vandq_u16(sv, amask);
+    if (vmaxvq_u16(sa) == 0u) return;
+
+    uint16x8_t dv = vld1q_u16(drow + dx);
+    if (vmaxvq_u16(dv) == 0u) {
+        uint16x8_t s_nz = vtstq_u16(sv, amask);
+        vst1q_u16(drow + dx, vbslq_u16(s_nz, sv, dv));
+        return;
+    }
+
+    uint16x8_t da = vandq_u16(dv, amask);
+    uint16x8_t da_zero = vceqq_u16(da, vdupq_n_u16(0u));
+    uint16x8_t da_full = vceqq_u16(da, amask);
+    uint16x8_t no_aa   = vorrq_u16(da_zero, da_full);
+    if (vminvq_u16(no_aa) != 0u) {
+        uint16x8_t s_nz = vtstq_u16(sv, amask);
+        uint16x8_t take_src = vandq_u16(da_zero, s_nz);
+        vst1q_u16(drow + dx, vbslq_u16(take_src, sv, dv));
+        return;
+    }
+
+    u16 sb[8], db[8];
+    vst1q_u16(sb, sv);
+    vst1q_u16(db, dv);
+    for (u32 k = 0u; k < 8u; k++) {
+        db[k] = wf_composite_under_hud_rgba4444(db[k], sb[k]);
+    }
+    vst1q_u16(drow + dx, vld1q_u16(db));
+}
+#endif
+
+static inline u32 wf_unpack_abgr8888_from_rgba4444(u16 p16) {
+    u32 r = ((u32)(p16 >> 12u) & 0xFu) * 17u;
+    u32 g = ((u32)(p16 >>  8u) & 0xFu) * 17u;
+    u32 b = ((u32)(p16 >>  4u) & 0xFu) * 17u;
+    u32 a = ((u32)(p16 >>  0u) & 0xFu) * 17u;
+    return (a << 24u) | (b << 16u) | (g << 8u) | r;
+}
+
+/* Render crisp 1:1 352x20 Reference Cinema IRE Legend Bar UNDER Sony HUD BEFORE video blit.
+   Because every pixel of the legend pill is opaque (alpha=0xFF / a4=0xF), Sony's HUD icons remain
+   100% on top of the pill AND the subsequent False Color / IRE Spectrum video underlay naturally
+   respects the opaque legend pill with zero alpha-bleed and zero inner-loop branches! */
+static void blit_ire_legend_to_offbitmap(
+    void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+    const wf_rect_t *vp, u32 og_mode, fc_profile_t prof)
+{
+    if (bmp_w < FC_LEGEND_W || bmp_h < FC_LEGEND_H) return;
+    u32 lx = ((bmp_w - FC_LEGEND_W) >> 1u) & ~7u; /* 144 on 640px -> 16B-aligned & exact 144px L/R symmetry */
+    u32 ly = wf_compute_ire_legend_y(vp, og_mode, bmp_h);
+    if (lx + FC_LEGEND_W > bmp_w || ly + FC_LEGEND_H > bmp_h) return;
+
+    u32 row32[FC_LEGEND_W];
+    if (fmt == 1u) {
+        u16 *dst16 = (u16 *)dst_virt;
+        u16 *row16 = (u16 *)row32; /* wf_pack_buffer_abgr8888_to_rgba4444 supports in-place pack! */
+        for (u32 ry = 0u; ry < FC_LEGEND_H; ry++) {
+            fc_render_ire_legend_row(ry, prof, WF_PIXFMT_ABGR8888, row32);
+            wf_pack_buffer_abgr8888_to_rgba4444(row16, row32, FC_LEGEND_W);
+            u16 *drow = dst16 + (ly + ry) * rowpx + lx;
+            u32 rx = 0u;
+#ifdef __ARM_NEON
+            for (; rx + 8u <= FC_LEGEND_W; rx += 8u) {
+                blit_vec8_rgba4444_under_hud(drow, rx, vld1q_u16(row16 + rx));
+            }
+#endif
+            for (; rx + 4u <= FC_LEGEND_W; rx += 4u) {
+                blit_quad_rgba4444_under_hud(drow, rx, row16[rx], row16[rx+1u], row16[rx+2u], row16[rx+3u]);
+            }
+            for (; rx < FC_LEGEND_W; rx++) {
+                drow[rx] = wf_composite_under_hud_rgba4444(drow[rx], row16[rx]);
+            }
+        }
+    } else {
+        u32 *dst32 = (u32 *)dst_virt;
+        for (u32 ry = 0u; ry < FC_LEGEND_H; ry++) {
+            fc_render_ire_legend_row(ry, prof, WF_PIXFMT_ABGR8888, row32);
+            u32 *drow = dst32 + (ly + ry) * rowpx + lx;
+            for (u32 rx = 0u; rx < FC_LEGEND_W; rx++) {
+                drow[rx] = wf_composite_under_hud_abgr8888(drow[rx], row32[rx]);
+            }
+        }
+    }
+}
+
+/* Composite scope bitmap UNDER Sony's freshly-rendered OffBitmap HUD (`dst_hud OVER src_scope`):
+ *   - fmt == 1u: 16-bit RGBA4444 (2 BPP, FormatInfo[7] @ libObj+0x27fab8: R:4@12, G:4@8, B:4@4, A:4@0; 614,400 B)
+ *   - fmt == 2u: 32-bit ABGR8888 (4 BPP, FormatInfo[1] @ libObj+0x27fa40: R:8@0, G:8@8, B:8@16, A:8@24)
+ *   - packed16 == 1u: src_px holds pre-packed u16 RGBA4444 from worker thread (zero UI-thread conversion!)
+ *   - vp: exact active Open Gate / CinemaScope / Anamorphic De-Squeeze viewport matching Sony VDF geometry */
+static void blit_scope_to_offbitmap(
+    void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+    const u32 *src_px, u32 sw, u32 sh, u32 fmode, u32 packed16,
+    const wf_rect_t *vp, u32 og_mode)
+{
+    if (!dst_virt || !src_px || (fmt != 1u && fmt != 2u) ||
+        bmp_w == 0u || bmp_h == 0u || rowpx < bmp_w || sw == 0u || sh == 0u) {
+        return;
+    }
+
+    const u16 *src16 = (const u16 *)src_px;
+
+    if (fmode == WF_MODE_FALSE_COLOR || fmode == WF_MODE_FC_SPECTRUM ||
+        fmode == WF_MODE_EL_ZONE || fmode == WF_MODE_ASTRO_RED) {
+        wf_rect_t cvp;
+        if (vp && vp->w > 0u && vp->h > 0u && vp->x < bmp_w && vp->y < bmp_h) {
+            cvp = *vp;
+            if (cvp.x + cvp.w > bmp_w) cvp.w = bmp_w - cvp.x;
+            if (cvp.y + cvp.h > bmp_h) cvp.h = bmp_h - cvp.y;
+        } else {
+            cvp.x = 0u; cvp.y = 0u; cvp.w = bmp_w; cvp.h = bmp_h;
+        }
+
+        u32 vx    = cvp.x;
+        u32 vy    = cvp.y;
+        u32 dst_w = cvp.w;
+        u32 dst_h = cvp.h;
+        fc_profile_t prof = FC_PROFILE_CINE_KEY;
+        if (fmode == WF_MODE_FC_SPECTRUM)      prof = FC_PROFILE_IRE_SPECTRUM;
+        else if (fmode == WF_MODE_EL_ZONE)     prof = FC_PROFILE_EL_ZONE;
+        else if (fmode == WF_MODE_ASTRO_RED)   prof = FC_PROFILE_ASTRO_RED;
+
+        /* Step A: Stamp crisp 352x20 Reference Legend Bar UNDER Sony HUD FIRST (omitted in Astro Night Red
+           so zero bright white legend text ever compromises scotopic dark adaptation!). */
+        if (fmode != WF_MODE_ASTRO_RED) {
+            blit_ire_legend_to_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &cvp, og_mode, prof);
+        }
+
+        /* Step B: Composite False Color / IRE Spectrum pixels into the EXACT active video viewport (vx, vy, dst_w, dst_h).
+           Because every pixel uses `dst_hud OVER src_scope`, full-bleed 640x480 3:2 Open Gate keeps
+           Sony's top & bottom exposure/AF/battery icons 100% razor-sharp white right on top! */
+        if (vx == 0u && dst_w == sw && dst_h == sh * 2u && vy + sh * 2u <= bmp_h) {
+            /* Native 1:1 Horizontal + 2x Vertical Fast Path (e.g. 640x240 -> 640x480 3:2 OG) */
+            if (fmt == 1u) {
+                u16 *dst16 = (u16 *)dst_virt;
+                if (packed16) {
+                    for (u32 sy = 0u; sy < sh; sy++) {
+                        const u16 *srow = src16 + sy * sw;
+                        u16 *d0 = dst16 + (vy + sy * 2u) * rowpx;
+                        u16 *d1 = d0 + rowpx;
+                        u32 sx = 0u;
+#ifdef __ARM_NEON
+                        for (; sx + 8u <= sw; sx += 8u) {
+                            uint16x8_t sv = vld1q_u16(srow + sx);
+                            blit_vec8_rgba4444_under_hud(d0, sx, sv);
+                            blit_vec8_rgba4444_under_hud(d1, sx, sv);
+                        }
+#endif
+                        for (; sx + 4u <= sw; sx += 4u) {
+                            blit_quad_rgba4444_under_hud(d0, sx, srow[sx], srow[sx+1u], srow[sx+2u], srow[sx+3u]);
+                            blit_quad_rgba4444_under_hud(d1, sx, srow[sx], srow[sx+1u], srow[sx+2u], srow[sx+3u]);
+                        }
+                        for (; sx < sw; sx++) {
+                            u16 p16 = srow[sx];
+                            if ((p16 & 0x000Fu) != 0u) {
+                                d0[sx] = wf_composite_under_hud_rgba4444(d0[sx], p16);
+                                d1[sx] = wf_composite_under_hud_rgba4444(d1[sx], p16);
+                            }
+                        }
+                    }
+                } else {
+                    for (u32 sy = 0u; sy < sh; sy++) {
+                        const u32 *srow = src_px + sy * sw;
+                        u16 *d0 = dst16 + (vy + sy * 2u) * rowpx;
+                        u16 *d1 = d0 + rowpx;
+                        u32 sx = 0u;
+                        for (; sx + 4u <= sw; sx += 4u) {
+                            u16 s0 = wf_pack_rgba4444_from_abgr8888(srow[sx + 0u]);
+                            u16 s1 = wf_pack_rgba4444_from_abgr8888(srow[sx + 1u]);
+                            u16 s2 = wf_pack_rgba4444_from_abgr8888(srow[sx + 2u]);
+                            u16 s3 = wf_pack_rgba4444_from_abgr8888(srow[sx + 3u]);
+                            blit_quad_rgba4444_under_hud(d0, sx, s0, s1, s2, s3);
+                            blit_quad_rgba4444_under_hud(d1, sx, s0, s1, s2, s3);
+                        }
+                        for (; sx < sw; sx++) {
+                            u16 p16 = wf_pack_rgba4444_from_abgr8888(srow[sx]);
+                            if ((p16 & 0x000Fu) != 0u) {
+                                d0[sx] = wf_composite_under_hud_rgba4444(d0[sx], p16);
+                                d1[sx] = wf_composite_under_hud_rgba4444(d1[sx], p16);
+                            }
+                        }
+                    }
+                }
+            } else {
+                u32 *dst32 = (u32 *)dst_virt;
+                for (u32 sy = 0u; sy < sh; sy++) {
+                    u32 *d0 = dst32 + (vy + sy * 2u) * rowpx;
+                    u32 *d1 = d0 + rowpx;
+                    for (u32 sx = 0u; sx < sw; sx++) {
+                        u32 px = packed16 ? wf_unpack_abgr8888_from_rgba4444(src16[sy * sw + sx])
+                                          : src_px[sy * sw + sx];
+                        if ((px >> 24u) != 0u) {
+                            d0[sx] = wf_composite_under_hud_abgr8888(d0[sx], px);
+                            d1[sx] = wf_composite_under_hud_abgr8888(d1[sx], px);
+                        }
+                    }
+                }
+            }
+        } else if (vx == 0u && dst_w == sw * 2u && dst_h == sh * 2u && vy + sh * 2u <= bmp_h) {
+            /* Exact 2x2 upscale NEON fast path across ALL LCD/EVF modes (320x240->640x480, 320x150->640x300, etc.) */
+            if (fmt == 1u) {
+                u16 *dst16 = (u16 *)dst_virt;
+                if (packed16) {
+                    for (u32 sy = 0u; sy < sh; sy++) {
+                        const u16 *srow = src16 + sy * sw;
+                        u16 *d0 = dst16 + (vy + sy * 2u) * rowpx;
+                        u16 *d1 = d0 + rowpx;
+                        u32 sx = 0u;
+#ifdef __ARM_NEON
+                        const uint16x8_t amask = vdupq_n_u16(0x000Fu);
+                        for (; sx + 8u <= sw; sx += 8u) {
+                            uint16x8_t sv = vld1q_u16(srow + sx);
+                            if (vmaxvq_u16(vandq_u16(sv, amask)) == 0u) continue;
+                            uint16x8_t sv_lo = vzip1q_u16(sv, sv);
+                            uint16x8_t sv_hi = vzip2q_u16(sv, sv);
+                            blit_vec8_rgba4444_under_hud(d0, sx * 2u,      sv_lo);
+                            blit_vec8_rgba4444_under_hud(d0, sx * 2u + 8u, sv_hi);
+                            blit_vec8_rgba4444_under_hud(d1, sx * 2u,      sv_lo);
+                            blit_vec8_rgba4444_under_hud(d1, sx * 2u + 8u, sv_hi);
+                        }
+#endif
+                        for (; sx + 2u <= sw; sx += 2u) {
+                            u16 a = srow[sx + 0u];
+                            u16 b = srow[sx + 1u];
+                            blit_quad_rgba4444_under_hud(d0, sx * 2u, a, a, b, b);
+                            blit_quad_rgba4444_under_hud(d1, sx * 2u, a, a, b, b);
+                        }
+                        for (; sx < sw; sx++) {
+                            u16 p16 = srow[sx];
+                            if ((p16 & 0x000Fu) != 0u) {
+                                u32 dx = sx * 2u;
+                                d0[dx]      = wf_composite_under_hud_rgba4444(d0[dx], p16);
+                                d0[dx + 1u] = wf_composite_under_hud_rgba4444(d0[dx + 1u], p16);
+                                d1[dx]      = wf_composite_under_hud_rgba4444(d1[dx], p16);
+                                d1[dx + 1u] = wf_composite_under_hud_rgba4444(d1[dx + 1u], p16);
+                            }
+                        }
+                    }
+                } else {
+                    for (u32 sy = 0u; sy < sh; sy++) {
+                        const u32 *srow = src_px + sy * sw;
+                        u16 *d0 = dst16 + (vy + sy * 2u) * rowpx;
+                        u16 *d1 = d0 + rowpx;
+                        u32 sx = 0u;
+                        for (; sx + 2u <= sw; sx += 2u) {
+                            u16 a = wf_pack_rgba4444_from_abgr8888(srow[sx + 0u]);
+                            u16 b = wf_pack_rgba4444_from_abgr8888(srow[sx + 1u]);
+                            blit_quad_rgba4444_under_hud(d0, sx * 2u, a, a, b, b);
+                            blit_quad_rgba4444_under_hud(d1, sx * 2u, a, a, b, b);
+                        }
+                        for (; sx < sw; sx++) {
+                            u16 p16 = wf_pack_rgba4444_from_abgr8888(srow[sx]);
+                            if ((p16 & 0x000Fu) != 0u) {
+                                u32 dx = sx * 2u;
+                                d0[dx] = wf_composite_under_hud_rgba4444(d0[dx], p16);
+                                d0[dx + 1u] = wf_composite_under_hud_rgba4444(d0[dx + 1u], p16);
+                                d1[dx] = wf_composite_under_hud_rgba4444(d1[dx], p16);
+                                d1[dx + 1u] = wf_composite_under_hud_rgba4444(d1[dx + 1u], p16);
+                            }
+                        }
+                    }
+                }
+            } else {
+                u32 *dst32 = (u32 *)dst_virt;
+                for (u32 sy = 0u; sy < sh; sy++) {
+                    u32 *d0 = dst32 + (vy + sy * 2u) * rowpx;
+                    u32 *d1 = d0 + rowpx;
+                    for (u32 sx = 0u; sx < sw; sx++) {
+                        u32 px = packed16 ? wf_unpack_abgr8888_from_rgba4444(src16[sy * sw + sx])
+                                          : src_px[sy * sw + sx];
+                        if ((px >> 24u) != 0u) {
+                            u32 dx = sx * 2u;
+                            d0[dx] = wf_composite_under_hud_abgr8888(d0[dx], px);
+                            d0[dx + 1u] = wf_composite_under_hud_abgr8888(d0[dx + 1u], px);
+                            d1[dx] = wf_composite_under_hud_abgr8888(d1[dx], px);
+                            d1[dx + 1u] = wf_composite_under_hud_abgr8888(d1[dx + 1u], px);
+                        }
+                    }
+                }
+            }
+        } else {
+            /* Generic scaled viewport (pillarbox HDMI 3:2, transition frame, or non-640x480 OffBitmap) */
+            if (fmt == 1u) {
+                u16 *dst16 = (u16 *)dst_virt;
+                for (u32 dy = 0u; dy < dst_h; dy++) {
+                    u32 sy = (dy * sh) / dst_h;
+                    if (sy >= sh) sy = sh - 1u;
+                    u16 *drow = dst16 + (vy + dy) * rowpx + vx;
+                    for (u32 dx = 0u; dx < dst_w; dx++) {
+                        u32 sx = (dx * sw) / dst_w;
+                        if (sx >= sw) sx = sw - 1u;
+                        u16 p16 = packed16 ? src16[sy * sw + sx]
+                                           : wf_pack_rgba4444_from_abgr8888(src_px[sy * sw + sx]);
+                        if ((p16 & 0x000Fu) != 0u) {
+                            drow[dx] = wf_composite_under_hud_rgba4444(drow[dx], p16);
+                        }
+                    }
+                }
+            } else {
+                u32 *dst32 = (u32 *)dst_virt;
+                for (u32 dy = 0u; dy < dst_h; dy++) {
+                    u32 sy = (dy * sh) / dst_h;
+                    if (sy >= sh) sy = sh - 1u;
+                    u32 *drow = dst32 + (vy + dy) * rowpx + vx;
+                    for (u32 dx = 0u; dx < dst_w; dx++) {
+                        u32 sx = (dx * sw) / dst_w;
+                        if (sx >= sw) sx = sw - 1u;
+                        u32 px = packed16 ? wf_unpack_abgr8888_from_rgba4444(src16[sy * sw + sx])
+                                          : src_px[sy * sw + sx];
+                        if ((px >> 24u) != 0u) {
+                            drow[dx] = wf_composite_under_hud_abgr8888(drow[dx], px);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    /* Compact translucent bottom-right panel above Sony's bottom exposure HUD bar:
+     * Wave 19 Defect 3 fix: scale margin_b for EVF 1024x768 (scaled bottom bar y=700..767 -> margin_b=80u,
+     * placing scope bottom at y<=687 with 0 px collision; LCD 640x480 keeps margin_b=48u -> y<=431). */
+    u32 margin_r = 8u;
+    u32 margin_b = (bmp_h >= 700u) ? 80u : 48u;
+    if (sw > bmp_w || sh > bmp_h) return;
+    u32 x0 = (bmp_w > sw + margin_r) ? (bmp_w - sw - margin_r) : 0u;
+    u32 y0 = (bmp_h > sh + margin_b) ? (bmp_h - sh - margin_b) : 0u;
+    if (x0 + sw > bmp_w || y0 + sh > bmp_h) return;
+
+    if (fmt == 1u) {
+        u16 *dst16 = (u16 *)dst_virt;
+        if (packed16) {
+            for (u32 py = 0u; py < sh; py++) {
+                const u16 *srow = src16 + py * sw;
+                u16 *drow = dst16 + (y0 + py) * rowpx + x0;
+                u32 px = 0u;
+#ifdef __ARM_NEON
+                for (; px + 8u <= sw; px += 8u) {
+                    blit_vec8_rgba4444_under_hud(drow, px, vld1q_u16(srow + px));
+                }
+#endif
+                for (; px + 4u <= sw; px += 4u) {
+                    blit_quad_rgba4444_under_hud(drow, px, srow[px], srow[px+1u], srow[px+2u], srow[px+3u]);
+                }
+                for (; px < sw; px++) {
+                    drow[px] = wf_composite_under_hud_rgba4444(drow[px], srow[px]);
+                }
+            }
+        } else {
+            for (u32 py = 0u; py < sh; py++) {
+                const u32 *srow = src_px + py * sw;
+                u16 *drow = dst16 + (y0 + py) * rowpx + x0;
+                u32 px = 0u;
+                for (; px + 4u <= sw; px += 4u) {
+                    u16 s0 = wf_pack_rgba4444_from_abgr8888(srow[px + 0u]);
+                    u16 s1 = wf_pack_rgba4444_from_abgr8888(srow[px + 1u]);
+                    u16 s2 = wf_pack_rgba4444_from_abgr8888(srow[px + 2u]);
+                    u16 s3 = wf_pack_rgba4444_from_abgr8888(srow[px + 3u]);
+                    blit_quad_rgba4444_under_hud(drow, px, s0, s1, s2, s3);
+                }
+                for (; px < sw; px++) {
+                    u16 p16 = wf_pack_rgba4444_from_abgr8888(srow[px]);
+                    drow[px] = wf_composite_under_hud_rgba4444(drow[px], p16);
+                }
+            }
+        }
+    } else {
+        u32 *dst32 = (u32 *)dst_virt;
+        for (u32 py = 0u; py < sh; py++) {
+            u32 *drow = dst32 + (y0 + py) * rowpx + x0;
+            for (u32 px = 0u; px < sw; px++) {
+                u32 spx = packed16 ? wf_unpack_abgr8888_from_rgba4444(src16[py * sw + px])
+                                   : src_px[py * sw + px];
+                drow[px] = wf_composite_under_hud_abgr8888(drow[px], spx);
+            }
+        }
+    }
+}
+
+/* ops[+0xc8] (stock libObj + 0x159d80): lazy LV-only spawn, wait GPERM, HUD-underlay blit, dsb sy, PrepareSwap! */
+void scope_hook_preswap(void) {
+    struct scope_state *s = STATE();
+    s->preswap_calls++;
+    u32 cur_mode = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+
+    if (s->clear_ticks > 0u) {
+        s->clear_ticks--;
+    }
+    if (s->spawn_cooldown > 0u) {
+        s->spawn_cooldown--;
+    }
+
+    u32 sm = 0u, sid = 0x4b7u;
+    u32 active = (!s->shutdown && is_live_scope_active(cur_mode, &sm, &sid));
+    if (cur_mode != WF_MODE_OFF) {
+        s->last_sysmode = sm;
+        s->last_sid     = sid;
+    }
+    if (!active) {
+        if (cur_mode != WF_MODE_OFF) s->preswap_inactive++;
+        s->scope_was_drawn  = 0u;
+        s->last_drawn_mode  = 0u;
+        s->last_drawn_vp_xy = 0u;
+        s->last_drawn_vp_wh = 0u;
+        goto do_swap;
+    }
+
+    /* Lazy Movie-LiveView-ONLY worker spawn (NEVER runs inside Menu!) */
+    if (__atomic_load_n(&s->worker_state, __ATOMIC_ACQUIRE) == WORKER_STOPPED && s->spawn_cooldown == 0u) {
+        ensure_worker_started();
+    }
+
+    u32 rseq  = __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE);
+    u32 fmode = s->front_mode;
+    u32 fw    = s->front_w;
+    u32 fh    = s->front_h;
+    if (rseq == 0u || fmode != cur_mode || fw == 0u || fh == 0u || fw > FC_W || fh > FC_H) {
+        s->preswap_rseq0++;
+        s->scope_was_drawn = 0u;
+        goto do_swap;
+    }
+
+    /* Obtain live OffBitmap and synchronize pending GPERM hardware blits BEFORE compositing! */
+    void *dst_virt = 0;
+    u32 bmp_w = 0u, bmp_h = 0u, rowpx = 0u, fmt = 0u;
+
+#ifndef HOST_TEST
+    const volatile u32 *gf = (const volatile u32 *)(H.libobj_base + LIBOBJ_GPERM_FINISH);
+    u32 gf_ok = 1u;
+    for (u32 k = 0u; k < 4u; k++) {
+        if (gf[k] != G_GPERM[k]) { gf_ok = 0u; break; }
+    }
+    if (!gf_ok) { s->offbmp_fail_reason = 1u; goto do_swap; }
+
+    u64 fbrm = *(const volatile u64 *)(H.libobj_base + LIBOBJ_FBRM_PTR);
+    if (fbrm < 0x10000ULL) { s->offbmp_fail_reason = 2u; goto do_swap; }
+    u64 fimpl = *(const volatile u64 *)(fbrm + 0x08ULL);
+    if (fimpl < 0x10000ULL) { s->offbmp_fail_reason = 3u; goto do_swap; }
+    u64 slot = *(const volatile u64 *)(fimpl + 0x70ULL);
+    if (slot < 0x10000ULL) { s->offbmp_fail_reason = 4u; goto do_swap; }
+    u64 bmp = *(const volatile u64 *)(slot + 0x00ULL);
+    if (bmp < 0x10000ULL) { s->offbmp_fail_reason = 5u; goto do_swap; }
+    u64 desc = *(const volatile u64 *)(bmp + 0x08ULL);
+    u64 virt = *(const volatile u64 *)(bmp + 0x10ULL);
+    if (desc < 0x10000ULL || virt < 0x10000ULL) { s->offbmp_fail_reason = 6u; goto do_swap; }
+
+    if (*(const volatile u32 *)(desc + 0x00ULL) != LIBOBJ_BMP_MAGIC) {
+        s->offbmp_fail_reason = 7u;
+        goto do_swap;
+    }
+    bmp_w = *(const volatile u16 *)(desc + 0x08ULL);
+    bmp_h = *(const volatile u16 *)(desc + 0x0aULL);
+    rowpx = *(const volatile u16 *)(desc + 0x18ULL);
+    fmt   = *(const volatile u32 *)(desc + 0x1cULL);
+    s->offbmp_fmt_seen = fmt;
+    s->offbmp_wh_seen  = (bmp_w << 16) | (bmp_h & 0xFFFFu);
+    if (bmp_w < 320u || bmp_w > 1920u || bmp_h < 240u || bmp_h > 1280u ||
+        rowpx < bmp_w || rowpx > 2048u) {
+        s->offbmp_fail_reason = 8u;
+        goto do_swap;
+    }
+    if (fmt != 1u && fmt != 2u) {
+        s->offbmp_fail_reason = 9u;
+        goto do_swap;
+    }
+    dst_virt = (void *)virt;
+
+    /* Block until all GPERM UX blits targeting OffBitmap have completed! */
+    (void)LIBOBJ_FN(gperm_finish_t, LIBOBJ_GPERM_FINISH)();
+#else
+    struct host_offbmp ob;
+    if (host_get_offbitmap(&ob) != 0) { s->offbmp_fail_reason = 2u; goto do_swap; }
+    if (!ob.virt) { s->offbmp_fail_reason = 6u; goto do_swap; }
+    if (ob.magic != LIBOBJ_BMP_MAGIC) { s->offbmp_fail_reason = 7u; goto do_swap; }
+    bmp_w = ob.w; bmp_h = ob.h; rowpx = ob.rowpx; fmt = ob.fmt;
+    s->offbmp_fmt_seen = fmt;
+    s->offbmp_wh_seen  = (bmp_w << 16) | (bmp_h & 0xFFFFu);
+    if (bmp_w < 320u || bmp_w > 1920u || bmp_h < 240u || bmp_h > 1280u ||
+        rowpx < bmp_w || rowpx > 2048u) {
+        s->offbmp_fail_reason = 8u;
+        goto do_swap;
+    }
+    if (fmt != 1u && fmt != 2u) {
+        s->offbmp_fail_reason = 9u;
+        goto do_swap;
+    }
+    dst_virt = ob.virt;
+    (void)host_gperm_finish();
+#endif
+
+    /* BELT-AND-SUSPENDERS ZERO-GHOSTING PROOF:
+     * Verify `DirtyRegion` actually performed a full 640x480 clear (`is_full != 0` in at least one slot)
+     * BEFORE compositing! If a partial dirty rect ever bypassed `ops[+0x20]`, refuse to composite on top
+     * of stale ping-pong pixels and arm an immediate clean full repaint on the very next frame! */
+    if (!gfxeng_was_full_clear()) {
+        s->partial_preswap_skips++;
+        if (s->clear_ticks < 2u) s->clear_ticks = 2u;
+        request_appfw_redraw();
+        goto do_swap;
+    }
+
+    {
+        u32 idx      = __atomic_load_n(&s->front_idx, __ATOMIC_ACQUIRE) & 1u;
+        u32 packed16 = s->front_is_rgba4444;
+        u32 og_mode  = (sm == 2u) ? 1u : __atomic_load_n(&s->live_og_mode, __ATOMIC_ACQUIRE);
+        u32 dsq_word = __atomic_load_n(&s->live_dsq_word, __ATOMIC_ACQUIRE);
+        wf_panel_kind_t panel = wf_panel_kind_from_display_output(read_display_output_direct(), bmp_w, bmp_h, sid);
+        __atomic_store_n(&s->live_panel_kind, (u32)panel, __ATOMIC_RELEASE);
+        wf_rect_t vp;
+        wf_compute_active_viewport(og_mode, dsq_word, panel, bmp_w, bmp_h, &vp);
+
+        __atomic_store_n(&s->ui_reading_idx, idx + 1u, __ATOMIC_RELEASE);
+        DMB_ISH();
+        blit_scope_to_offbitmap(
+            dst_virt, bmp_w, bmp_h, rowpx, fmt, s->fb[idx], fw, fh, fmode, packed16, &vp, og_mode);
+        DSB_SY(); /* Drain all non-cacheable O_SYNC OffBitmap stores before hardware swap! */
+        __atomic_store_n(&s->ui_reading_idx, 0u, __ATOMIC_RELEASE);
+
+        s->offbmp_fail_reason = 0u;
+        s->drawn_seq          = rseq;
+        s->scope_was_drawn    = 1u;
+        s->last_drawn_mode    = fmode;
+        s->last_drawn_vp_xy   = (vp.x << 16u) | (vp.y & 0xFFFFu);
+        s->last_drawn_vp_wh   = (vp.w << 16u) | (vp.h & 0xFFFFu);
+        s->frames_blitted++;
+    }
+
+do_swap:
+#ifndef HOST_TEST
+    LIBOBJ_FN(preswap_t, LIBOBJ_PRESWAP)();
+#else
+    host_stock_preswap();
+#endif
+}
+
+/* ========================================================================
+ * 5 Native Sony Menu Entrypoints (leaf 0x5a196d0 & 6 rows)
+ * ======================================================================== */
+
+u32 scope_cond(void) {
+    ensure_labels();
+    return 1u;
+}
+
+/* Wave 19 Defect 1 fix: pin scope_avail in .text.1avail right after 80 B scope_hdr (offset 0x50, page 0!)
+ * so xpan_stills_block.c `fn_va & ~0xfffULL` reliably discovers 'SCOP' magic! */
+#ifndef HOST_TEST
+__attribute__((section(".text.1avail"), used))
+#endif
+u32 scope_avail(void) {
+    ensure_labels();
+#ifndef HOST_TEST
+    u32 *m = APPFW_FN(mode_t_, APPFW_SYSTEM_MODE)();
+    u32 sm = m ? *m : read_sysmode_direct();
+#else
+    u32 sm = read_sysmode_direct();
+#endif
+    return (sm == 2u || sm == 3u) ? 0u : 1u;
+}
+
+u32 scope_get(void) {
+    struct scope_state *s = STATE();
+    ensure_labels();
+    u32 st = s->staged;
+    s->gets++;
+    if (st) return st - 1u;
+    u32 m = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+    return (m <= WF_MODE_MAX) ? m : 0u;
+}
+
+void scope_set(u32 raw) {
+    ensure_labels();
+    if (raw <= WF_MODE_MAX) STATE()->staged = raw + 1u;
+}
+
+/* leaf +0x88: PURE ATOMIC MODE COMMIT — ZERO pthread_create, ZERO dlsym, ZERO DMM, ZERO syscalls! */
+u32 scope_commit(u32 alias) {
+    struct scope_state *s = STATE();
+    ensure_labels();
+    u32 target = 99u;
+    for (u32 k = 0u; k < SCOPE_NMODES; k++) {
+        if (SCOPE_ALIASES[k] == alias) target = k;
+    }
+    s->staged = 0u;
+    s->commits++;
+    if (target > WF_MODE_MAX) {
+        s->last_err = 2u;
+        return 0u;
+    }
+
+    u32 prev = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+    if (prev != target) {
+        __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
+        s->front_mode        = 0u;
+        s->front_is_rgba4444 = 0u;
+        s->drawn_seq         = 0u;
+        s->consec_fail       = 0u;
+        s->last_cap_prc_cnt  = 0u;
+        s->vph_probe_div     = 0u;
+        s->diag_probe_div    = 0u;
+        s->og_probe_div      = 0u;
+        if (s->scope_was_drawn) {
+            s->clear_ticks = 2u;
+        }
+    }
+    s->spawn_cooldown = 0u;
+    __atomic_store_n(&s->mode, target, __ATOMIC_RELEASE);
+    s->last = target;
+    return 1u;
+}

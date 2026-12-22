@@ -1,0 +1,563 @@
+"""Read-only 1-session Level 36 live RAM telemetry dumper for all 12 Wave 10-16.1 PB modules.
+
+Writes ZERO bytes to camera RAM (Level 36 helpers contain 0 pwrite64 calls).
+Automatically clears any stale result file left on the camera RAM disk from a prior apply/telemetry run.
+Uses a dedicated Level-36 read-only TelemetryAdapter (matching apply_a7cii_suite._run_telemetry_all)
+so all 11/11 checks execute in ONE USB session regardless of whether each module's Level 36 verdict is
+APPLIED, READY, PARTLY APPLIED, or NOT READY.
+Decodes Wave 14/14.1 CP-reload error codes (OG_ERR_CP_RELOADED = 19, XPAN_ERR_CP_RELOADED = 12),
+Film Rolls error codes + dw[15] 0xE0000000 preflight diagnostic bitfield (err == 8), Wave 15 Focus Rack /
+Frame Guides / RAM MLUT / Cinema Lab / Film Recipes telemetry, and full dw[] status.
+"""
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def _resolve_mod_root() -> Path:
+    env_root = os.environ.get("A7CII_MOD_ROOT")
+    if env_root:
+        return Path(env_root).resolve()
+    here = Path(__file__).resolve().parent
+    for cand in (here, *here.parents, Path.cwd().resolve()):
+        if (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    return here
+
+
+MOD_ROOT = _resolve_mod_root()
+KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+
+TELEMETRY_DESIGNS = [
+    "og_menu_c2_v1",
+    "ff60p_menu_c2_v1",
+    "dsqmenu_c2_v2",
+    "mlut_ram_c2_v1",
+    "focus_rack_c2_v1",
+    "frame_guides_c2_v1",
+    "scope_osd_c2_v1",
+    "xpan_stills_c2_v1",
+    "film_rolls_c2_v1",
+    "stills_fx_c2_v1",
+    "pixel_shift_c2_v1",
+    "cinema_lab_label_c2_v1",
+    "film_recipes_c2_v1",
+]
+
+OG_ERR_NAMES = {
+    0:  "OG_ERR_OK",
+    1:  "OG_ERR_NOTSTILL",
+    2:  "OG_ERR_BADARG",
+    3:  "OG_ERR_DLSYM",
+    4:  "OG_ERR_ALLOC",
+    5:  "OG_ERR_DEVMEM",
+    6:  "OG_ERR_LIBMPR",
+    7:  "OG_ERR_DESYNC",
+    8:  "OG_ERR_SPLIT0",
+    9:  "OG_ERR_SPLIT1",
+    10: "OG_ERR_SMALL",
+    11: "OG_ERR_DRVCHAIN",
+    12: "OG_ERR_DRVDATA",
+    13: "OG_ERR_AVGUARD",
+    14: "OG_ERR_AVDATA",
+    15: "OG_ERR_LCDGUARD",
+    16: "OG_ERR_LCDDATA",
+    17: "OG_ERR_WRITE",
+    18: "OG_ERR_ROLLBACK",
+    19: "OG_ERR_CP_RELOADED (CP cold-reloaded after power-switch/APO; self-healed to Off 16:9 — re-apply suite over USB)",
+}
+
+XPAN_ERR_NAMES = {
+    0:  "XPAN_ERR_OK",
+    1:  "XPAN_ERR_BADMODE",
+    2:  "XPAN_ERR_BADARG",
+    3:  "XPAN_ERR_DLSYM",
+    4:  "XPAN_ERR_ALLOC",
+    5:  "XPAN_ERR_DEVMEM",
+    6:  "XPAN_ERR_HOOKGUARD",
+    7:  "XPAN_ERR_CAVEGUARD",
+    8:  "XPAN_ERR_REGGUARD",
+    9:  "XPAN_ERR_PREVGUARD",
+    10: "XPAN_ERR_WRITE",
+    11: "XPAN_ERR_ROLLBACK",
+    12: "XPAN_ERR_CP_RELOADED (CP cold-reloaded after power-switch/APO; self-healed to Off — re-apply suite over USB)",
+}
+
+FILM_ERR_NAMES = {
+    0:  "FILM_ERR_OK",
+    1:  "FILM_ERR_BADMODE",
+    2:  "FILM_ERR_BADARG",
+    3:  "FILM_ERR_DLSYM",
+    4:  "FILM_ERR_ALLOC",
+    5:  "FILM_ERR_DEVMEM",
+    6:  "FILM_ERR_RECORDING",
+    7:  "FILM_ERR_GATE_PRE",
+    8:  "FILM_ERR_PREFLIGHT",
+    9:  "FILM_ERR_DMA_READ",
+    10: "FILM_ERR_WRITE",
+    11: "FILM_ERR_ROLLBACK",
+}
+
+FILM_ROLL_NAMES = {
+    0: "Stock Sony",
+    1: "Fuji/Ricoh 6",
+    2: "Kodak/Cine 6",
+}
+
+FF60P_ERR_NAMES = {
+    0:  "FF60_ERR_OK",
+    1:  "FF60_ERR_BAD_ALIAS",
+    2:  "FF60_ERR_REC_ACTIVE",
+    3:  "FF60_ERR_NO_DRV",
+    4:  "FF60_ERR_NO_SENCORE",
+    5:  "FF60_ERR_DMM_ALLOC",
+    6:  "FF60_ERR_DMA_RD",
+    7:  "FF60_ERR_DMA_WR",
+    8:  "FF60_ERR_VERIFY",
+    9:  "FF60_ERR_BUSY",
+    10: "FF60_ERR_UNSUP_PROF (loaded 0x0820 driver has <3 profiles; use --lab-ff60p for 3:2 / 2.4:1)",
+}
+
+FF60P_MODE_NAMES = {
+    0: "Off (Stock S35)",
+    1: "FF 60p 16:9",
+    2: "FF 60p 3:2 OG",
+    3: "FF 60p 2.4:1",
+}
+
+FF60P_KIND_NAMES = {
+    0: "unprobed/none",
+    1: "ModeB_PAL50",
+    2: "ModeC_Gate2B_3prof",
+    3: "Gate1_or_Gate2A_1prof",
+    4: "Gate2F_8Lane_Native0821_or_Gate2E_DualCore3504",
+}
+
+MLUT_ERR_NAMES = {
+    0:  "MLUT_ERR_OK",
+    1:  "MLUT_ERR_BADARG",
+    2:  "MLUT_ERR_EMPTY_SLOT",
+    3:  "MLUT_ERR_POOL_ALLOC",
+    4:  "MLUT_ERR_DMM_ALLOC",
+    5:  "MLUT_ERR_DMM_COPY",
+    6:  "MLUT_ERR_IPC",
+    7:  "MLUT_ERR_SD_OPEN",
+    8:  "MLUT_ERR_SD_EMPTY",
+    9:  "MLUT_ERR_GUARD",
+    10: "MLUT_ERR_BADMODE",
+}
+
+MLUT_MODE_NAMES = {
+    0:  "Off (Stock)",
+    1:  "Sony S-709",
+    2:  "EL Zone S-Log3 (60fps Built-in)",
+    3:  "ARRI False Color (60fps Built-in)",
+    4:  "Kodak 2383 D65 (60fps Built-in)",
+    5:  "Clean Cine 709 (60fps Built-in)",
+    6:  "Tri-X B&W Print (60fps Built-in)",
+    **{7 + i: f"RAM #{i + 1}" for i in range(16)},
+    23: "Import SD *.cube",
+}
+
+SCOPE_MODE_NAMES = {
+    0: "Off",
+    1: "Waveform",
+    2: "Vectorscope",
+    3: "Histogram",
+    4: "False Color",
+    5: "IRE Spectrum",
+    6: "RGB Parade",
+    7: "Traffic Light",
+    8: "WF + Traffic",
+    9: "EL Zone S-Log3",
+    10: "Astro Night Red",
+}
+
+STILLS_FX_MODE_NAMES = {
+    0: "Off",
+    1: "35mm Fine",
+    2: "35mm Classic 400",
+    3: "35mm 800T+Halo",
+    4: "Double Exposure",
+    5: "Anamorphic 1.33x",
+    6: "Anamorphic 1.6x",
+    7: "Live Composite",
+    8: "Gallery Frame",
+}
+
+PS_ERR_NAMES = {
+    0: "PS_ERR_OK",
+    1: "PS_ERR_NO_BASE",
+    2: "PS_ERR_MAP_COUNT",
+    3: "PS_ERR_MAP_BADLEN",
+    4: "PS_ERR_MAP_VERIFY",
+    5: "PS_ERR_TREE_COUNT",
+    6: "PS_ERR_TREE_BADACT",
+    7: "PS_ERR_TREE_VERIFY",
+    8: "PS_ERR_TREE_OVF",
+    9: "PS_ERR_PROLOGUE",
+}
+
+# Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
+FILM_REGIONS = (
+    (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
+    (0x00E08790, 3456, "GamTblData SH Photo + FL/VV2/IN/SH Movie"),
+    (0x01108D98,   56, "GamDir[5..6] FL2/FL3 Photo"),
+    (0x01108EB0,   56, "GamDir[15..16] FL2/FL3 Movie"),
+    (0x01794DB3,    2, "CC1 Photo idx FL2/FL3"),
+    (0x01794DC8,    2, "CC1 Movie idx FL2/FL3"),
+    (0x01795000,  512, "CC1 banks 8..15 (FL/IN/SH/VV2)"),
+    (0x01795380,  256, "CC1 banks 22..25 (FL2/FL3)"),
+    (0x01796249,    2, "BLK13 Photo idx FL2/FL3"),
+    (0x0179625E,    2, "BLK13 Movie idx FL2/FL3"),
+    (0x01797A90, 3072, "BLK13 banks 8..11 (FL/IN)"),
+    (0x01798690, 3072, "BLK13 banks 12..15 (SH/VV2)"),
+    (0x0179A490, 3072, "BLK13 banks 22..25 (FL2/FL3)"),
+    (0x0179B100, 3456, "FL2/FL3 GamTblData cave (BLK13 banks 26..30)"),
+)
+
+_HEX_WORD_RE = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def decode_err_code(design: str, err_code: int) -> str | None:
+    """Decode Wave 14/14.1 telemetry dw[6] error codes for og_menu, xpan_stills, and film_rolls."""
+    if design in ("og_menu_c2_v1", "og_menu_pal_c2_v1"):
+        return OG_ERR_NAMES.get(err_code, f"OG_ERR_UNKNOWN({err_code})")
+    if design == "xpan_stills_c2_v1":
+        return XPAN_ERR_NAMES.get(err_code, f"XPAN_ERR_UNKNOWN({err_code})")
+    if design == "film_rolls_c2_v1":
+        return FILM_ERR_NAMES.get(err_code, f"FILM_ERR_UNKNOWN({err_code})")
+    if design == "ff60p_menu_c2_v1":
+        return FF60P_ERR_NAMES.get(err_code, f"FF60_ERR_UNKNOWN({err_code})")
+    if design == "mlut_ram_c2_v1":
+        return MLUT_ERR_NAMES.get(err_code, f"MLUT_ERR_UNKNOWN({err_code})")
+    return None
+
+
+def decode_film_preflight_diag(dw15: int) -> str | None:
+    """Decode Wave 14.1 film_rolls_c2_v1 dw[15] (d->rec_raw) preflight diagnostic word on FILM_ERR_PREFLIGHT (err==8).
+
+    Bitfield (film_rolls_block.c do_switch_inner):
+      0xE0000000 | (fail_reg << 24) | ((diff_off & 0xfff) << 12) | ((flags & 0xf) << 8) | got_byte
+      where flags = ((cand & 3) << 2) | ((pp_zero & 1) << 1) | (exp_byte != 0)
+    """
+    if (dw15 & 0xF0000000) != 0xE0000000:
+        return None
+    reg = (dw15 >> 24) & 0xF
+    diff_off = (dw15 >> 12) & 0xFFF
+    flags = (dw15 >> 8) & 0xF
+    got_byte = dw15 & 0xFF
+    cand = (flags >> 2) & 0x3
+    pp_zero = (flags >> 1) & 0x1
+    exp_nonzero = flags & 0x1
+    cand_name = FILM_ROLL_NAMES.get(cand, f"roll={cand}")
+    if reg < len(FILM_REGIONS):
+        base, rlen, rdesc = FILM_REGIONS[reg]
+        cp_va = base + diff_off
+        loc = f"reg={reg} ({rdesc}, base=0x{base:08x}, len={rlen}) +0x{diff_off:03x} -> CP 0x{cp_va:08x}"
+    else:
+        loc = f"reg={reg} (OUT_OF_RANGE) +0x{diff_off:03x}"
+    return (
+        f"decoded dw[15] preflight diag=0x{dw15:08x}: {loc}; "
+        f"pass0_cand={cand} ({cand_name}), pp_zero={pp_zero}, exp_nonzero={exp_nonzero}, got_byte=0x{got_byte:02x}"
+    )
+
+
+def decode_telemetry_text(design: str, text: str) -> list[str]:
+    """Parse dw[0..17] from a Level 36 readcheck_result.txt and emit decoded annotations."""
+    dw: dict[int, int] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        m_single = re.match(r"^dw\[(\d+)\]\s*=\s*(0x[0-9a-fA-F]+|\d+)", s)
+        if m_single:
+            dw[int(m_single.group(1))] = int(m_single.group(2), 0)
+            continue
+        m_range = re.match(r"^dw\[(\d+)\.\.(\d+)\]\s*:\s*(.*)$", s)
+        if m_range:
+            start = int(m_range.group(1))
+            for off, tok in enumerate(_HEX_WORD_RE.findall(m_range.group(3))):
+                dw[start + off] = int(tok, 16)
+            continue
+        if s.startswith("data words:"):
+            # Example: "data words: staged=0x... gets=0x... ... err=0x13 ..." or positional hex words
+            named = re.findall(r"([a-zA-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", s)
+            if named:
+                for k, v in named:
+                    if k == "err":
+                        dw[6] = int(v, 0)
+                    elif k == "rec_raw":
+                        dw[15] = int(v, 0)
+            else:
+                for idx, tok in enumerate(_HEX_WORD_RE.findall(s)):
+                    dw[idx] = int(tok, 16)
+    notes: list[str] = []
+    if 6 in dw:
+        decoded = decode_err_code(design, dw[6])
+        if decoded is not None:
+            notes.append(f"decoded dw[6] err={dw[6]} (0x{dw[6]:x}): {decoded}")
+    if design == "film_rolls_c2_v1" and 15 in dw:
+        if dw.get(6) == 8:
+            pf = decode_film_preflight_diag(dw[15])
+            if pf is not None:
+                notes.append(pf)
+            else:
+                notes.append(f"dw[15] rec_raw=0x{dw[15]:08x} (no 0xE0000000 preflight tag)")
+        elif dw.get(6) == 6:
+            notes.append(f"decoded dw[15] recording status raw={dw[15]} (0x{dw[15]:x})")
+    if design == "ff60p_menu_c2_v1" and 9 in dw:
+        cm = dw.get(9, 1)
+        dk_raw = dw.get(12, 0)
+        dk, np_cnt = dk_raw & 0xFF, (dk_raw >> 8) & 0xFF
+        notes.append(
+            f"decoded ff60p_menu: mode={cm} ({FF60P_MODE_NAMES.get(cm, '?')}), "
+            f"drv_kind={dk} ({FF60P_KIND_NAMES.get(dk, '?')}), nprof={np_cnt}, "
+            f"cp_reg=0x{dw.get(13, 0):08x}, ok={dw.get(10, 0)}, fail={dw.get(11, 0)}, toasts={dw.get(15, 0)}"
+        )
+    if design == "scope_osd_c2_v1" and 3 in dw:
+        sm = dw.get(3, 0)
+        notes.append(
+            f"decoded scope_osd: mode={sm} ({SCOPE_MODE_NAMES.get(sm, '?')}), "
+            f"staged={dw.get(0, 0)}, gets={dw.get(1, 0)}, commits={dw.get(2, 0)}"
+        )
+    if design == "stills_fx_c2_v1" and 6 in dw:
+        xm = dw.get(6, 0)
+        notes.append(
+            f"decoded stills_fx: mode={xm} ({STILLS_FX_MODE_NAMES.get(xm, '?')}), "
+            f"shots={dw.get(7, 0)}, armed/stack={dw.get(8, 0)}, last_err={dw.get(9, 0)}, ms={dw.get(10, 0)}"
+        )
+    if design == "mlut_ram_c2_v1" and 8 in dw:
+        mm = dw.get(8, 0)
+        notes.append(
+            f"decoded mlut_ram v2: active_mode={mm} ({MLUT_MODE_NAMES.get(mm, '?')}), "
+            f"valid_mask=0x{dw.get(9, 0):04x}, ok={dw.get(10, 0)}, fail={dw.get(11, 0)}, "
+            f"load_hits={dw.get(12, 0)}, ck_cycles={dw.get(14, 0)}, sd_imports={dw.get(15, 0)}, ipc_err={dw.get(17, 0)}"
+        )
+    if design == "pixel_shift_c2_v1" and 4 in dw:
+        neuter_ok = dw.get(4, 0)
+        neuter_err = dw.get(5, 0)
+        notes.append(
+            f"decoded pixel_shift: neuter_ok={neuter_ok} ({PS_ERR_NAMES.get(neuter_err, '?')}), "
+            f"map_zeroed={dw.get(6, 0)}/10, tree_zeroed={dw.get(7, 0)}/20, "
+            f"avail_leaf={dw.get(12, 0)}, raw_avail=0x{dw.get(13, 0):08x}, "
+            f"commits={dw.get(2, 0)}, ok={dw.get(10, 0)}, refused={dw.get(11, 0)}, toasts={dw.get(15, 0)}"
+        )
+    return notes
+
+
+def make_telemetry_adapter(osn, R, c, name: str):
+    """Build a read-only Level 36 DesignAdapter that accepts every complete L36 verdict
+    (APPLIED / READY / PARTLY APPLIED / NOT READY) so all 11 checks run in ONE USB session.
+    """
+    class _TelemetryAdapter(osn.DesignAdapter):
+        def judge(self, step, facts):
+            if not facts.get("complete"):
+                return False, "the camera gave no complete result", False
+            if step[0] == 36:
+                f = facts.get(step[3]) or {}
+                verdict = f.get("verdict")
+                if verdict:
+                    return True, f"verdict {verdict}", False
+                return False, "missing level 36 verdict", False
+            return super().judge(step, facts)
+
+    return _TelemetryAdapter(R, c, name=name)
+
+
+def print_telemetry_summary(folder: Path, steps: list, step_entries: list | None = None) -> None:
+    """Print extracted telemetry lines + decoded annotations for every step in `folder`."""
+    done_txt = ""
+    if step_entries is not None:
+        n_ok = sum(1 for e in step_entries if e.get("ok"))
+        done_txt = f", {n_ok}/{len(steps)} completed"
+    print(f"\n=== LIVE TELEMETRY SUMMARY ({folder.name}{done_txt}) ===")
+    for i, st in enumerate(steps, 1):
+        d = st[1]
+        status = ""
+        if step_entries is not None and i - 1 < len(step_entries):
+            status = f" -> {step_entries[i - 1].get('text', '')}"
+        rf = folder / f"{d}_readcheck_result.txt"
+        print(f"\n--- [{i}/{len(steps)}] {d}{status} ---")
+        if rf.is_file():
+            raw = rf.read_text("utf-8", "replace")
+            for line in raw.splitlines():
+                if any(k in line for k in ("verdict", "block", "data words", "dw[", "scope ", "frame_guides:", "focus state:", "mlut ", "label", "sites:", "not stock", "!!", "tree ")):
+                    if not line.strip().startswith("not stock:"):
+                        print(" ", line)
+            for note in decode_telemetry_text(d, raw):
+                print("  >>>", note)
+        else:
+            print("  (result file not saved)")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--pal", action="store_true", help="Check og_menu_pal_c2_v1 instead of og_menu_c2_v1")
+    ap.add_argument("--clear-result", default=None, help="Explicit 64-hex SHA-256 of stale result file on camera RAM disk")
+    ap.add_argument("--selftest", action="store_true", help="Verify offline & simulated-camera checks (no USB)")
+    ap.add_argument("--go", action="store_true", help="Read live Level 36 telemetry from camera in ONE USB session")
+    args = ap.parse_args()
+
+    here_dir = Path(__file__).resolve().parent
+    if (here_dir / "apply_a7cii_suite.py").is_file():
+        sys.path.insert(0, str(here_dir))
+    sys.path.insert(0, str(MOD_ROOT))
+    import apply_a7cii_suite as SUITE
+    SUITE.ensure_custom_copied()
+
+    sys.path.insert(0, str(KIT_CT6))
+    os.chdir(str(KIT_CT6.parents[1]))
+    import c2_level_run as P
+    import open_gate_apply_c2 as OG
+
+    for k, sha in SUITE.CUSTOM_PINS.items():
+        P.PINS[k] = sha
+
+    family = "PAL" if args.pal else "NTSC"
+    designs = list(TELEMETRY_DESIGNS)
+    if args.pal:
+        designs[0] = "og_menu_pal_c2_v1"
+
+    steps = [
+        (36, d, SUITE.CUSTOM_PINS[(36, d)], "level3638", f"Read-only Level 36 live telemetry: {d}")
+        for d in designs
+    ]
+    OG.check_libraries(steps)
+
+    print(f"Read-only Level 36 telemetry plan ({family}, {len(steps)} checks in ONE USB session, 0 RAM writes):")
+    for i, (lv, d, sha, _, what) in enumerate(steps, 1):
+        print(f"  {i:2d}. L{lv} {d:22s} [{sha[:12]}...] - {what}")
+
+    c, R, osn = OG.one_session_modules()
+    ad = make_telemetry_adapter(osn, R, c, name=f"telemetry_{family.lower()}_{len(steps)}checks")
+    libs = osn.libraries(steps, ad)
+
+    if args.selftest:
+        # 1. Verify Wave 14/14.1 telemetry decoders (OG CP-reload, XPAN CP-reload, Film Rolls dw[15] 0xE0000000 preflight diag)
+        og_notes = decode_telemetry_text("og_menu_c2_v1", "dw[6..11]: 0x00000013 0x00000002 0x00000241 0x00000000 0x00000001 0x00000000")
+        assert og_notes and "OG_ERR_CP_RELOADED" in og_notes[0], f"OG decoder failed: {og_notes}"
+        xp_notes = decode_telemetry_text("xpan_stills_c2_v1", "dw[6..11]: 0x0000000c 0x00000002 0x000005fb 0x00000001 0x00000002 0x00000001")
+        assert xp_notes and "XPAN_ERR_CP_RELOADED" in xp_notes[0], f"XPAN decoder failed: {xp_notes}"
+        fr_text = (
+            "dw[6..11]:  0x00000008 0x00000002 0x000005ff 0x00000001 0x00000000 0x00000001\n"
+            "dw[12..17]: 0x00000000 0x00000000 0x00000000 0xe6100174 0x00000000 0x00000000\n"
+        )
+        fr_notes = decode_telemetry_text("film_rolls_c2_v1", fr_text)
+        assert len(fr_notes) == 2 and "FILM_ERR_PREFLIGHT" in fr_notes[0], f"Film Rolls err decoder failed: {fr_notes}"
+        assert (
+            "reg=6" in fr_notes[1]
+            and "0x01795100" in fr_notes[1]
+            and "+0x100" in fr_notes[1]
+            and "pass0_cand=0 (Stock Sony)" in fr_notes[1]
+            and "pp_zero=0" in fr_notes[1]
+            and "exp_nonzero=1" in fr_notes[1]
+            and "got_byte=0x74" in fr_notes[1]
+        ), f"Film Rolls dw[15] preflight decoder failed: {fr_notes}"
+        # Verify non-zero cand & pp_zero decoding (reg=13, off=0x040, cand=2 Kodak/Cine 6, pp_zero=1, exp_nonzero=0, got=0xaa -> 0xed040aaa)
+        fr2 = decode_film_preflight_diag(0xED040AAA)
+        assert fr2 and "reg=13" in fr2 and "0x0179b140" in fr2 and "pass0_cand=2 (Kodak/Cine 6)" in fr2 and "pp_zero=1" in fr2 and "exp_nonzero=0" in fr2 and "got_byte=0xaa" in fr2, f"fr2={fr2}"
+        # Verify err==0 emits no bogus preflight decode
+        fr_ok = decode_telemetry_text("film_rolls_c2_v1", "dw[6..11]: 0x00000000 0x00000002 0x000005ff 0x00000001 0x00000001 0x00000000\ndw[12..17]: 0x00000000 0x00000000 0x00000001 0x00000000 0x00000000 0x00000000")
+        assert len(fr_ok) == 1 and "FILM_ERR_OK" in fr_ok[0], f"fr_ok={fr_ok}"
+        # Verify Wave 16.1 ff60p_menu_c2_v1 decoder
+        ff_notes = decode_telemetry_text(
+            "ff60p_menu_c2_v1",
+            "dw[6..11]:  0x0000000a 0x00000003 0x00000d03 0x00000001 0x00000002 0x00000001\n"
+            "dw[12..17]: 0x00000103 0x00000000 0x00000000 0x00000003 0x00000000 0x00000000\n",
+        )
+        assert len(ff_notes) == 2 and "FF60_ERR_UNSUP_PROF" in ff_notes[0] and "Gate1_or_Gate2A_1prof" in ff_notes[1] and "nprof=1" in ff_notes[1], f"ff_notes={ff_notes}"
+        # Verify Wave 17 scope_osd (11 modes) & stills_fx (9 modes) decoders
+        sc_notes = decode_telemetry_text("scope_osd_c2_v1", "dw[0..5]: 0x00000009 0x00000010 0x00000003 0x00000009 0x00000001 0x01000100")
+        assert sc_notes and "EL Zone S-Log3" in sc_notes[0], f"sc_notes={sc_notes}"
+        sc_red = decode_telemetry_text("scope_osd_c2_v1", "dw[0..5]: 0x0000000a 0x00000010 0x00000004 0x0000000a 0x00000001 0x01000100")
+        assert sc_red and "Astro Night Red" in sc_red[0], f"sc_red={sc_red}"
+        sfx_lc = decode_telemetry_text("stills_fx_c2_v1", "dw[6..11]: 0x00000007 0x00000005 0x00000004 0x00000000 0x00000320 0x00000000")
+        assert sfx_lc and "Live Composite" in sfx_lc[0] and "armed/stack=4" in sfx_lc[0], f"sfx_lc={sfx_lc}"
+        sfx_gf = decode_telemetry_text("stills_fx_c2_v1", "dw[6..11]: 0x00000008 0x00000002 0x00000000 0x00000000 0x000000fa 0x00000000")
+        assert sfx_gf and "Gallery Frame" in sfx_gf[0], f"sfx_gf={sfx_gf}"
+        # Verify Wave 19 mlut_ram_c2_v1 v2 (5 zero-USB built-ins + 16 RAM slots) decoder
+        ml_notes = decode_telemetry_text(
+            "mlut_ram_c2_v1",
+            "data words: 0x00000002 0x00000010 0x00000003 0x00000002 0x00000001 0x01000001 "
+            "0x00000000 0x00000003 0x00000002 0x00000005 0x00000003 0x00000000 "
+            "0x00000004 0x00000000 0x00000002 0x00000001 0x00000000 0x00000000",
+        )
+        assert len(ml_notes) == 2 and "MLUT_ERR_OK" in ml_notes[0] and "EL Zone S-Log3" in ml_notes[1] and "valid_mask=0x0005" in ml_notes[1], f"ml_notes={ml_notes}"
+        # Verify Wave 21.3 pixel_shift_c2_v1 decoder
+        ps_notes = decode_telemetry_text(
+            "pixel_shift_c2_v1",
+            "data words: 0x00000000 0x00000005 0x00000002 0x000003e1 0x00000001 0x00000000 "
+            "0x0000000a 0x00000014 0x00000002 0x00000001 0x00000002 0x00000000 "
+            "0x00000000 0x00000000 0x00000003 0x00000002",
+        )
+        assert len(ps_notes) == 1 and "neuter_ok=1 (PS_ERR_OK)" in ps_notes[0] and "map_zeroed=10/10" in ps_notes[0] and "tree_zeroed=20/20" in ps_notes[0], f"ps_notes={ps_notes}"
+
+        # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
+        for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):
+            ok, txt, hard = ad.judge(steps[0], {"complete": True, "level3638": {"verdict": v}})
+            assert ok and not hard and v in txt, f"TelemetryAdapter failed on {v}: {(ok, txt, hard)}"
+        ok, _, _ = ad.judge(steps[0], {"complete": True, "level3638": {"verdict": None}})
+        assert not ok, "TelemetryAdapter must reject missing verdict (None)"
+        ok, _, _ = ad.judge(steps[0], {"complete": True, "level3638": {"verdict": ""}})
+        assert not ok, "TelemetryAdapter must reject empty verdict"
+        ok, _, _ = ad.judge(steps[0], {"complete": False, "level3638": {"verdict": "APPLIED"}})
+        assert not ok, "TelemetryAdapter must reject incomplete result"
+
+        # 3. Verify offline checks + full 11/11 one-session simulated-camera selftest!
+        for st in steps:
+            ad.prepare(st)
+            ad.offline_checks(st, libs[ad.key(st)])
+            print(f"PASS  offline_checks: L{st[0]} {st[1]}")
+        good, bad = osn.selftest(steps, libs, ad)
+        for line in good:
+            print("PASS  " + line)
+        for line in bad:
+            print("FAIL  " + line)
+        if bad:
+            raise SystemExit("TELEMETRY ONE-SESSION SELFTEST FAILED")
+        print("PASS  Level 36 TelemetryAdapter verified (accepts APPLIED / READY / PARTLY APPLIED / NOT READY; rejects incomplete/None).")
+        print("PASS  Wave 14.1 telemetry decoders verified (OG_ERR_CP_RELOADED=19, XPAN_ERR_CP_RELOADED=12, FILM_ERR_PREFLIGHT=8 + dw[15] 0xE0000000).")
+        print(f"ALL {len(steps)} LEVEL 36 TELEMETRY LIBRARIES VERIFIED READ-ONLY, OFFLINE-CLEAN, AND 1-SESSION {len(steps)}/{len(steps)} PASS.")
+        return
+
+    if not args.go:
+        print("\nDry check complete. Pass --go to read live camera telemetry in one USB session (or --selftest to verify).")
+        return
+
+    clear = args.clear_result or OG.last_result_sha()
+    if clear:
+        print(f"Auto-clearing prior RAM-disk result file: {clear[:16]}...")
+    try:
+        ready = OG.wait_for_drive(first=True)
+    except KeyboardInterrupt:
+        ready = False
+    if not ready:
+        raise SystemExit("STOPPED: the camera did not show as a USB drive. Nothing was sent.")
+
+    res = osn.run_live(
+        steps,
+        libs,
+        ad,
+        P.FIRMWARE,
+        first_clear=clear,
+        record={"which": "dump_wave10_telemetry", "family": family, "model": P.MODEL},
+    )
+    rec = res.get("one_session") or {}
+    folder = Path(res["folder"]) if res.get("folder") else None
+    if folder is None or not folder.is_dir():
+        cam_priv = KIT_CT6.parents[1] / "camera_private"
+        sessions = sorted(cam_priv.glob("CT6_*"), key=lambda p: p.stat().st_mtime)
+        folder = sessions[-1] if sessions else None
+
+    if folder is not None and folder.is_dir():
+        print_telemetry_summary(folder, steps, rec.get("steps"))
+    else:
+        print("WARNING: no telemetry session folder found.")
+
+    if rec.get("done") != len(steps):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

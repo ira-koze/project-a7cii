@@ -1,0 +1,178 @@
+# Project a7C II — Open-Source Cinema Lab & Research Suite (`ILCE-7CM2`, Ver. `2.01`)
+
+> **Live Research Monograph & Interactive Architecture Site:** [**`https://ira-koze.github.io/project-a7cii/`**](https://ira-koze.github.io/project-a7cii/) *(source in [`docs/site/`](docs/site/), auto-deployed via GitHub Actions Pages)*
+>
+> **Flagship Desktop App — Cinema Lab Studio Hub:** Launch [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for live USB camera status (`054C:0E8A` / `054C:0336`), modular feature toggles, optional **No-Battery-Pull Suspend-to-RAM CP Wake-Heal**, live SSE terminal logs, 640×480 screen capture, and drag-and-drop `.cube` 3D MLUT pushing!
+>
+> **Full Waves 1 → 23 Roadmap:** Read [`ROADMAP.md`](ROADMAP.md) or open the offline interactive hub [`docs/roadmap.html`](docs/roadmap.html).
+
+> **Disclaimer, Clean-Room Policy & Safety Guarantees**
+>
+> Use at your own risk. **Project a7C II** (`ira-koze/project-a7cii`) is **100% educational, reproducible open-source research and original tooling** for the Sony **ILCE-7CM2 (a7C II)** running official firmware **Ver. 2.01**.
+>
+> - **Zero proprietary Sony assets:** This repository intentionally contains **no** Sony firmware (`BODYDATA.DAT`), decrypted binaries, decryption keys, compiled `.so`/`.exe`/`.o` blobs, firmware-derived headers, camera backups, or serial numbers. Obtain Sony's official Ver. `2.01` update file yourself and generate all local runtime artifacts offline.
+> - **100% volatile RAM-only (`0` NAND flash writes, `0` brick risk):** Every runtime module runs strictly in volatile camera LPDDR4 RAM via USB Service Mode — **zero NAND writes, zero `/usr/data` writes, zero mod NVRAM writes** (including fail-closed Zero-NVRAM Pixel Shift). Pulling the NP-FZ100 battery for 10–15 seconds returns executable camera memory to 100% stock.
+> - **Strict zero paid Sony commercial license exclusion (`0` `LICENSE_TYPE_*` bypasses):** All Sony commercial paid upgrade licenses (Custom Grid Line `LICENSE_TYPE_GRIDLINE`, DCI 4K 24.00p, paid 4K 120p `LICENSE_TYPE_4K120P`, Authenticity/C2PA `LICENSE_TYPE_AUTHENTICITY`, Volume Photography B2B/B2C, MPEG HD) are **strictly excluded** from research, documentation, and tooling.
+
+---
+
+## Target Hardware & Firmware
+
+| Parameter | Verified Value |
+| --- | --- |
+| **Model** | Sony ILCE-7CM2 (a7C II) |
+| **Firmware** | Ver. `2.01` (`BODYDATA.DAT`, `1,139,929,560` bytes) |
+| **Official Update SHA-256** | `eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31` |
+| **SoC / Sensor** | `CXD90057` (BIONZ XR: AP Cortex-A53 + CP Cortex-R5 + Imola2 Codec DSP) / `IMX710` 33 MP Full-Frame (`7008×4672`) |
+| **FDAT Model ID / Crypter** | `0x20030014` / `CXD90057_k8` |
+| **Product Class** | `PRODUCT_MODEL_PP` (menu visibility column `9`; see [`docs/PRODUCT_CLASS.md`](docs/PRODUCT_CLASS.md)) |
+
+---
+
+## Cinema Lab Studio Hub — Modular Desktop Installer (`apps/studio_hub/`)
+
+The fastest way to configure, verify, and run Project a7C II is [**Cinema Lab Studio Hub**](apps/studio_hub/README.md) — a dark-cinema, loopback-only (`127.0.0.1`), zero-external-dependency local web/native desktop manager built purely on Python 3.10+ standard library:
+
+```bash
+python3 -B apps/studio_hub/launcher.py
+```
+
+```powershell
+python -B apps\studio_hub\launcher.py
+```
+
+- **Modular Unlocks & Presets:** Choose **Cinema Flagship (41 Steps)**, **Gate 1 Proven Baseline**, **Menus & Tools Only**, or **Custom Build** with categorized toggles across *Sensor & Video*, *Cinema Ergonomics*, *Monitoring & Optics*, and *Color & Stills* + automatic conflict guards.
+- **Optional "No-Battery-Pull" CP Wake-Heal (`--wake-heal`):** Opt-in RAM-only Suspend-to-RAM CP Wake-Heal keeps Open Gate, FF 4K 60p, De-Squeeze, Cine EI, and XPAN alive across Power OFF→ON and Auto-Sleep without writing to NAND — or toggle OFF for classic cold-boot reset behavior.
+- **One-Click Actions + Synced CLI:** Offline Selftest (`0 USB`), 1-Session USB Apply, Read-Only L36 Telemetry Check, Safe Put-Back, Live `640×480` Camera Screen Grabber, and drag-and-drop `17³`/`33³` `.cube` 3D MLUT USB Pusher (`0` flash writes).
+- **Additional Platforms:** Also includes an unrooted **Android USB-C OTG** Kotlin app, **Local Wi-Fi USB Bridge** (incl. $15 Pi Zero 2 W), and **SwiftUI iOS/iPadOS** companion — see [`apps/README.md`](apps/README.md).
+
+---
+
+## Master Feature Matrix (Waves 1–23)
+
+### Working, Hardware-Proven & Software-Verified Capabilities
+
+| Feature | Status | Modules (`cpapp` / `av-cam` / `libmpr` / `appFw`) | Camera Navigation / Technical Summary |
+| --- | --- | --- | --- |
+| **Wave 23A `"Never Lost"` Cinema UX + 16-Child Cinema Lab Hub + `UXMB` v1 + `W23-P1` Fix (`--mode multi --lab-ff60p-2f`, 41 steps)** | **Verified in Automated AArch64 Visual UI CI (`14/14` visual, `301/301` safe-zone, `41/41` NTSC/PAL)** | `xpan_stills_c2_v1`, `cinema_lab_label_c2_v1`, `focus_rack_c2_v1`, `ff60p_menu_c2_v1`, `cp_wake_heal[_pal]_c2_v1`, `pixel_shift_c2_v1`, `mlut_ram_c2_v1`, `film_recipes_c2_v1`, `film_rolls_c2_v1` | **Pure-Stock 0 px rule** when overrides are OFF; dedicated **`Cinema HUD`** leaf (`didx=0x281`, `0x05ab8790`: `Active Mods` / `Mods + Optics` / `Full Pro HUD` w/ Zone D3 ARRI Focus Tape / `Toasts Only` / `Off`); **64-glyph UTF-8 font** + **4-slot CAS priority `UXMB` v1 toast bus** (`+0xDA0`); **4-dock non-overlapping Focus Rack (`C0..C3`) with physical meters (`1.2M..3.8M`)**; fixed FF60 v2 peer discovery & Wake-Heal accents (`TEAL`/`GOLD`); **`W23-P1` 4-word prologue fix** restoring `10/10` Film Recipes & `ST->FL` Film Roll Auto-Activate alongside `fx3_pack_c2_v3`; **16-child Cinema Lab** (adding `Cinema HUD` #14 & `Pixel Shift` #15) with F-11 dynamic standalone compaction. ([Wave 23 UX Craft](docs/WAVE23_CINEMA_UX_CRAFT.md) · [Wave 23 UI CI](docs/WAVE23_QEMU_UI_CI.md)) |
+| **Gate 2G v2 100.00% Full-Frame 4K 50p/60p (`16:9` / `3:2 OG` / `2.40:1`) + Imola2 `2CORE_ESRAM_SPEED` + RAM-Only CP Wake-Heal** | **16:9 60p PROVEN ON SILICON (`C4208.MP4`: 37.54 s, 2,250 fr, 0 drops) · 3:2 OG 60p & Wake-Heal Bench-Ready** | `ff60p_2f_8lane_c2_v1`, `ff60p_menu_c2_v1`, `cp_wake_heal[_pal]_c2_v1`, `og_multi_cp[_pal]_w15_c2_v1`, `og_multi_file[_pal]_w15_c2_v1` | Native-`0x0821` 8-lane Dual-Core 100.00% FF 4K 50p/60p (`3504×1972` 16:9 / `3504×2328` 3:2 OG / `2.40:1`, `T_ro = 12.41 ms`, RDC6 64-px aligned `dw = -576`, Stock `0x0880` CamDev `4336×2438`, Default-OFF until toggled in Cinema Lab), Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) + HEVC/AVC Level 6.0 (`0xB4`/`0x3C`) for `3840×2560 @ 60p`, and optional `--wake-heal` LZSS pool restoring all 7 CP modules across Suspend-to-RAM (`8/8` ARMv7-R Silicon Oracle, `41/41` QEMU smoke). ([Wave 15–21 Details](docs/WAVE15_CINEMA_LAB_AND_FF60P.md)) |
+| **100% Volatile Zero-NVRAM Native Sony Pixel Shift Multi Shooting (`4/16-Shot`)** | **Software-Verified / Bench-Ready (Wave 21.3)** | `pixel_shift_c2_v1` *(L36/37/38, `--no-pixel-shift`)* | Unlocks native stock `TRINITY` (`PID 0x40ee`, `cap_mode=0x17`, `0` `LICENSE_TYPE_*`) `Pixel Shift Multi Shoot.` (`MID 0x130`, 4/16-shot + 18 intervals) in both `Drive Mode` and `Cinema Lab` slot #15 with fail-closed Zero-NVRAM guard neutralizing all 5 Backup keys across `10/10` hash maps + `20/20` RB-trees. |
+| **Wave 22 Opt-In Lab R&D: Non-Licensed 100% FF `2×2`-Binned `2.40:1` CinemaScope `3840×1600 @ 119.88p / 100.00p` (`--mode menus-only --lab-scope120p`)** | **Opt-In Lab R&D (33 steps, actively under silicon debug)** | `scope120p_cp_c2_v1`, `scope120p_file_c2_v1` | Strictly upgrades **FREE** stock `XAVC S HD 120p/100p` (**0 `LICENSE_TYPE_4K120P`** touches) into `3504×1460` V-ROI (`T_ro = 7.94 ms` NTSC / `7.92 ms` PAL) -> `4336×1806` LRC -> `3840×1600` Imola2 `2CORE_ESRAM_SPEED` AVC High L6.0. Leaves S35 HD `60p` 100% stock (`4/4` Oracle `A–P`, `33/33` QEMU). |
+| **Wave 23 Research Blueprints & Clean-Room Prototypes** | **Audited & Prototyped (Wave 23)** | [`tools/src/live_halation_neon.{h,c}`](tools/src/live_halation_neon.c), [`tools/src/waveform_fc_core_v4.{h,c}`](tools/src/waveform_fc_core_v4.c), [`tools/src/mlut_scope_peer_v3.h`](tools/src/mlut_scope_peer_v3.h) | **(1)** **28/28 IMX710 Silicon Envelope** proving `1080p 3:2 @ 50/60/100p PAL` Strong Go ([`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md)); **(2)** **Zero-Lag 60fps Scopes v4** (`1.91×–3.47×` NEON speedup + Tier A 0.0 ms HW IPSX False Color/ELZ + Waves 1–20 polish, [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md)); **(3)** **Live Video Grain & NEON Halation** (`4.89 ms` 494-insn ARM64 NEON PoC + BIONZ XR `MBL`/`NADD`/`Imola2 --tune grain` map, [`WAVE23_LIVE_VIDEO_GRAIN_HALATION.md`](docs/WAVE23_LIVE_VIDEO_GRAIN_HALATION.md)); **(4)** **No-Go Reclaim** (live CP `TimeshiftQueueController`, `Spot XS/XL`, `Auto:1/2`, [`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md)); **(5)** **FX3/a7V/Fujifilm Parity Gems** ([`WAVE23_PARITY_GEMS.md`](docs/WAVE23_PARITY_GEMS.md)); **(6)** **6 Zero-Cave Frontier Blueprints** (Hardware Bulb Intervalometer, Optical Focus Stacker, ARRI Textures, SD Speed Bench, Cinema Slate + TC, 1-Tap ETTR, [`WAVE23_UNHEARD_OF_FRONTIER.md`](docs/WAVE23_UNHEARD_OF_FRONTIER.md)). |
+| **11-Mode Zero-Ghosting ARM64 NEON Cinema Scopes OSD v3 + Dual-Aspect Frame Guides, NEON Matte & 23-Grid Composition Atlas** | **PROVEN ON SILICON (Wave 19)** | `scope_osd_c2_v1` v3, `frame_guides_c2_v1` v3, `xpan_stills_c2_v1` | `Cinema Lab -> Cinema Scopes` (`Off / Waveform / Vectorscope / Histogram / False Color / IRE Spectrum / RGB Parade / Traffic Light / Zebra+Focus / EL Zone S-Log3 / 650nm Astro Night Red`, `0 px` HUD collision), 12 Frame Guides, 6 NEON Mattes, 23 fixed-point Composition Grids (`didx=0x166`), and `Cinema HUD` optics/telemetry (paid Sony Custom Grid Lines `5..8` strictly untouched). |
+| **Zero-Lag 60fps Hardware 3D-MLUT v2 (5 Procedural IPSX LUTs + 16-Slot Volatile RAM `.cube` Pool)** | **PROVEN ON SILICON (Wave 19)** | `mlut_ram_c2_v1` v2 + `tools/push_mlut_cube.py` & `tools/ipsx_cube_compiler.py` | `Cinema Lab -> Monitor LUT` (`didx=0x263`): **5 zero-USB instant procedural `20³` IPSX hardware 3D MLUTs** (`EL Zone S-Log3`, `ARRI False Color`, `Kodak 2383 D65`, `Clean Cine 709`, `Tri-X B&W`) + 16-slot volatile `mmap` `33³` `.cube` pool (`0` `/usr/data/lut` flash writes, `0` NVRAM) + SD import & USB push. |
+| **9 Atomic Fuji/Leica/Kodak Film Recipes & 12-Look Photo==Movie Film Rolls** | **PROVEN ON SILICON (Wave 14–23A)** | `film_recipes_c2_v1`, `film_rolls_c2_v1` | `Cinema Lab -> Film Recipes` (9 atomic Film Roll + WB Shift + Creative Look + Stills FX presets, `W23-P1` fixed `10/10`!) & `Film Roll (CL)` (12 calibrated looks across 14 verified CP regions with `1.00×` Photo==Movie parity, `0` NVRAM). |
+| **1:1 Punch-In + Guided Physical-Meter `A↔B` Focus Rack** | **PROVEN ON SILICON (Wave 15–23A)** | `focus_rack_c2_v1` | `Cinema Lab -> Focus Rack A-B` (`didx=0x25e`) + Movie Custom Key: numbered `1. Set Point A / 2. Set Point B / 3. Pull A<->B / 1:1 Focus Check` with 5 eased durations (`1.0s..8.0s` + Snap AF), live physical meter marks (`1.2M..3.8M`), and 4-dock non-overlapping progress track (`0` NVRAM). |
+| **Auto-Safe Multi-Res Open Gate (`4K 3:2`, `4K 2.4:1`, `5.7K 3:2`, `5.7K 2.4:1`, `6.9K 2.4:1`, `1080p 3:2`, Beyond-5.7K PAL)** | **PROVEN ON SILICON (Waves 3–14)** | `og_multi_*`, `dmmwb4688`, `outsz2560_safe`, `og57*`, `ogan69*`, `play2560_c2_v2`, `avdec_og_c2_v2`, `play57proxy_c2_v2` | Live 6-mode in-camera switcher (`--mode multi`, `0` NVRAM) + single-mode profiles; `30/50/60/120p`, S&Q, Time-Lapse & Proxy auto-fall back to stock `16:9`; universal in-camera playback + Cave 2 cross-codec Proxy Playback Redirect v2 (`0` aspect flicker, Gyroflow `NonRealTimeMeta` intact). ([Details](docs/OPEN_GATE_ARCHITECTURE.md)) |
+| **Shutter Angle v22, True Dual-CPU Cine EI v4 (`ISO 800/3200`), Cinema Pro Pack (11 Gems), Frontier Pack, FX3 Pack v3, Big6 v2, Main Control v2, Universal De-Squeeze v2, Focus Map `45/45`, Full-Gate Markers, XPAN Stills, Sub-Second DCT Stills FX, 14 Sleepers & Battery `%` Fix** | **PROVEN ON SILICON (Waves 5–14)** | `shutter_dial_c2_v22`, `cineei_{cp,ui}`, `cinema_pro_pack`, `frontier_cinema`, `fx3_pack_c2_v3`, `big6_*`, `main_control_c2_v2`, `evffill`/`dsqmenu`, `focusmap_og`, `markers_og`, `xpan_*`, `stills_fx`, `sleeper_pack`, `battery_ui` | Full cinema ergonomics suite: deterministic `180° <-> 1/50` Shutter Angle, zero-banding Dual-ISO Cine EI, 12-slot Playback Fn, Big6 Home Screen, `4K Pro Bitrate` (`--pro-bitrate`) & NTSC 30p HEVC (`--hevc30`), universal EVF/LCD/HDMI De-Squeeze, edge-to-edge `45/45` Focus Map, full OG/Scope Shooting Markers & free Grid Lines `1..4`, XPAN `65:24`/`2.35:1` stills, Direct-DCT 35mm grain (`~0.75 s`) + hybrid NEON halation, and 3rd-party battery `%` restore. ([Cinema Features](docs/CINEMA_FEATURES.md) · [Wave 10–14](docs/WAVE10_FEATURES_AND_QEMU.md)) |
+| **60fps Zero-Patch False Color Display LUTs** | **Ready (100% Stock Compatible)** | [`luts/`](luts/) (`33³` `.cube`) | Copy `luts/a7cii_FalseColor_SLOG3.cube` or `REC709.cube` to `PRIVATE/SONY/PRO/LUT/` → `Manage User LUTs` → `Display LUT = On`. Works even on 100% stock firmware! |
+
+---
+
+### Honest Binary No-Gos & Silicon Limits (Documented with Disassembly Proof)
+
+We publish negative findings with the exact same rigor as working features — see [`docs/HONEST_NO_GOS_AND_LIMITS.md`](docs/HONEST_NO_GOS_AND_LIMITS.md) and [`docs/WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md):
+
+- **`1080p 3:2` @ `119.88p` NTSC (`0x0ae0`):** Hard IMX710 silicon ceiling (`1722` rows @ `H=356` min = `8.515 ms` / `117.4 fps` max < `119.88p`). *(By contrast, Wave 23 proved `1080p 3:2` @ `50p / 59.94p / 100p PAL` all pass with `+1.48..+11.48 ms` positive margin!)*
+- **Composite RAW NR (`0x133/135`) & 16-bit HDMI RAW (`0x44a/44b`):** Compiled out across both AP and CP in Ver. `2.01`.
+- **Re-Audited in Wave 23 ([`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md)):** While stock IPC stubs are compiled out for Pre-Capture (`0x119`), Spot `XS/XL`, Custom AF (`W×H`), and `Auto:1/2`, Wave 23 discovered live CP `TimeshiftQueueController`, writable AF window tables, and proximity timers opening future RAM-only reclaim paths.
+- **Physical Ceilings:** 8K video (`IMX710` is `7008×4672`), S&Q 240p, e-Shutter `> 1/8000s`, 240Hz EVF, e-Front Curtain Off, REC Tally Lamp, and Fan Control are physically absent from the a7C II chassis/sensor.
+- **Paid Commercial Licenses (`LICENSE_TYPE_*`):** **Strictly excluded** (`LICENSE_TYPE_GRIDLINE`, `LICENSE_TYPE_4K120P`, `LICENSE_TYPE_AUTHENTICITY`, `B2B/B2C/MPEG_HD` — zero touches anywhere).
+
+---
+
+## Quick-Start: 1-Session USB CLI Usage (`tools/apply_a7cii_suite.py`)
+
+Prefer a visual interface? Run `python -B apps/studio_hub/launcher.py` (see above). For CLI usage, all selected steps apply in **one single USB connection**:
+
+1. Cold-boot the camera (battery out 10–15 s if previously loaded), set top dial to **STILLS**, set `Setup -> USB -> USB Connection Mode = Mass Storage`, and plug in USB-C.
+2. Always run `--selftest` offline first (zero USB traffic), then pass `--go`:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --selftest  # 41-step Flagship + Wake-Heal offline check
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --go        # Apply 41-step Flagship in ONE USB session
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                    # Flagship without Wake-Heal (classic battery-pull reset)
+python -B tools\apply_a7cii_suite.py --mode multi --pal --wake-heal --go                 # PAL 25p/50p Flagship + Wake-Heal (41 steps)
+python -B tools\apply_a7cii_suite.py --mode menus-only --go                              # Cinema Lab UX, Scopes, MLUTs & Pixel Shift only (Stock 16:9)
+python -B tools\apply_a7cii_suite.py --telemetry all --go                                # Read-only L36 telemetry check (0 RAM writes)
+python -B tools\push_mlut_cube.py --cube <file.cube> --slot 1 --go                       # Single-shot volatile RAM .cube MLUT push (0 flash writes)
+```
+
+```bash
+# macOS / Linux (identical flags)
+python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --selftest
+python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --go
+python3 -B tools/apply_a7cii_suite.py --mode multi --pal --go
+python3 -B tools/apply_a7cii_suite.py --mode 4k --pro-bitrate --go
+python3 -B tools/apply_a7cii_suite.py --mode 5.7k --si-hevc --go
+python3 -B tools/apply_a7cii_suite.py --mode 6.9k --go
+python3 -B tools/apply_a7cii_suite.py --telemetry all --go
+```
+
+- **Opt-In Flags:** `--wake-heal` (RAM-only Suspend-to-RAM CP Wake-Heal), `--lab-ff60p-2f` (Gate 2G v2 100% FF 4K 50p/60p), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 4K 30p 4:2:2 10-bit HEVC), `--hevc25` (PAL 4K 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--lab-scope120p` (Wave 22 Lab R&D `menus-only`), `--pal --lab-pal50-ff`.
+- **Opt-Out Flags:** `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`.
+- **Before USB re-apply, Put-Back, or shooting stock:** Revert `Log Shooting` from `Cine EI` to `Off`/`Flexible ISO` (Tier 1C native NVRAM safety note — see [`docs/TROUBLESHOOTING_AND_PERSISTENCE.md`](docs/TROUBLESHOOTING_AND_PERSISTENCE.md)), or pull the battery for 10–15 s.
+
+---
+
+## Repository Layout
+
+```text
+.github/workflows/pages.yml         # Automated GitHub Actions deployment for docs/site -> GitHub Pages
+apps/
+  studio_hub/                       # Flagship Cinema Lab Studio Hub (zero-dep web/desktop manager, Wake-Heal toggle, SSE logs, .cube pusher)
+  desktop/                          # Lightweight tkinter desktop loader & PyInstaller build scripts
+  android/                          # Unrooted Android Kotlin USB-C OTG Compose app (CBW/CSW + guarded Jiritsu)
+  bridge/                           # Localhost-default HTTP+SSE USB Bridge (Mac/Win/$15 Pi Zero 2 W) + security tests
+  ios-companion/                    # Native SwiftUI iOS/iPadOS companion app + honest USBDriverKit roadmap
+  PROTOCOL_SPEC.md                  # Exact USB MSC (054C:0E8A) -> Service Mode (054C:0336) -> Jiritsu wire spec
+  README.md                         # Cross-platform apps index
+docs/
+  site/                             # Live GitHub Pages monograph site (https://ira-koze.github.io/project-a7cii/) + verify_site.py
+  WAVE23_SILICON_ENVELOPE.md        # Wave 23: 28/28 IMX710 readout & Imola2 envelope audit (1080p 3:2 50/60/100p Strong Go)
+  WAVE23_CINEMA_UX_CRAFT.md         # Wave 23A: "Never Lost" UX, UXMB v1 toast bus, 64-glyph font, Cinema HUD & 301/301 safe-zone proof
+  WAVE23_QEMU_UI_CI.md              # Wave 23 & 23A: Automated WSL2 AArch64 Visual UI CI (42/42 + 14/14 visual renders, W23-P1 proof)
+  WAVE23_LOWLAT_SCOPES_AND_POLISH.md # Wave 23B: Zero-Lag 60fps Scopes v4 (1.91x-3.47x NEON) & Waves 1-20 deep polish
+  WAVE23_LIVE_VIDEO_GRAIN_HALATION.md # Wave 23: Live Video Film Grain, BIONZ XR MBL/NADD map & 4.89 ms NEON Halation PoC
+  WAVE23_RECLAIM_BLUEPRINTS.md      # Wave 23: Forensic No-Go reclaim (CP TimeshiftQueueController, Spot XS/XL, Custom AF, Auto:1/2)
+  WAVE23_PARITY_GEMS.md             # Wave 23: FX3/FX6/a7V/Fujifilm parity gems & non-licensed firmware discoveries
+  WAVE23_UNHEARD_OF_FRONTIER.md     # Wave 23: Top 6 zero-cave frontier blueprints (Bulb Intervalometer, Focus Stacker, ARRI Textures, etc.)
+  WAVE15_CINEMA_LAB_AND_FF60P.md    # Waves 15-21: Cinema Lab Hub, 23-Grid Atlas, HW 3D MLUTs, Focus Rack, Gate 2G FF 4K 60p
+  WAVE10_FEATURES_AND_QEMU.md       # Waves 10-14: De-Squeeze v2, Film Rolls, XPAN, Stills FX, Markers, Focus Map, QEMU harness
+  OPEN_GATE_ARCHITECTURE.md         # IMX710 math, 3-CPU auto-safe 4K/5.7K/6.9K resolvers, 6-mode switcher, Proxy v2
+  CINEMA_FEATURES.md                # Shutter Angle v22, Dual-CPU Cine EI v4, FX3 Pack v3, Big6, Main Control v2
+  HONEST_NO_GOS_AND_LIMITS.md       # Binary disassembly proofs for every No-Go, silicon limit, and 0-paid-license policy
+  MEMORY_MAP_AND_VERIFICATION.md    # Exact appFw/libmpr/cpapp cave maps, .rela.dyn ASLR checks, 5-layer verification pyramid
+  TROUBLESHOOTING_AND_PERSISTENCE.md # Recovery, USB Service Mode, NVRAM vs Volatile RAM matrix
+  roadmap.html                      # Self-contained zero-CDN offline interactive roadmap
+luts/                               # Zero-patch 60fps 33^3 False Color .cube Display LUTs (S-Log3 & Rec.709)
+tools/
+  apply_a7cii_suite.py              # 1-session RAM-only USB launcher & selftest harness
+  push_mlut_cube.py                 # Single-shot volatile RAM .cube MLUT USB pusher (0 flash writes)
+  ipsx_cube_compiler.py             # Bit-exact 17^3/33^3 .cube -> Sony IPSX 3D LUT binary compiler
+  audit_all_collisions.py           # Global multi-profile firmware truth, DMA span & .rela.dyn ASLR auditor
+  verify_all_modes.py               # Capstone cave check + simulated-camera selftest + conflict guard matrix
+  qemu_smoke/                       # WSL2 qemu-aarch64 smoke harness (apply -> re-apply -> L36 -> reverse Put-Back)
+  builders/                         # Reproducible Python builders (ziglang + Capstone)
+  src/                              # Original freestanding ARM64 / ARMv7-R C, ASM, and linker scripts
+  tests/                            # Pure-C host unit tests (-O2 -Wall -Wextra -Werror)
+scripts/                            # Read-only backup, PTP snapshot, BKID & feature-manager analysis scripts
+evidence/                           # Sanitized ILCE-7CM2 Ver. 2.01 BKID, feature-manager & Jiritsu metadata JSONs
+```
+
+---
+
+## Credits & Acknowledgments
+
+Project a7C II stands on the shoulders of the open-source Sony camera reverse-engineering community. Sincere gratitude to every researcher and project that laid the foundations for this work:
+
+- [**ArcaneLantern (`ArcaneLantern/a7cii-open-gate-test`)**](https://github.com/ArcaneLantern/a7cii-open-gate-test) — Foundational a7C II RAM-only Open Gate architecture, one-session USB Jiritsu loader design, sensor/DMM/scaler groundwork, and De-Squeeze architecture.
+- [**Léo Genot (`leogenot/sony-a7m4-custom-firmware-open-gate`)**](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate) & [**`sony-a7iv-feature-research`**](https://github.com/leogenot/sony-a7iv-feature-research) — Pioneering Sony 3:2 Open Gate research, ELF/BKID analysis methodology, MIT-licensed research template, and documentation clarity.
+- [**QAQLeonard (`QAQLeonard/a7c2-tools`)**](https://github.com/QAQLeonard/a7c2-tools) — Custom Film Rolls and Creative Look color-table research on the a7C II platform inspiring our Photo==Movie photochemical color engine.
+- [**chocotan (`chocotan/a7c2-qemu`)**](https://github.com/chocotan/a7c2-qemu) — Full-system Sony ILCE-7CM2 QEMU emulation research and Ver. `2.01` asset pinning powering our Layer 2 verification readiness.
+- [**xyzhangxin (`xyzhangxin/sony-a6700-powerful`)**](https://github.com/xyzhangxin/sony-a6700-powerful) — Modern BIONZ XR reverse-engineering research and cross-body feature discoveries across Sony's latest mirrorless cameras.
+- [**David Buchanan (`DavidBuchanan314/ILCE-7M4-RE`)**](https://github.com/DavidBuchanan314/ILCE-7M4-RE) & [**`fwtool.py`**](https://github.com/DavidBuchanan314/fwtool.py/tree/a7iv) — BIONZ XR low-level reverse engineering, recovery research, and modern Sony firmware extraction tooling.
+- [**ma1co & Contributors (`ma1co/Sony-PMCA-RE`)**](https://github.com/ma1co/Sony-PMCA-RE) — Foundational Sony camera reverse-engineering ecosystem, USB Service Mode transport, Jiritsu tooling, and `fwtool.py`.
+- [**solo-south / `a7c2unlocked`**](https://a7c2unlocked.com) — Community inspiration and shared exploration of what the Sony a7C II platform is capable of achieving.
+- [**soralis0912 (`soralis0912/sony-a7cii-feature-research`)**](https://github.com/soralis0912/sony-a7cii-feature-research) — Initial ILCE-7CM2 Ver. `2.01` `PRODUCT_MODEL_PP` confirmation, BKID extraction, and `CXD90057_k8` `fwtool.py` support.

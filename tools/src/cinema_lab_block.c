@@ -1,0 +1,179 @@
+/*
+ * cinema_lab_block.c — Wave 15.1 Track A: Unified "Cinema Lab" Hub PIC Labelizer Block
+ *                      (installed into Container 0x008 +0x20 cond() @ 0x05acd2e8)
+ * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
+ *
+ * Strictly 100% RAM-Only, 0 NVRAM, 0 RX cave, 0 ADRP, 0 ARMv8.1 LSE, 0 .data/.bss/.got/.rela.
+ * Synthesizes crisp runtime 0x01xxxxxx text IDs via libObj.so ResourceManager::makeText:
+ *   - "Cinema Lab"             -> 0x051dfbc4 (Tab 0 G01 title) & 0x05acd2c8 (Container 0x008 title)
+ *   - "All Cinema & Film Mods" -> 0x05acd2cc (Container 0x008 help)
+ *
+ * Wave 15.2 upgrade: 13 children (wires Master 23-Grid Composition Atlas Leaf 3: didx=0x166, leaf_va=0x05a86b50).
+ */
+
+#ifndef HOST_TEST
+typedef unsigned long      u64;
+#else
+typedef unsigned long long u64;
+#endif
+typedef unsigned int       u32;
+typedef unsigned short     u16;
+typedef unsigned char      u8;
+
+typedef void *(*dlsym_t)(void *handle, const char *name);
+typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+
+#ifndef CLAB_INLINE_HOST_POOL
+#include "cinema_lab_pool.h"
+#endif
+
+#define CLAB_N_CHILDREN 16u
+
+/* 64-byte Level 37 PIC block header at offset 0x00 of pb_block (matches readcheck.c & scope_osd ABI) */
+struct clab_hdr {
+    u32 magic, version;        /* +0x00: CLAB_MAGIC ('CLAB'), +0x04: 2 (Wave 15.1) */
+    u64 base;                  /* +0x08: appFw.so load base */
+    u64 data;                  /* +0x10: 4 KB RW anonymous data page */
+    u32 e_cond;                /* +0x18: 0x40 (clab_cond) */
+    u32 n_children;            /* +0x1c: 13 */
+    u32 pad[8];                /* +0x20..+0x3f */
+};
+
+_Static_assert(sizeof(struct clab_hdr) == 0x40u, "clab_hdr must be 64 bytes");
+
+/*
+ * First 6 u32 words match standard Level 36 dw[0..5] summary layout:
+ *   dw[0]: calls, dw[1]: ok_labels, dw[2]: retries, dw[3]: n_children, dw[4]: label_state, dw[5]: title_id
+ */
+struct clab_data {
+    volatile u32 calls;        /* dw[0] +0x00 */
+    volatile u32 ok_labels;    /* dw[1] +0x04 */
+    volatile u32 retries;      /* dw[2] +0x08 */
+    volatile u32 n_children;   /* dw[3] +0x0c */
+    volatile u32 label;        /* dw[4] +0x10: 0=uninit, 1=ok, 2=bad_libobj, 3=no_table, 4=bad_slot, 5=write_err, 9=busy */
+    volatile u32 label_id;     /* dw[5] +0x14: synthesized 0x01xxxxxx "Cinema Lab" text ID */
+    volatile u32 help_id;      /* dw[6] +0x18: synthesized 0x01xxxxxx help text ID */
+    volatile u32 pad;
+    u64 rec_title[2];          /* libObj mktext RecordPtr (16 B) */
+    u64 rec_help[2];           /* libObj mktext RecordPtr (16 B) */
+};
+
+_Static_assert(sizeof(struct clab_data) <= 4096u, "clab_data fits in 4 KB page");
+
+#ifndef HOST_TEST
+__attribute__((section(".text.0hdr"), used))
+static const volatile struct clab_hdr H = {
+    CLAB_MAGIC, 2u, 0UL, 0UL, 0x40u, CLAB_N_CHILDREN, { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
+};
+#define FN(type, addr) ((type)(H.base + (addr)))
+#define DATA() ((volatile struct clab_data *)H.data)
+
+static inline long sc1(long n, long a) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
+    return x0;
+}
+static inline long sc3(long n, long a, long b, long c) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+    return x0;
+}
+static inline long sc4(long n, long a, long b, long c, long d) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory", "cc");
+    return x0;
+}
+
+static int prologue_ok(u64 base, u64 off, const u32 *want, u32 n) {
+    const volatile u32 *p = (const volatile u32 *)(base + off);
+    for (u32 k = 0u; k < n; k++) {
+        if (p[k] != want[k]) return 0;
+    }
+    return 1;
+}
+
+__attribute__((noinline)) static u32 label_init_once(void) {
+    static const char s_inst[]  = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    static const char s_pm[]    __attribute__((aligned(8))) = "/proc/self/mem";
+    static const char s_title[] = "Cinema Lab";
+    static const char s_help[]  = "All Cinema & Film Mods";
+
+    volatile struct clab_data *d = DATA();
+    if (H.base < 0x10000UL) return 2u;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 2u;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000UL) {
+        /* Dynamic PLT GOT not yet linked (e.g. static mmap harness Phase 1) -> safe retry later */
+        d->retries++;
+        return 0u;
+    }
+
+    u64 a = (u64)FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
+    u64 lb = a - LIBOBJ_INST;
+    if (!a || (lb & 0xfffUL)) return 2u;
+    if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u) ||
+        !prologue_ok(lb, LIBOBJ_MKTEXT, G_MKTEXT, 8u)) return 2u;
+
+    u64 impl  = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
+    u64 table = impl ? *(const volatile u64 *)(impl + 0x20UL) : 0UL;
+    if (!table) {
+        /* ResourceManager not initialized yet (e.g., QEMU Phase 1) -> allow clean retry later! */
+        d->retries++;
+        return 0u;
+    }
+
+    u32 cur_g01   = *(const volatile u32 *)(H.base + CLAB_TAB0_G01_TITLE_VA);
+    u32 cur_ctit  = *(const volatile u32 *)(H.base + CLAB_CONT_TITLE_VA);
+    u32 cur_chelp = *(const volatile u32 *)(H.base + CLAB_CONT_HELP_VA);
+    if (!(cur_g01 == 0u || cur_g01 == CLAB_CONT_TITLE_STOCK || (cur_g01 >> 24u) == 1u)) return 4u;
+    if (!(cur_ctit == CLAB_CONT_TITLE_STOCK || (cur_ctit >> 24u) == 1u)) return 4u;
+    if (!(cur_chelp == CLAB_CONT_HELP_STOCK || (cur_chelp >> 24u) == 1u)) return 4u;
+
+    mktext_t mk = (mktext_t)(lb + LIBOBJ_MKTEXT);
+    int id_title = mk((void *)table, s_title, (void *)&d->rec_title[0]);
+    int id_help  = mk((void *)table, s_help,  (void *)&d->rec_help[0]);
+    if (id_title == -1 || ((u32)id_title >> 24u) != 1u ||
+        id_help  == -1 || ((u32)id_help  >> 24u) != 1u) {
+        return 3u;
+    }
+
+    long fd = sc3(56, -100, (long)s_pm, 2); /* O_RDWR */
+    if (fd < 0) return 5u;
+
+    volatile u32 vt = (u32)id_title;
+    volatile u32 vh = (u32)id_help;
+    u32 code = 1u;
+    if (sc4(68, fd, (long)&vt, 4, (long)(H.base + CLAB_TAB0_G01_TITLE_VA)) != 4 ||
+        sc4(68, fd, (long)&vt, 4, (long)(H.base + CLAB_CONT_TITLE_VA))     != 4 ||
+        sc4(68, fd, (long)&vh, 4, (long)(H.base + CLAB_CONT_HELP_VA))      != 4) {
+        code = 5u;
+    }
+    sc1(57, fd);
+    if (code == 1u) {
+        d->label_id = (u32)id_title;
+        d->help_id  = (u32)id_help;
+        d->ok_labels++;
+    }
+    return code;
+}
+#else
+extern struct clab_data g_clab_host_data;
+#define DATA() (&g_clab_host_data)
+extern u32 clab_host_label_init(void);
+static u32 label_init_once(void) { return clab_host_label_init(); }
+#endif
+
+/* Pinned at pb_block + 0x40 (.text.1cond): Container 0x008 +0x20 cond() -> always returns 1 (visible). */
+__attribute__((section(".text.1cond"), used))
+u32 clab_cond(void) {
+    volatile struct clab_data *d = DATA();
+    d->calls++;
+    d->n_children = CLAB_N_CHILDREN;
+    if (__atomic_load_n(&d->label, __ATOMIC_ACQUIRE) == 0u) {
+        u32 zero = 0u;
+        if (__atomic_compare_exchange_n(&d->label, &zero, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            u32 r = label_init_once();
+            __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
+        }
+    }
+    return 1u;
+}

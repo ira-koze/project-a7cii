@@ -1,0 +1,513 @@
+/*
+ * focus_rack_core.c — Pure Freestanding Fixed-Point Cinema Focus Rack S-Curve Controller,
+ *                     Safety Guard Engine & 1-Press Custom Key State Machine
+ *                     (focus_rack_c2_v1, Wave 15 Track 4)
+ *
+ * Included directly into both focus_rack_block.c (AArch64 PIC) and test_focus_rack_v1.c (host C).
+ * ZERO floating-point, ZERO libc calls, ZERO mutable globals, ZERO NVRAM.
+ */
+#include "focus_rack_core.h"
+
+/*
+ * Fixed-point Q16 Hermite S-curve: s(u) = 3u^2 - 2u^3, u in [0..65536].
+ * Single-rounding exact u64 proof:
+ *   u <= 65536 -> u^2 <= 2^32
+ *   term = 3*65536 - 2*u <= 196608 (< 2^18)
+ *   u^2 * term <= 8.44e14 (< 2^50 << 2^64, zero overflow!)
+ *   s = (u^2 * term + 2^31) >> 32  in [0..65536], exact symmetry s(u)+s(1-u)==65536!
+ */
+static u32 fr_hermite_q16(u32 u_q16) {
+    if (u_q16 == 0u) return 0u;
+    if (u_q16 >= 65536u) return 65536u;
+    u64 u = (u64)u_q16;
+    u64 num = u * u * (196608ULL - 2ULL * u);
+    u64 s = (num + (1ULL << 31u)) >> 32u;
+    if (s > 65536ULL) s = 65536ULL;
+    return (u32)s;
+}
+
+static u32 fr_scurve_eval(u32 start_pos, u32 target_pos, u32 elapsed_ms, u32 duration_ms) {
+    if (duration_ms == 0u || elapsed_ms >= duration_ms) return target_pos;
+    if (elapsed_ms == 0u) return start_pos;
+    u64 u64_q16 = ((u64)elapsed_ms * 65536ULL + (u64)(duration_ms >> 1u)) / (u64)duration_ms;
+    u32 u_q16 = (u64_q16 >= 65536ULL) ? 65536u : (u32)u64_q16;
+    u32 s_q16 = fr_hermite_q16(u_q16);
+    i64 delta = (i64)target_pos - (i64)start_pos;
+    i64 offset;
+    if (delta >= 0) {
+        offset = (i64)(((u64)delta * (u64)s_q16 + 32768ULL) >> 16u);
+    } else {
+        offset = -(i64)(((u64)(-delta) * (u64)s_q16 + 32768ULL) >> 16u);
+    }
+    i64 pos = (i64)start_pos + offset;
+    if (pos < 0) pos = 0;
+    if (pos > 0xFFFFFFFFLL) pos = 0xFFFFFFFFLL;
+    return (u32)pos;
+}
+
+static void fr_ctrl_init(struct fr_ctrl *c, u32 start_pos, u32 target_pos,
+                         u32 lens_id, u32 speed_idx) {
+    c->start_pos        = start_pos;
+    c->target_pos       = target_pos;
+    c->expected_lens_id = lens_id;
+    c->duration_ms      = fr_speed_duration_ms(speed_idx);
+    c->total_dist       = fr_abs_u32_diff(target_pos, start_pos);
+    c->travel_dir       = (target_pos > start_pos) ? 1 : ((target_pos < start_pos) ? -1 : 0);
+
+    u32 tol = c->total_dist / 500u;
+    if (tol < FR_MIN_SETTLE_TOL) tol = FR_MIN_SETTLE_TOL;
+    if (tol > FR_MAX_SETTLE_TOL) tol = FR_MAX_SETTLE_TOL;
+    c->settle_tol       = tol;
+
+    c->use_native       = (speed_idx == FR_SPEED_SNAP) ? 1u : 0u;
+    c->native_sent      = 0u;
+    c->native_fallback  = 0u;
+
+    c->elapsed_ms       = 0u;
+    c->tick_count       = 0u;
+    c->prev_pos         = start_pos;
+    c->has_prev         = 1u;
+    c->last_cmd_dir     = 0;
+    c->last_cmd_kind    = FR_CMD_NONE;
+    c->last_cmd_step    = 0u;
+    c->cont_running     = 0u;
+
+    /* Initial lens sensitivity estimate: ~2.0 counts/step (512 in Q8), refined online! */
+    u32 init_cps = 512u;
+    if (c->total_dist > 16000u)      init_cps = 2048u;
+    else if (c->total_dist > 4000u)  init_cps = 1024u;
+    else if (c->total_dist < 150u)   init_cps = 256u;
+    c->cps_q8           = init_cps;
+    c->peak_tick_delta  = 0u;
+
+    c->opp_ticks        = 0u;
+    c->stall_ticks      = 0u;
+    c->settle_ticks     = 0u;
+    c->best_rem         = c->total_dist;
+
+    c->status           = FR_STEP_RUNNING;
+    c->abort_reason     = FR_ERR_OK;
+    c->last_ref_pos     = (i32)start_pos;
+    c->last_err         = 0;
+}
+
+static void fr_emit_stop(struct fr_ctrl *c, struct fr_cmd *out, u32 status, u32 reason) {
+    out->kind      = FR_CMD_STOP;
+    out->dir       = 0;
+    out->step      = 0u;
+    out->speed     = 0u;
+    out->stop_cont = c->cont_running;
+    c->cont_running  = 0u;
+    c->last_cmd_dir  = 0;
+    c->last_cmd_kind = FR_CMD_STOP;
+    c->last_cmd_step = 0u;
+    c->status        = status;
+    c->abort_reason  = reason;
+}
+
+static u32 fr_ctrl_step(struct fr_ctrl *c, u32 meas_pos, u32 meas_lens_id,
+                        u32 read_err, u32 cancel_or_shutdown, u32 dt_ms,
+                        struct fr_cmd *out_cmd) {
+    out_cmd->kind      = FR_CMD_NONE;
+    out_cmd->dir       = 0;
+    out_cmd->step      = 0u;
+    out_cmd->speed     = 0u;
+    out_cmd->stop_cont = 0u;
+
+    /* 1. Cancel / shutdown guard (highest priority) */
+    if (cancel_or_shutdown != 0u) {
+        fr_emit_stop(c, out_cmd, FR_STEP_ABORT, cancel_or_shutdown);
+        return FR_STEP_ABORT;
+    }
+
+    /* 2. Non-AF / manual lens / IPC readback error guard */
+    if (read_err != 0u || meas_lens_id == 0u) {
+        fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_NO_LENS);
+        return FR_STEP_ABORT;
+    }
+
+    /* 3. Lens swap / detach guard via us_LensID */
+    if (c->expected_lens_id != 0u && meas_lens_id != c->expected_lens_id) {
+        fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_LENS_SWAP);
+        return FR_STEP_ABORT;
+    }
+
+    /* 4. Zero-distance trivial completion */
+    if (c->total_dist <= c->settle_tol || c->travel_dir == 0) {
+        fr_emit_stop(c, out_cmd, FR_STEP_DONE, FR_ERR_OK);
+        return FR_STEP_DONE;
+    }
+
+    /* Advance clock & compute measured single-tick delta */
+    if (dt_ms == 0u) dt_ms = FR_TICK_MS;
+    if (dt_ms > 250u) dt_ms = 250u;
+    c->elapsed_ms += dt_ms;
+    c->tick_count++;
+
+    i64 tick_delta = c->has_prev ? ((i64)meas_pos - (i64)c->prev_pos) : 0;
+    u64 abs_delta  = (u64)fr_abs_i64(tick_delta);
+
+    /*
+     * 5. Ironclad Manual Focus Ring Touch Detection:
+     *    - Case A: Motor commanded in direction d != 0, yet lens moved strongly OPPOSITE (-d)
+     *      (immune to 1-2 count encoder jitter; catches immediate human twist in 20-40 ms!).
+     *    - Case B: Motor coasting/idle (last_cmd_dir == 0, not native preset in flight),
+     *      yet lens moved significantly (>= coast_thresh) -> human twisted ring!
+     *    - Case C: Sudden huge single-tick velocity spike far above what our commanded step
+     *      can produce (ring spun fast in same direction!).
+     */
+    u32 soft_opp_thresh = c->total_dist / 80u;
+    if (soft_opp_thresh < 6u)  soft_opp_thresh = 6u;
+    if (soft_opp_thresh > 40u) soft_opp_thresh = 40u;
+
+    u32 hard_opp_thresh = c->total_dist / 32u;
+    if (hard_opp_thresh < 18u)  hard_opp_thresh = 18u;
+    if (hard_opp_thresh > 120u) hard_opp_thresh = 120u;
+
+    u32 coast_thresh = c->total_dist / 40u;
+    if (coast_thresh < 14u)  coast_thresh = 14u;
+    if (coast_thresh > 90u)  coast_thresh = 90u;
+
+    if (c->tick_count > 1u && c->has_prev) {
+        if (c->last_cmd_dir != 0) {
+            i64 along_cmd = tick_delta * (i64)c->last_cmd_dir;
+            if (along_cmd < -(i64)hard_opp_thresh) {
+                fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_RING_TOUCH);
+                return FR_STEP_ABORT;
+            }
+            if (along_cmd < -(i64)soft_opp_thresh) {
+                c->opp_ticks++;
+                if (c->opp_ticks >= 2u) {
+                    fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_RING_TOUCH);
+                    return FR_STEP_ABORT;
+                }
+            } else {
+                c->opp_ticks = 0u;
+            }
+
+            /* Velocity spike guard for non-native bounded steps */
+            if (!c->use_native && c->last_cmd_kind == FR_CMD_MF_STEP && c->last_cmd_step > 0u) {
+                u64 expected = ((u64)c->last_cmd_step * (u64)c->cps_q8) >> 8u;
+                u64 bound = expected * 5u;
+                if (c->peak_tick_delta > 0u && (u64)c->peak_tick_delta * 4u > bound) {
+                    bound = (u64)c->peak_tick_delta * 4u;
+                }
+                u64 min_bound = (u64)hard_opp_thresh * 3u;
+                if (min_bound < 120u) min_bound = 120u;
+                if (bound < min_bound) bound = min_bound;
+                /* Only trigger same-dir runaway after sensitivity has warmed up (>= 4 ticks) */
+                if (c->tick_count >= 5u && abs_delta > bound) {
+                    fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_RING_TOUCH);
+                    return FR_STEP_ABORT;
+                }
+            }
+        } else if (!c->use_native || !c->native_sent) {
+            /* Idle/coast tick (between steps on slow/ultra pulls): any sudden move = ring touch! */
+            if (abs_delta >= (u64)coast_thresh) {
+                fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_RING_TOUCH);
+                return FR_STEP_ABORT;
+            }
+            c->opp_ticks = 0u;
+        }
+    }
+
+    /* Update online lens sensitivity (EMA) when a normal MF_STEP produced forward motion */
+    if (!c->use_native && c->last_cmd_kind == FR_CMD_MF_STEP &&
+        c->last_cmd_step > 0u && c->last_cmd_dir != 0) {
+        i64 along = tick_delta * (i64)c->last_cmd_dir;
+        if (along > 0) {
+            u64 obs_q8 = ((u64)along << 8u) / (u64)c->last_cmd_step;
+            if (obs_q8 < 32ULL)     obs_q8 = 32ULL;      /* 0.125 counts/step floor */
+            if (obs_q8 > 262144ULL) obs_q8 = 262144ULL;  /* 1024 counts/step ceiling */
+            /* 3/4 old + 1/4 new EMA */
+            c->cps_q8 = (u32)(((u64)c->cps_q8 * 3ULL + obs_q8 + 2ULL) >> 2u);
+            if ((u32)along > c->peak_tick_delta) c->peak_tick_delta = (u32)along;
+        }
+    } else if (c->last_cmd_kind == FR_CMD_CONTINUOUS && c->last_cmd_dir != 0) {
+        i64 along = tick_delta * (i64)c->last_cmd_dir;
+        if (along > 0 && (u32)along > c->peak_tick_delta) {
+            c->peak_tick_delta = (u32)along;
+        }
+    }
+
+    c->prev_pos = meas_pos;
+    c->has_prev = 1u;
+
+    /* Remaining distance to final target */
+    i64 rem_signed = (i64)c->target_pos - (i64)meas_pos;
+    u32 rem_abs    = (u32)fr_abs_i64(rem_signed);
+
+    /* Progress / stall tracking */
+    if (rem_abs + 1u < c->best_rem) {
+        c->best_rem = rem_abs;
+        c->stall_ticks = 0u;
+    } else if (c->last_cmd_dir != 0 || (c->use_native && c->native_sent)) {
+        if (rem_abs > c->settle_tol) {
+            c->stall_ticks++;
+        }
+    }
+
+    /* 6. Native Sony PID 0x4175 Direct Preset Mode (SPEED_SNAP) with Automatic Universal Fallback */
+    if (c->use_native) {
+        if (!c->native_sent) {
+            c->native_sent   = 1u;
+            c->last_cmd_dir  = c->travel_dir;
+            c->last_cmd_kind = FR_CMD_NATIVE_PRESET;
+            c->last_cmd_step = 0u;
+            out_cmd->kind    = FR_CMD_NATIVE_PRESET;
+            out_cmd->dir     = c->travel_dir;
+            out_cmd->step    = c->target_pos;
+            out_cmd->speed   = 7u; /* fast native cinema preset */
+            return FR_STEP_RUNNING;
+        }
+        /* Settled at target? */
+        if (rem_abs <= c->settle_tol) {
+            c->settle_ticks++;
+            if (c->settle_ticks >= 2u || rem_abs == 0u) {
+                fr_emit_stop(c, out_cmd, FR_STEP_DONE, FR_ERR_OK);
+                return FR_STEP_DONE;
+            }
+            out_cmd->kind = FR_CMD_NONE;
+            return FR_STEP_RUNNING;
+        }
+        c->settle_ticks = 0u;
+        /* If 3rd-party lens ignored PID 0x4175 (no motion after FR_NATIVE_FALLBACK_MS),
+           seamlessly fall back to universal closed-loop S-curve! */
+        if (c->elapsed_ms >= FR_NATIVE_FALLBACK_MS &&
+            fr_abs_u32_diff(meas_pos, c->start_pos) <= c->settle_tol) {
+            c->use_native      = 0u;
+            c->native_fallback = 1u;
+            c->elapsed_ms      = 0u; /* restart smooth S-curve clock cleanly */
+            c->stall_ticks     = 0u;
+            c->start_pos       = meas_pos;
+            c->last_cmd_dir    = 0;
+            c->last_cmd_kind   = FR_CMD_NONE;
+            /* Fall through directly into universal S-curve below! */
+        } else if (c->stall_ticks >= FR_STALL_LIMIT_TICKS) {
+            fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_STALL);
+            return FR_STEP_ABORT;
+        } else if (c->elapsed_ms >= c->duration_ms + FR_HARD_TIMEOUT_PAD) {
+            fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_TIMEOUT);
+            return FR_STEP_ABORT;
+        } else {
+            out_cmd->kind = FR_CMD_NONE;
+            return FR_STEP_RUNNING;
+        }
+    }
+
+    /* 7. Hard Timeout & Stall Guards (Universal Closed-Loop S-Curve) */
+    if (c->elapsed_ms >= c->duration_ms + FR_HARD_TIMEOUT_PAD) {
+        if (rem_abs <= c->settle_tol * 2u) {
+            fr_emit_stop(c, out_cmd, FR_STEP_DONE, FR_ERR_OK);
+            return FR_STEP_DONE;
+        }
+        fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_TIMEOUT);
+        return FR_STEP_ABORT;
+    }
+    if (c->stall_ticks >= FR_STALL_LIMIT_TICKS) {
+        fr_emit_stop(c, out_cmd, FR_STEP_ABORT, FR_ERR_STALL);
+        return FR_STEP_ABORT;
+    }
+
+    /* 8. Compute Hermite S-Curve Reference Position p_ref(t) */
+    u32 ref_pos = fr_scurve_eval(c->start_pos, c->target_pos, c->elapsed_ms, c->duration_ms);
+    c->last_ref_pos = (i32)ref_pos;
+
+    /* Check completion once trajectory reached end AND lens is within settle_tol */
+    if (c->elapsed_ms >= c->duration_ms && rem_abs <= c->settle_tol) {
+        c->settle_ticks++;
+        if (c->settle_ticks >= 2u || rem_abs <= FR_MIN_SETTLE_TOL) {
+            fr_emit_stop(c, out_cmd, FR_STEP_DONE, FR_ERR_OK);
+            return FR_STEP_DONE;
+        }
+        /* Hold position while settling */
+        if (c->cont_running) {
+            out_cmd->kind      = FR_CMD_STOP;
+            out_cmd->stop_cont = 1u;
+            c->cont_running    = 0u;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_kind = FR_CMD_NONE;
+        c->last_cmd_step = 0u;
+        return FR_STEP_RUNNING;
+    }
+    c->settle_ticks = 0u;
+
+    /* Tracking error toward p_ref(t) (clamped never to overshoot target_pos!) */
+    i64 track_err = (i64)ref_pos - (i64)meas_pos;
+    c->last_err   = (track_err > 0x7FFFFFFFLL) ? 0x7FFFFFFF :
+                    ((track_err < -0x7FFFFFFFLL) ? -0x7FFFFFFF : (i32)track_err);
+
+    u32 abs_err = (u32)fr_abs_i64(track_err);
+    i32 err_dir = (track_err > 0) ? 1 : ((track_err < 0) ? -1 : 0);
+
+    /* Wait/coast cleanly if ahead of the S-curve (only correct overshoot if past target_pos!) */
+    if (err_dir == 0) {
+        if (c->cont_running) {
+            out_cmd->kind      = FR_CMD_STOP;
+            out_cmd->stop_cont = 1u;
+            c->cont_running    = 0u;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_kind = FR_CMD_NONE;
+        c->last_cmd_step = 0u;
+        return FR_STEP_RUNNING;
+    }
+
+    /* If we are slightly ahead of p_ref(t) along travel_dir (not yet past target_pos),
+       coast peacefully instead of reversing backwards (eliminates cinema focus jitter!). */
+    if (err_dir != c->travel_dir && (rem_signed * (i64)c->travel_dir) >= 0) {
+        if (c->cont_running) {
+            out_cmd->kind      = FR_CMD_STOP;
+            out_cmd->stop_cont = 1u;
+            c->cont_running    = 0u;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_kind = FR_CMD_NONE;
+        c->last_cmd_step = 0u;
+        return FR_STEP_RUNNING;
+    }
+
+    /* Small mid-trajectory deadband so ultra-slow curves pulse smoothly without chatter */
+    u32 step_one_counts = (c->cps_q8 + 128u) >> 8u;
+    if (step_one_counts < 1u) step_one_counts = 1u;
+    u32 micro_thresh = step_one_counts * 2u;
+    if (micro_thresh < c->settle_tol * 2u) micro_thresh = c->settle_tol * 2u;
+    if (micro_thresh < 6u) micro_thresh = 6u;
+
+    /* If mid-pull error is smaller than half a step and we haven't finished the curve yet, coast! */
+    if (c->elapsed_ms < c->duration_ms && abs_err < (c->settle_tol > 1u ? c->settle_tol : 1u)) {
+        if (c->cont_running) {
+            out_cmd->kind      = FR_CMD_STOP;
+            out_cmd->stop_cont = 1u;
+            c->cont_running    = 0u;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_kind = FR_CMD_NONE;
+        c->last_cmd_step = 0u;
+        return FR_STEP_RUNNING;
+    }
+
+    /* 9. 3-Tier Velocity-Bounded Drive Allocation:
+     *    Tier 1 (Fine Settle -> PID 0x40dd micro-step): near target or small error <= micro_thresh
+     *    Tier 2 (Proportional S-curve -> PID 0x4020 bounded step 1..FR_MAX_MF_STEP)
+     *    Tier 3 (Fast Long-Pull Cruise -> PID 0x4069 continuous drive when required step > FR_MAX_MF_STEP
+     *            and plenty of braking distance remains: rem_abs > 3 * step_one_counts * 16)
+     */
+    if (abs_err <= micro_thresh && rem_abs <= micro_thresh * 2u) {
+        out_cmd->stop_cont = c->cont_running;
+        c->cont_running    = 0u;
+        out_cmd->kind      = FR_CMD_MICRO_STEP;
+        out_cmd->dir       = err_dir;
+        out_cmd->step      = 1u;
+        c->last_cmd_dir    = err_dir;
+        c->last_cmd_kind   = FR_CMD_MICRO_STEP;
+        c->last_cmd_step   = 1u;
+        return FR_STEP_RUNNING;
+    }
+
+    /* Compute proportional step count from estimated lens sensitivity cps_q8 */
+    u64 req_steps = (((u64)abs_err << 8u) + (u64)(c->cps_q8 >> 1u)) / (u64)c->cps_q8;
+    if (req_steps < 1ULL) req_steps = 1ULL;
+
+    /* Velocity clamp: never exceed peak S-curve slope * 2.0 per tick (prevents slamming!) */
+    u32 total_ticks = c->duration_ms / FR_TICK_MS;
+    if (total_ticks < 10u) total_ticks = 10u;
+    /* Peak Hermite slope = 1.5 * total_dist / total_ticks; allow 2x headroom for catch-up */
+    u64 max_counts_tick = ((u64)c->total_dist * 3ULL) / (u64)total_ticks + (u64)step_one_counts * 2u + 8ULL;
+    u64 max_steps_vel   = ((max_counts_tick << 8u) + (u64)(c->cps_q8 - 1u)) / (u64)c->cps_q8;
+    if (max_steps_vel < 2ULL) max_steps_vel = 2ULL;
+    if (max_steps_vel > (u64)FR_MAX_MF_STEP) max_steps_vel = (u64)FR_MAX_MF_STEP;
+
+    /* Use PID 0x4069 continuous cruise ONLY when error demands > FR_MAX_MF_STEP AND far from target */
+    u64 cont_brake_dist = (u64)step_one_counts * 48ULL;
+    if (cont_brake_dist < (u64)c->settle_tol * 12ULL) cont_brake_dist = (u64)c->settle_tol * 12ULL;
+
+    if (req_steps > (u64)FR_MAX_MF_STEP && (u64)rem_abs > cont_brake_dist &&
+        c->elapsed_ms + 160u < c->duration_ms) {
+        out_cmd->kind      = FR_CMD_CONTINUOUS;
+        out_cmd->dir       = err_dir;
+        out_cmd->step      = 0u;
+        out_cmd->stop_cont = (c->cont_running && c->last_cmd_dir != err_dir) ? 1u : 0u;
+        c->cont_running    = 1u;
+        c->last_cmd_dir    = err_dir;
+        c->last_cmd_kind   = FR_CMD_CONTINUOUS;
+        c->last_cmd_step   = FR_MAX_MF_STEP;
+        return FR_STEP_RUNNING;
+    }
+
+    /* Standard proportional bounded PID 0x4020 MF step */
+    if (req_steps > max_steps_vel) req_steps = max_steps_vel;
+    if (req_steps > (u64)FR_MAX_MF_STEP) req_steps = (u64)FR_MAX_MF_STEP;
+    if (req_steps < 1ULL) req_steps = 1ULL;
+
+    out_cmd->stop_cont = c->cont_running;
+    c->cont_running    = 0u;
+    out_cmd->kind      = FR_CMD_MF_STEP;
+    out_cmd->dir       = err_dir;
+    out_cmd->step      = (u32)req_steps;
+    c->last_cmd_dir    = err_dir;
+    c->last_cmd_kind   = FR_CMD_MF_STEP;
+    c->last_cmd_step   = (u32)req_steps;
+    return FR_STEP_RUNNING;
+}
+
+/* =========================================================================
+ * Custom Key 1-Press State Machine & Mark Target Selector
+ * ========================================================================= */
+
+/* Decode live hold-progress stage: 0 = short tap (<600ms), 1 = 1:1 Punch-In (0.6..1.8s), 2 = Clear A/B (>=1.8s) */
+static u32 fr_ck_hold_stage(u64 held_ms) {
+    if (held_ms >= (u64)FR_CK_PUNCH_MAX_MS) return 2u;
+    if (held_ms >= (u64)FR_CK_TAP_MAX_MS)   return 1u;
+    return 0u;
+}
+
+static u32 fr_ck_on_press(struct fr_ck_state *ck, u64 now_ms, u32 rack_active) {
+    if (rack_active != 0u) {
+        ck->pressed         = 1u;
+        ck->press_ms        = now_ms;
+        ck->consumed_cancel = 1u;
+        return FR_CK_ACT_CANCEL_RACK;
+    }
+    /* Defensive auto-reset if a prior release event was ever dropped */
+    if (ck->pressed && now_ms >= ck->press_ms && (now_ms - ck->press_ms) > FR_CK_STALE_PRESS_MS) {
+        ck->pressed = 0u;
+    }
+    ck->pressed         = 1u;
+    ck->press_ms        = now_ms;
+    ck->consumed_cancel = 0u;
+    return FR_CK_ACT_NONE;
+}
+
+static u32 fr_ck_on_release(struct fr_ck_state *ck, u64 now_ms,
+                            u32 has_a, u32 has_b) {
+    if (!ck->pressed) return FR_CK_ACT_NONE;
+    ck->pressed = 0u;
+    if (ck->consumed_cancel) {
+        ck->consumed_cancel = 0u;
+        return FR_CK_ACT_NONE;
+    }
+    u64 held_ms = (now_ms >= ck->press_ms) ? (now_ms - ck->press_ms) : 0ULL;
+    u32 stage = fr_ck_hold_stage(held_ms);
+    if (stage == 2u) {
+        return FR_CK_ACT_CLEAR_AB;
+    }
+    if (stage == 1u) {
+        return FR_CK_ACT_PUNCH_IN;
+    }
+    /* Short tap: Set A -> Set B -> Rack A<->B */
+    if (!has_a) return FR_CK_ACT_SET_A;
+    if (!has_b) return FR_CK_ACT_SET_B;
+    return FR_CK_ACT_RACK_AB;
+}
+
+static u32 fr_choose_rack_target(u32 cur_pos, u32 pos_a, u32 pos_b, u32 last_target_mark) {
+    u32 da = fr_abs_u32_diff(cur_pos, pos_a);
+    u32 db = fr_abs_u32_diff(cur_pos, pos_b);
+    /* If clearly closer to A, rack to B; if clearly closer to B, rack to A */
+    if (da + 4u < db) return 2u; /* B */
+    if (db + 4u < da) return 1u; /* A */
+    /* Equidistant or identical marks: alternate from last_target_mark */
+    return (last_target_mark == 2u) ? 1u : 2u;
+}

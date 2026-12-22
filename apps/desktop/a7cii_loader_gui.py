@@ -1,0 +1,852 @@
+"""Sony a7C II (ILCE-7CM2, Ver. 2.01) — Cross-Platform Desktop Cinema Suite Loader.
+
+Runs natively on Windows and macOS using Python's built-in tkinter/ttk (zero extra
+UI pip dependencies). Wraps tools/apply_a7cii_suite.py using strict validated flags
+from loader_model.py, with live non-blocking USB detection, progress tracking, and
+streaming console output.
+
+Usage:
+    python -B apps/desktop/a7cii_loader_gui.py
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import loader_model as M  # noqa: E402
+
+# Cinema-grade dark palette (high WCAG AA contrast)
+PALETTE = {
+    "bg": "#0E1116",
+    "surface": "#161B22",
+    "surface_alt": "#1D2430",
+    "border": "#2B3442",
+    "text": "#E6EDF3",
+    "muted": "#9AA4B2",
+    "accent": "#F59E0B",
+    "accent_dark": "#B45309",
+    "green": "#22C55E",
+    "sky": "#38BDF8",
+    "red": "#EF4444",
+    "console_bg": "#090C10",
+}
+
+
+class A7CIILoaderApp:
+    """Dark-themed cross-platform tkinter GUI for the a7C II RAM-only suite."""
+
+    def __init__(self, root: Any, suite_script: Path | None = None) -> None:
+        import tkinter as tk
+        from tkinter import messagebox, ttk
+
+        self.tk = tk
+        self.ttk = ttk
+        self.messagebox = messagebox
+        self.root = root
+        self.suite_script = suite_script or M.resolve_suite_script(HERE)
+
+        self.root.title("Sony a7C II (Ver. 2.01) — Open Gate & Cinema Suite Loader")
+        self.root.geometry("1120x780")
+        self.root.minsize(980, 680)
+        self.root.configure(bg=PALETTE["bg"])
+
+        self._event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._proc: subprocess.Popen[str] | None = None
+        self._worker: threading.Thread | None = None
+        self._usb_polling = False
+        self._running = False
+
+        # Reactive UI variables
+        self.mode_var = tk.StringVar(value="multi")
+        self.family_var = tk.StringVar(value="NTSC")
+        self.hevc25_var = tk.BooleanVar(value=False)
+        self.hevc30_var = tk.BooleanVar(value=False)
+        self.pro_bitrate_var = tk.BooleanVar(value=False)
+        self.si_var = tk.BooleanVar(value=False)
+        self.si_hevc_var = tk.BooleanVar(value=False)
+        self.legacy_4k_var = tk.BooleanVar(value=False)
+        self.precap_var = tk.BooleanVar(value=False)
+        self.clear_result_var = tk.StringVar(value="")
+        self.module_vars: dict[str, Any] = {
+            mod.key: tk.BooleanVar(value=True) for mod in M.MODULE_TOGGLES
+        }
+
+        self.usb_status_var = tk.StringVar(value="Scanning USB bus...")
+        self.usb_detail_var = tk.StringVar(
+            value="Cold boot camera -> Mode dial on STILLS -> Setup > USB > Mass Storage"
+        )
+        self.mode_desc_var = tk.StringVar(value="")
+        self.cmd_preview_var = tk.StringVar(value="")
+        self.progress_label_var = tk.StringVar(value="Idle — ready for offline selftest or live USB apply.")
+        self.progress_value_var = tk.DoubleVar(value=0.0)
+
+        self._configure_styles()
+        self._build_layout()
+        self._refresh_plan_preview()
+        self._schedule_queue_drain()
+        self._trigger_usb_scan()
+
+    def _configure_styles(self) -> None:
+        style = self.ttk.Style(self.root)
+        for theme in ("clam", "alt", "default"):
+            if theme in style.theme_names():
+                style.theme_use(theme)
+                break
+
+        style.configure("TFrame", background=PALETTE["bg"])
+        style.configure("Card.TFrame", background=PALETTE["surface"], relief="flat")
+        style.configure(
+            "TLabel",
+            background=PALETTE["bg"],
+            foreground=PALETTE["text"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10),
+        )
+        style.configure(
+            "Card.TLabel",
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10),
+        )
+        style.configure(
+            "Muted.TLabel",
+            background=PALETTE["surface"],
+            foreground=PALETTE["muted"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        )
+        style.configure(
+            "Heading.TLabel",
+            background=PALETTE["surface"],
+            foreground=PALETTE["accent"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10, "bold"),
+        )
+        style.configure(
+            "Card.TRadiobutton",
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            indicatorcolor=PALETTE["surface_alt"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        )
+        style.map(
+            "Card.TRadiobutton",
+            background=[("active", PALETTE["surface_alt"])],
+            indicatorcolor=[("selected", PALETTE["accent"])],
+        )
+        style.configure(
+            "Card.TCheckbutton",
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            indicatorcolor=PALETTE["surface_alt"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        )
+        style.map(
+            "Card.TCheckbutton",
+            background=[("active", PALETTE["surface_alt"])],
+            indicatorcolor=[("selected", PALETTE["accent"])],
+        )
+        style.configure(
+            "Accent.TButton",
+            background=PALETTE["accent"],
+            foreground="#0B0F14",
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10, "bold"),
+            padding=(14, 8),
+            borderwidth=0,
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("active", "#FBBF24"), ("disabled", PALETTE["border"])],
+            foreground=[("disabled", PALETTE["muted"])],
+        )
+        style.configure(
+            "Secondary.TButton",
+            background=PALETTE["surface_alt"],
+            foreground=PALETTE["text"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10),
+            padding=(12, 8),
+            borderwidth=1,
+        )
+        style.map("Secondary.TButton", background=[("active", PALETTE["border"])])
+        style.configure(
+            "Danger.TButton",
+            background=PALETTE["red"],
+            foreground="#FFFFFF",
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 10, "bold"),
+            padding=(12, 8),
+            borderwidth=0,
+        )
+        style.configure(
+            "Cinema.Horizontal.TProgressbar",
+            troughcolor=PALETTE["surface_alt"],
+            background=PALETTE["accent"],
+            bordercolor=PALETTE["border"],
+            lightcolor=PALETTE["accent"],
+            darkcolor=PALETTE["accent_dark"],
+            thickness=12,
+        )
+
+    def _make_card(self, parent: Any, title: str) -> Any:
+        tk = self.tk
+        ttk = self.ttk
+        outer = tk.Frame(
+            parent,
+            bg=PALETTE["surface"],
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            padx=12,
+            pady=10,
+        )
+        ttk.Label(outer, text=title, style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        return outer
+
+    def _build_layout(self) -> None:
+        tk = self.tk
+        ttk = self.ttk
+
+        # Top Header Bar
+        header = tk.Frame(
+            self.root,
+            bg=PALETTE["surface"],
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            padx=16,
+            pady=12,
+        )
+        header.pack(fill="x", padx=12, pady=(12, 8))
+
+        title_col = tk.Frame(header, bg=PALETTE["surface"])
+        title_col.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            title_col,
+            text="SONY a7C II (ILCE-7CM2 · Ver. 2.01) — RAM-ONLY SUITE LOADER",
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 13, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
+            textvariable=self.usb_detail_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        ).pack(anchor="w", pady=(2, 0))
+
+        usb_col = tk.Frame(header, bg=PALETTE["surface"])
+        usb_col.pack(side="right")
+        self.usb_badge = tk.Label(
+            usb_col,
+            textvariable=self.usb_status_var,
+            bg=PALETTE["surface_alt"],
+            fg=PALETTE["muted"],
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9, "bold"),
+            padx=10,
+            pady=5,
+        )
+        self.usb_badge.pack(side="left", padx=(0, 8))
+        ttk.Button(
+            usb_col,
+            text="Refresh USB",
+            style="Secondary.TButton",
+            command=self._trigger_usb_scan,
+        ).pack(side="left")
+
+        # Main 2-column split
+        body = tk.Frame(self.root, bg=PALETTE["bg"])
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        body.columnconfigure(0, weight=5)
+        body.columnconfigure(1, weight=6)
+        body.rowconfigure(0, weight=1)
+
+        left = tk.Frame(body, bg=PALETTE["bg"])
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        right = tk.Frame(body, bg=PALETTE["bg"])
+        right.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+
+        # --- LEFT COLUMN: Mode, TV Standard / Codecs, Feature Modules ---
+        mode_card = self._make_card(left, "1. CAPTURE MODE")
+        mode_card.pack(fill="x", pady=(0, 8))
+        for spec in M.MODES:
+            label = f"{spec.title}  [{spec.raster}]"
+            rb = ttk.Radiobutton(
+                mode_card,
+                text=label,
+                value=spec.id,
+                variable=self.mode_var,
+                style="Card.TRadiobutton",
+                command=self._on_mode_change,
+            )
+            rb.pack(anchor="w", pady=1)
+
+        tk.Label(
+            mode_card,
+            textvariable=self.mode_desc_var,
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            wraplength=440,
+            justify="left",
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        ).pack(anchor="w", pady=(6, 0))
+
+        # TV Standard & Codec options
+        tv_card = self._make_card(left, "2. TV STANDARD & CODEC OPTIONS")
+        tv_card.pack(fill="x", pady=(0, 8))
+
+        tv_row = tk.Frame(tv_card, bg=PALETTE["surface"])
+        tv_row.pack(fill="x", pady=(0, 6))
+        self.ntsc_rb = ttk.Radiobutton(
+            tv_row,
+            text="NTSC (24p)",
+            value="NTSC",
+            variable=self.family_var,
+            style="Card.TRadiobutton",
+            command=self._refresh_plan_preview,
+        )
+        self.ntsc_rb.pack(side="left", padx=(0, 14))
+        self.pal_rb = ttk.Radiobutton(
+            tv_row,
+            text="PAL (25p)",
+            value="PAL",
+            variable=self.family_var,
+            style="Card.TRadiobutton",
+            command=self._refresh_plan_preview,
+        )
+        self.pal_rb.pack(side="left")
+
+        self.hevc25_cb = ttk.Checkbutton(
+            tv_card,
+            text="--hevc25  (PAL 25p: record XAVC S 4K 140M as 10-bit 4:2:2 HEVC)",
+            variable=self.hevc25_var,
+            style="Card.TCheckbutton",
+            command=self._on_hevc25_toggle,
+        )
+        self.hevc25_cb.pack(anchor="w", pady=1)
+
+        self.hevc30_cb = ttk.Checkbutton(
+            tv_card,
+            text="--hevc30  (NTSC 30p/29.97p: record XAVC S 4K 140M/200M as 10-bit 4:2:2 HEVC)",
+            variable=self.hevc30_var,
+            style="Card.TCheckbutton",
+            command=self._on_hevc30_toggle,
+        )
+        self.hevc30_cb.pack(anchor="w", pady=1)
+
+        self.pro_bitrate_cb = ttk.Checkbutton(
+            tv_card,
+            text="--pro-bitrate  (4K & menus-only ONLY: 200M/280M 4K; multi includes 4K Pro Bitrate natively)",
+            variable=self.pro_bitrate_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.pro_bitrate_cb.pack(anchor="w", pady=1)
+
+        self.si_hevc_cb = ttk.Checkbutton(
+            tv_card,
+            text="--si-hevc  (5.7K: All-Intra HEVC 10-bit 4:2:2 @ 300 Mbps)",
+            variable=self.si_hevc_var,
+            style="Card.TCheckbutton",
+            command=self._on_si_hevc_toggle,
+        )
+        self.si_hevc_cb.pack(anchor="w", pady=1)
+
+        self.legacy_4k_cb = ttk.Checkbutton(
+            tv_card,
+            text="--legacy-4k  (Unconditional 4K tables instead of Auto-Safe v3)",
+            variable=self.legacy_4k_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.legacy_4k_cb.pack(anchor="w", pady=1)
+
+        self.precap_cb = ttk.Checkbutton(
+            tv_card,
+            text="--precap  (Experimental Pre-Capture R&D; auto-sets --no-sleepers)",
+            variable=self.precap_var,
+            style="Card.TCheckbutton",
+            command=self._on_precap_toggle,
+        )
+        self.precap_cb.pack(anchor="w", pady=1)
+
+        clear_row = tk.Frame(tv_card, bg=PALETTE["surface"])
+        clear_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(clear_row, text="Clear stale result SHA-256 (optional):", style="Muted.TLabel").pack(
+            anchor="w"
+        )
+        self.clear_entry = tk.Entry(
+            clear_row,
+            textvariable=self.clear_result_var,
+            bg=PALETTE["console_bg"],
+            fg=PALETTE["text"],
+            insertbackground=PALETTE["accent"],
+            relief="flat",
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            font=("Consolas" if sys.platform == "win32" else "Menlo", 9),
+        )
+        self.clear_entry.pack(fill="x", pady=(2, 0))
+        self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
+
+        # Feature Modules
+        mod_card = self._make_card(left, "3. CINEMA & UTILITY MODULES")
+        mod_card.pack(fill="both", expand=True)
+        mod_grid = tk.Frame(mod_card, bg=PALETTE["surface"])
+        mod_grid.pack(fill="both", expand=True)
+        mod_grid.columnconfigure(0, weight=1)
+        mod_grid.columnconfigure(1, weight=1)
+        self.module_checks: dict[str, Any] = {}
+        for idx, mod in enumerate(M.MODULE_TOGGLES):
+            cb = ttk.Checkbutton(
+                mod_grid,
+                text=mod.label,
+                variable=self.module_vars[mod.key],
+                style="Card.TCheckbutton",
+                command=lambda k=mod.key: self._on_module_toggle(k),
+            )
+            cb.grid(row=idx // 2, column=idx % 2, sticky="w", padx=(0, 8), pady=2)
+            self.module_checks[mod.key] = cb
+
+        # --- RIGHT COLUMN: Platform Notice, Safety Card, Actions, Progress & Log ---
+        plat_title, plat_body = M.platform_driver_notice()
+        plat_card = self._make_card(right, f"PLATFORM USB SETUP — {plat_title.upper()}")
+        plat_card.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            plat_card,
+            text=plat_body,
+            bg=PALETTE["surface"],
+            fg=PALETTE["muted"],
+            justify="left",
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        ).pack(anchor="w")
+
+        safety_card = self._make_card(right, "VOLATILE RAM SAFETY & RECOVERY")
+        safety_card.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            safety_card,
+            text=(
+                "• 100% volatile RAM-only — zero NAND flash writes, zero brick risk.\n"
+                "• Battery-Pull Reset: Power OFF -> unplug USB -> remove NP-FZ100 battery for\n"
+                "  10–15 seconds to return executable camera memory to 100% stock.\n"
+                "• Cine EI Warning: Log Shooting persists in NVRAM; reload RAM suite or set\n"
+                "  Log Shooting = Off/Flexible ISO before shooting on stock firmware."
+            ),
+            bg=PALETTE["surface"],
+            fg=PALETTE["text"],
+            justify="left",
+            font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
+        ).pack(anchor="w")
+
+        # Action & Preview Card
+        action_card = self._make_card(right, "EXECUTION & LIVE PROGRESS")
+        action_card.pack(fill="both", expand=True)
+
+        tk.Label(
+            action_card,
+            textvariable=self.cmd_preview_var,
+            bg=PALETTE["console_bg"],
+            fg=PALETTE["sky"],
+            justify="left",
+            wraplength=540,
+            padx=8,
+            pady=6,
+            font=("Consolas" if sys.platform == "win32" else "Menlo", 9),
+        ).pack(fill="x", pady=(0, 8))
+
+        btn_row = tk.Frame(action_card, bg=PALETTE["surface"])
+        btn_row.pack(fill="x", pady=(0, 8))
+        self.selftest_btn = ttk.Button(
+            btn_row,
+            text="Simulate (Offline Selftest)",
+            style="Secondary.TButton",
+            command=lambda: self._start_run("selftest"),
+        )
+        self.selftest_btn.pack(side="left", padx=(0, 8))
+
+        self.apply_btn = ttk.Button(
+            btn_row,
+            text="Apply to Camera (Live USB)",
+            style="Accent.TButton",
+            command=lambda: self._start_run("go"),
+        )
+        self.apply_btn.pack(side="left", padx=(0, 8))
+
+        self.cancel_btn = ttk.Button(
+            btn_row,
+            text="Stop",
+            style="Danger.TButton",
+            command=self._cancel_run,
+            state="disabled",
+        )
+        self.cancel_btn.pack(side="right")
+
+        ttk.Label(action_card, textvariable=self.progress_label_var, style="Card.TLabel").pack(
+            anchor="w", pady=(0, 4)
+        )
+        self.progress_bar = ttk.Progressbar(
+            action_card,
+            variable=self.progress_value_var,
+            maximum=100.0,
+            style="Cinema.Horizontal.TProgressbar",
+        )
+        self.progress_bar.pack(fill="x", pady=(0, 8))
+
+        # Console Log
+        log_frame = tk.Frame(
+            action_card,
+            bg=PALETTE["console_bg"],
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+        )
+        log_frame.pack(fill="both", expand=True)
+        self.console = tk.Text(
+            log_frame,
+            bg=PALETTE["console_bg"],
+            fg=PALETTE["text"],
+            insertbackground=PALETTE["accent"],
+            relief="flat",
+            wrap="word",
+            state="disabled",
+            font=("Consolas" if sys.platform == "win32" else "Menlo", 9),
+            padx=8,
+            pady=6,
+        )
+        scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.console.yview)
+        self.console.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.console.pack(side="left", fill="both", expand=True)
+
+        self.console.tag_configure("pass", foreground=PALETTE["green"])
+        self.console.tag_configure("err", foreground=PALETTE["red"])
+        self.console.tag_configure("info", foreground=PALETTE["sky"])
+        self.console.tag_configure("step", foreground=PALETTE["accent"])
+
+    def current_plan(self) -> M.SuitePlan:
+        disabled = frozenset(
+            key for key, var in self.module_vars.items() if not var.get()
+        )
+        raw_clear = self.clear_result_var.get().strip()
+        return M.SuitePlan(
+            mode=self.mode_var.get(),
+            pal=(self.family_var.get() == "PAL"),
+            hevc25=bool(self.hevc25_var.get()),
+            hevc30=bool(self.hevc30_var.get()),
+            pro_bitrate=bool(self.pro_bitrate_var.get()),
+            si=bool(self.si_var.get()),
+            si_hevc=bool(self.si_hevc_var.get()),
+            legacy_4k=bool(self.legacy_4k_var.get()),
+            precap=bool(self.precap_var.get()),
+            disabled_modules=disabled,
+            clear_result=raw_clear or None,
+        )
+
+    def _on_hevc25_toggle(self) -> None:
+        if self.hevc25_var.get():
+            self.hevc30_var.set(False)
+            self.si_var.set(False)
+            self.si_hevc_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_hevc30_toggle(self) -> None:
+        if self.hevc30_var.get():
+            self.hevc25_var.set(False)
+            self.si_var.set(False)
+            self.si_hevc_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_si_hevc_toggle(self) -> None:
+        if self.si_hevc_var.get():
+            self.hevc25_var.set(False)
+            self.hevc30_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_precap_toggle(self) -> None:
+        if self.precap_var.get():
+            self.module_vars["sleepers"].set(False)
+        self._refresh_plan_preview()
+
+    def _on_module_toggle(self, key: str) -> None:
+        enabled = bool(self.module_vars[key].get())
+        if key == "big6" and not enabled:
+            self.module_vars["big6_pro"].set(False)
+        elif key == "big6_pro" and enabled:
+            self.module_vars["big6"].set(True)
+        elif key == "fx3" and not enabled:
+            self.module_vars["main_ctrl"].set(False)
+        elif key == "main_ctrl" and enabled:
+            self.module_vars["fx3"].set(True)
+        elif key == "sleepers" and enabled:
+            self.precap_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_mode_change(self) -> None:
+        spec = M.MODES_BY_ID[self.mode_var.get()]
+        if spec.pal_only:
+            self.family_var.set("PAL")
+            self.hevc30_var.set(False)
+        if spec.id != "5.7k":
+            self.si_var.set(False)
+            self.si_hevc_var.set(False)
+        if spec.id != "4k":
+            self.legacy_4k_var.set(False)
+        if spec.id not in M.PRO_BITRATE_MODES:
+            self.pro_bitrate_var.set(False)
+        if spec.id in ("6.5k", "shutter-only"):
+            self.hevc25_var.set(False)
+        if spec.id == "shutter-only":
+            self.hevc30_var.set(False)
+            self.precap_var.set(False)
+        self._refresh_plan_preview()
+
+    def _refresh_plan_preview(self) -> None:
+        spec = M.MODES_BY_ID[self.mode_var.get()]
+        self.mode_desc_var.set(f"{spec.summary}\nPlayback: {spec.playback_note}")
+
+        self.ntsc_rb.configure(state="disabled" if spec.pal_only else "normal")
+        self.si_hevc_cb.configure(state="normal" if spec.id == "5.7k" else "disabled")
+        self.legacy_4k_cb.configure(state="normal" if spec.id == "4k" else "disabled")
+        pro_allowed = spec.id in M.PRO_BITRATE_MODES
+        self.pro_bitrate_cb.configure(state="normal" if pro_allowed else "disabled")
+        if not pro_allowed and self.pro_bitrate_var.get():
+            self.pro_bitrate_var.set(False)
+
+        is_pal = self.family_var.get() == "PAL" or spec.pal_only
+        hevc25_allowed = is_pal and spec.id not in ("6.5k", "shutter-only")
+        self.hevc25_cb.configure(state="normal" if hevc25_allowed else "disabled")
+        if not hevc25_allowed and self.hevc25_var.get():
+            self.hevc25_var.set(False)
+
+        hevc30_allowed = (not is_pal) and spec.id != "shutter-only"
+        self.hevc30_cb.configure(state="normal" if hevc30_allowed else "disabled")
+        if not hevc30_allowed and self.hevc30_var.get():
+            self.hevc30_var.set(False)
+
+        precap_allowed = spec.id != "shutter-only"
+        self.precap_cb.configure(state="normal" if precap_allowed else "disabled")
+        if not precap_allowed and self.precap_var.get():
+            self.precap_var.set(False)
+
+        for mod in M.MODULE_TOGGLES:
+            cb = self.module_checks[mod.key]
+            disabled_ui = spec.id == "shutter-only" or (mod.open_gate_only and not spec.open_gate)
+            cb.configure(state="disabled" if disabled_ui else "normal")
+
+        plan = self.current_plan()
+        errors = M.validate_plan(plan)
+        if errors:
+            self.cmd_preview_var.set("Validation error: " + " | ".join(errors))
+            return
+
+        argv = M.build_cli_args(plan, action="go")
+        est = M.estimate_step_count(plan)
+        warn_txt = "".join(f"\n{w}" for w in M.plan_warnings(plan))
+        self.cmd_preview_var.set(
+            f"Plan: {est} steps ({plan.effective_family()})  |  "
+            f"python -B tools/apply_a7cii_suite.py {' '.join(argv)}{warn_txt}"
+        )
+
+    def _append_log(self, text: str, tag: str | None = None) -> None:
+        self.console.configure(state="normal")
+        if tag:
+            self.console.insert("end", text + "\n", tag)
+        else:
+            self.console.insert("end", text + "\n")
+        self.console.see("end")
+        self.console.configure(state="disabled")
+
+    def _trigger_usb_scan(self) -> None:
+        if self._usb_polling:
+            return
+        self._usb_polling = True
+
+        def worker() -> None:
+            cams, err = M.detect_usb_cameras()
+            self._event_queue.put(("usb", (cams, err)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_usb_badge(self, cams: list[M.DetectedCamera], err: str | None) -> None:
+        self._usb_polling = False
+        if err:
+            self.usb_status_var.set("USB Scan Unavailable")
+            self.usb_badge.configure(bg=PALETTE["surface_alt"], fg=PALETTE["muted"])
+            self.usb_detail_var.set(err)
+            return
+
+        service = [c for c in cams if c.state == "service_mode"]
+        msc = [c for c in cams if c.state == "mass_storage"]
+        if service:
+            cam = service[0]
+            self.usb_status_var.set(f"● {cam.vid_pid} Service Mode")
+            self.usb_badge.configure(bg="#0C2D48", fg=PALETTE["sky"])
+            self.usb_detail_var.set(f"Detected {cam.label} (driver: {cam.driver}) — ready for Jiritsu session.")
+        elif msc:
+            cam = msc[0]
+            self.usb_status_var.set(f"● {cam.vid_pid} Mass Storage")
+            self.usb_badge.configure(bg="#0F2E1D", fg=PALETTE["green"])
+            disk_txt = f", disks: {', '.join(cam.disks)}" if cam.disks else ""
+            self.usb_detail_var.set(f"Detected {cam.label} (driver: {cam.driver}{disk_txt}) — ready to apply.")
+        elif cams:
+            cam = cams[0]
+            self.usb_status_var.set(f"● {cam.vid_pid} Other Sony USB")
+            self.usb_badge.configure(bg="#3A280A", fg=PALETTE["accent"])
+            self.usb_detail_var.set(f"Detected {cam.label} — switch camera USB Connection Mode to Mass Storage.")
+        else:
+            self.usb_status_var.set("○ No Camera Detected")
+            self.usb_badge.configure(bg=PALETTE["surface_alt"], fg=PALETTE["muted"])
+            self.usb_detail_var.set(
+                "Cold boot camera -> Mode dial on STILLS -> Setup > USB > Mass Storage -> plug USB-C"
+            )
+
+    def _start_run(self, action: str) -> None:
+        if self._running:
+            return
+        plan = self.current_plan()
+        errors = M.validate_plan(plan)
+        if errors:
+            self.messagebox.showerror("Invalid Configuration", "\n".join(errors))
+            return
+
+        if not self.suite_script.is_file():
+            self.messagebox.showerror(
+                "Launcher Script Not Found",
+                f"Expected tools/apply_a7cii_suite.py at:\n{self.suite_script}",
+            )
+            return
+
+        argv = M.build_cli_args(plan, action=action)
+        if action == "go":
+            est = M.estimate_step_count(plan)
+            ok = self.messagebox.askyesno(
+                "Confirm Live USB Apply",
+                f"Apply {est} volatile RAM-only steps ({plan.mode}, {plan.effective_family()}) "
+                "over USB?\n\n"
+                "Checklist:\n"
+                "• Camera cold-booted (battery out 10–15s if previously loaded)\n"
+                "• Mode dial set to STILLS\n"
+                "• USB Connection Mode = Mass Storage\n\n"
+                "Zero NAND flash is written. Continue?",
+            )
+            if not ok:
+                return
+
+        self._running = True
+        self.selftest_btn.configure(state="disabled")
+        self.apply_btn.configure(state="disabled")
+        self.cancel_btn.configure(state="normal")
+        self.progress_value_var.set(0.0)
+        est_total = max(1, M.estimate_step_count(plan))
+        self.progress_label_var.set(
+            f"Running {'offline selftest' if action == 'selftest' else 'live USB apply'} (0 / {est_total})..."
+        )
+        self._append_log("=" * 72, "info")
+        self._append_log(f"Launch: python -B {self.suite_script.name} {' '.join(argv)}", "info")
+
+        cmd = [sys.executable, "-B", str(self.suite_script), *argv]
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+        def worker() -> None:
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=str(self.suite_script.parent.parent),
+                    env=env,
+                )
+                self._proc = proc
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    self._event_queue.put(("line", raw_line.rstrip("\r\n")))
+                code = proc.wait()
+                self._event_queue.put(("done", (code, est_total)))
+            except Exception as exc:
+                self._event_queue.put(("line", f"FAIL  Launcher error: {type(exc).__name__}: {exc}"))
+                self._event_queue.put(("done", (1, est_total)))
+            finally:
+                self._proc = None
+
+        self._worker = threading.Thread(target=worker, daemon=True)
+        self._worker.start()
+
+    def _cancel_run(self) -> None:
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            self._append_log("Stopping subprocess at user request...", "err")
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def _schedule_queue_drain(self) -> None:
+        try:
+            while True:
+                kind, payload = self._event_queue.get_nowait()
+                if kind == "usb":
+                    cams, err = payload
+                    self._update_usb_badge(cams, err)
+                elif kind == "line":
+                    self._handle_output_line(str(payload))
+                elif kind == "done":
+                    code, _est = payload
+                    self._handle_run_complete(int(code))
+        except queue.Empty:
+            pass
+        self.root.after(100, self._schedule_queue_drain)
+
+    def _handle_output_line(self, line: str) -> None:
+        upd = M.parse_progress_line(line)
+        tag = None
+        if line.startswith("PASS ") or line.startswith("ALL "):
+            tag = "pass"
+        elif line.startswith("FAIL ") or line.startswith("STOP"):
+            tag = "err"
+        elif line.strip().startswith("Step "):
+            tag = "step"
+        self._append_log(line, tag)
+
+        if upd is not None:
+            if upd.step is not None and upd.total_steps:
+                pct = min(100.0, max(0.0, (upd.step / upd.total_steps) * 100.0))
+                self.progress_value_var.set(pct)
+                self.progress_label_var.set(
+                    f"Step {upd.step} / {upd.total_steps} — {upd.label or ''}"
+                )
+            elif upd.label:
+                self.progress_label_var.set(upd.label)
+
+    def _handle_run_complete(self, exit_code: int) -> None:
+        self._running = False
+        self.selftest_btn.configure(state="normal")
+        self.apply_btn.configure(state="normal")
+        self.cancel_btn.configure(state="disabled")
+        if exit_code == 0:
+            self.progress_value_var.set(100.0)
+            self.progress_label_var.set("Completed cleanly (exit 0).")
+            self._append_log("Session completed cleanly (exit 0).", "pass")
+        else:
+            self.progress_label_var.set(f"Stopped with exit code {exit_code}. See console log.")
+            self._append_log(f"Process exited with code {exit_code}.", "err")
+        self._trigger_usb_scan()
+
+
+def main() -> int:
+    import tkinter as tk
+
+    root = tk.Tk()
+    A7CIILoaderApp(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

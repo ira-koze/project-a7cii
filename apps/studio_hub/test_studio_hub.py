@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Automated unit, HTTP REST/SSE API, conflict-guard, and clean-room 0-leak test suite
+for Project a7C II — Cinema Lab Studio Hub.
+
+Run with:
+    python -B test_studio_hub.py
+"""
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+import plistlib
+import struct
+import sys
+import threading
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import hub_model as M  # noqa: E402
+import launcher as L  # noqa: E402
+import server as S  # noqa: E402
+
+
+class _HttpMixin:
+    server: S.ThreadingHTTPServer
+    port: int
+    runtime: S.StudioHubRuntime
+    token: str
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        hdrs = dict(headers or {})
+        raw_body = None
+        if body is not None:
+            raw_body = json.dumps(body).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+            hdrs["Content-Length"] = str(len(raw_body))
+        try:
+            conn.request(method, path, body=raw_body, headers=hdrs)
+            resp = conn.getresponse()
+            data = resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            return resp.status, resp_headers, data
+        finally:
+            conn.close()
+
+    def _json(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict]:
+        status, _, data = self._request(method, path, body=body, headers=headers)
+        return status, json.loads(data.decode("utf-8"))
+
+
+class TestDomainModelAndConflicts(unittest.TestCase):
+    def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
+        cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
+        self.assertEqual(M.validate_config(cfg_on), [])
+        steps_on = M.build_plan_steps(cfg_on)
+        designs_on = [s.design for s in steps_on]
+        self.assertEqual(len(steps_on), 41)
+        self.assertIn("cp_wake_heal_c2_v1", designs_on)
+        self.assertIn("pixel_shift_c2_v1", designs_on)
+        self.assertIn("ff60p_2f_8lane_c2_v1", designs_on)
+        argv_on = M.build_cli_args(cfg_on, action="go")
+        self.assertIn("--wake-heal", argv_on)
+        self.assertIn("--lab-ff60p-2f", argv_on)
+
+        cfg_off = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=False)
+        self.assertEqual(M.validate_config(cfg_off), [])
+        steps_off = M.build_plan_steps(cfg_off)
+        designs_off = [s.design for s in steps_off]
+        self.assertEqual(len(steps_off), 40)
+        self.assertNotIn("cp_wake_heal_c2_v1", designs_off)
+        argv_off = M.build_cli_args(cfg_off, action="go")
+        self.assertNotIn("--wake-heal", argv_off)
+
+    def test_pal_flagship_and_wake_heal_pool(self) -> None:
+        cfg_pal_on = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=True)
+        self.assertEqual(M.validate_config(cfg_pal_on), [])
+        steps = M.build_plan_steps(cfg_pal_on)
+        designs = [s.design for s in steps]
+        self.assertEqual(len(steps), 41)
+        self.assertIn("cp_wake_heal_pal_c2_v1", designs)
+        self.assertIn("og_multi_cp_pal_w15_c2_v1", designs)
+        self.assertIn("og_menu_pal_c2_v1", designs)
+        self.assertIn("ff60p_base_c2_v1", designs)
+        argv = M.build_cli_args(cfg_pal_on, action="go")
+        self.assertIn("--pal", argv)
+        self.assertIn("--wake-heal", argv)
+
+        cfg_pal_off = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=False)
+        self.assertEqual(len(M.build_plan_steps(cfg_pal_off)), 40)
+        self.assertNotIn("--wake-heal", M.build_cli_args(cfg_pal_off, action="go"))
+
+    def test_wake_heal_conflict_guards(self) -> None:
+        # Requires mode == multi
+        errs = M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="stock_s35", wake_heal=True))
+        self.assertTrue(any("Wake-Heal" in e for e in errs))
+        # Requires xpan enabled
+        errs2 = M.validate_config(
+            M.SuiteConfig(mode="multi", ff60_engine="gate2g", wake_heal=True, disabled_modules=frozenset({"xpan"}))
+        )
+        self.assertTrue(any("XPAN" in e for e in errs2))
+        # NTSC requires gate2g pool
+        errs3 = M.validate_config(M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate1", wake_heal=True))
+        self.assertTrue(any("Gate 2G" in e for e in errs3))
+        # PAL requires gate1 pool
+        errs4 = M.validate_config(M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate2g", wake_heal=True))
+        self.assertTrue(any("Gate 1" in e for e in errs4))
+
+    def test_all_suite_conflict_guards(self) -> None:
+        cases = [
+            ("hevc both", M.SuiteConfig(wake_heal=False, hevc25=True, hevc30=True)),
+            ("hevc25 on ntsc", M.SuiteConfig(wake_heal=False, pal=False, hevc25=True)),
+            ("hevc30 on pal", M.SuiteConfig(wake_heal=False, pal=True, ff60_engine="gate1", hevc30=True)),
+            ("pro_bitrate on multi", M.SuiteConfig(mode="multi", wake_heal=False, pro_bitrate=True)),
+            ("precap w/ sleepers", M.SuiteConfig(wake_heal=False, precap=True)),
+            ("no-big6 w/ big6_pro", M.SuiteConfig(wake_heal=False, disabled_modules=frozenset({"big6"}))),
+            ("no-fx3 w/ main_ctrl", M.SuiteConfig(wake_heal=False, disabled_modules=frozenset({"fx3"}))),
+            ("highfps_scope on multi", M.SuiteConfig(mode="multi", ff60_engine="highfps_scope", wake_heal=False)),
+            ("scope120p on multi", M.SuiteConfig(mode="multi", ff60_engine="scope120p", wake_heal=False)),
+            ("pal50 on ntsc", M.SuiteConfig(mode="multi", pal=False, ff60_engine="pal50_ff", wake_heal=False)),
+            ("si + si_hevc", M.SuiteConfig(mode="5.7k", ff60_engine="stock_s35", wake_heal=False, si=True, si_hevc=True)),
+            ("bad clear_result", M.SuiteConfig(wake_heal=False, clear_result="not-hex")),
+        ]
+        for label, cfg in cases:
+            with self.subTest(label=label):
+                self.assertGreater(len(M.validate_config(cfg)), 0)
+
+    def test_strict_dict_parsing_rejects_smuggled_keys(self) -> None:
+        cfg, action, errs = M.config_from_dict({"mode": "multi", "wake_heal": False, "shell_cmd": "whoami"})
+        self.assertIsNone(cfg)
+        self.assertIsNone(action)
+        self.assertTrue(any("Unexpected field" in e for e in errs))
+
+    def test_usb_parsers_and_serial_redaction(self) -> None:
+        win_json = json.dumps([
+            {
+                "PNPDeviceID": r"USB\VID_054C&PID_0E8A\000000SECRET987654",
+                "Name": "Sony ILCE-7CM2",
+                "Service": "libusb0",
+            },
+            {
+                "PNPDeviceID": r"USB\VID_054C&PID_0336\000000SECRET987654",
+                "Name": "Sony Service",
+                "Service": "libusb0",
+            },
+        ])
+        cams = M.parse_windows_pnp_json(win_json)
+        self.assertEqual(len(cams), 2)
+        self.assertEqual(cams[0].state, "mass_storage")
+        self.assertEqual(cams[1].state, "service_mode")
+        for cam in cams:
+            self.assertNotIn("SECRET987654", cam.masked_id)
+            self.assertIn("REDACTED", cam.masked_id)
+
+        # macOS plist parsing
+        sample_plist = plistlib.dumps([
+            {
+                "IOObjectClass": "IOUSBHostDevice",
+                "idVendor": 0x054C,
+                "idProduct": 0x0E8A,
+                "USB Product Name": "ILCE-7CM2",
+                "IORegistryEntryChildren": [
+                    {
+                        "IOObjectClass": "IOUSBHostInterface",
+                        "IORegistryEntryChildren": [
+                            {"IOObjectClass": "IOUSBMassStorageInterfaceNub"},
+                            {"IOObjectClass": "IOMedia", "Whole": True, "BSD Name": "disk4"},
+                        ],
+                    }
+                ],
+            }
+        ])
+        mac_cams = M.parse_macos_ioreg_plist(sample_plist)
+        self.assertEqual(len(mac_cams), 1)
+        self.assertEqual(mac_cams[0].state, "mass_storage")
+        self.assertEqual(mac_cams[0].disks, ("disk4",))
+
+    def test_cube_inspector_and_simulated_png(self) -> None:
+        cube17 = M.make_demo_cube_text("WarmPrint17", size=17)
+        insp = M.inspect_cube_text(cube17, filename="WarmPrint17.cube")
+        self.assertTrue(insp["valid"])
+        self.assertEqual(insp["grid_size"], 17)
+        self.assertEqual(insp["entries"], 17 ** 3)
+        self.assertEqual(insp["ipsx_bytes"], 48128)
+        self.assertEqual(len(insp["swatches"]), 9)
+
+        bad = M.inspect_cube_text("LUT_3D_SIZE 16\n0 0 0\n", filename="bad.cube")
+        self.assertFalse(bad["valid"])
+
+        png = M.render_simulated_osd_png(640, 480)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        w, h = struct.unpack(">II", png[16:24])
+        self.assertEqual((w, h), (640, 480))
+
+
+class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
+    def setUp(self) -> None:
+        self.detected_cams: list[M.DetectedCamera] = []
+        self.block_gate = threading.Event()
+        self.hold_job = False
+
+        def fake_detector():
+            return list(self.detected_cams), None
+
+        def fake_runner(kind: str, argv: list[str], job: S.JobState) -> int:
+            job.emit_line(f"Plan ({job.mode}, {job.family}): {job.total_steps} steps in ONE USB session:")
+            if self.hold_job:
+                self.block_gate.wait(timeout=4.0)
+            job.emit_line("Step 1 of 2: simulated step one")
+            job.emit_line("[1/2] scope_osd_c2_v1 -> verdict APPLIED")
+            job.emit_line("PASS  offline_checks: L37 pixel_shift_c2_v1")
+            job.emit_line("ALL 2 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
+            return 0
+
+        self.token = "test-session-token-0123456789"
+        self.runtime = S.StudioHubRuntime(
+            token=self.token,
+            require_token=True,
+            tool_paths={"suite_script": None, "mlut_pusher": None, "screen_grabber": None},
+            usb_detector=fake_detector,
+            custom_runner=fake_runner,
+        )
+        self.server, _ = S.create_server("127.0.0.1", 0, runtime=self.runtime)
+        self.port = self.server.server_address[1]
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def tearDown(self) -> None:
+        self.block_gate.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_loopback_enforcement(self) -> None:
+        with self.assertRaises(ValueError):
+            S.create_server("0.0.0.0", 0)
+
+    def test_static_assets_and_security_headers(self) -> None:
+        st, hdrs, body = self._request("GET", "/")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+        self.assertIn("content-security-policy", hdrs)
+        html = body.decode("utf-8")
+        self.assertIn(self.token, html)
+        self.assertIn("No-Battery-Pull Suspend-to-RAM CP Wake-Heal", html)
+        self.assertIn("0 NAND", html)
+
+        for path, ctype in (("/styles.css", "text/css"), ("/app.js", "application/javascript")):
+            st2, hdrs2, data2 = self._request("GET", path)
+            self.assertEqual(st2, 200)
+            self.assertIn(ctype, hdrs2.get("content-type", ""))
+            self.assertGreater(len(data2), 1000)
+
+    def test_api_status_connection_states(self) -> None:
+        # Offline Simulation
+        st, data = self._json("GET", "/api/status")
+        self.assertEqual(st, 200)
+        self.assertEqual(data["connection"]["mode"], "offline_sim")
+        self.assertEqual(data["connection"]["led"], "amber")
+
+        # Mass Storage 054C:0E8A
+        self.detected_cams = [
+            M.DetectedCamera(0x054C, 0x0E8A, "mass_storage", "Sony a7C II · Mass Storage (054C:0E8A)", "libusb0")
+        ]
+        st, data = self._json("GET", "/api/status")
+        self.assertEqual(st, 200)
+        self.assertEqual(data["connection"]["mode"], "mass_storage")
+        self.assertEqual(data["connection"]["led"], "emerald")
+        self.assertTrue(data["connection"]["ready_for_usb"])
+
+        # Service Mode 054C:0336
+        self.detected_cams = [
+            M.DetectedCamera(0x054C, 0x0336, "service_mode", "Sony Camera · Service Mode (054C:0336)", "libusb0")
+        ]
+        st, data = self._json("GET", "/api/status")
+        self.assertEqual(st, 200)
+        self.assertEqual(data["connection"]["mode"], "service_mode")
+        self.assertEqual(data["connection"]["led"], "cyan")
+
+    def test_api_presets_and_safety(self) -> None:
+        st, presets = self._json("GET", "/api/presets")
+        self.assertEqual(st, 200)
+        ids = [p["id"] for p in presets["presets"]]
+        self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
+        mod_keys = {m["key"] for m in presets["modules"]}
+        self.assertIn("pixel_shift", mod_keys)
+        self.assertIn("scopes", mod_keys)
+        self.assertIn("mlut_ram", mod_keys)
+
+        st2, safety = self._json("GET", "/api/safety")
+        self.assertEqual(st2, 200)
+        g_ids = {g["id"] for g in safety["guarantees"]}
+        self.assertTrue({"zero_nand", "zero_nvram", "zero_paid_licenses", "optional_wake_heal"} <= g_ids)
+
+    def test_api_plan_and_command_ntsc_pal_and_wake_heal(self) -> None:
+        # GET /api/plan default flagship
+        st, default_plan = self._json("GET", "/api/plan")
+        self.assertEqual(st, 200)
+        self.assertEqual(default_plan["total_steps"], 41)
+        self.assertTrue(default_plan["wake_heal"]["active"])
+        self.assertEqual(default_plan["nand_bytes"], 0)
+
+        # POST /api/plan NTSC wake_heal OFF
+        st, p_off = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": False},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(p_off["total_steps"], 40)
+        self.assertFalse(p_off["wake_heal"]["active"])
+        self.assertNotIn("--wake-heal", p_off["command"]["argv"])
+
+        # POST /api/command PAL wake_heal ON
+        st, cmd_pal = self._json(
+            "POST",
+            "/api/command",
+            {"mode": "multi", "pal": True, "ff60_engine": "gate1", "wake_heal": True, "action": "go"},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(cmd_pal["family"], "PAL")
+        self.assertTrue(cmd_pal["wake_heal"])
+        self.assertIn("--pal", cmd_pal["selected"]["powershell"])
+        self.assertIn("--wake-heal", cmd_pal["selected"]["powershell"])
+        self.assertIn("--selftest", cmd_pal["actions"]["selftest"]["posix"])
+        self.assertIn("--telemetry", cmd_pal["actions"]["telemetry"]["posix"])
+        self.assertIn("--putback", cmd_pal["actions"]["putback"]["posix"])
+
+        # POST /api/plan invalid conflict -> 400
+        st, bad = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "ff60_engine": "stock_s35", "wake_heal": True},
+        )
+        self.assertEqual(st, 400)
+        self.assertFalse(bad["valid"])
+        self.assertTrue(bad["errors"])
+
+    def test_mlut_inspect_demo_and_push(self) -> None:
+        st, demo = self._json("GET", "/api/mlut/demo-cube")
+        self.assertEqual(st, 200)
+        self.assertTrue(demo["inspection"]["valid"])
+
+        st2, insp = self._json(
+            "POST",
+            "/api/mlut/inspect",
+            {"cube_text": demo["cube_text"], "filename": "Cinema2383.cube"},
+        )
+        self.assertEqual(st2, 200)
+        self.assertEqual(insp["grid_size"], 17)
+        self.assertEqual(insp["ipsx_bytes"], 48128)
+
+        # Missing token rejected
+        st_unauth, _ = self._json(
+            "POST",
+            "/api/mlut/push",
+            {"cube_text": demo["cube_text"], "slot": 2, "name": "Warm2383", "usb_send": False},
+        )
+        self.assertEqual(st_unauth, 401)
+
+        # Valid token succeeds
+        st_push, job = self._json(
+            "POST",
+            "/api/mlut/push",
+            {"cube_text": demo["cube_text"], "slot": 2, "name": "Warm2383", "usb_send": False},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_push, 202)
+        self._wait_job(job["job_id"])
+
+    def test_jobs_auth_origin_sse_conflict_and_screen_grab(self) -> None:
+        payload = {"kind": "selftest", "config": {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True}}
+        # Missing token -> 401
+        st, _ = self._json("POST", "/api/jobs", payload)
+        self.assertEqual(st, 401)
+
+        # Bad cross-origin header -> 403
+        st_origin, _ = self._json(
+            "POST",
+            "/api/jobs",
+            payload,
+            headers={"X-Hub-Token": self.token, "Origin": "https://untrusted.example"},
+        )
+        self.assertEqual(st_origin, 403)
+
+        # Conflict guard (409 while active job runs)
+        self.hold_job = True
+        st_run, j1 = self._json("POST", "/api/jobs", payload, headers={"X-Hub-Token": self.token})
+        self.assertEqual(st_run, 202)
+        st_conflict, _ = self._json("POST", "/api/jobs", payload, headers={"X-Hub-Token": self.token})
+        self.assertEqual(st_conflict, 409)
+        self.block_gate.set()
+        self.hold_job = False
+
+        # Read SSE stream until done
+        st_sse, hdrs_sse, raw_sse = self._request("GET", f"/api/jobs/{j1['job_id']}/stream")
+        self.assertEqual(st_sse, 200)
+        self.assertIn("text/event-stream", hdrs_sse.get("content-type", ""))
+        sse_text = raw_sse.decode("utf-8")
+        self.assertIn("event: log", sse_text)
+        self.assertIn("event: progress", sse_text)
+        self.assertIn("event: done", sse_text)
+
+        # Verify telemetry rows parsed into job snapshot
+        snap = self._wait_job(j1["job_id"])
+        self.assertEqual(snap["status"], "succeeded")
+        self.assertTrue(any(r["design"] == "scope_osd_c2_v1" for r in snap["telemetry_rows"]))
+
+        # Screen grab endpoint returns valid 640x480 PNG
+        st_png, hdrs_png, png_bytes = self._request("GET", "/api/screen-grab/latest")
+        self.assertEqual(st_png, 200)
+        self.assertEqual(hdrs_png.get("content-type"), "image/png")
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            st, snap = self._json("GET", f"/api/jobs/{job_id}")
+            self.assertEqual(st, 200)
+            if snap["status"] != "running":
+                return snap
+            time.sleep(0.04)
+        self.fail(f"Job {job_id} did not finish within {timeout}s")
+
+
+class TestLauncherAndCleanRoomAudit(unittest.TestCase):
+    def test_launcher_arg_parser(self) -> None:
+        args = L.build_parser().parse_args(["--port", "0", "--browser", "--no-open"])
+        self.assertEqual(args.port, 0)
+        self.assertTrue(args.browser)
+        self.assertTrue(args.no_open)
+
+    def test_clean_room_zero_leak_audit(self) -> None:
+        """Scan every file in studio_hub/ for forbidden strings, private paths, and binary blobs."""
+        forbidden_tokens = [
+            "k" + "oze",
+            "h" + "rnt",
+            "c" + "hronos",
+            "269b" + "71cd",
+            "LICENSE_" + "TYPE_",
+            "C:\\" + "Users\\",
+            "/Users" + "/",
+        ]
+        forbidden_exts = {".so", ".bin", ".exe", ".dll", ".pyc", ".o"}
+
+        scanned = 0
+        for path in sorted(HERE.rglob("*")):
+            if not path.is_file():
+                continue
+            if "__pycache__" in path.parts:
+                continue
+            scanned += 1
+            self.assertNotIn(path.suffix.lower(), forbidden_exts, f"Forbidden binary file: {path.name}")
+            self.assertFalse(path.name.startswith("expected_") and path.suffix == ".h", f"Forbidden header: {path.name}")
+            self.assertFalse(path.name.endswith("_pool.h"), f"Forbidden pool header: {path.name}")
+            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            for tok in forbidden_tokens:
+                self.assertNotIn(tok.lower(), text, f"Forbidden token found in {path.relative_to(HERE)}")
+        self.assertGreaterEqual(scanned, 8)
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    raise SystemExit(0 if result.wasSuccessful() else 1)

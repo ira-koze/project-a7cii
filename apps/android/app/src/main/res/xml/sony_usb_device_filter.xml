@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android usb-device filter uses decimal vendor-id and product-id values.
+     0x054C = 1356 (Sony Corp.)
+     0x0E8A = 3722 (ILCE-7CM2 / a7C II Mass Storage Mode)
+     0x0336 =  822 (Sony BIONZ XR Service / Senser Mode)
+     0x02A9 =  681 (Sony Legacy Service / Senser Mode) -->
+<resources>
+    <usb-device vendor-id="1356" product-id="3722" />
+    <usb-device vendor-id="1356" product-id="822" />
+    <usb-device vendor-id="1356" product-id="681" />
+</resources>

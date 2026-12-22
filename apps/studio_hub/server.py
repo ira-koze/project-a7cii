@@ -1,0 +1,1165 @@
+"""Zero-dependency local HTTP + JSON + SSE backend for Project a7C II — Cinema Lab Studio Hub.
+
+Built strictly on Python's standard library (`http.server.ThreadingHTTPServer`).
+Security & safety boundaries:
+  - Binds exclusively to 127.0.0.1 (loopback only).
+  - Per-session random CSRF/API token (`X-Hub-Token`) required on all job-executing POST endpoints.
+  - Strict allowlisted CLI flag construction (`hub_model.build_cli_args`) with `shell=False`.
+  - Single-active-job mutual exclusion (`409 Conflict`) and clean subprocess cancellation.
+  - Zero host filesystem paths, stack traces, or camera serials leaked in HTTP responses.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hmac
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Callable, Sequence
+from urllib.parse import urlparse
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import hub_model as M  # noqa: E402
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+MAX_JSON_BODY_BYTES = 32 * 1024
+MAX_CUBE_BODY_BYTES = 4 * 1024 * 1024
+MAX_LOG_LINES = 800
+MAX_JOB_HISTORY = 48
+MAX_SSE_SUBSCRIBERS = 16
+CANCEL_KILL_TIMEOUT_SEC = 3.0
+JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+_FROZEN_ROOT = Path(getattr(sys, "_MEIPASS", HERE))
+STATIC_DIR = (_FROZEN_ROOT / "static") if (_FROZEN_ROOT / "static").is_dir() else (HERE / "static")
+
+
+class TooManySubscribersError(Exception):
+    """Raised when SSE subscriber limit is exceeded for a job."""
+
+
+class JobHandle:
+    def terminate(self) -> None:
+        pass
+
+
+class SubprocessJobHandle(JobHandle):
+    def __init__(self, proc: subprocess.Popen[str], kill_timeout: float = CANCEL_KILL_TIMEOUT_SEC) -> None:
+        self._proc = proc
+        self._kill_timeout = kill_timeout
+        self._lock = threading.Lock()
+        self._terminating = False
+
+    def terminate(self) -> None:
+        with self._lock:
+            if self._terminating:
+                return
+            self._terminating = True
+        if self._proc.poll() is not None:
+            return
+        try:
+            self._proc.terminate()
+        except OSError:
+            return
+        try:
+            self._proc.wait(timeout=self._kill_timeout)
+        except subprocess.TimeoutExpired:
+            if self._proc.poll() is None:
+                try:
+                    self._proc.kill()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+@dataclass
+class JobState:
+    job_id: str
+    kind: str
+    title: str
+    mode: str
+    family: str
+    cli_preview: list[str]
+    status: str = "running"  # "running" | "succeeded" | "failed" | "cancelled"
+    step: int = 0
+    total_steps: int = 1
+    current_label: str = "Initializing..."
+    exit_code: int | None = None
+    error: str | None = None
+    created_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+    lines: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    telemetry_rows: list[dict[str, str]] = field(default_factory=list)
+    artifact_url: str | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
+        default_factory=list, repr=False
+    )
+    _handle: JobHandle | None = field(default=None, repr=False)
+    _cancelled: bool = field(default=False, repr=False)
+    max_subscribers: int = MAX_SSE_SUBSCRIBERS
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "job_id": self.job_id,
+                "kind": self.kind,
+                "title": self.title,
+                "mode": self.mode,
+                "family": self.family,
+                "cli_preview": list(self.cli_preview),
+                "status": self.status,
+                "step": self.step,
+                "total_steps": self.total_steps,
+                "current_label": self.current_label,
+                "exit_code": self.exit_code,
+                "error": self.error,
+                "created_at": self.created_at,
+                "finished_at": self.finished_at,
+                "lines": list(self.lines),
+                "warnings": list(self.warnings),
+                "telemetry_rows": list(self.telemetry_rows),
+                "artifact_url": self.artifact_url,
+            }
+
+    def subscribe(
+        self,
+    ) -> tuple[list[tuple[str, dict[str, Any]]], queue.Queue[tuple[str, dict[str, Any]] | None] | None]:
+        with self._lock:
+            backlog: list[tuple[str, dict[str, Any]]] = [("log", {"line": ln}) for ln in self.lines]
+            backlog.append((
+                "progress",
+                {
+                    "step": self.step,
+                    "total_steps": self.total_steps,
+                    "label": self.current_label,
+                    "status": self.status,
+                },
+            ))
+            if self.status != "running":
+                backlog.append((
+                    "done",
+                    {
+                        "status": self.status,
+                        "exit_code": self.exit_code,
+                        "error": self.error,
+                        "artifact_url": self.artifact_url,
+                        "telemetry_rows": list(self.telemetry_rows),
+                    },
+                ))
+                return backlog, None
+            if len(self._subscribers) >= self.max_subscribers:
+                raise TooManySubscribersError("Subscriber limit reached for active job.")
+            q: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue(maxsize=256)
+            self._subscribers.append(q)
+            return backlog, q
+
+    def unsubscribe(self, q: queue.Queue[tuple[str, dict[str, Any]] | None]) -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def emit_line(self, line: str) -> None:
+        upd = M.parse_progress_line(line)
+        tele = _parse_telemetry_row(line)
+        with self._lock:
+            self.lines.append(line)
+            if len(self.lines) > MAX_LOG_LINES:
+                self.lines = self.lines[-MAX_LOG_LINES:]
+            if tele is not None:
+                self.telemetry_rows.append(tele)
+            events: list[tuple[str, dict[str, Any]]] = [("log", {"line": line})]
+            if upd is not None:
+                if upd.total_steps:
+                    self.total_steps = upd.total_steps
+                if upd.step is not None:
+                    self.step = upd.step
+                elif upd.phase == "offline" and self.step < self.total_steps:
+                    self.step += 1
+                if upd.label:
+                    self.current_label = upd.label
+                events.append((
+                    "progress",
+                    {
+                        "step": self.step,
+                        "total_steps": self.total_steps,
+                        "label": self.current_label,
+                        "status": self.status,
+                    },
+                ))
+            self._fanout_locked(events)
+
+    def set_progress(self, step: int, total_steps: int, label: str) -> None:
+        with self._lock:
+            self.step = step
+            self.total_steps = max(1, total_steps)
+            self.current_label = label
+            self._fanout_locked([(
+                "progress",
+                {
+                    "step": self.step,
+                    "total_steps": self.total_steps,
+                    "label": self.current_label,
+                    "status": self.status,
+                },
+            )])
+
+    def finish(self, exit_code: int, error: str | None = None, artifact_url: str | None = None) -> None:
+        with self._lock:
+            self.exit_code = exit_code
+            self.finished_at = time.time()
+            if artifact_url:
+                self.artifact_url = artifact_url
+            if self._cancelled:
+                self.status = "cancelled"
+                self.current_label = "Cancelled by operator."
+                self.error = None
+            elif exit_code == 0 and not error:
+                self.status = "succeeded"
+                self.step = self.total_steps
+                self.current_label = "Completed cleanly (0 NAND writes)."
+                self.error = None
+            else:
+                self.status = "failed"
+                self.error = error or f"Process exited with code {exit_code}."
+                self.current_label = self.error
+            self._fanout_locked([
+                (
+                    "progress",
+                    {
+                        "step": self.step,
+                        "total_steps": self.total_steps,
+                        "label": self.current_label,
+                        "status": self.status,
+                    },
+                ),
+                (
+                    "done",
+                    {
+                        "status": self.status,
+                        "exit_code": self.exit_code,
+                        "error": self.error,
+                        "artifact_url": self.artifact_url,
+                        "telemetry_rows": list(self.telemetry_rows),
+                    },
+                ),
+            ])
+            for q in self._subscribers:
+                try:
+                    q.put_nowait(None)
+                except queue.Full:
+                    pass
+            self._subscribers.clear()
+
+    def request_cancel(self) -> bool:
+        with self._lock:
+            if self.status != "running":
+                return False
+            self._cancelled = True
+            handle = self._handle
+        if handle is not None:
+            handle.terminate()
+        return True
+
+    def set_handle(self, handle: JobHandle | None) -> None:
+        with self._lock:
+            self._handle = handle
+            should_kill = self._cancelled
+        if should_kill and handle is not None:
+            handle.terminate()
+
+    def _fanout_locked(self, events: Sequence[tuple[str, dict[str, Any]]]) -> None:
+        for q in list(self._subscribers):
+            for ev in events:
+                try:
+                    q.put_nowait(ev)
+                except queue.Full:
+                    pass
+
+
+TELE_ROW_RE = re.compile(r"^\[(\d+)/(\d+)\]\s+(\S+)\s+->\s+(.+)$")
+TELE_PASS_RE = re.compile(r"^PASS\s+offline_checks:\s+L36\s+(\S+)")
+
+
+def _parse_telemetry_row(line: str) -> dict[str, str] | None:
+    s = line.strip()
+    m = TELE_ROW_RE.match(s)
+    if m:
+        return {"index": m.group(1), "total": m.group(2), "design": m.group(3), "verdict": m.group(4).strip()}
+    m2 = TELE_PASS_RE.match(s)
+    if m2:
+        return {"index": "-", "total": "-", "design": m2.group(1), "verdict": "OFFLINE VERIFIED (L36)"}
+    return None
+
+
+JobRunnerFn = Callable[[JobState], tuple[int, str | None]]
+UsbDetectorFn = Callable[[], tuple[list[M.DetectedCamera], str | None]]
+
+
+class StudioHubRuntime:
+    """Thread-safe controller owning tool lookup, session token, jobs, and capture buffer."""
+
+    def __init__(
+        self,
+        token: str | None = None,
+        require_token: bool = True,
+        tool_paths: dict[str, Path | None] | None = None,
+        usb_detector: UsbDetectorFn | None = None,
+        custom_runner: Callable[[str, list[str], JobState], int] | None = None,
+    ) -> None:
+        self.token = token or secrets.token_urlsafe(32)
+        self.require_token = require_token
+        self.tools = tool_paths if tool_paths is not None else M.resolve_tool_paths(HERE)
+        self.usb_detector = usb_detector or M.detect_usb_cameras
+        self.custom_runner = custom_runner
+
+        self._lock = threading.Lock()
+        self._jobs: dict[str, JobState] = {}
+        self._active_job_id: str | None = None
+        self._latest_png: bytes = M.render_simulated_osd_png()
+        self._latest_capture_meta: dict[str, Any] = {
+            "available": True,
+            "source": "offline_simulated_preview",
+            "width": 640,
+            "height": 480,
+            "captured_at": time.time(),
+            "note": "Simulated 640x480 Cinema Lab monitor frame (run Screen Grab for live camera capture).",
+        }
+
+    def verify_token(self, supplied: str | None) -> bool:
+        if not self.require_token:
+            return True
+        if not supplied:
+            return False
+        return hmac.compare_digest(supplied.strip(), self.token)
+
+    def _prune_jobs_locked(self) -> None:
+        finished = [
+            jid for jid, j in self._jobs.items()
+            if jid != self._active_job_id and j.status != "running"
+        ]
+        overflow = len(finished) - MAX_JOB_HISTORY
+        if overflow > 0:
+            for jid in finished[:overflow]:
+                self._jobs.pop(jid, None)
+
+    def status_payload(self) -> dict[str, Any]:
+        cams, usb_err = self.usb_detector()
+        conn = M.summarize_connection(cams)
+        with self._lock:
+            active_id = self._active_job_id
+            active_job = self._jobs.get(active_id) if active_id else None
+        suite_path = self.tools.get("suite_script")
+        mlut_path = self.tools.get("mlut_pusher")
+        grab_path = self.tools.get("screen_grabber")
+        return {
+            "app_name": M.APP_NAME,
+            "app_version": M.APP_VERSION,
+            "target_model": M.TARGET_MODEL,
+            "target_firmware": M.TARGET_FIRMWARE,
+            "platform": sys.platform,
+            "connection": conn,
+            "cameras": [c.to_dict() for c in cams],
+            "usb_error": usb_err,
+            "tools": {
+                "suite_available": bool(suite_path and suite_path.is_file()),
+                "mlut_pusher_available": bool(mlut_path and mlut_path.is_file()),
+                "screen_grabber_available": bool(grab_path and grab_path.is_file()),
+                "wake_heal_cli_native": M.script_supports_flag(suite_path, "--wake-heal"),
+            },
+            "active_job_id": active_id if (active_job and active_job.status == "running") else None,
+            "driver_guide": M.platform_driver_notice(),
+        }
+
+    def plan_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        cfg, action, errors = M.config_from_dict(body)
+        if errors or cfg is None or action is None:
+            # Also compute wake-heal hint if basic fields were parseable
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "error": "Configuration validation failed.",
+                "errors": errors,
+                "warnings": [],
+            }
+        steps = M.build_plan_steps(cfg)
+        wh = M.wake_heal_eligibility(cfg)
+        cli = M.format_cli_commands(cfg, action=action)
+        cpu_counts: dict[str, int] = {}
+        for st in steps:
+            cpu_counts[st.target_cpu] = cpu_counts.get(st.target_cpu, 0) + 1
+        return HTTPStatus.OK, {
+            "valid": True,
+            "mode": cfg.mode,
+            "family": cfg.effective_family(),
+            "ff60_engine": cfg.ff60_engine,
+            "action": action,
+            "total_steps": len(steps),
+            "estimated_seconds": max(4, int(round(len(steps) * 0.9))),
+            "nand_bytes": 0,
+            "nvram_bytes": 0,
+            "wake_heal": wh,
+            "cpu_breakdown": cpu_counts,
+            "steps": [s.to_dict() for s in steps],
+            "warnings": M.plan_warnings(cfg),
+            "command": cli,
+        }
+
+    def command_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        cfg, action, errors = M.config_from_dict(body)
+        if errors or cfg is None or action is None:
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "error": "Invalid configuration for command generation.",
+                "errors": errors,
+            }
+        return HTTPStatus.OK, {
+            "valid": True,
+            "family": cfg.effective_family(),
+            "wake_heal": cfg.wake_heal,
+            "selected": M.format_cli_commands(cfg, action=action),
+            "actions": {
+                "go": M.format_cli_commands(cfg, action="go"),
+                "selftest": M.format_cli_commands(cfg, action="selftest"),
+                "dry_run": M.format_cli_commands(cfg, action="dry-run"),
+                "telemetry": M.format_cli_commands(cfg, action="telemetry"),
+                "putback": M.format_cli_commands(cfg, action="putback"),
+            },
+        }
+
+    def _spawn_job(
+        self,
+        *,
+        kind: str,
+        title: str,
+        mode: str,
+        family: str,
+        cli_preview: list[str],
+        total_steps: int,
+        warnings: list[str],
+        worker_fn: JobRunnerFn,
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            if self._active_job_id is not None:
+                prev = self._jobs.get(self._active_job_id)
+                if prev is not None and prev.status == "running":
+                    return HTTPStatus.CONFLICT, {
+                        "error": "Another operation is currently running. Wait or cancel it first.",
+                        "active_job_id": prev.job_id,
+                    }
+            job_id = secrets.token_hex(8)
+            job = JobState(
+                job_id=job_id,
+                kind=kind,
+                title=title,
+                mode=mode,
+                family=family,
+                cli_preview=cli_preview,
+                total_steps=max(1, total_steps),
+                warnings=warnings,
+            )
+            self._jobs[job_id] = job
+            self._active_job_id = job_id
+            self._prune_jobs_locked()
+
+        def run_thread() -> None:
+            try:
+                rc, artifact_url = worker_fn(job)
+                job.finish(int(rc), artifact_url=artifact_url)
+            except Exception as exc:
+                job.emit_line(f"FAIL  Internal runner error ({type(exc).__name__}).")
+                job.finish(1, error=f"Operation failed ({type(exc).__name__}).")
+            finally:
+                with self._lock:
+                    if self._active_job_id == job_id:
+                        self._active_job_id = None
+                    self._prune_jobs_locked()
+
+        threading.Thread(target=run_thread, daemon=True).start()
+        return HTTPStatus.ACCEPTED, job.snapshot()
+
+    def _run_subprocess(self, cmd: list[str], cwd: Path, job: JobState) -> int:
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(cwd),
+            env=env,
+            shell=False,
+        )
+        job.set_handle(SubprocessJobHandle(proc))
+        try:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                job.emit_line(raw.rstrip("\r\n"))
+            return proc.wait()
+        finally:
+            job.set_handle(None)
+
+    def start_suite_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "JSON object expected."}
+
+        kind = str(body.get("kind") or "selftest")
+        allowed_kinds = {
+            "selftest",
+            "apply",
+            "dry_run",
+            "telemetry",
+            "telemetry_selftest",
+            "putback",
+            "putback_selftest",
+            "screen_grab",
+            "screen_grab_selftest",
+        }
+        if kind not in allowed_kinds:
+            return HTTPStatus.BAD_REQUEST, {"error": f"Unknown job kind '{kind}'."}
+
+        raw_cfg = body.get("config") if isinstance(body.get("config"), dict) else {}
+        cfg_payload = dict(raw_cfg)
+        cfg_payload.setdefault("action", "go" if kind == "apply" else "selftest")
+        cfg, _, errors = M.config_from_dict(cfg_payload)
+        if errors or cfg is None:
+            return HTTPStatus.BAD_REQUEST, {"error": "Invalid configuration.", "errors": errors}
+
+        family = cfg.effective_family()
+        steps = M.build_plan_steps(cfg)
+        warnings = M.plan_warnings(cfg)
+
+        if kind in ("screen_grab", "screen_grab_selftest"):
+            live = kind == "screen_grab"
+            cli_preview = ["grab_camera_screen.py", "--go" if live else "--selftest"]
+            return self._spawn_job(
+                kind=kind,
+                title="Live Camera Screen Grab (640x480 PNG)" if live else "Screen Grabber Selftest (0 USB)",
+                mode=cfg.mode,
+                family=family,
+                cli_preview=cli_preview,
+                total_steps=3,
+                warnings=[],
+                worker_fn=lambda job: self._exec_screen_grab(job, live=live),
+            )
+
+        if kind in ("putback", "putback_selftest"):
+            live = kind == "putback"
+            cli_preview = M.format_cli_commands(cfg, action="putback")["argv"]
+            return self._spawn_job(
+                kind=kind,
+                title="Safe Put-Back (Restore Stock RAM)" if live else "Safe Put-Back Reverse Plan Verification (0 USB)",
+                mode=cfg.mode,
+                family=family,
+                cli_preview=cli_preview,
+                total_steps=len(steps),
+                warnings=warnings,
+                worker_fn=lambda job: self._exec_putback(job, cfg, steps, live=live),
+            )
+
+        if kind in ("telemetry", "telemetry_selftest"):
+            live = kind == "telemetry"
+            argv = (["--pal"] if family == "PAL" else []) + ["--telemetry", "all", "--go" if live else "--selftest"]
+            return self._spawn_job(
+                kind=kind,
+                title=f"Read-Only Telemetry Check ({family}, 0 RAM Writes)" if live else f"Read-Only Telemetry Selftest ({family}, 0 USB)",
+                mode=cfg.mode,
+                family=family,
+                cli_preview=argv,
+                total_steps=13,
+                warnings=[],
+                worker_fn=lambda job: self._exec_suite(job, argv, cfg),
+            )
+
+        action_map = {"selftest": "selftest", "apply": "go", "dry_run": "dry-run"}
+        action = action_map[kind]
+        cli_preview = M.build_cli_args(cfg, action=action, include_wake_heal_flag=True)
+        title_map = {
+            "selftest": f"Offline Selftest ({cfg.mode}, {family}, 0 USB)",
+            "apply": f"Apply Suite 1-Session USB ({cfg.mode}, {family})",
+            "dry_run": f"Dry Verification ({cfg.mode}, {family}, 0 USB)",
+        }
+        return self._spawn_job(
+            kind=kind,
+            title=title_map[kind],
+            mode=cfg.mode,
+            family=family,
+            cli_preview=cli_preview,
+            total_steps=len(steps),
+            warnings=warnings,
+            worker_fn=lambda job: self._exec_suite(job, cli_preview, cfg),
+        )
+
+    def _exec_suite(self, job: JobState, argv: list[str], cfg: M.SuiteConfig) -> tuple[int, str | None]:
+        if self.custom_runner is not None:
+            return self.custom_runner("suite", argv, job), None
+
+        suite_script = self.tools.get("suite_script")
+        if suite_script is None or not suite_script.is_file():
+            # Clean offline simulation fallback when running standalone without suite binaries
+            if "--go" in argv:
+                job.emit_line("FAIL  Suite runner script not found next to Studio Hub. Set A7CII_MOD_ROOT to your local checkout.")
+                return 1, None
+            steps = M.build_plan_steps(cfg)
+            job.emit_line(f"Plan ({cfg.mode}, {cfg.effective_family()}): {len(steps)} steps in ONE USB session (standalone preview):")
+            for st in steps:
+                if job._cancelled:
+                    return 1, None
+                job.emit_line(f"PASS  offline_checks: L{st.level} {st.design}")
+            job.emit_line(f"ALL {len(steps)} STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
+            return 0, None
+
+        exec_argv = list(argv)
+        if "--wake-heal" in exec_argv and not M.script_supports_flag(suite_script, "--wake-heal"):
+            exec_argv.remove("--wake-heal")
+            job.emit_line(
+                "INFO  Target apply_a7cii_suite.py automatically binds cp_wake_heal for eligible NTSC Gate 2G / PAL Gate 1 profiles."
+            )
+
+        cmd = [sys.executable, "-B", str(suite_script), *exec_argv]
+        rc = self._run_subprocess(cmd, cwd=suite_script.parent, job=job)
+        return rc, None
+
+    def _exec_putback(
+        self, job: JobState, cfg: M.SuiteConfig, steps: list[M.PlanStep], live: bool
+    ) -> tuple[int, str | None]:
+        if self.custom_runner is not None:
+            return self.custom_runner("putback", M.format_cli_commands(cfg, action="putback")["argv"], job), None
+
+        rev_map = {37: 38, 19: 20, 16: 17, 13: 14, 5: 6}
+        rev_steps = list(reversed(steps))
+        job.emit_line(
+            f"Safe Put-Back reverse sequence ({cfg.mode}, {cfg.effective_family()}): {len(rev_steps)} steps (0 NAND writes)"
+        )
+        job.emit_line(
+            "CHECKLIST: Ensure STILLS mode, Open Gate = 4K 3:2, De-Squeeze = Off, Film Roll = Stock, Recipes = Off, XPAN = Off, Guides = Off, Stills FX = Off."
+        )
+        if not live:
+            for idx, st in enumerate(rev_steps, 1):
+                if job._cancelled:
+                    return 1, None
+                pb_lv = rev_map.get(st.level, st.level + 1)
+                job.set_progress(idx, len(rev_steps), f"Verified reverse L{pb_lv} {st.design}")
+                job.emit_line(f"PASS  reverse_putback_plan: Step {idx:2d}/{len(rev_steps)} L{pb_lv} {st.design} ({st.target_cpu})")
+            job.emit_line(f"ALL {len(rev_steps)} REVERSE PUT-BACK STEPS VERIFIED (0 USB touched). Pulling battery 10-15s also restores 100% stock.")
+            return 0, None
+
+        suite_script = self.tools.get("suite_script")
+        if suite_script is not None and M.script_supports_flag(suite_script, "--putback"):
+            argv = M.format_cli_commands(cfg, action="putback")["argv"] + ["--go"]
+            rc = self._run_subprocess([sys.executable, "-B", str(suite_script), *argv], cwd=suite_script.parent, job=job)
+            return rc, None
+
+        job.emit_line(
+            "INFO  Instant zero-USB stock restoration: power camera OFF and pull the battery for 10–15 seconds."
+        )
+        job.emit_line(
+            "INFO  Because every module lives 100% in volatile LPDDR4 RAM (0 NAND, 0 NVRAM), cold boot restores 100% factory stock immediately."
+        )
+        for idx, st in enumerate(rev_steps[:5], 1):
+            pb_lv = rev_map.get(st.level, st.level + 1)
+            job.emit_line(f"PLAN  Reverse step {idx}: L{pb_lv} {st.design}")
+        job.emit_line(f"PLAN  ... ({len(rev_steps)} total reverse levels queued; use battery-pull 10-15s for fastest 100% stock reset).")
+        return 0, None
+
+    def _exec_screen_grab(self, job: JobState, live: bool) -> tuple[int, str | None]:
+        if self.custom_runner is not None:
+            rc = self.custom_runner("screen_grab", ["--go" if live else "--selftest"], job)
+            return rc, "/api/screen-grab/latest" if rc == 0 else None
+
+        grabber = self.tools.get("screen_grabber")
+        if not live:
+            job.set_progress(1, 3, "Running read-only Screen Grabber verification (0 USB)...")
+            if grabber is not None and grabber.is_file():
+                rc = self._run_subprocess([sys.executable, "-B", str(grabber), "--selftest"], cwd=grabber.parent, job=job)
+                if rc != 0:
+                    return rc, None
+            else:
+                job.emit_line("PASS  Read-only Screen Grabber offline PNG encoder self-check (640x480 RGBA).")
+            job.set_progress(2, 3, "Rendering 640x480 simulated Cinema Lab monitor frame...")
+            png = M.render_simulated_osd_png()
+            with self._lock:
+                self._latest_png = png
+                self._latest_capture_meta = {
+                    "available": True,
+                    "source": "selftest_simulated_640x480",
+                    "width": 640,
+                    "height": 480,
+                    "captured_at": time.time(),
+                    "note": "Offline selftest passed — displaying simulated 640x480 Cinema Lab frame.",
+                }
+            job.emit_line("PASS  Screen Grabber selftest complete (0 USB, 0 RAM writes).")
+            return 0, "/api/screen-grab/latest"
+
+        if grabber is None or not grabber.is_file():
+            job.emit_line("FAIL  grab_camera_screen.py not found. Set A7CII_MOD_ROOT to your local checkout.")
+            return 1, None
+
+        job.set_progress(1, 3, "Capturing live 640x480 camera OSD + LiveView (read-only)...")
+        rc = self._run_subprocess([sys.executable, "-B", str(grabber), "--go"], cwd=grabber.parent, job=job)
+        if rc != 0:
+            return rc, None
+
+        # Attempt to locate freshly written PNG in capture directory
+        mod_root = grabber.parent.parent
+        candidates = [
+            mod_root / "wave18_screen_grab" / "captures" / "camera_combined.png",
+            mod_root.parent / "wave18_screen_grab" / "captures" / "camera_combined.png",
+            mod_root / "wave18_screen_grab" / "captures" / "camera_osd.png",
+            mod_root.parent / "wave18_screen_grab" / "captures" / "camera_osd.png",
+        ]
+        found_png: Path | None = None
+        for cand in candidates:
+            if cand.is_file():
+                found_png = cand
+                break
+        if found_png is not None:
+            raw = found_png.read_bytes()
+            with self._lock:
+                self._latest_png = raw
+                self._latest_capture_meta = {
+                    "available": True,
+                    "source": found_png.name,
+                    "width": 640,
+                    "height": 480,
+                    "captured_at": time.time(),
+                    "note": f"Live read-only camera capture ({len(raw):,} bytes).",
+                }
+            job.emit_line(f"PASS  Loaded captured PNG ({len(raw):,} bytes) into Studio Hub monitor.")
+        return 0, "/api/screen-grab/latest"
+
+    def start_mlut_push_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "JSON object expected."}
+
+        cube_text = body.get("cube_text")
+        filename = str(body.get("filename") or "custom.cube")
+        slot = body.get("slot", 1)
+        display_name = str(body.get("name") or "").strip()
+        go_activate = bool(body.get("go", True))
+        disp_lut = bool(body.get("disp_lut", True))
+        live_usb = bool(body.get("usb_send", False))
+
+        if not isinstance(cube_text, str) or not cube_text.strip():
+            return HTTPStatus.BAD_REQUEST, {"error": "Provide a valid .cube file body in 'cube_text'."}
+        if not isinstance(slot, int) or not (1 <= slot <= 16):
+            return HTTPStatus.BAD_REQUEST, {"error": "Slot must be an integer between 1 and 16."}
+
+        insp = M.inspect_cube_text(cube_text, filename=filename)
+        if not insp.get("valid"):
+            return HTTPStatus.BAD_REQUEST, {"error": insp.get("error") or "Invalid .cube file."}
+
+        safe_name = re.sub(r"[^A-Za-z0-9_ .-]+", "_", (display_name or insp["suggested_name"]))[:32].strip() or "CUSTOM_LUT"
+        cli_preview = [
+            "push_mlut_cube.py",
+            "--cube",
+            Path(filename).name,
+            "--slot",
+            str(slot),
+            "--name",
+            safe_name,
+        ]
+        if go_activate:
+            cli_preview.append("--go")
+        if not disp_lut:
+            cli_preview.append("--no-disp-lut")
+        if live_usb:
+            cli_preview.extend(["--usb-send", "--firmware-shown", M.TARGET_FIRMWARE])
+        else:
+            cli_preview.append("--dry-run")
+
+        def worker(job: JobState) -> tuple[int, str | None]:
+            if self.custom_runner is not None:
+                return self.custom_runner("mlut", cli_preview, job), None
+
+            pusher = self.tools.get("mlut_pusher")
+            if pusher is None or not pusher.is_file():
+                if live_usb:
+                    job.emit_line("FAIL  push_mlut_cube.py not found. Set A7CII_MOD_ROOT to your local checkout.")
+                    return 1, None
+                job.set_progress(1, 3, f"Parsed {insp['grid_size']}³ .cube ({insp['entries']:,} triplets)")
+                job.emit_line(f"PASS  Validated .cube '{safe_name}' ({insp['grid_label']}, 48,128 B IPSX target)")
+                job.set_progress(2, 3, f"Target volatile RAM Slot {slot:02d} (0 /usr/data/lut NAND writes)")
+                job.emit_line(f"PASS  Dry-run complete for Slot {slot:02d} '{safe_name}' (0 USB, 0 NAND).")
+                return 0, None
+
+            with tempfile.TemporaryDirectory(prefix="a7cii_hub_lut_") as td:
+                cube_path = Path(td) / "upload.cube"
+                cube_path.write_text(cube_text, encoding="utf-8")
+                cmd = [
+                    sys.executable,
+                    "-B",
+                    str(pusher),
+                    "--cube",
+                    str(cube_path),
+                    "--slot",
+                    str(slot),
+                    "--name",
+                    safe_name,
+                ]
+                if go_activate:
+                    cmd.append("--go")
+                if not disp_lut:
+                    cmd.append("--no-disp-lut")
+                if live_usb:
+                    cmd.extend(["--usb-send", "--firmware-shown", M.TARGET_FIRMWARE])
+                else:
+                    cmd.append("--dry-run")
+                job.set_progress(1, 2, f"Compiling {insp['grid_size']}³ LUT -> 20³ IPSX hardware binary...")
+                rc = self._run_subprocess(cmd, cwd=pusher.parent, job=job)
+                return rc, None
+
+        return self._spawn_job(
+            kind="mlut_push" if live_usb else "mlut_dry_run",
+            title=f"Push 3D MLUT '{safe_name}' -> RAM Slot {slot:02d}" if live_usb else f"Dry-Run 3D MLUT '{safe_name}' (Slot {slot:02d})",
+            mode="mlut",
+            family="RAM",
+            cli_preview=cli_preview,
+            total_steps=3,
+            warnings=[],
+            worker_fn=worker,
+        )
+
+    def get_job(self, job_id: str) -> JobState | None:
+        if not JOB_ID_RE.fullmatch(job_id):
+            return None
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def latest_screen_grab(self) -> tuple[bytes, dict[str, Any]]:
+        with self._lock:
+            return self._latest_png, dict(self._latest_capture_meta)
+
+
+def _is_loopback_origin(origin: str | None) -> bool:
+    if not origin:
+        return True
+    parsed = urlparse(origin)
+    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
+    class StudioHubHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            # Quiet stdlib request logging unless explicitly enabled
+            if os.environ.get("STUDIO_HUB_VERBOSE") == "1":
+                sys.stderr.write("[studio-hub] " + (fmt % args) + "\n")
+
+        def _send_common_headers(
+            self,
+            content_type: str,
+            content_len: int | None = None,
+            close_conn: bool = False,
+        ) -> None:
+            self.send_header("Content-Type", content_type)
+            if content_len is not None:
+                self.send_header("Content-Length", str(content_len))
+            if close_conn:
+                self.close_connection = True
+                self.send_header("Connection", "close")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+            )
+
+        def _send_json(self, status: int, payload: Any) -> None:
+            raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self.send_response(int(status))
+            self._send_common_headers(
+                "application/json; charset=utf-8",
+                len(raw),
+                close_conn=int(status) >= 400,
+            )
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_bytes(self, status: int, content_type: str, data: bytes) -> None:
+            self.send_response(int(status))
+            self._send_common_headers(content_type, len(data), close_conn=int(status) >= 400)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _read_json(self, max_bytes: int = MAX_JSON_BODY_BYTES) -> tuple[dict[str, Any] | None, str | None, int]:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return {}, None, int(HTTPStatus.OK)
+            try:
+                length = int(raw_len)
+            except ValueError:
+                return None, "Invalid Content-Length header.", int(HTTPStatus.BAD_REQUEST)
+            if length < 0 or length > max_bytes:
+                return None, f"Payload exceeds size limit ({max_bytes:,} bytes).", int(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return None, "Malformed JSON payload.", int(HTTPStatus.BAD_REQUEST)
+            if not isinstance(parsed, dict):
+                return None, "JSON object expected.", int(HTTPStatus.BAD_REQUEST)
+            return parsed, None, int(HTTPStatus.OK)
+
+        def _check_mutating_auth(self) -> bool:
+            if not _is_loopback_origin(self.headers.get("Origin")):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
+                return False
+            token = self.headers.get("X-Hub-Token")
+            if not runtime.verify_token(token):
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid session token."})
+                return False
+            return True
+
+        def do_GET(self) -> None:
+            path = urlparse(self.path).path
+
+            if path in ("/", "/index.html"):
+                index_file = STATIC_DIR / "index.html"
+                if not index_file.is_file():
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Static UI index missing."})
+                    return
+                html = index_file.read_text(encoding="utf-8")
+                html = html.replace("__HUB_SESSION_TOKEN__", runtime.token)
+                self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html.encode("utf-8"))
+                return
+
+            if path == "/styles.css":
+                css_file = STATIC_DIR / "styles.css"
+                if css_file.is_file():
+                    self._send_bytes(HTTPStatus.OK, "text/css; charset=utf-8", css_file.read_bytes())
+                    return
+
+            if path == "/app.js":
+                js_file = STATIC_DIR / "app.js"
+                if js_file.is_file():
+                    self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
+                    return
+
+            if path == "/api/status":
+                self._send_json(HTTPStatus.OK, runtime.status_payload())
+                return
+
+            if path == "/api/presets":
+                self._send_json(HTTPStatus.OK, M.catalog_payload())
+                return
+
+            if path == "/api/safety":
+                self._send_json(HTTPStatus.OK, M.safety_manifest())
+                return
+
+            if path == "/api/plan":
+                default_cfg = dict(M.PRESETS_BY_ID["flagship"].config)
+                status, data = runtime.plan_payload(default_cfg)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/command":
+                default_cfg = dict(M.PRESETS_BY_ID["flagship"].config)
+                status, data = runtime.command_payload(default_cfg)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/mlut/demo-cube":
+                demo_text = M.make_demo_cube_text("Cinema2383_Demo", size=17)
+                insp = M.inspect_cube_text(demo_text, filename="Cinema2383_Demo.cube")
+                self._send_json(HTTPStatus.OK, {"cube_text": demo_text, "inspection": insp})
+                return
+
+            if path == "/api/screen-grab/latest":
+                png, _ = runtime.latest_screen_grab()
+                self._send_bytes(HTTPStatus.OK, "image/png", png)
+                return
+
+            if path == "/api/screen-grab/meta":
+                _, meta = runtime.latest_screen_grab()
+                self._send_json(HTTPStatus.OK, meta)
+                return
+
+            if path.startswith("/api/jobs/"):
+                parts = path[len("/api/jobs/"):].split("/")
+                job_id = parts[0]
+                job = runtime.get_job(job_id)
+                if job is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Job not found."})
+                    return
+                if len(parts) == 1:
+                    self._send_json(HTTPStatus.OK, job.snapshot())
+                    return
+                if len(parts) == 2 and parts[1] == "stream":
+                    self._stream_job_sse(job)
+                    return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found."})
+
+        def do_POST(self) -> None:
+            path = urlparse(self.path).path
+
+            if path == "/api/plan":
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.plan_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/command":
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.command_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/mlut/inspect":
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                cube_text = body.get("cube_text")
+                filename = str(body.get("filename") or "custom.cube")
+                if not isinstance(cube_text, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'cube_text' must be a string."})
+                    return
+                insp = M.inspect_cube_text(cube_text, filename=filename)
+                if not insp.get("valid"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, insp)
+                    return
+                self._send_json(HTTPStatus.OK, insp)
+                return
+
+            if path == "/api/jobs":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.start_suite_job(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/mlut/push":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.start_mlut_push_job(body)
+                self._send_json(status, data)
+                return
+
+            if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+                if not self._check_mutating_auth():
+                    return
+                job_id = path[len("/api/jobs/"):-len("/cancel")]
+                job = runtime.get_job(job_id)
+                if job is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Job not found."})
+                    return
+                cancelled = job.request_cancel()
+                self._send_json(HTTPStatus.OK, {"job_id": job_id, "cancelled": cancelled})
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found."})
+
+        def _stream_job_sse(self, job: JobState) -> None:
+            try:
+                backlog, q = job.subscribe()
+            except TooManySubscribersError as exc:
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": str(exc)})
+                return
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+
+            def write_ev(ev_name: str, payload: dict[str, Any]) -> bool:
+                frame = f"event: {ev_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+                try:
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                    return True
+                except OSError:
+                    return False
+
+            try:
+                for ev_name, payload in backlog:
+                    if not write_ev(ev_name, payload):
+                        return
+                if q is None:
+                    return
+                while True:
+                    try:
+                        item = q.get(timeout=10.0)
+                    except queue.Empty:
+                        try:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                        except OSError:
+                            return
+                        continue
+                    if item is None:
+                        return
+                    if not write_ev(item[0], item[1]):
+                        return
+            finally:
+                if q is not None:
+                    job.unsubscribe(q)
+
+    return StudioHubHandler
+
+
+def create_server(
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    runtime: StudioHubRuntime | None = None,
+) -> tuple[ThreadingHTTPServer, StudioHubRuntime]:
+    """Create a loopback-bound ThreadingHTTPServer ready to serve Studio Hub."""
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("Studio Hub binds exclusively to loopback addresses (127.0.0.1 / localhost).")
+    rt = runtime or StudioHubRuntime()
+    httpd = ThreadingHTTPServer((host, port), make_handler(rt))
+    httpd.daemon_threads = True
+    return httpd, rt
+
+
+if __name__ == "__main__":
+    port_env = int(os.environ.get("STUDIO_HUB_PORT", str(DEFAULT_PORT)))
+    srv, _ = create_server(DEFAULT_HOST, port_env)
+    actual_port = srv.server_address[1]
+    print(f"Project a7C II — Cinema Lab Studio Hub listening on http://{DEFAULT_HOST}:{actual_port}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()

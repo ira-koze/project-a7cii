@@ -1,0 +1,1250 @@
+/*
+ * og_menu_block.c — Live In-Camera 6-Mode Open Gate & Spherical CinemaScope Menu Switcher (Level 37 anonymous mmap block)
+ * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01), donor leaf didx=0x09a (0x5a43bc8, Shooting > Image Quality/Rec)
+ *
+ * Modes (6 choices, visual menu order: Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1; 0 .text patching in same LCD family!):
+ *   0 (row 577)  : Off 16:9   (3840x2160 + 1920x1080 + 4K Pro Bitrate & stock 16M L4.1 Proxy; LCD 16:9)
+ *   1 (row 578)  : 4K 3:2     (3840x2560 + 1920x1280 + 4K Pro Bitrate & stock 16M L4.1 Proxy; LCD/EVF 3:2, default after cold boot)
+ *   2 (row 579)  : 5.7K 3:2   (5760x3840 + 1920x1280 + 300M/190M & stock 16M L4.1 Proxy, 30.8 MB YC + 4u scaler; LCD/EVF 3:2)
+ *   3 (row 1545) : 6.9K 2.4:1 (6912x2880 + stock 1080p + 300M/190M & stock 16M L4.1 Proxy, 30.8 MB YC + 4u scaler; centered 1:1 2.4:1 + LCD/EVF 2.4:1)
+ *   4 (row 1541) : 5.7K 2.4:1 (5760x2400 + stock 1080p + 300M/190M & stock 16M L4.1 Proxy, 30.8 MB YC + 4u scaler; centered 1:1 2.4:1 + LCD/EVF 2.4:1)
+ *   5 (row 1538) : 4K 2.4:1   (3840x1600 + stock 1080p + 4K Pro Bitrate & stock 16M L4.1 Proxy, native Imola2 playback; centered 1:1 2.4:1 + LCD/EVF 2.4:1)
+ *
+ * Hardware-Verified Coherency & Safety Architecture:
+ *   - Stills-only guard: sysmode() == 2 (APPFW_SYSTEM_MODE 0x285f040). Greyed & refused in Movie/S&Q/Playback!
+ *   - cpapp-b.bin mode register @ 0x00115780: Normal Write-Back Cacheable RW (SOLID BOOT 0x108000..0x127fff,
+ *       L2=0x41f, C=1, B=1, S=1, attr=0x0c) — MUST run post-DMA _Z20sen_control_cache_cpimj(1, 0x115780, 64)!
+ *   - cpapp-b.bin pure-data tables (0xd57c18, 0xd587d0, 11 small sites, DrvParam 0x170B):
+ *       Written via sen_dma_transfer(1, ...) (which runs L1 DCIMVAC + L2 PL310 inv via 0x928a0770)
+ *       AND followed by mandatory post-DMA _Z20sen_control_cache_cpimj(1, addr, len) == 0!
+ *   - av-cam.bin pure-data descriptors/profiles (0x401000000UL + 0x38f000..0x3d1000):
+ *       Mapped via /dev/mem O_RDWR (NO O_SYNC! Matches memrsv :ex Normal Write-Back Cacheable DRAM!).
+ *   - libmpr.so mode register @ libmpr_base + 0x459f00:
+ *       Same im.elf process (Pid 532, euid 0), verified RW .bss tail page past _end (0x4591c0), dmb ish!
+ *   - dsqmenu_c2_v1 coordination:
+ *       4K <-> 5.7K 3:2 <-> 5.7K 2.4:1 <-> 6.9K 2.4:1 NEVER touches LCD/dsqmenu (preserves user's active ratio & 0 .text writes!).
+ *       OG -> Off restores stock 9/16 Line B strictly BEFORE setting Line A = 3 & rects = (0,38,640,404) + VDF layout.
+ *   - Transactional safety: Full pre-flight verification across ALL 4 spaces before writing a single byte,
+ *     and strict reverse-order rollback on ANY mid-write failure!
+ *   - 100% volatile RAM-only: ZERO NVRAM/Backup writes (live mode read from cpapp 0x00115780 + libmpr +0x459f00).
+ *
+ * Freestanding & PIC: 0 B .data, 0 B .bss, 0 relocations (compiles identically under -DHOST_TEST!).
+ */
+#ifndef HOST_TEST
+typedef unsigned long u64;
+#else
+typedef unsigned long long u64;
+#endif
+typedef unsigned int  u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+
+typedef void *(*dlsym_t)(void *handle, const char *name);
+typedef u32  *(*mode_t_)(void);
+typedef void  (*layout_t)(void *in, void *out);
+typedef u64   (*alloc_t)(u32 size, u32 *handle);
+typedef u64   (*free_t)(u32 handle);
+typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
+typedef int   (*ccache_t)(int dir, u64 addr, u32 size);
+typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+
+struct og_small_site { u32 addr; u8 len; u8 pad[3]; u8 stock[4]; u8 og[4]; };
+struct og_av_guard   { u32 off; u8 len; u8 pad[3]; u8 bytes[16]; };
+struct og_lcd_desc   { u32 line; u8 base, ng, nw, pad; u16 g_off; };
+struct og_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
+
+#include "og_menu_pool.h"
+
+struct hdr {
+    u32 magic, version;
+    u64 base;                  /* appFw.so load base (filled by Level 37 helper) */
+    u64 data;                  /* RW anonymous data page (filled by Level 37 helper) */
+    u32 e_avail, e_get, e_set, e_commit, rows, nrows;
+    u32 e_cond, pad[3];
+};
+
+/*
+ * First 6 u32 words match readcheck.c Level 36/37/38 diagnostic printer verbatim:
+ *   dw[0..5]:  staged, gets, commits, last, label, label_id
+ * Extended Level 36 telemetry (-DPB_DATA_WORDS=18):
+ *   dw[6..17]: err, last_sm, last_alias, last_target, ok_cnt, fail_cnt,
+ *              dmm_retry, dmm_fail, cp_raw, lm_raw, busy, busy_skip
+ */
+struct data {
+    u32 staged, gets, commits, last, label, label_id;
+    u32 err, last_sm, last_alias, last_target;
+    u32 ok_cnt, fail_cnt, dmm_retry, dmm_fail;
+    u32 cp_raw, lm_raw, busy, busy_skip;
+    u64 libmpr_base;
+    u64 libsencore_base;
+    u32 pending_alias;
+    u32 pending_pad;
+    u64 rec[2 * OG_NLABELS];
+};
+
+_Static_assert(sizeof(u64) == 8u, "u64 must be 8 bytes");
+_Static_assert(__builtin_offsetof(struct data, staged)          == 0x00u, "dw[0] staged");
+_Static_assert(__builtin_offsetof(struct data, gets)            == 0x04u, "dw[1] gets");
+_Static_assert(__builtin_offsetof(struct data, commits)         == 0x08u, "dw[2] commits");
+_Static_assert(__builtin_offsetof(struct data, last)            == 0x0cu, "dw[3] last");
+_Static_assert(__builtin_offsetof(struct data, label)           == 0x10u, "dw[4] label");
+_Static_assert(__builtin_offsetof(struct data, label_id)        == 0x14u, "dw[5] label_id");
+_Static_assert(__builtin_offsetof(struct data, err)             == 0x18u, "dw[6] err");
+_Static_assert(__builtin_offsetof(struct data, last_sm)         == 0x1cu, "dw[7] last_sm");
+_Static_assert(__builtin_offsetof(struct data, last_alias)      == 0x20u, "dw[8] last_alias");
+_Static_assert(__builtin_offsetof(struct data, last_target)     == 0x24u, "dw[9] last_target");
+_Static_assert(__builtin_offsetof(struct data, ok_cnt)          == 0x28u, "dw[10] ok_cnt");
+_Static_assert(__builtin_offsetof(struct data, fail_cnt)        == 0x2cu, "dw[11] fail_cnt");
+_Static_assert(__builtin_offsetof(struct data, dmm_retry)       == 0x30u, "dw[12] dmm_retry");
+_Static_assert(__builtin_offsetof(struct data, dmm_fail)        == 0x34u, "dw[13] dmm_fail");
+_Static_assert(__builtin_offsetof(struct data, cp_raw)          == 0x38u, "dw[14] cp_raw");
+_Static_assert(__builtin_offsetof(struct data, lm_raw)          == 0x3cu, "dw[15] lm_raw");
+_Static_assert(__builtin_offsetof(struct data, busy)            == 0x40u, "dw[16] busy");
+_Static_assert(__builtin_offsetof(struct data, busy_skip)       == 0x44u, "dw[17] busy_skip");
+_Static_assert(__builtin_offsetof(struct data, libmpr_base)     == 0x48u, "libmpr_base");
+_Static_assert(__builtin_offsetof(struct data, libsencore_base) == 0x50u, "libsencore_base");
+_Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data page");
+
+#define OG_DMM_MAX_RETRIES 15u
+#define OG_DMM_RETRY_NS    20000000L /* 20 ms -> max 300 ms DMM unit 0x192 retry window */
+
+#define OG_MAGIC_PREFIX 0x4f470000u
+#define OG_MODE_REG_CP  0x00115780UL
+#define OG_MODE_REG_LM  0x00459f00UL
+#define OG_CP_LO        0x00108000UL
+#define OG_CP_HI        0x10000000UL
+#define OG_IMAGER       0x018aeb8cUL
+#define OG_CTRL_DRV     0x00000684UL
+#define OG_REC_LEN      0x00000170U
+#define OG_AV_PHYS      0x401000000UL
+#define OG_AV_WIN_BASE  0x0038f000UL
+#define OG_AV_WIN_LEN   0x00042000UL
+#define OG_SPLIT0_ADDR  0x00d57c18UL
+#define OG_SPLIT1_ADDR  0x00d587d0UL
+#define OG_SPLIT_LEN    3000U
+
+#define OG_NONE         99u
+#define OG_ERR_OK       0u
+#define OG_ERR_NOTSTILL 1u
+#define OG_ERR_BADARG   2u
+#define OG_ERR_DLSYM    3u
+#define OG_ERR_ALLOC    4u
+#define OG_ERR_DEVMEM   5u
+#define OG_ERR_LIBMPR   6u
+#define OG_ERR_DESYNC   7u
+#define OG_ERR_SPLIT0   8u
+#define OG_ERR_SPLIT1   9u
+#define OG_ERR_SMALL    10u
+#define OG_ERR_DRVCHAIN 11u
+#define OG_ERR_DRVDATA  12u
+#define OG_ERR_AVGUARD  13u
+#define OG_ERR_AVDATA   14u
+#define OG_ERR_LCDGUARD 15u
+#define OG_ERR_LCDDATA  16u
+#define OG_ERR_WRITE       17u
+#define OG_ERR_ROLLBACK    18u
+#define OG_ERR_CP_RELOADED 19u
+
+#define OG_HOOKS_FOREIGN   0u
+#define OG_HOOKS_PATCHED   1u
+#define OG_HOOKS_STOCK     2u
+
+#ifndef HOST_TEST
+__attribute__((section(".text.0hdr"), used))
+static const volatile struct hdr H = { OG_MAGIC, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } };
+#define FN(type, addr) ((type)(H.base + (addr)))
+#define DATA() ((volatile struct data *)H.data)
+#define DMB_ISH() __asm__ volatile("dmb ish" ::: "memory")
+
+static inline long sc1(long n, long a) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
+    return x0;
+}
+static inline long sc2(long n, long a, long b) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory", "cc");
+    return x0;
+}
+static inline long sc3(long n, long a, long b, long c) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+    return x0;
+}
+static inline long sc4(long n, long a, long b, long c, long d) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory", "cc");
+    return x0;
+}
+static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    register long x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
+    return x0;
+}
+#else
+/* Host test harness provides bit-accurate mock implementations of every OS/HAL boundary! */
+extern struct data g_host_data;
+#define DATA() (&g_host_data)
+#define DMB_ISH() do {} while (0)
+extern u32  host_sysmode(void);
+extern void host_vdf_layout(void);
+extern int  host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len);
+extern int  host_cp_cache_inv(u64 cp_addr, u32 len);
+extern int  host_dmm_alloc(void);
+extern void host_dmm_free(void);
+extern void host_sleep_retry(void);
+extern u8  *host_av_map(void);
+extern void host_av_unmap(u8 *p);
+extern volatile u32 *host_lm_mode_ptr(void);
+extern int  host_lm_write_mode(volatile u32 *p, u32 val);
+extern int  host_label_make(void);
+#endif
+
+static inline u32 decode_mode_word(u32 w) {
+    if (w == 0u || w == (OG_MAGIC_PREFIX | 1u)) return 1u;
+    if (w == (OG_MAGIC_PREFIX | 0u)) return 0u;
+    if (w == (OG_MAGIC_PREFIX | 2u)) return 2u;
+    if (w == (OG_MAGIC_PREFIX | 3u)) return 3u;
+    if (w == (OG_MAGIC_PREFIX | 4u)) return 4u;
+    if (w == (OG_MAGIC_PREFIX | 5u)) return 5u;
+    return OG_NONE;
+}
+
+/* 3 LiveView aspect families on Rear LCD (3:2), OLED EVF (4:3 via evffill_c2_v1), & HDMI (16:9):
+ *   0: Mode 0 (Off 16:9)             -> A=3, B=OG_DSQ_B[0..1] (9/16), T=(0, 38, 640, 404)
+ *   1: Modes 1, 2 (4K/5.7K 3:2)      -> A=0, B=OG_DSQ_B[0..1] (9/16), T=(0,  0, 640, 480) [bit-exact lcdfill_c2_v2!]
+ *   2: Modes 3, 4, 5 (6.9K/5.7K/4K 2.4:1) -> A=3, B=OG_DSQ_B[6..7] (5/12), T=(0, 90, 640, 300) [exact 12:5 = 2.40:1!]
+ */
+static inline u32 lcd_family(u32 mode) {
+    if (mode == 0u) return 0u;
+    if (mode <= 2u) return 1u;
+    return 2u;
+}
+
+static inline u32 le32(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static inline void put_le32(u8 *p, u32 v) {
+    p[0] = (u8)(v & 0xffu);
+    p[1] = (u8)((v >> 8) & 0xffu);
+    p[2] = (u8)((v >> 16) & 0xffu);
+    p[3] = (u8)((v >> 24) & 0xffu);
+}
+
+static inline int bad_cp_ptr(u32 v) {
+    return (v & 3u) || v < OG_CP_LO || v >= OG_CP_HI;
+}
+
+struct og_io {
+#ifndef HOST_TEST
+    xfer_t    xfer;
+    ccache_t  ccache;
+    u64       phys;
+    u8       *buf;
+    u8       *av_win;
+    u64       lm_base;
+#else
+    u8        buf[4096];
+    u8       *av_win;
+    volatile u32 *lm_reg;
+#endif
+};
+
+/* ------------------------------------------------------------------ Platform HAL helpers */
+#ifndef HOST_TEST
+static u32 sysmode(void) {
+    u32 *m = FN(mode_t_, APPFW_SYSTEM_MODE)();
+    return m ? *m : 0u;
+}
+
+static int parse_hex(const char *s, u64 *out, const char **endp) {
+    u64 v = 0; int any = 0;
+    while (*s) {
+        u32 d;
+        if (*s >= '0' && *s <= '9') d = (u32)(*s - '0');
+        else if (*s >= 'a' && *s <= 'f') d = (u32)(*s - 'a' + 10);
+        else if (*s >= 'A' && *s <= 'F') d = (u32)(*s - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+        any = 1; s++;
+    }
+    *out = v; *endp = s;
+    return any;
+}
+
+static int ends_with(const char *line, u32 n, const char *suf, u32 sl) {
+    if (n < sl) return 0;
+    for (u32 i = 0; i < sl; i++)
+        if (line[n - sl + i] != suf[i]) return 0;
+    return 1;
+}
+
+static int prologue_ok(u64 base, u64 off, const u32 *exp) {
+    const volatile u32 *p = (const volatile u32 *)(base + off);
+    for (u32 k = 0; k < 8u; k++)
+        if (p[k] != exp[k]) return 0;
+    return 1;
+}
+
+/* Locate libmpr.so base (r-xp, foff==0, base+0x459f00 rw-p) AND libsencore.so base (r-xp, foff==0)! */
+__attribute__((noinline)) static int find_lib_bases(u64 *out_mpr, u64 *out_sc) {
+    static const char s_maps[] __attribute__((aligned(8))) = "/proc/self/maps";
+    static const char s_mpr[]  = "/libmpr.so";
+    static const char s_sc[]   = "/libsencore.so";
+    volatile struct data *d = DATA();
+    u64 cached_mpr = __atomic_load_n(&d->libmpr_base, __ATOMIC_ACQUIRE);
+    u64 cached_sc  = __atomic_load_n(&d->libsencore_base, __ATOMIC_ACQUIRE);
+    if (cached_mpr && cached_sc) {
+        *out_mpr = cached_mpr;
+        *out_sc  = cached_sc;
+        return 1;
+    }
+
+    long fd = sc3(56, -100, (long)s_maps, 0); /* O_RDONLY */
+    if (fd < 0) return 0;
+
+    u8 rbuf[512];
+    char line[256];
+    u32 ln = 0; int over = 0;
+    u64 mpr_base = cached_mpr;
+    int bss_rw = mpr_base ? 1 : 0;
+    u64 sc_base = cached_sc;
+
+    for (;;) {
+        long r = sc3(63, fd, (long)rbuf, sizeof(rbuf));
+        if (r <= 0) break;
+        for (long i = 0; i < r; i++) {
+            char c = (char)rbuf[i];
+            if (c != '\n') {
+                if (ln + 1u < sizeof(line)) line[ln++] = c;
+                else over = 1;
+                continue;
+            }
+            line[ln] = 0;
+            if (!over && ln > 20u) {
+                u64 lo = 0, hi = 0, foff = 0;
+                const char *p = line;
+                if (parse_hex(p, &lo, &p) && *p == '-' && parse_hex(p + 1, &hi, &p) && *p == ' ') {
+                    const char *perms = p + 1;
+                    if (perms[0] && perms[1] && perms[2] && perms[3] && perms[4] == ' ') {
+                        if (parse_hex(perms + 5, &foff, &p)) {
+                            if (!mpr_base && foff == 0 && perms[0] == 'r' && perms[2] == 'x' &&
+                                ends_with(line, ln, s_mpr, 10u)) {
+                                mpr_base = lo;
+                            }
+                            if (mpr_base && !bss_rw && perms[0] == 'r' && perms[1] == 'w' &&
+                                lo <= mpr_base + OG_MODE_REG_LM && mpr_base + OG_MODE_REG_LM + 4UL <= hi) {
+                                bss_rw = 1;
+                            }
+                            if (!sc_base && foff == 0 && perms[0] == 'r' && perms[2] == 'x' &&
+                                lo + LIBSC_MIN_RX <= hi && ends_with(line, ln, s_sc, 14u)) {
+                                sc_base = lo;
+                            }
+                        }
+                    }
+                }
+            }
+            ln = 0; over = 0;
+        }
+    }
+    sc1(57, fd);
+    if (!mpr_base || !bss_rw) return 0;
+    if (*(const volatile u32 *)mpr_base != 0x464c457fu) return 0; /* \x7fELF */
+    if (sc_base && *(const volatile u32 *)sc_base == 0x464c457fu)
+        __atomic_store_n(&d->libsencore_base, sc_base, __ATOMIC_RELEASE);
+    else
+        sc_base = 0;
+    __atomic_store_n(&d->libmpr_base, mpr_base, __ATOMIC_RELEASE);
+    *out_mpr = mpr_base;
+    *out_sc  = sc_base;
+    return 1;
+}
+
+static void sleep_20ms(void) {
+    struct { long sec; long nsec; } ts;
+    ts.sec  = 0L;
+    ts.nsec = OG_DMM_RETRY_NS;
+    (void)sc2(101, (long)&ts, 0); /* SYS_nanosleep */
+}
+
+__attribute__((noinline)) static int cp_read_lines(struct og_io *io, u64 addr, u32 len, u8 **out_at) {
+    u64 base = addr & ~63UL;
+    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
+    if (addr < OG_CP_LO || addr + len > OG_CP_HI || n > 4096u) return 0;
+    for (u32 i = 0; i < n; i++) io->buf[i] = 0xeeu;
+    if (io->xfer(0, base, io->phys, n) != 0) return 0;
+    *out_at = io->buf + (addr - base);
+    return 1;
+}
+
+__attribute__((noinline)) static int cp_write_lines(struct og_io *io, u64 addr, u32 len, int cached) {
+    u64 base = addr & ~63UL;
+    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
+    if (addr < OG_CP_LO || addr + len > OG_CP_HI || n > 4096u) return 0;
+    if (io->xfer(1, io->phys, base, n) != 0) return 0;
+    /* Post-DMA L1 D-cache + L2 PL310 invalidate on cached cpapp ranges eliminates speculative/stale fills! */
+    if (cached) {
+        if (!io->ccache || io->ccache(1, base, n) != 0) return 0;
+    }
+    return 1;
+}
+
+__attribute__((noinline)) static u32 label_make(void) {
+    static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    static const char s_pm[] __attribute__((aligned(8))) = "/proc/self/mem";
+    volatile struct data *d = DATA();
+    u64 a = (u64)FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
+    u64 lb = a - LIBOBJ_INST;
+    if (!a || (lb & 0xfffUL)) return 2u;
+    for (u32 k = 0; k < 7u; k++)
+        if (((const volatile u32 *)(lb + LIBOBJ_INST))[k] != G_INST[k]) return 2u;
+    for (u32 k = 0; k < 8u; k++)
+        if (((const volatile u32 *)(lb + LIBOBJ_MKTEXT))[k] != G_MKTEXT[k]) return 2u;
+    u64 impl = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
+    u64 table = impl ? *(const volatile u64 *)(impl + 0x20UL) : 0UL;
+    if (!table) return 3u;
+    for (u32 k = 0; k < OG_NLABELS; k++) {
+        u32 va = *(const volatile u32 *)(H.base + OG_LABELS[k].va_a);
+        u32 vb = *(const volatile u32 *)(H.base + OG_LABELS[k].va_b);
+        if (!(va == OG_LABELS[k].exp_a || (va >> 24) == 1u) ||
+            !(vb == OG_LABELS[k].exp_b || (vb >> 24) == 1u)) return 4u;
+    }
+    long fd = sc3(56, -100, (long)s_pm, 2); /* O_RDWR */
+    if (fd < 0) return 5u;
+    u32 code = 1u;
+    for (u32 k = 0; k < OG_NLABELS && code == 1u; k++) {
+        int id = ((mktext_t)(lb + LIBOBJ_MKTEXT))((void *)table, OG_LABELS[k].text, (void *)&d->rec[2u * k]);
+        if (id == -1 || ((u32)id >> 24) != 1u) { code = 3u; break; }
+        if (!k) d->label_id = (u32)id;
+        volatile u32 v = (u32)id;
+        if (sc4(68, fd, (long)&v, 4, (long)(H.base + OG_LABELS[k].va_a)) != 4 ||
+            sc4(68, fd, (long)&v, 4, (long)(H.base + OG_LABELS[k].va_b)) != 4) code = 5u;
+    }
+    sc1(57, fd);
+    return code;
+}
+
+static void trigger_vdf_layout(void) {
+    volatile u32 io[16];
+    for (u32 k = 0; k < 16u; k++) io[k] = 0u;
+    FN(layout_t, APPFW_VDF_LAYOUT)((void *)io, (void *)(io + 12));
+}
+#else
+static u32 sysmode(void) { return host_sysmode(); }
+static int cp_read_lines(struct og_io *io, u64 addr, u32 len, u8 **out_at) {
+    u64 base = addr & ~63UL;
+    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
+    if (addr < OG_CP_LO || addr + len > OG_CP_HI || n > 4096u) return 0;
+    if (host_cp_dma(0, base, io->buf, n) != 0) return 0;
+    *out_at = io->buf + (addr - base);
+    return 1;
+}
+static int cp_write_lines(struct og_io *io, u64 addr, u32 len, int cached) {
+    u64 base = addr & ~63UL;
+    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
+    if (addr < OG_CP_LO || addr + len > OG_CP_HI || n > 4096u) return 0;
+    if (host_cp_dma(1, base, io->buf, n) != 0) return 0;
+    if (cached && host_cp_cache_inv(base, n) != 0) return 0;
+    return 1;
+}
+static u32 label_make(void) { return (u32)host_label_make(); }
+static void trigger_vdf_layout(void) { host_vdf_layout(); }
+#endif
+
+static void ensure_labels(void) {
+    volatile struct data *d = DATA();
+    if (__atomic_load_n(&d->label, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 zero = 0u;
+    if (!__atomic_compare_exchange_n(&d->label, &zero, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    u32 r = label_make();
+    __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
+}
+
+/* ------------------------------------------------------------------ Pure Table Check / Apply Engine */
+
+/* Check every run in a 6-mode split table (format: u16 off, u8 len, len*6 bytes for modes 0..5; end: len==0). */
+static int split_tbl_matches(const u8 *rec, const u8 *tbl, u32 mode) {
+    const u8 *p = tbl;
+    for (;;) {
+        u32 off = (u32)p[0] | ((u32)p[1] << 8);
+        u32 len = p[2];
+        p += 3;
+        if (len == 0u) return 1;
+        const u8 *exp = p + mode * len;
+        for (u32 i = 0; i < len; i++)
+            if (rec[off + i] != exp[i]) return 0;
+        p += 6u * len;
+    }
+}
+
+static void split_tbl_apply(u8 *rec, const u8 *tbl, u32 mode) {
+    const u8 *p = tbl;
+    for (;;) {
+        u32 off = (u32)p[0] | ((u32)p[1] << 8);
+        u32 len = p[2];
+        p += 3;
+        if (len == 0u) return;
+        const u8 *src = p + mode * len;
+        for (u32 i = 0; i < len; i++)
+            rec[off + i] = src[i];
+        p += 6u * len;
+    }
+}
+
+static int write_split_record(struct og_io *io, u64 addr, const u8 *tbl, u32 target) {
+    u8 *at = 0;
+    if (!cp_read_lines(io, addr, OG_SPLIT_LEN, &at)) return 0;
+    split_tbl_apply(at, tbl, target);
+    if (!cp_write_lines(io, addr, OG_SPLIT_LEN, 1)) return 0;
+    if (!cp_read_lines(io, addr, OG_SPLIT_LEN, &at)) return 0;
+    return split_tbl_matches(at, tbl, target);
+}
+
+static int check_small_sites(struct og_io *io, u32 is_og) {
+    for (u32 k = 0; k < OG_NSMALL; k++) {
+        const struct og_small_site *s = &OG_SMALL[k];
+        const u8 *exp = is_og ? s->og : s->stock;
+        u8 *at = 0;
+        if (!cp_read_lines(io, s->addr, s->len, &at)) return 0;
+        for (u32 i = 0; i < s->len; i++)
+            if (at[i] != exp[i]) return 0;
+    }
+    return 1;
+}
+
+static int write_small_sites(struct og_io *io, u32 is_og, u32 *done_count) {
+    *done_count = 0;
+    for (u32 k = 0; k < OG_NSMALL; k++) {
+        const struct og_small_site *s = &OG_SMALL[k];
+        const u8 *src = is_og ? s->og : s->stock;
+        u8 *at = 0;
+        if (!cp_read_lines(io, s->addr, s->len, &at)) return 0;
+        for (u32 i = 0; i < s->len; i++) at[i] = src[i];
+        *done_count = k + 1u;
+        if (!cp_write_lines(io, s->addr, s->len, 1)) return 0;
+        if (!cp_read_lines(io, s->addr, s->len, &at)) return 0;
+        for (u32 i = 0; i < s->len; i++)
+            if (at[i] != src[i]) return 0;
+    }
+    return 1;
+}
+
+static int rollback_small_sites(struct og_io *io, u32 orig_is_og, u32 count) {
+    int ok = 1;
+    for (u32 j = count; j > 0u; j--) {
+        const struct og_small_site *s = &OG_SMALL[j - 1u];
+        const u8 *src = orig_is_og ? s->og : s->stock;
+        u8 *at = 0;
+        if (!cp_read_lines(io, s->addr, s->len, &at)) { ok = 0; continue; }
+        for (u32 i = 0; i < s->len; i++) at[i] = src[i];
+        if (!cp_write_lines(io, s->addr, s->len, 1)) ok = 0;
+    }
+    return ok;
+}
+
+static int find_drv_record(struct og_io *io, u64 *out_addr) {
+    u8 *p = 0;
+    if (!cp_read_lines(io, OG_IMAGER, 4u, &p)) return 0;
+    u32 ctrl = le32(p);
+    if (bad_cp_ptr(ctrl) || !cp_read_lines(io, (u64)ctrl + OG_CTRL_DRV, 4u, &p)) return 0;
+    u32 obj = le32(p);
+    if (bad_cp_ptr(obj) || !cp_read_lines(io, obj, 0x18u, &p)) return 0;
+    u32 count = le32(p + 4), ids = le32(p + 8), base = le32(p + 0x10);
+    if (count == 0u || count > 64u || bad_cp_ptr(ids) || bad_cp_ptr(base)) return 0;
+    if (!cp_read_lines(io, ids, count * 4u, &p)) return 0;
+    u32 idx = 0xffu;
+    for (u32 i = 0; i < count; i++) {
+        if (le32(p + 4u * i) == OG_MODE_ID) { idx = i; break; }
+    }
+    if (idx == 0xffu) return 0;
+    u64 rec_addr = (u64)base + (u64)idx * OG_REC_LEN;
+    if (rec_addr + OG_REC_LEN > OG_CP_HI) return 0;
+    *out_addr = rec_addr;
+    return 1;
+}
+
+static int check_drv_record(struct og_io *io, u64 rec_addr, u32 is_og) {
+    const u8 *exp = is_og ? OG_DRV_OG : OG_DRV_STOCK;
+    u8 *at = 0;
+    if (!cp_read_lines(io, rec_addr, OG_REC_LEN, &at)) return 0;
+    for (u32 i = 0; i < OG_DRV_BYTES; i++)
+        if (at[OG_DRV_OFFS[i]] != exp[i]) return 0;
+    return 1;
+}
+
+static int write_drv_record(struct og_io *io, u64 rec_addr, u32 is_og) {
+    const u8 *src = is_og ? OG_DRV_OG : OG_DRV_STOCK;
+    u8 *at = 0;
+    if (!cp_read_lines(io, rec_addr, OG_REC_LEN, &at)) return 0;
+    for (u32 i = 0; i < OG_DRV_BYTES; i++) at[OG_DRV_OFFS[i]] = src[i];
+    if (!cp_write_lines(io, rec_addr, OG_REC_LEN, 1)) return 0;
+    if (!cp_read_lines(io, rec_addr, OG_REC_LEN, &at)) return 0;
+    for (u32 i = 0; i < OG_DRV_BYTES; i++)
+        if (at[OG_DRV_OFFS[i]] != src[i]) return 0;
+    return 1;
+}
+
+/* av-cam.bin: 4 stock guards + delta-encoded 549-run 4-mode table */
+static int check_av_guards(const volatile u8 *win) {
+    for (u32 k = 0; k < OG_AV_NGUARDS; k++) {
+        const struct og_av_guard *g = &OG_AV_GUARDS[k];
+        u32 rel = g->off - (u32)OG_AV_WIN_BASE;
+        for (u32 i = 0; i < g->len; i++)
+            if (win[rel + i] != g->bytes[i]) return 0;
+    }
+    return 1;
+}
+
+static int check_av_mode(const volatile u8 *win, u32 mode) {
+    const u8 *p = OG_AV_TBL;
+    u32 cur_off = 0;
+    for (;;) {
+        u32 delta = (u32)p[0] | ((u32)p[1] << 8);
+        u32 len = p[2];
+        p += 3;
+        if (len == 0u) return 1;
+        cur_off += delta;
+        const u8 *exp = p + mode * len;
+        for (u32 i = 0; i < len; i++)
+            if (win[cur_off + i] != exp[i]) return 0;
+        p += 6u * len;
+    }
+}
+
+static int write_av_mode(volatile u8 *win, u32 target) {
+    const u8 *p = OG_AV_TBL;
+    u32 cur_off = 0;
+    for (;;) {
+        u32 delta = (u32)p[0] | ((u32)p[1] << 8);
+        u32 len = p[2];
+        p += 3;
+        if (len == 0u) break;
+        cur_off += delta;
+        const u8 *src = p + target * len;
+        for (u32 i = 0; i < len; i++)
+            if (win[cur_off + i] != src[i]) win[cur_off + i] = src[i];
+        p += 6u * len;
+    }
+    DMB_ISH();
+    return check_av_mode(win, target);
+}
+
+/* LCD / dsqmenu line helpers (ONLY touched when crossing Off <-> OG!) */
+static int read_lcd_line(struct og_io *io, u32 idx, u32 *out_w) {
+    const struct og_lcd_desc *d = &OG_LCD_DESC[idx];
+    u8 *at = 0;
+    if (!cp_read_lines(io, d->line, 64u, &at)) return 0;
+    const u32 *g = OG_LCD_GPOOL + d->g_off;
+    for (u32 k = 0; k < d->ng; k++) {
+        int off_w = (int)d->base + (int)g[2u * k];
+        if (le32(at + 4u * (u32)off_w) != g[2u * k + 1u]) return 0;
+    }
+    for (u32 i = 0; i < d->nw; i++)
+        out_w[i] = le32(at + 4u * ((u32)d->base + i));
+    return 1;
+}
+
+static int write_lcd_line(struct og_io *io, u32 idx, const u32 *vals) {
+    const struct og_lcd_desc *d = &OG_LCD_DESC[idx];
+    u8 *at = 0;
+    if (!cp_read_lines(io, d->line, 64u, &at)) return 0;
+    for (u32 i = 0; i < d->nw; i++)
+        put_le32(at + 4u * ((u32)d->base + i), vals[i]);
+    if (!cp_write_lines(io, d->line, 64u, 1)) return 0;
+    if (!cp_read_lines(io, d->line, 64u, &at)) return 0;
+    for (u32 i = 0; i < d->nw; i++)
+        if (le32(at + 4u * ((u32)d->base + i)) != vals[i]) return 0;
+    return 1;
+}
+
+/* Accept stock 16:9 / 3:2 / 2.4:1 (Line B = stock 9/16, A in {0, 3}) AND any legacy dsqmenu_c2_v1
+ * Line B word pair (k in 1..8, A in {0, 2, 3}) since Wave 12 never overwrites .text Line B at runtime! */
+static int is_valid_dsq_state(u32 a0, u32 b0, u32 b1) {
+    for (u32 k = 0u; k < OG_NDSQ_B; k++) {
+        if (OG_DSQ_B[2u * k] == b0 && OG_DSQ_B[2u * k + 1u] == b1) {
+            if (k == 0u) return (a0 == 0u || a0 == 3u);
+            return (a0 == 0u || a0 == 2u || a0 == 3u);
+        }
+    }
+    return 0;
+}
+
+static int read_cp_mode_reg(struct og_io *io, u32 *raw_out) {
+    u8 *at = 0;
+    if (!cp_read_lines(io, OG_MODE_REG_CP, 4u, &at)) return 0;
+    *raw_out = le32(at);
+    return 1;
+}
+
+static int write_cp_mode_reg(struct og_io *io, u32 val) {
+    u8 *at = 0;
+    if (!cp_read_lines(io, OG_MODE_REG_CP, 4u, &at)) return 0;
+    put_le32(at, val);
+    /* Normal Write-Back Cacheable RW (SOLID BOOT 0x108000..0x127fff, L2=0x41f, C=1, B=1, S=1):
+     * MUST invalidate CP L1D+L2 via sen_control_cache_cp(1, 0x00115780, 64) so SyncRCCalc never reads stale cache! */
+    if (!cp_write_lines(io, OG_MODE_REG_CP, 4u, 1)) return 0;
+    if (!cp_read_lines(io, OG_MODE_REG_CP, 4u, &at)) return 0;
+    return le32(at) == val;
+}
+
+/* Classify og_multi_cp hook sites @ 0x004d43b0..bb and 0x004d43cc..d7 in a single 128B DMA read:
+ *   OG_HOOKS_PATCHED (1): og_multi_cp hooks are live in CP RAM
+ *   OG_HOOKS_STOCK   (2): CP reloaded fresh to stock /cp/cpapp-b.bin (e.g. WBI power-switch OFF->ON)
+ *   OG_HOOKS_FOREIGN (0): DMA error or unrecognized/corrupt bytes (refuse with 0 writes!) */
+static u32 check_cp_hooks_state(struct og_io *io) {
+    u8 *at = 0;
+    if (!cp_read_lines(io, OG_HOOK0_ADDR, OG_HOOK_SPAN, &at)) return OG_HOOKS_FOREIGN;
+    u32 got[6];
+    got[0] = le32(at + 0x00u);
+    got[1] = le32(at + 0x04u);
+    got[2] = le32(at + 0x08u);
+    got[3] = le32(at + OG_HOOK1_REL + 0x00u);
+    got[4] = le32(at + OG_HOOK1_REL + 0x04u);
+    got[5] = le32(at + OG_HOOK1_REL + 0x08u);
+    int all_patch = 1, all_stock = 1;
+    for (u32 i = 0u; i < 6u; i++) {
+        if (got[i] != OG_HOOK_PATCH[i]) all_patch = 0;
+        if (got[i] != OG_HOOK_STOCK[i]) all_stock = 0;
+    }
+    if (all_patch) return OG_HOOKS_PATCHED;
+    if (all_stock) return OG_HOOKS_STOCK;
+    return OG_HOOKS_FOREIGN;
+}
+
+/* ------------------------------------------------------------------ Core 4-Space Query & Switcher */
+
+/* Lock-free RAM-only mode query for hot og_get() polling (0 DMM, 0 /dev/mem, 0 PCIe DMA!).
+ * og_menu is the sole writer of libmpr_base + 0x459f00 (kept in transactional lockstep with
+ * cpapp 0x00115780 under rollback). Full 2-register cross-check runs inside do_switch_inner(). */
+static u32 query_live_mode_fast(void) {
+    volatile struct data *d = DATA();
+#ifndef HOST_TEST
+    u64 lm_base = __atomic_load_n(&d->libmpr_base, __ATOMIC_ACQUIRE);
+    if (!lm_base) {
+        u64 sc_base = 0;
+        if (!find_lib_bases(&lm_base, &sc_base)) {
+            d->err = OG_ERR_LIBMPR;
+            return OG_NONE;
+        }
+    }
+    DMB_ISH();
+    u32 lm_raw = *(const volatile u32 *)(lm_base + OG_MODE_REG_LM);
+#else
+    volatile u32 *lm_ptr = host_lm_mode_ptr();
+    if (!lm_ptr) {
+        d->err = OG_ERR_LIBMPR;
+        return OG_NONE;
+    }
+    u32 lm_raw = *lm_ptr;
+#endif
+    d->lm_raw = lm_raw;
+    return decode_mode_word(lm_raw);
+}
+
+__attribute__((noinline)) static u32 do_switch_inner(struct og_io *io, u32 target, u32 *out_err) {
+    volatile struct data *d = DATA();
+    *out_err = OG_ERR_OK;
+    if (target >= 6u) { *out_err = OG_ERR_BADARG; return 0u; }
+    if (sysmode() != 2u) { *out_err = OG_ERR_NOTSTILL; return 0u; }
+
+    /* 1. Read cpapp + libmpr mode registers & verify og_multi_cp hook state FIRST! */
+#ifndef HOST_TEST
+    volatile u32 *lm_ptr = (volatile u32 *)(io->lm_base + OG_MODE_REG_LM);
+#else
+    volatile u32 *lm_ptr = io->lm_reg;
+#endif
+    u32 lm_raw_orig = *lm_ptr;
+    d->lm_raw = lm_raw_orig;
+    u32 lm_cur = decode_mode_word(lm_raw_orig);
+
+    u32 cp_raw_orig = 0u;
+    if (!read_cp_mode_reg(io, &cp_raw_orig)) {
+        d->cp_raw = 0xffffffffu;
+        *out_err = OG_ERR_DESYNC;
+        return 0u;
+    }
+    d->cp_raw = cp_raw_orig;
+
+    u32 hook_st = check_cp_hooks_state(io);
+    if (hook_st == OG_HOOKS_STOCK) {
+        /* Case 1: CP cold-reloaded stock /cp/cpapp-b.bin (e.g. WBI power-switch OFF->ON via upm.ko
+         * inacting_cp -> C2M_OFF) while AP (im.elf + libmpr + av-cam.bin @ 0x401000000) survived in
+         * LPDDR4 self-refresh! NEVER hot-patch CP .text hooks (sen_control_cache_cp only runs DCIMVAC
+         * L1D+L2 and cannot invalidate CP L1 I-cache). Instead self-heal AP state to consistent Stock
+         * Off 16:9 (3840x2160) so og_menu never stays stuck on 6.9K and future clips never record
+         * mismatched moov/SPS headers, then signal OG_ERR_CP_RELOADED for the RED OSD Toast! */
+        if (check_av_guards(io->av_win) && !check_av_mode(io->av_win, 0u)) {
+            for (u32 m = 1u; m < 6u; m++) {
+                if (check_av_mode(io->av_win, m)) {
+                    (void)write_av_mode(io->av_win, 0u);
+                    break;
+                }
+            }
+        }
+        u32 off_reg = OG_MAGIC_PREFIX | 0u;
+#ifndef HOST_TEST
+        *lm_ptr = off_reg;
+        DMB_ISH();
+#else
+        (void)host_lm_write_mode(lm_ptr, off_reg);
+#endif
+        d->lm_raw = *lm_ptr;
+        d->last   = 0u;
+        *out_err  = OG_ERR_CP_RELOADED;
+        return 0u;
+    }
+    if (hook_st != OG_HOOKS_PATCHED) {
+        *out_err = OG_ERR_DESYNC;
+        return 0u;
+    }
+
+    u32 cur = decode_mode_word(cp_raw_orig);
+    int resync_regs = 0;
+    if (cur >= 6u || cur != lm_cur) {
+        /* Case 2: og_multi_cp hooks ARE intact in CP RAM, only CP[0x00115780] / libmpr+0x459f00
+         * desynced! Identify the unique active mode m in 0..5 from actual hardware tables
+         * (av-cam.bin + CP split0 + split1 + small sites + DrvParam), re-sync, and complete switch! */
+        if (!check_av_guards(io->av_win)) { *out_err = OG_ERR_AVGUARD; return 0u; }
+        u32 found = OG_NONE, found_cnt = 0u;
+        for (u32 m = 0u; m < 6u; m++) {
+            if (check_av_mode(io->av_win, m)) {
+                found = m;
+                found_cnt++;
+            }
+        }
+        if (found_cnt != 1u || found >= 6u) { *out_err = OG_ERR_DESYNC; return 0u; }
+        u8 *at_chk = 0;
+        u32 f_og = (found != 0u) ? 1u : 0u;
+        u64 f_drv = 0UL;
+        if (!cp_read_lines(io, OG_SPLIT0_ADDR, OG_SPLIT_LEN, &at_chk) ||
+            !split_tbl_matches(at_chk, OG_SPLIT0_TBL, found) ||
+            !cp_read_lines(io, OG_SPLIT1_ADDR, OG_SPLIT_LEN, &at_chk) ||
+            !split_tbl_matches(at_chk, OG_SPLIT1_TBL, found) ||
+            !check_small_sites(io, f_og) ||
+            !find_drv_record(io, &f_drv) ||
+            !check_drv_record(io, f_drv, f_og)) {
+            *out_err = OG_ERR_DESYNC;
+            return 0u;
+        }
+        cur = found;
+        resync_regs = 1;
+    }
+
+    /* Already in target mode -> idempotent no-op (or re-sync registers cleanly if Case 2 desynced)! */
+    if (cur == target) {
+        if (resync_regs) {
+            u32 sync_reg = OG_MAGIC_PREFIX | cur;
+            if (!write_cp_mode_reg(io, sync_reg)) {
+                *out_err = OG_ERR_WRITE;
+                return 0u;
+            }
+            d->cp_raw = sync_reg;
+#ifndef HOST_TEST
+            *lm_ptr = sync_reg;
+            DMB_ISH();
+            if (*lm_ptr != sync_reg) {
+                (void)write_cp_mode_reg(io, cp_raw_orig);
+                d->cp_raw = cp_raw_orig;
+                *out_err = OG_ERR_WRITE;
+                return 0u;
+            }
+#else
+            if (!host_lm_write_mode(lm_ptr, sync_reg)) {
+                (void)write_cp_mode_reg(io, cp_raw_orig);
+                d->cp_raw = cp_raw_orig;
+                *out_err = OG_ERR_WRITE;
+                return 0u;
+            }
+#endif
+            d->lm_raw = sync_reg;
+        }
+        return 1u;
+    }
+
+    /* 2. Full pre-flight verification across ALL 4 spaces BEFORE writing a single byte! */
+    u8 *at = 0;
+    if (!cp_read_lines(io, OG_SPLIT0_ADDR, OG_SPLIT_LEN, &at) ||
+        !split_tbl_matches(at, OG_SPLIT0_TBL, cur)) {
+        *out_err = OG_ERR_SPLIT0; return 0u;
+    }
+    if (!cp_read_lines(io, OG_SPLIT1_ADDR, OG_SPLIT_LEN, &at) ||
+        !split_tbl_matches(at, OG_SPLIT1_TBL, cur)) {
+        *out_err = OG_ERR_SPLIT1; return 0u;
+    }
+
+    u32 cur_og = (cur != 0u) ? 1u : 0u;
+    u32 tgt_og = (target != 0u) ? 1u : 0u;
+    u32 cross_off = (cur_og != tgt_og) ? 1u : 0u;
+    u32 cur_fam = lcd_family(cur);
+    u32 tgt_fam = lcd_family(target);
+    u32 cross_lcd = (cur_fam != tgt_fam) ? 1u : 0u;
+
+    if (!check_small_sites(io, cur_og)) { *out_err = OG_ERR_SMALL; return 0u; }
+
+    u64 drv_addr = 0;
+    if (!find_drv_record(io, &drv_addr)) { *out_err = OG_ERR_DRVCHAIN; return 0u; }
+    if (!check_drv_record(io, drv_addr, cur_og)) { *out_err = OG_ERR_DRVDATA; return 0u; }
+
+    if (!check_av_guards(io->av_win)) { *out_err = OG_ERR_AVGUARD; return 0u; }
+    if (!check_av_mode(io->av_win, cur)) { *out_err = OG_ERR_AVDATA; return 0u; }
+
+    /* LCD/EVF LiveView pre-flight ONLY when crossing between the 3 aspect families (16:9 / 3:2 / 2.4:1)! */
+    u32 orig_a[2] = { 0, 0 }, orig_b[2] = { 0, 0 }, orig_t[3][2] = { {0,0}, {0,0}, {0,0} };
+    if (cross_lcd) {
+        if (!read_lcd_line(io, 0u, orig_a) || !read_lcd_line(io, 1u, orig_b) ||
+            !read_lcd_line(io, 2u, orig_t[0]) || !read_lcd_line(io, 3u, orig_t[1]) ||
+            !read_lcd_line(io, 4u, orig_t[2])) {
+            *out_err = OG_ERR_LCDGUARD; return 0u;
+        }
+        /* RT-03: Accept stock 16:9 (A=3, B=9/16), 3:2 (A=0, B=9/16), 2.4:1 (A=3, B=5/12),
+         * AND all 9 exact dsqmenu (A, B) pairs so any de-squeeze state never deadlocks! */
+        if (!is_valid_dsq_state(orig_a[0], orig_b[0], orig_b[1])) {
+            *out_err = OG_ERR_LCDDATA; return 0u;
+        }
+    }
+
+    /* 3. Transactional Commit (Stages 1..8) with strict reverse-order rollback! */
+    u32 stage = 0u;
+    u32 small_done = 0u;
+    u32 lcd_a_wrote = 0u, lcd_t_done = 0u;
+    u32 new_reg = OG_MAGIC_PREFIX | target;
+
+    /* Stage 1: cpapp split 0 (0xd57c18) */
+    if (!write_split_record(io, OG_SPLIT0_ADDR, OG_SPLIT0_TBL, target)) { stage = 1u; goto rollback; }
+    stage = 1u;
+
+    /* Stage 2: cpapp split 1 (0xd587d0) */
+    if (!write_split_record(io, OG_SPLIT1_ADDR, OG_SPLIT1_TBL, target)) { stage = 2u; goto rollback; }
+    stage = 2u;
+
+    /* Stage 3 & 4: small sites + DrvParam ONLY when crossing Off <-> OG */
+    if (cross_off) {
+        if (!write_small_sites(io, tgt_og, &small_done)) { stage = 3u; goto rollback; }
+        stage = 3u;
+        if (!write_drv_record(io, drv_addr, tgt_og)) { stage = 4u; goto rollback; }
+        stage = 4u;
+    }
+
+    /* Stage 5: av-cam.bin 549 runs (Normal Write-Back coherent DRAM) */
+    if (!write_av_mode(io->av_win, target)) { stage = 5u; goto rollback; }
+    stage = 5u;
+
+    /* Stage 6: cpapp Write-Back Cacheable mode word @ 0x00115780 (DMA + L1D/L2 invalidate) */
+    if (!write_cp_mode_reg(io, new_reg)) { stage = 6u; goto rollback; }
+    d->cp_raw = new_reg;
+    stage = 6u;
+
+    /* Stage 7: libmpr RW .bss mode word @ libmpr_base + 0x459f00 */
+#ifndef HOST_TEST
+    *lm_ptr = new_reg;
+    DMB_ISH();
+    if (*lm_ptr != new_reg) { stage = 7u; goto rollback; }
+#else
+    if (!host_lm_write_mode(lm_ptr, new_reg)) { stage = 7u; goto rollback; }
+#endif
+    d->lm_raw = new_reg;
+    stage = 7u;
+
+    /* Stage 8: LCD / EVF LiveView aspect framing ONLY when crossing aspect families (16:9 / 3:2 / 2.4:1)!
+     * Wave 12 ZERO-RUNTIME-.text-PATCHING: NEVER write Line B (0x001f9154 .text)! sen_control_cache_cp(1,...)
+     * only invalidates L1D+L2 (DCIMVAC) and never CPAPP L1 I-cache, so runtime .text writes left stale 9/16
+     * in I-cache. Line B stays permanently stock 9/16; evffill_c2_v1 dynamically reads coherent RW
+     * OG_MODE_REG_CP (0x00115780) & PB_ASPECT_REG_CP (0x001157d0) via D-cache! Stage 8 updates only pure
+     * D-cache data words: Line A (0x001f8f4c) and OSD/VDF preview rect tables T0..T2 (0xec4350/c8/440). */
+    if (cross_lcd) {
+        u32 want_a[1];
+        u32 want_t[2];
+        if (tgt_fam == 1u) {
+            want_a[0] = 0u;
+            want_t[0] = 0x00000000u;
+            want_t[1] = 0x01e00280u; /* (0, 0, 640, 480) */
+        } else if (tgt_fam == 0u) {
+            want_a[0] = 3u;
+            want_t[0] = 0x00260000u;
+            want_t[1] = 0x01940280u; /* (0, 38, 640, 404) */
+        } else {
+            want_a[0] = 3u;
+            want_t[0] = 0x005a0000u;
+            want_t[1] = 0x012c0280u; /* (0, 90, 640, 300) */
+        }
+        lcd_a_wrote = 1u;
+        if (!write_lcd_line(io, 0u, want_a)) { stage = 8u; goto rollback; }
+        for (u32 t = 0; t < 3u; t++) {
+            lcd_t_done = t + 1u;
+            if (!write_lcd_line(io, 2u + t, want_t)) { stage = 8u; goto rollback; }
+        }
+        trigger_vdf_layout();
+    }
+
+    /* 100% volatile RAM-only: ZERO NVRAM/Backup writes! */
+    return 1u;
+
+rollback:
+    {
+        u32 rb_fail = 0u;
+        /* Strict reverse-order rollback across EVERY touched stage! */
+        if (stage >= 8u && cross_lcd) {
+            for (u32 t = lcd_t_done; t > 0u; t--)
+                if (!write_lcd_line(io, 2u + (t - 1u), orig_t[t - 1u])) rb_fail = 1u;
+            if (lcd_a_wrote && !write_lcd_line(io, 0u, orig_a)) rb_fail = 1u;
+        }
+        if (stage >= 7u) {
+#ifndef HOST_TEST
+            *lm_ptr = lm_raw_orig;
+            DMB_ISH();
+            if (*lm_ptr != lm_raw_orig) rb_fail = 1u;
+#else
+            if (!host_lm_write_mode(lm_ptr, lm_raw_orig)) rb_fail = 1u;
+#endif
+            d->lm_raw = *lm_ptr;
+        }
+        if (stage >= 6u) {
+            if (!write_cp_mode_reg(io, cp_raw_orig)) rb_fail = 1u;
+            else d->cp_raw = cp_raw_orig;
+        }
+        if (stage >= 5u && !write_av_mode(io->av_win, cur)) rb_fail = 1u;
+        if (stage >= 4u && cross_off && !write_drv_record(io, drv_addr, cur_og)) rb_fail = 1u;
+        if (stage >= 3u && cross_off && !rollback_small_sites(io, cur_og, small_done)) rb_fail = 1u;
+        if (stage >= 2u && !write_split_record(io, OG_SPLIT1_ADDR, OG_SPLIT1_TBL, cur)) rb_fail = 1u;
+        if (stage >= 1u && !write_split_record(io, OG_SPLIT0_ADDR, OG_SPLIT0_TBL, cur)) rb_fail = 1u;
+        *out_err = rb_fail ? OG_ERR_ROLLBACK : OG_ERR_WRITE;
+    }
+    return 0u;
+}
+
+/* ------------------------------------------------------------------ Resource Wrapper (acquire/release all OS handles) */
+#ifndef HOST_TEST
+__attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
+    static const char s_alloc[]  = "_Z9dmm_allocjPj";
+    static const char s_free[]   = "_Z8dmm_freej";
+    static const char s_xfer[]   = "sen_dma_transfer";
+    static const char s_ccache[] = "_Z20sen_control_cache_cpimj";
+    static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+
+    volatile struct data *d = DATA();
+    *out_err = OG_ERR_OK;
+    u64 lm_base = 0, sc_base = 0;
+    if (!find_lib_bases(&lm_base, &sc_base)) { *out_err = OG_ERR_LIBMPR; return 0u; }
+
+    /* Prefer direct libsencore.so base+offset after 8-word prologue guard (im.elf/appFw lack DT_NEEDED),
+     * falling back to dlsym(0, ...) if needed; require ALL 4 symbols including sen_control_cache_cp! */
+    alloc_t  alloc = 0;
+    free_t   dfree = 0;
+    xfer_t   xfer  = 0;
+    ccache_t cc    = 0;
+    if (sc_base) {
+        if (prologue_ok(sc_base, LIBSC_ALLOC,  G_SC_ALLOC))  alloc = (alloc_t)(sc_base + LIBSC_ALLOC);
+        if (prologue_ok(sc_base, LIBSC_FREE,   G_SC_FREE))   dfree = (free_t)(sc_base + LIBSC_FREE);
+        if (prologue_ok(sc_base, LIBSC_XFER,   G_SC_XFER))   xfer  = (xfer_t)(sc_base + LIBSC_XFER);
+        if (prologue_ok(sc_base, LIBSC_CCACHE, G_SC_CCACHE)) cc    = (ccache_t)(sc_base + LIBSC_CCACHE);
+    }
+    if (!alloc || !dfree || !xfer || !cc) {
+        dlsym_t dl = FN(dlsym_t, APPFW_DLSYM);
+        if (!alloc) alloc = (alloc_t)dl(0, s_alloc);
+        if (!dfree) dfree = (free_t)dl(0, s_free);
+        if (!xfer)  xfer  = (xfer_t)dl(0, s_xfer);
+        if (!cc)    cc    = (ccache_t)dl(0, s_ccache);
+    }
+    if (!alloc || !dfree || !xfer || !cc) { *out_err = OG_ERR_DLSYM; return 0u; }
+
+    /* DMM unit 0x192 (extent 0x1d0, count==1) fails non-blocking if transiently held (e.g. scope_osd
+     * finishing its final DMA during Movie->Stills): retry up to 15x x 20ms (300ms max window)! */
+    u32 handle = 0u;
+    u64 phys = 0UL;
+    for (u32 attempt = 0u; attempt <= OG_DMM_MAX_RETRIES; attempt++) {
+        handle = 0u;
+        phys = alloc(4096u, &handle);
+        if (phys) break;
+        if (attempt < OG_DMM_MAX_RETRIES) {
+            d->dmm_retry++;
+            sleep_20ms();
+        }
+    }
+    if (!phys) {
+        d->dmm_fail++;
+        *out_err = OG_ERR_ALLOC;
+        return 0u;
+    }
+
+    u32 res = 0u;
+    if (!(phys & 0x3fUL) && phys >= 0x400000000UL && phys + 4096UL <= 0x500000000UL) {
+        /* 1. DMM PCIe DMA bounce buffer: /dev/mem O_RDWR | O_SYNC (exact dsqmenu_c2/readcheck pattern) */
+        long fd_sync = sc3(56, -100, (long)s_mem, 2 | 0x101000);
+        if (fd_sync >= 0) {
+            u64 lead = phys & 0xfffUL;
+            u64 maplen = (lead + 4096UL + 0xfffUL) & ~0xfffUL;
+            long m_dma = sc6(222, 0, (long)maplen, 3, 1, fd_sync, (long)(phys - lead));
+            if ((m_dma & 0xfffL) == 0 && (u64)m_dma < 0xfffffffffffff000UL) {
+                struct og_io io;
+                io.xfer    = xfer;
+                io.ccache  = cc;
+                io.phys    = phys;
+                io.buf     = (u8 *)(m_dma + (long)lead);
+                io.av_win  = 0;
+                io.lm_base = lm_base;
+
+                /* 2. av-cam.bin Normal Write-Back Cacheable DRAM (:ex): /dev/mem O_RDWR (NO O_SYNC!) */
+                long fd_wb = sc3(56, -100, (long)s_mem, 2);
+                if (fd_wb >= 0) {
+                    long m_av = sc6(222, 0, (long)OG_AV_WIN_LEN, 3, 1, fd_wb,
+                                    (long)(OG_AV_PHYS + OG_AV_WIN_BASE));
+                    if ((m_av & 0xfffL) == 0 && (u64)m_av < 0xfffffffffffff000UL) {
+                        io.av_win = (u8 *)m_av;
+                        res = do_switch_inner(&io, target, out_err);
+                        sc2(215, m_av, (long)OG_AV_WIN_LEN);
+                    } else {
+                        *out_err = OG_ERR_DEVMEM;
+                    }
+                    sc1(57, fd_wb);
+                } else {
+                    *out_err = OG_ERR_DEVMEM;
+                }
+                sc2(215, m_dma, (long)maplen);
+            } else {
+                *out_err = OG_ERR_DEVMEM;
+            }
+            sc1(57, fd_sync);
+        } else {
+            *out_err = OG_ERR_DEVMEM;
+        }
+    } else {
+        d->dmm_fail++;
+        *out_err = OG_ERR_ALLOC;
+    }
+    dfree(handle);
+    return res;
+}
+#else
+static u32 run_with_io(u32 target, u32 *out_err) {
+    volatile struct data *d = DATA();
+    *out_err = OG_ERR_OK;
+    struct og_io io;
+    io.lm_reg = host_lm_mode_ptr();
+    if (!io.lm_reg) { *out_err = OG_ERR_LIBMPR; return 0u; }
+    int got_dmm = 0;
+    for (u32 attempt = 0u; attempt <= OG_DMM_MAX_RETRIES; attempt++) {
+        if (host_dmm_alloc() == 0) { got_dmm = 1; break; }
+        if (attempt < OG_DMM_MAX_RETRIES) {
+            d->dmm_retry++;
+            host_sleep_retry();
+        }
+    }
+    if (!got_dmm) {
+        d->dmm_fail++;
+        *out_err = OG_ERR_ALLOC;
+        return 0u;
+    }
+    io.av_win = host_av_map();
+    if (!io.av_win) {
+        host_dmm_free();
+        *out_err = OG_ERR_DEVMEM;
+        return 0u;
+    }
+    u32 r = do_switch_inner(&io, target, out_err);
+    host_av_unmap(io.av_win);
+    host_dmm_free();
+    return r;
+}
+#endif
+
+/* ------------------------------------------------------------------ 5 Menu Entrypoints */
+
+/* leaf +0x70, row 579 +0x58, donor rows 1541 & 1545 +0x58: create runtime labels BEFORE first paint, always show! */
+u32 og_cond(void) {
+    ensure_labels();
+    return 1u;
+}
+
+/* leaf +0xa8 & all 5 rows' inhibit +0x98: nonzero = greyed out. Enabled STRICTLY in Stills (sysmode == 2)! */
+u32 og_avail(void) {
+    ensure_labels();
+    return (sysmode() == 2u) ? 0u : 1u;
+}
+
+/* leaf +0x78: returns browsed staged choice, else lock-free RAM-only live mode (0 DMM, 0 DMA!) */
+u32 og_get(void) {
+    volatile struct data *d = DATA();
+    ensure_labels();
+    u32 s = d->staged;
+    d->gets++;
+    if (s) return s - 1u;
+    u32 now = query_live_mode_fast();
+    d->last = now;
+    return (now < 6u) ? now : 1u;
+}
+
+/* leaf +0x80: stage browsed choice (0..5) */
+void og_set(u32 raw) {
+    ensure_labels();
+    if (raw < 6u) DATA()->staged = raw + 1u;
+}
+
+/* leaf +0x88: confirm alias (577->0, 578->1, 579->2, 1545->3, 1541->4, 1538->5) -> serialized transactional 4-space switch! */
+u32 og_commit(u32 alias) {
+    volatile struct data *d = DATA();
+    ensure_labels();
+
+    /* Atomic CAS serialization + pending_alias coalescing:
+     * Prevents re-entrant switches from rapid 0x00d4 live-commit scroll events while guaranteeing
+     * the user's final resting selection is never dropped if scrolled past Off 16:9 mid-DMA! */
+    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) {
+        __atomic_store_n(&d->pending_alias, alias + 1u, __ATOMIC_RELEASE);
+        d->busy_skip++;
+        return 0u;
+    }
+    __atomic_store_n(&d->pending_alias, 0u, __ATOMIC_RELEASE);
+
+    u32 ok = 0u;
+    for (;;) {
+        u32 target = OG_NONE;
+        for (u32 k = 0; k < 6u; k++)
+            if (OG_ALIASES[k] == alias) target = k;
+
+        u32 sm = sysmode();
+        d->staged      = 0u;
+        d->commits++;
+        d->last_sm     = sm;
+        d->last_alias  = alias;
+        d->last_target = target;
+
+        ok = 0u;
+        u32 err = OG_ERR_OK;
+        if (target >= 6u) {
+            err = OG_ERR_BADARG;
+        } else if (sm != 2u) {
+            err = OG_ERR_NOTSTILL;
+        } else {
+            ok = run_with_io(target, &err);
+        }
+
+        d->err = err;
+        if (ok) {
+            d->last = target;
+            d->ok_cnt++;
+        } else {
+            d->fail_cnt++;
+        }
+
+        u32 pend = __atomic_exchange_n(&d->pending_alias, 0u, __ATOMIC_ACQ_REL);
+        if (pend != 0u && err != OG_ERR_CP_RELOADED) {
+            alias = pend - 1u;
+            continue;
+        }
+        __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+        /* Close narrow race if a live-commit arrived between pending_alias=0 and busy=0 */
+        if (err != OG_ERR_CP_RELOADED &&
+            __atomic_load_n(&d->pending_alias, __ATOMIC_ACQUIRE) != 0u &&
+            __atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) == 0u) {
+            pend = __atomic_exchange_n(&d->pending_alias, 0u, __ATOMIC_ACQ_REL);
+            if (pend != 0u) {
+                alias = pend - 1u;
+                continue;
+            }
+            __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+        }
+        break;
+    }
+    return ok;
+}

@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sony a7C II (Ver. 2.01) — Cinema Lab Pro Roadmap &amp; 3-CPU Architecture Hub</title>
+<style>
+  :root {
+    --bg: #090b10;
+    --bg-elev: #10141d;
+    --bg-card: #141925;
+    --bg-hover: #1a2131;
+    --border: rgba(148, 163, 184, 0.16);
+    --border-hi: rgba(245, 158, 11, 0.45);
+    --fg: #f1f5f9;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34, 211, 238, 0.14);
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.14);
+    --red: #f43f5e;
+    --red-soft: rgba(244, 63, 94, 0.14);
+    --violet: #a78bfa;
+    --violet-soft: rgba(167, 139, 250, 0.14);
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  body {
+    background-image:
+      radial-gradient(ellipse 90% 55% at 50% -12%, rgba(245, 158, 11, 0.11), transparent 62%),
+      radial-gradient(ellipse 65% 40% at 88% 8%, rgba(34, 211, 238, 0.08), transparent 58%),
+      linear-gradient(rgba(148, 163, 184, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+    min-height: 100vh;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 12.5px; background: rgba(148,163,184,0.1); padding: 1px 6px; border-radius: 5px; color: #e2e8f0; }
+
+  .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 64px; }
+
+  /* Header / Hero */
+  .hero {
+    position: relative;
+    border: 1px solid var(--border);
+    background: linear-gradient(155deg, rgba(20,25,37,0.92), rgba(11,14,22,0.96));
+    border-radius: 18px;
+    padding: 28px 28px 24px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--amber), var(--cyan), transparent);
+    opacity: 0.9;
+  }
+  .eyebrow {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--amber);
+    margin-bottom: 10px;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(15,23,42,0.7); color: var(--fg); white-space: nowrap;
+  }
+  .pill.green { border-color: rgba(16,185,129,0.4); background: var(--green-soft); color: #6ee7b7; }
+  .pill.amber { border-color: rgba(245,158,11,0.45); background: var(--amber-soft); color: #fcd34d; }
+  .pill.cyan  { border-color: rgba(34,211,238,0.45); background: var(--cyan-soft); color: #67e8f9; }
+  .pill.red   { border-color: rgba(244,63,94,0.45); background: var(--red-soft); color: #fda4af; }
+  .pill.violet{ border-color: rgba(167,139,250,0.45); background: var(--violet-soft); color: #ddd6fe; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+  .hero h1 { margin: 0 0 8px; font-size: clamp(24px, 3.2vw, 36px); letter-spacing: -0.02em; line-height: 1.15; }
+  .hero h1 span { color: var(--amber); }
+  .hero p.lead { margin: 0 0 20px; max-width: 820px; color: var(--muted); font-size: 14.5px; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .kpi {
+    background: rgba(9, 11, 16, 0.72); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .kpi .k-lbl { font-family: var(--mono); font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .k-val { font-family: var(--mono); font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .k-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+
+  /* Tabs */
+  .tabs-bar {
+    display: flex; gap: 6px; overflow-x: auto; padding: 18px 0 12px; margin-top: 10px;
+    border-bottom: 1px solid var(--border); scrollbar-width: thin;
+  }
+  .tab-btn {
+    appearance: none; background: transparent; color: var(--muted); border: 1px solid transparent;
+    padding: 9px 15px; border-radius: 10px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    white-space: nowrap; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .tab-btn:hover { background: var(--bg-card); color: var(--fg); }
+  .tab-btn.active { background: var(--amber-soft); color: #fcd34d; border-color: var(--border-hi); }
+
+  .panel { display: none; padding-top: 20px; }
+  .panel.active { display: block; }
+
+  /* Controls */
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    appearance: none; cursor: pointer; font-family: var(--mono); font-size: 12px; padding: 6px 12px;
+    border-radius: 999px; border: 1px solid var(--border); background: var(--bg-elev); color: var(--muted);
+    transition: all 0.15s ease;
+  }
+  .chip:hover { border-color: rgba(148,163,184,0.4); color: var(--fg); }
+  .chip.active { background: var(--cyan-soft); border-color: rgba(34,211,238,0.5); color: #67e8f9; }
+  .search-input {
+    background: var(--bg-elev); border: 1px solid var(--border); color: var(--fg); border-radius: 10px;
+    padding: 7px 12px; font-size: 13px; min-width: 220px; outline: none;
+  }
+  .search-input:focus { border-color: var(--cyan); }
+
+  /* Wave Timeline Cards */
+  .wave-grid { display: grid; gap: 12px; }
+  .wave-card {
+    border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius);
+    padding: 16px 18px; transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .wave-card:hover { border-color: rgba(148,163,184,0.35); }
+  .wave-card.highlight { border-color: rgba(245,158,11,0.45); background: linear-gradient(135deg, rgba(245,158,11,0.06), var(--bg-card) 48%); }
+  .wave-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .wave-title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15.5px; }
+  .wave-id {
+    font-family: var(--mono); font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
+    background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35);
+  }
+  .wave-summary { margin: 0 0 10px; color: var(--muted); }
+  .wave-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .wave-details { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 13px; color: #cbd5e1; }
+  .wave-details ul { margin: 6px 0 0; padding-left: 18px; }
+  .wave-details li { margin-bottom: 4px; }
+
+  /* Architecture Explorer */
+  .arch-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .arch-layout { grid-template-columns: 1fr; } }
+  .svg-box {
+    border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius);
+    padding: 16px; overflow-x: auto;
+  }
+  .inspector {
+    border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius); padding: 18px;
+  }
+  .inspector h3 { margin: 0 0 6px; font-size: 16px; }
+  .inspector .addr-list { display: grid; gap: 6px; margin: 12px 0; }
+  .addr-row {
+    display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px;
+    background: rgba(9,11,16,0.7); border: 1px solid var(--border); border-radius: 8px;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .node-g { cursor: pointer; }
+  .node-g rect.node-bg { transition: stroke 0.15s ease, fill 0.15s ease; }
+  .node-g:hover rect.node-bg { stroke: #fcd34d; stroke-width: 2; }
+  .node-g.selected rect.node-bg { stroke: #22d3ee; stroke-width: 2.5; }
+
+  /* Tables */
+  .tbl-wrap { border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; background: var(--bg-card); }
+  table { width: 100%; border-collapse: collapse; min-width: 680px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: rgba(9,11,16,0.55); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(255,255,255,0.02); }
+
+  /* Cards Grid */
+  .cards-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .cards-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .card { border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius); padding: 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .card p { margin: 0 0 8px; color: var(--muted); font-size: 13.5px; }
+
+  /* Command Builder */
+  .cmd-box {
+    border: 1px solid rgba(34,211,238,0.35); background: #07090e; border-radius: 12px;
+    padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; color: #e2e8f0;
+    overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 12px 0;
+  }
+  .btn {
+    appearance: none; cursor: pointer; font-family: var(--mono); font-size: 12px; font-weight: 600;
+    padding: 8px 14px; border-radius: 9px; border: 1px solid var(--border-hi);
+    background: var(--amber-soft); color: #fcd34d;
+  }
+  .btn:hover { background: rgba(245,158,11,0.24); }
+
+  .pyramid { display: grid; gap: 8px; margin-top: 14px; }
+  .pyr-row {
+    display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center;
+    border: 1px solid var(--border); background: rgba(9,11,16,0.65); border-radius: 10px; padding: 10px 14px;
+  }
+  @media (max-width: 640px) { .pyr-row { grid-template-columns: 1fr; } }
+
+  .foot { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--dim); font-size: 12.5px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- HERO -->
+  <header class="hero">
+    <div class="eyebrow">
+      <span>ILCE-7CM2 · VER. 2.01 · BIONZ XR + IMX710</span>
+      <span class="pill green"><span class="dot"></span>100% Volatile RAM-Only (0 NAND)</span>
+      <span class="pill cyan"><span class="dot"></span>Wave 22 Bench-Ready</span>
+      <span class="pill amber"><span class="dot"></span>0 Paid Sony Licenses</span>
+    </div>
+    <h1>Sony a7C II <span>Cinema Lab Pro</span> — Roadmap &amp; Architecture Hub</h1>
+    <p class="lead">
+      Clean-room, zero-brick-risk research suite coordinating all three processors (<code>AP / Cortex-A53</code>,
+      <code>CP / Cortex-R5</code>, and <code>Imola2 / VENC-VDEC</code>) in volatile camera RAM via 1-session USB Service Mode.
+      Battery pull (10–15 s) always returns executable RAM to 100% stock.
+    </p>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="k-lbl">1-Session Plan</div>
+        <div class="k-val" style="color:var(--amber)">41 Steps</div>
+        <div class="k-sub">1 USB cable · SHA-256 pinned</div>
+      </div>
+      <div class="kpi">
+        <div class="k-lbl">100% FF 4K 50p/60p</div>
+        <div class="k-val" style="color:var(--cyan)">12.41 ms</div>
+        <div class="k-sub">Gate 2G v2 · 8L MODE_SEL=0x08</div>
+      </div>
+      <div class="kpi">
+        <div class="k-lbl">CP Driver Footprint</div>
+        <div class="k-val" style="color:var(--green)">1,656 B</div>
+        <div class="k-sub">1,664 B RX cave · 8 B spare</div>
+      </div>
+      <div class="kpi">
+        <div class="k-lbl">Collision Audit</div>
+        <div class="k-val" style="color:var(--green)">37 / 37</div>
+        <div class="k-sub">0 overlaps · 0 .rela.dyn clashes</div>
+      </div>
+      <div class="kpi">
+        <div class="k-lbl">Silicon Oracle</div>
+        <div class="k-val" style="color:var(--violet)">8 / 8 + 7 / 7</div>
+        <div class="k-sub">Invariants A–P · 0 errors</div>
+      </div>
+      <div class="kpi">
+        <div class="k-lbl">NAND / Flash Writes</div>
+        <div class="k-val" style="color:var(--green)">0 Bytes</div>
+        <div class="k-sub">Pure volatile RAM + Wake-Heal</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- TABS -->
+  <nav class="tabs-bar" role="tablist" aria-label="Roadmap views">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="timeline">Wave Timeline (W1 → W22+)</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="arch">3-CPU Architecture Explorer</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="matrix">Cinema Feature Matrix</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="nogos">Honest No-Gos &amp; Silicon Limits</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-tab="docs">Docs Hub &amp; Command Builder</button>
+  </nav>
+
+  <!-- TAB 1: TIMELINE -->
+  <section id="tab-timeline" class="panel active">
+    <div class="controls">
+      <div class="chip-row" id="wave-filters">
+        <button class="chip active" data-filter="all">All Milestones</button>
+        <button class="chip" data-filter="w21">Wave 21–22 Breakthroughs</button>
+        <button class="chip" data-filter="silicon">Silicon Proven</button>
+        <button class="chip" data-filter="bench">Software-Verified / Bench-Ready</button>
+        <button class="chip" data-filter="rd">Frontier R&amp;D</button>
+      </div>
+      <input class="search-input" id="wave-search" type="search" placeholder="Search wave, module, address..." aria-label="Search timeline" />
+    </div>
+    <div class="wave-grid" id="wave-list"></div>
+  </section>
+
+  <!-- TAB 2: 3-CPU ARCHITECTURE -->
+  <section id="tab-arch" class="panel">
+    <div class="arch-layout">
+      <div class="svg-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">CLICK ANY PROCESSOR OR BUS TO INSPECT VER. 2.01 ADDRESSES &amp; MODULES</span>
+          <span class="pill cyan">Live Schematic</span>
+        </div>
+        <svg viewBox="0 0 760 430" width="100%" style="min-width:600px;display:block;" role="img" aria-label="3-CPU Architecture Schematic">
+          <defs>
+            <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" />
+            </marker>
+            <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+            </marker>
+            <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+            </marker>
+          </defs>
+
+          <!-- Outer volatile RAM frame -->
+          <rect x="195" y="14" width="550" height="402" rx="14" fill="rgba(16,20,29,0.75)" stroke="rgba(148,163,184,0.22)" stroke-dasharray="5 4" />
+          <text x="212" y="36" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12" font-weight="700">SONY ILCE-7CM2 (CXD90057 BIONZ XR) — 100% VOLATILE RAM SPACE</text>
+
+          <!-- Links -->
+          <line x1="168" y1="125" x2="218" y2="125" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arr-cyan)" />
+          <text x="173" y="114" fill="#67e8f9" font-family="ui-monospace,monospace" font-size="12">USB</text>
+
+          <!-- AP <-> CP -->
+          <line x1="468" y1="120" x2="516" y2="120" stroke="#f59e0b" stroke-width="2.2" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)" />
+          <text x="470" y="109" fill="#fcd34d" font-family="ui-monospace,monospace" font-size="12">DMMCP</text>
+
+          <!-- Wake-Heal dashed arc -->
+          <path d="M 340 202 C 340 245, 515 245, 565 204" fill="none" stroke="#10b981" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr-green)" />
+          <text x="372" y="252" fill="#6ee7b7" font-family="ui-monospace,monospace" font-size="12">Wave 21 Wake-Heal (Resume)</text>
+
+          <!-- AP <-> Imola2 -->
+          <line x1="342" y1="200" x2="342" y2="288" stroke="#22d3ee" stroke-width="2" marker-start="url(#arr-cyan)" marker-end="url(#arr-cyan)" />
+          <text x="242" y="272" fill="#67e8f9" font-family="ui-monospace,monospace" font-size="12">libmpr/av-cam</text>
+
+          <!-- CP -> Imola2 -->
+          <line x1="560" y1="202" x2="466" y2="294" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)" />
+          <text x="478" y="276" fill="#fcd34d" font-family="ui-monospace,monospace" font-size="12">4336x2438</text>
+
+          <!-- Sensor -> CP -->
+          <line x1="622" y1="292" x2="622" y2="205" stroke="#10b981" stroke-width="2.2" marker-end="url(#arr-green)" />
+          <text x="630" y="256" fill="#6ee7b7" font-family="ui-monospace,monospace" font-size="12">SLVS-EC 8L</text>
+
+          <!-- HOST NODE -->
+          <g class="node-g" data-node="host">
+            <rect class="node-bg" x="14" y="64" width="154" height="122" rx="12" fill="#141925" stroke="rgba(34,211,238,0.5)" stroke-width="1.5" />
+            <text x="28" y="90" fill="#67e8f9" font-family="ui-monospace,monospace" font-size="12" font-weight="700">HOST LAUNCHER</text>
+            <text x="28" y="112" fill="#f1f5f9" font-size="13" font-weight="700">1-Session USB</text>
+            <text x="28" y="132" fill="#94a3b8" font-size="12">Win / macOS / Linux</text>
+            <text x="28" y="150" fill="#94a3b8" font-size="12">Android OTG / Bridge</text>
+            <text x="28" y="170" fill="#fcd34d" font-family="ui-monospace,monospace" font-size="12">054C:0336 Jiritsu</text>
+          </g>
+
+          <!-- AP NODE -->
+          <g class="node-g selected" data-node="ap">
+            <rect class="node-bg" x="220" y="54" width="246" height="146" rx="12" fill="#141925" stroke="#22d3ee" stroke-width="2" />
+            <text x="234" y="78" fill="#67e8f9" font-family="ui-monospace,monospace" font-size="12" font-weight="700">AP · CORTEX-A53 (AArch64)</text>
+            <text x="234" y="100" fill="#f1f5f9" font-size="14" font-weight="700">appFw.so + libmpr + libObj</text>
+            <text x="234" y="122" fill="#94a3b8" font-size="12">Cinema Lab Hub · 11 L37 mmap Blocks</text>
+            <text x="234" y="140" fill="#94a3b8" font-size="12">Scopes v3 · 23 Grids · HW 3D MLUT</text>
+            <text x="234" y="158" fill="#94a3b8" font-size="12">Focus Rack · Film Rolls · Stills FX</text>
+            <text x="234" y="182" fill="#6ee7b7" font-family="ui-monospace,monospace" font-size="12">0 LSE · 0 ADRP · 0 NVRAM</text>
+          </g>
+
+          <!-- CP NODE -->
+          <g class="node-g" data-node="cp">
+            <rect class="node-bg" x="518" y="54" width="212" height="146" rx="12" fill="#141925" stroke="rgba(245,158,11,0.55)" stroke-width="1.5" />
+            <text x="532" y="78" fill="#fcd34d" font-family="ui-monospace,monospace" font-size="12" font-weight="700">CP · CORTEX-R5 (ARMv7-R)</text>
+            <text x="532" y="100" fill="#f1f5f9" font-size="14" font-weight="700">cpapp-b.bin (0x00108000)</text>
+            <text x="532" y="122" fill="#94a3b8" font-size="12">Gate 2G v2 FF 4K 50p/60p</text>
+            <text x="532" y="140" fill="#94a3b8" font-size="12">Bounded 0x01210F4A Pulse</text>
+            <text x="532" y="158" fill="#94a3b8" font-size="12">CamCore · CamLrc · CamDev</text>
+            <text x="532" y="182" fill="#fcd34d" font-family="ui-monospace,monospace" font-size="12">1,656 B / 1,664 B Cave</text>
+          </g>
+
+          <!-- IMOLA2 NODE -->
+          <g class="node-g" data-node="imola">
+            <rect class="node-bg" x="220" y="294" width="246" height="106" rx="12" fill="#141925" stroke="rgba(167,139,250,0.55)" stroke-width="1.5" />
+            <text x="234" y="318" fill="#ddd6fe" font-family="ui-monospace,monospace" font-size="12" font-weight="700">IMOLA2 · VIDEO CODEC DSP</text>
+            <text x="234" y="340" fill="#f1f5f9" font-size="14" font-weight="700">av-cam.bin (VIPT Safe)</text>
+            <text x="234" y="362" fill="#94a3b8" font-size="12">H.264/AVC L6.0 (0x3C) · HEVC L5.2</text>
+            <text x="234" y="382" fill="#ddd6fe" font-family="ui-monospace,monospace" font-size="12">3840x2560 @ 60p · 5.7K · 6.9K</text>
+          </g>
+
+          <!-- IMX710 SENSOR NODE -->
+          <g class="node-g" data-node="sensor">
+            <rect class="node-bg" x="518" y="294" width="212" height="106" rx="12" fill="#141925" stroke="rgba(16,185,129,0.55)" stroke-width="1.5" />
+            <text x="532" y="318" fill="#6ee7b7" font-family="ui-monospace,monospace" font-size="12" font-weight="700">IMX710 · 33 MP FULL-FRAME</text>
+            <text x="532" y="340" fill="#f1f5f9" font-size="14" font-weight="700">7008x4672 / 3504x2336</text>
+            <text x="532" y="362" fill="#94a3b8" font-size="12">12-bit 24/25p · 11-bit 50/60p</text>
+            <text x="532" y="382" fill="#6ee7b7" font-family="ui-monospace,monospace" font-size="12">T_ro = 12.41 ms (8-Lane)</text>
+          </g>
+        </svg>
+      </div>
+      <div class="inspector" id="arch-inspector"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h3>5-Layer Safety &amp; Verification Pyramid</h3>
+      <p>Every module clears all five automated gates before any USB traffic touches camera RAM.</p>
+      <div class="pyramid">
+        <div class="pyr-row">
+          <span class="pill green">LAYER 0</span>
+          <div><strong>Static ELF / ISA / Policy Audit</strong> — <code>DT_SONAME=libJit.so</code>, <code>&lt;= 65,520 B</code>, <code>0 LSE</code>, <code>0 ADRP</code> in PIC caves, <code>0</code> non-stack <code>ldrd/strd</code>, <code>0</code> NVRAM, <code>0 LICENSE_TYPE_*</code>.</div>
+          <span class="pill green">PASS</span>
+        </div>
+        <div class="pyr-row">
+          <span class="pill cyan">LAYER 1</span>
+          <div><strong>Pure-C Unit Suites &amp; ARMv7-R Silicon Oracle</strong> — <code>1,917</code> NTSC / <code>1,587</code> PAL Wake-Heal tests, <code>24,525</code> Shutter chaos tests, <code>8/8</code> Gate 2G Oracle configs (Invariants A–P) &amp; <code>7/7</code> live transitions.</div>
+          <span class="pill green">PASS</span>
+        </div>
+        <div class="pyr-row">
+          <span class="pill amber">LAYER 2</span>
+          <div><strong>Global Collision &amp; ASLR Audit</strong> — <code>audit_all_collisions.py</code> checks all <code>37/37</code> mode profiles vs Ver. <code>2.01</code> stock bytes, CP DMA windows, and <code>.rela.dyn</code> relocations.</div>
+          <span class="pill green">0 CONFLICTS</span>
+        </div>
+        <div class="pyr-row">
+          <span class="pill violet">LAYER 3</span>
+          <div><strong>Simulated Selftests &amp; WSL2 QEMU AArch64</strong> — <code>58/58</code> one-session plans + <code>49</code> guards + real AArch64 <code>41/41</code> flagship &amp; <code>33/33</code> <code>--lab-scope120p</code> NTSC/PAL apply, re-apply, L36 &amp; Put-Back (<code>CP diff = 0</code>).</div>
+          <span class="pill green">41 / 41</span>
+        </div>
+        <div class="pyr-row">
+          <span class="pill cyan">LAYER 4</span>
+          <div><strong>Non-Destructive Real-Silicon Telemetry</strong> — Read-only L31/L36 inspection (<code>--telemetry all</code>, <code>screen_grab_c2_v1</code>, <code>0</code> RAM writes) + 10 s battery-pull instant stock guarantee.</div>
+          <span class="pill amber">ZERO-RISK</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: FEATURE MATRIX -->
+  <section id="tab-matrix" class="panel">
+    <div class="controls">
+      <div class="chip-row" id="mat-filters">
+        <button class="chip active" data-mfilter="all">All Capabilities</button>
+        <button class="chip" data-mfilter="video">Video &amp; Sensor</button>
+        <button class="chip" data-mfilter="monitor">Monitoring &amp; Optics</button>
+        <button class="chip" data-mfilter="stills">Color &amp; Stills</button>
+        <button class="chip" data-mfilter="safety">Safety &amp; Playback</button>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Capability</th>
+            <th>Stock a7C II</th>
+            <th>FX3 / FX6 Reference</th>
+            <th>a7C II Cinema Lab Pro (Wave 22)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="mat-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 4: HONEST NO-GOS -->
+  <section id="tab-nogos" class="panel">
+    <div class="controls">
+      <div class="chip-row" id="nogo-filters">
+        <button class="chip active" data-nfilter="all">All Audited Limits</button>
+        <button class="chip" data-nfilter="compiled">Compiled-Out IPC</button>
+        <button class="chip" data-nfilter="trap">Cosmetic DSP Trap</button>
+        <button class="chip" data-nfilter="silicon">IMX710 Silicon Floor</button>
+        <button class="chip" data-nfilter="policy">License Exclusion</button>
+      </div>
+    </div>
+    <div class="cards-2" id="nogo-grid"></div>
+  </section>
+
+  <!-- TAB 5: DOCS & COMMAND BUILDER -->
+  <section id="tab-docs" class="panel">
+    <div class="card" style="margin-bottom:16px;">
+      <h3>1-Session USB Command Builder (Windows PowerShell)</h3>
+      <p>Select your region and target profile to generate the exact offline selftest and live 1-session USB command (0 NAND writes).</p>
+      <div class="chip-row" id="cmd-profiles" style="margin-bottom:10px;">
+        <button class="chip active" data-cmd="flagship">Flagship Gate 2G v2 + Pixel Shift (41 steps)</button>
+        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (33 steps)</button>
+        <button class="chip" data-cmd="pal">PAL 25p/50p Multi + Wake-Heal (41 steps)</button>
+        <button class="chip" data-cmd="gate1">Standard Multi / Gate 1 Baseline (40 steps)</button>
+        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (0 RAM Writes)</button>
+        <button class="chip" data-cmd="mlut">Single-Shot USB .cube 3D MLUT Push</button>
+      </div>
+      <div class="cmd-box" id="cmd-out"></div>
+      <button class="btn" id="cmd-copy" type="button">Copy Command</button>
+      <span id="cmd-copied" style="font-family:var(--mono);font-size:12px;color:var(--green);margin-left:10px;"></span>
+    </div>
+
+    <h3 style="margin:0 0 12px;font-size:16px;">Repository Documentation Directory</h3>
+    <div class="cards-3" id="docs-grid"></div>
+  </section>
+
+  <footer class="foot">
+    <span>Sony ILCE-7CM2 (a7C II, Ver. 2.01) Open-Source Clean-Room Research · Zero Proprietary Sony Binaries</span>
+    <span><a href="../ROADMAP.md">ROADMAP.md</a> · <a href="../README.md">README.md</a> · <a href="HONEST_NO_GOS_AND_LIMITS.md">HONEST_NO_GOS_AND_LIMITS.md</a></span>
+  </footer>
+</div>
+
+<script>
+const WAVES = [
+  {
+    id: "W22", cat: ["w21","bench"], highlight: true,
+    title: "Opt-In Lab R&D: Non-Licensed 100.00% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600 @ 119.88p / 100.00p)",
+    status: "Software-Verified / First-Silicon Bench-Ready", badge: "cyan",
+    summary: "Strictly upgrades FREE stock XAVC S HD 120p/100p (100M / 60M 4:2:0 8-bit AVC, 0 LICENSE_TYPE_4K120P touches) into 100.00% Full-Frame 2x2-binned 2.40:1 CinemaScope 3840x1600 via IMX710 8-lane V-ROI MODE_SEL=0x08 + r0005=0x05!",
+    tags: ["scope120p_cp_c2_v1", "scope120p_file_c2_v1", "T_ro=7.94ms NTSC / 7.92ms PAL", "0 LICENSE_TYPE_4K120P"],
+    bullets: [
+      "Custom IMX710 8-lane V-ROI on 0x0b21 (r0005=0x05, r0006/07=947, r0008/09=739 -> 3504x1460 active, T_ro=7.94 ms vs 8.34 ms NTSC / 7.92 ms vs 10.00 ms PAL, ZPD_OPB=6, 0 H-OB intrusion).",
+      "Dual-Core 4336x1806 1:1 square-pixel LRC (scale=0x0cee/0x0cef, marginR=+8.08 px, marginV=+3.73 px) feeding Imola2 2CORE_ESRAM_SPEED AVC High Level 6.0 (0x3C) at 3840x1600 with exact 12:5 aspect + Active IS 1000x416.",
+      "Contiguous 2,032 B Thumb-2 CP cave (0x00c2f400..0x00c2fbf0, 0 non-stack ldrd/strd) + 464 B AArch64 libmpr cave (0x2e4700..0x2e48d0, 0 ADRP) with full S35 HD 60p isolation across all 3 0x0b21 selectors (4/4 Oracle A-P, 7/7 transitions, 31,360 resolver tests, 37/37 collision audit, 33/33 NTSC & PAL QEMU smoke)."
+    ]
+  },
+  {
+    id: "W21.3", cat: ["w21","bench"], highlight: true,
+    title: "100% Volatile Zero-NVRAM Native Sony Pixel Shift Multi Shooting (MID 0x130 / TRINITY)",
+    status: "Software-Verified / Bench-Ready", badge: "cyan",
+    summary: "Proved Sony's CP TRINITY Pixel Shift backend (PID 0x40ee, cap_mode=0x17, CaptureManager + IBIS stepping) is 100% stock live with zero LICENSE_TYPE_* checks — unlocked RAM-only with a fail-closed Zero-NVRAM guard!",
+    tags: ["pixel_shift_c2_v1", "MID 0x130", "PID 0x40ee TRINITY", "0 NVRAM (10/10 + 20/20)"],
+    bullets: [
+      "Native MENU > Shooting > Drive Mode > Pixel Shift Multi Shooting (Off / 4 Shots / 16 Shots + all 18 native Shortest..30s interval sub-rows).",
+      "Eliminates the flash-mod 'turn off before powering down' hazard: fail-closed PIC guard neutralizes all 5 Pixel Shift sids (0x5db/5dc/5dd/8a8/8a9) in BOTH live Backup hash maps (0x8838b08, 0x8854a40: 10/10 len=0) AND all 4 Backup RB-trees (0x88d9260/298/2d8/338: 20/20 valid=0, active=0) before any enable commits.",
+      "Zero RX cave bytes, 0 NAND, 0 NVRAM writes, 15,184 B L37 .so, 0 collisions across 36 profiles, verified in real WSL2 qemu-aarch64."
+    ]
+  },
+  {
+    id: "W21.2", cat: ["w21","bench"], highlight: true,
+    title: "3:2 Open Gate 60p REC Freeze Fix: Imola2 2CORE_ESRAM_SPEED (0x46f) + HEVC Level 6.0 (0xB4)",
+    status: "Software-Verified / Bench-Ready", badge: "cyan",
+    summary: "Eliminated the Imola2 single-core CORE0 encoder stall on 3840x2560 @ 59.94p (589.23 MP/s > 530.84 MP/s CORE0 limit) by switching Mode 1 dynamically to proven 2CORE_ESRAM_SPEED + HEVC L6.0 + HEVC Proxy compat.",
+    tags: ["ff60p_menu_c2_v1", "2CORE_ESRAM_SPEED", "HEVC L6.0 0xB4", "341 av-cam runs"],
+    bullets: [
+      "Proved from av-cam.bin:0x21ac4c + C4208.MP4 (37.54 s 16:9 60p, 0 drops) that 3840x2560 @ 59.94p exceeds single-core CORE0 by +11.0%.",
+      "Mode 1 dynamically upgrades all 32 Long-GOP + 2 single-core S-I descriptors to 2CORE (desc+0x38=2, uc=6/7, core=2, prof+0x56=1280), all 18 HEVC profiles to Level 6.0 (0xB4, incl. conditional runtime upgrade on Pro-BR 0x3c581c/0x3c591c with 0-byte static overlap), and 4x HEVC Proxy compat[4] 10 -> 6.",
+      "Verified LD=0x0258a000 <= 0x03070000 (11.43 MB headroom), bit-for-bit 264 KB restore on exit & transactional rollback."
+    ]
+  },
+  {
+    id: "W21.1", cat: ["w21","silicon"],
+    title: "Gate 2G v2 Triple Silicon Fix: Bounded 0x01210F4A Pulse, AVC Level 6.0 & 27/16 Binned 3:2 Ratio",
+    status: "Proven on Silicon (16:9 60p C4208.MP4)", badge: "green",
+    summary: "Verified 37.54 s continuous 4K 59.94p 10-bit 4:2:2 HEVC + simultaneous Proxy recording (2,250 frames, 0 drops) with bounded 4-VD 0x01210F4A pulse, AVC L6.0, and 27/16 binned 3:2 ratio.",
+    tags: ["ff60p_2f_8lane_c2_v1", "C4208.MP4 37.5s 0-drop", "cp_wake_heal_c2_v1", "1656 B / 1664 B cave"],
+    bullets: [
+      "Bounded 0x01210F4A Pulse: Replaced stuck per-frame cache bypass with a 4-VD transition countdown (nocache_ticks @ +0x34) + immediate clear on leaving 0x0821 -> Stills 0x5002.",
+      "H.264/AVC Level 6.0 (0x3C): Upgraded all 18 AVC & XAVC S-I 50p/60p av-cam.bin profiles in Mode 1 (3:2 OG) so 3840x2560 @ 59.94p (2,304,000 MB/s) stays cleanly below L6.0's 4,177,920 MB/s ceiling.",
+      "2x2-Binned 27/16 Ratio (0x101b): Fixed P1A 3:2 OG rec_ff[6..7] to exact 27/16 (eff_h=3928) + ARMv7-R §A7.3.1 IT-block accuracy in cp_oracle.py."
+    ]
+  },
+  {
+    id: "W20–W21", cat: ["bench"],
+    title: "Gate 2G Literal 100.00% Full-Frame 4K 50p/60p + RAM-Only CP Wake-Heal",
+    status: "Software-Verified / Bench-Ready", badge: "cyan",
+    summary: "Cracked literal 1.000x zero-crop Full-Frame 4K 50p/60p on Native 0x0821 Dual-Core 8-Lane SLVS-EC plus LZSS CP self-healing across Suspend-to-RAM.",
+    tags: ["3504x1972 / 3504x2328", "dw=-576 RDC6 64px", "T_ro=12.41ms", "cp_wake_heal[_pal]_c2_v1"],
+    bullets: [
+      "Fixed C4190 L1 CamNrv 3DNR RDC EncType=6 64x2 block alignment via dw=-576 (w_pipe=1792, full_w=3584, stride=7168 B) + Stock 0x0880 tight (6,4) CamDev (4336x2438).",
+      "Native 8-Lane MODE_SEL=0x08 (r0111=0, r0652=3, r07d9=0) with live same-mode 0x0821->0x0821 MainTick WriteSpi + CetusSlvsecDriver hold/restart.",
+      "Wave 21 cp_wake_heal[_pal]_c2_v1 packs all 7 regional CP modules via LZSS to restore CP RAM after power-switch Suspend-to-RAM without NAND writes."
+    ]
+  },
+  {
+    id: "W16–W19", cat: ["silicon"],
+    title: "ARMv7-R Concrete Silicon Oracle, 60fps HW 3D MLUT v2, 11-Mode Scopes v3 & Gate 1 FF 4K 60p",
+    status: "Proven on Silicon", badge: "green",
+    summary: "Achieved first crash-free uncropped FF 4K 60p live view & 10-bit 4:2:2 HEVC recording on a7C II, backed by an executable ARMv7-R CP constraint oracle.",
+    tags: ["cp_oracle.py", "mlut_ram_c2_v1 v2", "scope_osd_c2_v1 v3", "xpan_stills Telemetry Pro"],
+    bullets: [
+      "5 zero-USB procedural 20^3 IPSX hardware 3D MLUTs (EL Zone S-Log3, ARRI False Color, Kodak 2383 D65, Clean Cine 709, Tri-X B&W) + 16-slot volatile RAM .cube pool.",
+      "11-Mode Zero-Ghosting Scopes OSD v3 adding EL Zone S-Log3 & 650nm Astro Night Red with 0px EVF/HUD collision.",
+      "Cinema Telemetry Pro HUD with unit-scaled Ver. 2.01 Optics/DoF (0.1mm focal, f*100 iris, rational cine_iris) + Thermal/Battery strip.",
+      "Gate 1 silicon-proven uncropped FF 4K 60p (12-bit, 9.13 ms) + 6.006 s 4K 59.94p 10-bit 4:2:2 HEVC recording."
+    ]
+  },
+  {
+    id: "W15–W15.2", cat: ["silicon"],
+    title: "Dedicated 'Cinema Lab' Hub, 23-Grid Composition Atlas, Film Recipes & A↔B Focus Rack",
+    status: "Proven on Silicon", badge: "green",
+    summary: "Consolidated every cinema mod into a native top-level MENU -> Cinema Lab tab with pro framing overlays, one-click Film Recipes, and automated lens focus pulls.",
+    tags: ["cinema_lab_c2_v1", "frame_guides_c2_v1", "film_recipes_c2_v1", "focus_rack_c2_v1"],
+    bullets: [
+      "Top-level Cinema Lab menu (13 children, 0 B appFw RX cave, lazy runtime labelizer, activates last / hides first).",
+      "12 Dual-Aspect Frame Guides + 6 NEON Mattes + 23 fixed-point Composition Grids (Phi, Golden Spiral, Dynamic Symmetry, Triangles, Compound Curve, Leading Lines).",
+      "9 Atomic Fuji/Leica/Kodak Film Recipes + 1:1 Standby Punch-In + Closed-Loop eased A↔B Focus Rack (0.5 s .. 4.0 s)."
+    ]
+  },
+  {
+    id: "W10–W14.1", cat: ["silicon"],
+    title: "De-Squeeze v2, Photochemical Film Rolls, Direct-DCT Grain, Full-Gate Markers & Cross-Codec Playback",
+    status: "Proven on Silicon", badge: "green",
+    summary: "Completed hybrid stills + cinema playback parity across all resolutions, codecs, anamorphic ratios, and in-camera creative workflows.",
+    tags: ["evffill_c2_v1", "film_rolls_c2_v1", "stills_fx_c2_v1", "play57proxy_c2_v2", "markers_og_c2_v1"],
+    bullets: [
+      "Universal EVF/LCD/HDMI De-Squeeze (11 choices) + D-cache coherent per-clip Playback Aspect Bridge (0x459f10).",
+      "Photochemical Film Rolls v2 (12 looks across 2 rolls, 1.00x Photo==Movie parity, pure-RAM cache bounce).",
+      "XPAN 65:24 & 2.35:1 Pano Crop Stills + 33 MP Double Exposure + sub-second Direct-DCT 35mm Grain & NEON Halation.",
+      "Full 45/45 Focus Map (1-word cpapp fix), Full Open Gate Sony Shooting Markers & free Grid Lines 1..4, Cave 2 cross-codec MoviePlayer reopen + WSL2 QEMU smoke CI."
+    ]
+  },
+  {
+    id: "W5–W9", cat: ["silicon"],
+    title: "Shutter Angle v22, Dual-CPU Cine EI v4, Big6 Home v2, Cinema Pro Gems & Live Scopes OSD",
+    status: "Proven on Silicon", badge: "green",
+    summary: "Brought FX3/FX6 cinema ergonomics, Dual Native ISO 800/3200 Cine EI, and real-time ARM64 NEON Scopes OSD to the a7C II body.",
+    tags: ["shutter_dial_c2_v22", "cineei_ui_c2_v4", "big6_home_c2_v2", "cinema_pro_pack_c2_v1"],
+    bullets: [
+      "Deterministic 180° <-> 1/50 Shutter Angle v22 (24,525/24,525 chaos tests, 0 busy drives).",
+      "Dual-CPU Cine EI & Cine EI Quick (ISO 800/3200 HCG/LCG, 0 +7 EV MLUT banding, Peaking step-down Tramp3).",
+      "Big6 Home Screen v2 + Main Control v2 (16/16 distinct 70x60 icons) + 11 Cinema Pro gem groups + 14 non-licensed Sleepers + 3rd-party Battery % fix."
+    ]
+  },
+  {
+    id: "W1–W4", cat: ["silicon"],
+    title: "Ver. 2.01 Reverse Engineering, 3-CPU Auto-Safe Open Gate & Live 6-Mode Switcher",
+    status: "Proven on Silicon", badge: "green",
+    summary: "Established zero-NAND volatile RAM loading and full-sensor 4K 3:2, 5.7K 3:2, 6.9K 2.4:1, and 1080p 3:2 Open Gate recording with Gyroflow parity.",
+    tags: ["PRODUCT_MODEL_PP", "og_multi_cp_w15", "og_multi_file_w15", "og_menu_c2_v1"],
+    bullets: [
+      "Verified PRODUCT_MODEL_PP (col 9), 6,450 BKIDs, and safe Jiritsu RAM-only execution (DT_SONAME=libJit.so, <= 65,520 B).",
+      "Auto-safe 3-CPU resolvers: 24p/25p record Open Gate / CinemaScope while 30/50/60/120p, S&Q, Time-Lapse, and Proxy fall back cleanly to stock 16:9.",
+      "Live 6-mode switching (Off / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1) with 0 NVRAM writes + Beyond-5.7K PAL modes."
+    ]
+  },
+  {
+    id: "R&D 1", cat: ["rd"],
+    title: "Wave 21.1 Field Qualification & Wake-Heal Real-Hardware UIPC Receipt Closure",
+    status: "Frontier R&D", badge: "violet",
+    summary: "Final real-camera sign-off on Gate 2G v2 (smooth steady 60p, clean Movie 60p -> Stills, 3:2 OG 60p AVC/HEVC REC) + closing the Suspend-to-RAM CP cache-flush UIPC execution path.",
+    tags: ["Gate 2G v2 Bench", "Wake-Heal UIPC", "Suspend-to-RAM"],
+    bullets: [
+      "Verify 0 lag/ghosting in steady 60p and 0 stretching/grain on Movie 60p -> Stills switch.",
+      "Verify 3840x2560 @ 60p recording in both XAVC S 4K (AVC L6.0) and XAVC HS 4K (HEVC L5.2).",
+      "Close the on-camera UIPC callback dispatch receipt so Suspend-to-RAM resume auto-restores all 7 CP modules with zero battery pull."
+    ]
+  },
+  {
+    id: "R&D 2", cat: ["rd"],
+    title: "Gate 3 PAL 50p 95%-FF 12-bit 2.4:1 + High-FPS 1080p 3:2 (50p/60p/100p PAL) + Full a7c2-qemu CI",
+    status: "Frontier R&D", badge: "violet",
+    summary: "Push IMX710's remaining positive-margin silicon envelope while automating full-system emulator UI regression and live video film-grain exploration.",
+    tags: ["Mode B PAL 50p 12-bit", "1080p 3:2 50/60/100p", "a7c2-qemu CI", "iOS USBDriverKit"],
+    bullets: [
+      "Mode B PAL 50p 95%-FF 2.4:1: 7008x2784 -> 3840x1600 via 29-block V-ROI (T_ro=19.46 ms < 20.00 ms, full 12-bit + PDAF).",
+      "1080p 3:2 Open Gate at 50p / 60p / 100p PAL (all safely above IMX710's 8.515 ms binned readout floor).",
+      "On-camera /log crash-report console, full a7c2-qemu menu CI, real-time video 35mm grain/halation R&D, and native iOS USBDriverKit transport."
+    ]
+  }
+];
+
+const ARCH_NODES = {
+  ap: {
+    name: "AP — Cortex-A53 Linux (AArch64)",
+    role: "UI, Menus, NEON Scopes, Hardware MLUT Loader, Stills FX, Focus Rack & Wake-Heal",
+    badge: "cyan",
+    desc: "Runs Sony's appFw.so, libmpr.so, and libObj.so. Hosts our dedicated 'Cinema Lab' hub and 11 anonymous-mmap Level 37 blocks with 0 appFw RX cave conflicts, 0 ARMv8.1 LSE atomics, and 0 NVRAM writes.",
+    addrs: [
+      ["Cinema Lab Hub", "13 children · lazy runtime labelizer"],
+      ["L37 mmap Blocks", "11 self-contained PIC modules (<=65,520 B)"],
+      ["libmpr PB Bridge", "0x459f10 aspect + Cave 2 0x09be00 reopen"],
+      ["Markers Cave", "appFw 0x016573e0..0x016575f4 (free grids 1..4)"],
+      ["Wake-Heal Leaf", "0x05a053e0 + 0xa8 (WHAL / WHAP LZSS pool)"]
+    ]
+  },
+  cp: {
+    name: "CP — Cortex-R5 BIONZ XR (ARMv7-R)",
+    role: "Sensor SPI, SLVS-EC Timing, CamCore, CamNrv 3DNR, CamLrc, CamDev, Cine EI & Focus Map",
+    badge: "amber",
+    desc: "Real-time imaging coprocessor running cpapp-b.bin (base 0x00108000). Gate 2G v2 fits in 1,656 B / 1,664 B RX cave (0x00c2f5c0..0x00c2fc38) and drives literal 100.00% Full-Frame 4K 50p/60p with bounded 4-VD 0x01210F4A cache invalidation.",
+    addrs: [
+      ["Gate 2G RX Cave", "0x00c2f5c0..0x00c2fc38 (1,656 B / 1,664 B)"],
+      ["FF 60p Selector", "0x00117000 (OFF / 16:9 / 3:2 OG / 2.40:1)"],
+      ["Bounded NoCache", "0x01210f4a (4-VD pulse -> auto-clears to 0)"],
+      ["OG & PB Regs", "0x00115780 (OG) · 0x001157d0 (PB Aspect)"],
+      ["Focus Map Fix", "0x00a45344 (1-word bls->b, 45/45 3:2 rows)"]
+    ]
+  },
+  imola: {
+    name: "Imola2 — Video Encoder / Decoder DSP",
+    role: "av-cam.bin H.264/AVC L6.0, HEVC L5.2, 4K/5.7K/6.9K Profiles & Proxy",
+    badge: "violet",
+    desc: "Hardware video codec DSP patched via VIPT-safe L19/20 and live ff60p_menu tables. Wave 21.1 upgraded all 18 AVC & XAVC S-I 50p/60p profiles to H.264 Level 6.0 (0x3C) in Mode 1 so 3840x2560 @ 60p (2,304,000 MB/s) encodes cleanly.",
+    addrs: [
+      ["AVC/S-I Level", "poff + 0xA7: 0x34 (L5.2) -> 0x3C (L6.0) in 3:2"],
+      ["HEVC 3:2 60p", "Level 5.2 (0x9C) + PredMode=3 (LD <= 0x3070000)"],
+      ["Underflow Grace", "avdec_og_c2_v2: 90-vsync (1.5 s) VIPT patch"],
+      ["Aspect Compat", "avcam_aspect_compat_c2_v1 (1280..4608h)"],
+      ["Multi-Mode Enc", "4K 3:2 · 4K 2.4:1 · 5.7K · 6.9K + 16M Proxy"]
+    ]
+  },
+  sensor: {
+    name: "IMX710 — 33 MP Full-Frame CMOS Sensor",
+    role: "12-bit 7008x4672 (24/25p) & 11-bit 3504x2336 MODE_SEL=0x08 (50/60p)",
+    badge: "green",
+    desc: "Native 8-lane SLVS-EC readout across all video modes. Gate 2G v2 converts Stock 0x5002 col 2 (MODE_SEL=0x08) cleanly to 8-lane (r0111=0, r0652=3, r07d9=0), achieving 12.41 ms full-frame readout with 0 H-OB intrusion.",
+    addrs: [
+      ["24p/25p 12-bit", "7008x4672 full-frame (4K / 5.7K / 6.9K)"],
+      ["50p/60p 11-bit", "MODE_SEL=0x08 · 3504x1972 / 3504x2328"],
+      ["8-Lane Triplet", "r0111=0x00 · r0652=0x03 · r07d9=0x00"],
+      ["Readout Time", "T_ro = 12.41 ms (HMAX=356, VMAX=3374/4040)"],
+      ["Binned 3:2 Ratio", "rec_ff[6..7] = 27/16 (0x101b -> eff_h=3928)"]
+    ]
+  },
+  host: {
+    name: "Host Launcher & Cross-Platform Apps",
+    role: "1-Session USB Service Mode Transport + Offline Verification Gate",
+    badge: "cyan",
+    desc: "Every binary is SHA-256 pinned and verified against a simulated camera before any USB transfer. Works across Windows, macOS, Linux, unrooted Android USB-C OTG, local Wi-Fi Bridge ($15 Pi Zero 2 W), and iOS companion.",
+    addrs: [
+      ["USB Mass Storage", "VID 054C : PID 0E8A (initial handshake)"],
+      ["USB Service Mode", "VID 054C : PID 0336 (Jiritsu category 0x1001)"],
+      ["Flagship Launcher", "tools/apply_a7cii_suite.py (40 steps, 1 session)"],
+      ["MLUT USB Pusher", "tools/push_mlut_cube.py (IPSX 48,128 B, 0 flash)"],
+      ["Read-Only Check", "tools/dump_wave10_telemetry.py (0 RAM writes)"]
+    ]
+  }
+};
+
+const MATRIX = [
+  { cat:"video", name:"Full-Sensor 3:2 Open Gate (4K / 5.7K / 1080p)", stock:"No (16:9 only)", fx:"No (16:9 / 17:9)", ours:"Live 6-mode switcher: 4K 3:2, 5.7K 3:2, 1080p 3:2 + 2.4:1 / 6.9K + Gyroflow metadata", badge:"green", st:"Silicon Proven" },
+  { cat:"video", name:"Uncropped 100.00% Full-Frame 4K 50p/60p", stock:"No (1.5x APS-C crop)", fx:"Yes (FX3/FX6 12 MP)", ours:"Gate 2G v2 Native-0x0821 8-Lane (3504x1972 16:9, 3504x2328 3:2 OG, 2.40:1, T_ro=12.41ms, 2CORE + HEVC/AVC L6.0)", badge:"cyan", st:"Bench-Ready (W21.2)" },
+  { cat:"video", name:"Non-Licensed 100% FF 2.40:1 CinemaScope 120p/100p", stock:"1080p 120p/100p only", fx:"4K 120p (1.1x crop)", ours:"Wave 22 Lab R&D (--lab-scope120p): 3504x1460 V-ROI 8L -> 3840x1600 @ 119.88p/100p on FREE XAVC S HD 120p (T_ro=7.94ms, 0 LICENSE_TYPE_4K120P)", badge:"cyan", st:"Bench-Ready (W22)" },
+  { cat:"video", name:"Shutter Angle Mode (180.0° / 172.8° / 90°)", stock:"No (Speed only)", fx:"Yes", ours:"Shutter Angle v22 (deterministic 180° <-> 1/50, 0 busy drives, Main/Fn/C2/Big6)", badge:"green", st:"Silicon Proven" },
+  { cat:"video", name:"Dual-CPU True Cine EI & Cine EI Quick", stock:"Flexible ISO only", fx:"Yes (ISO 800 / 12800)", ours:"True Dual Native ISO 800/3200 HCG/LCG, 0 +7EV MLUT banding, Peaking step-down", badge:"green", st:"Silicon Proven" },
+  { cat:"video", name:"4K Pro Bitrates & NTSC 30p 10-bit HEVC", stock:"100M/140M · No 30p HEVC", fx:"Up to 280M / 600M", ours:"200M/280M 4K Pro Bitrate + 300M 5.7K + opt-in NTSC 4K 30p 4:2:2 10-bit HEVC", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"Live Hardware Cinema Scopes OSD (11 Modes)", stock:"Histogram only", fx:"Waveform (FX6)", ours:"Waveform, Vectorscope, Histogram, False Color, IRE Spectrum, RGB Parade, Traffic Light, Zebra+Focus, EL Zone S-Log3, 650nm Astro Red", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"60fps Hardware 3D MLUTs + Volatile USB .cube", stock:"4 SD user LUT slots", fx:"16 user LUTs", ours:"5 instant zero-USB procedural 20^3 HW MLUTs + 16-slot volatile RAM 33^3 .cube pool (0 flash writes)", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"Dual-Aspect Frame Guides + 23-Grid Atlas", stock:"Basic 1:1/4:3/2.35", fx:"Standard markers", ours:"12 Dual-Aspect Cinema/Social guides + 6 NEON Mattes + 23 Pro Composition Grids (Phi, Golden Spiral, Dynamic Symmetry) + Full-Gate Sony Markers", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"Anamorphic De-Squeeze (EVF + LCD + HDMI)", stock:"No", fx:"1.3x / 2.0x (limited)", ours:"11 choices (Off, 1.33x..2.0x + V) on EVF/LCD/HDMI with AF/Tracking kept + auto per-clip PB aspect", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"1:1 Punch-In + Programmable A↔B Focus Rack", stock:"Manual Focus Mag", fx:"AF Transition only", ours:"LiveView 1:1 Standby Punch-In + closed-loop eased A↔B Focus Rack (0.5 s .. 4.0 s)", badge:"green", st:"Silicon Proven" },
+  { cat:"stills", name:"Live Custom Film Rolls (Photo == Movie)", stock:"Stock Creative Looks", fx:"S-Cinetone / LUTs", ours:"12 custom photochemical looks across 2 live rolls (FL/VV2/FL2/FL3/IN/SH), 1.00x Photo==Movie parity", badge:"green", st:"Silicon Proven" },
+  { cat:"stills", name:"XPAN 65:24 / 2.35:1 Stills, Double Exp & 35mm FX", stock:"3:2 / 16:9 / 4:3 / 1:1", fx:"Video-centric", ours:"True cropped XPAN/2.35:1 JPEGs, 33 MP Double Exposure, sub-second Direct-DCT 35mm Grain & NEON Halation, 9 Atomic Film Recipes", badge:"green", st:"Silicon Proven" },
+  { cat:"stills", name:"Native Pixel Shift Multi Shooting (4 / 16 Shots)", stock:"Hidden on a7C II", fx:"Stills feature (a7RV/a7CR)", ours:"Native MID 0x130 (TRINITY PID 0x40ee) + 18 interval sub-rows with fail-closed Zero-NVRAM guard (safe power-off without disabling!)", badge:"cyan", st:"Bench-Ready (W21.3)" },
+  { cat:"safety", name:"Universal In-Camera Playback (4K/5.7K/6.9K)", stock:"16:9 only", fx:"Native formats", ours:"Native 4K 3:2 / 2.4:1 + 1080p 3:2 + Cave 2 Cross-Codec Reopen + 5.7K/6.9K instant proxy playback", badge:"green", st:"Silicon Proven" },
+  { cat:"safety", name:"Zero-Brick Volatile RAM + Suspend Wake-Heal", stock:"Stock flash firmware", fx:"Stock flash firmware", ours:"0 NAND writes, instant 10 s battery-pull stock restore, plus Wave 21 LZSS Wake-Heal across Suspend-to-RAM", badge:"cyan", st:"Bench-Ready (W21.1)" }
+];
+
+const NOGOS = [
+  { cat:"silicon", title:"1080p 3:2 @ 119.88p NTSC (0x0ae0)", verdict:"HARD SILICON FLOOR", proof:"1,722 rows at IMX710's absolute 11-bit floor HMAX=356 (72 MHz) requires 8.515 ms (117.4 fps max), overflowing 119.88p's 8.342 ms window by -0.173 ms. (50p/60p/100p PAL fit cleanly!)" },
+  { cat:"silicon", title:"12-bit Unbinned 4K 60p Full-Frame (7008px)", verdict:"HARD SILICON FLOOR", proof:"IMX710 12-bit unbinned full-width readout exceeds the 16.68 ms 60p frame budget. Solved cleanly via 11-bit 2x2-binned 8-lane MODE_SEL=0x08 (T_ro=12.41 ms, literal 100.00% FF!)." },
+  { cat:"trap", title:"Spot: XS / Spot: XL (MID 0x1fb/1fc/5a4)", verdict:"COSMETIC DSP TRAP", proof:"cpapp AF table 0x165cf50 stores ONLY L & M (S = M >> 1). Consumers 0x9a29b2, 0x3a1eae, 0x9fad10 alias XS/XL back to M/L while appFw aborts (0x35aa4b4) on >= 3." },
+  { cat:"trap", title:"Custom Focus Area 1..3 (mode=0x0d)", verdict:"HARD NO-GO", proof:"GetCustomW (0x99c782) & GetCustomH (0x99c792) have 0 AF DSP consumers in cpapp-b.bin; appFw 0x3529a4c & 0x3540874 abort on mode == 5." },
+  { cat:"trap", title:"Finder/Monitor Auto:1 / Auto:2 (MID 0x40e)", verdict:"NO-OP JUMP TABLE", proof:"Jump table 0x48b1f48 has byte offsets [0, 0, 0, 46, 46, 46, 79, 114]: Auto, Auto:1, and Auto:2 branch to identical code at 0x2670f2c." },
+  { cat:"silicon", title:"4K 120p Unbinned (FF 16:9 / S35) + LICENSE_TYPE_4K120P", verdict:"EXCLUDED + SILICON FLOOR", proof:"Paid LICENSE_TYPE_4K120P is strictly excluded. Independently, IMX710 unbinned readout maxes at 96.9 fps (FF 16:9, 10.32 ms) and 73.8 fps (S35, 13.55 ms) — physically below 120p (8.34 ms). Non-licensed 2x2-binned 2.40:1 3504x1460 -> 3840x1600 @ 119.88p/100p is now built & Oracle/QEMU-verified as opt-in Wave 22 --lab-scope120p (T_ro=7.94 ms, 0 paid license touches)." },
+  { cat:"compiled", title:"Pre-Capture / TIMESHIFT (MID 0x119..11b)", verdict:"COMPILED OUT", proof:"appFw IPC senders 0x352d56c/584/644 are 'str wzr, [x1]; ret'; cpapp PID 0x4172/4173 (0x8daa9c/a0) are 'movs r0, #1; bx lr' stubs." },
+  { cat:"compiled", title:"Comp RAW NR, Step Crop, 16-bit HDMI RAW & Product Showcase", verdict:"COMPILED OUT", proof:"All four hit compiled-out 'str wzr, [x1]; ret' IPC stubs (0x352d704, 0x352d754, 0x352d5a4/b4, 0x352bdd8) with 0 cpapp handlers." },
+  { cat:"policy", title:"All Sony Commercial Paid Licenses (LICENSE_TYPE_*)", verdict:"STRICTLY EXCLUDED", proof:"Custom Grid Line, DCI 4K 24.00p, 4K 120p, Authenticity/C2PA, Volume Photo, and MPEG HD licenses are strictly excluded from all research, docs, and tooling." }
+];
+
+const DOCS = [
+  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones", desc:"Complete Waves 1 -> 22 markdown roadmap, Mermaid 3-CPU diagram, and Frontier R&D horizons." },
+  { href:"WAVE15_CINEMA_LAB_AND_FF60P.md", tag:"Flagship", title:"Cinema Lab & FF 4K 60p Guide", desc:"Cinema Lab hub, 23-Grid Atlas, USB .cube MLUT pusher, Focus Rack, and FF 4K 60p bench gates." },
+  { href:"OPEN_GATE_ARCHITECTURE.md", tag:"Open Gate", title:"3-CPU Open Gate Architecture", desc:"IMX710 readout math, auto-safe 4K/5.7K/6.9K resolvers, live 6-mode switcher & Proxy v2." },
+  { href:"CINEMA_FEATURES.md", tag:"Cinema", title:"Cinema Features Master Guide", desc:"Shutter Angle v22, Dual-CPU Cine EI v4, FX3 Pack v3, Big6, Main Control v2, Film Rolls & Stills FX." },
+  { href:"WAVE6_LIVE_SCOPE_OSD.md", tag:"Monitoring", title:"Live Hardware Cinema Scopes OSD", desc:"ARM64 NEON rendering onto libObj OffBitmap (Waveform, Vectorscope, False Color, EL Zone, RGB Parade)." },
+  { href:"WAVE10_FEATURES_AND_QEMU.md", tag:"Verification", title:"Wave 10–15 Features & QEMU CI", desc:"WSL2 qemu-aarch64 smoke harness, 40-step apply/re-apply/Put-Back checks, De-Squeeze & XPAN." },
+  { href:"HONEST_NO_GOS_AND_LIMITS.md", tag:"Proofs", title:"Honest Binary No-Gos & Limits", desc:"Disassembly addresses and IMX710 cycle proofs for every compiled-out stub and silicon ceiling." },
+  { href:"MEMORY_MAP_AND_VERIFICATION.md", tag:"Internals", title:"Memory Maps & ASLR Audits", desc:"Exact appFw, libmpr, av-cam, and cpapp code-cave maps, .rela.dyn checks & verification gates." },
+  { href:"TROUBLESHOOTING_AND_PERSISTENCE.md", tag:"Safety", title:"Troubleshooting & NVRAM Matrix", desc:"NVRAM vs volatile RAM persistence tiers (6,450 BKIDs), Cine EI stock-boot warning & recovery." },
+  { href:"CROSS_PLATFORM_APPS.md", tag:"Apps", title:"Win / macOS / Android / iOS Apps", desc:"Desktop GUI, unrooted Android USB-C OTG Kotlin app, Wi-Fi USB Bridge & iOS companion." },
+  { href:"../luts/README.md", tag:"LUTs", title:"60fps Zero-Patch False Color LUTs", desc:"Stock-compatible 33^3 S-Log3 & Rec.709 False Color .cube Display LUTs for SD installation." },
+  { href:"../apps/PROTOCOL_SPEC.md", tag:"Protocol", title:"USB Service Mode Wire Spec", desc:"Exact 054C:0E8A -> 054C:0336 CBW/CSW + Senser/Jiritsu RAM-only protocol specification." }
+];
+
+const CMDS = {
+  flagship: `# Offline selftest (0 USB traffic) + 1-Session 41-Step Wave 21.3 Flagship (Gate 2G v2 + 2CORE 3:2 OG 60p + Volatile Pixel Shift + Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go`,
+  scope120p: `# Wave 22 Opt-In Lab R&D (33 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# Upgrades ONLY FREE XAVC S HD 120p/100p (100M / 60M, 0 LICENSE_TYPE_4K120P) — cold-boot battery pull (10-15s) restores 100% stock\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
+  pal: `# PAL 25p/50p 41-Step Multi Suite + Volatile Pixel Shift + PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
+  gate1: `# Standard 40-Step Multi Suite (Silicon-Proven Gate 1 FF 4K 60p + Volatile Pixel Shift)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --go`,
+  telemetry: `# Read-Only Level 36 Live Telemetry (All 13 Menus incl. Pixel Shift, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
+  mlut: `# Single-Shot Volatile RAM 33^3 .cube MLUT Push (0 /usr/data/lut Flash Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\push_mlut_cube.py --cube path\\to\\grade.cube --slot 1 --go`
+};
+
+// Tab switching
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected','false'); });
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active'); btn.setAttribute('aria-selected','true');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+// Wave timeline render
+let waveFilter = 'all';
+function renderWaves() {
+  const q = (document.getElementById('wave-search').value || '').trim().toLowerCase();
+  const list = document.getElementById('wave-list');
+  const items = WAVES.filter(w => {
+    const okF = waveFilter === 'all' || w.cat.includes(waveFilter);
+    const hay = (w.id + ' ' + w.title + ' ' + w.summary + ' ' + w.tags.join(' ') + ' ' + w.bullets.join(' ')).toLowerCase();
+    return okF && (!q || hay.includes(q));
+  });
+  list.innerHTML = items.map(w => `
+    <article class="wave-card ${w.highlight ? 'highlight' : ''}">
+      <div class="wave-head">
+        <div class="wave-title"><span class="wave-id">${w.id}</span><span>${w.title}</span></div>
+        <span class="pill ${w.badge}"><span class="dot"></span>${w.status}</span>
+      </div>
+      <p class="wave-summary">${w.summary}</p>
+      <div class="wave-meta">${w.tags.map(t => `<code>${t}</code>`).join('')}</div>
+      <div class="wave-details"><ul>${w.bullets.map(b => `<li>${b}</li>`).join('')}</ul></div>
+    </article>
+  `).join('') || `<div class="card"><p>No milestones match your filter.</p></div>`;
+}
+document.querySelectorAll('#wave-filters .chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('#wave-filters .chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active'); waveFilter = c.dataset.filter; renderWaves();
+  });
+});
+document.getElementById('wave-search').addEventListener('input', renderWaves);
+renderWaves();
+
+// Architecture explorer
+function selectNode(key) {
+  const n = ARCH_NODES[key];
+  document.querySelectorAll('.node-g').forEach(g => g.classList.toggle('selected', g.dataset.node === key));
+  document.getElementById('arch-inspector').innerHTML = `
+    <span class="pill ${n.badge}" style="margin-bottom:10px;"><span class="dot"></span>${n.role}</span>
+    <h3>${n.name}</h3>
+    <p style="color:var(--muted);margin:6px 0 12px;">${n.desc}</p>
+    <div style="font-family:var(--mono);font-size:12px;color:var(--dim);margin-bottom:6px;text-transform:uppercase;">Verified Ver. 2.01 Landmarks</div>
+    <div class="addr-list">
+      ${n.addrs.map(([k,v]) => `<div class="addr-row"><span style="color:var(--amber)">${k}</span><span style="color:#e2e8f0;text-align:right">${v}</span></div>`).join('')}
+    </div>
+  `;
+}
+document.querySelectorAll('.node-g').forEach(g => g.addEventListener('click', () => selectNode(g.dataset.node)));
+selectNode('ap');
+
+// Feature matrix
+let mFilter = 'all';
+function renderMatrix() {
+  const rows = MATRIX.filter(r => mFilter === 'all' || r.cat === mFilter);
+  document.getElementById('mat-body').innerHTML = rows.map(r => `
+    <tr>
+      <td><strong>${r.name}</strong></td>
+      <td style="color:var(--muted)">${r.stock}</td>
+      <td style="color:var(--muted)">${r.fx}</td>
+      <td>${r.ours}</td>
+      <td><span class="pill ${r.badge}"><span class="dot"></span>${r.st}</span></td>
+    </tr>
+  `).join('');
+}
+document.querySelectorAll('#mat-filters .chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('#mat-filters .chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active'); mFilter = c.dataset.mfilter; renderMatrix();
+  });
+});
+renderMatrix();
+
+// Honest No-Gos
+let nFilter = 'all';
+function renderNoGos() {
+  const items = NOGOS.filter(x => nFilter === 'all' || x.cat === nFilter);
+  document.getElementById('nogo-grid').innerHTML = items.map(x => `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+        <h3 style="margin:0">${x.title}</h3>
+        <span class="pill red">${x.verdict}</span>
+      </div>
+      <p style="margin:0;color:#cbd5e1;font-size:13px;">${x.proof}</p>
+    </div>
+  `).join('');
+}
+document.querySelectorAll('#nogo-filters .chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('#nogo-filters .chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active'); nFilter = c.dataset.nfilter; renderNoGos();
+  });
+});
+renderNoGos();
+
+// Docs + Command Builder
+document.getElementById('docs-grid').innerHTML = DOCS.map(d => `
+  <a class="card" href="${d.href}" style="display:block;color:inherit;text-decoration:none;">
+    <span class="pill cyan" style="margin-bottom:8px;">${d.tag}</span>
+    <h3 style="color:var(--fg)">${d.title}</h3>
+    <p style="margin:0">${d.desc}</p>
+  </a>
+`).join('');
+
+let curCmd = 'flagship';
+function renderCmd() { document.getElementById('cmd-out').textContent = CMDS[curCmd]; }
+document.querySelectorAll('#cmd-profiles .chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.querySelectorAll('#cmd-profiles .chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active'); curCmd = c.dataset.cmd; renderCmd();
+    document.getElementById('cmd-copied').textContent = '';
+  });
+});
+document.getElementById('cmd-copy').addEventListener('click', () => {
+  if (navigator.clipboard) navigator.clipboard.writeText(CMDS[curCmd]).catch(() => {});
+  document.getElementById('cmd-copied').textContent = 'Copied to clipboard';
+});
+renderCmd();
+</script>
+</body>
+</html>

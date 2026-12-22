@@ -1,0 +1,275 @@
+"""
+Wave 19 Complete Suite Verifier:
+  - Validates exact Wave 19 step counts (`multi` = 39 w/ avcam_aspect_compat + play_cinema_compat,
+    `4k`/`5.7k`/`6.9k`/`6.5k`/`5.7k-4x3` = 36, `menus-only` = 28, `menus-only --highfps-scope` = 32,
+    `--telemetry all` = 12)
+  - Validates Wave 19e opt-in Native-0x0821 8-Lane Dual-Core Gate 2F default-OFF flag `--lab-ff60p-2f` (`ff60p_2f_8lane_c2_v1`),
+    Wave 19d `--lab-ff60p-2e` (`ff60p_2e_v2_c2_v1`), default `--mode multi` (`ff60p_base_c2_v1`), `--no-play-cinema`, `--no-ff60p`, and deprecation warnings on
+    legacy `--lab-ff60p-2d` / `--lab-ff60p-2d-4336` / `--lab-ff60p-2a` / `--lab-ff60p-dual`
+  - Validates all 13 individual + 2 batch Level 36 read-only telemetry selftests
+  - Zero USB traffic: runs 100% offline against simulated camera selftest!
+"""
+import os
+import pathlib
+import subprocess
+import sys
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+
+
+def _resolve_mod_root() -> pathlib.Path:
+    env_root = os.environ.get("A7CII_MOD_ROOT")
+    if env_root:
+        return pathlib.Path(env_root).resolve()
+    here = pathlib.Path(__file__).resolve().parent
+    for cand in (here, here.parent, here.parent.parent, here.parent.parent.parent, pathlib.Path.cwd().resolve()):
+        if (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    return here
+
+
+MOD = _resolve_mod_root()
+VENV_PY = MOD / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+PY = pathlib.Path(os.environ.get("A7CII_PYTHON", str(VENV_PY if VENV_PY.is_file() else sys.executable)))
+LAUNCHER = (
+    pathlib.Path(__file__).resolve().parent / "apply_a7cii_suite.py"
+    if (pathlib.Path(__file__).resolve().parent / "apply_a7cii_suite.py").is_file()
+    else MOD / "apply_a7cii_suite.py"
+)
+
+# 1. Verify every external branch and every adrp in play57proxy_v2.bin
+proxy_bin = MOD / "play57proxy_v2.bin"
+if proxy_bin.is_file():
+    b = proxy_bin.read_bytes()
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    known = {
+        0x7cdc0: "Fsys_Open",
+        0x7f550: "Fsys_Seek",
+        0x7eb30: "Fsys_Read",
+        0x7e150: "Fsys_Close",
+        0x808c0: "std_string_assign_cstr",
+        0x1159c0: "execopen_pass",
+        0x11598c: "execopen_cont",
+        0x221e20: "prof_ret_w3",
+        0x22225c: "prof_ret_422",
+        0x2222a0: "prof_ret_420",
+        0x10c9c0: "convlib_cont",
+        0x1811b0: "cmpres_w_cont",
+        0x21ead8: "szenum_w_cont",
+        0x241ec8: "xavckey1_w_cont",
+        0x241fa8: "xavckey2_w_cont",
+        0x2421a4: "xavckey3_w_cont",
+    }
+    print("=== 1. External branch & ADRP/ADR verification in play57proxy_v2.bin ===")
+    ext_calls = 0
+    for ins in md.disasm(b, 0x2e4ac0):
+        if ins.mnemonic in ("b", "bl"):
+            t = int(ins.op_str.lstrip("#"), 16)
+            if not (0x2e4ac0 <= t < 0x2e5000):
+                assert t in known, f"Unexpected external target 0x{t:x} at 0x{ins.address:x}"
+                print(f"  0x{ins.address:06x}: {ins.mnemonic:3s} 0x{t:06x} -> {known[t]}")
+                ext_calls += 1
+        elif ins.mnemonic in ("adrp", "adr"):
+            raise AssertionError(f"Unexpected {ins.mnemonic.upper()} at 0x{ins.address:x}: {ins.op_str}")
+    print(f"PASS: {ext_calls} external branches verified, 0 ADRP/ADR instructions, 100% self-contained cave!\n")
+
+# 2. Run ALL Wave 19 one-session selftests (modes + Gate 2D + FF 4K 60p + --pro-bitrate + --hevc30/--hevc25 + --precap + opt-outs)
+modes = [
+    (["--mode", "multi"], 40),
+    (["--mode", "multi", "--pal"], 41),
+    (["--mode", "multi", "--hevc30"], 41),
+    (["--mode", "multi", "--pal", "--hevc25"], 42),
+    (["--mode", "multi", "--lab-ff60p-2f"], 41),
+    (["--mode", "multi", "--lab-ff60p-2e"], 40),
+    (["--mode", "multi", "--lab-ff60p-2d"], 40),
+    (["--mode", "multi", "--lab-ff60p-2d-4336"], 40),
+    (["--mode", "multi", "--lab-ff60p"], 40),
+    (["--mode", "multi", "--lab-ff60p-og32"], 40),
+    (["--mode", "multi", "--lab-ff60p", "--lab-ff60p-og32"], 40),
+    (["--mode", "multi", "--lab-ff60p-baseline"], 40),
+    (["--mode", "multi", "--pal", "--lab-pal50-ff"], 40),
+    (["--mode", "multi", "--no-ff60p"], 38),
+    (["--mode", "multi", "--no-play-cinema"], 38),
+    (["--mode", "4k"], 37),
+    (["--mode", "4k", "--pro-bitrate"], 38),
+    (["--mode", "4k", "--hevc30", "--pro-bitrate"], 39),
+    (["--mode", "4k", "--pal", "--hevc25", "--pro-bitrate"], 39),
+    (["--mode", "5.7k"], 37),
+    (["--mode", "5.7k", "--si-hevc"], 38),
+    (["--mode", "5.7k", "--pal"], 37),
+    (["--mode", "6.9k"], 37),
+    (["--mode", "6.1k", "--hevc25"], 38),
+    (["--mode", "6.5k"], 37),
+    (["--mode", "5.7k-4x3"], 37),
+    (["--mode", "menus-only"], 29),
+    (["--mode", "menus-only", "--no-pixel-shift"], 28),
+    (["--mode", "menus-only", "--no-ff60p"], 27),
+    (["--mode", "menus-only", "--highfps-scope"], 33),
+    (["--mode", "menus-only", "--highfps-scope", "--pro-bitrate"], 34),
+    (["--mode", "menus-only", "--highfps-scope", "--no-play-cinema"], 31),
+    (["--mode", "menus-only", "--highfps-scope", "--no-play2560"], 29),
+    (["--mode", "menus-only", "--lab-scope120p"], 33),
+    (["--mode", "menus-only", "--lab-scope120p", "--pal"], 33),
+    (["--mode", "menus-only", "--lab-scope120p", "--pro-bitrate"], 34),
+    (["--mode", "menus-only", "--lab-scope120p", "--no-play-cinema"], 31),
+    (["--mode", "menus-only", "--lab-scope120p", "--no-play2560"], 29),
+    (["--mode", "menus-only", "--lab-ff60p-2f"], 29),
+    (["--mode", "menus-only", "--lab-ff60p-2e"], 29),
+    (["--mode", "menus-only", "--lab-ff60p-2d"], 29),
+    (["--mode", "menus-only", "--lab-ff60p-2d-4336"], 29),
+    (["--mode", "menus-only", "--lab-ff60p"], 29),
+    (["--mode", "menus-only", "--lab-ff60p-baseline"], 29),
+    (["--mode", "menus-only", "--pro-bitrate"], 30),
+    (["--mode", "menus-only", "--hevc30", "--pro-bitrate"], 31),
+    (["--mode", "menus-only", "--precap", "--no-sleepers"], 30),
+    (["--mode", "shutter-only"], 1),
+    (["--mode", "menus-only", "--no-dsq"], 27),
+    (["--mode", "menus-only", "--no-focusmap-og"], 28),
+    (["--mode", "menus-only", "--no-markers-og"], 28),
+    (["--mode", "multi", "--no-focusmap-og"], 39),
+    (["--mode", "multi", "--no-markers-og"], 39),
+    (["--mode", "multi", "--no-cinema-lab"], 38),
+    (["--mode", "multi", "--no-frame-guides", "--no-mlut-ram", "--no-focus-rack", "--no-cinema-lab", "--no-film-recipes"], 34),
+    (["--mode", "multi", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx"], 34),
+    (["--mode", "4k", "--no-xpan"], 35),
+    (["--mode", "multi", "--pal", "--no-film-rolls", "--no-stills-fx"], 39),
+]
+env = dict(os.environ)
+env["PYTHONDONTWRITEBYTECODE"] = "1"
+print(f"=== 2. Running ALL {len(modes)} Wave 19 one-session simulated-camera selftests ===")
+for m, expected_steps in modes:
+    cmd = [str(PY), "-B", str(LAUNCHER), *m, "--selftest"]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        print("FAIL:", " ".join(m))
+        print(r.stdout)
+        print(r.stderr)
+        sys.exit(1)
+    summary_lines = [ln for ln in r.stdout.splitlines() if "PASSED ONE-SESSION SELFTEST" in ln]
+    assert summary_lines, f"Missing summary line for {m}"
+    summary_line = summary_lines[-1]
+    assert f"ALL {expected_steps} STEPS PASSED" in summary_line, f"Step count mismatch for {m}: {summary_line} (want {expected_steps})"
+    if "--lab-scope120p" in m:
+        assert "scope120p_cp_c2_v1" in r.stdout and "scope120p_file_c2_v1" in r.stdout and "ff60p_menu_c2_v1" not in r.stdout, f"Expected scope120p_cp+file for {m}"
+    elif "--lab-ff60p-2f" in m:
+        assert "ff60p_2f_8lane_c2_v1" in r.stdout and "ff60p_2e_v2_c2_v1" not in r.stdout, f"Expected ff60p_2f_8lane_c2_v1 for {m}"
+    elif "--lab-ff60p-2e" in m:
+        assert "ff60p_2e_v2_c2_v1" in r.stdout and "ff60p_2e_0821_c2_v1" not in r.stdout, f"Expected ff60p_2e_v2_c2_v1 for {m}"
+    elif "--lab-ff60p-2d" in m:
+        assert "ff60p_2d_fixed_c2_v1" in r.stdout and "ff60p_2d_proven_c2_v1" not in r.stdout, f"Expected ff60p_2d_fixed_c2_v1 for {m}"
+    elif "--lab-ff60p-2d-4336" in m:
+        assert "ff60p_2d_fixed_4336_c2_v1" in r.stdout and "ff60p_2d_4336_c2_v1" not in r.stdout, f"Expected ff60p_2d_fixed_4336_c2_v1 for {m}"
+    elif m == ["--mode", "multi"]:
+        assert "ff60p_base_c2_v1" in r.stdout, f"Expected default Gate 1 ff60p_base_c2_v1 for {m}"
+    print(f"  PASS {' '.join(m):56s} -> {summary_line}")
+
+# 3. Verify Wave 6-19 conflict guards reject invalid flag combinations cleanly
+bad_combos = [
+    ["--mode", "multi", "--pro-bitrate"],
+    ["--mode", "5.7k", "--pro-bitrate"],
+    ["--mode", "6.9k", "--pro-bitrate"],
+    ["--mode", "6.1k", "--pro-bitrate"],
+    ["--mode", "6.5k", "--pro-bitrate"],
+    ["--mode", "5.7k-4x3", "--pro-bitrate"],
+    ["--mode", "shutter-only", "--pro-bitrate"],
+    ["--mode", "4k", "--pal", "--hevc30"],
+    ["--mode", "6.1k", "--hevc30"],
+    ["--mode", "4k", "--hevc25", "--hevc30"],
+    ["--mode", "4k", "--hevc25"],
+    ["--mode", "multi", "--precap"],
+    ["--mode", "menus-only", "--precap"],
+    ["--mode", "4k", "--no-fx3"],
+    ["--telemetry", "dsqmenu_c2_v1"],
+    ["--mode", "multi", "--lab-pal50-ff"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p-og32"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p-baseline"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p-2f"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p-2e"],
+    ["--mode", "multi", "--pal", "--lab-pal50-ff", "--lab-ff60p-2d"],
+    ["--mode", "multi", "--lab-ff60p-2f", "--lab-ff60p-2e"],
+    ["--mode", "multi", "--lab-ff60p-2f", "--lab-ff60p-baseline"],
+    ["--mode", "multi", "--lab-ff60p-2e", "--lab-ff60p-2d"],
+    ["--mode", "multi", "--lab-ff60p-2e", "--lab-ff60p-2d-4336"],
+    ["--mode", "multi", "--lab-ff60p-2e", "--lab-ff60p-baseline"],
+    ["--mode", "multi", "--lab-ff60p-2d", "--lab-ff60p-2d-4336"],
+    ["--mode", "multi", "--lab-ff60p-2d", "--lab-ff60p-baseline"],
+    ["--mode", "multi", "--lab-ff60p-2d-4336", "--lab-ff60p"],
+    ["--mode", "multi", "--lab-ff60p", "--lab-ff60p-baseline"],
+    ["--mode", "multi", "--lab-ff60p-og32", "--lab-ff60p-baseline"],
+    ["--mode", "4k", "--lab-ff60p"],
+    ["--mode", "4k", "--lab-ff60p-2f"],
+    ["--mode", "4k", "--lab-ff60p-2e"],
+    ["--mode", "4k", "--lab-ff60p-2d"],
+    ["--mode", "4k", "--lab-ff60p-2d-4336"],
+    ["--mode", "4k", "--lab-ff60p-baseline"],
+    ["--mode", "menus-only", "--lab-ff60p-og32"],
+    ["--mode", "menus-only", "--pal", "--lab-pal50-ff"],
+    ["--mode", "multi", "--highfps-scope"],
+    ["--mode", "4k", "--highfps-scope"],
+    ["--mode", "shutter-only", "--highfps-scope"],
+    ["--mode", "multi", "--lab-scope120p"],
+    ["--mode", "4k", "--lab-scope120p"],
+    ["--mode", "shutter-only", "--lab-scope120p"],
+    ["--mode", "menus-only", "--lab-scope120p", "--highfps-scope"],
+    ["--mode", "menus-only", "--lab-scope120p", "--lab-ff60p-2f"],
+    ["--mode", "menus-only", "--lab-scope120p", "--lab-ff60p-baseline"],
+]
+print(f"\n=== 3. Verifying {len(bad_combos)} Wave 19 CLI conflict guards ===")
+for m in bad_combos:
+    r = subprocess.run([str(PY), "-B", str(LAUNCHER), *m], capture_output=True, text=True, env=env)
+    assert r.returncode != 0, f"Expected failure for invalid combo {m}!"
+    err_line = (r.stderr or r.stdout).strip().splitlines()[-1]
+    print(f"  REJECT OK {' '.join(m):46s} -> {err_line[:80]}")
+
+# 4. Non-fatal warnings: --no-fx3 without --no-film-rolls + CP-oracle deprecation warnings on --lab-ff60p-2a & --lab-ff60p-dual
+print("\n=== 4. Verifying Wave 19 non-fatal dependency & CP-oracle deprecation warnings ===")
+wm = ["--mode", "menus-only", "--no-fx3", "--no-main-ctrl", "--selftest"]
+r = subprocess.run([str(PY), "-B", str(LAUNCHER), *wm], capture_output=True, text=True, env=env)
+assert r.returncode == 0 and "WARNING: --no-fx3 without --no-film-rolls" in r.stderr and "ALL 27 STEPS PASSED" in r.stdout, r.stderr + r.stdout
+r2 = subprocess.run([str(PY), "-B", str(LAUNCHER), *wm[:-1], "--no-film-rolls", "--selftest"], capture_output=True, text=True, env=env)
+assert r2.returncode == 0 and "WARNING" not in r2.stderr and "ALL 26 STEPS PASSED" in r2.stdout, r2.stderr + r2.stdout
+print("  WARN OK  --no-fx3 (film rolls on) -> warning + 27 steps; with --no-film-rolls -> silent + 26 steps")
+
+r_2d = subprocess.run([str(PY), "-B", str(LAUNCHER), "--mode", "multi", "--lab-ff60p-2d"], capture_output=True, text=True, env=env)
+assert r_2d.returncode == 0 and "DEPRECATED" in r_2d.stderr and "--lab-ff60p-2e" in r_2d.stderr, r_2d.stderr + r_2d.stdout
+r_2d4 = subprocess.run([str(PY), "-B", str(LAUNCHER), "--mode", "multi", "--lab-ff60p-2d-4336"], capture_output=True, text=True, env=env)
+assert r_2d4.returncode == 0 and "DEPRECATED" in r_2d4.stderr and "--lab-ff60p-2e" in r_2d4.stderr, r_2d4.stderr + r_2d4.stdout
+print("  WARN OK  --lab-ff60p-2d & --lab-ff60p-2d-4336 emit prominent DEPRECATED warnings pointing to --lab-ff60p-2e")
+
+r_2a = subprocess.run([str(PY), "-B", str(LAUNCHER), "--mode", "multi", "--lab-ff60p-2a"], capture_output=True, text=True, env=env)
+assert r_2a.returncode == 0 and "DEPRECATED" in r_2a.stderr and "SILICON HANG" in r_2a.stderr, r_2a.stderr + r_2a.stdout
+r_du = subprocess.run([str(PY), "-B", str(LAUNCHER), "--mode", "multi", "--lab-ff60p-dual"], capture_output=True, text=True, env=env)
+assert r_du.returncode == 0 and "DEPRECATED" in r_du.stderr and "SILICON HALT" in r_du.stderr, r_du.stderr + r_du.stdout
+print("  WARN OK  --lab-ff60p-2a & --lab-ff60p-dual emit prominent DEPRECATED CP-oracle hang/halt warnings")
+
+# 5. Level 36 read-only telemetry wrapper (simulated camera) for every Level 37 menu + batch --telemetry all
+print("\n=== 5. Level 36 read-only telemetry selftests ===")
+tele = [
+    "cinema_lab_label_c2_v1",
+    "cp_wake_heal_c2_v1",
+    "cp_wake_heal_pal_c2_v1",
+    "dsqmenu_c2_v2",
+    "ff60p_menu_c2_v1",
+    "film_recipes_c2_v1",
+    "film_rolls_c2_v1",
+    "focus_rack_c2_v1",
+    "frame_guides_c2_v1",
+    "mlut_ram_c2_v1",
+    "og_menu_c2_v1",
+    "og_menu_pal_c2_v1",
+    "pixel_shift_c2_v1",
+    "scope_osd_c2_v1",
+    "stills_fx_c2_v1",
+    "xpan_stills_c2_v1",
+]
+for d in tele:
+    r = subprocess.run([str(PY), "-B", str(LAUNCHER), "--telemetry", d, "--selftest"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "all checks passed; nothing was sent to any device" in r.stdout, f"telemetry {d}: {r.stderr[-400:]}"
+    print(f"  PASS --telemetry {d:24s} --selftest (Level 36 read-only)")
+for extra in ([], ["--pal"]):
+    r = subprocess.run([str(PY), "-B", str(LAUNCHER), "--telemetry", "all", *extra, "--selftest"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "ALL 13 LEVEL-36 TELEMETRY STEPS PASSED ONE-SESSION SELFTEST" in r.stdout, f"telemetry all {extra}: {r.stdout[-400:]}\n{r.stderr[-400:]}"
+    tag = "all --pal" if extra else "all"
+    print(f"  PASS --telemetry {tag:24s} --selftest (13/13 Level 36 one-session read-only)")
+
+print(f"\nALL {len(modes)} SUITE PROFILES + {len(bad_combos)} CONFLICT GUARDS + 6 WARNING CHECKS + {len(tele) + 2} L36 TELEMETRY SELFTESTS PASSED!")

@@ -1,0 +1,2005 @@
+"""Pure-Python clean-room domain model for Project a7C II — Cinema Lab Studio Hub.
+
+Zero external UI dependencies, zero Sony proprietary binaries, zero personal paths.
+Provides:
+  - Full modular catalog & presets matching apply_a7cii_suite.py (ILCE-7CM2 Ver. 2.01)
+  - Optional "No Battery Pull" RAM-only CP Wake-Heal toggle (--wake-heal) & conflict resolver
+  - Exact step plan builder, CLI generator (PowerShell + POSIX), and progress parser
+  - Cross-platform read-only Sony USB camera detection (with serial redaction)
+  - Pure-Python Adobe .cube (17^3 / 33^3) parser & preview swatch generator
+  - Pure-Python synthetic 640x480 PNG generator for offline screen-grab selftest preview
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import math
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import struct
+import subprocess
+import sys
+from typing import Any, Callable, Iterable, Mapping, Sequence
+import zlib
+
+APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
+APP_VERSION = "1.0.0"
+TARGET_MODEL = "ILCE-7CM2"
+TARGET_FIRMWARE = "2.01"
+
+SONY_VID = 0x054C
+A7CII_MSC_PID = 0x0E8A
+SONY_SERVICE_PIDS = (0x0336, 0x02A9)
+SONY_STUCK_SERVICE_PID = 0x096F
+
+HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+PLAN_RE = re.compile(r"Plan \([^)]+\):\s*(\d+)\s+steps\b")
+STEP_OF_RE = re.compile(r"Step\s+(\d+)\s+of\s+(\d+)\s*:\s*(.+)")
+STEP_PLAN_RE = re.compile(r"^\s*Step\s+(\d+):\s+L(\d+)\s+(\S+)")
+OFFLINE_PASS_RE = re.compile(r"^PASS\s+offline_checks:\s*(.+)")
+SELFTEST_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+STEPS PASSED ONE-SESSION SELFTEST")
+TELEMETRY_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+LEVEL-36 TELEMETRY STEPS PASSED")
+APPLIED_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+STEPS APPLIED CLEANLY")
+
+
+@dataclass(frozen=True)
+class ModeSpec:
+    id: str
+    title: str
+    short_title: str
+    raster: str
+    aspect: str
+    pal_only: bool
+    open_gate: bool
+    recommended: bool
+    summary: str
+    playback_note: str
+
+
+@dataclass(frozen=True)
+class Ff60EngineSpec:
+    id: str
+    cli_flag: str | None
+    label: str
+    badge: str
+    target_cpu: str
+    summary: str
+    requires_mode: tuple[str, ...] = ("multi", "menus-only")
+    pal_only: bool = False
+    ntsc_wake_heal_compatible: bool = False
+    pal_wake_heal_compatible: bool = False
+
+
+@dataclass(frozen=True)
+class ModuleToggleSpec:
+    key: str
+    cli_flag: str
+    category: str  # "sensor_video" | "ergonomics" | "monitoring_optics" | "color_stills"
+    label: str
+    short_label: str
+    description: str
+    hw_tag: str
+    ram_impact: str
+    open_gate_only: bool = False
+    step_weight: int = 1
+    depends_on: tuple[str, ...] = ()
+    default_enabled: bool = True
+
+
+@dataclass(frozen=True)
+class PresetSpec:
+    id: str
+    label: str
+    badge: str
+    tagline: str
+    config: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class PlanStep:
+    index: int
+    level: int
+    design: str
+    target_cpu: str
+    category: str
+    summary: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "level": self.level,
+            "level_tag": f"L{self.level}",
+            "design": self.design,
+            "target_cpu": self.target_cpu,
+            "category": self.category,
+            "summary": self.summary,
+        }
+
+
+CATEGORIES: tuple[dict[str, str], ...] = (
+    {
+        "id": "sensor_video",
+        "label": "Sensor & Video",
+        "subtitle": "Open Gate rasters, FF 4K 50p/60p, bitrates & playback",
+    },
+    {
+        "id": "ergonomics",
+        "label": "Cinema Ergonomics",
+        "subtitle": "Shutter angle, Cine EI dual-ISO, Big6 HUD & sleepers",
+    },
+    {
+        "id": "monitoring_optics",
+        "label": "Monitoring & Optics",
+        "subtitle": "11-mode NEON scopes, 20³ MLUTs, frame guides & focus rack",
+    },
+    {
+        "id": "color_stills",
+        "label": "Color & Stills",
+        "subtitle": "Film rolls, recipes, XPAN, 35mm FX & zero-NVRAM Pixel Shift",
+    },
+)
+
+MODES: tuple[ModeSpec, ...] = (
+    ModeSpec(
+        id="multi",
+        title="6-Mode Live Open Gate + Cinema Lab Flagship",
+        short_title="6-Mode Live OG",
+        raster="Off 16:9 · 4K 3:2/2.4:1 · 5.7K 3:2/2.4:1 · 6.9K 2.4:1",
+        aspect="Live Menu",
+        pal_only=False,
+        open_gate=True,
+        recommended=True,
+        summary=(
+            "Live in-camera 6-mode Open Gate switcher with stock 4K 50p/60p parity, "
+            "native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, and full Cinema Lab stack."
+        ),
+        playback_note=(
+            "Native 4K 3:2, 4K 2.4:1 & 1080p 3:2 playback with 90-vsync grace + "
+            "automatic cross-codec Proxy Playback Redirect v2 for 5.7K/6.9K."
+        ),
+    ),
+    ModeSpec(
+        id="4k",
+        title="4K 3:2 Auto-Safe",
+        short_title="4K 3:2",
+        raster="3840x2560 + 1920x1280",
+        aspect="3:2",
+        pal_only=False,
+        open_gate=True,
+        recommended=False,
+        summary="Dual-Res 4K + 1080p 3:2 at 24p/25p (XAVC HS/S/S-I). 30/50/60/120p auto-fallback to stock 16:9.",
+        playback_note="Native in-camera playback with full LPCM audio.",
+    ),
+    ModeSpec(
+        id="5.7k",
+        title="5.7K 3:2 Auto-Safe",
+        short_title="5.7K 3:2",
+        raster="5760x3840 + 1920x1280",
+        aspect="3:2",
+        pal_only=False,
+        open_gate=True,
+        recommended=False,
+        summary="5.7K 3:2 at ~300 Mbps + 1080p 3:2 at 24p/25p (V60/V90 SD recommended).",
+        playback_note="Enable Proxy Recording ON for instant in-camera Proxy Playback Redirect v2.",
+    ),
+    ModeSpec(
+        id="6.9k",
+        title="6.9K 2.4:1 Anamorphic Auto-Safe",
+        short_title="6.9K 2.4:1",
+        raster="6912x2880",
+        aspect="2.4:1",
+        pal_only=False,
+        open_gate=True,
+        recommended=False,
+        summary="Full 3:2 sensor squeezed 1.6x vertically for native 1.6x anamorphic square-pixel capture (~300 Mbps).",
+        playback_note="Enable Proxy Recording ON for instant in-camera Proxy Playback Redirect v2.",
+    ),
+    ModeSpec(
+        id="6.1k",
+        title="6.1K 3:2 Beyond-5.7K (PAL 25p)",
+        short_title="6.1K PAL",
+        raster="6144x4096",
+        aspect="3:2",
+        pal_only=True,
+        open_gate=True,
+        recommended=False,
+        summary="PAL XAVC S 4K 25p 10-bit 4:2:2 (~300 Mbps, V90 SD). Supports optional --hevc25.",
+        playback_note="Enable Proxy Recording ON for in-camera proxy playback.",
+    ),
+    ModeSpec(
+        id="6.5k",
+        title="6.5K 3:2 Near-7K (PAL 25p)",
+        short_title="6.5K PAL",
+        raster="6528x4288",
+        aspect="3:2",
+        pal_only=True,
+        open_gate=True,
+        recommended=False,
+        summary="PAL XAVC S 4K 25p 4:2:0 8-bit (~300 Mbps, V90 SD).",
+        playback_note="Enable Proxy Recording ON for in-camera proxy playback.",
+    ),
+    ModeSpec(
+        id="5.7k-4x3",
+        title="5.7K 4:3 Anamorphic (PAL 25p)",
+        short_title="5.7K 4:3 PAL",
+        raster="5760x4224",
+        aspect="4:3",
+        pal_only=True,
+        open_gate=True,
+        recommended=False,
+        summary="PAL XAVC S 4K 25p 4:3 anamorphic raster (PAR 1.100, ~300 Mbps, V90 SD).",
+        playback_note="Enable Proxy Recording ON for in-camera proxy playback.",
+    ),
+    ModeSpec(
+        id="menus-only",
+        title="Menus, Scopes & Tools Only (Stock 16:9)",
+        short_title="Menus & Tools",
+        raster="Stock 16:9 Video",
+        aspect="16:9",
+        pal_only=False,
+        open_gate=False,
+        recommended=False,
+        summary="Full Cinema Lab UX, Scopes, Cine EI, Shutter Angle, Film Rolls, MLUTs & Pixel Shift without Open Gate.",
+        playback_note="100% stock video recording & playback (optional Pro Bitrate, HEVC, or High-FPS modes supported).",
+    ),
+    ModeSpec(
+        id="shutter-only",
+        title="Shutter Angle v22 Only",
+        short_title="Shutter Only",
+        raster="Stock 16:9 Video",
+        aspect="16:9",
+        pal_only=False,
+        open_gate=False,
+        recommended=False,
+        summary="Minimal 1-step session applying only closed-loop Shutter Angle v22 (180° <-> 1/50).",
+        playback_note="100% stock video recording & playback.",
+    ),
+)
+
+MODES_BY_ID: dict[str, ModeSpec] = {m.id: m for m in MODES}
+
+FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
+    Ff60EngineSpec(
+        id="gate2g",
+        cli_flag="--lab-ff60p-2f",
+        label="Gate 2G v2 · 100% Full-Frame 4K 50p/60p",
+        badge="1.000x FF · 12.41ms",
+        target_cpu="CP + Imola2",
+        summary=(
+            "Native-0x0821 8-lane Dual-Core 100.00% Full-Frame 4K 50p/60p "
+            "(16:9 / 3:2 OG / 2.40:1 Scope, default-OFF until toggled in Cinema Lab)."
+        ),
+        requires_mode=("multi", "menus-only"),
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=False,
+    ),
+    Ff60EngineSpec(
+        id="gate1",
+        cli_flag=None,
+        label="Gate 1 · Proven 12-Bit Baseline FF 4K 60p",
+        badge="Proven · 9.48ms",
+        target_cpu="CP",
+        summary=(
+            "Silicon-proven 12-bit 0x0b20 uncropped FF 4K 60p control baseline "
+            "(verbatim CamCore/ZAF, default on --mode multi without Gate 2G)."
+        ),
+        requires_mode=("multi", "menus-only"),
+        ntsc_wake_heal_compatible=False,
+        pal_wake_heal_compatible=True,
+    ),
+    Ff60EngineSpec(
+        id="stock_s35",
+        cli_flag="--no-ff60p",
+        label="Stock S35 4K 50p/60p (Unmodified)",
+        badge="Stock 1.5x",
+        target_cpu="None",
+        summary="Leaves Sony's stock APS-C/S35 4K 50p/60p pipeline completely untouched.",
+        requires_mode=("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3", "menus-only", "shutter-only"),
+    ),
+    Ff60EngineSpec(
+        id="highfps_scope",
+        cli_flag="--highfps-scope",
+        label="Mode A · S35 4K 2.40:1 @ 50p/60p",
+        badge="Menus-Only",
+        target_cpu="CP + DSP",
+        summary="3840x1600 2.40:1 CinemaScope @ 50p/60p with zero sensor edits (requires Menus-Only).",
+        requires_mode=("menus-only",),
+    ),
+    Ff60EngineSpec(
+        id="pal50_ff",
+        cli_flag="--lab-pal50-ff",
+        label="Gate 3 · PAL 50p 95%-FF 2.40:1",
+        badge="PAL Only · 12-bit",
+        target_cpu="CP",
+        summary="PAL 50.000 fps 12-bit dual-core 7008x2784 -> 3840x1600 (19.46 ms, requires PAL + Multi).",
+        requires_mode=("multi",),
+        pal_only=True,
+    ),
+    Ff60EngineSpec(
+        id="scope120p",
+        cli_flag="--lab-scope120p",
+        label="Lab R&D · Non-Licensed FF 2.40:1 @ 120p/100p",
+        badge="Lab R&D · 0 License",
+        target_cpu="CP + DSP",
+        summary="Upgrades free XAVC S HD 120p/100p to 2x2-binned 2.40:1 CinemaScope (requires Menus-Only, 0 paid licenses).",
+        requires_mode=("menus-only",),
+    ),
+)
+
+FF60_ENGINES_BY_ID: dict[str, Ff60EngineSpec] = {e.id: e for e in FF60_ENGINES}
+
+MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
+    # --- Sensor & Video ---
+    ModuleToggleSpec(
+        key="play2560",
+        cli_flag="--no-play2560",
+        category="sensor_video",
+        label="Universal Open Gate In-Camera Playback",
+        short_label="OG Native Playback",
+        description="Native 4K 3:2 / 2.40:1 / 1080p 3:2 playback, 90-vsync underflow grace & av-cam aspect compat.",
+        hw_tag="DSP / L19",
+        ram_impact="+3 steps · ~18 KB",
+        open_gate_only=True,
+        step_weight=3,
+    ),
+    ModuleToggleSpec(
+        key="play57proxy",
+        cli_flag="--no-play57proxy",
+        category="sensor_video",
+        label="5.7K / 6.9K Proxy Redirect & Cross-Codec Playback",
+        short_label="5.7K/6.9K Playback",
+        description="Instant proxy redirect, cross-codec reopen state machine, >256 KB moov & per-clip 2.40:1 aspect.",
+        hw_tag="DSP / L19",
+        ram_impact="+2 steps · ~14 KB",
+        open_gate_only=True,
+        step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="play_cinema",
+        cli_flag="--no-play-cinema",
+        category="sensor_video",
+        label="Cinema Playback Compat Pack (24.000p & Pro-BR)",
+        short_label="Cinema PB Compat",
+        description="Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam.",
+        hw_tag="DSP / L19",
+        ram_impact="Included w/ PB",
+        open_gate_only=True,
+        step_weight=0,
+    ),
+    # --- Cinema Ergonomics ---
+    ModuleToggleSpec(
+        key="shutter",
+        cli_flag="--no-shutter",
+        category="ergonomics",
+        label="Shutter Angle v22 (180° ↔ 1/50)",
+        short_label="Shutter Angle v22",
+        description="Zero-busy async Shutter Angle sync with deterministic 180° <-> 1/50 convergence & Flex Tv fix.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~12 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cineei",
+        cli_flag="--no-cineei",
+        category="ergonomics",
+        label="Dual-ISO 800 / 3200 True Cine EI v4",
+        short_label="True Cine EI v4",
+        description="Dual-CPU Base Sensitivity 800/3200 HCG/LCG lock, Cine EI Quick & zero +7EV banding.",
+        hw_tag="AP + CP",
+        ram_impact="+2 steps · ~16 KB",
+        step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="fx3",
+        cli_flag="--no-fx3",
+        category="ergonomics",
+        label="FX3 Workflow & Film Look Pack v3",
+        short_label="FX3 Pack v3",
+        description="FL2/FL3 Creative Looks, Embed LUT File, Cam ID + Reel# clip naming & Speed Boost.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~8 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="big6",
+        cli_flag="--no-big6",
+        category="ergonomics",
+        label="Big6 Cinema Home Screen v2",
+        short_label="Big6 Home v2",
+        description="FX3/FX2 swipe-down Big6 cinema status screen with volatile RAM auto-default.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~10 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="big6_pro",
+        cli_flag="--no-big6-pro",
+        category="ergonomics",
+        label="Big6 Pro UX & Custom Keys",
+        short_label="Big6 Pro UX",
+        description="1-button HOME custom key, Swipe-Down Movie Fn, Swipe-Up dismiss & Preset Focus/Zoom 1..5.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~8 KB",
+        step_weight=1,
+        depends_on=("big6",),
+    ),
+    ModuleToggleSpec(
+        key="main_ctrl",
+        cli_flag="--no-main-ctrl",
+        category="ergonomics",
+        label="Main Control Cinema UX v2",
+        short_label="Main Control v2",
+        description="Cinema Scopes & Open Gate direct tiles on Main 1/2 screens with custom 70x60 icons.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~9 KB",
+        step_weight=1,
+        depends_on=("fx3",),
+    ),
+    ModuleToggleSpec(
+        key="sleepers",
+        cli_flag="--no-sleepers",
+        category="ergonomics",
+        label="14 Non-Licensed Cinema & AF Sleepers",
+        short_label="14 Sleepers",
+        description="16:9 Marker, Face Memory, Audio Vol 0-5, Vertical HUD, Power OFF w/ Monitor, Index 12/25 & more.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~6 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="battery",
+        cli_flag="--no-battery",
+        category="ergonomics",
+        label="3rd-Party Battery % Display Fix",
+        short_label="Battery % Fix",
+        description="Restores real percentage readout & clears caution nag while keeping charging/thermal 100% stock.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~4 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cinema_pro",
+        cli_flag="--no-cinema-pro",
+        category="ergonomics",
+        label="Cinema Pro Gems Pack",
+        short_label="Cinema Pro Gems",
+        description="11 non-licensed FX3/FX2/a1 II Fn, Custom Key, dial & monitor workflow unlocks.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~6 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="frontier",
+        cli_flag="--no-frontier",
+        category="ergonomics",
+        label="Frontier Cinema Pack",
+        short_label="Frontier Pack",
+        description="Focus Mag during Bright Monitoring, S1/S2 Recall Custom Hold, Audio Level Display & 20s Power Save.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~6 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cinema_lab",
+        cli_flag="--no-cinema-lab",
+        category="ergonomics",
+        label="Dedicated 'Cinema Lab' Top-Level Hub",
+        short_label="Cinema Lab Hub",
+        description="Unified Tab 0 Cinema Lab menu grouping all live cinema, optics, color & stills modules cleanly.",
+        hw_tag="AP / L19+L37",
+        ram_impact="+2 steps · ~22 KB",
+        step_weight=2,
+    ),
+    # --- Monitoring & Optics ---
+    ModuleToggleSpec(
+        key="scopes",
+        cli_flag="--no-scopes",
+        category="monitoring_optics",
+        label="11-Mode NEON Cinema Scopes OSD",
+        short_label="11-Mode Scopes",
+        description="Waveform, Vectorscope, RGB Parade, Histogram, False Color, IRE Spectrum, EL Zone S-Log3 & 650nm Astro Red.",
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~54 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="mlut_ram",
+        cli_flag="--no-mlut-ram",
+        category="monitoring_optics",
+        label="20³ Hardware 3D MLUTs + 16-Slot Volatile Pool",
+        short_label="HW 3D MLUTs",
+        description="5 instant zero-USB IPSX hardware 3D LUTs + 16-slot volatile mmap pool for USB .cube & SD import.",
+        hw_tag="IPSX / L37",
+        ram_impact="+1 step · ~33 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="frame_guides",
+        cli_flag="--no-frame-guides",
+        category="monitoring_optics",
+        label="12 Dual-Aspect Frame Guides + 23 Composition Grids",
+        short_label="Guides & 23 Grids",
+        description="Dual cinema aspect guides, 6 HUD-preserving NEON mattes & Master 23-Grid Composition Atlas.",
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~38 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="dsq",
+        cli_flag="--no-dsq",
+        category="monitoring_optics",
+        label="Universal EVF / LCD / HDMI Anamorphic De-Squeeze",
+        short_label="De-Squeeze 1.33-2x",
+        description="Live EVF, Rear LCD & HDMI de-squeeze (1.33x..2.0x + V) with per-clip playback aspect coherence.",
+        hw_tag="CP + L37",
+        ram_impact="+2 steps · ~24 KB",
+        step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="focus_rack",
+        cli_flag="--no-focus-rack",
+        category="monitoring_optics",
+        label="Focus Rack A↔B + 1:1 Standby Punch-In",
+        short_label="Focus Rack A↔B",
+        description="Closed-loop E-mount Hermite S-curve A↔B electronic focus pulls + 1:1 punch-in & live distance HUD.",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~32 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="focusmap_og",
+        cli_flag="--no-focusmap-og",
+        category="monitoring_optics",
+        label="Native Focus Map 45/45 Open Gate Fix",
+        short_label="Focus Map 45/45",
+        description="Full edge-to-edge 3:2 Open Gate Focus Map coverage (1-word cpapp fix, bit-identical in 16:9).",
+        hw_tag="CP / L16",
+        ram_impact="+1 step · ~4 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="markers_og",
+        cli_flag="--no-markers-og",
+        category="monitoring_optics",
+        label="Open Gate & CinemaScope Shooting Markers",
+        short_label="OG Markers",
+        description="Native Sony Aspect Markers, Safety Zone, Guideframe, REC border & free Grid Lines 1..4 in 3:2/2.4:1.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~8 KB",
+        step_weight=1,
+    ),
+    # --- Color & Stills ---
+    ModuleToggleSpec(
+        key="film_rolls",
+        cli_flag="--no-film-rolls",
+        category="color_stills",
+        label="Photochemical Film Rolls (12 Looks, Photo==Movie)",
+        short_label="12 Film Rolls",
+        description="12 calibrated Fuji/Kodak/Ricoh photochemical looks with live Cetus ISP refresh & Photo==Movie parity.",
+        hw_tag="ISP / L37",
+        ram_impact="+1 step · ~61 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="film_recipes",
+        cli_flag="--no-film-recipes",
+        category="color_stills",
+        label="9 Atomic Film Recipes",
+        short_label="9 Film Recipes",
+        description="One-tap Fuji/Leica/Kodak recipes combining Film Roll + pure-RAM WB Shift + Stills FX + XPAN.",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~26 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="xpan",
+        cli_flag="--no-xpan",
+        category="color_stills",
+        label="XPAN 65:24 & 2.35:1 Stills + Telemetry HUD",
+        short_label="XPAN + Pro HUD",
+        description="True panoramic stills crop + 60 fps Cinema Telemetry HUD compositor (optics, DoF, thermal, toasts).",
+        hw_tag="CP + L37",
+        ram_impact="+2 steps · ~48 KB",
+        step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="stills_fx",
+        cli_flag="--no-stills-fx",
+        category="color_stills",
+        label="33 MP Double Exposure + Direct-DCT 35mm Grain/Halation",
+        short_label="Stills Film FX",
+        description="Sub-second NEON Loeffler DCT 35mm grain, highlight-only halation & 33 MP in-camera Double Exposure.",
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~58 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="pixel_shift",
+        cli_flag="--no-pixel-shift",
+        category="color_stills",
+        label="Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot)",
+        short_label="Pixel Shift 4/16",
+        description="100% volatile RAM-only 4-shot & 16-shot Pixel Shift with 18 interval sub-rows & fail-closed NVRAM guard.",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~16 KB",
+        step_weight=1,
+    ),
+)
+
+MODULES_BY_KEY: dict[str, ModuleToggleSpec] = {m.key: m for m in MODULE_TOGGLES}
+
+PRO_BITRATE_MODES = frozenset({"4k", "menus-only"})
+PAL_ONLY_MODES = frozenset({"6.1k", "6.5k", "5.7k-4x3"})
+HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"})
+ALLOWED_ACTIONS = frozenset({"selftest", "go", "dry-run", "telemetry", "putback"})
+
+PRESETS: tuple[PresetSpec, ...] = (
+    PresetSpec(
+        id="flagship",
+        label="Cinema Flagship",
+        badge="Recommended",
+        tagline="6-Mode Live Open Gate + Gate 2G v2 100% FF 60p + Full Cinema Lab + Pixel Shift + Optional Wake-Heal",
+        config={
+            "mode": "multi",
+            "ff60_engine": "gate2g",
+            "wake_heal": True,
+            "pro_bitrate": False,
+            "hevc25": False,
+            "hevc30": False,
+            "si": False,
+            "si_hevc": False,
+            "legacy_4k": False,
+            "precap": False,
+            "disabled_modules": [],
+        },
+    ),
+    PresetSpec(
+        id="gate1_baseline",
+        label="Gate 1 Proven Baseline",
+        badge="12-Bit Stable",
+        tagline="6-Mode Live Open Gate + Silicon-Proven Gate 1 12-Bit FF 4K 60p + Complete Cinema Lab Suite",
+        config={
+            "mode": "multi",
+            "ff60_engine": "gate1",
+            "wake_heal": False,
+            "pro_bitrate": False,
+            "hevc25": False,
+            "hevc30": False,
+            "si": False,
+            "si_hevc": False,
+            "legacy_4k": False,
+            "precap": False,
+            "disabled_modules": [],
+        },
+    ),
+    PresetSpec(
+        id="menus_only",
+        label="Menus & Tools Only",
+        badge="Stock 16:9",
+        tagline="Stock 16:9 video pipeline + Scopes, Shutter Angle, Cine EI, MLUTs, Film Rolls, XPAN & Pixel Shift",
+        config={
+            "mode": "menus-only",
+            "ff60_engine": "stock_s35",
+            "wake_heal": False,
+            "pro_bitrate": True,
+            "hevc25": False,
+            "hevc30": False,
+            "si": False,
+            "si_hevc": False,
+            "legacy_4k": False,
+            "precap": False,
+            "disabled_modules": [],
+        },
+    ),
+    PresetSpec(
+        id="custom",
+        label="Custom Build",
+        badge="Modular",
+        tagline="Pick exact Open Gate rasters, FF 60p engines, individual mods, and optional Wake-Heal behavior",
+        config={},
+    ),
+)
+
+PRESETS_BY_ID: dict[str, PresetSpec] = {p.id: p for p in PRESETS}
+
+
+@dataclass(frozen=True)
+class SuiteConfig:
+    """Validated Studio Hub configuration synced 1:1 with apply_a7cii_suite.py flags."""
+
+    mode: str = "multi"
+    pal: bool = False
+    ff60_engine: str = "gate2g"  # gate2g | gate1 | stock_s35 | highfps_scope | pal50_ff | scope120p
+    wake_heal: bool = True
+    pro_bitrate: bool = False
+    hevc25: bool = False
+    hevc30: bool = False
+    si: bool = False
+    si_hevc: bool = False
+    legacy_4k: bool = False
+    precap: bool = False
+    disabled_modules: frozenset[str] = field(default_factory=frozenset)
+    clear_result: str | None = None
+    remove_library: str | None = None
+
+    def effective_family(self) -> str:
+        spec = MODES_BY_ID.get(self.mode)
+        if self.pal or (spec is not None and spec.pal_only):
+            return "PAL"
+        return "NTSC"
+
+
+def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
+    """Return exact Suspend-to-RAM CP Wake-Heal eligibility & prerequisite gaps."""
+    family = cfg.effective_family()
+    missing: list[str] = []
+
+    if cfg.mode != "multi":
+        missing.append("Requires Capture Mode = 6-Mode Live Open Gate (--mode multi)")
+    for req_key, req_name in (
+        ("xpan", "XPAN + Pro HUD"),
+        ("dsq", "Anamorphic De-Squeeze"),
+        ("focusmap_og", "Focus Map 45/45 Fix"),
+        ("cineei", "True Cine EI v4"),
+    ):
+        if req_key in cfg.disabled_modules:
+            missing.append(f"Requires '{req_name}' enabled")
+
+    if family == "NTSC":
+        if cfg.ff60_engine != "gate2g":
+            missing.append("NTSC Wake-Heal pool targets Gate 2G v2 (--lab-ff60p-2f)")
+        pool_design = "cp_wake_heal_c2_v1"
+        pool_label = "NTSC Multi + Gate 2G v2 (7 Pooled CP Modules)"
+    else:
+        if cfg.ff60_engine != "gate1":
+            missing.append("PAL Wake-Heal pool targets Gate 1 Proven Baseline")
+        pool_design = "cp_wake_heal_pal_c2_v1"
+        pool_label = "PAL Multi + Gate 1 Baseline (7 Pooled CP Modules)"
+
+    return {
+        "eligible": len(missing) == 0,
+        "enabled": bool(cfg.wake_heal),
+        "active": bool(cfg.wake_heal and len(missing) == 0),
+        "family": family,
+        "pool_design": pool_design,
+        "pool_label": pool_label,
+        "missing_prerequisites": missing,
+    }
+
+
+def validate_config(cfg: SuiteConfig) -> list[str]:
+    """Pure validator mirroring apply_a7cii_suite.py conflict rules. Never raises."""
+    errors: list[str] = []
+
+    if cfg.mode not in MODES_BY_ID:
+        errors.append(f"Unknown mode '{cfg.mode}'.")
+        return errors
+
+    if cfg.ff60_engine not in FF60_ENGINES_BY_ID:
+        errors.append(f"Unknown FF 60p / High-FPS engine '{cfg.ff60_engine}'.")
+        return errors
+
+    family = cfg.effective_family()
+    unknown_mods = sorted(k for k in cfg.disabled_modules if k not in MODULES_BY_KEY)
+    if unknown_mods:
+        errors.append(f"Unknown module key(s): {', '.join(unknown_mods)}.")
+
+    if cfg.si and cfg.si_hevc:
+        errors.append("Choose either --si or --si-hevc, not both.")
+    if (cfg.si or cfg.si_hevc) and cfg.mode != "5.7k":
+        errors.append("--si and --si-hevc are only valid with mode '5.7k'.")
+    if cfg.legacy_4k and cfg.mode != "4k":
+        errors.append("--legacy-4k is only valid with mode '4k'.")
+
+    if cfg.pro_bitrate and cfg.mode not in PRO_BITRATE_MODES:
+        errors.append(
+            "--pro-bitrate is strictly valid only with mode '4k' or 'menus-only' "
+            "('--mode multi' already includes 4K Pro Bitrate 200M/280M/150M natively)."
+        )
+
+    if cfg.hevc25 and cfg.hevc30:
+        errors.append("Choose either --hevc25 (PAL 25p) or --hevc30 (NTSC 30p), not both.")
+
+    if cfg.hevc25:
+        if cfg.mode == "shutter-only":
+            errors.append("--hevc25 is not valid with mode 'shutter-only'.")
+        elif family != "PAL":
+            errors.append("--hevc25 requires PAL region (switch Region to PAL or use --hevc30 for NTSC).")
+        elif cfg.mode == "6.5k":
+            errors.append("--hevc25 is incompatible with 6.5K (6.5K records 4:2:0 8-bit 100M).")
+        elif cfg.si or cfg.si_hevc:
+            errors.append("--hevc25 cannot be combined with --si or --si-hevc.")
+
+    if cfg.hevc30:
+        if cfg.mode == "shutter-only":
+            errors.append("--hevc30 is not valid with mode 'shutter-only'.")
+        elif family != "NTSC":
+            errors.append("--hevc30 requires NTSC region (switch Region to NTSC or use --hevc25 for PAL).")
+        elif cfg.si or cfg.si_hevc:
+            errors.append("--hevc30 cannot be combined with --si or --si-hevc.")
+
+    if cfg.precap:
+        if cfg.mode == "shutter-only":
+            errors.append("--precap is not valid with mode 'shutter-only'.")
+        elif "sleepers" not in cfg.disabled_modules:
+            errors.append(
+                "--precap requires disabling '14 Non-Licensed Sleepers' (--no-sleepers): "
+                "both share parent container 0x5a595f4."
+            )
+
+    eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
+    if cfg.mode != "shutter-only":
+        if cfg.mode not in eng.requires_mode:
+            errors.append(
+                f"Engine '{eng.label}' requires mode in {{{', '.join(eng.requires_mode)}}} (current: '{cfg.mode}')."
+            )
+        if eng.pal_only and family != "PAL":
+            errors.append(f"Engine '{eng.label}' requires PAL region (--pal).")
+
+        if "big6" in cfg.disabled_modules and "big6_pro" not in cfg.disabled_modules:
+            errors.append("Disabling Big6 Home v2 (--no-big6) also requires disabling Big6 Pro UX (--no-big6-pro).")
+        if "fx3" in cfg.disabled_modules and "main_ctrl" not in cfg.disabled_modules:
+            errors.append("Disabling FX3 Pack v3 (--no-fx3) also requires disabling Main Control v2 (--no-main-ctrl).")
+
+    if cfg.wake_heal:
+        elig = wake_heal_eligibility(cfg)
+        if not elig["eligible"]:
+            errors.append(
+                "Optional No-Battery-Pull Wake-Heal (--wake-heal) prerequisites not met: "
+                + "; ".join(elig["missing_prerequisites"])
+                + "."
+            )
+
+    if cfg.clear_result:
+        if not HEX64_RE.fullmatch(cfg.clear_result):
+            errors.append("--clear-result must be a 64-character hex SHA-256 digest.")
+    if cfg.remove_library:
+        if not HEX64_RE.fullmatch(cfg.remove_library):
+            errors.append("--remove-library must be a 64-character hex SHA-256 digest.")
+
+    return errors
+
+
+def plan_warnings(cfg: SuiteConfig) -> list[str]:
+    """Non-fatal advisories surfaced cleanly in the UI."""
+    warnings: list[str] = []
+    if cfg.mode not in MODES_BY_ID or cfg.mode == "shutter-only":
+        return warnings
+    if "fx3" in cfg.disabled_modules and "film_rolls" not in cfg.disabled_modules:
+        warnings.append(
+            "FX3 Pack v3 is disabled while Film Rolls is active: FL2/FL3 slots stay hidden, "
+            "while the other 4 Creative Look slots remain active."
+        )
+    if "play57proxy" in cfg.disabled_modules and cfg.mode in HIGH_RES_MODES:
+        warnings.append(
+            f"Disabling 5.7K/6.9K Proxy Redirect in '{cfg.mode}' mode removes instant >4K in-camera playback redirect."
+        )
+    if cfg.ff60_engine == "scope120p":
+        warnings.append(
+            "Lab R&D 120p/100p CinemaScope upgrades only stock free XAVC S HD 120p/100p "
+            "(zero paid Sony license touches, 100% volatile RAM)."
+        )
+    if cfg.mode == "multi" and cfg.ff60_engine == "gate2g":
+        warnings.append(
+            "Gate 2G v2 starts Default-OFF (safe stock S35) until toggled ON inside Camera Menu > Cinema Lab > FF 4K 60p."
+        )
+    return warnings
+
+
+def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
+    """Build exact ordered step list mirroring apply_a7cii_suite.py's build_plan()."""
+    if cfg.mode not in MODES_BY_ID:
+        return []
+    family = cfg.effective_family()
+    pal = family == "PAL"
+    no_play_cinema = "play_cinema" in cfg.disabled_modules
+    raw: list[tuple[int, str, str, str, str]] = []
+
+    def add(level: int, design: str, cpu: str, cat: str, summary: str) -> None:
+        raw.append((level, design, cpu, cat, summary))
+
+    if cfg.mode == "shutter-only":
+        add(19, "shutter_dial_c2_v22", "AP", "ergonomics", "Shutter Angle v22 (180° <-> 1/50 async convergence)")
+        return [PlanStep(1, lv, d, cpu, cat, desc) for lv, d, cpu, cat, desc in raw]
+
+    if cfg.mode == "menus-only":
+        if "dsq" not in cfg.disabled_modules:
+            add(16, "evffill_c2_v1", "CP", "monitoring_optics", "Universal EVF/LCD/HDMI Anamorphic Aspect Engine")
+        if "focusmap_og" not in cfg.disabled_modules:
+            add(16, "focusmap_og_c2_v1", "CP", "monitoring_optics", "Sony Native Focus Map 45/45 Open Gate Fix")
+        if cfg.ff60_engine == "highfps_scope":
+            add(16, "highfps_scope_cp_c2_v1", "CP", "sensor_video", "Mode A S35 4K 2.40:1 @ 50p/60p cpapp SyncRCCalc")
+            add(19, "highfps_scope_file_c2_v1", "DSP", "sensor_video", "Mode A S35 4K 2.40:1 @ 50p/60p Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "scope120p":
+            add(16, "scope120p_cp_c2_v1", "CP", "sensor_video", "Lab R&D Non-Licensed FF 2.40:1 @ 120p/100p cpapp")
+            add(19, "scope120p_file_c2_v1", "DSP", "sensor_video", "Lab R&D Non-Licensed 2.40:1 @ 120p/100p Encoder")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "gate2g":
+            add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
+        elif cfg.ff60_engine == "gate1":
+            add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
+
+        if "markers_og" not in cfg.disabled_modules:
+            add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Open Gate & CinemaScope Shooting Markers + Free Grids")
+        if "dsq" not in cfg.disabled_modules:
+            add(37, "dsqmenu_c2_v2", "AP", "monitoring_optics", "De-Squeeze Display v2 Menu + Playback Aspect Bridge")
+        _append_core_ergonomics(raw, cfg)
+        if cfg.hevc25:
+            add(19, "hevc25_c2_v1", "AP", "sensor_video", "PAL 25p 10-Bit 4:2:2 HEVC Encoder Toggle")
+        elif cfg.hevc30:
+            add(19, "hevc25_c2_v1", "AP", "sensor_video", "NTSC 30p 10-Bit 4:2:2 HEVC Encoder Toggle")
+        if cfg.pro_bitrate:
+            add(19, "bitrate_4k_pro_c2_v1", "DSP", "sensor_video", "Pro 4K Cinema Bitrates (200M / 280M / 150M)")
+        if cfg.precap:
+            add(16, "precap_cp_c2_v1", "CP", "color_stills", "Experimental Pre-Capture cpapp RAM Flag")
+            add(19, "precap_ui_c2_v1", "AP", "color_stills", "Experimental Pre-Capture Menu UI")
+        _append_cinema_lab_tail(raw, cfg, family)
+        return [PlanStep(i, lv, d, cpu, cat, desc) for i, (lv, d, cpu, cat, desc) in enumerate(raw, 1)]
+
+    # Open Gate modes (multi, 4k, 5.7k, 6.9k, 6.1k, 6.5k, 5.7k-4x3)
+    add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 3:2 Raw Write Buffer Allocation")
+    sensor_design = {
+        "multi": "ogsq880_c2_v1" if pal else "ogsq_c2_v1",
+        "4k": "ogsq880_c2_v1" if pal else "ogsq_c2_v1",
+        "5.7k": "og57n880_c2_v1" if pal else "og57n_c2_v1",
+        "6.9k": "ogan7008_880_c2_v1" if pal else "ogan7008_c2_v1",
+        "6.1k": "og6144x4096n880_c2_v1",
+        "6.5k": "og6528x4288n880_c2_v1",
+        "5.7k-4x3": "og5760x4224n880_c2_v1",
+    }[cfg.mode]
+    add(5, sensor_design, "CP", "sensor_video", f"IMX710 Full-Height Open Gate Sensor Readout ({family})")
+
+    cp_design = {
+        "multi": "og_multi_cp_pal_w15_c2_v1" if pal else "og_multi_cp_w15_c2_v1",
+        "4k": ("outsz2560_c2_v1" if cfg.legacy_4k else ("outsz2560_safe_pal_c2_v3" if pal else "outsz2560_safe_c2_v3")),
+        "5.7k": ("og57cp_c2_v3" if cfg.si_hevc else ("og57cp_safe_pal_c2_v2" if pal else "og57cp_safe_c2_v2")),
+        "6.9k": "ogan69cp_safe_pal_c2_v2" if pal else "ogan69cp_safe_c2_v2",
+        "6.1k": "og6144x4096cp_c2_v1",
+        "6.5k": "og6528x4288cp_c2_v1",
+        "5.7k-4x3": "og5760x4224cp_c2_v1",
+    }[cfg.mode]
+    add(16, cp_design, "CP", "sensor_video", f"Open Gate cpapp Scaler & Raster Pipeline ({cfg.mode.upper()}, {family})")
+
+    enc_design = {
+        "multi": "og_multi_file_pal_w15_c2_v1" if pal else "og_multi_file_w15_c2_v1",
+        "4k": ("ogfile2560_hs_s_c2_v2" if cfg.legacy_4k else ("ogfile2560_safe_pal_c2_v3" if pal else "ogfile2560_safe_c2_v3")),
+        "5.7k": ("ogfile57_proxy_c2_v5" if cfg.si_hevc else ("ogfile57_safe_pal_c2_v2" if pal else "ogfile57_safe_c2_v2")),
+        "6.9k": "ogfile69_safe_pal_c2_v2" if pal else "ogfile69_safe_c2_v2",
+        "6.1k": "ogfile6144x4096_proxy_c2_v1" if "play57proxy" not in cfg.disabled_modules else "ogfile6144x4096_c2_v1",
+        "6.5k": "ogfile6528x4288_proxy_c2_v1" if "play57proxy" not in cfg.disabled_modules else "ogfile6528x4288_c2_v1",
+        "5.7k-4x3": "ogfile5760x4224_proxy_c2_v1" if "play57proxy" not in cfg.disabled_modules else "ogfile5760x4224_c2_v1",
+    }[cfg.mode]
+    add(19, enc_design, "DSP", "sensor_video", f"Imola2 Encoder & MP4 Header Patch ({cfg.mode.upper()}, {family})")
+    add(16, "lcdfill_c2_v2", "CP", "monitoring_optics", "Rear LCD 3:2 Open Gate Fill with Native Focus Frames")
+
+    if "dsq" not in cfg.disabled_modules:
+        add(16, "evffill_c2_v1", "CP", "monitoring_optics", "Universal EVF/LCD/HDMI Anamorphic Aspect Engine")
+    if "focusmap_og" not in cfg.disabled_modules:
+        add(16, "focusmap_og_c2_v1", "CP", "monitoring_optics", "Sony Native Focus Map 45/45 Open Gate Fix")
+
+    if cfg.ff60_engine == "pal50_ff":
+        add(16, "pal50_ff241_lab_c2_v1", "CP", "sensor_video", "Gate 3 PAL 50p 95%-FF 2.40:1 (12-Bit Dual-Core)")
+    elif cfg.ff60_engine == "gate2g":
+        add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% Full-Frame 4K 50p/60p (8-Lane Native 0x0821)")
+    elif cfg.ff60_engine == "gate1":
+        add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
+
+    if "markers_og" not in cfg.disabled_modules:
+        add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Full Open Gate 3:2 & 2.40:1 Shooting Markers + Free Grids")
+
+    if "play2560" not in cfg.disabled_modules:
+        add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Native Playback Gates")
+        add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync 1.5s Underflow Grace (VIPT)")
+        if not no_play_cinema:
+            add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (1280..4608px)")
+    if "play57proxy" not in cfg.disabled_modules:
+        add(19, "play57proxy_c2_v2", "DSP", "sensor_video", "5.7K/6.9K Proxy Redirect & Cross-Codec Reopen Engine")
+        if not no_play_cinema:
+            add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / Pro-BR / >256KB Moov Playback Compat")
+
+    if cfg.mode == "5.7k" and cfg.si_hevc:
+        add(19, "ogfilesih57p1_c2_v1", "DSP", "sensor_video", "5.7K All-Intra HEVC 10-Bit 4:2:2 @ 300 Mbps")
+    if cfg.hevc25:
+        add(19, "hevc25_c2_v1", "AP", "sensor_video", "PAL 25p 10-Bit 4:2:2 HEVC Recording")
+    elif cfg.hevc30:
+        add(19, "hevc25_c2_v1", "AP", "sensor_video", "NTSC 30p 10-Bit 4:2:2 HEVC Recording")
+    if cfg.pro_bitrate:
+        add(19, "bitrate_4k_pro_c2_v1", "DSP", "sensor_video", "Pro 4K Cinema Bitrates (200M / 280M / 150M)")
+
+    if "dsq" not in cfg.disabled_modules:
+        add(37, "dsqmenu_c2_v2", "AP", "monitoring_optics", "De-Squeeze Display v2 Menu + Per-Clip Aspect Bridge")
+    if cfg.mode == "multi":
+        add(37, "og_menu_pal_c2_v1" if pal else "og_menu_c2_v1", "AP", "sensor_video", f"Live 6-Mode Open Gate Menu Switcher ({family})")
+
+    _append_core_ergonomics(raw, cfg)
+    if cfg.precap:
+        add(16, "precap_cp_c2_v1", "CP", "color_stills", "Experimental Pre-Capture cpapp RAM Flag")
+        add(19, "precap_ui_c2_v1", "AP", "color_stills", "Experimental Pre-Capture Menu UI")
+    _append_cinema_lab_tail(raw, cfg, family)
+
+    return [PlanStep(i, lv, d, cpu, cat, desc) for i, (lv, d, cpu, cat, desc) in enumerate(raw, 1)]
+
+
+def _append_core_ergonomics(raw: list[tuple[int, str, str, str, str]], cfg: SuiteConfig) -> None:
+    d = cfg.disabled_modules
+    if "shutter" not in d:
+        raw.append((19, "shutter_dial_c2_v22", "AP", "ergonomics", "Shutter Angle v22 (180° <-> 1/50 zero-busy sync)"))
+    if "fx3" not in d:
+        raw.append((19, "fx3_pack_c2_v3", "AP", "ergonomics", "FX3 + Film Look Pack v3 (FL2/FL3, Embed LUT, Reel#)"))
+    if "big6" not in d:
+        raw.append((19, "big6_home_c2_v2", "AP", "ergonomics", "FX3/FX2 Big6 Cinema Home Screen v2"))
+    if "cineei" not in d:
+        raw.append((16, "cineei_cp_c2_v1", "CP", "ergonomics", "Dual-CPU Cine EI Base ISO 800/3200 HCG/LCG Gates"))
+        raw.append((19, "cineei_ui_c2_v4", "AP", "ergonomics", "True Cine EI v4 UI + Peaking Coring Fix"))
+    if "main_ctrl" not in d:
+        raw.append((19, "main_control_c2_v2", "AP", "ergonomics", "Main Control Cinema UX v2 (Scopes + OG Tiles)"))
+    if "sleepers" not in d:
+        raw.append((19, "sleeper_pack_c2_v1", "AP", "ergonomics", "14 Non-Licensed Cinema & AF Sleepers Pack"))
+    if "battery" not in d:
+        raw.append((19, "battery_ui_c2_v1", "AP", "ergonomics", "3rd-Party Battery % Restore & Caution Suppress"))
+    if "big6_pro" not in d:
+        raw.append((19, "big6_pro_c2_v1", "AP", "ergonomics", "Big6 Pro UX (HOME CK, Movie Fn Swipe, Focus/Zoom Presets)"))
+    if "cinema_pro" not in d:
+        raw.append((19, "cinema_pro_pack_c2_v1", "AP", "ergonomics", "Cinema Pro Gems Pack (11 Non-Licensed Unlocks)"))
+    if "frontier" not in d:
+        raw.append((19, "frontier_cinema_c2_v1", "AP", "ergonomics", "Frontier Pack (Bright Mon Mag, Recall Hold, Audio Meter)"))
+
+
+def _append_cinema_lab_tail(
+    raw: list[tuple[int, str, str, str, str]], cfg: SuiteConfig, family: str
+) -> None:
+    d = cfg.disabled_modules
+    if "mlut_ram" not in d:
+        raw.append((37, "mlut_ram_c2_v1", "IPSX", "monitoring_optics", "20³ Hardware 3D MLUTs + 16-Slot Volatile mmap Pool"))
+    if "focus_rack" not in d:
+        raw.append((37, "focus_rack_c2_v1", "AP", "monitoring_optics", "1:1 Standby Punch-In + Closed-Loop A<->B Focus Rack"))
+    if "frame_guides" not in d:
+        raw.append((37, "frame_guides_c2_v1", "NEON", "monitoring_optics", "12 Dual-Aspect Frame Guides + 23 Composition Grids"))
+    if "scopes" not in d:
+        raw.append((37, "scope_osd_c2_v1", "NEON", "monitoring_optics", "11-Mode ARM64 NEON Cinema Scopes OSD (EL Zone + Astro)"))
+    if "xpan" not in d:
+        raw.append((16, "xpan_cp_c2_v1", "CP", "color_stills", "XPAN 65:24 & 2.35:1 Pano Crop cpapp Stills Engine"))
+        elig = wake_heal_eligibility(cfg)
+        if cfg.wake_heal and elig["eligible"]:
+            if family == "NTSC":
+                raw.append((
+                    37,
+                    "cp_wake_heal_c2_v1",
+                    "AP+CP",
+                    "ergonomics",
+                    "Optional No-Battery-Pull Suspend-to-RAM CP Wake-Heal (NTSC Gate 2G Pool)",
+                ))
+            else:
+                raw.append((
+                    37,
+                    "cp_wake_heal_pal_c2_v1",
+                    "AP+CP",
+                    "ergonomics",
+                    "Optional No-Battery-Pull Suspend-to-RAM CP Wake-Heal (PAL Gate 1 Pool)",
+                ))
+        raw.append((37, "xpan_stills_c2_v1", "AP", "color_stills", "XPAN Pano Menu + Cinema Telemetry Pro HUD Compositor"))
+    if "film_rolls" not in d:
+        raw.append((37, "film_rolls_c2_v1", "ISP", "color_stills", "12 Live Photochemical Film Rolls (Photo==Movie Parity)"))
+    if "stills_fx" not in d:
+        raw.append((37, "stills_fx_c2_v1", "NEON", "color_stills", "Direct-DCT 35mm Grain, NEON Halation & 33 MP Double Exposure"))
+    if "pixel_shift" not in d:
+        raw.append((37, "pixel_shift_c2_v1", "AP", "color_stills", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot, MID 0x130)"))
+    if cfg.ff60_engine in ("gate2g", "gate1", "pal50_ff") and cfg.mode in ("multi", "menus-only"):
+        raw.append((37, "ff60p_menu_c2_v1", "AP", "sensor_video", "Live In-Camera FF 4K 60p Switcher (Off S35 / 16:9 / 3:2 / 2.4:1)"))
+    if "cinema_lab" not in d:
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables"))
+        raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
+    if "film_recipes" not in d:
+        raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
+
+
+def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag: bool = True) -> list[str]:
+    """Build strictly allowlisted argv flags for apply_a7cii_suite.py."""
+    if action not in ALLOWED_ACTIONS:
+        raise ValueError(f"Unsupported action '{action}'.")
+    errors = validate_config(cfg)
+    if errors:
+        raise ValueError("; ".join(errors))
+
+    argv: list[str] = ["--mode", cfg.mode]
+    spec = MODES_BY_ID[cfg.mode]
+
+    if cfg.pal and not spec.pal_only:
+        argv.append("--pal")
+
+    if cfg.mode != "shutter-only":
+        eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
+        if eng.cli_flag:
+            argv.append(eng.cli_flag)
+
+    if cfg.hevc25:
+        argv.append("--hevc25")
+    if cfg.hevc30:
+        argv.append("--hevc30")
+    if cfg.pro_bitrate:
+        argv.append("--pro-bitrate")
+    if cfg.si:
+        argv.append("--si")
+    if cfg.si_hevc:
+        argv.append("--si-hevc")
+    if cfg.legacy_4k:
+        argv.append("--legacy-4k")
+    if cfg.precap:
+        argv.append("--precap")
+
+    if cfg.mode != "shutter-only":
+        for mod in MODULE_TOGGLES:
+            if mod.open_gate_only and not spec.open_gate:
+                if not (cfg.ff60_engine in ("highfps_scope", "scope120p") and mod.key in ("play2560", "play_cinema")):
+                    continue
+            if mod.key in cfg.disabled_modules:
+                argv.append(mod.cli_flag)
+
+    if include_wake_heal_flag and cfg.wake_heal:
+        argv.append("--wake-heal")
+
+    if cfg.clear_result:
+        argv.extend(["--clear-result", cfg.clear_result.lower()])
+    if cfg.remove_library:
+        argv.extend(["--remove-library", cfg.remove_library.lower()])
+
+    if action == "selftest":
+        argv.append("--selftest")
+    elif action == "go":
+        argv.append("--go")
+    elif action == "telemetry":
+        argv.extend(["--telemetry", "all", "--go"])
+    elif action == "putback":
+        argv.append("--putback")
+
+    return argv
+
+
+def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
+    """Return copy-ready PowerShell and POSIX command lines synced with current UI state."""
+    argv = build_cli_args(cfg, action=action, include_wake_heal_flag=True)
+    if action == "telemetry":
+        base_args = ["--telemetry", "all"]
+        if cfg.effective_family() == "PAL":
+            base_args.insert(0, "--pal")
+        base_args.append("--go")
+        argv = base_args
+    elif action == "putback":
+        base_args = ["--mode", cfg.mode]
+        if cfg.effective_family() == "PAL" and not MODES_BY_ID[cfg.mode].pal_only:
+            base_args.append("--pal")
+        base_args.append("--putback")
+        argv = base_args
+
+    ps_joined = " ".join(argv)
+    sh_joined = " ".join(shlex.quote(tok) for tok in argv)
+    return {
+        "action": action,
+        "argv": argv,
+        "powershell": f"python -B tools/apply_a7cii_suite.py {ps_joined}",
+        "posix": f"python3 -B tools/apply_a7cii_suite.py {sh_joined}",
+        "wake_heal_flag": "--wake-heal" if cfg.wake_heal else None,
+    }
+
+
+def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, str | None, list[str]]:
+    """Strictly parse and type-check an untrusted JSON payload (rejects unknown keys)."""
+    if not isinstance(payload, Mapping):
+        return None, None, ["Request payload must be a JSON object."]
+
+    allowed_keys = {
+        "mode",
+        "pal",
+        "ff60_engine",
+        "wake_heal",
+        "pro_bitrate",
+        "hevc25",
+        "hevc30",
+        "si",
+        "si_hevc",
+        "legacy_4k",
+        "precap",
+        "disabled_modules",
+        "clear_result",
+        "remove_library",
+        "action",
+    }
+    extra = sorted(str(k) for k in payload.keys() if k not in allowed_keys)
+    if extra:
+        return None, None, [f"Unexpected field(s): {', '.join(extra)}."]
+
+    mode = payload.get("mode", "multi")
+    if not isinstance(mode, str):
+        return None, None, ["Field 'mode' must be a string."]
+
+    ff60_engine = payload.get("ff60_engine", "gate2g")
+    if not isinstance(ff60_engine, str):
+        return None, None, ["Field 'ff60_engine' must be a string."]
+
+    action = payload.get("action", "go")
+    if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
+        return None, None, [f"Field 'action' must be one of: {', '.join(sorted(ALLOWED_ACTIONS))}."]
+
+    bool_defaults = {
+        "pal": False,
+        "wake_heal": False,
+        "pro_bitrate": False,
+        "hevc25": False,
+        "hevc30": False,
+        "si": False,
+        "si_hevc": False,
+        "legacy_4k": False,
+        "precap": False,
+    }
+    bool_vals: dict[str, bool] = {}
+    for key, default in bool_defaults.items():
+        val = payload.get(key, default)
+        if not isinstance(val, bool):
+            return None, None, [f"Field '{key}' must be a boolean."]
+        bool_vals[key] = val
+
+    raw_disabled = payload.get("disabled_modules", [])
+    if not isinstance(raw_disabled, list) or not all(isinstance(x, str) for x in raw_disabled):
+        return None, None, ["Field 'disabled_modules' must be a list of strings."]
+
+    clear_result = payload.get("clear_result", None)
+    if clear_result is not None:
+        if not isinstance(clear_result, str):
+            return None, None, ["Field 'clear_result' must be a 64-char hex string or null."]
+        clear_result = clear_result.strip() or None
+
+    remove_library = payload.get("remove_library", None)
+    if remove_library is not None:
+        if not isinstance(remove_library, str):
+            return None, None, ["Field 'remove_library' must be a 64-char hex string or null."]
+        remove_library = remove_library.strip() or None
+
+    cfg = SuiteConfig(
+        mode=mode,
+        pal=bool_vals["pal"],
+        ff60_engine=ff60_engine,
+        wake_heal=bool_vals["wake_heal"],
+        pro_bitrate=bool_vals["pro_bitrate"],
+        hevc25=bool_vals["hevc25"],
+        hevc30=bool_vals["hevc30"],
+        si=bool_vals["si"],
+        si_hevc=bool_vals["si_hevc"],
+        legacy_4k=bool_vals["legacy_4k"],
+        precap=bool_vals["precap"],
+        disabled_modules=frozenset(raw_disabled),
+        clear_result=clear_result,
+        remove_library=remove_library,
+    )
+    errors = validate_config(cfg)
+    if errors:
+        return None, None, errors
+    return cfg, action, []
+
+
+# ---------------------------------------------------------------------------
+# Progress parser
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ProgressUpdate:
+    step: int | None = None
+    total_steps: int | None = None
+    label: str | None = None
+    phase: str | None = None  # "plan" | "offline" | "live" | "done" | "error"
+
+
+def parse_progress_line(line: str) -> ProgressUpdate | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    m = PLAN_RE.search(stripped)
+    if m:
+        return ProgressUpdate(step=0, total_steps=int(m.group(1)), label=stripped, phase="plan")
+    m = STEP_OF_RE.search(stripped)
+    if m:
+        return ProgressUpdate(
+            step=int(m.group(1)),
+            total_steps=int(m.group(2)),
+            label=m.group(3).strip(),
+            phase="live",
+        )
+    m = OFFLINE_PASS_RE.match(stripped)
+    if m:
+        return ProgressUpdate(label=f"Verified offline: {m.group(1).strip()}", phase="offline")
+    for rx in (APPLIED_PASS_RE, SELFTEST_PASS_RE, TELEMETRY_PASS_RE):
+        m = rx.match(stripped)
+        if m:
+            n = int(m.group(1))
+            return ProgressUpdate(step=n, total_steps=n, label=stripped, phase="done")
+    if stripped.startswith(("STOPPED", "STOP:", "FAIL ")):
+        return ProgressUpdate(label=stripped, phase="error")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Read-only cross-platform Sony USB detector (serial-redacted)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DetectedCamera:
+    vid: int
+    pid: int
+    state: str  # "mass_storage" | "service_mode" | "stuck_service" | "other_sony"
+    label: str
+    driver: str
+    disks: tuple[str, ...] = ()
+    masked_id: str = ""
+
+    @property
+    def vid_pid(self) -> str:
+        return f"{self.vid:04X}:{self.pid:04X}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "vid": f"0x{self.vid:04X}",
+            "pid": f"0x{self.pid:04X}",
+            "vid_pid": self.vid_pid,
+            "state": self.state,
+            "label": self.label,
+            "driver": self.driver,
+            "disks": list(self.disks),
+            "masked_id": self.masked_id,
+        }
+
+
+def mask_device_id(raw_id: str) -> str:
+    """Keep VID/PID prefix and completely redact trailing serial numbers."""
+    if not raw_id:
+        return ""
+    m = re.search(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", raw_id, re.IGNORECASE)
+    if m:
+        return f"USB\\VID_{m.group(1).upper()}&PID_{m.group(2).upper()}\\REDACTED"
+    return "USB\\REDACTED"
+
+
+def classify_sony_pid(pid: int, name: str | None = None) -> tuple[str, str]:
+    if pid == A7CII_MSC_PID:
+        return "mass_storage", "Sony a7C II · Mass Storage (054C:0E8A)"
+    if pid in SONY_SERVICE_PIDS:
+        return "service_mode", f"Sony Camera · Service Mode (054C:{pid:04X})"
+    if pid == SONY_STUCK_SERVICE_PID:
+        return "stuck_service", "Sony Camera · Stuck Service Mode (054C:096F — replug USB)"
+    suffix = f" ({name})" if name else ""
+    return "other_sony", f"Sony USB Device 054C:{pid:04X}{suffix}"
+
+
+def parse_windows_pnp_json(raw_json: str) -> list[DetectedCamera]:
+    text = raw_json.strip()
+    if not text:
+        return []
+    parsed = json.loads(text)
+    rows = [parsed] if isinstance(parsed, dict) else list(parsed)
+    found: list[DetectedCamera] = []
+    seen: set[tuple[int, str]] = set()
+    for row in rows:
+        pnp_id = str(row.get("PNPDeviceID") or "")
+        m = re.search(r"VID_054C&PID_([0-9A-Fa-f]{4})", pnp_id, re.IGNORECASE)
+        if not m:
+            continue
+        pid = int(m.group(1), 16)
+        service = str(row.get("Service") or "unassigned")
+        key = (pid, service.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        state, label = classify_sony_pid(pid, row.get("Name"))
+        found.append(
+            DetectedCamera(
+                vid=SONY_VID,
+                pid=pid,
+                state=state,
+                label=label,
+                driver=service,
+                masked_id=mask_device_id(pnp_id),
+            )
+        )
+    return found
+
+
+def _walk_ioreg(node: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
+    yield node
+    for child in node.get("IORegistryEntryChildren", []) or ():
+        if isinstance(child, Mapping):
+            yield from _walk_ioreg(child)
+
+
+def parse_macos_ioreg_plist(raw_xml: bytes) -> list[DetectedCamera]:
+    if not raw_xml.strip():
+        return []
+    tops = plistlib.loads(raw_xml)
+    if not isinstance(tops, list):
+        return []
+    found: list[DetectedCamera] = []
+    for top in tops:
+        if not isinstance(top, Mapping):
+            continue
+        for node in _walk_ioreg(top):
+            if node.get("IOObjectClass") != "IOUSBHostDevice" or node.get("idVendor") != SONY_VID:
+                continue
+            pid = int(node.get("idProduct", 0))
+            interfaces = [
+                c for c in (node.get("IORegistryEntryChildren") or ())
+                if isinstance(c, Mapping) and c.get("IOObjectClass") == "IOUSBHostInterface"
+            ]
+            drivers = [
+                str(d.get("IOObjectClass"))
+                for iface in interfaces
+                for d in (iface.get("IORegistryEntryChildren") or ())
+                if isinstance(d, Mapping) and d.get("IOObjectClass")
+            ]
+            disks = sorted({
+                str(n["BSD Name"])
+                for n in _walk_ioreg(node)
+                if n.get("IOObjectClass") == "IOMedia" and n.get("Whole") and n.get("BSD Name")
+            })
+            state, label = classify_sony_pid(pid, node.get("USB Product Name"))
+            found.append(
+                DetectedCamera(
+                    vid=SONY_VID,
+                    pid=pid,
+                    state=state,
+                    label=label,
+                    driver=",".join(dict.fromkeys(drivers)) or "none",
+                    disks=tuple(disks),
+                    masked_id=f"USB\\VID_054C&PID_{pid:04X}\\REDACTED",
+                )
+            )
+    return found
+
+
+def _detect_linux_sysfs(sysfs_usb: Path = Path("/sys/bus/usb/devices")) -> list[DetectedCamera]:
+    if not sysfs_usb.is_dir():
+        return []
+    found: list[DetectedCamera] = []
+    for entry in sorted(sysfs_usb.iterdir()):
+        if ":" in entry.name:
+            continue
+        try:
+            vid = int((entry / "idVendor").read_text(encoding="utf-8").strip(), 16)
+            if vid != SONY_VID:
+                continue
+            pid = int((entry / "idProduct").read_text(encoding="utf-8").strip(), 16)
+        except (OSError, ValueError):
+            continue
+        product = None
+        try:
+            product = (entry / "product").read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        drivers: list[str] = []
+        for iface in sorted(sysfs_usb.iterdir()):
+            if iface.name.startswith(entry.name + ":") and (iface / "driver").exists():
+                drivers.append((iface / "driver").resolve().name)
+        state, label = classify_sony_pid(pid, product)
+        found.append(
+            DetectedCamera(
+                vid=SONY_VID,
+                pid=pid,
+                state=state,
+                label=label,
+                driver=",".join(dict.fromkeys(drivers)) or "none",
+                masked_id=f"USB\\VID_054C&PID_{pid:04X}\\REDACTED",
+            )
+        )
+    return found
+
+
+def detect_usb_cameras(
+    platform_name: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
+) -> tuple[list[DetectedCamera], str | None]:
+    """Read-only cross-platform USB detector. Never opens or writes to USB."""
+    plat = platform_name or sys.platform
+    run = runner or subprocess.run
+    try:
+        if plat == "win32":
+            cmd = [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                (
+                    "Get-CimInstance Win32_PnPEntity | "
+                    "Where-Object { $_.PNPDeviceID -match 'VID_054C' } | "
+                    "Select-Object PNPDeviceID, Name, Service | ConvertTo-Json -Compress"
+                ),
+            ]
+            res = run(cmd, capture_output=True, text=True, timeout=10)
+            return parse_windows_pnp_json(res.stdout or ""), None
+        if plat == "darwin":
+            res = run(["ioreg", "-a", "-r", "-c", "IOUSBHostDevice", "-l"], capture_output=True, timeout=10)
+            return parse_macos_ioreg_plist(res.stdout or b""), None
+        if plat.startswith("linux"):
+            return _detect_linux_sysfs(), None
+    except Exception as exc:
+        return [], f"USB probe unavailable ({type(exc).__name__})"
+    return [], None
+
+
+def summarize_connection(cameras: Sequence[DetectedCamera]) -> dict[str, Any]:
+    """Compute top-bar camera connection pill status from detected USB devices."""
+    for cam in cameras:
+        if cam.state == "mass_storage":
+            return {
+                "mode": "mass_storage",
+                "led": "emerald",
+                "pill": "054C:0E8A · Mass Storage",
+                "detail": f"Ready for 1-session USB apply ({cam.driver})",
+                "ready_for_usb": True,
+            }
+    for cam in cameras:
+        if cam.state == "service_mode":
+            return {
+                "mode": "service_mode",
+                "led": "cyan",
+                "pill": f"{cam.vid_pid} · Service Mode",
+                "detail": "Camera is currently in Sony Service Mode",
+                "ready_for_usb": True,
+            }
+    for cam in cameras:
+        if cam.state == "stuck_service":
+            return {
+                "mode": "stuck_service",
+                "led": "crimson",
+                "pill": "054C:096F · Replug USB",
+                "detail": "Unplug USB cable, wait 3s, reconnect in STILLS + Mass Storage",
+                "ready_for_usb": False,
+            }
+    return {
+        "mode": "offline_sim",
+        "led": "amber",
+        "pill": "Offline Simulation · 0 USB",
+        "detail": "Connect ILCE-7CM2 in STILLS > Mass Storage, or run Offline Selftest",
+        "ready_for_usb": False,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python Adobe .cube inspector (17^3 / 33^3) + live swatch preview
+# ---------------------------------------------------------------------------
+
+def inspect_cube_text(text: str, filename: str = "custom.cube") -> dict[str, Any]:
+    """Parse and validate a standard 17^3 or 33^3 Adobe .cube file for BIONZ XR IPSX."""
+    n = -1
+    title: str | None = None
+    domain_min = [0.0, 0.0, 0.0]
+    domain_max = [1.0, 1.0, 1.0]
+    triplets: list[tuple[float, float, float]] = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("TITLE"):
+            rest = line[5:].strip()
+            if len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"':
+                title = rest[1:-1]
+            elif rest:
+                title = rest
+            continue
+        if line.startswith("LUT_3D_SIZE"):
+            parts = line.split()
+            if len(parts) < 2:
+                return {"valid": False, "error": "Malformed LUT_3D_SIZE header."}
+            try:
+                n = int(parts[1])
+            except ValueError:
+                return {"valid": False, "error": "Non-integer LUT_3D_SIZE value."}
+            if n not in (17, 33):
+                return {
+                    "valid": False,
+                    "error": f"Unsupported LUT_3D_SIZE {n}. Sony BIONZ XR IPSX requires 17³ or 33³.",
+                }
+            continue
+        if line.startswith("DOMAIN_MIN"):
+            parts = line.split()
+            if len(parts) >= 4:
+                try:
+                    domain_min = [float(parts[1]), float(parts[2]), float(parts[3])]
+                except ValueError:
+                    pass
+            continue
+        if line.startswith("DOMAIN_MAX"):
+            parts = line.split()
+            if len(parts) >= 4:
+                try:
+                    domain_max = [float(parts[1]), float(parts[2]), float(parts[3])]
+                except ValueError:
+                    pass
+            continue
+        if line.startswith(("LUT_1D_SIZE", "LUT_3D_INPUT_RANGE")):
+            continue
+        parts = line.split()
+        if len(parts) >= 3:
+            try:
+                triplets.append((float(parts[0]), float(parts[1]), float(parts[2])))
+            except ValueError:
+                continue
+
+    if n not in (17, 33):
+        return {"valid": False, "error": "Missing LUT_3D_SIZE (expected 17 or 33)."}
+    expected = n * n * n
+    if len(triplets) < expected:
+        return {
+            "valid": False,
+            "error": f"Incomplete 3D cube table: found {len(triplets):,} entries, expected {expected:,}.",
+        }
+
+    # Build 9-stop neutral-ramp preview swatches along the diagonal (r=g=b)
+    swatches: list[str] = []
+    sample_indices = [round(i * (n - 1) / 8.0) for i in range(9)]
+    for idx in sample_indices:
+        flat = idx + idx * n + idx * n * n
+        r, g, b = triplets[min(flat, expected - 1)]
+        ri = max(0, min(255, int(round(r * 255.0))))
+        gi = max(0, min(255, int(round(g * 255.0))))
+        bi = max(0, min(255, int(round(b * 255.0))))
+        swatches.append(f"#{ri:02x}{gi:02x}{bi:02x}")
+
+    clean_stem = Path(filename).stem
+    suggested = re.sub(r"[^A-Za-z0-9_ .-]+", "_", (title or clean_stem).strip())[:32].strip() or "CUSTOM_LUT"
+
+    return {
+        "valid": True,
+        "filename": Path(filename).name,
+        "title": title or clean_stem,
+        "suggested_name": suggested,
+        "grid_size": n,
+        "grid_label": f"{n}³ → 20³ IPSX HW",
+        "entries": len(triplets),
+        "expected_entries": expected,
+        "domain_min": domain_min,
+        "domain_max": domain_max,
+        "ipsx_bytes": 48128,
+        "usb_limit_bytes": 65520,
+        "swatches": swatches,
+    }
+
+
+def make_demo_cube_text(name: str = "Cinema2383_Demo", size: int = 17) -> str:
+    """Generate a clean-room synthetic warm cinema print .cube for offline testing."""
+    lines = [f'TITLE "{name}"', f"LUT_3D_SIZE {size}"]
+    denom = float(size - 1)
+    for b in range(size):
+        for g in range(size):
+            for r in range(size):
+                rf = r / denom
+                gf = g / denom
+                bf = b / denom
+                # Gentle S-curve + warm highlight rolloff + subtle cool shadows
+                def scurve(x: float) -> float:
+                    return max(0.0, min(1.0, x * x * (3.0 - 2.0 * x) * 0.35 + x * 0.65))
+                ro = min(1.0, scurve(rf) * 1.04 + 0.008 * rf)
+                go = min(1.0, scurve(gf) * 0.995)
+                bo = max(0.0, min(1.0, scurve(bf) * 0.94 + 0.015 * (1.0 - bf)))
+                lines.append(f"{ro:.6f} {go:.6f} {bo:.6f}")
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python 640x480 simulated camera screen PNG (for offline selftest)
+# ---------------------------------------------------------------------------
+
+def render_simulated_osd_png(width: int = 640, height: int = 480) -> bytes:
+    """Render a crisp 640x480 clean-room simulated Cinema Lab monitor PNG using stdlib zlib."""
+    buf = bytearray(width * height * 4)
+
+    def set_px(x: int, y: int, r: int, g: int, b: int, a: int = 255) -> None:
+        if 0 <= x < width and 0 <= y < height:
+            o = (y * width + x) * 4
+            buf[o] = r
+            buf[o + 1] = g
+            buf[o + 2] = b
+            buf[o + 3] = a
+
+    def fill_rect(x0: int, y0: int, w: int, h: int, r: int, g: int, b: int) -> None:
+        x1 = min(width, x0 + w)
+        y1 = min(height, y0 + h)
+        for y in range(max(0, y0), y1):
+            row = y * width * 4
+            for x in range(max(0, x0), x1):
+                o = row + x * 4
+                buf[o] = r
+                buf[o + 1] = g
+                buf[o + 2] = b
+                buf[o + 3] = 255
+
+    # Obsidian letterboxed live view gradient + subtle SMPTE tone ramp
+    for y in range(height):
+        row = y * width * 4
+        in_scope = 74 <= y < 406
+        for x in range(width):
+            o = row + x * 4
+            if not in_scope:
+                buf[o], buf[o + 1], buf[o + 2], buf[o + 3] = 8, 10, 16, 255
+            else:
+                fx = x / float(width)
+                fy = (y - 74) / 332.0
+                base = int(18 + 38 * (1.0 - abs(fx - 0.48)) * (1.0 - 0.45 * fy))
+                buf[o] = min(255, base + int(22 * fx))
+                buf[o + 1] = min(255, base + int(12 * (1.0 - fy)))
+                buf[o + 2] = min(255, base + int(28 * (1.0 - fx)))
+                buf[o + 3] = 255
+
+    # 2.39:1 cinema frame guides (cyan hairlines)
+    fill_rect(24, 74, width - 48, 1, 34, 211, 238)
+    fill_rect(24, 405, width - 48, 1, 34, 211, 238)
+    # Rule of thirds subtle grid
+    for gx in (width // 3, (2 * width) // 3):
+        fill_rect(gx, 74, 1, 332, 42, 54, 74)
+    for gy in (74 + 110, 74 + 221):
+        fill_rect(24, gy, width - 48, 1, 42, 54, 74)
+
+    # Center crosshair
+    cx, cy = width // 2, height // 2
+    fill_rect(cx - 12, cy, 25, 1, 245, 158, 11)
+    fill_rect(cx, cy - 12, 1, 25, 245, 158, 11)
+
+    # Top status pills (amber / emerald / cyan)
+    fill_rect(20, 18, 118, 22, 20, 27, 40)
+    fill_rect(20, 18, 4, 22, 245, 158, 11)
+    fill_rect(148, 18, 126, 22, 20, 27, 40)
+    fill_rect(148, 18, 4, 22, 16, 185, 129)
+    fill_rect(490, 18, 130, 22, 20, 27, 40)
+    fill_rect(490, 18, 4, 22, 34, 211, 238)
+
+    # Simulated Waveform mini-scope box (bottom-right)
+    wx, wy, ww, wh = 436, 304, 184, 90
+    fill_rect(wx, wy, ww, wh, 9, 13, 21)
+    fill_rect(wx, wy, ww, 1, 60, 80, 108)
+    fill_rect(wx, wy + wh - 1, ww, 1, 60, 80, 108)
+    fill_rect(wx, wy, 1, wh, 60, 80, 108)
+    fill_rect(wx + ww - 1, wy, 1, wh, 60, 80, 108)
+    for i in range(4, ww - 4):
+        wave_y = int(wy + wh * 0.52 + math.sin(i * 0.085) * 20 + math.cos(i * 0.031) * 11)
+        for dy in range(-5, 6):
+            set_px(wx + i, wave_y + dy, 34, 211, 238)
+        set_px(wx + i, wave_y, 245, 158, 11)
+
+    # Bottom IRE ramp legend bar
+    ire_colors = (
+        (96, 40, 168), (37, 99, 235), (34, 211, 238), (16, 185, 129),
+        (163, 230, 53), (245, 158, 11), (249, 115, 22), (239, 68, 68),
+    )
+    bar_w = 28
+    for idx, (r, g, b) in enumerate(ire_colors):
+        fill_rect(24 + idx * (bar_w + 4), 432, bar_w, 16, r, g, b)
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        c = tag + payload
+        return struct.pack(">I", len(payload)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+
+    raw_rows = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw_rows.append(0)
+        raw_rows.extend(buf[y * stride : (y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw_rows), 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool path resolution (generic, zero personal paths)
+# ---------------------------------------------------------------------------
+
+def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | None = None) -> dict[str, Path | None]:
+    """Locate apply_a7cii_suite.py, push_mlut_cube.py, and grab_camera_screen.py generically."""
+    env_map = os.environ if env is None else env
+    roots: list[Path] = []
+    mod_root = (env_map.get("A7CII_MOD_ROOT") or "").strip()
+    if mod_root:
+        roots.append(Path(mod_root).expanduser().resolve())
+    base = (start_dir or Path(__file__).resolve().parent).resolve()
+    roots.extend([base, *base.parents])
+    cwd = Path.cwd().resolve()
+    roots.extend([cwd, *cwd.parents])
+
+    def find_first(rel_candidates: Sequence[tuple[str, ...]]) -> Path | None:
+        seen: set[Path] = set()
+        for r in roots:
+            if r in seen:
+                continue
+            seen.add(r)
+            for parts in rel_candidates:
+                cand = r.joinpath(*parts)
+                if cand.is_file():
+                    return cand
+        return None
+
+    return {
+        "suite_script": find_first((
+            ("tools", "apply_a7cii_suite.py"),
+            ("apply_a7cii_suite.py",),
+            ("sony-a7cii-feature-research", "tools", "apply_a7cii_suite.py"),
+            ("sony-a7cii-feature-research", "apply_a7cii_suite.py"),
+        )),
+        "mlut_pusher": find_first((
+            ("tools", "push_mlut_cube.py"),
+            ("sony-a7cii-feature-research", "tools", "push_mlut_cube.py"),
+        )),
+        "screen_grabber": find_first((
+            ("tools", "grab_camera_screen.py"),
+            ("sony-a7cii-feature-research", "tools", "grab_camera_screen.py"),
+        )),
+    }
+
+
+def script_supports_flag(script_path: Path | None, flag: str) -> bool:
+    if script_path is None or not script_path.is_file():
+        return False
+    try:
+        text = script_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return f'"{flag}"' in text or f"'{flag}'" in text
+
+
+def platform_driver_notice(platform_name: str | None = None) -> dict[str, Any]:
+    plat = platform_name or sys.platform
+    if plat == "darwin":
+        return {
+            "platform": "macOS",
+            "title": "macOS Native USB — Zero Zadig Needed",
+            "steps": [
+                "Install libusb once: brew install libusb (or pip install libusb-package).",
+                "Close Photos and Image Capture before applying.",
+                "Live USB apply unmounts the camera SD volume cleanly via libusb.",
+            ],
+        }
+    if plat == "win32":
+        return {
+            "platform": "Windows",
+            "title": "Windows Native USB — Zadig (libusb-win32 / libusb0)",
+            "steps": [
+                "One-time setup: bind libusb-win32 (libusb0) via Zadig for 054C:0E8A (Mass Storage) and 054C:0336 (Service Mode).",
+                "Explorer hiding the camera drive letter while libusb0 is bound is expected.",
+                "To restore stock Windows storage driver later, switch back to USBSTOR in Device Manager.",
+            ],
+        }
+    return {
+        "platform": "Linux",
+        "title": "Linux Native USB — libusb-1.0",
+        "steps": [
+            "Ensure libusb-1.0 is installed and close file managers viewing the camera SD card.",
+            "Run with udev rules for VID 054C (or sudo) so usb-storage detaches cleanly.",
+        ],
+    }
+
+
+def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
+    return {
+        "target_model": TARGET_MODEL,
+        "target_firmware": TARGET_FIRMWARE,
+        "guarantees": [
+            {
+                "id": "zero_nand",
+                "badge": "0 BYTES NAND",
+                "title": "Zero Flash / NAND Writes",
+                "detail": "Never writes to /usr/data, firmware partitions, or camera flash storage.",
+            },
+            {
+                "id": "zero_nvram",
+                "badge": "0 BYTES NVRAM",
+                "title": "Zero NVRAM Mutations",
+                "detail": "All Cinema Lab features (including 4/16-shot Pixel Shift) stay 100% in volatile LPDDR4 RAM.",
+            },
+            {
+                "id": "zero_paid_licenses",
+                "badge": "OPEN RESEARCH",
+                "title": "Zero Paid Sony Commercial License Bypasses",
+                "detail": "Strictly excludes Sony commercial license flags and paid feature unlocks.",
+            },
+            {
+                "id": "instant_recovery",
+                "badge": "10–15s RESET",
+                "title": "Guaranteed Cold-Boot Recovery",
+                "detail": "Pulling the battery for 10–15 seconds restores the camera to 100% factory stock.",
+            },
+            {
+                "id": "optional_wake_heal",
+                "badge": "NO BATTERY PULL",
+                "title": "Optional Suspend-to-RAM CP Wake-Heal",
+                "detail": (
+                    "Opt-in RAM-only recovery keeps Open Gate, FF 60p, and CP patches alive across "
+                    "Power OFF->ON and Auto-Sleep without writing a single byte to NAND."
+                ),
+            },
+        ],
+        "preflight_checklist": [
+            "Verify camera firmware is Ver. 2.01 (Menu > Setup > Setup Option > Version).",
+            "Turn mode dial to STILLS and set Setup > USB > USB Connection Mode = Mass Storage.",
+            "For Safe Put-Back or re-apply in the same boot: set Open Gate = 4K 3:2, De-Squeeze = Off, Film Roll = Stock, Recipes = Off, XPAN = Off, Guides = Off, Stills FX = Off.",
+        ],
+        "driver_guide": platform_driver_notice(platform_name),
+    }
+
+
+def catalog_payload() -> dict[str, Any]:
+    return {
+        "app_name": APP_NAME,
+        "app_version": APP_VERSION,
+        "target_model": TARGET_MODEL,
+        "target_firmware": TARGET_FIRMWARE,
+        "categories": list(CATEGORIES),
+        "presets": [
+            {
+                "id": p.id,
+                "label": p.label,
+                "badge": p.badge,
+                "tagline": p.tagline,
+                "config": dict(p.config),
+            }
+            for p in PRESETS
+        ],
+        "modes": [
+            {
+                "id": m.id,
+                "title": m.title,
+                "short_title": m.short_title,
+                "raster": m.raster,
+                "aspect": m.aspect,
+                "pal_only": m.pal_only,
+                "open_gate": m.open_gate,
+                "recommended": m.recommended,
+                "summary": m.summary,
+                "playback_note": m.playback_note,
+            }
+            for m in MODES
+        ],
+        "ff60_engines": [
+            {
+                "id": e.id,
+                "cli_flag": e.cli_flag,
+                "label": e.label,
+                "badge": e.badge,
+                "target_cpu": e.target_cpu,
+                "summary": e.summary,
+                "requires_mode": list(e.requires_mode),
+                "pal_only": e.pal_only,
+                "ntsc_wake_heal_compatible": e.ntsc_wake_heal_compatible,
+                "pal_wake_heal_compatible": e.pal_wake_heal_compatible,
+            }
+            for e in FF60_ENGINES
+        ],
+        "modules": [
+            {
+                "key": mod.key,
+                "cli_flag": mod.cli_flag,
+                "category": mod.category,
+                "label": mod.label,
+                "short_label": mod.short_label,
+                "description": mod.description,
+                "hw_tag": mod.hw_tag,
+                "ram_impact": mod.ram_impact,
+                "open_gate_only": mod.open_gate_only,
+                "step_weight": mod.step_weight,
+                "depends_on": list(mod.depends_on),
+                "default_enabled": mod.default_enabled,
+            }
+            for mod in MODULE_TOGGLES
+        ],
+    }

@@ -1,0 +1,270 @@
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define HOST_TEST 1
+#define UXMB_HOST_HOOK 1
+
+typedef unsigned long long u64;
+typedef unsigned int       u32;
+typedef unsigned short     u16;
+typedef unsigned char      u8;
+
+#include "pixel_shift_block.c"
+
+/* Synthetic Sony libstdc++ std::unordered_map & std::_Rb_tree nodes matching exact appFw.so offsets */
+struct mock_map_node {
+    u64 next;
+    u64 sid;
+    u32 typ;
+    u32 bkid;
+    u16 flg;
+    u16 len;
+    u32 pad;
+    u64 shadow_ptr;
+};
+_Static_assert(offsetof(struct mock_map_node, sid) == 0x08u, "map sid offset");
+_Static_assert(offsetof(struct mock_map_node, typ) == 0x10u, "map typ offset");
+_Static_assert(offsetof(struct mock_map_node, flg) == 0x18u, "map flg offset");
+_Static_assert(offsetof(struct mock_map_node, len) == 0x1au, "map len offset");
+
+struct mock_map_hdr {
+    u64 buckets;
+    u64 bucket_cnt;
+    u64 head;
+    u64 elem_cnt;
+};
+
+struct mock_rb_node {
+    u64 color;
+    u64 parent;
+    u64 left;
+    u64 right;
+    u32 bkid;
+    u32 pad0;
+    u32 sid;
+    u32 pad1;
+    u32 pad2;
+    u32 pad3;
+    u16 pad4;
+    u8  valid;
+    u8  active;
+    u8  tail[28];
+};
+_Static_assert(offsetof(struct mock_rb_node, left)   == 0x10u, "rb left offset");
+_Static_assert(offsetof(struct mock_rb_node, right)  == 0x18u, "rb right offset");
+_Static_assert(offsetof(struct mock_rb_node, sid)    == 0x28u, "rb sid offset");
+_Static_assert(offsetof(struct mock_rb_node, valid)  == 0x3au, "rb valid offset");
+_Static_assert(offsetof(struct mock_rb_node, active) == 0x3bu, "rb active offset");
+
+struct mock_rb_tree {
+    u64 pad0;
+    u64 hdr_color;
+    u64 root;
+    u64 leftmost;
+    u64 rightmost;
+    u64 count;
+};
+
+struct data g_ps_host_data;
+static struct ux_toast_bus g_ux_bus;
+static int g_uxmb_enabled = 0;
+
+volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
+    (void)appfw_base;
+    return g_uxmb_enabled ? &g_ux_bus : NULL;
+}
+static u32 g_sysmode      = 2u; /* Stills */
+static u32 g_rec_stat     = 0u;
+static u32 g_native_avail = 0u;
+static u32 g_native_sets  = 0u;
+static u32 g_native_comms = 0u;
+static u32 g_last_n_val   = 99u;
+static u32 g_last_n_alias = 0u;
+static u32 g_toast_cnt    = 0u;
+static char g_last_toast[64];
+
+static struct mock_map_hdr  g_maps[2];
+static struct mock_map_node g_map_nodes[2][8]; /* 5 PS sids + 3 unrelated bystander sids */
+static struct mock_rb_tree  g_trees[4];
+static struct mock_rb_node  g_rb_nodes[4][7];  /* 5 PS sids + 2 unrelated bystander sids */
+
+static const u32 ALL_MAP_SIDS[8] = { 0x05dau, 0x05dbu, 0x05dcu, 0x05ddu, 0x05deu, 0x08a8u, 0x08a9u, 0x08aau };
+static const u32 ALL_RB_SIDS[7]  = { 0x05dau, 0x05dbu, 0x05dcu, 0x05ddu, 0x08a8u, 0x08a9u, 0x08aau };
+
+static void init_mock_structures(void) {
+    memset(g_maps, 0, sizeof(g_maps));
+    memset(g_map_nodes, 0, sizeof(g_map_nodes));
+    memset(g_trees, 0, sizeof(g_trees));
+    memset(g_rb_nodes, 0, sizeof(g_rb_nodes));
+
+    for (u32 m = 0u; m < 2u; m++) {
+        for (u32 i = 0u; i < 8u; i++) {
+            /* Inject non-zero upper-32-bit heap padding to verify u32 key load (matches appFw.so 0x02e31e48)! */
+            g_map_nodes[m][i].sid  = ((u64)(0xDEADBEE0u + i) << 32) | (u64)ALL_MAP_SIDS[i];
+            g_map_nodes[m][i].typ  = 3u;
+            g_map_nodes[m][i].bkid = 0x1000u + m * 0x100u + i;
+            g_map_nodes[m][i].flg  = 0u;
+            g_map_nodes[m][i].len  = 1u;
+            g_map_nodes[m][i].next = (i + 1u < 8u) ? (u64)(uintptr_t)&g_map_nodes[m][i + 1u] : 0UL;
+        }
+        g_maps[m].head     = (u64)(uintptr_t)&g_map_nodes[m][0];
+        g_maps[m].elem_cnt = 8u;
+    }
+
+    /* Balanced 7-node binary tree: root=3, left=1(0,2), right=5(4,6) */
+    for (u32 t = 0u; t < 4u; t++) {
+        for (u32 i = 0u; i < 7u; i++) {
+            g_rb_nodes[t][i].bkid   = 0x2000u + t * 0x100u + i;
+            g_rb_nodes[t][i].sid    = ALL_RB_SIDS[i];
+            g_rb_nodes[t][i].valid  = 1u;
+            g_rb_nodes[t][i].active = 1u;
+        }
+        g_rb_nodes[t][3].left  = (u64)(uintptr_t)&g_rb_nodes[t][1];
+        g_rb_nodes[t][3].right = (u64)(uintptr_t)&g_rb_nodes[t][5];
+        g_rb_nodes[t][1].left  = (u64)(uintptr_t)&g_rb_nodes[t][0];
+        g_rb_nodes[t][1].right = (u64)(uintptr_t)&g_rb_nodes[t][2];
+        g_rb_nodes[t][5].left  = (u64)(uintptr_t)&g_rb_nodes[t][4];
+        g_rb_nodes[t][5].right = (u64)(uintptr_t)&g_rb_nodes[t][6];
+        g_trees[t].root  = (u64)(uintptr_t)&g_rb_nodes[t][3];
+        g_trees[t].count = 7u;
+    }
+}
+
+u32  host_read_sysmode(void)       { return g_sysmode; }
+u32  host_read_rec_status(void)    { return g_rec_stat; }
+u64  host_get_map_addr(u32 idx)    { return (u64)(uintptr_t)&g_maps[idx]; }
+u64  host_get_tree_addr(u32 idx)   { return (u64)(uintptr_t)&g_trees[idx]; }
+u32  host_call_native_avail(u32 *rb, u32 *cv) {
+    if (rb) *rb = 0x00000000u;
+    if (cv) *cv = (g_last_n_val == 99u) ? 0u : g_last_n_val;
+    return g_native_avail;
+}
+int host_call_native_set(u32 val) {
+    g_native_sets++;
+    g_last_n_val = val;
+    return 1;
+}
+int host_call_native_commit(u32 alias, u32 *out_ret) {
+    g_native_comms++;
+    g_last_n_alias = alias;
+    if (out_ret) *out_ret = 1u;
+    return 1;
+}
+void host_post_toast(const char *msg, u32 accent, u32 dur_ms) {
+    (void)accent; (void)dur_ms;
+    g_toast_cnt++;
+    strncpy(g_last_toast, msg, sizeof(g_last_toast) - 1u);
+    g_last_toast[sizeof(g_last_toast) - 1u] = '\0';
+}
+
+int main(void) {
+    /* 1. Happy path: ps_cond() neutralizes 10/10 map entries + 20/20 RB-tree entries, bystanders untouched! */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    assert(ps_cond() == 1u);
+    assert(g_ps_host_data.neuter_ok == 1u && g_ps_host_data.neuter_err == PS_ERR_OK);
+    assert(g_ps_host_data.map_zeroed == 10u && g_ps_host_data.tree_zeroed == 20u);
+
+    for (u32 m = 0u; m < 2u; m++) {
+        for (u32 i = 0u; i < 8u; i++) {
+            u16 want = is_ps_sid((u32)g_map_nodes[m][i].sid) ? 0u : 1u;
+            assert(g_map_nodes[m][i].len == want);
+        }
+    }
+    for (u32 t = 0u; t < 4u; t++) {
+        for (u32 i = 0u; i < 7u; i++) {
+            u8 want = is_ps_sid(g_rb_nodes[t][i].sid) ? 0u : 1u;
+            assert(g_rb_nodes[t][i].valid == want && g_rb_nodes[t][i].active == want);
+        }
+    }
+
+    /* 2. Availability: enabled in Stills (sm=2, rec=0), greyed out in Movie (sm=3), Playback (sm=4), or REC! */
+    g_sysmode = 2u; g_rec_stat = 0u; g_native_avail = 0u;
+    assert(ps_avail() == 0u);
+    g_native_avail = 1u;
+    assert(ps_avail() == 1u && g_ps_host_data.orig_avail_leaf == 1u);
+    g_native_avail = 0u;
+    g_sysmode = 3u; assert(ps_avail() == 1u);
+    g_sysmode = 4u; assert(ps_avail() == 1u);
+    g_sysmode = 2u; g_rec_stat = 1u; assert(ps_avail() == 1u);
+    g_rec_stat = 0u;
+
+    /* 3. Set & Commit delegate cleanly once neuter_ok == 1 and fire legacy fallback toasts when UXMB absent */
+    g_uxmb_enabled = 0;
+    ps_set(1u);
+    assert(g_native_sets == 1u && g_last_n_val == 1u);
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == 1u && g_last_n_alias == PS_ALIAS_4SHOT);
+    assert(strcmp(g_last_toast, "PIXEL SHIFT * 4-SHOT (0 NVRAM SAFE)") == 0);
+    assert(ps_commit(PS_ALIAS_16SHOT) == 1u && g_native_comms == 2u && g_last_n_alias == PS_ALIAS_16SHOT);
+    assert(strcmp(g_last_toast, "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 0);
+    assert(ps_commit(PS_ALIAS_OFF) == 1u && g_native_comms == 3u && g_last_n_alias == PS_ALIAS_OFF);
+    assert(strcmp(g_last_toast, "PIXEL SHIFT * OFF") == 0);
+
+    /* 4. Fail-closed proof: if a map entry is missing -> neuter_ok == 0, ps_avail() == 1, non-Off set/commit REFUSED, Off STILL allowed! */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    g_map_nodes[1][5].sid = 0x9999u; /* remove 0x8a8 from MR map -> only 9/10 found! */
+    u32 sets_before = g_native_sets, comms_before = g_native_comms;
+    assert(ps_avail() == 1u);
+    assert(g_ps_host_data.neuter_ok == 0u && g_ps_host_data.neuter_err == PS_ERR_MAP_COUNT);
+    ps_set(1u);
+    assert(g_native_sets == sets_before && g_ps_host_data.refused == 1u);
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == comms_before && g_ps_host_data.refused == 2u);
+    assert(strstr(g_last_toast, "NVRAM Guard") != NULL);
+    /* Turning OFF (0 / 992) MUST still be allowed even if guard tripped! */
+    ps_set(0u);
+    assert(g_native_sets == sets_before + 1u);
+    assert(ps_commit(PS_ALIAS_OFF) == 1u && g_native_comms == comms_before + 1u);
+
+    /* 5. Recovery after missing entry restored (fail-closed lock was released for retry!) */
+    g_map_nodes[1][5].sid = 0x08a8u;
+    assert(ps_avail() == 0u && g_ps_host_data.neuter_ok == 1u && g_ps_host_data.map_zeroed == 10u && g_ps_host_data.tree_zeroed == 20u);
+
+    /* 6. Fail-closed on RB-tree mismatch (only 19/20 found) */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    g_rb_nodes[2][4].sid = 0x7777u; /* remove 0x8a8 from tree2 -> 19/20 */
+    assert(ps_avail() == 1u && g_ps_host_data.neuter_ok == 0u && g_ps_host_data.neuter_err == PS_ERR_TREE_COUNT);
+
+    /* 7. Wave 23 UXMB v1 Toast Bus proof (16-shot, 4-shot, Off + direct ux_post_toast_bus!) */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    memset(&g_ux_bus, 0, sizeof(g_ux_bus));
+    init_mock_structures();
+    g_sysmode = 2u; g_rec_stat = 0u; g_native_avail = 0u;
+    g_uxmb_enabled = 1;
+    u32 legacy_before = g_toast_cnt;
+
+    assert(ps_commit(PS_ALIAS_16SHOT) == 1u);
+    assert(g_toast_cnt == legacy_before); /* Legacy mailbox NOT invoked when UXMB succeeded! */
+    assert(g_ps_host_data.toast_sent == 1u);
+    assert(g_ux_bus.magic == UXMB_MAGIC && g_ux_bus.version == UXMB_VERSION && g_ux_bus.write_seq == 1u);
+    assert(g_ux_bus.slots[0].source_id == UX_SRC_PSHIFT && g_ux_bus.slots[0].prio == UX_PRIO_ACTION);
+    assert(g_ux_bus.slots[0].accent == UX_ACCENT_CYAN && g_ux_bus.slots[0].dur_ms == 1500u);
+    assert(g_ux_bus.slots[0].flags == (UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG));
+    assert(strcmp(g_ux_bus.slots[0].text, "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 0);
+
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u);
+    assert(g_ux_bus.write_seq == 2u && g_ux_bus.slots[0].accent == UX_ACCENT_CYAN);
+    assert(strcmp(g_ux_bus.slots[0].text, "PIXEL SHIFT * 4-SHOT (0 NVRAM SAFE)") == 0);
+
+    assert(ps_commit(PS_ALIAS_OFF) == 1u);
+    assert(g_ux_bus.write_seq == 3u && g_ux_bus.slots[0].accent == UX_ACCENT_SLATE);
+    assert(strcmp(g_ux_bus.slots[0].text, "PIXEL SHIFT * OFF") == 0);
+
+    /* Direct ux_post_toast_bus check */
+    struct ux_toast_bus direct_bus;
+    memset(&direct_bus, 0, sizeof(direct_bus));
+    assert(ux_post_toast_bus(&direct_bus, UX_SRC_PSHIFT, UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u,
+                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG,
+                             "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 1);
+    assert(direct_bus.magic == UXMB_MAGIC && direct_bus.write_seq == 1u);
+    assert(strcmp(direct_bus.slots[0].text, "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 0);
+
+    printf("ALL PIXEL_SHIFT v1 UNIT TESTS PASSED (ok=%u, map=%u, tree=%u, legacy_toasts=%u, uxmb_seq=%u)!\n",
+           g_ps_host_data.ok_cnt, g_ps_host_data.map_zeroed, g_ps_host_data.tree_zeroed, g_toast_cnt, g_ux_bus.write_seq);
+    return 0;
+}

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" role="img" aria-labelledby="env-title env-desc">
+  <title id="env-title">IMX710 Positive-Margin Readout Time vs Frame Budget Envelope</title>
+  <desc id="env-desc">Horizontal bar chart comparing IMX710 readout duration T_ro against frame period budgets across Open Gate, Full-Frame 4K 60p, High-FPS 1080p 3:2, and hard silicon ceiling modes.</desc>
+  <rect width="920" height="420" rx="18" fill="#13161d" stroke="#2a303c" stroke-width="1.25"/>
+
+  <text x="32" y="38" fill="#d97a3f" font-family="ui-monospace, monospace" font-size="11" font-weight="700" letter-spacing="1.4">IMX710 72 MHZ SILICON ENVELOPE · READOUT T_RO VS FRAME BUDGET (MS)</text>
+
+  <!-- Legend -->
+  <g transform="translate(540, 24)" font-family="ui-monospace, monospace" font-size="10" fill="#c5cbd3">
+    <rect x="0" y="2" width="10" height="10" rx="2" fill="#10b981"/>
+    <text x="16" y="11">Proven / Go</text>
+    <rect x="108" y="2" width="10" height="10" rx="2" fill="#e0b05c"/>
+    <text x="124" y="11">Conditional R&amp;D</text>
+    <rect x="242" y="2" width="10" height="10" rx="2" fill="#f43f5e"/>
+    <text x="258" y="11">Hard No-Go</text>
+  </g>
+
+  <!-- Scale: x=260 is 0ms, x=860 is 45ms => 13.333 px per ms -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1">
+    <line x1="260" y1="64" x2="260" y2="368"/>
+    <line x1="393" y1="64" x2="393" y2="368"/>
+    <line x1="527" y1="64" x2="527" y2="368"/>
+    <line x1="660" y1="64" x2="660" y2="368"/>
+    <line x1="793" y1="64" x2="793" y2="368"/>
+  </g>
+  <g font-family="ui-monospace, monospace" font-size="10" fill="#8f97a3" text-anchor="middle">
+    <text x="260" y="388">0 ms</text>
+    <text x="393" y="388">10 ms</text>
+    <text x="527" y="388">20 ms</text>
+    <text x="660" y="388">30 ms</text>
+    <text x="793" y="388">40 ms</text>
+  </g>
+
+  <!-- Row 1: FF 3:2 OG 23.98p (33.89 / 41.70 ms) -->
+  <g transform="translate(0, 74)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">4K/5.7K/6.9K 3:2 OG · 23.98p</text>
+    <text x="32" y="30" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">12-bit 7008×4672 · +7.81 ms</text>
+    <rect x="260" y="4" width="556" height="22" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <rect x="260" y="4" width="452" height="22" rx="4" fill="#10b981" fill-opacity="0.85"/>
+    <line x1="816" y1="1" x2="816" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="826" y="19" fill="#34d399" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">33.89 / 41.70</text>
+  </g>
+
+  <!-- Row 2: Gate 2G FF 4K 59.94p (12.41 / 16.68 ms) -->
+  <g transform="translate(0, 122)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">Gate 2G v2 FF 4K · 59.94p</text>
+    <text x="32" y="30" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">11-bit 2×2 3504×2328 · +4.27 ms</text>
+    <rect x="260" y="4" width="222" height="22" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <rect x="260" y="4" width="165" height="22" rx="4" fill="#10b981" fill-opacity="0.85"/>
+    <line x1="482" y1="1" x2="482" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="494" y="19" fill="#34d399" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">12.41 / 16.68 ms</text>
+  </g>
+
+  <!-- Row 3: 1080p 3:2 OG 59.94p (8.52 / 16.68 ms) -->
+  <g transform="translate(0, 170)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">1080p 3:2 OG · 59.94p (W23)</text>
+    <text x="32" y="30" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">11-bit 3×3 2334×1554 · +8.17 ms</text>
+    <rect x="260" y="4" width="222" height="22" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <rect x="260" y="4" width="114" height="22" rx="4" fill="#38bdf8" fill-opacity="0.88"/>
+    <line x1="482" y1="1" x2="482" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="494" y="19" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">8.52 / 16.68 ms · STRONG GO</text>
+  </g>
+
+  <!-- Row 4: 1080p 3:2 OG 100p PAL (8.53 / 10.00 ms) -->
+  <g transform="translate(0, 218)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">1080p 3:2 OG · 100p PAL (W23)</text>
+    <text x="32" y="30" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">11-bit 3×3 ZAF_ALT OK · +1.48 ms</text>
+    <rect x="260" y="4" width="133" height="22" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <rect x="260" y="4" width="114" height="22" rx="4" fill="#38bdf8" fill-opacity="0.88"/>
+    <line x1="393" y1="1" x2="393" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="405" y="19" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">8.53 / 10.00 ms · STRONG GO</text>
+  </g>
+
+  <!-- Row 5: Gate 3 Mode B 28-blk PAL 50p (19.28 / 20.00 ms) -->
+  <g transform="translate(0, 266)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">Mode B 28-Blk 2.40:1 · 50p PAL</text>
+    <text x="32" y="30" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="10">12-bit 7008×2688 · +0.72 ms</text>
+    <rect x="260" y="4" width="267" height="22" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <rect x="260" y="4" width="257" height="22" rx="4" fill="#e0b05c" fill-opacity="0.88"/>
+    <line x1="527" y1="1" x2="527" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="539" y="19" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">19.28 / 20.00 ms · BENCH V-ROI</text>
+  </g>
+
+  <!-- Row 6: 1080p 3:2 @ 119.88p NTSC (8.515 > 8.342 ms HARD NO-GO) -->
+  <g transform="translate(0, 314)">
+    <text x="32" y="16" fill="#f4f1eb" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">1080p 3:2 OG · 119.88p NTSC</text>
+    <text x="32" y="30" fill="#fda4af" font-family="ui-monospace, monospace" font-size="10">H=356 floor · 117.4 fps max · -35L</text>
+    <rect x="260" y="4" width="111" height="22" rx="4" fill="#ffffff" fill-opacity="0.08"/>
+    <rect x="260" y="4" width="114" height="22" rx="4" fill="#f43f5e" fill-opacity="0.9"/>
+    <line x1="371" y1="1" x2="371" y2="29" stroke="#f4f1eb" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="386" y="19" fill="#fb7185" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">8.515 &gt; 8.342 ms · HARD SILICON CEILING</text>
+  </g>
+
+  <text x="32" y="406" fill="#8f97a3" font-family="ui-monospace, monospace" font-size="9.5">Dashed vertical tick = frame period ceiling. All timings verified via concrete ARMv7-R Silicon Oracle (28/28 evaluations).</text>
+</svg>

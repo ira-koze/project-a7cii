@@ -1,0 +1,52 @@
+# Local Python environments and bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Proprietary Sony firmware/update files, unpacked trees, and generated firmware-derived headers
+*.DAT
+*.dat
+*.bin
+*.img
+*.elf
+*.so
+*.o
+*.a
+*.exe
+*.dll
+*.pyd
+*.npz
+*.pdb
+*.ilk
+*.obj
+unpacked/
+unpacked_*/
+extracted/
+firmware*/
+live-dump*/
+a7cii-live-dump*/
+dump-index.jsonl
+camera_private/
+helper_c2/
+expected_*.h
+*_pool.h
+film_rolls_presets.h
+cp_stock880_lzss.h
+og_menu_pool_*.h
+scope_osd_*.h
+
+# Per-camera state and identifiers
+*backup*.bin
+*preset*.bin
+device-info*
+serial*
+
+# Generated analysis output
+feature-property-trace.json
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
