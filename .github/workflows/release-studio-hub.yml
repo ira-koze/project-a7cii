@@ -63,25 +63,26 @@ jobs:
           $env:A7CII_MOD_ROOT = (Get-Location).Path
           $proc = Start-Process -FilePath $exe -ArgumentList "--no-browser", "--port", "18766" -PassThru
           try {
-            @'
-import json, time, urllib.request
-for _ in range(40):
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
-            assert r.status == 200
-            data = json.loads(r.read().decode("utf-8"))
-            assert data["app_version"] == "26.0", data
-        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
-            assert r2.status == 200
-            html = r2.read().decode("utf-8")
-            assert "v26.0" in html
-        print("Live smoke test OK: v26.0")
-        break
-    except Exception:
-        time.sleep(0.25)
-else:
-    raise SystemExit("Timed out waiting for Studio Hub HTTP endpoint")
-'@ | python -B -
+            $pyCode = @(
+              'import json, time, urllib.request'
+              'for _ in range(40):'
+              '    try:'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
+              '            assert r.status == 200'
+              '            data = json.loads(r.read().decode("utf-8"))'
+              '            assert data["app_version"] == "26.0", data'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
+              '            assert r2.status == 200'
+              '            html = r2.read().decode("utf-8")'
+              '            assert "v26.0" in html'
+              '        print("Live smoke test OK: v26.0")'
+              '        break'
+              '    except Exception:'
+              '        time.sleep(0.25)'
+              'else:'
+              '    raise SystemExit("Timed out waiting for Studio Hub HTTP endpoint")'
+            ) -join "`n"
+            $pyCode | python -B -
             if ($LASTEXITCODE -ne 0) { throw "Windows live smoke test failed" }
           } finally {
             if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
@@ -134,19 +135,21 @@ else:
           A7CII_MOD_ROOT="$PWD" "$APP_BIN" --no-browser --port 18766 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
-          python3 -B -c "import json, time, urllib.request
-for _ in range(40):
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:18766/api/status', timeout=2) as r:
-            assert r.status == 200
-            data = json.loads(r.read().decode('utf-8'))
-            assert data['app_version'] == '26.0', data
-        print('macOS live smoke test OK: v26.0')
-        break
-    except Exception:
-        time.sleep(0.25)
-else:
-    raise SystemExit('Timed out waiting for macOS Studio Hub')"
+          python3 -B - <<'PY'
+          import json, time, urllib.request
+          for _ in range(40):
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
+                      assert r.status == 200
+                      data = json.loads(r.read().decode("utf-8"))
+                      assert data["app_version"] == "26.0", data
+                  print("macOS live smoke test OK: v26.0")
+                  break
+              except Exception:
+                  time.sleep(0.25)
+          else:
+              raise SystemExit("Timed out waiting for macOS Studio Hub")
+          PY
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
           trap - EXIT
@@ -193,19 +196,21 @@ else:
           A7CII_MOD_ROOT="$PWD" "$BIN" --no-browser --port 18766 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
-          python3 -B -c "import json, time, urllib.request
-for _ in range(40):
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:18766/api/status', timeout=2) as r:
-            assert r.status == 200
-            data = json.loads(r.read().decode('utf-8'))
-            assert data['app_version'] == '26.0', data
-        print('Linux live smoke test OK: v26.0')
-        break
-    except Exception:
-        time.sleep(0.25)
-else:
-    raise SystemExit('Timed out waiting for Linux Studio Hub')"
+          python3 -B - <<'PY'
+          import json, time, urllib.request
+          for _ in range(40):
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
+                      assert r.status == 200
+                      data = json.loads(r.read().decode("utf-8"))
+                      assert data["app_version"] == "26.0", data
+                  print("Linux live smoke test OK: v26.0")
+                  break
+              except Exception:
+                  time.sleep(0.25)
+          else:
+              raise SystemExit("Timed out waiting for Linux Studio Hub")
+          PY
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
           trap - EXIT
