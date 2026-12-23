@@ -1,0 +1,464 @@
+{
+  "camera": "Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)",
+  "silicon": {
+    "soc": "Sony CXD90057 (BIONZ XR: ARMv7-R CP RTOS + AArch64 Cortex-A53 Linux AP)",
+    "sensor": "Sony IMX710 (33 MP 7008x4672 Exmor R CMOS, RGGB CFA, 30 modes @ 0x00de99d4)",
+    "hdmi_tx_ip_core": "Synopsys DesignWare HDMI 2.0 TX (DWC_hdmi_tx, 32-bit word-aligned stride reg<<2)",
+    "hdmi_tx_mmio_apertures": {
+      "dwc_core_regs": {
+        "base": "0xF1280000",
+        "size": "0x20000",
+        "init_va": "0x0059446c",
+        "struct_va": "0x01b844e8"
+      },
+      "wrapper_ctrl": {
+        "base": "0xF12C0000",
+        "size": "0x00004",
+        "init_va": "0x00c08f60"
+      },
+      "clk_rst_mux": {
+        "base": "0xF1388000",
+        "size": "0x00308",
+        "init_va": "0x00c08f74"
+      },
+      "video_bridge": {
+        "base": "0xF13A1000",
+        "size": "0x00c64",
+        "init_va": "0x00c08f8c"
+      }
+    },
+    "hdmi_phy_i2c_master": {
+      "slave_addr": "0x69",
+      "r_phy_reg_va": "0x00593460",
+      "w_phy_reg_va": "0x00593548",
+      "phy_i2cm_slave_mmio": "0xF128C080 (DWC 0x3020 << 2)",
+      "ih_i2cmphy_stat0_mmio": "0xF1280420 (DWC 0x0108 << 2)"
+    },
+    "linux_ap_hdmi_ownership": {
+      "vmlinux_hdmi_hits": 1,
+      "vmlinux_dispout_hits": 0,
+      "vmlinux_vout_hits": 0,
+      "vmlinux_camhead_hits": 0,
+      "conclusion": "Linux AP kernel has ZERO HDMI TX / DISPOUT / CAMHEAD drivers; CP RTOS (cpapp-b.bin) owns 100% of HDMI TX PHY, VDF/VEF display output, and IMX710/CAMHEAD/DMM hardware."
+    }
+  },
+  "dwc_hdmi_tx_register_map": {
+    "descriptor_table_va_range": [
+      "0x011f45d8",
+      "0x011f64f8"
+    ],
+    "descriptor_count": 649,
+    "distinct_registers": 500,
+    "csc_registers_in_table": 54,
+    "key_registers": {
+      "TX_INVID0": {
+        "dwc": "0x0200",
+        "mmio": "0xF1280800",
+        "desc_va": "0x011f47a8"
+      },
+      "VP_PR_CD": {
+        "dwc": "0x0801",
+        "mmio": "0xF1282004",
+        "desc_va": "0x011f4858",
+        "color_depth_bits_7_4": "0x011f4868"
+      },
+      "VP_REMAP": {
+        "dwc": "0x0803",
+        "mmio": "0xF128200C",
+        "desc_va": "0x011f4898"
+      },
+      "VP_CONF": {
+        "dwc": "0x0804",
+        "mmio": "0xF1282010",
+        "desc_va": "0x011f48b8"
+      },
+      "FC_INVIDCONF": {
+        "dwc": "0x1000",
+        "mmio": "0xF1284000",
+        "desc_va": "0x011f4948"
+      },
+      "FC_AVICONF0": {
+        "dwc": "0x1019",
+        "mmio": "0xF1284064",
+        "desc_va": "0x011f4c28"
+      },
+      "FC_AVICONF1": {
+        "dwc": "0x101A",
+        "mmio": "0xF1284068",
+        "desc_va": "0x011f4c78"
+      },
+      "FC_AVICONF2": {
+        "dwc": "0x101B",
+        "mmio": "0xF128406C",
+        "desc_va": "0x011f4cb8"
+      },
+      "FC_AVIVID": {
+        "dwc": "0x101C",
+        "mmio": "0xF1284070",
+        "desc_va": "0x011f4d08"
+      },
+      "FC_VSDIEEEID0": {
+        "dwc": "0x1029",
+        "mmio": "0xF12840A4",
+        "desc_va": "0x011f4e48",
+        "verified_ouis": {
+          "hdmi_14b_0x011f10a4": "03 0C 00 (0x000C03 HDMI Licensing LLC, FC_VSDSIZE=0x05)",
+          "sony_corp_0x011f1a2c": "46 00 08 (0x080046 Sony Corporation, FC_VSDSIZE=0x1A)"
+        }
+      },
+      "FC_VSDSIZE": {
+        "dwc": "0x102A",
+        "mmio": "0xF12840A8",
+        "desc_va": "0x011f4e58"
+      },
+      "FC_VSDIEEEID1": {
+        "dwc": "0x1030",
+        "mmio": "0xF12840C0",
+        "desc_va": "0x011f4e68"
+      },
+      "FC_VSDIEEEID2": {
+        "dwc": "0x1031",
+        "mmio": "0xF12840C4",
+        "desc_va": "0x011f4e78"
+      },
+      "FC_VSDPAYLOAD0_23": {
+        "dwc": "0x1032..0x1049",
+        "mmio": "0xF12840C8..0xF1284124",
+        "desc_va": "0x011f4e88..0x011f4ff8"
+      },
+      "FC_DATAUTO0": {
+        "dwc": "0x10B3",
+        "mmio": "0xF12842CC",
+        "desc_va": "0x011f56d8"
+      },
+      "FC_DRM_UP": {
+        "dwc": "0x1100",
+        "mmio": "0xF1284400",
+        "desc_va": "0x011f59d8"
+      },
+      "PHY_CONF0": {
+        "dwc": "0x3000",
+        "mmio": "0xF128C000",
+        "desc_va": "0x011f6388"
+      },
+      "CSC_CFG": {
+        "dwc": "0x4100",
+        "mmio": "0xF1290400",
+        "desc_va": "0x011f6a28"
+      },
+      "TX_INVID0_96_mode_breakdown": {
+        "0x01_RGB444_8b": 25,
+        "0x09_YCC420_8b": 11,
+        "0x12_YCC422_12b_VP_REMAP_2": 10,
+        "0x14_YCC422_8b_VP_REMAP_0": 25,
+        "0x16_YCC422_10b_VP_REMAP_1": 25
+      }
+    },
+    "vsif_architecture": {
+      "ioctl_code": "0xC0044810",
+      "ioctl_handler_va": "0x00c062ca",
+      "event_slot": 10,
+      "event_handler_va": "0x00c0734e",
+      "multi_vsif_worker_va": "0x00c0b00c",
+      "multi_vsif_task_str_va": "0x00595628",
+      "hdmictl_set_vsif_va": "0x0022c40e",
+      "supported_cli_modes": [
+        "0 (HDMI_IOCTL_2D -> 0x000000fd)",
+        "1 (HDMI_IOCTL_SONY_2D -> 0x800000fd)"
+      ],
+      "hardware_vsif_payload_writable": true,
+      "note": "Synopsys DWC Frame Composer hardware (0xF12840C8..0xF1284134) supports arbitrary 24-bit IEEE OUI + 24-byte VSIF payloads and 12-bit YCbCr 4:2:2 up to DCI4K/QFHD 60p (17.82 Gbps). The bottleneck blocking HDMI RAW is NOT the Synopsys HDMI TX PHY \u2014 it is the upstream VDF/VEF display-engine gate (0x010f54c4=0x07, bit 4=0), absent CamCore AIF RawOut / RdcImage pipeline, absent DmmCfg RawOut pool, and absent IMX710 Movie RAW sensor modes."
+    }
+  },
+  "vdf_dispout_rawpin_gate": {
+    "vdf_cap_struct_va": "0x010f5488",
+    "vdf_cap_flags_va": "0x010f54c4",
+    "vdf_cap_flags_getter_va": "0x006e5a88",
+    "vdf_cap_flags_stock_value": "0x00000007",
+    "raw_out_capability_bit": "0x10 (bit 4 == 0 on ILCE-7CM2!)",
+    "vdf_set_raw_out_gate_va": "0x006c937a (tst.w r0, #0x10; beq 0x6c9400)",
+    "vdf_set_raw_out_ipc_id": "0x9059000e",
+    "vdf_update_raw_pin_va": "0x006d7b00 -> 0x006d7d90",
+    "vdf_update_raw_pin_ipc_id": "0x90590818",
+    "camcore_aif_rawout_error_str_va": "0x0012d9cc (CamCore: AIF(%d) : func setAif_RawOut Error)",
+    "camcore_rawout_rdcimage_str_va": "0x0012d998 (CamCore: port(%d) typeof(rawOut) must be RdcImage.)",
+    "camcore_rawout_null_aborts": [
+      "0x00492032: FW: p_raw_out_dmm_info NULL err",
+      "0x004920ca: FW: p_read_param->p_raw_out_dmm_info_dfe == NULL",
+      "0x00492af0: FW: p_camlv_raw_out_dmm_info NULL err",
+      "0x004e2fec: FW: DualRec RawOut with L0 Memout is not implemented."
+    ]
+  },
+  "imx710_camhead_dmm_raw_capture": {
+    "sensor_mode_table_va": "0x00de99d4",
+    "total_modes": 30,
+    "stills_14bit_ff_mode": {
+      "idx": 7,
+      "id": "0xa000",
+      "msel": "0x01",
+      "active": "7008x4672",
+      "adc_bits": 14,
+      "cls": 2,
+      "uncomp_16b_mb": 65.48,
+      "packed_14b_mb": 57.3
+    },
+    "stills_12bit_ff_hiplus": {
+      "idx": 8,
+      "id": "0xa100",
+      "msel": "0x02",
+      "active": "7008x4672",
+      "adc_bits": 12,
+      "cls": 2,
+      "uncomp_16b_mb": 65.48,
+      "packed_12b_mb": 49.11
+    },
+    "stills_14bit_apsc_mode": {
+      "idx": 21,
+      "id": "0xa030",
+      "msel": "0x05",
+      "active": "4608x3072",
+      "adc_bits": 14,
+      "cls": 2,
+      "uncomp_16b_mb": 28.31,
+      "packed_14b_mb": 24.77
+    },
+    "stills_12bit_apsc_hiplus": {
+      "idx": 22,
+      "id": "0xa130",
+      "msel": "0x06",
+      "active": "4608x3072",
+      "adc_bits": 12,
+      "cls": 2,
+      "uncomp_16b_mb": 28.31,
+      "packed_12b_mb": 21.23
+    },
+    "lv_2x2_binned_mode": {
+      "idx": 5,
+      "id": "0x5002",
+      "msel": "0x08",
+      "active": "3504x2336",
+      "adc_bits": 11,
+      "cls": 2
+    },
+    "lv_3x3_binned_mode": {
+      "idx": 6,
+      "id": "0x5020",
+      "msel": "0x09",
+      "active": "2334x1558",
+      "adc_bits": 11,
+      "cls": 2
+    },
+    "movie_7k_ff_mode": {
+      "idx": 9,
+      "id": "0x0880",
+      "msel": "0x10",
+      "active": "7008x3942",
+      "adc_bits": 12,
+      "cls": 0,
+      "dual_core": true
+    },
+    "movie_4k_apsc_mode": {
+      "idx": 23,
+      "id": "0x0821",
+      "msel": "0x15",
+      "active": "4608x2592",
+      "adc_bits": 11,
+      "cls": 0,
+      "dual_core": false
+    },
+    "movie_fhd_120p_mode": {
+      "idx": 11,
+      "id": "0x0ae0",
+      "msel": "0x13",
+      "active": "2334x1314",
+      "adc_bits": 11,
+      "cls": 0,
+      "dual_core": false
+    },
+    "dmmcfg_cp_bytes": 43508,
+    "dmmcfg_ap_bytes": 65956,
+    "dmm_unit_table_ram_va": "0x0257d124",
+    "dmm_large_pools_ge_25mib": [
+      {
+        "slot": 529,
+        "ram_va": "0x257fa78",
+        "key": "0x47",
+        "pool_class": 20,
+        "pool_bytes": 349175808,
+        "pool_mib": 333.0
+      },
+      {
+        "slot": 559,
+        "ram_va": "0x257fcd0",
+        "key": "0x12",
+        "pool_class": 20,
+        "pool_bytes": 293601280,
+        "pool_mib": 280.0
+      },
+      {
+        "slot": 566,
+        "ram_va": "0x257fd5c",
+        "key": "0x6fc",
+        "pool_class": 20,
+        "pool_bytes": 293601280,
+        "pool_mib": 280.0
+      },
+      {
+        "slot": 538,
+        "ram_va": "0x257fb2c",
+        "key": "0x712",
+        "pool_class": 20,
+        "pool_bytes": 242221056,
+        "pool_mib": 231.0
+      },
+      {
+        "slot": 604,
+        "ram_va": "0x2580054",
+        "key": "0x3cc",
+        "pool_class": 20,
+        "pool_bytes": 186002432,
+        "pool_mib": 177.39
+      },
+      {
+        "slot": 605,
+        "ram_va": "0x2580068",
+        "key": "0x2ab",
+        "pool_class": 20,
+        "pool_bytes": 157286400,
+        "pool_mib": 150.0
+      },
+      {
+        "slot": 801,
+        "ram_va": "0x2580fb8",
+        "key": "0x6f0",
+        "pool_class": 19,
+        "pool_bytes": 157286400,
+        "pool_mib": 150.0
+      },
+      {
+        "slot": 951,
+        "ram_va": "0x2581b70",
+        "key": "0xf0",
+        "pool_class": 19,
+        "pool_bytes": 157286400,
+        "pool_mib": 150.0
+      },
+      {
+        "slot": 965,
+        "ram_va": "0x2581c88",
+        "key": "0x6a8",
+        "pool_class": 8,
+        "pool_bytes": 157286400,
+        "pool_mib": 150.0
+      },
+      {
+        "slot": 619,
+        "ram_va": "0x2580180",
+        "key": "0x3ca",
+        "pool_class": 20,
+        "pool_bytes": 152448000,
+        "pool_mib": 145.39
+      },
+      {
+        "slot": 553,
+        "ram_va": "0x257fc58",
+        "key": "0x711",
+        "pool_class": 20,
+        "pool_bytes": 146800640,
+        "pool_mib": 140.0
+      },
+      {
+        "slot": 572,
+        "ram_va": "0x257fdd4",
+        "key": "0x6bb",
+        "pool_class": 20,
+        "pool_bytes": 146800640,
+        "pool_mib": 140.0
+      },
+      {
+        "slot": 573,
+        "ram_va": "0x257fde8",
+        "key": "0x713",
+        "pool_class": 20,
+        "pool_bytes": 146800640,
+        "pool_mib": 140.0
+      },
+      {
+        "slot": 600,
+        "ram_va": "0x2580004",
+        "key": "0x2f",
+        "pool_class": 20,
+        "pool_bytes": 134217728,
+        "pool_mib": 128.0
+      },
+      {
+        "slot": 832,
+        "ram_va": "0x2581224",
+        "key": "0x649",
+        "pool_class": 19,
+        "pool_bytes": 127926272,
+        "pool_mib": 122.0
+      },
+      {
+        "slot": 845,
+        "ram_va": "0x2581328",
+        "key": "0x646",
+        "pool_class": 19,
+        "pool_bytes": 127802880,
+        "pool_mib": 121.88
+      },
+      {
+        "slot": 863,
+        "ram_va": "0x2581490",
+        "key": "0x6c3",
+        "pool_class": 19,
+        "pool_bytes": 127802880,
+        "pool_mib": 121.88
+      },
+      {
+        "slot": 978,
+        "ram_va": "0x2581d8c",
+        "key": "0x6a7",
+        "pool_class": 8,
+        "pool_bytes": 125829120,
+        "pool_mib": 120.0
+      },
+      {
+        "slot": 537,
+        "ram_va": "0x257fb18",
+        "key": "0x39",
+        "pool_class": 20,
+        "pool_bytes": 106954752,
+        "pool_mib": 102.0
+      },
+      {
+        "slot": 552,
+        "ram_va": "0x257fc44",
+        "key": "0x3cb",
+        "pool_class": 20,
+        "pool_bytes": 95420416,
+        "pool_mib": 91.0
+      }
+    ],
+    "throughput_budget": {
+      "uhs_ii_v90_sustained_mb_s": 260.0,
+      "stills_hiplus_10fps_14b_uncomp_mb_s": 654.8,
+      "stills_hiplus_10fps_14b_packed_mb_s": 573.0,
+      "stills_hiplus_10fps_12b_packed_mb_s": 491.1,
+      "sustained_33mp_14b_uncomp_fps_on_v90": 3.97,
+      "sustained_apsc_14b_uncomp_fps_on_v90": 9.18,
+      "dng_4k_3_2_14b_24p_uncomp16_mb_s": 471.9,
+      "dng_4k_3_2_14b_24p_packed14_mb_s": 412.9,
+      "dng_2k_3_2_14b_24p_uncomp16_mb_s": 118.0,
+      "dng_1080p_16_9_14b_24p_uncomp16_mb_s": 99.5
+    }
+  },
+  "stock_clean_hdmi_10bit_422": {
+    "hdmi_resolution_leaf": "0x0447 (0x05af57f8)",
+    "hdmi_framerate_leaf": "0x0448 (0x05af0640)",
+    "hdmi_color_depth_leaf": "0x0449 (0x05af5678, supports 10-bit 4:2:2 & 12-bit 4:2:2 PHY modes)",
+    "timecode_output_leaf": "0x044d (0x05aece70, Setting 0x80a -> hdmi_set_tc_output 0x034ec870 -> CP DevHdmiCmdSetTimeCode 0x006dadd8)",
+    "rec_control_leaf": "0x044e (0x05ae6658, Setting 0x80b)",
+    "clean_feed_leaf": "0x0450 (0x05aea780, Setting 0x80d -> HDMI_OUTPUT_SUPER 0x02da0628)"
+  }
+}

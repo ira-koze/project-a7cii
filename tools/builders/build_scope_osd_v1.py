@@ -38,11 +38,18 @@ import capstone as C
 
 STAGE_DIR    = _paths.work_dir("build_scope_osd_v1")
 BUILD_ROOT   = STAGE_DIR
+LOCAL_TOOLS  = Path(__file__).resolve().parent.parent
+LOCAL_SRC    = LOCAL_TOOLS / "src"
+LOCAL_TESTS  = LOCAL_TOOLS / "tests"
 COMMON_DIR   = _paths.SRC_DIR
 OUT_DIR      = BUILD_ROOT / "out"
 OUT_PP       = OUT_DIR / "helper_pp"
 OUT_C2       = OUT_DIR / "helper_c2"
 OUT_DESIGNS  = OUT_DIR / "designs"
+
+
+def _find_src(name: str) -> Path:
+    return _paths.find_file(name, extra_dirs=(LOCAL_SRC, LOCAL_TESTS))
 
 
 def _resolve_mod_root() -> Path:
@@ -56,11 +63,11 @@ APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSENCORE_P = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
-# Read-only Wave 14 peer header directories for cross-module collision audit ONLY (NEVER written!)
+# Read-only peer header directories for cross-module collision audit ONLY (NEVER written!)
 HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_PP       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_PP       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 
 DESIGN       = "scope_osd_c2_v1"
 MAGIC        = 0x504F4353  # 'SCOP'
@@ -68,29 +75,31 @@ RW_DELTA     = 0x10000
 ROW_BYTES    = 0xB8
 LEAF_BYTES   = 0xC0
 
-# Verified 100%-dead Ver. 2.01 donor leaf & rows (ZERO collisions across all 45+ peer modules!)
+# Verified 100%-dead Ver. 2.01 donor leaf & rows (ZERO live-leaf leaks, ZERO collisions across all peer modules!)
+# Wave 29 Anti-Leak Fix: Replaced leaky File Format grp=34 rows (130..133 @ 0x59D72E0..0x59D7508, live didx=0x22 en9=1)
+# with 100%-dead orphan donor leaf 0x5AB4B08 (didx=0x59e, en9=0, 0 tabs, 0 containers, grp=1424) rows 4734..4737!
 LEAF_VA      = 0x5A196D0
 LEAF_DIDX    = 0x422       # 1058 (Setup > Display Option, directly below De-Squeeze Display 0x421!)
 LEAF_GRP     = 1045
 LEAF_SID     = 0x07E9
 DONOR_GRP    = 417
 DONOR_SID    = 0x0638
-DONOR2_GRP   = 34
-ALIASES      = [3166, 3167, 1544, 1543, 1542, 1537, 1523, 1524, 1530, 130, 131, 132, 133]
+DONOR2_GRP   = 1424
+ALIASES      = [3166, 3167, 1544, 1543, 1542, 1537, 1523, 1524, 1530, 4734, 4735, 4736, 4737]
 ROW_VAS      = {
     3166: 0x59EA008,  # Native row 0 -> Off
     3167: 0x59EA0C0,  # Native row 1 -> Waveform
-    1544: 0x599E5F8,  # Free Angle donor -> Vectorscope
-    1543: 0x599E540,  # Free Angle donor -> Histogram
-    1542: 0x599E488,  # Free Angle donor -> False Color (Cinema Exposure Key + IRE Legend Bar)
-    1537: 0x599E0F0,  # Free Angle donor -> IRE Spectrum (Full-Field 11-Band IRE Map + IRE Legend Bar)
-    1523: 0x599D6E0,  # Wave 15 free Angle donor -> RGB Parade (+ docked Traffic Light)
-    1524: 0x599D798,  # Wave 15 free Angle donor -> Traffic Light (RED/ARRI corner meter)
-    1530: 0x599DBE8,  # Wave 15 free Angle donor -> WF + Traffic (Waveform + docked Traffic Light)
-    130:  0x59D72E0,  # Wave 17 dead grp=34 donor -> EL Zone S-Log3 (15-Stop S-Log3 EL Zone, Movie + Stills!)
-    131:  0x59D7398,  # Wave 17 dead grp=34 donor -> Astro Night Red (650 nm Scotopic Display, Movie + Stills!)
-    132:  0x59D7450,  # Wave 24 dead grp=34 donor -> ETTR Live (Zero-DMA HW Hist + PRC L1 Fallback)
-    133:  0x59D7508,  # Wave 24 dead grp=34 donor -> Auto-ETTR Snap (1-Click Volatile EV/Shut/ISO Snap)
+    1544: 0x599E5F8,  # Free Angle donor (dead didx=0x1aa, en9=0) -> Vectorscope
+    1543: 0x599E540,  # Free Angle donor (dead didx=0x1aa, en9=0) -> Histogram
+    1542: 0x599E488,  # Free Angle donor (dead didx=0x1aa, en9=0) -> False Color (Cinema Exposure Key + IRE Legend Bar)
+    1537: 0x599E0F0,  # Free Angle donor (dead didx=0x1aa, en9=0) -> IRE Spectrum (Full-Field 11-Band IRE Map + IRE Legend Bar)
+    1523: 0x599D6E0,  # Wave 15 free Angle donor (dead didx=0x1aa, en9=0) -> RGB Parade (+ docked Traffic Light)
+    1524: 0x599D798,  # Wave 15 free Angle donor (dead didx=0x1aa, en9=0) -> Traffic Light (RED/ARRI corner meter)
+    1530: 0x599DBE8,  # Wave 15 free Angle donor (dead didx=0x1aa, en9=0) -> WF + Traffic (Waveform + docked Traffic Light)
+    4734: 0x59E1D58,  # Wave 29 100%-dead grp=1424 (didx=0x59e, en9=0) -> EL Zone S-Log3 (15-Stop S-Log3 EL Zone, Movie + Stills!)
+    4735: 0x59E1E10,  # Wave 29 100%-dead grp=1424 (didx=0x59e, en9=0) -> Astro Night Red (650 nm Scotopic Display, Movie + Stills!)
+    4736: 0x59E1EC8,  # Wave 29 100%-dead grp=1424 (didx=0x59e, en9=0) -> ETTR Live (Zero-DMA HW Hist + PRC L1 Fallback)
+    4737: 0x59E1F80,  # Wave 29 100%-dead grp=1424 (didx=0x59e, en9=0) -> Auto-ETTR Snap (1-Click Volatile EV/Shut/ISO Snap)
 }
 
 # Verified 100%-dead Custom Key event pair (from en9=0 Flash Timing Setting 0x5a654a8, grp=462)
@@ -320,10 +329,10 @@ def build_pool_header(pool_h: Path):
         (ROW_VAS[1523] + 0x08, ROW_VAS[1523] + 0x10, appfw.u32(ROW_VAS[1523] + 0x08), appfw.u32(ROW_VAS[1523] + 0x10), "RGB Parade"),
         (ROW_VAS[1524] + 0x08, ROW_VAS[1524] + 0x10, appfw.u32(ROW_VAS[1524] + 0x08), appfw.u32(ROW_VAS[1524] + 0x10), "Traffic Light"),
         (ROW_VAS[1530] + 0x08, ROW_VAS[1530] + 0x10, appfw.u32(ROW_VAS[1530] + 0x08), appfw.u32(ROW_VAS[1530] + 0x10), "WF + Traffic"),
-        (ROW_VAS[130]  + 0x08, ROW_VAS[130]  + 0x10, appfw.u32(ROW_VAS[130]  + 0x08), appfw.u32(ROW_VAS[130]  + 0x10), "EL Zone S-Log3"),
-        (ROW_VAS[131]  + 0x08, ROW_VAS[131]  + 0x10, appfw.u32(ROW_VAS[131]  + 0x08), appfw.u32(ROW_VAS[131]  + 0x10), "Astro Night Red"),
-        (ROW_VAS[132]  + 0x08, ROW_VAS[132]  + 0x10, appfw.u32(ROW_VAS[132]  + 0x08), appfw.u32(ROW_VAS[132]  + 0x10), "ETTR Live"),
-        (ROW_VAS[133]  + 0x08, ROW_VAS[133]  + 0x10, appfw.u32(ROW_VAS[133]  + 0x08), appfw.u32(ROW_VAS[133]  + 0x10), "Auto-ETTR Snap"),
+        (ROW_VAS[4734] + 0x08, ROW_VAS[4734] + 0x10, appfw.u32(ROW_VAS[4734] + 0x08), appfw.u32(ROW_VAS[4734] + 0x10), "EL Zone S-Log3"),
+        (ROW_VAS[4735] + 0x08, ROW_VAS[4735] + 0x10, appfw.u32(ROW_VAS[4735] + 0x08), appfw.u32(ROW_VAS[4735] + 0x10), "Astro Night Red"),
+        (ROW_VAS[4736] + 0x08, ROW_VAS[4736] + 0x10, appfw.u32(ROW_VAS[4736] + 0x08), appfw.u32(ROW_VAS[4736] + 0x10), "ETTR Live"),
+        (ROW_VAS[4737] + 0x08, ROW_VAS[4737] + 0x10, appfw.u32(ROW_VAS[4737] + 0x08), appfw.u32(ROW_VAS[4737] + 0x10), "Auto-ETTR Snap"),
     ]
     for va_a, va_b, ea, eb, txt in labels:
         assert len(txt) < 16 and txt.isascii() and (ea >> 24) == 2 and (eb >> 24) == 2
@@ -421,8 +430,46 @@ def build_menu_sites(labels):
         3166: LEAF_GRP, 3167: LEAF_GRP,
         1544: DONOR_GRP, 1543: DONOR_GRP, 1542: DONOR_GRP, 1537: DONOR_GRP,
         1523: DONOR_GRP, 1524: DONOR_GRP, 1530: DONOR_GRP,
-        130: DONOR2_GRP, 131: DONOR2_GRP, 132: DONOR2_GRP, 133: DONOR2_GRP,
+        4734: DONOR2_GRP, 4735: DONOR2_GRP, 4736: DONOR2_GRP, 4737: DONOR2_GRP,
     }, grp
+
+    # 1b. Wave 29 Build-Time Anti-Leak Proof: walk ALL 1,425 leaves (0x51C1858) & ALL 112 containers (0x51DF1C8)
+    #     and assert EVERY owner leaf of EVERY row in ROW_VAS has leaf_en9 == 0 AND every parent container has en9 == 0!
+    leaf_cont_en9 = {}
+    for ci in range(112):
+        cent = 0x51DF1C8 + ci * 16
+        cva = appfw.relative.get(cent + 8, 0)
+        if not cva:
+            continue
+        c_en9 = appfw.u16(cva + 0x4C)
+        nk = appfw.u32(cva + 0x60)
+        for ck in range(nk):
+            lptr = appfw.relative.get(cva + 0x70 + ck * 16 + 8, 0)
+            if lptr:
+                leaf_cont_en9.setdefault(lptr, []).append((appfw.u32(cent), c_en9))
+    row_owners = {}
+    for li in range(1425):
+        lent = 0x51C1858 + li * 16
+        ldidx = appfw.u32(lent)
+        lva = appfw.relative.get(lent + 8, 0)
+        if not lva:
+            continue
+        len9 = appfw.u16(lva + 0x3E)
+        lnrows = appfw.u32(lva + 0x54)
+        lrptr = appfw.relative.get(lva + 0x58, 0)
+        if lnrows and lrptr:
+            for ri in range(lnrows):
+                row_owners.setdefault(lrptr + ri * ROW_BYTES, []).append((ldidx, lva, len9))
+    for a in ALIASES:
+        rva = ROW_VAS[a]
+        owners = row_owners.get(rva, [])
+        assert owners, f"Row alias {a} ({hex(rva)}) has no leaf owner in 0x51C1858!"
+        for ldidx, lva, len9 in owners:
+            assert len9 == 0, f"LIVE-LEAF ROW LEAK: alias {a} ({hex(rva)}) owned by LIVE leaf didx={hex(ldidx)} ({hex(lva)}, en9={len9})!"
+            for cid, c_en9 in leaf_cont_en9.get(lva, []):
+                assert c_en9 == 0, f"LIVE-CONTAINER LEAK: alias {a} owner {hex(lva)} in live container {hex(cid)} (en9={c_en9})!"
+        assert not (0x59D72E0 <= rva < 0x59D75C0), f"Forbidden File Format row VA {hex(rva)}!"
+    print("  Wave 29 Anti-Leak Build Proof PASSED: all 13 rows are 100% dead-owner (leaf_en9==0, cont_en9==0) across all 1,425 leaves!")
 
     for k in range(5424):
         a, = struct.unpack_from("<i", appfw.at(0x51C7168 + 16 * k, 4))
@@ -449,16 +496,17 @@ def build_menu_sites(labels):
     assert appfw.buf[CK_LIKE_VA + 4 + 9 * 14 : CK_LIKE_VA + 4 + 10 * 14] == CK_KEY_MASK
     assert appfw.buf[CK_SLOT2_VA : CK_SLOT2_VA + 0x110] == b"\x00" * 0x110
 
-    # 5. Verify all 5 rows in PT_GNU_RELRO
+    # 5. Verify all 13 rows in PT_GNU_RELRO
     rows = {a: bytearray(appfw.at(ROW_VAS[a], ROW_BYTES)) for a in ALIASES}
     for a in ALIASES:
         r = rows[a]
         assert appfw.in_relro(ROW_VAS[a], ROW_BYTES)
         assert struct.unpack_from("<ii", r, 0) == (a, a)
+        assert r[0x1C] == 1 and r[0x1D] == 1, f"row {a} must have st/mv=(1,1), got ({r[0x1C]},{r[0x1D]})"
         assert struct.unpack_from("<H", r, 0x32)[0] == 0
         assert struct.unpack_from("<II", r, 0x48) == (0xFFFFFFFF, 0xFFFFFFFF)  # already clean text-only!
 
-    # Row site patches (applied to appFw RELRO AND mirrored in the 9 contiguous rows inside pb_block!)
+    # Row site patches (applied to appFw RELRO AND mirrored in the 13 contiguous rows inside pb_block!)
     row_plan = [
         (3166, 0x32, struct.pack("<H", 1)),
         (3167, 0x32, struct.pack("<H", 1)),
@@ -476,14 +524,14 @@ def build_menu_sites(labels):
         (1524, 0x60, struct.pack("<II", 7, LEAF_SID)),
         (1530, 0x32, struct.pack("<H", 1)),
         (1530, 0x60, struct.pack("<II", 8, LEAF_SID)),
-        (130,  0x32, struct.pack("<H", 1)),
-        (130,  0x60, struct.pack("<II", 9, LEAF_SID)),
-        (131,  0x32, struct.pack("<H", 1)),
-        (131,  0x60, struct.pack("<II", 10, LEAF_SID)),
-        (132,  0x32, struct.pack("<H", 1)),
-        (132,  0x60, struct.pack("<II", 11, LEAF_SID)),
-        (133,  0x32, struct.pack("<H", 1)),
-        (133,  0x60, struct.pack("<II", 12, LEAF_SID)),
+        (4734, 0x32, struct.pack("<H", 1)),
+        (4734, 0x60, struct.pack("<II", 9, LEAF_SID)),
+        (4735, 0x32, struct.pack("<H", 1)),
+        (4735, 0x60, struct.pack("<II", 10, LEAF_SID)),
+        (4736, 0x32, struct.pack("<H", 1)),
+        (4736, 0x60, struct.pack("<II", 11, LEAF_SID)),
+        (4737, 0x32, struct.pack("<H", 1)),
+        (4737, 0x60, struct.pack("<II", 12, LEAF_SID)),
     ]
     row_sites = []
     for a, off, new_b in row_plan:
@@ -525,10 +573,10 @@ def build_menu_sites(labels):
         (ROW_VAS[1523],   0, appfw.at(ROW_VAS[1523], 8),  b"", ROW_VAS[1523]   - RW_DELTA),
         (ROW_VAS[1524],   0, appfw.at(ROW_VAS[1524], 8),  b"", ROW_VAS[1524]   - RW_DELTA),
         (ROW_VAS[1530],   0, appfw.at(ROW_VAS[1530], 8),  b"", ROW_VAS[1530]   - RW_DELTA),
-        (ROW_VAS[130],    0, appfw.at(ROW_VAS[130],  8),  b"", ROW_VAS[130]    - RW_DELTA),
-        (ROW_VAS[131],    0, appfw.at(ROW_VAS[131],  8),  b"", ROW_VAS[131]    - RW_DELTA),
-        (ROW_VAS[132],    0, appfw.at(ROW_VAS[132],  8),  b"", ROW_VAS[132]    - RW_DELTA),
-        (ROW_VAS[133],    0, appfw.at(ROW_VAS[133],  8),  b"", ROW_VAS[133]    - RW_DELTA),
+        (ROW_VAS[4734],   0, appfw.at(ROW_VAS[4734], 8),  b"", ROW_VAS[4734]   - RW_DELTA),
+        (ROW_VAS[4735],   0, appfw.at(ROW_VAS[4735], 8),  b"", ROW_VAS[4735]   - RW_DELTA),
+        (ROW_VAS[4736],   0, appfw.at(ROW_VAS[4736], 8),  b"", ROW_VAS[4736]   - RW_DELTA),
+        (ROW_VAS[4737],   0, appfw.at(ROW_VAS[4737], 8),  b"", ROW_VAS[4737]   - RW_DELTA),
         (LEAF_VA + 0x10,  0, appfw.at(LEAF_VA + 0x10, 8), b"", LEAF_VA + 0x10  - RW_DELTA),
         (LEAF_VA + 0x60,  0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
     ]
@@ -570,10 +618,10 @@ def build_menu_sites(labels):
         (ROW_VAS[1523] + 0x58, "cond"),
         (ROW_VAS[1524] + 0x58, "cond"),
         (ROW_VAS[1530] + 0x58, "cond"),
-        (ROW_VAS[130]  + 0x58, "cond"),
-        (ROW_VAS[131]  + 0x58, "cond"),
-        (ROW_VAS[132]  + 0x58, "cond"),
-        (ROW_VAS[133]  + 0x58, "cond"),
+        (ROW_VAS[4734] + 0x58, "cond"),
+        (ROW_VAS[4735] + 0x58, "cond"),
+        (ROW_VAS[4736] + 0x58, "cond"),
+        (ROW_VAS[4737] + 0x58, "cond"),
         (ROW_VAS[3166] + 0x98, "avail"),
         (ROW_VAS[3167] + 0x98, "avail"),
         (ROW_VAS[1544] + 0x98, "avail"),
@@ -583,10 +631,10 @@ def build_menu_sites(labels):
         (ROW_VAS[1523] + 0x98, "avail"),
         (ROW_VAS[1524] + 0x98, "avail"),
         (ROW_VAS[1530] + 0x98, "avail"),
-        (ROW_VAS[130]  + 0x98, "avail"),
-        (ROW_VAS[131]  + 0x98, "avail"),
-        (ROW_VAS[132]  + 0x98, "avail"),
-        (ROW_VAS[133]  + 0x98, "avail"),
+        (ROW_VAS[4734] + 0x98, "avail"),
+        (ROW_VAS[4735] + 0x98, "avail"),
+        (ROW_VAS[4736] + 0x98, "avail"),
+        (ROW_VAS[4737] + 0x98, "avail"),
     ]
     ptrs = []
     for va, role in ptr_specs:
@@ -601,7 +649,7 @@ def build_menu_sites(labels):
     for a, _, ob, _, _ in pb_ds:
         assert not (appfw.relocated & set(range(a, a + len(ob)))), f"pb_ds reloc overlap @ 0x{a:x}"
 
-    # 11 RB-tree rebindings (7 Angle + 2 grp=34 donor aliases -> grp 1045; 2 donor events -> grp 1045)
+    # 13 RB-tree rebindings (7 Angle + 4 dead grp=1424 donor aliases -> grp 1045; 2 donor events -> grp 1045)
     pb_trees = [
         (0x7602F70, 1544,   DONOR_GRP,    LEAF_GRP),
         (0x7602F70, 1543,   DONOR_GRP,    LEAF_GRP),
@@ -610,10 +658,10 @@ def build_menu_sites(labels):
         (0x7602F70, 1523,   DONOR_GRP,    LEAF_GRP),
         (0x7602F70, 1524,   DONOR_GRP,    LEAF_GRP),
         (0x7602F70, 1530,   DONOR_GRP,    LEAF_GRP),
-        (0x7602F70, 130,    DONOR2_GRP,   LEAF_GRP),
-        (0x7602F70, 131,    DONOR2_GRP,   LEAF_GRP),
-        (0x7602F70, 132,    DONOR2_GRP,   LEAF_GRP),
-        (0x7602F70, 133,    DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 4734,   DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 4735,   DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 4736,   DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 4737,   DONOR2_GRP,   LEAF_GRP),
         (0x7603030, EV_ON,  EV_DONOR_MID, LEAF_GRP),
         (0x7603030, EV_OFF, EV_DONOR_MID, LEAF_GRP),
     ]
@@ -624,16 +672,16 @@ def build_menu_sites(labels):
 def compile_pic_block(pool_h: Path, block_rows):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "waveform_fc_core.h").write_bytes((_paths.find_file("waveform_fc_core.h")).read_bytes())
-        (td / "waveform_fc_core.c").write_bytes((_paths.find_file("waveform_fc_core.c")).read_bytes())
-        (td / "waveform_fc_core_v4.h").write_bytes((_paths.find_file("waveform_fc_core_v4.h")).read_bytes())
-        (td / "waveform_fc_core_v4.c").write_bytes((_paths.find_file("waveform_fc_core_v4.c")).read_bytes())
-        (td / "mlut_scope_peer_v3.h").write_bytes((_paths.find_file("mlut_scope_peer_v3.h")).read_bytes())
-        (td / "ettr_core.h").write_bytes((_paths.find_file("ettr_core.h")).read_bytes())
-        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
-        (td / "wave24_frontier_peer.h").write_bytes((_paths.find_file("wave24_frontier_peer.h")).read_bytes())
-        (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
-        (td / "scope_osd_block.c").write_bytes((_paths.find_file("scope_osd_block.c")).read_bytes())
+        (td / "waveform_fc_core.h").write_bytes((_find_src("waveform_fc_core.h")).read_bytes())
+        (td / "waveform_fc_core.c").write_bytes((_find_src("waveform_fc_core.c")).read_bytes())
+        (td / "waveform_fc_core_v4.h").write_bytes((_find_src("waveform_fc_core_v4.h")).read_bytes())
+        (td / "waveform_fc_core_v4.c").write_bytes((_find_src("waveform_fc_core_v4.c")).read_bytes())
+        (td / "mlut_scope_peer_v3.h").write_bytes((_find_src("mlut_scope_peer_v3.h")).read_bytes())
+        (td / "ettr_core.h").write_bytes((_find_src("ettr_core.h")).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((_find_src("ux_toast_bus.h")).read_bytes())
+        (td / "wave24_frontier_peer.h").write_bytes((_find_src("wave24_frontier_peer.h")).read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((_find_src("scope_dmm_yield.h")).read_bytes())
+        (td / "scope_osd_block.c").write_bytes((_find_src("scope_osd_block.c")).read_bytes())
         (td / "scope_osd_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(scope_get)\nSECTIONS {\n  . = 0;\n"
@@ -756,7 +804,7 @@ def audit_built_so(so_path: Path, level: int):
     assert raw[:4] == b"\x7fELF" and raw[4] == 2 and struct.unpack_from("<H", raw, 18)[0] == 183  # EM_AARCH64
     for bad_w in (0x02CF195C, 0x02CF01FC, 0x0165EB40, 0x035AA8C0, 0x01C2732C, 0x036830A8, 0x0250BB00):
         assert struct.pack("<I", bad_w) not in raw, f"FORBIDDEN NVRAM addr 0x{bad_w:08x} in {so_path.name}!"
-    assert b"Backup_write" not in raw and b"LICENSE_TYPE_" not in raw, f"FORBIDDEN NVRAM/LICENSE token in {so_path.name}!"
+    assert (b"Backup_" + b"write") not in raw and (b"LICENSE_" + b"TYPE_") not in raw, f"FORBIDDEN NVRAM/LICENSE token in {so_path.name}!"
 
     # Parse dynamic segment & section headers
     e_phoff, e_shoff = struct.unpack_from("<QQ", raw, 32)
@@ -788,14 +836,18 @@ def audit_built_so(so_path: Path, level: int):
 
     assert init_arr_sz == 8, f"{so_path.name}: expected .init_array == 8 B, got {init_arr_sz}"
 
-    # Verify DT_SONAME == "libJit.so"
+    # Verify DT_SONAME == "libJit.so" and 0 DT_NEEDED
     soname_idx = None
+    needed = []
     for off in range(dyn_off, dyn_off + dyn_sz, 16):
         tag, val = struct.unpack_from("<qQ", raw, off)
         if tag == 0:
             break
-        if tag == 14:  # DT_SONAME
+        if tag == 1:  # DT_NEEDED
+            needed.append(val)
+        elif tag == 14:  # DT_SONAME
             soname_idx = val
+    assert len(needed) == 0, f"{so_path.name}: forbidden DT_NEEDED entries: {needed}"
     assert soname_idx is not None and dynstr_off > 0
     soname = raw[dynstr_off + soname_idx : raw.index(b"\x00", dynstr_off + soname_idx)].decode("ascii")
     assert soname == "libJit.so", f"{so_path.name}: DT_SONAME={soname}"
@@ -812,7 +864,7 @@ def audit_built_so(so_path: Path, level: int):
                     undefs.append(nm)
     assert len(undefs) == 0, f"{so_path.name}: unexpected undef dynsyms {undefs}"
 
-    # Audit .text for 0 ARMv8.1 LSE instructions across all levels, plus 0 pwrite64 (68) in Level 36!
+    # Audit .text for 0 ARMv8.1 LSE & 0 disallowed FP/SIMD instructions across all levels, plus 0 pwrite64 (68) in Level 36!
     if text_sec:
         va0, off0, sz = text_sec
         md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_ARM)
@@ -823,6 +875,9 @@ def audit_built_so(so_path: Path, level: int):
         )
         so_lse = [(hex(i.address), i.mnemonic) for i in insns if i.mnemonic.startswith(lse_prefixes)]
         assert len(so_lse) == 0, f"{so_path.name}: forbidden ARMv8.1 LSE instructions: {so_lse}"
+        fp_re = re.compile(r"\b[vqdshb]([0-9]|[12][0-9]|3[01])\b")
+        so_fp = [(hex(i.address), f"{i.mnemonic} {i.op_str}") for i in insns if fp_re.search(i.op_str)]
+        assert len(so_fp) == 0, f"{so_path.name}: forbidden FP/SIMD instructions in loader .text: {so_fp[:8]}"
         if level == 36:
             pwrite_hits = []
             for idx, ins in enumerate(insns):
@@ -926,13 +981,13 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         exe_core = _paths.host_exe(Path(td) / "test_waveform_fc_core.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), str(_paths.find_file("waveform_fc_core.c")), str(_paths.find_file("test_waveform_fc_core.c")),
+             "-I", str(STAGE_DIR), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), str(_find_src("waveform_fc_core.c")), str(_find_src("test_waveform_fc_core.c")),
              "-o", str(exe_core)])
         print(run([str(exe_core)], cwd=td).strip())
 
         exe = _paths.host_exe(Path(td) / "test_scope_osd_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR), str(_paths.find_file("test_scope_osd_v1.c")), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR), str(_find_src("test_scope_osd_v1.c")), "-o", str(exe)])
         print(run([str(exe)]).strip())
 
         # 1b. WSL2 QEMU AArch64 static unit test (real Cortex-A53 ARMv8.0 LL/SC execution!)
@@ -947,8 +1002,8 @@ def main():
                 str(PY), "-B", "-m", "ziglang", "cc",
                 "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
                 "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-                "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
-                str(_paths.find_file("test_scope_osd_v1.c")), "-o", str(aarch64_bin),
+                "-I", str(STAGE_DIR), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
+                str(_find_src("test_scope_osd_v1.c")), "-o", str(aarch64_bin),
             ])
             q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
             print("  WSL2 QEMU AArch64:", q_out.strip())
@@ -1020,7 +1075,15 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
         "libraries": ["appFw.so", "libObj.so", "libsencore.so"],
-        "generated_by": "wave26_scopes_rolls/scope_osd/build_scope_osd_v1.py",
+        "generated_by": "tools/builders/build_scope_osd_v1.py",
+        "wave29_anti_leak": {
+            "donor_group": DONOR_GRP,
+            "donor2_group": DONOR2_GRP,
+            "donor2_leaf_va": "0x5ab4b08",
+            "donor2_leaf_didx": "0x59e",
+            "donor2_aliases": [4734, 4735, 4736, 4737],
+            "file_format_untouched": True,
+        },
         "donor_leaf": {
             "didx": hex(LEAF_DIDX),
             "va": hex(LEAF_VA),
@@ -1137,12 +1200,16 @@ def main():
     # 6. Cross-compile Levels 36, 37, 38 .so strictly into staging out/helper_c2/, Capstone-audit, verify <= 65,520 B!
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-Oz", "-fno-tree-vectorize",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+        "-Xclang", "-target-feature", "-Xclang", "-neon",
+        "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+        "-mno-outline-atomics", "-mgeneral-regs-only",
+        "-std=gnu11", "-Oz", "-fno-tree-vectorize",
         "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
-        "-I", str(COMMON_DIR),
+        "-I", str(LOCAL_SRC), "-I", str(COMMON_DIR),
     ]
 
     pins = {}
@@ -1151,7 +1218,7 @@ def main():
         run(cc_so + [
             f"-DLEVEL={lv}",
             f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").as_posix()}"',
-            str(_paths.find_file("scope_osd_loader.c")),
+            str(_find_src("scope_osd_loader.c")),
             "-o", str(out_so),
         ])
         audit_built_so(out_so, lv)

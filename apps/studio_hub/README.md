@@ -1,4 +1,4 @@
-# Project a7C II — Cinema Lab Studio Hub (`v28.0`)
+# Project a7C II — Cinema Lab Studio Hub (`v29.0`)
 
 A zero-external-dependency local desktop Mod Manager & App Installer for the **Sony a7C II (`ILCE-7CM2`, Ver. 2.01)** open-source volatile RAM Cinema Lab research suite.
 
@@ -31,14 +31,14 @@ Optional flags:
 - `--no-open` / `--no-browser` — Start the server headlessly without opening a window.
 - `A7CII_MOD_ROOT=/path/to/project-a7cii` — Point Studio Hub at your local `tools/apply_a7cii_suite.py` checkout if launched from another directory.
 
-## Key Capabilities (`v28.0`)
+## Key Capabilities (`v29.0`)
 
 1. **Calm 5-View Dark-Cinema Interface, Workspace Readiness & USB Auto-Restore:**
    - Dedicated views: **Quick Install**, **Custom Modules**, **LUT Lab**, **Post Bridge**, and **Doctor** (plus Safety & Disclaimer).
    - Auto-polls Sony USB states (`054C:0E8A`, `054C:0336`, `054C:096F`, `Offline Sim`) and syncs `PROFILE.JSON` (`0 NAND`) for USB Auto-Restore after battery swaps.
    - **First-Run Workspace Setup Card** verifies upstream tools and compiled `.so` helpers (`250/250` pins) without exposing host paths.
-2. **Modular Mod Configurator & Presets (36 Default-ON Toggles + Wave 28 Lab Modes):**
-   - Adds Wave 28 **14-Bit Multi-Frame RAW NR -> Adobe DNG 1.4 (`raw_stack_c2_v1`, `--no-raw-stack`)**, **2-Group Cinema Lab Hub** (`G01` 13 Video + `G02` 14 Tools = 27 tools, `<= 18`), and opt-in **1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (`--lab-og1080-120p`)**.
+2. **Modular Mod Configurator & Presets (36 Default-ON Toggles + Wave 29 Zero-Leak & CinemaDNG Lab Modes):**
+   - Upgrades **`raw_stack_c2_v1` v2** with **Row #5 `CinemaDNG Seq (14b)`** (`/DCIM/104CDNG/`, 31 DNG 1.4 tags + SMPTE BCD TC), rebuilds `scope_osd` & `ff60p_menu` on dead-owner `0x5AB4B08` (`0` live stock-menu leaks), fixes `og30p_4k`/`scope30p_12b`/`og1080_120p`/`og1080_hfr` (`fr=8/9`, `rec_ff+6=0x101b`, `orig_dp[0x0c]`, live `evffill`), and preserves the overflow-safe **2-Group Cinema Lab Hub** (`G01` 13 + `G02` 14 = 27 tools, `<= 18`).
 3. **Proven "No Battery Pull" Wake-Heal Toggle (default ON; `--no-wake-heal` opt-out):**
    - `52` steps Flagship NTSC/PAL ON / `51` with `--no-wake-heal` / `53` with `--imola-master` / `55` with `--imola-master --bt-mic` / `54` with `--af-spot --no-wake-heal`.
 4. **Live Canvas Spectral LUT Lab (`v28.0`, 11 Recipes, `17³`/`33³`/`65³`) & Post Bridge:**

@@ -1,21 +1,29 @@
 /*
- * og1080_hfr_file_resolver.c — Wave 24 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL libmpr.so resolver
+ * og1080_hfr_file_resolver.c — Wave 29 Fix: 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL libmpr.so resolver
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) libmpr.so RX cave 0x2e4700..0x2e4ab0
  *
+ * Firmware Ver. 2.01 DefStruct::FrameRate (0..11) verified identically across ALL 4 libmpr.so tables:
+ *   - ConvertFrameRateForCodec @ 0x2c3b78 (jump table 0x2e3600; called by SetEncOpenParam @ 0x0d2cec & 0x0d2fcc)
+ *   - ConvertFrameRateToNumerAndDenom @ 0x2c3c5c & ConvertFrameRateToNumer @ 0x2c3d0c
+ *   - MP4TrackMerge @ 0x21f328..0x21f33c (Q16.16 table @ 0x2d5d78):
+ *       0=23.976p, 1=24p, 2=25p, 3=29.97p, 4=50i, 5=50p PAL, 6=59.94i, 7=59.94p NTSC,
+ *       8=100.000p PAL (0x00640000), 9=119.880p NTSC (0x0077e14f), 10=200p, 11=239.76p!
+ *
  * Strict invariants:
- *   - 0 B .data / .bss / .rodata / .got, 0 ADRP/ADR instructions
+ *   - 0 B .data / .bss / .rodata / .got, 0 ADRP/ADR instructions, 0 LSE, 0 FP/SIMD
  *   - Triggers ONLY for HD main stream (comb in {3, 10} or comb==1 non-proxy) at:
- *       fr == 5  (50.00p PAL)
- *       fr == 7  (59.94p NTSC)
- *       fr == 10 (100.00p PAL)
+ *       fr == 5 (50.000p PAL)
+ *       fr == 7 (59.940p NTSC)
+ *       fr == 8 (100.000p PAL)
  *     with sq_mode == 0 and is_sub == 0 -> 1920x1280!
- *   - 119.88p NTSC (fr == 11), 24p/25p/30p/50i/59.94i, 4K, S&Q (sq_mode != 0), and Proxy/Sub stay 100% stock!
+ *   - 119.88p NTSC (fr == 9), 200p/240p (fr == 10/11), 24p/25p/30p/50i/59.94i, 4K, S&Q (sq_mode != 0),
+ *     and Proxy/Sub stay 100% stock!
  *   - elst is NEVER modified (native Imola2 in-camera playback preserved!).
  */
 #include <stdint.h>
 
 static inline int og10_fr_ok(uint32_t fr) {
-    return (fr == 5u) || (fr == 7u) || (fr == 10u); /* 5=50p PAL, 7=59.94p NTSC, 10=100p PAL; NOT 11 (119.88p NTSC)! */
+    return (fr == 5u) || (fr == 7u) || (fr == 8u); /* 5=50p PAL, 7=59.94p NTSC, 8=100p PAL; strictly NOT 9 (119.88p NTSC)! */
 }
 
 static inline int og10_is_proxy_br(uint32_t br_enum) {

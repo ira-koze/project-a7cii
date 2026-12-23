@@ -512,7 +512,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 36 v28.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 36 v29.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)

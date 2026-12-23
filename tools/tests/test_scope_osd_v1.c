@@ -1285,10 +1285,11 @@ int main(void) {
         g_host_state.clear_ticks = 0u;
         CHK(offbmp16_canaries_intact(), "Wave 15 RGBA4444 canaries intact after Modes 6/7/8");
 
-        /* Wave 17 Modes 9 (EL Zone S-Log3, alias 130) & 10 (Astro Night Red, alias 131) in BOTH Movie & Stills! */
+        /* Wave 17/29 Modes 9 (EL Zone S-Log3, dead-owner alias 4734) & 10 (Astro Night Red, alias 4735) in BOTH Movie & Stills! */
         g_mock_prc_cnt = 203u;
         g_sysmode = 3u;
-        CHK(scope_commit(130u) == 1u && g_host_state.mode == WF_MODE_EL_ZONE, "Wave 17 commit EL Zone S-Log3 (130)");
+        CHK(scope_commit(4734u) == 1u && g_host_state.mode == WF_MODE_EL_ZONE && scope_get() == WF_MODE_EL_ZONE,
+            "Wave 17/29 commit EL Zone S-Log3 (dead-owner alias 4734)");
         CHK(scope_worker_step(&wio) == 1 && g_host_state.front_mode == WF_MODE_EL_ZONE,
             "Wave 17 EL Zone captures cleanly in Movie");
         reset_offbmp();
@@ -1297,10 +1298,11 @@ int main(void) {
             region_untouched(0u, 436u, BMP_W, BMP_H),
             "Wave 17 EL Zone blits under Sony HUD + stop legend cleanly");
 
-        /* Astro Night Red (131) in STILLS mode (sm == 2u) even with frozen Movie prc_cnt! */
+        /* Astro Night Red (4735) in STILLS mode (sm == 2u) even with frozen Movie prc_cnt! */
         g_sysmode = 2u;
         g_sid = 0u;
-        CHK(scope_commit(131u) == 1u && g_host_state.mode == WF_MODE_ASTRO_RED, "Wave 17 commit Astro Night Red (131)");
+        CHK(scope_commit(4735u) == 1u && g_host_state.mode == WF_MODE_ASTRO_RED && scope_get() == WF_MODE_ASTRO_RED,
+            "Wave 17/29 commit Astro Night Red (dead-owner alias 4735)");
         u32 cap_stills0 = g_host_state.frames_captured;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.frames_captured == cap_stills0 + 1u &&
             g_host_state.front_mode == WF_MODE_ASTRO_RED && g_host_state.front_h == 240u,
@@ -1428,7 +1430,7 @@ int main(void) {
 
         /* Re-engage Astro Red (#6) then exit via Menu (sid=0x2e1) -> atomic restore! */
         g_embed_lut = 0u;
-        CHK(scope_commit(131u) == 1u && scope_worker_step(&wio) == 1 &&
+        CHK(scope_commit(4735u) == 1u && scope_worker_step(&wio) == 1 &&
             g_host_state.tier_a_active == 1u && g_mock_mlut_id == MLUT_BUILTIN_ASTRORED,
             "Wave 23B Tier A: engages Astro Night Red (#6) 650nm HW IPSX!");
         g_sid = 0x2e1u;
@@ -1457,8 +1459,8 @@ int main(void) {
         g_mock_hwhist[60]  = 8000u;
         g_mock_hwhist[101] = 200u; /* 200 / 8200 = 2.4% > 0.5% -> 99.5th pct lands on bin 101 */
 
-        CHK(scope_commit(132u) == 1u && g_host_state.mode == WF_MODE_ETTR_LIVE,
-            "Wave 24 ETTR: commit ETTR Live (alias 132)");
+        CHK(scope_commit(4736u) == 1u && g_host_state.mode == WF_MODE_ETTR_LIVE && scope_get() == WF_MODE_ETTR_LIVE,
+            "Wave 24/29 ETTR: commit ETTR Live (dead-owner alias 4736)");
         int dmm_e0 = g_dmm_opens, dma_e0 = g_dma_calls;
         CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == dmm_e0 && g_dma_calls == dma_e0,
             "Wave 24 ETTR: zero-DMA HW hist appFw+0x7e8a3c0 uses 0 DMM & 0 DMA!");
@@ -1472,8 +1474,8 @@ int main(void) {
         g_mock_exp_mode = 1u; /* A mode */
         g_mock_exp_comp = 20u;
         g_mock_4048_calls = 0; g_mock_401c_calls = 0; g_mock_4029_calls = 0;
-        CHK(scope_commit(133u) == 1u && g_host_state.mode == WF_MODE_ETTR_SNAP,
-            "Wave 24 ETTR: 1-Click Snap (alias 133) snaps cleanly and stays active for live ETTR");
+        CHK(scope_commit(4737u) == 1u && g_host_state.mode == WF_MODE_ETTR_SNAP && scope_get() == WF_MODE_ETTR_SNAP,
+            "Wave 24/29 ETTR: 1-Click Snap (dead-owner alias 4737) snaps cleanly and stays active for live ETTR");
         CHK(g_mock_4048_calls == 1 && g_mock_4048_last == 25u &&
             g_host_ettr_peer.last_snap_pid == 0x4048u && g_host_ettr_peer.last_delta_3rds == 5 &&
             strstr(g_mock_ettr_toast_msg, "+1.7EV") != NULL,
@@ -1483,14 +1485,14 @@ int main(void) {
         g_mock_exp_mode = 3u; /* M mode */
         g_sysmode = 3u;       /* Movie */
         g_mock_iso_idx = 12u;
-        CHK(scope_commit(133u) == 1u && g_mock_4029_calls == 1 && g_mock_4029_last == 17u &&
+        CHK(scope_commit(4737u) == 1u && g_mock_4029_calls == 1 && g_mock_4029_last == 17u &&
             g_host_ettr_peer.last_snap_pid == 0x4029u,
             "Wave 24 ETTR: M Movie preserves shutter angle and adjusts volatile ISO PID 0x4029 (12+5=17)!");
 
         /* 1-Click Auto-ETTR Snap in M Stills -> adjusts volatile Shutter Drive PID 0x401c! */
         g_sysmode = 2u;       /* Stills */
         g_mock_exp_mode = 3u; /* M mode */
-        CHK(scope_commit(133u) == 1u && g_mock_401c_calls == 1 && g_mock_401c_steps == 5u &&
+        CHK(scope_commit(4737u) == 1u && g_mock_401c_calls == 1 && g_mock_401c_steps == 5u &&
             g_mock_401c_dir == 0u && g_host_ettr_peer.last_snap_pid == 0x401cu,
             "Wave 24 ETTR: M Stills adjusts volatile Shutter Drive PID 0x401c (5 steps slower/brighter)!");
 
@@ -1504,18 +1506,43 @@ int main(void) {
         CHK(scope_worker_step(&wio) == 1 && g_host_ettr_peer.headroom_ev_x10 == -8 &&
             g_host_ettr_peer.clip_pct_x10 >= 90u,
             "Wave 24 ETTR: detects clipping S-Log3 (-0.8 EV, >=9.0% clip)!");
-        CHK(scope_commit(133u) == 1u && g_mock_4048_last == 17u && g_host_ettr_peer.last_delta_3rds == -3,
+        CHK(scope_commit(4737u) == 1u && g_mock_4048_last == 17u && g_host_ettr_peer.last_delta_3rds == -3,
             "Wave 24 ETTR: pulls clipped highlights down safely (-3/3 EV -> idx 17)!");
 
         /* Standby-only REC safety gate: mid-REC Snap MUST refuse with 0 IPC calls! */
         g_rec_status = 2u; /* RECORDING */
         int c48 = g_mock_4048_calls, c1c = g_mock_401c_calls, c29 = g_mock_4029_calls;
         u32 sf0 = g_host_ettr_peer.snap_fail;
-        CHK(scope_commit(133u) == 1u && g_mock_4048_calls == c48 && g_mock_401c_calls == c1c &&
+        CHK(scope_commit(4737u) == 1u && g_mock_4048_calls == c48 && g_mock_401c_calls == c1c &&
             g_mock_4029_calls == c29 && g_host_ettr_peer.snap_fail == sf0 + 1u &&
             strstr(g_mock_ettr_toast_msg, "STANDBY ONLY") != NULL,
             "Wave 24 ETTR SAFETY GATE: mid-REC Snap strictly refused with 0 IPCs!");
         g_rec_status = 0u;
+
+        /* Wave 29 Menu Selection UX & Anti-Leak Regression Proof:
+         *   1. Old leaky File Format aliases (130..133) MUST be rejected cleanly!
+         *   2. All 13 modes (0..12) round-trip set(i) -> get()==i -> commit(alias[i]) -> staged==0 & get()==i!
+         *   3. Switching from drawn Waveform -> Auto-ETTR Snap cleanly wipes prior OSD (ready_seq=0, clear_ticks=2)! */
+        for (u32 old_a = 130u; old_a <= 133u; old_a++) {
+            CHK(scope_commit(old_a) == 0u && g_host_state.last_err == 2u,
+                "Wave 29 Anti-Leak: old File Format alias 130..133 strictly rejected!");
+        }
+        for (u32 m = 0u; m < SCOPE_NMODES; m++) {
+            scope_set(m);
+            CHK(scope_get() == m, "Wave 29 UX: scope_set stages exact index");
+            CHK(scope_commit(SCOPE_ALIASES[m]) == 1u && g_host_state.staged == 0u && scope_get() == m,
+                "Wave 29 UX: commit clears staged and scope_get stays highlighted on exact active index!");
+        }
+        CHK(scope_commit(3167u) == 1u, "Wave 29 UX: select Waveform before Auto-ETTR Snap wipe test");
+        g_host_state.scope_was_drawn = 1u;
+        g_host_state.ready_seq = 7u;
+        g_host_state.clear_ticks = 0u;
+        CHK(scope_commit(4737u) == 1u && g_host_state.mode == WF_MODE_ETTR_SNAP &&
+            scope_get() == WF_MODE_ETTR_SNAP && g_host_state.ready_seq == 0u &&
+            g_host_state.clear_ticks == 2u,
+            "Wave 29 UX: Waveform -> Auto-ETTR Snap wipes prior OSD (clear_ticks=2, ready_seq=0) and highlights row 12!");
+        g_host_state.scope_was_drawn = 0u;
+        g_host_state.clear_ticks = 0u;
 
         /* Safe PRC L1 fallback when HW hist is empty: catches single-channel Red clip in Rec.709! */
         g_mock_hwhist_en = 0;

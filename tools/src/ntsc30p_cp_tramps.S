@@ -1,7 +1,7 @@
 /*
- * ntsc30p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 27 29.97p / 30p Silicon Lab Modules
- *   - NTSC30P_VARIANT_OG4K     (og30p_4k_cp_c2_v1):     3840x2560 @ 29.97p (11-bit 8L MSEL=0x08 NO-ROI, LRC 4336x2438)
- *   - NTSC30P_VARIANT_SCOPE12B (scope30p_12b_cp_c2_v1): 3840x1600 @ 29.97p (12-bit 30-blk V-ROI, LRC 4336x1782 + Aspect 12:5)
+ * ntsc30p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 29 29.97p / 30p Silicon Lab Modules
+ *   - NTSC30P_VARIANT_OG4K     (og30p_4k_cp_c2_v1):     3840x2560 @ 29.97p (11-bit 8L MSEL=0x08 NO-ROI, LRC 4336x2438, rec+6=0x101b, EVF 3:2)
+ *   - NTSC30P_VARIANT_SCOPE12B (scope30p_12b_cp_c2_v1): 3840x1600 @ 29.97p (12-bit 30-blk V-ROI, LRC 4336x1782 + Aspect 12:5, EVF 2.4:1)
  * Linked contiguously inside 0x00c2f400..0x00c2fe20 (strictly < evffill_c2_v1 @ 0x00c2fe30!).
  */
     .syntax unified
@@ -193,8 +193,9 @@ tramp_dfe_ptr:
 
 /* =========================================================================
  * SyncRCCalc (0x004d442c) & Stage-2 Aspect (0x004d4db6, Scope12B only)
- * Active STRICTLY ONLY for NTSC 29.97p 4K (Fr == 2 && is_pal == 0 && size_enum == 3), non-S&Q/TL!
- * PAL 25p (is_pal == 1), NTSC 23.98p (Fr == 3), 59.94p (Fr == 0), HD, S&Q/TL & OFF stay 100% Stock!
+ * Active STRICTLY ONLY for NTSC 29.97p 4K (Fr == 2 && orig_dp[0x0c] == 0 && size_enum == 3), non-S&Q/TL!
+ * Dynamically couples OG_MODE_REG_CP (0x00115780) for evffill_c2_v1 LiveView framing (3:2 / 2.4:1 vs 16:9)!
+ * PAL 25p (orig_dp[0x0c] == 1), NTSC 23.98p (Fr == 3), 59.94p (Fr == 0), HD, S&Q/TL & OFF stay 100% Stock!
  * ========================================================================= */
 .section .text.tramps_hi, "ax", %progbits
 
@@ -228,7 +229,15 @@ tramp_syncrc_n30:
 #else
     movt    r0, #2560
 #endif
+    movs    r1, #1
+    b       2f
 1:
+    movs    r1, #0
+2:
+    push    {r0, r2, r3, ip, lr}
+    mov     r0, r1
+    bl      n30_set_evf_aspect
+    pop     {r0, r2, r3, ip, lr}
     pop     {r1}
     strh.w  r0, [sl, #0x48]
     b.w     sym_syncrc_cont

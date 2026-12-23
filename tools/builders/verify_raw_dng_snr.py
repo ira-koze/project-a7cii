@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """
-verify_raw_dng_snr.py — Independent Python Outside Judge for Wave 28 `raw_stack_c2_v1`.
+verify_raw_dng_snr.py — Independent Python Outside Judge for Wave 29 `raw_stack_c2_v1` v2.
 
-Parses Adobe DNG 1.4 files produced by the compiled ARM64 NEON binary under WSL2 QEMU
-from scratch (zero third-party image libraries!), validates EVERY TIFF 6.0 / DNG 1.4 IFD
-tag, exact byte size, RGGB CFA channel integrity, and measures empirical SNR improvement
-against theoretical `10 * log10(N)` (+6.02 dB @ 4f, +9.03 dB @ 8f, +12.04 dB @ 16f,
-and +9.03 dB @ Handheld 8f Aligned) within +-0.50 dB!
+Parses Adobe DNG 1.4 & CinemaDNG 1.4 files produced by the compiled ARM64 NEON binary
+running under WSL2 QEMU from scratch (zero third-party image libraries!) and validates:
+  1. All 4 RAW NR `.DNG` files (27 strictly sorted DNG 1.4 tags, exact byte size, RGGB
+     CFA phase integrity, empirical SNR gain within +-0.50 dB of theoretical 10*log10(N):
+     +6.02 dB @ 4f, +9.03 dB @ 8f, +12.04 dB @ 16f, +9.03 dB @ Handheld 8f Aligned).
+  2. Multi-frame CinemaDNG 1.4 sequence (`C0001/C0001_000001.DNG .. C0001_000006.DNG` +
+     `C0001/C0001_CDNG.JSON`):
+     - Exact 31 strictly ascending TIFF 6.0 / DNG 1.4 / CinemaDNG IFD0 tags
+     - `0xC62A` (50730) BaselineExposure == [0, 100]
+     - `0xC763` (51043) TimeCodes 8-byte SMPTE ST 12-1 BCD incrementing cleanly frame-by-frame
+       (`00:00:00:00 -> 00:00:00:01 -> ... -> 00:00:00:05`)
+     - `0xC764` (51044) FrameRate == [24000, 1001]
+     - `0xC789` (51081) ReelName == "A001_C0001"
+     - Bit-for-bit lossless 14-bit Bayer pixel fidelity vs source Bayer input (`0` pixel diffs!)
+     - Spec-compliant `C0001_CDNG.JSON` sidecar matching start/end TC and frame count.
 """
 from __future__ import annotations
 
@@ -17,6 +27,7 @@ import struct
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 
 TIFF_TYPES = {
     1: ("BYTE", 1),
@@ -52,13 +63,28 @@ TAG_NAMES = {
     50721: "ColorMatrix1",
     50722: "ColorMatrix2",
     50728: "AsShotNeutral",
+    50730: "BaselineExposure",
     50778: "CalibrationIlluminant1",
     50779: "CalibrationIlluminant2",
     50829: "ActiveArea",
+    51043: "TimeCodes",
+    51044: "FrameRate",
+    51081: "ReelName",
 }
 
 
-def parse_dng(path: Path) -> tuple[dict[int, dict], list[int], int]:
+def decode_smpte_bcd(bcd: list[int]) -> str:
+    assert len(bcd) == 8, f"SMPTE TimeCodes must be 8 bytes, got {len(bcd)}"
+    drop = bool(bcd[0] & 0x40)
+    ff = ((bcd[0] & 0x30) >> 4) * 10 + (bcd[0] & 0x0F)
+    ss = ((bcd[1] & 0x70) >> 4) * 10 + (bcd[1] & 0x0F)
+    mm = ((bcd[2] & 0x70) >> 4) * 10 + (bcd[2] & 0x0F)
+    hh = ((bcd[3] & 0x30) >> 4) * 10 + (bcd[3] & 0x0F)
+    sep = ";" if drop else ":"
+    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:02d}"
+
+
+def parse_dng(path: Path, expected_tags: int = 27) -> tuple[dict[int, dict], list[int], int]:
     data = path.read_bytes()
     assert len(data) >= 16, f"{path.name}: too small ({len(data)} B)"
     assert data[0:2] == b"II", f"{path.name}: not little-endian TIFF ({data[0:2]!r})"
@@ -67,7 +93,7 @@ def parse_dng(path: Path) -> tuple[dict[int, dict], list[int], int]:
     assert ifd0_off + 2 <= len(data), f"{path.name}: IFD0 out of range"
 
     nent, = struct.unpack_from("<H", data, ifd0_off)
-    assert nent == 27, f"{path.name}: expected 27 DNG 1.4 tags, got {nent}"
+    assert nent == expected_tags, f"{path.name}: expected {expected_tags} DNG 1.4 tags, got {nent}"
     end_ifd = ifd0_off + 2 + nent * 12 + 4
     assert end_ifd <= len(data)
 
@@ -116,7 +142,6 @@ def parse_dng(path: Path) -> tuple[dict[int, dict], list[int], int]:
     next_ifd, = struct.unpack_from("<I", data, ifd0_off + 2 + nent * 12)
     assert next_ifd == 0, f"{path.name}: expected next_ifd == 0, got {next_ifd}"
 
-    # Validate EVERY required Adobe DNG 1.4 specification tag!
     w = tags[256]["value"]
     h = tags[257]["value"]
     assert tags[254]["value"] == 0, "NewSubfileType must be 0"
@@ -141,7 +166,6 @@ def parse_dng(path: Path) -> tuple[dict[int, dict], list[int], int]:
     assert tags[50779]["value"] == 21, "CalibrationIlluminant2 must be 21 (D65)"
     assert tags[50829]["value"] == [0, 0, h, w], "ActiveArea must be [0, 0, H, W]"
 
-    # Verify ColorMatrix1 & ColorMatrix2 are non-singular 3x3 matrices
     for cm_tag in (50721, 50722):
         rats = tags[cm_tag]["value"]
         assert len(rats) == 9
@@ -171,14 +195,12 @@ def parse_dng(path: Path) -> tuple[dict[int, dict], list[int], int]:
 def parse_arw_pixels(path: Path, w: int, h: int) -> list[int]:
     data = path.read_bytes()
     assert data[0:2] == b"II"
-    # Synthetic ARW puts pixel strip at offset 512 (exact length = 512 + w*h*2)
     pix_off = len(data) - w * h * 2
     assert pix_off == 512
     return list(struct.unpack_from(f"<{w * h}H", data, pix_off))
 
 
 def compute_noise_rms(img: list[int], truth: list[int], w: int, h: int, margin: int = 0) -> dict:
-    # Evaluate overall and per-RGGB Bayer channel noise RMS + mean bias
     ch_names = ("R", "Gr", "Gb", "B")
     sq_all = 0.0
     n_all = 0
@@ -209,8 +231,77 @@ def compute_noise_rms(img: list[int], truth: list[int], w: int, h: int, margin: 
     return {"rms_all": rms_all, "pixels_evaluated": n_all, "channels": ch_stats}
 
 
+def verify_cinemadng_sequence(seq_dir: Path, w: int, h: int) -> dict:
+    dng_files = sorted(seq_dir.glob("C0001_*.DNG"))
+    assert len(dng_files) == 6, f"Expected 6 CinemaDNG sequence frames in {seq_dir}, got {len(dng_files)}"
+
+    sidecar_p = seq_dir / "C0001_CDNG.JSON"
+    assert sidecar_p.is_file(), f"Missing CinemaDNG sidecar {sidecar_p}"
+    sidecar = json.loads(sidecar_p.read_text(encoding="utf-8"))
+    assert sidecar["format"] == "CinemaDNG 1.4"
+    assert sidecar["clip_id"] == "C0001"
+    assert sidecar["reel_name"] == "A001_C0001"
+    assert sidecar["width"] == w and sidecar["height"] == h
+    assert sidecar["frame_count"] == 6
+    assert sidecar["fps_num"] == 24000 and sidecar["fps_den"] == 1001
+    assert sidecar["start_tc"] == "00:00:00:00"
+    assert sidecar["end_tc"] == "00:00:00:05"
+    assert sidecar["dng_tags"] == 31
+
+    frames_summary = []
+    cdng_ifd_dump = None
+    for idx, df in enumerate(dng_files):
+        tags, pixels, fbytes = parse_dng(df, expected_tags=31)
+        if cdng_ifd_dump is None:
+            cdng_ifd_dump = {str(k): v for k, v in tags.items()}
+
+        assert tags[50730]["type"] == "SRATIONAL" and tags[50730]["value"] == [[0, 100]]
+        assert tags[51043]["type"] == "BYTE" and tags[51043]["count"] == 8
+        tc_bcd = tags[51043]["value"]
+        tc_str = decode_smpte_bcd(tc_bcd)
+        exp_tc = f"00:00:00:{idx:02d}"
+        assert tc_str == exp_tc, f"{df.name}: TimeCodes mismatch ({tc_str} != {exp_tc})"
+        assert tc_bcd[0] == ((idx // 10) << 4) | (idx % 10)
+        assert tags[51044]["type"] == "SRATIONAL" and tags[51044]["value"] == [[24000, 1001]]
+        assert tags[51081]["type"] == "ASCII" and tags[51081]["value"] == "A001_C0001"
+
+        src_raw_p = seq_dir / f"src_{idx + 1:06d}.raw"
+        assert src_raw_p.is_file(), f"Missing source Bayer fixture {src_raw_p}"
+        src_pixels = list(struct.unpack(f"<{w * h}H", src_raw_p.read_bytes()))
+        diffs = sum(1 for a, b in zip(pixels, src_pixels) if a != b)
+        assert diffs == 0, f"{df.name}: NOT bit-for-bit lossless ({diffs} pixel mismatches!)"
+
+        frames_summary.append({
+            "frame": idx + 1,
+            "file": df.name,
+            "file_bytes": fbytes,
+            "dng_tags_valid": len(tags),
+            "timecode": tc_str,
+            "timecode_bcd_hex": bytes(tc_bcd).hex(),
+            "frame_rate": "24000/1001",
+            "reel_name": tags[51081]["value"],
+            "lossless_pixel_diffs": diffs,
+            "pass": True,
+        })
+
+    print(
+        f"  [CinemaDNG PASS] C0001 sequence   | {len(frames_summary)} frames | 31/31 tags | "
+        f"TC {frames_summary[0]['timecode']} -> {frames_summary[-1]['timecode']} @ 24000/1001 | "
+        f"Reel A001_C0001 | 0 pixel diffs (bit-for-bit lossless!)"
+    )
+    return {
+        "clip_id": "C0001",
+        "reel_name": "A001_C0001",
+        "frame_count": len(frames_summary),
+        "all_lossless": True,
+        "sidecar_valid": True,
+        "frames": frames_summary,
+        "cinemadng_1_4_ifd0_dump": cdng_ifd_dump,
+    }
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Independent DNG 1.4 & Empirical SNR Outside Judge")
+    ap = argparse.ArgumentParser(description="Independent DNG 1.4 SNR & CinemaDNG 1.4 Outside Judge")
     ap.add_argument("--fixture-dir", required=True, type=Path)
     ap.add_argument("--report-out", type=Path, default=None)
     args = ap.parse_args()
@@ -236,7 +327,7 @@ def main() -> int:
     ifd_dump = None
     for label, fname, n_frames, margin, expected_db, tol_db in cases:
         fpath = fdir / fname
-        tags, pixels, fbytes = parse_dng(fpath)
+        tags, pixels, fbytes = parse_dng(fpath, expected_tags=27)
         if ifd_dump is None:
             ifd_dump = {str(k): v for k, v in tags.items()}
         stats = compute_noise_rms(pixels, truth, w, h, margin=margin)
@@ -247,7 +338,6 @@ def main() -> int:
             f"{label}: empirical SNR gain {snr_gain_db:+.2f} dB deviates from theoretical "
             f"+{expected_db:.2f} dB by {err_db:+.2f} dB (> +- {tol_db:.2f} dB)!"
         )
-        # Verify zero RGGB channel bias/swap across all 4 Bayer channels
         for ch_nm, cs in stats["channels"].items():
             assert abs(cs["mean_bias_lsb"]) <= 4.0, (
                 f"{label} channel {ch_nm} bias {cs['mean_bias_lsb']} LSB indicates CFA phase corruption!"
@@ -274,18 +364,22 @@ def main() -> int:
             f"Gain {snr_gain_db:+6.2f} dB (theory +{expected_db:.2f} dB, delta {err_db:+.2f} dB)"
         )
 
+    cdng_seq_dir = fdir / "C0001"
+    cdng_report = verify_cinemadng_sequence(cdng_seq_dir, w, h)
+
     report = {
-        "judge": "verify_raw_dng_snr.py",
+        "judge": "verify_raw_dng_snr.py (v29.0)",
         "image_dims": [w, h],
         "baseline_1f_rms_full": round(base_full["rms_all"], 3),
         "all_passed": True,
         "cases": results,
+        "cinemadng_sequence": cdng_report,
         "dng_1_4_ifd0_dump": ifd_dump,
     }
     if args.report_out is not None:
         args.report_out.parent.mkdir(parents=True, exist_ok=True)
         args.report_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print("ALL 4 DNG 1.4 STRUCTURAL & EMPIRICAL SNR GATES PASSED!")
+    print("ALL 4 DNG 1.4 SNR GATES + 6-FRAME CINEMADNG 1.4 SEQUENCE GATES PASSED!")
     return 0
 
 

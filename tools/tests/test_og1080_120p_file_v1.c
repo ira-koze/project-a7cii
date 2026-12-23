@@ -1,6 +1,7 @@
 /*
  * test_og1080_120p_file_v1.c — Exhaustive Host + WSL2 QEMU AArch64 Unit Tests for og1080_120p_file_resolver.c
  * Verifies 100% of (comb 0..15, fr 0..13, br_enum 0..32, sq_mode 0..3, is_sub 0..1) combinations!
+ * Wave 29 Fix: fr == 8 (100.000p PAL) and fr == 9 (119.880p NTSC) ONLY; fr == 10 (200p) & 11 (239.76p) MUST stay stock!
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -37,7 +38,7 @@ int main(void) {
             for (uint32_t br = 0; br <= 32; br++) {
                 for (uint32_t sq = 0; sq <= 3; sq++) {
                     uint32_t got = og12_resolve_track_packed(cid, fr, br, sq);
-                    int want_hit = (sq == 0u) && (fr == 10u || fr == 11u) &&
+                    int want_hit = (sq == 0u) && (fr == 8u || fr == 9u) &&
                                    (cid == 3u || cid == 10u || (cid == 1u && !is_proxy_br(br)));
                     uint32_t exp = want_hit ? ((1280u << 16) | 1920u) : 0u;
                     CHECK(got == exp);
@@ -53,7 +54,7 @@ int main(void) {
                 for (uint32_t sq = 0; sq <= 3; sq++) {
                     uint32_t got = og12_resolve_enc_packed(comb, fr, sub, sq);
                     uint32_t exp = ref_stock_wh(comb);
-                    if (exp != 0u && sub == 0u && sq == 0u && (fr == 10u || fr == 11u) &&
+                    if (exp != 0u && sub == 0u && sq == 0u && (fr == 8u || fr == 9u) &&
                         (comb == 1u || comb == 3u || comb == 10u)) {
                         exp = (1280u << 16) | 1920u;
                     }
@@ -79,7 +80,13 @@ int main(void) {
         }
     }
 
-    printf("test_og1080_120p_file_v1: PASS (%u track checks, %u enc checks, 0 errors)\n",
+    /* Explicit regression assertions for Wave 29 libmpr DefStruct::FrameRate fix */
+    CHECK(og12_resolve_track_packed(3u, 8u,  0u, 0u) == ((1280u << 16) | 1920u)); /* 100p PAL */
+    CHECK(og12_resolve_track_packed(3u, 9u,  0u, 0u) == ((1280u << 16) | 1920u)); /* 119.88p NTSC */
+    CHECK(og12_resolve_track_packed(3u, 10u, 0u, 0u) == 0u);                      /* 200p MUST stay stock */
+    CHECK(og12_resolve_track_packed(3u, 11u, 0u, 0u) == 0u);                      /* 239.76p MUST stay stock */
+
+    printf("test_og1080_120p_file_v1: PASS (%u track checks, %u enc checks, fr=8/9 verified, 0 errors)\n",
            track_checks, enc_checks);
     return 0;
 }

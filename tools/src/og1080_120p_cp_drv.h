@@ -1,5 +1,5 @@
 /*
- * og1080_120p_cp_drv.h — Wave 28 Silicon Limit Breaker: 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL
+ * og1080_120p_cp_drv.h — Wave 29: 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL CP Driver ABI
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin (ARMv7-R Thumb-2, 100% volatile RAM-only)
  *
  * Strictly zero paid commercial license touches, 0 NAND/NVRAM writes, 0 .rodata writes:
@@ -9,11 +9,8 @@
  *       8-lane SLVS-EC (r0111=0, r0652=3, r07d9=0).
  *     * 2134x1422 active (91.4% Full-Frame = 1.094x crop), Single-Core IIF_CAM_A +0x33c H-crop [108..2253],
  *       w_pipe=2176 (34x64), ZPD_OPB=2, LRC 1920x1280 (1.111x oversampled, h_scale=0x11c9, v_scale=0x11c6).
- *     * 100% STOCK 0x0ae0 HMAX/VMAX (ZERO HMAX overclock!):
- *         NTSC 119.88p: H=357.5, V=1680, S3=1582, vtot=1583, T_ro=7.855 ms < 8.342 ms (+0.487 ms / +98L), ZAF_ALT=1647 < 1680 (+33L)!
- *         PAL  100.00p: H=356.436, V=2020, S3=1582, vtot=1583, T_ro=7.832 ms < 10.000 ms (+2.168 ms / +438L), ZAF_ALT=1647 < 2020 (+373L)!
- *     * Strict isolation: 0x0b20 (50p/59.94p/25p/30p HD), 0x0bc0 (24p HD), 4K (0x0880/0x08c0/0x0821),
- *       S35 HD (0x0b21/0x0ae1), S&Q/Time-Lapse, and Force-OFF (0x46460000) stay 100% Stock!
+ *     * Wave 29 LiveView EVF coupling: dynamically drives OG_MODE_REG_CP (0x00115780) = 0x4F470001 (3:2)
+ *       when active in 1080p 100p/120p and clears to 0 (stock 16:9) in all other modes/Stills/OFF.
  */
 #ifndef OG1080_120P_CP_DRV_H
 #define OG1080_120P_CP_DRV_H
@@ -23,6 +20,8 @@
 #define OG12_ADDR_REG           0x00117000u
 #define OG12_REG_ON_MAGIC       0x4F473132u /* 'OG12' armed for 1080p 3:2 @ 119.88p NTSC & 100p PAL */
 #define OG12_REG_OFF_MAGIC      0x46460000u /* Force 100% stock 0x0ae0 16:9 fallback */
+#define OG12_ADDR_EVF_OG_REG    0x00115780u /* evffill_c2_v1 LiveView aspect reg (0=stock 16:9, 0x4F470001=3:2) */
+#define OG12_EVF_MODE_ON        0x4F470001u
 #define OG12_ADDR_CFG           0x00117040u
 #define OG12_ADDR_STATE         0x00117140u
 #define OG12_ADDR_SPI_BASE      0x00117200u /* STATE + 0xc0 (129 B active SPI col) */

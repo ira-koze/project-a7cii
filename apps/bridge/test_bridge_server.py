@@ -153,7 +153,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(data["bridge_version"], "2.8.0")
+        self.assertEqual(data["bridge_version"], "2.9.0")
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
         self.assertEqual(data["cameras"][0]["state"], "mass_storage")
@@ -161,7 +161,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
         status_m, modes = self._req("GET", "/api/modes")
         self.assertEqual(status_m, 200)
-        self.assertEqual(modes["app_version"], "28.0")
+        self.assertEqual(modes["app_version"], "29.0")
         self.assertEqual(modes["target_model"], "ILCE-7CM2")
         self.assertEqual(len(modes["modes"]), 9)
         self.assertEqual(len(modes["modules"]), 36)

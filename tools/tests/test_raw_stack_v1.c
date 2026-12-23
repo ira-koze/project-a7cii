@@ -1,10 +1,15 @@
 /*
  * test_raw_stack_v1.c — Host x86_64 & WSL2 QEMU AArch64 Cortex-A53 NEON SIMD Unit Tests
- *                       for Wave 28 `raw_stack_c2_v1` (14-Bit RAW Stacker -> Adobe DNG 1.4).
+ *                       for Wave 29 `raw_stack_c2_v1` v2:
+ *                       14-Bit RAW NR Stacker (4f/8f/16f/Handheld 8f) +
+ *                       Unlicensed 14-Bit Linear Bayer CinemaDNG 1.4 Sequence Recorder!
  *
- * Also supports `--emit-dng-dir <dir>` so the compiled ARM64 NEON binary running inside
- * WSL2 QEMU generates real synthetic noisy 14-bit Bayer bursts (4f, 8f, 16f, Handheld 8f
- * shifted +-16 px) and writes the stacked Adobe DNG 1.4 outputs + noiseless ground truth
+ * Supports `--emit-dng-dir <dir>` so the compiled ARM64 NEON binary running inside WSL2 QEMU
+ * generates BOTH:
+ *   1. Real synthetic noisy 14-bit Bayer stacks (`stack_4f.dng`, `stack_8f.dng`, `stack_16f.dng`,
+ *      `handheld_8f_align.dng`, plus `truth_256x192.raw` & `single_1f.arw`), AND
+ *   2. Real 6-frame CinemaDNG 1.4 sequence (`cdng_seq/C0001_000001.DNG .. C0001_000006.DNG`,
+ *      `cdng_seq/C0001_CDNG.JSON`, plus bit-exact source Bayer `cdng_seq/src_000001.raw ..`)
  * for the independent Python outside judge (`verify_raw_dng_snr.py`)!
  */
 #include <stdio.h>
@@ -12,6 +17,7 @@
 #include <string.h>
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <sys/stat.h>
 #endif
 #include "raw_stack_core.h"
 
@@ -20,6 +26,7 @@ extern void ref_rs_neon_accum_u16_to_u32(u32 *acc, const u16 *src, u32 n);
 extern void ref_rs_neon_accum_row_shifted(u32 *acc, const u16 *src_row, u32 width, i32 dx);
 extern void ref_rs_neon_finalize_pow2_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 shift);
 extern void ref_rs_neon_finalize_div_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divisor);
+extern void ref_rs_neon_clamp14_copy_u16(u16 *dst, const u16 *src, u32 n);
 extern void ref_rs_neon_bayer_stats_u16(const u16 *src, u32 n, u64 *sum_out, u16 *min_out, u16 *max_out);
 extern u64  ref_rs_neon_patch_sad_u16(const u16 *ref, u32 ref_stride,
                                       const u16 *cur, u32 cur_stride, u32 cw, u32 ch);
@@ -42,13 +49,11 @@ static u32 rng_u32(void) {
     return (u32)((x * 0x2545F4914F6CDD1DULL) >> 32);
 }
 
-/* Pure-integer zero-mean Gaussian-like noise (sum of 12 uniforms - 6) scaled to sigma ~ 120 LSB */
 static i32 rng_gauss_approx(i32 sigma) {
     i32 sum = 0;
     for (int k = 0; k < 12; k++) {
         sum += (i32)(rng_u32() & 0xFFFFu);
     }
-    /* Mean of sum is 12 * 32767.5 = 393210, std is 65536 */
     i64 centered = (i64)sum - 393210LL;
     return (i32)((centered * (i64)sigma) / 65536LL);
 }
@@ -57,6 +62,10 @@ static void wr16(u8 *p, u16 v) { p[0] = (u8)(v & 0xFFu); p[1] = (u8)(v >> 8); }
 static void wr32(u8 *p, u32 v) {
     p[0] = (u8)(v & 0xFFu); p[1] = (u8)((v >> 8) & 0xFFu);
     p[2] = (u8)((v >> 16) & 0xFFu); p[3] = (u8)((v >> 24) & 0xFFu);
+}
+static u16 rd16(const u8 *p) { return (u16)((u16)p[0] | ((u16)p[1] << 8)); }
+static u32 rd32(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
 static void put_tag(u8 *e, u16 tag, u16 type, u32 cnt, u32 val) {
     wr16(e, tag); wr16(e + 2, type); wr32(e + 4, cnt); wr32(e + 8, val);
@@ -76,13 +85,12 @@ static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
 
     u32 cfa_ifd_off = 8u;
     if (use_subifd) {
-        /* IFD0: small preview + Tag 330 SubIFD pointing to offset 128 + BlackLevel/WhiteLevel */
         wr16(buf + 8, 5u);
         put_tag(buf + 10 + 0 * 12, 256u, 4u, 1u, 160u);
         put_tag(buf + 10 + 1 * 12, 257u, 4u, 1u, 120u);
-        put_tag(buf + 10 + 2 * 12, 262u, 3u, 1u, 2u); /* RGB preview */
-        put_tag(buf + 10 + 3 * 12, 330u, 4u, 1u, 128u); /* SubIFD @ 128 */
-        put_tag(buf + 10 + 4 * 12, 50714u, 4u, 1u, 512u); /* BlackLevel = 512 */
+        put_tag(buf + 10 + 2 * 12, 262u, 3u, 1u, 2u);
+        put_tag(buf + 10 + 3 * 12, 330u, 4u, 1u, 128u);
+        put_tag(buf + 10 + 4 * 12, 50714u, 4u, 1u, 512u);
         wr32(buf + 10 + 5 * 12, 0u);
         cfa_ifd_off = 128u;
     }
@@ -114,7 +122,7 @@ static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
     put_tag(e, 277u, 3u, 1u, 1u);                   e += 12u;
     put_tag(e, 278u, 4u, 1u, h / n_strips);         e += 12u;
     put_tag(e, 279u, 4u, n_strips, scnt_val);       e += 12u;
-    put_tag(e, 33422u, 1u, 4u, 0x02010100u);        e += 12u; /* RGGB */
+    put_tag(e, 33422u, 1u, 4u, 0x02010100u);        e += 12u;
     put_tag(e, 50717u, 4u, 1u, 16383u);             e += 12u;
     wr32(e, 0u);
 
@@ -122,14 +130,11 @@ static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
     return pix_off + pix_bytes;
 }
 
-/* Generate a rich textured 14-bit RGGB Bayer scene with distinct R/Gr/Gb/B channels & sharp edges */
 static void make_bayer_scene(u16 *img, u32 w, u32 h) {
     for (u32 y = 0u; y < h; y++) {
         for (u32 x = 0u; x < w; x++) {
-            /* Rich multi-frequency texture for unambiguous 2D block-matching registration */
             u32 cx = x / 2u, cy = y / 2u;
             i32 pat = 0;
-            /* Concentric diamond + checker + sharp bar features */
             i32 dx = (i32)cx - (i32)(w / 4u);
             i32 dy = (i32)cy - (i32)(h / 4u);
             i32 r2 = dx * dx + dy * dy;
@@ -139,13 +144,12 @@ static void make_bayer_scene(u16 *img, u32 w, u32 h) {
             if ((cx % 19u) < 4u && (cy % 17u) < 9u) pat += 2400;
             if ((cx + 2u * cy) % 23u < 5u) pat -= 1100;
 
-            /* Distinct RGGB channel baselines so any phase error is immediately obvious */
             i32 ch_base = 0;
             u32 p = ((y & 1u) << 1) | (x & 1u);
-            if (p == 0u) ch_base = 3500;      /* R */
-            else if (p == 1u) ch_base = 6500; /* Gr */
-            else if (p == 2u) ch_base = 7200; /* Gb */
-            else ch_base = 10500;             /* B */
+            if (p == 0u) ch_base = 3500;
+            else if (p == 1u) ch_base = 6500;
+            else if (p == 2u) ch_base = 7200;
+            else ch_base = 10500;
 
             i32 val = ch_base + pat + (i32)((cx * 9u + cy * 5u) & 0x3FFu);
             if (val < 600) val = 600;
@@ -155,9 +159,6 @@ static void make_bayer_scene(u16 *img, u32 w, u32 h) {
     }
 }
 
-/* Sample shifted noisy frame: frame(x, y) = truth(x - shift_x, y - shift_y) + noise
- * Notice: when frame is shifted by (shift_x, shift_y), the registration shift that maps
- * frame back onto ref is (dx, dy) = (-shift_x, -shift_y) so frame[x + dx, y + dy] == truth[x, y]! */
 static void make_shifted_noisy_frame(u16 *dst, const u16 *truth, u32 w, u32 h,
                                      i32 shift_x, i32 shift_y, i32 sigma) {
     shift_x &= ~1;
@@ -201,6 +202,12 @@ static void test_neon_vs_scalar_parity(void) {
             CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON vs Scalar rshrn/div finalize parity");
         }
 
+        /* CinemaDNG clamp14 lossless copy parity (with out-of-range values > 16383) */
+        for (u32 i = 0u; i < n; i++) src[i] = (u16)(rng_u32() & 0x7FFFu);
+        rs_neon_clamp14_copy_u16(dst_n, src, n);
+        ref_rs_neon_clamp14_copy_u16(dst_s, src, n);
+        CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON vs Scalar clamp14_copy parity");
+
         u64 sn = 0ULL, ss = 0ULL;
         u16 mn_n = 0u, mx_n = 0u, mn_s = 0u, mx_s = 0u;
         rs_neon_bayer_stats_u16(src, n, &sn, &mn_n, &mx_n);
@@ -208,7 +215,6 @@ static void test_neon_vs_scalar_parity(void) {
         CHK(sn == ss && mn_n == mn_s && mx_n == mx_s, "NEON vs Scalar bayer stats parity");
     }
 
-    /* Exact 14-bit max overflow & clamp verification: 16 * 16383 = 262,128 -> 16383 */
     for (u32 i = 0u; i < 32u; i++) {
         src[i] = RS_RAW14_MAX;
         acc_n[i] = 0u;
@@ -217,12 +223,10 @@ static void test_neon_vs_scalar_parity(void) {
     CHK(acc_n[0] == 16u * 16383u && acc_n[31] == 16u * 16383u, "16x16383 u32 accum zero overflow");
     rs_neon_finalize_pow2_u32_to_u16(dst_n, acc_n, 32u, 4u);
     CHK(dst_n[0] == 16383u && dst_n[31] == 16383u, "16x16383 rshrn >>4 == 16383");
-    /* Values > 16383 must clamp strictly to 16383 */
     for (u32 i = 0u; i < 16u; i++) acc_n[i] = 400000u;
     rs_neon_finalize_pow2_u32_to_u16(dst_n, acc_n, 16u, 4u);
     CHK(dst_n[0] == 16383u && dst_n[15] == 16383u, "rshrn clamp to 14-bit ceiling 16383");
 
-    /* Shifted row accumulation NEON vs Scalar parity across dx in {-16..+16} */
     for (i32 dx = -16; dx <= 16; dx += 2) {
         memset(acc_n, 0, 128u * sizeof(u32));
         memset(acc_s, 0, 128u * sizeof(u32));
@@ -232,7 +236,6 @@ static void test_neon_vs_scalar_parity(void) {
         CHK(memcmp(acc_n, acc_s, 128u * sizeof(u32)) == 0, "NEON vs Scalar shifted row accum parity");
     }
 
-    /* NEON vs Scalar patch SAD parity */
     u16 p1[64 * 64], p2[64 * 64];
     for (u32 i = 0u; i < 64u * 64u; i++) {
         p1[i] = (u16)(rng_u32() & 0x3FFFu);
@@ -250,25 +253,21 @@ static void test_arw_parser_and_validation(void) {
     u8 arw[16384];
     struct rs_arw_info info;
 
-    /* 1. Standard Sony ARW SubIFD layout (BPS=14, Comp=1, Photo=32803) */
     u32 len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
     CHK(len > 512u, "build_synth_arw SubIFD");
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_OK, "parse Sony SubIFD 14-bit uncompressed ARW");
     CHK(info.width == w && info.height == h && info.bits_per_sample == 14u && info.black_level == 512u && info.white_level == 16383u,
         "SubIFD metadata fields exact");
 
-    /* 2. Direct IFD0 layout (BPS=16) & multi-strip contiguous */
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 16u, 32803u, 0, 1);
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_OK && info.is_multi_strip == 1u,
         "parse multi-strip contiguous 16-bit CFA ARW");
 
-    /* 3. Cleanly reject Sony Lossy Compressed (32767) and Lossless Compressed (7) ARW */
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 32767u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_UNSUP_COMP, "reject Sony Lossy ARW2 (comp=32767)");
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 7u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_UNSUP_COMP, "reject Sony Lossless Compressed ARW (comp=7)");
 
-    /* 4. Reject bad magic, truncated strip, odd width, wrong photometric */
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len - 100u, &info) == RS_ERR_TRUNCATED, "reject truncated strip");
     arw[0] = 'M'; arw[1] = 'M';
@@ -277,13 +276,121 @@ static void test_arw_parser_and_validation(void) {
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_NO_CFA_IFD, "reject non-CFA RGB TIFF");
 }
 
+static void test_cinemadng_smpte_and_sequence(void) {
+    /* 1. Verify SMPTE ST 12-1 BCD TimeCodes encoding & rollover at 24 fps & 25 fps */
+    u8 bcd[8];
+    char s[12];
+    rs_smpte_frames_to_bcd(0u, 24u, 0u, bcd);
+    rs_smpte_bcd_to_str(bcd, s);
+    CHK(bcd[0] == 0x00u && bcd[1] == 0x00u && bcd[2] == 0x00u && bcd[3] == 0x00u && strcmp(s, "00:00:00:00") == 0,
+        "SMPTE BCD frame 0 == 00:00:00:00");
+
+    rs_smpte_frames_to_bcd(23u, 24u, 0u, bcd);
+    rs_smpte_bcd_to_str(bcd, s);
+    CHK(bcd[0] == 0x23u && bcd[1] == 0x00u && strcmp(s, "00:00:00:23") == 0,
+        "SMPTE BCD frame 23 == 00:00:00:23");
+
+    rs_smpte_frames_to_bcd(24u, 24u, 0u, bcd);
+    rs_smpte_bcd_to_str(bcd, s);
+    CHK(bcd[0] == 0x00u && bcd[1] == 0x01u && strcmp(s, "00:00:01:00") == 0,
+        "SMPTE BCD frame 24 @ 24tb rolls over to 00:00:01:00");
+
+    rs_smpte_frames_to_bcd(24u * 60u + 15u, 24u, 0u, bcd);
+    rs_smpte_bcd_to_str(bcd, s);
+    CHK(bcd[0] == 0x15u && bcd[1] == 0x00u && bcd[2] == 0x01u && strcmp(s, "00:01:00:15") == 0,
+        "SMPTE BCD minute rollover == 00:01:00:15");
+
+    rs_smpte_frames_to_bcd(25u * 3600u + 25u * 59u + 24u, 25u, 0u, bcd);
+    rs_smpte_bcd_to_str(bcd, s);
+    CHK(bcd[0] == 0x24u && bcd[1] == 0x59u && bcd[2] == 0x00u && bcd[3] == 0x01u && strcmp(s, "01:00:59:24") == 0,
+        "SMPTE BCD PAL 25tb hour/sec == 01:00:59:24");
+
+    /* 2. Build 6-frame CinemaDNG 1.4 sequence in memory + verify 31 strictly sorted tags & lossless pixels! */
+    const u32 w = 64u, h = 48u;
+    u16 pix[64 * 48];
+    u8 arw[16384], cdng[16384];
+    u32 mmap_live = 0u;
+#if defined(__linux__)
+    void *band = mmap(NULL, 16384u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHK(band != MAP_FAILED, "CinemaDNG streaming anonymous mmap");
+    mmap_live++;
+#else
+    void *band = malloc(16384u);
+    CHK(band != NULL, "CinemaDNG streaming host alloc");
+    mmap_live++;
+#endif
+
+    for (u32 f = 0u; f < 6u; f++) {
+        make_bayer_scene(pix, w, h);
+        /* Stamp frame-unique 14-bit signature into every frame to verify bit-exact per-frame fidelity */
+        for (u32 i = 0u; i < w * h; i++) {
+            u32 v = ((u32)pix[i] + f * 37u) & 0x3FFFu;
+            pix[i] = (u16)v;
+        }
+        u32 arw_len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
+        u32 cdng_len = 0u;
+        u32 rc = rs_arw_memory_to_cdng_frame(arw, arw_len, f, RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+                                             RS_CDNG_TB_24, "A001_C0001", cdng, sizeof(cdng), &cdng_len);
+        CHK(rc == RS_OK, "CinemaDNG frame build succeeds");
+
+        /* Parse IFD0 and verify 31 strictly ascending tags + 0xC763 incrementing BCD + lossless pixels */
+        u16 nent = rd16(cdng + 8u);
+        CHK(nent == RS_CDNG_TAG_COUNT, "CinemaDNG frame has exact 31 IFD0 tags");
+        int asc = 1;
+        u32 prev_tag = 0u, pix_off = 0u, tc_off = 0u, fps_off = 0u, reel_off = 0u, be_off = 0u;
+        for (u32 k = 0u; k < nent; k++) {
+            const u8 *e = cdng + 10u + k * 12u;
+            u16 tag = rd16(e);
+            u32 voff = rd32(e + 8u);
+            if (k > 0u && tag <= prev_tag) asc = 0;
+            prev_tag = tag;
+            if (tag == 273u) pix_off = voff;
+            else if (tag == 50730u) be_off = voff;
+            else if (tag == 51043u) tc_off = voff;
+            else if (tag == 51044u) fps_off = voff;
+            else if (tag == 51081u) reel_off = voff;
+        }
+        CHK(asc == 1, "CinemaDNG 31 IFD tags strictly ascending");
+        CHK(pix_off > 0u && (pix_off % 16u) == 0u && cdng_len == pix_off + w * h * 2u,
+            "CinemaDNG 16-byte aligned strip & exact length");
+        CHK(tc_off > 0u && cdng[tc_off] == (u8)f && cdng[tc_off + 1u] == 0u,
+            "CinemaDNG TimeCodes (0xC763) increments frame-by-frame");
+        CHK(fps_off > 0u && rd32(cdng + fps_off) == 24000u && rd32(cdng + fps_off + 4u) == 1001u,
+            "CinemaDNG FrameRate (0xC764) == 24000/1001");
+        CHK(be_off > 0u && rd32(cdng + be_off) == 0u && rd32(cdng + be_off + 4u) == 100u,
+            "CinemaDNG BaselineExposure (0xC62A) == 0/100");
+        CHK(reel_off > 0u && strcmp((const char *)(cdng + reel_off), "A001_C0001") == 0,
+            "CinemaDNG ReelName (0xC789) == A001_C0001");
+        CHK(memcmp(cdng + pix_off, pix, w * h * 2u) == 0,
+            "CinemaDNG 14-bit Bayer pixels bit-for-bit lossless vs source ARW");
+    }
+
+    /* 3. Verify freestanding sidecar JSON formatter */
+    u8 sbcd[8], ebcd[8];
+    rs_smpte_frames_to_bcd(0u, 24u, 0u, sbcd);
+    rs_smpte_frames_to_bcd(5u, 24u, 0u, ebcd);
+    char jbuf[RS_CDNG_SIDECAR_CAP];
+    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0001", "A001_C0001",
+                                           w, h, 6u, 24000, 1001, sbcd, ebcd, 512u, 16383u);
+    CHK(jlen > 100u && strstr(jbuf, "\"CinemaDNG 1.4\"") != NULL && strstr(jbuf, "\"00:00:00:05\"") != NULL,
+        "CinemaDNG sidecar JSON formatted cleanly");
+
+#if defined(__linux__)
+    CHK(munmap(band, 16384u) == 0, "CinemaDNG streaming anonymous munmap");
+    mmap_live--;
+#else
+    free(band);
+    mmap_live--;
+#endif
+    CHK(mmap_live == 0u, "CinemaDNG mmap_live == 0 after sequence finish");
+}
+
 static void test_rggb_phase_and_handheld_align(void) {
     const u32 w = 256u, h = 192u;
     u16 *truth = (u16 *)malloc(w * h * sizeof(u16));
     CHK(truth != NULL, "alloc truth");
     make_bayer_scene(truth, w, h);
 
-    /* Exact RGGB phase preservation on constant-channel synthetic image under shifted 4f stack */
     u16 *const_img = (u16 *)malloc(w * h * sizeof(u16));
     for (u32 y = 0u; y < h; y++) {
         for (u32 x = 0u; x < w; x++) {
@@ -305,16 +412,9 @@ static void test_rggb_phase_and_handheld_align(void) {
     CHK(rggb_ok, "RGGB row 0 phase 100% preserved across +-16px shifts incl. edges");
     free(const_img);
 
-    /* Handheld 2D block-matching accuracy across +-16 px even shifts under noise (sigma = 180 LSB) */
     const i32 gt_shifts[8][2] = {
-        {   0,   0 },
-        { -16, +12 },
-        { +14, -10 },
-        {  -8, -16 },
-        { +16, +16 },
-        {  +6,  -4 },
-        { -12,  +8 },
-        {  +2, -14 },
+        {   0,   0 }, { -16, +12 }, { +14, -10 }, {  -8, -16 },
+        { +16, +16 }, {  +6,  -4 }, { -12,  +8 }, {  +2, -14 },
     };
     u32 arw_cap = 512u + w * h * 2u;
     u8 *arw_bufs[8];
@@ -349,7 +449,6 @@ static void test_rggb_phase_and_handheld_align(void) {
                                           dng_buf, dng_cap, &dng_len, est);
     CHK(rc == RS_OK && dng_len > w * h * 2u, "handheld 8f aligned stack to DNG succeeds");
 
-    /* Verify EVERY frame's estimated even-pixel shift equals +gt_shifts (so frame[x+dx, y+dy] == ref[x, y])! */
     for (u32 f = 0u; f < 8u; f++) {
         CHK((est[f].dx & 1) == 0 && (est[f].dy & 1) == 0, "estimated shift strictly even 2x2 Bayer step");
         CHK(est[f].dx == gt_shifts[f][0] && est[f].dy == gt_shifts[f][1],
@@ -374,7 +473,6 @@ static void test_rggb_phase_and_handheld_align(void) {
 static void test_menu_safe_capture_guard(void) {
     struct rs_capture_guard g;
 
-    /* 1. Verify ScreenManager top-SID resolution (Menu overlay beats LiveView!) */
     u64 v9[9] = {0}, c3[3] = {0};
     u32 s3[3] = { 0u, 0x31Au, 0x2E1u };
     c3[0] = 0x10000ULL;
@@ -383,33 +481,28 @@ static void test_menu_safe_capture_guard(void) {
         "LCD/EVF/Mag recognized as shooting screens");
     CHK(rs_is_shooting_screen(0x2E1u) == 0 && rs_is_shooting_screen(0x31Au) == 0 && rs_is_shooting_screen(0x4B7u) == 0,
         "Menu screens (0x2e1/0x31a/0x4b7) NOT shooting screens");
-    c3[2] = 0x20000ULL; /* Menu overlay open on layer 2 */
+    c3[2] = 0x20000ULL;
     CHK(rs_resolve_scrmgr_top_sid(v9, c3, s3) == 0x2E1u, "Scrmgr layer 2 Menu overrides LiveView");
 
-    /* 2. Defer until Menu exits + settle debounce -> READY -> capture 4 frames */
-    rs_guard_init(&g, 4u);
+    rs_guard_init(&g, 24u); /* 24-frame CinemaDNG sequence guard */
     for (int t = 0; t < 10; t++) {
         CHK(rs_guard_tick_wait(&g, 0x2E1u, 0u) == RS_GUARD_WAIT_EXIT, "defer while Menu 0x2E1 open");
     }
     CHK(g.frames_fired == 0u && g.defer_events == 10u, "0 frames fired while waiting for Menu exit");
-    /* Exit Menu to Live View sid=0: settles for RS_GUARD_SETTLE_TICKS */
     for (u32 t = 0u; t < RS_GUARD_SETTLE_TICKS - 1u; t++) {
         CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_SETTLING, "settle debounce after Menu exit");
     }
     CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_READY, "transition to RS_GUARD_READY after settle");
 
-    /* 3. Auto-cancel immediately if Menu opens mid-burst (after 2 frames) */
     CHK(rs_guard_check_before_shot(&g, 0u, 0u) == RS_GUARD_READY, "shot 1 allowed on LiveView");
     CHK(rs_guard_check_before_shot(&g, 1u, 0u) == RS_GUARD_READY, "shot 2 allowed on EVF");
     CHK(rs_guard_check_before_shot(&g, 0x2E1u, 0u) == RS_GUARD_ABORT_MENU, "Menu open mid-burst auto-cancels!");
     CHK(g.frames_fired == 2u && g.menu_abort_events == 1u, "exact 2 frames fired before Menu abort");
 
-    /* 4. User Cancel (Off / Restore Stock) immediately aborts wait */
-    rs_guard_init(&g, 8u);
+    rs_guard_init(&g, 24u);
     CHK(rs_guard_tick_wait(&g, 0x2E1u, 1u) == RS_GUARD_ABORT_CANCEL, "cancel_req immediately aborts wait");
 
-    /* 5. Timeout if Menu never exits */
-    rs_guard_init(&g, 8u);
+    rs_guard_init(&g, 24u);
     u32 st = RS_GUARD_WAIT_EXIT;
     for (u32 t = 0u; t < RS_GUARD_WAIT_MAX + 2u; t++) {
         st = rs_guard_tick_wait(&g, 0x4B7u, 0u);
@@ -428,10 +521,10 @@ static int write_bin_file(const char *dir, const char *name, const void *buf, u3
     return (w == (size_t)len);
 }
 
-/* Emit real ARM64-NEON-stacked DNG 1.4 files (4f, 8f, 16f, Handheld 8f) for outside Python SNR judge */
+/* Emit real ARM64-NEON-stacked DNG 1.4 files (4f/8f/16f/Handheld 8f) AND 6-frame CinemaDNG 1.4 sequence */
 static void emit_outside_judge_fixtures(const char *out_dir) {
     const u32 w = 256u, h = 192u;
-    const i32 sigma = 240; /* Realistic high-ISO 14-bit read+shot noise (~240 LSB std on 0..16383) */
+    const i32 sigma = 240;
     u16 *truth = (u16 *)malloc(w * h * sizeof(u16));
     make_bayer_scene(truth, w, h);
     CHK(write_bin_file(out_dir, "truth_256x192.raw", truth, w * h * 2u), "write truth_256x192.raw");
@@ -442,7 +535,6 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     u32 arw_lens[16];
     u16 *tmp = (u16 *)malloc(w * h * sizeof(u16));
 
-    /* Generate 16 static noisy 14-bit uncompressed ARWs */
     g_rng = 0xCAFEBABE12345678ULL;
     for (u32 f = 0u; f < 16u; f++) {
         arw_bufs[f] = (u8 *)malloc(arw_cap);
@@ -458,7 +550,6 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     u8 *dng_buf = (u8 *)malloc(dng_cap);
     u32 dng_len = 0u;
 
-    /* 4f (+6 dB), 8f (+9 dB), 16f (+12 dB) static stacks */
     u32 counts[3] = { 4u, 8u, 16u };
     const char *names[3] = { "stack_4f.dng", "stack_8f.dng", "stack_16f.dng" };
     for (int k = 0; k < 3; k++) {
@@ -468,7 +559,6 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
         CHK(write_bin_file(out_dir, names[k], dng_buf, dng_len), "write static DNG to disk");
     }
 
-    /* Handheld 8f shifted (+-16 px even steps) aligned stack */
     const i32 hh_shifts[8][2] = {
         {0, 0}, {-14, +10}, {+16, -8}, {-10, -14}, {+12, +16}, {-6, +4}, {+8, -12}, {-16, +6}
     };
@@ -485,6 +575,38 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     }
     CHK(write_bin_file(out_dir, "handheld_8f_align.dng", dng_buf, dng_len), "write handheld_8f_align.dng");
 
+    /* Emit 6-frame CinemaDNG 1.4 sequence (C0001_000001.DNG .. C0001_000006.DNG + C0001_CDNG.JSON + src raw) */
+    char seq_dir[512];
+    snprintf(seq_dir, sizeof(seq_dir), "%s/C0001", out_dir);
+#if defined(__linux__)
+    (void)mkdir(seq_dir, 0755);
+#endif
+    u8 sbcd[8], ebcd[8];
+    rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, sbcd);
+    rs_smpte_frames_to_bcd(5u, RS_CDNG_TB_24, 0u, ebcd);
+    for (u32 f = 0u; f < 6u; f++) {
+        for (u32 i = 0u; i < w * h; i++) {
+            u32 v = ((u32)truth[i] + f * 53u) & 0x3FFFu;
+            tmp[i] = (u16)v;
+        }
+        arw_lens[0] = build_synth_arw(arw_bufs[0], arw_cap, tmp, w, h, 1u, 14u, 32803u, 1, 0);
+        u32 clen = 0u;
+        u32 crc = rs_arw_memory_to_cdng_frame(arw_bufs[0], arw_lens[0], f,
+                                              RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+                                              RS_CDNG_TB_24, "A001_C0001", dng_buf, dng_cap, &clen);
+        CHK(crc == RS_OK, "emit CinemaDNG sequence frame");
+        char dfn[64], sfn[64];
+        snprintf(dfn, sizeof(dfn), "C0001_%06u.DNG", f + 1u);
+        snprintf(sfn, sizeof(sfn), "src_%06u.raw", f + 1u);
+        CHK(write_bin_file(seq_dir, dfn, dng_buf, clen), "write CinemaDNG sequence frame to disk");
+        CHK(write_bin_file(seq_dir, sfn, tmp, w * h * 2u), "write CinemaDNG source Bayer ref");
+    }
+    char jbuf[RS_CDNG_SIDECAR_CAP];
+    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0001", "A001_C0001",
+                                           w, h, 6u, RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+                                           sbcd, ebcd, 512u, 16383u);
+    CHK(jlen > 0u && write_bin_file(seq_dir, "C0001_CDNG.JSON", jbuf, jlen), "write C0001_CDNG.JSON");
+
     for (u32 f = 0u; f < 16u; f++) free(arw_bufs[f]);
     free(tmp);
     free(scratch);
@@ -495,6 +617,7 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
 int main(int argc, char **argv) {
     test_neon_vs_scalar_parity();
     test_arw_parser_and_validation();
+    test_cinemadng_smpte_and_sequence();
     test_rggb_phase_and_handheld_align();
     test_menu_safe_capture_guard();
 

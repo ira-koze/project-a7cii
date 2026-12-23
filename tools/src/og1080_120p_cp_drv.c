@@ -1,5 +1,5 @@
 /*
- * og1080_120p_cp_drv.c — Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL CP Driver
+ * og1080_120p_cp_drv.c — Wave 29: 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL CP Driver
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin RX cave 0x00c2f400..0x00c2fd80
  *
  * Design invariants:
@@ -8,6 +8,7 @@
  *   - 0 .rodata writes (ZPD_OPB relocated to RW 0x00117400)
  *   - Strictly isolated to native Single-Core 0x0ae0 (idx=11, 119.88p NTSC & 100p PAL);
  *     0x0b20, 0x0bc0, 0x0880, 0x08c0, 0x0821, 0x0b21, 0x0ae1, Stills & Force-OFF stay 100% Stock!
+ *   - Wave 29: dynamically updates OG_MODE_REG_CP (0x00115780) for evffill_c2_v1 LiveView 3:2 framing.
  */
 #include "og1080_120p_cp_drv.h"
 
@@ -57,6 +58,12 @@ uint32_t og12_reg_enabled(void) {
 }
 
 __attribute__((noinline))
+void og12_set_evf_aspect(uint32_t on) {
+    *VA_PTR(volatile uint32_t, OG12_ADDR_EVF_OG_REG) = on ? OG12_EVF_MODE_ON : 0u;
+    CP_DMB();
+}
+
+__attribute__((noinline))
 static void og12_set_nocache(struct og12_drv_state *st, uint32_t ticks) {
     st->nocache_ticks = (uint8_t)ticks;
     *VA_PTR(volatile uint8_t, st->cc_nocache_va) = ticks ? 1u : 0u;
@@ -69,6 +76,7 @@ static void og12_commit_active(struct og12_drv_state *st, uint32_t on) {
     uint8_t af     = on ? 2u : 1u;
     st->active_ae0 = af;
     *VA_PTR(volatile uint16_t, st->zpd_0ae0_va) = on ? (uint16_t)OG12_ZPD_ACTIVE : (uint16_t)OG12_ZPD_STOCK_0AE0;
+    og12_set_evf_aspect(on);
     if (old_af != af) {
         og12_set_nocache(st, 4u);
     } else {
@@ -169,6 +177,7 @@ uint32_t og12_write_spi_dispatch(uint32_t idx) {
     st->active_ae0   = (uint8_t)is11;
     st->last_spi_ae0 = (uint8_t)is11;
     if (is11) *VA_PTR(volatile uint16_t, st->zpd_0ae0_va) = (uint16_t)OG12_ZPD_STOCK_0AE0;
+    og12_set_evf_aspect(0u);
     og12_set_nocache(st, 0u);
     return 0u;
 }
@@ -197,6 +206,7 @@ uint32_t og12_slvsec_hold(const uint8_t *imx) {
     if (m0 != m1) {
         if (m0 != OG12_TARGET_MODE_ID) {
             st->last_slvsec_ae0 = 0u;
+            og12_set_evf_aspect(0u);
             og12_set_nocache(st, 0u);
         }
         st->slvsec_pending_restart = 0u;

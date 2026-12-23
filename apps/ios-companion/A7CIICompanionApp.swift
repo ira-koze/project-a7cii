@@ -6,7 +6,7 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v28.0) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v29.0) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
@@ -16,7 +16,7 @@ import AVFoundation
 //     to apps/bridge/bridge_server.py v2.8.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
 
-private let companionAppVersion = "28.0"
+private let companionAppVersion = "29.0"
 
 @main
 struct A7CIICompanionApp: App {
@@ -93,7 +93,7 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "Cinema Lab v28.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v29.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
             summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, 2-Group 27-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
             playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."

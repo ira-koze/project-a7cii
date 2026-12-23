@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """
-build_wave27_30p_silicon_v1.py — Clean-Room Builder for Wave 27 IMX710 Positive-Margin 29.97p / 30p Silicon Lab Modules
+build_wave27_30p_silicon_v1.py — Clean-Room Builder for Wave 29 Fixed 29.97p / 30p Silicon Lab Modules
 Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
 
-Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 appFw.so, 0 paid commercial license touches, <= 65,520 B, DT_SONAME=libJit.so).
+Wave 29 Real-Silicon Root-Cause Fixes (CT6_20261223T150514Z_one_session_41steps):
+  1. [og30p_4k] rec_ff+6 = 0x101bu (27/16 V-sampling ratio) matching ff60p_2f_8lane_drv.c:123 so
+     SyncRCCalc 0x004d491e -> 0x00b38d20 -> 0x0013e950 computes PAR_Q12 = 4096 (ZERO vertical crop to 16:9!).
+  2. [og30p_4k + scope30p_12b] n30_is_ntsc_enabled() checks firmware-proven orig_dp[0x0c] via *(u32*)(imx+0x684u)
+     (SetPalMode @ 0x0098d8ce / DrvParam::GetHV @ 0x0098cdd2) instead of Stills 0xa000 adjust byte imx+0x667!
+  3. [og30p_4k + scope30p_12b] Dynamic evffill_c2_v1 LiveView coupling via OG_MODE_REG_CP (0x00115780):
+     0x4F470001 (3:2) for og30p_4k, 0x4F470005 (2.4:1) for scope30p_12b, cleared to 0 whenever inactive!
+  4. Hardened AArch64 compilation flags (-mcpu=cortex_a53-fp_armv8-neon -mgeneral-regs-only -fno-vectorize -fno-slp-vectorize)
+     on BOTH libmpr.so cave and loader .so!
+
+Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 appFw.so, 0 paid commercial licenses, <= 65,520 B, DT_SONAME=libJit.so).
 
 Builds BOTH Oracle-clean (0E/0W across Invariants A-P) paired Silicon Lab modules:
   1. og30p_4k_cp_c2_v1 (L16/L17) + og30p_4k_file_c2_v1 (L19/L20):
@@ -22,8 +32,11 @@ _paths.ensure_sys_paths()
 
 import hashlib
 import json
+import os
+import re
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -32,6 +45,8 @@ import capstone
 import cp_oracle as co
 import build_gate2f_8lane as g2f
 import verify_wave23_envelope as w23
+
+sys.dont_write_bytecode = True
 
 PY       = _paths.PY
 CPAPP    = _paths.CPAPP
@@ -42,7 +57,7 @@ KIT_HLP  = _paths.HELPER_DIR
 
 BASE                 = 0x00108000
 DRV_RX_BASE          = 0x00C2F400
-DRV_RX_LIMIT         = 0x00C2FE20   # Strictly < evffill_c2_v1 @ 0x00c2fe30 (16 B guard!)
+DRV_RX_LIMIT         = 0x00C2FD80   # Strictly < af_spot_custom_cp @ 0x00c2fd98 & evffill @ 0x00c2fe30!
 
 N30_ADDR_REG         = 0x00117000
 N30_REG_OFF          = 0x46460000
@@ -68,6 +83,9 @@ av   = AVCAM.read_bytes()
 mpr  = LIBMPR.read_bytes()
 mdt  = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
 md64 = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+
+FORBIDDEN_LSE = ("ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin", "swp", "cas")
+FP_SIMD_RE = re.compile(r"\b[vqdshb](?:[0-9]|[12][0-9]|3[01])\b")
 
 
 def rd(va: int, n: int) -> bytes:
@@ -152,7 +170,7 @@ def parse_elf32_syms(elf_bytes: bytes, names):
         sh = e_shoff + i * e_shent
         sh_name, sh_type, _, _, sh_off, sh_sz, sh_link = struct.unpack_from("<7I", elf_bytes, sh)
         nm = elf_bytes[shstr_off + sh_name : elf_bytes.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
-        if nm in (".data", ".bss", ".rodata", ".got"):
+        if nm in (".data", ".bss", ".rodata", ".got", ".got.plt"):
             assert sh_sz == 0, f"Forbidden non-empty ELF32 section {nm}: {sh_sz} B!"
         if sh_type == 2:
             str_off = struct.unpack_from("<I", elf_bytes, e_shoff + sh_link * e_shent + 16)[0]
@@ -236,6 +254,8 @@ def compile_thumb_driver(variant: str, work_parent: Path):
     if is_scope:
         tramp_syms.append("tramp_aspect_n30")
 
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     with tempfile.TemporaryDirectory(dir=work_parent, prefix=f"_drv_{variant}_") as td_s:
         td = Path(td_s)
         ld_drv  = td / "drv.ld"
@@ -284,7 +304,7 @@ SECTIONS {{
              f"-Wl,-T,{ld_drv}", "-Wl,--gc-sections", "-Wl,--build-id=none", str(drv_s_o), str(drv_c_o), "-o", str(drv_elf)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(drv_elf), str(drv_bin)],
         ):
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
             if r.returncode != 0:
                 raise RuntimeError(f"Thumb compile ({variant}) failed:\n{r.stdout}\n{r.stderr}")
         syms = parse_elf32_syms(drv_elf.read_bytes(), set(tramp_syms))
@@ -304,6 +324,8 @@ SECTIONS {{
             if i.mnemonic.startswith(("ldrd", "strd")) and "[sp" not in i.op_str
         ]
         assert not bad_64, f"Strongly-Ordered unsafe non-stack ldrd/strd in {variant}: {bad_64}"
+        bad_fp = [f"0x{i.address:08x}: {i.mnemonic} {i.op_str}" for i in insns if i.mnemonic.startswith("v")]
+        assert not bad_fp, f"Forbidden FP/VFP instruction in {variant}: {bad_fp}"
         return drv_padded, syms
 
 
@@ -351,13 +373,14 @@ def build_cp_variant(variant: str, dfe_w4: int, dfe_w5: int, out_dir: Path) -> d
         zaf_n = g2f.make_stock_5002_zaf_video_flags(0x00D6D5C0)
         zaf_a = g2f.make_stock_5002_zaf_video_flags(0x00D6D830)
         src_l, src_r, src_zn, src_za = 0x00D564A8, 0x00D57060, 0x00D6D5C0, 0x00D6D830
-        title = ("Wave 27 Silicon Lab Winner #1 (og30p_4k CP): 100% FF 4K 3:2 Open Gate @ 29.97p "
-                 "(Native 0x0880 -> 11-bit 8L MODE_SEL=0x08 3504x2328 r0005=0x00 NO-ROI, T_ro=12.41ms/33.37ms "
-                 "+20.96ms margin, 37.2% duty, ZAF_ALT=2581<<6748, LRC 4336x2438 -> 3840x2560; PAL 25p & 23.98p Stock!)")
+        title = ("Wave 29 Fixed Silicon Lab Winner #1 (og30p_4k CP): 100% FF 4K 3:2 Open Gate @ 29.97p "
+                 "(Native 0x0880 -> 11-bit 8L MODE_SEL=0x08 3504x2328 r0005=0x00 NO-ROI, rec+6=0x101b [27/16 PAR=1.0], "
+                 "orig_dp[0x0c] NTSC gate, EVF 3:2 0x00115780, LRC 4336x2438 -> 3840x2560; PAL 25p & 23.98p Stock!)")
         meta_doc = {
             "sensor": "3504x2328 active (100.00% FF 11-bit 8L MODE_SEL=0x08, r0005=0x00 ZERO V-ROI, Gate 2G silicon-proven SPI!)",
-            "lrc_out": "4336x2438 (stock DmmCfg 0x57f, w_pipe=1792=28x64, full_w=3584=28x128)",
+            "lrc_out": "4336x2438 (stock DmmCfg 0x57f, w_pipe=1792=28x64, full_w=3584=28x128, rec_ff+6=0x101b [27/16])",
             "venc_out": "3840x2560 @ 29.970p NTSC ONLY (294.6 MP/s, +70.4% Imola2 headroom)",
+            "evf_og_reg": "0x00115780 -> 0x4F470001 (3:2 active) / 0x0 (inactive)",
             "vtot": 2511, "s3_live": 2510, "t_ro_ms": 12.411, "margin_ms": 20.956, "zaf_alt": 2581, "vmax": 6748,
         }
     else:
@@ -408,13 +431,14 @@ def build_cp_variant(variant: str, dfe_w4: int, dfe_w5: int, out_dir: Path) -> d
         alt_vtot = vtot_l + new_zaf_h - 25
         zaf_a = w23.synth_zaf_3516_clean(cp, 0x00D6BFD0, new_zaf_h, r000e, alt_vtot, w318 + new_zaf_h - 25, alt_mode=True)
         src_l, src_r, src_zn, src_za = 0x00D57C18, 0x00D587D0, 0x00D6BD60, 0x00D6BFD0
-        title = ("Wave 27 Silicon Lab Winner #2 (scope30p_12b CP): 100% FF 12-bit Unbinned 2.40:1 @ 29.97p "
-                 "(Native 0x0880 -> 12-bit MSEL=0x02 30-blk V-ROI 7008x2880, STOCK H=500.5 V=4800, T_ro=21.13ms/33.37ms "
-                 "+12.23ms margin, 63.3% duty, ZAF_ALT=3075<<4800, LRC 4336x1782 -> 3840x1600 + Aspect 12:5; PAL 25p Stock!)")
+        title = ("Wave 29 Fixed Silicon Lab Winner #2 (scope30p_12b CP): 100% FF 12-bit Unbinned 2.40:1 @ 29.97p "
+                 "(Native 0x0880 -> 12-bit MSEL=0x02 30-blk V-ROI 7008x2880, STOCK H=500.5 V=4800, orig_dp[0x0c] NTSC gate, "
+                 "EVF 2.4:1 0x00115780, LRC 4336x1782 -> 3840x1600 + Aspect 12:5; PAL 25p Stock!)")
         meta_doc = {
             "sensor": "7008x2880 active (100% FF 12-bit unbinned MSEL=0x02 + 30-blk V-ROI r0005=0x05, 100% STOCK H=500.5 V=4800!)",
             "lrc_out": "4336x1782 (1:1 square-pixel Dual-Core LRC, stock DmmCfg 0x57f, w_pipe=3520=55x64, full_w=7040=55x128)",
             "venc_out": "3840x1600 @ 29.970p NTSC ONLY (184.1 MP/s, +81.5% Imola2 headroom, 0 codec level bumps)",
+            "evf_og_reg": "0x00115780 -> 0x4F470005 (2.4:1 active) / 0x0 (inactive)",
             "vtot": 3041, "s3_live": 3040, "t_ro_ms": 21.132, "margin_ms": 12.234, "zaf_alt": 3075, "vmax": 4800,
         }
 
@@ -564,10 +588,11 @@ def build_cp_variant(variant: str, dfe_w4: int, dfe_w5: int, out_dir: Path) -> d
         "build": "a7c2_201",
         "title": title,
         "kind": "ram_words",
-        "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 commercial license touches)",
-        "generated_by": "build_wave27_30p_silicon_v1.py",
+        "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 paid licenses)",
+        "generated_by": "tools/builders/build_wave27_30p_silicon_v1.py",
         "register": f"0x{N30_ADDR_REG:08x}",
         "reg_on_magic": f"0x{reg_on:08x}",
+        "evf_og_reg": "0x00115780",
         "native_mode_id": "0x0880",
         "rx_cave": f"0x{DRV_RX_BASE:08x}..0x{DRV_RX_BASE+len(drv_padded):08x} ({len(drv_padded)} B)",
         "rw_ram": f"0x{N30_ADDR_REG:08x}..0x{delta_cursor:08x}",
@@ -578,7 +603,7 @@ def build_cp_variant(variant: str, dfe_w4: int, dfe_w5: int, out_dir: Path) -> d
     (out_dir / f"{design}.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf8")
 
     hdr_lines = [
-        f"/* Generated by build_wave27_30p_silicon_v1.py: {design}. Strictly volatile RAM-only. */",
+        f"/* Generated by tools/builders/build_wave27_30p_silicon_v1.py: {design}. Strictly volatile RAM-only. */",
         f'#define WORDS_DESIGN "{design}"',
         "struct ram_word { u32 address; u8 stock[4]; u8 changed[4]; };",
         "static const struct ram_word ram_words[] = {",
@@ -599,18 +624,21 @@ def build_cp_variant(variant: str, dfe_w4: int, dfe_w5: int, out_dir: Path) -> d
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
     embed_sig = struct.pack("<I", N30_ADDR_REG) + b"\x00\x00\x00\x00" + struct.pack("<I", reg_on)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     pins = {}
     for lv in (16, 17):
         out_so = out_dir / f"libJit_c2_level{lv}_{design}.so"
         cmd = cc_so + [f"-DLEVEL={lv}", f'-DWORDS_H="{hdr_path.as_posix()}"', "readcheck.c", str(LIBSC_P), "-o", str(out_so)]
-        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True)
+        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"L{lv} .so build ({design}) failed:\n{r.stdout}\n{r.stderr}")
         raw_so = out_so.read_bytes()
@@ -710,6 +738,8 @@ def build_file_variant(variant: str, out_dir: Path) -> dict:
     design = f"{variant}_file_c2_v1"
     print(f"\n=== Building {design} (Level 19/20, av-cam.bin + libmpr.so) ===")
 
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=f"_mpr_{design}_") as td_s:
         td = Path(td_s)
         ld_f  = td / "cave.ld"
@@ -735,7 +765,8 @@ SECTIONS {{
 """, encoding="utf8")
 
         cc_a64_cave = [
-            str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+            str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+            "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
             "-mno-outline-atomics", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
             "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-fomit-frame-pointer",
             "-ffunction-sections", "-Wall", "-Wextra", "-Werror", f"-DNTSC30P_TARGET_H={target_h}u",
@@ -749,7 +780,7 @@ SECTIONS {{
              str(tr_o), str(res_o), "-o", str(elf_f)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_f), str(bin_f)],
         ):
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
             if r.returncode != 0:
                 raise RuntimeError(f"A64 cave compile ({design}) failed:\n{r.stdout}\n{r.stderr}")
 
@@ -763,7 +794,9 @@ SECTIONS {{
         assert len(insns) * 4 == len(code)
         for ins in insns:
             assert ins.mnemonic not in ("adr", "adrp"), f"Unexpected {ins.mnemonic} in libmpr cave @ 0x{ins.address:x}"
-        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 B .data/.bss)")
+            assert not ins.mnemonic.startswith(FORBIDDEN_LSE), f"Forbidden LSE {ins.mnemonic} @ 0x{ins.address:x}"
+            assert not FP_SIMD_RE.search(ins.op_str), f"Forbidden FP/SIMD {ins.mnemonic} {ins.op_str} @ 0x{ins.address:x}"
+        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 LSE, 0 FP/SIMD)")
 
     hooks = [
         ("TrackSqModePass",  0x11E3B4, bytes.fromhex("a2724279"), bytes.fromhex("a23641b9")),
@@ -804,7 +837,7 @@ SECTIONS {{
 
     mp_max = ((max(len(av_entries), len(lm_entries)) + 15) // 16) * 16
     hdr_lines = [
-        f"/* Generated by build_wave27_30p_silicon_v1.py: {design}. Strictly volatile RAM-only. */",
+        f"/* Generated by tools/builders/build_wave27_30p_silicon_v1.py: {design}. Strictly volatile RAM-only. */",
         f'#define MP_DESIGN "{design}"',
         '#define MP_LIB "libmpr.so"',
         "#define MP_LM_ORDERED 1",
@@ -827,10 +860,10 @@ SECTIONS {{
         "design": design,
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
         "label": (
-            f"Wave 27 4K {'2.40:1 CinemaScope' if is_scope else '3:2 Open Gate'} @ 29.97p Encoder+Muxer "
+            f"Wave 29 Verified 4K {'2.40:1 CinemaScope' if is_scope else '3:2 Open Gate'} @ 29.97p Encoder+Muxer "
             f"(3840x{target_h}, 21 100%-exclusive f8==2 profiles, fr==3 ONLY, PAL 25p & 23.98p untouched!)"
         ),
-        "generated_by": "build_wave27_30p_silicon_v1.py",
+        "generated_by": "tools/builders/build_wave27_30p_silicon_v1.py",
         "cave": f"0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x}",
         "cave_bytes": len(cave),
         "lm_hooks": [{"name": nm, "va": f"0x{va:x}", "old": ob.hex(), "new": nb.hex()} for nm, va, ob, nb in hooks],
@@ -844,7 +877,8 @@ SECTIONS {{
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
@@ -858,7 +892,7 @@ SECTIONS {{
             f"-DLEVEL={lv}", f'-DMP_H="{mp_hdr.as_posix()}"',
             "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so),
         ]
-        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True)
+        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"L{lv} .so build ({design}) failed:\n{r.stdout}\n{r.stderr}")
         raw_so = out_so.read_bytes()
@@ -892,7 +926,7 @@ def main():
         summary[f"{variant}_cp_c2_v1"]   = build_cp_variant(variant, dfe_w4, dfe_w5, out_dir)
         summary[f"{variant}_file_c2_v1"] = build_file_variant(variant, out_dir)
 
-    print("\n=== Wave 27 29.97p / 30p Silicon Lab Build Summary ===")
+    print("\n=== Wave 29 Fixed 29.97p / 30p Silicon Lab Build Summary ===")
     for name, pins in summary.items():
         for lv, (sha, sz) in sorted(pins.items()):
             print(f"  L{lv} {name:24s}: {sz:5d} B  {sha}")

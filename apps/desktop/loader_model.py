@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "28.0"
+APP_VERSION = "29.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v28.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v29.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -213,7 +213,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v28.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v29.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -449,7 +449,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v28.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v29.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":

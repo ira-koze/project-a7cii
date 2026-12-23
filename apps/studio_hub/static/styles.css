@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v28.0 Stylesheet
+/* Project a7C II — Cinema Lab Studio Hub v29.0 Stylesheet
  * Restrained Leica / ARRI / Apple dark-cinema design craft · 5-view top-bar layout
  * Zero external assets · Hardware-composited transitions · prefers-reduced-motion safe
  */
@@ -77,6 +77,12 @@ button {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.top-tab:focus-visible {
+  outline-offset: -3px;
+  border-radius: 6px;
 }
 
 .hidden,
@@ -537,6 +543,39 @@ code {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 12px 32px -24px rgba(0, 0, 0, 0.72);
+}
+
+.quick-flight-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  background: rgba(217, 138, 60, 0.045);
+}
+
+.quick-flight-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.quick-flight-copy strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.quick-flight-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
 }
 
 .padded-card {
@@ -1275,11 +1314,15 @@ code {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 13px;
+  padding: 13px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--inset);
-  transition: opacity 140ms var(--ease-out), border-color 140ms var(--ease-out);
+  transition: opacity 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.mod-row:hover {
+  border-color: var(--border-strong);
 }
 
 .mod-row.disabled-card {
@@ -1324,6 +1367,18 @@ code {
   color: var(--accent-text);
   border-color: var(--accent-border);
   background: var(--accent-soft);
+}
+
+.mod-badge.dng {
+  color: var(--emerald);
+  border-color: rgba(52, 211, 153, 0.34);
+  background: var(--emerald-soft);
+}
+
+.mod-badge.clean {
+  color: var(--cyan);
+  border-color: rgba(56, 189, 248, 0.34);
+  background: rgba(56, 189, 248, 0.11);
 }
 
 .mod-desc {
@@ -1565,7 +1620,11 @@ code {
 
 .text-input:focus {
   border-color: var(--border-active);
-  outline: none;
+}
+
+.text-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .mlut-checks {
@@ -2280,11 +2339,25 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+
+  .btn-primary:active,
+  .btn-secondary:active,
+  .btn-ghost:active,
+  .preset-card:active,
+  .conn-pill:active,
+  .status-pill-btn:active,
+  .subtle-pill:active {
+    transform: none !important;
   }
 }

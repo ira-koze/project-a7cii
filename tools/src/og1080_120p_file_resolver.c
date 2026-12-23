@@ -1,20 +1,27 @@
 /*
- * og1080_120p_file_resolver.c — Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL libmpr.so resolver
+ * og1080_120p_file_resolver.c — Wave 29 Fix: 1080p 3:2 Open Gate @ 100p PAL / 119.88p NTSC libmpr.so resolver
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) libmpr.so RX cave 0x2e4700..0x2e4ab0
+ *
+ * Firmware Ver. 2.01 DefStruct::FrameRate (0..11) verified identically across ALL 4 libmpr.so tables:
+ *   - ConvertFrameRateForCodec @ 0x2c3b78 (jump table 0x2e3600; called by SetEncOpenParam @ 0x0d2cec & 0x0d2fcc)
+ *   - ConvertFrameRateToNumerAndDenom @ 0x2c3c5c & ConvertFrameRateToNumer @ 0x2c3d0c
+ *   - MP4TrackMerge @ 0x21f328..0x21f33c (Q16.16 table @ 0x2d5d78):
+ *       0=23.976p, 1=24p, 2=25p, 3=29.97p, 4=50i, 5=50p, 6=59.94i, 7=59.94p,
+ *       8=100.000p PAL (0x00640000), 9=119.880p NTSC (0x0077e14f), 10=200p, 11=239.76p!
  *
  * Strict invariants:
  *   - 0 B .data / .bss / .rodata / .got, 0 ADRP/ADR instructions, 0 LSE, 0 FP/SIMD
  *   - Triggers ONLY for FREE stock XAVC S HD main stream (comb in {3, 10} or comb==1 non-proxy) at:
- *       fr == 10 (100.00p PAL)
- *       fr == 11 (119.88p NTSC)
+ *       fr == 8 (100.000p PAL)
+ *       fr == 9 (119.880p NTSC)
  *     with sq_mode == 0 and is_sub == 0 -> 1920x1280!
- *   - 24p/25p/30p/50p/59.94p, 4K, S&Q (sq_mode != 0), and Proxy/Sub stay 100% stock!
+ *   - 24p/25p/30p/50p/59.94p/200p/240p, 4K, S&Q (sq_mode != 0), and Proxy/Sub stay 100% stock!
  *   - elst is NEVER modified (native Imola2 in-camera playback preserved!).
  */
 #include <stdint.h>
 
 static inline int og12_fr_ok(uint32_t fr) {
-    return (fr == 10u) || (fr == 11u); /* 10=100p PAL, 11=119.88p NTSC ONLY */
+    return (fr == 8u) || (fr == 9u); /* 8=100.000p PAL, 9=119.880p NTSC ONLY */
 }
 
 static inline int og12_is_proxy_br(uint32_t br_enum) {

@@ -1,26 +1,20 @@
-"""Clean-Room Builder for Wave 24 Mode 1:
-Non-Licensed 1080p 3:2 Open Gate @ 50p PAL / 59.94p NTSC / 100p PAL (og1080_hfr_c2_v1).
+#!/usr/bin/env python3
+"""Clean-Room Builder for Wave 29 Fixed 1080p 3:2 Open Gate @ 50p PAL / 59.94p NTSC / 100p PAL
+(og1080_hfr_c2_v1).
 
-Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 appFw.so, 0 LICENSE_TYPE_* touches, <= 65,520 B, DT_SONAME=libJit.so).
-NEVER touches USB or connected hardware.
+Wave 29 Fixes:
+  - libmpr.so DefStruct::FrameRate enum fixed to fr in {5 (50.000p PAL), 7 (59.940p NTSC), 8 (100.000p PAL)}
+    while strictly rejecting fr == 9 (119.880p NTSC) and fr == 10 (200.000p)!
+  - og10_is_pal() fixed to read firmware-proven orig_dp[0x0c] via *(u32*)(imx + 0x684u)
+    (SetPalMode @ 0x0098d8ce / DrvParam::GetHV @ 0x0098cdd2) instead of Stills 0xa000 byte imx + 0x667!
+  - Dynamic evffill_c2_v1 LiveView 3:2 coupling via OG_MODE_REG_CP (0x00115780).
+  - Hardened AArch64 compilation flags (-mcpu=cortex_a53-fp_armv8-neon -mgeneral-regs-only -fno-vectorize -fno-slp-vectorize)
+    on BOTH libmpr.so cave and loader .so!
 
-Builds BOTH paired modules into wave24_silicon_modes/out/:
-  1. og1080_hfr_cp_c2_v1   (Level 16/17, cpapp-b.bin):
-     - Single-Core 11-bit 3x3 MODE_SEL=0x09 (0x5020 col 3 switched to 8-lane r0111=0/r0652=3/r07d9=0,
-       r0005=0x00 NO-ROI, 2334x1554 active, h_mid=1562, h_in=1572, S3=1722, vtot=1723, T_ro=8.515..8.525 ms,
-       w_pipe=2368=37x64, ZPD_OPB=2, ZAF=0x5020 + 4 Video flags):
-       * 0x0b20 (idx=12, 50p PAL / 59.94p NTSC): LRC 2160x1440 (Active IBIS 1.125x overscan -> 1920x1280 VENC),
-         isolated from 25p/30p HD via in_hfr_b20 (0x00b29bde sets 1; 0x004c027e clears 0; 0x004c071c sets fp==0 && Fr<=1).
-       * 0x0ae0 (idx=11, 100p PAL ONLY): LRC 1920x1280 (direct 1:1 -> 1920x1280 VENC, T_ro=8.525 ms < 10.00 ms, +1.48 ms,
-         ZAF_ALT=1795 < 2020), YC pool 0x004be75c upgraded 0x4fa (4 MiB) -> 0x295 (12x8 MiB) for 100p PAL 10-bit 4:2:2!
-         119.88p NTSC (is_pal == 0) stays 100% Stock 0x0ae0 (1920x1080 16:9)!
-     - Fits contiguously inside 0x00c2f400..0x00c2fe20 (strictly < evffill_c2_v1 @ 0x00c2fe30).
-  2. og1080_hfr_file_c2_v1 (Level 19/20, av-cam.bin + libmpr.so):
-     - av-cam.bin: convert_ext_isp_clip_size slot 0x38f734 -> {1920, 1280, 26} + all 51 100%-exclusive HD 1920x1080
-       descriptors across f8 in {0 (59.94p), 1 (50p), 8 (100p PAL)} for XAVC S (0x04), XAVC S-I (0x18), XAVC HS (0x0e)
-       (1-core esram=0xb40 untouched, AVC >= L5.1 0x33, HEVC >= L5.0 0x96). f8==6 (119.88p NTSC) 100% UNTOUCHED STOCK!
-     - libmpr.so: PIC AArch64 cave 0x2e4700..0x2e4ab0 (0 ADRP/ADR, 0 .data/.bss, stock elst) rewriting ONLY HD main
-       stream at fr in {5 (50p PAL), 7 (59.94p NTSC), 10 (100p PAL)}, sq_mode==0, is_sub==0 -> 1920x1280!
+Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 appFw.so, 0 paid commercial licenses, <= 65,520 B, DT_SONAME=libJit.so).
+Builds BOTH paired modules:
+  1. og1080_hfr_cp_c2_v1   (Level 16/17, cpapp-b.bin)
+  2. og1080_hfr_file_c2_v1 (Level 19/20, av-cam.bin + libmpr.so)
 """
 from __future__ import annotations
 
@@ -31,42 +25,34 @@ if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
 import _paths  # noqa: E402
 _paths.ensure_sys_paths()
 
-
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import capstone
 
+import verify_wave23_envelope as w23  # noqa: E402
 
-def _resolve_mod_root() -> Path:
-    return _paths.MOD_ROOT
+sys.dont_write_bytecode = True
 
-
-MOD_ROOT = _paths.MOD_ROOT
-W24_DIR  = _paths.work_dir("build_og1080_hfr_v1")
-OUT_DIR  = W24_DIR / "out"
-W23_DIR  = _paths.BUILDERS_DIR
+OUT_DIR  = _paths.work_dir("build_og1080_hfr_v1") / "out"
+SRC_DIR  = _paths.SRC_DIR
 PY       = _paths.PY
-DEV_DIR  = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
-CPAPP    = DEV_DIR / "nflasha8_unpacked" / "cpapp-b.bin"
-AVCAM    = DEV_DIR / "nflasha3_unpacked" / "av-cam.bin"
-LIBMPR   = DEV_DIR / "nflasha15_unpacked" / "lib" / "libmpr.so"
-LIBSC_P  = DEV_DIR / "nflasha15_unpacked" / "lib" / "libsencore.so"
-KIT_CT6  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-KIT_HLP  = KIT_CT6 / "helper"
-
-if str(W23_DIR) not in sys.path:
-    sys.path.insert(0, str(W23_DIR))
-import verify_wave23_envelope as w23
+CPAPP    = _paths.CPAPP
+AVCAM    = _paths.AVCAM
+LIBMPR   = _paths.LIBMPR
+LIBSC_P  = _paths.LIBSENCORE
+KIT_HLP  = _paths.HELPER_DIR
 
 BASE                  = 0x00108000
 DRV_RX_BASE           = 0x00C2F400
-DRV_RX_LIMIT          = 0x00C2FE20   # Strictly < evffill_c2_v1 @ 0x00c2fe30 (16 B guard!)
+DRV_RX_LIMIT          = 0x00C2FD80   # Strictly < af_spot_custom_cp @ 0x00c2fd98 & evffill @ 0x00c2fe30!
 
 OG10_ADDR_REG         = 0x00117000
 OG10_REG_ON           = 0x4F473130   # 'OG10'
@@ -95,6 +81,9 @@ av   = AVCAM.read_bytes()
 mpr  = LIBMPR.read_bytes()
 mdt  = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
 md64 = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+
+FORBIDDEN_LSE = ("ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin", "swp", "cas")
+FP_SIMD_RE = re.compile(r"\b[vqdshb](?:[0-9]|[12][0-9]|3[01])\b")
 
 
 def rd(va: int, n: int) -> bytes:
@@ -274,12 +263,17 @@ def compile_thumb_driver():
         "tramp_sel_hfr_b20", "tramp_sel_25p_b20", "tramp_sel_lv_hd",
         "tramp_syncrc_og10", "tramp_aspect_og10", "tramp_yc_100p",
     ]
-    ld_drv  = W24_DIR / "_tmp_og10_drv.ld"
-    drv_c_o = W24_DIR / "_tmp_og10_drv_c.o"
-    drv_s_o = W24_DIR / "_tmp_og10_drv_s.o"
-    drv_elf = W24_DIR / "_tmp_og10_drv.elf"
-    drv_bin = W24_DIR / "_tmp_og10_drv.bin"
-    ld_drv.write_text(f"""ENTRY(tramp_vt18)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with tempfile.TemporaryDirectory(dir=OUT_DIR, prefix="_og10_drv_") as td_s:
+        td = Path(td_s)
+        ld_drv  = td / "og10_drv.ld"
+        drv_c_o = td / "og10_drv_c.o"
+        drv_s_o = td / "og10_drv_s.o"
+        drv_elf = td / "og10_drv.elf"
+        drv_bin = td / "og10_drv.bin"
+        ld_drv.write_text(f"""ENTRY(tramp_vt18)
 sym_vt18_cont         = 0x0098cd8b;
 sym_vt1c_cont         = 0x0098cda5;
 sym_vt20_cont         = 0x0098cdc5;
@@ -311,13 +305,12 @@ SECTIONS {{
 }}
 """, encoding="utf8")
 
-    cc_thumb = [
-        str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5",
-        "-mno-unaligned-access", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
-        "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-ffunction-sections",
-        "-Wall", "-Wextra", "-Werror", f"-I{W24_DIR}",
-    ]
-    try:
+        cc_thumb = [
+            str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5",
+            "-mno-unaligned-access", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
+            "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-ffunction-sections",
+            "-Wall", "-Wextra", "-Werror", f"-I{SRC_DIR}",
+        ]
         for cmd in (
             cc_thumb + ["-c", str(_paths.find_file("og1080_hfr_cp_drv.c")), "-o", str(drv_c_o)],
             cc_thumb + ["-c", str(_paths.find_file("og1080_hfr_cp_tramps.S")), "-o", str(drv_s_o)],
@@ -325,7 +318,7 @@ SECTIONS {{
              f"-Wl,-T,{ld_drv}", "-Wl,--gc-sections", "-Wl,--build-id=none", str(drv_s_o), str(drv_c_o), "-o", str(drv_elf)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(drv_elf), str(drv_bin)],
         ):
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
             if r.returncode != 0:
                 raise RuntimeError(f"Thumb compile failed:\n{r.stdout}\n{r.stderr}")
         syms = parse_elf32_syms(drv_elf.read_bytes(), set(tramp_syms))
@@ -345,10 +338,9 @@ SECTIONS {{
             if i.mnemonic.startswith(("ldrd", "strd")) and "[sp" not in i.op_str
         ]
         assert not bad_64, f"Strongly-Ordered unsafe non-stack ldrd/strd in Thumb driver: {bad_64}"
+        bad_fp = [f"0x{i.address:08x}: {i.mnemonic} {i.op_str}" for i in insns if i.mnemonic.startswith("v")]
+        assert not bad_fp, f"Forbidden FP/VFP instruction in Thumb driver: {bad_fp}"
         return drv_padded, syms
-    finally:
-        for p in (ld_drv, drv_c_o, drv_s_o, drv_elf, drv_bin):
-            p.unlink(missing_ok=True)
 
 
 def diff_span(va0: int, new_bytes: bytes):
@@ -407,7 +399,6 @@ def build_cp_module() -> dict:
     append_zero_blob(words, DRV_RX_BASE, drv_padded)
     append_zero_blob(words, OG10_ADDR_REG, struct.pack("<I", OG10_REG_ON))
 
-    # Relocated RW copy of ZPD_OPB (0x00dee6b4, 31 x 8 B); [12]=0x0ae0(4), [13]=0x0b20(4)
     zpd_buf = bytearray(rd(0x00DEE6B4, 31 * 8))
     assert struct.unpack_from("<IHH", zpd_buf, 12 * 8) == (0x0AE0, 4, 0)
     assert struct.unpack_from("<IHH", zpd_buf, 13 * 8) == (0x0B20, 4, 0)
@@ -443,24 +434,23 @@ def build_cp_module() -> dict:
     assert len(jobs_blob) == 0x40
     append_zero_blob(words, OG10_ADDR_JOBS, jobs_blob)
 
-    # struct og10_drv_state @ OG10_ADDR_STATE: +0x0c..+0x47 (15 u32), +0x48..+0x5f (dfe_b20), +0x60..+0x77 (dfe_ae0)
     state_ptrs_blob = struct.pack(
         "<15I",
-        OG10_ADDR_REG,             # +0x0c: reg_va
-        OG10_REG_OFF,              # +0x10: reg_off_magic
-        0x018AEB8C,                # +0x14: live_imx_va
-        0x01210F4A,                # +0x18: cc_nocache_va
-        OG10_ADDR_ZPD_0AE0,        # +0x1c: zpd_0ae0_va
-        OG10_ADDR_ZPD_0B20,        # +0x20: zpd_0b20_va
-        0x010FDCB0,                # +0x24: spi_tbl_va
-        0x010FE8E0,                # +0x28: col_tbl_va
-        0x0039C469,                # +0x2c: build_rec_fn (Thumb)
-        OG10_ADDR_BUNDLE_B20,      # +0x30: bundle_b20_va
-        OG10_ADDR_BUNDLE_AE0,      # +0x34: bundle_ae0_va
-        OG10_ADDR_JOBS,            # +0x38: jobs_va
-        OG10_ADDR_CC_HEAD_B20,     # +0x3c: cc_head_b20
-        OG10_ADDR_REC_B20,         # +0x40: rec_b20
-        OG10_ADDR_REC_AE0,         # +0x44: rec_ae0
+        OG10_ADDR_REG,
+        OG10_REG_OFF,
+        0x018AEB8C,
+        0x01210F4A,
+        OG10_ADDR_ZPD_0AE0,
+        OG10_ADDR_ZPD_0B20,
+        0x010FDCB0,
+        0x010FE8E0,
+        0x0039C469,
+        OG10_ADDR_BUNDLE_B20,
+        OG10_ADDR_BUNDLE_AE0,
+        OG10_ADDR_JOBS,
+        OG10_ADDR_CC_HEAD_B20,
+        OG10_ADDR_REC_B20,
+        OG10_ADDR_REC_AE0,
     )
     assert len(state_ptrs_blob) == 60
     append_zero_blob(words, OG10_ADDR_STATE + 0x0C, state_ptrs_blob)
@@ -470,11 +460,8 @@ def build_cp_module() -> dict:
     dfe_ae0 = struct.pack("<6I", OG10_ADDR_REC_AE0, OG10_ADDR_REC_AE0 + 0x24, OG10_ADDR_REC_AE0 + 0xF0,
                           OG10_ADDR_REC_AE0 + 0x15C, 0x00ECB40A, 0x01000000)
     append_zero_blob(words, OG10_ADDR_STATE + 0x48, dfe_b20 + dfe_ae0)
-
-    # Marker cfg @ OG10_ADDR_CFG: kind=6 (ff60p_menu passive!)
     append_zero_blob(words, OG10_ADDR_CFG, struct.pack("<BBBBI", 6, 1, 12, 11, 0))
 
-    # Relocate ZPD_OPB consumers (0x003DD868 & 0x00A3BC52) to RW 0x00117400 (0 .rodata writes!)
     z1_orig = bytearray(rd(0x003DD868, 0x10)); z1_new = bytearray(z1_orig)
     z1_new[0x00:0x04] = enc_movw_t3(0, OG10_ADDR_ZPD_OPB & 0xFFFF)
     z1_new[0x0A:0x0E] = enc_movt_t1(0, OG10_ADDR_ZPD_OPB >> 16)
@@ -486,7 +473,6 @@ def build_cp_module() -> dict:
     words.extend(diff_span(0x00A3BC52, bytes(z2_new)))
 
     hook_specs = [
-        # 13 core driver hooks (0x0b20 idx=12 & 0x0ae0 idx=11; 0x0b20/0x0ae0 are already FF is_apsc=0!)
         (0x0098CD86, bytes.fromhex("03460020"),         enc_b_w_t4(0x0098CD86, syms["tramp_vt18"])),
         (0x0098CD9E, bytes.fromhex("03464af67c40"),     enc_b_w_t4(0x0098CD9E, syms["tramp_vt1c"]) + enc_t16(0xBF00)),
         (0x0098CDBE, bytes.fromhex("03464af65c70"),     enc_b_w_t4(0x0098CDBE, syms["tramp_vt20"]) + enc_t16(0xBF00)),
@@ -500,7 +486,6 @@ def build_cp_module() -> dict:
         (0x002736B8, bytes.fromhex("016845f21f02"),     enc_b_w_t4(0x002736B8, syms["tramp_cc_zaf"]) + enc_t16(0xBF00)),
         (0x00873FB0, bytes.fromhex("b0b502af"),         enc_b_w_t4(0x00873FB0, syms["tramp_dfe_get"])),
         (0x00874094, bytes.fromhex("80b56f46"),         enc_b_w_t4(0x00874094, syms["tramp_dfe_ptr"])),
-        # 6 Wave 24 selector isolation, SyncRCCalc, Stage-2 Aspect & 100p PAL YC Pool hooks:
         (0x00B29BDE, bytes.fromhex("4ff432664ff43261"), enc_b_w_t4(0x00B29BDE, syms["tramp_sel_hfr_b20"]) + enc_t16(0xBF00) * 2),
         (0x004C027E, bytes.fromhex("4ff432664ff43261"), enc_b_w_t4(0x004C027E, syms["tramp_sel_25p_b20"]) + enc_t16(0xBF00) * 2),
         (0x004C071C, bytes.fromhex("4ff43c624ff43261"), enc_b_w_t4(0x004C071C, syms["tramp_sel_lv_hd"]) + enc_t16(0xBF00) * 2),
@@ -544,11 +529,12 @@ def build_cp_module() -> dict:
     doc = {
         "design": design,
         "build": "a7c2_201",
-        "title": "Wave 24 Silicon Mode 1 (1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL CP): Single-Core 11-bit 3x3 MSEL=0x09 8L (0x0b20 2160x1440 EIS + 0x0ae0 1920x1280 PAL 100p ONLY, T_ro=8.52ms, 119.88p NTSC & 25p/30p/24p Stock)",
+        "title": "Wave 29 Fixed 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL CP (orig_dp[0x0c] PAL gate + EVF 3:2; 119.88p NTSC & 25p/30p/24p Stock)",
         "kind": "ram_words",
-        "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 LICENSE_TYPE_*)",
-        "generated_by": "wave24_silicon_modes/build_og1080_hfr_v1.py",
+        "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 paid licenses)",
+        "generated_by": "tools/builders/build_og1080_hfr_v1.py",
         "og10_register": f"0x{OG10_ADDR_REG:08x}",
+        "evf_og_reg": "0x00115780",
         "native_mode_ids": ["0x0b20", "0x0ae0"],
         "rx_cave": f"0x{DRV_RX_BASE:08x}..0x{DRV_RX_BASE+len(drv_padded):08x} ({len(drv_padded)} B)",
         "rw_ram": f"0x{OG10_ADDR_REG:08x}..0x{delta_cursor:08x}",
@@ -565,7 +551,7 @@ def build_cp_module() -> dict:
     (OUT_DIR / f"{design}.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf8")
 
     hdr_lines = [
-        f"/* Generated by wave24_silicon_modes/build_og1080_hfr_v1.py: {design}. Strictly volatile RAM-only. */",
+        f"/* Generated by tools/builders/build_og1080_hfr_v1.py: {design}. Strictly volatile RAM-only. */",
         f'#define WORDS_DESIGN "{design}"',
         "struct ram_word { u32 address; u8 stock[4]; u8 changed[4]; };",
         "static const struct ram_word ram_words[] = {",
@@ -586,23 +572,25 @@ def build_cp_module() -> dict:
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
-    # Assert embedded signature (#466 header-shadowing guard!)
     embed_sig = struct.pack("<I", OG10_ADDR_REG) + b"\x00\x00\x00\x00" + struct.pack("<I", OG10_REG_ON)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     pins = {}
     for lv in (16, 17):
         out_so = OUT_DIR / f"libJit_c2_level{lv}_{design}.so"
         cmd = cc_so + [f"-DLEVEL={lv}", f'-DWORDS_H="{hdr_path.as_posix()}"', "readcheck.c", str(LIBSC_P), "-o", str(out_so)]
-        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True)
+        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"L{lv} .so build failed:\n{r.stdout}\n{r.stderr}")
         raw_so = out_so.read_bytes()
-        assert design.encode("ascii") in raw_so, f"Missing design string in {out_so.name} (header shadowing!)"
+        assert design.encode("ascii") in raw_so, f"Missing design string in {out_so.name}!"
         assert embed_sig in raw_so, f"Missing OG10_ADDR_REG/ON embedded word in {out_so.name}!"
         sha = hashlib.sha256(raw_so).hexdigest()
         assert len(raw_so) <= 65520, f"{out_so.name} exceeded 65520 B: {len(raw_so)} B!"
@@ -643,7 +631,6 @@ def collect_av_og1080_hfr_writes():
 
     assert len(target_descs) == 51, f"Expected 51 HD descriptors, got {len(target_descs)}"
     writes = []
-    # convert_ext_isp_clip_size slot 0x38f734 ({7680, 4320, 4}) -> {1920, 1280, 26}
     cf_old = struct.pack("<III", 7680, 4320, 4)
     cf_new = struct.pack("<III", 1920, 1280, 26)
     assert av[0x38F734:0x38F740] == cf_old
@@ -655,7 +642,6 @@ def collect_av_og1080_hfr_writes():
         poff = prof_by_key[key]
         assert poff not in seen_profs, f"Duplicate profile @ 0x{poff:x}"
         seen_profs.add(poff)
-        # Keep 1-core esram=0xb40 untouched!
         assert struct.unpack_from("<I", av, poff + 0x4C)[0] == 0xB40
         writes.append((base + 0x80, struct.pack("<H", 1080), struct.pack("<H", 1280)))
         writes.append((poff + 0x06, struct.pack("<H", 1080), struct.pack("<H", 1280)))
@@ -685,13 +671,18 @@ def collect_av_og1080_hfr_writes():
 def build_file_module() -> dict:
     print("=== [2/2] Building og1080_hfr_file_c2_v1 (Level 19/20, av-cam.bin + libmpr.so) ===")
     design = "og1080_hfr_file_c2_v1"
-    ld_f  = W24_DIR / f"_tmp_{design}.ld"
-    res_o = W24_DIR / f"_tmp_{design}_res.o"
-    tr_o  = W24_DIR / f"_tmp_{design}_tr.o"
-    elf_f = W24_DIR / f"_tmp_{design}.elf"
-    bin_f = W24_DIR / f"_tmp_{design}.bin"
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with tempfile.TemporaryDirectory(dir=OUT_DIR, prefix="_og10_file_") as td_s:
+        td = Path(td_s)
+        ld_f  = td / f"{design}.ld"
+        res_o = td / f"{design}_res.o"
+        tr_o  = td / f"{design}_tr.o"
+        elf_f = td / f"{design}.elf"
+        bin_f = td / f"{design}.bin"
 
-    ld_f.write_text(f"""ENTRY(og10_tramp_enc1)
+        ld_f.write_text(f"""ENTRY(og10_tramp_enc1)
 libmpr_ret_enc1    = 0x0d2ccc;
 libmpr_ret_enc2    = 0x0d2fac;
 libmpr_ret_track   = 0x21f2fc;
@@ -707,13 +698,13 @@ SECTIONS {{
 }}
 """, encoding="utf8")
 
-    cc_a64_cave = [
-        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
-        "-mno-outline-atomics", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
-        "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-fomit-frame-pointer",
-        "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
-    ]
-    try:
+        cc_a64_cave = [
+            str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+            "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+            "-mno-outline-atomics", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
+            "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-fomit-frame-pointer",
+            "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
+        ]
         for cmd in (
             cc_a64_cave + ["-c", str(_paths.find_file("og1080_hfr_file_resolver.c")), "-o", str(res_o)],
             [str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
@@ -723,7 +714,7 @@ SECTIONS {{
              str(tr_o), str(res_o), "-o", str(elf_f)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_f), str(bin_f)],
         ):
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
             if r.returncode != 0:
                 raise RuntimeError(f"A64 cave compile failed:\n{r.stdout}\n{r.stderr}")
 
@@ -737,10 +728,9 @@ SECTIONS {{
         assert len(insns) * 4 == len(code)
         for ins in insns:
             assert ins.mnemonic not in ("adr", "adrp"), f"Unexpected {ins.mnemonic} in libmpr cave @ 0x{ins.address:x}"
-        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 B .data/.bss)")
-    finally:
-        for p in (ld_f, res_o, tr_o, elf_f, bin_f):
-            p.unlink(missing_ok=True)
+            assert not ins.mnemonic.startswith(FORBIDDEN_LSE), f"Forbidden LSE {ins.mnemonic} @ 0x{ins.address:x}"
+            assert not FP_SIMD_RE.search(ins.op_str), f"Forbidden FP/SIMD {ins.mnemonic} {ins.op_str} @ 0x{ins.address:x}"
+        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 LSE, 0 FP/SIMD)")
 
     hooks = [
         ("TrackSqModePass",  0x11E3B4, bytes.fromhex("a2724279"), bytes.fromhex("a23641b9")),
@@ -781,7 +771,7 @@ SECTIONS {{
 
     mp_max = ((max(len(av_entries), len(lm_entries)) + 15) // 16) * 16
     hdr_lines = [
-        f"/* Generated by wave24_silicon_modes/build_og1080_hfr_v1.py: {design}. Strictly volatile RAM-only. */",
+        f"/* Generated by tools/builders/build_og1080_hfr_v1.py: {design}. Strictly volatile RAM-only. */",
         f'#define MP_DESIGN "{design}"',
         '#define MP_LIB "libmpr.so"',
         "#define MP_LM_ORDERED 1",
@@ -797,15 +787,14 @@ SECTIONS {{
     for va, ln, k, sb, cb in lm_entries:
         hdr_lines.append(f"    {{ 0x{va:x}, {ln}, {k}, {{ {fmt16(sb)} }}, {{ {fmt16(cb)} }} }},")
     hdr_lines.append("};")
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
     mp_hdr = OUT_DIR / f"expected_mp_{design}.h"
     mp_hdr.write_text("\n".join(hdr_lines) + "\n", encoding="utf8")
 
     des = {
         "design": design,
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "label": "Wave 24 Silicon Mode 1 (1080p 3:2 Open Gate 1920x1280 @ 50p / 59.94p / 100p PAL Encoder+Muxer: 51 HD profiles 1-core esram=0xb40, AVC L5.1 / HEVC L5.0, stock elst, 119.88p NTSC untouched!)",
-        "generated_by": "wave24_silicon_modes/build_og1080_hfr_v1.py",
+        "label": "Wave 29 Fixed 1080p 3:2 Open Gate 1920x1280 @ 50p [fr=5] / 59.94p [fr=7] / 100p PAL [fr=8] Encoder+Muxer (119.88p NTSC [fr=9] untouched!)",
+        "generated_by": "tools/builders/build_og1080_hfr_v1.py",
         "cave": f"0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x}",
         "cave_bytes": len(cave),
         "lm_hooks": [{"name": nm, "va": f"0x{va:x}", "old": ob.hex(), "new": nb.hex()} for nm, va, ob, nb in hooks],
@@ -813,12 +802,14 @@ SECTIONS {{
         "av_write_count": len(av_writes),
         "target_width": 1920,
         "target_height": 1280,
+        "target_fr": [5, 7, 8],
     }
     (OUT_DIR / f"{design}.json").write_text(json.dumps(des, indent=2) + "\n", encoding="utf8")
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
@@ -832,7 +823,7 @@ SECTIONS {{
             f"-DLEVEL={lv}", f'-DMP_H="{mp_hdr.as_posix()}"',
             "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so),
         ]
-        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True)
+        r = subprocess.run(cmd, cwd=KIT_HLP, capture_output=True, text=True, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"L{lv} .so build failed:\n{r.stdout}\n{r.stderr}")
         raw_so = out_so.read_bytes()
@@ -849,7 +840,7 @@ SECTIONS {{
 def main():
     cp_pins   = build_cp_module()
     file_pins = build_file_module()
-    print("\n=== Wave 24 Mode 1 (og1080_hfr) Build Summary ===")
+    print("\n=== Wave 29 Fixed 1080p HFR (og1080_hfr) Build Summary ===")
     for lv, (sha, sz) in sorted(cp_pins.items()):
         print(f"  L{lv} og1080_hfr_cp_c2_v1   : {sz:5d} B  {sha}")
     for lv, (sha, sz) in sorted(file_pins.items()):

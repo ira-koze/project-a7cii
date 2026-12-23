@@ -54,6 +54,9 @@ jobs:
       - name: Verify Wave 28 Volatile SD Profile Sync & USB Auto-Restore Watch
         run: python3 -B tools/tests/test_sd_profile_sync.py
 
+      - name: Verify Wave 29 14-Bit CinemaDNG 1.4 Sequence Packager & Validator
+        run: python3 -B tools/tests/test_cinema_dng_packager.py
+
       - name: Verify 640x480 showcase PNG geometry, metadata-free & 650nm invariants
         run: |
           python3 -B - <<'PY'
@@ -369,20 +372,40 @@ jobs:
             "${REPO_ROOT}/tools/src/og1080_120p_file_resolver.c" \
             "${REPO_ROOT}/tools/tests/test_og1080_120p_file_v1.c"
 
+          compile_and_run test_og1080_hfr_file_v1 \
+            "${REPO_ROOT}/tools/src/og1080_hfr_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_og1080_hfr_file_v1.c"
+
+          compile_and_run test_ntsc30p_file_v1_2560 \
+            -DNTSC30P_TARGET_H=2560u \
+            "${REPO_ROOT}/tools/src/ntsc30p_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_ntsc30p_file_v1.c"
+
+          compile_and_run test_ntsc30p_file_v1_1600 \
+            -DNTSC30P_TARGET_H=1600u \
+            "${REPO_ROOT}/tools/src/ntsc30p_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_ntsc30p_file_v1.c"
+
           cat > "${BUILD_DIR}/rs_scalar_ref.c" <<'EOF'
           #define RS_FORCE_SCALAR 1
           #define rs_neon_accum_u16_to_u32         ref_rs_neon_accum_u16_to_u32
           #define rs_neon_accum_row_shifted        ref_rs_neon_accum_row_shifted
           #define rs_neon_finalize_pow2_u32_to_u16 ref_rs_neon_finalize_pow2_u32_to_u16
           #define rs_neon_finalize_div_u32_to_u16  ref_rs_neon_finalize_div_u32_to_u16
+          #define rs_neon_clamp14_copy_u16         ref_rs_neon_clamp14_copy_u16
           #define rs_neon_bayer_stats_u16          ref_rs_neon_bayer_stats_u16
           #define rs_extract_superpixel_patch      ref_rs_extract_superpixel_patch
           #define rs_neon_patch_sad_u16            ref_rs_neon_patch_sad_u16
           #define rs_estimate_bayer_shift          ref_rs_estimate_bayer_shift
           #define rs_arw_parse_header              ref_rs_arw_parse_header
+          #define rs_smpte_frames_to_bcd           ref_rs_smpte_frames_to_bcd
+          #define rs_smpte_bcd_to_str              ref_rs_smpte_bcd_to_str
           #define rs_dng_build_header              ref_rs_dng_build_header
+          #define rs_cdng_build_header             ref_rs_cdng_build_header
+          #define rs_cdng_format_sidecar_json      ref_rs_cdng_format_sidecar_json
           #define rs_stack_scratch_bytes           ref_rs_stack_scratch_bytes
           #define rs_stack_memory_burst_to_dng     ref_rs_stack_memory_burst_to_dng
+          #define rs_arw_memory_to_cdng_frame      ref_rs_arw_memory_to_cdng_frame
           #define rs_is_liveview_sid               ref_rs_is_liveview_sid
           #define rs_is_shooting_screen            ref_rs_is_shooting_screen
           #define rs_resolve_scrmgr_top_sid        ref_rs_resolve_scrmgr_top_sid
@@ -396,7 +419,7 @@ jobs:
             "${BUILD_DIR}/rs_scalar_ref.c" \
             "${REPO_ROOT}/tools/tests/test_raw_stack_v1.c"
 
-          echo "ALL 10/10 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 13/13 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

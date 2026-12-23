@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 28 (v28.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 29 (v29.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 36 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v28.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Silicon Lab 30p/120p modes (stock 16:9 base).",
+        summary = "Full Cinema Lab v29.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Silicon Lab 30p/120p modes (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -393,7 +393,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v28.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v29.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -438,7 +438,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v28.0 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v29.0 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -803,7 +803,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "28.0"
+        const val APP_VERSION = "29.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

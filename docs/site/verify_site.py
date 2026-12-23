@@ -256,9 +256,10 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
 
     required_ids = [
         "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
-        "compare-stage", "compare-range", "studio-hub", "disclaimer",
-        "install", "limits", "architecture", "silicon-limits", "field-notes", "credits",
-        "view-filmmaker", "view-engineer",
+        "compare-stage", "compare-range", "studio-hub", "hub-preview",
+        "hub-downloads", "hub-configurator", "hub-lut-canvas", "hub-lut-range",
+        "disclaimer", "install", "limits", "architecture", "silicon-limits",
+        "field-notes", "credits", "view-filmmaker", "view-engineer",
     ]
     for rid in required_ids:
         if rid not in parser.ids:
@@ -315,8 +316,16 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
 
     if 'data-phase-filter="p9"' not in text:
         ux_errors.append("Missing Wave 28 Phase IX filter pill (data-phase-filter='p9')")
+    if 'data-phase-filter="p10"' not in text:
+        ux_errors.append("Missing Wave 29 Phase X filter pill (data-phase-filter='p10')")
     if 'data-compare-pair=' not in text:
         ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
+    for hub_tab in ("quick", "modules", "lutlab", "postbridge", "doctor"):
+        if f'data-hub-tab="{hub_tab}"' not in text:
+            ux_errors.append(f"Missing Studio Hub interactive preview tab (data-hub-tab='{hub_tab}')")
+    for lab_mode in ("none", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
+        if f'data-lab-mode="{lab_mode}"' not in text:
+            ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
@@ -554,6 +563,7 @@ def check_clean_room_zero_leaks() -> list[str]:
             ("scratch path", re.compile(re.escape(tok_scratch), re.IGNORECASE)),
             ("macOS user path", re.compile("/Us" + r"ers/[A-Za-z0-9_.-]+/")),
             ("paid commercial license identifier", re.compile(re.escape(tok_lic), re.IGNORECASE)),
+            ("external CDN or webfont host", re.compile(r"fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|googletagmanager\.com|google-analytics\.com", re.IGNORECASE)),
         ]
         for label, pattern in checks:
             if pattern.search(scrubbed):

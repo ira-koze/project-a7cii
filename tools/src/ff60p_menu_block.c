@@ -8,7 +8,8 @@
  *                  AND Cinema Lab Popup (cid=0x008, Custom Key / Fn / Main 1 & 2)
  *   - Native Slot: Dead en9=0 donor leaf 0x05aa80b0 (didx=0x441, grp=1076, sid=0x0801,
  *                  scr0=0x02e1 ENTER-to-commit, scr1=0x00d4 quick picker, st/mv=0101,
- *                  4 native rows 3329..3332 @ 0x059c0bd0..0x059c0ea7 — 0 stock menu duplicates!).
+ *                  4 strictly dead-owner rows 4738..4741 @ 0x059e2038..0x059e2317 from dead grp=1424
+ *                  didx=0x59e — leaves live didx=0x443 0x59e41c8 & 0x059c0bd0..0x059c0eb0 100% stock!).
  *
  * Wave 20 v2 Transactional Sync (100% Volatile RAM-Only, Strict Reverse-Order Rollback):
  *   1. CP RAM register W15_FF60P_REG @ 0x00117000 via libsencore.so sen_dma_transfer()
@@ -1061,7 +1062,7 @@ done:
  *   avail() : 0 = enabled, 1 = greyed out (Playback or active recording)
  *   get()   : returns choice index 0..3 (100% lock-free, syscall-free!)
  *   set(r)  : stages browsed choice index 0..3
- *   commit(a): confirms alias 3329..3332 -> transactional av-cam + libmpr + CP 0x00117000 sync */
+ *   commit(a): confirms dead-owner alias 4738..4741 -> transactional av-cam + libmpr + CP 0x00117000 sync */
 __attribute__((section(".text.1avail"), used))
 u32 ff60_avail(void) {
     ensure_labels();

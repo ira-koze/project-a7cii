@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
     /* 2. Switch ON 16:9 -> CP=0x46460001, libmpr=0x46460001, 0 av-cam maps/writes; then Off -> CP=0x46460000 */
     ff60_set(1u);
     assert(ff60_get() == 1u);
-    assert(ff60_commit(3330u) == 1u && g_cp_reg == 0x46460001u && g_lm_reg == 0x46460001u && ff60_get() == 1u);
+    assert(ff60_commit(4739u) == 1u && g_cp_reg == 0x46460001u && g_lm_reg == 0x46460001u && ff60_get() == 1u);
     assert(g_av_map_cnt == 0u);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
         assert(s->source_id == UX_SRC_FF60 && s->prio == UX_PRIO_ACTION && s->accent == UX_ACCENT_CYAN);
         assert(s->flags == (UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG));
     }
-    assert(ff60_commit(3329u) == 1u && g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u && ff60_get() == 0u);
+    assert(ff60_commit(4738u) == 1u && g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u && ff60_get() == 0u);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
         assert(g_av_map_cnt == 0u && s != NULL && strcmp(s->text, "STOCK S35 * 4K 60P (1.5x CROP)") == 0);
@@ -147,14 +147,14 @@ int main(int argc, char **argv) {
     }
 
     /* 3. nprof=1 refuses 3:2 OG & 2.4:1 WITHOUT mapping/writing av-cam or libmpr! */
-    assert(ff60_commit(3330u) == 1u);
-    assert(ff60_commit(3331u) == 0u && g_ff60_host_data.err == FF60_ERR_UNSUP_PROF && g_av_map_cnt == 0u);
-    assert(ff60_commit(3332u) == 0u && g_ff60_host_data.err == FF60_ERR_UNSUP_PROF && g_av_map_cnt == 0u);
+    assert(ff60_commit(4739u) == 1u);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_UNSUP_PROF && g_av_map_cnt == 0u);
+    assert(ff60_commit(4741u) == 0u && g_ff60_host_data.err == FF60_ERR_UNSUP_PROF && g_av_map_cnt == 0u);
     assert(g_cp_reg == 0x46460001u && g_lm_reg == 0x46460001u && ff60_get() == 1u);
 
     /* 4. Gate 2F v2 (kind=4, nprof=3): Full round-trip 16:9 -> 3:2 OG -> 2.40:1 -> 3:2 OG -> Off with 24p OG OFF (A0_STOCK)! */
     g_cp_kind = 4u; g_cp_nprof = 3u;
-    assert(ff60_commit(3331u) == 1u); /* 3:2 OG (3840x2560, Wave 21.2 2CORE_ESRAM_SPEED + HEVC/AVC L6.0 + HEVC Proxy compat!) */
+    assert(ff60_commit(4740u) == 1u); /* 3:2 OG (3840x2560, Wave 21.2 2CORE_ESRAM_SPEED + HEVC/AVC L6.0 + HEVC Proxy compat!) */
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
         assert(s != NULL && strcmp(s->text, "FF 4K 60P * 3:2 OPEN GATE (3840x2560)") == 0);
@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
     assert(a0_matches(g_av_live, A0_VALID));
 
     /* Switch 3:2 OG -> 2.40:1 (3840x1600): A0 restored to A0_STOCK, 2CORE->1CORE restored, 16 HEVC levels restored to 0x99, PredMode=4, Pro-BR 0x3c581c restored to 0x9c, HEVC Proxy compat[4]=10! */
-    assert(ff60_commit(3332u) == 1u);
+    assert(ff60_commit(4741u) == 1u);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
         assert(s != NULL && strcmp(s->text, "FF 4K 60P * 2.4:1 SCOPE (3840x1600)") == 0);
@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
     assert(a0_matches(g_av_live, A0_STOCK));
 
     /* Switch 2.40:1 -> Off: ENTIRE 264 KB av-cam.bin window MUST restore BIT-FOR-BIT to baseline! */
-    assert(ff60_commit(3329u) == 1u);
+    assert(ff60_commit(4738u) == 1u);
     assert(g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u && ff60_get() == 0u);
     assert(g_ff60_host_data.avcam_mode == 0u && g_ff60_host_data.a0_owned == 0u && g_ff60_host_data.pro_lv_owned == 0u);
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
@@ -215,22 +215,22 @@ int main(int argc, char **argv) {
     /* 4b. Verify conditional Pro-BR upgrade also works from stock 0x99 (when og_multi_file_w15 is NOT applied) and restores to 0x99! */
     g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] = 0x99u;
     g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] = 0x99u;
-    assert(ff60_commit(3331u) == 1u && g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
-    assert(ff60_commit(3329u) == 1u && g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x99u && g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x99u);
+    assert(ff60_commit(4740u) == 1u && g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
+    assert(ff60_commit(4738u) == 1u && g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x99u && g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x99u);
     reset_av();
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
 
     /* 5. When 24p Open Gate is ALREADY active (0x39181c = 5.7K/6.9K {0x477,0x486,0x474,0x47a}), 3:2 OG MUST NOT touch 0x39181c! */
     static const u32 A0_57K[4] = { 0x0477u, 0x0486u, 0x0474u, 0x047au };
     assert(a0_write_verify(g_av_live, A0_57K));
-    assert(ff60_commit(3331u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
-    assert(ff60_commit(3329u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
+    assert(ff60_commit(4740u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
+    assert(ff60_commit(4738u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
     assert(a0_write_verify(g_av_live, A0_STOCK));
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
 
     /* 6. Transactional ROLLBACK proof: CP DMA write failure during Off -> 3:2 OG MUST restore libmpr, 2CORE, Pro-BR 0x9c, AND all 264KB av-cam! */
     g_cp_wr_fail = 1u;
-    assert(ff60_commit(3331u) == 0u && g_ff60_host_data.err == FF60_ERR_DMA_WR);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_DMA_WR);
     assert(g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u && ff60_get() == 0u);
     assert(g_ff60_host_data.avcam_mode == 0u && g_ff60_host_data.a0_owned == 0u && g_ff60_host_data.pro_lv_owned == 0u);
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
@@ -238,14 +238,14 @@ int main(int argc, char **argv) {
 
     /* 7. Corrupted av-cam.bin guard -> fail closed with 0 writes to av-cam, libmpr, or CP! */
     g_av_live[0x38f760u - (u32)FF60_AV_WIN_BASE] ^= 0xffu;
-    assert(ff60_commit(3331u) == 0u && g_ff60_host_data.err == FF60_ERR_AVCAM_GUARD);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_AVCAM_GUARD);
     assert(g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u);
     g_av_live[0x38f760u - (u32)FF60_AV_WIN_BASE] ^= 0xffu;
 
-    /* 8. Active recording, missing driver, and invalid alias refusals (+ UXMB P0 WARN toasts) */
+    /* 8. Active recording, missing driver, and invalid/old-leaky alias refusals (+ UXMB P0 WARN toasts) */
     g_rec_stat = 1u;
     assert(ff60_avail() == 1u);
-    assert(ff60_commit(3331u) == 0u && g_ff60_host_data.err == FF60_ERR_REC_ACTIVE);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_REC_ACTIVE);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
         assert(s != NULL && strcmp(s->text, "FF 4K 60P * STOP REC FIRST") == 0);
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
     g_rec_stat = 0u;
 
     g_cp_kind = 0u;
-    assert(ff60_commit(3331u) == 0u && g_ff60_host_data.err == FF60_ERR_NO_DRV);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_NO_DRV);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
         assert(s != NULL && strcmp(s->text, "FF 4K 60P * DRIVER NOT LOADED") == 0);
@@ -263,12 +263,16 @@ int main(int argc, char **argv) {
     g_cp_kind = 4u;
 
     assert(ff60_commit(1234u) == 0u && g_ff60_host_data.err == FF60_ERR_BAD_ALIAS);
+    /* Wave 29 Anti-Leak: old shared didx=0x443 aliases 3329..3332 MUST be rejected! */
+    for (u32 old_a = 3329u; old_a <= 3332u; old_a++) {
+        assert(ff60_commit(old_a) == 0u && g_ff60_host_data.err == FF60_ERR_BAD_ALIAS);
+    }
 
     /* 9. Legacy fallback when UXMB bus is absent (Wave 21 xpan_stills compatibility) */
     g_uxmb_enabled = 0;
     u32 ux_seq_before = g_uxmb_bus.write_seq;
     u32 leg_before    = g_toast_cnt;
-    assert(ff60_commit(3329u) == 1u);
+    assert(ff60_commit(4738u) == 1u);
     assert(g_uxmb_bus.write_seq == ux_seq_before && g_toast_cnt == leg_before + 1u);
     assert(strcmp(g_last_toast, "STOCK S35 * 4K 60P (1.5x CROP)") == 0 && g_last_toast_acc == UX_ACCENT_CYAN);
     g_uxmb_enabled = 1;

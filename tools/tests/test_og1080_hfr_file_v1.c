@@ -1,4 +1,6 @@
-/* Host unit test for og1080_hfr_file_resolver.c (50p/59.94p/100p PAL -> 1920x1280; 119.88p NTSC & 4K & S&Q & Proxy untouched!) */
+/* Host + WSL2 QEMU AArch64 unit test for og1080_hfr_file_resolver.c
+ * Wave 29 Fix: 50p PAL (fr=5) / 59.94p NTSC (fr=7) / 100p PAL (fr=8) -> 1920x1280;
+ * 119.88p NTSC (fr=9), 200p/240p (fr=10/11), 4K, S&Q & Proxy strictly untouched! */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,9 +21,9 @@ static uint32_t pk(uint32_t w, uint32_t h) { return (h << 16) | w; }
 } while (0)
 
 int main(void) {
-    /* 1. Active HD main combs (1 non-proxy, 3, 10) at fr in {5 (50p PAL), 7 (59.94p NTSC), 10 (100p PAL)}, sq=0 -> 1920x1280! */
-    const uint32_t active_frs[] = {5u, 7u, 10u};
-    const uint32_t stock_frs[]  = {0u, 1u, 2u, 3u, 4u, 6u, 8u, 9u, 11u, 12u}; /* 11 = 119.88p NTSC MUST stay stock! */
+    /* 1. Active HD main combs (1 non-proxy, 3, 10) at fr in {5 (50p PAL), 7 (59.94p NTSC), 8 (100p PAL)}, sq=0 -> 1920x1280! */
+    const uint32_t active_frs[] = {5u, 7u, 8u};
+    const uint32_t stock_frs[]  = {0u, 1u, 2u, 3u, 4u, 6u, 9u, 10u, 11u, 12u}; /* 9 = 119.88p NTSC, 10 = 200p MUST stay stock! */
     const uint32_t hd_combs[]   = {1u, 3u, 10u};
     const uint32_t proxy_brs[]  = {2u, 6u, 26u, 27u, 28u, 29u, 30u};
     const uint32_t main_brs[]   = {0u, 1u, 3u, 5u, 10u, 25u, 31u};
@@ -54,7 +56,7 @@ int main(void) {
         }
     }
 
-    /* 2. All non-target frame rates (INCLUDING fr == 11 119.88p NTSC!) MUST stay 100% stock! */
+    /* 2. All non-target frame rates (INCLUDING fr == 9 119.88p NTSC & fr == 10 200p!) MUST stay 100% stock! */
     for (unsigned fi = 0; fi < 10u; fi++) {
         uint32_t fr = stock_frs[fi];
         for (unsigned ci = 0; ci < 3u; ci++) {
@@ -67,18 +69,22 @@ int main(void) {
     uint8_t enc_out[0x80], in_param[0x800];
     memset(enc_out, 0, sizeof(enc_out));
     memset(in_param, 0, sizeof(in_param));
-    *(uint32_t *)(in_param + 0x770) = 10u; /* 100p PAL -> 1920x1280 */
+    *(uint32_t *)(in_param + 0x770) = 8u; /* 100p PAL -> 1920x1280 */
     og10_apply_enc_open_param(enc_out, in_param, 3u, 0x770u, 0u, 0u);
     CHECK(*(uint16_t *)(enc_out + 0x68) == 1920u && *(uint16_t *)(enc_out + 0x6a) == 1280u);
 
-    *(uint32_t *)(in_param + 0x770) = 11u; /* 119.88p NTSC -> MUST stay 1920x1080! */
+    *(uint32_t *)(in_param + 0x770) = 9u; /* 119.88p NTSC -> MUST stay 1920x1080! */
     og10_apply_enc_open_param(enc_out, in_param, 3u, 0x770u, 0u, 0u);
     CHECK(*(uint16_t *)(enc_out + 0x68) == 1920u && *(uint16_t *)(enc_out + 0x6a) == 1080u);
 
-    *(uint32_t *)(in_param + 0x78c) = 10u; /* Sub/Proxy stream @ 100p PAL -> MUST stay 1920x1080! */
+    *(uint32_t *)(in_param + 0x770) = 10u; /* 200p -> MUST stay 1920x1080! */
+    og10_apply_enc_open_param(enc_out, in_param, 3u, 0x770u, 0u, 0u);
+    CHECK(*(uint16_t *)(enc_out + 0x68) == 1920u && *(uint16_t *)(enc_out + 0x6a) == 1080u);
+
+    *(uint32_t *)(in_param + 0x78c) = 8u; /* Sub/Proxy stream @ 100p PAL -> MUST stay 1920x1080! */
     og10_apply_enc_open_param(enc_out, in_param, 1u, 0x78cu, 1u, 0u);
     CHECK(*(uint16_t *)(enc_out + 0x68) == 1920u && *(uint16_t *)(enc_out + 0x6a) == 1080u);
 
-    printf("og1080_hfr_file_resolver host tests: %d/%d PASS (50p/59.94p/100p PAL -> 1920x1280; 119.88p NTSC & S&Q & Proxy & 4K stock)\n", checks, checks);
+    printf("og1080_hfr_file_resolver host tests: %d/%d PASS (50p[5]/59.94p[7]/100p PAL[8] -> 1920x1280; 119.88p NTSC[9] & 200p[10] & S&Q & Proxy & 4K stock)\n", checks, checks);
     return 0;
 }

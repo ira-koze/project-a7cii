@@ -11,7 +11,7 @@ def _resolve_mod_root() -> Path:
     if env_root:
         return Path(env_root).resolve()
     here = Path(__file__).resolve().parent
-    for cand in (here, here.parent, here.parent.parent, Path.cwd().resolve()):
+    for cand in (here, *here.parents, Path.cwd().resolve()):
         if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
             return cand
     return here
@@ -24,6 +24,11 @@ HELPER = TEST_CT6 / "helper"
 KIT_HELPER = KIT_CT6 / "helper"
 HELPER_PP = KIT_CT6 / "helper_pp"
 TEST_HELPER_PP = TEST_CT6 / "helper_pp"
+EXTRA_HEADER_DIRS = [
+    Path(p).resolve()
+    for p in os.environ.get("A7CII_EXTRA_HEADER_DIRS", "").split(os.pathsep)
+    if p.strip()
+]
 PART_DEV = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 LIB_DIR = PART_DEV / "nflasha15_unpacked" / "lib"
 AVCAM_PATH = PART_DEV / "nflasha3_unpacked" / "av-cam.bin"
@@ -34,6 +39,9 @@ BIN_CACHE = {}
 ELF_LOAD_CACHE = {}
 RELA_CACHE = {}
 REL_ADD_CACHE = {}
+LIVE_LEAF_ROWS_CACHE = None
+# Creative Look (didx=0x1e1) rows 4..9 intentionally relabeled (kind=2 label slots ONLY) by film_rolls_c2_v1
+FILM_ROLLS_ALLOWED_CL_ROWS = frozenset((0x1E1, r) for r in range(4, 10))
 
 
 def load_bin(path: Path) -> bytes:
@@ -367,7 +375,7 @@ def parse_byte_list(s: str) -> bytes:
 
 
 def find_mp_h(design: str) -> Path:
-    for d in (HELPER, KIT_HELPER):
+    for d in (*EXTRA_HEADER_DIRS, HELPER, KIT_HELPER):
         p = d / f"expected_mp_{design}.h"
         if p.is_file():
             return p
@@ -375,7 +383,7 @@ def find_mp_h(design: str) -> Path:
 
 
 def find_words_h(design: str) -> Path:
-    for d in (HELPER, KIT_HELPER):
+    for d in (*EXTRA_HEADER_DIRS, HELPER, KIT_HELPER):
         p = d / f"expected_words_{design}.h"
         if p.is_file():
             return p
@@ -383,7 +391,7 @@ def find_words_h(design: str) -> Path:
 
 
 def find_pb_h(design: str) -> Path:
-    for d in (HELPER_PP, TEST_HELPER_PP):
+    for d in (*EXTRA_HEADER_DIRS, HELPER_PP, TEST_HELPER_PP):
         p = d / f"expected_pb_{design}.h"
         if p.is_file():
             return p
@@ -539,6 +547,97 @@ def verify_cp_stock_against_firmware(design: str) -> int:
     return errs
 
 
+def load_live_leaf_rows():
+    """Index all 4,073 rows belonging to stock-visible (`en9 != 0`) leaves across all 1,425 Ver. 2.01 leaves."""
+    global LIVE_LEAF_ROWS_CACHE
+    if LIVE_LEAF_ROWS_CACHE is not None:
+        return LIVE_LEAF_ROWS_CACHE
+    elf_path = LIB_DIR / "appFw.so"
+    elf_bin = load_bin(elf_path)
+    _, rel_add = load_elf64_rela_info(elf_path)
+    live_rows = {}  # row_va -> (didx, leaf_va, row_idx, leaf_sid, alias)
+    for i in range(1425):
+        ent = 0x51C1858 + i * 16
+        efoff = elf_va_to_foff(elf_path, ent, 16)
+        didx = struct.unpack_from("<I", elf_bin, efoff)[0]
+        lva = rel_add.get(ent + 8, 0)
+        if not lva:
+            continue
+        lfoff = elf_va_to_foff(elf_path, lva, 0xC0)
+        if lfoff is None:
+            continue
+        en9 = struct.unpack_from("<H", elf_bin, lfoff + 0x3E)[0]
+        if en9 == 0:
+            continue
+        nrows = struct.unpack_from("<I", elf_bin, lfoff + 0x54)[0]
+        sid = struct.unpack_from("<I", elf_bin, lfoff + 0x64)[0]
+        rptr = rel_add.get(lva + 0x58, 0)
+        if nrows and rptr:
+            for r in range(nrows):
+                rva = rptr + r * 0xB8
+                rfoff = elf_va_to_foff(elf_path, rva, 0xB8)
+                if rfoff is None:
+                    continue
+                alias = struct.unpack_from("<I", elf_bin, rfoff)[0]
+                live_rows[rva] = (didx, lva, r, sid, alias)
+    LIVE_LEAF_ROWS_CACHE = live_rows
+    return live_rows
+
+
+# Protected row-struct byte ranges on stock-visible (`en9 != 0`) leaves:
+# +0x08..+0x0b (lbl_a), +0x10..+0x13 (lbl_b), +0x58..+0x5f (cond), +0x60..+0x63 (idx60),
+# +0x64..+0x67 (sid64), +0x98..+0x9f (avail). Native unlocks flip +0x32 (en9) or +0x48 (icon) only.
+_PROTECTED_ROW_FIELDS = (
+    ("lbl_a", 0x08, 0x0C),
+    ("lbl_b", 0x10, 0x14),
+    ("cond",  0x58, 0x60),
+    ("idx60", 0x60, 0x64),
+    ("sid64", 0x64, 0x68),
+    ("avail", 0x98, 0xA0),
+)
+
+
+def verify_no_live_leaf_row_leaks_static(design: str, write_spans, ptr_vas=()) -> int:
+    """Wave 29 Permanent Static Anti-Leak Guard: fail loudly if any appFw.so write/label/ptr modifies
+    protected fields (+0x08/+0x10/+0x58/+0x60/+0x64/+0x98) of any stock-visible (`en9 != 0`) leaf row!"""
+    live_rows = load_live_leaf_rows()
+    sorted_rvas = sorted(live_rows)
+    errs = 0
+
+    def check_range(va: int, ln: int, kind: int, tag: str):
+        nonlocal errs
+        idx = bisect.bisect_right(sorted_rvas, va) - 1
+        while idx >= 0 and idx < len(sorted_rvas):
+            rva = sorted_rvas[idx]
+            if rva >= va + ln:
+                break
+            if rva + 0xB8 > va:
+                didx, lva, r_i, sid, alias = live_rows[rva]
+                for fname, flo, fhi in _PROTECTED_ROW_FIELDS:
+                    if va < rva + fhi and rva + flo < va + ln:
+                        if (
+                            design == "film_rolls_c2_v1"
+                            and kind == 2
+                            and fname in ("lbl_a", "lbl_b")
+                            and (didx, r_i) in FILM_ROLLS_ALLOWED_CL_ROWS
+                        ):
+                            continue
+                        print(
+                            f"  LIVE-LEAF ROW LEAK [{design} {tag} @ 0x{va:x}+{ln} k={kind}]: "
+                            f"corrupts stock-visible leaf didx=0x{didx:x} (0x{lva:x}, sid=0x{sid:x}) "
+                            f"row[{r_i}] alias={alias} (0x{rva:x}) field {fname} (+0x{flo:x})!"
+                        )
+                        errs += 1
+            idx += 1
+
+    for va, ln, kind in write_spans:
+        if kind != 0:
+            check_range(va, ln, kind, "site")
+    for va in ptr_vas:
+        check_range(va, 8, 1, "pb_ptr")
+    return errs
+
+
 def verify_pb_stock_against_firmware(design: str) -> int:
     """Verify EVERY Level 36-38 expected_pb_<design>.h s0, ds, ptr, and clab_rel_ptrs entry directly against appFw.so."""
     elf_path = LIB_DIR / "appFw.so"
@@ -610,9 +709,11 @@ all_cp = sorted({d for _, cp_list, _ in PROFILES.values() for d in cp_list})
 all_pb = sorted({d for _, _, pb_list in PROFILES.values() for d in pb_list})
 for d in all_mp:
     e = verify_mp_stock_against_firmware(d)
+    lib_name, secs, _ = parse_mp_h(d)
+    if lib_name == "appFw.so":
+        e += verify_no_live_leaf_row_leaks_static(d, [(o, l, k) for o, l, k, _, _ in secs["ld"]])
     grand_errs += e
     if not e:
-        lib_name, secs, _ = parse_mp_h(d)
         tot = sum(len(v) for v in secs.values())
         if d == "play57proxy_c2_v2":
             lm_writes = {off for off, _, kind, _, _ in secs["lm"] if kind == 1}
@@ -629,11 +730,16 @@ for d in all_cp:
         print(f"  PASS [{d:28s}] {tot:3d} sites match real unpacked cpapp-b.bin")
 for d in all_pb:
     e = verify_pb_stock_against_firmware(d)
+    s0, ds, ptrs, trees, clab_ptrs = parse_pb_h(d)
+    e += verify_no_live_leaf_row_leaks_static(
+        d,
+        [(o, l, k) for o, l, k, _, _ in ds],
+        [p[0] for p in ptrs] + [p[0] for p in clab_ptrs],
+    )
     grand_errs += e
     if not e:
-        s0, ds, ptrs, trees, clab_ptrs = parse_pb_h(d)
         extra = f" relptr={len(clab_ptrs):2d}" if clab_ptrs else ""
-        print(f"  PASS [{d:28s}] s0={len(s0):2d} ds={len(ds):2d} ptr={len(ptrs):2d} tree={len(trees):2d}{extra} match real unpacked appFw.so")
+        print(f"  PASS [{d:28s}] s0={len(s0):2d} ds={len(ds):2d} ptr={len(ptrs):2d} tree={len(trees):2d}{extra} match real unpacked appFw.so (0 live-leaf row leaks)")
 
 # 2. Cross-step collision, guard clash, tree-key, and .rela.dyn ASLR audit across ALL profiles
 for pname, (mp_list, cp_list, pb_list) in PROFILES.items():

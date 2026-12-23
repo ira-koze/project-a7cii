@@ -1,14 +1,17 @@
 /*
- * ntsc30p_file_resolver.c — Wave 27 29.97p / 30p Open Gate & CinemaScope libmpr.so resolver
+ * ntsc30p_file_resolver.c — Wave 29 Verified 29.97p / 30p Open Gate & CinemaScope libmpr.so resolver
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) libmpr.so RX cave 0x2e4700..0x2e4ab0
  *
  * Invariants:
- *   - 0 B .data, 0 B .bss, 0 .rodata tables, 0 ADRP/ADR instructions, stock elst!
+ *   - 0 B .data, 0 B .bss, 0 .rodata tables, 0 ADRP/ADR, 0 FP/SIMD, stock elst!
  *   - Triggers STRICTLY ONLY for 4K main stream (comb in {0, 2, 5, 7, 9}) at fr == 3 (29.97p NTSC ONLY!),
  *     sq_mode == 0, and is_sub == 0 -> 3840x2560 (og30p_4k) or 3840x1600 (scope30p_12b)!
- *   - Proven via Sony Ver. 2.01 libmpr.so ConvertFrameRateToNumer (0x2c3d0c) & ConvertFrameRateToNumerAndDenom (0x2c3c5c):
- *       fr=0 (23.98p), fr=1 (24p), fr=2 (25p), fr=3 (29.97p = 30000/1001 progressive!),
- *       fr=4 (50i), fr=5 (50p), fr=6 (59.94i), fr=7 (59.94p), fr=8..11 (100/120/200/240).
+ *   - Proven identical across ALL 4 Ver. 2.01 libmpr.so DefStruct::FrameRate consumers:
+ *       SetEncOpenParam (0x0d2ce4 [x20,#0x770]) & SetEncOpenParam2 (0x0d2fc4 [x20,#0x78c])
+ *         -> ConvertFrameRateForCodec (0x2c3b78), ConvertFrameRateToNumerAndDenom (0x2c3c5c),
+ *         ConvertFrameRateToNumer (0x2c3d0c), and MP4TrackMerge (0x21f328 [x1,#0x18] -> table 0x2d5d78):
+ *       0=23.976p, 1=24p, 2=25p, 3=29.970p (0x001df853), 4=50i, 5=50p, 6=59.94i, 7=59.94p,
+ *       8=100p, 9=119.88p, 10=200p, 11=239.76p.
  *   - PAL 25p (fr == 2), 23.98p (fr == 0), 50p/59.94p/100p/120p, HD, S&Q (sq_mode != 0), and Proxy/Sub stay 100% stock!
  */
 #include <stdint.h>
@@ -18,7 +21,7 @@
 #endif
 
 static inline int n30_fr_ok(uint32_t fr) {
-    return (fr == 3u); /* 3 = 29.97p (30000/1001 progressive) ONLY! */
+    return (fr == 3u); /* 3 = 29.970p (30000/1001 progressive) ONLY! */
 }
 
 static inline int n30_is_4k_comb(uint32_t comb) {

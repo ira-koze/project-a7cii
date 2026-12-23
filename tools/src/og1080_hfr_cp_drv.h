@@ -1,14 +1,17 @@
 /*
- * og1080_hfr_cp_drv.h — Wave 24 Non-Licensed 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
+ * og1080_hfr_cp_drv.h — Wave 29 Fix: Non-Licensed 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin (ARMv7-R Thumb-2, 100% volatile RAM-only)
  *
- * Strictly zero paid Sony commercial license (LICENSE_TYPE_*) touches:
+ * Strictly zero paid Sony commercial license touches:
  *   - 0x0b20 (idx=12, col=8): 50p PAL / 59.94p NTSC -> Single-Core 11-bit 3x3 MODE_SEL=0x09 (8-lane, r0005=0x00),
  *     2334x1554 active (h_mid=1562, S3=1722, vtot=1723, T_ro=8.515..8.525 ms) -> 2160x1440 Active IBIS LRC -> 1920x1280 VENC.
  *     Strictly isolated from 25p/30p HD (0x004c027e clears in_hfr_b20=0) and 24p HD (0x0bc0 idx=13).
- *   - 0x0ae0 (idx=11, col=7): 100p PAL ONLY (is_pal == 1) -> Single-Core 11-bit 3x3 MODE_SEL=0x09 (8-lane, r0005=0x00),
+ *   - 0x0ae0 (idx=11, col=7): 100p PAL ONLY (orig_dp[0x0c] == 1) -> Single-Core 11-bit 3x3 MODE_SEL=0x09 (8-lane, r0005=0x00),
  *     2334x1554 active (T_ro=8.525 ms < 10.00 ms, +1.475 ms) -> 1920x1280 Direct LRC -> 1920x1280 VENC.
- *     119.88p NTSC (is_pal == 0) stays 100% Stock 0x0ae0 (1920x1080 16:9)!
+ *     119.88p NTSC (orig_dp[0x0c] == 0) stays 100% Stock 0x0ae0 (1920x1080 16:9)!
+ *   - Wave 29 Fixes:
+ *     1. og10_is_pal() reads firmware-proven orig_dp[0x0c] via *(u32*)(imx + 0x684) instead of Stills flag imx+0x667!
+ *     2. Dynamic evffill_c2_v1 LiveView 3:2 coupling via OG_MODE_REG_CP (0x00115780).
  */
 #ifndef OG1080_HFR_CP_DRV_H
 #define OG1080_HFR_CP_DRV_H
@@ -18,6 +21,8 @@
 #define OG10_ADDR_REG             0x00117000u
 #define OG10_REG_ON_MAGIC         0x4F473130u /* 'OG10' armed for 50p / 59.94p / 100p PAL */
 #define OG10_REG_OFF_MAGIC        0x46460000u /* Force stock 16:9 fallback */
+#define OG10_ADDR_EVF_OG_REG      0x00115780u /* evffill_c2_v1 LiveView aspect reg (0=stock 16:9, 0x4F470001=3:2) */
+#define OG10_EVF_MODE_ON          0x4F470001u
 #define OG10_ADDR_CFG             0x00117040u
 #define OG10_ADDR_STATE           0x00117140u
 #define OG10_ADDR_SPI_BASE        0x00117240u /* STATE + 0x100 (129 B 8-lane 0x5020 col 3 SPI) */

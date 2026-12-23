@@ -20,11 +20,28 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-BENCH_DIR = Path(__file__).resolve().parent
-MOD_ROOT = BENCH_DIR.parent
+_HERE = Path(__file__).resolve().parent
+if (_HERE / "guest_smoke_runner.c").is_file():
+    BENCH_DIR = _HERE
+    MOD_ROOT = BENCH_DIR.parent
+else:
+    _env_bench = os.environ.get("A7CII_QEMU_BENCH")
+    _env_root = os.environ.get("A7CII_MOD_ROOT")
+    if _env_bench:
+        BENCH_DIR = Path(_env_bench).resolve()
+        MOD_ROOT = Path(_env_root).resolve() if _env_root else BENCH_DIR.parent
+    elif _env_root:
+        MOD_ROOT = Path(_env_root).resolve()
+        BENCH_DIR = MOD_ROOT / "qemu-bench"
+    else:
+        _found = next((p for p in _HERE.parents if (p / "qemu-bench" / "cp_state_builder.py").is_file()), None)
+        MOD_ROOT = _found if _found is not None else _HERE.parent.parent.parent
+        BENCH_DIR = MOD_ROOT / "qemu-bench"
 WSL_TOOLS = BENCH_DIR / "wsl-tools"
 CACHE_DIR = BENCH_DIR / ".cache"
 
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
 import cp_state_builder  # noqa: E402
 
 # Wave 28 Hard Anti-Overflow Limits (Ver. 2.01 Sony 3rd-column Menu Group List View `x24` @ appFw 0x180dcac
@@ -43,6 +60,12 @@ _TAB_GRP_STRIDE = 0x2E0
 _TAB_MAX_GROUPS = 15
 _CONT_INDEX_VA = 0x51DF1C8
 _CONT_COUNT = 112
+_LEAF_INDEX_VA = 0x51C1858
+_LEAF_COUNT = 1425
+_ROW_BYTES = 0xB8
+# Creative Look (didx=0x1e1, 0x5a2fde0) rows 4..9 (VV2/FL/FL2/FL3/IN/SH) are intentionally relabeled
+# in-place by film_rolls_c2_v1 (label slots +0x08/+0x10 ONLY; idx60/sid64/cond/avail/en9 stay 100% stock).
+_FILM_ROLLS_CREATIVE_LOOK_ROWS = frozenset((0x1E1, r) for r in range(4, 10))
 
 
 def _va_to_foff(va: int) -> int:
@@ -276,6 +299,155 @@ def audit_menu_list_bounds(
     }
 
 
+def audit_no_live_leaf_row_leaks(
+    patched_bytes: bytes,
+    stock_bytes: bytes,
+    appfw_base: int,
+    allowed_label_only_rows: set[tuple[int, int]] | frozenset[tuple[int, int]] | None = None,
+) -> dict:
+    """Wave 29 Permanent Anti-Leak Guard: prove ZERO rows of ANY stock-visible leaf (`stock_leaf_en9 == 1`)
+    had its text IDs (`+0x08`/`+0x10`), `cond` (`+0x58`), `idx60` (`+0x60`), `sid64` (`+0x64`), or
+    `avail` (`+0x98`) hijacked/modified away from stock!
+
+    Native unlocks (Cine EI, Sleeper Pack, FX3 Pack, etc.) only flip `row+0x32` (`en9: 0->1`) or icon IDs
+    without rewriting labels/idx60/sid64/cond/avail, so they PASS cleanly.
+    """
+    rel_map = _load_stock_reloc_map(stock_bytes)
+    allow_lbl = frozenset(allowed_label_only_rows) if allowed_label_only_rows else frozenset()
+
+    def rd_u16(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<H", buf, _va_to_foff(va))[0]
+
+    def rd_u32(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<I", buf, _va_to_foff(va))[0]
+
+    def rd_u64(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<Q", buf, _va_to_foff(va))[0]
+
+    def norm_ptr(raw_ptr: int) -> tuple[str, int]:
+        if raw_ptr == 0:
+            return ("null", 0)
+        if appfw_base <= raw_ptr < appfw_base + 0x98A2000:
+            return ("appfw", raw_ptr - appfw_base)
+        return ("pb_block", raw_ptr)
+
+    def stock_ptr(va: int) -> int:
+        return rel_map.get(va, rd_u64(stock_bytes, va))
+
+    errors: list[str] = []
+    leaks: list[dict] = []
+    intentional_relabels: list[dict] = []
+    live_leaves_checked = 0
+    live_rows_checked = 0
+
+    for i in range(_LEAF_COUNT):
+        ent = _LEAF_INDEX_VA + i * 16
+        didx = rd_u32(stock_bytes, ent)
+        lva = stock_ptr(ent + 8)
+        if not (_LOAD1_VA <= lva < _LOAD1_END):
+            continue
+        stock_leaf_en9 = rd_u16(stock_bytes, lva + 0x3E)
+        if stock_leaf_en9 == 0:
+            continue
+
+        live_leaves_checked += 1
+        leaf_sid = rd_u32(stock_bytes, lva + 0x64)
+        stock_nrows = rd_u32(stock_bytes, lva + 0x54)
+        stock_rows_va = stock_ptr(lva + 0x58)
+
+        # Also verify live leaf's own rows_ptr wasn't hijacked
+        rk, rval = norm_ptr(rd_u64(patched_bytes, lva + 0x58))
+        if (stock_rows_va != 0 and (rk != "appfw" or rval != stock_rows_va)) or (
+            stock_rows_va == 0 and rk != "null"
+        ):
+            msg = (
+                f"LIVE-LEAF ROWS_PTR HIJACK: didx={didx:#x} ({lva:#x}, sid={leaf_sid:#x}) "
+                f"rows_ptr changed stock={stock_rows_va:#x} -> ({rk}, {rval:#x})!"
+            )
+            errors.append(msg)
+            leaks.append({
+                "didx": hex(didx),
+                "leaf_va": hex(lva),
+                "leaf_sid": hex(leaf_sid),
+                "row_idx": -1,
+                "row_va": hex(lva + 0x58),
+                "alias": -1,
+                "changed_fields": ["leaf_rows_ptr"],
+            })
+
+        if stock_nrows == 0 or not (_LOAD1_VA <= stock_rows_va < _LOAD1_END):
+            continue
+
+        for r in range(stock_nrows):
+            rva = stock_rows_va + r * _ROW_BYTES
+            if not (_LOAD1_VA <= rva and rva + _ROW_BYTES <= _LOAD1_END):
+                continue
+            live_rows_checked += 1
+            alias = rd_u32(stock_bytes, rva)
+            changed: list[str] = []
+            details: dict[str, list[str]] = {}
+
+            for fname, off in (("lbl_a", 0x08), ("lbl_b", 0x10), ("idx60", 0x60), ("sid64", 0x64)):
+                sv = rd_u32(stock_bytes, rva + off)
+                pv = rd_u32(patched_bytes, rva + off)
+                if pv != sv:
+                    changed.append(fname)
+                    details[fname] = [hex(sv), hex(pv)]
+
+            for fname, off in (("cond", 0x58), ("avail", 0x98)):
+                sv = stock_ptr(rva + off)
+                pk, pv = norm_ptr(rd_u64(patched_bytes, rva + off))
+                if (sv != 0 and (pk != "appfw" or pv != sv)) or (sv == 0 and pk != "null"):
+                    changed.append(fname)
+                    details[fname] = [hex(sv), f"{pk}:{pv:#x}"]
+
+            if not changed:
+                continue
+
+            if (
+                (didx, r) in allow_lbl
+                and set(changed) <= {"lbl_a", "lbl_b"}
+                and all(((rd_u32(patched_bytes, rva + off) >> 24) == 1) for off in (0x08, 0x10) if (off == 0x08 and "lbl_a" in changed) or (off == 0x10 and "lbl_b" in changed))
+            ):
+                intentional_relabels.append({
+                    "didx": hex(didx),
+                    "leaf_va": hex(lva),
+                    "row_idx": r,
+                    "row_va": hex(rva),
+                    "alias": alias,
+                    "changed_fields": changed,
+                })
+                continue
+
+            leak_info = {
+                "didx": hex(didx),
+                "leaf_va": hex(lva),
+                "leaf_sid": hex(leaf_sid),
+                "row_idx": r,
+                "row_va": hex(rva),
+                "alias": alias,
+                "changed_fields": changed,
+                "details": details,
+            }
+            leaks.append(leak_info)
+            errors.append(
+                f"LIVE-LEAF ROW LEAK: stock-visible leaf didx={didx:#x} ({lva:#x}, sid={leaf_sid:#x}) "
+                f"row[{r}] alias={alias} ({rva:#x}) modified {changed}: {details}!"
+            )
+
+    return {
+        "ok": len(errors) == 0,
+        "leaves_scanned": _LEAF_COUNT,
+        "live_leaves_checked": live_leaves_checked,
+        "live_rows_checked": live_rows_checked,
+        "leaks_count": len(leaks),
+        "leaks": leaks,
+        "affected_live_leaves": sorted({x["leaf_va"] for x in leaks}),
+        "intentional_relabels": intentional_relabels,
+        "errors": errors,
+    }
+
+
 def win_to_wsl_path(p: Path) -> str:
     s = str(p.resolve()).replace("\\", "/")
     if len(s) >= 2 and s[1] == ":":
@@ -400,9 +572,11 @@ def run_layer1_smoke(
 
         if run_menu_walker and dump_file.is_file():
             appfw_base_va = int(report.get("appfw_base", "0x7f424e9000"), 16)
+            patched_appfw = dump_file.read_bytes()
+            stock_appfw = (lib_dir / "appFw.so").read_bytes()
             bounds_res = audit_menu_list_bounds(
-                patched_bytes=dump_file.read_bytes(),
-                stock_bytes=(lib_dir / "appFw.so").read_bytes(),
+                patched_bytes=patched_appfw,
+                stock_bytes=stock_appfw,
                 appfw_base=appfw_base_va,
                 max_group_items=max_group_items,
                 max_container_children=max_container_children,
@@ -412,6 +586,24 @@ def run_layer1_smoke(
                 report["all_ok"] = False
                 if isinstance(report.get("menu_walker"), dict):
                     report["menu_walker"].setdefault("errors", []).extend(bounds_res.get("errors", []))
+                    report["menu_walker"]["ok"] = False
+
+            allow_lbl = (
+                _FILM_ROLLS_CREATIVE_LOOK_ROWS
+                if any(st["design"] == "film_rolls_c2_v1" for st in apply_steps)
+                else frozenset()
+            )
+            leak_res = audit_no_live_leaf_row_leaks(
+                patched_bytes=patched_appfw,
+                stock_bytes=stock_appfw,
+                appfw_base=appfw_base_va,
+                allowed_label_only_rows=allow_lbl,
+            )
+            report["live_leaf_row_leaks"] = leak_res
+            if not leak_res.get("ok"):
+                report["all_ok"] = False
+                if isinstance(report.get("menu_walker"), dict):
+                    report["menu_walker"].setdefault("errors", []).extend(leak_res.get("errors", []))
                     report["menu_walker"]["ok"] = False
 
         report["cp_state"] = cp_meta

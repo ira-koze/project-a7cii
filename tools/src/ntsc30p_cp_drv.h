@@ -1,22 +1,23 @@
 /*
- * ntsc30p_cp_drv.h — Wave 27 IMX710 Positive-Margin 29.97p / 30p Silicon Lab CP Driver ABI
+ * ntsc30p_cp_drv.h — Wave 29 Fix: IMX710 Positive-Margin 29.97p / 30p Silicon Lab CP Driver ABI
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin (ARMv7-R Thumb-2, 100% volatile RAM-only)
  *
- * Strictly zero paid Sony commercial license flag touches, 0 NAND/NVRAM writes:
+ * Strictly zero paid Sony commercial license touches, 0 NAND/NVRAM writes:
  *   Variant 1 (NTSC30P_VARIANT_OG4K — og30p_4k_cp_c2_v1):
- *     - Native Dual-Core ZIT member 0x0880 (idx=9, col=6) gated STRICTLY on NTSC (is_pal == 0):
+ *     - Native Dual-Core ZIT member 0x0880 (idx=9, col=6) gated STRICTLY on NTSC (orig_dp[0x0c] == 0):
  *       * 100.00% Full-Frame 3504x2328 active (11-bit 8-lane MODE_SEL=0x08, r0005=0x00 NO-ROI!,
  *         Gate 2G silicon-proven SPI & Dual-Core L/R head, H=356.01667, V=3374*2=6748 -> 29.970030 fps,
  *         S3=2510, vtot=2511, T_ro=12.411 ms / 33.367 ms -> +20.956 ms / +4,238L margin, 37.2% duty,
- *         ZAF_ALT=2581 << 6748, w_pipe=1792=28x64, full_w=3584=28x128, LRC 4336x2438 -> SyncRCCalc 3840x2560!)
+ *         ZAF_ALT=2581 << 6748, w_pipe=1792=28x64, full_w=3584=28x128, LRC 4336x2438,
+ *         rec_ff+6 = 0x101bu [27/16 V-sampling PAR_Q12=4096] -> SyncRCCalc 3840x2560 + EVF 3:2!)
  *   Variant 2 (NTSC30P_VARIANT_SCOPE12B — scope30p_12b_cp_c2_v1):
- *     - Native Dual-Core ZIT member 0x0880 (idx=9, col=6) gated STRICTLY on NTSC (is_pal == 0):
+ *     - Native Dual-Core ZIT member 0x0880 (idx=9, col=6) gated STRICTLY on NTSC (orig_dp[0x0c] == 0):
  *       * 100.00% Full-Frame 7008x2880 active (12-bit unbinned MODE_SEL=0x02 + 30-block V-ROI r0005=0x05,
  *         100% STOCK H=500.500 V=2400*2=4800 -> 29.970030 fps, ZERO HMAX overclock!, S3=3040, vtot=3041,
  *         T_ro=21.132 ms / 33.367 ms -> +12.234 ms / +1,760L margin, 63.3% duty, ZAF_ALT=3075 << 4800,
- *         w_pipe=3520=55x64, full_w=7040=55x128, LRC 4336x1782 -> SyncRCCalc 3840x1600 + Stage-2 Aspect 12:5!)
+ *         w_pipe=3520=55x64, full_w=7040=55x128, LRC 4336x1782 -> SyncRCCalc 3840x1600 + Aspect 12:5 + EVF 2.4:1!)
  *   Strict isolation in BOTH variants:
- *     PAL 25p (is_pal==1), NTSC 23.98p (0x08c0), NTSC 59.94p (0x0821), HD, S&Q/TL, and Stills stay 100% Stock!
+ *     PAL 25p (orig_dp[0x0c]==1), NTSC 23.98p (0x08c0), NTSC 59.94p (0x0821), HD, S&Q/TL, and Stills stay 100% Stock!
  */
 #ifndef NTSC30P_CP_DRV_H
 #define NTSC30P_CP_DRV_H
@@ -37,6 +38,9 @@
 #define N30_ADDR_CC_HEAD_L     0x0011D800u /* 3000 B Dual-Core HEAD_L + 3000 B HEAD_R */
 #define N30_ADDR_CC_ZAF_NORM   0x0011F800u /* 624 B ZAF norm + 624 B ZAF alt */
 
+/* Shared LiveView aspect register read by evffill_c2_v1 CAVE2 @ 0x00c2ffac (0 = stock 16:9). */
+#define N30_ADDR_EVF_OG_REG    0x00115780u
+
 #define N30_TARGET_MODE_ID     0x00000880u
 #define N30_IDX_0880           9u
 #define N30_SPI_COL_0880       6u
@@ -45,6 +49,7 @@
 
 #ifdef NTSC30P_VARIANT_SCOPE12B
 #define N30_REG_ON_MAGIC       0x53333050u /* 'S30P' armed for 29.97p 12-bit 2.40:1 */
+#define N30_EVF_MODE_ON        0x4F470005u /* evffill_c2_v1 Mode 5: 2.4:1 CinemaScope LiveView */
 #define N30_ZPD_ACTIVE         3u          /* 12-bit Dual-Core */
 #define N30_EXPECTED_ACT_H     2880u
 #define N30_VENC_W             3840u
@@ -52,6 +57,7 @@
 #define N30_DRV_KIND           9u
 #else
 #define N30_REG_ON_MAGIC       0x4F473330u /* 'OG30' armed for 29.97p 4K 3:2 Open Gate */
+#define N30_EVF_MODE_ON        0x4F470001u /* evffill_c2_v1 Mode 1: 3:2 Open Gate LiveView */
 #define N30_ZPD_ACTIVE         2u          /* 11-bit MODE_SEL=0x08 (exact match to Stock 0x5002!) */
 #define N30_EXPECTED_ACT_H     2328u
 #define N30_VENC_W             3840u

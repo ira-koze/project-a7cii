@@ -1,13 +1,22 @@
 /*
- * ntsc30p_cp_drv.c — Wave 27 Positive-Margin 29.97p / 30p Silicon Lab CP Driver
+ * ntsc30p_cp_drv.c — Wave 29 Fix: Positive-Margin 29.97p / 30p Silicon Lab CP Driver
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin RX cave 0x00c2f400..0x00c2fe20
+ *
+ * Wave 29 Real-Silicon Root-Cause Fixes (CT6_20261223T150514Z_one_session_41steps):
+ *   1. [OG4K] Write *(u16*)(rec_ff + 6u) = 0x101bu (27/16 V-sampling ratio) matching ff60p_2f_8lane_drv.c:123!
+ *      Without 0x101bu, BuildRec left rec_ff+6 = 0x0102 (2/1), causing SyncRCCalc 0x004d491e -> 0x00b38d20 ->
+ *      0x0013e950 to compute PAR_Q12 = (32/27)*4096 and vertically crop 4336x2438 3:2 LRC back to 16:9 EVERY frame!
+ *   2. [OG4K + SCOPE12B] Fix n30_is_ntsc_enabled() to read firmware-proven orig_dp[0x0c] via *(u32*)(imx + 0x684u)
+ *      (SetPalMode @ 0x0098d8ce / DrvParam::GetHV @ 0x0098cdd2) instead of Stills 0xa000 adjust byte imx + 0x667!
+ *   3. [OG4K + SCOPE12B] Dynamically update OG_MODE_REG_CP (0x00115780) for evffill_c2_v1 LiveView framing
+ *      (0x4F470001 = 3:2 for og30p_4k, 0x4F470005 = 2.4:1 for scope30p_12b; cleared to 0 whenever inactive).
  *
  * Design invariants:
  *   - 0 B .data / .bss / .rodata; all state in Boot RW RAM 0x00117000..0x00123000
  *   - 0 non-stack ldrd/strd (Strongly-Ordered AlignmentFault safe)
  *   - 0 .rodata writes (ZPD_OPB relocated to RW 0x00117400)
- *   - Strictly isolated to NTSC 29.97p 4K (0x0880 && is_pal == 0 && reg != OFF);
- *     PAL 25p (0x0880, is_pal == 1), NTSC 23.98p (0x08c0), 59.94p (0x0821), HD & Stills 100% Stock!
+ *   - Strictly isolated to NTSC 29.97p 4K (0x0880 && orig_dp[0x0c] == 0 && reg != OFF);
+ *     PAL 25p (orig_dp[0x0c] == 1), NTSC 23.98p (0x08c0), 59.94p (0x0821), HD & Stills 100% Stock!
  */
 #include "ntsc30p_cp_drv.h"
 
@@ -56,7 +65,15 @@ uint32_t n30_is_ntsc_enabled(void) {
     if (*VA_PTR(const volatile uint32_t, st->reg_va) == st->reg_off_magic) return 0u;
     uint32_t imx = *VA_PTR(const volatile uint32_t, st->live_imx_va);
     if (!imx) return 0u;
-    return ((*VA_PTR(const volatile uint8_t, imx + 0x667u) & 1u) == 0u) ? 1u : 0u;
+    uint32_t orig_dp = *VA_PTR(const volatile uint32_t, imx + 0x684u);
+    if (!orig_dp) return 0u;
+    return ((*VA_PTR(const volatile uint8_t, orig_dp + 0x0cu) & 1u) == 0u) ? 1u : 0u;
+}
+
+__attribute__((noinline))
+void n30_set_evf_aspect(uint32_t on) {
+    *VA_PTR(volatile uint32_t, N30_ADDR_EVF_OG_REG) = on ? N30_EVF_MODE_ON : 0u;
+    CP_DMB();
 }
 
 __attribute__((noinline))
@@ -72,6 +89,7 @@ static void n30_commit_active(struct n30_drv_state *st, uint32_t on) {
     uint8_t af     = on ? 2u : 1u;
     st->active_n30 = af;
     *VA_PTR(volatile uint16_t, st->zpd_0880_va) = on ? (uint16_t)N30_ZPD_ACTIVE : (uint16_t)N30_ZPD_STOCK_0880;
+    n30_set_evf_aspect(on);
     if (old_af != af) {
         n30_set_nocache(st, 4u);
     } else {
@@ -127,6 +145,9 @@ void *n30_sync_shadow(const uint32_t *orig_dp) {
     build_rec_fn_t fn  = (build_rec_fn_t)(uintptr_t)(st->build_rec_fn);
     fn((void *)(uintptr_t)st->shadow_dp, info, VA_PTR(const void, hv_va), N30_IDX_0880, rec_ff, (void *)0);
     ((volatile uint8_t *)rec_ff)[0x118u] = imx ? ((const volatile uint8_t *)imx)[0x667u] : 0u;
+#ifndef NTSC30P_VARIANT_SCOPE12B
+    *(volatile uint16_t *)(void *)(rec_ff + 6u) = 0x101bu; /* 2 * (27/32) = 27/16 V-sampling ratio for 2x2 binned 3:2 OG */
+#endif
     CP_DMB();
     st->synced_key = (uint8_t)key;
     return rec_ff;
@@ -172,6 +193,7 @@ uint32_t n30_write_spi_dispatch(uint32_t idx) {
     st->active_n30   = (uint8_t)is9;
     st->last_spi_n30 = (uint8_t)is9;
     if (is9) *VA_PTR(volatile uint16_t, st->zpd_0880_va) = (uint16_t)N30_ZPD_STOCK_0880;
+    n30_set_evf_aspect(0u);
     n30_set_nocache(st, 0u);
     return 0u;
 }
@@ -201,6 +223,7 @@ uint32_t n30_slvsec_hold(const uint8_t *imx) {
     if (m0 != m1) {
         if (m0 != N30_TARGET_MODE_ID) {
             st->last_slvsec_n30 = 0u;
+            n30_set_evf_aspect(0u);
             n30_set_nocache(st, 0u);
         }
         st->slvsec_pending_restart = 0u;

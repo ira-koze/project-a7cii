@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v28.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v29.0 Client (Calm 5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -15,21 +15,21 @@
       id: "flagship",
       label: "Cinema Flagship",
       recommended: true,
-      desc: "6-Mode Open Gate, FF 4K 60p, 14-Bit RAW NR, Spectral MLUT v4, Motion Lab & Scopes v4.1.",
+      desc: "6-Mode Open Gate, FF 4K 60p, 14-Bit RAW NR + CinemaDNG Seq, Spectral MLUT v4 & Scopes v4.1 (0 menu leaks).",
       pill: "36 modules",
     },
     {
       id: "menus_only",
       label: "Menus & Film Tools",
       recommended: false,
-      desc: "Stock 16:9 video with Shutter Angle, Cine EI, 14-Bit RAW NR, Scopes, Spectral LUTs & Film Rolls.",
+      desc: "Stock 16:9 video with Shutter Angle, Cine EI, 14-Bit RAW NR + CinemaDNG Seq, Scopes, Spectral LUTs & Film Rolls.",
       pill: "33 modules",
     },
     {
       id: "lab_silicon",
       label: "Lab Silicon Modes",
       recommended: false,
-      desc: "Opt-in positive-margin silicon modes (1080p 3:2 120p/100p, 29.97p 4K OG, 12-bit Scope, HFR & PAL 50p).",
+      desc: "Opt-in positive-margin silicon modes (1080p 3:2 120p/100p, 4K 3:2 30p OG, 12-bit Scope, HFR & PAL 50p).",
       pill: "44 steps",
     },
   ];
@@ -636,6 +636,12 @@
       const enabled = !disabled.has(mod.key) && !na;
 
       const badges = [];
+      if (mod.key === "raw_stack") {
+        badges.push(`<span class="mod-badge dng">14-bit CinemaDNG Seq</span>`);
+      }
+      if (mod.key === "scopes") {
+        badges.push(`<span class="mod-badge clean">0 Menu Leaks</span>`);
+      }
       if (mod.depends_on && mod.depends_on.length > 0) {
         badges.push(`<span class="mod-badge dep">Requires ${escapeHtml(mod.depends_on.join(", "))}</span>`);
       }
@@ -1735,10 +1741,10 @@
     });
   }
 
-  /* ── CLEAN EXTENSION HOOKS FOR WAVE 28 PANELS ───────────────────────── */
+  /* ── CLEAN EXTENSION HOOKS FOR WAVE 29 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "28.0",
+    version: "29.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

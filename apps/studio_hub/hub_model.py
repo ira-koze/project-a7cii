@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "28.0"
+APP_VERSION = "29.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -339,7 +339,7 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
     Ff60EngineSpec(
         id="og1080_120p",
         cli_flag="--lab-og1080-120p",
-        label="Wave 28 · 1080p 3:2 Open Gate @ 119.88p/100p",
+        label="Wave 29 · 1080p 3:2 Open Gate @ 119.88p/100p",
         badge="91.4% FF · +0.487ms · 0 License",
         target_cpu="CP + DSP",
         summary="Candidate A4 11-bit 3x3 V-ROI 1920x1280 3:2 Open Gate at 119.88p NTSC & 100p PAL on free XAVC S HD (stock H/V, requires Menus-Only).",
@@ -1493,7 +1493,7 @@ def _append_cinema_lab_tail(
     if "motion_lab" not in d:
         raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 28 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Menu-Safe)"))
     if "raw_stack" not in d:
-        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 28 14-Bit Multi-Frame RAW NR -> Linear Adobe DNG 1.4 (+6/+9/+12 dB SNR)"))
+        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (/DCIM/104CDNG/, 31 DNG tags)"))
     if "cinema_lab" not in d:
         raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 13 Video + G02 14 Tools = 27)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))

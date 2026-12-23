@@ -47,7 +47,7 @@ try:
 except ImportError:  # pragma: no cover - optional fallback if tools/ unavailable
     S = None  # type: ignore[assignment]
 
-BRIDGE_VERSION = "2.8.0"
+BRIDGE_VERSION = "2.9.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8742
 MAX_BODY_BYTES = 16 * 1024

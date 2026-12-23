@@ -1,6 +1,6 @@
-# Sony a7C II Local Wi-Fi USB Bridge (`v2.8.0` · `apps/bridge/`)
+# Sony a7C II Local Wi-Fi USB Bridge (`v2.9.0` · `apps/bridge/`)
 
-A lightweight, pure-stdlib Python HTTP+JSON + Server-Sent Events (SSE) bridge (`BRIDGE_VERSION = "2.8.0"`, full `v28.0` schema parity with 36 modular toggles incl. 14-Bit RAW Stack NR -> DNG, 2-Group 27-Tool Cinema Lab, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--lab-og1080-120p`, `--imola-master`, relocated `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, Silicon Lab modes, and **100% Volatile RAM SD Session Auto-Restore** via `--auto-restore` / `--watch-auto-restore`) that lets the native **iOS / iPadOS SwiftUI Companion App** ([`apps/ios-companion/`](../ios-companion/)) safely control [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) on a host physically connected to the camera via USB-C:
+A lightweight, pure-stdlib Python HTTP+JSON + Server-Sent Events (SSE) bridge (`BRIDGE_VERSION = "2.9.0"`, full `v29.0` schema parity with 36 modular toggles incl. 14-Bit RAW Stack NR -> DNG, 2-Group 27-Tool Cinema Lab, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--lab-og1080-120p`, `--imola-master`, relocated `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, Silicon Lab modes, and **100% Volatile RAM SD Session Auto-Restore** via `--auto-restore` / `--watch-auto-restore`) that lets the native **iOS / iPadOS SwiftUI Companion App** ([`apps/ios-companion/`](../ios-companion/)) safely control [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) on a host physically connected to the camera via USB-C:
 - **macOS** laptop
 - **Windows** laptop
 - **$15 Pocket Raspberry Pi Zero 2 W** powered by a tiny USB-C power bank in your camera bag (connected to your iPhone's Personal Hotspot!)
@@ -70,7 +70,7 @@ Paste or scan that URI in the SwiftUI iOS Companion App to connect.
 | --- | :---: | --- |
 | `GET /health` | None | Minimal liveness check (`{"ok": true, "bridge_version": "..."}`) |
 | `GET /api/status` | Bearer | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
-| `GET /api/modes` | Bearer | Full `v28.0` mode & 36-module catalog from `loader_model.py` |
+| `GET /api/modes` | Bearer | Full `v29.0` mode & 36-module catalog from `loader_model.py` |
 | `GET /api/auto-restore` | Bearer | Auto-restore watcher status (`enabled`, `state`, `cooldown_remaining_sec`, `volatile_ram_only: true`, `nand_writes: 0`) |
 | `POST /api/auto-restore` | Bearer | Live toggle (`{"enabled": true|false, "cooldown_sec": 60}`) without restarting bridge |
 | `GET /api/profile` | Bearer | Load & return SHA-256-verified volatile RAM `PROFILE.JSON` (`404` if none saved) |

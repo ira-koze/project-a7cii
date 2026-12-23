@@ -1,5 +1,5 @@
 /*
- * og1080_120p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL
+ * og1080_120p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 29 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL
  * Linked contiguously inside 0x00c2f400..0x00c2fd80 (2432 B; strictly < af_spot_custom_cp @ 0x00c2fd98 & evffill @ 0x00c2fe30!).
  *
  * Strictly zero overlap with af_spot_custom_cp, evffill, xpan_cp, focusmap_og, lcdfill, cineei_cp, cp_wake_heal!
@@ -226,7 +226,15 @@ tramp_syncrc_og12:
     beq     1f
     movw    r0, #1920
     movt    r0, #1280
+    movs    r1, #1
+    b       2f
 1:
+    movs    r1, #0
+2:
+    push    {r0, r2, r3, ip, lr}
+    mov     r0, r1
+    bl      og12_set_evf_aspect
+    pop     {r0, r2, r3, ip, lr}
     pop     {r1}
     strh.w  r0, [sl, #0x48]
     b.w     sym_syncrc_cont

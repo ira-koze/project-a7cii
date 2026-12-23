@@ -2959,10 +2959,21 @@ u32 scope_commit(u32 alias) {
 
     u32 prev = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
 
-    /* Wave 24 1-Click Action Row (WF_MODE_ETTR_SNAP, alias 133):
+    /* Wave 24 1-Click Action Row (WF_MODE_ETTR_SNAP, dead-owner alias 4737):
      *   Snaps volatile exposure immediately if HW hist or live ETTR is available (else arms worker
-     *   for 1-shot PRC snap on LV return) and keeps/arms live ETTR monitoring instead of sticking on row 12! */
+     *   for 1-shot PRC snap on LV return) and keeps live ETTR monitoring active on confirmed row 12.
+     *   If switching from a drawn visual scope, wipe prior OSD cleanly across both ping-pong FBs! */
     if (target == WF_MODE_ETTR_SNAP) {
+        if (prev != WF_MODE_ETTR_SNAP && prev != WF_MODE_ETTR_LIVE) {
+            __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
+            s->front_mode        = 0u;
+            s->front_is_rgba4444 = 0u;
+            s->drawn_seq         = 0u;
+            s->consec_fail       = 0u;
+            if (s->scope_was_drawn) {
+                s->clear_ticks = 2u;
+            }
+        }
         ettr_result_t snap_er;
         volatile struct w24_ettr_peer *p = ETTR_PEER();
         if (read_sysmode_direct() == 3u && read_rec_status_direct() != 0u) {

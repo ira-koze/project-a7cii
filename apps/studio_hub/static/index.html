@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v28.0</span>
+          <span class="brand-ver">v29.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -168,6 +168,15 @@
               </label>
             </div>
 
+            <!-- Quick Pre-Flight Reminder Strip -->
+            <div class="surface-row quick-flight-bar" role="note" aria-label="Safe pre-flight camera settings">
+              <span class="quick-flight-copy">
+                <span class="quick-flight-dot" aria-hidden="true"></span>
+                <span><strong>Pre-flight:</strong> Stills dial · Mass Storage · Proxy = Off for 120p/2-Core</span>
+              </span>
+              <span class="mono-quiet">Volatile RAM · 0 NAND</span>
+            </div>
+
             <!-- Quiet Pre-Flight Summary Line -->
             <div class="surface-row preflight-row" id="preflight-card" aria-live="polite">
               <div id="preflight-errors" class="preflight-error hidden" role="alert"></div>
@@ -243,7 +252,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v29.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -356,7 +365,7 @@
             <div class="mod-toolbar">
               <div class="mod-search-wrap">
                 <label for="mod-search" class="sr-only">Search modules</label>
-                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 36 modules (e.g. RAW NR, scopes, LUT, grain, EVF, Pixel Shift)..." autocomplete="off" />
+                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 36 modules (e.g. RAW NR, CinemaDNG, scopes, LUT, grain, EVF, Pixel Shift)..." autocomplete="off" />
               </div>
               <div class="drawer-actions">
                 <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
@@ -410,7 +419,7 @@
             <p class="view-sub">Synthesize spectral print-film LUTs, preview grades, push 17³/33³ .cube tables to volatile RAM, or capture the 640×480 camera screen.</p>
           </div>
 
-          <!-- Dedicated Wave 28 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for v27/v28 lut_lab_panel.js) -->
+          <!-- Dedicated Wave 29 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for lut_lab_panel.js) -->
           <div id="lut-lab-root">
             <div id="lut-lab-mount"></div>
           </div>
@@ -508,7 +517,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Post Bridge</h2>
-            <p class="view-sub">Camera-to-timeline metadata bridge: pair Digital TC Slate sidecars with Sony clip XML for DaVinci Resolve, Avid ALE, CMX 3600 EDL, and Gyroflow.</p>
+            <p class="view-sub">Camera-to-timeline metadata bridge: pair Digital TC Slate sidecars with Sony clip XML and verify 14-bit CinemaDNG 1.4 sequences for DaVinci Resolve, Avid ALE, CMX 3600 EDL, and Gyroflow.</p>
           </div>
 
           <div id="post-bridge-root">
@@ -516,8 +525,8 @@
             <div class="surface-card padded-card" id="post-bridge-default">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title">SD Card Camera-to-Timeline Exporter</h3>
-                  <p class="card-sub">Reads <code>/PRIVATE/CINEMALAB/*_SLATE.JSON</code> and <code>/PRIVATE/M4ROOT/CLIP/*M01.XML</code> strictly read-only.</p>
+                  <h3 class="card-title">SD Card Camera-to-Timeline Exporter &amp; CinemaDNG 1.4 Bridge</h3>
+                  <p class="card-sub">Reads <code>/PRIVATE/CINEMALAB/*_SLATE.JSON</code>, <code>/PRIVATE/M4ROOT/CLIP/*M01.XML</code>, and <code>/DCIM/104CDNG/</code> strictly read-only.</p>
                 </div>
                 <span class="status-tag neutral" id="post-bridge-status-tag">Ready</span>
               </div>
@@ -536,8 +545,8 @@
                   <span>Frame-accurate timeline clap sync markers across 23.976 / 24 / 25 / 29.97 / 50 / 59.94 fps.</span>
                 </div>
                 <div class="pb-format">
-                  <strong>Gyroflow Readiness (.json)</strong>
-                  <span>Audits Sony NonRealTimeMeta gyro streams and computes exact Open Gate / anamorphic de-squeeze ratios.</span>
+                  <strong>Gyroflow &amp; 14-Bit CinemaDNG 1.4</strong>
+                  <span>Audits Sony NonRealTimeMeta gyro streams, Open Gate / anamorphic PAR, and CinemaDNG 1.4 SMPTE TimeCode / FrameRate / ReelName sequences.</span>
                 </div>
               </div>
 
@@ -642,7 +651,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v29.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>

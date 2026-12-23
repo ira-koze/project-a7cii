@@ -1,18 +1,20 @@
 /*
- * raw_stack_block.c — Wave 28 Level 37 Freestanding PIC Block (`raw_stack_c2_v1`)
- *                     In-Camera 14-Bit Multi-Frame Composite RAW NR -> Standard Adobe DNG 1.4
- *                     4f (+6dB) / 8f (+9dB) / 16f (+12dB) / Handheld 8f Align (+-16px 2x2 Bayer)
+ * raw_stack_block.c — Wave 29 Level 37 Freestanding PIC Block (`raw_stack_c2_v1` v2)
+ *                     In-Camera 14-Bit RAW Lab:
+ *                       Row 0..4: Multi-Frame Composite RAW NR (4f/8f/16f/Handheld 8f -> .DNG 1.4)
+ *                       Row 5   : Unlicensed 14-Bit Linear Bayer CinemaDNG 1.4 Sequence Recorder
+ *                                 (/DCIM/104CDNG/C0001/C0001_000001.DNG.. + C0001_CDNG.JSON)
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
  * Non-Overlapping Ver. 2.01 Resource Allocation:
- *   - Donor Leaf : 0x05AC0618 (didx=0x043e >= 0x200, grp=1073 < 1425, sid=0x07fd, en9=0->1, nrows 6->5)
- *   - Native Rows: 5 exclusive iconless rows 3313..3317 @ 0x05A84E70 (0 shared rows_ptr, 0 RB-tree rebinds!)
+ *   - Donor Leaf : 0x05AC0618 (didx=0x043e >= 0x200, grp=1073 < 1425, sid=0x07fd, en9=0->1, stock nrows=6!)
+ *   - Native Rows: ALL 6 exclusive iconless rows 3313..3318 @ 0x05A84E70 (0 shared rows_ptr, 0 collisions!)
  *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave!
  *   - Menu Guard : Defers PID 0x4038 burst until Menu exits (rs_is_shooting_screen), auto-cancels if Menu opens!
  *   - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), magic 0x4E574152 ('RAWN')
- *   - Toast Bus  : UXMB v1 (UX_SRC_RAWNR = 25u, Cinema Lab Group 2 Tools Slot #26)
- *   - Safety     : 100% RAM-Only, 0 NAND, 0 NVRAM, 0 float arith, 0 libc heap (anon mmap unmapped -> mmap_live==0!),
- *                  0 ADRP, 0 ARMv8.1 LSE, <= 65,520 B, DT_SONAME=libJit.so
+ *   - Toast Bus  : UXMB v1 (UX_SRC_RAWNR = 25u, Cinema Lab Group 2 Tools Item #14)
+ *   - Safety     : 100% RAM-Only, 0 NAND, 0 NVRAM, 0 paid licenses, 0 float arith, 0 libc heap
+ *                  (bounded < 4 MB anon mmap unmapped -> mmap_live==0!), 0 ADRP, 0 LSE, <= 65,520 B
  */
 #include "raw_stack_core.h"
 
@@ -37,11 +39,11 @@ struct rs_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #include "raw_stack_pool.h"
 #include "ux_toast_bus.h"
 
-/* Include pure-integer ARM64 NEON RAW stacker, ARW parser, DNG 1.4 writer & Menu guard directly into PIC TU */
+/* Include pure-integer ARM64 NEON RAW stacker, CinemaDNG 1.4 writer, ARW parser & Menu guard directly */
 #include "raw_stack_neon.c"
 
 #define RAWNR_MAGIC           0x4E574152u /* 'RAWN' */
-#define RAWNR_VERSION         1u
+#define RAWNR_VERSION         1u          /* ABI-compatible header v1 with 6 rows */
 
 #define RS_WORKER_STOPPED     0u
 #define RS_WORKER_STARTING    1u
@@ -57,7 +59,7 @@ struct rs_hdr {
     u32 e_set;          /* +0x20 */
     u32 e_commit;       /* +0x24 */
     u32 e_cond;         /* +0x28 */
-    u32 nrows;          /* +0x2c: 5 */
+    u32 nrows;          /* +0x2c: 6 */
     u32 e_worker;       /* +0x30: rawnr_worker_main */
     u32 e_hook;         /* +0x34: rawnr_render_offbitmap */
     u32 pad[2];         /* +0x38..+0x3f */
@@ -89,15 +91,17 @@ struct rs_data {
     u32 hud_renders;    /* +0x48 (dw[18]) */
     u32 mmap_live;      /* +0x4c (dw[19]): active anonymous mmap scratch count (0 when idle!) */
 
-    /* Extended telemetry & state */
-    u32 out_seq;        /* Monotonic composite DNG sequence RAWN0001.DNG.. */
+    /* 0x50..0x6f: Extended telemetry including CinemaDNG 1.4 Sequence counters (dw[20..27]) */
+    u32 out_seq;        /* +0x50 (dw[20]): Monotonic RAWNxxxx.DNG counter */
+    u32 cdng_clip_seq;  /* +0x54 (dw[21]): Monotonic 104CDNG/Cxxxx clip counter */
+    u32 cdng_clips_done;/* +0x58 (dw[22]): Completed CinemaDNG 1.4 sequences */
+    u32 cdng_frames_ok; /* +0x5c (dw[23]): Total lossless 14-bit CinemaDNG frames written */
     u32 worker_spawns;
     u32 worker_exits;
     u32 last_out_bytes;
     u32 ipc_40ce_calls;
     u32 ipc_4038_calls;
     u32 ipc_4039_calls;
-    u32 reserved0;
 
     struct rs_saved_hw      saved;
     struct rs_capture_guard guard;
@@ -109,15 +113,19 @@ struct rs_data {
     /* Read-only DCIM scan buffer, path scratch & parsed ARW table (kept off pthread stack!) */
     u8                 dirent_buf[4096u];
     char               last_out_path[128u];
-    char               scan_paths[RS_MAX_FRAMES][128u];
+    char               scan_paths[RS_CDNG_MAX_FRAMES][128u];
     struct rs_arw_info arw_infos[RS_MAX_FRAMES];
     struct rs_shift    shifts[RS_MAX_FRAMES];
     u8                 dng_hdr[RS_DNG_HDR_MAX_BYTES];
+    char               cdng_json[RS_CDNG_SIDECAR_CAP];
 };
 
-_Static_assert(__builtin_offsetof(struct rs_data, shutdown)     == 0x1cu, "dw[7] shutdown");
-_Static_assert(__builtin_offsetof(struct rs_data, worker_state) == 0x20u, "dw[8] worker_state");
-_Static_assert(__builtin_offsetof(struct rs_data, cancel_req)   == 0x30u, "dw[12] cancel_req");
+_Static_assert(__builtin_offsetof(struct rs_data, shutdown)       == 0x1cu, "dw[7] shutdown");
+_Static_assert(__builtin_offsetof(struct rs_data, worker_state)   == 0x20u, "dw[8] worker_state");
+_Static_assert(__builtin_offsetof(struct rs_data, cancel_req)     == 0x30u, "dw[12] cancel_req");
+_Static_assert(__builtin_offsetof(struct rs_data, mmap_live)      == 0x4cu, "dw[19] mmap_live");
+_Static_assert(__builtin_offsetof(struct rs_data, cdng_clips_done)== 0x58u, "dw[22] cdng_clips_done");
+_Static_assert(__builtin_offsetof(struct rs_data, cdng_frames_ok) == 0x5cu, "dw[23] cdng_frames_ok");
 _Static_assert(sizeof(struct rs_data) <= 32768u, "rs_data must fit in 32 KB mapping");
 
 __attribute__((section(".text.0hdr"), used))
@@ -229,7 +237,6 @@ static int rs_ipc_capture_once(volatile struct rs_data *d) {
     rs_sleep_ms(60u);
     APPFW_FN(rs_ipc_4039_fn_t, APPFW_PID_4039)(&i39, &e2);
     d->ipc_4039_calls++;
-    /* Wait for still capture completion (STILL_STAT == 0, max 2000 ms for 14-bit uncompressed ARW flush) */
     for (u32 w = 0u; w < 40u; w++) {
         if (d->cancel_req || d->shutdown) break;
         u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
@@ -258,7 +265,7 @@ static void rs_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
 }
 
 /* =========================================================================
- * Read-Only SD DCIM .ARW Scanner & Isolated /103RAWN/ Adobe DNG 1.4 Writer
+ * Read-Only SD DCIM .ARW Scanner & Isolated /103RAWN/ + /104CDNG/ Writers
  * ========================================================================= */
 struct rs_linux_dirent64 {
     u64 d_ino;
@@ -294,6 +301,13 @@ static void rs_join_path(char *dst, u32 cap, const char *a, const char *b) {
     dst[p] = '\0';
 }
 
+static void rs_fmt_digits(char *dst, u32 val, u32 width) {
+    for (u32 k = width; k > 0u; k--) {
+        dst[k - 1u] = (char)('0' + (val % 10u));
+        val /= 10u;
+    }
+}
+
 /* Probe SD DCIM mount root: /mnt/sd0/DCIM -> /mnt/sd1/DCIM -> /mnt/sd/DCIM */
 static const char *rs_find_dcim_root(void) {
     static const char r0[] = "/mnt/sd0/DCIM";
@@ -310,10 +324,10 @@ static const char *rs_find_dcim_root(void) {
     return (const char *)0;
 }
 
-/* Scan newest max_n .ARW files from <dcim>/<folder>/ (excluding 103RAWN/102MOTN/101CLEAN), read-only! */
+/* Scan newest max_n .ARW files from <dcim>/<folder>/ (excluding 103RAWN/104CDNG/102MOTN/101CLEAN), read-only! */
 static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim_root, u32 max_n) {
     if (!dcim_root || max_n == 0u) return 0u;
-    if (max_n > RS_MAX_FRAMES) max_n = RS_MAX_FRAMES;
+    if (max_n > RS_CDNG_MAX_FRAMES) max_n = RS_CDNG_MAX_FRAMES;
 
     i64 dfd = rs_sc(56, -100, (i64)dcim_root, 0x10000, 0, 0, 0);
     if (dfd < 0) return 0u;
@@ -328,6 +342,7 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
             const char *nm = de->d_name;
             if (nm[0] >= '1' && nm[0] <= '9' &&
                 rs_str_cmp(nm, RS_OUT_DIR_NAME) != 0 &&
+                rs_str_cmp(nm, RS_CDNG_DIR_NAME) != 0 &&
                 rs_str_cmp(nm, "102MOTN") != 0 &&
                 rs_str_cmp(nm, "101CLEAN") != 0) {
                 if (best_sub[0] == '\0' || rs_str_cmp(nm, best_sub) > 0) {
@@ -377,7 +392,6 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
     }
     (void)rs_sc(57, sfd, 0, 0, 0, 0, 0);
 
-    /* Insertion-sort ascending so frame 0 is deterministic reference */
     for (u32 i = 1u; i < cnt; i++) {
         char key[128];
         rs_copy(key, (const void *)d->scan_paths[i], 128u);
@@ -413,28 +427,25 @@ static int rs_write_exact(int fd, const void *buf, u64 len) {
     return 1;
 }
 
-/* Stream-stack validated uncompressed 14-bit .ARW files into /mnt/sd0/DCIM/103RAWN/RAWNxxxx.DNG.
- * Peak scratch is strictly bounded (< 4 MB anonymous mmap even for 33 MP 7008x4672!) and
- * unconditionally unmapped before return (d->mmap_live == 0). Originals NEVER touched! */
+/* Stream-stack validated uncompressed 14-bit .ARW files into /mnt/sd0/DCIM/103RAWN/RAWNxxxx.DNG. */
 static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *dcim_root,
                                        u32 found, u32 do_align) {
     int fds[RS_MAX_FRAMES];
     u32 n_valid = 0u;
     for (u32 i = 0u; i < RS_MAX_FRAMES; i++) fds[i] = -1;
 
-    /* 64 KB temporary header probe buffer via anonymous mmap */
     const u64 hdr_cap = 65536ULL;
     u8 *hdr_buf = (u8 *)rs_anon_mmap(d, hdr_cap);
     if (!hdr_buf) return RS_ERR_MMAP_FAIL;
 
     u32 ref_w = 0u, ref_h = 0u;
     for (u32 i = 0u; i < found && n_valid < RS_MAX_FRAMES; i++) {
-        i64 fd = rs_sc(56 /* openat */, -100, (i64)d->scan_paths[i], 0 /* O_RDONLY */, 0, 0, 0);
+        i64 fd = rs_sc(56, -100, (i64)d->scan_paths[i], 0 /* O_RDONLY */, 0, 0, 0);
         if (fd < 0) continue;
-        i64 fsz = rs_sc(62 /* SYS_lseek */, fd, 0, 2 /* SEEK_END */, 0, 0, 0);
+        i64 fsz = rs_sc(62 /* lseek */, fd, 0, 2 /* SEEK_END */, 0, 0, 0);
         if (fsz < 64) { (void)rs_sc(57, fd, 0, 0, 0, 0, 0); continue; }
         u64 rd_n = ((u64)fsz < hdr_cap) ? (u64)fsz : hdr_cap;
-        i64 got = rs_sc(67 /* pread64 */, fd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
+        i64 got = rs_sc(67, fd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
         if (got < 64) { (void)rs_sc(57, fd, 0, 0, 0, 0, 0); continue; }
 
         struct rs_arw_info info;
@@ -463,7 +474,6 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
         return (d->comp_skipped > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
     }
 
-    /* Bounded streaming band scratch (acc_band + out_band + row_tmp + 2 alignment patches) */
     u32 band_rows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
     band_rows &= ~1u;
     if (band_rows < 2u) band_rows = 2u;
@@ -486,7 +496,6 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     u16 *cur_patch = (u16 *)(scratch + acc_sz + out_sz + pat_sz);
     u16 *row_tmp   = (u16 *)(scratch + acc_sz + out_sz + 2ULL * pat_sz);
 
-    /* Optional Handheld 2D Even-Pixel Bayer Shift Registration (+-16 px) */
     for (u32 f = 0u; f < n_valid; f++) {
         d->shifts[f].dx = 0; d->shifts[f].dy = 0; d->shifts[f].min_sad = 0ULL;
     }
@@ -497,7 +506,6 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
         u32 ph = ref_h / 2u; if (ph > RS_ALIGN_PATCH_MAX) ph = RS_ALIGN_PATCH_MAX;
         u32 x0 = ((ref_w - pw * 2u) / 2u) & ~1u;
         u32 y0 = ((ref_h - ph * 2u) / 2u) & ~1u;
-        /* Stream 2 rows at a time into out_band[0..2*ref_w-1] -> zero extra RAM! */
         for (u32 f = 0u; f < n_valid && !d->cancel_req && !d->shutdown; f++) {
             u16 *dst_p = (f == 0u) ? ref_patch : cur_patch;
             u32 base_off = d->arw_infos[f].strip_offset;
@@ -524,7 +532,6 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
         }
     }
 
-    /* Build Adobe DNG 1.4 Header & Open /mnt/sd0/DCIM/103RAWN/RAWNxxxx.DNG */
     d->hud.phase = 4u;
     struct rs_dng_params dp;
     rs_zero(&dp, (u32)sizeof(dp));
@@ -546,14 +553,11 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
         d->out_seq++;
         u32 seq = d->out_seq % 10000u;
         fname[0] = 'R'; fname[1] = 'A'; fname[2] = 'W'; fname[3] = 'N';
-        fname[4] = (char)('0' + ((seq / 1000u) % 10u));
-        fname[5] = (char)('0' + ((seq / 100u)  % 10u));
-        fname[6] = (char)('0' + ((seq / 10u)   % 10u));
-        fname[7] = (char)('0' + (seq % 10u));
+        rs_fmt_digits(fname + 4u, seq, 4u);
         fname[8] = '.'; fname[9] = 'D'; fname[10] = 'N'; fname[11] = 'G'; fname[12] = '\0';
         rs_join_path(fpath, 128u, out_dir, fname);
 
-        i64 ofd = rs_sc(56 /* openat */, -100, (i64)fpath, 0x241 /* WRONLY|CREAT|TRUNC */, 0644, 0, 0);
+        i64 ofd = rs_sc(56, -100, (i64)fpath, 0x241 /* WRONLY|CREAT|TRUNC */, 0644, 0, 0);
         if (ofd < 0) {
             rc = RS_ERR_IO_FAIL;
         } else {
@@ -585,43 +589,219 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
                 }
             }
             if (ok && !d->cancel_req && !d->shutdown) {
-                (void)rs_sc(82 /* SYS_fsync */, ofd, 0, 0, 0, 0, 0);
-                (void)rs_sc(57 /* SYS_close */, ofd, 0, 0, 0, 0, 0);
+                (void)rs_sc(82 /* fsync */, ofd, 0, 0, 0, 0, 0);
+                (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
                 rs_copy((void *)d->last_out_path, fpath, 128u);
                 d->last_out_bytes = hdr_len + ref_w * ref_h * 2u;
                 rc = RS_OK;
             } else {
-                (void)rs_sc(57 /* SYS_close */, ofd, 0, 0, 0, 0, 0);
-                (void)rs_sc(35 /* SYS_unlinkat */, -100, (i64)fpath, 0, 0, 0, 0);
+                (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
+                (void)rs_sc(35 /* unlinkat */, -100, (i64)fpath, 0, 0, 0, 0);
                 rc = (d->cancel_req || d->shutdown) ? RS_ERR_CANCELLED : RS_ERR_IO_FAIL;
             }
         }
     }
 
-    /* ALWAYS unmap scratch & close all read-only ARW fds (mmap_live == 0 guaranteed!) */
     rs_anon_munmap(d, scratch, scratch_sz);
     for (u32 i = 0u; i < n_valid; i++) (void)rs_sc(57, fds[i], 0, 0, 0, 0, 0);
     return rc;
 }
 
+/* Stream validated 14-bit uncompressed .ARW burst into DaVinci Resolve-native CinemaDNG 1.4 sequence:
+ *   /mnt/sd0/DCIM/104CDNG/C0001/C0001_000001.DNG .. C0001_000024.DNG + C0001_CDNG.JSON
+ * Uses bounded < 2 MB anonymous mmap band buffer unconditionally unmapped on return (mmap_live == 0). */
+static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const char *dcim_root, u32 found) {
+    if (!dcim_root || found == 0u) return RS_ERR_NO_FRAMES;
+    if (found > RS_CDNG_MAX_FRAMES) found = RS_CDNG_MAX_FRAMES;
+
+    const u64 hdr_cap = 65536ULL;
+    u8 *hdr_buf = (u8 *)rs_anon_mmap(d, hdr_cap);
+    if (!hdr_buf) return RS_ERR_MMAP_FAIL;
+
+    /* Create /DCIM/104CDNG/Cxxxx/ clip directory */
+    char cdng_root[96], clip_id[8], clip_dir[112], reel[16];
+    rs_join_path(cdng_root, 96u, dcim_root, RS_CDNG_DIR_NAME);
+    (void)rs_sc(34 /* mkdirat */, -100, (i64)cdng_root, 0755, 0, 0, 0);
+
+    d->cdng_clip_seq++;
+    u32 cseq = d->cdng_clip_seq % 10000u;
+    if (cseq == 0u) cseq = 1u;
+    clip_id[0] = 'C';
+    rs_fmt_digits(clip_id + 1u, cseq, 4u);
+    clip_id[5] = '\0';
+    rs_join_path(clip_dir, 112u, cdng_root, clip_id);
+    (void)rs_sc(34 /* mkdirat */, -100, (i64)clip_dir, 0755, 0, 0, 0);
+
+    reel[0] = 'A'; reel[1] = '0'; reel[2] = '0'; reel[3] = '1'; reel[4] = '_';
+    rs_copy(reel + 5u, clip_id, 6u);
+
+    u8 *band_buf = (u8 *)0;
+    u64 band_cap = 0ULL;
+    u32 ref_w = 0u, ref_h = 0u, ref_bl = RS_DEFAULT_BLACK_LEVEL, ref_wl = RS_DEFAULT_WHITE_LEVEL;
+    u32 written = 0u;
+    u32 rc = RS_OK;
+    u8 start_bcd[8], end_bcd[8];
+    rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, start_bcd);
+    rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, end_bcd);
+
+    d->hud.phase = 5u; /* CinemaDNG streaming */
+    for (u32 i = 0u; i < found && !d->cancel_req && !d->shutdown; i++) {
+        i64 ifd = rs_sc(56, -100, (i64)d->scan_paths[i], 0 /* O_RDONLY */, 0, 0, 0);
+        if (ifd < 0) continue;
+        i64 fsz = rs_sc(62, ifd, 0, 2 /* SEEK_END */, 0, 0, 0);
+        if (fsz < 64) { (void)rs_sc(57, ifd, 0, 0, 0, 0, 0); continue; }
+        u64 rd_n = ((u64)fsz < hdr_cap) ? (u64)fsz : hdr_cap;
+        i64 got = rs_sc(67, ifd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
+        if (got < 64) { (void)rs_sc(57, ifd, 0, 0, 0, 0, 0); continue; }
+
+        struct rs_arw_info info;
+        u32 prc = rs_arw_parse_header(hdr_buf, (u32)got, (u64)fsz, &info);
+        if (prc != RS_OK) {
+            if (prc == RS_ERR_UNSUP_COMP) d->comp_skipped++;
+            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            continue;
+        }
+        if (written == 0u) {
+            ref_w = info.width;
+            ref_h = info.height;
+            ref_bl = info.black_level;
+            ref_wl = info.white_level;
+            u32 brows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
+            band_cap = (u64)ref_w * (u64)brows * 2ULL;
+            band_buf = (u8 *)rs_anon_mmap(d, band_cap);
+            if (!band_buf) {
+                (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+                rc = RS_ERR_MMAP_FAIL;
+                break;
+            }
+        } else if (info.width != ref_w || info.height != ref_h) {
+            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            continue;
+        }
+
+        struct rs_dng_params dp;
+        rs_zero(&dp, (u32)sizeof(dp));
+        dp.width            = ref_w;
+        dp.height           = ref_h;
+        dp.black_level      = info.black_level;
+        dp.white_level      = info.white_level;
+        dp.is_cinemadng     = 1u;
+        dp.baseline_exp_num = 0;
+        dp.baseline_exp_den = 100;
+        dp.fps_num          = RS_CDNG_FPS_NUM_23976;
+        dp.fps_den          = RS_CDNG_FPS_DEN_23976;
+        for (u32 k = 0u; k < 4u; k++) dp.cfa_pattern[k] = info.cfa_pattern[k];
+        if (info.has_neutral) {
+            for (u32 k = 0u; k < 6u; k++) dp.as_shot_neutral[k] = info.as_shot_neutral[k];
+        }
+        rs_smpte_frames_to_bcd(written, RS_CDNG_TB_24, 0u, dp.timecode_bcd);
+        rs_copy(dp.reel_name, reel, 11u);
+
+        u32 hdr_len = 0u, pix_off = 0u;
+        if (rs_cdng_build_header(&dp, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off) != RS_OK) {
+            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            rc = RS_ERR_IO_FAIL;
+            break;
+        }
+
+        /* Filename: C0001_000001.DNG (1-based frame numbering standard in DaVinci Resolve!) */
+        char fname[24], fpath[128];
+        rs_copy(fname, clip_id, 5u);
+        fname[5] = '_';
+        rs_fmt_digits(fname + 6u, written + 1u, 6u);
+        fname[12] = '.'; fname[13] = 'D'; fname[14] = 'N'; fname[15] = 'G'; fname[16] = '\0';
+        rs_join_path(fpath, 128u, clip_dir, fname);
+
+        i64 ofd = rs_sc(56, -100, (i64)fpath, 0x241, 0644, 0, 0);
+        if (ofd < 0) {
+            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            rc = RS_ERR_IO_FAIL;
+            break;
+        }
+
+        int ok = rs_write_exact((int)ofd, (const void *)d->dng_hdr, hdr_len);
+        u32 brows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
+        u64 row_bytes = (u64)ref_w * 2ULL;
+        for (u32 y0 = 0u; y0 < ref_h && ok && !d->cancel_req && !d->shutdown; y0 += brows) {
+            u32 bh = (y0 + brows <= ref_h) ? brows : (ref_h - y0);
+            u64 bbytes = (u64)bh * row_bytes;
+            if (!rs_pread_exact((int)ifd, band_buf, bbytes, (u64)info.strip_offset + (u64)y0 * row_bytes)) {
+                ok = 0;
+                break;
+            }
+            rs_neon_clamp14_copy_u16((u16 *)band_buf, (const u16 *)band_buf, bh * ref_w);
+            ok = rs_write_exact((int)ofd, band_buf, bbytes);
+        }
+        (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+
+        if (ok && !d->cancel_req && !d->shutdown) {
+            (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
+            rs_copy(end_bcd, dp.timecode_bcd, 8u);
+            rs_copy((void *)d->last_out_path, fpath, 128u);
+            d->last_out_bytes = hdr_len + ref_w * ref_h * 2u;
+            written++;
+            d->cdng_frames_ok++;
+            d->hud.done_frames = written;
+        } else {
+            (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
+            (void)rs_sc(35 /* unlinkat */, -100, (i64)fpath, 0, 0, 0, 0);
+            rc = (d->cancel_req || d->shutdown) ? RS_ERR_CANCELLED : RS_ERR_IO_FAIL;
+            break;
+        }
+    }
+
+    /* Emit C0001_CDNG.JSON sidecar inside /DCIM/104CDNG/C0001/ */
+    if (written > 0u) {
+        u32 jlen = rs_cdng_format_sidecar_json(
+            (char *)d->cdng_json, RS_CDNG_SIDECAR_CAP,
+            clip_id, reel, ref_w, ref_h, written,
+            RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+            start_bcd, end_bcd, ref_bl, ref_wl);
+        if (jlen > 0u) {
+            char jname[24], jpath[128];
+            rs_copy(jname, clip_id, 5u);
+            rs_copy(jname + 5u, "_CDNG.JSON", 11u);
+            rs_join_path(jpath, 128u, clip_dir, jname);
+            i64 jfd = rs_sc(56, -100, (i64)jpath, 0x241, 0644, 0, 0);
+            if (jfd >= 0) {
+                (void)rs_write_exact((int)jfd, (const void *)d->cdng_json, jlen);
+                (void)rs_sc(82 /* fsync */, jfd, 0, 0, 0, 0, 0);
+                (void)rs_sc(57, jfd, 0, 0, 0, 0, 0);
+            }
+        }
+    } else if (rc == RS_OK) {
+        if (d->comp_skipped > 0u) rs_toast("CDNG: Use Uncompressed ARW", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        else rs_toast("CDNG: No Valid ARW Found", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+        rc = (d->comp_skipped > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
+    }
+
+    /* Unconditionally unmap ALL anonymous mmap buffers -> mmap_live == 0 guaranteed! */
+    rs_anon_munmap(d, band_buf, band_cap);
+    rs_anon_munmap(d, hdr_buf, hdr_cap);
+    return rc;
+}
+
 /* =========================================================================
- * Worker Job Runner with Menu-Safe Capture Guard
+ * Worker Job Runner with Menu-Safe Capture Guard (RAW NR & CinemaDNG Seq)
  * ========================================================================= */
 static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     u32 n_frames = 4u;
     u32 do_align = 0u;
-    if (mode == RS_MODE_STACK_8F)       { n_frames = 8u;  do_align = 0u; }
-    else if (mode == RS_MODE_STACK_16F) { n_frames = 16u; do_align = 0u; }
-    else if (mode == RS_MODE_HANDHELD_8F){ n_frames = 8u; do_align = 1u; }
+    u32 is_cdng  = (mode == RS_MODE_CINEMADNG_SEQ) ? 1u : 0u;
+    if (mode == RS_MODE_STACK_8F)          { n_frames = 8u;  do_align = 0u; }
+    else if (mode == RS_MODE_STACK_16F)    { n_frames = 16u; do_align = 0u; }
+    else if (mode == RS_MODE_HANDHELD_8F)  { n_frames = 8u;  do_align = 1u; }
+    else if (mode == RS_MODE_CINEMADNG_SEQ){ n_frames = RS_CDNG_MAX_FRAMES; do_align = 0u; }
 
     rs_guard_init((struct rs_capture_guard *)&d->guard, n_frames);
     d->hud.active = 1u;
     d->hud.mode = mode;
-    d->hud.phase = 1u; /* Waiting for Menu exit */
+    d->hud.phase = 1u;
     d->hud.done_frames = 0u;
     d->hud.total_frames = n_frames;
     d->hud.last_err = RS_OK;
-    rs_toast("RAW NR: Exit Menu to Start", UX_PRIO_INFO, UX_ACCENT_GOLD, 2500u);
+    rs_toast(is_cdng ? "CDNG 14b: Exit Menu to Roll" : "RAW NR: Exit Menu to Start",
+             UX_PRIO_INFO, UX_ACCENT_GOLD, 2500u);
 
     /* Phase 1: Strictly defer PID 0x4038 burst until user exits Menu to Live View! */
     u32 gst = RS_GUARD_WAIT_EXIT;
@@ -636,7 +816,8 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
         if (gst == RS_GUARD_ABORT_MENU) {
             d->menu_aborts++;
             d->hud.last_err = RS_ERR_MENU_ABORT;
-            rs_toast("RAW NR: Cancelled (Menu)", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
+            rs_toast(is_cdng ? "CDNG 14b: Cancelled (Menu)" : "RAW NR: Cancelled (Menu)",
+                     UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
         }
         d->hud.active = 0u;
         d->hud.phase = 0u;
@@ -647,7 +828,8 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     rs_save_stock_hw(d);
     (void)rs_ipc_shutter_type(d, 2u /* Silent E-Shutter via PID 0x40CE */);
     d->hud.phase = 2u;
-    rs_toast(do_align ? "RAW NR: Handheld 8f Burst" : "RAW NR: Silent Burst", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
+    rs_toast(is_cdng ? "CDNG 14b: Recording Sequence" : (do_align ? "RAW NR: Handheld 8f Burst" : "RAW NR: Silent Burst"),
+             UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
 
     u32 cap_ok = 0u;
     int menu_cancelled = 0;
@@ -664,21 +846,28 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
         if (tc >= RS_TEMP_ABORT_C) { d->hud.last_err = RS_ERR_THERMAL_ABORT; break; }
         if (rs_ipc_capture_once(d)) cap_ok++;
         d->hud.done_frames = f + 1u;
-        rs_sleep_ms(120u);
+        rs_sleep_ms(is_cdng ? 80u : 120u);
     }
 
     /* Restore stock shutter immediately after burst finishes or aborts */
     rs_restore_stock_hw(d);
 
-    /* Phase 3: Scan newest uncompressed 14-bit .ARW files & NEON-stack to /103RAWN/RAWNxxxx.DNG */
+    /* Phase 3: Stream-process newest uncompressed 14-bit .ARW files */
     if (!menu_cancelled && !d->cancel_req && !d->shutdown && d->hud.last_err == RS_OK && cap_ok > 0u) {
         const char *dcim = rs_find_dcim_root();
         u32 found = rs_scan_latest_dcim_arws(d, dcim, n_frames);
         if (found > 0u) {
-            u32 rc = rs_stream_stack_arws_to_dng(d, dcim, found, do_align);
+            u32 rc = is_cdng
+                   ? rs_stream_arws_to_cinemadng_seq(d, dcim, found)
+                   : rs_stream_stack_arws_to_dng(d, dcim, found, do_align);
             if (rc == RS_OK) {
-                d->stacks_done++;
-                rs_toast("RAW NR: 103RAWN .DNG Saved", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+                if (is_cdng) {
+                    d->cdng_clips_done++;
+                    rs_toast("CDNG 14b: 104CDNG Seq Saved", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+                } else {
+                    d->stacks_done++;
+                    rs_toast("RAW NR: 103RAWN .DNG Saved", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+                }
             } else {
                 d->stacks_abort++;
                 d->hud.last_err = rc;
@@ -686,12 +875,14 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
         } else {
             d->stacks_abort++;
             d->hud.last_err = RS_ERR_NO_FRAMES;
-            rs_toast("RAW NR: No ARW on SD Card", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+            rs_toast(is_cdng ? "CDNG 14b: No ARW on SD Card" : "RAW NR: No ARW on SD Card",
+                     UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
         }
     } else {
         d->stacks_abort++;
         if (menu_cancelled) {
-            rs_toast("RAW NR: Cancelled (Menu)", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
+            rs_toast(is_cdng ? "CDNG 14b: Cancelled (Menu)" : "RAW NR: Cancelled (Menu)",
+                     UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
         }
     }
 
@@ -789,7 +980,7 @@ static u32 rs_seed_labels(volatile struct rs_data *d) {
         ids[i] = (u32)id;
     }
 
-    i64 fd = rs_sc(56 /* openat */, -100, (i64)s_pm, 2 /* O_RDWR */, 0, 0, 0);
+    i64 fd = rs_sc(56, -100, (i64)s_pm, 2 /* O_RDWR */, 0, 0, 0);
     if (fd < 0) return 5u;
     u32 rc = 1u;
     for (u32 i = 0u; i < RS_NLABELS; i++) {
@@ -800,7 +991,7 @@ static u32 rs_seed_labels(volatile struct rs_data *d) {
             break;
         }
     }
-    (void)rs_sc(57 /* close */, fd, 0, 0, 0, 0, 0);
+    (void)rs_sc(57, fd, 0, 0, 0, 0, 0);
     if (rc == 1u) d->label_id = ids[0];
     return rc;
 }
@@ -874,13 +1065,12 @@ u32 rawnr_commit(u32 alias) {
     if (idx == RS_MODE_OFF_RESTORE) {
         __atomic_store_n(&d->pending_mode, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
-        rs_toast("RAW NR: Off & Stock Restored", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
+        rs_toast("RAW Lab: Off & Stock Restored", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
     } else if (rs_cetus_ready()) {
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_mode, idx, __ATOMIC_RELEASE);
         rs_ensure_worker(d);
     } else {
-        /* Safe headless / pre-Cetus mode: record requested mode without invoking unmapped IPCs */
         __atomic_store_n(&d->pending_mode, idx, __ATOMIC_RELEASE);
     }
     return 1u; /* Sony Ver. 2.01 commit convention: non-zero = accepted */
@@ -897,9 +1087,11 @@ u32 rawnr_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     if (bmp_w < 160u || bmp_h < 64u) return 0u;
     u16 *fb = (u16 *)dst_virt;
     u32 x0 = 16u, y0 = 32u, pw = 120u, ph = 10u;
-    u16 col = (d->hud.phase == 1u) ? 0xFFC4u : ((d->hud.phase == 4u) ? 0xF3ECu : 0xF3BCu);
+    u16 col = (d->hud.phase == 1u) ? 0xFFC4u
+            : ((d->hud.phase == 5u) ? 0xFF45u /* CinemaDNG crimson-amber */
+            : ((d->hud.phase == 4u) ? 0xF3ECu : 0xF3BCu));
     u32 fill = (d->hud.total_frames > 0u) ? ((d->hud.done_frames * pw) / d->hud.total_frames) : pw;
-    if (d->hud.phase == 1u) fill = pw / 4u; /* Armed waiting for Menu exit */
+    if (d->hud.phase == 1u) fill = pw / 4u;
     if (fill > pw) fill = pw;
     for (u32 dy = 0u; dy < ph && (y0 + dy) < bmp_h; dy++) {
         u16 *row = fb + (y0 + dy) * rowpx + x0;

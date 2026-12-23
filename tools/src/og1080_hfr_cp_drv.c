@@ -1,5 +1,5 @@
 /*
- * og1080_hfr_cp_drv.c — Wave 24 Non-Licensed 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
+ * og1080_hfr_cp_drv.c — Wave 29 Fix: Non-Licensed 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) cpapp-b.bin RX cave 0x00c2f400..0x00c2fe20
  *
  * Design invariants:
@@ -7,7 +7,11 @@
  *   - 0 non-stack ldrd/strd (Strongly-Ordered AlignmentFault safe)
  *   - 0 .rodata writes (ZPD_OPB relocated to RW 0x00117400)
  *   - 0x0b20 active ONLY for 50p/59.94p HD (in_hfr_b20==1); 25p/30p/24p HD stay 100% Stock!
- *   - 0x0ae0 active STRICTLY ONLY for 100p PAL (is_pal==1); 119.88p NTSC stays 100% Stock 16:9!
+ *   - 0x0ae0 active STRICTLY ONLY for 100p PAL (orig_dp[0x0c]==1); 119.88p NTSC stays 100% Stock 16:9!
+ *   - Wave 29 Fixes:
+ *       1. og10_is_pal() checks firmware-proven orig_dp[0x0c] via *(u32*)(imx+0x684) (SetPalMode @ 0x0098d8ce /
+ *          GetHV @ 0x0098cdd2) instead of Stills 0xa000 adjust byte imx+0x667!
+ *       2. Dynamic evffill_c2_v1 LiveView 3:2 coupling via OG_MODE_REG_CP (0x00115780).
  */
 #include "og1080_hfr_cp_drv.h"
 
@@ -57,16 +61,20 @@ uint32_t og10_reg_enabled(void) {
 }
 
 __attribute__((noinline))
-uint32_t og10_is_pal(void) {
+uint32_t og10_is_pal_enabled(void) {
     const struct og10_drv_state *st = og10_st();
+    if (*VA_PTR(const volatile uint32_t, st->reg_va) == st->reg_off_magic) return 0u;
     uint32_t imx = *VA_PTR(const volatile uint32_t, st->live_imx_va);
     if (!imx) return 0u;
-    return (*VA_PTR(const volatile uint8_t, imx + 0x667u) & 1u);
+    uint32_t orig_dp = *VA_PTR(const volatile uint32_t, imx + 0x684u);
+    if (!orig_dp) return 0u;
+    return (*VA_PTR(const volatile uint8_t, orig_dp + 0x0cu) & 1u);
 }
 
 __attribute__((noinline))
-uint32_t og10_is_pal_enabled(void) {
-    return (og10_reg_enabled() && og10_is_pal()) ? 1u : 0u;
+void og10_set_evf_aspect(uint32_t on) {
+    *VA_PTR(volatile uint32_t, OG10_ADDR_EVF_OG_REG) = on ? OG10_EVF_MODE_ON : 0u;
+    CP_DMB();
 }
 
 __attribute__((noinline))
@@ -82,7 +90,7 @@ __attribute__((noinline))
 static uint32_t og10_want_idx(const struct og10_drv_state *st, uint32_t idx) {
     if (*VA_PTR(const volatile uint32_t, st->reg_va) == st->reg_off_magic) return 0u;
     if (idx == OG10_IDX_0B20) return st->in_hfr_b20 ? 1u : 0u;
-    if (idx == OG10_IDX_0AE0) return og10_is_pal();
+    if (idx == OG10_IDX_0AE0) return og10_is_pal_enabled();
     return 0u;
 }
 
@@ -101,6 +109,7 @@ static void og10_commit_active(struct og10_drv_state *st, uint32_t idx, uint32_t
     uint8_t af     = on ? 2u : 1u;
     *af_p = af;
     *VA_PTR(volatile uint16_t, zpd_va) = on ? (uint16_t)OG10_ZPD_3X3_OG : (uint16_t)OG10_ZPD_STOCK_HD;
+    og10_set_evf_aspect(on);
     if (old_af != af) {
         og10_set_nocache(st, 4u);
     } else {
@@ -235,11 +244,13 @@ uint32_t og10_write_spi_dispatch(uint32_t idx) {
             st->active_b20 = 1u; st->last_spi_b20 = 1u;
             *VA_PTR(volatile uint16_t, st->zpd_0b20_va) = (uint16_t)OG10_ZPD_STOCK_HD;
         }
+        og10_set_evf_aspect(0u);
         og10_set_nocache(st, 0u);
         return 0u;
     }
     st->active_b20 = 0u; st->last_spi_b20 = 0u;
     st->active_ae0 = 0u; st->last_spi_ae0 = 0u;
+    og10_set_evf_aspect(0u);
     og10_set_nocache(st, 0u);
     return 0u;
 }
@@ -258,7 +269,6 @@ uint32_t og10_is_col_changed(void *unused, const uint8_t *p_b, const uint8_t *p_
             if (!prev) prev = 1u;
             return (prev != want);
         }
-        /* Different modes involving 0x0b20/0x0ae0 (e.g., 0x0b20 <-> 0x0bc0 [both col 8] or 0x0b20 <-> 0x0ae0) */
         uint32_t wa = a_tgt ? (og10_want_idx(st, a) ? 2u : 1u) : 1u;
         uint32_t pb = b_tgt ? ((b == OG10_IDX_0AE0) ? st->last_spi_ae0 : st->last_spi_b20) : 1u;
         if (!pb) pb = 1u;
@@ -277,6 +287,7 @@ uint32_t og10_slvsec_hold(const uint8_t *imx) {
     if (m0 != m1) {
         if (!is_tgt) {
             st->last_slvsec_tag = 0u;
+            og10_set_evf_aspect(0u);
             og10_set_nocache(st, 0u);
         }
         st->slvsec_pending_restart = 0u;

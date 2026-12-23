@@ -1,5 +1,5 @@
 /*
- * og1080_hfr_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 24 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
+ * og1080_hfr_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 29 1080p 3:2 Open Gate @ 50p / 59.94p / 100p PAL
  * Linked contiguously inside 0x00c2f400..0x00c2fe20 (2592 B; strictly < evffill_c2_v1 @ 0x00c2fe30!).
  *
  * Strictly zero overlap with evffill_c2_v1, xpan_cp_c2_v1, focusmap_og_c2_v1, cineei_cp_c2_v1!
@@ -252,8 +252,9 @@ tramp_sel_lv_hd:
     b.w     sym_sel_lv_hd_cont
 
 /* SyncRCCalc hook @ 0x004d442c (clobbers only r0; preserves r1..r12; returns to 0x004d4430):
- * Active ONLY for HD (size_enum >= 4), non-S&Q/TL, enabled, and (Fr <= 1 [50p/59.94p] OR (Fr == 5 && is_pal == 1 [100p PAL]))!
- * Leaves 119.88p NTSC (Fr==5 && is_pal==0), 25p/30p/24p, 4K, S&Q/TL, and OFF 100% stock! */
+ * Active ONLY for HD (size_enum >= 4), non-S&Q/TL, enabled, and
+ *   (Fr <= 1 [50p/59.94p] OR (Fr in {5, 6} && orig_dp[0x0c] == 1 [100p PAL]))!
+ * Leaves 119.88p NTSC (orig_dp[0x0c]==0), 25p/30p/24p, 4K, S&Q/TL, and OFF 100% stock! */
 .global tramp_syncrc_og10
 .thumb_func
 tramp_syncrc_og10:
@@ -263,18 +264,17 @@ tramp_syncrc_og10:
     blo     1f
     ldr.w   r1, [r8, #0x0c]
     ldr.w   r1, [r1, #0xb98]
-    and     r1, r1, #7
-    cmp     r1, #2              /* S&Q */
-    beq     1f
-    cmp     r1, #4              /* Time-Lapse */
-    beq     1f
-    cmp     r1, #6              /* S&Q variant */
-    beq     1f
+    ands    r1, r1, #7
+    beq     0f
+    lsls    r1, r1, #31
+    bpl     1f                  /* S&Q (2,6) / Time-Lapse (4) -> stock */
+0:
     ldr.w   r1, [r6, #0x88]     /* Fr */
     cmp     r1, #1
     bls     2f                  /* 50p / 59.94p */
-    cmp     r1, #5
-    bne     1f                  /* Not 100p/120p -> stock */
+    subs    r1, #5
+    cmp     r1, #1
+    bhi     1f                  /* Not 100p/120p -> stock */
     push    {r0, r2, r3, ip, lr}
     bl      og10_is_pal_enabled /* 100p PAL ONLY! 119.88p NTSC returns 0! */
     cmp     r0, #0
@@ -290,7 +290,15 @@ tramp_syncrc_og10:
 3:
     movw    r0, #1920
     movt    r0, #1280
+    movs    r1, #1
+    b       4f
 1:
+    movs    r1, #0
+4:
+    push    {r0, r2, r3, ip, lr}
+    mov     r0, r1
+    bl      og10_set_evf_aspect
+    pop     {r0, r2, r3, ip, lr}
     pop     {r1}
     strh.w  r0, [sl, #0x48]
     b.w     sym_syncrc_cont
@@ -311,18 +319,17 @@ tramp_aspect_og10:
     ldr.w   r1, [sp, #0x30]     /* orig [sp,#0x1c] + 20 B push */
     ldr.w   r1, [r1, #0x0c]
     ldr.w   r0, [r1, #0xb98]
-    and     r0, r0, #7
-    cmp     r0, #2
-    beq     9f
-    cmp     r0, #4
-    beq     9f
-    cmp     r0, #6
-    beq     9f
+    ands    r0, r0, #7
+    beq     0f
+    lsls    r0, r0, #31
+    bpl     9f
+0:
     ldr.w   r0, [fp, #0x88]     /* Fr */
     cmp     r0, #1
     bls     2f
-    cmp     r0, #5
-    bne     9f
+    subs    r0, #5
+    cmp     r0, #1
+    bhi     9f
     bl      og10_is_pal_enabled
     cmp     r0, #0
     beq     9f
@@ -354,25 +361,24 @@ tramp_aspect_og10:
     b.w     sym_aspect_call
 
 /* YC DMM Pool Safety hook @ 0x004be75c (HS 100p/120p Case 5 branch ONLY):
- * Upgrades 100p PAL (Fr==5 && is_pal==1, non-S&Q/TL) from stock 0x4fa (7x4.00 MiB) to native HD pool 0x295
+ * Upgrades 100p PAL (Fr in {5, 6} && orig_dp[0x0c]==1, non-S&Q/TL) from stock 0x4fa (7x4.00 MiB) to native HD pool 0x295
  * (0x004be892: 12x8.00 MiB) so 1920x1280 10-bit 4:2:2 XAVC HS 100p PAL never overflows 4.00 MiB!
- * Leaves 119.88p NTSC (is_pal==0), S&Q/TL, and OFF 100% stock 0x4fa! */
+ * Leaves 119.88p NTSC (orig_dp[0x0c]==0), S&Q/TL, and OFF 100% stock 0x4fa! */
 .global tramp_yc_100p
 .thumb_func
 tramp_yc_100p:
     ldr.w   r1, [fp, #0x4f4]    /* Fr */
-    cmp     r1, #5
-    bne     1f
+    subs    r1, #5
+    cmp     r1, #1
+    bhi     1f
     ldr     r0, [sp, #8]        /* S&Q / TL struct ptr */
     ldr     r0, [r0, #0x0c]
     ldr.w   r0, [r0, #0xb98]
-    and     r0, r0, #7
-    cmp     r0, #2
-    beq     1f
-    cmp     r0, #4
-    beq     1f
-    cmp     r0, #6
-    beq     1f
+    ands    r0, r0, #7
+    beq     0f
+    lsls    r0, r0, #31
+    bpl     1f
+0:
     push    {r2, r3, ip, lr}
     bl      og10_is_pal_enabled
     cmp     r0, #0

@@ -8,9 +8,10 @@ build_ff60p_menu_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check & S
 Menu Placement:
   - Unified Hub : MENU > Tab 0 (My Menu) > Cinema Lab > FF 4K 60p
                   AND Cinema Lab Popup (cid=0x008, Custom Key / Fn / Main 1 & 2)
-  - Native Slot : Dead en9=0 donor leaf 0x05aa80b0 (didx=0x441, grp=544, sid=0x0801,
-                  scr0=0x02e1 ENTER-to-commit, scr1=0x04b7 quick picker, st/mv=0101,
-                  4 native rows 3329..3332 @ 0x059c0bd0..0x059c0ea7 — 0 stock menu duplicates!).
+  - Native Slot : Dead en9=0 donor leaf 0x05aa80b0 (didx=0x441, grp=1076, sid=0x0801,
+                  scr0=0x02e1 ENTER-to-commit, scr1=0x00d4 quick picker, st/mv=0101,
+                  4 strictly dead-owner rows 4738..4741 @ 0x059e2038..0x059e2317 from dead grp=1424
+                  didx=0x59e — leaves live didx=0x443 0x59e41c8 & 0x059c0bd0..0x059c0eb0 100% stock!).
 """
 
 import sys as _sys_p
@@ -33,6 +34,9 @@ from pathlib import Path
 import capstone as C
 
 STAGE_DIR  = _paths.work_dir("build_ff60p_menu_v1")
+LOCAL_TOOLS = Path(__file__).resolve().parent.parent
+LOCAL_SRC   = LOCAL_TOOLS / "src"
+LOCAL_TESTS = LOCAL_TOOLS / "tests"
 MOD_ROOT   = _paths.MOD_ROOT
 UX_DIR     = _paths.SRC_DIR
 PY         = _paths.PY
@@ -42,12 +46,17 @@ LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 AVCAM_P    = DEV / "nflasha3_unpacked" / "av-cam.bin"
 
+
+def _find_src(name: str) -> Path:
+    return _paths.find_file(name, extra_dirs=(LOCAL_SRC, LOCAL_TESTS))
+
+
 AV_WIN_BASE = 0x0038F000
 AV_WIN_LEN  = 0x00042000
 # HEVC 60p/50p 200M->280M profiles whose +0x9e byte is already upgraded to 0x9c by og_multi_file_w15_c2_v1
 PRO_BR_HEVC_SKIP_LV = {0x3C581C, 0x3C591C}
 
-KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
 TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
@@ -61,15 +70,16 @@ LEAF_BYTES = 0xC0
 ROW_BYTES  = 0xB8
 DATA_WORDS = 16
 
-LEAF_VA      = 0x05AA80B0
-LEAF_MID     = 0x0441
-LEAF_GRP     = 1076      # 0x3df8d40[1089] = (grp=1076, didx=1089=0x441)!
-OLD_ROW_GRP  = 1078      # stock 0x7602f70 RB-tree mid for aliases 3329..3332
-LEAF_SID     = 0x0801
+LEAF_VA       = 0x05AA80B0
+LEAF_MID      = 0x0441
+LEAF_GRP      = 1076      # 0x3df8d40[1089] = (grp=1076, didx=1089=0x441)!
+STOCK_ROWS_VA = 0x059C0BD0  # Stock rows_ptr shared with LIVE didx=0x443 (0x59E41C8) — MUST STAY 100% UNTOUCHED!
+OLD_ROW_GRP   = 1424      # Wave 29: 100%-dead orphan donor leaf 0x5AB4B08 (didx=0x59e, en9=0, 0 tabs, 0 containers)
+LEAF_SID      = 0x0801
 
-ALIASES     = [3329, 3330, 3331, 3332]
-ROW_BASE_VA = 0x059C0BD0
-ROW_VAS     = {a: ROW_BASE_VA + (a - 3329) * ROW_BYTES for a in ALIASES}
+ALIASES     = [4738, 4739, 4740, 4741]
+ROW_BASE_VA = 0x059E2038
+ROW_VAS     = {a: ROW_BASE_VA + (a - 4738) * ROW_BYTES for a in ALIASES}
 LABELS_TXT  = [
     "Off (Stock S35)",
     "FF 60p 16:9",
@@ -529,25 +539,72 @@ def build_sites(labels):
     assert appfw.at(LEAF_VA + 0x28, 2) == b"\x01\x01"  # ALREADY Stills=1, Movie=1!
     assert appfw.u16(LEAF_VA + 0x3E) == 0              # Dead donor en9 == 0!
     assert appfw.u32(LEAF_VA + 0x54) == 5              # Stock 5 options -> patch to 4!
-    assert appfw.u64(LEAF_VA + 0x58) == ROW_BASE_VA
+    assert appfw.relative[LEAF_VA + 0x58] == STOCK_ROWS_VA
     assert appfw.u32(LEAF_VA + 0x64) == LEAF_SID
     assert struct.unpack("<Q", appfw.at(LEAF_VA + 0xA0, 8))[0] == 0 and (LEAF_VA + 0xA0) not in appfw.relocated
 
-    # 3. Verify & patch 4 native rows 3329..3332 (en9 0->1, normalize ord 0..3)
+    # 2b. Wave 29 Build-Time Anti-Leak Proof: verify group_array, option_index, and 100%-dead ownership
+    #     across ALL 1,425 leaves (0x51C1858) & ALL 112 containers (0x51DF1C8)!
+    grp_map = {}
+    for k in range(5424):
+        a_k, g_k = struct.unpack_from("<ii", appfw.buf, 0x3DD2960 + 8 * k)
+        if a_k in ALIASES:
+            grp_map[a_k] = g_k
+    assert grp_map == {a: OLD_ROW_GRP for a in ALIASES}, f"Unexpected grp_map={grp_map}"
+    for k in range(5424):
+        a_k, = struct.unpack_from("<i", appfw.at(0x51C7168 + 16 * k, 4))
+        if a_k in ROW_VAS:
+            assert appfw.relative[0x51C7168 + 16 * k + 8] == ROW_VAS[a_k]
+
+    leaf_cont_en9 = {}
+    for ci in range(112):
+        cent = 0x51DF1C8 + ci * 16
+        cva = appfw.relative.get(cent + 8, 0)
+        if not cva:
+            continue
+        c_en9 = appfw.u16(cva + 0x4C)
+        nk = appfw.u32(cva + 0x60)
+        for ck in range(nk):
+            lptr = appfw.relative.get(cva + 0x70 + ck * 16 + 8, 0)
+            if lptr:
+                leaf_cont_en9.setdefault(lptr, []).append((appfw.u32(cent), c_en9))
+    row_owners = {}
+    for li in range(1425):
+        lent = 0x51C1858 + li * 16
+        ldidx = appfw.u32(lent)
+        lva = appfw.relative.get(lent + 8, 0)
+        if not lva:
+            continue
+        len9 = appfw.u16(lva + 0x3E)
+        lnrows = appfw.u32(lva + 0x54)
+        lrptr = appfw.relative.get(lva + 0x58, 0)
+        if lnrows and lrptr:
+            for ri in range(lnrows):
+                row_owners.setdefault(lrptr + ri * ROW_BYTES, []).append((ldidx, lva, len9))
+    for a in ALIASES:
+        rva = ROW_VAS[a]
+        owners = row_owners.get(rva, [])
+        assert owners, f"Row alias {a} ({hex(rva)}) has no leaf owner!"
+        for ldidx, lva, len9 in owners:
+            assert len9 == 0, f"LIVE-LEAF ROW LEAK: alias {a} ({hex(rva)}) owned by LIVE leaf {hex(ldidx)} ({hex(lva)}, en9={len9})!"
+            for cid, c_en9 in leaf_cont_en9.get(lva, []):
+                assert c_en9 == 0, f"LIVE-CONTAINER LEAK: alias {a} owner {hex(lva)} in live container {hex(cid)}!"
+        assert not (0x059C0BD0 <= rva < 0x059C0EB0), f"Forbidden shared didx=0x443 row VA {hex(rva)}!"
+    print("  Wave 29 Anti-Leak Build Proof PASSED: all 4 rows 4738..4741 are 100% dead-owner (leaf_en9==0, cont_en9==0); 0x59C0BD0..0x59C0EB0 untouched!")
+
+    # 3. Verify & patch 4 dead-owner rows 4738..4741 (en9 0->1, normalize idx60=0..3 & sid64=LEAF_SID 0x0801!)
     rows = {a: bytearray(appfw.at(ROW_VAS[a], ROW_BYTES)) for a in ALIASES}
     row_plan = []
     for idx, a in enumerate(ALIASES):
         r = rows[a]
         assert appfw.in_relro(ROW_VAS[a], ROW_BYTES)
         assert struct.unpack_from("<ii", r, 0) == (a, a)
+        assert r[0x1C] == 1 and r[0x1D] == 1, f"row {a} must have st/mv=(1,1), got ({r[0x1C]},{r[0x1D]})"
+        assert struct.unpack_from("<II", r, 0x48) == (0xFFFFFFFF, 0xFFFFFFFF), f"row {a} not iconless!"
         cur_en9 = struct.unpack_from("<H", r, 0x32)[0]
-        assert cur_en9 in (0, 1), f"row {a} unexpected en9={cur_en9}"
-        if cur_en9 == 0:
-            row_plan.append((a, 0x32, struct.pack("<H", 1)))
-        cur_ord, cur_sid = struct.unpack_from("<II", r, 0x60)
-        assert cur_sid == LEAF_SID, f"row {a} sid={hex(cur_sid)} != {hex(LEAF_SID)}"
-        if cur_ord != idx:
-            row_plan.append((a, 0x60, struct.pack("<I", idx)))
+        assert cur_en9 == 0, f"row {a} unexpected en9={cur_en9}"
+        row_plan.append((a, 0x32, struct.pack("<H", 1)))
+        row_plan.append((a, 0x60, struct.pack("<II", idx, LEAF_SID)))
 
     row_sites = []
     for a, off, new_b in row_plan:
@@ -613,7 +670,7 @@ def build_sites(labels):
     # 7. seg0 guard only (0 bytes written to r-xp / .rodata!)
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
-    # 8. R_AARCH64_RELATIVE pointer slots (6 leaf ptrs + 4 row avail ptrs = 10 ptrs)
+    # 8. R_AARCH64_RELATIVE pointer slots (6 leaf ptrs + 4 row cond ptrs + 4 row avail ptrs = 14 ptrs)
     ptr_specs = [
         (LEAF_VA + 0x58, "rows"),
         (LEAF_VA + 0x70, "cond"),
@@ -623,6 +680,7 @@ def build_sites(labels):
         (LEAF_VA + 0xA8, "avail"),
     ]
     for a in ALIASES:
+        ptr_specs.append((ROW_VAS[a] + 0x58, "cond"))
         ptr_specs.append((ROW_VAS[a] + 0x98, "avail"))
 
     ptrs = []
@@ -635,16 +693,17 @@ def build_sites(labels):
     for (a, la), (b, _) in zip(spans, spans[1:]):
         assert a + la <= b, f"pb_ds/ptr overlap: 0x{a:x}+{la} vs 0x{b:x}"
 
-    # 9. RB-tree 0x7602f70 option->grp rebind (1078 -> 1076 so ENTER commit resolves to didx=0x441!)
+    # 9. RB-tree 0x7602f70 option->grp rebind (1424 -> 1076 so ENTER commit resolves to didx=0x441!)
     pb_trees = [(0x7602F70, a, OLD_ROW_GRP, LEAF_GRP) for a in ALIASES]
     block_rows = [bytes(rows[a]) for a in ALIASES]
     return pb_s0, pb_ds, ptrs, pb_trees, block_rows
 
 
-def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool):
+def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool, forbid_fp_simd: bool = True):
     md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
     insns = list(md.disasm(code, base_va))
     assert len(insns) * 4 == len(code), f"{label}: undecoded words!"
+    fp_re = re.compile(r"\b[vqdshb]([0-9]|[12][0-9]|3[01])\b")
     reg_val = {}
     for ins in insns:
         mn = ins.mnemonic.lower()
@@ -652,6 +711,8 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
             raise AssertionError(f"{label}: forbidden ADRP @ 0x{ins.address:x}")
         if mn.startswith(LSE_PREFIXES):
             raise AssertionError(f"{label}: forbidden LSE {mn} @ 0x{ins.address:x}")
+        if forbid_fp_simd and fp_re.search(ins.op_str):
+            raise AssertionError(f"{label}: forbidden FP/SIMD {mn} {ins.op_str} @ 0x{ins.address:x}")
         if mn in ("mov", "movz", "movk"):
             m = re.match(r"^([wx]\d+),\s*#(0x[0-9a-fA-F]+|\d+)(?:,\s*lsl\s*#(0x[0-9a-fA-F]+|\d+))?$", ins.op_str)
             if m:
@@ -695,12 +756,15 @@ SECTIONS {
         elf_p = td / "blk.elf"
         bin_p = td / "blk.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc",
-             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+             "-Xclang", "-target-feature", "-Xclang", "-neon",
+             "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+             "-mgeneral-regs-only", "-std=gnu11", "-Oz",
              "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
-             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(UX_DIR),
-             "-c", str(_paths.find_file("ff60p_menu_block.c")), "-o", str(obj_p)])
+             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(LOCAL_SRC), "-I", str(UX_DIR),
+             "-c", str(_find_src("ff60p_menu_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -752,18 +816,55 @@ SECTIONS {
 def audit_built_so(so_path: Path, level: int):
     raw = so_path.read_bytes()
     assert len(raw) <= 65520 and raw[:4] == b"\x7fELF"
+    assert (b"Backup_" + b"write") not in raw and (b"LICENSE_" + b"TYPE_") not in raw, f"Forbidden NVRAM/LICENSE token in {so_path.name}!"
     e_phoff, e_shoff = struct.unpack_from("<QQ", raw, 32)
     e_phent, e_phnum, e_shent, e_shnum, e_shstr = struct.unpack_from("<HHHHH", raw, 54)
+    dyn_off = dyn_sz = 0
+    for i in range(e_phnum):
+        ph = struct.unpack_from("<IIQQQQQQ", raw, e_phoff + i * e_phent)
+        if ph[0] == 2:
+            dyn_off, dyn_sz = ph[2], ph[5]
+    assert dyn_off > 0
     shstr_off, = struct.unpack_from("<Q", raw, e_shoff + e_shstr * e_shent + 24)
     text_sec = None
+    dynstr_off = 0
+    dynsym_sec = None
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
-        sh_name, _, _, sh_addr, sh_off, sh_sz, _, _, _, _ = struct.unpack_from("<IIQQQQIIQQ", raw, sh)
+        sh_name, _, _, sh_addr, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", raw, sh)
         nm = raw[shstr_off + sh_name : raw.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
         if nm == ".text":
             text_sec = (sh_addr, sh_off, sh_sz)
+        elif nm == ".dynstr":
+            dynstr_off = sh_off
+        elif nm == ".dynsym":
+            dynsym_sec = (sh_off, sh_sz, sh_entsz or 24)
+    soname_idx = None
+    needed = []
+    for off in range(dyn_off, dyn_off + dyn_sz, 16):
+        tag, val = struct.unpack_from("<qQ", raw, off)
+        if tag == 0:
+            break
+        if tag == 1:
+            needed.append(val)
+        elif tag == 14:
+            soname_idx = val
+    assert len(needed) == 0, f"{so_path.name}: forbidden DT_NEEDED {needed}"
+    assert soname_idx is not None and dynstr_off > 0
+    soname = raw[dynstr_off + soname_idx : raw.index(b"\x00", dynstr_off + soname_idx)].decode("ascii")
+    assert soname == "libJit.so", f"{so_path.name}: DT_SONAME={soname}"
+    undefs = []
+    if dynsym_sec:
+        off0, sz, esz = dynsym_sec
+        for off in range(off0 + esz, off0 + sz, esz):
+            st_name, _, _, st_shndx, _, _ = struct.unpack_from("<IBBHQQ", raw, off)
+            if st_shndx == 0:
+                nm = raw[dynstr_off + st_name : raw.index(b"\x00", dynstr_off + st_name)].decode("ascii", "ignore")
+                if nm:
+                    undefs.append(nm)
+    assert len(undefs) == 0, f"{so_path.name}: unexpected undef dynsyms {undefs}"
     va0, off0, sz = text_sec
-    audit_isa_and_nvram(raw[off0:off0+sz], va0, f"{so_path.name} .text", forbid_adrp=False)
+    audit_isa_and_nvram(raw[off0:off0+sz], va0, f"{so_path.name} .text", forbid_adrp=False, forbid_fp_simd=True)
     if level == 36:
         md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
         insns = list(md.disasm(raw[off0:off0+sz], va0))
@@ -774,7 +875,7 @@ def audit_built_so(so_path: Path, level: int):
                         raise AssertionError(f"Level 36 pwrite64 @ 0x{ins.address:x}")
 
 
-def audit_peer_collisions(pb_s0, pb_ds, pb_ptr):
+def audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees):
     ours_write, ours_guard = {}, {}
     for va, k, ob, _ in pb_s0:
         (ours_write if k else ours_guard).update({b: f"s0@0x{va:x}" for b in range(va, va + len(ob))})
@@ -782,12 +883,17 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr):
         (ours_write if k else ours_guard).update({b: f"ds@0x{va:x}" for b in range(va, va + len(ob))})
     for va, _, _, _ in pb_ptr:
         ours_write.update({b: f"ptr@0x{va:x}" for b in range(va, va + 8)})
+    ours_trees = {(c, key) for c, key, _, _ in pb_trees}
     collisions = []
     scanned = 0
+    seen_hp = set()
     for pdir in (HELPER, KIT_HELPER, HELPER_PP, KIT_PP):
         if not pdir.is_dir(): continue
         for hp in sorted(pdir.rglob("expected_*.h")):
             if hp.name == f"expected_pb_{DESIGN}.h": continue
+            rp = str(hp.resolve())
+            if rp in seen_hp: continue
+            seen_hp.add(rp)
             txt = hp.read_text(encoding="utf-8", errors="replace")
             if '"appFw.so"' not in txt: continue
             scanned += 1
@@ -808,8 +914,14 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr):
                     for b in range(va, va + 8):
                         if b in ours_write or b in ours_guard:
                             collisions.append((hp.name, f"pb_ptr 0x{va:x}", ours_write.get(b, ours_guard.get(b)))); break
+            tm = re.search(r"\bpb_trees\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+            if tm:
+                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+|\d+)\s*,", tm.group(1)):
+                    c, key = int(m.group(1), 16), int(m.group(2), 0)
+                    if (c, key) in ours_trees:
+                        collisions.append((hp.name, f"tree (0x{c:x}, {key})", "pb_trees"))
     assert not collisions, f"COLLISIONS: {collisions}"
-    print(f"CROSS-MODULE COLLISION AUDIT PASSED: 0 collisions across {scanned} appFw.so headers!")
+    print(f"CROSS-MODULE COLLISION AUDIT PASSED: 0 write/guard/ptr/tree collisions across {scanned} appFw.so headers!")
 
 
 def main():
@@ -823,7 +935,7 @@ def main():
         av_win_p.write_bytes(avcam[AV_WIN_BASE : AV_WIN_BASE + AV_WIN_LEN])
         exe_host = _paths.host_exe(td / "test_ff60p_menu_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR), str(_paths.find_file("test_ff60p_menu_v1.c")), "-o", str(exe_host)])
+             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR), str(_find_src("test_ff60p_menu_v1.c")), "-o", str(exe_host)])
         print(run([str(exe_host), str(av_win_p)], cwd=td).strip())
 
         # 1b. WSL2 QEMU AArch64 unit test (real ARM64 execution of ff60p_menu_block.c logic!)
@@ -832,8 +944,8 @@ def main():
         a64_win.write_bytes(avcam[AV_WIN_BASE : AV_WIN_BASE + AV_WIN_LEN])
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR),
-                 str(_paths.find_file("test_ff60p_menu_v1.c")), "-o", str(a64_test)])
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR),
+                 str(_find_src("test_ff60p_menu_v1.c")), "-o", str(a64_test)])
             if not _paths.skip_qemu():
                 wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
                 wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
@@ -857,7 +969,7 @@ def main():
         "set": syms["ff60_set"], "commit": syms["ff60_commit"], "avail": syms["ff60_avail"],
     }
     pb_ptr = [(va, foff, old_t, off_of[role]) for va, foff, old_t, role in ptrs]
-    audit_peer_collisions(pb_s0, pb_ds, pb_ptr)
+    audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees)
 
     app_sha = hashlib.sha256(appfw.buf).hexdigest()
     out = [
@@ -898,9 +1010,16 @@ def main():
 
     des_doc = {
         "design": DESIGN, "build": "a7c2_201", "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "title": "Wave 23A: Live In-Camera Uncropped FF 4K 60p Switcher (UXMB v1, Off S35 / FF 16:9 / FF 3:2 OG / FF 2.4:1, 0 NVRAM, 0 RX cave)",
-        "generated_by": "build_ff60p_menu_v1.py", "library": "appFw.so", "levels": [36, 37, 38],
+        "title": "Wave 29: Live In-Camera Uncropped FF 4K 60p Switcher (Zero Live-Leaf Row Leaks, UXMB v1, Off S35 / FF 16:9 / FF 3:2 OG / FF 2.4:1, 0 NVRAM, 0 RX cave)",
+        "generated_by": "tools/builders/build_ff60p_menu_v1.py", "library": "appFw.so", "levels": [36, 37, 38],
         "nvram_writes": 0, "rx_cave_bytes": 0,
+        "wave29_anti_leak": {
+            "donor_row_group": OLD_ROW_GRP,
+            "donor_row_leaf_va": "0x5ab4b08",
+            "donor_row_leaf_didx": "0x59e",
+            "didx_0x443_untouched": True,
+            "stock_shared_rows_untouched": "0x059c0bd0..0x059c0eb0",
+        },
         "menu": {
             "leaf_va": hex(LEAF_VA), "didx": hex(LEAF_MID), "group": LEAF_GRP, "sid": hex(LEAF_SID),
             "rows": [{"index": i, "label": nm, "alias": a, "row_va": hex(ROW_VAS[a])} for i, (a, nm) in enumerate(zip(ALIASES, LABELS_TXT))],
@@ -911,14 +1030,18 @@ def main():
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+        "-Xclang", "-target-feature", "-Xclang", "-neon",
+        "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+        "-mno-outline-atomics", "-mgeneral-regs-only",
+        "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
-    readcheck_c = KIT_HELPER / "readcheck.c"
+    readcheck_c = (KIT_HELPER / "readcheck.c") if (KIT_HELPER / "readcheck.c").is_file() else (HELPER / "readcheck.c")
     pb_h_arg = f'-DPB_H="{hdr_path.as_posix()}"'
     pins = {}
     for lv in (36, 37, 38):
@@ -932,7 +1055,9 @@ def main():
         pins[lv] = (sha, len(data))
 
     # c2_level_run --selftest on all 3 levels (108/108 PASS!)
-    c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
+    _test_c2_dir = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check"
+    _kit_c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
+    c2_dir = _test_c2_dir if (_test_c2_dir / "c2_level_run.py").is_file() else _kit_c2_dir
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(c2_dir / "c2_level_run.py"))

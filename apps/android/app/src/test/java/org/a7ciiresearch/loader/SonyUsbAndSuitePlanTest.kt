@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pure-JVM unit tests for Sony USB transport verdicts & Wave 28 (v28.0) SuitePlan parity.
+ * Pure-JVM unit tests for Sony USB transport verdicts & Wave 29 (v29.0) SuitePlan parity.
  */
 class SonyUsbAndSuitePlanTest {
 
@@ -83,7 +83,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave28FlagshipStepCountsAnd36ModuleToggles() {
-        assertEquals("28.0", SuitePlan.APP_VERSION)
+        assertEquals("29.0", SuitePlan.APP_VERSION)
         assertEquals(36, ModuleToggle.entries.size)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
         assertEquals("--no-motion-lab", ModuleToggle.MOTION_LAB.cliFlag)

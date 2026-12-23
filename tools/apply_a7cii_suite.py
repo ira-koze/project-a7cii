@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 28 (`v28.0`) "CINEMA LAB PRO" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 29 (`v29.0`) "ZERO-LEAK CINEMA LAB PRO + CINEMADNG" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 51 steps; Flagship --mode multi --lab-ff60p-2f, 52 steps; Full Flagship + --imola-master --bt-mic, 55 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
@@ -194,10 +194,10 @@ CUSTOM_PINS = {
     (20, "cinema_pro_pack_c2_v1"):       "d22c2c718d8e20c2216ed64416239b0af878aff80ba23f523850cfa2b96fd403",
     (19, "frontier_cinema_c2_v1"):       "4a379859649308bd0e0786d1714dd5e56b51c96f18fb96f482982a114b8a8ac4",
     (20, "frontier_cinema_c2_v1"):       "36f0651f0276da7393c2b0e7654739880f3a48cb9b635d0eb732f6fc56c1f51d",
-    # Wave 24 Frontier (#500): 13-Mode Cinema Scopes OSD (Auto-ETTR Live/Snap + EL Zone + Astro Red + EVF margin_b=80)
-    (36, "scope_osd_c2_v1"):             "975d0ef825816b6627de637bae5ce5b7a7cd5040c66755521f2816290ce733c3",
-    (37, "scope_osd_c2_v1"):             "a78f44fbd53c9fe9c19725e0e91905c589d78daf04f8aea6e10e6fd6c9e42857",
-    (38, "scope_osd_c2_v1"):             "f82ca73c748fbe12fc3aa61421ade7fa225fd9080344186f866817d750e2b2fc",
+    # Wave 29 Zero-Leak (#585): 13-Mode Cinema Scopes OSD (dead-owner 0x5AB4B08 rows, 0 File Format leaks, Auto-ETTR + EL Zone + Astro Red + EVF margin_b=80)
+    (36, "scope_osd_c2_v1"):             "512b056624e5878664e0835e9151ee0cf45abb51b396fef532e85d6e05e820f2",
+    (37, "scope_osd_c2_v1"):             "4748dce6a8e618b6eb62a68ab54152d6a3690fb98ab8494a581f33b484be0b0b",
+    (38, "scope_osd_c2_v1"):             "7578e00f06676d7ad3d26286f4ff8ca961d3e59aa95eed4762aeccb4bd264a75",
     # Wave 15.2 (#320): Master 23-Grid Composition Atlas, Dual-Aspect Cinema Frame Guides & NEON Matte (Leaf 3 0x166/0x05a86b50: 23 native exclusive rows 1188..1210, 0x02160094/95 CK)
     (36, "frame_guides_c2_v1"):          "632de9d831fb9d08d4c0882cca8b1237a54b1a7803f34632e4bb579902422b53",
     (37, "frame_guides_c2_v1"):          "35f3aa06e31597ef022063bd48d3fe5e67610a5b7bd77ecae66000776c58407f",
@@ -263,10 +263,10 @@ CUSTOM_PINS = {
     (36, "cinema_lab_label_c2_v1"):      "ba03cab3023313edb6c4daed4426face2c0563d6813f98a0e60b08d37e40541c",
     (37, "cinema_lab_label_c2_v1"):      "26893e5226815351335ea6580dc7ae12fcb169160376fef246711affc0352b25",
     (38, "cinema_lab_label_c2_v1"):      "2241fc2de1cf3f24ab6e4f02aa9c77e2616294dc19c1dcd27d9e9bd2c33d50f4",
-    # Wave 21.2: Live FF 4K 60p Switcher (2CORE_ESRAM_SPEED + HEVC L6.0 0xB4 + Pro-BR conditional L6.0 + HEVC Proxy compat, 0 Setup>USB leaks)
-    (36, "ff60p_menu_c2_v1"):            "4862b48d725e6566f5fa38fec44fa28502be02a2a755d9ff716df40dadeedfe8",
-    (37, "ff60p_menu_c2_v1"):            "7fdc37208abe0241744b8c261f6a0b12e0016becda18d5dfd4084901e7f76346",
-    (38, "ff60p_menu_c2_v1"):            "bc27c33917f50b0487d7a1497c661fc525ad1027fd6542357c8cc51c9cdb316f",
+    # Wave 29 Zero-Leak (#585): Live FF 4K 60p Switcher (dead-owner 0x5AB4B08 rows, 0 didx=0x443 leaks, 2CORE_ESRAM_SPEED + HEVC L6.0 0xB4)
+    (36, "ff60p_menu_c2_v1"):            "9fbe300d3738b70270506657fb2d25a5d0b52c42bf6b9e0f7fa24cedfe17c548",
+    (37, "ff60p_menu_c2_v1"):            "fec159be1ee7c8cc8815c93920eabe3c952e9ab9ca939ef734aa3f40e004f73a",
+    (38, "ff60p_menu_c2_v1"):            "69fccb2eccd038f7a9bd30daf83e1cdfe8fe6d3a4cf49907bf22430a31ae8813",
     # Wave 21.3: 100% Volatile Zero-NVRAM Native Sony Pixel Shift Multi Shooting (MID 0x130, 4/16 Shots + 18 Interval Sub-Rows, fail-closed NVRAM guard)
     (36, "pixel_shift_c2_v1"):           "17fd7079a6629227c9053383fabcff9fb8e849cef77fe4b774941fd7aa620faa",
     (37, "pixel_shift_c2_v1"):           "18ca01884c69970a256fac58ac0c25e348d0a1c620f717c5628ac8652490dd66",
@@ -360,11 +360,11 @@ CUSTOM_PINS = {
     (36, "af_spot_custom_c2_v1"):        "01c8a7bdc3f71e4d16eb9ac980a82b33795bbae4db3d6c9ccc39abf812465f03",
     (37, "af_spot_custom_c2_v1"):        "a3daac04c8b7251a95a3511fa8a834bf87d3fbff98ad9aa50b9a1383734988b2",
     (38, "af_spot_custom_c2_v1"):        "e92f596466ceadc8702ba888aa1992b34ea938a8c5bfd8ed0c09f72db3fcc852",
-    # Wave 24 Opt-In Silicon Modes: 1080p 3:2 OG @ 50/59.94/100p PAL & Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1
-    (16, "og1080_hfr_cp_c2_v1"):         "d5b366d3e72700282cfd69b07c139be082489e04953e1ea63b24f89a5b7f8e4b",
-    (17, "og1080_hfr_cp_c2_v1"):         "837b95b931340f1930f05e43d8c49082d6c5877c80e3066f94f8f2ff2ceaec32",
-    (19, "og1080_hfr_file_c2_v1"):       "2f7add502ea08d91aa4aa58cf151e5a5cf939556b3017c02ea0fc3b781953512",
-    (20, "og1080_hfr_file_c2_v1"):       "c20d5f3a07e1dae37325a992adda1f9336bac49914cbbdb5a3a09810fd2c3b9b",
+    # Wave 29 Fixed Opt-In Silicon Modes (#589): 1080p 3:2 OG @ 50/59.94/100p PAL (Q16.16/orig_dp[0x0c]/evffill) & Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1
+    (16, "og1080_hfr_cp_c2_v1"):         "d16541e21424018cf8797bdc1c184b1582f077bb3cf00b5011410316e737feec",
+    (17, "og1080_hfr_cp_c2_v1"):         "045d7f42b53072ce47be1b7dbaaedcff4bc9e8064e76b90609ffe4226f0607ad",
+    (19, "og1080_hfr_file_c2_v1"):       "cc99c6c7a76e5b7eb02c10bf9e22ed4a0ba9bd7144601f75160249f7d927ca00",
+    (20, "og1080_hfr_file_c2_v1"):       "322f7d6b263f60c59c6f936cc0c847e73ee065bc9954b4eb95113d3f1b70a6e6",
     (16, "gate3_pal50_12b_cp_c2_v1"):    "23f8677b98f22a1f4b438e60e7e5a8d5f89145b19f272273667ef6d29c7b3686",
     (17, "gate3_pal50_12b_cp_c2_v1"):    "fd61eafc49d448b461d7b5de0ae838a96040122e3cf1fad158ee0a9c6b8adfbc",
     (19, "gate3_pal50_12b_file_c2_v1"):  "11976284b8a075ec4a314c92aa04deca39ea3a0a22cb7003b7d61c648fce70e5",
@@ -386,15 +386,15 @@ CUSTOM_PINS = {
     # Wave 27 Imola2 Mastering: Hardware flat 16x16 SM_NONE (av-cam 0x242794) + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6 (0 B cave, 0 B CP, Wake-Heal safe)
     (19, "imola_cinema_master_c2_v1"):   "0d97223336346877c6668ac6f19404e768760c77ebd72aee8f5797475e8f9f28",
     (20, "imola_cinema_master_c2_v1"):   "288a5c8b56ee0646583fe4a10c815a240b14c899b25bf70c097032de278d41cd",
-    # Wave 27 29.97p Silicon Lab: 4K 3:2 Open Gate @29.97p (+20.96ms, 0 V-ROI, 0E/0W Oracle) & 12-bit Unbinned 4K 2.40:1 CinemaScope @29.97p (+12.23ms, Gate 3 V-ROI)
-    (16, "og30p_4k_cp_c2_v1"):           "0757c7347262dc7b2344f27164ed9c11baa01c4c0a0bd9f54fdaff2d6b488595",
-    (17, "og30p_4k_cp_c2_v1"):           "cce1f1769f40101b672dbca5f4d8eb16c0d642465d12f9ce34a62fa4501dd7f3",
-    (19, "og30p_4k_file_c2_v1"):         "edc8985f14d6fce6d05d3ded8ac316a29ac45d91c693ecacbac85b35e1bb5ccf",
-    (20, "og30p_4k_file_c2_v1"):         "ebe8a7038e85b86f6ca8edd15aa0bbadfe20aa65e5c5596719b4ce1e004a5cbb",
-    (16, "scope30p_12b_cp_c2_v1"):       "a60bef7b7c5a21dfa79afa84bd79f393458637bb8696e25535e8d5e759373609",
-    (17, "scope30p_12b_cp_c2_v1"):       "011da7b648204375063f204484aab7fe8e36a374ac2a61a14faf48f17592dbc1",
-    (19, "scope30p_12b_file_c2_v1"):     "861b164b12de7966de9ee40d9483038d0675d6c2a3b51828d1fd1fe7fd352e12",
-    (20, "scope30p_12b_file_c2_v1"):     "7cfba9c236dacad9320fc684b3ae3d693e6dd565043073404a8f224312d19de8",
+    # Wave 29 Fixed 29.97p Silicon Lab (#589): 4K 3:2 OG @29.97p (rec_ff+6=0x101b PAR_Q12=4096 + orig_dp[0x0c] + evffill) & 12-bit 2.40:1 CinemaScope @29.97p
+    (16, "og30p_4k_cp_c2_v1"):           "c581b97a6002f21b7aedf88945318ee6c283994977d733d36eb4fe9509b9fb27",
+    (17, "og30p_4k_cp_c2_v1"):           "630fe79096253c7672873a195b149b2394cb9f343a2fe2ae2a67eed88dde809d",
+    (19, "og30p_4k_file_c2_v1"):         "47dfebaa0ee9cc90a13340a8539466dcc51e8aeb3e4b84cfcd1033605c9d9199",
+    (20, "og30p_4k_file_c2_v1"):         "a25924d63242633ab7bb86316dc9436cd416e1167dc84cced1a17531920d294a",
+    (16, "scope30p_12b_cp_c2_v1"):       "41861973101166beeefe6fec618a30b748d184477f93219113d4fd189b924d7d",
+    (17, "scope30p_12b_cp_c2_v1"):       "2217caab728c8ee1c8ba2149368abd7d5759fe0c1cfdcb3fa78291213ff21218",
+    (19, "scope30p_12b_file_c2_v1"):     "df9f3680a6d216eebea17efa954ca377cba1288b753fd7ed62bf230b3e8bec65",
+    (20, "scope30p_12b_file_c2_v1"):     "0a54f67835a5087adf47594b90029e9d3c4d163251b8634271e3b106af661729",
     # Wave 28 Menu-Safe Motion Lab (G02 Tools, 0x044B/0x05AF3EA8: defers capture until Menu exit; Zero-ND Smooth Reflection ARM64 NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL)
     (36, "motion_lab_c2_v1"):            "cf24c9780eac349e9f2853b4b3e4ad770d47a34b2d08db555de9f294277faf99",
     (37, "motion_lab_c2_v1"):            "45e2401550986d5888722a8f85964bd3e2be86a7f683339a01f5d527e837e3c1",
@@ -405,15 +405,15 @@ CUSTOM_PINS = {
     (36, "bt_mic_c2_v1"):                "12bb07600355cffb1fb2740e00fbd45e813d31dee9af37b73c167b0374c1a8ae",
     (37, "bt_mic_c2_v1"):                "95f5e15ba49606f4757176267dce059f7c0958ac13aca6ea29b415b10345b645",
     (38, "bt_mic_c2_v1"):                "0cb9ceeaf013a9238a60f95641e9e8e3eec1090e95e07c293f59e5b5fe77cbf7",
-    # Wave 28 Opt-In Silicon Limit Breaker: 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL (Winner A4 3x3 V-ROI 91.4% FF, +0.487 ms/+98L NTSC, +2.168 ms/+438L PAL, 0E/0W Oracle, strictly FREE HD 120p/100p)
-    (16, "og1080_120p_cp_c2_v1"):        "9ef39749db9b3186ce8bdadecfa6fb06de344b2de34d25f76201a9e23a562b12",
-    (17, "og1080_120p_cp_c2_v1"):        "9d6ccecc77fec259053fbd34bb44b79b9ca68df232ee0f80531c826984ae6520",
-    (19, "og1080_120p_file_c2_v1"):      "6ba0472c6091adc0f4dfa9dd7d2c1e386153a05968d6fcb40791fb6aa82dd77c",
-    (20, "og1080_120p_file_c2_v1"):      "fd4cb693c16b92e763808e9d00c2fc4ffddb14dc22a6819ae192c8b0edc726d9",
-    # Wave 28 In-Camera 14-Bit Multi-Frame Composite RAW NR -> Adobe DNG 1.4 (G02 Tools #14, 0x043E/0x05AC0618, ARM64 NEON integer SIMD, menu-safe capture guard, 0 B cave, 0 B CP)
-    (36, "raw_stack_c2_v1"):             "1bdd8d69573ffbfacd1a5f015c0f3f4fd5055551f537bb749ba319ed299b1efc",
-    (37, "raw_stack_c2_v1"):             "af6c24257a7d8261365cd97a7c4cf8dcdeecaf099d660dfdad87d01c0abd3913",
-    (38, "raw_stack_c2_v1"):             "f93d2dc55714bfdde9d47762473b3dd2fd0e4f9caf61c62cca64f61b12505584",
+    # Wave 29 Fixed Silicon Limit Breaker (#589): 1080p 3:2 OG @ 119.88p NTSC & 100p PAL (Winner A4 3x3 V-ROI 91.4% FF, Q16.16/orig_dp[0x0c]/evffill, 0E/0W Oracle)
+    (16, "og1080_120p_cp_c2_v1"):        "14d8f809f9cd35fde6edcaafaa84492bce6dbcc2fc383565846f621042e52866",
+    (17, "og1080_120p_cp_c2_v1"):        "d8fed6d61428b6519afa1e78820f1d3e5b44895ea8ff19ddd70c33885418c6c7",
+    (19, "og1080_120p_file_c2_v1"):      "9f3d019fadffbd05c446080aa99c86d3551606a082ddd8f1bfeea85637ad3fc6",
+    (20, "og1080_120p_file_c2_v1"):      "2363b3b3248d9c4797bba57e8e25f176b7f3f51bb5e25bcb0efb6b7ef86139db",
+    # Wave 29 In-Camera 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (#587, G02 Tools #14, 0x043E/0x05AC0618, 6 rows incl. Row #5 /DCIM/104CDNG/, 31 DNG 1.4 tags, ARM64 NEON, 0 B cave, 0 B CP)
+    (36, "raw_stack_c2_v1"):             "f48177d5ef46cec5e6183bf49a464b2fbfe1522b45a6fccc1764549588862471",
+    (37, "raw_stack_c2_v1"):             "51d738923dec07b70b078c40bef0d53f4fb14344a8f780425ee868b69ecf6b9e",
+    (38, "raw_stack_c2_v1"):             "5ba4db1bd175fdc01f8a9b6e0f8816d20449abca02924450f81cda6cb2061adc",
 }
 
 
@@ -428,7 +428,7 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 23 Wave 28 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 23 Wave 29 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
@@ -451,7 +451,7 @@ def build_telemetry_plan(family: str) -> list:
         ("film_fx_live_c2_v1",       "Read-only L36 telemetry: Live Film FX (ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0x0110)"),
         ("motion_lab_c2_v1",         "Read-only L36 telemetry: Motion Lab (Smooth Reflection NEON Stacker + Holy-Grail Timelapse + HyperTL, 0x044B)"),
         ("bt_mic_c2_v1",             "Read-only L36 telemetry: Wave 28 Relocated BT Wireless Mic (BSA SPP Auto-Heal + BTAB 0x46BF00, 0x0011)"),
-        ("raw_stack_c2_v1",          "Read-only L36 telemetry: Wave 28 14-Bit Composite RAW NR -> Adobe DNG 1.4 (ARM64 NEON, 0x043E)"),
+        ("raw_stack_c2_v1",          "Read-only L36 telemetry: Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (6 rows, /DCIM/104CDNG/, 0x043E)"),
         ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 28 2-Group Cinema Lab Hub (G01=13 Video + G02=14 Tools, Cont008=18)"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
@@ -1105,7 +1105,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-astro-macro", action="store_true", help="Skip Wave 25 Astro & Macro Lab: >30s Bulb + DoF Focus Stacker + 650nm Star HFR Meter (astro_macro_lab_c2_v1, Slot #22, 0x0057)")
     ap.add_argument("--no-film-fx-live", action="store_true", help="Skip Wave 26 Live Film FX: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview (film_fx_live_c2_v1, Slot #23, 0x0110)")
     ap.add_argument("--no-motion-lab", action="store_true", help="Skip Wave 28 Menu-Safe Motion Lab: Zero-ND Smooth Reflection NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL (motion_lab_c2_v1, 0x044B)")
-    ap.add_argument("--no-raw-stack", action="store_true", help="Skip Wave 28 In-Camera 14-Bit Multi-Frame Composite RAW NR -> Adobe DNG 1.4 (raw_stack_c2_v1, G02 Tools #14, 0x043E)")
+    ap.add_argument("--no-raw-stack", action="store_true", help="Skip Wave 29 In-Camera 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (raw_stack_c2_v1, G02 Tools #14, 0x043E)")
     ap.add_argument("--imola-master", action="store_true", help="Opt-in Wave 27 Imola2 Hardware Cinema Mastering (imola_cinema_master_c2_v1 L19: SM_NONE flat 16x16 @ 0x242794 + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6; 0 B cave, 0 B CP, Wake-Heal safe)")
     ap.add_argument("--tune-grain", action="store_true", help="[Legacy Wave 25 — prefer --imola-master] Opt-in Wave 25 imola_tune_grain_c2_v1 L19 (kept for backwards compatibility; use --imola-master for true SM_NONE + SAO=0 + DBF=-6)")
     ap.add_argument("--bt-mic", action="store_true", help="Opt-in Wave 28 Relocated Camera-Side Bluetooth Wireless Mic (avcam_bt_audio_c2_v1 L19 cave 0x089020/BTAB 0x46BF00 + bt_mic_c2_v1 L37, 0x0011; 0 Page-0, 0 B CP, Wake-Heal safe)")
@@ -1139,7 +1139,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--strict-pins", action="store_true",
                     help="Require exact upstream reference SHA-256 hashes (CUSTOM_PINS) even when helper_c2/local_pins.json is present")
     ap.add_argument("--telemetry", choices=TELEMETRY_CHOICES, default=None,
-                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 23 Wave 28 L36 checks in ONE USB session (writes nothing to camera RAM). "
+                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 23 Wave 29 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--go", action="store_true", help="Send to live camera over USB (non-interactive)")
     return ap
@@ -1353,7 +1353,7 @@ def build_plan(args, OG) -> list:
     BT_MIC_STEP = (37, "bt_mic_c2_v1", CUSTOM_PINS[(37, "bt_mic_c2_v1")], "level3638",
                    "Opt-In Wave 28 Camera-Side Bluetooth Wireless Mic (G02 Tools, 0x0011: BSA SPP RFCOMM + synced BTAB 0x40146BF00 + auto stale-pairing heal)")
     RAW_STACK_STEP = (37, "raw_stack_c2_v1", CUSTOM_PINS[(37, "raw_stack_c2_v1")], "level3638",
-                      "Wave 28 In-Camera 14-Bit Multi-Frame Composite RAW NR -> Adobe DNG 1.4 (G02 Tools #14, 0x043E, ARM64 NEON SIMD, menu-safe capture guard, 0 B cave)")
+                      "Wave 29 In-Camera 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (G02 Tools #14, 0x043E, 6 rows incl. /DCIM/104CDNG/, ARM64 NEON, 0 B cave)")
 
     def wave15_cinema_lab_tail():
         """Exact Wave 27 safe apply order (exact reverse on Put-Back):

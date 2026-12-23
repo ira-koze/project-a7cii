@@ -1065,7 +1065,7 @@ private fun LoaderScreen(
             }
         }
 
-        // Feature Modules (all 36 v28.0 default-ON toggles)
+        // Feature Modules (all 36 v29.0 default-ON toggles)
         if (plan.mode != SuiteMode.SHUTTER_ONLY) {
             item {
                 CinemaCard(title = "CINEMA & UTILITY MODULES (${ModuleToggle.entries.size})") {

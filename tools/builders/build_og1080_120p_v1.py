@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""Clean-Room Builder for Wave 28 Silicon Limit Breaker:
-Non-Licensed 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL (og1080_120p_c2_v1, Candidate A4).
+"""Clean-Room Builder for Wave 29 Fixed 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL
+(og1080_120p_c2_v1, Candidate A4).
+
+Wave 29 Fixes:
+  - libmpr.so DefStruct::FrameRate enum fixed to fr in {8 (100.000p PAL), 9 (119.880p NTSC)}
+    (proven across SetEncOpenParam, SetEncOpenParam2 -> ConvertFrameRateForCodec 0x2c3b78,
+     ConvertFrameRateToNumer 0x2c3d0c, and MP4TrackMerge 0x21f328 -> table 0x2d5d78).
+  - Dynamic evffill_c2_v1 LiveView 3:2 coupling via OG_MODE_REG_CP (0x00115780).
 
 Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 appFw.so, 0 paid commercial licenses, <= 65,520 B, DT_SONAME=libJit.so).
 Builds BOTH paired modules:
@@ -355,7 +361,9 @@ SECTIONS {{
         assert not missing, f"Missing Thumb symbols: {missing}"
         drv_code = drv_bin.read_bytes()
         drv_padded = drv_code + b"\x00" * ((-len(drv_code)) & 3)
-        assert DRV_RX_BASE + len(drv_padded) <= DRV_RX_LIMIT
+        assert DRV_RX_BASE + len(drv_padded) <= DRV_RX_LIMIT, (
+            f"Driver cave overflow: {len(drv_padded)} B / {DRV_RX_LIMIT - DRV_RX_BASE} B"
+        )
         assert all(b == 0 for b in cp[DRV_RX_BASE - BASE : DRV_RX_BASE - BASE + len(drv_padded)])
         insns = list(mdt.disasm(drv_code, DRV_RX_BASE))
         assert sum(i.size for i in insns) == len(drv_code)
@@ -515,11 +523,12 @@ def build_cp_module() -> dict:
     doc = {
         "design": design,
         "build": "a7c2_201",
-        "title": "Wave 28 Silicon Limit Breaker (1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL CP, Candidate A4)",
+        "title": "Wave 29 Silicon Limit Breaker (1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL CP, Candidate A4 + EVF 3:2)",
         "kind": "ram_words",
         "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 paid licenses)",
         "generated_by": "tools/builders/build_og1080_120p_v1.py",
         "og12_register": f"0x{OG12_ADDR_REG:08x}",
+        "evf_og_reg": "0x00115780",
         "native_mode_ids": ["0x0ae0"],
         "rx_cave": f"0x{DRV_RX_BASE:08x}..0x{DRV_RX_BASE+len(drv_padded):08x} ({len(drv_padded)} B)",
         "rw_ram": f"0x{OG12_ADDR_REG:08x}..0x{delta_cursor:08x}",
@@ -690,9 +699,10 @@ SECTIONS {{
         insns = list(md64.disasm(code, MPR_CAVE_BASE))
         assert len(insns) * 4 == len(code)
         for ins in insns:
-            assert ins.mnemonic not in ("adr", "adrp")
-            assert not ins.mnemonic.startswith(FORBIDDEN_LSE)
-            assert not FP_SIMD_RE.search(ins.op_str)
+            assert ins.mnemonic not in ("adr", "adrp"), f"Unexpected {ins.mnemonic} @ 0x{ins.address:x}"
+            assert not ins.mnemonic.startswith(FORBIDDEN_LSE), f"Forbidden LSE {ins.mnemonic} @ 0x{ins.address:x}"
+            assert not FP_SIMD_RE.search(ins.op_str), f"Forbidden FP/SIMD {ins.mnemonic} {ins.op_str} @ 0x{ins.address:x}"
+        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 LSE, 0 FP/SIMD)")
 
     hooks = [
         ("TrackSqModePass",  0x11E3B4, bytes.fromhex("a2724279"), bytes.fromhex("a23641b9")),
@@ -755,7 +765,7 @@ SECTIONS {{
     des = {
         "design": design,
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "label": "Wave 28 Silicon Limit Breaker (1080p 3:2 Open Gate 1920x1280 @ 119.88p NTSC & 100p PAL Encoder+Muxer)",
+        "label": "Wave 29 Silicon Limit Breaker (1080p 3:2 Open Gate 1920x1280 @ 119.88p NTSC [fr=9] & 100p PAL [fr=8] Encoder+Muxer)",
         "generated_by": "tools/builders/build_og1080_120p_v1.py",
         "cave": f"0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x}",
         "cave_bytes": len(cave),
@@ -764,6 +774,7 @@ SECTIONS {{
         "av_write_count": len(av_writes),
         "target_width": 1920,
         "target_height": 1280,
+        "target_fr": [8, 9],
     }
     (OUT_DIR / f"{design}.json").write_text(json.dumps(des, indent=2) + "\n", encoding="utf8")
 
@@ -798,7 +809,7 @@ SECTIONS {{
 def main():
     cp_pins   = build_cp_module()
     file_pins = build_file_module()
-    print("\n=== Wave 28 Silicon Limit Breaker (og1080_120p) Build Summary ===")
+    print("\n=== Wave 29 Silicon Limit Breaker (og1080_120p) Build Summary ===")
     for lv, (sha, sz) in sorted(cp_pins.items()):
         print(f"  L{lv} og1080_120p_cp_c2_v1   : {sz:5d} B  {sha}")
     for lv, (sha, sz) in sorted(file_pins.items()):

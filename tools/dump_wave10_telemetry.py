@@ -409,6 +409,7 @@ RAW_STACK_MODE_NAMES = {
     2: "8f RAW NR (+9dB .DNG)",
     3: "16f RAW NR (+12dB DNG)",
     4: "Handheld 8f Align DNG",
+    5: "CinemaDNG Seq (14b)",
 }
 
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
