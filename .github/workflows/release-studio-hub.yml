@@ -120,7 +120,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 (.app zip)
     needs: verify
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Checkout repository
