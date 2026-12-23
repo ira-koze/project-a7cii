@@ -10,7 +10,7 @@ Ingests any combination of:
   - `dump_wave10_telemetry.py` console logs
   - Studio Hub session logs & `SLATE.JSON` sidecars
 
-Automatically diagnoses 13+ real failure signatures discovered across Waves 1-26,
+Automatically diagnoses 14+ real failure signatures discovered across Waves 1-28,
 emits structured JSON + human-readable Markdown with 1-click remediations, and
 scrubs camera serial numbers, personal paths, and session tokens by default so
 users can share diagnostics safely on GitHub Issues with zero PII.
@@ -25,7 +25,7 @@ import re
 import sys
 from typing import Any, Iterable, Sequence
 
-ANALYZER_VERSION = "27.0"
+ANALYZER_VERSION = "28.0"
 TARGET_CAMERA = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 EXPECTED_KERNEL_BUILD = "Sat Oct 11 04:09:59 JST 2025"
@@ -459,7 +459,7 @@ def extract_avcam_ulog_messages(raw: bytes) -> list[str]:
 
 def _detect_design_from_content(source_label: str, text: str) -> str | None:
     """Infer module design name from Level 36/37 header or filename."""
-    m = re.search(r"==\s+level\s+(?:36|37|38|19|20|16|17)\s*:\s*.*?\b([a-z0-9_]+_c2_v\d+)\b", text)
+    m = re.search(r"==\s+level\s+(?:36|37|38|18|19|20|16|17|15|14|13|12|5)\s*:\s*.*?\b([a-z0-9_]+_c2_v\d+)\b", text)
     if m:
         return m.group(1)
     m2 = re.search(r"\b([a-z0-9_]+_c2_v\d+)(?:_readcheck_result\.txt)?\b", source_label)
@@ -893,6 +893,9 @@ class ForensicsDoctor:
             elif verdict in ("READY", "NOT READY"):
                 self._cineei_mod_stock_or_absent = True
 
+        # Signature #13: Fail-closed loader preflight site/guard mismatch ("holds neither set of bytes; nothing is written", "!! ... guard ...")
+        self._analyze_preflight_refusals(design, label, text)
+
         # Dispatch module-specific analyzers
         if design in ("cp_wake_heal_c2_v1", "cp_wake_heal_pal_c2_v1") or (
             "icache_fn_rb" in text or "l16_spans_wrote" in text
@@ -919,6 +922,112 @@ class ForensicsDoctor:
 
         if design == "digital_slate_c2_v1" or "slate state:" in text:
             self._analyze_digital_slate(label, text, dw)
+
+    def _analyze_preflight_refusals(self, design: str | None, label: str, text: str) -> None:
+        """Signature #13: Detect fail-closed loader preflight site/guard mismatches across all CT6 levels."""
+        site_or_guard_re = re.compile(
+            r"^!!\s+([a-z0-9_]+\s+(?:site|guard))\s+(0x[0-9a-fA-F]+)\s*:\s*([^\r\n]+)",
+            re.IGNORECASE,
+        )
+        pb_refused_re = re.compile(
+            r"^!!\s+refused:\s*bad\s+kind=(\d+)\s+at=(0x[0-9a-fA-F]+)\s*;\s*nothing is written",
+            re.IGNORECASE,
+        )
+        generic_re = re.compile(
+            r"^!!\s+([^\r\n]*(?:holds neither (?:set of|the stock nor the new) bytes;\s*nothing is written|\bguard\b[^\r\n]*))",
+            re.IGNORECASE,
+        )
+
+        mod_name = design or _detect_design_from_content(label, text) or "unknown_module"
+        recorded_matches: list[dict[str, Any]] = []
+
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line.startswith("!!"):
+                continue
+
+            target_region: str | None = None
+            site_offset: str | None = None
+            reason: str | None = None
+
+            m_sg = site_or_guard_re.match(line)
+            if m_sg:
+                target_region = m_sg.group(1).strip().lower()
+                site_offset = m_sg.group(2).strip().lower()
+                reason = m_sg.group(3).strip()
+            else:
+                m_pb = pb_refused_re.match(line)
+                if m_pb:
+                    target_region = f"pb_site(kind={m_pb.group(1)})"
+                    site_offset = m_pb.group(2).strip().lower()
+                    reason = f"refused: bad kind={m_pb.group(1)}; nothing is written"
+                else:
+                    m_gen = generic_re.match(line)
+                    if m_gen:
+                        reason = m_gen.group(1).strip()
+                        m_hex = _HEX_WORD_RE.search(reason)
+                        site_offset = m_hex.group(0).lower() if m_hex else None
+                        target_region = "guard" if "guard" in reason.lower() else "site"
+
+            if reason is None:
+                continue
+
+            nothing_written = "nothing is written" in line.lower()
+            off_int = _safe_int(site_offset)
+            is_av_page0 = bool(
+                target_region
+                and target_region.startswith("av")
+                and off_int is not None
+                and 0 <= off_int < 0x1000
+            )
+
+            entry = self.modules.setdefault(mod_name, {})
+            entry["preflight_failed"] = True
+            if site_offset:
+                entry["failed_site"] = site_offset
+
+            if is_av_page0:
+                remediation = (
+                    "Zero bytes were written (fail-closed safety guard protected the camera). "
+                    f"av-cam.bin Page 0 ({site_offset}) is overwritten at boot by liro.ko's live runtime "
+                    "Function Table (0x01ec..0x0883). Update to the Wave 28+ relocated build "
+                    "(code cave 0x089020 / BTAB mailbox 0x46bf00), cold-boot via 10-15s battery pull, "
+                    "and re-apply cleanly from STILLS mode."
+                )
+            else:
+                remediation = (
+                    "Zero bytes were written (fail-closed safety guard protected the camera). "
+                    "Verify the camera is ILCE-7CM2 Firmware Ver. 2.01, check that no conflicting patch "
+                    "or runtime state modified the target site, pull battery 10-15s for a clean cold boot "
+                    "into STILLS mode, and retry."
+                )
+
+            loc_desc = f"{target_region} {site_offset}" if site_offset else (target_region or "site")
+            evidence = {
+                "module": mod_name,
+                "target_region": target_region,
+                "site_offset": site_offset,
+                "reason": reason,
+                "nothing_written": nothing_written,
+                "avcam_page0_liro_conflict": is_av_page0,
+                "raw_line": line[:200],
+            }
+            recorded_matches.append(evidence)
+            self._add_finding(
+                "PREFLIGHT_SITE_MISMATCH",
+                "critical",
+                f"Preflight site/guard mismatch in {mod_name} at {loc_desc} (nothing written)",
+                f"Loader for '{mod_name}' aborted fail-closed at {loc_desc}: {reason}",
+                remediation,
+                evidence=evidence,
+                source=label,
+                module=mod_name,
+                dedup_tag=f"{mod_name}:{site_offset or target_region}:{label}",
+            )
+
+        if recorded_matches:
+            existing = self.metrics.setdefault("preflight_mismatches", [])
+            existing.extend(recorded_matches)
 
     def _analyze_wake_heal(self, design: str, label: str, text: str, dw: dict[int, int]) -> None:
         is_pal = "pal" in design.lower()

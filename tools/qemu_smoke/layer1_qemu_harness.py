@@ -5,11 +5,13 @@ Automatically ensures:
   2. `wsl-tools/guest_smoke_runner_aarch64` is compiled up-to-date from `guest_smoke_runner.c` via `ziglang cc`.
   3. Deterministic Ver. 2.01 CP RAM stock snapshot is built/cached (via `cp_state_builder.py`).
   4. All requested APPLY steps, companion Level 36 CHECK steps, live AArch64 `pb_block` callbacks,
-     `appFw.so` RX cave hooks, `appFw.so` menu-tree/RB-tree/icon walker, and reverse-order PUTBACK
-     steps execute end-to-end inside WSL2 Ubuntu `unshare -Ur -m` + `qemu-aarch64-static`.
+     `appFw.so` RX cave hooks, `appFw.so` menu-tree/RB-tree/icon walker, Wave 28 hard Menu List-View
+     bounds audit (`max_group_items <= 20`, `max_container_children <= 20`, zero duplicate `gid`),
+     and reverse-order PUTBACK steps execute end-to-end inside WSL2 Ubuntu `unshare -Ur -m` + `qemu-aarch64-static`.
 """
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,254 @@ WSL_TOOLS = BENCH_DIR / "wsl-tools"
 CACHE_DIR = BENCH_DIR / ".cache"
 
 import cp_state_builder  # noqa: E402
+
+# Wave 28 Hard Anti-Overflow Limits (Ver. 2.01 Sony 3rd-column Menu Group List View `x24` @ appFw 0x180dcac
+# allocates fixed 20-element arrays `title_ids[20]`, `icon_ids[20]`, `val_struct[20]`, `enabled[20]`, `flags[20]`!)
+MAX_GROUP_ITEMS = 20
+MAX_CONTAINER_CHILDREN = 20
+
+_LOAD0_END = 0x51A6CFF
+_LOAD1_VA = 0x51B7000
+_LOAD1_FOFF = 0x51A7000
+_LOAD1_END = 0x5F63FB8
+_TAB0_HDR_VA = 0x51DF8C8
+_TAB_COUNT = 8
+_TAB_STRIDE = 0x2B30
+_TAB_GRP_STRIDE = 0x2E0
+_TAB_MAX_GROUPS = 15
+_CONT_INDEX_VA = 0x51DF1C8
+_CONT_COUNT = 112
+
+
+def _va_to_foff(va: int) -> int:
+    if 0 <= va < _LOAD0_END:
+        return va
+    if _LOAD1_VA <= va < _LOAD1_END:
+        return _LOAD1_FOFF + (va - _LOAD1_VA)
+    raise ValueError(f"VA {va:#x} outside file-backed appFw.so segments")
+
+
+def _load_stock_reloc_map(stock_bytes: bytes) -> dict[int, int]:
+    shoff = struct.unpack_from("<Q", stock_bytes, 40)[0]
+    entsize, count = struct.unpack_from("<HH", stock_bytes, 58)
+    rel_map: dict[int, int] = {}
+    for i in range(count):
+        _, s_type, _, _, s_off, s_sz, _, _, _, s_ent = struct.unpack_from(
+            "<IIQQQQIIQQ", stock_bytes, shoff + i * entsize
+        )
+        if s_type != 4:  # SHT_RELA
+            continue
+        step = s_ent or 24
+        for off in range(s_off, s_off + s_sz, step):
+            r_off, r_info, r_add = struct.unpack_from("<QQq", stock_bytes, off)
+            if (r_info & 0xFFFFFFFF) == 0x403:
+                rel_map[r_off] = r_add
+    return rel_map
+
+
+def audit_menu_list_bounds(
+    patched_bytes: bytes,
+    stock_bytes: bytes,
+    appfw_base: int,
+    max_group_items: int = MAX_GROUP_ITEMS,
+    max_container_children: int = MAX_CONTAINER_CHILDREN,
+) -> dict:
+    """Enforce Sony Ver. 2.01 20-element Menu List View (`x24`) safety invariants on post-apply `appFw.so`.
+
+    Catches any future regression where:
+      - Any Tab 0 (My Menu) group or any modified Tab group has `n_items > max_group_items` (20)
+      - Any Tab group across Tabs 0..7 has `vis_stills > max_group_items` or `vis_movie > max_group_items` (20)
+      - Any two active groups across Tabs 0..7 collide on `gid`
+      - Any Tab has `n_groups > 15` (overflows `0x2b30` static tab / `0xec8` runtime tab struct)
+      - Container `cid=0x008` or any modified container has `n_children > max_container_children` (20)
+    """
+    rel_map = _load_stock_reloc_map(stock_bytes)
+
+    def rd_u8(buf: bytes, va: int) -> int:
+        return buf[_va_to_foff(va)]
+
+    def rd_u16(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<H", buf, _va_to_foff(va))[0]
+
+    def rd_u32(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<I", buf, _va_to_foff(va))[0]
+
+    def rd_u64(buf: bytes, va: int) -> int:
+        return struct.unpack_from("<Q", buf, _va_to_foff(va))[0]
+
+    def norm_ptr(raw_ptr: int) -> tuple[str, int]:
+        if raw_ptr == 0:
+            return ("null", 0)
+        if appfw_base <= raw_ptr < appfw_base + 0x98A2000:
+            return ("appfw", raw_ptr - appfw_base)
+        return ("pb_block", raw_ptr)
+
+    def stock_ptr(va: int) -> int:
+        return rel_map.get(va, rd_u64(stock_bytes, va))
+
+    errors: list[str] = []
+    seen_gids: dict[int, tuple[int, int]] = {}
+    tab0_groups: list[dict] = []
+    modified_groups: list[dict] = []
+    max_tab0_group_items = 0
+    max_modified_group_items = 0
+    max_visible_group_items = 0
+    tab0_n_groups = 0
+
+    for t in range(_TAB_COUNT):
+        tva = _TAB0_HDR_VA + t * _TAB_STRIDE
+        n_groups = rd_u32(patched_bytes, tva + 0x10)
+        stock_ng = rd_u32(stock_bytes, tva + 0x10)
+        if t == 0:
+            tab0_n_groups = n_groups
+        if n_groups > _TAB_MAX_GROUPS:
+            errors.append(f"Tab {t} ({tva:#x}) n_groups={n_groups} exceeds max {_TAB_MAX_GROUPS}!")
+            continue
+        for g in range(n_groups):
+            gva = tva + 0x18 + g * _TAB_GRP_STRIDE
+            gid = rd_u32(patched_bytes, gva + 0x00)
+            title_sid = rd_u32(patched_bytes, gva + 0x04)
+            n_items = rd_u32(patched_bytes, gva + 0x08)
+            stock_n_items = rd_u32(stock_bytes, gva + 0x08)
+
+            if gid in seen_gids:
+                prev_t, prev_g = seen_gids[gid]
+                errors.append(
+                    f"Duplicate group gid={gid} in Tab {t} G{g:02d} ({gva:#x}); already owned by Tab {prev_t} G{prev_g:02d}!"
+                )
+            else:
+                seen_gids[gid] = (t, g)
+
+            grp_modified = (g >= stock_ng) or (n_items != stock_n_items) or (gid != rd_u32(stock_bytes, gva))
+            if not grp_modified and title_sid != rd_u32(stock_bytes, gva + 0x04):
+                grp_modified = True
+
+            if n_items > 30:
+                errors.append(f"Tab {t} G{g:02d} (gid={gid}) n_items={n_items} exceeds 0x2e0 struct capacity (30)!")
+                continue
+
+            vis_stills = 0
+            vis_movie = 0
+            for it in range(n_items):
+                iva = gva + 0x10 + it * 24
+                didx = rd_u64(patched_bytes, iva)
+                lk, lva = norm_ptr(rd_u64(patched_bytes, iva + 8))
+                ck, cva = norm_ptr(rd_u64(patched_bytes, iva + 16))
+                if not grp_modified:
+                    if (
+                        didx != rd_u64(stock_bytes, iva)
+                        or (lk == "appfw" and lva != stock_ptr(iva + 8))
+                        or (lk == "null" and stock_ptr(iva + 8) != 0)
+                        or (ck == "appfw" and cva != stock_ptr(iva + 16))
+                        or (ck == "null" and stock_ptr(iva + 16) != 0)
+                    ):
+                        grp_modified = True
+                if didx == 0x0B81:
+                    continue
+                if lk == "appfw" and _LOAD1_VA <= lva < _LOAD1_END:
+                    en9 = rd_u16(patched_bytes, lva + 0x3E)
+                    if en9 != 0:
+                        if rd_u8(patched_bytes, lva + 0x28):
+                            vis_stills += 1
+                        if rd_u8(patched_bytes, lva + 0x29):
+                            vis_movie += 1
+                elif lk != "null":
+                    errors.append(f"Tab {t} G{g:02d} item[{it}] invalid leaf ptr ({lk}, {lva:#x})")
+                elif ck == "appfw" and _LOAD1_VA <= cva < _LOAD1_END:
+                    v9 = rd_u16(patched_bytes, cva + 0x4C)
+                    if v9 != 0:
+                        if rd_u8(patched_bytes, cva + 0x14):
+                            vis_stills += 1
+                        if rd_u8(patched_bytes, cva + 0x15):
+                            vis_movie += 1
+                elif ck != "null":
+                    errors.append(f"Tab {t} G{g:02d} item[{it}] invalid cont ptr ({ck}, {cva:#x})")
+
+            if max(vis_stills, vis_movie) > max_visible_group_items:
+                max_visible_group_items = max(vis_stills, vis_movie)
+            if vis_stills > max_group_items or vis_movie > max_group_items:
+                errors.append(
+                    f"Tab {t} G{g:02d} (gid={gid}) visible items (Stills={vis_stills}, Movie={vis_movie}) "
+                    f"exceeds hard limit {max_group_items} (Sony x24 20-item overflow)!"
+                )
+
+            info = {
+                "tab": t,
+                "group": g,
+                "va": hex(gva),
+                "gid": gid,
+                "title_sid": hex(title_sid),
+                "n_items": n_items,
+                "vis_stills": vis_stills,
+                "vis_movie": vis_movie,
+            }
+            if t == 0:
+                tab0_groups.append(info)
+                if n_items > max_tab0_group_items:
+                    max_tab0_group_items = n_items
+                if n_items > max_group_items:
+                    errors.append(
+                        f"Tab 0 G{g:02d} (gid={gid}) n_items={n_items} exceeds hard limit {max_group_items} "
+                        f"(Sony x24 20-item fixed array overflow)!"
+                    )
+            if grp_modified:
+                modified_groups.append(info)
+                # Stock Tab 2 G00 (gid=0) has 30 static items (only <= 16 visible) and is modified by hiding item #1 (0x0b81).
+                # Every newly grown or Tab-0 group MUST stay <= max_group_items (20).
+                if (t == 0 or n_items > stock_n_items) and n_items > max_group_items:
+                    errors.append(
+                        f"Modified Tab {t} G{g:02d} (gid={gid}) n_items={n_items} > {max_group_items} "
+                        f"(stock={stock_n_items})!"
+                    )
+                if t == 0 or n_items > stock_n_items:
+                    if n_items > max_modified_group_items:
+                        max_modified_group_items = n_items
+
+    # Audit all 112 containers (specifically cid=0x008 and every modified container <= max_container_children!)
+    cont_008_children = 0
+    max_modified_container_children = 0
+    modified_containers: list[dict] = []
+    for i in range(_CONT_COUNT):
+        ent = _CONT_INDEX_VA + i * 16
+        cid = rd_u32(patched_bytes, ent)
+        ck, cva = norm_ptr(rd_u64(patched_bytes, ent + 8))
+        if ck != "appfw" or not (_LOAD1_VA <= cva < _LOAD1_END):
+            continue
+        nk = rd_u32(patched_bytes, cva + 0x60)
+        stock_nk = rd_u32(stock_bytes, cva + 0x60)
+        if cid == 0x008:
+            cont_008_children = nk
+        cont_mod = (nk != stock_nk) or (rd_u32(patched_bytes, cva + 0x0C) != rd_u32(stock_bytes, cva + 0x0C))
+        if not cont_mod:
+            for k in range(min(nk, stock_nk)):
+                ce = cva + 0x70 + k * 16
+                if rd_u32(patched_bytes, ce) != rd_u32(stock_bytes, ce):
+                    cont_mod = True
+                    break
+        if cont_mod or cid == 0x008:
+            if nk > max_modified_container_children:
+                max_modified_container_children = nk
+            modified_containers.append({"cid": hex(cid), "va": hex(cva), "stock_n": stock_nk, "new_n": nk})
+            if nk > max_container_children:
+                errors.append(
+                    f"Container cid={cid:#x} ({cva:#x}) n_children={nk} exceeds hard limit {max_container_children} "
+                    f"(stock={stock_nk}; Sony x24 20-item fixed array overflow)!"
+                )
+
+    return {
+        "ok": len(errors) == 0,
+        "max_group_items_limit": max_group_items,
+        "max_container_children_limit": max_container_children,
+        "tab0_n_groups": tab0_n_groups,
+        "tab0_groups": tab0_groups,
+        "max_tab0_group_items": max_tab0_group_items,
+        "max_modified_group_items": max_modified_group_items,
+        "max_visible_group_items": max_visible_group_items,
+        "cont_008_children": cont_008_children,
+        "max_modified_container_children": max_modified_container_children,
+        "modified_containers_checked": modified_containers,
+        "errors": errors,
+    }
 
 
 def win_to_wsl_path(p: Path) -> str:
@@ -70,6 +320,8 @@ def run_layer1_smoke(
     test_reapply: bool = True,
     run_menu_walker: bool = True,
     wsl_distro: str = "Ubuntu",
+    max_group_items: int = MAX_GROUP_ITEMS,
+    max_container_children: int = MAX_CONTAINER_CHILDREN,
 ) -> dict:
     t0 = time.monotonic()
     u201 = unpacked_201 or (MOD_ROOT / "unpacked_201")
@@ -109,6 +361,7 @@ def run_layer1_smoke(
         td_path = Path(td)
         job_file = td_path / "job.json"
         rep_file = td_path / "report.json"
+        dump_file = td_path / "appfw_post.bin"
         job_payload = {
             "qemu_bin": win_to_wsl_path(qemu_bin),
             "runner_bin": win_to_wsl_path(runner_bin),
@@ -125,6 +378,8 @@ def run_layer1_smoke(
             "run_menu_walker": run_menu_walker,
             "plan_steps": plan_steps,
         }
+        if run_menu_walker:
+            job_payload["dump_appfw_out"] = win_to_wsl_path(dump_file)
         job_file.write_text(json.dumps(job_payload, indent=2) + "\n", encoding="utf8")
 
         wsl_exec = win_to_wsl_path(BENCH_DIR / "wsl_guest_exec.py")
@@ -142,6 +397,23 @@ def run_layer1_smoke(
                 f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
             )
         report = json.loads(rep_file.read_text(encoding="utf8"))
+
+        if run_menu_walker and dump_file.is_file():
+            appfw_base_va = int(report.get("appfw_base", "0x7f424e9000"), 16)
+            bounds_res = audit_menu_list_bounds(
+                patched_bytes=dump_file.read_bytes(),
+                stock_bytes=(lib_dir / "appFw.so").read_bytes(),
+                appfw_base=appfw_base_va,
+                max_group_items=max_group_items,
+                max_container_children=max_container_children,
+            )
+            report["menu_list_bounds"] = bounds_res
+            if not bounds_res.get("ok"):
+                report["all_ok"] = False
+                if isinstance(report.get("menu_walker"), dict):
+                    report["menu_walker"].setdefault("errors", []).extend(bounds_res.get("errors", []))
+                    report["menu_walker"]["ok"] = False
+
         report["cp_state"] = cp_meta
         report["host_wall_ms"] = round((time.monotonic() - t0) * 1000.0, 2)
         if proc.returncode != 0 and report.get("all_ok"):

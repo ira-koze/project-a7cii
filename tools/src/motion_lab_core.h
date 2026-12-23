@@ -1,5 +1,5 @@
 /*
- * motion_lab_core.h — Wave 27 Computational Photography & Time-Motion Engine (`motion_lab_c2_v1`)
+ * motion_lab_core.h — Wave 28 Computational Photography & Time-Motion Engine (`motion_lab_c2_v1`)
  *                     In-Camera Zero-ND Smooth Reflection ARM64 NEON Long-Exposure Stacker +
  *                     Holy-Grail Day-to-Night Exposure-Ramping Timelapse + Focus-Bracketed Hypertimelapse
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
@@ -264,5 +264,47 @@ void ml_hg_step(struct ml_hg_sm *sm, const u16 hist128[128], i32 temp_c, struct 
 void ml_htl_init(struct ml_htl_sm *sm, u32 total_frames, u32 interval_ms,
                  u32 focus_dir, u32 focus_step_units, u32 lens_id);
 u32  ml_htl_should_step(struct ml_htl_sm *sm, u32 cur_lens_id, i32 temp_c, u32 *out_interval_ms);
+
+/* Verified Ver. 2.01 ScreenManager LiveView + Focus Magnifier screen masks (0 NVRAM, lock-free!) */
+#define ML_LCD_SID_MASK 0x00805A2Du /* sids {0,2,3,5,9,11,12,14,23} */
+#define ML_EVF_SID_MASK 0x01002412u /* sids {1,4,10,13,24} */
+#define ML_MAG_SID_MASK 0x001F8000u /* sids {15,16,17,18,19,20} */
+
+static inline int ml_is_liveview_sid(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (ML_LCD_SID_MASK | ML_EVF_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u) ? 1 : 0;
+}
+
+static inline int ml_is_shooting_sid(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (ML_LCD_SID_MASK | ML_EVF_SID_MASK | ML_MAG_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u || sid == 0x343u) ? 1 : 0;
+}
+
+/* Thread-safe 100% lock-free ScreenManager z-order reader matching appFw 0x1e4bd4c / 0x1e77454 */
+static inline u32 ml_resolve_scrmgr_top_sid(const volatile u64 *view9,
+                                            const volatile u64 *ctrl3,
+                                            const volatile u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4b7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        u32 s2 = sid3[2];
+        return (s2 < 0x4b7u && !ml_is_liveview_sid(s2)) ? s2 : 0x4b7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        u32 s1 = sid3[1];
+        return (s1 < 0x4b7u && !ml_is_liveview_sid(s1)) ? s1 : 0x31au;
+    }
+    if (view9[2] != 0ULL || view9[1] != 0ULL) {
+        u32 s0 = sid3[0];
+        return (s0 < 0x4b7u && !ml_is_liveview_sid(s0)) ? s0 : 0x2e1u;
+    }
+    if (ctrl3[0] != 0ULL) {
+        return sid3[0];
+    }
+    return 0x4b7u;
+}
 
 #endif

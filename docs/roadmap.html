@@ -211,7 +211,7 @@
     <div class="eyebrow">
       <span>ILCE-7CM2 · VER. 2.01 · BIONZ XR + IMX710</span>
       <span class="pill green"><span class="dot"></span>100% Volatile RAM-Only (0 NAND)</span>
-      <span class="pill green"><span class="dot"></span>Wave 27 (v27.0) · Proven Wake-Heal (911 ms)</span>
+      <span class="pill green"><span class="dot"></span>Wave 28 (v28.0) · Proven Wake-Heal (911 ms)</span>
       <span class="pill amber"><span class="dot"></span>0 Paid Sony Licenses</span>
     </div>
     <h1>Sony a7C II <span>Cinema Lab Pro</span> — Roadmap &amp; Architecture Hub</h1>
@@ -223,8 +223,8 @@
     <div class="kpi-grid">
       <div class="kpi">
         <div class="k-lbl">1-Session Plan</div>
-        <div class="k-val" style="color:var(--amber)">51 Steps</div>
-        <div class="k-sub">1 USB cable · 243/243 SHA-256 pins</div>
+        <div class="k-val" style="color:var(--amber)">52 Steps</div>
+        <div class="k-sub">1 USB cable · 250/250 SHA-256 pins</div>
       </div>
       <div class="kpi">
         <div class="k-lbl">100% FF 4K 50p/60p</div>
@@ -238,7 +238,7 @@
       </div>
       <div class="kpi">
         <div class="k-lbl">Collision Audit</div>
-        <div class="k-val" style="color:var(--green)">41 / 41</div>
+        <div class="k-val" style="color:var(--green)">48 / 48</div>
         <div class="k-sub">0 overlaps · 0 .rela.dyn clashes</div>
       </div>
       <div class="kpi">
@@ -487,7 +487,20 @@
 <script>
 const WAVES = [
   {
-    id: "W27", cat: ["w21","bench"], highlight: true,
+    id: "W28", cat: ["w21","bench"], highlight: true,
+    title: "2-Group Cinema Lab (27 Tools), 14-Bit RAW NR -> DNG, 1080p 3:2 120p Winner A4, BT Mic Page-0 Fix, Live LUT Canvas, Post Bridge, SD Auto-Restore & Calm 5-View UX",
+    status: "Wave 28 Verified (Host + QEMU + Oracle + Cold Fresh-Clone 250/250)", badge: "cyan",
+    summary: "Upgraded Cinema Lab to overflow-safe 2-Group architecture (G01 Video 13 + G02 Tools 14 = 27 tools <= 18, 52 Flagship steps, 55 with --imola-master --bt-mic, 23 L36 telemetry checks, 250/250 cold-build pins): default-ON 14-bit Composite RAW NR -> Adobe DNG 1.4 (raw_stack_c2_v1, --no-raw-stack), Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p (--lab-og1080-120p, +0.487ms, 0E/0W Oracle PASS) + 5-layer HDMI RAW proof, relocated Page-0 BT Mic (0x089020 / BTAB 0x46BF00) + Forensics Doctor #13, menu-safe Motion & Astro capture guards, Focus Rack 1:1 toast, brick-free SD Profile Sync + USB Auto-Restore, real-time 11-recipe 17^3/33^3/65^3 Tetrahedral LUT Canvas + DaVinci/ALE/EDL/Gyroflow Post Bridge, and calm 5-view Studio Hub v28.0.",
+    tags: ["2-Group Lab (13+14)", "raw_stack_c2_v1 -> DNG", "og1080_120p A4 (+0.487ms)", "BT Mic 0x089020", "LUT Canvas 11x", "Post Bridge CSV/ALE/EDL", "SD Auto-Restore", "250/250 pins"],
+    bullets: [
+      "Live-Silicon Stability & UX: Split Cinema Lab into G01 Video (13) + G02 Tools (14) <= 18 (adding audit_menu_list_bounds <= 20 in QEMU CI), added ScreenManager capture guards to Motion & Astro Labs, added Focus Rack 1:1 exit toast, and relocated avcam_bt_audio_c2_v1 to zero-xref Page-0 cave 0x089020 / BTAB 0x46BF00 + Forensics #13 PREFLIGHT_SITE_MISMATCH.",
+      "1080p 3:2 @ 119.88p Breakthrough & HDMI Audit: Overturned old 120p 3:2 No-Go with Winner A4 (--lab-og1080-120p, 3x3 V-ROI 91.4%-FF 2134x1422 -> 1920x1280, T_ro=7.855ms, +0.487ms NTSC / +2.168ms PAL at stock H=357.5, 0E/0W Oracle PASS); proved 5-layer 16-bit HDMI RAW No-Go & stock-active HDMI Clean-Feed/TC/REC.",
+      "14-Bit RAW Stack NR & Brick-Free Auto-Restore: Default-ON raw_stack_c2_v1 (G02 #14, donor 0x05AC0618, 0 B cave, 0 NAND) runs ARM64 NEON 4/8/16f & handheld +-16px 8f Bayer stacking to 27-tag Adobe DNG 1.4 in /DCIM/103RAWN/ (+6.05/+9.05/+12.08 dB SNR); tools/sd_profile_sync.py + Bridge --auto-restore reload profiles after battery swaps with 0 flash writes.",
+      "Color Ecosystem & Calm 5-View Studio Hub v28.0: 11-recipe LUT Lab v28 (S-Log3 CST, ACEScct, Open Filmic, 2383 Neutral; 17^3/33^3/65^3 + real-time 6-tetrahedra HTML5 Canvas), tools/cinema_post_bridge.py (DaVinci CSV, ALE, EDL, Gyroflow), 6-app v28.0 parity & 250/250 cold fresh-clone setup."
+    ]
+  },
+  {
+    id: "W27", cat: ["w21","bench"], highlight: false,
     title: "Imola2 Cinema Mastering, 11-Stock Spectral MLUT v4 + LUT Lab, 29.97p Silicon Modes, Motion Lab, Camera BT Mic, Forensics Doctor & 1-Command Fresh Setup",
     status: "Wave 27 Verified (Host + QEMU + Oracle + Cold Fresh-Clone 243/243)", badge: "cyan",
     summary: "Expanded Cinema Lab to 26 live modules (51 Flagship steps, 54 with --imola-master --bt-mic, 22 L36 telemetry checks, 243/243 cold-build pins): Imola2 Hardware Cinema Mastering (--imola-master flat 16x16 SM_NONE + SAO=0 + DBF=-6), 11-Stock Spectral 3D-MLUT v4 + Studio Hub LUT Lab + 7x 33^3 .cube pack, FF 4K 3:2 (+20.96ms) & 12-bit 2.40:1 (+12.23ms) @ 29.97p, Motion & Time Lab (Slot #25), opt-in Camera-Side BT Wireless Mic (Slot #24), Forensics Doctor + 4 compiled QEMU renders + GitHub CI, and 1-command tools/setup_workspace.py fresh-clone bootstrapper across all 6 v27.0 apps.",
@@ -778,19 +791,23 @@ const MATRIX = [
 ];
 
 const NOGOS = [
-  { cat:"silicon", title:"1080p 3:2 @ 119.88p NTSC (0x0ae0)", verdict:"HARD SILICON FLOOR", proof:"1,722 rows at IMX710's absolute 11-bit floor HMAX=356 (72 MHz) requires 8.515 ms (117.4 fps max), overflowing 119.88p's 8.342 ms window by -0.173 ms. (50p/60p/100p PAL fit cleanly!)" },
+  { cat:"silicon", title:"1080p 3:2 @ 119.88p NTSC (NO-ROI Ceiling -> OVERTURNED VIA V-ROI IN WAVE 28)", verdict:"OVERTURNED (W28 A4)", proof:"Full-height NO-ROI 3x3 (1,722 rows @ H=356) takes 8.515 ms (< 119.88p). Wave 28 Winner A4 (--lab-og1080-120p, MODE_SEL=0x09 r0005=0x05 V-ROI, 91.4%-FF 2134x1422 -> 1920x1280) clears 119.88p in 7.855 ms (+0.487 ms / +98L) at 100% stock H=357.5, V=1680 (0E/0W Oracle PASS)!" },
   { cat:"silicon", title:"12-bit Unbinned 4K 60p Full-Frame (7008px)", verdict:"HARD SILICON FLOOR", proof:"IMX710 12-bit unbinned full-width readout exceeds the 16.68 ms 60p frame budget. Solved cleanly via 11-bit 2x2-binned 8-lane MODE_SEL=0x08 (T_ro=12.41 ms, literal 100.00% FF!)." },
   { cat:"trap", title:"Spot: XS / Spot: XL & Custom AF (Stock UI Trap -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock appFw rows remain a cosmetic trap (0x165cf50 stores only L/M). Wave 24 af_spot_custom_c2_v1 bypasses the stock UI cleanly via BOOT RAM 0x00115840, 5 CP AF hooks (24/24 Oracle PASS) & AP reticle scaling (44/44 QEMU PASS)." },
   { cat:"trap", title:"Finder/Monitor Auto:1 / Auto:2 (Stock Jump Table -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock jump table 0x48b1f48 aliases Auto/Auto:1/Auto:2 to 0x2670f2c. Wave 24 evf_auto_debounce_c2_v1 hooks the live proximity & LCD-hinge handlers (0x25fbaf4/0x268cd88/0x268cf14, 148 B cave) for real LCD-Open Lock & 500 ms anti-chest debounce." },
   { cat:"silicon", title:"4K 120p Unbinned (FF 16:9 / S35) + LICENSE_TYPE_4K120P", verdict:"EXCLUDED + SILICON FLOOR", proof:"Paid LICENSE_TYPE_4K120P is strictly excluded. Independently, IMX710 unbinned readout maxes at 96.9 fps (FF 16:9, 10.32 ms) and 73.8 fps (S35, 13.55 ms) — physically below 120p (8.34 ms). Non-licensed 2x2-binned 2.40:1 3504x1460 -> 3840x1600 @ 119.88p/100p ships as opt-in --lab-scope120p (T_ro=7.94 ms, 0 paid license touches)." },
   { cat:"compiled", title:"Pre-Capture / TIMESHIFT (Stock IPC Stripped -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock appFw IPC senders (0x352d56c/584/644) and CP PID 0x4172/4173 are stubs, but Wave 24 precap_timeshift_c2_v1 drives Sony's live 500-node CP TimeshiftQueueController directly via coherent DMA ([0x01a53495]=0x11/0x21, [0x01a53497]=30/50/100 -> 0.3/0.5/1.0 s, 0 B cave, 0 NVRAM)." },
-  { cat:"compiled", title:"Comp RAW NR, Step Crop, 16-bit HDMI RAW & Product Showcase", verdict:"COMPILED OUT", proof:"All four hit compiled-out 'str wzr, [x1]; ret' IPC stubs (0x352d704, 0x352d754, 0x352d5a4/b4, 0x352bdd8) with 0 cpapp handlers." },
+  { cat:"compiled", title:"16-Bit HDMI RAW (5-Layer Audit), Step Crop & Product Showcase (Comp RAW NR Reclaimed W28)", verdict:"COMPILED OUT / W28 RECLAIM", proof:"Wave 28 proved 16-bit HDMI RAW hits a 5-layer wall across AP, Infra_HDMI (#6 NOT_SET), CP /dev/hdmi LUT 0x00ea4bb4, DmmCfg & IMX710 (HDMI Clean-Feed/TC/REC are 100% stock-enabled). Step Crop & Product Showcase remain compiled out; Comp RAW NR was reclaimed in Wave 28 via raw_stack_c2_v1 -> Adobe DNG 1.4." },
   { cat:"policy", title:"All Sony Commercial Paid Licenses (LICENSE_TYPE_*)", verdict:"STRICTLY EXCLUDED", proof:"Custom Grid Line, DCI 4K 24.00p, 4K 120p, Authenticity/C2PA, Volume Photo, and MPEG HD licenses are strictly excluded from all research, docs, and tooling." }
 ];
 
 const DOCS = [
-  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W27)", desc:"Complete Waves 1 -> 27 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
-  { href:"SETUP.md", tag:"Setup · v27.0", title:"3-Step Fresh-Clone Workspace Setup", desc:"Build all 243/243 verified v27.0 pins from official BODYDATA.DAT via tools/setup_workspace.py." },
+  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W28)", desc:"Complete Waves 1 -> 28 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
+  { href:"SETUP.md", tag:"Setup · v28.0", title:"3-Step Fresh-Clone Workspace Setup", desc:"Build all 250/250 verified v28.0 pins from official BODYDATA.DAT via tools/setup_workspace.py." },
+  { href:"WAVE28_SILICON_FIXES_AND_UX.md", tag:"Wave 28 · Fixes & UX", title:"2-Group Cinema Lab, BT Mic Relocation & Calm Studio Hub", desc:"Overflow-safe 13+14 Cinema Lab, menu-safe capture guards, Page-0 BT Mic fix, Forensics #13 & UX polish." },
+  { href:"WAVE28_1080_120P_AND_HDMI_AUDIT.md", tag:"Wave 28 · Silicon", title:"1080p 3:2 120p Winner A4 & 5-Layer HDMI RAW Audit", desc:"Overturned 120p 3:2 via --lab-og1080-120p (+0.487ms, 0E/0W Oracle) + 5-layer HDMI RAW & Clean-Feed audit." },
+  { href:"WAVE28_RAW_STACK_AND_SESSION_SYNC.md", tag:"Wave 28 · RAW & Sync", title:"14-Bit Composite RAW NR -> DNG & SD Auto-Restore", desc:"ARM64 NEON 4/8/16f + handheld 8f Bayer stacker -> Adobe DNG 1.4 (/DCIM/103RAWN/) & brick-free SD profile sync." },
+  { href:"WAVE28_CINEMA_ECOSYSTEM.md", tag:"Wave 28 · Ecosystem", title:"Spectral LUT Lab v28 (11x) & Camera-to-Timeline Post Bridge", desc:"S-Log3 CST, ACEScct, Open Filmic, 2383 Neutral (17^3/33^3/65^3), live tetrahedral Canvas & DaVinci/ALE/EDL/Gyroflow." },
   { href:"WAVE27_IMOLA2_MASTERING.md", tag:"Wave 27 · Codec", title:"Imola2 Hardware Cinema Mastering (--imola-master)", desc:"Flat 16x16 SM_NONE quantization matrix + HevcSaoMode=0 + DbfAlpha/Beta=-6 (0 CP touches, Wake-Heal safe)." },
   { href:"WAVE27_COLOR_SCIENCE.md", tag:"Wave 27 · Color", title:"11-Stock Spectral 3D-MLUT v4 & LUT Lab", desc:"Q28 CIE Delta-E verified print film LUTs, 7x 33^3 .cube pack & Studio Hub parametric LUT Lab." },
   { href:"WAVE27_SILICON_30P_AND_MOTION_LAB.md", tag:"Wave 27 · Silicon", title:"29.97p Open Gate / 12-Bit Scope & Motion Lab", desc:"--lab-og30p-4k (+20.96ms, 0 V-ROI), --lab-scope30p-12b (+12.23ms) & Motion Lab Slot #25." },
@@ -815,12 +832,12 @@ const DOCS = [
 ];
 
 const CMDS = {
-  flagship: `# Offline selftest (0 USB traffic) + 1-Session 51-Step Wave 27 Flagship (Gate 2G v2 + Motion Lab + 11-Stock MLUT v4 + Live Film FX + 3-IPC Scopes v4.1 + Proven 911ms Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 Cinema Master + BT Wireless Mic (54 steps, Wake-Heal safe):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go`,
-  pal: `# PAL 25p/50p 51-Step Wave 27 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
-  og1080: `# Wave 24-27 Opt-In Silicon Lab Modes (43 Steps): FF 4K 3:2 @ 29.97p, 12-bit 2.40:1 @ 29.97p, 1080p 3:2 HFR OG, or Gate 3 PAL 50p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope30p-12b --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
-  scope120p: `# Wave 22 Opt-In Lab R&D (43 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
-  gate1: `# Flagship Cold-Boot (50 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (53 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
-  telemetry: `# Read-Only Level 36 Live Telemetry (All 22 Wave 27 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
+  flagship: `# Offline selftest (0 USB traffic) + 1-Session 52-Step Wave 28 Flagship (2-Group 27-Tool Lab + 14-Bit RAW NR -> DNG + Gate 2G v2 + Motion Lab + 11-Stock MLUT v4 + Proven 911ms Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 Cinema Master + Relocated BT Wireless Mic (55 steps, Wake-Heal safe):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go`,
+  pal: `# PAL 25p/50p 52-Step Wave 28 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
+  og1080: `# Wave 24-28 Opt-In Silicon Lab Modes (44 Steps): Winner A4 1080p 3:2 @ 119.88p/100p, FF 4K 3:2 @ 29.97p, 12-bit 2.40:1 @ 29.97p, 1080p 3:2 HFR OG, or Gate 3 PAL 50p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope30p-12b --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
+  scope120p: `# Wave 22 Opt-In Lab R&D (44 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
+  gate1: `# Flagship Cold-Boot (51 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (54 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
+  telemetry: `# Read-Only Level 36 Live Telemetry (All 23 Wave 28 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
   mlut: `# Single-Shot Volatile RAM 33^3 .cube MLUT Push (0 /usr/data/lut Flash Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\push_mlut_cube.py --cube luts\\a7cii_kodak_2383_d65.cube --slot 1 --go`
 };
 

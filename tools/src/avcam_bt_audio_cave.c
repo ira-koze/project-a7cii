@@ -1,13 +1,14 @@
 /*
  * avcam_bt_audio_cave.c — Freestanding AArch64 Executable Cave for `avcam_bt_audio_c2_v1`
- *                         Lives inside Ver. 2.01 av-cam.bin page 0x000000 (0x000200..0x0008FF).
+ *                         Lives inside Ver. 2.01 av-cam.bin .text page 0x089000 (0x089020..0x0898FF,
+ *                         inside dead 3,128 B CdSeqCtrlEnc debug printer 0x089018..0x089C50).
  *
  * Strictly freestanding, 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD, 0 libc, 0 .data/.bss/.got:
- *   - 0x000200 (`avcam_bt_open_hook`): called via `bl #0x000200` @ 0x083054 (OpenLpcmMemUnit)
+ *   - 0x089020 (`avcam_bt_open_hook`): called via `bl #0x089020` @ 0x083054 (OpenLpcmMemUnit)
  *       * Executes displaced `str w9, [x19, #0x50]`
- *       * Exports {magic='BTAB', lpcm_phys, lpcm_size, open_count++} into mailbox @ +0x000900
+ *       * Exports {magic='BTAB', lpcm_phys, lpcm_size, open_count++} into mailbox @ +0x46BF00
  *       * Preserves ALL registers (x0..x28, x29, x30) and NZCV!
- *   - 0x000280 (`avcam_bt_send_hook`): called via `bl #0x000280` @ 0x082e70 (SendLpcmPin)
+ *   - 0x0890A0 (`avcam_bt_send_hook`): called via `bl #0x0890A0` @ 0x082e70 (SendLpcmPin)
  *       * Executes displaced `str x9, [x22, #0x20]`
  *       * Updates {magic='BTAB', lpcm_phys, lpcm_size, active_slot, chunk_bytes, avcam_ticks++}
  *       * If bt_enable==1 AND chunk_bytes==0x1800 AND heartbeat fresh (<= 250 ms via cntvct_el0)
@@ -83,7 +84,7 @@ static btab_u64 btab_translate_addr(btab_u64 base_va, btab_u64 addr, btab_u64 le
     return 0ULL;
 }
 
-/* Called from avcam_bt_open_hook (0x000200) after displaced `str w9, [x19, #0x50]` */
+/* Called from avcam_bt_open_hook (0x089020) after displaced `str w9, [x19, #0x50]` */
 __attribute__((used, noinline))
 void avcam_bt_on_open_c(btab_u64 sender_obj, btab_u64 base_va) {
     volatile struct btab_mailbox *m =
@@ -103,7 +104,7 @@ void avcam_bt_on_open_c(btab_u64 sender_obj, btab_u64 base_va) {
     __atomic_store_n(&m->magic, BTAB_MAGIC, __ATOMIC_RELEASE);
 }
 
-/* Called from avcam_bt_send_hook (0x000240) after displaced `str x9, [x22, #0x20]` */
+/* Called from avcam_bt_send_hook (0x0890A0) after displaced `str x9, [x22, #0x20]` */
 __attribute__((used, noinline))
 void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_base,
                         btab_u32 chunk_bytes, btab_u64 base_va) {
@@ -254,7 +255,7 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
 }
 
 /*
- * Pinned entry 1 @ 0x000200 (.text.0open):
+ * Pinned entry 1 @ 0x089020 (.text.0open, 128 B exact -> 0x089020..0x08909F):
  *   Replaces `0x083054: str w9, [x19, #0x50]` in CdLpcmPinSender::OpenLpcmMemUnit.
  *   Preserves EVERY GPR (x0..x18, x29, x30) + NZCV completely untouched!
  */
@@ -277,7 +278,8 @@ void avcam_bt_open_hook(void) {
         "stp  x18, x0,  [sp, #0xa0]\n"
         "mov  x0,  x19\n"
         "adr  x1,  avcam_bt_open_hook\n"
-        "sub  x1,  x1,  #0x200\n"
+        "sub  x1,  x1,  #0x89, lsl #12\n"
+        "sub  x1,  x1,  #0x020\n"
         "bl   avcam_bt_on_open_c\n"
         "ldp  x18, x0,  [sp, #0xa0]\n"
         "msr  nzcv, x0\n"
@@ -296,7 +298,7 @@ void avcam_bt_open_hook(void) {
 }
 
 /*
- * Pinned entry 2 @ 0x000280 (.text.1send):
+ * Pinned entry 2 @ 0x0890A0 (.text.1send):
  *   Replaces `0x082e70: str x9, [x22, #0x20]` in CdLpcmPinSender::SendLpcmPin.
  *   Preserves EVERY GPR (x0..x18, x29, x30) + NZCV completely untouched!
  *   (Note: w8 == 1 is LIVE across 0x082e70 to 0x082ebc in stock SendLpcmPin!)
@@ -323,7 +325,8 @@ void avcam_bt_send_hook(void) {
         "mov  x2,  x11\n"
         "mov  w3,  w26\n"
         "adr  x4,  avcam_bt_send_hook\n"
-        "sub  x4,  x4,  #0x280\n"
+        "sub  x4,  x4,  #0x89, lsl #12\n"
+        "sub  x4,  x4,  #0x0a0\n"
         "bl   avcam_bt_on_send_c\n"
         "ldp  x18, x0,  [sp, #0xa0]\n"
         "msr  nzcv, x0\n"

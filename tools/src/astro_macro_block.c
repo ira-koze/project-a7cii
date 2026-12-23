@@ -107,6 +107,48 @@ struct astro_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #define ASTRO_TOAST_STD_MS    1800u
 #define ASTRO_TOAST_WARN_MS   3000u
 
+/* Verified Ver. 2.01 ScreenManager LiveView + Focus Magnifier screen masks (lock-free!) */
+#define ASTRO_LCD_SID_MASK    0x00805A2Du /* sids {0,2,3,5,9,11,12,14,23} */
+#define ASTRO_EVF_SID_MASK    0x01002412u /* sids {1,4,10,13,24} */
+#define ASTRO_MAG_SID_MASK    0x001F8000u /* sids {15,16,17,18,19,20} */
+
+static int astro_is_liveview_sid(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (ASTRO_LCD_SID_MASK | ASTRO_EVF_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u) ? 1 : 0;
+}
+
+static int astro_is_shooting_sid(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (ASTRO_LCD_SID_MASK | ASTRO_EVF_SID_MASK | ASTRO_MAG_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u || sid == 0x343u) ? 1 : 0;
+}
+
+/* Thread-safe 100% lock-free ScreenManager z-order reader matching appFw 0x1e4bd4c / 0x1e77454 */
+static u32 astro_resolve_scrmgr_top_sid(const volatile u64 *view9,
+                                        const volatile u64 *ctrl3,
+                                        const volatile u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4b7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        u32 s2 = sid3[2];
+        return (s2 < 0x4b7u && !astro_is_liveview_sid(s2)) ? s2 : 0x4b7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        u32 s1 = sid3[1];
+        return (s1 < 0x4b7u && !astro_is_liveview_sid(s1)) ? s1 : 0x31au;
+    }
+    if (view9[2] != 0ULL || view9[1] != 0ULL) {
+        u32 s0 = sid3[0];
+        return (s0 < 0x4b7u && !astro_is_liveview_sid(s0)) ? s0 : 0x2e1u;
+    }
+    if (ctrl3[0] != 0ULL) {
+        return sid3[0];
+    }
+    return 0x4b7u;
+}
+
 /* Read-only CP PRC L0/L1 descriptor addresses (100% dir==0 read-only DMA, matches scope_osd) */
 #define ASTRO_CP_PRC_ADAM_BASE 0x01211c80u
 #define ASTRO_CP_PRC_ADAM_OFF  0x10u
@@ -275,6 +317,24 @@ static int cetus_runtime_ready(void) {
     return (mgr >= 0x10000ULL) ? 1 : 0;
 }
 
+static u32 read_active_screen_id(void) {
+    if (H.base < 0x10000ULL) return 0x4b7u;
+    if (!prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR_GET, 8u) ||
+        !prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0x4b7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0x4b7u;
+    return astro_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
+}
+
+static int is_shooting_screen(void) {
+    return astro_is_shooting_sid(read_active_screen_id());
+}
+
 /* Direct Ver. 2.01 volatile RAM getters (prologue-guarded, 0 syscalls, 0 NVRAM!) */
 static u32 read_sysmode(void) {
     if (!prologue_ok(H.base, APPFW_GETTER_SYSMODE, G_SYSMODE, 5u)) return 0u;
@@ -351,6 +411,7 @@ static int hw_ipc_4159_bulb(u32 mode, u32 sec) {
 __attribute__((noinline))
 static int hw_ipc_4038_cap_start(void) {
     volatile struct astro_data *d = DATA();
+    if (!is_shooting_screen()) return 0;
     if (!cetus_runtime_ready()) return 0;
     if (!prologue_ok(H.base, APPFW_PID_4038, G_PID_4038, 6u)) return 0;
     struct ipc_4038_in in = { 0u, 0u, 0u };
@@ -639,6 +700,7 @@ extern u16  astro_host_aperture_x10(void);
 extern u32  astro_host_focus_dist_mm(void);
 extern u32  astro_host_apsc_mode(void);
 extern u32  astro_host_focus_mode(void);
+extern u32  astro_host_active_screen_id(void);
 extern int  astro_host_ipc_4159(u32 mode, u32 sec);
 extern int  astro_host_ipc_4038(void);
 extern int  astro_host_ipc_4039(void);
@@ -665,12 +727,15 @@ static u16  read_aperture_x10(void)  { return astro_host_aperture_x10(); }
 static u32  read_focus_dist_mm(void) { return astro_host_focus_dist_mm(); }
 static u32  read_apsc_mode(void)     { return astro_host_apsc_mode(); }
 static u32  read_focus_mode(void)    { return astro_host_focus_mode(); }
+static u32  read_active_screen_id(void) { return astro_host_active_screen_id(); }
+static int  is_shooting_screen(void) { return astro_is_shooting_sid(read_active_screen_id()); }
 static int  hw_ipc_4159_bulb(u32 m, u32 s) {
     if (m > 1u) return 0;
     DATA()->ipc_4159_calls++;
     return astro_host_ipc_4159(m, s);
 }
 static int  hw_ipc_4038_cap_start(void) {
+    if (!is_shooting_screen()) return 0;
     DATA()->ipc_4038_calls++;
     return astro_host_ipc_4038();
 }
@@ -771,8 +836,42 @@ static void hardware_safe_restore(volatile struct astro_data *d) {
     }
 }
 
+/* Wait cleanly until user exits Menu onto shooting screen before firing PID 0x4038! */
+static int wait_for_shooting_screen(volatile struct astro_data *d, u32 mode_tag) {
+    if (is_shooting_screen()) return 1;
+    astro_emit_toast((mode_tag == ASTRO_MODE_BULB) ? "BULB * EXIT MENU TO START" : "STACK * EXIT MENU TO START",
+                     UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
+    for (u32 waited = 0u; waited < 60000u; waited += ASTRO_TICK_MS) {
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+            __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u ||
+            read_sysmode() != 2u || read_rec_status() != 0u) {
+            return 0;
+        }
+        if (is_shooting_screen()) {
+            /* Settle 150 ms so Sony Menu-exit animation finishes before shutter IPC */
+            for (u32 s = 0u; s < 150u; s += ASTRO_TICK_MS) {
+                if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+                    __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u) {
+                    return 0;
+                }
+                sleep_ms(ASTRO_TICK_MS);
+            }
+            if (is_shooting_screen()) return 1;
+        }
+        sleep_ms(ASTRO_TICK_MS);
+    }
+    return 0;
+}
+
 /* Execute one background Bulb sequence until DONE or ABORTED */
 static void run_bulb_loop(volatile struct astro_data *d) {
+    if (!wait_for_shooting_screen(d, ASTRO_MODE_BULB)) {
+        d->bulb_abort_cnt++;
+        d->err = ASTRO_ERR_USER_ABORT;
+        astro_emit_toast("BULB CANCELLED * MENU OPEN", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
+        return;
+    }
+
     struct astro_bulb_sm b;
     astro_bulb_init(&b, d->bulb_req_exp, d->bulb_req_frames, d->bulb_req_gap);
 
@@ -782,6 +881,7 @@ static void run_bulb_loop(volatile struct astro_data *d) {
     __atomic_store_n(&d->active_mode, ASTRO_MODE_BULB, __ATOMIC_RELEASE);
 
     for (;;) {
+        int menu_reentered = !is_shooting_screen();
         struct astro_bulb_obs obs;
         obs.sysmode      = read_sysmode();
         obs.rec_status   = read_rec_status();
@@ -789,7 +889,7 @@ static void run_bulb_loop(volatile struct astro_data *d) {
         obs.still_status = read_still_status();
         obs.still_lock   = read_still_lock();
         obs.cmos_temp_c  = read_cmos_temp();
-        obs.cancel_req   = __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE);
+        obs.cancel_req   = (__atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u || menu_reentered) ? 1u : 0u;
         obs.shutdown_req = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
 
         struct astro_bulb_cmd cmd;
@@ -842,7 +942,8 @@ static void run_bulb_loop(volatile struct astro_data *d) {
             } else if (b.abort_reason == ASTRO_ERR_NOT_STILLS || b.abort_reason == ASTRO_ERR_REC_ACTIVE) {
                 astro_emit_toast("BULB * SWITCH TO STILLS", UX_PRIO_WARN, UX_ACCENT_WARN, ASTRO_TOAST_WARN_MS);
             } else if (b.abort_reason == ASTRO_ERR_USER_ABORT) {
-                astro_emit_toast("BULB ABORTED * DISARMED", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
+                astro_emit_toast(menu_reentered ? "BULB CANCELLED * MENU OPEN" : "BULB ABORTED * DISARMED",
+                                 UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
             }
             break;
         }
@@ -873,6 +974,13 @@ static void run_stack_loop(volatile struct astro_data *d) {
         return;
     }
 
+    if (!wait_for_shooting_screen(d, ASTRO_MODE_STACK)) {
+        d->stack_abort_cnt++;
+        d->err = ASTRO_ERR_USER_ABORT;
+        astro_emit_toast("STACK CANCELLED * MENU OPEN", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
+        return;
+    }
+
     struct astro_stack_sm st;
     astro_stack_init(&st, &plan, d->stored_lens_id);
 
@@ -886,6 +994,7 @@ static void run_stack_loop(volatile struct astro_data *d) {
     __atomic_store_n(&d->active_mode, ASTRO_MODE_STACK, __ATOMIC_RELEASE);
 
     for (;;) {
+        int menu_reentered = !is_shooting_screen();
         u32 cur_pos = 0u, cur_lid = 0u;
         int pos_ok = hw_ipc_414d_get_pos(&cur_pos, &cur_lid);
 
@@ -899,7 +1008,7 @@ static void run_stack_loop(volatile struct astro_data *d) {
         obs.pos_read_ok      = (u32)pos_ok;
         obs.cur_shutter_type = read_shutter_type();
         obs.cur_focus_mode   = read_focus_mode();
-        obs.cancel_req       = __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE);
+        obs.cancel_req       = (__atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u || menu_reentered) ? 1u : 0u;
         obs.shutdown_req     = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
 
         struct astro_stack_cmd cmd;
@@ -947,7 +1056,8 @@ static void run_stack_loop(volatile struct astro_data *d) {
             } else if (st.abort_reason == ASTRO_ERR_LENS_SWAP) {
                 astro_emit_toast("STACK ABORT * LENS CHANGED", UX_PRIO_WARN, UX_ACCENT_WARN, ASTRO_TOAST_WARN_MS);
             } else if (st.abort_reason == ASTRO_ERR_USER_ABORT) {
-                astro_emit_toast("STACK ABORTED * RESTORED", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
+                astro_emit_toast(menu_reentered ? "STACK CANCELLED * MENU OPEN" : "STACK ABORTED * RESTORED",
+                                 UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
             }
             break;
         }
@@ -1086,10 +1196,6 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
         d->bulb_req_exp    = pr.exp_sec;
         d->bulb_req_frames = pr.total_frames;
         d->bulb_req_gap    = pr.base_gap_sec;
-        __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->pending_mode, ASTRO_MODE_BULB, __ATOMIC_SEQ_CST);
-        ensure_worker_running(d);
-
         u32 p = 0u;
         tb[0] = '\0';
         p = astro_append_str(tb, p, sizeof(tb), "BULB * ");
@@ -1098,6 +1204,10 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
         p = astro_append_u32(tb, p, sizeof(tb), pr.total_frames);
         p = astro_append_str(tb, p, sizeof(tb), " ARMED");
         astro_emit_toast(tb, UX_PRIO_ACTION, UX_ACCENT_GOLD, ASTRO_TOAST_STD_MS);
+
+        __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->pending_mode, ASTRO_MODE_BULB, __ATOMIC_SEQ_CST);
+        ensure_worker_running(d);
         return;
     }
 
@@ -1179,16 +1289,16 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
             astro_emit_toast("STACK * SET NEAR A & FAR B", UX_PRIO_WARN, UX_ACCENT_WARN, ASTRO_TOAST_WARN_MS);
             return;
         }
-        __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->pending_mode, ASTRO_MODE_STACK, __ATOMIC_SEQ_CST);
-        ensure_worker_running(d);
-
         u32 p = 0u;
         tb[0] = '\0';
         p = astro_append_str(tb, p, sizeof(tb), "STACK RUN * ");
         p = astro_append_u32(tb, p, sizeof(tb), (d->stack_alpha_pct == 50u) ? 50u : 70u);
         p = astro_append_str(tb, p, sizeof(tb), "% DOF");
         astro_emit_toast(tb, UX_PRIO_ACTION, UX_ACCENT_GOLD, ASTRO_TOAST_STD_MS);
+
+        __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->pending_mode, ASTRO_MODE_STACK, __ATOMIC_SEQ_CST);
+        ensure_worker_running(d);
         return;
     }
 

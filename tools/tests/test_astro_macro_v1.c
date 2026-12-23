@@ -66,6 +66,9 @@ static u32 g_focus_mode   = 2u; /* AF-C */
 static u32 g_lens_pos     = 1000u;
 static u32 g_lens_id      = 0x1234u;
 static int g_lens_ok      = 1;
+static u32 g_active_sid   = 0u; /* 0 = LCD LiveView shooting screen */
+static u32 g_exit_menu_at_tick    = 0u;
+static u32 g_reenter_menu_at_tick = 0u;
 
 static u32 g_bulb_armed_hw  = 0u;
 static u32 g_bulb_sec_hw    = 0u;
@@ -105,6 +108,9 @@ static void reset_mock_env(void) {
     g_lens_pos        = 1000u;
     g_lens_id         = 0x1234u;
     g_lens_ok         = 1;
+    g_active_sid      = 0u;
+    g_exit_menu_at_tick    = 0u;
+    g_reenter_menu_at_tick = 0u;
     g_bulb_armed_hw   = 0u;
     g_bulb_sec_hw     = 0u;
     g_cap_open_hw     = 0u;
@@ -130,6 +136,7 @@ u16 astro_host_aperture_x10(void)  { return g_aperture_x10; }
 u32 astro_host_focus_dist_mm(void) { return g_focus_dist; }
 u32 astro_host_apsc_mode(void)     { return g_apsc_mode; }
 u32 astro_host_focus_mode(void)    { return g_focus_mode; }
+u32 astro_host_active_screen_id(void) { return g_active_sid; }
 
 int astro_host_ipc_4159(u32 mode, u32 sec) {
     if (mode == 0u) { g_bulb_armed_hw = 1u; g_bulb_sec_hw = sec; }
@@ -192,6 +199,12 @@ void astro_host_sleep_ms(u32 ms) {
             g_still_lock   = 0u;
             g_still_status = 0u;
         }
+    }
+    if (g_exit_menu_at_tick > 0u && g_sleep_ticks == g_exit_menu_at_tick) {
+        g_active_sid = 0u; /* User exited Menu onto Live View! */
+    }
+    if (g_reenter_menu_at_tick > 0u && g_sleep_ticks == g_reenter_menu_at_tick) {
+        g_active_sid = 0x2e1u; /* User re-opened Main Menu! */
     }
     if (g_abort_at_tick > 0u && g_sleep_ticks >= g_abort_at_tick) {
         g_astro_host_data.cancel_req = 1u;
@@ -684,12 +697,80 @@ static void test_menu_callbacks_and_uxmb(void) {
     CHECK(astro_render_offbitmap((void *)0, 0u, 0u, 0u, 0u, 2u) == 0u, "OffBitmap probe idle == 0 after abort");
 }
 
+/* =========================================================================
+ * Test Suite 6: Wave 28 Menu-Exit Wait & Menu Re-Entry Auto-Cancel Guard
+ * ========================================================================= */
+static void test_menu_exit_and_reentry_guard(void) {
+    /* 6A: Lock-free ScreenManager sid classifier & z-order resolver */
+    CHECK(astro_is_shooting_sid(0u) == 1 && astro_is_shooting_sid(1u) == 1 && astro_is_shooting_sid(0x343u) == 1,
+          "Shooting/EVF/Mag SIDs allowed");
+    CHECK(astro_is_shooting_sid(0x2e1u) == 0 && astro_is_shooting_sid(0x31au) == 0 && astro_is_shooting_sid(0x4b7u) == 0,
+          "Menu/Popup/Modal SIDs blocked");
+    u64 v9[9]; u64 c3[3]; u32 s3[3];
+    memset(v9, 0, sizeof(v9)); memset(c3, 0, sizeof(c3)); memset(s3, 0, sizeof(s3));
+    c3[0] = 0x10000ULL; s3[0] = 0u;
+    CHECK(astro_resolve_scrmgr_top_sid(v9, c3, s3) == 0u, "Clean LiveView -> sid 0");
+    v9[1] = 0x20000ULL;
+    CHECK(astro_resolve_scrmgr_top_sid(v9, c3, s3) == 0x2e1u, "Menu overlay -> 0x2e1");
+
+    /* 6B: Direct PID 0x4038 capture guard blocks shutter fire while Menu is open! */
+    reset_mock_env();
+    g_active_sid = 0x2e1u;
+    CHECK(hw_ipc_4038_cap_start() == 0, "hw_ipc_4038_cap_start refused while Menu open");
+    CHECK(g_astro_host_data.ipc_4038_calls == 0u, "0 PID 0x4038 calls while Menu open");
+
+    /* 6C: Focus Stack started from Menu waits until Menu exit, then completes cleanly! */
+    reset_mock_env();
+    g_active_sid = 0x2e1u; /* In Menu */
+    g_exit_menu_at_tick = 4u; /* User exits Menu on tick 4 */
+    g_astro_host_data.has_a = 1u; g_astro_host_data.pos_a = 1000u; g_astro_host_data.dist_a_mm = 500u;
+    g_astro_host_data.has_b = 1u; g_astro_host_data.pos_b = 1080u; g_astro_host_data.dist_b_mm = 540u;
+    g_astro_host_data.stored_lens_id = g_lens_id;
+    g_focal_mm = 50u; g_aperture_x10 = 28u;
+    g_shutter_type = ASTRO_SHUT_MECH; g_focus_mode = 2u;
+    CHECK(astro_commit(368u) == 1u, "Focus Stack started from Menu");
+    CHECK(g_sleep_ticks >= 7u, "Waited cleanly for Menu exit + settle before capturing");
+    CHECK(g_astro_host_data.stack_done_cnt == 1u && g_astro_host_data.ipc_4038_calls >= 2u,
+          "Stack ran cleanly after Menu exit");
+    CHECK(g_shutter_type == ASTRO_SHUT_MECH && g_focus_mode == 2u, "Restored shutter & AF after Menu-deferred stack");
+
+    /* 6D: Focus Stack auto-cancels & restores shutter/AF if user re-opens Menu mid-stack! */
+    reset_mock_env();
+    g_active_sid = 0x2e1u;
+    g_exit_menu_at_tick = 2u;
+    g_reenter_menu_at_tick = 7u; /* Re-open Menu right after stack starts */
+    g_astro_host_data.has_a = 1u; g_astro_host_data.pos_a = 1000u; g_astro_host_data.dist_a_mm = 300u;
+    g_astro_host_data.has_b = 1u; g_astro_host_data.pos_b = 1500u; g_astro_host_data.dist_b_mm = 340u;
+    g_astro_host_data.stored_lens_id = g_lens_id;
+    g_shutter_type = ASTRO_SHUT_MECH; g_focus_mode = 2u;
+    CHECK(astro_commit(368u) == 1u, "Focus Stack started then interrupted by Menu re-entry");
+    CHECK(g_astro_host_data.stack_abort_cnt == 1u && g_astro_host_data.stack_done_cnt == 0u,
+          "Menu re-entry aborted stack cleanly");
+    CHECK(g_shutter_type == ASTRO_SHUT_MECH && g_focus_mode == 2u && g_motor_stops >= 1u,
+          "Menu re-entry stopped motor & restored original Shutter/AF!");
+    CHECK(strcmp(g_last_toast, "STACK CANCELLED * MENU OPEN") == 0, "Exact Menu-open cancel toast for Stack");
+
+    /* 6E: Bulb started from Menu waits for exit, starts exposure, then cleanly disarms on Menu re-entry! */
+    reset_mock_env();
+    g_active_sid = 0x2e1u;
+    g_exit_menu_at_tick = 3u;
+    g_reenter_menu_at_tick = 9u; /* Re-open Menu mid-exposure */
+    g_bulb_state = 1u;
+    CHECK(astro_commit(363u) == 1u, "Bulb 60s started from Menu then interrupted by Menu re-entry");
+    CHECK(g_astro_host_data.ipc_4038_calls == 1u && g_astro_host_data.ipc_4039_calls >= 1u,
+          "Bulb started only after Menu exit and closed shutter on Menu re-entry");
+    CHECK(g_bulb_armed_hw == 0u && g_cap_open_hw == 0u, "Bulb cleanly disarmed (PID 0x4159=OFF) on Menu re-entry");
+    CHECK(g_astro_host_data.bulb_abort_cnt == 1u, "Bulb abort counted");
+    CHECK(strcmp(g_last_toast, "BULB CANCELLED * MENU OPEN") == 0, "Exact Menu-open cancel toast for Bulb");
+}
+
 int main(void) {
     test_integer_math();
     test_bulb_intervalometer();
     test_macro_dof_and_stacker();
     test_star_hfr_and_650nm_hud();
     test_menu_callbacks_and_uxmb();
+    test_menu_exit_and_reentry_guard();
 
     if (g_fail == 0) {
         printf("ALL %d ASTRO/MACRO UNIT ASSERTIONS PASSED!\n", g_pass);

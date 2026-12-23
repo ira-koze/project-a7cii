@@ -71,6 +71,8 @@ ROW_LABELS  = [
 
 APPFW_DLSYM             = 0x0165E810
 APPFW_SCRMGR_PTR        = 0x075B1BB0
+APPFW_SCRMGR_GETID      = 0x01E4BA34
+APPFW_SCRMGR_TOPID      = 0x01E4BD4C
 
 APPFW_PID_40CE          = 0x034CD308
 APPFW_PID_4038          = 0x034D1588
@@ -228,8 +230,11 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
 
 
 def build_pool_header(pool_h: Path):
-    g_inst   = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
-    g_mktext = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_inst       = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
+    g_mktext     = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_scrmgr_get = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
+    g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
+    assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
 
     ipc_wraps = {
         "G_PID_40CE": APPFW_PID_40CE,
@@ -306,6 +311,8 @@ def build_pool_header(pool_h: Path):
         f"#define ML_NLABELS              {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_PID_40CE          0x{APPFW_PID_40CE:x}UL",
         f"#define APPFW_PID_4038          0x{APPFW_PID_4038:x}UL",
         f"#define APPFW_PID_4039          0x{APPFW_PID_4039:x}UL",
@@ -341,6 +348,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 ML_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_SCRMGR_GET[8]= {{ {fmt_u32(g_scrmgr_get)} }};",
+        f"static const u32 G_SCRMGR_TOP[8]= {{ {fmt_u32(g_scrmgr_top)} }};",
     ]
     for nm, ws in ipc_words.items():
         lines.append(f"static const u32 {nm}[3] = {{ {fmt_u32(ws)} }};")
@@ -654,6 +663,10 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
         ours_write.update(range(va, va + 8))
 
     scan_roots = [HELPER, HELPER_PP, _paths.WORK_ROOT]
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*", "wave28_*"):
+        for d in sorted(MOD_ROOT.glob(pat)):
+            if d.is_dir() and d.name != "wave28_clab_fix":
+                scan_roots.append(d)
     scanned = 0
     seen_files = set()
     collisions = []
@@ -810,7 +823,7 @@ def main():
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (a7C II), firmware 2.01",
-        "wave": "27",
+        "wave": "28",
         "magic": hex(MAGIC),
         "donor_leaf_va": hex(LEAF_VA),
         "donor_didx": hex(LEAF_DIDX),
@@ -835,7 +848,7 @@ def main():
     }
     (OUT_DIR / f"{DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    print("\n=== SHA-256 PINS (motion_lab_c2_v1 Wave 27) ===")
+    print("\n=== SHA-256 PINS (motion_lab_c2_v1 Wave 28) ===")
     for lv, (sha, sz) in sorted(pins.items()):
         print(f'    ({lv}, "{DESIGN}"): "{sha}",  # {sz:,} B')
 

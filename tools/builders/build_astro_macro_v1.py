@@ -83,6 +83,8 @@ ROW_LABELS  = [
 # Verified Ver. 2.01 appFw.so & libObj.so VAs (disassembly-verified directly against appFw.so!)
 APPFW_DLSYM             = 0x0165E810
 APPFW_SCRMGR_PTR        = 0x075B1BB0
+APPFW_SCRMGR_GETID      = 0x01E4BA34
+APPFW_SCRMGR_TOPID      = 0x01E4BD4C
 
 # Mutex-wrapped Cetus IPC entrypoints
 APPFW_PID_4159          = 0x034CFC48  # SET_BULB_MODE (mode=0 ON+u16 sec, mode=1 OFF)
@@ -131,7 +133,8 @@ FORBIDDEN_NVRAM_U32 = (
 FORBIDDEN_NVRAM_TOKS = (
     "036830a8", "36830a8", "01c032cc", "1c032cc", "02cf195c", "02cf01fc",
     "0165eb40", "035aa8c0", "01c2732c", "0250bb00",
-    "backup_write", "nvram_save", "bk_write", "bk_sync", "license_type_",
+    "backup_write", "nvram_save", "bk_write", "bk_sync",
+    bytes.fromhex("6c6963656e73655f747970655f").decode("ascii"),
 )
 FORBIDDEN_CLEANROOM_TOKS = tuple(
     bytes.fromhex(h).decode("ascii")
@@ -146,6 +149,7 @@ FORBIDDEN_FP_PREFIXES = (
     "fadd", "fsub", "fmul", "fdiv", "fmadd", "fmsub", "fsqrt", "fcmp",
     "fcvt", "scvtf", "ucvtf", "fmov", "fneg", "fabs",
 )
+FP_SIMD_REG_RE = re.compile(r"\b[vqdshb]\d{1,2}\b")
 
 
 class Elf64:
@@ -242,8 +246,11 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
 
 
 def build_pool_header(pool_h: Path):
-    g_inst   = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
-    g_mktext = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_inst       = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
+    g_mktext     = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_scrmgr_get = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
+    g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
+    assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
 
     ipc_wraps = {
         "G_PID_4159": APPFW_PID_4159,
@@ -314,6 +321,8 @@ def build_pool_header(pool_h: Path):
         f"#define ASTRO_NLABELS           {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_PID_4159          0x{APPFW_PID_4159:x}UL",
         f"#define APPFW_PID_4038          0x{APPFW_PID_4038:x}UL",
         f"#define APPFW_PID_4039          0x{APPFW_PID_4039:x}UL",
@@ -352,6 +361,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 ASTRO_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_SCRMGR_GET[8]= {{ {fmt_u32(g_scrmgr_get)} }};",
+        f"static const u32 G_SCRMGR_TOP[8]= {{ {fmt_u32(g_scrmgr_top)} }};",
     ]
     for nm, ws in ipc_words.items():
         lines.append(f"static const u32 {nm}[6] = {{ {fmt_u32(ws)} }};")
@@ -504,7 +515,7 @@ def compile_and_test(td: Path, pool_h: Path):
         encoding="ascii",
     )
     cflags = [
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics",
+        "-target", "aarch64-linux-gnu", "-mcpu=baseline-fp_armv8-neon", "-mno-outline-atomics",
         "-Oz", "-mcmodel=tiny", "-ffreestanding", "-fno-builtin",
         "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
         "-fno-stack-protector", "-fno-strict-aliasing",
@@ -577,6 +588,7 @@ def compile_and_test(td: Path, pool_h: Path):
         assert ins.mnemonic != "adrp", f"FORBIDDEN ADRP @ 0x{ins.address:x}"
         assert not ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES), f"FORBIDDEN LSE {ins.mnemonic} @ 0x{ins.address:x}"
         assert not ins.mnemonic.startswith(FORBIDDEN_FP_PREFIXES), f"FORBIDDEN FP {ins.mnemonic} @ 0x{ins.address:x}"
+        assert not FP_SIMD_REG_RE.search(ins.op_str), f"FORBIDDEN FP/SIMD reg {ins.mnemonic} {ins.op_str} @ 0x{ins.address:x}"
     assert n_ins == len(text_slice) // 4, f"Undecoded insns in PIC .text: {n_ins} vs {len(text_slice)//4}"
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
@@ -624,6 +636,7 @@ def audit_built_so(so_path: Path, level: int):
     for idx, ins in enumerate(insns):
         assert not ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES), f"LSE in {so_path.name}: {ins.mnemonic}"
         assert not ins.mnemonic.startswith(FORBIDDEN_FP_PREFIXES), f"FP in {so_path.name}: {ins.mnemonic}"
+        assert not FP_SIMD_REG_RE.search(ins.op_str), f"FP/SIMD reg in {so_path.name}: {ins.mnemonic} {ins.op_str}"
         if level == 36 and ins.mnemonic == "svc":
             window = " | ".join(f"{x.mnemonic} {x.op_str}" for x in insns[max(0, idx - 6) : idx])
             assert "#0x44" not in window and "#68" not in window, f"FORBIDDEN pwrite64 in L36: {window}"
@@ -643,9 +656,9 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
         ours_write.update(range(va, va + 8))
 
     scan_roots = [HELPER, HELPER_PP, KIT_H, KIT_PP]
-    for pat in ("wave24_*", "wave25_*"):
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*", "wave28_*"):
         for d in sorted(MOD_ROOT.glob(pat)):
-            if d.is_dir() and d.resolve() != STAGE_DIR.resolve():
+            if d.is_dir() and d.resolve() != STAGE_DIR.resolve() and d.name != "wave28_clab_fix":
                 scan_roots.append(d)
 
     scanned = 0
@@ -793,7 +806,7 @@ def main():
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics",
+        "-target", "aarch64-linux-gnu", "-mcpu=baseline-fp_armv8-neon", "-mno-outline-atomics",
         "-mgeneral-regs-only", "-std=gnu11", "-Oz",
         "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
         "-Wall", "-Wextra", "-Werror",
@@ -827,7 +840,7 @@ def main():
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "wave": "25",
+        "wave": "28",
         "magic": hex(MAGIC),
         "donor_leaf_va": hex(LEAF_VA),
         "donor_didx": hex(LEAF_DIDX),

@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 r"""
 build_cinema_lab_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check & Stage
-                         Wave 15.1 Track A: Fixed Unified "CINEMA LAB" Master Menu Hub
+                         Wave 28 Fixed Two-Group Unified "CINEMA LAB" Master Menu Hub
                          (`cinema_lab_c2_v1` MP L19/20 + `cinema_lab_label_c2_v1` L36/37/38)
                          for Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01).
 
-Wave 15.1 Live-Silicon Fixes (0 B RX cave, 0 NVRAM, 0 .rela.dyn violations, 100% ASLR-safe):
-  1. Eliminates "J-FINE" dynamic value text leak on Main 1 / Main 2 (desc[23], mid=0x008):
-     - `.rodata` 0x03dcc814 (table 0x03dcc7c0 read by 0x1b5938c): tile_type 8 (Image Quality J-FINE widget)
-       -> 1 (standard clean icon+title tile widget, matching De-Squeeze / Cinema Scopes / Open Gate).
-     - `.text` 0x01b59914 (inside 0x1b598b0 get_current_value_str_id): `b.eq #0x1b59c80` (vt+0x998 0x1b6a5c0
-       J-FINE formatter) -> `nop` (0xd503201f), falling cleanly through to `is_container(8)==1` -> 0x0200871f blank!
-  2. Eliminates "Cinema Lab" duplicate leak in MENU > Shooting > Image Quality/Rec AND fixes popup screen:
-     - Tab 2 Group 0 ("Image Quality/Rec") Item #1 @ 0x051e4f68:
-         * L19 MP_LD: `0x051e4f68` didx `0x008 -> 0x0b81` (Sony's official skip sentinel at 0x1b6022c).
-         * L37 `clab_rel_ptrs`: `0x051e4f78` cont_va `appFw+0x05acd2c8 -> NULL` (skipped at 0x1b60314; restored on L38).
-     - Container 0x008 `0x05acd2d4` (scr0, scr1): `(0x02df, 0x02df)` (`scr7223_1001` hardcoded File Format /
-       Slot / JPEG Quality / 33M screen!) -> `(0x02cb, 0x02cb)` (`scr7001_1004` generic container child-list popup!).
-  3. Wires Wave 15.1 Track B Composition Grid Leaf 3 (`0x11A`, `0x05A31160`, mid=281) into BOTH Tab 0 G01 & Container 0x008 (13 children total).
-
-Strictly staged inside:
-  ...\<A7CII_MOD_ROOT>\wave15_staging\w151_hub_fix\
-Does NOT modify production Wave 15 `kit`/`test`/`apply_a7cii_suite.py`!
+Wave 28 Real-Silicon SEGV Fix (0 B RX cave, 0 NVRAM, 0 .rela.dyn violations, 100% ASLR-safe):
+  - Root cause proven on live ILCE-7CM2 hardware (`im.elf(AppFw)` SEGV at `libc strlen(0x255c)`):
+    Sony's 3rd-column Menu Group List View (`x24`, `appFw.so 0x180dcac..0x180dd68`) uses hard-coded
+    20-element fixed arrays (`title_ids[20]`, `icon_ids[20]`, `val_struct[20]`, `enabled[20]`,
+    `flags[20]`). Growing Tab 0 G01 or Container cid=0x008 past 20 items overflows straight into
+    `enabled[20]/flags[20]/selected_index/total_items`.
+  - Fix:
+      1. Split all 27 Cinema Lab leaves cleanly across TWO My Menu groups (`TAB0_NGROUPS_VA: 1 -> 3`,
+         activated LAST by L37 `cinema_lab_label_c2_v1` and deactivated FIRST by L38):
+           * Tab 0 G01 (`0x051dfbc0`, `gid=63`, "Cinema Lab: Video") — 13 items (<= 18 hard cap)
+           * Tab 0 G02 (`0x051dfea0`, `gid=65`, "Cinema Lab: Tools") — 14 items (<= 18 hard cap;
+             includes Wave 28 `raw_stack_c2_v1` `0x05ac0618` `didx=0x043e`; note `gid=64` is already
+             owned by stock Tab 1 G00 "Main" @ 0x051e2410!)
+      2. Cap Shooting-Layer Popup Container cid=0x008 (`0x05acd2c8`, stock `nk=18`) strictly at
+         18 primary live-shooting children (<= 18 hard cap; never writes past stock `children[18]`).
+      3. Preserves all Wave 15.1 fixes: zero "J-FINE" leak on Main 1/2, zero "Cinema Lab" duplicate
+         in Tab 2 G00 Image Quality/Rec (`0x051e4f68 -> 0x0b81`, `0x051e4f78 -> NULL`), and
+         `scr7001_1004` (`0x02cb`) generic popup screen.
 """
 
 import sys as _sys_p
@@ -35,6 +36,7 @@ import bisect
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import struct
 import subprocess
@@ -68,13 +70,14 @@ MP_DESIGN  = "cinema_lab_c2_v1"
 PB_DESIGN  = "cinema_lab_label_c2_v1"
 CLAB_MAGIC = 0x42414C43  # 'CLAB'
 RW_DELTA   = 0x10000
+MAX_GROUP_ITEMS_HARD = 18
+MAX_CONT_CHILDREN_HARD = 18
 
-# All 16 verified Ver. 2.01 live Cinema Lab child leaves grouped cleanly by workflow (Wave 23A):
-#   1. Sensor, Recording & Optics  (Open Gate, FF 4K 60p, Shutter Mode, De-Squeeze Display)
-#   2. Monitoring, Framing & Focus (Cinema Scopes, Frame Guides, Matte, Composition Grid, Monitor LUT, Focus Rack)
-#   3. Color, Film Looks & Stills  (Film Recipes, Film Roll, Pano Crop, Stills FX)
-#   4. HUD & High-Res Capture      (Cinema HUD [W23 donor 0x05ab8790], Pixel Shift [W21.3 0x05a3c338])
-CINEMA_LAB_CHILDREN = [
+# Wave 28 Clean Two-Group Partition of all 27 Verified Ver. 2.01 Cinema Lab Leaves (each <= 18!):
+#   - Tab 0 G01 (0x051dfbc0, gid=63, "Cinema Lab: Video"): 13 core video, monitoring, framing & focus items
+#   - Tab 0 G02 (0x051dfea0, gid=65, "Cinema Lab: Tools"): 14 film, stills, slate, calibration, astro/motion, audio & RAW NR items
+#     (leaves 4 clean slots <= 18!)
+TAB0_G01_CHILDREN = [
     ("Open Gate",           0x09A, 0x05A43BC8),
     ("FF 4K 60p",           0x441, 0x05AA80B0),
     ("Shutter Mode",        0x1A8, 0x059F2DC8),
@@ -85,32 +88,84 @@ CINEMA_LAB_CHILDREN = [
     ("Composition Grid",    0x166, 0x05A86B50),
     ("Monitor LUT",         0x263, 0x059ECA18),
     ("Focus Rack A-B",      0x25E, 0x05A7F400),
+    ("Cinema HUD",          0x281, 0x05AB8790),
+    ("EVF Debounce",        0x02B, 0x05AE9440),
+    ("Spot AF Size",        0x43F, 0x05AC06D8),
+]
+
+TAB0_G02_CHILDREN = [
     ("Film Recipes",        0x42F, 0x05A534F0),
     ("Film Roll",           0x18C, 0x05A22440),
     ("Pano Crop (XPAN)",    0x0D4, 0x05A31D60),
     ("Stills FX",           0x144, 0x05A657A8),
-    ("Cinema HUD",          0x281, 0x05AB8790),  # Wave 23A: Hosted inside xpan_stills_c2_v1 (5 iconless rows 2689..2693!)
-    ("Pixel Shift",         0x130, 0x05A3C338),  # Wave 21.3: Zero-NVRAM 4/16-shot Pixel Shift (also stays in Drive Mode!)
-    ("Digital Slate",       0x0A7, 0x05AE6598),  # Wave 24: Digital TC Slate + Hardware Sync Beep + On-Set JSON Sidecar!
-    ("LCD D65 Cal",         0x138, 0x05AADD50),  # Wave 24: Rear LCD D65 Studio & Warm Cinema Calibration (live Panel-0 LUT)!
-    ("Pre-Capture",         0x29A, 0x05AB8A90),  # Wave 24: Native CP Pre-Capture Timeshift (0.3s..1.0s S1/AF-ON)!
-    ("EVF Debounce",        0x02B, 0x05AE9440),  # Wave 24: EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce + LCD-Only Lock!
-    ("Spot AF Size",        0x43F, 0x05AC06D8),  # Wave 24: Opt-in Custom Spot AF Box XS/XL & Cinema Bars (auto-hides when en9==0)!
-    ("Cinema Textures",     0x454, 0x059C1C90),  # Wave 25: Track A Cinema Textures (en9==0, grp=1122, sid=0x0811, auto-hides on opt-out)!
-    ("Astro & Macro Lab",   0x057, 0x05AE7018),  # Wave 25: Track B Astro & Macro Lab (en9==0, grp=87, sid=0x0544, auto-hides on opt-out)!
-    ("Live Film FX",        0x110, 0x05ADDAD8),  # Wave 26: Real-Time NEON Halation & 35mm Grain Preview (en9==0, grp=271, sid=0x05C3, auto-hides on opt-out)!
-    ("BT Wireless Mic",     0x011, 0x05AF5978),  # Wave 27: Camera-Side Bluetooth Wireless Mic (en9==0, grp=17, sid=0x0508, auto-hides when --bt-mic is off)!
-    ("Motion Lab",          0x44B, 0x05AF3EA8),  # Wave 27: Smooth Reflection ARM64 NEON + Holy-Grail Timelapse + Focus HyperTL (en9==0, grp=1086, sid=0x0808, auto-hides on --no-motion-lab)!
+    ("Live Film FX",        0x110, 0x05ADDAD8),
+    ("Cinema Textures",     0x454, 0x059C1C90),
+    ("Pixel Shift",         0x130, 0x05A3C338),
+    ("Pre-Capture",         0x29A, 0x05AB8A90),
+    ("Digital Slate",       0x0A7, 0x05AE6598),
+    ("LCD D65 Cal",         0x138, 0x05AADD50),
+    ("Astro & Macro Lab",   0x057, 0x05AE7018),
+    ("Motion Lab",          0x44B, 0x05AF3EA8),
+    ("BT Wireless Mic",     0x011, 0x05AF5978),
+    ("RAW NR Stack",        0x43E, 0x05AC0618),
 ]
 
-# Surface A: Top-level Menu Hub Tab 0 (My Menu) -> G01 "Cinema Lab"
+CINEMA_LAB_CHILDREN = TAB0_G01_CHILDREN + TAB0_G02_CHILDREN
+
+# Shooting-Layer 1-Press Popup Container cid=0x008 (strictly capped at stock 18 children <= 18!):
+# 18 primary live-shooting items (never writes past stock children[18]!).
+CONT_CHILDREN = [
+    ("Open Gate",           0x09A, 0x05A43BC8),
+    ("FF 4K 60p",           0x441, 0x05AA80B0),
+    ("Shutter Mode",        0x1A8, 0x059F2DC8),
+    ("De-Squeeze Display",  0x421, 0x05A10C08),
+    ("Cinema Scopes",       0x422, 0x05A196D0),
+    ("Cinema Frame Guides", 0x42C, 0x05A59068),
+    ("Frame Guide Matte",   0x42E, 0x05A53430),
+    ("Composition Grid",    0x166, 0x05A86B50),
+    ("Monitor LUT",         0x263, 0x059ECA18),
+    ("Focus Rack A-B",      0x25E, 0x05A7F400),
+    ("Cinema HUD",          0x281, 0x05AB8790),
+    ("Film Recipes",        0x42F, 0x05A534F0),
+    ("Film Roll",           0x18C, 0x05A22440),
+    ("Pano Crop (XPAN)",    0x0D4, 0x05A31D60),
+    ("Stills FX",           0x144, 0x05A657A8),
+    ("Live Film FX",        0x110, 0x05ADDAD8),
+    ("Cinema Textures",     0x454, 0x059C1C90),
+    ("Digital Slate",       0x0A7, 0x05AE6598),
+]
+
+# Surface A: Top-level Menu Hub Tab 0 (My Menu) -> G01 "Cinema Lab: Video" & G02 "Cinema Lab: Tools"
 TAB0_HDR_VA       = 0x051DF8C8
-TAB0_NGROUPS_VA   = 0x051DF8D8  # 1 -> 2 (activated LAST by L37!)
+TAB0_STRIDE       = 0x2B30
+TAB0_GRP_STRIDE   = 0x2E0
+TAB0_NGROUPS_VA   = 0x051DF8D8  # 1 -> 3 (activated LAST by L37!)
+
 TAB0_G01_VA       = 0x051DFBC0  # 0x051dfbc0..0x051dfea0 (all zero in stock!)
-TAB0_G01_GID      = 63
+TAB0_G01_GID      = 63          # Verified unused in stock Ver. 2.01 (all tabs 0..7)
 TAB0_G01_TITLE_VA = 0x051DFBC4
 TAB0_G01_NITEM_VA = 0x051DFBC8
 TAB0_G01_ITEMS_VA = 0x051DFBD0  # stride 24 B: { u64 didx; u64 leaf_va; u64 cont_va; }
+
+TAB0_G02_VA       = 0x051DFEA0  # 0x051dfea0..0x051e0180 (all zero in stock!)
+TAB0_G02_GID      = 65          # Verified unused in stock Ver. 2.01 (gid=64 is stock Tab 1 G00 "Main"!)
+TAB0_G02_TITLE_VA = 0x051DFEA4
+TAB0_G02_NITEM_VA = 0x051DFEA8
+TAB0_G02_ITEMS_VA = 0x051DFEB0  # stride 24 B: { u64 didx; u64 leaf_va; u64 cont_va; }
+
+TAB0_GROUPS = [
+    ("G01", TAB0_G01_VA, TAB0_G01_GID, TAB0_G01_TITLE_VA, TAB0_G01_NITEM_VA, TAB0_G01_ITEMS_VA, TAB0_G01_CHILDREN),
+    ("G02", TAB0_G02_VA, TAB0_G02_GID, TAB0_G02_TITLE_VA, TAB0_G02_NITEM_VA, TAB0_G02_ITEMS_VA, TAB0_G02_CHILDREN),
+]
+
+# Hard anti-overflow compile-time guards (Sony x24 3rd-column list view fixed cap = 20!)
+for _gnm, _, _, _, _, _, _g in TAB0_GROUPS:
+    assert len(_g) <= MAX_GROUP_ITEMS_HARD, (
+        f"FATAL: Tab 0 {_gnm} has {len(_g)} items (> {MAX_GROUP_ITEMS_HARD} hard limit; Sony x24 overflows past 20!)"
+    )
+assert len(CONT_CHILDREN) <= MAX_CONT_CHILDREN_HARD, (
+    f"FATAL: Container cid=0x008 has {len(CONT_CHILDREN)} children (> {MAX_CONT_CHILDREN_HARD} hard limit!)"
+)
 
 # Fix 2A: Tab 2 G00 ("Image Quality/Rec") Item #1 @ 0x051e4f68 (stock cid=0x008 ref -> hide cleanly!)
 TAB2_G00_ITEM0_VA = 0x051E4F50  # stock Item #0 didx=0x007 (8 B guard)
@@ -130,7 +185,7 @@ CONT_MODE_MV_VA   = 0x05ACD2DD  # +0x15 Movie flag: 0 -> 1 (Stills +0x14 is alre
 CONT_COND_VA      = 0x05ACD2E8  # +0x20 cond() ptr: 0x01bf20e0 -> pb_block + 0x40 (clab_cond)
 CONT_INHIBIT_VA   = 0x05ACD2F8  # +0x30 inhibit() ptr: 0x01be2b50 -> 0 (NULL = unconditionally enabled!)
 CONT_VIS9_VA      = 0x05ACD314  # +0x4c vis[col=9]: 0 -> 1 (activated LAST by L37!)
-CONT_NK_VA        = 0x05ACD328  # +0x60 nk: 18 -> 13
+CONT_NK_VA        = 0x05ACD328  # +0x60 nk: stock 18 -> kept strictly at 18 (guarded!)
 CONT_CHLD_VA      = 0x05ACD338  # +0x70 children[18], stride 16 B: { u64 didx; u64 leaf_va; }
 
 # Fix 1: Main 1/2 "J-FINE" dynamic renderer suppression for mid=0x008 (0 B RX cave!)
@@ -169,6 +224,7 @@ LSE_PREFIXES = (
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_REG_RE = re.compile(r"\b[vqdshb]\d{1,2}\b")
 
 
 class Elf64:
@@ -240,7 +296,9 @@ libobj = Elf64(LIBOBJ_P)
 
 def run(cmd, cwd=None):
     print("+", " ".join(str(x) for x in cmd))
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     if r.returncode != 0:
         print("STDOUT:", r.stdout)
         print("STDERR:", r.stderr)
@@ -262,7 +320,20 @@ def fmt_u32(ws) -> str:
 
 
 def verify_ver201_truth():
-    """Verify every single child leaf, icon, container field, Main 1/2 J-FINE sites, Image Quality/Rec site, Fn #0, and CK #0 against real Ver. 2.01 files!"""
+    """Verify every single child leaf, Tab 0 G01/G02 slots, unused gids (63 & 65), Container 0x008 cap, and fixes against real Ver. 2.01 files!"""
+    # 0. Strict group/container item count & disjoint partition assertions
+    g01_didxs = [d for _, d, _ in TAB0_G01_CHILDREN]
+    g02_didxs = [d for _, d, _ in TAB0_G02_CHILDREN]
+    cont_didxs = [d for _, d, _ in CONT_CHILDREN]
+    assert len(TAB0_G01_CHILDREN) == 13 and len(TAB0_G01_CHILDREN) <= MAX_GROUP_ITEMS_HARD
+    assert len(TAB0_G02_CHILDREN) == 14 and len(TAB0_G02_CHILDREN) <= MAX_GROUP_ITEMS_HARD
+    assert len(CONT_CHILDREN) == 18 and len(CONT_CHILDREN) <= MAX_CONT_CHILDREN_HARD
+    assert len(set(g01_didxs)) == len(g01_didxs), "Duplicate didx in Tab 0 G01"
+    assert len(set(g02_didxs)) == len(g02_didxs), "Duplicate didx in Tab 0 G02"
+    assert len(set(cont_didxs)) == len(cont_didxs), "Duplicate didx in Container cid=0x008"
+    assert not (set(g01_didxs) & set(g02_didxs)), "Overlap between Tab 0 G01 and G02"
+    assert set(cont_didxs).issubset(set(g01_didxs) | set(g02_didxs)), "Container child missing from Tab 0 G01/G02"
+
     # 1. Verify native 70x60 icon 0x0200275a in image_01_32_IPSX.uxc
     blob = (UXC_DIR / "image_01_32_IPSX.uxc").read_bytes()
     pos = blob.find(struct.pack("<I", CONT_ICON_ID + 0x18000000), 0, 0x80000)
@@ -271,7 +342,7 @@ def verify_ver201_truth():
     assert flg == 0xC0000000 and w == 70 and h == 60 and sz > 0
     print(f"  OK icon 0x{CONT_ICON_ID:08x}: image_01_32_IPSX.uxc {w}x{h} sz={sz}")
 
-    # 2. Verify all 13 Cinema Lab children directly in appFw.so master didx table 0x51c1858!
+    # 2. Verify all 26 Cinema Lab children directly in appFw.so master didx table 0x51c1858!
     master_map = {}
     for off in range(0x51C1858, 0x51C7168, 16):
         didx, ptr = struct.unpack_from("<QQ", appfw.at(off, 16))
@@ -281,21 +352,39 @@ def verify_ver201_truth():
         got_lva, got_rel = master_map[didx]
         assert got_lva == lva and got_rel == lva, f"Leaf mismatch for {nm}: expected 0x{lva:x}, got 0x{got_lva:x}"
         assert appfw.in_relro(lva, 0xC0)
-    # Confirm Composition Grid 0x166 (mid=357) is in the 0x3df8d40 (i32 mid, i32 didx) ENTER commit table!
     grp_to_didx = {}
     for k in range(1425):
         g_id, d_id = struct.unpack_from("<ii", appfw.buf, 0x03DF8D40 + 8 * k)
         grp_to_didx[g_id] = d_id
     assert grp_to_didx.get(357) == 0x166, f"0x3df8d40[357] mismatch: {grp_to_didx.get(357)}"
-    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F), (1095, 0x454), (87, 0x057), (271, 0x110), (17, 0x011), (1086, 0x44B)):
+    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F), (1095, 0x454), (87, 0x057), (271, 0x110), (17, 0x011), (1086, 0x44B), (1073, 0x43E)):
         assert grp_to_didx.get(g_id) == d_want, f"0x3df8d40[{g_id}] mismatch: {grp_to_didx.get(g_id)} vs 0x{d_want:x}"
-    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (incl. Wave 24..27 #16..#25 ENTER-commit verified) verified in 0x51c1858!")
+    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (G01={len(TAB0_G01_CHILDREN)}, G02={len(TAB0_G02_CHILDREN)}, Cont008={len(CONT_CHILDREN)}) verified in 0x51c1858!")
 
-    # 3. Verify Tab 0 G01 (0x051dfbc0..0x051dfea0) is 100% all-zero with 0 .rela.dyn
+    # 3. Verify ALL stock gids across Tabs 0..7 AND confirm Tab 0 G01 & G02 are 100% zero + 0 .rela.dyn!
+    stock_gids = {}
+    for t in range(8):
+        tva = TAB0_HDR_VA + t * TAB0_STRIDE
+        ng = appfw.u32(tva + 0x10)
+        assert 1 <= ng <= 15, f"Unexpected Tab {t} n_groups={ng}"
+        for g in range(ng):
+            gva = tva + 0x18 + g * TAB0_GRP_STRIDE
+            gid = appfw.u32(gva)
+            stock_gids[gid] = (t, g, gva)
+    # Stock Tab 1 G00 ("Main" @ 0x051e2410) owns gid=64! Verify 63 & 65 are strictly unused!
+    assert 64 in stock_gids and stock_gids[64][:2] == (1, 0), f"Expected gid=64 in Tab1 G00, got {stock_gids.get(64)}"
+    assert TAB0_G01_GID not in stock_gids, f"TAB0_G01_GID={TAB0_G01_GID} collides with stock {stock_gids[TAB0_G01_GID]}!"
+    assert TAB0_G02_GID not in stock_gids, f"TAB0_G02_GID={TAB0_G02_GID} collides with stock {stock_gids[TAB0_G02_GID]}!"
+    assert TAB0_G01_GID != TAB0_G02_GID
     assert appfw.u32(TAB0_NGROUPS_VA) == 1
-    assert appfw.at(TAB0_G01_VA, 0x2E0) == b"\x00" * 0x2E0
-    assert not (appfw.relocated & set(range(TAB0_G01_VA, TAB0_G01_VA + 0x2E0)))
-    print("  OK Tab 0 G01 (0x051dfbc0..0x051dfea0) verified 100% zero + 0 .rela.dyn!")
+    for gnm, gva, gid, _, _, _, _ in TAB0_GROUPS:
+        assert appfw.in_relro(gva, TAB0_GRP_STRIDE)
+        assert appfw.at(gva, TAB0_GRP_STRIDE) == b"\x00" * TAB0_GRP_STRIDE, f"Tab 0 {gnm} @ 0x{gva:x} not all-zero!"
+        assert not (appfw.relocated & set(range(gva, gva + TAB0_GRP_STRIDE))), f"Tab 0 {gnm} hits .rela.dyn!"
+    print(
+        f"  OK Tab 0 G01 (0x{TAB0_G01_VA:08x}, gid={TAB0_G01_GID}) & G02 (0x{TAB0_G02_VA:08x}, gid={TAB0_G02_GID}) "
+        f"verified 100% zero + 0 .rela.dyn + 0 gid collision (stock Tab1 G00 owns gid=64)!"
+    )
 
     # 4. Verify Fix 2A: Tab 2 G00 ("Image Quality/Rec") Item #1 @ 0x051e4f68 -> cont 0x05acd2c8!
     assert appfw.u64(TAB2_G00_ITEM0_VA) == 7
@@ -313,8 +402,8 @@ def verify_ver201_truth():
     assert struct.unpack_from("<II", appfw.buf, MAIN_TILE_MID_VA) == (8, 8)
     print("  OK Main 1/2 J-FINE sites verified: 0x01b59914 (`b.eq #0x1b59c80` -> `nop`), 0x03dcc814 (`tile_type 8 -> 1`)!")
 
-    # 6. Verify Container 0x008 (0x05acd2c8) + scr=(0x02df, 0x02df) -> (0x02cb, 0x02cb)!
-    assert appfw.in_relro(CONT_VA, 0x1C0)
+    # 6. Verify Container 0x008 (0x05acd2c8) + scr=(0x02df, 0x02df) -> (0x02cb, 0x02cb) + nk==18!
+    assert appfw.in_relro(CONT_VA, 0x190)
     assert appfw.u32(CONT_TITLE_VA) == 0x020089FA
     assert appfw.u32(CONT_HELP_VA)  == 0x020089F9
     assert appfw.u32(CONT_VA + 0x08) == CONT_ICON_ID
@@ -325,7 +414,7 @@ def verify_ver201_truth():
     assert appfw.u16(CONT_VIS9_VA) == 0
     assert appfw.u32(CONT_NK_VA) == 18
     assert struct.unpack_from("<4I", appfw.buf, EV_ARR_008_VA) == (0x02160000, 8, 0x02160001, 8)
-    print("  OK Container cid=0x008 (0x05acd2c8) verified (scr 0x02df -> 0x02cb scr7001_1004)!")
+    print("  OK Container cid=0x008 (0x05acd2c8) verified (scr 0x02df -> 0x02cb, nk strictly capped at stock 18)!")
 
     # 7. Verify Fn #0, CK #0, and Main 2/Main 1 desc[23] + ZERO conflict with main_control_c2_v2!
     assert struct.unpack_from("<I", appfw.buf, FN_SLOT0_VA)[0] == 8
@@ -363,9 +452,10 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
         mn = ins.mnemonic.lower()
         if forbid_adrp and mn == "adrp":
             raise AssertionError(f"{label}: forbidden ADRP @ 0x{ins.address:x}")
-        if any(mn == p or mn.startswith((p + "a", p + "l", p + "b", p + "h")) for p in LSE_PREFIXES):
-            if mn.startswith(LSE_PREFIXES):
-                raise AssertionError(f"{label}: forbidden LSE {mn} @ 0x{ins.address:x}")
+        if mn.startswith(LSE_PREFIXES):
+            raise AssertionError(f"{label}: forbidden LSE {mn} @ 0x{ins.address:x}")
+        if FP_SIMD_REG_RE.search(ins.op_str):
+            raise AssertionError(f"{label}: forbidden FP/SIMD reg in `{mn} {ins.op_str}` @ 0x{ins.address:x}")
         if mn in ("mov", "movz", "movk"):
             m = re.match(r"^([wx]\d+),\s*#(0x[0-9a-fA-F]+|\d+)(?:,\s*lsl\s*#(0x[0-9a-fA-F]+|\d+))?$", ins.op_str)
             if m:
@@ -479,28 +569,38 @@ def build_mp_part():
         (DESC23_W_VA,       struct.pack("<I", 2),             struct.pack("<I", 1)),
         (DESC23_STILLS_VA,  struct.pack("<II", 0, 0),         struct.pack("<II", 1, 20)),
         (DESC23_MOVIE_VA,   struct.pack("<II", 0, 0),         struct.pack("<II", 2, 18)),
-        # Surface A: Tab 0 G01 static non-relocated fields (n_groups stays 1 until L37!)
-        (TAB0_G01_VA,       struct.pack("<I", 0),             struct.pack("<I", TAB0_G01_GID)),
-        (TAB0_G01_NITEM_VA, struct.pack("<I", 0),             struct.pack("<I", len(CINEMA_LAB_CHILDREN))),
     ]
-    for i, (_, didx, _) in enumerate(CINEMA_LAB_CHILDREN):
-        ld_writes.append((TAB0_G01_ITEMS_VA + 24 * i, struct.pack("<Q", 0), struct.pack("<Q", didx)))
+
+    # Surface A: Tab 0 G01 (13 items, gid=63) & G02 (14 items, gid=65) static non-relocated fields (n_groups stays 1 until L37!)
+    for gnm, gva, gid, _, nitem_va, items_va, children in TAB0_GROUPS:
+        assert len(children) <= MAX_GROUP_ITEMS_HARD, f"Tab0 {gnm} exceeds {MAX_GROUP_ITEMS_HARD}"
+        ld_writes.append((gva,      struct.pack("<I", 0), struct.pack("<I", gid)))
+        ld_writes.append((nitem_va, struct.pack("<I", 0), struct.pack("<I", len(children))))
+        for i, (_, didx, _) in enumerate(children):
+            ld_writes.append((items_va + 24 * i, struct.pack("<Q", 0), struct.pack("<Q", didx)))
 
     # Surface B: Container 0x008 static non-relocated fields (vis9 stays 0 until L37!)
     # Fix 2B: scr0/scr1 (0x02df scr7223_1001 File Format/JPEG Quality/33M -> 0x02cb scr7001_1004 generic child-list popup!)
     ld_writes.append((CONT_SCR_VA,     struct.pack("<II", SCR_STOCK_IQ, SCR_STOCK_IQ),
                                        struct.pack("<II", SCR_GENERIC_POPUP, SCR_GENERIC_POPUP)))
     ld_writes.append((CONT_MODE_MV_VA, b"\x00", b"\x01"))
-    ld_writes.append((CONT_NK_VA,      struct.pack("<I", 18), struct.pack("<I", len(CINEMA_LAB_CHILDREN))))
-    for i, (_, didx, _) in enumerate(CINEMA_LAB_CHILDREN):
+    if len(CONT_CHILDREN) == 18:
+        # Stock nk is already 18 -> guard nk==18 read-only so we NEVER write past stock children[18]!
+        ld_guards.append((CONT_NK_VA, struct.pack("<I", 18)))
+    else:
+        ld_writes.append((CONT_NK_VA, struct.pack("<I", 18), struct.pack("<I", len(CONT_CHILDREN))))
+    for i, (_, didx, _) in enumerate(CONT_CHILDREN):
+        assert i < 18, "Container cid=0x008 MUST NEVER write past stock children[18]!"
         va = CONT_CHLD_VA + 16 * i
         old_b = appfw.at(va, 8)
-        exp_old = (9 + i) if i < 18 else 0
+        exp_old = 9 + i
         assert struct.unpack("<Q", old_b)[0] == exp_old, f"CONT_CHLD[{i}] @ 0x{va:x}: got {struct.unpack('<Q', old_b)[0]}, expected {exp_old}"
         ld_writes.append((va, old_b, struct.pack("<Q", didx)))
 
     for va, ob, nb in ld_writes:
         assert appfw.at(va, len(ob)) == ob and ob != nb and appfw.in_relro(va, len(ob))
+    for va, gb in ld_guards:
+        assert appfw.at(va, len(gb)) == gb and appfw.in_relro(va, len(gb))
 
     check_no_rela_overlap("MP_LM", [(v, len(b)) for v, b in lm_guards] + [(v, len(o)) for v, o, _ in lm_writes])
     check_no_rela_overlap("MP_LD", [(v, len(b)) for v, b in ld_guards] + [(v, len(o)) for v, o, _ in ld_writes])
@@ -517,7 +617,7 @@ def build_mp_part():
 
     mp_h = OUT_H / f"expected_mp_{MP_DESIGN}.h"
     lines = [
-        f"/* Generated by build_cinema_lab_v1.py (Wave 15.1) for A7C II 2.01: {MP_DESIGN} static hub tables + J-FINE/Image Quality/Rec/scr7001_1004 fixes + 13 children (0 B RX cave, 0 .rela.dyn). */",
+        f"/* Generated by build_cinema_lab_v1.py (Wave 28) for A7C II 2.01: {MP_DESIGN} two-group hub (G01=13 gid=63, G02=14 gid=65) + Cont008 capped at 18 (0 B RX cave, 0 .rela.dyn). */",
         f'#define MP_DESIGN "{MP_DESIGN}"',
         '#define MP_LIB "appFw.so"',
         "#define MP_LM_ORDERED 1",
@@ -549,8 +649,10 @@ def build_mp_part():
     print(f"Wrote staged MP header {mp_h} (lm={total_lm}, ld={total_ld}, MP_MAX={mp_max})")
 
     cc_mp = [
-        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
-        "-std=gnu11", "-Oz", "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
+        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
+        "-std=gnu11", "-Oz", "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
+        "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
@@ -571,7 +673,7 @@ def build_mp_part():
 
 
 def build_pb_part():
-    """Part B: cinema_lab_label_c2_v1 (L36/37/38, 28 ASLR pointers + inhibit=0 + Image Quality/Rec cont_va=0 + PIC labelizer + atomic activate)."""
+    """Part B: cinema_lab_label_c2_v1 (L36/37/38, 47 ASLR pointers + inhibit=0 + Image Quality/Rec cont_va=0 + 4-slot PIC labelizer + atomic activate)."""
     g_dlsym  = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
     g_inst   = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
@@ -588,6 +690,7 @@ def build_pb_part():
             f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
             f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
             f"#define CLAB_TAB0_G01_TITLE_VA  0x{TAB0_G01_TITLE_VA:x}UL",
+            f"#define CLAB_TAB0_G02_TITLE_VA  0x{TAB0_G02_TITLE_VA:x}UL",
             f"#define CLAB_CONT_TITLE_VA      0x{CONT_TITLE_VA:x}UL",
             f"#define CLAB_CONT_HELP_VA       0x{CONT_HELP_VA:x}UL",
             f"#define CLAB_CONT_TITLE_STOCK   0x020089fau",
@@ -612,8 +715,10 @@ def build_pb_part():
             encoding="ascii",
         )
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Os", "-mcmodel=tiny",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
+            "-mno-outline-atomics", "-mgeneral-regs-only", "-Os", "-mcmodel=tiny",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
             "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
@@ -649,43 +754,43 @@ def build_pb_part():
         assert syms["clab_cond"] == 0x40
         code = raw_bin.read_bytes()
         audit_isa_and_nvram(code[0x40 : syms["__rodata_start"]], 0x40, "clab PIC .text", forbid_adrp=True)
-        print(f"  Capstone clab PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, {len(code)} B total!")
+        print(f"  Capstone clab PIC audit PASSED: 0 ADRP, 0 LSE, 0 FP/SIMD, 0 NVRAM, {len(code)} B total!")
 
     # Build L36/37/38 site tables (strictly disjoint from MP part!)
     pb_s0 = [
         (0x0000000,     0, appfw.buf[:16], b""),
         (EV_ARR_008_VA, 0, appfw.buf[EV_ARR_008_VA : EV_ARR_008_VA + 16], b""),
     ]
-    # Data sites: 3 label slots (kind=2) + 2 activation gates (kind=1: Tab 0 n_groups & Cont vis9)
+    # Data sites: 4 label slots (kind=2) + 2 activation gates (kind=1: Tab 0 n_groups 1->3 & Cont vis9 0->1)
     pb_ds = [
         (TAB0_G01_TITLE_VA, 2, struct.pack("<I", 0),          struct.pack("<I", 0x020089FA), TAB0_G01_TITLE_VA - RW_DELTA),
+        (TAB0_G02_TITLE_VA, 2, struct.pack("<I", 0),          struct.pack("<I", 0x020089FA), TAB0_G02_TITLE_VA - RW_DELTA),
         (CONT_TITLE_VA,     2, struct.pack("<I", 0x020089FA), struct.pack("<I", 0x020089FA), CONT_TITLE_VA - RW_DELTA),
         (CONT_HELP_VA,      2, struct.pack("<I", 0x020089F9), struct.pack("<I", 0x020089F9), CONT_HELP_VA - RW_DELTA),
-        (TAB0_NGROUPS_VA,   1, struct.pack("<I", 1),          struct.pack("<I", 2),          TAB0_NGROUPS_VA - RW_DELTA),
+        (TAB0_NGROUPS_VA,   1, struct.pack("<I", 1),          struct.pack("<I", 3),          TAB0_NGROUPS_VA - RW_DELTA),
         (CONT_VIS9_VA,      1, struct.pack("<H", 0),          struct.pack("<H", 1),          CONT_VIS9_VA - RW_DELTA),
     ]
     for va, k, ob, nb, foff in pb_ds:
         assert appfw.at(va, len(ob)) == ob and va - RW_DELTA == foff
         assert not (appfw.relocated & set(range(va, va + len(ob))))
 
-    # 28 ASLR-relocated appFw-relative pointers:
-    #   - 13 Tab 0 G01 child leaf_va (incl. 0x11a Composition Grid!)
-    #   - 13 Container 0x008 child leaf_va (incl. 0x11a Composition Grid!)
+    # 47 ASLR-relocated appFw-relative pointers:
+    #   - 13 Tab 0 G01 child leaf_va (gid=63, "Cinema Lab: Video")
+    #   - 14 Tab 0 G02 child leaf_va (gid=65, "Cinema Lab: Tools", incl. Wave 28 raw_stack_c2_v1 0x05AC0618)
+    #   - 18 Container 0x008 child leaf_va (strictly <= 18 stock slots!)
     #   - 1 Cont +0x30 inhibit() -> NULL
     #   - 1 Tab 2 G00 Image Quality/Rec Item #1 +0x10 cont_va (0x051e4f78) -> NULL (ZERO leak in Image Quality/Rec!)
     rel_ptrs = []
-    for i, (_, _, lva) in enumerate(CINEMA_LAB_CHILDREN):
-        slot = TAB0_G01_ITEMS_VA + 24 * i + 8
-        assert appfw.u64(slot) == 0 and slot not in appfw.relocated
-        rel_ptrs.append((slot, slot - RW_DELTA, 0, lva))
-    for i, (_, _, lva) in enumerate(CINEMA_LAB_CHILDREN):
-        slot = CONT_CHLD_VA + 16 * i + 8
-        if i < 18:
-            old_target = appfw.relative[slot]
-            assert appfw.u64(slot) == old_target
-        else:
+    for _, _, _, _, _, items_va, children in TAB0_GROUPS:
+        for i, (_, _, lva) in enumerate(children):
+            slot = items_va + 24 * i + 8
             assert appfw.u64(slot) == 0 and slot not in appfw.relocated
-            old_target = 0
+            rel_ptrs.append((slot, slot - RW_DELTA, 0, lva))
+    for i, (_, _, lva) in enumerate(CONT_CHILDREN):
+        assert i < 18, "Container cid=0x008 MUST NEVER write past stock children[18]!"
+        slot = CONT_CHLD_VA + 16 * i + 8
+        old_target = appfw.relative[slot]
+        assert appfw.u64(slot) == old_target
         rel_ptrs.append((slot, slot - RW_DELTA, old_target, lva))
     rel_ptrs.append((CONT_INHIBIT_VA,   CONT_INHIBIT_VA   - RW_DELTA, appfw.relative[CONT_INHIBIT_VA],   0))
     rel_ptrs.append((TAB2_G00_ITEM1_CV, TAB2_G00_ITEM1_CV - RW_DELTA, appfw.relative[TAB2_G00_ITEM1_CV], 0))
@@ -696,7 +801,7 @@ def build_pb_part():
     blk_sha = hashlib.sha256(code).hexdigest()
     pb_h = OUT_PP / f"expected_pb_{PB_DESIGN}.h"
     out = [
-        f"/* Generated by build_cinema_lab_v1.py (Wave 15.1): {PB_DESIGN} (ILCE-7CM2 Ver. 2.01, 28 ASLR pointers + Image Quality/Rec hide + runtime 'Cinema Lab' labelizer). */",
+        f"/* Generated by build_cinema_lab_v1.py (Wave 28): {PB_DESIGN} (ILCE-7CM2 Ver. 2.01, {len(rel_ptrs)} ASLR pointers, Tab0 G01=13 + G02=14 + Cont008=18, 4-slot runtime labelizer). */",
         f'#define PB_DESIGN "{PB_DESIGN}"',
         '#define PB_LIB "appFw.so"',
         f"#define PB_N_S0 {len(pb_s0)}",
@@ -731,8 +836,10 @@ def build_pb_part():
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
-        "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
+        "-mno-outline-atomics", "-mgeneral-regs-only", "-std=gnu11", "-Oz",
+        "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
+        "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
@@ -753,7 +860,7 @@ def build_pb_part():
 
 
 def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_ptr, rel_ptrs):
-    """Verify ZERO write/guard overlaps between MP & PB parts AND against EVERY Wave 14 + Wave 15 + Wave 15.1 appFw.so header!"""
+    """Verify ZERO write/guard overlaps between MP & PB parts AND against EVERY peer appFw.so header!"""
     mp_w = set()
     for va, ob, _ in mp_lm_w + mp_ld_w:
         mp_w.update(range(va, va + len(ob)))
@@ -776,19 +883,22 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
                 ours_guard[b] = f"pb_guard@0x{va:x}"
 
     scanned = 0
+    seen_files = set()
     collisions = []
     scan_dirs = [HELPER, KIT_HELPER, HELPER_PP, KIT_PP]
-    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*"):
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*", "wave28_*"):
         for d in sorted(MOD_ROOT.glob(pat)):
-            if d.is_dir():
+            if d.is_dir() and d.name != "wave28_clab_fix":
                 scan_dirs.append(d)
     skip_names = {f"expected_mp_{MP_DESIGN}.h", f"expected_pb_{PB_DESIGN}.h"}
     for pdir in scan_dirs:
         if not pdir.is_dir():
             continue
         for hp in sorted(pdir.rglob("expected_*.h")):
-            if hp.name in skip_names:
+            rp = hp.resolve()
+            if rp in seen_files or hp.name in skip_names:
                 continue
+            seen_files.add(rp)
             txt = hp.read_text(encoding="utf-8", errors="replace")
             if '"appFw.so"' not in txt:
                 continue
@@ -797,7 +907,7 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
                 am = re.search(rf"\b{arr}\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
                 if not am:
                     continue
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\{", am.group(1)):
+                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*\{", am.group(1)):
                     va, ln, kd = int(m.group(1), 0), int(m.group(2)), int(m.group(3))
                     for b in range(va, va + ln):
                         if b in ours_write:
@@ -808,14 +918,14 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
                             break
             pm = re.search(r"\bpb_ptr\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
             if pm:
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,", pm.group(1)):
+                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,", pm.group(1)):
                     va = int(m.group(1), 16)
                     for b in range(va, va + 8):
                         if b in ours_write or b in ours_guard:
                             collisions.append((f"{pdir.name}/{hp.name}", f"pb_ptr 0x{va:x}", ours_write.get(b, ours_guard.get(b))))
                             break
     assert not collisions, f"COLLISIONS DETECTED: {collisions}"
-    print(f"CROSS-MODULE COLLISION AUDIT PASSED: 0 collisions across {scanned} Wave 14 + Wave 15 + Wave 15.1 appFw.so headers!")
+    print(f"CROSS-MODULE COLLISION AUDIT PASSED: 0 collisions across {scanned} peer appFw.so headers!")
 
 
 def run_c2_selftests(all_pins):
@@ -842,7 +952,7 @@ def run_c2_selftests(all_pins):
 def main():
     for d in (OUT_DIR, OUT_C2, OUT_PP, OUT_H, OUT_DES):
         d.mkdir(parents=True, exist_ok=True)
-    print("=== 1. Verify Ver. 2.01 Cinema Lab surfaces & Wave 15.1 fix sites against real unpacked firmware ===")
+    print("=== 1. Verify Ver. 2.01 Cinema Lab two-group surfaces (G01=13, G02=14, Cont008=18) against real firmware ===")
     verify_ver201_truth()
 
     print("\n=== 2. Compile & run host C unit tests (test_cinema_lab_v1.c) ===")
@@ -855,19 +965,21 @@ def main():
     print("\n=== 3. Build Part A: cinema_lab_c2_v1 (MP L19/20, 0 B RX cave, 0 .rela.dyn) ===")
     mp_pins, lm_g, lm_w, ld_g, ld_w = build_mp_part()
 
-    print("\n=== 4. Build Part B: cinema_lab_label_c2_v1 (L36/37/38, 28 ASLR pointers + PIC labelizer) ===")
+    print("\n=== 4. Build Part B: cinema_lab_label_c2_v1 (L36/37/38, 47 ASLR pointers + 4-slot PIC labelizer) ===")
     pb_pins, pb_s0, pb_ds, pb_ptr, rel_ptrs = build_pb_part()
 
-    print("\n=== 5. Full Cross-Module Collision Audit (MP + PB vs ALL Wave 14 + Wave 15 + Wave 15.1 headers) ===")
+    print("\n=== 5. Full Cross-Module Collision Audit (MP + PB vs ALL peer appFw.so headers) ===")
     audit_all_collisions(lm_g, lm_w, ld_g, ld_w, pb_s0, pb_ds, pb_ptr, rel_ptrs)
 
     meta = {
         "mp_design": MP_DESIGN,
         "pb_design": PB_DESIGN,
-        "wave": "27",
+        "wave": "28",
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
         "nvram_writes": 0,
         "rx_cave_bytes": 0,
+        "max_group_items_hard_cap": MAX_GROUP_ITEMS_HARD,
+        "max_container_children_hard_cap": MAX_CONT_CHILDREN_HARD,
         "apply_order": [f"L19 {MP_DESIGN}", f"L37 {PB_DESIGN}"],
         "putback_order": [f"L38 {PB_DESIGN}", f"L20 {MP_DESIGN}"],
         "wave151_fixes": {
@@ -878,12 +990,17 @@ def main():
             "popup_screen_scr7001_1004": {"va": hex(CONT_SCR_VA), "stock": [hex(SCR_STOCK_IQ), hex(SCR_STOCK_IQ)], "new": [hex(SCR_GENERIC_POPUP), hex(SCR_GENERIC_POPUP)]},
         },
         "surfaces": {
-            "tab0_g01": {"va": hex(TAB0_G01_VA), "gid": TAB0_G01_GID, "n_groups_va": hex(TAB0_NGROUPS_VA)},
-            "container_008": {"va": hex(CONT_VA), "icon_id": hex(CONT_ICON_ID), "scr": [hex(SCR_GENERIC_POPUP), hex(SCR_GENERIC_POPUP)], "inhibit_va": hex(CONT_INHIBIT_VA), "vis9_va": hex(CONT_VIS9_VA)},
+            "tab0_n_groups": {"va": hex(TAB0_NGROUPS_VA), "stock": 1, "new": 3},
+            "tab0_g01": {"va": hex(TAB0_G01_VA), "gid": TAB0_G01_GID, "title": "Cinema Lab: Video", "n_items": len(TAB0_G01_CHILDREN)},
+            "tab0_g02": {"va": hex(TAB0_G02_VA), "gid": TAB0_G02_GID, "title": "Cinema Lab: Tools", "n_items": len(TAB0_G02_CHILDREN)},
+            "container_008": {"va": hex(CONT_VA), "icon_id": hex(CONT_ICON_ID), "scr": [hex(SCR_GENERIC_POPUP), hex(SCR_GENERIC_POPUP)], "inhibit_va": hex(CONT_INHIBIT_VA), "vis9_va": hex(CONT_VIS9_VA), "nk": len(CONT_CHILDREN)},
             "fn_slot0": hex(FN_SLOT0_VA),
             "ck_slot0": hex(CK_SLOT0_VA),
             "main_desc23": {"va": hex(DESC23_VA), "stills": [1, 20], "movie": [2, 18]},
         },
+        "tab0_g01_children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in TAB0_G01_CHILDREN],
+        "tab0_g02_children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in TAB0_G02_CHILDREN],
+        "container_008_children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in CONT_CHILDREN],
         "children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in CINEMA_LAB_CHILDREN],
     }
     (OUT_DES / f"{MP_DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -896,7 +1013,7 @@ def main():
         all_pins[(lv, PB_DESIGN)] = v
     run_c2_selftests(all_pins)
 
-    print("\n=== SUMMARY PINS (cinema_lab Wave 15.1) ===")
+    print("\n=== SUMMARY PINS (cinema_lab Wave 28) ===")
     for (lv, des), (sha, sz) in sorted(all_pins.items()):
         print(f'    ({lv}, "{des}"): "{sha}",  # {sz} B')
 

@@ -4,22 +4,22 @@
  *
  * Derived directly from silicon-proven `readcheck_avdec_og_v2.c` with exact CT6 Level 19/20 wire contract:
  *   - Verifies CTR_EL0.L1Ip >= 2 (PIPT or VIPT I-cache).
- *   - Maps ALL 3 av-cam.bin code pages (`0x000000`, `0x082000`, `0x083000`) at user VAs aligned
- *     mod 2 MB (MP_AV_ALIGN) to (MP_AV_KVA + page) so VIPT `ic ivau` targets exact kernel indices.
+ *   - Maps ALL 4 av-cam.bin pages (`0x089000` cave, `0x46B000` BTAB mailbox, `0x082000` Send, `0x083000` Open)
+ *     at user VAs aligned mod 2 MB (MP_AV_ALIGN) to (MP_AV_KVA + page) so VIPT `ic ivau` targets exact kernel indices.
  *   - Verifies EVERY guard and EVERY site in both user mapping AND kernel view (`pread64(/dev/mem)`)
  *     + `libmpr.so` ELF header guard BEFORE writing a single byte.
- *   - Pre-write `dc cvau; dsb ish; ic ivau; dsb ish; isb` probe on all 3 pages BEFORE any write.
+ *   - Pre-write `dc cvau; dsb ish; ic ivau; dsb ish; isb` probe on code pages BEFORE any write.
  *   - Safe Hot-Patch Ordering:
  *       * Level 19 (Apply):
- *           1) Write cave code (`0x000200..`) & zero-init/stamp mailbox (`0x000900..0x00097F`)
- *           2) Sync I-cache on page `0x000000` (`dc cvau + dsb ish + ic ivau + dsb ish + isb`)
+ *           1) Write cave code (`0x089020..`) & stamp mailbox (`0x46BF00..0x46BF7F`)
+ *           2) Sync I-cache on page `0x089000` (`dc cvau + dsb ish + ic ivau + dsb ish + isb`)
  *           3) Atomically write 4-byte `bl` hooks @ `0x083054` & `0x082e70`
  *           4) Sync I-cache on pages `0x082000` & `0x083000`
  *       * Level 20 (Put Back):
- *           1) Clear `bt_enable = 0` @ `0x000940` & restore 4-byte hooks @ `0x083054` & `0x082e70`
+ *           1) Clear `bt_enable = 0` @ `0x46BF40` & restore 4-byte hooks @ `0x083054` & `0x082e70`
  *           2) Sync I-cache on pages `0x082000` & `0x083000`
- *           3) Drain 10 ms (`SYS_nanosleep`) so any in-flight SendLpcmPin call exits page `0x000000`
- *           4) Restore cave code & mailbox (`0x000200..0x00097F`) to exact stock `0x00` + I-cache sync
+ *           3) Drain 10 ms (`SYS_nanosleep`) so any in-flight SendLpcmPin call exits page `0x089000`
+ *           4) Restore cave code (`0x089020..`) to exact stock bytes + I-cache sync & zero mailbox (`0x46BF00..0x46BF7F`)
  *   - Full reverse-order rollback on any write/readback error.
  *   - 100% volatile RAM-only (0 NVRAM, 0 imports, 0 LSE, 0 float, DT_SONAME=libJit.so, <= 65,520 B).
  */
@@ -65,17 +65,21 @@ typedef long long          i64;
 #endif
 #define AV_PAGE     0x1000ULL
 
-/* Three distinct code pages in av-cam.bin: page 0 (cave + mbox), 0x082000 (Send), 0x083000 (Open) */
-#define N_PAGES 3u
+/* Four distinct pages in av-cam.bin: 0x089000 (cave), 0x46B000 (BTAB mbox), 0x082000 (Send), 0x083000 (Open) */
+#define N_PAGES 4u
 static const u64 AV_PAGES[N_PAGES] = {
     MP_AV_CAVE_PAGE,
+    MP_AV_MBOX_PAGE,
     MP_AV_SEND_PAGE,
     MP_AV_OPEN_PAGE,
 };
 
 _Static_assert((MP_AV_CAVE_PAGE & 0xFFFULL) == 0 &&
+               (MP_AV_MBOX_PAGE & 0xFFFULL) == 0 &&
                (MP_AV_SEND_PAGE & 0xFFFULL) == 0 &&
                (MP_AV_OPEN_PAGE & 0xFFFULL) == 0, "page aligned");
+_Static_assert(MP_AV_MBOX_OFF >= MP_AV_MBOX_PAGE &&
+               MP_AV_MBOX_OFF + 128ULL <= MP_AV_MBOX_PAGE + AV_PAGE, "mbox inside page");
 _Static_assert((MP_AV_ALIGN & (MP_AV_ALIGN - 1ULL)) == 0 &&
                (MP_AV_KVA % MP_AV_ALIGN) == 0, "alias rule");
 
@@ -572,8 +576,8 @@ static void level19_avcam_bt(void) {
     i64 fd = sys_open(TEST_ROOT "/dev/mem", F_RDWR, 0);
     if (fd < 0) { puts_("!! /dev/mem open failed "); putnum(fd); puts_("; nothing is written\n"); return; }
 
-    u64 res[N_PAGES] = { 0, 0, 0 };
-    volatile u8 *pmem[N_PAGES] = { 0, 0, 0 };
+    u64 res[N_PAGES] = { 0, 0, 0, 0 };
+    volatile u8 *pmem[N_PAGES] = { 0, 0, 0, 0 };
     for (u32 p = 0; p < N_PAGES; p++) {
         i64 m = av_map_alias_page((int)fd, AV_PAGES[p], &res[p]);
         if (m == -1) {
@@ -613,24 +617,26 @@ static void level19_avcam_bt(void) {
 
     int ok = 1;
 #if LEVEL == 19
-    /* Apply: 1) cave page 0x000000 -> sync -> 2) SendLpcmPin (0x082000) & OpenLpcmMemUnit (0x083000) hooks -> sync */
+    /* Apply: 1) cave page 0x089000 + mailbox page 0x46B000 -> sync -> 2) Send (0x082000) & Open (0x083000) hooks -> sync */
     ok = av_write_page_idx(pmem, (int)fd, 0);
-    av_sync_page_sites(pmem[0], AV_PAGES[0]);
     if (ok) ok = av_write_page_idx(pmem, (int)fd, 1);
+    av_sync_page_sites(pmem[0], AV_PAGES[0]);
     if (ok) ok = av_write_page_idx(pmem, (int)fd, 2);
-    av_sync_page_sites(pmem[1], AV_PAGES[1]);
+    if (ok) ok = av_write_page_idx(pmem, (int)fd, 3);
     av_sync_page_sites(pmem[2], AV_PAGES[2]);
+    av_sync_page_sites(pmem[3], AV_PAGES[3]);
     if (ok) puts_("instruction caches: the code sites cleaned and invalidated on every processor\n");
 #else
-    /* Put Back: 1) disarm bt_enable @ 0x000940 & restore hooks (0x082000, 0x083000) -> sync -> drain 10ms -> restore cave page 0 */
-    *(volatile u32 *)(pmem[0] + (MP_AV_MBOX_OFF + 0x40u - MP_AV_CAVE_PAGE)) = 0u;
-    ok = av_write_page_idx(pmem, (int)fd, 1);
-    if (ok) ok = av_write_page_idx(pmem, (int)fd, 2);
-    av_sync_page_sites(pmem[1], AV_PAGES[1]);
+    /* Put Back: 1) disarm bt_enable @ mbox+0x40 & restore hooks (0x082000, 0x083000) -> sync -> drain 10ms -> restore cave & zero mbox */
+    *(volatile u32 *)(pmem[1] + (MP_AV_MBOX_OFF + 0x40u - MP_AV_MBOX_PAGE)) = 0u;
+    ok = av_write_page_idx(pmem, (int)fd, 2);
+    if (ok) ok = av_write_page_idx(pmem, (int)fd, 3);
     av_sync_page_sites(pmem[2], AV_PAGES[2]);
+    av_sync_page_sites(pmem[3], AV_PAGES[3]);
     if (ok) {
         sys_sleep_ms(10u);
         ok = av_write_page_idx(pmem, (int)fd, 0);
+        if (ok) ok = av_write_page_idx(pmem, (int)fd, 1);
         av_sync_page_sites(pmem[0], AV_PAGES[0]);
         if (ok) puts_("instruction caches: the code sites cleaned and invalidated on every processor\n");
     }
@@ -643,13 +649,14 @@ static void level19_avcam_bt(void) {
 
     /* Atomic reverse rollback */
     {
-        int u1 = av_undo_page_idx(pmem, (int)fd, 2);
-        int u2 = av_undo_page_idx(pmem, (int)fd, 1);
+        int u3 = av_undo_page_idx(pmem, (int)fd, 3);
+        int u2 = av_undo_page_idx(pmem, (int)fd, 2);
+        av_sync_page_sites(pmem[3], AV_PAGES[3]);
         av_sync_page_sites(pmem[2], AV_PAGES[2]);
-        av_sync_page_sites(pmem[1], AV_PAGES[1]);
+        int u1 = av_undo_page_idx(pmem, (int)fd, 1);
         int u0 = av_undo_page_idx(pmem, (int)fd, 0);
         av_sync_page_sites(pmem[0], AV_PAGES[0]);
-        puts_((u0 && u1 && u2)
+        puts_((u0 && u1 && u2 && u3)
               ? "NOT DONE: a step failed; every site this run touched was put back\n"
               : "UNDO INCOMPLETE: main-processor memory may be partly changed; cold boot the camera before anything else\n");
     }

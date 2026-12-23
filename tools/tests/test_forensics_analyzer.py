@@ -432,6 +432,67 @@ class TestForensicsSignatures(unittest.TestCase):
             self.assertNotIn(fake_serial, serialized)
             self.assertNotIn(fake_user, serialized)
 
+    def test_16_preflight_site_and_guard_mismatch_detector(self) -> None:
+        # Case A: Real-silicon av-cam.bin LIRO Page 0 preflight refusal (`holds neither set of bytes; nothing is written`)
+        av_fail = (
+            "readcheck 1 level 19\n"
+            "euid 0\n"
+            "== file /proc/version\n"
+            "Linux version 4.9.337-scel+ (build@host) #1 SMP PREEMPT Sat Oct 11 04:09:59 JST 2025\n"
+            "== file /proc/driver/pcie/0\n"
+            "!! read failed -21\n"
+            "== level 19: apply the main-processor sites of avcam_bt_audio_c2_v1\n"
+            "CTR_EL0 0x84448004: instruction cache VIPT\n"
+            "av-cam.bin at physical 0x0401000000, 109 entries; libmpr.so mapped at 0x7f6e804000-0x7f6eae9000 r-xp, 1 entries\n"
+            "!! av site 0x0200: holds neither set of bytes; nothing is written\n"
+            "== done, bytes written before this line: 94866\n"
+        )
+        rep = FA.analyze_inputs([("CT6_20261223T142436Z_demo/avcam_bt_audio_c2_v1_readcheck_result.txt", av_fail)])
+        ids = {f["id"]: f for f in rep["findings"]}
+        self.assertEqual(rep["overall_health"], "critical")
+        self.assertIn("PREFLIGHT_SITE_MISMATCH", ids)
+        f = ids["PREFLIGHT_SITE_MISMATCH"]
+        self.assertEqual(f["severity"], "critical")
+        self.assertEqual(f["module"], "avcam_bt_audio_c2_v1")
+        self.assertEqual(f["evidence"]["site_offset"], "0x0200")
+        self.assertEqual(f["evidence"]["target_region"], "av site")
+        self.assertTrue(f["evidence"]["nothing_written"])
+        self.assertTrue(f["evidence"]["avcam_page0_liro_conflict"])
+        self.assertIn("0x0200", f["title"])
+        self.assertIn("avcam_bt_audio_c2_v1", f["title"])
+        self.assertIn("0x089020", f["remediation"])
+        # Ensure normal /proc/driver/pcie `!! read failed -21` never triggers false positives
+        self.assertEqual(len([x for x in rep["findings"] if x["id"] == "PREFLIGHT_SITE_MISMATCH"]), 1)
+
+        # Case B: Explicit `!! av guard` mismatch on non-Page-0 offset
+        guard_fail = (
+            "readcheck 1 level 19\n"
+            "== level 19: apply the main-processor sites of avcam_aspect_compat_c2_v1\n"
+            "!! av guard 0x23c678: is not as in the file; nothing is written\n"
+        )
+        rep_g = FA.analyze_text(guard_fail, "avcam_aspect_compat_c2_v1_readcheck_result.txt")
+        ids_g = {x["id"]: x for x in rep_g["findings"]}
+        self.assertEqual(rep_g["overall_health"], "critical")
+        self.assertIn("PREFLIGHT_SITE_MISMATCH", ids_g)
+        fg = ids_g["PREFLIGHT_SITE_MISMATCH"]
+        self.assertEqual(fg["module"], "avcam_aspect_compat_c2_v1")
+        self.assertEqual(fg["evidence"]["site_offset"], "0x23c678")
+        self.assertEqual(fg["evidence"]["target_region"], "av guard")
+        self.assertFalse(fg["evidence"]["avcam_page0_liro_conflict"])
+        self.assertIn("Ver. 2.01", fg["remediation"])
+
+        # Case C: Healthy readcheck with only benign /proc/driver/pcie `!! read failed -21` -> 0 false positives!
+        healthy_rc = (
+            "readcheck 1 level 19\n"
+            "== file /proc/driver/pcie/0\n"
+            "!! read failed -21\n"
+            "== level 19: apply the main-processor sites of avcam_bt_audio_c2_v1\n"
+            "checks passed: every guard is as in the file\n"
+            "DONE: every site holds the target bytes (apply)\n"
+        )
+        rep_ok = FA.analyze_text(healthy_rc, "avcam_bt_audio_c2_v1_readcheck_result.txt")
+        self.assertNotIn("PREFLIGHT_SITE_MISMATCH", {x["id"] for x in rep_ok["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

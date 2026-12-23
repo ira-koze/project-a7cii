@@ -72,85 +72,89 @@ if proxy_bin.is_file():
             raise AssertionError(f"Unexpected {ins.mnemonic.upper()} at 0x{ins.address:x}: {ins.op_str}")
     print(f"PASS: {ext_calls} external branches verified, 0 ADRP/ADR instructions, 100% self-contained cave!\n")
 
-# 2. Run ALL Wave 27 one-session selftests (modes + Gate 2F + FF 4K 60p + --imola-master + --bt-mic + --lab-og30p-4k + --lab-scope30p-12b + motion_lab + opt-outs)
+# 2. Run ALL Wave 28 one-session selftests (modes + Gate 2F + FF 4K 60p + --imola-master + --bt-mic + --lab-og1080-120p + --lab-og30p-4k + --lab-scope30p-12b + motion_lab + raw_stack + opt-outs)
 modes = [
-    (["--mode", "multi"], 50),
-    (["--mode", "multi", "--pal"], 51),
-    (["--mode", "multi", "--pal", "--tune-grain"], 52),
-    (["--mode", "multi", "--pal", "--imola-master", "--bt-mic"], 54),
-    (["--mode", "multi", "--hevc30"], 51),
-    (["--mode", "multi", "--pal", "--hevc25"], 52),
-    (["--mode", "multi", "--lab-ff60p-2f"], 51),
-    (["--mode", "multi", "--lab-ff60p-2f", "--tune-grain"], 52),
-    (["--mode", "multi", "--lab-ff60p-2f", "--imola-master"], 52),
-    (["--mode", "multi", "--lab-ff60p-2f", "--imola-master", "--bt-mic"], 54),
-    (["--mode", "multi", "--lab-ff60p-2f", "--no-wake-heal"], 50),
-    (["--mode", "multi", "--lab-ff60p-2f", "--af-spot", "--no-wake-heal"], 53),
-    (["--mode", "multi", "--pal", "--af-spot", "--no-wake-heal"], 53),
-    (["--mode", "multi", "--af-spot"], 53),
-    (["--mode", "multi", "--lab-ff60p-2e"], 50),
-    (["--mode", "multi", "--lab-ff60p-2d"], 50),
-    (["--mode", "multi", "--lab-ff60p-2d-4336"], 50),
-    (["--mode", "multi", "--lab-ff60p"], 50),
-    (["--mode", "multi", "--lab-ff60p-og32"], 50),
-    (["--mode", "multi", "--lab-ff60p", "--lab-ff60p-og32"], 50),
-    (["--mode", "multi", "--lab-ff60p-baseline"], 50),
-    (["--mode", "multi", "--pal", "--lab-pal50-ff"], 50),
-    (["--mode", "multi", "--no-ff60p"], 48),
-    (["--mode", "multi", "--no-play-cinema"], 48),
-    (["--mode", "multi", "--no-motion-lab"], 49),
-    (["--mode", "multi", "--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live", "--no-motion-lab"], 46),
-    (["--mode", "multi", "--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock", "--no-precap-timeshift", "--no-evf-debounce"], 44),
-    (["--mode", "4k"], 47),
-    (["--mode", "4k", "--pro-bitrate"], 48),
-    (["--mode", "4k", "--hevc30", "--pro-bitrate"], 49),
-    (["--mode", "4k", "--pal", "--hevc25", "--pro-bitrate"], 49),
-    (["--mode", "5.7k"], 47),
-    (["--mode", "5.7k", "--si-hevc"], 48),
-    (["--mode", "5.7k", "--pal"], 47),
-    (["--mode", "6.9k"], 47),
-    (["--mode", "6.1k", "--hevc25"], 48),
-    (["--mode", "6.5k"], 47),
-    (["--mode", "5.7k-4x3"], 47),
-    (["--mode", "menus-only"], 39),
-    (["--mode", "menus-only", "--tune-grain"], 40),
-    (["--mode", "menus-only", "--imola-master", "--bt-mic"], 42),
-    (["--mode", "menus-only", "--no-pixel-shift"], 38),
-    (["--mode", "menus-only", "--no-ff60p"], 37),
-    (["--mode", "menus-only", "--highfps-scope"], 43),
-    (["--mode", "menus-only", "--highfps-scope", "--pro-bitrate"], 44),
-    (["--mode", "menus-only", "--highfps-scope", "--no-play-cinema"], 41),
-    (["--mode", "menus-only", "--highfps-scope", "--no-play2560"], 39),
-    (["--mode", "menus-only", "--lab-scope120p"], 43),
-    (["--mode", "menus-only", "--lab-scope120p", "--pal"], 43),
-    (["--mode", "menus-only", "--lab-scope120p", "--pro-bitrate"], 44),
-    (["--mode", "menus-only", "--lab-scope120p", "--no-play-cinema"], 41),
-    (["--mode", "menus-only", "--lab-scope120p", "--no-play2560"], 39),
-    (["--mode", "menus-only", "--lab-og1080-hfr"], 43),
-    (["--mode", "menus-only", "--lab-og1080-hfr", "--pal"], 43),
-    (["--mode", "menus-only", "--lab-gate3-pal50", "--pal"], 43),
-    (["--mode", "menus-only", "--lab-og30p-4k"], 43),
-    (["--mode", "menus-only", "--lab-scope30p-12b"], 43),
-    (["--mode", "menus-only", "--lab-ff60p-2f"], 39),
-    (["--mode", "menus-only", "--lab-ff60p-2e"], 39),
-    (["--mode", "menus-only", "--lab-ff60p-2d"], 39),
-    (["--mode", "menus-only", "--lab-ff60p-2d-4336"], 39),
-    (["--mode", "menus-only", "--lab-ff60p"], 39),
-    (["--mode", "menus-only", "--lab-ff60p-baseline"], 39),
-    (["--mode", "menus-only", "--pro-bitrate"], 40),
-    (["--mode", "menus-only", "--hevc30", "--pro-bitrate"], 41),
-    (["--mode", "menus-only", "--precap", "--no-sleepers"], 39),
+    (["--mode", "multi"], 51),
+    (["--mode", "multi", "--pal"], 52),
+    (["--mode", "multi", "--pal", "--tune-grain"], 53),
+    (["--mode", "multi", "--pal", "--imola-master", "--bt-mic"], 55),
+    (["--mode", "multi", "--hevc30"], 52),
+    (["--mode", "multi", "--pal", "--hevc25"], 53),
+    (["--mode", "multi", "--lab-ff60p-2f"], 52),
+    (["--mode", "multi", "--lab-ff60p-2f", "--no-raw-stack"], 51),
+    (["--mode", "multi", "--lab-ff60p-2f", "--tune-grain"], 53),
+    (["--mode", "multi", "--lab-ff60p-2f", "--imola-master"], 53),
+    (["--mode", "multi", "--lab-ff60p-2f", "--imola-master", "--bt-mic"], 55),
+    (["--mode", "multi", "--lab-ff60p-2f", "--no-wake-heal"], 51),
+    (["--mode", "multi", "--lab-ff60p-2f", "--af-spot", "--no-wake-heal"], 54),
+    (["--mode", "multi", "--pal", "--af-spot", "--no-wake-heal"], 54),
+    (["--mode", "multi", "--af-spot"], 54),
+    (["--mode", "multi", "--lab-ff60p-2e"], 51),
+    (["--mode", "multi", "--lab-ff60p-2d"], 51),
+    (["--mode", "multi", "--lab-ff60p-2d-4336"], 51),
+    (["--mode", "multi", "--lab-ff60p"], 51),
+    (["--mode", "multi", "--lab-ff60p-og32"], 51),
+    (["--mode", "multi", "--lab-ff60p", "--lab-ff60p-og32"], 51),
+    (["--mode", "multi", "--lab-ff60p-baseline"], 51),
+    (["--mode", "multi", "--pal", "--lab-pal50-ff"], 51),
+    (["--mode", "multi", "--no-ff60p"], 49),
+    (["--mode", "multi", "--no-play-cinema"], 49),
+    (["--mode", "multi", "--no-motion-lab"], 50),
+    (["--mode", "multi", "--no-raw-stack"], 50),
+    (["--mode", "multi", "--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live", "--no-motion-lab", "--no-raw-stack"], 46),
+    (["--mode", "multi", "--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock", "--no-precap-timeshift", "--no-evf-debounce"], 45),
+    (["--mode", "4k"], 48),
+    (["--mode", "4k", "--pro-bitrate"], 49),
+    (["--mode", "4k", "--hevc30", "--pro-bitrate"], 50),
+    (["--mode", "4k", "--pal", "--hevc25", "--pro-bitrate"], 50),
+    (["--mode", "5.7k"], 48),
+    (["--mode", "5.7k", "--si-hevc"], 49),
+    (["--mode", "5.7k", "--pal"], 48),
+    (["--mode", "6.9k"], 48),
+    (["--mode", "6.1k", "--hevc25"], 49),
+    (["--mode", "6.5k"], 48),
+    (["--mode", "5.7k-4x3"], 48),
+    (["--mode", "menus-only"], 40),
+    (["--mode", "menus-only", "--tune-grain"], 41),
+    (["--mode", "menus-only", "--imola-master", "--bt-mic"], 43),
+    (["--mode", "menus-only", "--no-pixel-shift"], 39),
+    (["--mode", "menus-only", "--no-ff60p"], 38),
+    (["--mode", "menus-only", "--highfps-scope"], 44),
+    (["--mode", "menus-only", "--highfps-scope", "--pro-bitrate"], 45),
+    (["--mode", "menus-only", "--highfps-scope", "--no-play-cinema"], 42),
+    (["--mode", "menus-only", "--highfps-scope", "--no-play2560"], 40),
+    (["--mode", "menus-only", "--lab-scope120p"], 44),
+    (["--mode", "menus-only", "--lab-scope120p", "--pal"], 44),
+    (["--mode", "menus-only", "--lab-scope120p", "--pro-bitrate"], 45),
+    (["--mode", "menus-only", "--lab-scope120p", "--no-play-cinema"], 42),
+    (["--mode", "menus-only", "--lab-scope120p", "--no-play2560"], 40),
+    (["--mode", "menus-only", "--lab-og1080-hfr"], 44),
+    (["--mode", "menus-only", "--lab-og1080-hfr", "--pal"], 44),
+    (["--mode", "menus-only", "--lab-og1080-120p"], 44),
+    (["--mode", "menus-only", "--lab-og1080-120p", "--pal"], 44),
+    (["--mode", "menus-only", "--lab-gate3-pal50", "--pal"], 44),
+    (["--mode", "menus-only", "--lab-og30p-4k"], 44),
+    (["--mode", "menus-only", "--lab-scope30p-12b"], 44),
+    (["--mode", "menus-only", "--lab-ff60p-2f"], 40),
+    (["--mode", "menus-only", "--lab-ff60p-2e"], 40),
+    (["--mode", "menus-only", "--lab-ff60p-2d"], 40),
+    (["--mode", "menus-only", "--lab-ff60p-2d-4336"], 40),
+    (["--mode", "menus-only", "--lab-ff60p"], 40),
+    (["--mode", "menus-only", "--lab-ff60p-baseline"], 40),
+    (["--mode", "menus-only", "--pro-bitrate"], 41),
+    (["--mode", "menus-only", "--hevc30", "--pro-bitrate"], 42),
+    (["--mode", "menus-only", "--precap", "--no-sleepers"], 40),
     (["--mode", "shutter-only"], 1),
-    (["--mode", "menus-only", "--no-dsq"], 37),
-    (["--mode", "menus-only", "--no-focusmap-og"], 38),
-    (["--mode", "menus-only", "--no-markers-og"], 38),
-    (["--mode", "multi", "--no-focusmap-og"], 49),
-    (["--mode", "multi", "--no-markers-og"], 49),
-    (["--mode", "multi", "--no-cinema-lab"], 48),
-    (["--mode", "multi", "--no-frame-guides", "--no-mlut-ram", "--no-focus-rack", "--no-cinema-lab", "--no-film-recipes"], 44),
-    (["--mode", "multi", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx"], 44),
-    (["--mode", "4k", "--no-xpan"], 45),
-    (["--mode", "multi", "--pal", "--no-film-rolls", "--no-stills-fx"], 49),
+    (["--mode", "menus-only", "--no-dsq"], 38),
+    (["--mode", "menus-only", "--no-focusmap-og"], 39),
+    (["--mode", "menus-only", "--no-markers-og"], 39),
+    (["--mode", "multi", "--no-focusmap-og"], 50),
+    (["--mode", "multi", "--no-markers-og"], 50),
+    (["--mode", "multi", "--no-cinema-lab"], 49),
+    (["--mode", "multi", "--no-frame-guides", "--no-mlut-ram", "--no-focus-rack", "--no-cinema-lab", "--no-film-recipes"], 45),
+    (["--mode", "multi", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx"], 45),
+    (["--mode", "4k", "--no-xpan"], 46),
+    (["--mode", "multi", "--pal", "--no-film-rolls", "--no-stills-fx"], 50),
 ]
 env = dict(os.environ)
 env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -171,6 +175,8 @@ for m, expected_steps in modes:
         assert "scope120p_cp_c2_v1" in r.stdout and "scope120p_file_c2_v1" in r.stdout and "ff60p_menu_c2_v1" not in r.stdout, f"Expected scope120p_cp+file for {m}"
     elif "--lab-og1080-hfr" in m:
         assert "og1080_hfr_cp_c2_v1" in r.stdout and "og1080_hfr_file_c2_v1" in r.stdout and "ff60p_menu_c2_v1" not in r.stdout, f"Expected og1080_hfr_cp+file for {m}"
+    elif "--lab-og1080-120p" in m:
+        assert "og1080_120p_cp_c2_v1" in r.stdout and "og1080_120p_file_c2_v1" in r.stdout and "ff60p_menu_c2_v1" not in r.stdout, f"Expected og1080_120p_cp+file for {m}"
     elif "--lab-gate3-pal50" in m:
         assert "gate3_pal50_12b_cp_c2_v1" in r.stdout and "gate3_pal50_12b_file_c2_v1" in r.stdout and "ff60p_menu_c2_v1" not in r.stdout, f"Expected gate3_pal50_12b_cp+file for {m}"
     elif "--lab-og30p-4k" in m:
@@ -265,6 +271,13 @@ bad_combos = [
     ["--mode", "menus-only", "--lab-og30p-4k", "--lab-scope30p-12b"],
     ["--mode", "menus-only", "--lab-og30p-4k", "--lab-ff60p-2f"],
     ["--mode", "menus-only", "--lab-scope30p-12b", "--lab-scope120p"],
+    ["--mode", "multi", "--lab-og1080-120p"],
+    ["--mode", "4k", "--lab-og1080-120p"],
+    ["--mode", "shutter-only", "--lab-og1080-120p"],
+    ["--mode", "menus-only", "--lab-og1080-120p", "--lab-scope120p"],
+    ["--mode", "menus-only", "--lab-og1080-120p", "--lab-og1080-hfr"],
+    ["--mode", "menus-only", "--lab-og1080-120p", "--lab-ff60p-2f"],
+    ["--mode", "menus-only", "--lab-og1080-120p", "--highfps-scope"],
 ]
 print(f"\n=== 3. Verifying {len(bad_combos)} Wave 19 CLI conflict guards ===")
 for m in bad_combos:
@@ -277,10 +290,10 @@ for m in bad_combos:
 print("\n=== 4. Verifying Wave 19 non-fatal dependency & CP-oracle deprecation warnings ===")
 wm = ["--mode", "menus-only", "--no-fx3", "--no-main-ctrl", "--selftest"]
 r = subprocess.run([str(PY), "-B", str(LAUNCHER), *wm], capture_output=True, text=True, env=env)
-assert r.returncode == 0 and "WARNING: --no-fx3 without --no-film-rolls" in r.stderr and "ALL 37 STEPS PASSED" in r.stdout, r.stderr + r.stdout
+assert r.returncode == 0 and "WARNING: --no-fx3 without --no-film-rolls" in r.stderr and "ALL 38 STEPS PASSED" in r.stdout, r.stderr + r.stdout
 r2 = subprocess.run([str(PY), "-B", str(LAUNCHER), *wm[:-1], "--no-film-rolls", "--selftest"], capture_output=True, text=True, env=env)
-assert r2.returncode == 0 and "WARNING" not in r2.stderr and "ALL 36 STEPS PASSED" in r2.stdout, r2.stderr + r2.stdout
-print("  WARN OK  --no-fx3 (film rolls on) -> warning + 37 steps; with --no-film-rolls -> silent + 36 steps")
+assert r2.returncode == 0 and "WARNING" not in r2.stderr and "ALL 37 STEPS PASSED" in r2.stdout, r2.stderr + r2.stdout
+print("  WARN OK  --no-fx3 (film rolls on) -> warning + 38 steps; with --no-film-rolls -> silent + 37 steps")
 
 r_2d = subprocess.run([str(PY), "-B", str(LAUNCHER), "--mode", "multi", "--lab-ff60p-2d"], capture_output=True, text=True, env=env)
 assert r_2d.returncode == 0 and "DEPRECATED" in r_2d.stderr and "--lab-ff60p-2e" in r_2d.stderr, r_2d.stderr + r_2d.stdout
@@ -320,6 +333,7 @@ tele = [
     "og_menu_pal_c2_v1",
     "pixel_shift_c2_v1",
     "precap_timeshift_c2_v1",
+    "raw_stack_c2_v1",
     "scope_osd_c2_v1",
     "stills_fx_c2_v1",
     "xpan_stills_c2_v1",
@@ -330,8 +344,8 @@ for d in tele:
     print(f"  PASS --telemetry {d:24s} --selftest (Level 36 read-only)")
 for extra in ([], ["--pal"]):
     r = subprocess.run([str(PY), "-B", str(LAUNCHER), "--telemetry", "all", *extra, "--selftest"], capture_output=True, text=True, env=env)
-    assert r.returncode == 0 and "ALL 22 LEVEL-36 TELEMETRY STEPS PASSED ONE-SESSION SELFTEST" in r.stdout, f"telemetry all {extra}: {r.stdout[-400:]}\n{r.stderr[-400:]}"
+    assert r.returncode == 0 and "ALL 23 LEVEL-36 TELEMETRY STEPS PASSED ONE-SESSION SELFTEST" in r.stdout, f"telemetry all {extra}: {r.stdout[-400:]}\n{r.stderr[-400:]}"
     tag = "all --pal" if extra else "all"
-    print(f"  PASS --telemetry {tag:24s} --selftest (22/22 Level 36 one-session read-only)")
+    print(f"  PASS --telemetry {tag:24s} --selftest (23/23 Level 36 one-session read-only)")
 
 print(f"\nALL {len(modes)} SUITE PROFILES + {len(bad_combos)} CONFLICT GUARDS + 6 WARNING CHECKS + {len(tele) + 2} L36 TELEMETRY SELFTESTS PASSED!")

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v2)
+   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v28.0)
    Clean-room static CSS · Zero external frameworks · WCAG AA contrast verified
    ========================================================================== */
 
@@ -499,8 +499,12 @@ p {
   transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.btn:active {
-  transform: scale(0.98);
+.btn:active,
+.pill-btn:active,
+.glance-tab:active,
+.monitor__tab:active,
+.cmd-box__copy:active {
+  transform: scale(0.97);
 }
 
 .btn--primary {
@@ -549,7 +553,7 @@ p {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-muted);
-  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  transition: transform 140ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
 .pill-btn:hover {
@@ -968,8 +972,10 @@ p {
   transition: transform 320ms var(--ease-out);
 }
 
-.gallery-card__trigger:hover .gallery-card__img {
-  transform: scale(1.02);
+@media (hover: hover) and (pointer: fine) {
+  .gallery-card__trigger:hover .gallery-card__img {
+    transform: scale(1.02);
+  }
 }
 
 .gallery-card__zoom {
@@ -1833,9 +1839,11 @@ p {
   transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out);
 }
 
-.credit-card:hover {
-  border-color: var(--accent-border);
-  transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) {
+  .credit-card:hover {
+    border-color: var(--accent-border);
+    transform: translateY(-2px);
+  }
 }
 
 .credit-card__top {
@@ -2048,6 +2056,421 @@ p {
     align-items: center;
     justify-content: space-between;
     padding: 36px 40px;
+  }
+}
+
+/* ==========================================================================
+   Wave 28 Polish: At-a-Glance Tabs, Live Search, Wipe Comparison & 3-Step Strip
+   ========================================================================== */
+.glance-shell {
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.glance-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--bg-elev);
+  scrollbar-width: none;
+}
+
+.glance-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.glance-tab {
+  position: relative;
+  flex: none;
+  border: 0;
+  background: transparent;
+  padding: 15px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  transition: color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.glance-tab:hover {
+  color: var(--ink-strong);
+}
+
+.glance-tab[aria-selected="true"] {
+  color: var(--ink-strong);
+}
+
+.glance-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0 10px;
+  border-block-end: 2.5px solid var(--accent);
+  border-radius: 2px;
+}
+
+.glance-panels {
+  padding: 20px 24px 22px;
+}
+
+.glance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.glance-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.glance-row:first-child {
+  padding-top: 2px;
+}
+
+.glance-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+
+.glance-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.glance-row__copy strong {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.glance-row__copy span {
+  font-size: 14px;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+.glance-foot {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.glance-foot__note {
+  font-size: 13px;
+  color: var(--ink-subtle);
+}
+
+.glance-jump {
+  border: 1px solid var(--ring);
+  background: var(--bg-elev);
+  color: var(--ink-strong);
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.glance-jump:hover {
+  border-color: var(--accent-border);
+  background: var(--surface-2);
+}
+
+/* Instant Capability Search Bar */
+.cap-controls__row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.search-field {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+.search-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 15px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--ring);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font-size: 13.5px;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.search-input::placeholder {
+  color: var(--ink-subtle);
+}
+
+.search-input:focus {
+  border-color: var(--accent-border);
+  background: var(--bg-elev);
+}
+
+.search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear:hover {
+  color: var(--ink-strong);
+}
+
+.cap-empty {
+  padding: 36px 24px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ring);
+  background: var(--surface);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+  color: var(--ink-muted);
+}
+
+.hood__img {
+  border-radius: 10px;
+  border: 1px solid var(--ring);
+  margin-top: 4px;
+}
+
+/* Interactive Before/After Wipe Comparison Widget */
+.compare-card {
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-xl);
+  padding: 22px;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.compare-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.compare-card__title {
+  font-size: 18.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.compare-card__sub {
+  font-size: 13.5px;
+  color: var(--ink-muted);
+  margin-top: 4px;
+}
+
+.compare-stage {
+  position: relative;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #050608;
+  border: 1px solid var(--ring);
+  user-select: none;
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+
+.compare-stage__before {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 50% 0 0);
+  pointer-events: none;
+}
+
+.compare-stage__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.compare-badge {
+  position: absolute;
+  top: 12px;
+  z-index: 3;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: rgba(12, 13, 16, 0.84);
+  color: #f3f1ec;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 11.5px;
+  font-weight: 600;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+}
+
+.compare-badge--left {
+  left: 12px;
+}
+
+.compare-badge--right {
+  right: 12px;
+}
+
+.compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.7);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.compare-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #12141a;
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.compare-range {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.compare-stage:has(.compare-range:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 3-Step Visual Install Strip */
+.install-strip {
+  list-style: none;
+  margin: 0 0 24px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.install-strip__step {
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.install-strip__num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent-text);
+}
+
+.install-strip__title {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.install-strip__cmd {
+  display: block;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  border: 1px solid var(--divider);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  .glance-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 18px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .install-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

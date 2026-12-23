@@ -157,6 +157,7 @@ W15_PB_TAIL = [
     "astro_macro_lab_c2_v1",
     "film_fx_live_c2_v1",
     "motion_lab_c2_v1",
+    "raw_stack_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -207,6 +208,11 @@ PROFILES = {
         ["og1080_hfr_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
         ["og1080_hfr_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-og1080-120p": (
+        ["og1080_120p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og1080_120p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "menus-only-pal-lab-gate3-pal50": (
         ["gate3_pal50_12b_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,

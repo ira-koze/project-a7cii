@@ -53,8 +53,8 @@ static int g_fail = 0;
 } while (0)
 
 /* ---- Mock OS layer for avcam_bt_audio_loader.c ---- */
-static u8  g_page_buf[3][0x1000];
-static u64 g_page_offs[3] = { MP_AV_CAVE_PAGE, MP_AV_SEND_PAGE, MP_AV_OPEN_PAGE };
+static u8  g_page_buf[4][0x1000];
+static u64 g_page_offs[4] = { MP_AV_CAVE_PAGE, MP_AV_MBOX_PAGE, MP_AV_SEND_PAGE, MP_AV_OPEN_PAGE };
 static u8  g_libmpr_buf[0x1000];
 static char g_result_buf[262144];
 static size_t g_result_len = 0;
@@ -68,7 +68,7 @@ static void reset_stock_pages(void) {
     memset(g_page_buf, 0, sizeof(g_page_buf));
     memset(g_libmpr_buf, 0, sizeof(g_libmpr_buf));
     for (size_t i = 0; i < sizeof(mp_av) / sizeof(mp_av[0]); i++) {
-        for (int p = 0; p < 3; p++) {
+        for (int p = 0; p < 4; p++) {
             if (mp_av[i].off >= g_page_offs[p] && mp_av[i].off + mp_av[i].len <= g_page_offs[p] + 0x1000u) {
                 memcpy(g_page_buf[p] + (mp_av[i].off - g_page_offs[p]), mp_av[i].stock, mp_av[i].len);
             }
@@ -89,7 +89,7 @@ static void apply_target_pages(void) {
     reset_stock_pages();
     for (size_t i = 0; i < sizeof(mp_av) / sizeof(mp_av[0]); i++) {
         if (mp_av[i].kind == 0) continue;
-        for (int p = 0; p < 3; p++) {
+        for (int p = 0; p < 4; p++) {
             if (mp_av[i].off >= g_page_offs[p] && mp_av[i].off + mp_av[i].len <= g_page_offs[p] + 0x1000u) {
                 memcpy(g_page_buf[p] + (mp_av[i].off - g_page_offs[p]), mp_av[i].changed, mp_av[i].len);
             }
@@ -133,7 +133,7 @@ i64 host_getdents64(int fd, void *b, u64 n) { (void)fd; (void)b; (void)n; return
 i64 host_geteuid(void) { return 0; }
 i64 host_map_page(int fd, u64 page_off, u64 *res_out, u64 *va_out) {
     (void)fd;
-    for (int p = 0; p < 3; p++) {
+    for (int p = 0; p < 4; p++) {
         if (page_off == g_page_offs[p]) {
             *res_out = (u64)(p + 1);
             *va_out  = (u64)(uintptr_t)g_page_buf[p];
@@ -152,7 +152,7 @@ int host_kview(int fd, u64 phys, u8 *out, u32 len) {
     (void)fd;
     if (phys < 0x401000000ULL) return 0;
     u64 off = phys - 0x401000000ULL;
-    for (int p = 0; p < 3; p++) {
+    for (int p = 0; p < 4; p++) {
         if (off >= g_page_offs[p] && off + len <= g_page_offs[p] + 0x1000u) {
             memcpy(out, g_page_buf[p] + (off - g_page_offs[p]), len);
             if (g_kview_corrupt_once) {
@@ -272,11 +272,11 @@ static u32 run_real_send_hook(u8 *avcam_img, u8 *sender_obj, u8 *ssau_entry,
 }
 
 static void test_real_aarch64_avcam_hook_execution(void) {
-    /* Map a 4 MB RWX synthetic av-cam.bin image (covers 0x000000..0x3fffff including 0x3321d8!) */
-    size_t img_sz = 0x400000u;
+    /* Map a 5 MB RWX synthetic av-cam.bin image (covers 0x000000..0x4fffff incl. 0x089020, 0x3321d8 & 0x46bf00!) */
+    size_t img_sz = 0x500000u;
     u8 *img = (u8 *)mmap(NULL, img_sz, PROT_READ | PROT_WRITE | PROT_EXEC,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    CHECK(img != MAP_FAILED, "mmap 4MB synthetic av-cam.bin RWX image");
+    CHECK(img != MAP_FAILED, "mmap 5MB synthetic av-cam.bin RWX image");
     if (img == MAP_FAILED) return;
     memset(img, 0, img_sz);
 
@@ -517,7 +517,7 @@ int main(int argc, char **argv) {
 
     /* Guard refusal on mutated stock byte */
     reset_stock_pages();
-    g_page_buf[1][BTAB_HOOK_SEND_OFF - MP_AV_SEND_PAGE - 4u] ^= 0xFFu;
+    g_page_buf[2][BTAB_HOOK_SEND_OFF - MP_AV_SEND_PAGE - 4u] ^= 0xFFu;
     avcam_bt_audio_run_for_test();
     CHECK(strstr(g_result_buf, "is not as in the file; nothing is written") != NULL,
           "L19 refuses on guard mismatch");
@@ -532,7 +532,7 @@ int main(int argc, char **argv) {
     apply_target_pages();
     /* Simulate live runtime mailbox written by av-cam.bin & AP before L20 put-back! */
     {
-        struct btab_mailbox *m = (struct btab_mailbox *)(g_page_buf[0] + BTAB_MBOX_OFF);
+        struct btab_mailbox *m = (struct btab_mailbox *)(g_page_buf[1] + (BTAB_MBOX_OFF - MP_AV_MBOX_PAGE));
         m->magic = BTAB_MAGIC;
         m->bt_enable = 1u;
         m->slots_injected = 777u;
@@ -546,7 +546,7 @@ int main(int argc, char **argv) {
     {
         int all_zero = 1;
         for (u32 k = 0; k < BTAB_MBOX_BYTES; k++) {
-            if (g_page_buf[0][BTAB_MBOX_OFF + k] != 0u) all_zero = 0;
+            if (g_page_buf[1][(BTAB_MBOX_OFF - MP_AV_MBOX_PAGE) + k] != 0u) all_zero = 0;
         }
         CHECK(all_zero == 1, "L20 cleanly zeroed runtime mailbox back to stock");
     }

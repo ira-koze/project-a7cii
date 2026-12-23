@@ -590,7 +590,7 @@ static void test_7_punch_in_and_rec_gate(void) {
         "Volatile MID 0x215 RAM unlocked & original saved");
     CHK(g_last_3019_mode == 2u && g_last_3019_sub == 0u && g_host_data.punch_active == 1u,
         "PID 0x3019 ON_MAG1 sent cleanly");
-    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 PUNCH-IN * 4.0X FF") == 0, "4.0x FF toast");
+    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0, "4.0x FF exit-hint toast");
 
     /* Toggle OFF */
     focus_commit(FOCUS_ALIASES[3u]);
@@ -602,7 +602,7 @@ static void test_7_punch_in_and_rec_gate(void) {
     g_apsc = 1u;
     focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_last_3019_mode == 2u && g_host_data.punch_active == 1u, "S35 ON_MAG1");
-    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 PUNCH-IN * 2.7X S35") == 0, "2.7x S35 toast");
+    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0, "2.7x S35 exit-hint toast");
     focus_commit(FOCUS_ALIASES[3u]); /* exit */
 
     /* CRITICAL SPEC SECTION 2B: Movie REC active -> MUST REFUSE PID 0x3019! */
@@ -756,8 +756,8 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
     CHK(g_host_data.ipc_3019_calls == 1u && g_last_3019_mode == 2u && g_host_data.punch_active == 1u,
         "1:1 Punch-In activated cleanly on Live View return");
     CHK(g_host_data.hud_active == 1u &&
-        strcmp((const char *)g_host_data.hud_text, "[1:1 PUNCH-IN ON]") == 0,
-        "LiveView HUD pill updated to [1:1 PUNCH-IN ON]");
+        strcmp((const char *)g_host_data.hud_text, "1:1 ON \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0,
+        "LiveView HUD pill updated to 1:1 ON · HALF-SHUTTER/C2 EXIT");
 
     /* Turn 1:1 Punch-In OFF directly in LiveView -> HUD wipes cleanly (hud_active == 0) */
     g_auto_run_worker = 1;

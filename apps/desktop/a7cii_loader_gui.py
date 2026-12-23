@@ -77,6 +77,7 @@ class A7CIILoaderApp:
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
         self.lab_scope30p_12b_var = tk.BooleanVar(value=False)
         self.lab_og1080_hfr_var = tk.BooleanVar(value=False)
+        self.lab_og1080_120p_var = tk.BooleanVar(value=False)
         self.lab_gate3_pal50_var = tk.BooleanVar(value=False)
         self.lab_scope120p_var = tk.BooleanVar(value=False)
         self.hevc25_var = tk.BooleanVar(value=False)
@@ -411,6 +412,15 @@ class A7CIILoaderApp:
         )
         self.lab_og1080_hfr_cb.pack(anchor="w", pady=1)
 
+        self.lab_og1080_120p_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-og1080-120p  (menus-only: Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p; Proxy=Off)",
+            variable=self.lab_og1080_120p_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_og1080_120p"),
+        )
+        self.lab_og1080_120p_cb.pack(anchor="w", pady=1)
+
         self.lab_gate3_pal50_cb = ttk.Checkbutton(
             tv_card,
             text="--lab-gate3-pal50  (menus-only PAL: 12-bit 50p 2.40:1; Proxy=Off)",
@@ -502,7 +512,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 35 v27.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 36 v28.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -668,6 +678,7 @@ class A7CIILoaderApp:
             lab_og30p_4k=bool(self.lab_og30p_4k_var.get()),
             lab_scope30p_12b=bool(self.lab_scope30p_12b_var.get()),
             lab_og1080_hfr=bool(self.lab_og1080_hfr_var.get()),
+            lab_og1080_120p=bool(self.lab_og1080_120p_var.get()),
             lab_gate3_pal50=bool(self.lab_gate3_pal50_var.get()),
             lab_scope120p=bool(self.lab_scope120p_var.get()),
             disabled_modules=disabled,
@@ -713,6 +724,7 @@ class A7CIILoaderApp:
             "lab_og30p_4k": self.lab_og30p_4k_var,
             "lab_scope30p_12b": self.lab_scope30p_12b_var,
             "lab_og1080_hfr": self.lab_og1080_hfr_var,
+            "lab_og1080_120p": self.lab_og1080_120p_var,
             "lab_gate3_pal50": self.lab_gate3_pal50_var,
             "lab_scope120p": self.lab_scope120p_var,
         }
@@ -720,7 +732,7 @@ class A7CIILoaderApp:
             for name, var in lab_vars.items():
                 if name != active:
                     var.set(False)
-            if active in ("lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_gate3_pal50", "lab_scope120p"):
+            if active in ("lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
                 self.mode_var.set("menus-only")
                 if active == "lab_gate3_pal50":
                     self.family_var.set("PAL")
@@ -794,6 +806,7 @@ class A7CIILoaderApp:
             self.lab_og30p_4k_var.set(False)
             self.lab_scope30p_12b_var.set(False)
             self.lab_og1080_hfr_var.set(False)
+            self.lab_og1080_120p_var.set(False)
             self.lab_gate3_pal50_var.set(False)
             self.lab_scope120p_var.set(False)
         self._refresh_plan_preview()
@@ -820,6 +833,7 @@ class A7CIILoaderApp:
         self.lab_og30p_4k_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_scope30p_12b_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_og1080_hfr_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
+        self.lab_og1080_120p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.lab_gate3_pal50_cb.configure(state="normal" if (spec.id == "menus-only" and is_pal) else "disabled")
         self.lab_scope120p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         hevc25_allowed = is_pal and spec.id not in ("6.5k", "shutter-only")
@@ -841,6 +855,7 @@ class A7CIILoaderApp:
             self.lab_og30p_4k_var.get(),
             self.lab_scope30p_12b_var.get(),
             self.lab_og1080_hfr_var.get(),
+            self.lab_og1080_120p_var.get(),
             self.lab_gate3_pal50_var.get(),
             self.lab_scope120p_var.get(),
         ))

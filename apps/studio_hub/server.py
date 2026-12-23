@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, Sequence
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -76,6 +76,32 @@ def _load_lut_lab_module() -> Any | None:
         return LLA
     except Exception:
         return None
+
+
+def _load_post_bridge_module() -> Any | None:
+    """Import apps/studio_hub/post_bridge_api.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if cand.is_dir() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+    try:
+        import post_bridge_api as PBA  # type: ignore[import-not-found]
+        return PBA
+    except Exception:
+        return None
+
+
+def _load_profile_sync_module() -> Any | None:
+    """Import tools/sd_profile_sync.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if (cand / "sd_profile_sync.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import sd_profile_sync as SPS  # type: ignore[import-not-found]
+                return SPS
+            except Exception:
+                return None
+    return None
 
 
 class TooManySubscribersError(Exception):
@@ -352,6 +378,7 @@ class StudioHubRuntime:
         tool_paths: dict[str, Path | None] | None = None,
         usb_detector: UsbDetectorFn | None = None,
         custom_runner: Callable[[str, list[str], JobState], int] | None = None,
+        profile_path: Path | None = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
         self.require_token = require_token
@@ -362,6 +389,10 @@ class StudioHubRuntime:
         self._lock = threading.Lock()
         self._jobs: dict[str, JobState] = {}
         self._active_job_id: str | None = None
+        self._profile_path: Path | None = profile_path
+        self._auto_restore_enabled: bool = False
+        self._auto_restore_cooldown_sec: float = 60.0
+        self._cached_profile: dict[str, Any] | None = None
         self._latest_png: bytes = M.render_simulated_osd_png()
         self._latest_capture_meta: dict[str, Any] = {
             "available": True,
@@ -640,7 +671,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=22,
+                total_steps=23,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -751,6 +782,135 @@ class StudioHubRuntime:
         if LLA is None:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Spectral LUT Lab module not installed."}
         return LLA.generate_lut_payload(body)
+
+    def lut_lab_preview_grid_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Spectral LUT Lab module not installed."}
+        return LLA.preview_grid_payload(body)
+
+    def post_bridge_demo_payload(self, fmt: str | None = None) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
+        return PBA.demo_payload(fmt)
+
+    def post_bridge_scan_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
+        return PBA.scan_payload(body)
+
+    def post_bridge_export_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
+        return PBA.export_payload(body)
+
+    def _effective_profile_path(self, SPS: Any) -> Path:
+        if self._profile_path is not None:
+            return self._profile_path
+        return SPS.default_host_profile_path()
+
+    def profile_status_payload(self) -> tuple[int, dict[str, Any]]:
+        SPS = _load_profile_sync_module()
+        with self._lock:
+            enabled = self._auto_restore_enabled
+            cooldown = self._auto_restore_cooldown_sec
+            cached = dict(self._cached_profile) if self._cached_profile else None
+        loaded: dict[str, Any] | None = cached
+        if loaded is None and SPS is not None:
+            ppath = self._effective_profile_path(SPS)
+            if ppath.is_file():
+                try:
+                    loaded = SPS.load_profile_file(ppath)
+                except Exception:
+                    loaded = None
+        return HTTPStatus.OK, {
+            "valid": True,
+            "app_version": M.APP_VERSION,
+            "profile_sync_available": SPS is not None,
+            "enabled": enabled,
+            "state": "armed" if enabled else "disabled",
+            "cooldown_sec": cooldown,
+            "volatile_ram_only": True,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+            "profile_present": loaded is not None,
+            "profile_name": loaded.get("profile_name") if loaded else None,
+            "studio_hub_preset": loaded.get("studio_hub_preset") if loaded else None,
+            "updated_utc": loaded.get("updated_utc") if loaded else None,
+            "integrity_sha256": loaded.get("integrity_sha256") if loaded else None,
+        }
+
+    def update_auto_restore_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'enabled' must be a boolean."}
+        cooldown = body.get("cooldown_sec", 60)
+        if isinstance(cooldown, bool) or not isinstance(cooldown, (int, float)) or not (5 <= float(cooldown) <= 3600):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'cooldown_sec' must be between 5 and 3600."}
+
+        SPS = _load_profile_sync_module()
+        saved_profile: dict[str, Any] | None = None
+        if SPS is not None:
+            raw_cfg = body.get("config")
+            preset = str(body.get("preset") or "flagship")
+            if preset not in SPS.STUDIO_HUB_PRESETS and preset != "custom":
+                preset = "custom"
+            profile_name = str(body.get("profile_name") or "studio_hub_active")
+            overrides: dict[str, Any] = {}
+            if isinstance(raw_cfg, dict):
+                overrides = {k: v for k, v in raw_cfg.items() if k in SPS.ALLOWED_CONFIG_KEYS}
+            try:
+                prof = SPS.build_profile(
+                    profile_name=profile_name,
+                    preset=preset,
+                    suite_overrides=overrides or None,
+                    cinema_lab_preferences={"auto_restore_on_usb": enabled, "cooldown_sec": int(round(float(cooldown)))},
+                )
+                if self._profile_path is not None:
+                    SPS.save_profile_file(self._profile_path, prof)
+                saved_profile = prof
+            except Exception as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+
+        with self._lock:
+            self._auto_restore_enabled = enabled
+            self._auto_restore_cooldown_sec = float(cooldown)
+            if saved_profile is not None:
+                self._cached_profile = saved_profile
+        return self.profile_status_payload()
+
+    def sync_sd_profile_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        SPS = _load_profile_sync_module()
+        if SPS is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "SD profile sync module not installed."}
+        sd_root = body.get("sd_root")
+        if not isinstance(sd_root, str) or not sd_root.strip():
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'sd_root' must be a non-empty string."}
+        ppath = self._effective_profile_path(SPS)
+        try:
+            with self._lock:
+                if self._cached_profile is not None and not ppath.is_file():
+                    SPS.save_profile_file(ppath, self._cached_profile)
+            res = SPS.sync_profiles(Path(sd_root.strip()), ppath)
+        except Exception as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+        with self._lock:
+            self._cached_profile = dict(res["profile"])
+        return HTTPStatus.OK, {
+            "valid": True,
+            "direction": res["direction"],
+            "volatile_ram_only": True,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+            "profile": res["profile"],
+        }
 
     def _exec_suite(self, job: JobState, argv: list[str], cfg: M.SuiteConfig) -> tuple[int, str | None]:
         if self.custom_runner is not None:
@@ -1124,12 +1284,30 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
                     return
 
+            if path == "/post_bridge_panel.js":
+                js_file = STATIC_DIR / "post_bridge_panel.js"
+                if js_file.is_file():
+                    self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
+                    return
+
             if path in ("/api/status", "/api/state"):
                 self._send_json(HTTPStatus.OK, runtime.status_payload())
                 return
 
             if path in ("/api/lut-lab/recipes", "/api/luts/recipes"):
                 status, data = runtime.lut_lab_recipes_payload()
+                self._send_json(status, data)
+                return
+
+            if path == "/api/post-bridge/demo":
+                qs = parse_qs(urlparse(self.path).query)
+                fmt = qs.get("format", [None])[0]
+                status, data = runtime.post_bridge_demo_payload(fmt)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/auto-restore", "/api/profile/status"):
+                status, data = runtime.profile_status_payload()
                 self._send_json(status, data)
                 return
 
@@ -1234,7 +1412,7 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
-            if path == "/api/mlut/push":
+            if path in ("/api/mlut/push", "/api/push-mlut"):
                 if not self._check_mutating_auth():
                     return
                 body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
@@ -1267,6 +1445,63 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.lut_lab_generate_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/lut-lab/preview-grid", "/api/luts/preview-grid"):
+                if not _is_loopback_origin(self.headers.get("Origin")):
+                    self._drain_request_body()
+                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.lut_lab_preview_grid_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/post-bridge/scan":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.post_bridge_scan_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/post-bridge/export":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.post_bridge_export_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/auto-restore":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.update_auto_restore_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/profile/sync-sd":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.sync_sd_profile_payload(body)
                 self._send_json(status, data)
                 return
 

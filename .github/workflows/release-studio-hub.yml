@@ -57,7 +57,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '27.0'; assert len(M.MODULE_TOGGLES) == 35; print('Module import OK:', M.APP_VERSION)"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '28.0'; assert len(M.MODULE_TOGGLES) == 36; print('Module import OK:', M.APP_VERSION)"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
@@ -70,15 +70,21 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "27.0", data'
+              '            assert data["app_version"] == "28.0", data'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
               '            assert r3.status == 200'
-              '            assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 7'
+              '            assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:'
+              '            assert r4.status == 200'
+              '            p = json.loads(r4.read().decode("utf-8"))'
+              '            assert p["volatile_ram_only"] is True and p["nand_writes"] == 0'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo", timeout=2) as r5:'
+              '            assert r5.status == 200'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
-              '            assert "v27.0" in html'
-              '        print("Live smoke test OK: v27.0")'
+              '            assert "v28.0" in html'
+              '        print("Live smoke test OK: v28.0")'
               '        break'
               '    except Exception:'
               '        time.sleep(0.25)'
@@ -145,10 +151,13 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "27.0", data
+                      assert data["app_version"] == "28.0", data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
-                  print("macOS live smoke test OK: v27.0")
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
+                      assert r4.status == 200
+                  print("macOS live smoke test OK: v28.0")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -208,10 +217,13 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "27.0", data
+                      assert data["app_version"] == "28.0", data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
-                  print("Linux live smoke test OK: v27.0")
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
+                      assert r4.status == 200
+                  print("Linux live smoke test OK: v28.0")
                   break
               except Exception:
                   time.sleep(0.25)

@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -71,10 +72,13 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             job.emit_line("ALL 2 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
             return 0
 
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.profile_path = Path(self._tmpdir.name) / "profile.json"
         self.runtime = B.BridgeRuntime(
             token="test-secret-token-value-1234567890",
             runner=stub_runner,
             usb_detector=lambda: (list(self.fake_cams), None),
+            profile_path=self.profile_path,
         )
         self.server, _ = B.create_server(host="127.0.0.1", port=0, runtime=self.runtime)
         self.port = self.server.server_address[1]
@@ -83,9 +87,11 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.block_event.set()
+        self.runtime.stop_auto_restore_loop()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
+        self._tmpdir.cleanup()
 
     def _req(
         self,
@@ -121,6 +127,10 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         for method, path in (
             ("GET", "/api/status"),
             ("GET", "/api/modes"),
+            ("GET", "/api/auto-restore"),
+            ("POST", "/api/auto-restore"),
+            ("GET", "/api/profile"),
+            ("POST", "/api/profile"),
             ("POST", "/api/jobs"),
             ("POST", "/api/plan"),
             ("GET", "/api/jobs/0123456789abcdef"),
@@ -143,18 +153,20 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(data["bridge_version"], "2.7.0")
+        self.assertEqual(data["bridge_version"], "2.8.0")
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
         self.assertEqual(data["cameras"][0]["state"], "mass_storage")
+        self.assertFalse(data["auto_restore_enabled"])
 
         status_m, modes = self._req("GET", "/api/modes")
         self.assertEqual(status_m, 200)
-        self.assertEqual(modes["app_version"], "27.0")
+        self.assertEqual(modes["app_version"], "28.0")
         self.assertEqual(modes["target_model"], "ILCE-7CM2")
         self.assertEqual(len(modes["modes"]), 9)
-        self.assertEqual(len(modes["modules"]), 35)
+        self.assertEqual(len(modes["modules"]), 36)
         self.assertTrue(any(m["key"] == "motion_lab" and m["cli_flag"] == "--no-motion-lab" for m in modes["modules"]))
+        self.assertTrue(any(m["key"] == "raw_stack" and m["cli_flag"] == "--no-raw-stack" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "film_fx_live" and m["cli_flag"] == "--no-film-fx-live" for m in modes["modules"]))
         self.assertEqual(modes["modes"][0]["id"], "multi")
         self.assertTrue(modes["modes"][0]["recommended"])
@@ -201,23 +213,23 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             ["--mode", "4k", "--hevc30", "--pro-bitrate", "--no-cinema-pro", "--no-frontier", "--no-scopes", "--selftest"],
         )
 
-    def test_wave27_plan_endpoint_counts_flags_conflicts_and_warnings(self) -> None:
-        # Flagship NTSC (--mode multi --lab-ff60p-2f): 51 steps, Wake-Heal ON
+    def test_wave28_plan_endpoint_counts_flags_conflicts_and_warnings(self) -> None:
+        # Flagship NTSC (--mode multi --lab-ff60p-2f): 52 steps, Wake-Heal ON
         st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "action": "go"})
         self.assertEqual(st, 200)
         self.assertTrue(body["valid"])
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 51)
+        self.assertEqual(body["total_steps"], 52)
         self.assertEqual(body["cli_args"], ["--mode", "multi", "--lab-ff60p-2f", "--go"])
 
-        # Flagship NTSC with --no-wake-heal: 50 steps
+        # Flagship NTSC with --no-wake-heal: 51 steps
         st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
         self.assertFalse(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 50)
+        self.assertEqual(body["total_steps"], 51)
         self.assertIn("--no-wake-heal", body["cli_args"])
 
-        # Flagship NTSC with --imola-master --bt-mic (Wake-Heal ON): 54 steps
+        # Flagship NTSC with --imola-master --bt-mic (Wake-Heal ON): 55 steps
         st, body = self._req(
             "POST",
             "/api/plan",
@@ -225,7 +237,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         )
         self.assertEqual(st, 200)
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 54)
+        self.assertEqual(body["total_steps"], 55)
         self.assertIn("--imola-master", body["cli_args"])
         self.assertIn("--bt-mic", body["cli_args"])
 
@@ -234,7 +246,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(st, 400)
         self.assertFalse(bad_imola["valid"])
 
-        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> 53 steps
+        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> 54 steps
         st, bad_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": True})
         self.assertEqual(st, 400)
         self.assertFalse(bad_af["valid"])
@@ -242,44 +254,45 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
         st, ok_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
-        self.assertEqual(ok_af["total_steps"], 53)
+        self.assertEqual(ok_af["total_steps"], 54)
         self.assertIn("--af-spot", ok_af["cli_args"])
         self.assertIn("--no-wake-heal", ok_af["cli_args"])
 
-        # Wave 27 30p Silicon Lab modes: 43 steps
+        # Wave 27/28 Silicon Lab modes: 44 steps
         st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
         self.assertEqual(st_og30, 200)
-        self.assertEqual(b_og30["total_steps"], 43)
+        self.assertEqual(b_og30["total_steps"], 44)
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 
         st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})
         self.assertEqual(st_sc30, 200)
-        self.assertEqual(b_sc30["total_steps"], 43)
+        self.assertEqual(b_sc30["total_steps"], 44)
         self.assertIn("--lab-scope30p-12b", b_sc30["cli_args"])
         self.assertTrue(any("Proxy Recording = Off" in w for w in b_sc30["warnings"]))
 
-        # Existing Silicon Lab modes: 43 steps + Proxy Recording = Off warning
+        # Wave 28 Winner A4 1080p 3:2 120p + Existing Silicon Lab modes: 44 steps + Proxy Recording = Off warning
         for lab_body in (
+            {"mode": "menus-only", "lab_og1080_120p": True, "action": "go"},
             {"mode": "menus-only", "lab_og1080_hfr": True, "action": "go"},
             {"mode": "menus-only", "pal": True, "lab_gate3_pal50": True, "action": "go"},
             {"mode": "menus-only", "lab_scope120p": True, "action": "go"},
         ):
             st_lab, b_lab = self._req("POST", "/api/plan", body=lab_body)
             self.assertEqual(st_lab, 200, msg=str(lab_body))
-            self.assertEqual(b_lab["total_steps"], 43, msg=str(lab_body))
+            self.assertEqual(b_lab["total_steps"], 44, msg=str(lab_body))
             self.assertTrue(any("Proxy Recording = Off" in w for w in b_lab["warnings"]), msg=str(lab_body))
 
-        # menus-only disabling 8 modules including film_fx_live & motion_lab: 39 - 10 = 29
+        # menus-only disabling 9 modules including film_fx_live, motion_lab & raw_stack: 40 - 11 = 29
         st, body = self._req(
             "POST",
             "/api/plan",
-            body={"mode": "menus-only", "disabled_modules": ["dsq", "focusmap_og", "markers_og", "film_rolls", "xpan", "stills_fx", "film_fx_live", "motion_lab"], "action": "go"},
+            body={"mode": "menus-only", "disabled_modules": ["dsq", "focusmap_og", "markers_og", "film_rolls", "xpan", "stills_fx", "film_fx_live", "motion_lab", "raw_stack"], "action": "go"},
         )
         self.assertEqual(st, 200)
         self.assertEqual(body["total_steps"], 29)
         self.assertEqual(
             body["cli_args"],
-            ["--mode", "menus-only", "--no-dsq", "--no-focusmap-og", "--no-markers-og", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--no-motion-lab", "--go"],
+            ["--mode", "menus-only", "--no-dsq", "--no-focusmap-og", "--no-markers-og", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--no-motion-lab", "--no-raw-stack", "--go"],
         )
 
         st, body = self._req(
@@ -552,6 +565,53 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             lan_srv.shutdown()
             lan_srv.server_close()
             lan_thr.join(timeout=2)
+
+    def test_wave28_auto_restore_and_profile_endpoints(self) -> None:
+        # Initially no profile saved -> 404
+        st0, body0 = self._req("GET", "/api/profile")
+        self.assertEqual(st0, 404)
+        self.assertNotIn(str(self.profile_path), json.dumps(body0))
+
+        # Save a valid volatile RAM profile
+        st_save, body_save = self._req(
+            "POST",
+            "/api/profile",
+            body={
+                "profile_name": "field_rig_v28",
+                "preset": "flagship",
+                "suite_config": {"imola_master": True},
+                "cinema_lab_preferences": {"auto_restore_on_usb": True, "cooldown_sec": 45},
+            },
+        )
+        self.assertEqual(st_save, 200)
+        self.assertTrue(body_save["saved"])
+        self.assertTrue(body_save["volatile_ram_only"])
+        self.assertEqual(body_save["nand_writes"], 0)
+        self.assertEqual(body_save["profile"]["profile_name"], "field_rig_v28")
+        self.assertIn("--imola-master", body_save["profile"]["cli_args_preview"])
+
+        # Reload saved profile cleanly
+        st_get, body_get = self._req("GET", "/api/profile")
+        self.assertEqual(st_get, 200)
+        self.assertEqual(body_get["profile"]["integrity_sha256"], body_save["profile"]["integrity_sha256"])
+
+        # Reject smuggled fields on /api/profile and /api/auto-restore
+        st_bad, _ = self._req("POST", "/api/profile", body={"evil": 1})
+        self.assertEqual(st_bad, 400)
+        st_bad_ar, _ = self._req("POST", "/api/auto-restore", body={"enabled": "yes"})
+        self.assertEqual(st_bad_ar, 400)
+
+        # Toggle Auto-Restore ON + update cooldown
+        st_ar1, ar1 = self._req("GET", "/api/auto-restore")
+        self.assertEqual(st_ar1, 200)
+        self.assertFalse(ar1["enabled"])
+        self.assertEqual(ar1["nand_writes"], 0)
+
+        st_ar2, ar2 = self._req("POST", "/api/auto-restore", body={"enabled": True, "cooldown_sec": 30})
+        self.assertEqual(st_ar2, 200)
+        self.assertTrue(ar2["enabled"])
+        self.assertEqual(ar2["cooldown_sec"], 30.0)
+        self.assertTrue(ar2["profile_saved"])
 
     def test_subprocess_handle_escalates_terminate_to_kill_on_timeout(self) -> None:
         class StubHungPopen:

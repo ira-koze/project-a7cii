@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v2)
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v28.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -39,7 +39,6 @@
     }
   }
 
-  /* Honor ?view=engineer query param if explicitly linked, else default to Filmmaker */
   (function initViewMode() {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -230,37 +229,300 @@
   });
 
   /* ------------------------------------------------------------------
-   * 5. Capabilities Category Tabs
+   * 4B. At a Glance — Accessible Category Tabs (Keyboard + Jump Filter)
    * ------------------------------------------------------------------ */
-  const capBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
-  const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
-  const capCount = document.getElementById("cap-count");
+  const glanceTabs = Array.prototype.slice.call(document.querySelectorAll("#glance-tablist [data-glance]"));
+  const glancePanels = {
+    video: document.getElementById("gpanel-video"),
+    color: document.getElementById("gpanel-color"),
+    monitoring: document.getElementById("gpanel-monitoring"),
+    focus: document.getElementById("gpanel-focus"),
+    ecosystem: document.getElementById("gpanel-ecosystem")
+  };
 
-  capBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      const target = btn.getAttribute("data-cap-cat");
-      let shown = 0;
-
-      capBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-
-      capCards.forEach(function (card) {
-        const match = target === "all" || card.getAttribute("data-cat") === target;
-        card.hidden = !match;
-        if (match) shown += 1;
-      });
-
-      if (capCount) {
-        capCount.textContent = shown + " of " + capCards.length + " capabilities";
+  function selectGlanceTab(key, shouldFocus) {
+    glanceTabs.forEach(function (tab) {
+      const active = tab.getAttribute("data-glance") === key;
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      tab.tabIndex = active ? 0 : -1;
+      if (active && shouldFocus) {
+        tab.focus();
       }
-      revealVisibleNow();
+      if (active && typeof tab.scrollIntoView === "function") {
+        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    Object.keys(glancePanels).forEach(function (k) {
+      const panel = glancePanels[k];
+      if (panel) panel.hidden = k !== key;
+    });
+  }
+
+  glanceTabs.forEach(function (tab, idx) {
+    tab.tabIndex = idx === 0 ? 0 : -1;
+    tab.addEventListener("click", function () {
+      selectGlanceTab(tab.getAttribute("data-glance"), false);
+    });
+    tab.addEventListener("keydown", function (e) {
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % glanceTabs.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + glanceTabs.length) % glanceTabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = glanceTabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        selectGlanceTab(glanceTabs[nextIdx].getAttribute("data-glance"), true);
+      }
     });
   });
 
   /* ------------------------------------------------------------------
-   * 6. Visual Gallery Grain Toggle & Accessible Lightbox
+   * 5. Capabilities Category Tabs + Instant Live Keyword Search
    * ------------------------------------------------------------------ */
+  const capBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
+  const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
+  const capCount = document.getElementById("cap-count");
+  const capSearch = document.getElementById("cap-search");
+  const capSearchClear = document.getElementById("cap-search-clear");
+  const capEmpty = document.getElementById("cap-empty");
+  const capResetBtn = document.getElementById("cap-reset-btn");
+
+  let activeCapCat = "all";
+  let activeCapQuery = "";
+
+  const capIndex = capCards.map(function (card) {
+    return {
+      el: card,
+      cat: card.getAttribute("data-cat") || "",
+      haystack: (card.textContent || "").toLowerCase()
+    };
+  });
+
+  function applyCapabilityFilter() {
+    const q = activeCapQuery.trim().toLowerCase();
+    const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+    let shown = 0;
+
+    capBtns.forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-cap-cat") === activeCapCat ? "true" : "false");
+    });
+
+    capIndex.forEach(function (item) {
+      const catOk = activeCapCat === "all" || item.cat === activeCapCat;
+      const queryOk =
+        terms.length === 0 ||
+        terms.every(function (t) {
+          return item.haystack.indexOf(t) !== -1;
+        });
+      const match = catOk && queryOk;
+      item.el.hidden = !match;
+      if (match) shown += 1;
+    });
+
+    if (capCount) {
+      capCount.textContent =
+        q.length > 0
+          ? shown + " of " + capCards.length + ' matching "' + activeCapQuery.trim() + '"'
+          : shown + " of " + capCards.length + " capabilities";
+    }
+    if (capSearchClear) {
+      capSearchClear.hidden = activeCapQuery.length === 0;
+    }
+    if (capEmpty) {
+      capEmpty.hidden = shown > 0;
+    }
+    revealVisibleNow();
+  }
+
+  capBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeCapCat = btn.getAttribute("data-cap-cat") || "all";
+      applyCapabilityFilter();
+    });
+  });
+
+  if (capSearch) {
+    capSearch.addEventListener("input", function () {
+      activeCapQuery = capSearch.value || "";
+      applyCapabilityFilter();
+    });
+  }
+
+  if (capSearchClear) {
+    capSearchClear.addEventListener("click", function () {
+      activeCapQuery = "";
+      if (capSearch) {
+        capSearch.value = "";
+        capSearch.focus();
+      }
+      applyCapabilityFilter();
+    });
+  }
+
+  if (capResetBtn) {
+    capResetBtn.addEventListener("click", function () {
+      activeCapCat = "all";
+      activeCapQuery = "";
+      if (capSearch) capSearch.value = "";
+      applyCapabilityFilter();
+    });
+  }
+
+  const capAllBtn = document.querySelector('[data-cap-cat="all"]');
+  if (capAllBtn) {
+    capAllBtn.textContent = "All (" + capCards.length + ")";
+  }
+  applyCapabilityFilter();
+
+  const jumpBtns = Array.prototype.slice.call(document.querySelectorAll("[data-jump-cat]"));
+  const capSection = document.getElementById("capabilities");
+  jumpBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeCapCat = btn.getAttribute("data-jump-cat") || "all";
+      activeCapQuery = "";
+      if (capSearch) capSearch.value = "";
+      applyCapabilityFilter();
+      if (capSection && typeof capSection.scrollIntoView === "function") {
+        capSection.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+      }
+    });
+  });
+
+  /* ------------------------------------------------------------------
+   * 6. Interactive Before/After Wipe Comparison + Gallery & Lightbox
+   * ------------------------------------------------------------------ */
+  const COMPARE_PAIRS = {
+    halation: {
+      title: "Live 800T Halation vs. Full-Frame Film Grain",
+      caption: "Drag the divider or use arrow keys to compare compiled AArch64 NEON full-frame 35mm grain against real-time red-orange 800T halation layered under camera HUD.",
+      leftLabel: "35mm Grain",
+      rightLabel: "Live 800T Halation",
+      beforeSrc: "assets/renders/cinema_grain_full.png",
+      beforeAlt: "Compiled full-frame 35mm film grain render",
+      afterSrc: "assets/renders/live_halation_800t_hud.png",
+      afterAlt: "Compiled camera screen render displaying real-time red-orange 800T highlight halation beneath viewfinder overlays"
+    },
+    scopes: {
+      title: "Live Waveform + Focus Rack vs. 15-Stop EL Zone",
+      caption: "Compare Tier B ARM64 NEON live waveform beside A↔B focus distance scaling against Tier A zero-latency 60 fps hardware EL Zone stops.",
+      leftLabel: "Waveform + Focus",
+      rightLabel: "15-Stop EL Zone",
+      beforeSrc: "assets/renders/focus_rack_waveform.png",
+      beforeAlt: "Rendered camera screen showing live A to B focus pull track beside compact exposure waveform",
+      afterSrc: "assets/renders/el_zone_exposure.png",
+      afterAlt: "Rendered camera screen displaying 15-stop EL Zone color scale legend"
+    },
+    hud: {
+      title: "Pro Depth-of-Field Tape vs. AF Limiter + Auto-ETTR HUD",
+      caption: "Compare the optional ARRI-style Depth-of-Field Focus Tape against universal AF Focus Range Limiter A–B paired with live Auto-ETTR headroom.",
+      leftLabel: "Pro DoF Tape",
+      rightLabel: "AF Limiter + ETTR",
+      beforeSrc: "assets/renders/pro_dof_tape.png",
+      beforeAlt: "Rendered camera screen showing Pro Depth-of-Field focus tape, lens data, temperature, and voltage",
+      afterSrc: "assets/renders/cinema_hud_af_limiter_ettr.png",
+      afterAlt: "Compiled camera screen render displaying Cinema HUD with AF Focus Limiter badge and live Auto-ETTR exposure headroom"
+    },
+    color: {
+      title: "4-Way Film Texture Compare vs. Spectral 3D-MLUT Swatches",
+      caption: "Compare the four-panel highlight halation and grain calibration chart against the hardware 20-cubed Spectral 3D-MLUT print-film ColorChecker matrix.",
+      leftLabel: "4-Way Grain Compare",
+      rightLabel: "Spectral MLUT Matrix",
+      beforeSrc: "assets/renders/cinema_grain_grid.png",
+      beforeAlt: "Four-panel comparison showing clean test chart, warm highlight halation, 35mm film grain, and full combined film look",
+      afterSrc: "assets/renders/color_science_swatch_matrix.png",
+      afterAlt: "ColorChecker calibration swatch comparison across spectral 3D monitor LUT print stocks"
+    }
+  };
+
+  const compareStage = document.getElementById("compare-stage");
+  const compareBeforeWrap = document.getElementById("compare-before-wrap");
+  const compareBeforeImg = document.getElementById("compare-before-img");
+  const compareAfterImg = document.getElementById("compare-after-img");
+  const compareDivider = document.getElementById("compare-divider");
+  const compareRange = document.getElementById("compare-range");
+  const compareTitle = document.getElementById("compare-title");
+  const compareCaption = document.getElementById("compare-caption");
+  const compareLeftLabel = document.getElementById("compare-left-label");
+  const compareRightLabel = document.getElementById("compare-right-label");
+  const comparePairBtns = Array.prototype.slice.call(document.querySelectorAll("[data-compare-pair]"));
+
+  function setComparePercent(pct) {
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    const rightInset = (100 - clamped).toFixed(2) + "%";
+    if (compareBeforeWrap) {
+      compareBeforeWrap.style.clipPath = "inset(0 " + rightInset + " 0 0)";
+    }
+    if (compareDivider) {
+      compareDivider.style.left = clamped.toFixed(2) + "%";
+    }
+    if (compareRange && String(compareRange.value) !== String(Math.round(clamped))) {
+      compareRange.value = String(Math.round(clamped));
+    }
+  }
+
+  if (compareRange) {
+    compareRange.addEventListener("input", function () {
+      setComparePercent(compareRange.value);
+    });
+    setComparePercent(compareRange.value || 50);
+  }
+
+  if (compareStage) {
+    let dragging = false;
+    function updateFromPointer(clientX) {
+      const rect = compareStage.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((clientX - rect.left) / rect.width) * 100;
+      setComparePercent(pct);
+    }
+    compareStage.addEventListener("pointerdown", function (e) {
+      if (e.target === compareRange) return;
+      dragging = true;
+      if (typeof compareStage.setPointerCapture === "function") {
+        try {
+          compareStage.setPointerCapture(e.pointerId);
+        } catch (_) {
+          /* Ignore */
+        }
+      }
+      updateFromPointer(e.clientX);
+    });
+    compareStage.addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      updateFromPointer(e.clientX);
+    });
+    compareStage.addEventListener("pointerup", function () {
+      dragging = false;
+    });
+    compareStage.addEventListener("pointercancel", function () {
+      dragging = false;
+    });
+  }
+
+  comparePairBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const key = btn.getAttribute("data-compare-pair");
+      const pair = COMPARE_PAIRS[key];
+      if (!pair) return;
+      comparePairBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      if (compareTitle) compareTitle.textContent = pair.title;
+      if (compareCaption) compareCaption.textContent = pair.caption;
+      if (compareLeftLabel) compareLeftLabel.textContent = pair.leftLabel;
+      if (compareRightLabel) compareRightLabel.textContent = pair.rightLabel;
+      if (compareBeforeImg) {
+        compareBeforeImg.src = pair.beforeSrc;
+        compareBeforeImg.alt = pair.beforeAlt;
+      }
+      if (compareAfterImg) {
+        compareAfterImg.src = pair.afterSrc;
+        compareAfterImg.alt = pair.afterAlt;
+      }
+      setComparePercent(50);
+    });
+  });
+
   const grainToggleBtns = Array.prototype.slice.call(document.querySelectorAll("[data-grain-view]"));
   const grainCardImg = document.getElementById("grain-card-img");
   const grainCardTrigger = document.getElementById("grain-card-trigger");
@@ -363,6 +625,8 @@
   const cmdOutput = document.getElementById("cmd-output");
   const cmdCopyBtn = document.getElementById("cmd-copy-btn");
   const cmdCopyStatus = document.getElementById("cmd-copy-status");
+  const setupCopyBtn = document.getElementById("setup-copy-btn");
+  const setupCmdBlock = document.getElementById("setup-cmd-block");
 
   const allToggles = [optWakeHeal, optFf60p, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25, optTuneGrain, optBtMic];
 
@@ -458,9 +722,9 @@
     if (hubState.os === "hub") {
       cmdMeta.textContent = "Studio Hub · Local Interface · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub\n" +
+        "# Launch Project a7C II Studio Hub v28.0\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
-        "# Opens the local camera manager with Wake-Heal and .cube LUT loader";
+        "# Opens the calm 5-view manager with Wake-Heal, LUT Lab, Post Bridge & Doctor";
       return;
     }
 
@@ -496,7 +760,7 @@
     if (optW24Reclaim && !optW24Reclaim.checked) flags.push("--no-precap-timeshift", "--no-evf-debounce");
     if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram", "--no-film-rolls", "--no-film-recipes");
     if (optDsq && !optDsq.checked) flags.push("--no-dsq", "--no-frame-guides");
-    if (optStills && !optStills.checked) flags.push("--no-pixel-shift", "--no-xpan", "--no-stills-fx");
+    if (optStills && !optStills.checked) flags.push("--no-pixel-shift", "--no-xpan", "--no-stills-fx", "--no-raw-stack");
     if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live", "--no-motion-lab");
     if (optTuneGrain && optTuneGrain.checked) flags.push("--imola-master");
     if (optBtMic && optBtMic.checked) flags.push("--bt-mic");
@@ -552,22 +816,31 @@
     if (el) el.addEventListener("change", renderHubConfig);
   });
 
+  function copyWithFeedback(btn, text, defaultLabel) {
+    if (!text || !btn) return;
+    function done() {
+      btn.textContent = "Copied ✓";
+      if (cmdCopyStatus) cmdCopyStatus.textContent = "Command copied to clipboard.";
+      window.setTimeout(function () {
+        btn.textContent = defaultLabel;
+      }, 1800);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(done);
+    } else {
+      done();
+    }
+  }
+
   if (cmdCopyBtn) {
     cmdCopyBtn.addEventListener("click", function () {
-      const text = cmdOutput ? cmdOutput.textContent : "";
-      if (!text) return;
-      function done() {
-        cmdCopyBtn.textContent = "Copied ✓";
-        if (cmdCopyStatus) cmdCopyStatus.textContent = "Command copied to clipboard.";
-        window.setTimeout(function () {
-          cmdCopyBtn.textContent = "Copy Command";
-        }, 1800);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(done);
-      } else {
-        done();
-      }
+      copyWithFeedback(cmdCopyBtn, cmdOutput ? cmdOutput.textContent : "", "Copy Command");
+    });
+  }
+
+  if (setupCopyBtn) {
+    setupCopyBtn.addEventListener("click", function () {
+      copyWithFeedback(setupCopyBtn, setupCmdBlock ? setupCmdBlock.textContent : "", "Copy Setup Steps");
     });
   }
 
@@ -621,9 +894,9 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–27 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–28 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>26-Child Cinema Lab Hub &amp; Wave 27 UX:</strong> Dedicated top-level menu tab grouping Shutter Angle v22, Big6 Home v2, 11-Stock Spectral 3D-MLUT v4, Motion &amp; Time Lab (Slot #25), opt-in Camera-Side BT Wireless Mic (Slot #24), Optical Cinema Textures, Live Film FX, Astro &amp; Macro Lab, AF Limiter A–B, Digital TC Slate + SD Benchmark, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.",
+        "<strong>Cinema Lab 2-Group Hub &amp; Wave 28 UX:</strong> Overflow-safe 2-group Cinema Lab (G01 Video 13 + G02 Tools 14 = 27 tools, &lt;= 18 limit) grouping Shutter Angle v22, Big6 Home v2, 11-Stock Spectral 3D-MLUT v4, Motion &amp; Time Lab (menu-safe), Wave 28 14-Bit RAW NR Stacker (G02 #14), relocated Camera-Side BT Wireless Mic, Optical Cinema Textures, Live Film FX, Astro &amp; Macro Lab (menu-safe), AF Limiter A–B, Digital TC Slate + SD Benchmark, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.",
         "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
         "<strong>Silicon-Proven Wake-Heal &amp; Safety:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms, 92/92 spans, dmm_success=1), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]
@@ -649,7 +922,7 @@
       bullets: [
         "<strong>2CORE_ESRAM_SPEED &amp; Level 6.0:</strong> Wave 21.2 proved single-core CORE0 caps at 530.84 MP/s; upgrading Mode 1 (3840×2560 @ 59.94p) to dual-core ESRAM + HEVC L6.0 (0xB4) / AVC L6.0 (0x3C) keeps 11.43 MB LD headroom.",
         "<strong>Auto-Safe Format Isolation:</strong> Modifies only target 24p/25p descriptors for Open Gate while leaving 30p/50p/60p/120p, S&amp;Q, Time-Lapse, and Proxy descriptors stock 16:9.",
-        "<strong>Native Playback &amp; --imola-master:</strong> avdec_og_c2_v2 adds 90-vsync grace for 4K/1080p 3:2 playback; Wave 27 ships opt-in imola_cinema_master_c2_v1 (--imola-master) setting flat 16×16 SM_NONE + HevcSaoMode=0 + DbfAlpha/Beta=-6 in av-cam.bin (0 CP touches, 100% Wake-Heal safe), alongside opt-in avcam_bt_audio_c2_v1 (--bt-mic) for CdLpcmPinSender Bluetooth audio bridging."
+        "<strong>Native Playback &amp; --imola-master:</strong> avdec_og_c2_v2 adds 90-vsync grace for 4K/1080p 3:2 playback; opt-in imola_cinema_master_c2_v1 (--imola-master) sets flat 16×16 SM_NONE + HevcSaoMode=0 + DbfAlpha/Beta=-6 in av-cam.bin (0 CP touches, 100% Wake-Heal safe), alongside opt-in avcam_bt_audio_c2_v1 (--bt-mic) for CdLpcmPinSender Bluetooth audio bridging."
       ]
     },
     imx710: {
@@ -661,7 +934,7 @@
       bullets: [
         "<strong>Dual Base ISO Architecture:</strong> Factory BK4 confirms LCG↔HCG Mconv switch at +2.0 EV (ISO 800 / ISO 3200 in S-Log3) with 0 dB PGA &amp; digital gain at both bases.",
         "<strong>Gate 2G v2 8-Lane Readout:</strong> MODE_SEL=0x08 (3504×2328) clears 59.94p in T_ro = 12.41 ms (+4.27 ms blanking margin), proven zero-drop across 2,250 frames (C4208.MP4).",
-        "<strong>Honest Physical Floors &amp; Wave 27 29.97p Modes:</strong> Wave 27 adds FF 4K 3:2 Open Gate @ 29.97p (T_ro = 12.411 ms, +20.96 ms margin, 0 V-ROI) and 12-bit unbinned 2.40:1 @ 29.97p (T_ro = 21.132 ms, +12.23 ms margin). Meanwhile 1080p 3:2 3×3 (1,722 rows) finishes in 8.515 ms (117.4 fps max) — Strong Go for 50p/59.94p/100p PAL, hard silicon ceiling at 119.88p NTSC (8.342 ms)."
+        "<strong>Honest Physical Floors &amp; Wave 27/28 Silicon Modes:</strong> FF 4K 3:2 Open Gate @ 29.97p (T_ro = 12.411 ms, +20.96 ms margin, 0 V-ROI), 12-bit unbinned 2.40:1 @ 29.97p (T_ro = 21.132 ms, +12.23 ms margin), and Wave 28 Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p (--lab-og1080-120p, 3×3 V-ROI 2134×1422 → 1920×1280, T_ro = 7.855 ms, +0.487 ms margin at stock H=357.5, overturning the old full-height 8.515 ms NO-ROI ceiling)."
       ]
     }
   };

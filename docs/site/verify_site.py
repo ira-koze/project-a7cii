@@ -255,7 +255,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
     required_ids = [
-        "overview", "capabilities", "gallery", "studio-hub", "disclaimer",
+        "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
+        "compare-stage", "compare-range", "studio-hub", "disclaimer",
         "install", "limits", "architecture", "silicon-limits", "field-notes", "credits",
         "view-filmmaker", "view-engineer",
     ]
@@ -311,6 +312,23 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         for required_phrase in ("your own choice", "your own risk", "not responsible"):
             if required_phrase not in zone_text:
                 ux_errors.append(f"Missing required disclaimer phrase '{required_phrase}' in {zone_name}")
+
+    if 'data-phase-filter="p9"' not in text:
+        ux_errors.append("Missing Wave 28 Phase IX filter pill (data-phase-filter='p9')")
+    if 'data-compare-pair=' not in text:
+        ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
+
+    actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
+    m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
+    if not m_all:
+        ux_errors.append("Missing 'All (N)' capability filter pill label")
+    elif int(m_all.group(1)) != actual_caps:
+        ux_errors.append(
+            f"Capability pill 'All ({m_all.group(1)})' disagrees with actual .cap-card count ({actual_caps})"
+        )
+    m_cnt = re.search(r'id="cap-count"[^>]*>\s*(\d+)\s+of\s+(\d+)\s+capabilities\s*<', text)
+    if not m_cnt or int(m_cnt.group(1)) != actual_caps or int(m_cnt.group(2)) != actual_caps:
+        ux_errors.append(f"Initial #cap-count text does not match actual .cap-card count ({actual_caps})")
 
     return errors, ux_errors, parser.ids
 
@@ -534,7 +552,7 @@ def check_clean_room_zero_leaks() -> list[str]:
             ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),
             ("local workspace dir", re.compile(re.escape(tok_local_dir), re.IGNORECASE)),
             ("scratch path", re.compile(re.escape(tok_scratch), re.IGNORECASE)),
-            ("macOS user path", re.compile(r"/Users/[A-Za-z0-9_.-]+/")),
+            ("macOS user path", re.compile("/Us" + r"ers/[A-Za-z0-9_.-]+/")),
             ("paid commercial license identifier", re.compile(re.escape(tok_lic), re.IGNORECASE)),
         ]
         for label, pattern in checks:

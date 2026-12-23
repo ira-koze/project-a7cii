@@ -64,7 +64,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 67-builder DAG covering all 108 unique CUSTOM_PINS designs (243/243 pins).
+# Authoritative 69-builder DAG covering all 111 unique CUSTOM_PINS designs (250/250 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp)
@@ -153,6 +153,9 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_motion_lab_v1.py", ["motion_lab_c2_v1"]),
     (1, "build_avcam_bt_audio_v1.py", ["avcam_bt_audio_c2_v1"]),
     (1, "build_bt_mic_v1.py", ["bt_mic_c2_v1"]),
+    # Wave 28 — 1080p 3:2 120p/100p Silicon Limit Breaker (A4) & 14-Bit RAW NR Stacker
+    (1, "build_og1080_120p_v1.py", ["og1080_120p_cp_c2_v1", "og1080_120p_file_c2_v1"]),
+    (1, "build_raw_stack_v1.py", ["raw_stack_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
@@ -201,6 +204,7 @@ MENUS_ONLY_BUILDERS = [
     "build_cinema_lab_v1.py",
     "build_film_recipes_v1.py",
     "build_motion_lab_v1.py",
+    "build_raw_stack_v1.py",
     # Transitive prereqs for build_og_menu_v1.py & build_ff60p_menu_v1.py
     "build_cp_safe_v3.py",
     "build_ogfile57_69_proxy_v5.py",
@@ -1090,7 +1094,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=tuple(PROFILES.keys()),
         default="flagship",
-        help="Which module profile to check or build locally (default: flagship = 51-step NTSC 2F + PAL + Wake-Heal + Motion Lab + Imola Master + BT Mic).",
+        help="Which module profile to check or build locally (default: flagship = 52-step NTSC 2F + PAL + Wake-Heal + Motion Lab + RAW NR Stack + Imola Master + BT Mic).",
     )
     ap.add_argument(
         "--check",

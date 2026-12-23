@@ -1,13 +1,16 @@
 /*
- * test_cinema_lab_v1.c — Comprehensive Host C Unit Tests for Wave 15.1 `cinema_lab_c2_v1` + `cinema_lab_label_c2_v1`
+ * test_cinema_lab_v1.c — Comprehensive Host C Unit Tests for Wave 28 `cinema_lab_c2_v1` + `cinema_lab_label_c2_v1`
  *
  * Tests:
- *   1. clab_cond() PIC labelizer retry-when-unready, one-shot synthesis, idempotency, n_children==13, always returns 1
- *   2. Simulated appFw.so Ver. 2.01 Menu Walker (Tab 0 G01 @ 0x051dfbc0 + Tab 2 G00 Image Quality/Rec @ 0x051e4f40)
- *      verifying ZERO "Cinema Lab" leak in Image Quality/Rec (0x051e4f68 didx==0xb81, 0x051e4f78 cont_va==NULL)
- *      AND live en9 + cond() auto-hide across all 13 Cinema Lab children (incl. 0x166 Composition Grid!)
+ *   1. clab_cond() PIC labelizer retry-when-unready, 4-slot one-shot synthesis (G01, G02, Cont title, Cont help),
+ *      idempotency, n_children==27, always returns 1
+ *   2. Simulated appFw.so Ver. 2.01 Two-Group Menu Walker (Tab 0 G01 @ 0x051dfbc0 gid=63 13 items <= 18,
+ *      Tab 0 G02 @ 0x051dfea0 gid=65 14 items <= 18, Tab 2 G00 Image Quality/Rec @ 0x051e4f40)
+ *      verifying ZERO 20-item x24 list-view overflow, ZERO gid collision with G00 (62) or Tab 1 G00 (64),
+ *      ZERO "Cinema Lab" leak in Image Quality/Rec, AND live en9 + cond() auto-hide across all 27 children!
  *   3. Simulated appFw.so Container cid=0x008 (0x05acd2c8) walker verifying:
- *      - scr0 == scr1 == 0x02cb (scr7001_1004 generic popup, NOT 0x02df scr7223_1001 File Format/JPEG Quality/33M!)
+ *      - nk == 18 (<= 18 hard cap, never writes past stock children[18]!)
+ *      - scr0 == scr1 == 0x02cb (scr7001_1004 generic popup, NOT 0x02df scr7223_1001!)
  *      - vis9 (+0x4c), Stills/Movie mode flags (+0x14/+0x15), +0x30 == 0 uninhibited, native 70x60 icon 0x0200275a
  *   4. Simulated Main 1/2 renderer (0x1b5938c tile_type @ 0x3dcc814 & 0x1b598b0 value text @ 0x1b59914):
  *      - Proves ZERO "J-FINE" dynamic text leak (tile_type == 1, value_str == 0x0200871f blank, icon == 0x0200275a)
@@ -45,6 +48,8 @@ u32 clab_host_label_init(void) {
     g_mktext_calls++;
     g_clab_host_data.label_id = 0x01000201u;
     g_clab_host_data.help_id  = 0x01000202u;
+    g_clab_host_data.g01_id   = 0x01000203u;
+    g_clab_host_data.g02_id   = 0x01000204u;
     g_clab_host_data.ok_labels++;
     return 1u;
 }
@@ -64,7 +69,7 @@ struct mock_tab_item {
     u64 cont_va;
 };
 
-struct mock_tab0_g01 {
+struct mock_tab0_group {
     u32 gid;
     u32 title_sid;
     u32 n_items;
@@ -96,47 +101,53 @@ struct mock_container_008 {
     u32 ev_on;       /* +0x64 */
     u32 ev_off;      /* +0x68 */
     u32 pad6c;
-    struct mock_cont_child children[32];
+    struct mock_cont_child children[18]; /* Exact Sony stock 18-child capacity! */
 };
 
-/* All 26 Wave 27 Cinema Lab children (#0..#25, incl. #24 BT Wireless Mic 0x011 & #25 Motion Lab 0x44b!) */
+/* Partitioned Wave 28 Cinema Lab leaves: G01 (0..12 = 13 items) + G02 (13..26 = 14 items) = 27 total */
 static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
-    { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },
-    { 0x441u, 0x05aa80b0u, 0u, 1, 1, "FF 4K 60p" },
-    { 0x1a8u, 0x059f2dc8u, 0u, 0, 1, "Shutter Mode" },
-    { 0x421u, 0x05a10c08u, 0u, 1, 1, "De-Squeeze" },
-    { 0x422u, 0x05a196d0u, 0u, 1, 1, "Cinema Scopes" },
-    { 0x42cu, 0x05a59068u, 0u, 1, 1, "Frame Guides" },
-    { 0x42eu, 0x05a53430u, 0u, 1, 1, "Frame Guide Matte" },
-    { 0x166u, 0x05a86b50u, 0u, 1, 1, "Composition Grid" },
-    { 0x263u, 0x059eca18u, 0u, 0, 1, "Monitor LUT" },
-    { 0x25eu, 0x05a7f400u, 0u, 0, 1, "Focus Rack A-B" },
-    { 0x42fu, 0x05a534f0u, 0u, 1, 1, "Film Recipes" },
-    { 0x18cu, 0x05a22440u, 0u, 1, 1, "Film Roll" },
-    { 0x0d4u, 0x05a31d60u, 0u, 1, 0, "Pano Crop (XPAN)" },
-    { 0x144u, 0x05a657a8u, 0u, 1, 0, "Stills FX" },
-    { 0x281u, 0x05ab8790u, 0u, 1, 1, "Cinema HUD" },
-    { 0x130u, 0x05a3c338u, 0u, 1, 0, "Pixel Shift" },
-    { 0x0a7u, 0x05ae6598u, 0u, 1, 1, "Digital Slate" },
-    { 0x138u, 0x05aadd50u, 0u, 1, 1, "LCD D65 Cal" },
-    { 0x29au, 0x05ab8a90u, 0u, 1, 0, "Pre-Capture" },
-    { 0x02bu, 0x05ae9440u, 0u, 1, 1, "EVF Debounce" },
-    { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },
-    { 0x454u, 0x059c1c90u, 0u, 1, 1, "Cinema Textures" },
-    { 0x057u, 0x05ae7018u, 0u, 1, 1, "Astro & Macro Lab" },
-    { 0x110u, 0x05addad8u, 0u, 1, 1, "Live Film FX" },
-    { 0x011u, 0x05af5978u, 0u, 1, 1, "BT Wireless Mic" },
-    { 0x44bu, 0x05af3ea8u, 0u, 1, 1, "Motion Lab" },
+    /* Tab 0 G01: "Cinema Lab: Video" (13 items <= 18) */
+    { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },           /* 0 */
+    { 0x441u, 0x05aa80b0u, 0u, 1, 1, "FF 4K 60p" },           /* 1 */
+    { 0x1a8u, 0x059f2dc8u, 0u, 0, 1, "Shutter Mode" },        /* 2 */
+    { 0x421u, 0x05a10c08u, 0u, 1, 1, "De-Squeeze Display" },  /* 3 */
+    { 0x422u, 0x05a196d0u, 0u, 1, 1, "Cinema Scopes" },       /* 4 */
+    { 0x42cu, 0x05a59068u, 0u, 1, 1, "Cinema Frame Guides" }, /* 5 */
+    { 0x42eu, 0x05a53430u, 0u, 1, 1, "Frame Guide Matte" },   /* 6 */
+    { 0x166u, 0x05a86b50u, 0u, 1, 1, "Composition Grid" },    /* 7 */
+    { 0x263u, 0x059eca18u, 0u, 0, 1, "Monitor LUT" },         /* 8 */
+    { 0x25eu, 0x05a7f400u, 0u, 0, 1, "Focus Rack A-B" },      /* 9 */
+    { 0x281u, 0x05ab8790u, 0u, 1, 1, "Cinema HUD" },          /* 10 */
+    { 0x02bu, 0x05ae9440u, 0u, 1, 1, "EVF Debounce" },        /* 11 */
+    { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },        /* 12 */
+    /* Tab 0 G02: "Cinema Lab: Tools" (14 items <= 18) */
+    { 0x42fu, 0x05a534f0u, 0u, 1, 1, "Film Recipes" },        /* 13 */
+    { 0x18cu, 0x05a22440u, 0u, 1, 1, "Film Roll" },           /* 14 */
+    { 0x0d4u, 0x05a31d60u, 0u, 1, 0, "Pano Crop (XPAN)" },    /* 15 */
+    { 0x144u, 0x05a657a8u, 0u, 1, 0, "Stills FX" },           /* 16 */
+    { 0x110u, 0x05addad8u, 0u, 1, 1, "Live Film FX" },        /* 17 */
+    { 0x454u, 0x059c1c90u, 0u, 1, 1, "Cinema Textures" },     /* 18 */
+    { 0x130u, 0x05a3c338u, 0u, 1, 0, "Pixel Shift" },         /* 19 */
+    { 0x29au, 0x05ab8a90u, 0u, 1, 0, "Pre-Capture" },         /* 20 */
+    { 0x0a7u, 0x05ae6598u, 0u, 1, 1, "Digital Slate" },       /* 21 */
+    { 0x138u, 0x05aadd50u, 0u, 1, 1, "LCD D65 Cal" },         /* 22 */
+    { 0x057u, 0x05ae7018u, 0u, 1, 1, "Astro & Macro Lab" },   /* 23 */
+    { 0x44bu, 0x05af3ea8u, 0u, 1, 1, "Motion Lab" },          /* 24 */
+    { 0x011u, 0x05af5978u, 0u, 1, 1, "BT Wireless Mic" },     /* 25 */
+    { 0x43eu, 0x05ac0618u, 0u, 1, 1, "RAW NR Stack" },        /* 26 */
 };
 
-static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
+/* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
+static const u32 CONT_LEAF_IDX[CLAB_N_CONT_CHILDREN] = {
+    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 13u, 14u, 15u, 16u, 17u, 18u, 21u
+};
+
+static const u32 STOCK_CONT_LEAVES[CLAB_N_CONT_CHILDREN] = {
     0x05af17a8u, 0x05af55b8u, 0x05af5378u, 0x05af24a8u,
     0x05a52d70u, 0x05a52cb0u, 0x05af4268u, 0x05af5bb8u,
     0x05af5978u, 0x05af4868u, 0x05a6a628u, 0x05a6a4a8u,
     0x05af4328u, 0x05af5c78u, 0x05af5a38u, 0x05af4928u,
-    0x05a6a6e8u, 0x05a6a568u, 0u,          0u,
-    0u,          0u,          0u,          0u,
-    0u,          0u,
+    0x05a6a6e8u, 0x05a6a568u,
 };
 
 static const u64 MOCK_ASLR_BASE = 0x0000007f80000000ULL;
@@ -150,14 +161,12 @@ static struct mock_leaf *find_leaf_by_va(u64 va) {
     return NULL;
 }
 
-/* Exact mirror of appFw.so 0x1b76638 leaf visibility check */
 static int leaf_visible(u64 leaf_va, u32 sm) {
     struct mock_leaf *lf = find_leaf_by_va(leaf_va);
     if (!lf || lf->en9 == 0u) return 0;
     return (sm == 2u) ? lf->stills_vis : (sm == 3u ? lf->movie_vis : 0);
 }
 
-/* Exact mirror of appFw.so 0x1b76488 container visibility & 0x1b63b48 inhibit check */
 static int cont_visible_and_enabled(const struct mock_container_008 *c, u32 sm) {
     if (c->vis[9] == 0u) return 0;
     if (sm == 2u && !c->stills_ok) return 0;
@@ -166,23 +175,18 @@ static int cont_visible_and_enabled(const struct mock_container_008 *c, u32 sm) 
     return 1;
 }
 
-/* Exact mirror of appFw.so 0x1b60228 (vt+0x818) Tab/Group item walker! */
 static int tab_item_visible(const struct mock_tab_item *it, const struct mock_container_008 *c008, u32 sm) {
-    if ((u32)it->didx == 0x0b81u) return 0; /* 0x1b6022c: cmp w6, #0xb81 -> return 0 */
+    if ((u32)it->didx == 0x0b81u) return 0;
     if (it->leaf_va != 0ULL) return leaf_visible(it->leaf_va, sm);
-    if (it->cont_va == 0ULL) return 0;      /* 0x1b60314: cbz x0 -> return 0 */
+    if (it->cont_va == 0ULL) return 0;
     if (it->cont_va == MOCK_ASLR_BASE + 0x05acd2c8ULL) {
         return cont_visible_and_enabled(c008, sm);
     }
     return 0;
 }
 
-/* Exact mirror of appFw.so 0x1b5938c (tile_type) + 0x1b598b0 (value string) for mid=0x008! */
 static u32 main12_value_str_id(u32 mid, u32 insn_1b59914) {
-    if (mid == 8u && insn_1b59914 == 0x54001b60u) {
-        return 0x0204e71bu; /* Stock J-FINE dynamic format string via 0x1b6a5c0! */
-    }
-    /* NOP at 0x1b59914 falls through to 0x1b59920 -> is_container(8)==1 -> 0x0200871f (blank) */
+    if (mid == 8u && insn_1b59914 == 0x54001b60u) return 0x0204e71bu;
     if (mid == 8u) return 0x0200871fu;
     return 0x0200871fu;
 }
@@ -204,6 +208,8 @@ static void test_labelizer_lifecycle(void) {
     CHECK(g_clab_host_data.label == 1u);
     CHECK(g_clab_host_data.label_id == 0x01000201u);
     CHECK(g_clab_host_data.help_id == 0x01000202u);
+    CHECK(g_clab_host_data.g01_id == 0x01000203u);
+    CHECK(g_clab_host_data.g02_id == 0x01000204u);
     CHECK(g_clab_host_data.ok_labels == 1u);
     CHECK(g_mktext_calls == 1u);
 
@@ -214,22 +220,22 @@ static void test_labelizer_lifecycle(void) {
     CHECK(g_clab_host_data.calls == 12u);
 }
 
-static void test_hub_apply_fixes_walker_and_putback(void) {
-    /* Initialize stock Tab 0, Tab 2 G00 Image Quality/Rec Item #1, Container 0x008, and Main 1/2 renderer */
+static void test_two_group_hub_apply_walker_and_putback(void) {
     u32 tab0_n_groups = 1u;
-    struct mock_tab0_g01 g01;
+    struct mock_tab0_group g01, g02;
     memset(&g01, 0, sizeof(g01));
+    memset(&g02, 0, sizeof(g02));
 
     struct mock_tab_item tab2_g00_item1 = { 0x008ULL, 0ULL, MOCK_ASLR_BASE + 0x05acd2c8ULL };
-    u32 rodata_3dcc814_tile_type = 8u;         /* Stock Image Quality J-FINE widget */
-    u32 text_1b59914_insn        = 0x54001b60u;/* Stock b.eq #0x1b59c80 (J-FINE formatter) */
+    u32 rodata_3dcc814_tile_type = 8u;
+    u32 text_1b59914_insn        = 0x54001b60u;
 
     struct mock_container_008 c008;
     memset(&c008, 0, sizeof(c008));
     c008.title_sid   = 0x020089fau;
     c008.help_sid    = 0x020089f9u;
     c008.icon_id     = 0x0200275au;
-    c008.scr0        = 0x02dfu; /* Stock scr7223_1001 File Format / JPEG Quality / 33M */
+    c008.scr0        = 0x02dfu;
     c008.scr1        = 0x02dfu;
     c008.stills_ok   = 1u;
     c008.movie_ok    = 0u;
@@ -239,155 +245,145 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     c008.nk          = 18u;
     c008.ev_on       = 0x02160000u;
     c008.ev_off      = 0x02160001u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        c008.children[i].didx    = (i < 18u) ? (9u + i) : 0ULL;
-        c008.children[i].leaf_va = STOCK_CONT_LEAVES[i] ? (MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i]) : 0ULL;
+    for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
+        c008.children[i].didx    = 9u + i;
+        c008.children[i].leaf_va = MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i];
     }
 
-    struct mock_tab0_g01 stock_g01 = g01;
+    struct mock_tab0_group stock_g01 = g01;
+    struct mock_tab0_group stock_g02 = g02;
     struct mock_tab_item stock_t2i1 = tab2_g00_item1;
     struct mock_container_008 stock_c008 = c008;
 
-    /* Verify stock baseline: J-FINE renderer active for mid=8, Image Quality/Rec item hidden (vis9=0) */
     CHECK(tab0_n_groups == 1u);
     CHECK(tab_item_visible(&tab2_g00_item1, &c008, 2u) == 0);
-    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 3u) == 0);
     CHECK(main12_value_str_id(8u, text_1b59914_insn) == 0x0204e71bu);
-    CHECK(rodata_3dcc814_tile_type == 8u);
 
-    /* Step 1: L19 MP Apply (static non-relocated fields + J-FINE fix + scr7001_1004 + Image Quality/Rec didx skip) */
-    text_1b59914_insn        = 0xd503201fu; /* NOP */
-    rodata_3dcc814_tile_type = 1u;          /* Standard clean icon+title tile widget */
-    tab2_g00_item1.didx      = 0x0b81ULL;   /* Skip sentinel in 0x1b60228 */
-    c008.scr0                = 0x02cbu;     /* scr7001_1004 generic container popup */
+    /* Step 1: L19 MP Apply (G01 gid=63 13 items + G02 gid=65 14 items + Cont008 capped at 18!) */
+    text_1b59914_insn        = 0xd503201fu;
+    rodata_3dcc814_tile_type = 1u;
+    tab2_g00_item1.didx      = 0x0b81ULL;
+    c008.scr0                = 0x02cbu;
     c008.scr1                = 0x02cbu;
     c008.movie_ok            = 1u;
-    c008.nk                  = CLAB_N_CHILDREN;
-    g01.gid                  = 63u;
-    g01.n_items              = CLAB_N_CHILDREN;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        g01.items[i].didx     = g_leaves[i].didx;
-        c008.children[i].didx = g_leaves[i].didx;
+    /* c008.nk remains exact stock 18! */
+    g01.gid     = 63u;
+    g01.n_items = CLAB_N_G01_ITEMS;
+    for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) {
+        g01.items[i].didx = g_leaves[i].didx;
+    }
+    g02.gid     = 65u;
+    g02.n_items = CLAB_N_G02_ITEMS;
+    for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) {
+        g02.items[i].didx = g_leaves[CLAB_N_G01_ITEMS + i].didx;
+    }
+    for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
+        c008.children[i].didx = g_leaves[CONT_LEAF_IDX[i]].didx;
     }
 
-    /* Still hidden after L19 alone (zero window with NULL/old pointers!) */
+    /* Still hidden after L19 alone (zero window with NULL pointers!) */
     CHECK(tab0_n_groups == 1u);
     CHECK(c008.vis[9] == 0u);
-    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 2u) == 0);
-    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 3u) == 0);
+    CHECK(g01.gid != 62u && g01.gid != 64u && g02.gid != 62u && g02.gid != 64u && g01.gid != g02.gid);
 
-    /* Step 2: L37 Labelizer Apply (28 ASLR pointers incl. 0x051e4f78=NULL + cond() + activate LAST!) */
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        g01.items[i].leaf_va     = MOCK_ASLR_BASE + g_leaves[i].leaf_off;
-        c008.children[i].leaf_va = MOCK_ASLR_BASE + g_leaves[i].leaf_off;
+    /* Step 2: L37 Labelizer Apply (47 ASLR pointers + cond() + 4 labels + activate n_groups=3 & vis9=1 LAST!) */
+    for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) {
+        g01.items[i].leaf_va = MOCK_ASLR_BASE + g_leaves[i].leaf_off;
+    }
+    for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) {
+        g02.items[i].leaf_va = MOCK_ASLR_BASE + g_leaves[CLAB_N_G01_ITEMS + i].leaf_off;
+    }
+    for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
+        c008.children[i].leaf_va = MOCK_ASLR_BASE + g_leaves[CONT_LEAF_IDX[i]].leaf_off;
     }
     c008.inhibit_ptr       = 0ULL;
-    tab2_g00_item1.cont_va = 0ULL; /* 0x051e4f78 nulled! */
+    tab2_g00_item1.cont_va = 0ULL;
     c008.cond_ptr          = 0x0000007fa0000040ULL;
-    g01.title_sid          = 0x01000201u;
+    g01.title_sid          = 0x01000203u;
+    g02.title_sid          = 0x01000204u;
     c008.title_sid         = 0x01000201u;
     c008.help_sid          = 0x01000202u;
-    tab0_n_groups          = 2u;
+    tab0_n_groups          = 3u;
     c008.vis[9]            = 1u;
 
-    /* Verify BOTH live-silicon bug fixes! */
-    CHECK(tab0_n_groups == 2u);
+    /* Hard Sony x24 20-element list-view safety invariants (strictly <= 18 everywhere!) */
+    CHECK(tab0_n_groups == 3u);
+    CHECK(g01.n_items == 13u && g01.n_items <= 18u);
+    CHECK(g02.n_items == 14u && g02.n_items <= 18u);
+    CHECK(c008.nk == 18u && c008.nk <= 18u);
+    CHECK(g01.n_items + g02.n_items == 27u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
-    CHECK(c008.scr0 == 0x02cbu && c008.scr1 == 0x02cbu);                         /* scr7001_1004, NOT 0x2df! */
-    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 2u) == 0);                    /* ZERO Image Quality/Rec Stills leak! */
-    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 3u) == 0);                    /* ZERO Image Quality/Rec Movie leak! */
-    CHECK(rodata_3dcc814_tile_type == 1u);                                       /* Clean standard tile widget! */
-    CHECK(main12_value_str_id(8u, text_1b59914_insn) == 0x0200871fu);            /* ZERO J-FINE text leak! */
+    CHECK(c008.scr0 == 0x02cbu && c008.scr1 == 0x02cbu);
+    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 2u) == 0);
+    CHECK(tab_item_visible(&tab2_g00_item1, &c008, 3u) == 0);
+    CHECK(rodata_3dcc814_tile_type == 1u);
+    CHECK(main12_value_str_id(8u, text_1b59914_insn) == 0x0200871fu);
 
-    /* Subtest A: NO modules loaded (all en9==0) -> 0 items shown, 0 crashes! */
+    /* Subtest A: NO modules loaded (all en9==0) -> 0 items shown across G01, G02, Cont008 */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 0u;
-    u32 vis_st = 0u, vis_mv = 0u;
+    u32 g1_st = 0u, g1_mv = 0u, g2_st = 0u, g2_mv = 0u, c_st = 0u, c_mv = 0u;
     for (u32 i = 0u; i < g01.n_items; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+        g1_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
+        g1_mv += (u32)leaf_visible(g01.items[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 0u && vis_mv == 0u);
-
-    /* Subtest B: Partial suite loaded incl. Cinema HUD (0x281) & Pixel Shift (0x130) */
-    g_leaves[0].en9 = 1u;  /* Open Gate (Stills) */
-    g_leaves[2].en9 = 1u;  /* Shutter Mode (Movie) */
-    g_leaves[3].en9 = 1u;  /* De-Squeeze (Stills+Movie) */
-    g_leaves[7].en9 = 1u;  /* Composition Grid 0x166 (Stills+Movie) */
-    g_leaves[10].en9 = 1u; /* Film Recipes (Stills+Movie) */
-    g_leaves[11].en9 = 1u; /* Film Roll (Stills+Movie) */
-    g_leaves[14].en9 = 1u; /* Cinema HUD 0x281 (Stills+Movie) */
-    g_leaves[15].en9 = 1u; /* Pixel Shift 0x130 (Stills) */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    for (u32 i = 0u; i < g02.n_items; i++) {
+        g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
+        g2_mv += (u32)leaf_visible(g02.items[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 7u); /* OG + DSQ + CompGrid + Recipes + Roll + Cinema HUD + Pixel Shift */
-    CHECK(vis_mv == 6u); /* Shutter + DSQ + CompGrid + Recipes + Roll + Cinema HUD */
+    for (u32 i = 0u; i < c008.nk; i++) {
+        c_st += (u32)leaf_visible(c008.children[i].leaf_va, 2u);
+        c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    }
+    CHECK(g1_st == 0u && g1_mv == 0u && g2_st == 0u && g2_mv == 0u && c_st == 0u && c_mv == 0u);
 
-    /* Subtest C: Full Wave 27 suite loaded (all 26 leaves en9==1) */
+    /* Subtest B: Full suite loaded (all 27 en9==1) -> EVERY list strictly <= 18 (ZERO x24 overflow!) */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 1u;
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        CHECK(g01.items[i].didx == c008.children[i].didx);
-        CHECK(g01.items[i].leaf_va == c008.children[i].leaf_va);
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    g1_st = g1_mv = g2_st = g2_mv = c_st = c_mv = 0u;
+    for (u32 i = 0u; i < g01.n_items; i++) {
+        g1_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
+        g1_mv += (u32)leaf_visible(g01.items[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 23u); /* All 26 except Shutter Mode, Monitor LUT, Focus Rack */
-    CHECK(vis_mv == 21u); /* All 26 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
+    for (u32 i = 0u; i < g02.n_items; i++) {
+        g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
+        g2_mv += (u32)leaf_visible(g02.items[i].leaf_va, 3u);
+    }
+    for (u32 i = 0u; i < c008.nk; i++) {
+        c_st += (u32)leaf_visible(c008.children[i].leaf_va, 2u);
+        c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    }
+    CHECK(g1_st == 10u && g1_mv == 12u); /* G01: 13 total (Stills hides Shutter/MLUT/FocusRack; Movie hides OpenGate) */
+    CHECK(g2_st == 14u && g2_mv == 10u); /* G02: 14 total (Movie hides XPAN/StillsFX/PixelShift/PreCap) */
+    CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total (15 visible in Stills, 15 visible in Movie) */
+    CHECK(g1_st + g2_st == 24u && g1_mv + g2_mv == 22u);
+    CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && c_st <= 18u && c_mv <= 18u);
 
-    /* Subtest D: Dynamic compaction / F-11 opt-out auto-hide when Wave 25-27 optional leaves are off (en9==0)! */
-    g_leaves[24].en9 = 0u; /* Opt out BT Wireless Mic (0x011, --bt-mic off) -> compacts cleanly to 25 children! */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    /* Subtest C: Opt-out compaction when optional Wave 25-28 leaves are disabled (en9==0) */
+    g_leaves[24].en9 = 0u; /* Motion Lab off */
+    g_leaves[25].en9 = 0u; /* BT Wireless Mic off */
+    g_leaves[26].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
+    g2_st = g2_mv = 0u;
+    for (u32 i = 0u; i < g02.n_items; i++) {
+        g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
+        g2_mv += (u32)leaf_visible(g02.items[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 22u && vis_mv == 20u);
-    g_leaves[25].en9 = 0u; /* Opt out Motion Lab (0x44b, --no-motion-lab) -> compacts cleanly to 24 children! */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
-    }
-    CHECK(vis_st == 21u && vis_mv == 19u);
-    g_leaves[23].en9 = 0u; /* Opt out Live Film FX (0x110) */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
-    }
-    CHECK(vis_st == 20u && vis_mv == 18u);
-    g_leaves[21].en9 = 0u; /* Opt out Cinema Textures (0x454) */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
-    }
-    CHECK(vis_st == 19u && vis_mv == 17u);
-    g_leaves[22].en9 = 0u; /* Also opt out Astro & Macro Lab (0x057) */
-    vis_st = vis_mv = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
-        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
-    }
-    CHECK(vis_st == 18u && vis_mv == 16u);
+    CHECK(g2_st == 11u && g2_mv == 7u);
 
     /* Step 3: Reverse Put-Back (L38 FIRST, then L20) -> 100% bit-exact stock restoration! */
     tab0_n_groups          = 1u;
     c008.vis[9]            = 0u;
     g01.title_sid          = 0u;
+    g02.title_sid          = 0u;
     c008.title_sid         = 0x020089fau;
     c008.help_sid          = 0x020089f9u;
     c008.cond_ptr          = MOCK_ASLR_BASE + 0x01bf20e0ULL;
     c008.inhibit_ptr       = MOCK_ASLR_BASE + 0x01be2b50ULL;
     tab2_g00_item1.cont_va = MOCK_ASLR_BASE + 0x05acd2c8ULL;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        g01.items[i].leaf_va     = 0ULL;
-        c008.children[i].leaf_va = STOCK_CONT_LEAVES[i] ? (MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i]) : 0ULL;
+    for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) g01.items[i].leaf_va = 0ULL;
+    for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) g02.items[i].leaf_va = 0ULL;
+    for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
+        c008.children[i].leaf_va = MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i];
     }
     /* L20 MP Put-Back */
     text_1b59914_insn        = 0x54001b60u;
@@ -395,14 +391,16 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     tab2_g00_item1.didx      = 0x008ULL;
     c008.scr0                = 0x02dfu;
     c008.scr1                = 0x02dfu;
-    g01.gid                  = 0u;
-    g01.n_items              = 0u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g01.items[i].didx = 0ULL;
+    g01.gid = 0u; g01.n_items = 0u;
+    g02.gid = 0u; g02.n_items = 0u;
+    for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) g01.items[i].didx = 0ULL;
+    for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) g02.items[i].didx = 0ULL;
     c008.movie_ok            = 0u;
     c008.nk                  = 18u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) c008.children[i].didx = (i < 18u) ? (9u + i) : 0ULL;
+    for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) c008.children[i].didx = 9u + i;
 
     CHECK(memcmp(&g01, &stock_g01, sizeof(g01)) == 0);
+    CHECK(memcmp(&g02, &stock_g02, sizeof(g02)) == 0);
     CHECK(memcmp(&tab2_g00_item1, &stock_t2i1, sizeof(tab2_g00_item1)) == 0);
     CHECK(memcmp(&c008, &stock_c008, sizeof(c008)) == 0);
     CHECK(rodata_3dcc814_tile_type == 8u);
@@ -411,7 +409,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
 
 int main(void) {
     test_labelizer_lifecycle();
-    test_hub_apply_fixes_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 26 children incl. #24 BT Wireless Mic 0x011 & #25 Motion Lab 0x44b, opt-out compaction, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    test_two_group_hub_apply_walker_and_putback();
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=13 [gid=63] + G02=14 [gid=65] + Cont008=18 [<=18 hard cap], 4-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

@@ -51,6 +51,7 @@ TELEMETRY_DESIGNS = [
     "film_fx_live_c2_v1",
     "motion_lab_c2_v1",
     "bt_mic_c2_v1",
+    "raw_stack_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -384,6 +385,32 @@ BT_MIC_MODE_NAMES = {
     4: "Force Unpair & Heal",
 }
 
+RAW_STACK_ERR_NAMES = {
+    0: "RS_OK",
+    1: "RS_ERR_BAD_ARG",
+    2: "RS_ERR_BAD_TIFF",
+    3: "RS_ERR_NO_CFA_IFD",
+    4: "RS_ERR_UNSUP_COMP",
+    5: "RS_ERR_UNSUP_BPS",
+    6: "RS_ERR_BAD_DIMS",
+    7: "RS_ERR_TRUNCATED",
+    8: "RS_ERR_DIM_MISMATCH",
+    9: "RS_ERR_MMAP_FAIL",
+    10: "RS_ERR_IO_FAIL",
+    11: "RS_ERR_NO_FRAMES",
+    12: "RS_ERR_MENU_ABORT",
+    13: "RS_ERR_THERMAL_ABORT",
+    14: "RS_ERR_CANCELLED",
+}
+
+RAW_STACK_MODE_NAMES = {
+    0: "Off / Restore Stock",
+    1: "4f RAW NR (+6dB .DNG)",
+    2: "8f RAW NR (+9dB .DNG)",
+    3: "16f RAW NR (+12dB DNG)",
+    4: "Handheld 8f Align DNG",
+}
+
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
 FILM_REGIONS = (
     (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
@@ -431,6 +458,8 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return MOTION_ERR_NAMES.get(err_code, f"ML_ERR_UNKNOWN({err_code})")
     if design == "bt_mic_c2_v1":
         return "BT_OK" if err_code == 0 else f"BT_ERR({err_code})"
+    if design == "raw_stack_c2_v1":
+        return RAW_STACK_ERR_NAMES.get(err_code, f"RS_ERR_UNKNOWN({err_code})")
     return None
 
 
@@ -612,6 +641,14 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"worker={dw.get(8, 0)}, avcam_linked={dw.get(11, 0)}, bsa_ready={dw.get(12, 0)}, "
             f"spp_conn={dw.get(13, 0)}, pushed={dw.get(14, 0)}, injected={dw.get(15, 0)}, "
             f"heals={dw.get(16, 0)}, rx_frames={dw.get(17, 0)}, underruns={dw.get(18, 0)}, peak=-{dw.get(19, 0)}dBFS"
+        )
+    if design == "raw_stack_c2_v1" and 10 in dw:
+        rm = dw.get(10, 0)
+        notes.append(
+            f"decoded raw_stack: active_mode={rm} ({RAW_STACK_MODE_NAMES.get(rm, '?')}), "
+            f"worker={dw.get(8, 0)}, stacks_done={dw.get(13, 0)}, stacks_abort={dw.get(14, 0)}, "
+            f"menu_aborts={dw.get(15, 0)}, comp_skipped={dw.get(16, 0)}, align_runs={dw.get(17, 0)}, "
+            f"hud_renders={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
         )
     return notes
 
@@ -837,6 +874,13 @@ def main() -> None:
             "0x00000001 0x00000001 0x00000064 0x00000064 0x00000001 0x000001f4 0x00000000 0x0000000c",
         )
         assert len(bt_notes) == 2 and "BT_OK" in bt_notes[0] and "BT Mic +6dB Boost" in bt_notes[1] and "avcam_linked=1" in bt_notes[1] and "heals=1" in bt_notes[1] and "peak=-12dBFS" in bt_notes[1], f"bt_notes={bt_notes}"
+        rs_notes = decode_telemetry_text(
+            "raw_stack_c2_v1",
+            "data words: 0x00000000 0x00000006 0x00000002 0x00000004 0x00000001 0x010000b0 "
+            "0x00000000 0x00000000 0x00000002 0x00000001 0x00000004 0x00000000 "
+            "0x00000000 0x00000003 0x00000000 0x00000001 0x00000000 0x00000003 0x0000000c 0x00000000",
+        )
+        assert len(rs_notes) == 2 and "RS_OK" in rs_notes[0] and "Handheld 8f Align DNG" in rs_notes[1] and "stacks_done=3" in rs_notes[1] and "mmap_live=0" in rs_notes[1], f"rs_notes={rs_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

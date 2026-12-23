@@ -36,12 +36,18 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 DESKTOP_DIR = HERE.parent / "desktop"
-if str(DESKTOP_DIR) not in sys.path:
-    sys.path.insert(0, str(DESKTOP_DIR))
+TOOLS_DIR = HERE.parent.parent / "tools"
+for _p in (DESKTOP_DIR, TOOLS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import loader_model as M  # noqa: E402
+try:
+    import sd_profile_sync as S  # noqa: E402
+except ImportError:  # pragma: no cover - optional fallback if tools/ unavailable
+    S = None  # type: ignore[assignment]
 
-BRIDGE_VERSION = "2.7.0"
+BRIDGE_VERSION = "2.8.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8742
 MAX_BODY_BYTES = 16 * 1024
@@ -336,6 +342,12 @@ class BridgeRuntime:
         auth_fail_max: int = AUTH_FAIL_MAX_ATTEMPTS,
         auth_window_sec: float = AUTH_FAIL_WINDOW_SEC,
         auth_lockout_sec: float = AUTH_LOCKOUT_SEC,
+        profile_path: Path | None = None,
+        sd_root: Path | None = None,
+        auto_restore_enabled: bool = False,
+        auto_restore_cooldown: float = 60.0,
+        auto_restore_usb_probe: Any | None = None,
+        auto_restore_executor: Any | None = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
         self.suite_script = suite_script or M.resolve_suite_script(HERE)
@@ -353,6 +365,155 @@ class BridgeRuntime:
         self._active_job_id: str | None = None
         self._auth_failures: dict[str, list[float]] = {}
         self._auth_locked_until: dict[str, float] = {}
+
+        self.profile_path = (
+            Path(profile_path)
+            if profile_path is not None
+            else (S.default_host_profile_path() if S is not None else Path.home() / ".a7cii-cinema-lab" / "profile.json")
+        )
+        self.sd_root = Path(sd_root) if sd_root is not None else None
+        self._auto_restore_stop = threading.Event()
+        self._auto_restore_thread: threading.Thread | None = None
+        self.watcher = None
+        if S is not None:
+            def _load_profile() -> dict[str, Any]:
+                if self.sd_root is not None and self.sd_root.is_dir():
+                    try:
+                        return S.sync_profiles(self.sd_root, self.profile_path)["profile"]
+                    except S.ProfileError:
+                        pass
+                return S.load_profile_file(self.profile_path)
+
+            self.watcher = S.AutoRestoreWatcher(
+                profile_loader=_load_profile,
+                suite_executor=auto_restore_executor or S.make_default_suite_executor(self.suite_script),
+                usb_probe=auto_restore_usb_probe or S.detect_sony_usb_devices,
+                busy_check=self.has_active_job,
+                settle_sec=1.5,
+                disconnect_debounce_sec=2.0,
+                cooldown_sec=max(5.0, float(auto_restore_cooldown)),
+                enabled=bool(auto_restore_enabled),
+            )
+
+    def has_active_job(self) -> bool:
+        with self._lock:
+            active_id = self._active_job_id
+            active_job = self._jobs.get(active_id) if active_id else None
+            return bool(active_job is not None and active_job.status == "running")
+
+    def start_auto_restore_loop(self, poll_interval: float = 1.0) -> None:
+        if self.watcher is None:
+            return
+        with self._lock:
+            if self._auto_restore_thread is not None and self._auto_restore_thread.is_alive():
+                return
+            self._auto_restore_stop.clear()
+
+            def _loop() -> None:
+                while not self._auto_restore_stop.is_set():
+                    try:
+                        if self.watcher is not None and self.watcher.enabled:
+                            self.watcher.poll_once()
+                    except Exception:
+                        pass
+                    self._auto_restore_stop.wait(max(0.1, float(poll_interval)))
+
+            thr = threading.Thread(target=_loop, name="a7cii-auto-restore", daemon=True)
+            self._auto_restore_thread = thr
+            thr.start()
+
+    def stop_auto_restore_loop(self) -> None:
+        self._auto_restore_stop.set()
+        thr = self._auto_restore_thread
+        if thr is not None and thr.is_alive():
+            thr.join(timeout=2.0)
+
+    def auto_restore_status(self) -> dict[str, Any]:
+        if self.watcher is None:
+            return {
+                "available": False,
+                "enabled": False,
+                "state": "unavailable",
+                "volatile_ram_only": True,
+                "nand_writes": 0,
+                "nvram_writes": 0,
+            }
+        snap = self.watcher.status_snapshot()
+        snap["available"] = True
+        snap["profile_saved"] = self.profile_path.is_file()
+        return snap
+
+    def configure_auto_restore(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if self.watcher is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Auto-restore module is unavailable on this bridge."}
+        allowed = {"enabled", "cooldown_sec"}
+        extra = sorted(str(k) for k in body.keys() if k not in allowed)
+        if extra:
+            return HTTPStatus.BAD_REQUEST, {"error": f"Unexpected field(s): {', '.join(extra)}."}
+        if "enabled" in body:
+            if not isinstance(body["enabled"], bool):
+                return HTTPStatus.BAD_REQUEST, {"error": "Field 'enabled' must be a boolean."}
+            self.watcher.enabled = body["enabled"]
+        if "cooldown_sec" in body:
+            cd = body["cooldown_sec"]
+            if not isinstance(cd, (int, float)) or isinstance(cd, bool) or cd < 5 or cd > 3600:
+                return HTTPStatus.BAD_REQUEST, {"error": "Field 'cooldown_sec' must be a number in 5..3600."}
+            self.watcher.cooldown_sec = float(cd)
+        return HTTPStatus.OK, self.auto_restore_status()
+
+    def get_profile_payload(self) -> tuple[int, dict[str, Any]]:
+        if S is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Profile sync module is unavailable on this bridge."}
+        if not self.profile_path.is_file():
+            return HTTPStatus.NOT_FOUND, {"error": "No saved Cinema Lab profile found yet."}
+        try:
+            prof = S.load_profile_file(self.profile_path)
+        except S.ProfileError:
+            return HTTPStatus.BAD_REQUEST, {"error": "Saved profile failed integrity or schema verification."}
+        return HTTPStatus.OK, {"profile": prof, "volatile_ram_only": True, "nand_writes": 0, "nvram_writes": 0}
+
+    def save_profile_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if S is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Profile sync module is unavailable on this bridge."}
+        allowed = {"profile_name", "preset", "suite_config", "cinema_lab_preferences"}
+        extra = sorted(str(k) for k in body.keys() if k not in allowed)
+        if extra:
+            return HTTPStatus.BAD_REQUEST, {"error": f"Unexpected field(s): {', '.join(extra)}."}
+        profile_name = body.get("profile_name", "default")
+        preset = body.get("preset", "flagship")
+        suite_cfg = body.get("suite_config")
+        clab_prefs = body.get("cinema_lab_preferences")
+        if suite_cfg is not None and not isinstance(suite_cfg, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'suite_config' must be a JSON object."}
+        if clab_prefs is not None and not isinstance(clab_prefs, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'cinema_lab_preferences' must be a JSON object."}
+        try:
+            prof = S.build_profile(
+                profile_name=profile_name,
+                preset=preset,
+                suite_overrides=suite_cfg,
+                cinema_lab_preferences=clab_prefs,
+            )
+            S.save_profile_file(self.profile_path, prof)
+            sd_synced = False
+            if self.sd_root is not None and self.sd_root.is_dir():
+                sd_p = S.resolve_sd_profile_path(self.sd_root)
+                S.save_profile_file(sd_p, prof)
+                sd_synced = True
+        except S.ProfileError as exc:
+            # Never leak host filesystem paths in error text
+            msg = str(exc)
+            if "/" in msg or "\\" in msg:
+                msg = "Invalid profile or SD root configuration."
+            return HTTPStatus.BAD_REQUEST, {"error": msg}
+        return HTTPStatus.OK, {
+            "saved": True,
+            "sd_synced": sd_synced,
+            "profile": prof,
+            "volatile_ram_only": True,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
 
     def verify_bearer(self, auth_header: str | None) -> bool:
         if not auth_header or not auth_header.startswith("Bearer "):
@@ -423,6 +584,7 @@ class BridgeRuntime:
             "cameras": [c.to_dict() for c in cams],
             "usb_error": usb_err,
             "active_job_id": active_id if (active_job and active_job.status == "running") else None,
+            "auto_restore_enabled": bool(self.watcher.enabled) if self.watcher is not None else False,
         }
 
     def plan_preview(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -614,6 +776,15 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, M.catalog_as_dict())
                 return
 
+            if path == "/api/auto-restore":
+                self._send_json(HTTPStatus.OK, runtime.auto_restore_status())
+                return
+
+            if path == "/api/profile":
+                status, resp = runtime.get_profile_payload()
+                self._send_json(status, resp)
+                return
+
             m_poll = re.fullmatch(r"/api/jobs/([0-9a-f]{16})", path)
             if m_poll:
                 job = runtime.get_job(m_poll.group(1))
@@ -659,6 +830,24 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(err_status, {"error": err_msg})
                     return
                 status, resp = runtime.plan_preview(body)
+                self._send_json(status, resp)
+                return
+
+            if path == "/api/auto-restore":
+                body, err_status, err_msg = self._read_json_body()
+                if body is None:
+                    self._send_json(err_status, {"error": err_msg})
+                    return
+                status, resp = runtime.configure_auto_restore(body)
+                self._send_json(status, resp)
+                return
+
+            if path == "/api/profile":
+                body, err_status, err_msg = self._read_json_body()
+                if body is None:
+                    self._send_json(err_status, {"error": err_msg})
+                    return
+                status, resp = runtime.save_profile_payload(body)
                 self._send_json(status, resp)
                 return
 
@@ -781,13 +970,48 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Bind 0.0.0.0 instead of 127.0.0.1 so an iPhone/iPad on your local hotspot/LAN can connect",
     )
+    ap.add_argument(
+        "--auto-restore",
+        "--watch-auto-restore",
+        dest="auto_restore",
+        action="store_true",
+        help="Enable background USB plug-in volatile RAM auto-restore watcher for 054C:0E8A (0 NAND writes)",
+    )
+    ap.add_argument(
+        "--profile-path",
+        type=Path,
+        default=None,
+        help="Host Cinema Lab PROFILE.JSON path (default: ~/.a7cii-cinema-lab/profile.json)",
+    )
+    ap.add_argument(
+        "--sd-root",
+        type=Path,
+        default=None,
+        help="Optional mounted SD card root for bidirectional /PRIVATE/CINEMALAB/PROFILE.JSON sync",
+    )
+    ap.add_argument(
+        "--auto-restore-cooldown",
+        type=float,
+        default=60.0,
+        help="Per-session cooldown seconds after USB auto-restore (anti-loop lock, default: 60)",
+    )
     args = ap.parse_args(argv)
 
     bind_host = "0.0.0.0" if args.lan else DEFAULT_HOST
-    server, runtime = create_server(host=bind_host, port=args.port)
+    rt = BridgeRuntime(
+        lan_enabled=bool(args.lan),
+        profile_path=args.profile_path,
+        sd_root=args.sd_root,
+        auto_restore_enabled=bool(args.auto_restore),
+        auto_restore_cooldown=float(args.auto_restore_cooldown),
+    )
+    server, runtime = create_server(host=bind_host, port=args.port, runtime=rt)
     actual_port = server.server_address[1]
     display_host = detect_lan_ip() if args.lan else "127.0.0.1"
     pairing_uri = f"a7cii-bridge://{display_host}:{actual_port}?token={runtime.token}"
+
+    if args.auto_restore:
+        runtime.start_auto_restore_loop(poll_interval=1.0)
 
     print("=" * 72)
     print(f"Sony a7C II USB Bridge v{BRIDGE_VERSION}")
@@ -796,6 +1020,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Network mode : LAN / Hotspot (--lan). Use ONLY on a private hotspot or trusted Wi-Fi!")
     else:
         print("Network mode : Localhost only (127.0.0.1). Pass --lan for iPhone/iPad hotspot pairing.")
+    print(f"Auto-Restore : {'ENABLED (0 NAND writes, volatile RAM only)' if args.auto_restore else 'standby (enable via --auto-restore or POST /api/auto-restore)'}")
     print(f"Bearer Token : {runtime.token}")
     print(f"Pairing URI  : {pairing_uri}")
     print("=" * 72)
@@ -806,6 +1031,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nShutting down bridge...")
     finally:
+        runtime.stop_auto_restore_loop()
         server.server_close()
     return 0
 

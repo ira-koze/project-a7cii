@@ -734,6 +734,7 @@ private fun LoaderScreen(
                                         labOg30p4k = if (mode == SuiteMode.MENUS_ONLY && nextFamily == TvFamily.NTSC) plan.labOg30p4k else false,
                                         labScope30p12b = if (mode == SuiteMode.MENUS_ONLY && nextFamily == TvFamily.NTSC) plan.labScope30p12b else false,
                                         labOg1080Hfr = if (mode == SuiteMode.MENUS_ONLY) plan.labOg1080Hfr else false,
+                                        labOg1080120p = if (mode == SuiteMode.MENUS_ONLY) plan.labOg1080120p else false,
                                         labGate3Pal50 = if (mode == SuiteMode.MENUS_ONLY) plan.labGate3Pal50 else false,
                                         labScope120p = if (mode == SuiteMode.MENUS_ONLY) plan.labScope120p else false,
                                         highfpsScope = if (mode == SuiteMode.MENUS_ONLY) plan.highfpsScope else false,
@@ -764,7 +765,7 @@ private fun LoaderScreen(
             }
         }
 
-        // TV Family, Wake-Heal & Wave 24-26 Lab/Codec Switches
+        // TV Family, Wake-Heal & Wave 24-28 Lab/Codec Switches
         item {
             CinemaCard(title = "TV STANDARD, WAKE-HEAL & LAB/CODEC OPTIONS") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -818,6 +819,7 @@ private fun LoaderScreen(
                                         labOg30p4k = if (on) false else plan.labOg30p4k,
                                         labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                        labOg1080120p = if (on) false else plan.labOg1080120p,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                         labScope120p = if (on) false else plan.labScope120p,
                                         highfpsScope = if (on) false else plan.highfpsScope,
@@ -870,6 +872,7 @@ private fun LoaderScreen(
                                             labOg30p4k = on,
                                             labScope30p12b = if (on) false else plan.labScope30p12b,
                                             labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                            labOg1080120p = if (on) false else plan.labOg1080120p,
                                             labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                             labScope120p = if (on) false else plan.labScope120p,
                                             highfpsScope = if (on) false else plan.highfpsScope,
@@ -887,6 +890,7 @@ private fun LoaderScreen(
                                             labScope30p12b = on,
                                             labOg30p4k = if (on) false else plan.labOg30p4k,
                                             labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                            labOg1080120p = if (on) false else plan.labOg1080120p,
                                             labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                             labScope120p = if (on) false else plan.labScope120p,
                                             highfpsScope = if (on) false else plan.highfpsScope,
@@ -903,6 +907,25 @@ private fun LoaderScreen(
                                 onUpdatePlan(
                                     plan.copy(
                                         labOg1080Hfr = on,
+                                        labOg1080120p = if (on) false else plan.labOg1080120p,
+                                        labOg30p4k = if (on) false else plan.labOg30p4k,
+                                        labScope30p12b = if (on) false else plan.labScope30p12b,
+                                        labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                        labScope120p = if (on) false else plan.labScope120p,
+                                        highfpsScope = if (on) false else plan.highfpsScope,
+                                        labFf60p2f = if (on) false else plan.labFf60p2f,
+                                    )
+                                )
+                            },
+                        )
+                        ToggleRow(
+                            label = "--lab-og1080-120p (Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p; Proxy=Off)",
+                            checked = plan.labOg1080120p,
+                            onCheckedChange = { on ->
+                                onUpdatePlan(
+                                    plan.copy(
+                                        labOg1080120p = on,
+                                        labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
                                         labOg30p4k = if (on) false else plan.labOg30p4k,
                                         labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
@@ -942,6 +965,7 @@ private fun LoaderScreen(
                                         labOg30p4k = if (on) false else plan.labOg30p4k,
                                         labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                        labOg1080120p = if (on) false else plan.labOg1080120p,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                         highfpsScope = if (on) false else plan.highfpsScope,
                                         labFf60p2f = if (on) false else plan.labFf60p2f,
@@ -1041,7 +1065,7 @@ private fun LoaderScreen(
             }
         }
 
-        // Feature Modules (all 35 v27.0 default-ON toggles)
+        // Feature Modules (all 36 v28.0 default-ON toggles)
         if (plan.mode != SuiteMode.SHUTTER_ONLY) {
             item {
                 CinemaCard(title = "CINEMA & UTILITY MODULES (${ModuleToggle.entries.size})") {

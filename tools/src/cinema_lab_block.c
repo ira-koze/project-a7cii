@@ -1,14 +1,18 @@
 /*
- * cinema_lab_block.c — Wave 15.1 Track A: Unified "Cinema Lab" Hub PIC Labelizer Block
+ * cinema_lab_block.c — Wave 28: Unified Two-Group "Cinema Lab" Hub PIC Labelizer Block
  *                      (installed into Container 0x008 +0x20 cond() @ 0x05acd2e8)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
  *
- * Strictly 100% RAM-Only, 0 NVRAM, 0 RX cave, 0 ADRP, 0 ARMv8.1 LSE, 0 .data/.bss/.got/.rela.
+ * Strictly 100% RAM-Only, 0 NVRAM, 0 RX cave, 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD, 0 .data/.bss/.got/.rela.
  * Synthesizes crisp runtime 0x01xxxxxx text IDs via libObj.so ResourceManager::makeText:
- *   - "Cinema Lab"             -> 0x051dfbc4 (Tab 0 G01 title) & 0x05acd2c8 (Container 0x008 title)
+ *   - "Cinema Lab: Video"      -> 0x051dfbc4 (Tab 0 G01 title, gid=63, 13 items <= 18)
+ *   - "Cinema Lab: Tools"      -> 0x051dfea4 (Tab 0 G02 title, gid=65, 14 items <= 18, incl. RAW NR Stack)
+ *   - "Cinema Lab"             -> 0x05acd2c8 (Container 0x008 title, capped at 18 children <= 18)
  *   - "All Cinema & Film Mods" -> 0x05acd2cc (Container 0x008 help)
  *
- * Wave 15.2 upgrade: 13 children (wires Master 23-Grid Composition Atlas Leaf 3: didx=0x166, leaf_va=0x05a86b50).
+ * Wave 28 real-silicon SEGV fix: Sony's 3rd-column Menu Group List View (x24 @ appFw 0x180dcac)
+ * uses hard-coded 20-element fixed arrays. Splitting 27 Cinema Lab leaves into two My Menu
+ * groups (G01=13 + G02=14, both <= 18) and capping Container cid=0x008 at stock 18 children eliminates all >20 overflow!
  */
 
 #ifndef HOST_TEST
@@ -27,15 +31,22 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 #include "cinema_lab_pool.h"
 #endif
 
-#define CLAB_N_CHILDREN 26u
+#define CLAB_N_G01_ITEMS     13u
+#define CLAB_N_G02_ITEMS     14u
+#define CLAB_N_CONT_CHILDREN 18u
+#define CLAB_N_CHILDREN      (CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS)
+
+_Static_assert(CLAB_N_G01_ITEMS <= 18u,     "Tab 0 G01 must stay <= 18 items (Sony x24 20-item array cap)");
+_Static_assert(CLAB_N_G02_ITEMS <= 18u,     "Tab 0 G02 must stay <= 18 items (Sony x24 20-item array cap)");
+_Static_assert(CLAB_N_CONT_CHILDREN <= 18u, "Container cid=0x008 must stay <= 18 children (stock cap)");
 
 /* 64-byte Level 37 PIC block header at offset 0x00 of pb_block (matches readcheck.c & scope_osd ABI) */
 struct clab_hdr {
-    u32 magic, version;        /* +0x00: CLAB_MAGIC ('CLAB'), +0x04: 2 (Wave 15.1) */
+    u32 magic, version;        /* +0x00: CLAB_MAGIC ('CLAB'), +0x04: 3 (Wave 28 two-group split) */
     u64 base;                  /* +0x08: appFw.so load base */
     u64 data;                  /* +0x10: 4 KB RW anonymous data page */
     u32 e_cond;                /* +0x18: 0x40 (clab_cond) */
-    u32 n_children;            /* +0x1c: 13 */
+    u32 n_children;            /* +0x1c: 27 total across G01 (13) + G02 (14) */
     u32 pad[8];                /* +0x20..+0x3f */
 };
 
@@ -53,9 +64,13 @@ struct clab_data {
     volatile u32 label;        /* dw[4] +0x10: 0=uninit, 1=ok, 2=bad_libobj, 3=no_table, 4=bad_slot, 5=write_err, 9=busy */
     volatile u32 label_id;     /* dw[5] +0x14: synthesized 0x01xxxxxx "Cinema Lab" text ID */
     volatile u32 help_id;      /* dw[6] +0x18: synthesized 0x01xxxxxx help text ID */
+    volatile u32 g01_id;       /* dw[7] +0x1c: synthesized 0x01xxxxxx "Cinema Lab: Video" text ID */
+    volatile u32 g02_id;       /* dw[8] +0x20: synthesized 0x01xxxxxx "Cinema Lab: Tools" text ID */
     volatile u32 pad;
     u64 rec_title[2];          /* libObj mktext RecordPtr (16 B) */
     u64 rec_help[2];           /* libObj mktext RecordPtr (16 B) */
+    u64 rec_g01[2];            /* libObj mktext RecordPtr (16 B) */
+    u64 rec_g02[2];            /* libObj mktext RecordPtr (16 B) */
 };
 
 _Static_assert(sizeof(struct clab_data) <= 4096u, "clab_data fits in 4 KB page");
@@ -63,7 +78,7 @@ _Static_assert(sizeof(struct clab_data) <= 4096u, "clab_data fits in 4 KB page")
 #ifndef HOST_TEST
 __attribute__((section(".text.0hdr"), used))
 static const volatile struct clab_hdr H = {
-    CLAB_MAGIC, 2u, 0UL, 0UL, 0x40u, CLAB_N_CHILDREN, { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
+    CLAB_MAGIC, 3u, 0UL, 0UL, 0x40u, CLAB_N_CHILDREN, { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
 };
 #define FN(type, addr) ((type)(H.base + (addr)))
 #define DATA() ((volatile struct clab_data *)H.data)
@@ -97,6 +112,8 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     static const char s_pm[]    __attribute__((aligned(8))) = "/proc/self/mem";
     static const char s_title[] = "Cinema Lab";
     static const char s_help[]  = "All Cinema & Film Mods";
+    static const char s_g01[]   = "Cinema Lab: Video";
+    static const char s_g02[]   = "Cinema Lab: Tools";
 
     volatile struct clab_data *d = DATA();
     if (H.base < 0x10000UL) return 2u;
@@ -122,17 +139,23 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     }
 
     u32 cur_g01   = *(const volatile u32 *)(H.base + CLAB_TAB0_G01_TITLE_VA);
+    u32 cur_g02   = *(const volatile u32 *)(H.base + CLAB_TAB0_G02_TITLE_VA);
     u32 cur_ctit  = *(const volatile u32 *)(H.base + CLAB_CONT_TITLE_VA);
     u32 cur_chelp = *(const volatile u32 *)(H.base + CLAB_CONT_HELP_VA);
-    if (!(cur_g01 == 0u || cur_g01 == CLAB_CONT_TITLE_STOCK || (cur_g01 >> 24u) == 1u)) return 4u;
-    if (!(cur_ctit == CLAB_CONT_TITLE_STOCK || (cur_ctit >> 24u) == 1u)) return 4u;
-    if (!(cur_chelp == CLAB_CONT_HELP_STOCK || (cur_chelp >> 24u) == 1u)) return 4u;
+    if (!(cur_g01   == 0u || cur_g01 == CLAB_CONT_TITLE_STOCK || (cur_g01   >> 24u) == 1u)) return 4u;
+    if (!(cur_g02   == 0u || cur_g02 == CLAB_CONT_TITLE_STOCK || (cur_g02   >> 24u) == 1u)) return 4u;
+    if (!(cur_ctit  == CLAB_CONT_TITLE_STOCK                  || (cur_ctit  >> 24u) == 1u)) return 4u;
+    if (!(cur_chelp == CLAB_CONT_HELP_STOCK                   || (cur_chelp >> 24u) == 1u)) return 4u;
 
     mktext_t mk = (mktext_t)(lb + LIBOBJ_MKTEXT);
     int id_title = mk((void *)table, s_title, (void *)&d->rec_title[0]);
     int id_help  = mk((void *)table, s_help,  (void *)&d->rec_help[0]);
+    int id_g01   = mk((void *)table, s_g01,   (void *)&d->rec_g01[0]);
+    int id_g02   = mk((void *)table, s_g02,   (void *)&d->rec_g02[0]);
     if (id_title == -1 || ((u32)id_title >> 24u) != 1u ||
-        id_help  == -1 || ((u32)id_help  >> 24u) != 1u) {
+        id_help  == -1 || ((u32)id_help  >> 24u) != 1u ||
+        id_g01   == -1 || ((u32)id_g01   >> 24u) != 1u ||
+        id_g02   == -1 || ((u32)id_g02   >> 24u) != 1u) {
         return 3u;
     }
 
@@ -141,8 +164,11 @@ __attribute__((noinline)) static u32 label_init_once(void) {
 
     volatile u32 vt = (u32)id_title;
     volatile u32 vh = (u32)id_help;
+    volatile u32 v1 = (u32)id_g01;
+    volatile u32 v2 = (u32)id_g02;
     u32 code = 1u;
-    if (sc4(68, fd, (long)&vt, 4, (long)(H.base + CLAB_TAB0_G01_TITLE_VA)) != 4 ||
+    if (sc4(68, fd, (long)&v1, 4, (long)(H.base + CLAB_TAB0_G01_TITLE_VA)) != 4 ||
+        sc4(68, fd, (long)&v2, 4, (long)(H.base + CLAB_TAB0_G02_TITLE_VA)) != 4 ||
         sc4(68, fd, (long)&vt, 4, (long)(H.base + CLAB_CONT_TITLE_VA))     != 4 ||
         sc4(68, fd, (long)&vh, 4, (long)(H.base + CLAB_CONT_HELP_VA))      != 4) {
         code = 5u;
@@ -151,6 +177,8 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     if (code == 1u) {
         d->label_id = (u32)id_title;
         d->help_id  = (u32)id_help;
+        d->g01_id   = (u32)id_g01;
+        d->g02_id   = (u32)id_g02;
         d->ok_labels++;
     }
     return code;

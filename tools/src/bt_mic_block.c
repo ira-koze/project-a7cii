@@ -11,7 +11,7 @@
  *   - Parent     : 0x05ACD2C8 (vis9 == 0 -> 100% dead container, 0 ghost stock tabs!)
  *   - Native Rows: 5 exclusive rows 49..53 @ 0x05AC3310 (0 RB-tree rebinds!)
  *   - RX Cave    : 0 B AP RX cave, 0 B CP footprint (100% Wake-Heal compatible!)
- *   - Audio Link : Shared `BTAB` v1 volatile mailbox @ av-cam.bin + 0x000900 (phys 0x401000900)
+ *   - Audio Link : Shared `BTAB` v1 volatile mailbox @ av-cam.bin + 0x46BF00 (phys 0x40146BF00)
  *                  + 48 KB DMM ring (allocated ONLY while active, freed on Off / L38!)
  *   - HUD Peer   : Lock-free `struct btmc_hud_telemetry` ('BTMC' v1) @ H.data + 0x0200
  *   - Toast Bus  : Lock-free `UXMB` v1 priority toast bus (UX_SRC_BTMIC = 23u)
@@ -614,9 +614,9 @@ static int bt_avcam_acquire(struct bt_worker_io *io) {
     if (fd < 0) return 0;
     io->devmem_fd = fd;
 
-    /* Map av-cam.bin page 0x000000 containing struct btab_mailbox @ +0x000900 */
+    /* Map av-cam.bin page BTAB_MBOX_PAGE (0x46B000) containing struct btab_mailbox @ +0x0F00 (phys 0x40146BF00) */
     long m = sc6(222, 0, 4096L, 3 /* PROT_READ|PROT_WRITE */, 1 /* MAP_SHARED */,
-                 fd, (long)BTAB_AVCAM_PHYS_BASE);
+                 fd, (long)(BTAB_AVCAM_PHYS_BASE + (u64)BTAB_MBOX_PAGE));
     if ((m & 0xfffL) != 0L || (u64)m >= 0xfffffffffffff000ULL) {
         (void)sc1(57, fd);
         io->devmem_fd = -1;
@@ -625,7 +625,7 @@ static int bt_avcam_acquire(struct bt_worker_io *io) {
     io->mbox_map_base = (u64)m;
     io->mbox_map_len  = 4096ULL;
 
-    volatile struct btab_mailbox *mb = (volatile struct btab_mailbox *)((u64)m + (u64)BTAB_MBOX_OFF);
+    volatile struct btab_mailbox *mb = (volatile struct btab_mailbox *)((u64)m + (u64)BTAB_MBOX_PAGE_REL);
     if (__atomic_load_n(&mb->magic, __ATOMIC_ACQUIRE) != BTAB_MAGIC || mb->version != BTAB_VERSION) {
         /* avcam_bt_audio_c2_v1 not loaded — unmap cleanly and continue in monitor-only mode */
         (void)sc2(215, m, 4096L);

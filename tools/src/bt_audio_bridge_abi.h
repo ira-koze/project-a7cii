@@ -5,14 +5,21 @@
  *
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
- * Binary-Proven Ver. 2.01 av-cam.bin Layout:
- *   - Physical base : 0x401000000ULL  (KVA 0xffffffc001000000ULL)
- *   - Unused RWX cave in page 0x000000 : 0x000200..0x0009DF (2,016 B all-zero, 0 refs!)
- *       * 0x000200..0x0008FF : avcam_bt_audio executable hook routines (0 ADRP, 0 LSE, 0 FP)
- *       * 0x000900..0x00097F : struct btab_mailbox (128 B = 2 x 64 B cachelines, 0 false sharing)
+ * Binary-Proven Ver. 2.01 av-cam.bin Layout (Wave 28 Real-Silicon Relocated — ZERO Page 0 touches!):
+ *   - Physical base : 0x401000000ULL  (KVA 0xffffffc001000000ULL, memrsv=0x01000000@0x401000000:ex RWX)
+ *   - Note: Page 0 (0x000000..0x000FFF) holds liro.ko's live runtime Function Table (0x1ec..0x883)
+ *           populated at boot & restored on WBI resume — NEVER touch Page 0!
+ *   - Code Cave (Page 0x089000, inside .text): 0x089020..0x0898FF (2,272 B inside 3,128 B standalone
+ *     dead CdSeqCtrlEnc avsc_cmd debug printer 0x089018..0x089C50; 0 B/BL/ADR/LDR/ADRP/KVA xrefs!):
+ *       * 0x089020..0x08909F : avcam_bt_open_hook (128 B exact, 0 ADRP, 0 LSE, 0 FP)
+ *       * 0x0890A0..0x0898FF : avcam_bt_send_hook + C helpers (0 ADRP, 0 LSE, 0 FP)
+ *   - Volatile BTAB Mailbox (Page 0x46B000, end of .rodata alignment zero-padding 0x46BC70..0x46C000,
+ *     strictly before ZI/BSS 0x46C000..0xBCC975, 0 ADRP/KVA/branch xrefs on entire 4KB page 0x46B000!):
+ *       * 0x46BF00..0x46BF7F : struct btab_mailbox (128 B = 2 x 64 B cachelines, phys 0x40146BF00,
+ *                              100% statically 0x00 on disk, zero I-cache/D-cache page sharing!)
  *   - Hook sites (2 aligned 4-byte instructions):
- *       * 0x083054 (OpenLpcmMemUnit): str w9, [x19, #0x50] -> bl #0x000200
- *       * 0x082e70 (SendLpcmPin)    : str x9, [x22, #0x20] -> bl #0x000280
+ *       * 0x083054 (OpenLpcmMemUnit): str w9, [x19, #0x50] -> bl #0x089020
+ *       * 0x082e70 (SendLpcmPin)    : str x9, [x22, #0x20] -> bl #0x0890a0
  *   - Linear PA->KVA region table @ av-cam.bin + 0x3321d8 (4 x 32 B entries):
  *       * region[0]: phys 0x400000000..0x4ffffffff -> KVA 0xffffffc000000000
  *       * region[1]: phys 0x500000000..0x5ffffffff -> KVA 0xffffffc100000000
@@ -37,12 +44,21 @@ typedef unsigned long long btab_u64;
 #define BTAB_AVCAM_KVA_BASE     0xFFFFFFC001000000ULL
 #define BTAB_REGION_TBL_OFF     0x003321D8u
 
-#define BTAB_CAVE_OPEN_OFF      0x00000200u
-#define BTAB_CAVE_SEND_OFF      0x00000280u
-#define BTAB_CAVE_CODE_END      0x00000900u
-#define BTAB_MBOX_OFF           0x00000900u
+#define BTAB_CAVE_PAGE          0x00089000u
+#define BTAB_CAVE_OPEN_OFF      0x00089020u
+#define BTAB_CAVE_SEND_OFF      0x000890A0u
+#define BTAB_CAVE_CODE_END      0x00089900u
+
+#define BTAB_MBOX_PAGE          0x0046B000u
+#define BTAB_MBOX_OFF           0x0046BF00u
+#define BTAB_MBOX_PAGE_REL      (BTAB_MBOX_OFF - BTAB_MBOX_PAGE) /* 0x0F00u */
 #define BTAB_MBOX_BYTES         128u
-#define BTAB_MBOX_PHYS          (BTAB_AVCAM_PHYS_BASE + (btab_u64)BTAB_MBOX_OFF)
+#define BTAB_MBOX_PHYS          (BTAB_AVCAM_PHYS_BASE + (btab_u64)BTAB_MBOX_OFF) /* 0x40146BF00ULL */
+
+_Static_assert((BTAB_CAVE_PAGE & 0xFFFu) == 0u, "cave page must be 4KB aligned");
+_Static_assert((BTAB_MBOX_PAGE & 0xFFFu) == 0u, "mbox page must be 4KB aligned");
+_Static_assert((BTAB_MBOX_OFF & 63u) == 0u, "mbox must be 64-byte cacheline aligned");
+_Static_assert(BTAB_MBOX_PAGE_REL + BTAB_MBOX_BYTES <= 0x1000u, "mbox must fit inside its 4KB page");
 
 #define BTAB_HOOK_OPEN_OFF      0x00083054u /* CdLpcmPinSender::OpenLpcmMemUnit: str w9, [x19, #0x50] */
 #define BTAB_HOOK_SEND_OFF      0x00082E70u /* CdLpcmPinSender::SendLpcmPin:     str x9, [x22, #0x20] */
@@ -80,7 +96,7 @@ typedef unsigned long long btab_u64;
 #define BTAB_APF_HEALING        (1u << 3)
 
 /*
- * Two 64-byte cachelines (128 B total) at av-cam.bin + 0x000900 (phys 0x401000900):
+ * Two 64-byte cachelines (128 B total) at av-cam.bin + 0x46BF00 (phys 0x40146BF00):
  *   - Cacheline 0 (+0x00..+0x3F): Written ONLY by av-cam.bin (EL1), read by AP Linux (EL0).
  *   - Cacheline 1 (+0x40..+0x7F): Written ONLY by AP Linux (EL0), read by av-cam.bin (EL1).
  */

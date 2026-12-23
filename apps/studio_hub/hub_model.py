@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "27.0"
+APP_VERSION = "28.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -337,6 +337,15 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         requires_mode=("menus-only",),
     ),
     Ff60EngineSpec(
+        id="og1080_120p",
+        cli_flag="--lab-og1080-120p",
+        label="Wave 28 · 1080p 3:2 Open Gate @ 119.88p/100p",
+        badge="91.4% FF · +0.487ms · 0 License",
+        target_cpu="CP + DSP",
+        summary="Candidate A4 11-bit 3x3 V-ROI 1920x1280 3:2 Open Gate at 119.88p NTSC & 100p PAL on free XAVC S HD (stock H/V, requires Menus-Only).",
+        requires_mode=("menus-only",),
+    ),
+    Ff60EngineSpec(
         id="gate3_pal50",
         cli_flag="--lab-gate3-pal50",
         label="Gate 3 Mode B · PAL 50p 12-Bit 2.40:1",
@@ -534,11 +543,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="Dedicated 'Cinema Lab' Top-Level Hub (26 Items)",
+        label="2-Group 'Cinema Lab' Top-Level Hub (27 Tools)",
         short_label="Cinema Lab Hub",
-        description="Unified Tab 0 Cinema Lab menu grouping all 26 live cinema, optics, textures, Live Film FX, Motion Lab, BT Mic, astro/macro & stills modules cleanly.",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (13 items) and G02 Cinema Lab: Tools (14 items, incl. RAW NR Stack).",
         hw_tag="AP / L19+L37",
-        ram_impact="+2 steps · ~27 KB",
+        ram_impact="+2 steps · ~28 KB",
         step_weight=2,
     ),
     ModuleToggleSpec(
@@ -764,10 +773,25 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         short_label="Motion & Time Lab",
         description=(
             "In-camera ARM64 NEON Zero-ND Smooth Reflection stacker (8/16/32f = 3–5 EV), "
-            "Holy-Grail Sunset/Sunrise 1/3-EV exposure ramping & Focus HyperTL (0 B cave, Slot #25)."
+            "Holy-Grail Sunset/Sunrise 1/3-EV exposure ramping & Focus HyperTL (0 B cave, menu-safe capture guard)."
         ),
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~31 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="raw_stack",
+        cli_flag="--no-raw-stack",
+        category="color_stills",
+        label="14-Bit Multi-Frame RAW NR -> Adobe DNG 1.4",
+        short_label="14-Bit RAW NR DNG",
+        description=(
+            "In-camera ARM64 NEON 14-bit Bayer RAW stacker (4/8/16-frame tripod + handheld 8f block-align) "
+            "emitting linear 14-bit Adobe DNG 1.4 (+6/+9/+12 dB SNR, raw_stack_c2_v1, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~33 KB",
         open_gate_only=False,
         step_weight=1,
     ),
@@ -1078,6 +1102,11 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         warnings.append(
             "Set Movie -> Proxy Recording = Off before recording 1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
         )
+    if cfg.ff60_engine == "og1080_120p":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL "
+            "(Candidate A4 91.4% FF, free XAVC S HD 120p/100p, 0 commercial licenses)."
+        )
     if cfg.af_spot:
         warnings.append(
             "Opt-in Custom Spot AF Box XS/XL & Cinema Bars adds 3 volatile modules (CP + Reticle + Cinema Lab Slot #20) "
@@ -1126,7 +1155,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 "opens a second encoder channel that conflicts on menu exit."
             ),
         })
-    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr", "og30p_4k", "scope30p_12b"):
+    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b"):
         hints.append({
             "id": "proxy_off_highfps",
             "severity": "warning",
@@ -1219,6 +1248,15 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         elif cfg.ff60_engine == "og1080_hfr":
             add(16, "og1080_hfr_cp_c2_v1", "CP", "sensor_video", "1080p 3:2 Open Gate @ 50p/59.94p/100p PAL cpapp")
             add(19, "og1080_hfr_file_c2_v1", "DSP", "sensor_video", "1080p 3:2 Open Gate 1920x1280 HFR Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "og1080_120p":
+            add(16, "og1080_120p_cp_c2_v1", "CP", "sensor_video", "Wave 28 1080p 3:2 Open Gate @ 119.88p/100p cpapp (A4, 91.4% FF)")
+            add(19, "og1080_120p_file_c2_v1", "DSP", "sensor_video", "Wave 28 1080p 3:2 1920x1280 @ 119.88p/100p Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
                 add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
                 add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
@@ -1453,10 +1491,12 @@ def _append_cinema_lab_tail(
         raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Wireless Mic Bridge (Fail-Safe Pass-Through)"))
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "motion_lab" not in d:
-        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 27 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Slot #25)"))
+        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 28 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Menu-Safe)"))
+    if "raw_stack" not in d:
+        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 28 14-Bit Multi-Frame RAW NR -> Linear Adobe DNG 1.4 (+6/+9/+12 dB SNR)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (26 Items)"))
-        raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 13 Video + G02 14 Tools = 27)"))
+        raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
 
@@ -1499,7 +1539,7 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
                 if not (
-                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b")
+                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b")
                     and mod.key in ("play2560", "play_cinema")
                 ):
                     continue
@@ -2307,7 +2347,7 @@ def inspect_workspace_readiness(
     )
     has_venv = venv_py.is_file()
 
-    min_flagship_helpers = 163
+    min_flagship_helpers = 166
     ready = bool(upstream_root and patches_ok and so_present >= min_flagship_helpers)
     py_cmd = "python" if os.name == "nt" else "python3"
 

@@ -962,7 +962,7 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         return;
     }
     if (live_mag != 0u) {
-        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "[1:1 PUNCH-IN ON]");
+        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "1:1 ON \xC2\xB7 HALF-SHUTTER/C2 EXIT");
         return;
     }
     if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
@@ -1915,7 +1915,8 @@ static void execute_toggle_punch_in_now(volatile struct focus_data *d) {
         d->ok_cnt++;
         focus_refresh_hud(d);
         u32 apsc = read_apsc_direct();
-        focus_emit_toast(d, (apsc != 0u) ? "1:1 PUNCH-IN * 2.7X S35" : "1:1 PUNCH-IN * 4.0X FF",
+        focus_emit_toast(d, (apsc != 0u) ? "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER/C2 EXIT"
+                                         : "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER/C2 EXIT",
                          FR_ACCENT_TEAL, FR_TOAST_STD_MS);
     }
 }

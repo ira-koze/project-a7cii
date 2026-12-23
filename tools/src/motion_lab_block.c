@@ -1,5 +1,5 @@
 /*
- * motion_lab_block.c — Wave 27 Level 37 Freestanding PIC Block (`motion_lab_c2_v1`)
+ * motion_lab_block.c — Wave 28 Level 37 Freestanding PIC Block (`motion_lab_c2_v1`)
  *                      Zero-ND Smooth Reflection (8/16/32f ARM64 NEON Stacker) +
  *                      Holy-Grail Day-to-Night Exposure-Ramping Timelapse +
  *                      Focus-Bracketed Hypertimelapse + Abort & Restore Stock
@@ -201,6 +201,56 @@ static int ml_cetus_ready(void) {
     return (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) >= 0x10000ULL) ? 1 : 0;
 }
 
+static void ml_toast(const char *msg, u32 accent, u32 dur_ms);
+
+/* Lock-free Ver. 2.01 ScreenManager active screen ID reader (0 virtual calls, worker-safe!) */
+static u32 ml_read_active_screen_id(void) {
+    if (H.base < 0x10000ULL) return 0x4b7u;
+    if (!ml_prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR_GET, 8u) ||
+        !ml_prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0x4b7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0x4b7u;
+    return ml_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
+}
+
+static int ml_is_shooting_screen(void) {
+    return ml_is_shooting_sid(ml_read_active_screen_id());
+}
+
+/* Wait cleanly until user exits Menu onto Live View before firing PID 0x4038 captures! */
+static int ml_wait_for_shooting_screen(volatile struct ml_data *d) {
+    if (ml_is_shooting_screen()) return 1;
+    ml_toast("Motion Lab: Exit Menu to Start", UX_ACCENT_GOLD, 2400u);
+    for (u32 waited = 0u; waited < 60000u; waited += ML_TICK_MS) {
+        if (__atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u ||
+            __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+            d->hud.last_err = ML_ERR_CANCELLED;
+            return 0;
+        }
+        if (ml_is_shooting_screen()) {
+            /* Settle 150 ms so Sony Menu-exit animation finishes before shutter IPC */
+            for (u32 s = 0u; s < 150u; s += ML_TICK_MS) {
+                if (__atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u ||
+                    __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+                    d->hud.last_err = ML_ERR_CANCELLED;
+                    return 0;
+                }
+                ml_sleep_ms(ML_TICK_MS);
+            }
+            if (ml_is_shooting_screen()) return 1;
+        }
+        ml_sleep_ms(ML_TICK_MS);
+    }
+    d->hud.last_err = ML_ERR_CANCELLED;
+    ml_toast("Motion Lab: Timed Out in Menu", UX_ACCENT_SLATE, 1800u);
+    return 0;
+}
+
 /* =========================================================================
  * Live Ver. 2.01 RAM Getters & Cetus IPC Wrappers (0 NVRAM!)
  * ========================================================================= */
@@ -241,6 +291,7 @@ static int ml_ipc_shutter_type(volatile struct ml_data *d, u32 stype) {
 }
 
 static int ml_ipc_capture_once(volatile struct ml_data *d) {
+    if (!ml_is_shooting_screen()) return 0;
     if (!ml_cetus_ready() ||
         !ml_prologue_ok(H.base, APPFW_PID_4038, G_PID_4038, 3u) ||
         !ml_prologue_ok(H.base, APPFW_PID_4039, G_PID_4039, 3u)) return 0;
@@ -540,22 +591,40 @@ static int ml_write_motn_jpeg(volatile struct ml_data *d, const char *dcim_root,
  * Worker Job Runners (Smooth Reflection, Holy-Grail, Focus Hypertimelapse)
  * ========================================================================= */
 static void ml_run_smooth_reflection(volatile struct ml_data *d, u32 n_frames) {
+    if (!ml_wait_for_shooting_screen(d)) {
+        d->smooth_abort++;
+        return;
+    }
     ml_save_stock_hw(d);
     (void)ml_ipc_shutter_type(d, 2u /* Silent E-Shutter via PID 0x40CE! */);
     d->hud.active = 1u; d->hud.mode = d->active_mode;
     d->hud.done_frames = 0u; d->hud.total_frames = n_frames;
     ml_toast("Motion Lab: Smooth Refl Burst", UX_ACCENT_CYAN, 1800u);
 
-    /* 1. Trigger N Silent E-Shutter frames */
+    /* 1. Trigger N Silent E-Shutter frames (auto-cancels cleanly if user opens Menu!) */
     u32 cap_ok = 0u;
     for (u32 f = 0u; f < n_frames; f++) {
         if (d->cancel_req || d->shutdown) break;
+        if (!ml_is_shooting_screen()) {
+            d->hud.last_err = ML_ERR_CANCELLED;
+            __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+            ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+            break;
+        }
         i32 tc = ml_read_temp_c();
         d->hud.temp_c = tc;
         if (tc >= ML_TEMP_ABORT_C) { d->hud.last_err = ML_ERR_THERMAL_ABORT; break; }
         if (ml_ipc_capture_once(d)) cap_ok++;
         d->hud.done_frames = f + 1u;
-        ml_sleep_ms(120u);
+        for (u32 w = 0u; w < 120u && !d->cancel_req && !d->shutdown; w += 40u) {
+            if (!ml_is_shooting_screen()) {
+                d->hud.last_err = ML_ERR_CANCELLED;
+                __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+                ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+                break;
+            }
+            ml_sleep_ms(40u);
+        }
     }
 
     /* 2. Scan captured JPEGs from /mnt/sd0/DCIM/ (read-only!) & NEON-stack in anonymous mmap scratch */
@@ -603,6 +672,7 @@ static void ml_run_smooth_reflection(volatile struct ml_data *d, u32 n_frames) {
 }
 
 static void ml_run_holygrail(volatile struct ml_data *d, u32 is_sunrise) {
+    if (!ml_wait_for_shooting_screen(d)) return;
     ml_save_stock_hw(d);
     (void)ml_ipc_shutter_type(d, 2u /* Silent E-Shutter */);
     u32 exp_mode = ml_read_u32_getter(APPFW_EXP_MODE_FN, G_EXP_MODE, APPFW_EXP_MODE_OFF, 3u);
@@ -617,6 +687,12 @@ static void ml_run_holygrail(volatile struct ml_data *d, u32 is_sunrise) {
 
     u16 hist[128];
     while (d->hg.active && !d->cancel_req && !d->shutdown && d->hg.frame_idx < 240u) {
+        if (!ml_is_shooting_screen()) {
+            d->hud.last_err = ML_ERR_CANCELLED;
+            __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+            ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+            break;
+        }
         (void)ml_ipc_capture_once(d);
         ml_read_hwhist(hist);
         i32 tc = ml_read_temp_c();
@@ -640,8 +716,14 @@ static void ml_run_holygrail(volatile struct ml_data *d, u32 is_sunrise) {
         else if (act.kind == ML_HG_ACT_BULB_SET)     { (void)ml_ipc_bulb(d, 1u, act.bulb_sec); d->hg_steps++; d->hg_bulb_cnt++; }
         else if (act.kind == ML_HG_ACT_BULB_DISARM)  { (void)ml_ipc_bulb(d, 0u, 0u); d->hg_steps++; }
 
-        /* Interruptible interval wait */
+        /* Interruptible interval wait (auto-cancels cleanly if user opens Menu!) */
         for (u32 elapsed = 0u; elapsed < act.interval_ms && !d->cancel_req && !d->shutdown; elapsed += ML_TICK_MS) {
+            if (!ml_is_shooting_screen()) {
+                d->hud.last_err = ML_ERR_CANCELLED;
+                __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+                ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+                break;
+            }
             ml_sleep_ms(ML_TICK_MS);
         }
     }
@@ -651,6 +733,7 @@ static void ml_run_holygrail(volatile struct ml_data *d, u32 is_sunrise) {
 }
 
 static void ml_run_focus_hypertl(volatile struct ml_data *d) {
+    if (!ml_wait_for_shooting_screen(d)) return;
     ml_save_stock_hw(d);
     (void)ml_ipc_shutter_type(d, 2u /* Silent E-Shutter */);
     (void)ml_ipc_focus_mode(d, 6u /* MF */);
@@ -661,6 +744,12 @@ static void ml_run_focus_hypertl(volatile struct ml_data *d) {
     ml_toast("Focus Hypertimelapse Armed", UX_ACCENT_CYAN, 1800u);
 
     while (d->htl.active && !d->cancel_req && !d->shutdown) {
+        if (!ml_is_shooting_screen()) {
+            d->hud.last_err = ML_ERR_CANCELLED;
+            __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+            ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+            break;
+        }
         (void)ml_ipc_capture_once(d);
         u32 cur_lid = ml_ipc_lens_id(d);
         i32 tc = ml_read_temp_c();
@@ -673,7 +762,15 @@ static void ml_run_focus_hypertl(volatile struct ml_data *d) {
             (void)ml_ipc_mf_step(d, d->htl.focus_dir, d->htl.focus_step_units);
             d->htl.steps_issued++;
         }
-        for (u32 e = 0u; e < iv_ms && !d->cancel_req && !d->shutdown; e += ML_TICK_MS) ml_sleep_ms(ML_TICK_MS);
+        for (u32 e = 0u; e < iv_ms && !d->cancel_req && !d->shutdown; e += ML_TICK_MS) {
+            if (!ml_is_shooting_screen()) {
+                d->hud.last_err = ML_ERR_CANCELLED;
+                __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+                ml_toast("Motion Lab: Menu Opened - Cancelled", UX_ACCENT_WARN, 2200u);
+                break;
+            }
+            ml_sleep_ms(ML_TICK_MS);
+        }
     }
     if (!d->cancel_req && !d->shutdown && d->hud.last_err == ML_OK) {
         d->htl_done++;

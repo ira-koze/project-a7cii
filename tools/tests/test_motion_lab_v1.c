@@ -490,11 +490,43 @@ static void test_focus_hypertl_and_restore(void) {
     CHECK(sv.valid == 1u && sv.orig_shutter_type == 1u && sv.orig_focus_mode == 2u, "saved_hw preserves stock");
 }
 
+/* =========================================================================
+ * Suite 5: Lock-Free ScreenManager Menu-Exit / Re-Entry Guard Verification
+ * ========================================================================= */
+static void test_screen_id_menu_guard(void) {
+    /* Verified shooting/magnifier SIDs allowed; Menu/Popup/Playback blocked */
+    CHECK(ml_is_shooting_sid(0u) == 1,     "LCD LiveView sid=0 allowed");
+    CHECK(ml_is_shooting_sid(1u) == 1,     "EVF LiveView sid=1 allowed");
+    CHECK(ml_is_shooting_sid(15u) == 1,    "Focus Mag sid=15 allowed");
+    CHECK(ml_is_shooting_sid(225u) == 1,   "Extended LiveView sid=225 allowed");
+    CHECK(ml_is_shooting_sid(0x343u) == 1, "Focus Mag sid=0x343 allowed");
+    CHECK(ml_is_shooting_sid(0x2e1u) == 0, "Main Menu sid=0x2e1 blocked");
+    CHECK(ml_is_shooting_sid(0x31au) == 0, "Popup sid=0x31a blocked");
+    CHECK(ml_is_shooting_sid(0x4b7u) == 0, "Unknown/Modal sid=0x4b7 blocked");
+    CHECK(ml_is_shooting_sid(0x300u) == 0, "Playback sid=0x300 blocked");
+
+    /* Z-order ScreenManager resolution */
+    u64 view9[9]; u64 ctrl3[3]; u32 sid3[3];
+    memset(view9, 0, sizeof(view9));
+    memset(ctrl3, 0, sizeof(ctrl3));
+    memset(sid3,  0, sizeof(sid3));
+    CHECK(ml_resolve_scrmgr_top_sid(NULL, ctrl3, sid3) == 0x4b7u, "NULL guard returns 0x4b7");
+    ctrl3[0] = 0x100000ULL; sid3[0] = 0u;
+    CHECK(ml_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0u, "Clean Layer-0 LiveView -> sid 0");
+    view9[1] = 0x200000ULL;
+    CHECK(ml_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x2e1u, "Layer-0 Menu overlay -> 0x2e1 (blocked)");
+    view9[1] = 0ULL; ctrl3[1] = 0x300000ULL; sid3[1] = 0x31au;
+    CHECK(ml_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x31au, "Layer-1 Popup -> 0x31a (blocked)");
+    ctrl3[2] = 0x400000ULL; sid3[2] = 0u;
+    CHECK(ml_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x4b7u, "Layer-2 Modal -> 0x4b7 (blocked)");
+}
+
 int main(void) {
     test_neon_vs_scalar_parity();
     test_smooth_reflection_pipeline();
     test_holygrail_state_machine();
     test_focus_hypertl_and_restore();
+    test_screen_id_menu_guard();
     CHECK(g_live_scratch == 0, "global zero scratch leak invariant");
 #if defined(__aarch64__) && !defined(ML_FORCE_SCALAR)
     printf("TARGET=AArch64-NEON-SIMD ");

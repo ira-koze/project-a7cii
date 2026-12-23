@@ -1,4 +1,4 @@
-# Project a7C II — Cinema Lab Studio Hub (`v27.0`)
+# Project a7C II — Cinema Lab Studio Hub (`v28.0`)
 
 A zero-external-dependency local desktop Mod Manager & App Installer for the **Sony a7C II (`ILCE-7CM2`, Ver. 2.01)** open-source volatile RAM Cinema Lab research suite.
 
@@ -31,27 +31,21 @@ Optional flags:
 - `--no-open` / `--no-browser` — Start the server headlessly without opening a window.
 - `A7CII_MOD_ROOT=/path/to/project-a7cii` — Point Studio Hub at your local `tools/apply_a7cii_suite.py` checkout if launched from another directory.
 
-## Key Capabilities (`v27.0`)
+## Key Capabilities (`v28.0`)
 
-1. **Live Top Bar, Workspace Readiness & Camera Connection Polling:**
-   - Auto-polls Sony USB states: `054C:0E8A` (Mass Storage Ready), `054C:0336` (Service Mode), `054C:096F` (Replug Recovery), or `Offline Simulation · 0 USB`.
-   - **First-Run Workspace Setup Card** verifies upstream tools and compiled `.so` helpers (`243/243` pins) without exposing host paths, offering copy-ready `tools/setup_workspace.py --bodydata ...` guidance.
-   - Instant **NTSC (24p/60p) ↔ PAL (25p/50p)** region switch that re-syncs HEVC flags, sensor rasters, Wake-Heal pools, and CLI commands.
-2. **Modular Mod Configurator & Presets (35 Default-ON Toggles + Wave 27 Opt-Ins):**
-   - Profiles: **Cinema Flagship (Recommended)**, **Proven Baseline**, **Menus Only**, and **Custom Build**.
-   - Categorized interactive toggles across **Sensor & Video**, **Cinema Ergonomics**, **Monitoring & Optics**, and **Color & Stills**, including Wave 27 **Motion & Time Lab (`motion_lab_c2_v1`, Slot #25)**, **11-Stock Spectral 3D-MLUT v4**, opt-in **Imola2 Cinema Mastering (`--imola-master`)**, opt-in **Camera-Side BT Wireless Mic (`--bt-mic`, Slot #24)**, opt-in **FF 4K 3:2 & 12-Bit Scope @ 29.97p**, **Live Film FX (`film_fx_live_c2_v1`)**, **11-Mode NEON Scopes v4.1**, **>3× faster 61 KB bulk Film Rolls**, **ARRI-Style Cinema Textures**, **Astro & Macro Lab**, and **Zero-NVRAM 4/16-Shot Pixel Shift**.
-   - Automatic dependency & conflict resolution, plus automatic **Set Movie → Proxy Recording = Off** pre-flight warnings across Silicon Lab modes.
+1. **Calm 5-View Dark-Cinema Interface, Workspace Readiness & USB Auto-Restore:**
+   - Dedicated views: **Quick Install**, **Custom Modules**, **LUT Lab**, **Post Bridge**, and **Doctor** (plus Safety & Disclaimer).
+   - Auto-polls Sony USB states (`054C:0E8A`, `054C:0336`, `054C:096F`, `Offline Sim`) and syncs `PROFILE.JSON` (`0 NAND`) for USB Auto-Restore after battery swaps.
+   - **First-Run Workspace Setup Card** verifies upstream tools and compiled `.so` helpers (`250/250` pins) without exposing host paths.
+2. **Modular Mod Configurator & Presets (36 Default-ON Toggles + Wave 28 Lab Modes):**
+   - Adds Wave 28 **14-Bit Multi-Frame RAW NR -> Adobe DNG 1.4 (`raw_stack_c2_v1`, `--no-raw-stack`)**, **2-Group Cinema Lab Hub** (`G01` 13 Video + `G02` 14 Tools = 27 tools, `<= 18`), and opt-in **1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (`--lab-og1080-120p`)**.
 3. **Proven "No Battery Pull" Wake-Heal Toggle (default ON; `--no-wake-heal` opt-out):**
-   - Dedicated toggle for **Silicon-Proven RAM-Only Suspend-to-RAM CP Wake-Heal** (`911 ms`, `92/92` spans, `0` errors), enabled by default on eligible Flagship NTSC/PAL builds (`51` steps ON / `50` with `--no-wake-heal` / `52` with `--imola-master` / `54` with `--imola-master --bt-mic` / `53` with `--af-spot --no-wake-heal`).
-   - Keeps Open Gate, FF 4K 60p, Anamorphic De-Squeeze, Cine EI, and XPAN alive across Power OFF→ON and Auto-Sleep without writing to NAND or pulling the battery — or toggle OFF (`--no-wake-heal`) for classic cold-boot reset behavior.
-4. **One-Click Action Deck, Forensics Doctor & Synced CLI Box:**
-   - **Apply to Camera** with pre-flight confirmation modal, **Offline Check (0 USB)**, **Restore Stock (Safe Put-Back)**, **Read-Only Telemetry Check (22 L36 Checks, 0 RAM Writes)**, and **640×480 Live Camera Screen Grabber**.
-   - **Forensics Doctor:** Analyze dropped camera logs, pasted output, or the active session across 12 fault signatures and export a strictly PII-redacted GitHub Issue diagnostic bundle.
-   - Live SSE streaming progress bar + colorized terminal log + copy-ready PowerShell / POSIX CLI command box synced to every UI switch.
-5. **Spectral LUT Lab, Drag-and-Drop `.cube` 3D MLUT USB Pusher & Companion Tools:**
-   - **Spectral LUT Lab:** Generate calibrated `17³`/`33³` `.cube` print film stocks (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400, Mono Clip Check) with parametric contrast, warmth, saturation, and highlight roll-off sliders.
-   - Parses `17³` and `33³` Adobe `.cube` files, renders a neutral-ramp tone preview strip, lets you choose volatile RAM slots `01..16`, and runs offline dry-run verification or single-shot USB push via `push_mlut_cube.py`.
-   - Need a wireless mic companion for `--bt-mic` on-set shoots? Check out the **Android Bluetooth Wireless Mic Companion** in [`../android-bt-mic/`](../android-bt-mic/).
+   - `52` steps Flagship NTSC/PAL ON / `51` with `--no-wake-heal` / `53` with `--imola-master` / `55` with `--imola-master --bt-mic` / `54` with `--af-spot --no-wake-heal`.
+4. **Live Canvas Spectral LUT Lab (`v28.0`, 11 Recipes, `17³`/`33³`/`65³`) & Post Bridge:**
+   - Real-time 6-tetrahedron Canvas LUT grading + split-wipe + live mini RGB Parade scope + 1-click USB push to IPSX Slot `01..16`.
+   - **Post Bridge:** Read-only scan of `_SLATE.JSON` + Sony `M01.XML` exporting DaVinci Resolve `.csv`, Avid `.ale`, CMX 3600 `.edl`, and Gyroflow `.json`.
+5. **Forensics Doctor (13 Signatures) & Read-Only L36 Telemetry (23 Checks):**
+   - Includes Signature #13 (`PREFLIGHT_SITE_MISMATCH`) and zero-PII redacted GitHub Issue diagnostic bundle export.
 
 ## REST & SSE API
 
@@ -62,11 +56,16 @@ Optional flags:
 | `/api/safety` | `GET` | 0-NAND/0-NVRAM guarantees, pre-flight checklist, and OS USB driver guide |
 | `/api/plan` | `GET` / `POST` | Validates config and returns ordered steps, CPU breakdown, Wake-Heal state & warnings |
 | `/api/command` | `GET` / `POST` | Generates exact allowlisted PowerShell & POSIX CLI commands synced with UI state |
-| `/api/luts/recipes`, `/api/lut-lab/recipes` | `GET` | Spectral LUT Lab recipe catalog & parameter bounds |
-| `/api/luts/generate`, `/api/lut-lab/generate` | `POST` | Synthesizes custom parametric `.cube` LUT + neutral preview swatches (requires `X-Hub-Token`) |
+| `/api/luts/recipes`, `/api/lut-lab/recipes` | `GET` | Spectral LUT Lab `v28.0` 11-recipe catalog & parameter bounds |
+| `/api/luts/generate`, `/api/lut-lab/generate` | `POST` | Synthesizes custom parametric `17³`/`33³`/`65³` `.cube` LUT + neutral preview swatches |
+| `/api/luts/preview-grid`, `/api/lut-lab/preview-grid` | `POST` | Fast `17³` quantized Q16 RGB grid for Canvas sync |
+| `/api/post-bridge/demo` | `GET` | Offline Open Gate + Anamorphic Post Bridge demo (`?format=csv\|ale\|edl\|gyroflow_json`) |
+| `/api/post-bridge/scan`, `/api/post-bridge/export` | `POST` | Read-only `_SLATE.JSON` + Sony `M01.XML` scan & Resolve/ALE/EDL/Gyroflow export (`X-Hub-Token`) |
+| `/api/profile/status`, `/api/auto-restore` | `GET` / `POST` | 100% volatile `PROFILE.JSON` status & USB Auto-Restore toggle (`X-Hub-Token` on POST) |
+| `/api/profile/sync-sd` | `POST` | Bidirectional SD `/PRIVATE/CINEMALAB/PROFILE.JSON` sync (`X-Hub-Token`) |
 | `/api/mlut/inspect` | `POST` | Parses 17³/33³ `.cube` LUT, validates IPSX target size, returns preview swatches |
-| `/api/mlut/push` | `POST` | Runs `push_mlut_cube.py` dry-run or live USB push (requires `X-Hub-Token`) |
-| `/api/doctor/analyze` | `POST` | Analyzes uploaded/pasted/job logs across 12 fault signatures with PII redaction (requires `X-Hub-Token`, 2 MiB cap) |
+| `/api/mlut/push`, `/api/push-mlut` | `POST` | Runs `push_mlut_cube.py` dry-run or live USB push (requires `X-Hub-Token`) |
+| `/api/doctor/analyze` | `POST` | Analyzes uploaded/pasted/job logs across 13 fault signatures with PII redaction (requires `X-Hub-Token`, 2 MiB cap) |
 | `/api/doctor/export-bundle` | `POST` | Exports unconditionally PII-redacted Markdown + JSON GitHub Issue bundle (requires `X-Hub-Token`) |
 | `/api/jobs` | `POST` | Starts selftest, apply, telemetry, put-back, screen-grab, or workspace check job (requires `X-Hub-Token`) |
 | `/api/jobs/<id>` | `GET` | Job snapshot with logs, progress & parsed L36 telemetry table |
@@ -89,4 +88,4 @@ Build locally (pass `-OutDir` / `OUT_DIR` to keep the source tree completely cle
 python -B test_studio_hub.py
 ```
 
-Tests all REST & SSE endpoints, Forensics Doctor redaction & 2 MiB caps, Spectral LUT Lab recipes & `.cube` generation, path-free workspace readiness, conflict guards, NTSC/PAL Wave 27 plan counts (`51`/`50`/`52`/`53`/`54`/`43`/`39`/`47`/`1` steps, `35` modules including Motion Lab `motion_lab` + opt-in `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b` & `--af-spot`), `22` L36 telemetry checks, Proven Wake-Heal default-ON / `--no-wake-heal` opt-out toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.
+Tests all REST & SSE endpoints, Forensics Doctor redaction & 2 MiB caps, Spectral LUT Lab v28.0 (11 recipes, 17³/33³/65³, preview-grid), Post Bridge scan/export, SD Profile Auto-Restore, path-free workspace readiness, conflict guards, NTSC/PAL Wave 28 plan counts (`52`/`51`/`53`/`54`/`55`/`44`/`40`/`48`/`1` steps, `36` modules including `raw_stack` + opt-in `--lab-og1080-120p`, `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b` & `--af-spot`), `23` L36 telemetry checks, Proven Wake-Heal default-ON / `--no-wake-heal` opt-out toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.

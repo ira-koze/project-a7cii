@@ -8,7 +8,7 @@ Canonical Ver. 2.01 Resource Allocation (0 Collisions Across All Peer Headers):
   - Parent     : 0x05ACD2C8 (vis9 == 0 -> 100% dead parent container)
   - Native Rows: 5 exclusive rows 49..53 @ 0x05AC3310
   - RX Cave    : 0 B AP RX cave, 0 B CP footprint (100% Wake-Heal compatible!)
-  - Audio Link : Shared `BTAB` v1 volatile mailbox @ av-cam.bin + 0x000900 (phys 0x401000900)
+  - Audio Link : Shared `BTAB` v1 volatile mailbox @ av-cam.bin + 0x46BF00 (phys 0x40146BF00)
   - HUD Peer   : Lock-free `BTMC` v1 telemetry @ H.data + 0x0200
   - Toast Bus  : `UXMB` v1 (UX_SRC_BTMIC = 23u, Cinema Lab Slot #24)
 """
@@ -762,7 +762,8 @@ def main():
         "hud_telemetry_magic": "BTMC",
         "hud_telemetry_offset": "0x0200",
         "avcam_bridge_design": "avcam_bt_audio_c2_v1",
-        "avcam_mailbox_phys": "0x401000900",
+        "avcam_mailbox_off": "0x46bf00",
+        "avcam_mailbox_phys": "0x40146bf00",
         "pb_block_bytes": len(code_bytes),
         "pb_block_sha256": blk_sha,
         "host_unit_tests": host_summary,

@@ -45,8 +45,14 @@ jobs:
       - name: Verify Camera Crash & Telemetry Forensics Doctor suite
         run: python3 -B tools/tests/test_forensics_analyzer.py
 
-      - name: Verify Wave 27 Spectral LUT Lab generator & recipes
+      - name: Verify Wave 28 Spectral LUT Lab generator & recipes (11 stocks, 17/33/65)
         run: python3 -B tools/tests/test_lut_lab_generator.py
+
+      - name: Verify Wave 28 Camera-to-Timeline Post Bridge (CSV/ALE/EDL/Gyroflow)
+        run: python3 -B tools/tests/test_cinema_post_bridge.py
+
+      - name: Verify Wave 28 Volatile SD Profile Sync & USB Auto-Restore Watch
+        run: python3 -B tools/tests/test_sd_profile_sync.py
 
       - name: Verify 640x480 showcase PNG geometry, metadata-free & 650nm invariants
         run: |
@@ -359,7 +365,38 @@ jobs:
             "${BUILD_DIR}/ml_scalar_ref.c" \
             "${REPO_ROOT}/tools/tests/test_motion_lab_v1.c"
 
-          echo "ALL 8/8 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          compile_and_run test_og1080_120p_file_v1 \
+            "${REPO_ROOT}/tools/src/og1080_120p_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_og1080_120p_file_v1.c"
+
+          cat > "${BUILD_DIR}/rs_scalar_ref.c" <<'EOF'
+          #define RS_FORCE_SCALAR 1
+          #define rs_neon_accum_u16_to_u32         ref_rs_neon_accum_u16_to_u32
+          #define rs_neon_accum_row_shifted        ref_rs_neon_accum_row_shifted
+          #define rs_neon_finalize_pow2_u32_to_u16 ref_rs_neon_finalize_pow2_u32_to_u16
+          #define rs_neon_finalize_div_u32_to_u16  ref_rs_neon_finalize_div_u32_to_u16
+          #define rs_neon_bayer_stats_u16          ref_rs_neon_bayer_stats_u16
+          #define rs_extract_superpixel_patch      ref_rs_extract_superpixel_patch
+          #define rs_neon_patch_sad_u16            ref_rs_neon_patch_sad_u16
+          #define rs_estimate_bayer_shift          ref_rs_estimate_bayer_shift
+          #define rs_arw_parse_header              ref_rs_arw_parse_header
+          #define rs_dng_build_header              ref_rs_dng_build_header
+          #define rs_stack_scratch_bytes           ref_rs_stack_scratch_bytes
+          #define rs_stack_memory_burst_to_dng     ref_rs_stack_memory_burst_to_dng
+          #define rs_is_liveview_sid               ref_rs_is_liveview_sid
+          #define rs_is_shooting_screen            ref_rs_is_shooting_screen
+          #define rs_resolve_scrmgr_top_sid        ref_rs_resolve_scrmgr_top_sid
+          #define rs_guard_init                    ref_rs_guard_init
+          #define rs_guard_tick_wait               ref_rs_guard_tick_wait
+          #define rs_guard_check_before_shot       ref_rs_guard_check_before_shot
+          #include "raw_stack_neon.c"
+          EOF
+          compile_and_run test_raw_stack_v1 \
+            "${REPO_ROOT}/tools/src/raw_stack_neon.c" \
+            "${BUILD_DIR}/rs_scalar_ref.c" \
+            "${REPO_ROOT}/tools/tests/test_raw_stack_v1.c"
+
+          echo "ALL 10/10 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

@@ -1,6 +1,6 @@
-# Sony a7C II Android USB-C OTG Field Loader (`v27.0` · Unrooted)
+# Sony a7C II Android USB-C OTG Field Loader (`v28.0` · Unrooted)
 
-A native **Android Kotlin + Jetpack Compose** USB Host Mode app (`v27.0` parity: all **35 default-ON modular toggles** including Motion & Time Lab `motion_lab_c2_v1`, 11-Stock Spectral 3D-MLUT v4, Live Film FX `film_fx_live_c2_v1`, Scopes v4.1 3-IPC persistent DMM `scope_dmm_yield`, `>3×` faster `61 KB` bulk Film Rolls, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, and Silicon Lab modes with Proxy Recording = Off warnings) that connects directly to the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** over a standard **USB-C-to-USB-C data cable** — **zero root, zero PC, zero Zadig drivers required**.
+A native **Android Kotlin + Jetpack Compose** USB Host Mode app (`v28.0` parity: all **36 default-ON modular toggles** including 14-Bit Computational RAW Stack NR -> DNG `raw_stack_c2_v1`, Overflow-Safe 2-Group 27-Tool Cinema Lab, Motion & Time Lab `motion_lab_c2_v1`, 11-Stock Spectral 3D-MLUT v4, Live Film FX `film_fx_live_c2_v1`, Scopes v4.1 3-IPC persistent DMM `scope_dmm_yield`, `>3×` faster `61 KB` bulk Film Rolls, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--lab-og1080-120p`, `--imola-master`, relocated `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, and Silicon Lab modes with Proxy Recording = Off warnings) that connects directly to the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** over a standard **USB-C-to-USB-C data cable** — **zero root, zero PC, zero Zadig drivers required**.
 
 > Looking for the companion Android wireless microphone app? See [`apps/android-bt-mic/`](../android-bt-mic/).
 
@@ -48,4 +48,4 @@ This Android project contains **zero** Sony firmware, keys, or `.so` modules:
 2. Set the camera mode dial to **STILLS** and `MENU -> Setup -> USB -> USB Connection Mode = Mass Storage`.
 3. Plug a **USB-C data cable** (not a charge-only cable) between your Android phone and the a7C II.
 4. Approve the Android USB permission dialog for `054C:0E8A`, and again for `054C:0336` if prompted after the switch.
-5. Select your mode (`6-Mode Open Gate + Cinema Lab Flagship` recommended — `51` steps with Proven `911 ms` Wake-Heal ON, `50` with `--no-wake-heal`, `52` with `--imola-master`, `54` with `--imola-master --bt-mic`, `53` with `--af-spot --no-wake-heal`; `43` steps for Wave 27 30p & Silicon Lab modes), NTSC/PAL, and any of the 35 cinema modules, verify SHA-256, and apply.
+5. Select your mode (`6-Mode Open Gate + Cinema Lab Flagship` recommended — `52` steps with Proven `911 ms` Wake-Heal ON, `51` with `--no-wake-heal` or `--no-raw-stack`, `53` with `--imola-master`, `55` with `--imola-master --bt-mic`, `54` with `--af-spot --no-wake-heal`; `44` steps for Wave 28 `--lab-og1080-120p` & Silicon Lab modes), NTSC/PAL, and any of the 36 cinema modules, verify SHA-256, and apply.

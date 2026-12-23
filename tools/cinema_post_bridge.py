@@ -1,0 +1,1201 @@
+#!/usr/bin/env python3
+"""
+cinema_post_bridge.py — Wave 28 Camera-to-Timeline Post-Production Bridge (v28.0)
+                        (Pure Python 3.10+ standard library — zero external dependencies!)
+
+Read-only scanner & NLE metadata bridge for Sony ILCE-7CM2 (a7C II) Cinema Lab workflows.
+Scans camera SD cards (`/PRIVATE/CINEMALAB/*_SLATE.JSON` + `/PRIVATE/M4ROOT/CLIP/*M01.XML`
+`NonRealTimeMeta`) or in-memory uploaded XML/JSON files and exports:
+  1. DaVinci Resolve Clip Metadata `.csv` (RFC 4180 quoted, complete optics/thermal/PAR/MLUT fields)
+  2. Avid / DaVinci Resolve `.ale` (Avid Log Exchange: Heading / Column / Data tab-delimited)
+  3. CMX 3600 `.edl` timeline & Digital Slate clap sync marker sheet (23.976/24/25/29.97/50/59.94 fps)
+  4. Gyroflow Open Gate & Anamorphic Readiness Report (`.json` + human summary)
+
+Security guarantees:
+  - Strictly read-only on camera SD cards (never mutates M4ROOT, DATABASE.BIN, or CINEMALAB).
+  - Strict path-traversal & symlink-escape rejection (`..` segments, NUL bytes, outside-root symlinks).
+  - Safe XML parsing rejecting DOCTYPE/ENTITY declarations and oversized files (> 2 MiB).
+  - Redacts Sony `serialNo` fields automatically so personal hardware serials never leak into exports.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from dataclasses import asdict, dataclass
+import io
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any, Mapping, Sequence
+import xml.etree.ElementTree as ET
+
+BRIDGE_VERSION = "v28.0"
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_SCAN_FILES = 5000
+VALID_ANAMORPHIC_PARS: tuple[float, ...] = (1.0, 1.33, 1.5, 1.6, 1.8, 2.0)
+
+_SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_TC_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})([:;])(\d{2})$")
+_SONY_LTC_HEX_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
+_XML_UNSAFE_RE = re.compile(r"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+# Known Sony a7C II / Project a7C II Open Gate, CinemaScope & Standard Rasters
+RASTER_PROFILES: dict[tuple[int, int], tuple[str, float, str]] = {
+    (3840, 2560): ("4K 3:2 Open Gate",         1.500, "full_frame_3_2"),
+    (5760, 3840): ("5.7K 3:2 Open Gate",       1.500, "full_frame_3_2"),
+    (6144, 4096): ("6.1K 3:2 Open Gate (PAL)", 1.500, "full_frame_3_2"),
+    (6528, 4288): ("6.5K 3:2 Open Gate (PAL)", 1.522, "full_frame_3_2"),
+    (1920, 1280): ("1080p 3:2 Open Gate",      1.500, "full_frame_3_2"),
+    (2160, 1440): ("1440p 3:2 Open Gate EIS",  1.500, "full_frame_3_2_eis"),
+    (6912, 2880): ("6.9K 2.40:1 Anamorphic",   2.400, "full_frame_3_2_squeezed_1_6x"),
+    (5760, 4224): ("5.7K 4:3 Anamorphic",      1.364, "full_frame_4_3_par_1_10"),
+    (3840, 1600): ("4K 2.40:1 CinemaScope",    2.400, "cinemascope_2_40"),
+    (3504, 1460): ("3.5K 2.40:1 120p Scope",   2.400, "cinemascope_2_40"),
+    (3840, 2160): ("4K 16:9 UHD",              1.778, "standard_16_9"),
+    (1920, 1080): ("1080p 16:9 HD",            1.778, "standard_16_9"),
+}
+
+# Canonical FPS table: key -> (nominal_float, integer_timebase, supports_df, display_label)
+FPS_SPECS: dict[str, tuple[float, int, bool, str]] = {
+    "23.976": (23.976, 24, False, "23.976"),
+    "23.98":  (23.976, 24, False, "23.976"),
+    "24":     (24.0,   24, False, "24"),
+    "25":     (25.0,   25, False, "25"),
+    "29.97":  (29.97,  30, True,  "29.97"),
+    "30":     (30.0,   30, False, "30"),
+    "50":     (50.0,   50, False, "50"),
+    "59.94":  (59.94,  60, True,  "59.94"),
+    "60":     (60.0,   60, False, "60"),
+}
+
+
+# =========================================================================
+# 1. Exact SMPTE ST 12-1 Timecode Engine (23.976 / 24 / 25 / 29.97 / 50 / 59.94)
+# =========================================================================
+def normalize_fps(raw_fps: str | float | int | None) -> tuple[float, int, bool, str]:
+    """Parse Sony captureFps/formatFps strings ('23.98p', '29.97p', '59.94i', 24) to canonical spec."""
+    if raw_fps is None:
+        return FPS_SPECS["23.976"]
+    s = str(raw_fps).strip().lower().rstrip("pi")
+    if s in FPS_SPECS:
+        return FPS_SPECS[s]
+    try:
+        val = float(s)
+    except ValueError:
+        return FPS_SPECS["23.976"]
+    # Snap to nearest supported broadcast rate
+    best = min(FPS_SPECS.values(), key=lambda sp: abs(sp[0] - val))
+    return best
+
+
+def _df_constants(tb: int) -> tuple[int, int, int, int, int]:
+    """Return (drop_frames, frames_per_min_non10, frames_per_10min, frames_per_hour, frames_per_day)."""
+    drop = 2 if tb == 30 else (4 if tb == 60 else 0)
+    if drop == 0:
+        f_min = tb * 60
+        f_10m = f_min * 10
+        f_hr = f_10m * 6
+        return (0, f_min, f_10m, f_hr, f_hr * 24)
+    f_min_non10 = tb * 60 - drop
+    f_10m = tb * 60 * 10 - drop * 9
+    f_hr = f_10m * 6
+    f_day = f_hr * 24
+    return (drop, f_min_non10, f_10m, f_hr, f_day)
+
+
+def tc_to_frames(tc: str, fps: float | str = 23.976, drop_frame: bool | None = None) -> int:
+    """Convert SMPTE TC ('HH:MM:SS:FF' or 'HH:MM:SS;FF') to exact integer frame count."""
+    m = _TC_RE.match(tc.strip())
+    if not m:
+        raise ValueError(f"Invalid SMPTE timecode '{tc}'")
+    hh, mm, ss, sep, ff = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4), int(m.group(5))
+    _, tb, supports_df, _ = normalize_fps(fps)
+    df = (sep == ";") if drop_frame is None else bool(drop_frame)
+    if df and not supports_df:
+        df = False
+    if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59 and 0 <= ff < tb):
+        raise ValueError(f"Timecode components out of range for {tb} fps: '{tc}'")
+    drop, _, _, _, _ = _df_constants(tb)
+    if df and ss == 0 and (mm % 10) != 0 and ff < drop:
+        raise ValueError(f"Invalid drop-frame timecode '{tc}' (frames 00..{drop - 1:02d} are dropped)")
+    raw = ((hh * 3600 + mm * 60 + ss) * tb) + ff
+    if df:
+        total_min = hh * 60 + mm
+        raw -= drop * (total_min - (total_min // 10))
+    return raw
+
+
+def frames_to_tc(frames: int, fps: float | str = 23.976, drop_frame: bool = False) -> str:
+    """Convert exact integer frame count to SMPTE TC string (wraps cleanly at 24 hours)."""
+    _, tb, supports_df, _ = normalize_fps(fps)
+    df = bool(drop_frame) and supports_df
+    drop, f_min_non10, f_10m, _, f_day = _df_constants(tb)
+    total = int(frames) % f_day
+    if df and drop > 0:
+        d = total // f_10m
+        m = total % f_10m
+        if m >= drop:
+            adj = total + drop * 9 * d + drop * ((m - drop) // f_min_non10)
+        else:
+            adj = total + drop * 9 * d
+    else:
+        adj = total
+    ff = adj % tb
+    ss = (adj // tb) % 60
+    mm = (adj // (tb * 60)) % 60
+    hh = (adj // (tb * 3600)) % 24
+    sep = ";" if df else ":"
+    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:02d}"
+
+
+def add_frames_to_tc(tc: str, delta_frames: int, fps: float | str = 23.976, drop_frame: bool | None = None) -> str:
+    """Add (or subtract) integer frames to a SMPTE TC string cleanly."""
+    _, _, supports_df, _ = normalize_fps(fps)
+    inferred_df = (";" in tc) if drop_frame is None else bool(drop_frame)
+    df = inferred_df and supports_df
+    base = tc_to_frames(tc, fps=fps, drop_frame=df)
+    return frames_to_tc(base + int(delta_frames), fps=fps, drop_frame=df)
+
+
+def decode_sony_ltc_value(raw_val: str, tb: int = 24) -> tuple[str, bool]:
+    """Decode Sony NonRealTimeMeta LtcChange/@value (reversed BCD FFSSMMHH) or standard TC string."""
+    s = raw_val.strip()
+    if _TC_RE.match(s):
+        return s, (";" in s)
+    if _SONY_LTC_HEX_RE.match(s):
+        # Sony XAVC stores little-endian BCD bytes: [FF][SS][MM][HH]
+        # High bit 0x40 on FF byte flags SMPTE Drop-Frame in Sony NonRealTimeMeta.
+        b_ff = int(s[0:2], 16)
+        b_ss = int(s[2:4], 16)
+        b_mm = int(s[4:6], 16)
+        b_hh = int(s[6:8], 16)
+        drop = bool(b_ff & 0x40)
+        ff_bcd = b_ff & 0x3F
+        ss_bcd = b_ss & 0x7F
+        mm_bcd = b_mm & 0x7F
+        hh_bcd = b_hh & 0x3F
+
+        def _bcd(v: int) -> int:
+            hi, lo = (v >> 4) & 0xF, v & 0xF
+            if hi <= 9 and lo <= 9:
+                return hi * 10 + lo
+            return v
+
+        ff = min(max(0, _bcd(ff_bcd)), max(0, tb - 1))
+        ss = min(max(0, _bcd(ss_bcd)), 59)
+        mm = min(max(0, _bcd(mm_bcd)), 59)
+        hh = min(max(0, _bcd(hh_bcd)), 23)
+        sep = ";" if (drop and tb in (30, 60)) else ":"
+        return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:02d}", (sep == ";")
+    return "00:00:00:00", False
+
+
+# =========================================================================
+# 2. Data Model & Sanitization
+# =========================================================================
+def _sanitize_stem(raw: str, fallback: str = "CLIP") -> str:
+    stem = _SAFE_STEM_RE.sub("_", str(raw).strip()).strip("_")
+    return stem[:48] if stem else fallback
+
+
+def _sanitize_flat_text(val: Any) -> str:
+    return " ".join(str(val or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").split())
+
+
+@dataclass
+class ClipMetadata:
+    clip_stem: str
+    file_name: str
+    reel: str = "A001"
+    scene: str = ""
+    shot: str = ""
+    take: str = ""
+    camera_id: str = "A"
+    camera_model: str = "ILCE-7CM2"
+    firmware: str = "2.01"
+    start_tc: str = "00:00:00:00"
+    end_tc: str = "00:00:00:00"
+    duration_frames: int = 0
+    duration_tc: str = "00:00:00:00"
+    fps: float = 23.976
+    fps_label: str = "23.976"
+    drop_frame: bool = False
+    width: int = 3840
+    height: int = 2160
+    video_codec: str = ""
+    audio_channels: int = 2
+    aspect_mode: str = "4K 16:9 UHD"
+    open_gate: bool = False
+    anamorphic_par: float = 1.0
+    desqueezed_aspect: float = 1.778
+    lens_model: str = ""
+    focal_mm: int = 0
+    aperture: str = ""
+    shutter: str = ""
+    iso: int = 0
+    wb_k: int = 0
+    focus_distance: str = ""
+    crop_mode: str = "FF"
+    sensor_temp_c: int | None = None
+    board_temp_c: int | None = None
+    film_roll_mlut: str = ""
+    color_space: str = ""
+    picture_profile: int | None = None
+    log_shooting: bool = False
+    beep_sync: bool = False
+    clap_offset_frames: int = 0
+    slate_seq: int = 0
+    has_slate: bool = False
+    has_xml: bool = False
+    has_mp4: bool = False
+    gyro_present: bool | None = None
+    eis_mode: str = ""
+    gyroflow_status: str = "CHECK_MP4_RTMD"
+    gyroflow_crop_factor: float = 1.0
+    gyroflow_notes: str = ""
+    creation_date: str = ""
+    comments: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+# =========================================================================
+# 3. Secure Path Validation & Parsers (DIGITAL_SLATE JSON + Sony M01.XML)
+# =========================================================================
+def validate_sd_root(sd_root: str | Path) -> Path:
+    """Strictly validate an SD card root directory, blocking null bytes and '..' traversal."""
+    raw = str(sd_root)
+    if not raw.strip() or "\x00" in raw:
+        raise ValueError("Invalid SD card path: empty or contains NUL byte.")
+    # Reject explicit '..' traversal segments in user-supplied string
+    parts = re.split(r"[\\/]+", raw)
+    if ".." in parts:
+        raise ValueError("Path traversal ('..') is forbidden in SD card scan paths.")
+    p = Path(raw)
+    if not p.exists():
+        raise FileNotFoundError(f"SD card path does not exist: {p.name}")
+    resolved = p.resolve(strict=True)
+    if not resolved.is_dir():
+        raise ValueError("SD card path must be a directory.")
+    return resolved
+
+
+def _assert_inside_root(candidate: Path, root: Path) -> Path:
+    resolved = candidate.resolve(strict=True)
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Symlink escape rejected outside SD root: {candidate.name}")
+    if not resolved.is_file():
+        raise ValueError(f"Not a regular file: {candidate.name}")
+    if resolved.stat().st_size > MAX_FILE_BYTES:
+        raise ValueError(f"File exceeds {MAX_FILE_BYTES:,} byte safety limit: {candidate.name}")
+    return resolved
+
+
+def parse_slate_json_text(text: str, filename: str = "C0001_SLATE.JSON") -> dict[str, Any]:
+    """Parse an on-camera `a7cii.slate.v1` JSON sidecar (matches digital_slate_core.h)."""
+    if len(text.encode("utf-8", errors="ignore")) > MAX_FILE_BYTES:
+        raise ValueError(f"Slate JSON exceeds size limit: {filename}")
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"Slate JSON root must be an object: {filename}")
+    stem_from_file = re.sub(r"_SLATE\.JSON$", "", Path(filename).name, flags=re.IGNORECASE)
+    stem = _sanitize_stem(str(data.get("clip") or stem_from_file), fallback="SLATE")
+    out = dict(data)
+    out["_stem"] = stem
+    out["_source_file"] = Path(filename).name
+    return out
+
+
+def _local_tag(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1]
+    return tag
+
+
+def parse_sony_m01_xml_text(text: str, filename: str = "C0001M01.XML") -> dict[str, Any]:
+    """Parse Sony XAVC `NonRealTimeMeta` XML safely (0 external deps, XXE/DOCTYPE blocked)."""
+    if len(text.encode("utf-8", errors="ignore")) > MAX_FILE_BYTES:
+        raise ValueError(f"Sony XML exceeds size limit: {filename}")
+    if _XML_UNSAFE_RE.search(text):
+        raise ValueError(f"Unsafe XML declaration (DOCTYPE/ENTITY) rejected in {filename}")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed Sony XML '{filename}': {exc}") from exc
+
+    stem = _sanitize_stem(
+        re.sub(r"M\d{2}\.XML$", "", Path(filename).name, flags=re.IGNORECASE),
+        fallback=_sanitize_stem(Path(filename).stem, fallback="CLIP"),
+    )
+
+    info: dict[str, Any] = {
+        "_stem": stem,
+        "_source_file": Path(filename).name,
+        "duration_frames": 0,
+        "creation_date": "",
+        "start_tc": "",
+        "drop_frame": False,
+        "fps_raw": "",
+        "video_codec": "",
+        "width": 0,
+        "height": 0,
+        "aspect_attr": "",
+        "audio_channels": 2,
+        "manufacturer": "",
+        "model_name": "",
+        "gamma": "",
+        "primaries": "",
+        "lens_model": "",
+        "focal_mm": 0,
+        "aperture": "",
+        "focus_distance": "",
+        "iso": 0,
+        "wb_k": 0,
+        "eis_mode": "",
+        "gyro_present": None,
+        "gyro_signals": [],
+        "acq_items": {},
+    }
+
+    tc_fps_hint = 24
+    for elem in root.iter():
+        tag = _local_tag(elem.tag)
+        attrib = elem.attrib
+        if tag == "Duration" and "value" in attrib:
+            try:
+                info["duration_frames"] = max(0, int(attrib["value"]))
+            except ValueError:
+                pass
+        elif tag == "CreationDate" and "value" in attrib:
+            info["creation_date"] = _sanitize_flat_text(attrib["value"])
+        elif tag == "LtcChangeTable":
+            if "tcFps" in attrib:
+                try:
+                    tc_fps_hint = max(1, int(round(float(attrib["tcFps"]))))
+                except ValueError:
+                    pass
+        elif tag == "LtcChange" and not info["start_tc"]:
+            if attrib.get("frameCount", "0") == "0" and "value" in attrib:
+                tc_str, is_df = decode_sony_ltc_value(attrib["value"], tb=tc_fps_hint)
+                info["start_tc"] = tc_str
+                info["drop_frame"] = is_df
+        elif tag == "VideoFrame":
+            info["video_codec"] = _sanitize_flat_text(attrib.get("videoCodec", ""))
+            info["fps_raw"] = _sanitize_flat_text(
+                attrib.get("captureFps") or attrib.get("formatFps") or info["fps_raw"]
+            )
+        elif tag == "VideoLayout":
+            try:
+                info["width"] = int(attrib.get("pixel", "0"))
+                info["height"] = int(attrib.get("numOfVerticalLine", "0"))
+            except ValueError:
+                pass
+            info["aspect_attr"] = _sanitize_flat_text(attrib.get("aspectRatio", ""))
+        elif tag == "AudioFormat":
+            try:
+                info["audio_channels"] = int(attrib.get("numOfChannel", "2"))
+            except ValueError:
+                pass
+        elif tag == "Device":
+            # Explicitly ignore serialNo so private camera serials never propagate!
+            info["manufacturer"] = _sanitize_flat_text(attrib.get("manufacturer", ""))
+            info["model_name"] = _sanitize_flat_text(attrib.get("modelName", ""))
+        elif tag == "Group":
+            gname = str(attrib.get("name", ""))
+            if any(tok in gname.lower() for tok in ("gyro", "stabiliz", "rtmd", "imu")):
+                info["gyro_signals"].append(f"Group:{gname}")
+        elif tag == "ChangeTable":
+            cname = str(attrib.get("name", ""))
+            if any(tok in cname.lower() for tok in ("gyro", "imager", "stabiliz", "angular")):
+                info["gyro_signals"].append(f"ChangeTable:{cname}")
+        elif tag == "Item":
+            iname = str(attrib.get("name", "")).strip()
+            ival = _sanitize_flat_text(attrib.get("value", ""))
+            if not iname:
+                continue
+            info["acq_items"][iname] = ival
+            low = iname.lower()
+            if low == "capturegammaequation":
+                info["gamma"] = ival
+            elif low == "capturecolorprimaries":
+                info["primaries"] = ival
+            elif low in ("lensmodelname", "lensattributes", "lensname"):
+                if not info["lens_model"]:
+                    info["lens_model"] = ival
+            elif low in ("focallength", "focallength35mm"):
+                m_f = re.search(r"(\d+(?:\.\d+)?)", ival)
+                if m_f and not info["focal_mm"]:
+                    info["focal_mm"] = int(round(float(m_f.group(1))))
+            elif low in ("irisfnumber", "fnumber", "aperture"):
+                if ival and not info["aperture"]:
+                    info["aperture"] = ival if ival.lower().startswith("f") else f"f/{ival}"
+            elif low in ("focusposition", "focusdistance"):
+                if ival:
+                    info["focus_distance"] = ival
+            elif low in ("exposureindexofphotometer", "iso", "isosensitivity"):
+                m_iso = re.search(r"(\d+)", ival)
+                if m_iso:
+                    info["iso"] = int(m_iso.group(1))
+            elif low in ("whitebalance", "colortemperature"):
+                m_wb = re.search(r"(\d{4,5})", ival)
+                if m_wb:
+                    info["wb_k"] = int(m_wb.group(1))
+            elif "stabiliz" in low or "steadyshot" in low:
+                info["eis_mode"] = ival
+                if ival.lower() in ("true", "on", "standard", "active", "dynamic", "1"):
+                    info["gyro_signals"].append(f"{iname}={ival}")
+                elif ival.lower() in ("false", "off", "0"):
+                    # Note: Sony still records RTMD gyro metadata when IBIS is OFF (ideal for Gyroflow!),
+                    # unless GyroDataPresent is explicitly false!
+                    info["gyro_signals"].append(f"{iname}={ival}")
+            elif "gyro" in low or "angularvelocity" in low or "rtmd" in low:
+                info["gyro_signals"].append(f"{iname}={ival}")
+                if ival.lower() in ("true", "yes", "1", "present", "available"):
+                    info["gyro_present"] = True
+                elif ival.lower() in ("false", "no", "0", "none", "absent"):
+                    info["gyro_present"] = False
+
+    if info["gyro_present"] is None and any(
+        tok in " ".join(info["gyro_signals"]).lower()
+        for tok in ("gyro", "angularvelocity", "rtmd", "imu")
+    ):
+        info["gyro_present"] = True
+
+    return info
+
+
+def _probe_mp4_rtmd_signature(mp4_path: Path) -> bool:
+    """Read-only probe of MP4 head/tail boxes (max 2 MiB) for Sony `rtmd` gyro metadata track."""
+    try:
+        size = mp4_path.stat().st_size
+        with mp4_path.open("rb") as fh:
+            head = fh.read(min(size, 512 * 1024))
+            if b"rtmd" in head:
+                return True
+            if size > 512 * 1024:
+                seek_pos = max(0, size - 1536 * 1024)
+                fh.seek(seek_pos)
+                tail = fh.read(1536 * 1024)
+                if b"rtmd" in tail:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _classify_raster_and_gyroflow(
+    width: int,
+    height: int,
+    crop_mode: str,
+    user_par: float,
+    eis_mode: str,
+    gyro_present: bool | None,
+    has_xml: bool,
+    has_mp4: bool,
+    mp4_rtmd: bool,
+) -> tuple[str, bool, float, float, str, float, str]:
+    """Compute Open Gate mode, effective PAR, de-squeezed aspect, Gyroflow status & crop factor."""
+    prof = RASTER_PROFILES.get((width, height))
+    if prof is not None:
+        mode_name, raw_aspect, _ = prof
+        is_og = "Open Gate" in mode_name or "Anamorphic" in mode_name or "CinemaScope" in mode_name
+    elif width > 0 and height > 0:
+        raw_aspect = width / float(height)
+        is_og = abs(raw_aspect - 1.5) < 0.08 or abs(raw_aspect - 2.4) < 0.08 or abs(raw_aspect - 1.333) < 0.08
+        mode_name = f"{width}x{height} ({raw_aspect:.2f}:1)"
+    else:
+        raw_aspect = 1.778
+        is_og = False
+        mode_name = "Unknown"
+
+    # Effective PAR: respect user-selected anamorphic de-squeeze (or native 1.10 for 5.7K 4:3)
+    eff_par = float(user_par) if user_par > 0.0 else 1.0
+    if abs(eff_par - 1.0) < 1e-4 and (width, height) == (5760, 4224):
+        eff_par = 1.10
+    desqueezed = round((width * eff_par) / float(height), 3) if (width > 0 and height > 0) else round(raw_aspect * eff_par, 3)
+
+    # Sensor crop factor: 1.00 Full-Frame vs 1.50 APS-C/S35, plus 1.10x for Active/Dynamic EIS
+    crop_factor = 1.50 if str(crop_mode).upper() in ("APSC", "APS-C", "S35") else 1.00
+    eis_low = eis_mode.lower()
+    if any(k in eis_low for k in ("active", "dynamic")):
+        crop_factor = round(crop_factor * 1.10, 3)
+
+    # Gyroflow readiness classification
+    notes: list[str] = []
+    if mp4_rtmd or gyro_present is True:
+        status = "READY"
+        notes.append("Sony RTMD/Gyro telemetry stream confirmed.")
+    elif gyro_present is False:
+        status = "MISSING_GYRO"
+        notes.append("XML indicates gyro stream absent/disabled; Gyroflow auto-sync unavailable.")
+    elif not has_xml:
+        status = "MISSING_GYRO"
+        notes.append("No Sony M01.XML NonRealTimeMeta found (slate-only entry).")
+    elif has_mp4:
+        status = "MISSING_GYRO"
+        notes.append("Companion MP4 scanned without `rtmd` metadata box.")
+    else:
+        status = "CHECK_MP4_RTMD"
+        notes.append("M01.XML parsed; supply companion .MP4 in Gyroflow to verify embedded `rtmd` track.")
+
+    if is_og:
+        notes.append(f"Open Gate / Cinema raster ({width}x{height}) — select matching 3:2 / CinemaScope lens profile in Gyroflow.")
+    if abs(eff_par - 1.0) > 0.01:
+        notes.append(f"Apply {eff_par:.2f}x horizontal anamorphic de-squeeze ({desqueezed:.2f}:1 delivery aspect).")
+    if any(k in eis_low for k in ("active", "dynamic")):
+        notes.append("Active/Dynamic EIS was ON (1.10x crop); Gyroflow performs best with IBIS=Off or Standard.")
+
+    return mode_name, is_og, eff_par, desqueezed, status, crop_factor, " ".join(notes)
+
+
+def merge_clip_records(
+    slates: Sequence[Mapping[str, Any]],
+    xmls: Sequence[Mapping[str, Any]],
+    *,
+    mp4_rtmd_by_stem: Mapping[str, bool] | None = None,
+    anamorphic_par: float = 1.0,
+    default_fps: float | str = 23.976,
+    camera_id: str = "A",
+    default_clap_offset_frames: int = 0,
+) -> list[ClipMetadata]:
+    """Join matched *_SLATE.JSON and *M01.XML records into unified timeline ClipMetadata entries."""
+    mp4_map = mp4_rtmd_by_stem or {}
+    xml_by_stem = {str(x["_stem"]).upper(): x for x in xmls}
+    slate_by_stem = {str(s["_stem"]).upper(): s for s in slates}
+
+    all_stems = sorted(set(xml_by_stem.keys()) | set(slate_by_stem.keys()))
+    clips: list[ClipMetadata] = []
+
+    for key in all_stems:
+        x = xml_by_stem.get(key)
+        s = slate_by_stem.get(key)
+        stem = str((x or s)["_stem"])  # type: ignore[index]
+
+        # FPS & Drop-Frame determination
+        fps_raw = (x.get("fps_raw") if x else "") or (s.get("fps") if s else "") or default_fps
+        fps_val, tb, supports_df, fps_label = normalize_fps(fps_raw)
+        xml_tc = str(x.get("start_tc") or "") if x else ""
+        slate_tc = str(s.get("tc") or "") if s else ""
+        start_tc = xml_tc or slate_tc or "00:00:00:00"
+        drop_frame = bool((x and x.get("drop_frame")) or (";" in start_tc)) and supports_df
+        # Re-normalize start_tc separator cleanly
+        try:
+            start_tc = frames_to_tc(tc_to_frames(start_tc, fps=fps_val, drop_frame=drop_frame), fps=fps_val, drop_frame=drop_frame)
+        except ValueError:
+            start_tc = frames_to_tc(0, fps=fps_val, drop_frame=drop_frame)
+
+        # Duration in frames
+        dur_frames = int(x.get("duration_frames") or 0) if x else 0
+        if dur_frames <= 0 and s and s.get("rec_time_s"):
+            dur_frames = int(round(int(s["rec_time_s"]) * tb))
+        if dur_frames <= 0:
+            dur_frames = tb * 5  # safe 5-second default for slate-only marker entries
+        end_tc = add_frames_to_tc(start_tc, dur_frames, fps=fps_val, drop_frame=drop_frame)
+        duration_tc = frames_to_tc(dur_frames, fps=fps_val, drop_frame=False)
+
+        # Resolution & optics
+        width = int((x.get("width") if x else 0) or (s.get("width") if s else 0) or 3840)
+        height = int((x.get("height") if x else 0) or (s.get("height") if s else 0) or 2160)
+        crop_mode = str((s.get("crop") if s else "") or "FF").upper()
+
+        slate_par = float(s.get("anamorphic_par") or s.get("de_squeeze") or 0.0) if s else 0.0
+        par_in = slate_par if slate_par > 0.0 else float(anamorphic_par)
+
+        has_mp4 = key in mp4_map
+        mp4_rtmd = bool(mp4_map.get(key, False))
+        eis_mode = str(x.get("eis_mode") or "") if x else ""
+        gyro_present = x.get("gyro_present") if x else None
+
+        aspect_mode, is_og, eff_par, desq_aspect, gf_status, gf_crop, gf_notes = _classify_raster_and_gyroflow(
+            width=width,
+            height=height,
+            crop_mode=crop_mode,
+            user_par=par_in,
+            eis_mode=eis_mode,
+            gyro_present=gyro_present,
+            has_xml=(x is not None),
+            has_mp4=has_mp4,
+            mp4_rtmd=mp4_rtmd,
+        )
+
+        # Roll / Scene / Take / Camera ID
+        cam_letter = _sanitize_flat_text((s.get("camera_id") if s else "") or camera_id)[:4].upper() or "A"
+        roll_num = int(s.get("roll") or 1) if s else 1
+        reel_name = f"{cam_letter}{roll_num:03d}"
+        scene_str = f"{int(s['scene']):02d}" if (s and s.get("scene") is not None) else ""
+        take_str = f"{int(s['take']):02d}" if (s and s.get("take") is not None) else ""
+        shot_str = _sanitize_flat_text(s.get("shot", "")) if s else ""
+
+        # Optics & exposure
+        focal_mm = int((s.get("focal_mm") if s else 0) or (x.get("focal_mm") if x else 0) or 0)
+        aperture = ""
+        if s and s.get("aperture_x10"):
+            ax10 = int(s["aperture_x10"])
+            aperture = f"f/{ax10 // 10}.{ax10 % 10}"
+        elif x and x.get("aperture"):
+            aperture = str(x["aperture"])
+        shutter = str(s.get("shutter") or "") if s else ""
+        iso = int((s.get("iso") if s else 0) or (x.get("iso") if x else 0) or 0)
+        wb_k = int((s.get("wb_k") if s else 0) or (x.get("wb_k") if x else 0) or 0)
+        lens_model = _sanitize_flat_text((s.get("lens_model") if s else "") or (x.get("lens_model") if x else ""))
+        focus_dist = _sanitize_flat_text((s.get("focus_distance") if s else "") or (x.get("focus_distance") if x else ""))
+
+        # Color / Film Roll / MLUT / Thermal
+        log_shoot = bool(s.get("log_shooting")) if s else ("log" in str((x or {}).get("gamma", "")).lower())
+        pp_val = int(s["picture_profile"]) if (s and s.get("picture_profile") is not None) else None
+        color_parts = []
+        if x and x.get("gamma"):
+            color_parts.append(str(x["gamma"]))
+        elif log_shoot:
+            color_parts.append("S-Log3")
+        if x and x.get("primaries"):
+            color_parts.append(str(x["primaries"]))
+        elif log_shoot:
+            color_parts.append("S-Gamut3.Cine")
+        color_space = " / ".join(color_parts)
+
+        film_roll_mlut = _sanitize_flat_text(
+            (s.get("film_roll") if s else "")
+            or (s.get("mlut") if s else "")
+            or (f"PP{pp_val}" if pp_val is not None else "")
+        )
+        cmos_c = int(s["cmos_c"]) if (s and s.get("cmos_c") is not None) else None
+        board_c = int(s["board_c"]) if (s and s.get("board_c") is not None) else None
+        beep_sync = bool(s.get("beep_sync")) if s else False
+        clap_off = int(s.get("clap_offset_frames") if (s and s.get("clap_offset_frames") is not None) else default_clap_offset_frames)
+        slate_seq = int(s.get("slate_seq") or 0) if s else 0
+
+        comment_bits = []
+        if s and s.get("comments"):
+            comment_bits.append(_sanitize_flat_text(s["comments"]))
+        if beep_sync:
+            comment_bits.append(f"SLATE BEEP SYNC (+{clap_off}f)")
+        if s and s.get("pitch_x10") is not None:
+            comment_bits.append(f"Pitch {int(s['pitch_x10']) / 10.0:+.1f}deg")
+        if cmos_c is not None:
+            comment_bits.append(f"CMOS {cmos_c}C")
+        comments = " | ".join(comment_bits)
+
+        clips.append(
+            ClipMetadata(
+                clip_stem=stem,
+                file_name=f"{stem}.MP4",
+                reel=reel_name,
+                scene=scene_str,
+                shot=shot_str,
+                take=take_str,
+                camera_id=cam_letter,
+                camera_model=_sanitize_flat_text((x.get("model_name") if x else "") or (s.get("camera") if s else "") or "ILCE-7CM2"),
+                firmware=_sanitize_flat_text((s.get("firmware") if s else "") or "2.01"),
+                start_tc=start_tc,
+                end_tc=end_tc,
+                duration_frames=dur_frames,
+                duration_tc=duration_tc,
+                fps=fps_val,
+                fps_label=fps_label,
+                drop_frame=drop_frame,
+                width=width,
+                height=height,
+                video_codec=str(x.get("video_codec") or "") if x else "",
+                audio_channels=int(x.get("audio_channels") or 2) if x else 2,
+                aspect_mode=aspect_mode,
+                open_gate=is_og,
+                anamorphic_par=eff_par,
+                desqueezed_aspect=desq_aspect,
+                lens_model=lens_model,
+                focal_mm=focal_mm,
+                aperture=aperture,
+                shutter=shutter,
+                iso=iso,
+                wb_k=wb_k,
+                focus_distance=focus_dist,
+                crop_mode=crop_mode,
+                sensor_temp_c=cmos_c,
+                board_temp_c=board_c,
+                film_roll_mlut=film_roll_mlut,
+                color_space=color_space,
+                picture_profile=pp_val,
+                log_shooting=log_shoot,
+                beep_sync=beep_sync,
+                clap_offset_frames=clap_off,
+                slate_seq=slate_seq,
+                has_slate=(s is not None),
+                has_xml=(x is not None),
+                has_mp4=has_mp4,
+                gyro_present=True if mp4_rtmd else gyro_present,
+                eis_mode=eis_mode,
+                gyroflow_status=gf_status,
+                gyroflow_crop_factor=gf_crop,
+                gyroflow_notes=gf_notes,
+                creation_date=str(x.get("creation_date") or "") if x else "",
+                comments=comments,
+            )
+        )
+
+    return clips
+
+
+def scan_sd_card(
+    sd_root: str | Path,
+    *,
+    anamorphic_par: float = 1.0,
+    default_fps: float | str = 23.976,
+    camera_id: str = "A",
+    clap_offset_frames: int = 0,
+) -> tuple[list[ClipMetadata], list[str]]:
+    """Read-only scan of camera SD root for `/PRIVATE/CINEMALAB/*_SLATE.JSON` and `/PRIVATE/M4ROOT/CLIP/*M01.XML`."""
+    root = validate_sd_root(sd_root)
+    warnings: list[str] = []
+    slates: list[dict[str, Any]] = []
+    xmls: list[dict[str, Any]] = []
+    mp4_rtmd: dict[str, bool] = {}
+
+    def _find_subdir(parts: tuple[str, ...]) -> Path | None:
+        cur = root
+        for part in parts:
+            direct = cur / part
+            if direct.is_dir():
+                cur = direct
+                continue
+            found = None
+            try:
+                for child in cur.iterdir():
+                    if child.is_dir() and child.name.lower() == part.lower():
+                        found = child
+                        break
+            except OSError:
+                return None
+            if found is None:
+                return None
+            cur = found
+        return cur
+
+    # 1. Scan /PRIVATE/CINEMALAB/*_SLATE.JSON
+    slate_dir = _find_subdir(("PRIVATE", "CINEMALAB"))
+    scanned_count = 0
+    if slate_dir is not None:
+        for entry in sorted(slate_dir.iterdir()):
+            if scanned_count >= MAX_SCAN_FILES:
+                warnings.append(f"Reached max scan file cap ({MAX_SCAN_FILES}).")
+                break
+            if not entry.name.upper().endswith("_SLATE.JSON"):
+                continue
+            scanned_count += 1
+            try:
+                safe_p = _assert_inside_root(entry, root)
+                slates.append(parse_slate_json_text(safe_p.read_text(encoding="utf-8"), filename=safe_p.name))
+            except Exception as exc:
+                warnings.append(f"Skipped slate '{entry.name}': {exc}")
+
+    # 2. Scan /PRIVATE/M4ROOT/CLIP/*M01.XML (and probe companion .MP4 for RTMD gyro track)
+    clip_dir = _find_subdir(("PRIVATE", "M4ROOT", "CLIP"))
+    if clip_dir is not None:
+        for entry in sorted(clip_dir.iterdir()):
+            if scanned_count >= MAX_SCAN_FILES:
+                warnings.append(f"Reached max scan file cap ({MAX_SCAN_FILES}).")
+                break
+            upper = entry.name.upper()
+            if upper.endswith(".XML") and re.search(r"M\d{2}\.XML$", upper):
+                scanned_count += 1
+                try:
+                    safe_p = _assert_inside_root(entry, root)
+                    parsed = parse_sony_m01_xml_text(safe_p.read_text(encoding="utf-8", errors="replace"), filename=safe_p.name)
+                    xmls.append(parsed)
+                except Exception as exc:
+                    warnings.append(f"Skipped XML '{entry.name}': {exc}")
+            elif upper.endswith(".MP4"):
+                stem_key = _sanitize_stem(entry.stem).upper()
+                try:
+                    resolved = entry.resolve(strict=True)
+                    if resolved.is_relative_to(root) and resolved.is_file():
+                        mp4_rtmd[stem_key] = _probe_mp4_rtmd_signature(resolved)
+                except OSError:
+                    pass
+
+    clips = merge_clip_records(
+        slates,
+        xmls,
+        mp4_rtmd_by_stem=mp4_rtmd,
+        anamorphic_par=anamorphic_par,
+        default_fps=default_fps,
+        camera_id=camera_id,
+        default_clap_offset_frames=clap_offset_frames,
+    )
+    return clips, warnings
+
+
+def scan_uploaded_files(
+    files: Sequence[Mapping[str, Any]],
+    *,
+    anamorphic_par: float = 1.0,
+    default_fps: float | str = 23.976,
+    camera_id: str = "A",
+    clap_offset_frames: int = 0,
+) -> tuple[list[ClipMetadata], list[str]]:
+    """Parse in-memory uploaded *_SLATE.JSON and *M01.XML files (used by Studio Hub browser dropzone)."""
+    slates: list[dict[str, Any]] = []
+    xmls: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for idx, item in enumerate(files):
+        name = Path(str(item.get("name") or f"file_{idx}")).name
+        content = item.get("content")
+        if not isinstance(content, str):
+            warnings.append(f"Skipped '{name}': non-text content.")
+            continue
+        upper = name.upper()
+        try:
+            if upper.endswith(".JSON"):
+                slates.append(parse_slate_json_text(content, filename=name))
+            elif upper.endswith(".XML"):
+                xmls.append(parse_sony_m01_xml_text(content, filename=name))
+            else:
+                warnings.append(f"Ignored unsupported file type '{name}' (expected *_SLATE.JSON or *M01.XML).")
+        except Exception as exc:
+            warnings.append(f"Skipped '{name}': {exc}")
+    clips = merge_clip_records(
+        slates,
+        xmls,
+        anamorphic_par=anamorphic_par,
+        default_fps=default_fps,
+        camera_id=camera_id,
+        default_clap_offset_frames=clap_offset_frames,
+    )
+    return clips, warnings
+
+
+# =========================================================================
+# 4. Exporters: DaVinci Resolve CSV, Avid/Resolve ALE, CMX 3600 EDL, Gyroflow Report
+# =========================================================================
+RESOLVE_CSV_COLUMNS: tuple[str, ...] = (
+    "File Name",
+    "Clip Name",
+    "Reel Name",
+    "Scene",
+    "Shot",
+    "Take",
+    "Camera #",
+    "Start TC",
+    "End TC",
+    "Duration",
+    "FPS",
+    "Resolution",
+    "Aspect / Open Gate Mode",
+    "Anamorphic PAR",
+    "Lens Model",
+    "Focal Length",
+    "Aperture",
+    "Shutter",
+    "ISO",
+    "WB (K)",
+    "Focus Distance",
+    "Sensor Temp (C)",
+    "Film Roll / MLUT",
+    "Color Space",
+    "Gyroflow Status",
+    "Comments",
+)
+
+
+def export_resolve_csv(clips: Sequence[ClipMetadata]) -> str:
+    """Export RFC 4180 DaVinci Resolve Clip Metadata CSV."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
+    writer.writerow(RESOLVE_CSV_COLUMNS)
+    for c in clips:
+        writer.writerow([
+            c.file_name,
+            c.clip_stem,
+            c.reel,
+            c.scene,
+            c.shot,
+            c.take,
+            c.camera_id,
+            c.start_tc,
+            c.end_tc,
+            c.duration_tc,
+            c.fps_label,
+            f"{c.width}x{c.height}",
+            c.aspect_mode,
+            f"{c.anamorphic_par:.2f}x",
+            c.lens_model,
+            f"{c.focal_mm}mm" if c.focal_mm > 0 else "",
+            c.aperture,
+            c.shutter,
+            str(c.iso) if c.iso > 0 else "",
+            f"{c.wb_k}K" if c.wb_k > 0 else "",
+            c.focus_distance,
+            f"{c.sensor_temp_c}" if c.sensor_temp_c is not None else "",
+            c.film_roll_mlut,
+            c.color_space,
+            c.gyroflow_status,
+            c.comments,
+        ])
+    return buf.getvalue()
+
+
+ALE_COLUMNS: tuple[str, ...] = (
+    "Name",
+    "Tracks",
+    "Start",
+    "End",
+    "Duration",
+    "Tape",
+    "Reel",
+    "Scene",
+    "Shot",
+    "Take",
+    "Camera",
+    "FPS",
+    "Resolution",
+    "Aspect_Mode",
+    "Anamorphic_PAR",
+    "Lens",
+    "Focal_Length",
+    "Aperture",
+    "Focus_Distance",
+    "ISO",
+    "Sensor_Temp_C",
+    "Film_Roll_MLUT",
+    "Gyroflow_Status",
+    "Comments",
+)
+
+
+def export_avid_ale(clips: Sequence[ClipMetadata], default_fps: float | str = 23.976) -> str:
+    """Export Avid / DaVinci Resolve ALE (Avid Log Exchange) tab-delimited text."""
+    first = clips[0] if clips else None
+    fps_label = first.fps_label if first else normalize_fps(default_fps)[3]
+    tape = first.reel if first else "A001"
+    vfmt = "2160" if (first and first.height >= 2160) else "1080"
+
+    lines = [
+        "Heading",
+        "FIELD_DELIM\tTABS",
+        f"VIDEO_FORMAT\t{vfmt}",
+        f"TAPE\t{_sanitize_flat_text(tape)}",
+        f"FPS\t{fps_label}",
+        "",
+        "Column",
+        "\t".join(ALE_COLUMNS),
+        "",
+        "Data",
+    ]
+    for c in clips:
+        tracks = "V" + "".join(f"A{i}" for i in range(1, max(1, min(8, c.audio_channels)) + 1))
+        row = [
+            c.file_name,
+            tracks,
+            c.start_tc,
+            c.end_tc,
+            c.duration_tc,
+            c.reel,
+            c.reel,
+            c.scene,
+            c.shot,
+            c.take,
+            c.camera_id,
+            c.fps_label,
+            f"{c.width}x{c.height}",
+            c.aspect_mode,
+            f"{c.anamorphic_par:.2f}x",
+            c.lens_model,
+            f"{c.focal_mm}mm" if c.focal_mm > 0 else "",
+            c.aperture,
+            c.focus_distance,
+            str(c.iso) if c.iso > 0 else "",
+            f"{c.sensor_temp_c}" if c.sensor_temp_c is not None else "",
+            c.film_roll_mlut,
+            c.gyroflow_status,
+            c.comments,
+        ]
+        lines.append("\t".join(_sanitize_flat_text(v) for v in row))
+    return "\n".join(lines) + "\n"
+
+
+def export_cmx3600_edl(
+    clips: Sequence[ClipMetadata],
+    title: str = "A7CII_CINEMA_POST_BRIDGE",
+    record_start_tc: str = "01:00:00:00",
+) -> str:
+    """Export CMX 3600 EDL timeline assembly + Digital Slate clap sync offset markers."""
+    first = clips[0] if clips else None
+    tl_fps = first.fps if first else 23.976
+    tl_df = first.drop_frame if first else False
+    safe_title = re.sub(r"[^A-Za-z0-9_ -]+", "_", title)[:64].strip() or "A7CII_POST_BRIDGE"
+    fcm = "DROP FRAME" if tl_df else "NON-DROP FRAME"
+
+    lines = [
+        f"TITLE: {safe_title}",
+        f"FCM: {fcm}",
+        "",
+    ]
+    rec_cursor = tc_to_frames(
+        record_start_tc.replace(":", ";") if (tl_df and ":" in record_start_tc and ";" not in record_start_tc) else record_start_tc,
+        fps=tl_fps,
+        drop_frame=tl_df,
+    )
+    if tl_df and ";" not in record_start_tc:
+        # Ensure clean ';' delimiter at frame boundary
+        parts = record_start_tc.split(":")
+        if len(parts) == 4:
+            rec_cursor = tc_to_frames(f"{parts[0]}:{parts[1]}:{parts[2]};{parts[3]}", fps=tl_fps, drop_frame=True)
+
+    for idx, c in enumerate(clips, start=1):
+        event_num = f"{idx:03d}"
+        reel8 = _sanitize_stem(c.reel, fallback="A001")[:8].ljust(8)
+        src_in = c.start_tc
+        src_out = c.end_tc
+        rec_in = frames_to_tc(rec_cursor, fps=tl_fps, drop_frame=tl_df)
+        rec_out = frames_to_tc(rec_cursor + c.duration_frames, fps=tl_fps, drop_frame=tl_df)
+
+        lines.append(f"{event_num}  {reel8} V     C        {src_in} {src_out} {rec_in} {rec_out}")
+        lines.append(f"* FROM CLIP NAME: {c.file_name}")
+
+        meta_bits = []
+        if c.scene or c.take:
+            meta_bits.append(f"SC {c.scene or '-'} TK {c.take or '-'}")
+        if c.focal_mm > 0:
+            meta_bits.append(f"{c.focal_mm}MM")
+        if c.aperture:
+            meta_bits.append(c.aperture.upper())
+        if c.iso > 0:
+            meta_bits.append(f"ISO{c.iso}")
+        meta_bits.append(f"{c.width}x{c.height} {c.aspect_mode}")
+        if abs(c.anamorphic_par - 1.0) > 0.01:
+            meta_bits.append(f"PAR {c.anamorphic_par:.2f}x")
+        if c.film_roll_mlut:
+            meta_bits.append(f"LOOK {c.film_roll_mlut}")
+        lines.append(f"* COMMENT: {' | '.join(meta_bits)}")
+
+        # Digital Slate clap sync marker with exact source & record TC offset!
+        if c.has_slate or c.beep_sync or c.clap_offset_frames != 0:
+            clap_off = max(0, min(c.clap_offset_frames, max(0, c.duration_frames - 1)))
+            clap_rec_tc = frames_to_tc(rec_cursor + clap_off, fps=tl_fps, drop_frame=tl_df)
+            clap_src_tc = add_frames_to_tc(src_in, clap_off, fps=c.fps, drop_frame=c.drop_frame)
+            color = "CYAN" if c.beep_sync else "YELLOW"
+            sync_tag = "SLATE CLAP+BEEP SYNC" if c.beep_sync else "SLATE LOG MARKER"
+            lines.append(
+                f"* LOC: {clap_rec_tc} {color:6s} {sync_tag} (+{clap_off}F SRC {clap_src_tc}) "
+                f"{c.reel}_S{c.scene or '00'}_T{c.take or '00'}"
+            )
+        lines.append("")
+        rec_cursor += c.duration_frames
+
+    return "\n".join(lines)
+
+
+def build_gyroflow_report(clips: Sequence[ClipMetadata]) -> dict[str, Any]:
+    """Build structured Gyroflow Open Gate & Anamorphic Readiness Report."""
+    counts = {"READY": 0, "CHECK_MP4_RTMD": 0, "MISSING_GYRO": 0}
+    open_gate_count = 0
+    anamorphic_count = 0
+    clip_rows = []
+
+    for c in clips:
+        counts[c.gyroflow_status] = counts.get(c.gyroflow_status, 0) + 1
+        if c.open_gate:
+            open_gate_count += 1
+        if abs(c.anamorphic_par - 1.0) > 0.01:
+            anamorphic_count += 1
+        clip_rows.append({
+            "clip": c.clip_stem,
+            "file_name": c.file_name,
+            "camera_model": c.camera_model,
+            "resolution": f"{c.width}x{c.height}",
+            "fps": c.fps_label,
+            "aspect_mode": c.aspect_mode,
+            "open_gate": c.open_gate,
+            "crop_mode": c.crop_mode,
+            "eis_mode": c.eis_mode or "unknown",
+            "gyro_present": c.gyro_present,
+            "gyroflow_status": c.gyroflow_status,
+            "recommended_par": round(c.anamorphic_par, 3),
+            "desqueezed_aspect": c.desqueezed_aspect,
+            "recommended_crop_factor": c.gyroflow_crop_factor,
+            "lens_model": c.lens_model,
+            "focal_mm": c.focal_mm,
+            "notes": c.gyroflow_notes,
+        })
+
+    return {
+        "schema": "a7cii.gyroflow_readiness.v1",
+        "version": BRIDGE_VERSION,
+        "summary": {
+            "total_clips": len(clips),
+            "ready": counts["READY"],
+            "check_mp4_rtmd": counts["CHECK_MP4_RTMD"],
+            "missing_gyro": counts["MISSING_GYRO"],
+            "open_gate_clips": open_gate_count,
+            "anamorphic_clips": anamorphic_count,
+        },
+        "clips": clip_rows,
+    }
+
+
+def format_gyroflow_summary(report: Mapping[str, Any]) -> str:
+    """Format crisp human-readable Gyroflow Open Gate & Anamorphic Readiness summary."""
+    s = report["summary"]
+    lines = [
+        f"Project a7C II — Gyroflow Open Gate & Anamorphic Readiness Report ({report.get('version', BRIDGE_VERSION)})",
+        "=" * 84,
+        (
+            f"Total Clips: {s['total_clips']} | READY: {s['ready']} | "
+            f"CHECK_MP4_RTMD: {s['check_mp4_rtmd']} | MISSING_GYRO: {s['missing_gyro']} | "
+            f"Open Gate: {s['open_gate_clips']} | Anamorphic: {s['anamorphic_clips']}"
+        ),
+        "-" * 84,
+    ]
+    for row in report["clips"]:
+        lines.append(
+            f"{row['clip']:12s} | {row['resolution']:10s} @ {row['fps']:6s} | "
+            f"{row['aspect_mode']:22s} | PAR {row['recommended_par']:.2f}x ({row['desqueezed_aspect']:.2f}:1) | "
+            f"Crop {row['recommended_crop_factor']:.2f}x | {row['gyroflow_status']}"
+        )
+        if row.get("notes"):
+            lines.append(f"               -> {row['notes']}")
+    return "\n".join(lines) + "\n"
+
+
+# =========================================================================
+# 5. CLI Entry Point
+# =========================================================================
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Project a7C II Wave 28 Camera-to-Timeline Post-Production Bridge (Resolve CSV / ALE / CMX 3600 EDL / Gyroflow)"
+    )
+    ap.add_argument("--sd-root", type=Path, required=True, help="Camera SD card root directory (read-only)")
+    ap.add_argument("--out-dir", type=Path, required=True, help="Directory to write exported CSV/ALE/EDL/Gyroflow files")
+    ap.add_argument("--title", default="A7CII_SHOOT", help="Project/shoot title prefix")
+    ap.add_argument("--par", type=float, default=1.0, help="Anamorphic de-squeeze PAR (1.0, 1.33, 1.5, 1.6, 1.8, 2.0)")
+    ap.add_argument("--fps", default="23.976", help="Fallback nominal FPS if XML omits captureFps")
+    ap.add_argument("--camera-id", default="A", help="Camera letter prefix (A..Z)")
+    ap.add_argument("--clap-offset", type=int, default=0, help="Default Digital Slate clap offset in frames")
+    args = ap.parse_args(argv)
+
+    clips, warnings = scan_sd_card(
+        args.sd_root,
+        anamorphic_par=args.par,
+        default_fps=args.fps,
+        camera_id=args.camera_id,
+        clap_offset_frames=args.clap_offset,
+    )
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    stem = _sanitize_stem(args.title, fallback="A7CII_SHOOT")
+
+    (args.out_dir / f"{stem}_resolve.csv").write_text(export_resolve_csv(clips), encoding="utf-8", newline="\n")
+    (args.out_dir / f"{stem}.ale").write_text(export_avid_ale(clips, default_fps=args.fps), encoding="utf-8", newline="\n")
+    (args.out_dir / f"{stem}.edl").write_text(export_cmx3600_edl(clips, title=stem), encoding="utf-8", newline="\n")
+    gf = build_gyroflow_report(clips)
+    (args.out_dir / f"{stem}_gyroflow.json").write_text(json.dumps(gf, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (args.out_dir / f"{stem}_gyroflow.txt").write_text(format_gyroflow_summary(gf), encoding="utf-8", newline="\n")
+
+    print(f"Exported {len(clips)} clip(s) to {args.out_dir} (CSV, ALE, EDL, Gyroflow JSON + TXT).")
+    for w in warnings:
+        print(f"  WARN: {w}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

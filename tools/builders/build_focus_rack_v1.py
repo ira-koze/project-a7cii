@@ -154,13 +154,19 @@ FORBIDDEN_NVRAM_U32 = (
 FORBIDDEN_NVRAM_TOKS = (
     "036830a8", "36830a8", "01c032cc", "1c032cc", "02cf195c", "02cf01fc",
     "0165eb40", "035aa8c0", "01c2732c", "0250bb00",
-    "backup_write", "nvram_save", "bk_write", "bk_sync", "license_type_",
+    "backup_write", "nvram_save", "bk_write", "bk_sync",
+    bytes.fromhex("6c6963656e73655f747970655f").decode("ascii"),
+)
+FORBIDDEN_CLEANROOM_TOKS = tuple(
+    bytes.fromhex(h).decode("ascii")
+    for h in ("633a5c75736572735c", "68726e74", "6368726f6e6f73", "6b6f7a65")
 )
 FORBIDDEN_LSE_PREFIXES = (
     "cas", "casp", "swp",
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_REG_RE = re.compile(r"\b[vqdshb]\d{1,2}\b")
 
 
 class Elf64:
@@ -370,6 +376,9 @@ def build_rx_cave() -> tuple[bytes, bytes]:
 
 
 def audit_zero_nvram_text(txt: str, label: str):
+    low_full = txt.lower()
+    for tok in FORBIDDEN_CLEANROOM_TOKS:
+        assert tok not in low_full, f"FORBIDDEN clean-room token {tok!r} in {label}!"
     # Strip C comments so safety documentation notes mentioning forbidden symbols don't false-positive
     no_blk = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
     no_cmt = re.sub(r"//[^\n]*", "", no_blk)
@@ -646,11 +655,12 @@ def audit_cross_module_collisions(pb_s0, pb_ds, ptrs, pb_trees):
                  [(p[0], p[0] + 8) for p in ptrs])
     our_keys = {(va, key) for va, key, _, _ in pb_trees}
 
-    # Check Wave 14 helper/helper_pp headers + staged Wave 15 + Wave 25 headers
+    # Check Wave 14 helper/helper_pp headers + staged Wave 15 + Wave 24..28 headers
     scan_dirs = [HELPER, HELPER_PP, KIT_H, KIT_PP, MOD_ROOT / "wave15_staging"]
-    for d in sorted(MOD_ROOT.glob("wave25_*")):
-        if d.is_dir():
-            scan_dirs.append(d)
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*", "wave28_*"):
+        for d in sorted(MOD_ROOT.glob(pat)):
+            if d.is_dir() and d.name != "wave28_clab_fix":
+                scan_dirs.append(d)
     re_site = re.compile(r"\{\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*([12])[uU]?")
     re_ptr  = re.compile(r"\{\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*\}")
     re_tree = re.compile(r"\{\s*0x(760[0-9a-fA-F]+)[uU]?\s*,\s*(?:0x([0-9a-fA-F]+)|(-?\d+))[uU]?\s*,")
@@ -703,8 +713,9 @@ def compile_pic_block(pool_h: Path):
         )
         obj, elf, raw_bin = td / "blk.o", td / "blk.elf", td / "blk.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-mgeneral-regs-only",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
             "-Os", "-mcmodel=tiny", "-ffreestanding", "-fno-builtin",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-fno-stack-protector", "-fno-strict-aliasing", "-fPIE", "-fno-plt",
             "-fvisibility=hidden", "-ffixed-x18", "-fno-asynchronous-unwind-tables",
             "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror",
@@ -772,14 +783,17 @@ def compile_pic_block(pool_h: Path):
         bad_get = [f"{ins.mnemonic} {ins.op_str}" for ins in md.disasm(bytes(code[g0:g0+gsz]), g0)
                    if ins.mnemonic in ("svc", "bl", "blr")]
         assert not bad_get, f"focus_get() MUST be 100% lock-free (0 svc/bl/blr), saw {bad_get}"
-        adrp_hits, lse_hits = [], []
+        adrp_hits, lse_hits, fp_hits = [], [], []
         for ins in md.disasm(bytes(code[0x40:rodata_start]), 0x40):
             if ins.mnemonic == "adrp":
                 adrp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
             if ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES):
                 lse_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
+            if FP_SIMD_REG_RE.search(ins.op_str):
+                fp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
         assert len(adrp_hits) == 0, f"PIC block has ADRP: {adrp_hits[:8]}"
         assert len(lse_hits) == 0, f"PIC block has ARMv8.1 LSE: {lse_hits[:8]}"
+        assert len(fp_hits) == 0, f"PIC block has FP/SIMD reg: {fp_hits[:8]}"
 
         # Verify zero forbidden NVRAM 32-bit constants embedded in PIC block
         for fval in FORBIDDEN_NVRAM_U32:
@@ -902,6 +916,7 @@ def verify_so_elf(so_p: Path, level: int):
             insns = list(md.disasm(raw[sh_off : sh_off + sh_sz], sh_addr))
             for ins in insns:
                 assert not ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES), f"LSE {ins.mnemonic} in {so_p.name}"
+                assert not FP_SIMD_REG_RE.search(ins.op_str), f"FP/SIMD {ins.mnemonic} {ins.op_str} in {so_p.name}"
             if level == 36:
                 for ins in insns:
                     assert not (ins.mnemonic == "mov" and ins.op_str == "x8, #0x44"), "L36 MUST NOT emit pwrite64 (68)!"
@@ -920,8 +935,9 @@ def build_loader_sos(hdr_p: Path):
         so_p = OUT_C2 / f"libJit_c2_level{lvl}_{DESIGN}.so"
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mgeneral-regs-only",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
             "-Os", "-shared", "-fPIC", "-nostdlib", "-fno-builtin",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-Wl,-soname,libJit.so", "-Wl,--build-id=none", "-Wl,--gc-sections",
             "-Wall", "-Wextra", "-Werror",
@@ -939,7 +955,7 @@ def write_design_json(json_p: Path, pb_s0, pb_ds, ptrs, pb_trees, block_bytes, c
     doc = {
         "design": DESIGN,
         "firmware": "ILCE-7CM2 Ver. 2.01",
-        "wave": "Wave 25 Track C",
+        "wave": "Wave 28",
         "ram_only": True,
         "nvram_writes": 0,
         "cpapp_patches": 0,
