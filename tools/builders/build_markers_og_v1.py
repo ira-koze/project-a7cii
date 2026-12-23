@@ -19,6 +19,14 @@ Cave Placement (both 100% unreserved across ALL historical & active headers, str
   - Slice A: 0x016573e0..0x016575f4 (532 B / 544 B): resolve_og_dsq + compute_vp + tables + literals
   - Slice B: 0x01657c10..0x01657d4c (316 B / 448 B): hook_yuv_layout, hook_grid_line, hook_marker_display + aid table
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import json
@@ -35,28 +43,20 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
 sys.path.insert(0, str(TESTS))
 import test_markers_og_v1 as T
-APPFW_P      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+APPFW_P      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
 
-TEST_TOOLS   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
-KIT_TOOLS    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
+TEST_TOOLS   = _paths.UPSTREAM_DIR / "windows" / "tools"
+KIT_TOOLS    = _paths.UPSTREAM_DIR / "windows" / "tools"
 
 TEST_DESIGNS = TEST_TOOLS / "modding" / "designs"
 KIT_DESIGNS  = KIT_TOOLS / "modding" / "designs"
@@ -374,7 +374,7 @@ def main():
             f"-DLEVEL={lv}", f'-DMP_H="expected_mp_{DESIGN}.h"',
             "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_test),
         ], cwd=HELPER)
-        shutil.copy2(out_test, out_kit)
+        _paths.safe_copy2(out_test, out_kit)
         assert out_test.read_bytes() == out_kit.read_bytes(), f"Dual-deploy mismatch for {fname}"
         sz, n_ins, sha = audit_built_so(out_test)
         audit_built_so(out_kit)

@@ -1,3 +1,11 @@
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os
 """Build proxy-safe Beyond-5.7K Open Gate encoders (6.1K 3:2, 6.5K 3:2, 5.7K 4:3) for a7C II Ver. 2.01:
 Strips ONLY the 3 unconditional PROF width writes (0x221e1c, 0x222258, 0x22229c) so play57proxy_c2_v2
@@ -7,12 +15,12 @@ and provides instant in-camera proxy playback for 6.1K / 6.5K / 5.7K-4:3!
 import hashlib, re, shutil, subprocess
 from pathlib import Path
 
-ROOT      = Path(os.environ.get("A7CII_MOD_ROOT", Path(__file__).resolve().parent))
-PY        = os.environ.get("A7CII_PYTHON", str(ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"))
-KIT_H     = ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-TEST_H    = ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2    = ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+ROOT      = _paths.MOD_ROOT
+PY        = _paths.PY
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+TEST_H    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 PROF_ADDRS = ("0x221e1c", "0x222258", "0x22229c")
 
@@ -45,7 +53,7 @@ for src_name, dst_name in TARGETS:
     assert removed == 3, f"Expected to strip exactly 3 PROF writes in {src_name}, got {removed}"
     dst_h = TEST_H / f"expected_mp_{dst_name}.h"
     dst_h.write_text("\n".join(out_lines) + "\n", encoding="utf8")
-    shutil.copy2(dst_h, KIT_H / dst_h.name)
+    _paths.safe_copy2(dst_h, KIT_H / dst_h.name)
 
     for lv in (19, 20):
         out_so = HELPER_C2 / f"libJit_c2_level{lv}_{dst_name}.so"
@@ -63,6 +71,6 @@ for src_name, dst_name in TARGETS:
         raw = out_so.read_bytes()
         assert len(raw) <= 65520
         sha = hashlib.sha256(raw).hexdigest()
-        shutil.copy2(out_so, KIT_C2 / out_so.name)
+        _paths.safe_copy2(out_so, KIT_C2 / out_so.name)
         print(f'    ({lv}, "{dst_name}"): "{sha}",  # {len(raw)} B')
 print("ALL 3 PROXY-SAFE BEYOND-5.7K ENCODERS BUILT CLEANLY!")

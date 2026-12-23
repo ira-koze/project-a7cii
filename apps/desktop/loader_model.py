@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "26.0"
+APP_VERSION = "27.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v26.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v27.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -67,7 +67,8 @@ MODES: tuple[ModeSpec, ...] = (
         summary=(
             "Live MENU > Shooting > Image Quality/Rec > Open Gate 6-mode switcher with Gate 2G v2 100% FF 4K 50p/60p "
             "(--lab-ff60p-2f) or proven Gate 1 baseline, native 4K Pro Bitrate (200M L5.2 / 280M / 150M), 5.7K/6.9K "
-            "300M & 190M, stock 16M 10-bit HEVC L4.1 Proxy, Scopes v4.1, Live Film FX, and Proven 911 ms Wake-Heal."
+            "300M & 190M, stock 16M 10-bit HEVC L4.1 Proxy, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, "
+            "Motion Lab, opt-in Imola2 Cinema Master & BT Wireless Mic, and Proven 911 ms Wake-Heal."
         ),
         playback_note="Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (incl. XAVC S-I + 90-vsync 1.5s underflow grace) + automatic Proxy Playback Redirect v2 (Cave 2 cross-codec reopen + 720p 24p fix + zero-wedge No-Proxy recovery) & per-clip 2.4:1/3:2/16:9 aspect ratio for 5.7K & 6.9K.",
     ),
@@ -179,9 +180,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("frontier", "--no-frontier", "Frontier Cinema Pack", "Focus Mag during Bright Mon, S1/S2 Recall Custom Hold, Audio Level Display, 20s Power Save."),
     ModuleToggleSpec("scopes", "--no-scopes", "11-Mode NEON Cinema Scopes v4.1 + Auto-ETTR", "3-IPC persistent DMM (scope_dmm_yield) Waveform, Vectorscope, Parade, Histogram, False Color, IRE, EL Zone S-Log3, Astro Red & Auto-ETTR highlight metering (L37)."),
     ModuleToggleSpec("frame_guides", "--no-frame-guides", "Dual-Aspect Cinema Frame Guides, NEON Matte & 23-Grid Composition Atlas", "frame_guides_c2_v1 (L37): 12 Dual-Aspect guides + 6 HUD-preserving NEON matte levels + Leaf 3 Master 23-Grid Composition Atlas 0x166."),
-    ModuleToggleSpec("mlut_ram", "--no-mlut-ram", "20³ Hardware 3D MLUTs + 16-Slot Volatile Pool", "mlut_ram_c2_v1 (L37): 5 instant zero-USB IPSX hardware 3D LUTs + 16-slot volatile mmap pool (0 /usr/data/lut NAND writes) + SD import + Custom Key cycle + USB loader."),
+    ModuleToggleSpec("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Pool", "mlut_ram_c2_v1 v4 (L37): 11 instant spectral 20³ IPSX hardware 3D LUTs (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X 400 + 5 classic stocks) + 16-slot volatile mmap pool (0 NAND writes) + USB loader."),
     ModuleToggleSpec("focus_rack", "--no-focus-rack", "Focus Rack A↔B + Hyperfocal Lock + AF Limiter A–B", "focus_rack_c2_v1 (L37): Closed-loop E-mount A↔B pulls, Hyperfocal Servo Lock, universal AF Focus Range Limiter A–B, 1:1 punch-in & live distance HUD."),
-    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 'Cinema Lab' Top-Level Hub (24 Items)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): unified Tab 0 Cinema Lab hub grouping all 24 live cinema, optics, textures, Live Film FX, astro/macro, slate & stills modules.", step_weight=2),
+    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 'Cinema Lab' Top-Level Hub (26 Items)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): unified Tab 0 Cinema Lab hub grouping all 26 live cinema, optics, textures, Live Film FX, BT Mic, Motion Lab, astro/macro, slate & stills modules.", step_weight=2),
     ModuleToggleSpec("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes", "film_recipes_c2_v1 (L37): 9 one-tap film recipes (atomic Film Roll + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off)."),
     ModuleToggleSpec("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3× Faster Bulk)", "film_rolls_c2_v1 (L37): 12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity."),
     ModuleToggleSpec("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", "xpan_cp_c2_v1 (L16) + xpan_stills_c2_v1 (L37): panoramic stills crop + 60 fps Cinema Telemetry Pro HUD compositor (optics, DoF, thermal, toasts).", step_weight=2),
@@ -195,6 +196,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)", "cinema_textures_c2_v1 (L37, Slot #21): decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16) keeping Chroma NR & EVF 100% stock."),
     ModuleToggleSpec("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)", "astro_macro_lab_c2_v1 (L37, Slot #22): native >30s thermal-guarded Bulb Intervalometer, Optical-DoF A↔B Focus Stacker & 650 nm Star HFR Focus Meter."),
     ModuleToggleSpec("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)", "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD (film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone)."),
+    ModuleToggleSpec("motion_lab", "--no-motion-lab", "Motion & Time Lab (Smooth Reflection / Holy-Grail / HyperTL)", "motion_lab_c2_v1 (L37, Slot #25): Zero-ND Smooth Reflection NEON multi-frame water/cloud stacker, Holy-Grail exposure-ramping timelapse & Focus-Ramp HyperTL (0 B cave, 0 B CP, idle until chosen)."),
     ModuleToggleSpec("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", "play2560_c2_v2 + avdec_og_c2_v2 (90-vsync 1.5s underflow grace) + avcam_aspect_compat_c2_v1 for native 4K 3:2 / 2.40:1 / 1080p 3:2 playback.", open_gate_only=True, step_weight=3),
     ModuleToggleSpec("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", "play57proxy_c2_v2 + play_cinema_compat_c2_v1: Cave 2 cross-codec reopen + >256 KB moov + per-clip 2.40:1/3:2/16:9 playback aspect bridge.", open_gate_only=True, step_weight=2),
     ModuleToggleSpec("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam (included with OG playback).", open_gate_only=True, step_weight=0),
@@ -209,7 +211,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v26.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v27.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -221,7 +223,9 @@ class SuitePlan:
     legacy_4k: bool = False
     precap: bool = False
     wake_heal: bool = True
+    imola_master: bool = False
     tune_grain: bool = False
+    bt_mic: bool = False
     af_spot: bool = False
     no_ff60p: bool = False
     highfps_scope: bool = False
@@ -233,6 +237,8 @@ class SuitePlan:
     lab_og1080_hfr: bool = False
     lab_gate3_pal50: bool = False
     lab_scope120p: bool = False
+    lab_og30p_4k: bool = False
+    lab_scope30p_12b: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -268,6 +274,8 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             plan.lab_scope120p,
             plan.lab_og1080_hfr,
             plan.lab_gate3_pal50,
+            plan.lab_og30p_4k,
+            plan.lab_scope30p_12b,
         )
     )
     if family == "NTSC" and plan.lab_ff60p_2f and not other_gate:
@@ -337,8 +345,17 @@ def validate_plan(plan: SuitePlan) -> list[str]:
                 "appFw.so:ld 0x5a595f4 parent container 'Selection/Memo Shot')."
             )
 
+    if plan.imola_master and plan.mode == "shutter-only":
+        errors.append("--imola-master is not valid with mode 'shutter-only'.")
+
     if plan.tune_grain and plan.mode == "shutter-only":
         errors.append("--tune-grain is not valid with mode 'shutter-only'.")
+
+    if plan.imola_master and plan.tune_grain:
+        errors.append("--imola-master and legacy --tune-grain are mutually exclusive (prefer --imola-master).")
+
+    if plan.bt_mic and plan.mode == "shutter-only":
+        errors.append("--bt-mic is not valid with mode 'shutter-only'.")
 
     if plan.af_spot:
         if plan.mode == "shutter-only":
@@ -362,6 +379,16 @@ def validate_plan(plan: SuitePlan) -> list[str]:
             errors.append("--lab-gate3-pal50 (Gate 3 Mode B PAL 50p 12-bit 2.40:1) requires mode 'menus-only' with --pal.")
         if family != "PAL":
             errors.append("--lab-gate3-pal50 requires PAL (--pal).")
+    if plan.lab_og30p_4k:
+        if plan.mode != "menus-only":
+            errors.append("--lab-og30p-4k (4K 3:2 Open Gate @ 29.97p, +20.96 ms, 0 V-ROI) requires mode 'menus-only'.")
+        if family != "NTSC":
+            errors.append("--lab-og30p-4k targets NTSC 29.97p; do not pass --pal.")
+    if plan.lab_scope30p_12b:
+        if plan.mode != "menus-only":
+            errors.append("--lab-scope30p-12b (12-bit 4K 2.40:1 CinemaScope @ 29.97p, +12.23 ms) requires mode 'menus-only'.")
+        if family != "NTSC":
+            errors.append("--lab-scope30p-12b targets NTSC 29.97p; do not pass --pal.")
 
     use_ff60p = plan.lab_ff60p or plan.lab_ff60p_og32
     active_labs = (
@@ -369,6 +396,8 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         + int(plan.lab_scope120p)
         + int(plan.lab_og1080_hfr)
         + int(plan.lab_gate3_pal50)
+        + int(plan.lab_og30p_4k)
+        + int(plan.lab_scope30p_12b)
         + int(plan.lab_pal50_ff)
         + int(use_ff60p)
         + int(plan.lab_ff60p_2f)
@@ -377,8 +406,8 @@ def validate_plan(plan: SuitePlan) -> list[str]:
     if active_labs > 1:
         errors.append(
             "Opt-in Lab R&D flags (--highfps-scope, --lab-scope120p, --lab-og1080-hfr, --lab-gate3-pal50, "
-            "--lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, --lab-ff60p-baseline) "
-            "share cpapp RX cave 0x00c2f400..0x00c2fc3f and are mutually exclusive."
+            "--lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, "
+            "--lab-ff60p-baseline) share cpapp RX cave 0x00c2f400..0x00c2fc3f and are mutually exclusive."
         )
     if plan.no_ff60p and (use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff):
         errors.append("--no-ff60p cannot be combined with FF 4K 60p / PAL 50p lab flags.")
@@ -413,7 +442,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v26.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v27.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -423,7 +452,14 @@ def estimate_step_count(plan: SuitePlan) -> int:
     spec = MODES_BY_ID[plan.mode]
     no_play_cinema = "play_cinema" in d
     use_ff60p = plan.lab_ff60p or plan.lab_ff60p_og32
-    standalone_lab = plan.highfps_scope or plan.lab_scope120p or plan.lab_og1080_hfr or plan.lab_gate3_pal50
+    standalone_lab = (
+        plan.highfps_scope
+        or plan.lab_scope120p
+        or plan.lab_og1080_hfr
+        or plan.lab_gate3_pal50
+        or plan.lab_og30p_4k
+        or plan.lab_scope30p_12b
+    )
     explicit_ff60 = use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff
     count = 0
 
@@ -473,8 +509,12 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     if plan.af_spot:
         count += 3
-    if plan.tune_grain:
+    if plan.imola_master:
         count += 1
+    elif plan.tune_grain:
+        count += 1
+    if plan.bt_mic:
+        count += 2
 
     return count
 
@@ -510,6 +550,10 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append(
             "WARNING: Set Movie -> Proxy Recording = Off before recording high-FPS CinemaScope Lab modes."
         )
+    if plan.lab_scope30p_12b:
+        warnings.append(
+            "WARNING: --lab-scope30p-12b uses Gate 3 30-block V-ROI (bench verification mode); set Proxy Recording = Off."
+        )
     return warnings
 
 
@@ -527,7 +571,14 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
 
     argv: list[str] = ["--mode", plan.mode]
     spec = MODES_BY_ID[plan.mode]
-    standalone_lab = plan.highfps_scope or plan.lab_scope120p or plan.lab_og1080_hfr or plan.lab_gate3_pal50
+    standalone_lab = (
+        plan.highfps_scope
+        or plan.lab_scope120p
+        or plan.lab_og1080_hfr
+        or plan.lab_gate3_pal50
+        or plan.lab_og30p_4k
+        or plan.lab_scope30p_12b
+    )
 
     if plan.pal and not spec.pal_only:
         argv.append("--pal")
@@ -555,6 +606,10 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         argv.append("--lab-og1080-hfr")
     if plan.lab_gate3_pal50:
         argv.append("--lab-gate3-pal50")
+    if plan.lab_og30p_4k:
+        argv.append("--lab-og30p-4k")
+    if plan.lab_scope30p_12b:
+        argv.append("--lab-scope30p-12b")
     if plan.lab_pal50_ff:
         argv.append("--lab-pal50-ff")
     if plan.lab_ff60p:
@@ -573,8 +628,12 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
                     continue
             if mod.key in plan.disabled_modules:
                 argv.append(mod.cli_flag)
-        if plan.tune_grain:
+        if plan.imola_master:
+            argv.append("--imola-master")
+        elif plan.tune_grain:
             argv.append("--tune-grain")
+        if plan.bt_mic:
+            argv.append("--bt-mic")
         if plan.af_spot:
             argv.append("--af-spot")
         if not plan.wake_heal:
@@ -609,7 +668,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "legacy_4k",
         "precap",
         "wake_heal",
+        "imola_master",
         "tune_grain",
+        "bt_mic",
         "af_spot",
         "no_ff60p",
         "highfps_scope",
@@ -621,6 +682,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_og1080_hfr",
         "lab_gate3_pal50",
         "lab_scope120p",
+        "lab_og30p_4k",
+        "lab_scope30p_12b",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -651,7 +714,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "legacy_4k": False,
         "precap": False,
         "wake_heal": True,
+        "imola_master": False,
         "tune_grain": False,
+        "bt_mic": False,
         "af_spot": False,
         "no_ff60p": False,
         "highfps_scope": False,
@@ -663,6 +728,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_og1080_hfr": False,
         "lab_gate3_pal50": False,
         "lab_scope120p": False,
+        "lab_og30p_4k": False,
+        "lab_scope30p_12b": False,
     }
     bool_vals: dict[str, bool] = {}
     for bf, default_val in bool_defaults.items():
@@ -698,7 +765,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         legacy_4k=bool_vals["legacy_4k"],
         precap=bool_vals["precap"],
         wake_heal=bool_vals["wake_heal"],
+        imola_master=bool_vals["imola_master"],
         tune_grain=bool_vals["tune_grain"],
+        bt_mic=bool_vals["bt_mic"],
         af_spot=bool_vals["af_spot"],
         no_ff60p=bool_vals["no_ff60p"],
         highfps_scope=bool_vals["highfps_scope"],
@@ -710,6 +779,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         lab_og1080_hfr=bool_vals["lab_og1080_hfr"],
         lab_gate3_pal50=bool_vals["lab_gate3_pal50"],
         lab_scope120p=bool_vals["lab_scope120p"],
+        lab_og30p_4k=bool_vals["lab_og30p_4k"],
+        lab_scope30p_12b=bool_vals["lab_scope30p_12b"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,

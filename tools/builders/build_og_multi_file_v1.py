@@ -15,6 +15,14 @@ ZERO runtime executable code patching in libmpr.so:
   - 0 B .data / .bss / .rodata / .got; every ADRP in the cave verified via Capstone to resolve to 0x459f00!
   - Initial av-cam.bin state = verified Mode 1 (4K 3:2 + 1080p 3:2 + 4K Pro Bitrate 200M/280M/150M [L5.2 0x9c on Main 10 200M]; 1080p 16M L4.1 Proxy 100% stock for guaranteed in-camera playback!).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, json, struct, subprocess
 from pathlib import Path
 import capstone
@@ -23,30 +31,22 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-LIBMPR      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM       = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-DESIGNS     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DES    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
-HELPER      = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+LIBMPR      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM       = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+DESIGNS     = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+TEST_DES    = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 CAVE_BASE   = 0x2e4700
 CAVE_LIMIT  = 0x2e4ab0
@@ -96,13 +96,13 @@ def parse_elf64_syms_and_check_zero_data(elf_bytes: bytes, names):
     return syms
 
 # 1. Host unit-test FIRST (-O2 -Wall -Wextra -Werror)!
-run([str(PY), "-B", "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", "-DHOST_TEST",
+run([str(PY), "-B", "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", "-DHOST_TEST",
      str(TESTS / "test_og_multi_resolver_v1.c"),
      str(SRC / "og_multi_resolver_v1.c"),
-     "-o", str(MOD_ROOT / "test_og_multi_resolver_v1.exe")])
-print(run([str(MOD_ROOT / "test_og_multi_resolver_v1.exe")]).strip())
-(MOD_ROOT / "test_og_multi_resolver_v1.exe").unlink(missing_ok=True)
-(MOD_ROOT / "test_og_multi_resolver_v1.pdb").unlink(missing_ok=True)
+     "-o", str(_paths.host_exe((_paths.work_dir("build_og_multi_file_v1") / "test_og_multi_resolver_v1.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_og_multi_file_v1") / "test_og_multi_resolver_v1.exe")))]).strip())
+((_paths.work_dir("build_og_multi_file_v1") / "test_og_multi_resolver_v1.exe")).unlink(missing_ok=True)
+((_paths.work_dir("build_og_multi_file_v1") / "test_og_multi_resolver_v1.pdb")).unlink(missing_ok=True)
 
 def rd_key(poff: int) -> int:
     return struct.unpack_from("<I", av, poff + 0x20)[0]
@@ -301,16 +301,16 @@ cc_so = [
     "-Wl,-z,max-page-size=4096"
 ]
 
-res_o = MOD_ROOT / "og_multi_resolver_v1.o"
+res_o = (_paths.work_dir("build_og_multi_file_v1") / "og_multi_resolver_v1.o")
 run(cc_cave + ["-c", str(SRC / "og_multi_resolver_v1.c"), "-o", str(res_o)])
 
 av_entries, av_first, av_bytes = collect_av_4k_initial()
 
 def build_variant(design: str, family_id: int, label: str):
     tag = "ntsc" if family_id == 0 else "pal"
-    tramp_o = MOD_ROOT / f"og_multi_tramp_v1_{tag}.o"
-    elf_f   = MOD_ROOT / f"og_multi_cave_v1_{tag}.elf"
-    bin_f   = MOD_ROOT / f"og_multi_cave_v1_{tag}.bin"
+    tramp_o = (_paths.work_dir("build_og_multi_file_v1") / f"og_multi_tramp_v1_{tag}.o")
+    elf_f   = (_paths.work_dir("build_og_multi_file_v1") / f"og_multi_cave_v1_{tag}.elf")
+    bin_f   = (_paths.work_dir("build_og_multi_file_v1") / f"og_multi_cave_v1_{tag}.bin")
 
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
          f"-DOG_BUILD_FAMILY={family_id}",

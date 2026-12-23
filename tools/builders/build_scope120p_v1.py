@@ -26,6 +26,14 @@ Builds BOTH paired modules:
 """
 from __future__ import annotations
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import hashlib
 import json
 import os
@@ -37,26 +45,19 @@ import capstone
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve().parent
-    for cand in (here, *here.parents):
-        if (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    return here
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT = _resolve_mod_root()
-W22_DIR  = Path(__file__).resolve().parent
+MOD_ROOT = _paths.MOD_ROOT
+W22_DIR  = _paths.work_dir("build_scope120p_v1")
 OUT_SO   = W22_DIR / "out_so"
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV_DIR  = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY       = _paths.PY
+DEV_DIR  = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP    = DEV_DIR / "nflasha8_unpacked" / "cpapp-b.bin"
 AVCAM    = DEV_DIR / "nflasha3_unpacked" / "av-cam.bin"
 LIBMPR   = DEV_DIR / "nflasha15_unpacked" / "lib" / "libmpr.so"
 LIBSC_P  = DEV_DIR / "nflasha15_unpacked" / "lib" / "libsencore.so"
-KIT_CT6  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_HLP  = KIT_CT6 / "helper"
 
 BASE                  = 0x00108000
@@ -780,8 +781,8 @@ SECTIONS {{
     ]
     try:
         for cmd in (
-            cc_thumb + ["-c", str(W22_DIR / "scope120p_cp_drv.c"), "-o", str(drv_c_o)],
-            cc_thumb + ["-c", str(W22_DIR / "scope120p_cp_tramps.S"), "-o", str(drv_s_o)],
+            cc_thumb + ["-c", str(_paths.find_file("scope120p_cp_drv.c")), "-o", str(drv_c_o)],
+            cc_thumb + ["-c", str(_paths.find_file("scope120p_cp_tramps.S")), "-o", str(drv_s_o)],
             [str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5", "-nostdlib",
              f"-Wl,-T,{ld_drv}", "-Wl,--gc-sections", "-Wl,--build-id=none", str(drv_s_o), str(drv_c_o), "-o", str(drv_elf)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(drv_elf), str(drv_bin)],
@@ -1192,9 +1193,9 @@ SECTIONS {{
     ]
     try:
         for cmd in (
-            cc_a64_cave + ["-c", str(W22_DIR / "scope120p_file_resolver.c"), "-o", str(res_o)],
+            cc_a64_cave + ["-c", str(_paths.find_file("scope120p_file_resolver.c")), "-o", str(res_o)],
             [str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-             "-c", str(W22_DIR / "scope120p_file_tramps.S"), "-o", str(tr_o)],
+             "-c", str(_paths.find_file("scope120p_file_tramps.S")), "-o", str(tr_o)],
             [str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_f}", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
              str(tr_o), str(res_o), "-o", str(elf_f)],

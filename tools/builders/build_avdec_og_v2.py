@@ -15,6 +15,14 @@
      - Entry [1] @ 0xbfe2dc (4K All-Intra XAVC S-I decoder): 4096x2160 -> 4096x2560 (dpb_size=3 untouched)
      - Entry [2] @ 0xbfe2f0 (HD decoder):                    1920x1088 -> 1920x1280 (dpb_size=3 untouched)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import os as _os
 import struct
@@ -27,29 +35,21 @@ from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS = Path(__file__).resolve().parent.parent
 SRC        = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS      = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT   = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY         = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-AVCAM      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-LIBMPR     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-CT6_DIR    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+MOD_ROOT   = _paths.MOD_ROOT
+PY         = _paths.PY
+AVCAM      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+LIBMPR     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+CT6_DIR    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER     = CT6_DIR / "helper"
-KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_C2  = CT6_DIR / "helper_c2"
-KIT_C2     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 TEST_C     = TESTS / "test_avdec_og_v2.c"
 
 UNDERFLOW_LIMIT = 90  # 0x5a vsyncs = 1.5 s at 60 Hz (stock = 0 -> immediate 16.7 ms abort)
@@ -269,7 +269,7 @@ if TEST_C.is_file():
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
         for lv in (19, 20):
-            exe = td_p / f"test_avdec_og_v2_l{lv}.exe"
+            exe = _paths.host_exe(td_p / f"test_avdec_og_v2_l{lv}.exe")
             dump = td_p / f"out_l{lv}.txt"
             run([
                 str(PY), "-B", "-m", "ziglang", "cc", "-std=gnu11", "-O1",

@@ -5,6 +5,14 @@ build_af_spot_custom_v1.py — Build, ARMv7-R Oracle-Prove, Host-Test, WSL2-QEMU
                              Wave 24 G1: Real CP PDAF/CDAF Spot XS/XL & Custom Cinema Bars
                              (L16/17 CP + L18/19/20 AP Reticle + L36/37/38 Menu — 0 NVRAM, 0x0165cf50 untouched!)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -17,20 +25,20 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-W24_ROOT   = STAGE_DIR.parent
-MOD_ROOT   = W24_ROOT.parent
-COMMON_DIR = W24_ROOT / "common"
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+STAGE_DIR  = _paths.work_dir("build_af_spot_custom_v1")
+W24_ROOT   = STAGE_DIR
+MOD_ROOT   = _paths.MOD_ROOT
+COMMON_DIR = _paths.SRC_DIR
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 CPAPP_P    = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 AVCAM_P    = DEV / "nflasha3_unpacked" / "av-cam.bin"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -272,7 +280,7 @@ def build_cp_patch():
         obj_p = td / "cp.o"
         elf_p = td / "cp.elf"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "arm-freestanding-eabi", "-mcpu=cortex_r4", "-mthumb",
-             "-c", str(STAGE_DIR / "af_spot_custom_cp.S"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("af_spot_custom_cp.S")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "arm-freestanding-eabi", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
 
@@ -371,7 +379,7 @@ def build_cp_patch():
 def verify_cp_arm7r_oracle(ram_words, syms):
     """Concrete ARMv7-R execution of ALL 5 CP hooks directly inside Ver. 2.01 cpapp-b.bin
     using wave19_cp_oracle.ARMv7ROracleSim (Strongly-Ordered alignment + RO fault enforcement!)."""
-    sys.path.insert(0, str(MOD_ROOT / "wave19_cp_oracle"))
+    sys.path.insert(0, str(_paths.BUILDERS_DIR))
     from cp_oracle import ARMv7ROracleSim, RAM_END
 
     base_ram = bytearray(RAM_END - CP_BASE)
@@ -525,7 +533,7 @@ SECTIONS {{
 """, encoding="ascii")
         obj_p, elf_p, bin_p = td / "ret.o", td / "ret.elf", td / "ret.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
-             "-c", str(STAGE_DIR / "af_reticle_cave.S"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("af_reticle_cave.S")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
         run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_p), str(bin_p)])
@@ -696,7 +704,7 @@ SECTIONS {
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
-             "-c", str(STAGE_DIR / "af_spot_custom_block.c"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("af_spot_custom_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -856,22 +864,25 @@ def main():
         ret_h.write_text(f"static const unsigned char AF_RETICLE_CAVE_BYTES[{len(ret_cave)}] = {{ {hx(ret_cave)} }};\n", encoding="ascii")
 
         # 1a. Host pure-C unit tests
-        exe_host = td / "test_af_spot_custom_v1.exe"
+        exe_host = _paths.host_exe(td / "test_af_spot_custom_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(td),
-             str(STAGE_DIR / "test_af_spot_custom_v1.c"), "-o", str(exe_host)])
+             "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(td),
+             str(_paths.find_file("test_af_spot_custom_v1.c")), "-o", str(exe_host)])
         print("HOST:", run([str(exe_host)], cwd=td).strip())
 
         # 1b. WSL2 QEMU AArch64 unit tests (INCLUDES REAL AArch64 execution of 108 B af_reticle_cave.S!)
         a64_test = STAGE_DIR / "_tmp_test_afspot_a64"
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(td),
-                 str(STAGE_DIR / "test_af_spot_custom_v1.c"), "-o", str(a64_test)])
-            wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
-            wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
-            wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
-            print("WSL2 QEMU AArch64 (with REAL reticle cave exec):", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(td),
+                 str(_paths.find_file("test_af_spot_custom_v1.c")), "-o", str(a64_test)])
+            if not _paths.skip_qemu():
+                wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
+                wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+                wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
+                print("WSL2 QEMU AArch64 (with REAL reticle cave exec):", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+            else:
+                print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
         finally:
             a64_test.unlink(missing_ok=True)
 
@@ -987,7 +998,7 @@ def main():
         "-Wl,-z,max-page-size=4096",
     ]
     readcheck_c = KIT_HELPER / "readcheck.c"
-    loader_c    = COMMON_DIR / "reclaim_pb_loader.c"
+    loader_c    = _paths.find_file("reclaim_pb_loader.c")
     words_h_arg = f'-DWORDS_H="{cp_hdr.resolve().as_posix()}"'
     mp_h_arg    = f'-DMP_H="{mp_hdr.resolve().as_posix()}"'
     pb_h_arg    = f'-DPB_H="{pb_hdr.resolve().as_posix()}"'

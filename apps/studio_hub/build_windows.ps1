@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Packages Project a7C II — Cinema Lab Studio Hub v26.0 into a standalone Windows .exe via PyInstaller.
+    Packages Project a7C II — Cinema Lab Studio Hub v27.0 into a standalone Windows .exe via PyInstaller.
 
 .DESCRIPTION
     Bundles launcher.py, server.py, hub_model.py, and static/ (HTML/CSS/JS) into
@@ -22,6 +22,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $HubDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $HubDir)
+$ToolsDir = Join-Path $RepoRoot "tools"
 $StaticDir = Join-Path $HubDir "static"
 $TargetRoot = if ([string]::IsNullOrWhiteSpace($OutDir)) { $HubDir } else { [System.IO.Path]::GetFullPath($OutDir) }
 $DistDir = Join-Path $TargetRoot "dist"
@@ -48,9 +50,15 @@ try {
         --workpath "$BuildDir" `
         --specpath "$SpecDir" `
         --paths "$HubDir" `
+        --paths "$ToolsDir" `
         --hidden-import "hub_model" `
         --hidden-import "server" `
+        --hidden-import "lut_lab_api" `
+        --hidden-import "lut_lab_generator" `
+        --hidden-import "forensics_analyzer" `
         --add-data "${StaticDir};static" `
+        --add-data "$(Join-Path $ToolsDir 'forensics_analyzer.py');tools" `
+        --add-data "$(Join-Path $ToolsDir 'lut_lab_generator.py');tools" `
         (Join-Path $HubDir "launcher.py")
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller build failed with exit code $LASTEXITCODE"

@@ -2,9 +2,11 @@
 
 > **Live Research Monograph & Interactive Architecture Site:** [**`https://ira-koze.github.io/project-a7cii/`**](https://ira-koze.github.io/project-a7cii/) *(source in [`docs/site/`](docs/site/), auto-deployed via GitHub Actions Pages)*
 >
-> **Flagship Desktop App — Cinema Lab Studio Hub (`v26.0`):** Download the one-click standalone executable from [GitHub Releases](https://github.com/ira-koze/project-a7cii/releases/latest) or launch [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for live USB camera status (`054C:0E8A` / `054C:0336`), modular Wave 1–26 feature toggles (`34` modules + opt-in `--tune-grain` & `--af-spot`), **Silicon-Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (`911 ms`, `0` NAND)**, live SSE terminal logs, 640×480 screen capture, and drag-and-drop `.cube` 3D MLUT pushing!
+> **Flagship Desktop App — Cinema Lab Studio Hub (`v27.0`):** Download the one-click standalone executable from [GitHub Releases](https://github.com/ira-koze/project-a7cii/releases/latest) or launch [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for live USB camera status (`054C:0E8A` / `054C:0336`), modular Wave 1–27 feature toggles (`35` modules + opt-in `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`), **Forensics Doctor**, **Spectral LUT Lab**, **First-Run Workspace Setup Card**, **Silicon-Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (`911 ms`, `0` NAND)**, live SSE terminal logs, 640×480 screen capture, and drag-and-drop `.cube` 3D MLUT pushing!
 >
-> **Full Waves 1 → 26 Roadmap:** Read [`ROADMAP.md`](ROADMAP.md) or open the offline interactive hub [`docs/roadmap.html`](docs/roadmap.html).
+> **1-Command Fresh-Clone Build:** Read [`docs/SETUP.md`](docs/SETUP.md) or run `python3 -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT` to reproduce all **243/243** verified `v27.0` module pins locally from official Ver. `2.01` firmware.
+>
+> **Full Waves 1 → 27 Roadmap:** Read [`ROADMAP.md`](ROADMAP.md) or open the offline interactive hub [`docs/roadmap.html`](docs/roadmap.html).
 
 > [!WARNING]
 > **Disclaimer — Use At Your Own Risk (Your Choice, Your Risk)**
@@ -37,9 +39,24 @@
 
 ---
 
+## Fresh-Clone Setup (3 Honest Steps — Zero Binaries in Git)
+
+This repository intentionally stores **zero** compiled Sony binaries, keys, or `.so` blobs. To build all **243/243** verified `v27.0` runtime modules locally from Sony's official Ver. `2.01` `BODYDATA.DAT` (SHA-256 `eb4943e6…e1e31`) — see [`docs/SETUP.md`](docs/SETUP.md) for full details:
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/ira-koze/project-a7cii.git && cd project-a7cii
+
+# 2. Unpack your official Ver. 2.01 BODYDATA.DAT & compile all local helpers (243/243 pins)
+python3 -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT
+
+# 3. Launch Cinema Lab Studio Hub v27.0
+python3 -B apps/studio_hub/launcher.py
+```
+
 ## Cinema Lab Studio Hub — Modular Desktop Installer (`apps/studio_hub/`)
 
-The fastest way to configure, verify, and run Project a7C II is [**Cinema Lab Studio Hub**](apps/studio_hub/README.md) — a dark-cinema, loopback-only (`127.0.0.1`), zero-external-dependency local web/native desktop manager built purely on Python 3.10+ standard library:
+The fastest way to configure, verify, diagnose, and run Project a7C II is [**Cinema Lab Studio Hub v27.0**](apps/studio_hub/README.md) — a dark-cinema, loopback-only (`127.0.0.1`), zero-external-dependency local web/native desktop manager built purely on Python 3.10+ standard library:
 
 ```bash
 python3 -B apps/studio_hub/launcher.py
@@ -49,19 +66,21 @@ python3 -B apps/studio_hub/launcher.py
 python -B apps\studio_hub\launcher.py
 ```
 
-- **Modular Unlocks & Presets:** Choose **Cinema Flagship**, **Proven Baseline**, **Menus & Tools Only**, or **Custom Build** with categorized toggles across *Sensor & Video*, *Cinema Ergonomics*, *Monitoring & Optics*, and *Color & Stills* + automatic conflict guards.
+- **Modular Unlocks & Presets:** Choose **Cinema Flagship**, **Proven Baseline**, **Menus & Tools Only**, or **Custom Build** with categorized toggles across *Sensor & Video*, *Cinema Ergonomics*, *Monitoring & Optics*, and *Color & Stills* (`35` default-ON modules + opt-in `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`) + automatic conflict guards.
+- **Wave 27 Built-In Tools:** **Forensics Doctor** (drop camera logs or analyze the active job for 12 fault signatures + guaranteed zero-PII GitHub issue bundle export), **Spectral LUT Lab** (parametric generator for Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400 & Mono Clip Check), and **First-Run Workspace Setup Card**.
 - **Proven "No-Battery-Pull" CP Wake-Heal (default ON on Flagship NTSC/PAL; `--no-wake-heal` opt-out):** **Proven on real ILCE-7CM2 silicon** (`CT6_20261222T150639Z`: `911 ms`, `92/92` CP spans, `dmm_success=1`, `0` errors) — keeps Open Gate, FF 4K 60p, De-Squeeze, Cine EI, and XPAN alive across Power OFF→ON and Auto-Sleep without writing to NAND, or pass `--no-wake-heal` (toggle OFF) for classic cold-boot reset behavior.
-- **One-Click Actions + Synced CLI:** Offline Selftest (`0 USB`), 1-Session USB Apply, Read-Only L36 Telemetry Check, Safe Put-Back, Live `640×480` Camera Screen Grabber, and drag-and-drop `17³`/`33³` `.cube` 3D MLUT USB Pusher (`0` flash writes).
-- **Additional Platforms:** Also includes an unrooted **Android USB-C OTG** Kotlin loader (`apps/android/`), an **Android Bluetooth Wireless Mic Companion** (`apps/android-bt-mic/`), a lightweight **Desktop GUI** (`apps/desktop/`), a **Local Wi-Fi USB Bridge** (incl. \$15 Pi Zero 2 W, `apps/bridge/`), and a **SwiftUI iOS/iPadOS** companion (`apps/ios-companion/`) — all synced to `v26.0` parity; see [`apps/README.md`](apps/README.md).
+- **One-Click Actions + Synced CLI:** Offline Selftest (`0 USB`), 1-Session USB Apply, Read-Only L36 Telemetry Check (`22` menus), Safe Put-Back, Live `640×480` Camera Screen Grabber, and drag-and-drop `17³`/`33³` `.cube` 3D MLUT USB Pusher (`0` flash writes).
+- **Additional Platforms:** Also includes an unrooted **Android USB-C OTG** Kotlin loader (`apps/android/`), an **Android Bluetooth Wireless Mic Companion** (`apps/android-bt-mic/`), a lightweight **Desktop GUI** (`apps/desktop/`), a **Local Wi-Fi USB Bridge** (incl. \$15 Pi Zero 2 W, `apps/bridge/`), and a **SwiftUI iOS/iPadOS** companion (`apps/ios-companion/`) — all synced to `v27.0` parity; see [`apps/README.md`](apps/README.md).
 
 ---
 
-## Master Feature Matrix (Waves 1–26)
+## Master Feature Matrix (Waves 1–27)
 
 ### Working, Hardware-Proven & Software-Verified Capabilities
 
 | Feature | Status | Modules (`cpapp` / `av-cam` / `libmpr` / `appFw`) | Camera Navigation / Technical Summary |
 | --- | --- | --- | --- |
+| **Wave 27 Imola2 Cinema Mastering (`--imola-master`), 11-Stock Spectral 3D-MLUT v4 + LUT Lab, FF 4K 3:2 & 12-Bit Scope @ `29.97p`, Motion & Time Lab (`#25`), Camera-Side BT Wireless Mic (`#24`), Forensics Doctor & 1-Command Fresh Setup (`243/243` pins)** | **Verified in Host + WSL2 QEMU AArch64 + ARMv7-R Silicon Oracle + Cold Fresh-Clone Build + Layer-1 Ver. `2.01` Firmware CI (`7/7` QEMU profiles, `1,425`-leaf menu walk, `22/22` telemetry, `0` collisions)** | `imola_cinema_master_c2_v1`, `mlut_ram_c2_v1` v4, `og30p_4k_{cp,file}_c2_v1`, `scope30p_12b_{cp,file}_c2_v1`, `motion_lab_c2_v1`, `avcam_bt_audio_c2_v1`, `bt_mic_c2_v1`, `cinema_lab[_label]_c2_v1` (26 slots), `tools/setup_workspace.py`, `tools/forensics_analyzer.py`, `tools/lut_lab_generator.py` | **26-Child Cinema Lab Hub (`51`-step Flagship, `54` with `--imola-master --bt-mic`)**: **Imola2 Cinema Mastering** (`--imola-master`: `SM_NONE` flat 16×16 + `HevcSaoMode=0` + `DbfAlpha/Beta=-6`, 0 CP touches, Wake-Heal safe); **11-Stock Spectral 3D-MLUT v4** (Q28 CIE ΔE<sub>00</sub>-verified Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400 + 5 classic stocks + 7× `33³` `.cube` pack in `luts/` + Studio Hub LUT Lab); **29.97p Silicon Modes** (`--lab-og30p-4k` +20.96 ms 0 V-ROI `0E/0W` Oracle & `--lab-scope30p-12b` 12-bit +12.23 ms); **Motion & Time Lab** (`#25`: Smooth Reflection NEON stacker + Holy-Grail exposure-ramping timelapse + Focus HyperTL, `0 B` cave); **Camera-Side BT Wireless Mic** (`--bt-mic`, `#24`: BSA SPP + `av-cam` `CdLpcmPinSender` LPCM bridge, `0 B` cave, Wake-Heal safe); **Forensics Doctor** + 4 compiled QEMU renders + `.github/workflows/ci-verify.yml` + **1-Command Fresh Setup** (`243/243` pins). ([Imola2 Master](docs/WAVE27_IMOLA2_MASTERING.md) · [Color Science](docs/WAVE27_COLOR_SCIENCE.md) · [30p & Motion Lab](docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md) · [BT Mic](docs/WAVE27_BT_MIC.md) · [Setup](docs/SETUP.md)) |
 | **Wave 26 Live NEON Film FX (`#23`), 3-IPC Scopes v4.1 (`scope_dmm_yield`), `3.44×` Faster 61 KB Film Rolls, Full `v26.0` Companion Parity, One-Click Packaging & Android BT Wireless Mic Companion** | **Verified in Host + WSL2 QEMU AArch64 NEON + Layer-1 Ver. `2.01` Firmware CI (`163` Live FX + `830` Scopes v4.1 + `19,567` Film Rolls + `38,291` DSQ + `128` Textures + `70,649` XPAN + `176` BT Core PASS)** | `film_fx_live_c2_v1`, `scope_osd_c2_v1` v4.1, `film_rolls_c2_v1`, `dsqmenu_c2_v2`, `cinema_textures_c2_v1`, `cinema_lab[_label]_c2_v1`, `xpan_stills_c2_v1`, `tools/src/bt_mic_core.{h,c}`, `apps/android-bt-mic/` | **24-Child Cinema Lab Hub**: **Live Film FX** (`#23`, donor `0x0110/0x05ADDAD8`, `0 B` cave: real-time Cortex-A53 NEON wide-radius red-orange halation + 35mm band-pass grain preview across 7 presets, `100%` RO DMA, Porter-Duff UNDER compositing strictly beneath guides/HUD, yields to full-field scopes); **Scopes v4.1** persistent `61,440 B` DMM + Dekker `scope_dmm_yield` (`DMYL @ dp+0x17F080`, `3` CP IPCs/frame = `11.7×` reduction vs v3); **Fast Bulk Film Rolls** (`62 → 18` DMAs/switch = `3.44×` faster); **6-app `v26.0` parity** + automated Windows/macOS/Linux PyInstaller Release CI + **Android BT Wireless Mic** (`apps/android-bt-mic/` + `7,620 B` PIC `bt_mic_core.{h,c}`). ([Wave 26 Details](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) · [BT Mic Architecture](docs/WAVE26_BT_MIC_ARCHITECTURE.md)) |
 | **Wave 25 ARRI-Style Optical Cinema Textures, Opt-In Imola2 `--tune-grain`, Astro & Macro Lab, Universal AF Limiter, SD Speed Bench, Shutter-Close Guard & Deep Polish (`[P2/P3/AP-UVC]`)** | **Verified in Host + WSL2 QEMU AArch64 + Layer-1 Ver. `2.01` Firmware CI (`119` Tex + `32` Grain + `201` Astro + `319` Rack + `103` Slate + `70,637` XPAN + `684` Polish PASS)** | `cinema_textures_c2_v1`, `imola_tune_grain_c2_v1`, `astro_macro_lab_c2_v1`, `focus_rack_c2_v1`, `digital_slate_c2_v1`, `cinema_lab[_label]_c2_v1`, `xpan_stills_c2_v1`, `dsqmenu_c2_v2`, `stills_fx_c2_v1`, `film_rolls_c2_v1`, `cineei_ui_c2_v4`, `big6_home_c2_v2`, `og_menu[_pal]_c2_v1` | **23-Child Cinema Lab Hub**: **Optical Cinema Textures** (`#21`, 6 decoupled YKNR/CAMNRS/LFNR/YAP curves keeping CCNR & EVF `0 B` touched, `0 B` cave); opt-in **`--tune-grain`** (`av-cam.bin` `HevcSaoMode=0`, `DbfAlpha/Beta=-6`, 100% Wake-Heal compatible); **Astro & Macro Lab** (`#22`: native `PID 0x4159` `>30s` Bulb w/ 45 °C cooling, Optical-DoF `A→B` Focus Stacker via live `PID 0x40CE` Silent E-Shutter, 650 nm pure-crimson `isqrt64` Star HFR/FWHM Meter); **Universal AF Focus Limiter A–B** (`focus_rack` Row 13 + `[AF LIM]` HUD); **Sensor Hours/Thermal/Pitch JSON + In-Camera SD Write Benchmark + 1-Tap Shutter-Close Guard** (`digital_slate` Rows 6–7); plus **6 earlier-wave polish upgrades** (Playback De-Squeeze + 3-DMA cached preflight, 250 ms burst retry & zero-leak drain, 6-slot Creative Look auto-restore, clean ISO 800 Focus Peaking, Movie/Stills-gated Big6 home clear, live `usb_streaming_mode` UVC 16:9 safe guard). ([Wave 25 Details](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md)) |
 | **Wave 24 Suspend-to-RAM CP Wake-Heal (default ON; `--no-wake-heal` opt-out)** | **PROVEN ON SILICON (`CT6_20261222T150639Z`: `911 ms`, `92/92` spans, `dmm_success=1`, `0` errors)** | `cp_wake_heal[_pal]_c2_v1` | Promoted from Beta to **Proven on Silicon**: coherent CP-side `SenSlave WR` staging (`0x36900000`) restores all 7 pooled CP modules + executes Cortex-R5 I-cache flush stub (`0x00c2ff00`) cleanly across Power OFF→ON and Auto-Sleep with `0` NAND writes (`1,924/1,924` NTSC · `1,594/1,594` PAL host tests). ([Wake-Heal Proof](docs/WAVE24_WAKE_HEAL_PROVEN.md)) |
@@ -106,32 +125,36 @@ Prefer a visual interface? Run `python -B apps/studio_hub/launcher.py` (see abov
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE='1'
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest              # 50-step Flagship + Proven Wake-Heal offline check
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                    # Apply 50-step Flagship + Proven Wake-Heal in ONE USB session
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --tune-grain --go       # 51-step Flagship + Opt-In Imola2 --tune-grain (Wake-Heal ON!)
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go     # 49-step Flagship without Wake-Heal (classic battery-pull reset)
-python -B tools\apply_a7cii_suite.py --mode multi --pal --go                             # 50-step PAL 25p/50p Flagship + Proven PAL Wake-Heal
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go  # 52-step Flagship + Opt-In Real Spot XS/XL Custom AF
-python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go             # 42-step Wave 24 1080p 3:2 OG HFR (50p/59.94p/100p PAL)
-python -B tools\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go      # 42-step Wave 24 Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy = Off!)
-python -B tools\apply_a7cii_suite.py --telemetry all --go                                # Read-only L36 telemetry check (20 menus, 0 RAM writes)
-python -B tools\push_mlut_cube.py --cube <file.cube> --slot 1 --go                       # Single-shot volatile RAM .cube MLUT push (0 flash writes)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest                         # 51-step Flagship + Motion Lab + Proven Wake-Heal offline check
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                               # Apply 51-step Flagship + Proven Wake-Heal in ONE USB session
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go       # 54-step Flagship + Imola2 Cinema Master + BT Wireless Mic (Wake-Heal ON!)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go                # 50-step Flagship without Wake-Heal (classic battery-pull reset)
+python -B tools\apply_a7cii_suite.py --mode multi --pal --go                                        # 51-step PAL 25p/50p Flagship + Proven PAL Wake-Heal
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go      # 53-step Flagship + Opt-In Real Spot XS/XL Custom AF
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go                          # 43-step Wave 27 FF 4K 3:2 Open Gate @ 29.97p (+20.96 ms, 0 V-ROI)
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-scope30p-12b --go                      # 43-step Wave 27 12-bit FF 4K 2.40:1 CinemaScope @ 29.97p (+12.23 ms)
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go                        # 43-step Wave 24 1080p 3:2 OG HFR (50p/59.94p/100p PAL)
+python -B tools\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go                 # 43-step Wave 24 Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy = Off!)
+python -B tools\apply_a7cii_suite.py --telemetry all --go                                           # Read-only L36 telemetry check (22 menus, 0 RAM writes)
+python -B tools\push_mlut_cube.py --cube <file.cube> --slot 1 --go                                  # Single-shot volatile RAM .cube MLUT push (0 flash writes)
 ```
 
 ```bash
 # macOS / Linux (identical flags)
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go
+python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go
 python3 -B tools/apply_a7cii_suite.py --mode multi --pal --go
+python3 -B tools/apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go
 python3 -B tools/apply_a7cii_suite.py --mode 4k --pro-bitrate --go
 python3 -B tools/apply_a7cii_suite.py --mode 5.7k --si-hevc --go
 python3 -B tools/apply_a7cii_suite.py --mode 6.9k --go
 python3 -B tools/apply_a7cii_suite.py --telemetry all --go
 ```
 
-- **Opt-In Flags:** `--lab-ff60p-2f` (Gate 2G v2 100% FF 4K 50p/60p), `--tune-grain` (Wave 25 Imola2 HEVC grain-retention `HevcSaoMode=0, DbfAlpha/Beta=-6`; 100% Wake-Heal compatible), `--af-spot` (Wave 24 Real Spot `XS/XL` & Custom Cinema AF; pair with `--no-wake-heal` on Flagship pools), `--lab-og1080-hfr` (Wave 24 `1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Wave 24 Gate 3 Mode B PAL 50p 12-bit 2.40:1 — set camera Proxy Recording = Off), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 4K 30p 4:2:2 10-bit HEVC), `--hevc25` (PAL 4K 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--lab-scope120p` (Wave 22 Lab R&D `menus-only` — set Proxy Recording = Off), `--pal --lab-pal50-ff`.
-- **Opt-Out Flags:** `--no-wake-heal` (disable default-ON Proven Suspend-to-RAM CP Wake-Heal), `--no-film-fx-live`, `--no-cinema-textures`, `--no-astro-macro`, `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`.
+- **Opt-In Flags:** `--lab-ff60p-2f` (Gate 2G v2 100% FF 4K 50p/60p), `--imola-master` (Wave 27 Imola2 Cinema Master: flat 16×16 `SM_NONE` + `HevcSaoMode=0` + `DbfAlpha/Beta=-6`; 100% Wake-Heal safe; supersedes legacy `--tune-grain`), `--bt-mic` (Wave 27 Camera-Side Bluetooth Wireless Mic Slot #24; 100% Wake-Heal safe), `--lab-og30p-4k` (Wave 27 FF 4K 3:2 Open Gate `@29.97p`, +20.96 ms, 0 V-ROI), `--lab-scope30p-12b` (Wave 27 12-bit FF 4K 2.40:1 `@29.97p`, +12.23 ms), `--af-spot` (Wave 24 Real Spot `XS/XL` & Custom Cinema AF; pair with `--no-wake-heal` on Flagship pools), `--lab-og1080-hfr` (Wave 24 `1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Wave 24 Gate 3 Mode B PAL 50p 12-bit 2.40:1 — set camera Proxy Recording = Off), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 4K 30p 4:2:2 10-bit HEVC), `--hevc25` (PAL 4K 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--lab-scope120p` (Wave 22 Lab R&D `menus-only` — set Proxy Recording = Off), `--pal --lab-pal50-ff`.
+- **Opt-Out Flags:** `--no-wake-heal` (disable default-ON Proven Suspend-to-RAM CP Wake-Heal), `--no-motion-lab`, `--no-film-fx-live`, `--no-cinema-textures`, `--no-astro-macro`, `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`.
 - **Before USB re-apply, Put-Back, or shooting stock:** Revert `Log Shooting` from `Cine EI` to `Off`/`Flexible ISO` (Tier 1C native NVRAM safety note — see [`docs/TROUBLESHOOTING_AND_PERSISTENCE.md`](docs/TROUBLESHOOTING_AND_PERSISTENCE.md)), or pull the battery for 10–15 s.
 
 ---
@@ -139,20 +162,26 @@ python3 -B tools/apply_a7cii_suite.py --telemetry all --go
 ## Repository Layout
 
 ```text
+.github/workflows/ci-verify.yml     # Automated Ubuntu CI: 8 native C test suites, Python/App/Site tests, PNG & clean-room audit
 .github/workflows/pages.yml         # Automated GitHub Actions deployment for docs/site -> GitHub Pages
 .github/workflows/release-studio-hub.yml # Automated Windows/macOS/Linux PyInstaller Studio Hub Release builder
 apps/
-  studio_hub/                       # Flagship Cinema Lab Studio Hub v26.0 (zero-dep web/desktop manager, 34 toggles, Wake-Heal, SSE logs, .cube pusher)
-  desktop/                          # Lightweight tkinter desktop loader v26.0 & PyInstaller build scripts
-  android/                          # Unrooted Android Kotlin USB-C OTG Compose loader v26.0 (CBW/CSW + guarded Jiritsu)
+  studio_hub/                       # Flagship Cinema Lab Studio Hub v27.0 (35 toggles, Forensics Doctor, Spectral LUT Lab, Workspace Setup, Wake-Heal, SSE logs)
+  desktop/                          # Lightweight tkinter desktop loader v27.0 & PyInstaller build scripts
+  android/                          # Unrooted Android Kotlin USB-C OTG Compose loader v27.0 (CBW/CSW + guarded Jiritsu)
   android-bt-mic/                   # Android Bluetooth Wireless Mic companion (48 kHz BTM1 SPP streamer, IMA-ADPCM/PCM16, VU meter, stale-bond heal)
-  bridge/                           # Localhost-default HTTP+SSE USB Bridge v2.6.0 (Mac/Win/$15 Pi Zero 2 W) + security tests
-  ios-companion/                    # Native SwiftUI iOS/iPadOS companion app v26.0 + honest USBDriverKit roadmap
+  bridge/                           # Localhost-default HTTP+SSE USB Bridge v2.7.0 (Mac/Win/$15 Pi Zero 2 W) + security tests
+  ios-companion/                    # Native SwiftUI iOS/iPadOS companion app v27.0 + honest USBDriverKit roadmap
   PROTOCOL_SPEC.md                  # Exact USB MSC (054C:0E8A) -> Service Mode (054C:0336) -> Jiritsu wire spec
   README.md                         # Cross-platform apps index
 docs/
   site/                             # Live GitHub Pages monograph site (https://ira-koze.github.io/project-a7cii/) + verify_site.py
-  WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md # Wave 26: Live NEON Film FX, 3-IPC Scopes v4.1, 61KB Film Rolls, v26.0 App Parity & Release Packaging
+  SETUP.md                          # Complete 3-step fresh-clone setup guide (tools/setup_workspace.py --bodydata BODYDATA.DAT)
+  WAVE27_IMOLA2_MASTERING.md        # Wave 27: Imola2 Hardware Cinema Mastering (--imola-master: flat 16x16 SM_NONE + SAO=0 + DBF=-6)
+  WAVE27_COLOR_SCIENCE.md           # Wave 27: 11-Stock Spectral 3D-MLUT v4, CIE Delta-E Verification & Parametric LUT Lab
+  WAVE27_SILICON_30P_AND_MOTION_LAB.md # Wave 27: FF 4K 3:2 & 12-bit Scope @ 29.97p + Motion & Time Lab (Smooth Reflection / Holy-Grail / HyperTL)
+  WAVE27_BT_MIC.md                  # Wave 27: Camera-Side BT Wireless Mic (--bt-mic: avcam_bt_audio + bt_mic Slot #24, 0 B cave)
+  WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md # Wave 26: Live NEON Film FX, 3-IPC Scopes v4.1, 61KB Film Rolls, App Parity & Release Packaging
   WAVE26_BT_MIC_ARCHITECTURE.md     # Wave 26: Ver. 2.01 Broadcom BSA + av-cam.bin CdLpcmPinSender & BTM1 Wireless Mic Architecture
   WAVE25_TEXTURES_ASTRO_AND_POLISH.md # Wave 25: ARRI-Style Cinema Textures, Imola2 --tune-grain, Astro & Macro Lab, AF Limiter, SD Bench & Track D Polish
   WAVE24_WAKE_HEAL_PROVEN.md        # Wave 24: Real-silicon Suspend-to-RAM CP Wake-Heal proof (CT6_20261222T150639Z: 911 ms, 92/92 spans)
@@ -174,9 +203,12 @@ docs/
   MEMORY_MAP_AND_VERIFICATION.md    # Exact appFw/libmpr/cpapp cave maps, .rela.dyn ASLR checks, 5-layer verification pyramid
   TROUBLESHOOTING_AND_PERSISTENCE.md # Recovery, USB Service Mode, NVRAM vs Volatile RAM matrix
   roadmap.html                      # Self-contained zero-CDN offline interactive roadmap
-luts/                               # Zero-patch 60fps 33^3 False Color .cube Display LUTs (S-Log3 & Rec.709)
+luts/                               # 7 spectral film print 33^3 .cube stocks + 2 zero-patch 60fps False Color .cube Display LUTs
 tools/
+  setup_workspace.py                # 1-command fresh-clone workspace bootstrapper (builds all 243/243 v27.0 pins from BODYDATA.DAT)
   apply_a7cii_suite.py              # 1-session RAM-only USB launcher & selftest harness
+  forensics_analyzer.py             # Zero-dependency 12-signature camera log Forensics Doctor + PII redactor
+  lut_lab_generator.py              # Parametric spectral 3D .cube LUT generator (Kodak 2383, Fuji 3513DI, ARRI Reveal, 800T, Tri-X)
   push_mlut_cube.py                 # Single-shot volatile RAM .cube MLUT USB pusher (0 flash writes)
   ipsx_cube_compiler.py             # Bit-exact 17^3/33^3 .cube -> Sony IPSX 3D LUT binary compiler
   audit_all_collisions.py           # Global multi-profile firmware truth, DMA span & .rela.dyn ASLR auditor

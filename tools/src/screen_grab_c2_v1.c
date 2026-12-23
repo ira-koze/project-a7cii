@@ -1,12 +1,11 @@
 /*
- * screen_grab_c2_v1.c (Wave 19 Fixed) — 100% Read-Only Live Visual OSD + ISP LiveView PNG Grabber &
- *                                       Hardware State Inspector for Sony ILCE-7CM2 (a7C II Ver. 2.01)
+ * screen_grab_c2_v1.c (Wave 19b Hardware-Verified) — 100% Read-Only Live Visual OSD + ISP LiveView PNG Grabber &
+ *                                                    Hardware State Inspector for Sony ILCE-7CM2 (a7C II Ver. 2.01)
  *
  * Wave 19 Fixes (from WAVE18_REDTEAM_AUDIT.md):
  *   - F-02 (CRITICAL): Exact silicon-proven Adam/LC PRC struct layout matching waveform_fc_core.h:39-45
  *                      (ring +0x20, widx +0x1c0, slot stride 0x68, level stride 0x10, u64 phys + u16 cw/h/vw/vh),
- *                      sysmode in {2,3} guard (skips stale Playback buffers), CP-bank (5G/8G DMA) & AP-bank
- *                      (single-shot /dev/mem mmap to eliminate 120x per-row tearing).
+ *                      Playback (sysmode==1) guard, CP-bank (5G/8G DMA) & AP-bank (single-shot /dev/mem mmap).
  *   - F-03 (CRITICAL): Exact ScreenManager top-SID resolver matching xpan_stills_block.c / waveform_fc_core.c
  *                      (view9 @ sm+0x2e8, ctrl3 @ sm+0x330, sid3 @ sm+0x348 via 3 safe pread64 calls).
  *   - F-04 (CRITICAL): Streaming 4 KB rolling /proc/self/maps scanner (zero 64 KB truncation cliff on 82+ KB maps).
@@ -14,10 +13,20 @@
  *                      peer block header discovery (fixes scope_osd block_off=0x76e4 & focus_rack 0x24xx).
  *   - F-20c (LOW):     Validate rowpx >= w && rowpx <= 2048 in dump_osd_offbitmap.
  *
+ * Wave 19b Real-Hardware Fixes (from CT6_20261218T070613Z_level31_run_screen_grab_c2_v1):
+ *   - VM_IO OffBitmap Fallback: On Linux 4.9 (scel+), OffBitmap virt is a /dev/mem rw-s (VM_IO|VM_PFNMAP) mapping,
+ *     so pread64(/proc/self/mem) returns -EIO on row 0. Now verifies full VMA readability in /proc/self/maps via
+ *     vma_is_readable() and falls back to strictly read-only direct `const volatile u8 *` row copy (osd_src=direct_vmio).
+ *   - Exact CT6 Trailer Count: Flushes `"== done, bytes written before this line: "` BEFORE emitting g_total_written
+ *     so int(done.group(1)) == done.start(1) passes ct6_level1_run.check_result() (`complete: true`).
+ *   - USB Mass Storage (sysmode==4) PRC Probe: sysmode==4 is USB Mass Storage (1=Playback, 2=Stills, 3=Movie, 4=USB).
+ *     Safely probes Adam/LC PRC read-only with strict bank/bounds validation in sysmode==4 (reporting prc_l1_usb /
+ *     prc_l0_usb / lc_l1_usb / lc_l0_usb / none_in_usb) while still skipping Playback (sysmode==1).
+ *
  * STRICT READ-ONLY GUARANTEE (ZERO BYTES WRITTEN TO CAMERA RAM, REGISTERS, OR FLASH):
  *   - Uses ONLY sen_dma_transfer(0, ...) (direction 0: CP -> temporary DMM bounce buffer).
  *   - ZERO sen_dma_transfer(1, ...), ZERO pwrite64, ZERO mprotect, ZERO PROT_WRITE mmap.
- *   - All im.elf memory reads use safe pread64 on /proc/self/mem (0 SIGSEGV risk).
+ *   - Process reads use safe pread64 on /proc/self/mem, falling back to VMA-verified const volatile u8 * ONLY for VM_IO OffBitmap.
  *   - Writes ONLY to /tmp_wbshd/readcheck_result.txt (O_WRONLY|O_CREAT|O_EXCL).
  */
 
@@ -160,8 +169,13 @@ static void out_flush(void) {
     if (host_out_write(g_obuf, n) == 0) g_total_written += n;
 #else
     if (g_out_fd >= 0) {
-        i64 r = sys_write(g_out_fd, g_obuf, n);
-        if (r > 0) g_total_written += (u32)r;
+        u32 sent = 0u;
+        while (sent < n) {
+            i64 r = sys_write(g_out_fd, g_obuf + sent, n - sent);
+            if (r <= 0) break;
+            sent += (u32)r;
+            g_total_written += (u32)r;
+        }
     }
 #endif
 }
@@ -353,6 +367,104 @@ static void find_lib_bases(u64 *out_appfw, u64 *out_libobj) {
     }
 }
 
+static int parse_hex_field(const char *s, u32 ll, u32 *pos, u64 *out) {
+    u64 v = 0ULL;
+    u32 i = *pos;
+    u32 n = 0u;
+    while (i < ll) {
+        char c = s[i];
+        u32 d;
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (u32)(c - 'A' + 10);
+        else break;
+        if (n >= 16u) return 0;
+        v = (v << 4u) | d;
+        i++;
+        n++;
+    }
+    if (n == 0u) return 0;
+    *pos = i;
+    *out = v;
+    return 1;
+}
+
+static int vma_line_covers_readable(const char *line, u32 ll, u64 start, u64 end) {
+    u32 pos = 0u;
+    u64 lo = 0ULL, hi = 0ULL;
+    if (!parse_hex_field(line, ll, &pos, &lo)) return 0;
+    if (pos >= ll || line[pos] != '-') return 0;
+    pos++;
+    if (!parse_hex_field(line, ll, &pos, &hi)) return 0;
+    if (pos >= ll || line[pos] != ' ') return 0;
+    pos++;
+    if (pos + 4u > ll) return 0;
+    if (line[pos] != 'r') return 0;
+    if (pos + 4u < ll && line[pos + 4u] != ' ') return 0;
+    return (hi > lo && start >= lo && end <= hi) ? 1 : 0;
+}
+
+/* Wave 19b: Streaming 4 KB /proc/self/maps VMA verifier for VM_IO DMA framebuffer mappings. */
+static int vma_is_readable(u64 start, u64 len) {
+    if (start < 0x10000ULL || len == 0ULL) return 0;
+    u64 end = start + len;
+    if (end < start) return 0;
+
+    static char rbuf[4096];
+    static char line[512];
+    u32 lpos = 0u;
+    int found = 0;
+
+#ifdef HOST_TEST
+    u32 off = 0u;
+    for (;;) {
+        int r = host_read_maps_chunk(off, rbuf, (u32)sizeof(rbuf));
+        if (r <= 0) break;
+        off += (u32)r;
+        for (int i = 0; i < r; i++) {
+            char c = rbuf[i];
+            if (c == '\n') {
+                if (vma_line_covers_readable(line, lpos, start, end)) { found = 1; break; }
+                lpos = 0u;
+            } else if (lpos < (u32)sizeof(line) - 1u) {
+                line[lpos++] = c;
+            }
+        }
+        if (found) break;
+    }
+#else
+    i64 fd = sys_open("/proc/self/maps", O_RDONLY_, 0);
+    if (fd >= 0) {
+        for (;;) {
+            i64 r = sys_read((int)fd, rbuf, (u64)sizeof(rbuf));
+            if (r <= 0) break;
+            for (i64 i = 0; i < r; i++) {
+                char c = rbuf[i];
+                if (c == '\n') {
+                    if (vma_line_covers_readable(line, lpos, start, end)) { found = 1; break; }
+                    lpos = 0u;
+                } else if (lpos < (u32)sizeof(line) - 1u) {
+                    line[lpos++] = c;
+                }
+            }
+            if (found) break;
+        }
+        sys_close((int)fd);
+    }
+#endif
+    if (!found && lpos > 0u) {
+        if (vma_line_covers_readable(line, lpos, start, end)) found = 1;
+    }
+    return found;
+}
+
+static void direct_read_vmio(u64 addr, u8 *dst, u32 len) {
+    const volatile u8 *src = (const volatile u8 *)(__UINTPTR_TYPE__)addr;
+    for (u32 i = 0u; i < len; i++) {
+        dst[i] = src[i];
+    }
+}
+
 static u32 sg_is_liveview_sid(u32 sid) {
     if (sid < 25u) return (WF_LIVEVIEW_SID_MASK >> sid) & 1u;
     if (sid == 225u || sid == 226u) return 1u;
@@ -463,24 +575,50 @@ static void dump_osd_offbitmap(u64 libobj) {
     u32 rowpx = rd_le16(dbuf + 24u);
     u32 fmt   = rd_le32(dbuf + 28u);
 
+    /* F-20c FIX: validate rowpx >= w && rowpx <= 2048 before reading rows */
+    if (magic != LIBOBJ_BMP_MAGIC || w < 160u || w > 1280u || h < 120u || h > 960u ||
+        rowpx < w || rowpx > 2048u || (fmt != 1u && fmt != 2u)) {
+        puts_("osd_meta magic=0x"); put_hex_n(magic, 8u);
+        puts_(" w="); put_u64_dec(w);
+        puts_(" h="); put_u64_dec(h);
+        puts_(" rowpx="); put_u64_dec(rowpx);
+        puts_(" fmt="); put_u64_dec(fmt);
+        puts_(" virt=0x"); put_hex_n(virt, 16u);
+        puts_(" osd_src=bad_meta\n");
+        puts_("osd_err=bad_meta\n");
+        return;
+    }
+
+    u32 bpp = (fmt == 1u) ? 2u : 4u;
+    u64 fb_total_bytes = (u64)h * (u64)rowpx * (u64)bpp;
+    static u8 row_raw[1280u * 4u];
+    static u8 rle_out[4096];
+
+    /* Wave 19b VM_IO fix: try pread_self on row 0 first; if pread_self returns -EIO on a Linux 4.9
+     * /dev/mem VM_IO framebuffer mapping AND vma_is_readable(virt, h*rowpx*bpp) passes, switch to
+     * strictly read-only direct `const volatile u8 *` row copy (same in-process read path as scope_osd). */
+    int use_direct_vmio = 0;
+    int row0_ok = 0;
+    const char *osd_src = "unmapped";
+    if (pread_self(virt, row_raw, w * bpp) == 0) {
+        row0_ok = 1;
+        osd_src = "pread";
+    } else if (vma_is_readable(virt, fb_total_bytes)) {
+        direct_read_vmio(virt, row_raw, w * bpp);
+        use_direct_vmio = 1;
+        row0_ok = 1;
+        osd_src = "direct_vmio";
+    }
+
     puts_("osd_meta magic=0x"); put_hex_n(magic, 8u);
     puts_(" w="); put_u64_dec(w);
     puts_(" h="); put_u64_dec(h);
     puts_(" rowpx="); put_u64_dec(rowpx);
     puts_(" fmt="); put_u64_dec(fmt);
     puts_(" virt=0x"); put_hex_n(virt, 16u);
+    puts_(" osd_src="); puts_(osd_src);
     puts_("\n");
 
-    /* F-20c FIX: validate rowpx >= w && rowpx <= 2048 */
-    if (magic != LIBOBJ_BMP_MAGIC || w < 160u || w > 1280u || h < 120u || h > 960u ||
-        rowpx < w || rowpx > 2048u || (fmt != 1u && fmt != 2u)) {
-        puts_("osd_err=bad_meta\n");
-        return;
-    }
-
-    u32 bpp = (fmt == 1u) ? 2u : 4u;
-    static u8 row_raw[1280u * 4u];
-    static u8 rle_out[4096];
     u32 rle_n = 0u;
     u32 osd_bytes_emitted = 0u;
     const u32 OSD_HEX_CAP = 320u * 1024u; /* up to 320 KB hex = 160 KB RLE */
@@ -491,9 +629,19 @@ static void dump_osd_offbitmap(u64 libobj) {
             puts_("osd_truncated_y="); put_u64_dec(y); puts_("\n");
             break;
         }
-        if (pread_self(virt + (u64)y * (u64)rowpx * (u64)bpp, row_raw, w * bpp) != 0) {
-            puts_("osd_row_err="); put_u64_dec(y); puts_("\n");
-            break;
+        if (y == 0u) {
+            if (!row0_ok) {
+                puts_("osd_row_err=0\n");
+                break;
+            }
+        } else {
+            u64 row_addr = virt + (u64)y * (u64)rowpx * (u64)bpp;
+            if (use_direct_vmio) {
+                direct_read_vmio(row_addr, row_raw, w * bpp);
+            } else if (pread_self(row_addr, row_raw, w * bpp) != 0) {
+                puts_("osd_row_err="); put_u64_dec(y); puts_("\n");
+                break;
+            }
         }
         u32 x = 0u;
         while (x < w) {
@@ -615,18 +763,22 @@ static int sg_read_cp_row(const struct sg_prc_desc *pd, u64 rel_off, u8 *dst, u3
 }
 
 static void dump_prc_liveview(u32 sysmode) {
-    /* Guard: skip Playback (sysmode==4) and non-shooting modes (stale/reused PRC buffers) */
-    if (sysmode != 2u && sysmode != 3u) {
+    /* APPFW_SYSTEM_MODE (appFw + 0x07e5d428): 1=Playback, 2=Stills, 3=Movie, 4=USB Mass Storage.
+     * Skip Playback (sysmode==1) and unknown modes; in USB Mass Storage (sysmode==4) where CT6 runs,
+     * safely probe Adam/LC PRC descriptors read-only with strict bank/bounds validation to capture any
+     * retained pre-USB frame (tagged prc_l1_usb/prc_l0_usb/lc_l1_usb/lc_l0_usb or none_in_usb). */
+    if (sysmode != 2u && sysmode != 3u && sysmode != 4u) {
         puts_("lv_meta src=skipped_sysmode phys=0x000000000000 w=0 h=0 stride=0 bank=0\n");
         return;
     }
 
+    int in_usb = (sysmode == 4u);
     u8 adam[CP_PRC_ADAM_LEN];
     u8 lc[CP_PRC_LC_LEN];
     struct sg_prc_desc pd;
     pd.phys = 0ULL; pd.valid_w = 0u; pd.valid_h = 0u;
     pd.row_stride = 0u; pd.level = 0u; pd.bank = SG_BANK_INVALID; pd.cp_addr = 0u;
-    const char *src_tag = "none";
+    const char *src_tag = in_usb ? "none_in_usb" : "none";
     int ok = 0;
 
     /* Tier 2: AdamSequencer PRC 4-slot ring @ 0x01211c90 (widx @ +0x1c0, ring @ +0x20, stride 0x68) */
@@ -637,7 +789,11 @@ static void dump_prc_liveview(u32 sysmode) {
             u32 latest = (widx + 3u) & 3u;
             const u8 *slot = adam_raw + WF_PRC_ADAM_RING_OFF + latest * WF_PRC_SLOT_BYTES;
             if (sg_parse_prc_slot(slot, WF_PRC_SLOT_BYTES, &pd)) {
-                src_tag = (pd.level == 1u) ? "adam_L1" : "adam_L0";
+                if (in_usb) {
+                    src_tag = (pd.level == 1u) ? "prc_l1_usb" : "prc_l0_usb";
+                } else {
+                    src_tag = (pd.level == 1u) ? "adam_L1" : "adam_L0";
+                }
                 ok = 1;
             }
         }
@@ -647,7 +803,11 @@ static void dump_prc_liveview(u32 sysmode) {
     if (!ok && cp_dma_ro(CP_PRC_LC_BASE, lc, CP_PRC_LC_LEN) == 0) {
         const u8 *lc_raw = lc + CP_PRC_LC_OFF;
         if (sg_parse_prc_slot(lc_raw, WF_PRC_LC_SPAN_BYTES, &pd)) {
-            src_tag = (pd.level == 1u) ? "lc_L1" : "lc_L0";
+            if (in_usb) {
+                src_tag = (pd.level == 1u) ? "lc_l1_usb" : "lc_l0_usb";
+            } else {
+                src_tag = (pd.level == 1u) ? "lc_L1" : "lc_L0";
+            }
             ok = 1;
         }
     }
@@ -751,6 +911,23 @@ static void dump_cp_word_slice(const char *tag, u32 cp_addr, u32 len) {
     puts_("\n");
 }
 
+static void dump_cp_imx_live(void) {
+    u8 ptr_line[64];
+    if (cp_dma_ro(0x018AEB80u, ptr_line, 64u) != 0) {
+        puts_("cp_imx_meta=DMA_ERR\n");
+        return;
+    }
+    u32 imx = rd_le32(ptr_line + 0x0cu); /* 0x018AEB8C */
+    puts_("cp_imx_meta imx=0x"); put_hex_n(imx, 8u);
+    if (imx < 0x00100000u || imx >= 0x04000000u || (imx & 3u) != 0u) {
+        puts_(" base=0x00000000\n");
+        return;
+    }
+    u32 base = (imx + 0x4E8u) & ~0x3Fu;
+    puts_(" base=0x"); put_hex_n(base, 8u); puts_("\n");
+    dump_cp_word_slice("imx_slv", base, 256u);
+}
+
 void run_screen_grab(void) {
     puts_("readcheck 1 level 31\n");
     puts_("euid ");
@@ -805,19 +982,29 @@ void run_screen_grab(void) {
         dump_osd_offbitmap(libobj);
     }
 
-    /* Read-only CP registers + Film Roll tables + LiveView PRC UYVY frame */
+    /* Read-only CP registers + Gate 2F/IMX710/SLVS-EC X-Ray + Film Roll tables + LiveView PRC UYVY frame */
     dump_cp_word_slice("og_dsq_xpan", CP_OG_DSQ_BASE, CP_OG_DSQ_LEN);
     dump_cp_word_slice("ff60_reg",    CP_FF60_BASE,   CP_FF60_LEN);
+    dump_cp_word_slice("ff60_cfg",    0x00117040u,    64u);
+    dump_cp_word_slice("ff60_state",  0x00117140u,    128u);
+    dump_cp_word_slice("cc_nocache",  0x01210F40u,    64u);
+    dump_cp_word_slice("cc_head_l",   0x0011D800u,    64u);
+    dump_cp_word_slice("spi_head",    0x011F82C0u,    192u);
+    dump_cp_word_slice("spi_lane",    0x011F8440u,    64u);
+    dump_cp_word_slice("spi_lane2",   0x011F8640u,    192u);
+    dump_cp_imx_live();
     dump_cp_word_slice("gam_fl_p",    CP_GAM_FL_P_BASE, 64u);
     dump_cp_word_slice("gam_fl_m",    CP_GAM_FL_M_BASE, 64u);
     dump_cp_word_slice("cc1_idx",     CP_CC1_IDX_BASE, 64u);
     dump_cp_word_slice("cc1_fl",      CP_CC1_FL_BASE,  64u);
     dump_prc_liveview(sm);
 
-    out_flush();
-    u32 before_done = g_total_written;
+    /* CT6 trailer: ct6_level1_run.check_result() checks int(done.group(1)) == done.start(1),
+     * i.e. the exact byte count written BEFORE the decimal number itself (matching readcheck.c:3907). */
+    puts_("== level 31 verdict: screen_grab_c2_v1 OK (read-only)\n");
     puts_("== done, bytes written before this line: ");
-    put_u64_dec(before_done);
+    out_flush();
+    put_u64_dec(g_total_written);
     puts_("\n");
     out_flush();
 }

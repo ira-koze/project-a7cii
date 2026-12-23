@@ -27,10 +27,10 @@ It turns any unrooted Android phone (Android 8.0+ / API 26+) into a low-latency 
    adb install app/build/outputs/apk/debug/app-debug.apk
    ```
 
-## Honest Live-Camera Bring-Up Status
+## Honest Live-Camera Bring-Up Status (`v27.0`)
 
-- **Verified Offline:**
+- **Verified Offline (`v27.0`, `--bt-mic` opt-in):**
   - Ver. `2.01` camera Bluetooth stack (`/usr/bin/startBTCore.sh`, `/usr/bin/bsa_server`, `/usr/lib/libbsa.so` SPP RFCOMM & `BSA_SecRemoveDevice` exports) and `av-cam.bin` `CdLpcmPinSender` (`0x082fd8`, `0x082ca0..0x082e74`, `8 × 0x1800 B` = `32 ms` stereo 16-bit 48 kHz slots) are **binary-proven directly from Ver. `2.01` firmware**.
-  - The camera-side freestanding pure-C core (`tools/src/bt_mic_core.{h,c}`) and wire protocol (`BTM1`/`BTA1`) are **compiled and verified** on Host x86_64, WSL2 QEMU AArch64 Cortex-A53, Capstone PIC audit (`0 ADRP`, `0 LSE`, `0 FP`, `0 NVRAM`), and cross-language bit-exact parity with `BtmProtocol.kt`.
+  - Wave 27 (`v27.0`) ships the complete opt-in camera-side modules (`--bt-mic`: `avcam_bt_audio_c2_v1` L19/20 + `bt_mic_c2_v1` L36/37/38, Cinema Lab Slot `#24`, `0 B` AP cave, `0 B` CP, Wake-Heal safe), verified with host x86_64 C tests, WSL2 QEMU AArch64 Cortex-A53 execution, Capstone PIC audit (`0 ADRP`, `0 LSE`, `0 FP`, `0 NVRAM`), 1,425-leaf Menu Walker, and bit-exact cross-language `BTM1`/`BTA1` parity with `BtmProtocol.kt`. See [`docs/WAVE27_BT_MIC.md`](../../docs/WAVE27_BT_MIC.md).
 - **Requires Live Silicon Verification:**
-  - Binding the runtime `CdLpcmPinSender` heap instance (`x19` -> `[x19 + 0x58]` DMM ring base) and exercising the live `/tmp_bt/` `bsa_server` SPP RFCOMM session on real a7C II hardware has **not** yet been run on live silicon. See [`docs/WAVE26_BT_MIC_ARCHITECTURE.md`](../../docs/WAVE26_BT_MIC_ARCHITECTURE.md) for the exact 2-step read-only silicon bring-up probe.
+  - Live `/tmp_bt/` `bsa_server` RFCOMM pairing and live `CdLpcmPinSender` PCM recording on physical a7C II silicon have **not** yet been tested in-camera (keep `--bt-mic` opt-in until field-confirmed; battery pull restores 100% stock). See [`docs/WAVE27_BT_MIC.md`](../../docs/WAVE27_BT_MIC.md) and [`docs/WAVE26_BT_MIC_ARCHITECTURE.md`](../../docs/WAVE26_BT_MIC_ARCHITECTURE.md) for the bring-up checklist.

@@ -16,6 +16,14 @@ All 20 hooks (paired with play57proxy_c2_v2's 6 5.7K/6.9K width gates for comple
          0x220a20, 0x2215a0, 0x241fd0, 0x2421b4, 0x2424e0)
   19-20. GetProfileId_HEVC 4K 24p/30p (0x21f038: 0x96->0x9c) & 50p/60p (0x21f05c: 0x99->0x9c) L5.2 hvcC
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, struct, subprocess
 from pathlib import Path
 import capstone
@@ -24,27 +32,19 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-LIBMPR = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+LIBMPR = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 mpr = LIBMPR.read_bytes()
 md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)

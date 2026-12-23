@@ -143,17 +143,18 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(data["bridge_version"], "2.6.0")
+        self.assertEqual(data["bridge_version"], "2.7.0")
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
         self.assertEqual(data["cameras"][0]["state"], "mass_storage")
 
         status_m, modes = self._req("GET", "/api/modes")
         self.assertEqual(status_m, 200)
-        self.assertEqual(modes["app_version"], "26.0")
+        self.assertEqual(modes["app_version"], "27.0")
         self.assertEqual(modes["target_model"], "ILCE-7CM2")
         self.assertEqual(len(modes["modes"]), 9)
-        self.assertEqual(len(modes["modules"]), 34)
+        self.assertEqual(len(modes["modules"]), 35)
+        self.assertTrue(any(m["key"] == "motion_lab" and m["cli_flag"] == "--no-motion-lab" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "film_fx_live" and m["cli_flag"] == "--no-film-fx-live" for m in modes["modules"]))
         self.assertEqual(modes["modes"][0]["id"], "multi")
         self.assertTrue(modes["modes"][0]["recommended"])
@@ -200,30 +201,40 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             ["--mode", "4k", "--hevc30", "--pro-bitrate", "--no-cinema-pro", "--no-frontier", "--no-scopes", "--selftest"],
         )
 
-    def test_wave26_plan_endpoint_counts_flags_conflicts_and_warnings(self) -> None:
-        # Flagship NTSC (--mode multi --lab-ff60p-2f): 50 steps, Wake-Heal ON
+    def test_wave27_plan_endpoint_counts_flags_conflicts_and_warnings(self) -> None:
+        # Flagship NTSC (--mode multi --lab-ff60p-2f): 51 steps, Wake-Heal ON
         st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "action": "go"})
         self.assertEqual(st, 200)
         self.assertTrue(body["valid"])
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 50)
+        self.assertEqual(body["total_steps"], 51)
         self.assertEqual(body["cli_args"], ["--mode", "multi", "--lab-ff60p-2f", "--go"])
 
-        # Flagship NTSC with --no-wake-heal: 49 steps
+        # Flagship NTSC with --no-wake-heal: 50 steps
         st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
         self.assertFalse(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 49)
+        self.assertEqual(body["total_steps"], 50)
         self.assertIn("--no-wake-heal", body["cli_args"])
 
-        # Flagship NTSC with --tune-grain (Wake-Heal ON): 51 steps
-        st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "tune_grain": True, "action": "go"})
+        # Flagship NTSC with --imola-master --bt-mic (Wake-Heal ON): 54 steps
+        st, body = self._req(
+            "POST",
+            "/api/plan",
+            body={"mode": "multi", "lab_ff60p_2f": True, "imola_master": True, "bt_mic": True, "action": "go"},
+        )
         self.assertEqual(st, 200)
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 51)
-        self.assertIn("--tune-grain", body["cli_args"])
+        self.assertEqual(body["total_steps"], 54)
+        self.assertIn("--imola-master", body["cli_args"])
+        self.assertIn("--bt-mic", body["cli_args"])
 
-        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> 52 steps
+        # --imola-master + --tune-grain conflict -> 400
+        st, bad_imola = self._req("POST", "/api/plan", body={"mode": "multi", "imola_master": True, "tune_grain": True})
+        self.assertEqual(st, 400)
+        self.assertFalse(bad_imola["valid"])
+
+        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> 53 steps
         st, bad_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": True})
         self.assertEqual(st, 400)
         self.assertFalse(bad_af["valid"])
@@ -231,11 +242,23 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
         st, ok_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
-        self.assertEqual(ok_af["total_steps"], 52)
+        self.assertEqual(ok_af["total_steps"], 53)
         self.assertIn("--af-spot", ok_af["cli_args"])
         self.assertIn("--no-wake-heal", ok_af["cli_args"])
 
-        # Silicon Lab modes: 42 steps + Proxy Recording = Off warning
+        # Wave 27 30p Silicon Lab modes: 43 steps
+        st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
+        self.assertEqual(st_og30, 200)
+        self.assertEqual(b_og30["total_steps"], 43)
+        self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
+
+        st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})
+        self.assertEqual(st_sc30, 200)
+        self.assertEqual(b_sc30["total_steps"], 43)
+        self.assertIn("--lab-scope30p-12b", b_sc30["cli_args"])
+        self.assertTrue(any("Proxy Recording = Off" in w for w in b_sc30["warnings"]))
+
+        # Existing Silicon Lab modes: 43 steps + Proxy Recording = Off warning
         for lab_body in (
             {"mode": "menus-only", "lab_og1080_hfr": True, "action": "go"},
             {"mode": "menus-only", "pal": True, "lab_gate3_pal50": True, "action": "go"},
@@ -243,20 +266,20 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         ):
             st_lab, b_lab = self._req("POST", "/api/plan", body=lab_body)
             self.assertEqual(st_lab, 200, msg=str(lab_body))
-            self.assertEqual(b_lab["total_steps"], 42, msg=str(lab_body))
+            self.assertEqual(b_lab["total_steps"], 43, msg=str(lab_body))
             self.assertTrue(any("Proxy Recording = Off" in w for w in b_lab["warnings"]), msg=str(lab_body))
 
-        # menus-only disabling 7 modules including film_fx_live: 38 - 9 = 29
+        # menus-only disabling 8 modules including film_fx_live & motion_lab: 39 - 10 = 29
         st, body = self._req(
             "POST",
             "/api/plan",
-            body={"mode": "menus-only", "disabled_modules": ["dsq", "focusmap_og", "markers_og", "film_rolls", "xpan", "stills_fx", "film_fx_live"], "action": "go"},
+            body={"mode": "menus-only", "disabled_modules": ["dsq", "focusmap_og", "markers_og", "film_rolls", "xpan", "stills_fx", "film_fx_live", "motion_lab"], "action": "go"},
         )
         self.assertEqual(st, 200)
         self.assertEqual(body["total_steps"], 29)
         self.assertEqual(
             body["cli_args"],
-            ["--mode", "menus-only", "--no-dsq", "--no-focusmap-og", "--no-markers-og", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--go"],
+            ["--mode", "menus-only", "--no-dsq", "--no-focusmap-og", "--no-markers-og", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--no-motion-lab", "--go"],
         )
 
         st, body = self._req(

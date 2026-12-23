@@ -8,13 +8,21 @@ strictly disjoint from dsqmenu's 1551..1546, 1540, 1539 and frontier_cinema's 15
 Unifies 5.7K/6.9K 300 Mbps & 190 Mbps + 4K Pro Bitrate (200M [HEVC L5.2 Main 10]/280M/150M) + 100% stock 16M L4.1 HEVC Proxy across all 6 modes.
 ZERO collisions with any active suite module; ZERO .rela.dyn overlaps; 100% real-firmware stock-byte verified!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, importlib.util, json, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 import capstone
 
-STAGE_DIR  = Path(__file__).resolve().parent
-BUILD_ROOT = STAGE_DIR.parent
-COMMON_DIR = BUILD_ROOT / "common"
+STAGE_DIR  = _paths.work_dir("build_og_menu_v1")
+BUILD_ROOT = STAGE_DIR
+COMMON_DIR = _paths.SRC_DIR
 OUT_DIR    = BUILD_ROOT / "out"
 OUT_PP     = OUT_DIR / "helper_pp"
 OUT_DES    = OUT_DIR / "designs"
@@ -22,31 +30,25 @@ OUT_C2     = OUT_DIR / "helper_c2"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("SONY_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    for p in (STAGE_DIR, *STAGE_DIR.parents):
-        if (p / "unpacked_201").is_dir():
-            return p
-    raise FileNotFoundError("Could not locate unpacked_201 firmware root; set SONY_MOD_ROOT.")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT     = _resolve_mod_root()
-PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+DEV          = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P      = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 AVCAM_P      = DEV / "nflasha3_unpacked" / "av-cam.bin"
-DESIGNS      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
-HELPER       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_PP       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-HELPER_C2    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+DESIGNS      = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_PP       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 APPFW_UVC_MODE_FN  = 0x288badc
 APPFW_UVC_MODE_OFF = 0x7eddbb8
 
@@ -891,13 +893,13 @@ def audit_zero_nvram_capstone(code: bytes, funcs):
     return total_insns
 
 def compile_pic_block(pool_h: Path, magic: int, block_rows):
-    audit_zero_nvram_text(STAGE_DIR / "og_menu_block.c")
+    audit_zero_nvram_text(_paths.find_file("og_menu_block.c"))
     audit_zero_nvram_text(pool_h)
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "og_menu_block.c").write_bytes((STAGE_DIR / "og_menu_block.c").read_bytes())
+        (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
-        (td / "ux_toast_bus.h").write_bytes((COMMON_DIR / "ux_toast_bus.h").read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(og_get)\nSECTIONS {\n  . = 0;\n"
             "  .text : { KEEP(*(.text.0hdr)) *(.text*) *(.rodata*) }\n"
@@ -969,7 +971,7 @@ cc_so = [
 ]
 
 def audit_so_and_selftest(all_variants: list):
-    c2_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    c2_dir = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(c2_dir / "c2_level_run.py"))
@@ -1018,10 +1020,10 @@ def build_variant(design: str, is_pal: bool):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
-        (td / "ux_toast_bus.h").write_bytes((COMMON_DIR / "ux_toast_bus.h").read_bytes())
-        (td / "og_menu_block.c").write_bytes((STAGE_DIR / "og_menu_block.c").read_bytes())
-        (td / "test_og_menu_v1.c").write_bytes((STAGE_DIR / "test_og_menu_v1.c").read_bytes())
-        exe = td / f"test_og_menu_{tag}.exe"
+        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
+        (td / "test_og_menu_v1.c").write_bytes((_paths.find_file("test_og_menu_v1.c")).read_bytes())
+        exe = _paths.host_exe(td / f"test_og_menu_{tag}.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
              "-I", str(td), str(td / "test_og_menu_v1.c"), "-o", str(exe)])
         print(run([str(exe), str(CPAPP_P), str(AVCAM_P)]).strip())

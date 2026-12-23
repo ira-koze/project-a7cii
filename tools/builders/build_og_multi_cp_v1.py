@@ -23,6 +23,14 @@ Verified zero .text tail cave layout in cpapp-b.bin (0x00c2f400..0x00c30000 = 30
   - 0x00c2ff10..0x00c2ffac ( 156 B): sync_rc_aspect_multi centered 1:1 spherical 2.4:1 Stage-2 crop stub (< 0x00c2ffe0)
   - 0x00c2ffe0..0x00c2fff0 (  16 B): zero guard
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, json, struct, subprocess
 from pathlib import Path
 import capstone
@@ -31,30 +39,22 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-CPAPP        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
-SENCORE      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-HELPER       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_DESIGNS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+CPAPP        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
+SENCORE      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
+HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_DESIGNS  = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
 
 BASE            = 0x00108000
 MODE_REG_VA     = 0x00115780
@@ -124,17 +124,17 @@ def hx(b: bytes) -> str:    return ", ".join(f"0x{x:02x}" for x in b)
 def fmt16(b: bytes) -> str: return hx(b + b"\x00" * (16 - len(b)))
 
 # ------------------------------------------------------------------ 1. Host unit test FIRST (-O2 -Wall -Wextra -Werror)
-assert (MOD_ROOT / "cp_stock880_lzss.h").is_file(), "cp_stock880_lzss.h missing!"
-assert (MOD_ROOT / "cp_split880_stub.bin").is_file(), "cp_split880_stub.bin missing!"
-run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+assert (_paths.ensure_cp_stock880_lzss()).is_file(), "cp_stock880_lzss.h missing!"
+assert (_paths.ensure_cp_split880_stub_bin()).is_file(), "cp_split880_stub.bin missing!"
+run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST", f"-I{_paths.WORK_ROOT}", f"-I{_paths.SRC_DIR}",
      str(TESTS / "test_og_multi_cp_v1.c"),
      str(SRC / "cp_split880_stub.c"),
-     "-o", str(MOD_ROOT / "test_og_multi_cp_v1.exe")])
-print(run([str(MOD_ROOT / "test_og_multi_cp_v1.exe"), str(CPAPP)]).strip())
-(MOD_ROOT / "test_og_multi_cp_v1.exe").unlink(missing_ok=True)
-(MOD_ROOT / "test_og_multi_cp_v1.pdb").unlink(missing_ok=True)
+     "-o", str(_paths.host_exe((_paths.work_dir("build_og_multi_cp_v1") / "test_og_multi_cp_v1.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_og_multi_cp_v1") / "test_og_multi_cp_v1.exe"))), str(CPAPP)]).strip())
+((_paths.work_dir("build_og_multi_cp_v1") / "test_og_multi_cp_v1.exe")).unlink(missing_ok=True)
+((_paths.work_dir("build_og_multi_cp_v1") / "test_og_multi_cp_v1.pdb")).unlink(missing_ok=True)
 
-cave_880 = (MOD_ROOT / "cp_split880_stub.bin").read_bytes()
+cave_880 = (_paths.ensure_cp_split880_stub_bin()).read_bytes()
 cave_880_padded = cave_880 + b"\x00" * ((-len(cave_880)) & 3)
 assert CAVE_880_VA + len(cave_880_padded) <= CAVE_880_LIMIT
 assert all(b == 0 for b in cp[CAVE_RC4K_VA - BASE : 0x00c30000 - BASE])

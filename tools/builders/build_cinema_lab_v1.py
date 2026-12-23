@@ -20,9 +20,17 @@ Wave 15.1 Live-Silicon Fixes (0 B RX cave, 0 NVRAM, 0 .rela.dyn violations, 100%
   3. Wires Wave 15.1 Track B Composition Grid Leaf 3 (`0x11A`, `0x05A31160`, mid=281) into BOTH Tab 0 G01 & Container 0x008 (13 children total).
 
 Strictly staged inside:
-  ...\scratch\sony-mod\wave15_staging\w151_hub_fix\
+  ...\<A7CII_MOD_ROOT>\wave15_staging\w151_hub_fix\
 Does NOT modify production Wave 15 `kit`/`test`/`apply_a7cii_suite.py`!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import importlib.util
@@ -36,21 +44,21 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-MOD_ROOT   = STAGE_DIR.parents[1]
+STAGE_DIR  = _paths.work_dir("build_cinema_lab_v1")
+MOD_ROOT   = _paths.MOD_ROOT
 OUT_DIR    = STAGE_DIR / "out"
 OUT_C2     = OUT_DIR / "helper_c2"
 OUT_PP     = OUT_DIR / "helper_pp"
 OUT_H      = OUT_DIR / "helper"
 OUT_DES    = OUT_DIR / "designs"
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 UXC_DIR    = DEV / "nflasha15_unpacked" / "share" / "app"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -91,6 +99,8 @@ CINEMA_LAB_CHILDREN = [
     ("Cinema Textures",     0x454, 0x059C1C90),  # Wave 25: Track A Cinema Textures (en9==0, grp=1122, sid=0x0811, auto-hides on opt-out)!
     ("Astro & Macro Lab",   0x057, 0x05AE7018),  # Wave 25: Track B Astro & Macro Lab (en9==0, grp=87, sid=0x0544, auto-hides on opt-out)!
     ("Live Film FX",        0x110, 0x05ADDAD8),  # Wave 26: Real-Time NEON Halation & 35mm Grain Preview (en9==0, grp=271, sid=0x05C3, auto-hides on opt-out)!
+    ("BT Wireless Mic",     0x011, 0x05AF5978),  # Wave 27: Camera-Side Bluetooth Wireless Mic (en9==0, grp=17, sid=0x0508, auto-hides when --bt-mic is off)!
+    ("Motion Lab",          0x44B, 0x05AF3EA8),  # Wave 27: Smooth Reflection ARM64 NEON + Holy-Grail Timelapse + Focus HyperTL (en9==0, grp=1086, sid=0x0808, auto-hides on --no-motion-lab)!
 ]
 
 # Surface A: Top-level Menu Hub Tab 0 (My Menu) -> G01 "Cinema Lab"
@@ -277,9 +287,9 @@ def verify_ver201_truth():
         g_id, d_id = struct.unpack_from("<ii", appfw.buf, 0x03DF8D40 + 8 * k)
         grp_to_didx[g_id] = d_id
     assert grp_to_didx.get(357) == 0x166, f"0x3df8d40[357] mismatch: {grp_to_didx.get(357)}"
-    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F), (1095, 0x454), (87, 0x057), (271, 0x110)):
+    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F), (1095, 0x454), (87, 0x057), (271, 0x110), (17, 0x011), (1086, 0x44B)):
         assert grp_to_didx.get(g_id) == d_want, f"0x3df8d40[{g_id}] mismatch: {grp_to_didx.get(g_id)} vs 0x{d_want:x}"
-    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (incl. Wave 24..26 #16..#23 ENTER-commit verified) verified in 0x51c1858!")
+    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (incl. Wave 24..27 #16..#25 ENTER-commit verified) verified in 0x51c1858!")
 
     # 3. Verify Tab 0 G01 (0x051dfbc0..0x051dfea0) is 100% all-zero with 0 .rela.dyn
     assert appfw.u32(TAB0_NGROUPS_VA) == 1
@@ -569,7 +579,7 @@ def build_pb_part():
 
     with tempfile.TemporaryDirectory() as td_s:
         td = Path(td_s)
-        (td / "cinema_lab_block.c").write_bytes((STAGE_DIR / "cinema_lab_block.c").read_bytes())
+        (td / "cinema_lab_block.c").write_bytes((_paths.find_file("cinema_lab_block.c")).read_bytes())
         (td / "cinema_lab_pool.h").write_text("\n".join([
             f"#define CLAB_MAGIC              0x{CLAB_MAGIC:08x}u",
             f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
@@ -732,7 +742,7 @@ def build_pb_part():
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{PB_DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DCLAB_H="{pb_h.as_posix()}"',
-                     str(STAGE_DIR / "cinema_lab_loader.c"), "-o", str(out_so)])
+                     str(_paths.find_file("cinema_lab_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
@@ -768,7 +778,7 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
     scanned = 0
     collisions = []
     scan_dirs = [HELPER, KIT_HELPER, HELPER_PP, KIT_PP]
-    for pat in ("wave24_*", "wave25_*", "wave26_*"):
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave27_*"):
         for d in sorted(MOD_ROOT.glob(pat)):
             if d.is_dir():
                 scan_dirs.append(d)
@@ -809,6 +819,9 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
 
 
 def run_c2_selftests(all_pins):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
@@ -834,9 +847,9 @@ def main():
 
     print("\n=== 2. Compile & run host C unit tests (test_cinema_lab_v1.c) ===")
     with tempfile.TemporaryDirectory() as td_s:
-        exe = Path(td_s) / "test_cinema_lab_v1.exe"
+        exe = _paths.host_exe(Path(td_s) / "test_cinema_lab_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), str(STAGE_DIR / "test_cinema_lab_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), str(_paths.find_file("test_cinema_lab_v1.c")), "-o", str(exe)])
         print(run([str(exe)]).strip())
 
     print("\n=== 3. Build Part A: cinema_lab_c2_v1 (MP L19/20, 0 B RX cave, 0 .rela.dyn) ===")
@@ -851,7 +864,7 @@ def main():
     meta = {
         "mp_design": MP_DESIGN,
         "pb_design": PB_DESIGN,
-        "wave": "26",
+        "wave": "27",
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
         "nvram_writes": 0,
         "rx_cave_bytes": 0,

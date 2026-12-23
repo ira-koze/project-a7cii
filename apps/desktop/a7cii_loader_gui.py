@@ -70,8 +70,12 @@ class A7CIILoaderApp:
         self.family_var = tk.StringVar(value="NTSC")
         self.wake_heal_var = tk.BooleanVar(value=True)
         self.lab_ff60p_2f_var = tk.BooleanVar(value=True)
+        self.imola_master_var = tk.BooleanVar(value=False)
         self.tune_grain_var = tk.BooleanVar(value=False)
+        self.bt_mic_var = tk.BooleanVar(value=False)
         self.af_spot_var = tk.BooleanVar(value=False)
+        self.lab_og30p_4k_var = tk.BooleanVar(value=False)
+        self.lab_scope30p_12b_var = tk.BooleanVar(value=False)
         self.lab_og1080_hfr_var = tk.BooleanVar(value=False)
         self.lab_gate3_pal50_var = tk.BooleanVar(value=False)
         self.lab_scope120p_var = tk.BooleanVar(value=False)
@@ -344,14 +348,32 @@ class A7CIILoaderApp:
         )
         self.lab_ff60p_2f_cb.pack(anchor="w", pady=1)
 
+        self.imola_master_cb = ttk.Checkbutton(
+            tv_card,
+            text="--imola-master  (Imola2 Cinema Master: flat 16x16 SM_NONE + SAO=0 + DBF=-6; Wake-Heal safe)",
+            variable=self.imola_master_var,
+            style="Card.TCheckbutton",
+            command=self._on_imola_master_toggle,
+        )
+        self.imola_master_cb.pack(anchor="w", pady=1)
+
         self.tune_grain_cb = ttk.Checkbutton(
             tv_card,
-            text="--tune-grain  (Imola2 HEVC SAO=0 / DBF=-6 texture; Wake-Heal safe)",
+            text="--tune-grain  (Legacy Wave 25 SAO=0/DBF=-6; prefer --imola-master)",
             variable=self.tune_grain_var,
+            style="Card.TCheckbutton",
+            command=self._on_tune_grain_toggle,
+        )
+        self.tune_grain_cb.pack(anchor="w", pady=1)
+
+        self.bt_mic_cb = ttk.Checkbutton(
+            tv_card,
+            text="--bt-mic  (Camera-Side BT Wireless Mic: BSA SPP + LPCM Bridge, Slot #24; Wake-Heal safe)",
+            variable=self.bt_mic_var,
             style="Card.TCheckbutton",
             command=self._refresh_plan_preview,
         )
-        self.tune_grain_cb.pack(anchor="w", pady=1)
+        self.bt_mic_cb.pack(anchor="w", pady=1)
 
         self.af_spot_cb = ttk.Checkbutton(
             tv_card,
@@ -361,6 +383,24 @@ class A7CIILoaderApp:
             command=self._on_af_spot_toggle,
         )
         self.af_spot_cb.pack(anchor="w", pady=1)
+
+        self.lab_og30p_4k_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-og30p-4k  (menus-only NTSC: FF 4K 3:2 Open Gate @ 29.97p, +20.96 ms, 0 V-ROI)",
+            variable=self.lab_og30p_4k_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_og30p_4k"),
+        )
+        self.lab_og30p_4k_cb.pack(anchor="w", pady=1)
+
+        self.lab_scope30p_12b_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-scope30p-12b  (menus-only NTSC: 12-bit 4K 2.40:1 Scope @ 29.97p, +12.23 ms)",
+            variable=self.lab_scope30p_12b_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_scope30p_12b"),
+        )
+        self.lab_scope30p_12b_cb.pack(anchor="w", pady=1)
 
         self.lab_og1080_hfr_cb = ttk.Checkbutton(
             tv_card,
@@ -462,7 +502,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 34 v26.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 35 v27.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -620,9 +660,13 @@ class A7CIILoaderApp:
             legacy_4k=bool(self.legacy_4k_var.get()),
             precap=bool(self.precap_var.get()),
             wake_heal=bool(self.wake_heal_var.get()),
+            imola_master=bool(self.imola_master_var.get()),
             tune_grain=bool(self.tune_grain_var.get()),
+            bt_mic=bool(self.bt_mic_var.get()),
             af_spot=bool(self.af_spot_var.get()),
             lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
+            lab_og30p_4k=bool(self.lab_og30p_4k_var.get()),
+            lab_scope30p_12b=bool(self.lab_scope30p_12b_var.get()),
             lab_og1080_hfr=bool(self.lab_og1080_hfr_var.get()),
             lab_gate3_pal50=bool(self.lab_gate3_pal50_var.get()),
             lab_scope120p=bool(self.lab_scope120p_var.get()),
@@ -634,8 +678,23 @@ class A7CIILoaderApp:
         is_pal = self.family_var.get() == "PAL"
         if not is_pal and self.lab_gate3_pal50_var.get():
             self.lab_gate3_pal50_var.set(False)
-        if is_pal and self.mode_var.get() == "multi" and self.wake_heal_var.get():
-            self.lab_ff60p_2f_var.set(False)
+        if is_pal:
+            if self.lab_og30p_4k_var.get():
+                self.lab_og30p_4k_var.set(False)
+            if self.lab_scope30p_12b_var.get():
+                self.lab_scope30p_12b_var.set(False)
+            if self.mode_var.get() == "multi" and self.wake_heal_var.get():
+                self.lab_ff60p_2f_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_imola_master_toggle(self) -> None:
+        if self.imola_master_var.get():
+            self.tune_grain_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_tune_grain_toggle(self) -> None:
+        if self.tune_grain_var.get():
+            self.imola_master_var.set(False)
         self._refresh_plan_preview()
 
     def _on_wake_heal_toggle(self) -> None:
@@ -651,6 +710,8 @@ class A7CIILoaderApp:
     def _on_lab_flag_toggle(self, active: str) -> None:
         lab_vars = {
             "lab_ff60p_2f": self.lab_ff60p_2f_var,
+            "lab_og30p_4k": self.lab_og30p_4k_var,
+            "lab_scope30p_12b": self.lab_scope30p_12b_var,
             "lab_og1080_hfr": self.lab_og1080_hfr_var,
             "lab_gate3_pal50": self.lab_gate3_pal50_var,
             "lab_scope120p": self.lab_scope120p_var,
@@ -659,10 +720,12 @@ class A7CIILoaderApp:
             for name, var in lab_vars.items():
                 if name != active:
                     var.set(False)
-            if active in ("lab_og1080_hfr", "lab_gate3_pal50", "lab_scope120p"):
+            if active in ("lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_gate3_pal50", "lab_scope120p"):
                 self.mode_var.set("menus-only")
                 if active == "lab_gate3_pal50":
                     self.family_var.set("PAL")
+                elif active in ("lab_og30p_4k", "lab_scope30p_12b"):
+                    self.family_var.set("NTSC")
         self._refresh_plan_preview()
 
     def _on_hevc25_toggle(self) -> None:
@@ -721,11 +784,15 @@ class A7CIILoaderApp:
         if spec.id == "shutter-only":
             self.hevc30_var.set(False)
             self.precap_var.set(False)
+            self.imola_master_var.set(False)
             self.tune_grain_var.set(False)
+            self.bt_mic_var.set(False)
             self.af_spot_var.set(False)
         if spec.id not in ("multi", "menus-only"):
             self.lab_ff60p_2f_var.set(False)
         if spec.id != "menus-only":
+            self.lab_og30p_4k_var.set(False)
+            self.lab_scope30p_12b_var.set(False)
             self.lab_og1080_hfr_var.set(False)
             self.lab_gate3_pal50_var.set(False)
             self.lab_scope120p_var.set(False)
@@ -745,9 +812,13 @@ class A7CIILoaderApp:
 
         is_pal = self.family_var.get() == "PAL" or spec.pal_only
         self.wake_heal_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.imola_master_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.tune_grain_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.bt_mic_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
+        self.lab_og30p_4k_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
+        self.lab_scope30p_12b_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_og1080_hfr_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.lab_gate3_pal50_cb.configure(state="normal" if (spec.id == "menus-only" and is_pal) else "disabled")
         self.lab_scope120p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
@@ -767,6 +838,8 @@ class A7CIILoaderApp:
             self.precap_var.set(False)
 
         standalone_lab = any((
+            self.lab_og30p_4k_var.get(),
+            self.lab_scope30p_12b_var.get(),
             self.lab_og1080_hfr_var.get(),
             self.lab_gate3_pal50_var.get(),
             self.lab_scope120p_var.get(),

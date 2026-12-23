@@ -19,35 +19,37 @@ Unlocks Sony's native FX3/FX2 Big6 Home Screen (scr7286_0001) on a7C II Ver. 2.0
       4. 0x5a269d2 (row 0 @ 0x5a269a0 + 0x32: Open Home Screen)
       5. 0x5a26a8a (row 1 @ 0x5a26a58 + 0x32: Off)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, os, struct, subprocess, sys, tempfile
 from pathlib import Path
 import capstone
 
 sys.dont_write_bytecode = True
 
-STAGE_DIR  = Path(__file__).resolve().parent
-BUILD_ROOT = STAGE_DIR.parent
+STAGE_DIR  = _paths.work_dir("build_big6_home_v2")
+BUILD_ROOT = STAGE_DIR
 OUT_HELPER = BUILD_ROOT / "out" / "helper"
 OUT_C2     = BUILD_ROOT / "out" / "helper_c2"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).expanduser().resolve()
-    for cand in (STAGE_DIR, *STAGE_DIR.parents):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT  = _resolve_mod_root()
-PY        = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
-APPFW     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_CT6   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+MOD_ROOT  = _paths.MOD_ROOT
+PY        = _paths.PY
+APPFW     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_CT6   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 def run(cmd, cwd=None):
@@ -61,8 +63,8 @@ def run(cmd, cwd=None):
         raise SystemExit(r.returncode)
     return r.stdout
 
-c_file   = STAGE_DIR / "big6_home_v1.c"
-ld_file  = STAGE_DIR / "big6_home_v1.ld"
+c_file   = _paths.find_file("big6_home_v1.c")
+ld_file  = _paths.find_file("big6_home_v1.ld")
 _td = tempfile.TemporaryDirectory()
 o_file   = Path(_td.name) / "big6_home_v1.o"
 elf_file = Path(_td.name) / "big6_home_v1.elf"
@@ -265,8 +267,8 @@ out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
 print(f"Wrote STAGED {out_h.name} (SHA256={hashlib.sha256(out_h.read_bytes()).hexdigest()})")
 
 # Compile & run host unit tests!
-test_c   = STAGE_DIR / "test_big6_home_v1.c"
-test_exe = Path(_td.name) / "test_big6_home_v1.exe"
+test_c   = _paths.find_file("test_big6_home_v1.c")
+test_exe = _paths.host_exe(Path(_td.name) / "test_big6_home_v1.exe")
 run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
      f"-I{OUT_HELPER}", str(c_file), str(test_c), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
@@ -290,17 +292,20 @@ for lv in (19, 20):
     pins[lv] = (sha, len(data))
     print(f"BUILT STAGED {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha}")
 
-sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
-sys.path.insert(0, str(KIT_CT6))
-import c2_level_run as c2  # noqa: E402
-for lv, (sha, _) in pins.items():
-    c2.PINS[(lv, "big6_home_c2_v2")] = sha
-c2.install()
-for lv, (sha, _) in pins.items():
-    lib_bytes = (OUT_C2 / f"libJit_c2_level{lv}_big6_home_c2_v2.so").read_bytes()
-    c2.R.LIB_SHA256 = sha
-    c2.R.LEVEL = lv
-    done = c2.R.selftest(lib_bytes)
-    assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
-    print(f"  c2_level_run --selftest L{lv} (big6_home_c2_v2): {len(done)}/36 PASS!")
+if not _paths.skip_builder_selftest():
+    sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
+    sys.path.insert(0, str(KIT_CT6))
+    import c2_level_run as c2  # noqa: E402
+    for lv, (sha, _) in pins.items():
+        c2.PINS[(lv, "big6_home_c2_v2")] = sha
+    c2.install()
+    for lv, (sha, _) in pins.items():
+        lib_bytes = (OUT_C2 / f"libJit_c2_level{lv}_big6_home_c2_v2.so").read_bytes()
+        c2.R.LIB_SHA256 = sha
+        c2.R.LEVEL = lv
+        done = c2.R.selftest(lib_bytes)
+        assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
+        print(f"  c2_level_run --selftest L{lv} (big6_home_c2_v2): {len(done)}/36 PASS!")
+else:
+    print("  [SKIP] In-builder c2_level_run selftest deferred.")
 _td.cleanup()

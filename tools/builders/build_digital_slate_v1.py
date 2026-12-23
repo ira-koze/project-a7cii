@@ -16,6 +16,14 @@ Non-Overlapping Ver. 2.01 Resource Allocation:
   - Sidecar    : Isolated /mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON (0 M4ROOT/DATABASE.BIN touches!)
   - Safety     : 100% RAM-Only, 0 NVRAM, 0 ADRP, 0 ARMv8.1 LSE, <= 65,520 B, DT_SONAME=libJit.so, 36/36 selftest!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -29,24 +37,24 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR   = Path(__file__).resolve().parent
-MOD_ROOT    = Path(os.environ.get("A7CII_MOD_ROOT", str(STAGE_DIR.parents[1])))
-UX_HDR      = (STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (STAGE_DIR.parent / "ux_toast_bus.h")
-W24_PEER_H  = STAGE_DIR.parent / "wave24_frontier_peer.h"
+STAGE_DIR   = _paths.work_dir("build_digital_slate_v1")
+MOD_ROOT    = _paths.MOD_ROOT
+UX_HDR      = _paths.find_file("ux_toast_bus.h")
+W24_PEER_H  = _paths.find_file("wave24_frontier_peer.h")
 OUT_DIR     = STAGE_DIR / "out"
 OUT_PP      = OUT_DIR / "helper_pp"
 OUT_C2      = OUT_DIR / "helper_c2"
 OUT_DESIGNS = OUT_DIR / "designs"
 
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY       = _paths.PY
+DEV      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P  = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 
-HELPER    = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_PP    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER    = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 
 DESIGN      = "digital_slate_c2_v1"
 MAGIC       = 0x54414C53  # 'SLAT'
@@ -445,8 +453,8 @@ def build_sites(labels):
 
 
 def compile_and_audit_pic(td: Path, pool_h: Path):
-    src_core = (STAGE_DIR / "digital_slate_core.h").read_text(encoding="utf-8")
-    src_blk  = (STAGE_DIR / "digital_slate_block.c").read_text(encoding="utf-8")
+    src_core = (_paths.find_file("digital_slate_core.h")).read_text(encoding="utf-8")
+    src_blk  = (_paths.find_file("digital_slate_block.c")).read_text(encoding="utf-8")
     src_ux   = UX_HDR.read_text(encoding="utf-8")
     src_peer = W24_PEER_H.read_text(encoding="utf-8")
     audit_zero_nvram_text(src_core, "digital_slate_core.h")
@@ -461,10 +469,10 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
 
     # Step A: Host C unit test + real JSON schema verification via Python json.loads!
     (td / "test_digital_slate_v1.c").write_text(
-        (STAGE_DIR / "test_digital_slate_v1.c").read_text(encoding="utf-8"),
+        (_paths.find_file("test_digital_slate_v1.c")).read_text(encoding="utf-8"),
         encoding="utf-8", newline="\n",
     )
-    host_exe = td / "test_digital_slate_v1.exe"
+    host_exe = _paths.host_exe(td / "test_digital_slate_v1.exe")
     json_dir = td / "slate_json_out"
     json_dir.mkdir(exist_ok=True)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -670,7 +678,10 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
 
 
 def run_selftests(pins):
-    c2_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
+    c2_dir = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(c2_dir / "c2_level_run.py"))
@@ -751,7 +762,7 @@ def main():
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
-                     str(STAGE_DIR / "digital_slate_loader.c"), "-o", str(out_so)])
+                     str(_paths.find_file("digital_slate_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()

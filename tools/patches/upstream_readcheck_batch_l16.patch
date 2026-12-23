@@ -1,0 +1,242 @@
+diff --git a/windows/tools/camera_tests/CT6_memory_read_check/helper/readcheck.c b/windows/tools/camera_tests/CT6_memory_read_check/helper/readcheck.c
+index fe2501b..bbbb4ce 100644
+--- a/windows/tools/camera_tests/CT6_memory_read_check/helper/readcheck.c
++++ b/windows/tools/camera_tests/CT6_memory_read_check/helper/readcheck.c
+@@ -1610,6 +1610,7 @@ extern u64 cam_dmm_free(u32 handle) __asm__("_Z8dmm_freej");
+ extern u32 sen_dma_transfer(u32 dir, u64 src, u64 dst, u32 size);   /* dir 0: coprocessor to buffer; dir 1: buffer to coprocessor */
+ 
+ #define CP_PAGE 4096U
++#define L16_CHUNK 512U                     /* max contiguous 64B-aligned span per batched DMA transfer (<= CP_PAGE) */
+ #define F_RDWR_SYNC (2 | 0x101000)         /* O_RDWR | O_SYNC: for the helper's own buffer only */
+ #define RAM_LO 0x400000000UL
+ #define RAM_HI 0x500000000UL
+@@ -1630,6 +1631,8 @@ extern u32 sen_dma_transfer(u32 dir, u64 src, u64 dst, u32 size);   /* dir 0: co
+ static u64 l16_phys;
+ static u8 *l16_buf;
+ 
++struct l16_batch { u32 start, end, base, len; };
++
+ static void put32(const char *what, u32 v)
+ {
+     u8 b[4] = { (u8)(v >> 24), (u8)(v >> 16), (u8)(v >> 8), (u8)v };
+@@ -1647,33 +1650,64 @@ __attribute__((noinline)) static const u8 *cp_read(u64 addr, u32 len)
+     if (sen_dma_transfer(0, base, l16_phys, n)) return 0;
+     return l16_buf + (addr - base);
+ }
+-/* THE ONLY TRANSFER TOWARDS THE COPROCESSOR IN LEVELS 16 AND 17: the one 64-byte line a listed site lies in, as read a moment before,
+-   with the site's four bytes replaced. Not inlined, so that the built file has this one call with direction 1 (check_built.py counts). */
+-__attribute__((noinline)) static int word_write(const struct ram_word *s, const u8 *bytes)
++/* THE ONLY TRANSFER TOWARDS THE COPROCESSOR IN LEVELS 16 AND 17: the contiguous 64-byte lines of one batch already
++   in l16_buf (read a moment before, with only listed sites' four bytes replaced). Not inlined, so that the built
++   file has this one call with direction 1 (check_built.py counts). */
++__attribute__((noinline)) static int cp_write_lines(u64 base, u32 n)
+ {
+-    u64 base = s->address & ~63UL;
+-    if (!cp_read(base, 64)) return 1;                               /* the other 60 bytes of the line go back as they are now */
+-    u8 *at = l16_buf + (s->address - base);
+-    for (u32 i = 0; i < 4; i++) at[i] = bytes[i];
+-    return sen_dma_transfer(1, l16_phys, base, 64) != 0;
++    if ((base & 63UL) || (n & 63U) || !n || n > CP_PAGE || base < CP_LO || base + n > CP_HI) return 1;
++    return sen_dma_transfer(1, l16_phys, base, n) != 0;
+ }
+-/* What a site holds: 0 its FROM bytes, 1 its TO bytes, 2 something else, 3 the read failed. */
+-static int word_state(const struct ram_word *s)
++/* What a site holds in a buffer already read: 0 its FROM bytes, 1 its TO bytes, 2 something else. */
++static int word_buf_state(const struct ram_word *s, const u8 *p)
+ {
+-    const u8 *p = cp_read(s->address, 4);
+-    if (!p) return 3;
+     int from = 1, to = 1;
+     for (u32 i = 0; i < 4; i++) { if (p[i] != FROM(s)[i]) from = 0; if (p[i] != TO(s)[i]) to = 0; }
+     return to ? 1 : from ? 0 : 2;
+ }
++/* Group consecutive ram_words into contiguous 64B-aligned spans <= L16_CHUNK without reordering or bridging empty cache lines. */
++static u32 l16_plan_batches(const struct ram_word *w, u32 n_words, struct l16_batch *out)
++{
++    u32 nb = 0, i = 0;
++    while (i < n_words) {
++        u64 a0 = w[i].address;
++        if (a0 < CP_LO || a0 + 4 > CP_HI) {
++            out[nb].start = i; out[nb].end = i + 1;
++            out[nb].base = (u32)a0; out[nb].len = 4;
++            nb++; i++;
++            continue;
++        }
++        u64 lo = a0 & ~63UL, hi = (a0 + 4 + 63) & ~63UL;
++        u32 j = i + 1;
++        while (j < n_words) {
++            u64 aj = w[j].address;
++            if (aj < CP_LO || aj + 4 > CP_HI) break;
++            u64 wlo = aj & ~63UL, whi = (aj + 4 + 63) & ~63UL;
++            if (wlo > hi || whi < lo) break;                        /* same or adjacent 64B line only: zero untouched lines touched */
++            u64 nlo = wlo < lo ? wlo : lo;
++            u64 nhi = whi > hi ? whi : hi;
++            if (nhi - nlo > L16_CHUNK) break;
++            lo = nlo; hi = nhi;
++            j++;
++        }
++        out[nb].start = i; out[nb].end = j;
++        out[nb].base = (u32)lo; out[nb].len = (u32)(hi - lo);
++        nb++;
++        i = j;
++    }
++    return nb;
++}
+ static void say_word(const char *what, const struct ram_word *s) { put32(what, s->address); puts_(": "); }
+ 
+ static void level16(void)
+ {
+     static u8 done[N_WORDS];                                        /* 1: this run wrote the site */
++    static u8 batch_mask[N_WORDS];                                  /* 1: site in current batch needs writing */
++    static struct l16_batch batches[N_WORDS];
+     /* the tables are read through volatile pointers, so that they stay tables in the built file, where check_built.py compares them */
+     const struct ram_word *volatile words = ram_words;
+     const struct ram_guard *volatile guards = ram_guards;
++    const struct ram_word *w = words;
+     u32 handle = 0;
+     puts_("== level "); putnum(LEVEL); puts_(": " VERB " the words of " WORDS_DESIGN "\n");
+     l16_phys = cam_dmm_alloc(CP_PAGE, &handle);
+@@ -1699,50 +1733,115 @@ static void level16(void)
+             if (p[j] != g->bytes[j]) { put32("!! the bytes at", g->address); puts_(" are not as expected; nothing is written\n"); goto out; }
+     }
+     puts_("checks passed: the bytes beside the sites are as expected\n");
++    u32 nb = l16_plan_batches(w, (u32)N_WORDS, batches);
++
+     puts_("pass 1: read every site; nothing is written unless all are as expected\n");
+     u32 todo = 0;
+-    for (u64 i = 0; i < N_WORDS; i++) {
+-        const struct ram_word *s = &words[i];
+-        say_word("site", s);
+-        int st = word_state(s);
+-        if (st == 3) { puts_("!! read failed; nothing is written\n"); goto out; }
+-        if (st == 0) { puts_("as expected\n"); todo++; }
+-        else if (st == 1) puts_("already holds the target bytes\n");
+-        else { puts_("!! holds neither the earlier nor the new bytes; nothing is written\n"); goto out; }
++    for (u32 bi = 0; bi < nb; bi++) {
++        const struct l16_batch *b = &batches[bi];
++        const u8 *buf = cp_read(b->base, b->len);
++        if (!buf) { say_word("site", &w[b->start]); puts_("!! read failed; nothing is written\n"); goto out; }
++        for (u32 i = b->start; i < b->end; i++) {
++            const struct ram_word *s = &w[i];
++            say_word("site", s);
++            int st = word_buf_state(s, buf + ((u64)s->address - b->base));
++            if (st == 0) { puts_("as expected\n"); todo++; }
++            else if (st == 1) puts_("already holds the target bytes\n");
++            else { puts_("!! holds neither the earlier nor the new bytes; nothing is written\n"); goto out; }
++        }
+     }
+     if (!todo) { puts_("NOTHING TO DO: every site already holds the target bytes\n"); goto out; }
+ 
+     puts_("pass 2: write, and read each site back\n");
+     int failed = 0;
+-    for (u64 i = 0; i < N_WORDS && !failed; i++) {
+-        const struct ram_word *s = &words[i];
+-        int st = word_state(s);
+-        if (st == 3) { say_word("site", s); puts_("!! read failed\n"); failed = 1; break; }
+-        if (st == 1) continue;                                      /* was already there in pass 1 */
+-        say_word("site", s);
+-        if (st != 0) { puts_("!! no longer holds the bytes it held in pass 1\n"); failed = 1; break; }
+-        done[i] = 1;                                                /* from here on it counts as touched */
+-        if (word_write(s, TO(s))) { puts_("!! write failed\n"); failed = 1; break; }
+-        if (word_state(s) != 1) { puts_("!! not as written on read-back\n"); failed = 1; break; }
+-        puts_("written and read back\n");
++    for (u32 step = 0; step < nb && !failed; step++) {
++#if LEVEL == 16
++        u32 bi = step;                                              /* apply: caves & blobs strictly before branch hooks */
++#else
++        u32 bi = nb - 1 - step;                                     /* put back: restore branch hooks strictly before zeroing caves */
++#endif
++        const struct l16_batch *b = &batches[bi];
++        const u8 *buf = cp_read(b->base, b->len);
++        if (!buf) { say_word("site", &w[b->start]); puts_("!! read failed\n"); failed = 1; break; }
++        u32 batch_todo = 0, first_todo = b->start;
++        for (u32 i = b->start; i < b->end; i++) {
++            batch_mask[i] = 0;
++            const struct ram_word *s = &w[i];
++            int st = word_buf_state(s, buf + ((u64)s->address - b->base));
++            if (st == 1) continue;                                  /* was already there in pass 1 */
++            if (st != 0) { say_word("site", s); puts_("!! no longer holds the bytes it held in pass 1\n"); failed = 1; break; }
++            if (!batch_todo) first_todo = i;
++            batch_mask[i] = 1;
++            batch_todo++;
++        }
++        if (failed || !batch_todo) continue;
++        for (u32 i = b->start; i < b->end; i++) {
++            if (!batch_mask[i]) continue;
++            const struct ram_word *s = &w[i];
++            done[i] = 1;                                            /* from here on it counts as touched */
++            u8 *at = l16_buf + ((u64)s->address - b->base);
++            for (u32 j = 0; j < 4; j++) at[j] = TO(s)[j];
++        }
++        if (cp_write_lines(b->base, b->len)) { say_word("site", &w[first_todo]); puts_("!! write failed\n"); failed = 1; break; }
++        const u8 *rb = cp_read(b->base, b->len);
++        if (!rb) { say_word("site", &w[first_todo]); puts_("!! not as written on read-back\n"); failed = 1; break; }
++        for (u32 i = b->start; i < b->end; i++) {
++            if (!batch_mask[i]) continue;
++            const struct ram_word *s = &w[i];
++            say_word("site", s);
++            if (word_buf_state(s, rb + ((u64)s->address - b->base)) != 1) { puts_("!! not as written on read-back\n"); failed = 1; break; }
++            puts_("written and read back\n");
++        }
+     }
+     if (!failed) {
+         puts_("pass 3: read every site once more\n");
+-        for (u64 i = 0; i < N_WORDS; i++) {
+-            const struct ram_word *s = &words[i];
+-            if (word_state(s) != 1) { say_word("site", s); puts_("!! does not hold the target bytes\n"); failed = 1; }
++        for (u32 bi = 0; bi < nb; bi++) {
++            const struct l16_batch *b = &batches[bi];
++            const u8 *buf = cp_read(b->base, b->len);
++            if (!buf) {
++                for (u32 i = b->start; i < b->end; i++) { say_word("site", &w[i]); puts_("!! does not hold the target bytes\n"); }
++                failed = 1;
++                continue;
++            }
++            for (u32 i = b->start; i < b->end; i++) {
++                const struct ram_word *s = &w[i];
++                if (word_buf_state(s, buf + ((u64)s->address - b->base)) != 1) { say_word("site", s); puts_("!! does not hold the target bytes\n"); failed = 1; }
++            }
+         }
+     }
+     if (!failed) { puts_("DONE: every site holds the target bytes (" VERB ")\n"); goto out; }
+ 
+     puts_("undo: every site this run touched gets its earlier bytes back\n");
+     int left = 0;
+-    for (u64 i = 0; i < N_WORDS; i++) {
+-        const struct ram_word *s = &words[i];
+-        if (!done[i]) continue;
+-        say_word("undo", s);
+-        if (word_write(s, FROM(s)) || word_state(s) != 0) { puts_("!! NOT PUT BACK\n"); left++; }
+-        else puts_("put back and read back\n");
++    for (u32 step = nb; step > 0; step--) {
++#if LEVEL == 16
++        u32 bi = step - 1;                                          /* undo apply: put hooks back before zeroing caves */
++#else
++        u32 bi = nb - step;                                         /* undo put back: restore caves before re-enabling hooks */
++#endif
++        const struct l16_batch *b = &batches[bi];
++        u32 any_done = 0;
++        for (u32 i = b->start; i < b->end; i++)
++            if (done[i]) any_done++;
++        if (!any_done) continue;
++        int bad = !cp_read(b->base, b->len);
++        if (!bad) {
++            for (u32 i = b->start; i < b->end; i++) {
++                if (!done[i]) continue;
++                const struct ram_word *s = &w[i];
++                u8 *at = l16_buf + ((u64)s->address - b->base);
++                for (u32 j = 0; j < 4; j++) at[j] = FROM(s)[j];
++            }
++            bad = cp_write_lines(b->base, b->len);
++        }
++        const u8 *rb = bad ? 0 : cp_read(b->base, b->len);
++        for (u32 i = b->start; i < b->end; i++) {
++            if (!done[i]) continue;
++            const struct ram_word *s = &w[i];
++            say_word("undo", s);
++            if (!rb || word_buf_state(s, rb + ((u64)s->address - b->base)) != 0) { puts_("!! NOT PUT BACK\n"); left++; }
++            else puts_("put back and read back\n");
++        }
+     }
+     puts_(left ? "!! UNDO INCOMPLETE. Cold boot the camera (battery out) before anything else.\n"
+                : "NOT DONE: a step failed; every site this run touched was put back\n");

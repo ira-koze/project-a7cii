@@ -1,0 +1,28 @@
+diff --git a/windows/tools/camera_tests/CT6_memory_read_check/ct6_level1_run.py b/windows/tools/camera_tests/CT6_memory_read_check/ct6_level1_run.py
+index b10cb46..049717a 100644
+--- a/windows/tools/camera_tests/CT6_memory_read_check/ct6_level1_run.py
++++ b/windows/tools/camera_tests/CT6_memory_read_check/ct6_level1_run.py
+@@ -1386,12 +1386,12 @@ def check_result(data):
+                             "not_stock": [b" ".join(l).decode() for l in lines if l[5] in (b"DIFFERS", b"TARGET", b"OTHER")],
+                             "problems": [m.decode().strip() for m in re.findall(rb"^.*!! .*$", part, re.M)]}
+     if LEVEL in (36, 37, 38):
+-        head = re.search(rb"^== level (?:36|37|38): (check \(read-only\)|apply|put back) the sites of (\S+) in (\S+)$", data, re.M)
++        head = re.search(rb"^== level (?:36|37|38): (check \(read-only\)|apply|put back) the sites of (\S+) in (.+)$", data, re.M)
+         part = data[head.start():] if head else b""
+         ents = re.findall(rb"^  (seg0|data) (site|guard) (0x[0-9a-f]+) (\d+) (SAME|DIFFERS|STOCK|TARGET|OTHER) ([0-9a-f]*)$", part, re.M)
+         ptrs = re.findall(rb"^  ptr (0x[0-9a-f]+) (0x[0-9a-f]+) (STOCK|TARGET \(the block\)|OTHER)$", part, re.M)
+         trees = re.findall(rb"^  tree (0x[0-9a-f]+) key (\d+) node (0x[0-9a-f]+) value (-?\d+) (STOCK|TARGET|OTHER)$", part, re.M)
+-        labels = re.findall(rb"^  seg0 label (0x[0-9a-f]+) (\d+) (FILE|RUNTIME|OTHER) ([0-9a-f]*)$", part, re.M)
++        labels = re.findall(rb"^  (?:seg0|data) label (0x[0-9a-f]+) (\d+) (FILE|RUNTIME|OTHER) ([0-9a-f]*)$", part, re.M)
+         blk = re.search(rb"^block (?:in place|made) at (0x[0-9a-f]+)(?:, data (0x[0-9a-f]+): staged (\d+) gets (\d+) commits (\d+) last (\d+)"
+                         rb"(?: label (\d+) id (0x[0-9a-f]+))?)?", part, re.M)
+         where = re.search(rb"^(\S+) mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) (\S+)$", part, re.M)
+@@ -1411,7 +1411,7 @@ def check_result(data):
+                               "block_made": b"\nblock made at " in part,
+                               "verdict": verdict.group(1).decode() if verdict else None,
+                               "checks_passed": b"\nchecks passed: every guard is as in the file, " in part,
+-                              "written": len(re.findall(rb"^(?:seg0 site|seg0 label|data site|ptr|tree node) 0x[0-9a-f]+: written and read back$", part, re.M)),
++                              "written": len(re.findall(rb"^(?:seg0 site|seg0 label|data site|ptr|tree node|libObj ops\+\S+) 0x[0-9a-f]+: written and read back$", part, re.M)),
+                               "done": b"\nDONE: every site holds the target bytes (" in part, "nothing_to_do": b"\nNOTHING TO DO: " in part,
+                               "undone": b"\nNOT DONE: a step failed; every site this run touched was put back\n" in part,
+                               "undo_incomplete": b"UNDO INCOMPLETE" in part,

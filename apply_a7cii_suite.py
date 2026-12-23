@@ -48,28 +48,75 @@ USB re-apply / Put-Back prerequisite: in Stills mode set Open Gate = 4K 3:2, De-
 Film Recipes = Off, Pano Crop = Off, Frame Guides = Off, and Stills Film FX = Off (or battery-pull 10-15s first).
 """
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
+import struct
 import sys
 from pathlib import Path
+
+
+def _repo_root() -> Path:
+    here = Path(__file__).resolve().parent
+    return here.parent if here.name == "tools" else here
 
 
 def _resolve_mod_root() -> Path:
     env_root = os.environ.get("A7CII_MOD_ROOT")
     if env_root:
-        return Path(env_root).resolve()
+        return Path(env_root).expanduser().resolve()
     here = Path(__file__).resolve().parent
-    for cand in (here, here.parent, here.parent.parent, Path.cwd().resolve()):
-        if (cand / "a7cii-open-gate-kit-v1").is_dir():
+    repo = _repo_root()
+    for cand in (repo, here, repo.parent, here.parent, here.parent.parent, Path.cwd().resolve()):
+        if (cand / "a7cii-open-gate-kit-v1").is_dir() or (cand / "a7cii-open-gate-test").is_dir():
             return cand
-    return here
+    return repo
+
+
+def _ct6_dir(root: Path) -> Path:
+    return root / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+
+
+def _is_valid_upstream(root: Path) -> bool:
+    ct6 = _ct6_dir(root)
+    return (
+        (ct6 / "one_session.py").is_file()
+        and (ct6 / "c2_level_run.py").is_file()
+        and (ct6 / "open_gate_apply_c2.py").is_file()
+    )
+
+
+def _resolve_upstream_root(mod_root: Path) -> Path:
+    env_up = os.environ.get("A7CII_UPSTREAM_DIR")
+    if env_up:
+        return Path(env_up).expanduser().resolve()
+    repo = _repo_root()
+    candidates = [
+        repo / "a7cii-open-gate-test",
+        repo / "tools" / "a7cii-open-gate-test",
+        mod_root / "a7cii-open-gate-kit-v1",
+        mod_root / "a7cii-open-gate-test",
+        repo.parent / "a7cii-open-gate-kit-v1",
+        repo.parent / "a7cii-open-gate-test",
+        Path.cwd().resolve() / "a7cii-open-gate-test",
+    ]
+    for cand in candidates:
+        if _is_valid_upstream(cand):
+            return cand.resolve()
+    for cand in candidates:
+        if cand.is_dir():
+            return cand.resolve()
+    return (repo / "a7cii-open-gate-test").resolve()
 
 
 MOD_ROOT = _resolve_mod_root()
-KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-TEST_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+UPSTREAM_ROOT = _resolve_upstream_root(MOD_ROOT)
+KIT_CT6 = _ct6_dir(UPSTREAM_ROOT)
 KIT_C2 = KIT_CT6 / "helper_c2"
+_LEGACY_TEST_C2 = _ct6_dir(MOD_ROOT / "a7cii-open-gate-test") / "helper_c2"
+TEST_C2 = _LEGACY_TEST_C2 if _LEGACY_TEST_C2.is_dir() else KIT_C2
 
 CUSTOM_PINS = {
     (16, "outsz2560_safe_c2_v3"):      "71fe34d10d204b1c1ae71c89b0b110d7b8f5b226dc1ce0607c03d161aa6cb92b",
@@ -207,15 +254,15 @@ CUSTOM_PINS = {
     (36, "stills_fx_c2_v1"):             "3b6870e8662bebd1f21e64808101bbe1d1a38f13ca84390d67db2217ed784a1e",
     (37, "stills_fx_c2_v1"):             "4c05093f7b804fea9d9ab3b059e8d06bed7267b731e7b5b5608c272bba23b248",
     (38, "stills_fx_c2_v1"):             "d70425bb6342dd5b979b82059e19114013e7946f8292ff8cfc87afee6621b8cc",
-    # Wave 25 Track C: 23-Child Cinema Lab Hub (#0..#22 incl. Cinema Textures #21 & Astro & Macro Lab #22 + F-11 opt-out compaction)
+    # Wave 27: 26-Child Cinema Lab Hub (#0..#25 incl. #24 BT Wireless Mic 0x011 & #25 Motion Lab 0x44B + F-11 opt-out compaction)
     (36, "film_recipes_c2_v1"):          "562f8beeb72a84ae91965ebb37526a434ba634e6f57934d8556926176e453794",
     (37, "film_recipes_c2_v1"):          "0cf704927b38b4f1b56d5c969f2574cc9f1adb9917c7131931296b7f8dfbf10a",
     (38, "film_recipes_c2_v1"):          "bcc9e2fcb100b15d795320b34cdae977f31fe6d1f160e28c056803e5ccb10f83",
-    (19, "cinema_lab_c2_v1"):            "686bc4d359f553350872cc7767db603d669813aee40de5e02834779a7ff00e73",
-    (20, "cinema_lab_c2_v1"):            "dd34e6db8077bf9bf105fc645d2372c0e0d4fdc0d49948cec64a4f7d7942d724",
-    (36, "cinema_lab_label_c2_v1"):      "6aecceb4a0d5861308c2712037057d46e925cd2ec63bb2be37069dfdc988df07",
-    (37, "cinema_lab_label_c2_v1"):      "e0d21ccd3c9217df6c6ca9643e24a081c16247935989de5a04fceca3c456b6e1",
-    (38, "cinema_lab_label_c2_v1"):      "7ba7867c64f6b6db55c8230aaedbc4526b68c92309b121f1fee00cede577a949",
+    (19, "cinema_lab_c2_v1"):            "9309acffdf901a8fee033257b345abb7af24e06bc10836ae4edb66114a7b9bbd",
+    (20, "cinema_lab_c2_v1"):            "f0ad4be8a16b63b97035deacfc7a177eddc12391d83dcb667584fda69e11e574",
+    (36, "cinema_lab_label_c2_v1"):      "e5607342f0aba8f9e5030a33bef8befa396afcf60778e72f2f4f2b72e517a432",
+    (37, "cinema_lab_label_c2_v1"):      "c3e66bfcf8b0e045cb6bb642d6704b25a6d0171e59d98bf16ca8301bc5906d56",
+    (38, "cinema_lab_label_c2_v1"):      "72be3fdc2212be5045c08849394314d12169a7481081e3358b805c379f6fe26e",
     # Wave 21.2: Live FF 4K 60p Switcher (2CORE_ESRAM_SPEED + HEVC L6.0 0xB4 + Pro-BR conditional L6.0 + HEVC Proxy compat, 0 Setup>USB leaks)
     (36, "ff60p_menu_c2_v1"):            "4862b48d725e6566f5fa38fec44fa28502be02a2a755d9ff716df40dadeedfe8",
     (37, "ff60p_menu_c2_v1"):            "7fdc37208abe0241744b8c261f6a0b12e0016becda18d5dfd4084901e7f76346",
@@ -224,10 +271,10 @@ CUSTOM_PINS = {
     (36, "pixel_shift_c2_v1"):           "17fd7079a6629227c9053383fabcff9fb8e849cef77fe4b774941fd7aa620faa",
     (37, "pixel_shift_c2_v1"):           "18ca01884c69970a256fac58ac0c25e348d0a1c620f717c5628ac8652490dd66",
     (38, "pixel_shift_c2_v1"):           "78c18005f879a637e2d6dec259c5e96d12029a61f045a194d6accc900e3fe2ba",
-    # Wave 19 (#362): Zero-Lag 60fps Hardware 3D-MLUT v2 — 5 instant zero-USB built-ins + 16-slot volatile mmap pool (100% Wave 15 USB ABI compat)
-    (36, "mlut_ram_c2_v1"):              "b53db1c59f030f6b31b6c670963a26f070ef27f77ce4000eacf9c2391bcc7bc3",
-    (37, "mlut_ram_c2_v1"):              "75459013a78afb497481993bc1c7e0cce1893a7033402bfe8031cabf6c83ca90",
-    (38, "mlut_ram_c2_v1"):              "570d6202ae65d90daa86ff4c80e6f8c60abb30332b2eb83d950d970db435d192",
+    # Wave 27 Color Science: Zero-Lag 60fps Hardware 3D-MLUT v4 — 11 spectral pure-integer built-ins (ARRI Reveal 709, Kodak 2383 D65/D55, Fuji 3513DI, CineStill 800T, Tri-X 400, Mono Clip, Tier-A MLSP) + 16-slot volatile mmap pool (27 native rows)
+    (36, "mlut_ram_c2_v1"):              "ad55e35bcd070557501b3b1b22c6d1b28d3570af2a686d719ac34583d13d9d39",
+    (37, "mlut_ram_c2_v1"):              "22dcab0ab2a2d30cec7816dadcb1dfa265db5fbcf43210b708b7bf391606c0da",
+    (38, "mlut_ram_c2_v1"):              "ea9f511441e2fb0cc5649da77ea81284efe7014623829956d36a593adfdb4b2e",
     # Wave 25 Track C: 1:1 Standby Punch-In + Focus Rack + Hyperfocal Servo Lock + Universal AF Focus Range Limiter A-B (Row 13)
     (36, "focus_rack_c2_v1"):            "dfeb0b593a034921b53eeda06d941a3b6b75e54792810a4a4eb066e41c17fea5",
     (37, "focus_rack_c2_v1"):            "c7ba8da44029ac00baa1ff7b464afe5e208b29eba330f82f791d20caad8125b1",
@@ -336,6 +383,28 @@ CUSTOM_PINS = {
     (36, "film_fx_live_c2_v1"):          "506e5ec2968e7873f509711e7ba5c87741fd07a161236ff60b04c6625f88249f",
     (37, "film_fx_live_c2_v1"):          "0afcbfa0513b79a8ab0b32295ef55d3f15bdb3d25ab4db062e07c64c842ecb6a",
     (38, "film_fx_live_c2_v1"):          "ae58a3d49c7e1dc6efd806e77492168e9db6c3edc3403bf4f86ad3749ff2e619",
+    # Wave 27 Imola2 Mastering: Hardware flat 16x16 SM_NONE (av-cam 0x242794) + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6 (0 B cave, 0 B CP, Wake-Heal safe)
+    (19, "imola_cinema_master_c2_v1"):   "0d97223336346877c6668ac6f19404e768760c77ebd72aee8f5797475e8f9f28",
+    (20, "imola_cinema_master_c2_v1"):   "288a5c8b56ee0646583fe4a10c815a240b14c899b25bf70c097032de278d41cd",
+    # Wave 27 29.97p Silicon Lab: 4K 3:2 Open Gate @29.97p (+20.96ms, 0 V-ROI, 0E/0W Oracle) & 12-bit Unbinned 4K 2.40:1 CinemaScope @29.97p (+12.23ms, Gate 3 V-ROI)
+    (16, "og30p_4k_cp_c2_v1"):           "0757c7347262dc7b2344f27164ed9c11baa01c4c0a0bd9f54fdaff2d6b488595",
+    (17, "og30p_4k_cp_c2_v1"):           "cce1f1769f40101b672dbca5f4d8eb16c0d642465d12f9ce34a62fa4501dd7f3",
+    (19, "og30p_4k_file_c2_v1"):         "edc8985f14d6fce6d05d3ded8ac316a29ac45d91c693ecacbac85b35e1bb5ccf",
+    (20, "og30p_4k_file_c2_v1"):         "ebe8a7038e85b86f6ca8edd15aa0bbadfe20aa65e5c5596719b4ce1e004a5cbb",
+    (16, "scope30p_12b_cp_c2_v1"):       "a60bef7b7c5a21dfa79afa84bd79f393458637bb8696e25535e8d5e759373609",
+    (17, "scope30p_12b_cp_c2_v1"):       "011da7b648204375063f204484aab7fe8e36a374ac2a61a14faf48f17592dbc1",
+    (19, "scope30p_12b_file_c2_v1"):     "861b164b12de7966de9ee40d9483038d0675d6c2a3b51828d1fd1fe7fd352e12",
+    (20, "scope30p_12b_file_c2_v1"):     "7cfba9c236dacad9320fc684b3ae3d693e6dd565043073404a8f224312d19de8",
+    # Wave 27 Motion Lab (Slot #25, 0x044B/0x05AF3EA8): Zero-ND Smooth Reflection ARM64 NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL (0 B cave, 0 B CP)
+    (36, "motion_lab_c2_v1"):            "c34381906252f8c6c9f5ed8f4cb77258a6d590be98ebbc2ba1d73e743faea36c",
+    (37, "motion_lab_c2_v1"):            "23361e7e63b750839205e26e0f8bb3fcdd1b3cefb90887b5e6d883e125b95f1c",
+    (38, "motion_lab_c2_v1"):            "5b4df0fa3c26c855dc991a306546096773b3c8529178ce6a0d88bf0a2521978d",
+    # Wave 27 Camera-Side BT Wireless Mic (Slot #24, 0x0011/0x05AF5978 + av-cam.bin BTAB LPCM bridge, 0 B AP cave, 0 B CP, Wake-Heal safe)
+    (19, "avcam_bt_audio_c2_v1"):        "d8d9145b2610a23e8902948ffedaeaf18f2aa78d078abd2bcb4ac0c7f649a6d4",
+    (20, "avcam_bt_audio_c2_v1"):        "e5f14b8159d41266af00ef948d2d280a2cd0b0482e40e217e4623d3d9804b1bf",
+    (36, "bt_mic_c2_v1"):                "93e93e97d5a60100d83b8f5ed582773cad9066638507769ac1b819bafe9ff61d",
+    (37, "bt_mic_c2_v1"):                "c3f53b46c3ecb0c9149aa07a6157e85e06bbc2753b1df3693b21f5ca7ca11235",
+    (38, "bt_mic_c2_v1"):                "b379846fd39dede51918a5c318ae5dfcb632827c9b064618254cfce320f54523",
 }
 
 
@@ -350,13 +419,13 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 20 Wave 26 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 22 Wave 27 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
         ("ff60p_menu_c2_v1",         "Read-only L36 telemetry: Live FF 4K 60p Switcher (CP 0x00117000)"),
         ("dsqmenu_c2_v2",            "Read-only L36 telemetry: Universal EVF/LCD/HDMI De-Squeeze Display v2 (Playback toggle + DMYL yield)"),
-        ("mlut_ram_c2_v1",           "Read-only L36 telemetry: Live S-Log3 33^3 RAM MLUT Selector (16-slot pool)"),
+        ("mlut_ram_c2_v1",           "Read-only L36 telemetry: Spectral Hardware 3D-MLUT v4 (11 built-ins + 16-slot pool, 27 rows)"),
         ("focus_rack_c2_v1",         "Read-only L36 telemetry: 1:1 Punch-In + Focus Rack + Hyperfocal Lock + AF Limiter A-B"),
         ("frame_guides_c2_v1",       "Read-only L36 telemetry: Dual-Aspect Frame Guides, NEON Matte & Composition Grid (0x166)"),
         ("scope_osd_c2_v1",          "Read-only L36 telemetry: 13-Mode ARM64 NEON Scopes v4.1 (3-IPC Persistent DMM + DMYL + Auto-ETTR)"),
@@ -371,7 +440,9 @@ def build_telemetry_plan(family: str) -> list:
         ("cinema_textures_c2_v1",    "Read-only L36 telemetry: ARRI-Style Optical Cinema Textures (decoupled YKNR/CAMNRS/LFNR/YAP + DMYL, 0x0454)"),
         ("astro_macro_lab_c2_v1",    "Read-only L36 telemetry: Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, 0x0057)"),
         ("film_fx_live_c2_v1",       "Read-only L36 telemetry: Live Film FX (ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0x0110)"),
-        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Cinema Lab Hub 24-Child ASLR Pointers & Runtime Labelizer"),
+        ("motion_lab_c2_v1",         "Read-only L36 telemetry: Motion Lab (Smooth Reflection NEON Stacker + Holy-Grail Timelapse + HyperTL, 0x044B)"),
+        ("bt_mic_c2_v1",             "Read-only L36 telemetry: Camera-Side BT Wireless Mic (BSA SPP Auto-Heal + BTAB LPCM Bridge, 0x0011)"),
+        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Cinema Lab Hub 26-Child ASLR Pointers & Runtime Labelizer"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
     return [(36, d, CUSTOM_PINS[(36, d)], "level3638", what) for d, what in order]
@@ -433,6 +504,7 @@ def _wake_heal_family(args) -> str | None:
             "lab_ff60p", "lab_ff60p_og32", "lab_pal50_ff", "lab_ff60p_2a", "lab_ff60p_dual",
             "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_baseline",
             "highfps_scope", "lab_scope120p", "lab_og1080_hfr", "lab_gate3_pal50",
+            "lab_og30p_4k", "lab_scope30p_12b",
         )
     )
     if family == "NTSC" and lab_2f and not other_gate:
@@ -490,6 +562,8 @@ def validate_cli_args(args) -> None:
     lab_scope120p = bool(getattr(args, "lab_scope120p", False))
     lab_og1080_hfr = bool(getattr(args, "lab_og1080_hfr", False))
     lab_gate3_pal50 = bool(getattr(args, "lab_gate3_pal50", False))
+    lab_og30p_4k = bool(getattr(args, "lab_og30p_4k", False))
+    lab_scope30p_12b = bool(getattr(args, "lab_scope30p_12b", False))
     if highfps_scope and args.mode != "menus-only":
         raise SystemExit(
             "--highfps-scope (Mode A S35 4K 2.4:1 @ 50p/60p) requires --mode menus-only "
@@ -514,9 +588,25 @@ def validate_cli_args(args) -> None:
             )
         if family != "PAL":
             raise SystemExit("--lab-gate3-pal50 requires --pal (PAL 50p 12-bit CinemaScope). Nothing was sent.")
-    if int(highfps_scope) + int(lab_scope120p) + int(lab_og1080_hfr) + int(lab_gate3_pal50) > 1:
+    if lab_og30p_4k:
+        if args.mode != "menus-only":
+            raise SystemExit(
+                "--lab-og30p-4k (Wave 27 4K 3:2 Open Gate @29.97p, +20.96ms, 0 V-ROI) requires --mode menus-only "
+                "(og30p_4k_cp/file share cpapp RX cave 0x00c2f400 and libmpr 0x2e4700 with Open Gate modes). Nothing was sent."
+            )
+        if family != "NTSC":
+            raise SystemExit("--lab-og30p-4k targets NTSC 29.97p (fr=3); do not pass --pal. Nothing was sent.")
+    if lab_scope30p_12b:
+        if args.mode != "menus-only":
+            raise SystemExit(
+                "--lab-scope30p-12b (Wave 27 12-bit 4K 2.40:1 CinemaScope @29.97p, +12.23ms) requires --mode menus-only "
+                "(scope30p_12b_cp/file share cpapp RX cave 0x00c2f400 and libmpr 0x2e4700 with Open Gate modes). Nothing was sent."
+            )
+        if family != "NTSC":
+            raise SystemExit("--lab-scope30p-12b targets NTSC 29.97p (fr=3); do not pass --pal. Nothing was sent.")
+    if int(highfps_scope) + int(lab_scope120p) + int(lab_og1080_hfr) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b) > 1:
         raise SystemExit(
-            "--highfps-scope, --lab-scope120p, --lab-og1080-hfr, and --lab-gate3-pal50 share "
+            "--highfps-scope, --lab-scope120p, --lab-og1080-hfr, --lab-gate3-pal50, --lab-og30p-4k, and --lab-scope30p-12b share "
             "cpapp RX cave 0x00c2f400 and libmpr 0x2e4700 and are mutually exclusive. Nothing was sent."
         )
     lab_pal50   = bool(getattr(args, "lab_pal50_ff", False))
@@ -531,19 +621,28 @@ def validate_cli_args(args) -> None:
     lab_base    = bool(getattr(args, "lab_ff60p_baseline", False))
     use_ff60p = lab_ff60p or lab_og32
     active_labs = (
-        int(lab_scope120p) + int(lab_og1080_hfr) + int(lab_gate3_pal50)
+        int(lab_scope120p) + int(lab_og1080_hfr) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b)
         + int(lab_pal50) + int(use_ff60p) + int(lab_2a) + int(lab_dual)
         + int(lab_2d) + int(lab_2d_4336) + int(lab_2e) + int(lab_2f) + int(lab_base)
     )
     if active_labs > 1:
         raise SystemExit(
-            "Opt-in Lab R&D flags --lab-scope120p, --lab-og1080-hfr, --lab-gate3-pal50, --lab-pal50-ff, "
-            "--lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, --lab-ff60p-2e, --lab-ff60p-2d, --lab-ff60p-2d-4336, "
+            "Opt-in Lab R&D flags --lab-scope120p, --lab-og1080-hfr, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, "
+            "--lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, --lab-ff60p-2e, --lab-ff60p-2d, --lab-ff60p-2d-4336, "
             "--lab-ff60p-2a, --lab-ff60p-dual, and --lab-ff60p-baseline share cpapp RX cave 0x00c2f400..0x00c2fc3f "
             "and are mutually exclusive. Nothing was sent."
         )
     if getattr(args, "tune_grain", False) and args.mode == "shutter-only":
         raise SystemExit("--tune-grain is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "imola_master", False) and args.mode == "shutter-only":
+        raise SystemExit("--imola-master is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "imola_master", False) and getattr(args, "tune_grain", False):
+        raise SystemExit(
+            "--imola-master and legacy --tune-grain both patch Imola2 HEVC encoder sites in av-cam.bin "
+            "and are mutually exclusive (prefer --imola-master, which is a strict superset). Nothing was sent."
+        )
+    if getattr(args, "bt_mic", False) and args.mode == "shutter-only":
+        raise SystemExit("--bt-mic is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "af_spot", False):
         if args.mode == "shutter-only":
             raise SystemExit("--af-spot is not valid with --mode shutter-only. Nothing was sent.")
@@ -622,6 +721,20 @@ def validate_cli_args(args) -> None:
 
 def lab_rd_banner(args) -> str | None:
     """Return a concise Lab R&D warning banner if any --lab-* opt-in flag is active."""
+    if getattr(args, "lab_og30p_4k", False):
+        return (
+            "[OPT-IN LAB R&D — WAVE 27 FULL-FRAME 4K 3:2 OPEN GATE @ 29.97p (+20.96 ms, ZERO V-ROI)] "
+            "og30p_4k_cp_c2_v1 + og30p_4k_file_c2_v1 active: IMX710 11-bit 8-lane MODE_SEL=0x08 (3504x2328, r0005=0x00, "
+            "T_ro=12.411 ms vs 33.367 ms budget -> +20.956 ms margin, 0E/0W Oracle) -> 3840x2560 @ 29.97p (21 exclusive f8==2 profiles; "
+            "PAL 25p & NTSC 23.98p untouched). Standalone --mode menus-only session; battery pull restores 100% stock."
+        )
+    if getattr(args, "lab_scope30p_12b", False):
+        return (
+            "[OPT-IN LAB R&D — WAVE 27 FULL-FRAME 12-BIT UNBINNED 4K 2.40:1 CINEMASCOPE @ 29.97p (+12.23 ms, GATE 3 V-ROI)] "
+            "scope30p_12b_cp_c2_v1 + scope30p_12b_file_c2_v1 active: IMX710 12-bit unbinned MODE_SEL=0x02 30-block V-ROI "
+            "(7008x2880 at 100% stock H=500.500/V=4800, T_ro=21.132 ms -> +12.234 ms margin) -> 3840x1600 @ 29.97p (21 exclusive f8==2 profiles; "
+            "bench V-ROI lab mode). Standalone --mode menus-only session; battery pull restores 100% stock."
+        )
     if getattr(args, "lab_og1080_hfr", False):
         return (
             "[OPT-IN LAB R&D — WAVE 24 1080p 3:2 OPEN GATE HFR (50p / 59.94p / 100p PAL)] "
@@ -724,17 +837,203 @@ def lab_preflight_checklist(args, family: str = "NTSC") -> str | None:
     return None
 
 
-def ensure_custom_copied():
-    for (lv, design) in CUSTOM_PINS:
+def _py_cmd_hint() -> str:
+    return "python" if os.name == "nt" else "python3"
+
+
+def _recommended_setup_profile(args) -> str:
+    mode = getattr(args, "mode", "multi")
+    if getattr(args, "telemetry", None):
+        return "flagship"
+    if mode == "shutter-only":
+        return "shutter-only"
+    if (
+        getattr(args, "tune_grain", False)
+        or getattr(args, "imola_master", False)
+        or getattr(args, "bt_mic", False)
+        or getattr(args, "af_spot", False)
+        or getattr(args, "pro_bitrate", False)
+        or getattr(args, "precap", False)
+        or getattr(args, "highfps_scope", False)
+        or getattr(args, "lab_scope120p", False)
+        or getattr(args, "lab_og1080_hfr", False)
+        or getattr(args, "lab_gate3_pal50", False)
+        or getattr(args, "lab_og30p_4k", False)
+        or getattr(args, "lab_scope30p_12b", False)
+        or getattr(args, "lab_pal50_ff", False)
+        or getattr(args, "lab_ff60p", False)
+        or getattr(args, "lab_ff60p_og32", False)
+        or getattr(args, "lab_ff60p_2e", False)
+        or mode in ("4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3")
+    ):
+        return "all"
+    if mode == "menus-only":
+        return "menus-only"
+    return "flagship"
+
+
+def _print_preflight_panel(title: str, detail_lines: list[str], profile: str, selftest_cmd: str) -> None:
+    py = _py_cmd_hint()
+    bar = "=" * 78
+    print(f"\n{bar}", file=sys.stderr)
+    print(f"  PRE-FLIGHT CHECK: {title}", file=sys.stderr)
+    print(bar, file=sys.stderr)
+    for ln in detail_lines:
+        print(f"  {ln}", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("  WHY THIS HAPPENS (Clean-Room Policy):", file=sys.stderr)
+    print("    GitHub intentionally does NOT bundle Sony firmware binaries or compiled", file=sys.stderr)
+    print("    helper_c2/*.so files. Everything is compiled locally offline on your", file=sys.stderr)
+    print("    machine from clean-room sources + your official Sony Ver. 2.01 BODYDATA.DAT.", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("  HOW TO FIX IN 2 COMMANDS (macOS / Windows / Linux):", file=sys.stderr)
+    print(f"    1) Install build & USB deps (first time only):", file=sys.stderr)
+    print(f"       {py} -B tools/setup_workspace.py --install-deps", file=sys.stderr)
+    print(f"    2) Bootstrap upstream a7cii-open-gate-test & build local helpers:", file=sys.stderr)
+    print(f"       {py} -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT --profile {profile}", file=sys.stderr)
+    print(f"       (Or diagnose your workspace anytime: {py} -B tools/setup_workspace.py --check)", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("  THEN VERIFY OFFLINE BEFORE PLUGGING IN USB:", file=sys.stderr)
+    print(f"       {selftest_cmd}", file=sys.stderr)
+    print(f"{bar}\n", file=sys.stderr)
+
+
+def _verify_local_elf_so(so_path: Path, expected_sha: str) -> bool:
+    try:
+        raw = so_path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) > 65520 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+        return False
+    e_type, e_machine = struct.unpack_from("<HH", raw, 16)
+    if e_type != 3 or e_machine != 183:
+        return False
+    if b"libJit.so\x00" not in raw or (b"LICENSE_" + b"TYPE_") in raw:
+        return False
+    return hashlib.sha256(raw).hexdigest().lower() == expected_sha.lower()
+
+
+def _load_local_pins() -> dict[tuple[int, str], str]:
+    manifest_path = KIT_C2 / "local_pins.json"
+    if not manifest_path.is_file():
+        return {}
+    try:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    out: dict[tuple[int, str], str] = {}
+    for _k, entry in (doc.get("pins") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        lv = entry.get("level")
+        des = entry.get("design")
+        sha = entry.get("sha256")
+        if isinstance(lv, int) and isinstance(des, str) and isinstance(sha, str) and HEX64_RE.match(sha):
+            out[(lv, des)] = sha.lower()
+    return out
+
+
+def ensure_custom_copied(required_pairs: list[tuple[int, str]] | None = None, args=None) -> None:
+    """Ensure required custom .so helpers exist in KIT_C2 (copying from TEST_C2 when dual-checkout)."""
+    pairs = required_pairs if required_pairs is not None else list(CUSTOM_PINS.keys())
+    missing: list[str] = []
+    for (lv, design) in pairs:
+        if (lv, design) not in CUSTOM_PINS:
+            continue
         name = f"libJit_c2_level{lv}_{design}.so"
         src = TEST_C2 / name
         dst = KIT_C2 / name
-        if not src.is_file():
-            if dst.is_file():
-                continue
-            raise SystemExit(f"Missing {src}")
-        if not dst.is_file() or dst.read_bytes() != src.read_bytes():
-            shutil.copy2(src, dst)
+        if src.is_file() and src.resolve() != dst.resolve():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+                shutil.copy2(src, dst)
+        if not dst.is_file():
+            missing.append(name)
+    if missing:
+        profile = _recommended_setup_profile(args) if args is not None else "flagship"
+        py = _py_cmd_hint()
+        mode_flag = f"--mode {getattr(args, 'mode', 'multi')}"
+        if getattr(args, "lab_ff60p_2f", False):
+            mode_flag += " --lab-ff60p-2f"
+        preview = [f"Missing {len(missing)} compiled helper(s) in {KIT_C2}:"]
+        for m in missing[:8]:
+            preview.append(f"  - {m}")
+        if len(missing) > 8:
+            preview.append(f"  ... and {len(missing) - 8} more.")
+        _print_preflight_panel(
+            "COMPILED HELPER BINARIES NOT YET BUILT LOCALLY",
+            preview,
+            profile=profile,
+            selftest_cmd=f"{py} -B tools/apply_a7cii_suite.py {mode_flag} --selftest",
+        )
+        raise SystemExit(1)
+
+
+def _apply_local_pin_overrides(
+    steps: list[tuple],
+    pins_dict: dict[tuple[int, str], str],
+    strict_pins: bool,
+    args,
+) -> list[tuple]:
+    """Reconcile step SHA-256 pins against audited helper_c2/local_pins.json unless --strict-pins is set."""
+    local_pins = _load_local_pins()
+    updated_steps: list[tuple] = []
+    local_used: list[tuple[int, str, str]] = []
+    local_rejected: list[tuple[int, str, str, str]] = []
+
+    for st in steps:
+        lv, design, sha, facts, what = st
+        so_path = KIT_C2 / f"libJit_c2_level{lv}_{design}.so"
+        actual_sha = hashlib.sha256(so_path.read_bytes()).hexdigest().lower() if so_path.is_file() else ""
+        if actual_sha == sha.lower():
+            updated_steps.append(st)
+            continue
+        loc_sha = local_pins.get((lv, design))
+        if loc_sha and actual_sha == loc_sha and _verify_local_elf_so(so_path, loc_sha):
+            if strict_pins:
+                local_rejected.append((lv, design, sha, loc_sha))
+                updated_steps.append(st)
+            else:
+                pins_dict[(lv, design)] = loc_sha
+                updated_steps.append((lv, design, loc_sha, facts, what))
+                local_used.append((lv, design, loc_sha))
+            continue
+        updated_steps.append(st)
+
+    if local_rejected and strict_pins:
+        py = _py_cmd_hint()
+        print("\n" + "=" * 78, file=sys.stderr)
+        print("  STRICT PIN CHECK FAILED (--strict-pins)", file=sys.stderr)
+        print("=" * 78, file=sys.stderr)
+        print(
+            f"  {len(local_rejected)} locally built helper(s) match helper_c2/local_pins.json",
+            file=sys.stderr,
+        )
+        print(
+            "  and passed ELF/SONAME/size verification, but differ from upstream reference",
+            file=sys.stderr,
+        )
+        print(
+            "  ziglang SHA-256 hashes:",
+            file=sys.stderr,
+        )
+        for lv, des, ref_s, loc_s in local_rejected[:8]:
+            print(f"    L{lv} {des}: local={loc_s[:12]}.. ref={ref_s[:12]}..", file=sys.stderr)
+        print("  Re-run without --strict-pins to use your verified local_pins.json builds:", file=sys.stderr)
+        clean_args = [a for a in sys.argv[1:] if a != "--strict-pins"]
+        print(f"    {py} -B tools/apply_a7cii_suite.py {' '.join(clean_args)}", file=sys.stderr)
+        print("=" * 78 + "\n", file=sys.stderr)
+        raise SystemExit(1)
+
+    if local_used:
+        names = ", ".join(f"L{lv} {d}" for lv, d, _ in local_used[:4])
+        more = f" (+{len(local_used) - 4} more)" if len(local_used) > 4 else ""
+        print(
+            f"[local-pins] Verified {len(local_used)} local build(s) via helper_c2/local_pins.json "
+            f"({names}{more}; pass --strict-pins to require upstream reference hashes)."
+        )
+
+    return updated_steps
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -781,7 +1080,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-textures", action="store_true", help="Skip Wave 25 ARRI-Style Optical Cinema Textures (cinema_textures_c2_v1, Slot #21, 0x0454)")
     ap.add_argument("--no-astro-macro", action="store_true", help="Skip Wave 25 Astro & Macro Lab: >30s Bulb + DoF Focus Stacker + 650nm Star HFR Meter (astro_macro_lab_c2_v1, Slot #22, 0x0057)")
     ap.add_argument("--no-film-fx-live", action="store_true", help="Skip Wave 26 Live Film FX: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview (film_fx_live_c2_v1, Slot #23, 0x0110)")
-    ap.add_argument("--tune-grain", action="store_true", help="Opt-in Wave 25 Imola2 Encoder --tune-grain (imola_tune_grain_c2_v1 L19: HevcSaoMode=0, DbfAlpha=-6, DbfBeta=-6 in av-cam.bin; 100%% Wake-Heal compatible)")
+    ap.add_argument("--no-motion-lab", action="store_true", help="Skip Wave 27 Motion Lab: Zero-ND Smooth Reflection NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL (motion_lab_c2_v1, Slot #25, 0x044B)")
+    ap.add_argument("--imola-master", action="store_true", help="Opt-in Wave 27 Imola2 Hardware Cinema Mastering (imola_cinema_master_c2_v1 L19: SM_NONE flat 16x16 @ 0x242794 + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6; 0 B cave, 0 B CP, Wake-Heal safe)")
+    ap.add_argument("--tune-grain", action="store_true", help="[Legacy Wave 25 — prefer --imola-master] Opt-in Wave 25 imola_tune_grain_c2_v1 L19 (kept for backwards compatibility; use --imola-master for true SM_NONE + SAO=0 + DBF=-6)")
+    ap.add_argument("--bt-mic", action="store_true", help="Opt-in Wave 27 Camera-Side Bluetooth Wireless Mic (avcam_bt_audio_c2_v1 L19 + bt_mic_c2_v1 L37, Slot #24, 0x0011; 0 B AP cave, 0 B CP, Wake-Heal safe)")
     ap.add_argument("--no-wake-heal", action="store_true", help="Skip Wave 21 RAM-only CP Wake-Heal (cp_wake_heal[_pal]_c2_v1; required when combining --af-spot with Flagship 2F/PAL)")
     ap.add_argument("--af-spot", action="store_true", help="Opt-in Wave 24 Custom Spot AF Box XS/XL & Cinema Bars (af_spot_custom_{cp,reticle,menu}_c2_v1, Slot #20; pass --no-wake-heal on Flagship 2F/PAL)")
     ap.add_argument("--legacy-4k", action="store_true", help="Use legacy unconditional outsz2560/ogfile2560 instead of auto-safe multi-format 4K")
@@ -790,6 +1092,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lab-scope120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 22 Non-Licensed 100%% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600) @ 119.88p/100p via Stock FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P; PRE-FLIGHT: set Movie -> Proxy Recording = OFF)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 24 1080p 3:2 Open Gate (1920x1280) @ 50p / 59.94p / 100p PAL (og1080_hfr_cp + og1080_hfr_file)")
     ap.add_argument("--lab-gate3-pal50", action="store_true", help="Opt-in Lab R&D (--mode menus-only --pal): Wave 24 Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 CinemaScope (gate3_pal50_12b_cp + gate3_pal50_12b_file)")
+    ap.add_argument("--lab-og30p-4k", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 27 Full-Frame 4K 3:2 Open Gate (3840x2560) @ 29.97p (+20.96 ms, ZERO V-ROI, 0E/0W Oracle)")
+    ap.add_argument("--lab-scope30p-12b", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 27 Full-Frame 12-bit Unbinned 4K 2.40:1 CinemaScope (3840x1600) @ 29.97p (+12.23 ms, Gate 3 V-ROI bench lab mode)")
     ap.add_argument("--no-ff60p", action="store_true", help="Skip silicon-proven Gate 1 Uncropped FF 4K 60p (ff60p_base_c2_v1) + Cinema Lab live toggle (ff60p_menu_c2_v1)")
     ap.add_argument("--lab-pal50-ff", action="store_true", help="Opt-in Lab R&D (requires --mode multi --pal): Mode B PAL 50p 95%%-FF 2.4:1 (pal50_ff241_lab_c2_v1, 12-bit 19.46 ms)")
     ap.add_argument("--lab-ff60p-2f", action="store_true", help="Opt-in Lab R&D (--mode multi or menus-only): Wave 19e Native-0x0821 8-Lane Dual-Core Gate 2F FF 4K 60p (ff60p_2f_8lane_c2_v1: 8-lane MODE_SEL=0x08 r0111=0/r0652=3/r07d9=0 + live same-mode 0x0821->0x0821 SPI+SLVS-EC toggle in MainTick; default-OFF until toggled ON in Cinema Lab)")
@@ -804,8 +1108,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--clear-result", default=None, help="64-hex SHA-256 of stale result file on camera RAM disk")
     ap.add_argument("--remove-library", default=None, help="64-hex SHA-256 of leftover /tmp/jiritsu/libJit.so to remove before step 1")
     ap.add_argument("--selftest", action="store_true", help="Run full one-session self-test on simulated camera (no USB)")
+    ap.add_argument("--allow-local-builds", action="store_true",
+                    help="Explicitly allow locally compiled, ELF/SONAME-verified helpers listed in helper_c2/local_pins.json (default unless --strict-pins is set)")
+    ap.add_argument("--strict-pins", action="store_true",
+                    help="Require exact upstream reference SHA-256 hashes (CUSTOM_PINS) even when helper_c2/local_pins.json is present")
     ap.add_argument("--telemetry", choices=TELEMETRY_CHOICES, default=None,
-                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 19 Wave 25 L36 checks in ONE USB session (writes nothing to camera RAM). "
+                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 22 Wave 27 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--go", action="store_true", help="Send to live camera over USB (non-interactive)")
     return ap
@@ -891,13 +1199,13 @@ def build_plan(args, OG) -> list:
     FRAME_GUIDES_STEP = (37, "frame_guides_c2_v1", CUSTOM_PINS[(37, "frame_guides_c2_v1")], "level3638",
                          "Dual-Aspect Frame Guides, NEON Matte & Master 23-Grid Composition Atlas 0x166 (Wave 15.2): 12 guides + 6 mattes + 23 pro composition grids")
     MLUT_RAM_STEP = (37, "mlut_ram_c2_v1", CUSTOM_PINS[(37, "mlut_ram_c2_v1")], "level3638",
-                     "Zero-Lag 60fps Hardware 3D-MLUT v2 (Wave 19): 5 zero-USB procedural IPSX LUTs + 16-slot volatile mmap pool (0 NAND) + SD import + CK cycle")
+                     "Spectral Hardware 3D-MLUT v4 (Wave 27): 11 pure-integer spectral built-ins (ARRI Reveal 709, Kodak 2383 D65/D55, Fuji 3513DI, CineStill 800T, Tri-X, Mono Clip, Tier-A MLSP) + 16-slot pool (27 native rows)")
     FOCUS_RACK_STEP = (37, "focus_rack_c2_v1", CUSTOM_PINS[(37, "focus_rack_c2_v1")], "level3638",
                        "1:1 Standby Punch-In + Closed-Loop A<->B Focus Rack (Wave 19): lv_armed HUD, Dekker SEQ_CST CAS, live punch sync, 0ms AF guard, 0 Image Jump leak")
     CINEMA_LAB_MP_STEP = (19, "cinema_lab_c2_v1", CUSTOM_PINS[(19, "cinema_lab_c2_v1")], "level1920",
-                          "Dedicated 'Cinema Lab' Hub static tables (Wave 15.2): 0 J-FINE leak, 0 Image Quality/Rec dupe, scr7001_1004 popup, 13 children incl. 23-grid 0x166")
+                          "Dedicated 'Cinema Lab' Hub static tables (Wave 27): 0 J-FINE leak, 0 Image Quality/Rec dupe, scr7001_1004 popup, 26 children (#0..#25 incl. BT Wireless Mic & Motion Lab)")
     CINEMA_LAB_LABEL_STEP = (37, "cinema_lab_label_c2_v1", CUSTOM_PINS[(37, "cinema_lab_label_c2_v1")], "level3638",
-                             "Dedicated 'Cinema Lab' Hub ASLR 13-child pointers & runtime 'Cinema Lab' labelizer (Wave 15.1): activates LAST, hides FIRST")
+                             "Dedicated 'Cinema Lab' Hub ASLR 26-child pointers & runtime 'Cinema Lab' labelizer (Wave 27): activates LAST, hides FIRST")
     FILM_RECIPES_STEP = (37, "film_recipes_c2_v1", CUSTOM_PINS[(37, "film_recipes_c2_v1")], "level3638",
                          "9 Fuji/Leica/Kodak Film Recipes (Wave 15): atomic Roll-before-CL + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off")
     OG_MULTI_CP_NTSC = (16, "og_multi_cp_w15_c2_v1", CUSTOM_PINS[(16, "og_multi_cp_w15_c2_v1")], "level1617",
@@ -924,6 +1232,14 @@ def build_plan(args, OG) -> list:
                                "OPT-IN LAB R&D Wave 24 Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 CinemaScope cpapp (FF 12-bit 50p)")
     GATE3_PAL50_12B_FILE_STEP = (19, "gate3_pal50_12b_file_c2_v1", CUSTOM_PINS[(19, "gate3_pal50_12b_file_c2_v1")], "level1920",
                                  "OPT-IN LAB R&D Wave 24 Gate 3 Mode B PAL 50p 2.40:1 CinemaScope 3840x1600 encoder+MP4 (18 4K 50p PAL profiles)")
+    OG30P_4K_CP_STEP = (16, "og30p_4k_cp_c2_v1", CUSTOM_PINS[(16, "og30p_4k_cp_c2_v1")], "level1617",
+                        "OPT-IN LAB R&D Wave 27 Full-Frame 4K 3:2 Open Gate @29.97p cpapp (11-bit 8L MODE_SEL=0x08 3504x2328, +20.96ms, 0 V-ROI, 0E/0W Oracle)")
+    OG30P_4K_FILE_STEP = (19, "og30p_4k_file_c2_v1", CUSTOM_PINS[(19, "og30p_4k_file_c2_v1")], "level1920",
+                          "OPT-IN LAB R&D Wave 27 Full-Frame 4K 3:2 Open Gate 3840x2560 @29.97p encoder+MP4 (21 exclusive f8==2 profiles, fr==3 ONLY)")
+    SCOPE30P_12B_CP_STEP = (16, "scope30p_12b_cp_c2_v1", CUSTOM_PINS[(16, "scope30p_12b_cp_c2_v1")], "level1617",
+                            "OPT-IN LAB R&D Wave 27 Full-Frame 12-bit Unbinned 4K 2.40:1 CinemaScope @29.97p cpapp (MODE_SEL=0x02 30-blk V-ROI 7008x2880, +12.23ms)")
+    SCOPE30P_12B_FILE_STEP = (19, "scope30p_12b_file_c2_v1", CUSTOM_PINS[(19, "scope30p_12b_file_c2_v1")], "level1920",
+                              "OPT-IN LAB R&D Wave 27 Full-Frame 12-bit 4K 2.40:1 CinemaScope 3840x1600 @29.97p encoder+MP4 (21 exclusive f8==2 profiles, fr==3 ONLY)")
     LAB_PAL50_FF_STEP = (16, "pal50_ff241_lab_c2_v1", CUSTOM_PINS[(16, "pal50_ff241_lab_c2_v1")], "level1617",
                          "OPT-IN LAB R&D Mode B (PAL 50p 95%-FF 2.4:1): 7008x2784 -> 3840x1600, 12-bit dual-core, 19.46 ms, DfeCoreCtrl + Strongly-Ordered fixed")
     LAB_FF60P_STEP = (16, "ff60p_lab_c2_v1", CUSTOM_PINS[(16, "ff60p_lab_c2_v1")], "level1617",
@@ -996,16 +1312,25 @@ def build_plan(args, OG) -> list:
                             "Wave 25 Astro & Macro Lab (Slot #22, 0x0057: >30s CP Bulb Intervalometer + DoF A->B Focus Stacker + 650nm Star HFR Meter, 0 B cave)")
     FILM_FX_LIVE_STEP = (37, "film_fx_live_c2_v1", CUSTOM_PINS[(37, "film_fx_live_c2_v1")], "level3638",
                          "Wave 26 Live Film FX (Slot #23, 0x0110: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0 B cave, DMYL yield)")
+    MOTION_LAB_STEP = (37, "motion_lab_c2_v1", CUSTOM_PINS[(37, "motion_lab_c2_v1")], "level3638",
+                       "Wave 27 Motion Lab (Slot #25, 0x044B: Zero-ND Smooth Reflection NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL, 0 B cave, 0 B CP)")
+    IMOLA_MASTER_STEP = (19, "imola_cinema_master_c2_v1", CUSTOM_PINS[(19, "imola_cinema_master_c2_v1")], "level1920",
+                         "Opt-In Wave 27 Imola2 Hardware Cinema Mastering (av-cam.bin 0x242794 SM_NONE flat 16x16 + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6; 0 B cave, 0 B CP, Wake-Heal safe)")
     IMOLA_TUNE_GRAIN_STEP = (19, "imola_tune_grain_c2_v1", CUSTOM_PINS[(19, "imola_tune_grain_c2_v1")], "level1920",
-                             "Opt-In Wave 25 Imola2 --tune-grain (av-cam.bin VIPT 3-insn patch: HevcSaoMode=0, DbfAlpha=-6, DbfBeta=-6; 0 B cave, Wake-Heal safe)")
+                             "Opt-In Legacy Wave 25 Imola2 --tune-grain (prefer --imola-master for true SM_NONE + SAO=0 + DBF=-6)")
+    AVCAM_BT_AUDIO_STEP = (19, "avcam_bt_audio_c2_v1", CUSTOM_PINS[(19, "avcam_bt_audio_c2_v1")], "level1920",
+                           "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Bluetooth Wireless Mic Bridge (BTAB v1 mailbox @ 0x401000900, fail-safe pass-through, 0 B CP)")
+    BT_MIC_STEP = (37, "bt_mic_c2_v1", CUSTOM_PINS[(37, "bt_mic_c2_v1")], "level3638",
+                   "Opt-In Wave 27 Camera-Side Bluetooth Wireless Mic (Slot #24, 0x0011: BSA SPP RFCOMM + automatic stale-pairing self-heal + 48 KB DMM jitter ring)")
 
     def wave15_cinema_lab_tail():
-        """Exact Wave 26 safe apply order (exact reverse on Put-Back):
-        mlut_ram -> focus_rack -> frame_guides -> scope_osd (v4.1 3-IPC persistent DMM + DMYL) -> xpan CP -> Wake-Heal ->
+        """Exact Wave 27 safe apply order (exact reverse on Put-Back):
+        mlut_ram v4 -> focus_rack -> frame_guides -> scope_osd (v4.1 3-IPC persistent DMM + DMYL) -> xpan CP -> Wake-Heal ->
         xpan UI (Live Film FX peer hook) -> film_rolls (61KB bulk DMA) -> stills_fx -> pixel_shift -> ff60p_menu ->
         Wave 24 AP upgrades (sd_speed_unlock, digital_slate, lcd_d65_cal, precap_timeshift, L19+L37 evf_auto_debounce,
-        opt-in L16+L19+L37 af_spot_custom) -> Wave 25/26 (cinema_textures, astro_macro_lab, film_fx_live, opt-in
-        imola_tune_grain) -> L19 cinema_lab (24 children) -> L37 cinema_lab_label -> L37 film_recipes.
+        opt-in L16+L19+L37 af_spot_custom) -> Wave 25/26/27 (cinema_textures, astro_macro_lab, film_fx_live, motion_lab,
+        opt-in imola_cinema_master / legacy imola_tune_grain, opt-in avcam_bt_audio + bt_mic) ->
+        L19 cinema_lab (26 children) -> L37 cinema_lab_label -> L37 film_recipes.
         """
         out = []
         if not getattr(args, "no_mlut_ram", False):
@@ -1031,7 +1356,7 @@ def build_plan(args, OG) -> list:
         if not getattr(args, "no_pixel_shift", False):
             out.append(PIXEL_SHIFT_STEP)
         if not getattr(args, "no_ff60p", False) and (args.mode in ("multi", "menus-only") or use_ff60p or lab_2a or lab_dual or lab_2d or lab_2d_4336 or lab_2e or lab_2f or lab_base or lab_pal50):
-            if not highfps_scope and not lab_scope120p and not lab_og1080_hfr and not lab_gate3_pal50:
+            if not highfps_scope and not lab_scope120p and not lab_og1080_hfr and not lab_gate3_pal50 and not lab_og30p_4k and not lab_scope30p_12b:
                 out.append(FF60P_MENU_STEP)
         if not getattr(args, "no_sd_unlock", False):
             out.append(SD_SPEED_UNLOCK_STEP)
@@ -1051,8 +1376,14 @@ def build_plan(args, OG) -> list:
             out.append(ASTRO_MACRO_LAB_STEP)
         if not getattr(args, "no_film_fx_live", False):
             out.append(FILM_FX_LIVE_STEP)
-        if getattr(args, "tune_grain", False):
+        if not getattr(args, "no_motion_lab", False):
+            out.append(MOTION_LAB_STEP)
+        if getattr(args, "imola_master", False):
+            out.append(IMOLA_MASTER_STEP)
+        elif getattr(args, "tune_grain", False):
             out.append(IMOLA_TUNE_GRAIN_STEP)
+        if getattr(args, "bt_mic", False):
+            out.extend([AVCAM_BT_AUDIO_STEP, BT_MIC_STEP])
         if not getattr(args, "no_cinema_lab", False):
             out.extend([CINEMA_LAB_MP_STEP, CINEMA_LAB_LABEL_STEP])
         if not getattr(args, "no_film_recipes", False):
@@ -1068,6 +1399,8 @@ def build_plan(args, OG) -> list:
     lab_scope120p = bool(getattr(args, "lab_scope120p", False))
     lab_og1080_hfr = bool(getattr(args, "lab_og1080_hfr", False))
     lab_gate3_pal50 = bool(getattr(args, "lab_gate3_pal50", False))
+    lab_og30p_4k = bool(getattr(args, "lab_og30p_4k", False))
+    lab_scope30p_12b = bool(getattr(args, "lab_scope30p_12b", False))
     lab_pal50   = bool(getattr(args, "lab_pal50_ff", False))
     lab_ff60p   = bool(getattr(args, "lab_ff60p", False))
     lab_2a      = bool(getattr(args, "lab_ff60p_2a", False))
@@ -1101,6 +1434,10 @@ def build_plan(args, OG) -> list:
             steps.append(OG1080_HFR_CP_STEP)
         elif lab_gate3_pal50:
             steps.append(GATE3_PAL50_12B_CP_STEP)
+        elif lab_og30p_4k:
+            steps.append(OG30P_4K_CP_STEP)
+        elif lab_scope30p_12b:
+            steps.append(SCOPE30P_12B_CP_STEP)
         elif use_ff60p:
             steps.append(LAB_FF60P_STEP)
         elif lab_2f:
@@ -1117,15 +1454,19 @@ def build_plan(args, OG) -> list:
             steps.append(LAB_FF60P_2A_STEP)
         elif lab_base or not no_ff60p:
             steps.append(LAB_FF60P_BASE_STEP)
-        if highfps_scope or lab_scope120p or lab_og1080_hfr or lab_gate3_pal50:
+        if highfps_scope or lab_scope120p or lab_og1080_hfr or lab_gate3_pal50 or lab_og30p_4k or lab_scope30p_12b:
             if highfps_scope:
                 steps.append(HIGHFPS_SCOPE_FILE_STEP)
             elif lab_scope120p:
                 steps.append(SCOPE120P_FILE_STEP)
             elif lab_og1080_hfr:
                 steps.append(OG1080_HFR_FILE_STEP)
-            else:
+            elif lab_gate3_pal50:
                 steps.append(GATE3_PAL50_12B_FILE_STEP)
+            elif lab_og30p_4k:
+                steps.append(OG30P_4K_FILE_STEP)
+            else:
+                steps.append(SCOPE30P_12B_FILE_STEP)
             if not args.no_play2560:
                 steps.append(PLAY2560_STEP)
                 steps.append(AVDEC_OG_STEP)
@@ -1409,7 +1750,72 @@ def main():
     args = ap.parse_args()
     validate_cli_args(args)
 
-    ensure_custom_copied()
+    if not _is_valid_upstream(UPSTREAM_ROOT):
+        profile = _recommended_setup_profile(args)
+        py = _py_cmd_hint()
+        mode_flag = f"--mode {args.mode}" + (" --lab-ff60p-2f" if getattr(args, "lab_ff60p_2f", False) else "")
+        _print_preflight_panel(
+            "UPSTREAM USB TRANSPORT REPO (a7cii-open-gate-test) NOT FOUND",
+            [
+                f"Expected upstream checkout at: {UPSTREAM_ROOT}",
+                "Searched: <repo>/a7cii-open-gate-test, <repo>/tools/a7cii-open-gate-test,",
+                "          $A7CII_UPSTREAM_DIR, and $A7CII_MOD_ROOT/a7cii-open-gate-{kit-v1,test}.",
+            ],
+            profile=profile,
+            selftest_cmd=f"{py} -B tools/apply_a7cii_suite.py {mode_flag} --selftest",
+        )
+        raise SystemExit(1)
+
+    # Pre-flight Python runtime dependency check (prevents cryptic ModuleNotFoundError: 'Crypto' / 'usb')
+    import importlib.util as _ilu
+    import subprocess as _sp
+    _has_crypto = bool(_ilu.find_spec("Cryptodome") or _ilu.find_spec("Crypto"))
+    _need_usb = bool(args.go)
+    _has_usb = (not _need_usb) or bool(_ilu.find_spec("usb"))
+    if not (_has_crypto and _has_usb):
+        # Auto-detect project or upstream .venv if user ran system python without activating .venv
+        _repo = _repo_root()
+        _venv_cands = [
+            _repo / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3"),
+            _repo / ".venv" / ("Scripts" if os.name == "nt" else "bin") / "python",
+            UPSTREAM_ROOT / "windows" / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3"),
+            UPSTREAM_ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3"),
+        ]
+        _cur_py = Path(sys.executable).resolve()
+        if not os.environ.get("A7CII_REEXECED_VENV"):
+            for _vp in _venv_cands:
+                if _vp.is_file() and _vp.resolve() != _cur_py:
+                    _chk = _sp.run(
+                        [str(_vp), "-B", "-c",
+                         "import importlib.util as u, sys; "
+                         "ok = bool(u.find_spec('Cryptodome') or u.find_spec('Crypto'))"
+                         + (" and bool(u.find_spec('usb'))" if _need_usb else "")
+                         + "; sys.exit(0 if ok else 1)"],
+                        capture_output=True,
+                    )
+                    if _chk.returncode == 0:
+                        _env = os.environ.copy()
+                        _env["A7CII_REEXECED_VENV"] = "1"
+                        raise SystemExit(_sp.call([str(_vp), "-B", str(Path(__file__).resolve()), *sys.argv[1:]], env=_env))
+        _missing = []
+        if not _has_crypto:
+            _missing.append("pycryptodomex (provides Cryptodome for Sony Service Mode auth)")
+        if not _has_usb:
+            _missing.append("pyusb (required for live --go USB communication)")
+        py = _py_cmd_hint()
+        mode_flag = f"--mode {args.mode}" + (" --lab-ff60p-2f" if getattr(args, "lab_ff60p_2f", False) else "")
+        _print_preflight_panel(
+            "MISSING PYTHON RUNTIME DEPENDENCIES",
+            [
+                f"Active Python interpreter: {sys.executable}",
+                "Missing package(s): " + "; ".join(_missing),
+                f"Install cleanly into local .venv with:  {py} -B tools/setup_workspace.py --install-deps",
+                f"Or into current Python with:            {py} -m pip install pycryptodomex pyusb",
+            ],
+            profile=_recommended_setup_profile(args),
+            selftest_cmd=f"{py} -B tools/apply_a7cii_suite.py {mode_flag} --selftest",
+        )
+        raise SystemExit(1)
 
     sys.path.insert(0, str(KIT_CT6))
     os.chdir(str(KIT_CT6.parents[1]))
@@ -1421,23 +1827,41 @@ def main():
     for k, sha in CUSTOM_PINS.items():
         P.PINS[k] = sha
 
+    strict_pins = bool(getattr(args, "strict_pins", False)) and not bool(getattr(args, "allow_local_builds", False))
+
     if args.telemetry:
         if args.telemetry == "all":
+            family = "PAL" if (args.pal or args.mode in PAL_ONLY_MODES) else "NTSC"
+            t_steps = build_telemetry_plan(family)
+            ensure_custom_copied([(lv, d) for lv, d, *_ in t_steps], args=args)
+            t_steps = _apply_local_pin_overrides(t_steps, P.PINS, strict_pins, args)
+            for lv, d, sha, *_ in t_steps:
+                CUSTOM_PINS[(lv, d)] = sha
             _run_telemetry_all(args, P, OG)
             return
+        ensure_custom_copied([(36, args.telemetry)], args=args)
+        tele_sha = CUSTOM_PINS[(36, args.telemetry)]
+        tele_steps = _apply_local_pin_overrides(
+            [(36, args.telemetry, tele_sha, "level3638", "telemetry")],
+            P.PINS,
+            strict_pins,
+            args,
+        )
+        tele_sha = tele_steps[0][2]
+        P.PINS[(36, args.telemetry)] = tele_sha
         # Level 36 = read-only check of one applied Level 37 block (verdict + dw[] telemetry); writes nothing to camera RAM.
         P.install()
         argv = ["c2_level_run.py"]
         if args.go:
             clear = args.clear_result or OG.last_result_sha()
-            argv += ["--go", "--firmware-shown", P.FIRMWARE, "--library-sha256", CUSTOM_PINS[(36, args.telemetry)]]
+            argv += ["--go", "--firmware-shown", P.FIRMWARE, "--library-sha256", tele_sha]
             if clear:
                 print(f"Passing --clear-result {clear[:16]}...")
                 argv += ["--clear-result", clear.lower()]
         else:
             argv += ["--selftest"] if args.selftest else ["--dry-run"]
         argv += ["--level", "36", "--design", args.telemetry]
-        print(f"Level 36 read-only telemetry: {args.telemetry} [{CUSTOM_PINS[(36, args.telemetry)][:12]}...]")
+        print(f"Level 36 read-only telemetry: {args.telemetry} [{tele_sha[:12]}...]")
         sys.argv = argv
         P.R.main()
         if args.go:
@@ -1449,6 +1873,8 @@ def main():
         return
 
     steps = build_plan(args, OG)
+    ensure_custom_copied([(lv, d) for lv, d, *_ in steps], args=args)
+    steps = _apply_local_pin_overrides(steps, P.PINS, strict_pins, args)
     family = "PAL" if (args.pal or args.mode in PAL_ONLY_MODES) else "NTSC"
     OG.check_libraries(steps)
     banner = lab_rd_banner(args)

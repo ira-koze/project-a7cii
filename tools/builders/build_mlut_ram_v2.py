@@ -12,6 +12,14 @@ STRICT ISOLATION:
 """
 from __future__ import annotations
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import hashlib
 import json
 import os
@@ -24,18 +32,18 @@ from pathlib import Path
 
 import capstone
 
-MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
-STAGE_DIR  = Path(__file__).resolve().parent
+MOD_ROOT   = _paths.MOD_ROOT
+STAGE_DIR  = _paths.work_dir("build_mlut_ram_v2")
 W15_MLUT   = MOD_ROOT / "wave15_staging" / "mlut_usb"
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 
-KIT_CT6    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_HELPER = KIT_CT6 / "helper"
 KIT_PP     = KIT_CT6 / "helper_pp"
-TEST_CT6   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+TEST_CT6   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 C2_RUN     = KIT_CT6 / "c2_level_run.py"
 
 DESIGN      = "mlut_ram_c2_v1"
@@ -407,14 +415,14 @@ pool_hdr_txt, mlut_labels = make_pool_header()
 # 3. Verify 5 Procedural MLUT Math Models & Run Pure-C Host Unit Tests
 # =========================================================================
 def run_color_and_host_tests():
-    out = run([str(PY), "-B", str(STAGE_DIR / "verify_procedural_mluts.py")])
+    out = run([str(PY), "-B", str(_paths.find_file("verify_procedural_mluts.py"))])
     print(out.strip())
 
     # Generate double-precision reference .bin files for all 5 built-ins and run test_mlut_ram_v2.c!
-    sys.path.insert(0, str(STAGE_DIR))
+    sys.path.insert(0, str(_paths.BUILDERS_DIR))
     import verify_procedural_mluts as vp  # noqa: E402
 
-    oracle_dir = W15_MLUT / "oracle"
+    import ipsx_cube_compiler as icc  # noqa: E402
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         ref_fns = (
@@ -430,19 +438,42 @@ def run_color_and_host_tests():
             p.write_bytes(vp.synth_ipsx_direct(fn))
             ref_paths.append(str(p))
 
+        def _write_synth_cube(path: Path, n: int, eval_fn, title: str):
+            rows = [f'TITLE "{title}"', f"LUT_3D_SIZE {n}"]
+            nm1 = float(n - 1)
+            for b in range(n):
+                bf = b / nm1
+                for g in range(n):
+                    gf = g / nm1
+                    for r in range(n):
+                        ro, go, bo = eval_fn(r / nm1, gf, bf)
+                        rows.append(f"{ro:.6f} {go:.6f} {bo:.6f}")
+            path.write_text("\n".join(rows) + "\n", encoding="ascii", newline="\n")
+
+        c33_p = td / "synth_kodak2383_33.cube"
+        _write_synth_cube(c33_p, 33, vp.eval_kodak_2383_d, "SYNTH_2383_33")
+        o33_p = td / "oracle_synth_33.bin"
+        o33_p.write_bytes(icc.compile_cube_file(c33_p)[0])
+
+        c17_p = td / "synth_clean709_17.cube"
+        _write_synth_cube(c17_p, 17, vp.eval_clean_709_d, "SYNTH_709_17")
+        o17_p = td / "oracle_synth_17.bin"
+        o17_p.write_bytes(icc.compile_cube_file(c17_p)[0])
+
+        cfc_p = _paths.find_file("a7cii_FalseColor_SLOG3.cube")
+        ofc_p = td / "oracle_fc_slog3_33.bin"
+        ofc_p.write_bytes(icc.compile_cube_file(cfc_p)[0])
+
         exe = td / ("test_mlut_ram_v2.exe" if os.name == "nt" else "test_mlut_ram_v2")
         run([
             str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-DHOST_TEST", f"-I{STAGE_DIR}", f"-I{STAGE_DIR.parent}", str(STAGE_DIR / "test_mlut_ram_v2.c"), "-o", str(exe),
+            "-DHOST_TEST", f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{STAGE_DIR.parent}", str(_paths.find_file("test_mlut_ram_v2.c")), "-o", str(exe),
         ])
         tout = run([
             str(exe),
-            str(oracle_dir / "test_helios2383_33.cube"),
-            str(oracle_dir / "oracle_helios2383_33.bin"),
-            str(oracle_dir / "test_film17.cube"),
-            str(oracle_dir / "oracle_film17_nl.bin"),
-            str(MOD_ROOT / "a7cii_FalseColor_SLOG3.cube"),
-            str(oracle_dir / "oracle_fc_slog3_33.bin"),
+            str(c33_p), str(o33_p),
+            str(c17_p), str(o17_p),
+            str(cfc_p), str(ofc_p),
         ] + ref_paths)
         print(" ", tout.strip())
 
@@ -564,8 +595,8 @@ pb_s0, pb_ds, pb_ptrs, pb_trees = build_sites()
 # 5. Compile & Capstone-Audit PIC AArch64 Block (0 ADRP, 0 LSE, 0 NVRAM)
 # =========================================================================
 def compile_and_audit_pic_block():
-    abi_src = (STAGE_DIR / "mlut_ram_abi.h").read_text(encoding="utf8")
-    blk_src = (STAGE_DIR / "mlut_ram_block.c").read_text(encoding="utf8")
+    abi_src = (_paths.find_file("mlut_ram_abi.h")).read_text(encoding="utf8")
+    blk_src = (_paths.find_file("mlut_ram_block.c")).read_text(encoding="utf8")
     audit_zero_nvram_text(abi_src, "mlut_ram_abi.h")
     audit_zero_nvram_text(blk_src, "mlut_ram_block.c")
     audit_zero_nvram_text(pool_hdr_txt, "mlut_ram_pool.h")
@@ -574,7 +605,7 @@ def compile_and_audit_pic_block():
         td = Path(td)
         (td / "mlut_ram_abi.h").write_text(abi_src, encoding="utf8", newline="\n")
         (td / "mlut_ram_pool.h").write_text(pool_hdr_txt, encoding="ascii", newline="\n")
-        (td / "ux_toast_bus.h").write_bytes((STAGE_DIR / "ux_toast_bus.h").read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
         (td / "mlut_ram_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "link.ld").write_text(
             "ENTRY(mlut_avail)\nSECTIONS {\n  . = 0;\n"
@@ -588,7 +619,7 @@ def compile_and_audit_pic_block():
             "-fno-jump-tables", "-fno-tree-vectorize",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIE", "-fno-plt",
             "-ffixed-x18", "-ffp-contract=off", "-fno-asynchronous-unwind-tables", "-mno-outline-atomics",
-            "-ffunction-sections", "-Wall", "-Wextra", "-Werror", f"-I{STAGE_DIR}",
+            "-ffunction-sections", "-Wall", "-Wextra", "-Werror", f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "mlut_ram_block.c"), "-o", str(obj)])
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
@@ -715,17 +746,17 @@ def build_levels_36_37_38():
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
-        f"-I{STAGE_DIR}",
+        f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
     ]
 
-    audit_zero_nvram_text((STAGE_DIR / "mlut_ram_loader.c").read_text(encoding="utf8"), "mlut_ram_loader.c")
+    audit_zero_nvram_text((_paths.find_file("mlut_ram_loader.c")).read_text(encoding="utf8"), "mlut_ram_loader.c")
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
     shas = {}
     for lv in (36, 37, 38):
         out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
         extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="expected_pb_{DESIGN}.h"'] + extra +
-            [str(STAGE_DIR / "mlut_ram_loader.c"), "-o", str(out_so)])
+            [str(_paths.find_file("mlut_ram_loader.c")), "-o", str(out_so)])
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
         assert len(data) <= 65520, f"{out_so.name} exceeds 65,520 B limit ({len(data)} B)!"
@@ -799,7 +830,7 @@ shas = build_levels_36_37_38()
 
 
 def build_usb_uploader_template():
-    src_p = STAGE_DIR / "mlut_usb_uploader.c"
+    src_p = _paths.find_file("mlut_usb_uploader.c")
     audit_zero_nvram_text(src_p.read_text(encoding="utf8"), "mlut_usb_uploader.c")
     out_so = STAGE_DIR / "libJit_mlut_usb_template.so"
     cc_so = [
@@ -808,7 +839,7 @@ def build_usb_uploader_template():
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
-        f"-I{STAGE_DIR}",
+        f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
     ]
     run(cc_so + [str(src_p), "-o", str(out_so)])
     data = out_so.read_bytes()
@@ -897,6 +928,9 @@ audit_collisions()
 # 8. Run c2_level_run --selftest across L36/37/38
 # =========================================================================
 def run_selftests():
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     sys.path.insert(0, str(TEST_CT6.parent / "CT1_usb_first_contact"))
     sys.path.insert(0, str(TEST_CT6))
     import c2_level_run as c2  # noqa: E402

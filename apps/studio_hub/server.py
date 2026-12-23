@@ -38,6 +38,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_JSON_BODY_BYTES = 32 * 1024
 MAX_CUBE_BODY_BYTES = 4 * 1024 * 1024
+MAX_DOCTOR_BODY_BYTES = 2 * 1024 * 1024
+MAX_DOCTOR_FILES = 32
 MAX_LOG_LINES = 800
 MAX_JOB_HISTORY = 48
 MAX_SSE_SUBSCRIBERS = 16
@@ -46,6 +48,34 @@ JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 _FROZEN_ROOT = Path(getattr(sys, "_MEIPASS", HERE))
 STATIC_DIR = (_FROZEN_ROOT / "static") if (_FROZEN_ROOT / "static").is_dir() else (HERE / "static")
+
+
+def _load_forensics_module() -> Any | None:
+    """Import tools/forensics_analyzer.py (repo checkout or PyInstaller bundle)."""
+    candidates = [
+        _FROZEN_ROOT / "tools",
+        _FROZEN_ROOT,
+        HERE.parent.parent / "tools",
+    ]
+    for cand in candidates:
+        if (cand / "forensics_analyzer.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            import forensics_analyzer as FA  # type: ignore[import-not-found]
+            return FA
+    return None
+
+
+def _load_lut_lab_module() -> Any | None:
+    """Import apps/studio_hub/lut_lab_api.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if cand.is_dir() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+    try:
+        import lut_lab_api as LLA  # type: ignore[import-not-found]
+        return LLA
+    except Exception:
+        return None
 
 
 class TooManySubscribersError(Exception):
@@ -383,6 +413,7 @@ class StudioHubRuntime:
                 "screen_grabber_available": bool(grab_path and grab_path.is_file()),
                 "wake_heal_cli_native": M.script_supports_flag(suite_path, "--no-wake-heal"),
             },
+            "workspace": M.inspect_workspace_readiness(self.tools),
             "active_job_id": active_id if (active_job and active_job.status == "running") else None,
             "driver_guide": M.platform_driver_notice(),
         }
@@ -534,9 +565,32 @@ class StudioHubRuntime:
             "putback_selftest",
             "screen_grab",
             "screen_grab_selftest",
+            "workspace_check",
+            "workspace_install_deps",
         }
         if kind not in allowed_kinds:
             return HTTPStatus.BAD_REQUEST, {"error": f"Unknown job kind '{kind}'."}
+
+        if kind in ("workspace_check", "workspace_install_deps"):
+            profile = str(body.get("profile") or "flagship")
+            if profile not in ("shutter-only", "menus-only", "flagship", "all"):
+                profile = "flagship"
+            setup_args = (
+                ["--check", "--profile", profile]
+                if kind == "workspace_check"
+                else ["--install-deps"]
+            )
+            cli_preview = ["setup_workspace.py", *setup_args]
+            return self._spawn_job(
+                kind=kind,
+                title=f"Workspace Diagnostics ({profile})" if kind == "workspace_check" else "Install Local Python Build Dependencies",
+                mode=profile,
+                family="SETUP",
+                cli_preview=cli_preview,
+                total_steps=4,
+                warnings=[],
+                worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
+            )
 
         raw_cfg = body.get("config") if isinstance(body.get("config"), dict) else {}
         cfg_payload = dict(raw_cfg)
@@ -586,7 +640,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=20,
+                total_steps=22,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -609,6 +663,94 @@ class StudioHubRuntime:
             warnings=warnings,
             worker_fn=lambda job: self._exec_suite(job, cli_preview, cfg),
         )
+
+    def _exec_workspace_setup(self, job: JobState, setup_args: list[str]) -> tuple[int, str | None]:
+        if self.custom_runner is not None:
+            return self.custom_runner("workspace", setup_args, job), None
+        setup_script = self.tools.get("setup_script")
+        if setup_script is None or not setup_script.is_file():
+            job.emit_line("FAIL  tools/setup_workspace.py not found next to Studio Hub. Set A7CII_MOD_ROOT to your local clone.")
+            return 1, None
+        cmd = [sys.executable, "-B", str(setup_script), *setup_args]
+        rc = self._run_subprocess(cmd, cwd=setup_script.parent.parent, job=job)
+        return rc, None
+
+    def _collect_doctor_inputs(self, body: dict[str, Any]) -> tuple[list[tuple[str, str]] | None, str | None, int]:
+        if not isinstance(body, dict):
+            return None, "JSON object expected.", int(HTTPStatus.BAD_REQUEST)
+        items: list[tuple[str, str]] = []
+        raw_files = body.get("files")
+        if raw_files is not None:
+            if not isinstance(raw_files, list) or len(raw_files) > MAX_DOCTOR_FILES:
+                return None, f"Field 'files' must be a list of at most {MAX_DOCTOR_FILES} entries.", int(HTTPStatus.BAD_REQUEST)
+            for idx, entry in enumerate(raw_files):
+                if not isinstance(entry, dict):
+                    return None, f"files[{idx}] must be an object.", int(HTTPStatus.BAD_REQUEST)
+                name = Path(str(entry.get("name") or f"upload_{idx}.txt")).name[:120]
+                content = entry.get("content")
+                if not isinstance(content, str):
+                    return None, f"files[{idx}].content must be a string.", int(HTTPStatus.BAD_REQUEST)
+                items.append((name, content))
+
+        pasted = body.get("pasted_text")
+        if pasted is not None:
+            if not isinstance(pasted, str):
+                return None, "Field 'pasted_text' must be a string.", int(HTTPStatus.BAD_REQUEST)
+            if pasted.strip():
+                items.append(("pasted_log.txt", pasted))
+
+        job_id = body.get("job_id")
+        if job_id is not None and str(job_id).strip():
+            jid = str(job_id).strip()
+            if not JOB_ID_RE.match(jid):
+                return None, "Invalid job_id format.", int(HTTPStatus.BAD_REQUEST)
+            job = self.get_job(jid)
+            if job is None:
+                return None, "Referenced job_id not found.", int(HTTPStatus.NOT_FOUND)
+            snap = job.snapshot()
+            if snap["lines"]:
+                items.append((f"studio_hub_job_{jid}.log", "\n".join(snap["lines"])))
+
+        if not items:
+            return None, "Provide at least one file, pasted_text, or job_id with log lines.", int(HTTPStatus.BAD_REQUEST)
+        return items, None, int(HTTPStatus.OK)
+
+    def doctor_analyze_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        FA = _load_forensics_module()
+        if FA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Forensics analyzer module not installed."}
+        items, err, code = self._collect_doctor_inputs(body)
+        if err or items is None:
+            return code, {"error": err}
+        report = FA.analyze_inputs(items, redact=True)
+        report["human_report"] = FA.format_human_report(report)
+        return HTTPStatus.OK, report
+
+    def doctor_export_bundle_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        FA = _load_forensics_module()
+        if FA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Forensics analyzer module not installed."}
+        items, err, code = self._collect_doctor_inputs(body)
+        if err or items is None:
+            return code, {"error": err}
+        bundle = FA.build_safe_issue_bundle(items, include_excerpts=True)
+        return HTTPStatus.OK, {
+            "bundle": bundle,
+            "markdown": FA.format_markdown_issue_bundle(bundle),
+            "redaction": bundle["redaction"],
+        }
+
+    def lut_lab_recipes_payload(self) -> tuple[int, dict[str, Any]]:
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Spectral LUT Lab module not installed."}
+        return HTTPStatus.OK, LLA.recipes_payload()
+
+    def lut_lab_generate_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Spectral LUT Lab module not installed."}
+        return LLA.generate_lut_payload(body)
 
     def _exec_suite(self, job: JobState, argv: list[str], cfg: M.SuiteConfig) -> tuple[int, str | None]:
         if self.custom_runner is not None:
@@ -976,8 +1118,19 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
                     return
 
-            if path == "/api/status":
+            if path == "/lut_lab_panel.js":
+                js_file = STATIC_DIR / "lut_lab_panel.js"
+                if js_file.is_file():
+                    self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_file.read_bytes())
+                    return
+
+            if path in ("/api/status", "/api/state"):
                 self._send_json(HTTPStatus.OK, runtime.status_payload())
+                return
+
+            if path in ("/api/lut-lab/recipes", "/api/luts/recipes"):
+                status, data = runtime.lut_lab_recipes_payload()
+                self._send_json(status, data)
                 return
 
             if path == "/api/presets":
@@ -1102,6 +1255,41 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     return
                 cancelled = job.request_cancel()
                 self._send_json(HTTPStatus.OK, {"job_id": job_id, "cancelled": cancelled})
+                return
+
+            if path in ("/api/lut-lab/generate", "/api/luts/generate"):
+                if not _is_loopback_origin(self.headers.get("Origin")):
+                    self._drain_request_body()
+                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.lut_lab_generate_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/doctor/analyze":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_DOCTOR_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.doctor_analyze_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/doctor/export-bundle":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_DOCTOR_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.doctor_export_bundle_payload(body)
+                self._send_json(status, data)
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found."})

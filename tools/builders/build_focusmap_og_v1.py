@@ -21,6 +21,14 @@ Binary Root Cause (100% Proven in Ver. 2.01 cpapp-b.bin):
     while keeping AFMAP buffer slicing (`[r5+0x90..0x96]`) 100% unchanged and strictly shrinking the
     Q24 inverse step ratios `[r5+0xbc]` & `[r5+0xcc]` (0 AFMAP / PRC / FM / WorkBuf OOB across all modes!).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import re
@@ -36,32 +44,24 @@ import sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+DEV          = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 LIBSENCORE_P = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
-KIT_DESIGNS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-HELPER       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+KIT_DESIGNS  = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 DESIGN   = "focusmap_og_c2_v1"
 CP_BASE  = 0x00108000
@@ -208,7 +208,7 @@ def main():
 
     # 2. Compile & run Real-Binary Thumb-2 Execution & Zero-OOB Simulator (test_focusmap_og_v1.c)
     with tempfile.TemporaryDirectory() as td:
-        exe = Path(td) / "test_focusmap_og_v1.exe"
+        exe = _paths.host_exe(Path(td) / "test_focusmap_og_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              str(TESTS / "test_focusmap_og_v1.c"), "-o", str(exe)])
         print(run([str(exe), str(CPAPP_P)]).strip())

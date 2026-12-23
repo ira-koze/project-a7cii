@@ -29,18 +29,26 @@ Strict verification performed on every build:
   - Compiled L19/L20 .so <= 65520 B, mirrored to helper_c2 & kit-v1/helper_c2
   - Full inline cross-step collision, guard-clash, and .rela.dyn overlap audit across 4K/5.7K/6.9K profiles!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, os, re, shutil, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
-STAGE_DIR = Path(__file__).resolve().parent
-MOD_ROOT  = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
-PY        = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-LIBMPR    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+STAGE_DIR = _paths.work_dir("build_play57proxy_v2")
+MOD_ROOT  = _paths.MOD_ROOT
+PY        = _paths.PY
+LIBMPR    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
 # STRICT ISOLATION: HELPER & KIT_H are READ-ONLY ONLY! ALL outputs are written strictly inside STAGE_DIR!
-HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 
 mpr = LIBMPR.read_bytes()
 av  = AVCAM.read_bytes()
@@ -223,7 +231,7 @@ def compile_mp_so(design: str):
     cave2_bin = (STAGE_DIR / "play57proxy_v2_reopen.bin").read_bytes()
     for lv in (19, 20):
         out_so = STAGE_DIR / f"libJit_c2_level{lv}_{design}.so"
-        run(cc_so + [f"-DLEVEL={lv}", "-I" + str(STAGE_DIR), "-I" + str(HELPER),
+        run(cc_so + [f"-DLEVEL={lv}", "-I" + str(STAGE_DIR), "-I" + str(_paths.SRC_DIR), "-I" + str(_paths.WORK_ROOT), "-I" + str(HELPER),
                      f'-DMP_H="{hdr_p.as_posix()}"',
                      "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck.c"), "-o", str(out_so)], cwd=STAGE_DIR)
         data = out_so.read_bytes()
@@ -973,9 +981,9 @@ def simulate_aarch64_cave(code: bytes, base_va: int, syms: dict, code2: bytes = 
 
 def build_play57proxy_v2():
     print("\n================ Step 0: Host C Unit Tests (test_play57proxy_v2.c) ================")
-    host_exe = STAGE_DIR / "_test_play57proxy_v2_tmp.exe"
-    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-O2", "-Wall", "-Wextra", "-Werror",
-         str(STAGE_DIR / "play57proxy_v2.c"), str(STAGE_DIR / "test_play57proxy_v2.c"), "-o", str(host_exe)])
+    host_exe = _paths.host_exe(STAGE_DIR / "_test_play57proxy_v2_tmp.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{_paths.SRC_DIR}", f"-I{STAGE_DIR}",
+         str(_paths.find_file("play57proxy_v2.c")), str(_paths.find_file("test_play57proxy_v2.c")), "-o", str(host_exe)])
     try:
         print(run([str(host_exe)]).strip())
     finally:
@@ -989,9 +997,9 @@ def build_play57proxy_v2():
     bin_f = STAGE_DIR / "play57proxy_v2.bin"
 
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
-         "-c", str(STAGE_DIR / "play57proxy_v2_tramp.S"), "-o", str(obj_s)])
+         "-c", str(_paths.find_file("play57proxy_v2_tramp.S")), "-o", str(obj_s)])
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
-         f"-Wl,-T,{STAGE_DIR / 'play57proxy_v2.ld'}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
+         f"-Wl,-T,{_paths.find_file("play57proxy_v2.ld")}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(obj_s), "-o", str(elf_f)])
     run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_f), str(bin_f)])
 
@@ -1041,11 +1049,11 @@ def build_play57proxy_v2():
     elf2_f = STAGE_DIR / "play57proxy_v2_reopen.elf"
     bin2_f = STAGE_DIR / "play57proxy_v2_reopen.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
-         "-c", str(STAGE_DIR / "play57proxy_v2_reopen.S"), "-o", str(obj2_s)])
+         "-c", str(_paths.find_file("play57proxy_v2_reopen.S")), "-o", str(obj2_s)])
     assert syms["mpr_publish_pb_aspect"] == 0x2e4ac0 and syms["mp4_probe_video"] == 0x2e4c80, \
         f"Update Cave 1 PROVIDE in play57proxy_v2_reopen.ld: pub=0x{syms['mpr_publish_pb_aspect']:x}, probe=0x{syms['mp4_probe_video']:x}"
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
-         f"-Wl,-T,{STAGE_DIR / 'play57proxy_v2_reopen.ld'}",
+         f"-Wl,-T,{_paths.find_file("play57proxy_v2_reopen.ld")}",
          "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(obj2_s), "-o", str(elf2_f)])
     run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf2_f), str(bin2_f)])

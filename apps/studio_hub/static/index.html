@@ -60,7 +60,7 @@
 
       <div class="sidebar-foot">
         <span class="sidebar-ram-note">0 NAND · Volatile RAM</span>
-        <span class="sidebar-ver">v26.0</span>
+        <span class="sidebar-ver">v27.0</span>
       </div>
     </aside>
 
@@ -97,8 +97,35 @@
           <div class="install-wrap">
             <div class="view-header">
               <h1 class="view-title">Install Suite</h1>
-              <p class="view-sub" id="install-subtitle">NTSC · 50 volatile RAM steps · ~45s</p>
+              <p class="view-sub" id="install-subtitle">NTSC · 51 volatile RAM steps · ~46s</p>
             </div>
+
+            <!-- First-Run Workspace Setup Card (auto-hidden once local helpers are built) -->
+            <section id="workspace-setup-card" class="surface-card setup-banner hidden" aria-live="polite">
+              <div class="surface-row">
+                <div class="row-copy">
+                  <div class="row-title-line">
+                    <span class="row-title">First-Time Workspace Setup Required</span>
+                    <span class="status-tag warn" id="ws-status-badge">Setup Needed</span>
+                  </div>
+                  <p class="row-desc">
+                    Project a7C II is clean-room: Sony Ver. 2.01 firmware and compiled <code>.so</code> helpers are not bundled on GitHub.
+                    Build them once offline from your official Sony Ver. 2.01 <code>BODYDATA.DAT</code> (~60s).
+                  </p>
+                  <ul class="setup-checklist" id="ws-checklist">
+                    <li id="ws-chk-upstream">Upstream USB transport (<code>a7cii-open-gate-test</code>)</li>
+                    <li id="ws-chk-fw">Official Sony Ver. 2.01 firmware unpacked locally</li>
+                    <li id="ws-chk-helpers">Compiled local <code>helper_c2/*.so</code> modules</li>
+                  </ul>
+                  <pre class="cli-snippet" id="ws-cli-snippet"></pre>
+                </div>
+                <div class="setup-actions">
+                  <button type="button" id="btn-ws-install-deps" class="btn-secondary btn-sm">Install Build Deps</button>
+                  <button type="button" id="btn-ws-check" class="btn-secondary btn-sm">Run Diagnostics</button>
+                  <button type="button" id="btn-ws-copy" class="btn-primary btn-sm">Copy Setup Command</button>
+                </div>
+              </div>
+            </section>
 
             <!-- 3-Card Preset Selector -->
             <div class="section-block">
@@ -140,12 +167,12 @@
                 <div id="preflight-hints" class="preflight-list"></div>
               </div>
 
-              <!-- Collapsed-by-Default Customize Modules (34) Disclosure -->
+              <!-- Collapsed-by-Default Customize Modules (35) Disclosure -->
               <div class="surface-row customize-row">
                 <button type="button" id="customize-toggle" class="disclosure-trigger" aria-expanded="false" aria-controls="customize-drawer">
                   <span class="disclosure-label">
                     <span>Customize modules</span>
-                    <span id="customize-count" class="muted-count">(34)</span>
+                    <span id="customize-count" class="muted-count">(35)</span>
                   </span>
                   <span class="disclosure-chev" aria-hidden="true">›</span>
                 </button>
@@ -203,11 +230,25 @@
                           <span class="check-sub">Opt-in CP + Reticle · uses --no-wake-heal</span>
                         </span>
                       </label>
+                      <label class="check-row" for="opt-imola-master">
+                        <input type="checkbox" id="opt-imola-master" />
+                        <span>
+                          <strong class="check-label">Imola2 --imola-master (Cinema Mastering)</strong>
+                          <span class="check-sub">SM_NONE flat 16×16 quant (HEVC+AVC) + SAO off + DBF -6 · Wake-Heal safe</span>
+                        </span>
+                      </label>
+                      <label class="check-row" for="opt-bt-mic">
+                        <input type="checkbox" id="opt-bt-mic" />
+                        <span>
+                          <strong class="check-label">Camera-Side BT Wireless Mic (--bt-mic)</strong>
+                          <span class="check-sub">48 kHz LPCM av-cam bridge + Cinema Lab Slot #24 · fail-safe stock mic</span>
+                        </span>
+                      </label>
                       <label class="check-row" for="opt-tune-grain">
                         <input type="checkbox" id="opt-tune-grain" />
                         <span>
-                          <strong class="check-label">Imola2 --tune-grain (HEVC Texture)</strong>
-                          <span class="check-sub">SAO off &amp; DBF -6 in av-cam.bin · Wake-Heal safe</span>
+                          <strong class="check-label">Legacy --tune-grain (HEVC Texture Only)</strong>
+                          <span class="check-sub">SAO off &amp; DBF -6 (superseded by --imola-master above) · Wake-Heal safe</span>
                         </span>
                       </label>
                     </div>
@@ -247,7 +288,7 @@
               <div class="job-strip-top">
                 <span id="install-job-label" class="job-strip-label">Running check…</span>
                 <div class="job-strip-right">
-                  <span id="install-job-counter" class="mono-quiet tabular">0 / 50</span>
+                  <span id="install-job-counter" class="mono-quiet tabular">0 / 51</span>
                   <button type="button" id="install-job-cancel" class="link-btn danger hidden">Cancel</button>
                   <button type="button" id="install-job-openlog" class="link-btn">View log →</button>
                 </div>
@@ -353,6 +394,9 @@
               </div>
             </div>
 
+            <!-- Spectral Print-Film LUT Lab Mount (Wave 27) -->
+            <div id="lut-lab-mount"></div>
+
             <!-- Companion Audio Tool Pointer -->
             <div class="surface-card padded-card">
               <div class="card-head">
@@ -381,7 +425,7 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title">Read-Only Telemetry</h3>
-                  <p class="card-sub">Inspect all 20 active L36 camera modules with zero RAM or flash writes.</p>
+                  <p class="card-sub">Inspect all 22 active L36 camera modules with zero RAM or flash writes.</p>
                 </div>
                 <div class="head-actions">
                   <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
@@ -390,6 +434,50 @@
               </div>
               <div id="telemetry-table-wrap" class="tele-wrap">
                 <p class="empty-hint">Run a read-only check to inspect live module verdicts.</p>
+              </div>
+            </div>
+
+            <!-- Forensics Doctor (12+ Real Failure Signatures + Zero-PII Issue Bundle) -->
+            <div class="surface-card padded-card" id="doctor-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Forensics Doctor</h3>
+                  <p class="card-sub">Diagnose readcheck dumps, AVCAM_ULOG crashes, telemetry logs, and SD slate sidecars — zero PII leaves your machine.</p>
+                </div>
+                <div class="head-actions">
+                  <span id="doctor-status-chip" class="status-tag neutral">Ready</span>
+                  <button type="button" id="doctor-analyze-job-btn" class="btn-secondary btn-sm" disabled>Analyze Latest Session</button>
+                </div>
+              </div>
+
+              <div id="doctor-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop diagnostic logs or click to browse">
+                <input type="file" id="doctor-file-input" multiple accept=".txt,.log,.json,.ulog" hidden />
+                <p class="dropzone-title">Drop camera logs, <code>readcheck_result.txt</code>, <code>AVCAM_ULOG</code>, or <code>_SLATE.JSON</code></p>
+                <p class="dropzone-sub">Detects 12+ real failure signatures · strips serials &amp; user paths automatically</p>
+                <div class="dropzone-actions">
+                  <button type="button" id="doctor-browse-btn" class="btn-secondary btn-sm">Browse files</button>
+                  <button type="button" id="doctor-paste-toggle" class="btn-ghost btn-sm">Paste log text</button>
+                </div>
+              </div>
+
+              <div id="doctor-paste-wrap" class="doctor-paste hidden">
+                <textarea id="doctor-paste-input" class="doctor-textarea" rows="5" placeholder="Paste dump_wave10_telemetry.py output, readcheck text, or console logs..."></textarea>
+                <div class="card-actions">
+                  <button type="button" id="doctor-run-paste-btn" class="btn-primary btn-sm">Run Diagnosis</button>
+                </div>
+              </div>
+
+              <div id="doctor-results" class="doctor-results hidden" aria-live="polite">
+                <div class="doctor-summary-bar">
+                  <span id="doctor-counts-text" class="mono-quiet"></span>
+                  <span id="doctor-redact-pill" class="mono-quiet"></span>
+                </div>
+                <div id="doctor-findings-list" class="doctor-findings"></div>
+                <div class="card-actions">
+                  <button type="button" id="doctor-copy-md-btn" class="btn-secondary btn-sm">Copy Safe GitHub Issue Report</button>
+                  <button type="button" id="doctor-download-json-btn" class="btn-ghost btn-sm">Download Redacted JSON</button>
+                  <button type="button" id="doctor-clear-btn" class="btn-ghost btn-sm">Clear</button>
+                </div>
               </div>
             </div>
 
@@ -402,7 +490,7 @@
                 </div>
                 <div class="head-actions">
                   <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                  <span id="progress-counter" class="mono-quiet tabular">0 / 50</span>
+                  <span id="progress-counter" class="mono-quiet tabular">0 / 51</span>
                   <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                   <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                   <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -440,7 +528,7 @@
               <details class="step-accordion" id="step-accordion">
                 <summary class="step-summary">
                   <span>Inspect ordered step plan</span>
-                  <span id="step-accordion-count" class="mono-quiet">50 steps</span>
+                  <span id="step-accordion-count" class="mono-quiet">51 steps</span>
                 </summary>
                 <ol id="step-list" class="step-list"></ol>
               </details>
@@ -549,7 +637,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 50</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 51</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>
@@ -568,6 +656,7 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="/lut_lab_panel.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

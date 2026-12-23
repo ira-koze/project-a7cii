@@ -22,6 +22,14 @@ STACKING GUARANTEES:
   - Works on BOTH 4K 3:2 Open Gate (3840x2560) AND Stock 4K 16:9 (3840x2160)!
   - Mutually exclusive with ogfile57_*/ogfile69_* (which already boost 24p/25p to 300M).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import re
 import shutil
@@ -31,14 +39,14 @@ import os
 import sys
 from pathlib import Path
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-LIBMPR = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2_TEST = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-HELPER_C2_KIT = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+LIBMPR = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2_TEST = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+HELPER_C2_KIT = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 DESIGN = "bitrate_4k_pro_c2_v1"
 MP_AV_FIRST = 0x3A9000
@@ -168,8 +176,6 @@ SITE_RE = re.compile(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,")
 CORESIDENT_AV_PEERS = [
     "ogfile2560_safe_c2_v3",
     "ogfile2560_safe_pal_c2_v3",
-    "og_multi_file_c2_v1",
-    "og_multi_file_pal_c2_v1",
     "play2560_c2_v2",
     "play57proxy_c2_v2",
     "avdec_og_c2_v2",
@@ -229,10 +235,10 @@ hdr_text = "\n".join(lines) + "\n"
 print(f"Wrote expected_mp_{DESIGN}.h to BOTH helper/ dirs (mp_av={len(av_guards)+len(av_writes)}, mp_lm=1 guard, MP_MAX={mp_max})")
 
 # 6. Compile & Run Host C Unit Tests (-O2 -Wall -Wextra -Werror)
-test_exe = MOD_ROOT / "test_bitrate_4k_pro_v1.exe"
+test_exe = _paths.host_exe((_paths.work_dir("build_bitrate_4k_pro_v1") / "test_bitrate_4k_pro_v1.exe"))
 run([
     str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-    f"-I{HELPER}", str(MOD_ROOT / "test_bitrate_4k_pro_v1.c"), "-o", str(test_exe),
+    f"-I{HELPER}", str(_paths.find_file("test_bitrate_4k_pro_v1.c")), "-o", str(test_exe),
 ])
 print(run([str(test_exe)]).strip())
 test_exe.unlink(missing_ok=True)
@@ -253,7 +259,7 @@ for lv in (19, 20):
         f"-DLEVEL={lv}", f'-DMP_H="expected_mp_{DESIGN}.h"',
         "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_test),
     ], cwd=HELPER)
-    shutil.copy2(out_test, out_kit)
+    _paths.safe_copy2(out_test, out_kit)
     d1, d2 = out_test.read_bytes(), out_kit.read_bytes()
     assert d1 == d2, f"Dual-deploy mismatch for {fname}"
     assert len(d1) <= 65520, f"Oversize .so: {len(d1)} B"

@@ -1,3 +1,11 @@
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os
 """Build & compile battery_ui_c2_v1 (Third-Party Battery % Display Restore + Caution Nag Suppression)
 for Sony ILCE-7CM2 (a7C II, Ver. 2.01).
@@ -34,14 +42,14 @@ import hashlib, shutil, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
-MOD_ROOT  = Path(os.environ.get("A7CII_MOD_ROOT", Path(__file__).resolve().parent))
-PY        = os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"))
-APPFW     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT  = _paths.MOD_ROOT
+PY        = _paths.PY
+APPFW     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 elf = AppElf(APPFW)
@@ -198,6 +206,6 @@ for lv in (19, 20):
     raw = out_so.read_bytes()
     assert len(raw) <= 65520
     sha = hashlib.sha256(raw).hexdigest()
-    shutil.copy2(out_so, KIT_C2 / out_so.name)
+    _paths.safe_copy2(out_so, KIT_C2 / out_so.name)
     print(f"BUILT {out_so.name}: {len(raw)} bytes (limit 65520), SHA256={sha}")
 print("BATTERY_UI_C2_V1 BUILD + TESTS PASSED!")

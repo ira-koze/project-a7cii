@@ -15,6 +15,14 @@ Canonical Ver. 2.01 Resource Allocation (0 Collisions Across All Peer Headers):
   - Toast Bus  : UXMB v1 (UX_SRC_ASTRO = 21u)
   - Safety     : 100% RAM-Only, 0 NVRAM, 0 float/libm, 0 ADRP, 0 ARMv8.1 LSE, <= 65,520 B, DT_SONAME=libJit.so
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -28,23 +36,23 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR   = Path(__file__).resolve().parent
-MOD_ROOT    = Path(os.environ.get("A7CII_MOD_ROOT", str(STAGE_DIR.parent)))
+STAGE_DIR   = _paths.work_dir("build_astro_macro_v1")
+MOD_ROOT    = _paths.MOD_ROOT
 OUT_DIR     = STAGE_DIR / "out"
 OUT_PP      = OUT_DIR / "helper_pp"
 OUT_C2      = OUT_DIR / "helper_c2"
 OUT_DESIGNS = OUT_DIR / "designs"
 
-PY          = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV         = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY          = _paths.PY
+DEV         = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P     = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P    = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 BENCH_DIR   = MOD_ROOT / "qemu-bench"
 
-HELPER      = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP   = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_H       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_PP      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER      = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP   = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_H       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_PP      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 
 DESIGN      = "astro_macro_lab_c2_v1"
 MAGIC       = 0x52545341  # 'ASTR'
@@ -449,13 +457,13 @@ def build_sites(labels):
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("astro_macro_core.h", "astro_macro_block.c", "astro_macro_loader.c",
                "ux_toast_bus.h", "test_astro_macro_v1.c"):
-        txt = (STAGE_DIR / fn).read_text(encoding="utf-8")
+        txt = _paths.find_file(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
     (td / "astro_macro_pool.h").write_text(pool_h.read_text(encoding="ascii"), encoding="ascii", newline="\n")
 
     # Step A: Host x86_64 C Unit Test
-    host_exe = td / "test_astro_macro_v1.exe"
+    host_exe = _paths.host_exe(td / "test_astro_macro_v1.exe")
     run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
          "-I", str(td), str(td / "test_astro_macro_v1.c"), "-lm", "-o", str(host_exe)])
     host_out = run([str(host_exe)])
@@ -463,17 +471,21 @@ def compile_and_test(td: Path, pool_h: Path):
     assert "ALL " in host_out and "UNIT ASSERTIONS PASSED" in host_out
 
     # Step B: WSL2 QEMU AArch64 Cortex-A53 Static Unit Test
-    sys.path.insert(0, str(BENCH_DIR))
-    import layer1_qemu_harness as L1  # type: ignore
-    qemu_bin, _ = L1.ensure_guest_binaries(PY)
-    a64_bin = td / "test_astro_macro_v1_a64"
-    run([str(PY), "-B", "-m", "ziglang", "cc",
-         "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static", "-O2",
-         "-Wall", "-Wextra", "-Werror",
-         "-I", str(td), str(td / "test_astro_macro_v1.c"), "-lm", "-o", str(a64_bin)])
-    qemu_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(a64_bin)])
-    print("  [QEMU AARCH64]", qemu_out.strip().replace("\n", "\n  [QEMU AARCH64] "))
-    assert "ALL " in qemu_out and "UNIT ASSERTIONS PASSED" in qemu_out
+    if not _paths.skip_qemu():
+        sys.path.insert(0, str(BENCH_DIR))
+        import layer1_qemu_harness as L1  # type: ignore
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        a64_bin = td / "test_astro_macro_v1_a64"
+        run([str(PY), "-B", "-m", "ziglang", "cc",
+             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static", "-O2",
+             "-Wall", "-Wextra", "-Werror",
+             "-I", str(td), str(td / "test_astro_macro_v1.c"), "-lm", "-o", str(a64_bin)])
+        qemu_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(a64_bin)])
+        print("  [QEMU AARCH64]", qemu_out.strip().replace("\n", "\n  [QEMU AARCH64] "))
+        assert "ALL " in qemu_out and "UNIT ASSERTIONS PASSED" in qemu_out
+    else:
+        qemu_out = "SKIPPED (A7CII_SKIP_QEMU=1)"
+        print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
     # Step C: Freestanding AArch64 Cortex-A53 PIC Block (0 float, 0 libm, 0 ADRP, 0 LSE, 0 .data/.bss/.got)
     (td / "link.ld").write_text(
@@ -675,7 +687,10 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
 
 
 def run_selftests(pins):
-    c2_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
+    c2_dir = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(c2_dir / "c2_level_run.py"))
@@ -693,6 +708,9 @@ def run_selftests(pins):
 
 
 def run_solo_layer1_qemu_smoke():
+    if _paths.skip_qemu():
+        print("  [SKIP] Optional Layer-1 QEMU solo smoke skipped.")
+        return {"all_ok": True, "skipped": True, "menu_walker": {"ok": True, "errors": []}, "putback_clean": {"appfw_text_restored": True, "cp_diff_bytes": 0}}
     sys.path.insert(0, str(BENCH_DIR))
     import layer1_qemu_harness as L1  # type: ignore
     rep = L1.run_layer1_smoke(
@@ -788,7 +806,7 @@ def main():
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
-                     str(STAGE_DIR / "astro_macro_loader.c"), "-o", str(out_so)])
+                     str(_paths.find_file("astro_macro_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()

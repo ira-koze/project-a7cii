@@ -6,7 +6,7 @@
 
 ---
 
-## Executive Snapshot (Waves 1 → 26)
+## Executive Snapshot (Waves 1 → 27)
 
 | Metric | Verified Value | Proof Layer |
 | --- | --- | --- |
@@ -17,8 +17,9 @@
 | **Wave 24 Frontier & Parity** | **Hyperfocal Servo Lock, Live Auto-ETTR, Proxy-OFF Guard, Digital TC Slate + JSON Sidecar, Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain `0..9` + `/DCIM/101CLEAN/`** | `71,883` Frontier + `6,319` LCD + `504` Recipes + `67` SD QEMU tests + `1,425`-leaf Layer-1 walk |
 | **Wave 24 Reclaims & Silicon** | **Native CP Pre-Capture (`0.3/0.5/1.0s`), EVF `Auto:1/2` (500 ms Debounce), Opt-In Real Spot `XS/XL` + Custom AF, `1080p 3:2 HFR OG` & `Gate 3 PAL 50p 12-Bit`** | `24/24` Spot AF + `11/11` Silicon Oracle A–P + `12/12` ARMv7-R sim + WSL2 QEMU AArch64 PASS |
 | **Wave 25 Textures, Astro & Polish** | **ARRI-Style Optical Cinema Textures, Opt-In Imola2 `--tune-grain`, Astro & Macro Lab (`>30s` Bulb / DoF Stacker / 650 nm Star HFR), Universal AF Limiter A–B, SD Write Bench, Shutter-Close Guard & 6 Earlier-Wave Polish Upgrades** | `119` Tex + `32` Grain + `201` Astro + `319` Rack + `103` Slate + `70,637` XPAN + `684` Polish + Layer-1 QEMU PASS ([Details](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md)) |
-| **Wave 26 Live FX, 3-IPC Scopes, Packaging & BT Mic** | **Live NEON Film FX (`#23` Halation + 35mm Grain), 3-IPC Scopes v4.1 (`scope_dmm_yield`), `3.44×` Faster 61 KB Film Rolls, 6-App `v26.0` Parity, Automated Release Packaging CI & Android BT Wireless Mic + `BTM1` Core** | `163` Live FX + `830` Scopes v4.1 + `19,567` Film Rolls + `38,291` DSQ + `128` Tex + `70,649` XPAN + `176` BT Core + Layer-1 QEMU PASS ([Details](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md)) |
-| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v26.0** (`apps/studio_hub/`, 34 modules + `--tune-grain` + standalone Win/macOS/Linux releases) + **GitHub Pages Monograph** (`docs/site/`, 24 capabilities) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
+| **Wave 26 Live FX, 3-IPC Scopes, Packaging & BT Mic** | **Live NEON Film FX (`#23` Halation + 35mm Grain), 3-IPC Scopes v4.1 (`scope_dmm_yield`), `3.44×` Faster 61 KB Film Rolls, 6-App Parity, Automated Release Packaging CI & Android BT Wireless Mic + `BTM1` Core** | `163` Live FX + `830` Scopes v4.1 + `19,567` Film Rolls + `38,291` DSQ + `128` Tex + `70,649` XPAN + `176` BT Core + Layer-1 QEMU PASS ([Details](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md)) |
+| **Wave 27 Mastering, Spectral LUTs, 29.97p Silicon, Motion Lab, Camera BT Mic, Forensics Doctor & 1-Command Fresh Setup** | **26-Child Cinema Lab, Imola2 `--imola-master` (`SM_NONE` flat 16×16 + SAO=0 + DBF=-6), 11-Stock Spectral 3D-MLUT v4 + LUT Lab, FF 4K 3:2 (`+20.96 ms`, 0 V-ROI) & 12-Bit Scope (`+12.23 ms`) @ `29.97p`, Motion & Time Lab (`#25`), Opt-In Camera BT Mic (`#24`), Forensics Doctor, GitHub CI & `setup_workspace.py` (`243/243` pins)** | Cold fresh-clone `243/243` build + `7/7` Layer-1 QEMU + `1,425`-leaf walk + `22/22` telemetry + `0E/0W` Oracle + CIE ΔE<sub>00</sub> & CI PASS ([Imola2](docs/WAVE27_IMOLA2_MASTERING.md) · [Color](docs/WAVE27_COLOR_SCIENCE.md) · [30p/Motion](docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md) · [BT Mic](docs/WAVE27_BT_MIC.md)) |
+| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v27.0** (`apps/studio_hub/`, 35 modules + Forensics Doctor + Spectral LUT Lab + standalone Win/macOS/Linux releases) + **GitHub Pages Monograph** (`docs/site/`, 28 capabilities) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
 | **100% FF 4K 50p/60p + 3:2 OG** | **Gate 2G v2 Native-`0x0821` 8-Lane Dual-Core + Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) & HEVC/AVC L6.0 (`0xB4`/`0x3C`)** | 16:9 60p PROVEN ON SILICON (`C4208.MP4`, 37.54 s, 0 drops) + `8/8` ARMv7-R Silicon Oracle |
 | **Automated Visual UI CI** | **WSL2 `qemu-aarch64-static` end-to-end Menu + State-Machine + 640×480 OffBitmap Visual Regression CI** | Apply/Re-Apply/Put-Back (`cp_diff=0 B`), `301/301` safe-zone & `1,425`-leaf menu walker PASS |
 
@@ -34,7 +35,7 @@ flowchart LR
 
     subgraph CAM["Sony ILCE-7CM2 (Ver. 2.01) — 100% Volatile RAM"]
         direction LR
-        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>24-Child Cinema Lab · UXMB v1 Toast Bus · DMYL Yield<br/>Cinema HUD · Scopes v4.1 · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Textures · Live Film FX · Astro/Macro · Slate · Film Rolls · Wake-Heal"]
+        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>26-Child Cinema Lab · UXMB v1 Toast Bus · DMYL Yield<br/>Cinema HUD · Scopes v4.1 · 11-Stock Spectral 3D MLUT v4<br/>Focus Rack · Textures · Live Film FX · Motion Lab · BT Mic · Astro/Macro · Slate · Film Rolls · Wake-Heal"]
         CP["CP — Cortex-R5 BIONZ XR (ARMv7-R)<br/>cpapp-b.bin (Base 0x00108000)<br/>IMX710 SPI · 8-Lane SLVS-EC · CamCore<br/>CamLrc · CamDev · Cine EI · Focus Map · XPAN · TRINITY"]
         IMOLA["Imola2 — Video Codec DSP<br/>av-cam.bin (VIPT Cache-Safe)<br/>2CORE_ESRAM_SPEED · HEVC/AVC L6.0<br/>4K/5.7K/6.9K Open Gate + Pro Bitrate + Proxy"]
         SENS["IMX710 33 MP Sensor<br/>7008x4672 (12-bit 24p/25p)<br/>3504x2336 (11-bit MODE_SEL=0x08 50p/60p)"]
@@ -58,7 +59,7 @@ flowchart LR
 
 ---
 
-## Release Evolution Roadmap (Waves 1 → 26)
+## Release Evolution Roadmap (Waves 1 → 27)
 
 ### Phase I — Foundations & Multi-Resolution Open Gate (Waves 1–4)
 
@@ -125,6 +126,17 @@ flowchart LR
 | **W26-C** | **6-App `v26.0` Parity & Automated Cross-Platform Release Packaging** | **VERIFIED & SHIPPED** | Synced `studio_hub` (`17/17`), `desktop` (`23/23`), `bridge` (`15/15`), `android` OTG, and `ios-companion` to `v26.0` (`34` toggles, `50`-step Flagship); added `.github/workflows/release-studio-hub.yml` (Win `.exe` / macOS `.app.zip` / Linux + `SHA256SUMS.txt`) + live-tested Windows `.exe`. | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) · [`apps/README.md`](apps/README.md) |
 | **W26-D** | **Android Bluetooth Wireless Mic Companion & Camera `BTM1` Audio Core** | **OFFLINE-VERIFIED (HOST + QEMU + CAPSTONE) · SILICON PROBE READY** | Complete Kotlin Compose app (`apps/android-bt-mic/`: 48 kHz capture, limiter, `IMA-ADPCM 195k`/`PCM16`, foreground service, stale-bond reconnect) + freestanding `7,620 B` PIC `bt_mic_core.{h,c}` (`176/176` Host+QEMU, bit-exact C↔Kotlin vectors) grounded in Ver. `2.01` `libbsa.so` & `av-cam.bin` `CdLpcmPinSender` (`0x082fd8`). | [`WAVE26_BT_MIC_ARCHITECTURE.md`](docs/WAVE26_BT_MIC_ARCHITECTURE.md) |
 
+### Phase VIII — Wave 27: Imola2 Cinema Mastering, Spectral 3D-MLUT v4 + LUT Lab, 29.97p Silicon Modes, Motion & Time Lab, Camera-Side BT Mic, Forensics Doctor & 1-Command Fresh-Clone Setup
+
+| Track | Milestone | Status | Key Technical Breakthrough | Documentation |
+| :---: | --- | --- | --- | --- |
+| **W27-A** | **Imola2 Hardware Cinema Mastering (`--imola-master`)** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `imola_cinema_master_c2_v1` (L19/20 VIPT `av-cam.bin`, 0 CP touches, Wake-Heal safe): flat 16×16 `ScalingListMode=SM_NONE` + `HevcSaoMode=0` + `DbfAlpha/Beta=-6` verified against MIPS32 `vcd_firmware_imola2.bin`; supersedes legacy `--tune-grain`. | [`WAVE27_IMOLA2_MASTERING.md`](docs/WAVE27_IMOLA2_MASTERING.md) |
+| **W27-B** | **11-Stock Spectral 3D-MLUT v4 & Parametric LUT Lab** | **VERIFIED (CIE ΔE<sub>00</sub> + HOST + QEMU + LAYER-1)** | Upgraded `mlut_ram_c2_v1` to v4 (11 instant zero-USB `20³` IPSX print stocks in Q28 fixed-point: Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400 + 5 classic stocks) + 7× `33³` `.cube` stock pack in `luts/` + Studio Hub Spectral LUT Lab (`tools/lut_lab_generator.py`). | [`WAVE27_COLOR_SCIENCE.md`](docs/WAVE27_COLOR_SCIENCE.md) |
+| **W27-C** | **FF 4K 3:2 & 12-Bit Scope @ `29.97p` + Motion & Time Lab (`#25`)** | **VERIFIED (`0E/0W` ORACLE + HOST + QEMU + LAYER-1)** | `--lab-og30p-4k` (11-bit 8-lane `3504×2328`, `T_ro=12.411 ms`, `+20.96 ms`, 0 V-ROI, 21 `f8==2` profiles), `--lab-scope30p-12b` (12-bit unbinned 30-block V-ROI `7008×2880 → 3840×1600`, `+12.23 ms`), and default-ON `motion_lab_c2_v1` (Slot `#25`, `0 B` cave: Smooth Reflection NEON stacker + Holy-Grail exposure-ramping timelapse + Focus HyperTL). | [`WAVE27_SILICON_30P_AND_MOTION_LAB.md`](docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md) |
+| **W27-D** | **Camera-Side Bluetooth Wireless Mic (`--bt-mic`, `#24`)** | **OFFLINE-VERIFIED (HOST + QEMU + LAYER-1) · OPT-IN** | Opt-in `avcam_bt_audio_c2_v1` (L19/20) + `bt_mic_c2_v1` (L36/37/38, Slot `#24`, `0 B` AP cave, `0 B` CP, Wake-Heal safe) bridging Broadcom `libbsa.so` SPP/`BSA_SecRemoveDevice` and `av-cam.bin` `CdLpcmPinSender` via lock-free `BTAB` shared memory, bit-exact with `apps/android-bt-mic/`. | [`WAVE27_BT_MIC.md`](docs/WAVE27_BT_MIC.md) |
+| **W27-E** | **Forensics Doctor, 4 QEMU Renders & GitHub CI (`ci-verify.yml`)** | **VERIFIED & SHIPPED** | Zero-dependency 12-signature `tools/forensics_analyzer.py` + Studio Hub `/api/doctor/{analyze,export-bundle}` (forced PII redaction), 4 real compiled-binary 640×480 QEMU PNG renders + swatch matrix in `docs/site/`, and `.github/workflows/ci-verify.yml` running 8 native C suites + Python/App/Site/PNG/clean-room audits. | [`docs/site/`](docs/site/) · [`tools/forensics_analyzer.py`](tools/forensics_analyzer.py) |
+| **W27-F** | **1-Command Fresh-Clone Workspace Bootstrapper (`243/243` pins)** | **VERIFIED (COLD FRESH-CLONE END-TO-END)** | `tools/setup_workspace.py` builds 100% of `v27.0` `CUSTOM_PINS` (`67` builders, `108` unique designs, `243/243` pins) from a fresh clone + user-supplied Sony Ver. `2.01` `BODYDATA.DAT` with full 6-app `v27.0` parity and Studio Hub First-Run Workspace Card. | [`docs/SETUP.md`](docs/SETUP.md) |
+
 ---
 
 ## 5-Layer Safety & Verification Pyramid
@@ -141,7 +153,8 @@ flowchart LR
 
 | Category | Documents | Scope |
 | --- | --- | --- |
-| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v26.0, cross-platform loaders |
+| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v27.0, cross-platform loaders |
+| **Wave 27 Mastering, Color, 30p, Motion & BT Mic** | [`WAVE27_IMOLA2_MASTERING.md`](docs/WAVE27_IMOLA2_MASTERING.md) · [`WAVE27_COLOR_SCIENCE.md`](docs/WAVE27_COLOR_SCIENCE.md) · [`WAVE27_SILICON_30P_AND_MOTION_LAB.md`](docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md) · [`WAVE27_BT_MIC.md`](docs/WAVE27_BT_MIC.md) · [`SETUP.md`](docs/SETUP.md) | Imola2 Cinema Master, 11-Stock Spectral 3D-MLUT v4 + LUT Lab, 29.97p Silicon Modes, Motion Lab, Camera BT Mic & 1-Command Fresh Setup |
 | **Wave 26 Live FX, Scopes & BT Mic** | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) · [`WAVE26_BT_MIC_ARCHITECTURE.md`](docs/WAVE26_BT_MIC_ARCHITECTURE.md) | Live NEON Film FX, 3-IPC Scopes v4.1, 61 KB Film Rolls, `v26.0` App Parity, Release Packaging & Android BT Wireless Mic |
 | **Wave 25 Textures, Astro & Polish** | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) | Optical Cinema Textures, Imola2 `--tune-grain`, Astro & Macro Lab, AF Limiter, SD Bench, Shutter-Close Guard & Track D Polish |
 | **Wave 24 Releases & Proofs** | [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) · [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) · [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) | Real-silicon Wake-Heal proof (`911 ms`), Tier-1 Parity Gems, Reclaimed No-Gos, Frontier Tools & Silicon Lab Modes |

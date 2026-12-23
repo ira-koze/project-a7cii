@@ -8,6 +8,14 @@ compiled.
 """
 from __future__ import annotations
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import argparse
 import hashlib
 import json
@@ -22,20 +30,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-WAVE_DIR = Path(__file__).resolve().parent
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
-UX_HDR = (WAVE_DIR / "ux_toast_bus.h") if (WAVE_DIR / "ux_toast_bus.h").is_file() else (WAVE_DIR.parent / "ux_toast_bus.h")
+WAVE_DIR = _paths.work_dir("build_cp_wake_heal_v1")
+MOD_ROOT = _paths.MOD_ROOT
+UX_HDR = _paths.find_file("ux_toast_bus.h")
 HELPER = (
-    MOD_ROOT
-    / "a7cii-open-gate-test"
+    _paths.UPSTREAM_DIR
     / "windows"
     / "tools"
     / "camera_tests"
     / "CT6_memory_read_check"
     / "helper"
 )
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
-KIT_TOOLS = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
+KIT_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 TEST_CT6 = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check"
 KIT_CT6 = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
 
@@ -49,7 +56,7 @@ MAX_RAW = 16384
 MAX_SPAN = 2048
 
 PY = Path(sys.executable)
-LOADER = MOD_ROOT / "frame_guides_loader.c"
+LOADER = _paths.find_file("frame_guides_loader.c")
 WH_LEAF_VA = 0x05A053E0
 RW_DELTA = 0x10000
 PB_DESIGN = {"NTSC": "cp_wake_heal_c2_v1", "PAL": "cp_wake_heal_pal_c2_v1"}
@@ -226,7 +233,7 @@ def transform_og_pool(path: Path, region: Region) -> list[str]:
         "static const u32 G_SC_ALLOC[8] = {" + arr("G_SC_ALLOC").strip() + "};",
         "static const u32 G_SC_FREE[8] = {" + arr("G_SC_FREE").strip() + "};",
         "static const u32 G_SC_CCACHE[8] = {" + arr("G_SC_CCACHE").strip() + "};",
-        "static const u32 G_SC_DMMCP[8] = {" + arr("G_SC_DMMCP").strip() + "};",
+        "static const u32 G_SC_DMMCP[8] = {" + (arr("G_SC_DMMCP").strip() if "G_SC_DMMCP" in text else ", ".join(f"0x{w:08x}u" for w in struct.unpack_from("<8I", _paths.LIBSENCORE.read_bytes(), 0x13c80))) + "};",
         "static const u32 G_SC_XFER[8] = {" + arr("G_SC_XFER").strip() + "};",
         "#define WH_NSMALL 11u",
         "static const struct wh_small_site WH_SMALL[WH_NSMALL] = {" + arr("OG_SMALL").rstrip() + "\n};",
@@ -241,7 +248,7 @@ def transform_og_pool(path: Path, region: Region) -> list[str]:
 
 def appfw_prologues() -> tuple[list[int], list[int]]:
     """Read the exact deployed appFw prologue words used by runtime guards."""
-    builders = MOD_ROOT / "sony-a7cii-feature-research" / "tools" / "builders"
+    builders = _paths.REPO_ROOT / "tools" / "builders"
     os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
     sys.path.insert(0, str(builders))
     import build_ff60p_menu_v1 as ff  # type: ignore
@@ -411,7 +418,7 @@ def validate_raw(raw: bytes) -> tuple[int, int]:
 
 def build_region(region: Region) -> None:
     dlsym, recstat = appfw_prologues()
-    og_pool = MOD_ROOT / region.pool_name
+    og_pool = _paths.find_file(region.pool_name)
     lines = transform_og_pool(og_pool, region)
     lines += [
         "static const u32 G_DLSYM[4] = {" + fmt_u32(dlsym) + "};",
@@ -508,7 +515,7 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
             "cp_wake_heal_block.c", "cp_wake_heal_pool.h",
             "cp_wake_heal_pool_ntsc.h", "cp_wake_heal_pool_pal.h",
         ):
-            shutil.copyfile(WAVE_DIR / name, td / name)
+            shutil.copyfile((WAVE_DIR / name) if (WAVE_DIR / name).is_file() else _paths.find_file(name), td / name)
         shutil.copyfile(UX_HDR, td / "ux_toast_bus.h")
         ld = td / "link.ld"
         ld.write_text(
@@ -581,7 +588,7 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
 
 
 def build_pb_sites() -> tuple[list[tuple[int, int, bytes, bytes]], list[tuple[int, int, bytes, bytes, int]], list[tuple[int, int, int, str]]]:
-    builders = MOD_ROOT / "sony-a7cii-feature-research" / "tools" / "builders"
+    builders = _paths.REPO_ROOT / "tools" / "builders"
     os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
     sys.path.insert(0, str(builders))
     import build_ff60p_menu_v1 as ff  # type: ignore
@@ -707,7 +714,7 @@ def build_modules(region: Region) -> dict[int, tuple[str, int]]:
         audit_zero_nvram(data, out_so.name)
         if len(data) > 65520:
             raise ValueError(f"{out_so.name} exceeds 65,520 B ({len(data)} B)")
-        builders = MOD_ROOT / "sony-a7cii-feature-research" / "tools" / "builders"
+        builders = _paths.REPO_ROOT / "tools" / "builders"
         os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
         sys.path.insert(0, str(builders))
         import build_ff60p_menu_v1 as ff  # type: ignore
@@ -780,14 +787,14 @@ def build_modules(region: Region) -> dict[int, tuple[str, int]]:
 
 
 def run_host_tests(region: Region) -> None:
-    exe = WAVE_DIR / f"test_cp_wake_heal_{region.name.lower()}.exe"
+    exe = _paths.host_exe(WAVE_DIR / f"test_cp_wake_heal_{region.name.lower()}.exe")
     cmd = [
         PY, "-B", "-m", "ziglang", "cc", "-std=gnu11", "-O2", "-Wall", "-Wextra",
-        "-Werror", "-Wno-unused-function", f"-I{WAVE_DIR.parent}",
+        "-Werror", "-Wno-unused-function", f"-I{WAVE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{WAVE_DIR.parent}",
     ]
     if region.is_pal:
         cmd.append("-DWH_REGION_PAL")
-    cmd += [WAVE_DIR / "test_cp_wake_heal_v1.c", "-o", exe]
+    cmd += [_paths.find_file("test_cp_wake_heal_v1.c"), "-o", exe]
     run(cmd, WAVE_DIR)
     out = run([exe], WAVE_DIR)
     print(out.strip())

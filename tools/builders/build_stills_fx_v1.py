@@ -25,6 +25,14 @@ Stills Hook    : appFw.so + 0x34d40f0 (`bl #0x357c9f0` inside `0x34d40c8`, the s
                  -> magic/page-guarded 56 B RX cave trampoline at 0x1656300..0x1656337
                  -> `sfx_hook_record_still` inside anonymous mmap PIC block.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -38,9 +46,9 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-BUILD_ROOT = STAGE_DIR.parent
-COMMON_DIR = BUILD_ROOT / "common"
+STAGE_DIR  = _paths.work_dir("build_stills_fx_v1")
+BUILD_ROOT = STAGE_DIR
+COMMON_DIR = _paths.SRC_DIR
 OUT_DIR    = BUILD_ROOT / "out"
 OUT_PP     = OUT_DIR / "helper_pp"
 OUT_DES    = OUT_DIR / "designs"
@@ -48,25 +56,19 @@ OUT_C2     = OUT_DIR / "helper_c2"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("SONY_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    for p in (STAGE_DIR, *STAGE_DIR.parents):
-        if (p / "unpacked_201").is_dir():
-            return p
-    raise FileNotFoundError("Could not locate unpacked_201 firmware root; set SONY_MOD_ROOT.")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT   = _resolve_mod_root()
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT   = _paths.MOD_ROOT
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBMPR_P   = DEV / "nflasha15_unpacked" / "lib" / "libmpr.so"
 CPAPP_P    = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 
 DESIGNS      = KIT_TOOLS / "modding" / "designs"
 TEST_DESIGNS = TEST_TOOLS / "modding" / "designs"
@@ -625,8 +627,8 @@ def compile_pic_block(pool_h: Path, block_rows):
     with tempfile.TemporaryDirectory() as td_s:
         td = Path(td_s)
         for fn in ("stills_fx_core.h", "stills_fx_core.c", "stills_fx_hot.c", "stills_fx_block.c"):
-            (td / fn).write_bytes((STAGE_DIR / fn).read_bytes())
-        (td / "ux_toast_bus.h").write_bytes((COMMON_DIR / "ux_toast_bus.h").read_bytes())
+            (td / fn).write_bytes(_paths.find_file(fn).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
         (td / "stills_fx_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(sfx_avail)\nSECTIONS {\n  . = 0;\n"
@@ -902,6 +904,9 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees):
 
 
 def run_c2_selftests(pins: dict[int, tuple[str, int]]):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
@@ -923,7 +928,7 @@ def run_c2_selftests(pins: dict[int, tuple[str, int]]):
 
 def audit_qemu_invariants():
     """Source-level guards for the 2 QEMU-caught regressions (#195)."""
-    src = (STAGE_DIR / "stills_fx_block.c").read_text(encoding="utf-8")
+    src = (_paths.find_file("stills_fx_block.c")).read_text(encoding="utf-8")
     lm0 = src.index("static u32 label_make(void) {")
     lm1 = src.index("#else", lm0)
     body = src[lm0:lm1]
@@ -944,26 +949,29 @@ def main():
         labels = build_pool_header(pool_h)
 
         # 1. Host pure-C unit tests (-O2 -Wall -Wextra -Werror): BOTH standalone & firmware pool!
-        exe_host = td / "test_stills_fx_v1.exe"
+        exe_host = _paths.host_exe(td / "test_stills_fx_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_stills_fx_v1.c"),
-             str(STAGE_DIR / "stills_fx_core.c"), str(STAGE_DIR / "stills_fx_hot.c"),
+             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR), str(_paths.find_file("test_stills_fx_v1.c")),
+             str(_paths.find_file("stills_fx_core.c")), str(_paths.find_file("stills_fx_hot.c")),
              "-o", str(exe_host)])
         print(run([str(exe_host), str(LIBMPR_P)], cwd=td).strip())
 
         # 1b. Real WSL2 QEMU AArch64 unit tests!
-        sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
-        import layer1_qemu_harness as L1
-        qemu_bin, _ = L1.ensure_guest_binaries(PY)
-        aarch64_exe = td / "test_stills_fx_aarch64"
-        run([str(PY), "-B", "-m", "ziglang", "cc",
-             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-             "-static", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
-             str(STAGE_DIR / "test_stills_fx_v1.c"),
-             str(STAGE_DIR / "stills_fx_core.c"), str(STAGE_DIR / "stills_fx_hot.c"),
-             "-lm", "-o", str(aarch64_exe)])
-        print("  WSL2 QEMU AArch64:", run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_exe)], cwd=td).strip())
+        if not _paths.skip_qemu():
+            sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+            import layer1_qemu_harness as L1
+            qemu_bin, _ = L1.ensure_guest_binaries(PY)
+            aarch64_exe = td / "test_stills_fx_aarch64"
+            run([str(PY), "-B", "-m", "ziglang", "cc",
+                 "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                 "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
+                 str(_paths.find_file("test_stills_fx_v1.c")),
+                 str(_paths.find_file("stills_fx_core.c")), str(_paths.find_file("stills_fx_hot.c")),
+                 "-lm", "-o", str(aarch64_exe)])
+            print("  WSL2 QEMU AArch64:", run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_exe)], cwd=td).strip())
+        else:
+            print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
         # 2. Build menu/hook sites & compile freestanding Cortex-A53 PIC block
         pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_sites(labels)
@@ -1125,7 +1133,7 @@ def main():
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
-    loader_c = STAGE_DIR / "stills_fx_loader.c"
+    loader_c = _paths.find_file("stills_fx_loader.c")
     pb_h_arg = f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").resolve().as_posix()}"'
 
     pins = {}

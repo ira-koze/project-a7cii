@@ -18,6 +18,14 @@ Menu Placement : MENU > Shooting > Shooting Display > Film Roll
                  (ST, PT, NT, VV, BW, SE stay 100% untouched stock Sony reference looks!)
 """
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import hashlib
 import json
 import math
@@ -31,25 +39,19 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR    = Path(__file__).resolve().parent
-BUILD_ROOT   = STAGE_DIR.parent
-COMMON_DIR   = BUILD_ROOT / "common"
+STAGE_DIR    = _paths.work_dir("build_film_rolls_v1")
+BUILD_ROOT   = STAGE_DIR
+COMMON_DIR   = _paths.SRC_DIR
 OUT_ROOT     = BUILD_ROOT / "out"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).expanduser().resolve()
-    for cand in (STAGE_DIR, *STAGE_DIR.parents):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT     = _resolve_mod_root()
-PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
-UNPACKED     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+UNPACKED     = _paths.UNPACKED_DIR / "firmware.tar_unpacked"
 DEV          = UNPACKED / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
@@ -58,8 +60,8 @@ CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 PP_DIR       = UNPACKED / "0110_backup" / "SYSIPSX-DSLR" / "PP"
 PP0_P        = PP_DIR / "CX89700_ALLLANG.bin"
 
-TEST_CT6     = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-KIT_CT6      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+TEST_CT6     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER_C2    = OUT_ROOT / "helper_c2"
 KIT_C2       = OUT_ROOT / "helper_c2"
 HELPER_PP    = OUT_ROOT / "helper_pp"
@@ -1636,14 +1638,14 @@ def audit_pic_and_isa_capstone(code: bytes, funcs, rodata_start: int):
 
 
 def compile_pic_block(presets_h: Path, block_rows):
-    audit_zero_nvram_text(STAGE_DIR / "film_rolls_block.c")
+    audit_zero_nvram_text(_paths.find_file("film_rolls_block.c"))
     audit_zero_nvram_text(presets_h)
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "film_rolls_block.c").write_bytes((STAGE_DIR / "film_rolls_block.c").read_bytes())
+        (td / "film_rolls_block.c").write_bytes((_paths.find_file("film_rolls_block.c")).read_bytes())
         (td / "film_rolls_presets.h").write_bytes(presets_h.read_bytes())
-        (td / "scope_dmm_yield.h").write_bytes((COMMON_DIR / "scope_dmm_yield.h").read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(film_get)\nSECTIONS {\n  . = 0;\n"
             "  .text : { KEEP(*(.text.0hdr)) KEEP(*(.text.1avail)) *(.text*) __rodata_start = .; *(.rodata*) }\n"
@@ -1862,6 +1864,9 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees):
 
 
 def run_simulated_camera_selftests(pins):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     """Run c2_level_run --selftest across Levels 36, 37, 38 (36/36 cases each) without modifying c2_level_run.py!"""
     sys.path.insert(0, str(TEST_CT6.parent / "CT1_usb_first_contact"))
     sys.path.insert(0, str(TEST_CT6))
@@ -1888,33 +1893,36 @@ def main():
 
     # 1. Host unit & fault-injection test suite (-O2 -Wall -Wextra -Werror -DHOST_TEST)
     with tempfile.TemporaryDirectory() as td:
-        exe = Path(td) / "test_film_rolls_v1.exe"
+        exe = _paths.host_exe(Path(td) / "test_film_rolls_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_film_rolls_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR), str(_paths.find_file("test_film_rolls_v1.c")), "-o", str(exe)])
         print(run([str(exe), str(CPAPP_P), str(PP0_P)]).strip())
 
         # 1b. WSL2 QEMU AArch64 static unit test (real Cortex-A53 ARMv8.0 LL/SC execution!)
-        qb_dir = str(MOD_ROOT / "qemu-bench")
-        if qb_dir not in sys.path:
-            sys.path.insert(0, qb_dir)
-        import layer1_qemu_harness as L1
-        qemu_bin, _ = L1.ensure_guest_binaries(PY)
-        aarch64_bin = Path(td) / "test_film_rolls_v1_aarch64"
-        run([
-            str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-            "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
-            str(STAGE_DIR / "test_film_rolls_v1.c"), "-o", str(aarch64_bin),
-        ])
-        q_out = run([
-            "wsl", "-d", "Ubuntu", "--",
-            L1.win_to_wsl_path(qemu_bin),
-            L1.win_to_wsl_path(aarch64_bin),
-            L1.win_to_wsl_path(CPAPP_P),
-            L1.win_to_wsl_path(PP0_P),
-        ])
-        print("  WSL2 QEMU AArch64:", q_out.strip())
+        if not _paths.skip_qemu():
+            qb_dir = str(MOD_ROOT / "qemu-bench")
+            if qb_dir not in sys.path:
+                sys.path.insert(0, qb_dir)
+            import layer1_qemu_harness as L1
+            qemu_bin, _ = L1.ensure_guest_binaries(PY)
+            aarch64_bin = Path(td) / "test_film_rolls_v1_aarch64"
+            run([
+                str(PY), "-B", "-m", "ziglang", "cc",
+                "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+                "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
+                str(_paths.find_file("test_film_rolls_v1.c")), "-o", str(aarch64_bin),
+            ])
+            q_out = run([
+                "wsl", "-d", "Ubuntu", "--",
+                L1.win_to_wsl_path(qemu_bin),
+                L1.win_to_wsl_path(aarch64_bin),
+                L1.win_to_wsl_path(CPAPP_P),
+                L1.win_to_wsl_path(PP0_P),
+            ])
+            print("  WSL2 QEMU AArch64:", q_out.strip())
+        else:
+            print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
     # 2. Verify Ver. 2.01 menu/FL23 sites & compile freestanding PIC AArch64 block
     pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_menu_sites(fixed_labels, cl_labels)

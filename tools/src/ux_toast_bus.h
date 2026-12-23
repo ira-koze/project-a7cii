@@ -47,8 +47,16 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UX_SRC_SFX            12u
 #define UX_SRC_DSQ            13u
 #define UX_SRC_HUD            14u
+#define UX_SRC_LCD_CAL        15u
+#define UX_SRC_SLATE          16u
+#define UX_SRC_PRECAP         17u
+#define UX_SRC_EVF            18u
+#define UX_SRC_AFSPOT         19u
+#define UX_SRC_TEXTURE        20u
 #define UX_SRC_ASTRO          21u
 #define UX_SRC_FILMFX         22u
+#define UX_SRC_BTMIC          23u
+#define UX_SRC_MOTION         24u
 
 #define UX_TF_REPLACE_SRC     (1u << 0) /* coalesce rapid clicks from same source_id */
 #define UX_TF_SHOW_PROG       (1u << 1) /* render subtle bottom countdown hairline */

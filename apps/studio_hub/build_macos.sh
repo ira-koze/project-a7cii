@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v26.0 into a native macOS .app bundle via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v27.0 into a native macOS .app bundle via PyInstaller.
 #
 # Prerequisites (macOS 12+, Apple Silicon or Intel):
 #   brew install libusb
@@ -14,6 +14,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+TOOLS_DIR="${REPO_ROOT}/tools"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 OUT_DIR="${OUT_DIR:-}"
 
@@ -50,9 +52,15 @@ cd "$SCRIPT_DIR"
     --workpath "$BUILD_DIR" \
     --specpath "$SPEC_DIR" \
     --paths "$SCRIPT_DIR" \
+    --paths "$TOOLS_DIR" \
     --hidden-import "hub_model" \
     --hidden-import "server" \
+    --hidden-import "lut_lab_api" \
+    --hidden-import "lut_lab_generator" \
+    --hidden-import "forensics_analyzer" \
     --add-data "${SCRIPT_DIR}/static:static" \
+    --add-data "${TOOLS_DIR}/forensics_analyzer.py:tools" \
+    --add-data "${TOOLS_DIR}/lut_lab_generator.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
 
 echo ""

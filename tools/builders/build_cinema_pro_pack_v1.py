@@ -46,6 +46,14 @@ IPC mapper 0x36e81cc, and st_acc BSS spans — 6 PASS, 2 EXCLUDED):
   - EXCLUDED 0x417 r4: Mirror Flip (jtbl 0x4b8a9b0 maps en=4 identically to stock en=1 @ 0x2d9d4f8).
   - EXCLUDED 0x20c leaf: Sbj Recog Frm Disp. (duplicated by stock vis9=1 0x20d Still + 0x20e Movie; 0x554 CK included).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import json
@@ -59,15 +67,15 @@ import sys
 from pathlib import Path
 import capstone
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-APPFW = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2_TEST = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-HELPER_C2_KIT = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-HELPER_PP_KIT = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-HELPER_PP_TEST = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-DSQ_JSON = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v1.json"
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+APPFW = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2_TEST = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+HELPER_C2_KIT = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+HELPER_PP_KIT = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER_PP_TEST = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+DSQ_JSON = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v1.json"
 
 DESIGN = "cinema_pro_pack_c2_v1"
 CAVE_BASE = 0x1657AE0
@@ -1073,10 +1081,10 @@ print(f"Wrote {out_h}")
 # ==============================================================================
 # 8. Compile & Run Host Unit Tests (-O2 -Wall -Wextra -Werror)
 # ==============================================================================
-test_exe = MOD_ROOT / "test_cinema_pro_pack_v1.exe"
+test_exe = _paths.host_exe((_paths.work_dir("build_cinema_pro_pack_v1") / "test_cinema_pro_pack_v1.exe"))
 run([
     str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-    f"-I{HELPER}", str(MOD_ROOT / "test_cinema_pro_pack_v1.c"), "-o", str(test_exe),
+    f"-I{HELPER}", str(_paths.find_file("test_cinema_pro_pack_v1.c")), "-o", str(test_exe),
 ])
 print(run([str(test_exe)]).strip())
 
@@ -1099,7 +1107,7 @@ for lv in (19, 20):
         f"-DLEVEL={lv}", f'-DMP_H="expected_mp_{DESIGN}.h"',
         "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_test),
     ], cwd=HELPER)
-    shutil.copy2(out_test, out_kit)
+    _paths.safe_copy2(out_test, out_kit)
     d1, d2 = out_test.read_bytes(), out_kit.read_bytes()
     assert d1 == d2, f"Copy mismatch for {fname}!"
     assert len(d1) <= 65520, f"Oversize .so: {len(d1)} B (limit 65520)"

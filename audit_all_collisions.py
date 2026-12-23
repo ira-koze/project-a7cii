@@ -156,6 +156,7 @@ W15_PB_TAIL = [
     "cinema_textures_c2_v1",
     "astro_macro_lab_c2_v1",
     "film_fx_live_c2_v1",
+    "motion_lab_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -176,6 +177,8 @@ PROFILES = {
     "multi-pal":                og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-pal-tune-grain":     og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-lab-ff60p-2f":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
+    "multi-lab-ff60p-2f-imola-master-bt-mic": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1"]),
+    "multi-pal-imola-master-bt-mic": og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1"]),
     "multi-lab-ff60p-2f-tune-grain": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
     "multi-lab-ff60p-2f-af-spot": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_c2_v1", "af_spot_custom_c2_v1"]),
     "multi-pal-af-spot":        og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_pal_c2_v1", "af_spot_custom_c2_v1"]),
@@ -209,6 +212,16 @@ PROFILES = {
         ["gate3_pal50_12b_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
         ["gate3_pal50_12b_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-og30p-4k": (
+        ["og30p_4k_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og30p_4k_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-scope30p-12b": (
+        ["scope30p_12b_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["scope30p_12b_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "4k":                 og_profile(["ogfile2560_safe_c2_v3"] + PLAY + ["hevc25_c2_v1"], ["outsz2560_safe_c2_v3"]),
     "4k-pro-bitrate":     og_profile(["ogfile2560_safe_c2_v3"] + PLAY + ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1"], ["outsz2560_safe_c2_v3"]),

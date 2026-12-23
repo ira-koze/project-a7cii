@@ -15,6 +15,14 @@ Clean FX3 + Film Look Pack v3 (fixes duplicate 'Log Shooting Setting' submenu in
 
 Cave: 0x1656600..0x1656670 (identical to v2, 112 B / 512 B budget, 0 B .data/.bss, strictly disjoint from all suite modules).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import json
@@ -26,16 +34,16 @@ import os
 from pathlib import Path
 import capstone
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-APPFW = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-DSQ_PB_H = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp" / "expected_pb_dsqmenu_c2_v1.h"
-DSQ_JSON = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v1.json"
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+APPFW = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+DSQ_PB_H = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp" / "expected_pb_dsqmenu_c2_v1.h"
+DSQ_JSON = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v1.json"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 elf = AppElf(APPFW)
@@ -258,9 +266,9 @@ out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
 print(f"Wrote {out_h}")
 
 # 4. Compile & run host unit tests against expected_mp_fx3_pack_c2_v3.h
-test_exe = MOD_ROOT / "test_fx3_pack_v3.exe"
+test_exe = _paths.host_exe((_paths.work_dir("build_fx3_pack_v3") / "test_fx3_pack_v3.exe"))
 run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-     f"-I{HELPER}", str(MOD_ROOT / "test_fx3_pack_v3.c"), "-o", str(test_exe)])
+     f"-I{HELPER}", str(_paths.find_file("test_fx3_pack_v3.c")), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
 
 # 5. Cross-compile Level 19 & Level 20 .so files & dual-deploy to BOTH helper_c2 dirs!

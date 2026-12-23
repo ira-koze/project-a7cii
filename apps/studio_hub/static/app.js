@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub Client v26.0 (Calm 4-View Interface)
+/* Project a7C II — Studio Hub Client v27.0 (Calm 4-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · synced live with server.py REST & SSE APIs
  */
 (function () {
@@ -33,12 +33,16 @@
       precap: false,
       af_spot: false,
       tune_grain: false,
+      imola_master: false,
+      bt_mic: false,
       disabled_modules: [],
     },
     lastPlan: null,
     activeJobId: null,
+    lastJobId: null,
     activeSource: null,
     modalJobMode: false,
+    doctorPayload: null,
     mlut: {
       cubeText: null,
       filename: null,
@@ -107,6 +111,8 @@
       precap: Boolean(state.config.precap),
       af_spot: Boolean(state.config.af_spot),
       tune_grain: Boolean(state.config.tune_grain),
+      imola_master: Boolean(state.config.imola_master),
+      bt_mic: Boolean(state.config.bt_mic),
       disabled_modules: [...state.config.disabled_modules],
       action,
     };
@@ -155,6 +161,8 @@
         precap: Boolean(c.precap),
         af_spot: Boolean(c.af_spot),
         tune_grain: Boolean(c.tune_grain),
+        imola_master: Boolean(c.imola_master),
+        bt_mic: Boolean(c.bt_mic),
         disabled_modules: [...(c.disabled_modules || [])],
       };
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
@@ -182,6 +190,9 @@
     }
     if (!isPal && (state.config.ff60_engine === "pal50_ff" || state.config.ff60_engine === "gate3_pal50")) {
       state.config.ff60_engine = state.config.mode === "multi" ? "gate2g" : "stock_s35";
+    }
+    if (isPal && (state.config.ff60_engine === "og30p_4k" || state.config.ff60_engine === "scope30p_12b")) {
+      state.config.ff60_engine = state.config.mode === "multi" ? "gate1" : "stock_s35";
     }
     if (state.config.wake_heal && state.config.mode === "multi") {
       state.config.ff60_engine = isPal ? "gate1" : "gate2g";
@@ -259,6 +270,8 @@
       state.config.precap = false;
       state.config.af_spot = false;
       state.config.tune_grain = false;
+      state.config.imola_master = false;
+      state.config.bt_mic = false;
       state.config.wake_heal = false;
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
@@ -374,7 +387,8 @@
       const allowed =
         state.config.mode !== "shutter-only" &&
         eng.requires_mode.includes(state.config.mode) &&
-        (!eng.pal_only || fam === "PAL");
+        (!eng.pal_only || fam === "PAL") &&
+        (!(eng.id === "og30p_4k" || eng.id === "scope30p_12b") || fam === "NTSC");
       const btn = document.createElement("button");
       btn.type = "button";
       btn.disabled = !allowed;
@@ -416,6 +430,14 @@
     const afCb = $("opt-af-spot");
     afCb.disabled = state.config.mode === "shutter-only";
     afCb.checked = Boolean(state.config.af_spot);
+
+    const imCb = $("opt-imola-master");
+    imCb.disabled = state.config.mode === "shutter-only";
+    imCb.checked = Boolean(state.config.imola_master);
+
+    const btCb = $("opt-bt-mic");
+    btCb.disabled = state.config.mode === "shutter-only";
+    btCb.checked = Boolean(state.config.bt_mic);
 
     const tgCb = $("opt-tune-grain");
     tgCb.disabled = state.config.mode === "shutter-only";
@@ -464,7 +486,7 @@
         ? mod.key !== "shutter"
         : mod.open_gate_only &&
           !curMode?.open_gate &&
-          !["highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50"].includes(state.config.ff60_engine);
+          !["highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(state.config.ff60_engine);
       const enabled = !disabled.has(mod.key) && !na;
 
       const row = document.createElement("div");
@@ -632,6 +654,21 @@
       };
       $("conn-pill-text").textContent = labelMap[conn.mode] || conn.pill || "Offline Sim";
       pill.title = conn.detail || "Click to rescan USB devices";
+
+      const wsCard = $("workspace-setup-card");
+      const ws = st.workspace;
+      if (wsCard && ws) {
+        if (ws.ready) {
+          wsCard.classList.add("hidden");
+        } else {
+          wsCard.classList.remove("hidden");
+          $("ws-status-badge").textContent = `${ws.helpers_built || 0} built`;
+          $("ws-chk-upstream").textContent = `${ws.upstream_present && ws.runtime_patches_ok ? "✓" : "○"} Upstream USB transport (a7cii-open-gate-test)`;
+          $("ws-chk-fw").textContent = `${ws.firmware_unpacked ? "✓" : "○"} Official Sony Ver. 2.01 firmware unpacked locally`;
+          $("ws-chk-helpers").textContent = `${ws.helpers_built >= 163 ? "✓" : "○"} Compiled local helper_c2/*.so modules (${ws.helpers_built || 0} present)`;
+          $("ws-cli-snippet").textContent = `${ws.cli_install_deps}\n${ws.cli_bootstrap}`;
+        }
+      }
     } catch {
       $("conn-pill").dataset.led = "crimson";
       $("conn-pill-text").textContent = "Disconnected";
@@ -757,6 +794,9 @@
 
   function attachJobStream(job, showInlineStrip = false) {
     state.activeJobId = job.job_id;
+    state.lastJobId = job.job_id;
+    const docJobBtn = $("doctor-analyze-job-btn");
+    if (docJobBtn) docJobBtn.disabled = false;
     if (showInlineStrip) {
       $("install-job-strip").classList.remove("hidden");
     }
@@ -1038,10 +1078,37 @@
       state.activePreset = "custom";
       syncAll();
     });
-    $("opt-tune-grain").addEventListener("change", (ev) => {
-      state.config.tune_grain = ev.target.checked;
+    $("opt-imola-master").addEventListener("change", (ev) => {
+      state.config.imola_master = ev.target.checked;
+      if (ev.target.checked && state.config.tune_grain) {
+        state.config.tune_grain = false;
+        showToast("Switched from legacy --tune-grain to Wave 27 --imola-master.");
+      }
       state.activePreset = "custom";
       syncAll();
+    });
+    $("opt-bt-mic").addEventListener("change", (ev) => {
+      state.config.bt_mic = ev.target.checked;
+      state.activePreset = "custom";
+      syncAll();
+    });
+    $("opt-tune-grain").addEventListener("change", (ev) => {
+      state.config.tune_grain = ev.target.checked;
+      if (ev.target.checked && state.config.imola_master) {
+        state.config.imola_master = false;
+        showToast("Disabled --imola-master to use legacy --tune-grain.");
+      }
+      state.activePreset = "custom";
+      syncAll();
+    });
+
+    // First-Run Workspace Setup Card actions
+    $("btn-ws-install-deps").addEventListener("click", () => void launchJob("workspace_install_deps", { showInlineStrip: true }));
+    $("btn-ws-check").addEventListener("click", () => void launchJob("workspace_check", { showInlineStrip: true }));
+    $("btn-ws-copy").addEventListener("click", async () => {
+      const txt = $("ws-cli-snippet").textContent || "";
+      await navigator.clipboard?.writeText(txt).catch(() => {});
+      showToast("Copied workspace setup commands.");
     });
 
     $("mods-enable-all").addEventListener("click", () => {
@@ -1189,6 +1256,152 @@
     $("grab-selftest-btn").addEventListener("click", () => void launchJob("screen_grab_selftest"));
     $("grab-live-btn").addEventListener("click", () => void launchJob("screen_grab"));
 
+    // Forensics Doctor actions
+    const runDoctorAnalyze = async (payload) => {
+      state.doctorPayload = payload;
+      const chip = $("doctor-status-chip");
+      chip.textContent = "Analyzing...";
+      chip.className = "status-tag running";
+      const res = await apiPost("/api/doctor/analyze", payload, true);
+      if (!res.ok) {
+        chip.textContent = "Error";
+        chip.className = "status-tag failed";
+        showToast(res.data.error || "Forensics diagnosis failed.");
+        return;
+      }
+      const rep = res.data;
+      const healthMap = { critical: ["Critical", "failed"], warning: ["Warning", "warn"], healthy: ["Healthy", "passed"], ok: ["Healthy", "passed"] };
+      const [hLabel, hCls] = healthMap[rep.overall_health] || ["Reviewed", "neutral"];
+      chip.textContent = hLabel;
+      chip.className = `status-tag ${hCls}`;
+
+      const c = rep.counts || {};
+      $("doctor-counts-text").textContent = `${c.critical || 0} critical · ${c.warning || 0} warning · ${c.info || 0} info · ${c.ok || 0} ok`;
+      const scrubbed = rep.redaction?.total_scrubbed || 0;
+      $("doctor-redact-pill").textContent = `Redacted ${scrubbed} PII item(s)`;
+
+      const list = $("doctor-findings-list");
+      list.innerHTML = "";
+      for (const f of rep.findings || []) {
+        const card = document.createElement("div");
+        card.className = `doctor-finding sev-${String(f.severity || "info")}`;
+        const hdr = document.createElement("div");
+        hdr.className = "doctor-finding-head";
+        const ttl = document.createElement("strong");
+        ttl.textContent = String(f.title || f.id || "Finding");
+        const tag = document.createElement("span");
+        tag.className = "mono-quiet";
+        tag.textContent = String(f.source || f.module || "");
+        hdr.appendChild(ttl);
+        hdr.appendChild(tag);
+        card.appendChild(hdr);
+
+        const sum = document.createElement("p");
+        sum.className = "doctor-finding-summary";
+        sum.textContent = String(f.summary || "");
+        card.appendChild(sum);
+
+        if (f.remediation) {
+          const fix = document.createElement("p");
+          fix.className = "doctor-remediation";
+          fix.textContent = `Fix: ${String(f.remediation)}`;
+          card.appendChild(fix);
+        }
+        list.appendChild(card);
+      }
+      $("doctor-results").classList.remove("hidden");
+    };
+
+    const docDz = $("doctor-dropzone");
+    const docIn = $("doctor-file-input");
+    const readDoctorFiles = async (fileList) => {
+      const arr = Array.from(fileList || []).slice(0, 32);
+      if (!arr.length) return;
+      let totalBytes = 0;
+      const files = [];
+      for (const f of arr) {
+        totalBytes += f.size;
+        if (totalBytes > 2 * 1024 * 1024) {
+          showToast("Selected logs exceed 2 MiB Forensics Doctor limit.");
+          return;
+        }
+        const content = await f.text();
+        files.push({ name: f.name, content });
+      }
+      await runDoctorAnalyze({ files });
+    };
+    $("doctor-browse-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      docIn.click();
+    });
+    docDz.addEventListener("click", () => docIn.click());
+    docDz.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        docIn.click();
+      }
+    });
+    docIn.addEventListener("change", () => void readDoctorFiles(docIn.files));
+    docDz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      docDz.classList.add("drag-over");
+    });
+    docDz.addEventListener("dragleave", () => docDz.classList.remove("drag-over"));
+    docDz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      docDz.classList.remove("drag-over");
+      void readDoctorFiles(e.dataTransfer?.files);
+    });
+    $("doctor-paste-toggle").addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("doctor-paste-wrap").classList.toggle("hidden");
+    });
+    $("doctor-run-paste-btn").addEventListener("click", () => {
+      const txt = $("doctor-paste-input").value || "";
+      if (!txt.trim()) {
+        showToast("Paste diagnostic log text first.");
+        return;
+      }
+      void runDoctorAnalyze({ pasted_text: txt });
+    });
+    $("doctor-analyze-job-btn").addEventListener("click", () => {
+      if (!state.lastJobId) return;
+      void runDoctorAnalyze({ job_id: state.lastJobId });
+    });
+    $("doctor-copy-md-btn").addEventListener("click", async () => {
+      if (!state.doctorPayload) return;
+      const res = await apiPost("/api/doctor/export-bundle", state.doctorPayload, true);
+      if (!res.ok) {
+        showToast(res.data.error || "Export failed.");
+        return;
+      }
+      await navigator.clipboard?.writeText(res.data.markdown || "").catch(() => {});
+      const n = (res.data.redaction?.total_scrubbed || 0) + (res.data.redaction?.excerpt_scrubbed_total || 0);
+      showToast(`Copied redacted report (${n} PII items scrubbed).`);
+    });
+    $("doctor-download-json-btn").addEventListener("click", async () => {
+      if (!state.doctorPayload) return;
+      const res = await apiPost("/api/doctor/export-bundle", state.doctorPayload, true);
+      if (!res.ok) {
+        showToast(res.data.error || "Export failed.");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(res.data.bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "a7cii_forensics_redacted.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    $("doctor-clear-btn").addEventListener("click", () => {
+      state.doctorPayload = null;
+      $("doctor-results").classList.add("hidden");
+      $("doctor-findings-list").innerHTML = "";
+      $("doctor-status-chip").textContent = "Ready";
+      $("doctor-status-chip").className = "status-tag neutral";
+    });
+
     // Diagnostics View Actions
     $("tele-selftest-btn").addEventListener("click", () => void launchJob("telemetry_selftest"));
     $("tele-live-btn").addEventListener("click", () => void launchJob("telemetry"));
@@ -1256,6 +1469,12 @@
       appendLog(`FAIL  Failed to initialize Studio Hub API: ${err.message}`);
     }
     await pollStatus();
+    if (typeof window.initSpectralLutLab === "function") {
+      void window.initSpectralLutLab({
+        onCubeGenerated: (cubeText, filename) => void loadCubeText(cubeText, filename),
+        onError: (msg) => showToast(msg),
+      });
+    }
     setInterval(pollStatus, 3500);
   }
 

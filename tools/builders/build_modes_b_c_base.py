@@ -1,4 +1,3 @@
-import os
 """Build, host-test, Capstone-verify, and cross-compile Wave 15.1 Fixed 0x0820 Driver Modules
 (STRICTLY inside wave15_staging/w151_ff60p_fix/):
   1. Mode B (Gate 3): pal50_ff241_lab_c2_v1  (Level 16/17: PAL 50p 95%-FF 2.4:1, 7008x2784, dual-core L/R, 12-bit, 19.45 ms)
@@ -11,20 +10,28 @@ Wave 15.1 Forensic Root-Cause Fixes:
   - Padded 48B (8B-aligned) w15_profile_desc + 64B-aligned W15_ADDR_STATE @ 0x00117140 + volatile word writes (0 non-8B LDRD/STRD!)
   - Hooks Camera::DFECore::DfeCoreCtrl (0x00873fb0 & 0x00874094) + mirrors rec30[0x118] = imx[0x667] (fixes all 11 DFE callers!)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import struct
 import subprocess
 from pathlib import Path
 import capstone
-from camcore_synth import get_words, synth_dual_core_height, synth_single_core_video, synth_zaf_3516
+from camcore_synth import get_words, synth_dual_core_3504, synth_dual_core_height, synth_single_core_video, synth_zaf_3516
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-STAGING  = MOD_ROOT / "wave15_staging" / "w151_ff60p_fix"
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-CPAPP    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
-SENCORE  = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-HELPER   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+MOD_ROOT = _paths.MOD_ROOT
+STAGING  = _paths.work_dir("build_modes_b_c_base")
+PY       = _paths.PY
+CPAPP    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
+SENCORE  = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
+HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 
 BASE            = 0x00108000
 DRV_RX_BASE     = 0x00c2f5c0
@@ -136,7 +143,7 @@ cc_so = [
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
-    "-Wl,-z,max-page-size=4096", f"-I{STAGING}", f"-I{HELPER}"
+    "-Wl,-z,max-page-size=4096", f"-I{STAGING}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{HELPER}"
 ]
 # CRITICAL WAVE 15.1 FIX: -mno-unaligned-access prevents Clang from fusing halfword/byte loads
 # into unaligned 32-bit ldr.w on Strongly-Ordered RAM 0x00109000..0x00127fff!
@@ -144,16 +151,16 @@ cc_thumb = [
     str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5",
     "-mno-unaligned-access", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
     "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-ffunction-sections",
-    "-Wall", "-Wextra", "-Werror", f"-I{STAGING}"
+    "-Wall", "-Wextra", "-Werror", f"-I{STAGING}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}"
 ]
 
 
 # =========================================================================
 # 1. Host unit test FIRST (-O2 -Wall -Wextra -Werror)
 # =========================================================================
-exe_t = STAGING / "_tmp_test_0820.exe"
+exe_t = _paths.host_exe(STAGING / "_tmp_test_0820.exe")
 run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-     f"-I{STAGING}", str(STAGING / "test_0820_drv.c"), str(STAGING / "ff60p_0820_drv.c"), "-o", str(exe_t)])
+     f"-I{STAGING}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", str(_paths.find_file("test_0820_drv.c")), str(_paths.find_file("ff60p_0820_drv.c")), "-o", str(exe_t)])
 print(run([str(exe_t), str(CPAPP)]).strip())
 exe_t.unlink(missing_ok=True)
 (STAGING / "_tmp_test_0820.pdb").unlink(missing_ok=True)
@@ -217,8 +224,8 @@ drv_c_o = STAGING / "_tmp_drv_c.o"
 drv_s_o = STAGING / "_tmp_drv_s.o"
 drv_elf = STAGING / "_tmp_drv.elf"
 drv_bin = STAGING / "_tmp_drv.bin"
-run(cc_thumb + ["-c", str(STAGING / "ff60p_0820_drv.c"), "-o", str(drv_c_o)])
-run(cc_thumb + ["-c", str(STAGING / "ff60p_0820_tramps.S"), "-o", str(drv_s_o)])
+run(cc_thumb + ["-c", str(_paths.find_file("ff60p_0820_drv.c")), "-o", str(drv_c_o)])
+run(cc_thumb + ["-c", str(_paths.find_file("ff60p_0820_tramps.S")), "-o", str(drv_s_o)])
 run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5", "-nostdlib",
      f"-Wl,-T,{ld_drv}", "-Wl,--gc-sections", "-Wl,--build-id=none", str(drv_s_o), str(drv_c_o), "-o", str(drv_elf)])
 run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(drv_elf), str(drv_bin)])
@@ -744,6 +751,60 @@ pins["ff60p_2a_c2_v1"] = build_0820_so(
 
 
 # =========================================================================
+# 5c. Build Gate 2C True Dual-Core 3504x1968: ff60p_dual_c2_v1
+#     Splits 3504x1968 (MODE_SEL=0x08, +0x24c=4 11-bit) across Dual-Core L/R
+#     (in=2136/2216, NR 4-stripe 504/520 px, 736 px overlap) -> stock 4336x2438
+#     LRC stitch (2198 L + 2182 R) -> TRUE native 4K 3840x2160 60p detail!
+# =========================================================================
+print("\n=== Building Gate 2C Dual-Core 3504x1968 (ff60p_dual_c2_v1 — Wave 16.1 True Dual-Core) ===")
+rb_2c_crop   = bytearray(20)
+struct.pack_into("<IHHHH", rb_2c_crop, 0, 4, 0, 184, 0, 0)
+struct.pack_into("<HH", rb_2c_crop, 16, 0xFFFF, 8)
+rb_2c_meta   = get_row(0x00dea8d4, 28, 23)     # Stock 0x0821 Dual-Core 4K 60p Video meta!
+rb_2c_zalign = get_row(0x00ee0abe, 14, 5)
+struct.pack_into("<H", rb_2c_zalign, 8, 2 * 184 + 1)
+struct.pack_into("<H", rb_2c_zalign, 12, 19 + 48 * 8)
+rb_2c_tblb   = get_row(0x00de9ca4, 28, 23)     # Stock 0x0821 Dual-Core tbl_b!
+rb_2c_stride = get_row(0x00de9fec, 12, 23)     # Stock 0x0821 Dual-Core stride (0, 2, 2560)!
+rb_2c_ntsc   = get_row(0x00dea154, 24, 5)
+rb_2c_pal    = get_row(0x00dea424, 24, 5)
+rb_2c_win0   = get_row(0x00ee01d6, 38, 5)
+struct.pack_into("<H", rb_2c_win0, 26, 1968)
+rb_2c_win1   = get_row(0x00ee064a, 38, 12)
+struct.pack_into("<H", rb_2c_win1, 26, 81)
+rb_2c_zafout = get_row(0x00dea6f4, 16, 5)
+rb_2c_ro     = get_row(0x00ee0c62, 20, 5)
+struct.pack_into("<H", rb_2c_ro, 8,  0x33)
+struct.pack_into("<H", rb_2c_ro, 10, 8)
+struct.pack_into("<H", rb_2c_ro, 12, 2500)
+struct.pack_into("<H", rb_2c_ro, 16, 1011)
+rb_2c = pack_row_bundle(rb_2c_crop, rb_2c_meta, rb_2c_zalign, rb_2c_tblb, rb_2c_stride,
+                        rb_2c_ntsc, rb_2c_pal, rb_2c_win0, rb_2c_win1, rb_2c_zafout, rb_2c_ro)
+
+cc_2c_l = synth_dual_core_3504(cp, is_right=False, h_act=1968, zaf_h=81, crop_y=184, is_11bit=True)
+cc_2c_r = synth_dual_core_3504(cp, is_right=True,  h_act=1968, zaf_h=81, crop_y=184, is_11bit=True)
+dl_2c_l = make_delta_stream(get_words(cp, 0x00d57c18, 750), cc_2c_l)
+dl_2c_r = make_delta_stream(get_words(cp, 0x00d587d0, 750), cc_2c_r)
+print(f"  Gate 2C Dual-Core deltas (8B-aligned): L={len(dl_2c_l)}B, R={len(dl_2c_r)}B (LRC=4336x2438, NR=504/520px, +0x24c=4)")
+
+pins["ff60p_dual_c2_v1"] = build_0820_so(
+    "ff60p_dual_c2_v1",
+    "Wave 16.1 Gate 2C (OPT-IN LAB R&D): True Dual-Core Uncropped FF 3504x1968->4336x2438->4K 60p (MODE_SEL=0x08 +0x24c=4, L/R 2198+2182 LRC, alias=23)",
+    kind=4, is_dual_core=1, alias_idx=23,
+    profiles=[{
+        "spi_col": make_mode_c_spi(0x04, 0x08, 0x29, 0x33),
+        "row_bundle": rb_2c,
+        "cc_base_l": 0x00d57c18, "cc_delta_l": dl_2c_l,
+        "cc_base_r": 0x00d587d0, "cc_delta_r": dl_2c_r,
+        "zaf_base_norm": 0x00d6c240, "zaf_delta_norm": b"",
+        "zaf_base_alt":  0x00d6c4b0, "zaf_delta_alt":  b"",
+        "zpd_opb_idx": 4,
+    }],
+    extra_meta={"mode": "Gate2C_DualCore_3504x1968_4K60p", "t_ro_ms": 10.00, "is_dual_core": True}
+)
+
+
+# =========================================================================
 # 6. Build Control Baseline (Gate 1): ff60p_base_c2_v1
 # =========================================================================
 print("\n=== Building Control Baseline (ff60p_base_c2_v1 — Wave 15.1 Fix) ===")
@@ -768,7 +829,7 @@ pins["ff60p_base_c2_v1"] = build_0820_so(
     extra_meta={"mode": "ControlBaseline_0x0b20_W151", "t_ro_ms": 9.48, "zero_camcore_edits": True}
 )
 
-print("\n=== WAVE 15.1 0x0820 DRIVER BUILD COMPLETE (3 designs / 6 .so files) ===")
+print(f"\n=== WAVE 16.1 0x0820 DRIVER BUILD COMPLETE ({len(pins)} designs / {len(pins)*2} .so files) ===")
 for k, v in pins.items():
     for lv, (sha, sz) in v.items():
         print(f"  ({lv:2d}, {k:24s}): {sz:5d} B  {sha}")

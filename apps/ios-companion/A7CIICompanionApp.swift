@@ -6,17 +6,17 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v26.0) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v27.0) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
 //   - iPadOS 16+ direct USB requires an Apple-entitled USBDriverKit .dext
 //     (com.apple.developer.driverkit.transport.usb scoped to VID 0x054C).
 //   - Therefore this native SwiftUI app connects over local Wi-Fi or Personal Hotspot
-//     to apps/bridge/bridge_server.py v2.6.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
+//     to apps/bridge/bridge_server.py v2.7.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
 
-private let companionAppVersion = "26.0"
+private let companionAppVersion = "27.0"
 
 @main
 struct A7CIICompanionApp: App {
@@ -93,9 +93,9 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "Cinema Lab v26.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v27.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
-            summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, Live Film FX & Proven 911 ms Wake-Heal.",
+            summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab & Proven 911 ms Wake-Heal.",
             playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."
         ),
         SuiteModeInfo(
@@ -179,9 +179,9 @@ struct ModuleToggleInfo: Identifiable, Codable, Hashable {
         ModuleToggleInfo(key: "frontier", cliFlag: "--no-frontier", label: "Frontier Cinema Pack", description: "Bright Mon Focus Mag, S1/S2 Recall Hold, Audio Level Display, 20s Power Save.", openGateOnly: false),
         ModuleToggleInfo(key: "scopes", cliFlag: "--no-scopes", label: "11-Mode NEON Cinema Scopes v4.1 + Auto-ETTR", description: "3-IPC persistent DMM (scope_dmm_yield) Waveform, Vectorscope, Parade, Histogram, False Color, EL Zone, Astro Red & Auto-ETTR.", openGateOnly: false),
         ModuleToggleInfo(key: "frame_guides", cliFlag: "--no-frame-guides", label: "12 Dual-Aspect Frame Guides + 23 Grids", description: "Dual cinema aspect guides, 6 HUD-preserving NEON mattes & 23-Grid Composition Atlas.", openGateOnly: false),
-        ModuleToggleInfo(key: "mlut_ram", cliFlag: "--no-mlut-ram", label: "20³ Hardware 3D MLUTs + 16-Slot Pool", description: "5 instant zero-USB IPSX 3D LUTs + 16-slot volatile mmap pool & USB loader.", openGateOnly: false),
+        ModuleToggleInfo(key: "mlut_ram", cliFlag: "--no-mlut-ram", label: "11-Stock Spectral 3D MLUTs v4 + 16-Slot Pool", description: "11 instant spectral IPSX 3D LUTs (Kodak 2383, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X 400 + 5 classic stocks) + 16-slot volatile pool.", openGateOnly: false),
         ModuleToggleInfo(key: "focus_rack", cliFlag: "--no-focus-rack", label: "Focus Rack A↔B + Hyperfocal + AF Limiter", description: "Closed-loop E-mount A↔B pulls, Hyperfocal Lock, AF Focus Range Limiter A–B & 1:1 punch-in.", openGateOnly: false),
-        ModuleToggleInfo(key: "cinema_lab", cliFlag: "--no-cinema-lab", label: "Dedicated 'Cinema Lab' Hub (24 Items)", description: "Unified Tab 0 Cinema Lab menu grouping all 24 live cinema, optics, textures, Live Film FX & stills modules.", openGateOnly: false),
+        ModuleToggleInfo(key: "cinema_lab", cliFlag: "--no-cinema-lab", label: "Dedicated 'Cinema Lab' Hub (26 Items)", description: "Unified Tab 0 Cinema Lab menu grouping all 26 live cinema, optics, textures, Live Film FX, BT Mic, Motion Lab & stills modules.", openGateOnly: false),
         ModuleToggleInfo(key: "film_recipes", cliFlag: "--no-film-recipes", label: "9 Atomic Film Recipes", description: "One-tap Fuji/Leica/Kodak recipes combining Film Roll + WB Shift + Stills FX + XPAN.", openGateOnly: false),
         ModuleToggleInfo(key: "film_rolls", cliFlag: "--no-film-rolls", label: "Photochemical Film Rolls (>3× Faster Bulk)", description: "12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh & Photo==Movie parity.", openGateOnly: false),
         ModuleToggleInfo(key: "xpan", cliFlag: "--no-xpan", label: "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", description: "True panoramic stills crop + 60 fps Cinema Telemetry HUD compositor.", openGateOnly: false),
@@ -195,6 +195,7 @@ struct ModuleToggleInfo: Identifiable, Codable, Hashable {
         ModuleToggleInfo(key: "cinema_textures", cliFlag: "--no-cinema-textures", label: "ARRI-Style Optical Cinema Textures", description: "6 decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16).", openGateOnly: false),
         ModuleToggleInfo(key: "astro_macro_lab", cliFlag: "--no-astro-macro", label: "Astro & Macro Lab (Bulb / Stacker / Star HFR)", description: ">30s thermal-guarded Bulb Intervalometer, Optical-DoF Focus Stacker & 650 nm Star HFR meter.", openGateOnly: false),
         ModuleToggleInfo(key: "film_fx_live", cliFlag: "--no-film-fx-live", label: "Live Film FX (NEON Halation & 35mm Grain)", description: "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD (film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone).", openGateOnly: false),
+        ModuleToggleInfo(key: "motion_lab", cliFlag: "--no-motion-lab", label: "Motion & Time Lab (Smooth Reflection / Holy-Grail / HyperTL)", description: "Zero-ND Smooth Reflection NEON stacker, Holy-Grail exposure-ramping timelapse & Focus HyperTL (Slot #25, 0 B cave).", openGateOnly: false),
         ModuleToggleInfo(key: "play2560", cliFlag: "--no-play2560", label: "All-OG 4K/5.7K/6.9K + 1080p Playback + Underflow Fix", description: "Native 4K 3:2 / 2.40:1 / 1080p 3:2 playback + 90-vsync underflow grace + av-cam aspect compat.", openGateOnly: true),
         ModuleToggleInfo(key: "play57proxy", cliFlag: "--no-play57proxy", label: ">4K Proxy Redirect & Cross-Codec Playback v2", description: "Instant proxy redirect, cross-codec reopen state machine & per-clip 2.40:1 aspect bridge.", openGateOnly: true),
         ModuleToggleInfo(key: "play_cinema", cliFlag: "--no-play-cinema", label: "Cinema Playback Compat Pack (24.000p & Pro-BR)", description: "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam.", openGateOnly: true),
@@ -256,9 +257,13 @@ struct JobCreatePayload: Codable {
     let legacy4k: Bool
     let precap: Bool
     let wakeHeal: Bool
+    let imolaMaster: Bool
     let tuneGrain: Bool
+    let btMic: Bool
     let afSpot: Bool
     let labFf60p2f: Bool
+    let labOg30p4k: Bool
+    let labScope30p12b: Bool
     let labOg1080Hfr: Bool
     let labGate3Pal50: Bool
     let labScope120p: Bool
@@ -271,9 +276,13 @@ struct JobCreatePayload: Codable {
         case siHevc = "si_hevc"
         case legacy4k = "legacy_4k"
         case wakeHeal = "wake_heal"
+        case imolaMaster = "imola_master"
         case tuneGrain = "tune_grain"
+        case btMic = "bt_mic"
         case afSpot = "af_spot"
         case labFf60p2f = "lab_ff60p_2f"
+        case labOg30p4k = "lab_og30p_4k"
+        case labScope30p12b = "lab_scope30p_12b"
         case labOg1080Hfr = "lab_og1080_hfr"
         case labGate3Pal50 = "lab_gate3_pal50"
         case labScope120p = "lab_scope120p"
@@ -315,8 +324,12 @@ final class BridgeClient: ObservableObject {
     @Published var usePal: Bool = false
     @Published var useWakeHeal: Bool = true
     @Published var useLabFf60p2f: Bool = true
+    @Published var useImolaMaster: Bool = false
     @Published var useTuneGrain: Bool = false
+    @Published var useBtMic: Bool = false
     @Published var useAfSpot: Bool = false
+    @Published var useLabOg30p4k: Bool = false
+    @Published var useLabScope30p12b: Bool = false
     @Published var useLabOg1080Hfr: Bool = false
     @Published var useLabGate3Pal50: Bool = false
     @Published var useLabScope120p: Bool = false
@@ -405,8 +418,12 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    var hasStandaloneLab: Bool {
+        selectedModeId == "menus-only" && (useLabOg30p4k || useLabScope30p12b || useLabOg1080Hfr || useLabGate3Pal50 || useLabScope120p)
+    }
+
     var hasSiliconLabProxyWarning: Bool {
-        selectedModeId == "menus-only" && (useLabOg1080Hfr || useLabGate3Pal50 || useLabScope120p)
+        selectedModeId == "menus-only" && (useLabScope30p12b || useLabOg1080Hfr || useLabGate3Pal50 || useLabScope120p)
     }
 
     func startJob(action: String) async {
@@ -426,9 +443,13 @@ final class BridgeClient: ObservableObject {
             legacy4k: selectedModeId == "4k" ? useLegacy4k : false,
             precap: selectedModeId != "shutter-only" ? usePrecap : false,
             wakeHeal: selectedModeId != "shutter-only" ? useWakeHeal : true,
-            tuneGrain: selectedModeId != "shutter-only" ? useTuneGrain : false,
+            imolaMaster: selectedModeId != "shutter-only" ? useImolaMaster : false,
+            tuneGrain: (selectedModeId != "shutter-only" && !useImolaMaster) ? useTuneGrain : false,
+            btMic: selectedModeId != "shutter-only" ? useBtMic : false,
             afSpot: selectedModeId != "shutter-only" ? useAfSpot : false,
-            labFf60p2f: allow2f && !hasSiliconLabProxyWarning ? useLabFf60p2f : false,
+            labFf60p2f: allow2f && !hasStandaloneLab ? useLabFf60p2f : false,
+            labOg30p4k: (isMenus && !effectivePal) ? useLabOg30p4k : false,
+            labScope30p12b: (isMenus && !effectivePal) ? useLabScope30p12b : false,
             labOg1080Hfr: isMenus ? useLabOg1080Hfr : false,
             labGate3Pal50: (isMenus && effectivePal) ? useLabGate3Pal50 : false,
             labScope120p: isMenus ? useLabScope120p : false,
@@ -619,13 +640,17 @@ struct CompanionRootView: View {
                 if client.selectedModeId == "shutter-only" {
                     client.useHevc30 = false
                     client.usePrecap = false
+                    client.useImolaMaster = false
                     client.useTuneGrain = false
+                    client.useBtMic = false
                     client.useAfSpot = false
                 }
                 if client.selectedModeId != "multi" && client.selectedModeId != "menus-only" {
                     client.useLabFf60p2f = false
                 }
                 if client.selectedModeId != "menus-only" {
+                    client.useLabOg30p4k = false
+                    client.useLabScope30p12b = false
                     client.useLabOg1080Hfr = false
                     client.useLabGate3Pal50 = false
                     client.useLabScope120p = false
@@ -638,6 +663,8 @@ struct CompanionRootView: View {
                 }
                 if isPal {
                     client.useHevc30 = false
+                    client.useLabOg30p4k = false
+                    client.useLabScope30p12b = false
                     if client.selectedModeId == "multi" && client.useWakeHeal {
                         client.useLabFf60p2f = false
                     }
@@ -753,6 +780,8 @@ struct CompanionRootView: View {
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabFf60p2f) { on in
                             if on {
+                                client.useLabOg30p4k = false
+                                client.useLabScope30p12b = false
                                 client.useLabOg1080Hfr = false
                                 client.useLabGate3Pal50 = false
                                 client.useLabScope120p = false
@@ -760,7 +789,21 @@ struct CompanionRootView: View {
                         }
                 }
 
-                Toggle("--tune-grain (Imola2 HEVC SAO=0 / DBF=-6; Wake-Heal safe)", isOn: $client.useTuneGrain)
+                Toggle("--imola-master (Imola2 Cinema Master: flat 16x16 SM_NONE + SAO=0 + DBF=-6)", isOn: $client.useImolaMaster)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+                    .onChange(of: client.useImolaMaster) { on in
+                        if on { client.useTuneGrain = false }
+                    }
+
+                Toggle("--tune-grain (Legacy Wave 25 SAO=0 / DBF=-6; prefer --imola-master)", isOn: $client.useTuneGrain)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+                    .onChange(of: client.useTuneGrain) { on in
+                        if on { client.useImolaMaster = false }
+                    }
+
+                Toggle("--bt-mic (Camera-Side BT Wireless Mic, Slot #24; Wake-Heal safe)", isOn: $client.useBtMic)
                     .font(.caption)
                     .tint(CinemaTheme.accent)
 
@@ -772,12 +815,40 @@ struct CompanionRootView: View {
                     }
 
                 if client.selectedModeId == "menus-only" {
+                    if !client.effectivePal {
+                        Toggle("--lab-og30p-4k (FF 4K 3:2 Open Gate @ 29.97p, +20.96 ms, 0 V-ROI)", isOn: $client.useLabOg30p4k)
+                            .font(.caption)
+                            .tint(CinemaTheme.accent)
+                            .onChange(of: client.useLabOg30p4k) { on in
+                                if on {
+                                    client.useLabFf60p2f = false
+                                    client.useLabScope30p12b = false
+                                    client.useLabOg1080Hfr = false
+                                    client.useLabGate3Pal50 = false
+                                    client.useLabScope120p = false
+                                }
+                            }
+                        Toggle("--lab-scope30p-12b (12-bit 4K 2.40:1 @ 29.97p, +12.23 ms; Proxy=Off)", isOn: $client.useLabScope30p12b)
+                            .font(.caption)
+                            .tint(CinemaTheme.accent)
+                            .onChange(of: client.useLabScope30p12b) { on in
+                                if on {
+                                    client.useLabFf60p2f = false
+                                    client.useLabOg30p4k = false
+                                    client.useLabOg1080Hfr = false
+                                    client.useLabGate3Pal50 = false
+                                    client.useLabScope120p = false
+                                }
+                            }
+                    }
                     Toggle("--lab-og1080-hfr (1080p 3:2 OG 50/60/100p; Proxy=Off)", isOn: $client.useLabOg1080Hfr)
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabOg1080Hfr) { on in
                             if on {
                                 client.useLabFf60p2f = false
+                                client.useLabOg30p4k = false
+                                client.useLabScope30p12b = false
                                 client.useLabGate3Pal50 = false
                                 client.useLabScope120p = false
                             }
@@ -789,6 +860,8 @@ struct CompanionRootView: View {
                             .onChange(of: client.useLabGate3Pal50) { on in
                                 if on {
                                     client.useLabFf60p2f = false
+                                    client.useLabOg30p4k = false
+                                    client.useLabScope30p12b = false
                                     client.useLabOg1080Hfr = false
                                     client.useLabScope120p = false
                                 }
@@ -800,6 +873,8 @@ struct CompanionRootView: View {
                         .onChange(of: client.useLabScope120p) { on in
                             if on {
                                 client.useLabFf60p2f = false
+                                client.useLabOg30p4k = false
+                                client.useLabScope30p12b = false
                                 client.useLabOg1080Hfr = false
                                 client.useLabGate3Pal50 = false
                             }
@@ -874,7 +949,7 @@ struct CompanionRootView: View {
             ForEach(client.modules.filter {
                 !$0.openGateOnly ||
                     client.selectedMode.openGate ||
-                    (client.hasSiliconLabProxyWarning && ($0.key == "play2560" || $0.key == "play_cinema"))
+                    (client.hasStandaloneLab && ($0.key == "play2560" || $0.key == "play_cinema"))
             }) { mod in
                 let binding = Binding<Bool>(
                     get: { !client.disabledModules.contains(mod.key) },

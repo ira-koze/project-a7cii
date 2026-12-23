@@ -19,6 +19,14 @@ Every item verified live in unpacked Ver. 2.01 appFw.so & cpapp-b.bin, ZERO dead
 
 Cave: appFw.so RX 0x1657600..0x16576ff (208 B used / 256 B hard slice; 0 B .data/.bss, 0 ADRP; strictly disjoint from cineei_ui_c2_v4 @ 0x1657700!).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import shutil
 import struct
@@ -33,29 +41,21 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY        = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-APPFW     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_C2    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT     = _paths.MOD_ROOT
+PY        = _paths.PY
+APPFW     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 elf = AppElf(APPFW)
@@ -368,7 +368,7 @@ lines.append(f'static const volatile u32 mp_ld_foff[] = {{ {", ".join(foffs)} }}
 
 hdr = HELPER / "expected_mp_sleeper_pack_c2_v1.h"
 hdr.write_text("\n".join(lines) + "\n", encoding="utf-8")
-shutil.copy2(hdr, KIT_H / hdr.name)
+_paths.safe_copy2(hdr, KIT_H / hdr.name)
 print(f"\nDual-deployed {hdr.name} ({len(lm_guards)+len(lm_writes)} MP_LM, {len(ld_guards)+len(ld_write_vas)} MP_LD, SHA256={hashlib.sha256(hdr.read_bytes()).hexdigest()})")
 
 cc_base = [

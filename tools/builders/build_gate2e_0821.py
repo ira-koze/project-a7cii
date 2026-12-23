@@ -30,6 +30,14 @@ Architecture (eliminates ALL 6 proven defects of ff60p_2d_fixed_c2_v1):
 """
 from __future__ import annotations
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import hashlib
 import json
 import struct
@@ -38,14 +46,14 @@ from pathlib import Path
 
 import capstone
 
-MOD_ROOT  = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
-GATE_DIR  = Path(__file__).resolve().parent
+MOD_ROOT  = _paths.MOD_ROOT
+GATE_DIR  = _paths.work_dir("build_gate2e_0821")
 OUT_SO    = GATE_DIR / "out_so"
-PY        = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV_DIR   = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY        = _paths.PY
+DEV_DIR   = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP     = DEV_DIR / "nflasha8_unpacked" / "cpapp-b.bin"
 LIBSC_P   = DEV_DIR / "nflasha15_unpacked" / "lib" / "libsencore.so"
-KIT_CT6   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_HLP   = KIT_CT6 / "helper"
 
 BASE                  = 0x00108000
@@ -528,8 +536,8 @@ SECTIONS {{
     ]
     try:
         for cmd in (
-            cc_thumb + ["-c", str(GATE_DIR / "ff60p_2e_0821_drv.c"), "-o", str(drv_c_o)],
-            cc_thumb + ["-c", str(GATE_DIR / "ff60p_2e_0821_tramps.S"), "-o", str(drv_s_o)],
+            cc_thumb + ["-c", str(_paths.find_file("ff60p_2e_0821_drv.c")), "-o", str(drv_c_o)],
+            cc_thumb + ["-c", str(_paths.find_file("ff60p_2e_0821_tramps.S")), "-o", str(drv_s_o)],
             [str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5", "-nostdlib",
              f"-Wl,-T,{ld_drv}", "-Wl,--gc-sections", "-Wl,--build-id=none", str(drv_s_o), str(drv_c_o), "-o", str(drv_elf)],
             [str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(drv_elf), str(drv_bin)],

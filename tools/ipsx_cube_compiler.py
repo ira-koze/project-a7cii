@@ -48,13 +48,18 @@ def _f32(x: float) -> float:
     return _UNPACK_F32(_PACK_F32(x))[0]
 
 
-def _fma(a: float, b: float, c: float) -> float:
-    return math.fma(a, b, c)
+if hasattr(math, "fma"):
+    def _fma(a: float, b: float, c: float) -> float:
+        return math.fma(a, b, c)
+else:
+    from decimal import Decimal as _Decimal
+    def _fma(a: float, b: float, c: float) -> float:
+        return float(_Decimal.from_float(a) * _Decimal.from_float(b) + _Decimal.from_float(c))
 
 
 def _fma_f32(a: float, b: float, c: float) -> float:
     # AArch64 `fmadd sD, sN, sM, sA` performs single-precision fused multiply-add
-    return _f32(math.fma(a, b, c))
+    return _f32(_fma(a, b, c))
 
 
 def parse_cube_text(text: str) -> tuple[int, list[float], str | None]:

@@ -41,7 +41,7 @@ if str(DESKTOP_DIR) not in sys.path:
 
 import loader_model as M  # noqa: E402
 
-BRIDGE_VERSION = "2.6.0"
+BRIDGE_VERSION = "2.7.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8742
 MAX_BODY_BYTES = 16 * 1024

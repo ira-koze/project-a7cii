@@ -13,7 +13,7 @@
 #define EVF_NLABELS 6u
 static const unsigned int EVF_ALIASES[5] = { 210u, 211u, 212u, 213u, 214u };
 
-#include "../common/ux_toast_bus.h"
+#include "ux_toast_bus.h"
 
 static struct ux_toast_bus g_bus;
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {

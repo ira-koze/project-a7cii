@@ -13,20 +13,28 @@ Wave 3 Forensic Video-Lines Fixes over v2:
      (Preserves upstream 4K 3840x2560 level_idc 0x33/0x96 so native in-camera playback via play2560_c2_v2 + avdec_og_c2_v2 stays 100% intact!)
   4. Pure register-immediate C resolver -> 0 .rodata, 0 ADRP/ADR, 0 B .data/.bss, strictly inside 0x2e4700..0x2e4ab0!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os, sys
 import hashlib, json, struct, subprocess
 from pathlib import Path
 import capstone
 
-MOD_ROOT    = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY          = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-LIBMPR      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM       = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-DESIGNS     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-HELPER      = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT    = _paths.MOD_ROOT
+PY          = _paths.PY
+LIBMPR      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM       = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+DESIGNS     = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 CAVE_BASE  = 0x2e4700
 CAVE_LIMIT = 0x2e4ab0
@@ -75,11 +83,11 @@ def parse_elf64_syms_and_check_zero_data(elf_bytes: bytes, names):
     return syms
 
 # 1. Host unit-test FIRST (-O2 -Wall -Wextra -Werror)!
-run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     str(MOD_ROOT / "test_og_height_resolver_v3.c"),
-     str(MOD_ROOT / "og_height_resolver_v3.c"),
-     "-o", str(MOD_ROOT / "test_og_height_resolver_v3.exe")])
-print(run([str(MOD_ROOT / "test_og_height_resolver_v3.exe")]).strip())
+run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
+     str(_paths.find_file("test_og_height_resolver_v3.c")),
+     str(_paths.find_file("og_height_resolver_v3.c")),
+     "-o", str(_paths.host_exe((_paths.work_dir("build_ogfile2560_safe_v3") / "test_og_height_resolver_v3.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_ogfile2560_safe_v3") / "test_og_height_resolver_v3.exe")))]).strip())
 
 # 2. Collect ALL 4K + 1080p av-cam.bin writes (including AVC prof+0x90 aux height & 1080p prof+0xa7 Level 5.1!)
 def collect_av_sites():
@@ -187,7 +195,7 @@ cc_so = [
     "-Wl,-z,max-page-size=4096"
 ]
 
-ld_v3 = MOD_ROOT / "og_height_resolver_v3.ld"
+ld_v3 = _paths.find_file("og_height_resolver_v3.ld")
 ld_v3.write_text(f"""ENTRY(og_tramp_enc1)
 libmpr_ret_enc1  = 0x0d2ccc;
 libmpr_ret_enc2  = 0x0d2fac;
@@ -204,19 +212,19 @@ SECTIONS {{
 }}
 """, encoding="utf8")
 
-res_o = MOD_ROOT / "og_height_resolver_v3.o"
-run(cc_cave + ["-c", str(MOD_ROOT / "og_height_resolver_v3.c"), "-o", str(res_o)])
+res_o = (_paths.work_dir("build_ogfile2560_safe_v3") / "og_height_resolver_v3.o")
+run(cc_cave + ["-c", str(_paths.find_file("og_height_resolver_v3.c")), "-o", str(res_o)])
 
 av_entries, av_first, av_bytes = collect_av_sites()
 
 def build_variant(design: str, family_id: int, label: str):
     tag = "ntsc" if family_id == 0 else "pal"
-    tramp_o = MOD_ROOT / f"og_libmpr_tramp_v3_{tag}.o"
-    elf_f   = MOD_ROOT / f"og_libmpr_v3_{tag}.elf"
-    bin_f   = MOD_ROOT / f"og_libmpr_v3_{tag}.bin"
+    tramp_o = (_paths.work_dir("build_ogfile2560_safe_v3") / f"og_libmpr_tramp_v3_{tag}.o")
+    elf_f   = (_paths.work_dir("build_ogfile2560_safe_v3") / f"og_libmpr_v3_{tag}.elf")
+    bin_f   = (_paths.work_dir("build_ogfile2560_safe_v3") / f"og_libmpr_v3_{tag}.bin")
     run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
          f"-DOG_BUILD_FAMILY={family_id}",
-         "-c", str(MOD_ROOT / "og_libmpr_trampolines_v3.S"), "-o", str(tramp_o)])
+         "-c", str(_paths.find_file("og_libmpr_trampolines_v3.S")), "-o", str(tramp_o)])
     run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
          f"-Wl,-T,{ld_v3}", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(tramp_o), str(res_o), "-o", str(elf_f)])

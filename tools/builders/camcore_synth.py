@@ -1,4 +1,3 @@
-import os
 """Self-verifying BIONZ XR CamCore Head (3000 B) and CamCore ZAF (624 B) synthesizer for Sony ILCE-7CM2 Ver. 2.01.
 
 Every formula in this module is cross-validated against real Ver. 2.01 cpapp-b.bin stock records
@@ -7,12 +6,20 @@ AND Wave 14 hardware-verified designs (ogsq_c2_v1, ogan7008_c2_v1):
   2. Dual-core Video height scaling (0x0880 L/R 3942 -> ogsq 4672): 0 / 750 word mismatches on both L and R!
   3. ZAF 3516-wide record scaling (0x0b20 81r <-> 0x5002 97r <-> 0x5004 65r): 0 / 156 word mismatches!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import json
 import struct
 from pathlib import Path
 
-ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-CP_PATH = ROOT / "unpacked_201/firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin"
+ROOT = _paths.MOD_ROOT
+CP_PATH = _paths.UNPACKED_DIR / "firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin"
 BASE = 0x00108000
 
 
@@ -193,6 +200,226 @@ def synth_dual_core_height(
     #     6623 * 1 + 695 = 7318! Wait: 0x1c96 = 7318 = 0x19df + 0x2b7!
     #     Let's compute exact formula in test block below and plug exact value!
     w[0x78c // 4] = _calc_v_phase_78c(new_h, new_lrc_h, v_scale, crop_pad=16)
+    return w
+
+
+def synth_dual_core_3504(
+    cp: bytes,
+    is_right: bool,
+    h_act: int = 1968,
+    zaf_h: int = 81,
+    crop_y: int = 184,
+    is_11bit: bool = True,
+) -> list:
+    """Synthesize Dual-Core L or R CamCore Head (3000 B) for 3504xH (MODE_SEL=0x08 2x2 binned)
+    from stock 0x0880_L (0xd57c18) / 0x0880_R (0xd587d0), keeping exact stock 4336x2438 LRC stitch output
+    (2198x2438 L + 2182x2438 R) so downstream 4K 60p EIS/encoder receives a 100% stock Dual-Core frame
+    while preserving full 3504x1968 native sensor resolution (0 Single-Core 2160px downscale bottleneck!).
+
+    Geometry grounded directly in verified 0x0880_L/R -> 0x0821_L/R Dual-Core width+height delta table:
+      dw = -1760 (w_pipe: 3520 -> 1760), dw2 = -880 (half_w: L 1888->1008, R 1920->1040), dw4 = -440;
+      L: w_mid=2056, w_in=2136 (h_start=0x50, left 8px H-OB), SLVS-EC [16..2071], 4-stripe NR=504 px;
+      R: w_mid=2192, w_in=2216 (h_start=0, right 8px H-OB), SLVS-EC [1336..3527], 4-stripe NR=520 px;
+      Exact 736 px Dual-Core seam overlap (matching 0x0880 & 0x0821), 100% inside 3544 px sensor line!
+    """
+    src_va = 0x00D587D0 if is_right else 0x00D57C18
+    w = get_words(cp, src_va, 750)
+
+    v_ob = 14
+    v_ob_cl = 10
+    v_m = 4
+    h_ob_l = 8
+    h_mid = h_act + 2 * v_m           # 1976
+    h_in = h_mid + v_ob               # 1990
+    dh_act = h_act - 3942             # -1974
+    dh_mid = h_mid - 3958             # -1982
+    dh_in = h_in - 3984               # -1994
+    dv_top = v_ob - 26                # -12
+    dz = zaf_h - 81                   # 0 for 16:9
+
+    dw = -1760                        # 3520 -> 1760 (exact 1/2 of 0x0880 w_pipe!)
+    dw2 = dw // 2                     # -880
+    dw4 = dw // 4                     # -440
+    w_pipe = 1760
+    w_mid = (3952 if is_right else 3816) + dw   # R=2192, L=2056
+    w_in  = (3976 if is_right else 3896) + dw   # R=2216, L=2136
+    x_right = 0x0C58 + dw                       # 3160 - 1760 = 1400 (0x0578)
+
+    def set_w(off: int, hi: int, lo: int):
+        w[off // 4] = _pk(hi, lo)
+
+    def add_hl(off: int, dhi: int, dlo: int):
+        hi, lo = _upk(w[off // 4])
+        w[off // 4] = _pk(hi + dhi, lo + dlo)
+
+    # 1. Front-end Window Table (+0x004..+0x170)
+    for off in (0x004, 0x088):
+        add_hl(off, dh_in, dw)
+    for off in (0x008, 0x08c):
+        set_w(off, v_ob, x_right if is_right else 0x50)
+    for off in (0x010, 0x094):
+        set_w(off, v_ob + v_m, x_right if is_right else (0x50 + 6))
+    for off in (0x00c, 0x028, 0x030, 0x04c, 0x054, 0x064, 0x06c, 0x090, 0x0ac, 0x0b4,
+                0x0c4, 0x0cc, 0x0dc, 0x0e4, 0x0fc, 0x104, 0x114, 0x11c,
+                0x12c, 0x134, 0x148, 0x150, 0x160, 0x168):
+        add_hl(off, dh_mid, dw)
+    for off in (0x014, 0x038, 0x05c, 0x074, 0x098, 0x0bc, 0x0d4, 0x0ec, 0x10c, 0x124,
+                0x13c, 0x158, 0x170):
+        add_hl(off, dh_act, dw)
+    for off in (0x018, 0x09c):
+        set_w(off, h_ob_l, 0)
+    for off in (0x01c, 0x0a0):
+        set_w(off, 0x0010 if is_right else 0x0006, 0 if is_right else (0x50 - h_ob_l))
+    for off in (0x020, 0x0a4):
+        set_w(off, v_ob_cl, w_pipe)
+    for off in (0x040, 0x07c):
+        set_w(off, 0x0010 if is_right else 0x0002, 0)
+    for off in (0x044, 0x080):
+        set_w(off, 0, w_pipe)
+
+    if not is_right:
+        for off in (0x034, 0x058, 0x070, 0x0b8, 0x0d0, 0x0e8, 0x108, 0x120, 0x138, 0x16c):
+            set_w(off, v_m, 6)
+        set_w(0x154, v_m, 22)
+    else:
+        for off in (0x034, 0x058, 0x070, 0x0b8, 0x0d0, 0x0e8, 0x108, 0x120, 0x138, 0x154, 0x16c):
+            hi, lo = _upk(w[off // 4])
+            set_w(off, v_m, lo + dw)
+        for off in (0x128, 0x130, 0x144, 0x14c, 0x15c, 0x164):
+            add_hl(off, 0, dw)
+
+    # 2. Embedded Stream-1 ZAF inside Head (+0x1dc..+0x218)
+    for off in (0x1dc, 0x1e4, 0x1ec):
+        add_hl(off, dz, 0)
+    for off in (0x208, 0x210, 0x218):
+        add_hl(off, 0, dz)
+
+    # 3. OB / SLVS-EC Receiver (+0x230..+0x378)
+    set_w(0x230, 0x0010 if is_right else 0, 0)
+    set_w(0x238, x_right if is_right else 0x50, h_in)
+    set_w(0x23c, w_mid, 0)
+    w[0x240 // 4] = v_ob_cl
+    w[0x248 // 4] = 12
+    if is_11bit:
+        w[0x24c // 4] = 4
+
+    w[0x290 // 4] = zaf_h + 27
+    vtot = h_in + zaf_h + 56
+    w[0x2a0 // 4] = vtot
+    set_w(0x2b4, zaf_h + 69, 0x001A)
+    set_w(0x300, 0x01D0 if zaf_h >= 81 else 0x01C3, vtot - 1)
+    set_w(0x30c, 0x01B9, vtot - 2)
+    w[0x310 // 4] = zaf_h + 55
+    set_w(0x314, 0x01B9, zaf_h + 68)
+    w[0x318 // 4] = zaf_h + 69
+    set_w(0x31c, 0x01B9, vtot - 2)
+    set_w(0x320, 0x0001, zaf_h + 55)
+    set_w(0x32c, vtot - 2, 0x0001)
+
+    set_w(0x338, h_ob_l - 1, 0)
+    if not is_right:
+        set_w(0x33c, 2071, 16)         # [16..2071] = 2056 px (w_mid_L)
+        set_w(0x348, 16, 0)
+    else:
+        set_w(0x33c, 3527, 1336)       # [1336..3527] = 2192 px (w_mid_R, exact 736 px overlap!)
+        set_w(0x348, 0x3FFF, 0)
+    set_w(0x350, 2651, 892)            # Half-scale PDAF H window matching 0x0880 [1784..5303]
+    set_w(0x360, 0x3FFF, 892)
+
+    # 4. Input Pipeline 4-px Stage (+0x384..+0x460)
+    for off in (0x384, 0x394, 0x39c, 0x3a0, 0x3fc, 0x404, 0x40c, 0x414, 0x41c, 0x424,
+                0x42c, 0x430, 0x434, 0x438, 0x43c, 0x440, 0x448):
+        add_hl(off, dw4, dh_in)
+    add_hl(0x38c, dw4, dv_top)
+    add_hl(0x390, 0, dv_top)
+    if is_right:
+        add_hl(0x3a8, dw4, dw4)
+    w[0x3ac // 4] = 0
+    w[0x3b0 // 4] = 0
+    set_w(0x3c4, h_ob_l, 0)
+    set_w(0x3dc, h_ob_l, 0)
+    if not is_right:
+        set_w(0x3cc, h_ob_l - 1, 0)
+        set_w(0x3e4, h_ob_l - 1, 0)
+        set_w(0x3d0, w_in - 1, 0x50)
+        set_w(0x3e8, w_in - 1, 0x50)
+        add_hl(0x454, dw4, 0)
+        w[0x460 // 4] += dw4 // 2
+    else:
+        set_w(0x3cc, w_in - 1, w_in - h_ob_l)
+        set_w(0x3e4, w_in - 1, w_in - h_ob_l)
+        set_w(0x3d0, w_mid - 1, 0)
+        set_w(0x3e8, w_mid + 7, 440)
+        add_hl(0x454, 0, dw4)
+    for off in (0x408, 0x410, 0x418, 0x420, 0x444):
+        add_hl(off, 0, dv_top)
+    for off in (0x44c, 0x450):
+        add_hl(off, 0, dh_in)
+    w[0x458 // 4] = (v_ob - 1) if is_right else v_ob
+
+    # 5. Pre-OB / Stats / Video NR / Demosaic 4-Bank (+0x48c..+0x77c, +0x9dc..+0xbb0)
+    add_hl(0x48c, dh_mid, 0)
+    for off in (0x494, 0x4a4, 0x4b4):
+        w[off // 4] += dw2
+    for off in (0x498, 0x4a8, 0x4b8):
+        w[off // 4] = v_ob // 2
+    for off in (0x49c, 0x4ac, 0x4bc):
+        w[off // 4] = h_in // 2
+
+    for off in (0x4c0, 0x4c8, 0x4d0):
+        add_hl(off, dw4, dh_mid)
+    for off in (0x4d8, 0x4e0, 0x4e8, 0x550, 0x558, 0x560, 0x568, 0x56c, 0x570,
+                0x62c, 0x634, 0x63c, 0x644, 0x64c, 0x650, 0x658, 0x660, 0x668,
+                0x6c8, 0x6d0, 0x6d8, 0x6dc, 0x6e0, 0x6e4,
+                0x724, 0x72c, 0x734, 0x738, 0x73c,
+                0x9dc, 0x9e4, 0x9ec, 0x9f4, 0x9fc, 0xa00, 0xa08, 0xa10, 0xa18,
+                0xa7c, 0xa84, 0xa8c, 0xa94, 0xa9c, 0xaa0, 0xaa8, 0xab0, 0xab8,
+                0xb1c, 0xb24, 0xb2c, 0xb34, 0xb3c, 0xb40, 0xb48, 0xb50, 0xb58):
+        add_hl(off, dw2, dh_mid)
+    for off in (0x4f8, 0x4fc):
+        add_hl(off, dw, dh_mid)
+    for off in (0x564, 0xb44):
+        add_hl(off, 0, dh_mid)
+    for off in (0x580, 0x708, 0x718, 0x750, 0x75c):
+        add_hl(off, dh_mid, 0)
+    for off in (0x590, 0x594):
+        set_w(off, (1758 + dw2), (h_mid + 2) // 4)
+    w_59c = 3872 + dw
+    set_w(0x59c, w_59c, (w_59c * 7) // 2)
+    w[0x5a8 // 4] += dw2
+    for off in (0x66c, 0x6f0, 0x748):
+        add_hl(off, dw2, 0)
+    w[0x704 // 4] += dw
+    w[0x74c // 4] += dw
+    add_hl(0x77c, dw, dh_mid)
+
+    h_half_mid = h_mid // 2
+    h_half_top = (h_half_mid + 4) & ~3
+    for off in (0x698, 0xa48, 0xae8, 0xb88):
+        w[off // 4] = h_half_top
+    for off in (0x6b4, 0x6bc, 0xa64, 0xa6c, 0xb04, 0xb0c, 0xba4, 0xbac):
+        w[off // 4] = h_half_mid
+    for off in (0x6a0, 0x6a4, 0x6a8, 0xa50, 0xa54, 0xa58, 0xaf0, 0xaf4, 0xaf8, 0xb90, 0xb94, 0xb98):
+        w[off // 4] += dw4            # 4-stripe NR tile: L 944->504, R 960->520 (<< 1184 px!)
+    for off in (0x6b0, 0x6b8, 0x6c0, 0xa60, 0xa68, 0xa70, 0xb00, 0xb08, 0xb10, 0xba0, 0xba8, 0xbb0):
+        w[off // 4] += dw2            # half_w: L 1888->1008, R 1920->1040
+
+    # 6. LRC Stage-1 Output: Keep stock 0x0880 4336x2438 stitch geometry (2198 L + 2182 R) UNCHANGED!
+    #    Update ONLY Q12 H/V scale ratios (exact 0.808x, inside proven 0x0ae1 0.798x range!) & phase init!
+    h_scale = (3504 * 4096 + 4336 // 2) // 4336    # 3310 = 0x0cee (exact half of 0x0880 0x19dc!)
+    v_scale = (h_act * 4096 + 2438 // 2) // 2438   # 3307 = 0x0ceb (exact half of 0x0880 0x19df!)
+    set_w(0x784, h_scale, v_scale)
+    w[0x788 // 4] = 0x2D73 if is_right else 0x1553
+    w[0x78c // 4] = _calc_v_phase_78c(h_act, 2438, v_scale, crop_pad=8)
+
+    # 7. Resident 2x2 PDAF concealment bitmaps (+0x948..+0x95c, +0x998/+0x99c)
+    w[0x948 // 4] = 0x00D6FB6C
+    w[0x94c // 4] = 0x00D6FC94
+    w[0x950 // 4] = 0x00D6FDBC
+    w[0x958 // 4] = 0x4A
+    w[0x95c // 4] = _pk(crop_y, 0x0101)
+    w[0x998 // 4] = 1
+    w[0x99c // 4] = 0x0A
     return w
 
 
@@ -699,7 +926,7 @@ def synth_zaf_3516(
 
 def self_test():
     cp = CP_PATH.read_bytes()
-    ddir = ROOT / "a7cii-open-gate-kit-v1/windows/tools/modding/designs"
+    ddir = _paths.UPSTREAM_DIR / "windows/tools/modding/designs"
     ogsq = json.loads((ddir / "ogsq_c2_v1.json").read_text(encoding="utf8"))
 
     # Test 1: Reconstruct 0x0ae0 (1920x1080) from 0x0b20 (2160x1214) -> MUST be 0/750 mismatches!
@@ -778,6 +1005,17 @@ def self_test():
     assert mbL[0x038 // 4] == _pk(2784, 3516) and mbR[0x038 // 4] == _pk(2784, 3588)
     assert mbL[0x95c // 4] == 0x03C00101 and mbR[0x95c // 4] == 0x03C00101
     print(f"  [PASS] ModeB_7008x2784 L/R: LRC=4336x1722 (scale=0x{mbL[0x784//4]:08x}), PDAF=+0x95c=0x03c00101")
+
+    g2cL = synth_dual_core_3504(cp, is_right=False, h_act=1968, zaf_h=81, crop_y=184, is_11bit=True)
+    g2cR = synth_dual_core_3504(cp, is_right=True,  h_act=1968, zaf_h=81, crop_y=184, is_11bit=True)
+    assert g2cL[0x004 // 4] == _pk(1990, 2136) and g2cR[0x004 // 4] == _pk(1990, 2216)
+    assert g2cL[0x188 // 4] == _pk(2438, 2198) and g2cR[0x188 // 4] == _pk(2438, 2182)
+    assert g2cL[0x24c // 4] == 4 and g2cR[0x24c // 4] == 4
+    assert g2cL[0x33c // 4] == _pk(2071, 16) and g2cR[0x33c // 4] == _pk(3527, 1336)
+    assert g2cL[0x6a0 // 4] == 504 and g2cL[0x6b0 // 4] == 1008
+    assert g2cR[0x6a0 // 4] == 520 and g2cR[0x6b0 // 4] == 1040
+    assert g2cL[0x784 // 4] == 0x0CEE0CEA and g2cR[0x784 // 4] == 0x0CEE0CEA
+    print(f"  [PASS] Gate2C_Dual3504 L/R: in=(2136,2216)x1990, overlap=736px, NR=(504,520)x4, LRC=4336x2438 (+0x24c=4)")
 
 
 if __name__ == "__main__":

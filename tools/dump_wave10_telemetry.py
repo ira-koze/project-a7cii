@@ -49,6 +49,8 @@ TELEMETRY_DESIGNS = [
     "cinema_textures_c2_v1",
     "astro_macro_lab_c2_v1",
     "film_fx_live_c2_v1",
+    "motion_lab_c2_v1",
+    "bt_mic_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -161,11 +163,14 @@ MLUT_MODE_NAMES = {
     1:  "Sony S-709",
     2:  "EL Zone S-Log3 (60fps Built-in)",
     3:  "ARRI False Color (60fps Built-in)",
-    4:  "Kodak 2383 D65 (60fps Built-in)",
-    5:  "Clean Cine 709 (60fps Built-in)",
-    6:  "Tri-X B&W Print (60fps Built-in)",
+    4:  "Kodak 2383 D65 (Spectral Built-in)",
+    5:  "ARRI Reveal 709 (Spectral Built-in)",
+    6:  "Kodak Tri-X 400 (Spectral Built-in)",
     **{7 + i: f"RAM #{i + 1}" for i in range(16)},
-    23: "Import SD *.cube",
+    23: "Fujifilm 3513DI (Spectral Built-in)",
+    24: "CineStill 800T (Spectral Built-in)",
+    25: "Kodak 2383 D55 / Mono Clip Bank",
+    26: "Import SD *.cube",
 }
 
 SCOPE_MODE_NAMES = {
@@ -342,6 +347,43 @@ FFX_PRESET_NAMES = {
     6: "Cinema Night (800T)",
 }
 
+MOTION_ERR_NAMES = {
+    0: "ML_OK",
+    1: "ML_ERR_BAD_ARG",
+    2: "ML_ERR_NO_SOI",
+    3: "ML_ERR_UNSUP_SOF",
+    4: "ML_ERR_BAD_DQT",
+    5: "ML_ERR_BAD_DHT",
+    6: "ML_ERR_TRUNCATED",
+    7: "ML_ERR_DECODE_SCAN",
+    8: "ML_ERR_OUT_OVERFLOW",
+    9: "ML_ERR_DIM_MISMATCH",
+    10: "ML_ERR_MMAP_FAIL",
+    11: "ML_ERR_IO_FAIL",
+    12: "ML_ERR_NO_FRAMES",
+    13: "ML_ERR_THERMAL_ABORT",
+    14: "ML_ERR_LENS_CHANGED",
+    15: "ML_ERR_CANCELLED",
+}
+
+MOTION_MODE_NAMES = {
+    0: "Off / Abort & Restore",
+    1: "Smooth Refl 8f (3EV)",
+    2: "Smooth Refl 16f (4EV)",
+    3: "Smooth Refl 32f (5EV)",
+    4: "Holy-Grail Sunset",
+    5: "Holy-Grail Sunrise",
+    6: "Focus HyperTL",
+}
+
+BT_MIC_MODE_NAMES = {
+    0: "Off (Stock Mic)",
+    1: "BT Mic On (Auto-Heal)",
+    2: "BT Mic +6dB Boost",
+    3: "BT Mic +12dB Boost",
+    4: "Force Unpair & Heal",
+}
+
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
 FILM_REGIONS = (
     (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
@@ -385,6 +427,10 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return ASTRO_ERR_NAMES.get(err_code, f"ASTRO_ERR_UNKNOWN({err_code})")
     if design == "film_fx_live_c2_v1":
         return FFX_ERR_NAMES.get(err_code, f"FFX_ERR_UNKNOWN({err_code})")
+    if design == "motion_lab_c2_v1":
+        return MOTION_ERR_NAMES.get(err_code, f"ML_ERR_UNKNOWN({err_code})")
+    if design == "bt_mic_c2_v1":
+        return "BT_OK" if err_code == 0 else f"BT_ERR({err_code})"
     return None
 
 
@@ -551,6 +597,21 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"worker={dw.get(8, 0)}, cap={dw.get(13, 0)}, blit={dw.get(14, 0)}, "
             f"dup_skips={dw.get(15, 0)}, scope_yields={dw.get(16, 0)}, "
             f"dmm_fast={dw.get(18, 0)}, dmm_fb={dw.get(19, 0)}"
+        )
+    if design == "motion_lab_c2_v1" and 10 in dw:
+        mm = dw.get(10, 0)
+        notes.append(
+            f"decoded motion_lab: active_mode={mm} ({MOTION_MODE_NAMES.get(mm, '?')}), "
+            f"worker={dw.get(8, 0)}, smooth_done={dw.get(13, 0)}, hg_steps={dw.get(15, 0)}, "
+            f"hg_bulb={dw.get(16, 0)}, htl_done={dw.get(17, 0)}, hud_renders={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
+        )
+    if design == "bt_mic_c2_v1" and 9 in dw:
+        bm = dw.get(9, 0)
+        notes.append(
+            f"decoded bt_mic: mode={bm} ({BT_MIC_MODE_NAMES.get(bm, '?')}), "
+            f"worker={dw.get(8, 0)}, avcam_linked={dw.get(11, 0)}, bsa_ready={dw.get(12, 0)}, "
+            f"spp_conn={dw.get(13, 0)}, pushed={dw.get(14, 0)}, injected={dw.get(15, 0)}, "
+            f"heals={dw.get(16, 0)}, rx_frames={dw.get(17, 0)}, underruns={dw.get(18, 0)}, peak=-{dw.get(19, 0)}dBFS"
         )
     return notes
 
@@ -762,6 +823,20 @@ def main() -> None:
             "0x0000002a 0x0000002a 0x0000002a 0x00000005 0x00000001 0x00000000 0x0000002a 0x00000000",
         )
         assert len(ffx_notes) == 2 and "FFX_ERR_OK" in ffx_notes[0] and "Cinema Night (800T)" in ffx_notes[1] and "dmm_fast=42" in ffx_notes[1], f"ffx_notes={ffx_notes}"
+        mlab_notes = decode_telemetry_text(
+            "motion_lab_c2_v1",
+            "data words: 0x00000000 0x00000005 0x00000002 0x00000002 0x00000001 0x01000090 "
+            "0x00000000 0x00000000 0x00000002 0x00000001 0x00000002 0x00000000 "
+            "0x00000000 0x00000003 0x00000000 0x0000000c 0x00000001 0x00000000 0x00000010 0x00000000",
+        )
+        assert len(mlab_notes) == 2 and "ML_OK" in mlab_notes[0] and "Smooth Refl 16f (4EV)" in mlab_notes[1] and "smooth_done=3" in mlab_notes[1] and "mmap_live=0" in mlab_notes[1], f"mlab_notes={mlab_notes}"
+        bt_notes = decode_telemetry_text(
+            "bt_mic_c2_v1",
+            "data words: 0x00000000 0x00000004 0x00000002 0x00000001 0x00000001 0x010000a0 "
+            "0x00000000 0x00000000 0x00000002 0x00000002 0x00000000 0x00000001 "
+            "0x00000001 0x00000001 0x00000064 0x00000064 0x00000001 0x000001f4 0x00000000 0x0000000c",
+        )
+        assert len(bt_notes) == 2 and "BT_OK" in bt_notes[0] and "BT Mic +6dB Boost" in bt_notes[1] and "avcam_linked=1" in bt_notes[1] and "heals=1" in bt_notes[1] and "peak=-12dBFS" in bt_notes[1], f"bt_notes={bt_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

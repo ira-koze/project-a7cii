@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "26.0"
+APP_VERSION = "27.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -346,6 +346,24 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         requires_mode=("menus-only",),
         pal_only=True,
     ),
+    Ff60EngineSpec(
+        id="og30p_4k",
+        cli_flag="--lab-og30p-4k",
+        label="Wave 27 · 4K 3:2 Open Gate @ 29.97p",
+        badge="NTSC · +20.96ms · 0 V-ROI",
+        target_cpu="CP + DSP",
+        summary="100.00% FF 3840x2560 3:2 Open Gate at NTSC 29.97p (11-bit 8-lane MODE_SEL=0x08, 0 V-ROI, requires Menus-Only).",
+        requires_mode=("menus-only",),
+    ),
+    Ff60EngineSpec(
+        id="scope30p_12b",
+        cli_flag="--lab-scope30p-12b",
+        label="Wave 27 · 12-Bit 4K 2.40:1 @ 29.97p",
+        badge="NTSC 12-bit · +12.23ms",
+        target_cpu="CP + DSP",
+        summary="100.00% FF unbinned 12-bit 7008x2880 -> 3840x1600 CinemaScope at NTSC 29.97p (stock H=500.5 V=4800, requires Menus-Only).",
+        requires_mode=("menus-only",),
+    ),
 )
 
 FF60_ENGINES_BY_ID: dict[str, Ff60EngineSpec] = {e.id: e for e in FF60_ENGINES}
@@ -516,11 +534,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="Dedicated 'Cinema Lab' Top-Level Hub (24 Items)",
+        label="Dedicated 'Cinema Lab' Top-Level Hub (26 Items)",
         short_label="Cinema Lab Hub",
-        description="Unified Tab 0 Cinema Lab menu grouping all 24 live cinema, optics, textures, Live Film FX, astro/macro, slate & stills modules cleanly.",
+        description="Unified Tab 0 Cinema Lab menu grouping all 26 live cinema, optics, textures, Live Film FX, Motion Lab, BT Mic, astro/macro & stills modules cleanly.",
         hw_tag="AP / L19+L37",
-        ram_impact="+2 steps · ~22 KB",
+        ram_impact="+2 steps · ~27 KB",
         step_weight=2,
     ),
     ModuleToggleSpec(
@@ -561,11 +579,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="mlut_ram",
         cli_flag="--no-mlut-ram",
         category="monitoring_optics",
-        label="20³ Hardware 3D MLUTs + 16-Slot Volatile Pool",
-        short_label="HW 3D MLUTs",
-        description="5 instant zero-USB IPSX hardware 3D LUTs + 16-slot volatile mmap pool for USB .cube & SD import.",
+        label="20³ Spectral Hardware 3D MLUTs v4 (11 Stocks + 16 Pool)",
+        short_label="HW 3D MLUTs v4",
+        description="11 pure-integer spectral print-film & exposure IPSX LUTs (2383 D65/D55, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X, EL Zone, False Color) + 16-slot RAM pool.",
         hw_tag="IPSX / L37",
-        ram_impact="+1 step · ~33 KB",
+        ram_impact="+1 step · ~36 KB",
         step_weight=1,
     ),
     ModuleToggleSpec(
@@ -738,6 +756,21 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         open_gate_only=False,
         step_weight=1,
     ),
+    ModuleToggleSpec(
+        key="motion_lab",
+        cli_flag="--no-motion-lab",
+        category="color_stills",
+        label="Motion & Time Lab (Smooth Refl + Holy-Grail)",
+        short_label="Motion & Time Lab",
+        description=(
+            "In-camera ARM64 NEON Zero-ND Smooth Reflection stacker (8/16/32f = 3–5 EV), "
+            "Holy-Grail Sunset/Sunrise 1/3-EV exposure ramping & Focus HyperTL (0 B cave, Slot #25)."
+        ),
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~31 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
 )
 
 MODULES_BY_KEY: dict[str, ModuleToggleSpec] = {m.key: m for m in MODULE_TOGGLES}
@@ -752,7 +785,7 @@ PRESETS: tuple[PresetSpec, ...] = (
         id="flagship",
         label="Cinema Flagship",
         badge="Recommended",
-        tagline="6-Mode Open Gate, FF 4K 60p, Scopes v4.1, Live Film FX & Pixel Shift.",
+        tagline="6-Mode Open Gate, FF 4K 60p, Spectral MLUT v4, Motion Lab, Scopes v4.1 & Pixel Shift.",
         config={
             "mode": "multi",
             "ff60_engine": "gate2g",
@@ -766,6 +799,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "precap": False,
             "af_spot": False,
             "tune_grain": False,
+            "imola_master": False,
+            "bt_mic": False,
             "disabled_modules": [],
         },
     ),
@@ -787,6 +822,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "precap": False,
             "af_spot": False,
             "tune_grain": False,
+            "imola_master": False,
+            "bt_mic": False,
             "disabled_modules": [],
         },
     ),
@@ -794,7 +831,7 @@ PRESETS: tuple[PresetSpec, ...] = (
         id="menus_only",
         label="Menus Only",
         badge="Stock 16:9",
-        tagline="Unmodified 16:9 video with scopes, Shutter Angle, Cine EI, LUTs & stills.",
+        tagline="Unmodified 16:9 video with scopes, Shutter Angle, Cine EI, Spectral LUTs & Motion Lab.",
         config={
             "mode": "menus-only",
             "ff60_engine": "stock_s35",
@@ -808,6 +845,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "precap": False,
             "af_spot": False,
             "tune_grain": False,
+            "imola_master": False,
+            "bt_mic": False,
             "disabled_modules": [],
         },
     ),
@@ -840,6 +879,8 @@ class SuiteConfig:
     precap: bool = False
     af_spot: bool = False
     tune_grain: bool = False
+    imola_master: bool = False
+    bt_mic: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -967,6 +1008,12 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--af-spot is not valid with mode 'shutter-only'.")
     if cfg.tune_grain and cfg.mode == "shutter-only":
         errors.append("--tune-grain is not valid with mode 'shutter-only'.")
+    if cfg.imola_master and cfg.mode == "shutter-only":
+        errors.append("--imola-master is not valid with mode 'shutter-only'.")
+    if cfg.imola_master and cfg.tune_grain:
+        errors.append("Choose either --imola-master (recommended Wave 27) or legacy --tune-grain, not both.")
+    if cfg.bt_mic and cfg.mode == "shutter-only":
+        errors.append("--bt-mic is not valid with mode 'shutter-only'.")
 
     eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
     if cfg.mode != "shutter-only":
@@ -976,6 +1023,8 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
             )
         if eng.pal_only and family != "PAL":
             errors.append(f"Engine '{eng.label}' requires PAL region (--pal).")
+        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+            errors.append(f"Engine '{eng.label}' targets NTSC 29.97p (switch Region to NTSC).")
 
         if "big6" in cfg.disabled_modules and "big6_pro" not in cfg.disabled_modules:
             errors.append("Disabling Big6 Home v2 (--no-big6) also requires disabling Big6 Pro UX (--no-big6-pro).")
@@ -1037,7 +1086,21 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.tune_grain:
         warnings.append(
             "Opt-in Imola2 --tune-grain disables HEVC SAO and softens deblocking (DbfAlpha/Beta=-6) in av-cam.bin "
-            "for finer organic grain retention (100% Wake-Heal compatible)."
+            "(legacy alias — consider Wave 27 --imola-master for SM_NONE flat 16x16 quantization too)."
+        )
+    if cfg.imola_master:
+        warnings.append(
+            "Opt-in Wave 27 --imola-master enables SM_NONE flat 16x16 quantization (HEVC + AVC), HevcSaoMode=0, "
+            "and DbfAlpha/Beta=-6 in av-cam.bin (0 B CP footprint, 100% Wake-Heal compatible)."
+        )
+    if cfg.bt_mic:
+        warnings.append(
+            "Opt-in Wave 27 --bt-mic installs the av-cam.bin 48 kHz LPCM Wireless Mic Bridge + Cinema Lab Slot #24 "
+            "(fail-safe stock mic pass-through until enabled; 0 B CP footprint, 100% Wake-Heal compatible)."
+        )
+    if cfg.ff60_engine in ("og30p_4k", "scope30p_12b"):
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Wave 27 29.97p Open Gate / 12-bit CinemaScope Lab modes."
         )
     if cfg.mode == "multi" and cfg.ff60_engine == "gate2g":
         warnings.append(
@@ -1063,7 +1126,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 "opens a second encoder channel that conflicts on menu exit."
             ),
         })
-    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr"):
+    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr", "og30p_4k", "scope30p_12b"):
         hints.append({
             "id": "proxy_off_highfps",
             "severity": "warning",
@@ -1165,6 +1228,24 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         elif cfg.ff60_engine == "gate3_pal50":
             add(16, "gate3_pal50_12b_cp_c2_v1", "CP", "sensor_video", "Gate 3 Mode B PAL 50p 28-Blk 12-Bit 2.40:1 cpapp")
             add(19, "gate3_pal50_12b_file_c2_v1", "DSP", "sensor_video", "Gate 3 Mode B PAL 50p 3840x1600 Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "og30p_4k":
+            add(16, "og30p_4k_cp_c2_v1", "CP", "sensor_video", "Wave 27 4K 3:2 Open Gate @ 29.97p cpapp (+20.96ms, 0 V-ROI)")
+            add(19, "og30p_4k_file_c2_v1", "DSP", "sensor_video", "Wave 27 4K 3:2 Open Gate 3840x2560 @ 29.97p Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "scope30p_12b":
+            add(16, "scope30p_12b_cp_c2_v1", "CP", "sensor_video", "Wave 27 12-Bit 4K 2.40:1 CinemaScope @ 29.97p cpapp (+12.23ms)")
+            add(19, "scope30p_12b_file_c2_v1", "DSP", "sensor_video", "Wave 27 12-Bit 4K 2.40:1 3840x1600 @ 29.97p Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
                 add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
                 add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
@@ -1364,10 +1445,17 @@ def _append_cinema_lab_tail(
         raw.append((37, "astro_macro_lab_c2_v1", "AP", "color_stills", "Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, Slot #22)"))
     if "film_fx_live" not in d:
         raw.append((37, "film_fx_live_c2_v1", "NEON", "color_stills", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)"))
-    if cfg.tune_grain:
+    if cfg.imola_master:
+        raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
+    elif cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
+    if cfg.bt_mic:
+        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Wireless Mic Bridge (Fail-Safe Pass-Through)"))
+        raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
+    if "motion_lab" not in d:
+        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 27 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Slot #25)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (24 Items)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (26 Items)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1411,7 +1499,7 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
                 if not (
-                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50")
+                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b")
                     and mod.key in ("play2560", "play_cinema")
                 ):
                     continue
@@ -1419,8 +1507,12 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
                 argv.append(mod.cli_flag)
         if cfg.af_spot:
             argv.append("--af-spot")
-        if cfg.tune_grain:
+        if cfg.imola_master:
+            argv.append("--imola-master")
+        elif cfg.tune_grain:
             argv.append("--tune-grain")
+        if cfg.bt_mic:
+            argv.append("--bt-mic")
 
     # Wave 24 contract: apply_a7cii_suite.py enables Wake-Heal by default on eligible
     # NTSC Gate 2G / PAL Gate 1 Flagship profiles and opts out via --no-wake-heal.
@@ -1490,6 +1582,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "precap",
         "af_spot",
         "tune_grain",
+        "imola_master",
+        "bt_mic",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -1523,6 +1617,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "precap": False,
         "af_spot": False,
         "tune_grain": False,
+        "imola_master": False,
+        "bt_mic": False,
     }
     bool_vals: dict[str, bool] = {}
     for key, default in bool_defaults.items():
@@ -1561,6 +1657,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         precap=bool_vals["precap"],
         af_spot=bool_vals["af_spot"],
         tune_grain=bool_vals["tune_grain"],
+        imola_master=bool_vals["imola_master"],
+        bt_mic=bool_vals["bt_mic"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,
@@ -2129,6 +2227,103 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
             ("tools", "grab_camera_screen.py"),
             ("sony-a7cii-feature-research", "tools", "grab_camera_screen.py"),
         )),
+        "setup_script": find_first((
+            ("tools", "setup_workspace.py"),
+            ("sony-a7cii-feature-research", "tools", "setup_workspace.py"),
+        )),
+    }
+
+
+def inspect_workspace_readiness(
+    tools: Mapping[str, Path | None],
+    profile: str = "flagship",
+) -> dict[str, Any]:
+    """Return path-free workspace readiness flags for Studio Hub's first-run setup card."""
+    suite_script = tools.get("suite_script")
+    setup_script = tools.get("setup_script")
+    repo_root = (
+        suite_script.parent.parent
+        if suite_script and suite_script.parent.name == "tools"
+        else (suite_script.parent if suite_script else Path.cwd())
+    )
+
+    upstream_candidates = [
+        Path(os.environ["A7CII_UPSTREAM_DIR"]).expanduser()
+        if os.environ.get("A7CII_UPSTREAM_DIR") else None,
+        repo_root / "a7cii-open-gate-test",
+        repo_root / "tools" / "a7cii-open-gate-test",
+        repo_root.parent / "a7cii-open-gate-kit-v1",
+        repo_root.parent / "a7cii-open-gate-test",
+    ]
+    upstream_root = next(
+        (
+            p for p in upstream_candidates
+            if p is not None
+            and (p / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "one_session.py").is_file()
+        ),
+        None,
+    )
+
+    helper_c2 = (
+        upstream_root / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+        if upstream_root else None
+    )
+    helper_dir = (
+        upstream_root / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+        if upstream_root else None
+    )
+
+    patches_ok = bool(
+        helper_dir
+        and (helper_dir / "readcheck.c").is_file()
+        and "L16_CHUNK" in (helper_dir / "readcheck.c").read_text(encoding="utf-8", errors="ignore")
+        and (helper_dir / "readcheck_avdec_og_v2.c").is_file()
+    )
+
+    so_present = 0
+    local_pins_ok = False
+    if helper_c2 and helper_c2.is_dir():
+        so_present = sum(1 for f in helper_c2.glob("libJit_c2_level*.so") if f.is_file())
+        local_pins_ok = (helper_c2 / "local_pins.json").is_file()
+
+    fw_candidates = [
+        Path(os.environ["A7CII_UNPACKED_DIR"]).expanduser()
+        if os.environ.get("A7CII_UNPACKED_DIR") else None,
+        repo_root / "unpacked_201",
+        repo_root.parent / "unpacked_201",
+    ]
+    fw_ok = any(
+        p is not None
+        and (p / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so").is_file()
+        and (p / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin").is_file()
+        for p in fw_candidates
+    )
+
+    venv_py = (
+        repo_root
+        / ".venv"
+        / ("Scripts" if os.name == "nt" else "bin")
+        / ("python.exe" if os.name == "nt" else "python3")
+    )
+    has_venv = venv_py.is_file()
+
+    min_flagship_helpers = 163
+    ready = bool(upstream_root and patches_ok and so_present >= min_flagship_helpers)
+    py_cmd = "python" if os.name == "nt" else "python3"
+
+    return {
+        "ready": ready,
+        "setup_script_available": bool(setup_script and setup_script.is_file()),
+        "upstream_present": upstream_root is not None,
+        "runtime_patches_ok": patches_ok,
+        "firmware_unpacked": fw_ok,
+        "local_venv_present": has_venv,
+        "helpers_built": so_present,
+        "local_pins_present": local_pins_ok,
+        "recommended_profile": profile,
+        "cli_install_deps": f"{py_cmd} -B tools/setup_workspace.py --install-deps",
+        "cli_bootstrap": f"{py_cmd} -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT --profile {profile} --jobs 4",
+        "cli_check": f"{py_cmd} -B tools/setup_workspace.py --check --profile {profile}",
     }
 
 

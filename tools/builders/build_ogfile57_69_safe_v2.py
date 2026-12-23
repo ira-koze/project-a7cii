@@ -14,20 +14,28 @@ Wave 3 Forensic Video-Lines Fixes over v1:
      Brings ogfile57_safe_c2_v2 to 0/45 profile issues (and ogfile69_safe_c2_v2 stays 0/33)!
   3. 0 B .data/.bss, 0 .rodata, 0 ADRP/ADR, strictly inside 0x2e4700..0x2e4ab0 (< play57proxy_c2_v2 @ 0x2e4ac0)!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os, sys
 import hashlib, json, re, struct, subprocess
 from pathlib import Path
 import capstone
 
-MOD_ROOT    = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY          = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-LIBMPR      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM       = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-KIT_DESIGNS = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-HELPER      = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT    = _paths.MOD_ROOT
+PY          = _paths.PY
+LIBMPR      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM       = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+KIT_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
 CAVE_BASE  = 0x2e4700
 CAVE_LIMIT = 0x2e4ab0
@@ -76,11 +84,11 @@ def parse_elf64_syms_and_check_zero_data(elf_bytes: bytes, names):
     return syms
 
 # 1. Exhaustive host unit tests FIRST (-O2 -Wall -Wextra -Werror)!
-run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     str(MOD_ROOT / "test_og_57_69_resolver_v2.c"),
-     str(MOD_ROOT / "og_57_69_resolver_v2.c"),
-     "-o", str(MOD_ROOT / "test_og_57_69_resolver_v2.exe")])
-print(run([str(MOD_ROOT / "test_og_57_69_resolver_v2.exe")]).strip())
+run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
+     str(_paths.find_file("test_og_57_69_resolver_v2.c")),
+     str(_paths.find_file("og_57_69_resolver_v2.c")),
+     "-o", str(_paths.host_exe((_paths.work_dir("build_ogfile57_69_safe_v2") / "test_og_57_69_resolver_v2.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_ogfile57_69_safe_v2") / "test_og_57_69_resolver_v2.exe")))]).strip())
 
 # 2. Collect av-cam.bin writes + guards cleanly for mode 0 (5.7K) or mode 1 (6.9K)
 def parse_existing_mp_av(design: str):
@@ -201,7 +209,7 @@ def collect_av_sites(mode: int):
     print(f"Verified av-cam.bin (mode={mode}): {len(writes)} writes (296 HS/S + 24 S-I + {hd_writes} HD) + {len(clean_guards)} guards, span 0x{first_pg:x}+0x{last_end-first_pg:x}")
     return all_av, first_pg, last_end - first_pg
 
-ld_v2 = MOD_ROOT / "og_57_69_resolver_v2.ld"
+ld_v2 = _paths.find_file("og_57_69_resolver_v2.ld")
 ld_v2.write_text(f"""ENTRY(og_tramp_enc1)
 libmpr_ret_enc1  = 0x0d2ccc;
 libmpr_ret_enc2  = 0x0d2fac;
@@ -233,20 +241,20 @@ cc_so = [
     "-Wl,-z,max-page-size=4096"
 ]
 
-res_o = MOD_ROOT / "og_57_69_resolver_v2.o"
-run(cc_cave + ["-c", str(MOD_ROOT / "og_57_69_resolver_v2.c"), "-o", str(res_o)])
+res_o = (_paths.work_dir("build_ogfile57_69_safe_v2") / "og_57_69_resolver_v2.o")
+run(cc_cave + ["-c", str(_paths.find_file("og_57_69_resolver_v2.c")), "-o", str(res_o)])
 
 av_cache = {0: collect_av_sites(0), 1: collect_av_sites(1)}
 
 def build_variant(design: str, family_id: int, mode_id: int, label: str):
     tag = f"{'57k' if mode_id == 0 else '69k'}_{'ntsc' if family_id == 0 else 'pal'}"
-    tramp_o = MOD_ROOT / f"og_57_69_tramp_v2_{tag}.o"
-    elf_f   = MOD_ROOT / f"og_57_69_cave_v2_{tag}.elf"
-    bin_f   = MOD_ROOT / f"og_57_69_cave_v2_{tag}.bin"
+    tramp_o = (_paths.work_dir("build_ogfile57_69_safe_v2") / f"og_57_69_tramp_v2_{tag}.o")
+    elf_f   = (_paths.work_dir("build_ogfile57_69_safe_v2") / f"og_57_69_cave_v2_{tag}.elf")
+    bin_f   = (_paths.work_dir("build_ogfile57_69_safe_v2") / f"og_57_69_cave_v2_{tag}.bin")
 
     run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
          f"-DOG_BUILD_FAMILY={family_id}", f"-DOG_BUILD_MODE={mode_id}",
-         "-c", str(MOD_ROOT / "og_57_69_trampolines_v2.S"), "-o", str(tramp_o)])
+         "-c", str(_paths.find_file("og_57_69_trampolines_v2.S")), "-o", str(tramp_o)])
     run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
          f"-Wl,-T,{ld_v2}", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(tramp_o), str(res_o), "-o", str(elf_f)])

@@ -18,6 +18,14 @@ Non-Overlapping Ver. 2.01 Resource Allocation:
                  polled at 60 fps by xpan_stills_c2_v1 v2 (board #289 contract, 0 extra hooks!)
   - Safety     : 100% RAM-Only, 0 NVRAM, 0 Backup_write, 0 cpapp patches, 0 paid license bypasses.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import re
@@ -28,25 +36,25 @@ from pathlib import Path
 
 import capstone as C
 
-MOD_ROOT    = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
-STAGE_DIR   = Path(__file__).resolve().parent
-UX_HDR      = (STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (STAGE_DIR.parent / "ux_toast_bus.h")
-W24_PEER_H  = STAGE_DIR.parent / "wave24_frontier_peer.h"
+MOD_ROOT    = _paths.MOD_ROOT
+STAGE_DIR   = _paths.work_dir("build_focus_rack_v1")
+UX_HDR      = _paths.find_file("ux_toast_bus.h")
+W24_PEER_H  = _paths.find_file("wave24_frontier_peer.h")
 OUT_DIR     = STAGE_DIR / "out"
 OUT_PP      = OUT_DIR / "helper_pp"
 OUT_C2      = OUT_DIR / "helper_c2"
 OUT_DESIGNS = OUT_DIR / "designs"
 
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY       = _paths.PY
+DEV      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P  = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 
 # Read-only Wave 14 peer headers for strict cross-module collision audit ONLY (NEVER written!)
-HELPER    = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_PP    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER    = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 
 DESIGN    = "focus_rack_c2_v1"
 MAGIC     = 0x4B524346  # 'FCRK'
@@ -681,7 +689,7 @@ def compile_pic_block(pool_h: Path):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         for fn in ("focus_rack_core.h", "focus_rack_core.c", "focus_rack_block.c"):
-            src_txt = (STAGE_DIR / fn).read_text(encoding="utf-8")
+            src_txt = _paths.find_file(fn).read_text(encoding="utf-8")
             audit_zero_nvram_text(src_txt, fn)
             (td / fn).write_text(src_txt, encoding="utf-8")
         (td / "focus_rack_pool.h").write_bytes(pool_h.read_bytes())
@@ -905,7 +913,7 @@ def verify_so_elf(so_p: Path, level: int):
 
 
 def build_loader_sos(hdr_p: Path):
-    loader_src = (STAGE_DIR / "focus_rack_loader.c").read_text(encoding="utf-8")
+    loader_src = (_paths.find_file("focus_rack_loader.c")).read_text(encoding="utf-8")
     audit_zero_nvram_text(loader_src, "focus_rack_loader.c")
     results = {}
     for lvl in (36, 37, 38):
@@ -919,7 +927,7 @@ def build_loader_sos(hdr_p: Path):
             "-Wall", "-Wextra", "-Werror",
             f"-DLEVEL={lvl}", f'-DPB_H="{hdr_p.as_posix()}"',
             f"-I{hdr_p.parent.as_posix()}",
-            str(STAGE_DIR / "focus_rack_loader.c"),
+            str(_paths.find_file("focus_rack_loader.c")),
             "-o", str(so_p),
         ])
         sz, sha = verify_so_elf(so_p, lvl)
@@ -1006,9 +1014,9 @@ def main():
 
     # Run host unit test suite (-O2 -Wall -Wextra -Werror -DHOST_TEST)
     with tempfile.TemporaryDirectory() as td:
-        exe = Path(td) / "test_focus_rack_v1.exe"
+        exe = _paths.host_exe(Path(td) / "test_focus_rack_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             f"-I{STAGE_DIR}", f"-I{STAGE_DIR.parent}", str(STAGE_DIR / "test_focus_rack_v1.c"), "-o", str(exe)])
+             f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{STAGE_DIR.parent}", str(_paths.find_file("test_focus_rack_v1.c")), "-o", str(exe)])
         print(run([str(exe)]).strip())
 
     cave_bytes, hook_bl = build_rx_cave()
@@ -1021,7 +1029,7 @@ def main():
 
     # Run c2_level_run --selftest across Levels 36, 37, 38 (36/36 PASS each!)
     import sys
-    ct6_dir = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    ct6_dir = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     sys.path.insert(0, str(ct6_dir.parent / "CT1_usb_first_contact"))
     sys.path.insert(0, str(ct6_dir))
     import c2_level_run as c2

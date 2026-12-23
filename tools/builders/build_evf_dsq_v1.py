@@ -12,6 +12,14 @@
        retry backoff, mandatory post-DMA sen_control_cache_cp(1, 0x001157c0, 64), 0x02e1 Main Menu ENTER-to-commit
        guard, 18-word Level 36 telemetry, 0 runtime .text writes, 100% og_menu compatibility, 0 NVRAM writes.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -24,9 +32,9 @@ import tempfile
 from pathlib import Path
 import capstone
 
-STAGE_DIR    = Path(__file__).resolve().parent
-BUILD_ROOT   = STAGE_DIR.parent
-COMMON_DIR   = BUILD_ROOT / "common"
+STAGE_DIR    = _paths.work_dir("build_evf_dsq_v1")
+BUILD_ROOT   = STAGE_DIR
+COMMON_DIR   = _paths.SRC_DIR
 OUT_ROOT     = BUILD_ROOT / "out"
 OUT_PP       = OUT_ROOT / "helper_pp"
 OUT_C2       = OUT_ROOT / "helper_c2"
@@ -34,26 +42,20 @@ OUT_DESIGNS  = OUT_ROOT / "designs"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).expanduser().resolve()
-    for cand in (STAGE_DIR, *STAGE_DIR.parents):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT     = _resolve_mod_root()
-PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
-DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+DEV          = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P      = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
 # Read-only reference dirs for peer collision audit & readcheck.c / c2_level_run.py ONLY (NEVER written!)
-TEST_CT6     = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-KIT_CT6      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+TEST_CT6     = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER       = TEST_CT6 / "helper"
 KIT_HELPER   = KIT_CT6  / "helper"
 HELPER_PP    = TEST_CT6 / "helper_pp"
@@ -527,30 +529,33 @@ def run_host_unit_test():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "evf_dsq_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
-        (td / "evf_dsq_block.c").write_bytes((STAGE_DIR / "evf_dsq_block.c").read_bytes())
-        (td / "test_evf_dsq_v1.c").write_bytes((STAGE_DIR / "test_evf_dsq_v1.c").read_bytes())
-        exe = td / "test_evf_dsq_v1.exe"
+        (td / "evf_dsq_block.c").write_bytes((_paths.find_file("evf_dsq_block.c")).read_bytes())
+        (td / "test_evf_dsq_v1.c").write_bytes((_paths.find_file("test_evf_dsq_v1.c")).read_bytes())
+        exe = _paths.host_exe(td / "test_evf_dsq_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
              "-I", str(td), "-I", str(COMMON_DIR), str(td / "test_evf_dsq_v1.c"), "-o", str(exe)])
         out = run([str(exe), str(CPAPP_P)]).strip()
         print(out)
 
-        qb_dir = str(MOD_ROOT / "qemu-bench")
-        if qb_dir not in sys.path:
-            sys.path.insert(0, qb_dir)
-        import layer1_qemu_harness as L1
-        qemu_bin, _ = L1.ensure_guest_binaries(PY)
-        aarch64_bin = td / "test_evf_dsq_v1_aarch64"
-        run([
-            str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-            "-I", str(td), "-I", str(COMMON_DIR),
-            str(td / "test_evf_dsq_v1.c"), "-o", str(aarch64_bin),
-        ])
-        q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin),
-                     L1.win_to_wsl_path(aarch64_bin), L1.win_to_wsl_path(CPAPP_P)]).strip()
-        print("  WSL2 QEMU AArch64:", q_out)
+        if not _paths.skip_qemu():
+            qb_dir = str(MOD_ROOT / "qemu-bench")
+            if qb_dir not in sys.path:
+                sys.path.insert(0, qb_dir)
+            import layer1_qemu_harness as L1
+            qemu_bin, _ = L1.ensure_guest_binaries(PY)
+            aarch64_bin = td / "test_evf_dsq_v1_aarch64"
+            run([
+                str(PY), "-B", "-m", "ziglang", "cc",
+                "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+                "-I", str(td), "-I", str(COMMON_DIR),
+                str(td / "test_evf_dsq_v1.c"), "-o", str(aarch64_bin),
+            ])
+            q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin),
+                         L1.win_to_wsl_path(aarch64_bin), L1.win_to_wsl_path(CPAPP_P)]).strip()
+            print("  WSL2 QEMU AArch64:", q_out)
+        else:
+            print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
 run_host_unit_test()
 
@@ -862,7 +867,7 @@ def build_dsqmenu_sites():
     return pb_s0, pb_ds, ptrs, pb_trees, block_rows
 
 def compile_pic_dsq_block(block_rows):
-    src_txt = (STAGE_DIR / "evf_dsq_block.c").read_text(encoding="utf8")
+    src_txt = (_paths.find_file("evf_dsq_block.c")).read_text(encoding="utf8")
     audit_zero_nvram_text(src_txt, "evf_dsq_block.c")
     audit_zero_nvram_text(pool_txt, "evf_dsq_pool.h")
     with tempfile.TemporaryDirectory() as td:
@@ -1104,22 +1109,28 @@ def audit_staged_dsqmenu(dsq_tables, dsq_pins):
         app_peers += 1
     print(f"  [PASS] 0 appFw.so write/guard/tree collisions across all {app_peers} peer appFw headers!")
 
-    sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
-    sys.path.insert(0, str(KIT_CT6))
-    import c2_level_run as c2  # noqa: E402
-    for (lv, des), (sha, _) in dsq_pins.items():
-        c2.PINS[(lv, des)] = sha
-    c2.install()
-    for (lv, des), (sha, _) in sorted(dsq_pins.items()):
-        so_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{des}.so").read_bytes()
-        c2.R.LIB_SHA256 = sha
-        c2.R.LEVEL = lv
-        done = c2.R.selftest(so_bytes)
-        assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
-        print(f"  [PASS] c2_level_run --selftest L{lv} ({des}): {len(done)}/36 PASS!")
+    if not _paths.skip_builder_selftest():
+        sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
+        sys.path.insert(0, str(KIT_CT6))
+        import c2_level_run as c2  # noqa: E402
+        for (lv, des), (sha, _) in dsq_pins.items():
+            c2.PINS[(lv, des)] = sha
+        c2.install()
+        for (lv, des), (sha, _) in sorted(dsq_pins.items()):
+            so_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{des}.so").read_bytes()
+            c2.R.LIB_SHA256 = sha
+            c2.R.LEVEL = lv
+            done = c2.R.selftest(so_bytes)
+            assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
+            print(f"  [PASS] c2_level_run --selftest L{lv} ({des}): {len(done)}/36 PASS!")
+    else:
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
 
 
 if __name__ == "__main__":
+    OUT_C2.mkdir(parents=True, exist_ok=True)
+    OUT_DESIGNS.mkdir(parents=True, exist_ok=True)
+    evf_shas = build_evffill_c2_v1()
     dsq_shas, dsq_tables = build_dsqmenu_c2_v2()
     audit_staged_dsqmenu(dsq_tables, dsq_shas)
 

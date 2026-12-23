@@ -1,7 +1,11 @@
 /*
- * mlut_ram_abi.h — Shared Volatile-RAM ABI for Wave 19 Hardware 3D-MLUT v2 (`mlut_ram_c2_v1`, L36/37/38)
- *                  Zero-Lag 60fps Built-in Procedural 3D MLUTs + 16-Slot USB/SD .cube RAM Pool
- *                  (100% binary-compatible with Wave 15 mlut_usb_uploader / push_mlut_cube.py!)
+ * mlut_ram_abi.h — Shared Volatile-RAM ABI for Wave 27 Hardware 3D-MLUT v4 (`mlut_ram_c2_v1`, L36/37/38)
+ *                  Spectral Print-Film & Cinema Monitoring 20^3 Hardware IPSX Engine
+ *                  (11 Zero-USB Pure-Integer Fixed-Point Procedural LUTs + 16-Slot USB/SD .cube RAM Pool)
+ *                  100% binary-compatible with:
+ *                    - Wave 15 mlut_usb_uploader.so (`MLUT_ABI_VERSION == 1`, `mlut_ram_pool` 0xBD000 B)
+ *                    - Wave 23A xpan_stills_c2_v1 (`e_avail == 0x40`, `dw[8]` 0..22 HUD pill, +0x50 toast, UXMB)
+ *                    - Wave 23B/26 scope_osd_c2_v1 v4.1 (`MLSP` v1 peer bus @ +0x0600, IDs 0/1/5/6)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
  *
  * 100% Volatile RAM-only:
@@ -9,6 +13,7 @@
  *   - 0 NVRAM / Backup_write calls
  *   - 0 cpapp-b.bin patches
  *   - 0 paid Sony license bypasses
+ *   - 0 float / 0 FP registers / 0 libm in PIC block (-mgeneral-regs-only)
  */
 #ifndef MLUT_RAM_ABI_H
 #define MLUT_RAM_ABI_H
@@ -31,23 +36,51 @@ typedef unsigned char      u8;
 #define MLUT_ABI_VERSION        1u           /* preserved for 100% Wave 15 USB uploader compatibility */
 
 #define MLUT_MAX_SLOTS          16u
-#define MLUT_NBUILTINS          5u           /* 0=EL Zone, 1=ARRI FC, 2=Kodak 2383, 3=Clean 709, 4=Tri-X */
-#define MLUT_NROWS              24u          /* 0=Off, 1=S-709, 2..6=5 Built-ins, 7..22=RAM #1..#16, 23=SD Import */
+#define MLUT_NROWS              27u          /* ALL 27 native contiguous iconless rows of donor leaf 0x059eca18! */
+
+/* 27 Native Menu Row Mapping (0..26, aliases 2590..2616 @ 0x059d5f78):
+ *   0      : Off (Stock)
+ *   1      : S-709
+ *   2      : EL Zone S-Log3      (builtin 0, Tier A MLSP)
+ *   3      : ARRI False Color    (builtin 1, Tier A MLSP)
+ *   4      : Kodak 2383 D65      (builtin 2, Upgraded Subtractive CMY Spectral Print)
+ *   5      : ARRI Reveal 709     (builtin 3, Upgraded Neutral Cine 709)
+ *   6      : Kodak Tri-X 400     (builtin 4, Upgraded Silver-Gelatin B&W)
+ *   7      : Fujifilm 3513DI     (builtin 8, Subtractive CMY Fuji Print)
+ *   8      : CineStill 800T      (builtin 9, Tungsten Night Shoulder Print)
+ *   9      : 2383 D55 [Next]     (Dynamic Print/DP Bank: cycles Kodak 2383 D55 [7] <-> Mono Clip Check [10])
+ *   10..25 : RAM #1 .. RAM #16   (16 USB/SD .cube volatile RAM slots, dynamically renamed "#N:<Name>")
+ *   26     : Import SD *.cube    (Read-only /mnt/sd/PRIVATE/SONY/PRO/LUT/ -> RAM pool)
+ */
 #define MLUT_ROW_OFF            0u
 #define MLUT_ROW_S709           1u
 #define MLUT_ROW_BUILTIN_BASE   2u
-#define MLUT_ROW_RAM_BASE       7u
-#define MLUT_ROW_SD_IMPORT      23u
-#define MLUT_ALIAS_BASE         2590u        /* native rows 2590..2613 @ 0x059d5f78 (24 of 27 contiguous) */
+#define MLUT_ROW_DIRECT_BI_CNT  7u           /* rows 2..8 = 7 direct 1-click built-ins */
+#define MLUT_ROW_BANK           9u           /* row 9 = 2-entry Print/DP Bank (2383 D55 <-> Mono Clip) */
+#define MLUT_ROW_RAM_BASE       10u          /* rows 10..25 = RAM #1..#16 */
+#define MLUT_ROW_SD_IMPORT      26u          /* row 26 = Import SD *.cube */
+#define MLUT_ALIAS_BASE         2590u        /* native rows 2590..2616 @ 0x059d5f78 (27 contiguous) */
 
-#define MLUT_BUILTIN_ELZONE     0u
-#define MLUT_BUILTIN_ARRIFC     1u
-#define MLUT_BUILTIN_KODAK2383  2u
-#define MLUT_BUILTIN_CLEAN709   3u
-#define MLUT_BUILTIN_TRIXBW     4u
-#define MLUT_BUILTIN_IRESPEC    5u  /* Wave 23B Tier A: 11-Band Stepped IRE Spectrum on S-Log3 IPSX */
-#define MLUT_BUILTIN_ASTRORED   6u  /* Wave 23B Tier A: 650 nm Scotopic Night Red (G==0, B==0 at all 8000 nodes) */
-#define MLUT_NBUILTINS_V3       7u
+/* Legacy active_mode (dw[8]) encoding for xpan_stills_c2_v1 HUD pill backwards compatibility */
+#define MLUT_HUD_RAM_BASE       7u           /* xpan_stills renders dw[8] in 7..22 as "LUT1".."LUT16" */
+
+/* Procedural Built-in IDs (0..10; IDs 0, 1, 5, 6 are frozen for scope_osd_c2_v1 v4.1 MLSP Tier A!) */
+#define MLUT_BUILTIN_ELZONE        0u  /* Tier A MLSP + Row 2: Ed Lachman 15-stop S-Log3 scale */
+#define MLUT_BUILTIN_ARRIFC        1u  /* Tier A MLSP + Row 3: ARRI IRE False Color */
+#define MLUT_BUILTIN_KODAK2383     2u  /* Row 4: Upgraded Kodak 2383 D65 Subtractive CMY Print */
+#define MLUT_BUILTIN_CLEAN709      3u  /* Row 5: ARRI Reveal-Style Neutral Cine 709 */
+#define MLUT_BUILTIN_TRIXBW        4u  /* Row 6: Kodak Tri-X 400 Panchromatic B&W Print */
+#define MLUT_BUILTIN_IRESPEC       5u  /* Tier A MLSP: 11-Band Stepped IRE Spectrum */
+#define MLUT_BUILTIN_ASTRORED      6u  /* Tier A MLSP: 650 nm Scotopic Night Red (8000/8000 G==0 && B==0) */
+#define MLUT_BUILTIN_KODAK2383_D55 7u  /* Row 9 Bank[0]: Kodak 2383 D55 Warm Cinema Print */
+#define MLUT_BUILTIN_FUJI3513      8u  /* Row 7: Fujifilm 3513DI Subtractive CMY Print */
+#define MLUT_BUILTIN_CS800T        9u  /* Row 8: CineStill 800T Tungsten Night Shoulder */
+#define MLUT_BUILTIN_MONO_CLIP     10u /* Row 9 Bank[1]: Monochrome Exposure + >94% Crimson / <3% Cobalt */
+
+#define MLUT_NBUILTINS             5u  /* legacy count alias */
+#define MLUT_NBUILTINS_V3          7u  /* v3 count alias */
+#define MLUT_NBUILTINS_V4          11u /* total procedural 20^3 IPSX hardware LUTs in v4 */
+#define MLUT_BANK_COUNT            2u  /* Row 9 Print/DP Bank entries: [0]=2383 D55, [1]=Mono Clip Check */
 
 /* Wave 23B Tier A Peer Coordination ABI (fixed offset inside 4 KB mlut_data page; keeps mlut_hdr 64B unchanged!) */
 #define MLUT_SCOPE_PEER_MAGIC   0x50534C4Du  /* 'MLSP' */
@@ -70,7 +103,7 @@ typedef unsigned char      u8;
 #define MLUT_DMM_POOL_ID        0x062Au      /* Sony MLUT DMM pool ID (0x3020f90 / 0x3088d70) */
 #define MLUT_SLOT_NONE          0xFFFFFFFFu
 
-/* Toast accents matching xpan_stills_c2_v1 v2 shared mailbox ABI (#289/#290/#291) */
+/* Toast accents matching xpan_stills_c2_v1 v2 shared mailbox ABI */
 #define MLUT_ACCENT_GOLD        0u
 #define MLUT_ACCENT_TEAL        1u
 #define MLUT_ACCENT_CYAN        2u
@@ -170,7 +203,7 @@ struct appfw_set_user_lut_in {
     u32 reg_size;       /* +0x18 -> wire[0x1c..0x1f] (0x7c) */
     char name[64];      /* +0x1c..+0x5b -> wire[0x20..0x5e] (63 B strncpy + NUL) */
     u8   is_ipsx_bin;   /* +0x5c (1 for IPSX hardware binary) */
-    u8   pad[3];        /* +0x5d..+0x5f */
+    u8   pad[3];        /* +0x5d..0x5f */
 };
 
 /* Input struct for appFw.so 0x34c6418 -> 0x34ebb84 (SetVfxMlutParam 0x92840747) */
@@ -221,7 +254,9 @@ struct mlut_ram_pool {
 struct mlut_data {
     /* +0x00..+0x17: standard readcheck.c Level 36/37/38 summary words */
     u32 staged, gets, commits, last, label, label_id;
-    /* +0x18..+0x4f: extended Level 36 telemetry (-DPB_DATA_WORDS=20) */
+    /* +0x18..+0x4f: extended Level 36 telemetry (-DPB_DATA_WORDS=20)
+     * NOTE: active_mode (dw[8] @ +0x20) ALWAYS publishes the xpan_stills_c2_v1 HUD-compatible code
+     *       (0=Off, 1=S-709, 2=ELZ, 3=ARRI FC, 4=2383/Print, 5=C709, 6=TRI-X/Mono, 7..22=RAM #1..#16)! */
     u32 err, last_sm, active_mode, valid_mask;
     u32 ok_cnt, fail_cnt, hook_load_hits, hook_fallback_hits;
     u32 ck_cycles, sd_imports, busy, ipc_err;
@@ -237,18 +272,23 @@ struct mlut_data {
     u32 pool_alloc_fails;
     u32 label_dirty_mask;
     u32 ipc_seq_ctr;
-    /* +0x98..: label storage & Wave 19 zero-USB built-in procedural 3D MLUT volatile state */
-    u64 rec_fixed[2u * (1u + MLUT_NROWS)];     /* 1 leaf + 24 initial rows = 50 u64 = 400 B */
+    /* +0x98..: label storage & Wave 27 v4 procedural 3D MLUT volatile state */
+    u64 rec_fixed[2u * (1u + MLUT_NROWS)];     /* 1 leaf + 27 initial rows = 56 u64 = 448 B */
     u64 rec_dyn[MLUT_MAX_SLOTS][2u];           /* 16 dynamic RAM slot label records = 256 B */
     char dyn_label_txt[MLUT_MAX_SLOTS][24];    /* persistent strings for ResourceManager::makeText = 384 B */
     u64 builtin_ptr;                           /* 48 KB (0xC000) lazily-mmapped procedural IPSX buffer */
-    u32 builtin_cached_id;                     /* 0=none, 1..5=cached builtin_idx+1 inside builtin_ptr */
-    u32 builtin_active_id;                     /* 0=none, 1..5=currently active hardware built-in */
+    u32 builtin_cached_id;                     /* 0=none, 1..11=cached builtin_idx+1 inside builtin_ptr */
+    u32 builtin_active_id;                     /* 0=none, 1..11=currently active hardware built-in */
     u32 builtin_hw_idx;                        /* hardware user_idx (0..15) bound while built-in active */
     u32 builtin_synth_cnt;                     /* telemetry: total procedural LUT syntheses performed */
     u8  is_bin_overlay_bi[MLUT_MAX_SLOTS];     /* fallback overlay when pool==NULL & built-in active */
+    /* Wave 27 v4: 27-row active cursor + dynamic Print/DP Bank state (Row 9: 2383 D55 <-> Mono Clip) */
+    u32 active_row;                            /* 0..26 menu row cursor returned by mlut_get() */
+    u32 bank_idx;                              /* 0=Kodak 2383 D55 (id 7), 1=Mono Clip Check (id 10) */
+    u64 rec_bank[2u];                          /* dynamic ResourceManager::makeText record for Row 9 */
+    char bank_label_txt[24];                   /* persistent string for Row 9 dynamic bank label */
     /* Pad cleanly to exact fixed peer offset +0x0600 inside 4 KB RW data page */
-    u8  _scope_peer_pad[MLUT_SCOPE_PEER_OFF - 0x04D0u];
+    u8  _scope_peer_pad[MLUT_SCOPE_PEER_OFF - 0x0530u];
     /* +0x0600..: Wave 23B Tier A Zero-Lag 60fps Scope <-> MLUT Peer State (magic='MLSP') */
     struct {
         u32 magic;                  /* MLUT_SCOPE_PEER_MAGIC ('MLSP') */

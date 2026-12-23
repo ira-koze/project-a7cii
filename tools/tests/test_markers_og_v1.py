@@ -30,23 +30,26 @@ import capstone
 import os as _os
 
 
-def _find_mod_root() -> pathlib.Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return pathlib.Path(env).resolve()
+def _find_unpacked_dir() -> pathlib.Path:
+    env_u = _os.environ.get("A7CII_UNPACKED_DIR")
+    if env_u:
+        return pathlib.Path(env_u).expanduser().resolve()
+    env_m = _os.environ.get("A7CII_MOD_ROOT")
+    if env_m:
+        return pathlib.Path(env_m).expanduser().resolve() / "unpacked_201"
     here = pathlib.Path(__file__).resolve()
-    for d in (pathlib.Path.cwd(), *pathlib.Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    for d in (here.parents[2], pathlib.Path.cwd(), *pathlib.Path.cwd().parents, *here.parents):
+        if (d / "unpacked_201").is_dir():
+            return (d / "unpacked_201").resolve()
+    raise SystemExit("A7CII_UNPACKED_DIR / A7CII_MOD_ROOT not set and no unpacked_201/ directory found.")
 
 
-REPO_TOOLS = pathlib.Path(__file__).resolve().parent.parent
-SRC        = REPO_TOOLS / "src"
-MOD_ROOT   = _find_mod_root()
-PY         = pathlib.Path(_os.environ.get("A7CII_PYTHON", sys.executable))
-APPFW_P    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+REPO_TOOLS   = pathlib.Path(__file__).resolve().parent.parent
+MOD_ROOT     = REPO_TOOLS.parent
+SRC          = REPO_TOOLS / "src"
+UNPACKED_DIR = _find_unpacked_dir()
+PY           = pathlib.Path(_os.environ.get("A7CII_PYTHON", sys.executable))
+APPFW_P      = UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
 CAVE_S     = SRC / "markers_og_cave.S"
 WF_CORE    = SRC / "waveform_fc_core.c"
 
@@ -229,7 +232,7 @@ int main(void) {
         exe = td / "gt.exe"
         src.write_text(harness)
         r = subprocess.run(
-            [str(PY), "-m", "ziglang", "cc", "-O2", "-DHOST_TEST", f"-I{MOD_ROOT}",
+            [str(PY), "-m", "ziglang", "cc", "-O2", "-DHOST_TEST", f"-I{SRC}", f"-I{MOD_ROOT}",
              str(src), str(WF_CORE), "-o", str(exe)],
             capture_output=True, text=True,
         )

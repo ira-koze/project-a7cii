@@ -3,20 +3,28 @@
   2. precap_ui_c2_v1 (Level 19/20): unlocks appFw.so menu 0x119..0x11b, 0x1a7 + parent containers 0x5a8895c & 0x5a595f4 + 4 st_accessor inhibit clearers.
 Cave: 0x1656800..0x1656880 (100% disjoint from shutter_dial_c2_v18 & fx3_pack_c2_v1 & dsqmenu_c2_v1).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, struct, subprocess, sys
 import os
 from pathlib import Path
 import capstone
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-UNP_LIB = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib"
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+UNP_LIB = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib"
 APPFW = UNP_LIB / "appFw.so"
 SENCORE = UNP_LIB / "libsencore.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 def run(cmd, cwd=None):

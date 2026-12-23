@@ -3,19 +3,27 @@
 build_shutter_dial_v22.py (Wave 19 F-01 Staged) — Build, 3-Stage Host-Test, Capstone PIC-Audit,
 and stage Level 19 & Level 20 .so binaries strictly inside wave19_fixes/shutter_fix/ (zero external edits!).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib, os, re, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
-HERE     = Path(__file__).resolve().parent
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(HERE.parents[1]))).resolve()
-PY       = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-APPFW    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_CT6  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+HERE     = _paths.work_dir("build_shutter_dial_v22")
+MOD_ROOT = _paths.MOD_ROOT
+PY       = _paths.PY
+APPFW    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_CT6  = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 
@@ -30,15 +38,15 @@ def run(cmd, cwd=None):
 
 
 # 0. Compile & run exhaustive 3-stage async host test suite!
-test_c   = HERE / "test_shutter_dial_v22.c"
-test_exe = HERE / "test_shutter_dial_v22.exe"
+test_c   = _paths.find_file("test_shutter_dial_v22.c")
+test_exe = _paths.host_exe(HERE / "test_shutter_dial_v22.exe")
 run([str(PY), "-B", "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     "-I" + str(MOD_ROOT), str(test_c), "-o", str(test_exe)])
+     "-I" + str(MOD_ROOT), "-I" + str(_paths.SRC_DIR), "-I" + str(_paths.WORK_ROOT), str(test_c), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
 
 # 1. Cross-compile shutter_dial_v22.c (-mcmodel=tiny -> 0 ADRP, -mcpu=cortex_a53 -> 0 LSE!) -> .o -> .elf -> .bin
-c_file   = HERE / "shutter_dial_v22.c"
-ld_file  = HERE / "shutter_dial_v22.ld"
+c_file   = _paths.find_file("shutter_dial_v22.c")
+ld_file  = _paths.find_file("shutter_dial_v22.ld")
 o_file   = HERE / "shutter_dial_v22.o"
 elf_file = HERE / "shutter_dial_v22.elf"
 bin_file = HERE / "shutter_dial_v22.bin"
@@ -239,7 +247,7 @@ cc_base = [
 for lv in (19, 20):
     so_name = f"libJit_c2_level{lv}_shutter_dial_c2_v22.so"
     out_so = HERE / so_name
-    run(cc_base + [f"-DLEVEL={lv}", "-I" + str(HERE), "-I" + str(HELPER),
+    run(cc_base + [f"-DLEVEL={lv}", "-I" + str(HERE), "-I" + str(_paths.SRC_DIR), "-I" + str(_paths.WORK_ROOT), "-I" + str(HELPER),
                    f'-DMP_H="{out_h.as_posix()}"',
                    "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck.c"), "-o", str(out_so)], cwd=HERE)
     data = out_so.read_bytes()

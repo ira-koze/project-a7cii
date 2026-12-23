@@ -1,3 +1,11 @@
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os
 """Build & compile Dual-CPU True Cine EI / Cine EI Quick (ISO 800 / 3200) for Sony a7C II Ver. 2.01:
 
@@ -25,17 +33,17 @@ import hashlib, json, struct, subprocess, sys
 from pathlib import Path
 import capstone
 
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", Path(__file__).resolve().parent))
-PY = os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"))
-CPAPP = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
-SENCORE = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-APPFW = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_DESIGNS = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+CPAPP = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
+SENCORE = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
+APPFW = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
 
-sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts"))
 from appfw_elf import AppElf
 
 def run(cmd, cwd=None):
@@ -179,18 +187,18 @@ for lv in (16, 17):
 # ==============================================================================
 # 2a. Host-test cineei_stubs_v1.c
 run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     str(MOD_ROOT / "test_cineei_stubs_v1.c"),
-     str(MOD_ROOT / "cineei_stubs_v1.c"),
-     str(MOD_ROOT / "cineei_logic.c"),
-     "-o", str(MOD_ROOT / "test_cineei_stubs_v1.exe")])
-print(run([str(MOD_ROOT / "test_cineei_stubs_v1.exe")]).strip())
+     str(_paths.find_file("test_cineei_stubs_v1.c")),
+     str(_paths.find_file("cineei_stubs_v1.c")),
+     str(_paths.find_file("cineei_logic.c")),
+     "-o", str(_paths.host_exe((_paths.work_dir("build_cineei_v1") / "test_cineei_stubs_v1.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_cineei_v1") / "test_cineei_stubs_v1.exe")))]).strip())
 
 # 2b. Cross-compile cineei_stubs_v1.c -> 0x1656900
-c_file = MOD_ROOT / "cineei_stubs_v1.c"
-ld_file = MOD_ROOT / "cineei_stubs_v1.ld"
-o_file = MOD_ROOT / "cineei_stubs_v1.o"
-elf_file = MOD_ROOT / "cineei_stubs_v1.elf"
-bin_file = MOD_ROOT / "cineei_stubs_v1.bin"
+c_file = _paths.find_file("cineei_stubs_v1.c")
+ld_file = _paths.find_file("cineei_stubs_v1.ld")
+o_file = (_paths.work_dir("build_cineei_v1") / "cineei_stubs_v1.o")
+elf_file = (_paths.work_dir("build_cineei_v1") / "cineei_stubs_v1.elf")
+bin_file = (_paths.work_dir("build_cineei_v1") / "cineei_stubs_v1.bin")
 
 run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-Os", "-ffreestanding",
      "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",

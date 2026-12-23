@@ -171,12 +171,18 @@ def decode_and_render(txt: str, out_dir: Path) -> dict:
     if "ff60_state" in cp_blobs and len(cp_blobs["ff60_state"]) >= 0x78:
         reg0 = struct.unpack_from("<I", cp_blobs.get("ff60_reg", b"\x00\x00\x00\x00"), 0)[0]
         cfg4 = cp_blobs.get("ff60_cfg", b"\x00\x00\x00\x00")[:4]
-        st = struct.unpack_from("<6I", cp_blobs["ff60_state"], 0x60)
         nocache = cp_blobs.get("cc_nocache", b"\x00" * 16)[0x0A] if len(cp_blobs.get("cc_nocache", b"")) > 0x0A else -1
         cchl0 = struct.unpack_from("<I", cp_blobs["cc_head_l"], 0)[0] if len(cp_blobs.get("cc_head_l", b"")) >= 4 else 0
-        print(f"  >>> Gate2F X-Ray: reg=0x{reg0:08x} cfg=(kind={cfg4[0]},dual={cfg4[1]},alias={cfg4[2]},nprof={cfg4[3]}) "
-              f"inited=0x{st[0]:08x} sync=0x{st[1]:08x} cc_unp=0x{st[2]:08x} "
-              f"last_spi={st[3]} last_slv={st[4]} pend_rst={st[5]} cc_nocache={nocache} cc_head_l[0]=0x{cchl0:08x}")
+        if cfg4[3] >= 3:
+            b8 = cp_blobs["ff60_state"][:8]
+            print(f"  >>> Gate2F v2 X-Ray: reg=0x{reg0:08x} cfg=(kind={cfg4[0]},dual={cfg4[1]},alias={cfg4[2]},nprof={cfg4[3]}) "
+                  f"sync=0x{b8[0]:02x} cc_unp={b8[1]} last_spi={b8[2]} last_slv={b8[3]} pend_rst={b8[4]} "
+                  f"active_ff={b8[5]} cc_pend={b8[6]} prof={b8[7]} cc_nocache={nocache} cc_head_l[0]=0x{cchl0:08x}")
+        else:
+            st = struct.unpack_from("<6I", cp_blobs["ff60_state"], 0x60)
+            print(f"  >>> Gate2F X-Ray: reg=0x{reg0:08x} cfg=(kind={cfg4[0]},dual={cfg4[1]},alias={cfg4[2]},nprof={cfg4[3]}) "
+                  f"inited=0x{st[0]:08x} sync=0x{st[1]:08x} cc_unp=0x{st[2]:08x} "
+                  f"last_spi={st[3]} last_slv={st[4]} pend_rst={st[5]} cc_nocache={nocache} cc_head_l[0]=0x{cchl0:08x}")
     if "spi_head" in cp_blobs and "spi_lane" in cp_blobs and "spi_lane2" in cp_blobs:
         sh, sl, sl2 = cp_blobs["spi_head"], cp_blobs["spi_lane"], cp_blobs["spi_lane2"]
         if len(sh) >= 0xA0 and len(sl) >= 0x30 and len(sl2) >= 0x70:

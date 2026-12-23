@@ -38,6 +38,14 @@ Wave 6 Cinema UX Upgrade (eliminates duplicate LUT icons, puts 1-tap Cinema Scop
 
 RX cave budget: 0x1657300..0x16575ff (768 B, 0 B .data/.bss, strictly disjoint from all other suite modules).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import os
@@ -48,15 +56,15 @@ import sys
 from pathlib import Path
 import capstone
 
-STAGE_DIR = Path(__file__).resolve().parent
-MOD_ROOT = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
-PY = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-UNPACKED = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked"
+STAGE_DIR = _paths.work_dir("build_main_control_v2")
+MOD_ROOT = _paths.MOD_ROOT
+PY = _paths.PY
+UNPACKED = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked"
 APPFW = UNPACKED / "lib" / "appFw.so"
 # Read-only reference directories (NEVER written to by Wave 23B staged build!)
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 WAVE23B_BUILD = STAGE_DIR.parent
 
 
@@ -127,15 +135,15 @@ for ic, lbl in sorted(USED_ICONS.items()):
     assert ok, f"FATAL: icon 0x{ic:08x} ({lbl}) not found as 70x60 in image_*.uxc!"
 
 # 1. Compile and run host unit tests (strictly inside STAGE_DIR)
-test_c = STAGE_DIR / "test_main_control_v2.c"
-c_file = STAGE_DIR / "main_control_v2.c"
-test_exe = STAGE_DIR / "test_main_control_v2.exe"
+test_c = _paths.find_file("test_main_control_v2.c")
+c_file = _paths.find_file("main_control_v2.c")
+test_exe = _paths.host_exe(STAGE_DIR / "test_main_control_v2.exe")
 run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
      str(test_c), str(c_file), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
 
 # 2. Cross-compile main_control_v2.c -> .o -> .elf -> .bin (strictly 0 B .data/.bss, ARMv8.0 Cortex-A53, 0 ADRP, 0 LSE)
-ld_file = STAGE_DIR / "main_control_v2.ld"
+ld_file = _paths.find_file("main_control_v2.ld")
 o_file = STAGE_DIR / "main_control_v2.o"
 elf_file = STAGE_DIR / "main_control_v2.elf"
 bin_file = STAGE_DIR / "main_control_v2.bin"
@@ -487,7 +495,7 @@ cc_base = [
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
     "-Wl,-z,max-page-size=4096",
-    f"-I{STAGE_DIR}", f"-I{KIT_HELPER}",
+    f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{KIT_HELPER}",
 ]
 for lv in (19, 20):
     out_so = STAGE_DIR / f"libJit_c2_level{lv}_main_control_c2_v2.so"
@@ -527,7 +535,7 @@ for pp in sorted(KIT_HELPER.glob("expected_mp_*.h")):
         continue
     mp_peers.append((pp.stem, pp))
 # Include our freshly-built Wave 23B shutter_dial_c2_v22
-w23_sd = WAVE23B_BUILD / "shutter_dial" / "expected_mp_shutter_dial_c2_v22.h"
+w23_sd = _paths.HELPER_DIR / "expected_mp_shutter_dial_c2_v22.h"
 if w23_sd.is_file():
     mp_peers.append(("w23b_shutter_dial_c2_v22", w23_sd))
 
@@ -551,7 +559,7 @@ for pname, pp in mp_peers:
 
 # Also check ALL Level 37 PB peers (kit-v1 + Wave 23B frame_guides_c2_v1)!
 pb_peers = [(p.stem, p) for p in sorted(HELPER_PP.glob("expected_pb_*.h"))]
-w23_fg = WAVE23B_BUILD / "frame_guides" / "out" / "helper_pp" / "expected_pb_frame_guides_c2_v1.h"
+w23_fg = _paths.HELPER_DIR / "expected_pb_frame_guides_c2_v1.h"
 if w23_fg.is_file():
     pb_peers.append(("w23b_frame_guides_c2_v1", w23_fg))
 

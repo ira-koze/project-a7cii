@@ -726,9 +726,13 @@ private fun LoaderScreen(
                                         hevc25 = if (mode == SuiteMode.OG_65K || mode == SuiteMode.SHUTTER_ONLY) false else plan.hevc25,
                                         hevc30 = if (mode.palOnly || mode == SuiteMode.SHUTTER_ONLY) false else plan.hevc30,
                                         precap = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.precap,
+                                        imolaMaster = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.imolaMaster,
                                         tuneGrain = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.tuneGrain,
+                                        btMic = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.btMic,
                                         afSpot = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.afSpot,
                                         labFf60p2f = if (mode == SuiteMode.OG_MULTI || mode == SuiteMode.MENUS_ONLY) plan.labFf60p2f else false,
+                                        labOg30p4k = if (mode == SuiteMode.MENUS_ONLY && nextFamily == TvFamily.NTSC) plan.labOg30p4k else false,
+                                        labScope30p12b = if (mode == SuiteMode.MENUS_ONLY && nextFamily == TvFamily.NTSC) plan.labScope30p12b else false,
                                         labOg1080Hfr = if (mode == SuiteMode.MENUS_ONLY) plan.labOg1080Hfr else false,
                                         labGate3Pal50 = if (mode == SuiteMode.MENUS_ONLY) plan.labGate3Pal50 else false,
                                         labScope120p = if (mode == SuiteMode.MENUS_ONLY) plan.labScope120p else false,
@@ -775,6 +779,8 @@ private fun LoaderScreen(
                                         hevc25 = if (fam == TvFamily.NTSC) false else plan.hevc25,
                                         hevc30 = if (fam == TvFamily.PAL) false else plan.hevc30,
                                         labGate3Pal50 = if (fam == TvFamily.NTSC) false else plan.labGate3Pal50,
+                                        labOg30p4k = if (fam == TvFamily.PAL) false else plan.labOg30p4k,
+                                        labScope30p12b = if (fam == TvFamily.PAL) false else plan.labScope30p12b,
                                         labPal50Ff = if (fam == TvFamily.NTSC) false else plan.labPal50Ff,
                                         labFf60p2f = if (fam == TvFamily.PAL && plan.mode == SuiteMode.OG_MULTI && plan.wakeHeal) false else plan.labFf60p2f,
                                     )
@@ -809,6 +815,8 @@ private fun LoaderScreen(
                                 onUpdatePlan(
                                     plan.copy(
                                         labFf60p2f = on,
+                                        labOg30p4k = if (on) false else plan.labOg30p4k,
+                                        labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                         labScope120p = if (on) false else plan.labScope120p,
@@ -821,9 +829,23 @@ private fun LoaderScreen(
                         )
                     }
                     ToggleRow(
-                        label = "--tune-grain (Imola2 HEVC SAO=0 / DBF=-6; Wake-Heal safe)",
+                        label = "--imola-master (Imola2 Cinema Master: flat 16x16 SM_NONE + SAO=0 + DBF=-6)",
+                        checked = plan.imolaMaster,
+                        onCheckedChange = { on ->
+                            onUpdatePlan(plan.copy(imolaMaster = on, tuneGrain = if (on) false else plan.tuneGrain))
+                        },
+                    )
+                    ToggleRow(
+                        label = "--tune-grain (Legacy Wave 25 SAO=0 / DBF=-6; prefer --imola-master)",
                         checked = plan.tuneGrain,
-                        onCheckedChange = { onUpdatePlan(plan.copy(tuneGrain = it)) },
+                        onCheckedChange = { on ->
+                            onUpdatePlan(plan.copy(tuneGrain = on, imolaMaster = if (on) false else plan.imolaMaster))
+                        },
+                    )
+                    ToggleRow(
+                        label = "--bt-mic (Camera-Side BT Wireless Mic, Slot #24; Wake-Heal safe)",
+                        checked = plan.btMic,
+                        onCheckedChange = { onUpdatePlan(plan.copy(btMic = it)) },
                     )
                     ToggleRow(
                         label = "--af-spot (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
@@ -838,6 +860,42 @@ private fun LoaderScreen(
                         },
                     )
                     if (plan.mode == SuiteMode.MENUS_ONLY) {
+                        if (plan.effectiveFamily() == TvFamily.NTSC) {
+                            ToggleRow(
+                                label = "--lab-og30p-4k (FF 4K 3:2 Open Gate @ 29.97p, +20.96 ms, 0 V-ROI)",
+                                checked = plan.labOg30p4k,
+                                onCheckedChange = { on ->
+                                    onUpdatePlan(
+                                        plan.copy(
+                                            labOg30p4k = on,
+                                            labScope30p12b = if (on) false else plan.labScope30p12b,
+                                            labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                            labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                            labScope120p = if (on) false else plan.labScope120p,
+                                            highfpsScope = if (on) false else plan.highfpsScope,
+                                            labFf60p2f = if (on) false else plan.labFf60p2f,
+                                        )
+                                    )
+                                },
+                            )
+                            ToggleRow(
+                                label = "--lab-scope30p-12b (12-bit 4K 2.40:1 @ 29.97p, +12.23 ms; Proxy=Off)",
+                                checked = plan.labScope30p12b,
+                                onCheckedChange = { on ->
+                                    onUpdatePlan(
+                                        plan.copy(
+                                            labScope30p12b = on,
+                                            labOg30p4k = if (on) false else plan.labOg30p4k,
+                                            labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                            labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                            labScope120p = if (on) false else plan.labScope120p,
+                                            highfpsScope = if (on) false else plan.highfpsScope,
+                                            labFf60p2f = if (on) false else plan.labFf60p2f,
+                                        )
+                                    )
+                                },
+                            )
+                        }
                         ToggleRow(
                             label = "--lab-og1080-hfr (1080p 3:2 OG 50/60/100p; Proxy=Off)",
                             checked = plan.labOg1080Hfr,
@@ -845,6 +903,8 @@ private fun LoaderScreen(
                                 onUpdatePlan(
                                     plan.copy(
                                         labOg1080Hfr = on,
+                                        labOg30p4k = if (on) false else plan.labOg30p4k,
+                                        labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                         labScope120p = if (on) false else plan.labScope120p,
                                         highfpsScope = if (on) false else plan.highfpsScope,
@@ -861,6 +921,8 @@ private fun LoaderScreen(
                                     onUpdatePlan(
                                         plan.copy(
                                             labGate3Pal50 = on,
+                                            labOg30p4k = if (on) false else plan.labOg30p4k,
+                                            labScope30p12b = if (on) false else plan.labScope30p12b,
                                             labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
                                             labScope120p = if (on) false else plan.labScope120p,
                                             highfpsScope = if (on) false else plan.highfpsScope,
@@ -877,6 +939,8 @@ private fun LoaderScreen(
                                 onUpdatePlan(
                                     plan.copy(
                                         labScope120p = on,
+                                        labOg30p4k = if (on) false else plan.labOg30p4k,
+                                        labScope30p12b = if (on) false else plan.labScope30p12b,
                                         labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
                                         labGate3Pal50 = if (on) false else plan.labGate3Pal50,
                                         highfpsScope = if (on) false else plan.highfpsScope,
@@ -977,7 +1041,7 @@ private fun LoaderScreen(
             }
         }
 
-        // Feature Modules (all 34 v26.0 default-ON toggles)
+        // Feature Modules (all 35 v27.0 default-ON toggles)
         if (plan.mode != SuiteMode.SHUTTER_ONLY) {
             item {
                 CinemaCard(title = "CINEMA & UTILITY MODULES (${ModuleToggle.entries.size})") {

@@ -9,6 +9,14 @@ Models the exact live Ver. 2.01 cpapp-b.bin MMU attributes decoded from boot set
   - 0x010c7000..0x01208fff: Normal WB RW (.data)
   - 0x0120a000..0x01b85fff: Normal WB RW (.bss)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import struct
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_ARM
 
@@ -576,8 +584,8 @@ class StrictARMv7Sim:
 if __name__ == "__main__":
     import json
     from pathlib import Path
-    MOD = Path(r"<A7CII_MOD_ROOT>")
-    cp = (MOD / "unpacked_201/firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin").read_bytes()
+    MOD = _paths.MOD_ROOT
+    cp = (_paths.UNPACKED_DIR / "firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin").read_bytes()
     old_j = json.loads((MOD / "wave15_staging/highfps_ff60p/ff60p_lab_c2_v1.json").read_text(encoding="utf8"))
 
     sim = StrictARMv7Sim(cp)

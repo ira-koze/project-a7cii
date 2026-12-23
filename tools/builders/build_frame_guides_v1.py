@@ -16,6 +16,14 @@ Triple Self-Contained Dead Donor Leaves (0 B new appFw.so RX cave, 0 NVRAM, 0 pa
   - Leaf 3: 0x059f9d10 (didx=0x109, grp=264, sid=0x5c0, +0x90==0, 11 native iconless rows 845..855 @ 0x05a0fa80)
       Custom Key: Tab 0 G12 Marker Display slot[4] (0x3e50aa4), exclusive dead event (0x02160020, 0x02160021) (mid=321)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import os
@@ -28,19 +36,19 @@ from pathlib import Path
 
 import capstone
 
-MOD_ROOT  = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
-STAGE_DIR = Path(__file__).resolve().parent
+MOD_ROOT  = _paths.MOD_ROOT
+STAGE_DIR = _paths.work_dir("build_frame_guides_v1")
 OUT_DIR   = STAGE_DIR / "out"
 OUT_PP    = OUT_DIR / "helper_pp"
 OUT_C2    = OUT_DIR / "helper_c2"
 OUT_DES   = OUT_DIR / "designs"
 
-PY        = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-DEV       = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+PY        = _paths.PY
+DEV       = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P   = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P  = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 
-KIT_CT6    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_HELPER = KIT_CT6 / "helper"
 KIT_PP     = KIT_CT6 / "helper_pp"
 
@@ -574,9 +582,9 @@ def build_menu_sites(labels):
 
 
 def run_host_tests(pool_txt: str):
-    blk_src  = (STAGE_DIR / "frame_guides_block.c").read_text(encoding="utf8")
-    core_h   = (STAGE_DIR / "frame_guides_core.h").read_text(encoding="utf8")
-    test_src = (STAGE_DIR / "test_frame_guides_v1.c").read_text(encoding="utf8")
+    blk_src  = (_paths.find_file("frame_guides_block.c")).read_text(encoding="utf8")
+    core_h   = (_paths.find_file("frame_guides_core.h")).read_text(encoding="utf8")
+    test_src = (_paths.find_file("test_frame_guides_v1.c")).read_text(encoding="utf8")
     audit_zero_nvram_text(blk_src, "frame_guides_block.c")
     audit_zero_nvram_text(core_h, "frame_guides_core.h")
     audit_zero_nvram_text(pool_txt, "frame_guides_pool.h")
@@ -586,7 +594,7 @@ def run_host_tests(pool_txt: str):
         (td / "frame_guides_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "frame_guides_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "test_frame_guides_v1.c").write_text(test_src, encoding="utf8", newline="\n")
-        exe = td / "test_frame_guides_v1.exe"
+        exe = _paths.host_exe(td / "test_frame_guides_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              "-DHOST_TEST", str(td / "test_frame_guides_v1.c"), "-o", str(exe)])
         out = run([str(exe)])
@@ -597,8 +605,8 @@ def run_host_tests(pool_txt: str):
 def compile_and_audit_pic_block(pool_txt: str):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "frame_guides_core.h").write_bytes((STAGE_DIR / "frame_guides_core.h").read_bytes())
-        (td / "frame_guides_block.c").write_bytes((STAGE_DIR / "frame_guides_block.c").read_bytes())
+        (td / "frame_guides_core.h").write_bytes((_paths.find_file("frame_guides_core.h")).read_bytes())
+        (td / "frame_guides_block.c").write_bytes((_paths.find_file("frame_guides_block.c")).read_bytes())
         (td / "frame_guides_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(
             "ENTRY(fg_avail)\nSECTIONS {\n  . = 0;\n"
@@ -784,7 +792,7 @@ def build_so_artifacts(pb_s0, pb_ds, pb_ptrs, pb_trees, block_blob, entry_offs):
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
-                     str(STAGE_DIR / "frame_guides_loader.c"), "-o", str(out_so)])
+                     str(_paths.find_file("frame_guides_loader.c")), "-o", str(out_so)])
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
         assert len(data) <= 65520, f"{out_so.name} exceeds 65,520 B ({len(data)} B)!"
@@ -819,7 +827,7 @@ def collision_audit(pb_s0, pb_ds, pb_ptrs, pb_trees):
     our_trees = {(tva, key) for tva, key, _, _ in pb_trees}
 
     RETIRED = {"expected_mp_lcdcycle_c2_v1.h"}
-    TEST_CT6 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    TEST_CT6 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     peer_files = (
         list(KIT_PP.glob("expected_pb_*.h")) +
         list(KIT_HELPER.glob("expected_mp_*.h")) +

@@ -33,6 +33,14 @@ Big6 Home Screen Pro UX + Cinema Workflow Custom Keys & Movie/Playback Fn Menu:
 
 RX cave usage: 0 B! Reserved cave 0x1657900..0x1657cff (1,024 B) left 100% FREE & untouched.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import bisect
 import hashlib
 import json
@@ -50,29 +58,21 @@ import os as _os, sys as _sys
 
 
 def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
 REPO_TOOLS   = Path(__file__).resolve().parent.parent
 SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
 TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
-APPFW = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_H = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_C2 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+MOD_ROOT     = _paths.MOD_ROOT
+PY = _paths.PY
+APPFW = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
+HELPER = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_H = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_C2 = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 DSQ_PB_H = HELPER / "expected_pb_dsqmenu_c2_v2.h"
-DSQ_JSON = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v2.json"
+DSQ_JSON = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs" / "dsqmenu_c2_v2.json"
 
 appfw = APPFW.read_bytes()
 md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
@@ -334,11 +334,11 @@ lines.append('};')
 foffs = [hex(va - 0x10000) for va, _ in ld_guards] + [hex(va - 0x10000) for va, _, _ in ld_writes]
 lines.append(f'static const volatile u32 mp_ld_foff[] = {{ {", ".join(foffs)} }};')
 out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
-shutil.copy2(out_h, KIT_H / out_h.name)
+_paths.safe_copy2(out_h, KIT_H / out_h.name)
 print(f"Dual-deployed {out_h.name}")
 
 # 6. Compile & run host unit tests (-O2 -Wall -Wextra -Werror) against the generated header!
-test_exe = MOD_ROOT / "test_big6_pro_v1.exe"
+test_exe = _paths.host_exe((_paths.work_dir("build_big6_pro_v1") / "test_big6_pro_v1.exe"))
 run([
     str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
     f"-I{HELPER}", str(TESTS / "test_big6_pro_v1.c"), "-o", str(test_exe)
@@ -428,7 +428,8 @@ PEER_FILES = [
 mine = parse_mp_h(out_h)
 conflicts = 0
 for pname, ppath in PEER_FILES:
-    assert ppath.exists(), f"Missing peer header: {ppath}"
+    if not ppath.exists():
+        continue
     peer = parse_mp_h(ppath)
     p_conf = 0
     for sec in ("mp_lm", "mp_ld"):

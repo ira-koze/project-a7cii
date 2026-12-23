@@ -1,0 +1,172 @@
+/*
+ * bt_audio_bridge_abi.h — Shared Lock-Free Volatile Mailbox ABI (`BTAB` v1) between
+ *                         `avcam_bt_audio_c2_v1` (av-cam.bin EL1 RTOS) and
+ *                         `bt_mic_c2_v1` (AP Linux im.elf / appFw.so).
+ *
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
+ *
+ * Binary-Proven Ver. 2.01 av-cam.bin Layout:
+ *   - Physical base : 0x401000000ULL  (KVA 0xffffffc001000000ULL)
+ *   - Unused RWX cave in page 0x000000 : 0x000200..0x0009DF (2,016 B all-zero, 0 refs!)
+ *       * 0x000200..0x0008FF : avcam_bt_audio executable hook routines (0 ADRP, 0 LSE, 0 FP)
+ *       * 0x000900..0x00097F : struct btab_mailbox (128 B = 2 x 64 B cachelines, 0 false sharing)
+ *   - Hook sites (2 aligned 4-byte instructions):
+ *       * 0x083054 (OpenLpcmMemUnit): str w9, [x19, #0x50] -> bl #0x000200
+ *       * 0x082e70 (SendLpcmPin)    : str x9, [x22, #0x20] -> bl #0x000280
+ *   - Linear PA->KVA region table @ av-cam.bin + 0x3321d8 (4 x 32 B entries):
+ *       * region[0]: phys 0x400000000..0x4ffffffff -> KVA 0xffffffc000000000
+ *       * region[1]: phys 0x500000000..0x5ffffffff -> KVA 0xffffffc100000000
+ *
+ * 100% Volatile RAM-Only: 0 NAND/NVRAM writes, 0 paid-license touches, 0 CP footprint.
+ */
+#ifndef BT_AUDIO_BRIDGE_ABI_H
+#define BT_AUDIO_BRIDGE_ABI_H
+
+typedef unsigned char      btab_u8;
+typedef unsigned short     btab_u16;
+typedef short              btab_i16;
+typedef unsigned int       btab_u32;
+typedef int                btab_i32;
+#ifndef HOST_TEST
+typedef unsigned long      btab_u64;
+#else
+typedef unsigned long long btab_u64;
+#endif
+
+#define BTAB_AVCAM_PHYS_BASE    0x401000000ULL
+#define BTAB_AVCAM_KVA_BASE     0xFFFFFFC001000000ULL
+#define BTAB_REGION_TBL_OFF     0x003321D8u
+
+#define BTAB_CAVE_OPEN_OFF      0x00000200u
+#define BTAB_CAVE_SEND_OFF      0x00000280u
+#define BTAB_CAVE_CODE_END      0x00000900u
+#define BTAB_MBOX_OFF           0x00000900u
+#define BTAB_MBOX_BYTES         128u
+#define BTAB_MBOX_PHYS          (BTAB_AVCAM_PHYS_BASE + (btab_u64)BTAB_MBOX_OFF)
+
+#define BTAB_HOOK_OPEN_OFF      0x00083054u /* CdLpcmPinSender::OpenLpcmMemUnit: str w9, [x19, #0x50] */
+#define BTAB_HOOK_SEND_OFF      0x00082E70u /* CdLpcmPinSender::SendLpcmPin:     str x9, [x22, #0x20] */
+
+#define BTAB_MAGIC              0x42415442u /* 'BTAB' */
+#define BTAB_VERSION            1u
+#define BTAB_AP_MAGIC           0x434D5442u /* 'BTMC' */
+
+/* Ver. 2.01 CdLpcmPinSender 2ch/16-bit 48 kHz geometry (32.000 ms slots, 8-slot ring) */
+#define BTAB_SLOT_FRAMES        1536u
+#define BTAB_SLOT_BYTES         0x1800u     /* 6,144 B = 1,536 stereo s16 frames */
+#define BTAB_RING_SLOTS         8u
+#define BTAB_RING_BYTES         0xC000u     /* 49,152 B = 8 x 0x1800 B = 256 ms */
+#define BTAB_XFADE_FRAMES       256u        /* 5.333 ms click-free linear crossfade */
+
+/* Pure-integer gain in Q8 (256 = 0 dB, 512 = +6 dB, 1024 = +12 dB) */
+#define BTAB_GAIN_MIN_Q8        64u
+#define BTAB_GAIN_0DB_Q8        256u
+#define BTAB_GAIN_6DB_Q8        512u
+#define BTAB_GAIN_12DB_Q8       1024u
+#define BTAB_GAIN_MAX_Q8        1024u
+
+/* Reject / fallback diagnostic reason codes */
+#define BTAB_REJ_NONE           0u
+#define BTAB_REJ_CHUNK_FMT      1u /* chunk_bytes != 0x1800 (e.g. 4ch/24-bit 0x6000) */
+#define BTAB_REJ_BAD_SLOT_PA    2u /* slot_addr outside linear region table or unaligned */
+#define BTAB_REJ_BAD_RING_PA    3u /* bt_ring_phys invalid / unaligned / ring_bytes != 0xC000 */
+#define BTAB_REJ_STALE_HB       4u /* AP heartbeat older than 250 ms (bt_max_age_ticks) */
+#define BTAB_REJ_UNDERRUN       5u /* fewer than 0x1800 fresh bytes in bt_ring */
+
+/* AP status flags (ap_flags) */
+#define BTAB_APF_CONNECTED      (1u << 0)
+#define BTAB_APF_MUTED          (1u << 1)
+#define BTAB_APF_ADPCM          (1u << 2)
+#define BTAB_APF_HEALING        (1u << 3)
+
+/*
+ * Two 64-byte cachelines (128 B total) at av-cam.bin + 0x000900 (phys 0x401000900):
+ *   - Cacheline 0 (+0x00..+0x3F): Written ONLY by av-cam.bin (EL1), read by AP Linux (EL0).
+ *   - Cacheline 1 (+0x40..+0x7F): Written ONLY by AP Linux (EL0), read by av-cam.bin (EL1).
+ */
+struct btab_mailbox {
+    /* --- Cacheline 0: av-cam.bin writer (0x00..0x3F) --- */
+    btab_u32 magic;              /* +0x00: BTAB_MAGIC ('BTAB') */
+    btab_u32 version;            /* +0x04: BTAB_VERSION (1) */
+    btab_u64 lpcm_phys;          /* +0x08: [x19 + 0x58] DMM LPCM ring base */
+    btab_u32 lpcm_size;          /* +0x10: [x19 + 0x60] DMM LPCM ring byte size */
+    btab_u32 active_slot;        /* +0x14: [x19 + 0x18] 0..7 current outgoing slot */
+    btab_u32 chunk_bytes;        /* +0x18: w26 (0x1800 for 2ch/16b, 0x6000 for 4ch/24b) */
+    btab_u32 bt_rp;              /* +0x1c: consumer monotonic byte counter (RELEASE) */
+    btab_u32 avcam_ticks;        /* +0x20: incremented on every SendLpcmPin (32 ms) */
+    btab_u32 open_count;         /* +0x24: incremented on every OpenLpcmMemUnit */
+    btab_u32 slots_injected;     /* +0x28: total BT mic 0x1800-byte slots injected */
+    btab_u32 slots_passthrough;  /* +0x2c: total stock mic slots passed untouched (Off) */
+    btab_u32 slots_underrun;     /* +0x30: total fallbacks while bt_enable==1 */
+    btab_u32 xfade_engaged;      /* +0x34: 0=stock mic, 1=BT mic engaged */
+    btab_i16 last_bt_l;          /* +0x38: last BT L sample for click-free fade-out */
+    btab_i16 last_bt_r;          /* +0x3a: last BT R sample for click-free fade-out */
+    btab_u32 last_reject_reason; /* +0x3c: BTAB_REJ_* */
+
+    /* --- Cacheline 1: AP Linux writer (0x40..0x7F) --- */
+    btab_u32 bt_enable;          /* +0x40: 0=Off (100% stock mic), 1=BT mic active */
+    btab_u32 bt_ring_bytes;      /* +0x44: must equal BTAB_RING_BYTES (0xC000) */
+    btab_u64 bt_ring_phys;       /* +0x48: 48 KB DMM physical ring base (4 KB aligned) */
+    btab_u32 bt_wp;              /* +0x50: producer monotonic byte counter (RELEASE) */
+    btab_u32 gain_q8;            /* +0x54: Q8 gain (256=0dB, 512=+6dB, 1024=+12dB) */
+    btab_u64 bt_heartbeat_cnt;   /* +0x58: cntvct_el0 timestamp stamped by AP */
+    btab_u64 bt_max_age_ticks;   /* +0x60: cntfrq_el0 / 4 (250 ms freshness budget) */
+    btab_u32 ap_magic;           /* +0x68: BTAB_AP_MAGIC ('BTMC') */
+    btab_u32 ap_flags;           /* +0x6c: BTAB_APF_* */
+    btab_u32 reserved[4];        /* +0x70..+0x7f: 0 */
+};
+
+_Static_assert(sizeof(struct btab_mailbox) == BTAB_MBOX_BYTES, "btab_mailbox must be 128 B");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, magic)            == 0x00u, "magic");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, lpcm_phys)        == 0x08u, "lpcm_phys");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_rp)            == 0x1cu, "bt_rp");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_enable)        == 0x40u, "bt_enable");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_ring_phys)     == 0x48u, "bt_ring_phys");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_wp)            == 0x50u, "bt_wp");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_heartbeat_cnt) == 0x58u, "bt_heartbeat_cnt");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, bt_max_age_ticks) == 0x60u, "bt_max_age_ticks");
+
+/* Ver. 2.01 av-cam.bin PA->KVA region table entry @ av-cam.bin + 0x3321d8 (32 B) */
+struct btab_avcam_region {
+    btab_u64 phys_start;
+    btab_u64 phys_start_dup;
+    btab_u64 kva_start;
+    btab_u64 size;
+};
+
+_Static_assert(sizeof(struct btab_avcam_region) == 32u, "avcam region entry must be 32 B");
+
+/* Lock-free peer HUD telemetry struct exposed by bt_mic_c2_v1 at H.data + 0x0200 */
+#define BTMC_HUD_MAGIC          0x434D5442u /* 'BTMC' */
+#define BTMC_HUD_VERSION        1u
+#define BTMC_HUD_DATA_OFF       0x00000200u
+
+#define BTMC_STATE_OFF          0u
+#define BTMC_STATE_LISTENING    1u
+#define BTMC_STATE_STREAMING    2u
+#define BTMC_STATE_HEALING      3u
+#define BTMC_STATE_ERROR        4u
+
+struct btmc_hud_telemetry {
+    btab_u32 magic;              /* +0x00: BTMC_HUD_MAGIC ('BTMC') */
+    btab_u32 version;            /* +0x04: BTMC_HUD_VERSION (1) */
+    btab_u32 state;              /* +0x08: BTMC_STATE_* */
+    btab_u32 mode;               /* +0x0c: 0=Off, 1=On(0dB), 2=+6dB, 3=+12dB, 4=Heal+On */
+    btab_u32 gain_db;            /* +0x10: 0, 6, or 12 */
+    btab_u32 peak_q15;           /* +0x14: 0..32767 */
+    btab_i32 peak_dbfs_q8;       /* +0x18: Q8.8 dBFS (0..-24576) */
+    btab_u32 peak_dbfs_abs;      /* +0x1c: 0..96 representing -0..-96 dBFS */
+    btab_u32 buffer_fill_ms;     /* +0x20: 0..255 ms */
+    btab_u32 flags;              /* +0x24: bit0=connected, bit1=clipping, bit2=muted, bit3=adpcm, bit4=avcam_live, bit5=healed */
+    btab_u32 underrun_count;     /* +0x28: saturating underrun count */
+    btab_u32 heals_total;        /* +0x2c: BSA_SecRemoveDevice heals completed */
+    btab_u32 slots_injected;     /* +0x30: mirrored from av-cam.bin BTAB mailbox */
+    btab_u32 seq;                /* +0x34: monotonic telemetry sequence counter */
+    btab_u8  peer_bd_addr[6];    /* +0x38..+0x3d: connected/last peer BD_ADDR */
+    btab_u8  has_peer_addr;      /* +0x3e */
+    btab_u8  pad0;               /* +0x3f */
+}; /* 64 bytes */
+
+_Static_assert(sizeof(struct btmc_hud_telemetry) == 64u, "btmc_hud_telemetry must be 64 B");
+
+#endif /* BT_AUDIO_BRIDGE_ABI_H */

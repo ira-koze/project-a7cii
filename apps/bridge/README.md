@@ -1,6 +1,6 @@
-# Sony a7C II Local Wi-Fi USB Bridge (`v2.6.0` · `apps/bridge/`)
+# Sony a7C II Local Wi-Fi USB Bridge (`v2.7.0` · `apps/bridge/`)
 
-A lightweight, pure-stdlib Python HTTP+JSON + Server-Sent Events (SSE) bridge (`BRIDGE_VERSION = "2.6.0"`, full `v26.0` schema parity with 34 modular toggles, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--tune-grain`, `--af-spot`, Silicon Lab modes, and Proxy-OFF warnings) that lets the native **iOS / iPadOS SwiftUI Companion App** ([`apps/ios-companion/`](../ios-companion/)) safely control [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) on a host physically connected to the camera via USB-C:
+A lightweight, pure-stdlib Python HTTP+JSON + Server-Sent Events (SSE) bridge (`BRIDGE_VERSION = "2.7.0"`, full `v27.0` schema parity with 35 modular toggles, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--imola-master`, `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, Silicon Lab modes, and Proxy-OFF warnings) that lets the native **iOS / iPadOS SwiftUI Companion App** ([`apps/ios-companion/`](../ios-companion/)) safely control [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) on a host physically connected to the camera via USB-C:
 - **macOS** laptop
 - **Windows** laptop
 - **$15 Pocket Raspberry Pi Zero 2 W** powered by a tiny USB-C power bank in your camera bag (connected to your iPhone's Personal Hotspot!)
@@ -70,7 +70,7 @@ Paste or scan that URI in the SwiftUI iOS Companion App to connect.
 | --- | :---: | --- |
 | `GET /health` | None | Minimal liveness check (`{"ok": true, "bridge_version": "..."}`) |
 | `GET /api/status` | Bearer | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
-| `GET /api/modes` | Bearer | Full `v26.0` mode & 34-module catalog from `loader_model.py` |
+| `GET /api/modes` | Bearer | Full `v27.0` mode & 35-module catalog from `loader_model.py` |
 | `POST /api/plan` | Bearer | Validate-only preview (no job): `valid`, `wake_heal_active`, `cli_args`, `total_steps`, non-fatal `warnings` (`200` or `400`) |
 | `POST /api/jobs` | Bearer | Validate plan & launch `selftest` or `go` (`202 Accepted` or `400`/`409`) |
 | `GET /api/jobs/<id>` | Bearer | Polling snapshot (status, step, total_steps, exit_code, lines, warnings) |

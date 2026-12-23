@@ -5,6 +5,14 @@ build_sd_speed_unlock_v1.py — Build, WSL2-QEMU-AArch64 Machine-Code Test, Caps
                               SD Card V60/V90 Lockout Removal (`sd_speed_unlock_c2_v1`,
                               Levels 19/20, 0 NVRAM, Smart V30+ Safe Floor >= 240 Mbps).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -17,16 +25,15 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-BUILD_ROOT = STAGE_DIR.parent
+STAGE_DIR  = _paths.work_dir("build_sd_speed_unlock_v1")
+BUILD_ROOT = STAGE_DIR
 OUT_DIR    = BUILD_ROOT / "out"
-MOD_ROOT   = BUILD_ROOT.parent
-
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT   = _paths.MOD_ROOT
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBMPR_P   = DEV / "nflasha15_unpacked" / "lib" / "libmpr.so"
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
 
 DESIGN     = "sd_speed_unlock_c2_v1"
 
@@ -164,6 +171,9 @@ def audit_built_so(so_path: Path, expected_blobs: list[bytes]):
 
 
 def run_c2_selftests(pins: dict[int, tuple[str, int]]):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
@@ -269,20 +279,23 @@ def main():
     write_mp_header(app_h, DESIGN, "appFw.so",  app_sites, hashlib.sha256(app).hexdigest())
 
     # 3. Real WSL2 QEMU AArch64 machine-code execution tests (C4, V10, 239, FAT32 SDHC, V30, V60, V90, CFexpress)!
-    sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
-    import layer1_qemu_harness as L1
-    qemu_bin, _ = L1.ensure_guest_binaries(PY)
-    with tempfile.TemporaryDirectory() as td_s:
-        aarch64_bin = Path(td_s) / "test_sd_speed_unlock_aarch64"
-        run([
-            str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-static", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-I", str(OUT_DIR),
-            str(STAGE_DIR / "test_sd_speed_unlock_v1.c"), "-o", str(aarch64_bin),
-        ])
-        out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
-        print("  WSL2 QEMU AArch64:", out.strip())
+    if not _paths.skip_qemu():
+        sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        with tempfile.TemporaryDirectory() as td_s:
+            aarch64_bin = Path(td_s) / "test_sd_speed_unlock_aarch64"
+            run([
+                str(PY), "-B", "-m", "ziglang", "cc",
+                "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+                "-I", str(OUT_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT),
+                str(_paths.find_file("test_sd_speed_unlock_v1.c")), "-o", str(aarch64_bin),
+            ])
+            out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
+            print("  WSL2 QEMU AArch64:", out.strip())
+    else:
+        print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
     # 4. Build Levels 19 & 20 dual-library .so with absolute .as_posix() header paths + assert embedded bytes!
     pins = {}
@@ -298,7 +311,7 @@ def main():
             f'-DMP_MPR_H="{mpr_h.resolve().as_posix()}"',
             f'-DMP_APP_H="{app_h.resolve().as_posix()}"',
             "-Wl,--soname=libJit.so", "-Wl,--gc-sections", "-Wl,-s", "-Wl,--build-id=none",
-            str(STAGE_DIR / "sd_speed_unlock_loader.c"), "-o", str(so_path),
+            str(_paths.find_file("sd_speed_unlock_loader.c")), "-o", str(so_path),
         ])
         audit_built_so(so_path, [mpr_patch[:16], mpr_patch[16:32], app_cave[:16], app_cave[16:32], app_hook_b])
         raw = so_path.read_bytes()

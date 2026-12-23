@@ -12,6 +12,14 @@ Verifies:
   - Compiled L19/L20 & L29/L30 .so <= 65,520 B with DT_SONAME=libJit.so
   - Host x86_64 C unit tests + WSL2 QEMU AArch64 execution tests (C + actual assembled AArch64 cave code!)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import re
@@ -21,13 +29,13 @@ import sys
 from pathlib import Path
 import capstone
 
-MOD_ROOT  = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
-OUT_DIR   = MOD_ROOT / "wave19_cinema_pro" / "playback_fix"
-PY        = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-LIBMPR    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+MOD_ROOT  = _paths.MOD_ROOT
+OUT_DIR   = _paths.work_dir("build_play_cinema_compat")
+PY        = _paths.PY
+LIBMPR    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM     = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+HELPER    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_H     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
 W15_DIR   = MOD_ROOT / "wave15_staging"
 
 CAVE_A_VA  = 0x09e4c8
@@ -157,10 +165,10 @@ def main():
     print("========================================================================")
     print("STEP 1: Assemble & Link libmpr.so Caves A (0x09e4c8) & B (0x09ecd8)")
     print("========================================================================")
-    tramp_s   = OUT_DIR / "play_cinema_compat_tramp.S"
+    tramp_s   = _paths.find_file("play_cinema_compat_tramp.S")
     tramp_o   = OUT_DIR / "play_cinema_compat_tramp.o"
     tramp_elf = OUT_DIR / "play_cinema_compat_cave.elf"
-    ld_scr    = OUT_DIR / "play_cinema_compat_cave.ld"
+    ld_scr    = _paths.find_file("play_cinema_compat_cave.ld")
 
     ld_scr.write_text(
         "LIBMPR_PROF = 0x221df0;\n"
@@ -336,10 +344,10 @@ def main():
     print("\n========================================================================")
     print("STEP 3: Assemble & Verify av-cam.bin Inline Aspect Fix (0x23c688..0x23c6c7)")
     print("========================================================================")
-    av_asm_s   = OUT_DIR / "avcam_aspect_inline.S"
+    av_asm_s   = _paths.find_file("avcam_aspect_inline.S")
     av_asm_o   = OUT_DIR / "avcam_aspect_inline.o"
     av_asm_elf = OUT_DIR / "avcam_aspect_inline.elf"
-    av_ld      = OUT_DIR / "avcam_aspect_inline.ld"
+    av_ld      = _paths.find_file("avcam_aspect_inline.ld")
     av_asm_s.write_text(
         ".section .text.inline, \"ax\"\n"
         ".align 2\n"
@@ -487,7 +495,7 @@ def main():
     for lv in (19, 20):
         out_so = OUT_DIR / f"libJit_c2_level{lv}_play_cinema_compat_c2_v1.so"
         run(cc_so + [
-            f"-I{OUT_DIR}", f"-I{HELPER}", f"-DLEVEL={lv}",
+            f"-I{OUT_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{HELPER}", f"-DLEVEL={lv}",
             f'-DMP_H="{(OUT_DIR / "expected_mp_play_cinema_compat_c2_v1.h").as_posix()}"',
             "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck.c"), "-o", str(out_so),
         ])
@@ -501,7 +509,7 @@ def main():
     for lv in (19, 20):
         out_so = OUT_DIR / f"libJit_c2_level{lv}_avcam_aspect_compat_c2_v1.so"
         run(cc_so + [
-            f"-I{OUT_DIR}", f"-I{HELPER}", f"-DLEVEL={lv}",
+            f"-I{OUT_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{HELPER}", f"-DLEVEL={lv}",
             f'-DMP_H="{(OUT_DIR / "expected_mp_avcam_aspect_compat_c2_v1.h").as_posix()}"',
             "-DAVCAM_PHYS=0x401000000UL", str(HELPER / "readcheck_avdec_og_v2.c"), "-o", str(out_so),
         ])
@@ -546,15 +554,15 @@ def main():
     import ct6_level1_run as ct6
     import c2_level_run as c2r
     for lv in (19, 20):
-        t_exe  = OUT_DIR / f"test_avcam_aspect_l{lv}_host.exe"
+        t_exe  = _paths.host_exe(OUT_DIR / f"test_avcam_aspect_l{lv}_host.exe")
         t_dump = OUT_DIR / f"avcam_aspect_l{lv}_result.txt"
         run([
             str(PY), "-m", "ziglang", "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
             "-DHOST_TEST", f"-DLEVEL={lv}",
             '-DMP_H="expected_mp_avcam_aspect_compat_c2_v1.h"',
             "-DAVCAM_PHYS=0x401000000ULL",
-            f"-I{OUT_DIR}", f"-I{HELPER}",
-            str(OUT_DIR / "test_avcam_aspect_l1920.c"),
+            f"-I{OUT_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{HELPER}",
+            str(_paths.find_file("test_avcam_aspect_l1920.c")),
             str(HELPER / "readcheck_avdec_og_v2.c"),
             "-o", str(t_exe),
         ])
@@ -595,25 +603,28 @@ def main():
             finally:
                 sys.argv = old_argv
             print(f"  [C2_LEVEL_RUN SELFTEST OK] L{lv} {design}: 36/36 PASS")
-    host_exe = OUT_DIR / "test_play_cinema_compat_host.exe"
+    host_exe = _paths.host_exe(OUT_DIR / "test_play_cinema_compat_host.exe")
     run([
-        str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-        str(OUT_DIR / "play_cinema_compat.c"), str(OUT_DIR / "test_play_cinema_compat.c"),
+        str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{_paths.SRC_DIR}", f"-I{OUT_DIR}",
+        str(_paths.find_file("play_cinema_compat.c")), str(_paths.find_file("test_play_cinema_compat.c")),
         "-o", str(host_exe),
     ])
     print(run([str(host_exe)]).strip())
 
     # Compile static AArch64 ELF test and run under WSL2 qemu-aarch64-static!
-    a64_bin = OUT_DIR / "test_play_cinema_compat_aarch64"
-    run([
-        str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-mcpu=cortex_a53",
-        "-O2", "-static", "-Wall", "-Wextra", "-Werror",
-        str(OUT_DIR / "play_cinema_compat.c"), str(OUT_DIR / "test_play_cinema_compat.c"),
-        "-o", str(a64_bin),
-    ])
-    wsl_qemu = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/qemu-bench/wsl-tools/qemu-aarch64-static"
-    wsl_bin  = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/wave19_cinema_pro/playback_fix/test_play_cinema_compat_aarch64"
-    print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+    if not _paths.skip_qemu():
+        a64_bin = OUT_DIR / "test_play_cinema_compat_aarch64"
+        run([
+            str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-mcpu=cortex_a53",
+            "-O2", "-static", "-Wall", "-Wextra", "-Werror",
+            str(_paths.find_file("play_cinema_compat.c")), str(_paths.find_file("test_play_cinema_compat.c")),
+            "-o", str(a64_bin),
+        ])
+        wsl_qemu = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/qemu-bench/wsl-tools/qemu-aarch64-static"
+        wsl_bin  = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/wave19_cinema_pro/playback_fix/test_play_cinema_compat_aarch64"
+        print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+    else:
+        print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
     print("\nALL MISSION 1 BUILDS & VERIFICATIONS PASSED!")
 
 if __name__ == "__main__":

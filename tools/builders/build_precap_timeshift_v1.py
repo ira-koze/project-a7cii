@@ -6,6 +6,14 @@ build_precap_timeshift_v1.py — Build, Host-Test, WSL2-QEMU-Test, ARMv7-R CP Or
                                (Levels 36/37/38 — 0 B RX cave, 0 NAND, 0 NVRAM!)
                                for Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -18,19 +26,19 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-W24_ROOT   = STAGE_DIR.parent
-MOD_ROOT   = W24_ROOT.parent
-COMMON_DIR = W24_ROOT / "common"
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+STAGE_DIR  = _paths.work_dir("build_precap_timeshift_v1")
+W24_ROOT   = STAGE_DIR
+MOD_ROOT   = _paths.MOD_ROOT
+COMMON_DIR = _paths.SRC_DIR
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 CPAPP_P    = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -165,7 +173,7 @@ def fmt_u32(ws) -> str: return ", ".join(f"0x{w:08x}u" for w in ws)
 def verify_cp_timeshift_oracle():
     """Concrete ARMv7-R simulation of Sony's real Ver. 2.01 TimeshiftQueueCfg (0x0b11d32)
     using wave19_cp_oracle.ARMv7ROracleSim, proving exact 300ms/500ms/1000ms windows!"""
-    sys.path.insert(0, str(MOD_ROOT / "wave19_cp_oracle"))
+    sys.path.insert(0, str(_paths.BUILDERS_DIR))
     from cp_oracle import ARMv7ROracleSim, CP_BASE, RAM_END
 
     cp_bytes = CPAPP_P.read_bytes()
@@ -384,7 +392,7 @@ SECTIONS {
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
-             "-c", str(STAGE_DIR / "precap_timeshift_block.c"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("precap_timeshift_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -512,22 +520,25 @@ def main():
         build_pool_header(pool_h, label_slots)
 
         # 1a. Host pure-C unit tests
-        exe_host = td / "test_precap_timeshift_v1.exe"
+        exe_host = _paths.host_exe(td / "test_precap_timeshift_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(COMMON_DIR), "-I", str(STAGE_DIR),
-             str(STAGE_DIR / "test_precap_timeshift_v1.c"), "-o", str(exe_host)])
+             "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT),
+             str(_paths.find_file("test_precap_timeshift_v1.c")), "-o", str(exe_host)])
         print("HOST:", run([str(exe_host)], cwd=td).strip())
 
         # 1b. WSL2 QEMU AArch64 unit tests
         a64_test = STAGE_DIR / "_tmp_test_precap_a64"
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(COMMON_DIR), "-I", str(STAGE_DIR),
-                 str(STAGE_DIR / "test_precap_timeshift_v1.c"), "-o", str(a64_test)])
-            wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
-            wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
-            wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
-            print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT),
+                 str(_paths.find_file("test_precap_timeshift_v1.c")), "-o", str(a64_test)])
+            if not _paths.skip_qemu():
+                wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
+                wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+                wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
+                print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+            else:
+                print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
         finally:
             a64_test.unlink(missing_ok=True)
 
@@ -604,7 +615,7 @@ def main():
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
-    loader_c = COMMON_DIR / "reclaim_pb_loader.c"
+    loader_c = _paths.find_file("reclaim_pb_loader.c")
     pb_h_arg = f'-DPB_H="{hdr_path.resolve().as_posix()}"'
     pins = {}
     for lv in (36, 37, 38):

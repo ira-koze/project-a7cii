@@ -8,6 +8,14 @@ Read-only with respect to all firmware files and USB hardware. Strictly offline 
 """
 from __future__ import annotations
 
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
+
 import json
 import math
 import struct
@@ -18,9 +26,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
 
-MOD_ROOT = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
-CP_BIN_PATH = MOD_ROOT / r"unpacked_201\firmware.tar_unpacked\0700_part_image\dev\nflasha8_unpacked\cpapp-b.bin"
-DMM_BIN_PATH = MOD_ROOT / r"unpacked_201\firmware.tar_unpacked\0700_part_image\dev\nflasha8_unpacked\DmmCfg.bin"
+MOD_ROOT = _paths.MOD_ROOT
+CP_BIN_PATH = _paths.UNPACKED_DIR / "firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin"
+DMM_BIN_PATH = _paths.UNPACKED_DIR / "firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/DmmCfg.bin"
 QEMU_BENCH_DIR = MOD_ROOT / "qemu-bench"
 
 CP_BASE = 0x00108000

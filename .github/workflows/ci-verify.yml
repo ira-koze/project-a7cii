@@ -1,0 +1,370 @@
+name: Project a7C II — Self-Enforcing CI Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-and-site-gates:
+    name: Python, Site, Forensics & Clean-Room Policy Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify GitHub Pages site, contrast, JS syntax & assets
+        run: |
+          node --version
+          python3 -B docs/site/verify_site.py
+
+      - name: Verify Studio Hub REST/SSE & zero-leak suite
+        run: python3 -B apps/studio_hub/test_studio_hub.py
+
+      - name: Verify Desktop Loader & LAN Bridge unit suites
+        run: |
+          python3 -B -m unittest discover -s apps/desktop -p "test_*.py" -v
+          python3 -B -m unittest discover -s apps/bridge -p "test_*.py" -v
+
+      - name: Verify Camera Crash & Telemetry Forensics Doctor suite
+        run: python3 -B tools/tests/test_forensics_analyzer.py
+
+      - name: Verify Wave 27 Spectral LUT Lab generator & recipes
+        run: python3 -B tools/tests/test_lut_lab_generator.py
+
+      - name: Verify 640x480 showcase PNG geometry, metadata-free & 650nm invariants
+        run: |
+          python3 -B - <<'PY'
+          import struct
+          import sys
+          import zlib
+          from pathlib import Path
+
+          renders_dir = Path("docs/site/assets/renders")
+          if not renders_dir.is_dir():
+              print("[FAIL] Missing docs/site/assets/renders directory")
+              sys.exit(1)
+
+          pngs = sorted(renders_dir.glob("*.png"))
+          if not pngs:
+              print("[FAIL] No PNG renders found in docs/site/assets/renders")
+              sys.exit(1)
+
+          disallowed = {b"tEXt", b"zTXt", b"iTXt", b"eXIf"}
+          max_bytes = 150 * 1024
+          errors = []
+
+          def decode_rgb_png(raw: bytes):
+              pos = 8
+              w = h = bit_depth = color_type = 0
+              idat = bytearray()
+              while pos + 12 <= len(raw):
+                  length = struct.unpack(">I", raw[pos:pos + 4])[0]
+                  ctype = raw[pos + 4:pos + 8]
+                  body = raw[pos + 8:pos + 8 + length]
+                  if ctype == b"IHDR":
+                      w, h, bit_depth, color_type = struct.unpack(">IIBB", body[:10])
+                  elif ctype == b"IDAT":
+                      idat.extend(body)
+                  pos += 12 + length
+              if bit_depth != 8 or color_type not in (2, 6):
+                  return w, h, None
+              bpp = 3 if color_type == 2 else 4
+              stride = w * bpp
+              decomp = zlib.decompress(bytes(idat))
+              out = bytearray(h * stride)
+              prev = bytearray(stride)
+              src = 0
+              for y in range(h):
+                  flt = decomp[src]
+                  src += 1
+                  row = bytearray(decomp[src:src + stride])
+                  src += stride
+                  if flt == 1:
+                      for i in range(bpp, stride):
+                          row[i] = (row[i] + row[i - bpp]) & 0xFF
+                  elif flt == 2:
+                      for i in range(stride):
+                          row[i] = (row[i] + prev[i]) & 0xFF
+                  elif flt == 3:
+                      for i in range(stride):
+                          left = row[i - bpp] if i >= bpp else 0
+                          row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+                  elif flt == 4:
+                      for i in range(stride):
+                          a = row[i - bpp] if i >= bpp else 0
+                          b = prev[i]
+                          c = prev[i - bpp] if i >= bpp else 0
+                          p = a + b - c
+                          pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                          pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                          row[i] = (row[i] + pr) & 0xFF
+                  out[y * stride:(y + 1) * stride] = row
+                  prev = row
+              return w, h, (bpp, out)
+
+          for png in pngs:
+              data = png.read_bytes()
+              if data[:8] != b"\x89PNG\r\n\x1a\n":
+                  errors.append(f"{png.name}: invalid PNG signature")
+                  continue
+              if len(data) >= max_bytes:
+                  errors.append(f"{png.name}: {len(data):,} B exceeds 150 KB web budget")
+              pos = 8
+              w = h = 0
+              saw_ihdr = saw_idat = saw_iend = False
+              while pos + 12 <= len(data):
+                  length = struct.unpack(">I", data[pos:pos + 4])[0]
+                  ctype = data[pos + 4:pos + 8]
+                  body = data[pos + 8:pos + 8 + length]
+                  if ctype == b"IHDR":
+                      w, h = struct.unpack(">II", body[:8])
+                      saw_ihdr = True
+                  elif ctype == b"IDAT":
+                      saw_idat = True
+                  elif ctype == b"IEND":
+                      saw_iend = True
+                  elif ctype in disallowed:
+                      errors.append(f"{png.name}: disallowed metadata chunk {ctype!r}")
+                  pos += 12 + length
+              if not (saw_ihdr and saw_idat and saw_iend):
+                  errors.append(f"{png.name}: incomplete PNG chunk stream")
+              allowed_dims = {(1280, 960)} if png.name.endswith(("_grid.png", "_matrix.png")) else {(640, 480)}
+              if (w, h) not in allowed_dims:
+                  errors.append(f"{png.name}: unexpected dimensions {w}x{h} (allowed {sorted(allowed_dims)})")
+
+              # Enforce strict 650nm scotopic red invariant (G==0 && B==0) on Astro HFR render
+              if png.name == "astro_star_hfr_vcurve.png":
+                  _, _, dec = decode_rgb_png(data)
+                  if dec is None:
+                      errors.append(f"{png.name}: unsupported PNG color format for 650nm check")
+                  else:
+                      bpp, buf = dec
+                      bad_gb = sum(
+                          1 for i in range(0, len(buf), bpp)
+                          if buf[i + 1] != 0 or buf[i + 2] != 0
+                      )
+                      if bad_gb != 0:
+                          errors.append(f"{png.name}: 650nm violation ({bad_gb} px had G!=0 or B!=0)")
+
+          if errors:
+              for err in errors:
+                  print(f"[FAIL] {err}")
+              sys.exit(1)
+          print(f"[PASS] Verified {len(pngs)} showcase PNG render(s) (640x480, <150 KB, metadata-free)")
+          PY
+
+      - name: Strict repo-wide 0-leak, 0-binary & 0-commercial-license policy scan
+        run: |
+          python3 -B - <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tracked = [
+              f for f in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
+              if f
+          ]
+
+          # Dynamically assemble forbidden tokens so this workflow stays 100% clean-room
+          tok_brand_a = "hr" + "nt"
+          tok_brand_b = "chro" + "nos"
+          tok_conv_a = "269b" + "71cd"
+          tok_conv_b = "7caa" + "d0a3"
+          tok_serial = "d115b0" + "14fa88"
+          tok_user = "ko" + "ze"
+          tok_win_users = "C:\\" + "Users\\"
+          tok_local_dir = "cl" + "nes"
+          tok_scratch_re = re.compile(r"scratch[\\/]" + "sony-mod", re.IGNORECASE)
+          tok_lic = "LICENSE_" + "TYPE_"
+
+          allowed_repo_re = re.compile(
+              r"ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii|(?![A-Za-z0-9_-]))",
+              re.IGNORECASE,
+          )
+          forbidden_exts = {
+              ".so", ".bin", ".exe", ".dll", ".dat", ".o", ".elf", ".img", ".pyc", ".pyd", ".dylib"
+          }
+          self_verifier_names = {
+              "verify_site.py",
+              "test_studio_hub.py",
+              "test_forensics_analyzer.py",
+              "ci-verify.yml",
+          }
+
+          text_checks = [
+              ("brand-a token", re.compile(re.escape(tok_brand_a), re.IGNORECASE)),
+              ("brand-b token", re.compile(re.escape(tok_brand_b), re.IGNORECASE)),
+              ("conversation-id A", re.compile(re.escape(tok_conv_a), re.IGNORECASE)),
+              ("conversation-id B", re.compile(re.escape(tok_conv_b), re.IGNORECASE)),
+              ("camera serial token", re.compile(re.escape(tok_serial), re.IGNORECASE)),
+              ("personal username", re.compile(re.escape(tok_user), re.IGNORECASE)),
+              ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),
+              ("local workspace dir", re.compile(re.escape(tok_local_dir), re.IGNORECASE)),
+              ("scratch workspace path", tok_scratch_re),
+              ("macOS user path", re.compile("/Us" + r"ers/(?!you/|username/|yourname/|<user>/)[A-Za-z0-9_.-]+/")),
+          ]
+          lic_re = re.compile(re.escape(tok_lic), re.IGNORECASE)
+          c_comment_re = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+          png_tokens = (tok_brand_a, tok_brand_b, tok_conv_a, tok_conv_b, tok_serial, tok_user, tok_lic)
+
+          errors = []
+          for rel in tracked:
+              p = Path(rel)
+              if not p.is_file():
+                  continue
+              if p.suffix.lower() in forbidden_exts:
+                  errors.append(f"FORBIDDEN BINARY: {rel}")
+                  continue
+              if p.suffix.lower() == ".png":
+                  raw = p.read_bytes().lower()
+                  for tok in png_tokens:
+                      if tok.encode("ascii").lower() in raw:
+                          errors.append(f"PNG BYTE LEAK ({tok}): {rel}")
+                  continue
+
+              text = p.read_text(encoding="utf-8", errors="replace")
+              scrubbed = allowed_repo_re.sub("", text)
+
+              if p.name not in self_verifier_names:
+                  for label, pat in text_checks:
+                      m = pat.search(scrubbed)
+                      if m:
+                          lineno = scrubbed[:m.start()].count("\n") + 1
+                          errors.append(f"LEAK ({label}) in {rel}:{lineno}")
+
+                  # Strict 0 commercial license identifier gate in site, apps, and executable C/ASM
+                  if rel.startswith(("docs/site/", "apps/")):
+                      if lic_re.search(scrubbed):
+                          errors.append(f"COMMERCIAL LICENSE TOKEN in {rel}")
+                  elif rel.startswith("tools/src/"):
+                      code_only = c_comment_re.sub("", scrubbed)
+                      if lic_re.search(code_only):
+                          errors.append(f"COMMERCIAL LICENSE TOKEN in executable C/ASM code: {rel}")
+
+          if errors:
+              print(f"[FAIL] Clean-room policy scan found {len(errors)} violation(s):")
+              for e in errors:
+                  print(f"  - {e}")
+              sys.exit(1)
+
+          print(f"[PASS] Repo-wide clean-room policy scan: 0 leaks, 0 binaries, 0 commercial license touches across {len(tracked)} tracked files")
+          PY
+
+      - name: Verify clean working tree after Python & site tests
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "[FAIL] Tests modified or left untracked files in git working tree:"
+            git status --short
+            exit 1
+          fi
+
+  native-c-unit-tests:
+    name: Native Clean-Room C Unit Tests (GCC -O2 -Wall -Wextra -Werror)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check GCC toolchain
+        run: gcc --version
+
+      - name: Compile and execute all standalone clean-room C test suites
+        run: |
+          set -euo pipefail
+          BUILD_DIR="${RUNNER_TEMP}/a7cii-native-c-tests"
+          mkdir -p "$BUILD_DIR"
+          REPO_ROOT="$PWD"
+
+          compile_and_run() {
+            local name="$1"
+            shift
+            echo "=== Building & running ${name} ==="
+            gcc -O2 -Wall -Wextra -Werror -DHOST_TEST=1 \
+              -I"${REPO_ROOT}/tools/src" \
+              "$@" \
+              -o "${BUILD_DIR}/${name}" \
+              -lm
+            # Execute inside temporary build dir so generated fixtures (.cube) never dirty the repo
+            (cd "$BUILD_DIR" && "./${name}")
+          }
+
+          compile_and_run test_bt_mic_v1 \
+            "${REPO_ROOT}/tools/src/bt_mic_core.c" \
+            "${REPO_ROOT}/tools/tests/test_bt_mic_v1.c"
+
+          compile_and_run test_waveform_fc_core \
+            "${REPO_ROOT}/tools/src/waveform_fc_core.c" \
+            "${REPO_ROOT}/tools/tests/test_waveform_fc_core.c"
+
+          compile_and_run test_live_halation_neon \
+            "${REPO_ROOT}/tools/src/live_halation_neon.c" \
+            "${REPO_ROOT}/tools/tests/test_live_halation_neon.c"
+
+          compile_and_run test_cinema_hud_pro \
+            "${REPO_ROOT}/tools/src/cinema_hud_pro.c" \
+            "${REPO_ROOT}/tools/tests/test_cinema_hud_pro.c"
+
+          compile_and_run test_clean_iso_stack \
+            "${REPO_ROOT}/tools/src/clean_iso_stack.c" \
+            "${REPO_ROOT}/tools/tests/test_clean_iso_stack.c"
+
+          compile_and_run test_og_toggle_ref \
+            "${REPO_ROOT}/tools/src/og_toggle_ref.c" \
+            "${REPO_ROOT}/tools/tests/test_og_toggle_ref.c"
+
+          compile_and_run test_cineei_logic \
+            "${REPO_ROOT}/tools/src/cineei_logic.c" \
+            "${REPO_ROOT}/tools/tests/test_cineei_logic.c"
+
+          cat > "${BUILD_DIR}/ml_scalar_ref.c" <<'EOF'
+          #define ML_FORCE_SCALAR 1
+          #define ml_neon_accum_u8_to_u16         ref_ml_neon_accum_u8_to_u16
+          #define ml_neon_finalize_pow2_u16_to_u8 ref_ml_neon_finalize_pow2_u16_to_u8
+          #define ml_neon_finalize_div_u16_to_u8  ref_ml_neon_finalize_div_u16_to_u8
+          #define ml_neon_luma_stats_u8           ref_ml_neon_luma_stats_u8
+          #define ml_jpeg_parse_header            ref_ml_jpeg_parse_header
+          #define ml_jpeg_decode_444              ref_ml_jpeg_decode_444
+          #define ml_jpeg_encode_444              ref_ml_jpeg_encode_444
+          #define ml_stack_ws_bytes               ref_ml_stack_ws_bytes
+          #define ml_stack_ws_init                ref_ml_stack_ws_init
+          #define ml_stack_add_jpeg               ref_ml_stack_add_jpeg
+          #define ml_stack_finish_jpeg            ref_ml_stack_finish_jpeg
+          #define ml_hwhist_eval_err_mev          ref_ml_hwhist_eval_err_mev
+          #define ml_hg_init                      ref_ml_hg_init
+          #define ml_hg_step                      ref_ml_hg_step
+          #define ml_htl_init                     ref_ml_htl_init
+          #define ml_htl_should_step              ref_ml_htl_should_step
+          #include "motion_lab_neon.c"
+          EOF
+          compile_and_run test_motion_lab_v1 \
+            "${REPO_ROOT}/tools/src/motion_lab_neon.c" \
+            "${BUILD_DIR}/ml_scalar_ref.c" \
+            "${REPO_ROOT}/tools/tests/test_motion_lab_v1.c"
+
+          echo "ALL 8/8 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+
+      - name: Verify clean working tree after C test execution
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "[FAIL] C test execution left untracked artifacts in git working tree:"
+            git status --short
+            exit 1
+          fi

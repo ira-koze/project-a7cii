@@ -14,6 +14,14 @@ Menu Placement:
     in BOTH Backup hash maps (0x8838b08 + 0x8854a40) AND ALL 4 Backup RB-trees (0x88d9260/298/2d8/338)
     before ANY enable can commit — eliminating the flash-mod "turn off before powering down" hazard!
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -26,14 +34,14 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+STAGE_DIR  = _paths.work_dir("build_pixel_shift_v1")
+MOD_ROOT   = _paths.MOD_ROOT
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -374,7 +382,7 @@ SECTIONS {
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(STAGE_DIR.parent),
-             "-c", str(STAGE_DIR / "pixel_shift_block.c"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("pixel_shift_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -502,22 +510,25 @@ def main():
         build_pool_header(pool_h)
 
         # 1. Host pure-C unit tests (-O2 -Wall -Wextra -Werror)
-        exe_host = td / "test_pixel_shift_v1.exe"
+        exe_host = _paths.host_exe(td / "test_pixel_shift_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(STAGE_DIR.parent),
-             str(STAGE_DIR / "test_pixel_shift_v1.c"), "-o", str(exe_host)])
+             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(STAGE_DIR.parent),
+             str(_paths.find_file("test_pixel_shift_v1.c")), "-o", str(exe_host)])
         print(run([str(exe_host)], cwd=td).strip())
 
         # 1b. WSL2 QEMU AArch64 unit test
         a64_test = STAGE_DIR / "_tmp_test_pixel_shift_a64"
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(STAGE_DIR.parent),
-                 str(STAGE_DIR / "test_pixel_shift_v1.c"), "-o", str(a64_test)])
-            wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
-            wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
-            wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
-            print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(STAGE_DIR.parent),
+                 str(_paths.find_file("test_pixel_shift_v1.c")), "-o", str(a64_test)])
+            if not _paths.skip_qemu():
+                wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
+                wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+                wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
+                print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+            else:
+                print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
         finally:
             a64_test.unlink(missing_ok=True)
 

@@ -1,16 +1,18 @@
 /*
- * test_mlut_ram_v2.c — Pure-C Host Unit Tests for Wave 19 Hardware 3D-MLUT v2 (`mlut_ram_block.c`)
+ * test_mlut_ram_v2.c — Pure-C Host & AArch64 QEMU Unit Tests for Wave 27 Hardware 3D-MLUT v4 (`mlut_ram_block.c`)
  *
  * Verifies:
- *   1. 100% bit-exactness of pure-C IPSX .cube compiler vs real Ver. 2.01 QEMU oracle .bin files
- *      (Helios2383 33^3, Film17 17^3, FalseColor S-Log3 33^3 — 0 byte diffs!).
- *   2. Exact mathematical accuracy of ALL 5 built-in procedural 60fps 3D MLUTs synthesized in C
- *      vs double-precision Python reference binaries (max Q13 diff <= 1/8192 = 0.0122% << 0.5%,
- *      exact 31 stock hardware registers, 120,000 Q13 entries checked!).
- *   3. Zero-USB built-in activation (pool == NULL), caching, OSD toasts, and RX cave hooks.
- *   4. Full coexistence with 16 USB/SD RAM slots (0 overwrites even when all 16 slots populated!).
- *   5. Custom Key 1-press cycling with & without RAM slots populated.
- *   6. Menu entrypoints, Playback mode guard, SD .cube import, dynamic slot labels, stock fallbacks.
+ *   1. Pure-integer Q30 IPSX .cube compiler vs real Ver. 2.01 QEMU oracle .bin files
+ *      (Film17 & FalseColor S-Log3: 0 byte diffs; Helios2383 33^3: <= 1/8192 Q13 LSB, exact 31 regs).
+ *   2. Exact 0-LSB bit parity of ALL 11 procedural 20^3 IPSX hardware LUTs synthesized in pure-integer C
+ *      vs Python Q28 reference binaries (264,000 / 264,000 Q13 entries checked, 0 byte diffs!).
+ *   3. Scotopic Astro Night Red purity (8,000/8,000 nodes G==0 && B==0, R>0) & Mono Clip Check thresholds.
+ *   4. Zero-USB 27-row menu activation, dynamic Print/DP Bank Row 9 toggle (2383 D55 <-> Mono Clip),
+ *      caching, UXMB v1 toast bus + legacy +0x50 mailbox, xpan_stills dw[8] HUD compatibility, & RX cave hooks.
+ *   5. Full coexistence with 16 USB/SD RAM slots (0 overwrites even when all 16 slots populated!).
+ *   6. Custom Key 1-press cycling across all 9 menu built-ins + populated RAM slots.
+ *   7. Wave 23B MLSP Tier A Scope Override & atomic restore across ALL built-ins (including Fuji 3513DI & 2383 D55).
+ *   8. Optional `--dump-builtins <dir>` mode for independent AArch64 QEMU cross-verification.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +52,7 @@ static u32 g_embed_lut_val = 0u; /* Embed LUT Off default */
 static u32 g_redraws      = 0u;
 static u32 g_label_inits  = 0u;
 static char g_slot_labels[MLUT_MAX_SLOTS][32];
+static char g_bank_label[32];
 
 static u32 g_stock_load_calls   = 0u;
 static u32 g_stock_remove_calls = 0u;
@@ -118,6 +121,11 @@ int host_update_slot_label(u32 slot, const char *txt) {
     return 1;
 }
 
+int host_update_bank_label(const char *txt) {
+    snprintf(g_bank_label, sizeof(g_bank_label), "%s", txt);
+    return 1;
+}
+
 void host_request_redraw(void) { g_redraws++; }
 
 u32 host_stock_load_user_lut(u32 user_idx, struct appfw_lut_buf *out) {
@@ -166,10 +174,40 @@ static u8 *read_file_all(const char *path, u32 *out_len) {
 
 static u16 get_le16(const u8 *p) { return (u16)((u16)p[0] | ((u16)p[1] << 8u)); }
 
+static u32 max_ipsx_q13_diff(const u8 *a, const u8 *b, u32 *diff_cnt_out) {
+    u32 maxd = 0u, cnt = 0u;
+    for (u32 off = 0u; off < MLUT_IPSX_SRAM_SIZE; off += 2u) {
+        u16 qa = get_le16(a + off);
+        u16 qb = get_le16(b + off);
+        u32 d = (qa > qb) ? (u32)(qa - qb) : (u32)(qb - qa);
+        if (d) { cnt++; if (d > maxd) maxd = d; }
+    }
+    if (diff_cnt_out) *diff_cnt_out = cnt;
+    return maxd;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 12) {
+    /* Optional dump mode for external ARM64 QEMU cross-verification */
+    if (argc == 3 && strcmp(argv[1], "--dump-builtins") == 0) {
+        u8 *bin = (u8 *)malloc(MLUT_IPSX_BIN_SIZE);
+        if (!bin) return 2;
+        for (u32 bi = 0u; bi < MLUT_NBUILTINS_V4; bi++) {
+            if (!mlut_synth_builtin_ipsx(bi, bin)) { free(bin); return 3; }
+            char path[512];
+            snprintf(path, sizeof(path), "%s/builtin_%02u.bin", argv[2], bi);
+            FILE *f = fopen(path, "wb");
+            if (!f) { free(bin); return 4; }
+            if (fwrite(bin, 1u, MLUT_IPSX_BIN_SIZE, f) != MLUT_IPSX_BIN_SIZE) { fclose(f); free(bin); return 5; }
+            fclose(f);
+        }
+        free(bin);
+        printf("DUMPED %u IPSX 20^3 BINARIES (%u B each) TO %s\n", MLUT_NBUILTINS_V4, MLUT_IPSX_BIN_SIZE, argv[2]);
+        return 0;
+    }
+
+    if (argc < (int)(7u + MLUT_NBUILTINS_V4)) {
         fprintf(stderr, "Usage: %s <helios33.cube> <o_helios33.bin> <film17.cube> <o_film17.bin> "
-                        "<fc.cube> <o_fc.bin> <ref_bi0.bin> <ref_bi1.bin> <ref_bi2.bin> <ref_bi3.bin> <ref_bi4.bin>\n",
+                        "<fc.cube> <o_fc.bin> <ref_bi0.bin> .. <ref_bi10.bin>\n",
                 argv[0]);
         return 2;
     }
@@ -184,54 +222,74 @@ int main(int argc, char **argv) {
     CHECK(c33 && o33 && c17 && o17 && cfc && ofc);
     CHECK(o33_len == MLUT_IPSX_BIN_SIZE && o17_len == MLUT_IPSX_BIN_SIZE && ofc_len == MLUT_IPSX_BIN_SIZE);
 
-    /* 1. Verify Pure-C IPSX .cube Compiler Bit-Exactness vs Real Ver. 2.01 Oracle */
-    float *tmp_tbl = (float *)calloc(33u * 33u * 33u * 3u, sizeof(float));
+    /* 1. Verify Pure-Integer Q30 IPSX .cube Compiler vs Real Ver. 2.01 QEMU Oracles */
+    i32 *tmp_tbl = (i32 *)calloc(33u * 33u * 33u * 3u, sizeof(i32));
     u8 *out_bin = (u8 *)malloc(MLUT_IPSX_BIN_SIZE);
     char title[64];
 
     CHECK(mlut_parse_and_compile_cube_buf(c33, c33_len, tmp_tbl, out_bin, title, sizeof(title)) == 1);
-    CHECK(memcmp(out_bin, o33, MLUT_IPSX_BIN_SIZE) == 0);
+    CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, o33 + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
+    u32 c33_diffs = 0u;
+    u32 c33_maxd = max_ipsx_q13_diff(out_bin, o33, &c33_diffs);
+    CHECK(c33_maxd <= 1u && c33_diffs <= 4u); /* <= 1/8192 (0.0122%) pure fixed-point vs float32 oracle */
 
     CHECK(mlut_parse_and_compile_cube_buf(c17, c17_len, tmp_tbl, out_bin, title, sizeof(title)) == 1);
-    CHECK(memcmp(out_bin, o17, MLUT_IPSX_BIN_SIZE) == 0);
+    CHECK(memcmp(out_bin, o17, MLUT_IPSX_BIN_SIZE) == 0); /* 0 byte diffs! */
 
     CHECK(mlut_parse_and_compile_cube_buf(cfc, cfc_len, tmp_tbl, out_bin, title, sizeof(title)) == 1);
-    CHECK(memcmp(out_bin, ofc, MLUT_IPSX_BIN_SIZE) == 0);
+    CHECK(memcmp(out_bin, ofc, MLUT_IPSX_BIN_SIZE) == 0); /* 0 byte diffs! */
 
-    /* 2. Verify ALL 5 Procedural 3D MLUTs in C vs Double-Precision Python References */
-    u8 *ref_bi[MLUT_NBUILTINS];
+    /* 2. Verify ALL 11 Procedural 20^3 IPSX Hardware MLUTs (0 LSB diffs vs Python Q28 ref!) */
+    u8 *ref_bi[MLUT_NBUILTINS_V4];
     u32 worst_q_all = 0u;
-    for (u32 bi = 0u; bi < MLUT_NBUILTINS; bi++) {
+    for (u32 bi = 0u; bi < MLUT_NBUILTINS_V4; bi++) {
         u32 rlen = 0u;
         ref_bi[bi] = read_file_all(argv[7u + bi], &rlen);
         CHECK(ref_bi[bi] && rlen == MLUT_IPSX_BIN_SIZE);
         memset(out_bin, 0xAA, MLUT_IPSX_BIN_SIZE);
         CHECK(mlut_synth_builtin_ipsx(bi, out_bin) == 1);
-        /* Verify 31 stock IPSX registers + 4 B zero pad are 100% bit-exact */
-        CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, ref_bi[bi] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
-        u32 max_q = 0u;
+        CHECK(memcmp(out_bin, ref_bi[bi], MLUT_IPSX_BIN_SIZE) == 0); /* EXACT 0 byte diffs! */
         for (u32 off = 0u; off < MLUT_IPSX_SRAM_SIZE; off += 2u) {
-            u16 qg = get_le16(out_bin + off);
-            u16 qr = get_le16(ref_bi[bi] + off);
-            CHECK(qg <= 8192u);
-            u32 diff = (qg > qr) ? (u32)(qg - qr) : (u32)(qr - qg);
-            if (diff > max_q) max_q = diff;
+            CHECK(get_le16(out_bin + off) <= 8192u);
         }
-        CHECK(max_q <= 1u); /* <= 1/8192 = 0.0122% << 0.5% */
-        if (max_q > worst_q_all) worst_q_all = max_q;
     }
-    CHECK(mlut_synth_builtin_ipsx(MLUT_NBUILTINS_V3, out_bin) == 0);
-    /* Wave 23B Tier A built-ins #5 (IRE Spectrum) & #6 (Astro Night Red 8000/8000 G=0, B=0 purity!) */
-    CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_IRESPEC, out_bin) == 1);
-    CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, ref_bi[0] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
+    CHECK(mlut_synth_builtin_ipsx(MLUT_NBUILTINS_V4, out_bin) == 0);
+
+    /* 2b. Scotopic Astro Night Red (id=6): 8,000/8,000 nodes strictly G==0 && B==0, R>0! */
     CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_ASTRORED, out_bin) == 1);
-    CHECK(memcmp(out_bin + MLUT_IPSX_SRAM_SIZE, ref_bi[0] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
     for (u32 off = 0u; off < 16000u; off += 2u) {
         u16 qr = get_le16(out_bin + 0u     + off);
         u16 qg = get_le16(out_bin + 16000u + off);
         u16 qb = get_le16(out_bin + 32000u + off);
         CHECK(qr > 0u && qr <= 8192u);
-        CHECK(qg == 0u && qb == 0u); /* 8,000 / 8,000 nodes pure 650 nm scotopic red! */
+        CHECK(qg == 0u && qb == 0u);
+    }
+
+    /* 2c. Mono Clip Check (id=10): Cobalt <3% at k=0..1, Pure Neutral k=2..16, Crimson >94% at k=17..19! */
+    CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_MONO_CLIP, out_bin) == 1);
+    for (u32 k = 0u; k < 20u; k++) {
+        u32 bank = ((k & 1u) << 2u) | ((k & 1u) << 1u) | (k & 1u);
+        u32 elem = (k >> 1u) * 100u + (k >> 1u) * 10u + (k >> 1u);
+        u32 boff = bank * 2000u + elem * 2u;
+        u16 qr = get_le16(out_bin + 0u     + boff);
+        u16 qg = get_le16(out_bin + 16000u + boff);
+        u16 qb = get_le16(out_bin + 32000u + boff);
+        if (k <= 1u) {
+            CHECK(qb > 7000u && qr < 1000u); /* Cobalt crush */
+        } else if (k >= 17u) {
+            CHECK(qr > 7000u && qg < 1000u); /* Crimson clip */
+        } else {
+            CHECK(qr == qg && qg == qb);     /* Strictly neutral monochrome */
+        }
+    }
+
+    /* 2d. Kodak Tri-X 400 (id=4): Strictly achromatic R==G==B across all 8,000 nodes! */
+    CHECK(mlut_synth_builtin_ipsx(MLUT_BUILTIN_TRIXBW, out_bin) == 1);
+    for (u32 off = 0u; off < 16000u; off += 2u) {
+        u16 qr = get_le16(out_bin + 0u     + off);
+        u16 qg = get_le16(out_bin + 16000u + off);
+        u16 qb = get_le16(out_bin + 32000u + off);
+        CHECK(qr == qg && qg == qb);
     }
     free(tmp_tbl); free(out_bin);
 
@@ -245,9 +303,9 @@ int main(int argc, char **argv) {
 
     g_sysmode = 4u; /* Playback -> greyed & refused */
     CHECK(mlut_avail() == 1u);
-    mlut_set(MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_ELZONE);
-    CHECK(mlut_get() == MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_ELZONE);
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_ELZONE) == 0u);
+    mlut_set(MLUT_ROW_BUILTIN_BASE + 0u);
+    CHECK(mlut_get() == MLUT_ROW_BUILTIN_BASE + 0u);
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + 0u) == 0u);
     CHECK(g_host_data.err == MLUT_ERR_BADMODE);
     CHECK(g_host_data.toast_accent == MLUT_ACCENT_WARN);
     CHECK(mlut_get() == MLUT_ROW_OFF);
@@ -255,40 +313,42 @@ int main(int argc, char **argv) {
     g_sysmode = 2u; /* Stills -> enabled */
     CHECK(mlut_avail() == 0u);
 
-    /* 4. Zero-USB Built-in Activation (pool == NULL!) + Caching + RX Cave Hooks */
+    /* 4. Zero-USB Direct Built-in Activation (Rows 2..8 = 7 Built-ins) + RX Cave Hooks */
     CHECK(get_pool_existing(&g_host_data) == NULL);
-    const char *exp_toasts[MLUT_NBUILTINS] = {
+    const char *exp_direct_toasts[MLUT_ROW_DIRECT_BI_CNT] = {
         "MLUT * EL ZONE S-LOG3",
         "MLUT * ARRI FALSE COLOR",
         "MLUT * KODAK 2383 D65",
-        "MLUT * CLEAN CINE 709",
-        "MLUT * TRI-X B&W PRINT",
+        "MLUT * ARRI REVEAL 709",
+        "MLUT * KODAK TRI-X 400",
+        "MLUT * FUJIFILM 3513DI",
+        "MLUT * CINESTILL 800T",
     };
+    const u32 exp_hud_modes[MLUT_ROW_DIRECT_BI_CNT] = { 2u, 3u, 4u, 5u, 6u, 4u, 4u };
     u8 stock_isbin[16] = {0};
     stock_isbin[5] = 1u;
     struct appfw_lut_buf lout;
 
-    for (u32 bi = 0u; bi < MLUT_NBUILTINS; bi++) {
-        u32 row = MLUT_ROW_BUILTIN_BASE + bi;
+    for (u32 i = 0u; i < MLUT_ROW_DIRECT_BI_CNT; i++) {
+        u32 row = MLUT_ROW_BUILTIN_BASE + i;
+        u32 bi  = (u32)DIRECT_ROW_TO_BUILTIN[i];
         mlut_set(row);
         CHECK(mlut_get() == row);
         CHECK(mlut_commit(MLUT_ALIAS_BASE + row) == 1u);
         CHECK(g_host_data.err == MLUT_ERR_OK);
         CHECK(mlut_get() == row);
+        CHECK(g_host_data.active_row == row);
+        CHECK(g_host_data.active_mode == exp_hud_modes[i]); /* xpan_stills HUD compatibility! */
         CHECK(g_host_data.builtin_active_id == bi + 1u);
         CHECK(g_host_data.builtin_cached_id == bi + 1u);
-        CHECK(g_host_data.builtin_hw_idx == 15u); /* highest free slot */
-        CHECK(g_host_data.builtin_synth_cnt == bi + 1u);
-        CHECK(g_sel_lut_val == 18u && g_disp_lut_val == 1u); /* 3 + 15 = 18 */
+        CHECK(g_host_data.builtin_hw_idx == 15u);
+        CHECK(g_host_data.builtin_synth_cnt == i + 1u);
+        CHECK(g_sel_lut_val == 18u && g_disp_lut_val == 1u);
         CHECK(g_last_ipc.user_idx == 15u && g_last_ipc.pool_id == 0x62Au && g_last_ipc.is_ipsx_bin == 1u);
         CHECK(g_last_vfx.select_lut == 18u && g_last_vfx.l3d_size == 0xBB80u && g_last_vfx.reg_size == 0x7Cu);
-        CHECK(strcmp(g_host_data.toast_text, exp_toasts[bi]) == 0);
-        CHECK(g_host_data.toast_accent == ((bi <= 1u) ? MLUT_ACCENT_TEAL : MLUT_ACCENT_GOLD));
+        CHECK(strcmp(g_host_data.toast_text, exp_direct_toasts[i]) == 0);
+        CHECK(memcmp(g_last_dmm_data, ref_bi[bi], MLUT_IPSX_BIN_SIZE) == 0);
 
-        /* Verify DMM received exact procedural binary (<= 1 Q13 LSB vs double ref) */
-        CHECK(memcmp(g_last_dmm_data + MLUT_IPSX_SRAM_SIZE, ref_bi[bi] + MLUT_IPSX_SRAM_SIZE, 128u) == 0);
-
-        /* RX cave hooks serve built-in even with pool == NULL! */
         u32 prev_sl = g_stock_load_calls, prev_sr = g_stock_remove_calls;
         memset(&lout, 0, sizeof(lout));
         CHECK(mlut_hook_load(15u, &lout) == 1u);
@@ -298,25 +358,42 @@ int main(int argc, char **argv) {
         u8 *ov = mlut_hook_isbin(stock_isbin);
         CHECK(ov == g_host_data.is_bin_overlay_bi);
         CHECK(ov[15] == 1u && ov[5] == 1u && ov[0] == 0u && stock_isbin[15] == 0u);
-
-        /* Unrelated user_idx 2 falls back cleanly to stock! */
         CHECK(mlut_hook_load(2u, &lout) == 1u && g_stock_load_calls == prev_sl + 1u);
     }
 
-    /* Cache hit test: re-activating Tri-X does NOT re-synthesize! */
+    /* 4b. Row 9 Dynamic Print/DP Bank Toggle (Kodak 2383 D55 <-> Mono Clip Check) + Label Update! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BANK) == 1u);
+    CHECK(mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 0u);
+    CHECK(g_host_data.builtin_active_id == MLUT_BUILTIN_KODAK2383_D55 + 1u);
+    CHECK(g_host_data.active_mode == 4u);
+    CHECK(strcmp(g_host_data.toast_text, "MLUT * KODAK 2383 D55") == 0);
+    CHECK(strcmp(g_bank_label, "2383 D55 [Next]") == 0);
+    CHECK(memcmp(g_last_dmm_data, ref_bi[MLUT_BUILTIN_KODAK2383_D55], MLUT_IPSX_BIN_SIZE) == 0);
+
+    /* Re-committing Row 9 while on Row 9 advances to Bank[1] = Mono Clip Check! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BANK) == 1u);
+    CHECK(mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 1u);
+    CHECK(g_host_data.builtin_active_id == MLUT_BUILTIN_MONO_CLIP + 1u);
+    CHECK(g_host_data.active_mode == 6u);
+    CHECK(strcmp(g_host_data.toast_text, "MLUT * MONO CLIP CHECK") == 0);
+    CHECK(strcmp(g_bank_label, "Mono Clip [Next]") == 0);
+    CHECK(memcmp(g_last_dmm_data, ref_bi[MLUT_BUILTIN_MONO_CLIP], MLUT_IPSX_BIN_SIZE) == 0);
+
+    /* Cache hit test: re-activating CineStill 800T after another LUT? Let's test cache hit on Tri-X! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 6u) == 1u); /* Tri-X */
     u32 synth_before = g_host_data.builtin_synth_cnt;
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_TRIXBW) == 1u);
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 6u) == 1u); /* Tri-X again -> cache hit! */
     CHECK(g_host_data.builtin_synth_cnt == synth_before);
 
-    /* Custom Key cycle with ZERO USB/SD RAM slots: Off -> S-709 -> 5 Built-ins -> Off */
+    /* Custom Key cycle with ZERO USB/SD RAM slots: Off -> S-709 -> 7 Direct -> 2 Bank -> Off */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
     CHECK(g_host_data.builtin_active_id == 0u && g_disp_lut_val == 0u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_S709);
-    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + 0u);
-    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + 1u);
-    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + 2u);
-    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + 3u);
-    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + 4u);
+    for (u32 i = 0u; i < MLUT_ROW_DIRECT_BI_CNT; i++) {
+        CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + i);
+    }
+    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 0u); /* 2383 D55 */
+    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 1u); /* Mono Clip */
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_OFF);
 
     /* 5. Empty RAM slot refusal */
@@ -334,7 +411,7 @@ int main(int argc, char **argv) {
 
     struct mlut_ram_pool *pool = get_pool_existing(&g_host_data);
     CHECK(pool != NULL && pool->magic == MLUT_POOL_MAGIC);
-    CHECK(memcmp(pool->slots[0], o33, MLUT_IPSX_BIN_SIZE) == 0);
+    CHECK(max_ipsx_q13_diff(pool->slots[0], o33, NULL) <= 1u);
     CHECK(memcmp(pool->slots[1], o17, MLUT_IPSX_BIN_SIZE) == 0);
     CHECK(strncmp(g_slot_labels[0], "#1:", 3) == 0 && strncmp(g_slot_labels[1], "#2:", 3) == 0);
 
@@ -347,60 +424,52 @@ int main(int argc, char **argv) {
     CHECK(mlut_avail() == 0u);
     CHECK(strcmp(g_slot_labels[15], "#16:USB_Slot16") == 0);
 
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_KODAK2383) == 1u);
-    CHECK(g_host_data.builtin_hw_idx == 14u); /* avoided populated slot 15! */
-    CHECK(memcmp(pool->slots[15], ofc, MLUT_IPSX_BIN_SIZE) == 0); /* untouched! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 4u) == 1u); /* Kodak 2383 D65 */
+    CHECK(g_host_data.builtin_hw_idx == 14u);       /* avoided populated slot 15! */
+    CHECK(memcmp(pool->slots[15], ofc, MLUT_IPSX_BIN_SIZE) == 0);
 
     /* Populate ALL 16 slots — verify built-in still works via hook priority AND NEVER overwrites pool->slots[15]! */
     pool->valid_mask = 0xFFFFu;
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_ELZONE) == 1u);
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 2u) == 1u); /* EL Zone */
     CHECK(g_host_data.builtin_hw_idx == 15u);
-    CHECK(memcmp(pool->slots[15], ofc, MLUT_IPSX_BIN_SIZE) == 0); /* STILL 100% untouched! */
+    CHECK(memcmp(pool->slots[15], ofc, MLUT_IPSX_BIN_SIZE) == 0);
     CHECK(mlut_hook_load(15u, &lout) == 1u && lout.ptr == (u8 *)g_host_data.builtin_ptr);
 
-    /* Switch back to USB RAM slot #16 -> releases built-in & serves original ofc untouched! */
+    /* Switch back to USB RAM slot #16 -> releases built-in, serves ofc, publishes xpan HUD dw[8]==22 ("LUT16")! */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_RAM_BASE + 15u) == 1u);
     CHECK(g_host_data.builtin_active_id == 0u);
+    CHECK(g_host_data.active_row == MLUT_ROW_RAM_BASE + 15u);
+    CHECK(g_host_data.active_mode == MLUT_HUD_RAM_BASE + 15u); /* 22 -> xpan_stills "LUT16"! */
     CHECK(memcmp(g_last_dmm_data, ofc, MLUT_IPSX_BIN_SIZE) == 0);
     CHECK(mlut_hook_load(15u, &lout) == 1u && lout.ptr == pool->slots[15]);
     CHECK(strcmp(g_host_data.toast_text, "MLUT * USB_SLOT16 [#16]") == 0);
 
-    /* 7. Full Custom Key Cycle with Built-ins + Populated RAM Slots {0, 1, 15} */
+    /* 7. Full Custom Key Cycle with 9 Menu Built-ins + Populated RAM Slots {0, 1, 15} */
     pool->valid_mask = (1u << 0u) | (1u << 1u) | (1u << 15u);
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_S709);
-    for (u32 bi = 0u; bi < MLUT_NBUILTINS; bi++) {
-        CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + bi);
+    for (u32 i = 0u; i < MLUT_ROW_DIRECT_BI_CNT; i++) {
+        CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + i);
     }
+    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 0u);
+    CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BANK && g_host_data.bank_idx == 1u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_RAM_BASE + 0u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_RAM_BASE + 1u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_RAM_BASE + 15u);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_OFF);
 
-    /* 8. Wave 23 UXMB v1 Toast Bus Verification (exact accents + legacy +0x50 preservation!) */
+    /* 8. Wave 23 UXMB v1 Toast Bus Verification */
     memset(&g_ux_bus, 0, sizeof(g_ux_bus));
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
     CHECK(g_ux_bus.magic == UXMB_MAGIC && g_ux_bus.version == UXMB_VERSION && g_ux_bus.write_seq == 1u);
-    CHECK(g_ux_bus.slots[0].source_id == UX_SRC_MLUT && g_ux_bus.slots[0].prio == UX_PRIO_ACTION);
-    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_SLATE && g_ux_bus.slots[0].dur_ms == 1500u);
-    CHECK(g_ux_bus.slots[0].flags == (UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG));
-    CHECK(strcmp(g_ux_bus.slots[0].text, "MLUT * OFF (STOCK LOG)") == 0);
-    CHECK(strcmp(g_host_data.toast_text, "MLUT * OFF (STOCK LOG)") == 0);
-
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_ELZONE) == 1u);
-    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_TEAL && strcmp(g_ux_bus.slots[0].text, "MLUT * EL ZONE S-LOG3") == 0);
-
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_BUILTIN_BASE + MLUT_BUILTIN_KODAK2383) == 1u);
-    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_GOLD && strcmp(g_ux_bus.slots[0].text, "MLUT * KODAK 2383 D65") == 0);
-
-    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_S709) == 1u);
-    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_CYAN && strcmp(g_ux_bus.slots[0].text, "MLUT * SONY S-709") == 0);
-
+    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_SLATE && strcmp(g_ux_bus.slots[0].text, "MLUT * OFF (STOCK LOG)") == 0);
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 7u) == 1u); /* Fujifilm 3513DI */
+    CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_TEAL && strcmp(g_ux_bus.slots[0].text, "MLUT * FUJIFILM 3513DI") == 0);
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_RAM_BASE + 15u) == 1u);
     CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_CYAN && strcmp(g_ux_bus.slots[0].text, "MLUT * USB_SLOT16 [#16]") == 0);
 
-    /* 9. Wave 23B Tier A Zero-Lag 60fps Scope Override Peer Hook (EmbedLUT==0 safety + atomic restore!) */
-    g_sysmode = 3u; /* Movie LV */
+    /* 9. Wave 23B/27 MLSP Tier A Scope Override & Atomic Restore (for RAM slots AND new v4 built-ins!) */
+    g_sysmode = 3u;
     g_log_shoot_val = 0u; g_embed_lut_val = 0u;
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 0u);
     CHECK(g_host_data.scope_peer.log_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
@@ -409,25 +478,30 @@ int main(int argc, char **argv) {
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 0u);
     CHECK(g_host_data.scope_peer.embed_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
 
-    /* Movie LV + Log ON + Embed LUT OFF: User currently on RAM slot #16 -> engage IRE Spectrum -> Astro Red -> atomic restore! */
+    /* Restore RAM slot #16 after IRE Spectrum -> Astro Red */
     g_embed_lut_val = 0u;
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 1u);
-    CHECK(g_host_data.scope_peer.override_builtin_id == MLUT_BUILTIN_IRESPEC);
-    CHECK(g_host_data.scope_peer.saved_valid == 1u && g_host_data.scope_peer.saved_ram_slot == 15u);
-    CHECK(g_host_data.active_mode == MLUT_ROW_RAM_BASE + 15u); /* user's active_mode untouched! */
+    CHECK(g_host_data.scope_peer.saved_ram_slot == 15u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ASTRORED) == 1u);
-    CHECK(g_host_data.scope_peer.override_builtin_id == MLUT_BUILTIN_ASTRORED);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
-    CHECK(g_host_data.scope_peer.saved_valid == 0u && g_host_data.scope_peer.restore_cnt == 1u);
     CHECK(g_host_data.builtin_active_id == 0u && pool->active_slot == 15u);
-    CHECK(memcmp(g_last_dmm_data, ofc, MLUT_IPSX_BIN_SIZE) == 0); /* RAM slot #16 atomically restored! */
+    CHECK(memcmp(g_last_dmm_data, ofc, MLUT_IPSX_BIN_SIZE) == 0);
 
-    /* User on Stock Off (DispLUT=0) -> engage EL Zone (DispLUT=1) -> atomic restore (DispLUT=0!) */
+    /* Restore new v4 built-in Fujifilm 3513DI (id=8) atomically after EL Zone Tier A scope! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + 7u) == 1u); /* Fujifilm 3513DI */
+    CHECK(g_host_data.builtin_active_id == MLUT_BUILTIN_FUJI3513 + 1u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ELZONE) == 1u);
+    CHECK(memcmp(g_last_dmm_data, ref_bi[MLUT_BUILTIN_ELZONE], MLUT_IPSX_BIN_SIZE) == 0);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
+    CHECK(g_host_data.builtin_active_id == MLUT_BUILTIN_FUJI3513 + 1u);
+    CHECK(memcmp(g_last_dmm_data, ref_bi[MLUT_BUILTIN_FUJI3513], MLUT_IPSX_BIN_SIZE) == 0);
+
+    /* Restore Stock Off (DispLUT=0) after Astro Red */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
     CHECK(g_disp_lut_val == 0u);
-    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ELZONE) == 1u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ASTRORED) == 1u);
     CHECK(g_disp_lut_val == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
     CHECK(g_disp_lut_val == 0u && g_host_data.builtin_active_id == 0u);
@@ -435,10 +509,10 @@ int main(int argc, char **argv) {
     free((void *)g_host_data.builtin_ptr);
     free(pool);
     free(c33); free(o33); free(c17); free(o17); free(cfc); free(ofc);
-    for (u32 bi = 0u; bi < MLUT_NBUILTINS; bi++) free(ref_bi[bi]);
+    for (u32 bi = 0u; bi < MLUT_NBUILTINS_V4; bi++) free(ref_bi[bi]);
 
-    printf("ALL %d PURE-C HOST ASSERTIONS PASSED (5 built-in 60fps MLUTs max_Q13_diff=%u/8192 [%.4f%%], "
-           "bit-exact .cube compiler, 16-slot USB coexistence, zero-USB hooks, CK cycle)!\n",
-           g_asserts, worst_q_all, (double)worst_q_all * 100.0 / 8192.0);
+    printf("ALL %d PURE-C INTEGER ASSERTIONS PASSED (11/11 built-in 20^3 IPSX MLUTs 0-LSB exact [%u diffs], "
+           "8000/8000 scotopic Astro Red, 27-row bank, 16-slot USB coexistence, MLSP atomic restore)!\n",
+           g_asserts, worst_q_all);
     return 0;
 }

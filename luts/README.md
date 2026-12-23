@@ -1,13 +1,20 @@
-# 60fps Zero-Patch False Color Display LUTs (`.cube`)
+# 60fps Zero-Patch Spectral Print Film & False Color Display LUTs (`.cube`)
 
-These standard 33×33×33 `.cube` 3D LUTs run natively on the Sony **ILCE-7CM2 (a7C II)** through Sony's built-in **User LUT / Display LUT** pipeline — **requiring zero firmware or RAM patches** and running at full 60fps hardware latency on both the rear LCD and EVF.
+These standard 33×33×33 `.cube` 3D LUTs run natively on the Sony **ILCE-7CM2 (a7C II)** through Sony's built-in **User LUT / Display LUT** pipeline — **requiring zero firmware or RAM patches** and running at full 60fps hardware latency on both the rear LCD and EVF. They can also be pushed directly into the 16-slot volatile RAM MLUT pool via `tools/push_mlut_cube.py` or Cinema Lab Studio Hub.
 
-> Because `Display LUT` applies only to monitoring (never baked into the recorded file when `Embed LUT File = Off` and `Log Shooting` is enabled), you can toggle instant False Color exposure checking on and off with a single button press while recording clean 10-bit S-Log3 footage.
+> Because `Display LUT` applies only to monitoring (never baked into the recorded file when `Embed LUT File = Off` and `Log Shooting` is enabled), you can toggle instant cinema print looks or False Color exposure checking on and off with a single button press while recording clean 10-bit S-Log3 footage.
 
-## Included LUT Files
+## Included LUT Files (`9 × 33³` `.cube`)
 
 | File | Grid Size | Domain | Target Profile | Purpose |
 | --- | --- | --- | --- | --- |
+| [`a7cii_kodak_2383_d65.cube`](a7cii_kodak_2383_d65.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 colorimetric Kodak 2383 D65 cinema print emulation (calibrated skin + cyan/amber split). |
+| [`a7cii_kodak_2383_d55.cube`](a7cii_kodak_2383_d55.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 warm-whitepoint Kodak 2383 D55 theatrical print curve. |
+| [`a7cii_fuji_3513di.cube`](a7cii_fuji_3513di.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 Fujifilm 3513DI print emulation (emerald foliage, clean cool highlights). |
+| [`a7cii_arri_reveal_709.cube`](a7cii_arri_reveal_709.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 neutral cinema Rec.709 monitoring transform with gentle highlight roll-off. |
+| [`a7cii_cinestill_800t.cube`](a7cii_cinestill_800t.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 tungsten 800T night look with rich teal shadows and warm speculars. |
+| [`a7cii_kodak_trix_400.cube`](a7cii_kodak_trix_400.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 classic monochrome Tri-X 400 tonal response (strict neutral `R=G=B`). |
+| [`a7cii_mono_clip_check.cube`](a7cii_mono_clip_check.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 monochrome contrast monitoring with vivid red highlight & blue shadow clip alerts. |
 | [`a7cii_FalseColor_SLOG3.cube`](a7cii_FalseColor_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Stop-calibrated False Color matched to Sony's S-Log3 curve (`41% IRE = 18%` middle grey, `52% IRE = +1 EV` skin, `94% IRE =` highlight clip). |
 | [`a7cii_FalseColor_REC709.cube`](a7cii_FalseColor_REC709.cube) | `33×33×33` | `0.0..1.0` | **Rec.709 / Standard / S-Cinetone** | ARRI-style Rec.709 IRE exposure bands (`38–42%` middle grey, `52–56%` skin tone, `97–100%` clip). |
 

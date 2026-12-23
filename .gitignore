@@ -4,6 +4,14 @@ venv/
 __pycache__/
 *.py[cod]
 
+# Local workspace bootstrap, upstream transport clone, build scratch & local pin manifests
+a7cii-open-gate-test/
+a7cii-open-gate-kit-v1/
+tools/a7cii-open-gate-test/
+.build_work/
+.fwtool_a7iv/
+local_pins.json
+
 # Proprietary Sony firmware/update files, unpacked trees, and generated firmware-derived headers
 *.DAT
 *.dat

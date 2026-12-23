@@ -12,6 +12,14 @@ Menu Placement:
                   scr0=0x02e1 ENTER-to-commit, scr1=0x04b7 quick picker, st/mv=0101,
                   4 native rows 3329..3332 @ 0x059c0bd0..0x059c0ea7 — 0 stock menu duplicates!).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -24,11 +32,11 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
-UX_DIR     = STAGE_DIR if (STAGE_DIR / "ux_toast_bus.h").is_file() else STAGE_DIR.parent
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+STAGE_DIR  = _paths.work_dir("build_ff60p_menu_v1")
+MOD_ROOT   = _paths.MOD_ROOT
+UX_DIR     = _paths.SRC_DIR
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
@@ -39,8 +47,8 @@ AV_WIN_LEN  = 0x00042000
 # HEVC 60p/50p 200M->280M profiles whose +0x9e byte is already upgraded to 0x9c by og_multi_file_w15_c2_v1
 PRO_BR_HEVC_SKIP_LV = {0x3C581C, 0x3C591C}
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -369,7 +377,7 @@ def build_avcam_3mode_table():
 
     # Disjointness audit vs og_menu_pool_{ntsc,pal}.h AND expected_mp_og_multi_file_w15_{ntsc,pal}!
     for fn in ("og_menu_pool_ntsc.h", "og_menu_pool_pal.h"):
-        p = MOD_ROOT / fn
+        p = _paths.find_file(fn)
         if p.exists():
             txt = p.read_text(encoding="utf-8")
             m = re.search(r"static const u8 OG_AV_TBL\[\d+\]\s*=\s*\{(.*?)\};", txt, re.S)
@@ -692,7 +700,7 @@ SECTIONS {
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(UX_DIR),
-             "-c", str(STAGE_DIR / "ff60p_menu_block.c"), "-o", str(obj_p)])
+             "-c", str(_paths.find_file("ff60p_menu_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -813,9 +821,9 @@ def main():
         # 1. Host pure-C unit tests (-O2 -Wall -Wextra -Werror) using REAL generated pool + REAL av-cam.bin window!
         av_win_p = td / "avcam_win.bin"
         av_win_p.write_bytes(avcam[AV_WIN_BASE : AV_WIN_BASE + AV_WIN_LEN])
-        exe_host = td / "test_ff60p_menu_v1.exe"
+        exe_host = _paths.host_exe(td / "test_ff60p_menu_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(UX_DIR), str(STAGE_DIR / "test_ff60p_menu_v1.c"), "-o", str(exe_host)])
+             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR), str(_paths.find_file("test_ff60p_menu_v1.c")), "-o", str(exe_host)])
         print(run([str(exe_host), str(av_win_p)], cwd=td).strip())
 
         # 1b. WSL2 QEMU AArch64 unit test (real ARM64 execution of ff60p_menu_block.c logic!)
@@ -824,14 +832,17 @@ def main():
         a64_win.write_bytes(avcam[AV_WIN_BASE : AV_WIN_BASE + AV_WIN_LEN])
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(UX_DIR),
-                 str(STAGE_DIR / "test_ff60p_menu_v1.c"), "-o", str(a64_test)])
-            wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
-            wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
-            rel_stage = STAGE_DIR.relative_to(MOD_ROOT).as_posix()
-            wsl_bin  = f"{wsl_root}/{rel_stage}/{a64_test.name}"
-            wsl_win  = f"{wsl_root}/{rel_stage}/{a64_win.name}"
-            print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin, wsl_win]).strip())
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(td), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(UX_DIR),
+                 str(_paths.find_file("test_ff60p_menu_v1.c")), "-o", str(a64_test)])
+            if not _paths.skip_qemu():
+                wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
+                wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+                rel_stage = STAGE_DIR.relative_to(MOD_ROOT).as_posix()
+                wsl_bin  = f"{wsl_root}/{rel_stage}/{a64_test.name}"
+                wsl_win  = f"{wsl_root}/{rel_stage}/{a64_win.name}"
+                print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin, wsl_win]).strip())
+            else:
+                print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
         finally:
             a64_test.unlink(missing_ok=True)
             a64_win.unlink(missing_ok=True)

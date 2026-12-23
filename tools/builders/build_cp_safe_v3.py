@@ -23,21 +23,29 @@ Verified zero .text tail cave layout in cpapp-b.bin (0x00c2f400..0x00c30000 = 30
   - 0x00c2fd50..0x00c2fd80 ( 48 B): yc_4k_pool stub (5.7K & 6.9K variants)
   - 0x00c2fe00..0x00c2fe10 ( 16 B): zero guard
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import os, sys
 import hashlib, json, struct, subprocess
 from pathlib import Path
 import capstone
 
-MOD_ROOT     = Path(os.environ.get("A7CII_MOD_ROOT", ".")).resolve()
-PY           = Path(os.environ.get("A7CII_PYTHON", sys.executable))
-CPAPP        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
-SENCORE      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-HELPER       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_DESIGNS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+CPAPP        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
+SENCORE      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
+HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_DESIGNS  = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
 
 BASE            = 0x108000
 CAVE_RC4K_VA    = 0x00c2f400
@@ -99,15 +107,15 @@ def hx(b: bytes) -> str:    return ", ".join(f"0x{x:02x}" for x in b)
 def fmt16(b: bytes) -> str: return hx(b + b"\x00" * (16 - len(b)))
 
 # ------------------------------------------------------------------ 1. Host-test & compile 0x880 LZSS stub
-assert (MOD_ROOT / "cp_stock880_lzss.h").is_file(), "cp_stock880_lzss.h missing!"
-run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-     str(MOD_ROOT / "test_cp_safe_v3.c"),
-     str(MOD_ROOT / "cp_split880_stub.c"),
-     "-o", str(MOD_ROOT / "test_cp_safe_v3.exe")])
-print(run([str(MOD_ROOT / "test_cp_safe_v3.exe"), str(CPAPP)]).strip())
+assert (_paths.ensure_cp_stock880_lzss()).is_file(), "cp_stock880_lzss.h missing!"
+run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST", f"-I{_paths.WORK_ROOT}", f"-I{_paths.SRC_DIR}",
+     str(_paths.find_file("test_cp_safe_v3.c")),
+     str(_paths.find_file("cp_split880_stub.c")),
+     "-o", str(_paths.host_exe((_paths.work_dir("build_cp_safe_v3") / "test_cp_safe_v3.exe")))])
+print(run([str(_paths.host_exe((_paths.work_dir("build_cp_safe_v3") / "test_cp_safe_v3.exe"))), str(CPAPP)]).strip())
 
 # Re-verify freestanding Thumb-2 0x880 cave binary @ 0x00c2f490
-bin_880 = MOD_ROOT / "cp_split880_stub.bin"
+bin_880 = _paths.ensure_cp_split880_stub_bin()
 assert bin_880.is_file(), "cp_split880_stub.bin missing!"
 cave_880 = bin_880.read_bytes()
 cave_880_padded = cave_880 + b"\x00" * ((-len(cave_880)) & 3)

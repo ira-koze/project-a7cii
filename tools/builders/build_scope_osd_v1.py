@@ -15,6 +15,14 @@ Live Video Tap : Hybrid 3-Tier Read-Only DMA:
                  Tier 3: LC PRC descriptor (0x0169d868, prefers L0 640x360/640x426 -> fallback L1 320x180/320x213, dcd=0 UYVY)
 UI Swap Hooks  : libObj ops[+0x20] (is_dirty, stock 0x159c28) & ops[+0xc8] (PrepareSwap, stock 0x159d80)
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -28,9 +36,9 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR    = Path(__file__).resolve().parent
-BUILD_ROOT   = STAGE_DIR.parent
-COMMON_DIR   = BUILD_ROOT / "common"
+STAGE_DIR    = _paths.work_dir("build_scope_osd_v1")
+BUILD_ROOT   = STAGE_DIR
+COMMON_DIR   = _paths.SRC_DIR
 OUT_DIR      = BUILD_ROOT / "out"
 OUT_PP       = OUT_DIR / "helper_pp"
 OUT_C2       = OUT_DIR / "helper_c2"
@@ -38,27 +46,21 @@ OUT_DESIGNS  = OUT_DIR / "designs"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
-    if env:
-        return Path(env).expanduser().resolve()
-    for cand in (STAGE_DIR, *STAGE_DIR.parents):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
+    return _paths.MOD_ROOT
 
 
-MOD_ROOT     = _resolve_mod_root()
-PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
-DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+DEV          = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSENCORE_P = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
 # Read-only Wave 14 peer header directories for cross-module collision audit ONLY (NEVER written!)
-HELPER       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_PP       = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_PP       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 
 DESIGN       = "scope_osd_c2_v1"
 MAGIC        = 0x504F4353  # 'SCOP'
@@ -622,16 +624,16 @@ def build_menu_sites(labels):
 def compile_pic_block(pool_h: Path, block_rows):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "waveform_fc_core.h").write_bytes((STAGE_DIR / "waveform_fc_core.h").read_bytes())
-        (td / "waveform_fc_core.c").write_bytes((STAGE_DIR / "waveform_fc_core.c").read_bytes())
-        (td / "waveform_fc_core_v4.h").write_bytes((STAGE_DIR / "waveform_fc_core_v4.h").read_bytes())
-        (td / "waveform_fc_core_v4.c").write_bytes((STAGE_DIR / "waveform_fc_core_v4.c").read_bytes())
-        (td / "mlut_scope_peer_v3.h").write_bytes((STAGE_DIR / "mlut_scope_peer_v3.h").read_bytes())
-        (td / "ettr_core.h").write_bytes((STAGE_DIR / "ettr_core.h").read_bytes())
-        (td / "ux_toast_bus.h").write_bytes((STAGE_DIR / "ux_toast_bus.h").read_bytes())
-        (td / "wave24_frontier_peer.h").write_bytes((COMMON_DIR / "wave24_frontier_peer.h").read_bytes())
-        (td / "scope_dmm_yield.h").write_bytes((COMMON_DIR / "scope_dmm_yield.h").read_bytes())
-        (td / "scope_osd_block.c").write_bytes((STAGE_DIR / "scope_osd_block.c").read_bytes())
+        (td / "waveform_fc_core.h").write_bytes((_paths.find_file("waveform_fc_core.h")).read_bytes())
+        (td / "waveform_fc_core.c").write_bytes((_paths.find_file("waveform_fc_core.c")).read_bytes())
+        (td / "waveform_fc_core_v4.h").write_bytes((_paths.find_file("waveform_fc_core_v4.h")).read_bytes())
+        (td / "waveform_fc_core_v4.c").write_bytes((_paths.find_file("waveform_fc_core_v4.c")).read_bytes())
+        (td / "mlut_scope_peer_v3.h").write_bytes((_paths.find_file("mlut_scope_peer_v3.h")).read_bytes())
+        (td / "ettr_core.h").write_bytes((_paths.find_file("ettr_core.h")).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "wave24_frontier_peer.h").write_bytes((_paths.find_file("wave24_frontier_peer.h")).read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
+        (td / "scope_osd_block.c").write_bytes((_paths.find_file("scope_osd_block.c")).read_bytes())
         (td / "scope_osd_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(scope_get)\nSECTIONS {\n  . = 0;\n"
@@ -916,39 +918,42 @@ def main():
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-Oz", "-fno-tree-vectorize",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIC", "-mgeneral-regs-only",
         "-Wall", "-Wextra", "-Werror",
-        "-c", str(STAGE_DIR / "waveform_fc_core.c"),
+        "-c", str(_paths.find_file("waveform_fc_core.c")),
         "-o", str(STAGE_DIR / "waveform_fc_core_arm64.o"),
     ])
 
     # 1. Host unit tests (-O2 -Wall -Wextra -Werror): BOTH test_waveform_fc_core AND test_scope_osd_v1!
     with tempfile.TemporaryDirectory() as td:
-        exe_core = Path(td) / "test_waveform_fc_core.exe"
+        exe_core = _paths.host_exe(Path(td) / "test_waveform_fc_core.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), str(STAGE_DIR / "waveform_fc_core.c"), str(STAGE_DIR / "test_waveform_fc_core.c"),
+             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), str(_paths.find_file("waveform_fc_core.c")), str(_paths.find_file("test_waveform_fc_core.c")),
              "-o", str(exe_core)])
         print(run([str(exe_core)], cwd=td).strip())
 
-        exe = Path(td) / "test_scope_osd_v1.exe"
+        exe = _paths.host_exe(Path(td) / "test_scope_osd_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR), str(_paths.find_file("test_scope_osd_v1.c")), "-o", str(exe)])
         print(run([str(exe)]).strip())
 
         # 1b. WSL2 QEMU AArch64 static unit test (real Cortex-A53 ARMv8.0 LL/SC execution!)
-        qb_dir = str(MOD_ROOT / "qemu-bench")
-        if qb_dir not in sys.path:
-            sys.path.insert(0, qb_dir)
-        import layer1_qemu_harness as L1
-        qemu_bin, _ = L1.ensure_guest_binaries(PY)
-        aarch64_bin = Path(td) / "test_scope_osd_v1_aarch64"
-        run([
-            str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-            "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
-            str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(aarch64_bin),
-        ])
-        q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
-        print("  WSL2 QEMU AArch64:", q_out.strip())
+        if not _paths.skip_qemu():
+            qb_dir = str(MOD_ROOT / "qemu-bench")
+            if qb_dir not in sys.path:
+                sys.path.insert(0, qb_dir)
+            import layer1_qemu_harness as L1
+            qemu_bin, _ = L1.ensure_guest_binaries(PY)
+            aarch64_bin = Path(td) / "test_scope_osd_v1_aarch64"
+            run([
+                str(PY), "-B", "-m", "ziglang", "cc",
+                "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+                "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
+                str(_paths.find_file("test_scope_osd_v1.c")), "-o", str(aarch64_bin),
+            ])
+            q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
+            print("  WSL2 QEMU AArch64:", q_out.strip())
+        else:
+            print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
     # 2. Verify all Ver. 2.01 menu/CK sites & compile freestanding PIC AArch64 block
     pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_menu_sites(labels)
@@ -1146,7 +1151,7 @@ def main():
         run(cc_so + [
             f"-DLEVEL={lv}",
             f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").as_posix()}"',
-            str(STAGE_DIR / "scope_osd_loader.c"),
+            str(_paths.find_file("scope_osd_loader.c")),
             "-o", str(out_so),
         ])
         audit_built_so(out_so, lv)
@@ -1155,7 +1160,7 @@ def main():
         print(f"STAGED {out_so.name}: {len(data)} B (<= 65520 B, DT_SONAME=libJit.so), SHA256={sha}")
         pins[lv] = (sha, len(data))
 
-    ct6_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    ct6_dir = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     sys.path.insert(0, str(ct6_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(ct6_dir / "c2_level_run.py"))
     mod = importlib.util.module_from_spec(spec)

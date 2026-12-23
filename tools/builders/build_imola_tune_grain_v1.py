@@ -10,6 +10,14 @@ Patches 3 aligned 32-bit instructions in Ver. 2.01 `av-cam.bin` (`ImolaEncStart`
   - 0x21ed30: ldrb w10, [sp, #0x4a] (ea 2b 41 39) -> movz w10, #0xfa (4a 1f 80 52) [DbfAlpha = -6]
   - 0x21ed38: ldrb w10, [sp, #0x4b] (ea 2f 41 39) -> movz w10, #0xfa (4a 1f 80 52) [DbfBeta  = -6]
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -27,31 +35,23 @@ sys.dont_write_bytecode = True
 
 
 def _resolve_mod_root() -> Path:
-    env_r = os.environ.get("A7CII_MOD_ROOT")
-    if env_r:
-        return Path(env_r).resolve()
-    cur = Path(__file__).resolve().parent
-    for cand in (cur, *cur.parents):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-test").is_dir():
-            return cand
-    raise RuntimeError("Could not locate mod root (set A7CII_MOD_ROOT)")
+    return _paths.MOD_ROOT
 
 
-STAGE_DIR   = Path(__file__).resolve().parent
-BUILD_ROOT  = STAGE_DIR.parent
+STAGE_DIR   = _paths.work_dir("build_imola_tune_grain_v1")
+BUILD_ROOT  = STAGE_DIR
 OUT_ROOT    = BUILD_ROOT / "out"
 OUT_C2      = OUT_ROOT / "helper_c2"
 OUT_HELPER  = OUT_ROOT / "helper"
 OUT_DESIGNS = OUT_ROOT / "designs"
-MOD_ROOT    = _resolve_mod_root()
-
-PY          = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV         = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT    = _paths.MOD_ROOT
+PY          = _paths.PY
+DEV         = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 AVCAM_P     = DEV / "nflasha3_unpacked" / "av-cam.bin"
 LIBMPR_P    = DEV / "nflasha15_unpacked" / "lib" / "libmpr.so"
 
-TEST_CT6    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-KIT_CT6     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+TEST_CT6    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6     = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER_SRC  = TEST_CT6 / "helper"
 
 DESIGN          = "imola_tune_grain_c2_v1"
@@ -217,9 +217,11 @@ def audit_avcam_collisions(our_entries: list[tuple[int, int, int, bytes, bytes]]
 
 
 def run_host_and_qemu_tests(hdr_path: Path):
-    sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
-    import layer1_qemu_harness as L1
-    qemu_bin, _ = L1.ensure_guest_binaries(PY)
+    L1 = qemu_bin = None
+    if not _paths.skip_qemu():
+        sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
 
     ct6_dir = TEST_CT6
     if str(ct6_dir) not in sys.path:
@@ -232,7 +234,7 @@ def run_host_and_qemu_tests(hdr_path: Path):
         td = Path(td_s)
         for lv in (19, 20):
             # 1. Host test + exact ct6_level1_run.check_result() parser check
-            t_exe  = td / f"test_imola_l{lv}_host.exe"
+            t_exe  = _paths.host_exe(td / f"test_imola_l{lv}_host.exe")
             t_dump = td / f"imola_l{lv}_result.txt"
             run([
                 str(PY), "-B", "-m", "ziglang", "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
@@ -240,7 +242,7 @@ def run_host_and_qemu_tests(hdr_path: Path):
                 f'-DMP_H="{hdr_path.resolve().as_posix()}"',
                 "-DAVCAM_PHYS=0x401000000ULL",
                 f"-I{HELPER_SRC}",
-                str(STAGE_DIR / "test_imola_tune_grain_v1.c"),
+                str(_paths.find_file("test_imola_tune_grain_v1.c")),
                 str(HELPER_SRC / "readcheck_avdec_og_v2.c"),
                 "-o", str(t_exe),
             ])
@@ -257,24 +259,30 @@ def run_host_and_qemu_tests(hdr_path: Path):
             print(f"  CT6 parser OK (L{lv}): verb={f19['verb']!r} design={f19['design']!r} written={f19['written']} done=True")
 
             # 2. WSL2 QEMU AArch64 static test
-            t_a64 = td / f"test_imola_l{lv}_aarch64"
-            run([
-                str(PY), "-B", "-m", "ziglang", "cc",
-                "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-                "-static", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
-                "-DHOST_TEST", f"-DLEVEL={lv}",
-                f'-DMP_H="{hdr_path.resolve().as_posix()}"',
-                "-DAVCAM_PHYS=0x401000000ULL",
-                f"-I{HELPER_SRC}",
-                str(STAGE_DIR / "test_imola_tune_grain_v1.c"),
-                str(HELPER_SRC / "readcheck_avdec_og_v2.c"),
-                "-o", str(t_a64),
-            ])
-            out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(t_a64)])
-            print("  WSL2 QEMU AArch64:", out.strip())
+            if not _paths.skip_qemu() and L1 is not None:
+                t_a64 = td / f"test_imola_l{lv}_aarch64"
+                run([
+                    str(PY), "-B", "-m", "ziglang", "cc",
+                    "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+                    "-static", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    "-DHOST_TEST", f"-DLEVEL={lv}",
+                    f'-DMP_H="{hdr_path.resolve().as_posix()}"',
+                    "-DAVCAM_PHYS=0x401000000ULL",
+                    f"-I{HELPER_SRC}",
+                    str(_paths.find_file("test_imola_tune_grain_v1.c")),
+                    str(HELPER_SRC / "readcheck_avdec_og_v2.c"),
+                    "-o", str(t_a64),
+                ])
+                out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(t_a64)])
+                print("  WSL2 QEMU AArch64:", out.strip())
+            else:
+                print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
 
 
 def run_c2_selftests(pins: dict[int, tuple[str, int]]):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     c2_dir = KIT_CT6
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))

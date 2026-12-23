@@ -3,6 +3,14 @@
 build_screen_grab_v1.py (Wave 19b) — Build, Host-Test, and Capstone-Audit
                                      `libJit_c2_level31_screen_grab_c2_v1.so`.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import os
 import re
@@ -14,19 +22,12 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
 
 def _resolve_mod_root() -> Path:
-    env_root = os.environ.get("A7CII_MOD_ROOT")
-    if env_root:
-        return Path(env_root).resolve()
-    here = Path(__file__).resolve().parent
-    for cand in (here, *here.parents):
-        if (cand / "a7cii-open-gate-test").is_dir() or (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    return here.parent
+    return _paths.MOD_ROOT
 
 
-HERE = Path(__file__).resolve().parent
-MOD  = _resolve_mod_root()
-_VENV_PY = MOD / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+HERE = _paths.work_dir("build_screen_grab_v1")
+MOD  = _paths.MOD_ROOT
+_VENV_PY = _paths.PY
 PY   = _VENV_PY if _VENV_PY.is_file() else Path(sys.executable)
 
 SO_NAME     = "libJit_c2_level31_screen_grab_c2_v1.so"
@@ -158,10 +159,10 @@ def audit_so_readonly(so_path: Path):
 
 
 def main():
-    src_c = HERE / "screen_grab_c2_v1.c"
+    src_c = _paths.find_file("screen_grab_c2_v1.c")
     if not src_c.is_file():
         src_c = HERE.parent / "src" / "screen_grab_c2_v1.c"
-    test_c = HERE / "test_screen_grab_v1.c"
+    test_c = _paths.find_file("test_screen_grab_v1.c")
     if not test_c.is_file():
         test_c = HERE.parent / "tests" / "test_screen_grab_v1.c"
 
@@ -180,7 +181,7 @@ def main():
     print(f"BUILT {SO_NAME}: {out_so.stat().st_size} B, SHA256={sha}")
 
     # Compile and run host C test suite
-    test_exe = HERE / "test_screen_grab_v1.exe"
+    test_exe = _paths.host_exe(HERE / "test_screen_grab_v1.exe")
     run([
         str(PY), "-B", "-m", "ziglang", "cc",
         "-O2", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror",

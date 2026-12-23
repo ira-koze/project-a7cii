@@ -5,6 +5,14 @@ build_lcd_d65_cal_v1.py — Build, Host-Test, WSL2-QEMU-AArch64-Test, Capstone-A
                           Rear LCD D65 Calibration (`lcd_d65_cal_c2_v1`, Levels 36/37/38,
                           0 B RX cave, 0 NVRAM, Pure `sen_dma_transfer` Rear LCD LUT).
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import importlib.util
 import json
@@ -18,21 +26,20 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR  = Path(__file__).resolve().parent
-BUILD_ROOT = STAGE_DIR.parent
-COMMON_DIR = BUILD_ROOT / "common"
+STAGE_DIR  = _paths.work_dir("build_lcd_d65_cal_v1")
+BUILD_ROOT = STAGE_DIR
+COMMON_DIR = _paths.SRC_DIR
 OUT_DIR    = BUILD_ROOT / "out"
-MOD_ROOT   = BUILD_ROOT.parent
-
-PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+MOD_ROOT   = _paths.MOD_ROOT
+PY         = _paths.PY
+DEV        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSEN_P   = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
-BK4_P      = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0110_backup" / "SYSIPSX-DSLR" / "PP" / "CX89700_ALLLANG.bin"
+BK4_P      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0110_backup" / "SYSIPSX-DSLR" / "PP" / "CX89700_ALLLANG.bin"
 
-KIT_TOOLS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
-TEST_TOOLS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools"
+KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
+TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
 
 DESIGN     = "lcd_d65_cal_c2_v1"
 MAGIC      = 0x3644434C  # 'LCD6'
@@ -484,7 +491,7 @@ def compile_pic_block(pool_h: Path, block_rows: list[bytes]):
             "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror",
             "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
-            "-c", str(STAGE_DIR / "lcd_d65_cal_block.c"), "-o", str(obj),
+            "-c", str(_paths.find_file("lcd_d65_cal_block.c")), "-o", str(obj),
         ])
         run([
             str(PY), "-B", "-m", "ziglang", "ld.lld",
@@ -613,6 +620,9 @@ def audit_built_so(so_path: Path, level: int, expected_block: bytes):
 
 
 def run_wsl_qemu_test(pool_h: Path):
+    if _paths.skip_qemu():
+        print("  [SKIP] Optional WSL2/QEMU step skipped.")
+        return
     sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
     import layer1_qemu_harness as L1
     qemu_bin, _ = L1.ensure_guest_binaries(PY)
@@ -623,14 +633,17 @@ def run_wsl_qemu_test(pool_h: Path):
             str(PY), "-B", "-m", "ziglang", "cc",
             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
             "-static", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-I", str(pool_h.parent), "-I", str(COMMON_DIR), "-I", str(STAGE_DIR),
-            str(STAGE_DIR / "test_lcd_d65_cal_v1.c"), "-o", str(aarch64_bin),
+            "-I", str(pool_h.parent), "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT),
+            str(_paths.find_file("test_lcd_d65_cal_v1.c")), "-o", str(aarch64_bin),
         ])
         out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
         print("  WSL2 QEMU AArch64:", out.strip())
 
 
 def run_c2_selftests(pins: dict[int, tuple[str, int]]):
+    if _paths.skip_builder_selftest():
+        print("  [SKIP] In-builder c2_level_run selftest deferred.")
+        return
     c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
@@ -655,11 +668,11 @@ def main():
 
     # 1. Host unit tests (-O2 -Wall -Wextra -Werror)
     with tempfile.TemporaryDirectory() as td_s:
-        exe = Path(td_s) / "test_lcd_d65_cal_v1.exe"
+        exe = _paths.host_exe(Path(td_s) / "test_lcd_d65_cal_v1.exe")
         run([
             str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
-            str(STAGE_DIR / "test_lcd_d65_cal_v1.c"), "-o", str(exe),
+            "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(COMMON_DIR),
+            str(_paths.find_file("test_lcd_d65_cal_v1.c")), "-o", str(exe),
         ])
         print("  Host C test:", run([str(exe)]).strip())
 
@@ -729,7 +742,7 @@ def main():
             f"-DLEVEL={lv}", f"-DPB_DATA_WORDS={DATA_WORDS}",
             f'-DPB_H="{hdr_path.resolve().as_posix()}"',
             "-Wl,--soname=libJit.so", "-Wl,--gc-sections", "-Wl,-s", "-Wl,--build-id=none",
-            str(STAGE_DIR / "lcd_d65_cal_loader.c"), "-o", str(so_path),
+            str(_paths.find_file("lcd_d65_cal_loader.c")), "-o", str(so_path),
         ])
         audit_built_so(so_path, lv, block)
         raw = so_path.read_bytes()

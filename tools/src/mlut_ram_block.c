@@ -1,28 +1,31 @@
 /*
- * mlut_ram_block.c — Wave 19: Zero-Lag 60fps Hardware 3D-MLUT v2 (`mlut_ram_c2_v1`)
- *                    5 Instant Zero-USB Built-in Procedural S-Log3 3D MLUTs
+ * mlut_ram_block.c — Wave 27: Zero-Lag 60fps Hardware 3D-MLUT v4 (`mlut_ram_c2_v1`)
+ *                    Spectral Print-Film & Cinema Monitoring 20^3 Hardware IPSX Engine
+ *                    11 Pure Fixed-Point Integer Procedural S-Log3 3D MLUTs (ZERO float / ZERO FP regs!)
  *                    + 16-Slot USB/SD .cube Volatile RAM Pool (100% Wave 15 USB ABI compatible!)
  *                    Freestanding PIC AArch64 runtime block (Levels 36/37/38, 124 B ZERO-ADRP RX cave,
- *                    0 /usr/data/lut writes, 0 NVRAM writes, 0 cpapp patches, 0 LSE insns, 0 libm)
+ *                    0 /usr/data/lut writes, 0 NVRAM writes, 0 cpapp patches, 0 LSE, 0 FP/SIMD, 0 libm)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
  *
- * Exclusive Resources (ZERO Collisions across Wave 14, Wave 15, and Wave 19):
- *   - Donor leaf: 0x059eca18 (didx=0x263, grp=602, sid=0x6d3, Cinema Lab -> "RAM MLUT Select")
- *   - Native rows: 2590..2613 @ 0x059d5f78 (24 of 27 contiguous iconless rows, stride 0xb8, 0 row tree rebinds!)
+ * Exclusive Resources (ZERO Collisions across ALL kit/test headers):
+ *   - Donor leaf: 0x059eca18 (didx=0x263, grp=602, sid=0x6d3, Cinema Lab -> "Monitor LUT")
+ *   - Native rows: 2590..2616 @ 0x059d5f78 (ALL 27 contiguous iconless rows, stride 0xb8, 0 row tree rebinds!)
  *       0      : Off (Stock)
  *       1      : S-709
- *       2      : EL Zone S-Log3      (Built-in #0: Ed Lachman 15-stop scale in S-Log3)
- *       3      : ARRI False Color    (Built-in #1: ARRI IRE False Color calibrated for S-Log3 IPSX)
- *       4      : Kodak 2383 D65      (Built-in #2: S-Log3 -> Cineon -> 2383 Cinema Print -> Rec.709)
- *       5      : Clean Cine 709      (Built-in #3: Clean Cinema Rec.709 with soft highlight roll-off)
- *       6      : Tri-X B&W Print     (Built-in #4: High-Contrast Panchromatic B&W Print)
- *       7..22  : RAM #1 .. RAM #16   (dynamically renamed to "#N:<Name>" when populated via USB or SD!)
- *       23     : Import SD *.cube    (read-only /mnt/sd/PRIVATE/SONY/PRO/LUT/ -> RAM pool!)
+ *       2      : EL Zone S-Log3      (Built-in #0: Ed Lachman 15-stop scale in S-Log3, Tier A MLSP)
+ *       3      : ARRI False Color    (Built-in #1: ARRI IRE False Color calibrated for S-Log3, Tier A MLSP)
+ *       4      : Kodak 2383 D65      (Built-in #2: Subtractive CMY Beer-Lambert Spectral Print D65)
+ *       5      : ARRI Reveal 709     (Built-in #3: ARRI Reveal-Style Neutral Cine 709)
+ *       6      : Kodak Tri-X 400     (Built-in #4: Panchromatic Silver-Gelatin B&W Print)
+ *       7      : Fujifilm 3513DI     (Built-in #8: Subtractive CMY Fujifilm 3513DI Print)
+ *       8      : CineStill 800T      (Built-in #9: Tungsten 3200K Night-Shoulder Cinema Print)
+ *       9      : 2383 D55 [Next]     (Dynamic Print/DP Bank: Kodak 2383 D55 [#7] <-> Mono Clip Check [#10])
+ *       10..25 : RAM #1 .. RAM #16   (dynamically renamed to "#N:<Name>" when populated via USB or SD!)
+ *       26     : Import SD *.cube    (read-only /mnt/sd/PRIVATE/SONY/PRO/LUT/ -> RAM pool!)
+ *   - Tier A MLSP-only scopes: Built-in #5 (IRE Spectrum) & Built-in #6 (Astro Night Red, 8000/8000 G==0&&B==0)
  *   - Custom Key: (0x021600b9, 0x021600ba), CK Group 14 slot[2] @ 0x03e52650, direct 1-press ptr @ 0x0595e098
- *   - RX Cave: 0x016566b0..0x0165672b (124 B inside exclusive 0x016566b0..0x01656750, 0 ADRP):
- *       Hooks load_user_lut (0x3021228), lut_remove_bin (0x3021338), get_is_bin_lut_table (0x2887b58)
- *       with clean stock fallback when neither a built-in nor a RAM slot is active.
- *   - Shared 60 fps OSD Toast Mailbox: struct mlut_data +0x50 (polled by xpan_stills_c2_v1 v2).
+ *   - RX Cave: 0x016566b0..0x0165672b (124 B inside exclusive 0x016566b0..0x01656750, 0 ADRP)
+ *   - Shared 60 fps OSD Toast Mailbox: struct mlut_data +0x50 + Wave 23 UXMB v1 toast bus.
  */
 
 #include "mlut_ram_abi.h"
@@ -34,10 +37,6 @@ struct mlut_label_slot {
 
 #include "mlut_ram_pool.h"
 #include "ux_toast_bus.h"
-
-#ifdef HOST_TEST
-#include <math.h>
-#endif
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef u32  *(*mode_t_)(void);
@@ -88,47 +87,11 @@ static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
     return x0;
 }
-
-static inline double mlut_fma_d(double a, double b, double c) {
-    double r;
-    __asm__("fmadd %d0, %d1, %d2, %d3" : "=w"(r) : "w"(a), "w"(b), "w"(c));
-    return r;
-}
-
-static inline float mlut_fma_f(float a, float b, float c) {
-    float r;
-    __asm__("fmadd %s0, %s1, %s2, %s3" : "=w"(r) : "w"(a), "w"(b), "w"(c));
-    return r;
-}
-
-static inline double u64_to_f64(u64 bits) {
-    union { u64 u; double d; } x;
-    x.u = bits;
-    return x.d;
-}
-
-static inline float u32_to_f32(u32 bits) {
-    union { u32 u; float f; } x;
-    x.u = bits;
-    return x.f;
-}
-
-static inline u32 f32_to_u32(float f) {
-    union { u32 u; float f; } x;
-    x.f = f;
-    return x.u;
-}
 #else
 /* Host unit-test harness mocks (implemented in test_mlut_ram_v2.c) */
 extern struct mlut_data g_host_data;
 #define DATA()    (&g_host_data)
 #define DMB_ISH() do {} while (0)
-
-static inline double mlut_fma_d(double a, double b, double c) { return fma(a, b, c); }
-static inline float  mlut_fma_f(float a, float b, float c)   { return fmaf(a, b, c); }
-static inline double u64_to_f64(u64 bits) { union { u64 u; double d; } x; x.u = bits; return x.d; }
-static inline float  u32_to_f32(u32 bits) { union { u32 u; float f; } x; x.u = bits; return x.f; }
-static inline u32    f32_to_u32(float f)  { union { u32 u; float f; } x; x.f = f; return x.u; }
 
 extern u32   host_sysmode(void);
 extern void *host_alloc_anon(u64 size);
@@ -143,6 +106,7 @@ extern u32   host_log_shoot_val(void);
 extern u32   host_embed_lut_val(void);
 extern u32   host_label_init(void);
 extern int   host_update_slot_label(u32 slot, const char *txt);
+extern int   host_update_bank_label(const char *txt);
 extern void  host_request_redraw(void);
 extern u32   host_stock_load_user_lut(u32 user_idx, struct appfw_lut_buf *out);
 extern u32   host_stock_remove_bin(u32 user_idx);
@@ -499,24 +463,22 @@ __attribute__((noinline)) static u32 label_make_once(void) {
     return code;
 }
 
-__attribute__((noinline)) static int update_one_slot_label(u32 slot, const char *txt) {
+__attribute__((noinline)) static int update_row_label_dyn(u32 row_idx, char *dst_buf, u64 *rec_pair, const char *txt) {
     static const char s_pm[] __attribute__((aligned(8))) = "/proc/self/mem";
     volatile struct mlut_data *d = DATA();
-    if (slot >= MLUT_MAX_SLOTS || H.base < 0x10000ULL) return 0;
+    if (row_idx >= MLUT_NROWS || H.base < 0x10000ULL) return 0;
     u64 lb = __atomic_load_n(&d->libobj_base, __ATOMIC_ACQUIRE);
     if (!lb || (lb & 0xfffUL)) return 0;
     u64 impl  = *(const volatile u64 *)(lb + MLUT_LIBOBJ_IMPL);
     u64 table = impl ? *(const volatile u64 *)(impl + 0x20UL) : 0UL;
     if (!table) return 0;
 
-    char *dst = (char *)d->dyn_label_txt[slot];
-    copy_str_lim(dst, 24u, txt);
+    copy_str_lim(dst_buf, 24u, txt);
 
     mktext_t mk = (mktext_t)(lb + MLUT_LIBOBJ_MKTEXT);
-    int id = mk((void *)table, dst, (void *)&d->rec_dyn[slot][0]);
+    int id = mk((void *)table, dst_buf, (void *)rec_pair);
     if (id == -1 || ((u32)id >> 24u) != 1u) return 0;
 
-    u32 row_idx = MLUT_ROW_RAM_BASE + slot;
     u64 rva = H.base + MLUT_ROWS_VA + (u64)row_idx * MLUT_ROW_STRIDE;
     long fd = sc3(56, -100, (long)s_pm, 2);
     if (fd < 0) return 0;
@@ -525,6 +487,17 @@ __attribute__((noinline)) static int update_one_slot_label(u32 slot, const char 
               sc4(68, fd, (long)&v, 4, (long)(rva + 0x10UL)) == 4);
     sc1(57, fd);
     return ok;
+}
+
+static int update_one_slot_label(u32 slot, const char *txt) {
+    volatile struct mlut_data *d = DATA();
+    if (slot >= MLUT_MAX_SLOTS) return 0;
+    return update_row_label_dyn(MLUT_ROW_RAM_BASE + slot, (char *)d->dyn_label_txt[slot], (u64 *)&d->rec_dyn[slot][0], txt);
+}
+
+static int update_bank_row_label(const char *txt) {
+    volatile struct mlut_data *d = DATA();
+    return update_row_label_dyn(MLUT_ROW_BANK, (char *)d->bank_label_txt, (u64 *)&d->rec_bank[0], txt);
 }
 #else
 static u32  read_sysmode(void) { return host_sysmode(); }
@@ -544,6 +517,11 @@ static int  update_one_slot_label(u32 slot, const char *txt) {
     copy_str_lim((char *)d->dyn_label_txt[slot], 24u, txt);
     return host_update_slot_label(slot, (const char *)d->dyn_label_txt[slot]);
 }
+static int  update_bank_row_label(const char *txt) {
+    volatile struct mlut_data *d = DATA();
+    copy_str_lim((char *)d->bank_label_txt, 24u, txt);
+    return host_update_bank_label((const char *)d->bank_label_txt);
+}
 #endif
 
 static void mlut_post_toast(volatile struct mlut_data *d, u32 accent, u32 dur_ms, const char *msg) {
@@ -559,7 +537,7 @@ static void mlut_post_toast(volatile struct mlut_data *d, u32 accent, u32 dur_ms
     (void)ux_post_toast(ux_base, UX_SRC_MLUT, prio, accent, ux_dur,
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, clean);
 
-    /* Preserve Wave 15-21 legacy +0x50 toast mailbox 100% intact */
+    /* Preserve Wave 15-26 legacy +0x50 toast mailbox 100% intact */
     for (u32 i = 0u; i < 36u; i++) {
         d->toast_text[i] = clean[i];
         if (clean[i] == '\0') break;
@@ -610,9 +588,33 @@ static void ensure_labels(void) {
 }
 
 /* =========================================================================
- * Bit-Exact Pure-C IPSX 3D MLUT Compiler (Matches Ver. 2.01 appFw 0x30208d4!)
- * + Zero-libm Procedural 60fps Hardware 3D-MLUT Synthesizer (5 Cinema LUTs)
+ * Wave 27 Pure Fixed-Point Integer Q28 / Q30 Color Science Engine
+ *   - 0 float / 0 double / 0 FP registers / 0 SIMD / 0 libm (-mgeneral-regs-only!)
+ *   - 11 Zero-USB Procedural 20^3 S-Log3/S-Gamut3.Cine IPSX Hardware LUTs
+ *   - Exact 0-LSB deterministic bit parity across AArch64, x86_64, & Python!
  * ========================================================================= */
+
+#define Q28_SHIFT          28
+#define Q28_ONE            (1LL << Q28_SHIFT)   /* 268,435,456 */
+#define Q28_HALF           (1LL << (Q28_SHIFT - 1))
+
+#define Q28_1023           274609471488LL
+#define Q28_SLOG3_CUT      45958913528LL        /* 171.2102946929 * 2^28 */
+#define Q28_SLOG3_420      112742891520LL       /* 420.0 * 2^28 */
+#define Q28_SLOG3_95       25501368320LL        /* 95.0 * 2^28 */
+#define Q28_SLOG3_EXP      3410032LL            /* (log2(10) / 261.5) * 2^28 */
+#define Q28_SLOG3_LIN      39626LL              /* (0.01125 / 76.2102946929) * 2^28 */
+#define Q28_019            51002737LL           /* 0.19 * 2^28 */
+#define Q28_001            2684355LL            /* 0.01 * 2^28 */
+#define Q28_INV18          1491308089LL         /* (1.0 / 0.18) * 2^28 */
+#define Q28_LOG2_10_NEG    (-891723283LL)       /* -log2(10) * 2^28 */
+#define Q28_SQRT2          379625062LL          /* sqrt(2) * 2^28 */
+#define Q28_2_OV_LN2       774541002LL          /* (2 / ln(2)) * 2^28 */
+#define Q28_LN2            186065279LL          /* ln(2) * 2^28 */
+
+#define Q30_SHIFT          30
+#define Q30_ONE            (1LL << Q30_SHIFT)   /* 1,073,741,824 */
+#define Q30_HALF           (1LL << (Q30_SHIFT - 1))
 
 static const u32 IPSX_REG_WORDS_C[31] = {
     0x00000001u, 0x00000000u, 0x00000000u, 0x00000000u,
@@ -625,319 +627,567 @@ static const u32 IPSX_REG_WORDS_C[31] = {
     0x000017E2u, 0x00001931u, 0x00001A80u, 0x00001BCEu,
 };
 
-static inline float clamp01_f(float v) {
-    if (v < 0.0f) return 0.0f;
-    if (v > 1.0f) return 1.0f;
+/* Exact Ver. 2.01 Sony IPSX 20-point S-Log3 lattice knots in Q28 (0.092864 .. 0.868998) */
+static const i32 IPSX_KNOTS_Q28[20] = {
+    24928024,  35893388,  46858752,  57824112,  68789480,
+    79754840,  90720200, 101685568, 112650928, 123616296,
+   134581664, 145547024, 156512384, 167477744, 178443104,
+   189408480, 200373840, 211339200, 222304576, 233269920,
+};
+
+/* Precomputed Sony IPSX 20-point grid indices & Q30 fractions for 17^3 and 33^3 .cube files */
+static const u8 CUBE17_I0[20] = { 1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8, 8, 9, 9, 10, 11, 11, 12, 13, 13 };
+static const u8 CUBE17_I1[20] = { 2, 3, 3, 4, 5, 5, 6, 7, 7, 8, 9, 9, 10, 10, 11, 12, 12, 13, 14, 14 };
+static const i32 CUBE17_FQ30[20] = {
+    521651712,  149693184,  851476480,  479517696,  107559424,
+    809342464,  437383680,   65425408,  767208448,  395250176,
+     23291904,  725074944,  353116160, 1054899200,  682940416,
+    310982656, 1012765696,  640806912,  268849152,  970631168,
+};
+
+static const u8 CUBE33_I0[20] = { 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27 };
+static const u8 CUBE33_I1[20] = { 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19, 20, 22, 23, 24, 26, 27, 28 };
+static const i32 CUBE33_FQ30[20] = {
+   1043303424,  299386368,  629211136,  959035392,  215118848,
+    544943104,  874767360,  130850816,  460675072,  790500352,
+     46583808,  376408064,  706232320, 1036056576,  292139008,
+    621965312,  951789568,  207872000,  537698304,  867520512,
+};
+
+static inline i64 q28_clamp01(i64 v) {
+    if (v < 0LL) return 0LL;
+    if (v > Q28_ONE) return Q28_ONE;
     return v;
 }
 
-/* Freestanding IEEE-754 log2f: max abs err 5.84e-7 across [1e-4, 100.0] (0 libm!) */
-static float mlut_fast_log2f(float x) {
-    if (x <= 1.0e-30f) return -100.0f;
-    u32 u = f32_to_u32(x);
-    i32 exp = (i32)((u >> 23u) & 0xFFu) - 127;
-    float m = u32_to_f32((u & 0x007FFFFFu) | 0x3F800000u);
-    if (m >= 1.41421356f) {
-        m *= 0.5f;
-        exp += 1;
+/* Native 64x64->128 multiply (AArch64 MUL + SMULH, 0 libgcc calls, 0 FP!) */
+static inline i64 q28_mul(i64 a, i64 b) {
+    __int128 p = (__int128)a * (__int128)b;
+    if (p >= 0) {
+        return (i64)((p + (__int128)Q28_HALF) >> Q28_SHIFT);
     }
-    float t = (m - 1.0f) / (m + 1.0f);
-    float t2 = t * t;
-    float poly = 0.14285714f * t2 + 0.2f;
-    poly = poly * t2 + 0.33333334f;
-    poly = poly * t2 + 1.0f;
-    return (float)exp + 2.88539008f * (t * poly);
+    return -(i64)(((-p) + (__int128)Q28_HALF) >> Q28_SHIFT);
 }
 
-/* Freestanding IEEE-754 exp2f: max rel err 7.02e-7 across [-20.0, +10.0] (0 libm!) */
-static float mlut_fast_exp2f(float x) {
-    if (x < -126.0f) return 0.0f;
-    if (x > 126.0f) x = 126.0f;
-    i32 k = (x >= 0.0f) ? (i32)(x + 0.5f) : (i32)(x - 0.5f);
-    float f = x - (float)k;
-    float u = f * 0.69314718f;
-    float p = u * 0.0013888889f + 0.0083333338f;
-    p = p * u + 0.041666668f;
-    p = p * u + 0.16666667f;
-    p = p * u + 0.5f;
-    p = p * u + 1.0f;
-    p = p * u + 1.0f;
-    float scale = u32_to_f32((u32)((k + 127) & 0xFF) << 23u);
-    return p * scale;
-}
-
-static float mlut_fast_powf(float base, float exp) {
-    if (base <= 0.0f) return 0.0f;
-    return mlut_fast_exp2f(exp * mlut_fast_log2f(base));
-}
-
-/* Official Sony S-Log3 EOTF (0.000001 stop accuracy across -6..+6 stops!) */
-static float slog3_to_lin_f(float x) {
-    float c = x * 1023.0f;
-    if (c >= 171.2102946929f) {
-        float e = (c - 420.0f) * (3.321928095f / 261.5f);
-        return mlut_fast_exp2f(e) * 0.19f - 0.01f;
+/* Pure 64-bit integer fixed-point division (AArch64 SDIV, 0 __divti3, 0 FP!) */
+static i64 q28_div(i64 a, i64 b) {
+    if (b == 0LL) return 0LL;
+    int neg = ((a < 0LL) ^ (b < 0LL));
+    u64 na = (a < 0LL) ? (u64)(-a) : (u64)a;
+    u64 nb = (b < 0LL) ? (u64)(-b) : (u64)b;
+    int sh = Q28_SHIFT;
+    while (sh > 0 && na >= (1ULL << (62 - sh))) {
+        nb >>= 1u;
+        sh--;
     }
-    return (c - 95.0f) * (0.01125f / (171.2102946929f - 95.0f));
+    if (nb == 0ULL) return neg ? (-16LL * Q28_ONE) : (16LL * Q28_ONE);
+    u64 v = ((na << (u32)sh) + (nb >> 1u)) / nb;
+    return neg ? -(i64)v : (i64)v;
 }
 
-/* Published Sony S-Gamut3.Cine -> Rec.709 linear matrix + AMPAS-style C1 gamut compression */
-static void sg3c_to_709_soft_f(float r, float g, float b, float *or_, float *og, float *ob) {
-    float r7 =  1.6269474f * r - 0.5401385f * g - 0.0868089f * b;
-    float g7 = -0.1785155f * r + 1.4179409f * g - 0.2394254f * b;
-    float b7 = -0.0444361f * r - 0.1959200f * g + 1.2403561f * b;
-    float m = r7;
+/* Pure-integer Q28 log2(x) using AArch64 CLZ + degree-7 minimax odd polynomial (0 FP, 0 libm!) */
+static i64 q28_log2(i64 x) {
+    if (x <= 0LL) return -100LL * Q28_ONE;
+    u64 ux = (u64)x;
+    int k = 63 - __builtin_clzll(ux);
+    i64 exp = (i64)(k - Q28_SHIFT);
+    i64 m = (k >= Q28_SHIFT) ? (i64)(ux >> (u32)(k - Q28_SHIFT)) : (i64)(ux << (u32)(Q28_SHIFT - k));
+    if (m >= Q28_SQRT2) {
+        m >>= 1;
+        exp += 1LL;
+    }
+    i64 t  = q28_div(m - Q28_ONE, m + Q28_ONE);
+    i64 t2 = q28_mul(t, t);
+    i64 poly = q28_mul(38347923LL, t2) + 53687091LL; /* 1/7 * t^2 + 1/5 */
+    poly     = q28_mul(poly, t2)       + 89478485LL; /* + 1/3 */
+    poly     = q28_mul(poly, t2)       + Q28_ONE;    /* + 1 */
+    i64 log2_m = q28_mul(Q28_2_OV_LN2, q28_mul(t, poly));
+    return (exp << Q28_SHIFT) + log2_m;
+}
+
+/* Pure-integer Q28 exp2(x) using range reduction + degree-6 Horner Taylor (0 FP, 0 libm!) */
+static i64 q28_exp2(i64 x) {
+    if (x < -28LL * Q28_ONE) return 0LL;
+    if (x >  14LL * Q28_ONE) x = 14LL * Q28_ONE;
+    i64 k = (x >= 0LL) ? ((x + Q28_HALF) >> Q28_SHIFT) : -(((-x) + Q28_HALF) >> Q28_SHIFT);
+    i64 f = x - (k << Q28_SHIFT);
+    i64 u = q28_mul(f, Q28_LN2);
+    i64 p = q28_mul(u, 372827LL)   + 2236962LL;   /* 1/720 * u + 1/120 */
+    p     = q28_mul(p, u)          + 11184811LL;  /* + 1/24 */
+    p     = q28_mul(p, u)          + 44739243LL;  /* + 1/6 */
+    p     = q28_mul(p, u)          + 134217728LL; /* + 1/2 */
+    p     = q28_mul(p, u)          + Q28_ONE;     /* + 1 */
+    p     = q28_mul(p, u)          + Q28_ONE;     /* + 1 */
+    if (k >= 0LL) {
+        return p << (u32)k;
+    }
+    i64 s = -k;
+    if (s > 34LL) return 0LL;
+    return (p + (1LL << (u32)(s - 1LL))) >> (u32)s;
+}
+
+static inline i64 q28_pow(i64 base, i64 exp_q28) {
+    if (base <= 0LL) return 0LL;
+    return q28_exp2(q28_mul(exp_q28, q28_log2(base)));
+}
+
+/* Official Sony S-Log3 EOTF in pure Q28 integer math */
+static i64 slog3_to_lin_q28(i64 x) {
+    i64 c = q28_mul(x, Q28_1023);
+    if (c >= Q28_SLOG3_CUT) {
+        i64 e = q28_mul(c - Q28_SLOG3_420, Q28_SLOG3_EXP);
+        i64 v = q28_mul(q28_exp2(e), Q28_019) - Q28_001;
+        return (v > 0LL) ? v : 0LL;
+    }
+    i64 v = q28_mul(c - Q28_SLOG3_95, Q28_SLOG3_LIN);
+    return (v > 0LL) ? v : 0LL;
+}
+
+/* Published Sony S-Gamut3.Cine -> Rec.709 linear matrix + AMPAS C1 gamut compression (Q28) */
+static void sg3c_to_709_soft_q28(i64 r, i64 g, i64 b, i64 *or_, i64 *og, i64 *ob) {
+    i64 r7 = q28_mul(436730352LL, r) + q28_mul(-144992329LL, g) + q28_mul(-23302586LL, b);
+    i64 g7 = q28_mul(-47919890LL, r) + q28_mul( 380625617LL, g) + q28_mul(-64270266LL, b);
+    i64 b7 = q28_mul(-11928226LL, r) + q28_mul( -52591874LL, g) + q28_mul(332955556LL, b);
+    i64 m = r7;
     if (g7 > m) m = g7;
     if (b7 > m) m = b7;
-    if (m <= 1.0e-6f) {
-        *or_ = 0.0f; *og = 0.0f; *ob = 0.0f;
+    if (m <= 268LL) { /* <= 1e-6 */
+        *or_ = 0LL; *og = 0LL; *ob = 0LL;
         return;
     }
-    float inv_m = 1.0f / m;
-    float ch[3] = { r7, g7, b7 };
+    const i64 th  = 228170138LL; /* 0.85 * 2^28 */
+    const i64 lim =  40265318LL; /* 0.15 * 2^28 */
+    i64 ch[3] = { r7, g7, b7 };
     for (u32 i = 0u; i < 3u; i++) {
-        float d = (m - ch[i]) * inv_m;
-        if (d > 0.85f) {
-            float e = d - 0.85f;
-            d = 0.85f + (0.15f * e) / (0.15f + e);
+        i64 d = q28_div(m - ch[i], m);
+        if (d > th) {
+            i64 e = d - th;
+            d = th + q28_div(q28_mul(lim, e), lim + e);
         }
-        float v = m * (1.0f - d);
-        ch[i] = (v < 0.0f) ? 0.0f : v;
+        i64 v = q28_mul(m, Q28_ONE - d);
+        ch[i] = (v < 0LL) ? 0LL : v;
     }
     *or_ = ch[0]; *og = ch[1]; *ob = ch[2];
 }
 
-static float hd_2383_curve_f(float c) {
-    float t = clamp01_f((c - 0.145f) * (1.0f / (0.835f - 0.145f)));
-    float a = mlut_fast_powf(t, 1.48f);
-    float b = mlut_fast_powf(1.0f - t, 1.32f);
-    float s = a / (a + b + 1.0e-12f);
-    return clamp01_f(0.012f + 0.976f * s);
+/* ITU-R BT.709 Display OETF in pure Q28 */
+static i64 bt709_oetf_q28(i64 v) {
+    v = q28_clamp01(v);
+    if (v < 4831838LL) { /* 0.018 * 2^28 */
+        return q28_mul(1207959552LL, v); /* 4.5 * v */
+    }
+    return q28_clamp01(q28_mul(295010566LL, q28_pow(v, 120795955LL)) - 26575110LL); /* 1.099 * v^0.45 - 0.099 */
 }
 
-static float bt709_oetf_f(float v) {
-    v = clamp01_f(v);
-    if (v < 0.018f) return 4.5f * v;
-    return clamp01_f(1.099f * mlut_fast_powf(v, 0.45f) - 0.099f);
+/* Compact Pure-.rodata Subtractive CMY Beer-Lambert Cinema Print Stock Specification (ZERO pointers!) */
+struct mlut_print_spec {
+    i32 m_neg[9];    /* Negative-to-print interlayer matrix (row sums == 1.0 in Q28) */
+    i32 m_dye[9];    /* Beer-Lambert subtractive CMY dye cross-coupling matrix (row sums == 1.0) */
+    i32 d_min;       /* Film base minimum optical density (Q28) */
+    i32 d_max;       /* Print black maximum optical density (Q28) */
+    i32 gamma;       /* H&D print logistic contrast slope (Q28) */
+    i32 pivot;       /* H&D log2 exposure pivot relative to 18% gray (Q28) */
+    i32 exp_scale;   /* Print exposure trim (Q28, 1.0 = 268435456) */
+    i32 wp_rgb[3];   /* Projection white-point balance (D65=1,1,1; D55=warm; 800T=tungsten) */
+    i32 sh_rgb[3];   /* Subtle shadow split-tone offsets (Q28) */
+    i32 hi_rgb[3];   /* Subtle highlight shoulder split-tone offsets (Q28) */
+};
+
+/* 0=Kodak 2383 D65, 1=Kodak 2383 D55 Warm, 2=Fujifilm 3513DI, 3=CineStill 800T Night Shoulder */
+static const struct mlut_print_spec PRINT_SPECS[4] = {
+    { /* [0] Kodak 2383 D65 — True Subtractive CMY Beer-Lambert Cinema Print */
+        {  284541583, -10737418,  -5368709,
+            -5368709, 281857229,  -8053064,
+            -9395241, -14763950, 292594647 },
+        {  244276265,  16106127,   8053064,
+            10737418, 238907556,  18790482,
+             5368709,  13421773, 249644974 },
+        9395241, 684510413, 166429983, -550292685, 268435456,
+        { 268435456, 268435456, 268435456 },
+        { -17448305,   4026532,  21474836 },
+        {  12079596,   4294967, -13958644 },
+    },
+    { /* [1] Kodak 2383 D55 — Warm 5500K Theatrical Print Stock */
+        {  284541583, -10737418,  -5368709,
+            -5368709, 281857229,  -8053064,
+            -9395241, -14763950, 292594647 },
+        {  244276265,  16106127,   8053064,
+            10737418, 238907556,  18790482,
+             5368709,  13421773, 249644974 },
+        9395241, 684510413, 166429983, -550292685, 268435456,
+        { 280515052, 268435456, 242934088 },
+        { -10737418,   3221225,  13421773 },
+        {  15569256,   5905580, -19327353 },
+    },
+    { /* [2] Fujifilm 3513DI — Subtractive CMY Emerald-Green & Velvety-Toe Print */
+        {  277830697,  -6710886,  -2684355,
+            -9395241, 283199406,  -5368709,
+            -5368709,  -8053064, 281857229 },
+        {  246960620,  13421773,   8053064,
+            13421773, 241591910,  13421773,
+             5368709,  16106127, 246960620 },
+        11274289, 630823322, 150323855, -550292685, 268435456,
+        { 265751101, 271656681, 269777633 },
+        { -12884902,   8053064,  10737418 },
+        {   7516193,   3758096,  -5905580 },
+    },
+    { /* [3] CineStill 800T — Tungsten 3200K Night-Shoulder Print */
+        {  285883761, -10737418,  -6710886,
+            -6710886, 280515052,  -5368709,
+            -8053064, -13421773, 289910292 },
+        {  241591910,  16106127,  10737418,
+            10737418, 238907556,  18790482,
+             8053064,  13421773, 246960620 },
+        10200547, 644245094, 155692564, -577136230, 295279002,
+        { 256355860, 267093279, 280515052 },
+        { -22817014,   2147484,  29527900 },
+        {  22817014,   5368709, -18253611 },
+    },
+};
+
+static void eval_subtractive_print_q28(i64 r7, i64 g7, i64 b7, const struct mlut_print_spec *sp, i64 out_rgb[3]) {
+    i64 sc = (i64)sp->exp_scale;
+    i64 e[3];
+    for (u32 c = 0u; c < 3u; c++) {
+        i64 v = q28_mul((i64)sp->m_neg[c * 3u + 0u], r7)
+              + q28_mul((i64)sp->m_neg[c * 3u + 1u], g7)
+              + q28_mul((i64)sp->m_neg[c * 3u + 2u], b7);
+        v = q28_mul(sc, v);
+        e[c] = (v < 2684LL) ? 2684LL : v; /* clamp >= 1e-5 */
+    }
+
+    i64 d_min  = (i64)sp->d_min;
+    i64 d_max  = (i64)sp->d_max;
+    i64 d_span = d_max - d_min;
+    i64 gam    = (i64)sp->gamma;
+    i64 piv    = (i64)sp->pivot;
+
+    /* 1. H&D Subtractive CMY Optical Density Curves */
+    i64 cmy[3];
+    for (u32 c = 0u; c < 3u; c++) {
+        i64 st  = q28_log2(q28_mul(e[c], Q28_INV18));
+        i64 arg = q28_mul(gam, st - piv);
+        cmy[c]  = d_min + q28_div(d_span, Q28_ONE + q28_exp2(arg));
+    }
+
+    /* 2. Beer-Lambert Subtractive Dye-Coupling Matrix (unwanted secondary absorptions) */
+    i64 d_eff[3];
+    for (u32 c = 0u; c < 3u; c++) {
+        d_eff[c] = q28_mul((i64)sp->m_dye[c * 3u + 0u], cmy[0])
+                 + q28_mul((i64)sp->m_dye[c * 3u + 1u], cmy[1])
+                 + q28_mul((i64)sp->m_dye[c * 3u + 2u], cmy[2]);
+    }
+
+    /* 3. Beer-Lambert Transmittance T = 10^(-D_eff), black-normalized + white-point balance + BT.709 OETF */
+    i64 t_min    = q28_exp2(q28_mul(Q28_LOG2_10_NEG, d_max));
+    i64 t_max    = q28_exp2(q28_mul(Q28_LOG2_10_NEG, d_min));
+    i64 inv_span = q28_div(Q28_ONE, t_max - t_min);
+
+    i64 o[3];
+    for (u32 c = 0u; c < 3u; c++) {
+        i64 tr  = q28_exp2(q28_mul(Q28_LOG2_10_NEG, d_eff[c]));
+        i64 lin = q28_clamp01(q28_mul(tr - t_min, inv_span));
+        lin     = q28_clamp01(q28_mul(lin, (i64)sp->wp_rgb[c]));
+        o[c]    = bt709_oetf_q28(lin);
+    }
+
+    /* 4. Smooth luminance-keyed shadow/highlight print split-tone (vanishes at 0, mid, and 1) */
+    i64 y = q28_mul(57069378LL, o[0]) + q28_mul(191985038LL, o[1]) + q28_mul(19381040LL, o[2]);
+    i64 sh = Q28_ONE - q28_mul(y, 697932186LL); /* 1.0 - 2.6 * y */
+    sh = (sh > 0LL) ? q28_mul(sh, y) : 0LL;
+    i64 hi = q28_mul(y - 134217728LL, 536870912LL); /* (y - 0.5) * 2.0 */
+    hi = (hi > 0LL) ? q28_mul(hi, Q28_ONE - y) : 0LL;
+
+    for (u32 c = 0u; c < 3u; c++) {
+        out_rgb[c] = q28_clamp01(o[c] + q28_mul((i64)sp->sh_rgb[c], sh) + q28_mul((i64)sp->hi_rgb[c], hi));
+    }
 }
 
 /* Flat pure-.rodata tables (ZERO pointers / ZERO relocations / ZERO ADRP!) */
-static const char BUILTIN_NAMES[MLUT_NBUILTINS_V3][20] = {
+static const char BUILTIN_NAMES[MLUT_NBUILTINS_V4][20] = {
     "EL Zone S-Log3",
     "ARRI False Color",
     "Kodak 2383 D65",
-    "Clean Cine 709",
-    "Tri-X B&W Print",
+    "ARRI Reveal 709",
+    "Kodak Tri-X 400",
     "IRE Spectrum",
     "Astro Night Red",
+    "Kodak 2383 D55",
+    "Fujifilm 3513DI",
+    "CineStill 800T",
+    "Mono Clip Check",
 };
 
-static const float ELZ_THRESH[14] = {
-    -5.50f, -4.50f, -3.50f, -2.50f, -1.50f, -0.75f, -0.25f,
-     0.25f,  0.75f,  1.75f,  2.50f,  3.50f,  4.50f,  5.80f,
+/* Direct menu rows 2..8 -> builtin_id mapping */
+static const u8 DIRECT_ROW_TO_BUILTIN[MLUT_ROW_DIRECT_BI_CNT] = {
+    MLUT_BUILTIN_ELZONE,    /* Row 2 */
+    MLUT_BUILTIN_ARRIFC,    /* Row 3 */
+    MLUT_BUILTIN_KODAK2383, /* Row 4 */
+    MLUT_BUILTIN_CLEAN709,  /* Row 5 */
+    MLUT_BUILTIN_TRIXBW,    /* Row 6 */
+    MLUT_BUILTIN_FUJI3513,  /* Row 7 */
+    MLUT_BUILTIN_CS800T,    /* Row 8 */
 };
 
-static const float ELZ_RGB[15][3] = {
-    { 0.000f, 0.000f, 0.000f }, /* <-5.5 : Black */
-    { 0.080f, 0.180f, 0.760f }, /* -5    : Blue */
-    { 0.280f, 0.520f, 0.960f }, /* -4    : Light Blue */
-    { 0.100f, 0.780f, 0.880f }, /* -3    : Cyan */
-    { 0.120f, 0.680f, 0.250f }, /* -2    : Green */
-    { 0.580f, 0.900f, 0.450f }, /* -1    : Light Green */
-    { 0.280f, 0.280f, 0.280f }, /* -0.5  : Dark Gray */
-    { 0.500f, 0.500f, 0.500f }, /*  0    : 18% Middle Gray */
-    { 0.740f, 0.740f, 0.740f }, /* +0.5  : Light Gray */
-    { 0.960f, 0.540f, 0.720f }, /* +1    : Skin Pink */
-    { 1.000f, 0.960f, 0.560f }, /* +2    : Light Yellow */
-    { 0.980f, 0.840f, 0.100f }, /* +3    : Yellow */
-    { 0.980f, 0.480f, 0.060f }, /* +4    : Orange */
-    { 0.920f, 0.120f, 0.120f }, /* +5    : Red */
-    { 1.000f, 1.000f, 1.000f }, /* >=+5.8: White Clip */
+/* Row 9 dynamic Print/DP Bank entries + menu labels (< 20 chars) */
+static const u8 BANK_BUILTINS[MLUT_BANK_COUNT] = {
+    MLUT_BUILTIN_KODAK2383_D55,
+    MLUT_BUILTIN_MONO_CLIP,
+};
+static const char BANK_ROW_LABELS[MLUT_BANK_COUNT][20] = {
+    "2383 D55 [Next]",
+    "Mono Clip [Next]",
 };
 
-static void eval_builtin_rgb(u32 lut_id, float r, float g, float b, float out_rgb[3]) {
+/* Map builtin_id (0..10) -> backwards-compatible xpan_stills_c2_v1 HUD active_mode (2..6) */
+static u32 builtin_to_hud_mode(u32 builtin_idx) {
+    if (builtin_idx == MLUT_BUILTIN_ELZONE)   return 2u; /* "ELZ" teal */
+    if (builtin_idx == MLUT_BUILTIN_ARRIFC)   return 3u; /* "ARRI FC" */
+    if (builtin_idx == MLUT_BUILTIN_CLEAN709) return 5u; /* "C709" */
+    if (builtin_idx == MLUT_BUILTIN_TRIXBW || builtin_idx == MLUT_BUILTIN_MONO_CLIP) return 6u; /* "TRI-X" */
+    return 4u; /* "2383" gold cinema print pill (2383 D65/D55, Fuji 3513DI, CineStill 800T) */
+}
+
+/* Ed Lachman EL Zone 15-stop thresholds & sRGB palette in exact Q28 */
+static const i32 ELZ_THRESH_Q28[14] = {
+   -1476395008, -1207959552,  -939524096,  -671088640,  -402653184,  -201326592,   -67108864,
+      67108864,   201326592,   469762048,   671088640,   939524096,  1207959552,  1556925645,
+};
+
+static const i32 ELZ_RGB_Q28[15][3] = {
+    {         0,         0,         0 }, /* <-5.5 : Black */
+    {  21474836,  48318382, 204010947 }, /* -5    : Blue */
+    {  75161928, 139586437, 257698038 }, /* -4    : Light Blue */
+    {  26843546, 209379656, 236223201 }, /* -3    : Cyan */
+    {  32212255, 182536110,  67108864 }, /* -2    : Green */
+    { 155692564, 241591910, 120795955 }, /* -1    : Light Green */
+    {  75161928,  75161928,  75161928 }, /* -0.5  : Dark Gray */
+    { 134217728, 134217728, 134217728 }, /*  0    : 18% Middle Gray */
+    { 198642237, 198642237, 198642237 }, /* +0.5  : Light Gray */
+    { 257698038, 144955146, 193273528 }, /* +1    : Skin Pink */
+    { 268435456, 257698038, 150323855 }, /* +2    : Light Yellow */
+    { 263066747, 225485783,  26843546 }, /* +3    : Yellow */
+    { 263066747, 128849019,  16106127 }, /* +4    : Orange */
+    { 246960620,  32212255,  32212255 }, /* +5    : Red */
+    { 268435456, 268435456, 268435456 }, /* >=+5.8: White Clip */
+};
+
+/* Wave 23B Tier A IRE Spectrum 13-band thresholds & RGB8 table (100% matches scope_osd v4.1) */
+static const i32 IRESPEC_THRESH_Q28[12] = {
+     10737418,  26843546,  53687091,  77846282, 102005473, 118111601,
+    136902083, 153008210, 182536110, 209379656, 233538847, 252329329,
+};
+static const u8 IRESPEC_RGB8[13][3] = {
+    { 0x7Cu, 0x00u, 0xB8u }, { 0x00u, 0x44u, 0xEEu }, { 0x00u, 0xBCu, 0xE6u },
+    { 0x34u, 0x3Au, 0x46u }, { 0x54u, 0x5Cu, 0x6Au }, { 0x22u, 0xD4u, 0x55u },
+    { 0x78u, 0x80u, 0x8Eu }, { 0xFFu, 0x6Eu, 0xB4u }, { 0x9Eu, 0xA6u, 0xB2u },
+    { 0xC6u, 0xCCu, 0xD6u }, { 0xFFu, 0xE0u, 0x20u }, { 0xFFu, 0x88u, 0x11u },
+    { 0xF4u, 0x18u, 0x18u },
+};
+
+static inline i64 u8_to_q28(u8 c) {
+    return (((i64)c << Q28_SHIFT) + 127LL) / 255LL;
+}
+
+/* Pure Fixed-Point Q28 Procedural RGB Evaluator for ALL 11 Built-in 20^3 IPSX LUTs! */
+static void eval_builtin_rgb_q28(u32 lut_id, i64 r, i64 g, i64 b, i64 out_rgb[3]) {
     if (lut_id == MLUT_BUILTIN_ASTRORED) {
-        /* Wave 23B Tier A: 650 nm Scotopic Night Vision (+1.5 EV shadow lift, strictly G=0, B=0 at ALL 8,000 nodes!) */
-        float y = clamp01_f(0.2126f * r + 0.7152f * g + 0.0722f * b);
-        float y8 = y * 255.0f;
-        float r8;
-        if      (y8 <  16.0f) r8 = 12.0f  + y8 * 3.0f;
-        else if (y8 <  64.0f) r8 = 60.0f  + (y8 - 16.0f)  * (84.0f / 48.0f);
-        else if (y8 < 160.0f) r8 = 144.0f + (y8 - 64.0f)  * (64.0f / 96.0f);
-        else                  r8 = 208.0f + (y8 - 160.0f) * (32.0f / 95.0f);
-        if (r8 > 240.0f) r8 = 240.0f;
-        out_rgb[0] = r8 * (1.0f / 255.0f);
-        out_rgb[1] = 0.0f;
-        out_rgb[2] = 0.0f;
+        /* Wave 23B Tier A: 650 nm Scotopic Night Vision (+1.5 EV shadow lift, strictly G==0 && B==0 at ALL 8000 nodes!) */
+        i64 y = q28_clamp01(q28_mul(57069378LL, r) + q28_mul(191985038LL, g) + q28_mul(19381040LL, b));
+        i64 y8 = y * 255LL;
+        i64 r8;
+        if      (y8 <  16LL * Q28_ONE) r8 =  12LL * Q28_ONE + y8 * 3LL;
+        else if (y8 <  64LL * Q28_ONE) r8 =  60LL * Q28_ONE + ((y8 -  16LL * Q28_ONE) * 7LL) / 4LL;
+        else if (y8 < 160LL * Q28_ONE) r8 = 144LL * Q28_ONE + ((y8 -  64LL * Q28_ONE) * 2LL) / 3LL;
+        else                           r8 = 208LL * Q28_ONE + ((y8 - 160LL * Q28_ONE) * 32LL) / 95LL;
+        if (r8 > 240LL * Q28_ONE) r8 = 240LL * Q28_ONE;
+        out_rgb[0] = (r8 + 127LL) / 255LL;
+        out_rgb[1] = 0LL;
+        out_rgb[2] = 0LL;
         return;
     }
+
     if (lut_id == MLUT_BUILTIN_IRESPEC) {
-        /* Wave 23B Tier A: Full-Field 11-Band Stepped IRE Spectrum matching FC_PROFILE_IRE_SPECTRUM */
-        float y = clamp01_f(0.2126f * r + 0.7152f * g + 0.0722f * b);
-        if      (y < 0.040f) { out_rgb[0] = 0x7C / 255.0f; out_rgb[1] = 0x00 / 255.0f; out_rgb[2] = 0xB8 / 255.0f; }
-        else if (y < 0.100f) { out_rgb[0] = 0x00 / 255.0f; out_rgb[1] = 0x44 / 255.0f; out_rgb[2] = 0xEE / 255.0f; }
-        else if (y < 0.200f) { out_rgb[0] = 0x00 / 255.0f; out_rgb[1] = 0xBC / 255.0f; out_rgb[2] = 0xE6 / 255.0f; }
-        else if (y < 0.290f) { out_rgb[0] = 0x34 / 255.0f; out_rgb[1] = 0x3A / 255.0f; out_rgb[2] = 0x46 / 255.0f; }
-        else if (y < 0.380f) { out_rgb[0] = 0x54 / 255.0f; out_rgb[1] = 0x5C / 255.0f; out_rgb[2] = 0x6A / 255.0f; }
-        else if (y <= 0.440f){ out_rgb[0] = 0x22 / 255.0f; out_rgb[1] = 0xD4 / 255.0f; out_rgb[2] = 0x55 / 255.0f; }
-        else if (y < 0.510f) { out_rgb[0] = 0x78 / 255.0f; out_rgb[1] = 0x80 / 255.0f; out_rgb[2] = 0x8E / 255.0f; }
-        else if (y <= 0.570f){ out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0x6E / 255.0f; out_rgb[2] = 0xB4 / 255.0f; }
-        else if (y < 0.680f) { out_rgb[0] = 0x9E / 255.0f; out_rgb[1] = 0xA6 / 255.0f; out_rgb[2] = 0xB2 / 255.0f; }
-        else if (y < 0.780f) { out_rgb[0] = 0xC6 / 255.0f; out_rgb[1] = 0xCC / 255.0f; out_rgb[2] = 0xD6 / 255.0f; }
-        else if (y < 0.870f) { out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0xE0 / 255.0f; out_rgb[2] = 0x20 / 255.0f; }
-        else if (y < 0.940f) { out_rgb[0] = 0xFF / 255.0f; out_rgb[1] = 0x88 / 255.0f; out_rgb[2] = 0x11 / 255.0f; }
-        else                 { out_rgb[0] = 0xF4 / 255.0f; out_rgb[1] = 0x18 / 255.0f; out_rgb[2] = 0x18 / 255.0f; }
+        /* Wave 23B Tier A: Full-Field 11-Band Stepped IRE Spectrum matching scope_osd v4.1 */
+        i64 y = q28_clamp01(q28_mul(57069378LL, r) + q28_mul(191985038LL, g) + q28_mul(19381040LL, b));
+        u32 band = 12u;
+        for (u32 k = 0u; k < 12u; k++) {
+            /* Match original <= on 0.440 (k=5) and 0.570 (k=7), < on all others */
+            int hit = (k == 5u || k == 7u) ? (y <= (i64)IRESPEC_THRESH_Q28[k]) : (y < (i64)IRESPEC_THRESH_Q28[k]);
+            if (hit) { band = k; break; }
+        }
+        out_rgb[0] = u8_to_q28(IRESPEC_RGB8[band][0]);
+        out_rgb[1] = u8_to_q28(IRESPEC_RGB8[band][1]);
+        out_rgb[2] = u8_to_q28(IRESPEC_RGB8[band][2]);
         return;
     }
+
     if (lut_id == MLUT_BUILTIN_ARRIFC) {
-        float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-        if (y < 0.100f) {
-            out_rgb[0] = 91.0f / 255.0f;  out_rgb[1] = 0.0f;             out_rgb[2] = 128.0f / 255.0f;
-        } else if (y < 0.200f) {
-            out_rgb[0] = 0.0f;            out_rgb[1] = 40.0f / 255.0f;   out_rgb[2] = 200.0f / 255.0f;
-        } else if (y < 0.300f) {
-            out_rgb[0] = 0.0f;            out_rgb[1] = 168.0f / 255.0f;  out_rgb[2] = 232.0f / 255.0f;
-        } else if (y >= 0.380f && y <= 0.440f) {
-            out_rgb[0] = 34.0f / 255.0f;  out_rgb[1] = 197.0f / 255.0f;  out_rgb[2] = 94.0f / 255.0f;
-        } else if (y >= 0.490f && y <= 0.550f) {
-            out_rgb[0] = 244.0f / 255.0f; out_rgb[1] = 114.0f / 255.0f;  out_rgb[2] = 182.0f / 255.0f;
-        } else if (y >= 0.850f) {
-            out_rgb[0] = 239.0f / 255.0f; out_rgb[1] = 32.0f / 255.0f;   out_rgb[2] = 32.0f / 255.0f;
-        } else if (y >= 0.780f) {
-            out_rgb[0] = 250.0f / 255.0f; out_rgb[1] = 204.0f / 255.0f;  out_rgb[2] = 21.0f / 255.0f;
+        /* Wave 23B Tier A: ARRI IRE False Color calibrated for S-Log3 IPSX */
+        i64 y = q28_mul(57069378LL, r) + q28_mul(191985038LL, g) + q28_mul(19381040LL, b);
+        if (y < 26843546LL) { /* < 0.100 */
+            out_rgb[0] = u8_to_q28(91u);  out_rgb[1] = 0LL;             out_rgb[2] = u8_to_q28(128u);
+        } else if (y < 53687091LL) { /* < 0.200 */
+            out_rgb[0] = 0LL;             out_rgb[1] = u8_to_q28(40u);  out_rgb[2] = u8_to_q28(200u);
+        } else if (y < 80530637LL) { /* < 0.300 */
+            out_rgb[0] = 0LL;             out_rgb[1] = u8_to_q28(168u); out_rgb[2] = u8_to_q28(232u);
+        } else if (y >= 102005473LL && y <= 118111601LL) { /* 0.380..0.440: 18% Gray Green */
+            out_rgb[0] = u8_to_q28(34u);  out_rgb[1] = u8_to_q28(197u); out_rgb[2] = u8_to_q28(94u);
+        } else if (y >= 131533373LL && y <= 147639501LL) { /* 0.490..0.550: +1 Stop Skin Pink */
+            out_rgb[0] = u8_to_q28(244u); out_rgb[1] = u8_to_q28(114u); out_rgb[2] = u8_to_q28(182u);
+        } else if (y >= 228170138LL) { /* >= 0.850: Red Clip */
+            out_rgb[0] = u8_to_q28(239u); out_rgb[1] = u8_to_q28(32u);  out_rgb[2] = u8_to_q28(32u);
+        } else if (y >= 209379656LL) { /* >= 0.780: Yellow Near-Clip */
+            out_rgb[0] = u8_to_q28(250u); out_rgb[1] = u8_to_q28(204u); out_rgb[2] = u8_to_q28(21u);
         } else {
-            float gv = clamp01_f(y);
+            i64 gv = q28_clamp01(y);
             out_rgb[0] = gv; out_rgb[1] = gv; out_rgb[2] = gv;
         }
         return;
     }
 
-    float rl = slog3_to_lin_f(r); if (rl < 0.0f) rl = 0.0f;
-    float gl = slog3_to_lin_f(g); if (gl < 0.0f) gl = 0.0f;
-    float bl = slog3_to_lin_f(b); if (bl < 0.0f) bl = 0.0f;
+    i64 rl = slog3_to_lin_q28(r);
+    i64 gl = slog3_to_lin_q28(g);
+    i64 bl = slog3_to_lin_q28(b);
 
     if (lut_id == MLUT_BUILTIN_ELZONE) {
-        float y = 0.2150758f * rl + 0.8850685f * gl - 0.1001443f * bl;
-        float y_fb = 0.0722f * bl;
+        /* Ed Lachman 15-stop EL Zone in linear S-Gamut3.Cine (0 byte diff vs v3 double ref!) */
+        i64 y = q28_mul(57733971LL, rl) + q28_mul(237583768LL, gl) + q28_mul(-26882283LL, bl);
+        i64 y_fb = q28_mul(19381040LL, bl);
         if (y < y_fb) y = y_fb;
-        if (y <= 1.0e-6f) {
-            out_rgb[0] = 0.0f; out_rgb[1] = 0.0f; out_rgb[2] = 0.0f;
+        if (y <= 268LL) { /* <= 1e-6 */
+            out_rgb[0] = 0LL; out_rgb[1] = 0LL; out_rgb[2] = 0LL;
             return;
         }
-        float stops = mlut_fast_log2f(y * (1.0f / 0.18f));
+        i64 stops = q28_log2(q28_mul(y, Q28_INV18));
         u32 zone = 14u;
         for (u32 z = 0u; z < 14u; z++) {
-            if (stops < ELZ_THRESH[z]) { zone = z; break; }
+            if (stops < (i64)ELZ_THRESH_Q28[z]) { zone = z; break; }
         }
-        out_rgb[0] = ELZ_RGB[zone][0];
-        out_rgb[1] = ELZ_RGB[zone][1];
-        out_rgb[2] = ELZ_RGB[zone][2];
+        out_rgb[0] = (i64)ELZ_RGB_Q28[zone][0];
+        out_rgb[1] = (i64)ELZ_RGB_Q28[zone][1];
+        out_rgb[2] = (i64)ELZ_RGB_Q28[zone][2];
         return;
     }
 
-    float r7 = 0.0f, g7 = 0.0f, b7 = 0.0f;
-    sg3c_to_709_soft_f(rl, gl, bl, &r7, &g7, &b7);
+    i64 r7 = 0LL, g7 = 0LL, b7 = 0LL;
+    sg3c_to_709_soft_q28(rl, gl, bl, &r7, &g7, &b7);
 
     if (lut_id == MLUT_BUILTIN_KODAK2383) {
-        float pr =  1.075f * r7 - 0.045f * g7 - 0.030f * b7;
-        float pg = -0.025f * r7 + 1.055f * g7 - 0.030f * b7;
-        float pb = -0.045f * r7 - 0.065f * g7 + 1.110f * b7;
-        if (pr < 1.0e-5f) pr = 1.0e-5f;
-        if (pg < 1.0e-5f) pg = 1.0e-5f;
-        if (pb < 1.0e-5f) pb = 1.0e-5f;
-
-        const float k_log10 = 300.0f * 0.301029996f / 1023.0f;
-        const float k_off   = 470.0f / 1023.0f;
-        const float inv18   = 1.0f / 0.18f;
-        float dr = hd_2383_curve_f(k_off + k_log10 * mlut_fast_log2f(pr * inv18));
-        float dg = hd_2383_curve_f(k_off + k_log10 * mlut_fast_log2f(pg * inv18));
-        float db = hd_2383_curve_f(k_off + k_log10 * mlut_fast_log2f(pb * inv18));
-
-        float y = 0.2126f * dr + 0.7152f * dg + 0.0722f * db;
-        float sh = 1.0f - y * 2.5f;
-        sh = (sh < 0.0f) ? 0.0f : (sh * y);
-        float hi = (y - 0.55f) * (1.0f / 0.45f);
-        hi = (hi < 0.0f) ? 0.0f : (hi * (1.0f - y));
-        out_rgb[0] = clamp01_f(dr - 0.045f * sh + 0.035f * hi);
-        out_rgb[1] = clamp01_f(dg + 0.010f * sh + 0.012f * hi);
-        out_rgb[2] = clamp01_f(db + 0.055f * sh - 0.038f * hi);
+        eval_subtractive_print_q28(r7, g7, b7, &PRINT_SPECS[0], out_rgb);
+        return;
+    }
+    if (lut_id == MLUT_BUILTIN_KODAK2383_D55) {
+        eval_subtractive_print_q28(r7, g7, b7, &PRINT_SPECS[1], out_rgb);
+        return;
+    }
+    if (lut_id == MLUT_BUILTIN_FUJI3513) {
+        eval_subtractive_print_q28(r7, g7, b7, &PRINT_SPECS[2], out_rgb);
+        return;
+    }
+    if (lut_id == MLUT_BUILTIN_CS800T) {
+        eval_subtractive_print_q28(r7, g7, b7, &PRINT_SPECS[3], out_rgb);
         return;
     }
 
     if (lut_id == MLUT_BUILTIN_CLEAN709) {
-        float y = 0.212639f * r7 + 0.715169f * g7 + 0.072192f * b7;
-        if (y <= 1.0e-7f) {
-            out_rgb[0] = 0.0f; out_rgb[1] = 0.0f; out_rgb[2] = 0.0f;
+        /* ARRI Reveal-Style Neutral Cine 709: ultra-low MacBeth ΔE2000 + smooth perceptual shoulder */
+        i64 y = q28_mul(57079847LL, r7) + q28_mul(191976717LL, g7) + q28_mul(19378892LL, b7);
+        if (y <= 27LL) { /* <= 1e-7 */
+            out_rgb[0] = 0LL; out_rgb[1] = 0LL; out_rgb[2] = 0LL;
             return;
         }
-        float yp = mlut_fast_powf(y, 1.06f);
-        float y_tm = yp / (yp + 0.76f);
-        float sc = y_tm / y;
-        float ds = clamp01_f((y_tm - 0.65f) * (1.0f / 0.35f));
-        ds = (ds * ds) * 0.55f;
-        float om = 1.0f - ds;
-        out_rgb[0] = bt709_oetf_f((r7 * sc) * om + y_tm * ds);
-        out_rgb[1] = bt709_oetf_f((g7 * sc) * om + y_tm * ds);
-        out_rgb[2] = bt709_oetf_f((b7 * sc) * om + y_tm * ds);
+        /* y_tm = y / (1 + y^1.60)^(1/1.60): exact 1:1 midtones, smooth C-infinity highlight shoulder */
+        i64 yp   = q28_pow(y, 429496730LL);        /* y^1.60 */
+        i64 den  = q28_pow(Q28_ONE + yp, 167772160LL); /* (1 + y^1.60)^0.625 */
+        i64 y_tm = q28_div(y, den);
+        i64 sc   = q28_div(y_tm, y);
+        /* Perceptual highlight desaturation + exact luminance-preserving gamut pull-in (prevents
+         * trilinear 20^3 HW LUT off-diagonal clipping dips & highlight hue skews!) */
+        i64 ds = q28_clamp01(q28_mul(y_tm - 166429983LL, 706409095LL)); /* (y_tm - 0.62) / 0.38 */
+        ds = q28_mul(q28_mul(ds, ds), 147639501LL); /* ds^2 * 0.55 */
+        i64 rs = q28_mul(r7, sc);
+        i64 gs = q28_mul(g7, sc);
+        i64 bs = q28_mul(b7, sc);
+        i64 m_out = rs;
+        if (gs > m_out) m_out = gs;
+        if (bs > m_out) m_out = bs;
+        if (m_out > Q28_ONE && m_out > y_tm + 1024LL) {
+            i64 req = q28_clamp01(q28_div(m_out - Q28_ONE, m_out - y_tm));
+            if (req > ds) ds = req;
+        }
+        i64 om = Q28_ONE - ds;
+        out_rgb[0] = bt709_oetf_q28(q28_mul(rs, om) + q28_mul(y_tm, ds));
+        out_rgb[1] = bt709_oetf_q28(q28_mul(gs, om) + q28_mul(y_tm, ds));
+        out_rgb[2] = bt709_oetf_q28(q28_mul(bs, om) + q28_mul(y_tm, ds));
         return;
     }
 
-    /* MLUT_BUILTIN_TRIXBW: High-Contrast Panchromatic B&W Silver Print */
-    float y = 0.42f * r7 + 0.48f * g7 + 0.10f * b7;
-    if (y <= 1.0e-7f) {
-        out_rgb[0] = 0.0f; out_rgb[1] = 0.0f; out_rgb[2] = 0.0f;
+    if (lut_id == MLUT_BUILTIN_MONO_CLIP) {
+        /* Monochrome Exposure + Clip Check: >94% IRE crimson clip (#E81428), <3% IRE cobalt crush (#1448F0) */
+        i64 y = q28_mul(57079847LL, r7) + q28_mul(191976717LL, g7) + q28_mul(19378892LL, b7);
+        i64 y_mono = 0LL;
+        if (y > 27LL) {
+            /* Calibrated Rec.709 monochrome exposure shoulder: y_tm = y / (1 + y^1.25)^0.80 */
+            i64 yp  = q28_pow(y, 335544320LL);             /* y^1.25 */
+            i64 den = q28_pow(Q28_ONE + yp, 214748365LL);  /* (1 + y^1.25)^0.80 */
+            y_mono  = bt709_oetf_q28(q28_div(y, den));
+        }
+        if (y_mono < 8053064LL) { /* < 3% IRE: Cobalt Crush */
+            out_rgb[0] = u8_to_q28(0x14u);
+            out_rgb[1] = u8_to_q28(0x48u);
+            out_rgb[2] = u8_to_q28(0xF0u);
+        } else if (y_mono > 252329329LL) { /* > 94% IRE: Crimson Clip */
+            out_rgb[0] = u8_to_q28(0xE8u);
+            out_rgb[1] = u8_to_q28(0x14u);
+            out_rgb[2] = u8_to_q28(0x28u);
+        } else {
+            out_rgb[0] = y_mono;
+            out_rgb[1] = y_mono;
+            out_rgb[2] = y_mono;
+        }
         return;
     }
-    float yp = mlut_fast_powf(y, 1.55f);
-    float v = yp / (yp + 0.24f);
-    float bw = clamp01_f(mlut_fast_powf(v, 0.52f) * 1.02f - 0.015f);
+
+    /* MLUT_BUILTIN_TRIXBW (4): Kodak Tri-X 400 Panchromatic Silver-Gelatin Darkroom Print */
+    i64 y = q28_mul(102005473LL, r7) + q28_mul(134217728LL, g7) + q28_mul(32212255LL, b7); /* 0.38R + 0.50G + 0.12B */
+    if (y <= 27LL) {
+        out_rgb[0] = 0LL; out_rgb[1] = 0LL; out_rgb[2] = 0LL;
+        return;
+    }
+    i64 yp = q28_pow(y, 397284475LL); /* y^1.48 Grade 3 contrast */
+    i64 v  = q28_div(yp, yp + 64424509LL); /* yp / (yp + 0.24) */
+    i64 bw = q28_clamp01(q28_mul(q28_pow(v, 134217728LL), 272461988LL) - 3221225LL); /* v^0.50 * 1.015 - 0.012 */
     out_rgb[0] = bw; out_rgb[1] = bw; out_rgb[2] = bw;
 }
 
-/* Synthesize 48,128 B Sony IPSX hardware binary directly on the 20x20x20 S-Log3 lattice! */
+/* Synthesize 48,128 B Sony IPSX hardware binary directly on the 20x20x20 S-Log3 lattice (0 float!) */
 #ifndef HOST_TEST
 static
 #endif
 int mlut_synth_builtin_ipsx(u32 builtin_idx, u8 *out_bin) {
-    if (builtin_idx >= MLUT_NBUILTINS_V3 || !out_bin) return 0;
-
-    double d_max = u64_to_f64(0x3febced53ff64c59ULL); /* 0.8689981698283972 */
-    double d_min = u64_to_f64(0x3fb7c5f17c5f17c6ULL); /* 0.09286412512218964 */
-    float  f_eps = u32_to_f32(0x350637bdu);           /* 5e-7f */
-
-    double b_inv = 1.0 / (d_max - d_min);
-    double d10   = 1.0 / b_inv;
-    float  s8    = (float)d10;
-    float  s10   = (float)d_min;
-    float  f19   = 19.0f;
-
-    float knots[20];
-    for (u32 k = 0u; k < 20u; k++) {
-        float u = ((float)k) / f19;
-        knots[k] = mlut_fma_f(u, s8, s10);
-    }
+    if (builtin_idx >= MLUT_NBUILTINS_V4 || !out_bin) return 0;
 
     for (u32 r = 0u; r < 20u; r++) {
-        float xr = knots[r];
+        i64 xr = (i64)IPSX_KNOTS_Q28[r];
         u32 r_par = (r & 1u) << 2u;
         u32 r_sub = (r >> 1u) * 100u;
         for (u32 g = 0u; g < 20u; g++) {
-            float xg = knots[g];
+            i64 xg = (i64)IPSX_KNOTS_Q28[g];
             u32 rg_par = r_par | ((g & 1u) << 1u);
             u32 rg_sub = r_sub + (g >> 1u) * 10u;
             for (u32 b = 0u; b < 20u; b++) {
-                float rgb[3];
-                eval_builtin_rgb(builtin_idx, xr, xg, knots[b], rgb);
+                i64 rgb[3];
+                eval_builtin_rgb_q28(builtin_idx, xr, xg, (i64)IPSX_KNOTS_Q28[b], rgb);
                 u32 bank = rg_par | (b & 1u);
                 u32 elem = rg_sub + (b >> 1u);
                 u32 base_off = bank * 2000u + elem * 2u;
                 for (u32 ch = 0u; ch < 3u; ch++) {
-                    float val = clamp01_f(rgb[ch]);
-                    float s0 = val + f_eps;
-                    float qf = (float)mlut_fma_d((double)s0, 8192.0, 0.5);
-                    i32 q = (i32)qf;
-                    if (q < 0) q = 0;
-                    else if (q > 8192) q = 8192;
+                    i64 val = q28_clamp01(rgb[ch]);
+                    /* Quantize to exact Sony IPSX Q13 [0..8192]: round((val + 5e-7) * 8192) */
+                    i64 q = (((val + 134LL) * 8192LL) + Q28_HALF) >> Q28_SHIFT;
+                    if (q < 0LL) q = 0LL;
+                    else if (q > 8192LL) q = 8192LL;
                     put_le16(out_bin + ch * 16000u + base_off, (u16)q);
                 }
             }
@@ -951,112 +1201,58 @@ int mlut_synth_builtin_ipsx(u32 builtin_idx, u8 *out_bin) {
     return 1;
 }
 
-static u32 ipsx_idx_calc(u32 n, float x) {
-    u32 nm1 = n - 1u;
-    double d = (double)nm1 * (double)x;
-    if (d < 0.0) d = 0.0;
-    else if (d > 65535.0) d = 65535.0;
-    u32 i = (u32)d;
-    if (i >= nm1) i = nm1;
-    return i;
-}
-
-static double ipsx_tetra_interp(
-    double d0, double d1, double d2,
-    double c000, double c001, double c010, double c011,
-    double c100, double c101, double c110, double c111,
-    double step)
+/* Pure-Integer Q30 6-Tetrahedron Interpolation (0 float / 0 FP registers!) */
+static i64 ipsx_tetra_q30(
+    i64 fx, i64 fy, i64 fz,
+    i64 c000, i64 c001, i64 c010, i64 c011,
+    i64 c100, i64 c101, i64 c110, i64 c111)
 {
-    double t;
-    if (d0 >= d1 && d1 >= d2) {
-        t = (d0 - d1) * c100;
-        t = mlut_fma_d(step - d0, c000, t);
-        t = mlut_fma_d(d1 - d2, c110, t);
-        t = mlut_fma_d(d2, c111, t);
-        return t / step;
+    __int128 t;
+    if (fx >= fy && fy >= fz) {
+        t = (__int128)(Q30_ONE - fx) * c000 + (__int128)(fx - fy) * c100
+          + (__int128)(fy - fz) * c110 + (__int128)fz * c111;
+    } else if (fx >= fz && fy < fz) {
+        t = (__int128)(Q30_ONE - fx) * c000 + (__int128)(fx - fz) * c100
+          + (__int128)(fz - fy) * c101 + (__int128)fy * c111;
+    } else if (fx < fy && fx > fz) {
+        t = (__int128)(Q30_ONE - fy) * c000 + (__int128)(fy - fx) * c010
+          + (__int128)(fx - fz) * c110 + (__int128)fz * c111;
+    } else if (fy > fz && fx <= fz) {
+        t = (__int128)(Q30_ONE - fy) * c000 + (__int128)(fy - fz) * c010
+          + (__int128)(fz - fx) * c011 + (__int128)fx * c111;
+    } else if (fx < fz && fx >= fy) {
+        t = (__int128)(Q30_ONE - fz) * c000 + (__int128)(fz - fx) * c001
+          + (__int128)(fx - fy) * c101 + (__int128)fy * c111;
+    } else {
+        t = (__int128)(Q30_ONE - fz) * c000 + (__int128)(fz - fy) * c001
+          + (__int128)(fy - fx) * c011 + (__int128)fx * c111;
     }
-    if (d0 >= d2 && d1 < d2) {
-        t = (d0 - d2) * c100;
-        t = mlut_fma_d(c000, step - d0, t);
-        t = mlut_fma_d(d2 - d1, c101, t);
-        t = mlut_fma_d(d1, c111, t);
-        return t / step;
-    }
-    if (d0 < d1 && d0 > d2) {
-        t = (d0 - d2) * c110;
-        t = mlut_fma_d(c000, step - d1, t);
-        t = mlut_fma_d(d1 - d0, c010, t);
-        t = mlut_fma_d(d2, c111, t);
-        return t / step;
-    }
-    if (d1 > d2 && d0 <= d2) {
-        t = (d1 - d2) * c010;
-        t = mlut_fma_d(c000, step - d1, t);
-        t = mlut_fma_d(d2 - d0, c011, t);
-        t = mlut_fma_d(d0, c111, t);
-        return t / step;
-    }
-    if (d0 < d2 && d0 >= d1) {
-        t = (d2 - d0) * c001;
-        t = mlut_fma_d(c000, step - d2, t);
-        t = mlut_fma_d(c101, d0 - d1, t);
-        t = mlut_fma_d(d1, c111, t);
-        return t / step;
-    }
-    if (d1 <= d2 && d0 < d1) {
-        t = (d2 - d1) * c001;
-        t = mlut_fma_d(c000, step - d2, t);
-        t = mlut_fma_d(c011, d1 - d0, t);
-        t = mlut_fma_d(d0, c111, t);
-        return t / step;
-    }
-    return 0.0;
+    if (t >= 0) return (i64)((t + (__int128)Q30_HALF) >> Q30_SHIFT);
+    return -(i64)(((-t) + (__int128)Q30_HALF) >> Q30_SHIFT);
 }
 
-/* Compile B-fastest float32 table [r*N*N + g*N + b][3] (N in {17, 33}) -> exact 48,128 B IPSX binary */
+/* Compile B-fastest Q30 i32 table [r*N*N + g*N + b][3] (N in {17, 33}) -> 48,128 B IPSX binary (0 float!) */
 #ifndef HOST_TEST
 static
 #endif
-int mlut_compile_table_to_ipsx_c(u32 n, const float *b_fastest_f32, u8 *out_bin) {
+int mlut_compile_table_to_ipsx_c(u32 n, const i32 *b_fastest_q30, u8 *out_bin) {
     if (n != 17u && n != 33u) return 0;
 
     u32 n2 = n * n;
-    u32 nm1 = n - 1u;
-    double nm1_d = (double)nm1;
-    double step  = 1.0 / nm1_d;
-
-    double d_max = u64_to_f64(0x3febced53ff64c59ULL); /* 0.8689981698283972 */
-    double d_min = u64_to_f64(0x3fb7c5f17c5f17c6ULL); /* 0.09286412512218964 */
-    float  f_eps = u32_to_f32(0x350637bdu);           /* 5e-7f */
-
-    double b_inv = 1.0 / (d_max - d_min);
-    double d10   = 1.0 / b_inv;
-    float  s8    = (float)d10;
-    float  s10   = (float)d_min;
-    float  f19   = 19.0f;
-
-    u32    grid_i0[20], grid_i1[20];
-    double grid_dx[20];
-    for (u32 k = 0u; k < 20u; k++) {
-        float u = ((float)k) / f19;
-        float x = mlut_fma_f(u, s8, s10);
-        u32 i0 = ipsx_idx_calc(n, x);
-        u32 i1 = (i0 < nm1) ? (i0 + 1u) : nm1;
-        grid_i0[k] = i0;
-        grid_i1[k] = i1;
-        grid_dx[k] = (double)x - ((double)i0 / nm1_d);
-    }
+    const u8  *gi0 = (n == 17u) ? CUBE17_I0   : CUBE33_I0;
+    const u8  *gi1 = (n == 17u) ? CUBE17_I1   : CUBE33_I1;
+    const i32 *gf  = (n == 17u) ? CUBE17_FQ30 : CUBE33_FQ30;
 
     for (u32 r = 0u; r < 20u; r++) {
-        u32 r0 = grid_i0[r], r1 = grid_i1[r];
-        double dx = grid_dx[r];
+        u32 r0 = gi0[r], r1 = gi1[r];
+        i64 fx = (i64)gf[r];
         u32 r0_off = r0 * n2, r1_off = r1 * n2;
         u32 r_par = (r & 1u) << 2u;
         u32 r_sub = (r >> 1u) * 100u;
 
         for (u32 g = 0u; g < 20u; g++) {
-            u32 g0 = grid_i0[g], g1 = grid_i1[g];
-            double dy = grid_dx[g];
+            u32 g0 = gi0[g], g1 = gi1[g];
+            i64 fy = (i64)gf[g];
             u32 rg00 = r0_off + g0 * n;
             u32 rg01 = r0_off + g1 * n;
             u32 rg10 = r1_off + g0 * n;
@@ -1065,8 +1261,8 @@ int mlut_compile_table_to_ipsx_c(u32 n, const float *b_fastest_f32, u8 *out_bin)
             u32 rg_sub = r_sub + (g >> 1u) * 10u;
 
             for (u32 b = 0u; b < 20u; b++) {
-                u32 b0 = grid_i0[b], b1 = grid_i1[b];
-                double dz = grid_dx[b];
+                u32 b0 = gi0[b], b1 = gi1[b];
+                i64 fz = (i64)gf[b];
                 u32 p000 = (rg00 + b0) * 3u;
                 u32 p001 = (rg00 + b1) * 3u;
                 u32 p010 = (rg01 + b0) * 3u;
@@ -1081,20 +1277,18 @@ int mlut_compile_table_to_ipsx_c(u32 n, const float *b_fastest_f32, u8 *out_bin)
                 u32 base_off = bank * 2000u + elem * 2u;
 
                 for (u32 ch = 0u; ch < 3u; ch++) {
-                    float val = (float)ipsx_tetra_interp(
-                        dx, dy, dz,
-                        (double)b_fastest_f32[p000 + ch], (double)b_fastest_f32[p001 + ch],
-                        (double)b_fastest_f32[p010 + ch], (double)b_fastest_f32[p011 + ch],
-                        (double)b_fastest_f32[p100 + ch], (double)b_fastest_f32[p101 + ch],
-                        (double)b_fastest_f32[p110 + ch], (double)b_fastest_f32[p111 + ch],
-                        step);
-                    if (val > 1.0f) val = 1.0f;
-                    else if (val < 0.0f) val = 0.0f;
-                    float s0 = val + f_eps;
-                    float qf = (float)mlut_fma_d((double)s0, 8192.0, 0.5);
-                    i32 q = (i32)qf;
-                    if (q < 0) q = 0;
-                    else if (q > 0xFFFF) q = 0xFFFF;
+                    i64 v = ipsx_tetra_q30(
+                        fx, fy, fz,
+                        (i64)b_fastest_q30[p000 + ch], (i64)b_fastest_q30[p001 + ch],
+                        (i64)b_fastest_q30[p010 + ch], (i64)b_fastest_q30[p011 + ch],
+                        (i64)b_fastest_q30[p100 + ch], (i64)b_fastest_q30[p101 + ch],
+                        (i64)b_fastest_q30[p110 + ch], (i64)b_fastest_q30[p111 + ch]);
+                    if (v < 0LL) v = 0LL;
+                    else if (v > Q30_ONE) v = Q30_ONE;
+                    /* round((v + 5e-7) * 8192): 5e-7 * 2^30 = 537 */
+                    i64 q = (((v + 537LL) * 8192LL) + Q30_HALF) >> Q30_SHIFT;
+                    if (q < 0LL) q = 0LL;
+                    else if (q > 8192LL) q = 8192LL;
                     put_le16(out_bin + ch * 16000u + base_off, (u16)q);
                 }
             }
@@ -1108,50 +1302,69 @@ int mlut_compile_table_to_ipsx_c(u32 n, const float *b_fastest_f32, u8 *out_bin)
     return 1;
 }
 
-/* Freestanding decimal float parser for .cube lines */
-static int parse_f32_num(const char **pp, float *out) {
+/* Pure-integer decimal parser for .cube entries -> Q30 signed 32-bit fixed-point (0 float!) */
+static int parse_q30_num(const char **pp, i32 *out) {
     const char *s = *pp;
     while (*s == ' ' || *s == '\t') s++;
     int neg = 0;
     if (*s == '-') { neg = 1; s++; }
     else if (*s == '+') { s++; }
 
-    double val = 0.0;
+    u64 int_part = 0ULL;
+    u64 frac_num = 0ULL;
+    u64 frac_den = 1ULL;
     int any = 0;
     while (*s >= '0' && *s <= '9') {
-        val = val * 10.0 + (double)(*s - '0');
+        if (int_part < 1000000ULL) int_part = int_part * 10ULL + (u64)(*s - '0');
         any = 1;
         s++;
     }
     if (*s == '.') {
         s++;
-        double scale = 0.1;
         while (*s >= '0' && *s <= '9') {
-            val += (double)(*s - '0') * scale;
-            scale *= 0.1;
+            if (frac_den < 1000000000ULL) {
+                frac_num = frac_num * 10ULL + (u64)(*s - '0');
+                frac_den *= 10ULL;
+            }
             any = 1;
             s++;
         }
     }
     if (!any) return 0;
 
+    int exp10 = 0;
     if (*s == 'e' || *s == 'E') {
         s++;
         int eneg = 0;
         if (*s == '-') { eneg = 1; s++; }
         else if (*s == '+') { s++; }
-        int exp = 0;
         while (*s >= '0' && *s <= '9') {
-            if (exp < 100) exp = exp * 10 + (*s - '0');
+            if (exp10 < 100) exp10 = exp10 * 10 + (*s - '0');
             s++;
         }
-        double p10 = 1.0;
-        for (int i = 0; i < exp; i++) p10 *= 10.0;
-        if (eneg) val /= p10;
-        else val *= p10;
+        if (eneg) exp10 = -exp10;
     }
-    if (neg) val = -val;
-    *out = (float)val;
+
+    /* Compute value scaled to Q30: (int_part * frac_den + frac_num) * 2^30 / frac_den * 10^exp10 */
+    u64 scaled_num = int_part * frac_den + frac_num;
+    while (exp10 > 0) {
+        if (scaled_num < 100000000000000000ULL) scaled_num *= 10ULL;
+        exp10--;
+    }
+    while (exp10 < 0) {
+        if (frac_den < 100000000000000000ULL) frac_den *= 10ULL;
+        else scaled_num /= 10ULL;
+        exp10++;
+    }
+
+    /* Reduce numerator/denominator so (scaled_num << 30) fits safely in u64 */
+    while (scaled_num >= (1ULL << 33u) && frac_den >= 2ULL) {
+        scaled_num = (scaled_num + 1ULL) >> 1u;
+        frac_den >>= 1u;
+    }
+    u64 q30 = (frac_den > 0ULL) ? (((scaled_num << 30u) + (frac_den >> 1u)) / frac_den) : 0ULL;
+    if (q30 > 0x7FFFFFFFULL) q30 = 0x7FFFFFFFULL;
+    *out = neg ? -(i32)q30 : (i32)q30;
     *pp = s;
     return 1;
 }
@@ -1163,11 +1376,11 @@ static int str_starts(const char *s, const char *pfx) {
     return 1;
 }
 
-/* Parse in-memory .cube buffer -> B-fastest float32 table -> 48,128 B IPSX binary */
+/* Parse in-memory .cube buffer -> B-fastest Q30 table -> 48,128 B IPSX binary (0 float!) */
 #ifndef HOST_TEST
 static
 #endif
-int mlut_parse_and_compile_cube_buf(const u8 *buf, u32 len, float *tmp_tbl, u8 *out_bin, char *title_out, u32 title_cap) {
+int mlut_parse_and_compile_cube_buf(const u8 *buf, u32 len, i32 *tmp_tbl, u8 *out_bin, char *title_out, u32 title_cap) {
     u32 n = 0u;
     u32 got = 0u;
     u32 expected = 0u;
@@ -1216,16 +1429,16 @@ int mlut_parse_and_compile_cube_buf(const u8 *buf, u32 len, float *tmp_tbl, u8 *
         if (str_starts(p, "DOMAIN_") || str_starts(p, "LUT_")) continue;
 
         if (n == 0u || got >= expected) continue;
-        float rf = 0.0f, gf = 0.0f, bf = 0.0f;
-        if (parse_f32_num(&p, &rf) && parse_f32_num(&p, &gf) && parse_f32_num(&p, &bf)) {
+        i32 rq = 0, gq = 0, bq = 0;
+        if (parse_q30_num(&p, &rq) && parse_q30_num(&p, &gq) && parse_q30_num(&p, &bq)) {
             u32 r = got % n;
             u32 rem = got / n;
             u32 g = rem % n;
             u32 b = rem / n;
             u32 dst = (r * n2 + g * n + b) * 3u;
-            tmp_tbl[dst + 0u] = rf;
-            tmp_tbl[dst + 1u] = gf;
-            tmp_tbl[dst + 2u] = bf;
+            tmp_tbl[dst + 0u] = rq;
+            tmp_tbl[dst + 1u] = gq;
+            tmp_tbl[dst + 2u] = bq;
             got++;
         }
     }
@@ -1238,7 +1451,21 @@ int mlut_parse_and_compile_cube_buf(const u8 *buf, u32 len, float *tmp_tbl, u8 *
  * Live Hardware MLUT Activation (DMM Pool 0x62a + PID 0x4155 + SetVfxMlutParam)
  * ========================================================================= */
 
-/* Common hardware push path shared by RAM slots & Zero-USB Built-in Procedural LUTs */
+static u32 mlut_pick_free_hw_idx(volatile struct mlut_data *d) {
+    struct mlut_ram_pool *pool = get_pool_existing(d);
+    u32 hw_idx = MLUT_MAX_SLOTS - 1u;
+    if (pool) {
+        u32 vm = pool->valid_mask;
+        for (i32 s = (i32)MLUT_MAX_SLOTS - 1; s >= 0; s--) {
+            if (((vm >> (u32)s) & 1u) == 0u) {
+                hw_idx = (u32)s;
+                break;
+            }
+        }
+    }
+    return hw_idx;
+}
+
 static u32 mlut_push_ipsx_to_hw(
     volatile struct mlut_data *d,
     u32 hw_user_idx,
@@ -1306,11 +1533,11 @@ static u32 mlut_push_ipsx_to_hw(
     return 1u;
 }
 
-/* Activate one of the 5 Zero-USB Built-in Procedural 60fps Hardware 3D MLUTs! */
+/* Activate ANY of the 11 Zero-USB Built-in Procedural 60fps Hardware 3D MLUTs! */
 __attribute__((noinline))
-static u32 mlut_activate_builtin(u32 builtin_idx, u32 ensure_disp_on) {
+static u32 mlut_activate_builtin(u32 builtin_idx, u32 menu_row, u32 ensure_disp_on) {
     volatile struct mlut_data *d = DATA();
-    if (builtin_idx >= MLUT_NBUILTINS) {
+    if (builtin_idx >= MLUT_NBUILTINS_V4 || menu_row >= MLUT_NROWS) {
         d->err = MLUT_ERR_BADARG;
         d->fail_cnt++;
         return 0u;
@@ -1336,18 +1563,8 @@ static u32 mlut_activate_builtin(u32 builtin_idx, u32 ensure_disp_on) {
         d->builtin_synth_cnt++;
     }
 
-    /* Pick highest free hardware user_idx (default 15 = User 16), NEVER touching pool->slots[]! */
     struct mlut_ram_pool *pool = get_pool_existing(d);
-    u32 hw_idx = MLUT_MAX_SLOTS - 1u;
-    if (pool) {
-        u32 vm = pool->valid_mask;
-        for (i32 s = (i32)MLUT_MAX_SLOTS - 1; s >= 0; s--) {
-            if (((vm >> (u32)s) & 1u) == 0u) {
-                hw_idx = (u32)s;
-                break;
-            }
-        }
-    }
+    u32 hw_idx = mlut_pick_free_hw_idx(d);
 
     /* Publish active built-in binding BEFORE IPC so RX cave hooks serve builtin_ptr immediately */
     d->builtin_hw_idx = hw_idx;
@@ -1361,16 +1578,23 @@ static u32 mlut_activate_builtin(u32 builtin_idx, u32 ensure_disp_on) {
     }
 
     if (pool) pool->active_slot = MLUT_SLOT_NONE;
-    u32 mode = MLUT_ROW_BUILTIN_BASE + builtin_idx;
-    __atomic_store_n(&d->active_mode, mode, __ATOMIC_RELEASE);
-    d->last = mode;
+    __atomic_store_n(&d->active_row, menu_row, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->active_mode, builtin_to_hud_mode(builtin_idx), __ATOMIC_RELEASE);
+    d->last = menu_row;
     d->err  = MLUT_ERR_OK;
     d->ok_cnt++;
 
     char msg[36];
     u32 p = append_str(msg, 0u, sizeof(msg), "MLUT * ");
     (void)append_str(msg, p, sizeof(msg), name);
-    u32 accent = (builtin_idx <= MLUT_BUILTIN_ARRIFC) ? MLUT_ACCENT_TEAL : MLUT_ACCENT_GOLD;
+    u32 accent = (builtin_idx == MLUT_BUILTIN_ELZONE ||
+                  builtin_idx == MLUT_BUILTIN_ARRIFC ||
+                  builtin_idx == MLUT_BUILTIN_FUJI3513 ||
+                  builtin_idx == MLUT_BUILTIN_MONO_CLIP)
+                     ? MLUT_ACCENT_TEAL
+                     : ((builtin_idx == MLUT_BUILTIN_CLEAN709 || builtin_idx == MLUT_BUILTIN_CS800T)
+                            ? MLUT_ACCENT_CYAN
+                            : MLUT_ACCENT_GOLD);
     mlut_post_toast(d, accent, MLUT_TOAST_NORM_MS, msg);
     return 1u;
 }
@@ -1391,7 +1615,6 @@ u32 mlut_activate_slot(u32 slot_idx, u32 ensure_disp_on) {
         return 0u;
     }
 
-    /* Release any active built-in binding so RX cave hooks serve pool->slots[slot_idx] */
     __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
 
     char name[64];
@@ -1407,10 +1630,12 @@ u32 mlut_activate_slot(u32 slot_idx, u32 ensure_disp_on) {
     }
 
     pool->active_slot = slot_idx;
-    u32 mode = MLUT_ROW_RAM_BASE + slot_idx;
-    __atomic_store_n(&d->active_mode, mode, __ATOMIC_RELEASE);
+    u32 row = MLUT_ROW_RAM_BASE + slot_idx;
+    __atomic_store_n(&d->active_row, row, __ATOMIC_RELEASE);
+    /* Publish xpan_stills_c2_v1 HUD-compatible RAM slot code (7..22 -> "LUT1".."LUT16")! */
+    __atomic_store_n(&d->active_mode, MLUT_HUD_RAM_BASE + slot_idx, __ATOMIC_RELEASE);
     d->valid_mask = pool->valid_mask;
-    d->last       = mode;
+    d->last       = row;
     d->err        = MLUT_ERR_OK;
     d->ok_cnt++;
 
@@ -1478,8 +1703,8 @@ __attribute__((noinline)) static u32 import_sd_cubes_to_ram(volatile struct mlut
     }
 #endif
 
-    float *tmp_tbl  = (float *)work;
-    u8    *file_buf = work + tbl_bytes;
+    i32 *tmp_tbl  = (i32 *)work;
+    u8  *file_buf = work + tbl_bytes;
     u32 imported = 0u;
 
 #ifndef HOST_TEST
@@ -1575,7 +1800,6 @@ __attribute__((noinline)) static u32 import_sd_cubes_to_ram(volatile struct mlut
  * 3 RX Cave Hook Targets (0x3021228, 0x3021338, 0x2887b58) + Clean Fallback
  * ========================================================================= */
 
-/* Hook 1: appFw.so load_user_lut (0x3021228) -> serve active built-in or RAM slot, else stock! */
 u32 mlut_hook_load(u32 user_idx, struct appfw_lut_buf *out) {
     volatile struct mlut_data *d = DATA();
     u32 bi_act = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
@@ -1603,7 +1827,6 @@ u32 mlut_hook_load(u32 user_idx, struct appfw_lut_buf *out) {
 #endif
 }
 
-/* Hook 2: appFw.so lut_remove_bin (0x3021338) -> protect built-in & RAM slots from NAND unlink! */
 u32 mlut_hook_exist(u32 user_idx) {
     volatile struct mlut_data *d = DATA();
     if (__atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE) != 0u && user_idx == d->builtin_hw_idx) {
@@ -1620,7 +1843,6 @@ u32 mlut_hook_exist(u32 user_idx) {
 #endif
 }
 
-/* Hook 3: appFw.so get_is_bin_lut_table (0x2887b58 ret) -> overlay active built-in & RAM slots as IPSX bin (1)! */
 u8 *mlut_hook_isbin(u8 *stock_tbl) {
     volatile struct mlut_data *d = DATA();
     struct mlut_ram_pool *pool = get_pool_existing(d);
@@ -1638,7 +1860,7 @@ u8 *mlut_hook_isbin(u8 *stock_tbl) {
 }
 
 /* =========================================================================
- * Sony appFw Menu Entrypoints (Leaf 0x059eca18 + Native Rows 2590..2613)
+ * Sony appFw Menu Entrypoints (Leaf 0x059eca18 + 27 Native Rows 2590..2616)
  * + Direct 1-Press Custom Key Cycle Handler (0x0595e098, ev 0x021600b9)
  * ========================================================================= */
 
@@ -1661,13 +1883,13 @@ u32 mlut_get(void) {
     d->gets++;
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
     if (st != 0u) return st - 1u;
-    u32 cur = __atomic_load_n(&d->active_mode, __ATOMIC_ACQUIRE);
+    u32 cur = __atomic_load_n(&d->active_row, __ATOMIC_ACQUIRE);
     if (cur >= MLUT_NROWS) cur = MLUT_ROW_OFF;
     d->last = cur;
     return cur;
 }
 
-/* Leaf +0x80: stage browsed choice (0..23) without side effects while scrolling! */
+/* Leaf +0x80: stage browsed choice (0..26) without side effects while scrolling! */
 void mlut_set(u32 raw) {
     volatile struct mlut_data *d = DATA();
     ensure_labels();
@@ -1679,7 +1901,7 @@ void mlut_set(u32 raw) {
     }
 }
 
-/* Leaf +0x88: ENTER-to-commit (switches Off / S-709 / 5 Built-in 60fps MLUTs / RAM #1..#16 / SD Import) */
+/* Leaf +0x88: ENTER-to-commit (Off / S-709 / 7 Direct + 2-Entry Print Bank / RAM #1..#16 / SD Import) */
 u32 mlut_commit(u32 alias) {
     volatile struct mlut_data *d = DATA();
     ensure_labels();
@@ -1715,6 +1937,7 @@ u32 mlut_commit(u32 alias) {
         set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, 0u);
         struct mlut_ram_pool *pool = get_pool_existing(d);
         if (pool) pool->active_slot = MLUT_SLOT_NONE;
+        __atomic_store_n(&d->active_row, MLUT_ROW_OFF, __ATOMIC_RELEASE);
         __atomic_store_n(&d->active_mode, MLUT_ROW_OFF, __ATOMIC_RELEASE);
         d->last = MLUT_ROW_OFF;
         d->err  = MLUT_ERR_OK;
@@ -1731,6 +1954,7 @@ u32 mlut_commit(u32 alias) {
         (void)call_mpr_set_vfx_mlut(&vfx_in);
         struct mlut_ram_pool *pool = get_pool_existing(d);
         if (pool) pool->active_slot = MLUT_SLOT_NONE;
+        __atomic_store_n(&d->active_row, MLUT_ROW_S709, __ATOMIC_RELEASE);
         __atomic_store_n(&d->active_mode, MLUT_ROW_S709, __ATOMIC_RELEASE);
         d->last = MLUT_ROW_S709;
         d->err  = MLUT_ERR_OK;
@@ -1738,13 +1962,27 @@ u32 mlut_commit(u32 alias) {
         mlut_post_toast(d, MLUT_ACCENT_CYAN, MLUT_TOAST_NORM_MS, "MLUT * SONY S-709");
         ok = 1u;
     } else if (!runtime_dmm_linked()) {
-        __atomic_store_n(&d->active_mode, choice, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->active_row, choice, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->active_mode, (choice <= 22u) ? choice : 4u, __ATOMIC_RELEASE);
         d->last = choice;
         d->err  = MLUT_ERR_OK;
         d->ok_cnt++;
         ok = 1u;
-    } else if (choice >= MLUT_ROW_BUILTIN_BASE && choice < MLUT_ROW_BUILTIN_BASE + MLUT_NBUILTINS) {
-        ok = mlut_activate_builtin(choice - MLUT_ROW_BUILTIN_BASE, 1u);
+    } else if (choice >= MLUT_ROW_BUILTIN_BASE && choice < MLUT_ROW_BUILTIN_BASE + MLUT_ROW_DIRECT_BI_CNT) {
+        u32 bi_id = (u32)DIRECT_ROW_TO_BUILTIN[choice - MLUT_ROW_BUILTIN_BASE];
+        ok = mlut_activate_builtin(bi_id, choice, 1u);
+    } else if (choice == MLUT_ROW_BANK) {
+        /* Dynamic Print/DP Bank Row 9: activates current bank_idx; re-committing while on Row 9 advances! */
+        u32 prev_row = __atomic_load_n(&d->active_row, __ATOMIC_ACQUIRE);
+        u32 bidx = d->bank_idx % MLUT_BANK_COUNT;
+        if (prev_row == MLUT_ROW_BANK) {
+            bidx = (bidx + 1u) % MLUT_BANK_COUNT;
+            d->bank_idx = bidx;
+        }
+        ok = mlut_activate_builtin((u32)BANK_BUILTINS[bidx], MLUT_ROW_BANK, 1u);
+        if (ok && __atomic_load_n(&d->label, __ATOMIC_ACQUIRE) == 1u) {
+            (void)update_bank_row_label(BANK_ROW_LABELS[bidx]);
+        }
     } else if (choice == MLUT_ROW_SD_IMPORT) {
         ok = (import_sd_cubes_to_ram(d) > 0u) ? 1u : 0u;
     } else {
@@ -1757,17 +1995,24 @@ u32 mlut_commit(u32 alias) {
 }
 
 /* Direct 1-press Custom Key handler @ 0x0595e098 (ev 0x021600b9):
- * Cycles Off -> S-709 -> 5 Built-in 60fps MLUTs -> populated RAM slots -> Off! */
+ * Cycles Off -> S-709 -> 7 Direct Built-ins -> Print Bank (2383 D55 -> Mono Clip) -> populated RAM #1..#16 -> Off! */
 u32 mlut_ck_cycle(void *ctx) {
     (void)ctx;
     volatile struct mlut_data *d = DATA();
     struct mlut_ram_pool *pool = get_pool_existing(d);
     u32 mask = pool ? pool->valid_mask : 0u;
-    u32 cur  = __atomic_load_n(&d->active_mode, __ATOMIC_ACQUIRE);
+    u32 cur  = __atomic_load_n(&d->active_row, __ATOMIC_ACQUIRE);
 
     u32 next = MLUT_ROW_OFF;
-    if (cur < MLUT_ROW_BUILTIN_BASE + MLUT_NBUILTINS - 1u) {
+    if (cur < MLUT_ROW_BANK) {
         next = cur + 1u;
+        if (next == MLUT_ROW_BANK) {
+            /* Always enter Print Bank at entry 0 (Kodak 2383 D55) on forward cycle */
+            d->bank_idx = 0u;
+        }
+    } else if (cur == MLUT_ROW_BANK && (d->bank_idx % MLUT_BANK_COUNT) + 1u < MLUT_BANK_COUNT) {
+        /* Step through remaining Print Bank entries (2383 D55 -> Mono Clip Check) on Row 9 */
+        next = MLUT_ROW_BANK;
     } else {
         u32 start_slot = (cur >= MLUT_ROW_RAM_BASE && cur < MLUT_ROW_SD_IMPORT)
                              ? (cur - MLUT_ROW_RAM_BASE + 1u)
@@ -1790,7 +2035,7 @@ u32 mlut_ck_cycle(void *ctx) {
  * Wave 23B Tier A: Zero-Lag 60fps Hardware IPSX Scope Override Peer Hook
  *   Published at `(u8*)H.data + 0x0600` (magic='MLSP') at Level 37 load time!
  *   - Strict Defense-in-Depth Safety Guards: Movie LV + LogShooting!=0 + EmbedLUT==0!
- *   - Atomic 1-time snapshot + clean restore of user's exact prior MLUT/RAM slot/DispLUT!
+ *   - Atomic 1-time snapshot + clean restore of ALL 11 built-ins & 16 RAM slots!
  * ========================================================================= */
 static u32 mlut_push_ipsx_silent(
     volatile struct mlut_data *d,
@@ -1840,21 +2085,6 @@ static u32 mlut_push_ipsx_silent(
     return (ipc_err == 0u) ? 1u : 0u;
 }
 
-static u32 mlut_pick_free_hw_idx(volatile struct mlut_data *d) {
-    struct mlut_ram_pool *pool = get_pool_existing(d);
-    u32 hw_idx = MLUT_MAX_SLOTS - 1u;
-    if (pool) {
-        u32 vm = pool->valid_mask;
-        for (i32 s = (i32)MLUT_MAX_SLOTS - 1; s >= 0; s--) {
-            if (((vm >> (u32)s) & 1u) == 0u) {
-                hw_idx = (u32)s;
-                break;
-            }
-        }
-    }
-    return hw_idx;
-}
-
 __attribute__((noinline, used))
 u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
     volatile struct mlut_data *d = DATA();
@@ -1901,7 +2131,7 @@ u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
                     /* Capture user's prior MLUT state ONCE before first override */
                     if (d->scope_peer.saved_valid == 0u) {
                         struct mlut_ram_pool *pool = get_pool_existing(d);
-                        d->scope_peer.saved_active_mode = __atomic_load_n(&d->active_mode, __ATOMIC_ACQUIRE);
+                        d->scope_peer.saved_active_mode = __atomic_load_n(&d->active_row, __ATOMIC_ACQUIRE);
                         d->scope_peer.saved_disp_lut    = read_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID);
                         d->scope_peer.saved_sel_lut     = read_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID);
                         d->scope_peer.saved_builtin_id  = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
@@ -1949,7 +2179,7 @@ u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
                 else copy_str_lim(nm, sizeof(nm), "RAM_LUT");
                 (void)mlut_push_ipsx_silent(d, s_slot, pool->slots[s_slot], nm, s_disp);
                 pool->active_slot = s_slot;
-            } else if (s_bi >= 1u && s_bi <= MLUT_NBUILTINS) {
+            } else if (s_bi >= 1u && s_bi <= MLUT_NBUILTINS_V4) {
                 u32 bi_idx = s_bi - 1u;
                 u8 *buf = get_or_alloc_builtin_buf(d);
                 if (buf) {

@@ -10,6 +10,14 @@
 
 Zero modifications to Wave 14 directories! All generated headers, JSONs, and .so files live strictly in STAGING.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import re
@@ -19,25 +27,17 @@ from pathlib import Path
 import capstone
 
 def _resolve_mod_root() -> Path:
-    import os as _os
-    env_root = _os.environ.get("A7CII_MOD_ROOT")
-    if env_root:
-        return Path(env_root).resolve()
-    here = Path(__file__).resolve().parent
-    for cand in (here, here.parent, here.parent.parent, here.parent.parent.parent, Path.cwd().resolve()):
-        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
-            return cand
-    return here
+    return _paths.MOD_ROOT
 
-MOD_ROOT = _resolve_mod_root()
-STAGING  = MOD_ROOT / "wave15_staging" / "w151_ff60p_fix"
-PY       = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-CPAPP    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
-LIBMPR   = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
-AVCAM    = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
-SENCORE  = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-HELPER   = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-DESIGNS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
+MOD_ROOT = _paths.MOD_ROOT
+STAGING  = _paths.work_dir("build_mode_a_and_og_w15")
+PY       = _paths.PY
+CPAPP    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
+LIBMPR   = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libmpr.so"
+AVCAM    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha3_unpacked" / "av-cam.bin"
+SENCORE  = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
+HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+DESIGNS  = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
 
 BASE            = 0x00108000
 MODE_REG_VA     = 0x00115780
@@ -175,7 +175,7 @@ cc_so = [
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
-    "-Wl,-z,max-page-size=4096", f"-I{STAGING}", f"-I{HELPER}"
+    "-Wl,-z,max-page-size=4096", f"-I{STAGING}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{HELPER}"
 ]
 cc_thumb = [
     str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi", "-mcpu=cortex_r5",
@@ -194,13 +194,14 @@ cc_a64_cave = [
 # =========================================================================
 # 1. Host unit test FIRST (-O2 -Wall -Wextra -Werror)
 # =========================================================================
-exe_t = STAGING / "_tmp_test_step4.exe"
+_paths.ensure_cp_stock880_lzss()
+exe_t = _paths.host_exe(STAGING / "_tmp_test_step4.exe")
 run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-     f"-I{MOD_ROOT}",
-     str(STAGING / "test_mode_a_and_w15_og.c"),
-     str(STAGING / "highfps_scope_resolver_v1.c"),
-     str(STAGING / "og_multi_resolver_w15.c"),
-     str(STAGING / "cp_split880_w15_stub.c"),
+     f"-I{MOD_ROOT}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
+     str(_paths.find_file("test_mode_a_and_w15_og.c")),
+     str(_paths.find_file("highfps_scope_resolver_v1.c")),
+     str(_paths.find_file("og_multi_resolver_w15.c")),
+     str(_paths.find_file("cp_split880_w15_stub.c")),
      "-o", str(exe_t)])
 print(run([str(exe_t), str(CPAPP)]).strip())
 exe_t.unlink(missing_ok=True)
@@ -210,7 +211,7 @@ exe_t.unlink(missing_ok=True)
 # =========================================================================
 # 2. Extract cp_stock880_lzss bytes from read-only MOD_ROOT/cp_stock880_lzss.h
 # =========================================================================
-lzss_txt = (MOD_ROOT / "cp_stock880_lzss.h").read_text(encoding="utf8")
+lzss_txt = (_paths.ensure_cp_stock880_lzss()).read_text(encoding="utf8")
 lzss_bytes = bytes(int(m, 16) for m in re.findall(r"0x[0-9a-fA-F]{2}", lzss_txt.split("{", 1)[1].split("}", 1)[0]))
 assert len(lzss_bytes) == 2026, f"Unexpected lzss length: {len(lzss_bytes)}"
 lzss_padded = lzss_bytes + b"\x00" * ((-len(lzss_bytes)) & 3)
@@ -256,14 +257,14 @@ SECTIONS {{
     return padded
 
 
-stub_rc4k_mode_a   = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DBUILD_STANDALONE_MODE_A"], CAVE_RC4K_VA, 0x00c2f4f0, ".text.rc4k_mode_a", "rc4k_mode_a")
-stub_aspect_mode_a = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DBUILD_STANDALONE_MODE_A"], CAVE_ASPECT_VA, CAVE_ASPECT_LIM, ".text.aspect_mode_a", "aspect_mode_a")
+stub_rc4k_mode_a   = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DBUILD_STANDALONE_MODE_A"], CAVE_RC4K_VA, 0x00c2f4f0, ".text.rc4k_mode_a", "rc4k_mode_a")
+stub_aspect_mode_a = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DBUILD_STANDALONE_MODE_A"], CAVE_ASPECT_VA, CAVE_ASPECT_LIM, ".text.aspect_mode_a", "aspect_mode_a")
 
-stub_rc4k_w15_ntsc   = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DW15_TARGET_FR=3"], CAVE_RC4K_VA, CAVE_880_VA, ".text.rc4k_w15", "rc4k_w15")
-stub_aspect_w15_ntsc = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DW15_TARGET_FR=3"], CAVE_ASPECT_W15, CAVE_YC_VA, ".text.aspect_w15", "aspect_w15")
-stub_rc4k_w15_pal    = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DW15_TARGET_FR=2"], CAVE_RC4K_VA, CAVE_880_VA, ".text.rc4k_w15", "rc4k_w15")
-stub_aspect_w15_pal  = compile_thumb_section(STAGING / "w15_syncrc_stubs.S", ["-DW15_TARGET_FR=2"], CAVE_ASPECT_W15, CAVE_YC_VA, ".text.aspect_w15", "aspect_w15")
-stub_split880_w15    = compile_thumb_section(STAGING / "cp_split880_w15_stub.c", [], CAVE_880_VA, CAVE_880_LIMIT, ".text.cp_split880_c", "cp_split880_w15_entry")
+stub_rc4k_w15_ntsc   = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DW15_TARGET_FR=3"], CAVE_RC4K_VA, CAVE_880_VA, ".text.rc4k_w15", "rc4k_w15")
+stub_aspect_w15_ntsc = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DW15_TARGET_FR=3"], CAVE_ASPECT_W15, CAVE_YC_VA, ".text.aspect_w15", "aspect_w15")
+stub_rc4k_w15_pal    = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DW15_TARGET_FR=2"], CAVE_RC4K_VA, CAVE_880_VA, ".text.rc4k_w15", "rc4k_w15")
+stub_aspect_w15_pal  = compile_thumb_section(_paths.find_file("w15_syncrc_stubs.S"), ["-DW15_TARGET_FR=2"], CAVE_ASPECT_W15, CAVE_YC_VA, ".text.aspect_w15", "aspect_w15")
+stub_split880_w15    = compile_thumb_section(_paths.find_file("cp_split880_w15_stub.c"), [], CAVE_880_VA, CAVE_880_LIMIT, ".text.cp_split880_c", "cp_split880_w15_entry")
 
 
 # Reuse verified Wave 14 yc_pool, sync_rc_hd, scaler_4u helpers for og_multi_cp_w15
@@ -720,9 +721,9 @@ SECTIONS {{
     /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }}
 }}
 """, encoding="utf8")
-    run(cc_a64_cave + [f"-DHIGHFPS_H={target_h}u", "-c", str(STAGING / "highfps_scope_resolver_v1.c"), "-o", str(res_o)])
+    run(cc_a64_cave + [f"-DHIGHFPS_H={target_h}u", "-c", str(_paths.find_file("highfps_scope_resolver_v1.c")), "-o", str(res_o)])
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", f"-DHIGHFPS_H={target_h}",
-         "-c", str(STAGING / "highfps_scope_tramps_v1.S"), "-o", str(tr_o)])
+         "-c", str(_paths.find_file("highfps_scope_tramps_v1.S")), "-o", str(tr_o)])
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
          f"-Wl,-T,{ld_f}", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(tr_o), str(res_o), "-o", str(elf_f)])
@@ -824,9 +825,9 @@ SECTIONS {{
 }}
 """, encoding="utf8")
     res_flags = ["-DOG_BUILD_FF60P_OG32_UNIFIED"] if unified_og32_60p else []
-    run(cc_a64_cave + res_flags + ["-c", str(STAGING / "og_multi_resolver_w15.c"), "-o", str(res_o)])
+    run(cc_a64_cave + res_flags + ["-c", str(_paths.find_file("og_multi_resolver_w15.c")), "-o", str(res_o)])
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", f"-DOG_BUILD_FAMILY={family_id}",
-         "-c", str(STAGING / "og_multi_trampolines_w15.S"), "-o", str(tr_o)])
+         "-c", str(_paths.find_file("og_multi_trampolines_w15.S")), "-o", str(tr_o)])
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
          f"-Wl,-T,{ld_f}", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
          str(tr_o), str(res_o), "-o", str(elf_f)])

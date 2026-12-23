@@ -16,6 +16,14 @@ build_xpan_stills_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check, D
        exclusive Angle donor rows 1531..1533 ("Off", "65:24 XPAN", "2.35:1") + live EVF/LCD
        HUD-preserving cinema letterbox framing bars via RX cave 0x1656060..0x1656097 + 0x1798fc8.
 """
+
+import sys as _sys_p
+from pathlib import Path as _Path_p
+if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
+    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+import _paths  # noqa: E402
+_paths.ensure_sys_paths()
+
 import hashlib
 import json
 import os
@@ -28,18 +36,18 @@ from pathlib import Path
 
 import capstone
 
-STAGE_DIR    = Path(__file__).resolve().parent
-UX_BUILD_DIR = STAGE_DIR.parent
-MOD_ROOT     = STAGE_DIR.parents[1]
-PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
-DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+STAGE_DIR    = _paths.work_dir("build_xpan_stills_v1")
+UX_BUILD_DIR = _paths.SRC_DIR
+MOD_ROOT     = _paths.MOD_ROOT
+PY           = _paths.PY
+DEV          = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P      = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
-TEST_CT6     = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-KIT_CT6      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+TEST_CT6     = _paths.UPSTREAM_DIR   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+KIT_CT6      = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER       = TEST_CT6 / "helper"
 KIT_HELPER   = KIT_CT6  / "helper"
 HELPER_PP    = TEST_CT6 / "helper_pp"
@@ -759,11 +767,11 @@ pool_txt, xpan_labels, hud_labels = make_pool_header_text()
 
 
 def run_host_unit_tests():
-    blk_src  = (STAGE_DIR / "xpan_stills_block.c").read_text(encoding="utf8")
-    test_src = (STAGE_DIR / "test_xpan_stills_v1.c").read_text(encoding="utf8")
-    ux_hdr   = ((STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (UX_BUILD_DIR / "ux_toast_bus.h")).read_text(encoding="utf8")
-    fg_builders = MOD_ROOT / "sony-a7cii-feature-research" / "tools" / "builders"
-    fg_src = MOD_ROOT / "sony-a7cii-feature-research" / "tools" / "src"
+    blk_src  = (_paths.find_file("xpan_stills_block.c")).read_text(encoding="utf8")
+    test_src = (_paths.find_file("test_xpan_stills_v1.c")).read_text(encoding="utf8")
+    ux_hdr   = ((_paths.find_file("ux_toast_bus.h")) if (_paths.find_file("ux_toast_bus.h")).is_file() else (_paths.find_file("ux_toast_bus.h"))).read_text(encoding="utf8")
+    fg_builders = _paths.REPO_ROOT / "tools" / "builders"
+    fg_src = _paths.REPO_ROOT / "tools" / "src"
     os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
     sys.path.insert(0, str(fg_builders))
     import build_frame_guides_v1 as fg_builder  # type: ignore
@@ -780,7 +788,7 @@ def run_host_unit_tests():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        peer_hdr_p = (STAGE_DIR / "wave24_frontier_peer.h") if (STAGE_DIR / "wave24_frontier_peer.h").is_file() else (UX_BUILD_DIR / "wave24_frontier_peer.h")
+        peer_hdr_p = (_paths.find_file("wave24_frontier_peer.h")) if (_paths.find_file("wave24_frontier_peer.h")).is_file() else (_paths.find_file("wave24_frontier_peer.h"))
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
@@ -794,7 +802,7 @@ def run_host_unit_tests():
             encoding="utf8", newline="\n",
         )
         (td / "frame_guides_pool.h").write_text(fg_pool_txt, encoding="ascii", newline="\n")
-        exe = td / "test_xpan_stills_v1.exe"
+        exe = _paths.host_exe(td / "test_xpan_stills_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              "-Wno-unused-function",
              "-DHOST_TEST", str(td / "test_xpan_stills_v1.c"), str(td / "frame_guides_block.c"),
@@ -818,8 +826,84 @@ cc_so = [
     "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
     "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
 ]
-print("=== Step 2: xpan_cp_c2_v1 unchanged (0 B new CP/AP RX cave!) ===")
-cp_shas = {}
+
+def build_and_deploy_xpan_cp():
+    words = []
+    for i in range(0, CP_CAVE_BYTES, 4):
+        va = CP_CAVE_VA + i
+        words.append((va, b"\x00\x00\x00\x00", cp_cave_blob[i : i + 4]))
+    words.append((CP_HOOK_VA, cp_hook_old, cp_hook_new))
+    words.append((CP_HOOK2_VA, cp_hook2_old, cp_hook2_new))
+
+    guards = [
+        (0x004A8380, cpapp[0x004A8380 - CP_BASE : 0x004A8390 - CP_BASE]),
+        (0x004A8390, cpapp[0x004A8390 - CP_BASE : 0x004A8398 - CP_BASE]),
+        (0x004A839C, cpapp[0x004A839C - CP_BASE : 0x004A83AC - CP_BASE]),
+        (0x00B0E09C, cpapp[0x00B0E09C - CP_BASE : 0x00B0E0AC - CP_BASE]),
+        (0x00B0E0B0, cpapp[0x00B0E0B0 - CP_BASE : 0x00B0E0C0 - CP_BASE]),
+        (0x00C2FEF8, cpapp[0x00C2FEF8 - CP_BASE : 0x00C2FF00 - CP_BASE]),
+    ]
+    for va, ob, nb in words:
+        assert cpapp[va - CP_BASE : va - CP_BASE + 4] == ob and ob != nb and (va & 3) == 0
+
+    lines = [
+        f"/* Generated by build_xpan_stills_v1.py: {CP_DESIGN} (XPAN 65:24 & 2.35:1 GetStillImageSize 16px-MCU cave). */",
+        f'#define WORDS_DESIGN "{CP_DESIGN}"',
+        "struct ram_word { u32 address; u8 stock[4]; u8 changed[4]; };",
+        "static const struct ram_word ram_words[] = {",
+    ]
+    for va, ob, nb in words:
+        lines.append(f"    {{ 0x{va:08x}, {{ {hx(ob)} }}, {{ {hx(nb)} }} }},")
+    lines += [
+        "};",
+        "struct ram_guard { u32 address; u32 len; u8 bytes[16]; };",
+        "static const struct ram_guard ram_guards[] = {",
+    ]
+    for ga, gb in guards:
+        lines.append(f"    {{ 0x{ga:08x}, {len(gb)}, {{ {fmt16(gb)} }} }},")
+    lines.append("};")
+    h_txt = "\n".join(lines) + "\n"
+    OUT_PP.mkdir(parents=True, exist_ok=True)
+    HELPER_C2.mkdir(parents=True, exist_ok=True)
+    TEST_DESIGNS.mkdir(parents=True, exist_ok=True)
+    for hdir in (HELPER, KIT_HELPER, OUT_PP):
+        hdir.mkdir(parents=True, exist_ok=True)
+        (hdir / f"expected_words_{CP_DESIGN}.h").write_text(h_txt, encoding="utf8", newline="\n")
+
+    doc = {
+        "design": CP_DESIGN,
+        "build": "a7c2_201",
+        "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
+        "title": "XPAN 65:24 & 2.35:1 Cinema/Pano Stills GetStillImageSize 16px-MCU Cold-Boot Cave",
+        "kind": "ram_words",
+        "artifact": "cpapp-b.bin, RAM only (0 NVRAM writes)",
+        "generated_by": "build_xpan_stills_v1.py",
+        "cave": {"va": f"0x{CP_CAVE_VA:08x}", "bytes": CP_CAVE_BYTES, "evffill_guard_0xc2fe90_untouched": True},
+        "mode_register": {"va": f"0x{CP_REG_VA:08x}", "cold_boot_value": "0x00000000", "cache_line": "0x00115800..0x0011583f"},
+        "sites":  [{"ram_address": f"0x{va:x}", "old": ob.hex(), "new": nb.hex()} for va, ob, nb in words],
+        "guards": [{"ram_address": f"0x{ga:x}", "bytes": gb.hex()} for ga, gb in guards],
+    }
+    j_txt = json.dumps(doc, indent=2) + "\n"
+    for ddir in (TEST_DESIGNS, KIT_DESIGNS, _paths.DESIGNS_DIR):
+        ddir.mkdir(parents=True, exist_ok=True)
+        (ddir / f"{CP_DESIGN}.json").write_text(j_txt, encoding="utf8", newline="\n")
+
+    shas = {}
+    for lv in (16, 17):
+        out_so = HELPER_C2 / f"libJit_c2_level{lv}_{CP_DESIGN}.so"
+        run(cc_so + [f"-DLEVEL={lv}", f'-DWORDS_H="expected_words_{CP_DESIGN}.h"',
+                     "readcheck.c", str(LIBSC_P), "-o", str(out_so)], cwd=KIT_HELPER)
+        data = out_so.read_bytes()
+        audit_zero_nvram_bytes(data, out_so.name)
+        assert len(data) <= 65520, f"{out_so.name} > 65520 B!"
+        sha = hashlib.sha256(data).hexdigest()
+        print(f"  BUILT {out_so.name}: {len(data)} B ({len(words)} words, {len(guards)} guards), SHA256={sha}")
+        shas[(lv, CP_DESIGN)] = (sha, len(data))
+    return shas
+
+print("=== Step 2: Build xpan_cp_c2_v1 (Levels 16/17, DT_SONAME=libJit.so) ===")
+cp_shas = build_and_deploy_xpan_cp()
+
 
 
 # =========================================================================
@@ -992,12 +1076,12 @@ def build_xpan_stills_sites():
 
 
 def compile_and_audit_pic_block(block_rows):
-    src_txt = (STAGE_DIR / "xpan_stills_block.c").read_text(encoding="utf8")
-    ux_hdr  = ((STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (UX_BUILD_DIR / "ux_toast_bus.h")).read_text(encoding="utf8")
+    src_txt = (_paths.find_file("xpan_stills_block.c")).read_text(encoding="utf8")
+    ux_hdr  = ((_paths.find_file("ux_toast_bus.h")) if (_paths.find_file("ux_toast_bus.h")).is_file() else (_paths.find_file("ux_toast_bus.h"))).read_text(encoding="utf8")
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        peer_hdr_p = (STAGE_DIR / "wave24_frontier_peer.h") if (STAGE_DIR / "wave24_frontier_peer.h").is_file() else (UX_BUILD_DIR / "wave24_frontier_peer.h")
+        peer_hdr_p = (_paths.find_file("wave24_frontier_peer.h")) if (_paths.find_file("wave24_frontier_peer.h")).is_file() else (_paths.find_file("wave24_frontier_peer.h"))
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
@@ -1246,7 +1330,7 @@ peer_headers = sorted(
     + list(HELPER_PP.glob("expected_pb_*.h"))
     + list(HELPER.glob("expected_mp_*.h"))
     + list(UX_BUILD_DIR.rglob("expected_*.h"))
-    + list((MOD_ROOT / "wave26_film_fx_live").rglob("expected_*.h"))
+    + ([] if not (MOD_ROOT / "wave26_film_fx_live").is_dir() else list((MOD_ROOT / "wave26_film_fx_live").rglob("expected_*.h")))
 )
 for hp in peer_headers:
     if hp.name in (f"expected_pb_{PB_DESIGN}.h",) or _is_retired_header(hp.name):
@@ -1280,6 +1364,9 @@ print(f"  Collision audit PASS: 0 overlaps across {peer_appfw_checked} peer appF
 # =========================================================================
 # 7. Run c2_level_run.py --selftest Directly on Staged .so Artifacts
 # =========================================================================
+if _paths.skip_builder_selftest():
+    print("  [SKIP] c2_level_run selftest deferred.")
+    sys.exit(0)
 print("=== Step 5: c2_level_run --selftest on Staged xpan_stills_c2_v1 ===")
 import importlib.util
 sys.path.insert(0, str(KIT_CT6))
