@@ -104,7 +104,7 @@ struct mock_container_008 {
     struct mock_cont_child children[18]; /* Exact Sony stock 18-child capacity! */
 };
 
-/* Partitioned Wave 28 Cinema Lab leaves: G01 (0..12 = 13 items) + G02 (13..26 = 14 items) = 27 total */
+/* Partitioned Wave 30 Cinema Lab leaves: G01 (0..12 = 13 items) + G02 (13..27 = 15 items) = 28 total */
 static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     /* Tab 0 G01: "Cinema Lab: Video" (13 items <= 18) */
     { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },           /* 0 */
@@ -135,6 +135,7 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x44bu, 0x05af3ea8u, 0u, 1, 1, "Motion Lab" },          /* 24 */
     { 0x011u, 0x05af5978u, 0u, 1, 1, "BT Wireless Mic" },     /* 25 */
     { 0x43eu, 0x05ac0618u, 0u, 1, 1, "RAW NR Stack" },        /* 26 */
+    { 0x2a5u, 0x05ab8c10u, 0u, 1, 1, "Ghost & Spot IRE" },    /* 27 */
 };
 
 /* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
@@ -309,9 +310,9 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     /* Hard Sony x24 20-element list-view safety invariants (strictly <= 18 everywhere!) */
     CHECK(tab0_n_groups == 3u);
     CHECK(g01.n_items == 13u && g01.n_items <= 18u);
-    CHECK(g02.n_items == 14u && g02.n_items <= 18u);
+    CHECK(g02.n_items == 15u && g02.n_items <= 18u);
     CHECK(c008.nk == 18u && c008.nk <= 18u);
-    CHECK(g01.n_items + g02.n_items == 27u);
+    CHECK(g01.n_items + g02.n_items == 28u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
@@ -354,15 +355,16 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
         c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
     CHECK(g1_st == 10u && g1_mv == 12u); /* G01: 13 total (Stills hides Shutter/MLUT/FocusRack; Movie hides OpenGate) */
-    CHECK(g2_st == 14u && g2_mv == 10u); /* G02: 14 total (Movie hides XPAN/StillsFX/PixelShift/PreCap) */
+    CHECK(g2_st == 15u && g2_mv == 11u); /* G02: 15 total (Movie hides XPAN/StillsFX/PixelShift/PreCap) */
     CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total (15 visible in Stills, 15 visible in Movie) */
-    CHECK(g1_st + g2_st == 24u && g1_mv + g2_mv == 22u);
+    CHECK(g1_st + g2_st == 25u && g1_mv + g2_mv == 23u);
     CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && c_st <= 18u && c_mv <= 18u);
 
-    /* Subtest C: Opt-out compaction when optional Wave 25-28 leaves are disabled (en9==0) */
+    /* Subtest C: Opt-out compaction when optional Wave 25-30 leaves are disabled (en9==0) */
     g_leaves[24].en9 = 0u; /* Motion Lab off */
     g_leaves[25].en9 = 0u; /* BT Wireless Mic off */
     g_leaves[26].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
+    g_leaves[27].en9 = 0u; /* Ghost & Spot IRE off (--no-ghost-overlay) */
     g2_st = g2_mv = 0u;
     for (u32 i = 0u; i < g02.n_items; i++) {
         g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
@@ -410,6 +412,6 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_two_group_hub_apply_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=13 [gid=63] + G02=14 [gid=65] + Cont008=18 [<=18 hard cap], 4-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=13 [gid=63] + G02=15 [gid=65] + Cont008=18 [<=18 hard cap], 4-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

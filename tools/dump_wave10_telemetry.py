@@ -52,6 +52,7 @@ TELEMETRY_DESIGNS = [
     "motion_lab_c2_v1",
     "bt_mic_c2_v1",
     "raw_stack_c2_v1",
+    "ghost_overlay_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -412,6 +413,48 @@ RAW_STACK_MODE_NAMES = {
     5: "CinemaDNG Seq (14b)",
 }
 
+GHOST_ERR_NAMES = {
+    0: "GHOST_OK",
+    1: "GHOST_ERR_BAD_ARG",
+    2: "GHOST_ERR_WORKER",
+    3: "GHOST_ERR_SENCORE",
+    4: "GHOST_ERR_DMM_FAIL",
+    5: "GHOST_ERR_DEVMEM",
+    8: "GHOST_ERR_SCRATCH_MMAP",
+}
+
+GHOST_MODE_NAMES = {
+    0: "Off",
+    1: "Grab Ref Frame",
+    2: "Onion Skin 30%",
+    3: "Onion Skin 50%",
+    4: "Split Wipe 50/50",
+    5: "Edge Diff Match",
+    6: "Spot IRE + Stop",
+}
+
+WH_LAB_ERR_NAMES = {
+    0: "WH_ERR_OK",
+    1: "WH_ERR_NO_SENCORE",
+    2: "WH_ERR_DMM_ALLOC",
+    3: "WH_ERR_DEVMEM",
+    4: "WH_ERR_DMA_RD",
+    5: "WH_ERR_DMA_WR",
+    6: "WH_ERR_UIPC_NODE",
+    7: "WH_ERR_UIPC_FN",
+    8: "WH_ERR_COLD_CAVE",
+    9: "WH_ERR_DMM_GUARD",
+    14: "WH_ERR_SNAP_CRC",
+    15: "WH_ERR_L16_GUARD",
+    16: "WH_ERR_ICACHE_FLUSH",
+    17: "WH_ERR_VERIFY",
+    18: "WH_ERR_SCRATCH_MMAP",
+    19: "WH_ERR_REC_ACTIVE",
+    20: "WH_ERR_NO_SNAP",
+    21: "WH_ERR_SNAP_EMPTY",
+    22: "WH_ERR_SNAP_OVERFLOW",
+}
+
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
 FILM_REGIONS = (
     (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
@@ -461,6 +504,8 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return "BT_OK" if err_code == 0 else f"BT_ERR({err_code})"
     if design == "raw_stack_c2_v1":
         return RAW_STACK_ERR_NAMES.get(err_code, f"RS_ERR_UNKNOWN({err_code})")
+    if design == "ghost_overlay_c2_v1":
+        return GHOST_ERR_NAMES.get(err_code, f"GHOST_ERR_UNKNOWN({err_code})")
     return None
 
 
@@ -650,6 +695,22 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"worker={dw.get(8, 0)}, stacks_done={dw.get(13, 0)}, stacks_abort={dw.get(14, 0)}, "
             f"menu_aborts={dw.get(15, 0)}, comp_skipped={dw.get(16, 0)}, align_runs={dw.get(17, 0)}, "
             f"hud_renders={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
+        )
+    if design == "ghost_overlay_c2_v1" and 9 in dw:
+        gm = dw.get(9, 0)
+        notes.append(
+            f"decoded ghost_overlay: mode={gm} ({GHOST_MODE_NAMES.get(gm, '?')}), "
+            f"worker={dw.get(8, 0)}, ref_locked={dw.get(13, 0)}, ref_seq={dw.get(14, 0)}, "
+            f"captured={dw.get(15, 0)}, blitted={dw.get(16, 0)}, scope_yields={dw.get(17, 0)}, "
+            f"mmap_live={dw.get(18, 0)}, grab_deferred={dw.get(19, 0)}"
+        )
+    if design == "cp_wake_heal_lab_c2_v1" and 7 in dw:
+        werr = dw.get(7, 0)
+        notes.append(
+            f"decoded cp_wake_heal_lab: ticks={dw.get(0, 0)}, triggers={dw.get(1, 0)}, "
+            f"heal_ok={dw.get(5, 0)}, heal_fail={dw.get(6, 0)}, last_err={werr} ({WH_LAB_ERR_NAMES.get(werr, '?')}), "
+            f"pending={dw.get(8, 0)}, lab_magic=0x{dw.get(12, 0):08x}, dmmwb={dw.get(13, 0)}, "
+            f"hooks={dw.get(17, 0)}, last_heal_ms={dw.get(18, 0)}"
         )
     return notes
 
@@ -882,6 +943,20 @@ def main() -> None:
             "0x00000000 0x00000003 0x00000000 0x00000001 0x00000000 0x00000003 0x0000000c 0x00000000",
         )
         assert len(rs_notes) == 2 and "RS_OK" in rs_notes[0] and "Handheld 8f Align DNG" in rs_notes[1] and "stacks_done=3" in rs_notes[1] and "mmap_live=0" in rs_notes[1], f"rs_notes={rs_notes}"
+        gh_notes = decode_telemetry_text(
+            "ghost_overlay_c2_v1",
+            "data words: 0x00000000 0x00000008 0x00000003 0x00000005 0x00000001 0x010000c0 "
+            "0x00000000 0x00000000 0x00000002 0x00000005 0x00000001 0x00000010 "
+            "0x00000010 0x00000001 0x00000002 0x00000020 0x00000018 0x00000000 0x00000001 0x00000000",
+        )
+        assert len(gh_notes) == 2 and "GHOST_OK" in gh_notes[0] and "Edge Diff Match" in gh_notes[1] and "ref_locked=1" in gh_notes[1] and "blitted=24" in gh_notes[1], f"gh_notes={gh_notes}"
+        whl_notes = decode_telemetry_text(
+            "cp_wake_heal_lab_c2_v1",
+            "data words: 0x00000100 0x00000002 0x00000002 0x00000001 0x00000000 0x00000001 "
+            "0x00000000 0x00000000 0x00000000 0x00000000 0x52454350 0x00000002 "
+            "0x41465053 0x00000001 0x00000000 0x00000000 0x00000000 0x0000001c 0x0000029a 0x00000000",
+        )
+        assert len(whl_notes) == 1 and "WH_ERR_OK" in whl_notes[0] and "heal_ok=1" in whl_notes[0] and "lab_magic=0x41465053" in whl_notes[0] and "dmmwb=1" in whl_notes[0], f"whl_notes={whl_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

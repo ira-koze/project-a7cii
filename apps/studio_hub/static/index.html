@@ -22,13 +22,13 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v29.0</span>
+          <span class="brand-ver">v30.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
           <button type="button" class="top-tab active" role="tab" id="nav-install" aria-selected="true" data-view="install">Quick Install</button>
           <button type="button" class="top-tab" role="tab" id="nav-custom" aria-selected="false" data-view="custom">Custom Modules</button>
-          <button type="button" class="top-tab" role="tab" id="nav-luts" aria-selected="false" data-view="luts">LUT Lab</button>
+          <button type="button" class="top-tab" role="tab" id="nav-luts" aria-selected="false" data-view="luts">Director's Monitor</button>
           <button type="button" class="top-tab" role="tab" id="nav-post-bridge" aria-selected="false" data-view="post-bridge">Post Bridge</button>
           <button type="button" class="top-tab" role="tab" id="nav-diagnostics" aria-selected="false" data-view="diagnostics">
             <span>Doctor</span>
@@ -64,35 +64,74 @@
         <div class="install-wrap">
           <div class="view-header">
             <div class="view-title-row">
-              <h1 class="view-title">Quick Install</h1>
+              <div class="view-title-group">
+                <h1 class="view-title">Quick Install</h1>
+                <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
+                  <span class="mini-dot" aria-hidden="true"></span>
+                  <span id="workspace-ready-text">Workspace Ready (260 verified modules)</span>
+                </span>
+              </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
             </div>
-            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 52 volatile RAM steps · ~47s · Wake-Heal on</p>
+            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 53 volatile RAM steps · ~48s · Wake-Heal on</p>
           </div>
 
-          <!-- 1. First-Run Workspace Setup Banner (ONLY shown when workspace.ready == false) -->
+          <!-- 1. First-Run Visual 1-Click BODYDATA.DAT Setup Wizard (ONLY shown when needs_setup === true) -->
           <section id="workspace-setup-card" class="surface-card setup-banner hidden" aria-live="polite">
-            <div class="setup-row">
-              <div class="row-copy">
-                <div class="row-title-line">
-                  <span class="row-title">First-Time Workspace Setup</span>
-                  <span class="status-tag warn" id="ws-status-badge">Setup Needed</span>
+            <div class="setup-wizard-body">
+              <div class="setup-wizard-head">
+                <div class="row-copy">
+                  <div class="row-title-line">
+                    <span class="status-tag warn">Step 1 of 1</span>
+                    <span class="row-title">Point Studio Hub to Sony's official Ver. 2.01 <code>BODYDATA.DAT</code></span>
+                  </div>
+                  <p class="row-desc">
+                    Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
+                  </p>
                 </div>
-                <p class="row-desc">
-                  Clean-room build: unpack Sony's official Ver. 2.01 <code>BODYDATA.DAT</code> once offline to compile local helpers (~60s).
-                </p>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 260 built</span>
+              </div>
+
+              <div class="setup-input-row">
+                <label for="ws-bodydata-path" class="sr-only">Local path to Sony Ver. 2.01 BODYDATA.DAT</label>
+                <input type="text" id="ws-bodydata-path" class="text-input setup-path-input" placeholder="Paste full local path to Sony Ver. 2.01 BODYDATA.DAT (1,139,929,560 B)" autocomplete="off" />
+                <button type="button" id="btn-ws-check-file" class="btn-secondary btn-sm">Check File</button>
+                <button type="button" id="btn-ws-verify-sha" class="btn-ghost btn-sm" title="Compute cryptographic SHA-256 of BODYDATA.DAT">Verify SHA-256</button>
+                <button type="button" id="btn-ws-run-build" class="btn-primary btn-sm">Build Local Workspace</button>
+              </div>
+
+              <div id="ws-file-feedback" class="setup-feedback hidden" aria-live="polite">
+                <span id="ws-file-badge" class="status-tag neutral">Pending</span>
+                <span id="ws-file-detail" class="setup-feedback-detail"></span>
+              </div>
+
+              <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
+                <div class="setup-build-head">
+                  <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 69</span>
+                </div>
+                <div class="progress-track">
+                  <div id="ws-build-fill" class="progress-fill"></div>
+                </div>
+              </div>
+
+              <details class="setup-advanced-details">
+                <summary class="setup-advanced-summary">
+                  <span>Workspace checklist &amp; manual CLI fallback</span>
+                  <span class="mono-quiet" id="ws-sha-hint">Expected SHA-256: eb4943e6…e1e31</span>
+                </summary>
                 <ul class="setup-checklist" id="ws-checklist">
                   <li id="ws-chk-upstream">Upstream USB transport (<code>a7cii-open-gate-test</code>)</li>
                   <li id="ws-chk-fw">Official Sony Ver. 2.01 firmware unpacked locally</li>
                   <li id="ws-chk-helpers">Compiled local <code>helper_c2/*.so</code> modules</li>
                 </ul>
                 <pre class="cli-snippet" id="ws-cli-snippet"></pre>
-              </div>
-              <div class="setup-actions">
-                <button type="button" id="btn-ws-copy" class="btn-primary btn-sm">Copy Setup Command</button>
-                <button type="button" id="btn-ws-install-deps" class="btn-secondary btn-sm">Install Deps</button>
-                <button type="button" id="btn-ws-check" class="btn-ghost btn-sm">Run Check</button>
-              </div>
+                <div class="setup-fallback-actions">
+                  <button type="button" id="btn-ws-copy" class="btn-secondary btn-sm">Copy Setup Command</button>
+                  <button type="button" id="btn-ws-install-deps" class="btn-ghost btn-sm">Install Deps</button>
+                  <button type="button" id="btn-ws-check" class="btn-ghost btn-sm">Run Diagnostics</button>
+                </div>
+              </details>
             </div>
           </section>
 
@@ -156,15 +195,20 @@
               </label>
             </div>
 
-            <div class="surface-row toggle-row">
+            <div class="surface-row toggle-row watch-restore-row" id="watch-restore-card">
               <div class="row-copy">
-                <span class="row-title">Auto-Restore on USB Plug-In</span>
-                <p class="row-desc">Prompt or automatically re-apply your active profile after a battery swap when USB connects.</p>
+                <div class="row-title-line">
+                  <span class="row-title">Zero-Click Auto-Restore after Battery Swap</span>
+                  <span id="watch-status-pill" class="status-tag neutral">Standby</span>
+                  <span class="status-tag passed">0 NAND writes · 0% brick risk</span>
+                </div>
+                <p class="row-desc">Live USB watch daemon automatically runs offline preflight &amp; restores your volatile RAM session when <code>054C:0E8A</code> reconnects.</p>
+                <p id="watch-meta-line" class="watch-meta-line mono-quiet">Daemon idle · 0 restores · Anti-loop debounce + 054C:096F guard</p>
               </div>
               <label class="switch" for="quick-autorestore-toggle">
                 <input type="checkbox" id="quick-autorestore-toggle" class="switch-input" />
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="sr-only">Toggle Auto-Restore on USB Plug-In</span>
+                <span class="sr-only">Toggle Zero-Click Auto-Restore after Battery Swap</span>
               </label>
             </div>
 
@@ -186,7 +230,7 @@
             <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">36</span> modules →
+                Customize all <span id="customize-count">37</span> modules →
               </button>
               <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
                 Quick CLI preview
@@ -242,7 +286,7 @@
                 <span id="install-job-label" class="activity-label">Idle — ready for offline check or USB apply</span>
               </span>
               <span class="activity-bar-right">
-                <span id="install-job-counter" class="mono-quiet tabular">0 / 52</span>
+                <span id="install-job-counter" class="mono-quiet tabular">0 / 53</span>
                 <span class="activity-chev" aria-hidden="true">›</span>
               </span>
             </button>
@@ -252,7 +296,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v29.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v30.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -277,7 +321,7 @@
                 <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
               </div>
             </div>
-            <p class="view-sub">Fine-tune capture modes, high-FPS silicon engines, codec flags, and all 36 modular unlocks with inline dependency checks.</p>
+            <p class="view-sub">Fine-tune capture modes, Unified All-FPS &amp; Lab Silicon engines, codec flags, and all 37 modular unlocks with inline dependency checks.</p>
           </div>
 
           <!-- Capture Mode & Silicon Engine Card -->
@@ -365,7 +409,7 @@
             <div class="mod-toolbar">
               <div class="mod-search-wrap">
                 <label for="mod-search" class="sr-only">Search modules</label>
-                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 36 modules (e.g. RAW NR, CinemaDNG, scopes, LUT, grain, EVF, Pixel Shift)..." autocomplete="off" />
+                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 37 modules (e.g. Ghost, Spot IRE, CinemaDNG, RAW NR, scopes, LUT, EVF, Pixel Shift)..." autocomplete="off" />
               </div>
               <div class="drawer-actions">
                 <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
@@ -382,7 +426,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Live CLI Command</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">52 steps</span></p>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">53 steps</span></p>
               </div>
               <div class="head-actions">
                 <div class="segmented" role="group" aria-label="Shell syntax">
@@ -415,8 +459,8 @@
       <section id="view-luts" class="view-panel" role="tabpanel" aria-labelledby="nav-luts" hidden>
         <div class="wide-wrap">
           <div class="view-header">
-            <h2 class="view-title">LUT Lab</h2>
-            <p class="view-sub">Synthesize spectral print-film LUTs, preview grades, push 17³/33³ .cube tables to volatile RAM, or capture the 640×480 camera screen.</p>
+            <h2 class="view-title">Director's Monitor &amp; 3D LUT Studio</h2>
+            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Scopes, Anamorphic De-Squeeze, Continuity Ghost / Onion-Skin, 11 Spectral 3D LUTs, and 1-click Hardware IPSX push.</p>
           </div>
 
           <!-- Dedicated Wave 29 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for lut_lab_panel.js) -->
@@ -639,7 +683,7 @@
               </div>
               <div class="head-actions">
                 <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                <span id="progress-counter" class="mono-quiet tabular">0 / 52</span>
+                <span id="progress-counter" class="mono-quiet tabular">0 / 53</span>
                 <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                 <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                 <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -651,7 +695,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v29.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v30.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -755,7 +799,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 52</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 53</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

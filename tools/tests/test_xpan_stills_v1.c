@@ -191,6 +191,8 @@ static int g_mock_astro_armed  = 0;
 static u32 g_mock_astro_paints = 0u;
 static int g_mock_ffx_armed    = 0;
 static u32 g_mock_ffx_paints   = 0u;
+static int g_mock_ghost_armed  = 0;
+static u32 g_mock_ghost_paints = 0u;
 
 static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
@@ -266,6 +268,36 @@ static unsigned int mock_ffx_render_cb(void *dst_virt, unsigned int bmp_w, unsig
     return 1u;
 }
 
+static unsigned int mock_ghost_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                         unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (g_scope_mock_present &&
+        (g_scope_mock_mode == 4u || g_scope_mock_mode == 5u || g_scope_mock_mode == 9u || g_scope_mock_mode == 10u)) {
+        return 0u;
+    }
+    if (!dst_virt) return g_mock_ghost_armed ? 1u : 0u;
+    if (!g_mock_ghost_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) {
+        u16 *fb = (u16 *)dst_virt;
+        /* Composite cyan-teal onion-skin / edge-diff (0x0CF8) strictly UNDER existing pixels, plus opaque Spot IRE pixel at (320, 260) */
+        const u32 pts[4][2] = {
+            { 320u, 220u }, /* open viewport */
+            {  50u,  16u }, /* opaque Sony HUD (0xFFFF) */
+            {  10u,  10u }, /* XPAN 65:24 opaque black bar (0x000F) */
+            { 200u, 200u }, /* Astro 650nm HUD (0xF00F) */
+        };
+        for (u32 i = 0u; i < 4u; i++) {
+            u32 x = pts[i][0], y = pts[i][1];
+            if (x < bmp_w && y < bmp_h) {
+                fb[y * rowpx + x] = mock_ffx_under_rgba4444(fb[y * rowpx + x], 0x0CF8u);
+            }
+        }
+        fb[260u * rowpx + 320u] = 0x3DFCu; /* Spot IRE cyan badge pixel */
+    }
+    g_mock_ghost_paints++;
+    return 1u;
+}
+
 u32 host_proxy_rec_on(void)      { return g_mock_proxy_rec_on; }
 u32 host_movie_120p_active(void) { return g_mock_movie_120p; }
 int host_peer_hyp(struct w24_hyp_peer *out) {
@@ -281,6 +313,7 @@ int host_peer_ettr(struct w24_ettr_peer *out) {
 slate_render_fn_t host_peer_slate(void) { return mock_slate_render_cb; }
 astro_render_fn_t host_peer_astro(void) { return mock_astro_render_cb; }
 ffx_render_fn_t   host_peer_ffx(void)   { return mock_ffx_render_cb;   }
+ghost_render_fn_t host_peer_ghost(void) { return mock_ghost_render_cb; }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -2419,6 +2452,46 @@ int main(int argc, char **argv) {
                 (void)xpan_hook_draw_fb(fake_gfxeng);
                 CHECK(g_host_data.clear_ticks == 0u,
                       "W26 FFX Deactivate: 2-FB wipe finishes cleanly with 0 residual ticks!");
+
+                /* 18. WAVE 30 CONTINUITY GHOST / ONION-SKIN & SPOT IRE PEER HOOK (`ghost_overlay_c2_v1`, 'GHST' @ 0x05AB8C10, 0 B cave!):
+                 *     Verifies dispatch, strict layering UNDER Sony HUD / XPAN bars / Astro, mutual exclusion vs scope_osd EL Zone,
+                 *     coexistence alongside scope_osd Waveform, and clean 2-FB wipe on disable! */
+                g_sysmode = 2u; g_active_sid = 0u; g_scope_mock_present = 0; g_scope_mock_mode = 0u;
+                g_host_data.had_ghost_hud = 0u; g_host_data.ghost_draws = 0u;
+                g_mock_ghost_armed = 1; g_mock_ghost_paints = 0u;
+                g_mock_astro_armed = 1; g_host_data.mode = XPAN_MODE_65_24;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_mock_ghost_paints == 1u &&
+                      g_host_data.had_ghost_hud == 1u && g_host_data.ghost_draws == 1u,
+                      "W30 Ghost Peer Hook: dispatches Continuity Ghost & Spot IRE OffBitmap render cleanly!");
+                CHECK(g_fb16[0][220u * 640u + 320u] == 0x0CF8u && g_fb16[0][260u * 640u + 320u] == 0x3DFCu,
+                      "W30 Ghost Layering: open viewport receives onion-skin (0x0CF8) & Spot IRE badge (0x3DFC)");
+                CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu,
+                      "W30 Ghost Layering: Sony HUD (0xFFFF) sits 100% ON TOP of Continuity Ghost");
+                CHECK(g_fb16[0][10u * 640u + 10u] == XPAN_RGBA4444_BLACK,
+                      "W30 Ghost Layering: XPAN 65:24 black bar stays 100% pure black ON TOP of Continuity Ghost");
+                CHECK(g_fb16[0][200u * 640u + 200u] == 0xF00Fu,
+                      "W30 Ghost Layering: Astro 650nm HUD stays 100% pure crimson ON TOP of Continuity Ghost");
+                g_host_data.mode = XPAN_MODE_OFF; g_mock_astro_armed = 0;
+                g_scope_mock_present = 1; g_scope_mock_mode = 9u; /* EL Zone */
+                u32 gh_before_excl = g_host_data.ghost_draws;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.ghost_draws == gh_before_excl && g_host_data.had_ghost_hud == 0u,
+                      "W30 Ghost Mutual Exclusion: yields cleanly to scope_osd EL Zone (0 draws, had_ghost_hud==0)");
+                g_scope_mock_mode = 1u; g_sysmode = 3u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.ghost_draws == gh_before_excl + 1u &&
+                      g_host_data.had_ghost_hud == 1u,
+                      "W30 Ghost Stacking: runs cleanly alongside scope_osd Waveform (mode 1)!");
+                g_mock_ghost_armed = 0; g_scope_mock_present = 0; g_scope_mock_mode = 0u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_ghost_hud == 0u && g_host_data.clear_ticks == 1u,
+                      "W30 Ghost Deactivate: clears had_ghost_hud and starts 2-FB clean wipe");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u,
+                      "W30 Ghost Deactivate: 2-FB wipe finishes cleanly with 0 residual ticks!");
             }
         }
     }

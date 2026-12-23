@@ -27,9 +27,9 @@ It turns any unrooted Android phone (Android 8.0+ / API 26+) into a low-latency 
    adb install app/build/outputs/apk/debug/app-debug.apk
    ```
 
-## Honest Live-Camera Bring-Up Status (`v29.0`)
+## Honest Live-Camera Bring-Up Status (`v30.0`)
 
-- **Verified Offline (`v29.0`, `--bt-mic` opt-in):**
+- **Verified Offline (`v30.0`, `--bt-mic` opt-in):**
   - Ver. `2.01` camera Bluetooth stack (`/usr/bin/startBTCore.sh`, `/usr/bin/bsa_server`, `/usr/lib/libbsa.so` SPP RFCOMM & `BSA_SecRemoveDevice` exports) and `av-cam.bin` `CdLpcmPinSender` (`0x082fd8`, `0x082ca0..0x082e74`, `8 × 0x1800 B` = `32 ms` stereo 16-bit 48 kHz slots) are **binary-proven directly from Ver. `2.01` firmware**.
   - Wave 28 (`v28.0`) relocates `avcam_bt_audio_c2_v1` cleanly into **av-cam.bin Page 0 zero-filled RX cave `0x089020..0x0895F0`** and mailbox **`BTAB` at `0x46BF00` (`phys 0x40146BF00`)** (fixing Wave 27's live-silicon `0x04073680` preflight refusal!) synced with `bt_mic_c2_v1` (L36/37/38, Cinema Lab G02, `0 B` AP cave, `0 B` CP, Wake-Heal safe), verified with host x86_64 C tests, WSL2 QEMU AArch64 Cortex-A53 execution, Capstone PIC audit (`0 ADRP`, `0 LSE`, `0 FP`, `0 NVRAM`), 1,425-leaf Menu Walker, and bit-exact cross-language `BTM1`/`BTA1` parity with `BtmProtocol.kt`. See [`docs/WAVE27_BT_MIC.md`](../../docs/WAVE27_BT_MIC.md) and [`docs/WAVE28_SILICON_FIXES_AND_UX.md`](../../docs/WAVE28_SILICON_FIXES_AND_UX.md).
 - **Requires Live Silicon Verification:**

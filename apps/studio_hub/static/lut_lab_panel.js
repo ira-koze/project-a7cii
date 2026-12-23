@@ -1,19 +1,19 @@
-/* Project a7C II — Studio Hub Wave 28 Real-Time Interactive Spectral LUT Lab (`lut_lab_panel.js`)
+/* Project a7C II — Studio Hub v30.0 60fps Real-Time Browser Director's Monitor & Spectral LUT Studio (`lut_lab_panel.js`)
  *
- * Pure vanilla ES2020 + HTML5 Canvas (zero CDN, zero external libraries).
+ * Pure vanilla ES2020 + HTML5 Canvas + WebRTC getUserMedia (zero CDN, zero external libraries).
  * Features:
- *   - Exact client-side 17^3 spectral recipe synthesizer matching `lut_lab_generator.py` v28.0 (all 11 recipes)
- *   - Real-time 6-tetrahedron 3D LUT interpolation on Canvas (< 6 ms/frame at 640x360)
- *   - Built-in procedural S-Log3 Cinema Test Frame (MacBeth 24-patch + skin-tone sphere +
- *     +5.5 EV tungsten/neon speculars + 15-stop exposure ramp) + drag-and-drop user photo/frame loader
- *   - Interactive Before/After split-wipe slider (pointer drag + keyboard accessible)
- *   - Live Mini RGB Parade Scope Canvas computed in real time from the graded output frame
+ *   - Live Video Source Switcher: Test Chart (S-Log3) | Upload Still | Live Camera (USB-C UVC / HDMI Capture)
+ *     with clean track.stop() lifecycle, device selector, and graceful fallback
+ *   - Real-Time Browser Cinema Scopes beside monitor: Off | Luma Waveform | RGB Parade | Vectorscope | EL Zone False Color
+ *   - Anamorphic De-Squeeze Selector (1.0x | 1.33x | 1.5x | 1.6x | 1.8x | 2.0x) adjusting monitor aspect ratio live
+ *   - Live Continuity Ghost / Onion-Skin Reference Grab (Off | Onion 40% | Split Wipe | Edge Diff) + Center Spot IRE/Stop Meter
+ *   - Exact client-side 17^3 spectral recipe synthesizer (all 11 recipes) + custom .cube preview + 6-tetrahedron 3D LUT engine
  *   - 1-Click Download .cube (17^3 / 33^3 / 65^3) + Push Live to Camera 60fps HW IPSX Slot 1..16
  */
 (function (root) {
   "use strict";
 
-  const ENGINE_VERSION = "v28.0";
+  const ENGINE_VERSION = "v30.0";
 
   // Published Sony S-Gamut3.Cine (D65) <-> ITU-R BT.709 (D65) & ACES AP1 (D60) exact matrices
   const M_SG3C_709 = [
@@ -720,51 +720,175 @@
     return data;
   }
 
-  /** Convert an arbitrary sRGB ImageData buffer into simulated S-Log3/S-Gamut3.Cine pixels. */
-  function convertSrgbBufferToSlog3(srcData) {
-    const out = new Uint8ClampedArray(srcData.length);
+  // Fast 256-entry sRGB u8 -> S-Log3 u8 LUT for 60fps live UVC/HDMI & photo conversion
+  const SRGB_LIN_LUT = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    SRGB_LIN_LUT[i] = srgbToLin(i / 255.0);
+  }
+  const SLOG3_STOP_LUT = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const lin = slog3ToLin(i / 255.0);
+    SLOG3_STOP_LUT[i] = lin <= 1e-5 ? -7.0 : Math.log2(lin / 0.18);
+  }
+
+  /** Convert an arbitrary sRGB ImageData buffer into simulated S-Log3/S-Gamut3.Cine pixels (fast 60fps). */
+  function convertSrgbBufferToSlog3(srcData, dstOut) {
+    const out = dstOut && dstOut.length === srcData.length ? dstOut : new Uint8ClampedArray(srcData.length);
+    const m00 = M_709_TO_SG3C[0][0], m01 = M_709_TO_SG3C[0][1], m02 = M_709_TO_SG3C[0][2];
+    const m10 = M_709_TO_SG3C[1][0], m11 = M_709_TO_SG3C[1][1], m12 = M_709_TO_SG3C[1][2];
+    const m20 = M_709_TO_SG3C[2][0], m21 = M_709_TO_SG3C[2][1], m22 = M_709_TO_SG3C[2][2];
     for (let i = 0; i < srcData.length; i += 4) {
-      const rl = srgbToLin(srcData[i] / 255.0);
-      const gl = srgbToLin(srcData[i + 1] / 255.0);
-      const bl = srgbToLin(srcData[i + 2] / 255.0);
-      const u8 = lin709ToSlog3U8(rl, gl, bl);
-      out[i] = u8[0];
-      out[i + 1] = u8[1];
-      out[i + 2] = u8[2];
+      const rl = SRGB_LIN_LUT[srcData[i]];
+      const gl = SRGB_LIN_LUT[srcData[i + 1]];
+      const bl = SRGB_LIN_LUT[srcData[i + 2]];
+      const rs = m00 * rl + m01 * gl + m02 * bl;
+      const gs = m10 * rl + m11 * gl + m12 * bl;
+      const bs = m20 * rl + m21 * gl + m22 * bl;
+      out[i]     = (clamp01(linToSlog3(rs > 0 ? rs : 0)) * 255.0 + 0.5) | 0;
+      out[i + 1] = (clamp01(linToSlog3(gs > 0 ? gs : 0)) * 255.0 + 0.5) | 0;
+      out[i + 2] = (clamp01(linToSlog3(bs > 0 ? bs : 0)) * 255.0 + 0.5) | 0;
       out[i + 3] = 255;
     }
     return out;
   }
 
-  /** Render real-time RGB Parade Scope from graded RGBA pixel buffer onto scopeCanvas. */
-  function renderRgbParade(scopeCanvas, gradedData, srcW, srcH) {
-    const ctx = scopeCanvas.getContext("2d");
-    if (!ctx) return;
-    const sw = scopeCanvas.width;
-    const sh = scopeCanvas.height;
-    const img = ctx.createImageData(sw, sh);
-    const px = img.data;
+  /** Parse an uploaded Adobe .cube text (17^3 or 33^3) into { size, lut: Float32Array, title } for live preview. */
+  function parseCubeToFloatLut(text) {
+    let size = -1;
+    let title = "Custom LUT";
+    const vals = [];
+    for (const raw of String(text || "").split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      if (line.startsWith("TITLE")) {
+        const rest = line.slice(5).trim().replace(/^"(.*)"$/, "$1");
+        if (rest) title = rest;
+        continue;
+      }
+      if (line.startsWith("LUT_3D_SIZE")) {
+        const parts = line.split(/\s+/);
+        size = Number(parts[1]);
+        continue;
+      }
+      if (/^[A-Z_]/.test(line)) continue;
+      const p = line.split(/\s+/);
+      if (p.length >= 3) {
+        const r = Number(p[0]), g = Number(p[1]), b = Number(p[2]);
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          vals.push(clamp01(r), clamp01(g), clamp01(b));
+        }
+      }
+    }
+    if ((size !== 17 && size !== 33) || vals.length < size * size * size * 3) {
+      return null;
+    }
+    return { size, title, lut: new Float32Array(vals.slice(0, size * size * size * 3)) };
+  }
 
-    // Dark scope obsidian background
+  /** Compute center 16x16 spot IRE (0..100%) and S-Log3 stop delta vs 18% middle grey. */
+  function computeCenterSpotIre(slog3Data, gradedData, w, h) {
+    const cx0 = Math.max(0, (w >> 1) - 8);
+    const cy0 = Math.max(0, (h >> 1) - 8);
+    const cx1 = Math.min(w, cx0 + 16);
+    const cy1 = Math.min(h, cy0 + 16);
+    let ySum = 0;
+    let logY = 0;
+    let count = 0;
+    for (let y = cy0; y < cy1; y++) {
+      let o = (y * w + cx0) * 4;
+      for (let x = cx0; x < cx1; x++, o += 4) {
+        ySum += 0.2126 * gradedData[o] + 0.7152 * gradedData[o + 1] + 0.0722 * gradedData[o + 2];
+        logY += 0.2126 * slog3Data[o] + 0.7152 * slog3Data[o + 1] + 0.0722 * slog3Data[o + 2];
+        count++;
+      }
+    }
+    if (!count) return { ire: 0, stops: 0, clip: false };
+    const ire = Math.round((ySum / (count * 255.0)) * 100);
+    const slogIdx = Math.max(0, Math.min(255, Math.round(logY / count)));
+    const stops = SLOG3_STOP_LUT[slogIdx];
+    return { ire, stops, clip: ire >= 96 };
+  }
+
+  /** Clear scope ImageData buffer to obsidian dark background. */
+  function clearScopePx(px) {
     for (let i = 0; i < px.length; i += 4) {
       px[i] = 10; px[i + 1] = 12; px[i + 2] = 17; px[i + 3] = 255;
     }
+  }
 
-    // Graticule lines at 0%, 18%, 50%, 90%, 100% IRE
-    const padTop = 6, padBot = 6;
+  /** Draw horizontal IRE graticules onto a scope ImageData pixel buffer. */
+  function drawIreGraticules(px, sw, sh, padTop, padBot) {
     const plotH = sh - padTop - padBot;
-    for (const ire of [0.0, 0.18, 0.50, 0.90, 1.0]) {
+    for (const ire of [0.0, 0.18, 0.50, 0.70, 0.90, 1.0]) {
       const gy = Math.round(padTop + (1.0 - ire) * (plotH - 1));
       const isRef = ire === 0.18 || ire === 0.90;
       for (let x = 0; x < sw; x++) {
         const o = (gy * sw + x) * 4;
-        px[o] = isRef ? 48 : 30;
-        px[o + 1] = isRef ? 54 : 35;
-        px[o + 2] = isRef ? 68 : 46;
+        px[o] = isRef ? 50 : 28;
+        px[o + 1] = isRef ? 56 : 33;
+        px[o + 2] = isRef ? 72 : 44;
       }
     }
+  }
 
-    // Accumulate R, G, B histograms into 3 horizontal thirds (subsampled by 2px for 60fps fluidity)
+  /** Render real-time Luma Waveform Scope (Rec.709 Y) onto scopeCanvas. */
+  function renderLumaWaveform(scopeCanvas, gradedData, srcW, srcH, reusableImg) {
+    const ctx = scopeCanvas.getContext("2d");
+    if (!ctx) return { clipPct: 0 };
+    const sw = scopeCanvas.width;
+    const sh = scopeCanvas.height;
+    const img = reusableImg && reusableImg.width === sw && reusableImg.height === sh
+      ? reusableImg
+      : ctx.createImageData(sw, sh);
+    const px = img.data;
+    clearScopePx(px);
+    const padTop = 8, padBot = 8;
+    const plotH = sh - padTop - padBot;
+    drawIreGraticules(px, sw, sh, padTop, padBot);
+
+    const stepX = Math.max(1, Math.floor(srcW / sw));
+    const stepY = 2;
+    let totalSamples = 0;
+    let clipped = 0;
+    for (let sx = 0; sx < srcW; sx += stepX) {
+      const col = Math.min(sw - 1, Math.floor((sx / srcW) * sw));
+      for (let sy = 0; sy < srcH; sy += stepY) {
+        const si = (sy * srcW + sx) * 4;
+        const y = (0.2126 * gradedData[si] + 0.7152 * gradedData[si + 1] + 0.0722 * gradedData[si + 2]) / 255.0;
+        totalSamples++;
+        if (y >= 0.95) clipped++;
+        const py = padTop + Math.round((1.0 - y) * (plotH - 1));
+        const di = (py * sw + col) * 4;
+        if (y >= 0.95) {
+          px[di]     = Math.min(255, px[di] + 38);
+          px[di + 1] = Math.min(255, px[di + 1] + 10);
+          px[di + 2] = Math.min(255, px[di + 2] + 10);
+        } else {
+          px[di]     = Math.min(255, px[di] + 10);
+          px[di + 1] = Math.min(255, px[di + 1] + 28);
+          px[di + 2] = Math.min(255, px[di + 2] + 24);
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return { clipPct: totalSamples ? (clipped / totalSamples) * 100 : 0 };
+  }
+
+  /** Render real-time RGB Parade Scope from graded RGBA pixel buffer onto scopeCanvas. */
+  function renderRgbParade(scopeCanvas, gradedData, srcW, srcH, reusableImg) {
+    const ctx = scopeCanvas.getContext("2d");
+    if (!ctx) return;
+    const sw = scopeCanvas.width;
+    const sh = scopeCanvas.height;
+    const img = reusableImg && reusableImg.width === sw && reusableImg.height === sh
+      ? reusableImg
+      : ctx.createImageData(sw, sh);
+    const px = img.data;
+    clearScopePx(px);
+    const padTop = 8, padBot = 8;
+    const plotH = sh - padTop - padBot;
+    drawIreGraticules(px, sw, sh, padTop, padBot);
+
     const thirdW = Math.floor((sw - 8) / 3);
     const offsets = [2, 4 + thirdW, 6 + thirdW * 2];
     const stepX = Math.max(1, Math.floor(srcW / thirdW));
@@ -796,7 +920,6 @@
       }
     }
 
-    // Column dividers
     for (const divX of [3 + thirdW, 5 + thirdW * 2]) {
       for (let y = 0; y < sh; y++) {
         const o = (y * sw + divX) * 4;
@@ -806,51 +929,225 @@
     ctx.putImageData(img, 0, 0);
   }
 
+  /** Render real-time BT.709 Polar Vectorscope (Cb/Cr) with 75%/100% rings, skin-tone I-line & target boxes. */
+  function renderVectorscope(scopeCanvas, gradedData, srcW, srcH, reusableImg) {
+    const ctx = scopeCanvas.getContext("2d");
+    if (!ctx) return;
+    const sw = scopeCanvas.width;
+    const sh = scopeCanvas.height;
+    const img = reusableImg && reusableImg.width === sw && reusableImg.height === sh
+      ? reusableImg
+      : ctx.createImageData(sw, sh);
+    const px = img.data;
+    clearScopePx(px);
+
+    const cx = sw >> 1;
+    const cy = sh >> 1;
+    const rad = Math.min(sw, sh) * 0.44;
+
+    // Accumulate Cb/Cr chrominance cloud
+    const step = 2;
+    for (let y = 0; y < srcH; y += step) {
+      let si = y * srcW * 4;
+      for (let x = 0; x < srcW; x += step, si += step * 4) {
+        const r = gradedData[si] / 255.0;
+        const g = gradedData[si + 1] / 255.0;
+        const b = gradedData[si + 2] / 255.0;
+        // BT.709 Pb/Pr in [-0.5, +0.5]
+        const cb = -0.114572 * r - 0.385428 * g + 0.500000 * b;
+        const cr =  0.500000 * r - 0.454153 * g - 0.045847 * b;
+        const dx = Math.round(cx + cb * 2.0 * rad);
+        const dy = Math.round(cy - cr * 2.0 * rad);
+        if (dx >= 0 && dx < sw && dy >= 0 && dy < sh) {
+          const di = (dy * sw + dx) * 4;
+          px[di]     = Math.min(255, px[di] + 10 + ((r * 24) | 0));
+          px[di + 1] = Math.min(255, px[di + 1] + 14 + ((g * 22) | 0));
+          px[di + 2] = Math.min(255, px[di + 2] + 10 + ((b * 24) | 0));
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Crisp vector overlays: outer 100% ring, 75% ring, crosshair, skin-tone I-line (123 deg), 6 color targets
+    ctx.save();
+    ctx.strokeStyle = "rgba(154,162,178,0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.75, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx - rad, cy); ctx.lineTo(cx + rad, cy);
+    ctx.moveTo(cx, cy - rad); ctx.lineTo(cx, cy + rad);
+    ctx.stroke();
+
+    // Skin-tone I-line (~123 deg in Cb/Cr plane -> upper-left quadrant)
+    const iRad = (123 * Math.PI) / 180;
+    ctx.strokeStyle = "rgba(217,138,60,0.65)";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(iRad) * rad, cy - Math.sin(iRad) * rad);
+    ctx.stroke();
+
+    // 75% BT.709 primary/secondary target boxes: R, Mg, B, Cy, G, Yl
+    const targets = [
+      { lbl: "R",  rgb: [0.75, 0, 0],    col: "#f87171" },
+      { lbl: "Mg", rgb: [0.75, 0, 0.75], col: "#e879f9" },
+      { lbl: "B",  rgb: [0, 0, 0.75],    col: "#60a5fa" },
+      { lbl: "Cy", rgb: [0, 0.75, 0.75], col: "#22d3ee" },
+      { lbl: "G",  rgb: [0, 0.75, 0],    col: "#34d399" },
+      { lbl: "Yl", rgb: [0.75, 0.75, 0], col: "#facc15" },
+    ];
+    ctx.font = "9px ui-monospace, monospace";
+    for (const t of targets) {
+      const [tr, tg, tb] = t.rgb;
+      const cb = -0.114572 * tr - 0.385428 * tg + 0.500000 * tb;
+      const cr =  0.500000 * tr - 0.454153 * tg - 0.045847 * tb;
+      const tx = cx + cb * 2.0 * rad;
+      const ty = cy - cr * 2.0 * rad;
+      ctx.strokeStyle = t.col;
+      ctx.strokeRect(tx - 4, ty - 4, 8, 8);
+      ctx.fillStyle = t.col;
+      ctx.fillText(t.lbl, tx + 6, ty + 3);
+    }
+    ctx.restore();
+  }
+
+  /** Map S-Log3 stops relative to 18% grey -> EL Zone False Color RGB triplet. */
+  function elZoneStopColor(ev) {
+    if (ev <= -5.0) return [59, 29, 138];    // -5 EV Deep Violet
+    if (ev <= -3.5) return [29, 78, 216];    // -4 EV Cobalt Blue
+    if (ev <= -2.0) return [6, 182, 212];    // -2.5 EV Cyan
+    if (ev <= -0.5) return [16, 185, 129];   // -1 EV Teal Green
+    if (ev <=  0.5) return [128, 128, 128];  //  0 EV 18% Middle Grey
+    if (ev <=  1.5) return [163, 230, 53];   // +1 EV Skin Key (Lemon)
+    if (ev <=  2.5) return [250, 204, 21];   // +2 EV Warm Yellow
+    if (ev <=  3.5) return [249, 115, 22];   // +3 EV Amber/Orange
+    if (ev <=  5.0) return [239, 68, 68];    // +4..+5 EV Crimson
+    return [248, 250, 252];                  // >= +5 EV Highlight Clip
+  }
+
+  // Precompute 256-entry S-Log3 luma -> EL Zone RGB table for instant 60fps false color
+  const EL_ZONE_RGB_LUT = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const col = elZoneStopColor(SLOG3_STOP_LUT[i]);
+    EL_ZONE_RGB_LUT[i * 3]     = col[0];
+    EL_ZONE_RGB_LUT[i * 3 + 1] = col[1];
+    EL_ZONE_RGB_LUT[i * 3 + 2] = col[2];
+  }
+
+  /** Render real-time EL Zone False Color stop map onto scopeCanvas from S-Log3 source buffer. */
+  function renderElZoneFalseColor(scopeCanvas, slog3Data, srcW, srcH, reusableImg) {
+    const ctx = scopeCanvas.getContext("2d");
+    if (!ctx) return;
+    const sw = scopeCanvas.width;
+    const sh = scopeCanvas.height;
+    const img = reusableImg && reusableImg.width === sw && reusableImg.height === sh
+      ? reusableImg
+      : ctx.createImageData(sw, sh);
+    const px = img.data;
+    const scaleX = srcW / sw;
+    const scaleY = srcH / sh;
+    for (let y = 0; y < sh; y++) {
+      const sy = Math.min(srcH - 1, (y * scaleY) | 0);
+      const sRow = sy * srcW;
+      let di = y * sw * 4;
+      for (let x = 0; x < sw; x++, di += 4) {
+        const sx = Math.min(srcW - 1, (x * scaleX) | 0);
+        const si = (sRow + sx) * 4;
+        const yIdx = Math.min(255, ((0.2126 * slog3Data[si] + 0.7152 * slog3Data[si + 1] + 0.0722 * slog3Data[si + 2]) + 0.5) | 0);
+        const ci = yIdx * 3;
+        px[di]     = EL_ZONE_RGB_LUT[ci];
+        px[di + 1] = EL_ZONE_RGB_LUT[ci + 1];
+        px[di + 2] = EL_ZONE_RGB_LUT[ci + 2];
+        px[di + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
   function injectStyles() {
-    if (typeof document === "undefined" || document.getElementById("lut-lab-v28-css")) return;
+    if (typeof document === "undefined" || document.getElementById("lut-lab-v30-css")) return;
     const style = document.createElement("style");
-    style.id = "lut-lab-v28-css";
+    style.id = "lut-lab-v30-css";
     style.textContent = `
-      .lutlab-shell { display:flex; flex-direction:column; gap:18px; }
+      .lutlab-shell { display:flex; flex-direction:column; gap:16px; }
       .lutlab-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-      .lutlab-workspace { display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(260px, 1fr); gap:18px; align-items:start; }
-      @media (max-width: 900px) { .lutlab-workspace { grid-template-columns:1fr; } }
-      .lutlab-stage-wrap { display:flex; flex-direction:column; gap:10px; }
-      .lutlab-canvas-box { position:relative; width:100%; aspect-ratio:16/9; border-radius:10px; overflow:hidden;
-        background:#090b10; border:1px solid var(--border-strong, rgba(255,255,255,0.12)); user-select:none; touch-action:none; }
-      .lutlab-canvas-box.drag-over { border-color:var(--accent, #d98a3c); box-shadow:0 0 0 2px rgba(217,138,60,0.28); }
+      .lutlab-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+        padding:10px 12px; border-radius:10px; background:var(--inset,#0b0d12); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .lutlab-tool-group { display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; }
+      .lutlab-tool-lbl { font-size:11px; color:var(--ink-subtle,#788194); font-weight:500; letter-spacing:0.02em; }
+      .lutlab-seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px;
+        background:rgba(255,255,255,0.03); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .lutlab-seg-btn { border:0; background:transparent; color:var(--ink-muted,#98a0b0); padding:4px 9px;
+        border-radius:6px; font-size:11.5px; font-weight:500; cursor:pointer; white-space:nowrap; }
+      .lutlab-seg-btn:hover { color:var(--ink,#eef0f4); }
+      .lutlab-seg-btn.active { background:var(--surface-elev,#1c212c); color:var(--ink,#eef0f4);
+        box-shadow:inset 0 0 0 1px rgba(255,255,255,0.08); }
+      .lutlab-seg-btn.live-on { background:rgba(52,211,153,0.16); color:#34d399; }
+      .lutlab-monitor-row { display:grid; grid-template-columns:minmax(0, 1fr) 292px; gap:14px; align-items:start; }
+      .lutlab-monitor-row.scope-off { grid-template-columns:minmax(0, 1fr); }
+      @media (max-width: 960px) { .lutlab-monitor-row { grid-template-columns:1fr; } }
+      .lutlab-stage-wrap { display:flex; flex-direction:column; gap:10px; min-width:0; }
+      .lutlab-canvas-stage { width:100%; display:flex; align-items:center; justify-content:center;
+        background:#06070b; border-radius:10px; border:1px solid var(--border-strong,rgba(255,255,255,0.12));
+        padding:6px; overflow:hidden; }
+      .lutlab-canvas-box { position:relative; width:100%; max-height:420px; aspect-ratio:16/9; border-radius:7px; overflow:hidden;
+        background:#090b10; user-select:none; touch-action:none; }
+      .lutlab-canvas-box.drag-over { box-shadow:0 0 0 2px var(--accent,#d98a3c); }
       .lutlab-canvas { width:100%; height:100%; display:block; }
       .lutlab-wipe-line { position:absolute; top:0; bottom:0; width:2px; background:rgba(255,255,255,0.88);
         pointer-events:none; transform:translateX(-1px); box-shadow:0 0 8px rgba(0,0,0,0.75); }
       .lutlab-wipe-handle { position:absolute; top:50%; width:30px; height:30px; border-radius:999px;
-        transform:translate(-50%, -50%); background:rgba(14,17,24,0.92); border:1.5px solid var(--accent, #d98a3c);
+        transform:translate(-50%, -50%); background:rgba(14,17,24,0.92); border:1.5px solid var(--accent,#d98a3c);
         color:#eef0f4; display:flex; align-items:center; justify-content:center; font-size:12px; cursor:ew-resize;
         box-shadow:0 2px 10px rgba(0,0,0,0.65); }
       .lutlab-pill { position:absolute; top:10px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:500;
-        background:rgba(10,12,18,0.80); border:1px solid rgba(255,255,255,0.12); color:#e2e6ef; pointer-events:none; }
+        background:rgba(10,12,18,0.82); border:1px solid rgba(255,255,255,0.12); color:#e2e6ef; pointer-events:none; }
       .lutlab-pill-left { left:10px; }
       .lutlab-pill-right { right:10px; border-color:rgba(217,138,60,0.45); color:#f2c28b; }
+      .lutlab-spot-hud { position:absolute; bottom:10px; left:50%; transform:translateX(-50%);
+        padding:3px 10px; border-radius:999px; font-family:var(--font-mono,monospace); font-size:11px;
+        background:rgba(9,11,16,0.84); border:1px solid rgba(255,255,255,0.14); color:#eef0f4; pointer-events:none;
+        display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+      .lutlab-spot-hud.clip { border-color:rgba(248,113,113,0.65); color:#fecaca; }
+      .lutlab-crosshair { position:absolute; left:50%; top:50%; width:16px; height:16px; transform:translate(-50%,-50%);
+        border:1px solid rgba(217,138,60,0.75); border-radius:2px; pointer-events:none; }
       .lutlab-stage-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-      .lutlab-scope-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:12px; align-items:center;
-        padding:10px 12px; border-radius:10px; background:var(--inset, #0b0d12); border:1px solid var(--border, rgba(255,255,255,0.07)); }
-      .lutlab-parade { width:100%; height:96px; border-radius:6px; display:block; }
-      .lutlab-scope-meta { display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:var(--ink-muted, #98a0b0); min-width:116px; }
-      .lutlab-controls { display:flex; flex-direction:column; gap:12px; }
+      .lutlab-cam-notice { padding:8px 11px; border-radius:8px; background:rgba(248,113,113,0.10);
+        border:1px solid rgba(248,113,113,0.32); color:#fecaca; font-size:12px; }
+      .lutlab-scope-panel { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:10px;
+        background:var(--inset,#0b0d12); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .lutlab-scope-canvas { width:100%; height:220px; border-radius:7px; display:block; background:#090b10;
+        border:1px solid rgba(255,255,255,0.06); }
+      .lutlab-scope-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+      .lutlab-scope-title { font-size:12px; font-weight:600; color:var(--ink,#eef0f4); }
+      .lutlab-el-legend { display:grid; grid-template-columns:repeat(10, 1fr); gap:2px; border-radius:4px; overflow:hidden; }
+      .lutlab-el-swatch { height:12px; display:flex; align-items:center; justify-content:center; font-size:8px;
+        font-family:var(--font-mono,monospace); color:#090a0d; font-weight:700; }
+      .lutlab-controls-panel { display:grid; grid-template-columns:minmax(220px, 0.7fr) minmax(0, 1.3fr); gap:16px; align-items:start;
+        padding-top:12px; border-top:1px solid var(--border,rgba(255,255,255,0.07)); }
+      @media (max-width: 820px) { .lutlab-controls-panel { grid-template-columns:1fr; } }
       .lutlab-slider-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px 14px; }
       .lutlab-slider-row { display:flex; flex-direction:column; gap:4px; }
-      .lutlab-slider-head { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--ink-muted, #98a0b0); }
-      .lutlab-slider-val { font-family:var(--font-mono, monospace); font-size:11.5px; color:var(--ink, #eef0f4); }
-      .lutlab-range { width:100%; accent-color:var(--accent, #d98a3c); cursor:pointer; }
+      .lutlab-slider-head { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--ink-muted,#98a0b0); }
+      .lutlab-slider-val { font-family:var(--font-mono,monospace); font-size:11.5px; color:var(--ink,#eef0f4); }
+      .lutlab-range { width:100%; accent-color:var(--accent,#d98a3c); cursor:pointer; }
       .lutlab-export-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-top:12px;
-        border-top:1px solid var(--border, rgba(255,255,255,0.07)); }
-      .lutlab-status { font-size:12px; color:var(--ink-muted, #98a0b0); margin-left:auto; }
+        border-top:1px solid var(--border,rgba(255,255,255,0.07)); }
+      .lutlab-status { font-size:12px; color:var(--ink-muted,#98a0b0); margin-left:auto; }
       .lutlab-size-group { display:inline-flex; gap:2px; padding:2px; border-radius:8px;
-        background:var(--inset, #0b0d12); border:1px solid var(--border, rgba(255,255,255,0.08)); }
-      .lutlab-size-btn { border:0; background:transparent; color:var(--ink-muted, #98a0b0); padding:4px 9px;
+        background:var(--inset,#0b0d12); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .lutlab-size-btn { border:0; background:transparent; color:var(--ink-muted,#98a0b0); padding:4px 9px;
         border-radius:6px; font-size:12px; font-weight:500; cursor:pointer; }
-      .lutlab-size-btn.active { background:var(--surface-elev, #1c212c); color:var(--ink, #eef0f4); }
-      .lutlab-slot-select { width:92px; padding:5px 8px; border-radius:8px; background:var(--inset, #0b0d12);
-        border:1px solid var(--border-strong, rgba(255,255,255,0.12)); color:var(--ink, #eef0f4); font-size:12px; }
+      .lutlab-size-btn.active { background:var(--surface-elev,#1c212c); color:var(--ink,#eef0f4); }
+      .lutlab-slot-select { width:98px; padding:5px 8px; border-radius:8px; background:var(--inset,#0b0d12);
+        border:1px solid var(--border-strong,rgba(255,255,255,0.12)); color:var(--ink,#eef0f4); font-size:12px; }
+      .lutlab-cam-select { max-width:210px; height:30px; padding:0 8px; border-radius:7px; background:var(--surface,#111318);
+        border:1px solid var(--border-strong,rgba(255,255,255,0.12)); color:var(--ink,#eef0f4); font-size:11.5px; }
       @media (prefers-reduced-motion: reduce) { .lutlab-wipe-handle { transition:none; } }
     `;
     document.head.appendChild(style);
@@ -871,7 +1168,6 @@
 
     injectStyles();
 
-    // Try fetching server recipe catalog; degrade gracefully to built-in v28 catalog if offline
     let serverSpec = null;
     try {
       const res = await fetch("/api/lut-lab/recipes", { cache: "no-store" });
@@ -900,75 +1196,158 @@
       exportSize: 33,
       targetSlot: 1,
       wipeFrac: 0.50,
-      sourceMode: "procedural", // "procedural" | "custom"
+      sourceMode: "procedural", // "procedural" | "custom" | "camera"
+      scopeMode: "parade",      // "off" | "waveform" | "parade" | "vectorscope" | "elzone"
+      desqueeze: 1.0,           // 1.0 | 1.33 | 1.5 | 1.6 | 1.8 | 2.0
+      ghostMode: "off",         // "off" | "onion" | "split" | "diff"
+      refFrame: null,           // Uint8ClampedArray (FRAME_W * FRAME_H * 4) or null
+      customLut: null,          // { size, title, lut } when user previews uploaded .cube
       customRawRgba: null,
-      convertCustomToSlog3: true,
+      convertInputToSlog3: true,
       slog3Source: generateProceduralCinemaFrame(FRAME_W, FRAME_H),
+      liveScratchSlog3: new Uint8ClampedArray(FRAME_W * FRAME_H * 4),
       gradedBuffer: new Uint8ClampedArray(FRAME_W * FRAME_H * 4),
       lut17: null,
       rafPending: false,
+      liveRafId: null,
+      mediaStream: null,
+      selectedDeviceId: "",
+      fpsEma: 60.0,
+      lastFrameTs: 0,
       dirtyLut: true,
     };
+
+    const elSwatchesHtml = [
+      ["#3b1d8a", "-5"], ["#1d4ed8", "-4"], ["#06b6d4", "-2"], ["#10b981", "-1"],
+      ["#808080", "0"],  ["#a3e635", "+1"], ["#facc15", "+2"], ["#f97316", "+3"],
+      ["#ef4444", "+4"], ["#f8fafc", "CL"],
+    ]
+      .map(([bg, lbl]) => `<span class="lutlab-el-swatch" style="background:${bg}">${lbl}</span>`)
+      .join("");
 
     mount.innerHTML = `
       <div class="surface-card padded-card lutlab-shell">
         <div class="lutlab-header">
           <div>
-            <h3 class="card-title">Interactive Spectral 3D LUT Studio</h3>
-            <p class="card-sub" id="lab-recipe-tagline">Real-time 17³ tetrahedral preview · live RGB parade · 17³ / 33³ / 65³ .cube export &amp; 60fps HW IPSX push</p>
+            <h3 class="card-title">Director's Monitor &amp; 3D LUT Studio</h3>
+            <p class="card-sub" id="lab-recipe-tagline">60fps WebRTC UVC/HDMI monitor · live Cinema Scopes · Anamorphic De-Squeeze · Continuity Ghost · 11 Spectral LUTs</p>
           </div>
           <span class="mono-quiet" id="lab-space-badge">S-Log3 → Rec.709 · ${ENGINE_VERSION}</span>
         </div>
 
-        <div class="lutlab-workspace">
-          <!-- Left: Real-Time Tetrahedral Preview Canvas + Split-Wipe + RGB Parade -->
+        <!-- Director's Monitor Control Strip: Source · Scopes · Anamorphic · Continuity Ghost -->
+        <div class="lutlab-toolbar">
+          <div class="lutlab-tool-group">
+            <span class="lutlab-tool-lbl">Source</span>
+            <div class="lutlab-seg" role="radiogroup" aria-label="Video source">
+              <button type="button" class="lutlab-seg-btn active" data-src="procedural">Test Chart (S-Log3)</button>
+              <button type="button" class="lutlab-seg-btn" data-src="custom">Upload Still</button>
+              <button type="button" class="lutlab-seg-btn" data-src="camera" id="lab-live-cam-btn">Live Camera (UVC / HDMI)</button>
+            </div>
+            <select id="lab-cam-select" class="lutlab-cam-select hidden" aria-label="Select USB-C UVC or HDMI capture device"></select>
+            <button type="button" id="lab-cam-stop-btn" class="btn-ghost btn-sm danger hidden">Stop Live</button>
+          </div>
+
+          <div class="lutlab-tool-group">
+            <span class="lutlab-tool-lbl">Scope</span>
+            <div class="lutlab-seg" role="radiogroup" aria-label="Real-time cinema scope">
+              <button type="button" class="lutlab-seg-btn" data-scope="off">Off</button>
+              <button type="button" class="lutlab-seg-btn" data-scope="waveform">Luma Waveform</button>
+              <button type="button" class="lutlab-seg-btn active" data-scope="parade">RGB Parade</button>
+              <button type="button" class="lutlab-seg-btn" data-scope="vectorscope">Vectorscope</button>
+              <button type="button" class="lutlab-seg-btn" data-scope="elzone">EL Zone</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lutlab-toolbar">
+          <div class="lutlab-tool-group">
+            <span class="lutlab-tool-lbl">De-Squeeze</span>
+            <div class="lutlab-seg" role="radiogroup" aria-label="Anamorphic de-squeeze ratio">
+              <button type="button" class="lutlab-seg-btn active" data-dsq="1">1.0×</button>
+              <button type="button" class="lutlab-seg-btn" data-dsq="1.33">1.33×</button>
+              <button type="button" class="lutlab-seg-btn" data-dsq="1.5">1.5×</button>
+              <button type="button" class="lutlab-seg-btn" data-dsq="1.6">1.6×</button>
+              <button type="button" class="lutlab-seg-btn" data-dsq="1.8">1.8×</button>
+              <button type="button" class="lutlab-seg-btn" data-dsq="2">2.0×</button>
+            </div>
+          </div>
+
+          <div class="lutlab-tool-group">
+            <span class="lutlab-tool-lbl">Continuity Ghost</span>
+            <button type="button" id="lab-ghost-grab" class="btn-secondary btn-sm">Grab Ref Frame</button>
+            <button type="button" id="lab-ghost-clear" class="btn-ghost btn-sm hidden">Clear Ref</button>
+            <div class="lutlab-seg" role="radiogroup" aria-label="Continuity ghost overlay mode">
+              <button type="button" class="lutlab-seg-btn active" data-ghost="off">Off</button>
+              <button type="button" class="lutlab-seg-btn" data-ghost="onion">Onion 40%</button>
+              <button type="button" class="lutlab-seg-btn" data-ghost="split">Split Wipe</button>
+              <button type="button" class="lutlab-seg-btn" data-ghost="diff">Edge Diff</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="lab-cam-error" class="lutlab-cam-notice hidden" role="alert"></div>
+
+        <!-- Primary Monitor + Side-by-Side Live Cinema Scope -->
+        <div class="lutlab-monitor-row" id="lab-monitor-row">
           <div class="lutlab-stage-wrap">
-            <div class="lutlab-canvas-box" id="lab-canvas-box" aria-label="Interactive LUT preview canvas. Drop a photo or drag the split wipe handle.">
-              <canvas id="lab-preview-canvas" class="lutlab-canvas" width="${FRAME_W}" height="${FRAME_H}"></canvas>
-              <div id="lab-wipe-line" class="lutlab-wipe-line" style="left:50%"></div>
-              <div id="lab-wipe-handle" class="lutlab-wipe-handle" style="left:50%" role="slider" tabindex="0"
-                   aria-label="Before and after split wipe" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">↔</div>
-              <span class="lutlab-pill lutlab-pill-left">S-Log3 Input</span>
-              <span class="lutlab-pill lutlab-pill-right" id="lab-after-pill">Open Filmic Rolloff</span>
+            <div class="lutlab-canvas-stage">
+              <div class="lutlab-canvas-box" id="lab-canvas-box" aria-label="Director's Monitor preview canvas. Drop a photo or drag the split wipe handle.">
+                <canvas id="lab-preview-canvas" class="lutlab-canvas" width="${FRAME_W}" height="${FRAME_H}"></canvas>
+                <div class="lutlab-crosshair" aria-hidden="true"></div>
+                <div id="lab-wipe-line" class="lutlab-wipe-line" style="left:50%"></div>
+                <div id="lab-wipe-handle" class="lutlab-wipe-handle" style="left:50%" role="slider" tabindex="0"
+                     aria-label="Before and after split wipe" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">↔</div>
+                <span class="lutlab-pill lutlab-pill-left" id="lab-before-pill">S-Log3 Input</span>
+                <span class="lutlab-pill lutlab-pill-right" id="lab-after-pill">Open Filmic Rolloff</span>
+                <span class="lutlab-spot-hud" id="lab-spot-hud">SPOT 41 IRE · 0.0 EV</span>
+              </div>
             </div>
 
             <div class="lutlab-stage-bar">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <input type="file" id="lab-img-input" accept="image/png,image/jpeg,image/webp" hidden />
-                <button type="button" id="lab-load-img-btn" class="btn-secondary btn-sm">Load Photo / Frame</button>
-                <button type="button" id="lab-chart-btn" class="btn-ghost btn-sm">Cinema Chart</button>
+                <input type="file" id="lab-cube-input" accept=".cube,.CUBE" hidden />
+                <button type="button" id="lab-load-img-btn" class="btn-secondary btn-sm">Upload Still</button>
+                <button type="button" id="lab-load-cube-btn" class="btn-ghost btn-sm">Preview Custom .cube</button>
+                <button type="button" id="lab-clear-cube-btn" class="btn-ghost btn-sm hidden">Back to Spectral</button>
                 <label class="mini-check" id="lab-srgb-wrap" style="display:none;font-size:12px;">
                   <input type="checkbox" id="lab-srgb-conv" checked />
                   <span>Convert sRGB → S-Log3</span>
                 </label>
               </div>
-              <span class="mono-quiet" id="lab-perf-badge">17³ Tetrahedral · 50% wipe</span>
-            </div>
-
-            <div class="lutlab-scope-row">
-              <canvas id="lab-parade-canvas" class="lutlab-parade" width="300" height="96" aria-label="Live RGB Parade Scope"></canvas>
-              <div class="lutlab-scope-meta">
-                <strong style="color:var(--ink,#eef0f4);font-weight:600;">RGB Parade</strong>
-                <span>100% / 90% Clip</span>
-                <span>50% / 18% Mid</span>
-                <span id="lab-clip-readout" class="mono-quiet">R·G·B Live</span>
-              </div>
+              <span class="mono-quiet" id="lab-perf-badge">17³ Tetrahedral · 1.0× · 50% wipe</span>
             </div>
           </div>
 
-          <!-- Right: Recipe Selector & 10 Parametric Grading Sliders -->
-          <div class="lutlab-controls">
+          <!-- Side-by-Side Live Browser Cinema Scope Panel -->
+          <div class="lutlab-scope-panel" id="lab-scope-panel">
+            <div class="lutlab-scope-head">
+              <span class="lutlab-scope-title" id="lab-scope-title">RGB Parade</span>
+              <span class="mono-quiet" id="lab-scope-readout">R·G·B Live</span>
+            </div>
+            <canvas id="lab-scope-canvas" class="lutlab-scope-canvas" width="276" height="220" aria-label="Real-Time Browser Cinema Scope"></canvas>
+            <div id="lab-el-legend" class="lutlab-el-legend hidden" aria-label="EL Zone stop scale">${elSwatchesHtml}</div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-subtle,#788194);">
+              <span id="lab-scope-foot-left">100% / 90% / 50% / 18% IRE</span>
+              <span id="lab-scope-foot-right" class="mono-quiet">60fps Canvas</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recipe Selector & 10 Parametric Grading Sliders -->
+        <div class="lutlab-controls-panel">
+          <div style="display:flex;flex-direction:column;gap:10px;">
             <div class="field-group" style="margin:0;">
-              <label class="field-label" for="lab-recipe">Cinema Transform / Print Stock (11)</label>
+              <label class="field-label" for="lab-recipe">Spectral Transform / Print Stock (11)</label>
               <select id="lab-recipe" class="text-input"></select>
             </div>
-
-            <div class="lutlab-slider-grid" id="lab-sliders"></div>
-
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" id="lab-reset-btn" class="btn-ghost btn-sm">Reset Controls</button>
             </div>
           </div>
+
+          <div class="lutlab-slider-grid" id="lab-sliders"></div>
         </div>
 
         <!-- Export & 1-Click Camera Hardware IPSX Push Bar -->
@@ -981,14 +1360,24 @@
           <button type="button" id="lab-download-btn" class="btn-secondary btn-sm">Download .cube (33³)</button>
 
           <select id="lab-slot-select" class="lutlab-slot-select" aria-label="Camera RAM MLUT Slot"></select>
-          <button type="button" id="lab-push-hw-btn" class="btn-primary btn-sm">Push Live to Camera 60fps HW IPSX</button>
+          <button type="button" id="lab-push-hw-btn" class="btn-primary btn-sm">Push to Camera HW Slot 1–16</button>
           <button type="button" id="lab-gen-load-btn" class="btn-ghost btn-sm">Load into Pusher</button>
           <span class="lutlab-status" id="lab-status">Ready · 0 NAND writes</span>
         </div>
       </div>
     `;
 
-    // Populate 11 recipes grouped cleanly
+    // Offscreen elements for zero-allocation WebRTC live video frame sampling
+    const liveVideo = document.createElement("video");
+    liveVideo.playsInline = true;
+    liveVideo.muted = true;
+    liveVideo.autoplay = true;
+    const videoOffCanvas = document.createElement("canvas");
+    videoOffCanvas.width = FRAME_W;
+    videoOffCanvas.height = FRAME_H;
+    const videoOffCtx = videoOffCanvas.getContext("2d", { willReadFrequently: true });
+
+    // Populate 11 recipes
     const recipeSel = mount.querySelector("#lab-recipe");
     const catalog = (serverSpec && Array.isArray(serverSpec.recipes) && serverSpec.recipes.length)
       ? serverSpec.recipes
@@ -1044,6 +1433,8 @@
         const v = Number(inp.value);
         state.params[s.key] = v;
         valEl.textContent = (s.signed && v >= 0 ? "+" : "") + v.toFixed(2);
+        state.customLut = null;
+        clearCubeBtn.classList.add("hidden");
         state.dirtyLut = true;
         scheduleRender();
       });
@@ -1053,15 +1444,72 @@
 
     const previewCanvas = mount.querySelector("#lab-preview-canvas");
     const previewCtx = previewCanvas.getContext("2d");
-    const paradeCanvas = mount.querySelector("#lab-parade-canvas");
+    const reusableOutImg = previewCtx.createImageData(FRAME_W, FRAME_H);
+    const scopeCanvas = mount.querySelector("#lab-scope-canvas");
+    const scopeCtx = scopeCanvas.getContext("2d");
+    const reusableScopeImg = scopeCtx.createImageData(scopeCanvas.width, scopeCanvas.height);
+
+    const monitorRow = mount.querySelector("#lab-monitor-row");
+    const scopePanel = mount.querySelector("#lab-scope-panel");
+    const scopeTitle = mount.querySelector("#lab-scope-title");
+    const scopeReadout = mount.querySelector("#lab-scope-readout");
+    const scopeFootLeft = mount.querySelector("#lab-scope-foot-left");
+    const scopeFootRight = mount.querySelector("#lab-scope-foot-right");
+    const elLegend = mount.querySelector("#lab-el-legend");
+    const canvasBox = mount.querySelector("#lab-canvas-box");
     const wipeLine = mount.querySelector("#lab-wipe-line");
     const wipeHandle = mount.querySelector("#lab-wipe-handle");
+    const beforePill = mount.querySelector("#lab-before-pill");
     const afterPill = mount.querySelector("#lab-after-pill");
+    const spotHud = mount.querySelector("#lab-spot-hud");
     const taglineEl = mount.querySelector("#lab-recipe-tagline");
     const perfBadge = mount.querySelector("#lab-perf-badge");
     const statusEl = mount.querySelector("#lab-status");
+    const camErrEl = mount.querySelector("#lab-cam-error");
+    const camSelect = mount.querySelector("#lab-cam-select");
+    const camStopBtn = mount.querySelector("#lab-cam-stop-btn");
+    const liveCamBtn = mount.querySelector("#lab-live-cam-btn");
+    const clearCubeBtn = mount.querySelector("#lab-clear-cube-btn");
+    const ghostClearBtn = mount.querySelector("#lab-ghost-clear");
+    const srgbWrap = mount.querySelector("#lab-srgb-wrap");
+    const srgbConvCb = mount.querySelector("#lab-srgb-conv");
+    const tmpRgb = new Float32Array(3);
+
+    function showCamError(msg) {
+      if (!msg) {
+        camErrEl.classList.add("hidden");
+        camErrEl.textContent = "";
+      } else {
+        camErrEl.textContent = msg;
+        camErrEl.classList.remove("hidden");
+      }
+    }
+
+    function updateSourceButtons() {
+      for (const b of mount.querySelectorAll("[data-src]")) {
+        const isCur = b.dataset.src === state.sourceMode;
+        b.classList.toggle("active", isCur);
+        if (b.dataset.src === "camera") {
+          b.classList.toggle("live-on", Boolean(state.mediaStream));
+        }
+      }
+      srgbWrap.style.display = state.sourceMode === "procedural" ? "none" : "inline-flex";
+      camStopBtn.classList.toggle("hidden", !state.mediaStream);
+      camSelect.classList.toggle("hidden", !state.mediaStream || camSelect.options.length === 0);
+    }
+
+    function updateDesqueezeLayout() {
+      const baseAspect = 16 / 9;
+      const effAspect = baseAspect * state.desqueeze;
+      canvasBox.style.aspectRatio = effAspect.toFixed(4);
+    }
 
     function updateRecipeHeader() {
+      if (state.customLut) {
+        afterPill.textContent = `Custom .cube: ${state.customLut.title}`;
+        taglineEl.textContent = `Previewing custom ${state.customLut.size}³ .cube table live in Director's Monitor`;
+        return;
+      }
       const rSpec = RECIPES[state.params.recipe];
       if (rSpec) {
         afterPill.textContent = rSpec.label;
@@ -1069,53 +1517,279 @@
       }
     }
 
+    function stopLiveCamera() {
+      if (state.liveRafId !== null) {
+        cancelAnimationFrame(state.liveRafId);
+        state.liveRafId = null;
+      }
+      if (state.mediaStream) {
+        try {
+          for (const track of state.mediaStream.getTracks()) {
+            track.stop();
+          }
+        } catch {
+          /* ignore track stop errors */
+        }
+        state.mediaStream = null;
+      }
+      liveVideo.srcObject = null;
+      if (state.sourceMode === "camera") {
+        state.sourceMode = "procedural";
+        state.slog3Source = generateProceduralCinemaFrame(FRAME_W, FRAME_H);
+      }
+      updateSourceButtons();
+    }
+
+    async function refreshCameraDevices() {
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== "function") return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const vids = devs.filter((d) => d.kind === "videoinput");
+        camSelect.innerHTML = "";
+        vids.forEach((d, idx) => {
+          const opt = document.createElement("option");
+          opt.value = d.deviceId;
+          opt.textContent = d.label || `Capture Device ${idx + 1}`;
+          camSelect.appendChild(opt);
+        });
+        if (state.selectedDeviceId) camSelect.value = state.selectedDeviceId;
+        camSelect.classList.toggle("hidden", !state.mediaStream || vids.length === 0);
+      } catch {
+        /* ignore enumerateDevices failures */
+      }
+    }
+
+    async function startLiveCamera(deviceId) {
+      showCamError("");
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        showCamError(
+          "Live USB-C UVC / HDMI camera capture requires browser WebRTC getUserMedia support (unavailable in this context)."
+        );
+        updateSourceButtons();
+        return false;
+      }
+      // Cleanly release any previous stream first
+      if (state.mediaStream) {
+        for (const t of state.mediaStream.getTracks()) t.stop();
+        state.mediaStream = null;
+      }
+      if (state.liveRafId !== null) {
+        cancelAnimationFrame(state.liveRafId);
+        state.liveRafId = null;
+      }
+
+      const videoConstraints = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 60 },
+      };
+      if (deviceId) {
+        videoConstraints.deviceId = { exact: deviceId };
+      }
+
+      try {
+        statusEl.textContent = "Opening USB-C UVC / HDMI capture feed…";
+        const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+        state.mediaStream = stream;
+        state.sourceMode = "camera";
+        const activeTrack = stream.getVideoTracks()[0];
+        if (activeTrack && activeTrack.getSettings) {
+          state.selectedDeviceId = activeTrack.getSettings().deviceId || deviceId || "";
+        }
+        liveVideo.srcObject = stream;
+        await liveVideo.play().catch(() => {});
+        await refreshCameraDevices();
+        updateSourceButtons();
+        statusEl.textContent = "Live UVC / HDMI camera feed active (60fps Director's Monitor).";
+        state.lastFrameTs = performance.now();
+        runLiveCameraLoop();
+        return true;
+      } catch (err) {
+        const name = err?.name || "";
+        let friendly = "Could not open camera feed.";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          friendly = "Camera permission was denied. Allow camera access in your browser to stream Sony UVC / HDMI capture.";
+        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          friendly = "No USB-C UVC or HDMI capture camera detected. Connect a7C II in USB Streaming mode or an HDMI capture dongle.";
+        } else if (name === "NotReadableError") {
+          friendly = "Camera device is already in use by another application. Close other video apps and try again.";
+        }
+        showCamError(friendly);
+        statusEl.textContent = "Camera unavailable — staying on Test Chart.";
+        stopLiveCamera();
+        scheduleRender();
+        return false;
+      }
+    }
+
+    function sampleLiveVideoFrame() {
+      if (!state.mediaStream || liveVideo.readyState < 2 || !videoOffCtx) return false;
+      videoOffCtx.drawImage(liveVideo, 0, 0, FRAME_W, FRAME_H);
+      const raw = videoOffCtx.getImageData(0, 0, FRAME_W, FRAME_H).data;
+      if (state.convertInputToSlog3) {
+        convertSrgbBufferToSlog3(raw, state.liveScratchSlog3);
+        state.slog3Source = state.liveScratchSlog3;
+      } else {
+        state.liveScratchSlog3.set(raw);
+        state.slog3Source = state.liveScratchSlog3;
+      }
+      return true;
+    }
+
+    function runLiveCameraLoop() {
+      if (!state.mediaStream || state.sourceMode !== "camera") {
+        state.liveRafId = null;
+        return;
+      }
+      const now = performance.now();
+      if (state.lastFrameTs > 0) {
+        const instFps = 1000 / Math.max(1, now - state.lastFrameTs);
+        state.fpsEma = state.fpsEma * 0.85 + instFps * 0.15;
+      }
+      state.lastFrameTs = now;
+      if (sampleLiveVideoFrame()) {
+        renderFrame();
+      }
+      state.liveRafId = requestAnimationFrame(runLiveCameraLoop);
+    }
+
+    function renderActiveScope(srcSlog3, graded) {
+      const mode = state.scopeMode;
+      const isOff = mode === "off";
+      monitorRow.classList.toggle("scope-off", isOff);
+      scopePanel.classList.toggle("hidden", isOff);
+      elLegend.classList.toggle("hidden", mode !== "elzone");
+      if (isOff) return;
+
+      if (mode === "waveform") {
+        scopeTitle.textContent = "Luma Waveform";
+        const res = renderLumaWaveform(scopeCanvas, graded, FRAME_W, FRAME_H, reusableScopeImg);
+        scopeReadout.textContent = `Clip >95: ${res.clipPct.toFixed(1)}%`;
+        scopeFootLeft.textContent = "Rec.709 Y · 0–100% IRE";
+      } else if (mode === "parade") {
+        scopeTitle.textContent = "RGB Parade";
+        renderRgbParade(scopeCanvas, graded, FRAME_W, FRAME_H, reusableScopeImg);
+        scopeReadout.textContent = "R · G · B Live";
+        scopeFootLeft.textContent = "100% / 90% / 50% / 18% IRE";
+      } else if (mode === "vectorscope") {
+        scopeTitle.textContent = "Vectorscope";
+        renderVectorscope(scopeCanvas, graded, FRAME_W, FRAME_H, reusableScopeImg);
+        scopeReadout.textContent = "BT.709 Cb/Cr · I-Line";
+        scopeFootLeft.textContent = "75% / 100% Chroma Targets";
+      } else if (mode === "elzone") {
+        scopeTitle.textContent = "EL Zone False Color";
+        renderElZoneFalseColor(scopeCanvas, srcSlog3, FRAME_W, FRAME_H, reusableScopeImg);
+        scopeReadout.textContent = "S-Log3 Stops (18% = 0 EV)";
+        scopeFootLeft.textContent = "-5 EV Violet → +5 EV Clip";
+      }
+      scopeFootRight.textContent = state.mediaStream
+        ? `LIVE ${Math.min(60, Math.round(state.fpsEma))} fps`
+        : "60fps Canvas";
+    }
+
     function renderFrame() {
       state.rafPending = false;
       const t0 = performance.now();
 
-      if (state.dirtyLut || !state.lut17) {
-        state.lut17 = buildLut3D(state.params, 17);
-        state.dirtyLut = false;
+      let activeLut;
+      let activeLutSize;
+      if (state.customLut) {
+        activeLut = state.customLut.lut;
+        activeLutSize = state.customLut.size;
+      } else {
+        if (state.dirtyLut || !state.lut17) {
+          state.lut17 = buildLut3D(state.params, 17);
+          state.dirtyLut = false;
+        }
+        activeLut = state.lut17;
+        activeLutSize = 17;
       }
 
       const src = state.slog3Source;
       const graded = state.gradedBuffer;
-      const lut = state.lut17;
-      const splitX = Math.round(state.wipeFrac * FRAME_W);
-      const outImg = previewCtx.createImageData(FRAME_W, FRAME_H);
-      const disp = outImg.data;
-      const tmp = new Float32Array(3);
+      const disp = reusableOutImg.data;
       const inv255 = 1.0 / 255.0;
+      const ghost = state.refFrame ? state.ghostMode : "off";
+      const ref = state.refFrame;
+      const showWipe = ghost === "off" || ghost === "split";
+      const splitX = Math.round(state.wipeFrac * FRAME_W);
 
       for (let y = 0; y < FRAME_H; y++) {
         const rowBase = y * FRAME_W;
         for (let x = 0; x < FRAME_W; x++) {
           const i = (rowBase + x) * 4;
-          const sr = src[i] * inv255;
-          const sg = src[i + 1] * inv255;
-          const sb = src[i + 2] * inv255;
-          tetrahedralLookup(lut, 17, sr, sg, sb, tmp, 0);
-          const gr = tmp[0] <= 0 ? 0 : (tmp[0] >= 1 ? 255 : (tmp[0] * 255.0 + 0.5) | 0);
-          const gg = tmp[1] <= 0 ? 0 : (tmp[1] >= 1 ? 255 : (tmp[1] * 255.0 + 0.5) | 0);
-          const gb = tmp[2] <= 0 ? 0 : (tmp[2] >= 1 ? 255 : (tmp[2] * 255.0 + 0.5) | 0);
+          tetrahedralLookup(activeLut, activeLutSize, src[i] * inv255, src[i + 1] * inv255, src[i + 2] * inv255, tmpRgb, 0);
+          const gr = tmpRgb[0] <= 0 ? 0 : (tmpRgb[0] >= 1 ? 255 : (tmpRgb[0] * 255.0 + 0.5) | 0);
+          const gg = tmpRgb[1] <= 0 ? 0 : (tmpRgb[1] >= 1 ? 255 : (tmpRgb[1] * 255.0 + 0.5) | 0);
+          const gb = tmpRgb[2] <= 0 ? 0 : (tmpRgb[2] >= 1 ? 255 : (tmpRgb[2] * 255.0 + 0.5) | 0);
           graded[i] = gr; graded[i + 1] = gg; graded[i + 2] = gb; graded[i + 3] = 255;
-          if (x < splitX) {
-            disp[i] = src[i]; disp[i + 1] = src[i + 1]; disp[i + 2] = src[i + 2]; disp[i + 3] = 255;
+
+          if (ghost === "onion") {
+            // 40% locked Ref + 60% Live Graded
+            disp[i]     = (ref[i] * 102 + gr * 154) >> 8;
+            disp[i + 1] = (ref[i + 1] * 102 + gg * 154) >> 8;
+            disp[i + 2] = (ref[i + 2] * 102 + gb * 154) >> 8;
+            disp[i + 3] = 255;
+          } else if (ghost === "split") {
+            if (x < splitX) {
+              disp[i] = ref[i]; disp[i + 1] = ref[i + 1]; disp[i + 2] = ref[i + 2]; disp[i + 3] = 255;
+            } else {
+              disp[i] = gr; disp[i + 1] = gg; disp[i + 2] = gb; disp[i + 3] = 255;
+            }
+          } else if (ghost === "diff") {
+            // Edge-Diff alignment heatmap: pure black when aligned, amber/cyan glow on shift
+            const dr = gr > ref[i] ? gr - ref[i] : ref[i] - gr;
+            const dg = gg > ref[i + 1] ? gg - ref[i + 1] : ref[i + 1] - gg;
+            const db = gb > ref[i + 2] ? gb - ref[i + 2] : ref[i + 2] - gb;
+            const delta = Math.min(255, ((dr + dg + db) * 4) / 3);
+            if (delta < 8) {
+              disp[i] = 0; disp[i + 1] = 0; disp[i + 2] = 0; disp[i + 3] = 255;
+            } else {
+              disp[i]     = Math.min(255, (delta * 1.15) | 0);
+              disp[i + 1] = Math.min(255, (delta * 0.72) | 0);
+              disp[i + 2] = Math.min(255, (255 - delta * 0.45) * (delta / 255) | 0);
+              disp[i + 3] = 255;
+            }
           } else {
-            disp[i] = gr; disp[i + 1] = gg; disp[i + 2] = gb; disp[i + 3] = 255;
+            // Classic Before (S-Log3 Input) / After (Graded) split-wipe
+            if (x < splitX) {
+              disp[i] = src[i]; disp[i + 1] = src[i + 1]; disp[i + 2] = src[i + 2]; disp[i + 3] = 255;
+            } else {
+              disp[i] = gr; disp[i + 1] = gg; disp[i + 2] = gb; disp[i + 3] = 255;
+            }
           }
         }
       }
 
-      previewCtx.putImageData(outImg, 0, 0);
-      renderRgbParade(paradeCanvas, graded, FRAME_W, FRAME_H);
+      previewCtx.putImageData(reusableOutImg, 0, 0);
+      renderActiveScope(src, graded);
+
+      // Update Center Spot IRE / S-Log3 Stop Meter pill
+      const spot = computeCenterSpotIre(src, graded, FRAME_W, FRAME_H);
+      const stopSign = spot.stops >= 0 ? "+" : "";
+      spotHud.textContent = `SPOT ${spot.ire} IRE · ${stopSign}${spot.stops.toFixed(1)} EV${spot.clip ? " · CLIP!" : ""}`;
+      spotHud.classList.toggle("clip", spot.clip);
+
+      // Update wipe overlays & labels
+      wipeLine.classList.toggle("hidden", !showWipe);
+      wipeHandle.classList.toggle("hidden", !showWipe);
+      beforePill.textContent =
+        ghost === "split"
+          ? "Ref Frame (Locked)"
+          : ghost === "onion"
+          ? "Onion 40% + Live"
+          : ghost === "diff"
+          ? "Edge Diff (Black = Aligned)"
+          : "S-Log3 Input";
 
       const pct = Math.round(state.wipeFrac * 100);
       wipeLine.style.left = `${pct}%`;
       wipeHandle.style.left = `${pct}%`;
       wipeHandle.setAttribute("aria-valuenow", String(pct));
       const dt = performance.now() - t0;
-      perfBadge.textContent = `17³ Tetrahedral · ${dt.toFixed(1)} ms · ${pct}% wipe`;
+      const dsqTxt = `${state.desqueeze.toFixed(state.desqueeze === 1 ? 1 : 2).replace(/0$/, "")}×`;
+      const fpsTxt = state.mediaStream ? ` · LIVE ${Math.min(60, Math.round(state.fpsEma))} fps` : "";
+      perfBadge.textContent = `${activeLutSize}³ Tetrahedral · ${dt.toFixed(1)} ms · ${dsqTxt}${fpsTxt}`;
     }
 
     function scheduleRender() {
@@ -1125,16 +1799,123 @@
       }
     }
 
+    // Video Source Switcher
+    for (const btn of mount.querySelectorAll("[data-src]")) {
+      btn.addEventListener("click", () => {
+        const nextSrc = btn.dataset.src;
+        showCamError("");
+        if (nextSrc === "camera") {
+          void startLiveCamera(state.selectedDeviceId || undefined);
+          return;
+        }
+        stopLiveCamera();
+        if (nextSrc === "procedural") {
+          state.sourceMode = "procedural";
+          state.customRawRgba = null;
+          state.slog3Source = generateProceduralCinemaFrame(FRAME_W, FRAME_H);
+          statusEl.textContent = "Procedural S-Log3 Cinema Test Chart active.";
+          updateSourceButtons();
+          scheduleRender();
+        } else if (nextSrc === "custom") {
+          if (state.customRawRgba) {
+            state.sourceMode = "custom";
+            refreshCustomSource();
+            updateSourceButtons();
+          } else {
+            imgInput.click();
+          }
+        }
+      });
+    }
+
+    camStopBtn.addEventListener("click", () => {
+      stopLiveCamera();
+      statusEl.textContent = "Live camera stopped (tracks released).";
+      scheduleRender();
+    });
+
+    camSelect.addEventListener("change", () => {
+      state.selectedDeviceId = camSelect.value;
+      if (state.mediaStream) {
+        void startLiveCamera(state.selectedDeviceId);
+      }
+    });
+
+    // Cinema Scope Switcher
+    for (const btn of mount.querySelectorAll("[data-scope]")) {
+      btn.addEventListener("click", () => {
+        state.scopeMode = btn.dataset.scope;
+        for (const b of mount.querySelectorAll("[data-scope]")) {
+          b.classList.toggle("active", b === btn);
+        }
+        scheduleRender();
+      });
+    }
+
+    // Anamorphic De-Squeeze Switcher
+    for (const btn of mount.querySelectorAll("[data-dsq]")) {
+      btn.addEventListener("click", () => {
+        state.desqueeze = Number(btn.dataset.dsq) || 1.0;
+        for (const b of mount.querySelectorAll("[data-dsq]")) {
+          b.classList.toggle("active", b === btn);
+        }
+        updateDesqueezeLayout();
+        scheduleRender();
+      });
+    }
+
+    // Continuity Ghost Reference Grab & Mode Switcher
+    function setGhostMode(mode) {
+      if (mode !== "off" && !state.refFrame) {
+        // Auto-grab current graded frame if user clicks a ghost mode before pressing Grab Ref
+        state.refFrame = new Uint8ClampedArray(state.gradedBuffer);
+        ghostClearBtn.classList.remove("hidden");
+        statusEl.textContent = "Reference frame locked automatically for Continuity Ghost.";
+      }
+      state.ghostMode = mode;
+      for (const b of mount.querySelectorAll("[data-ghost]")) {
+        b.classList.toggle("active", b.dataset.ghost === mode);
+      }
+      scheduleRender();
+    }
+
+    mount.querySelector("#lab-ghost-grab").addEventListener("click", () => {
+      state.refFrame = new Uint8ClampedArray(state.gradedBuffer);
+      ghostClearBtn.classList.remove("hidden");
+      if (state.ghostMode === "off") {
+        setGhostMode("onion");
+      } else {
+        scheduleRender();
+      }
+      statusEl.textContent = "Reference frame grabbed for Continuity Ghost (Onion / Wipe / Edge Diff).";
+    });
+
+    ghostClearBtn.addEventListener("click", () => {
+      state.refFrame = null;
+      state.ghostMode = "off";
+      ghostClearBtn.classList.add("hidden");
+      for (const b of mount.querySelectorAll("[data-ghost]")) {
+        b.classList.toggle("active", b.dataset.ghost === "off");
+      }
+      statusEl.textContent = "Reference frame cleared.";
+      scheduleRender();
+    });
+
+    for (const btn of mount.querySelectorAll("[data-ghost]")) {
+      btn.addEventListener("click", () => setGhostMode(btn.dataset.ghost));
+    }
+
     // Recipe selector change
     recipeSel.addEventListener("change", () => {
       state.params.recipe = recipeSel.value;
+      state.customLut = null;
+      clearCubeBtn.classList.add("hidden");
       state.dirtyLut = true;
       updateRecipeHeader();
       scheduleRender();
     });
 
     // Split-wipe pointer drag + keyboard support
-    const canvasBox = mount.querySelector("#lab-canvas-box");
     let draggingWipe = false;
     const setWipeFromClientX = (clientX) => {
       const rect = canvasBox.getBoundingClientRect();
@@ -1159,14 +1940,13 @@
       if (e.key === "ArrowRight") { state.wipeFrac = clamp01(state.wipeFrac + 0.05); scheduleRender(); }
     });
 
-    // Drag-and-drop & file-picker user photo/frame loader
+    // Drag-and-drop & file-picker user still + custom .cube preview loader
     const imgInput = mount.querySelector("#lab-img-input");
-    const srgbWrap = mount.querySelector("#lab-srgb-wrap");
-    const srgbConvCb = mount.querySelector("#lab-srgb-conv");
+    const cubeInput = mount.querySelector("#lab-cube-input");
 
     function refreshCustomSource() {
       if (!state.customRawRgba) return;
-      state.slog3Source = state.convertCustomToSlog3
+      state.slog3Source = state.convertInputToSlog3
         ? convertSrgbBufferToSlog3(state.customRawRgba)
         : new Uint8ClampedArray(state.customRawRgba);
       scheduleRender();
@@ -1174,6 +1954,7 @@
 
     function loadImageFile(file) {
       if (!file || !file.type.startsWith("image/")) return;
+      stopLiveCamera();
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
@@ -1181,7 +1962,6 @@
         off.width = FRAME_W;
         off.height = FRAME_H;
         const octx = off.getContext("2d");
-        // Cover-fit image cleanly into 16:9 grading canvas
         const scale = Math.max(FRAME_W / img.width, FRAME_H / img.height);
         const dw = img.width * scale;
         const dh = img.height * scale;
@@ -1190,9 +1970,9 @@
         octx.drawImage(img, (FRAME_W - dw) * 0.5, (FRAME_H - dh) * 0.5, dw, dh);
         state.customRawRgba = octx.getImageData(0, 0, FRAME_W, FRAME_H).data;
         state.sourceMode = "custom";
-        srgbWrap.style.display = "inline-flex";
+        updateSourceButtons();
         refreshCustomSource();
-        statusEl.textContent = `Loaded frame: ${file.name}`;
+        statusEl.textContent = `Loaded still frame: ${file.name}`;
         URL.revokeObjectURL(url);
       };
       img.onerror = () => {
@@ -1202,36 +1982,75 @@
       img.src = url;
     }
 
+    function loadCustomCubeText(text, filename) {
+      const parsed = parseCubeToFloatLut(text);
+      if (!parsed) {
+        statusEl.textContent = "Invalid .cube file (expected 17³ or 33³ Adobe 3D LUT).";
+        return false;
+      }
+      state.customLut = parsed;
+      clearCubeBtn.classList.remove("hidden");
+      updateRecipeHeader();
+      scheduleRender();
+      if (typeof h.onCubeGenerated === "function") {
+        h.onCubeGenerated(text, filename || `${parsed.title}.cube`);
+      }
+      statusEl.textContent = `Previewing custom ${parsed.size}³ .cube: ${parsed.title}`;
+      return true;
+    }
+
     mount.querySelector("#lab-load-img-btn").addEventListener("click", () => imgInput.click());
     imgInput.addEventListener("change", () => {
       if (imgInput.files && imgInput.files[0]) loadImageFile(imgInput.files[0]);
     });
+    mount.querySelector("#lab-load-cube-btn").addEventListener("click", () => cubeInput.click());
+    cubeInput.addEventListener("change", async () => {
+      const f = cubeInput.files?.[0];
+      if (!f) return;
+      loadCustomCubeText(await f.text(), f.name);
+    });
+    clearCubeBtn.addEventListener("click", () => {
+      state.customLut = null;
+      clearCubeBtn.classList.add("hidden");
+      state.dirtyLut = true;
+      updateRecipeHeader();
+      scheduleRender();
+    });
+
     canvasBox.addEventListener("dragover", (e) => {
       e.preventDefault();
       canvasBox.classList.add("drag-over");
     });
     canvasBox.addEventListener("dragleave", () => canvasBox.classList.remove("drag-over"));
-    canvasBox.addEventListener("drop", (e) => {
+    canvasBox.addEventListener("drop", async (e) => {
       e.preventDefault();
       canvasBox.classList.remove("drag-over");
       const file = e.dataTransfer?.files?.[0];
-      if (file) loadImageFile(file);
+      if (!file) return;
+      if (file.name.toLowerCase().endsWith(".cube")) {
+        loadCustomCubeText(await file.text(), file.name);
+      } else {
+        loadImageFile(file);
+      }
     });
     srgbConvCb.addEventListener("change", () => {
-      state.convertCustomToSlog3 = Boolean(srgbConvCb.checked);
-      refreshCustomSource();
+      state.convertInputToSlog3 = Boolean(srgbConvCb.checked);
+      if (state.sourceMode === "custom") refreshCustomSource();
     });
-    mount.querySelector("#lab-chart-btn").addEventListener("click", () => {
-      state.sourceMode = "procedural";
-      state.customRawRgba = null;
-      srgbWrap.style.display = "none";
-      state.slog3Source = generateProceduralCinemaFrame(FRAME_W, FRAME_H);
-      statusEl.textContent = "Procedural S-Log3 Cinema Chart active.";
-      scheduleRender();
+
+    // Cleanly release WebRTC camera tracks when switching tabs or unloading page
+    window.addEventListener("hub:viewchange", (ev) => {
+      if (ev.detail?.viewId !== "luts" && state.mediaStream) {
+        stopLiveCamera();
+      }
     });
+    window.addEventListener("pagehide", stopLiveCamera);
+    window.addEventListener("beforeunload", stopLiveCamera);
 
     // Reset sliders
     mount.querySelector("#lab-reset-btn").addEventListener("click", () => {
+      state.customLut = null;
+      clearCubeBtn.classList.add("hidden");
       for (const s of sliderSpecs) {
         state.params[s.key] = s.def;
         const { inp, valEl } = sliderEls[s.key];
@@ -1239,6 +2058,7 @@
         valEl.textContent = (s.signed && s.def >= 0 ? "+" : "") + s.def.toFixed(2);
       }
       state.dirtyLut = true;
+      updateRecipeHeader();
       scheduleRender();
     });
 
@@ -1338,10 +2158,9 @@
           usb_send: Boolean(h.liveUsb),
         };
         const headers = { "Content-Type": "application/json" };
-        const tok = h.token || getSessionToken();
+        const tok = h.token || h.sessionToken || getSessionToken();
         if (tok) headers["X-Hub-Token"] = tok;
 
-        // Try /api/push-mlut first (Wave 28 alias), fall back cleanly to /api/mlut/push (Wave 27 route)
         let pushRes = await fetch(h.pushUrl || "/api/push-mlut", {
           method: "POST",
           headers,
@@ -1364,9 +2183,11 @@
       }
     });
 
+    updateSourceButtons();
+    updateDesqueezeLayout();
     updateRecipeHeader();
     renderFrame();
-    return { state, renderFrame };
+    return { state, renderFrame, stopLiveCamera, loadCustomCubeText };
   }
 
   root.SpectralLutEngine = {
@@ -1377,6 +2198,12 @@
     tetrahedralLookup,
     generateProceduralCinemaFrame,
     lin709ToSlog3U8,
+    parseCubeToFloatLut,
+    computeCenterSpotIre,
+    renderLumaWaveform,
+    renderRgbParade,
+    renderVectorscope,
+    renderElZoneFalseColor,
   };
   root.initSpectralLutLab = initSpectralLutLab;
 })(typeof window !== "undefined" ? window : globalThis);

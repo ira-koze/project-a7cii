@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v29.0)
+   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v30.0)
    Clean-room static CSS · Zero external frameworks or CDNs · WCAG AA verified
    ========================================================================== */
 
@@ -3495,6 +3495,207 @@ p {
   .hub-preset-strip,
   .dl-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   Wave 30 Additions: 1-Click Setup, Auto-Restore Watch, Director's Monitor
+   Waveform Scope, CinemaDNG Packager & Calm RAM-vs-Flash Comparison Table
+   ========================================================================== */
+.hub-setup-card,
+.hub-cdng-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.08), #13161f 68%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.hub-setup-card__copy,
+.hub-cdng-card__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.hub-setup-card__copy p,
+.hub-cdng-card__copy p {
+  font-size: 12.5px;
+  color: #a8b1c0;
+  line-height: 1.48;
+}
+
+.hub-setup-card__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-toggle-pair {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.hub-wake-card--watch {
+  border-color: rgba(56, 189, 248, 0.24);
+}
+
+.hub-lut-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-mon-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #10131a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hub-mon-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-mon-group__label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8f98aa;
+  margin-right: 2px;
+}
+
+.hub-cat-pill--sm {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.hub-lut-stage[data-desqueeze="1.33"] {
+  aspect-ratio: 2.13 / 1;
+}
+
+.hub-lut-stage[data-desqueeze="1.6"] {
+  aspect-ratio: 2.39 / 1;
+}
+
+.hub-scope-box {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  background: #080a0f;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.hub-scope-box__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #0f1219;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hub-scope-box__title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #9ba3b4;
+}
+
+.hub-scope-box__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-lut-scope-canvas {
+  display: block;
+  width: 100%;
+  height: 96px;
+  background: #06070a;
+}
+
+/* Calm Factual Architectural Comparison Section (#architecture-compare) */
+.arch-compare-card {
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.arch-compare-wrap {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.arch-compare-table th {
+  padding: 15px 18px;
+}
+
+.arch-compare-table td {
+  padding: 16px 18px;
+  line-height: 1.55;
+}
+
+.arch-compare-table th:first-child,
+.arch-compare-table td:first-child {
+  width: 24%;
+  min-width: 175px;
+}
+
+.arch-col--ram {
+  color: var(--emerald) !important;
+  background: rgba(52, 211, 153, 0.08) !important;
+}
+
+.arch-cell--ram {
+  background: rgba(52, 211, 153, 0.04);
+}
+
+:root[data-theme="light"] .arch-col--ram {
+  background: rgba(4, 120, 87, 0.07) !important;
+}
+
+:root[data-theme="light"] .arch-cell--ram {
+  background: rgba(4, 120, 87, 0.035);
+}
+
+.arch-note {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+@media (min-width: 820px) {
+  .hub-toggle-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

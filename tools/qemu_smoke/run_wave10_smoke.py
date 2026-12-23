@@ -144,8 +144,8 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "af_spot",
-        "highfps_scope", "lab_scope120p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
     ):
@@ -321,6 +321,13 @@ def run_single_profile(args, pins: dict[tuple[int, str], str], quiet_steps: bool
                 f"  Menu List Bounds [{b_st}]: tab0_n_groups={mlb.get('tab0_n_groups')} [{t0_desc}] | "
                 f"cid=0x008={mlb.get('cont_008_children')} (limits <= {mlb.get('max_group_items_limit')}/{mlb.get('max_container_children_limit')})"
             )
+        if "live_leaf_row_leaks" in rep:
+            ll = rep["live_leaf_row_leaks"]
+            l_st = "PASS" if ll.get("ok") else "FAIL"
+            print(
+                f"  Live-Leaf Leaks  [{l_st}]: leaks={len(ll.get('leaks', []))} across "
+                f"{ll.get('live_leaves_checked', 0)} live leaves / {ll.get('live_rows_checked', 0)} rows"
+            )
 
         if "layer2_a7c2_qemu" in rep:
             l2 = rep["layer2_a7c2_qemu"]
@@ -397,12 +404,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-film-fx-live", action="store_true")
     ap.add_argument("--no-motion-lab", action="store_true")
     ap.add_argument("--no-raw-stack", action="store_true")
+    ap.add_argument("--no-ghost-overlay", action="store_true")
     ap.add_argument("--imola-master", action="store_true", help="Wave 27 Opt-In Imola2 Hardware Cinema Mastering (SM_NONE + SAO=0 + DBF=-6)")
     ap.add_argument("--tune-grain", action="store_true", help="Legacy Wave 25 Opt-In Imola2 --tune-grain (prefer --imola-master)")
     ap.add_argument("--bt-mic", action="store_true", help="Wave 28 Opt-In Relocated Camera-Side Bluetooth Wireless Mic (avcam_bt_audio + bt_mic)")
     ap.add_argument("--no-wake-heal", action="store_true")
+    ap.add_argument("--lab-wake-heal", action="store_true")
     ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")
     ap.add_argument("--highfps-scope", action="store_true", help="Mode A S35 4K 2.4:1 (3840x1600) @ 50p/60p (--mode menus-only)")
+    ap.add_argument("--lab-allfps", action="store_true", help="Wave 30 Opt-In Lab R&D: Unified All-FPS 3:2 Open Gate (--mode menus-only)")
     ap.add_argument("--lab-scope120p", action="store_true", help="Wave 22 Opt-In Lab R&D: Non-Licensed 100%% FF 2.40:1 CinemaScope @ 119.88p/100p (--mode menus-only)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Wave 24 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 50/59.94/100p PAL (--mode menus-only)")
     ap.add_argument("--lab-og1080-120p", action="store_true", help="Wave 28 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (Winner A4, --mode menus-only)")

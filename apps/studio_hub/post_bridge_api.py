@@ -1,11 +1,13 @@
-"""Studio Hub Wave 28 Camera-to-Timeline Post-Production Bridge REST API Helper (`apps/studio_hub/post_bridge_api.py`).
+"""Studio Hub Wave 30 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 REST API Helper (`apps/studio_hub/post_bridge_api.py`).
 
 Clean-room module for `apps/studio_hub/server.py` adding:
-  - GET  /api/post-bridge/demo   -> synthetic Open Gate + Anamorphic shoot preview bundle (offline demo)
-  - POST /api/post-bridge/scan   -> read-only scan of uploaded XML/JSON files OR validated local SD card root
-  - POST /api/post-bridge/export -> generate DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, or Gyroflow Report
+  - GET  /api/post-bridge/demo          -> synthetic Open Gate + Anamorphic shoot preview bundle (offline demo)
+  - POST /api/post-bridge/scan          -> read-only scan of uploaded XML/JSON files OR validated local SD card root
+  - POST /api/post-bridge/export        -> generate DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, or Gyroflow Report
+  - POST /api/post-bridge/cdng-validate -> validate any /DCIM/104CDNG/C0001 CinemaDNG 1.4 sequence (0 PII)
+  - POST /api/post-bridge/cdng-package  -> package 14-bit uncompressed .ARW bursts + optional SLATE.JSON into CinemaDNG 1.4 + EDL + CSV
 
-Zero external dependencies (Python 3.10+ stdlib only), strictly read-only on SD paths,
+Zero external dependencies (Python 3.10+ stdlib only), strictly read-only on SD/ARW inputs,
 strict path-traversal & symlink-escape enforcement, zero host path or serial leaks.
 """
 from __future__ import annotations
@@ -35,8 +37,48 @@ for _cand in (
 
 import cinema_post_bridge as PB  # noqa: E402
 
+try:
+    import cinema_dng_packager as CDNG  # noqa: E402
+except Exception:
+    CDNG = None  # type: ignore[assignment]
+
 MAX_UPLOAD_FILES = 128
 MAX_TOTAL_UPLOAD_BYTES = 4 * 1024 * 1024
+MAX_CDNG_RESPONSE_FRAMES = 200
+
+_USER_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:\\[Uu]sers\\[^\\/\s\"']+|[A-Za-z]:/[Uu]sers/[^\\/\s\"']+|/[Uu]sers/[^/\s\"']+|/home/[^/\s\"']+)",
+)
+
+
+def _strip_quotes(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        s = s[1:-1].strip()
+    return s
+
+
+def _sanitize_error_no_pii(exc: Exception) -> str:
+    msg = str(exc) or type(exc).__name__
+    return _USER_PATH_RE.sub("<redacted-path>", msg)
+
+
+def _format_fps_ratio(fps_num: int, fps_den: int) -> str:
+    if fps_den <= 0 or fps_num <= 0:
+        return ""
+    known = {
+        (24000, 1001): "23.976",
+        (24, 1): "24",
+        (25, 1): "25",
+        (30000, 1001): "29.97",
+        (30, 1): "30",
+        (50, 1): "50",
+        (60000, 1001): "59.94",
+        (60, 1): "60",
+    }
+    if (fps_num, fps_den) in known:
+        return known[(fps_num, fps_den)]
+    return f"{fps_num / fps_den:.3f}".rstrip("0").rstrip(".")
 
 _DEMO_FILES: tuple[dict[str, str], ...] = (
     {
@@ -337,4 +379,196 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "gyroflow_json": {"filename": f"{title}_gyroflow.json", "content": json.dumps(gf, indent=2) + "\n"},
             "gyroflow_txt": {"filename": f"{title}_gyroflow.txt", "content": PB.format_gyroflow_summary(gf)},
         },
+    }
+
+
+def cdng_validate_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Validate an in-camera /DCIM/104CDNG/Cxxxx or host-packaged CinemaDNG 1.4 sequence (0 PII)."""
+    if CDNG is None:
+        return int(HTTPStatus.SERVICE_UNAVAILABLE), {
+            "valid": False,
+            "ok": False,
+            "error": "CinemaDNG 1.4 packager module not installed.",
+        }
+    if not isinstance(body, dict):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "ok": False, "error": "JSON object expected."}
+
+    raw_dir = body.get("seq_dir") if body.get("seq_dir") is not None else body.get("path")
+    if not isinstance(raw_dir, str) or not _strip_quotes(raw_dir):
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": "Field 'seq_dir' must be a non-empty directory path.",
+        }
+    seq_dir = _strip_quotes(raw_dir)
+
+    expected_frames = body.get("expected_frames", None)
+    if expected_frames is not None:
+        if isinstance(expected_frames, bool) or not isinstance(expected_frames, int) or expected_frames <= 0:
+            return int(HTTPStatus.BAD_REQUEST), {
+                "valid": False,
+                "ok": False,
+                "error": "Field 'expected_frames' must be a positive integer or null.",
+            }
+
+    check_pixels = body.get("check_pixels", True)
+    if not isinstance(check_pixels, bool):
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": "Field 'check_pixels' must be a boolean.",
+        }
+
+    try:
+        res = CDNG.validate_cinemadng_sequence(
+            seq_dir,
+            expected_frames=expected_frames,
+            check_pixels=check_pixels,
+        )
+    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": _sanitize_error_no_pii(exc),
+        }
+
+    errors = [_sanitize_error_no_pii(ValueError(e)) for e in (res.get("errors") or [])]
+    warnings = [_sanitize_error_no_pii(ValueError(w)) for w in (res.get("warnings") or [])]
+    frames = list(res.get("frames") or [])
+    w = int(res.get("width") or 0)
+    h = int(res.get("height") or 0)
+    fps_num = int(res.get("fps_num") or 0)
+    fps_den = int(res.get("fps_den") or 0)
+    sidecar_checked = bool(res.get("sidecar_checked", False))
+    sidecar_valid = bool(sidecar_checked and not any("_CDNG.JSON" in e for e in errors))
+    tc_continuous = bool(
+        int(res.get("frame_count") or 0) > 0
+        and not any("discontinuity" in e.lower() or "timecode" in e.lower() for e in errors)
+    )
+
+    return int(HTTPStatus.OK), {
+        "valid": bool(res.get("ok")),
+        "ok": bool(res.get("ok")),
+        "action": "validate",
+        "packager": str(res.get("packager") or ""),
+        "sequence_name": Path(seq_dir).name or "CDNG",
+        "frame_count": int(res.get("frame_count") or 0),
+        "width": w,
+        "height": h,
+        "resolution": f"{w}x{h}" if w > 0 and h > 0 else "",
+        "reel_name": str(res.get("reel_name") or ""),
+        "fps_num": fps_num,
+        "fps_den": fps_den,
+        "fps_label": _format_fps_ratio(fps_num, fps_den),
+        "drop_frame": bool(res.get("drop_frame", False)),
+        "start_tc": str(res.get("start_tc") or ""),
+        "end_tc": str(res.get("end_tc") or ""),
+        "tc_continuous": tc_continuous,
+        "sidecar_checked": sidecar_checked,
+        "sidecar_valid": sidecar_valid,
+        "errors": errors,
+        "warnings": warnings,
+        "frames": frames[:MAX_CDNG_RESPONSE_FRAMES],
+        "frames_truncated": len(frames) > MAX_CDNG_RESPONSE_FRAMES,
+        "pii_scrubbed": True,
+    }
+
+
+def cdng_package_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Package a folder of 14-bit uncompressed .ARW bursts + optional SLATE.JSON into CinemaDNG 1.4 + EDL + CSV."""
+    if CDNG is None:
+        return int(HTTPStatus.SERVICE_UNAVAILABLE), {
+            "valid": False,
+            "ok": False,
+            "error": "CinemaDNG 1.4 packager module not installed.",
+        }
+    if not isinstance(body, dict):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "ok": False, "error": "JSON object expected."}
+
+    raw_in = body.get("input_dir")
+    raw_out = body.get("output_dir")
+    if not isinstance(raw_in, str) or not _strip_quotes(raw_in):
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": "Field 'input_dir' must be a non-empty directory path containing uncompressed .ARW files.",
+        }
+    if not isinstance(raw_out, str) or not _strip_quotes(raw_out):
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": "Field 'output_dir' must be a non-empty destination directory path.",
+        }
+
+    clip_id = str(body.get("clip_id") or "C0001").strip() or "C0001"
+    raw_reel = body.get("reel_name")
+    reel_name = str(raw_reel).strip() if isinstance(raw_reel, str) and raw_reel.strip() else None
+
+    raw_fps = body.get("fps")
+    fps = str(raw_fps).strip() if raw_fps is not None and str(raw_fps).strip() else None
+
+    raw_tc = body.get("start_tc")
+    start_tc = str(raw_tc).strip() if isinstance(raw_tc, str) and raw_tc.strip() else None
+
+    drop_frame = body.get("drop_frame", False)
+    if not isinstance(drop_frame, bool):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "ok": False, "error": "Field 'drop_frame' must be a boolean."}
+
+    clamp14 = body.get("clamp14", True)
+    if not isinstance(clamp14, bool):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "ok": False, "error": "Field 'clamp14' must be a boolean."}
+
+    raw_slate = body.get("slate_path")
+    slate_path: str | None = None
+    if raw_slate is not None:
+        if not isinstance(raw_slate, str):
+            return int(HTTPStatus.BAD_REQUEST), {"valid": False, "ok": False, "error": "Field 'slate_path' must be a string or null."}
+        cleaned_slate = _strip_quotes(raw_slate)
+        slate_path = cleaned_slate or None
+
+    try:
+        res = CDNG.package_arw_burst(
+            input_dir=_strip_quotes(raw_in),
+            output_dir=_strip_quotes(raw_out),
+            clip_id=clip_id,
+            reel_name=reel_name,
+            fps=fps,
+            start_tc=start_tc,
+            drop_frame=drop_frame,
+            slate_path=slate_path,
+            clamp14=clamp14,
+        )
+    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "ok": False,
+            "error": _sanitize_error_no_pii(exc),
+        }
+
+    frames = list(res.get("frames") or [])
+    w = int(res.get("width") or 0)
+    h = int(res.get("height") or 0)
+    return int(HTTPStatus.OK), {
+        "valid": True,
+        "ok": True,
+        "action": "package",
+        "packager": str(res.get("packager") or ""),
+        "clip_id": str(res.get("clip_id") or clip_id),
+        "reel_name": str(res.get("reel_name") or ""),
+        "width": w,
+        "height": h,
+        "resolution": f"{w}x{h}" if w > 0 and h > 0 else "",
+        "frame_count": int(res.get("frame_count") or 0),
+        "fps_num": int(res.get("fps_num") or 0),
+        "fps_den": int(res.get("fps_den") or 0),
+        "fps_label": str(res.get("fps_label") or ""),
+        "drop_frame": bool(res.get("drop_frame", False)),
+        "start_tc": str(res.get("start_tc") or ""),
+        "end_tc": str(res.get("end_tc") or ""),
+        "end_tc_exclusive": str(res.get("end_tc_exclusive") or ""),
+        "total_dng_bytes": int(res.get("total_dng_bytes") or 0),
+        "outputs": dict(res.get("outputs") or {}),
+        "frames": frames[:MAX_CDNG_RESPONSE_FRAMES],
+        "frames_truncated": len(frames) > MAX_CDNG_RESPONSE_FRAMES,
+        "pii_scrubbed": True,
     }

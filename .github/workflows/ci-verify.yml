@@ -419,7 +419,34 @@ jobs:
             "${BUILD_DIR}/rs_scalar_ref.c" \
             "${REPO_ROOT}/tools/tests/test_raw_stack_v1.c"
 
-          echo "ALL 13/13 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          compile_and_run test_og_allfps_file_v1 \
+            "${REPO_ROOT}/tools/tests/test_og_allfps_file_v1.c"
+
+          cat > "${BUILD_DIR}/ghost_scalar_ref.c" <<'EOF'
+          #define GHOST_FORCE_SCALAR 1
+          #define ghost_y8_to_ire                                 ref_ghost_y8_to_ire
+          #define ghost_slog3_ire_to_stop_x10                     ref_ghost_slog3_ire_to_stop_x10
+          #define ghost_format_spot_pill_text                     ref_ghost_format_spot_pill_text
+          #define ghost_uyvy_decode_planar                        ref_ghost_uyvy_decode_planar
+          #define ghost_extract_luma_only                         ref_ghost_extract_luma_only
+          #define ghost_neon_alpha_blend_u8                       ref_ghost_neon_alpha_blend_u8
+          #define ghost_render_onion_240                          ref_ghost_render_onion_240
+          #define ghost_render_split_wipe_240                     ref_ghost_render_split_wipe_240
+          #define ghost_render_edge_diff_240                      ref_ghost_render_edge_diff_240
+          #define ghost_measure_spot_16x16                        ref_ghost_measure_spot_16x16
+          #define ghost_composite_under_hud_rgba4444              ref_ghost_composite_under_hud_rgba4444
+          #define ghost_composite_under_hud_abgr8888_from_rgba4444 ref_ghost_composite_under_hud_abgr8888_from_rgba4444
+          #define ghost_composite_row_under_hud_n                 ref_ghost_composite_row_under_hud_n
+          #define ghost_blit_240_to_offbmp_under_hud              ref_ghost_blit_240_to_offbmp_under_hud
+          #define ghost_draw_spot_hud_offbmp                      ref_ghost_draw_spot_hud_offbmp
+          #define ghost_format_ppm_header                         ref_ghost_format_ppm_header
+          #include "ghost_overlay_neon.c"
+          EOF
+          compile_and_run test_ghost_overlay_v1 \
+            "${BUILD_DIR}/ghost_scalar_ref.c" \
+            "${REPO_ROOT}/tools/tests/test_ghost_overlay_v1.c"
+
+          echo "ALL 15/15 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

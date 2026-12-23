@@ -216,6 +216,7 @@ FORBIDDEN_LSE_PREFIXES = (
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_REG_RE = re.compile(r"\b(?:[bhsdqv]\d+|fpcr|fpsr)\b")
 
 
 class Elf64:
@@ -826,6 +827,14 @@ cc_so = [
     "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
     "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
 ]
+cc_so_pb = [
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+    "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-outline-atomics",
+    "-fno-vectorize", "-fno-slp-vectorize", "-shared", "-fPIC", "-Os", "-nostdlib",
+    "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+    "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
+    "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
+]
 
 def build_and_deploy_xpan_cp():
     words = []
@@ -1226,9 +1235,9 @@ def build_and_deploy_xpan_stills():
     doc = {
         "design": PB_DESIGN,
         "build": "a7c2_201",
-        "wave": "26",
+        "wave": "30",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "XPAN Stills + Wave 26 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Live Film FX, Astro & Slate Peer Hooks)",
+        "title": "XPAN Stills + Wave 30 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Ghost & Spot IRE, Live Film FX, Astro & Slate Peer Hooks)",
         "kind": "pb_block",
         "artifact": "appFw.so + cpapp-b.bin via DMM PCIe DMA, RAM only (0 NVRAM writes)",
         "companion_cp_design": CP_DESIGN,
@@ -1268,7 +1277,7 @@ def build_and_deploy_xpan_stills():
     for lv in (36, 37, 38):
         out_so = HELPER_C2 / f"libJit_c2_level{lv}_{PB_DESIGN}.so"
         extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"'] + extra +
+        run(cc_so_pb + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"'] + extra +
             ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
@@ -1281,6 +1290,7 @@ def build_and_deploy_xpan_stills():
                 insns = list(md.disasm(data[p_off : p_off + (p_fsz & ~3)], p_va))
                 for idx_i, ins in enumerate(insns):
                     mn = ins.mnemonic.lower()
+                    assert not FP_SIMD_REG_RE.search(ins.op_str.lower()), f"FP/SIMD in loader {out_so.name}: {mn} {ins.op_str} @ 0x{ins.address:x}"
                     for lse in FORBIDDEN_LSE_PREFIXES:
                         assert not mn.startswith(lse), f"LSE {mn} in {out_so.name} @ 0x{ins.address:x}"
                     if lv == 36 and mn == "svc":
@@ -1288,7 +1298,7 @@ def build_and_deploy_xpan_stills():
                         assert "#0x44" not in win and "#68" not in win, f"pwrite64 in Level 36 {out_so.name}: {win}"
 
         sha = hashlib.sha256(data).hexdigest()
-        print(f"  BUILT STAGED {out_so.name}: {len(data):,} B (<= 65,520 B), DT_SONAME=libJit.so, SHA256={sha}")
+        print(f"  BUILT STAGED {out_so.name}: {len(data):,} B (<= 65,520 B), DT_SONAME=libJit.so, 0 FP/SIMD, SHA256={sha}")
         shas[(lv, PB_DESIGN)] = (sha, len(data))
     return shas
 

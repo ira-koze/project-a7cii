@@ -7,8 +7,10 @@ Run with:
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import plistlib
 import struct
@@ -69,16 +71,16 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "29.0")
+        self.assertEqual(M.APP_VERSION, "30.0")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
         designs_on = [s.design for s in steps_on]
-        self.assertEqual(len(steps_on), 52)
+        self.assertEqual(len(steps_on), 53)
         self.assertIn("cp_wake_heal_c2_v1", designs_on)
         self.assertIn("pixel_shift_c2_v1", designs_on)
         self.assertIn("ff60p_2f_8lane_c2_v1", designs_on)
-        for w24_28 in (
+        for w24_30 in (
             "sd_speed_unlock_c2_v1",
             "digital_slate_c2_v1",
             "lcd_d65_cal_c2_v1",
@@ -90,65 +92,78 @@ class TestDomainModelAndConflicts(unittest.TestCase):
             "film_fx_live_c2_v1",
             "motion_lab_c2_v1",
             "raw_stack_c2_v1",
+            "ghost_overlay_c2_v1",
         ):
-            self.assertIn(w24_28, designs_on)
+            self.assertIn(w24_30, designs_on)
         argv_on = M.build_cli_args(cfg_on, action="go")
         self.assertNotIn("--wake-heal", argv_on)
         self.assertNotIn("--no-wake-heal", argv_on)
+        self.assertNotIn("--no-ghost-overlay", argv_on)
         self.assertIn("--lab-ff60p-2f", argv_on)
 
-        # Wave 28: disabling raw_stack emits --no-raw-stack and drops 1 step (51)
+        # Wave 30: disabling ghost_overlay emits --no-ghost-overlay and drops 1 step (52)
+        cfg_no_gh = M.SuiteConfig(
+            mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True,
+            disabled_modules=frozenset({"ghost_overlay"}),
+        )
+        self.assertEqual(M.validate_config(cfg_no_gh), [])
+        self.assertEqual(len(M.build_plan_steps(cfg_no_gh)), 52)
+        self.assertNotIn("ghost_overlay_c2_v1", [s.design for s in M.build_plan_steps(cfg_no_gh)])
+        self.assertIn("--no-ghost-overlay", M.build_cli_args(cfg_no_gh, action="go"))
+
+        # Wave 28: disabling raw_stack emits --no-raw-stack and drops 1 step (52)
         cfg_no_rs = M.SuiteConfig(
             mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True,
             disabled_modules=frozenset({"raw_stack"}),
         )
         self.assertEqual(M.validate_config(cfg_no_rs), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_no_rs)), 51)
+        self.assertEqual(len(M.build_plan_steps(cfg_no_rs)), 52)
         self.assertNotIn("raw_stack_c2_v1", [s.design for s in M.build_plan_steps(cfg_no_rs)])
         self.assertIn("--no-raw-stack", M.build_cli_args(cfg_no_rs, action="go"))
 
-        # Wave 27: disabling motion_lab emits --no-motion-lab and drops 1 step (51)
+        # Wave 27: disabling motion_lab emits --no-motion-lab and drops 1 step (52)
         cfg_no_ml = M.SuiteConfig(
             mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True,
             disabled_modules=frozenset({"motion_lab"}),
         )
         self.assertEqual(M.validate_config(cfg_no_ml), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_no_ml)), 51)
+        self.assertEqual(len(M.build_plan_steps(cfg_no_ml)), 52)
         self.assertNotIn("motion_lab_c2_v1", [s.design for s in M.build_plan_steps(cfg_no_ml)])
         self.assertIn("--no-motion-lab", M.build_cli_args(cfg_no_ml, action="go"))
 
-        # Wave 26: disabling film_fx_live emits --no-film-fx-live and drops 1 step (51)
+        # Wave 26: disabling film_fx_live emits --no-film-fx-live and drops 1 step (52)
         cfg_no_live_fx = M.SuiteConfig(
             mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True,
             disabled_modules=frozenset({"film_fx_live"}),
         )
         self.assertEqual(M.validate_config(cfg_no_live_fx), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_no_live_fx)), 51)
+        self.assertEqual(len(M.build_plan_steps(cfg_no_live_fx)), 52)
         self.assertNotIn("film_fx_live_c2_v1", [s.design for s in M.build_plan_steps(cfg_no_live_fx)])
         self.assertIn("--no-film-fx-live", M.build_cli_args(cfg_no_live_fx, action="go"))
 
-        # Opt-in --imola-master + --bt-mic stays 100% Wake-Heal compatible (55 steps)
-        cfg_w28 = M.SuiteConfig(
+        # Opt-in --imola-master + --bt-mic stays 100% Wake-Heal compatible (56 steps)
+        cfg_w30 = M.SuiteConfig(
             mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True,
             imola_master=True, bt_mic=True,
         )
-        self.assertEqual(M.validate_config(cfg_w28), [])
-        steps_w28 = M.build_plan_steps(cfg_w28)
-        designs_w28 = [s.design for s in steps_w28]
-        self.assertEqual(len(steps_w28), 55)
-        self.assertIn("imola_cinema_master_c2_v1", designs_w28)
-        self.assertIn("avcam_bt_audio_c2_v1", designs_w28)
-        self.assertIn("bt_mic_c2_v1", designs_w28)
-        self.assertIn("cp_wake_heal_c2_v1", designs_w28)
-        argv_w28 = M.build_cli_args(cfg_w28, action="go")
-        self.assertIn("--imola-master", argv_w28)
-        self.assertIn("--bt-mic", argv_w28)
+        self.assertEqual(M.validate_config(cfg_w30), [])
+        steps_w30 = M.build_plan_steps(cfg_w30)
+        designs_w30 = [s.design for s in steps_w30]
+        self.assertEqual(len(steps_w30), 56)
+        self.assertIn("imola_cinema_master_c2_v1", designs_w30)
+        self.assertIn("avcam_bt_audio_c2_v1", designs_w30)
+        self.assertIn("bt_mic_c2_v1", designs_w30)
+        self.assertIn("cp_wake_heal_c2_v1", designs_w30)
+        self.assertIn("ghost_overlay_c2_v1", designs_w30)
+        argv_w30 = M.build_cli_args(cfg_w30, action="go")
+        self.assertIn("--imola-master", argv_w30)
+        self.assertIn("--bt-mic", argv_w30)
 
-        # Legacy opt-in --tune-grain stays 100% Wake-Heal compatible (53 steps)
+        # Legacy opt-in --tune-grain stays 100% Wake-Heal compatible (54 steps)
         cfg_tg = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True, tune_grain=True)
         self.assertEqual(M.validate_config(cfg_tg), [])
         steps_tg = M.build_plan_steps(cfg_tg)
-        self.assertEqual(len(steps_tg), 53)
+        self.assertEqual(len(steps_tg), 54)
         self.assertIn("imola_tune_grain_c2_v1", [s.design for s in steps_tg])
         self.assertIn("cp_wake_heal_c2_v1", [s.design for s in steps_tg])
         self.assertIn("--tune-grain", M.build_cli_args(cfg_tg, action="go"))
@@ -157,17 +172,17 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         self.assertEqual(M.validate_config(cfg_off), [])
         steps_off = M.build_plan_steps(cfg_off)
         designs_off = [s.design for s in steps_off]
-        self.assertEqual(len(steps_off), 51)
+        self.assertEqual(len(steps_off), 52)
         self.assertNotIn("cp_wake_heal_c2_v1", designs_off)
         argv_off = M.build_cli_args(cfg_off, action="go")
         self.assertIn("--no-wake-heal", argv_off)
 
-        # Flagship NTSC + opt-in --af-spot + --no-wake-heal = 54 steps
+        # Flagship NTSC + opt-in --af-spot + --no-wake-heal = 55 steps
         cfg_af = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=False, af_spot=True)
         self.assertEqual(M.validate_config(cfg_af), [])
         steps_af = M.build_plan_steps(cfg_af)
         designs_af = [s.design for s in steps_af]
-        self.assertEqual(len(steps_af), 54)
+        self.assertEqual(len(steps_af), 55)
         self.assertIn("af_spot_custom_cp_c2_v1", designs_af)
         self.assertIn("af_spot_custom_reticle_c2_v1", designs_af)
         self.assertIn("af_spot_custom_c2_v1", designs_af)
@@ -180,7 +195,7 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         self.assertEqual(M.validate_config(cfg_pal_on), [])
         steps = M.build_plan_steps(cfg_pal_on)
         designs = [s.design for s in steps]
-        self.assertEqual(len(steps), 52)
+        self.assertEqual(len(steps), 53)
         self.assertIn("cp_wake_heal_pal_c2_v1", designs)
         self.assertIn("og_multi_cp_pal_w15_c2_v1", designs)
         self.assertIn("og_menu_pal_c2_v1", designs)
@@ -188,6 +203,7 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         self.assertIn("film_fx_live_c2_v1", designs)
         self.assertIn("motion_lab_c2_v1", designs)
         self.assertIn("raw_stack_c2_v1", designs)
+        self.assertIn("ghost_overlay_c2_v1", designs)
         argv = M.build_cli_args(cfg_pal_on, action="go")
         self.assertIn("--pal", argv)
         self.assertNotIn("--wake-heal", argv)
@@ -195,38 +211,84 @@ class TestDomainModelAndConflicts(unittest.TestCase):
 
         cfg_pal_tg = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=True, imola_master=True, bt_mic=True)
         self.assertEqual(M.validate_config(cfg_pal_tg), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_pal_tg)), 55)
+        self.assertEqual(len(M.build_plan_steps(cfg_pal_tg)), 56)
 
         cfg_pal_off = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=False)
-        self.assertEqual(len(M.build_plan_steps(cfg_pal_off)), 51)
+        self.assertEqual(len(M.build_plan_steps(cfg_pal_off)), 52)
         self.assertIn("--no-wake-heal", M.build_cli_args(cfg_pal_off, action="go"))
 
-    def test_wave28_silicon_base_and_single_res_step_counts(self) -> None:
+    def test_wave30_allfps_lab_wake_heal_and_step_counts(self) -> None:
+        # Wave 30 Unified All-FPS Open Gate (NTSC & PAL, default-ON Lab Wake-Heal + --no-wake-heal opt-out)
+        cfg_allfps_off = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="allfps", wake_heal=False)
+        self.assertEqual(M.validate_config(cfg_allfps_off), [])
+        steps_af_off = M.build_plan_steps(cfg_allfps_off)
+        designs_af_off = [s.design for s in steps_af_off]
+        self.assertEqual(len(steps_af_off), 46)
+        self.assertIn("dmmwb4688_c2_v1", designs_af_off)
+        self.assertIn("og_allfps_cp_c2_v1", designs_af_off)
+        self.assertIn("og_allfps_file_c2_v1", designs_af_off)
+        self.assertIn("ghost_overlay_c2_v1", designs_af_off)
+        self.assertNotIn("cp_wake_heal_lab_c2_v1", designs_af_off)
+        argv_af_off = M.build_cli_args(cfg_allfps_off, action="go")
+        self.assertIn("--lab-allfps", argv_af_off)
+        self.assertIn("--no-wake-heal", argv_af_off)
+        self.assertNotIn("--lab-wake-heal", argv_af_off)
+        self.assertTrue(any("Proxy Recording = Off" in w for w in M.plan_warnings(cfg_allfps_off)))
+
+        # With Universal Lab Wake-Heal enabled (default ON) -> 47 steps, no --no-wake-heal
+        cfg_allfps_wh = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="allfps", wake_heal=True)
+        self.assertEqual(M.validate_config(cfg_allfps_wh), [])
+        steps_af_wh = M.build_plan_steps(cfg_allfps_wh)
+        designs_af_wh = [s.design for s in steps_af_wh]
+        self.assertEqual(len(steps_af_wh), 47)
+        self.assertIn("dmmwb4688_c2_v1", designs_af_wh)
+        self.assertIn("cp_wake_heal_lab_c2_v1", designs_af_wh)
+        argv_af_wh = M.build_cli_args(cfg_allfps_wh, action="go")
+        self.assertIn("--lab-allfps", argv_af_wh)
+        self.assertNotIn("--no-wake-heal", argv_af_wh)
+        self.assertNotIn("--lab-wake-heal", argv_af_wh)
+
+        # PAL + --lab-allfps + Lab Wake-Heal is also valid (47 steps)!
+        cfg_allfps_pal = M.SuiteConfig(mode="menus-only", pal=True, ff60_engine="allfps", wake_heal=True)
+        self.assertEqual(M.validate_config(cfg_allfps_pal), [])
+        self.assertEqual(len(M.build_plan_steps(cfg_allfps_pal)), 47)
+        self.assertIn("cp_wake_heal_lab_c2_v1", [s.design for s in M.build_plan_steps(cfg_allfps_pal)])
+
+        # Existing Lab modes (45 steps with --no-wake-heal, 46 with default-ON Lab Wake-Heal)
         cfg_og120 = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="og1080_120p", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_og120), [])
         steps_og120 = M.build_plan_steps(cfg_og120)
-        self.assertEqual(len(steps_og120), 44)
+        self.assertEqual(len(steps_og120), 45)
         self.assertIn("og1080_120p_cp_c2_v1", [s.design for s in steps_og120])
         self.assertIn("og1080_120p_file_c2_v1", [s.design for s in steps_og120])
-        self.assertIn("--lab-og1080-120p", M.build_cli_args(cfg_og120, action="go"))
+        argv_og120 = M.build_cli_args(cfg_og120, action="go")
+        self.assertIn("--lab-og1080-120p", argv_og120)
+        self.assertIn("--no-wake-heal", argv_og120)
         self.assertTrue(any("Proxy Recording = Off" in w for w in M.plan_warnings(cfg_og120)))
 
         cfg_og120_pal = M.SuiteConfig(mode="menus-only", pal=True, ff60_engine="og1080_120p", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_og120_pal), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_og120_pal)), 44)
+        self.assertEqual(len(M.build_plan_steps(cfg_og120_pal)), 45)
 
         cfg_og30 = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="og30p_4k", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_og30), [])
         steps_og30 = M.build_plan_steps(cfg_og30)
-        self.assertEqual(len(steps_og30), 44)
+        self.assertEqual(len(steps_og30), 45)
         self.assertIn("og30p_4k_cp_c2_v1", [s.design for s in steps_og30])
         self.assertIn("og30p_4k_file_c2_v1", [s.design for s in steps_og30])
         self.assertIn("--lab-og30p-4k", M.build_cli_args(cfg_og30, action="go"))
+        self.assertIn("--no-wake-heal", M.build_cli_args(cfg_og30, action="go"))
+
+        cfg_og30_wh = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="og30p_4k", wake_heal=True)
+        self.assertEqual(M.validate_config(cfg_og30_wh), [])
+        self.assertEqual(len(M.build_plan_steps(cfg_og30_wh)), 46)
+        self.assertIn("cp_wake_heal_lab_c2_v1", [s.design for s in M.build_plan_steps(cfg_og30_wh)])
+        self.assertNotIn("--no-wake-heal", M.build_cli_args(cfg_og30_wh, action="go"))
 
         cfg_sc30 = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="scope30p_12b", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_sc30), [])
         steps_sc30 = M.build_plan_steps(cfg_sc30)
-        self.assertEqual(len(steps_sc30), 44)
+        self.assertEqual(len(steps_sc30), 45)
         self.assertIn("scope30p_12b_cp_c2_v1", [s.design for s in steps_sc30])
         self.assertIn("scope30p_12b_file_c2_v1", [s.design for s in steps_sc30])
         self.assertIn("--lab-scope30p-12b", M.build_cli_args(cfg_sc30, action="go"))
@@ -234,7 +296,7 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         cfg_og = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="og1080_hfr", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_og), [])
         steps_og = M.build_plan_steps(cfg_og)
-        self.assertEqual(len(steps_og), 44)
+        self.assertEqual(len(steps_og), 45)
         self.assertIn("og1080_hfr_cp_c2_v1", [s.design for s in steps_og])
         self.assertIn("og1080_hfr_file_c2_v1", [s.design for s in steps_og])
         self.assertNotIn("ff60p_menu_c2_v1", [s.design for s in steps_og])
@@ -244,27 +306,27 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         cfg_g3 = M.SuiteConfig(mode="menus-only", pal=True, ff60_engine="gate3_pal50", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_g3), [])
         steps_g3 = M.build_plan_steps(cfg_g3)
-        self.assertEqual(len(steps_g3), 44)
+        self.assertEqual(len(steps_g3), 45)
         self.assertIn("gate3_pal50_12b_cp_c2_v1", [s.design for s in steps_g3])
         self.assertIn("gate3_pal50_12b_file_c2_v1", [s.design for s in steps_g3])
         self.assertIn("--lab-gate3-pal50", M.build_cli_args(cfg_g3, action="go"))
 
         cfg_120 = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="scope120p", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_120), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_120)), 44)
+        self.assertEqual(len(M.build_plan_steps(cfg_120)), 45)
 
-        # Base menus-only (default Gate 1 FF60p): 40 steps (41 with --imola-master)
+        # Base menus-only (default Gate 1 FF60p): 41 steps (42 with --imola-master)
         cfg_menus = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="gate1", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_menus), [])
-        self.assertEqual(len(M.build_plan_steps(cfg_menus)), 40)
+        self.assertEqual(len(M.build_plan_steps(cfg_menus)), 41)
         cfg_menus_im = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="gate1", wake_heal=False, imola_master=True)
-        self.assertEqual(len(M.build_plan_steps(cfg_menus_im)), 41)
+        self.assertEqual(len(M.build_plan_steps(cfg_menus_im)), 42)
 
-        # Single-res Open Gate modes: 48 steps
+        # Single-res Open Gate modes: 49 steps
         for single_mode in ("4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"):
             cfg_single = M.SuiteConfig(mode=single_mode, ff60_engine="stock_s35", wake_heal=False)
             self.assertEqual(M.validate_config(cfg_single), [], msg=single_mode)
-            self.assertEqual(len(M.build_plan_steps(cfg_single)), 48, msg=single_mode)
+            self.assertEqual(len(M.build_plan_steps(cfg_single)), 49, msg=single_mode)
 
         # shutter-only: 1 step
         cfg_shutter = M.SuiteConfig(mode="shutter-only", ff60_engine="stock_s35", wake_heal=False)
@@ -298,6 +360,9 @@ class TestDomainModelAndConflicts(unittest.TestCase):
             ("precap w/ sleepers", M.SuiteConfig(wake_heal=False, precap=True)),
             ("no-big6 w/ big6_pro", M.SuiteConfig(wake_heal=False, disabled_modules=frozenset({"big6"}))),
             ("no-fx3 w/ main_ctrl", M.SuiteConfig(wake_heal=False, disabled_modules=frozenset({"fx3"}))),
+            ("allfps on multi", M.SuiteConfig(mode="multi", ff60_engine="allfps", wake_heal=False)),
+            ("allfps + af_spot + lab wake_heal", M.SuiteConfig(mode="menus-only", ff60_engine="allfps", wake_heal=True, af_spot=True)),
+            ("allfps + no-xpan + lab wake_heal", M.SuiteConfig(mode="menus-only", ff60_engine="allfps", wake_heal=True, disabled_modules=frozenset({"xpan"}))),
             ("highfps_scope on multi", M.SuiteConfig(mode="multi", ff60_engine="highfps_scope", wake_heal=False)),
             ("scope120p on multi", M.SuiteConfig(mode="multi", ff60_engine="scope120p", wake_heal=False)),
             ("og1080_hfr on multi", M.SuiteConfig(mode="multi", ff60_engine="og1080_hfr", wake_heal=False)),
@@ -395,10 +460,23 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.block_gate = threading.Event()
         self.hold_job = False
 
+        self.watch_exec_calls: list[list[str]] = []
+        self.watch_exec_rc = 0
+
         def fake_detector():
             return list(self.detected_cams), None
 
+        def fake_watch_executor(argv: list[str]) -> tuple[int, str]:
+            self.watch_exec_calls.append(list(argv))
+            return self.watch_exec_rc, "OK simulated watch exec"
+
         def fake_runner(kind: str, argv: list[str], job: S.JobState) -> int:
+            if kind == "workspace":
+                job.emit_line("Building profile 'all': 2 builders (2 designs)")
+                job.emit_line("  [ 1/ 2] PASS build_cp_safe_v3.py                  (  0.1s)")
+                job.emit_line("  [ 2/ 2] PASS build_shutter_dial_v22.py            (  0.1s)")
+                job.emit_line("BUILD COMPLETE (all) in 0.2s")
+                return 0
             job.emit_line(f"Plan ({job.mode}, {job.family}): {job.total_steps} steps in ONE USB session:")
             if self.hold_job:
                 self.block_gate.wait(timeout=4.0)
@@ -417,6 +495,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             usb_detector=fake_detector,
             custom_runner=fake_runner,
             profile_path=Path(self._tmpdir.name) / "profile.json",
+            watch_poll_interval=0.04,
+            watch_suite_executor=fake_watch_executor,
         )
         self.server, _ = S.create_server("127.0.0.1", 0, runtime=self.runtime)
         self.port = self.server.server_address[1]
@@ -442,6 +522,10 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         html = body.decode("utf-8")
         self.assertIn(self.token, html)
         self.assertIn("No-Battery-Pull Suspend-to-RAM CP Wake-Heal", html)
+        self.assertIn("Zero-Click Auto-Restore after Battery Swap", html)
+        self.assertIn("0 NAND writes · 0% brick risk", html)
+        self.assertIn("Director's Monitor", html)
+        self.assertIn("v30.0", html)
         self.assertIn("0 NAND", html)
         self.assertIn("Use At Your Own Risk", html)
         self.assertIn("entirely your own choice", html)
@@ -457,6 +541,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         html_ids = set(_re.findall(r'\bid="([^"]+)"', html))
         for ref_id in sorted(set(_re.findall(r'\$\("([^"]+)"\)', js_text))):
             self.assertIn(ref_id, html_ids, f"static/app.js references missing HTML id='{ref_id}'")
+
+        # Verify Director's Monitor & CinemaDNG UI hooks exist in static JS
+        lut_js = (HERE / "static" / "lut_lab_panel.js").read_text(encoding="utf-8")
+        for tok in ("getUserMedia", "track.stop()", "renderLumaWaveform", "renderRgbParade", "renderVectorscope", "renderElZoneFalseColor", "Grab Ref Frame"):
+            self.assertIn(tok, lut_js)
+        pb_js = (HERE / "static" / "post_bridge_panel.js").read_text(encoding="utf-8")
+        for tok in ("/api/post-bridge/cdng-validate", "/api/post-bridge/cdng-package", "CinemaDNG 1.4"):
+            self.assertIn(tok, pb_js)
 
         for path, ctype in (
             ("/styles.css", "text/css"),
@@ -498,26 +590,31 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "29.0")
+        self.assertEqual(presets["app_version"], "30.0")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
-        self.assertEqual(len(presets["modules"]), 36)
+        self.assertEqual(len(presets["modules"]), 37)
         self.assertIn("pixel_shift", mod_map)
         self.assertIn("scopes", mod_map)
         self.assertIn("scope_dmm_yield", mod_map["scopes"]["description"])
         self.assertIn("61 KB", mod_map["film_rolls"]["description"])
         self.assertIn("mlut_ram", mod_map)
-        for w24_28_key in (
+        for w24_30_key in (
             "sd_speed_unlock", "digital_slate", "lcd_d65_cal", "precap_timeshift", "evf_auto_debounce",
-            "cinema_textures", "astro_macro_lab", "film_fx_live", "motion_lab", "raw_stack",
+            "cinema_textures", "astro_macro_lab", "film_fx_live", "motion_lab", "raw_stack", "ghost_overlay",
         ):
-            self.assertIn(w24_28_key, mod_map)
+            self.assertIn(w24_30_key, mod_map)
+        self.assertEqual(mod_map["ghost_overlay"]["cli_flag"], "--no-ghost-overlay")
+        self.assertIn("G02 #15", mod_map["ghost_overlay"]["description"])
         self.assertEqual(mod_map["raw_stack"]["cli_flag"], "--no-raw-stack")
         self.assertEqual(mod_map["motion_lab"]["cli_flag"], "--no-motion-lab")
         self.assertEqual(mod_map["film_fx_live"]["cli_flag"], "--no-film-fx-live")
         self.assertFalse(mod_map["film_fx_live"]["open_gate_only"])
         self.assertEqual(mod_map["film_fx_live"]["step_weight"], 1)
+        eng_map = {e["id"]: e for e in presets["ff60_engines"]}
+        self.assertIn("allfps", eng_map)
+        self.assertEqual(eng_map["allfps"]["cli_flag"], "--lab-allfps")
 
         st2, safety = self._json("GET", "/api/safety")
         self.assertEqual(st2, 200)
@@ -531,7 +628,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         # GET /api/plan default flagship
         st, default_plan = self._json("GET", "/api/plan")
         self.assertEqual(st, 200)
-        self.assertEqual(default_plan["total_steps"], 52)
+        self.assertEqual(default_plan["total_steps"], 53)
         self.assertTrue(default_plan["wake_heal"]["active"])
         self.assertEqual(default_plan["nand_bytes"], 0)
         self.assertIn("preflight_hints", default_plan)
@@ -540,24 +637,38 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertNotIn("--wake-heal", default_plan["command"]["argv"])
         self.assertNotIn("--no-wake-heal", default_plan["command"]["argv"])
 
-        # POST /api/plan og1080_120p explicitly warns Set Movie -> Proxy Recording = Off & totals 44 steps
+        # POST /api/plan Wave 30 --lab-allfps + Lab Wake-Heal (47 steps, default-ON)
+        st_af, p_af = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "allfps", "wake_heal": True},
+        )
+        self.assertEqual(st_af, 200)
+        self.assertEqual(p_af["total_steps"], 47)
+        self.assertTrue(p_af["wake_heal"]["active"])
+        self.assertEqual(p_af["wake_heal"]["pool_design"], "cp_wake_heal_lab_c2_v1")
+        self.assertIn("--lab-allfps", p_af["command"]["argv"])
+        self.assertNotIn("--no-wake-heal", p_af["command"]["argv"])
+        self.assertTrue(any(h["severity"] == "warning" and "Proxy Recording = Off" in h["title"] for h in p_af["preflight_hints"]))
+
+        # POST /api/plan og1080_120p explicitly warns Set Movie -> Proxy Recording = Off & totals 45 steps
         st_120og, p_120og = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "og1080_120p", "wake_heal": False},
         )
         self.assertEqual(st_120og, 200)
-        self.assertEqual(p_120og["total_steps"], 44)
+        self.assertEqual(p_120og["total_steps"], 45)
         self.assertTrue(any(h["severity"] == "warning" and "Proxy Recording = Off" in h["title"] for h in p_120og["preflight_hints"]))
 
-        # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off & totals 44 steps
+        # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off & totals 45 steps
         st_120, p_120 = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "scope120p", "wake_heal": False},
         )
         self.assertEqual(st_120, 200)
-        self.assertEqual(p_120["total_steps"], 44)
+        self.assertEqual(p_120["total_steps"], 45)
         self.assertTrue(
             any(
                 h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
@@ -565,14 +676,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         )
 
-        # POST /api/plan og1080_hfr explicitly warns Set Movie -> Proxy Recording = Off & totals 44 steps
+        # POST /api/plan og1080_hfr explicitly warns Set Movie -> Proxy Recording = Off & totals 45 steps
         st_hfr, p_hfr = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "og1080_hfr", "wake_heal": False},
         )
         self.assertEqual(st_hfr, 200)
-        self.assertEqual(p_hfr["total_steps"], 44)
+        self.assertEqual(p_hfr["total_steps"], 45)
         self.assertTrue(
             any(
                 h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
@@ -580,14 +691,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         )
 
-        # POST /api/plan gate3_pal50 explicitly warns Set Movie -> Proxy Recording = Off & totals 44 steps
+        # POST /api/plan gate3_pal50 explicitly warns Set Movie -> Proxy Recording = Off & totals 45 steps
         st_g3, p_g3 = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": True, "ff60_engine": "gate3_pal50", "wake_heal": False},
         )
         self.assertEqual(st_g3, 200)
-        self.assertEqual(p_g3["total_steps"], 44)
+        self.assertEqual(p_g3["total_steps"], 45)
         self.assertTrue(
             any(
                 h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
@@ -595,14 +706,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         )
 
-        # POST /api/plan highfps_scope also warns Proxy Recording = Off & totals 44 steps
+        # POST /api/plan highfps_scope also warns Proxy Recording = Off & totals 45 steps
         st_hf, p_hf = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "highfps_scope", "wake_heal": False},
         )
         self.assertEqual(st_hf, 200)
-        self.assertEqual(p_hf["total_steps"], 44)
+        self.assertEqual(p_hf["total_steps"], 45)
         self.assertTrue(
             any(
                 h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
@@ -610,14 +721,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         )
 
-        # POST /api/plan NTSC wake_heal OFF emits --no-wake-heal (51 steps)
+        # POST /api/plan NTSC wake_heal OFF emits --no-wake-heal (52 steps)
         st, p_off = self._json(
             "POST",
             "/api/plan",
             {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": False},
         )
         self.assertEqual(st, 200)
-        self.assertEqual(p_off["total_steps"], 51)
+        self.assertEqual(p_off["total_steps"], 52)
         self.assertFalse(p_off["wake_heal"]["active"])
         self.assertIn("--no-wake-heal", p_off["command"]["argv"])
 
@@ -718,7 +829,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(snap["status"], "succeeded")
         self.assertTrue(any(r["design"] == "scope_osd_c2_v1" for r in snap["telemetry_rows"]))
 
-        # Verify telemetry job initializes with 23 L36 checks
+        # Verify telemetry job initializes with 24 L36 checks
         self.block_gate.clear()
         self.hold_job = True
         st_tele, j_tele = self._json(
@@ -728,7 +839,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_tele, 202)
-        self.assertEqual(j_tele["total_steps"], 23)
+        self.assertEqual(j_tele["total_steps"], 24)
         self.block_gate.set()
         self.hold_job = False
         self._wait_job(j_tele["job_id"])
@@ -743,14 +854,329 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "29.0")
+            self.assertEqual(data["app_version"], "30.0")
+            self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
-            for k in ("ready", "upstream_present", "firmware_unpacked", "helpers_built", "cli_bootstrap"):
+            for k in (
+                "ready", "needs_setup", "upstream_present", "firmware_unpacked",
+                "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
+            ):
                 self.assertIn(k, ws)
+            self.assertEqual(ws["helpers_expected"], 260)
+            self.assertEqual(
+                ws["expected_bodydata_sha256"],
+                "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
+            )
+            self.assertEqual(data["needs_setup"], ws["needs_setup"])
             raw = json.dumps(data)
             self.assertNotIn("C:\\" + "Users\\", raw)
             self.assertNotIn("/Users" + "/", raw)
+
+    def test_setup_check_bodydata_and_run_wizard_endpoints(self) -> None:
+        # Auth & origin enforcement
+        st_unauth, _ = self._json("POST", "/api/setup/check-bodydata", {"path": "BODYDATA.DAT"})
+        self.assertEqual(st_unauth, 401)
+        st_origin, _ = self._json(
+            "POST",
+            "/api/setup/check-bodydata",
+            {"path": "BODYDATA.DAT"},
+            headers={"X-Hub-Token": self.token, "Origin": "https://evil.example"},
+        )
+        self.assertEqual(st_origin, 403)
+
+        # Path traversal & NUL rejection
+        for bad_path in ("../BODYDATA.DAT", "foo/../../etc/passwd", "C:\\tmp\\..\\secret.dat", "bad\x00.dat"):
+            st_bad, err_d = self._json(
+                "POST",
+                "/api/setup/check-bodydata",
+                {"path": bad_path},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_bad, 400, msg=bad_path)
+            self.assertFalse(err_d["valid"])
+
+            st_run_bad, _ = self._json(
+                "POST",
+                "/api/setup/run",
+                {"path": bad_path, "profile": "all"},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_run_bad, 400, msg=bad_path)
+
+        # Real file check (size mismatch + SHA-256 verification without hanging, 0 host path leaked)
+        dummy_bd = Path(self._tmpdir.name) / "BODYDATA.DAT"
+        dummy_bytes = b"SONY_TEST_PAYLOAD_V201"
+        dummy_bd.write_bytes(dummy_bytes)
+        expected_hash = hashlib.sha256(dummy_bytes).hexdigest()
+
+        st_chk, chk = self._json(
+            "POST",
+            "/api/setup/check-bodydata",
+            {"path": str(dummy_bd), "verify_sha256": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_chk, 200)
+        self.assertTrue(chk["valid"])
+        self.assertEqual(chk["filename"], "BODYDATA.DAT")
+        self.assertEqual(chk["size_bytes"], len(dummy_bytes))
+        self.assertFalse(chk["size_match"])
+        self.assertTrue(chk["sha256_checked"])
+        self.assertEqual(chk["sha256"], expected_hash)
+        self.assertFalse(chk["sha256_match"])
+        self.assertFalse(chk["ready_to_build"])
+        self.assertNotIn(self._tmpdir.name, json.dumps(chk))
+
+        # Symlink rejection (when OS permits creating symlinks)
+        sym_bd = Path(self._tmpdir.name) / "link_bodydata.dat"
+        try:
+            os.symlink(dummy_bd, sym_bd)
+        except OSError:
+            sym_bd = None
+        if sym_bd is not None:
+            st_sym, _ = self._json(
+                "POST",
+                "/api/setup/check-bodydata",
+                {"path": str(sym_bd)},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_sym, 400)
+
+        # POST /api/setup/run requires token, runs via SSE job runner, hides full host path in cli_preview
+        st_r_unauth, _ = self._json("POST", "/api/setup/run", {"path": str(dummy_bd), "profile": "all"})
+        self.assertEqual(st_r_unauth, 401)
+        st_r_badprof, _ = self._json(
+            "POST",
+            "/api/setup/run",
+            {"path": str(dummy_bd), "profile": "bad_profile"},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_r_badprof, 400)
+
+        st_run, job = self._json(
+            "POST",
+            "/api/setup/run",
+            {"path": str(dummy_bd), "profile": "all"},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_run, 202)
+        self.assertEqual(job["kind"], "workspace_setup_run")
+        self.assertNotIn(self._tmpdir.name, json.dumps(job["cli_preview"]))
+        self.assertIn("BODYDATA.DAT", job["cli_preview"])
+        snap = self._wait_job(job["job_id"])
+        self.assertEqual(snap["status"], "succeeded")
+        self.assertEqual(snap["step"], 2)
+        self.assertEqual(snap["total_steps"], 2)
+
+    def test_live_auto_restore_watch_daemon_lifecycle_and_guards(self) -> None:
+        # Initial stopped status
+        st0, w0 = self._json("GET", "/api/profile/watch/status")
+        self.assertEqual(st0, 200)
+        self.assertFalse(w0["watching"])
+        self.assertTrue(w0["volatile_ram_only"])
+        self.assertEqual(w0["nand_writes"], 0)
+        self.assertEqual(w0["restores_count"], 0)
+        self.assertIn("saved_profile_summary", w0)
+
+        # Auth checks on start/stop
+        st_u1, _ = self._json("POST", "/api/profile/watch/start", {})
+        self.assertEqual(st_u1, 401)
+        st_u2, _ = self._json("POST", "/api/profile/watch/stop", {})
+        self.assertEqual(st_u2, 401)
+
+        # Start live watch daemon with fast settle/debounce for deterministic test
+        st_start, ws = self._json(
+            "POST",
+            "/api/profile/watch/start",
+            {"preset": "flagship", "cooldown_sec": 60, "settle_sec": 0.0, "disconnect_debounce_sec": 0.05},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_start, 200)
+        self.assertTrue(ws["watching"])
+        self.assertTrue(ws["saved_profile_summary"]["present"])
+        self.assertEqual(ws["nand_writes"], 0)
+
+        # 1. Plug in Sony 054C:0E8A -> daemon runs offline --selftest preflight then --go restore ONCE
+        self.detected_cams = [
+            M.DetectedCamera(0x054C, 0x0E8A, "mass_storage", "Sony a7C II · Mass Storage (054C:0E8A)", "libusb0")
+        ]
+        deadline = time.time() + 3.0
+        restored = None
+        while time.time() < deadline:
+            _, wcur = self._json("GET", "/api/profile/watch/status")
+            if wcur["restores_count"] >= 1:
+                restored = wcur
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(restored, "Auto-Restore watch daemon did not trigger restore on 054C:0E8A plug-in")
+        assert restored is not None
+        self.assertEqual(restored["restores_count"], 1)
+        self.assertEqual(restored["last_event"]["action"], "restored")
+        self.assertGreaterEqual(len(self.watch_exec_calls), 2)
+        self.assertIn("--selftest", self.watch_exec_calls[0])
+        self.assertIn("--go", self.watch_exec_calls[1])
+
+        # Anti-loop check: staying connected must NEVER re-trigger a second restore
+        time.sleep(0.18)
+        _, wafter = self._json("GET", "/api/profile/watch/status")
+        self.assertEqual(wafter["restores_count"], 1)
+
+        # Disconnect + stuck-PID 054C:096F guard skips safely without invoking suite executor
+        self.detected_cams = []
+        time.sleep(0.15)
+        calls_before_stuck = len(self.watch_exec_calls)
+        self.detected_cams = [
+            M.DetectedCamera(0x054C, 0x096F, "stuck_service", "Sony Stuck Service (054C:096F)", "libusb0")
+        ]
+        time.sleep(0.15)
+        self.assertEqual(len(self.watch_exec_calls), calls_before_stuck)
+        _, wstuck = self._json("GET", "/api/profile/watch/status")
+        self.assertEqual(wstuck["last_event"]["reason"], "stuck_service_pid_096f")
+
+        # Stop cleanly
+        st_stop, wstop = self._json(
+            "POST",
+            "/api/profile/watch/stop",
+            {},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_stop, 200)
+        self.assertFalse(wstop["watching"])
+        self.assertEqual(wstop["state"], "stopped")
+
+    def _write_synthetic_uncompressed_arw(self, path: Path, width: int = 64, height: int = 48, seed: int = 1) -> None:
+        """Create a minimal valid 14-bit uncompressed Sony RGGB Bayer TIFF (.ARW) for packager tests."""
+        pixels = bytearray(width * height * 2)
+        for y in range(height):
+            for x in range(width):
+                val = (512 + ((x * 73 + y * 41 + seed * 127) % 12000)) & 0x3FFF
+                struct.pack_into("<H", pixels, (y * width + x) * 2, val)
+        # IFD0 with 11 strictly ascending TIFF tags starting at offset 8
+        ifd_off = 8
+        entries: list[tuple[int, int, int, int]] = []
+        # Pixel data aligned right after IFD + next_ifd(4) + 2 extra values (Make/Model not needed for parse)
+        nent = 11
+        pix_off = ((ifd_off + 2 + nent * 12 + 4 + 15) // 16) * 16
+        entries.extend([
+            (256, 4, 1, width),                    # ImageWidth
+            (257, 4, 1, height),                   # ImageLength
+            (258, 3, 1, 16),                       # BitsPerSample
+            (259, 3, 1, 1),                        # Compression = Uncompressed
+            (262, 3, 1, 32803),                    # PhotometricInterpretation = CFA
+            (273, 4, 1, pix_off),                  # StripOffsets
+            (277, 3, 1, 1),                        # SamplesPerPixel
+            (278, 4, 1, height),                   # RowsPerStrip
+            (279, 4, 1, len(pixels)),              # StripByteCounts
+            (33421, 3, 2, (2 << 16) | 2),          # CFARepeatPatternDim = [2, 2]
+            (33422, 1, 4, 0x02010100),             # CFAPattern = [0, 1, 1, 2] (RGGB)
+        ])
+        hdr = bytearray()
+        hdr.extend(struct.pack("<2sHI", b"II", 42, ifd_off))
+        hdr.extend(struct.pack("<H", len(entries)))
+        for tag, typ, cnt, val in entries:
+            hdr.extend(struct.pack("<HHII", tag, typ, cnt, val))
+        hdr.extend(struct.pack("<I", 0))
+        if len(hdr) < pix_off:
+            hdr.extend(b"\x00" * (pix_off - len(hdr)))
+        path.write_bytes(bytes(hdr) + bytes(pixels))
+
+    def test_post_bridge_cdng_package_and_validate_roundtrip_and_security(self) -> None:
+        # Auth enforcement
+        st_u1, _ = self._json("POST", "/api/post-bridge/cdng-validate", {"seq_dir": "C0001"})
+        self.assertEqual(st_u1, 401)
+        st_u2, _ = self._json("POST", "/api/post-bridge/cdng-package", {"input_dir": "a", "output_dir": "b"})
+        self.assertEqual(st_u2, 401)
+
+        # Path traversal rejection on both endpoints
+        st_t1, d_t1 = self._json(
+            "POST",
+            "/api/post-bridge/cdng-validate",
+            {"seq_dir": "../etc/passwd"},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_t1, 400)
+        self.assertFalse(d_t1["ok"])
+
+        st_t2, d_t2 = self._json(
+            "POST",
+            "/api/post-bridge/cdng-package",
+            {"input_dir": "../arw", "output_dir": "../out"},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_t2, 400)
+        self.assertFalse(d_t2["ok"])
+
+        # Real 3-frame 14-bit .ARW burst + SLATE.JSON (with serialNo PII) -> CinemaDNG 1.4 -> Validate
+        arw_dir = Path(self._tmpdir.name) / "arw_burst"
+        out_dir = Path(self._tmpdir.name) / "cdng_out"
+        arw_dir.mkdir()
+        for i in range(1, 4):
+            self._write_synthetic_uncompressed_arw(arw_dir / f"DSC0000{i}.ARW", 64, 48, seed=i)
+        slate_p = Path(self._tmpdir.name) / "C0001_SLATE.JSON"
+        slate_p.write_text(
+            json.dumps({
+                "clip": "C0001",
+                "reel": "A001",
+                "scene": "12A",
+                "take": "3",
+                "tc": "01:00:00:00",
+                "serialNo": "SECRET999888",
+                "BodySerialNumber": "BODYSECRET777",
+                "lens_model": "FE 35mm F1.4 GM",
+                "iso": 800,
+                "wb_k": 5600,
+            }),
+            encoding="utf-8",
+        )
+
+        st_pkg, pkg = self._json(
+            "POST",
+            "/api/post-bridge/cdng-package",
+            {
+                "input_dir": str(arw_dir),
+                "output_dir": str(out_dir),
+                "clip_id": "C0001",
+                "fps": "23.976",
+                "start_tc": "01:00:00:00",
+                "slate_path": str(slate_p),
+            },
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_pkg, 200, msg=pkg)
+        self.assertTrue(pkg["ok"])
+        self.assertEqual(pkg["frame_count"], 3)
+        self.assertEqual(pkg["resolution"], "64x48")
+        self.assertEqual(pkg["start_tc"], "01:00:00:00")
+        self.assertEqual(pkg["end_tc"], "01:00:00:02")
+        self.assertEqual(pkg["outputs"]["edl"], "C0001.edl")
+        self.assertEqual(pkg["outputs"]["resolve_manifest_csv"], "C0001_resolve_manifest.csv")
+        pkg_raw = json.dumps(pkg)
+        self.assertNotIn("SECRET999888", pkg_raw)
+        self.assertNotIn("BODYSECRET777", pkg_raw)
+        self.assertNotIn(self._tmpdir.name, pkg_raw)
+
+        clip_dir = out_dir / "C0001"
+        self.assertTrue((clip_dir / "C0001_000001.DNG").is_file())
+        self.assertTrue((clip_dir / "C0001_CDNG.JSON").is_file())
+        self.assertTrue((clip_dir / "C0001.edl").is_file())
+        self.assertTrue((clip_dir / "C0001_resolve_manifest.csv").is_file())
+        self.assertNotIn("SECRET999888", (clip_dir / "C0001_CDNG.JSON").read_text(encoding="utf-8"))
+
+        # Validate the newly packaged CinemaDNG 1.4 sequence
+        st_val, val = self._json(
+            "POST",
+            "/api/post-bridge/cdng-validate",
+            {"seq_dir": str(clip_dir), "expected_frames": 3, "check_pixels": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_val, 200, msg=val)
+        self.assertTrue(val["ok"])
+        self.assertEqual(val["frame_count"], 3)
+        self.assertEqual(val["resolution"], "64x48")
+        self.assertTrue(val["tc_continuous"])
+        self.assertTrue(val["sidecar_valid"])
+        self.assertEqual(val["errors"], [])
+        self.assertNotIn(self._tmpdir.name, json.dumps(val))
 
     def test_workspace_check_job_requires_token_and_runs_cleanly(self) -> None:
         st_unauth, _ = self._json("POST", "/api/jobs", {"kind": "workspace_check", "profile": "flagship"})
@@ -838,7 +1264,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "29.0")
+            self.assertEqual(pdata["app_version"], "30.0")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -968,15 +1394,21 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertTrue(args_alias.no_open)
 
     def test_clean_room_zero_leak_audit(self) -> None:
-        """Scan every file in studio_hub/ for forbidden strings, private paths, and binary blobs."""
+        """Scan every file in studio_hub/ for forbidden strings, private paths, external CDNs, and binary blobs."""
         forbidden_tokens = [
             "k" + "oze",
             "h" + "rnt",
             "c" + "hronos",
             "269b" + "71cd",
+            "D115B014" + "FA88",
             "LICENSE_" + "TYPE_",
             "C:\\" + "Users\\",
             "/Users" + "/",
+            "/mnt/c/" + "Users",
+            "scratch/" + "sony-mod",
+            "fonts." + "googleapis.com",
+            "cdn." + "jsdelivr.net",
+            "un" + "pkg.com",
         ]
         forbidden_exts = {".so", ".bin", ".exe", ".dll", ".pyc", ".o"}
 

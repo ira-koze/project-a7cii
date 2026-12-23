@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v29.0 Stylesheet
+/* Project a7C II — Cinema Lab Studio Hub v30.0 Stylesheet
  * Restrained Leica / ARRI / Apple dark-cinema design craft · 5-view top-bar layout
  * Zero external assets · Hardware-composited transitions · prefers-reduced-motion safe
  */
@@ -1848,10 +1848,142 @@ code {
   white-space: nowrap;
 }
 
-/* First-Run Setup & Forensics Doctor */
+.view-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ws-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.ws-ready-pill .mini-dot {
+  background: var(--emerald);
+}
+
+.watch-restore-row {
+  background: rgba(52, 211, 153, 0.025);
+}
+
+.watch-meta-line {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-subtle);
+}
+
+/* First-Run Visual 1-Click Setup Wizard & Forensics Doctor */
 .setup-banner {
   border-color: var(--accent-border);
-  background: rgba(217, 138, 60, 0.045);
+  background: rgba(217, 138, 60, 0.048);
+}
+
+.setup-wizard-body {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-wizard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.setup-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.setup-path-input {
+  flex: 1 1 260px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.setup-feedback {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.setup-feedback-detail {
+  color: var(--ink-muted);
+}
+
+.setup-build-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border: 1px solid var(--border);
+}
+
+.setup-build-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.setup-build-label {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-advanced-details {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.setup-advanced-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-subtle);
+  list-style: none;
+}
+
+.setup-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-fallback-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .setup-checklist {

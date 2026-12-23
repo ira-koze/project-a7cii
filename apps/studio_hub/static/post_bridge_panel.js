@@ -1,10 +1,12 @@
-/* Project a7C II — Studio Hub Wave 28 Camera-to-Timeline Post-Production Bridge (`post_bridge_panel.js`)
+/* Project a7C II — Studio Hub v30.0 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 (`post_bridge_panel.js`)
  *
  * Pure vanilla ES2020 (zero external libraries).
  * Connects cleanly to:
  *   - GET  /api/post-bridge/demo
  *   - POST /api/post-bridge/scan
  *   - POST /api/post-bridge/export
+ *   - POST /api/post-bridge/cdng-validate
+ *   - POST /api/post-bridge/cdng-package
  *
  * Mounts automatically into `hooks.mount` -> `#post-bridge-root` -> `#post-bridge-mount`.
  */
@@ -25,10 +27,11 @@
   }
 
   function injectStyles() {
-    if (typeof document === "undefined" || document.getElementById("post-bridge-v28-css")) return;
+    if (typeof document === "undefined" || document.getElementById("post-bridge-v30-css")) return;
     const style = document.createElement("style");
-    style.id = "post-bridge-v28-css";
+    style.id = "post-bridge-v30-css";
     style.textContent = `
+      .pbridge-stack { display:flex; flex-direction:column; gap:20px; }
       .pbridge-shell { display:flex; flex-direction:column; gap:16px; }
       .pbridge-controls { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; }
       @media (max-width: 820px) { .pbridge-controls { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
@@ -38,7 +41,7 @@
       @media (max-width: 720px) { .pbridge-metrics { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
       .pbridge-metric { padding:12px 14px; border-radius:10px; background:var(--inset,#0b0d12);
         border:1px solid var(--border,rgba(255,255,255,0.07)); display:flex; flex-direction:column; gap:2px; }
-      .pbridge-metric-val { font-size:19px; font-weight:600; color:var(--ink,#eef0f4); font-variant-numeric:tabular-nums; }
+      .pbridge-metric-val { font-size:18px; font-weight:600; color:var(--ink,#eef0f4); font-variant-numeric:tabular-nums; }
       .pbridge-metric-lbl { font-size:11.5px; color:var(--ink-muted,#98a0b0); }
       .pbridge-table-wrap { overflow-x:auto; border:1px solid var(--border,rgba(255,255,255,0.07)); border-radius:10px; }
       .pbridge-table { width:100%; border-collapse:collapse; font-size:12.5px; }
@@ -52,6 +55,13 @@
       .pbridge-exports { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:10px;
         border-top:1px solid var(--border,rgba(255,255,255,0.07)); }
       .pbridge-status { margin-left:auto; font-size:12px; color:var(--ink-muted,#98a0b0); }
+      .cdng-grid-2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+      @media (max-width: 720px) { .cdng-grid-2 { grid-template-columns:1fr; } }
+      .cdng-msg-list { margin:0; padding-left:18px; font-size:12px; color:#fecaca; display:flex; flex-direction:column; gap:4px; }
+      .cdng-msg-list.warn { color:#eab072; }
+      .cdng-out-pills { display:flex; flex-wrap:wrap; gap:8px; }
+      .cdng-out-pill { padding:4px 10px; border-radius:999px; background:var(--inset,#0b0d12);
+        border:1px solid var(--border,rgba(255,255,255,0.09)); font-family:var(--font-mono,monospace); font-size:11.5px; color:var(--ink,#eef0f4); }
     `;
     document.head.appendChild(style);
   }
@@ -84,83 +94,200 @@
     };
 
     mount.innerHTML = `
-      <div class="surface-card padded-card pbridge-shell">
-        <div class="card-head">
-          <div>
-            <h3 class="card-title">Camera-to-Timeline Post-Production Bridge</h3>
-            <p class="card-sub">Scan read-only SD card metadata (<code>_SLATE.JSON</code> + Sony <code>M01.XML</code>) → export DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL &amp; Gyroflow Report</p>
-          </div>
-          <span class="mono-quiet">Read-Only · 0 SD Writes</span>
-        </div>
-
-        <div id="pb-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
-          <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON" hidden />
-          <p class="dropzone-title">Drop <code>*_SLATE.JSON</code> &amp; Sony <code>*M01.XML</code> sidecars</p>
-          <p class="dropzone-sub">Matches Digital Slate TC, optics, sensor temp &amp; beep sync with Sony NonRealTimeMeta XML</p>
-          <div class="dropzone-actions">
-            <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse Sidecars</button>
-            <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Load Demo Open Gate Shoot</button>
-          </div>
-        </div>
-
-        <div class="pbridge-path-row">
-          <input type="text" id="pb-sd-path" class="text-input" placeholder="Or enter mounted SD card root (e.g. E:\\ or /Volumes/Untitled)" aria-label="Mounted SD card root path" />
-          <button type="button" id="pb-scan-sd-btn" class="btn-secondary btn-sm">Scan SD Card</button>
-        </div>
-
-        <div class="pbridge-controls">
-          <label class="field-group" style="margin:0;">
-            <span class="field-label">Anamorphic De-Squeeze PAR</span>
-            <select id="pb-par" class="text-input">
-              <option value="1.0">1.00x (Spherical)</option>
-              <option value="1.33">1.33x Anamorphic</option>
-              <option value="1.5" selected>1.50x Anamorphic</option>
-              <option value="1.6">1.60x Anamorphic</option>
-              <option value="1.8">1.80x Anamorphic</option>
-              <option value="2.0">2.00x Anamorphic</option>
-            </select>
-          </label>
-          <label class="field-group" style="margin:0;">
-            <span class="field-label">Camera ID</span>
-            <input type="text" id="pb-cam-id" class="text-input" maxlength="4" value="A" />
-          </label>
-          <label class="field-group" style="margin:0;">
-            <span class="field-label">Default Clap Offset (f)</span>
-            <input type="number" id="pb-clap-off" class="text-input" min="0" max="600" value="0" />
-          </label>
-          <label class="field-group" style="margin:0;">
-            <span class="field-label">Shoot / Reel Title</span>
-            <input type="text" id="pb-title" class="text-input" maxlength="48" value="A7CII_SHOOT" />
-          </label>
-        </div>
-
-        <div id="pb-results" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
-          <div class="pbridge-metrics">
-            <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-clips">0</span><span class="pbridge-metric-lbl">Matched Clips</span></div>
-            <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-og">0</span><span class="pbridge-metric-lbl">Open Gate / Scope</span></div>
-            <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-gyro">0</span><span class="pbridge-metric-lbl">Gyroflow Ready</span></div>
-            <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-temp">—</span><span class="pbridge-metric-lbl">Peak Sensor °C</span></div>
+      <div class="pbridge-stack">
+        <div class="surface-card padded-card pbridge-shell">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">Camera-to-Timeline Post-Production Bridge</h3>
+              <p class="card-sub">Scan read-only SD card metadata (<code>_SLATE.JSON</code> + Sony <code>M01.XML</code>) → export DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL &amp; Gyroflow Report</p>
+            </div>
+            <span class="mono-quiet">Read-Only · 0 SD Writes</span>
           </div>
 
-          <div class="pbridge-table-wrap">
-            <table class="pbridge-table">
-              <thead>
-                <tr>
-                  <th>Clip</th><th>Reel / Sc / Tk</th><th>Start TC</th><th>Dur</th>
-                  <th>Raster &amp; Mode</th><th>PAR</th><th>Optics / ISO</th><th>Gyroflow</th>
-                </tr>
-              </thead>
-              <tbody id="pb-tbody"></tbody>
-            </table>
+          <div id="pb-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
+            <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON" hidden />
+            <p class="dropzone-title">Drop <code>*_SLATE.JSON</code> &amp; Sony <code>*M01.XML</code> sidecars</p>
+            <p class="dropzone-sub">Matches Digital Slate TC, optics, sensor temp &amp; beep sync with Sony NonRealTimeMeta XML</p>
+            <div class="dropzone-actions">
+              <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse Sidecars</button>
+              <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Load Demo Open Gate Shoot</button>
+            </div>
+          </div>
+
+          <div class="pbridge-path-row">
+            <input type="text" id="pb-sd-path" class="text-input" placeholder="Or enter mounted SD card root (e.g. E:\\ or /Volumes/Untitled)" aria-label="Mounted SD card root path" />
+            <button type="button" id="pb-scan-sd-btn" class="btn-secondary btn-sm">Scan SD Card</button>
+          </div>
+
+          <div class="pbridge-controls">
+            <label class="field-group" style="margin:0;">
+              <span class="field-label">Anamorphic De-Squeeze PAR</span>
+              <select id="pb-par" class="text-input">
+                <option value="1.0">1.00x (Spherical)</option>
+                <option value="1.33">1.33x Anamorphic</option>
+                <option value="1.5" selected>1.50x Anamorphic</option>
+                <option value="1.6">1.60x Anamorphic</option>
+                <option value="1.8">1.80x Anamorphic</option>
+                <option value="2.0">2.00x Anamorphic</option>
+              </select>
+            </label>
+            <label class="field-group" style="margin:0;">
+              <span class="field-label">Camera ID</span>
+              <input type="text" id="pb-cam-id" class="text-input" maxlength="4" value="A" />
+            </label>
+            <label class="field-group" style="margin:0;">
+              <span class="field-label">Default Clap Offset (f)</span>
+              <input type="number" id="pb-clap-off" class="text-input" min="0" max="600" value="0" />
+            </label>
+            <label class="field-group" style="margin:0;">
+              <span class="field-label">Shoot / Reel Title</span>
+              <input type="text" id="pb-title" class="text-input" maxlength="48" value="A7CII_SHOOT" />
+            </label>
+          </div>
+
+          <div id="pb-results" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="pbridge-metrics">
+              <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-clips">0</span><span class="pbridge-metric-lbl">Matched Clips</span></div>
+              <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-og">0</span><span class="pbridge-metric-lbl">Open Gate / Scope</span></div>
+              <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-gyro">0</span><span class="pbridge-metric-lbl">Gyroflow Ready</span></div>
+              <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-temp">—</span><span class="pbridge-metric-lbl">Peak Sensor °C</span></div>
+            </div>
+
+            <div class="pbridge-table-wrap">
+              <table class="pbridge-table">
+                <thead>
+                  <tr>
+                    <th>Clip</th><th>Reel / Sc / Tk</th><th>Start TC</th><th>Dur</th>
+                    <th>Raster &amp; Mode</th><th>PAR</th><th>Optics / ISO</th><th>Gyroflow</th>
+                  </tr>
+                </thead>
+                <tbody id="pb-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="pbridge-exports">
+              <button type="button" class="btn-primary btn-sm pb-exp-btn" data-fmt="csv">DaVinci Resolve .csv</button>
+              <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="ale">Avid / Resolve .ale</button>
+              <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="edl">CMX 3600 .edl (Slate Sync)</button>
+              <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_json">Gyroflow Report .json</button>
+              <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_txt">Summary .txt</button>
+              <span class="pbridge-status" id="pb-status">Ready</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Wave 30 · 1-Click 14-Bit CinemaDNG 1.4 Packager & Verifier -->
+        <div class="surface-card padded-card pbridge-shell" id="cdng-studio-card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">14-Bit CinemaDNG 1.4 Packager &amp; Verifier</h3>
+              <p class="card-sub">Validate in-camera <code>/DCIM/104CDNG/C0001</code> sequences or package uncompressed 14-bit <code>.ARW</code> bursts + optional <code>SLATE.JSON</code> into Resolve-ready CinemaDNG 1.4 + <code>.edl</code> + <code>.csv</code></p>
+            </div>
+            <div class="segmented" role="tablist" aria-label="CinemaDNG workflow mode">
+              <button type="button" class="seg-btn active" id="cdng-tab-validate" data-cdng-tab="validate" role="tab" aria-selected="true">Verify Sequence</button>
+              <button type="button" class="seg-btn" id="cdng-tab-package" data-cdng-tab="package" role="tab" aria-selected="false">Package .ARW Burst</button>
+            </div>
+          </div>
+
+          <!-- Sub-Panel 1: Validate CinemaDNG 1.4 Sequence -->
+          <div id="cdng-pane-validate" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="pbridge-path-row">
+              <input type="text" id="cdng-val-dir" class="text-input" placeholder="CinemaDNG folder (e.g. E:\\DCIM\\104CDNG\\C0001 or /Volumes/SD/DCIM/104CDNG/C0001)" aria-label="CinemaDNG sequence directory" />
+              <label class="mini-check" style="white-space:nowrap;">
+                <input type="checkbox" id="cdng-val-pixels" checked />
+                <span>Verify 14-bit pixels</span>
+              </label>
+              <button type="button" id="cdng-val-btn" class="btn-primary btn-sm">Verify CinemaDNG 1.4</button>
+            </div>
+
+            <div id="cdng-val-results" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="pbridge-metrics">
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-vm-status">—</span><span class="pbridge-metric-lbl">Compliance (31 DNG Tags)</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-vm-frames">0</span><span class="pbridge-metric-lbl">Frames &amp; Resolution</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-vm-tc">—</span><span class="pbridge-metric-lbl">SMPTE TC Continuity</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-vm-sidecar">—</span><span class="pbridge-metric-lbl">Sidecar &amp; Reel</span></div>
+              </div>
+              <ul id="cdng-val-errors" class="cdng-msg-list hidden"></ul>
+              <ul id="cdng-val-warnings" class="cdng-msg-list warn hidden"></ul>
+              <div class="pbridge-table-wrap" id="cdng-val-table-wrap">
+                <table class="pbridge-table">
+                  <thead>
+                    <tr><th>#</th><th>DNG File</th><th>IFD0 Tags</th><th>SMPTE Timecode</th><th>BCD Hex</th></tr>
+                  </thead>
+                  <tbody id="cdng-val-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Panel 2: Package 14-Bit .ARW Burst -> CinemaDNG 1.4 -->
+          <div id="cdng-pane-package" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="cdng-grid-2">
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Source 14-Bit Uncompressed .ARW Directory</span>
+                <input type="text" id="cdng-pkg-in" class="text-input" placeholder="e.g. E:\\DCIM\\100MSDCF or /Volumes/SD/BURST_01" />
+              </label>
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Destination Output Directory</span>
+                <input type="text" id="cdng-pkg-out" class="text-input" placeholder="e.g. D:\\Dailies\\CDNG_Out or /Volumes/SSD/CDNG_Out" />
+              </label>
+            </div>
+
+            <div class="pbridge-controls">
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Clip ID</span>
+                <input type="text" id="cdng-pkg-clip" class="text-input" maxlength="24" value="C0001" />
+              </label>
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Reel Name (optional)</span>
+                <input type="text" id="cdng-pkg-reel" class="text-input" maxlength="30" placeholder="A001_C0001" />
+              </label>
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Frame Rate</span>
+                <select id="cdng-pkg-fps" class="text-input">
+                  <option value="23.976" selected>23.976 fps</option>
+                  <option value="24">24 fps</option>
+                  <option value="25">25 fps (PAL)</option>
+                  <option value="29.97">29.97 fps</option>
+                  <option value="30">30 fps</option>
+                  <option value="50">50 fps (PAL)</option>
+                  <option value="59.94">59.94 fps</option>
+                  <option value="60">60 fps</option>
+                </select>
+              </label>
+              <label class="field-group" style="margin:0;">
+                <span class="field-label">Start SMPTE Timecode</span>
+                <input type="text" id="cdng-pkg-tc" class="text-input" value="01:00:00:00" placeholder="01:00:00:00" />
+              </label>
+            </div>
+
+            <div class="pbridge-path-row">
+              <input type="text" id="cdng-pkg-slate" class="text-input" placeholder="Optional Digital Slate JSON path (e.g. C0001_SLATE.JSON — serials auto-redacted)" aria-label="Optional SLATE.JSON file path" />
+              <label class="mini-check" style="white-space:nowrap;">
+                <input type="checkbox" id="cdng-pkg-df" />
+                <span>Drop-Frame TC</span>
+              </label>
+              <button type="button" id="cdng-pkg-btn" class="btn-primary btn-sm">Package CinemaDNG 1.4</button>
+            </div>
+
+            <div id="cdng-pkg-results" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="pbridge-metrics">
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-pm-clip">—</span><span class="pbridge-metric-lbl">Packaged Clip &amp; Reel</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-pm-frames">0</span><span class="pbridge-metric-lbl">14-Bit DNG Frames</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-pm-tc">—</span><span class="pbridge-metric-lbl">Timecode Span</span></div>
+                <div class="pbridge-metric"><span class="pbridge-metric-val" id="cdng-pm-bytes">0 MB</span><span class="pbridge-metric-lbl">Total Size (0 PII)</span></div>
+              </div>
+              <div class="cdng-out-pills" id="cdng-pkg-outputs"></div>
+              <div class="pbridge-exports">
+                <button type="button" id="cdng-verify-packaged-btn" class="btn-secondary btn-sm">Verify Packaged Sequence</button>
+                <span class="pbridge-status" id="cdng-pkg-status">Ready</span>
+              </div>
+            </div>
           </div>
 
           <div class="pbridge-exports">
-            <button type="button" class="btn-primary btn-sm pb-exp-btn" data-fmt="csv">DaVinci Resolve .csv</button>
-            <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="ale">Avid / Resolve .ale</button>
-            <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="edl">CMX 3600 .edl (Slate Sync)</button>
-            <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_json">Gyroflow Report .json</button>
-            <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_txt">Summary .txt</button>
-            <span class="pbridge-status" id="pb-status">Ready</span>
+            <span class="mono-quiet">14-Bit Linear Bayer IMX710 · 31 DNG 1.4 Tags · Zero PII / Serial Redacted</span>
+            <span class="pbridge-status" id="cdng-status">Ready</span>
           </div>
         </div>
       </div>
@@ -317,7 +444,171 @@
       });
     }
 
-    return { state, runScan };
+    // ── Wave 30 · 1-Click CinemaDNG 1.4 Packager & Verifier Wiring ─────────
+    const cdngStatusEl = mount.querySelector("#cdng-status");
+    const paneVal = mount.querySelector("#cdng-pane-validate");
+    const panePkg = mount.querySelector("#cdng-pane-package");
+    const tabVal = mount.querySelector("#cdng-tab-validate");
+    const tabPkg = mount.querySelector("#cdng-tab-package");
+    let lastPackagedSeqDir = "";
+
+    function switchCdngTab(which) {
+      const isVal = which === "validate";
+      paneVal.classList.toggle("hidden", !isVal);
+      panePkg.classList.toggle("hidden", isVal);
+      tabVal.classList.toggle("active", isVal);
+      tabVal.setAttribute("aria-selected", String(isVal));
+      tabPkg.classList.toggle("active", !isVal);
+      tabPkg.setAttribute("aria-selected", String(!isVal));
+    }
+
+    tabVal.addEventListener("click", () => switchCdngTab("validate"));
+    tabPkg.addEventListener("click", () => switchCdngTab("package"));
+
+    async function postRawJson(url, body) {
+      const headers = { "Content-Type": "application/json" };
+      const tok = h.token || h.sessionToken || getSessionToken();
+      if (tok) headers["X-Hub-Token"] = tok;
+      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+      const data = await res.json();
+      return { ok: res.ok, status: res.status, data };
+    }
+
+    async function runCdngValidate(dirOverride) {
+      const seqDir = (dirOverride != null ? dirOverride : mount.querySelector("#cdng-val-dir").value || "").trim();
+      if (!seqDir) {
+        cdngStatusEl.textContent = "Enter a CinemaDNG sequence directory first.";
+        return;
+      }
+      cdngStatusEl.textContent = "Validating CinemaDNG 1.4 tags, SMPTE BCD TC & pixels…";
+      const checkPixels = Boolean(mount.querySelector("#cdng-val-pixels").checked);
+      try {
+        const res = await postRawJson("/api/post-bridge/cdng-validate", {
+          seq_dir: seqDir,
+          check_pixels: checkPixels,
+        });
+        if (!res.ok) {
+          throw new Error(res.data.error || `HTTP ${res.status}`);
+        }
+        const d = res.data;
+        mount.querySelector("#cdng-val-results").classList.remove("hidden");
+        const passed = Boolean(d.ok);
+        mount.querySelector("#cdng-vm-status").innerHTML = passed
+          ? `<span class="pbridge-badge ready">PASS · Valid</span>`
+          : `<span class="pbridge-badge missing">FAIL (${(d.errors || []).length})</span>`;
+        mount.querySelector("#cdng-vm-frames").textContent = `${d.frame_count || 0}f · ${d.resolution || "—"}`;
+        mount.querySelector("#cdng-vm-tc").textContent = d.start_tc
+          ? `${d.start_tc} → ${d.end_tc} (${d.tc_continuous ? "OK" : "Gap"})`
+          : "—";
+        const scText = d.sidecar_checked ? (d.sidecar_valid ? "Valid" : "Invalid") : "None";
+        mount.querySelector("#cdng-vm-sidecar").textContent = `${scText} · ${d.reel_name || "—"}`;
+
+        const errUl = mount.querySelector("#cdng-val-errors");
+        if ((d.errors || []).length) {
+          errUl.innerHTML = d.errors.slice(0, 15).map((e) => `<li>${escapeHtml(e)}</li>`).join("");
+          errUl.classList.remove("hidden");
+        } else {
+          errUl.classList.add("hidden");
+        }
+
+        const warnUl = mount.querySelector("#cdng-val-warnings");
+        if ((d.warnings || []).length) {
+          warnUl.innerHTML = d.warnings.slice(0, 10).map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+          warnUl.classList.remove("hidden");
+        } else {
+          warnUl.classList.add("hidden");
+        }
+
+        const vBody = mount.querySelector("#cdng-val-tbody");
+        vBody.innerHTML = "";
+        for (const f of (d.frames || []).slice(0, 25)) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td class="mono-quiet">${escapeHtml(f.frame)}</td>
+            <td><strong>${escapeHtml(f.file)}</strong></td>
+            <td class="mono-quiet">${escapeHtml(f.tags_count)}</td>
+            <td class="mono-quiet">${escapeHtml(f.timecode)}</td>
+            <td class="mono-quiet">${escapeHtml(f.timecode_bcd_hex)}</td>
+          `;
+          vBody.appendChild(tr);
+        }
+        cdngStatusEl.textContent = passed
+          ? `Verified ${d.frame_count} CinemaDNG 1.4 frame(s) (${d.resolution} @ ${d.fps_label || d.fps_num + "/" + d.fps_den} fps)`
+          : `Validation reported ${(d.errors || []).length} issue(s).`;
+      } catch (err) {
+        cdngStatusEl.textContent = String(err.message || err);
+        if (typeof h.onError === "function") h.onError(String(err.message || err));
+      }
+    }
+
+    mount.querySelector("#cdng-val-btn").addEventListener("click", () => void runCdngValidate());
+
+    mount.querySelector("#cdng-pkg-btn").addEventListener("click", async () => {
+      const inputDir = (mount.querySelector("#cdng-pkg-in").value || "").trim();
+      const outputDir = (mount.querySelector("#cdng-pkg-out").value || "").trim();
+      if (!inputDir || !outputDir) {
+        cdngStatusEl.textContent = "Provide both a source .ARW folder and a destination output directory.";
+        return;
+      }
+      const clipId = (mount.querySelector("#cdng-pkg-clip").value || "C0001").trim() || "C0001";
+      const reelName = (mount.querySelector("#cdng-pkg-reel").value || "").trim() || null;
+      const fps = mount.querySelector("#cdng-pkg-fps").value || "23.976";
+      const startTc = (mount.querySelector("#cdng-pkg-tc").value || "").trim() || null;
+      const slatePath = (mount.querySelector("#cdng-pkg-slate").value || "").trim() || null;
+      const dropFrame = Boolean(mount.querySelector("#cdng-pkg-df").checked);
+
+      cdngStatusEl.textContent = "Packaging 14-bit .ARW burst into CinemaDNG 1.4 + EDL + Resolve CSV…";
+      try {
+        const res = await postRawJson("/api/post-bridge/cdng-package", {
+          input_dir: inputDir,
+          output_dir: outputDir,
+          clip_id: clipId,
+          reel_name: reelName,
+          fps,
+          start_tc: startTc,
+          drop_frame: dropFrame,
+          slate_path: slatePath,
+        });
+        if (!res.ok || !res.data.ok) {
+          throw new Error(res.data.error || `HTTP ${res.status}`);
+        }
+        const d = res.data;
+        mount.querySelector("#cdng-pkg-results").classList.remove("hidden");
+        mount.querySelector("#cdng-pm-clip").textContent = `${d.clip_id} · ${d.reel_name}`;
+        mount.querySelector("#cdng-pm-frames").textContent = `${d.frame_count}f · ${d.resolution}`;
+        mount.querySelector("#cdng-pm-tc").textContent = `${d.start_tc} → ${d.end_tc}`;
+        const mb = (Number(d.total_dng_bytes || 0) / (1024 * 1024)).toFixed(1);
+        mount.querySelector("#cdng-pm-bytes").textContent = `${mb} MB`;
+
+        const outs = d.outputs || {};
+        mount.querySelector("#cdng-pkg-outputs").innerHTML = [
+          outs.clip_dir_name ? `Folder: ${outs.clip_dir_name}/` : "",
+          outs.sidecar_json || "",
+          outs.edl || "",
+          outs.resolve_manifest_csv || "",
+        ]
+          .filter(Boolean)
+          .map((txt) => `<span class="cdng-out-pill">${escapeHtml(txt)}</span>`)
+          .join("");
+
+        const sep = outputDir.includes("\\") ? "\\" : "/";
+        lastPackagedSeqDir = `${outputDir.replace(/[\\/]+$/, "")}${sep}${outs.clip_dir_name || d.clip_id}`;
+        mount.querySelector("#cdng-pkg-status").textContent = `Packaged ${d.frame_count} frame(s) cleanly (0 PII).`;
+        cdngStatusEl.textContent = `Packaged ${d.clip_id} (${d.frame_count} frames, ${mb} MB) → Resolve-ready CinemaDNG 1.4`;
+      } catch (err) {
+        cdngStatusEl.textContent = String(err.message || err);
+        if (typeof h.onError === "function") h.onError(String(err.message || err));
+      }
+    });
+
+    mount.querySelector("#cdng-verify-packaged-btn").addEventListener("click", () => {
+      if (!lastPackagedSeqDir) return;
+      mount.querySelector("#cdng-val-dir").value = lastPackagedSeqDir;
+      switchCdngTab("validate");
+      void runCdngValidate(lastPackagedSeqDir);
+    });
+
+    return { state, runScan, runCdngValidate };
   }
 
   root.initPostBridgePanel = initPostBridgePanel;

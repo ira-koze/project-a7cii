@@ -257,8 +257,10 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     required_ids = [
         "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
         "compare-stage", "compare-range", "studio-hub", "hub-preview",
-        "hub-downloads", "hub-configurator", "hub-lut-canvas", "hub-lut-range",
-        "disclaimer", "install", "limits", "architecture", "silicon-limits",
+        "hub-setup-card", "hub-quick-watch-toggle",
+        "hub-downloads", "hub-configurator", "hub-lut-canvas", "hub-lut-scope-canvas",
+        "hub-lut-range", "opt-ghost-overlay",
+        "disclaimer", "install", "architecture-compare", "limits", "architecture", "silicon-limits",
         "field-notes", "credits", "view-filmmaker", "view-engineer",
     ]
     for rid in required_ids:
@@ -318,16 +320,26 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Missing Wave 28 Phase IX filter pill (data-phase-filter='p9')")
     if 'data-phase-filter="p10"' not in text:
         ux_errors.append("Missing Wave 29 Phase X filter pill (data-phase-filter='p10')")
+    if 'data-phase-filter="p11"' not in text:
+        ux_errors.append("Missing Wave 30 Phase XI filter pill (data-phase-filter='p11')")
     if 'data-compare-pair=' not in text:
         ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
     for hub_tab in ("quick", "modules", "lutlab", "postbridge", "doctor"):
         if f'data-hub-tab="{hub_tab}"' not in text:
             ux_errors.append(f"Missing Studio Hub interactive preview tab (data-hub-tab='{hub_tab}')")
-    for lab_mode in ("none", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
+    for dsq in ("1.0", "1.33", "1.6"):
+        if f'data-hub-desqueeze="{dsq}"' not in text:
+            ux_errors.append(f"Missing Director's Monitor Anamorphic De-Squeeze pill (data-hub-desqueeze='{dsq}')")
+    for ghost_mode in ("off", "onion", "edgediff"):
+        if f'data-hub-ghost="{ghost_mode}"' not in text:
+            ux_errors.append(f"Missing Director's Monitor Continuity Ghost toggle (data-hub-ghost='{ghost_mode}')")
+    for lab_mode in ("none", "allfps", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
         if f'data-lab-mode="{lab_mode}"' not in text:
             ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
+    if actual_caps != 33:
+        ux_errors.append(f"Expected 33 Wave 1-30 .cap-card entries, found {actual_caps}")
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
     if not m_all:
         ux_errors.append("Missing 'All (N)' capability filter pill label")

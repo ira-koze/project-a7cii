@@ -133,4 +133,19 @@ typedef unsigned int (*ffx_render_fn_t)(
     void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
     unsigned int rowpx, unsigned int fmt, unsigned int sm);
 
+/* -------------------------------------------------------------------------
+ * 6. Continuity Ghost / Onion-Skin & Spot IRE Peer Contract (ghost_overlay -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_GHOST_LEAF_VA      0x05AB8C10UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x02A5, grp=665, sid=0x06FF) */
+#define PEER_GHOST_MAGIC        0x54534847u  /* 'GHST' */
+#define PEER_GHOST_VERSION      1u
+
+/* Direct 0-cave OffBitmap NEON Continuity Ghost / Onion-Skin / Split-Wipe / Edge-Diff & Spot IRE hook.
+ * Uses Porter-Duff UNDER (`dst_existing OVER src_ghost`) so Ghost/Edge-Diff sit strictly underneath
+ * Sony HUD, XPAN bars, Frame Guides, Focus Rack HUD, Astro HFR, Toasts, and Digital Slate.
+ * When dst_virt == NULL, returns 1 if active & ready to draw, 0 otherwise (incl. scope_osd exclusion). */
+typedef unsigned int (*ghost_render_fn_t)(
+    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+
 #endif /* WAVE24_FRONTIER_PEER_H */

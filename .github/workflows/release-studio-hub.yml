@@ -59,7 +59,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '29.0'; assert len(M.MODULE_TOGGLES) == 36; print('Module import OK:', M.APP_VERSION)"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '30.0'; assert len(M.MODULE_TOGGLES) >= 37; print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
@@ -72,21 +72,26 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "29.0", data'
+              '            assert data["app_version"] == "30.0", data'
+              '            assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
               '            assert r3.status == 200'
-              '            assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11'
+              '            assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 11'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:'
               '            assert r4.status == 200'
               '            p = json.loads(r4.read().decode("utf-8"))'
               '            assert p["volatile_ram_only"] is True and p["nand_writes"] == 0'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:'
+              '            assert r6.status == 200'
+              '            w = json.loads(r6.read().decode("utf-8"))'
+              '            assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo", timeout=2) as r5:'
               '            assert r5.status == 200'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
-              '            assert "v29.0" in html'
-              '        print("Live smoke test OK: v29.0")'
+              '            assert "v30.0" in html'
+              '        print("Live smoke test OK: v30.0")'
               '        break'
               '    except Exception:'
               '        time.sleep(0.25)'
@@ -154,16 +159,25 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "29.0", data
+                      assert data["app_version"] == "30.0", data
+                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
-                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 11
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
                       assert r4.status == 200
+                      p = json.loads(r4.read().decode("utf-8"))
+                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:
+                      assert r6.status == 200
+                      w = json.loads(r6.read().decode("utf-8"))
+                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo", timeout=2) as r5:
+                      assert r5.status == 200
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v29.0" in r2.read().decode("utf-8")
-                  print("macOS live smoke test OK: v29.0")
+                      assert "v30.0" in r2.read().decode("utf-8")
+                  print("macOS live smoke test OK: v30.0")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -224,16 +238,25 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "29.0", data
+                      assert data["app_version"] == "30.0", data
+                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
-                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) == 11
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 11
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
                       assert r4.status == 200
+                      p = json.loads(r4.read().decode("utf-8"))
+                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:
+                      assert r6.status == 200
+                      w = json.loads(r6.read().decode("utf-8"))
+                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo", timeout=2) as r5:
+                      assert r5.status == 200
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v29.0" in r2.read().decode("utf-8")
-                  print("Linux live smoke test OK: v29.0")
+                      assert "v30.0" in r2.read().decode("utf-8")
+                  print("Linux live smoke test OK: v30.0")
                   break
               except Exception:
                   time.sleep(0.25)

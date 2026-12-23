@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v29.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v30.0 Client (Calm 5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -10,27 +10,36 @@
   const TOP_TAB_VIEWS = ["install", "custom", "luts", "post-bridge", "diagnostics"];
   const ALL_VIEWS = [...TOP_TAB_VIEWS, "safety"];
 
+  const LAB_WAKE_HEAL_ENGINES = new Set([
+    "allfps",
+    "og30p_4k",
+    "scope30p_12b",
+    "og1080_120p",
+    "og1080_hfr",
+    "gate3_pal50",
+  ]);
+
   const CURATED_PRESETS = [
     {
       id: "flagship",
       label: "Cinema Flagship",
       recommended: true,
-      desc: "6-Mode Open Gate, FF 4K 60p, 14-Bit RAW NR + CinemaDNG Seq, Spectral MLUT v4 & Scopes v4.1 (0 menu leaks).",
-      pill: "36 modules",
+      desc: "6-Mode Open Gate, FF 4K 60p, Continuity Ghost + Spot IRE, CinemaDNG 1.4 Seq, Spectral MLUT v4 & Scopes v4.1.",
+      pill: "37 modules",
     },
     {
       id: "menus_only",
       label: "Menus & Film Tools",
       recommended: false,
-      desc: "Stock 16:9 video with Shutter Angle, Cine EI, 14-Bit RAW NR + CinemaDNG Seq, Scopes, Spectral LUTs & Film Rolls.",
-      pill: "33 modules",
+      desc: "Stock 16:9 video with Shutter Angle, Cine EI, Continuity Ghost + Spot IRE, CinemaDNG 1.4, Scopes & Film Rolls.",
+      pill: "34 modules",
     },
     {
       id: "lab_silicon",
-      label: "Lab Silicon Modes",
+      label: "All-FPS Open Gate Lab",
       recommended: false,
-      desc: "Opt-in positive-margin silicon modes (1080p 3:2 120p/100p, 4K 3:2 30p OG, 12-bit Scope, HFR & PAL 50p).",
-      pill: "44 steps",
+      desc: "Unified 24p/30p/60p/120p 3:2 Open Gate (--lab-allfps) with Universal Lab Wake-Heal & 0 menu leaks.",
+      pill: "46 steps",
     },
   ];
 
@@ -69,10 +78,12 @@
     },
     lastPlan: null,
     activeJobId: null,
+    activeJobKind: null,
     lastJobId: null,
     activeSource: null,
     modalJobMode: false,
     doctorPayload: null,
+    watchStatus: null,
     mlut: {
       cubeText: null,
       filename: null,
@@ -174,6 +185,12 @@
         if (active && shouldFocusTab) nav.focus();
       }
     }
+
+    try {
+      window.dispatchEvent(new CustomEvent("hub:viewchange", { detail: { viewId } }));
+    } catch {
+      /* ignore */
+    }
   }
 
   /* ── OVERFLOW MENU & ACTIVITY DRAWER ────────────────────────────────── */
@@ -204,23 +221,96 @@
     if (body) body.hidden = !state.activityExpanded;
   }
 
-  function setAutoRestore(enabled, persist = true) {
-    state.autoRestore = Boolean(enabled);
+  function renderWatchStatus(w) {
+    if (!w) return;
+    state.watchStatus = w;
+    const watching = Boolean(w.watching);
+    state.autoRestore = watching;
+
     const cb = $("quick-autorestore-toggle");
     const badge = $("auto-restore-badge");
-    if (cb) cb.checked = state.autoRestore;
-    if (badge) badge.dataset.active = String(state.autoRestore);
-    if (persist) {
-      try {
-        localStorage.setItem("a7cii-hub-auto-restore", state.autoRestore ? "1" : "0");
-      } catch {
-        /* Storage unavailable */
+    const pill = $("watch-status-pill");
+    const meta = $("watch-meta-line");
+
+    if (cb) cb.checked = watching;
+    if (badge) badge.dataset.active = String(watching);
+
+    if (pill) {
+      if (!watching) {
+        pill.textContent = "Standby";
+        pill.className = "status-tag neutral";
+      } else if (w.state === "restored_session") {
+        pill.textContent = "Watching · Restored";
+        pill.className = "status-tag passed";
+      } else if (w.state === "busy_wait") {
+        pill.textContent = "Watching · Busy Wait";
+        pill.className = "status-tag warn";
+      } else {
+        pill.textContent = "Watching · Armed";
+        pill.className = "status-tag running";
       }
-      void apiPost(
-        "/api/auto-restore",
-        { enabled: state.autoRestore, preset: state.activePreset, config: cloneConfigForApi("go") },
-        true
-      ).catch(() => {});
+    }
+
+    if (meta) {
+      const restores = Number(w.restores_count || 0);
+      const prof = w.saved_profile_summary || {};
+      const profLabel = prof.present
+        ? `${prof.preset || prof.mode || "profile"} (${prof.family || "NTSC"})`
+        : "no saved profile yet";
+      const lastTs = w.last_restore_utc
+        ? `Last restore: ${w.last_restore_utc}`
+        : w.last_event?.action
+        ? `Last event: ${w.last_event.action} (${w.last_event.reason || "ok"})`
+        : watching
+        ? "Waiting for 054C:0E8A USB plug-in"
+        : "Daemon idle · Anti-loop debounce + 054C:096F guard";
+      meta.textContent = `${lastTs} · ${restores} restore${restores === 1 ? "" : "s"} · Saved: ${profLabel}`;
+    }
+  }
+
+  async function refreshWatchStatus() {
+    try {
+      const w = await apiGet("/api/profile/watch/status");
+      renderWatchStatus(w);
+    } catch {
+      /* ignore transient poll failures */
+    }
+  }
+
+  async function setAutoRestore(enabled, persist = true) {
+    const want = Boolean(enabled);
+    state.autoRestore = want;
+    const cb = $("quick-autorestore-toggle");
+    const badge = $("auto-restore-badge");
+    if (cb) cb.checked = want;
+    if (badge) badge.dataset.active = String(want);
+
+    if (!persist) return;
+
+    try {
+      localStorage.setItem("a7cii-hub-auto-restore", want ? "1" : "0");
+    } catch {
+      /* Storage unavailable */
+    }
+
+    const endpoint = want ? "/api/profile/watch/start" : "/api/profile/watch/stop";
+    const body = want
+      ? {
+          preset: state.activePreset === "lab_silicon" ? "custom" : state.activePreset,
+          config: cloneConfigForApi("go"),
+          cooldown_sec: 60,
+        }
+      : {};
+    try {
+      const res = await apiPost(endpoint, body, true);
+      if (res.ok) {
+        renderWatchStatus(res.data);
+      } else {
+        showToast(res.data.error || "Could not update Auto-Restore watch daemon.");
+        await refreshWatchStatus();
+      }
+    } catch {
+      showToast("Watch daemon request failed.");
     }
   }
 
@@ -235,8 +325,8 @@
       state.config = {
         mode: "menus-only",
         pal: keepPal,
-        ff60_engine: keepPal ? "gate3_pal50" : "og30p_4k",
-        wake_heal: false,
+        ff60_engine: "allfps",
+        wake_heal: true,
         pro_bitrate: false,
         hevc25: false,
         hevc30: false,
@@ -302,7 +392,7 @@
     if (!isPal && (state.config.ff60_engine === "pal50_ff" || state.config.ff60_engine === "gate3_pal50")) {
       state.config.ff60_engine =
         state.activePreset === "lab_silicon"
-          ? "og30p_4k"
+          ? "allfps"
           : state.config.mode === "multi"
           ? "gate2g"
           : "stock_s35";
@@ -310,7 +400,7 @@
     if (isPal && (state.config.ff60_engine === "og30p_4k" || state.config.ff60_engine === "scope30p_12b")) {
       state.config.ff60_engine =
         state.activePreset === "lab_silicon"
-          ? "gate3_pal50"
+          ? "allfps"
           : state.config.mode === "multi"
           ? "gate1"
           : "stock_s35";
@@ -322,6 +412,13 @@
 
   function alignWakeHealPrerequisites() {
     const fam = effectiveFamily();
+    if (state.config.mode === "menus-only" && LAB_WAKE_HEAL_ENGINES.has(state.config.ff60_engine)) {
+      state.config.af_spot = false;
+      state.config.wake_heal = true;
+      showToast(`Enabled Universal Lab Wake-Heal (${fam}).`);
+      syncAll();
+      return;
+    }
     state.config.mode = "multi";
     state.config.pro_bitrate = false;
     state.config.af_spot = false;
@@ -347,7 +444,11 @@
         disabled.add("main_ctrl");
         showToast("Disabled Main Control (requires FX3 Pack).");
       }
-      if (state.config.wake_heal && WAKE_HEAL_CORE_KEYS.has(key)) {
+      if (
+        state.config.wake_heal &&
+        state.config.mode === "multi" &&
+        WAKE_HEAL_CORE_KEYS.has(key)
+      ) {
         state.config.wake_heal = false;
         showToast("Wake-Heal turned off (requires XPAN, De-Squeeze, Focus Map & Cine EI).");
       }
@@ -399,9 +500,10 @@
       state.config.ff60_engine =
         modeId === "multi" ? (effectiveFamily() === "PAL" ? "gate1" : "gate2g") : "stock_s35";
     }
-    if (modeId !== "multi" && state.config.wake_heal) {
+    const labWhOk = modeId === "menus-only" && LAB_WAKE_HEAL_ENGINES.has(state.config.ff60_engine);
+    if (modeId !== "multi" && !labWhOk && state.config.wake_heal) {
       state.config.wake_heal = false;
-      showToast("Wake-Heal turned off (requires 6-Mode Live Open Gate).");
+      showToast("Wake-Heal turned off (requires 6-Mode Live Open Gate or a Wave 30 Lab Silicon engine).");
     }
     syncAll();
   }
@@ -409,13 +511,15 @@
   function selectFf60Engine(engineId) {
     state.config.ff60_engine = engineId;
     state.activePreset =
-      ["og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
+      ["allfps", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
       state.config.mode === "menus-only"
         ? "lab_silicon"
         : "custom";
     const fam = effectiveFamily();
     if (state.config.wake_heal) {
-      const ok = (fam === "NTSC" && engineId === "gate2g") || (fam === "PAL" && engineId === "gate1");
+      const ok =
+        (state.config.mode === "multi" && ((fam === "NTSC" && engineId === "gate2g") || (fam === "PAL" && engineId === "gate1"))) ||
+        (state.config.mode === "menus-only" && LAB_WAKE_HEAL_ENGINES.has(engineId) && !state.config.af_spot);
       if (!ok) {
         state.config.wake_heal = false;
         showToast("Wake-Heal turned off for this silicon engine.");
@@ -477,18 +581,24 @@
   function renderWakeHeal() {
     const fam = effectiveFamily();
     const missing = [];
-    if (state.config.mode !== "multi") missing.push("6-Mode Live OG");
-    for (const [k, nm] of [
-      ["xpan", "XPAN"],
-      ["dsq", "De-Squeeze"],
-      ["focusmap_og", "Focus Map"],
-      ["cineei", "Cine EI"],
-    ]) {
-      if (state.config.disabled_modules.includes(k)) missing.push(nm);
+    const isLabEngine = state.config.mode === "menus-only" && LAB_WAKE_HEAL_ENGINES.has(state.config.ff60_engine);
+
+    if (isLabEngine) {
+      if (state.config.af_spot) missing.push("Spot AF off");
+    } else {
+      if (state.config.mode !== "multi") missing.push("6-Mode Live OG or Lab Silicon Mode");
+      for (const [k, nm] of [
+        ["xpan", "XPAN"],
+        ["dsq", "De-Squeeze"],
+        ["focusmap_og", "Focus Map"],
+        ["cineei", "Cine EI"],
+      ]) {
+        if (state.config.disabled_modules.includes(k)) missing.push(nm);
+      }
+      if (state.config.af_spot) missing.push("Spot AF off");
+      if (fam === "NTSC" && state.config.ff60_engine !== "gate2g") missing.push("Gate 2G v2");
+      if (fam === "PAL" && state.config.ff60_engine !== "gate1") missing.push("Gate 1 Baseline");
     }
-    if (state.config.af_spot) missing.push("Spot AF off");
-    if (fam === "NTSC" && state.config.ff60_engine !== "gate2g") missing.push("Gate 2G v2");
-    if (fam === "PAL" && state.config.ff60_engine !== "gate1") missing.push("Gate 1 Baseline");
 
     $("wake-heal-toggle").checked = Boolean(state.config.wake_heal);
     const bar = $("wake-prereq-bar");
@@ -630,12 +740,15 @@
         ? mod.key !== "shutter"
         : mod.open_gate_only &&
           !curMode?.open_gate &&
-          !["highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
+          !["allfps", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
             state.config.ff60_engine
           );
       const enabled = !disabled.has(mod.key) && !na;
 
       const badges = [];
+      if (mod.key === "ghost_overlay") {
+        badges.push(`<span class="mod-badge clean">G02 #15 · Spot IRE</span>`);
+      }
       if (mod.key === "raw_stack") {
         badges.push(`<span class="mod-badge dng">14-bit CinemaDNG Seq</span>`);
       }
@@ -836,19 +949,37 @@
       state.lastConnMode = conn.mode || null;
 
       const wsCard = $("workspace-setup-card");
+      const wsReadyPill = $("workspace-ready-pill");
       const ws = st.workspace;
       if (wsCard && ws) {
-        if (ws.ready) {
+        const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
+        const built = Number(ws.helpers_built || 0);
+        const expected = Number(ws.helpers_expected || 260);
+        if (!needsSetup) {
           wsCard.classList.add("hidden");
+          if (wsReadyPill) {
+            wsReadyPill.classList.remove("hidden");
+            $("workspace-ready-text").textContent =
+              built >= expected
+                ? `Workspace Ready (${expected} verified modules)`
+                : `Workspace Ready (${built} verified modules)`;
+          }
         } else {
           wsCard.classList.remove("hidden");
-          $("ws-status-badge").textContent = `${ws.helpers_built || 0} built`;
+          if (wsReadyPill) wsReadyPill.classList.add("hidden");
+          $("ws-status-badge").textContent = `${built} / ${expected} built`;
           $("ws-chk-upstream").textContent = `${ws.upstream_present && ws.runtime_patches_ok ? "✓" : "○"} Upstream USB transport (a7cii-open-gate-test)`;
           $("ws-chk-fw").textContent = `${ws.firmware_unpacked ? "✓" : "○"} Official Sony Ver. 2.01 firmware unpacked locally`;
-          $("ws-chk-helpers").textContent = `${ws.helpers_built >= 166 ? "✓" : "○"} Compiled local helper_c2/*.so modules (${ws.helpers_built || 0} present)`;
+          $("ws-chk-helpers").textContent = `${built >= 169 ? "✓" : "○"} Compiled local helper_c2/*.so modules (${built} / ${expected})`;
           $("ws-cli-snippet").textContent = `${ws.cli_install_deps}\n${ws.cli_bootstrap}`;
+          if (ws.expected_bodydata_sha256) {
+            const h = String(ws.expected_bodydata_sha256);
+            $("ws-sha-hint").textContent = `Expected SHA-256: ${h.slice(0, 8)}…${h.slice(-6)}`;
+          }
         }
       }
+
+      await refreshWatchStatus();
     } catch {
       $("conn-pill").dataset.led = "crimson";
       $("conn-pill-text").textContent = "Disconnected";
@@ -912,10 +1043,14 @@
       navDot.classList.add("done");
     }
 
-    for (const f of [$("progress-fill"), $("install-job-fill"), $("modal-prog-fill")]) {
+    for (const f of [$("progress-fill"), $("install-job-fill"), $("modal-prog-fill"), $("ws-build-fill")]) {
       if (!f) continue;
       f.classList.toggle("done", statusKind === "passed");
       f.classList.toggle("fail", statusKind === "failed");
+    }
+
+    if ($("btn-ws-run-build")) {
+      $("btn-ws-run-build").disabled = busy;
     }
 
     if (state.modalJobMode) {
@@ -941,6 +1076,13 @@
     $("install-job-fill").style.width = `${pct}%`;
     $("install-job-counter").textContent = counter;
     if (label) $("install-job-label").textContent = label;
+
+    if (state.activeJobKind === "workspace_setup_run") {
+      $("ws-build-progress-wrap").classList.remove("hidden");
+      $("ws-build-fill").style.width = `${pct}%`;
+      $("ws-build-counter").textContent = counter;
+      if (label) $("ws-build-label").textContent = label;
+    }
 
     if (state.modalJobMode) {
       $("modal-prog-fill").style.width = `${pct}%`;
@@ -984,6 +1126,7 @@
 
   function attachJobStream(job, expandDrawer = false) {
     state.activeJobId = job.job_id;
+    state.activeJobKind = job.kind || null;
     state.lastJobId = job.job_id;
     $("doctor-analyze-job-btn").disabled = false;
     if (expandDrawer) {
@@ -1019,14 +1162,23 @@
     });
 
     es.addEventListener("done", (ev) => {
+      const finishedKind = state.activeJobKind;
       es.close();
       state.activeSource = null;
       state.activeJobId = null;
+      state.activeJobKind = null;
       try {
         const d = JSON.parse(ev.data);
         if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
-          showToast("Completed cleanly (0 NAND writes).");
+          showToast(
+            finishedKind === "workspace_setup_run"
+              ? "Local workspace built cleanly!"
+              : "Completed cleanly (0 NAND writes)."
+          );
+          if (finishedKind === "workspace_setup_run" || finishedKind === "workspace_check") {
+            void pollStatus();
+          }
         } else if (d.status === "cancelled") {
           setJobStateUi("neutral", "Cancelled");
         } else {
@@ -1240,8 +1392,10 @@
     });
 
     $("auto-restore-badge").addEventListener("click", () => {
-      setAutoRestore(!state.autoRestore);
-      showToast(state.autoRestore ? "Auto-Restore on USB plug-in enabled." : "Auto-Restore disabled.");
+      const next = !state.autoRestore;
+      void setAutoRestore(next, true).then(() => {
+        showToast(next ? "Zero-Click Auto-Restore watch armed." : "Auto-Restore watch stopped.");
+      });
     });
 
     // Quick Switches (Landing)
@@ -1271,8 +1425,10 @@
     });
 
     $("quick-autorestore-toggle").addEventListener("change", (ev) => {
-      setAutoRestore(ev.target.checked);
-      showToast(state.autoRestore ? "Auto-Restore on USB plug-in enabled." : "Auto-Restore disabled.");
+      const next = Boolean(ev.target.checked);
+      void setAutoRestore(next, true).then(() => {
+        showToast(next ? "Zero-Click Auto-Restore watch armed." : "Auto-Restore watch stopped.");
+      });
     });
 
     $("region-ntsc").addEventListener("click", () => {
@@ -1392,6 +1548,63 @@
       }
       state.activePreset = "custom";
       syncAll();
+    });
+
+    const runBodydataCheck = async (verifySha256) => {
+      const rawPath = ($("ws-bodydata-path").value || "").trim();
+      if (!rawPath) {
+        showToast("Enter the local path to Sony Ver. 2.01 BODYDATA.DAT first.");
+        return;
+      }
+      const fb = $("ws-file-feedback");
+      const badge = $("ws-file-badge");
+      const detail = $("ws-file-detail");
+      fb.classList.remove("hidden");
+      badge.className = "status-tag running";
+      badge.textContent = verifySha256 ? "Hashing SHA-256…" : "Checking…";
+      detail.textContent = verifySha256 ? "Streaming 4 MiB chunks…" : "Validating file path and size…";
+
+      const res = await apiPost("/api/setup/check-bodydata", { path: rawPath, verify_sha256: Boolean(verifySha256) }, true);
+      if (!res.ok || !res.data.valid) {
+        badge.className = "status-tag failed";
+        badge.textContent = "Invalid";
+        detail.textContent = res.data.error || "File validation failed.";
+        return;
+      }
+      const d = res.data;
+      if (d.ready_to_build) {
+        badge.className = "status-tag passed";
+        badge.textContent = d.sha256_match ? "SHA-256 Verified" : "Size Verified";
+      } else {
+        badge.className = "status-tag warn";
+        badge.textContent = d.sha256_checked ? "SHA-256 Mismatch" : "Size Mismatch";
+      }
+      detail.textContent = d.message || `${d.filename} (${Number(d.size_bytes || 0).toLocaleString()} B)`;
+    };
+
+    $("btn-ws-check-file").addEventListener("click", () => void runBodydataCheck(false));
+    $("btn-ws-verify-sha").addEventListener("click", () => void runBodydataCheck(true));
+    $("btn-ws-run-build").addEventListener("click", async () => {
+      if (state.activeJobId) {
+        showToast("An operation is already running.");
+        return;
+      }
+      const rawPath = ($("ws-bodydata-path").value || "").trim();
+      if (!rawPath) {
+        showToast("Enter the local path to Sony Ver. 2.01 BODYDATA.DAT first.");
+        return;
+      }
+      const res = await apiPost("/api/setup/run", { path: rawPath, profile: "all", jobs: 4 }, true);
+      if (!res.ok) {
+        $("ws-file-feedback").classList.remove("hidden");
+        $("ws-file-badge").className = "status-tag failed";
+        $("ws-file-badge").textContent = "Rejected";
+        $("ws-file-detail").textContent = res.data.error || "Could not start workspace build.";
+        showToast(res.data.error || "Workspace build rejected.");
+        return;
+      }
+      $("ws-build-progress-wrap").classList.remove("hidden");
+      attachJobStream(res.data, true);
     });
 
     $("btn-ws-install-deps").addEventListener("click", () =>
@@ -1744,7 +1957,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 29 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "29.0",
+    version: "30.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -1810,10 +2023,7 @@
     }
 
     try {
-      const ar = await apiGet("/api/auto-restore");
-      if (typeof ar.enabled === "boolean") {
-        setAutoRestore(ar.enabled, false);
-      }
+      await refreshWatchStatus();
     } catch {
       /* keep local preference */
     }

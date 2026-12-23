@@ -6,13 +6,13 @@
  * Strictly 100% RAM-Only, 0 NVRAM, 0 RX cave, 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD, 0 .data/.bss/.got/.rela.
  * Synthesizes crisp runtime 0x01xxxxxx text IDs via libObj.so ResourceManager::makeText:
  *   - "Cinema Lab: Video"      -> 0x051dfbc4 (Tab 0 G01 title, gid=63, 13 items <= 18)
- *   - "Cinema Lab: Tools"      -> 0x051dfea4 (Tab 0 G02 title, gid=65, 14 items <= 18, incl. RAW NR Stack)
+ *   - "Cinema Lab: Tools"      -> 0x051dfea4 (Tab 0 G02 title, gid=65, 15 items <= 18, incl. RAW NR Stack + Ghost & Spot IRE)
  *   - "Cinema Lab"             -> 0x05acd2c8 (Container 0x008 title, capped at 18 children <= 18)
  *   - "All Cinema & Film Mods" -> 0x05acd2cc (Container 0x008 help)
  *
- * Wave 28 real-silicon SEGV fix: Sony's 3rd-column Menu Group List View (x24 @ appFw 0x180dcac)
- * uses hard-coded 20-element fixed arrays. Splitting 27 Cinema Lab leaves into two My Menu
- * groups (G01=13 + G02=14, both <= 18) and capping Container cid=0x008 at stock 18 children eliminates all >20 overflow!
+ * Wave 28/30 real-silicon SEGV fix: Sony's 3rd-column Menu Group List View (x24 @ appFw 0x180dcac)
+ * uses hard-coded 20-element fixed arrays. Splitting 28 Cinema Lab leaves into two My Menu
+ * groups (G01=13 + G02=15, both <= 18) and capping Container cid=0x008 at stock 18 children eliminates all >20 overflow!
  */
 
 #ifndef HOST_TEST
@@ -32,7 +32,7 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 #endif
 
 #define CLAB_N_G01_ITEMS     13u
-#define CLAB_N_G02_ITEMS     14u
+#define CLAB_N_G02_ITEMS     15u
 #define CLAB_N_CONT_CHILDREN 18u
 #define CLAB_N_CHILDREN      (CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS)
 
@@ -46,7 +46,7 @@ struct clab_hdr {
     u64 base;                  /* +0x08: appFw.so load base */
     u64 data;                  /* +0x10: 4 KB RW anonymous data page */
     u32 e_cond;                /* +0x18: 0x40 (clab_cond) */
-    u32 n_children;            /* +0x1c: 27 total across G01 (13) + G02 (14) */
+    u32 n_children;            /* +0x1c: 28 total across G01 (13) + G02 (15) */
     u32 pad[8];                /* +0x20..+0x3f */
 };
 

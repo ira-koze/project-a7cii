@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v29.0)
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v30.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -639,56 +639,129 @@
     });
   });
 
-  // Preview View 1: Quick Install interactive presets, Wake-Heal switch & simulated session
+  // Preview View 1: Quick Install interactive presets, 1-Click Setup, Wake-Heal & Zero-Click Auto-Restore Watch
   const HUB_PREV_PRESETS = {
     flagship: {
-      steps: 52,
-      eta: "~47s",
+      steps: 53,
+      eta: "~48s",
       wakeDefault: true,
       wakeAllowed: true,
-      label: "NTSC 24p/60p · 52 volatile RAM steps · ~47s"
+      wakeChip: "Proven · 911 ms",
+      wakeOnDesc: "Restores all 92 active coprocessor spans in volatile RAM after sleep with zero flash writes.",
+      label: "NTSC 24p/60p · 53 volatile RAM steps · ~48s"
     },
     menus_only: {
-      steps: 40,
-      eta: "~36s",
+      steps: 41,
+      eta: "~37s",
       wakeDefault: false,
       wakeAllowed: false,
-      label: "Stock 16:9 · 40 volatile RAM steps · ~36s"
+      wakeChip: "Cold-Boot",
+      wakeOnDesc: "Cold-boot reset active for this preset (switch to Cinema Flagship or Unified All-FPS to enable Wake-Heal).",
+      label: "Stock 16:9 · 41 volatile RAM steps · ~37s"
     },
     lab_silicon: {
-      steps: 44,
-      eta: "~40s",
-      wakeDefault: false,
-      wakeAllowed: false,
-      label: "Lab Silicon Modes · 44 volatile RAM steps · ~40s"
+      steps: 47,
+      eta: "~42s",
+      wakeDefault: true,
+      wakeAllowed: true,
+      wakeChip: "Lab Wake-Heal · 0 NAND",
+      wakeOnDesc: "Universal Lab Wake-Heal preserves Unified All-FPS Open Gate (24p/30p/60p/120p) across sleep with zero flash writes.",
+      label: "Unified All-FPS Open Gate · 47 volatile RAM steps · ~42s"
     }
   };
   let hubPrevPresetKey = "flagship";
   let hubPrevSimTimer = null;
+  let hubSetupTimer = null;
+
+  const hubSetupSimBtn = document.getElementById("hub-setup-sim-btn");
+  const hubSetupPill = document.getElementById("hub-setup-pill");
+  const hubSetupDesc = document.getElementById("hub-setup-desc");
+  const hubSetupBadge = document.getElementById("hub-setup-badge");
+
+  if (hubSetupSimBtn) {
+    hubSetupSimBtn.addEventListener("click", function () {
+      if (hubSetupTimer) {
+        window.clearTimeout(hubSetupTimer);
+        hubSetupTimer = null;
+      }
+      if (prefersReduced) {
+        if (hubSetupPill) hubSetupPill.textContent = "Workspace Ready (260 modules)";
+        if (hubSetupBadge) hubSetupBadge.textContent = "SHA-256 Verified · 0 Terminal";
+        if (hubSetupDesc) {
+          hubSetupDesc.textContent = "Verified Ver. 2.01 BODYDATA.DAT (1,139,929,560 B) and built all local volatile RAM helpers offline.";
+        }
+        return;
+      }
+      hubSetupSimBtn.disabled = true;
+      if (hubSetupPill) hubSetupPill.textContent = "Verifying SHA-256…";
+      if (hubSetupDesc) {
+        hubSetupDesc.textContent = "Checking Sony official Ver. 2.01 BODYDATA.DAT integrity and unpacking read-only firmware symbols…";
+      }
+      hubSetupTimer = window.setTimeout(function () {
+        if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
+        if (hubSetupDesc) {
+          hubSetupDesc.textContent = "Building clean-room local AArch64 / ARMv7-R volatile helpers via setup_workspace.py (0 NAND, 0 network)…";
+        }
+        hubSetupTimer = window.setTimeout(function () {
+          hubSetupSimBtn.disabled = false;
+          if (hubSetupPill) hubSetupPill.textContent = "Workspace Ready (260 modules)";
+          if (hubSetupBadge) hubSetupBadge.textContent = "SHA-256 Verified · 0 Terminal";
+          if (hubSetupDesc) {
+            hubSetupDesc.textContent = "Verified Ver. 2.01 BODYDATA.DAT (1,139,929,560 B) and built all local volatile RAM helpers offline.";
+          }
+          hubSetupTimer = null;
+        }, 520);
+      }, 420);
+    });
+  }
 
   const hubPrevPresetBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-prev-preset]"));
   const hubQuickMeta = document.getElementById("hub-quick-meta");
   const hubQuickWakeToggle = document.getElementById("hub-quick-wake-toggle");
+  const hubQuickWakeChip = document.getElementById("hub-quick-wake-chip");
   const hubQuickWakeDesc = document.getElementById("hub-quick-wake-desc");
+  const hubQuickWatchToggle = document.getElementById("hub-quick-watch-toggle");
+  const hubQuickWatchChip = document.getElementById("hub-quick-watch-chip");
+  const hubQuickWatchDesc = document.getElementById("hub-quick-watch-desc");
   const hubPrevSelftestBtn = document.getElementById("hub-prev-selftest");
   const hubPrevApplyBtn = document.getElementById("hub-prev-apply");
   const hubPrevActDot = document.getElementById("hub-prev-activity-dot");
   const hubPrevActMsg = document.getElementById("hub-prev-activity-msg");
   const hubPrevActCount = document.getElementById("hub-prev-activity-count");
 
+  function renderHubPrevWatch() {
+    const watchOn = Boolean(hubQuickWatchToggle && hubQuickWatchToggle.checked);
+    if (hubQuickWatchChip) {
+      hubQuickWatchChip.textContent = watchOn ? "4s automatic restore · 0 NAND writes" : "Watch paused · Manual Apply";
+    }
+    if (hubQuickWatchDesc) {
+      hubQuickWatchDesc.textContent = watchOn
+        ? "Watching USB-C for ILCE-7CM2 · Automatically reloads your active profile after battery swaps with zero brick risk."
+        : "Auto-Restore Watch paused — reconnect USB-C and click Apply to Camera manually after a battery swap.";
+    }
+  }
+
+  if (hubQuickWatchToggle) {
+    hubQuickWatchToggle.addEventListener("change", renderHubPrevWatch);
+  }
+  renderHubPrevWatch();
+
   function renderHubPrevQuick() {
     const spec = HUB_PREV_PRESETS[hubPrevPresetKey] || HUB_PREV_PRESETS.flagship;
     const wakeOn = Boolean(hubQuickWakeToggle && hubQuickWakeToggle.checked && spec.wakeAllowed);
-    const steps = spec.wakeAllowed ? (wakeOn ? 52 : 51) : spec.steps;
+    const steps = spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps;
     if (hubQuickMeta) {
       hubQuickMeta.textContent = spec.label.replace(/\b\d+\s+volatile/, steps + " volatile") + " · " + (wakeOn ? "Wake-Heal on" : "Cold-boot reset");
     }
+    if (hubQuickWakeChip) {
+      hubQuickWakeChip.textContent = wakeOn ? spec.wakeChip : "Cold-Boot";
+    }
     if (hubQuickWakeDesc) {
       hubQuickWakeDesc.textContent = wakeOn
-        ? "Restores all 92 active coprocessor spans in volatile RAM after sleep with zero flash writes."
+        ? spec.wakeOnDesc
         : spec.wakeAllowed
           ? "Cold-boot reset active: power-off or battery pull returns camera RAM to factory Ver. 2.01."
-          : "Cold-boot reset active for this preset (switch to Cinema Flagship to enable 911 ms Wake-Heal).";
+          : spec.wakeOnDesc;
     }
     if (hubPrevActCount && !hubPrevSimTimer) {
       hubPrevActCount.textContent = "0 / " + steps;
@@ -719,7 +792,7 @@
   function runHubPrevSim(kind) {
     const spec = HUB_PREV_PRESETS[hubPrevPresetKey] || HUB_PREV_PRESETS.flagship;
     const wakeOn = Boolean(hubQuickWakeToggle && hubQuickWakeToggle.checked && spec.wakeAllowed);
-    const total = spec.wakeAllowed ? (wakeOn ? 52 : 51) : spec.steps;
+    const total = spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps;
     if (hubPrevSimTimer) {
       window.clearInterval(hubPrevSimTimer);
       hubPrevSimTimer = null;
@@ -800,18 +873,24 @@
   });
   updateHubPrevSteps();
 
-  // Preview View 3: Real-Time HTML5 Canvas 17^3 3D LUT Preview
+  // Preview View 3: Real-Time HTML5 Canvas 17^3 3D LUT + Director's Monitor (Waveform + De-Squeeze + Onion-Skin/Edge-Diff)
   const lutCanvas = document.getElementById("hub-lut-canvas");
+  const lutScopeCanvas = document.getElementById("hub-lut-scope-canvas");
   const lutStage = document.getElementById("hub-lut-stage");
   const lutRange = document.getElementById("hub-lut-range");
   const lutDivider = document.getElementById("hub-lut-divider");
+  const lutLeftBadge = document.getElementById("hub-lut-left-badge");
   const lutRightBadge = document.getElementById("hub-lut-right-badge");
   const lutActiveTag = document.getElementById("hub-lut-active-tag");
+  const lutSpotPill = document.getElementById("hub-lut-spot-pill");
+  const lutModePill = document.getElementById("hub-lut-mode-pill");
   const lutDescEl = document.getElementById("hub-lut-desc");
   const lutSlotSel = document.getElementById("hub-lut-slot");
   const lutPushBtn = document.getElementById("hub-lut-push-btn");
   const lutPushStatus = document.getElementById("hub-lut-push-status");
   const lutLookBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-lut]"));
+  const lutDesqueezeBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-desqueeze]"));
+  const lutGhostBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-ghost]"));
 
   const HUB_LUT_LOOKS = {
     kodak2383: {
@@ -834,6 +913,8 @@
 
   let activeLutKey = "kodak2383";
   let activeLutWipe = 50;
+  let activeDesqueeze = "1.0";
+  let activeGhostMode = "off";
   let lutSourceFloat = null;
   let lutSourceImg = null;
   const lutGradedCache = {};
@@ -1164,6 +1245,112 @@
     return outImg;
   }
 
+  function renderMiniWaveformScope(frameImg) {
+    if (!lutScopeCanvas || !frameImg) return;
+    const sctx = lutScopeCanvas.getContext("2d");
+    if (!sctx) return;
+    const sw = lutScopeCanvas.width;
+    const sh = lutScopeCanvas.height;
+    const fw = frameImg.width;
+    const fh = frameImg.height;
+    const px = frameImg.data;
+
+    sctx.fillStyle = "#06070a";
+    sctx.fillRect(0, 0, sw, sh);
+
+    // Draw horizontal IRE reference lines (0, 41 Middle Grey, 70 Skin, 100 Clip)
+    const graticules = [
+      { ire: 100, color: "rgba(251, 113, 133, 0.30)" },
+      { ire: 70, color: "rgba(255, 255, 255, 0.12)" },
+      { ire: 41, color: "rgba(217, 138, 60, 0.34)" },
+      { ire: 0, color: "rgba(255, 255, 255, 0.14)" }
+    ];
+    graticules.forEach(function (g) {
+      const gy = Math.round(sh - 5 - (g.ire / 100) * (sh - 10)) + 0.5;
+      sctx.strokeStyle = g.color;
+      sctx.lineWidth = 1;
+      sctx.beginPath();
+      sctx.moveTo(0, gy);
+      sctx.lineTo(sw, gy);
+      sctx.stroke();
+    });
+
+    // Accumulate real per-column luma histogram from the composited monitor frame
+    const outScope = sctx.getImageData(0, 0, sw, sh);
+    const sd = outScope.data;
+    const xStep = fw / sw;
+    for (let sx = 0; sx < sw; sx++) {
+      const fx = Math.min(fw - 1, Math.floor(sx * xStep));
+      for (let fy = 0; fy < fh; fy += 2) {
+        const p4 = (fy * fw + fx) * 4;
+        const luma = (0.2126 * px[p4] + 0.7152 * px[p4 + 1] + 0.0722 * px[p4 + 2]) / 255.0;
+        const sy = Math.max(0, Math.min(sh - 1, Math.round(sh - 5 - luma * (sh - 10))));
+        const sp = (sy * sw + sx) * 4;
+        sd[sp] = Math.min(255, sd[sp] + 10);
+        sd[sp + 1] = Math.min(255, sd[sp + 1] + 38);
+        sd[sp + 2] = Math.min(255, sd[sp + 2] + 24);
+        sd[sp + 3] = 255;
+      }
+    }
+    sctx.putImageData(outScope, 0, 0);
+
+    // Subtle IRE labels on left margin
+    sctx.fillStyle = "rgba(220, 226, 236, 0.65)";
+    sctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+    sctx.fillText("100", 5, 11);
+    sctx.fillStyle = "rgba(240, 174, 110, 0.85)";
+    sctx.fillText("41", 5, Math.round(sh - 5 - 0.41 * (sh - 10)) - 2);
+    sctx.fillStyle = "rgba(220, 226, 236, 0.55)";
+    sctx.fillText("0", 5, sh - 6);
+
+    // Compute live center 16x16 Spot IRE & S-Log3 Stop delta (vs 41% middle grey)
+    if (lutSpotPill) {
+      const cx0 = Math.max(0, (fw >> 1) - 8);
+      const cy0 = Math.max(0, (fh >> 1) - 8);
+      let lumaSum = 0;
+      let count = 0;
+      for (let y = cy0; y < cy0 + 16 && y < fh; y++) {
+        for (let x = cx0; x < cx0 + 16 && x < fw; x++) {
+          const p4 = (y * fw + x) * 4;
+          lumaSum += (0.2126 * px[p4] + 0.7152 * px[p4 + 1] + 0.0722 * px[p4 + 2]) / 255.0;
+          count += 1;
+        }
+      }
+      const ire = Math.round((lumaSum / Math.max(1, count)) * 100);
+      const stops = Math.max(-4.0, Math.min(5.0, (ire - 41) / 11.5));
+      const sign = stops > 0.05 ? "+" : "";
+      lutSpotPill.textContent = "SPOT " + ire + " IRE · " + sign + stops.toFixed(1) + " ST";
+    }
+  }
+
+  function updateMonitorLabels() {
+    const spec = HUB_LUT_LOOKS[activeLutKey] || HUB_LUT_LOOKS.kodak2383;
+    const dsqText = activeDesqueeze === "1.0" ? "1.0× Spherical" : activeDesqueeze + "× Anamorphic";
+    const ghostLabel =
+      activeGhostMode === "onion"
+        ? "Onion-Skin 40%"
+        : activeGhostMode === "edgediff"
+          ? "Edge Diff |Live − Ref|"
+          : "LUT Wipe";
+
+    if (lutStage) {
+      lutStage.setAttribute("data-desqueeze", activeDesqueeze);
+    }
+    if (lutLeftBadge) {
+      lutLeftBadge.textContent = activeGhostMode === "off" ? "S-Log3 Source" : "Live Graded";
+    }
+    if (lutRightBadge) {
+      lutRightBadge.textContent =
+        activeGhostMode === "off" ? spec.label + " · " + activeDesqueeze + "×" : ghostLabel + " · " + activeDesqueeze + "×";
+    }
+    if (lutActiveTag) {
+      lutActiveTag.textContent = spec.label + " · 17³ LUT";
+    }
+    if (lutModePill) {
+      lutModePill.textContent = dsqText + " · " + ghostLabel;
+    }
+  }
+
   function compositeLutCanvas() {
     if (!lutCanvas || !lutSourceImg) return;
     const ctx = lutCanvas.getContext("2d");
@@ -1173,10 +1360,66 @@
     const graded = renderGradedImage(activeLutKey, w, h);
     const splitX = Math.round((activeLutWipe / 100) * w);
 
-    ctx.putImageData(graded, 0, 0);
-    if (splitX > 0) {
-      ctx.putImageData(lutSourceImg, 0, 0, 0, 0, splitX, h);
+    const comp = new ImageData(w, h);
+    const cd = comp.data;
+    const gd = graded.data;
+    const sd = lutSourceImg.data;
+    const shiftX = 9;
+    const shiftY = -5;
+
+    for (let y = 0; y < h; y++) {
+      const ry = Math.max(0, Math.min(h - 1, y + shiftY));
+      for (let x = 0; x < w; x++) {
+        const p4 = (y * w + x) * 4;
+        if (x < splitX) {
+          if (activeGhostMode === "off") {
+            cd[p4] = sd[p4];
+            cd[p4 + 1] = sd[p4 + 1];
+            cd[p4 + 2] = sd[p4 + 2];
+          } else {
+            cd[p4] = gd[p4];
+            cd[p4 + 1] = gd[p4 + 1];
+            cd[p4 + 2] = gd[p4 + 2];
+          }
+          cd[p4 + 3] = 255;
+        } else if (activeGhostMode === "onion") {
+          const rx = Math.max(0, Math.min(w - 1, x + shiftX));
+          const rp4 = (ry * w + rx) * 4;
+          cd[p4] = Math.round(gd[p4] * 0.6 + gd[rp4] * 0.4);
+          cd[p4 + 1] = Math.round(gd[p4 + 1] * 0.6 + gd[rp4 + 1] * 0.4);
+          cd[p4 + 2] = Math.round(gd[p4 + 2] * 0.6 + gd[rp4 + 2] * 0.4);
+          cd[p4 + 3] = 255;
+        } else if (activeGhostMode === "edgediff") {
+          const rx = Math.max(0, Math.min(w - 1, x + shiftX));
+          const rp4 = (ry * w + rx) * 4;
+          const dr = Math.abs(gd[p4] - gd[rp4]);
+          const dg = Math.abs(gd[p4 + 1] - gd[rp4 + 1]);
+          const db = Math.abs(gd[p4 + 2] - gd[rp4 + 2]);
+          const diff = Math.min(255, Math.round((dr + dg + db) * 1.15));
+          cd[p4] = diff > 14 ? Math.min(255, Math.round(diff * 1.08)) : 0;
+          cd[p4 + 1] = diff > 14 ? Math.min(255, Math.round(diff * 0.72)) : 0;
+          cd[p4 + 2] = diff > 28 ? Math.min(255, Math.round(diff * 0.92)) : 0;
+          cd[p4 + 3] = 255;
+        } else {
+          cd[p4] = gd[p4];
+          cd[p4 + 1] = gd[p4 + 1];
+          cd[p4 + 2] = gd[p4 + 2];
+          cd[p4 + 3] = 255;
+        }
+      }
     }
+
+    ctx.putImageData(comp, 0, 0);
+
+    // Draw subtle center 16x16 Spot IRE reticle on canvas
+    const cx = Math.floor(w / 2);
+    const cy = Math.floor(h / 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 8.5, cy - 8.5, 17, 17);
+
+    updateMonitorLabels();
+    renderMiniWaveformScope(comp);
   }
 
   function setHubLutWipe(pct) {
@@ -1206,9 +1449,29 @@
       lutLookBtns.forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
-      if (lutRightBadge) lutRightBadge.textContent = spec.label;
-      if (lutActiveTag) lutActiveTag.textContent = spec.label + " · 17³ LUT";
       if (lutDescEl) lutDescEl.textContent = spec.desc;
+      if (!lutLabInitialized) initHubLutPreview();
+      else compositeLutCanvas();
+    });
+  });
+
+  lutDesqueezeBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeDesqueeze = btn.getAttribute("data-hub-desqueeze") || "1.0";
+      lutDesqueezeBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      if (!lutLabInitialized) initHubLutPreview();
+      else updateMonitorLabels();
+    });
+  });
+
+  lutGhostBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeGhostMode = btn.getAttribute("data-hub-ghost") || "off";
+      lutGhostBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
       if (!lutLabInitialized) initHubLutPreview();
       else compositeLutCanvas();
     });
@@ -1279,6 +1542,8 @@
 
   const hubPbBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-pb-fmt]"));
   const hubPbPreview = document.getElementById("hub-pb-preview");
+  const hubPbCdngBtn = document.getElementById("hub-pb-cdng-btn");
+  const hubPbCdngStatus = document.getElementById("hub-pb-cdng-status");
 
   function setHubPbFmt(fmt) {
     const snippet = HUB_PB_SNIPPETS[fmt] || HUB_PB_SNIPPETS.csv;
@@ -1294,6 +1559,20 @@
     });
   });
   setHubPbFmt("csv");
+
+  if (hubPbCdngBtn) {
+    hubPbCdngBtn.addEventListener("click", function () {
+      setHubPbFmt("cdng");
+      if (hubPbCdngStatus) {
+        hubPbCdngStatus.textContent =
+          "Verified /DCIM/104CDNG/C0016/ (24 frames, 14-bit Linear RGGB, incrementing SMPTE TC) · DaVinci Resolve sequence + .EDL/.CSV ready · 0 SD writes.";
+      }
+      hubPbCdngBtn.textContent = "CinemaDNG 1.4 Verified ✓";
+      window.setTimeout(function () {
+        hubPbCdngBtn.textContent = "Package & Verify CinemaDNG 1.4";
+      }, 2400);
+    });
+  }
 
   // Preview View 5: Doctor Sample Scan trigger
   const hubDocScanBtn = document.getElementById("hub-doc-scan-btn");
@@ -1359,37 +1638,43 @@
       flag: null,
       label: "None / Flagship FF 60p",
       regionLock: null,
-      note: "Flagship mode active — selecting any Silicon Lab Mode automatically switches to Menus-Only and aligns region & safety flags."
+      note: "Flagship mode active — selecting Unified All-FPS Open Gate or any Silicon Lab Mode automatically switches to Menus-Only and aligns region & Universal Lab Wake-Heal notes."
+    },
+    allfps: {
+      flag: "--lab-allfps",
+      label: "Unified All-FPS Open Gate",
+      regionLock: null,
+      note: "Auto-configured --mode menus-only --lab-allfps · 24p/25p 12-bit + 30p 11-bit + 50p/60p 11-bit 4K 3:2 + 100p/120p 1080p 3:2 in one live session · Universal Lab Wake-Heal supported (0 NAND)."
     },
     og30p_4k: {
       flag: "--lab-og30p-4k",
       label: "4K 3:2 30p OG",
       regionLock: "ntsc",
-      note: "Auto-configured --mode menus-only (NTSC, Wake-Heal off) · Wave 29 4K 3:2 29.97p Open Gate (+20.96 ms margin)."
+      note: "Auto-configured --mode menus-only (NTSC) · 4K 3:2 29.97p Open Gate (+20.96 ms margin) · Universal Lab Wake-Heal supported (0 NAND)."
     },
     scope30p_12b: {
       flag: "--lab-scope30p-12b",
       label: "12-Bit 2.40:1 30p",
       regionLock: "ntsc",
-      note: "Auto-configured --mode menus-only (NTSC, Wake-Heal off) · Unbinned 12-bit 4K 2.40:1 at 29.97p (+12.23 ms margin)."
+      note: "Auto-configured --mode menus-only (NTSC) · Unbinned 12-bit 4K 2.40:1 at 29.97p (+12.23 ms margin) · Universal Lab Wake-Heal supported (0 NAND)."
     },
     og1080_120p: {
       flag: "--lab-og1080-120p",
       label: "1080p 3:2 120p",
       regionLock: null,
-      note: "Auto-configured --mode menus-only (Wake-Heal off) · Winner A4 91.4%-FF 1080p 3:2 at 119.88p/100p · Set Proxy Recording = Off."
+      note: "Auto-configured --mode menus-only · Winner A4 91.4%-FF 1080p 3:2 at 119.88p/100p · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
     },
     og1080_hfr: {
       flag: "--lab-og1080-hfr",
       label: "1080p 3:2 HFR",
       regionLock: null,
-      note: "Auto-configured --mode menus-only (Wake-Heal off) · 1080p 3:2 at 50p / 59.94p / 100p PAL · Set Proxy Recording = Off."
+      note: "Auto-configured --mode menus-only · 1080p 3:2 at 50p / 59.94p / 100p PAL · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
     },
     gate3_pal50: {
       flag: "--lab-gate3-pal50",
       label: "Gate 3 PAL 50p",
       regionLock: "pal",
-      note: "Auto-configured --mode menus-only --pal (Wake-Heal off) · 12-bit unbinned PAL 50p 2.40:1 · Set Proxy Recording = Off."
+      note: "Auto-configured --mode menus-only --pal · 12-bit unbinned PAL 50p 2.40:1 · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
     }
   };
 
@@ -1400,6 +1685,7 @@
   const actionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-action]"));
 
   const optWakeHeal = document.getElementById("opt-wake-heal");
+  const optGhostOverlay = document.getElementById("opt-ghost-overlay");
   const optFf60p = document.getElementById("opt-ff60p");
   const optRawStack = document.getElementById("opt-raw-stack");
   const optScopes = document.getElementById("opt-scopes");
@@ -1427,6 +1713,7 @@
 
   const allToggles = [
     optWakeHeal,
+    optGhostOverlay,
     optFf60p,
     optRawStack,
     optScopes,
@@ -1464,7 +1751,7 @@
       hubState.labMode = "none";
     }
     if (preset === "flagship") {
-      [optWakeHeal, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optWakeHeal, optGhostOverlay, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1472,7 +1759,7 @@
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optGhostOverlay, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1480,7 +1767,7 @@
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optGhostOverlay, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1496,7 +1783,7 @@
     if (hubState.labMode !== "none") {
       hubState.preset = "menus";
       if (spec.regionLock) hubState.region = spec.regionLock;
-      if (optWakeHeal) optWakeHeal.checked = false;
+      if (optWakeHeal) optWakeHeal.checked = true;
       if (optFf60p) optFf60p.checked = false;
     } else if (hubState.preset === "menus") {
       hubState.preset = "flagship";
@@ -1527,7 +1814,7 @@
     const isPal = hubState.region === "pal";
     const wantFf60p = !isLabActive && Boolean(optFf60p && optFf60p.checked);
     const useNtsc2f = !isLabActive && !isPal && wantFf60p && (hubState.preset === "flagship" || cliMode === "menus-only");
-    const wantWake = !isLabActive && Boolean(optWakeHeal && optWakeHeal.checked);
+    const wantWake = Boolean(optWakeHeal && optWakeHeal.checked);
     const wakePoolMatches =
       !isLabActive &&
       cliMode === "multi" &&
@@ -1535,22 +1822,27 @@
       (isPal || useNtsc2f) &&
       Boolean(optDsq && optDsq.checked) &&
       Boolean(optStills && optStills.checked);
-    const wakeActive = wantWake && wakePoolMatches;
+    const labWakeEligible = isLabActive && Boolean(optStills && optStills.checked);
+    const labWakeActive = labWakeEligible && wantWake;
+    const wakeActive = (wantWake && wakePoolMatches) || labWakeActive;
 
     if (labModeNote) {
       labModeNote.textContent = labSpec.note;
     }
 
     if (wakeHealNote) {
-      if (isLabActive) {
+      if (labWakeActive) {
         wakeHealNote.textContent =
-          "Cold-boot mode active while a Silicon Lab Mode is selected (Wake-Heal applies to Cinema Flagship / PAL Proven Baseline).";
+          "Lab Wake-Heal Active: Wave 30 Universal Lab Wake-Heal keeps opt-in Silicon Lab modes alive across sleep and power switches with zero NAND writes (uncheck to emit --no-wake-heal).";
+      } else if (isLabActive) {
+        wakeHealNote.textContent =
+          "Cold-boot reset (--no-wake-heal) selected for this Silicon Lab Mode — re-check to use Wave 30 Universal Lab Wake-Heal.";
       } else if (wakeActive) {
         wakeHealNote.textContent =
-          "Active: hardware-proven recovery restores modules automatically after sleep and power switches with zero flash writes.";
+          "Active: hardware-proven 911 ms recovery restores modules automatically after sleep and power switches with zero flash writes.";
       } else if (wantWake) {
         wakeHealNote.textContent =
-          "Requires Cinema Flagship (NTSC or PAL) or PAL Proven Baseline with Full-Frame 4K 50p/60p, De-Squeeze, and XPAN enabled.";
+          "Requires Cinema Flagship (NTSC or PAL), PAL Proven Baseline, or a Wave 30 Silicon Lab Mode (Universal Lab Wake-Heal).";
       } else {
         wakeHealNote.textContent =
           "Cold-boot mode: power-off or battery pull returns volatile camera memory to factory stock.";
@@ -1561,7 +1853,7 @@
       return el && el.checked;
     }).length;
     const regionLabel = isPal ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
-    const wakeTag = wakeActive ? "Wake-Heal Proven ON" : "Cold-Boot Reset";
+    const wakeTag = labWakeActive ? "Lab Wake-Heal ON" : wakeActive ? "Wake-Heal Proven ON" : "Cold-Boot Reset";
     const profileHeading = isLabActive ? "Silicon Lab · " + labSpec.label : presetLabels[hubState.preset] || "Custom Profile";
 
     if (hubSummaryTitle) {
@@ -1586,7 +1878,8 @@
     }
 
     if (!isLabActive && (cliMode === "4k" || cliMode === "menus-only")) flags.push("--pro-bitrate");
-    if (wakePoolMatches && !wantWake) flags.push("--no-wake-heal");
+    if ((wakePoolMatches || labWakeEligible) && !wantWake) flags.push("--no-wake-heal");
+    if (optGhostOverlay && !optGhostOverlay.checked) flags.push("--no-ghost-overlay");
     if (optRawStack && !optRawStack.checked) flags.push("--no-raw-stack");
     if (optScopes && !optScopes.checked) flags.push("--no-scopes", "--no-focus-rack");
     if (optW24Tools && !optW24Tools.checked) flags.push("--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock");
@@ -1599,9 +1892,9 @@
     if (optBtMic && optBtMic.checked) flags.push("--bt-mic");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v29.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v30.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v29.0 (zero external dependencies)\n" +
+        "# Launch Project a7C II Studio Hub v30.0 (zero external dependencies, built-in 1-Click Setup)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -1676,7 +1969,7 @@
   allToggles.forEach(function (el) {
     if (!el) return;
     el.addEventListener("change", function () {
-      if ((el === optWakeHeal || el === optFf60p) && el.checked && hubState.labMode !== "none") {
+      if (el === optFf60p && el.checked && hubState.labMode !== "none") {
         hubState.labMode = "none";
         hubState.preset = "flagship";
         syncConfiguratorButtons();
@@ -1770,11 +2063,11 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–29 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–30 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab 2-Group Hub &amp; Zero Menu Leaks (Wave 29):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 13 + G02 Tools 14 = 27 tools, &lt;= 18 limit) with 100% dead-owner donor rows leaving Sony's File Format and didx=0x443 untouched, plus Wave 29 14-Bit RAW NR + CinemaDNG 1.4 Seq Row 5 in raw_stack_c2_v1 v2.",
+        "<strong>Cinema Lab 2-Group Hub &amp; Continuity Ghost (Wave 30):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 13 + G02 Tools 15 = 28 tools, &lt;= 18 limit) adding in-camera Continuity Ghost / Onion-Skin, Split Wipe, Edge-Diff &amp; Spot IRE Meter (ghost_overlay_c2_v1, G02 #15) with 0 live-menu leaks across all 1,425 leaves.",
         "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
-        "<strong>Silicon-Proven Wake-Heal &amp; Safety:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms, 92/92 spans, dmm_success=1), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
+        "<strong>Proven Wake-Heal + Universal Lab Wake-Heal:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Wave 30 cp_wake_heal_lab_c2_v1 for --lab-allfps &amp; opt-in Lab modes), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]
     },
     cp: {
@@ -1810,7 +2103,7 @@
       bullets: [
         "<strong>Dual Base ISO Architecture:</strong> Factory BK4 confirms LCG↔HCG Mconv switch at +2.0 EV (ISO 800 / ISO 3200 in S-Log3) with 0 dB PGA &amp; digital gain at both bases.",
         "<strong>Gate 2G v2 8-Lane Readout:</strong> MODE_SEL=0x08 (3504×2328) clears 59.94p in T_ro = 12.41 ms (+4.27 ms blanking margin), proven zero-drop across 2,250 frames (C4208.MP4).",
-        "<strong>Honest Physical Floors &amp; Wave 27–29 Silicon Modes:</strong> FF 4K 3:2 Open Gate @ 29.97p (T_ro = 12.411 ms, +20.96 ms margin, 0 V-ROI, Wave 29 LiveView &amp; recording fixes), 12-bit unbinned 2.40:1 @ 29.97p (T_ro = 21.132 ms, +12.23 ms margin), and Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p (--lab-og1080-120p, 3×3 V-ROI 2134×1422 → 1920×1280, T_ro = 7.855 ms, +0.487 ms margin with Wave 29 libmpr fr=8/9 alignment)."
+        "<strong>Honest Physical Floors &amp; Wave 27–30 Silicon Modes:</strong> Unified All-FPS Open Gate (--lab-allfps: 24p/25p 12-bit + 29.97p 11-bit + 50p/59.94p 11-bit 4K 3:2 + 100p/119.88p Winner A4 3×3 V-ROI 1080p 3:2 in one live session) alongside standalone 4K 3:2 @ 29.97p (+20.96 ms), 12-bit unbinned 2.40:1 @ 29.97p (+12.23 ms), and 91.4%-FF 1080p 3:2 @ 119.88p (+0.487 ms)."
       ]
     }
   };

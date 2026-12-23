@@ -64,11 +64,11 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 69-builder DAG covering all 111 unique CUSTOM_PINS designs (250/250 pins).
+# Authoritative 72-builder DAG covering all 115 unique CUSTOM_PINS designs (260/260 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
-# Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp)
-# Stage 3: consumers of Stage 1+2 headers & pools (ff60p_menu, cp_wake_heal)
+# Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
+# Stage 3: consumers of Stage 1+2 headers & pools (ff60p_menu, cp_wake_heal, cp_wake_heal_lab)
 BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Stage 0
     (0, "build_cp_safe_v3.py", [
@@ -156,6 +156,8 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Wave 28 — 1080p 3:2 120p/100p Silicon Limit Breaker (A4) & 14-Bit RAW NR Stacker
     (1, "build_og1080_120p_v1.py", ["og1080_120p_cp_c2_v1", "og1080_120p_file_c2_v1"]),
     (1, "build_raw_stack_v1.py", ["raw_stack_c2_v1"]),
+    # Wave 30 — Continuity Ghost / Onion-Skin & Spot IRE Meter
+    (1, "build_ghost_overlay_v1.py", ["ghost_overlay_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
@@ -163,9 +165,11 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     ]),
     (2, "build_og_multi_cp_v1.py", ["og_multi_cp_c2_v1", "og_multi_cp_pal_c2_v1"]),
     (2, "build_og_menu_v1.py", ["og_menu_c2_v1", "og_menu_pal_c2_v1"]),
+    (2, "build_og_allfps_v1.py", ["og_allfps_cp_c2_v1", "og_allfps_file_c2_v1"]),
     # Stage 3 — Consumers of Stage 1+2 headers & pools
     (3, "build_ff60p_menu_v1.py", ["ff60p_menu_c2_v1"]),
     (3, "build_cp_wake_heal_v1.py", ["cp_wake_heal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
+    (3, "build_cp_wake_heal_lab_v1.py", ["cp_wake_heal_lab_c2_v1"]),
 ]
 
 # Profile -> exact set of builders required (including transitive DAG dependencies)
@@ -205,6 +209,7 @@ MENUS_ONLY_BUILDERS = [
     "build_film_recipes_v1.py",
     "build_motion_lab_v1.py",
     "build_raw_stack_v1.py",
+    "build_ghost_overlay_v1.py",
     # Transitive prereqs for build_og_menu_v1.py & build_ff60p_menu_v1.py
     "build_cp_safe_v3.py",
     "build_ogfile57_69_proxy_v5.py",
@@ -523,9 +528,9 @@ def prepare_upstream(
                     "Install git or clone manually and pass --upstream-dir <path>."
                 )
             print(f"[upstream] Cloning {UPSTREAM_REPO_URL} -> {upstream_dst} ...")
-            subprocess.run(["git", "clone", UPSTREAM_REPO_URL, str(upstream_dst)], check=True)
+            subprocess.run(["git", "-c", "core.longpaths=true", "clone", UPSTREAM_REPO_URL, str(upstream_dst)], check=True)
             print(f"[upstream] Checking out verified commit {UPSTREAM_COMMIT[:12]} ...")
-            subprocess.run(["git", "-C", str(upstream_dst), "checkout", UPSTREAM_COMMIT], check=True)
+            subprocess.run(["git", "-c", "core.longpaths=true", "-C", str(upstream_dst), "checkout", UPSTREAM_COMMIT], check=True)
         else:
             raise SystemExit(
                 f"Upstream transport repo missing or incomplete at {upstream_dst}.\n"
@@ -1094,7 +1099,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=tuple(PROFILES.keys()),
         default="flagship",
-        help="Which module profile to check or build locally (default: flagship = 52-step NTSC 2F + PAL + Wake-Heal + Motion Lab + RAW NR Stack + Imola Master + BT Mic).",
+        help="Which module profile to check or build locally (default: flagship = 53-step NTSC 2F + PAL + Wake-Heal + Motion Lab + RAW NR Stack + Ghost & Spot IRE + Imola Master + BT Mic).",
     )
     ap.add_argument(
         "--check",

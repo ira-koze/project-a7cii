@@ -4,8 +4,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 29 (v29.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
- * 36 default-ON modular toggles, conflict guards, and exact step ordering for
+ * Wave 30 (v30.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * 37 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
  * Zero proprietary Sony binaries or compiled .so payloads are bundled here;
@@ -29,7 +29,7 @@ enum class SuiteMode(
         aspect = "Live Menu",
         palOnly = false,
         openGate = true,
-        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, 2-Group 27-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
+        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), 2-Group 28-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
         playbackNote = "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K.",
     ),
     OG_4K(
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v29.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Silicon Lab 30p/120p modes (stock 16:9 base).",
+        summary = "Full Cinema Lab v30.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -143,7 +143,7 @@ enum class ModuleToggle(
     FRAME_GUIDES("frame_guides", "--no-frame-guides", "12 Dual-Aspect Frame Guides + 23 Composition Grids"),
     MLUT_RAM("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Volatile Pool"),
     FOCUS_RACK("focus_rack", "--no-focus-rack", "Focus Rack A<->B + Hyperfocal Lock + AF Limiter A-B"),
-    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (27 Tools)", stepWeight = 2),
+    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (28 Tools)", stepWeight = 2),
     FILM_RECIPES("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes"),
     FILM_ROLLS("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3x Faster 61 KB Bulk)"),
     XPAN("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", stepWeight = 2),
@@ -158,7 +158,8 @@ enum class ModuleToggle(
     ASTRO_MACRO_LAB("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)"),
     FILM_FX_LIVE("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)"),
     MOTION_LAB("motion_lab", "--no-motion-lab", "Motion & Time Lab (Smooth Reflection / Holy-Grail / HyperTL)"),
-    RAW_STACK("raw_stack", "--no-raw-stack", "14-Bit Computational RAW Stack NR -> DNG (4/8/16f)"),
+    RAW_STACK("raw_stack", "--no-raw-stack", "14-Bit Computational RAW Stack NR + CinemaDNG 1.4 (4/8/16f)"),
+    GHOST_OVERLAY("ghost_overlay", "--no-ghost-overlay", "Continuity Ghost / Onion-Skin + Live Spot IRE Meter"),
     PLAY2560("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", openGateOnly = true, stepWeight = 3),
     PLAY57PROXY("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", openGateOnly = true, stepWeight = 2),
     PLAY_CINEMA("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", openGateOnly = true, stepWeight = 0),
@@ -196,6 +197,7 @@ data class SuitePlan(
     val highfpsScope: Boolean = false,
     val labPal50Ff: Boolean = false,
     val labFf60p2f: Boolean = false,
+    val labAllfps: Boolean = false,
     val labOg30p4k: Boolean = false,
     val labScope30p12b: Boolean = false,
     val labOg1080Hfr: Boolean = false,
@@ -208,7 +210,16 @@ data class SuitePlan(
         if (mode.palOnly || family == TvFamily.PAL) TvFamily.PAL else TvFamily.NTSC
 
     fun hasStandaloneLab(): Boolean =
-        highfpsScope || labScope120p || labOg1080Hfr || labOg1080120p || labGate3Pal50 || labOg30p4k || labScope30p12b
+        highfpsScope || labAllfps || labScope120p || labOg1080Hfr || labOg1080120p || labGate3Pal50 || labOg30p4k || labScope30p12b
+
+    fun labWakeHealActive(): Boolean {
+        if (!wakeHeal || mode != SuiteMode.MENUS_ONLY || ModuleToggle.XPAN in disabledModules) return false
+        val eff = effectiveFamily()
+        return labAllfps || labOg1080Hfr || labOg1080120p ||
+            (labOg30p4k && eff == TvFamily.NTSC) ||
+            (labScope30p12b && eff == TvFamily.NTSC) ||
+            (labGate3Pal50 && eff == TvFamily.PAL)
+    }
 
     /** Returns NTSC or PAL when RAM-only CP Wake-Heal activates for this plan, else null. */
     fun wakeHealFamily(): TvFamily? {
@@ -296,13 +307,16 @@ data class SuitePlan(
                 errors += "--af-spot is not valid with Shutter Only mode."
             } else {
                 val whFam = wakeHealFamily()
-                if (whFam != null) {
-                    errors += "--af-spot is incompatible with ${whFam.name} Wake-Heal's 7-module pool; disable Wake-Heal (--no-wake-heal) first."
+                if (whFam != null || labWakeHealActive()) {
+                    errors += "--af-spot is incompatible with Wake-Heal / Lab Wake-Heal; disable Wake-Heal (--no-wake-heal) first."
                 }
             }
         }
         if (highfpsScope && mode != SuiteMode.MENUS_ONLY) {
             errors += "--highfps-scope requires Menus-Only mode."
+        }
+        if (labAllfps && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--lab-allfps requires Menus-Only mode."
         }
         if (labScope120p && mode != SuiteMode.MENUS_ONLY) {
             errors += "--lab-scope120p requires Menus-Only mode."
@@ -347,9 +361,9 @@ data class SuitePlan(
         if (labFf60p2f && mode != SuiteMode.OG_MULTI && mode != SuiteMode.MENUS_ONLY) {
             errors += "--lab-ff60p-2f requires Multi or Menus-Only mode."
         }
-        val activeLabCount = listOf(highfpsScope, labScope120p, labOg1080Hfr, labOg1080120p, labGate3Pal50, labOg30p4k, labScope30p12b, labPal50Ff, labFf60p2f).count { it }
+        val activeLabCount = listOf(highfpsScope, labAllfps, labScope120p, labOg1080Hfr, labOg1080120p, labGate3Pal50, labOg30p4k, labScope30p12b, labPal50Ff, labFf60p2f).count { it }
         if (activeLabCount > 1) {
-            errors += "Lab flags (--highfps-scope, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p-2f) are mutually exclusive."
+            errors += "Lab flags (--highfps-scope, --lab-allfps, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p-2f) are mutually exclusive."
         }
         if (noFf60p && (labFf60p2f || labPal50Ff)) {
             errors += "--no-ff60p cannot be combined with --lab-ff60p-2f or --lab-pal50-ff."
@@ -387,13 +401,16 @@ data class SuitePlan(
         if (highfpsScope || labPal50Ff) {
             out += "WARNING: Set Movie -> Proxy Recording = Off before recording high-FPS CinemaScope Lab modes."
         }
+        if (labAllfps) {
+            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 30 Unified All-FPS 3:2 Open Gate (24p/30p/60p/120p)."
+        }
         if (labScope30p12b) {
             out += "WARNING: --lab-scope30p-12b uses Gate 3 30-block V-ROI (bench verification mode); set Proxy Recording = Off."
         }
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v29.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v30.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -406,6 +423,7 @@ data class SuitePlan(
         if (precap) argv += "--precap"
         if (noFf60p && mode != SuiteMode.SHUTTER_ONLY) argv += "--no-ff60p"
         if (highfpsScope) argv += "--highfps-scope"
+        if (labAllfps) argv += "--lab-allfps"
         if (labScope120p) argv += "--lab-scope120p"
         if (labOg1080Hfr) argv += "--lab-og1080-hfr"
         if (labOg1080120p) argv += "--lab-og1080-120p"
@@ -645,6 +663,11 @@ data class SuitePlan(
                     steps += StepDescriptor(16, "highfps_scope_cp_c2_v1", "level1617", "Mode A S35 4K 2.40:1 @ 50p/60p cpapp")
                     steps += StepDescriptor(19, "highfps_scope_file_c2_v1", "level1920", "Mode A S35 4K 2.40:1 @ 50p/60p Encoder")
                 }
+                labAllfps -> {
+                    steps += DMM_STEP
+                    steps += StepDescriptor(16, "og_allfps_cp_c2_v1", "level1617", "Wave 30 Unified All-FPS 3:2 Open Gate cpapp (24/30/60/120p)")
+                    steps += StepDescriptor(19, "og_allfps_file_c2_v1", "level1920", "Wave 30 Unified All-FPS 3:2 Open Gate Encoder")
+                }
                 labScope120p -> {
                     steps += StepDescriptor(16, "scope120p_cp_c2_v1", "level1617", "Lab R&D Non-Licensed FF 2.40:1 @ 120p/100p cpapp")
                     steps += StepDescriptor(19, "scope120p_file_c2_v1", "level1920", "Lab R&D Non-Licensed 2.40:1 @ 120p/100p Encoder")
@@ -727,10 +750,10 @@ data class SuitePlan(
         }
         if (ModuleToggle.XPAN !in disabledModules) {
             steps += StepDescriptor(16, "xpan_cp_c2_v1", "level1617", "XPAN 65:24 & 2.35:1 Pano Crop (cpapp)")
-            when (wakeHealFamily()) {
-                TvFamily.NTSC -> steps += StepDescriptor(37, "cp_wake_heal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (NTSC Gate 2G, 911 ms)")
-                TvFamily.PAL -> steps += StepDescriptor(37, "cp_wake_heal_pal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (PAL Gate 1)")
-                null -> Unit
+            when {
+                labWakeHealActive() -> steps += StepDescriptor(37, "cp_wake_heal_lab_c2_v1", "level3638", "Wave 30 Universal Lab Suspend-to-RAM CP Wake-Heal (0 NAND)")
+                wakeHealFamily() == TvFamily.NTSC -> steps += StepDescriptor(37, "cp_wake_heal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (NTSC Gate 2G, 911 ms)")
+                wakeHealFamily() == TvFamily.PAL -> steps += StepDescriptor(37, "cp_wake_heal_pal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (PAL Gate 1)")
             }
             steps += StepDescriptor(37, "xpan_stills_c2_v1", "level3638", "XPAN Pano Menu + Cinema Telemetry Pro HUD")
         }
@@ -780,7 +803,10 @@ data class SuitePlan(
             steps += StepDescriptor(37, "motion_lab_c2_v1", "level3638", "Motion & Time Lab (Smooth Reflection NEON Stacker + Holy-Grail + HyperTL, Slot #25)")
         }
         if (ModuleToggle.RAW_STACK !in disabledModules) {
-            steps += StepDescriptor(37, "raw_stack_c2_v1", "level3638", "14-Bit Computational RAW Stack NR -> DNG (4/8/16f ARM64 NEON, G02 #14)")
+            steps += StepDescriptor(37, "raw_stack_c2_v1", "level3638", "14-Bit Computational RAW Stack NR + CinemaDNG 1.4 (4/8/16f ARM64 NEON, G02 #14)")
+        }
+        if (ModuleToggle.GHOST_OVERLAY !in disabledModules) {
+            steps += StepDescriptor(37, "ghost_overlay_c2_v1", "level3638", "Wave 30 Continuity Ghost / Onion-Skin + Live Spot IRE Meter (ARM64 NEON, G02 #15)")
         }
         if (imolaMaster) {
             steps += StepDescriptor(19, "imola_cinema_master_c2_v1", "level1920", "Opt-In Imola2 Cinema Master (SM_NONE flat 16x16 + SAO=0 + DBF=-6)")
@@ -792,7 +818,7 @@ data class SuitePlan(
             steps += StepDescriptor(37, "bt_mic_c2_v1", "level3638", "Opt-In Camera-Side BT Wireless Mic Menu & BSA SPP Daemon (Slot #24)")
         }
         if (ModuleToggle.CINEMA_LAB !in disabledModules) {
-            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 2-Group 'Cinema Lab' Hub Static Tables (27 Tools)")
+            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 2-Group 'Cinema Lab' Hub Static Tables (28 Tools)")
             steps += StepDescriptor(37, "cinema_lab_label_c2_v1", "level3638", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels")
         }
         if (ModuleToggle.FILM_RECIPES !in disabledModules) {
@@ -803,7 +829,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "29.0"
+        const val APP_VERSION = "30.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

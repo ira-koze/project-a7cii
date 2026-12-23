@@ -15,6 +15,7 @@ import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -379,6 +380,9 @@ class StudioHubRuntime:
         usb_detector: UsbDetectorFn | None = None,
         custom_runner: Callable[[str, list[str], JobState], int] | None = None,
         profile_path: Path | None = None,
+        watch_poll_interval: float = 1.0,
+        watch_usb_probe: Callable[[], Sequence[Any]] | None = None,
+        watch_suite_executor: Callable[[list[str]], tuple[int, str]] | None = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
         self.require_token = require_token
@@ -393,6 +397,19 @@ class StudioHubRuntime:
         self._auto_restore_enabled: bool = False
         self._auto_restore_cooldown_sec: float = 60.0
         self._cached_profile: dict[str, Any] | None = None
+
+        # Wave 30 live Battery-Swap Auto-Restore Watch daemon state
+        self._watch_lock = threading.Lock()
+        self._watch_stop_event = threading.Event()
+        self._watch_thread: threading.Thread | None = None
+        self._watcher: Any | None = None
+        self._watching: bool = False
+        self._watch_started_utc: str | None = None
+        self._watch_dry_run: bool = False
+        self._watch_poll_interval: float = max(0.02, float(watch_poll_interval))
+        self._watch_usb_probe = watch_usb_probe
+        self._watch_suite_executor = watch_suite_executor
+
         self._latest_png: bytes = M.render_simulated_osd_png()
         self._latest_capture_meta: dict[str, Any] = {
             "available": True,
@@ -429,6 +446,9 @@ class StudioHubRuntime:
         suite_path = self.tools.get("suite_script")
         mlut_path = self.tools.get("mlut_pusher")
         grab_path = self.tools.get("screen_grabber")
+        setup_path = self.tools.get("setup_script")
+        ws = M.inspect_workspace_readiness(self.tools)
+        _, watch_data = self.watch_status_payload()
         return {
             "app_name": M.APP_NAME,
             "app_version": M.APP_VERSION,
@@ -438,13 +458,23 @@ class StudioHubRuntime:
             "connection": conn,
             "cameras": [c.to_dict() for c in cams],
             "usb_error": usb_err,
+            "needs_setup": ws["needs_setup"],
             "tools": {
                 "suite_available": bool(suite_path and suite_path.is_file()),
                 "mlut_pusher_available": bool(mlut_path and mlut_path.is_file()),
                 "screen_grabber_available": bool(grab_path and grab_path.is_file()),
+                "setup_available": bool(setup_path and setup_path.is_file()),
                 "wake_heal_cli_native": M.script_supports_flag(suite_path, "--no-wake-heal"),
+                "lab_wake_heal_cli_native": M.script_supports_flag(suite_path, "--lab-wake-heal"),
             },
-            "workspace": M.inspect_workspace_readiness(self.tools),
+            "workspace": ws,
+            "watch": {
+                "watching": watch_data["watching"],
+                "state": watch_data["state"],
+                "restores_count": watch_data["restores_count"],
+                "last_event": watch_data["last_event"],
+                "last_restore_utc": watch_data["last_restore_utc"],
+            },
             "active_job_id": active_id if (active_job and active_job.status == "running") else None,
             "driver_guide": M.platform_driver_notice(),
         }
@@ -671,7 +701,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=23,
+                total_steps=24,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -807,6 +837,350 @@ class StudioHubRuntime:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
         return PBA.export_payload(body)
 
+    def post_bridge_cdng_validate_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "ok": False, "error": "Post Bridge module not installed."}
+        return PBA.cdng_validate_payload(body)
+
+    def post_bridge_cdng_package_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "ok": False, "error": "Post Bridge module not installed."}
+        return PBA.cdng_package_payload(body)
+
+    # ── Wave 30 First-Run Visual 1-Click BODYDATA.DAT Setup Wizard ──────────
+
+    def setup_check_bodydata_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        raw_path = body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'path' must be a non-empty local file path."}
+        verify_sha = body.get("verify_sha256", False)
+        if not isinstance(verify_sha, bool):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'verify_sha256' must be a boolean."}
+        try:
+            _, info = M.validate_bodydata_file(raw_path, verify_sha256=verify_sha)
+            return HTTPStatus.OK, info
+        except TimeoutError as exc:
+            return HTTPStatus.REQUEST_TIMEOUT, {"valid": False, "error": str(exc)}
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "exists": False, "error": str(exc)}
+
+    def start_setup_run_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "JSON object expected."}
+        raw_path = body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'path' must be a non-empty path to Sony Ver. 2.01 BODYDATA.DAT."}
+
+        profile = str(body.get("profile") or "all").strip().lower()
+        if profile not in ("all", "flagship", "menus-only", "shutter-only"):
+            return HTTPStatus.BAD_REQUEST, {"error": f"Invalid setup profile '{profile}'."}
+
+        raw_jobs = body.get("jobs", 4)
+        if isinstance(raw_jobs, bool) or not isinstance(raw_jobs, int) or not (1 <= raw_jobs <= 8):
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'jobs' must be an integer between 1 and 8."}
+
+        try:
+            validated_path = M.resolve_safe_bodydata_path(raw_path)
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+
+        setup_args = ["--bodydata", str(validated_path), "--profile", profile, "--jobs", str(raw_jobs)]
+        # Never expose full host filesystem path in cli_preview JSON
+        cli_preview = ["setup_workspace.py", "--bodydata", validated_path.name, "--profile", profile, "--jobs", str(raw_jobs)]
+        return self._spawn_job(
+            kind="workspace_setup_run",
+            title=f"Build Local Workspace ({profile} · offline)",
+            mode=profile,
+            family="SETUP",
+            cli_preview=cli_preview,
+            total_steps=69 if profile == "all" else 48,
+            warnings=[],
+            worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
+        )
+
+    # ── Wave 30 Live Zero-Click Battery-Swap Auto-Restore Watch Daemon ──────
+
+    def _is_job_busy(self) -> bool:
+        with self._lock:
+            if self._active_job_id is None:
+                return False
+            job = self._jobs.get(self._active_job_id)
+            return job is not None and job.status == "running"
+
+    def _sanitize_profile_overrides(self, SPS: Any, raw_cfg: Any) -> dict[str, Any]:
+        if not isinstance(raw_cfg, dict):
+            return {}
+        out: dict[str, Any] = {}
+        for k, v in raw_cfg.items():
+            if k not in SPS.ALLOWED_CONFIG_KEYS:
+                continue
+            if k == "ff60_engine" and v not in SPS.ALLOWED_FF60_ENGINES:
+                mode_v = raw_cfg.get("mode", "multi")
+                out[k] = "gate2g" if mode_v == "multi" else "stock_s35"
+                continue
+            if k == "disabled_modules" and isinstance(v, list):
+                out[k] = [m for m in v if isinstance(m, str) and m in SPS.ALLOWED_MODULE_DISABLE_FLAGS]
+                continue
+            out[k] = v
+        return out
+
+    def _load_or_build_active_profile(self, SPS: Any) -> dict[str, Any]:
+        with self._lock:
+            cached = dict(self._cached_profile) if self._cached_profile else None
+            cooldown = int(max(5, min(3600, round(self._auto_restore_cooldown_sec))))
+        if cached is not None:
+            return cached
+        ppath = self._effective_profile_path(SPS)
+        if ppath.is_file():
+            try:
+                return SPS.load_profile_file(ppath)
+            except Exception:
+                pass
+        return SPS.build_profile(
+            profile_name="studio_hub_active",
+            preset="flagship",
+            cinema_lab_preferences={"auto_restore_on_usb": True, "cooldown_sec": cooldown},
+        )
+
+    def _saved_profile_summary(self, loaded: dict[str, Any] | None) -> dict[str, Any]:
+        if not loaded:
+            return {
+                "present": False,
+                "profile_name": None,
+                "preset": None,
+                "mode": None,
+                "family": None,
+                "ff60_engine": None,
+                "wake_heal": None,
+                "updated_utc": None,
+                "integrity_sha256_short": None,
+            }
+        sc = loaded.get("suite_config") if isinstance(loaded.get("suite_config"), dict) else {}
+        mode = sc.get("mode")
+        pal = bool(sc.get("pal", False))
+        sha = str(loaded.get("integrity_sha256") or "")
+        return {
+            "present": True,
+            "profile_name": loaded.get("profile_name"),
+            "preset": loaded.get("studio_hub_preset"),
+            "mode": mode,
+            "family": "PAL" if pal else "NTSC",
+            "ff60_engine": sc.get("ff60_engine"),
+            "wake_heal": bool(sc.get("wake_heal", False)),
+            "updated_utc": loaded.get("updated_utc"),
+            "integrity_sha256_short": sha[:12] if sha else None,
+        }
+
+    def _make_watch_usb_probe(self, SPS: Any) -> Callable[[], list[Any]]:
+        if self._watch_usb_probe is not None:
+            return lambda: list(self._watch_usb_probe())  # type: ignore[misc]
+
+        def _probe() -> list[Any]:
+            cams, _ = self.usb_detector()
+            out: list[Any] = []
+            for c in cams:
+                mode = "msc_ready" if c.state == "mass_storage" else c.state
+                out.append(
+                    SPS.UsbCameraDevice(
+                        vid=c.vid,
+                        pid=c.pid,
+                        mode=mode,
+                        label=c.label,
+                        device_key=c.masked_id,
+                    )
+                )
+            return out
+
+        return _probe
+
+    def _make_watch_suite_executor(self, SPS: Any) -> Callable[[list[str]], tuple[int, str]]:
+        if self._watch_suite_executor is not None:
+            return self._watch_suite_executor
+        suite_script = self.tools.get("suite_script") or SPS._default_suite_script()
+        base_exec = SPS.make_default_suite_executor(suite_script)
+
+        def _guarded_exec(argv: list[str]) -> tuple[int, str]:
+            if self._is_job_busy():
+                return 16, "Skipped: active Studio Hub job holds mutex."
+            return base_exec(argv)
+
+        return _guarded_exec
+
+    def watch_status_payload(self) -> tuple[int, dict[str, Any]]:
+        SPS = _load_profile_sync_module()
+        with self._lock:
+            cached = dict(self._cached_profile) if self._cached_profile else None
+            cooldown_cfg = self._auto_restore_cooldown_sec
+        if cached is None and SPS is not None:
+            ppath = self._effective_profile_path(SPS)
+            if ppath.is_file():
+                try:
+                    cached = SPS.load_profile_file(ppath)
+                except Exception:
+                    cached = None
+
+        with self._watch_lock:
+            watching = self._watching
+            watcher = self._watcher
+            started_utc = self._watch_started_utc
+            dry_run = self._watch_dry_run
+
+        snap = watcher.status_snapshot() if watcher is not None else None
+        recent_events = list(snap["recent_events"]) if snap else []
+        last_event = recent_events[-1] if recent_events else None
+        last_restore_utc = None
+        for ev in reversed(recent_events):
+            if ev.get("action") == "restored":
+                last_restore_utc = ev.get("timestamp_utc")
+                break
+
+        return HTTPStatus.OK, {
+            "valid": True,
+            "app_version": M.APP_VERSION,
+            "watch_available": SPS is not None,
+            "watching": watching,
+            "state": (snap["state"] if (watching and snap) else "stopped"),
+            "last_event": last_event,
+            "last_restore_utc": last_restore_utc,
+            "restores_count": int(snap["restores_ok"]) if snap else 0,
+            "restores_failed": int(snap["restores_failed"]) if snap else 0,
+            "cooldown_sec": float(snap["cooldown_sec"]) if snap else float(cooldown_cfg),
+            "cooldown_remaining_sec": float(snap["cooldown_remaining_sec"]) if snap else 0.0,
+            "dry_run": dry_run,
+            "started_utc": started_utc,
+            "saved_profile_summary": self._saved_profile_summary(cached),
+            "recent_events": recent_events,
+            "volatile_ram_only": True,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
+
+    def start_watch_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        SPS = _load_profile_sync_module()
+        if SPS is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "SD profile sync module not installed."}
+
+        cooldown = body.get("cooldown_sec", self._auto_restore_cooldown_sec)
+        if isinstance(cooldown, bool) or not isinstance(cooldown, (int, float)) or not math.isfinite(float(cooldown)) or not (0.0 <= float(cooldown) <= 3600.0):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'cooldown_sec' must be between 0 and 3600."}
+
+        settle_sec = body.get("settle_sec", 1.5)
+        if isinstance(settle_sec, bool) or not isinstance(settle_sec, (int, float)) or not math.isfinite(float(settle_sec)) or not (0.0 <= float(settle_sec) <= 30.0):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'settle_sec' must be between 0 and 30."}
+
+        disconnect_sec = body.get("disconnect_debounce_sec", 2.0)
+        if isinstance(disconnect_sec, bool) or not isinstance(disconnect_sec, (int, float)) or not math.isfinite(float(disconnect_sec)) or not (0.0 <= float(disconnect_sec) <= 30.0):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'disconnect_debounce_sec' must be between 0 and 30."}
+
+        dry_run = body.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'dry_run' must be a boolean."}
+
+        # Build & cache profile from supplied config/preset (or preserve existing)
+        preset = str(body.get("preset") or "flagship")
+        if preset not in SPS.STUDIO_HUB_PRESETS and preset != "custom":
+            preset = "custom"
+        profile_name = str(body.get("profile_name") or "studio_hub_active")
+        overrides = self._sanitize_profile_overrides(SPS, body.get("config"))
+        try:
+            prof = SPS.build_profile(
+                profile_name=profile_name,
+                preset=preset,
+                suite_overrides=overrides or None,
+                cinema_lab_preferences={
+                    "auto_restore_on_usb": True,
+                    "cooldown_sec": int(max(5, min(3600, round(float(cooldown))))),
+                },
+            )
+            if self._profile_path is not None:
+                SPS.save_profile_file(self._profile_path, prof)
+        except Exception as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+
+        with self._lock:
+            self._cached_profile = prof
+            self._auto_restore_enabled = True
+            self._auto_restore_cooldown_sec = float(cooldown)
+
+        with self._watch_lock:
+            already_running = self._watching and self._watch_thread is not None and self._watch_thread.is_alive()
+            if already_running and self._watcher is not None:
+                self._watcher.cooldown_sec = float(cooldown)
+                self._watcher.settle_sec = float(settle_sec)
+                self._watcher.disconnect_debounce_sec = float(disconnect_sec)
+                self._watcher.dry_run = dry_run
+                self._watcher.enabled = True
+                self._watch_dry_run = dry_run
+            else:
+                watcher = SPS.AutoRestoreWatcher(
+                    profile_loader=lambda: self._load_or_build_active_profile(SPS),
+                    suite_executor=self._make_watch_suite_executor(SPS),
+                    usb_probe=self._make_watch_usb_probe(SPS),
+                    busy_check=self._is_job_busy,
+                    settle_sec=float(settle_sec),
+                    disconnect_debounce_sec=float(disconnect_sec),
+                    cooldown_sec=float(cooldown),
+                    dry_run=dry_run,
+                    enabled=True,
+                )
+                stop_ev = threading.Event()
+                self._watcher = watcher
+                self._watch_stop_event = stop_ev
+                self._watching = True
+                self._watch_dry_run = dry_run
+                self._watch_started_utc = SPS.utc_now_iso()
+
+                def _watch_loop() -> None:
+                    while not stop_ev.is_set():
+                        try:
+                            watcher.poll_once()
+                        except Exception:
+                            pass
+                        stop_ev.wait(timeout=self._watch_poll_interval)
+
+                t = threading.Thread(target=_watch_loop, name="studio-hub-auto-restore-watch", daemon=True)
+                self._watch_thread = t
+                t.start()
+
+        return self.watch_status_payload()
+
+    def stop_watch_payload(self) -> tuple[int, dict[str, Any]]:
+        with self._watch_lock:
+            self._watching = False
+            stop_ev = self._watch_stop_event
+            watcher = self._watcher
+            thread = self._watch_thread
+            self._watch_thread = None
+            if watcher is not None:
+                watcher.enabled = False
+            stop_ev.set()
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        with self._lock:
+            self._auto_restore_enabled = False
+        return self.watch_status_payload()
+
+    def shutdown(self) -> None:
+        """Cleanly stop background watch daemon and cancel any active job on server exit."""
+        try:
+            self.stop_watch_payload()
+        except Exception:
+            pass
+        with self._lock:
+            active_id = self._active_job_id
+            active_job = self._jobs.get(active_id) if active_id else None
+        if active_job is not None and active_job.status == "running":
+            try:
+                active_job.request_cancel()
+            except Exception:
+                pass
+
     def _effective_profile_path(self, SPS: Any) -> Path:
         if self._profile_path is not None:
             return self._profile_path
@@ -861,9 +1235,7 @@ class StudioHubRuntime:
             if preset not in SPS.STUDIO_HUB_PRESETS and preset != "custom":
                 preset = "custom"
             profile_name = str(body.get("profile_name") or "studio_hub_active")
-            overrides: dict[str, Any] = {}
-            if isinstance(raw_cfg, dict):
-                overrides = {k: v for k, v in raw_cfg.items() if k in SPS.ALLOWED_CONFIG_KEYS}
+            overrides = self._sanitize_profile_overrides(SPS, raw_cfg)
             try:
                 prof = SPS.build_profile(
                     profile_name=profile_name,
@@ -936,6 +1308,11 @@ class StudioHubRuntime:
             exec_argv.remove("--no-wake-heal")
             job.emit_line(
                 "INFO  Target apply_a7cii_suite.py predates --no-wake-heal; continuing without the opt-out flag."
+            )
+        if "--lab-wake-heal" in exec_argv and not M.script_supports_flag(suite_script, "--lab-wake-heal"):
+            exec_argv.remove("--lab-wake-heal")
+            job.emit_line(
+                "INFO  Target apply_a7cii_suite.py predates --lab-wake-heal; continuing without Lab Wake-Heal."
             )
 
         cmd = [sys.executable, "-B", str(suite_script), *exec_argv]
@@ -1187,8 +1564,8 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             self.send_header("Cache-Control", "no-store")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+                "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
             )
 
         def _send_json(self, status: int, payload: Any) -> None:
@@ -1308,6 +1685,11 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
 
             if path in ("/api/auto-restore", "/api/profile/status"):
                 status, data = runtime.profile_status_payload()
+                self._send_json(status, data)
+                return
+
+            if path == "/api/profile/watch/status":
+                status, data = runtime.watch_status_payload()
                 self._send_json(status, data)
                 return
 
@@ -1483,6 +1865,69 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path == "/api/post-bridge/cdng-validate":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "ok": False, "error": err})
+                    return
+                status, data = runtime.post_bridge_cdng_validate_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/post-bridge/cdng-package":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "ok": False, "error": err})
+                    return
+                status, data = runtime.post_bridge_cdng_package_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/setup/check-bodydata":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.setup_check_bodydata_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/setup/run":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.start_setup_run_job(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/profile/watch/start":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.start_watch_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/profile/watch/stop":
+                if not self._check_mutating_auth():
+                    return
+                self._drain_request_body(MAX_JSON_BODY_BYTES)
+                status, data = runtime.stop_watch_payload()
+                self._send_json(status, data)
+                return
+
             if path == "/api/auto-restore":
                 if not self._check_mutating_auth():
                     return
@@ -1579,6 +2024,20 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
     return StudioHubHandler
 
 
+class StudioHubHTTPServer(ThreadingHTTPServer):
+    """Loopback ThreadingHTTPServer that cleanly shuts down the Auto-Restore Watch daemon on close."""
+
+    def __init__(self, server_address: tuple[str, int], handler_cls: type[BaseHTTPRequestHandler], runtime: StudioHubRuntime) -> None:
+        self.hub_runtime = runtime
+        super().__init__(server_address, handler_cls)
+
+    def server_close(self) -> None:
+        try:
+            self.hub_runtime.shutdown()
+        finally:
+            super().server_close()
+
+
 def create_server(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
@@ -1588,7 +2047,7 @@ def create_server(
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("Studio Hub binds exclusively to loopback addresses (127.0.0.1 / localhost).")
     rt = runtime or StudioHubRuntime()
-    httpd = ThreadingHTTPServer((host, port), make_handler(rt))
+    httpd = StudioHubHTTPServer((host, port), make_handler(rt), rt)
     httpd.daemon_threads = True
     return httpd, rt
 

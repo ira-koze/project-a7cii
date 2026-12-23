@@ -12,6 +12,7 @@ Provides:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 import math
 import os
@@ -19,16 +20,31 @@ from pathlib import Path
 import plistlib
 import re
 import shlex
+import stat
 import struct
 import subprocess
 import sys
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "29.0"
+APP_VERSION = "30.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
+
+EXPECTED_BODYDATA_SIZE = 1_139_929_560
+EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
+EXPECTED_HELPERS_TOTAL = 260
+MIN_FLAGSHIP_HELPERS = 169
+LAB_WAKE_HEAL_ENGINES = frozenset({
+    "allfps",
+    "og30p_4k",
+    "scope30p_12b",
+    "og1080_120p",
+    "og1080_hfr",
+    "gate3_pal50",
+})
 
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
@@ -43,6 +59,9 @@ OFFLINE_PASS_RE = re.compile(r"^PASS\s+offline_checks:\s*(.+)")
 SELFTEST_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+STEPS PASSED ONE-SESSION SELFTEST")
 TELEMETRY_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+LEVEL-36 TELEMETRY STEPS PASSED")
 APPLIED_PASS_RE = re.compile(r"^ALL\s+(\d+)\s+STEPS APPLIED CLEANLY")
+SETUP_PLAN_RE = re.compile(r"^Building profile '([^']+)':\s*(\d+)\s+builders\b")
+SETUP_STEP_RE = re.compile(r"^\[\s*(\d+)\s*/\s*(\d+)\s*\]\s+(PASS|FAIL)\s+(\S+)")
+SETUP_DONE_RE = re.compile(r"^BUILD COMPLETE\s*\(([^)]+)\)")
 
 
 @dataclass(frozen=True)
@@ -133,7 +152,7 @@ CATEGORIES: tuple[dict[str, str], ...] = (
     {
         "id": "monitoring_optics",
         "label": "Monitoring & Optics",
-        "subtitle": "11-mode NEON scopes v4.1, 20³ MLUTs, frame guides & focus rack",
+        "subtitle": "11-mode NEON scopes v4.1, Continuity Ghost + Spot IRE, 20³ MLUTs & focus rack",
     },
     {
         "id": "color_stills",
@@ -331,47 +350,70 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         id="og1080_hfr",
         cli_flag="--lab-og1080-hfr",
         label="Lab R&D · 1080p 3:2 Open Gate @ 50p/60p/100p",
-        badge="3:2 HFR · 8.52ms",
+        badge="3:2 HFR · 8.52ms · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="1920x1280 + 2160x1440 Active IBIS 3:2 Open Gate at 50p / 59.94p / 100p PAL (requires Menus-Only).",
+        summary="1920x1280 + 2160x1440 Active IBIS 3:2 Open Gate at 50p / 59.94p / 100p PAL (requires Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=True,
     ),
     Ff60EngineSpec(
         id="og1080_120p",
         cli_flag="--lab-og1080-120p",
         label="Wave 29 · 1080p 3:2 Open Gate @ 119.88p/100p",
-        badge="91.4% FF · +0.487ms · 0 License",
+        badge="91.4% FF · +0.487ms · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="Candidate A4 11-bit 3x3 V-ROI 1920x1280 3:2 Open Gate at 119.88p NTSC & 100p PAL on free XAVC S HD (stock H/V, requires Menus-Only).",
+        summary="Candidate A4 11-bit 3x3 V-ROI 1920x1280 3:2 Open Gate at 119.88p NTSC & 100p PAL on free XAVC S HD (stock H/V, requires Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=True,
     ),
     Ff60EngineSpec(
         id="gate3_pal50",
         cli_flag="--lab-gate3-pal50",
         label="Gate 3 Mode B · PAL 50p 12-Bit 2.40:1",
-        badge="PAL 12-bit · 19.28ms",
+        badge="PAL 12-bit · 19.28ms · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="92.1%-FF unbinned 12-bit 28-block 3840x1600 CinemaScope at PAL 50p (requires PAL + Menus-Only).",
+        summary="92.1%-FF unbinned 12-bit 28-block 3840x1600 CinemaScope at PAL 50p (requires PAL + Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
         pal_only=True,
+        pal_wake_heal_compatible=True,
     ),
     Ff60EngineSpec(
         id="og30p_4k",
         cli_flag="--lab-og30p-4k",
         label="Wave 27 · 4K 3:2 Open Gate @ 29.97p",
-        badge="NTSC · +20.96ms · 0 V-ROI",
+        badge="NTSC · +20.96ms · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="100.00% FF 3840x2560 3:2 Open Gate at NTSC 29.97p (11-bit 8-lane MODE_SEL=0x08, 0 V-ROI, requires Menus-Only).",
+        summary="100.00% FF 3840x2560 3:2 Open Gate at NTSC 29.97p (11-bit 8-lane MODE_SEL=0x08, 0 V-ROI, requires Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
+        ntsc_wake_heal_compatible=True,
     ),
     Ff60EngineSpec(
         id="scope30p_12b",
         cli_flag="--lab-scope30p-12b",
         label="Wave 27 · 12-Bit 4K 2.40:1 @ 29.97p",
-        badge="NTSC 12-bit · +12.23ms",
+        badge="NTSC 12-bit · +12.23ms · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="100.00% FF unbinned 12-bit 7008x2880 -> 3840x1600 CinemaScope at NTSC 29.97p (stock H=500.5 V=4800, requires Menus-Only).",
+        summary="100.00% FF unbinned 12-bit 7008x2880 -> 3840x1600 CinemaScope at NTSC 29.97p (stock H=500.5 V=4800, requires Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
+        ntsc_wake_heal_compatible=True,
+    ),
+    Ff60EngineSpec(
+        id="allfps",
+        cli_flag="--lab-allfps",
+        label="Unified All-FPS Open Gate (24p/30p/60p/120p)",
+        badge="Wave 30 · All-FPS 3:2 OG · Lab Wake-Heal",
+        target_cpu="CP + DSP",
+        summary=(
+            "True 3:2 Open Gate across 24p/25p (4K 12-bit), 29.97p (4K 11-bit), 50p/59.94p (4K FF 8-lane), "
+            "and 100p/119.88p (1080p 3:2 free XAVC S HD) in one live session — switch via Sony's frame rate menu, "
+            "zero reboots (requires Menus-Only, mutually exclusive with other --lab-* CP modes, supports Lab Wake-Heal)."
+        ),
+        requires_mode=("menus-only",),
+        pal_only=False,
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=True,
     ),
 )
 
@@ -543,9 +585,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="2-Group 'Cinema Lab' Top-Level Hub (27 Tools)",
+        label="2-Group 'Cinema Lab' Top-Level Hub (28 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (13 items) and G02 Cinema Lab: Tools (14 items, incl. RAW NR Stack).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (13 items) and G02 Cinema Lab: Tools (15 items, incl. Continuity Ghost + Spot IRE & RAW NR Stack).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~28 KB",
         step_weight=2,
@@ -659,6 +701,21 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         description="Native Sony Aspect Markers, Safety Zone, Guideframe, REC border & free Grid Lines 1..4 in 3:2/2.4:1.",
         hw_tag="AP / L19",
         ram_impact="+1 step · ~8 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="ghost_overlay",
+        cli_flag="--no-ghost-overlay",
+        category="monitoring_optics",
+        label="Continuity Ghost / Onion-Skin & Spot IRE Meter",
+        short_label="Continuity Ghost + IRE",
+        description=(
+            "In-camera ARM64 NEON Continuity Ghost (Onion Skin 30%/50%, Split-Wipe 50/50, Edge-Diff alignment) "
+            "& Live Center Spot IRE / S-Log3 Stop Meter (ghost_overlay_c2_v1, G02 #15, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~34 KB",
+        open_gate_only=False,
         step_weight=1,
     ),
     # --- Color & Stills ---
@@ -784,11 +841,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="raw_stack",
         cli_flag="--no-raw-stack",
         category="color_stills",
-        label="14-Bit Multi-Frame RAW NR -> Adobe DNG 1.4",
-        short_label="14-Bit RAW NR DNG",
+        label="14-Bit Multi-Frame RAW NR + CinemaDNG 1.4 Seq",
+        short_label="14-Bit RAW NR & CDNG",
         description=(
             "In-camera ARM64 NEON 14-bit Bayer RAW stacker (4/8/16-frame tripod + handheld 8f block-align) "
-            "emitting linear 14-bit Adobe DNG 1.4 (+6/+9/+12 dB SNR, raw_stack_c2_v1, 0 B cave, 0 NVRAM)."
+            "& CinemaDNG 1.4 sequence writer (/DCIM/104CDNG/, 31 DNG tags, SMPTE BCD TC, raw_stack_c2_v1, 0 B cave, 0 NVRAM)."
         ),
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~33 KB",
@@ -917,7 +974,7 @@ class SuiteConfig:
 
 
 def _wake_heal_pool_matches(cfg: SuiteConfig) -> bool:
-    """Return True when apply_a7cii_suite.py would auto-bind Wake-Heal unless --no-wake-heal is passed."""
+    """Return True when apply_a7cii_suite.py would auto-bind Flagship Wake-Heal unless --no-wake-heal is passed."""
     if cfg.mode != "multi":
         return False
     for req_key in ("xpan", "dsq", "focusmap_og", "cineei"):
@@ -927,13 +984,49 @@ def _wake_heal_pool_matches(cfg: SuiteConfig) -> bool:
     return (family == "NTSC" and cfg.ff60_engine == "gate2g") or (family == "PAL" and cfg.ff60_engine == "gate1")
 
 
+def _lab_wake_heal_eligible(cfg: SuiteConfig) -> bool:
+    """Return True when Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1) is supported."""
+    if cfg.mode != "menus-only" or cfg.ff60_engine not in LAB_WAKE_HEAL_ENGINES:
+        return False
+    if "xpan" in cfg.disabled_modules or cfg.af_spot:
+        return False
+    family = cfg.effective_family()
+    if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+        return False
+    if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
+        return False
+    return True
+
+
 def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
-    """Return exact Suspend-to-RAM CP Wake-Heal eligibility & prerequisite gaps."""
+    """Return exact Suspend-to-RAM CP Wake-Heal eligibility (Flagship pool OR Wave 30 Lab Wake-Heal)."""
     family = cfg.effective_family()
     missing: list[str] = []
 
+    if cfg.mode == "menus-only" and cfg.ff60_engine in LAB_WAKE_HEAL_ENGINES:
+        eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
+        if "xpan" in cfg.disabled_modules:
+            missing.append("Requires 'XPAN + Pro HUD' enabled")
+        if cfg.af_spot:
+            missing.append("Incompatible with opt-in Custom Spot AF (--af-spot) on CP RX cave 0x00C2FD98")
+        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+            missing.append(f"{eng.label} targets NTSC 29.97p")
+        if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
+            missing.append(f"{eng.label} requires PAL region")
+        return {
+            "eligible": len(missing) == 0,
+            "pool_matches": False,
+            "is_lab_wake_heal": True,
+            "enabled": bool(cfg.wake_heal),
+            "active": bool(cfg.wake_heal and len(missing) == 0),
+            "family": family,
+            "pool_design": "cp_wake_heal_lab_c2_v1",
+            "pool_label": f"Universal Lab Wake-Heal ({eng.label})",
+            "missing_prerequisites": missing,
+        }
+
     if cfg.mode != "multi":
-        missing.append("Requires Capture Mode = 6-Mode Live Open Gate (--mode multi)")
+        missing.append("Requires Capture Mode = 6-Mode Live Open Gate (--mode multi) or a Wave 30 Lab Silicon Mode")
     for req_key, req_name in (
         ("xpan", "XPAN + Pro HUD"),
         ("dsq", "Anamorphic De-Squeeze"),
@@ -959,6 +1052,7 @@ def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
     return {
         "eligible": len(missing) == 0,
         "pool_matches": _wake_heal_pool_matches(cfg),
+        "is_lab_wake_heal": False,
         "enabled": bool(cfg.wake_heal),
         "active": bool(cfg.wake_heal and len(missing) == 0),
         "family": family,
@@ -1131,6 +1225,11 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         warnings.append(
             "Set Movie -> Proxy Recording = Off before recording Wave 27 29.97p Open Gate / 12-bit CinemaScope Lab modes."
         )
+    if cfg.ff60_engine == "allfps":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Wave 30 Unified All-FPS Open Gate "
+            "(24p/25p + 29.97p + 50p/59.94p 4K 3:2 + 100p/119.88p 1080p 3:2 in one live session; 0 commercial licenses)."
+        )
     if cfg.mode == "multi" and cfg.ff60_engine == "gate2g":
         warnings.append(
             "Gate 2G v2 starts Default-OFF (safe stock S35) until toggled ON inside Camera Menu > Cinema Lab > FF 4K 60p."
@@ -1155,13 +1254,16 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 "opens a second encoder channel that conflicts on menu exit."
             ),
         })
-    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b"):
+    elif cfg.ff60_engine in (
+        "allfps", "highfps_scope", "pal50_ff", "gate3_pal50",
+        "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b",
+    ):
         hints.append({
             "id": "proxy_off_highfps",
             "severity": "warning",
             "title": "Set Movie → Proxy Recording = Off",
             "detail": (
-                "Turn Proxy Recording Off in the camera Movie menu before recording high-FPS Open Gate or CinemaScope Lab modes."
+                "Turn Proxy Recording Off in the camera Movie menu before recording Unified All-FPS or high-FPS Open Gate / CinemaScope Lab modes."
             ),
         })
 
@@ -1195,13 +1297,22 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
         })
 
     # Wake-Heal active reminder
-    if cfg.wake_heal and wake_heal_eligibility(cfg)["eligible"]:
-        hints.append({
-            "id": "wake_heal_active",
-            "severity": "info",
-            "title": "Wake-Heal active · Proven (911 ms) · 0 permanent writes",
-            "detail": "Modules restore automatically in Stills mode after sleep or power switch; pull the battery for 10s anytime to reset.",
-        })
+    elig = wake_heal_eligibility(cfg)
+    if cfg.wake_heal and elig["eligible"]:
+        if elig.get("is_lab_wake_heal"):
+            hints.append({
+                "id": "wake_heal_active",
+                "severity": "info",
+                "title": "Lab Wake-Heal active · 0 permanent writes",
+                "detail": "Universal Lab CP snapshot restores automatically after sleep or power switch; pull the battery for 10s anytime to reset.",
+            })
+        else:
+            hints.append({
+                "id": "wake_heal_active",
+                "severity": "info",
+                "title": "Wake-Heal active · Proven (911 ms) · 0 permanent writes",
+                "detail": "Modules restore automatically in Stills mode after sleep or power switch; pull the battery for 10s anytime to reset.",
+            })
 
     return hints
 
@@ -1284,6 +1395,16 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         elif cfg.ff60_engine == "scope30p_12b":
             add(16, "scope30p_12b_cp_c2_v1", "CP", "sensor_video", "Wave 27 12-Bit 4K 2.40:1 CinemaScope @ 29.97p cpapp (+12.23ms)")
             add(19, "scope30p_12b_file_c2_v1", "DSP", "sensor_video", "Wave 27 12-Bit 4K 2.40:1 3840x1600 @ 29.97p Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "allfps":
+            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 3:2 Raw Write Buffer Allocation (12-bit 24p/25p)")
+            add(16, "og_allfps_cp_c2_v1", "CP", "sensor_video", "Wave 30 Unified All-FPS Open Gate cpapp (24p/25p + 30p + 50p/60p + 100p/120p)")
+            add(19, "og_allfps_file_c2_v1", "DSP", "sensor_video", "Wave 30 Unified All-FPS Open Gate Encoder + MP4 (3840x2560 & 1920x1280)")
             if "play2560" not in cfg.disabled_modules:
                 add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
                 add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
@@ -1433,11 +1554,19 @@ def _append_cinema_lab_tail(
         raw.append((37, "frame_guides_c2_v1", "NEON", "monitoring_optics", "12 Dual-Aspect Frame Guides + 23 Composition Grids"))
     if "scopes" not in d:
         raw.append((37, "scope_osd_c2_v1", "NEON", "monitoring_optics", "11-Mode ARM64 NEON Cinema Scopes OSD v4.1 (3-IPC Persistent DMM scope_dmm_yield, EL Zone + Astro)"))
+    elig = wake_heal_eligibility(cfg)
     if "xpan" not in d:
         raw.append((16, "xpan_cp_c2_v1", "CP", "color_stills", "XPAN 65:24 & 2.35:1 Pano Crop cpapp Stills Engine"))
-        elig = wake_heal_eligibility(cfg)
         if cfg.wake_heal and elig["eligible"]:
-            if family == "NTSC":
+            if elig.get("is_lab_wake_heal"):
+                raw.append((
+                    37,
+                    "cp_wake_heal_lab_c2_v1",
+                    "AP+CP",
+                    "ergonomics",
+                    "Wave 30 Universal Lab Suspend-to-RAM CP Wake-Heal (0 NAND writes)",
+                ))
+            elif family == "NTSC":
                 raw.append((
                     37,
                     "cp_wake_heal_c2_v1",
@@ -1494,8 +1623,10 @@ def _append_cinema_lab_tail(
         raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 28 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Menu-Safe)"))
     if "raw_stack" not in d:
         raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (/DCIM/104CDNG/, 31 DNG tags)"))
+    if "ghost_overlay" not in d:
+        raw.append((37, "ghost_overlay_c2_v1", "NEON", "monitoring_optics", "Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 #15)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 13 Video + G02 14 Tools = 27)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 13 Video + G02 15 Tools = 28)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1539,7 +1670,10 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
                 if not (
-                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b")
+                    cfg.ff60_engine in (
+                        "allfps", "highfps_scope", "scope120p", "og1080_hfr",
+                        "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b",
+                    )
                     and mod.key in ("play2560", "play_cinema")
                 ):
                     continue
@@ -1554,10 +1688,11 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
         if cfg.bt_mic:
             argv.append("--bt-mic")
 
-    # Wave 24 contract: apply_a7cii_suite.py enables Wake-Heal by default on eligible
-    # NTSC Gate 2G / PAL Gate 1 Flagship profiles and opts out via --no-wake-heal.
-    if include_wake_heal_flag and _wake_heal_pool_matches(cfg) and not cfg.wake_heal:
-        argv.append("--no-wake-heal")
+    # Wave 24/30 harmonized contract: BOTH Flagship pools AND the 6 Wave 30 Lab Silicon modes
+    # auto-bind Wake-Heal / Universal Lab Wake-Heal by default (opt-out via --no-wake-heal).
+    if include_wake_heal_flag:
+        if (_wake_heal_pool_matches(cfg) or _lab_wake_heal_eligible(cfg)) and not cfg.wake_heal:
+            argv.append("--no-wake-heal")
 
     if cfg.clear_result:
         argv.extend(["--clear-result", cfg.clear_result.lower()])
@@ -1594,12 +1729,15 @@ def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
 
     ps_joined = " ".join(argv)
     sh_joined = " ".join(shlex.quote(tok) for tok in argv)
+    wake_flag: str | None = None
+    if (_wake_heal_pool_matches(cfg) or _lab_wake_heal_eligible(cfg)) and not cfg.wake_heal:
+        wake_flag = "--no-wake-heal"
     return {
         "action": action,
         "argv": argv,
         "powershell": f"python -B tools/apply_a7cii_suite.py {ps_joined}",
         "posix": f"python3 -B tools/apply_a7cii_suite.py {sh_joined}",
-        "wake_heal_flag": "--no-wake-heal" if (_wake_heal_pool_matches(cfg) and not cfg.wake_heal) else None,
+        "wake_heal_flag": wake_flag,
     }
 
 
@@ -1744,7 +1882,21 @@ def parse_progress_line(line: str) -> ProgressUpdate | None:
         if m:
             n = int(m.group(1))
             return ProgressUpdate(step=n, total_steps=n, label=stripped, phase="done")
-    if stripped.startswith(("STOPPED", "STOP:", "FAIL ")):
+    m = SETUP_PLAN_RE.match(stripped)
+    if m:
+        return ProgressUpdate(step=0, total_steps=int(m.group(2)), label=stripped, phase="plan")
+    m = SETUP_STEP_RE.match(stripped)
+    if m:
+        return ProgressUpdate(
+            step=int(m.group(1)),
+            total_steps=int(m.group(2)),
+            label=f"[{m.group(1)}/{m.group(2)}] {m.group(3)} {m.group(4)}",
+            phase="error" if m.group(3) == "FAIL" else "live",
+        )
+    m = SETUP_DONE_RE.match(stripped)
+    if m:
+        return ProgressUpdate(label=stripped, phase="done")
+    if stripped.startswith(("STOPPED", "STOP:", "FAIL ", "BUILD FAILED")):
         return ProgressUpdate(label=stripped, phase="error")
     return None
 
@@ -2347,23 +2499,128 @@ def inspect_workspace_readiness(
     )
     has_venv = venv_py.is_file()
 
-    min_flagship_helpers = 166
+    min_flagship_helpers = MIN_FLAGSHIP_HELPERS
+    helpers_expected = EXPECTED_HELPERS_TOTAL
     ready = bool(upstream_root and patches_ok and so_present >= min_flagship_helpers)
+    needs_setup = not ready
     py_cmd = "python" if os.name == "nt" else "python3"
 
     return {
         "ready": ready,
+        "needs_setup": needs_setup,
         "setup_script_available": bool(setup_script and setup_script.is_file()),
         "upstream_present": upstream_root is not None,
         "runtime_patches_ok": patches_ok,
         "firmware_unpacked": fw_ok,
         "local_venv_present": has_venv,
         "helpers_built": so_present,
+        "helpers_expected": helpers_expected,
+        "helpers_min_flagship": min_flagship_helpers,
+        "expected_bodydata_size": EXPECTED_BODYDATA_SIZE,
+        "expected_bodydata_sha256": EXPECTED_BODYDATA_SHA256,
         "local_pins_present": local_pins_ok,
         "recommended_profile": profile,
         "cli_install_deps": f"{py_cmd} -B tools/setup_workspace.py --install-deps",
         "cli_bootstrap": f"{py_cmd} -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT --profile {profile} --jobs 4",
         "cli_check": f"{py_cmd} -B tools/setup_workspace.py --check --profile {profile}",
+    }
+
+
+def resolve_safe_bodydata_path(raw_path: str) -> Path:
+    """Strictly validate a local BODYDATA.DAT file path (rejects traversal, NULs, symlinks, non-files)."""
+    if not isinstance(raw_path, str):
+        raise ValueError("Field 'path' must be a string.")
+    cleaned = raw_path.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned or "\x00" in cleaned:
+        raise ValueError("BODYDATA.DAT path is empty or contains invalid NUL characters.")
+    segments = re.split(r"[\\/]+", cleaned)
+    if ".." in segments:
+        raise ValueError("Path traversal ('..') is forbidden in BODYDATA.DAT path.")
+    p = Path(cleaned).expanduser()
+    if not p.exists():
+        raise FileNotFoundError(f"File not found: {p.name or 'BODYDATA.DAT'}")
+    if p.is_symlink():
+        raise ValueError(f"Symlink file rejected for BODYDATA.DAT: {p.name}")
+    # Reject symlinked immediate parent directories (allowing macOS /private system aliases)
+    parent = p.parent
+    if parent.is_symlink():
+        try:
+            pres = str(parent.resolve(strict=True))
+        except OSError:
+            pres = ""
+        if not pres.startswith("/private/"):
+            raise ValueError("Symlinked directory rejected for BODYDATA.DAT.")
+    resolved = p.resolve(strict=True)
+    st = resolved.stat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"BODYDATA.DAT must be a regular file: {resolved.name}")
+    return resolved
+
+
+def validate_bodydata_file(
+    raw_path: str,
+    *,
+    verify_sha256: bool = False,
+    max_hash_bytes: int = 2 * 1024 * 1024 * 1024,
+    timeout_sec: float = 45.0,
+) -> tuple[Path, dict[str, Any]]:
+    """Validate local BODYDATA.DAT size (1,139,929,560 B) and optionally stream SHA-256 without hanging.
+
+    Never echoes full host paths in the returned JSON-safe metadata dictionary.
+    """
+    resolved = resolve_safe_bodydata_path(raw_path)
+    size_bytes = resolved.stat().st_size
+    size_match = size_bytes == EXPECTED_BODYDATA_SIZE
+
+    sha256_hex: str | None = None
+    sha256_checked = False
+    sha256_match: bool | None = None
+
+    if verify_sha256:
+        if size_bytes > max_hash_bytes:
+            raise ValueError(f"File exceeds {max_hash_bytes:,} byte safety cap for SHA-256 verification.")
+        h = hashlib.sha256()
+        deadline = time.monotonic() + max(1.0, float(timeout_sec))
+        with resolved.open("rb") as fh:
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("SHA-256 verification timed out before completing.")
+                chunk = fh.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+        sha256_hex = h.hexdigest().lower()
+        sha256_checked = True
+        sha256_match = sha256_hex == EXPECTED_BODYDATA_SHA256
+
+    ready_to_build = bool(size_match and (sha256_match is not False))
+    if size_match and sha256_match is True:
+        msg = "Verified official Sony ILCE-7CM2 Ver. 2.01 BODYDATA.DAT (size & SHA-256 exact match)."
+    elif size_match and not sha256_checked:
+        msg = "Exact Ver. 2.01 file size matched (1,139,929,560 B). Ready to build offline (SHA-256 verified during unpack)."
+    elif sha256_checked and sha256_match is False:
+        msg = "SHA-256 mismatch — ensure you selected Sony ILCE-7CM2 (a7C II) Firmware Ver. 2.01 BODYDATA.DAT."
+    else:
+        msg = (
+            f"Unexpected file size ({size_bytes:,} B; expected {EXPECTED_BODYDATA_SIZE:,} B for "
+            f"Sony ILCE-7CM2 Ver. 2.01 BODYDATA.DAT)."
+        )
+
+    return resolved, {
+        "valid": True,
+        "exists": True,
+        "filename": resolved.name,
+        "size_bytes": size_bytes,
+        "expected_size_bytes": EXPECTED_BODYDATA_SIZE,
+        "size_match": size_match,
+        "expected_sha256": EXPECTED_BODYDATA_SHA256,
+        "sha256": sha256_hex,
+        "sha256_checked": sha256_checked,
+        "sha256_match": sha256_match,
+        "ready_to_build": ready_to_build,
+        "message": msg,
     }
 
 
