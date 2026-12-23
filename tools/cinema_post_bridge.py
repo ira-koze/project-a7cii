@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cinema_post_bridge.py — Wave 28 Camera-to-Timeline Post-Production Bridge (v28.0)
+cinema_post_bridge.py — Wave 31 Camera-to-Timeline Post-Production Bridge (v31.0)
                         (Pure Python 3.10+ standard library — zero external dependencies!)
 
 Read-only scanner & NLE metadata bridge for Sony ILCE-7CM2 (a7C II) Cinema Lab workflows.
@@ -9,7 +9,8 @@ Scans camera SD cards (`/PRIVATE/CINEMALAB/*_SLATE.JSON` + `/PRIVATE/M4ROOT/CLIP
   1. DaVinci Resolve Clip Metadata `.csv` (RFC 4180 quoted, complete optics/thermal/PAR/MLUT fields)
   2. Avid / DaVinci Resolve `.ale` (Avid Log Exchange: Heading / Column / Data tab-delimited)
   3. CMX 3600 `.edl` timeline & Digital Slate clap sync marker sheet (23.976/24/25/29.97/50/59.94 fps)
-  4. Gyroflow Open Gate & Anamorphic Readiness Report (`.json` + human summary)
+  4. Apple Final Cut Pro `.fcpxml` v1.10 timeline with Open Gate/6K CinemaScope formats & SLATE markers
+  5. Gyroflow Open Gate & Anamorphic Readiness Report (`.json` + human summary)
 
 Security guarantees:
   - Strictly read-only on camera SD cards (never mutates M4ROOT, DATABASE.BIN, or CINEMALAB).
@@ -50,6 +51,7 @@ RASTER_PROFILES: dict[tuple[int, int], tuple[str, float, str]] = {
     (2160, 1440): ("1440p 3:2 Open Gate EIS",  1.500, "full_frame_3_2_eis"),
     (6912, 2880): ("6.9K 2.40:1 Anamorphic",   2.400, "full_frame_3_2_squeezed_1_6x"),
     (5760, 4224): ("5.7K 4:3 Anamorphic",      1.364, "full_frame_4_3_par_1_10"),
+    (5760, 2400): ("6K 2.40:1 CinemaScope",    2.400, "cinemascope_2_40"),
     (3840, 1600): ("4K 2.40:1 CinemaScope",    2.400, "cinemascope_2_40"),
     (3504, 1460): ("3.5K 2.40:1 120p Scope",   2.400, "cinemascope_2_40"),
     (3840, 2160): ("4K 16:9 UHD",              1.778, "standard_16_9"),
@@ -1086,6 +1088,235 @@ def export_cmx3600_edl(
     return "\n".join(lines)
 
 
+_FCPXML_FRAME_DURATIONS: dict[str, tuple[int, int]] = {
+    "23.976": (1001, 24000),
+    "23.98":  (1001, 24000),
+    "24":     (1,    24),
+    "25":     (1,    25),
+    "29.97":  (1001, 30000),
+    "30":     (1,    30),
+    "50":     (1,    50),
+    "59.94":  (1001, 60000),
+    "60":     (1,    60),
+}
+
+
+def _fcpxml_frame_duration(fps: float | str) -> tuple[int, int]:
+    """Return exact FCPXML rational frameDuration (num, den) for a clip FPS."""
+    _, _, _, lbl = normalize_fps(fps)
+    return _FCPXML_FRAME_DURATIONS.get(lbl, (1001, 24000))
+
+
+def _fcpxml_rational_time(frames: int, fd_num: int, fd_den: int) -> str:
+    """Format an exact frame-aligned FCPXML rational time string (e.g. '1001/24000s', '0s')."""
+    f = max(0, int(frames))
+    if f == 0:
+        return "0s"
+    num = f * fd_num
+    if num % fd_den == 0:
+        return f"{num // fd_den}s"
+    return f"{num}/{fd_den}s"
+
+
+def export_fcpxml(
+    clips: Sequence[ClipMetadata],
+    project_name: str = "Project_a7CII_Reel",
+) -> str:
+    """Export valid Final Cut Pro XML v1.10 (`<fcpxml version="1.10">`) timeline.
+
+    Includes:
+      - `<resources>` `<format>` specs for Open Gate (3840x2560, 5760x3840), 6K CinemaScope
+        (5760x2400), Anamorphic PAR, and exact rational frameDuration (`1001/24000s`, `1001/30000s`, `1/25s`).
+      - `<asset>` entries with source start TC, duration, audio specs & card-relative media-rep (0 host paths / 0 PII).
+      - `<spine>` `<asset-clip>` timeline assembly + `<marker>` annotations from SLATE.JSON (`scene`/`take`/`lens`/`lut`).
+    """
+    safe_proj = re.sub(r"[^A-Za-z0-9_ .-]+", "_", str(project_name or "").strip()).strip()[:64] or "Project_a7CII_Reel"
+    root = ET.Element("fcpxml", {"version": "1.10"})
+    resources = ET.SubElement(root, "resources")
+
+    first = clips[0] if clips else None
+    seq_fps = first.fps if first else 23.976
+    seq_fd_num, seq_fd_den = _fcpxml_frame_duration(seq_fps)
+    seq_tc_format = "DF" if (first and first.drop_frame) else "NDF"
+    seq_tb = normalize_fps(seq_fps)[1]
+    # Standard 01:00:00:00 timeline start
+    seq_tc_start_frames = 3600 * seq_tb
+    seq_tc_start = _fcpxml_rational_time(seq_tc_start_frames, seq_fd_num, seq_fd_den)
+
+    format_ids: dict[tuple[int, int, str, str], str] = {}
+    res_counter = 1
+
+    def _ensure_format(width: int, height: int, fps_val: float | str, par: float) -> str:
+        nonlocal res_counter
+        _, _, _, fps_lbl = normalize_fps(fps_val)
+        par_key = f"{par:.2f}"
+        key = (int(width), int(height), fps_lbl, par_key)
+        if key in format_ids:
+            return format_ids[key]
+        fid = f"r{res_counter}"
+        res_counter += 1
+        fd_n, fd_d = _fcpxml_frame_duration(fps_lbl)
+        par_suffix = f"_PAR{par_key}x" if abs(par - 1.0) > 0.01 else ""
+        attrs = {
+            "id": fid,
+            "name": f"FFVideoFormat{int(width)}x{int(height)}p{fps_lbl}{par_suffix}",
+            "frameDuration": f"{fd_n}/{fd_d}s",
+            "width": str(int(width)),
+            "height": str(int(height)),
+            "colorSpace": "1-1-1 (Rec. 709)",
+        }
+        if abs(par - 1.0) > 0.01:
+            attrs["pixelAspectRatio"] = par_key
+        ET.SubElement(resources, "format", attrs)
+        format_ids[key] = fid
+        return fid
+
+    if first:
+        seq_fmt_id = _ensure_format(first.width, first.height, first.fps_label, first.anamorphic_par)
+    else:
+        seq_fmt_id = _ensure_format(3840, 2560, "23.976", 1.0)
+
+    asset_entries: list[tuple[ClipMetadata, str, str, int, int, int, int]] = []
+    for c in clips:
+        fmt_id = _ensure_format(c.width, c.height, c.fps_label, c.anamorphic_par)
+        aid = f"r{res_counter}"
+        res_counter += 1
+        fd_n, fd_d = _fcpxml_frame_duration(c.fps_label)
+        try:
+            start_frames = tc_to_frames(c.start_tc, fps=c.fps_label, drop_frame=c.drop_frame)
+        except ValueError:
+            start_frames = 0
+        dur_frames = max(1, int(c.duration_frames))
+        src_start = _fcpxml_rational_time(start_frames, fd_n, fd_d)
+        dur_str = _fcpxml_rational_time(dur_frames, fd_n, fd_d)
+        safe_fname = Path(c.file_name).name or f"{_sanitize_stem(c.clip_stem)}.MP4"
+        asset_el = ET.SubElement(
+            resources,
+            "asset",
+            {
+                "id": aid,
+                "name": _sanitize_flat_text(safe_fname),
+                "uid": f"A7CII_{_sanitize_stem(c.reel, 'A001')}_{_sanitize_stem(c.clip_stem, 'CLIP')}",
+                "start": src_start,
+                "duration": dur_str,
+                "hasVideo": "1",
+                "format": fmt_id,
+                "hasAudio": "1",
+                "audioSources": "1",
+                "audioChannels": str(max(1, min(8, int(c.audio_channels or 2)))),
+                "audioRate": "48000",
+            },
+        )
+        ET.SubElement(
+            asset_el,
+            "media-rep",
+            {
+                "kind": "original-media",
+                "src": f"file:///PRIVATE/M4ROOT/CLIP/{safe_fname}",
+            },
+        )
+        asset_entries.append((c, aid, fmt_id, start_frames, dur_frames, fd_n, fd_d))
+
+    total_seq_frames = sum(max(1, int(c.duration_frames)) for c in clips)
+    total_dur_str = _fcpxml_rational_time(total_seq_frames, seq_fd_num, seq_fd_den)
+
+    lib_el = ET.SubElement(root, "library")
+    event_el = ET.SubElement(lib_el, "event", {"name": f"{safe_proj}_Event"})
+    proj_el = ET.SubElement(event_el, "project", {"name": safe_proj})
+    seq_el = ET.SubElement(
+        proj_el,
+        "sequence",
+        {
+            "format": seq_fmt_id,
+            "duration": total_dur_str,
+            "tcStart": seq_tc_start,
+            "tcFormat": seq_tc_format,
+            "audioLayout": "stereo",
+            "audioRate": "48k",
+        },
+    )
+    spine_el = ET.SubElement(seq_el, "spine")
+
+    offset_frames = seq_tc_start_frames
+    for c, aid, fmt_id, start_frames, dur_frames, fd_n, fd_d in asset_entries:
+        offset_str = _fcpxml_rational_time(offset_frames, seq_fd_num, seq_fd_den)
+        src_start = _fcpxml_rational_time(start_frames, fd_n, fd_d)
+        dur_str = _fcpxml_rational_time(dur_frames, fd_n, fd_d)
+        clip_el = ET.SubElement(
+            spine_el,
+            "asset-clip",
+            {
+                "ref": aid,
+                "offset": offset_str,
+                "name": _sanitize_flat_text(c.clip_stem),
+                "start": src_start,
+                "duration": dur_str,
+                "format": fmt_id,
+                "tcFormat": "DF" if c.drop_frame else "NDF",
+            },
+        )
+
+        # Build rich SLATE.JSON marker annotation (scene / take / lens / lut)
+        lens_txt = c.lens_model or (f"{c.focal_mm}mm" if c.focal_mm > 0 else "Unknown")
+        if c.lens_model and c.focal_mm > 0 and f"{c.focal_mm}mm" not in c.lens_model:
+            lens_txt = f"{c.lens_model} ({c.focal_mm}mm)"
+        lut_txt = c.film_roll_mlut or "Stock"
+        scene_txt = c.scene or "-"
+        take_txt = c.take or "-"
+        clap_off = max(0, min(int(c.clap_offset_frames or 0), max(0, dur_frames - 1)))
+        marker_start = _fcpxml_rational_time(start_frames + clap_off, fd_n, fd_d)
+        marker_dur = f"{fd_n}/{fd_d}s"
+        marker_val = f"Scene {scene_txt} Take {take_txt} | Lens: {lens_txt} | LUT: {lut_txt}"
+
+        note_parts = [
+            f"{c.width}x{c.height} {c.aspect_mode}",
+            f"PAR {c.anamorphic_par:.2f}x",
+        ]
+        if c.aperture:
+            note_parts.append(c.aperture)
+        if c.shutter:
+            note_parts.append(c.shutter)
+        if c.iso > 0:
+            note_parts.append(f"ISO {c.iso}")
+        if c.wb_k > 0:
+            note_parts.append(f"{c.wb_k}K")
+        if c.beep_sync:
+            note_parts.append(f"1kHz Beep Sync (+{clap_off}f)")
+        if c.comments:
+            note_parts.append(_sanitize_flat_text(c.comments))
+
+        ET.SubElement(
+            clip_el,
+            "marker",
+            {
+                "start": marker_start,
+                "duration": marker_dur,
+                "value": _sanitize_flat_text(marker_val),
+                "note": _sanitize_flat_text(" | ".join(note_parts)),
+            },
+        )
+
+        meta_el = ET.SubElement(clip_el, "metadata")
+        md_pairs = [
+            ("com.apple.proapps.studio.reel", _sanitize_flat_text(c.reel)),
+            ("com.apple.proapps.studio.scene", _sanitize_flat_text(scene_txt)),
+            ("com.apple.proapps.studio.take", _sanitize_flat_text(take_txt)),
+            ("com.apple.proapps.studio.cameraName", _sanitize_flat_text(c.camera_model)),
+            ("com.apple.proapps.studio.cameraAngle", _sanitize_flat_text(c.camera_id)),
+            ("com.projecta7cii.aspectMode", _sanitize_flat_text(c.aspect_mode)),
+            ("com.projecta7cii.anamorphicPAR", f"{c.anamorphic_par:.2f}"),
+            ("com.projecta7cii.lens", _sanitize_flat_text(lens_txt)),
+            ("com.projecta7cii.lut", _sanitize_flat_text(lut_txt)),
+        ]
+        for mk, mv in md_pairs:
+            ET.SubElement(meta_el, "md", {"key": mk, "value": mv})
+
+        offset_frames += dur_frames
+
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
+
+
 def build_gyroflow_report(clips: Sequence[ClipMetadata]) -> dict[str, Any]:
     """Build structured Gyroflow Open Gate & Anamorphic Readiness Report."""
     counts = {"READY": 0, "CHECK_MP4_RTMD": 0, "MISSING_GYRO": 0}
@@ -1187,11 +1418,12 @@ def main(argv: list[str] | None = None) -> int:
     (args.out_dir / f"{stem}_resolve.csv").write_text(export_resolve_csv(clips), encoding="utf-8", newline="\n")
     (args.out_dir / f"{stem}.ale").write_text(export_avid_ale(clips, default_fps=args.fps), encoding="utf-8", newline="\n")
     (args.out_dir / f"{stem}.edl").write_text(export_cmx3600_edl(clips, title=stem), encoding="utf-8", newline="\n")
+    (args.out_dir / f"{stem}.fcpxml").write_text(export_fcpxml(clips, project_name=stem), encoding="utf-8", newline="\n")
     gf = build_gyroflow_report(clips)
     (args.out_dir / f"{stem}_gyroflow.json").write_text(json.dumps(gf, indent=2) + "\n", encoding="utf-8", newline="\n")
     (args.out_dir / f"{stem}_gyroflow.txt").write_text(format_gyroflow_summary(gf), encoding="utf-8", newline="\n")
 
-    print(f"Exported {len(clips)} clip(s) to {args.out_dir} (CSV, ALE, EDL, Gyroflow JSON + TXT).")
+    print(f"Exported {len(clips)} clip(s) to {args.out_dir} (CSV, ALE, EDL, FCPXML, Gyroflow JSON + TXT).")
     for w in warnings:
         print(f"  WARN: {w}")
     return 0

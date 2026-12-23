@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v30.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v31.0 Client (Calm 5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -12,6 +12,7 @@
 
   const LAB_WAKE_HEAL_ENGINES = new Set([
     "allfps",
+    "og6k30p_scope",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -24,22 +25,22 @@
       id: "flagship",
       label: "Cinema Flagship",
       recommended: true,
-      desc: "6-Mode Open Gate, FF 4K 60p, Continuity Ghost + Spot IRE, CinemaDNG 1.4 Seq, Spectral MLUT v4 & Scopes v4.1.",
-      pill: "37 modules",
+      desc: "6-Mode Open Gate, FF 4K 60p, Pro Audio + LTC, Vitals & CinemaDNG.",
+      pill: "41 modules",
     },
     {
       id: "menus_only",
       label: "Menus & Film Tools",
       recommended: false,
-      desc: "Stock 16:9 video with Shutter Angle, Cine EI, Continuity Ghost + Spot IRE, CinemaDNG 1.4, Scopes & Film Rolls.",
-      pill: "34 modules",
+      desc: "Stock 16:9 with Shutter Angle, Cine EI, Scopes, Pro Audio & Vitals.",
+      pill: "36 modules",
     },
     {
       id: "lab_silicon",
-      label: "All-FPS Open Gate Lab",
+      label: "All-FPS Open Gate",
       recommended: false,
-      desc: "Unified 24p/30p/60p/120p 3:2 Open Gate (--lab-allfps) with Universal Lab Wake-Heal & 0 menu leaks.",
-      pill: "46 steps",
+      desc: "Unified 24p/30p/60p/120p 3:2 Open Gate + Lab Wake-Heal.",
+      pill: "49 steps",
     },
   ];
 
@@ -74,6 +75,8 @@
       tune_grain: false,
       imola_master: false,
       bt_mic: false,
+      unlock_lang: false,
+      force_english: false,
       disabled_modules: [],
     },
     lastPlan: null,
@@ -154,6 +157,8 @@
       tune_grain: Boolean(state.config.tune_grain),
       imola_master: Boolean(state.config.imola_master),
       bt_mic: Boolean(state.config.bt_mic),
+      unlock_lang: Boolean(state.config.unlock_lang),
+      force_english: Boolean(state.config.force_english),
       disabled_modules: [...state.config.disabled_modules],
       action,
     };
@@ -338,6 +343,8 @@
         tune_grain: false,
         imola_master: keepImola,
         bt_mic: false,
+        unlock_lang: Boolean(state.config.unlock_lang),
+        force_english: Boolean(state.config.force_english),
         disabled_modules: [],
       };
       syncAll();
@@ -364,6 +371,8 @@
         tune_grain: Boolean(c.tune_grain),
         imola_master: keepImola || Boolean(c.imola_master),
         bt_mic: Boolean(c.bt_mic),
+        unlock_lang: Boolean(state.config.unlock_lang),
+        force_english: Boolean(state.config.force_english),
         disabled_modules: [...(c.disabled_modules || [])],
       };
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
@@ -493,6 +502,8 @@
       state.config.tune_grain = false;
       state.config.imola_master = false;
       state.config.bt_mic = false;
+      state.config.unlock_lang = false;
+      state.config.force_english = false;
       state.config.wake_heal = false;
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
@@ -511,7 +522,7 @@
   function selectFf60Engine(engineId) {
     state.config.ff60_engine = engineId;
     state.activePreset =
-      ["allfps", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
+      ["allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
       state.config.mode === "menus-only"
         ? "lab_silicon"
         : "custom";
@@ -533,7 +544,7 @@
   function renderPresets() {
     const grid = $("preset-grid");
     grid.innerHTML = "";
-    const totalMods = (state.catalog?.modules || []).length || 35;
+    const totalMods = (state.catalog?.modules || []).length || 41;
 
     for (const p of CURATED_PRESETS) {
       const active = state.activePreset === p.id;
@@ -574,6 +585,8 @@
     $("quick-pal-toggle").checked = isPal;
     $("quick-imola-toggle").checked = Boolean(state.config.imola_master);
     $("quick-imola-toggle").disabled = state.config.mode === "shutter-only";
+    $("quick-force-en-toggle").checked = Boolean(state.config.force_english);
+    $("quick-force-en-toggle").disabled = state.config.mode === "shutter-only";
     $("quick-autorestore-toggle").checked = Boolean(state.autoRestore);
     $("auto-restore-badge").dataset.active = String(Boolean(state.autoRestore));
   }
@@ -635,7 +648,7 @@
         state.config.mode !== "shutter-only" &&
         eng.requires_mode.includes(state.config.mode) &&
         (!eng.pal_only || fam === "PAL") &&
-        (!(eng.id === "og30p_4k" || eng.id === "scope30p_12b") || fam === "NTSC");
+        (!(eng.id === "og30p_4k" || eng.id === "scope30p_12b" || eng.id === "og6k30p_scope") || fam === "NTSC");
       const btn = document.createElement("button");
       btn.type = "button";
       btn.disabled = !allowed;
@@ -681,6 +694,12 @@
 
     $("opt-bt-mic").disabled = state.config.mode === "shutter-only";
     $("opt-bt-mic").checked = Boolean(state.config.bt_mic);
+
+    $("opt-force-english").disabled = state.config.mode === "shutter-only";
+    $("opt-force-english").checked = Boolean(state.config.force_english);
+
+    $("opt-unlock-lang").disabled = state.config.mode === "shutter-only";
+    $("opt-unlock-lang").checked = Boolean(state.config.unlock_lang);
 
     $("opt-tune-grain").disabled = state.config.mode === "shutter-only";
     $("opt-tune-grain").checked = Boolean(state.config.tune_grain);
@@ -740,14 +759,29 @@
         ? mod.key !== "shutter"
         : mod.open_gate_only &&
           !curMode?.open_gate &&
-          !["allfps", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
-            state.config.ff60_engine
+          !(
+            (["allfps", "og6k30p_scope", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
+              state.config.ff60_engine
+            ) && (mod.key === "play2560" || mod.key === "play_cinema")) ||
+            (state.config.ff60_engine === "og6k30p_scope" && mod.key === "play57proxy")
           );
       const enabled = !disabled.has(mod.key) && !na;
 
       const badges = [];
       if (mod.key === "ghost_overlay") {
         badges.push(`<span class="mod-badge clean">G02 #15 · Spot IRE</span>`);
+      }
+      if (mod.key === "pro_audio_lab") {
+        badges.push(`<span class="mod-badge clean">G02 #16 · SMPTE LTC</span>`);
+      }
+      if (mod.key === "cinema_vitals") {
+        badges.push(`<span class="mod-badge clean">G02 #17 · 48 °C Shield</span>`);
+      }
+      if (mod.key === "cine_fiz") {
+        badges.push(`<span class="mod-badge clean">G02 #18 · 4-Pt FIZ</span>`);
+      }
+      if (mod.key === "session_snap") {
+        badges.push(`<span class="mod-badge clean">G01 #14 · SD Snapshot</span>`);
       }
       if (mod.key === "raw_stack") {
         badges.push(`<span class="mod-badge dng">14-bit CinemaDNG Seq</span>`);
@@ -954,7 +988,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 260);
+        const expected = Number(ws.helpers_expected || 282);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -1424,6 +1458,14 @@
       syncAll();
     });
 
+    $("quick-force-en-toggle").addEventListener("change", (ev) => {
+      state.config.force_english = ev.target.checked;
+      if (ev.target.checked && state.config.unlock_lang) {
+        state.config.unlock_lang = false;
+      }
+      syncAll();
+    });
+
     $("quick-autorestore-toggle").addEventListener("change", (ev) => {
       const next = Boolean(ev.target.checked);
       void setAutoRestore(next, true).then(() => {
@@ -1537,6 +1579,23 @@
     });
     $("opt-bt-mic").addEventListener("change", (ev) => {
       state.config.bt_mic = ev.target.checked;
+      state.activePreset = "custom";
+      syncAll();
+    });
+    $("opt-force-english").addEventListener("change", (ev) => {
+      state.config.force_english = ev.target.checked;
+      if (ev.target.checked && state.config.unlock_lang) {
+        state.config.unlock_lang = false;
+        showToast("Switched to --force-english (unlocks all 34 languages + sets English immediately).");
+      }
+      syncAll();
+    });
+    $("opt-unlock-lang").addEventListener("change", (ev) => {
+      state.config.unlock_lang = ev.target.checked;
+      if (ev.target.checked && state.config.force_english) {
+        state.config.force_english = false;
+        showToast("Switched to --unlock-lang (unlocks all 34 languages in Setup -> Language).");
+      }
       state.activePreset = "custom";
       syncAll();
     });
@@ -1900,6 +1959,152 @@
       $("doctor-status-chip").className = "status-tag neutral";
     });
 
+    // Wave 31 Doctor Thermal Black-Box SVG Chart
+    const renderThermalSvgChart = (payload) => {
+      const svg = $("thermal-svg-chart");
+      if (!svg || !payload || !payload.valid) return;
+      const sum = payload.summary || {};
+      const axes = payload.axes || {};
+      const pts = Array.isArray(payload.series) ? payload.series : [];
+
+      $("thermal-kpi-peak").textContent = sum.peak_temp_c != null ? `${Number(sum.peak_temp_c).toFixed(1)} °C` : "—";
+      $("thermal-kpi-avg").textContent = sum.avg_temp_c != null ? `${Number(sum.avg_temp_c).toFixed(1)} °C` : "—";
+      $("thermal-kpi-shield").textContent = String(sum.shield_triggers ?? 0);
+      $("thermal-kpi-batt").textContent = sum.battery_drop_mv != null ? `-${sum.battery_drop_mv} mV` : "—";
+      $("thermal-kpi-dur").textContent = sum.duration_min != null ? `${Number(sum.duration_min).toFixed(1)} min` : "—";
+      $("thermal-source-meta").textContent = `${payload.source || "THERMAL_LOG.CSV"} · ${sum.sample_count || pts.length} samples · 0 PII`;
+
+      const chip = $("thermal-status-chip");
+      if ((sum.shield_triggers || 0) > 0) {
+        chip.textContent = `Shield ×${sum.shield_triggers}`;
+        chip.className = "status-tag warn";
+      } else {
+        chip.textContent = "Nominal";
+        chip.className = "status-tag passed";
+      }
+
+      const W = 720, H = 230;
+      const padL = 52, padR = 58, padT = 18, padB = 30;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const xOf = (xn) => (padL + xn * plotW).toFixed(1);
+      const yOf = (yn) => (padT + (1.0 - yn) * plotH).toFixed(1);
+
+      const parts = [
+        `<defs>`,
+        `<linearGradient id="therm-area-grad" x1="0" y1="0" x2="0" y2="1">`,
+        `<stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28"/>`,
+        `<stop offset="100%" stop-color="#f59e0b" stop-opacity="0.01"/>`,
+        `</linearGradient>`,
+        `</defs>`,
+        `<rect x="0" y="0" width="${W}" height="${H}" fill="#090b10"/>`,
+      ];
+
+      // Horizontal gridlines & dual-axis labels (Left °C, Right mV)
+      const tMinC = Number(axes.temp_min_c ?? 30);
+      const tMaxC = Number(axes.temp_max_c ?? 55);
+      const bMinV = Number(axes.batt_min_mv ?? 7200);
+      const bMaxV = Number(axes.batt_max_mv ?? 8400);
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4.0;
+        const gy = (padT + (1.0 - frac) * plotH).toFixed(1);
+        const tc = (tMinC + frac * (tMaxC - tMinC)).toFixed(0);
+        const mv = Math.round(bMinV + frac * (bMaxV - bMinV));
+        parts.push(`<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>`);
+        parts.push(`<text x="${padL - 8}" y="${Number(gy) + 3}" text-anchor="end" fill="#eab072" font-size="10" font-family="ui-monospace, monospace">${tc}°C</text>`);
+        parts.push(`<text x="${W - padR + 8}" y="${Number(gy) + 3}" text-anchor="start" fill="#38bdf8" font-size="10" font-family="ui-monospace, monospace">${mv}mV</text>`);
+      }
+
+      // Shaded vertical bands where Thermal Shield was engaged
+      let shStart = null;
+      for (let i = 0; i < pts.length; i++) {
+        const active = Number(pts[i].shield_active || 0) >= 1;
+        if (active && shStart === null) shStart = pts[i].x_norm;
+        if ((!active || i === pts.length - 1) && shStart !== null) {
+          const shEnd = active ? pts[i].x_norm : pts[Math.max(0, i - 1)].x_norm;
+          const rx = Number(xOf(shStart));
+          const rw = Math.max(4, Number(xOf(shEnd)) - rx);
+          parts.push(`<rect x="${rx.toFixed(1)}" y="${padT}" width="${rw.toFixed(1)}" height="${plotH}" fill="rgba(248,113,113,0.16)"/>`);
+          shStart = null;
+        }
+      }
+
+      // 48 °C Thermal Shield threshold line
+      const shNorm = Number(axes.shield_threshold_norm ?? 0.72);
+      if (shNorm >= 0 && shNorm <= 1) {
+        const sy = yOf(shNorm);
+        parts.push(`<line x1="${padL}" y1="${sy}" x2="${W - padR}" y2="${sy}" stroke="rgba(248,113,113,0.72)" stroke-width="1.2" stroke-dasharray="5 4"/>`);
+        parts.push(`<text x="${padL + 6}" y="${Number(sy) - 4}" fill="#fca5a5" font-size="10" font-family="ui-monospace, monospace">48 °C Shield Threshold</text>`);
+      }
+
+      // Bottom time axis labels
+      const durMin = Number(sum.duration_min ?? 0);
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4.0;
+        const tx = xOf(frac);
+        const mins = (durMin * frac).toFixed(1);
+        parts.push(`<text x="${tx}" y="${H - 10}" text-anchor="middle" fill="#8a93a6" font-size="10" font-family="ui-monospace, monospace">${mins}m</text>`);
+      }
+
+      if (pts.length >= 2) {
+        const tempCoords = pts.map((p) => `${xOf(p.x_norm)},${yOf(p.temp_norm)}`);
+        const battCoords = pts.map((p) => `${xOf(p.x_norm)},${yOf(p.batt_norm)}`);
+        const areaPath = `M ${padL},${padT + plotH} L ${tempCoords.join(" L ")} L ${W - padR},${padT + plotH} Z`;
+        parts.push(`<path d="${areaPath}" fill="url(#therm-area-grad)"/>`);
+        parts.push(`<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round" points="${battCoords.join(" ")}"/>`);
+        parts.push(`<polyline fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linejoin="round" points="${tempCoords.join(" ")}"/>`);
+      }
+
+      svg.innerHTML = parts.join("");
+    };
+
+    const loadThermalDemo = async () => {
+      const chip = $("thermal-status-chip");
+      chip.textContent = "Loading…";
+      chip.className = "status-tag running";
+      try {
+        const data = await apiGet("/api/doctor/thermal-demo");
+        renderThermalSvgChart(data);
+      } catch (err) {
+        chip.textContent = "Error";
+        chip.className = "status-tag failed";
+        showToast(err.message || "Failed to load demo thermal telemetry.");
+      }
+    };
+
+    const loadThermalPost = async (body) => {
+      const chip = $("thermal-status-chip");
+      chip.textContent = "Parsing…";
+      chip.className = "status-tag running";
+      const res = await apiPost("/api/doctor/thermal-chart", body, true);
+      if (!res.ok || !res.data?.valid) {
+        chip.textContent = "Error";
+        chip.className = "status-tag failed";
+        showToast(res.data?.error || "Failed to parse THERMAL_LOG.CSV.");
+        return;
+      }
+      renderThermalSvgChart(res.data);
+      showToast(`Rendered ${res.data.summary?.sample_count || 0} thermal samples.`);
+    };
+
+    $("thermal-demo-btn").addEventListener("click", () => void loadThermalDemo());
+    $("thermal-load-path-btn").addEventListener("click", () => {
+      const p = ($("thermal-path-input").value || "").trim();
+      if (!p) {
+        showToast("Enter an SD root or THERMAL_LOG.CSV path first.");
+        return;
+      }
+      void loadThermalPost({ sd_path: p });
+    });
+    const thermalFileIn = $("thermal-file-input");
+    $("thermal-upload-btn").addEventListener("click", () => thermalFileIn.click());
+    thermalFileIn.addEventListener("change", async () => {
+      const f = thermalFileIn.files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      void loadThermalPost({ csv_text: txt, filename: f.name });
+    });
+
     // Doctor Console & Telemetry Actions
     $("tele-selftest-btn").addEventListener("click", () => void launchJob("telemetry_selftest"));
     $("tele-live-btn").addEventListener("click", () => void launchJob("telemetry"));
@@ -1954,10 +2159,10 @@
     });
   }
 
-  /* ── CLEAN EXTENSION HOOKS FOR WAVE 29 PANELS ───────────────────────── */
+  /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "30.0",
+    version: "31.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

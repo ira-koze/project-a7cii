@@ -1,0 +1,20 @@
+[Unit]
+Description=Sony a7C II Pocket Auto-Restore Dongle & Wireless Director's Remote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sony-a7cii-feature-research
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -B /opt/sony-a7cii-feature-research/apps/bridge/bridge_server.py --watch-auto-restore --bind 0.0.0.0 --port 8742 --token-file /etc/a7cii-bridge/token --auto-restore-cooldown 60
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

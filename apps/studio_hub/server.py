@@ -11,9 +11,11 @@ Security & safety boundaries:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import csv
 import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import math
 import os
@@ -21,6 +23,7 @@ from pathlib import Path
 import queue
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -49,6 +52,301 @@ JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 _FROZEN_ROOT = Path(getattr(sys, "_MEIPASS", HERE))
 STATIC_DIR = (_FROZEN_ROOT / "static") if (_FROZEN_ROOT / "static").is_dir() else (HERE / "static")
+
+THERMAL_SHIELD_THRESHOLD_C = 48.0
+MAX_THERMAL_CSV_ROWS = 10000
+MAX_THERMAL_SERIES_POINTS = 240
+_PII_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:\\[Uu]sers\\[^\\/\s\"']+|[A-Za-z]:/[Uu]sers/[^\\/\s\"']+|/[Uu]sers/[^/\s\"']+|/home/[^/\s\"']+)",
+)
+
+
+def _redact_error_paths(msg: str) -> str:
+    return _PII_PATH_RE.sub("<redacted-path>", str(msg or ""))
+
+
+def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None) -> None:
+    cur = target
+    seen: set[Path] = set()
+    while cur not in seen:
+        seen.add(cur)
+        if cur.is_symlink():
+            try:
+                res = str(cur.resolve(strict=True))
+            except OSError:
+                res = ""
+            if not res.startswith("/private/"):
+                raise ValueError(f"Symlink rejected in thermal telemetry path: {cur.name or 'path'}")
+        if stop_at is not None and cur == stop_at:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def _resolve_safe_thermal_csv_path(raw_path: str) -> Path:
+    """Strictly validate SD root or THERMAL_LOG.CSV file path (rejects traversal, NULs, symlinks, non-CSV)."""
+    if not isinstance(raw_path, str):
+        raise ValueError("Field 'path' must be a string.")
+    cleaned = raw_path.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned or "\x00" in cleaned:
+        raise ValueError("Thermal log path is empty or contains invalid NUL characters.")
+    segments = re.split(r"[\\/]+", cleaned)
+    if ".." in segments:
+        raise ValueError("Path traversal ('..') is forbidden in thermal telemetry path.")
+
+    p = Path(cleaned).expanduser()
+    if not p.exists():
+        raise FileNotFoundError(f"Path not found: {p.name or 'THERMAL_LOG.CSV'}")
+    if p.is_symlink():
+        raise ValueError(f"Symlink rejected: {p.name}")
+    _reject_symlink_ancestors(p)
+
+    if p.is_dir():
+        root_resolved = p.resolve(strict=True)
+        candidates = (
+            p / "PRIVATE" / "CINEMALAB" / "THERMAL_LOG.CSV",
+            p / "private" / "cinemalab" / "thermal_log.csv",
+            p / "CINEMALAB" / "THERMAL_LOG.CSV",
+            p / "THERMAL_LOG.CSV",
+            p / "thermal_log.csv",
+        )
+        found: Path | None = None
+        for cand in candidates:
+            if cand.exists() or cand.is_symlink():
+                _reject_symlink_ancestors(cand, stop_at=p)
+                if cand.is_file():
+                    found = cand
+                    break
+        if found is None:
+            raise FileNotFoundError("Could not find PRIVATE/CINEMALAB/THERMAL_LOG.CSV inside directory.")
+        resolved = found.resolve(strict=True)
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError as exc:
+            raise ValueError("Thermal CSV symlink escape outside SD root rejected.") from exc
+    else:
+        resolved = p.resolve(strict=True)
+
+    st = resolved.stat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Thermal telemetry target must be a regular file: {resolved.name}")
+    if resolved.suffix.lower() != ".csv":
+        raise ValueError("Thermal telemetry file must have a .csv extension.")
+    if st.st_size > MAX_DOCTOR_BODY_BYTES:
+        raise ValueError(f"Thermal CSV exceeds {MAX_DOCTOR_BODY_BYTES:,} byte safety limit.")
+    return resolved
+
+
+def parse_thermal_csv_text(csv_text: str, source_label: str = "THERMAL_LOG.CSV") -> dict[str, Any]:
+    """Parse Cinema Vitals /PRIVATE/CINEMALAB/THERMAL_LOG.CSV into summary KPIs + normalized SVG series."""
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        raise ValueError("Thermal CSV content is empty.")
+    if len(csv_text.encode("utf-8", errors="ignore")) > MAX_DOCTOR_BODY_BYTES:
+        raise ValueError(f"Thermal CSV exceeds {MAX_DOCTOR_BODY_BYTES:,} byte safety limit.")
+
+    cleaned_lines = [ln for ln in csv_text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if not cleaned_lines:
+        raise ValueError("Thermal CSV contains no data rows.")
+
+    reader = csv.DictReader(io.StringIO("\n".join(cleaned_lines)))
+    if not reader.fieldnames:
+        raise ValueError("Thermal CSV missing header row.")
+    fields = {f.strip().lower(): f for f in reader.fieldnames if f}
+
+    def _pick(row: dict[str, Any], names: tuple[str, ...], default: float = 0.0) -> float:
+        for nm in names:
+            orig = fields.get(nm)
+            if orig is not None:
+                raw_v = str(row.get(orig) or "").strip()
+                if raw_v != "":
+                    val = float(raw_v)
+                    if not math.isfinite(val):
+                        raise ValueError(f"Non-finite numeric value in column '{nm}'.")
+                    return val
+        return default
+
+    if not any(k in fields for k in ("temp_c", "temp_dc", "cmos_c", "board_c")):
+        raise ValueError("Thermal CSV missing required temperature column ('temp_c').")
+
+    samples: list[dict[str, Any]] = []
+    for idx, row in enumerate(reader):
+        if len(samples) >= MAX_THERMAL_CSV_ROWS:
+            break
+        try:
+            elapsed_s = _pick(row, ("elapsed_s", "time_s", "t_s"), float(idx * 5))
+            if "temp_c" in fields:
+                temp_c = _pick(row, ("temp_c",))
+                if temp_c > 150.0:
+                    temp_c = temp_c / 10.0
+            elif "temp_dc" in fields:
+                temp_c = _pick(row, ("temp_dc",)) / 10.0
+            else:
+                temp_c = _pick(row, ("cmos_c", "board_c"))
+            trend_dc_min = _pick(row, ("trend_dc_min",), 0.0)
+            batt_mv = int(round(_pick(row, ("batt_mv", "battery_mv"), 7800.0)))
+            batt_pct = max(0, min(100, int(round(_pick(row, ("batt_pct", "battery_pct"), 0.0)))))
+            sd_free_mb = max(0, int(round(_pick(row, ("sd_free_mb",), 0.0))))
+            est_rec_min = max(0.0, _pick(row, ("est_rec_min",), 0.0))
+            roll_deg = round(_pick(row, ("roll_deg10",), 0.0) / 10.0, 1)
+            pitch_deg = round(_pick(row, ("pitch_deg10",), 0.0) / 10.0, 1)
+            shield_raw = _pick(row, ("shield_active", "shield"), 0.0)
+            shield_active = 1 if shield_raw >= 0.5 else 0
+        except (TypeError, ValueError):
+            continue
+
+        if not (-20.0 <= temp_c <= 130.0):
+            continue
+        samples.append({
+            "elapsed_s": round(max(0.0, elapsed_s), 2),
+            "temp_c": round(temp_c, 2),
+            "trend_dc_min": round(trend_dc_min, 2),
+            "batt_mv": max(0, min(15000, batt_mv)),
+            "batt_pct": batt_pct,
+            "sd_free_mb": sd_free_mb,
+            "est_rec_min": round(est_rec_min, 1),
+            "roll_deg": roll_deg,
+            "pitch_deg": pitch_deg,
+            "shield_active": shield_active,
+        })
+
+    if not samples:
+        raise ValueError("No valid telemetry samples found in thermal CSV.")
+
+    samples.sort(key=lambda s: s["elapsed_s"])
+    temps = [s["temp_c"] for s in samples]
+    batts = [s["batt_mv"] for s in samples]
+    t_min = samples[0]["elapsed_s"]
+    t_max = samples[-1]["elapsed_s"]
+    duration_s = max(0.0, t_max - t_min)
+
+    shield_triggers = 0
+    shield_active_samples = 0
+    prev_sh = 0
+    for s in samples:
+        sh = s["shield_active"]
+        if sh:
+            shield_active_samples += 1
+        if sh == 1 and prev_sh == 0:
+            shield_triggers += 1
+        prev_sh = sh
+
+    peak_temp_c = round(max(temps), 2)
+    min_temp_c = round(min(temps), 2)
+    avg_temp_c = round(sum(temps) / len(temps), 2)
+    start_batt_mv = batts[0]
+    end_batt_mv = batts[-1]
+    min_batt_mv = min(batts)
+    battery_drop_mv = max(0, start_batt_mv - end_batt_mv)
+
+    # Downsample cleanly for responsive SVG rendering while preserving endpoints
+    if len(samples) > MAX_THERMAL_SERIES_POINTS:
+        step = (len(samples) - 1) / float(MAX_THERMAL_SERIES_POINTS - 1)
+        picked = [samples[int(round(i * step))] for i in range(MAX_THERMAL_SERIES_POINTS)]
+    else:
+        picked = samples
+
+    temp_axis_min = math.floor(min(min_temp_c, 32.0) - 2.0)
+    temp_axis_max = math.ceil(max(peak_temp_c, THERMAL_SHIELD_THRESHOLD_C + 2.0) + 2.0)
+    temp_span = max(1.0, float(temp_axis_max - temp_axis_min))
+    batt_axis_min = int(math.floor((min(batts) - 100) / 100.0) * 100)
+    batt_axis_max = int(math.ceil((max(batts) + 100) / 100.0) * 100)
+    batt_span = max(100.0, float(batt_axis_max - batt_axis_min))
+    t_span = max(1.0, float(duration_s))
+
+    series: list[dict[str, Any]] = []
+    for s in picked:
+        x_norm = round((s["elapsed_s"] - t_min) / t_span, 4) if duration_s > 0 else 0.0
+        temp_norm = round(max(0.0, min(1.0, (s["temp_c"] - temp_axis_min) / temp_span)), 4)
+        batt_norm = round(max(0.0, min(1.0, (s["batt_mv"] - batt_axis_min) / batt_span)), 4)
+        series.append({
+            **s,
+            "x_norm": x_norm,
+            "temp_norm": temp_norm,
+            "batt_norm": batt_norm,
+        })
+
+    safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(source_label).name)[:64] or "THERMAL_LOG.CSV"
+    return {
+        "valid": True,
+        "schema": "a7cii.thermal_blackbox.v1",
+        "source": safe_source,
+        "summary": {
+            "sample_count": len(samples),
+            "duration_s": round(duration_s, 1),
+            "duration_min": round(duration_s / 60.0, 2),
+            "peak_temp_c": peak_temp_c,
+            "min_temp_c": min_temp_c,
+            "avg_temp_c": avg_temp_c,
+            "shield_threshold_c": THERMAL_SHIELD_THRESHOLD_C,
+            "shield_triggers": shield_triggers,
+            "shield_active_samples": shield_active_samples,
+            "start_batt_mv": start_batt_mv,
+            "end_batt_mv": end_batt_mv,
+            "min_batt_mv": min_batt_mv,
+            "battery_drop_mv": battery_drop_mv,
+            "start_batt_pct": samples[0]["batt_pct"],
+            "end_batt_pct": samples[-1]["batt_pct"],
+            "min_sd_free_mb": min(s["sd_free_mb"] for s in samples),
+            "min_est_rec_min": round(min(s["est_rec_min"] for s in samples), 1),
+        },
+        "axes": {
+            "t_min_s": t_min,
+            "t_max_s": t_max,
+            "temp_min_c": temp_axis_min,
+            "temp_max_c": temp_axis_max,
+            "batt_min_mv": batt_axis_min,
+            "batt_max_mv": batt_axis_max,
+            "shield_threshold_c": THERMAL_SHIELD_THRESHOLD_C,
+            "shield_threshold_norm": round((THERMAL_SHIELD_THRESHOLD_C - temp_axis_min) / temp_span, 4),
+        },
+        "series": series,
+    }
+
+
+def build_demo_thermal_csv() -> str:
+    """Generate a clean-room 42-minute 6K 30p / Open Gate Cinema Vitals thermal black-box CSV."""
+    header = "elapsed_s,temp_c,trend_dc_min,batt_mv,batt_pct,sd_free_mb,est_rec_min,roll_deg10,pitch_deg10,shield_active"
+    rows = [header]
+    temp = 36.2
+    shield = 0
+    total_steps = 85  # 0..2520s (42.0 min @ 30s intervals)
+    for i in range(total_steps):
+        elapsed_s = i * 30
+        prev_t = temp
+        if i < 36:
+            # Sustained 6K 30p CinemaScope capture warming toward 48C shield
+            temp += 0.35 + 0.04 * math.sin(i * 0.25)
+        elif i < 48:
+            # Thermal Shield engaged: cools smoothly down to 44.8C hysteresis clear
+            temp -= 0.34
+        elif i < 66:
+            # Second sustained take climbs back to 48.2C
+            temp += 0.21
+        else:
+            # Cooldown & wrap
+            temp -= 0.26
+
+        if temp >= 48.0:
+            shield = 1
+        elif temp <= 45.0:
+            shield = 0
+
+        trend_dc = int(round((temp - prev_t) * 20.0))  # deci-C per minute
+        frac = i / float(total_steps - 1)
+        batt_mv = int(round(8180 - 640 * frac - 15 * math.sin(i * 0.2)))
+        batt_pct = max(12, int(round(98 - 46 * frac)))
+        sd_free_mb = max(12000, int(round(196000 - 1150 * i)))
+        est_rec_min = round(sd_free_mb / 2250.0, 1)
+        roll_d10 = int(round(4 * math.sin(i * 0.3)))
+        pitch_d10 = int(round(-12 + 6 * math.cos(i * 0.18)))
+        rows.append(
+            f"{elapsed_s},{temp:.1f},{trend_dc},{batt_mv},{batt_pct},"
+            f"{sd_free_mb},{est_rec_min:.1f},{roll_d10},{pitch_d10},{shield}"
+        )
+    return "\n".join(rows) + "\n"
 
 
 def _load_forensics_module() -> Any | None:
@@ -701,7 +999,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=24,
+                total_steps=28,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -801,6 +1099,46 @@ class StudioHubRuntime:
             "redaction": bundle["redaction"],
         }
 
+    def doctor_thermal_demo_payload(self) -> tuple[int, dict[str, Any]]:
+        data = parse_thermal_csv_text(build_demo_thermal_csv(), source_label="THERMAL_LOG_DEMO.CSV")
+        data["demo"] = True
+        return HTTPStatus.OK, data
+
+    def doctor_thermal_chart_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+
+        csv_text = body.get("csv_text")
+        raw_path = body.get("csv_path")
+        if raw_path is None:
+            raw_path = body.get("sd_path")
+        if raw_path is None:
+            raw_path = body.get("path")
+
+        if isinstance(csv_text, str) and csv_text.strip():
+            src_name = Path(str(body.get("filename") or "THERMAL_LOG.CSV")).name
+            try:
+                data = parse_thermal_csv_text(csv_text, source_label=src_name)
+                data["demo"] = False
+                return HTTPStatus.OK, data
+            except ValueError as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
+
+        if raw_path is not None and str(raw_path).strip():
+            try:
+                resolved = _resolve_safe_thermal_csv_path(str(raw_path))
+                text = resolved.read_text(encoding="utf-8", errors="replace")
+                data = parse_thermal_csv_text(text, source_label=resolved.name)
+                data["demo"] = False
+                return HTTPStatus.OK, data
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
+
+        return HTTPStatus.BAD_REQUEST, {
+            "valid": False,
+            "error": "Provide either 'csv_text' or a valid SD card / THERMAL_LOG.CSV 'sd_path'.",
+        }
+
     def lut_lab_recipes_payload(self) -> tuple[int, dict[str, Any]]:
         LLA = _load_lut_lab_module()
         if LLA is None:
@@ -818,6 +1156,48 @@ class StudioHubRuntime:
         if LLA is None:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Spectral LUT Lab module not installed."}
         return LLA.preview_grid_payload(body)
+
+    def lut_lab_forge_compile_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Cinema Look Forge module not installed."}
+        return LLA.forge_compile_payload(body)
+
+    def start_forge_push_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        slot = body.get("slot", 1)
+        if isinstance(slot, bool) or not isinstance(slot, int) or not (1 <= slot <= 16):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Slot must be an integer between 1 and 16."}
+
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Cinema Look Forge module not installed."}
+
+        compile_body = dict(body)
+        if "size" not in compile_body:
+            compile_body["size"] = 33
+        st, compiled = LLA.forge_compile_payload(compile_body, force_hw_size=True)
+        if st != int(HTTPStatus.OK) or not compiled.get("valid"):
+            return st, compiled
+
+        push_req = {
+            "cube_text": compiled["cube_text"],
+            "filename": compiled["filename"],
+            "slot": slot,
+            "name": str(body.get("name") or compiled.get("suggested_name") or "LOOK_FORGE")[:32],
+            "go": bool(body.get("go", True)),
+            "disp_lut": bool(body.get("disp_lut", True)),
+            "usb_send": bool(body.get("usb_send", False)),
+        }
+        job_st, job_data = self.start_mlut_push_job(push_req)
+        if isinstance(job_data, dict):
+            job_data["forge_sha256"] = compiled.get("sha256")
+            job_data["ipsx_bytes"] = compiled.get("ipsx_bytes", 48128)
+            job_data["ipsx_sha256"] = compiled.get("ipsx_sha256")
+            job_data["slot"] = slot
+            job_data["nand_writes"] = 0
+        return job_st, job_data
 
     def post_bridge_demo_payload(self, fmt: str | None = None) -> tuple[int, dict[str, Any]]:
         PBA = _load_post_bridge_module()
@@ -897,7 +1277,7 @@ class StudioHubRuntime:
             mode=profile,
             family="SETUP",
             cli_preview=cli_preview,
-            total_steps=69 if profile == "all" else 48,
+            total_steps=78 if profile == "all" else 59,
             warnings=[],
             worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
         )
@@ -1441,7 +1821,7 @@ class StudioHubRuntime:
 
         if not isinstance(cube_text, str) or not cube_text.strip():
             return HTTPStatus.BAD_REQUEST, {"error": "Provide a valid .cube file body in 'cube_text'."}
-        if not isinstance(slot, int) or not (1 <= slot <= 16):
+        if isinstance(slot, bool) or not isinstance(slot, int) or not (1 <= slot <= 16):
             return HTTPStatus.BAD_REQUEST, {"error": "Slot must be an integer between 1 and 16."}
 
         insp = M.inspect_cube_text(cube_text, filename=filename)
@@ -1683,6 +2063,11 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path == "/api/doctor/thermal-demo":
+                status, data = runtime.doctor_thermal_demo_payload()
+                self._send_json(status, data)
+                return
+
             if path in ("/api/auto-restore", "/api/profile/status"):
                 status, data = runtime.profile_status_payload()
                 self._send_json(status, data)
@@ -1843,6 +2228,30 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path in ("/api/luts/forge-compile", "/api/lut-lab/forge-compile"):
+                if not _is_loopback_origin(self.headers.get("Origin")):
+                    self._drain_request_body()
+                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.lut_lab_forge_compile_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/luts/forge-push", "/api/lut-lab/forge-push"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.start_forge_push_job(body)
+                self._send_json(status, data)
+                return
+
             if path == "/api/post-bridge/scan":
                 if not self._check_mutating_auth():
                     return
@@ -1969,6 +2378,17 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"error": err})
                     return
                 status, data = runtime.doctor_export_bundle_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/doctor/thermal-chart":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_DOCTOR_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.doctor_thermal_chart_payload(body)
                 self._send_json(status, data)
                 return
 

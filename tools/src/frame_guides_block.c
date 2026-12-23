@@ -82,6 +82,12 @@ _Static_assert(sizeof(struct fg_data) <= 4096u, "fg_data must fit in 4KB data pa
 #define FG_GRID_ACC16  0xFD6Eu      /* 93% warm Leica gold (focal power-point ticks) */
 #define FG_GRID_ACC32  0xEE64D4FFu  /* 93% warm Leica gold (ABGR8888) */
 
+/* Wave 31 Subtlety #4: Simultaneous Dual-Delivery Creator Safe Hairlines (27-33% alpha!) */
+#define FG_DUAL_HAIR16 0x9FF5u      /* 33.3% alpha (5/15) icy cyan-white vertical 9:16 & 3:2 OG rails */
+#define FG_DUAL_HAIR32 0x55FFF098u  /* 33.3% alpha (85/255) ABGR8888 */
+#define FG_DUAL_SAFE16 0xFFF4u      /* 26.7% alpha (4/15) soft white 90% Reels/TikTok vertical safe rails */
+#define FG_DUAL_SAFE32 0x45FFFFFFu  /* 27.1% alpha (69/255) ABGR8888 */
+
 #ifndef HOST_TEST
 __attribute__((section(".text.0hdr"), used))
 static const volatile struct fg_hdr H = {
@@ -760,7 +766,7 @@ static fg_u32 fg_matte_px32(fg_u32 matte_mode) {
 fg_u16 fg_blend_matte_rgba4444(fg_u16 dst, fg_u16 matte_px) {
     fg_u32 ma = (fg_u32)(matte_px & 0x000Fu);
     if (ma == 0u) return dst;
-    if (dst == 0u || dst == matte_px) return matte_px;
+    if (dst == 0u || dst == matte_px || dst == FG_DUAL_HAIR16 || dst == FG_DUAL_SAFE16) return matte_px;
     fg_u32 da = (fg_u32)(dst & 0x000Fu);
     if (da == 0x000Fu) return dst;
     if ((dst & 0xFFF0u) == 0u) {
@@ -783,7 +789,7 @@ fg_u16 fg_blend_matte_rgba4444(fg_u16 dst, fg_u16 matte_px) {
 fg_u32 fg_blend_matte_abgr8888(fg_u32 dst, fg_u32 matte_px) {
     fg_u32 ma = (matte_px >> 24u) & 0xFFu;
     if (ma == 0u) return dst;
-    if (dst == 0u || dst == matte_px) return matte_px;
+    if (dst == 0u || dst == matte_px || dst == FG_DUAL_HAIR32 || dst == FG_DUAL_SAFE32) return matte_px;
     fg_u32 da = (dst >> 24u) & 0xFFu;
     if (da == 0xFFu) return dst;
     if ((dst & 0x00FFFFFFu) == 0u) {
@@ -863,6 +869,7 @@ static inline void fg_plot_under_hud(
         fg_u16 d = *p;
         if (d == 0u || (matte16 != 0u && d == matte16) ||
             d == FG_GRID_SHD16 || d == FG_GRID_SEC16 || d == FG_GRID_PRI16 || d == FG_GRID_ACC16 ||
+            d == FG_DUAL_HAIR16 || d == FG_DUAL_SAFE16 ||
             ((d & 0xFFF0u) == 0u && (d & 0x000Fu) < 0x000Fu)) {
             *p = col16;
         }
@@ -871,7 +878,29 @@ static inline void fg_plot_under_hud(
         fg_u32 d = *p;
         if (d == 0u || (matte32 != 0u && d == matte32) ||
             d == FG_GRID_SHD32 || d == FG_GRID_SEC32 || d == FG_GRID_PRI32 || d == FG_GRID_ACC32 ||
+            d == FG_DUAL_HAIR32 || d == FG_DUAL_SAFE32 ||
             ((d & 0x00FFFFFFu) == 0u && ((d >> 24u) & 0xFFu) < 0xFFu)) {
+            *p = col32;
+        }
+    }
+}
+
+/* Plot subtle 27-33% alpha Dual-Delivery creator safe hairline (NEVER overwrites Sony HUD, REC Tally, or Grids!) */
+static inline void fg_plot_dual_hairline(
+    void *dst_virt, fg_u32 bmp_w, fg_u32 bmp_h, fg_u32 rowpx, fg_u32 fmt,
+    fg_u32 x, fg_u32 y, fg_u16 col16, fg_u32 col32, fg_u16 matte16, fg_u32 matte32)
+{
+    if (x >= bmp_w || y >= bmp_h) return;
+    if (fmt == 1u) {
+        fg_u16 *p = (fg_u16 *)dst_virt + y * rowpx + x;
+        fg_u16 d = *p;
+        if (d == 0u || (matte16 != 0u && d == matte16) || d == FG_DUAL_HAIR16 || d == FG_DUAL_SAFE16) {
+            *p = col16;
+        }
+    } else if (fmt == 2u) {
+        fg_u32 *p = (fg_u32 *)dst_virt + y * rowpx + x;
+        fg_u32 d = *p;
+        if (d == 0u || (matte32 != 0u && d == matte32) || d == FG_DUAL_HAIR32 || d == FG_DUAL_SAFE32) {
             *p = col32;
         }
     }
@@ -1679,6 +1708,62 @@ fg_u32 fg_render_offbitmap(
             if (((x - gx0) & 3u) < 2u) {
                 fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, hy_a, g16, g32, m16, m32);
                 fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, hy_b, g16, g32, m16, m32);
+            }
+        }
+    }
+
+    /* 3.5. Wave 31 Subtlety #4: Simultaneous Dual-Delivery Creator Safe Hairlines (27-33% alpha!)
+     *      - FG_MODE_16_9_AND_9_16 (Dual 16:9 + 9:16): continuous 33% alpha vertical 9:16 rails +
+     *        27% alpha 90% vertical Reels/TikTok safe inner hairlines inside the horizontal frame!
+     *      - FG_MODE_240_AND_9_16 (3:2 + 2.39 + 9:16): adds simultaneous 33% alpha 3:2 Open Gate
+     *        outer reference hairline when shooting taller Open Gate viewports! */
+    if ((guide_mode == FG_MODE_16_9_AND_9_16 || guide_mode == FG_MODE_240_AND_9_16) && lay.has_secondary) {
+        fg_u32 sx0 = lay.secondary.x;
+        fg_u32 sy0 = lay.secondary.y;
+        fg_u32 sx1 = (lay.secondary.x + lay.secondary.w > 0u) ? (lay.secondary.x + lay.secondary.w - 1u) : 0u;
+        fg_u32 sy1 = (lay.secondary.y + lay.secondary.h > 0u) ? (lay.secondary.y + lay.secondary.h - 1u) : 0u;
+        if (sx1 >= bmp_w) sx1 = bmp_w - 1u;
+        if (sy1 >= bmp_h) sy1 = bmp_h - 1u;
+
+        /* Subtle 33.3% alpha continuous vertical 9:16 rails (connects dashed cyan brackets calmly) */
+        for (fg_u32 y = sy0; y <= sy1; y++) {
+            fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx0, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+            fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx1, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+        }
+
+        /* Subtle 26.7% alpha 90% vertical Reels/TikTok UI-safe inner hairline guides */
+        fg_rect_t vsafe;
+        fg_inset_percent(&lay.secondary, 90u, &vsafe);
+        if (vsafe.w >= 8u && vsafe.h >= 8u) {
+            fg_u32 vx0 = vsafe.x, vy0 = vsafe.y;
+            fg_u32 vx1 = vsafe.x + vsafe.w - 1u, vy1 = vsafe.y + vsafe.h - 1u;
+            if (vx1 >= bmp_w) vx1 = bmp_w - 1u;
+            if (vy1 >= bmp_h) vy1 = bmp_h - 1u;
+            for (fg_u32 y = vy0; y <= vy1; y++) {
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, vx0, y, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, vx1, y, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+            }
+            for (fg_u32 x = vx0; x <= vx1; x++) {
+                if (((x - vx0) & 7u) < 4u) {
+                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, vy0, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, vy1, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                }
+            }
+        }
+
+        /* Triple-Delivery 3:2 OG + 2.39 + 9:16: subtle 33.3% alpha outer Open Gate reference frame */
+        if (guide_mode == FG_MODE_240_AND_9_16 && lay.has_primary && lay.vp.h > lay.primary.h + 4u) {
+            fg_u32 ox0 = lay.vp.x, oy0 = lay.vp.y;
+            fg_u32 ox1 = lay.vp.x + lay.vp.w - 1u, oy1 = lay.vp.y + lay.vp.h - 1u;
+            if (ox1 >= bmp_w) ox1 = bmp_w - 1u;
+            if (oy1 >= bmp_h) oy1 = bmp_h - 1u;
+            for (fg_u32 x = ox0; x <= ox1; x++) {
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, oy0, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, oy1, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+            }
+            for (fg_u32 y = oy0; y <= oy1; y++) {
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, ox0, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, ox1, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
             }
         }
     }

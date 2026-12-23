@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub v30.0 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 (`post_bridge_panel.js`)
+/* Project a7C II — Studio Hub v31.0 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 (`post_bridge_panel.js`)
  *
  * Pure vanilla ES2020 (zero external libraries).
  * Connects cleanly to:
@@ -99,7 +99,7 @@
           <div class="card-head">
             <div>
               <h3 class="card-title">Camera-to-Timeline Post-Production Bridge</h3>
-              <p class="card-sub">Scan read-only SD card metadata (<code>_SLATE.JSON</code> + Sony <code>M01.XML</code>) → export DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL &amp; Gyroflow Report</p>
+              <p class="card-sub">Scan read-only SD card metadata (<code>_SLATE.JSON</code> + Sony <code>M01.XML</code>) → export DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, Apple Final Cut Pro <code>.fcpxml</code> v1.10 &amp; Gyroflow Report</p>
             </div>
             <span class="mono-quiet">Read-Only · 0 SD Writes</span>
           </div>
@@ -169,6 +169,7 @@
               <button type="button" class="btn-primary btn-sm pb-exp-btn" data-fmt="csv">DaVinci Resolve .csv</button>
               <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="ale">Avid / Resolve .ale</button>
               <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="edl">CMX 3600 .edl (Slate Sync)</button>
+              <button type="button" class="btn-secondary btn-sm pb-exp-btn" data-fmt="fcpxml">Apple Final Cut .fcpxml</button>
               <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_json">Gyroflow Report .json</button>
               <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_txt">Summary .txt</button>
               <span class="pbridge-status" id="pb-status">Ready</span>

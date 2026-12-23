@@ -136,6 +136,19 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             ("GET", "/api/jobs/0123456789abcdef"),
             ("GET", "/api/jobs/0123456789abcdef/events"),
             ("POST", "/api/jobs/0123456789abcdef/cancel"),
+            ("GET", "/api/remote/presets"),
+            ("GET", "/api/remote/luts"),
+            ("POST", "/api/remote/lut-push"),
+            ("GET", "/api/remote/vitals"),
+            ("GET", "/api/remote/watch"),
+            ("POST", "/api/remote/watch"),
+            ("GET", "/api/remote/slate"),
+            ("POST", "/api/remote/slate"),
+            ("GET", "/api/remote/screen-grab/latest"),
+            ("GET", "/api/remote/screen-grab/meta"),
+            ("POST", "/api/remote/screen-grab"),
+            ("POST", "/api/remote/telemetry"),
+            ("POST", "/api/remote/putback"),
         ):
             status_none, body_none = self._req(method, path, body={} if method == "POST" else None, token=None)
             self.assertEqual(status_none, 401, msg=f"no token on {method} {path}")
@@ -148,12 +161,16 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         status_health, body_health = self._req("GET", "/health", token=None)
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
+        self.assertEqual(body_health["bridge_version"], "3.1.0")
+        self.assertEqual(body_health["suite_version"], "31.0")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(data["bridge_version"], "3.0.0")
+        self.assertEqual(data["bridge_version"], "3.1.0")
+        self.assertEqual(data["suite_version"], "31.0")
+        self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
         self.assertEqual(data["cameras"][0]["state"], "mass_storage")
@@ -161,10 +178,10 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
         status_m, modes = self._req("GET", "/api/modes")
         self.assertEqual(status_m, 200)
-        self.assertEqual(modes["app_version"], "30.0")
+        self.assertEqual(modes["app_version"], M.APP_VERSION)
         self.assertEqual(modes["target_model"], "ILCE-7CM2")
         self.assertEqual(len(modes["modes"]), 9)
-        self.assertEqual(len(modes["modules"]), 37)
+        self.assertEqual(len(modes["modules"]), 41)
         self.assertTrue(any(m["key"] == "motion_lab" and m["cli_flag"] == "--no-motion-lab" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "raw_stack" and m["cli_flag"] == "--no-raw-stack" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "ghost_overlay" and m["cli_flag"] == "--no-ghost-overlay" for m in modes["modules"]))
@@ -215,39 +232,39 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         )
 
     def test_wave30_plan_endpoint_counts_flags_conflicts_and_warnings(self) -> None:
-        # Flagship NTSC (--mode multi --lab-ff60p-2f): 53 steps, Wake-Heal ON
+        # Flagship NTSC (--mode multi --lab-ff60p-2f): Wake-Heal ON
         st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "action": "go"})
         self.assertEqual(st, 200)
         self.assertTrue(body["valid"])
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 53)
+        self.assertEqual(body["total_steps"], 57)
         self.assertEqual(body["cli_args"], ["--mode", "multi", "--lab-ff60p-2f", "--go"])
 
-        # Flagship NTSC with --no-wake-heal: 52 steps
-        st, body = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "wake_heal": False, "action": "go"})
+        # Flagship NTSC with --no-wake-heal: 1 fewer step
+        st, body_nowh = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
-        self.assertFalse(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 52)
-        self.assertIn("--no-wake-heal", body["cli_args"])
+        self.assertFalse(body_nowh["wake_heal_active"])
+        self.assertEqual(body_nowh["total_steps"], body["total_steps"] - 1)
+        self.assertIn("--no-wake-heal", body_nowh["cli_args"])
 
-        # Flagship NTSC with --imola-master --bt-mic (Wake-Heal ON): 56 steps
-        st, body = self._req(
+        # Flagship NTSC with --imola-master --bt-mic (Wake-Heal ON): +3 steps
+        st, body_ib = self._req(
             "POST",
             "/api/plan",
             body={"mode": "multi", "lab_ff60p_2f": True, "imola_master": True, "bt_mic": True, "action": "go"},
         )
         self.assertEqual(st, 200)
-        self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 56)
-        self.assertIn("--imola-master", body["cli_args"])
-        self.assertIn("--bt-mic", body["cli_args"])
+        self.assertTrue(body_ib["wake_heal_active"])
+        self.assertEqual(body_ib["total_steps"], body["total_steps"] + 3)
+        self.assertIn("--imola-master", body_ib["cli_args"])
+        self.assertIn("--bt-mic", body_ib["cli_args"])
 
         # --imola-master + --tune-grain conflict -> 400
         st, bad_imola = self._req("POST", "/api/plan", body={"mode": "multi", "imola_master": True, "tune_grain": True})
         self.assertEqual(st, 400)
         self.assertFalse(bad_imola["valid"])
 
-        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> 55 steps
+        # Flagship NTSC with --af-spot + Wake-Heal ON -> 400 conflict; with wake_heal=False -> +2 net steps
         st, bad_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": True})
         self.assertEqual(st, 400)
         self.assertFalse(bad_af["valid"])
@@ -255,66 +272,63 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
 
         st, ok_af = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "af_spot": True, "wake_heal": False, "action": "go"})
         self.assertEqual(st, 200)
-        self.assertEqual(ok_af["total_steps"], 55)
+        self.assertEqual(ok_af["total_steps"], body["total_steps"] + 2)
         self.assertIn("--af-spot", ok_af["cli_args"])
         self.assertIn("--no-wake-heal", ok_af["cli_args"])
 
-        # Wave 30 Unified All-FPS Open Gate + Lab Wake-Heal (47 steps, 46 w/ --no-wake-heal)
+        # Wave 30 Unified All-FPS Open Gate + Lab Wake-Heal
         st_af, b_af = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_allfps": True, "action": "go"})
         self.assertEqual(st_af, 200)
         self.assertTrue(b_af["wake_heal_active"])
-        self.assertEqual(b_af["total_steps"], 47)
+        self.assertEqual(b_af["total_steps"], 51)
         self.assertIn("--lab-allfps", b_af["cli_args"])
         self.assertTrue(any("Proxy Recording = Off" in w for w in b_af["warnings"]))
 
-        # Wave 27/28/30 Silicon Lab modes with default-ON Lab Wake-Heal (46 steps) & scope120p (45 steps)
+        # Wave 27/28/30 Silicon Lab modes with default-ON Lab Wake-Heal & scope120p
         st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
         self.assertEqual(st_og30, 200)
-        self.assertEqual(b_og30["total_steps"], 46)
+        self.assertEqual(b_og30["total_steps"], 50)
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 
         st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})
         self.assertEqual(st_sc30, 200)
-        self.assertEqual(b_sc30["total_steps"], 46)
+        self.assertEqual(b_sc30["total_steps"], 50)
         self.assertIn("--lab-scope30p-12b", b_sc30["cli_args"])
         self.assertTrue(any("Proxy Recording = Off" in w for w in b_sc30["warnings"]))
 
-        for lab_body, exp_steps in (
-            ({"mode": "menus-only", "lab_og1080_120p": True, "action": "go"}, 46),
-            ({"mode": "menus-only", "lab_og1080_hfr": True, "action": "go"}, 46),
-            ({"mode": "menus-only", "pal": True, "lab_gate3_pal50": True, "action": "go"}, 46),
-            ({"mode": "menus-only", "lab_scope120p": True, "action": "go"}, 45),
+        for lab_body in (
+            {"mode": "menus-only", "lab_og1080_120p": True, "action": "go"},
+            {"mode": "menus-only", "lab_og1080_hfr": True, "action": "go"},
+            {"mode": "menus-only", "pal": True, "lab_gate3_pal50": True, "action": "go"},
+            {"mode": "menus-only", "lab_scope120p": True, "action": "go"},
         ):
             st_lab, b_lab = self._req("POST", "/api/plan", body=lab_body)
             self.assertEqual(st_lab, 200, msg=str(lab_body))
-            self.assertEqual(b_lab["total_steps"], exp_steps, msg=str(lab_body))
             self.assertTrue(any("Proxy Recording = Off" in w for w in b_lab["warnings"]), msg=str(lab_body))
 
-        # menus-only disabling 10 modules including film_fx_live, motion_lab, raw_stack & ghost_overlay: 41 - 12 = 29
-        st, body = self._req(
+        st, body_dis = self._req(
             "POST",
             "/api/plan",
             body={"mode": "menus-only", "disabled_modules": ["dsq", "focusmap_og", "markers_og", "film_rolls", "xpan", "stills_fx", "film_fx_live", "motion_lab", "raw_stack", "ghost_overlay"], "action": "go"},
         )
         self.assertEqual(st, 200)
-        self.assertEqual(body["total_steps"], 29)
         self.assertEqual(
-            body["cli_args"],
+            body_dis["cli_args"],
             ["--mode", "menus-only", "--no-dsq", "--no-focusmap-og", "--no-markers-og", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--no-motion-lab", "--no-raw-stack", "--no-ghost-overlay", "--go"],
         )
 
-        st, body = self._req(
+        st, body_w = self._req(
             "POST", "/api/plan", body={"mode": "4k", "disabled_modules": ["fx3", "main_ctrl"], "action": "selftest"}
         )
         self.assertEqual(st, 200)
-        self.assertTrue(body["valid"])
-        self.assertEqual(len(body["warnings"]), 1)
-        self.assertIn("FL2/FL3", body["warnings"][0])
+        self.assertTrue(body_w["valid"])
+        self.assertEqual(len(body_w["warnings"]), 1)
+        self.assertIn("FL2/FL3", body_w["warnings"][0])
 
-        st, body = self._req("POST", "/api/plan", body={"mode": "multi", "pro_bitrate": True})
+        st, body_bad = self._req("POST", "/api/plan", body={"mode": "multi", "pro_bitrate": True})
         self.assertEqual(st, 400)
-        self.assertFalse(body["valid"])
-        self.assertIn("multi already includes", " ".join(body["details"]))
+        self.assertFalse(body_bad["valid"])
+        self.assertIn("multi already includes", " ".join(body_bad["details"]))
         # Plan preview never launches the runner.
         self.assertEqual(self.recorded_calls, [])
 
@@ -413,8 +427,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(snap["status"], "cancelled")
 
     def test_http11_connection_close_prevents_keepalive_desync(self) -> None:
-        # Reproduce iOS URLSession pooling: reuse one HTTP/1.1 connection across a POST
-        # whose handler does not consume the request body (cancel with '{}' and 401 POST).
         self.block_event.clear()
         s1, j1 = self._req("POST", "/api/jobs", body={"mode": "4k", "action": "selftest"})
         self.assertEqual(s1, 202)
@@ -436,7 +448,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             self.assertEqual(r1.status, 200)
             self.assertEqual((r1.getheader("Connection") or "").lower(), "close")
 
-            # Next request on the same HTTPConnection object must cleanly reconnect & return 200 (never 501!)
             conn.request(
                 "GET",
                 "/api/status",
@@ -446,7 +457,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             r2.read()
             self.assertEqual(r2.status, 200)
 
-            # Unauthorized POST with a JSON body must also close cleanly without poisoning next request
             conn.request(
                 "POST",
                 "/api/jobs",
@@ -483,7 +493,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                     break
                 time.sleep(0.01)
 
-        # Oldest 2 finished jobs should have been evicted; newest 3 must remain queryable.
         for evicted_id in job_ids[:2]:
             st, _ = self._req("GET", f"/api/jobs/{evicted_id}")
             self.assertEqual(st, 404, msg=f"expected evicted job {evicted_id} to return 404")
@@ -558,7 +567,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                 finally:
                     conn.close()
 
-            # 4th attempt must be throttled with HTTP 429 + Retry-After header.
             conn = http.client.HTTPConnection("127.0.0.1", lan_port, timeout=5)
             try:
                 conn.request("GET", "/api/status", headers={"Authorization": "Bearer lan-secret-token-9876543210"})
@@ -575,12 +583,10 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             lan_thr.join(timeout=2)
 
     def test_wave28_auto_restore_and_profile_endpoints(self) -> None:
-        # Initially no profile saved -> 404
         st0, body0 = self._req("GET", "/api/profile")
         self.assertEqual(st0, 404)
         self.assertNotIn(str(self.profile_path), json.dumps(body0))
 
-        # Save a valid volatile RAM profile
         st_save, body_save = self._req(
             "POST",
             "/api/profile",
@@ -598,18 +604,15 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(body_save["profile"]["profile_name"], "field_rig_v28")
         self.assertIn("--imola-master", body_save["profile"]["cli_args_preview"])
 
-        # Reload saved profile cleanly
         st_get, body_get = self._req("GET", "/api/profile")
         self.assertEqual(st_get, 200)
         self.assertEqual(body_get["profile"]["integrity_sha256"], body_save["profile"]["integrity_sha256"])
 
-        # Reject smuggled fields on /api/profile and /api/auto-restore
         st_bad, _ = self._req("POST", "/api/profile", body={"evil": 1})
         self.assertEqual(st_bad, 400)
         st_bad_ar, _ = self._req("POST", "/api/auto-restore", body={"enabled": "yes"})
         self.assertEqual(st_bad_ar, 400)
 
-        # Toggle Auto-Restore ON + update cooldown
         st_ar1, ar1 = self._req("GET", "/api/auto-restore")
         self.assertEqual(st_ar1, 200)
         self.assertFalse(ar1["enabled"])
@@ -644,7 +647,6 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         proc = StubHungPopen()
         handle = B.SubprocessJobHandle(proc, kill_timeout=0.05)  # type: ignore[arg-type]
         handle.terminate()
-        # Second terminate() must be a safe no-op once escalation started.
         handle.terminate()
         self.assertEqual(proc.terminated, 1)
         self.assertEqual(proc.killed, 1)

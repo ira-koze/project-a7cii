@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Packages Project a7C II — Cinema Lab Studio Hub v30.0 into a standalone Windows .exe via PyInstaller.
+    Packages Project a7C II — Cinema Lab Studio Hub v31.0 into a standalone Windows .exe via PyInstaller.
 
 .DESCRIPTION
     Bundles launcher.py, server.py, hub_model.py, and static/ (HTML/CSS/JS) into
@@ -55,6 +55,7 @@ try {
         --hidden-import "server" `
         --hidden-import "lut_lab_api" `
         --hidden-import "lut_lab_generator" `
+        --hidden-import "ipsx_cube_compiler" `
         --hidden-import "post_bridge_api" `
         --hidden-import "cinema_post_bridge" `
         --hidden-import "cinema_dng_packager" `
@@ -63,6 +64,7 @@ try {
         --add-data "${StaticDir};static" `
         --add-data "$(Join-Path $ToolsDir 'forensics_analyzer.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'lut_lab_generator.py');tools" `
+        --add-data "$(Join-Path $ToolsDir 'ipsx_cube_compiler.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'cinema_post_bridge.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'cinema_dng_packager.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'sd_profile_sync.py');tools" `

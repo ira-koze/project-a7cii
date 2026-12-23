@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "30.0"
+APP_VERSION = "31.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v30.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v31.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -68,8 +68,9 @@ MODES: tuple[ModeSpec, ...] = (
             "Live MENU > Shooting > Image Quality/Rec > Open Gate 6-mode switcher with Gate 2G v2 100% FF 4K 50p/60p "
             "(--lab-ff60p-2f) or proven Gate 1 baseline, native 4K Pro Bitrate (200M L5.2 / 280M / 150M), 5.7K/6.9K "
             "300M & 190M, stock 16M 10-bit HEVC L4.1 Proxy, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, "
-            "Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), 2-Group 28-Tool "
-            "Cinema Lab (0 live-menu leaks), opt-in Imola2 Cinema Master & relocated BT Mic, and Proven 911 ms Wake-Heal."
+            "Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC "
+            "(G02 #16), Cinema Vitals + 48°C Thermal Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), "
+            "2-Group 32-Tool Cinema Lab (0 live-menu leaks), opt-in All-34 Language Unlock / Force-English, Imola2 Master & BT Mic, and Proven 911 ms Wake-Heal."
         ),
         playback_note="Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (incl. XAVC S-I + 90-vsync 1.5s underflow grace) + automatic Proxy Playback Redirect v2 (Cave 2 cross-codec reopen + 720p 24p fix + zero-wedge No-Proxy recovery) & per-clip 2.4:1/3:2/16:9 aspect ratio for 5.7K & 6.9K.",
     ),
@@ -183,7 +184,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("frame_guides", "--no-frame-guides", "Dual-Aspect Cinema Frame Guides, NEON Matte & 23-Grid Composition Atlas", "frame_guides_c2_v1 (L37): 12 Dual-Aspect guides + 6 HUD-preserving NEON matte levels + Leaf 3 Master 23-Grid Composition Atlas 0x166."),
     ModuleToggleSpec("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Pool", "mlut_ram_c2_v1 v4 (L37): 11 instant spectral 20³ IPSX hardware 3D LUTs (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X 400 + 5 classic stocks) + 16-slot volatile mmap pool (0 NAND writes) + USB loader."),
     ModuleToggleSpec("focus_rack", "--no-focus-rack", "Focus Rack A↔B + Hyperfocal Lock + AF Limiter A–B", "focus_rack_c2_v1 (L37): Closed-loop E-mount A↔B pulls, Hyperfocal Servo Lock, universal AF Focus Range Limiter A–B, 1:1 punch-in & live distance HUD."),
-    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (28 Tools)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): overflow-safe 2-group Tab 0 Cinema Lab hub (G01 Cinema Lab: Video 13 items + G02 Cinema Lab: Tools 15 items <= 18, zero menu truncation/SEGV).", step_weight=2),
+    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (32 Tools)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): overflow-safe 2-group Tab 0 Cinema Lab hub (G01 Cinema Lab: Video 14 items + G02 Cinema Lab: Tools 18 items <= 18, zero menu truncation/SEGV).", step_weight=2),
     ModuleToggleSpec("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes", "film_recipes_c2_v1 (L37): 9 one-tap film recipes (atomic Film Roll + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off)."),
     ModuleToggleSpec("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3× Faster Bulk)", "film_rolls_c2_v1 (L37): 12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity."),
     ModuleToggleSpec("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", "xpan_cp_c2_v1 (L16) + xpan_stills_c2_v1 (L37): panoramic stills crop + 60 fps Cinema Telemetry Pro HUD compositor (optics, DoF, thermal, toasts).", step_weight=2),
@@ -200,6 +201,10 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("motion_lab", "--no-motion-lab", "Motion & Time Lab (Smooth Reflection / Holy-Grail / HyperTL)", "motion_lab_c2_v1 (L37, Slot #25): Zero-ND Smooth Reflection NEON multi-frame water/cloud stacker, Holy-Grail exposure-ramping timelapse & Focus-Ramp HyperTL (0 B cave, 0 B CP, menu-safe capture guard)."),
     ModuleToggleSpec("raw_stack", "--no-raw-stack", "14-Bit Computational RAW Stack NR + CinemaDNG 1.4 (4/8/16f)", "raw_stack_c2_v1 (L37, G02 #14): ARM64 NEON 4/8/16-shot & handheld 8-shot aligned 14-bit Bayer RAW NR (+6/+9/+12 dB SNR) + 14-bit CinemaDNG 1.4 Seq (/DCIM/104CDNG/, 31 tags + SMPTE TC, 0 B cave, 0 NAND)."),
     ModuleToggleSpec("ghost_overlay", "--no-ghost-overlay", "Continuity Ghost / Onion-Skin + Live Spot IRE Meter", "ghost_overlay_c2_v1 (L37, G02 #15): ARM64 NEON Reference Frame Grab, Onion Skin 30%/50%, Split Wipe 50/50, Edge-Diff alignment & center 16x16 Spot IRE / S-Log3 Stop meter (0 B cave, 0 NAND)."),
+    ModuleToggleSpec("pro_audio_lab", "--no-pro-audio", "Pro Audio Lab (VU + Phase + Scope + 1 kHz + SMPTE LTC)", "pro_audio_lab_c2_v1 (L37, G02 #16): stereo VU meters, L/R phase correlation, audio scope, 1 kHz -20 dB tone & SMPTE ST 12-1 80-bit LTC WAV generator (0 B cave, 0 NAND)."),
+    ModuleToggleSpec("cinema_vitals", "--no-cinema-vitals", "Cinema Vitals HUD + 48 °C Thermal Shield + Black Box", "cinema_vitals_c2_v1 (L37, G02 #17): live sensor temp/battery/SD pill, 2-axis cine level, automatic 48 °C Thermal Shield & /PRIVATE/CINEMALAB/THERMAL_LOG.CSV black-box logger (0 B cave, 0 NAND)."),
+    ModuleToggleSpec("cine_fiz", "--no-cine-fiz", "4-Point Programmable Cinema FIZ Focus Cue Sequencer", "cine_fiz_cue_c2_v1 (L37, G02 #18): 4-point programmable A→B→C→D E-mount focus cue sequencer with S-curve easing, 0.5–10 s durations, dwell timers & HUD progress bar (0 B cave, 0 NAND)."),
+    ModuleToggleSpec("session_snap", "--no-session-snap", "SD-Card Session Snapshot (Quick Save / Restore)", "session_snap_c2_v1 (L37, G01 #14): 1-tap SD-card snapshot/restore of active Cinema Lab settings to /PRIVATE/CINEMALAB/SESSION_STATE.BIN (0 NAND, 0 NVRAM)."),
     ModuleToggleSpec("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", "play2560_c2_v2 + avdec_og_c2_v2 (90-vsync 1.5s underflow grace) + avcam_aspect_compat_c2_v1 for native 4K 3:2 / 2.40:1 / 1080p 3:2 playback.", open_gate_only=True, step_weight=3),
     ModuleToggleSpec("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", "play57proxy_c2_v2 + play_cinema_compat_c2_v1: Cave 2 cross-codec reopen + >256 KB moov + per-clip 2.40:1/3:2/16:9 playback aspect bridge.", open_gate_only=True, step_weight=2),
     ModuleToggleSpec("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam (included with OG playback).", open_gate_only=True, step_weight=0),
@@ -214,7 +219,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v30.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v31.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -244,6 +249,9 @@ class SuitePlan:
     lab_scope120p: bool = False
     lab_og30p_4k: bool = False
     lab_scope30p_12b: bool = False
+    lab_6k30p_scope: bool = False
+    unlock_lang: bool = False
+    force_english: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -267,6 +275,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             or plan.lab_og1080_120p
             or (plan.lab_og30p_4k and family == "NTSC")
             or (plan.lab_scope30p_12b and family == "NTSC")
+            or (plan.lab_6k30p_scope and family == "NTSC")
             or (plan.lab_gate3_pal50 and family == "PAL")
         )
         return "LAB" if lab_wh else None
@@ -292,6 +301,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             plan.lab_gate3_pal50,
             plan.lab_og30p_4k,
             plan.lab_scope30p_12b,
+            plan.lab_6k30p_scope,
         )
     )
     if family == "NTSC" and plan.lab_ff60p_2f and not other_gate:
@@ -372,6 +382,10 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
     if plan.bt_mic and plan.mode == "shutter-only":
         errors.append("--bt-mic is not valid with mode 'shutter-only'.")
+    if plan.unlock_lang and plan.force_english:
+        errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
+    if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
+        errors.append("--unlock-lang and --force-english are not valid with mode 'shutter-only'.")
 
     if plan.af_spot:
         if plan.mode == "shutter-only":
@@ -409,6 +423,11 @@ def validate_plan(plan: SuitePlan) -> list[str]:
             errors.append("--lab-scope30p-12b (12-bit 4K 2.40:1 CinemaScope @ 29.97p, +12.23 ms) requires mode 'menus-only'.")
         if family != "NTSC":
             errors.append("--lab-scope30p-12b targets NTSC 29.97p; do not pass --pal.")
+    if plan.lab_6k30p_scope:
+        if plan.mode != "menus-only":
+            errors.append("--lab-6k30p-scope (Wave 31 12-bit 6K 5760x2400 2.40:1 CinemaScope @ 29.97p, +12.23 ms) requires mode 'menus-only'.")
+        if family != "NTSC":
+            errors.append("--lab-6k30p-scope targets NTSC 29.97p; do not pass --pal.")
 
     use_ff60p = plan.lab_ff60p or plan.lab_ff60p_og32
     active_labs = (
@@ -420,6 +439,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         + int(plan.lab_gate3_pal50)
         + int(plan.lab_og30p_4k)
         + int(plan.lab_scope30p_12b)
+        + int(plan.lab_6k30p_scope)
         + int(plan.lab_pal50_ff)
         + int(use_ff60p)
         + int(plan.lab_ff60p_2f)
@@ -428,7 +448,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
     if active_labs > 1:
         errors.append(
             "Opt-in Lab R&D flags (--highfps-scope, --lab-allfps, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, "
-            "--lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, "
+            "--lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-6k30p-scope, --lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, "
             "--lab-ff60p-2f, --lab-ff60p-baseline) share cpapp RX cave 0x00c2f400..0x00c2fc3f and are mutually exclusive."
         )
     if plan.no_ff60p and (use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff):
@@ -464,7 +484,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v30.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v31.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -483,6 +503,7 @@ def estimate_step_count(plan: SuitePlan) -> int:
         or plan.lab_gate3_pal50
         or plan.lab_og30p_4k
         or plan.lab_scope30p_12b
+        or plan.lab_6k30p_scope
     )
     explicit_ff60 = use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff
     count = 0
@@ -505,9 +526,11 @@ def estimate_step_count(plan: SuitePlan) -> int:
             count += 1  # ff60p_menu_c2_v1
     else:
         if standalone_lab:
-            count += 3 if plan.lab_allfps else 2  # dmmwb4688 (allfps) + *_cp + *_file
+            count += 3 if (plan.lab_allfps or plan.lab_6k30p_scope) else 2  # dmmwb4688 + *_cp + *_file
             if "play2560" not in d:
                 count += 2 if no_play_cinema else 4
+            if plan.lab_6k30p_scope and "play57proxy" not in d:
+                count += 1  # play57proxy_c2_v2 for >4K 5760x2400 proxy playback redirect
         else:
             if explicit_ff60 or not plan.no_ff60p:
                 count += 1  # CP FF 4K 60p hook (default Gate 1 unless --no-ff60p)
@@ -539,6 +562,8 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     if plan.bt_mic:
         count += 2
+    if plan.unlock_lang or plan.force_english:
+        count += 1
 
     return count
 
@@ -588,6 +613,18 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append(
             "WARNING: --lab-scope30p-12b uses Gate 3 30-block V-ROI (bench verification mode); set Proxy Recording = Off."
         )
+    if plan.lab_6k30p_scope:
+        warnings.append(
+            "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p (V60/V90 SD recommended)."
+        )
+    if plan.force_english:
+        warnings.append(
+            "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
+        )
+    elif plan.unlock_lang:
+        warnings.append(
+            "INFO: --unlock-lang unlocks all 34 built-in Ver. 2.01 UI languages in Setup -> Language strictly in volatile RAM (0 NAND/NVRAM)."
+        )
     return warnings
 
 
@@ -614,6 +651,7 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         or plan.lab_gate3_pal50
         or plan.lab_og30p_4k
         or plan.lab_scope30p_12b
+        or plan.lab_6k30p_scope
     )
 
     if plan.pal and not spec.pal_only:
@@ -650,6 +688,8 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         argv.append("--lab-og30p-4k")
     if plan.lab_scope30p_12b:
         argv.append("--lab-scope30p-12b")
+    if plan.lab_6k30p_scope:
+        argv.append("--lab-6k30p-scope")
     if plan.lab_pal50_ff:
         argv.append("--lab-pal50-ff")
     if plan.lab_ff60p:
@@ -664,7 +704,10 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
     if plan.mode != "shutter-only":
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
-                if not (standalone_lab and mod.key in ("play2560", "play_cinema")):
+                if not (
+                    (standalone_lab and mod.key in ("play2560", "play_cinema"))
+                    or (plan.lab_6k30p_scope and mod.key == "play57proxy")
+                ):
                     continue
             if mod.key in plan.disabled_modules:
                 argv.append(mod.cli_flag)
@@ -676,6 +719,10 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--bt-mic")
         if plan.af_spot:
             argv.append("--af-spot")
+        if plan.force_english:
+            argv.append("--force-english")
+        elif plan.unlock_lang:
+            argv.append("--unlock-lang")
         if not plan.wake_heal:
             argv.append("--no-wake-heal")
 
@@ -726,6 +773,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_scope120p",
         "lab_og30p_4k",
         "lab_scope30p_12b",
+        "lab_6k30p_scope",
+        "unlock_lang",
+        "force_english",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -774,6 +824,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_scope120p": False,
         "lab_og30p_4k": False,
         "lab_scope30p_12b": False,
+        "lab_6k30p_scope": False,
+        "unlock_lang": False,
+        "force_english": False,
     }
     bool_vals: dict[str, bool] = {}
     for bf, default_val in bool_defaults.items():
@@ -827,6 +880,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         lab_scope120p=bool_vals["lab_scope120p"],
         lab_og30p_4k=bool_vals["lab_og30p_4k"],
         lab_scope30p_12b=bool_vals["lab_scope30p_12b"],
+        lab_6k30p_scope=bool_vals["lab_6k30p_scope"],
+        unlock_lang=bool_vals["unlock_lang"],
+        force_english=bool_vals["force_english"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,

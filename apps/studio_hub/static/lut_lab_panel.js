@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub v30.0 60fps Real-Time Browser Director's Monitor & Spectral LUT Studio (`lut_lab_panel.js`)
+/* Project a7C II — Studio Hub v31.0 60fps Real-Time Browser Director's Monitor & Cinema Look Forge (`lut_lab_panel.js`)
  *
  * Pure vanilla ES2020 + HTML5 Canvas + WebRTC getUserMedia (zero CDN, zero external libraries).
  * Features:
@@ -7,13 +7,14 @@
  *   - Real-Time Browser Cinema Scopes beside monitor: Off | Luma Waveform | RGB Parade | Vectorscope | EL Zone False Color
  *   - Anamorphic De-Squeeze Selector (1.0x | 1.33x | 1.5x | 1.6x | 1.8x | 2.0x) adjusting monitor aspect ratio live
  *   - Live Continuity Ghost / Onion-Skin Reference Grab (Off | Onion 40% | Split Wipe | Edge Diff) + Center Spot IRE/Stop Meter
+ *   - Wave 31 Cinema Look Forge: real-time parametric grading deck (Exposure, Contrast, Saturation, Warmth, Tint,
+ *     Filmic Roll-Off, 2383 Print Density) -> 33^3 .cube download + 1-click volatile RAM Slot 1..16 HW IPSX push
  *   - Exact client-side 17^3 spectral recipe synthesizer (all 11 recipes) + custom .cube preview + 6-tetrahedron 3D LUT engine
- *   - 1-Click Download .cube (17^3 / 33^3 / 65^3) + Push Live to Camera 60fps HW IPSX Slot 1..16
  */
 (function (root) {
   "use strict";
 
-  const ENGINE_VERSION = "v30.0";
+  const ENGINE_VERSION = "v31.0";
 
   // Published Sony S-Gamut3.Cine (D65) <-> ITU-R BT.709 (D65) & ACES AP1 (D60) exact matrices
   const M_SG3C_709 = [
@@ -487,12 +488,107 @@
     return evalFromLinear(params, slog3ToLin(sr), slog3ToLin(sg), slog3ToLin(sb));
   }
 
+  function forgeScurveCh(c, k, piv) {
+    if (c <= 0) return 0;
+    if (c >= 1) return 1;
+    if (Math.abs(k - 1.0) <= 1e-6) return c;
+    if (c <= piv) return piv * Math.pow(c / piv, k);
+    return 1.0 - (1.0 - piv) * Math.pow((1.0 - c) / (1.0 - piv), k);
+  }
+
+  /** Wave 31 Cinema Look Forge post-grade stage (bit-matched to Python apply_forge_grade_rgb). */
+  function applyLookForgeRgb(rgb, f) {
+    if (!f) return rgb;
+    const isNeutral =
+      Math.abs(f.contrast - 1.0) <= 1e-6 &&
+      Math.abs(f.saturation - 1.0) <= 1e-6 &&
+      Math.abs(f.warmth) <= 1e-6 &&
+      Math.abs(f.tint) <= 1e-6 &&
+      Math.abs(f.lift_r || 0) <= 1e-6 &&
+      Math.abs(f.lift_g || 0) <= 1e-6 &&
+      Math.abs(f.lift_b || 0) <= 1e-6 &&
+      Math.abs((f.gain_r ?? 1.0) - 1.0) <= 1e-6 &&
+      Math.abs((f.gain_g ?? 1.0) - 1.0) <= 1e-6 &&
+      Math.abs((f.gain_b ?? 1.0) - 1.0) <= 1e-6 &&
+      Math.abs(f.filmic_rolloff) <= 1e-6 &&
+      Math.abs(f.print_density) <= 1e-6;
+    if (isNeutral) return rgb;
+
+    const w = f.warmth / 50.0;
+    const t = f.tint / 50.0;
+    const effGr = (f.gain_r ?? 1.0) * (1.0 + 0.14 * w + 0.07 * t);
+    const effGg = (f.gain_g ?? 1.0) * (1.0 + 0.015 * w - 0.11 * t);
+    const effGb = (f.gain_b ?? 1.0) * (1.0 - 0.15 * w + 0.08 * t);
+    const lr = f.lift_r || 0;
+    const lg = f.lift_g || 0;
+    const lb = f.lift_b || 0;
+
+    const r1 = clamp01((rgb[0] + lr * (1.0 - rgb[0])) * effGr);
+    const g1 = clamp01((rgb[1] + lg * (1.0 - rgb[1])) * effGg);
+    const b1 = clamp01((rgb[2] + lb * (1.0 - rgb[2])) * effGb);
+
+    const r2 = forgeScurveCh(r1, f.contrast, 0.435);
+    const g2 = forgeScurveCh(g1, f.contrast, 0.435);
+    const b2 = forgeScurveCh(b1, f.contrast, 0.435);
+
+    let r3 = r2, g3 = g2, b3 = b2;
+    const fr = f.filmic_rolloff / 100.0;
+    if (fr > 1e-6) {
+      const k0 = 0.58 - 0.18 * fr;
+      const y2 = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2;
+      if (y2 > k0) {
+        const span = 1.0 - k0;
+        const u = (y2 - k0) / span;
+        const yRoll = k0 + span * (u / (1.0 + 0.16 * fr * u * u));
+        const sc = yRoll / y2;
+        const desat = Math.min(0.55, 0.42 * fr * u * u);
+        const om = 1.0 - desat;
+        r3 = clamp01(r2 * sc * om + yRoll * desat);
+        g3 = clamp01(g2 * sc * om + yRoll * desat);
+        b3 = clamp01(b2 * sc * om + yRoll * desat);
+      }
+    }
+
+    let r4 = r3, g4 = g3, b4 = b3;
+    const pd = f.print_density / 100.0;
+    if (pd > 1e-6) {
+      const chroma = Math.max(r3, g3, b3) - Math.min(r3, g3, b3);
+      if (chroma > 1e-6) {
+        const dSc = Math.max(0.55, 1.0 - 0.28 * pd * chroma);
+        r3 *= dSc; g3 *= dSc; b3 *= dSc;
+      }
+      const kPr = 1.0 + 0.26 * pd;
+      r4 = forgeScurveCh(r3, kPr, 0.44);
+      g4 = forgeScurveCh(g3, kPr, 0.44);
+      b4 = forgeScurveCh(b3, kPr, 0.44);
+      const yp = 0.2126 * r4 + 0.7152 * g4 + 0.0722 * b4;
+      const sh = Math.max(0, 1.0 - 2.4 * yp) * yp;
+      const hi = Math.max(0, (yp - 0.50) * 2.0) * (1.0 - yp);
+      r4 = clamp01(r4 - 0.045 * pd * sh + 0.038 * pd * hi);
+      g4 = clamp01(g4 + 0.010 * pd * sh + 0.012 * pd * hi);
+      b4 = clamp01(b4 + 0.058 * pd * sh - 0.045 * pd * hi);
+    }
+
+    if (Math.abs(f.saturation - 1.0) > 1e-6) {
+      const y5 = 0.2126 * r4 + 0.7152 * g4 + 0.0722 * b4;
+      return [
+        clamp01(y5 + (r4 - y5) * f.saturation),
+        clamp01(y5 + (g4 - y5) * f.saturation),
+        clamp01(y5 + (b4 - y5) * f.saturation),
+      ];
+    }
+    return [r4, g4, b4];
+  }
+
   /** Build a 17^3 Float32Array 3D LUT in Adobe R-fastest order: idx = (ri + gi*N + bi*N*N) * 3. */
-  function buildLut3D(params, size = 17) {
+  function buildLut3D(params, size = 17, forge = null) {
     const n = size;
     const denom = n - 1;
     const linAxis = new Float64Array(n);
     for (let i = 0; i < n; i++) linAxis[i] = slog3ToLin(i / denom);
+    const effParams = forge && Math.abs(forge.exposure_ev || 0) > 1e-6
+      ? { ...params, exposure_ev: (params.exposure_ev || 0) + (forge.exposure_ev || 0) }
+      : params;
     const lut = new Float32Array(n * n * n * 3);
     let ptr = 0;
     for (let bi = 0; bi < n; bi++) {
@@ -500,7 +596,8 @@
       for (let gi = 0; gi < n; gi++) {
         const gl = linAxis[gi];
         for (let ri = 0; ri < n; ri++) {
-          const rgb = evalFromLinear(params, linAxis[ri], gl, bl);
+          let rgb = evalFromLinear(effParams, linAxis[ri], gl, bl);
+          if (forge) rgb = applyLookForgeRgb(rgb, forge);
           lut[ptr++] = rgb[0];
           lut[ptr++] = rgb[1];
           lut[ptr++] = rgb[2];
@@ -1148,6 +1245,25 @@
         border:1px solid var(--border-strong,rgba(255,255,255,0.12)); color:var(--ink,#eef0f4); font-size:12px; }
       .lutlab-cam-select { max-width:210px; height:30px; padding:0 8px; border-radius:7px; background:var(--surface,#111318);
         border:1px solid var(--border-strong,rgba(255,255,255,0.12)); color:var(--ink,#eef0f4); font-size:11.5px; }
+      .lutlab-forge-deck { border-radius:10px; background:linear-gradient(180deg, rgba(217,138,60,0.06), rgba(11,13,18,0.94));
+        border:1px solid rgba(217,138,60,0.28); overflow:hidden; }
+      .lutlab-forge-summary { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+        padding:11px 14px; cursor:pointer; list-style:none; user-select:none; }
+      .lutlab-forge-summary::-webkit-details-marker { display:none; }
+      .lutlab-forge-title { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:var(--ink,#eef0f4); }
+      .lutlab-forge-pill { padding:2px 8px; border-radius:999px; font-family:var(--font-mono,monospace); font-size:10.5px;
+        background:rgba(217,138,60,0.16); color:#f2c28b; border:1px solid rgba(217,138,60,0.38); }
+      .lutlab-forge-body { padding:0 14px 14px; display:flex; flex-direction:column; gap:12px;
+        border-top:1px solid rgba(255,255,255,0.06); }
+      .lutlab-forge-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px 14px; padding-top:12px; }
+      @media (max-width: 820px) { .lutlab-forge-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 540px) { .lutlab-forge-grid { grid-template-columns:1fr; } }
+      .lutlab-forge-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top:10px;
+        border-top:1px solid rgba(255,255,255,0.06); }
+      .lutlab-forge-name { flex:1 1 170px; max-width:230px; height:32px; padding:0 10px; border-radius:7px;
+        border:1px solid var(--border-strong,rgba(255,255,255,0.12)); background:var(--inset,#0b0d12);
+        color:var(--ink,#eef0f4); font-size:12px; }
+      .lutlab-forge-meta { font-family:var(--font-mono,monospace); font-size:11px; color:var(--ink-subtle,#8a93a6); margin-left:auto; }
       @media (prefers-reduced-motion: reduce) { .lutlab-wipe-handle { transition:none; } }
     `;
     document.head.appendChild(style);
@@ -1192,6 +1308,22 @@
         film_density: 0.0,
         saturation: 1.0,
         exposure_ev: 0.0,
+      },
+      forge: {
+        title: "Custom Cinema Look",
+        exposure_ev: 0.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        warmth: 0.0,
+        tint: 0.0,
+        lift_r: 0.0,
+        lift_g: 0.0,
+        lift_b: 0.0,
+        gain_r: 1.0,
+        gain_g: 1.0,
+        gain_b: 1.0,
+        filmic_rolloff: 0.0,
+        print_density: 0.0,
       },
       exportSize: 33,
       targetSlot: 1,
@@ -1335,6 +1467,28 @@
           </div>
         </div>
 
+        <!-- Wave 31 Collapsible Cinema Look Forge Deck -->
+        <details class="lutlab-forge-deck" id="lab-forge-deck" open>
+          <summary class="lutlab-forge-summary">
+            <span class="lutlab-forge-title">
+              <span>Cinema Look Forge</span>
+              <span class="lutlab-forge-pill">v31.0 · 33³ → 48,128 B IPSX</span>
+            </span>
+            <span class="mono-quiet" id="lab-forge-summary-state">Real-Time Grading Deck · Live Scopes</span>
+          </summary>
+          <div class="lutlab-forge-body">
+            <div class="lutlab-forge-grid" id="lab-forge-sliders"></div>
+            <div class="lutlab-forge-actions">
+              <input type="text" id="lab-forge-title" class="lutlab-forge-name" maxlength="32"
+                     value="Custom Cinema Look" placeholder="Custom Look name" aria-label="Custom Look Forge title" />
+              <button type="button" id="lab-forge-reset-btn" class="btn-ghost btn-sm">Reset</button>
+              <button type="button" id="lab-forge-download-btn" class="btn-secondary btn-sm">Download 33³ .cube</button>
+              <button type="button" id="lab-forge-push-btn" class="btn-primary btn-sm">Push Custom Look to Camera Slot</button>
+              <span class="lutlab-forge-meta" id="lab-forge-meta">0 NAND · IPSX 20³ Ready</span>
+            </div>
+          </div>
+        </details>
+
         <!-- Recipe Selector & 10 Parametric Grading Sliders -->
         <div class="lutlab-controls-panel">
           <div style="display:flex;flex-direction:column;gap:10px;">
@@ -1441,6 +1595,74 @@
       sliderEls[s.key] = { inp, valEl, spec: s };
       sliderWrap.appendChild(row);
     }
+
+    // Build Wave 31 Cinema Look Forge interactive sliders
+    const forgeSliderSpecs = [
+      { key: "exposure_ev",    label: "Exposure EV",         min: -2.0, max: 2.0,   step: 0.05, def: 0.0, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV` },
+      { key: "contrast",       label: "Contrast",            min:  0.6, max: 1.6,   step: 0.02, def: 1.0, fmt: (v) => `${v.toFixed(2)}×` },
+      { key: "saturation",     label: "Saturation",          min:  0.0, max: 1.8,   step: 0.02, def: 1.0, fmt: (v) => `${Math.round(v * 100)}%` },
+      { key: "warmth",         label: "Warmth",              min: -50,  max: 50,    step: 1,    def: 0,   fmt: (v) => `${v >= 0 ? "+" : ""}${Math.round(v)}` },
+      { key: "tint",           label: "Tint",                min: -50,  max: 50,    step: 1,    def: 0,   fmt: (v) => `${v >= 0 ? "+" : ""}${Math.round(v)}` },
+      { key: "filmic_rolloff", label: "Filmic Roll-Off",     min:  0,   max: 100,   step: 1,    def: 0,   fmt: (v) => `${Math.round(v)}%` },
+      { key: "print_density",  label: "2383 Print Density",  min:  0,   max: 100,   step: 1,    def: 0,   fmt: (v) => `${Math.round(v)}%` },
+    ];
+    const forgeWrap = mount.querySelector("#lab-forge-sliders");
+    const forgeTitleInp = mount.querySelector("#lab-forge-title");
+    const forgeMetaEl = mount.querySelector("#lab-forge-meta");
+    const forgeSummaryEl = mount.querySelector("#lab-forge-summary-state");
+    const forgeSliderEls = {};
+
+    function isForgeActive() {
+      return (
+        Math.abs(state.forge.exposure_ev) > 1e-6 ||
+        Math.abs(state.forge.contrast - 1.0) > 1e-6 ||
+        Math.abs(state.forge.saturation - 1.0) > 1e-6 ||
+        Math.abs(state.forge.warmth) > 1e-6 ||
+        Math.abs(state.forge.tint) > 1e-6 ||
+        Math.abs(state.forge.filmic_rolloff) > 1e-6 ||
+        Math.abs(state.forge.print_density) > 1e-6
+      );
+    }
+
+    function updateForgeSummary() {
+      if (!forgeSummaryEl) return;
+      if (isForgeActive()) {
+        forgeSummaryEl.textContent = `Active Grade · EV ${state.forge.exposure_ev >= 0 ? "+" : ""}${state.forge.exposure_ev.toFixed(1)} · Con ${state.forge.contrast.toFixed(2)} · 2383 ${Math.round(state.forge.print_density)}%`;
+      } else {
+        forgeSummaryEl.textContent = "Real-Time Grading Deck · Live Scopes";
+      }
+    }
+
+    for (const s of forgeSliderSpecs) {
+      const row = document.createElement("label");
+      row.className = "lutlab-slider-row";
+      row.innerHTML = `
+        <span class="lutlab-slider-head">
+          <span>${s.label}</span>
+          <span class="lutlab-slider-val" id="lab-fv-${s.key}">${s.fmt(s.def)}</span>
+        </span>
+        <input type="range" class="lutlab-range" id="lab-fin-${s.key}"
+               min="${s.min}" max="${s.max}" step="${s.step}" value="${s.def}" />
+      `;
+      const inp = row.querySelector("input");
+      const valEl = row.querySelector(".lutlab-slider-val");
+      inp.addEventListener("input", () => {
+        const v = Number(inp.value);
+        state.forge[s.key] = v;
+        valEl.textContent = s.fmt(v);
+        state.customLut = null;
+        clearCubeBtn.classList.add("hidden");
+        state.dirtyLut = true;
+        updateForgeSummary();
+        updateRecipeHeader();
+        scheduleRender();
+      });
+      forgeSliderEls[s.key] = { inp, valEl, spec: s };
+      forgeWrap.appendChild(row);
+    }
+    forgeTitleInp.addEventListener("input", () => {
+      state.forge.title = forgeTitleInp.value.trim() || "Custom Cinema Look";
+    });
 
     const previewCanvas = mount.querySelector("#lab-preview-canvas");
     const previewCtx = previewCanvas.getContext("2d");
@@ -1698,7 +1920,7 @@
         activeLutSize = state.customLut.size;
       } else {
         if (state.dirtyLut || !state.lut17) {
-          state.lut17 = buildLut3D(state.params, 17);
+          state.lut17 = buildLut3D(state.params, 17, state.forge);
           state.dirtyLut = false;
         }
         activeLut = state.lut17;
@@ -2062,6 +2284,109 @@
       scheduleRender();
     });
 
+    function buildForgePayload() {
+      return {
+        base_recipe: state.params.recipe,
+        title: (forgeTitleInp?.value || state.forge.title || "Custom Cinema Look").trim().slice(0, 32),
+        size: 33,
+        exposure_ev: Number((state.params.exposure_ev + state.forge.exposure_ev).toFixed(3)),
+        contrast: state.forge.contrast,
+        saturation: state.forge.saturation,
+        warmth: state.forge.warmth,
+        tint: state.forge.tint,
+        lift_r: state.forge.lift_r,
+        lift_g: state.forge.lift_g,
+        lift_b: state.forge.lift_b,
+        gain_r: state.forge.gain_r,
+        gain_g: state.forge.gain_g,
+        gain_b: state.forge.gain_b,
+        filmic_rolloff: state.forge.filmic_rolloff,
+        print_density: state.forge.print_density,
+      };
+    }
+
+    mount.querySelector("#lab-forge-reset-btn").addEventListener("click", () => {
+      state.customLut = null;
+      clearCubeBtn.classList.add("hidden");
+      for (const s of forgeSliderSpecs) {
+        state.forge[s.key] = s.def;
+        const { inp, valEl } = forgeSliderEls[s.key];
+        inp.value = String(s.def);
+        valEl.textContent = s.fmt(s.def);
+      }
+      state.dirtyLut = true;
+      updateForgeSummary();
+      updateRecipeHeader();
+      scheduleRender();
+      forgeMetaEl.textContent = "Look Forge reset · IPSX 20³ Ready";
+    });
+
+    mount.querySelector("#lab-forge-download-btn").addEventListener("click", async () => {
+      forgeMetaEl.textContent = "Compiling 33³ .cube + IPSX check…";
+      statusEl.textContent = "Compiling Cinema Look Forge 33³ .cube…";
+      try {
+        const res = await fetch("/api/luts/forge-compile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildForgePayload()),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.valid) throw new Error(data.error || "Look Forge compile failed");
+        const blob = new Blob([data.cube_text], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = data.filename;
+        a.click();
+        URL.revokeObjectURL(url);
+        if (typeof h.onCubeGenerated === "function") {
+          h.onCubeGenerated(data.cube_text, data.filename, data.inspection);
+        }
+        const shortSha = String(data.sha256 || "").slice(0, 12);
+        forgeMetaEl.textContent = `33³ Ready · ${data.ipsx_bytes.toLocaleString()} B IPSX · sha256:${shortSha}`;
+        statusEl.textContent = `Downloaded ${data.filename} (${data.ipsx_bytes.toLocaleString()} B IPSX verified)`;
+      } catch (err) {
+        forgeMetaEl.textContent = String(err.message || err);
+        statusEl.textContent = String(err.message || err);
+        if (typeof h.onError === "function") h.onError(String(err.message || err));
+      }
+    });
+
+    mount.querySelector("#lab-forge-push-btn").addEventListener("click", async () => {
+      const slot = state.targetSlot;
+      forgeMetaEl.textContent = `Compiling 33³ → Slot ${String(slot).padStart(2, "0")} (48,128 B IPSX)…`;
+      statusEl.textContent = `Pushing Custom Look Forge grade to Camera Slot ${String(slot).padStart(2, "0")}…`;
+      try {
+        const payload = {
+          ...buildForgePayload(),
+          slot,
+          name: (forgeTitleInp?.value || state.forge.title || "Custom Cinema Look").trim().slice(0, 32),
+          go: true,
+          disp_lut: true,
+          usb_send: Boolean(h.liveUsb),
+        };
+        const headers = { "Content-Type": "application/json" };
+        const tok = h.token || h.sessionToken || getSessionToken();
+        if (tok) headers["X-Hub-Token"] = tok;
+
+        const res = await fetch("/api/luts/forge-push", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `Look Forge push failed (HTTP ${res.status})`);
+        if (typeof h.onJobStarted === "function") h.onJobStarted(data);
+        const shortSha = String(data.forge_sha256 || "").slice(0, 12);
+        forgeMetaEl.textContent = `Slot ${String(slot).padStart(2, "0")} Queued · 48,128 B IPSX · ${shortSha}`;
+        statusEl.textContent = `Look Forge pushed to Slot ${String(slot).padStart(2, "0")} (0 NAND writes)`;
+      } catch (err) {
+        forgeMetaEl.textContent = String(err.message || err);
+        statusEl.textContent = String(err.message || err);
+        if (typeof h.onError === "function") h.onError(String(err.message || err));
+      }
+    });
+
     // Export grid size toggle (17^3 / 33^3 / 65^3)
     const downloadBtn = mount.querySelector("#lab-download-btn");
     const sizeBtns = Array.from(mount.querySelectorAll(".lutlab-size-btn"));
@@ -2194,6 +2519,7 @@
     ENGINE_VERSION,
     RECIPES,
     evalRecipeRgb,
+    applyLookForgeRgb,
     buildLut3D,
     tetrahedralLookup,
     generateProceduralCinemaFrame,

@@ -167,6 +167,10 @@ W15_PB_TAIL = [
     "motion_lab_c2_v1",
     "raw_stack_c2_v1",
     "ghost_overlay_c2_v1",
+    "pro_audio_lab_c2_v1",
+    "cinema_vitals_c2_v1",
+    "cine_fiz_cue_c2_v1",
+    "session_snap_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -223,6 +227,18 @@ PROFILES = {
         ["og_allfps_cp_c2_v1", "af_spot_custom_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + ["af_spot_custom_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
+    "menus-only-lab-6k30p-scope": (
+        ["og6k30p_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og6k30p_scope_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-6k30p-scope-af-spot": (
+        ["og6k30p_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "af_spot_custom_reticle_c2_v1"] + COMMON_UI,
+        ["og6k30p_scope_cp_c2_v1", "af_spot_custom_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["af_spot_custom_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "multi-lab-ff60p-2f-lang-unlock": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "lang_unlock_c2_v1"]),
+    "multi-lab-ff60p-2f-force-english": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "lang_force_en_c2_v1"]),
     "menus-only-lab-og1080-hfr": (
         ["og1080_hfr_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
         ["og1080_hfr_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,

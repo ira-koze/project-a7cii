@@ -77,6 +77,9 @@ class A7CIILoaderApp:
         self.lab_allfps_var = tk.BooleanVar(value=False)
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
         self.lab_scope30p_12b_var = tk.BooleanVar(value=False)
+        self.lab_6k30p_scope_var = tk.BooleanVar(value=False)
+        self.unlock_lang_var = tk.BooleanVar(value=False)
+        self.force_english_var = tk.BooleanVar(value=False)
         self.lab_og1080_hfr_var = tk.BooleanVar(value=False)
         self.lab_og1080_120p_var = tk.BooleanVar(value=False)
         self.lab_gate3_pal50_var = tk.BooleanVar(value=False)
@@ -422,6 +425,33 @@ class A7CIILoaderApp:
         )
         self.lab_allfps_cb.pack(anchor="w", pady=1)
 
+        self.lab_6k30p_scope_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-6k30p-scope  (menus-only NTSC: 12-bit 6K 5760x2400 2.40:1 @ 29.97p + Lab WH; Proxy=Off)",
+            variable=self.lab_6k30p_scope_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_6k30p_scope"),
+        )
+        self.lab_6k30p_scope_cb.pack(anchor="w", pady=1)
+
+        self.force_english_cb = ttk.Checkbutton(
+            tv_card,
+            text="--force-english  (JP/KR/CN -> English + All-34 Language Unlock in RAM; 0 NVRAM)",
+            variable=self.force_english_var,
+            style="Card.TCheckbutton",
+            command=self._on_force_english_toggle,
+        )
+        self.force_english_cb.pack(anchor="w", pady=1)
+
+        self.unlock_lang_cb = ttk.Checkbutton(
+            tv_card,
+            text="--unlock-lang  (All-34 Language Menu Unlock for JP/KR/CN bodies in RAM; 0 NVRAM)",
+            variable=self.unlock_lang_var,
+            style="Card.TCheckbutton",
+            command=self._on_unlock_lang_toggle,
+        )
+        self.unlock_lang_cb.pack(anchor="w", pady=1)
+
         self.lab_og1080_120p_cb = ttk.Checkbutton(
             tv_card,
             text="--lab-og1080-120p  (menus-only: Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p; Proxy=Off)",
@@ -522,7 +552,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 37 v30.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 41 v31.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -688,6 +718,9 @@ class A7CIILoaderApp:
             lab_allfps=bool(self.lab_allfps_var.get()),
             lab_og30p_4k=bool(self.lab_og30p_4k_var.get()),
             lab_scope30p_12b=bool(self.lab_scope30p_12b_var.get()),
+            lab_6k30p_scope=bool(self.lab_6k30p_scope_var.get()),
+            unlock_lang=bool(self.unlock_lang_var.get()),
+            force_english=bool(self.force_english_var.get()),
             lab_og1080_hfr=bool(self.lab_og1080_hfr_var.get()),
             lab_og1080_120p=bool(self.lab_og1080_120p_var.get()),
             lab_gate3_pal50=bool(self.lab_gate3_pal50_var.get()),
@@ -705,6 +738,8 @@ class A7CIILoaderApp:
                 self.lab_og30p_4k_var.set(False)
             if self.lab_scope30p_12b_var.get():
                 self.lab_scope30p_12b_var.set(False)
+            if self.lab_6k30p_scope_var.get():
+                self.lab_6k30p_scope_var.set(False)
             if self.mode_var.get() == "multi" and self.wake_heal_var.get():
                 self.lab_ff60p_2f_var.set(False)
         self._refresh_plan_preview()
@@ -729,10 +764,21 @@ class A7CIILoaderApp:
             self.wake_heal_var.set(False)
         self._refresh_plan_preview()
 
+    def _on_force_english_toggle(self) -> None:
+        if self.force_english_var.get():
+            self.unlock_lang_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_unlock_lang_toggle(self) -> None:
+        if self.unlock_lang_var.get():
+            self.force_english_var.set(False)
+        self._refresh_plan_preview()
+
     def _on_lab_flag_toggle(self, active: str) -> None:
         lab_vars = {
             "lab_ff60p_2f": self.lab_ff60p_2f_var,
             "lab_allfps": self.lab_allfps_var,
+            "lab_6k30p_scope": self.lab_6k30p_scope_var,
             "lab_og30p_4k": self.lab_og30p_4k_var,
             "lab_scope30p_12b": self.lab_scope30p_12b_var,
             "lab_og1080_hfr": self.lab_og1080_hfr_var,
@@ -744,11 +790,11 @@ class A7CIILoaderApp:
             for name, var in lab_vars.items():
                 if name != active:
                     var.set(False)
-            if active in ("lab_allfps", "lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
+            if active in ("lab_allfps", "lab_6k30p_scope", "lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
                 self.mode_var.set("menus-only")
                 if active == "lab_gate3_pal50":
                     self.family_var.set("PAL")
-                elif active in ("lab_og30p_4k", "lab_scope30p_12b"):
+                elif active in ("lab_og30p_4k", "lab_scope30p_12b", "lab_6k30p_scope"):
                     self.family_var.set("NTSC")
         self._refresh_plan_preview()
 
@@ -812,10 +858,13 @@ class A7CIILoaderApp:
             self.tune_grain_var.set(False)
             self.bt_mic_var.set(False)
             self.af_spot_var.set(False)
+            self.unlock_lang_var.set(False)
+            self.force_english_var.set(False)
         if spec.id not in ("multi", "menus-only"):
             self.lab_ff60p_2f_var.set(False)
         if spec.id != "menus-only":
             self.lab_allfps_var.set(False)
+            self.lab_6k30p_scope_var.set(False)
             self.lab_og30p_4k_var.set(False)
             self.lab_scope30p_12b_var.set(False)
             self.lab_og1080_hfr_var.set(False)
@@ -844,6 +893,9 @@ class A7CIILoaderApp:
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
+        self.lab_6k30p_scope_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
+        self.force_english_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.unlock_lang_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_og30p_4k_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_scope30p_12b_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_og1080_hfr_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
@@ -867,6 +919,7 @@ class A7CIILoaderApp:
 
         standalone_lab = any((
             self.lab_allfps_var.get(),
+            self.lab_6k30p_scope_var.get(),
             self.lab_og30p_4k_var.get(),
             self.lab_scope30p_12b_var.get(),
             self.lab_og1080_hfr_var.get(),
@@ -876,7 +929,7 @@ class A7CIILoaderApp:
         ))
         for mod in M.MODULE_TOGGLES:
             cb = self.module_checks[mod.key]
-            allow_og_in_lab = standalone_lab and mod.key in ("play2560", "play_cinema")
+            allow_og_in_lab = (standalone_lab and mod.key in ("play2560", "play_cinema")) or (self.lab_6k30p_scope_var.get() and mod.key == "play57proxy")
             disabled_ui = spec.id == "shutter-only" or (mod.open_gate_only and not spec.open_gate and not allow_og_in_lab)
             cb.configure(state="disabled" if disabled_ui else "normal")
 

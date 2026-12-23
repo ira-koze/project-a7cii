@@ -50,8 +50,8 @@ typedef enum {
     FG_MODE_239_SCOPE     = 1,  /* legacy alias for 2.40:1 Scope */
     FG_MODE_185_CINEMA    = 2,  /* 3211: 1.85:1 Cinema */
     FG_MODE_16_9          = 3,  /* 3212: 16:9 Broadcast */
-    FG_MODE_16_9_AND_9_16 = 4,  /* 3213: 16:9 + 9:16 Dual */
-    FG_MODE_240_AND_9_16  = 5,  /* 3214: 2.40 + 9:16 Dual */
+    FG_MODE_16_9_AND_9_16 = 4,  /* 3213: Dual 16:9 + 9:16 (subtle 33%/27% alpha vertical 9:16 safe hairlines) */
+    FG_MODE_240_AND_9_16  = 5,  /* 3214: 3:2 + 2.39 + 9:16 Triple-Delivery (3:2 OG + 2.39 Scope + 9:16 safe) */
     FG_MODE_239_AND_9_16  = 5,  /* legacy alias */
     FG_MODE_240_AND_4_5   = 6,  /* 3215: 2.40 + 4:5 Dual */
     FG_MODE_239_AND_4_5   = 6,  /* legacy alias */

@@ -1,4 +1,4 @@
-# Project a7C II — Cinema Lab Studio Hub (`v30.0`)
+# Project a7C II — Cinema Lab Studio Hub (`v31.0`)
 
 A zero-external-dependency local desktop Production Command Center & Mod Manager for the **Sony a7C II (`ILCE-7CM2`, Ver. 2.01)** open-source volatile RAM Cinema Lab research suite.
 
@@ -31,11 +31,11 @@ Optional flags:
 - `--no-open` / `--no-browser` — Start the server headlessly without opening a window.
 - `A7CII_MOD_ROOT=/path/to/project-a7cii` — Point Studio Hub at your local `tools/apply_a7cii_suite.py` checkout if launched from another directory.
 
-## Key Capabilities (`v30.0`)
+## Key Capabilities (`v31.0`)
 
 1. **First-Run Visual 1-Click `BODYDATA.DAT` Setup Wizard (Zero-Terminal Onboarding):**
    - Automatically detects workspace readiness (`needs_setup`, `helpers_built`, `helpers_expected: 260`, `expected_bodydata_sha256`) on launch.
-   - Pre-checks Sony Ver. 2.01 `BODYDATA.DAT` (`1,139,929,560 B` / SHA-256) and streams `tools/setup_workspace.py --profile all` live via SSE straight into the Setup Card + Activity Drawer — collapses into a calm green `"Workspace Ready (260 verified modules)"` pill once complete.
+   - Pre-checks Sony Ver. 2.01 `BODYDATA.DAT` (`1,139,929,560 B` / SHA-256) and streams `tools/setup_workspace.py --profile all` live via SSE straight into the Setup Card + Activity Drawer — collapses into a calm green `"Workspace Ready (282 verified modules)"` pill once complete.
 2. **Live Zero-Click Battery-Swap Auto-Restore Watch Daemon:**
    - Background USB watch daemon powered by `tools/sd_profile_sync.py` with anti-loop session locking, disconnect debounce, offline `--selftest` preflight, `054C:096F` stuck-PID protection, active-job mutex compliance, and clean server-exit shutdown (`0 NAND writes · 0% brick risk`).
 3. **60fps Real-Time Browser Director's Monitor & 3D LUT Studio:**
@@ -45,7 +45,7 @@ Optional flags:
    - **Continuity Ghost / Onion-Skin Reference Grab** (`Off` | `Onion 40%` | `Split Wipe` | `Edge Diff`) + all 11 Spectral LUT recipes, custom `.cube` live preview, `17³`/`33³`/`65³` export, and 1-click push to Camera HW IPSX Slot `1–16`.
 4. **1-Click 14-Bit CinemaDNG 1.4 Packager & Verifier in Post Bridge:**
    - Validates any `/DCIM/104CDNG/C0001` sequence (31 DNG 1.4 tags, SMPTE ST 12-1 BCD TC continuity, 14-bit pixel ceiling, sidecar integrity) and packages uncompressed 14-bit `.ARW` bursts + optional `SLATE.JSON` into Resolve-ready CinemaDNG 1.4 + `.edl` + `.csv` with automatic serial redaction (0 PII).
-5. **Modular Configurator (`v30.0`, 37 Modules + Unified All-FPS Open Gate + Lab Wake-Heal):**
+5. **Modular Configurator (`v31.0`, 37 Modules + Unified All-FPS Open Gate + Lab Wake-Heal):**
    - Adds **`ghost_overlay`** (`--no-ghost-overlay`, `G02 #15`, 28 Cinema Lab tools across 2 overflow-safe groups) and **`--lab-allfps`** (**Unified All-FPS Open Gate 24p/30p/60p/120p**) with default-ON **Universal Lab Wake-Heal** (opt-out via `--no-wake-heal`; `--lab-wake-heal` also accepted as an explicit alias).
    - Flagship NTSC/PAL: `53` steps Wake-Heal ON / `52` with `--no-wake-heal` / `54` with `--imola-master` / `56` with `--imola-master --bt-mic` / `55` with `--af-spot --no-wake-heal`; `--mode menus-only --lab-allfps`: `47` steps with Lab Wake-Heal (`46` with `--no-wake-heal`); other Lab Wake-Heal modes (`--lab-og30p-4k`, `--lab-scope30p-12b`, `--lab-og1080-120p`, `--lab-og1080-hfr`, `--pal --lab-gate3-pal50`): `46` steps with Lab Wake-Heal (`45` with `--no-wake-heal`); `--telemetry all`: `24` read-only L36 checks.
 

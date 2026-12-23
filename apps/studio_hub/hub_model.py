@@ -29,16 +29,17 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "30.0"
+APP_VERSION = "31.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 260
-MIN_FLAGSHIP_HELPERS = 169
+EXPECTED_HELPERS_TOTAL = 282
+MIN_FLAGSHIP_HELPERS = 207
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
+    "og6k30p_scope",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -415,6 +416,21 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         ntsc_wake_heal_compatible=True,
         pal_wake_heal_compatible=True,
     ),
+    Ff60EngineSpec(
+        id="og6k30p_scope",
+        cli_flag="--lab-6k30p-scope",
+        label="6K (5760×2400) 12-Bit 2.40:1 @ 30p",
+        badge="Wave 31 · 12-Bit 6K · +12.23ms · Lab Wake-Heal",
+        target_cpu="CP + DSP",
+        summary=(
+            "100.00% FF unbinned 12-bit 7008×2880 → 5760×2400 2.40:1 CinemaScope at NTSC 29.97p "
+            "(414.30 MP/s, +12.234 ms timing margin, requires Menus-Only, supports Universal Lab Wake-Heal)."
+        ),
+        requires_mode=("menus-only",),
+        pal_only=False,
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=False,
+    ),
 )
 
 FF60_ENGINES_BY_ID: dict[str, Ff60EngineSpec] = {e.id: e for e in FF60_ENGINES}
@@ -585,9 +601,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="2-Group 'Cinema Lab' Top-Level Hub (28 Tools)",
+        label="2-Group 'Cinema Lab' Top-Level Hub (32 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (13 items) and G02 Cinema Lab: Tools (15 items, incl. Continuity Ghost + Spot IRE & RAW NR Stack).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (14 items, incl. Session Snapshot) and G02 Cinema Lab: Tools (18 items, incl. Pro Audio Lab, Cinema Vitals, 4-Point Cine FIZ, Continuity Ghost + Spot IRE & RAW NR Stack).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~28 KB",
         step_weight=2,
@@ -613,6 +629,21 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~24 KB",
         step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="session_snap",
+        cli_flag="--no-session-snap",
+        category="ergonomics",
+        label="SD-Card Session Snapshot (Quick Save / Restore)",
+        short_label="Session Snapshot",
+        description=(
+            "1-tap SD-card snapshot & restore of active Cinema Lab settings to /PRIVATE/CINEMALAB/SESSION_STATE.BIN "
+            "(+ .JSON / SESSION_SLOT_A/B.BIN; session_snap_c2_v1, G01 #14, 0 B cave, 0 NAND, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~28 KB",
+        open_gate_only=False,
+        step_weight=1,
     ),
     # --- Monitoring & Optics ---
     ModuleToggleSpec(
@@ -715,6 +746,51 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         ),
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~34 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="pro_audio_lab",
+        cli_flag="--no-pro-audio",
+        category="monitoring_optics",
+        label="Pro Audio Lab (VU + Phase + Scope + 1 kHz + SMPTE LTC)",
+        short_label="Pro Audio + LTC",
+        description=(
+            "In-camera stereo VU meters with peak hold, L/R phase correlation, live audio scope, 1 kHz -20 dB calibration tone "
+            "& SMPTE ST 12-1 80-bit LTC WAV generator (pro_audio_lab_c2_v1, G02 #16, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~36 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cinema_vitals",
+        cli_flag="--no-cinema-vitals",
+        category="monitoring_optics",
+        label="Cinema Vitals HUD + 48 °C Thermal Shield + Black Box",
+        short_label="Cinema Vitals + Shield",
+        description=(
+            "Live temp/battery/SD vitals pill, 2-axis cine level, automatic 48 °C Thermal Shield "
+            "& /PRIVATE/CINEMALAB/THERMAL_LOG.CSV black-box logger (cinema_vitals_c2_v1, G02 #17, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~32 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cine_fiz",
+        cli_flag="--no-cine-fiz",
+        category="monitoring_optics",
+        label="4-Point Programmable Cinema FIZ Focus Cue Sequencer",
+        short_label="4-Point Cine FIZ",
+        description=(
+            "4-point programmable A→B→C→D E-mount focus cue sequencer with S-curve easing, 0.5–10 s durations, "
+            "dwell timers & HUD progress bar (cine_fiz_cue_c2_v1, G02 #18, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~32 KB",
         open_gate_only=False,
         step_weight=1,
     ),
@@ -882,6 +958,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "unlock_lang": False,
+            "force_english": False,
             "disabled_modules": [],
         },
     ),
@@ -905,6 +983,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "unlock_lang": False,
+            "force_english": False,
             "disabled_modules": [],
         },
     ),
@@ -928,6 +1008,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "unlock_lang": False,
+            "force_english": False,
             "disabled_modules": [],
         },
     ),
@@ -962,6 +1044,8 @@ class SuiteConfig:
     tune_grain: bool = False
     imola_master: bool = False
     bt_mic: bool = False
+    unlock_lang: bool = False
+    force_english: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -991,7 +1075,7 @@ def _lab_wake_heal_eligible(cfg: SuiteConfig) -> bool:
     if "xpan" in cfg.disabled_modules or cfg.af_spot:
         return False
     family = cfg.effective_family()
-    if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+    if cfg.ff60_engine in ("og30p_4k", "scope30p_12b", "og6k30p_scope") and family != "NTSC":
         return False
     if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
         return False
@@ -1009,7 +1093,7 @@ def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
             missing.append("Requires 'XPAN + Pro HUD' enabled")
         if cfg.af_spot:
             missing.append("Incompatible with opt-in Custom Spot AF (--af-spot) on CP RX cave 0x00C2FD98")
-        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b", "og6k30p_scope") and family != "NTSC":
             missing.append(f"{eng.label} targets NTSC 29.97p")
         if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
             missing.append(f"{eng.label} requires PAL region")
@@ -1132,6 +1216,13 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("Choose either --imola-master (recommended Wave 27) or legacy --tune-grain, not both.")
     if cfg.bt_mic and cfg.mode == "shutter-only":
         errors.append("--bt-mic is not valid with mode 'shutter-only'.")
+    if cfg.unlock_lang and cfg.force_english:
+        errors.append(
+            "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
+            "--force-english (unlock all 34 languages + switch active UI to English immediately), not both."
+        )
+    if (cfg.unlock_lang or cfg.force_english) and cfg.mode == "shutter-only":
+        errors.append("--unlock-lang and --force-english are not valid with mode 'shutter-only'.")
 
     eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
     if cfg.mode != "shutter-only":
@@ -1141,7 +1232,7 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
             )
         if eng.pal_only and family != "PAL":
             errors.append(f"Engine '{eng.label}' requires PAL region (--pal).")
-        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b") and family != "NTSC":
+        if cfg.ff60_engine in ("og30p_4k", "scope30p_12b", "og6k30p_scope") and family != "NTSC":
             errors.append(f"Engine '{eng.label}' targets NTSC 29.97p (switch Region to NTSC).")
 
         if "big6" in cfg.disabled_modules and "big6_pro" not in cfg.disabled_modules:
@@ -1221,9 +1312,25 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
             "Opt-in Wave 27 --bt-mic installs the av-cam.bin 48 kHz LPCM Wireless Mic Bridge + Cinema Lab Slot #24 "
             "(fail-safe stock mic pass-through until enabled; 0 B CP footprint, 100% Wake-Heal compatible)."
         )
+    if cfg.force_english:
+        warnings.append(
+            "Opt-in Wave 31 --force-english (JP/KR/CN bodies) unlocks all 34 Ver. 2.01 UI languages AND immediately "
+            "switches the active camera UI to English in volatile RAM (0 NAND, 0 NVRAM writes, 0 paid licenses; "
+            "pull the battery for 10s anytime for stock)."
+        )
+    elif cfg.unlock_lang:
+        warnings.append(
+            "Opt-in Wave 31 --unlock-lang (JP/KR/CN bodies) unlocks all 34 built-in Ver. 2.01 UI languages inside "
+            "Setup -> Area/Date -> Language strictly in volatile RAM (0 NAND, 0 NVRAM writes, 0 paid licenses)."
+        )
     if cfg.ff60_engine in ("og30p_4k", "scope30p_12b"):
         warnings.append(
             "Set Movie -> Proxy Recording = Off before recording Wave 27 29.97p Open Gate / 12-bit CinemaScope Lab modes."
+        )
+    if cfg.ff60_engine == "og6k30p_scope":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p "
+            "(V60/V90 SD recommended; +12.234 ms margin, 0 commercial licenses)."
         )
     if cfg.ff60_engine == "allfps":
         warnings.append(
@@ -1255,7 +1362,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
             ),
         })
     elif cfg.ff60_engine in (
-        "allfps", "highfps_scope", "pal50_ff", "gate3_pal50",
+        "allfps", "og6k30p_scope", "highfps_scope", "pal50_ff", "gate3_pal50",
         "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b",
     ):
         hints.append({
@@ -1411,6 +1518,18 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                 if not no_play_cinema:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "og6k30p_scope":
+            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 12-Bit Raw Write Buffer Allocation (6K 30p CinemaScope)")
+            add(16, "og6k30p_scope_cp_c2_v1", "CP", "sensor_video", "Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p cpapp (+12.23ms)")
+            add(19, "og6k30p_scope_file_c2_v1", "DSP", "sensor_video", "Wave 31 6K 5760x2400 @ 29.97p Imola2 Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+            if "play57proxy" not in cfg.disabled_modules:
+                add(19, "play57proxy_c2_v2", "DSP", "sensor_video", "5.7K/6K/6.9K Proxy Redirect & Cross-Codec Reopen Engine")
         elif cfg.ff60_engine == "gate2g":
             add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
         elif cfg.ff60_engine == "gate1":
@@ -1625,8 +1744,20 @@ def _append_cinema_lab_tail(
         raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (/DCIM/104CDNG/, 31 DNG tags)"))
     if "ghost_overlay" not in d:
         raw.append((37, "ghost_overlay_c2_v1", "NEON", "monitoring_optics", "Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 #15)"))
+    if "pro_audio_lab" not in d:
+        raw.append((37, "pro_audio_lab_c2_v1", "AP", "monitoring_optics", "Wave 31 Pro Audio Lab (Stereo VU + Phase + Scope + 1 kHz Tone + SMPTE ST 12-1 LTC, G02 #16)"))
+    if "cinema_vitals" not in d:
+        raw.append((37, "cinema_vitals_c2_v1", "AP", "monitoring_optics", "Wave 31 Cinema Vitals HUD + 2-Axis Level + 48 °C Thermal Shield + Black Box CSV (G02 #17)"))
+    if "cine_fiz" not in d:
+        raw.append((37, "cine_fiz_cue_c2_v1", "AP", "monitoring_optics", "Wave 31 4-Point Programmable Cinema FIZ Focus Cue Sequencer (A->B->C->D, G02 #18)"))
+    if "session_snap" not in d:
+        raw.append((37, "session_snap_c2_v1", "AP", "ergonomics", "Wave 31 SD-Card Session Snapshot Quick Save / Restore (G01 #14, 0 NAND/NVRAM)"))
+    if cfg.force_english:
+        raw.append((37, "lang_force_en_c2_v1", "AP", "ergonomics", "Wave 31 All-34 Language Unlock + 1-Click Force-English (JP/KR/CN -> EN, Volatile RAM Only)"))
+    elif cfg.unlock_lang:
+        raw.append((37, "lang_unlock_c2_v1", "AP", "ergonomics", "Wave 31 All-34 Language Unlock for JP/KR/CN Bodies (Setup -> Language, Volatile RAM Only)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 13 Video + G02 15 Tools = 28)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 14 Video + G02 18 Tools = 32)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1670,11 +1801,14 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
                 if not (
-                    cfg.ff60_engine in (
-                        "allfps", "highfps_scope", "scope120p", "og1080_hfr",
-                        "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b",
+                    (
+                        cfg.ff60_engine in (
+                            "allfps", "og6k30p_scope", "highfps_scope", "scope120p", "og1080_hfr",
+                            "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b",
+                        )
+                        and mod.key in ("play2560", "play_cinema")
                     )
-                    and mod.key in ("play2560", "play_cinema")
+                    or (cfg.ff60_engine == "og6k30p_scope" and mod.key == "play57proxy")
                 ):
                     continue
             if mod.key in cfg.disabled_modules:
@@ -1687,6 +1821,10 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--tune-grain")
         if cfg.bt_mic:
             argv.append("--bt-mic")
+        if cfg.force_english:
+            argv.append("--force-english")
+        elif cfg.unlock_lang:
+            argv.append("--unlock-lang")
 
     # Wave 24/30 harmonized contract: BOTH Flagship pools AND the 6 Wave 30 Lab Silicon modes
     # auto-bind Wake-Heal / Universal Lab Wake-Heal by default (opt-out via --no-wake-heal).
@@ -1762,6 +1900,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tune_grain",
         "imola_master",
         "bt_mic",
+        "unlock_lang",
+        "force_english",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -1797,6 +1937,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tune_grain": False,
         "imola_master": False,
         "bt_mic": False,
+        "unlock_lang": False,
+        "force_english": False,
     }
     bool_vals: dict[str, bool] = {}
     for key, default in bool_defaults.items():
@@ -1837,6 +1979,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         tune_grain=bool_vals["tune_grain"],
         imola_master=bool_vals["imola_master"],
         bt_mic=bool_vals["bt_mic"],
+        unlock_lang=bool_vals["unlock_lang"],
+        force_english=bool_vals["force_english"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,

@@ -327,7 +327,14 @@ class CinemaPostBridgeTests(unittest.TestCase):
         self.assertEqual(scan_d["clips"][0]["reel"], "B001")
         self.assertAlmostEqual(scan_d["clips"][0]["anamorphic_par"], 1.6, places=2)
 
-        for fmt, ext in (("csv", ".csv"), ("ale", ".ale"), ("edl", ".edl"), ("gyroflow_json", ".json"), ("gyroflow_txt", ".txt")):
+        for fmt, ext in (
+            ("csv", ".csv"),
+            ("ale", ".ale"),
+            ("edl", ".edl"),
+            ("fcpxml", ".fcpxml"),
+            ("gyroflow_json", ".json"),
+            ("gyroflow_txt", ".txt"),
+        ):
             ex_st, ex_d = pba.export_payload({
                 "files": [
                     {"name": "C0001_SLATE.JSON", "content": json.dumps(SAMPLE_SLATE_C0001)},
@@ -346,7 +353,7 @@ class CinemaPostBridgeTests(unittest.TestCase):
         self.assertEqual(bad_st, 400)
         self.assertFalse(bad_d["valid"])
 
-        # Demo shoot bundle works offline (both scan & direct format export)
+        # Demo shoot bundle works offline (both scan & direct format export including FCPXML)
         demo_st, demo_d = pba.demo_payload()
         self.assertEqual(demo_st, 200)
         self.assertTrue(demo_d["valid"])
@@ -355,14 +362,22 @@ class CinemaPostBridgeTests(unittest.TestCase):
         self.assertEqual(demo_edl_st, 200)
         self.assertTrue(demo_edl["valid"])
         self.assertIn("TITLE: A7CII_DEMO_OPENGATE", demo_edl["content"])
+        demo_fcp_st, demo_fcp = pba.demo_payload(fmt="fcpxml")
+        self.assertEqual(demo_fcp_st, 200)
+        self.assertTrue(demo_fcp["valid"])
+        self.assertTrue(demo_fcp["filename"].endswith(".fcpxml"))
+        self.assertIn('<fcpxml version="1.10">', demo_fcp["content"])
 
-        # Bundle 'all' format returns all 5 outputs
+        # Bundle 'all' format returns all 6 outputs (including fcpxml)
         all_st, all_d = pba.export_payload({
             "files": [{"name": "C0001_SLATE.JSON", "content": json.dumps(SAMPLE_SLATE_C0001)}],
             "format": "all",
         })
         self.assertEqual(all_st, 200)
-        self.assertEqual(set(all_d["exports"].keys()), {"csv", "ale", "edl", "gyroflow_json", "gyroflow_txt"})
+        self.assertEqual(
+            set(all_d["exports"].keys()),
+            {"csv", "ale", "edl", "fcpxml", "gyroflow_json", "gyroflow_txt"},
+        )
 
     def test_anamorphic_pars_open_gate_rasters_and_gyroflow_matrix(self) -> None:
         # Verify all standard anamorphic PARs (1.33x / 1.5x / 1.6x / 1.8x / 2.0x) on 3:2 Open Gate
@@ -421,6 +436,109 @@ class CinemaPostBridgeTests(unittest.TestCase):
         self.assertTrue(slate_only.has_slate)
         self.assertEqual(slate_only.gyroflow_status, "MISSING_GYRO")
         self.assertEqual(slate_only.duration_frames, 8 * 24)
+
+    def test_wave31_apple_fcpxml_v110_export_formats_markers_and_zero_pii(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        xml_6k30 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<NonRealTimeMeta>'
+            '<Duration value="300"/>'
+            '<LtcChangeTable tcFps="30" halfStep="false">'
+            '<LtcChange frameCount="0" value="00100201" status="increment"/>'
+            '</LtcChangeTable>'
+            '<VideoFormat>'
+            '<VideoFrame videoCodec="HEVC_5760_2400" captureFps="29.97p" formatFps="29.97p"/>'
+            '<VideoLayout pixel="5760" numOfVerticalLine="2400" aspectRatio="2.40:1"/>'
+            '</VideoFormat>'
+            '<AudioFormat numOfChannel="2"/>'
+            '<Device manufacturer="Sony" modelName="ILCE-7CM2" serialNo="999888777"/>'
+            '<AcquisitionRecord>'
+            '<Group name="LensUnitMetadataSet"><Item name="LensModelName" value="FE 50mm F1.4 GM"/></Group>'
+            '</AcquisitionRecord>'
+            '</NonRealTimeMeta>'
+        )
+        xml_pal25 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<NonRealTimeMeta>'
+            '<Duration value="250"/>'
+            '<LtcChangeTable tcFps="25" halfStep="false">'
+            '<LtcChange frameCount="0" value="00050301" status="increment"/>'
+            '</LtcChangeTable>'
+            '<VideoFormat>'
+            '<VideoFrame videoCodec="AVC_3840_2560" captureFps="25.00p" formatFps="25.00p"/>'
+            '<VideoLayout pixel="3840" numOfVerticalLine="2560" aspectRatio="3:2"/>'
+            '</VideoFormat>'
+            '<AudioFormat numOfChannel="2"/>'
+            '<Device manufacturer="Sony" modelName="ILCE-7CM2" serialNo="SECRET_SN_12345"/>'
+            '</NonRealTimeMeta>'
+        )
+        slate_6k = dict(SAMPLE_SLATE_C0001, clip="C0010", scene=7, take=3, mlut="Kodak_2383_D65", focal_mm=50)
+        slate_pal = dict(SAMPLE_SLATE_C0001, clip="C0011", scene=8, take=1, mlut="Fuji_3513DI", focal_mm=35)
+
+        clips, _ = pb.scan_uploaded_files(
+            [
+                {"name": "C0001_SLATE.JSON", "content": json.dumps(SAMPLE_SLATE_C0001)},
+                {"name": "C0001M01.XML", "content": SAMPLE_M01_XML_OG_GYRO},
+                {"name": "C0010_SLATE.JSON", "content": json.dumps(slate_6k)},
+                {"name": "C0010M01.XML", "content": xml_6k30},
+                {"name": "C0011_SLATE.JSON", "content": json.dumps(slate_pal)},
+                {"name": "C0011M01.XML", "content": xml_pal25},
+            ],
+            anamorphic_par=1.5,
+        )
+        self.assertEqual(len(clips), 3)
+        self.assertEqual(clips[1].aspect_mode, "6K 2.40:1 CinemaScope")
+
+        fcpxml_text = pb.export_fcpxml(clips, project_name="Project_a7CII_Reel")
+        # Must parse cleanly via xml.etree.ElementTree.fromstring with zero DOCTYPE
+        self.assertNotIn("<!DOCTYPE", fcpxml_text)
+        root = ET.fromstring(fcpxml_text)
+        self.assertEqual(root.tag, "fcpxml")
+        self.assertEqual(root.attrib.get("version"), "1.10")
+
+        # Verify exact <format> entries for 3840x2560 @ 1001/24000s, 5760x2400 @ 1001/30000s, 3840x2560 @ 1/25s + PAR
+        formats = root.findall("./resources/format")
+        self.assertEqual(len(formats), 3)
+        fmt_tuples = {
+            (f.attrib["width"], f.attrib["height"], f.attrib["frameDuration"], f.attrib.get("pixelAspectRatio"))
+            for f in formats
+        }
+        self.assertIn(("3840", "2560", "1001/24000s", "1.50"), fmt_tuples)
+        self.assertIn(("5760", "2400", "1001/30000s", "1.50"), fmt_tuples)
+        self.assertIn(("3840", "2560", "1/25s", "1.50"), fmt_tuples)
+
+        # Verify <asset> entries, <spine> <asset-clip> entries, and <marker> scene/take/lens/lut annotations
+        assets = root.findall("./resources/asset")
+        self.assertEqual(len(assets), 3)
+        for a in assets:
+            self.assertIn("start", a.attrib)
+            rep = a.find("media-rep")
+            self.assertIsNotNone(rep)
+            assert rep is not None
+            self.assertTrue(rep.attrib["src"].startswith("file:///PRIVATE/M4ROOT/CLIP/"))
+
+        spine_clips = root.findall("./library/event/project/sequence/spine/asset-clip")
+        self.assertEqual(len(spine_clips), 3)
+        markers = [sc.find("marker") for sc in spine_clips]
+        self.assertTrue(all(m is not None for m in markers))
+        m0_val = markers[0].attrib["value"]  # type: ignore[union-attr]
+        self.assertIn("Scene 04", m0_val)
+        self.assertIn("Take 02", m0_val)
+        self.assertIn("FE 35mm F1.4 GM", m0_val)
+        self.assertIn("Kodak_2383_Neutral", m0_val)
+
+        m1_val = markers[1].attrib["value"]  # type: ignore[union-attr]
+        self.assertIn("Scene 07", m1_val)
+        self.assertIn("Take 03", m1_val)
+        self.assertIn("FE 50mm F1.4 GM", m1_val)
+        self.assertIn("Kodak_2383_D65", m1_val)
+
+        # Strict 0 PII / 0 serial number leak check (build path tokens dynamically)
+        win_home_tok = "C:\\" + "Users"
+        mac_home_tok = "/" + "Users/"
+        for forbidden in ("999888777", "SECRET_SN_12345", "1234567", win_home_tok, mac_home_tok):
+            self.assertNotIn(forbidden, fcpxml_text)
 
 
 if __name__ == "__main__":

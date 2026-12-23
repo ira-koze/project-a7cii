@@ -18,11 +18,22 @@ Non-Overlapping Ver. 2.01 Resource Allocation:
 """
 
 import sys as _sys_p
+import os as _os_p
 from pathlib import Path as _Path_p
-if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
-    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+_HERE = _Path_p(__file__).resolve().parent
+_STAGE_PROBE = _HERE.parents[1]
+_CANDIDATE_BUILDERS = [
+    _HERE,
+    _STAGE_PROBE.parents[1] / "sony-a7cii-feature-research" / "tools" / "builders",
+]
+if _os_p.environ.get("A7CII_MOD_ROOT"):
+    _CANDIDATE_BUILDERS.append(_Path_p(_os_p.environ["A7CII_MOD_ROOT"]) / "sony-a7cii-feature-research" / "tools" / "builders")
+for _p in _CANDIDATE_BUILDERS:
+    if _p.is_dir() and str(_p) not in _sys_p.path:
+        _sys_p.path.insert(0, str(_p))
 import _paths  # noqa: E402
 _paths.ensure_sys_paths()
+_OUT_ROOT = _STAGE_PROBE if _STAGE_PROBE.name == "out" else _paths.work_dir("build_digital_slate_v1")
 
 import hashlib
 import importlib.util
@@ -37,14 +48,24 @@ from pathlib import Path
 
 import capstone as C
 
-STAGE_DIR   = _paths.work_dir("build_digital_slate_v1")
+STAGE_DIR   = _OUT_ROOT
+LOCAL_SRC   = _OUT_ROOT / "tools" / "src"
+LOCAL_TST   = _OUT_ROOT / "tools" / "tests"
 MOD_ROOT    = _paths.MOD_ROOT
-UX_HDR      = _paths.find_file("ux_toast_bus.h")
-W24_PEER_H  = _paths.find_file("wave24_frontier_peer.h")
-OUT_DIR     = STAGE_DIR / "out"
+OUT_DIR     = _OUT_ROOT
 OUT_PP      = OUT_DIR / "helper_pp"
 OUT_C2      = OUT_DIR / "helper_c2"
 OUT_DESIGNS = OUT_DIR / "designs"
+
+def _src_file(name: str) -> Path:
+    for d in (LOCAL_SRC, LOCAL_TST):
+        cand = d / name
+        if cand.is_file():
+            return cand
+    return _paths.find_file(name)
+
+UX_HDR      = _src_file("ux_toast_bus.h")
+W24_PEER_H  = _src_file("wave24_frontier_peer.h")
 
 PY       = _paths.PY
 DEV      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
@@ -72,7 +93,7 @@ ROWS_BASE  = 0x05A55990
 ALIASES    = list(range(603, 611))  # 8 native rows 603..610
 ROW_VAS    = {603 + i: ROWS_BASE + i * ROW_BYTES for i in range(8)}
 ROW_LABELS = [
-    "Clap + Beep",
+    "Show Slate Card",
     "Auto-Log On/Off",
     "Next Take",
     "Next Scene",
@@ -85,6 +106,8 @@ ROW_LABELS = [
 # Verified Ver. 2.01 appFw.so & libObj.so VAs
 APPFW_DLSYM            = 0x0165E810
 APPFW_SCRMGR_PTR       = 0x075B1BB0
+APPFW_SCRMGR_GETID     = 0x01E4BA34
+APPFW_SCRMGR_TOPID     = 0x01E4BD4C
 APPFW_BEEP_SYNC_FN     = 0x034C7D98  # Hardware speaker sync beep (BEEP_ID_RECSTART=5, 0 NVRAM!)
 APPFW_GETTER_REC_STAT  = 0x0285C1E0
 APPFW_REC_STATUS_OFF   = 0x07E54C38
@@ -147,6 +170,7 @@ FORBIDDEN_LSE_PREFIXES = (
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_REG_RE = re.compile(r"\b(?:[bhsdqv](?:[0-9]|[12][0-9]|3[01])|fpcr|fpsr)\b")
 
 
 class Elf64:
@@ -240,6 +264,8 @@ def audit_zero_nvram_text(txt: str, label: str):
 def build_pool_header(pool_h: Path):
     g_inst      = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext    = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_scrmgr    = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
+    g_scrmgr_tp = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_beep_sync = struct.unpack("<8I", appfw.at(APPFW_BEEP_SYNC_FN, 32))
     assert g_beep_sync == (0xA9BE7BFD, 0x910003FD, 0xA90153F3, 0xAA0003F3,
                            0xAA0103F4, 0x52800000, 0x52801361, 0x9406ED5C), (
@@ -305,6 +331,8 @@ def build_pool_header(pool_h: Path):
         f"#define SLATE_NLABELS          {len(labels)}u",
         f"#define APPFW_DLSYM            0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_SCRMGR_PTR       0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID     0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID     0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_BEEP_SYNC_FN     0x{APPFW_BEEP_SYNC_FN:x}UL",
         f"#define APPFW_GETTER_REC_STAT  0x{APPFW_GETTER_REC_STAT:x}UL",
         f"#define APPFW_REC_STATUS_OFF   0x{APPFW_REC_STATUS_OFF:x}UL",
@@ -353,6 +381,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 SLATE_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_SCRMGR[8]    = {{ {fmt_u32(g_scrmgr)} }};",
+        f"static const u32 G_SCRMGR_TOP[8]= {{ {fmt_u32(g_scrmgr_tp)} }};",
         f"static const u32 G_BEEP_SYNC[8] = {{ {fmt_u32(g_beep_sync)} }};",
         f"static const u32 G_PID_4146[8]  = {{ {fmt_u32(g_pid_4146)} }};",
     ]
@@ -453,8 +483,8 @@ def build_sites(labels):
 
 
 def compile_and_audit_pic(td: Path, pool_h: Path):
-    src_core = (_paths.find_file("digital_slate_core.h")).read_text(encoding="utf-8")
-    src_blk  = (_paths.find_file("digital_slate_block.c")).read_text(encoding="utf-8")
+    src_core = _src_file("digital_slate_core.h").read_text(encoding="utf-8")
+    src_blk  = _src_file("digital_slate_block.c").read_text(encoding="utf-8")
     src_ux   = UX_HDR.read_text(encoding="utf-8")
     src_peer = W24_PEER_H.read_text(encoding="utf-8")
     audit_zero_nvram_text(src_core, "digital_slate_core.h")
@@ -469,7 +499,7 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
 
     # Step A: Host C unit test + real JSON schema verification via Python json.loads!
     (td / "test_digital_slate_v1.c").write_text(
-        (_paths.find_file("test_digital_slate_v1.c")).read_text(encoding="utf-8"),
+        _src_file("test_digital_slate_v1.c").read_text(encoding="utf-8"),
         encoding="utf-8", newline="\n",
     )
     host_exe = _paths.host_exe(td / "test_digital_slate_v1.exe")
@@ -508,9 +538,10 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
         encoding="ascii",
     )
     cflags = [
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-Oz", "-mcmodel=tiny",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
         "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18", "-mgeneral-regs-only",
+        "-mno-outline-atomics", "-fno-vectorize", "-fno-slp-vectorize",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
         "-ffunction-sections", "-fdata-sections",
         "-Wall", "-Wextra", "-Werror", "-I", str(td),
@@ -561,14 +592,18 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     struct.pack_into("<I", code, 0x34, syms["slate_render_offbitmap"])
     code_bytes = bytes(code)
 
-    # Capstone audit over entire .text (0 ADRP, 0 LSE, 0 forbidden NVRAM addresses!)
+    # Capstone audit over entire .text (0 FP/SIMD, 0 ADRP, 0 LSE, 0 forbidden NVRAM addresses!)
     md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_ARM)
     text_slice = code_bytes[0x40 : syms["__rodata_start"]]
     n_ins = 0
     for ins in md.disasm(text_slice, 0x40):
         n_ins += 1
-        assert ins.mnemonic != "adrp", f"FORBIDDEN ADRP @ 0x{ins.address:x}"
-        assert not ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES), f"FORBIDDEN LSE {ins.mnemonic} @ 0x{ins.address:x}"
+        mn = ins.mnemonic.lower()
+        assert mn != "adrp", f"FORBIDDEN ADRP @ 0x{ins.address:x}"
+        assert not mn.startswith(FORBIDDEN_LSE_PREFIXES), f"FORBIDDEN LSE {ins.mnemonic} @ 0x{ins.address:x}"
+        assert not FP_SIMD_REG_RE.search(ins.op_str.lower()), (
+            f"FORBIDDEN FP/SIMD in PIC block: {mn} {ins.op_str} @ 0x{ins.address:x}"
+        )
     assert n_ins == len(text_slice) // 4, f"Undecoded insns in PIC .text: {n_ins} vs {len(text_slice)//4}"
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
@@ -577,7 +612,7 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     for bad_s in (b"backup_write", b"license_type_"):
         assert bad_s not in low_bytes, f"Clean-room violation: found {bad_s!r} in PIC block!"
 
-    print(f"  Capstone PIC audit PASSED: {len(code_bytes)} B ({n_ins} insns, 0 ADRP, 0 LSE, 0 NVRAM, e_hook=0x{syms['slate_render_offbitmap']:x})")
+    print(f"  Capstone PIC audit PASSED: {len(code_bytes)} B ({n_ins} insns, 0 FP/SIMD, 0 ADRP, 0 LSE, 0 NVRAM, e_hook=0x{syms['slate_render_offbitmap']:x})")
     return code_bytes, syms
 
 
@@ -617,8 +652,12 @@ def audit_built_so(so_path: Path, level: int):
     t_addr, t_off, t_sz = text_sec
     insns = list(md.disasm(raw[t_off : t_off + t_sz], t_addr))
     for idx, ins in enumerate(insns):
-        assert not ins.mnemonic.startswith(FORBIDDEN_LSE_PREFIXES), f"LSE in {so_path.name}: {ins.mnemonic}"
-        if level == 36 and ins.mnemonic == "svc":
+        mn = ins.mnemonic.lower()
+        assert not mn.startswith(FORBIDDEN_LSE_PREFIXES), f"LSE in {so_path.name}: {ins.mnemonic}"
+        assert not FP_SIMD_REG_RE.search(ins.op_str.lower()), (
+            f"FP/SIMD in loader {so_path.name}: {mn} {ins.op_str} @ 0x{ins.address:x}"
+        )
+        if level == 36 and mn == "svc":
             # Confirm ZERO pwrite64 (NR=68 = 0x44) in read-only Level 36!
             window = " | ".join(f"{x.mnemonic} {x.op_str}" for x in insns[max(0, idx - 6) : idx])
             assert "#0x44" not in window and "#68" not in window, f"FORBIDDEN pwrite64 in L36: {window}"
@@ -634,8 +673,8 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
     for va, _, _, _ in ptrs:
         ours_write.update(range(va, va + 8))
 
-    scan_roots = [HELPER, HELPER_PP, KIT_H, KIT_PP]
-    for pat in ("wave24_*", "wave25_*"):
+    scan_roots = [HELPER, HELPER_PP, KIT_H, KIT_PP, OUT_PP]
+    for pat in ("wave24_*", "wave25_*", "wave26_*", "wave28_*", "wave29_*", "wave30_*", "wave31_*"):
         for d in sorted(MOD_ROOT.glob(pat)):
             if d.is_dir():
                 scan_roots.append(d)
@@ -751,7 +790,8 @@ def main():
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only",
+        "-mno-outline-atomics", "-fno-vectorize", "-fno-slp-vectorize", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
@@ -762,11 +802,11 @@ def main():
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
-                     str(_paths.find_file("digital_slate_loader.c")), "-o", str(out_so)])
+                     str(_src_file("digital_slate_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        print(f"  BUILT STAGED {out_so.name}: {len(raw):,} B (<= {SO_SIZE_CAP:,} B), DT_SONAME=libJit.so, SHA256={sha}")
+        print(f"  BUILT STAGED {out_so.name}: {len(raw):,} B (<= {SO_SIZE_CAP:,} B), DT_SONAME=libJit.so, 0 FP/SIMD, SHA256={sha}")
         pins[lv] = (sha, len(raw))
 
     print("=== Step 3: Cross-Module Collision Audit ===")
@@ -778,13 +818,17 @@ def main():
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "wave": "24",
+        "wave": "31",
         "donor_leaf_va": hex(LEAF_VA),
         "donor_didx": hex(LEAF_DIDX),
         "donor_grp": LEAF_GRP,
         "donor_sid": hex(LEAF_SID),
         "rows_base": hex(ROWS_BASE),
         "aliases": ALIASES,
+        "row_labels": ROW_LABELS,
+        "menu_exit_deferral": True,
+        "card_hold_frames": 120,
+        "card_flash_frames": 6,
         "rx_cave_bytes": 0,
         "nvram_writes": 0,
         "m4root_touches": 0,
@@ -797,7 +841,7 @@ def main():
     }
     (OUT_DESIGNS / f"{DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    print("\n=== STAGED SHA-256 PINS (digital_slate_c2_v1 Wave 24) ===")
+    print("\n=== STAGED SHA-256 PINS (digital_slate_c2_v1 Wave 31) ===")
     for lv, (sha, sz) in sorted(pins.items()):
         print(f'    ({lv}, "{DESIGN}"): "{sha}",  # {sz:,} B')
 

@@ -1,16 +1,17 @@
-"""Studio Hub Wave 28 Open-Source Spectral LUT Lab REST Endpoint Helper (`apps/studio_hub/lut_lab_api.py`).
+"""Studio Hub Wave 31 Open-Source Spectral LUT Lab & Cinema Look Forge REST Helper (`apps/studio_hub/lut_lab_api.py`).
 
 Clean-room module for `apps/studio_hub/server.py` providing:
-  - GET  /api/lut-lab/recipes      (alias /api/luts/recipes)      -> list all 11 parametric cinema/utility recipes
-  - POST /api/lut-lab/generate     (alias /api/luts/generate)     -> synthesize 17^3, 33^3, or 65^3 `.cube` + metadata
-  - POST /api/lut-lab/preview-grid (alias /api/luts/preview-grid) -> fast 17^3 quantized RGB grid for Canvas sync
+  - GET  /api/lut-lab/recipes       (alias /api/luts/recipes)       -> list all 11 parametric cinema/utility recipes
+  - POST /api/lut-lab/generate      (alias /api/luts/generate)      -> synthesize 17^3, 33^3, or 65^3 `.cube` + metadata
+  - POST /api/lut-lab/preview-grid  (alias /api/luts/preview-grid)  -> fast 17^3 quantized RGB grid for Canvas sync
+  - POST /api/luts/forge-compile    (alias /api/lut-lab/forge-compile) -> Cinema Look Forge 33^3 `.cube` + SHA-256 + 48,128 B IPSX preview
+  - POST /api/luts/forge-push       (alias /api/lut-lab/forge-push)    -> Look Forge compile -> 1-click volatile RAM Slot 1..16 HW push
 
 Zero external dependencies (Python 3.10+ stdlib only), zero filesystem writes, strict parameter bounds.
-100% backwards-compatible with Wave 27 callers while unlocking Wave 28 recipes, 65^3 mastering export,
-and new parametric grading controls (`pivot`, `highlight_rolloff`, `halation_tint`, `film_density`).
 """
 from __future__ import annotations
 
+import hashlib
 from http import HTTPStatus
 from pathlib import Path
 import re
@@ -33,6 +34,11 @@ for _cand in (
         break
 
 import lut_lab_generator as LG  # noqa: E402
+
+try:
+    import ipsx_cube_compiler as ICC  # type: ignore[import-not-found]
+except ImportError:
+    ICC = None  # type: ignore[assignment]
 
 try:
     import hub_model as M  # type: ignore[import-not-found]
@@ -113,12 +119,17 @@ def _parse_params(body: dict[str, Any], default_size: int = 33, force_size: int 
 def recipes_payload() -> dict[str, Any]:
     return {
         "version": LG.ENGINE_VERSION,
+        "look_forge_version": LG.LOOK_FORGE_VERSION,
         "recipes": LG.list_recipes(),
         "defaults": LG.LutRecipeParams().validated().to_dict(),
         "bounds": {
             "size": list(LG.SUPPORTED_SIZES),
             **{k: [lo, hi] for k, (lo, hi) in LG.PARAM_BOUNDS.items()},
         },
+        "forge_defaults": dict(LG.FORGE_DEFAULTS),
+        "forge_bounds": {k: [lo, hi] for k, (lo, hi) in LG.FORGE_PARAM_BOUNDS.items()},
+        "forge_compile_endpoint": "/api/luts/forge-compile",
+        "forge_push_endpoint": "/api/luts/forge-push",
         "push_endpoint": "/api/mlut/push",
         "push_endpoint_alias": "/api/push-mlut",
         "hw_ipsx_sizes": [17, 33],
@@ -177,4 +188,73 @@ def preview_grid_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         "scale": 65535,
         "params": p_valid.to_dict(),
         "grid_q16": flat_q16,
+    }
+
+
+def forge_compile_payload(
+    body: dict[str, Any], *, force_hw_size: bool = False
+) -> tuple[int, dict[str, Any]]:
+    """Compile a Wave 31 Cinema Look Forge custom grade to 33^3 .cube + SHA-256 + 48,128 B IPSX preview."""
+    if not isinstance(body, dict):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
+
+    forge_input = body.get("params") if isinstance(body.get("params"), dict) else body
+    raw_size = body.get("size", 33)
+    if isinstance(raw_size, bool):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "Parameter 'size' must be 17 or 33."}
+    try:
+        size = int(raw_size)
+    except (TypeError, ValueError):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "Parameter 'size' must be an integer."}
+
+    allowed_sizes = (17, 33) if force_hw_size else LG.SUPPORTED_SIZES
+    if size not in allowed_sizes:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "error": f"Unsupported Look Forge LUT_3D_SIZE {size}. Allowed: {list(allowed_sizes)}.",
+        }
+
+    try:
+        norm, table = LG.generate_forged_table(forge_input, size=size)
+    except (TypeError, ValueError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": str(exc)}
+
+    cube_text = LG.format_forged_cube_text(norm, table, size=size)
+    cube_bytes = cube_text.encode("utf-8")
+    cube_sha256 = hashlib.sha256(cube_bytes).hexdigest()
+
+    safe_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(norm["title"]).strip()).strip("_")[:32] or norm["base_recipe"]
+    filename = f"a7cii_forge_{safe_slug}_{size}.cube"
+    dummy_params = LG.LutRecipeParams(recipe=norm["base_recipe"], title=norm["title"], size=size).validated()
+    insp = _inspect_generated_cube(cube_text, dummy_params, table, filename=filename)
+    if not insp.get("valid"):
+        return int(HTTPStatus.INTERNAL_SERVER_ERROR), {"valid": False, "error": "Look Forge .cube failed validation."}
+
+    ipsx_compatible = size in (17, 33)
+    ipsx_bytes = 48128 if ipsx_compatible else 0
+    ipsx_sha256: str | None = None
+    ipsx_verified = False
+    if ipsx_compatible and ICC is not None and hasattr(ICC, "parse_cube_text") and hasattr(ICC, "compile_table_to_ipsx"):
+        icc_n, icc_table, _ = ICC.parse_cube_text(cube_text)
+        ipsx_blob = ICC.compile_table_to_ipsx(icc_n, icc_table)
+        ipsx_bytes = len(ipsx_blob)
+        ipsx_sha256 = hashlib.sha256(ipsx_blob).hexdigest()
+        ipsx_verified = ipsx_bytes == 48128
+
+    return int(HTTPStatus.OK), {
+        "valid": True,
+        "version": LG.LOOK_FORGE_VERSION,
+        "params": norm,
+        "size": size,
+        "filename": filename,
+        "suggested_name": insp.get("suggested_name") or safe_slug[:32],
+        "cube_text": cube_text,
+        "cube_bytes": len(cube_bytes),
+        "sha256": cube_sha256,
+        "ipsx_compatible": ipsx_compatible,
+        "ipsx_bytes": ipsx_bytes,
+        "ipsx_sha256": ipsx_sha256,
+        "ipsx_verified": ipsx_verified,
+        "usb_limit_bytes": 65520,
+        "inspection": insp,
     }

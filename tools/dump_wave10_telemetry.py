@@ -53,6 +53,10 @@ TELEMETRY_DESIGNS = [
     "bt_mic_c2_v1",
     "raw_stack_c2_v1",
     "ghost_overlay_c2_v1",
+    "pro_audio_lab_c2_v1",
+    "cinema_vitals_c2_v1",
+    "cine_fiz_cue_c2_v1",
+    "session_snap_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]

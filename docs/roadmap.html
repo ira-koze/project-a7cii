@@ -211,7 +211,7 @@
     <div class="eyebrow">
       <span>ILCE-7CM2 · VER. 2.01 · BIONZ XR + IMX710</span>
       <span class="pill green"><span class="dot"></span>100% Volatile RAM-Only (0 NAND)</span>
-      <span class="pill green"><span class="dot"></span>Wave 30 (v30.0) · Unified All-FPS OG + Ghost &amp; Spot IRE + Director Hub</span>
+      <span class="pill green"><span class="dot"></span>Wave 31 (v31.0) · 32-Tool Cinema Lab + 6K 30p Scope + All-34 Lang + Look Forge</span>
       <span class="pill amber"><span class="dot"></span>0 Paid Sony Licenses</span>
     </div>
     <h1>Sony a7C II <span>Cinema Lab Pro</span> — Roadmap &amp; Architecture Hub</h1>
@@ -223,8 +223,8 @@
     <div class="kpi-grid">
       <div class="kpi">
         <div class="k-lbl">1-Session Plan</div>
-        <div class="k-val" style="color:var(--amber)">53 Steps</div>
-        <div class="k-sub">1 USB cable · 260/260 SHA-256 pins</div>
+        <div class="k-val" style="color:var(--amber)">57 Steps</div>
+        <div class="k-sub">1 USB cable · 282/282 SHA-256 pins</div>
       </div>
       <div class="kpi">
         <div class="k-lbl">100% FF 4K 50p/60p</div>
@@ -256,7 +256,7 @@
 
   <!-- TABS -->
   <nav class="tabs-bar" role="tablist" aria-label="Roadmap views">
-    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="timeline">Wave Timeline (W1 → W27)</button>
+    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="timeline">Wave Timeline (W1 → W31)</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="arch">3-CPU Architecture Explorer</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="matrix">Cinema Feature Matrix</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="nogos">Honest No-Gos &amp; Silicon Limits</button>
@@ -268,7 +268,7 @@
     <div class="controls">
       <div class="chip-row" id="wave-filters">
         <button class="chip active" data-filter="all">All Milestones</button>
-        <button class="chip" data-filter="w21">Wave 21–27 Breakthroughs</button>
+        <button class="chip" data-filter="w21">Wave 21–31 Breakthroughs</button>
         <button class="chip" data-filter="silicon">Silicon Proven</button>
         <button class="chip" data-filter="bench">Software-Verified / Bench-Ready</button>
         <button class="chip" data-filter="rd">Frontier R&amp;D</button>
@@ -461,12 +461,12 @@
       <h3>1-Session USB Command Builder (Windows PowerShell)</h3>
       <p>Select your region and target profile to generate the exact offline selftest and live 1-session USB command (0 NAND writes).</p>
       <div class="chip-row" id="cmd-profiles" style="margin-bottom:10px;">
-        <button class="chip active" data-cmd="flagship">Wave 30 Flagship + Proven Wake-Heal (53 / 56 steps)</button>
-        <button class="chip" data-cmd="pal">PAL 25p/50p Flagship + Wake-Heal (53 steps)</button>
-        <button class="chip" data-cmd="og1080">Wave 30 Unified All-FPS OG &amp; Lab Wake-Heal (47 / 46 steps)</button>
-        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (45 steps · Proxy OFF)</button>
-        <button class="chip" data-cmd="gate1">Flagship Cold-Boot / Opt-In Spot AF (52 / 55 steps)</button>
-        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (24 Menus · 0 RAM Writes)</button>
+        <button class="chip active" data-cmd="flagship">Wave 31 Flagship + Proven Wake-Heal (57 / 60 steps)</button>
+        <button class="chip" data-cmd="pal">PAL 25p/50p Flagship + Wake-Heal (57 steps)</button>
+        <button class="chip" data-cmd="og1080">Wave 31 6K 30p Scope &amp; All-FPS OG (52 / 51 steps)</button>
+        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (49 steps · Proxy OFF)</button>
+        <button class="chip" data-cmd="gate1">Flagship Cold-Boot / Opt-In Spot AF (56 / 59 steps)</button>
+        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (28 Menus · 0 RAM Writes)</button>
         <button class="chip" data-cmd="mlut">Single-Shot USB .cube 3D MLUT Push</button>
       </div>
       <div class="cmd-box" id="cmd-out"></div>
@@ -487,7 +487,20 @@
 <script>
 const WAVES = [
   {
-    id: "W30", cat: ["w21","bench"], highlight: true,
+    id: "W31", cat: ["w21","bench"], highlight: true,
+    title: "32-Tool 2-Group Cinema Lab (41 Modules, 282 Pins): 6K 30p 12-Bit CinemaScope, Pro Audio + LTC, Cinema Vitals, 4-Point Cine FIZ, SD Session Snapshot, All-34 Language Unlock, Mobile Wi-Fi Remote, 2.0 s Slate & Studio Hub v31.0 Look Forge",
+    status: "Wave 31 Verified (Host + 5-Profile QEMU 0-Leak + 22/22 C CI + Cold Fresh-Clone 282/282)", badge: "green",
+    summary: "Completed all 9 Wave 31 tracks cleanly in volatile RAM (0 NAND, 0 NVRAM, 0 paid licenses): 6K 30p 12-bit CinemaScope (--lab-6k30p-scope, 5760x2400 @ 29.97p, +12.234ms, 52 steps w/ play57proxy_c2_v2 & Lab Wake-Heal); 4 new default-ON Cinema Lab tools filling both groups strictly <= 18 (G01=14 +Session Snapshot #14; G02=18 +Pro Audio Lab #16, +Cinema Vitals #17, +4-Point Cine FIZ #18 = 32 tools); opt-in All-34 Language Unlock & Force-English (--unlock-lang / --force-english); 2.0 s Digital Slate + Cinema Feel + bt_mic L36-38 banner fix; Mobile Wi-Fi Director's Remote + $15 Pi Zero 2 W Pocket Dongle + safe reverse --putback; and Studio Hub v31.0 (Cinema Look Forge 33^3/IPSX, Apple .fcpxml v1.10, Doctor Thermal SVG Chart) across 282/282 cold-build pins.",
+    tags: ["--lab-6k30p-scope (6K 30p)", "Pro Audio + LTC (G02 #16)", "Cinema Vitals (G02 #17)", "4-Point Cine FIZ (G02 #18)", "Session Snapshot (G01 #14)", "All-34 Languages", "Mobile Wi-Fi Remote", "Studio Hub v31.0", "282/282 pins"],
+    bullets: [
+      "6K 30p 12-Bit CinemaScope (--lab-6k30p-scope): og6k30p_scope_cp_c2_v1 + og6k30p_scope_file_c2_v1 + dmmwb4688_c2_v1 + play57proxy_c2_v2 capture unbinned 12-bit 5760x2400 @ 29.97p (+12.234ms, 414.30 MP/s, 11,282 resolver checks, Universal Lab Wake-Heal compatible).",
+      "32-Tool 2-Group Cinema Lab (G01=14, G02=18 <= 18): Default-ON pro_audio_lab_c2_v1 (VU/Phase/Scope/1kHz/SMPTE LTC, 104/104), cinema_vitals_c2_v1 (HUD/2-axis level/48C Thermal Shield/CSV, 107/107), cine_fiz_cue_c2_v1 (4-point A/B/C/D cosine-eased focus pulls, 163/163), and session_snap_c2_v1 (atomic CRC32 SD snapshots, 0 camera NVRAM).",
+      "All-34 Language Unlock, 2.0 s Slate & Mobile Wi-Fi Remote: Opt-in --unlock-lang / --force-english (536/536, 34 Ver. 2.01 Sony language packs), 2.0 s Digital Slate timing fix + Cinema Feel, Mobile Wi-Fi Director's Remote + $15 Pi Zero 2 W Dongle (apps/bridge/, 25/25), and safe reverse --putback.",
+      "Studio Hub v31.0 & 282/282 Cold-Clone CI: Cinema Look Forge (33^3 .cube + 48,128 B IPSX camera push), Apple Final Cut Pro .fcpxml v1.10, Doctor Thermal SVG Chart, 22/22 native C CI suites, and All (39) zero-CDN GitHub Pages."
+    ]
+  },
+  {
+    id: "W30", cat: ["w21","bench"], highlight: false,
     title: "Unified All-FPS 3:2 Open Gate (--lab-allfps) + Universal Lab Wake-Heal, Continuity Ghost & Live Spot IRE (G02 #15), Studio Hub v30.0 Director's Monitor, 1-Click Setup & 260/260 Pins",
     status: "Wave 30 Verified (Host + QEMU 0-Leak + 7/7 Oracle + Cold Fresh-Clone 260/260)", badge: "green",
     summary: "Shipped Unified All-FPS 3:2 Open Gate (--mode menus-only --lab-allfps: 24p/25p 12-bit + 30p 11-bit + 50p/60p 11-bit 4K 3:2 + 100p/120p Winner A4 1080p 3:2 in one live session, 47 steps w/ Lab Wake-Heal) alongside Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1, 0 NAND writes across all 6 Silicon Lab modes); built default-ON in-camera Continuity Ghost / Onion-Skin, Split-Wipe, Edge-Diff & Live Center 16x16 Spot IRE / S-Log3 Stop Meter (ghost_overlay_c2_v1, G02 #15, 28 Cinema Lab tools <= 18, 0 B cave, 148/148 NEON tests); upgraded Studio Hub v30.0 with zero-terminal 1-Click Visual BODYDATA.DAT Setup, Live 4s Battery-Swap Auto-Restore Watch, 60fps pure-browser Director's Monitor (UVC/HDMI + 4 Canvas Scopes + 3D LUTs + De-Squeeze + Onion-Skin), and 1-Click CinemaDNG 1.4 Packager; and expanded GitHub Pages (All 33 + #architecture-compare) + 6-app v30.0 parity (260/260 pins).",
@@ -828,8 +841,15 @@ const NOGOS = [
 ];
 
 const DOCS = [
-  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W30)", desc:"Complete Waves 1 -> 30 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
-  { href:"SETUP.md", tag:"Setup · v30.0", title:"3-Step Fresh-Clone Workspace Setup", desc:"Build all 260/260 verified v30.0 pins from official BODYDATA.DAT via tools/setup_workspace.py (or Studio Hub v30.0 1-Click Setup)." },
+  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W31)", desc:"Complete Waves 1 -> 31 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
+  { href:"SETUP.md", tag:"Setup · v31.0", title:"3-Step Fresh-Clone Workspace Setup", desc:"Build all 282/282 verified v31.0 pins from official BODYDATA.DAT via tools/setup_workspace.py (or Studio Hub v31.0 1-Click Setup)." },
+  { href:"WAVE31_6K30P_SILICON_REPORT.md", tag:"Wave 31 · 6K 30p", title:"6K (5760x2400) 12-Bit CinemaScope @ 30p", desc:"Unbinned 12-bit 7008x2880 -> 5760x2400 @ 29.97p (+12.234 ms, 414.30 MP/s, Lab Wake-Heal)." },
+  { href:"WAVE31_PRO_AUDIO_LAB_AND_LTC.md", tag:"Wave 31 · Audio", title:"Pro Audio Lab & SMPTE LTC Generator (G02 #16)", desc:"Stereo VU + peak hold, phase correlation, live scope, 1 kHz tone & 80-bit SMPTE ST 12-1 LTC WAV." },
+  { href:"WAVE31_CINEMA_VITALS_AND_THERMAL_SHIELD.md", tag:"Wave 31 · Vitals", title:"Cinema Vitals & 48 C Thermal Shield (G02 #17)", desc:"Live body vitals HUD, 2-axis cine level, 48 C Thermal Shield & black-box CSV telemetry." },
+  { href:"WAVE31_LANGUAGE_UNLOCK.md", tag:"Wave 31 · Global", title:"All-34 Language Unlock & Force-English", desc:"100% volatile RAM unlock of all 34 Ver. 2.01 UI language packs on JP/KR/CN bodies (0 NAND/NVRAM)." },
+  { href:"WAVE31_CINE_FIZ_SEQUENCER.md", tag:"Wave 31 · Focus", title:"4-Point Programmable Cine FIZ Sequencer (G02 #18)", desc:"4 repeatable A/B/C/D focus marks with cosine-eased multi-beat cues & manual ring abort." },
+  { href:"WAVE31_SESSION_SNAPSHOT.md", tag:"Wave 31 · Session", title:"SD-Card Session Snapshot (G01 #14)", desc:"Atomic CRC32 save/recall of all Cinema Lab state to SD card (Main/A/B, 0 camera NVRAM)." },
+  { href:"WAVE31_CINEMA_FEEL_AND_SLATE.md", tag:"Wave 31 · Polish", title:"Cinema Feel & 2.0 s Digital Slate Timing", desc:"Crisp 2.0 s Digital Slate timing fix and Cinema Feel viewfinder ergonomics polish." },
   { href:"WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md", tag:"Wave 30 · All-FPS & Lab WH", title:"Unified All-FPS 3:2 Open Gate & Universal Lab Wake-Heal", desc:"--lab-allfps (24/25/30/50/60/100/120p 3:2 OG in one live session, 7/7 Oracle 0E/0W) + cp_wake_heal_lab_c2_v1 (0 NAND)." },
   { href:"WAVE30_GHOST_OVERLAY_AND_SPOT_IRE.md", tag:"Wave 30 · Ghost & Spot IRE", title:"Continuity Ghost / Onion-Skin & Live Spot IRE Meter (G02 #15)", desc:"ARM64 NEON Reference Grab, Onion 30%/50%, Split Wipe, Edge Diff & center 16x16 Spot IRE + S-Log3 Stop HUD (0 B cave, 148/148 NEON)." },
   { href:"WAVE30_DIRECTOR_HUB_AND_DOMINANCE.md", tag:"Wave 30 · Director Hub", title:"Studio Hub v30.0 Director's Monitor, 1-Click Setup & Auto-Restore", desc:"Zero-terminal BODYDATA.DAT wizard, 4s Battery-Swap Auto-Restore Watch, 60fps Browser Director's Monitor, CinemaDNG 1.4 Packager & 6-app v30.0 parity." },
@@ -864,12 +884,12 @@ const DOCS = [
 ];
 
 const CMDS = {
-  flagship: `# Offline selftest (0 USB traffic) + 1-Session 53-Step Wave 30 Flagship (28-Tool Zero-Leak Lab + Continuity Ghost & Spot IRE + CinemaDNG 1.4 + Gate 2G v2 + Proven 911ms Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 Cinema Master + Relocated BT Wireless Mic (56 steps, Wake-Heal safe):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go`,
-  pal: `# PAL 25p/50p 53-Step Wave 30 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
-  og1080: `# Wave 30 Unified All-FPS 3:2 Open Gate (47 Steps, 24/30/60/120p + Universal Lab Wake-Heal) & Individual Lab Modes (46 Steps w/ Lab Wake-Heal; Proxy=Off)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-allfps --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope30p-12b --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
-  scope120p: `# Wave 22 Opt-In Lab R&D (45 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
-  gate1: `# Flagship Cold-Boot (52 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (55 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
-  telemetry: `# Read-Only Level 36 Live Telemetry (All 24 Wave 30 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
+  flagship: `# Offline selftest (0 USB traffic) + 1-Session 57-Step Wave 31 Flagship (32-Tool Zero-Leak Lab + 41 Modules + Gate 2G v2 + Proven 911ms Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 Cinema Master + Relocated BT Wireless Mic (60 steps) or JP/KR/CN Force-English (58 steps):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --force-english --go`,
+  pal: `# PAL 25p/50p 57-Step Wave 31 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
+  og1080: `# Wave 31 6K 30p CinemaScope (52 Steps w/ Proxy v2 & Lab WH), Unified All-FPS OG (51 Steps), & Individual Lab Modes (50 Steps; Proxy=Off)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-6k30p-scope --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-allfps --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope30p-12b --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
+  scope120p: `# Wave 22 Opt-In Lab R&D (49 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
+  gate1: `# Flagship Cold-Boot (56 Steps, --no-wake-heal), Opt-In Spot AF (59 Steps), or Safe Reverse Put-Back (57 Steps)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --putback --go`,
+  telemetry: `# Read-Only Level 36 Live Telemetry (All 28 Wave 31 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
   mlut: `# Single-Shot Volatile RAM 33^3 .cube MLUT Push (0 /usr/data/lut Flash Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\push_mlut_cube.py --cube luts\\a7cii_kodak_2383_d65.cube --slot 1 --go`
 };
 

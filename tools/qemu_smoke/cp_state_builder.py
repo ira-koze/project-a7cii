@@ -95,11 +95,17 @@ def build_cp_ram_image(unpacked_201: Path | None = None, extra_header_dirs=(), f
         "firmware.tar_unpacked/0700_part_image/dev/nflasha8_unpacked/DmmCfg.bin",
         "firmware.tar_unpacked/0800_appli/setting/DmmCfg.bin",
     )
+    bk4_path = resolve_dev_file(
+        unpacked_201,
+        "firmware.tar_unpacked/0110_backup/SYSIPSX-DSLR/PP/CX89700_ALLLANG.bin",
+    )
 
     hdrs = collect_cp_headers(extra_header_dirs)
     manifest_hasher = hashlib.sha256()
+    manifest_hasher.update(b"lcd_panel0_bk4_v1")
     manifest_hasher.update(str(cp_path.stat().st_size).encode())
     manifest_hasher.update(str(dmm_path.stat().st_size).encode())
+    manifest_hasher.update(str(bk4_path.stat().st_size).encode())
     for name in sorted(hdrs):
         manifest_hasher.update(name.encode())
         manifest_hasher.update(hdrs[name].read_bytes())
@@ -139,6 +145,26 @@ def build_cp_ram_image(unpacked_201: Path | None = None, extra_header_dirs=(), f
     # 2. Seed DMM globals (cold-boot Stills: workspace + empty active unit pool)
     write_cp(DMM_GLOBALS + G_WORKSPACE, struct.pack("<I", WS_ADDR))
     write_cp(DMM_GLOBALS + G_UNITS, struct.pack("<I", UNITS_ADDR))
+
+    # 2b. Seed Rear LCD Panel-0 factory BK4 0x00660008 LUTs & valid_flag (for lcd_d65_cal_c2_v1)
+    bk4_bytes = bk4_path.read_bytes()
+    bk4_base = 0xED000
+    grps, _, _ = struct.unpack_from("<III", bk4_bytes, bk4_base + 0x10)
+    cnt, first = struct.unpack_from("<HI", bk4_bytes, bk4_base + 0x100 + 6 * 0x0066)
+    if 0x0008 < cnt:
+        idx_base = bk4_base + 0x100 + 6 * grps
+        _, pk = struct.unpack_from("<HI", bk4_bytes, idx_base + 6 * (first + 0x0008))
+        ro, rs = bk4_base + (pk & 0xFFFFFF), pk >> 24
+        if rs == 255:
+            rs, = struct.unpack_from("<H", bk4_bytes, ro)
+            ro += 2
+        lcd_lut0 = bk4_bytes[ro : ro + rs]
+        if len(lcd_lut0) == 352:
+            write_cp(0x022726CD, b"\x01")
+            write_cp(0x0226A7BE, lcd_lut0)
+            write_cp(0x0226F94A, lcd_lut0)
+            for k in range(21):
+                write_cp(0x022705D6 + k * 0x160, lcd_lut0)
 
     # 3. Locate contiguous unit_records table inside DmmCfg.bin using any known dmm_parents record
     dmm_hdr = hdrs.get("expected_dmm_dmmwb4688_c2_v1.h")
@@ -201,11 +227,11 @@ def build_cp_ram_image(unpacked_201: Path | None = None, extra_header_dirs=(), f
             parts = txt.split("ram_guards")
             w_sec = parts[0]
             g_sec = parts[1] if len(parts) > 1 else ""
-            for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+),\s*\{([^}]+)\},\s*\{([^}]+)\}\s*\}", w_sec):
+            for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*,\s*\{([^}]+)\},\s*\{([^}]+)\}\s*\}", w_sec):
                 addr = int(m.group(1), 16)
                 bs = bytes(int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", m.group(2)))
                 put_verified(addr, bs, f"{name}:word")
-            for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+),\s*(\d+),\s*\{([^}]+)\}\s*\}", g_sec):
+            for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*,\s*(\d+)[uUlL]*,\s*\{([^}]+)\}\s*\}", g_sec):
                 addr = int(m.group(1), 16)
                 ln = int(m.group(2))
                 bs = bytes(int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", m.group(3)))[:ln]

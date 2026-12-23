@@ -22,8 +22,9 @@ typedef __UINT64_TYPE__ ux_u64;
 
 /* Priority tiers (lower integer = higher priority) */
 #define UX_PRIO_WARN          0u /* 3000 ms: Warnings, mode guards, thermal alerts */
+#define UX_PRIO_CRIT          UX_PRIO_WARN /* Wave 31 alias: critical safety alerts (P0) */
 #define UX_PRIO_ACTION        1u /* 1500 ms: Direct user switch */
-#define UX_PRIO_INFO          2u /* 1500 ms: Passive confirmations */
+#define UX_PRIO_INFO          2u /* 1500 ms: Passive confirmations (suppressed during REC) */
 
 /* Standardized Accent Palette */
 #define UX_ACCENT_GOLD        0u /* #F5A623 — Armed / Step prompts */
@@ -59,6 +60,10 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UX_SRC_MOTION         24u
 #define UX_SRC_RAWNR          25u
 #define UX_SRC_GHOST          26u
+#define UX_SRC_AUDIO          27u
+#define UX_SRC_VITALS         28u
+#define UX_SRC_FIZ            29u
+#define UX_SRC_SESSION        30u
 
 #define UX_TF_REPLACE_SRC     (1u << 0) /* coalesce rapid clicks from same source_id */
 #define UX_TF_SHOW_PROG       (1u << 1) /* render subtle bottom countdown hairline */

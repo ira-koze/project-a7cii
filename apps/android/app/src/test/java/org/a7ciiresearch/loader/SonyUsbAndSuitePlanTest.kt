@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pure-JVM unit tests for Sony USB transport verdicts & Wave 30 (v30.0) SuitePlan parity.
+ * Pure-JVM unit tests for Sony USB transport verdicts & Wave 31 (v31.0) SuitePlan parity.
  */
 class SonyUsbAndSuitePlanTest {
 
@@ -83,8 +83,8 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("30.0", SuitePlan.APP_VERSION)
-        assertEquals(37, ModuleToggle.entries.size)
+        assertEquals("31.0", SuitePlan.APP_VERSION)
+        assertEquals(41, ModuleToggle.entries.size)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
         assertEquals("--no-motion-lab", ModuleToggle.MOTION_LAB.cliFlag)
         assertEquals("--no-raw-stack", ModuleToggle.RAW_STACK.cliFlag)
@@ -102,7 +102,7 @@ class SonyUsbAndSuitePlanTest {
         val ntscOn = SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, wakeHeal = true)
         assertTrue(ntscOn.validate().isEmpty())
         val ntscSteps = ntscOn.buildSteps()
-        assertEquals(53, ntscSteps.size)
+        assertEquals(57, ntscSteps.size)
         assertTrue(ntscSteps.any { it.design == "cp_wake_heal_c2_v1" })
         assertTrue(ntscSteps.any { it.design == "ff60p_2f_8lane_c2_v1" })
         assertTrue(ntscSteps.any { it.design == "film_fx_live_c2_v1" })
@@ -114,13 +114,13 @@ class SonyUsbAndSuitePlanTest {
 
         val ntscOff = ntscOn.copy(wakeHeal = false)
         assertTrue(ntscOff.validate().isEmpty())
-        assertEquals(52, ntscOff.buildSteps().size)
+        assertEquals(56, ntscOff.buildSteps().size)
         assertTrue(ntscOff.toCliArgs().contains("--no-wake-heal"))
 
         val ntscMasterBt = ntscOn.copy(imolaMaster = true, btMic = true)
         assertTrue(ntscMasterBt.validate().isEmpty())
         val masterBtSteps = ntscMasterBt.buildSteps()
-        assertEquals(56, masterBtSteps.size)
+        assertEquals(60, masterBtSteps.size)
         assertTrue(masterBtSteps.any { it.design == "imola_cinema_master_c2_v1" })
         assertTrue(masterBtSteps.any { it.design == "avcam_bt_audio_c2_v1" })
         assertTrue(masterBtSteps.any { it.design == "bt_mic_c2_v1" })
@@ -129,17 +129,17 @@ class SonyUsbAndSuitePlanTest {
 
         val ntscAf = ntscOn.copy(wakeHeal = false, afSpot = true)
         assertTrue(ntscAf.validate().isEmpty())
-        assertEquals(55, ntscAf.buildSteps().size)
+        assertEquals(59, ntscAf.buildSteps().size)
         assertTrue(ntscAf.toCliArgs().contains("--af-spot"))
         assertTrue(ntscAf.toCliArgs().contains("--no-wake-heal"))
 
         // Flagship PAL (--mode multi --pal): 53 steps Wake-Heal ON, 54 --imola-master, 52 OFF
         val palOn = SuitePlan(mode = SuiteMode.OG_MULTI, family = TvFamily.PAL, wakeHeal = true)
         assertTrue(palOn.validate().isEmpty())
-        assertEquals(53, palOn.buildSteps().size)
+        assertEquals(57, palOn.buildSteps().size)
         assertTrue(palOn.buildSteps().any { it.design == "cp_wake_heal_pal_c2_v1" })
-        assertEquals(54, palOn.copy(imolaMaster = true).buildSteps().size)
-        assertEquals(52, palOn.copy(wakeHeal = false).buildSteps().size)
+        assertEquals(58, palOn.copy(imolaMaster = true).buildSteps().size)
+        assertEquals(56, palOn.copy(wakeHeal = false).buildSteps().size)
     }
 
     @Test
@@ -147,35 +147,40 @@ class SonyUsbAndSuitePlanTest {
         // Wave 30 Unified All-FPS Open Gate + Lab Wake-Heal (47 steps ON, 46 w/ --no-wake-heal)
         val allfps = SuitePlan(mode = SuiteMode.MENUS_ONLY, labAllfps = true)
         assertTrue(allfps.validate().isEmpty())
-        assertEquals(47, allfps.buildSteps().size)
+        assertEquals(51, allfps.buildSteps().size)
         assertTrue(allfps.buildSteps().any { it.design == "dmmwb4688_c2_v1" })
         assertTrue(allfps.buildSteps().any { it.design == "og_allfps_cp_c2_v1" })
         assertTrue(allfps.buildSteps().any { it.design == "cp_wake_heal_lab_c2_v1" })
         assertTrue(allfps.toCliArgs().contains("--lab-allfps"))
         assertTrue(allfps.warnings().any { it.contains("Proxy Recording = Off") })
-        assertEquals(46, allfps.copy(wakeHeal = false).buildSteps().size)
+        assertEquals(50, allfps.copy(wakeHeal = false).buildSteps().size)
+
+        val s6k = SuitePlan(mode = SuiteMode.MENUS_ONLY, lab6k30pScope = true)
+        assertTrue(s6k.validate().isEmpty())
+        assertEquals(52, s6k.buildSteps().size)
+        assertTrue(s6k.buildSteps().any { it.design == "play57proxy_c2_v2" })
 
         // Wave 27/28/30 Silicon Lab modes with default-ON Lab Wake-Heal (46 steps)
         val og30 = SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg30p4k = true)
         assertTrue(og30.validate().isEmpty())
-        assertEquals(46, og30.buildSteps().size)
+        assertEquals(50, og30.buildSteps().size)
         assertTrue(og30.buildSteps().any { it.design == "og30p_4k_cp_c2_v1" })
         assertTrue(og30.buildSteps().any { it.design == "cp_wake_heal_lab_c2_v1" })
         assertTrue(og30.toCliArgs().contains("--lab-og30p-4k"))
 
         val sc30 = SuitePlan(mode = SuiteMode.MENUS_ONLY, labScope30p12b = true)
         assertTrue(sc30.validate().isEmpty())
-        assertEquals(46, sc30.buildSteps().size)
+        assertEquals(50, sc30.buildSteps().size)
         assertTrue(sc30.buildSteps().any { it.design == "scope30p_12b_cp_c2_v1" })
         assertTrue(sc30.toCliArgs().contains("--lab-scope30p-12b"))
         assertTrue(sc30.warnings().any { it.contains("Proxy Recording = Off") })
 
         val labPlans = listOf(
-            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080120p = true), "--lab-og1080-120p", 46),
-            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080Hfr = true), "--lab-og1080-hfr", 46),
-            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, family = TvFamily.PAL, labGate3Pal50 = true), "--lab-gate3-pal50", 46),
-            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labScope120p = true), "--lab-scope120p", 45),
-            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, highfpsScope = true), "--highfps-scope", 45),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080120p = true), "--lab-og1080-120p", 50),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080Hfr = true), "--lab-og1080-hfr", 50),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, family = TvFamily.PAL, labGate3Pal50 = true), "--lab-gate3-pal50", 50),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labScope120p = true), "--lab-scope120p", 49),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, highfpsScope = true), "--highfps-scope", 49),
         )
         for ((p, flag, exp) in labPlans) {
             assertTrue("$p", p.validate().isEmpty())
@@ -187,10 +192,10 @@ class SonyUsbAndSuitePlanTest {
         // Base menus-only: 41 steps (42 with --imola-master / --tune-grain, 43 with --bt-mic)
         val baseMenus = SuitePlan(mode = SuiteMode.MENUS_ONLY)
         assertTrue(baseMenus.validate().isEmpty())
-        assertEquals(41, baseMenus.buildSteps().size)
-        assertEquals(42, baseMenus.copy(imolaMaster = true).buildSteps().size)
-        assertEquals(42, baseMenus.copy(tuneGrain = true).buildSteps().size)
-        assertEquals(43, baseMenus.copy(btMic = true).buildSteps().size)
+        assertEquals(45, baseMenus.buildSteps().size)
+        assertEquals(46, baseMenus.copy(imolaMaster = true).buildSteps().size)
+        assertEquals(46, baseMenus.copy(tuneGrain = true).buildSteps().size)
+        assertEquals(47, baseMenus.copy(btMic = true).buildSteps().size)
 
         // Single-res Open Gate: 49 steps
         for (singleMode in listOf(
@@ -203,7 +208,7 @@ class SonyUsbAndSuitePlanTest {
         )) {
             val sp = SuitePlan(mode = singleMode)
             assertTrue("$singleMode", sp.validate().isEmpty())
-            assertEquals("$singleMode", 49, sp.buildSteps().size)
+            assertEquals("$singleMode", 53, sp.buildSteps().size)
         }
 
         // Shutter-only: 1 step
@@ -245,13 +250,13 @@ class SonyUsbAndSuitePlanTest {
 
         // Disabling motion_lab / raw_stack / ghost_overlay emits --no-* and drops 1 step
         val noMotionLab = SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, disabledModules = setOf(ModuleToggle.MOTION_LAB))
-        assertEquals(52, noMotionLab.buildSteps().size)
+        assertEquals(56, noMotionLab.buildSteps().size)
         assertTrue(noMotionLab.toCliArgs().contains("--no-motion-lab"))
         val noRawStack = SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, disabledModules = setOf(ModuleToggle.RAW_STACK))
-        assertEquals(52, noRawStack.buildSteps().size)
+        assertEquals(56, noRawStack.buildSteps().size)
         assertTrue(noRawStack.toCliArgs().contains("--no-raw-stack"))
         val noGhost = SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, disabledModules = setOf(ModuleToggle.GHOST_OVERLAY))
-        assertEquals(52, noGhost.buildSteps().size)
+        assertEquals(56, noGhost.buildSteps().size)
         assertTrue(noGhost.toCliArgs().contains("--no-ghost-overlay"))
 
         // Non-fatal FX3 warning

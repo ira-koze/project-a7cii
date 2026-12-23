@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v30.0)
+   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v31.0)
    Clean-room static CSS · Zero external frameworks or CDNs · WCAG AA verified
    ========================================================================== */
 
@@ -2309,6 +2309,42 @@ p {
   margin-top: 4px;
 }
 
+.compare-splitbar {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto -6px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  border: 1px solid var(--ring);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.compare-splitbar__side {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-splitbar__side--right {
+  text-align: right;
+}
+
+.compare-splitbar__pct {
+  font-size: 11px;
+  color: var(--ink-subtle);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  border: 1px solid var(--ring);
+}
+
 .compare-stage {
   position: relative;
   width: 100%;
@@ -2332,9 +2368,13 @@ p {
 }
 
 .compare-stage__img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  background: #050608;
   pointer-events: none;
 }
 
@@ -3315,6 +3355,226 @@ p {
   line-height: 1.5;
 }
 
+/* Minimalist Editorial Studio Hub Quick Install + Compact Download Bar + Configurator Drawer */
+.section + .section {
+  border-top: 1px solid var(--divider);
+}
+
+.hub-setup-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: #11141c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hub-setup-strip__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.hub-setup-strip__meta {
+  font-size: 12.5px;
+  color: #a1a9b8;
+}
+
+.hub-wbtn--ghost {
+  background: transparent;
+  color: #cfd5e0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.hub-wbtn--ghost:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hub-toggle-stack {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #11141c;
+  overflow: hidden;
+}
+
+.hub-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+}
+
+.hub-toggle-row + .hub-toggle-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.hub-toggle-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hub-toggle-row__copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f4f8;
+}
+
+.hub-toggle-row__copy span {
+  font-size: 12px;
+  color: #9ba3b4;
+  line-height: 1.4;
+}
+
+.hub-quick-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.hub-quick-footer__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dl-bar {
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.dl-bar__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dl-bar__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dl-bar__title {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.dl-bar__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elev);
+  border: 1px solid var(--ring);
+  color: var(--ink-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.dl-pill:hover {
+  border-color: var(--ring-hover);
+  background: var(--surface-2);
+}
+
+.dl-pill.is-recommended {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.dl-pill__tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-subtle);
+}
+
+.dl-pill.is-recommended .dl-pill__tag {
+  color: var(--accent-text);
+}
+
+.dl-bar__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.hood--configurator {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+  background: var(--surface);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.hood__summary--panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 20px;
+  font-size: 13.5px;
+  color: var(--ink-strong);
+}
+
+.hood__hint {
+  font-size: 11px;
+  color: var(--ink-subtle);
+  margin-left: auto;
+}
+
+.panel--drawer {
+  border: 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+}
+
 /* OS-Aware Direct Download Strip */
 .dl-strip {
   background: var(--surface);
@@ -3636,6 +3896,66 @@ p {
   width: 100%;
   height: 96px;
   background: #06070a;
+}
+
+/* Wave 31: Interactive Cinema Look Forge Grading Sliders in Studio Hub Preview */
+.hub-forge-strip {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(217, 138, 60, 0.09), #0e1118 65%);
+  border: 1px solid rgba(217, 138, 60, 0.30);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-forge-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hub-forge-sliders {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px 16px;
+}
+
+@media (min-width: 640px) {
+  .hub-forge-sliders {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.hub-forge-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #cfd6e4;
+}
+
+.hub-forge-slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hub-forge-slider__head .mono {
+  font-size: 11.5px;
+  color: #f3c189;
+}
+
+.hub-forge-range {
+  width: 100%;
+  accent-color: #d98a3c;
+  cursor: pointer;
 }
 
 /* Calm Factual Architectural Comparison Section (#architecture-compare) */

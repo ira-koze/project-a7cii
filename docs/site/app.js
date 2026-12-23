@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v30.0)
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v31.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -393,14 +393,24 @@
    * ------------------------------------------------------------------ */
   const COMPARE_PAIRS = {
     halation: {
-      title: "Live 800T Halation vs. Full-Frame Film Grain",
-      caption: "Drag the divider or use arrow keys to compare compiled AArch64 NEON full-frame 35mm grain against real-time red-orange 800T halation layered under camera HUD.",
-      leftLabel: "35mm Grain",
+      title: "Clean Night Skyline vs. Live 800T Halation",
+      caption: "Drag the divider or use arrow keys across the exact same 640×480 camera scene to inspect real-time red-orange 800T halation & 35mm grain beneath Sony's HUD.",
+      leftLabel: "Clean Night Skyline",
       rightLabel: "Live 800T Halation",
-      beforeSrc: "assets/renders/cinema_grain_full.png",
-      beforeAlt: "Compiled full-frame 35mm film grain render",
+      beforeSrc: "assets/renders/live_halation_clean_hud.png",
+      beforeAlt: "Pixel-matched clean night skyline render with identical Sony HUD and zero halation or grain",
       afterSrc: "assets/renders/live_halation_800t_hud.png",
-      afterAlt: "Compiled camera screen render displaying real-time red-orange 800T highlight halation beneath viewfinder overlays"
+      afterAlt: "Compiled camera screen render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
+    },
+    ghost: {
+      title: "Continuity Ghost Edge-Diff: Aligned vs. Shifted",
+      caption: "Compare pixel-aligned dark zero-difference vs. shifted cyan/amber ARM64 NEON Edge-Diff alignment heatmap on the exact same 640×480 frame.",
+      leftLabel: "Edge-Diff Aligned",
+      rightLabel: "Edge-Diff Shifted",
+      beforeSrc: "assets/renders/edge_diff_aligned.png",
+      beforeAlt: "Compiled Continuity Ghost Edge-Diff render showing zero residual error when camera is aligned",
+      afterSrc: "assets/renders/edge_diff_shifted.png",
+      afterAlt: "Compiled Continuity Ghost Edge-Diff render highlighting lateral camera shift in cyan and amber"
     },
     scopes: {
       title: "Live Waveform + Focus Rack vs. 15-Stop EL Zone",
@@ -413,24 +423,14 @@
       afterAlt: "Rendered camera screen displaying 15-stop EL Zone color scale legend"
     },
     hud: {
-      title: "Pro Depth-of-Field Tape vs. AF Limiter + Auto-ETTR HUD",
-      caption: "Compare the optional ARRI-style Depth-of-Field Focus Tape against universal AF Focus Range Limiter A–B paired with live Auto-ETTR headroom.",
+      title: "Pro Depth-of-Field Tape vs. Open Gate Mode Banner",
+      caption: "Compare the optional ARRI-style Depth-of-Field Focus Tape against the transient Full-Frame 4K 60p Open Gate confirmation banner on the exact same SMPTE calibration frame.",
       leftLabel: "Pro DoF Tape",
-      rightLabel: "AF Limiter + ETTR",
+      rightLabel: "FF 4K 60p Banner",
       beforeSrc: "assets/renders/pro_dof_tape.png",
       beforeAlt: "Rendered camera screen showing Pro Depth-of-Field focus tape, lens data, temperature, and voltage",
-      afterSrc: "assets/renders/cinema_hud_af_limiter_ettr.png",
-      afterAlt: "Compiled camera screen render displaying Cinema HUD with AF Focus Limiter badge and live Auto-ETTR exposure headroom"
-    },
-    color: {
-      title: "4-Way Film Texture Compare vs. Spectral 3D-MLUT Swatches",
-      caption: "Compare the four-panel highlight halation and grain calibration chart against the hardware 20-cubed Spectral 3D-MLUT print-film ColorChecker matrix.",
-      leftLabel: "4-Way Grain Compare",
-      rightLabel: "Spectral MLUT Matrix",
-      beforeSrc: "assets/renders/cinema_grain_grid.png",
-      beforeAlt: "Four-panel comparison showing clean test chart, warm highlight halation, 35mm film grain, and full combined film look",
-      afterSrc: "assets/renders/color_science_swatch_matrix.png",
-      afterAlt: "ColorChecker calibration swatch comparison across spectral 3D monitor LUT print stocks"
+      afterSrc: "assets/renders/ff60p_open_gate_toast.png",
+      afterAlt: "Rendered camera screen showing Full-Frame 4K 60p 3:2 Open Gate confirmation toast beneath Sony recording timer"
     }
   };
 
@@ -444,10 +444,12 @@
   const compareCaption = document.getElementById("compare-caption");
   const compareLeftLabel = document.getElementById("compare-left-label");
   const compareRightLabel = document.getElementById("compare-right-label");
+  const comparePctPill = document.getElementById("compare-pct-pill");
   const comparePairBtns = Array.prototype.slice.call(document.querySelectorAll("[data-compare-pair]"));
 
   function setComparePercent(pct) {
     const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    const rounded = Math.round(clamped);
     const rightInset = (100 - clamped).toFixed(2) + "%";
     if (compareBeforeWrap) {
       compareBeforeWrap.style.clipPath = "inset(0 " + rightInset + " 0 0)";
@@ -455,8 +457,11 @@
     if (compareDivider) {
       compareDivider.style.left = clamped.toFixed(2) + "%";
     }
-    if (compareRange && String(compareRange.value) !== String(Math.round(clamped))) {
-      compareRange.value = String(Math.round(clamped));
+    if (comparePctPill) {
+      comparePctPill.textContent = rounded + "% / " + (100 - rounded) + "%";
+    }
+    if (compareRange && String(compareRange.value) !== String(rounded)) {
+      compareRange.value = String(rounded);
     }
   }
 
@@ -639,34 +644,31 @@
     });
   });
 
-  // Preview View 1: Quick Install interactive presets, 1-Click Setup, Wake-Heal & Zero-Click Auto-Restore Watch
+  // Preview View 1: Quick Install interactive presets, Setup strip, Wake-Heal, Auto-Restore & Language Unlock
   const HUB_PREV_PRESETS = {
     flagship: {
-      steps: 53,
-      eta: "~48s",
+      steps: 57,
+      eta: "~52 s",
       wakeDefault: true,
       wakeAllowed: true,
-      wakeChip: "Proven · 911 ms",
-      wakeOnDesc: "Restores all 92 active coprocessor spans in volatile RAM after sleep with zero flash writes.",
-      label: "NTSC 24p/60p · 53 volatile RAM steps · ~48s"
+      wakeOnDesc: "Survives sleep and power switches in volatile RAM.",
+      label: "NTSC 24p/60p · 57 steps · ~52 s"
     },
     menus_only: {
-      steps: 41,
-      eta: "~37s",
+      steps: 45,
+      eta: "~41 s",
       wakeDefault: false,
       wakeAllowed: false,
-      wakeChip: "Cold-Boot",
-      wakeOnDesc: "Cold-boot reset active for this preset (switch to Cinema Flagship or Unified All-FPS to enable Wake-Heal).",
-      label: "Stock 16:9 · 41 volatile RAM steps · ~37s"
+      wakeOnDesc: "Cold-boot reset active (switch to Cinema Flagship or All-FPS for Wake-Heal).",
+      label: "Stock 16:9 · 45 steps · ~41 s"
     },
     lab_silicon: {
-      steps: 47,
-      eta: "~42s",
+      steps: 51,
+      eta: "~46 s",
       wakeDefault: true,
       wakeAllowed: true,
-      wakeChip: "Lab Wake-Heal · 0 NAND",
-      wakeOnDesc: "Universal Lab Wake-Heal preserves Unified All-FPS Open Gate (24p/30p/60p/120p) across sleep with zero flash writes.",
-      label: "Unified All-FPS Open Gate · 47 volatile RAM steps · ~42s"
+      wakeOnDesc: "Universal Lab Wake-Heal preserves All-FPS Open Gate across sleep.",
+      label: "All-FPS Open Gate · 51 steps · ~46 s"
     }
   };
   let hubPrevPresetKey = "flagship";
@@ -675,8 +677,6 @@
 
   const hubSetupSimBtn = document.getElementById("hub-setup-sim-btn");
   const hubSetupPill = document.getElementById("hub-setup-pill");
-  const hubSetupDesc = document.getElementById("hub-setup-desc");
-  const hubSetupBadge = document.getElementById("hub-setup-badge");
 
   if (hubSetupSimBtn) {
     hubSetupSimBtn.addEventListener("click", function () {
@@ -685,44 +685,30 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Workspace Ready (260 modules)";
-        if (hubSetupBadge) hubSetupBadge.textContent = "SHA-256 Verified · 0 Terminal";
-        if (hubSetupDesc) {
-          hubSetupDesc.textContent = "Verified Ver. 2.01 BODYDATA.DAT (1,139,929,560 B) and built all local volatile RAM helpers offline.";
-        }
+        if (hubSetupPill) hubSetupPill.textContent = "Verified · 282 modules";
         return;
       }
       hubSetupSimBtn.disabled = true;
       if (hubSetupPill) hubSetupPill.textContent = "Verifying SHA-256…";
-      if (hubSetupDesc) {
-        hubSetupDesc.textContent = "Checking Sony official Ver. 2.01 BODYDATA.DAT integrity and unpacking read-only firmware symbols…";
-      }
       hubSetupTimer = window.setTimeout(function () {
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
-        if (hubSetupDesc) {
-          hubSetupDesc.textContent = "Building clean-room local AArch64 / ARMv7-R volatile helpers via setup_workspace.py (0 NAND, 0 network)…";
-        }
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Workspace Ready (260 modules)";
-          if (hubSetupBadge) hubSetupBadge.textContent = "SHA-256 Verified · 0 Terminal";
-          if (hubSetupDesc) {
-            hubSetupDesc.textContent = "Verified Ver. 2.01 BODYDATA.DAT (1,139,929,560 B) and built all local volatile RAM helpers offline.";
-          }
+          if (hubSetupPill) hubSetupPill.textContent = "Verified · 282 modules";
           hubSetupTimer = null;
-        }, 520);
-      }, 420);
+        }, 480);
+      }, 380);
     });
   }
 
   const hubPrevPresetBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-prev-preset]"));
   const hubQuickMeta = document.getElementById("hub-quick-meta");
   const hubQuickWakeToggle = document.getElementById("hub-quick-wake-toggle");
-  const hubQuickWakeChip = document.getElementById("hub-quick-wake-chip");
   const hubQuickWakeDesc = document.getElementById("hub-quick-wake-desc");
   const hubQuickWatchToggle = document.getElementById("hub-quick-watch-toggle");
-  const hubQuickWatchChip = document.getElementById("hub-quick-watch-chip");
   const hubQuickWatchDesc = document.getElementById("hub-quick-watch-desc");
+  const hubQuickLangToggle = document.getElementById("hub-quick-lang-toggle");
+  const hubQuickLangDesc = document.getElementById("hub-quick-lang-desc");
   const hubPrevSelftestBtn = document.getElementById("hub-prev-selftest");
   const hubPrevApplyBtn = document.getElementById("hub-prev-apply");
   const hubPrevActDot = document.getElementById("hub-prev-activity-dot");
@@ -731,13 +717,10 @@
 
   function renderHubPrevWatch() {
     const watchOn = Boolean(hubQuickWatchToggle && hubQuickWatchToggle.checked);
-    if (hubQuickWatchChip) {
-      hubQuickWatchChip.textContent = watchOn ? "4s automatic restore · 0 NAND writes" : "Watch paused · Manual Apply";
-    }
     if (hubQuickWatchDesc) {
       hubQuickWatchDesc.textContent = watchOn
-        ? "Watching USB-C for ILCE-7CM2 · Automatically reloads your active profile after battery swaps with zero brick risk."
-        : "Auto-Restore Watch paused — reconnect USB-C and click Apply to Camera manually after a battery swap.";
+        ? "Reloads active profile over USB-C after battery swaps."
+        : "Watch paused — click Apply manually after battery swaps.";
     }
   }
 
@@ -749,19 +732,25 @@
   function renderHubPrevQuick() {
     const spec = HUB_PREV_PRESETS[hubPrevPresetKey] || HUB_PREV_PRESETS.flagship;
     const wakeOn = Boolean(hubQuickWakeToggle && hubQuickWakeToggle.checked && spec.wakeAllowed);
-    const steps = spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps;
+    const langOn = Boolean(hubQuickLangToggle && hubQuickLangToggle.checked);
+    const baseSteps = spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps;
+    const steps = baseSteps + (langOn ? 1 : 0);
     if (hubQuickMeta) {
-      hubQuickMeta.textContent = spec.label.replace(/\b\d+\s+volatile/, steps + " volatile") + " · " + (wakeOn ? "Wake-Heal on" : "Cold-boot reset");
-    }
-    if (hubQuickWakeChip) {
-      hubQuickWakeChip.textContent = wakeOn ? spec.wakeChip : "Cold-Boot";
+      hubQuickMeta.textContent =
+        spec.label.replace(/\b\d+\s+steps/, steps + " steps") +
+        (langOn ? " · Force English" : "");
     }
     if (hubQuickWakeDesc) {
       hubQuickWakeDesc.textContent = wakeOn
         ? spec.wakeOnDesc
         : spec.wakeAllowed
-          ? "Cold-boot reset active: power-off or battery pull returns camera RAM to factory Ver. 2.01."
+          ? "Cold-boot reset active: battery pull returns factory Ver. 2.01."
           : spec.wakeOnDesc;
+    }
+    if (hubQuickLangDesc) {
+      hubQuickLangDesc.textContent = langOn
+        ? "Active: --force-english unlocks all 34 languages & sets UI to English in RAM."
+        : "Unlock all 34 built-in languages & switch camera menus to English.";
     }
     if (hubPrevActCount && !hubPrevSimTimer) {
       hubPrevActCount.textContent = "0 / " + steps;
@@ -788,11 +777,15 @@
   if (hubQuickWakeToggle) {
     hubQuickWakeToggle.addEventListener("change", renderHubPrevQuick);
   }
+  if (hubQuickLangToggle) {
+    hubQuickLangToggle.addEventListener("change", renderHubPrevQuick);
+  }
 
   function runHubPrevSim(kind) {
     const spec = HUB_PREV_PRESETS[hubPrevPresetKey] || HUB_PREV_PRESETS.flagship;
     const wakeOn = Boolean(hubQuickWakeToggle && hubQuickWakeToggle.checked && spec.wakeAllowed);
-    const total = spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps;
+    const langOn = Boolean(hubQuickLangToggle && hubQuickLangToggle.checked);
+    const total = (spec.wakeAllowed ? (wakeOn ? spec.steps : spec.steps - 1) : spec.steps) + (langOn ? 1 : 0);
     if (hubPrevSimTimer) {
       window.clearInterval(hubPrevSimTimer);
       hubPrevSimTimer = null;
@@ -846,7 +839,7 @@
   const hubPrevStepCount = document.getElementById("hub-prev-step-count");
 
   function updateHubPrevSteps() {
-    let steps = 47;
+    let steps = 49;
     hubModInputs.forEach(function (inp) {
       if (inp.checked) steps += Number(inp.getAttribute("data-hub-mod-step")) || 1;
     });
@@ -891,6 +884,13 @@
   const lutLookBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-lut]"));
   const lutDesqueezeBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-desqueeze]"));
   const lutGhostBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-ghost]"));
+  const hubForgeContrast = document.getElementById("hub-forge-contrast");
+  const hubForgeContrastVal = document.getElementById("hub-forge-contrast-val");
+  const hubForgeWarmth = document.getElementById("hub-forge-warmth");
+  const hubForgeWarmthVal = document.getElementById("hub-forge-warmth-val");
+  const hubForgeDensity = document.getElementById("hub-forge-density");
+  const hubForgeDensityVal = document.getElementById("hub-forge-density-val");
+  const hubForgeReset = document.getElementById("hub-forge-reset");
 
   const HUB_LUT_LOOKS = {
     kodak2383: {
@@ -915,9 +915,69 @@
   let activeLutWipe = 50;
   let activeDesqueeze = "1.0";
   let activeGhostMode = "off";
+  const hubForgeState = {
+    contrast: 1.0,
+    warmth: 0,
+    printDensity: 0
+  };
   let lutSourceFloat = null;
   let lutSourceImg = null;
   const lutGradedCache = {};
+
+  function forgeScurveCh(c, k, piv) {
+    if (c <= 0) return 0;
+    if (c >= 1) return 1;
+    if (Math.abs(k - 1.0) <= 1e-6) return c;
+    if (c <= piv) return piv * Math.pow(c / piv, k);
+    return 1.0 - (1.0 - piv) * Math.pow((1.0 - c) / (1.0 - piv), k);
+  }
+
+  function applyHubForgeGrade(rgb) {
+    const kCon = hubForgeState.contrast;
+    const w = hubForgeState.warmth / 50.0;
+    const pd = hubForgeState.printDensity / 100.0;
+    if (Math.abs(kCon - 1.0) <= 1e-5 && Math.abs(w) <= 1e-5 && pd <= 1e-5) {
+      return rgb;
+    }
+    const r1 = clamp01(rgb[0] * (1.0 + 0.14 * w));
+    const g1 = clamp01(rgb[1] * (1.0 + 0.015 * w));
+    const b1 = clamp01(rgb[2] * (1.0 - 0.15 * w));
+    let r2 = forgeScurveCh(r1, kCon, 0.435);
+    let g2 = forgeScurveCh(g1, kCon, 0.435);
+    let b2 = forgeScurveCh(b1, kCon, 0.435);
+    if (pd > 1e-5) {
+      const chroma = Math.max(r2, g2, b2) - Math.min(r2, g2, b2);
+      if (chroma > 1e-6) {
+        const dSc = Math.max(0.55, 1.0 - 0.28 * pd * chroma);
+        r2 *= dSc;
+        g2 *= dSc;
+        b2 *= dSc;
+      }
+      const kPr = 1.0 + 0.26 * pd;
+      r2 = forgeScurveCh(r2, kPr, 0.44);
+      g2 = forgeScurveCh(g2, kPr, 0.44);
+      b2 = forgeScurveCh(b2, kPr, 0.44);
+      const yp = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2;
+      const sh = Math.max(0, 1.0 - 2.4 * yp) * yp;
+      const hi = Math.max(0, (yp - 0.50) * 2.0) * (1.0 - yp);
+      r2 = clamp01(r2 - 0.045 * pd * sh + 0.038 * pd * hi);
+      g2 = clamp01(g2 + 0.010 * pd * sh + 0.012 * pd * hi);
+      b2 = clamp01(b2 + 0.058 * pd * sh - 0.045 * pd * hi);
+    }
+    return [r2, g2, b2];
+  }
+
+  function hubForgeCacheKey(lookKey) {
+    return (
+      lookKey +
+      "|c=" +
+      hubForgeState.contrast.toFixed(2) +
+      "|w=" +
+      Math.round(hubForgeState.warmth) +
+      "|d=" +
+      Math.round(hubForgeState.printDensity)
+    );
+  }
 
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -1060,7 +1120,7 @@
         const gy = g / (N - 1);
         for (let r = 0; r < N; r++) {
           const rx = r / (N - 1);
-          const out = evalCinemaLutPoint(lookKey, rx, gy, bz);
+          const out = applyHubForgeGrade(evalCinemaLutPoint(lookKey, rx, gy, bz));
           table[idx++] = out[0];
           table[idx++] = out[1];
           table[idx++] = out[2];
@@ -1196,7 +1256,8 @@
   }
 
   function renderGradedImage(lookKey, w, h) {
-    if (lutGradedCache[lookKey]) return lutGradedCache[lookKey];
+    const cacheKey = hubForgeCacheKey(lookKey);
+    if (lutGradedCache[cacheKey]) return lutGradedCache[cacheKey];
     const lut = buildLut17(lookKey);
     const N = 17;
     const maxI = N - 1;
@@ -1241,7 +1302,9 @@
       out[p4 + 3] = 255;
     }
 
-    lutGradedCache[lookKey] = outImg;
+    const keys = Object.keys(lutGradedCache);
+    if (keys.length > 12) delete lutGradedCache[keys[0]];
+    lutGradedCache[cacheKey] = outImg;
     return outImg;
   }
 
@@ -1484,6 +1547,44 @@
     });
   }
 
+  // Wave 31: Live Cinema Look Forge slider bindings (updates canvas + Luma Waveform + Spot IRE instantaneously)
+  function syncHubForgeSliders() {
+    if (hubForgeContrastVal) hubForgeContrastVal.textContent = hubForgeState.contrast.toFixed(2) + "×";
+    if (hubForgeWarmthVal) {
+      const wv = Math.round(hubForgeState.warmth);
+      hubForgeWarmthVal.textContent = (wv > 0 ? "+" : "") + wv;
+    }
+    if (hubForgeDensityVal) hubForgeDensityVal.textContent = Math.round(hubForgeState.printDensity) + "%";
+  }
+
+  function onHubForgeInput() {
+    if (hubForgeContrast) hubForgeState.contrast = Number(hubForgeContrast.value) || 1.0;
+    if (hubForgeWarmth) hubForgeState.warmth = Number(hubForgeWarmth.value) || 0;
+    if (hubForgeDensity) hubForgeState.printDensity = Number(hubForgeDensity.value) || 0;
+    syncHubForgeSliders();
+    if (!lutLabInitialized) initHubLutPreview();
+    else compositeLutCanvas();
+  }
+
+  [hubForgeContrast, hubForgeWarmth, hubForgeDensity].forEach(function (inp) {
+    if (inp) inp.addEventListener("input", onHubForgeInput);
+  });
+
+  if (hubForgeReset) {
+    hubForgeReset.addEventListener("click", function () {
+      hubForgeState.contrast = 1.0;
+      hubForgeState.warmth = 0;
+      hubForgeState.printDensity = 0;
+      if (hubForgeContrast) hubForgeContrast.value = "1.00";
+      if (hubForgeWarmth) hubForgeWarmth.value = "0";
+      if (hubForgeDensity) hubForgeDensity.value = "0";
+      syncHubForgeSliders();
+      if (!lutLabInitialized) initHubLutPreview();
+      else compositeLutCanvas();
+    });
+  }
+  syncHubForgeSliders();
+
   if (lutStage) {
     let lutDragging = false;
     function updateLutFromPointer(clientX) {
@@ -1534,6 +1635,8 @@
       "Heading\nFIELD_DELIM\tTABS\nFPS\t23.976\nColumn\nName\tTape\tStart\tScene\tTake\tPixelAspect\nData\nC0014.MP4\tA001\t01:14:22:08\t12\t03\t1.50",
     edl:
       "TITLE: A7CII_SHOOT_SLATE_SYNC\nFCM: NON-DROP FRAME\n001  A001     V     C        01:14:22:08 01:14:22:09 01:00:00:00 01:00:00:01\n* FROM CLIP NAME: C0014.MP4 | SLATE CLAP SYNC (1 kHz)",
+    fcpxml:
+      '<?xml version="1.0" encoding="UTF-8"?>\n<fcpxml version="1.10">\n  <resources><format id="r1" width="5760" height="2400" frameDuration="1001/30000s" pixelAspectRatio="1.50"/></resources>\n  <library><event name="Project_a7CII_Reel_Event"><project name="Project_a7CII_Reel"><sequence format="r1"><spine>\n    <asset-clip ref="r2" name="C0014"><marker value="Scene 12 Take 03 | Lens: FE 35mm F1.8 | LUT: Kodak_2383_Neutral"/></asset-clip>\n  </spine></sequence></project></event></library>\n</fcpxml>',
     gyroflow:
       '{"clip":"C0014.MP4","mode":"4K 3:2 Open Gate","sensor":"IMX710","non_real_time_meta_gyro":true,"recommended_par":1.50,"status":"READY"}',
     cdng:
@@ -1646,6 +1749,12 @@
       regionLock: null,
       note: "Auto-configured --mode menus-only --lab-allfps · 24p/25p 12-bit + 30p 11-bit + 50p/60p 11-bit 4K 3:2 + 100p/120p 1080p 3:2 in one live session · Universal Lab Wake-Heal supported (0 NAND)."
     },
+    og6k30p_scope: {
+      flag: "--lab-6k30p-scope",
+      label: "6K (5760×2400) 12-Bit 2.40:1 @ 30p",
+      regionLock: "ntsc",
+      note: "Auto-configured --mode menus-only --lab-6k30p-scope (NTSC 29.97p) · Unbinned 12-bit 6K CinemaScope (+12.23 ms margin, 414.30 MP/s) · Set Proxy = Off · Universal Lab Wake-Heal supported (0 NAND)."
+    },
     og30p_4k: {
       flag: "--lab-og30p-4k",
       label: "4K 3:2 30p OG",
@@ -1685,7 +1794,13 @@
   const actionBtns = Array.prototype.slice.call(document.querySelectorAll("[data-action]"));
 
   const optWakeHeal = document.getElementById("opt-wake-heal");
+  const optForceEnglish = document.getElementById("opt-force-english");
+  const optUnlockLang = document.getElementById("opt-unlock-lang");
   const optGhostOverlay = document.getElementById("opt-ghost-overlay");
+  const optProAudio = document.getElementById("opt-pro-audio");
+  const optCinemaVitals = document.getElementById("opt-cinema-vitals");
+  const optCineFiz = document.getElementById("opt-cine-fiz");
+  const optSessionSnap = document.getElementById("opt-session-snap");
   const optFf60p = document.getElementById("opt-ff60p");
   const optRawStack = document.getElementById("opt-raw-stack");
   const optScopes = document.getElementById("opt-scopes");
@@ -1713,7 +1828,13 @@
 
   const allToggles = [
     optWakeHeal,
+    optForceEnglish,
+    optUnlockLang,
     optGhostOverlay,
+    optProAudio,
+    optCinemaVitals,
+    optCineFiz,
+    optSessionSnap,
     optFf60p,
     optRawStack,
     optScopes,
@@ -1751,7 +1872,7 @@
       hubState.labMode = "none";
     }
     if (preset === "flagship") {
-      [optWakeHeal, optGhostOverlay, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optWakeHeal, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1759,7 +1880,7 @@
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optGhostOverlay, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1767,7 +1888,7 @@
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optGhostOverlay, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1880,6 +2001,10 @@
     if (!isLabActive && (cliMode === "4k" || cliMode === "menus-only")) flags.push("--pro-bitrate");
     if ((wakePoolMatches || labWakeEligible) && !wantWake) flags.push("--no-wake-heal");
     if (optGhostOverlay && !optGhostOverlay.checked) flags.push("--no-ghost-overlay");
+    if (optProAudio && !optProAudio.checked) flags.push("--no-pro-audio");
+    if (optCinemaVitals && !optCinemaVitals.checked) flags.push("--no-cinema-vitals");
+    if (optCineFiz && !optCineFiz.checked) flags.push("--no-cine-fiz");
+    if (optSessionSnap && !optSessionSnap.checked) flags.push("--no-session-snap");
     if (optRawStack && !optRawStack.checked) flags.push("--no-raw-stack");
     if (optScopes && !optScopes.checked) flags.push("--no-scopes", "--no-focus-rack");
     if (optW24Tools && !optW24Tools.checked) flags.push("--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock");
@@ -1890,11 +2015,13 @@
     if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live", "--no-motion-lab");
     if (optTuneGrain && optTuneGrain.checked) flags.push("--imola-master");
     if (optBtMic && optBtMic.checked) flags.push("--bt-mic");
+    if (optForceEnglish && optForceEnglish.checked) flags.push("--force-english");
+    else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v30.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v31.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v30.0 (zero external dependencies, built-in 1-Click Setup)\n" +
+        "# Launch Project a7C II Studio Hub v31.0 (zero external dependencies, built-in 1-Click Setup & Cinema Look Forge)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -1942,7 +2069,7 @@
   regionBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       hubState.region = btn.getAttribute("data-region");
-      if (hubState.region === "pal" && (hubState.labMode === "og30p_4k" || hubState.labMode === "scope30p_12b")) {
+      if (hubState.region === "pal" && (hubState.labMode === "og30p_4k" || hubState.labMode === "scope30p_12b" || hubState.labMode === "og6k30p_scope")) {
         hubState.labMode = "gate3_pal50";
       } else if (hubState.region === "ntsc" && hubState.labMode === "gate3_pal50") {
         hubState.labMode = "og30p_4k";
@@ -1973,6 +2100,11 @@
         hubState.labMode = "none";
         hubState.preset = "flagship";
         syncConfiguratorButtons();
+      }
+      if (el === optForceEnglish && el.checked && optUnlockLang) {
+        optUnlockLang.checked = false;
+      } else if (el === optUnlockLang && el.checked && optForceEnglish) {
+        optForceEnglish.checked = false;
       }
       renderHubConfig();
     });
@@ -2063,9 +2195,9 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–30 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–31 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab 2-Group Hub &amp; Continuity Ghost (Wave 30):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 13 + G02 Tools 15 = 28 tools, &lt;= 18 limit) adding in-camera Continuity Ghost / Onion-Skin, Split Wipe, Edge-Diff &amp; Spot IRE Meter (ghost_overlay_c2_v1, G02 #15) with 0 live-menu leaks across all 1,425 leaves.",
+        "<strong>Cinema Lab 2-Group Hub (Wave 31 · 32 Tools):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 14 + G02 Tools 18 = 32 tools, &lt;= 18 limit) uniting Continuity Ghost (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48 °C Thermal Shield (G02 #17), 4-Point Cine FIZ (G02 #18), and SD-Card Session Snapshot (G01 #14) with 0 live-menu leaks across all 1,425 leaves.",
         "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
         "<strong>Proven Wake-Heal + Universal Lab Wake-Heal:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Wave 30 cp_wake_heal_lab_c2_v1 for --lab-allfps &amp; opt-in Lab modes), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]

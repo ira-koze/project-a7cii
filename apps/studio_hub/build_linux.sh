@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v30.0 into a standalone Linux x64 binary via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v31.0 into a standalone Linux x64 binary via PyInstaller.
 #
 # Prerequisites (Ubuntu / Debian / Fedora / Arch):
 #   python3 -m pip install pyinstaller
@@ -60,6 +60,7 @@ cd "$SCRIPT_DIR"
     --hidden-import "server" \
     --hidden-import "lut_lab_api" \
     --hidden-import "lut_lab_generator" \
+    --hidden-import "ipsx_cube_compiler" \
     --hidden-import "post_bridge_api" \
     --hidden-import "cinema_post_bridge" \
     --hidden-import "cinema_dng_packager" \
@@ -68,6 +69,7 @@ cd "$SCRIPT_DIR"
     --add-data "${SCRIPT_DIR}/static:static" \
     --add-data "${TOOLS_DIR}/forensics_analyzer.py:tools" \
     --add-data "${TOOLS_DIR}/lut_lab_generator.py:tools" \
+    --add-data "${TOOLS_DIR}/ipsx_cube_compiler.py:tools" \
     --add-data "${TOOLS_DIR}/cinema_post_bridge.py:tools" \
     --add-data "${TOOLS_DIR}/cinema_dng_packager.py:tools" \
     --add-data "${TOOLS_DIR}/sd_profile_sync.py:tools" \

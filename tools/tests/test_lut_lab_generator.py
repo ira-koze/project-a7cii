@@ -313,6 +313,138 @@ class LutLabGeneratorV28Tests(unittest.TestCase):
             self.assertEqual(bad_st, 400)
             self.assertFalse(bad_d["valid"])
 
+    def test_wave31_cinema_look_forge_33_cube_and_ipsx_48128(self) -> None:
+        # Import Sony IPSX 20^3 hardware compiler directly
+        import ipsx_cube_compiler as icc  # type: ignore[import-not-found]
+
+        # Test all 11 base recipes with realistic Look Forge grades
+        for rid in sorted(lg.RECIPES.keys()):
+            cube_txt = lg.generate_forged_cube(
+                {
+                    "base_recipe": rid,
+                    "title": f"Forge_{rid}",
+                    "exposure_ev": 0.35,
+                    "contrast": 1.18,
+                    "saturation": 1.12,
+                    "warmth": 14.0,
+                    "tint": -6.0,
+                    "lift_r": 0.01,
+                    "lift_g": 0.0,
+                    "lift_b": -0.01,
+                    "gain_r": 1.04,
+                    "gain_g": 1.0,
+                    "gain_b": 0.96,
+                    "filmic_rolloff": 45.0,
+                    "print_density": 40.0,
+                },
+                size=33,
+            )
+            self.assertIn("LUT_3D_SIZE 33", cube_txt)
+            self.assertIn("DOMAIN_MIN 0.0 0.0 0.0", cube_txt)
+            self.assertIn("DOMAIN_MAX 1.0 1.0 1.0", cube_txt)
+
+            n, flat_table, title = icc.parse_cube_text(cube_txt)
+            self.assertEqual(n, 33)
+            self.assertEqual(len(flat_table), 3 * (33 ** 3))
+            self.assertTrue(title.startswith("Forge_"))
+
+            # Bounded [0, 1] gamut on every single channel value
+            self.assertGreaterEqual(min(flat_table), 0.0)
+            self.assertLessEqual(max(flat_table), 1.0)
+
+            # Monotonic neutral ramp for all 10 photographic/CST/print/B&W recipes
+            if rid != "mono_clip_check":
+                prev_y = -1.0
+                for idx in range(33):
+                    base = 3 * (idx + idx * 33 + idx * 33 * 33)
+                    r, g, b = flat_table[base], flat_table[base + 1], flat_table[base + 2]
+                    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    self.assertGreaterEqual(y + 1e-6, prev_y, f"Non-monotonic neutral ramp on {rid} at {idx}")
+                    prev_y = y
+
+            # Bit-clean IPSX 48,128 B hardware binary compilation
+            ipsx_blob = icc.compile_table_to_ipsx(n, flat_table)
+            self.assertEqual(len(ipsx_blob), 48128)
+
+    def test_wave31_look_forge_clamping_determinism_and_api(self) -> None:
+        # Clamping extreme values safely without error + exact determinism
+        extreme = {
+            "base_recipe": "slog3_to_rec709_cst",
+            "exposure_ev": 99.0,
+            "contrast": 9.0,
+            "saturation": -5.0,
+            "warmth": 999.0,
+            "tint": -999.0,
+            "lift_r": 2.0,
+            "lift_g": -2.0,
+            "lift_b": 0.5,
+            "gain_r": 9.0,
+            "gain_g": 0.01,
+            "gain_b": -3.0,
+            "filmic_rolloff": 500.0,
+            "print_density": -50.0,
+        }
+        norm = lg.normalize_forge_params(extreme)
+        self.assertEqual(norm["exposure_ev"], 2.0)
+        self.assertEqual(norm["contrast"], 1.6)
+        self.assertEqual(norm["saturation"], 0.0)
+        self.assertEqual(norm["warmth"], 50.0)
+        self.assertEqual(norm["tint"], -50.0)
+        self.assertEqual(norm["lift_r"], 0.25)
+        self.assertEqual(norm["lift_g"], -0.25)
+        self.assertEqual(norm["gain_r"], 1.5)
+        self.assertEqual(norm["gain_g"], 0.5)
+        self.assertEqual(norm["filmic_rolloff"], 100.0)
+        self.assertEqual(norm["print_density"], 0.0)
+
+        c1 = lg.generate_forged_cube(extreme, size=17)
+        c2 = lg.generate_forged_cube(extreme, size=17)
+        self.assertEqual(c1, c2)
+
+        # Reject invalid types / NaN / unknown base recipe
+        for bad in (
+            {"base_recipe": "not_a_stock"},
+            {"exposure_ev": float("nan")},
+            {"contrast": True},
+            {"warmth": float("inf")},
+        ):
+            with self.assertRaises(ValueError):
+                lg.normalize_forge_params(bad)
+
+        # API forge_compile_payload returns 33^3 .cube + SHA-256 + 48,128 B IPSX preview
+        st, data = ll.forge_compile_payload({
+            "base_recipe": "kodak_2383_neutral_print",
+            "title": "Anamorphic Sunset",
+            "exposure_ev": 0.2,
+            "contrast": 1.15,
+            "saturation": 1.08,
+            "warmth": 18,
+            "tint": -4,
+            "filmic_rolloff": 55,
+            "print_density": 60,
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(data["valid"])
+        self.assertEqual(data["version"], "v31.0")
+        self.assertEqual(data["size"], 33)
+        self.assertEqual(data["ipsx_bytes"], 48128)
+        self.assertTrue(data["ipsx_compatible"])
+        self.assertTrue(data["ipsx_verified"])
+        self.assertEqual(len(data["sha256"]), 64)
+        self.assertEqual(len(data["ipsx_sha256"]), 64)
+        self.assertIn("LUT_3D_SIZE 33", data["cube_text"])
+
+        # Bad API inputs rejected with 400
+        for bad_api in (
+            {"base_recipe": "bad_stock"},
+            {"size": 99},
+            {"size": True},
+            {"contrast": float("nan")},
+        ):
+            bst, bd = ll.forge_compile_payload(bad_api)
+            self.assertEqual(bst, 400)
+            self.assertFalse(bd["valid"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

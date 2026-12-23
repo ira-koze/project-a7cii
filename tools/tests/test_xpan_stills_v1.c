@@ -193,6 +193,13 @@ static int g_mock_ffx_armed    = 0;
 static u32 g_mock_ffx_paints   = 0u;
 static int g_mock_ghost_armed  = 0;
 static u32 g_mock_ghost_paints = 0u;
+static u32 g_mock_rec_active   = 0u;
+static int g_mock_audio_armed  = 0;
+static u32 g_mock_audio_paints = 0u;
+static int g_mock_vitals_armed = 0;
+static u32 g_mock_vitals_paints = 0u;
+static int g_mock_fiz_armed    = 0;
+static u32 g_mock_fiz_paints   = 0u;
 
 static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
@@ -298,8 +305,42 @@ static unsigned int mock_ghost_render_cb(void *dst_virt, unsigned int bmp_w, uns
     return 1u;
 }
 
+static unsigned int mock_audio_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                         unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (!dst_virt) return g_mock_audio_armed ? 1u : 0u;
+    if (!g_mock_audio_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[400u * rowpx + 80u] = 0x1CFDu; /* Pro Audio VU teal pixel */
+    else           ((u32 *)dst_virt)[400u * rowpx + 80u] = 0xDD90C810u;
+    g_mock_audio_paints++;
+    return 1u;
+}
+
+static unsigned int mock_vitals_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (!dst_virt) return g_mock_vitals_armed ? 1u : 0u;
+    if (!g_mock_vitals_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[64u * rowpx + 560u] = 0x3BFDu; /* Cinema Vitals cyan pill pixel */
+    else           ((u32 *)dst_virt)[64u * rowpx + 560u] = 0xDDF8BD38u;
+    g_mock_vitals_paints++;
+    return 1u;
+}
+
+static unsigned int mock_fiz_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                       unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (!dst_virt) return g_mock_fiz_armed ? 1u : 0u;
+    if (!g_mock_fiz_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[396u * rowpx + 320u] = 0xFA2Eu; /* Cine FIZ gold cue marker pixel */
+    else           ((u32 *)dst_virt)[396u * rowpx + 320u] = 0xEE23A6F5u;
+    g_mock_fiz_paints++;
+    return 1u;
+}
+
 u32 host_proxy_rec_on(void)      { return g_mock_proxy_rec_on; }
 u32 host_movie_120p_active(void) { return g_mock_movie_120p; }
+u32 host_rec_active(void)        { return g_mock_rec_active; }
 int host_peer_hyp(struct w24_hyp_peer *out) {
     if (!g_mock_hyp_en) return 0;
     *out = g_mock_hyp_peer;
@@ -310,10 +351,13 @@ int host_peer_ettr(struct w24_ettr_peer *out) {
     *out = g_mock_ettr_peer;
     return 1;
 }
-slate_render_fn_t host_peer_slate(void) { return mock_slate_render_cb; }
-astro_render_fn_t host_peer_astro(void) { return mock_astro_render_cb; }
-ffx_render_fn_t   host_peer_ffx(void)   { return mock_ffx_render_cb;   }
-ghost_render_fn_t host_peer_ghost(void) { return mock_ghost_render_cb; }
+slate_render_fn_t  host_peer_slate(void)  { return mock_slate_render_cb;  }
+astro_render_fn_t  host_peer_astro(void)  { return mock_astro_render_cb;  }
+ffx_render_fn_t    host_peer_ffx(void)    { return mock_ffx_render_cb;    }
+ghost_render_fn_t  host_peer_ghost(void)  { return mock_ghost_render_cb;  }
+audio_render_fn_t  host_peer_audio(void)  { return mock_audio_render_cb;  }
+vitals_render_fn_t host_peer_vitals(void) { return mock_vitals_render_cb; }
+fiz_render_fn_t    host_peer_fiz(void)    { return mock_fiz_render_cb;    }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -2492,6 +2536,143 @@ int main(int argc, char **argv) {
                 (void)xpan_hook_draw_fb(fake_gfxeng);
                 CHECK(g_host_data.clear_ticks == 0u,
                       "W30 Ghost Deactivate: 2-FB wipe finishes cleanly with 0 residual ticks!");
+
+                /* 19. WAVE 31 CINEMA FEEL & PEER COMPOSITORS:
+                 *     (a) Subtlety #1: Crisp 3 px ARRI-Style Crimson REC Tally Frame (`0xF22F`, y=48..431, 0 px bar overlap!)
+                 *     (b) Subtlety #2: Zero-Distraction Rolling (suppress UX_PRIO_INFO during REC, keep ACTION/WARN/CRIT!)
+                 *     (c) Subtlety #3: Master Clean-View (HUD=Off mutes REC Tally/Audio/Vitals/FIZ/FocusTape, keeps PRX!/48C, restores cleanly!)
+                 *     (d) All 3 Wave 31 Peer Compositors ('AUDL', 'VITL', 'FIZC') live dispatch + 2-FB clean wipe! */
+                g_sysmode = 3u; g_active_sid = 0u; g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u; g_fb_fmt = 1u; g_fb_idx = 0u;
+                g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
+                g_host_data.had_rec_tally = 0u; g_host_data.rec_tally_draws = 0u;
+                g_mock_rec_active = 0u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_rec_tally == 0u &&
+                      g_host_data.rec_tally_draws == 0u && g_fb16[0][48u * 640u + 10u] == 0u,
+                      "W31 REC Tally: rec==0 renders 0 px (Pure Stock rule!)");
+
+                /* 19a. Engage rec==1 -> 3 px ARRI Crimson (`0xF22F`) strictly inside y=48..431 (0 px in y<48 & y>=432!) */
+                g_mock_rec_active = 1u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_rec_tally == 1u &&
+                      g_host_data.rec_tally_draws == 1u,
+                      "W31 REC Tally: rec==1 draws 3px ARRI crimson tally frame");
+                u32 tally_top_leak = 0u, tally_bot_leak = 0u, tally_ok = 0u;
+                for (u32 y = 0u; y < 480u; y++) {
+                    for (u32 x = 0u; x < 640u; x++) {
+                        if (g_fb16[0][y * 640u + x] == XPAN_RGBA4444_TALLY) {
+                            if (y < 48u) tally_top_leak++;
+                            else if (y >= 432u) tally_bot_leak++;
+                            else tally_ok++;
+                        }
+                    }
+                }
+                CHECK(tally_top_leak == 0u && tally_bot_leak == 0u && tally_ok > 5000u &&
+                      g_fb16[0][48u * 640u + 10u] == XPAN_RGBA4444_TALLY &&
+                      g_fb16[0][431u * 640u + 630u] == XPAN_RGBA4444_TALLY &&
+                      g_fb16[0][240u * 640u + 1u] == XPAN_RGBA4444_TALLY &&
+                      g_fb16[0][240u * 640u + 638u] == XPAN_RGBA4444_TALLY &&
+                      g_fb16[0][16u * 640u + 50u] == 0xFFFFu,
+                      "W31 REC Tally: 0 px on y<48 & y>=432, crisp 0xF22F perimeter + corners, Sony HUD preserved!");
+
+                /* Disappear the exact millisecond rec==0 -> 2-FB clean wipe! */
+                g_mock_rec_active = 0u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_rec_tally == 0u && g_host_data.clear_ticks == 1u &&
+                      g_fb16[0][48u * 640u + 10u] == 0u,
+                      "W31 REC Tally: rec==0 wipes tally immediately on FB0");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u, "W31 REC Tally: 2-FB wipe finishes cleanly");
+
+                /* 19b. Subtlety #2: Zero-Distraction Rolling (mid-REC UX_PRIO_INFO suppressed, ACTION & WARN/CRIT pass!) */
+                g_mock_rec_active = 1u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_host_data.toast_rec_suppressed = 0u;
+                u32 tr_before_info = g_host_data.toast_triggers;
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, UX_SRC_VITALS, UX_PRIO_INFO, UX_ACCENT_CYAN,
+                                        1500u, 0u, "TEMP 41C NOMINAL") == 1,
+                      "W31 REC Filter: publish UX_PRIO_INFO during REC");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_active == 0u &&
+                      g_host_data.toast_triggers == tr_before_info && g_host_data.toast_rec_suppressed >= 1u,
+                      "W31 REC Filter: UX_PRIO_INFO silently suppressed while rec==1!");
+                /* UX_PRIO_ACTION (e.g. Auto-Log / manual switch) passes immediately during REC! */
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, UX_SRC_SLATE, UX_PRIO_ACTION, UX_ACCENT_TEAL,
+                                        2000u, UX_TF_REPLACE_SRC, "R01 S01 T01 * AUTO-LOGGING") == 1,
+                      "W31 REC Filter: publish UX_PRIO_ACTION during REC");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_active == 1u &&
+                      strcmp((const char *)g_host_data.active_toast_text, "R01 S01 T01 * AUTO-LOGGING") == 0,
+                      "W31 REC Filter: UX_PRIO_ACTION renders immediately during rec==1!");
+                /* UX_PRIO_CRIT / UX_PRIO_WARN (48C Thermal Shield / Audio CLIP!) preempts & renders immediately! */
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, UX_SRC_AUDIO, UX_PRIO_CRIT, UX_ACCENT_WARN,
+                                        3000u, UX_TF_REPLACE_SRC, "AUDIO CLIP! -0.1 DBFS") == 1,
+                      "W31 REC Filter: publish UX_PRIO_CRIT during REC");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_active == 1u &&
+                      g_host_data.active_toast_prio == UX_PRIO_CRIT &&
+                      strcmp((const char *)g_host_data.active_toast_text, "AUDIO CLIP! -0.1 DBFS") == 0,
+                      "W31 REC Filter: UX_PRIO_CRIT renders immediately during rec==1!");
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
+
+                /* 19c + 19d. Wave 31 Peer Compositors ('AUDL', 'VITL', 'FIZC') + Master Clean-View (HUD=Off) Mute & Restore! */
+                g_mock_audio_armed = 1;  g_mock_audio_paints = 0u;  g_host_data.audio_draws = 0u;
+                g_mock_vitals_armed = 1; g_mock_vitals_paints = 0u; g_host_data.vitals_draws = 0u;
+                g_mock_fiz_armed = 1;    g_mock_fiz_paints = 0u;    g_host_data.fiz_draws = 0u;
+                g_mock_rec_active = 1u;
+                g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_audio_hud == 1u  && g_host_data.audio_draws == 1u  && g_fb16[0][400u * 640u + 80u] == 0x1CFDu &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.vitals_draws == 1u && g_fb16[0][64u * 640u + 560u] == 0x3BFDu &&
+                      g_host_data.had_fiz_hud == 1u    && g_host_data.fiz_draws == 1u    && g_fb16[0][396u * 640u + 320u] == 0xFA2Eu &&
+                      g_host_data.had_rec_tally == 1u,
+                      "W31 Peers: AUDL, VITL, FIZC & REC Tally all composite cleanly together in Active Mods!");
+
+                /* Engage Master Clean-View (HUD=Off): mutes REC Tally, Audio VU, Vitals HUD, FIZ Track & Focus Tape! */
+                g_host_data.hud_mode = XPAN_HUD_OFF;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_rec_tally == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_vitals_hud == 0u && g_host_data.had_fiz_hud == 0u &&
+                      g_host_data.had_telem_pro == 0u &&
+                      g_fb16[0][48u * 640u + 10u] == 0u && g_fb16[0][400u * 640u + 80u] == 0u &&
+                      g_fb16[0][64u * 640u + 560u] == 0u && g_fb16[0][396u * 640u + 320u] == 0u,
+                      "W31 Clean-View: HUD=Off mutes REC Tally, Audio VU, Vitals HUD, FIZ Track & Focus Tape cleanly!");
+
+                /* Clean-View STILL preserves critical safety warnings: Zone A PRX!/65C! AND P0 48C Thermal Shield toast! */
+                char pcv[72]; u32 acv = 0u;
+                struct xpan_cinema_telem tcv; memset(&tcv, 0, sizeof(tcv));
+                tcv.imager_temp_c = 65; tcv.batt_mv = 7800u;
+                CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_OFF, 0u, 2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u, 1u,
+                                                0u, 0u, 0u, 1u, NULL, NULL, &tcv, pcv, &acv) != 0u &&
+                      strstr(pcv, "PRX!") != NULL && strstr(pcv, "65C!") != NULL &&
+                      strstr(pcv, "OG 5.7K") == NULL && acv == XPAN_ACCENT_WARN,
+                      "W31 Clean-View: HUD=Off preserves PRX! + 65C! safety pill while hiding normal mod tags!");
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, UX_SRC_VITALS, UX_PRIO_CRIT, UX_ACCENT_WARN,
+                                        3000u, UX_TF_REPLACE_SRC, "48C THERMAL SHIELD ENGAGED") == 1,
+                      "W31 Clean-View: publish 48C Thermal Shield P0 CRIT toast");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_active == 1u &&
+                      g_host_data.had_toast_drawn == 1u &&
+                      strcmp((const char *)g_host_data.active_toast_text, "48C THERMAL SHIELD ENGAGED") == 0,
+                      "W31 Clean-View: P0 48C Thermal Shield toast still renders even in HUD=Off!");
+
+                /* Switch Cinema HUD back to Active Mods -> all active peers + REC Tally restore instantly! */
+                g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_rec_tally == 1u && g_host_data.had_audio_hud == 1u &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.had_fiz_hud == 1u &&
+                      g_host_data.audio_draws == 2u && g_host_data.vitals_draws == 2u && g_host_data.fiz_draws == 2u,
+                      "W31 Clean-View Restore: switching HUD back immediately restores AUDL, VITL, FIZC & REC Tally!");
+
+                /* Clean teardown of Wave 31 mocks -> 2-FB wipe finishes cleanly */
+                g_mock_rec_active = 0u; g_mock_audio_armed = 0; g_mock_vitals_armed = 0; g_mock_fiz_armed = 0;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_vitals_hud == 0u && g_host_data.had_fiz_hud == 0u &&
+                      g_host_data.had_rec_tally == 0u,
+                      "W31 Peers & Tally Teardown: 2-FB clean wipe leaves 0 residual ticks!");
             }
         }
     }

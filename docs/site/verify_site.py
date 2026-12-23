@@ -255,11 +255,12 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
     required_ids = [
-        "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
-        "compare-stage", "compare-range", "studio-hub", "hub-preview",
-        "hub-setup-card", "hub-quick-watch-toggle",
-        "hub-downloads", "hub-configurator", "hub-lut-canvas", "hub-lut-scope-canvas",
-        "hub-lut-range", "opt-ghost-overlay",
+        "read-progress", "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
+        "compare-stage", "compare-range", "compare-pct-pill", "studio-hub", "hub-preview",
+        "hub-setup-card", "hub-quick-watch-toggle", "hub-quick-lang-toggle",
+        "hub-downloads", "hub-configurator-drawer", "hub-configurator", "hub-lut-canvas", "hub-lut-scope-canvas",
+        "hub-lut-range", "hub-forge-contrast", "hub-forge-warmth", "hub-forge-density",
+        "opt-ghost-overlay", "opt-pro-audio", "opt-cinema-vitals", "opt-cine-fiz", "opt-session-snap", "opt-force-english", "opt-unlock-lang",
         "disclaimer", "install", "architecture-compare", "limits", "architecture", "silicon-limits",
         "field-notes", "credits", "view-filmmaker", "view-engineer",
     ]
@@ -322,6 +323,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Missing Wave 29 Phase X filter pill (data-phase-filter='p10')")
     if 'data-phase-filter="p11"' not in text:
         ux_errors.append("Missing Wave 30 Phase XI filter pill (data-phase-filter='p11')")
+    if 'data-phase-filter="p12"' not in text:
+        ux_errors.append("Missing Wave 31 Phase XII filter pill (data-phase-filter='p12')")
     if 'data-compare-pair=' not in text:
         ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
     for hub_tab in ("quick", "modules", "lutlab", "postbridge", "doctor"):
@@ -333,13 +336,13 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     for ghost_mode in ("off", "onion", "edgediff"):
         if f'data-hub-ghost="{ghost_mode}"' not in text:
             ux_errors.append(f"Missing Director's Monitor Continuity Ghost toggle (data-hub-ghost='{ghost_mode}')")
-    for lab_mode in ("none", "allfps", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
+    for lab_mode in ("none", "allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
         if f'data-lab-mode="{lab_mode}"' not in text:
             ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 33:
-        ux_errors.append(f"Expected 33 Wave 1-30 .cap-card entries, found {actual_caps}")
+    if actual_caps != 39:
+        ux_errors.append(f"Expected 39 Wave 1-31 .cap-card entries, found {actual_caps}")
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
     if not m_all:
         ux_errors.append("Missing 'All (N)' capability filter pill label")

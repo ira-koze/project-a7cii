@@ -539,7 +539,7 @@ static void bt_mic_loader_entry(void) {
 
     puts_("readcheck 1 level " LEVEL_STR "\neuid ");
     putnum(sys_geteuid());
-    puts_("\n== level " LEVEL_STR ": " PB_VERB " " PB_DESIGN "\n");
+    puts_("\n== level " LEVEL_STR ": " PB_VERB " the sites of " PB_DESIGN " in " PB_LIB "\n");
 
     u64 foff = 0;
     char perms[8];
@@ -547,7 +547,7 @@ static void bt_mic_loader_entry(void) {
         puts_("!! " PB_LIB " not found in /proc/self/maps\n");
         goto done;
     }
-    puts_(PB_LIB " at "); pb_x(pb_lo); puts_("-"); pb_x(pb_hi); puts_(" "); puts_(perms); puts_("\n");
+    puts_(PB_LIB " mapped at "); pb_x(pb_lo); puts_("-"); pb_x(pb_hi); puts_(" "); puts_(perms); puts_("\n");
 
     pb_pm = sys_open("/proc/self/mem",
 #if LEVEL == 36

@@ -2,11 +2,11 @@
 
 > **Live Research Monograph & Interactive Site:** [**`https://ira-koze.github.io/project-a7cii/`**](https://ira-koze.github.io/project-a7cii/) *(source in [`docs/site/`](docs/site/), auto-deployed via GitHub Pages)*
 >
-> **Flagship Desktop App — Cinema Lab Studio Hub (`v30.0`):** Download the standalone app from [GitHub Releases](https://github.com/ira-koze/project-a7cii/releases/latest) or run [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for a calm 5-view production command center featuring **1-Click `BODYDATA.DAT` Visual Setup**, **4-second Zero-Click Battery-Swap Auto-Restore**, a **60fps Browser Director's Monitor & Spectral LUT Lab**, **1-Click CinemaDNG 1.4 Post Bridge**, and Forensics Doctor.
+> **Flagship Desktop App — Cinema Lab Studio Hub (`v31.0`):** Download the standalone app from [GitHub Releases](https://github.com/ira-koze/project-a7cii/releases/latest) or run [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for a calm 5-view production command center featuring **1-Click `BODYDATA.DAT` Visual Setup**, **4-second Zero-Click Battery-Swap Auto-Restore**, a **60fps Browser Director's Monitor + Cinema Look Forge (`33³` `.cube` & 1-click HW IPSX push)**, **Post Bridge (DaVinci `.CSV`/`.ALE`/`.EDL` + Apple Final Cut Pro `.FCPXML` v1.10 + CinemaDNG 1.4)**, and **Forensics Doctor + Thermal Black-Box SVG Chart**.
 >
-> **Zero-Terminal or 3-Step Setup:** Point Studio Hub `v30.0`'s built-in **1-Click Setup Wizard** to Sony's official Ver. `2.01` `BODYDATA.DAT` — or follow [`docs/SETUP.md`](docs/SETUP.md) / run `python3 -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT` offline.
+> **Zero-Terminal or 3-Step Setup:** Point Studio Hub `v31.0`'s built-in **1-Click Setup Wizard** to Sony's official Ver. `2.01` `BODYDATA.DAT` — or follow [`docs/SETUP.md`](docs/SETUP.md) / run `python3 -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT` offline.
 >
-> **Full Engineering Roadmap (Waves 1 → 30):** Read [`ROADMAP.md`](ROADMAP.md) or open [`docs/roadmap.html`](docs/roadmap.html).
+> **Full Engineering Roadmap (Waves 1 → 31):** Read [`ROADMAP.md`](ROADMAP.md) or open [`docs/roadmap.html`](docs/roadmap.html).
 
 > [!WARNING]
 > **Disclaimer — Use At Your Own Risk (Your Choice, Your Risk)**
@@ -25,7 +25,7 @@ Project a7C II takes a fundamentally safer approach:
 
 - **Zero permanent flash writes (`0` NAND, `0` mod NVRAM):** Every module loads over USB-C into temporary camera LPDDR4 RAM in a single session. Pull the NP-FZ100 battery for **10–15 seconds** and executable camera memory returns to **100% factory Sony Ver. `2.01`** — no computer required.
 - **No battery-pull hassle on set (`911 ms` Suspend-to-RAM Wake-Heal + Universal Lab Wake-Heal):** Proven on physical a7C II silicon (`CT6_20261222T150639Z`: `911 ms`, `92/92` coprocessor spans, `0` errors), Flagship Wake-Heal keeps Open Gate, Full-Frame 4K 60p, De-Squeeze, Cine EI, and XPAN alive across sleep and power-switch cycles without touching NAND — joined in Wave 30 by **Universal Lab Wake-Heal (`cp_wake_heal_lab_c2_v1`)** for `--lab-allfps` and opt-in Silicon Lab modes.
-- **Brick-free battery-swap workflow (Wave 30 Zero-Click Auto-Restore Watch):** Save your Studio Hub profile to your SD card (`/PRIVATE/CINEMALAB/PROFILE.JSON`) and toggle **Zero-Click Battery-Swap Auto-Restore** inside Studio Hub `v30.0` (or on a `$15` Pi Zero 2 W Bridge / Android OTG) for automatic **~4-second** USB-C reloads after battery swaps with `0` NAND writes.
+- **Brick-free battery-swap workflow (Zero-Click Auto-Restore Watch):** Save your Studio Hub profile to your SD card (`/PRIVATE/CINEMALAB/PROFILE.JSON`) and toggle **Zero-Click Battery-Swap Auto-Restore** inside Studio Hub `v31.0` (or on a `$15` Pi Zero 2 W Bridge / Android OTG) for automatic **~4-second** USB-C reloads after battery swaps with `0` NAND writes.
 - **Clean-room & ethical boundaries:** Zero proprietary Sony firmware, keys, compiled `.so`/`.exe` blobs, or backups live in this repository. All paid Sony commercial upgrade licenses (Custom Grid Lines, DCI 4K 24.00p, paid 4K 120p, C2PA Authenticity, Volume Photography B2B/B2C, MPEG HD) are **strictly excluded**. See [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ### Volatile RAM + Wake-Heal + Auto-Restore vs. Persistent NAND Flash Patches
@@ -37,7 +37,7 @@ Project a7C II takes a fundamentally safer approach:
 | **Power Switch & Auto-Sleep Survival** | **`911 ms` Suspend-to-RAM Wake-Heal** (+ Universal Lab Wake-Heal) | Persistent |
 | **Battery-Swap Recovery** | **4-second Zero-Click USB Auto-Restore** (Studio Hub / `$15` Pi Bridge / Android OTG) | Persistent |
 | **Source Transparency & Reproducibility** | **100% open-source MIT**, clean-room compiled locally from official Ver. `2.01` `BODYDATA.DAT` | Opaque pre-built binaries |
-| **In-Camera Cinema Suite Depth** | **28 Cinema Lab tools across 2 overflow-proof groups**, `0` live-menu leaks, 14-bit CinemaDNG 1.4, Continuity Ghost/Onion-Skin + Spot IRE, Unified `24p/30p/60p/120p` Open Gate, 60fps Hardware IPSX Scopes, 60fps Browser Director's Monitor | Focused firmware patch set (varies by release) |
+| **In-Camera Cinema Suite Depth** | **32 Cinema Lab tools across 2 overflow-proof groups** (`41` modules, `282` SHA-256 pins), `0` live-menu leaks, 6K 30p 12-Bit CinemaScope, Pro Audio Lab + SMPTE LTC, Cinema Vitals + 48 °C Thermal Shield, 4-Point Cine FIZ, SD Session Snapshot, All-34 Language Unlock, Mobile Wi-Fi Remote + `$15` Pi Dongle, Cinema Look Forge, Apple `.fcpxml`, 14-bit CinemaDNG 1.4, and 60fps Browser Director's Monitor | Focused firmware patch set (varies by release) |
 
 ---
 
@@ -53,7 +53,7 @@ Project a7C II takes a fundamentally safer approach:
 
 ---
 
-## What Your Camera Gains (Waves 1–30)
+## What Your Camera Gains (Waves 1–31)
 
 Every module stays safely dormant until you toggle it inside `MENU → Cinema Lab`. Status tags distinguish **Proven on Silicon** (confirmed on physical a7C II hardware), **Verified** (passed host, QEMU AArch64, ARMv7-R Oracle, and firmware CI gates), and **Lab R&D** (opt-in positive-margin silicon modes).
 
@@ -61,6 +61,7 @@ Every module stays safely dormant until you toggle it inside `MENU → Cinema La
 
 | Feature | Status | What You Get |
 | --- | --- | --- |
+| **6K 30p 12-Bit CinemaScope (`--lab-6k30p-scope`) *(Wave 31)*** | Wave 31 Verified (`0E/0W` Oracle) | **Unbinned 12-bit `5760×2400` 2.40:1 widescreen capture at NTSC `29.97p`** (`7008×2880` sensor readout, `+12.234 ms` timing margin, `414.30 MP/s` dual-core Imola2, `0` commercial licenses) with **Universal Lab Wake-Heal** support. |
 | **Unified All-FPS Open Gate (`--lab-allfps`) + Lab Wake-Heal** | Wave 30 Verified (`0E/0W` Oracle) | **All four 3:2 Open Gate tiers in one live session** (`24p/25p` 12-bit 4K 3:2 + `30p` 11-bit 4K 3:2 + `50p/60p` 11-bit 4K 3:2 + `100p/120p` Winner A4 1080p 3:2) just by changing Sony's native frame rate — paired with **Universal Lab Wake-Heal (`cp_wake_heal_lab_c2_v1`)** for zero-NAND sleep/power-switch survival. |
 | **6-Mode Live Open Gate** | Proven on Silicon | Switch live in-camera between `4K 3:2`, `4K 2.40:1`, `5.7K 3:2`, `5.7K 2.40:1`, `6.9K 2.40:1`, and `1080p 3:2` (plus Beyond-5.7K PAL) with auto-safe `16:9` fallback on `30/50/60/120p`, S&Q, and Time-Lapse. |
 | **Full-Frame 4K 50p/60p** | Proven on Silicon | Record 100% full-frame `4K 50p/60p` (`16:9`, `3:2 OG`, `2.40:1`) without the `1.5×` APS-C crop via 8-lane Gate 2G v2 (`12.41 ms` readout) or 12-bit Gate 1 baseline. |
@@ -82,12 +83,14 @@ Every module stays safely dormant until you toggle it inside `MENU → Cinema La
 | **XPAN Stills, Double Exposure & DCT FX** | Proven + W24 | Real cropped `65:24`, `2.35:1`, `2.40:1`, and `1:1` panoramic JPEGs, 33 MP in-camera double exposure, sub-second Direct-DCT 35mm grain (`0–9`), and optional `/DCIM/101CLEAN/` clean backup. |
 | **Zero-NVRAM Pixel Shift (4/16-Shot)** | Verified | Unlocks native tripod 4-shot and 16-shot Pixel Shift Multi Shooting (18 intervals) with a fail-closed Zero-NVRAM guard neutralizing all 5 Backup keys. |
 | **Motion & Time Lab** | Verified | In-camera ARM64 NEON Zero-ND Smooth Reflection water/cloud stacking (`8/16/32` frames), closed-loop Holy-Grail day-to-night exposure ramping timelapse, and focus-stepped HyperTL (menu-safe capture guard defers burst until Live View). |
-| **14-Bit RAW NR Stack + CinemaDNG 1.4 Seq** | Wave 29 + W30 Packager | Default-ON (`--no-raw-stack` opt-out) in-camera volatile RAM 14-bit Bayer engine (`raw_stack_c2_v1` v2): multi-frame RAW NR (`4 / 8 / 16f` + handheld `±16 px` `8f`, `+6/+9/+12 dB` SNR -> `/DCIM/103RAWN/`) **plus Row #5 `CinemaDNG Seq (14b)`** writing 31-tag uncompressed 14-bit linear Bayer CinemaDNG 1.4 sequences + SMPTE BCD timecode to `/DCIM/104CDNG/`, integrated with Studio Hub `v30.0`'s **1-Click CinemaDNG 1.4 Packager & Verifier** ([`tools/cinema_dng_packager.py`](tools/cinema_dng_packager.py)). |
+| **14-Bit RAW NR Stack + CinemaDNG 1.4 Seq** | Wave 29 + W30 Packager | Default-ON (`--no-raw-stack` opt-out) in-camera volatile RAM 14-bit Bayer engine (`raw_stack_c2_v1` v2): multi-frame RAW NR (`4 / 8 / 16f` + handheld `±16 px` `8f`, `+6/+9/+12 dB` SNR -> `/DCIM/103RAWN/`) **plus Row #5 `CinemaDNG Seq (14b)`** writing 31-tag uncompressed 14-bit linear Bayer CinemaDNG 1.4 sequences + SMPTE BCD timecode to `/DCIM/104CDNG/`, integrated with Studio Hub `v31.0`'s **1-Click CinemaDNG 1.4 Packager & Verifier** ([`tools/cinema_dng_packager.py`](tools/cinema_dng_packager.py)). |
 
 ### 3. Cinema Monitoring & Optics
 
 | Feature | Status | What You Get |
 | --- | --- | --- |
+| **Pro Audio Lab & SMPTE LTC (`--no-pro-audio`) *(Wave 31)*** | Wave 31 Verified | Default-ON (`pro_audio_lab_c2_v1`, `G02 #16`): stereo VU peak-hold meters, L/R phase correlation, live audio scope, `1 kHz` `-20 dB` calibration tone (`/DCIM/106AUD/CAL_1KHZ.WAV`), and broadcast **SMPTE ST 12-1 80-bit LTC** WAV generator (`/DCIM/106AUD/LTC_NNNN.WAV` + JSON sidecar). |
+| **Cinema Vitals + 48 °C Thermal Shield (`--no-cinema-vitals`) *(Wave 31)*** | Wave 31 Verified | Default-ON (`cinema_vitals_c2_v1`, `G02 #17`): live body vitals pill (temp/battery/SD), 2-axis cine level, automatic **48 °C Thermal Shield** (clears at `45 °C`), and `/PRIVATE/CINEMALAB/THERMAL_LOG.CSV` black-box logger visualized in Studio Hub Doctor's SVG chart. |
 | **Continuity Ghost / Onion-Skin & Spot IRE Meter *(Wave 30)*** | Wave 30 Verified | Default-ON (`--no-ghost-overlay` opt-out, `ghost_overlay_c2_v1`, `G02 #15`): lock a live reference frame in volatile RAM (`< 1.5 MB` + optional `/DCIM/105REF/*.PPM`) for **30%/50% Onion-Skin**, **50/50 Split Wipe**, and real-time ARM64 NEON `uabd` **Edge-Diff Alignment**, plus a live center `16×16` **Spot IRE & S-Log3 Stop Meter** (`0..109% IRE`, `-4.0..+5.0 ST`) — 100% read-only DMA, `0` live-menu leaks. |
 | **13-Mode 60 fps Scopes v4.1 (NEON + IPSX)** | Proven + W29 Zero-Leak | Zero-latency hardware False Color, 15-stop EL Zone S-Log3, IRE Spectrum, and 650 nm Astro Red paired with 3-IPC persistent-DMM Waveform, Vectorscope, RGB Parade, Histogram, Traffic Light, and Zebra+Focus — rebuilt in Wave 29 on dead-owner `0x5AB4B08` with `0` stock-menu leaks. |
 | **Live Auto-ETTR & 1-Click Snap** | Verified | Zero-DMA hardware luma histogram monitors highlight clipping headroom to `0.1 EV` across S-Log3/709/HLG with a standby-only 1-click Auto-ETTR exposure snap. |
@@ -102,11 +105,13 @@ Every module stays safely dormant until you toggle it inside `MENU → Cinema La
 | --- | --- | --- |
 | **Shutter Angle v22** | Proven on Silicon | Closed-loop `180° ↔ 1/50` synchronization across 13 cinema angles (`5.6°–360°`) and 8 frame rates, isolated cleanly to Movie M/S/Flex-M modes. |
 | **Dual-CPU True Cine EI v4** | Proven on Silicon | Locks directly to IMX710's dual conversion gain bases (`ISO 800` LCG / `ISO 3200` HCG) with clean ISO 800 Focus Peaking and zero `+5..+7 EV` display LUT banding. |
-| **Focus Rack, Hyperfocal Lock & AF Limiter** | Proven + W28 | Eased electronic `A↔B` focus pulls in physical meters with `1:1` punch-in (`1:1 ON · HALF-SHUTTER/C2 EXIT` toast), 1-click Hyperfocal Servo Lock (`Near/Far` DoF bar), universal software AF Focus Limiter `A–B` for any E-mount lens, and edge-to-edge `45/45` Focus Map. |
-| **2-Group Cinema Lab (28 Tools), Big6 & 14 Sleepers** | Proven + W30 | Overflow-safe 2-group `MENU → Cinema Lab` (`G01 Cinema Lab: Video` 13 + `G02 Cinema Lab: Tools` 15 incl. Continuity Ghost `#15` = **28 tools**, `<= 18` per group, zero truncation/SEGV, `0` live-menu leaks), FX3-style swipe-down Big6 Home screen, Main Control v2 tiles, FX3/Cinema Pro/Frontier packs, and 14 unlocked non-licensed sleepers. |
+| **Focus Rack, 4-Point Cine FIZ (`--no-cine-fiz`), Hyperfocal & AF Limiter** | Proven + W31 | Eased `A↔B` focus pulls with `1:1` punch-in, **Wave 31 4-Point Programmable Cinema FIZ Focus Cue Sequencer (`cine_fiz_cue_c2_v1`, `G02 #18`)** storing A/B/C/D marks with cosine-eased multi-beat cues & manual ring abort, 1-click Hyperfocal Servo Lock (`Near/Far` DoF bar), universal AF Focus Limiter `A–B`, and edge-to-edge `45/45` Focus Map. |
+| **2-Group Cinema Lab (32 Tools), Big6 & 14 Sleepers** | Proven + W31 | Overflow-safe 2-group `MENU → Cinema Lab` (`G01 Cinema Lab: Video` 14 incl. **SD Session Snapshot `#14`** + `G02 Cinema Lab: Tools` 18 incl. Continuity Ghost `#15`, Pro Audio Lab `#16`, Cinema Vitals `#17`, **4-Point Cine FIZ `#18`** = **32 tools**, strictly `<= 18` per group, zero truncation/SEGV, `0` live-menu leaks), FX3-style swipe-down Big6 Home screen, Main Control v2 tiles, FX3/Cinema Pro/Frontier packs, and 14 unlocked non-licensed sleepers. |
+| **SD-Card Session Snapshot (`--no-session-snap`) *(Wave 31)*** | Wave 31 Verified | Default-ON (`session_snap_c2_v1`, `G01 #14`, `0` camera NVRAM): atomic CRC32 save/recall of your complete Cinema Lab configuration (Main + Slots A/B + Auto-Load on Boot) to `/PRIVATE/CINEMALAB/SESSION_*.BIN` + JSON sidecars for instant battery-swap restoration. |
 | **Native CP Pre-Capture Timeshift** | Verified | Reclaimed volatile RAM pre-capture ring buffer (`0.3 s / 0.5 s / 1.0 s`) driven on S1 half-shutter or AF-ON using the live 500-node coprocessor queue. |
 | **EVF `Auto:1` / `Auto:2` Anti-Chest Debounce** | Verified | Eliminates accidental hip-level EVF blackouts: `Auto:1` disables the EVF whenever the rear LCD is swung open, and `Auto:2` adds a `500 ms` eye-sensor debounce. |
 | **Opt-In Real Spot `XS`/`XL` Custom AF (`--af-spot`)** | Verified | Reclaimed precision Spot `XS`, expanded Spot `XL`, and custom cinema AF windows scaling both the coprocessor AF engine and live viewfinder reticle in lockstep (pair with `--no-wake-heal`). |
+| **All-34 Language Unlock & 1-Click Force-English (`--unlock-lang` / `--force-english`) *(Wave 31)*** | Wave 31 Verified | 100% volatile RAM-only regional language unlock for **Japanese (JP), South Korean (KR), and Asian (CN/APAC)** ILCE-7CM2 bodies (`0` NAND, `0` `Backup_write`/NVRAM, `0` paid licenses): `--unlock-lang` (`lang_unlock_c2_v1`) reveals all 34 built-in Ver. `2.01` UI languages in `Setup → Area/Date → Language`, while `--force-english` (`lang_force_en_c2_v1`) unlocks all 34 languages **and** switches live menus to English immediately from Studio Hub on **macOS, Windows, or Linux**. |
 | **Third-Party Battery `%` Fix** | Proven on Silicon | Restores real battery percentage display and clears compatibility nags while keeping Sony's charging and thermal protection 100% stock. |
 
 ### 5. Audio, Persistence, Automation & Ecosystem
@@ -114,11 +119,12 @@ Every module stays safely dormant until you toggle it inside `MENU → Cinema La
 | Feature | Status | What You Get |
 | --- | --- | --- |
 | **Camera-Side BT Wireless Mic (`--bt-mic`) & Android App** | Wave 28 Verified (RFCOMM bench-ready) | Turn an Android phone into a 48 kHz wireless microphone (`apps/android-bt-mic/`) streaming over Bluetooth Classic SPP with IMA-ADPCM/PCM16, soft-knee limiting, and Wave 28 Page-0 relocated (`0x089020` / `BTAB 0x46BF00`) Wake-Heal-safe `av-cam` LPCM bridging. |
-| **911 ms Wake-Heal + Lab Wake-Heal + 4s Auto-Restore** | Proven + W30 | Silicon-proven Suspend-to-RAM Wake-Heal (`911 ms`, Flagship) + Wave 30 **Universal Lab Wake-Heal (`cp_wake_heal_lab_c2_v1`)** keep mods alive across sleep/power-off (`0` NAND), complemented by **Zero-Click Battery-Swap Auto-Restore Watch** (`~4 s` USB reload inside Studio Hub `v30.0`, `$15` Pi Bridge, or Android OTG). |
-| **Digital TC Slate, SD Bench & Shutter-Close Guard** | Verified | Full-screen optical clapboard with live SMPTE timecode, hardware sync beep, sensor hours/thermal JSON sidecars, in-camera sustained SD write benchmark, and 1-tap Shutter-Close-on-Power-Off toggle. |
+| **911 ms Wake-Heal + Lab Wake-Heal + 4s Auto-Restore** | Proven + W31 | Silicon-proven Suspend-to-RAM Wake-Heal (`911 ms`, Flagship) + **Universal Lab Wake-Heal (`cp_wake_heal_lab_c2_v1`, incl. 6K 30p CinemaScope)** keep mods alive across sleep/power-off (`0` NAND), complemented by **Zero-Click Battery-Swap Auto-Restore Watch** (`~4 s` USB reload inside Studio Hub `v31.0`, `$15` Pi Bridge, or Android OTG). |
+| **2.0 s Digital TC Slate + Cinema Feel, SD Bench & Shutter-Close Guard** | Verified + W31 | Upgraded Wave 31 full-screen optical clapboard with **2.0 s crisp clap timing**, Cinema Feel visual polish, live SMPTE timecode, hardware sync beep, sensor hours/thermal JSON sidecars, in-camera sustained SD write benchmark, and 1-tap Shutter-Close-on-Power-Off toggle. |
+| **Mobile Wi-Fi Director's Remote & `$15` Pi Zero 2 W Pocket Dongle *(Wave 31)*** | Wave 31 Verified | Zero-CDN mobile web remote (`apps/bridge/static/remote.html`, CSP + Bearer token auth, `install_pi_dongle.sh` + `a7cii-pocket-dongle.service`) for one-handed phone/tablet preset deploy, live vitals, slate updates, LUT push, screen grabs, and safe `--putback` over a laptop or `$15` Raspberry Pi Zero 2 W pocket dongle. |
 | **Astro & Macro Lab** | Verified + W28 | Hardware-timed `>30 s` Bulb Intervalometer with automatic `45 °C` cooling gaps, menu-safe optical-DoF `A→B` macro Focus Stacker, and a pure-crimson `650 nm` Star HFR sharpness meter. |
 | **Forensics Doctor (13 Signatures)** | Wave 28 Verified | Drop camera logs, `readcheck` dumps, or `AVCAM_ULOG` files into Studio Hub to detect **13** real fault signatures (adding `#13 PREFLIGHT_SITE_MISMATCH`) and export guaranteed zero-PII GitHub issue bundles. |
-| **Studio Hub v30.0: 1-Click Setup, 60fps Director's Monitor & Post Bridge** | Wave 30 Verified | Calm 5-view Studio Hub `v30.0` (Windows `.exe`, macOS `macos-15` Apple Silicon `.zip`, Linux x64): zero-terminal **1-Click `BODYDATA.DAT` Visual Setup Wizard**, **Zero-Click Battery-Swap Auto-Restore Watch**, **60fps pure-browser Director's Monitor** (live UVC/HDMI feed + Waveform / RGB Parade / Vectorscope / EL Zone False Color + 11 spectral 3D LUTs + `1.0×–2.0×` Anamorphic De-Squeeze + Onion-Skin / Edge-Diff Wipe), and **1-Click CinemaDNG 1.4 Packager & Verifier** alongside DaVinci `.CSV`/`.ALE`/`.EDL` & Gyroflow PAR. |
+| **Studio Hub v31.0: Cinema Look Forge, Apple FCPXML, Thermal SVG Chart & 1-Click Setup** | Wave 31 Verified | Calm 5-view Studio Hub `v31.0` (Windows `.exe`, macOS `macos-15` Apple Silicon `.zip`, Linux x64): **Cinema Look Forge** real-time custom 3D LUT grading studio (`33³` `.cube` + `48,128 B` IPSX 1-click volatile RAM Slot 1–16 push), **Apple Final Cut Pro `.fcpxml` v1.10** timeline export in Post Bridge alongside DaVinci `.CSV`/`.ALE`/`.EDL`, Gyroflow PAR & CinemaDNG 1.4, **Doctor Thermal Black-Box SVG Chart** (`/api/doctor/thermal-chart`), zero-terminal **1-Click `BODYDATA.DAT` Visual Setup**, and **4s Zero-Click Auto-Restore Watch**. |
 
 ### 6. Opt-In Lab R&D Silicon Modes
 
@@ -126,13 +132,14 @@ Every module stays safely dormant until you toggle it inside `MENU → Cinema La
 
 | Flag (`--mode menus-only ...`) | Status | What You Get |
 | --- | --- | --- |
-| **`--lab-allfps`** | Wave 30 Verified (`0E/0W` Oracle) | **Unified All-FPS 3:2 Open Gate in one live session!** Switches seamlessly via Sony's native frame rate across `24p/25p` 12-bit 4K 3:2, `30p` 11-bit 4K 3:2 (`+20.96 ms`), `50p/60p` 11-bit 4K 3:2 (`+4.27/+7.59 ms`), and `100p/120p` Winner `A4` 1080p 3:2 (`+0.487 ms` on free HD modes) — with **Universal Lab Wake-Heal** (`cp_wake_heal_lab_c2_v1`, `47` steps, `46` w/ `--no-wake-heal`). |
-| **`--lab-og1080-120p`** | Wave 29 Verified (`0E/0W` Oracle) | **Overturns the old 120p 3:2 No-Go!** Winner `A4` (`3×3` V-ROI `91.4%`-FF `2134×1422 → 1920×1280`) at **NTSC `119.88p`** (`+0.487 ms / +98L` margin) & **PAL `100p`** (`+2.168 ms`) with Wave 29 `libmpr.so` `fr=8/9` + live `evffill` fix on FREE XAVC S HD 120p/100p (`46` steps w/ Lab Wake-Heal, `45` w/ `--no-wake-heal`). |
-| **`--lab-og30p-4k`** | Wave 29 Verified (`0E/0W` Oracle) | 100% Full-Frame `4K 3:2` Open Gate (`3840×2560`) at NTSC `29.97p` (`12.41 ms` readout, `+20.96 ms` margin, zero V-ROI, Wave 29 `rec_ff+6=0x101b` + `orig_dp[0x0c]` + live `evffill` fix, `23.98p` untouched, `46` steps w/ Lab Wake-Heal, `45` w/ `--no-wake-heal`). |
-| **`--lab-scope30p-12b`** | Wave 29 Verified (`0E/0W` Oracle) | Unbinned 12-bit Full-Frame `4K 2.40:1` CinemaScope (`7008×2880 → 3840×1600`) at NTSC `29.97p` (`21.13 ms` readout, `+12.23 ms` margin, Wave 29 `orig_dp[0x0c]` + live `evffill` fix, `46` steps w/ Lab Wake-Heal, `45` w/ `--no-wake-heal`). |
-| **`--lab-og1080-hfr`** | Wave 29 Verified (`0E/0W` Oracle) | `1080p 3:2` Open Gate (`1920×1280` + `2160×1440` Active IBIS) at `50p / 59.94p / 100p PAL` (`8.52 ms` readout, Wave 29 `fr=5/7/8` + `orig_dp[0x0c]` + live `evffill` fix, `119.88p NTSC` kept stock, `46` steps w/ Lab Wake-Heal, `45` w/ `--no-wake-heal`). |
-| **`--pal --lab-gate3-pal50`** | Verified (Oracle PASS) | Gate 3 Mode B unbinned 12-bit `92.1%`-FF `2.40:1` CinemaScope (`3840×1600`) at PAL `50p` (`19.28 ms < 20.0 ms`, `Normal2Core`, `46` steps w/ Lab Wake-Heal, `45` w/ `--no-wake-heal`). |
-| **`--lab-scope120p`** | Lab R&D (Silicon Debug) | Strictly upgrades **free** stock `XAVC S HD 120p/100p` (zero paid license touches) into `2×2`-binned FF `2.40:1` CinemaScope `3840×1600` (`7.94 ms` readout, `45` steps). |
+| **`--lab-6k30p-scope`** | Wave 31 Verified (`0E/0W` Oracle) | **6K (`5760×2400`) 12-Bit 2.40:1 CinemaScope at NTSC `29.97p`** (`7008×2880` unbinned sensor readout, `21.13 ms` readout, `+12.234 ms` margin, `414.30 MP/s` Imola2, paired w/ `play57proxy_c2_v2`, `0` commercial licenses) — with **Universal Lab Wake-Heal** (`cp_wake_heal_lab_c2_v1`, `52` steps, `51` w/ `--no-wake-heal`). |
+| **`--lab-allfps`** | Wave 30 Verified (`0E/0W` Oracle) | **Unified All-FPS 3:2 Open Gate in one live session!** Switches seamlessly via Sony's native frame rate across `24p/25p` 12-bit 4K 3:2, `30p` 11-bit 4K 3:2 (`+20.96 ms`), `50p/60p` 11-bit 4K 3:2 (`+4.27/+7.59 ms`), and `100p/120p` Winner `A4` 1080p 3:2 (`+0.487 ms` on free HD modes) — with **Universal Lab Wake-Heal** (`cp_wake_heal_lab_c2_v1`, `51` steps, `50` w/ `--no-wake-heal`). |
+| **`--lab-og1080-120p`** | Wave 29 Verified (`0E/0W` Oracle) | **Overturns the old 120p 3:2 No-Go!** Winner `A4` (`3×3` V-ROI `91.4%`-FF `2134×1422 → 1920×1280`) at **NTSC `119.88p`** (`+0.487 ms / +98L` margin) & **PAL `100p`** (`+2.168 ms`) with Wave 29 `libmpr.so` `fr=8/9` + live `evffill` fix on FREE XAVC S HD 120p/100p (`50` steps w/ Lab Wake-Heal, `49` w/ `--no-wake-heal`). |
+| **`--lab-og30p-4k`** | Wave 29 Verified (`0E/0W` Oracle) | 100% Full-Frame `4K 3:2` Open Gate (`3840×2560`) at NTSC `29.97p` (`12.41 ms` readout, `+20.96 ms` margin, zero V-ROI, Wave 29 `rec_ff+6=0x101b` + `orig_dp[0x0c]` + live `evffill` fix, `23.98p` untouched, `50` steps w/ Lab Wake-Heal, `49` w/ `--no-wake-heal`). |
+| **`--lab-scope30p-12b`** | Wave 29 Verified (`0E/0W` Oracle) | Unbinned 12-bit Full-Frame `4K 2.40:1` CinemaScope (`7008×2880 → 3840×1600`) at NTSC `29.97p` (`21.13 ms` readout, `+12.23 ms` margin, Wave 29 `orig_dp[0x0c]` + live `evffill` fix, `50` steps w/ Lab Wake-Heal, `49` w/ `--no-wake-heal`). |
+| **`--lab-og1080-hfr`** | Wave 29 Verified (`0E/0W` Oracle) | `1080p 3:2` Open Gate (`1920×1280` + `2160×1440` Active IBIS) at `50p / 59.94p / 100p PAL` (`8.52 ms` readout, Wave 29 `fr=5/7/8` + `orig_dp[0x0c]` + live `evffill` fix, `119.88p NTSC` kept stock, `50` steps w/ Lab Wake-Heal, `49` w/ `--no-wake-heal`). |
+| **`--pal --lab-gate3-pal50`** | Verified (Oracle PASS) | Gate 3 Mode B unbinned 12-bit `92.1%`-FF `2.40:1` CinemaScope (`3840×1600`) at PAL `50p` (`19.28 ms < 20.0 ms`, `Normal2Core`, `50` steps w/ Lab Wake-Heal, `49` w/ `--no-wake-heal`). |
+| **`--lab-scope120p`** | Lab R&D (Silicon Debug) | Strictly upgrades **free** stock `XAVC S HD 120p/100p` (zero paid license touches) into `2×2`-binned FF `2.40:1` CinemaScope `3840×1600` (`7.94 ms` readout, `49` steps). |
 
 ---
 
@@ -167,18 +174,18 @@ See [`apps/README.md`](apps/README.md) and [`docs/CROSS_PLATFORM_APPS.md`](docs/
 
 ---
 
-## Zero-Terminal Setup (Studio Hub v30.0) or 3-Step Fresh-Clone Build
+## Zero-Terminal Setup (Studio Hub v31.0) or 3-Step Fresh-Clone Build
 
-Because this repository intentionally holds **zero** Sony firmware or precompiled `.so` binaries, build your local runtime artifacts once offline from Sony's official Ver. `2.01` `BODYDATA.DAT` (SHA-256 `eb4943e6…e1e31`) — either via **Studio Hub `v30.0`'s built-in 1-Click `BODYDATA.DAT` Visual Setup Wizard** (zero terminal!) or from the command line ([`docs/SETUP.md`](docs/SETUP.md)):
+Because this repository intentionally holds **zero** Sony firmware or precompiled `.so` binaries, build your local runtime artifacts once offline from Sony's official Ver. `2.01` `BODYDATA.DAT` (SHA-256 `eb4943e6…e1e31`) — either via **Studio Hub `v31.0`'s built-in 1-Click `BODYDATA.DAT` Visual Setup Wizard** (zero terminal!) or from the command line ([`docs/SETUP.md`](docs/SETUP.md)):
 
 ```bash
 # 1. Clone the repository
 git clone https://github.com/ira-koze/project-a7cii.git && cd project-a7cii
 
-# 2. Unpack official Ver. 2.01 BODYDATA.DAT & compile all local helpers offline (or do this visually inside Studio Hub v30.0)
+# 2. Unpack official Ver. 2.01 BODYDATA.DAT & compile all local helpers offline (or do this visually inside Studio Hub v31.0)
 python3 -B tools/setup_workspace.py --bodydata /path/to/BODYDATA.DAT
 
-# 3. Launch Cinema Lab Studio Hub v30.0
+# 3. Launch Cinema Lab Studio Hub v31.0
 python3 -B apps/studio_hub/launcher.py
 ```
 
@@ -194,16 +201,18 @@ Prefer the command line over Studio Hub? Every selected module loads in **one si
 2. Run `--selftest` offline first (`0` USB traffic), then swap to `--go`:
 
 ```powershell
-# Windows PowerShell (v30.0 — 37 default-ON modules, 28 Cinema Lab tools across 2 groups, 0 live-menu leaks, Continuity Ghost + Spot IRE, Unified All-FPS OG)
+# Windows PowerShell (v31.0 — 41 default-ON modules, 32 Cinema Lab tools across 2 groups, 282 SHA-256 pins, 0 live-menu leaks)
 $env:PYTHONDONTWRITEBYTECODE='1'
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest                   # Offline check (0 USB, 53 steps)
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                         # Flagship NTSC + Proven 911 ms Wake-Heal (53 steps)
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go # Flagship + Imola2 Master + BT Wireless Mic (56 steps)
-python -B tools\apply_a7cii_suite.py --mode multi --pal --go                                  # Flagship PAL 25p/50p + Proven PAL Wake-Heal (53 steps)
-python -B tools\apply_a7cii_suite.py --mode menus-only --lab-allfps --go                      # Wave 30 Unified All-FPS 3:2 Open Gate (24/30/60/120p) + Lab Wake-Heal (47 steps; Proxy=Off)
-python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go                 # Winner A4 91.4%-FF 1080p 3:2 @ 119.88p + Lab Wake-Heal (46 steps; Proxy=Off)
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go          # Flagship with classic cold-boot reset (52 steps)
-python -B tools\apply_a7cii_suite.py --telemetry all --go                                     # Read-only status check (24 L36 checks, 0 RAM writes)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest                   # Offline check (0 USB, 57 steps)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                         # Flagship NTSC + Proven 911 ms Wake-Heal (57 steps)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --imola-master --bt-mic --go # Flagship + Imola2 Master + BT Wireless Mic (60 steps)
+python -B tools\apply_a7cii_suite.py --mode multi --pal --go                                  # Flagship PAL 25p/50p + Proven PAL Wake-Heal (57 steps)
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-6k30p-scope --go                 # Wave 31 6K (5760x2400) 12-Bit 2.40:1 @ 30p + Proxy v2 + Lab Wake-Heal (52 steps)
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-allfps --go                      # Wave 30 Unified All-FPS 3:2 Open Gate (24/30/60/120p) + Lab Wake-Heal (51 steps; Proxy=Off)
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go                 # Winner A4 91.4%-FF 1080p 3:2 @ 119.88p + Lab Wake-Heal (50 steps; Proxy=Off)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go          # Flagship with classic cold-boot reset (56 steps)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --putback --go                # Safe reverse RAM put-back (L38->L20->L17->L14->L6, 0 NAND)
+python -B tools\apply_a7cii_suite.py --telemetry all --go                                     # Read-only status check (28 L36 menus, 0 RAM writes)
 python -B tools\push_mlut_cube.py --cube luts\a7cii_kodak_2383_d65_33.cube --slot 1 --go      # Push .cube LUT to volatile RAM (0 flash)
 ```
 
@@ -212,6 +221,8 @@ python -B tools\push_mlut_cube.py --cube luts\a7cii_kodak_2383_d65_33.cube --slo
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go
 python3 -B tools/apply_a7cii_suite.py --mode multi --pal --go
+python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --force-english --go
+python3 -B tools/apply_a7cii_suite.py --mode menus-only --lab-6k30p-scope --go
 python3 -B tools/apply_a7cii_suite.py --mode menus-only --lab-allfps --go
 python3 -B tools/apply_a7cii_suite.py --mode menus-only --lab-og1080-120p --go
 python3 -B tools/apply_a7cii_suite.py --mode menus-only --lab-og30p-4k --go
@@ -221,8 +232,8 @@ python3 -B tools/apply_a7cii_suite.py --telemetry all --go
 <details>
 <summary><strong>All CLI Opt-In &amp; Opt-Out Flags</strong></summary>
 
-- **Opt-In Flags:** `--lab-allfps` (Wave 30 Unified All-FPS 3:2 Open Gate `24p/30p/60p/120p` + Universal Lab Wake-Heal; use with `--mode menus-only`), `--lab-ff60p-2f` (Gate 2G v2 FF 4K 50p/60p), `--imola-master` (Imola2 Cinema Mastering, Wake-Heal safe), `--bt-mic` (Relocated Camera-Side BT Wireless Mic Page-0 `0x089020` / `BTAB 0x46BF00`, Wake-Heal safe), `--lab-og1080-120p` (Wave 28 Winner `A4` `91.4%`-FF `1080p 3:2 @ 119.88p/100p`), `--lab-og30p-4k` (FF 4K 3:2 @ 29.97p), `--lab-scope30p-12b` (12-bit FF 4K 2.40:1 @ 29.97p), `--af-spot` (Real Spot XS/XL Custom AF; pair with `--no-wake-heal`), `--lab-og1080-hfr` (`1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Gate 3 PAL 50p 12-bit 2.40:1), `--lab-scope120p` (Lab R&D FF 2.40:1 120p/100p), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 30p 10-bit HEVC), `--hevc25` (PAL 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--pal --lab-pal50-ff`.
-- **Opt-Out Flags (37 default-ON modules):** `--no-wake-heal`, `--no-ghost-overlay`, `--no-raw-stack`, `--no-motion-lab`, `--no-film-fx-live`, `--no-cinema-textures`, `--no-astro-macro`, `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`, `--no-play-cinema`.
+- **Opt-In Flags:** `--force-english` (Wave 31 JP/KR/CN 100% volatile RAM All-34 Language Unlock + immediate English UI; `0` NAND, `0` NVRAM, `0` paid licenses), `--unlock-lang` (Wave 31 volatile RAM All-34 Language Unlock in `Setup → Language`, mutually exclusive with `--force-english`), `--lab-6k30p-scope` (Wave 31 6K `5760×2400` 12-Bit 2.40:1 CinemaScope @ `29.97p` + Universal Lab Wake-Heal; use with `--mode menus-only`), `--lab-allfps` (Wave 30 Unified All-FPS 3:2 Open Gate `24p/30p/60p/120p` + Universal Lab Wake-Heal; use with `--mode menus-only`), `--lab-ff60p-2f` (Gate 2G v2 FF 4K 50p/60p), `--imola-master` (Imola2 Cinema Mastering, Wake-Heal safe), `--bt-mic` (Relocated Camera-Side BT Wireless Mic Page-0 `0x089020` / `BTAB 0x46BF00`, Wake-Heal safe), `--lab-og1080-120p` (Wave 28 Winner `A4` `91.4%`-FF `1080p 3:2 @ 119.88p/100p`), `--lab-og30p-4k` (FF 4K 3:2 @ 29.97p), `--lab-scope30p-12b` (12-bit FF 4K 2.40:1 @ 29.97p), `--af-spot` (Real Spot XS/XL Custom AF; pair with `--no-wake-heal`), `--lab-og1080-hfr` (`1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Gate 3 PAL 50p 12-bit 2.40:1), `--lab-scope120p` (Lab R&D FF 2.40:1 120p/100p), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 30p 10-bit HEVC), `--hevc25` (PAL 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--pal --lab-pal50-ff`.
+- **Opt-Out Flags (41 default-ON modules):** `--no-wake-heal`, `--no-pro-audio`, `--no-cinema-vitals`, `--no-cine-fiz`, `--no-session-snap`, `--no-ghost-overlay`, `--no-raw-stack`, `--no-motion-lab`, `--no-film-fx-live`, `--no-cinema-textures`, `--no-astro-macro`, `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`, `--no-play-cinema`.
 
 </details>
 
@@ -238,8 +249,9 @@ python3 -B tools/apply_a7cii_suite.py --telemetry all --go
 ---
 
 <details>
-<summary><strong>Wave-by-Wave Engineering History (Waves 1 → 30) &amp; Repository Map</strong></summary>
+<summary><strong>Wave-by-Wave Engineering History (Waves 1 → 31) &amp; Repository Map</strong></summary>
 
+- **Wave 31 (`v31.0`, `282/282` pins, `41` default-ON modules, `32` Cinema Lab tools across 2 overflow-proof groups `G01=14, G02=18`, `57`-step Flagship / `60` w/ `--imola-master --bt-mic` / `52`-step `--lab-6k30p-scope` / `51`-step `--lab-allfps`, `28` L36 telemetry checks):** Shipped **6K (`5760×2400`) 12-Bit 2.40:1 CinemaScope @ 30p** (`--mode menus-only --lab-6k30p-scope`, unbinned 12-bit `7008×2880`, `+12.234 ms` margin, `414.30 MP/s`, paired w/ `play57proxy_c2_v2` & Universal Lab Wake-Heal); added four default-ON Cinema Lab tools: **Pro Audio Lab + SMPTE ST 12-1 80-bit LTC** (`pro_audio_lab_c2_v1`, `G02 #16`, `--no-pro-audio`), **Cinema Vitals + 48 °C Thermal Shield + Black-Box Logger** (`cinema_vitals_c2_v1`, `G02 #17`, `--no-cinema-vitals`), **4-Point Programmable Cine FIZ Focus Cue Sequencer** (`cine_fiz_cue_c2_v1`, `G02 #18`, `--no-cine-fiz`), and **SD-Card Session Snapshot** (`session_snap_c2_v1`, `G01 #14`, `--no-session-snap`, `0` camera NVRAM); added opt-in volatile RAM **All-34 Language Unlock & 1-Click Force-English** for JP/KR/CN bodies (`--unlock-lang` / `--force-english`, `0` NAND/NVRAM); shipped **2.0 s Digital Slate + Cinema Feel**, **Mobile Wi-Fi Director's Remote + `$15` Pi Zero 2 W Pocket Dongle** (`apps/bridge/` + safe reverse `--putback`), and **Studio Hub `v31.0`** (**Cinema Look Forge** `33³` `.cube` & `48,128 B` IPSX push, **Apple Final Cut Pro `.fcpxml` v1.10**, and **Doctor Thermal Black-Box SVG Chart**) across all 6 companion apps + `macos-15` Release CI.
 - **Wave 30 (`v30.0`, `260/260` pins, `37` default-ON modules, `28` Cinema Lab tools across 2 overflow-proof groups, `53`-step Flagship / `56` w/ `--imola-master --bt-mic` / `47`-step `--lab-allfps`):** Shipped **Unified All-FPS 3:2 Open Gate** (`--mode menus-only --lab-allfps` -> `dmmwb4688_c2_v1` + `og_allfps_cp_c2_v1` + `og_allfps_file_c2_v1`: `24p/25p` 12-bit + `30p` 11-bit + `50p/60p` 11-bit 4K 3:2 + `100p/120p` Winner A4 1080p 3:2 in one live session) + **Universal Lab Wake-Heal** (`cp_wake_heal_lab_c2_v1`, coherent SenSlave WR staging, `0` NAND writes); built in-camera **Continuity Ghost / Onion-Skin & Live Spot IRE / Stop Meter** (`ghost_overlay_c2_v1`, Cinema Lab `G02 #15`, default-ON `--no-ghost-overlay`, 7 dead-donor iconless rows: `Off`, `Grab Ref`, `Onion 30%/50%`, `Split Wipe 50/50`, NEON `uabd` `Edge Diff`, and center `16×16` `Spot IRE + Stop`); upgraded **Studio Hub `v30.0`** with zero-terminal **1-Click `BODYDATA.DAT` Visual Setup**, **4s Zero-Click Battery-Swap Auto-Restore Watch**, **60fps pure-browser Director's Monitor** (live UVC/HDMI + Waveform / RGB Parade / Vectorscope / EL Zone + 3D LUTs + Anamorphic De-Squeeze + Onion-Skin Wipe), and **1-Click CinemaDNG 1.4 Packager** in Post Bridge; and updated the zero-CDN GitHub Pages live showcase + `macos-15` release workflow with a calm Volatile-RAM-vs-NAND-Flash comparison.
 - **Wave 29 (`v29.0`, `250/250` pins, `52`-step Flagship / `55` w/ `--imola-master --bt-mic`):** Zero-leak stock-menu rebuild of `scope_osd_c2_v1` & `ff60p_menu_c2_v1` on verified dead-owner `0x5AB4B08` (`0` leaks across all `962` live leaves / `4,146` stock rows) + permanent static (`audit_all_collisions.py`) & live QEMU (`audit_no_live_leaf_row_leaks()`) CI guards; CXD90057 `DWC_hdmi_tx` (`0xF1280000`) register-level HDMI RAW proof + in-camera 14-bit linear Bayer **CinemaDNG 1.4 Sequence Recorder** (`raw_stack_c2_v1` v2 Row #5 `/DCIM/104CDNG/`, 31 DNG 1.4 tags + SMPTE BCD TC, `0` new caves) + `tools/cinema_dng_packager.py`; real-silicon fixes for `og30p_4k` (`rec_ff+6=0x101b` `PAR_Q12=4096`), `scope30p_12b`, `og1080_120p` (`libmpr.so` `fr=8/9`), and `og1080_hfr` (`fr=5/7/8`, `orig_dp[0x0c]` NTSC/PAL gate, live `evffill` coupling, `0E/0W` Oracle + `31,360` resolver tests); overhauled interactive 5-view `#studio-hub` live showcase on GitHub Pages (`0` CDNs), Studio Hub `v29.0` polish across all 6 apps, and fixed `macos-15` Apple Silicon release CI.
 - **Wave 28 (`v28.0`, `250/250` pins, `52`-step Flagship / `55` w/ `--imola-master --bt-mic`):** Overflow-safe 2-Group Cinema Lab (`G01 Video` 13 + `G02 Tools` 14 = 27 tools, `<= 18` limit + `audit_menu_list_bounds`), menu-safe Motion & Astro capture guards, Focus Rack `1:1` exit toast, Page-0 relocated BT Mic (`0x089020` / `BTAB 0x46BF00`) + Forensics Doctor `#13` (`PREFLIGHT_SITE_MISMATCH`), Winner `A4` `91.4%`-FF `1080p 3:2 @ 119.88p/100p` (`--lab-og1080-120p`, `+0.487 ms`, `0E/0W` Oracle PASS) + 5-layer `16-bit HDMI RAW` audit, default-ON in-camera 14-bit Composite RAW NR → Adobe `.DNG` 1.4 (`raw_stack_c2_v1`, `--no-raw-stack`), brick-free SD Profile Sync & USB Auto-Restore Watch, Studio Hub real-time tetrahedral 3D LUT Canvas (11 recipes incl. S-Log3 CST, ACEScct, Open Filmic, 2383 Neutral across `17³/33³/65³`), DaVinci/ALE/EDL/Gyroflow Post Bridge, calm 5-view Leica-grade Studio Hub v28.0, and scannable README + interactive site polish.
@@ -254,8 +266,8 @@ See [`ROADMAP.md`](ROADMAP.md) and [`docs/roadmap.html`](docs/roadmap.html) for 
 
 ```text
 .github/workflows/   # ci-verify.yml (C/Python/Site/0-leak CI), pages.yml, release-studio-hub.yml
-apps/                # studio_hub (v30.0 flagship), desktop, android, android-bt-mic, bridge, ios-companion
-docs/                # site/ (GitHub Pages), SETUP.md, TROUBLESHOOTING_AND_PERSISTENCE.md, WAVE10..30 monographs
+apps/                # studio_hub (v31.0 flagship), desktop, android, android-bt-mic, bridge, ios-companion
+docs/                # site/ (GitHub Pages), SETUP.md, TROUBLESHOOTING_AND_PERSISTENCE.md, WAVE10..31 monographs
 luts/                # Colorimetric 33^3 .cube film print stocks, CSTs & zero-patch stock False Color LUTs
 tools/               # setup_workspace.py, apply_a7cii_suite.py, cinema_dng_packager.py, forensics_analyzer.py,
                      # lut_lab_generator.py, cinema_post_bridge.py, sd_profile_sync.py, push_mlut_cube.py, builders/, src/, tests/, qemu_smoke/

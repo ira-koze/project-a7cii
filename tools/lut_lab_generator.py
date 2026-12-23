@@ -46,9 +46,10 @@ import argparse
 from dataclasses import asdict, dataclass
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 ENGINE_VERSION = "v28.0"
+LOOK_FORGE_VERSION = "v31.0"
 SUPPORTED_SIZES: tuple[int, ...] = (17, 33, 65)
 
 # Published Sony S-Gamut3.Cine (D65) -> ITU-R BT.709 (D65) exact linear 3x3 matrix
@@ -754,6 +755,262 @@ def generate_cube_text(params: LutRecipeParams) -> str:
     ]
     lines.extend(f"{r:.6f} {g:.6f} {b:.6f}" for (r, g, b) in table)
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Wave 31 Cinema Look Forge — Parametric 3D LUT Grading Compiler
+# ---------------------------------------------------------------------------
+
+FORGE_PARAM_BOUNDS: dict[str, tuple[float, float]] = {
+    "exposure_ev": (-2.0, 2.0),
+    "contrast": (0.6, 1.6),
+    "saturation": (0.0, 1.8),
+    "warmth": (-50.0, 50.0),
+    "tint": (-50.0, 50.0),
+    "lift_r": (-0.25, 0.25),
+    "lift_g": (-0.25, 0.25),
+    "lift_b": (-0.25, 0.25),
+    "gain_r": (0.5, 1.5),
+    "gain_g": (0.5, 1.5),
+    "gain_b": (0.5, 1.5),
+    "filmic_rolloff": (0.0, 100.0),
+    "print_density": (0.0, 100.0),
+}
+
+FORGE_DEFAULTS: dict[str, Any] = {
+    "base_recipe": "slog3_to_rec709_cst",
+    "title": "",
+    "exposure_ev": 0.0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "lift_r": 0.0,
+    "lift_g": 0.0,
+    "lift_b": 0.0,
+    "gain_r": 1.0,
+    "gain_g": 1.0,
+    "gain_b": 1.0,
+    "filmic_rolloff": 0.0,
+    "print_density": 0.0,
+}
+
+
+def _forge_scurve_ch(c: float, k: float, piv: float = 0.435) -> float:
+    """C1-smooth monotonic pivoted S-curve bounded strictly in [0, 1]."""
+    if c <= 0.0:
+        return 0.0
+    if c >= 1.0:
+        return 1.0
+    if abs(k - 1.0) <= 1e-6:
+        return c
+    if c <= piv:
+        return piv * ((c / piv) ** k)
+    return 1.0 - (1.0 - piv) * (((1.0 - c) / (1.0 - piv)) ** k)
+
+
+def normalize_forge_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate and safely clamp Cinema Look Forge parameters."""
+    raw = {} if params is None else params
+    if not isinstance(raw, Mapping):
+        raise ValueError("Look Forge params must be a mapping.")
+
+    base_recipe = raw.get("base_recipe")
+    if base_recipe is None or base_recipe == "":
+        base_recipe = raw.get("recipe") or FORGE_DEFAULTS["base_recipe"]
+    if not isinstance(base_recipe, str) or base_recipe not in RECIPES:
+        raise ValueError(
+            f"Unknown base_recipe '{base_recipe}'. Allowed: {', '.join(sorted(RECIPES.keys()))}"
+        )
+
+    raw_title = raw.get("title", "")
+    if raw_title is None:
+        raw_title = ""
+    if not isinstance(raw_title, str):
+        raise ValueError("Look Forge 'title' must be a string.")
+    clean_title = "".join(
+        ch if 32 <= ord(ch) < 127 and ch != '"' else " " for ch in raw_title
+    ).strip()[:48]
+    clean_title = " ".join(clean_title.split()) or f"LookForge_{base_recipe}"[:48]
+
+    norm: dict[str, Any] = {
+        "base_recipe": base_recipe,
+        "title": clean_title,
+    }
+    for key, (lo, hi) in FORGE_PARAM_BOUNDS.items():
+        val = raw.get(key, FORGE_DEFAULTS[key])
+        if isinstance(val, bool):
+            raise ValueError(f"Look Forge parameter '{key}' must be numeric, not bool.")
+        try:
+            fval = float(val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Look Forge parameter '{key}' must be finite numeric.") from exc
+        if not math.isfinite(fval):
+            raise ValueError(f"Look Forge parameter '{key}' must be finite.")
+        norm[key] = max(lo, min(hi, fval))
+
+    return norm
+
+
+def apply_forge_grade_rgb(
+    r0: float, g0: float, b0: float, norm: Mapping[str, Any]
+) -> tuple[float, float, float]:
+    """Apply Look Forge display-referred grading stack onto base RGB in [0, 1].
+
+    Guaranteed strictly bounded in [0, 1] and monotonically non-decreasing along neutral gray.
+    """
+    w = norm["warmth"] / 50.0
+    t = norm["tint"] / 50.0
+    eff_gr = norm["gain_r"] * (1.0 + 0.14 * w + 0.07 * t)
+    eff_gg = norm["gain_g"] * (1.0 + 0.015 * w - 0.11 * t)
+    eff_gb = norm["gain_b"] * (1.0 - 0.15 * w + 0.08 * t)
+
+    lr = norm["lift_r"]
+    lg = norm["lift_g"]
+    lb = norm["lift_b"]
+
+    # 1. Monotonic Lift + Gain + White Balance (Warmth / Tint)
+    r1 = _clamp01((r0 + lr * (1.0 - r0)) * eff_gr)
+    g1 = _clamp01((g0 + lg * (1.0 - g0)) * eff_gg)
+    b1 = _clamp01((b0 + lb * (1.0 - b0)) * eff_gb)
+
+    # 2. C1-smooth pivoted Contrast S-curve
+    k_con = norm["contrast"]
+    r2 = _forge_scurve_ch(r1, k_con, 0.435)
+    g2 = _forge_scurve_ch(g1, k_con, 0.435)
+    b2 = _forge_scurve_ch(b1, k_con, 0.435)
+
+    # 3. Filmic Highlight Roll-Off (0..100) — C1 knee shoulder + highlight desaturation
+    fr = norm["filmic_rolloff"] / 100.0
+    if fr > 1e-6:
+        k0 = 0.58 - 0.18 * fr
+        y2 = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2
+        if y2 > k0:
+            span = 1.0 - k0
+            u = (y2 - k0) / span
+            y_roll = k0 + span * (u / (1.0 + 0.16 * fr * u * u))
+            sc = y_roll / y2
+            desat = min(0.55, 0.42 * fr * u * u)
+            om = 1.0 - desat
+            r3 = _clamp01((r2 * sc) * om + y_roll * desat)
+            g3 = _clamp01((g2 * sc) * om + y_roll * desat)
+            b3 = _clamp01((b2 * sc) * om + y_roll * desat)
+        else:
+            r3, g3, b3 = r2, g2, b2
+    else:
+        r3, g3, b3 = r2, g2, b2
+
+    # 4. Kodak 2383 Print Density (0..100) — subtractive dye darkening + print curve + split tone
+    pd = norm["print_density"] / 100.0
+    if pd > 1e-6:
+        chroma = max(r3, g3, b3) - min(r3, g3, b3)
+        if chroma > 1e-6:
+            d_sc = max(0.55, 1.0 - 0.28 * pd * chroma)
+            r3 *= d_sc
+            g3 *= d_sc
+            b3 *= d_sc
+        k_pr = 1.0 + 0.26 * pd
+        r4 = _forge_scurve_ch(r3, k_pr, 0.44)
+        g4 = _forge_scurve_ch(g3, k_pr, 0.44)
+        b4 = _forge_scurve_ch(b3, k_pr, 0.44)
+        yp = 0.2126 * r4 + 0.7152 * g4 + 0.0722 * b4
+        sh = max(0.0, 1.0 - 2.4 * yp) * yp
+        hi = max(0.0, (yp - 0.50) * 2.0) * (1.0 - yp)
+        r4 = _clamp01(r4 - 0.045 * pd * sh + 0.038 * pd * hi)
+        g4 = _clamp01(g4 + 0.010 * pd * sh + 0.012 * pd * hi)
+        b4 = _clamp01(b4 + 0.058 * pd * sh - 0.045 * pd * hi)
+    else:
+        r4, g4, b4 = r3, g3, b3
+
+    # 5. Luma-preserving Saturation (0.0..1.8)
+    sat = norm["saturation"]
+    if abs(sat - 1.0) > 1e-6:
+        y5 = 0.2126 * r4 + 0.7152 * g4 + 0.0722 * b4
+        r_out = _clamp01(y5 + (r4 - y5) * sat)
+        g_out = _clamp01(y5 + (g4 - y5) * sat)
+        b_out = _clamp01(y5 + (b4 - y5) * sat)
+        return (r_out, g_out, b_out)
+    return (r4, g4, b4)
+
+
+def evaluate_forged_rgb(
+    params: Mapping[str, Any] | None, sr: float, sg: float, sb: float
+) -> tuple[float, float, float]:
+    """Evaluate Cinema Look Forge grade for one S-Log3/S-Gamut3.Cine RGB triplet in [0, 1]."""
+    norm = normalize_forge_params(params)
+    base_p = LutRecipeParams(
+        recipe=norm["base_recipe"],
+        exposure_ev=norm["exposure_ev"],
+        size=33,
+    ).validated()
+    r0, g0, b0 = _evaluate_from_linear(base_p, slog3_to_lin(sr), slog3_to_lin(sg), slog3_to_lin(sb))
+    return apply_forge_grade_rgb(r0, g0, b0, norm)
+
+
+def generate_forged_table(
+    params: Mapping[str, Any] | None, size: int = 33
+) -> tuple[dict[str, Any], list[tuple[float, float, float]]]:
+    """Generate Adobe R-fastest 3D LUT triplet table for Cinema Look Forge."""
+    if isinstance(size, bool) or not isinstance(size, int) or size not in SUPPORTED_SIZES:
+        raise ValueError(f"Unsupported LUT_3D_SIZE {size!r}. Must be one of {SUPPORTED_SIZES}.")
+    norm = normalize_forge_params(params)
+    base_p = LutRecipeParams(
+        recipe=norm["base_recipe"],
+        title=norm["title"],
+        exposure_ev=norm["exposure_ev"],
+        size=size,
+    ).validated()
+
+    denom = float(size - 1)
+    lin_axis = [slog3_to_lin(i / denom) for i in range(size)]
+    out: list[tuple[float, float, float]] = []
+    append = out.append
+    eval_lin = _evaluate_from_linear
+    grade = apply_forge_grade_rgb
+    for bi in range(size):
+        bl = lin_axis[bi]
+        for gi in range(size):
+            gl = lin_axis[gi]
+            for ri in range(size):
+                r0, g0, b0 = eval_lin(base_p, lin_axis[ri], gl, bl)
+                append(grade(r0, g0, b0, norm))
+    return norm, out
+
+
+def format_forged_cube_text(
+    norm: Mapping[str, Any],
+    table: list[tuple[float, float, float]],
+    size: int = 33,
+) -> str:
+    """Serialize a precomputed Look Forge table into standard Adobe `.cube` text."""
+    spec = RECIPES[norm["base_recipe"]]
+    safe_title = str(norm["title"]).replace('"', "'")[:48]
+    lines = [
+        f"# Generated by Project a7C II Wave 31 Cinema Look Forge ({LOOK_FORGE_VERSION}, 0 external deps)",
+        f"# Transform: {spec['input_space']} -> {spec['output_space']}",
+        (
+            f"# Base: {norm['base_recipe']} | EV: {norm['exposure_ev']:+.2f} | "
+            f"Contrast: {norm['contrast']:.2f} | Sat: {norm['saturation']:.2f} | "
+            f"Warmth: {norm['warmth']:+.1f} | Tint: {norm['tint']:+.1f} | "
+            f"Rolloff: {norm['filmic_rolloff']:.0f} | PrintDensity: {norm['print_density']:.0f}"
+        ),
+        (
+            f"# Lift: ({norm['lift_r']:+.3f}, {norm['lift_g']:+.3f}, {norm['lift_b']:+.3f}) | "
+            f"Gain: ({norm['gain_r']:.3f}, {norm['gain_g']:.3f}, {norm['gain_b']:.3f})"
+        ),
+        f'TITLE "{safe_title}"',
+        "DOMAIN_MIN 0.0 0.0 0.0",
+        "DOMAIN_MAX 1.0 1.0 1.0",
+        f"LUT_3D_SIZE {size}",
+    ]
+    lines.extend(f"{r:.6f} {g:.6f} {b:.6f}" for (r, g, b) in table)
+    return "\n".join(lines) + "\n"
+
+
+def generate_forged_cube(params: Mapping[str, Any] | None, size: int = 33) -> str:
+    """Compile a deterministic Cinema Look Forge grade into a standard Adobe `.cube` string."""
+    norm, table = generate_forged_table(params, size=size)
+    return format_forged_cube_text(norm, table, size=size)
 
 
 def list_recipes() -> list[dict[str, Any]]:

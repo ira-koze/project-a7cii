@@ -842,6 +842,68 @@ static void test_wave23b_vertical_dsq_og43_blackout_and_wakeup(void) {
     CHK(fg_cas_draw_state_b(&dsb) == 0u && dsb == 4u, "DRAW_STATE_B out-of-range 4 untouched");
 }
 
+static void test_wave31_dual_delivery_creator_hairlines(void) {
+    enum { W = 640, H = 480 };
+    fg_u16 *fb = (fg_u16 *)calloc((size_t)(W * H), sizeof(fg_u16));
+    fg_u16 *snap = (fg_u16 *)calloc((size_t)(W * H), sizeof(fg_u16));
+    CHK(fb != NULL && snap != NULL, "calloc W31 dual-delivery fb");
+    if (!fb || !snap) { free(fb); free(snap); return; }
+
+    /* 1. Dual 16:9 + 9:16 on 3:2 OG (50% matte):
+     *    - Continuous 33% alpha (0x9FF5) vertical 9:16 rails connect cyan dashes inside 16:9
+     *    - Subtle 27% alpha (0xFFF4) 90% vertical Reels/TikTok safe inner rails
+     *    - Sony HUD & REC Tally (0xF22F) preserved untouched, 5x bit-identical! */
+    reset_state();
+    CHK(fg_commit(3213u) == 1u && fg_get() == FG_MODE_16_9_AND_9_16, "W31 commit Dual 16:9+9:16");
+    CHK(fg_matte_commit(3236u) == 1u, "W31 commit 50%% matte");
+    memset(fb, 0, (size_t)(W * H) * sizeof(fg_u16));
+    fb[244 * W + 200] = 0xFFFFu; /* Sony HUD right on 9:16 rail */
+    fb[48  * W + 212] = 0xF22Fu; /* ARRI Crimson REC Tally right on 90% safe rail */
+    CHK(fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u) == 1u,
+        "W31 Dual 16:9+9:16 renders");
+    CHK(fb[244 * W + 200] == 0xFFFFu, "W31 Dual 16:9+9:16 preserves Sony HUD");
+    CHK(fb[48  * W + 212] == 0xF22Fu, "W31 Dual 16:9+9:16 preserves ARRI Crimson REC Tally");
+    /* 9:16 rail dash-off pixel at (200, 245) == 0x9FF5 (33.3% alpha), 90% safe rail at (212, 240) == 0xFFF4 (26.7% alpha) */
+    CHK(fb[245 * W + 200] == FG_DUAL_HAIR16 && fb[245 * W + 439] == FG_DUAL_HAIR16,
+        "W31 Dual 16:9+9:16 draws 33%% alpha vertical 9:16 hairlines (got 0x%04x, 0x%04x)",
+        fb[245 * W + 200], fb[245 * W + 439]);
+    CHK(fb[240 * W + 212] == FG_DUAL_SAFE16 && fb[240 * W + 427] == FG_DUAL_SAFE16,
+        "W31 Dual 16:9+9:16 draws 27%% alpha 90%% vertical safe hairlines (got 0x%04x, 0x%04x)",
+        fb[240 * W + 212], fb[240 * W + 427]);
+    memcpy(snap, fb, (size_t)(W * H) * sizeof(fg_u16));
+    for (int rep = 0; rep < 5; rep++) {
+        fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u);
+    }
+    CHK(memcmp(snap, fb, (size_t)(W * H) * sizeof(fg_u16)) == 0, "W31 Dual 16:9+9:16 5x BIT-IDENTICAL");
+
+    /* 2. Triple-Delivery 3:2 OG + 2.39 + 9:16 on 3:2 OG (50% matte):
+     *    - Outer 3:2 OG reference hairline at (100, 0) == 0x9FF5 (33.3% alpha)
+     *    - 2.39:1 primary hairline at (100, 90) == 0xEEEF
+     *    - 9:16 cyan corner at (200, 1) == 0x7EFF, subtle 33% rail at (200, 245) == 0x9FF5
+     *    - 90% vertical safe rail at (212, 240) == 0xFFF4 (26.7% alpha)
+     *    - 50% matte at (10, 10) == 0x0008 untouched, 5x BIT-IDENTICAL! */
+    reset_state();
+    CHK(fg_commit(3214u) == 1u && fg_get() == FG_MODE_240_AND_9_16, "W31 commit 3:2+2.39+9:16");
+    CHK(fg_matte_commit(3236u) == 1u, "W31 commit 50%% matte");
+    memset(fb, 0, (size_t)(W * H) * sizeof(fg_u16));
+    CHK(fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u) == 1u,
+        "W31 Triple 3:2+2.39+9:16 renders");
+    CHK(fb[0   * W + 100] == FG_DUAL_HAIR16 && fb[479 * W + 100] == FG_DUAL_HAIR16,
+        "W31 Triple 3:2+2.39+9:16 draws 33%% alpha 3:2 OG outer reference frame (got 0x%04x)", fb[0 * W + 100]);
+    CHK(fb[90  * W + 100] == 0xEEEFu && fb[1 * W + 200] == 0x7EFFu && fb[10 * W + 10] == 0x0008u,
+        "W31 Triple 3:2+2.39+9:16 preserves 2.39 hairline, 9:16 corner, and 50%% matte");
+    CHK(fb[245 * W + 200] == FG_DUAL_HAIR16 && fb[240 * W + 212] == FG_DUAL_SAFE16,
+        "W31 Triple 3:2+2.39+9:16 draws subtle vertical 9:16 + 90%% safe hairlines");
+    memcpy(snap, fb, (size_t)(W * H) * sizeof(fg_u16));
+    for (int rep = 0; rep < 5; rep++) {
+        fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u);
+    }
+    CHK(memcmp(snap, fb, (size_t)(W * H) * sizeof(fg_u16)) == 0, "W31 Triple 3:2+2.39+9:16 5x BIT-IDENTICAL");
+
+    free(snap);
+    free(fb);
+}
+
 int main(void) {
     test_viewport_and_aspect_geometry();
     test_golden_and_symmetry_math();
@@ -850,6 +912,7 @@ int main(void) {
     test_offbitmap_render_all_modes_grids_and_canaries();
     test_triple_leaf_callbacks();
     test_wave23b_vertical_dsq_og43_blackout_and_wakeup();
+    test_wave31_dual_delivery_creator_hairlines();
     if (g_fails != 0) {
         fprintf(stderr, "FAILED: %d / %d checks failed\n", g_fails, g_checks);
         return 1;

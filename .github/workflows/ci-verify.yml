@@ -45,10 +45,10 @@ jobs:
       - name: Verify Camera Crash & Telemetry Forensics Doctor suite
         run: python3 -B tools/tests/test_forensics_analyzer.py
 
-      - name: Verify Wave 28 Spectral LUT Lab generator & recipes (11 stocks, 17/33/65)
+      - name: Verify Wave 31 Spectral LUT Lab & Cinema Look Forge (11 stocks + IPSX)
         run: python3 -B tools/tests/test_lut_lab_generator.py
 
-      - name: Verify Wave 28 Camera-to-Timeline Post Bridge (CSV/ALE/EDL/Gyroflow)
+      - name: Verify Wave 31 Camera-to-Timeline Post Bridge (CSV/ALE/EDL/FCPXML/Gyroflow)
         run: python3 -B tools/tests/test_cinema_post_bridge.py
 
       - name: Verify Wave 28 Volatile SD Profile Sync & USB Auto-Restore Watch
@@ -197,6 +197,8 @@ jobs:
           tok_brand_b = "chro" + "nos"
           tok_conv_a = "269b" + "71cd"
           tok_conv_b = "7caa" + "d0a3"
+          tok_conv_c = "a3dc" + "aad4"
+          tok_conv_d = "d1ed" + "fcbe"
           tok_serial = "d115b0" + "14fa88"
           tok_user = "ko" + "ze"
           tok_win_users = "C:\\" + "Users\\"
@@ -223,6 +225,8 @@ jobs:
               ("brand-b token", re.compile(re.escape(tok_brand_b), re.IGNORECASE)),
               ("conversation-id A", re.compile(re.escape(tok_conv_a), re.IGNORECASE)),
               ("conversation-id B", re.compile(re.escape(tok_conv_b), re.IGNORECASE)),
+              ("conversation-id C", re.compile(re.escape(tok_conv_c), re.IGNORECASE)),
+              ("conversation-id D", re.compile(re.escape(tok_conv_d), re.IGNORECASE)),
               ("camera serial token", re.compile(re.escape(tok_serial), re.IGNORECASE)),
               ("personal username", re.compile(re.escape(tok_user), re.IGNORECASE)),
               ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),
@@ -232,7 +236,7 @@ jobs:
           ]
           lic_re = re.compile(re.escape(tok_lic), re.IGNORECASE)
           c_comment_re = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
-          png_tokens = (tok_brand_a, tok_brand_b, tok_conv_a, tok_conv_b, tok_serial, tok_user, tok_lic)
+          png_tokens = (tok_brand_a, tok_brand_b, tok_conv_a, tok_conv_b, tok_conv_c, tok_conv_d, tok_serial, tok_user, tok_lic)
 
           errors = []
           for rel in tracked:
@@ -446,7 +450,29 @@ jobs:
             "${BUILD_DIR}/ghost_scalar_ref.c" \
             "${REPO_ROOT}/tools/tests/test_ghost_overlay_v1.c"
 
-          echo "ALL 15/15 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          compile_and_run test_og6k30p_scope_file_v1 \
+            "${REPO_ROOT}/tools/src/og6k30p_scope_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_og6k30p_scope_file_v1.c"
+
+          compile_and_run test_pro_audio_lab_v1 \
+            "${REPO_ROOT}/tools/tests/test_pro_audio_lab_v1.c"
+
+          compile_and_run test_cinema_vitals_v1 \
+            "${REPO_ROOT}/tools/tests/test_cinema_vitals_v1.c"
+
+          compile_and_run test_lang_unlock_v1 \
+            "${REPO_ROOT}/tools/tests/test_lang_unlock_v1.c"
+
+          compile_and_run test_cine_fiz_cue_v1 \
+            "${REPO_ROOT}/tools/tests/test_cine_fiz_cue_v1.c"
+
+          compile_and_run test_session_snap_v1 \
+            "${REPO_ROOT}/tools/tests/test_session_snap_v1.c"
+
+          compile_and_run test_cinema_lab_v1 \
+            "${REPO_ROOT}/tools/tests/test_cinema_lab_v1.c"
+
+          echo "ALL 22/22 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

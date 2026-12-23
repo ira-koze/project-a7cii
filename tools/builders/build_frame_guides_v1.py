@@ -18,11 +18,19 @@ Triple Self-Contained Dead Donor Leaves (0 B new appFw.so RX cave, 0 NVRAM, 0 pa
 """
 
 import sys as _sys_p
+import os as _os_p
 from pathlib import Path as _Path_p
-if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
-    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+_HERE = _Path_p(__file__).resolve().parent
+_STAGE_PROBE = _HERE.parents[1]
+_CANDS = [_HERE, _STAGE_PROBE.parents[1] / "sony-a7cii-feature-research" / "tools" / "builders"]
+if _os_p.environ.get("A7CII_MOD_ROOT"):
+    _CANDS.append(_Path_p(_os_p.environ["A7CII_MOD_ROOT"]) / "sony-a7cii-feature-research" / "tools" / "builders")
+for _p in _CANDS:
+    if _p.is_dir() and str(_p) not in _sys_p.path:
+        _sys_p.path.insert(0, str(_p))
 import _paths  # noqa: E402
 _paths.ensure_sys_paths()
+_OUT_ROOT = _STAGE_PROBE if _STAGE_PROBE.name == "out" else _paths.work_dir("build_frame_guides_v1")
 
 import hashlib
 import json
@@ -37,11 +45,20 @@ from pathlib import Path
 import capstone
 
 MOD_ROOT  = _paths.MOD_ROOT
-STAGE_DIR = _paths.work_dir("build_frame_guides_v1")
-OUT_DIR   = STAGE_DIR / "out"
+STAGE_DIR = _OUT_ROOT
+LOCAL_SRC = _OUT_ROOT / "tools" / "src"
+LOCAL_TST = _OUT_ROOT / "tools" / "tests"
+OUT_DIR   = _OUT_ROOT
 OUT_PP    = OUT_DIR / "helper_pp"
 OUT_C2    = OUT_DIR / "helper_c2"
 OUT_DES   = OUT_DIR / "designs"
+
+def _src_file(name: str) -> Path:
+    for d in (LOCAL_SRC, LOCAL_TST):
+        cand = d / name
+        if cand.is_file():
+            return cand
+    return _paths.find_file(name)
 
 PY        = _paths.PY
 DEV       = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev"
@@ -123,8 +140,8 @@ L1_ROWS = [
     ( 1, 3210, "2.40:1 Scope"),
     ( 2, 3211, "1.85:1 Cinema"),
     ( 3, 3212, "16:9 Broadcast"),
-    ( 4, 3213, "16:9 + 9:16"),
-    ( 5, 3214, "2.40 + 9:16"),
+    ( 4, 3213, "Dual 16:9 + 9:16"),
+    ( 5, 3214, "3:2 + 2.39 + 9:16"),
     ( 6, 3215, "2.40 + 4:5"),
     ( 7, 3216, "65:24 XPAN"),
     ( 8, 3217, "9:16 Vertical"),
@@ -178,6 +195,7 @@ FORBIDDEN_LSE_PREFIXES = (
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_REG_RE = re.compile(r"\b(?:[vqdshb](?:[0-9]|[12][0-9]|3[01]))\b")
 
 
 class Elf64:
@@ -582,9 +600,9 @@ def build_menu_sites(labels):
 
 
 def run_host_tests(pool_txt: str):
-    blk_src  = (_paths.find_file("frame_guides_block.c")).read_text(encoding="utf8")
-    core_h   = (_paths.find_file("frame_guides_core.h")).read_text(encoding="utf8")
-    test_src = (_paths.find_file("test_frame_guides_v1.c")).read_text(encoding="utf8")
+    blk_src  = _src_file("frame_guides_block.c").read_text(encoding="utf8")
+    core_h   = _src_file("frame_guides_core.h").read_text(encoding="utf8")
+    test_src = _src_file("test_frame_guides_v1.c").read_text(encoding="utf8")
     audit_zero_nvram_text(blk_src, "frame_guides_block.c")
     audit_zero_nvram_text(core_h, "frame_guides_core.h")
     audit_zero_nvram_text(pool_txt, "frame_guides_pool.h")
@@ -605,8 +623,8 @@ def run_host_tests(pool_txt: str):
 def compile_and_audit_pic_block(pool_txt: str):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        (td / "frame_guides_core.h").write_bytes((_paths.find_file("frame_guides_core.h")).read_bytes())
-        (td / "frame_guides_block.c").write_bytes((_paths.find_file("frame_guides_block.c")).read_bytes())
+        (td / "frame_guides_core.h").write_bytes(_src_file("frame_guides_core.h").read_bytes())
+        (td / "frame_guides_block.c").write_bytes(_src_file("frame_guides_block.c").read_bytes())
         (td / "frame_guides_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(
             "ENTRY(fg_avail)\nSECTIONS {\n  . = 0;\n"
@@ -782,7 +800,8 @@ def build_so_artifacts(pb_s0, pb_ds, pb_ptrs, pb_trees, block_blob, entry_offs):
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-outline-atomics",
+        "-fno-vectorize", "-fno-slp-vectorize", "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
@@ -792,7 +811,7 @@ def build_so_artifacts(pb_s0, pb_ds, pb_ptrs, pb_trees, block_blob, entry_offs):
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
-                     str(_paths.find_file("frame_guides_loader.c")), "-o", str(out_so)])
+                     str(_src_file("frame_guides_loader.c")), "-o", str(out_so)])
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
         assert len(data) <= 65520, f"{out_so.name} exceeds 65,520 B ({len(data)} B)!"
@@ -803,13 +822,15 @@ def build_so_artifacts(pb_s0, pb_ds, pb_ptrs, pb_trees, block_blob, entry_offs):
                 insns = list(md.disasm(data[p_off : p_off + (p_fsz & ~3)], p_va))
                 for idx_i, ins in enumerate(insns):
                     mn = ins.mnemonic.lower()
+                    assert not FP_SIMD_REG_RE.search(ins.op_str.lower()), \
+                        f"FP/SIMD in loader {out_so.name}: {mn} {ins.op_str} @ 0x{ins.address:x}"
                     for lse in FORBIDDEN_LSE_PREFIXES:
                         assert not mn.startswith(lse), f"LSE {mn} in {out_so.name} @ 0x{ins.address:x}"
                     if lv == 36 and mn == "svc":
                         win = " ".join(f"{x.mnemonic} {x.op_str}" for x in insns[max(0, idx_i - 6) : idx_i])
                         assert "#0x44" not in win and "#68" not in win, f"pwrite64 in Level 36 {out_so.name}: {win}"
         sha = hashlib.sha256(data).hexdigest()
-        print(f"  BUILT {out_so.name}: {len(data):,} B, DT_SONAME=libJit.so, SHA256={sha}")
+        print(f"  BUILT {out_so.name}: {len(data):,} B (<= 65,520 B), DT_SONAME=libJit.so, 0 FP/SIMD, SHA256={sha}")
         shas[lv] = (sha, len(data))
     return pb_h, shas
 
@@ -890,7 +911,24 @@ def main():
     print("=== Step 5: Cross-Module Collision Audit ===")
     collision_audit(pb_s0, pb_ds, pb_ptrs, pb_trees)
 
-    print("\n=== STAGED SHA-256 PINS (frame_guides_c2_v1 v2) ===")
+    if not _paths.skip_builder_selftest():
+        print("=== Step 6: c2_level_run --selftest on Staged frame_guides_c2_v1 ===")
+        import importlib.util
+        sys.path.insert(0, str(KIT_CT6))
+        spec = importlib.util.spec_from_file_location("c2_level_run", str(KIT_CT6 / "c2_level_run.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for lv, (sha, _) in shas.items():
+            mod.PINS[(lv, DESIGN)] = sha
+        mod.install()
+        for lv, (sha, _) in sorted(shas.items()):
+            so_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so").read_bytes()
+            mod.R.LIB_SHA256 = sha
+            done = mod.R.selftest(so_bytes)
+            assert len(done) == 36
+            print(f"  c2_level_run --selftest Level {lv} ({DESIGN}): {len(done)}/36 PASS!")
+
+    print("\n=== STAGED SHA-256 PINS (frame_guides_c2_v1 Wave 31) ===")
     for lv in (36, 37, 38):
         sha, sz = shas[lv]
         print(f'    ({lv}, "{DESIGN}"): "{sha}",  # {sz:,} B')

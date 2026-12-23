@@ -18,11 +18,19 @@ build_xpan_stills_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check, D
 """
 
 import sys as _sys_p
+import os as _os_p
 from pathlib import Path as _Path_p
-if str(_Path_p(__file__).resolve().parent) not in _sys_p.path:
-    _sys_p.path.insert(0, str(_Path_p(__file__).resolve().parent))
+_HERE = _Path_p(__file__).resolve().parent
+_STAGE_PROBE = _HERE.parents[1]
+_CANDS = [_HERE, _STAGE_PROBE.parents[1] / "sony-a7cii-feature-research" / "tools" / "builders"]
+if _os_p.environ.get("A7CII_MOD_ROOT"):
+    _CANDS.append(_Path_p(_os_p.environ["A7CII_MOD_ROOT"]) / "sony-a7cii-feature-research" / "tools" / "builders")
+for _p in _CANDS:
+    if _p.is_dir() and str(_p) not in _sys_p.path:
+        _sys_p.path.insert(0, str(_p))
 import _paths  # noqa: E402
 _paths.ensure_sys_paths()
+_OUT_ROOT = _STAGE_PROBE if _STAGE_PROBE.name == "out" else _paths.work_dir("build_xpan_stills_v1")
 
 import hashlib
 import json
@@ -36,7 +44,9 @@ from pathlib import Path
 
 import capstone
 
-STAGE_DIR    = _paths.work_dir("build_xpan_stills_v1")
+STAGE_DIR    = _OUT_ROOT
+LOCAL_SRC    = _OUT_ROOT / "tools" / "src"
+LOCAL_TESTS  = _OUT_ROOT / "tools" / "tests"
 UX_BUILD_DIR = _paths.SRC_DIR
 MOD_ROOT     = _paths.MOD_ROOT
 PY           = _paths.PY
@@ -52,7 +62,7 @@ HELPER       = TEST_CT6 / "helper"
 KIT_HELPER   = KIT_CT6  / "helper"
 HELPER_PP    = TEST_CT6 / "helper_pp"
 KIT_PP       = KIT_CT6  / "helper_pp"
-OUT_DIR      = STAGE_DIR / "out"
+OUT_DIR      = _OUT_ROOT
 OUT_PP       = OUT_DIR / "helper_pp"
 HELPER_C2    = OUT_DIR / "helper_c2"
 KIT_C2       = OUT_DIR / "helper_c2"
@@ -61,6 +71,13 @@ KIT_DESIGNS  = OUT_DIR / "designs"
 OUT_PP.mkdir(parents=True, exist_ok=True)
 HELPER_C2.mkdir(parents=True, exist_ok=True)
 TEST_DESIGNS.mkdir(parents=True, exist_ok=True)
+
+def _src_file(name: str) -> Path:
+    for d in (LOCAL_SRC, LOCAL_TESTS):
+        cand = d / name
+        if cand.is_file():
+            return cand
+    return _paths.find_file(name)
 
 CP_DESIGN    = "xpan_cp_c2_v1"
 PB_DESIGN    = "xpan_stills_c2_v1"
@@ -146,6 +163,9 @@ APPFW_MOV_FMT_OFF         = 0x7E6CBD8
 APPFW_MOV_FMT_BAK_OFF     = 0x7E6CBE0
 APPFW_FPS_FMT5_FN         = 0x28660DC
 APPFW_FPS_FMT5_OFF        = 0x7E6CC28
+# Wave 31: Ver. 2.01 Live Movie Recording State getter (0=STANDBY, 1=START_PROC, 2=RECORDING)
+APPFW_REC_STATUS_FN       = 0x285C1E0
+APPFW_REC_STATUS_OFF      = 0x7E54C38
 
 PEER_OG_LEAF_VA      = 0x5A43BC8
 PEER_OG_MAGIC_NTSC   = 0x4E474F4D
@@ -594,8 +614,9 @@ def make_pool_header_text():
     g_proxy_rec  = struct.unpack("<5I", appfw.at(APPFW_PROXY_REC_FN, 20))
     g_mov_fmt    = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
     g_fps_fmt5   = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
+    g_rec_status = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
     for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_batt, g_chp_disp,
-                    g_proxy_rec, g_mov_fmt, g_fps_fmt5):
+                    g_proxy_rec, g_mov_fmt, g_fps_fmt5, g_rec_status):
         assert _getter[4] == 0xD65F03C0, f"Cinema telemetry getter must end in ret: {[hex(x) for x in _getter]}"
     g_sc_al      = struct.unpack("<8I", libsc.at(sc_alloc, 32))
     g_sc_fr      = struct.unpack("<8I", libsc.at(sc_free, 32))
@@ -685,6 +706,8 @@ def make_pool_header_text():
         f"#define APPFW_MOV_FMT_BAK_OFF    0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
         f"#define APPFW_FPS_FMT5_FN        0x{APPFW_FPS_FMT5_FN:x}UL",
         f"#define APPFW_FPS_FMT5_OFF       0x{APPFW_FPS_FMT5_OFF:x}UL",
+        f"#define APPFW_REC_STATUS_FN      0x{APPFW_REC_STATUS_FN:x}UL",
+        f"#define APPFW_REC_STATUS_OFF     0x{APPFW_REC_STATUS_OFF:x}UL",
         f"#define APPFW_PLT_DRAW_FB       0x{APPFW_PLT_DRAW_FB:x}UL",
         f"#define APPFW_DRAW_FB_GOT       0x{APPFW_DRAW_FB_GOT:x}UL",
         f"#define PEER_OG_LEAF_VA         0x{PEER_OG_LEAF_VA:x}UL",
@@ -748,6 +771,7 @@ def make_pool_header_text():
         f"static const u32 G_PROXY_REC_FN[5] = {{ {fmt_u32(g_proxy_rec)} }};",
         f"static const u32 G_MOV_FMT_FN[5]   = {{ {fmt_u32(g_mov_fmt)} }};",
         f"static const u32 G_FPS_FMT5_FN[5]  = {{ {fmt_u32(g_fps_fmt5)} }};",
+        f"static const u32 G_REC_STATUS[5]   = {{ {fmt_u32(g_rec_status)} }};",
         f"static const u32 G_SC_ALLOC[8]     = {{ {fmt_u32(g_sc_al)} }};",
         f"static const u32 G_SC_FREE[8]      = {{ {fmt_u32(g_sc_fr)} }};",
         f"static const u32 G_SC_XFER[8]      = {{ {fmt_u32(g_sc_xf)} }};",
@@ -768,13 +792,14 @@ pool_txt, xpan_labels, hud_labels = make_pool_header_text()
 
 
 def run_host_unit_tests():
-    blk_src  = (_paths.find_file("xpan_stills_block.c")).read_text(encoding="utf8")
-    test_src = (_paths.find_file("test_xpan_stills_v1.c")).read_text(encoding="utf8")
-    ux_hdr   = ((_paths.find_file("ux_toast_bus.h")) if (_paths.find_file("ux_toast_bus.h")).is_file() else (_paths.find_file("ux_toast_bus.h"))).read_text(encoding="utf8")
-    fg_builders = _paths.REPO_ROOT / "tools" / "builders"
-    fg_src = _paths.REPO_ROOT / "tools" / "src"
+    blk_src  = _src_file("xpan_stills_block.c").read_text(encoding="utf8")
+    test_src = _src_file("test_xpan_stills_v1.c").read_text(encoding="utf8")
+    ux_hdr   = _src_file("ux_toast_bus.h").read_text(encoding="utf8")
+    fg_builders = _HERE if (_HERE / "build_frame_guides_v1.py").is_file() else (_paths.REPO_ROOT / "tools" / "builders")
+    fg_src = LOCAL_SRC if (LOCAL_SRC / "frame_guides_block.c").is_file() else (_paths.REPO_ROOT / "tools" / "src")
     os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
-    sys.path.insert(0, str(fg_builders))
+    if str(fg_builders) not in sys.path:
+        sys.path.insert(0, str(fg_builders))
     import build_frame_guides_v1 as fg_builder  # type: ignore
     fg_pool_txt, _ = fg_builder.build_pool_header_text()
     audit_zero_nvram_text(blk_src, "xpan_stills_block.c")
@@ -789,7 +814,7 @@ def run_host_unit_tests():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        peer_hdr_p = (_paths.find_file("wave24_frontier_peer.h")) if (_paths.find_file("wave24_frontier_peer.h")).is_file() else (_paths.find_file("wave24_frontier_peer.h"))
+        peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
@@ -875,7 +900,7 @@ def build_and_deploy_xpan_cp():
     OUT_PP.mkdir(parents=True, exist_ok=True)
     HELPER_C2.mkdir(parents=True, exist_ok=True)
     TEST_DESIGNS.mkdir(parents=True, exist_ok=True)
-    for hdir in (HELPER, KIT_HELPER, OUT_PP):
+    for hdir in (HELPER, KIT_HELPER, OUT_DIR / "helper", OUT_PP):
         hdir.mkdir(parents=True, exist_ok=True)
         (hdir / f"expected_words_{CP_DESIGN}.h").write_text(h_txt, encoding="utf8", newline="\n")
 
@@ -1085,12 +1110,12 @@ def build_xpan_stills_sites():
 
 
 def compile_and_audit_pic_block(block_rows):
-    src_txt = (_paths.find_file("xpan_stills_block.c")).read_text(encoding="utf8")
-    ux_hdr  = ((_paths.find_file("ux_toast_bus.h")) if (_paths.find_file("ux_toast_bus.h")).is_file() else (_paths.find_file("ux_toast_bus.h"))).read_text(encoding="utf8")
+    src_txt = _src_file("xpan_stills_block.c").read_text(encoding="utf8")
+    ux_hdr  = _src_file("ux_toast_bus.h").read_text(encoding="utf8")
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        peer_hdr_p = (_paths.find_file("wave24_frontier_peer.h")) if (_paths.find_file("wave24_frontier_peer.h")).is_file() else (_paths.find_file("wave24_frontier_peer.h"))
+        peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
@@ -1235,9 +1260,9 @@ def build_and_deploy_xpan_stills():
     doc = {
         "design": PB_DESIGN,
         "build": "a7c2_201",
-        "wave": "30",
+        "wave": "31",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "XPAN Stills + Wave 30 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Ghost & Spot IRE, Live Film FX, Astro & Slate Peer Hooks)",
+        "title": "XPAN Stills + Wave 31 Cinema HUD Engine (ARRI 3px REC Tally Frame, Zero-Distraction REC Toast Filter, Master Clean-View, AUDL/VITL/FIZC Peer Compositors)",
         "kind": "pb_block",
         "artifact": "appFw.so + cpapp-b.bin via DMM PCIe DMA, RAM only (0 NVRAM writes)",
         "companion_cp_design": CP_DESIGN,
@@ -1341,6 +1366,9 @@ peer_headers = sorted(
     + list(HELPER.glob("expected_mp_*.h"))
     + list(UX_BUILD_DIR.rglob("expected_*.h"))
     + ([] if not (MOD_ROOT / "wave26_film_fx_live").is_dir() else list((MOD_ROOT / "wave26_film_fx_live").rglob("expected_*.h")))
+    + ([] if not (MOD_ROOT / "wave31_pro_audio").is_dir() else list((MOD_ROOT / "wave31_pro_audio").rglob("expected_*.h")))
+    + ([] if not (MOD_ROOT / "wave31_cinema_vitals").is_dir() else list((MOD_ROOT / "wave31_cinema_vitals").rglob("expected_*.h")))
+    + ([] if not (MOD_ROOT / "wave31_cine_fiz").is_dir() else list((MOD_ROOT / "wave31_cine_fiz").rglob("expected_*.h")))
 )
 for hp in peer_headers:
     if hp.name in (f"expected_pb_{PB_DESIGN}.h",) or _is_retired_header(hp.name):
@@ -1393,6 +1421,6 @@ for (lv, des), (sha, _) in sorted(pb_shas.items()):
     assert len(done) == 36
     print(f"  c2_level_run --selftest Level {lv} ({des}): {len(done)}/36 PASS!")
 
-print("\n=== STAGED SHA-256 PINS (xpan_stills_c2_v1 Wave 25) ===")
+print("\n=== STAGED SHA-256 PINS (xpan_stills_c2_v1 Wave 31) ===")
 for (lv, des), (sha, sz) in pb_shas.items():
     print(f'    ({lv}, "{des}"): "{sha}",  # {sz:,} B')

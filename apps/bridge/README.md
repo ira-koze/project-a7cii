@@ -1,66 +1,53 @@
-# Sony a7C II Local Wi-Fi USB Bridge (`v3.0.0` · `apps/bridge/`)
+# Sony a7C II Wireless Director's Remote & USB Bridge (`v3.1.0` · `apps/bridge/`)
 
-A lightweight, pure-stdlib Python HTTP+JSON + Server-Sent Events (SSE) bridge (`BRIDGE_VERSION = "3.0.0"`, full `v30.0` schema parity with 37 modular toggles incl. Continuity Ghost / Spot IRE `G02 #15`, 14-Bit RAW Stack NR + CinemaDNG 1.4, 2-Group 28-Tool Cinema Lab, Proven `911 ms` Wake-Heal & Universal Lab Wake-Heal, `--lab-allfps`, `--lab-ff60p-2f`, `--lab-og1080-120p`, `--imola-master`, relocated `--bt-mic`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--af-spot`, Silicon Lab modes, and **100% Volatile RAM SD Session Auto-Restore** via `--auto-restore` / `--watch-auto-restore`) that lets the native **iOS / iPadOS SwiftUI Companion App** ([`apps/ios-companion/`](../ios-companion/)) safely control [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) on a host physically connected to the camera via USB-C:
-- **macOS** laptop
-- **Windows** laptop
-- **$15 Pocket Raspberry Pi Zero 2 W** powered by a tiny USB-C power bank in your camera bag (connected to your iPhone's Personal Hotspot!)
+Zero-install, zero-CDN, pure Python 3.10+ stdlib HTTP+JSON + SSE USB Bridge & Mobile-First **Wireless Director's Remote Web UI** (`BRIDGE_VERSION = "3.1.0"`, Suite `v31.0` parity) for the Sony **ILCE-7CM2 (a7C II, Ver. 2.01)**.
+
+Control your camera over Wi-Fi from **any iPhone, iPad, or Android browser** — no App Store install, no native app build, and zero external CDNs — or pair with the native SwiftUI companion app ([`apps/ios-companion/`](../ios-companion/)).
+
+- **Tab 1 · `Apply`:** Live USB status (`ILCE-7CM2 · Ver. 2.01`), 1-tap `v31.0` presets (`Cinema Flagship`, `Menus & Film Tools`, `All-FPS Open Gate`, `6K 30p CinemaScope`, `JP/KR/CN → English`), live **Auto-Restore Watch** toggle (`--watch-auto-restore`), `Offline Check`, `Apply`, `Read Telemetry`, and collapsible live SSE log drawer.
+- **Tab 2 · `Live`:** Wireless `640×480` read-only camera viewfinder grabber (`Grab Frame`, `Auto-Poll 1s / 2s`, `Save PNG`, and `1.0× / 1.33× / 1.6×` anamorphic preview aspect).
+- **Tab 3 · `LUTs`:** 1-tap wireless push for all **11 Spectral Cinema LUTs** or any uploaded `17³`/`33³` `.cube` file (`<= 2 MB`) from iPhone/iPad Files into volatile camera RAM slots `1..16` (`0` flash writes).
+- **Tab 4 · `Slate & Vitals`:** Compact Digital Slate (`Roll`, `Scene`, `Take`, `Lens`), sanitized `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` telemetry readout (Sensor `°C`, Battery `V`, SD remaining min, Thermal Shield state, `0` PII), and 1-tap `Safe Put-Back`.
+
+---
+
+## 3-Step $15 Raspberry Pi Zero 2 W Pocket Dongle & Wireless Remote Setup
+
+Tape a $15 **Raspberry Pi Zero 2 W** (powered by a compact USB-C battery or D-Tap USB regulator) straight to your camera cage for a zero-solder **4-second Battery-Swap Auto-Restore Dongle + Wi-Fi Director's Remote** — zero terminal on set:
+
+1. **Prepare the Pi (one time):**
+   Flash **Raspberry Pi OS Lite (64-bit)**, join your phone's Personal Hotspot (or set Wi-Fi AP mode), and copy your locally built `sony-a7cii-feature-research` & `helper_c2/` workspace onto `/opt/sony-a7cii-feature-research`.
+2. **Run the Zero-Solder One-Command Installer:**
+   ```bash
+   sudo bash /opt/sony-a7cii-feature-research/apps/bridge/install_pi_dongle.sh \
+     --dir /opt/sony-a7cii-feature-research --port 8742
+   ```
+   This installs `libusb-1.0-0` + `python3-usb`, generates a persistent 32-byte cryptographically random pairing token at `/etc/a7cii-bridge/token` (`chmod 600`), installs [`a7cii-pocket-dongle.service`](a7cii-pocket-dongle.service) (`bridge_server.py --watch-auto-restore --bind 0.0.0.0 --token-file /etc/a7cii-bridge/token`), and enables automatic headless boot. *(Pass `--dry-run` to preview actions or `--rotate-token` to rotate the pairing token anytime.)*
+3. **Open the Wireless Remote on iPhone, iPad, or Android:**
+   Plug the Pi's USB-OTG data port into the a7C II (`USB Connection = Mass Storage`), open **`http://<pi-ip>:8742/remote`** in Safari or Chrome, and paste your pairing token (`sudo cat /etc/a7cii-bridge/token`) into the 1-step Pairing Gate. *(No app install, `0` NAND writes, `0` NVRAM writes — pull camera battery for 10 s anytime to return to 100% factory stock.)*
+
+---
+
+## Local Laptop Usage
+
+```bash
+# Localhost only (frictionless auto-unlock on http://127.0.0.1:8742/remote)
+python -B apps/bridge/bridge_server.py
+
+# Share over trusted local Wi-Fi / hotspot (--bind 0.0.0.0 or --lan)
+python -B apps/bridge/bridge_server.py --bind 0.0.0.0 --port 8742
+```
+
+Pass `--sd-root <mounted-sd>` or `--vitals-dir <path>` to read live `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` logs and mirror slate/profile JSON to `/PRIVATE/CINEMALAB/`.
 
 ---
 
 ## Security Model
 
-1. **Localhost by Default:** Binds strictly to `127.0.0.1:8742`. Network exposure requires passing `--lan` explicitly (use ONLY on a private hotspot or trusted local Wi-Fi — never expose to the public internet).
-2. **Per-Session 256-bit Bearer Token:** Every `/api/*` request requires `Authorization: Bearer <token>`, compared using constant-time `hmac.compare_digest`. Tokens are never passed in URL query strings.
-3. **Strict Flag Allowlist (Zero Shell Injection):** Requests are validated against [`loader_model.py`](../desktop/loader_model.py) (`plan_from_dict` + `build_cli_args`). Unknown fields, shell metacharacters, invalid modes, and non-64-hex `--clear-result` values are rejected with `400 Bad Request`. Subprocesses always run with `shell=False`.
-4. **Body Guard & Single-Job Lock:** Rejects payloads over 16 KiB (`413 Payload Too Large`) and refuses overlapping USB runs (`409 Conflict`).
-
----
-
-## Running the Bridge
-
-### Local Testing (Loopback Only)
-```bash
-python3 -B apps/bridge/bridge_server.py
-```
-
-### Field / Hotspot Mode (iPhone or iPad Pairing)
-```bash
-# macOS / Linux (use sudo if live USB apply needs libusb kernel driver detach)
-sudo python3 -B apps/bridge/bridge_server.py --lan --port 8742
-
-# Windows PowerShell
-python -B apps/bridge/bridge_server.py --lan --port 8742
-```
-
-On startup, the bridge prints your one-time **Bearer Token** and **`a7cii-bridge://`** pairing URI:
-```text
-Bearer Token : <random-session-token>
-Pairing URI  : a7cii-bridge://192.168.1.42:8742?token=<random-session-token>
-```
-Paste or scan that URI in the SwiftUI iOS Companion App to connect.
-
----
-
-## Pocket Raspberry Pi Zero 2 W Field Setup (~$15)
-
-1. Flash **Raspberry Pi OS Lite (64-bit)** and install `libusb-1.0-0` + `python3` + `pyusb`.
-2. Configure the Pi's Wi-Fi (`nmcli` / `wpa_supplicant`) to auto-join your **iPhone Personal Hotspot**.
-3. Place your offline-built local `sony-a7cii-feature-research` & `helper_c2/` workspace on the Pi SD card and create `/etc/systemd/system/a7cii-bridge.service`:
-   ```ini
-   [Unit]
-   Description=Sony a7C II Local USB Bridge
-   After=network-online.target
-
-   [Service]
-   Type=simple
-   WorkingDirectory=/opt/sony-a7cii-feature-research
-   ExecStart=/usr/bin/python3 -B /opt/sony-a7cii-feature-research/apps/bridge/bridge_server.py --lan --port 8742 --auto-restore --auto-restore-cooldown 60
-   Restart=on-failure
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-4. Plug the Pi's USB-OTG data port into the a7C II, turn on your iPhone Personal Hotspot, open the iOS Companion App, and apply your Open Gate / Cinema Suite in ~20 seconds from anywhere!
+1. **Loopback by Default (`127.0.0.1`):** Network access requires explicit `--bind 0.0.0.0` or `--lan` (use ONLY on a private hotspot or trusted local Wi-Fi — never expose to the public internet).
+2. **256-Bit Per-Session Token + Zero URL Token Leakage:** Every `/api/*` endpoint requires `Authorization: Bearer <token>` or `X-Bridge-Token: <token>`, verified with constant-time `hmac.compare_digest`. On LAN binds, the token is NEVER embedded in HTML and NEVER passed in query strings; the browser Pairing Gate stores it strictly in `sessionStorage` and streams SSE via authenticated `fetch()`. Failed LAN auth attempts trigger per-IP rate limiting (`429 Too Many Requests` + `Retry-After`).
+3. **Strict Static Isolation & Security Headers:** `/static/*` rejects `..`, encoded traversal (`%2e%2e`, `%2f`, `%5c`), disallowed extensions, and symlinks (`403 Forbidden`). All responses enforce strict zero-CDN `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+4. **Strict Flag Allowlist & Single-Job Mutex:** Subprocesses always run with `shell=False` and strictly validated allowlisted flags (`v31.0` synced: `--lab-allfps`, `--lab-6k30p-scope`, `--unlock-lang`, `--force-english`, `--no-pro-audio`, `--no-cinema-vitals`, `--no-cine-fiz`, `--no-session-snap`). Standard API requests are capped at `16 KiB`, `.cube` uploads at `2 MiB` (`413 Payload Too Large`), and overlapping USB jobs return `409 Conflict`.
 
 ---
 
@@ -68,18 +55,29 @@ Paste or scan that URI in the SwiftUI iOS Companion App to connect.
 
 | Method & Path | Auth | Purpose |
 | --- | :---: | --- |
-| `GET /health` | None | Minimal liveness check (`{"ok": true, "bridge_version": "..."}`) |
-| `GET /api/status` | Bearer | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
-| `GET /api/modes` | Bearer | Full `v30.0` mode & 37-module catalog from `loader_model.py` |
-| `GET /api/auto-restore` | Bearer | Auto-restore watcher status (`enabled`, `state`, `cooldown_remaining_sec`, `volatile_ram_only: true`, `nand_writes: 0`) |
-| `POST /api/auto-restore` | Bearer | Live toggle (`{"enabled": true|false, "cooldown_sec": 60}`) without restarting bridge |
-| `GET /api/profile` | Bearer | Load & return SHA-256-verified volatile RAM `PROFILE.JSON` (`404` if none saved) |
-| `POST /api/profile` | Bearer | Validate & atomically save `PROFILE.JSON` to host store (and SD `/PRIVATE/CINEMALAB/PROFILE.JSON` if `--sd-root` mounted) |
-| `POST /api/plan` | Bearer | Validate-only preview (no job): `valid`, `wake_heal_active`, `cli_args`, `total_steps`, non-fatal `warnings` (`200` or `400`) |
-| `POST /api/jobs` | Bearer | Validate plan & launch `selftest` or `go` (`202 Accepted` or `400`/`409`) |
-| `GET /api/jobs/<id>` | Bearer | Polling snapshot (status, step, total_steps, exit_code, lines, warnings) |
-| `GET /api/jobs/<id>/events` | Bearer | Real-time SSE stream (`event: log`, `event: progress`, `event: done`) |
-| `POST /api/jobs/<id>/cancel` | Bearer | Terminate active subprocess cleanly |
+| `GET /`, `GET /remote` | Public shell | Mobile-first zero-CDN Wireless Director's Remote Web UI (LAN Pairing Gate enforced on non-loopback binds) |
+| `GET /static/*` | Public asset | Strict traversal/symlink-protected `remote.css` and `remote.js` |
+| `GET /health` | None | Minimal liveness check (`ok`, `bridge_version`, `suite_version`) |
+| `GET /api/status` | Token | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
+| `GET /api/modes` | Token | Mode & modular toggle catalog from `loader_model.py` |
+| `GET /api/remote/presets` | Token | Synced `v31.0` curated presets + Wave 31 flag & module catalog |
+| `GET /api/remote/luts` | Token | 11 Spectral Cinema LUTs + HW slot `1..16` metadata |
+| `POST /api/remote/lut-push` | Token | Push stock LUT or uploaded `.cube` (`<= 2 MB`) to RAM slot `1..16` (`shell=False`) |
+| `GET /api/remote/vitals` | Token | Sanitized `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` summary or standby state (`0` PII) |
+| `GET / POST /api/remote/watch` | Token | Read or toggle live Auto-Restore Watch (`--watch-auto-restore`) state |
+| `GET / POST /api/remote/slate` | Token | Read or save Digital Slate (`roll`, `scene`, `take`, `lens`) |
+| `GET /api/remote/screen-grab/latest` | Token | Latest `640×480` PNG viewfinder frame (`image/png`) |
+| `GET /api/remote/screen-grab/meta` | Token | Viewfinder frame dimensions, source & timestamp |
+| `POST /api/remote/screen-grab` | Token | Trigger live USB or offline preview `640×480` grab (`202 Accepted`) |
+| `POST /api/remote/telemetry` | Token | Launch read-only telemetry probe (`202 Accepted`) |
+| `POST /api/remote/putback` | Token | Verify or run Safe Put-Back (`202 Accepted`) |
+| `GET / POST /api/auto-restore` | Token | Legacy iOS Companion auto-restore status / toggle |
+| `GET / POST /api/profile` | Token | Load or save SHA-256-verified volatile RAM `PROFILE.JSON` |
+| `POST /api/plan` | Token | Validate-only dry plan (`v31.0` + `v31.0` flags) |
+| `POST /api/jobs` | Token | Validate & launch `selftest` / `go` / `dry-run` (`202` / `400` / `409`) |
+| `GET /api/jobs/<id>` | Token | Job snapshot (status, step, total_steps, exit_code, lines, warnings) |
+| `GET /api/jobs/<id>/events` | Token | Real-time SSE stream (`event: log`, `event: progress`, `event: done`) |
+| `POST /api/jobs/<id>/cancel` | Token | Terminate active subprocess cleanly |
 
 ---
 

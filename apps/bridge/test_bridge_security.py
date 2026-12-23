@@ -1,0 +1,703 @@
+"""Comprehensive security & functional tests for the Wave 31 Wireless Director's Remote Web UI.
+
+Covers:
+  - GET / and GET /remote strict CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy
+  - Localhost frictionless token injection vs. strict LAN no-token-in-HTML Pairing Gate
+  - Static asset serving & path traversal / encoded traversal / symlink rejection (403)
+  - Token enforcement (Bearer + X-Bridge-Token, zero query-string auth) across all /api/remote/*
+  - Synced v31.0 presets, Wave 31 flags (--lab-allfps, --lab-6k30p-scope, --unlock-lang,
+    --force-english, --no-pro-audio, --no-cinema-vitals, --no-cine-fiz), and conflict rejection
+  - 11 Spectral Cinema LUTs catalog, .cube 2 MB size cap (413), slot 1..16 bounds (400), shell=False
+  - Sanitized VITALS_REPORT.JSON & THERMAL_LOG.CSV readout (0 PII) + clean standby state
+  - Live Auto-Restore Watch toggle, Digital Slate persistence, 640x480 Screen Grab, Telemetry & Put-Back
+  - Strict zero-leak & zero-CDN policy scan across ALL files in apps/bridge/
+
+Run with:
+    python -B -m unittest discover -s apps/bridge -p "test_*.py" -v
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+DESKTOP_DIR = HERE.parent / "desktop"
+for p in (HERE, DESKTOP_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import bridge_server as B  # noqa: E402
+import loader_model as M  # noqa: E402
+
+
+def _make_valid_cube(size: int = 17, title: str = "RemoteTestCube") -> str:
+    lines = [f'TITLE "{title}"', f"LUT_3D_SIZE {size}"]
+    denom = float(size - 1)
+    for b in range(size):
+        for g in range(size):
+            for r in range(size):
+                lines.append(f"{r / denom:.5f} {g / denom:.5f} {b / denom:.5f}")
+    return "\n".join(lines) + "\n"
+
+
+class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+        self.profile_path = self.tmp / "profile.json"
+        self.vitals_dir = self.tmp / "vitals"
+        self.luts_dir = self.tmp / "luts"
+        self.luts_dir.mkdir(parents=True, exist_ok=True)
+        (self.luts_dir / "a7cii_kodak_2383_d65_33.cube").write_text(
+            _make_valid_cube(17, "Kodak2383D65"), encoding="utf-8"
+        )
+
+        self.suite_calls: list[list[str]] = []
+        self.lut_calls: list[tuple[list[str], int]] = []
+        self.grab_calls: list[bool] = []
+
+        def stub_suite_runner(cli_args: list[str], job: B.JobState) -> int:
+            self.suite_calls.append(cli_args)
+            job.emit_line(f"Step 1 of 1: Executed {' '.join(cli_args)}")
+            job.emit_line("ALL 1 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
+            return 0
+
+        def stub_lut_runner(cli_args: list[str], cube_text: str, job: B.JobState) -> int:
+            self.lut_calls.append((cli_args, len(cube_text)))
+            job.emit_line("Step 1 of 1: Stamped 48,128 B IPSX volatile RAM MLUT (0 flash writes).")
+            return 0
+
+        def stub_grab_runner(live: bool, job: B.JobState) -> tuple[int, bytes | None, str | None]:
+            self.grab_calls.append(live)
+            job.emit_line("Step 1 of 1: Captured 640x480 frame.")
+            return 0, B.render_standby_monitor_png(), ("live_usb_stub" if live else "preview_stub")
+
+        self.local_token = "local-remote-token-abcdef1234567890"
+        self.local_rt = B.BridgeRuntime(
+            token=self.local_token,
+            runner=stub_suite_runner,
+            lut_runner=stub_lut_runner,
+            screen_grab_runner=stub_grab_runner,
+            usb_detector=lambda: (
+                [
+                    M.DetectedCamera(
+                        vid=0x054C,
+                        pid=0x0E8A,
+                        state="mass_storage",
+                        label="Sony a7C II — Mass Storage (054C:0E8A)",
+                        driver="libusb0",
+                        masked_id="USB\\VID_054C&PID_0E8A\\***99",
+                    )
+                ],
+                None,
+            ),
+            lan_enabled=False,
+            profile_path=self.profile_path,
+            luts_dir=self.luts_dir,
+            vitals_dir=self.vitals_dir,
+        )
+        self.local_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=self.local_rt)
+        self.local_port = self.local_srv.server_address[1]
+        self.local_thr = threading.Thread(target=self.local_srv.serve_forever, daemon=True)
+        self.local_thr.start()
+
+        self.lan_token = "lan-remote-token-zyxwvu9876543210"
+        self.lan_rt = B.BridgeRuntime(
+            token=self.lan_token,
+            runner=stub_suite_runner,
+            lut_runner=stub_lut_runner,
+            screen_grab_runner=stub_grab_runner,
+            usb_detector=lambda: ([], None),
+            lan_enabled=True,
+            profile_path=self.tmp / "lan_profile.json",
+            luts_dir=self.luts_dir,
+            vitals_dir=self.vitals_dir,
+            auth_fail_max=50,
+        )
+        self.lan_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=self.lan_rt)
+        self.lan_port = self.lan_srv.server_address[1]
+        self.lan_thr = threading.Thread(target=self.lan_srv.serve_forever, daemon=True)
+        self.lan_thr.start()
+
+    def tearDown(self) -> None:
+        for rt, srv, thr in (
+            (self.local_rt, self.local_srv, self.local_thr),
+            (self.lan_rt, self.lan_srv, self.lan_thr),
+        ):
+            rt.stop_auto_restore_loop()
+            srv.shutdown()
+            srv.server_close()
+            thr.join(timeout=2)
+        self._tmpdir.cleanup()
+
+    def _raw_req(
+        self,
+        port: int,
+        method: str,
+        path: str,
+        body: bytes | dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            hdrs = dict(headers or {})
+            payload: bytes | None = None
+            if isinstance(body, dict):
+                payload = json.dumps(body).encode("utf-8")
+                hdrs.setdefault("Content-Type", "application/json")
+            elif isinstance(body, bytes):
+                payload = body
+                hdrs.setdefault("Content-Type", "application/json")
+            conn.request(method, path, body=payload, headers=hdrs)
+            resp = conn.getresponse()
+            raw = resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            return resp.status, resp_headers, raw
+        finally:
+            conn.close()
+
+    def _wait_job(self, port: int, token: str, job_id: str) -> dict:
+        for _ in range(120):
+            st, _, raw = self._raw_req(
+                port,
+                "GET",
+                f"/api/jobs/{job_id}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if st == 200:
+                snap = json.loads(raw.decode("utf-8"))
+                if snap["status"] != "running":
+                    return snap
+            time.sleep(0.01)
+        self.fail(f"Job {job_id} did not finish in time")
+
+    def test_remote_html_headers_csp_and_lan_token_isolation(self) -> None:
+        for route in ("/", "/remote"):
+            # Localhost loopback mode: serves strict headers & frictionless session token
+            st, hdrs, raw = self._raw_req(self.local_port, "GET", route)
+            self.assertEqual(st, 200, msg=route)
+            self.assertIn("text/html", hdrs.get("content-type", ""))
+            self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+            self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+            self.assertEqual(hdrs.get("referrer-policy"), "no-referrer")
+            self.assertEqual(hdrs.get("cache-control"), "no-store")
+            csp = hdrs.get("content-security-policy", "")
+            self.assertIn("default-src 'self'", csp)
+            self.assertIn("script-src 'self'", csp)
+            self.assertIn("style-src 'self'", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertNotIn("unsafe-inline", csp)
+
+            html = raw.decode("utf-8")
+            self.assertEqual(len(re.findall(r"<h1\b", html)), 1)
+            self.assertIn(f'content="{self.local_token}"', html)
+            self.assertIn('name="bridge-lan-mode" content="false"', html)
+            self.assertNotIn("https://", html)
+            self.assertNotIn("http://", html)
+            self.assertNotIn("style=", html)
+            for tab_text in ("Apply", "Live", "LUTs", "Slate &amp; Vitals"):
+                self.assertIn(tab_text, html)
+
+            # LAN mode (--bind 0.0.0.0 / --lan): NEVER embed session token in HTML!
+            st_lan, hdrs_lan, raw_lan = self._raw_req(self.lan_port, "GET", route)
+            self.assertEqual(st_lan, 200, msg=f"LAN {route}")
+            self.assertEqual(hdrs_lan.get("x-frame-options"), "DENY")
+            self.assertEqual(hdrs_lan.get("x-content-type-options"), "nosniff")
+            html_lan = raw_lan.decode("utf-8")
+            self.assertNotIn(self.lan_token, html_lan)
+            self.assertIn('name="bridge-session-token" content=""', html_lan)
+            self.assertIn('name="bridge-lan-mode" content="true"', html_lan)
+
+    def test_static_assets_and_traversal_symlink_rejection(self) -> None:
+        for asset, expected_ct in (
+            ("/static/remote.css", "text/css"),
+            ("/static/remote.js", "application/javascript"),
+        ):
+            st, hdrs, raw = self._raw_req(self.lan_port, "GET", asset)
+            self.assertEqual(st, 200, msg=asset)
+            self.assertIn(expected_ct, hdrs.get("content-type", ""))
+            self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+            self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+            self.assertIn("default-src 'self'", hdrs.get("content-security-policy", ""))
+            self.assertGreater(len(raw), 100)
+
+        # Path traversal & disallowed file probes MUST be rejected with 403
+        traversal_paths = (
+            "/static/../bridge_server.py",
+            "/static/..%2fbridge_server.py",
+            "/static/%2e%2e/bridge_server.py",
+            "/static/%2e%2e%2fbridge_server.py",
+            "/static/%2E%2E%5Cbridge_server.py",
+            "/static/..%5cbridge_server.py",
+            "/static/.env",
+            "/static/nested/remote.js",
+            "/static/bridge_server.py",
+            "/static/remote.html",
+        )
+        for bad_path in traversal_paths:
+            st, _, raw = self._raw_req(self.lan_port, "GET", bad_path)
+            self.assertEqual(st, 403, msg=f"Expected 403 for {bad_path}, got {st}")
+            self.assertNotIn(b"BridgeRuntime", raw)
+            self.assertNotIn(self.lan_token.encode("utf-8"), raw)
+
+        # Missing benign CSS asset returns 404 (not 500)
+        st_404, _, _ = self._raw_req(self.lan_port, "GET", "/static/nonexistent.css")
+        self.assertEqual(st_404, 404)
+
+        # Symlink rejection inside static_dir (tests real OS symlink if permitted, else patched is_symlink)
+        iso_static = self.tmp / "iso_static"
+        iso_static.mkdir()
+        shutil.copy2(B.STATIC_DIR / "remote.css", iso_static / "remote.css")
+        secret_file = self.tmp / "host_secret.txt"
+        secret_file.write_text("TOP_SECRET_OUTSIDE_STATIC", encoding="utf-8")
+
+        sym_rt = B.BridgeRuntime(token="sym-tok-123", static_dir=iso_static, lan_enabled=True)
+        sym_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=sym_rt)
+        sym_port = sym_srv.server_address[1]
+        sym_thr = threading.Thread(target=sym_srv.serve_forever, daemon=True)
+        sym_thr.start()
+        try:
+            link_path = iso_static / "escape.css"
+            created_real_symlink = False
+            try:
+                os.symlink(secret_file, link_path)
+                created_real_symlink = True
+            except OSError:
+                created_real_symlink = False
+
+            if created_real_symlink:
+                st_sym, _, raw_sym = self._raw_req(sym_port, "GET", "/static/escape.css")
+                self.assertEqual(st_sym, 403)
+                self.assertNotIn(b"TOP_SECRET_OUTSIDE_STATIC", raw_sym)
+            else:
+                # Windows without SeCreateSymbolicLinkPrivilege: verify symlink guard directly
+                with mock.patch.object(Path, "is_symlink", return_value=True):
+                    st_sym, _, raw_sym = self._raw_req(sym_port, "GET", "/static/remote.css")
+                    self.assertEqual(st_sym, 403)
+                    self.assertNotIn(b":root", raw_sym)
+        finally:
+            sym_srv.shutdown()
+            sym_srv.server_close()
+            sym_thr.join(timeout=2)
+
+    def test_lan_token_auth_bearer_and_x_bridge_token_and_no_query_auth(self) -> None:
+        endpoints = (
+            ("GET", "/api/remote/presets", None),
+            ("GET", "/api/remote/luts", None),
+            ("POST", "/api/remote/lut-push", {"lut_id": "kodak_2383_d65", "slot": 1}),
+            ("GET", "/api/remote/vitals", None),
+            ("GET", "/api/remote/watch", None),
+            ("POST", "/api/remote/watch", {"enabled": False}),
+            ("GET", "/api/remote/slate", None),
+            ("POST", "/api/remote/slate", {"roll": "A002", "scene": "03", "take": "01", "lens": "50mm"}),
+            ("GET", "/api/remote/screen-grab/latest", None),
+            ("GET", "/api/remote/screen-grab/meta", None),
+            ("POST", "/api/remote/screen-grab", {"live": False}),
+            ("POST", "/api/remote/telemetry", {"pal": False, "live": False}),
+            ("POST", "/api/remote/putback", {"mode": "multi", "pal": False, "live": False}),
+        )
+        for method, path, body in endpoints:
+            # 1. No token -> 401
+            st_no, _, _ = self._raw_req(self.lan_port, method, path, body=body)
+            self.assertEqual(st_no, 401, msg=f"LAN no token on {method} {path}")
+
+            # 2. Query-string token smuggle MUST be rejected (401)
+            st_qs, _, _ = self._raw_req(self.lan_port, method, f"{path}?token={self.lan_token}", body=body)
+            self.assertEqual(st_qs, 401, msg=f"Query token must fail on {method} {path}")
+
+            # 3. Valid X-Bridge-Token succeeds (200 or 202)
+            st_x, _, raw_x = self._raw_req(
+                self.lan_port,
+                method,
+                path,
+                body=body,
+                headers={"X-Bridge-Token": self.lan_token},
+            )
+            self.assertIn(st_x, (200, 202), msg=f"X-Bridge-Token failed on {method} {path}: {st_x} {raw_x!r}")
+            if st_x == 202:
+                self._wait_job(self.lan_port, self.lan_token, json.loads(raw_x.decode("utf-8"))["job_id"])
+
+            # 4. Valid Authorization: Bearer succeeds (200 or 202)
+            st_b, _, raw_b = self._raw_req(
+                self.lan_port,
+                method,
+                path,
+                body=body,
+                headers={"Authorization": f"Bearer {self.lan_token}"},
+            )
+            self.assertIn(st_b, (200, 202), msg=f"Bearer failed on {method} {path}: {st_b} {raw_b!r}")
+            if st_b == 202:
+                self._wait_job(self.lan_port, self.lan_token, json.loads(raw_b.decode("utf-8"))["job_id"])
+
+    def test_v31_presets_sync_and_plan_validation(self) -> None:
+        st, _, raw = self._raw_req(
+            self.local_port,
+            "GET",
+            "/api/remote/presets",
+            headers={"Authorization": f"Bearer {self.local_token}"},
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(data["bridge_version"], "3.1.0")
+        self.assertEqual(data["suite_version"], "31.0")
+        preset_ids = [p["id"] for p in data["presets"]]
+        self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
+        for flag in (
+            "--lab-allfps",
+            "--lab-6k30p-scope",
+            "--unlock-lang",
+            "--force-english",
+            "--no-pro-audio",
+            "--no-cinema-vitals",
+            "--no-cine-fiz",
+            "--no-session-snap",
+        ):
+            self.assertIn(flag, data["supported_flags"])
+
+        # Wave 31 --lab-6k30p-scope plan + Lab Wake-Heal
+        st_6k, _, raw_6k = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/plan",
+            body={"mode": "menus-only", "lab_6k30p_scope": True, "action": "go"},
+            headers={"Authorization": f"Bearer {self.local_token}"},
+        )
+        self.assertEqual(st_6k, 200)
+        p6k = json.loads(raw_6k.decode("utf-8"))
+        self.assertTrue(p6k["valid"])
+        self.assertTrue(p6k["wake_heal_active"])
+        self.assertEqual(p6k["total_steps"], 52)
+        self.assertIn("--lab-6k30p-scope", p6k["cli_args"])
+
+        # Wave 31 --lab-6k30p-scope with wake_heal=False emits --no-wake-heal (51 steps)
+        st_6k_off, _, raw_6k_off = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/plan",
+            body={"mode": "menus-only", "lab_6k30p_scope": True, "wake_heal": False, "action": "go"},
+            headers={"Authorization": f"Bearer {self.local_token}"},
+        )
+        self.assertEqual(st_6k_off, 200)
+        p6k_off = json.loads(raw_6k_off.decode("utf-8"))
+        self.assertFalse(p6k_off["wake_heal_active"])
+        self.assertEqual(p6k_off["total_steps"], 51)
+        self.assertIn("--no-wake-heal", p6k_off["cli_args"])
+
+        # Wave 31 language unlock + Wave 31 modular disables
+        st_lang, _, raw_lang = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/plan",
+            body={
+                "mode": "multi",
+                "lab_ff60p_2f": True,
+                "unlock_lang": True,
+                "disabled_modules": ["pro_audio_lab", "cinema_vitals", "cine_fiz", "session_snap"],
+                "action": "selftest",
+            },
+            headers={"Authorization": f"Bearer {self.local_token}"},
+        )
+        self.assertEqual(st_lang, 200)
+        plang = json.loads(raw_lang.decode("utf-8"))
+        for expected_flag in ("--unlock-lang", "--no-pro-audio", "--no-cinema-vitals", "--no-cine-fiz", "--no-session-snap"):
+            self.assertIn(expected_flag, plang["cli_args"])
+
+        # Wave 31 conflicts MUST return 400
+        for bad_plan in (
+            {"mode": "multi", "unlock_lang": True, "force_english": True},
+            {"mode": "shutter-only", "force_english": True},
+            {"mode": "multi", "lab_6k30p_scope": True},
+            {"mode": "menus-only", "pal": True, "lab_6k30p_scope": True},
+            {"mode": "menus-only", "lab_6k30p_scope": True, "lab_allfps": True},
+            {"mode": "menus-only", "lab_6k30p_scope": "yes"},
+        ):
+            st_bad, _, _ = self._raw_req(
+                self.local_port,
+                "POST",
+                "/api/plan",
+                body=bad_plan,
+                headers={"Authorization": f"Bearer {self.local_token}"},
+            )
+            self.assertEqual(st_bad, 400, msg=f"Expected 400 for {bad_plan!r}")
+
+    def test_lut_catalog_upload_bounds_and_slot_validation(self) -> None:
+        auth = {"Authorization": f"Bearer {self.local_token}"}
+        st, _, raw = self._raw_req(self.local_port, "GET", "/api/remote/luts", headers=auth)
+        self.assertEqual(st, 200)
+        cat = json.loads(raw.decode("utf-8"))
+        self.assertEqual(cat["spectral_count"], 11)
+        self.assertEqual(len(cat["luts"]), 11)
+        self.assertEqual(cat["slots"], list(range(1, 17)))
+        self.assertEqual(cat["max_upload_bytes"], 2 * 1024 * 1024)
+
+        valid_cube = _make_valid_cube(17, "DirectorLook")
+
+        # Invalid slots rejected (400)
+        for bad_slot in (0, 17, -1, "1", True, 1.5, None):
+            st_s, _, _ = self._raw_req(
+                self.local_port,
+                "POST",
+                "/api/remote/lut-push",
+                body={"cube_text": valid_cube, "slot": bad_slot},
+                headers=auth,
+            )
+            self.assertEqual(st_s, 400, msg=f"Expected 400 for slot={bad_slot!r}")
+
+        # Oversized .cube upload (> 2 MiB) MUST return 413 Payload Too Large
+        oversized = b'{"slot":1,"cube_text":"' + (b"0" * (B.MAX_LUT_BODY_BYTES + 256)) + b'"}'
+        st_413, _, _ = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/remote/lut-push",
+            body=oversized,
+            headers=auth,
+        )
+        self.assertEqual(st_413, 413)
+
+        # Malformed .cube content rejected (400)
+        for bad_cube in (
+            "LUT_3D_SIZE 65\n0 0 0\n",
+            "LUT_3D_SIZE 17\n0.0 0.0 0.0\n",
+            "LUT_3D_SIZE 17\n\x00\n",
+            "not a cube at all",
+        ):
+            st_bc, _, _ = self._raw_req(
+                self.local_port,
+                "POST",
+                "/api/remote/lut-push",
+                body={"cube_text": bad_cube, "slot": 2},
+                headers=auth,
+            )
+            self.assertEqual(st_bc, 400)
+
+        # Valid custom .cube upload to boundary slots 1 and 16 succeeds
+        for slot_num in (1, 16):
+            st_ok, _, raw_ok = self._raw_req(
+                self.local_port,
+                "POST",
+                "/api/remote/lut-push",
+                body={"cube_text": valid_cube, "filename": "../../evil/look.cube", "slot": slot_num},
+                headers=auth,
+            )
+            self.assertEqual(st_ok, 202)
+            snap = self._wait_job(self.local_port, self.local_token, json.loads(raw_ok.decode("utf-8"))["job_id"])
+            self.assertEqual(snap["status"], "succeeded")
+            # Filename sanitized to basename only (zero path traversal)
+            self.assertIn("look.cube", snap["cli_args"])
+            self.assertNotIn("../../evil/look.cube", snap["cli_args"])
+            self.assertIn(str(slot_num), snap["cli_args"])
+
+    def test_vitals_standby_and_pii_redacted_readout(self) -> None:
+        auth = {"Authorization": f"Bearer {self.local_token}"}
+
+        # 1. Standby state when directory does not exist yet
+        st0, _, raw0 = self._raw_req(self.local_port, "GET", "/api/remote/vitals", headers=auth)
+        self.assertEqual(st0, 200)
+        v0 = json.loads(raw0.decode("utf-8"))
+        self.assertEqual(v0["status"], "standby")
+        self.assertFalse(v0["available"])
+        self.assertTrue(v0["privacy_redacted"])
+
+        # 2. Populated VITALS_REPORT.JSON + THERMAL_LOG.CSV with injected PII fields stripped
+        self.vitals_dir.mkdir(parents=True, exist_ok=True)
+        (self.vitals_dir / "VITALS_REPORT.JSON").write_text(
+            json.dumps({
+                "schema": "a7cii.vitals.v1",
+                "camera": "ILCE-7CM2",
+                "firmware": "2.01",
+                "samples": 20,
+                "duration_s": 190,
+                "peak_temp_c": 52.4,
+                "min_temp_c": 38.2,
+                "avg_temp_c": 45.3,
+                "shield_engage_c": 48.0,
+                "shield_release_c": 45.0,
+                "shield_triggers": 1,
+                "shield_active": False,
+                "batt_end_mv": 7840,
+                "batt_pct": 74,
+                "sd_free_mb": 589370,
+                "est_rec_min": 412,
+                "serial": "SENSITIVE_CAMERA_SERIAL_XYZ",
+                "host_path": "/private/secret/path",
+            }),
+            encoding="utf-8",
+        )
+        (self.vitals_dir / "THERMAL_LOG.CSV").write_text(
+            "elapsed_s,temp_c,trend_dc_min,batt_mv,batt_pct,sd_free_mb,est_rec_min,roll_deg10,pitch_deg10,shield_active\n"
+            "0,38.2,0,7840,74,589370,412,2,-4,0\n"
+            "80,48.3,76,7840,74,589370,412,2,-4,1\n"
+            "190,42.8,-26,7840,74,589370,412,2,-4,0\n",
+            encoding="utf-8",
+        )
+
+        st1, _, raw1 = self._raw_req(self.local_port, "GET", "/api/remote/vitals", headers=auth)
+        self.assertEqual(st1, 200)
+        text1 = raw1.decode("utf-8")
+        self.assertNotIn("SENSITIVE_CAMERA_SERIAL_XYZ", text1)
+        self.assertNotIn("/private/secret/path", text1)
+        v1 = json.loads(text1)
+        self.assertEqual(v1["status"], "ok")
+        self.assertTrue(v1["available"])
+        self.assertEqual(v1["summary"]["current_temp_c"], 42.8)
+        self.assertEqual(v1["summary"]["peak_temp_c"], 52.4)
+        self.assertEqual(v1["summary"]["batt_v"], 7.84)
+        self.assertEqual(v1["summary"]["est_rec_min"], 412)
+        self.assertEqual(v1["summary"]["shield_triggers"], 1)
+        self.assertEqual(len(v1["history"]), 3)
+
+    def test_watch_slate_screen_grab_and_putback(self) -> None:
+        auth = {"Authorization": f"Bearer {self.local_token}"}
+
+        # Watch toggle ON then OFF
+        st_w, _, raw_w = self._raw_req(
+            self.local_port, "POST", "/api/remote/watch", body={"enabled": True, "cooldown_sec": 45}, headers=auth
+        )
+        self.assertEqual(st_w, 200)
+        w = json.loads(raw_w.decode("utf-8"))
+        self.assertTrue(w["enabled"])
+        self.assertTrue(w["watching"])
+        self.assertEqual(w["nand_writes"], 0)
+
+        st_w2, _, raw_w2 = self._raw_req(
+            self.local_port, "POST", "/api/remote/watch", body={"enabled": False}, headers=auth
+        )
+        self.assertEqual(st_w2, 200)
+        self.assertFalse(json.loads(raw_w2.decode("utf-8"))["enabled"])
+
+        # Digital Slate sanitization & persistence
+        st_sl, _, raw_sl = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/remote/slate",
+            body={"roll": "B004", "scene": "12A", "take": "07", "lens": "<script>35mm</script>"},
+            headers=auth,
+        )
+        self.assertEqual(st_sl, 200)
+        sl = json.loads(raw_sl.decode("utf-8"))["slate"]
+        self.assertEqual(sl["roll"], "B004")
+        self.assertNotIn("<", sl["lens"])
+        self.assertNotIn(">", sl["lens"])
+
+        # Screen Grab PNG header & exact 640x480 IHDR dimensions
+        st_png, hdrs_png, png_bytes = self._raw_req(
+            self.local_port, "GET", "/api/remote/screen-grab/latest", headers=auth
+        )
+        self.assertEqual(st_png, 200)
+        self.assertEqual(hdrs_png.get("content-type"), "image/png")
+        self.assertEqual(png_bytes[:8], b"\x89PNG\r\n\x1a\n")
+        w_px, h_px = struct.unpack(">II", png_bytes[16:24])
+        self.assertEqual((w_px, h_px), (640, 480))
+
+        # Put-Back & Telemetry reject smuggled fields and emit strict allowlisted argv
+        st_pb_bad, _, _ = self._raw_req(
+            self.local_port, "POST", "/api/remote/putback", body={"mode": "multi; rm -rf /"}, headers=auth
+        )
+        self.assertEqual(st_pb_bad, 400)
+
+        st_pb, _, raw_pb = self._raw_req(
+            self.local_port, "POST", "/api/remote/putback", body={"mode": "multi", "live": False}, headers=auth
+        )
+        self.assertEqual(st_pb, 202)
+        snap_pb = self._wait_job(self.local_port, self.local_token, json.loads(raw_pb.decode("utf-8"))["job_id"])
+        self.assertEqual(snap_pb["status"], "succeeded")
+        self.assertEqual(self.suite_calls[-1], ["--mode", "multi", "--putback", "--selftest"])
+
+    def test_token_file_and_pi_dongle_artifacts(self) -> None:
+        good_tok = "AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz-1234"
+        tok_file = self.tmp / "bridge_token"
+        tok_file.write_text(good_tok + "\n", encoding="utf-8")
+        self.assertEqual(B.load_token_file(tok_file), good_tok)
+
+        # Weak short token and invalid whitespace token MUST fail
+        short_file = self.tmp / "short_token"
+        short_file.write_text("too-short\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            B.load_token_file(short_file)
+
+        bad_ws = self.tmp / "ws_token"
+        bad_ws.write_text("a" * 20 + " " + "b" * 20 + "\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            B.load_token_file(bad_ws)
+
+        with self.assertRaises(ValueError):
+            B.load_token_file(self.tmp / "missing_token_file")
+
+        with mock.patch.object(Path, "is_symlink", return_value=True):
+            with self.assertRaises(ValueError):
+                B.load_token_file(tok_file)
+
+        # Verify zero-solder Pi Zero 2 W dongle installer & systemd service template
+        installer = HERE / "install_pi_dongle.sh"
+        service = HERE / "a7cii-pocket-dongle.service"
+        self.assertTrue(installer.is_file())
+        self.assertTrue(service.is_file())
+
+        inst_bytes = installer.read_bytes()
+        svc_bytes = service.read_bytes()
+        self.assertNotIn(b"\r\n", inst_bytes, msg="install_pi_dongle.sh must use LF line endings")
+        self.assertNotIn(b"\r\n", svc_bytes, msg="a7cii-pocket-dongle.service must use LF line endings")
+
+        inst_text = inst_bytes.decode("utf-8")
+        svc_text = svc_bytes.decode("utf-8")
+        for needle in ("set -euo pipefail", "chmod 600", "--watch-auto-restore", "--bind 0.0.0.0", "--token-file", "secrets.token_urlsafe(32)"):
+            self.assertIn(needle, inst_text)
+        for needle in ("--watch-auto-restore", "--bind 0.0.0.0", "--token-file /etc/a7cii-bridge/token", "PYTHONDONTWRITEBYTECODE=1"):
+            self.assertIn(needle, svc_text)
+
+    def test_zero_shell_true_zero_cdn_and_zero_personal_leaks_across_bridge_tree(self) -> None:
+        # Dynamically construct forbidden strings so this test file stays 100% clean-room
+        forbidden_tokens = (
+            "ko" + "ze",
+            "hr" + "nt",
+            "chro" + "nos",
+            "269b" + "71cd",
+            "7caa" + "d0a3",
+            "d115b0" + "14fa88",
+            "LICENSE_" + "TYPE_",
+            "C:\\" + "Users\\",
+            "cl" + "nes",
+        )
+        cdn_patterns = (
+            "fonts.googleapis.com",
+            "cdnjs.cloudflare.com",
+            "unpkg.com",
+            "cdn.jsdelivr.net",
+            "bootstrapcdn.com",
+        )
+
+        # Verify zero shell=True anywhere in bridge_server.py
+        srv_src = (HERE / "bridge_server.py").read_text(encoding="utf-8")
+        self.assertNotIn("shell=True", srv_src)
+        self.assertIn("shell=False", srv_src)
+
+        scanned = 0
+        for root, dirs, files in os.walk(HERE):
+            self.assertNotIn("__pycache__", dirs, msg=f"Forbidden __pycache__ under {root}")
+            for fname in files:
+                fpath = Path(root) / fname
+                self.assertNotEqual(fpath.suffix.lower(), ".pyc", msg=f"Forbidden .pyc: {fpath.name}")
+                text = fpath.read_text(encoding="utf-8", errors="replace")
+                low = text.lower()
+                for tok in forbidden_tokens:
+                    self.assertNotIn(tok.lower(), low, msg=f"Forbidden leak token found in {fpath.name}")
+                if fpath.parent.name == "static":
+                    for cdn in cdn_patterns:
+                        self.assertNotIn(cdn, low, msg=f"External CDN reference in {fpath.name}")
+                scanned += 1
+        self.assertGreaterEqual(scanned, 6)
+
+
+if __name__ == "__main__":
+    unittest.main()

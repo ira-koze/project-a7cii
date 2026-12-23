@@ -144,8 +144,8 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
-        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
     ):
@@ -405,6 +405,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-motion-lab", action="store_true")
     ap.add_argument("--no-raw-stack", action="store_true")
     ap.add_argument("--no-ghost-overlay", action="store_true")
+    ap.add_argument("--no-pro-audio", action="store_true")
+    ap.add_argument("--no-cinema-vitals", action="store_true")
+    ap.add_argument("--no-cine-fiz", action="store_true")
+    ap.add_argument("--no-session-snap", action="store_true")
+    ap.add_argument("--unlock-lang", action="store_true")
+    ap.add_argument("--force-english", action="store_true")
     ap.add_argument("--imola-master", action="store_true", help="Wave 27 Opt-In Imola2 Hardware Cinema Mastering (SM_NONE + SAO=0 + DBF=-6)")
     ap.add_argument("--tune-grain", action="store_true", help="Legacy Wave 25 Opt-In Imola2 --tune-grain (prefer --imola-master)")
     ap.add_argument("--bt-mic", action="store_true", help="Wave 28 Opt-In Relocated Camera-Side Bluetooth Wireless Mic (avcam_bt_audio + bt_mic)")
@@ -413,6 +419,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")
     ap.add_argument("--highfps-scope", action="store_true", help="Mode A S35 4K 2.4:1 (3840x1600) @ 50p/60p (--mode menus-only)")
     ap.add_argument("--lab-allfps", action="store_true", help="Wave 30 Opt-In Lab R&D: Unified All-FPS 3:2 Open Gate (--mode menus-only)")
+    ap.add_argument("--lab-6k30p-scope", action="store_true", help="Wave 31 Opt-In Lab R&D: 12-Bit 6K 5760x2400 2.40:1 CinemaScope @ 29.97p (--mode menus-only)")
     ap.add_argument("--lab-scope120p", action="store_true", help="Wave 22 Opt-In Lab R&D: Non-Licensed 100%% FF 2.40:1 CinemaScope @ 119.88p/100p (--mode menus-only)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Wave 24 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 50/59.94/100p PAL (--mode menus-only)")
     ap.add_argument("--lab-og1080-120p", action="store_true", help="Wave 28 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (Winner A4, --mode menus-only)")

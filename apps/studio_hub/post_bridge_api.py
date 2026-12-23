@@ -1,9 +1,9 @@
-"""Studio Hub Wave 30 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 REST API Helper (`apps/studio_hub/post_bridge_api.py`).
+"""Studio Hub Wave 31 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 REST API Helper (`apps/studio_hub/post_bridge_api.py`).
 
 Clean-room module for `apps/studio_hub/server.py` adding:
   - GET  /api/post-bridge/demo          -> synthetic Open Gate + Anamorphic shoot preview bundle (offline demo)
   - POST /api/post-bridge/scan          -> read-only scan of uploaded XML/JSON files OR validated local SD card root
-  - POST /api/post-bridge/export        -> generate DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, or Gyroflow Report
+  - POST /api/post-bridge/export        -> generate DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, Apple FCPXML v1.10, or Gyroflow Report
   - POST /api/post-bridge/cdng-validate -> validate any /DCIM/104CDNG/C0001 CinemaDNG 1.4 sequence (0 PII)
   - POST /api/post-bridge/cdng-package  -> package 14-bit uncompressed .ARW bursts + optional SLATE.JSON into CinemaDNG 1.4 + EDL + CSV
 
@@ -303,7 +303,7 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     if not isinstance(body, dict):
         return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
     fmt = str(body.get("format") or "csv").strip().lower()
-    allowed = {"csv", "ale", "edl", "gyroflow_json", "gyroflow_txt", "all"}
+    allowed = {"csv", "ale", "edl", "fcpxml", "gyroflow_json", "gyroflow_txt", "all"}
     if fmt not in allowed:
         return int(HTTPStatus.BAD_REQUEST), {
             "valid": False,
@@ -345,6 +345,16 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "clip_count": len(clips),
             "warnings": warnings,
         }
+    if fmt == "fcpxml":
+        return int(HTTPStatus.OK), {
+            "valid": True,
+            "format": "fcpxml",
+            "filename": f"{title}.fcpxml",
+            "mime": "application/xml;charset=utf-8",
+            "content": PB.export_fcpxml(clips, project_name=title),
+            "clip_count": len(clips),
+            "warnings": warnings,
+        }
     if fmt == "gyroflow_json":
         return int(HTTPStatus.OK), {
             "valid": True,
@@ -376,6 +386,7 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "csv": {"filename": f"{title}_resolve.csv", "content": PB.export_resolve_csv(clips)},
             "ale": {"filename": f"{title}.ale", "content": PB.export_avid_ale(clips, default_fps=default_fps)},
             "edl": {"filename": f"{title}.edl", "content": PB.export_cmx3600_edl(clips, title=title)},
+            "fcpxml": {"filename": f"{title}.fcpxml", "content": PB.export_fcpxml(clips, project_name=title)},
             "gyroflow_json": {"filename": f"{title}_gyroflow.json", "content": json.dumps(gf, indent=2) + "\n"},
             "gyroflow_txt": {"filename": f"{title}_gyroflow.txt", "content": PB.format_gyroflow_summary(gf)},
         },

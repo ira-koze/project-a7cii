@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """100% Volatile SD Session Profile Sync & USB Plug-In Auto-Restore Watch Helper.
 
-Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — Project a7C II (Wave 28).
+Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — Project a7C II (Wave 31).
 Zero external dependencies (pure Python 3.10+ stdlib).
 
 Safety & Clean-Room Guarantees:
@@ -60,6 +60,8 @@ ALLOWED_FF60_ENGINES: dict[str, str | None] = {
     "gate3_pal50": "--lab-gate3-pal50",
     "og30p_4k": "--lab-og30p-4k",
     "scope30p_12b": "--lab-scope30p-12b",
+    "allfps": "--lab-allfps",
+    "og6k30p_scope": "--lab-6k30p-scope",
 }
 
 ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
@@ -96,6 +98,11 @@ ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
     "film_fx_live": "--no-film-fx-live",
     "motion_lab": "--no-motion-lab",
     "raw_stack": "--no-raw-stack",
+    "ghost_overlay": "--no-ghost-overlay",
+    "pro_audio_lab": "--no-pro-audio",
+    "cinema_vitals": "--no-cinema-vitals",
+    "cine_fiz": "--no-cine-fiz",
+    "session_snap": "--no-session-snap",
     "play2560": "--no-play2560",
     "play57proxy": "--no-play57proxy",
     "play_cinema": "--no-play-cinema",
@@ -120,6 +127,8 @@ STUDIO_HUB_PRESETS: dict[str, dict[str, Any]] = {
         "tune_grain": False,
         "imola_master": False,
         "bt_mic": False,
+        "unlock_lang": False,
+        "force_english": False,
         "disabled_modules": [],
     },
     "gate1_baseline": {
@@ -138,6 +147,8 @@ STUDIO_HUB_PRESETS: dict[str, dict[str, Any]] = {
         "tune_grain": False,
         "imola_master": False,
         "bt_mic": False,
+        "unlock_lang": False,
+        "force_english": False,
         "disabled_modules": [],
     },
     "menus_only": {
@@ -156,6 +167,8 @@ STUDIO_HUB_PRESETS: dict[str, dict[str, Any]] = {
         "tune_grain": False,
         "imola_master": False,
         "bt_mic": False,
+        "unlock_lang": False,
+        "force_english": False,
         "disabled_modules": [],
     },
 }
@@ -163,7 +176,7 @@ STUDIO_HUB_PRESETS: dict[str, dict[str, Any]] = {
 ALLOWED_CONFIG_KEYS = frozenset({
     "mode", "pal", "ff60_engine", "wake_heal", "pro_bitrate", "hevc25", "hevc30",
     "si", "si_hevc", "legacy_4k", "precap", "af_spot", "tune_grain",
-    "imola_master", "bt_mic", "disabled_modules",
+    "imola_master", "bt_mic", "unlock_lang", "force_english", "disabled_modules",
 })
 
 ALLOWED_CLAB_PREF_KEYS = frozenset({
@@ -208,6 +221,7 @@ def validate_suite_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     bool_fields = (
         "pal", "wake_heal", "pro_bitrate", "hevc25", "hevc30", "si", "si_hevc",
         "legacy_4k", "precap", "af_spot", "tune_grain", "imola_master", "bt_mic",
+        "unlock_lang", "force_english",
     )
     out: dict[str, Any] = {"mode": mode, "ff60_engine": ff60}
     for bf in bool_fields:
@@ -237,6 +251,8 @@ def validate_suite_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ProfileError("hevc30 requires pal=False (NTSC).")
     if out["imola_master"] and out["tune_grain"]:
         raise ProfileError("imola_master and tune_grain are mutually exclusive.")
+    if out["unlock_lang"] and out["force_english"]:
+        raise ProfileError("unlock_lang and force_english are mutually exclusive.")
     return out
 
 
@@ -313,6 +329,10 @@ def build_apply_argv(suite_config: Mapping[str, Any], action: str = "go") -> lis
             argv.append("--bt-mic")
         if cfg["af_spot"]:
             argv.append("--af-spot")
+        if cfg.get("force_english"):
+            argv.append("--force-english")
+        elif cfg.get("unlock_lang"):
+            argv.append("--unlock-lang")
         if not cfg["wake_heal"]:
             argv.append("--no-wake-heal")
 

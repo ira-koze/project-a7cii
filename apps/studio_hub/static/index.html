@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v30.0</span>
+          <span class="brand-ver">v31.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,12 +68,12 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (260 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (282 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
             </div>
-            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 53 volatile RAM steps · ~48s · Wake-Heal on</p>
+            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 57 volatile RAM steps · ~52s · Wake-Heal on</p>
           </div>
 
           <!-- 1. First-Run Visual 1-Click BODYDATA.DAT Setup Wizard (ONLY shown when needs_setup === true) -->
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 260 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 282 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -108,7 +108,7 @@
               <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
                 <div class="setup-build-head">
                   <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 69</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 78</span>
                 </div>
                 <div class="progress-track">
                   <div id="ws-build-fill" class="progress-fill"></div>
@@ -147,15 +147,15 @@
             <div id="preset-grid" class="preset-grid" role="radiogroup" aria-label="Curated suite presets"></div>
           </div>
 
-          <!-- 3. Essential Quick Switches (Only 4 High-Signal Toggles on Landing) -->
+          <!-- 3. Essential Quick Switches (Zero-Redundancy Editorial Layout) -->
           <div class="surface-card">
             <div class="surface-row toggle-row">
               <div class="row-copy">
                 <div class="row-title-line">
-                  <span class="row-title">No-Battery-Pull Suspend-to-RAM CP Wake-Heal</span>
-                  <span class="status-tag passed">Proven · 911 ms</span>
+                  <span class="row-title">Wake-Heal (911 ms)</span>
+                  <span class="status-tag passed">Proven</span>
                 </div>
-                <p class="row-desc">Survives sleep and power-off in volatile RAM with zero flash writes.</p>
+                <p class="row-desc">Restores volatile RAM across sleep &amp; power switches.</p>
                 <div id="wake-prereq-bar" class="inline-prereq hidden">
                   <span id="wake-prereq-text"></span>
                   <button type="button" id="wake-align-btn" class="link-btn accent">Align prerequisites</button>
@@ -164,7 +164,7 @@
               <label class="switch" for="wake-heal-toggle">
                 <input type="checkbox" id="wake-heal-toggle" class="switch-input" checked />
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="sr-only">Toggle No-Battery-Pull Suspend-to-RAM CP Wake-Heal</span>
+                <span class="sr-only">Wake-Heal (911 ms)</span>
               </label>
             </div>
 
@@ -176,39 +176,50 @@
               <label class="switch" for="quick-pal-toggle">
                 <input type="checkbox" id="quick-pal-toggle" class="switch-input" />
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="sr-only">Toggle PAL 25p/50p Region</span>
+                <span class="sr-only">PAL 25p / 50p Region</span>
+              </label>
+            </div>
+
+            <div class="surface-row toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Imola2 Cinema Master</span>
+                <p class="row-desc">Flat 16×16 quantization, SAO off, softened deblocking.</p>
+              </div>
+              <label class="switch" for="quick-imola-toggle">
+                <input type="checkbox" id="quick-imola-toggle" class="switch-input" />
+                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                <span class="sr-only">Imola2 Cinema Master</span>
               </label>
             </div>
 
             <div class="surface-row toggle-row">
               <div class="row-copy">
                 <div class="row-title-line">
-                  <span class="row-title">Imola2 Cinema Master</span>
-                  <span class="status-tag neutral">Wake-Heal Safe</span>
+                  <span class="row-title">JP / KR / CN → English (34 Languages)</span>
+                  <span class="status-tag neutral">Wave 31</span>
                 </div>
-                <p class="row-desc">Flat 16×16 quantization, SAO off, and softened deblocking for fine texture retention.</p>
+                <p class="row-desc">Unlock all 34 built-in Ver. 2.01 languages &amp; switch active UI to English in volatile RAM.</p>
               </div>
-              <label class="switch" for="quick-imola-toggle">
-                <input type="checkbox" id="quick-imola-toggle" class="switch-input" />
+              <label class="switch" for="quick-force-en-toggle">
+                <input type="checkbox" id="quick-force-en-toggle" class="switch-input" />
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="sr-only">Toggle Imola2 Cinema Master</span>
+                <span class="sr-only">JP / KR / CN to English (34 Languages)</span>
               </label>
             </div>
 
             <div class="surface-row toggle-row watch-restore-row" id="watch-restore-card">
               <div class="row-copy">
                 <div class="row-title-line">
-                  <span class="row-title">Zero-Click Auto-Restore after Battery Swap</span>
+                  <span class="row-title">Auto-Restore (4 s)</span>
                   <span id="watch-status-pill" class="status-tag neutral">Standby</span>
-                  <span class="status-tag passed">0 NAND writes · 0% brick risk</span>
                 </div>
-                <p class="row-desc">Live USB watch daemon automatically runs offline preflight &amp; restores your volatile RAM session when <code>054C:0E8A</code> reconnects.</p>
-                <p id="watch-meta-line" class="watch-meta-line mono-quiet">Daemon idle · 0 restores · Anti-loop debounce + 054C:096F guard</p>
+                <p class="row-desc">Reloads active session over USB-C after battery swaps.</p>
+                <p id="watch-meta-line" class="watch-meta-line mono-quiet">Daemon idle · 0 restores · 054C:096F guard</p>
               </div>
               <label class="switch" for="quick-autorestore-toggle">
                 <input type="checkbox" id="quick-autorestore-toggle" class="switch-input" />
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="sr-only">Toggle Zero-Click Auto-Restore after Battery Swap</span>
+                <span class="sr-only">Auto-Restore after Battery Swap</span>
               </label>
             </div>
 
@@ -216,9 +227,9 @@
             <div class="surface-row quick-flight-bar" role="note" aria-label="Safe pre-flight camera settings">
               <span class="quick-flight-copy">
                 <span class="quick-flight-dot" aria-hidden="true"></span>
-                <span><strong>Pre-flight:</strong> Stills dial · Mass Storage · Proxy = Off for 120p/2-Core</span>
+                <span><strong>Pre-flight:</strong> Stills dial · Mass Storage · Proxy = Off for 120p / 2-Core</span>
               </span>
-              <span class="mono-quiet">Volatile RAM · 0 NAND</span>
+              <span class="mono-quiet">10 s battery reset</span>
             </div>
 
             <!-- Quiet Pre-Flight Summary Line -->
@@ -230,7 +241,7 @@
             <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">37</span> modules →
+                Customize all <span id="customize-count">41</span> modules →
               </button>
               <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
                 Quick CLI preview
@@ -286,7 +297,7 @@
                 <span id="install-job-label" class="activity-label">Idle — ready for offline check or USB apply</span>
               </span>
               <span class="activity-bar-right">
-                <span id="install-job-counter" class="mono-quiet tabular">0 / 53</span>
+                <span id="install-job-counter" class="mono-quiet tabular">0 / 57</span>
                 <span class="activity-chev" aria-hidden="true">›</span>
               </span>
             </button>
@@ -296,7 +307,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v30.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v31.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -321,7 +332,7 @@
                 <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
               </div>
             </div>
-            <p class="view-sub">Fine-tune capture modes, Unified All-FPS &amp; Lab Silicon engines, codec flags, and all 37 modular unlocks with inline dependency checks.</p>
+            <p class="view-sub">Fine-tune capture modes, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 41 modular unlocks with inline dependency checks.</p>
           </div>
 
           <!-- Capture Mode & Silicon Engine Card -->
@@ -348,9 +359,23 @@
 
             <div class="drawer-section">
               <div class="drawer-head">
-                <span class="drawer-label">Opt-In Codec, Audio &amp; AF Flags</span>
+                <span class="drawer-label">Opt-In Codec, Audio, Language &amp; AF Flags</span>
               </div>
               <div class="codec-grid two-col-codec">
+                <label class="check-row" for="opt-force-english">
+                  <input type="checkbox" id="opt-force-english" />
+                  <span>
+                    <strong class="check-label">JP / KR / CN → Force English (--force-english)</strong>
+                    <span class="check-sub">Unlocks all 34 languages &amp; switches UI to English immediately · Volatile RAM</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-unlock-lang">
+                  <input type="checkbox" id="opt-unlock-lang" />
+                  <span>
+                    <strong class="check-label">All-34 Language Unlock (--unlock-lang)</strong>
+                    <span class="check-sub">Unlocks Setup → Language menu for JP/KR/CN bodies · 0 NVRAM</span>
+                  </span>
+                </label>
                 <label class="check-row" for="opt-imola-master">
                   <input type="checkbox" id="opt-imola-master" />
                   <span>
@@ -409,7 +434,7 @@
             <div class="mod-toolbar">
               <div class="mod-search-wrap">
                 <label for="mod-search" class="sr-only">Search modules</label>
-                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 37 modules (e.g. Ghost, Spot IRE, CinemaDNG, RAW NR, scopes, LUT, EVF, Pixel Shift)..." autocomplete="off" />
+                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 41 modules (e.g. Pro Audio, LTC, Cinema Vitals, Cine FIZ, Session Snapshot, Ghost, CinemaDNG, LUT, Pixel Shift)..." autocomplete="off" />
               </div>
               <div class="drawer-actions">
                 <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
@@ -426,7 +451,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Live CLI Command</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">53 steps</span></p>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">57 steps</span></p>
               </div>
               <div class="head-actions">
                 <div class="segmented" role="group" aria-label="Shell syntax">
@@ -460,7 +485,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Director's Monitor &amp; 3D LUT Studio</h2>
-            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Scopes, Anamorphic De-Squeeze, Continuity Ghost / Onion-Skin, 11 Spectral 3D LUTs, and 1-click Hardware IPSX push.</p>
+            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Look Forge 33³ grading, Cinema Scopes, Anamorphic De-Squeeze, Continuity Ghost / Onion-Skin, and 1-click Hardware IPSX push.</p>
           </div>
 
           <!-- Dedicated Wave 29 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for lut_lab_panel.js) -->
@@ -561,7 +586,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Post Bridge</h2>
-            <p class="view-sub">Camera-to-timeline metadata bridge: pair Digital TC Slate sidecars with Sony clip XML and verify 14-bit CinemaDNG 1.4 sequences for DaVinci Resolve, Avid ALE, CMX 3600 EDL, and Gyroflow.</p>
+            <p class="view-sub">Camera-to-timeline metadata bridge: pair Digital TC Slate sidecars with Sony clip XML and verify 14-bit CinemaDNG 1.4 sequences for DaVinci Resolve, Apple Final Cut Pro (.fcpxml), Avid ALE, CMX 3600 EDL, and Gyroflow.</p>
           </div>
 
           <div id="post-bridge-root">
@@ -585,8 +610,8 @@
                   <span>Standard Avid Log Exchange Media Pool columns ready for direct metadata merge.</span>
                 </div>
                 <div class="pb-format">
-                  <strong>CMX 3600 (.edl)</strong>
-                  <span>Frame-accurate timeline clap sync markers across 23.976 / 24 / 25 / 29.97 / 50 / 59.94 fps.</span>
+                  <strong>CMX 3600 (.edl) &amp; Apple Final Cut Pro (.fcpxml)</strong>
+                  <span>Frame-accurate FCPXML v1.10 timelines &amp; CMX 3600 clap sync markers across 23.976 / 24 / 25 / 29.97 / 50 / 59.94 fps.</span>
                 </div>
                 <div class="pb-format">
                   <strong>Gyroflow &amp; 14-Bit CinemaDNG 1.4</strong>
@@ -657,12 +682,56 @@
             </div>
           </div>
 
+          <!-- Wave 31 Thermal Black-Box & Battery Voltage SVG Chart -->
+          <div class="surface-card padded-card" id="thermal-chart-card">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Thermal Black-Box &amp; Battery Voltage Chart</h3>
+                <p class="card-sub">Inspect <code>/PRIVATE/CINEMALAB/THERMAL_LOG.CSV</code> — zero-dependency SVG timeline, 48 °C Thermal Shield overlay &amp; 0 PII.</p>
+              </div>
+              <div class="head-actions">
+                <span id="thermal-status-chip" class="status-tag neutral">Standby</span>
+                <button type="button" id="thermal-demo-btn" class="btn-secondary btn-sm">Load Demo Telemetry</button>
+              </div>
+            </div>
+
+            <div class="thermal-controls">
+              <label for="thermal-path-input" class="sr-only">SD card root or THERMAL_LOG.CSV path</label>
+              <input type="text" id="thermal-path-input" class="text-input thermal-path-input" placeholder="SD root (e.g. E:\\ or /Volumes/SD) or path to THERMAL_LOG.CSV" autocomplete="off" />
+              <button type="button" id="thermal-load-path-btn" class="btn-secondary btn-sm">Load SD Log</button>
+              <input type="file" id="thermal-file-input" accept=".csv,.CSV" hidden />
+              <button type="button" id="thermal-upload-btn" class="btn-ghost btn-sm">Upload CSV</button>
+            </div>
+
+            <div class="thermal-kpis" id="thermal-kpi-grid">
+              <div class="thermal-kpi"><span class="thermal-kpi-val" id="thermal-kpi-peak">—</span><span class="thermal-kpi-lbl">Peak Temp (°C)</span></div>
+              <div class="thermal-kpi"><span class="thermal-kpi-val" id="thermal-kpi-avg">—</span><span class="thermal-kpi-lbl">Average Temp</span></div>
+              <div class="thermal-kpi"><span class="thermal-kpi-val" id="thermal-kpi-shield">—</span><span class="thermal-kpi-lbl">Shield Triggers</span></div>
+              <div class="thermal-kpi"><span class="thermal-kpi-val" id="thermal-kpi-batt">—</span><span class="thermal-kpi-lbl">Battery Drop</span></div>
+              <div class="thermal-kpi"><span class="thermal-kpi-val" id="thermal-kpi-dur">—</span><span class="thermal-kpi-lbl">Duration</span></div>
+            </div>
+
+            <div class="thermal-svg-wrap">
+              <svg id="thermal-svg-chart" class="thermal-svg" viewBox="0 0 720 230" role="img" aria-label="Thermal temperature and battery voltage black-box timeline chart">
+                <rect x="0" y="0" width="720" height="230" fill="#090b10"></rect>
+                <text x="360" y="120" text-anchor="middle" fill="#788194" font-size="12" font-family="ui-monospace, monospace">Load Demo Telemetry or /PRIVATE/CINEMALAB/THERMAL_LOG.CSV to render chart</text>
+              </svg>
+            </div>
+
+            <div class="thermal-legend" id="thermal-chart-legend">
+              <span class="thermal-leg-item"><span class="thermal-dot temp"></span>Sensor / Body Temp (°C)</span>
+              <span class="thermal-leg-item"><span class="thermal-dot batt"></span>Battery Voltage (mV)</span>
+              <span class="thermal-leg-item"><span class="thermal-dot shield"></span>Thermal Shield Active (≥ 48 °C)</span>
+              <span class="mono-quiet" id="thermal-source-meta">0 PII · Read-only CSV parser</span>
+            </div>
+          </div>
+
           <!-- Read-Only Telemetry -->
           <div class="surface-card padded-card">
             <div class="card-head">
               <div>
                 <h3 class="card-title">Read-Only L36 Telemetry</h3>
-                <p class="card-sub">Inspect all 23 active camera modules with zero RAM or flash writes.</p>
+                <p class="card-sub">Inspect all 28 active camera modules with zero RAM or flash writes.</p>
               </div>
               <div class="head-actions">
                 <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
@@ -683,7 +752,7 @@
               </div>
               <div class="head-actions">
                 <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                <span id="progress-counter" class="mono-quiet tabular">0 / 53</span>
+                <span id="progress-counter" class="mono-quiet tabular">0 / 55</span>
                 <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                 <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                 <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -695,7 +764,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v30.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v31.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -799,7 +868,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 53</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 55</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

@@ -64,7 +64,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 72-builder DAG covering all 115 unique CUSTOM_PINS designs (260/260 pins).
+# Authoritative 78-builder DAG covering all 123 unique CUSTOM_PINS designs (282/282 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -158,6 +158,13 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_raw_stack_v1.py", ["raw_stack_c2_v1"]),
     # Wave 30 — Continuity Ghost / Onion-Skin & Spot IRE Meter
     (1, "build_ghost_overlay_v1.py", ["ghost_overlay_c2_v1"]),
+    # Wave 31 — 6K 30p CinemaScope, Pro Audio Lab + LTC, Cinema Vitals + Shield, 4-Point Cine FIZ, All-34 Language Unlock & SD Session Snapshot
+    (1, "build_og6k30p_scope_v1.py", ["og6k30p_scope_cp_c2_v1", "og6k30p_scope_file_c2_v1"]),
+    (1, "build_pro_audio_lab_v1.py", ["pro_audio_lab_c2_v1"]),
+    (1, "build_cinema_vitals_v1.py", ["cinema_vitals_c2_v1"]),
+    (1, "build_cine_fiz_cue_v1.py", ["cine_fiz_cue_c2_v1"]),
+    (1, "build_lang_unlock_v1.py", ["lang_unlock_c2_v1", "lang_force_en_c2_v1"]),
+    (1, "build_session_snap_v1.py", ["session_snap_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
@@ -210,6 +217,10 @@ MENUS_ONLY_BUILDERS = [
     "build_motion_lab_v1.py",
     "build_raw_stack_v1.py",
     "build_ghost_overlay_v1.py",
+    "build_pro_audio_lab_v1.py",
+    "build_cinema_vitals_v1.py",
+    "build_cine_fiz_cue_v1.py",
+    "build_session_snap_v1.py",
     # Transitive prereqs for build_og_menu_v1.py & build_ff60p_menu_v1.py
     "build_cp_safe_v3.py",
     "build_ogfile57_69_proxy_v5.py",
@@ -387,7 +398,11 @@ def _apply_ct6_regex_patch(ct6_path: Path) -> str:
     replacements = [
         (
             r'head = re.search(rb"^== level (?:36|37|38): (check \(read-only\)|apply|put back) the sites of (\S+) in (\S+)$", data, re.M)',
-            r'head = re.search(rb"^== level (?:36|37|38): (check \(read-only\)|apply|put back) the sites of (\S+) in (.+)$", data, re.M)',
+            r'head = re.search(rb"^== level (?:36|37|38): (check \(read-only\)|apply|put back) (?:the sites of )?(\S+)(?: in (.+))?$", data, re.M)',
+        ),
+        (
+            '"library": head.group(3).decode() if head else None,',
+            '"library": head.group(3).decode() if (head and head.group(3)) else None,',
         ),
         (
             r'labels = re.findall(rb"^  seg0 label (0x[0-9a-f]+) (\d+) (FILE|RUNTIME|OTHER) ([0-9a-f]*)$", part, re.M)',
@@ -775,6 +790,12 @@ def _harvest_builder_outputs(
             dst = helper_dir / nm
             if not dst.is_file() or dst.read_bytes() != p.read_bytes():
                 shutil.copy2(p, dst)
+            if nm.startswith("expected_pb_"):
+                pp_dir = helper_dir.parent / "helper_pp"
+                pp_dir.mkdir(parents=True, exist_ok=True)
+                dst_pp = pp_dir / nm
+                if not dst_pp.is_file() or dst_pp.read_bytes() != p.read_bytes():
+                    shutil.copy2(p, dst_pp)
         elif nm.endswith(".json") and ("_c2_v" in nm):
             dst = designs_dir / nm
             if not dst.is_file() or dst.read_bytes() != p.read_bytes():
@@ -1099,7 +1120,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=tuple(PROFILES.keys()),
         default="flagship",
-        help="Which module profile to check or build locally (default: flagship = 53-step NTSC 2F + PAL + Wake-Heal + Motion Lab + RAW NR Stack + Ghost & Spot IRE + Imola Master + BT Mic).",
+        help="Which module profile to check or build locally (default: flagship = 57-step NTSC 2F + PAL + Wake-Heal + Pro Audio + Vitals + Cine FIZ + Session Snapshot + Imola Master + BT Mic).",
     )
     ap.add_argument(
         "--check",

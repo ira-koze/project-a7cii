@@ -124,15 +124,15 @@ struct slate_data {
     u32 bench_pending;
     u32 bench_ok;
 
-    /* 0x80..0x9f: Wave 25 SD Write Benchmark + Power-Off Shutter Guard telemetry */
+    /* 0x80..0x9f: Wave 25 SD Write Benchmark + Power-Off Shutter Guard + Wave 31 Menu-Exit Arming */
     u32 bench_fail;
     u32 bench_mb_s;
     u32 bench_mbps;
     u32 pwroff_armed;
     u32 pwroff_ok;
     u32 pwroff_fail;
-    u32 pad_98;
-    u32 pad_9c;
+    u32 card_armed;      /* +0x98: Wave 31: 1 = armed from Menu, deferred until !menu_open */
+    u32 card_armed_cnt;  /* +0x9c: Wave 31: telemetry count of deferred Menu-exit claps */
 
     /* 0xa0+: Captured live card snapshot + pending I/O snapshot + libObj records */
     struct slate_snapshot card_snap;
@@ -198,6 +198,26 @@ static int cetus_runtime_ready(void) {
     if (H.base < 0x10000ULL) return 0;
     u64 mgr = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
     return (mgr >= 0x10000ULL) ? 1 : 0;
+}
+
+/* Wave 31: Lock-free Ver. 2.01 ScreenManager active screen detector (menu_open == !LiveView).
+ * Guarantees Show Slate Card triggered inside Sony's Menu defers until Menu exit (!menu_open)! */
+static u32 read_active_sid(void) {
+    if (H.base < 0x10000ULL) return 0x4b7u;
+    if (!prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR, 8u) ||
+        !prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0x4b7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0x4b7u;
+    return sl_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
+}
+
+static u32 is_menu_open(void) {
+    return sl_is_liveview_sid(read_active_sid()) ? 0u : 1u;
 }
 
 static u32 read_rec_status_direct(void) {
@@ -348,7 +368,8 @@ static int hw_arm_pwroff_shutter(void) {
 
 static void slate_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
     if (H.base >= 0x10000ULL) {
-        (void)ux_post_toast(H.base, 16u /* UX_SRC_SLATE */, UX_PRIO_ACTION, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+        (void)ux_post_toast(H.base, UX_SRC_SLATE, UX_PRIO_ACTION, accent, dur_ms,
+                            UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     }
 }
 
@@ -569,24 +590,26 @@ static u32 label_make(void) {
 #else /* HOST_TEST stubs */
 extern struct slate_data g_slate_host_data;
 #define DATA() (&g_slate_host_data)
+extern u32  slate_host_is_menu_open(void);
 extern u32  slate_host_read_rec_status(void);
 extern void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scene, u32 take,
                                          u32 seq, u32 beep_sync, u32 auto_log);
 extern int  slate_host_fire_beep(void);
 extern int  slate_host_arm_pwroff_shutter(void);
-extern void slate_host_emit_toast(const char *msg, u32 accent, u32 dur_ms);
+extern void slate_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap);
 extern int  slate_host_run_sd_bench(volatile struct slate_data *d);
 extern int  slate_host_spawn_worker(void);
 extern u32  slate_host_label_make(void);
 
+static u32  is_menu_open(void) { return slate_host_is_menu_open(); }
 static u32  read_rec_status_direct(void) { return slate_host_read_rec_status(); }
 static void capture_live_telemetry(struct slate_snapshot *o, u32 r, u32 sc, u32 t, u32 sq, u32 bp, u32 al) {
     slate_host_capture_telemetry(o, r, sc, t, sq, bp, al);
 }
 static int  hw_fire_sync_beep(void) { return slate_host_fire_beep(); }
 static int  hw_arm_pwroff_shutter(void) { return slate_host_arm_pwroff_shutter(); }
-static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, a, dm); }
+static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, UX_PRIO_ACTION, a, dm); }
 static int  posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *s) {
     return slate_host_write_sidecar(d, s);
 }
@@ -707,15 +730,35 @@ void *slate_io_worker_main(void *arg) {
 static void format_rst_toast(char out[48], const char *prefix, u32 roll, u32 scene, u32 take, const char *suffix) {
     u32 p = 0u;
     out[0] = '\0';
-    p = sl_append_str(out, p, 48u, prefix);
-    p = sl_append_ch(out, p, 48u, 'R');
-    p = sl_append_u2(out, p, 48u, roll);
-    p = sl_append_str(out, p, 48u, " S");
-    p = sl_append_u2(out, p, 48u, scene);
-    p = sl_append_str(out, p, 48u, " T");
-    p = sl_append_u2(out, p, 48u, take);
+    if (prefix && prefix[0]) p = sl_append_str(out, p, 48u, prefix);
+    p = sl_format_rst_label(out, p, 48u, roll, scene, take);
     if (suffix && suffix[0]) p = sl_append_str(out, p, 48u, suffix);
     out[p] = '\0';
+}
+
+/* Execute live optical clapboard trigger (called immediately if already on LiveView, or on first
+ * LiveView frame after Menu exit when armed from Sony's Menu!).
+ * Fires hardware sync beep + captures live SMPTE TC + arms 6-frame (~100 ms) white flash &
+ * 120-frame (2.0 s @ 60 fps) readable optical clapboard + queues isolated JSON sidecar + bumps take. */
+static void trigger_clap_now(volatile struct slate_data *d) {
+    u32 seq = d->slate_seq + 1u;
+    d->slate_seq = seq;
+    int b_ok = hw_fire_sync_beep();
+    if (b_ok) d->beep_ok++; else d->beep_fail++;
+
+    struct slate_snapshot snap;
+    capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, (u32)b_ok, 0u);
+    copy_snap_to_vol(&d->card_snap, &snap);
+    d->card_flash_frames = SLATE_CARD_FLASH_FRAMES; /* 6 frames (~100 ms) bright white optical flash */
+    __atomic_store_n(&d->card_frames, SLATE_CARD_HOLD_FRAMES, __ATOMIC_RELEASE); /* 120 frames (2.0 s @ 60 fps) */
+    queue_sidecar_dump(d, &snap);
+
+    char tbuf[48];
+    format_rst_toast(tbuf, "", snap.roll, snap.scene, snap.take,
+                     b_ok ? " \xC2\xB7 CLAP 2.0S + BEEP" : " \xC2\xB7 CLAP 2.0S");
+    slate_emit_toast(tbuf, UX_ACCENT_GOLD, SLATE_TOAST_STD_MS);
+
+    d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
 }
 
 static void execute_menu_row(volatile struct slate_data *d, u32 row) {
@@ -723,36 +766,30 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
     char tbuf[48];
 
     if (row == SLATE_ROW_CLAP_BEEP) {
-        u32 seq = d->slate_seq + 1u;
-        d->slate_seq = seq;
-        int b_ok = hw_fire_sync_beep();
-        if (b_ok) d->beep_ok++; else d->beep_fail++;
-
-        struct slate_snapshot snap;
-        capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, (u32)b_ok, 0u);
-        copy_snap_to_vol(&d->card_snap, &snap);
-        d->card_flash_frames = 1u;
-        __atomic_store_n(&d->card_frames, 2u, __ATOMIC_RELEASE); /* 1 flash frame + 1 readable sync frame */
-        queue_sidecar_dump(d, &snap);
-
-        format_rst_toast(tbuf, "SLATE * ", snap.roll, snap.scene, snap.take,
-                         b_ok ? " * BEEP+JSON" : " * CARD+JSON");
-        slate_emit_toast(tbuf, UX_ACCENT_GOLD, SLATE_TOAST_STD_MS);
-
-        d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+        if (is_menu_open() != 0u) {
+            /* Wave 31 UX Fix: Defer optical clapboard + sync beep until Sony's opaque Menu closes! */
+            struct slate_snapshot prev_snap;
+            capture_live_telemetry(&prev_snap, d->roll, d->scene, d->take, d->slate_seq + 1u, 0u, 0u);
+            copy_snap_to_vol(&d->card_snap, &prev_snap);
+            __atomic_store_n(&d->card_armed, 1u, __ATOMIC_RELEASE);
+            d->card_armed_cnt++;
+            slate_emit_toast("SLATE ARMED \xE2\x80\x94 EXIT MENU TO CLAP", UX_ACCENT_GOLD, 2400u);
+            return;
+        }
+        trigger_clap_now(d);
         return;
     }
 
     if (row == SLATE_ROW_AUTOLOG) {
         d->auto_log = d->auto_log ? 0u : 1u;
-        slate_emit_toast(d->auto_log ? "SLATE AUTO-LOG * ON" : "SLATE AUTO-LOG * OFF",
+        slate_emit_toast(d->auto_log ? "SLATE AUTO-LOG: ON" : "SLATE AUTO-LOG: OFF",
                          d->auto_log ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
         return;
     }
 
     if (row == SLATE_ROW_NEXT_TAKE) {
         d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
-        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
     }
@@ -760,7 +797,7 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
     if (row == SLATE_ROW_NEXT_SCENE) {
         d->scene = (d->scene < SLATE_MAX_SCENE) ? (d->scene + 1u) : 1u;
         d->take  = 1u;
-        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
     }
@@ -769,7 +806,7 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         d->roll  = (d->roll < SLATE_MAX_ROLL) ? (d->roll + 1u) : 1u;
         d->scene = 1u;
         d->take  = 1u;
-        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
     }
@@ -780,13 +817,13 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         struct slate_snapshot snap;
         capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, 0u, 0u);
         queue_sidecar_dump(d, &snap);
-        format_rst_toast(tbuf, "SLATE JSON * ", snap.roll, snap.scene, snap.take, "");
+        format_rst_toast(tbuf, "SLATE JSON: ", snap.roll, snap.scene, snap.take, "");
         slate_emit_toast(tbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
         return;
     }
 
     if (row == SLATE_ROW_SD_BENCH) {
-        slate_emit_toast("SD BENCH * TESTING 8MB...", UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        slate_emit_toast("SD BENCH \xC2\xB7 TESTING 8MB...", UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         queue_sd_bench(d);
         return;
     }
@@ -795,18 +832,21 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         if (hw_arm_pwroff_shutter()) {
             d->pwroff_armed = 1u;
             d->pwroff_ok++;
-            slate_emit_toast("PWR-OFF SHUTTER * ARMED (RAM)", UX_ACCENT_TEAL, SLATE_TOAST_STD_MS);
+            slate_emit_toast("PWR-OFF SHUTTER: ARMED (RAM)", UX_ACCENT_TEAL, SLATE_TOAST_STD_MS);
         } else {
             d->pwroff_fail++;
-            slate_emit_toast("PWR-OFF SHUTTER * IPC UNAVAIL", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
+            slate_emit_toast("PWR-OFF SHUTTER: IPC UNAVAIL", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
         }
     }
 }
 
 /*
  * 0-Cave OffBitmap Peer Render Hook (`hdr.e_hook @ +0x34`), polled at 60 fps by xpan_stills_c2_v1!
- *   - dst_virt == NULL: tick REC-edge auto-log watcher; return 1 if an optical card frame is queued!
- *   - dst_virt != NULL: paint high-contrast optical clapboard card onto OffBitmap, decrement frame count!
+ *   - Menu-Exit Deferral: while menu_open != 0, returns 0 without consuming card_armed or card_frames!
+ *   - On first LiveView frame (!menu_open) with card_armed == 1: fires sync beep, captures live TC,
+ *     arms 6-frame (~100 ms) white sync flash + 120-frame (2.0 s @ 60 fps) readable optical clapboard!
+ *   - dst_virt == NULL: tick REC-edge auto-log watcher; return 1 if armed/active on LiveView!
+ *   - dst_virt != NULL: paint 2.0 s high-contrast optical clapboard card onto OffBitmap, decrement frame count!
  */
 u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
     (void)sm;
@@ -840,14 +880,28 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
                     s_out.tc_drop = s_in.tc_drop;
                 }
                 queue_sidecar_dump(d, &s_out);
+                char lbuf[48];
+                format_rst_toast(lbuf, "LOGGED: ", s_out.roll, s_out.scene, s_out.take, "");
+                slate_emit_toast(lbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
                 d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
             }
         }
     }
 
-    u32 rem = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
+    /* Strictly defer card activation & countdown while Sony's opaque Menu / Dialog is open! */
+    if (is_menu_open() != 0u) return 0u;
+
+    u32 armed = __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE);
+    u32 rem   = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
+    if (!dst_virt) {
+        return (armed != 0u || rem > 0u) ? 1u : 0u;
+    }
+
+    if (armed != 0u && __atomic_exchange_n(&d->card_armed, 0u, __ATOMIC_ACQ_REL) != 0u) {
+        trigger_clap_now(d);
+        rem = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
+    }
     if (rem == 0u) return 0u;
-    if (!dst_virt) return 1u;
 
     struct slate_snapshot snap;
     copy_vol_to_snap(&snap, &d->card_snap);
@@ -856,7 +910,8 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
         flash = 1u;
         d->card_flash_frames--;
     }
-    u32 painted = sl_render_card_bitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap, flash);
+    u32 painted = sl_render_card_bitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap, flash,
+                                           rem, SLATE_CARD_HOLD_FRAMES);
     if (rem > 0u) __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
     if (painted) d->card_renders++;
     return painted;

@@ -105,6 +105,7 @@ def collect_union_hook_spans(out_dir: Path) -> tuple[list[tuple[int, bytes]], li
     extra_dirs = (out_dir / "helper", KIT_HLP, TEST_HLP, _paths.HELPER_DIR)
     candidates = [
         ("og_allfps_cp_c2_v1",       _paths.find_file("expected_words_og_allfps_cp_c2_v1.h", extra_dirs=extra_dirs)),
+        ("og6k30p_scope_cp_c2_v1",  _paths.find_file("expected_words_og6k30p_scope_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("og30p_4k_cp_c2_v1",        _paths.find_file("expected_words_og30p_4k_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("scope30p_12b_cp_c2_v1",    _paths.find_file("expected_words_scope30p_12b_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("og1080_120p_cp_c2_v1",     _paths.find_file("expected_words_og1080_120p_cp_c2_v1.h", extra_dirs=extra_dirs)),

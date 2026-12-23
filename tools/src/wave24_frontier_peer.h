@@ -1,15 +1,21 @@
 /*
- * wave24_frontier_peer.h — Shared Lock-Free RAM-Only Peer ABI for Wave 24 Frontier Cinema Suite
+ * wave24_frontier_peer.h — Shared Lock-Free RAM-Only Peer ABI for Wave 24..31 Cinema Suite
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
- * Zero new appFw.so RX caves, Zero NVRAM writes, 100% backward-compatible with Wave 15..23 ABIs:
+ * Zero new appFw.so RX caves, Zero NVRAM writes, 100% backward-compatible with Wave 15..30 ABIs:
  *   1. Hyperfocal Servo Lock + Live Near/Far DoF (`focus_rack_c2_v1` -> `xpan_stills_c2_v1`):
  *        Fixed offset W24_HYPF_PEER_OFF (0x0300) inside focus_rack's 4 KB RW data page.
  *   2. Live Auto-ETTR Clip-Margin Assistant (`scope_osd_c2_v1` -> `xpan_stills_c2_v1`):
  *        Fixed offset W24_ETTR_PEER_OFF (0x17F000) inside scope_osd's 1.5 MB RW state_mem.
  *   3. Digital TC Slate + Optical Clapboard Card (`digital_slate_c2_v1` -> `xpan_stills_c2_v1`):
  *        Lock-free leaf+0xa8 discovery on dead donor leaf 0x05AE6598 (didx=0x0A7, magic 'SLAT')
- *        exposing a direct OffBitmap 1-frame clapboard card render callback at hdr.e_hook (+0x34).
+ *        exposing a direct OffBitmap optical clapboard card render callback at hdr.e_hook (+0x34).
+ *   4. Astro & Macro Lab (`astro_macro_lab_c2_v1`, leaf 0x05AE7018, magic 'ASTR', hdr.e_hook +0x34).
+ *   5. Live Film FX (`film_fx_live_c2_v1`, leaf 0x05ADDAD8, magic 'FFXL', hdr.e_hook +0x34).
+ *   6. Continuity Ghost / Spot IRE (`ghost_overlay_c2_v1`, leaf 0x05AB8C10, magic 'GHST', hdr.e_hook +0x34).
+ *   7. Pro Audio Lab (`pro_audio_lab_c2_v1`, leaf 0x05AAEA10, magic 'AUDL', hdr.e_hook +0x34).
+ *   8. Cinema Vitals (`cinema_vitals_c2_v1`, leaf 0x05AAE590, magic 'VITL', hdr.e_hook +0x34).
+ *   9. Cine FIZ Cue (`cine_fiz_cue_c2_v1`, leaf 0x05AA76F0, magic 'FIZC', hdr.e_hook +0x34).
  */
 #ifndef WAVE24_FRONTIER_PEER_H
 #define WAVE24_FRONTIER_PEER_H
@@ -92,17 +98,19 @@ struct w24_ettr_peer {
 _Static_assert(sizeof(struct w24_ettr_peer) == 0x40u, "w24_ettr_peer must be 64 bytes");
 
 /* -------------------------------------------------------------------------
+ * Common 6-arg OffBitmap Peer Compositor Hook ABI (0 B new RX caves!)
+ * ------------------------------------------------------------------------- */
+typedef unsigned int (*peer_offbmp_render_fn_t)(
+    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+
+/* -------------------------------------------------------------------------
  * 3. Digital TC Slate Peer Render Contract (digital_slate -> xpan_stills)
  * ------------------------------------------------------------------------- */
 #define PEER_SLATE_LEAF_VA      0x05AE6598UL /* Untouched Ver. 2.01 en9==0 dead donor leaf (didx=0x0A7) */
 #define PEER_SLATE_MAGIC        0x54414C53u  /* 'SLAT' */
 #define PEER_SLATE_VERSION      1u
-
-/* Direct 0-cave OffBitmap optical clapboard card renderer + REC-edge watcher hook.
- * Returns 1 if an optical slate card frame was painted on OffBitmap, 0 otherwise. */
-typedef unsigned int (*slate_render_fn_t)(
-    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
-    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+typedef peer_offbmp_render_fn_t slate_render_fn_t;
 
 /* -------------------------------------------------------------------------
  * 4. Astro & Macro Lab Peer Render Contract (astro_macro_lab -> xpan_stills)
@@ -110,12 +118,7 @@ typedef unsigned int (*slate_render_fn_t)(
 #define PEER_ASTRO_LEAF_VA      0x05AE7018UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0057, grp=87, sid=0x0544) */
 #define PEER_ASTRO_MAGIC        0x52545341u  /* 'ASTR' */
 #define PEER_ASTRO_VERSION      1u
-
-/* Direct 0-cave OffBitmap 650nm Star HFR & Bulb/Stack progress HUD renderer hook.
- * Returns 1 if an Astro/Macro HUD frame was painted on OffBitmap, 0 otherwise. */
-typedef unsigned int (*astro_render_fn_t)(
-    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
-    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+typedef peer_offbmp_render_fn_t astro_render_fn_t;
 
 /* -------------------------------------------------------------------------
  * 5. Live Film FX Peer Render Contract (film_fx_live -> xpan_stills)
@@ -123,15 +126,7 @@ typedef unsigned int (*astro_render_fn_t)(
 #define PEER_FFX_LEAF_VA        0x05ADDAD8UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0110, grp=271, sid=0x05C3) */
 #define PEER_FFX_MAGIC          0x4C584646u  /* 'FFXL' */
 #define PEER_FFX_VERSION        1u
-
-/* Direct 0-cave OffBitmap NEON Halation + 35mm Band-Pass Film Grain renderer hook.
- * Implements Porter-Duff UNDER (`dst_existing OVER src_fx`) so Halation & Grain sit
- * strictly underneath Sony HUD, XPAN bars, Frame Guides, Mattes, Focus Rack HUD, Astro HFR,
- * Toasts, and Digital Slate with 0 bit corruption on opaque HUD pixels!
- * When dst_virt == NULL, returns 1 if active & ready to draw, 0 otherwise (incl. scope_osd exclusion). */
-typedef unsigned int (*ffx_render_fn_t)(
-    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
-    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+typedef peer_offbmp_render_fn_t ffx_render_fn_t;
 
 /* -------------------------------------------------------------------------
  * 6. Continuity Ghost / Onion-Skin & Spot IRE Peer Contract (ghost_overlay -> xpan_stills)
@@ -139,13 +134,30 @@ typedef unsigned int (*ffx_render_fn_t)(
 #define PEER_GHOST_LEAF_VA      0x05AB8C10UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x02A5, grp=665, sid=0x06FF) */
 #define PEER_GHOST_MAGIC        0x54534847u  /* 'GHST' */
 #define PEER_GHOST_VERSION      1u
+typedef peer_offbmp_render_fn_t ghost_render_fn_t;
 
-/* Direct 0-cave OffBitmap NEON Continuity Ghost / Onion-Skin / Split-Wipe / Edge-Diff & Spot IRE hook.
- * Uses Porter-Duff UNDER (`dst_existing OVER src_ghost`) so Ghost/Edge-Diff sit strictly underneath
- * Sony HUD, XPAN bars, Frame Guides, Focus Rack HUD, Astro HFR, Toasts, and Digital Slate.
- * When dst_virt == NULL, returns 1 if active & ready to draw, 0 otherwise (incl. scope_osd exclusion). */
-typedef unsigned int (*ghost_render_fn_t)(
-    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
-    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+/* -------------------------------------------------------------------------
+ * 7. Pro Audio Lab & SMPTE LTC Peer Contract (pro_audio_lab -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_AUDIO_LEAF_VA      0x05AAEA10UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x03B4, grp=935, sid=0x379E) */
+#define PEER_AUDIO_MAGIC        0x4C445541u  /* 'AUDL' */
+#define PEER_AUDIO_VERSION      1u
+typedef peer_offbmp_render_fn_t audio_render_fn_t;
+
+/* -------------------------------------------------------------------------
+ * 8. Cinema Vitals & Thermal Shield Peer Contract (cinema_vitals -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_VITALS_LEAF_VA     0x05AAE590UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x03B7, grp=938, sid=0x379C) */
+#define PEER_VITALS_MAGIC       0x4C544956u  /* 'VITL' */
+#define PEER_VITALS_VERSION     1u
+typedef peer_offbmp_render_fn_t vitals_render_fn_t;
+
+/* -------------------------------------------------------------------------
+ * 9. Cine FIZ Keyframe Cue Sequencer Peer Contract (cine_fiz_cue -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_FIZ_LEAF_VA        0x05AA76F0UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x03B5) */
+#define PEER_FIZ_MAGIC          0x435A4946u  /* 'FIZC' */
+#define PEER_FIZ_VERSION        1u
+typedef peer_offbmp_render_fn_t fiz_render_fn_t;
 
 #endif /* WAVE24_FRONTIER_PEER_H */
