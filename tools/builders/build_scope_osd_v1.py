@@ -16,36 +16,39 @@ Live Video Tap : Hybrid 3-Tier Read-Only DMA:
 UI Swap Hooks  : libObj ops[+0x20] (is_dirty, stock 0x159c28) & ops[+0xc8] (PrepareSwap, stock 0x159d80)
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import capstone as C
+
+STAGE_DIR    = Path(__file__).resolve().parent
+BUILD_ROOT   = STAGE_DIR.parent
+COMMON_DIR   = BUILD_ROOT / "common"
+OUT_DIR      = BUILD_ROOT / "out"
+OUT_PP       = OUT_DIR / "helper_pp"
+OUT_C2       = OUT_DIR / "helper_c2"
+OUT_DESIGNS  = OUT_DIR / "designs"
 
 
 def _resolve_mod_root() -> Path:
     env = os.environ.get("A7CII_MOD_ROOT")
     if env:
         return Path(env).expanduser().resolve()
-    here = Path(__file__).resolve().parent
-    for cand in (here, *here.parents):
-        if (cand / "unpacked_201").is_dir() or (cand / "apply_a7cii_suite.py").is_file():
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
             return cand
-    return here.parent.parent
+    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
 
 
 MOD_ROOT     = _resolve_mod_root()
-STAGE_DIR    = Path(__file__).resolve().parent
-OUT_DIR      = STAGE_DIR / "out"
-OUT_PP       = OUT_DIR / "helper_pp"
-OUT_C2       = OUT_DIR / "helper_c2"
-OUT_DESIGNS  = OUT_DIR / "designs"
-
-PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
 DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
@@ -626,7 +629,8 @@ def compile_pic_block(pool_h: Path, block_rows):
         (td / "mlut_scope_peer_v3.h").write_bytes((STAGE_DIR / "mlut_scope_peer_v3.h").read_bytes())
         (td / "ettr_core.h").write_bytes((STAGE_DIR / "ettr_core.h").read_bytes())
         (td / "ux_toast_bus.h").write_bytes((STAGE_DIR / "ux_toast_bus.h").read_bytes())
-        (td / "wave24_frontier_peer.h").write_bytes((STAGE_DIR.parent / "wave24_frontier_peer.h").read_bytes())
+        (td / "wave24_frontier_peer.h").write_bytes((COMMON_DIR / "wave24_frontier_peer.h").read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((COMMON_DIR / "scope_dmm_yield.h").read_bytes())
         (td / "scope_osd_block.c").write_bytes((STAGE_DIR / "scope_osd_block.c").read_bytes())
         (td / "scope_osd_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
@@ -637,7 +641,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         )
         obj, elf, raw_bin = td / "blk.o", td / "blk.elf", td / "blk.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-Oz", "-mcmodel=tiny",
             "-fno-tree-vectorize", "-fno-unroll-loops",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
             "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
@@ -909,7 +913,7 @@ def main():
     # Refresh standalone waveform_fc_core_arm64.o artifact in staging (-mcpu=cortex_a53, 0 .data/.bss)
     run([
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-fno-tree-vectorize",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-Oz", "-fno-tree-vectorize",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIC", "-mgeneral-regs-only",
         "-Wall", "-Wextra", "-Werror",
         "-c", str(STAGE_DIR / "waveform_fc_core.c"),
@@ -926,8 +930,25 @@ def main():
 
         exe = Path(td) / "test_scope_osd_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), "-I", str(STAGE_DIR.parent), str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(exe)])
         print(run([str(exe)]).strip())
+
+        # 1b. WSL2 QEMU AArch64 static unit test (real Cortex-A53 ARMv8.0 LL/SC execution!)
+        qb_dir = str(MOD_ROOT / "qemu-bench")
+        if qb_dir not in sys.path:
+            sys.path.insert(0, qb_dir)
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        aarch64_bin = Path(td) / "test_scope_osd_v1_aarch64"
+        run([
+            str(PY), "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+            "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
+            str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(aarch64_bin),
+        ])
+        q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_bin)])
+        print("  WSL2 QEMU AArch64:", q_out.strip())
 
     # 2. Verify all Ver. 2.01 menu/CK sites & compile freestanding PIC AArch64 block
     pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_menu_sites(labels)
@@ -994,7 +1015,7 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
         "libraries": ["appFw.so", "libObj.so", "libsencore.so"],
-        "generated_by": "wave15_staging/scopes_guides/build_scope_osd_v1.py",
+        "generated_by": "wave26_scopes_rolls/scope_osd/build_scope_osd_v1.py",
         "donor_leaf": {
             "didx": hex(LEAF_DIDX),
             "va": hex(LEAF_VA),
@@ -1067,6 +1088,19 @@ def main():
             "tier_b_adam_completion_dedup": True,
             "tier_b_direct_rgba4444_neon": True,
         },
+        "wave26_v4_1": {
+            "persistent_dmm_61440": True,
+            "steady_cp_ipcs_per_frame": 3,
+            "ipc_reduction_vs_v3": "11.7x",
+            "scope_dmm_yield_header": "common/scope_dmm_yield.h",
+            "scope_dmm_yield_off": "0x17f080",
+            "scope_dmm_yield_magic": "0x444d594c",
+            "scope_dmm_yield_version": 1,
+            "scope_dmm_yield_size": 64,
+            "peer_discovery_leaf_va": hex(LEAF_VA),
+            "peer_discovery_avail_off": "0x50",
+            "ephemeral_4096_fallback": True,
+        },
         "liveview_sids": {
             "mask_0_24": "0x019ffe3f",
             "extra_sids": [225, 226],
@@ -1098,11 +1132,12 @@ def main():
     # 6. Cross-compile Levels 36, 37, 38 .so strictly into staging out/helper_c2/, Capstone-audit, verify <= 65,520 B!
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz", "-fno-tree-vectorize",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-Oz", "-fno-tree-vectorize",
         "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
+        "-I", str(COMMON_DIR),
     ]
 
     pins = {}
@@ -1120,7 +1155,6 @@ def main():
         print(f"STAGED {out_so.name}: {len(data)} B (<= 65520 B, DT_SONAME=libJit.so), SHA256={sha}")
         pins[lv] = (sha, len(data))
 
-    import importlib.util, sys
     ct6_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
     sys.path.insert(0, str(ct6_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(ct6_dir / "c2_level_run.py"))

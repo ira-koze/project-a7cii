@@ -204,6 +204,10 @@ struct data {
     /* Wave 25 Astro & Macro Lab OffBitmap peer hook tail (+0x0fa8 -> 4016 B <= 4096 B, 0 shift!) */
     u32 had_astro_hud;         /* +0x0fa8: 1 if Astro & Macro Lab 650nm Star HFR/Stack HUD was drawn */
     u32 astro_draws;           /* +0x0fac: Astro & Macro Lab peer HUD draw counter */
+
+    /* Wave 26 Live Film FX OffBitmap peer hook tail (+0x0fb0 -> 4024 B <= 4096 B, 0 shift!) */
+    u32 had_ffx_hud;           /* +0x0fb0: 1 if Live Film FX Halation/35mm Grain overlay was drawn */
+    u32 ffx_draws;             /* +0x0fb4: Live Film FX peer OffBitmap composite counter */
 };
 
 _Static_assert(__builtin_offsetof(struct data, staged)          == 0x00u, "dw[0] staged");
@@ -231,6 +235,7 @@ _Static_assert(__builtin_offsetof(struct data, watch_film_ok)    == 0xd8u, "film
 _Static_assert(__builtin_offsetof(struct data, watch_xpan_ok)    == 0xecu, "film_recipes ABI: watch_xpan_ok");
 _Static_assert(__builtin_offsetof(struct data, hud_mode)         == 0xd98u, "Wave 23A ABI: hud_mode @ +0xd98");
 _Static_assert(__builtin_offsetof(struct data, ux_bus)           == 0xda0u, "Wave 23A ABI: ux_bus @ +0xda0");
+_Static_assert(__builtin_offsetof(struct data, had_ffx_hud)      == 0xfb0u, "Wave 26 ABI: had_ffx_hud @ +0xfb0");
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data page");
 
 #define XPAN_MODE_OFF         0u
@@ -430,6 +435,7 @@ extern int  host_peer_hyp(struct w24_hyp_peer *out);
 extern int  host_peer_ettr(struct w24_ettr_peer *out);
 extern slate_render_fn_t host_peer_slate(void);
 extern astro_render_fn_t host_peer_astro(void);
+extern ffx_render_fn_t   host_peer_ffx(void);
 #endif
 
 /* =========================================================================
@@ -2068,6 +2074,9 @@ static slate_render_fn_t probe_peer_slate(void) {
 static astro_render_fn_t probe_peer_astro(void) {
     return (astro_render_fn_t)probe_peer_offbmp_hook(PEER_ASTRO_LEAF_VA, PEER_ASTRO_MAGIC, PEER_ASTRO_VERSION);
 }
+static ffx_render_fn_t probe_peer_ffx(void) {
+    return (ffx_render_fn_t)probe_peer_offbmp_hook(PEER_FFX_LEAF_VA, PEER_FFX_MAGIC, PEER_FFX_VERSION);
+}
 
 /* Lock-free Wave 15/15.1 Peer Toast Mailbox poller:
  *   [0] focus_rack ('FCRK'), [1] mlut_ram ('MLTR'), [2] film_rolls ('FILM' + blk+0x34=='2BMT'):
@@ -2345,6 +2354,7 @@ static int probe_peer_hyp(struct w24_hyp_peer *out)   { return host_peer_hyp(out
 static int probe_peer_ettr(struct w24_ettr_peer *out) { return host_peer_ettr(out); }
 static slate_render_fn_t probe_peer_slate(void)       { return host_peer_slate(); }
 static astro_render_fn_t probe_peer_astro(void)       { return host_peer_astro(); }
+static ffx_render_fn_t   probe_peer_ffx(void)         { return host_peer_ffx(); }
 #endif
 
 static void ensure_labels(void) {
@@ -3833,11 +3843,13 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
     const struct w24_ettr_peer *ettr_ptr = has_ettr_peer ? &ettr_peer : 0;
     if (has_ettr_peer) d->last_ettr_seq = ettr_peer.seq;
 
-    /* Wave 24/25: Lock-free Digital TC Slate & Astro/Macro Lab OffBitmap render hooks (0 B cave!) */
+    /* Wave 24/25/26: Lock-free Digital TC Slate, Astro/Macro Lab & Live Film FX OffBitmap render hooks (0 B cave!) */
     slate_render_fn_t slate_fn = is_liveview ? probe_peer_slate() : 0;
     int slate_active = (slate_fn != 0 && slate_fn(0, 0u, 0u, 0u, 0u, sm) != 0u);
     astro_render_fn_t astro_fn = is_liveview ? probe_peer_astro() : 0;
     int astro_active = (astro_fn != 0 && astro_fn(0, 0u, 0u, 0u, 0u, sm) != 0u);
+    ffx_render_fn_t   ffx_fn   = is_liveview ? probe_peer_ffx()   : 0;
+    int ffx_active   = (ffx_fn   != 0 && ffx_fn(0, 0u, 0u, 0u, 0u, sm) != 0u);
 
     /* Wave 23A/24 Zone A Ambient Active Mods Pill (Pure Stock = 0 px in default Active Mods mode!) */
     char status_txt[72];
@@ -3877,11 +3889,11 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         : 0u;
 
     int active = bars_active || fg_active || toast_draw_now || fcrk_hud_active ||
-                 status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active;
+                 status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active || ffx_active;
 
     if (!active) {
         if (d->had_bars_drawn || d->had_fg_drawn || d->had_toast_drawn || d->had_fcrk_hud ||
-            d->had_status_pill || d->had_sfx_prev || d->had_telem_pro || d->had_slate_card || d->had_astro_hud) {
+            d->had_status_pill || d->had_sfx_prev || d->had_telem_pro || d->had_slate_card || d->had_astro_hud || d->had_ffx_hud) {
             d->had_bars_drawn      = 0u;
             d->had_fg_drawn        = 0u;
             d->had_toast_drawn     = 0u;
@@ -3891,6 +3903,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
             d->had_telem_pro       = 0u;
             d->had_slate_card      = 0u;
             d->had_astro_hud       = 0u;
+            d->had_ffx_hud         = 0u;
             d->last_drawn_mode     = 0u;
             d->last_fg_key         = 0u;
             d->last_fcrk_hud_seq   = 0u;
@@ -3989,6 +4002,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->had_astro_hud = 0u;
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
+    if (ffx_active && !d->had_ffx_hud) {
+        d->dirty_boost = 2u;
+    } else if (!ffx_active && d->had_ffx_hud) {
+        d->had_ffx_hud = 0u;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    }
 
     u8 *x19 = (u8 *)gfxeng;
     void *x20 = (void *)(x19 + 0xb0u);
@@ -4003,8 +4022,8 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->clear_ticks--;
         force_full_rect = 1;
     }
-    if (toast_draw_now || slate_active) {
-        /* Force clean full-screen OffBitmap repaint on every animating toast / optical slate frame -> ZERO ghost trails! */
+    if (toast_draw_now || slate_active || ffx_active) {
+        /* Force clean full-screen OffBitmap repaint on animating toast / slate / live film FX -> ZERO ghost trails! */
         force_full_rect = 1;
     }
 
@@ -4061,7 +4080,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         if (bmp_w >= 320u && bmp_w <= 1920u && bmp_h >= 240u && bmp_h <= 1280u &&
             rowpx >= bmp_w && rowpx <= 2048u && (fmt == 1u || fmt == 2u)) {
             u32 bar_h = bars_active ? xpan_calc_bar_height(bmp_h, disp_num, disp_den, cur_mode) : 0u;
-            if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active) {
+            if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active || ffx_active) {
                 (void)LIBOBJ_FN(lb, gperm_finish_t, LIBOBJ_GPERM)();
                 if (sfx_prev_active) {
                     xpan_paint_sfx_live_preview((void *)virt, bmp_w, bmp_h, rowpx, fmt,
@@ -4131,6 +4150,15 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                     if (slate_fn((void *)virt, bmp_w, bmp_h, rowpx, fmt, sm) != 0u) {
                         d->had_slate_card = 1u;
                         d->slate_draws++;
+                    }
+                }
+                /* Wave 26 Live Film FX uses Porter-Duff UNDER (dst_existing OVER src_fx):
+                 * executing after bars/Frame Guides/HUD/Astro/Toasts/Slate places Halation & 35mm Grain
+                 * strictly UNDERNEATH every overlay & Sony HUD without breaking fg_grid_plot(d==0) or XPAN bars! */
+                if (ffx_active && ffx_fn) {
+                    if (ffx_fn((void *)virt, bmp_w, bmp_h, rowpx, fmt, sm) != 0u) {
+                        d->had_ffx_hud = 1u;
+                        d->ffx_draws++;
                     }
                 }
                 DSB_SY();
@@ -4212,11 +4240,17 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->had_astro_hud = 0u;
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
+    if (ffx_active && !d->had_ffx_hud) {
+        d->dirty_boost = 2u;
+    } else if (!ffx_active && d->had_ffx_hud) {
+        d->had_ffx_hud = 0u;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    }
 
     int force_full_rect = 0;
     if (d->dirty_boost > 0u) { d->dirty_boost--; force_full_rect = 1; }
     if (d->clear_ticks > 0u) { d->clear_ticks--; force_full_rect = 1; }
-    if (toast_draw_now || fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active) { force_full_rect = 1; }
+    if (toast_draw_now || fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active || ffx_active) { force_full_rect = 1; }
     if (force_full_rect) {
         host_force_full_dirty(gfxeng);
         *((volatile u8 *)gfxeng + 0x32au) = 1u;
@@ -4230,7 +4264,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         ob.w >= 320u && ob.w <= 1920u && ob.h >= 240u && ob.h <= 1280u &&
         ob.rowpx >= ob.w && ob.rowpx <= 2048u && (ob.fmt == 1u || ob.fmt == 2u)) {
         u32 bar_h = bars_active ? xpan_calc_bar_height(ob.h, disp_num, disp_den, cur_mode) : 0u;
-        if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active) {
+        if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active || astro_active || ffx_active) {
             host_gperm_finish();
             if (sfx_prev_active) {
                 xpan_paint_sfx_live_preview(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt,
@@ -4300,6 +4334,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                 if (slate_fn(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, sm) != 0u) {
                     d->had_slate_card = 1u;
                     d->slate_draws++;
+                }
+            }
+            if (ffx_active && ffx_fn) {
+                if (ffx_fn(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, sm) != 0u) {
+                    d->had_ffx_hud = 1u;
+                    d->ffx_draws++;
                 }
             }
             d->last_wh    = (ob.w << 16u) | (ob.h & 0xFFFFu);

@@ -54,9 +54,9 @@ class A7CIILoaderApp:
         self.root = root
         self.suite_script = suite_script or M.resolve_suite_script(HERE)
 
-        self.root.title("Sony a7C II (Ver. 2.01) — Open Gate & Cinema Suite Loader")
-        self.root.geometry("1120x780")
-        self.root.minsize(980, 680)
+        self.root.title(f"Sony a7C II (Ver. 2.01) — Open Gate & Cinema Suite Loader v{M.APP_VERSION}")
+        self.root.geometry("1160x820")
+        self.root.minsize(1000, 700)
         self.root.configure(bg=PALETTE["bg"])
 
         self._event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
@@ -68,6 +68,13 @@ class A7CIILoaderApp:
         # Reactive UI variables
         self.mode_var = tk.StringVar(value="multi")
         self.family_var = tk.StringVar(value="NTSC")
+        self.wake_heal_var = tk.BooleanVar(value=True)
+        self.lab_ff60p_2f_var = tk.BooleanVar(value=True)
+        self.tune_grain_var = tk.BooleanVar(value=False)
+        self.af_spot_var = tk.BooleanVar(value=False)
+        self.lab_og1080_hfr_var = tk.BooleanVar(value=False)
+        self.lab_gate3_pal50_var = tk.BooleanVar(value=False)
+        self.lab_scope120p_var = tk.BooleanVar(value=False)
         self.hevc25_var = tk.BooleanVar(value=False)
         self.hevc30_var = tk.BooleanVar(value=False)
         self.pro_bitrate_var = tk.BooleanVar(value=False)
@@ -225,7 +232,7 @@ class A7CIILoaderApp:
         title_col.pack(side="left", fill="x", expand=True)
         tk.Label(
             title_col,
-            text="SONY a7C II (ILCE-7CM2 · Ver. 2.01) — RAM-ONLY SUITE LOADER",
+            text=f"SONY a7C II (ILCE-7CM2 · Ver. 2.01) — RAM-ONLY SUITE LOADER v{M.APP_VERSION}",
             bg=PALETTE["surface"],
             fg=PALETTE["text"],
             font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 13, "bold"),
@@ -294,30 +301,93 @@ class A7CIILoaderApp:
             font=("Segoe UI" if sys.platform == "win32" else "SF Pro Text", 9),
         ).pack(anchor="w", pady=(6, 0))
 
-        # TV Standard & Codec options
-        tv_card = self._make_card(left, "2. TV STANDARD & CODEC OPTIONS")
+        # TV Standard, Wake-Heal & Lab/Codec options
+        tv_card = self._make_card(left, "2. TV STANDARD, WAKE-HEAL & LAB/CODEC OPTIONS")
         tv_card.pack(fill="x", pady=(0, 8))
 
         tv_row = tk.Frame(tv_card, bg=PALETTE["surface"])
         tv_row.pack(fill="x", pady=(0, 6))
         self.ntsc_rb = ttk.Radiobutton(
             tv_row,
-            text="NTSC (24p)",
+            text="NTSC (24p/60p)",
             value="NTSC",
             variable=self.family_var,
             style="Card.TRadiobutton",
-            command=self._refresh_plan_preview,
+            command=self._on_family_change,
         )
         self.ntsc_rb.pack(side="left", padx=(0, 14))
         self.pal_rb = ttk.Radiobutton(
             tv_row,
-            text="PAL (25p)",
+            text="PAL (25p/50p)",
             value="PAL",
             variable=self.family_var,
             style="Card.TRadiobutton",
-            command=self._refresh_plan_preview,
+            command=self._on_family_change,
         )
         self.pal_rb.pack(side="left")
+
+        self.wake_heal_cb = ttk.Checkbutton(
+            tv_card,
+            text="RAM-only CP Wake-Heal (Proven 911 ms; uncheck for --no-wake-heal)",
+            variable=self.wake_heal_var,
+            style="Card.TCheckbutton",
+            command=self._on_wake_heal_toggle,
+        )
+        self.wake_heal_cb.pack(anchor="w", pady=1)
+
+        self.lab_ff60p_2f_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-ff60p-2f  (Gate 2G v2 100% FF 4K 50p/60p, multi/menus-only)",
+            variable=self.lab_ff60p_2f_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_ff60p_2f"),
+        )
+        self.lab_ff60p_2f_cb.pack(anchor="w", pady=1)
+
+        self.tune_grain_cb = ttk.Checkbutton(
+            tv_card,
+            text="--tune-grain  (Imola2 HEVC SAO=0 / DBF=-6 texture; Wake-Heal safe)",
+            variable=self.tune_grain_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.tune_grain_cb.pack(anchor="w", pady=1)
+
+        self.af_spot_cb = ttk.Checkbutton(
+            tv_card,
+            text="--af-spot  (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
+            variable=self.af_spot_var,
+            style="Card.TCheckbutton",
+            command=self._on_af_spot_toggle,
+        )
+        self.af_spot_cb.pack(anchor="w", pady=1)
+
+        self.lab_og1080_hfr_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-og1080-hfr  (menus-only: 1080p 3:2 OG 50/60/100p; Proxy=Off)",
+            variable=self.lab_og1080_hfr_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_og1080_hfr"),
+        )
+        self.lab_og1080_hfr_cb.pack(anchor="w", pady=1)
+
+        self.lab_gate3_pal50_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-gate3-pal50  (menus-only PAL: 12-bit 50p 2.40:1; Proxy=Off)",
+            variable=self.lab_gate3_pal50_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_gate3_pal50"),
+        )
+        self.lab_gate3_pal50_cb.pack(anchor="w", pady=1)
+
+        self.lab_scope120p_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-scope120p  (menus-only: FF 2.40:1 @ 120p/100p; Proxy=Off)",
+            variable=self.lab_scope120p_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_scope120p"),
+        )
+        self.lab_scope120p_cb.pack(anchor="w", pady=1)
 
         self.hevc25_cb = ttk.Checkbutton(
             tv_card,
@@ -392,13 +462,22 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules
-        mod_card = self._make_card(left, "3. CINEMA & UTILITY MODULES")
+        # Feature Modules (scrollable 2-column grid for all 34 v26.0 toggles)
+        mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
-        mod_grid = tk.Frame(mod_card, bg=PALETTE["surface"])
-        mod_grid.pack(fill="both", expand=True)
+        mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
+        mod_scroll = ttk.Scrollbar(mod_card, orient="vertical", command=mod_canvas.yview)
+        mod_grid = tk.Frame(mod_canvas, bg=PALETTE["surface"])
         mod_grid.columnconfigure(0, weight=1)
         mod_grid.columnconfigure(1, weight=1)
+        mod_grid.bind(
+            "<Configure>",
+            lambda _e: mod_canvas.configure(scrollregion=mod_canvas.bbox("all")),
+        )
+        mod_canvas.create_window((0, 0), window=mod_grid, anchor="nw")
+        mod_canvas.configure(yscrollcommand=mod_scroll.set)
+        mod_scroll.pack(side="right", fill="y")
+        mod_canvas.pack(side="left", fill="both", expand=True)
         self.module_checks: dict[str, Any] = {}
         for idx, mod in enumerate(M.MODULE_TOGGLES):
             cb = ttk.Checkbutton(
@@ -540,9 +619,51 @@ class A7CIILoaderApp:
             si_hevc=bool(self.si_hevc_var.get()),
             legacy_4k=bool(self.legacy_4k_var.get()),
             precap=bool(self.precap_var.get()),
+            wake_heal=bool(self.wake_heal_var.get()),
+            tune_grain=bool(self.tune_grain_var.get()),
+            af_spot=bool(self.af_spot_var.get()),
+            lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
+            lab_og1080_hfr=bool(self.lab_og1080_hfr_var.get()),
+            lab_gate3_pal50=bool(self.lab_gate3_pal50_var.get()),
+            lab_scope120p=bool(self.lab_scope120p_var.get()),
             disabled_modules=disabled,
             clear_result=raw_clear or None,
         )
+
+    def _on_family_change(self) -> None:
+        is_pal = self.family_var.get() == "PAL"
+        if not is_pal and self.lab_gate3_pal50_var.get():
+            self.lab_gate3_pal50_var.set(False)
+        if is_pal and self.mode_var.get() == "multi" and self.wake_heal_var.get():
+            self.lab_ff60p_2f_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_wake_heal_toggle(self) -> None:
+        if self.wake_heal_var.get() and self.af_spot_var.get():
+            self.af_spot_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_af_spot_toggle(self) -> None:
+        if self.af_spot_var.get():
+            self.wake_heal_var.set(False)
+        self._refresh_plan_preview()
+
+    def _on_lab_flag_toggle(self, active: str) -> None:
+        lab_vars = {
+            "lab_ff60p_2f": self.lab_ff60p_2f_var,
+            "lab_og1080_hfr": self.lab_og1080_hfr_var,
+            "lab_gate3_pal50": self.lab_gate3_pal50_var,
+            "lab_scope120p": self.lab_scope120p_var,
+        }
+        if lab_vars[active].get():
+            for name, var in lab_vars.items():
+                if name != active:
+                    var.set(False)
+            if active in ("lab_og1080_hfr", "lab_gate3_pal50", "lab_scope120p"):
+                self.mode_var.set("menus-only")
+                if active == "lab_gate3_pal50":
+                    self.family_var.set("PAL")
+        self._refresh_plan_preview()
 
     def _on_hevc25_toggle(self) -> None:
         if self.hevc25_var.get():
@@ -600,6 +721,14 @@ class A7CIILoaderApp:
         if spec.id == "shutter-only":
             self.hevc30_var.set(False)
             self.precap_var.set(False)
+            self.tune_grain_var.set(False)
+            self.af_spot_var.set(False)
+        if spec.id not in ("multi", "menus-only"):
+            self.lab_ff60p_2f_var.set(False)
+        if spec.id != "menus-only":
+            self.lab_og1080_hfr_var.set(False)
+            self.lab_gate3_pal50_var.set(False)
+            self.lab_scope120p_var.set(False)
         self._refresh_plan_preview()
 
     def _refresh_plan_preview(self) -> None:
@@ -615,6 +744,13 @@ class A7CIILoaderApp:
             self.pro_bitrate_var.set(False)
 
         is_pal = self.family_var.get() == "PAL" or spec.pal_only
+        self.wake_heal_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.tune_grain_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
+        self.lab_og1080_hfr_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
+        self.lab_gate3_pal50_cb.configure(state="normal" if (spec.id == "menus-only" and is_pal) else "disabled")
+        self.lab_scope120p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         hevc25_allowed = is_pal and spec.id not in ("6.5k", "shutter-only")
         self.hevc25_cb.configure(state="normal" if hevc25_allowed else "disabled")
         if not hevc25_allowed and self.hevc25_var.get():
@@ -630,9 +766,15 @@ class A7CIILoaderApp:
         if not precap_allowed and self.precap_var.get():
             self.precap_var.set(False)
 
+        standalone_lab = any((
+            self.lab_og1080_hfr_var.get(),
+            self.lab_gate3_pal50_var.get(),
+            self.lab_scope120p_var.get(),
+        ))
         for mod in M.MODULE_TOGGLES:
             cb = self.module_checks[mod.key]
-            disabled_ui = spec.id == "shutter-only" or (mod.open_gate_only and not spec.open_gate)
+            allow_og_in_lab = standalone_lab and mod.key in ("play2560", "play_cinema")
+            disabled_ui = spec.id == "shutter-only" or (mod.open_gate_only and not spec.open_gate and not allow_og_in_lab)
             cb.configure(state="disabled" if disabled_ui else "normal")
 
         plan = self.current_plan()

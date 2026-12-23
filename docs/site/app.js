@@ -493,7 +493,7 @@
     if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram", "--no-film-rolls", "--no-film-recipes");
     if (optDsq && !optDsq.checked) flags.push("--no-dsq", "--no-frame-guides");
     if (optStills && !optStills.checked) flags.push("--no-pixel-shift", "--no-xpan", "--no-stills-fx");
-    if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro");
+    if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live");
     if (optTuneGrain && optTuneGrain.checked) flags.push("--tune-grain");
 
     flags.push(hubState.action === "apply" ? "--go" : "--selftest");

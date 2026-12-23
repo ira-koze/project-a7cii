@@ -1,12 +1,13 @@
 /*
- * ux_toast_bus.h — Wave 23/24/25 Unified "Never Lost" Volatile Toast Ring Bus (`UXMB` v1)
+ * ux_toast_bus.h — Unified Volatile Toast Ring Bus (`UXMB` v1)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) — 100% RAM-Only, 0 NVRAM, 0 LSE, 0 ADRP
  *
- * Byte-exact 320 B ABI copy of the unified UXMB v1 ring bus with Wave 25 Track A
- * source ID UX_SRC_TEXTURE = 20u.
+ * Lives inside xpan_stills_c2_v1's RW data-page tail (H.data + 0x0DA0..0x0EDF, 320 B),
+ * advertised in xpan_stills's 64-byte RX header at +0x38 ('UXMB') and +0x3c (0x0DA0u).
+ * Peer L37 modules discover the bus lock-free via xpan_stills donor leaf 0x05A31D60 (+0xa8).
  */
-#ifndef WAVE23_UX_TOAST_BUS_H
-#define WAVE23_UX_TOAST_BUS_H
+#ifndef WAVE25_UX_TOAST_BUS_H
+#define WAVE25_UX_TOAST_BUS_H
 
 typedef __UINT32_TYPE__ ux_u32;
 typedef __UINT64_TYPE__ ux_u64;
@@ -20,18 +21,18 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UXMB_DATA_OFF_DEFAULT 0x00000DA0u
 
 /* Priority tiers (lower integer = higher priority) */
-#define UX_PRIO_WARN          0u /* 3000 ms: CP reload, Wake-Heal pending, thermal/batt, bad mode */
+#define UX_PRIO_WARN          0u /* 3000 ms: Warnings, mode guards, thermal alerts */
 #define UX_PRIO_ACTION        1u /* 1500 ms: Direct user switch */
-#define UX_PRIO_INFO          2u /* 1500 ms: Boot banner, passive confirmations */
+#define UX_PRIO_INFO          2u /* 1500 ms: Passive confirmations */
 
-/* Standardized ARRI/Leica Accent Palette */
-#define UX_ACCENT_GOLD        0u /* #F5A623 — Kodak/Recipes/Organic Grain, Armed prompts */
-#define UX_ACCENT_TEAL        1u /* #10C890 — Fuji/EL Zone, Success/Restored */
-#define UX_ACCENT_CYAN        2u /* #38BDF8 — Sensor/Codec/Aspect/Optics/Scopes/LCD Cal */
+/* Standardized Accent Palette */
+#define UX_ACCENT_GOLD        0u /* #F5A623 — Armed / Step prompts */
+#define UX_ACCENT_TEAL        1u /* #10C890 — Success / Completed */
+#define UX_ACCENT_CYAN        2u /* #38BDF8 — Optics / Telemetry / Capture */
 #define UX_ACCENT_WARN        3u /* #F43F5E — Errors, Thermal, Mode Guards */
-#define UX_ACCENT_SLATE       4u /* #CBD5E1 — Neutral "OFF / Stock Restored" confirmations */
+#define UX_ACCENT_SLATE       4u /* #CBD5E1 — Neutral Off / Restored */
 
-/* Module source IDs */
+/* Module source IDs (enables clean coalescing via UX_TF_REPLACE_SRC) */
 #define UX_SRC_OG             1u
 #define UX_SRC_FF60           2u
 #define UX_SRC_ROLL           3u
@@ -46,8 +47,8 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UX_SRC_SFX            12u
 #define UX_SRC_DSQ            13u
 #define UX_SRC_HUD            14u
-#define UX_SRC_LCD_CAL        15u
-#define UX_SRC_TEXTURE        20u
+#define UX_SRC_ASTRO          21u
+#define UX_SRC_FILMFX         22u
 
 #define UX_TF_REPLACE_SRC     (1u << 0) /* coalesce rapid clicks from same source_id */
 #define UX_TF_SHOW_PROG       (1u << 1) /* render subtle bottom countdown hairline */
@@ -63,13 +64,13 @@ struct ux_toast_slot {
 }; /* 72 bytes */
 
 struct ux_toast_bus {
-    volatile ux_u32 magic;       /* +0x00: 'UXMB' */
+    volatile ux_u32 magic;       /* +0x00: 'UXMB' (0 on fresh mmap, stamped under lock) */
     volatile ux_u32 version;     /* +0x04: 1u */
-    volatile ux_u32 lock;        /* +0x08: ARMv8.0 LL/SC spinlock */
-    volatile ux_u32 write_seq;   /* +0x0c */
-    volatile ux_u32 read_seq;    /* +0x10 */
-    volatile ux_u32 dropped_cnt; /* +0x14 */
-    volatile ux_u32 active_prio; /* +0x18 */
+    volatile ux_u32 lock;        /* +0x08: ARMv8.0 LL/SC spinlock (0=free, 1=held) */
+    volatile ux_u32 write_seq;   /* +0x0c: incremented with RELEASE on publish */
+    volatile ux_u32 read_seq;    /* +0x10: consumer cursor maintained by xpan_stills */
+    volatile ux_u32 dropped_cnt; /* +0x14: telemetry */
+    volatile ux_u32 active_prio; /* +0x18: priority of currently animating toast (0xFF=idle) */
     volatile ux_u32 reserved;    /* +0x1c */
     struct ux_toast_slot slots[UXMB_NSLOTS]; /* +0x20..+0x13f (288 B) */
 }; /* 320 bytes (0x140 B) */
@@ -82,6 +83,7 @@ static inline ux_u32 ux_default_dur_ms(ux_u32 prio) {
     return 1500u;
 }
 
+/* Pure LL/SC publish into a validated ux_toast_bus pointer (target + HOST_TEST identical). */
 static inline int ux_post_toast_bus(volatile struct ux_toast_bus *bus,
                                     ux_u32 src, ux_u32 prio, ux_u32 accent,
                                     ux_u32 dur_ms, ux_u32 flags, const char *msg) {
@@ -203,4 +205,4 @@ static inline int ux_post_toast(ux_u64 appfw_base, ux_u32 src, ux_u32 prio,
     return ux_post_toast_bus(ux_discover_bus(appfw_base), src, prio, accent, dur_ms, flags, msg);
 }
 
-#endif /* WAVE23_UX_TOAST_BUS_H */
+#endif /* WAVE25_UX_TOAST_BUS_H */

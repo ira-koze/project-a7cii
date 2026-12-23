@@ -6,15 +6,17 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v26.0) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
 //   - iPadOS 16+ direct USB requires an Apple-entitled USBDriverKit .dext
 //     (com.apple.developer.driverkit.transport.usb scoped to VID 0x054C).
 //   - Therefore this native SwiftUI app connects over local Wi-Fi or Personal Hotspot
-//     to apps/bridge/bridge_server.py (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
+//     to apps/bridge/bridge_server.py v2.6.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
+
+private let companionAppVersion = "26.0"
 
 @main
 struct A7CIICompanionApp: App {
@@ -91,10 +93,10 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "6-Mode Open Gate Switcher (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v26.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
-            summary: "Live MENU > Shooting > Image Quality/Rec > Open Gate 6-mode switcher (Off 16:9, 4K 3:2, 4K 2.4:1 3840x1600, 5.7K 3:2, 5.7K 2.4:1, 6.9K 2.4:1 @ 24p/25p; centered 1:1 2.4:1 crop; boots 4K 3:2; auto-safe 30/50/60/120p & S&Q). Natively includes 4K Pro Bitrate (200M L5.2 / 280M / 150M), 5.7K/6.9K 300M & 190M and stock 16M 10-bit HEVC L4.1 Proxy.",
-            playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (incl. XAVC S-I + 90-vsync 1.5s underflow grace) + automatic Proxy Playback Redirect v2 (Cave 2 cross-codec reopen + 720p 24p fix + zero-wedge No-Proxy recovery) & per-clip 2.4:1/3:2/16:9 aspect ratio for 5.7K & 6.9K."
+            summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, Live Film FX & Proven 911 ms Wake-Heal.",
+            playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."
         ),
         SuiteModeInfo(
             id: "4k", title: "4K 3:2 Auto-Safe", raster: "3840x2560 + 1920x1280",
@@ -162,25 +164,40 @@ struct ModuleToggleInfo: Identifiable, Codable, Hashable {
     }
 
     static let fallbackModules: [ModuleToggleInfo] = [
-        ModuleToggleInfo(key: "shutter", cliFlag: "--no-shutter", label: "Shutter Angle v22", description: "Post-cpapp closed-loop sync (0 ghost 1/24-1/48-1/96 mismatch, appfw_lock + projected *0x285f130 convergence).", openGateOnly: false),
-        ModuleToggleInfo(key: "cineei", cliFlag: "--no-cineei", label: "Dual-CPU True Cine EI v4", description: "ISO 800 / 3200 Dual Native ISO + Cine EI Quick.", openGateOnly: false),
+        ModuleToggleInfo(key: "shutter", cliFlag: "--no-shutter", label: "Shutter Angle v22", description: "Zero-busy async Shutter Angle sync (180° <-> 1/50) & Flex Tv fix.", openGateOnly: false),
+        ModuleToggleInfo(key: "cineei", cliFlag: "--no-cineei", label: "Dual-CPU True Cine EI v4", description: "ISO 800 / 3200 Dual Native ISO + Cine EI Quick + clean ISO 800 Focus Peaking.", openGateOnly: false),
         ModuleToggleInfo(key: "fx3", cliFlag: "--no-fx3", label: "FX3 + Film Look Pack v3", description: "FL2/FL3, Embed LUT (0 dupes), Cinema Clip Naming, Speed Boost.", openGateOnly: false),
         ModuleToggleInfo(key: "big6", cliFlag: "--no-big6", label: "Big6 Home Screen v2", description: "Swipe-Down FX3/FX2 Home Screen.", openGateOnly: false),
         ModuleToggleInfo(key: "big6_pro", cliFlag: "--no-big6-pro", label: "Big6 Pro UX", description: "1-button HOME Custom Key, Preset Focus/Zoom 1..5, Cinema Fn.", openGateOnly: false),
-        ModuleToggleInfo(key: "main_ctrl", cliFlag: "--no-main-ctrl", label: "Main Control Cinema UX v2", description: "Main 1 (1,16) & Main 2 (2,17) Cinema Scopes + Stills (1,19) Open Gate + distinct 70x60 icons.", openGateOnly: false),
-        ModuleToggleInfo(key: "dsq", cliFlag: "--no-dsq", label: "Universal EVF/LCD/HDMI Anamorphic De-Squeeze (Off, 1.33x..2.0x, V)", description: "evffill_c2_v1 (L16) + dsqmenu_c2_v2 (L37): EVF + Rear LCD + HDMI de-squeeze & per-clip playback aspect (defaults Off).", openGateOnly: false),
-        ModuleToggleInfo(key: "focusmap_og", cliFlag: "--no-focusmap-og", label: "Focus Map 45/45 Open Gate Fix", description: "focusmap_og_c2_v1 (L16, cpapp 0x00a45344 bls->b): full 3:2 Open Gate edge-to-edge Focus Map (0 OOB, bit-identical in 16:9).", openGateOnly: false),
-        ModuleToggleInfo(key: "markers_og", cliFlag: "--no-markers-og", label: "Full Open Gate & CinemaScope Markers + Grid Lines", description: "markers_og_c2_v1 (L19, appFw.so RX cave): full 3:2 Open Gate & 2.4:1 CinemaScope Sony Shooting Markers, Aspect Markers, Safety Zone, Guideframe, Center Marker, red REC border & free Grid Lines 1..4 (0 paid licenses, live DSQ).", openGateOnly: false),
-        ModuleToggleInfo(key: "sleepers", cliFlag: "--no-sleepers", label: "14 Non-Licensed Sleepers", description: "16:9 Marker, Face Memory, Audio Vol 0..5, Vertical HUD, Stills-only Shoot Timing Display.", openGateOnly: false),
+        ModuleToggleInfo(key: "main_ctrl", cliFlag: "--no-main-ctrl", label: "Main Control Cinema UX v2", description: "Main 1 & Main 2 Cinema Scopes + Open Gate tiles with custom icons.", openGateOnly: false),
+        ModuleToggleInfo(key: "dsq", cliFlag: "--no-dsq", label: "Universal EVF/LCD/HDMI Anamorphic De-Squeeze", description: "EVF + Rear LCD + HDMI de-squeeze (1.33x..2.0x + V) & per-clip playback aspect.", openGateOnly: false),
+        ModuleToggleInfo(key: "focusmap_og", cliFlag: "--no-focusmap-og", label: "Focus Map 45/45 Open Gate Fix", description: "Full 3:2 Open Gate edge-to-edge Focus Map (0 OOB, bit-identical in 16:9).", openGateOnly: false),
+        ModuleToggleInfo(key: "markers_og", cliFlag: "--no-markers-og", label: "Open Gate & CinemaScope Markers + Grid Lines", description: "Full 3:2 & 2.40:1 Sony Shooting Markers, Safety Zone, REC border & free Grid Lines 1..4.", openGateOnly: false),
+        ModuleToggleInfo(key: "sleepers", cliFlag: "--no-sleepers", label: "14 Non-Licensed Sleepers", description: "16:9 Marker, Face Memory, Audio Vol 0..5, Vertical HUD, Index 12/25 & more.", openGateOnly: false),
         ModuleToggleInfo(key: "battery", cliFlag: "--no-battery", label: "3rd-Party Battery % Fix", description: "Restores XX% readout & clears 0x450 nag.", openGateOnly: false),
         ModuleToggleInfo(key: "cinema_pro", cliFlag: "--no-cinema-pro", label: "Cinema Pro Gems Pack", description: "11 non-licensed FX3/FX2/a1II cinema workflow unlocks.", openGateOnly: false),
         ModuleToggleInfo(key: "frontier", cliFlag: "--no-frontier", label: "Frontier Cinema Pack", description: "Bright Mon Focus Mag, S1/S2 Recall Hold, Audio Level Display, 20s Power Save.", openGateOnly: false),
-        ModuleToggleInfo(key: "scopes", cliFlag: "--no-scopes", label: "6-Mode Zero-Ghosting NEON Cinema Scopes OSD", description: "Full 640x480 OG / 640x300 CS / EVF / De-Squeeze viewport + crisp 352x20 IRE Legend Bar under Sony HUD.", openGateOnly: false),
-        ModuleToggleInfo(key: "film_rolls", cliFlag: "--no-film-rolls", label: "Film Rolls (Photochemical Engine v2, Photo==Movie)", description: "film_rolls_c2_v1 (L37): Region 14 Movie GamDir[41..44][0..5] + pure-RAM cur_cl->ST->cur_cl bounce + 1.00x Photo==Movie parity & strong Roll A vs B separation.", openGateOnly: false),
-        ModuleToggleInfo(key: "xpan", cliFlag: "--no-xpan", label: "XPan / Pano Crop (65:24 & 2.35:1) + 60 fps OSD Toasts", description: "xpan_cp_c2_v1 (L16) + xpan_stills_c2_v1 (L37): atomic pending_alias coalescing + CP-reload self-heal + 3.0s RED CP-reload toast + crisp Pano toasts.", openGateOnly: false),
-        ModuleToggleInfo(key: "stills_fx", cliFlag: "--no-stills-fx", label: "Stills Film FX (Direct DCT Grain / NEON Halation / Double Exp)", description: "stills_fx_c2_v1 (L37): Direct DCT-domain seamless coprime 35mm grain (~0.7-0.85s) + hybrid highlight-only NEON halation (~1.0-1.35s), 2x smaller JPEGs, 1c==4c bit-exact.", openGateOnly: false),
-        ModuleToggleInfo(key: "play2560", cliFlag: "--no-play2560", label: "All-OG 4K/5.7K/6.9K + 1080p Playback + Underflow Fix", description: "Valid L5.2/L6.0 level_idc, 6-way chk_h6 + avdec_og_c2_v2 90-vsync 1.5s underflow grace (VIPT) + native Imola2 playback.", openGateOnly: true),
-        ModuleToggleInfo(key: "play57proxy", cliFlag: "--no-play57proxy", label: ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", description: "Cave 2 cross-codec open_fmt/reopen_flag state machine + 720p 24p proxy fix + zero-wedge No-Proxy recovery + per-clip aspect bridge.", openGateOnly: true),
+        ModuleToggleInfo(key: "scopes", cliFlag: "--no-scopes", label: "11-Mode NEON Cinema Scopes v4.1 + Auto-ETTR", description: "3-IPC persistent DMM (scope_dmm_yield) Waveform, Vectorscope, Parade, Histogram, False Color, EL Zone, Astro Red & Auto-ETTR.", openGateOnly: false),
+        ModuleToggleInfo(key: "frame_guides", cliFlag: "--no-frame-guides", label: "12 Dual-Aspect Frame Guides + 23 Grids", description: "Dual cinema aspect guides, 6 HUD-preserving NEON mattes & 23-Grid Composition Atlas.", openGateOnly: false),
+        ModuleToggleInfo(key: "mlut_ram", cliFlag: "--no-mlut-ram", label: "20³ Hardware 3D MLUTs + 16-Slot Pool", description: "5 instant zero-USB IPSX 3D LUTs + 16-slot volatile mmap pool & USB loader.", openGateOnly: false),
+        ModuleToggleInfo(key: "focus_rack", cliFlag: "--no-focus-rack", label: "Focus Rack A↔B + Hyperfocal + AF Limiter", description: "Closed-loop E-mount A↔B pulls, Hyperfocal Lock, AF Focus Range Limiter A–B & 1:1 punch-in.", openGateOnly: false),
+        ModuleToggleInfo(key: "cinema_lab", cliFlag: "--no-cinema-lab", label: "Dedicated 'Cinema Lab' Hub (24 Items)", description: "Unified Tab 0 Cinema Lab menu grouping all 24 live cinema, optics, textures, Live Film FX & stills modules.", openGateOnly: false),
+        ModuleToggleInfo(key: "film_recipes", cliFlag: "--no-film-recipes", label: "9 Atomic Film Recipes", description: "One-tap Fuji/Leica/Kodak recipes combining Film Roll + WB Shift + Stills FX + XPAN.", openGateOnly: false),
+        ModuleToggleInfo(key: "film_rolls", cliFlag: "--no-film-rolls", label: "Photochemical Film Rolls (>3× Faster Bulk)", description: "12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh & Photo==Movie parity.", openGateOnly: false),
+        ModuleToggleInfo(key: "xpan", cliFlag: "--no-xpan", label: "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", description: "True panoramic stills crop + 60 fps Cinema Telemetry HUD compositor.", openGateOnly: false),
+        ModuleToggleInfo(key: "stills_fx", cliFlag: "--no-stills-fx", label: "Stills Film FX + 33 MP Double Exposure", description: "Sub-second NEON Loeffler DCT 35mm grain (0..9 + /DCIM/101CLEAN/), halation & Double Exposure.", openGateOnly: false),
+        ModuleToggleInfo(key: "pixel_shift", cliFlag: "--no-pixel-shift", label: "Zero-NVRAM Pixel Shift (4/16-Shot)", description: "100% volatile RAM-only 4-shot & 16-shot Pixel Shift with 18 intervals & fail-closed NVRAM guard.", openGateOnly: false),
+        ModuleToggleInfo(key: "sd_speed_unlock", cliFlag: "--no-sd-unlock", label: "SD UHS-I / V30 / V60 / V90 Speed Unlock", description: "Removes artificial V60/V90 card-class nag blocks while keeping C4/V10/FAT32 blocked.", openGateOnly: false),
+        ModuleToggleInfo(key: "digital_slate", cliFlag: "--no-digital-slate", label: "Digital TC Slate + SD Bench + Shutter Guard", description: "Clapper slate with live TC, 1 kHz beep, Sensor Hours/Thermal JSON, SD Write Bench & Shutter-Close guard.", openGateOnly: false),
+        ModuleToggleInfo(key: "lcd_d65_cal", cliFlag: "--no-lcd-cal", label: "Rear LCD D65 Studio & Warm Calibration", description: "Hardware 23-slot Rear LCD Panel-0 D65 & Warm Cinema calibration LUTs.", openGateOnly: false),
+        ModuleToggleInfo(key: "precap_timeshift", cliFlag: "--no-precap-timeshift", label: "Native CP Pre-Capture Timeshift (0.3s–1.0s)", description: "Native 500-node volatile RAM pre-capture ring buffer (zero conflict with Sleepers).", openGateOnly: false),
+        ModuleToggleInfo(key: "evf_auto_debounce", cliFlag: "--no-evf-debounce", label: "EVF Anti-Chest Debounce + LCD Lock", description: "500 ms EVF proximity debounce eliminates hip-level chest blackouts + LCD-Only Lock.", openGateOnly: false),
+        ModuleToggleInfo(key: "cinema_textures", cliFlag: "--no-cinema-textures", label: "ARRI-Style Optical Cinema Textures", description: "6 decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16).", openGateOnly: false),
+        ModuleToggleInfo(key: "astro_macro_lab", cliFlag: "--no-astro-macro", label: "Astro & Macro Lab (Bulb / Stacker / Star HFR)", description: ">30s thermal-guarded Bulb Intervalometer, Optical-DoF Focus Stacker & 650 nm Star HFR meter.", openGateOnly: false),
+        ModuleToggleInfo(key: "film_fx_live", cliFlag: "--no-film-fx-live", label: "Live Film FX (NEON Halation & 35mm Grain)", description: "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD (film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone).", openGateOnly: false),
+        ModuleToggleInfo(key: "play2560", cliFlag: "--no-play2560", label: "All-OG 4K/5.7K/6.9K + 1080p Playback + Underflow Fix", description: "Native 4K 3:2 / 2.40:1 / 1080p 3:2 playback + 90-vsync underflow grace + av-cam aspect compat.", openGateOnly: true),
+        ModuleToggleInfo(key: "play57proxy", cliFlag: "--no-play57proxy", label: ">4K Proxy Redirect & Cross-Codec Playback v2", description: "Instant proxy redirect, cross-codec reopen state machine & per-clip 2.40:1 aspect bridge.", openGateOnly: true),
+        ModuleToggleInfo(key: "play_cinema", cliFlag: "--no-play-cinema", label: "Cinema Playback Compat Pack (24.000p & Pro-BR)", description: "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam.", openGateOnly: true),
     ]
 }
 
@@ -238,6 +255,13 @@ struct JobCreatePayload: Codable {
     let siHevc: Bool
     let legacy4k: Bool
     let precap: Bool
+    let wakeHeal: Bool
+    let tuneGrain: Bool
+    let afSpot: Bool
+    let labFf60p2f: Bool
+    let labOg1080Hfr: Bool
+    let labGate3Pal50: Bool
+    let labScope120p: Bool
     let disabledModules: [String]
     let action: String
 
@@ -246,6 +270,13 @@ struct JobCreatePayload: Codable {
         case proBitrate = "pro_bitrate"
         case siHevc = "si_hevc"
         case legacy4k = "legacy_4k"
+        case wakeHeal = "wake_heal"
+        case tuneGrain = "tune_grain"
+        case afSpot = "af_spot"
+        case labFf60p2f = "lab_ff60p_2f"
+        case labOg1080Hfr = "lab_og1080_hfr"
+        case labGate3Pal50 = "lab_gate3_pal50"
+        case labScope120p = "lab_scope120p"
         case disabledModules = "disabled_modules"
     }
 }
@@ -282,6 +313,13 @@ final class BridgeClient: ObservableObject {
 
     @Published var selectedModeId: String = "multi"
     @Published var usePal: Bool = false
+    @Published var useWakeHeal: Bool = true
+    @Published var useLabFf60p2f: Bool = true
+    @Published var useTuneGrain: Bool = false
+    @Published var useAfSpot: Bool = false
+    @Published var useLabOg1080Hfr: Bool = false
+    @Published var useLabGate3Pal50: Bool = false
+    @Published var useLabScope120p: Bool = false
     @Published var useHevc25: Bool = false
     @Published var useHevc30: Bool = false
     @Published var useProBitrate: Bool = false
@@ -367,20 +405,33 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    var hasSiliconLabProxyWarning: Bool {
+        selectedModeId == "menus-only" && (useLabOg1080Hfr || useLabGate3Pal50 || useLabScope120p)
+    }
+
     func startJob(action: String) async {
         guard config.isConfigured else {
             lastError = "Pair with your USB bridge first."
             return
         }
+        let isMenus = selectedModeId == "menus-only"
+        let allow2f = selectedModeId == "multi" || isMenus
         let payload = JobCreatePayload(
             mode: selectedModeId,
             pal: effectivePal,
             hevc25: useHevc25,
             hevc30: !effectivePal && selectedModeId != "shutter-only" ? useHevc30 : false,
-            proBitrate: (selectedModeId == "4k" || selectedModeId == "menus-only") ? useProBitrate : false,
+            proBitrate: (selectedModeId == "4k" || isMenus) ? useProBitrate : false,
             siHevc: selectedModeId == "5.7k" ? useSiHevc : false,
             legacy4k: selectedModeId == "4k" ? useLegacy4k : false,
             precap: selectedModeId != "shutter-only" ? usePrecap : false,
+            wakeHeal: selectedModeId != "shutter-only" ? useWakeHeal : true,
+            tuneGrain: selectedModeId != "shutter-only" ? useTuneGrain : false,
+            afSpot: selectedModeId != "shutter-only" ? useAfSpot : false,
+            labFf60p2f: allow2f && !hasSiliconLabProxyWarning ? useLabFf60p2f : false,
+            labOg1080Hfr: isMenus ? useLabOg1080Hfr : false,
+            labGate3Pal50: (isMenus && effectivePal) ? useLabGate3Pal50 : false,
+            labScope120p: isMenus ? useLabScope120p : false,
             disabledModules: Array(disabledModules).sorted(),
             action: action
         )
@@ -528,7 +579,7 @@ struct CompanionRootView: View {
                 .padding(14)
             }
             .background(CinemaTheme.bg.ignoresSafeArea())
-            .navigationTitle("a7C II Cinema Loader")
+            .navigationTitle("a7C II Loader v\(companionAppVersion)")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Pair Bridge") { showPairingSheet = true }
@@ -568,14 +619,28 @@ struct CompanionRootView: View {
                 if client.selectedModeId == "shutter-only" {
                     client.useHevc30 = false
                     client.usePrecap = false
+                    client.useTuneGrain = false
+                    client.useAfSpot = false
+                }
+                if client.selectedModeId != "multi" && client.selectedModeId != "menus-only" {
+                    client.useLabFf60p2f = false
+                }
+                if client.selectedModeId != "menus-only" {
+                    client.useLabOg1080Hfr = false
+                    client.useLabGate3Pal50 = false
+                    client.useLabScope120p = false
                 }
             }
             .onChange(of: client.usePal) { isPal in
                 if !isPal && !client.selectedMode.palOnly {
                     client.useHevc25 = false
+                    client.useLabGate3Pal50 = false
                 }
                 if isPal {
                     client.useHevc30 = false
+                    if client.selectedModeId == "multi" && client.useWakeHeal {
+                        client.useLabFf60p2f = false
+                    }
                 }
             }
         }
@@ -666,13 +731,87 @@ struct CompanionRootView: View {
     }
 
     private var optionsCard: some View {
-        CinemaSectionCard(title: "TV STANDARD & CODEC OPTIONS") {
+        CinemaSectionCard(title: "TV STANDARD, WAKE-HEAL & LAB/CODEC OPTIONS") {
             Picker("TV Standard", selection: $client.usePal) {
-                Text("NTSC (24p)").tag(false)
-                Text("PAL (25p)").tag(true)
+                Text("NTSC (24p/60p)").tag(false)
+                Text("PAL (25p/50p)").tag(true)
             }
             .pickerStyle(.segmented)
             .disabled(client.selectedMode.palOnly)
+
+            if client.selectedModeId != "shutter-only" {
+                Toggle("RAM-only CP Wake-Heal (Proven 911 ms; Off = --no-wake-heal)", isOn: $client.useWakeHeal)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+                    .onChange(of: client.useWakeHeal) { on in
+                        if on { client.useAfSpot = false }
+                    }
+
+                if client.selectedModeId == "multi" || client.selectedModeId == "menus-only" {
+                    Toggle("--lab-ff60p-2f (Gate 2G v2 100% FF 4K 50p/60p)", isOn: $client.useLabFf60p2f)
+                        .font(.caption)
+                        .tint(CinemaTheme.accent)
+                        .onChange(of: client.useLabFf60p2f) { on in
+                            if on {
+                                client.useLabOg1080Hfr = false
+                                client.useLabGate3Pal50 = false
+                                client.useLabScope120p = false
+                            }
+                        }
+                }
+
+                Toggle("--tune-grain (Imola2 HEVC SAO=0 / DBF=-6; Wake-Heal safe)", isOn: $client.useTuneGrain)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--af-spot (Custom Spot AF XS/XL/Bars; sets --no-wake-heal)", isOn: $client.useAfSpot)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+                    .onChange(of: client.useAfSpot) { on in
+                        if on { client.useWakeHeal = false }
+                    }
+
+                if client.selectedModeId == "menus-only" {
+                    Toggle("--lab-og1080-hfr (1080p 3:2 OG 50/60/100p; Proxy=Off)", isOn: $client.useLabOg1080Hfr)
+                        .font(.caption)
+                        .tint(CinemaTheme.accent)
+                        .onChange(of: client.useLabOg1080Hfr) { on in
+                            if on {
+                                client.useLabFf60p2f = false
+                                client.useLabGate3Pal50 = false
+                                client.useLabScope120p = false
+                            }
+                        }
+                    if client.effectivePal {
+                        Toggle("--lab-gate3-pal50 (PAL 50p 12-bit 2.40:1; Proxy=Off)", isOn: $client.useLabGate3Pal50)
+                            .font(.caption)
+                            .tint(CinemaTheme.accent)
+                            .onChange(of: client.useLabGate3Pal50) { on in
+                                if on {
+                                    client.useLabFf60p2f = false
+                                    client.useLabOg1080Hfr = false
+                                    client.useLabScope120p = false
+                                }
+                            }
+                    }
+                    Toggle("--lab-scope120p (FF 2.40:1 @ 120p/100p; Proxy=Off)", isOn: $client.useLabScope120p)
+                        .font(.caption)
+                        .tint(CinemaTheme.accent)
+                        .onChange(of: client.useLabScope120p) { on in
+                            if on {
+                                client.useLabFf60p2f = false
+                                client.useLabOg1080Hfr = false
+                                client.useLabGate3Pal50 = false
+                            }
+                        }
+                }
+            }
+
+            if client.hasSiliconLabProxyWarning {
+                Text("WARNING: Set Movie -> Proxy Recording = Off on camera before recording Silicon Lab high-FPS modes.")
+                    .font(.caption2.bold())
+                    .foregroundStyle(CinemaTheme.accent)
+            }
 
             if client.effectivePal && client.selectedModeId != "6.5k" && client.selectedModeId != "shutter-only" {
                 Toggle("--hevc25 (PAL 25p 10-bit 4:2:2 HEVC)", isOn: $client.useHevc25)
@@ -731,8 +870,12 @@ struct CompanionRootView: View {
     }
 
     private var modulesCard: some View {
-        CinemaSectionCard(title: "CINEMA & UTILITY MODULES") {
-            ForEach(client.modules.filter { !$0.openGateOnly || client.selectedMode.openGate }) { mod in
+        CinemaSectionCard(title: "CINEMA & UTILITY MODULES (\(client.modules.count))") {
+            ForEach(client.modules.filter {
+                !$0.openGateOnly ||
+                    client.selectedMode.openGate ||
+                    (client.hasSiliconLabProxyWarning && ($0.key == "play2560" || $0.key == "play_cinema"))
+            }) { mod in
                 let binding = Binding<Bool>(
                     get: { !client.disabledModules.contains(mod.key) },
                     set: { enabled in

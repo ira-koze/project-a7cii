@@ -33,6 +33,7 @@ import capstone as C
 
 STAGE_DIR    = Path(__file__).resolve().parent
 BUILD_ROOT   = STAGE_DIR.parent
+COMMON_DIR   = BUILD_ROOT / "common"
 OUT_ROOT     = BUILD_ROOT / "out"
 
 
@@ -1642,6 +1643,7 @@ def compile_pic_block(presets_h: Path, block_rows):
         td = Path(td)
         (td / "film_rolls_block.c").write_bytes((STAGE_DIR / "film_rolls_block.c").read_bytes())
         (td / "film_rolls_presets.h").write_bytes(presets_h.read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((COMMON_DIR / "scope_dmm_yield.h").read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(film_get)\nSECTIONS {\n  . = 0;\n"
             "  .text : { KEEP(*(.text.0hdr)) KEEP(*(.text.1avail)) *(.text*) __rodata_start = .; *(.rodata*) }\n"
@@ -1650,7 +1652,7 @@ def compile_pic_block(presets_h: Path, block_rows):
         )
         obj, elf, raw_bin = td / "blk.o", td / "blk.elf", td / "blk.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-Oz", "-mcmodel=tiny",
             "-fno-jump-tables", "-fno-tree-vectorize", "-ffreestanding", "-fno-builtin",
             "-fno-stack-protector", "-fPIE", "-fno-plt", "-fvisibility=hidden",
             "-ffixed-x18", "-mgeneral-regs-only", "-fno-asynchronous-unwind-tables",
@@ -1888,8 +1890,31 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         exe = Path(td) / "test_film_rolls_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), str(STAGE_DIR / "test_film_rolls_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_film_rolls_v1.c"), "-o", str(exe)])
         print(run([str(exe), str(CPAPP_P), str(PP0_P)]).strip())
+
+        # 1b. WSL2 QEMU AArch64 static unit test (real Cortex-A53 ARMv8.0 LL/SC execution!)
+        qb_dir = str(MOD_ROOT / "qemu-bench")
+        if qb_dir not in sys.path:
+            sys.path.insert(0, qb_dir)
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        aarch64_bin = Path(td) / "test_film_rolls_v1_aarch64"
+        run([
+            str(PY), "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+            "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
+            str(STAGE_DIR / "test_film_rolls_v1.c"), "-o", str(aarch64_bin),
+        ])
+        q_out = run([
+            "wsl", "-d", "Ubuntu", "--",
+            L1.win_to_wsl_path(qemu_bin),
+            L1.win_to_wsl_path(aarch64_bin),
+            L1.win_to_wsl_path(CPAPP_P),
+            L1.win_to_wsl_path(PP0_P),
+        ])
+        print("  WSL2 QEMU AArch64:", q_out.strip())
 
     # 2. Verify Ver. 2.01 menu/FL23 sites & compile freestanding PIC AArch64 block
     pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_menu_sites(fixed_labels, cl_labels)
@@ -2025,7 +2050,21 @@ def main():
             "level36_pb_data_words": 18,
             "nvram_writes": 0,
         },
-        "color_science_rev": "wave19_movie_cache_inv_ipc_40f3_prop_flush_v4",
+        "wave26_p2_04": {
+            "dmm_fast_bytes": 61440,
+            "dmm_fallback_bytes": 4096,
+            "bulk_clusters": 4,
+            "snapshot_bytes": 32768,
+            "verify_scratch_off": 32768,
+            "total_dmas_before": 62,
+            "total_dmas_after": 18,
+            "total_dma_reduction": "3.44x",
+            "region_dmas_before": 56,
+            "region_dmas_after": 12,
+            "region_dma_reduction": "4.67x",
+            "scope_dmm_yield_wired": True,
+        },
+        "color_science_rev": "wave26_bulk_dmm_61440_yield_v5",
         "colorimetric_verification": color_report,
         "block": {
             "magic": hex(MAGIC),
@@ -2049,7 +2088,7 @@ def main():
     # 6. Cross-compile Levels 36 (18-word telemetry!), 37, 38 .so, Capstone-audit & dual-deploy!
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
         "-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
         "-fno-asynchronous-unwind-tables", "-Wl,-soname,libJit.so", "-Wl,--no-undefined",

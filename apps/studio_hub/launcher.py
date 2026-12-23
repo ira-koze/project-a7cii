@@ -109,13 +109,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--no-open",
+        "--no-browser",
+        dest="no_open",
         action="store_true",
         help="Start the local server without opening a browser or desktop window.",
     )
     return ap
 
 
+def _ensure_stdio() -> None:
+    """Prevent NoneType write crashes when packaged with PyInstaller --windowed on Windows."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_stdio()
     args = build_parser().parse_args(argv)
     return launch_app(port=args.port, prefer_browser=args.browser, no_open=args.no_open)
 

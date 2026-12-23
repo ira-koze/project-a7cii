@@ -90,6 +90,7 @@ CINEMA_LAB_CHILDREN = [
     ("Spot AF Size",        0x43F, 0x05AC06D8),  # Wave 24: Opt-in Custom Spot AF Box XS/XL & Cinema Bars (auto-hides when en9==0)!
     ("Cinema Textures",     0x454, 0x059C1C90),  # Wave 25: Track A Cinema Textures (en9==0, grp=1122, sid=0x0811, auto-hides on opt-out)!
     ("Astro & Macro Lab",   0x057, 0x05AE7018),  # Wave 25: Track B Astro & Macro Lab (en9==0, grp=87, sid=0x0544, auto-hides on opt-out)!
+    ("Live Film FX",        0x110, 0x05ADDAD8),  # Wave 26: Real-Time NEON Halation & 35mm Grain Preview (en9==0, grp=271, sid=0x05C3, auto-hides on opt-out)!
 ]
 
 # Surface A: Top-level Menu Hub Tab 0 (My Menu) -> G01 "Cinema Lab"
@@ -276,9 +277,9 @@ def verify_ver201_truth():
         g_id, d_id = struct.unpack_from("<ii", appfw.buf, 0x03DF8D40 + 8 * k)
         grp_to_didx[g_id] = d_id
     assert grp_to_didx.get(357) == 0x166, f"0x3df8d40[357] mismatch: {grp_to_didx.get(357)}"
-    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F)):
+    for g_id, d_want in ((166, 0x0A7), (311, 0x138), (656, 0x29A), (43, 0x02B), (1074, 0x43F), (1095, 0x454), (87, 0x057), (271, 0x110)):
         assert grp_to_didx.get(g_id) == d_want, f"0x3df8d40[{g_id}] mismatch: {grp_to_didx.get(g_id)} vs 0x{d_want:x}"
-    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (incl. Wave 24 #16..#20 ENTER-commit verified) verified in 0x51c1858!")
+    print(f"  OK all {len(CINEMA_LAB_CHILDREN)} Cinema Lab child leaves (incl. Wave 24..26 #16..#23 ENTER-commit verified) verified in 0x51c1858!")
 
     # 3. Verify Tab 0 G01 (0x051dfbc0..0x051dfea0) is 100% all-zero with 0 .rela.dyn
     assert appfw.u32(TAB0_NGROUPS_VA) == 1
@@ -767,7 +768,7 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
     scanned = 0
     collisions = []
     scan_dirs = [HELPER, KIT_HELPER, HELPER_PP, KIT_PP]
-    for pat in ("wave24_*", "wave25_*"):
+    for pat in ("wave24_*", "wave25_*", "wave26_*"):
         for d in sorted(MOD_ROOT.glob(pat)):
             if d.is_dir():
                 scan_dirs.append(d)
@@ -850,7 +851,7 @@ def main():
     meta = {
         "mp_design": MP_DESIGN,
         "pb_design": PB_DESIGN,
-        "wave": "15.1",
+        "wave": "26",
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
         "nvram_writes": 0,
         "rx_cave_bytes": 0,

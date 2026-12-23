@@ -535,6 +535,23 @@ def run_host_unit_test():
         out = run([str(exe), str(CPAPP_P)]).strip()
         print(out)
 
+        qb_dir = str(MOD_ROOT / "qemu-bench")
+        if qb_dir not in sys.path:
+            sys.path.insert(0, qb_dir)
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        aarch64_bin = td / "test_evf_dsq_v1_aarch64"
+        run([
+            str(PY), "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+            "-I", str(td), "-I", str(COMMON_DIR),
+            str(td / "test_evf_dsq_v1.c"), "-o", str(aarch64_bin),
+        ])
+        q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin),
+                     L1.win_to_wsl_path(aarch64_bin), L1.win_to_wsl_path(CPAPP_P)]).strip()
+        print("  WSL2 QEMU AArch64:", q_out)
+
 run_host_unit_test()
 
 # ------------------------------------------------------------------ 3. Audits (Zero NVRAM, Zero ADRP, Zero LSE, Lock-Free dsq_get)
@@ -1002,6 +1019,7 @@ def build_dsqmenu_c2_v2():
             "og_menu_lcd_spec_untouched": True,
             "main_menu_screen_guarded": "0x02e1",
             "level36_pb_data_words": 18,
+            "wave26_scope_dmm_yield": True,
             "telemetry_words": [
                 "staged", "gets", "commits", "last", "label", "label_id",
                 "err", "last_sm", "last_alias", "last_target",
@@ -1105,7 +1123,7 @@ if __name__ == "__main__":
     dsq_shas, dsq_tables = build_dsqmenu_c2_v2()
     audit_staged_dsqmenu(dsq_tables, dsq_shas)
 
-    print("\n=== WAVE 25 [P2-01] SHA-256 PINS (dsqmenu_c2_v2) ===")
+    print("\n=== WAVE 26 SHA-256 PINS (dsqmenu_c2_v2) ===")
     for (lv, des), (sha, sz) in dsq_shas.items():
         pad = " " * max(1, 16 - len(des))
         print(f'    ({lv}, "{des}"):{pad}"{sha}",  # {sz} B')

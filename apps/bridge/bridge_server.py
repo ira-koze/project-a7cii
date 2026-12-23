@@ -41,7 +41,7 @@ if str(DESKTOP_DIR) not in sys.path:
 
 import loader_model as M  # noqa: E402
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "2.6.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8742
 MAX_BODY_BYTES = 16 * 1024
@@ -439,6 +439,7 @@ class BridgeRuntime:
             "mode": plan.mode,
             "family": plan.effective_family(),
             "action": action,
+            "wake_heal_active": M.wake_heal_family(plan) is not None,
             "cli_args": cli_args,
             "total_steps": max(1, M.estimate_step_count(plan)),
             "warnings": M.plan_warnings(plan),

@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "25.0"
+APP_VERSION = "26.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -133,12 +133,12 @@ CATEGORIES: tuple[dict[str, str], ...] = (
     {
         "id": "monitoring_optics",
         "label": "Monitoring & Optics",
-        "subtitle": "11-mode NEON scopes, 20³ MLUTs, frame guides & focus rack",
+        "subtitle": "11-mode NEON scopes v4.1, 20³ MLUTs, frame guides & focus rack",
     },
     {
         "id": "color_stills",
         "label": "Color & Stills",
-        "subtitle": "Film rolls, recipes, XPAN, 35mm FX & zero-NVRAM Pixel Shift",
+        "subtitle": "Fast film rolls, recipes, XPAN, Live & Stills 35mm FX & Pixel Shift",
     },
 )
 
@@ -516,9 +516,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="Dedicated 'Cinema Lab' Top-Level Hub (23 Items)",
+        label="Dedicated 'Cinema Lab' Top-Level Hub (24 Items)",
         short_label="Cinema Lab Hub",
-        description="Unified Tab 0 Cinema Lab menu grouping all 23 live cinema, optics, textures, astro/macro, slate & stills modules cleanly.",
+        description="Unified Tab 0 Cinema Lab menu grouping all 24 live cinema, optics, textures, Live Film FX, astro/macro, slate & stills modules cleanly.",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~22 KB",
         step_weight=2,
@@ -550,9 +550,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="scopes",
         cli_flag="--no-scopes",
         category="monitoring_optics",
-        label="11-Mode NEON Cinema Scopes + Auto-ETTR",
-        short_label="Scopes + Auto-ETTR",
-        description="Waveform, Vectorscope, Parade, Histogram, False Color, IRE, EL Zone S-Log3, Astro Red & Auto-ETTR highlight metering.",
+        label="11-Mode NEON Cinema Scopes v4.1 + Auto-ETTR",
+        short_label="Scopes v4.1 + ETTR",
+        description="3-IPC persistent DMM (scope_dmm_yield) Waveform, Vectorscope, Parade, Histogram, False Color, IRE, EL Zone S-Log3, Astro Red & Auto-ETTR highlight metering.",
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~54 KB",
         step_weight=1,
@@ -639,9 +639,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="film_rolls",
         cli_flag="--no-film-rolls",
         category="color_stills",
-        label="Photochemical Film Rolls (12 Looks, Photo==Movie)",
+        label="Photochemical Film Rolls (12 Looks, >3× Faster Bulk)",
         short_label="12 Film Rolls",
-        description="12 calibrated Fuji/Kodak/Ricoh photochemical looks with live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity.",
+        description="12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity.",
         hw_tag="ISP / L37",
         ram_impact="+1 step · ~61 KB",
         step_weight=1,
@@ -723,6 +723,21 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         ram_impact="+1 step · ~36 KB",
         step_weight=1,
     ),
+    ModuleToggleSpec(
+        key="film_fx_live",
+        cli_flag="--no-film-fx-live",
+        category="color_stills",
+        label="Live Film FX (NEON Halation & 35mm Grain)",
+        short_label="Live Film FX",
+        description=(
+            "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD "
+            "(film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone)."
+        ),
+        hw_tag="NEON / L37",
+        ram_impact="+1 step · ~28 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
 )
 
 MODULES_BY_KEY: dict[str, ModuleToggleSpec] = {m.key: m for m in MODULE_TOGGLES}
@@ -737,7 +752,7 @@ PRESETS: tuple[PresetSpec, ...] = (
         id="flagship",
         label="Cinema Flagship",
         badge="Recommended",
-        tagline="6-Mode Open Gate, Full-Frame 4K 60p, live scopes, film looks & Pixel Shift.",
+        tagline="6-Mode Open Gate, FF 4K 60p, Scopes v4.1, Live Film FX & Pixel Shift.",
         config={
             "mode": "multi",
             "ff60_engine": "gate2g",
@@ -1010,6 +1025,10 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         warnings.append(
             "Set Movie -> Proxy Recording = Off before recording Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
         )
+    if cfg.ff60_engine == "og1080_hfr":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording 1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
+        )
     if cfg.af_spot:
         warnings.append(
             "Opt-in Custom Spot AF Box XS/XL & Cinema Bars adds 3 volatile modules (CP + Reticle + Cinema Lab Slot #20) "
@@ -1044,13 +1063,13 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 "opens a second encoder channel that conflicts on menu exit."
             ),
         })
-    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50"):
+    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50", "og1080_hfr"):
         hints.append({
             "id": "proxy_off_highfps",
             "severity": "warning",
             "title": "Set Movie → Proxy Recording = Off",
             "detail": (
-                "Turn Proxy Recording Off in the camera Movie menu before recording high-FPS CinemaScope modes."
+                "Turn Proxy Recording Off in the camera Movie menu before recording high-FPS Open Gate or CinemaScope Lab modes."
             ),
         })
 
@@ -1294,7 +1313,7 @@ def _append_cinema_lab_tail(
     if "frame_guides" not in d:
         raw.append((37, "frame_guides_c2_v1", "NEON", "monitoring_optics", "12 Dual-Aspect Frame Guides + 23 Composition Grids"))
     if "scopes" not in d:
-        raw.append((37, "scope_osd_c2_v1", "NEON", "monitoring_optics", "11-Mode ARM64 NEON Cinema Scopes OSD (EL Zone + Astro)"))
+        raw.append((37, "scope_osd_c2_v1", "NEON", "monitoring_optics", "11-Mode ARM64 NEON Cinema Scopes OSD v4.1 (3-IPC Persistent DMM scope_dmm_yield, EL Zone + Astro)"))
     if "xpan" not in d:
         raw.append((16, "xpan_cp_c2_v1", "CP", "color_stills", "XPAN 65:24 & 2.35:1 Pano Crop cpapp Stills Engine"))
         elig = wake_heal_eligibility(cfg)
@@ -1317,7 +1336,7 @@ def _append_cinema_lab_tail(
                 ))
         raw.append((37, "xpan_stills_c2_v1", "AP", "color_stills", "XPAN Pano Menu + Cinema Telemetry Pro HUD Compositor"))
     if "film_rolls" not in d:
-        raw.append((37, "film_rolls_c2_v1", "ISP", "color_stills", "12 Live Photochemical Film Rolls (Photo==Movie Parity)"))
+        raw.append((37, "film_rolls_c2_v1", "ISP", "color_stills", "12 Live Photochemical Film Rolls (>3x Faster 61 KB Bulk Switching, Photo==Movie Parity)"))
     if "stills_fx" not in d:
         raw.append((37, "stills_fx_c2_v1", "NEON", "color_stills", "Direct-DCT 35mm Grain, NEON Halation & 33 MP Double Exposure"))
     if "pixel_shift" not in d:
@@ -1343,10 +1362,12 @@ def _append_cinema_lab_tail(
         raw.append((37, "cinema_textures_c2_v1", "ISP", "color_stills", "ARRI-Style Optical Cinema Textures (Decoupled YKNR/CAMNRS/YAP, Slot #21)"))
     if "astro_macro_lab" not in d:
         raw.append((37, "astro_macro_lab_c2_v1", "AP", "color_stills", "Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, Slot #22)"))
+    if "film_fx_live" not in d:
+        raw.append((37, "film_fx_live_c2_v1", "NEON", "color_stills", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)"))
     if cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (23 Items)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (24 Items)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -2073,6 +2094,9 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     mod_root = (env_map.get("A7CII_MOD_ROOT") or "").strip()
     if mod_root:
         roots.append(Path(mod_root).expanduser().resolve())
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.extend([exe_dir, *exe_dir.parents])
     base = (start_dir or Path(__file__).resolve().parent).resolve()
     roots.extend([base, *base.parents])
     cwd = Path.cwd().resolve()

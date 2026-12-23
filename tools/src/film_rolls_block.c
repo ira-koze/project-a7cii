@@ -89,6 +89,37 @@ struct film_region_desc {
 };
 
 #include "film_rolls_presets.h"
+#ifdef HOST_TEST
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
+#endif
+#include "scope_dmm_yield.h"
+
+/* Wave 26 [P2-04] Part 2: 61,440 B (0xF000, 64 B aligned) Bulk DMM Batching with 4,096 B Fallback.
+ * 4 strictly-in-table clusters cover all 14 CP ISP regions with ZERO inter-table gaps touched:
+ *   Cluster 0 (r=0..1, GamTblData)  : 0x00e07a00,  6,976 B @ buf+0x0000
+ *   Cluster 1 (r=2..3, GamDir)      : 0x01108d80,    384 B @ buf+0x1b40
+ *   Cluster 2 (r=4..7, BK4 CC1)     : 0x01794d80,  1,792 B @ buf+0x1cc0
+ *   Cluster 3 (r=8..13, BK4 BLK13)  : 0x01796240, 23,616 B @ buf+0x23c0
+ * Total snapshot = 32,768 B (0x8000); readback verify uses buf+0x8000 (max 23,616 B -> 56,384 <= 61,440 B). */
+#define FILM_DMM_FAST_SIZE      61440u
+#define FILM_DMM_FALLBACK_SIZE  4096u
+#define FILM_VERIFY_OFF         32768u
+#define FILM_NCLUSTERS          4u
+
+struct film_cluster_desc {
+    u32 cp_base;
+    u32 byte_len;
+    u32 buf_off;
+    u16 first_reg;
+    u16 last_reg;
+};
+
+static const struct film_cluster_desc FILM_CLUSTERS[FILM_NCLUSTERS] = {
+    { 0x00e07a00u,  6976u,     0u, 0u,  1u },
+    { 0x01108d80u,   384u,  6976u, 2u,  3u },
+    { 0x01794d80u,  1792u,  7360u, 4u,  7u },
+    { 0x01796240u, 23616u,  9152u, 8u, 13u },
+};
 
 struct hdr {
     u32 magic, version;
@@ -137,6 +168,9 @@ struct data {
     u32 cl_hlp_ids[FILM_NCHOICES][FILM_NCL_LABELS];
     u64 rec_fixed[4u * FILM_NFIXED_LABELS];                 /* 2 strings x 2 u64 per fixed menu item */
     u64 rec_cl[FILM_NCHOICES][4u * FILM_NCL_LABELS];        /* 2 strings x 2 u64 per CL row per roll */
+    /* Wave 26 [P2-04] tail telemetry (0 ABI shift on any existing field!) */
+    u32 dmm_bulk_ok;
+    u32 dmm_fb_ok;
 };
 
 _Static_assert(sizeof(u64) == 8u, "u64 must be 8 bytes");
@@ -230,7 +264,7 @@ extern u32  host_sysmode(void);
 extern u32  host_rec_status(void);
 extern int  host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len);
 extern int  host_cp_cache_inv(u64 cp_addr, u32 len);
-extern int  host_dmm_alloc(void);
+extern int  host_dmm_alloc(u32 size);
 extern void host_dmm_free(void);
 extern void host_sleep_retry(void);
 extern int  host_read_fl23_gate(u32 *out_word);
@@ -287,10 +321,10 @@ struct film_io {
     xfer_t   xfer;
     ccache_t ccache;
     u64      phys;
-    u8      *buf;
-#else
-    u8       buf[4096];
 #endif
+    u8      *buf;
+    u32      dmm_size;
+    u32      bulk_ready;
 };
 
 static inline void put_le16(u8 *p, u16 v) {
@@ -607,28 +641,48 @@ static void sleep_20ms(void) {
     sleep_ms(20L);
 }
 
+__attribute__((noinline)) static int cp_read_at(struct film_io *io, u32 buf_off, u64 base, u32 n) {
+    if ((base & 63UL) != 0UL || (n & 63u) != 0u || n == 0u ||
+        base < FILM_CP_LO || base + (u64)n > FILM_CP_HI ||
+        buf_off > io->dmm_size || n > io->dmm_size - buf_off) {
+        return 0;
+    }
+    if (io->ccache) (void)io->ccache(0, base, n); /* Clean CP D-cache before DMA read so DRAM is coherent */
+    u8 *dst = io->buf + buf_off;
+    for (u32 i = 0u; i < n; i++) dst[i] = 0xeeu;
+    DSB_SY();
+    if (io->xfer(0u, base, io->phys + (u64)buf_off, n) != 0u) return 0;
+    DSB_SY();
+    return 1;
+}
+
+__attribute__((noinline)) static int cp_write_at(struct film_io *io, u32 buf_off, u64 base, u32 n) {
+    if ((base & 63UL) != 0UL || (n & 63u) != 0u || n == 0u ||
+        base < FILM_CP_LO || base + (u64)n > FILM_CP_HI ||
+        buf_off > io->dmm_size || n > io->dmm_size - buf_off) {
+        return 0;
+    }
+    DSB_SY();
+    if (io->xfer(1u, io->phys + (u64)buf_off, base, n) != 0u) return 0;
+    if (!io->ccache || io->ccache(1, base, n) != 0) return 0;
+    DSB_SY();
+    return 1;
+}
+
 __attribute__((noinline)) static int cp_read_lines(struct film_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
-    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
-    if (addr < FILM_CP_LO || addr + len > FILM_CP_HI || n > 4096u) return 0;
-    if (io->ccache) (void)io->ccache(0, base, n); /* Clean CP D-cache before DMA read so DRAM is coherent */
-    for (u32 i = 0u; i < n; i++) io->buf[i] = 0xeeu;
-    DSB_SY();
-    if (io->xfer(0u, base, io->phys, n) != 0u) return 0;
-    DSB_SY();
+    u32 n = (u32)(((addr + (u64)len + 63UL) & ~63UL) - base);
+    if (addr < FILM_CP_LO || addr + (u64)len > FILM_CP_HI || n > FILM_DMM_FALLBACK_SIZE) return 0;
+    if (!cp_read_at(io, 0u, base, n)) return 0;
     *out_at = io->buf + (addr - base);
     return 1;
 }
 
 __attribute__((noinline)) static int cp_write_lines(struct film_io *io, u64 addr, u32 len) {
     u64 base = addr & ~63UL;
-    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
-    if (addr < FILM_CP_LO || addr + len > FILM_CP_HI || n > 4096u) return 0;
-    DSB_SY();
-    if (io->xfer(1u, io->phys, base, n) != 0u) return 0;
-    if (!io->ccache || io->ccache(1, base, n) != 0) return 0;
-    DSB_SY();
-    return 1;
+    u32 n = (u32)(((addr + (u64)len + 63UL) & ~63UL) - base);
+    if (addr < FILM_CP_LO || addr + (u64)len > FILM_CP_HI || n > FILM_DMM_FALLBACK_SIZE) return 0;
+    return cp_write_at(io, 0u, base, n);
 }
 
 __attribute__((noinline)) static int read_fl23_gate(u32 *out_word) {
@@ -885,21 +939,38 @@ static void request_appfw_redraw(void) {
 #else
 static u32 read_sysmode(void) { return host_sysmode(); }
 static u32 read_rec_status(void) { return host_rec_status(); }
+static int cp_read_at(struct film_io *io, u32 buf_off, u64 base, u32 n) {
+    if ((base & 63UL) != 0UL || (n & 63u) != 0u || n == 0u ||
+        base < FILM_CP_LO || base + (u64)n > FILM_CP_HI ||
+        buf_off > io->dmm_size || n > io->dmm_size - buf_off) {
+        return 0;
+    }
+    if (host_cp_dma(0u, base, io->buf + buf_off, n) != 0) return 0;
+    return 1;
+}
+static int cp_write_at(struct film_io *io, u32 buf_off, u64 base, u32 n) {
+    if ((base & 63UL) != 0UL || (n & 63u) != 0u || n == 0u ||
+        base < FILM_CP_LO || base + (u64)n > FILM_CP_HI ||
+        buf_off > io->dmm_size || n > io->dmm_size - buf_off) {
+        return 0;
+    }
+    if (host_cp_dma(1u, base, io->buf + buf_off, n) != 0) return 0;
+    if (host_cp_cache_inv(base, n) != 0) return 0;
+    return 1;
+}
 static int cp_read_lines(struct film_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
-    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
-    if (addr < FILM_CP_LO || addr + len > FILM_CP_HI || n > 4096u) return 0;
-    if (host_cp_dma(0u, base, io->buf, n) != 0) return 0;
+    u32 n = (u32)(((addr + (u64)len + 63UL) & ~63UL) - base);
+    if (addr < FILM_CP_LO || addr + (u64)len > FILM_CP_HI || n > FILM_DMM_FALLBACK_SIZE) return 0;
+    if (!cp_read_at(io, 0u, base, n)) return 0;
     *out_at = io->buf + (addr - base);
     return 1;
 }
 static int cp_write_lines(struct film_io *io, u64 addr, u32 len) {
     u64 base = addr & ~63UL;
-    u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
-    if (addr < FILM_CP_LO || addr + len > FILM_CP_HI || n > 4096u) return 0;
-    if (host_cp_dma(1u, base, io->buf, n) != 0) return 0;
-    if (host_cp_cache_inv(base, n) != 0) return 0;
-    return 1;
+    u32 n = (u32)(((addr + (u64)len + 63UL) & ~63UL) - base);
+    if (addr < FILM_CP_LO || addr + (u64)len > FILM_CP_HI || n > FILM_DMM_FALLBACK_SIZE) return 0;
+    return cp_write_at(io, 0u, base, n);
 }
 static int read_fl23_gate(u32 *out_word) { return host_read_fl23_gate(out_word); }
 static int write_fl23_gate(u32 word) { return host_write_fl23_gate(word); }
@@ -1257,6 +1328,20 @@ __attribute__((noinline)) static u32 invalidate_cp_live_caches(struct film_io *i
     return mask;
 }
 
+static int film_region_ptr(struct film_io *io, u32 reg_id, u8 **out_at) {
+    if (io->bulk_ready) {
+        for (u32 c = 0u; c < FILM_NCLUSTERS; c++) {
+            if (reg_id >= FILM_CLUSTERS[c].first_reg && reg_id <= FILM_CLUSTERS[c].last_reg) {
+                *out_at = io->buf + FILM_CLUSTERS[c].buf_off +
+                          (FILM_REGIONS[reg_id].cp_addr - FILM_CLUSTERS[c].cp_base);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return cp_read_lines(io, (u64)FILM_REGIONS[reg_id].cp_addr, FILM_REGIONS[reg_id].byte_len, out_at);
+}
+
 __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 target, u32 *out_err) {
     volatile struct data *d = DATA();
     u8 exp_buf[3456];
@@ -1270,6 +1355,29 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
     if (gate_now != APPFW_FL23_GATE_STOCK && gate_now != APPFW_FL23_GATE_ACTIVE) {
         *out_err = FILM_ERR_GATE_PRE;
         return 0u;
+    }
+
+    /* 1b. Wave 26 [P2-04] 61,440 B Bulk DMM Preload: read all 4 strictly-in-table clusters (32,768 B total)
+     *     in 4 DMA transfers so ALL preflight passes run from RAM with 0 extra DMAs! If >4 KB DMA is refused
+     *     (e.g. 4 KB stub harness), cleanly downgrade to 4,096 B per-region fallback with 0 lost functionality. */
+    io->bulk_ready = 0u;
+    if (io->dmm_size >= FILM_DMM_FAST_SIZE) {
+        int preload_ok = 1;
+        for (u32 c = 0u; c < FILM_NCLUSTERS; c++) {
+            if (!cp_read_at(io, FILM_CLUSTERS[c].buf_off, (u64)FILM_CLUSTERS[c].cp_base, FILM_CLUSTERS[c].byte_len)) {
+                preload_ok = 0;
+                break;
+            }
+        }
+        if (preload_ok) {
+            io->bulk_ready = 1u;
+            d->dmm_bulk_ok++;
+        } else {
+            io->dmm_size = FILM_DMM_FALLBACK_SIZE;
+            d->dmm_fb_ok++;
+        }
+    } else {
+        d->dmm_fb_ok++;
     }
 
     /* 2. Full 14-region cpapp pre-flight byte verification (Wave 15.5 split-origin aware!):
@@ -1292,7 +1400,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
         for (u32 r = 0u; r < 4u; r++) {
             u8 *at = 0;
             u32 rlen = FILM_REGIONS[r].byte_len;
-            if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+            if (!film_region_ptr(io, r, &at)) {
                 *out_err = FILM_ERR_DMA_READ;
                 return 0u;
             }
@@ -1321,7 +1429,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
             for (u32 r = 4u; r < FILM_NREGIONS; r++) {
                 u8 *at = 0;
                 u32 rlen = FILM_REGIONS[r].byte_len;
-                if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+                if (!film_region_ptr(io, r, &at)) {
                     *out_err = FILM_ERR_DMA_READ;
                     return 0u;
                 }
@@ -1349,7 +1457,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
         for (u32 r = 4u; r < FILM_NREGIONS; r++) {
             u8 *at = 0;
             u32 rlen = FILM_REGIONS[r].byte_len;
-            if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+            if (!film_region_ptr(io, r, &at)) {
                 *out_err = FILM_ERR_DMA_READ;
                 return 0u;
             }
@@ -1373,8 +1481,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
         int inv_ok = 1;
         for (u32 r = 4u; r < FILM_NREGIONS; r++) {
             u8 *at = 0;
-            u32 rlen = FILM_REGIONS[r].byte_len;
-            if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+            if (!film_region_ptr(io, r, &at)) {
                 *out_err = FILM_ERR_DMA_READ;
                 return 0u;
             }
@@ -1384,6 +1491,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
                     break;
                 }
             } else {
+                u32 rlen = FILM_REGIONS[r].byte_len;
                 film_build_region(0u, r, exp_buf);
                 if (first_diff_off(at, exp_buf, rlen) != rlen) {
                     inv_ok = 0;
@@ -1401,7 +1509,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
                     u32 r = snap_regs[k];
                     u32 rlen = FILM_REGIONS[r].byte_len;
                     u8 *at = 0;
-                    if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+                    if (!film_region_ptr(io, r, &at)) {
                         *out_err = FILM_ERR_DMA_READ;
                         return 0u;
                     }
@@ -1428,8 +1536,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
         int pw_ok = 1;
         for (u32 r = 4u; r < FILM_NREGIONS; r++) {
             u8 *at = 0;
-            u32 rlen = FILM_REGIONS[r].byte_len;
-            if (!cp_read_lines(io, (u64)FILM_REGIONS[r].cp_addr, rlen, &at)) {
+            if (!film_region_ptr(io, r, &at)) {
                 *out_err = FILM_ERR_DMA_READ;
                 return 0u;
             }
@@ -1470,7 +1577,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
     /* 3. Safe ordering between appFw FL2/FL3 gate and cpapp gamma pointers:
      *    - When restoring Stock Sony (target == 0), disarm FL2/FL3 gate FIRST so appFw never emits PROCOLOR_MODE 6/7
      *      while gam[5,6,15,16] are being cleared to NULL.
-     *    - When activating Roll A or Roll B (target in {1, 2}), populate all 15 cpapp regions FIRST and arm gate LAST! */
+     *    - When activating Roll A or Roll B (target in {1, 2}), populate all 14 cpapp regions FIRST and arm gate LAST! */
     int gate_disarmed_first = 0;
     if (target == 0u && gate_now != APPFW_FL23_GATE_STOCK) {
         if (!write_fl23_gate(APPFW_FL23_GATE_STOCK)) {
@@ -1480,6 +1587,62 @@ __attribute__((noinline)) static u32 do_switch_inner(struct film_io *io, u32 tar
         gate_disarmed_first = 1;
     }
 
+    if (io->bulk_ready) {
+        /* Wave 26 [P2-04] Fast 4-cluster bulk write + verify + reverse-order cluster rollback! */
+        u32 written_cl = 0u;
+        int write_ok = 1;
+        for (u32 c = 0u; c < FILM_NCLUSTERS; c++) {
+            const struct film_cluster_desc *cl = &FILM_CLUSTERS[c];
+            u8 *cbuf = io->buf + cl->buf_off;
+            for (u32 r = cl->first_reg; r <= cl->last_reg; r++) {
+                film_build_region_ex(target, r, pp_zero, exp_buf);
+                u8 *dst = cbuf + (FILM_REGIONS[r].cp_addr - cl->cp_base);
+                u32 rlen = FILM_REGIONS[r].byte_len;
+                for (u32 i = 0u; i < rlen; i++) dst[i] = exp_buf[i];
+            }
+            written_cl = c + 1u;
+            if (!cp_write_at(io, cl->buf_off, (u64)cl->cp_base, cl->byte_len) ||
+                !cp_read_at(io, FILM_VERIFY_OFF, (u64)cl->cp_base, cl->byte_len) ||
+                first_diff_off(io->buf + FILM_VERIFY_OFF, cbuf, cl->byte_len) != cl->byte_len) {
+                write_ok = 0;
+                break;
+            }
+        }
+        if (write_ok && target != 0u && gate_now != want_gate) {
+            if (!write_fl23_gate(want_gate)) write_ok = 0;
+        }
+        if (write_ok) {
+            (void)invalidate_cp_live_caches(io);
+            __atomic_store_n(&d->cur_roll, target, __ATOMIC_RELEASE);
+            (void)sync_cl_labels(target);
+            *out_err = FILM_ERR_OK;
+            return 1u;
+        }
+        int rb_ok = 1;
+        for (u32 k = written_cl; k > 0u; k--) {
+            const struct film_cluster_desc *cl = &FILM_CLUSTERS[k - 1u];
+            u8 *cbuf = io->buf + cl->buf_off;
+            for (u32 r = cl->first_reg; r <= cl->last_reg; r++) {
+                u32 orig_r = (r < 4u) ? src_gam : src_pp;
+                film_build_region_ex(orig_r, r, pp_zero, exp_buf);
+                u8 *dst = cbuf + (FILM_REGIONS[r].cp_addr - cl->cp_base);
+                u32 rlen = FILM_REGIONS[r].byte_len;
+                for (u32 i = 0u; i < rlen; i++) dst[i] = exp_buf[i];
+            }
+            if (!cp_write_at(io, cl->buf_off, (u64)cl->cp_base, cl->byte_len) ||
+                !cp_read_at(io, FILM_VERIFY_OFF, (u64)cl->cp_base, cl->byte_len) ||
+                first_diff_off(io->buf + FILM_VERIFY_OFF, cbuf, cl->byte_len) != cl->byte_len) {
+                rb_ok = 0;
+            }
+        }
+        if (gate_disarmed_first) {
+            if (!write_fl23_gate(gate_now)) rb_ok = 0;
+        }
+        *out_err = rb_ok ? FILM_ERR_WRITE : FILM_ERR_ROLLBACK;
+        return 0u;
+    }
+
+    /* 4,096 B Fallback: per-region RMW + readback + reverse-order rollback */
     u32 written = 0u;
     int write_ok = 1;
     for (u32 r = 0u; r < FILM_NREGIONS; r++) {
@@ -1554,36 +1717,45 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         return 0u;
     }
 
+    int sdy_tok = scope_dmm_yield_acquire(H.base);
+
     u32 handle = 0u;
     u64 phys = 0UL;
+    u32 dmm_sz = 0u;
     for (u32 attempt = 0u; attempt <= FILM_DMM_MAX_RETRIES; attempt++) {
         handle = 0u;
-        phys = alloc(4096u, &handle);
-        if (phys) break;
+        phys = alloc(FILM_DMM_FAST_SIZE, &handle);
+        if (phys) { dmm_sz = FILM_DMM_FAST_SIZE; break; }
+        handle = 0u;
+        phys = alloc(FILM_DMM_FALLBACK_SIZE, &handle);
+        if (phys) { dmm_sz = FILM_DMM_FALLBACK_SIZE; break; }
         if (attempt < FILM_DMM_MAX_RETRIES) {
             d->dmm_retry++;
             sleep_20ms();
         }
     }
     if (!phys) {
+        if (sdy_tok) scope_dmm_yield_release(H.base);
         d->dmm_fail++;
         *out_err = FILM_ERR_ALLOC;
         return 0u;
     }
 
     u32 res = 0u;
-    if (!(phys & 0x3fUL) && phys >= 0x400000000UL && phys + 4096UL <= 0x500000000UL) {
+    if (!(phys & 0x3fUL) && phys >= 0x400000000UL && phys + (u64)dmm_sz <= 0x500000000UL) {
         long fd_sync = sc3(56, -100, (long)s_mem, 2 | 0x101000); /* O_RDWR | O_SYNC */
         if (fd_sync >= 0) {
             u64 lead = phys & 0xfffUL;
-            u64 maplen = (lead + 4096UL + 0xfffUL) & ~0xfffUL;
+            u64 maplen = (lead + (u64)dmm_sz + 0xfffUL) & ~0xfffUL;
             long m_dma = sc6(222, 0, (long)maplen, 3, 1, fd_sync, (long)(phys - lead));
             if ((m_dma & 0xfffL) == 0 && (u64)m_dma < 0xfffffffffffff000UL) {
                 struct film_io io;
-                io.xfer   = xfer;
-                io.ccache = cc;
-                io.phys   = phys;
-                io.buf    = (u8 *)(m_dma + (long)lead);
+                io.xfer       = xfer;
+                io.ccache     = cc;
+                io.phys       = phys;
+                io.buf        = (u8 *)(m_dma + (long)lead);
+                io.dmm_size   = dmm_sz;
+                io.bulk_ready = 0u;
                 res = do_switch_inner(&io, target, out_err);
                 sc2(215, m_dma, (long)maplen);
             } else {
@@ -1598,28 +1770,45 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         *out_err = FILM_ERR_ALLOC;
     }
     dfree(handle);
+    if (sdy_tok) scope_dmm_yield_release(H.base);
     return res;
 }
 #else
+static u8 g_host_dmm_buf[FILM_DMM_FAST_SIZE];
 static u32 run_with_io(u32 target, u32 *out_err) {
     volatile struct data *d = DATA();
     *out_err = FILM_ERR_OK;
+    int sdy_tok = scope_dmm_yield_acquire(0x100000ULL);
     struct film_io io;
+    io.buf        = g_host_dmm_buf;
+    io.dmm_size   = 0u;
+    io.bulk_ready = 0u;
     int got_dmm = 0;
     for (u32 attempt = 0u; attempt <= FILM_DMM_MAX_RETRIES; attempt++) {
-        if (host_dmm_alloc() == 0) { got_dmm = 1; break; }
+        if (host_dmm_alloc(FILM_DMM_FAST_SIZE) == 0) {
+            io.dmm_size = FILM_DMM_FAST_SIZE;
+            got_dmm = 1;
+            break;
+        }
+        if (host_dmm_alloc(FILM_DMM_FALLBACK_SIZE) == 0) {
+            io.dmm_size = FILM_DMM_FALLBACK_SIZE;
+            got_dmm = 1;
+            break;
+        }
         if (attempt < FILM_DMM_MAX_RETRIES) {
             d->dmm_retry++;
             host_sleep_retry();
         }
     }
     if (!got_dmm) {
+        if (sdy_tok) scope_dmm_yield_release(0x100000ULL);
         d->dmm_fail++;
         *out_err = FILM_ERR_ALLOC;
         return 0u;
     }
     u32 r = do_switch_inner(&io, target, out_err);
     host_dmm_free();
+    if (sdy_tok) scope_dmm_yield_release(0x100000ULL);
     return r;
 }
 #endif

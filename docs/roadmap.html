@@ -461,12 +461,12 @@
       <h3>1-Session USB Command Builder (Windows PowerShell)</h3>
       <p>Select your region and target profile to generate the exact offline selftest and live 1-session USB command (0 NAND writes).</p>
       <div class="chip-row" id="cmd-profiles" style="margin-bottom:10px;">
-        <button class="chip active" data-cmd="flagship">Wave 25 Flagship + Proven Wake-Heal (49 / 50 steps)</button>
-        <button class="chip" data-cmd="pal">PAL 25p/50p Flagship + Wake-Heal (49 steps)</button>
-        <button class="chip" data-cmd="og1080">Wave 24 1080p 3:2 HFR OG / PAL 50p 12-Bit (41 steps)</button>
-        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (41 steps · Proxy OFF)</button>
-        <button class="chip" data-cmd="gate1">Flagship Cold-Boot / Opt-In Spot AF (48 / 51 steps)</button>
-        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (19 Menus · 0 RAM Writes)</button>
+        <button class="chip active" data-cmd="flagship">Wave 26 Flagship + Proven Wake-Heal (50 / 51 steps)</button>
+        <button class="chip" data-cmd="pal">PAL 25p/50p Flagship + Wake-Heal (50 steps)</button>
+        <button class="chip" data-cmd="og1080">Wave 24 1080p 3:2 HFR OG / PAL 50p 12-Bit (42 steps)</button>
+        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (42 steps · Proxy OFF)</button>
+        <button class="chip" data-cmd="gate1">Flagship Cold-Boot / Opt-In Spot AF (49 / 52 steps)</button>
+        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (20 Menus · 0 RAM Writes)</button>
         <button class="chip" data-cmd="mlut">Single-Shot USB .cube 3D MLUT Push</button>
       </div>
       <div class="cmd-box" id="cmd-out"></div>
@@ -486,6 +486,18 @@
 
 <script>
 const WAVES = [
+  {
+    id: "W26", cat: ["w21","bench"], highlight: true,
+    title: "Live NEON Film FX, 3-IPC Scopes v4.1, 3.44x Faster Bulk Film Rolls, 6-App v26.0 Parity, Release Packaging & Android BT Wireless Mic",
+    status: "Wave 26 Verified (Host + QEMU NEON + Layer-1)", badge: "cyan",
+    summary: "Expanded Cinema Lab to 24 live modules (50 Flagship steps, 51 with --tune-grain, 20 L36 telemetry checks): real-time Cortex-A53 NEON Live Film FX (wide-radius red-orange halation + 35mm band-pass grain preview, 0 B cave), persistent 3-IPC Scopes v4.1 with Dekker scope_dmm_yield, 3.44x faster 61 KB bulk Film Rolls, full v26.0 parity across all 6 companion apps + automated Windows/macOS/Linux Studio Hub release CI, and Android Bluetooth Wireless Mic companion + verified 7,620 B PIC BTM1 camera audio core.",
+    tags: ["film_fx_live_c2_v1", "Scopes v4.1 (3-IPC DMYL)", "Film Rolls 61KB (3.44x)", "24-Child Lab", "Studio Hub .exe/.app CI", "Android BT Mic + BTM1"],
+    bullets: [
+      "Track A: scope_osd_c2_v1 v4.1 persistent 61,440 B DMM + unified Dekker scope_dmm_yield.h (DMYL @ dp+0x17F080, 3 CP IPCs/frame = 11.7x cut vs v3, 551+279+11 PASS) wired across all 5 Unit 0x192 peers; film_rolls_c2_v1 61,440 B 4-cluster bulk DMA cuts switches 62 -> 18 DMAs (3.44x faster, 19,567/19,567 PASS).",
+      "Track B: film_fx_live_c2_v1 (Slot #23, exclusive donor 0x0110/0x05ADDAD8, 7 presets, 0 B cave, 100% RO DMA, 15,136 B PIC, 163/163 Host+QEMU NEON 0 pixel diffs) + 24-child cinema_lab (103/103) + xpan_stills Porter-Duff UNDER compositing (70,649/70,649) strictly beneath bars/guides/HUD.",
+      "Track C & D: Full v26.0 parity across studio_hub (17/17), desktop (23/23), bridge (15/15), android OTG & ios-companion + .github/workflows/release-studio-hub.yml standalone Win/macOS/Linux packaging; plus Android BT Wireless Mic app (apps/android-bt-mic/) & freestanding 7,620 B PIC bt_mic_core.{h,c} (176/176 Host+QEMU, bit-exact C<->Kotlin BTM1/IMA-ADPCM vectors)."
+    ]
+  },
   {
     id: "W25", cat: ["w21","bench"], highlight: true,
     title: "ARRI-Style Optical Cinema Textures, Opt-In Imola2 --tune-grain, Astro & Macro Lab, Field Utilities & Deep Polish",
@@ -719,7 +731,7 @@ const ARCH_NODES = {
     addrs: [
       ["USB Mass Storage", "VID 054C : PID 0E8A (initial handshake)"],
       ["USB Service Mode", "VID 054C : PID 0336 (Jiritsu category 0x1001)"],
-      ["Flagship Launcher", "tools/apply_a7cii_suite.py (49 steps, 1 session)"],
+      ["Flagship Launcher", "tools/apply_a7cii_suite.py (50 steps, 1 session)"],
       ["MLUT USB Pusher", "tools/push_mlut_cube.py (IPSX 48,128 B, 0 flash)"],
       ["Read-Only Check", "tools/dump_wave10_telemetry.py (0 RAM writes)"]
     ]
@@ -764,7 +776,9 @@ const NOGOS = [
 ];
 
 const DOCS = [
-  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W25)", desc:"Complete Waves 1 -> 25 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
+  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W26)", desc:"Complete Waves 1 -> 26 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
+  { href:"WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md", tag:"Wave 26", title:"Live NEON Film FX, 3-IPC Scopes v4.1 & App Parity", desc:"Live Halation & 35mm Grain preview, Dekker DMYL 3-IPC scopes, 61 KB Film Rolls, 6-app parity & release packaging." },
+  { href:"WAVE26_BT_MIC_ARCHITECTURE.md", tag:"Wave 26 · Audio", title:"Android BT Wireless Mic & BTM1 Core Spec", desc:"Ver. 2.01 Broadcom BSA + av-cam.bin CdLpcmPinSender architecture, BTM1/IMA-ADPCM protocol & live silicon probe." },
   { href:"WAVE25_TEXTURES_ASTRO_AND_POLISH.md", tag:"Wave 25", title:"Optical Cinema Textures, Astro & Macro Lab & Polish", desc:"ARRI-style decoupled textures, opt-in --tune-grain, >30s Bulb, DoF Focus Stacker, Star HFR, AF Limiter, SD Bench & Track D Polish." },
   { href:"WAVE24_WAKE_HEAL_PROVEN.md", tag:"Wave 24 · Proven", title:"Wake-Heal Real-Silicon Proof (911 ms)", desc:"Hardware proof (CT6_20261222T150639Z), coherent CP SenSlave WR fix, and NTSC/PAL pool verification." },
   { href:"WAVE24_PARITY_AND_RECLAIM.md", tag:"Wave 24", title:"Parity Gems, Reclaimed No-Gos & UVC Guard", desc:"Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain, Pre-Capture, EVF Debounce & Spot XS/XL." },
@@ -783,12 +797,12 @@ const DOCS = [
 ];
 
 const CMDS = {
-  flagship: `# Offline selftest (0 USB traffic) + 1-Session 49-Step Wave 25 Flagship (Gate 2G v2 + Textures + Astro/Macro + Proven 911ms Wake-Heal; add --tune-grain for 50 steps)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 --tune-grain (50 steps, Wake-Heal safe):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --tune-grain --go`,
-  pal: `# PAL 25p/50p 49-Step Wave 25 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
-  og1080: `# Wave 24/25 Opt-In Silicon Lab Modes (41 Steps): 1080p 3:2 HFR OG (50p/59.94p/100p PAL) OR Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy Recording = Off!)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
-  scope120p: `# Wave 22 Opt-In Lab R&D (41 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
-  gate1: `# Flagship Cold-Boot (48 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (51 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
-  telemetry: `# Read-Only Level 36 Live Telemetry (All 19 Wave 25 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
+  flagship: `# Offline selftest (0 USB traffic) + 1-Session 50-Step Wave 26 Flagship (Gate 2G v2 + Live Film FX + 3-IPC Scopes v4.1 + Textures + Astro/Macro + Proven 911ms Wake-Heal; add --tune-grain for 51 steps)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go\n# Optional + Imola2 --tune-grain (51 steps, Wake-Heal safe):\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --tune-grain --go`,
+  pal: `# PAL 25p/50p 50-Step Wave 26 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
+  og1080: `# Wave 24-26 Opt-In Silicon Lab Modes (42 Steps): 1080p 3:2 HFR OG (50p/59.94p/100p PAL) OR Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy Recording = Off!)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
+  scope120p: `# Wave 22 Opt-In Lab R&D (42 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
+  gate1: `# Flagship Cold-Boot (49 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (52 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
+  telemetry: `# Read-Only Level 36 Live Telemetry (All 20 Wave 26 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
   mlut: `# Single-Shot Volatile RAM 33^3 .cube MLUT Push (0 /usr/data/lut Flash Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\push_mlut_cube.py --cube path\\to\\grade.cube --slot 1 --go`
 };
 

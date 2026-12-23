@@ -410,6 +410,7 @@ __attribute__((noinline)) static int pb_put(const char *what, u64 shown, u64 at,
 static int pb_make_block(void) {
     u64 len = (PB_BLOCK_BYTES + 0xfffULL) & ~0xfffULL;
     u64 words[4];
+    u32 dmyl_hdr[2] = { 0x444D594Cu /* 'DMYL' */, 1u };
     i64 code = sc(NR_mmap, 0, (i64)len, 5 /* R|X */, 0x22 /* PRIV|ANON */, -1, 0);
     i64 data = sc(NR_mmap, 0, (i64)STATE_MEM_BYTES, 3 /* R|W */, 0x22, -1, 0);
     int code_ok = (u64)code < 0xfffffffffffff000ULL;
@@ -419,7 +420,8 @@ static int pb_make_block(void) {
         words[1] = (u64)data;
         words[2] = lo_libobj;
         words[3] = lo_sencore;
-        if (pb_wr((u64)code, pb_block, PB_BLOCK_BYTES) &&
+        if (pb_wr((u64)data + 0x17F080ULL, dmyl_hdr, 8u) &&
+            pb_wr((u64)code, pb_block, PB_BLOCK_BYTES) &&
             pb_wr((u64)code + 8u, words, 32u) &&
             pb_block_ok((u64)code)) {
             pb_block_at = (u64)code;

@@ -144,7 +144,7 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "tune_grain", "no_wake_heal", "af_spot",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "tune_grain", "no_wake_heal", "af_spot",
         "highfps_scope", "lab_scope120p", "lab_og1080_hfr", "lab_gate3_pal50",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
@@ -385,6 +385,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-evf-debounce", action="store_true")
     ap.add_argument("--no-cinema-textures", action="store_true")
     ap.add_argument("--no-astro-macro", action="store_true")
+    ap.add_argument("--no-film-fx-live", action="store_true")
     ap.add_argument("--tune-grain", action="store_true", help="Wave 25 Opt-In Imola2 --tune-grain (imola_tune_grain_c2_v1 L19)")
     ap.add_argument("--no-wake-heal", action="store_true")
     ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")

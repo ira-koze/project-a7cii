@@ -155,6 +155,7 @@ W15_PB_TAIL = [
     "evf_auto_debounce_c2_v1",
     "cinema_textures_c2_v1",
     "astro_macro_lab_c2_v1",
+    "film_fx_live_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]

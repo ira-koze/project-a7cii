@@ -64,7 +64,11 @@ struct tex_label_slot {
 #ifndef TEX_INLINE_HOST_POOL
 #include "cinema_textures_pool.h"
 #endif
+#ifdef HOST_TEST
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
+#endif
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 /* ------------------------------------------------------------------ 64-Byte Level 37 PIC Header */
 
@@ -896,6 +900,8 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         return 0u;
     }
 
+    int sdy_tok = scope_dmm_yield_acquire(H.base);
+
     u32 handle = 0u;
     u64 phys = 0UL;
     for (u32 attempt = 0u; attempt <= TEX_DMM_MAX_RETRIES; attempt++) {
@@ -908,6 +914,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         }
     }
     if (!phys) {
+        if (sdy_tok) scope_dmm_yield_release(H.base);
         d->dmm_fail++;
         *out_err = TEX_ERR_ALLOC;
         return 0u;
@@ -940,12 +947,14 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         *out_err = TEX_ERR_ALLOC;
     }
     dfree(handle);
+    if (sdy_tok) scope_dmm_yield_release(H.base);
     return res;
 }
 #else
 static u32 run_with_io(u32 target, u32 *out_err) {
     volatile struct data *d = DATA();
     *out_err = TEX_ERR_OK;
+    int sdy_tok = scope_dmm_yield_acquire(0x10000000ULL);
     struct tex_io io = { 0, 0, 0ULL, 0 };
     int got_dmm = 0;
     for (u32 attempt = 0u; attempt <= TEX_DMM_MAX_RETRIES; attempt++) {
@@ -956,12 +965,14 @@ static u32 run_with_io(u32 target, u32 *out_err) {
         }
     }
     if (!got_dmm) {
+        if (sdy_tok) scope_dmm_yield_release(0x10000000ULL);
         d->dmm_fail++;
         *out_err = TEX_ERR_ALLOC;
         return 0u;
     }
     u32 r = do_tex_apply_inner(&io, target, out_err);
     host_dmm_free();
+    if (sdy_tok) scope_dmm_yield_release(0x10000000ULL);
     return r;
 }
 #endif

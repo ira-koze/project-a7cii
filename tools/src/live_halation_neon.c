@@ -4,10 +4,11 @@
  *
  * Pure integer C11 + ARMv8.0 NEON (<arm_neon.h>) — zero floating-point, zero libc
  * heap allocations, bit-exact parity between ARM64 NEON and portable C reference paths.
+ * Freestanding PIC compliant: 0 ADRP, 0 ARMv8.1 LSE, 0 .data/.bss/.got.
  */
 #include "live_halation_neon.h"
 
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(LH_FORCE_SCALAR)
 #include <arm_neon.h>
 #define LH_USE_NEON 1
 #else
@@ -91,6 +92,44 @@ uint16_t lh_composite_under_hud_rgba4444(uint16_t dst_hud, uint16_t src_fx) {
     if (ob4 > 15u) ob4 = 15u;
 
     return lh_pack_rgba4444(or4, og4, ob4, out_a);
+}
+
+uint32_t lh_composite_under_hud_abgr8888_from_rgba4444(uint32_t dst_hud, uint16_t src_fx) {
+    uint32_t sa4 = (uint32_t)(src_fx & 0xFu);
+    if (sa4 == 0u) {
+        return dst_hud;
+    }
+    uint32_t sr = ((uint32_t)(src_fx >> 12) & 0xFu) * 17u;
+    uint32_t sg = ((uint32_t)(src_fx >>  8) & 0xFu) * 17u;
+    uint32_t sb = ((uint32_t)(src_fx >>  4) & 0xFu) * 17u;
+    uint32_t sa = sa4 * 17u;
+
+    uint32_t da = (dst_hud >> 24) & 0xFFu;
+    if (da == 0u) {
+        return (sa << 24) | (sb << 16) | (sg << 8) | sr;
+    }
+    if (da == 0xFFu) {
+        return dst_hud;
+    }
+    uint32_t inv_da = 255u - da;
+    uint32_t w_dst  = da * 255u;
+    uint32_t w_src  = sa * inv_da;
+    uint32_t denom  = w_dst + w_src;
+    uint32_t half   = denom >> 1;
+
+    uint32_t dr = (dst_hud >>  0) & 0xFFu;
+    uint32_t dg = (dst_hud >>  8) & 0xFFu;
+    uint32_t db = (dst_hud >> 16) & 0xFFu;
+
+    uint32_t or8 = (dr * w_dst + sr * w_src + half) / denom;
+    uint32_t og8 = (dg * w_dst + sg * w_src + half) / denom;
+    uint32_t ob8 = (db * w_dst + sb * w_src + half) / denom;
+    uint32_t oa8 = (denom + 127u) / 255u;
+    if (or8 > 255u) or8 = 255u;
+    if (og8 > 255u) og8 = 255u;
+    if (ob8 > 255u) ob8 = 255u;
+    if (oa8 > 255u) oa8 = 255u;
+    return (oa8 << 24) | (ob8 << 16) | (og8 << 8) | or8;
 }
 
 lh_config_t lh_config_for_preset(lh_preset_t preset) {
@@ -223,6 +262,55 @@ void lh_init(lh_state_t *st, uint32_t seed) {
     }
 }
 
+static void lh_extract_rowpair(
+    const uint8_t *row0,
+    const uint8_t *row1,
+    uint8_t       *dst_y,
+    uint8_t       *dst_hi,
+    uint8_t        thresh,
+    uint8_t        gain_q4)
+{
+#if LH_USE_NEON
+    const uint8x8_t v_thresh = vdup_n_u8(thresh);
+    const uint8x8_t v_gain   = vdup_n_u8(gain_q4);
+
+    /* Process 16 source pixels (32 bytes UYVY) -> 8 downsampled output pixels per iteration */
+    for (uint32_t hx = 0u; hx < LH_HALF_W; hx += 8u) {
+        /* vld2q_u8 deinterleaves [U,Y0,V,Y1,...] -> val[0]=chroma, val[1]=16 Y samples */
+        uint8x16x2_t p0 = vld2q_u8(row0 + hx * 4u);
+        uint8x16x2_t p1 = vld2q_u8(row1 + hx * 4u);
+
+        /* Horizontal pairwise sum of 16 u8 -> 8 u16, then vertical add -> 2x2 sum (0..1020) */
+        uint16x8_t s0 = vpaddlq_u8(p0.val[1]);
+        uint16x8_t s1 = vpaddlq_u8(p1.val[1]);
+        uint16x8_t s2x2 = vaddq_u16(s0, s1);
+
+        /* Rounded >> 2 matches (y00 + y01 + y10 + y11 + 2) >> 2 bit-for-bit */
+        uint8x8_t y_avg = vrshrn_n_u16(s2x2, 2);
+        vst1_u8(dst_y + hx, y_avg);
+
+        /* Specular extraction: min(255, ((max(0, y_avg - thresh) * gain_q4) + 8) >> 4) */
+        uint8x8_t  diff = vqsub_u8(y_avg, v_thresh);
+        uint16x8_t prod = vmull_u8(diff, v_gain);
+        uint8x8_t  hi   = vqrshrn_n_u16(prod, 4);
+        vst1_u8(dst_hi + hx, hi);
+    }
+#else
+    for (uint32_t hx = 0u; hx < LH_HALF_W; ++hx) {
+        uint32_t off = hx * 4u;
+        uint32_t s = (uint32_t)row0[off + 1u] + (uint32_t)row0[off + 3u]
+                   + (uint32_t)row1[off + 1u] + (uint32_t)row1[off + 3u];
+        uint32_t y_avg = (s + 2u) >> 2;
+        dst_y[hx] = (uint8_t)y_avg;
+
+        uint32_t diff = (y_avg > thresh) ? (y_avg - thresh) : 0u;
+        uint32_t hi = (diff * (uint32_t)gain_q4 + 8u) >> 4;
+        if (hi > 255u) hi = 255u;
+        dst_hi[hx] = (uint8_t)hi;
+    }
+#endif
+}
+
 void lh_extract_highlights(
     const uint8_t *uyvy_320x180,
     uint32_t       uyvy_stride,
@@ -231,59 +319,43 @@ void lh_extract_highlights(
     uint8_t        thresh,
     uint8_t        gain_q4)
 {
-#if LH_USE_NEON
-    const uint8x8_t v_thresh = vdup_n_u8(thresh);
-    const uint8x8_t v_gain   = vdup_n_u8(gain_q4);
-
     for (uint32_t hy = 0u; hy < LH_HALF_H; ++hy) {
         const uint8_t *row0 = uyvy_320x180 + (2u * hy) * uyvy_stride;
         const uint8_t *row1 = row0 + uyvy_stride;
-        uint8_t *dst_y  = luma_160x90 + hy * LH_HALF_W;
-        uint8_t *dst_hi = hi_160x90   + hy * LH_HALF_W;
-
-        /* Process 16 source pixels (32 bytes UYVY) -> 8 downsampled output pixels per iteration */
-        for (uint32_t hx = 0u; hx < LH_HALF_W; hx += 8u) {
-            /* vld2q_u8 deinterleaves [U,Y0,V,Y1,...] -> val[0]=chroma, val[1]=16 Y samples */
-            uint8x16x2_t p0 = vld2q_u8(row0 + hx * 4u);
-            uint8x16x2_t p1 = vld2q_u8(row1 + hx * 4u);
-
-            /* Horizontal pairwise sum of 16 u8 -> 8 u16, then vertical add -> 2x2 sum (0..1020) */
-            uint16x8_t s0 = vpaddlq_u8(p0.val[1]);
-            uint16x8_t s1 = vpaddlq_u8(p1.val[1]);
-            uint16x8_t s2x2 = vaddq_u16(s0, s1);
-
-            /* Rounded >> 2 matches (y00 + y01 + y10 + y11 + 2) >> 2 bit-for-bit */
-            uint8x8_t y_avg = vrshrn_n_u16(s2x2, 2);
-            vst1_u8(dst_y + hx, y_avg);
-
-            /* Specular extraction: min(255, ((max(0, y_avg - thresh) * gain_q4) + 8) >> 4) */
-            uint8x8_t  diff = vqsub_u8(y_avg, v_thresh);
-            uint16x8_t prod = vmull_u8(diff, v_gain);
-            uint8x8_t  hi   = vqrshrn_n_u16(prod, 4);
-            vst1_u8(dst_hi + hx, hi);
-        }
+        lh_extract_rowpair(
+            row0, row1,
+            luma_160x90 + hy * LH_HALF_W,
+            hi_160x90   + hy * LH_HALF_W,
+            thresh, gain_q4);
     }
-#else
+}
+
+void lh_extract_highlights_flex(
+    const uint8_t *uyvy_src,
+    uint32_t       src_h,
+    uint32_t       uyvy_stride,
+    uint8_t       *luma_160x90,
+    uint8_t       *hi_160x90,
+    uint8_t        thresh,
+    uint8_t        gain_q4)
+{
+    if (src_h == LH_SRC_H) {
+        lh_extract_highlights(uyvy_src, uyvy_stride, luma_160x90, hi_160x90, thresh, gain_q4);
+        return;
+    }
+    if (src_h < 2u) {
+        return;
+    }
     for (uint32_t hy = 0u; hy < LH_HALF_H; ++hy) {
-        const uint8_t *row0 = uyvy_320x180 + (2u * hy) * uyvy_stride;
-        const uint8_t *row1 = row0 + uyvy_stride;
-        uint8_t *dst_y  = luma_160x90 + hy * LH_HALF_W;
-        uint8_t *dst_hi = hi_160x90   + hy * LH_HALF_W;
-
-        for (uint32_t hx = 0u; hx < LH_HALF_W; ++hx) {
-            uint32_t off = hx * 4u;
-            uint32_t s = (uint32_t)row0[off + 1u] + (uint32_t)row0[off + 3u]
-                       + (uint32_t)row1[off + 1u] + (uint32_t)row1[off + 3u];
-            uint32_t y_avg = (s + 2u) >> 2;
-            dst_y[hx] = (uint8_t)y_avg;
-
-            uint32_t diff = (y_avg > thresh) ? (y_avg - thresh) : 0u;
-            uint32_t hi = (diff * (uint32_t)gain_q4 + 8u) >> 4;
-            if (hi > 255u) hi = 255u;
-            dst_hi[hx] = (uint8_t)hi;
-        }
+        uint32_t sy0 = (hy * src_h) / LH_HALF_H;
+        uint32_t sy1 = (sy0 + 1u < src_h) ? (sy0 + 1u) : (src_h - 1u);
+        lh_extract_rowpair(
+            uyvy_src + sy0 * uyvy_stride,
+            uyvy_src + sy1 * uyvy_stride,
+            luma_160x90 + hy * LH_HALF_W,
+            hi_160x90   + hy * LH_HALF_W,
+            thresh, gain_q4);
     }
-#endif
 }
 
 /* Single horizontal + vertical O(1)/px sliding-window box blur pass (radius r) */
@@ -373,19 +445,24 @@ void lh_box_blur_sep_2pass(uint8_t *buf_160x90, uint8_t *tmp_160x90, uint32_t ra
     lh_box_blur_pass(buf_160x90, tmp_160x90, radius);
 }
 
-/* Vectorized row composite: dst_hud OVER src_fx for 640 RGBA4444 pixels */
-static void lh_composite_row_rgba4444(uint16_t *dst_row, const uint16_t *src_row) {
+/* Vectorized row composite: dst_hud OVER src_fx for `width` RGBA4444 pixels */
+void lh_composite_row_rgba4444_n(uint16_t *dst_row, const uint16_t *src_row, uint32_t width) {
+    uint32_t x = 0u;
 #if LH_USE_NEON
     const uint16x8_t v_mask_a = vdupq_n_u16(0x000Fu);
     const uint16x8_t v_zero   = vdupq_n_u16(0x0000u);
     const uint16x8_t v_opaque = vdupq_n_u16(0x000Fu);
 
-    for (uint32_t x = 0u; x < LH_OUT_W; x += 8u) {
-        uint16x8_t v_dst = vld1q_u16(dst_row + x);
+    for (; x + 8u <= width; x += 8u) {
         uint16x8_t v_src = vld1q_u16(src_row + x);
+        uint16x8_t v_sa  = vandq_u16(v_src, v_mask_a);
+        /* Skip all uncached OffBitmap reads/writes when all 8 fx pixels are transparent! */
+        if (vmaxvq_u16(v_sa) == 0u) {
+            continue;
+        }
 
-        uint16x8_t v_da = vandq_u16(v_dst, v_mask_a);
-        uint16x8_t v_sa = vandq_u16(v_src, v_mask_a);
+        uint16x8_t v_dst = vld1q_u16(dst_row + x);
+        uint16x8_t v_da  = vandq_u16(v_dst, v_mask_a);
 
         /* Fast-path check: any pixel where 0 < da < 15 AND sa != 0 needs exact AA Porter-Duff */
         uint16x8_t is_da_zero   = vceqq_u16(v_da, v_zero);
@@ -405,28 +482,34 @@ static void lh_composite_row_rgba4444(uint16_t *dst_row, const uint16_t *src_row
             }
         }
     }
-#else
-    for (uint32_t x = 0u; x < LH_OUT_W; ++x) {
+#endif
+    for (; x < width; ++x) {
         dst_row[x] = lh_composite_under_hud_rgba4444(dst_row[x], src_row[x]);
     }
-#endif
 }
 
-void lh_render_frame(
+void lh_render_surface_ex(
     lh_state_t        *st,
     const lh_config_t *cfg,
-    const uint8_t     *uyvy_320x180,
+    const uint8_t     *uyvy_src,
+    uint32_t           src_h,
     uint32_t           uyvy_stride,
-    uint16_t          *overlay_640x480,
-    uint32_t           frame_idx)
+    uint16_t          *out_640x480,
+    uint32_t           out_y0,
+    uint32_t           out_h,
+    uint32_t           frame_idx,
+    uint32_t           overwrite_dst)
 {
+    if (!st || !cfg || !uyvy_src || !out_640x480 || out_h == 0u || out_y0 + out_h > LH_OUT_H) {
+        return;
+    }
     if (!cfg->halation_enable && !cfg->grain_enable) {
         return; /* OFF: leave overlay 100% bit-for-bit untouched */
     }
 
     /* Stage A1: Always downsample luma (needed for both halation core attenuation & grain midtone bell) */
-    lh_extract_highlights(
-        uyvy_320x180, uyvy_stride,
+    lh_extract_highlights_flex(
+        uyvy_src, src_h, uyvy_stride,
         st->scratch.work.luma_160x90, st->scratch.work.hi_160x90,
         cfg->hi_thresh, cfg->hi_gain_q4);
 
@@ -441,13 +524,25 @@ void lh_render_frame(
     uint32_t bayer_phase = (frame_idx * 5u) & 3u;
 
     /* Stage B + C: Per-row bilinear halation upsample + Bayer grain synthesis + NEON HUD-safe composite */
-    for (uint32_t vy = 0u; vy < LH_ACTIVE_H; ++vy) {
-        uint32_t oy = LH_ACTIVE_Y0 + vy;
+    for (uint32_t vy = 0u; vy < out_h; ++vy) {
+        uint32_t oy = out_y0 + vy;
         uint32_t by4 = (vy & 3u) << 2;
 
-        /* Map vy in [0..359] -> hy in [0..89] with Q2 fractional weights (scale factor = 4x) */
-        uint32_t hy0 = vy >> 2;
-        uint32_t fy  = vy & 3u;
+        /* Map vy in [0..out_h-1] -> hy in [0..89] with Q2 fractional weights:
+         * For standard 16:9 (out_h == 360), reduces identically to hy0 = vy >> 2, fy = vy & 3! */
+        uint32_t hy0, fy;
+        if (out_h == LH_ACTIVE_H) {
+            hy0 = vy >> 2;
+            fy  = vy & 3u;
+        } else {
+            uint32_t vq2 = (vy * (LH_HALF_H * 4u)) / out_h;
+            hy0 = vq2 >> 2;
+            fy  = vq2 & 3u;
+            if (hy0 >= LH_HALF_H) {
+                hy0 = LH_HALF_H - 1u;
+                fy  = 0u;
+            }
+        }
         uint32_t hy1 = (hy0 + 1u < LH_HALF_H) ? (hy0 + 1u) : (LH_HALF_H - 1u);
         uint32_t wy0 = 4u - fy;
         uint32_t wy1 = fy;
@@ -458,7 +553,7 @@ void lh_render_frame(
         const uint8_t *halo_r1 = st->scratch.work.hi_160x90   + hy1 * LH_HALF_W;
 
         const int8_t *grain_row = st->grain_tile + (((vy + gy_off) & LH_GRAIN_MASK) * LH_GRAIN_SIZE);
-        uint16_t     *fx_row    = st->row_fx;
+        uint16_t     *fx_row    = overwrite_dst ? (out_640x480 + oy * LH_OUT_W) : st->row_fx;
 
         for (uint32_t vx = 0u; vx < LH_OUT_W; ++vx) {
             uint32_t hx0 = vx >> 2;
@@ -546,7 +641,88 @@ void lh_render_frame(
             }
         }
 
-        /* Composite fx_row UNDER existing HUD pixels on overlay row oy */
-        lh_composite_row_rgba4444(overlay_640x480 + oy * LH_OUT_W, fx_row);
+        if (!overwrite_dst) {
+            /* Composite fx_row UNDER existing HUD pixels on overlay row oy */
+            lh_composite_row_rgba4444_n(out_640x480 + oy * LH_OUT_W, fx_row, LH_OUT_W);
+        }
+    }
+}
+
+void lh_render_frame(
+    lh_state_t        *st,
+    const lh_config_t *cfg,
+    const uint8_t     *uyvy_320x180,
+    uint32_t           uyvy_stride,
+    uint16_t          *overlay_640x480,
+    uint32_t           frame_idx)
+{
+    lh_render_surface_ex(
+        st, cfg, uyvy_320x180, LH_SRC_H, uyvy_stride,
+        overlay_640x480, LH_ACTIVE_Y0, LH_ACTIVE_H, frame_idx, 0u);
+}
+
+void lh_blit_surface_under_hud(
+    void           *dst_virt,
+    uint32_t        bmp_w,
+    uint32_t        bmp_h,
+    uint32_t        rowpx,
+    uint32_t        fmt,
+    const uint16_t *fx_640x480,
+    uint32_t        active_y0,
+    uint32_t        active_h)
+{
+    if (!dst_virt || !fx_640x480 || bmp_w == 0u || bmp_h == 0u || rowpx < bmp_w || active_h == 0u) {
+        return;
+    }
+    if (active_y0 >= LH_OUT_H) return;
+    if (active_y0 + active_h > LH_OUT_H) active_h = LH_OUT_H - active_y0;
+
+    if (fmt == 1u) {
+        uint16_t *dst16 = (uint16_t *)dst_virt;
+        if (bmp_w == LH_OUT_W && bmp_h == LH_OUT_H) {
+            for (uint32_t vy = 0u; vy < active_h; ++vy) {
+                uint32_t oy = active_y0 + vy;
+                lh_composite_row_rgba4444_n(
+                    dst16 + oy * rowpx,
+                    fx_640x480 + oy * LH_OUT_W,
+                    LH_OUT_W);
+            }
+            return;
+        }
+        /* Scaled fallback for non-640x480 OffBitmap (e.g. HDMI / EVF Hi-Res) */
+        uint32_t dy0 = (active_y0 * bmp_h) / LH_OUT_H;
+        uint32_t dy1 = ((active_y0 + active_h) * bmp_h) / LH_OUT_H;
+        if (dy1 > bmp_h) dy1 = bmp_h;
+        for (uint32_t dy = dy0; dy < dy1; ++dy) {
+            uint32_t sy = (dy * LH_OUT_H) / bmp_h;
+            if (sy >= LH_OUT_H) sy = LH_OUT_H - 1u;
+            const uint16_t *srow = fx_640x480 + sy * LH_OUT_W;
+            uint16_t *drow = dst16 + dy * rowpx;
+            for (uint32_t dx = 0u; dx < bmp_w; ++dx) {
+                uint32_t sx = (dx * LH_OUT_W) / bmp_w;
+                uint16_t sp = srow[sx];
+                if ((sp & 0xFu) != 0u) {
+                    drow[dx] = lh_composite_under_hud_rgba4444(drow[dx], sp);
+                }
+            }
+        }
+    } else if (fmt == 2u) {
+        uint32_t *dst32 = (uint32_t *)dst_virt;
+        uint32_t dy0 = (bmp_h == LH_OUT_H) ? active_y0 : ((active_y0 * bmp_h) / LH_OUT_H);
+        uint32_t dy1 = (bmp_h == LH_OUT_H) ? (active_y0 + active_h) : (((active_y0 + active_h) * bmp_h) / LH_OUT_H);
+        if (dy1 > bmp_h) dy1 = bmp_h;
+        for (uint32_t dy = dy0; dy < dy1; ++dy) {
+            uint32_t sy = (bmp_h == LH_OUT_H) ? dy : ((dy * LH_OUT_H) / bmp_h);
+            if (sy >= LH_OUT_H) sy = LH_OUT_H - 1u;
+            const uint16_t *srow = fx_640x480 + sy * LH_OUT_W;
+            uint32_t *drow = dst32 + dy * rowpx;
+            for (uint32_t dx = 0u; dx < bmp_w; ++dx) {
+                uint32_t sx = (bmp_w == LH_OUT_W) ? dx : ((dx * LH_OUT_W) / bmp_w);
+                uint16_t sp = srow[sx];
+                if ((sp & 0xFu) != 0u) {
+                    drow[dx] = lh_composite_under_hud_abgr8888_from_rgba4444(drow[dx], sp);
+                }
+            }
+        }
     }
 }

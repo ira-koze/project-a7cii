@@ -55,8 +55,10 @@ struct dsq_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 #include "evf_dsq_pool.h"
 #ifdef HOST_TEST
 #define UXMB_HOST_HOOK
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 #endif
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 struct hdr {
     u32 magic, version;
@@ -676,6 +678,9 @@ __attribute__((noinline)) static u32 run_with_io(u32 is_pb, u32 val, u32 *out_er
     }
     if (!alloc || !dfree || !xfer || !cc) { *out_err = DSQ_ERR_DLSYM; return 0u; }
 
+    /* Wave 26: Ask persistent scope_osd_c2_v1 v4.1 to yield DMM Unit 0x192 before alloc! */
+    int sdy_tok = scope_dmm_yield_acquire(H.base);
+
     /* DMM unit 0x192 (extent 0x1d0, count==1): retry up to 15x x 20ms (300ms max window) if transiently held! */
     u32 handle = 0u;
     u64 phys = 0UL;
@@ -689,6 +694,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 is_pb, u32 val, u32 *out_er
         }
     }
     if (!phys) {
+        if (sdy_tok) scope_dmm_yield_release(H.base);
         d->dmm_fail++;
         *out_err = DSQ_ERR_ALLOC;
         return 0u;
@@ -721,6 +727,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 is_pb, u32 val, u32 *out_er
         *out_err = DSQ_ERR_ALLOC;
     }
     dfree(handle);
+    if (sdy_tok) scope_dmm_yield_release(H.base);
     return res;
 }
 #else
@@ -728,6 +735,7 @@ static u32 run_with_io(u32 is_pb, u32 val, u32 *out_err, u32 *out_need_vdf) {
     volatile struct data *d = DATA();
     *out_err = DSQ_ERR_OK;
     *out_need_vdf = 0u;
+    int sdy_tok = scope_dmm_yield_acquire(0x100000ULL);
     int got_dmm = 0;
     for (u32 attempt = 0u; attempt <= DSQ_DMM_MAX_RETRIES; attempt++) {
         if (host_dmm_alloc() == 0) { got_dmm = 1; break; }
@@ -737,18 +745,21 @@ static u32 run_with_io(u32 is_pb, u32 val, u32 *out_err, u32 *out_need_vdf) {
         }
     }
     if (!got_dmm) {
+        if (sdy_tok) scope_dmm_yield_release(0x100000ULL);
         d->dmm_fail++;
         *out_err = DSQ_ERR_ALLOC;
         return 0u;
     }
     if (host_devmem_open() != 0) {
         host_dmm_free();
+        if (sdy_tok) scope_dmm_yield_release(0x100000ULL);
         *out_err = DSQ_ERR_DEVMEM;
         return 0u;
     }
     struct dsq_io io;
     u32 r = do_switch_inner(&io, is_pb, val, out_err, out_need_vdf);
     host_dmm_free();
+    if (sdy_tok) scope_dmm_yield_release(0x100000ULL);
     return r;
 }
 #endif

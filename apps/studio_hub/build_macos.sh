@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub into a native macOS .app bundle via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v26.0 into a native macOS .app bundle via PyInstaller.
 #
 # Prerequisites (macOS 12+, Apple Silicon or Intel):
 #   brew install libusb
 #   python3 -m pip install pyinstaller pywebview
+#
+# Usage:
+#   ./build_macos.sh
+#   OUT_DIR=/tmp/studio-hub-out ./build_macos.sh
+#   ./build_macos.sh --out-dir /tmp/studio-hub-out
 #
 # Zero proprietary Sony firmware, keys, or .so payloads are bundled.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+OUT_DIR="${OUT_DIR:-}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --out-dir)
+            OUT_DIR="$2"
+            shift 2
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+TARGET_ROOT="${OUT_DIR:-$SCRIPT_DIR}"
+DIST_DIR="${TARGET_ROOT}/dist"
+BUILD_DIR="${TARGET_ROOT}/build"
+SPEC_DIR="${TARGET_ROOT}/spec"
+mkdir -p "$DIST_DIR" "$BUILD_DIR" "$SPEC_DIR"
 
 echo "Checking Python and PyInstaller..."
 "$PYTHON_BIN" -B -c "import PyInstaller; print('PyInstaller OK:', PyInstaller.__version__)"
@@ -21,12 +46,15 @@ cd "$SCRIPT_DIR"
     --windowed \
     --name "Project-a7CII-Studio-Hub" \
     --osx-bundle-identifier "org.projecta7cii.studiohub" \
+    --distpath "$DIST_DIR" \
+    --workpath "$BUILD_DIR" \
+    --specpath "$SPEC_DIR" \
     --paths "$SCRIPT_DIR" \
     --hidden-import "hub_model" \
     --hidden-import "server" \
-    --add-data "static:static" \
-    "launcher.py"
+    --add-data "${SCRIPT_DIR}/static:static" \
+    "${SCRIPT_DIR}/launcher.py"
 
 echo ""
-echo "Build succeeded: ${SCRIPT_DIR}/dist/Project-a7CII-Studio-Hub.app"
+echo "Build succeeded: ${DIST_DIR}/Project-a7CII-Studio-Hub.app"
 echo "Set A7CII_MOD_ROOT or launch inside your local project-a7cii repository."

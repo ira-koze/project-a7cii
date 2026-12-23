@@ -1,6 +1,8 @@
-# Sony a7C II Android USB-C OTG Field Loader (Unrooted)
+# Sony a7C II Android USB-C OTG Field Loader (`v26.0` · Unrooted)
 
-A native **Android Kotlin + Jetpack Compose** USB Host Mode app that connects directly to the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** over a standard **USB-C-to-USB-C data cable** — **zero root, zero PC, zero Zadig drivers required**.
+A native **Android Kotlin + Jetpack Compose** USB Host Mode app (`v26.0` parity: all **34 default-ON modular toggles** including Live Film FX `film_fx_live_c2_v1`, Scopes v4.1 3-IPC persistent DMM `scope_dmm_yield`, `>3×` faster `61 KB` bulk Film Rolls, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--tune-grain`, `--af-spot`, and Silicon Lab modes with Proxy Recording = Off warnings) that connects directly to the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** over a standard **USB-C-to-USB-C data cable** — **zero root, zero PC, zero Zadig drivers required**.
+
+> Looking for the companion Android wireless microphone app? See [`apps/android-bt-mic/`](../android-bt-mic/).
 
 ## Why Android Works Directly Over USB-C OTG
 
@@ -46,4 +48,4 @@ This Android project contains **zero** Sony firmware, keys, or `.so` modules:
 2. Set the camera mode dial to **STILLS** and `MENU -> Setup -> USB -> USB Connection Mode = Mass Storage`.
 3. Plug a **USB-C data cable** (not a charge-only cable) between your Android phone and the a7C II.
 4. Approve the Android USB permission dialog for `054C:0E8A`, and again for `054C:0336` if prompted after the switch.
-5. Select your mode (`Multi-Mode Switcher` recommended for live in-camera `Off 16:9 / 4K 3:2 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1` switching, or any individual mode), NTSC/PAL, and desired cinema modules, verify SHA-256, and apply.
+5. Select your mode (`6-Mode Open Gate + Cinema Lab Flagship` recommended — `50` steps with Proven `911 ms` Wake-Heal ON, `49` with `--no-wake-heal`, `51` with `--tune-grain`, `52` with `--af-spot --no-wake-heal`; `42` steps for Silicon Lab modes with **Movie → Proxy Recording = Off**), NTSC/PAL, and any of the 34 cinema modules, verify SHA-256, and apply.

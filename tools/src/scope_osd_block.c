@@ -39,6 +39,10 @@
 #include "mlut_scope_peer_v3.h"
 #include "ettr_core.h"
 #include "ux_toast_bus.h"
+#ifdef HOST_TEST
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
+#endif
+#include "scope_dmm_yield.h"
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef u32  *(*mode_t_)(void);
@@ -259,7 +263,8 @@ struct scope_state {
 };
 
 _Static_assert(sizeof(struct scope_state) <= W24_ETTR_PEER_OFF, "scope_state must leave last 4KB at +0x17F000 for w24_ettr_peer");
-_Static_assert(W24_ETTR_PEER_OFF + sizeof(struct w24_ettr_peer) <= 0x180000UL, "w24_ettr_peer must fit inside 1.5 MB state_mem");
+_Static_assert(W24_ETTR_PEER_OFF + sizeof(struct w24_ettr_peer) <= SCOPE_DMM_YIELD_OFF, "w24_ettr_peer and scope_dmm_yield_ctrl must not overlap");
+_Static_assert(SCOPE_DMM_YIELD_OFF + sizeof(struct scope_dmm_yield_ctrl) <= 0x180000UL, "scope_dmm_yield_ctrl must fit inside 1.5 MB state_mem");
 _Static_assert(__builtin_offsetof(struct scope_state, mode)            == 0x18u, "mode off");
 _Static_assert(__builtin_offsetof(struct scope_state, shutdown)        == 0x1cu, "shutdown off");
 _Static_assert(__builtin_offsetof(struct scope_state, worker_state)    == 0x20u, "worker_state off");
@@ -283,6 +288,7 @@ static const volatile struct scope_hdr H = {
 };
 #define STATE() ((struct scope_state *)(u64)H.data)
 #define ETTR_PEER() ((volatile struct w24_ettr_peer *)((u64)H.data + W24_ETTR_PEER_OFF))
+#define YIELD_CTRL() ((volatile struct scope_dmm_yield_ctrl *)((u64)H.data + SCOPE_DMM_YIELD_OFF))
 #define APPFW_FN(type, addr)  ((type)(H.appfw_base + (addr)))
 #define LIBOBJ_FN(type, addr) ((type)(H.libobj_base + (addr)))
 #define DMB_ISH() __asm__ volatile("dmb ish" ::: "memory")
@@ -325,8 +331,10 @@ static void sleep_ms(u32 ms) {
 /* Host test harness mocks (implemented in test_scope_osd_v1.c) */
 extern struct scope_state g_host_state;
 extern struct w24_ettr_peer g_host_ettr_peer;
+extern struct scope_dmm_yield_ctrl g_host_yield_ctrl;
 #define STATE() (&g_host_state)
 #define ETTR_PEER() ((volatile struct w24_ettr_peer *)&g_host_ettr_peer)
+#define YIELD_CTRL() ((volatile struct scope_dmm_yield_ctrl *)&g_host_yield_ctrl)
 #define DMB_ISH() do {} while (0)
 #define DSB_SY()  do {} while (0)
 
@@ -992,17 +1000,17 @@ static void ensure_labels(void) {
 }
 
 /* ========================================================================
- * Strictly Read-Only Background Capture & Rendering Worker (4096 B DMM!)
+ * Strictly Read-Only Background Capture & Rendering Worker (Wave 26 v4.1:
+ * Persistent 61,440 B DMM + Zero-Contention `scope_dmm_yield` Handshake!)
  * ======================================================================== */
 
 struct worker_io {
-    u32       dmm_size;       /* 61440 (fast 2-DMA!) or 4096 (graceful fallback) */
+    u32       dmm_size;       /* 61440 (persistent fast 2-DMA!) or 4096 (ephemeral fallback) */
 #ifndef HOST_TEST
     alloc_t   alloc;
     free_t    dfree;
     xfer_t    xfer;
     long      devmem_fd;
-    /* Per-frame ephemeral DMM mapping (acquired ONLY during active capture, freed BEFORE render so unit 0x192 stays >85% free!) */
     u32       dmm_handle;
     u64       dmm_phys;
     u64       dmm_map_base;
@@ -1014,8 +1022,76 @@ struct worker_io {
 #endif
 };
 
+static inline void scope_yield_init(void) {
+    volatile struct scope_dmm_yield_ctrl *yc = YIELD_CTRL();
+    if (__atomic_load_n(&yc->magic, __ATOMIC_ACQUIRE) != SCOPE_DMM_YIELD_MAGIC) {
+        yc->version = SCOPE_DMM_YIELD_VERSION;
+        __atomic_store_n(&yc->dmm_held, 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&yc->magic, SCOPE_DMM_YIELD_MAGIC, __ATOMIC_RELEASE);
+    }
+}
+
+static inline u32 scope_yield_requested(void) {
+    volatile struct scope_dmm_yield_ctrl *yc = YIELD_CTRL();
+    return (__atomic_load_n(&yc->yield_req, __ATOMIC_ACQUIRE) != 0u) ? 1u : 0u;
+}
+
+static inline int worker_dmm_is_held(const struct worker_io *io) {
+#ifndef HOST_TEST
+    return (io->dmm_phys != 0ULL || io->dmm_map_base != 0ULL) ? 1 : 0;
+#else
+    return io->dmm_held ? 1 : 0;
+#endif
+}
+
+static void worker_dmm_release(struct worker_io *io, u32 is_yield) {
+    volatile struct scope_dmm_yield_ctrl *yc = YIELD_CTRL();
+    int was_held = worker_dmm_is_held(io);
+    io->dmm_size = 0u;
+#ifndef HOST_TEST
+    if (io->dmm_map_base) {
+        (void)sc2(215, (long)io->dmm_map_base, (long)io->dmm_map_len);
+        io->dmm_map_base = 0ULL;
+        io->dmm_map_len  = 0ULL;
+        io->dmm_buf      = 0;
+    }
+    if (io->dmm_phys && io->dfree) {
+        (void)io->dfree(io->dmm_handle);
+        io->dmm_phys   = 0ULL;
+        io->dmm_handle = 0u;
+    }
+#else
+    if (io->dmm_held) {
+        host_dmm_close();
+        io->dmm_held = 0;
+    }
+#endif
+    /* Strictly clear dmm_held AFTER dmm_free() so peers acquire DMM Unit 0x192 with 0 retries! */
+    __atomic_store_n(&yc->dmm_held, 0u, __ATOMIC_RELEASE);
+    if (was_held && is_yield) {
+        yc->yield_releases++;
+    }
+}
+
 static int worker_dmm_acquire(struct worker_io *io) {
     struct scope_state *s = STATE();
+    volatile struct scope_dmm_yield_ctrl *yc = YIELD_CTRL();
+    scope_yield_init();
+
+    if (scope_yield_requested()) {
+        worker_dmm_release(io, 1u);
+        return 0;
+    }
+
+    /* Wave 26 v4.1 Persistent Fast-Path: reuse held 61,440 B DMM mapping (0 alloc/free IPCs, 0 mmap!) */
+    if (worker_dmm_is_held(io)) {
+        if (io->dmm_size >= SCOPE_DMM_FAST_SIZE) {
+            yc->persistent_hits++;
+            return 1;
+        }
+        worker_dmm_release(io, 0u);
+    }
+
     u32 try_sizes[2] = { SCOPE_DMM_FAST_SIZE, SCOPE_DMM_SIZE };
 #ifndef HOST_TEST
     io->dmm_size     = 0u;
@@ -1047,6 +1123,12 @@ static int worker_dmm_acquire(struct worker_io *io) {
         io->dmm_map_base = (u64)m;
         io->dmm_map_len  = maplen;
         io->dmm_buf      = (const u8 *)((u64)m + lead);
+        __atomic_store_n(&yc->dmm_held, 1u, __ATOMIC_SEQ_CST);
+        /* Dekker StoreLoad fence: if peer raised yield_req concurrently, release immediately! */
+        if (__atomic_load_n(&yc->yield_req, __ATOMIC_SEQ_CST) != 0u) {
+            worker_dmm_release(io, 1u);
+            return 0;
+        }
         s->dmm_ok++;
         if (req_sz >= SCOPE_DMM_FAST_SIZE) s->dmm_fast_used++;
         else s->dmm_fallback_used++;
@@ -1064,6 +1146,11 @@ static int worker_dmm_acquire(struct worker_io *io) {
         if (host_dmm_open(req_sz) == 0) {
             io->dmm_held = 1;
             io->dmm_size = req_sz;
+            __atomic_store_n(&yc->dmm_held, 1u, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&yc->yield_req, __ATOMIC_SEQ_CST) != 0u) {
+                worker_dmm_release(io, 1u);
+                return 0;
+            }
             s->dmm_ok++;
             if (req_sz >= SCOPE_DMM_FAST_SIZE) s->dmm_fast_used++;
             else s->dmm_fallback_used++;
@@ -1074,28 +1161,6 @@ static int worker_dmm_acquire(struct worker_io *io) {
     s->dmm_fail++;
     s->last_err = 4u;
     return 0;
-#endif
-}
-
-static void worker_dmm_release(struct worker_io *io) {
-    io->dmm_size = 0u;
-#ifndef HOST_TEST
-    if (io->dmm_map_base) {
-        (void)sc2(215, (long)io->dmm_map_base, (long)io->dmm_map_len);
-        io->dmm_map_base = 0ULL;
-        io->dmm_map_len  = 0ULL;
-        io->dmm_buf      = 0;
-    }
-    if (io->dmm_phys && io->dfree) {
-        (void)io->dfree(io->dmm_handle);
-        io->dmm_phys   = 0ULL;
-        io->dmm_handle = 0u;
-    }
-#else
-    if (io->dmm_held) {
-        host_dmm_close();
-        io->dmm_held = 0;
-    }
 #endif
 }
 
@@ -1338,8 +1403,10 @@ static u32 scope_sync_tier_a(struct scope_state *s, u32 cur_mode, u32 sm, u32 ac
 __attribute__((noinline))
 static int scope_worker_step(struct worker_io *io) {
     struct scope_state *s = STATE();
+    scope_yield_init();
     u32 cur_mode = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
     if (s->shutdown || cur_mode == WF_MODE_OFF || cur_mode > WF_MODE_MAX) {
+        worker_dmm_release(io, 0u);
         scope_release_tier_a(s);
         scope_clear_ettr_active();
         return 0;
@@ -1351,8 +1418,17 @@ static int scope_worker_step(struct worker_io *io) {
     s->last_sysmode = sm;
     s->last_sid     = sid;
 
+    /* Release persistent DMM before Tier A check if Tier A preconditions may engage mlut_ram! */
+    if (worker_dmm_is_held(io) &&
+        scope_mode_to_mlut_builtin(cur_mode) != 0xFFFFFFFFu &&
+        sm == 3u && active && !rec_tr &&
+        read_log_shoot_direct() != 0u && read_embed_lut_direct() == 0u) {
+        worker_dmm_release(io, 0u);
+    }
+
     /* Wave 23B Tier A check runs BEFORE any DMM allocation or inactive sleep so exiting Menu/Log/Embed-LUT restores MLUT immediately! */
     if (scope_sync_tier_a(s, cur_mode, sm, active, rec_tr)) {
+        worker_dmm_release(io, 0u);
         /* Tier A active: BIONZ XR HW IPSX colors video at native 60fps (0.0 ms lag, 0% CPU, 0 DMAs!).
          * Track panel (LCD<->EVF<->HDMI) lock-free so static legend repositions cleanly on switch. */
         u32 bw, bh;
@@ -1369,6 +1445,7 @@ static int scope_worker_step(struct worker_io *io) {
     }
 
     if (!active) {
+        worker_dmm_release(io, 0u);
         scope_clear_ettr_active();
         s->consec_fail      = 0u;
         s->vph_probe_div    = 0u;
@@ -1385,6 +1462,7 @@ static int scope_worker_step(struct worker_io *io) {
         return 1;
     }
     if (rec_tr) {
+        worker_dmm_release(io, 0u);
         s->rec_pauses++;
         sleep_ms(120u);
         return 1;
@@ -1398,6 +1476,7 @@ static int scope_worker_step(struct worker_io *io) {
     if (cur_mode == WF_MODE_ETTR_LIVE || cur_mode == WF_MODE_ETTR_SNAP) {
         ettr_result_t hw_er;
         if (scope_sample_hw_ettr(&hw_er)) {
+            worker_dmm_release(io, 0u);
             scope_publish_ettr(&hw_er, 1u);
             s->consec_fail = 0u;
             if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
@@ -1406,6 +1485,13 @@ static int scope_worker_step(struct worker_io *io) {
             sleep_ms(50u);
             return 1;
         }
+    }
+
+    /* Wave 26 v4.1 Peer Yield Gate: immediately surrender persistent DMM Unit 0x192 whenever a peer requests it! */
+    if (scope_yield_requested()) {
+        worker_dmm_release(io, 1u);
+        sleep_ms(4u);
+        return 1;
     }
 
     /* Track active display panel (LCD 3:2 / EVF 4:3 / HDMI 16:9) lock-free before capture */
@@ -1419,8 +1505,12 @@ static int scope_worker_step(struct worker_io *io) {
         }
     }
 
-    /* Acquire ephemeral 4096 B DMM buffer ONLY for the duration of this frame's capture (~3.5 ms)! */
+    /* Acquire or reuse persistent 61,440 B DMM buffer (3 CP IPCs/frame steady-state; 4,096 B ephemeral fallback!) */
     if (!worker_dmm_acquire(io)) {
+        if (scope_yield_requested()) {
+            sleep_ms(4u);
+            return 1;
+        }
         record_capture_failure(s);
         u32 backoff = (s->dmm_fail >= 8u) ? 1000u : 300u;
         sleep_ms(backoff);
@@ -1452,7 +1542,7 @@ static int scope_worker_step(struct worker_io *io) {
     if (s->vph_probe_div == 0u || s->src_kind == (u32)WF_SRC_VPH || s->src_kind == (u32)WF_SRC_NONE) {
         u8 vph_raw[CP_VPH_LEN];
         if (!worker_cp_read_ro(io, CP_VPH_BASE, vph_raw, CP_VPH_LEN)) {
-            worker_dmm_release(io);
+            worker_dmm_release(io, 0u);
             s->dma_errors++;
             record_capture_failure(s);
             sleep_ms(150u);
@@ -1515,7 +1605,10 @@ static int scope_worker_step(struct worker_io *io) {
                 wf_adam_token_equal(&adam_tok, &s->last_adam_tok) &&
                 __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u &&
                 s->front_mode == cur_mode && s->src_kind != (u32)WF_SRC_NONE) {
-                worker_dmm_release(io);
+                u32 yreq = scope_yield_requested();
+                if (yreq || io->dmm_size < SCOPE_DMM_FAST_SIZE) {
+                    worker_dmm_release(io, yreq);
+                }
                 s->dup_prc_skips++;
                 sleep_ms(3u);
                 return 1;
@@ -1529,7 +1622,10 @@ static int scope_worker_step(struct worker_io *io) {
                     if (pcnt != 0u && pcnt == s->last_cap_prc_cnt &&
                         __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u &&
                         s->front_mode == cur_mode && s->src_kind != (u32)WF_SRC_NONE) {
-                        worker_dmm_release(io);
+                        u32 yreq = scope_yield_requested();
+                        if (yreq || io->dmm_size < SCOPE_DMM_FAST_SIZE) {
+                            worker_dmm_release(io, yreq);
+                        }
                         s->dup_prc_skips++;
                         sleep_ms(3u);
                         return 1;
@@ -1567,7 +1663,7 @@ static int scope_worker_step(struct worker_io *io) {
 
         if (src_kind == WF_SRC_NONE) {
             read_prc_diag_words(io, s);
-            worker_dmm_release(io);
+            worker_dmm_release(io, 0u);
             s->src_kind       = (u32)WF_SRC_NONE;
             s->vph_probe_div  = 0u;
             s->diag_probe_div = 0u;
@@ -1654,7 +1750,7 @@ static int scope_worker_step(struct worker_io *io) {
         render_stride = SCOPE_PRC_L0_STRIDE;
         u32 dma_idx = 0u;
         for (u32 y = 0u; y < (u32)vd.height; y += 4u) {
-            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition() || scope_yield_requested()) {
                 cap_ok = 0;
                 break;
             }
@@ -1706,7 +1802,7 @@ static int scope_worker_step(struct worker_io *io) {
                         ? (rows_per_dma * 2u) : rows_per_dma;
         u32 out_r = 0u;
         for (u32 r = 0u; r < (u32)vd.height; r += step_rows) {
-            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition() || scope_yield_requested()) {
                 cap_ok = 0;
                 break;
             }
@@ -1726,7 +1822,7 @@ static int scope_worker_step(struct worker_io *io) {
         n_rows = out_r;
     } else {
         if (packed_stride == 0u || packed_stride > SCOPE_ROW_MAX_BYTES) {
-            worker_dmm_release(io);
+            worker_dmm_release(io, 0u);
             record_capture_failure(s);
             sleep_ms(150u);
             return 1;
@@ -1740,14 +1836,14 @@ static int scope_worker_step(struct worker_io *io) {
         if (n_rows > (u32)vd.height) n_rows = (u32)vd.height;
         if (n_rows > max_fit) n_rows = max_fit;
         if (n_rows == 0u) {
-            worker_dmm_release(io);
+            worker_dmm_release(io, 0u);
             record_capture_failure(s);
             sleep_ms(150u);
             return 1;
         }
 
         for (u32 r = 0u; r < n_rows; r++) {
-            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition()) {
+            if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode || is_rec_transition() || scope_yield_requested()) {
                 cap_ok = 0;
                 break;
             }
@@ -1780,15 +1876,23 @@ static int scope_worker_step(struct worker_io *io) {
         }
     }
 
-    /* IMMEDIATELY release DMM unit 0x192 BEFORE rendering/sleeping so pool 0x10f stays >90% free! */
-    worker_dmm_release(io);
-
-    if (!cap_ok || n_rows == 0u) {
-        if (!s->shutdown && __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) == cur_mode && !is_rec_transition()) {
-            record_capture_failure(s);
+    /* Wave 26 v4.1 Persistent 61,440 B DMM Retention:
+     *   Keep 61,440 B DMM held across consecutive steady LiveView frames (3 CP IPCs/frame = 11.7x vs v3!),
+     *   while immediately releasing on peer yield_req, 4,096 B fallback, capture error, mode/LV/REC transition! */
+    {
+        u32 yreq = scope_yield_requested();
+        if (yreq || !cap_ok || n_rows == 0u || io->dmm_size < SCOPE_DMM_FAST_SIZE ||
+            s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode ||
+            is_rec_transition() || !is_live_scope_active(cur_mode, 0, 0)) {
+            worker_dmm_release(io, yreq);
         }
-        sleep_ms(100u);
-        return 1;
+        if (!cap_ok || n_rows == 0u) {
+            if (!yreq && !s->shutdown && __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) == cur_mode && !is_rec_transition()) {
+                record_capture_failure(s);
+            }
+            sleep_ms(yreq ? 4u : 100u);
+            return 1;
+        }
     }
 
     /* Wave 24 Live Auto-ETTR Peer Publish (PRC L1/L0 4-channel Y/R/G/B fallback + live side-channel during scopes):
@@ -1806,6 +1910,7 @@ static int scope_worker_step(struct worker_io *io) {
                     (void)scope_execute_ettr_snap(s, &prc_er);
                 }
             }
+            if (scope_yield_requested()) worker_dmm_release(io, 1u);
             sleep_ms(40u);
             return 1;
         } else if (cur_mode >= 1u && cur_mode <= WF_MODE_EL_ZONE) {
@@ -1959,6 +2064,7 @@ static int scope_worker_step(struct worker_io *io) {
     u32 packed16 = direct16;
 
     if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode) {
+        worker_dmm_release(io, 0u);
         return 1;
     }
 
@@ -1980,6 +2086,11 @@ static int scope_worker_step(struct worker_io *io) {
     /* Wake appFw UI render loop ONLY while active in Movie LiveView & not in REC transition! */
     if (!s->shutdown && !is_rec_transition() && is_live_scope_active(cur_mode, 0, 0)) {
         request_appfw_redraw();
+    }
+
+    /* Re-check peer yield after render so peer never waits past ~2-4 ms! */
+    if (scope_yield_requested()) {
+        worker_dmm_release(io, 1u);
     }
 
     /* Wave 23B v4: Low-latency VSYNC-paced poll (Adam ring completion dedup skips duplicates cleanly!) */
@@ -2005,6 +2116,7 @@ __attribute__((used, noinline))
 void *scope_worker_main(void *arg) {
     (void)arg;
     struct scope_state *s = STATE();
+    scope_yield_init();
     s->last_stage = 1u;
     __atomic_store_n(&s->worker_state, WORKER_RUNNING, __ATOMIC_RELEASE);
 
@@ -2046,7 +2158,7 @@ void *scope_worker_main(void *arg) {
                 /* exits cleanly on mode == OFF or shutdown == 1; NEVER spins! */
             }
 
-            worker_dmm_release(&io);
+            worker_dmm_release(&io, 0u);
             (void)sc1(57, fd);
         } else {
             s->last_err = 5u;
@@ -2065,7 +2177,7 @@ void *scope_worker_main(void *arg) {
     while (scope_worker_step(&io)) {
         /* exits cleanly when mode == OFF or shutdown == 1 */
     }
-    worker_dmm_release(&io);
+    worker_dmm_release(&io, 0u);
 #endif
 
     /* Always atomically restore any active Tier A HW IPSX MLUT before worker exits (mode=Off or L38 shutdown!) */

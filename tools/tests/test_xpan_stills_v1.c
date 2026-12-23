@@ -189,6 +189,8 @@ static int g_mock_slate_armed  = 0;
 static u32 g_mock_slate_paints = 0u;
 static int g_mock_astro_armed  = 0;
 static u32 g_mock_astro_paints = 0u;
+static int g_mock_ffx_armed    = 0;
+static u32 g_mock_ffx_paints   = 0u;
 
 static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
@@ -214,6 +216,56 @@ static unsigned int mock_astro_render_cb(void *dst_virt, unsigned int bmp_w, uns
     return 1u;
 }
 
+static u16 mock_ffx_under_rgba4444(u16 dst_hud, u16 src_fx) {
+    u32 sa = (u32)(src_fx & 0xFu);
+    if (sa == 0u) return dst_hud;
+    u32 da = (u32)(dst_hud & 0xFu);
+    if (da == 0u) return src_fx;
+    if (da == 0xFu) return dst_hud;
+    u32 inv_da = 15u - da;
+    u32 denom = da * 15u + sa * inv_da;
+    u32 out_a = (denom + 7u) / 15u; if (out_a > 15u) out_a = 15u;
+    u32 dr = (dst_hud >> 12) & 0xFu, dg = (dst_hud >> 8) & 0xFu, db = (dst_hud >> 4) & 0xFu;
+    u32 sr = (src_fx  >> 12) & 0xFu, sg = (src_fx  >> 8) & 0xFu, sb = (src_fx  >> 4) & 0xFu;
+    u32 half = denom >> 1;
+    u32 r = (dr * da * 15u + sr * sa * inv_da + half) / denom;
+    u32 g = (dg * da * 15u + sg * sa * inv_da + half) / denom;
+    u32 b = (db * da * 15u + sb * sa * inv_da + half) / denom;
+    return (u16)((r << 12) | (g << 8) | (b << 4) | out_a);
+}
+
+static unsigned int mock_ffx_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                       unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    /* Mirror film_fx_live's automatic mutual exclusion vs scope_osd full-field modes {4,5,9,10} */
+    if (g_scope_mock_present &&
+        (g_scope_mock_mode == 4u || g_scope_mock_mode == 5u || g_scope_mock_mode == 9u || g_scope_mock_mode == 10u)) {
+        return 0u;
+    }
+    if (!dst_virt) return g_mock_ffx_armed ? 1u : 0u;
+    if (!g_mock_ffx_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) {
+        /* Composite 800T red-orange halation (0xF30A) strictly UNDER existing pixels across key test coordinates */
+        u16 *fb = (u16 *)dst_virt;
+        const u32 pts[6][2] = {
+            { 320u, 240u }, /* open viewport */
+            {  50u,  16u }, /* opaque Sony HUD (0xFFFF) */
+            {  10u,  10u }, /* XPAN 65:24 opaque black bar (0x000F) */
+            { 244u, 200u }, /* Frame Guides Golden Section hairline (0xFEBC) */
+            { 200u, 200u }, /* Astro 650nm HUD (0xF00F) */
+            { 320u, 425u }, /* Focus Rack Zone C HUD */
+        };
+        for (u32 i = 0u; i < 6u; i++) {
+            u32 x = pts[i][0], y = pts[i][1];
+            if (x < bmp_w && y < bmp_h) {
+                fb[y * rowpx + x] = mock_ffx_under_rgba4444(fb[y * rowpx + x], 0xF30Au);
+            }
+        }
+    }
+    g_mock_ffx_paints++;
+    return 1u;
+}
+
 u32 host_proxy_rec_on(void)      { return g_mock_proxy_rec_on; }
 u32 host_movie_120p_active(void) { return g_mock_movie_120p; }
 int host_peer_hyp(struct w24_hyp_peer *out) {
@@ -228,6 +280,7 @@ int host_peer_ettr(struct w24_ettr_peer *out) {
 }
 slate_render_fn_t host_peer_slate(void) { return mock_slate_render_cb; }
 astro_render_fn_t host_peer_astro(void) { return mock_astro_render_cb; }
+ffx_render_fn_t   host_peer_ffx(void)   { return mock_ffx_render_cb;   }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -2307,6 +2360,65 @@ int main(int argc, char **argv) {
                       "W25 Astro Peer Hook: turning off clears had_astro_hud cleanly via 2-FB wipe!");
                 CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.clear_ticks == 0u,
                       "W25 Astro Peer Hook: 2-FB wipe finishes with 0 residual ticks!");
+
+                /* 17. WAVE 26 LIVE FILM FX PEER HOOK (`film_fx_live_c2_v1`, 'FFXL' @ 0x05ADDAD8, 0 B cave!):
+                 *     Verifies dispatch, strict layering UNDER XPAN bars / Frame Guides / Focus Rack / Astro / Sony HUD,
+                 *     mutual exclusion vs scope_osd False Color/EL Zone, and clean 2-FB wipe on disable! */
+                memset(g_peers, 0, sizeof(g_peers));
+                g_sysmode = 2u; g_active_sid = 0u; g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u; g_fb_fmt = 1u; g_fb_idx = 0u;
+                g_scope_mock_present = 0; g_scope_mock_mode = 0u;
+                g_host_data.had_ffx_hud = 0u; g_host_data.ffx_draws = 0u;
+                g_mock_ffx_armed = 1; g_mock_ffx_paints = 0u;
+                g_mock_astro_armed = 1;
+                g_host_data.mode = XPAN_MODE_65_24; /* Stills 65:24 XPAN opaque black bars */
+                g_fg_present = 1;
+                CHECK(fg_grid_commit(1190u) == 1u, "W26 FFX layering: commit Golden Section grid");
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_fcrk_hud.active = 1; g_fcrk_hud.accent = XPAN_ACCENT_TEAL; g_fcrk_hud.prog_pct = 50u; g_fcrk_hud.seq = 77u;
+                strcpy(g_fcrk_hud.text, "[RACK A->B 50%]");
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_mock_ffx_paints == 1u &&
+                      g_host_data.had_ffx_hud == 1u && g_host_data.ffx_draws == 1u,
+                      "W26 FFX Peer Hook: dispatches Live Film FX OffBitmap render cleanly!");
+                CHECK(g_fb16[0][240u * 640u + 320u] == 0xF30Au,
+                      "W26 FFX Layering: open viewport receives 800T halation (0xF30A)");
+                CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu,
+                      "W26 FFX Layering: Sony HUD (0xFFFF) sits 100% ON TOP of Live Film FX");
+                CHECK(g_fb16[0][10u * 640u + 10u] == XPAN_RGBA4444_BLACK,
+                      "W26 FFX Layering: XPAN 65:24 black bar stays 100% pure black ON TOP of Live Film FX (0 red bleed!)");
+                CHECK((g_fb16[0][200u * 640u + 244u] & 0x0FF0u) == 0x0EB0u ||
+                      (((g_fb16[0][200u * 640u + 244u] >> 8) & 0xFu) >= 12u &&
+                       ((g_fb16[0][200u * 640u + 244u] >> 4) & 0xFu) >= 8u),
+                      "W26 FFX Layering: Frame Guides Golden Section hairline stays unbroken ON TOP of Live Film FX!");
+                CHECK(g_fb16[0][200u * 640u + 200u] == 0xF00Fu,
+                      "W26 FFX Layering: Astro 650nm HUD stays 100% pure crimson ON TOP of Live Film FX!");
+                CHECK(g_fb16[0][425u * 640u + 320u] != 0xF30Au && g_fb16[0][425u * 640u + 320u] != 0x0000u,
+                      "W26 FFX Layering: Focus Rack HUD pill stays ON TOP of Live Film FX!");
+
+                /* Mutual exclusion: when scope_osd False Color (4) or EL Zone (9) is active, ffx_fn yields cleanly (0 draws)! */
+                g_host_data.mode = XPAN_MODE_OFF; g_fg_present = 0; g_mock_astro_armed = 0; g_fcrk_hud.active = 0;
+                g_scope_mock_present = 1; g_scope_mock_mode = 9u; /* EL Zone */
+                u32 ffx_before_excl = g_host_data.ffx_draws;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.ffx_draws == ffx_before_excl && g_host_data.had_ffx_hud == 0u,
+                      "W26 FFX Mutual Exclusion: yields cleanly to scope_osd EL Zone (0 draws, had_ffx_hud==0)");
+
+                /* Non-fullfield scope_osd Waveform (1) stacks cleanly with Live Film FX! */
+                g_scope_mock_mode = 1u; g_sysmode = 3u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.ffx_draws == ffx_before_excl + 1u &&
+                      g_host_data.had_ffx_hud == 1u,
+                      "W26 FFX Stacking: runs cleanly alongside scope_osd Waveform (mode 1)!");
+
+                /* Deactivate Live Film FX -> clean 2-FB wipe leaves 0 residual ticks! */
+                g_mock_ffx_armed = 0; g_scope_mock_present = 0; g_scope_mock_mode = 0u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_ffx_hud == 0u && g_host_data.clear_ticks == 1u,
+                      "W26 FFX Deactivate: clears had_ffx_hud and starts 2-FB clean wipe");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u,
+                      "W26 FFX Deactivate: 2-FB wipe finishes cleanly with 0 residual ticks!");
             }
         }
     }

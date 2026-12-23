@@ -3,7 +3,7 @@
  *                        & 35mm Band-Pass Film Grain Preview Kernel (RGBA4444 Overlay).
  *
  * Pure freestanding C11 + ARMv8.0 NEON (<arm_neon.h>) DSP/graphics kernel:
- *   - Input:  320x180 packed UYVY 8-bit luma/chroma stream (640 B/row)
+ *   - Input:  320x180 (16:9) or 320x213 (3:2 OG) packed UYVY 8-bit stream
  *   - Output: 640x480 RGBA4444 overlay (R:4@[15:12], G:4@[11:8], B:4@[7:4], A:4@[3:0])
  *   - Stage A: 320x180 -> 160x90 NEON 2x2 downsample + specular extraction +
  *              2-pass iterated separable O(1)/px sliding box blur (20-40 px effective
@@ -14,9 +14,11 @@
  *              Y < 20 and clipped highlights Y > 236) with sparse Bayer duty-cycling to
  *              overcome RGBA4444's 4-bit alpha floor.
  *   - Stage C: Straight-alpha Porter-Duff `dst_hud OVER src_fx` compositing:
- *              vectorized NEON fast-path for transparent viewport (da == 0) and opaque
- *              HUD pixels (da == 0xF -> 0 bit corruption), exact scalar blend for
- *              anti-aliased HUD glyph edges (0 < da < 0xF).
+ *              vectorized NEON fast-path for transparent viewport (da == 0), empty fx
+ *              (sa == 0), and opaque HUD pixels (da == 0xF -> 0 bit corruption), exact
+ *              scalar blend for anti-aliased HUD glyph edges (0 < da < 0xF).
+ *
+ * Freestanding PIC safe: 0 float, 0 libm, 0 libc heap, 0 .data/.bss/.got, 0 ADRP, 0 LSE.
  */
 #ifndef LIVE_HALATION_NEON_H
 #define LIVE_HALATION_NEON_H
@@ -48,6 +50,10 @@ typedef enum {
     LH_PRESET_CINEMA_NIGHT  = 6,
     LH_PRESET_COUNT         = 7
 } lh_preset_t;
+
+/* Convenience aliases matching menu row naming */
+#define LH_PRESET_CINEMA_250D LH_PRESET_CINEMA_FULL
+#define LH_PRESET_CINEMA_800T LH_PRESET_CINEMA_NIGHT
 
 typedef struct {
     uint8_t halation_enable;  /* 0 or 1 */
@@ -90,6 +96,12 @@ static inline uint32_t lh_rgba4444_a(uint16_t p) { return (uint32_t)(p & 0xFu); 
 /* Exact straight-alpha Porter-Duff `dst OVER src` in RGBA4444 space. */
 uint16_t lh_composite_under_hud_rgba4444(uint16_t dst_hud, uint16_t src_fx);
 
+/* Exact straight-alpha Porter-Duff `dst OVER src` for 32-bit ABGR8888 OffBitmap from RGBA4444 fx pixel. */
+uint32_t lh_composite_under_hud_abgr8888_from_rgba4444(uint32_t dst_hud, uint16_t src_fx);
+
+/* Vectorized row composite: dst_hud OVER src_fx for `width` RGBA4444 pixels (NEON 8px fast-path). */
+void lh_composite_row_rgba4444_n(uint16_t *dst_row, const uint16_t *src_row, uint32_t width);
+
 /* Return calibrated configuration parameters for a named preset. */
 lh_config_t lh_config_for_preset(lh_preset_t preset);
 
@@ -103,6 +115,19 @@ void lh_init(lh_state_t *st, uint32_t seed);
  */
 void lh_extract_highlights(
     const uint8_t *uyvy_320x180,
+    uint32_t       uyvy_stride,
+    uint8_t       *luma_160x90,
+    uint8_t       *hi_160x90,
+    uint8_t        thresh,
+    uint8_t        gain_q4);
+
+/*
+ * Stage A1 (Open Gate / flexible height): Downsample 320x(src_h) packed UYVY -> 160x90
+ * luma + specular highlight map (delegates directly to lh_extract_highlights when src_h == 180).
+ */
+void lh_extract_highlights_flex(
+    const uint8_t *uyvy_src,
+    uint32_t       src_h,
     uint32_t       uyvy_stride,
     uint8_t       *luma_160x90,
     uint8_t       *hi_160x90,
@@ -125,12 +150,45 @@ void lh_box_blur_sep_2pass(
  * Leaves overlay_640x480 100% untouched when both halation_enable and grain_enable are 0.
  */
 void lh_render_frame(
-    lh_state_t       *st,
+    lh_state_t        *st,
     const lh_config_t *cfg,
-    const uint8_t    *uyvy_320x180,
-    uint32_t          uyvy_stride,
-    uint16_t         *overlay_640x480,
-    uint32_t          frame_idx);
+    const uint8_t     *uyvy_320x180,
+    uint32_t           uyvy_stride,
+    uint16_t          *overlay_640x480,
+    uint32_t           frame_idx);
+
+/*
+ * Extended double-buffered surface renderer for live camera runtime:
+ *   - Supports both 16:9 (src_h==180 -> out_y0=60, out_h=360) and 3:2 Open Gate
+ *     (src_h==213 -> out_y0=0, out_h=480) PRC L1 UYVY inputs.
+ *   - When overwrite_dst != 0, writes fresh RGBA4444 fx pixels directly into back_fb[out_y0..out_y0+out_h)
+ *     (zero pre-clear overhead; bit-exact with lh_render_frame on a zeroed surface!).
+ */
+void lh_render_surface_ex(
+    lh_state_t        *st,
+    const lh_config_t *cfg,
+    const uint8_t     *uyvy_src,
+    uint32_t           src_h,
+    uint32_t           uyvy_stride,
+    uint16_t          *out_640x480,
+    uint32_t           out_y0,
+    uint32_t           out_h,
+    uint32_t           frame_idx,
+    uint32_t           overwrite_dst);
+
+/*
+ * Re-composite a pre-rendered 640x480 RGBA4444 fx surface strictly UNDER existing Sony HUD pixels
+ * on the live OffBitmap (supports both fmt==1 RGBA4444 NEON fast-path and fmt==2 ABGR8888).
+ */
+void lh_blit_surface_under_hud(
+    void           *dst_virt,
+    uint32_t        bmp_w,
+    uint32_t        bmp_h,
+    uint32_t        rowpx,
+    uint32_t        fmt,
+    const uint16_t *fx_640x480,
+    uint32_t        active_y0,
+    uint32_t        active_h);
 
 #ifdef __cplusplus
 }

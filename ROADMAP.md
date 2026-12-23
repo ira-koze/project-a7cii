@@ -6,7 +6,7 @@
 
 ---
 
-## Executive Snapshot (Waves 1 → 25)
+## Executive Snapshot (Waves 1 → 26)
 
 | Metric | Verified Value | Proof Layer |
 | --- | --- | --- |
@@ -17,7 +17,8 @@
 | **Wave 24 Frontier & Parity** | **Hyperfocal Servo Lock, Live Auto-ETTR, Proxy-OFF Guard, Digital TC Slate + JSON Sidecar, Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain `0..9` + `/DCIM/101CLEAN/`** | `71,883` Frontier + `6,319` LCD + `504` Recipes + `67` SD QEMU tests + `1,425`-leaf Layer-1 walk |
 | **Wave 24 Reclaims & Silicon** | **Native CP Pre-Capture (`0.3/0.5/1.0s`), EVF `Auto:1/2` (500 ms Debounce), Opt-In Real Spot `XS/XL` + Custom AF, `1080p 3:2 HFR OG` & `Gate 3 PAL 50p 12-Bit`** | `24/24` Spot AF + `11/11` Silicon Oracle A–P + `12/12` ARMv7-R sim + WSL2 QEMU AArch64 PASS |
 | **Wave 25 Textures, Astro & Polish** | **ARRI-Style Optical Cinema Textures, Opt-In Imola2 `--tune-grain`, Astro & Macro Lab (`>30s` Bulb / DoF Stacker / 650 nm Star HFR), Universal AF Limiter A–B, SD Write Bench, Shutter-Close Guard & 6 Earlier-Wave Polish Upgrades** | `119` Tex + `32` Grain + `201` Astro + `319` Rack + `103` Slate + `70,637` XPAN + `684` Polish + Layer-1 QEMU PASS ([Details](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md)) |
-| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v25.0** (`apps/studio_hub/`, 33 modules + `--tune-grain`, calm 4-view UI, Proven Wake-Heal) + **GitHub Pages Monograph** (`docs/site/`, 22 capabilities) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
+| **Wave 26 Live FX, 3-IPC Scopes, Packaging & BT Mic** | **Live NEON Film FX (`#23` Halation + 35mm Grain), 3-IPC Scopes v4.1 (`scope_dmm_yield`), `3.44×` Faster 61 KB Film Rolls, 6-App `v26.0` Parity, Automated Release Packaging CI & Android BT Wireless Mic + `BTM1` Core** | `163` Live FX + `830` Scopes v4.1 + `19,567` Film Rolls + `38,291` DSQ + `128` Tex + `70,649` XPAN + `176` BT Core + Layer-1 QEMU PASS ([Details](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md)) |
+| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v26.0** (`apps/studio_hub/`, 34 modules + `--tune-grain` + standalone Win/macOS/Linux releases) + **GitHub Pages Monograph** (`docs/site/`, 24 capabilities) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
 | **100% FF 4K 50p/60p + 3:2 OG** | **Gate 2G v2 Native-`0x0821` 8-Lane Dual-Core + Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) & HEVC/AVC L6.0 (`0xB4`/`0x3C`)** | 16:9 60p PROVEN ON SILICON (`C4208.MP4`, 37.54 s, 0 drops) + `8/8` ARMv7-R Silicon Oracle |
 | **Automated Visual UI CI** | **WSL2 `qemu-aarch64-static` end-to-end Menu + State-Machine + 640×480 OffBitmap Visual Regression CI** | Apply/Re-Apply/Put-Back (`cp_diff=0 B`), `301/301` safe-zone & `1,425`-leaf menu walker PASS |
 
@@ -33,7 +34,7 @@ flowchart LR
 
     subgraph CAM["Sony ILCE-7CM2 (Ver. 2.01) — 100% Volatile RAM"]
         direction LR
-        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>23-Child Cinema Lab · UXMB v1 Toast Bus<br/>Cinema HUD · Scopes · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Textures · Astro/Macro · Slate · Film Rolls · Wake-Heal"]
+        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>24-Child Cinema Lab · UXMB v1 Toast Bus · DMYL Yield<br/>Cinema HUD · Scopes v4.1 · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Textures · Live Film FX · Astro/Macro · Slate · Film Rolls · Wake-Heal"]
         CP["CP — Cortex-R5 BIONZ XR (ARMv7-R)<br/>cpapp-b.bin (Base 0x00108000)<br/>IMX710 SPI · 8-Lane SLVS-EC · CamCore<br/>CamLrc · CamDev · Cine EI · Focus Map · XPAN · TRINITY"]
         IMOLA["Imola2 — Video Codec DSP<br/>av-cam.bin (VIPT Cache-Safe)<br/>2CORE_ESRAM_SPEED · HEVC/AVC L6.0<br/>4K/5.7K/6.9K Open Gate + Pro Bitrate + Proxy"]
         SENS["IMX710 33 MP Sensor<br/>7008x4672 (12-bit 24p/25p)<br/>3504x2336 (11-bit MODE_SEL=0x08 50p/60p)"]
@@ -57,7 +58,7 @@ flowchart LR
 
 ---
 
-## Release Evolution Roadmap (Waves 1 → 25)
+## Release Evolution Roadmap (Waves 1 → 26)
 
 ### Phase I — Foundations & Multi-Resolution Open Gate (Waves 1–4)
 
@@ -90,7 +91,7 @@ flowchart LR
 | Track | Milestone | Status | Key Technical Breakthrough | Documentation |
 | :---: | --- | --- | --- | --- |
 | **W23A** | **"Never Lost" Cinema UX, `UXMB` v1, `Cinema HUD` (`0x281`), 16-Child Lab & `W23-P1` Fix** | **VERIFIED IN AARCH64 VISUAL CI (`14/14` + `301/301` + `41/41`)** | Pure-Stock 0 px rule, 64-glyph UTF-8 font (+14 glyphs), 4-slot CAS `UXMB` v1 toast bus (`+0xDA0`), physical-meter 4-dock Focus Rack (`C0..C3`, `0 px` scope/legend overlap), Zone D3 ARRI Focus Tape, FF60 v2 & Wake-Heal accent fixes, `W23-P1` 4-word prologue fix (`10/10` Film Recipes + `ST->FL` Auto-Activate with `fx3_pack` active), F-11 dynamic compaction. | [`WAVE23_CINEMA_UX_CRAFT.md`](docs/WAVE23_CINEMA_UX_CRAFT.md) · [`WAVE23_QEMU_UI_CI.md`](docs/WAVE23_QEMU_UI_CI.md) |
-| **W23B** | **Zero-Lag 60fps Scopes v4 & Waves 1–20 Polish** | **PROTOTYPED & NEON-BENCHMARKED (`1.91×–3.47×`)** | Diagnosed full ~500 ms motion lag chain; built `waveform_fc_core_v4.{h,c}` (`1.91×–3.47×` Cortex-A53 NEON speedup, `0` diffs) + `mlut_scope_peer_v3.h` (Tier A 0.0 ms 60fps HW IPSX False Color/IRE/ELZ/Astro Red + Tier B 15× fewer DMAs + `DRAW_STATE_B=0`) + fixes for vertical anamorphic guides, Shutter P/A/iAuto guard, `4:3`/`hev1` proxy, and Scope icon dedup. | [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md) · `tools/src/waveform_fc_core_v4.c` |
+| **W23B** | **Zero-Lag 60fps Scopes v4 & Waves 1–20 Polish** | **SHIPPED & VERIFIED IN AARCH64 CI (UPGRADED TO 3-IPC v4.1 IN WAVE 26)** | Diagnosed full ~500 ms motion lag chain; deployed `waveform_fc_core_v4.{h,c}` (`1.91×–3.47×` Cortex-A53 NEON speedup, `0` diffs) + `mlut_scope_peer_v3.h` (Tier A 0.0 ms 60fps HW IPSX False Color/IRE/ELZ/Astro Red + Tier B 15× fewer DMAs + `DRAW_STATE_B=0`) + fixes for vertical anamorphic guides, Shutter P/A/iAuto guard, `4:3`/`hev1` proxy, and Scope icon dedup. | [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md) · `tools/src/waveform_fc_core_v4.c` |
 | **W23-Env** | **28/28 Concrete IMX710 Silicon Envelope & High-FPS Roadmap** | **COMPLETE (28/28 EVALUATED)** | Proved `1080p 3:2 Open Gate` @ `50p / 59.94p / 100p PAL` are Strong Go (`+1.48..+11.48 ms` positive margin, `ZAF_ALT`-clean); quantified PAL 50p 12-bit 28-block (`+0.72 ms`) vs 29-block (`+0.054 ms`) and NTSC `29.97p` tight timing envelopes. | [`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md) |
 | **W23-Grain** | **Live Video Organic Grain & 4.89 ms ARM64 NEON Halation PoC** | **PROTOTYPED & QEMU-BENCHMARKED** | Mapped full BIONZ XR `MBL_ISP0..3` / `CAMHEAD NADD` / `CamNrv` / `Imola2 --tune grain` registers + built 494-instruction freestanding ARM64 NEON LiveView halation & grain PoC (`4.89 ms/frame` in QEMU, `tools/src/live_halation_neon.{h,c}`). | [`WAVE23_LIVE_VIDEO_GRAIN_HALATION.md`](docs/WAVE23_LIVE_VIDEO_GRAIN_HALATION.md) · `tools/src/live_halation_neon.c` |
 | **W23-Reclaim & Frontier** | **No-Go Reclaim, Parity Gems & Top 6 Zero-Cave Frontiers** | **BLUEPRINTS COMPLETE (BINARY-PROVEN)** | Reclaimed live CP `TimeshiftQueueController` (Pre-Capture), `Spot XS/XL` / Custom AF window hooks, and `Auto:1/2` eye-sensor debounce; mapped FX3/a7V/Fujifilm parity gems + 6 zero-cave frontiers (Hardware Bulb Intervalometer, Optical Focus Stacker, ARRI Textures, SD Speed Bench, Cinema Slate + TC, 1-Tap ETTR). | [`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md) · [`WAVE23_PARITY_GEMS.md`](docs/WAVE23_PARITY_GEMS.md) · [`WAVE23_UNHEARD_OF_FRONTIER.md`](docs/WAVE23_UNHEARD_OF_FRONTIER.md) |
@@ -115,6 +116,15 @@ flowchart LR
 | **W25-C** | **Universal AF Limiter A–B, Sensor Hours/SD Bench/Shutter-Close Guard & 23-Child Hub** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `focus_rack` Row 13 universal 50 Hz AF Limiter A–B + `[AF LIM]` HUD (`319/319`); `digital_slate` clean-room `"a7cii.slate.v1"` + Sensor Hours/Thermal/Pitch JSON + Row 6 SD Write Bench + Row 7 Shutter-Close Guard (`103/103`); 23-child `cinema_lab` + `xpan_stills` Astro peer OffBitmap hook (`70,637/70,637`). | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
 | **W25-D** | **Deep Earlier-Wave Polish (`[P2-01/03/04]`, `[P3-01/02]`, `[AP-UVC]`)** | **VERIFIED (HOST + QEMU NTSC/PAL + 684/684 SELFTEST)** | `dsqmenu_c2_v2` Playback toggle + 3-DMA cached preflight (`38,231`); `stills_fx` 250 ms burst retry & zero-leak drain; `film_rolls` 6-slot real Ver. `2.01` CL auto-restore (`18,057`); `cineei_ui_c2_v4` full ISO 800 Focus Peaking; `big6_home_c2_v2` Movie/Stills gate; `og_menu[_pal]` live `usb_streaming_mode` UVC 16:9 safe guard. | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
 
+### Phase VII — Wave 26: Live NEON Film FX, 3-IPC Scopes v4.1, Fast Bulk Film Rolls, Full Companion Parity, Release Packaging & Android BT Wireless Mic
+
+| Track | Milestone | Status | Key Technical Breakthrough | Documentation |
+| :---: | --- | --- | --- | --- |
+| **W26-A** | **Scopes v4.1 (`3-IPC` Persistent DMM + `scope_dmm_yield`) & `3.44×` Faster 61 KB Film Rolls** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `scope_dmm_yield.h` Dekker `DMYL @ dp+0x17F080` wired across all 5 Unit `0x192` peers (`scope_osd` `35 → 3` CP IPCs/frame = `11.7×` reduction, `551+279+11` PASS); `film_rolls_c2_v1` `61,440 B` bulk 4-cluster DMA cuts switches `62 → 18` DMAs (`3.44×` faster, `19,567/19,567` PASS); `dsqmenu` (`38,291`) & `cinema_textures` (`128`) yield-safe. | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) |
+| **W26-B** | **Live Film FX (`#23`: Real-Time NEON Halation + 35mm Grain) & 24-Child Hub** | **VERIFIED (HOST + QEMU NEON + LAYER-1 FIRMWARE)** | `film_fx_live_c2_v1` (exclusive donor `0x0110/0x05ADDAD8`, 7 presets, `0 B` cave, `100%` RO DMA, `15,136 B` PIC, `163/163` Host+QEMU NEON `0` pixel diffs); 24-child `cinema_lab` (`103/103`) + `xpan_stills` Porter-Duff UNDER compositing (`70,649/70,649`) strictly beneath bars/guides/HUD & yielding to full-field scopes. | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) |
+| **W26-C** | **6-App `v26.0` Parity & Automated Cross-Platform Release Packaging** | **VERIFIED & SHIPPED** | Synced `studio_hub` (`17/17`), `desktop` (`23/23`), `bridge` (`15/15`), `android` OTG, and `ios-companion` to `v26.0` (`34` toggles, `50`-step Flagship); added `.github/workflows/release-studio-hub.yml` (Win `.exe` / macOS `.app.zip` / Linux + `SHA256SUMS.txt`) + live-tested Windows `.exe`. | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) · [`apps/README.md`](apps/README.md) |
+| **W26-D** | **Android Bluetooth Wireless Mic Companion & Camera `BTM1` Audio Core** | **OFFLINE-VERIFIED (HOST + QEMU + CAPSTONE) · SILICON PROBE READY** | Complete Kotlin Compose app (`apps/android-bt-mic/`: 48 kHz capture, limiter, `IMA-ADPCM 195k`/`PCM16`, foreground service, stale-bond reconnect) + freestanding `7,620 B` PIC `bt_mic_core.{h,c}` (`176/176` Host+QEMU, bit-exact C↔Kotlin vectors) grounded in Ver. `2.01` `libbsa.so` & `av-cam.bin` `CdLpcmPinSender` (`0x082fd8`). | [`WAVE26_BT_MIC_ARCHITECTURE.md`](docs/WAVE26_BT_MIC_ARCHITECTURE.md) |
+
 ---
 
 ## 5-Layer Safety & Verification Pyramid
@@ -131,7 +141,8 @@ flowchart LR
 
 | Category | Documents | Scope |
 | --- | --- | --- |
-| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v25.0, cross-platform loaders |
+| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v26.0, cross-platform loaders |
+| **Wave 26 Live FX, Scopes & BT Mic** | [`WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md`](docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md) · [`WAVE26_BT_MIC_ARCHITECTURE.md`](docs/WAVE26_BT_MIC_ARCHITECTURE.md) | Live NEON Film FX, 3-IPC Scopes v4.1, 61 KB Film Rolls, `v26.0` App Parity, Release Packaging & Android BT Wireless Mic |
 | **Wave 25 Textures, Astro & Polish** | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) | Optical Cinema Textures, Imola2 `--tune-grain`, Astro & Macro Lab, AF Limiter, SD Bench, Shutter-Close Guard & Track D Polish |
 | **Wave 24 Releases & Proofs** | [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) · [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) · [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) | Real-silicon Wake-Heal proof (`911 ms`), Tier-1 Parity Gems, Reclaimed No-Gos, Frontier Tools & Silicon Lab Modes |
 | **Wave 23 Research & CI** | [`WAVE23_CINEMA_UX_CRAFT.md`](docs/WAVE23_CINEMA_UX_CRAFT.md) · [`WAVE23_QEMU_UI_CI.md`](docs/WAVE23_QEMU_UI_CI.md) · [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md) · [`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md) | "Never Lost" UX, Automated Visual UI CI, Zero-Lag Scopes v4, 28/28 IMX710 silicon envelope |

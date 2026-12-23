@@ -27,7 +27,7 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 #include "cinema_lab_pool.h"
 #endif
 
-#define CLAB_N_CHILDREN 23u
+#define CLAB_N_CHILDREN 24u
 
 /* 64-byte Level 37 PIC block header at offset 0x00 of pb_block (matches readcheck.c & scope_osd ABI) */
 struct clab_hdr {

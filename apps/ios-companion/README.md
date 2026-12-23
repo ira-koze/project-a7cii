@@ -1,6 +1,6 @@
-# Sony a7C II iOS / iPadOS SwiftUI Companion App (`apps/ios-companion/`)
+# Sony a7C II iOS / iPadOS SwiftUI Companion App (`v26.0` · `apps/ios-companion/`)
 
-A native **SwiftUI (iOS 16+ / iPadOS 16+)** companion app for configuring and triggering the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** volatile RAM-only Open Gate & Cinema Suite from an iPhone or iPad.
+A native **SwiftUI (iOS 16+ / iPadOS 16+)** companion app (`v26.0` parity: all **34 default-ON modular toggles** including Live Film FX `film_fx_live`, Scopes v4.1 3-IPC persistent DMM `scope_dmm_yield`, `>3×` faster `61 KB` bulk Film Rolls, Proven `911 ms` Wake-Heal, `--lab-ff60p-2f`, `--tune-grain`, `--af-spot`, and Silicon Lab modes with Proxy Recording = Off warnings) for configuring and triggering the Sony **ILCE-7CM2 (a7C II, Ver. `2.01`)** volatile RAM-only Open Gate & Cinema Suite from an iPhone or iPad via Bridge `v2.6.0`.
 
 ---
 

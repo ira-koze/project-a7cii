@@ -33,6 +33,22 @@ static int g_fails  = 0;
 
 struct scope_state g_host_state;
 struct w24_ettr_peer g_host_ettr_peer;
+struct scope_dmm_yield_ctrl g_host_yield_ctrl;
+static struct worker_io *g_sdy_coop_wio = NULL;
+static int g_sdy_sleep_2ms_calls = 0;
+static int g_sdy_discover_present = 1;
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return g_sdy_discover_present ? &g_host_yield_ctrl : NULL;
+}
+
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleep_2ms_calls++;
+    if (g_sdy_coop_wio != NULL) {
+        (void)scope_worker_step(g_sdy_coop_wio);
+    }
+}
 
 /* Wave 24 Auto-ETTR mock hardware state */
 static u16 g_mock_hwhist[128];
@@ -573,10 +589,12 @@ int main(void) {
         "DMM failure sleeps >= 300 ms cleanly with 0 leaks");
     g_dmm_force_fail = 0;
 
-    /* Run real CT6 VPH Ch0 frame capture with ephemeral 61,440 B per-frame DMM acquire/release */
+    /* Run real CT6 VPH Ch0 frame capture with Wave 26 v4.1 persistent 61,440 B DMM! */
     CHK(scope_worker_step(&wio) == 1, "worker_step captures Waveform from real CT6 VPH Ch0");
-    CHK(g_dmm_opens == 1 && g_dmm_closes == 1 && g_dmm_max_sz == SCOPE_DMM_FAST_SIZE,
-        "per-frame DMM acquired fast 61,440 B and freed IMMEDIATELY before render");
+    CHK(g_dmm_opens == 1 && g_dmm_closes == 0 && wio.dmm_held == 1 &&
+        g_host_yield_ctrl.magic == SCOPE_DMM_YIELD_MAGIC && g_host_yield_ctrl.dmm_held == 1u &&
+        g_dmm_max_sz == SCOPE_DMM_FAST_SIZE,
+        "Wave 26 v4.1: acquired persistent 61,440 B DMM and published DMYL dmm_held=1");
     CHK(g_host_state.detected_stride == 2944u && g_host_state.stride_locked == 1u,
         "worker auto-detected and locked 2944 B silicon row stride");
     CHK(g_host_state.frames_captured == 1u && g_host_state.ready_seq == 1u &&
@@ -599,7 +617,8 @@ int main(void) {
     CHK(scope_commit(1544u) == 1u && g_host_state.mode == WF_MODE_VECTORSCOPE, "commit Vectorscope (1544)");
     CHK(g_host_state.clear_ticks == 2u, "mode switch after drawn scope arms 2-FB clean wipe");
     CHK(scope_worker_step(&wio) == 1 && g_host_state.front_w == 160u && g_host_state.front_h == 160u &&
-        g_dmm_opens == g_dmm_closes, "worker rendered 160x160 Vectorscope");
+        (g_dmm_opens - g_dmm_closes) == wio.dmm_held && g_host_yield_ctrl.persistent_hits >= 1u,
+        "worker rendered 160x160 Vectorscope reusing persistent 61,440 B DMM");
     reset_offbmp();
     scope_hook_preswap();
     CHK(region_has_changed(472u, 272u, 632u, 432u) && region_untouched(0u, 0u, BMP_W, 44u) &&
@@ -607,7 +626,7 @@ int main(void) {
     scope_hook_preswap();
     CHK(g_host_state.clear_ticks == 0u, "clear_ticks decremented to 0 after 2 FBs");
 
-    CHK(scope_commit(1543u) == 1u && scope_worker_step(&wio) == 1 && g_dmm_opens == g_dmm_closes,
+    CHK(scope_commit(1543u) == 1u && scope_worker_step(&wio) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
         "commit & capture Histogram (1543)");
     reset_offbmp();
     scope_hook_preswap();
@@ -615,7 +634,7 @@ int main(void) {
         "Histogram blitted cleanly");
 
     /* 5. Switch to False Color (1542, ARRI/CineAlta Exposure Key: Off 16:9 LCD -> 640x202 -> 640x404 @ y=38..441 + 352x20 IRE Legend Bar @ y=414..433!) */
-    CHK(scope_commit(1542u) == 1u && scope_worker_step(&wio) == 1 && g_dmm_opens == g_dmm_closes,
+    CHK(scope_commit(1542u) == 1u && scope_worker_step(&wio) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
         "commit & capture False Color Exposure Key (1542)");
     CHK(g_host_state.front_mode == WF_MODE_FALSE_COLOR &&
         g_host_state.front_w == 640u && g_host_state.front_h == 202u,
@@ -645,7 +664,7 @@ int main(void) {
 
     /* 5b. Switch to 6th Mode: IRE Spectrum (1537, Full-Field 11-Band Stepped IRE Map + IRE Legend Bar!) */
     CHK(scope_commit(1537u) == 1u && g_host_state.mode == WF_MODE_FC_SPECTRUM &&
-        scope_worker_step(&wio) == 1 && g_dmm_opens == g_dmm_closes,
+        scope_worker_step(&wio) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
         "commit & capture IRE Spectrum (alias 1537, mode 5)");
     CHK(g_host_state.front_mode == WF_MODE_FC_SPECTRUM &&
         g_host_state.front_w == 640u && g_host_state.front_h == 202u,
@@ -666,7 +685,7 @@ int main(void) {
         for (u32 m = 0u; m < 5u; m++) {
             int wake_before = g_wakeup_calls;
             CHK(scope_commit(mode_aliases[m]) == 1u, "RGBA4444 commit mode succeeds");
-            CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == g_dmm_closes,
+            CHK(scope_worker_step(&wio) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
                 "RGBA4444 worker step captures cleanly");
             CHK(g_wakeup_calls == wake_before + 1,
                 "worker step wakes appFw draw_state_B once after publishing active frame");
@@ -828,7 +847,7 @@ int main(void) {
         g_sid = lv_sids[i];
         u32 cap_before = g_host_state.frames_captured;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.frames_captured == cap_before + 1u &&
-            g_dmm_opens == g_dmm_closes,
+            (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "returning to Movie LiveView sid resumes capture with balanced DMM");
     }
 
@@ -851,7 +870,7 @@ int main(void) {
     {
         u32 cap_before = g_host_state.frames_captured;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.frames_captured == cap_before + 1u &&
-            g_dmm_opens == g_dmm_closes,
+            (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "steady RECORDING (rec_status==2) resumes scope capture cleanly");
     }
     g_rec_status = 0u;
@@ -914,7 +933,7 @@ int main(void) {
             g_host_state.src_kind == (u32)WF_SRC_PRC_ADAM &&
             g_host_state.prc_w == 320u && g_host_state.prc_h == 213u &&
             g_host_state.last_n_rows == 213u && g_host_state.front_w == 320u &&
-            g_host_state.front_is_rgba4444 == 1u && g_dmm_opens == g_dmm_closes,
+            g_host_state.front_is_rgba4444 == 1u && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "Wave 12 Tier 2 Adam PRC Open Gate L1 320x213 captured all 213 rows & pre-packed RGBA4444!");
         /* DMA count: 1 OG+DSQ + 1 VPH + 3 diag + 1 Adam + 36 6-row DMAs = 42 total (vs 112 in Wave 11 = 2.7x fewer!) */
         int dma_used = g_dma_calls - dma_before;
@@ -925,7 +944,7 @@ int main(void) {
         dma_before = g_dma_calls;
         u32 skips_dup_before = g_host_state.dup_prc_skips;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.dup_prc_skips == skips_dup_before + 1u &&
-            (g_dma_calls - dma_before) <= 2 && g_dmm_opens == g_dmm_closes,
+            (g_dma_calls - dma_before) <= 2 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "Legacy prc_cnt fallback duplicate-frame guard skips identical frame with 0 pixel DMAs!");
 
         reset_offbmp();
@@ -951,7 +970,7 @@ int main(void) {
         dma_before = g_dma_calls;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.src_kind == (u32)WF_SRC_PRC_ADAM &&
             g_host_state.prc_w == 320u && g_host_state.prc_h == 180u && g_host_state.last_n_rows == 180u &&
-            (g_dma_calls - dma_before) <= 8 && g_dmm_opens == g_dmm_closes,
+            (g_dma_calls - dma_before) <= 8 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "Wave 23B Tier B Adam PRC L1 16:9 320x180 Waveform captured ALL 180 rows in <= 8 DMAs (2 pixel DMAs!)");
 
         /* Duplicate Adam completion token (ring_count==100) skips in ONLY 1 DMA EVEN IF CP_PRC_CNT raced ahead to 99! */
@@ -959,22 +978,28 @@ int main(void) {
         dma_before = g_dma_calls;
         skips_dup_before = g_host_state.dup_prc_skips;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.dup_prc_skips == skips_dup_before + 1u &&
-            (g_dma_calls - dma_before) == 1 && g_dmm_opens == g_dmm_closes,
+            (g_dma_calls - dma_before) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "Wave 23B Adam completion token dedup skips uncompleted CP_PRC_CNT race in EXACT 1 DMA!");
 
-        /* Steady-state next completed frame (ring_count=101): ONLY 3 DMAs total (1 adam + 2 pixel DMAs — 11x fewer than v3!) */
+        /* Steady-state next completed frame (ring_count=101): EXACT 3 CP IPCs total (0 alloc + 1 adam + 2 pixel DMAs + 0 free!) */
         wr32(adam + WF_PRC_ADAM_COUNT_OFF, 101u);
         dma_before = g_dma_calls;
-        CHK(scope_worker_step(&wio) == 1 && (g_dma_calls - dma_before) == 3 && g_dmm_opens == g_dmm_closes,
-            "Wave 23B steady-state 320x180 frame uses EXACT 3 DMAs (1 adam + 2x 57,600B pixel DMAs)!");
+        int opens_ss0 = g_dmm_opens, closes_ss0 = g_dmm_closes;
+        u32 hits_ss0 = g_host_yield_ctrl.persistent_hits;
+        CHK(scope_worker_step(&wio) == 1 && (g_dma_calls - dma_before) == 3 &&
+            g_dmm_opens == opens_ss0 && g_dmm_closes == closes_ss0 &&
+            g_host_yield_ctrl.persistent_hits == hits_ss0 + 1u,
+            "Wave 26 v4.1 steady-state 320x180 frame uses EXACT 3 CP IPCs (0 alloc/free + 1 adam + 2x 57,600B DMAs)!");
 
-        /* Graceful 4,096 B fallback when 61,440 B alloc is refused */
+        /* Graceful 4,096 B ephemeral fallback when 61,440 B alloc is refused */
+        worker_dmm_release(&wio, 0u);
         g_dmm_reject_fast = 1;
         wr32(adam + WF_PRC_ADAM_COUNT_OFF, 102u);
         u32 fb_before = g_host_state.dmm_fallback_used;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.dmm_fallback_used == fb_before + 1u &&
-            g_dmm_last_sz == SCOPE_DMM_SIZE && g_dmm_opens == g_dmm_closes,
-            "Wave 23B graceful 4,096 B DMM fallback works transparently when 61,440 B is busy!");
+            g_dmm_last_sz == SCOPE_DMM_SIZE && g_dmm_opens == g_dmm_closes &&
+            wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u,
+            "Wave 26 v4.1 graceful 4,096 B ephemeral DMM fallback works transparently when 61,440 B is busy!");
         g_dmm_reject_fast = 0;
         wr32(adam + WF_PRC_ADAM_COUNT_OFF, 0u);
     }
@@ -997,7 +1022,7 @@ int main(void) {
         CHK(scope_commit(1542u) == 1u && scope_worker_step(&wio) == 1 &&
             g_host_state.src_kind == (u32)WF_SRC_PRC_LC &&
             g_host_state.prc_w == 320u && g_host_state.prc_h == 180u &&
-            g_host_state.last_n_rows == 180u && g_dmm_opens == g_dmm_closes,
+            g_host_state.last_n_rows == 180u && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
             "Tier 3 LC PRC L1 320x180 fallback captured all 180 rows cleanly!");
         reset_offbmp();
         scope_hook_preswap();
@@ -1528,6 +1553,145 @@ int main(void) {
         g_host_state.clear_ticks = 0u;
     }
 
+    /* 8i. WAVE 26 v4.1: 3-IPC PERSISTENT 61,440 B DMM + `scope_dmm_yield` ZERO-CONTENTION HANDSHAKE */
+    {
+        worker_dmm_release(&wio, 0u);
+        memset(&g_host_yield_ctrl, 0, sizeof(g_host_yield_ctrl));
+        g_sysmode = 3u;
+        g_sid = 0u;
+        g_rec_status = 0u;
+        g_log_shoot = 0u;
+        g_embed_lut = 0u;
+        g_mock_mlut_peer_en = 0u;
+        g_dmm_reject_fast = 0;
+        g_offbmp_fmt = 1u;
+
+        /* Configure AdamSequencer PRC L1 320x180 with completion counters */
+        wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 1u); /* DCD=1 -> PRC L1 */
+        memset(g_prc_adam_win, 0, sizeof(g_prc_adam_win));
+        u8 *adam = g_prc_adam_win + CP_PRC_ADAM_OFF;
+        wr32(adam + WF_PRC_ADAM_WIDX_OFF, 1u);
+        u8 *slot = adam + WF_PRC_ADAM_RING_OFF;
+        wr64(slot + 0x10u, MOCK_PRC_L1_PHYS);
+        wr16(slot + 0x18u, 320u); wr16(slot + 0x1au, 180u); wr16(slot + 0x1cu, 320u); wr16(slot + 0x1eu, 180u);
+
+        CHK(scope_commit(3167u) == 1u, "Wave 26 v4.1: commit Waveform for persistent 3-IPC DMM proof");
+        g_host_state.vph_probe_div = 10u;
+        g_host_state.diag_probe_div = 10u;
+        g_host_state.og_probe_div = 10u;
+        g_host_state.src_kind = (u32)WF_SRC_PRC_ADAM;
+
+        /* Frame 0: allocates 61,440 B once & holds it persistently */
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 200u);
+        int o0 = g_dmm_opens, c0 = g_dmm_closes;
+        CHK(scope_worker_step(&wio) == 1 &&
+            g_dmm_opens == o0 + 1 && g_dmm_closes == c0 &&
+            wio.dmm_held == 1 && wio.dmm_size == SCOPE_DMM_FAST_SIZE &&
+            g_host_yield_ctrl.magic == SCOPE_DMM_YIELD_MAGIC &&
+            g_host_yield_ctrl.version == SCOPE_DMM_YIELD_VERSION &&
+            g_host_yield_ctrl.dmm_held == 1u,
+            "Wave 26 v4.1: Frame 0 acquires persistent 61,440 B DMM & publishes DMYL v1 dmm_held=1");
+
+        /* Frames 1..4: ZERO dmm_alloc, ZERO dmm_free, EXACT 3 CP IPCs/frame (1 Adam + 2x 57,600 B PRC L1)! */
+        for (u32 f = 1u; f <= 4u; f++) {
+            wr32(adam + WF_PRC_ADAM_COUNT_OFF, 200u + f);
+            int d0 = g_dma_calls, op0 = g_dmm_opens, cl0 = g_dmm_closes;
+            u32 ph0 = g_host_yield_ctrl.persistent_hits;
+            CHK(scope_worker_step(&wio) == 1 &&
+                (g_dma_calls - d0) == 3 && g_dmm_opens == op0 && g_dmm_closes == cl0 &&
+                g_host_yield_ctrl.persistent_hits == ph0 + 1u && g_host_yield_ctrl.dmm_held == 1u,
+                "Wave 26 v4.1: consecutive LV frame uses EXACT 3 CP IPCs (0 alloc/free) & increments persistent_hits!");
+        }
+        CHK(g_host_yield_ctrl.persistent_hits == 4u, "Wave 26 v4.1: persistent_hits == 4 across 4 steady frames");
+
+        /* Peer yield handshake via scope_dmm_yield_acquire/release: immediate DMM release & 0 contention! */
+        g_sdy_coop_wio = &wio;
+        g_sdy_sleep_2ms_calls = 0;
+        g_sdy_discover_present = 1;
+        int cl_y0 = g_dmm_closes;
+        u32 yr0 = g_host_yield_ctrl.yield_releases;
+        int tok = scope_dmm_yield_acquire(0x100000ULL);
+        CHK(tok == 1 && g_host_yield_ctrl.yield_req == 1u &&
+            g_host_yield_ctrl.dmm_held == 0u && wio.dmm_held == 0 &&
+            g_dmm_closes == cl_y0 + 1 && g_dmm_opens == g_dmm_closes &&
+            g_host_yield_ctrl.yield_releases == yr0 + 1u && g_sdy_sleep_2ms_calls == 1,
+            "Wave 26 v4.1: scope_dmm_yield_acquire forces immediate DMM release (dmm_held=0, yield_releases++) in 1 step!");
+
+        /* While yield_req > 0, worker stays yielded (0 DMM allocs, 0 DMAs, dmm_held == 0)! */
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 210u);
+        o0 = g_dmm_opens; int d0 = g_dma_calls;
+        CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == o0 && g_dma_calls == d0 &&
+            g_host_yield_ctrl.dmm_held == 0u && wio.dmm_held == 0,
+            "Wave 26 v4.1: while yield_req>0 worker issues 0 DMM allocs & 0 DMAs!");
+
+        /* Nested 2nd peer acquire + release refcount & underflow safety */
+        int tok2 = scope_dmm_yield_acquire(0x100000ULL);
+        CHK(tok2 == 1 && g_host_yield_ctrl.yield_req == 2u, "Wave 26 v4.1: nested peer bumps yield_req to 2");
+        scope_dmm_yield_release(0x100000ULL);
+        CHK(g_host_yield_ctrl.yield_req == 1u, "Wave 26 v4.1: first release drops yield_req to 1");
+        CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == o0 && g_host_yield_ctrl.dmm_held == 0u,
+            "Wave 26 v4.1: worker stays yielded while 1 peer remains active");
+        scope_dmm_yield_release(0x100000ULL);
+        CHK(g_host_yield_ctrl.yield_req == 0u, "Wave 26 v4.1: second release drops yield_req to 0");
+        scope_dmm_yield_release(0x100000ULL); /* extra release MUST NOT underflow! */
+        CHK(g_host_yield_ctrl.yield_req == 0u, "Wave 26 v4.1: extra yield_release never underflows below 0");
+        g_sdy_coop_wio = NULL;
+
+        /* Re-acquire persistent DMM cleanly once yield_req == 0 */
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 211u);
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 1 && g_host_yield_ctrl.dmm_held == 1u,
+            "Wave 26 v4.1: worker re-acquires persistent 61,440 B DMM immediately after yield_req returns to 0");
+
+        /* Immediate release on !is_lv (entering Menu sid=0x2e1) */
+        g_sid = 0x2e1u;
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u &&
+            g_dmm_opens == g_dmm_closes,
+            "Wave 26 v4.1: !is_lv (Menu) immediately releases held persistent DMM (0 leak)!");
+        g_sid = 0u;
+
+        /* Re-acquire, then immediate release on rec_transition (rec_status=1) */
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 212u);
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 1 && g_host_yield_ctrl.dmm_held == 1u,
+            "Wave 26 v4.1: re-acquired DMM before REC transition test");
+        g_rec_status = 1u;
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u &&
+            g_dmm_opens == g_dmm_closes,
+            "Wave 26 v4.1: rec_transition immediately releases held persistent DMM (0 leak)!");
+        g_rec_status = 0u;
+
+        /* Re-acquire in False Color (Tier B), then enable Tier A HW IPSX -> immediate DMM release! */
+        CHK(scope_commit(1542u) == 1u, "Wave 26 v4.1: commit False Color for Tier A DMM-release test");
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 213u);
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 1 && g_host_yield_ctrl.dmm_held == 1u,
+            "Wave 26 v4.1: False Color Tier B holds persistent DMM");
+        g_log_shoot = 3u; g_embed_lut = 0u; g_mock_mlut_peer_en = 1u;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u &&
+            wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u && g_dmm_opens == g_dmm_closes,
+            "Wave 26 v4.1: engaging Tier A HW IPSX immediately releases held persistent DMM!");
+        g_log_shoot = 0u; g_mock_mlut_peer_en = 0u;
+
+        /* Clean 4,096 B fallback when 61,440 B fails -> ephemeral release, then auto-upgrades back to 61,440 B! */
+        g_dmm_reject_fast = 1;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 214u);
+        u32 fb0 = g_host_state.dmm_fallback_used;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.dmm_fallback_used == fb0 + 1u &&
+            wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u && g_dmm_opens == g_dmm_closes,
+            "Wave 26 v4.1: 4,096 B fallback stays ephemeral (released immediately, 0 leak)");
+        g_dmm_reject_fast = 0;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 215u);
+        CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 1 && wio.dmm_size == SCOPE_DMM_FAST_SIZE &&
+            g_host_yield_ctrl.dmm_held == 1u,
+            "Wave 26 v4.1: auto-upgrades back to persistent 61,440 B DMM when pool clears!");
+
+        /* Level 38 Put-Back teardown (shutdown=1) while holding persistent DMM -> 0 leak! */
+        g_host_state.shutdown = 1u;
+        CHK(scope_worker_step(&wio) == 0 && wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u &&
+            g_dmm_opens == g_dmm_closes,
+            "Wave 26 v4.1: Level 38 shutdown=1 cleanly frees held persistent DMM (0 leak: alloc == free)!");
+        g_host_state.shutdown = 0u;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 0u);
+    }
+
     /* 9. LINUX_DRAM bank fallback + 10-bit wordlen=1 chunked fallback */
     setup_real_ct6_silicon_frame();
     wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 0u);
@@ -1537,7 +1701,7 @@ int main(void) {
     wr16(g_vph_win + CP_VPH_CH0_OFF + 0x08u, 640u);
     wr16(g_vph_win + CP_VPH_CH0_OFF + 0x0au, 480u);
     int dm_before = g_devmem_calls;
-    CHK(scope_commit(3167u) == 1u && scope_worker_step(&wio) == 1 && g_dmm_opens == g_dmm_closes &&
+    CHK(scope_commit(3167u) == 1u && scope_worker_step(&wio) == 1 && (g_dmm_opens - g_dmm_closes) == wio.dmm_held &&
         g_devmem_calls > dm_before && g_host_state.detected_stride == 1280u && g_host_state.stride_locked == 1u,
         "LINUX_DRAM 640x480 UYVY captured via read-only devmem fallback");
 
@@ -1548,8 +1712,13 @@ int main(void) {
     wr32(g_vph_win + CP_VPH_CH0_OFF + 0x34u, 1u);
     u32 cap_before = g_host_state.frames_captured;
     CHK(scope_worker_step(&wio) == 1 && g_host_state.frames_captured == cap_before + 1u &&
-        g_host_state.last_vph_wordlen == 1u && g_dmm_opens == g_dmm_closes,
+        g_host_state.last_vph_wordlen == 1u && (g_dmm_opens - g_dmm_closes) == wio.dmm_held,
         "10-bit CP_DRAM_5G fallback captures and downconverts cleanly via <= 4096 B chunks");
+
+    /* Release persistent DMM cleanly via Off transition */
+    CHK(scope_commit(3166u) == 1u && scope_worker_step(&wio) == 0 &&
+        wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u && g_dmm_opens == g_dmm_closes,
+        "mode=Off exits worker_step & frees held persistent DMM cleanly (0 leaks)");
 
     /* 10. Full scope_worker_main lifecycle: Off & Level 38 Teardown */
     setup_real_ct6_silicon_frame();

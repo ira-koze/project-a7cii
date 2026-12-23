@@ -780,7 +780,8 @@ def run_host_unit_tests():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        (td / "wave24_frontier_peer.h").write_text((UX_BUILD_DIR / "wave24_frontier_peer.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        peer_hdr_p = (STAGE_DIR / "wave24_frontier_peer.h") if (STAGE_DIR / "wave24_frontier_peer.h").is_file() else (UX_BUILD_DIR / "wave24_frontier_peer.h")
+        (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "test_xpan_stills_v1.c").write_text(test_src, encoding="utf8", newline="\n")
@@ -996,7 +997,8 @@ def compile_and_audit_pic_block(block_rows):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
-        (td / "wave24_frontier_peer.h").write_text((UX_BUILD_DIR / "wave24_frontier_peer.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        peer_hdr_p = (STAGE_DIR / "wave24_frontier_peer.h") if (STAGE_DIR / "wave24_frontier_peer.h").is_file() else (UX_BUILD_DIR / "wave24_frontier_peer.h")
+        (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(
@@ -1140,9 +1142,9 @@ def build_and_deploy_xpan_stills():
     doc = {
         "design": PB_DESIGN,
         "build": "a7c2_201",
-        "wave": "25",
+        "wave": "26",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "XPAN Stills + Wave 25 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Astro & Slate Peer Hooks)",
+        "title": "XPAN Stills + Wave 26 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Live Film FX, Astro & Slate Peer Hooks)",
         "kind": "pb_block",
         "artifact": "appFw.so + cpapp-b.bin via DMM PCIe DMA, RAM only (0 NVRAM writes)",
         "companion_cp_design": CP_DESIGN,
@@ -1244,6 +1246,7 @@ peer_headers = sorted(
     + list(HELPER_PP.glob("expected_pb_*.h"))
     + list(HELPER.glob("expected_mp_*.h"))
     + list(UX_BUILD_DIR.rglob("expected_*.h"))
+    + list((MOD_ROOT / "wave26_film_fx_live").rglob("expected_*.h"))
 )
 for hp in peer_headers:
     if hp.name in (f"expected_pb_{PB_DESIGN}.h",) or _is_retired_header(hp.name):

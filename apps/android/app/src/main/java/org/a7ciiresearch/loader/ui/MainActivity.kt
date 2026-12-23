@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var usbManager: UsbManager
 
     private var cameraInfo by mutableStateOf(UsbCameraInfo(null, CameraUsbMode.DISCONNECTED, false))
-    private var plan by mutableStateOf(SuitePlan())
+    private var plan by mutableStateOf(SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, wakeHeal = true))
     private var packTreeUri by mutableStateOf<Uri?>(null)
     private var packSummary by mutableStateOf("No local module folder selected (tap Select Module Pack)")
     private var manifest by mutableStateOf<PinManifest?>(null)
@@ -571,9 +571,15 @@ private fun LoaderScreen(
 ) {
     val steps = plan.buildSteps()
     val errors = plan.validate()
+    val warnings = plan.warnings()
     var showApplyConfirm by remember { mutableStateOf(false) }
 
     if (showApplyConfirm) {
+        val warnBlock = if (warnings.isNotEmpty()) {
+            "\n\n" + warnings.joinToString("\n")
+        } else {
+            ""
+        }
         AlertDialog(
             onDismissRequest = { showApplyConfirm = false },
             containerColor = CinemaSurface,
@@ -586,8 +592,9 @@ private fun LoaderScreen(
                         "Pre-flight checklist:\n" +
                         "• Camera cold-booted (battery out 10-15s if previously loaded)\n" +
                         "• Mode dial set to STILLS\n" +
-                        "• USB Connection Mode = Mass Storage\n\n" +
-                        "Zero NAND flash is written. Continue?"
+                        "• USB Connection Mode = Mass Storage" +
+                        warnBlock +
+                        "\n\nZero NAND flash is written. Continue?"
                 )
             },
             confirmButton = {
@@ -621,7 +628,7 @@ private fun LoaderScreen(
         item {
             Column {
                 Text(
-                    text = "SONY a7C II (Ver. 2.01)",
+                    text = "SONY a7C II (Ver. 2.01 · v${SuitePlan.APP_VERSION})",
                     color = CinemaAmber,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -719,6 +726,14 @@ private fun LoaderScreen(
                                         hevc25 = if (mode == SuiteMode.OG_65K || mode == SuiteMode.SHUTTER_ONLY) false else plan.hevc25,
                                         hevc30 = if (mode.palOnly || mode == SuiteMode.SHUTTER_ONLY) false else plan.hevc30,
                                         precap = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.precap,
+                                        tuneGrain = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.tuneGrain,
+                                        afSpot = if (mode == SuiteMode.SHUTTER_ONLY) false else plan.afSpot,
+                                        labFf60p2f = if (mode == SuiteMode.OG_MULTI || mode == SuiteMode.MENUS_ONLY) plan.labFf60p2f else false,
+                                        labOg1080Hfr = if (mode == SuiteMode.MENUS_ONLY) plan.labOg1080Hfr else false,
+                                        labGate3Pal50 = if (mode == SuiteMode.MENUS_ONLY) plan.labGate3Pal50 else false,
+                                        labScope120p = if (mode == SuiteMode.MENUS_ONLY) plan.labScope120p else false,
+                                        highfpsScope = if (mode == SuiteMode.MENUS_ONLY) plan.highfpsScope else false,
+                                        labPal50Ff = if (mode == SuiteMode.OG_MULTI && nextFamily == TvFamily.PAL) plan.labPal50Ff else false,
                                     )
                                 )
                             },
@@ -745,9 +760,9 @@ private fun LoaderScreen(
             }
         }
 
-        // TV Family & Codec Switches
+        // TV Family, Wake-Heal & Wave 24-26 Lab/Codec Switches
         item {
-            CinemaCard(title = "TV STANDARD & CODEC OPTIONS") {
+            CinemaCard(title = "TV STANDARD, WAKE-HEAL & LAB/CODEC OPTIONS") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TvFamily.entries.forEach { fam ->
                         FilterChip(
@@ -759,6 +774,9 @@ private fun LoaderScreen(
                                         family = fam,
                                         hevc25 = if (fam == TvFamily.NTSC) false else plan.hevc25,
                                         hevc30 = if (fam == TvFamily.PAL) false else plan.hevc30,
+                                        labGate3Pal50 = if (fam == TvFamily.NTSC) false else plan.labGate3Pal50,
+                                        labPal50Ff = if (fam == TvFamily.NTSC) false else plan.labPal50Ff,
+                                        labFf60p2f = if (fam == TvFamily.PAL && plan.mode == SuiteMode.OG_MULTI && plan.wakeHeal) false else plan.labFf60p2f,
                                     )
                                 )
                             },
@@ -767,6 +785,105 @@ private fun LoaderScreen(
                                 selectedContainerColor = CinemaAmber,
                                 selectedLabelColor = Color(0xFF0B0F14),
                             ),
+                        )
+                    }
+                }
+                if (plan.mode != SuiteMode.SHUTTER_ONLY) {
+                    ToggleRow(
+                        label = "RAM-only CP Wake-Heal (Proven 911 ms; Off = --no-wake-heal)",
+                        checked = plan.wakeHeal,
+                        onCheckedChange = { on ->
+                            onUpdatePlan(
+                                plan.copy(
+                                    wakeHeal = on,
+                                    afSpot = if (on) false else plan.afSpot,
+                                )
+                            )
+                        },
+                    )
+                    if (plan.mode == SuiteMode.OG_MULTI || plan.mode == SuiteMode.MENUS_ONLY) {
+                        ToggleRow(
+                            label = "--lab-ff60p-2f (Gate 2G v2 100% FF 4K 50p/60p)",
+                            checked = plan.labFf60p2f,
+                            onCheckedChange = { on ->
+                                onUpdatePlan(
+                                    plan.copy(
+                                        labFf60p2f = on,
+                                        labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                        labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                        labScope120p = if (on) false else plan.labScope120p,
+                                        highfpsScope = if (on) false else plan.highfpsScope,
+                                        labPal50Ff = if (on) false else plan.labPal50Ff,
+                                        noFf60p = if (on) false else plan.noFf60p,
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    ToggleRow(
+                        label = "--tune-grain (Imola2 HEVC SAO=0 / DBF=-6; Wake-Heal safe)",
+                        checked = plan.tuneGrain,
+                        onCheckedChange = { onUpdatePlan(plan.copy(tuneGrain = it)) },
+                    )
+                    ToggleRow(
+                        label = "--af-spot (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
+                        checked = plan.afSpot,
+                        onCheckedChange = { on ->
+                            onUpdatePlan(
+                                plan.copy(
+                                    afSpot = on,
+                                    wakeHeal = if (on) false else plan.wakeHeal,
+                                )
+                            )
+                        },
+                    )
+                    if (plan.mode == SuiteMode.MENUS_ONLY) {
+                        ToggleRow(
+                            label = "--lab-og1080-hfr (1080p 3:2 OG 50/60/100p; Proxy=Off)",
+                            checked = plan.labOg1080Hfr,
+                            onCheckedChange = { on ->
+                                onUpdatePlan(
+                                    plan.copy(
+                                        labOg1080Hfr = on,
+                                        labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                        labScope120p = if (on) false else plan.labScope120p,
+                                        highfpsScope = if (on) false else plan.highfpsScope,
+                                        labFf60p2f = if (on) false else plan.labFf60p2f,
+                                    )
+                                )
+                            },
+                        )
+                        if (plan.effectiveFamily() == TvFamily.PAL) {
+                            ToggleRow(
+                                label = "--lab-gate3-pal50 (PAL 50p 12-bit 2.40:1; Proxy=Off)",
+                                checked = plan.labGate3Pal50,
+                                onCheckedChange = { on ->
+                                    onUpdatePlan(
+                                        plan.copy(
+                                            labGate3Pal50 = on,
+                                            labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                            labScope120p = if (on) false else plan.labScope120p,
+                                            highfpsScope = if (on) false else plan.highfpsScope,
+                                            labFf60p2f = if (on) false else plan.labFf60p2f,
+                                        )
+                                    )
+                                },
+                            )
+                        }
+                        ToggleRow(
+                            label = "--lab-scope120p (FF 2.40:1 @ 120p/100p; Proxy=Off)",
+                            checked = plan.labScope120p,
+                            onCheckedChange = { on ->
+                                onUpdatePlan(
+                                    plan.copy(
+                                        labScope120p = on,
+                                        labOg1080Hfr = if (on) false else plan.labOg1080Hfr,
+                                        labGate3Pal50 = if (on) false else plan.labGate3Pal50,
+                                        highfpsScope = if (on) false else plan.highfpsScope,
+                                        labFf60p2f = if (on) false else plan.labFf60p2f,
+                                    )
+                                )
+                            },
                         )
                     }
                 }
@@ -860,12 +977,17 @@ private fun LoaderScreen(
             }
         }
 
-        // Feature Modules (includes cinema_pro, frontier, scopes, battery_ui, big6_pro, etc.)
+        // Feature Modules (all 34 v26.0 default-ON toggles)
         if (plan.mode != SuiteMode.SHUTTER_ONLY) {
             item {
-                CinemaCard(title = "CINEMA & UTILITY MODULES") {
+                CinemaCard(title = "CINEMA & UTILITY MODULES (${ModuleToggle.entries.size})") {
+                    val standaloneLab = plan.hasStandaloneLab()
                     ModuleToggle.entries
-                        .filter { !it.openGateOnly || plan.mode.openGate }
+                        .filter {
+                            !it.openGateOnly ||
+                                plan.mode.openGate ||
+                                (standaloneLab && (it == ModuleToggle.PLAY2560 || it == ModuleToggle.PLAY_CINEMA))
+                        }
                         .forEach { mod ->
                             val enabled = mod !in plan.disabledModules
                             ToggleRow(
@@ -897,6 +1019,10 @@ private fun LoaderScreen(
             CinemaCard(title = "VERIFY & APPLY") {
                 if (errors.isNotEmpty()) {
                     Text(text = errors.joinToString("\n"), color = CinemaRed, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (warnings.isNotEmpty()) {
+                    Text(text = warnings.joinToString("\n"), color = CinemaAmber, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
                 }
                 Row(

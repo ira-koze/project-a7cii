@@ -117,4 +117,20 @@ typedef unsigned int (*astro_render_fn_t)(
     void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
     unsigned int rowpx, unsigned int fmt, unsigned int sm);
 
+/* -------------------------------------------------------------------------
+ * 5. Live Film FX Peer Render Contract (film_fx_live -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_FFX_LEAF_VA        0x05ADDAD8UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0110, grp=271, sid=0x05C3) */
+#define PEER_FFX_MAGIC          0x4C584646u  /* 'FFXL' */
+#define PEER_FFX_VERSION        1u
+
+/* Direct 0-cave OffBitmap NEON Halation + 35mm Band-Pass Film Grain renderer hook.
+ * Implements Porter-Duff UNDER (`dst_existing OVER src_fx`) so Halation & Grain sit
+ * strictly underneath Sony HUD, XPAN bars, Frame Guides, Mattes, Focus Rack HUD, Astro HFR,
+ * Toasts, and Digital Slate with 0 bit corruption on opaque HUD pixels!
+ * When dst_virt == NULL, returns 1 if active & ready to draw, 0 otherwise (incl. scope_osd exclusion). */
+typedef unsigned int (*ffx_render_fn_t)(
+    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+
 #endif /* WAVE24_FRONTIER_PEER_H */

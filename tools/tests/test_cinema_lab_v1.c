@@ -99,7 +99,7 @@ struct mock_container_008 {
     struct mock_cont_child children[32];
 };
 
-/* All 23 Wave 25 Cinema Lab children (#0..#22, incl. #21 Cinema Textures 0x454 & #22 Astro & Macro Lab 0x057!) */
+/* All 24 Wave 26 Cinema Lab children (#0..#23, incl. #21 Cinema Textures 0x454, #22 Astro & Macro Lab 0x057, #23 Live Film FX 0x110!) */
 static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },
     { 0x441u, 0x05aa80b0u, 0u, 1, 1, "FF 4K 60p" },
@@ -124,6 +124,7 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },
     { 0x454u, 0x059c1c90u, 0u, 1, 1, "Cinema Textures" },
     { 0x057u, 0x05ae7018u, 0u, 1, 1, "Astro & Macro Lab" },
+    { 0x110u, 0x05addad8u, 0u, 1, 1, "Live Film FX" },
 };
 
 static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
@@ -132,7 +133,7 @@ static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
     0x05af5978u, 0x05af4868u, 0x05a6a628u, 0x05a6a4a8u,
     0x05af4328u, 0x05af5c78u, 0x05af5a38u, 0x05af4928u,
     0x05a6a6e8u, 0x05a6a568u, 0u,          0u,
-    0u,          0u,          0u,
+    0u,          0u,          0u,          0u,
 };
 
 static const u64 MOCK_ASLR_BASE = 0x0000007f80000000ULL;
@@ -323,7 +324,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     CHECK(vis_st == 7u); /* OG + DSQ + CompGrid + Recipes + Roll + Cinema HUD + Pixel Shift */
     CHECK(vis_mv == 6u); /* Shutter + DSQ + CompGrid + Recipes + Roll + Cinema HUD */
 
-    /* Subtest C: Full Wave 25 suite loaded (all 23 leaves en9==1) */
+    /* Subtest C: Full Wave 26 suite loaded (all 24 leaves en9==1) */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 1u;
     vis_st = vis_mv = 0u;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
@@ -332,10 +333,17 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
         vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
         vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 20u); /* All 23 except Shutter Mode, Monitor LUT, Focus Rack */
-    CHECK(vis_mv == 18u); /* All 23 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
+    CHECK(vis_st == 21u); /* All 24 except Shutter Mode, Monitor LUT, Focus Rack */
+    CHECK(vis_mv == 19u); /* All 24 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
 
-    /* Subtest D: Dynamic compaction / auto-hide when --no-cinema-textures and/or --no-astro-macro opted out (en9==0)! */
+    /* Subtest D: Dynamic compaction / F-11 opt-out auto-hide when --no-film-fx-live / --no-cinema-textures / --no-astro-macro opted out (en9==0)! */
+    g_leaves[23].en9 = 0u; /* Opt out Live Film FX (0x110) -> compacts cleanly to 23 children! */
+    vis_st = vis_mv = 0u;
+    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
+        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
+        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    }
+    CHECK(vis_st == 20u && vis_mv == 18u);
     g_leaves[21].en9 = 0u; /* Opt out Cinema Textures (0x454) */
     vis_st = vis_mv = 0u;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
@@ -387,6 +395,6 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_hub_apply_fixes_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 23 children incl. #21 Cinema Textures 0x454 & #22 Astro & Macro Lab 0x057, opt-out auto-hide, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 24 children incl. #23 Live Film FX 0x110, opt-out compaction, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

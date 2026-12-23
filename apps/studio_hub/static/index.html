@@ -60,7 +60,7 @@
 
       <div class="sidebar-foot">
         <span class="sidebar-ram-note">0 NAND · Volatile RAM</span>
-        <span class="sidebar-ver">v25.0</span>
+        <span class="sidebar-ver">v26.0</span>
       </div>
     </aside>
 
@@ -97,7 +97,7 @@
           <div class="install-wrap">
             <div class="view-header">
               <h1 class="view-title">Install Suite</h1>
-              <p class="view-sub" id="install-subtitle">NTSC · 49 volatile RAM steps · ~44s</p>
+              <p class="view-sub" id="install-subtitle">NTSC · 50 volatile RAM steps · ~45s</p>
             </div>
 
             <!-- 3-Card Preset Selector -->
@@ -140,12 +140,12 @@
                 <div id="preflight-hints" class="preflight-list"></div>
               </div>
 
-              <!-- Collapsed-by-Default Customize Modules (33) Disclosure -->
+              <!-- Collapsed-by-Default Customize Modules (34) Disclosure -->
               <div class="surface-row customize-row">
                 <button type="button" id="customize-toggle" class="disclosure-trigger" aria-expanded="false" aria-controls="customize-drawer">
                   <span class="disclosure-label">
                     <span>Customize modules</span>
-                    <span id="customize-count" class="muted-count">(33)</span>
+                    <span id="customize-count" class="muted-count">(34)</span>
                   </span>
                   <span class="disclosure-chev" aria-hidden="true">›</span>
                 </button>
@@ -213,7 +213,7 @@
                     </div>
                   </div>
 
-                  <!-- Categorized 33-Module Toggle Grid -->
+                  <!-- Categorized 34-Module Toggle Grid -->
                   <div class="drawer-section">
                     <div class="drawer-head">
                       <span class="drawer-label">Individual Modules</span>
@@ -247,7 +247,7 @@
               <div class="job-strip-top">
                 <span id="install-job-label" class="job-strip-label">Running check…</span>
                 <div class="job-strip-right">
-                  <span id="install-job-counter" class="mono-quiet tabular">0 / 49</span>
+                  <span id="install-job-counter" class="mono-quiet tabular">0 / 50</span>
                   <button type="button" id="install-job-cancel" class="link-btn danger hidden">Cancel</button>
                   <button type="button" id="install-job-openlog" class="link-btn">View log →</button>
                 </div>
@@ -352,6 +352,17 @@
                 </div>
               </div>
             </div>
+
+            <!-- Companion Audio Tool Pointer -->
+            <div class="surface-card padded-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Android Bluetooth Wireless Mic Companion</h3>
+                  <p class="card-sub">Turn an Android phone into a low-latency wireless mic &amp; slate companion for your a7C II — see <code>apps/android-bt-mic/</code> in the repository.</p>
+                </div>
+                <span class="mono-quiet">apps/android-bt-mic/</span>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -370,7 +381,7 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title">Read-Only Telemetry</h3>
-                  <p class="card-sub">Inspect active camera modules with zero RAM or flash writes.</p>
+                  <p class="card-sub">Inspect all 20 active L36 camera modules with zero RAM or flash writes.</p>
                 </div>
                 <div class="head-actions">
                   <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
@@ -391,7 +402,7 @@
                 </div>
                 <div class="head-actions">
                   <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                  <span id="progress-counter" class="mono-quiet tabular">0 / 49</span>
+                  <span id="progress-counter" class="mono-quiet tabular">0 / 50</span>
                   <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                   <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                   <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -429,7 +440,7 @@
               <details class="step-accordion" id="step-accordion">
                 <summary class="step-summary">
                   <span>Inspect ordered step plan</span>
-                  <span id="step-accordion-count" class="mono-quiet">49 steps</span>
+                  <span id="step-accordion-count" class="mono-quiet">50 steps</span>
                 </summary>
                 <ol id="step-list" class="step-list"></ol>
               </details>
@@ -538,7 +549,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 49</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 50</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

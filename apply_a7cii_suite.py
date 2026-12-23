@@ -148,9 +148,9 @@ CUSTOM_PINS = {
     (19, "frontier_cinema_c2_v1"):       "4a379859649308bd0e0786d1714dd5e56b51c96f18fb96f482982a114b8a8ac4",
     (20, "frontier_cinema_c2_v1"):       "36f0651f0276da7393c2b0e7654739880f3a48cb9b635d0eb732f6fc56c1f51d",
     # Wave 24 Frontier (#500): 13-Mode Cinema Scopes OSD (Auto-ETTR Live/Snap + EL Zone + Astro Red + EVF margin_b=80)
-    (36, "scope_osd_c2_v1"):             "1505db7867c1f254f1ce26d63c84f56c509d0f433264ddfa016cb155fe2996ad",
-    (37, "scope_osd_c2_v1"):             "b12e099d401a5488e22cdfd8364a5fe8baee414cf9ae9775fa25cc4044f05834",
-    (38, "scope_osd_c2_v1"):             "a89b09f0c92afeadce10c39c72e1c6fe9a4d0e556024ee84c1b5133721f872bf",
+    (36, "scope_osd_c2_v1"):             "975d0ef825816b6627de637bae5ce5b7a7cd5040c66755521f2816290ce733c3",
+    (37, "scope_osd_c2_v1"):             "a78f44fbd53c9fe9c19725e0e91905c589d78daf04f8aea6e10e6fd6c9e42857",
+    (38, "scope_osd_c2_v1"):             "f82ca73c748fbe12fc3aa61421ade7fa225fd9080344186f866817d750e2b2fc",
     # Wave 15.2 (#320): Master 23-Grid Composition Atlas, Dual-Aspect Cinema Frame Guides & NEON Matte (Leaf 3 0x166/0x05a86b50: 23 native exclusive rows 1188..1210, 0x02160094/95 CK)
     (36, "frame_guides_c2_v1"):          "632de9d831fb9d08d4c0882cca8b1237a54b1a7803f34632e4bb579902422b53",
     (37, "frame_guides_c2_v1"):          "35f3aa06e31597ef022063bd48d3fe5e67610a5b7bd77ecae66000776c58407f",
@@ -176,9 +176,9 @@ CUSTOM_PINS = {
     # Wave 25 Track D [P2-01]: Universal EVF/LCD/HDMI De-Squeeze v2 (Playback toggle, cached preflight halving swipe DMAs 6->3, 5x15ms retry, UXMB toast)
     (16, "evffill_c2_v1"):               "f8b23af33c222df06f9b7140121e0dc4bda540b316b8d749974a40a0417ed2ef",
     (17, "evffill_c2_v1"):               "294760551110b46241f18b0ddcca6dd438fb0733eb7252da2d573d41c6f9d7c8",
-    (36, "dsqmenu_c2_v2"):               "873dc91a1ee9046aa9035ae50271db4a71b2e8c435e68786340d0b14ff05d781",
-    (37, "dsqmenu_c2_v2"):               "54d687080072371095fa1aeef4598ca1a18fca78c20ef7c7412b01dfac5ef199",
-    (38, "dsqmenu_c2_v2"):               "bfe52c37fb0aefc32d9928780d5f9b222de75db4ff819db819bda804f6d11a0f",
+    (36, "dsqmenu_c2_v2"):               "aad84a92e94655b444cf2d31b4079d48423e33f9640307fca38149e9a07e167d",
+    (37, "dsqmenu_c2_v2"):               "8331342e2ed82e7df20ab2ecb1b7eb36d66c4036eee0770349ba11de881c483d",
+    (38, "dsqmenu_c2_v2"):               "b86ac736d0af14875511b42882ff2eddfcac615e9b8dbdca46dbe73798151a96",
     # Wave 13 Track 2 (#245): Standalone 1-word cpapp-b.bin Focus Map Open Gate Fix (0x00a45344: bls -> b #0xa45370, full 45/45 coverage, 0 OOB)
     (16, "focusmap_og_c2_v1"):           "bd71223a3cb720a6d846dac2e6b34d3b6b26606fab3a9190f6f9013dfecd58d8",
     (17, "focusmap_og_c2_v1"):           "6912cf7e8e17809a81919c64858858b1a6dbd73cf710bffa28ac60650972bfeb",
@@ -186,15 +186,15 @@ CUSTOM_PINS = {
     (19, "markers_og_c2_v1"):            "b86802e81fbfad827cbfa872e1919c603d25bcb69094b7f832232604c0fadc24",
     (20, "markers_og_c2_v1"):            "ceec53ba26555d69c243d466978db060c0ff6a44c1034b3639adb4cb9915732c",
     # Wave 25 Track D [P2-04]: Live Custom Film Rolls (6-slot auto_saved_cl restore across real Ver. 2.01 CL IDs VV2/FL/IN/SH/FL2/FL3 + CP live-cache invalidation + PID 0x40f3)
-    (36, "film_rolls_c2_v1"):            "8bc9fafdd09d2752b5ff64b5a752188c40dd36ed1672419e63087d83dc75d4f6",
-    (37, "film_rolls_c2_v1"):            "a237e331ae9d4b52cd076814a66242ed6b8975d97f2206da7cc74397bd84c9fe",
-    (38, "film_rolls_c2_v1"):            "5c5599290cfaf1805b844060d76d831c63769081c3b6eb489e7962fad339153a",
+    (36, "film_rolls_c2_v1"):            "277381cdc8e74b5370ea0de09e9223e5f601244869ebeab9e0fe5996919b256c",
+    (37, "film_rolls_c2_v1"):            "fb343a2acb72a5c2d6f87df754be05871b841d3547200961219c98a7764ef2ac",
+    (38, "film_rolls_c2_v1"):            "a7a99f26be48ef5fb7f047658ada6598ce60fdd2d923a8e2501cb923535f6a3e",
     # Wave 25 Track C: XPAN CP (untouched!) + HUD Polish / Proxy-OFF warning / HYP+ETTR+[AF LIM] telemetry / Slate + Astro & Macro Lab OffBitmap peer hook
     (16, "xpan_cp_c2_v1"):               "37cdd18c743b9ff37fcdb590728a04d8839c0c884ad648c6b8d23ec598032411",
     (17, "xpan_cp_c2_v1"):               "246ce347228a74ff942b52078e88a64bb1ecf883a21418bae9e6bb77436fc4c9",
-    (36, "xpan_stills_c2_v1"):           "6531476996cacb742fbcbe79c858d875f5397d68231181321766928b7a8e9f91",
-    (37, "xpan_stills_c2_v1"):           "e521927288d2047d26a84c88653e32627b8db72aec30f7dffed229a0b53903e0",
-    (38, "xpan_stills_c2_v1"):           "6761a8e5fd5e948f2cadb4067a630773d8185c72ffb1988b9d9bfd3f7eff2233",
+    (36, "xpan_stills_c2_v1"):           "97e0dbf91f0dffea50c7c2d0346d1b31c6d1529f1f4751f202db1acb97e829bb",
+    (37, "xpan_stills_c2_v1"):           "f81b53b162b764812d3e17c4310c83d684057327bc4ed16c25093c0d999b5ab2",
+    (38, "xpan_stills_c2_v1"):           "cf082ade931f8ae9507f96ed16e12b67a1eb42933eab2b39abab6cd95b6b5148",
     # Wave 21: RAM-only CP Wake-Heal after Suspend-to-RAM. Regional pools target
     # NTSC multi + Gate 2F and PAL default multi + Gate 1 base respectively.
     (36, "cp_wake_heal_c2_v1"):           "7c8ab7bc3ac8c84e2ef20b58cd46470596614b7546fdfbda4f3d5a51d58c18a0",
@@ -211,11 +211,11 @@ CUSTOM_PINS = {
     (36, "film_recipes_c2_v1"):          "562f8beeb72a84ae91965ebb37526a434ba634e6f57934d8556926176e453794",
     (37, "film_recipes_c2_v1"):          "0cf704927b38b4f1b56d5c969f2574cc9f1adb9917c7131931296b7f8dfbf10a",
     (38, "film_recipes_c2_v1"):          "bcc9e2fcb100b15d795320b34cdae977f31fe6d1f160e28c056803e5ccb10f83",
-    (19, "cinema_lab_c2_v1"):            "baaefa7e431fe72738bf454972752b43ada1cc5277435fd38f5c9b0b4a149d88",
-    (20, "cinema_lab_c2_v1"):            "95d073861e9f39b2750cae8349946ad39844486db09df7b27148cd6af4d496dd",
-    (36, "cinema_lab_label_c2_v1"):      "ee72f9d9a53c871835f7dd8eb72f1949fe883b0b834ac5aa1adbd4fc8cd434c2",
-    (37, "cinema_lab_label_c2_v1"):      "f92f63a185b2c01f5d7bb74913984495ba4d605b606c4d5b737381fef0500f31",
-    (38, "cinema_lab_label_c2_v1"):      "41fda243e180edcb905f48e8b7655d0dba67906c825e8eafa96d175fdb8e7b7a",
+    (19, "cinema_lab_c2_v1"):            "686bc4d359f553350872cc7767db603d669813aee40de5e02834779a7ff00e73",
+    (20, "cinema_lab_c2_v1"):            "dd34e6db8077bf9bf105fc645d2372c0e0d4fdc0d49948cec64a4f7d7942d724",
+    (36, "cinema_lab_label_c2_v1"):      "6aecceb4a0d5861308c2712037057d46e925cd2ec63bb2be37069dfdc988df07",
+    (37, "cinema_lab_label_c2_v1"):      "e0d21ccd3c9217df6c6ca9643e24a081c16247935989de5a04fceca3c456b6e1",
+    (38, "cinema_lab_label_c2_v1"):      "7ba7867c64f6b6db55c8230aaedbc4526b68c92309b121f1fee00cede577a949",
     # Wave 21.2: Live FF 4K 60p Switcher (2CORE_ESRAM_SPEED + HEVC L6.0 0xB4 + Pro-BR conditional L6.0 + HEVC Proxy compat, 0 Setup>USB leaks)
     (36, "ff60p_menu_c2_v1"):            "4862b48d725e6566f5fa38fec44fa28502be02a2a755d9ff716df40dadeedfe8",
     (37, "ff60p_menu_c2_v1"):            "7fdc37208abe0241744b8c261f6a0b12e0016becda18d5dfd4084901e7f76346",
@@ -324,14 +324,18 @@ CUSTOM_PINS = {
     (20, "gate3_pal50_12b_file_c2_v1"):  "96063dcd5a3cec9e3986c38bf5736702a3bca57e364d88187681ca1124d6bccf",
     # Wave 25 Track A: ARRI-Style Optical Cinema Textures (Slot #21, 0x0454/0x059C1C90, decoupled YKNR/CAMNRS/LFNR/YAP) + Opt-In Imola2 --tune-grain (av-cam.bin VIPT)
     (36, "cinema_textures_c2_v1"):       "b65e7a8e54392ac9786f8c9a97a378c9d8d059e526bf9503dcfeddded876b90b",
-    (37, "cinema_textures_c2_v1"):       "3c3d9878dee05ea8355161609cd6a8d1f72ffe3497c347e94ef7b9943833446f",
-    (38, "cinema_textures_c2_v1"):       "8a359ef65f82639891593e8eff981c8994c91ea171dd0900f7c14a5003f1c299",
+    (37, "cinema_textures_c2_v1"):       "54fc0f09d48ecdfe775f2fc838a41b99468b2a267163b400bb7d939385cbbf21",
+    (38, "cinema_textures_c2_v1"):       "b349d0cecacb172516b3198affa2d057e5c678b7b4c59d3df8aefa3e1dc6628d",
     (19, "imola_tune_grain_c2_v1"):      "78bdbd18ebbdda95da355553e16f571b41c528920de3e37dec82c3fece88af0c",
     (20, "imola_tune_grain_c2_v1"):      "cf1cf403b58a452afd5296df550c966caf17df36994bce3d0eac4c16c39296bb",
     # Wave 25 Track B: Astro & Macro Lab (Slot #22, 0x0057/0x05AE7018: >30s CP HW Bulb Intervalometer + Optical-DoF A->B Focus Stacker + 650nm Star HFR/FWHM Meter)
     (36, "astro_macro_lab_c2_v1"):       "05048dd4c61a3fea7e0967b37f0bdfa912edde00b2ec7c634a3178c0df4a2076",
     (37, "astro_macro_lab_c2_v1"):       "dc13e61c2d825c1846f46acdca241a711db0ab50253b48a27f3a0a08b770404a",
     (38, "astro_macro_lab_c2_v1"):       "f1c452f431d0154880921e6e809b60f5f3725bdccdb76d50e020064519b21b0f",
+    # Wave 26 Track B: Live Film FX (Slot #23, 0x0110/0x05ADDAD8: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview, 0 B cave, unified DMYL yield)
+    (36, "film_fx_live_c2_v1"):          "506e5ec2968e7873f509711e7ba5c87741fd07a161236ff60b04c6625f88249f",
+    (37, "film_fx_live_c2_v1"):          "0afcbfa0513b79a8ab0b32295ef55d3f15bdb3d25ab4db062e07c64c842ecb6a",
+    (38, "film_fx_live_c2_v1"):          "ae58a3d49c7e1dc6efd806e77492168e9db6c3edc3403bf4f86ad3749ff2e619",
 }
 
 
@@ -346,27 +350,28 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 19 Wave 25 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 20 Wave 26 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
         ("ff60p_menu_c2_v1",         "Read-only L36 telemetry: Live FF 4K 60p Switcher (CP 0x00117000)"),
-        ("dsqmenu_c2_v2",            "Read-only L36 telemetry: Universal EVF/LCD/HDMI De-Squeeze Display v2 (Playback toggle + cached preflight)"),
+        ("dsqmenu_c2_v2",            "Read-only L36 telemetry: Universal EVF/LCD/HDMI De-Squeeze Display v2 (Playback toggle + DMYL yield)"),
         ("mlut_ram_c2_v1",           "Read-only L36 telemetry: Live S-Log3 33^3 RAM MLUT Selector (16-slot pool)"),
         ("focus_rack_c2_v1",         "Read-only L36 telemetry: 1:1 Punch-In + Focus Rack + Hyperfocal Lock + AF Limiter A-B"),
         ("frame_guides_c2_v1",       "Read-only L36 telemetry: Dual-Aspect Frame Guides, NEON Matte & Composition Grid (0x166)"),
-        ("scope_osd_c2_v1",          "Read-only L36 telemetry: 13-Mode ARM64 NEON Cinema Scopes OSD + Auto-ETTR"),
-        ("xpan_stills_c2_v1",        "Read-only L36 telemetry: Pano Crop + Proxy-OFF/HYP/ETTR/[AF LIM] + Slate/Astro Hook Compositor"),
-        ("film_rolls_c2_v1",         "Read-only L36 telemetry: Live Custom Film Rolls (6-slot CL restore + PID 0x40f3 + '2BMT' toasts)"),
+        ("scope_osd_c2_v1",          "Read-only L36 telemetry: 13-Mode ARM64 NEON Scopes v4.1 (3-IPC Persistent DMM + DMYL + Auto-ETTR)"),
+        ("xpan_stills_c2_v1",        "Read-only L36 telemetry: Pano Crop + Proxy-OFF/HYP/ETTR/[AF LIM] + Slate/Astro/Live-FX Compositor"),
+        ("film_rolls_c2_v1",         "Read-only L36 telemetry: Live Custom Film Rolls (61KB Bulk DMA 3.44x + 6-slot CL restore + '2BMT')"),
         ("stills_fx_c2_v1",          "Read-only L36 telemetry: 11-Row Stills Film FX + Burst Retry + Per-Stock Grain 0..9 + /DCIM/101CLEAN/"),
         ("pixel_shift_c2_v1",        "Read-only L36 telemetry: 100% Volatile Zero-NVRAM Pixel Shift Multi Shooting (MID 0x130)"),
         ("digital_slate_c2_v1",      "Read-only L36 telemetry: Digital TC Slate + Hours/Thermal JSON + SD Bench + Shutter-Close Guard (0x0A7)"),
         ("lcd_d65_cal_c2_v1",        "Read-only L36 telemetry: Rear LCD D65 Calibration (Panel-0 23-slot LUTs, 0x138)"),
         ("precap_timeshift_c2_v1",   "Read-only L36 telemetry: Native CP Pre-Capture Timeshift (0.3s..1.0s S1/AF-ON, 0x29A)"),
         ("evf_auto_debounce_c2_v1",  "Read-only L36 telemetry: EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce (0x02B)"),
-        ("cinema_textures_c2_v1",    "Read-only L36 telemetry: ARRI-Style Optical Cinema Textures (decoupled YKNR/CAMNRS/LFNR/YAP, 0x0454)"),
+        ("cinema_textures_c2_v1",    "Read-only L36 telemetry: ARRI-Style Optical Cinema Textures (decoupled YKNR/CAMNRS/LFNR/YAP + DMYL, 0x0454)"),
         ("astro_macro_lab_c2_v1",    "Read-only L36 telemetry: Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, 0x0057)"),
-        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Cinema Lab Hub 23-Child ASLR Pointers & Runtime Labelizer"),
+        ("film_fx_live_c2_v1",       "Read-only L36 telemetry: Live Film FX (ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0x0110)"),
+        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Cinema Lab Hub 24-Child ASLR Pointers & Runtime Labelizer"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
     return [(36, d, CUSTOM_PINS[(36, d)], "level3638", what) for d, what in order]
@@ -775,6 +780,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-evf-debounce", action="store_true", help="Skip Wave 24 EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce + LCD-Only Lock (evf_auto_debounce_c2_v1, Slot #19)")
     ap.add_argument("--no-cinema-textures", action="store_true", help="Skip Wave 25 ARRI-Style Optical Cinema Textures (cinema_textures_c2_v1, Slot #21, 0x0454)")
     ap.add_argument("--no-astro-macro", action="store_true", help="Skip Wave 25 Astro & Macro Lab: >30s Bulb + DoF Focus Stacker + 650nm Star HFR Meter (astro_macro_lab_c2_v1, Slot #22, 0x0057)")
+    ap.add_argument("--no-film-fx-live", action="store_true", help="Skip Wave 26 Live Film FX: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview (film_fx_live_c2_v1, Slot #23, 0x0110)")
     ap.add_argument("--tune-grain", action="store_true", help="Opt-in Wave 25 Imola2 Encoder --tune-grain (imola_tune_grain_c2_v1 L19: HevcSaoMode=0, DbfAlpha=-6, DbfBeta=-6 in av-cam.bin; 100%% Wake-Heal compatible)")
     ap.add_argument("--no-wake-heal", action="store_true", help="Skip Wave 21 RAM-only CP Wake-Heal (cp_wake_heal[_pal]_c2_v1; required when combining --af-spot with Flagship 2F/PAL)")
     ap.add_argument("--af-spot", action="store_true", help="Opt-in Wave 24 Custom Spot AF Box XS/XL & Cinema Bars (af_spot_custom_{cp,reticle,menu}_c2_v1, Slot #20; pass --no-wake-heal on Flagship 2F/PAL)")
@@ -988,15 +994,18 @@ def build_plan(args, OG) -> list:
                             "Wave 25 ARRI-Style Optical Cinema Textures (Slot #21, 0x0454, decoupled YKNR/CAMNRS/LFNR/YAP; CCNR/EVF untouched, 0 B cave)")
     ASTRO_MACRO_LAB_STEP = (37, "astro_macro_lab_c2_v1", CUSTOM_PINS[(37, "astro_macro_lab_c2_v1")], "level3638",
                             "Wave 25 Astro & Macro Lab (Slot #22, 0x0057: >30s CP Bulb Intervalometer + DoF A->B Focus Stacker + 650nm Star HFR Meter, 0 B cave)")
+    FILM_FX_LIVE_STEP = (37, "film_fx_live_c2_v1", CUSTOM_PINS[(37, "film_fx_live_c2_v1")], "level3638",
+                         "Wave 26 Live Film FX (Slot #23, 0x0110: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0 B cave, DMYL yield)")
     IMOLA_TUNE_GRAIN_STEP = (19, "imola_tune_grain_c2_v1", CUSTOM_PINS[(19, "imola_tune_grain_c2_v1")], "level1920",
                              "Opt-In Wave 25 Imola2 --tune-grain (av-cam.bin VIPT 3-insn patch: HevcSaoMode=0, DbfAlpha=-6, DbfBeta=-6; 0 B cave, Wake-Heal safe)")
 
     def wave15_cinema_lab_tail():
-        """Exact Wave 25 safe apply order (exact reverse on Put-Back):
-        mlut_ram -> focus_rack -> frame_guides -> scope_osd -> xpan CP -> Wake-Heal -> xpan UI -> film_rolls -> stills_fx ->
-        pixel_shift -> ff60p_menu -> Wave 24 AP upgrades (sd_speed_unlock, digital_slate, lcd_d65_cal, precap_timeshift,
-        L19+L37 evf_auto_debounce, opt-in L16+L19+L37 af_spot_custom) -> Wave 25 (cinema_textures, astro_macro_lab, opt-in
-        imola_tune_grain) -> L19 cinema_lab (23 children) -> L37 cinema_lab_label -> L37 film_recipes.
+        """Exact Wave 26 safe apply order (exact reverse on Put-Back):
+        mlut_ram -> focus_rack -> frame_guides -> scope_osd (v4.1 3-IPC persistent DMM + DMYL) -> xpan CP -> Wake-Heal ->
+        xpan UI (Live Film FX peer hook) -> film_rolls (61KB bulk DMA) -> stills_fx -> pixel_shift -> ff60p_menu ->
+        Wave 24 AP upgrades (sd_speed_unlock, digital_slate, lcd_d65_cal, precap_timeshift, L19+L37 evf_auto_debounce,
+        opt-in L16+L19+L37 af_spot_custom) -> Wave 25/26 (cinema_textures, astro_macro_lab, film_fx_live, opt-in
+        imola_tune_grain) -> L19 cinema_lab (24 children) -> L37 cinema_lab_label -> L37 film_recipes.
         """
         out = []
         if not getattr(args, "no_mlut_ram", False):
@@ -1040,6 +1049,8 @@ def build_plan(args, OG) -> list:
             out.append(CINEMA_TEXTURES_STEP)
         if not getattr(args, "no_astro_macro", False):
             out.append(ASTRO_MACRO_LAB_STEP)
+        if not getattr(args, "no_film_fx_live", False):
+            out.append(FILM_FX_LIVE_STEP)
         if getattr(args, "tune_grain", False):
             out.append(IMOLA_TUNE_GRAIN_STEP)
         if not getattr(args, "no_cinema_lab", False):

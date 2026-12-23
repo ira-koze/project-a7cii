@@ -21,27 +21,31 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
+        self.assertEqual(M.APP_VERSION, "26.0")
+        self.assertEqual(len(M.MODULE_TOGGLES), 34)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
+        self.assertTrue(plan.wake_heal)
         self.assertEqual(M.validate_plan(plan), [])
         self.assertEqual(plan.effective_family(), "NTSC")
         self.assertEqual(M.build_cli_args(plan, "selftest"), ["--mode", "multi", "--selftest"])
         self.assertEqual(M.build_cli_args(plan, "go"), ["--mode", "multi", "--go"])
         self.assertEqual(M.build_cli_args(plan, "dry-run"), ["--mode", "multi"])
-        # 5 base + 1 og_menu + 2 play2560 + 1 play57proxy + 26 universal (incl. Wave 15 frame_guides/mlut_ram/focus_rack/cinema_lab(2)/film_recipes) = 35
-        self.assertEqual(M.estimate_step_count(plan), 35)
+        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 5 base + 1 og_menu + 3 play2560 + 2 play57proxy + 2 ff60p + 36 universal = 49
+        self.assertEqual(M.estimate_step_count(plan), 49)
 
     def test_multi_pal_and_4k_ntsc(self) -> None:
         plan_multi_pal = M.SuitePlan(mode="multi", pal=True, hevc25=True)
         self.assertEqual(M.validate_plan(plan_multi_pal), [])
         self.assertEqual(M.build_cli_args(plan_multi_pal, "go"), ["--mode", "multi", "--pal", "--hevc25", "--go"])
-        self.assertEqual(M.estimate_step_count(plan_multi_pal), 36)
+        # Flagship PAL (50 incl. PAL Wake-Heal) + 1 hevc25 = 51
+        self.assertEqual(M.estimate_step_count(plan_multi_pal), 51)
 
         plan_4k = M.SuitePlan(mode="4k")
         self.assertEqual(M.validate_plan(plan_4k), [])
         self.assertEqual(M.build_cli_args(plan_4k, "selftest"), ["--mode", "4k", "--selftest"])
-        # 5 base + 2 play2560 + 1 play57proxy + 26 universal = 34
-        self.assertEqual(M.estimate_step_count(plan_4k), 34)
+        # Single-res Open Gate: 5 base + 3 play2560 + 2 play57proxy + 36 universal = 46
+        self.assertEqual(M.estimate_step_count(plan_4k), 46)
 
         plan_4k_pro = M.SuitePlan(mode="4k", hevc30=True, pro_bitrate=True)
         self.assertEqual(M.validate_plan(plan_4k_pro), [])
@@ -49,7 +53,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
             M.build_cli_args(plan_4k_pro, "go"),
             ["--mode", "4k", "--hevc30", "--pro-bitrate", "--go"],
         )
-        self.assertEqual(M.estimate_step_count(plan_4k_pro), 36)
+        self.assertEqual(M.estimate_step_count(plan_4k_pro), 48)
 
     def test_all_nine_modes_valid_with_defaults(self) -> None:
         expected_modes = ("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3", "menus-only", "shutter-only")
@@ -88,7 +92,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         p_sih = M.SuitePlan(mode="5.7k", si_hevc=True)
         self.assertEqual(M.validate_plan(p_sih), [])
         self.assertEqual(M.build_cli_args(p_sih, "go"), ["--mode", "5.7k", "--si-hevc", "--go"])
-        self.assertEqual(M.estimate_step_count(p_sih), 35)
+        self.assertEqual(M.estimate_step_count(p_sih), 47)
 
         # Both --si and --si-hevc rejected
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="5.7k", si=True, si_hevc=True)))
@@ -98,7 +102,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_disabled_modules_emit_exact_no_flags(self) -> None:
         plan = M.SuitePlan(
             mode="4k",
-            disabled_modules=frozenset({"dsq", "cineei", "play57proxy", "battery", "cinema_pro", "frontier", "scopes"}),
+            disabled_modules=frozenset({"dsq", "cineei", "play57proxy", "battery", "cinema_pro", "frontier", "scopes", "film_fx_live"}),
         )
         args = M.build_cli_args(plan, "selftest")
         self.assertIn("--no-dsq", args)
@@ -108,13 +112,15 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertIn("--no-cinema-pro", args)
         self.assertIn("--no-frontier", args)
         self.assertIn("--no-scopes", args)
-        # 34 - (2 dsq + 2 cineei + 1 play57proxy + 1 battery + 1 cinema_pro + 1 frontier + 1 scopes) = 25
-        self.assertEqual(M.estimate_step_count(plan), 25)
+        self.assertIn("--no-film-fx-live", args)
+        # 46 - (2 dsq + 2 cineei + 2 play57proxy + 1 battery + 1 cinema_pro + 1 frontier + 1 scopes + 1 film_fx_live) = 35
+        self.assertEqual(M.estimate_step_count(plan), 35)
 
     def test_menus_only_drops_open_gate_only_no_flags(self) -> None:
-        # Wave 15: 26 default steps in menus-only (+6 Wave 15 Cinema Lab modules)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only")), 26)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", pro_bitrate=True)), 27)
+        # Wave 26: 38 default steps in menus-only (39 with --pro-bitrate or --tune-grain)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only")), 38)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", pro_bitrate=True)), 39)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", tune_grain=True)), 39)
         plan = M.SuitePlan(
             mode="menus-only",
             disabled_modules=frozenset({"play2560", "play57proxy", "dsq", "fx3", "main_ctrl"}),
@@ -125,9 +131,9 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertIn("--no-main-ctrl", args)
         self.assertNotIn("--no-play2560", args)
         self.assertNotIn("--no-play57proxy", args)
-        self.assertIn("--no-dsq", args)  # Wave 10: --no-dsq is no longer open_gate_only
-        # 26 default steps - 2 dsq - 1 fx3 - 1 main_ctrl = 22
-        self.assertEqual(M.estimate_step_count(plan), 22)
+        self.assertIn("--no-dsq", args)
+        # 38 default steps - 2 dsq - 1 fx3 - 1 main_ctrl = 34
+        self.assertEqual(M.estimate_step_count(plan), 34)
 
     def test_module_dependency_and_wave6_conflict_validation(self) -> None:
         # --no-big6 without --no-big6-pro rejected
@@ -226,35 +232,52 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertEqual((u1.step, u1.total_steps, u1.phase), (0, 22, "plan"))
 
 
-class TestWave10StepCountsAndToggles(unittest.TestCase):
+class TestWave26StepCountsAndToggles(unittest.TestCase):
     EXPECTED: tuple[tuple[str, dict, int], ...] = (
-        ("multi", {}, 35),
-        ("multi --pal", {"pal": True}, 35),
-        ("multi --hevc30", {"hevc30": True}, 36),
-        ("multi --pal --hevc25", {"pal": True, "hevc25": True}, 36),
-        ("multi --lab-ff60p", {"lab_ff60p": True}, 36),
-        ("multi --lab-ff60p-og32", {"lab_ff60p_og32": True}, 36),
-        ("multi --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 36),
-        ("multi --pal --lab-pal50-ff", {"pal": True, "lab_pal50_ff": True}, 36),
-        ("4k", {}, 34),
-        ("4k --pro-bitrate", {"pro_bitrate": True}, 35),
-        ("4k --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 36),
-        ("4k --pal --hevc25 --pro-bitrate", {"pal": True, "hevc25": True, "pro_bitrate": True}, 36),
-        ("5.7k", {}, 34),
-        ("5.7k --si-hevc", {"si_hevc": True}, 35),
-        ("5.7k --pal", {"pal": True}, 34),
-        ("6.9k", {}, 34),
-        ("6.1k --hevc25", {"hevc25": True}, 35),
-        ("6.5k", {}, 34),
-        ("5.7k-4x3", {}, 34),
-        ("menus-only", {}, 26),
-        ("menus-only --pro-bitrate", {"pro_bitrate": True}, 27),
-        ("menus-only --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 28),
-        ("menus-only --precap --no-sleepers", {"precap": True, "disabled_modules": frozenset({"sleepers"})}, 27),
-        ("menus-only --lab-ff60p", {"lab_ff60p": True}, 27),
-        ("menus-only --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 27),
-        ("menus-only --highfps-scope", {"highfps_scope": True}, 30),
-        ("menus-only --highfps-scope --no-play2560", {"highfps_scope": True, "disabled_modules": frozenset({"play2560"})}, 28),
+        # Flagship NTSC (--mode multi --lab-ff60p-2f)
+        ("multi --lab-ff60p-2f (Wake-Heal ON)", {"lab_ff60p_2f": True, "wake_heal": True}, 50),
+        ("multi --lab-ff60p-2f --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False}, 49),
+        ("multi --lab-ff60p-2f --tune-grain", {"lab_ff60p_2f": True, "wake_heal": True, "tune_grain": True}, 51),
+        ("multi --lab-ff60p-2f --af-spot --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False, "af_spot": True}, 52),
+        # Flagship PAL (--mode multi --pal)
+        ("multi --pal (Wake-Heal ON)", {"pal": True, "wake_heal": True}, 50),
+        ("multi --pal --tune-grain", {"pal": True, "wake_heal": True, "tune_grain": True}, 51),
+        ("multi --pal --no-wake-heal", {"pal": True, "wake_heal": False}, 49),
+        ("multi --pal --hevc25", {"pal": True, "hevc25": True}, 51),
+        # Multi Gate 1 NTSC & other gates
+        ("multi (Gate 1 NTSC)", {}, 49),
+        ("multi --hevc30", {"hevc30": True}, 50),
+        ("multi --lab-ff60p", {"lab_ff60p": True}, 49),
+        ("multi --lab-ff60p-og32", {"lab_ff60p_og32": True}, 49),
+        ("multi --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 49),
+        ("multi --pal --lab-pal50-ff", {"pal": True, "lab_pal50_ff": True}, 49),
+        # Single-res Open Gate (46 steps)
+        ("4k", {}, 46),
+        ("4k --pro-bitrate", {"pro_bitrate": True}, 47),
+        ("4k --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 48),
+        ("4k --pal --hevc25 --pro-bitrate", {"pal": True, "hevc25": True, "pro_bitrate": True}, 48),
+        ("5.7k", {}, 46),
+        ("5.7k --si-hevc", {"si_hevc": True}, 47),
+        ("5.7k --pal", {"pal": True}, 46),
+        ("6.9k", {}, 46),
+        ("6.1k", {}, 46),
+        ("6.1k --hevc25", {"hevc25": True}, 47),
+        ("6.5k", {}, 46),
+        ("5.7k-4x3", {}, 46),
+        # Base menus-only & Silicon Lab modes (38 / 39 / 42 steps)
+        ("menus-only", {}, 38),
+        ("menus-only --tune-grain", {"tune_grain": True}, 39),
+        ("menus-only --no-ff60p", {"no_ff60p": True}, 36),
+        ("menus-only --pro-bitrate", {"pro_bitrate": True}, 39),
+        ("menus-only --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 40),
+        ("menus-only --precap --no-sleepers", {"precap": True, "disabled_modules": frozenset({"sleepers"})}, 38),
+        ("menus-only --lab-ff60p", {"lab_ff60p": True}, 38),
+        ("menus-only --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 38),
+        ("menus-only --lab-og1080-hfr", {"lab_og1080_hfr": True}, 42),
+        ("menus-only --pal --lab-gate3-pal50", {"pal": True, "lab_gate3_pal50": True}, 42),
+        ("menus-only --lab-scope120p", {"lab_scope120p": True}, 42),
+        ("menus-only --highfps-scope", {"highfps_scope": True}, 42),
+        ("menus-only --highfps-scope --no-play2560", {"highfps_scope": True, "disabled_modules": frozenset({"play2560"})}, 38),
         ("shutter-only", {}, 1),
     )
     FULL_MODES = ("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3", "menus-only")
@@ -266,7 +289,8 @@ class TestWave10StepCountsAndToggles(unittest.TestCase):
             self.assertEqual(M.validate_plan(plan), [], msg=label)
             self.assertEqual(M.estimate_step_count(plan), expected, msg=label)
 
-    def test_new_toggle_specs(self) -> None:
+    def test_v26_toggle_specs_34_modules(self) -> None:
+        self.assertEqual(len(M.MODULE_TOGGLES), 34)
         expect = {
             "film_rolls": ("--no-film-rolls", 1),
             "xpan": ("--no-xpan", 2),
@@ -279,26 +303,31 @@ class TestWave10StepCountsAndToggles(unittest.TestCase):
             "focus_rack": ("--no-focus-rack", 1),
             "cinema_lab": ("--no-cinema-lab", 2),
             "film_recipes": ("--no-film-recipes", 1),
+            "pixel_shift": ("--no-pixel-shift", 1),
+            "sd_speed_unlock": ("--no-sd-unlock", 1),
+            "digital_slate": ("--no-digital-slate", 1),
+            "lcd_d65_cal": ("--no-lcd-cal", 1),
+            "precap_timeshift": ("--no-precap-timeshift", 1),
+            "evf_auto_debounce": ("--no-evf-debounce", 2),
+            "cinema_textures": ("--no-cinema-textures", 1),
+            "astro_macro_lab": ("--no-astro-macro", 1),
+            "film_fx_live": ("--no-film-fx-live", 1),
         }
         for key, (flag, weight) in expect.items():
             spec = M.MODULES_BY_KEY[key]
             self.assertEqual(spec.cli_flag, flag)
             self.assertEqual(spec.step_weight, weight)
             self.assertFalse(spec.open_gate_only, msg=key)
-        self.assertEqual(
-            M.MODULES_BY_KEY["dsq"].label,
-            "Universal EVF/LCD/HDMI Anamorphic De-Squeeze (Off, 1.33x..2.0x, V)",
-        )
-        self.assertIn("4K 2.4:1", M.MODES_BY_ID["multi"].raster)
-        summary = M.MODES_BY_ID["multi"].summary
-        for token in ("200M L5.2 / 280M / 150M", "300M", "190M", "16M 10-bit HEVC L4.1 Proxy"):
-            self.assertIn(token, summary)
-        self.assertEqual(M.MODULES_BY_KEY["sleepers"].label, "14 Non-Licensed Sleepers")
-        self.assertIn("9-Mode", M.MODULES_BY_KEY["scopes"].label)
+        self.assertEqual(M.MODULES_BY_KEY["play_cinema"].cli_flag, "--no-play-cinema")
+        self.assertTrue(M.MODULES_BY_KEY["play_cinema"].open_gate_only)
+        self.assertIn("scope_dmm_yield", M.MODULES_BY_KEY["scopes"].description)
+        self.assertIn("61 KB", M.MODULES_BY_KEY["film_rolls"].description)
+        self.assertIn("film_fx_live_c2_v1", M.MODULES_BY_KEY["film_fx_live"].description)
         flags = [m.cli_flag for m in M.MODULE_TOGGLES]
         self.assertEqual(len(flags), len(set(flags)))
 
-    def test_wave15_lab_conflict_guards(self) -> None:
+    def test_wave24_26_conflict_guards_and_proxy_warnings(self) -> None:
+        # Existing lab conflict guards
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_pal50_ff=True)))
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", pal=True, lab_pal50_ff=True, lab_ff60p=True)))
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_ff60p=True, lab_ff60p_baseline=True)))
@@ -310,23 +339,55 @@ class TestWave10StepCountsAndToggles(unittest.TestCase):
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", highfps_scope=True)))
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="4k", highfps_scope=True)))
 
+        # Wave 24/25/26 conflict guards
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_ff60p_2f=True, wake_heal=True, af_spot=True)))
+        self.assertEqual(M.validate_plan(M.SuitePlan(mode="multi", lab_ff60p_2f=True, wake_heal=False, af_spot=True)), [])
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", pal=True, wake_heal=True, af_spot=True)))
+        self.assertEqual(M.validate_plan(M.SuitePlan(mode="multi", pal=True, wake_heal=False, af_spot=True)), [])
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", tune_grain=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", af_spot=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", pal=False, lab_gate3_pal50=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", pal=True, lab_gate3_pal50=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_og1080_hfr=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_scope120p=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", lab_og1080_hfr=True, lab_scope120p=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_ff60p_2f=True, no_ff60p=True)))
+
+        # CLI emission for --no-wake-heal, --tune-grain, --af-spot, --lab-*
+        self.assertIn("--no-wake-heal", M.build_cli_args(M.SuitePlan(mode="multi", lab_ff60p_2f=True, wake_heal=False), "go"))
+        self.assertNotIn("--no-wake-heal", M.build_cli_args(M.SuitePlan(mode="multi", lab_ff60p_2f=True, wake_heal=True), "go"))
+        af_argv = M.build_cli_args(M.SuitePlan(mode="multi", lab_ff60p_2f=True, wake_heal=False, af_spot=True), "go")
+        self.assertIn("--af-spot", af_argv)
+        self.assertIn("--no-wake-heal", af_argv)
+        self.assertIn("--tune-grain", M.build_cli_args(M.SuitePlan(mode="multi", lab_ff60p_2f=True, tune_grain=True), "go"))
+
+        # Proxy Recording = Off warnings on all Silicon Lab modes
+        for lab_plan in (
+            M.SuitePlan(mode="menus-only", lab_og1080_hfr=True),
+            M.SuitePlan(mode="menus-only", pal=True, lab_gate3_pal50=True),
+            M.SuitePlan(mode="menus-only", lab_scope120p=True),
+            M.SuitePlan(mode="menus-only", highfps_scope=True),
+        ):
+            warns = M.plan_warnings(lab_plan)
+            self.assertTrue(any("Proxy Recording = Off" in w for w in warns), msg=str(lab_plan))
+
     def test_each_new_flag_subtracts_its_weight_in_every_full_mode(self) -> None:
         for mode in self.FULL_MODES:
             base = M.estimate_step_count(M.SuitePlan(mode=mode))
-            for key, delta in (("film_rolls", 1), ("stills_fx", 1), ("xpan", 2), ("dsq", 2), ("focusmap_og", 1), ("markers_og", 1)):
+            for key, delta in (("film_rolls", 1), ("stills_fx", 1), ("xpan", 2), ("dsq", 2), ("focusmap_og", 1), ("markers_og", 1), ("film_fx_live", 1)):
                 plan = M.SuitePlan(mode=mode, disabled_modules=frozenset({key}))
                 self.assertEqual(M.validate_plan(plan), [], msg=f"{mode} {key}")
                 self.assertEqual(M.estimate_step_count(plan), base - delta, msg=f"{mode} {key}")
                 args = M.build_cli_args(plan, "selftest")
                 self.assertIn(M.MODULES_BY_KEY[key].cli_flag, args, msg=f"{mode} {key}")
-            all_off = M.SuitePlan(mode=mode, disabled_modules=frozenset({"film_rolls", "stills_fx", "xpan", "dsq", "focusmap_og", "markers_og"}))
-            self.assertEqual(M.estimate_step_count(all_off), base - 8, msg=mode)
+            all_off = M.SuitePlan(mode=mode, disabled_modules=frozenset({"film_rolls", "stills_fx", "xpan", "dsq", "focusmap_og", "markers_og", "film_fx_live"}))
+            self.assertEqual(M.estimate_step_count(all_off), base - 9, msg=mode)
 
     def test_build_cli_args_new_flags_order_and_shutter_only_drop(self) -> None:
-        plan = M.SuitePlan(mode="menus-only", disabled_modules=frozenset({"dsq", "film_rolls", "xpan", "stills_fx"}))
+        plan = M.SuitePlan(mode="menus-only", disabled_modules=frozenset({"dsq", "film_rolls", "xpan", "stills_fx", "film_fx_live"}))
         self.assertEqual(
             M.build_cli_args(plan, "go"),
-            ["--mode", "menus-only", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--go"],
+            ["--mode", "menus-only", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--go"],
         )
         plan_multi = M.SuitePlan(mode="multi", disabled_modules=frozenset({"xpan"}))
         self.assertEqual(M.build_cli_args(plan_multi, "selftest"), ["--mode", "multi", "--no-xpan", "--selftest"])
@@ -334,20 +395,33 @@ class TestWave10StepCountsAndToggles(unittest.TestCase):
         self.assertEqual(M.build_cli_args(plan_so, "selftest"), ["--mode", "shutter-only", "--selftest"])
         self.assertEqual(M.estimate_step_count(plan_so), 1)
 
-    def test_plan_from_dict_accepts_new_module_keys(self) -> None:
+    def test_plan_from_dict_accepts_v26_fields_and_module_keys(self) -> None:
         plan, action, errs = M.plan_from_dict(
-            {"mode": "6.9k", "disabled_modules": ["film_rolls", "xpan", "stills_fx", "dsq"], "action": "selftest"}
+            {
+                "mode": "6.9k",
+                "disabled_modules": ["film_rolls", "xpan", "stills_fx", "dsq", "film_fx_live"],
+                "action": "selftest",
+            }
         )
         self.assertEqual(errs, [])
         assert plan is not None
         self.assertEqual(
             M.build_cli_args(plan, action or "selftest"),
-            ["--mode", "6.9k", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--selftest"],
+            ["--mode", "6.9k", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--selftest"],
         )
-        self.assertEqual(M.estimate_step_count(plan), 28)
+        # 46 - (1 + 2 + 1 + 2 + 1) = 39
+        self.assertEqual(M.estimate_step_count(plan), 39)
         plan_bad, _, errs_bad = M.plan_from_dict({"mode": "4k", "disabled_modules": ["xpan_cp"]})
         self.assertIsNone(plan_bad)
         self.assertTrue(any("Unknown module" in e for e in errs_bad))
+
+        plan_f, action_f, errs_f = M.plan_from_dict(
+            {"mode": "multi", "lab_ff60p_2f": True, "tune_grain": True, "wake_heal": True, "action": "go"}
+        )
+        self.assertEqual(errs_f, [])
+        assert plan_f is not None
+        self.assertEqual(M.estimate_step_count(plan_f), 51)
+        self.assertEqual(M.build_cli_args(plan_f, action_f or "go"), ["--mode", "multi", "--lab-ff60p-2f", "--tune-grain", "--go"])
 
     def test_pro_bitrate_error_mentions_multi_native(self) -> None:
         errs = M.validate_plan(M.SuitePlan(mode="multi", pro_bitrate=True))

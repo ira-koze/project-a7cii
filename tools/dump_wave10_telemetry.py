@@ -48,6 +48,7 @@ TELEMETRY_DESIGNS = [
     "evf_auto_debounce_c2_v1",
     "cinema_textures_c2_v1",
     "astro_macro_lab_c2_v1",
+    "film_fx_live_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -323,6 +324,24 @@ ASTRO_MODE_NAMES = {
     3: "Star HFR/FWHM Meter",
 }
 
+FFX_ERR_NAMES = {
+    0: "FFX_ERR_OK",
+    1: "FFX_ERR_BADARG",
+    2: "FFX_ERR_SCRATCH",
+    3: "FFX_ERR_WORKER",
+    4: "FFX_ERR_DMM_FAIL",
+}
+
+FFX_PRESET_NAMES = {
+    0: "Off",
+    1: "Halation 250D (Soft)",
+    2: "Halation 800T (Red)",
+    3: "35mm Grain (250D)",
+    4: "35mm Grain (500T)",
+    5: "Cinema Full (250D)",
+    6: "Cinema Night (800T)",
+}
+
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
 FILM_REGIONS = (
     (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
@@ -364,6 +383,8 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return TEX_ERR_NAMES.get(err_code, f"TEX_ERR_UNKNOWN({err_code})")
     if design == "astro_macro_lab_c2_v1":
         return ASTRO_ERR_NAMES.get(err_code, f"ASTRO_ERR_UNKNOWN({err_code})")
+    if design == "film_fx_live_c2_v1":
+        return FFX_ERR_NAMES.get(err_code, f"FFX_ERR_UNKNOWN({err_code})")
     return None
 
 
@@ -522,6 +543,14 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"decoded astro_macro_lab: active_mode={am} ({ASTRO_MODE_NAMES.get(am, '?')}), "
             f"worker={dw.get(8, 0)}, bulb_done={dw.get(13, 0)}, stack_done={dw.get(15, 0)}, "
             f"hfr_samples={dw.get(17, 0)}, hud_renders={dw.get(18, 0)}"
+        )
+    if design == "film_fx_live_c2_v1" and 9 in dw:
+        fp = dw.get(9, 0)
+        notes.append(
+            f"decoded film_fx_live: preset={fp} ({FFX_PRESET_NAMES.get(fp, '?')}), "
+            f"worker={dw.get(8, 0)}, cap={dw.get(13, 0)}, blit={dw.get(14, 0)}, "
+            f"dup_skips={dw.get(15, 0)}, scope_yields={dw.get(16, 0)}, "
+            f"dmm_fast={dw.get(18, 0)}, dmm_fb={dw.get(19, 0)}"
         )
     return notes
 
@@ -726,6 +755,13 @@ def main() -> None:
             "0x00000000 0x00000004 0x00000000 0x00000002 0x00000000 0x00000020 0x00000015 0x00000001",
         )
         assert len(astro_notes) == 2 and "ASTRO_ERR_OK" in astro_notes[0] and "Star HFR/FWHM Meter" in astro_notes[1] and "hfr_samples=32" in astro_notes[1], f"astro_notes={astro_notes}"
+        ffx_notes = decode_telemetry_text(
+            "film_fx_live_c2_v1",
+            "data words: 0x00000000 0x00000007 0x00000002 0x00000006 0x00000001 0x01000080 "
+            "0x00000000 0x00000000 0x00000002 0x00000006 0x00000001 0x0000002a "
+            "0x0000002a 0x0000002a 0x0000002a 0x00000005 0x00000001 0x00000000 0x0000002a 0x00000000",
+        )
+        assert len(ffx_notes) == 2 and "FFX_ERR_OK" in ffx_notes[0] and "Cinema Night (800T)" in ffx_notes[1] and "dmm_fast=42" in ffx_notes[1], f"ffx_notes={ffx_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

@@ -707,6 +707,7 @@ def main():
         "rx_cave_bytes": 0,
         "nvram_writes": 0,
         "ux_toast_source_id": 20,
+        "wave26_scope_dmm_yield": True,
         "cp_tables_allowed": {
             "mbl_yknr":   ["0x01ab153e", "0x01ab373e"],
             "camnrs":     ["0x018a3914", "0x018a4914"],

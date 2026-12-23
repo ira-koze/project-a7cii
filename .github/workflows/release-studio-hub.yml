@@ -1,0 +1,267 @@
+name: Release Cinema Lab Studio Hub
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Clean-Room & Unit Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Studio Hub REST/SSE & Zero-Leak Audit
+        run: python3 -B apps/studio_hub/test_studio_hub.py
+
+      - name: Run Desktop Loader & Bridge Unit Tests
+        run: |
+          python3 -B -m unittest discover -s apps/desktop -p "test_*.py" -v
+          python3 -B -m unittest discover -s apps/bridge -p "test_*.py" -v
+
+  build-windows:
+    name: Build Windows x64 (.exe)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Package a7cii-studio-hub-windows-x64.exe
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "studio-hub-win"
+          & apps/studio_hub/build_windows.ps1 -PythonExe python -OutDir $outDir -Name "a7cii-studio-hub-windows-x64"
+
+      - name: Smoke-test Windows standalone binary
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
+          if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '26.0'; assert len(M.MODULE_TOGGLES) == 34; print('Module import OK:', M.APP_VERSION)"
+          $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
+          if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
+          $env:A7CII_MOD_ROOT = (Get-Location).Path
+          $proc = Start-Process -FilePath $exe -ArgumentList "--no-browser", "--port", "18766" -PassThru
+          try {
+            @'
+import json, time, urllib.request
+for _ in range(40):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
+            assert r.status == 200
+            data = json.loads(r.read().decode("utf-8"))
+            assert data["app_version"] == "26.0", data
+        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
+            assert r2.status == 200
+            html = r2.read().decode("utf-8")
+            assert "v26.0" in html
+        print("Live smoke test OK: v26.0")
+        break
+    except Exception:
+        time.sleep(0.25)
+else:
+    raise SystemExit("Timed out waiting for Studio Hub HTTP endpoint")
+'@ | python -B -
+            if ($LASTEXITCODE -ne 0) { throw "Windows live smoke test failed" }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Compute Windows SHA-256
+        shell: pwsh
+        run: |
+          $distDir = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist"
+          $exe = Join-Path $distDir "a7cii-studio-hub-windows-x64.exe"
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  a7cii-studio-hub-windows-x64.exe" | Set-Content -Path (Join-Path $distDir "windows.sha256") -Encoding ascii
+          Get-Content (Join-Path $distDir "windows.sha256")
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-hub-windows-x64
+          path: |
+            ${{ runner.temp }}/studio-hub-win/dist/a7cii-studio-hub-windows-x64.exe
+            ${{ runner.temp }}/studio-hub-win/dist/windows.sha256
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS arm64 (.app zip)
+    needs: verify
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pip pyinstaller
+
+      - name: Package Project-a7CII-Studio-Hub.app
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/studio-hub-mac" bash apps/studio_hub/build_macos.sh
+
+      - name: Smoke-test macOS bundle & create zip
+        run: |
+          DIST_DIR="${RUNNER_TEMP}/studio-hub-mac/dist"
+          APP_BIN="${DIST_DIR}/Project-a7CII-Studio-Hub.app/Contents/MacOS/Project-a7CII-Studio-Hub"
+          test -x "$APP_BIN"
+          "$APP_BIN" --help >/dev/null
+          A7CII_MOD_ROOT="$PWD" "$APP_BIN" --no-browser --port 18766 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          python3 -B -c "import json, time, urllib.request
+for _ in range(40):
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:18766/api/status', timeout=2) as r:
+            assert r.status == 200
+            data = json.loads(r.read().decode('utf-8'))
+            assert data['app_version'] == '26.0', data
+        print('macOS live smoke test OK: v26.0')
+        break
+    except Exception:
+        time.sleep(0.25)
+else:
+    raise SystemExit('Timed out waiting for macOS Studio Hub')"
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          trap - EXIT
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${DIST_DIR}/Project-a7CII-Studio-Hub.app" \
+            "${DIST_DIR}/Project-a7CII-Studio-Hub-macos-arm64.zip"
+          (cd "$DIST_DIR" && shasum -a 256 Project-a7CII-Studio-Hub-macos-arm64.zip > macos.sha256 && cat macos.sha256)
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-hub-macos-arm64
+          path: |
+            ${{ runner.temp }}/studio-hub-mac/dist/Project-a7CII-Studio-Hub-macos-arm64.zip
+            ${{ runner.temp }}/studio-hub-mac/dist/macos.sha256
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux x64
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pip pyinstaller
+
+      - name: Package a7cii-studio-hub-linux-x64
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/studio-hub-linux" bash apps/studio_hub/build_linux.sh
+
+      - name: Smoke-test Linux standalone binary & compute SHA-256
+        run: |
+          DIST_DIR="${RUNNER_TEMP}/studio-hub-linux/dist"
+          BIN="${DIST_DIR}/a7cii-studio-hub-linux-x64"
+          chmod +x "$BIN"
+          "$BIN" --help >/dev/null
+          A7CII_MOD_ROOT="$PWD" "$BIN" --no-browser --port 18766 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          python3 -B -c "import json, time, urllib.request
+for _ in range(40):
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:18766/api/status', timeout=2) as r:
+            assert r.status == 200
+            data = json.loads(r.read().decode('utf-8'))
+            assert data['app_version'] == '26.0', data
+        print('Linux live smoke test OK: v26.0')
+        break
+    except Exception:
+        time.sleep(0.25)
+else:
+    raise SystemExit('Timed out waiting for Linux Studio Hub')"
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          trap - EXIT
+          (cd "$DIST_DIR" && sha256sum a7cii-studio-hub-linux-x64 > linux.sha256 && cat linux.sha256)
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-hub-linux-x64
+          path: |
+            ${{ runner.temp }}/studio-hub-linux/dist/a7cii-studio-hub-linux-x64
+            ${{ runner.temp }}/studio-hub-linux/dist/linux.sha256
+          if-no-files-found: error
+
+  release:
+    name: Aggregate SHA256SUMS & Publish Release Assets
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Aggregate & verify SHA256SUMS.txt
+        run: |
+          cd release-assets
+          cat windows.sha256 macos.sha256 linux.sha256 | sort -k2 > SHA256SUMS.txt
+          rm -f windows.sha256 macos.sha256 linux.sha256
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Upload aggregated workflow release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-hub-release-bundle
+          path: release-assets/
+          if-no-files-found: error
+
+      - name: Upload assets to GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Project a7C II ${TAG} — Cinema Lab Studio Hub" \
+              --generate-notes
+          fi
+          gh release upload "$TAG" \
+            release-assets/a7cii-studio-hub-windows-x64.exe \
+            release-assets/Project-a7CII-Studio-Hub-macos-arm64.zip \
+            release-assets/a7cii-studio-hub-linux-x64 \
+            release-assets/SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber

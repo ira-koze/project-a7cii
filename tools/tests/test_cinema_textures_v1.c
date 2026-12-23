@@ -16,6 +16,7 @@
  */
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include <stdint.h>
 
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 /* Simulated CP RAM covering 0x0189B000..0x02284000 (sparse virtual model via 6 regions) */
 typedef struct {
@@ -72,6 +74,26 @@ static int      g_redraws = 0;
 static int      g_ipc_40f3_host_cnt = 0;
 static struct ux_toast_bus g_toast_bus;
 
+/* Wave 26 scope_dmm_yield mock peer */
+static volatile struct scope_dmm_yield_ctrl g_sim_sdy;
+static int      g_sdy_enabled            = 0;
+static uint32_t g_sdy_sleeps             = 0u;
+static uint32_t g_sdy_release_at_sleep   = 0u;
+static uint32_t g_sdy_seen_req_at_alloc  = 0u;
+static uint32_t g_sdy_seen_held_at_alloc = 0u;
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return g_sdy_enabled ? &g_sim_sdy : NULL;
+}
+
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleeps++;
+    if (g_sdy_release_at_sleep != 0u && g_sdy_sleeps >= g_sdy_release_at_sleep) {
+        __atomic_store_n(&g_sim_sdy.dmm_held, 0u, __ATOMIC_RELEASE);
+    }
+}
+
 uint32_t host_sysmode(void)         { return g_sysmode; }
 uint32_t host_rec_status(void)      { return g_rec_status; }
 uint32_t host_label_init(void)      { return 1u; }
@@ -80,6 +102,10 @@ void     host_request_redraw(void)  { g_redraws++; }
 int      host_ipc_40f3_refresh(void){ g_ipc_40f3_host_cnt++; return 1; }
 
 int host_dmm_alloc(void) {
+    if (g_sdy_enabled) {
+        g_sdy_seen_req_at_alloc  = __atomic_load_n(&g_sim_sdy.yield_req, __ATOMIC_ACQUIRE);
+        g_sdy_seen_held_at_alloc = __atomic_load_n(&g_sim_sdy.dmm_held,  __ATOMIC_ACQUIRE);
+    }
     if (g_dmm_fail_count > 0) { g_dmm_fail_count--; return -1; }
     g_dmm_allocs++;
     return 0;
@@ -377,6 +403,50 @@ int main(void) {
     g_sysmode = 4u; /* Playback */
     CHECK(tex_avail() == 1u, "tex_avail inhibited in Playback");
     CHECK(tex_commit(TEX_ALIASES[1]) == 0u && g_host_data.err == TEX_ERR_BADMODE, "Playback mode rejected");
+
+    /* 13. Wave 26 scope_dmm_yield handshake (tex_commit + Level 38 tex_restore_stock + DMM exhaustion!) */
+    g_sysmode = 3u;
+    memset((void *)&g_sim_sdy, 0, sizeof(g_sim_sdy));
+    g_sim_sdy.magic    = SCOPE_DMM_YIELD_MAGIC;
+    g_sim_sdy.version  = SCOPE_DMM_YIELD_VERSION;
+    g_sim_sdy.dmm_held = 1u;
+    g_sdy_enabled          = 1;
+    g_sdy_sleeps           = 0u;
+    g_sdy_release_at_sleep = 2u;
+    uint32_t ret0 = g_host_data.dmm_retry;
+    CHECK(tex_commit(TEX_ALIASES[1]) == 1u, "W26: tex_commit succeeds with active DMYL scope_osd peer");
+    CHECK(g_sdy_sleeps == 2u && g_sdy_seen_req_at_alloc == 1u && g_sdy_seen_held_at_alloc == 0u,
+          "W26: tex_commit waited 2x2ms for dmm_held==0 and held yield_req==1 during dmm_alloc");
+    CHECK(g_sim_sdy.yield_req == 0u && g_host_data.dmm_retry == ret0,
+          "W26: tex_commit released yield_req to 0 with 0 DMM retries");
+
+    /* Level 38 Put-Back tex_restore_stock() ALSO yields cleanly! */
+    g_sim_sdy.dmm_held     = 1u;
+    g_sdy_sleeps           = 0u;
+    g_sdy_release_at_sleep = 1u;
+    CHECK(tex_restore_stock() == 1u, "W26: tex_restore_stock succeeds with active DMYL peer");
+    CHECK(g_sdy_sleeps == 1u && g_sdy_seen_req_at_alloc == 1u && g_sdy_seen_held_at_alloc == 0u &&
+          g_sim_sdy.yield_req == 0u,
+          "W26: tex_restore_stock yielded cleanly and released yield_req back to 0");
+
+    /* DMM alloc exhaustion MUST still release yield_req back to 0! */
+    g_sim_sdy.dmm_held     = 1u;
+    g_sdy_sleeps           = 0u;
+    g_sdy_release_at_sleep = 1u;
+    g_dmm_fail_count       = (int)(TEX_DMM_MAX_RETRIES + 1u);
+    CHECK(tex_commit(TEX_ALIASES[2]) == 0u && g_host_data.err == TEX_ERR_ALLOC,
+          "W26: DMM exhaustion fails cleanly with TEX_ERR_ALLOC");
+    CHECK(g_sim_sdy.yield_req == 0u && g_dmm_allocs == g_dmm_frees,
+          "W26: DMM exhaustion releases yield_req to 0 with 0 DMM leak");
+    g_dmm_fail_count = 0;
+
+    /* Absent peer -> 0 yield sleeps */
+    g_sdy_enabled = 0;
+    g_sdy_sleeps  = 0u;
+    CHECK(tex_commit(TEX_ALIASES[0]) == 1u && g_sdy_sleeps == 0u && g_dmm_allocs == g_dmm_frees,
+          "W26: absent scope_osd peer incurs 0 yield sleeps and 0 DMM leak");
+    CHECK(ccnr_and_evf_untouched() && all_spans_match_orig(orig_snap),
+          "W26: final CCNR/EVF untouched and CP RAM bit-exact stock");
 
     printf("cinema_textures_c2_v1 unit tests: %d/%d PASS! (DMM allocs=%d frees=%d, 40f3=%u, CCNR=0B, EVF=0B)\n",
            g_checks, g_checks, g_dmm_allocs, g_dmm_frees, g_host_data.ipc_40f3_calls);

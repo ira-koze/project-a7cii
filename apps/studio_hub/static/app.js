@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub Client (Calm 4-View Interface)
+/* Project a7C II — Studio Hub Client v26.0 (Calm 4-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · synced live with server.py REST & SSE APIs
  */
 (function () {

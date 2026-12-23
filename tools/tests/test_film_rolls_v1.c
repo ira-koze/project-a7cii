@@ -48,6 +48,7 @@ static u32  g_sim_fl23_gate  = APPFW_FL23_GATE_STOCK;
 static u32  g_sim_cl_roll    = 0u;
 
 static u32  g_cnt_dmm_alloc  = 0u;
+static u32  g_cnt_dmm_alloc_ok = 0u;
 static u32  g_cnt_dmm_free   = 0u;
 static u32  g_cnt_sleep      = 0u;
 static u32  g_cnt_dma_rd     = 0u;
@@ -73,11 +74,35 @@ static u32  g_ipc_40f3_seq[16];
 static u8   g_ipc_40f3_val[16];
 static long g_last_sleep_ms   = 0L;
 
-static int  g_dmm_open       = 0;
-static u32  g_fail_dmm_times = 0u;
-static u32  g_fail_dma_wr_at = 0u; /* 1-based write counter to fail; 0 = disabled */
-static u32  g_fail_ccache_at = 0u; /* 1-based cache_inv counter to fail; 0 = disabled */
-static int  g_fail_gate_wr   = 0;
+static int  g_dmm_open        = 0;
+static u32  g_dmm_cur_size    = 0u;
+static int  g_forbid_bulk_dmm = 0;
+static int  g_forbid_bulk_dma = 0;
+static u32  g_fail_dmm_times  = 0u;
+static u32  g_fail_dma_rd_at  = 0u; /* 1-based read counter to fail; 0 = disabled */
+static u32  g_fail_dma_wr_at  = 0u; /* 1-based write counter to fail; 0 = disabled */
+static u32  g_fail_ccache_at  = 0u; /* 1-based cache_inv counter to fail; 0 = disabled */
+static int  g_fail_gate_wr    = 0;
+
+/* Wave 26 scope_dmm_yield mock peer */
+static volatile struct scope_dmm_yield_ctrl g_sim_sdy;
+static int  g_sdy_enabled          = 0;
+static u32  g_sdy_sleeps           = 0u;
+static u32  g_sdy_release_at_sleep = 0u;
+static u32  g_sdy_seen_req_at_alloc = 0u;
+static u32  g_sdy_seen_held_at_alloc = 0u;
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return g_sdy_enabled ? &g_sim_sdy : NULL;
+}
+
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleeps++;
+    if (g_sdy_release_at_sleep != 0u && g_sdy_sleeps >= g_sdy_release_at_sleep) {
+        __atomic_store_n(&g_sim_sdy.dmm_held, 0u, __ATOMIC_RELEASE);
+    }
+}
 
 static u32  g_tests_passed   = 0u;
 
@@ -94,17 +119,30 @@ static u32  g_tests_passed   = 0u;
 u32 host_sysmode(void)    { return g_sim_sysmode; }
 u32 host_rec_status(void) { return g_sim_rec_status; }
 
-int host_dmm_alloc(void) {
+int host_dmm_alloc(u32 size) {
     g_cnt_dmm_alloc++;
+    if (g_sdy_enabled) {
+        g_sdy_seen_req_at_alloc  = __atomic_load_n(&g_sim_sdy.yield_req, __ATOMIC_ACQUIRE);
+        g_sdy_seen_held_at_alloc = __atomic_load_n(&g_sim_sdy.dmm_held,  __ATOMIC_ACQUIRE);
+    }
     if (g_fail_dmm_times > 0u) {
-        g_fail_dmm_times--;
+        if (size == FILM_DMM_FALLBACK_SIZE) g_fail_dmm_times--;
         return -1;
+    }
+    if (g_forbid_bulk_dmm && size > FILM_DMM_FALLBACK_SIZE) {
+        return -1;
+    }
+    if (size != FILM_DMM_FAST_SIZE && size != FILM_DMM_FALLBACK_SIZE) {
+        fprintf(stderr, "FATAL: unexpected dmm_alloc size %u\n", size);
+        exit(1);
     }
     if (g_dmm_open) {
         fprintf(stderr, "FATAL: double dmm_alloc without dmm_free!\n");
         exit(1);
     }
-    g_dmm_open = 1;
+    g_dmm_open     = 1;
+    g_dmm_cur_size = size;
+    g_cnt_dmm_alloc_ok++;
     return 0;
 }
 
@@ -113,7 +151,8 @@ void host_dmm_free(void) {
         fprintf(stderr, "FATAL: dmm_free without active dmm_alloc!\n");
         exit(1);
     }
-    g_dmm_open = 0;
+    g_dmm_open     = 0;
+    g_dmm_cur_size = 0u;
     g_cnt_dmm_free++;
 }
 
@@ -126,9 +165,17 @@ int host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len) {
         fprintf(stderr, "FATAL: DMA transfer without active DMM buffer!\n");
         exit(1);
     }
-    if ((cp_addr & 63UL) != 0UL || (len & 63u) != 0u || len == 0u || len > 4096u) {
-        fprintf(stderr, "FATAL: unaligned/oversized DMA addr=0x%llx len=%u\n", cp_addr, len);
+    if ((cp_addr & 63UL) != 0UL || (len & 63u) != 0u || len == 0u || len > g_dmm_cur_size) {
+        fprintf(stderr, "FATAL: unaligned/oversized DMA addr=0x%llx len=%u dmm_sz=%u\n",
+                (unsigned long long)cp_addr, len, g_dmm_cur_size);
         exit(1);
+    }
+    if (buf < g_host_dmm_buf || buf + len > g_host_dmm_buf + g_dmm_cur_size) {
+        fprintf(stderr, "FATAL: DMA buffer out of allocated DMM bounds!\n");
+        exit(1);
+    }
+    if (g_forbid_bulk_dma && len > FILM_DMM_FALLBACK_SIZE) {
+        return -1;
     }
     if (cp_addr < SIM_CP_BASE || cp_addr + len > SIM_CP_END) {
         return -1;
@@ -136,6 +183,9 @@ int host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len) {
     u64 off = cp_addr - SIM_CP_BASE;
     if (dir == 0u) {
         g_cnt_dma_rd++;
+        if (g_fail_dma_rd_at != 0u && g_cnt_dma_rd == g_fail_dma_rd_at) {
+            return -1;
+        }
         memcpy(buf, g_cp_live + off, len);
         return 0;
     } else if (dir == 1u) {
@@ -151,7 +201,7 @@ int host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len) {
 }
 
 int host_cp_cache_inv(u64 cp_addr, u32 len) {
-    if ((cp_addr & 63UL) != 0UL || (len & 63u) != 0u || len == 0u || len > 4096u) {
+    if ((cp_addr & 63UL) != 0UL || (len & 63u) != 0u || len == 0u || len > FILM_DMM_FAST_SIZE) {
         return -1;
     }
     g_cnt_cache_inv++;
@@ -332,7 +382,7 @@ static void extract_bk4_02a4(const u8 *pp_buf, size_t pp_sz, u32 slot, u8 *dst, 
 }
 
 static void reset_counters(void) {
-    g_cnt_dmm_alloc = g_cnt_dmm_free = g_cnt_sleep = 0u;
+    g_cnt_dmm_alloc = g_cnt_dmm_alloc_ok = g_cnt_dmm_free = g_cnt_sleep = 0u;
     g_cnt_dma_rd = g_cnt_dma_wr = g_cnt_cache_inv = g_cnt_dirty_lines = 0u;
     g_cnt_cl_refresh = 0u;
     g_cnt_prop_flush = 0u;
@@ -340,8 +390,11 @@ static void reset_counters(void) {
     g_cnt_ipc_40f3 = 0u;
     g_cnt_redraw = 0u;
     g_last_sleep_ms = 0L;
-    g_fail_dmm_times = g_fail_dma_wr_at = g_fail_ccache_at = 0u;
+    g_fail_dmm_times = g_fail_dma_rd_at = g_fail_dma_wr_at = g_fail_ccache_at = 0u;
     g_fail_gate_wr = 0;
+    g_sdy_sleeps = 0u;
+    g_sdy_seen_req_at_alloc = 0u;
+    g_sdy_seen_held_at_alloc = 0u;
 }
 
 static void seed_live_cp_caches(u8 csw_tbl, u8 csw_sub, u32 gam_pm) {
@@ -658,49 +711,69 @@ int main(int argc, char **argv) {
     g_sim_fl23_gate = APPFW_FL23_GATE_STOCK;
 
     /* -------------------------------------------------------------- 8. Exhaustive Mid-Write Fault-Injection & Atomic Rollback */
-    /* Test transitions: (0 -> 1), (1 -> 2), and (2 -> 0) across EVERY DMA write step (1..15), EVERY cache_inv step (1..15), & gate! */
+    /* Test transitions (0->1), (1->2), (2->0) in BOTH 61,440 B Bulk mode (clusters 1..4) AND 4,096 B Fallback mode (regions 1..14)! */
     static const u32 pairs[3][2] = { { 0u, 1u }, { 1u, 2u }, { 2u, 0u } };
-    for (u32 p = 0u; p < 3u; p++) {
-        u32 from_r = pairs[p][0];
-        u32 to_r   = pairs[p][1];
-        reset_counters();
-        CHECK(film_commit(FILM_ALIASES[from_r]) == 1u, "Prepared baseline roll for fault-injection sweep");
-        verify_live_matches_roll(from_r);
-        memcpy(g_cp_snap, g_cp_live, SIM_CP_BYTES);
-        u32 gate_snap = g_sim_fl23_gate;
-
-        for (u32 step = 1u; step <= FILM_NREGIONS; step++) {
-            /* A. Inject DMA direction-1 write failure at region `step` */
+    for (int fb_mode = 0; fb_mode <= 1; fb_mode++) {
+        g_forbid_bulk_dmm = fb_mode;
+        u32 n_steps = fb_mode ? FILM_NREGIONS : FILM_NCLUSTERS;
+        for (u32 p = 0u; p < 3u; p++) {
+            u32 from_r = pairs[p][0];
+            u32 to_r   = pairs[p][1];
             reset_counters();
-            g_fail_dma_wr_at = step;
-            CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
-                  "Mid-write DMA fault aborted commit with FILM_ERR_WRITE");
-            CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0,
-                  "100% bit-exact 24 MB cpapp RAM rollback after mid-write DMA fault!");
-            CHECK(g_sim_fl23_gate == gate_snap && film_get() == from_r && g_dmm_open == 0,
-                  "FL2/FL3 gate, cur_roll, and DMM handle restored after mid-write DMA fault");
+            CHECK(film_commit(FILM_ALIASES[from_r]) == 1u, "Prepared baseline roll for fault-injection sweep");
+            verify_live_matches_roll(from_r);
+            memcpy(g_cp_snap, g_cp_live, SIM_CP_BYTES);
+            u32 gate_snap = g_sim_fl23_gate;
 
-            /* B. Inject post-DMA sen_control_cache_cp failure at region `step` */
-            reset_counters();
-            g_fail_ccache_at = step;
-            CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
-                  "Post-DMA cache invalidation fault aborted commit with FILM_ERR_WRITE");
-            CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0,
-                  "100% bit-exact 24 MB cpapp RAM rollback after sen_control_cache_cp fault!");
-            CHECK(g_sim_fl23_gate == gate_snap && film_get() == from_r && g_dmm_open == 0,
-                  "FL2/FL3 gate, cur_roll, and DMM handle restored after cache fault");
-        }
+            for (u32 step = 1u; step <= n_steps; step++) {
+                /* A. Inject DMA direction-1 write failure at cluster/region `step` */
+                reset_counters();
+                g_fail_dma_wr_at = step;
+                CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
+                      "Mid-write DMA fault aborted commit with FILM_ERR_WRITE");
+                CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0,
+                      "100% bit-exact 24 MB cpapp RAM rollback after mid-write DMA fault!");
+                CHECK(g_sim_fl23_gate == gate_snap && film_get() == from_r && g_dmm_open == 0 &&
+                      g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+                      "FL2/FL3 gate, cur_roll, and DMM handle restored after mid-write DMA fault");
 
-        /* C. Inject FL2/FL3 gate write failure (fires when gate changes: 0->1 or 2->0) */
-        if ((from_r == 0u) != (to_r == 0u)) {
-            reset_counters();
-            g_fail_gate_wr = 1;
-            CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
-                  "FL2/FL3 gate write fault aborted commit cleanly");
-            CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0 && g_sim_fl23_gate == gate_snap && film_get() == from_r,
-                  "100% bit-exact 24 MB cpapp RAM rollback after gate write fault!");
+                /* B. Inject post-DMA sen_control_cache_cp failure at cluster/region `step` */
+                reset_counters();
+                g_fail_ccache_at = step;
+                CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
+                      "Post-DMA cache invalidation fault aborted commit with FILM_ERR_WRITE");
+                CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0,
+                      "100% bit-exact 24 MB cpapp RAM rollback after sen_control_cache_cp fault!");
+                CHECK(g_sim_fl23_gate == gate_snap && film_get() == from_r && g_dmm_open == 0 &&
+                      g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+                      "FL2/FL3 gate, cur_roll, and DMM handle restored after cache fault");
+
+                /* C0. In bulk mode, also inject readback verify DMA read failure at cluster `step` (preload=4 reads, verify=4+step) */
+                if (!fb_mode) {
+                    reset_counters();
+                    g_fail_dma_rd_at = FILM_NCLUSTERS + step;
+                    CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
+                          "Bulk readback verify fault aborted commit with FILM_ERR_WRITE");
+                    CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0,
+                          "100% bit-exact 24 MB cpapp RAM rollback after bulk readback verify fault!");
+                    CHECK(g_sim_fl23_gate == gate_snap && film_get() == from_r && g_dmm_open == 0 &&
+                          g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+                          "FL2/FL3 gate, cur_roll, and DMM handle restored after bulk readback fault");
+                }
+            }
+
+            /* C. Inject FL2/FL3 gate write failure (fires when gate changes: 0->1 or 2->0) */
+            if ((from_r == 0u) != (to_r == 0u)) {
+                reset_counters();
+                g_fail_gate_wr = 1;
+                CHECK(film_commit(FILM_ALIASES[to_r]) == 0u && g_host_data.err == FILM_ERR_WRITE,
+                      "FL2/FL3 gate write fault aborted commit cleanly");
+                CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_BYTES) == 0 && g_sim_fl23_gate == gate_snap && film_get() == from_r,
+                      "100% bit-exact 24 MB cpapp RAM rollback after gate write fault!");
+            }
         }
     }
+    g_forbid_bulk_dmm = 0;
 
     /* Final return to Stock Sony & full 24 MB bit-exact verification */
     reset_counters();
@@ -742,12 +815,12 @@ int main(int argc, char **argv) {
         CHECK(g_host_data.cur_roll == 2u && g_sim_fl23_gate == APPFW_FL23_GATE_ACTIVE,
               "Post-WBI state: AP retains Roll B + gate=ACTIVE while CP rebooted to stock");
 
-        /* Re-committing Roll B (alias 1536) MUST detect CP=src_roll 0 != target 2 and re-apply all 15 regions cleanly! */
+        /* Re-committing Roll B (alias 1536) MUST detect CP=src_roll 0 != target 2 and re-apply cleanly! */
         reset_counters();
         CHECK(film_commit(FILM_ALIASES[2]) == 1u && g_host_data.err == FILM_ERR_OK,
               "Post-WBI re-commit Roll B detects CP stock reload and re-applies cleanly");
-        CHECK(g_cnt_dma_wr == FILM_NREGIONS + 2u && g_cnt_cl_refresh == 1u && g_cnt_prop_flush == 1u,
-              "Post-WBI re-commit wrote all 14 regions + 2 CP live cache invalidations and flushed prop queue");
+        CHECK(g_cnt_dma_wr == FILM_NCLUSTERS + 2u && g_cnt_cl_refresh == 1u && g_cnt_prop_flush == 1u,
+              "Post-WBI re-commit wrote all 4 bulk clusters + 2 CP live cache invalidations and flushed prop queue");
         verify_live_matches_roll(2u);
 
         /* Return to Stock Sony before unseeded PP BSS test */
@@ -851,8 +924,8 @@ int main(int argc, char **argv) {
         g_host_data.cur_roll = 0u;
         g_sim_fl23_gate = APPFW_FL23_GATE_STOCK;
         reset_counters();
-        CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NREGIONS + 2u,
-              "Wave 15.5: Selecting Roll 0 from split-origin writes ALL 14 regions + 2 cache invalidations!");
+        CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NCLUSTERS + 2u,
+              "Wave 15.5: Selecting Roll 0 from split-origin writes all 4 bulk clusters + 2 cache invalidations!");
         CHECK(memcmp(g_cp_live, g_cp_ref, SIM_CP_FW_SZ) == 0,
               "Wave 15.5: Selecting Roll 0 cleans persisted BK4 back to 100.000% factory Stock!");
 
@@ -868,7 +941,7 @@ int main(int argc, char **argv) {
         g_host_data.cur_roll = 0u;
         g_sim_fl23_gate = APPFW_FL23_GATE_STOCK;
         reset_counters();
-        CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NREGIONS + 2u,
+        CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NCLUSTERS + 2u,
               "Wave 15.6: Prior-wave recalibrated BK4 (0x01794db3==0x16 + Wave 13 coeffs) switches cleanly to Roll 1!");
         verify_live_matches_roll(1u);
         /* Corrupting a GamTblData footer in 0x0179b100 must STILL be strictly refused! */
@@ -887,7 +960,7 @@ int main(int argc, char **argv) {
         /* Return to bit-exact factory stock via Roll 0 from valid prior-wave BK4 */
         g_cp_live[(0x0179b100u - SIM_CP_BASE) + 0x23cu] = 0x02u;
         reset_counters();
-        CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NREGIONS + 2u,
+        CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_host_data.err == FILM_ERR_OK && g_cnt_dma_wr == FILM_NCLUSTERS + 2u,
               "Wave 15.6: Selecting Roll 0 from prior-wave BK4 cleans ALL 14 regions to factory Stock!");
         CHECK(memcmp(g_cp_live, g_cp_ref, SIM_CP_FW_SZ) == 0,
               "Wave 15.6: 100.000% bit-exact factory Stock restored from prior-wave BK4!");
@@ -1102,11 +1175,140 @@ int main(int argc, char **argv) {
         free(sim_appfw);
     }
 
+    /* 13. Wave 26 [P2-04] 61,440 B Bulk DMM Batching DMA Reduction (>3x), Bit-Exactness, 4 KB Fallback & scope_dmm_yield */
+    u32 dma_total_4k = 0u, dma_total_bulk = 0u, dma_reg_4k = 0u, dma_reg_bulk = 0u;
+    {
+        /* 13a. Cluster geometry invariants: strictly inside tables (ZERO inter-table gap 0x01795bb0..0x017960af!),
+         *      64 B aligned, 32,768 B snapshot + <=23,616 B verify <= 61,440 B! */
+        u32 sum_bytes = 0u, max_cl = 0u;
+        for (u32 c = 0u; c < FILM_NCLUSTERS; c++) {
+            const struct film_cluster_desc *cl = &FILM_CLUSTERS[c];
+            CHECK((cl->cp_base & 63u) == 0u && (cl->byte_len & 63u) == 0u && (cl->buf_off & 63u) == 0u,
+                  "W26: cluster cp_base, byte_len, buf_off are 64 B aligned");
+            CHECK(cl->buf_off == sum_bytes, "W26: clusters pack contiguously in DMM snapshot buffer");
+            for (u32 r = cl->first_reg; r <= cl->last_reg; r++) {
+                CHECK(FILM_REGIONS[r].cp_addr >= cl->cp_base &&
+                      FILM_REGIONS[r].cp_addr + FILM_REGIONS[r].byte_len <= cl->cp_base + cl->byte_len,
+                      "W26: every region fits strictly inside its cluster");
+            }
+            /* Verify inter-table gap [0x01795bb0, 0x017960b0) is NEVER touched by any cluster! */
+            CHECK(cl->cp_base + cl->byte_len <= 0x01795bb0u || cl->cp_base >= 0x017960b0u,
+                  "W26: clusters NEVER span the inter-table gap [0x01795bb0..0x017960b0) between CC1 & BLK13!");
+            sum_bytes += cl->byte_len;
+            if (cl->byte_len > max_cl) max_cl = cl->byte_len;
+        }
+        CHECK(sum_bytes == FILM_VERIFY_OFF && FILM_VERIFY_OFF + max_cl <= FILM_DMM_FAST_SIZE,
+              "W26: snapshot (32,768 B) + verify scratch (<=23,616 B) fit strictly inside 61,440 B DMM!");
+
+        /* 13b. Measure 4,096 B fallback switch (Stock -> Roll 1) vs 61,440 B bulk switch (Stock -> Roll 1) */
+        memcpy(g_cp_live, g_cp_ref, SIM_CP_BYTES);
+        g_host_data.cur_roll = 0u;
+        g_host_data.pp_zero_origin = 0u;
+        g_host_data.orig_snap_valid = 0u;
+        g_sim_fl23_gate = APPFW_FL23_GATE_STOCK;
+        g_sim_sysmode = 3u;
+        g_sim_rec_status = 0u;
+        seed_live_cp_caches(0x2du, 0x02u, 0x0fu);
+
+        /* Put canary bytes in inter-table gap [0x01795bb0..0x017960af] to prove 0 bytes touched! */
+        memset(g_cp_live + (0x01795bb0UL - SIM_CP_BASE), 0x5cu, 0x500u);
+        memcpy(g_cp_snap, g_cp_live, SIM_CP_BYTES);
+
+        /* Run 4,096 B fallback mode (dmm_alloc(61440) refused -> immediate 4,096 B fallback, 0 retries!) */
+        u32 fb0 = g_host_data.dmm_fb_ok;
+        g_forbid_bulk_dmm = 1;
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_host_data.err == FILM_ERR_OK,
+              "W26: 4,096 B fallback Stock -> Roll 1 succeeded");
+        CHECK(g_cnt_sleep == 0u && g_host_data.dmm_fb_ok == fb0 + 1u && g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+              "W26: 4,096 B fallback succeeded on attempt 0 with 0 sleeps and 0 DMM leak");
+        dma_total_4k = g_cnt_dma_rd + g_cnt_dma_wr;
+        dma_reg_4k   = dma_total_4k - 6u; /* minus 6 DMAs for 2 CP live cache invalidations */
+        CHECK(dma_total_4k == 62u && dma_reg_4k == 56u && g_cnt_dma_wr == 16u && g_cnt_cache_inv == 16u,
+              "W26: 4,096 B baseline matches exact 62 total DMAs (56 region DMAs, 16 writes)");
+        u8 *cp_after_4k = (u8 *)malloc(SIM_CP_BYTES);
+        CHECK(cp_after_4k != NULL, "Allocated comparison buffer for 4K vs 61KB bit-exact check");
+        memcpy(cp_after_4k, g_cp_live, SIM_CP_BYTES);
+        g_forbid_bulk_dmm = 0;
+
+        /* Reset to exact same Stock baseline and run 61,440 B bulk mode! */
+        memcpy(g_cp_live, g_cp_snap, SIM_CP_BYTES);
+        g_host_data.cur_roll = 0u;
+        g_sim_fl23_gate = APPFW_FL23_GATE_STOCK;
+        u32 blk0 = g_host_data.dmm_bulk_ok;
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_host_data.err == FILM_ERR_OK,
+              "W26: 61,440 B bulk Stock -> Roll 1 succeeded");
+        CHECK(g_host_data.dmm_bulk_ok == blk0 + 1u && g_cnt_dmm_alloc_ok == 1u && g_cnt_dmm_free == 1u,
+              "W26: 61,440 B bulk mode allocated once, freed once (0 DMM leak)");
+        dma_total_bulk = g_cnt_dma_rd + g_cnt_dma_wr;
+        dma_reg_bulk   = dma_total_bulk - 6u;
+        CHECK(dma_total_bulk == 18u && dma_reg_bulk == 12u && g_cnt_dma_wr == 6u && g_cnt_cache_inv == 6u,
+              "W26: 61,440 B bulk mode executes exact 18 total DMAs (12 region DMAs, 6 writes)");
+        CHECK(dma_total_4k > 3u * dma_total_bulk && dma_reg_4k > 4u * dma_reg_bulk,
+              "W26: >3x total DMA reduction (62->18 = 3.44x) & >4x region DMA reduction (56->12 = 4.67x)!");
+        CHECK(memcmp(g_cp_live, cp_after_4k, SIM_CP_BYTES) == 0,
+              "W26: 61,440 B bulk mode produces 100.000% BIT-IDENTICAL 24 MB CP RAM vs 4,096 B mode!");
+        free(cp_after_4k);
+        /* Verify inter-table gap canaries completely untouched! */
+        for (u32 gi = 0u; gi < 0x500u; gi++) {
+            CHECK(g_cp_live[(0x01795bb0UL - SIM_CP_BASE) + gi] == 0x5cu,
+                  "W26: inter-table gap [0x01795bb0..0x017960af] 100% untouched");
+        }
+        /* Restore Stock via bulk mode and verify 100% bit-exact restore to pre-switch snapshot! */
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[0]) == 1u && (g_cnt_dma_rd + g_cnt_dma_wr) == 18u,
+              "W26: Bulk Stock restore takes 18 DMAs");
+        CHECK(memcmp(g_cp_live, g_cp_snap, SIM_CP_FW_SZ) == 0,
+              "W26: Bulk Stock restore is 100.000% bit-exact!");
+
+        /* 13c. Layer-1 4 KB DMA stub downgrade: dmm_alloc(61440) succeeds, >4 KB DMA refused -> auto-downgrade! */
+        g_forbid_bulk_dma = 1;
+        fb0 = g_host_data.dmm_fb_ok;
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[2]) == 1u && g_host_data.err == FILM_ERR_OK &&
+              g_host_data.dmm_fb_ok == fb0 + 1u && g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+              "W26: >4 KB DMA refusal cleanly downgrades to 4,096 B fallback with 0 DMM leak");
+        verify_live_matches_roll(2u);
+        g_forbid_bulk_dma = 0;
+
+        /* 13d. scope_dmm_yield handshake: active DMYL peer yields after 3x2ms sleeps; absent peer 0 sleeps;
+         *      DMM alloc exhaustion releases yield_req cleanly (0 refcount leak)! */
+        memset((void *)&g_sim_sdy, 0, sizeof(g_sim_sdy));
+        g_sim_sdy.magic    = SCOPE_DMM_YIELD_MAGIC;
+        g_sim_sdy.version  = SCOPE_DMM_YIELD_VERSION;
+        g_sim_sdy.dmm_held = 1u;
+        g_sdy_enabled          = 1;
+        g_sdy_release_at_sleep = 3u;
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_host_data.err == FILM_ERR_OK,
+              "W26: film_commit succeeded with active DMYL scope_osd peer");
+        CHECK(g_sdy_sleeps == 3u && g_sdy_seen_req_at_alloc == 1u && g_sdy_seen_held_at_alloc == 0u &&
+              g_sim_sdy.yield_req == 0u,
+              "W26: scope_dmm_yield waited 3x2ms until dmm_held==0, ran dmm_alloc with req=1/held=0, released to req=0!");
+
+        /* DMM alloc exhaustion MUST still release yield_req back to 0! */
+        g_sim_sdy.dmm_held     = 1u;
+        g_sdy_release_at_sleep = 1u;
+        reset_counters();
+        g_fail_dmm_times = 16u;
+        CHECK(film_commit(FILM_ALIASES[2]) == 0u && g_host_data.err == FILM_ERR_ALLOC &&
+              g_sim_sdy.yield_req == 0u && g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+              "W26: DMM alloc exhaustion cleanly releases scope_dmm_yield req back to 0 (0 leak)!");
+
+        /* Absent peer -> 0 yield sleeps */
+        g_sdy_enabled = 0;
+        reset_counters();
+        CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_sdy_sleeps == 0u && g_cnt_dmm_alloc_ok == g_cnt_dmm_free,
+              "W26: Absent scope_osd peer incurs 0 yield sleeps and 0 DMM leak");
+    }
+
     free(g_cp_ref);
     free(g_cp_live);
     free(g_cp_snap);
 
-    printf("test_film_rolls_v1: ALL %u ASSERTIONS PASSED (12 film stocks, 3x3 transitions, PID 0x402f live bounce, Log/PP/ST toasts, 0-DMM get, 92 fault-injection rollbacks, 100%% bit-exact Stock restore)!\n",
-           g_tests_passed);
+    printf("test_film_rolls_v1: ALL %u ASSERTIONS PASSED (12 film stocks, 61440B bulk DMM %u->%u total DMAs=%.2fx / %u->%u region DMAs=%.2fx, 4KB fallback, scope_dmm_yield, 100%% bit-exact rollback & Stock restore)!\n",
+           g_tests_passed, dma_total_4k, dma_total_bulk, (double)dma_total_4k / (double)dma_total_bulk,
+           dma_reg_4k, dma_reg_bulk, (double)dma_reg_4k / (double)dma_reg_bulk);
     return 0;
 }

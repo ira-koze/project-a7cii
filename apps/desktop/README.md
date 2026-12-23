@@ -1,12 +1,12 @@
-# Sony a7C II Desktop Loader (Windows & macOS)
+# Sony a7C II Desktop Loader (`v26.0` · Windows, macOS & Linux)
 
 A dark-themed, zero-extra-UI-dependency desktop GUI wrapping [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) using Python's standard-library `tkinter`/`ttk`.
 
-## Features
+## Features (`v26.0` Parity)
 
-- **All 9 Verified Suite Modes:** `multi` (Live In-Camera 6-Mode `Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1` Switcher with native 4K Pro Bitrate + 5.7K/6.9K 300M/190M + stock 16M HEVC Proxy, featured default), `4k` (Auto-Safe Dual-Res), `5.7k`, `6.9k`, `6.1k` (PAL), `6.5k` (PAL), `5.7k-4x3` (PAL), `menus-only`, and `shutter-only`.
-- **TV Standard & Codec Options:** `NTSC (24p)` / `PAL (25p)`, `--hevc25`, `--si-hevc`, `--legacy-4k`, plus strict 64-hex `--clear-result` support.
-- **Per-Module Toggles:** Enable or skip any individual module (`--no-dsq`, `--no-focusmap-og`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-play2560`, `--no-play57proxy`). `--no-dsq` (Universal EVF/LCD/HDMI De-Squeeze) and `--no-focusmap-og` (Focus Map 45/45 Open Gate Fix) apply in Open Gate modes and `menus-only`.
+- **All 9 Verified Suite Modes:** `multi` (Cinema Lab v26.0 Flagship 6-Mode `Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1` Switcher with Gate 2G v2 `--lab-ff60p-2f`, native 4K Pro Bitrate + 5.7K/6.9K 300M/190M + stock 16M HEVC Proxy, and Proven `911 ms` Wake-Heal — `50` steps ON / `49` with `--no-wake-heal` / `51` with `--tune-grain` / `52` with `--af-spot --no-wake-heal`), `4k`, `5.7k`, `6.9k`, `6.1k` (PAL), `6.5k` (PAL), `5.7k-4x3` (PAL), `menus-only` (`38` steps; `42` steps with Silicon Lab `--lab-og1080-hfr` / `--lab-gate3-pal50` / `--lab-scope120p` + Proxy Recording = Off warning), and `shutter-only` (`1` step).
+- **TV Standard, Wake-Heal & Lab/Codec Options:** `NTSC (24p/60p)` / `PAL (25p/50p)`, RAM-only CP Wake-Heal (`--no-wake-heal` opt-out), `--lab-ff60p-2f`, `--tune-grain`, `--af-spot`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`, `--hevc25`, `--hevc30`, `--pro-bitrate`, `--si-hevc`, `--legacy-4k`, plus strict 64-hex `--clear-result` support.
+- **All 34 Default-ON Per-Module Toggles:** Including Wave 21–26 modules (`--no-pixel-shift`, `--no-sd-unlock`, `--no-digital-slate`, `--no-lcd-cal`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-cinema-textures`, `--no-astro-macro`, `--no-film-fx-live`, `--no-play-cinema`), **Scopes v4.1** (3-IPC persistent DMM `scope_dmm_yield`), and **>3× faster 61 KB bulk Film Rolls switching**.
 - **Live USB Camera Detector:** Background-threaded detection distinguishing **`054C:0E8A` Mass Storage** vs **`054C:0336` Service Mode** across Windows PnP (`Win32_PnPEntity`), macOS `ioreg`, Linux sysfs, and `pyusb` fallback — with automatic serial number masking.
 - **Offline Selftest & Live Apply:** Run simulated dry-run verification (`--selftest`, zero USB touched) or live one-session apply (`--go`) with a non-blocking step progress bar, streaming monospace console, and Stop button.
 

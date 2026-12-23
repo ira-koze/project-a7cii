@@ -4,7 +4,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Mirrors tools/apply_a7cii_suite.py modes, options, and step ordering for
+ * Wave 26 (v26.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * 34 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
  * Zero proprietary Sony binaries or compiled .so payloads are bundled here;
@@ -23,13 +24,13 @@ enum class SuiteMode(
 ) {
     OG_MULTI(
         cliValue = "multi",
-        title = "6-Mode Open Gate Switcher (Recommended)",
+        title = "6-Mode Open Gate + Cinema Lab Flagship (Recommended)",
         raster = "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect = "Live Menu",
         palOnly = false,
         openGate = true,
-        summary = "Live MENU > Shooting > Image Quality/Rec > Open Gate 6-mode switcher (Off 16:9, 4K 3:2, 4K 2.4:1 3840x1600, 5.7K 3:2, 5.7K 2.4:1, 6.9K 2.4:1 @ 24p/25p; centered 1:1 2.4:1 crop; boots 4K 3:2; auto-safe 30/50/60/120p & S&Q). Natively includes 4K Pro Bitrate (200M L5.2 / 280M / 150M), 5.7K/6.9K 300M & 190M and stock 16M 10-bit HEVC L4.1 Proxy.",
-        playbackNote = "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (incl. XAVC S-I + 90-vsync 1.5s underflow grace) + automatic Proxy Playback Redirect v2 (Cave 2 cross-codec reopen + 720p 24p fix + zero-wedge No-Proxy recovery) & per-clip 2.4:1/3:2/16:9 aspect ratio for 5.7K & 6.9K.",
+        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, Live Film FX & Proven 911 ms Wake-Heal.",
+        playbackNote = "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K.",
     ),
     OG_4K(
         cliValue = "4k",
@@ -93,13 +94,13 @@ enum class SuiteMode(
     ),
     MENUS_ONLY(
         cliValue = "menus-only",
-        title = "Menus, Scopes & Sleepers Only",
+        title = "Menus, Scopes & Tools Only",
         raster = "Stock 16:9",
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Shutter Angle v22, Dual-CPU Cine EI v4, FX3 Pack v3, Big6, Main Control v2, Universal EVF/LCD/HDMI De-Squeeze, Focus Map Open Gate Fix, Full Open Gate/CinemaScope Shooting Markers & Grid Lines, Sleepers, Battery % Fix, Cinema Pro Gems, Frontier Pack, Live Hardware Scopes OSD, Film Rolls, XPan & Stills Film FX (stock 16:9).",
-        playbackNote = "100% stock video recording & playback (supports --pro-bitrate & --hevc25/--hevc30).",
+        summary = "Full Cinema Lab v26.0 UX, Scopes v4.1, Live Film FX, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Silicon Lab high-FPS modes (stock 16:9 base).",
+        playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
         cliValue = "shutter-only",
@@ -114,35 +115,51 @@ enum class SuiteMode(
 }
 
 enum class TvFamily(val label: String) {
-    NTSC("NTSC (24p)"),
-    PAL("PAL (25p)"),
+    NTSC("NTSC (24p/60p)"),
+    PAL("PAL (25p/50p)"),
 }
 
 enum class ModuleToggle(
     val key: String,
+    val cliFlag: String,
     val label: String,
     val openGateOnly: Boolean = false,
     val stepWeight: Int = 1,
 ) {
-    SHUTTER("shutter", "Shutter Angle v22"),
-    CINEEI("cineei", "Dual-CPU True Cine EI v4", stepWeight = 2),
-    FX3("fx3", "FX3 + Film Look Pack v3"),
-    BIG6("big6", "Big6 Home Screen v2"),
-    BIG6_PRO("big6_pro", "Big6 Pro UX"),
-    MAIN_CTRL("main_ctrl", "Main Control Cinema UX v2"),
-    DSQ("dsq", "Universal EVF/LCD/HDMI Anamorphic De-Squeeze (Off, 1.33x..2.0x, V)", stepWeight = 2),
-    FOCUSMAP_OG("focusmap_og", "Focus Map 45/45 Open Gate Fix"),
-    MARKERS_OG("markers_og", "Full Open Gate & CinemaScope Markers + Grid Lines"),
-    SLEEPERS("sleepers", "14 Non-Licensed Sleepers"),
-    BATTERY("battery", "3rd-Party Battery % Fix"),
-    CINEMA_PRO("cinema_pro", "Cinema Pro Gems Pack"),
-    FRONTIER("frontier", "Frontier Cinema Pack"),
-    SCOPES("scopes", "6-Mode Zero-Ghosting NEON Cinema Scopes OSD"),
-    FILM_ROLLS("film_rolls", "Film Rolls (Photochemical Engine v2, Photo==Movie)"),
-    XPAN("xpan", "XPan / Pano Crop (65:24 & 2.35:1) + 60 fps OSD Toasts", stepWeight = 2),
-    STILLS_FX("stills_fx", "Stills Film FX (Direct DCT Grain / NEON Halation / Double Exp)"),
-    PLAY2560("play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback", openGateOnly = true, stepWeight = 2),
-    PLAY57PROXY("play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", openGateOnly = true),
+    SHUTTER("shutter", "--no-shutter", "Shutter Angle v22"),
+    CINEEI("cineei", "--no-cineei", "Dual-CPU True Cine EI v4", stepWeight = 2),
+    FX3("fx3", "--no-fx3", "FX3 + Film Look Pack v3"),
+    BIG6("big6", "--no-big6", "Big6 Home Screen v2"),
+    BIG6_PRO("big6_pro", "--no-big6-pro", "Big6 Pro UX"),
+    MAIN_CTRL("main_ctrl", "--no-main-ctrl", "Main Control Cinema UX v2"),
+    DSQ("dsq", "--no-dsq", "Universal EVF/LCD/HDMI Anamorphic De-Squeeze (Off, 1.33x..2.0x, V)", stepWeight = 2),
+    FOCUSMAP_OG("focusmap_og", "--no-focusmap-og", "Focus Map 45/45 Open Gate Fix"),
+    MARKERS_OG("markers_og", "--no-markers-og", "Full Open Gate & CinemaScope Markers + Grid Lines"),
+    SLEEPERS("sleepers", "--no-sleepers", "14 Non-Licensed Sleepers"),
+    BATTERY("battery", "--no-battery", "3rd-Party Battery % Fix"),
+    CINEMA_PRO("cinema_pro", "--no-cinema-pro", "Cinema Pro Gems Pack"),
+    FRONTIER("frontier", "--no-frontier", "Frontier Cinema Pack"),
+    SCOPES("scopes", "--no-scopes", "11-Mode NEON Cinema Scopes v4.1 (3-IPC DMM scope_dmm_yield)"),
+    FRAME_GUIDES("frame_guides", "--no-frame-guides", "12 Dual-Aspect Frame Guides + 23 Composition Grids"),
+    MLUT_RAM("mlut_ram", "--no-mlut-ram", "20^3 Hardware 3D MLUTs + 16-Slot Volatile Pool"),
+    FOCUS_RACK("focus_rack", "--no-focus-rack", "Focus Rack A<->B + Hyperfocal Lock + AF Limiter A-B"),
+    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 'Cinema Lab' Top-Level Hub (24 Items)", stepWeight = 2),
+    FILM_RECIPES("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes"),
+    FILM_ROLLS("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3x Faster 61 KB Bulk)"),
+    XPAN("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", stepWeight = 2),
+    STILLS_FX("stills_fx", "--no-stills-fx", "Stills Film FX (Direct DCT Grain / NEON Halation / Double Exp)"),
+    PIXEL_SHIFT("pixel_shift", "--no-pixel-shift", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot)"),
+    SD_SPEED_UNLOCK("sd_speed_unlock", "--no-sd-unlock", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock"),
+    DIGITAL_SLATE("digital_slate", "--no-digital-slate", "Digital TC Slate + SD Speed Bench & Shutter-Close Guard"),
+    LCD_D65_CAL("lcd_d65_cal", "--no-lcd-cal", "Rear LCD D65 Studio & Warm Cinema Calibration"),
+    PRECAP_TIMESHIFT("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s-1.0s)"),
+    EVF_AUTO_DEBOUNCE("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", stepWeight = 2),
+    CINEMA_TEXTURES("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)"),
+    ASTRO_MACRO_LAB("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)"),
+    FILM_FX_LIVE("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)"),
+    PLAY2560("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", openGateOnly = true, stepWeight = 3),
+    PLAY57PROXY("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", openGateOnly = true, stepWeight = 2),
+    PLAY_CINEMA("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", openGateOnly = true, stepWeight = 0),
 }
 
 data class StepDescriptor(
@@ -168,10 +185,43 @@ data class SuitePlan(
     val siHevc: Boolean = false,
     val legacy4k: Boolean = false,
     val precap: Boolean = false,
+    val wakeHeal: Boolean = true,
+    val tuneGrain: Boolean = false,
+    val afSpot: Boolean = false,
+    val noFf60p: Boolean = false,
+    val highfpsScope: Boolean = false,
+    val labPal50Ff: Boolean = false,
+    val labFf60p2f: Boolean = false,
+    val labOg1080Hfr: Boolean = false,
+    val labGate3Pal50: Boolean = false,
+    val labScope120p: Boolean = false,
     val disabledModules: Set<ModuleToggle> = emptySet(),
 ) {
     fun effectiveFamily(): TvFamily =
         if (mode.palOnly || family == TvFamily.PAL) TvFamily.PAL else TvFamily.NTSC
+
+    fun hasStandaloneLab(): Boolean =
+        highfpsScope || labScope120p || labOg1080Hfr || labGate3Pal50
+
+    /** Returns NTSC or PAL when RAM-only CP Wake-Heal activates for this plan, else null. */
+    fun wakeHealFamily(): TvFamily? {
+        if (!wakeHeal) return null
+        if (
+            mode != SuiteMode.OG_MULTI ||
+            noFf60p ||
+            ModuleToggle.XPAN in disabledModules ||
+            ModuleToggle.DSQ in disabledModules ||
+            ModuleToggle.FOCUSMAP_OG in disabledModules ||
+            ModuleToggle.CINEEI in disabledModules
+        ) {
+            return null
+        }
+        val otherGate = labPal50Ff || hasStandaloneLab()
+        val eff = effectiveFamily()
+        if (eff == TvFamily.NTSC && labFf60p2f && !otherGate) return TvFamily.NTSC
+        if (eff == TvFamily.PAL && !labFf60p2f && !otherGate) return TvFamily.PAL
+        return null
+    }
 
     fun validate(): List<String> {
         val errors = mutableListOf<String>()
@@ -222,6 +272,53 @@ data class SuitePlan(
                     errors += "--precap requires --no-sleepers (precap_ui_c2_v1 and sleeper_pack_c2_v1 share appFw.so:ld 0x5a595f4)."
             }
         }
+        if (tuneGrain && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--tune-grain is not valid with Shutter Only mode."
+        }
+        if (afSpot) {
+            if (mode == SuiteMode.SHUTTER_ONLY) {
+                errors += "--af-spot is not valid with Shutter Only mode."
+            } else {
+                val whFam = wakeHealFamily()
+                if (whFam != null) {
+                    errors += "--af-spot is incompatible with ${whFam.name} Wake-Heal's 7-module pool; disable Wake-Heal (--no-wake-heal) first."
+                }
+            }
+        }
+        if (highfpsScope && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--highfps-scope requires Menus-Only mode."
+        }
+        if (labScope120p && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--lab-scope120p requires Menus-Only mode."
+        }
+        if (labOg1080Hfr && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--lab-og1080-hfr requires Menus-Only mode."
+        }
+        if (labGate3Pal50) {
+            if (mode != SuiteMode.MENUS_ONLY) {
+                errors += "--lab-gate3-pal50 requires Menus-Only mode with PAL."
+            }
+            if (effFamily != TvFamily.PAL) {
+                errors += "--lab-gate3-pal50 requires PAL (--pal)."
+            }
+        }
+        if (labPal50Ff) {
+            if (mode != SuiteMode.OG_MULTI) {
+                errors += "--lab-pal50-ff requires Multi mode with PAL."
+            } else if (effFamily != TvFamily.PAL) {
+                errors += "--lab-pal50-ff requires PAL (--pal)."
+            }
+        }
+        if (labFf60p2f && mode != SuiteMode.OG_MULTI && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--lab-ff60p-2f requires Multi or Menus-Only mode."
+        }
+        val activeLabCount = listOf(highfpsScope, labScope120p, labOg1080Hfr, labGate3Pal50, labPal50Ff, labFf60p2f).count { it }
+        if (activeLabCount > 1) {
+            errors += "Lab flags (--highfps-scope, --lab-scope120p, --lab-og1080-hfr, --lab-gate3-pal50, --lab-pal50-ff, --lab-ff60p-2f) are mutually exclusive."
+        }
+        if (noFf60p && (labFf60p2f || labPal50Ff)) {
+            errors += "--no-ff60p cannot be combined with --lab-ff60p-2f or --lab-pal50-ff."
+        }
         if (mode != SuiteMode.SHUTTER_ONLY) {
             if (ModuleToggle.BIG6 in disabledModules && ModuleToggle.BIG6_PRO !in disabledModules) {
                 errors += "--no-big6 requires --no-big6-pro (big6_pro_c2_v1 depends on big6_home_c2_v2)."
@@ -233,22 +330,75 @@ data class SuitePlan(
         return errors
     }
 
-    /** Non-fatal advisories mirroring apply_a7cii_suite.py WARNING lines (never block a run). */
+    /** Non-fatal advisories mirroring apply_a7cii_suite.py & Studio Hub warnings (never block a run). */
     fun warnings(): List<String> {
         if (mode == SuiteMode.SHUTTER_ONLY) return emptyList()
         val out = mutableListOf<String>()
         if (ModuleToggle.FX3 in disabledModules && ModuleToggle.FILM_ROLLS !in disabledModules) {
             out += "WARNING: --no-fx3 without --no-film-rolls: film rolls' FL2/FL3 slots are unreachable from the Creative Look menu (FL2/FL3 rows are unlocked by fx3_pack_c2_v3); the other 4 slots still work."
         }
+        if (labScope120p) {
+            out += "WARNING: Set Movie -> Proxy Recording = Off before selecting XAVC S HD 120p/100p."
+        }
+        if (labOg1080Hfr) {
+            out += "WARNING: Set Movie -> Proxy Recording = Off before recording 1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
+        }
+        if (labGate3Pal50) {
+            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
+        }
+        if (highfpsScope || labPal50Ff) {
+            out += "WARNING: Set Movie -> Proxy Recording = Off before recording high-FPS CinemaScope Lab modes."
+        }
         return out
     }
 
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v26.0 parity). */
+    fun toCliArgs(actionFlag: String = "--go"): List<String> {
+        val argv = mutableListOf("--mode", mode.cliValue)
+        if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
+        if (hevc25) argv += "--hevc25"
+        if (hevc30) argv += "--hevc30"
+        if (proBitrate) argv += "--pro-bitrate"
+        if (si) argv += "--si"
+        if (siHevc) argv += "--si-hevc"
+        if (legacy4k) argv += "--legacy-4k"
+        if (precap) argv += "--precap"
+        if (noFf60p && mode != SuiteMode.SHUTTER_ONLY) argv += "--no-ff60p"
+        if (highfpsScope) argv += "--highfps-scope"
+        if (labScope120p) argv += "--lab-scope120p"
+        if (labOg1080Hfr) argv += "--lab-og1080-hfr"
+        if (labGate3Pal50) argv += "--lab-gate3-pal50"
+        if (labPal50Ff) argv += "--lab-pal50-ff"
+        if (labFf60p2f) argv += "--lab-ff60p-2f"
+
+        if (mode != SuiteMode.SHUTTER_ONLY) {
+            val standalone = hasStandaloneLab()
+            for (mod in ModuleToggle.entries) {
+                if (mod.openGateOnly && !mode.openGate) {
+                    if (!(standalone && (mod == ModuleToggle.PLAY2560 || mod == ModuleToggle.PLAY_CINEMA))) {
+                        continue
+                    }
+                }
+                if (mod in disabledModules) {
+                    argv += mod.cliFlag
+                }
+            }
+            if (tuneGrain) argv += "--tune-grain"
+            if (afSpot) argv += "--af-spot"
+            if (!wakeHeal) argv += "--no-wake-heal"
+        }
+        if (actionFlag.isNotEmpty()) argv += actionFlag
+        return argv
+    }
+
     /**
-     * Produces the ordered one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v26.0 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
         val isPal = eff == TvFamily.PAL
+        val noPlayCinema = ModuleToggle.PLAY_CINEMA in disabledModules
+        val standaloneLab = hasStandaloneLab()
 
         if (mode == SuiteMode.SHUTTER_ONLY) {
             return listOf(SHUTTER_STEP)
@@ -266,15 +416,15 @@ data class SuitePlan(
                     }
                     steps += StepDescriptor(
                         16,
-                        if (isPal) "og_multi_cp_pal_c2_v1" else "og_multi_cp_c2_v1",
+                        if (isPal) "og_multi_cp_pal_w15_c2_v1" else "og_multi_cp_w15_c2_v1",
                         "level1617",
-                        "Unified 4-Mode Auto-Safe cpapp (${eff.name}): live Off/4K/5.7K/6.9K",
+                        "Unified 6-Mode Auto-Safe cpapp (${eff.name})",
                     )
                     steps += StepDescriptor(
                         19,
-                        if (isPal) "og_multi_file_pal_c2_v1" else "og_multi_file_c2_v1",
+                        if (isPal) "og_multi_file_pal_w15_c2_v1" else "og_multi_file_w15_c2_v1",
                         "level1920",
-                        "Unified 4-Mode Auto-Safe encoder + MP4 (${eff.name}): live Off/4K/5.7K/6.9K",
+                        "Unified 6-Mode Auto-Safe encoder + MP4 (${eff.name})",
                     )
                 }
                 SuiteMode.OG_4K -> {
@@ -392,16 +542,27 @@ data class SuitePlan(
             if (ModuleToggle.FOCUSMAP_OG !in disabledModules) {
                 steps += FOCUSMAP_OG_STEP
             }
+            when {
+                labPal50Ff -> steps += StepDescriptor(16, "pal50_ff241_lab_c2_v1", "level1617", "Gate 3 PAL 50p 95%-FF 2.40:1")
+                labFf60p2f -> steps += FF60P_2F_STEP
+                mode == SuiteMode.OG_MULTI && !noFf60p -> steps += FF60P_BASE_STEP
+            }
             if (ModuleToggle.MARKERS_OG !in disabledModules) {
                 steps += MARKERS_OG_STEP
             }
 
             if (ModuleToggle.PLAY2560 !in disabledModules) {
-                steps += StepDescriptor(19, "play2560_c2_v2", "level1920", "4K + 1080p 3:2 level_idc + libmpr playback")
-                steps += StepDescriptor(19, "avdec_og_c2_v2", "level1920", "Imola2 native 4K/1080p 3:2 decoder + 90-vsync underflow grace (VIPT)")
+                steps += PLAY2560_STEP
+                steps += AVDEC_OG_STEP
+                if (!noPlayCinema) {
+                    steps += AVCAM_ASPECT_COMPAT_STEP
+                }
             }
             if (ModuleToggle.PLAY57PROXY !in disabledModules) {
-                steps += StepDescriptor(19, "play57proxy_c2_v2", "level1920", ">4K Proxy Playback Redirect v2")
+                steps += PLAY57PROXY_STEP
+                if (!noPlayCinema) {
+                    steps += PLAY_CINEMA_COMPAT_STEP
+                }
             }
             if (mode == SuiteMode.OG_57K && siHevc) {
                 steps += StepDescriptor(19, "ogfilesih57p1_c2_v1", "level1920", "5.7K All-Intra HEVC 300M")
@@ -414,7 +575,6 @@ data class SuitePlan(
             if (proBitrate) {
                 steps += BITRATE_4K_PRO_STEP
             }
-            // Wave 10: dsqmenu_c2_v2 takes dsqmenu_c2_v1's slot (evffill_c2_v1 already inserted after lcdfill_c2_v2)
             if (ModuleToggle.DSQ !in disabledModules) {
                 steps += DSQMENU_STEP
             }
@@ -423,16 +583,44 @@ data class SuitePlan(
                     37,
                     if (isPal) "og_menu_pal_c2_v1" else "og_menu_c2_v1",
                     "level3638",
-                    "Live In-Camera 6-Mode Open Gate Switcher Menu (${eff.name}): Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1 + Stills Fn/Custom Key",
+                    "Live In-Camera 6-Mode Open Gate Switcher Menu (${eff.name})",
                 )
             }
         } else {
-            // menus-only: universal de-squeeze & Focus Map fix first (works in Stills + stock 16:9 Movie)
+            // menus-only
             if (ModuleToggle.DSQ !in disabledModules) {
                 steps += EVFFILL_STEP
             }
             if (ModuleToggle.FOCUSMAP_OG !in disabledModules) {
                 steps += FOCUSMAP_OG_STEP
+            }
+            when {
+                highfpsScope -> {
+                    steps += StepDescriptor(16, "highfps_scope_cp_c2_v1", "level1617", "Mode A S35 4K 2.40:1 @ 50p/60p cpapp")
+                    steps += StepDescriptor(19, "highfps_scope_file_c2_v1", "level1920", "Mode A S35 4K 2.40:1 @ 50p/60p Encoder")
+                }
+                labScope120p -> {
+                    steps += StepDescriptor(16, "scope120p_cp_c2_v1", "level1617", "Lab R&D Non-Licensed FF 2.40:1 @ 120p/100p cpapp")
+                    steps += StepDescriptor(19, "scope120p_file_c2_v1", "level1920", "Lab R&D Non-Licensed 2.40:1 @ 120p/100p Encoder")
+                }
+                labOg1080Hfr -> {
+                    steps += StepDescriptor(16, "og1080_hfr_cp_c2_v1", "level1617", "1080p 3:2 Open Gate @ 50/59.94/100p PAL cpapp")
+                    steps += StepDescriptor(19, "og1080_hfr_file_c2_v1", "level1920", "1080p 3:2 Open Gate HFR Encoder")
+                }
+                labGate3Pal50 -> {
+                    steps += StepDescriptor(16, "gate3_pal50_12b_cp_c2_v1", "level1617", "Gate 3 Mode B PAL 50p 12-Bit 2.40:1 cpapp")
+                    steps += StepDescriptor(19, "gate3_pal50_12b_file_c2_v1", "level1920", "Gate 3 Mode B PAL 50p 3840x1600 Encoder")
+                }
+                labFf60p2f -> steps += FF60P_2F_STEP
+                !noFf60p -> steps += FF60P_BASE_STEP
+            }
+            if (standaloneLab && ModuleToggle.PLAY2560 !in disabledModules) {
+                steps += PLAY2560_STEP
+                steps += AVDEC_OG_STEP
+                if (!noPlayCinema) {
+                    steps += AVCAM_ASPECT_COMPAT_STEP
+                    steps += PLAY_CINEMA_COMPAT_STEP
+                }
             }
             if (ModuleToggle.MARKERS_OG !in disabledModules) {
                 steps += MARKERS_OG_STEP
@@ -442,81 +630,128 @@ data class SuitePlan(
             }
         }
 
-        if (ModuleToggle.SHUTTER !in disabledModules) {
-            steps += SHUTTER_STEP
-        }
-        if (ModuleToggle.FX3 !in disabledModules) {
-            steps += StepDescriptor(19, "fx3_pack_c2_v3", "level1920", "FX3 + Film Look Pack v3")
-        }
-        if (ModuleToggle.BIG6 !in disabledModules) {
-            steps += StepDescriptor(19, "big6_home_c2_v2", "level1920", "Big6 Home Screen v2")
-        }
+        // Core ergonomics (11 steps)
+        if (ModuleToggle.SHUTTER !in disabledModules) steps += SHUTTER_STEP
+        if (ModuleToggle.FX3 !in disabledModules) steps += StepDescriptor(19, "fx3_pack_c2_v3", "level1920", "FX3 + Film Look Pack v3")
+        if (ModuleToggle.BIG6 !in disabledModules) steps += StepDescriptor(19, "big6_home_c2_v2", "level1920", "Big6 Home Screen v2")
         if (ModuleToggle.CINEEI !in disabledModules) {
             steps += StepDescriptor(16, "cineei_cp_c2_v1", "level1617", "Dual-CPU Cine EI (cpapp ISO 800/3200)")
             steps += StepDescriptor(19, "cineei_ui_c2_v4", "level1920", "Dual-CPU Cine EI v4 (appFw UI)")
         }
-        if (ModuleToggle.MAIN_CTRL !in disabledModules) {
-            steps += StepDescriptor(19, "main_control_c2_v2", "level1920", "Main Control Cinema UX v2 + Big6 Touch")
-        }
-        if (ModuleToggle.SLEEPERS !in disabledModules) {
-            steps += StepDescriptor(19, "sleeper_pack_c2_v1", "level1920", "14 Non-Licensed Sleepers Pack")
-        }
-        if (ModuleToggle.BATTERY !in disabledModules) {
-            steps += StepDescriptor(19, "battery_ui_c2_v1", "level1920", "3rd-Party Battery % UI Fix")
-        }
-        if (ModuleToggle.BIG6_PRO !in disabledModules) {
-            steps += StepDescriptor(19, "big6_pro_c2_v1", "level1920", "Big6 Pro UX + Cinema Fn/Keys")
-        }
-        if (ModuleToggle.CINEMA_PRO !in disabledModules) {
-            steps += StepDescriptor(19, "cinema_pro_pack_c2_v1", "level1920", "Cinema Pro Gems Pack (11 unlocks)")
-        }
-        if (ModuleToggle.FRONTIER !in disabledModules) {
-            steps += StepDescriptor(19, "frontier_cinema_c2_v1", "level1920", "Frontier Cinema Pack (Bright Mon Mag, S1/S2 Hold, Audio Level, 20s)")
-        }
-        // Match apply_a7cii_suite.py menus-only ordering (hevc25/hevc30 + pro-bitrate after frontier, then scope_osd, then the Wave 10 stills trio)
+        if (ModuleToggle.MAIN_CTRL !in disabledModules) steps += StepDescriptor(19, "main_control_c2_v2", "level1920", "Main Control Cinema UX v2 + Big6 Touch")
+        if (ModuleToggle.SLEEPERS !in disabledModules) steps += StepDescriptor(19, "sleeper_pack_c2_v1", "level1920", "14 Non-Licensed Sleepers Pack")
+        if (ModuleToggle.BATTERY !in disabledModules) steps += StepDescriptor(19, "battery_ui_c2_v1", "level1920", "3rd-Party Battery % UI Fix")
+        if (ModuleToggle.BIG6_PRO !in disabledModules) steps += StepDescriptor(19, "big6_pro_c2_v1", "level1920", "Big6 Pro UX + Cinema Fn/Keys")
+        if (ModuleToggle.CINEMA_PRO !in disabledModules) steps += StepDescriptor(19, "cinema_pro_pack_c2_v1", "level1920", "Cinema Pro Gems Pack (11 unlocks)")
+        if (ModuleToggle.FRONTIER !in disabledModules) steps += StepDescriptor(19, "frontier_cinema_c2_v1", "level1920", "Frontier Cinema Pack")
+
         if (!mode.openGate) {
-            if (hevc25) {
-                steps += HEVC25_STEP
-            } else if (hevc30) {
-                steps += HEVC30_STEP
-            }
-            if (proBitrate) {
-                steps += BITRATE_4K_PRO_STEP
-            }
+            if (hevc25) steps += HEVC25_STEP else if (hevc30) steps += HEVC30_STEP
+            if (proBitrate) steps += BITRATE_4K_PRO_STEP
         }
         if (precap) {
             steps += StepDescriptor(16, "precap_cp_c2_v1", "level1617", "Experimental Pre-Capture (cpapp RAM)")
             steps += StepDescriptor(19, "precap_ui_c2_v1", "level1920", "Experimental Pre-Capture (appFw UI)")
         }
+
+        // Wave 26 Cinema Lab tail (exact apply_a7cii_suite.py order)
+        if (ModuleToggle.MLUT_RAM !in disabledModules) {
+            steps += StepDescriptor(37, "mlut_ram_c2_v1", "level3638", "20^3 Hardware 3D MLUTs + 16-Slot Volatile Pool")
+        }
+        if (ModuleToggle.FOCUS_RACK !in disabledModules) {
+            steps += StepDescriptor(37, "focus_rack_c2_v1", "level3638", "Focus Rack A<->B + Hyperfocal Lock + AF Limiter A-B")
+        }
+        if (ModuleToggle.FRAME_GUIDES !in disabledModules) {
+            steps += StepDescriptor(37, "frame_guides_c2_v1", "level3638", "12 Dual-Aspect Frame Guides + 23 Composition Grids")
+        }
         if (ModuleToggle.SCOPES !in disabledModules) {
             steps += SCOPE_OSD_STEP
         }
-        // Wave 10 stills trio always comes LAST (after scope_osd) in every mode
-        if (ModuleToggle.FILM_ROLLS !in disabledModules) {
-            steps += StepDescriptor(37, "film_rolls_c2_v1", "level3638", "Film Rolls (Creative Look slots)")
-        }
         if (ModuleToggle.XPAN !in disabledModules) {
-            steps += StepDescriptor(16, "xpan_cp_c2_v1", "level1617", "XPan 65:24 (cpapp)")
-            steps += StepDescriptor(37, "xpan_stills_c2_v1", "level3638", "XPan 65:24 Stills (appFw)")
+            steps += StepDescriptor(16, "xpan_cp_c2_v1", "level1617", "XPAN 65:24 & 2.35:1 Pano Crop (cpapp)")
+            when (wakeHealFamily()) {
+                TvFamily.NTSC -> steps += StepDescriptor(37, "cp_wake_heal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (NTSC Gate 2G, 911 ms)")
+                TvFamily.PAL -> steps += StepDescriptor(37, "cp_wake_heal_pal_c2_v1", "level3638", "Proven No-Battery-Pull CP Wake-Heal (PAL Gate 1)")
+                null -> Unit
+            }
+            steps += StepDescriptor(37, "xpan_stills_c2_v1", "level3638", "XPAN Pano Menu + Cinema Telemetry Pro HUD")
+        }
+        if (ModuleToggle.FILM_ROLLS !in disabledModules) {
+            steps += StepDescriptor(37, "film_rolls_c2_v1", "level3638", "12 Live Photochemical Film Rolls (>3x Faster 61 KB Bulk Switching)")
         }
         if (ModuleToggle.STILLS_FX !in disabledModules) {
-            steps += StepDescriptor(37, "stills_fx_c2_v1", "level3638", "Stills Film FX (35mm Grain / Double Exposure / Anamorphic JPEG)")
+            steps += StepDescriptor(37, "stills_fx_c2_v1", "level3638", "Direct-DCT 35mm Grain, NEON Halation & 33 MP Double Exposure")
+        }
+        if (ModuleToggle.PIXEL_SHIFT !in disabledModules) {
+            steps += StepDescriptor(37, "pixel_shift_c2_v1", "level3638", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot, MID 0x130)")
+        }
+        if (!noFf60p && !standaloneLab && (mode == SuiteMode.OG_MULTI || mode == SuiteMode.MENUS_ONLY || labFf60p2f || labPal50Ff)) {
+            steps += StepDescriptor(37, "ff60p_menu_c2_v1", "level3638", "Live In-Camera FF 4K 60p Switcher")
+        }
+        if (ModuleToggle.SD_SPEED_UNLOCK !in disabledModules) {
+            steps += StepDescriptor(19, "sd_speed_unlock_c2_v1", "level1920", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock")
+        }
+        if (ModuleToggle.DIGITAL_SLATE !in disabledModules) {
+            steps += StepDescriptor(37, "digital_slate_c2_v1", "level3638", "Digital TC Slate + SD Speed Bench & Shutter-Close Guard (Slot #16)")
+        }
+        if (ModuleToggle.LCD_D65_CAL !in disabledModules) {
+            steps += StepDescriptor(37, "lcd_d65_cal_c2_v1", "level3638", "Rear LCD D65 Studio & Warm Cinema Calibration (Slot #17)")
+        }
+        if (ModuleToggle.PRECAP_TIMESHIFT !in disabledModules && !precap) {
+            steps += StepDescriptor(37, "precap_timeshift_c2_v1", "level3638", "Native CP Pre-Capture Timeshift 0.3s..1.0s (Slot #18)")
+        }
+        if (ModuleToggle.EVF_AUTO_DEBOUNCE !in disabledModules) {
+            steps += StepDescriptor(19, "evf_auto_debounce_cave_c2_v1", "level1920", "EVF Anti-Chest Debounce AP RX Cave")
+            steps += StepDescriptor(37, "evf_auto_debounce_c2_v1", "level3638", "EVF Anti-Chest Debounce + LCD-Only Lock Menu (Slot #19)")
+        }
+        if (afSpot) {
+            steps += StepDescriptor(16, "af_spot_custom_cp_c2_v1", "level1617", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks")
+            steps += StepDescriptor(19, "af_spot_custom_reticle_c2_v1", "level1920", "Opt-In Custom Spot AF Reticle AP RX Cave")
+            steps += StepDescriptor(37, "af_spot_custom_c2_v1", "level3638", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars Menu (Slot #20)")
+        }
+        if (ModuleToggle.CINEMA_TEXTURES !in disabledModules) {
+            steps += StepDescriptor(37, "cinema_textures_c2_v1", "level3638", "ARRI-Style Optical Cinema Textures (Slot #21)")
+        }
+        if (ModuleToggle.ASTRO_MACRO_LAB !in disabledModules) {
+            steps += StepDescriptor(37, "astro_macro_lab_c2_v1", "level3638", "Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + Star HFR, Slot #22)")
+        }
+        if (ModuleToggle.FILM_FX_LIVE !in disabledModules) {
+            steps += StepDescriptor(37, "film_fx_live_c2_v1", "level3638", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)")
+        }
+        if (tuneGrain) {
+            steps += StepDescriptor(19, "imola_tune_grain_c2_v1", "level1920", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6)")
+        }
+        if (ModuleToggle.CINEMA_LAB !in disabledModules) {
+            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 'Cinema Lab' Hub Static Tables (24 Items)")
+            steps += StepDescriptor(37, "cinema_lab_label_c2_v1", "level3638", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels")
+        }
+        if (ModuleToggle.FILM_RECIPES !in disabledModules) {
+            steps += StepDescriptor(37, "film_recipes_c2_v1", "level3638", "9 Atomic Fuji/Leica/Kodak Film Recipes")
         }
 
         return steps
     }
 
     companion object {
+        const val APP_VERSION = "26.0"
+
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")
         private val HEVC25_STEP = StepDescriptor(19, "hevc25_c2_v1", "level1920", "PAL 25p XAVC S 4K -> 10-bit 4:2:2 HEVC")
         private val HEVC30_STEP = StepDescriptor(19, "hevc25_c2_v1", "level1920", "NTSC 30p (29.97p) XAVC S 4K -> 10-bit 4:2:2 HEVC")
         private val BITRATE_4K_PRO_STEP = StepDescriptor(19, "bitrate_4k_pro_c2_v1", "level1920", "High-Bitrate 4K (200M/280M/150M)")
-        private val SCOPE_OSD_STEP = StepDescriptor(37, "scope_osd_c2_v1", "level3638", "6-Mode Zero-Ghosting Cinema Scopes OSD (Off / Waveform / Vectorscope / Histogram / False Color / IRE Spectrum + Legend Bar)")
+        private val SCOPE_OSD_STEP = StepDescriptor(37, "scope_osd_c2_v1", "level3638", "11-Mode NEON Cinema Scopes v4.1 (3-IPC persistent DMM scope_dmm_yield, EL Zone + Astro + Auto-ETTR)")
         private val EVFFILL_STEP = StepDescriptor(16, "evffill_c2_v1", "level1617", "Universal EVF/LCD/HDMI De-Squeeze scaler (cpapp)")
         private val FOCUSMAP_OG_STEP = StepDescriptor(16, "focusmap_og_c2_v1", "level1617", "Sony Native Focus Map 45/45 Open Gate Fix (cpapp 0x00a45344)")
-        private val MARKERS_OG_STEP = StepDescriptor(19, "markers_og_c2_v1", "level1920", "Full Open Gate 3:2 & CinemaScope 2.4:1 Sony Shooting Markers & free Grid Lines 1..4 (appFw.so RX cave, 0 paid licenses)")
+        private val MARKERS_OG_STEP = StepDescriptor(19, "markers_og_c2_v1", "level1920", "Full Open Gate 3:2 & CinemaScope 2.4:1 Sony Shooting Markers & free Grid Lines 1..4")
         private val DSQMENU_STEP = StepDescriptor(37, "dsqmenu_c2_v2", "level3638", "Universal Anamorphic De-Squeeze menu (Off, 1.33x..2.0x, V)")
+        private val FF60P_2F_STEP = StepDescriptor(16, "ff60p_2f_8lane_c2_v1", "level1617", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
+        private val FF60P_BASE_STEP = StepDescriptor(16, "ff60p_base_c2_v1", "level1617", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
+        private val PLAY2560_STEP = StepDescriptor(19, "play2560_c2_v2", "level1920", "All-OG 4K/5.7K/6.9K + 1080p playback gates")
+        private val AVDEC_OG_STEP = StepDescriptor(19, "avdec_og_c2_v2", "level1920", "Imola2 native playback + 90-vsync underflow grace (VIPT)")
+        private val AVCAM_ASPECT_COMPAT_STEP = StepDescriptor(19, "avcam_aspect_compat_c2_v1", "level1920", "av-cam Cinema Aspect Compat (VIPT)")
+        private val PLAY57PROXY_STEP = StepDescriptor(19, "play57proxy_c2_v2", "level1920", ">4K Proxy Playback Redirect v2")
+        private val PLAY_CINEMA_COMPAT_STEP = StepDescriptor(19, "play_cinema_compat_c2_v1", "level1920", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
     }
 }
 
