@@ -262,4 +262,35 @@ static u32  fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_
                              u32 meas_lens_id, u32 read_err, u32 cancel_or_shutdown,
                              u32 dt_ms, struct fr_cmd *out_cmd);
 
+/* =========================================================================
+ * Wave 25: Universal In-Body Software AF Focus Range Limiter [pos_A .. pos_B]
+ * ========================================================================= */
+#define FR_LIM_HYST_TICKS       2u    /* +/- 2 ticks hysteresis band outside [pos_lo, pos_hi] */
+#define FR_LIM_COOLDOWN_TICKS   3u    /* 60 ms cooldown after PID 0x4175 clamp to avoid IPC spam */
+#define FR_LIM_RING_PAUSE_TICKS 25u   /* 500 ms yield when operator manually twists focus ring */
+
+#define FR_LIM_ACT_INSIDE       0u    /* Focus inside [lo-2..hi+2] -> 0 IPC */
+#define FR_LIM_ACT_CLAMP        1u    /* Focus exited zone -> clamp back via PID 0x4175(cmd=0) */
+#define FR_LIM_ACT_RING_PAUSE   2u    /* Manual MF mode or ring override detected -> yield */
+#define FR_LIM_ACT_NO_LENS      3u    /* Transient read error or manual/detached lens */
+#define FR_LIM_ACT_LENS_SWAP    4u    /* us_LensID changed -> auto-disarm limiter */
+
+struct fr_lim_ctrl {
+    u32 pos_lo;
+    u32 pos_hi;
+    u32 expected_lens_id;
+    u32 margin;
+    u32 cooldown;
+    u32 ring_pause;
+    u32 prev_pos;
+    u32 has_prev;
+    i32 last_clamp_dir;       /* +1 clamped toward lo, -1 clamped toward hi, 0 none */
+    u32 last_clamp_target;
+};
+
+static u16  fr_mm_to_dm_u16(u32 dist_mm);
+static void fr_lim_ctrl_init(struct fr_lim_ctrl *c, u32 pos_a, u32 pos_b, u32 lens_id);
+static u32  fr_lim_ctrl_step(struct fr_lim_ctrl *c, u32 meas_pos, u32 meas_lens_id,
+                             u32 read_err, u32 focus_mode, u32 *out_target);
+
 #endif /* FOCUS_RACK_CORE_H */

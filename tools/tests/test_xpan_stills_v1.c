@@ -187,6 +187,8 @@ static int g_mock_ettr_en      = 0;
 static struct w24_ettr_peer g_mock_ettr_peer;
 static int g_mock_slate_armed  = 0;
 static u32 g_mock_slate_paints = 0u;
+static int g_mock_astro_armed  = 0;
+static u32 g_mock_astro_paints = 0u;
 
 static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
@@ -197,6 +199,18 @@ static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, uns
     else           ((u32 *)dst_virt)[100u * rowpx + 100u] = 0xFFFFFFFFu;
     g_mock_slate_paints++;
     g_mock_slate_armed = 0; /* 1-frame optical flash! */
+    return 1u;
+}
+
+static unsigned int mock_astro_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                         unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (!dst_virt) return g_mock_astro_armed ? 1u : 0u;
+    if (!g_mock_astro_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    /* 650 nm pure red marker pixel for Star HFR / Bulb Stack HUD */
+    if (fmt == 1u) ((u16 *)dst_virt)[200u * rowpx + 200u] = 0xF00Fu;
+    else           ((u32 *)dst_virt)[200u * rowpx + 200u] = 0xFF0000FFu;
+    g_mock_astro_paints++;
     return 1u;
 }
 
@@ -213,6 +227,7 @@ int host_peer_ettr(struct w24_ettr_peer *out) {
     return 1;
 }
 slate_render_fn_t host_peer_slate(void) { return mock_slate_render_cb; }
+astro_render_fn_t host_peer_astro(void) { return mock_astro_render_cb; }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -2235,6 +2250,63 @@ int main(int argc, char **argv) {
                 /* Next frame clears slate card cleanly via 2-FB wipe */
                 CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_slate_card == 0u,
                       "W24 Digital Slate: cleans up after 1-frame optical flash!");
+
+                /* 16. WAVE 25 PEER HOOKS:
+                 *     (a) Universal Software AF Focus Range Limiter ([AF LIM 1.2M-3.8M] in Zone D3 + AF LIM in Zone A)
+                 *     (b) Astro & Macro Lab 650nm Star HFR / Stack HUD OffBitmap peer dispatch (0 B cave!) */
+                memset(&g_mock_hyp_peer, 0, sizeof(g_mock_hyp_peer));
+                g_mock_hyp_peer.magic = W24_HYPF_MAGIC; g_mock_hyp_peer.version = W24_HYPF_VERSION;
+                g_mock_hyp_peer.seq = 12u; g_mock_hyp_peer.locked = 0u;
+                g_mock_hyp_peer.lim_active = 1u; g_mock_hyp_peer.lim_lo_dm = 12u; g_mock_hyp_peer.lim_hi_dm = 38u;
+                g_mock_hyp_en = 1;
+                CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                                0u, 0u, 0u, 0u, &g_mock_hyp_peer, NULL, NULL, p3, &a3) != 0u &&
+                      strstr(p3, "AF LIM") != NULL && a3 == XPAN_ACCENT_TEAL,
+                      "W25 Pill v3: surfaces AF LIM in TEAL accent when focus_rack lim_active==1!");
+                /* Even in HUD=Active Mods (0) with no DoF optics, lim_active==1 auto-surfaces Zone D3! */
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                g_host_data.had_telem_pro = 0u;
+                u32 d3_lim0 = g_host_data.telem_pro_draws;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_telem_pro == 1u &&
+                      g_host_data.telem_pro_draws == d3_lim0 + 1u,
+                      "W25 Zone D3: AF Limiter [AF LIM 1.2M-3.8M] auto-surfaces Zone D3 in Active Mods mode!");
+                u32 lim_d3_px = 0u, lim_d3_leak = 0u;
+                for (u32 y = 80u; y < 360u; y++) {
+                    for (u32 x = 0u; x < 640u; x++) {
+                        if (g_fb16[0][y * 640u + x] != 0u) {
+                            if (x >= 56u && x <= 583u && y >= 82u && y <= 117u) lim_d3_px++;
+                            else lim_d3_leak++;
+                        }
+                    }
+                }
+                CHECK(lim_d3_px > 10000u && lim_d3_leak == 0u,
+                      "W25 Zone D3: AF Limiter badge stays 100% inside [56..583, 82..117]!");
+                /* Unencoded bounds (0/0 -> [AF LIM]) & INF bound (12/0xFFFF -> [AF LIM 1.2M-INF]) also paint cleanly */
+                g_mock_hyp_peer.lim_lo_dm = 0u; g_mock_hyp_peer.lim_hi_dm = 0u; g_mock_hyp_peer.seq = 13u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_telem_pro == 1u,
+                      "W25 Zone D3: unencoded [AF LIM] renders cleanly");
+                g_mock_hyp_peer.lim_lo_dm = 12u; g_mock_hyp_peer.lim_hi_dm = 0xFFFFu; g_mock_hyp_peer.seq = 14u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_telem_pro == 1u,
+                      "W25 Zone D3: [AF LIM 1.2M-INF] renders cleanly");
+                g_mock_hyp_en = 0;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_telem_pro == 0u,
+                      "W25 Zone D3: turning AF Limiter OFF clears Zone D3 cleanly");
+
+                /* 16b. Astro & Macro Lab 650nm HFR / Bulb Stack peer OffBitmap dispatch (0 B cave!) */
+                g_mock_astro_armed = 1; g_mock_astro_paints = 0u;
+                g_host_data.had_astro_hud = 0u; g_host_data.astro_draws = 0u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_mock_astro_paints == 1u &&
+                      g_host_data.had_astro_hud == 1u && g_host_data.astro_draws == 1u &&
+                      g_fb16[0][200u * 640u + 200u] == 0xF00Fu,
+                      "W25 Astro Peer Hook: dispatches 650nm HFR/Stack HUD directly to OffBitmap!");
+                /* Turn off Astro HUD -> triggers clean 2-FB wipe and clears had_astro_hud! */
+                g_mock_astro_armed = 0;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_astro_hud == 0u &&
+                      g_mock_astro_paints == 1u,
+                      "W25 Astro Peer Hook: turning off clears had_astro_hud cleanly via 2-FB wipe!");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.clear_ticks == 0u,
+                      "W25 Astro Peer Hook: 2-FB wipe finishes with 0 residual ticks!");
             }
         }
     }

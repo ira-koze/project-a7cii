@@ -371,15 +371,17 @@ int main(void) {
     CHECK(cpapp_ei_lut_offset_q8(iso_step_to_wire(fixed_l.iso_step), 0x14u) == 0, "800@800 = 0 EV");
     CHECK(cpapp_ei_lut_offset_q8(iso_step_to_wire(fixed_h.iso_step), 0x1au) == 0, "3200@3200 = 0 EV");
 
-    /* 9. Cine EI Focus Peaking Mad-Grain Fix (Wave 12 polarity-proven fix @ vdf_set_peaking 0x34e8118):
+    /* 9. Cine EI Focus Peaking Noise-Coring Fix (Wave 25 [P3-01] @ vdf_set_peaking 0x34e8118):
      *    PROVEN from appFw 0x59f9e90 + string_english*.uxc + 0x34e7f14..0x34e807c:
      *      UI 0=High -> wire_level=2 (most sensitive/grainy), UI 1=Mid -> wire_level=1, UI 2=Low -> wire_level=0 (least grain!).
      *      mag_key 0x00/0x0a = 1.0x (hw_val 0..2), 0x14 = 2.0x (3..5), 0x28 = 4.0x (6..8), 0x50 = 8.0x (9..11, soft-edge boost!).
      *    - Still mode, Log Off, Flex ISO, Peaking Off, or wire_level==0 (Low): 100% pass-through.
      *    - Movie Cine EI / Quick:
-     *        * NEVER boosts mag_key (preserves orig_mag_key so 1x stays in hw_val 0..1, NEVER zoomed 6..11!).
-     *        * Base 800 at EI<=800: steps wire_level DOWN by 1 (High 2->Mid 1, Mid 1->Low 0, Low 0->Low 0).
-     *        * High Base 3200 (base_idx>=13) OR any EI push (ei_idx > base_idx): forces wire_level=0 (Low, least grain!). */
+     *        * NEVER boosts mag_key (preserves orig_mag_key so 1x stays in hw_val 0..2, NEVER zoomed 6..11!).
+     *        * Clean Low Base 800 (base_idx == 7 && ei_idx <= 7, native 800 or pulled 200/400/640):
+     *          keeps FULL-STRENGTH peaking (wire_level == orig_wire_level)!
+     *        * High Base 3200 (base_idx >= 13) OR pushed EI (ei_idx > base_idx):
+     *          steps wire_level DOWN by 1 (High 2->Mid 1, Mid 1->Low 0). */
     static const uint8_t orig_mags[3] = { 0x00u, 0x0au, 0x28u };
     for (uint8_t disp = 0; disp <= 1; disp++) {
         for (uint8_t lvl = 0; lvl <= 2; lvl++) {
@@ -401,14 +403,19 @@ int main(void) {
                                 } else {
                                     uint32_t b_idx = (ls == 2u) ? ((eq >= 13u) ? 13u : 7u) : (bi ? 13u : 7u);
                                     uint32_t e_idx = (ls == 2u) ? eq : (bi ? eh : el);
-                                    uint8_t want_lvl = (b_idx >= 13u || e_idx > b_idx) ? 0u : (uint8_t)(lvl - 1u);
-                                    CHECK(pr.wire_level == want_lvl && pr.wire_level < lvl && pr.wire_level <= 1u,
+                                    uint8_t want_lvl = (b_idx >= 13u || e_idx > b_idx) ? (uint8_t)(lvl - 1u) : lvl;
+                                    CHECK(pr.wire_level == want_lvl,
                                           "Peaking CineEI ls=%u bi=%u e=%u b=%u lvl=%u mag=0x%x -> (lvl=%u,mag=0x%x) want %u",
                                           ls, bi, e_idx, b_idx, lvl, omag, pr.wire_level, pr.mag_key, want_lvl);
-                                    /* Verify resulting 1x hw_val stays strictly in {0 (Low), 1 (Mid)} — NEVER High(2) or zoomed(6..11)! */
+                                    if (b_idx == 7u && e_idx <= 7u) {
+                                        CHECK(pr.wire_level == lvl, "P3-01: Clean Low Base 800 / pulled EI must keep full peaking!");
+                                    } else {
+                                        CHECK(pr.wire_level == (uint8_t)(lvl - 1u) && pr.wire_level <= 1u,
+                                              "P3-01: High Base 3200 / pushed EI must step down by 1!");
+                                    }
                                     if (omag == 0x00u || omag == 0x0au) {
                                         uint32_t hw_val = (uint32_t)pr.wire_level;
-                                        CHECK(hw_val <= 1u, "1x Cine EI hw_val=%u must be <= 1 (Low/Mid)", hw_val);
+                                        CHECK(hw_val <= 2u, "1x Cine EI hw_val=%u must stay <= 2 (never zoomed 6..11)", hw_val);
                                     }
                                 }
                             }
@@ -417,6 +424,25 @@ int main(void) {
                 }
             }
         }
+    }
+    /* Explicit P3-01 boundary spot checks: Low Base 800 pulled/native vs pushed vs High Base 3200 */
+    {
+        /* Manual Low Base 800 @ EI 400 (el=4) & EI 640 (el=6) & EI 800 (el=7): High(2) stays High(2), Mid(1) stays Mid(1) */
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 0u, 7u, 4u, 13u).wire_level == 2u, "P3-01 EI 400 High stays High");
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 0u, 7u, 6u, 13u).wire_level == 2u, "P3-01 EI 640 High stays High");
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 0u, 7u, 7u, 13u).wire_level == 2u, "P3-01 EI 800 High stays High");
+        CHECK(cineei_resolve_peaking_v4(1u, 1u, 0x00u, 1u, 3u, 0u, 7u, 7u, 13u).wire_level == 1u, "P3-01 EI 800 Mid stays Mid");
+        /* Manual Low Base 800 pushed to EI 1000 (el=8): High(2)->Mid(1), Mid(1)->Low(0) */
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 0u, 7u, 8u, 13u).wire_level == 1u, "P3-01 Low pushed EI 1000 High->Mid");
+        CHECK(cineei_resolve_peaking_v4(1u, 1u, 0x00u, 1u, 3u, 0u, 7u, 8u, 13u).wire_level == 0u, "P3-01 Low pushed EI 1000 Mid->Low");
+        /* Manual High Base 3200 @ EI 1600 (eh=10) & EI 3200 (eh=13) & EI 6400 (eh=16): High(2)->Mid(1), Mid(1)->Low(0) */
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 1u, 13u, 7u, 10u).wire_level == 1u, "P3-01 High Base 3200 pulled High->Mid");
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 3u, 1u, 13u, 7u, 13u).wire_level == 1u, "P3-01 High Base 3200 native High->Mid");
+        CHECK(cineei_resolve_peaking_v4(1u, 1u, 0x00u, 1u, 3u, 1u, 13u, 7u, 16u).wire_level == 0u, "P3-01 High Base 3200 pushed Mid->Low");
+        /* Cine EI Quick @ EI 800 (eq=7) keeps High(2); @ EI 1000 (eq=8) steps High(2)->Mid(1); @ EI 3200 (eq=13) steps High(2)->Mid(1) */
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 2u, 0u, 7u,  7u, 13u).wire_level == 2u, "P3-01 Quick EI 800 High stays High");
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 2u, 0u, 8u,  7u, 13u).wire_level == 1u, "P3-01 Quick EI 1000 High->Mid");
+        CHECK(cineei_resolve_peaking_v4(1u, 2u, 0x00u, 1u, 2u, 0u, 13u, 7u, 13u).wire_level == 1u, "P3-01 Quick EI 3200 High->Mid");
     }
 
     if (fails == 0) {

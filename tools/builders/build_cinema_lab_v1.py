@@ -88,6 +88,8 @@ CINEMA_LAB_CHILDREN = [
     ("Pre-Capture",         0x29A, 0x05AB8A90),  # Wave 24: Native CP Pre-Capture Timeshift (0.3s..1.0s S1/AF-ON)!
     ("EVF Debounce",        0x02B, 0x05AE9440),  # Wave 24: EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce + LCD-Only Lock!
     ("Spot AF Size",        0x43F, 0x05AC06D8),  # Wave 24: Opt-in Custom Spot AF Box XS/XL & Cinema Bars (auto-hides when en9==0)!
+    ("Cinema Textures",     0x454, 0x059C1C90),  # Wave 25: Track A Cinema Textures (en9==0, grp=1122, sid=0x0811, auto-hides on opt-out)!
+    ("Astro & Macro Lab",   0x057, 0x05AE7018),  # Wave 25: Track B Astro & Macro Lab (en9==0, grp=87, sid=0x0544, auto-hides on opt-out)!
 ]
 
 # Surface A: Top-level Menu Hub Tab 0 (My Menu) -> G01 "Cinema Lab"
@@ -765,9 +767,10 @@ def audit_all_collisions(mp_lm_g, mp_lm_w, mp_ld_g, mp_ld_w, pb_s0, pb_ds, pb_pt
     scanned = 0
     collisions = []
     scan_dirs = [HELPER, KIT_HELPER, HELPER_PP, KIT_PP]
-    for d in sorted(MOD_ROOT.glob("wave24_*")):
-        if d.is_dir():
-            scan_dirs.append(d)
+    for pat in ("wave24_*", "wave25_*"):
+        for d in sorted(MOD_ROOT.glob(pat)):
+            if d.is_dir():
+                scan_dirs.append(d)
     skip_names = {f"expected_mp_{MP_DESIGN}.h", f"expected_pb_{PB_DESIGN}.h"}
     for pdir in scan_dirs:
         if not pdir.is_dir():

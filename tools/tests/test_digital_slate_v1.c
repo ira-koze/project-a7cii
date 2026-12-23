@@ -10,10 +10,25 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #define MKDIR(p) _mkdir(p)
+static unsigned long long host_monotonic_ns(void) {
+    LARGE_INTEGER freq, cnt;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return (unsigned long long)(((double)cnt.QuadPart * 1000000000.0) / (double)freq.QuadPart);
+}
 #else
 #include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
 #define MKDIR(p) mkdir((p), 0755)
+static unsigned long long host_monotonic_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000000000ULL + (unsigned long long)ts.tv_nsec;
+}
 #endif
 
 static unsigned int g_checks = 0u;
@@ -42,12 +57,22 @@ static u32  g_mock_pp = 8u;
 static u32  g_mock_log = 1u;
 static u32  g_mock_apsc = 0u;
 static i32  g_mock_temp = 38;
+static i32  g_mock_board_temp = 41;
+static u32  g_mock_hours_m = 127u;
+static i32  g_mock_pitch_x10 = -25;
+static i32  g_mock_roll_x10 = 12;
 static int  g_mock_beep_ok = 1;
 static u32  g_beep_calls = 0u;
+static int  g_mock_pwroff_ok = 1;
+static u32  g_pwroff_calls = 0u;
+static u32  g_mock_ram_silent_pwroff = 1u;
+static u32  g_mock_ram_shut_pwroff = 1u;
+static u32  g_mock_4146_arg = 99u;
 static u32  g_toast_calls = 0u;
 static char g_last_toast[64];
 static char g_out_dir[256] = ".";
 static u32  g_worker_runs = 0u;
+static u32  g_bench_total_bytes = 1024u * 1024u; /* 1 MiB in host/QEMU test (4 x 256 KiB sequential chunks) */
 
 u32 slate_host_read_rec_status(void) { return g_mock_rec_status; }
 
@@ -67,6 +92,10 @@ void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scen
     out->log_shoot = g_mock_log;
     out->apsc = g_mock_apsc;
     out->temp_c = g_mock_temp;
+    out->board_c = g_mock_board_temp;
+    out->hours_m = g_mock_hours_m;
+    out->pitch_x10 = g_mock_pitch_x10;
+    out->roll_x10 = g_mock_roll_x10;
     sl_decode_smpte_tc(g_mock_tc[0], g_mock_tc[1], g_mock_tc[2], g_mock_tc[3], g_mock_rec_time_s,
                        &out->tc_hh, &out->tc_mm, &out->tc_ss, &out->tc_ff, &out->tc_drop);
     sl_sanitize_clip_stem(g_mock_clip, sizeof(g_mock_clip), roll, scene, take, out->clip_stem);
@@ -75,6 +104,16 @@ void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scen
 int slate_host_fire_beep(void) {
     g_beep_calls++;
     return g_mock_beep_ok;
+}
+
+int slate_host_arm_pwroff_shutter(void) {
+    g_pwroff_calls++;
+    if (!g_mock_pwroff_ok) return 0;
+    /* Mirror exact Ver. 2.01 volatile RAM writes & PID 0x4146 (in.shutter_pwroff=0 -> wire=1 ON!) */
+    g_mock_ram_silent_pwroff = 0u;
+    g_mock_ram_shut_pwroff   = 0u;
+    g_mock_4146_arg          = 0u;
+    return 1;
 }
 
 void slate_host_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
@@ -103,6 +142,61 @@ int slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_s
     return 1;
 }
 
+int slate_host_run_sd_bench(volatile struct slate_data *d) {
+    char path[SLATE_PATH_MAX];
+    (void)sl_format_bench_path(path, g_out_dir);
+    u8 *chunk = (u8 *)malloc(SLATE_BENCH_CHUNK_BYTES);
+    if (!chunk) return 0;
+    for (u32 i = 0u; i < SLATE_BENCH_CHUNK_BYTES; i++) {
+        chunk[i] = (u8)(((i * 131u) ^ (i >> 8u) ^ 0xA5u) & 0xFFu);
+    }
+
+    u64 t0 = host_monotonic_ns();
+    u64 written = 0ULL;
+    int ok = 1;
+#ifdef _WIN32
+    FILE *fp = fopen(path, "wb");
+    if (!fp) { free(chunk); return 0; }
+    while (written < (u64)g_bench_total_bytes) {
+        size_t nw = fwrite(chunk, 1, SLATE_BENCH_CHUNK_BYTES, fp);
+        if (nw != SLATE_BENCH_CHUNK_BYTES) { ok = 0; break; }
+        written += (u64)nw;
+    }
+    if (ok) fflush(fp);
+    fclose(fp);
+    (void)remove(path);
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { free(chunk); return 0; }
+    while (written < (u64)g_bench_total_bytes) {
+        u32 off = 0u;
+        while (off < SLATE_BENCH_CHUNK_BYTES) {
+            ssize_t nw = write(fd, chunk + off, SLATE_BENCH_CHUNK_BYTES - off);
+            if (nw <= 0) { ok = 0; break; }
+            off += (u32)nw;
+            written += (u64)nw;
+        }
+        if (!ok) break;
+    }
+    if (ok) (void)fsync(fd);
+    (void)close(fd);
+    (void)unlink(path);
+#endif
+    u64 t1 = host_monotonic_ns();
+    free(chunk);
+    if (!ok || written == 0ULL) return 0;
+
+    u64 dt_ns = (t1 > t0) ? (t1 - t0) : 1000000ULL;
+    u32 mb_s = 0u, mbps = 0u, accent = UX_ACCENT_TEAL;
+    sl_calc_bench_rates(written, dt_ns, &mb_s, &mbps);
+    d->bench_mb_s = mb_s;
+    d->bench_mbps = mbps;
+    char tbuf[48];
+    (void)sl_format_bench_toast(tbuf, mb_s, mbps, &accent);
+    slate_emit_toast(tbuf, accent, 3200u);
+    return 1;
+}
+
 int slate_host_spawn_worker(void) {
     g_worker_runs++;
     slate_io_worker_main(NULL);
@@ -123,8 +217,15 @@ static void reset_env(void) {
     g_mock_focal = 35u; g_mock_aper_x10 = 28u; g_mock_snum = 1u; g_mock_sden = 48u;
     g_mock_iso = 800u; g_mock_wb = 5600u; g_mock_pp = 8u; g_mock_log = 1u;
     g_mock_apsc = 0u; g_mock_temp = 38;
+    g_mock_board_temp = 41; g_mock_hours_m = 127u;
+    g_mock_pitch_x10 = -25; g_mock_roll_x10 = 12;
     g_mock_beep_ok = 1;
     g_beep_calls = 0u;
+    g_mock_pwroff_ok = 1;
+    g_pwroff_calls = 0u;
+    g_mock_ram_silent_pwroff = 1u;
+    g_mock_ram_shut_pwroff = 1u;
+    g_mock_4146_arg = 99u;
     g_toast_calls = 0u;
     g_last_toast[0] = '\0';
     g_worker_runs = 0u;
@@ -200,6 +301,11 @@ static void test_menu_clap_beep_json_and_card(void) {
     CHECK(nr == g_slate_host_data.last_json_bytes);
     CHECK(disk_json[0] == '{' && disk_json[nr - 2] == '}');
     CHECK(strstr(disk_json, "\"schema\": \"a7cii.slate.v1\"") != NULL);
+    {
+        const char bad_l[5] = { 0x68, 0x72, 0x6e, 0x74, 0 };
+        const char bad_u[5] = { 0x48, 0x52, 0x4e, 0x54, 0 };
+        CHECK(strstr(disk_json, bad_l) == NULL && strstr(disk_json, bad_u) == NULL);
+    }
     CHECK(strstr(disk_json, "\"clip\": \"C0042\"") != NULL);
     CHECK(strstr(disk_json, "\"tc\": \"01:12:34:08\"") != NULL);
     CHECK(strstr(disk_json, "\"shutter\": \"1/48\"") != NULL);
@@ -207,6 +313,11 @@ static void test_menu_clap_beep_json_and_card(void) {
     CHECK(strstr(disk_json, "\"aperture_x10\": 28") != NULL);
     CHECK(strstr(disk_json, "\"iso\": 800") != NULL);
     CHECK(strstr(disk_json, "\"wb_k\": 5600") != NULL);
+    CHECK(strstr(disk_json, "\"cmos_c\": 38") != NULL);
+    CHECK(strstr(disk_json, "\"board_c\": 41") != NULL);
+    CHECK(strstr(disk_json, "\"hours_m\": 127") != NULL);
+    CHECK(strstr(disk_json, "\"pitch_x10\": -25") != NULL);
+    CHECK(strstr(disk_json, "\"roll_x10\": 12") != NULL);
     CHECK(strstr(disk_json, "\"beep_sync\": true") != NULL);
     CHECK(strstr(disk_json, "\"crop\": \"FF\"") != NULL);
 
@@ -230,15 +341,12 @@ static void test_menu_clap_beep_json_and_card(void) {
     free(fb4444_a);
     free(fb4444_b);
 
-    /* Test Preview row + ABGR8888 (fmt == 0) 960x540 rendering */
-    slate_set(SLATE_ROW_PREVIEW);
-    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_PREVIEW]) == 1u);
-    CHECK(slate_get() == SLATE_ROW_PREVIEW);
-    CHECK(g_slate_host_data.card_frames == 12u);
+    /* Test ABGR8888 (fmt == 0) 960x540 clapboard rendering */
+    g_slate_host_data.card_frames = 1u;
     u32 *fb8888 = (u32 *)calloc(960u * 540u, sizeof(u32));
     CHECK(fb8888 != NULL);
     CHECK(slate_render_offbitmap(fb8888, 960u, 540u, 960u, 0u, 3u) == 1u);
-    CHECK(g_slate_host_data.card_frames == 11u);
+    CHECK(g_slate_host_data.card_frames == 0u);
     u32 nz = 0u;
     for (u32 i = 0u; i < 960u * 540u; i++) if (fb8888[i] != 0u) nz++;
     CHECK(nz > 100000u);
@@ -291,17 +399,75 @@ static void test_roll_scene_take_and_rec_autolog(void) {
     g_mock_rec_status = 0u; slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u);
     CHECK(g_slate_host_data.json_ok == 1u);
 
-    /* Manual Dump JSON Now + Reset R01 S01 */
+    /* Manual Dump JSON Now */
     slate_set(SLATE_ROW_DUMP_JSON); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_DUMP_JSON]) == 1u);
+    CHECK(slate_get() == SLATE_ROW_DUMP_JSON);
     CHECK(g_slate_host_data.json_ok == 2u);
-    slate_set(SLATE_ROW_RESET); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_RESET]) == 1u);
-    CHECK(slate_get() == SLATE_ROW_RESET);
+
+    /* Next Roll wraps 99 -> 1 cleanly */
+    g_slate_host_data.roll = SLATE_MAX_ROLL;
+    slate_set(SLATE_ROW_NEXT_ROLL); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_NEXT_ROLL]) == 1u);
     CHECK(g_slate_host_data.roll == 1u && g_slate_host_data.scene == 1u && g_slate_host_data.take == 1u);
 
     /* L38 shutdown gate: suppresses card renders & queues cleanly */
     g_slate_host_data.card_frames = 5u;
     g_slate_host_data.shutdown = 1u;
     CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+}
+
+static void test_wave25_sd_bench_and_pwroff_curtain(void) {
+    reset_env();
+    slate_avail();
+
+    /* 1. Pure integer bitrate calculator & tier classification */
+    {
+        u32 mb_s = 0u, mbps = 0u, acc = 99u;
+        char tb[48];
+        /* 8 MiB in 59,074,704 ns -> 142 MB/s, 1136 Mbps -> 5.7K 300M OK */
+        sl_calc_bench_rates(8388608ULL, 59074704ULL, &mb_s, &mbps);
+        CHECK(mb_s == 142u && mbps == 1136u);
+        sl_format_bench_toast(tb, mb_s, mbps, &acc);
+        CHECK(strcmp(tb, "SD 142MB/S (1136M) * 5.7K 300M OK") == 0 && acc == UX_ACCENT_TEAL);
+
+        /* 28 MB/s = 224 Mbps -> 4K PRO OK */
+        sl_format_bench_toast(tb, 28u, 224u, &acc);
+        CHECK(strcmp(tb, "SD 28MB/S (224M) * 4K PRO OK") == 0 && acc == UX_ACCENT_CYAN);
+
+        /* 18 MB/s = 144 Mbps -> 4K STD OK */
+        sl_format_bench_toast(tb, 18u, 144u, &acc);
+        CHECK(strcmp(tb, "SD 18MB/S (144M) * 4K STD OK") == 0 && acc == UX_ACCENT_GOLD);
+
+        /* 9 MB/s = 72 Mbps -> SLOW CARD */
+        sl_format_bench_toast(tb, 9u, 72u, &acc);
+        CHECK(strcmp(tb, "SD 9MB/S (72M) * SLOW CARD") == 0 && acc == UX_ACCENT_WARN);
+    }
+
+    /* 2. Row 6 (609: SD Speed Bench): real POSIX write + fsync + CLOCK_MONOTONIC + immediate unlink! */
+    slate_set(SLATE_ROW_SD_BENCH);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_SD_BENCH]) == 1u);
+    CHECK(slate_get() == SLATE_ROW_SD_BENCH);
+    CHECK(g_slate_host_data.bench_ok == 1u && g_slate_host_data.bench_fail == 0u);
+    CHECK(g_slate_host_data.bench_mb_s > 0u && g_slate_host_data.bench_mbps >= g_slate_host_data.bench_mb_s * 7u);
+    CHECK(strstr(g_last_toast, "SD ") != NULL && strstr(g_last_toast, "MB/S (") != NULL);
+
+    /* Confirm BENCH.TMP was IMMEDIATELY unlinked (0 bytes left on SD!) */
+    char bpath[SLATE_PATH_MAX];
+    sl_format_bench_path(bpath, g_out_dir);
+    FILE *chk = fopen(bpath, "rb");
+    CHECK(chk == NULL);
+
+    /* 3. Row 7 (610: PwrOff Curtain): volatile RAM writes + PID 0x4146 (arg=0 -> wire=1 ON) + toast! */
+    slate_set(SLATE_ROW_PWROFF_GUARD);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_PWROFF_GUARD]) == 1u);
+    CHECK(slate_get() == SLATE_ROW_PWROFF_GUARD);
+    CHECK(g_pwroff_calls == 1u && g_slate_host_data.pwroff_armed == 1u && g_slate_host_data.pwroff_ok == 1u);
+    CHECK(g_mock_ram_silent_pwroff == 0u && g_mock_ram_shut_pwroff == 0u && g_mock_4146_arg == 0u);
+    CHECK(strcmp(g_last_toast, "PWR-OFF SHUTTER * ARMED (RAM)") == 0);
+
+    /* IPC unavailable failure path handled cleanly without crash */
+    g_mock_pwroff_ok = 0;
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_PWROFF_GUARD]) == 1u);
+    CHECK(g_slate_host_data.pwroff_fail == 1u);
 }
 
 int main(int argc, char **argv) {
@@ -312,6 +478,7 @@ int main(int argc, char **argv) {
     test_tc_and_sanitization();
     test_menu_clap_beep_json_and_card();
     test_roll_scene_take_and_rec_autolog();
+    test_wave25_sd_bench_and_pwroff_curtain();
     printf("ALL %u HOST ASSERTIONS PASSED (test_digital_slate_v1)\n", g_checks);
     return 0;
 }

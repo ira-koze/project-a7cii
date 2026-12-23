@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "24.0"
+APP_VERSION = "25.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -417,7 +417,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="ergonomics",
         label="Dual-ISO 800 / 3200 True Cine EI v4",
         short_label="True Cine EI v4",
-        description="Dual-CPU Base Sensitivity 800/3200 HCG/LCG lock, Cine EI Quick & zero +7EV banding.",
+        description="Dual-CPU Base Sensitivity 800/3200 HCG/LCG lock, Cine EI Quick, full Focus Peaking at clean ISO 800 & zero +7EV banding.",
         hw_tag="AP + CP",
         ram_impact="+2 steps · ~16 KB",
         step_weight=2,
@@ -516,9 +516,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="Dedicated 'Cinema Lab' Top-Level Hub (21 Items)",
+        label="Dedicated 'Cinema Lab' Top-Level Hub (23 Items)",
         short_label="Cinema Lab Hub",
-        description="Unified Tab 0 Cinema Lab menu grouping all 21 live cinema, optics, slate, calibration & stills modules cleanly.",
+        description="Unified Tab 0 Cinema Lab menu grouping all 23 live cinema, optics, textures, astro/macro, slate & stills modules cleanly.",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~22 KB",
         step_weight=2,
@@ -527,9 +527,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="digital_slate",
         cli_flag="--no-digital-slate",
         category="ergonomics",
-        label="Digital TC Slate + Sync Beep & JSON Sidecar",
-        short_label="Digital TC Slate",
-        description="Full-screen clapper slate with live Timecode, Roll/Scene/Take, 1 kHz hardware sync beep & JSON sidecar.",
+        label="Digital TC Slate + SD Speed Bench & Shutter-Close Guard",
+        short_label="TC Slate + SD Bench",
+        description="Clapper slate with live TC, 1 kHz beep, Sensor Hours/Thermal/Pitch JSON, SD Write Benchmark & 1-tap Shutter-Close guard.",
         hw_tag="AP / L37",
         ram_impact="+1 step · ~28 KB",
         step_weight=1,
@@ -585,7 +585,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="monitoring_optics",
         label="Universal EVF / LCD / HDMI Anamorphic De-Squeeze",
         short_label="De-Squeeze 1.33-2x",
-        description="Live EVF, Rear LCD & HDMI de-squeeze (1.33x..2.0x + V) with per-clip playback aspect coherence.",
+        description="Live EVF, Rear LCD, HDMI & Playback de-squeeze (1.33x..2.0x + V) with cached fast switching & per-clip aspect coherence.",
         hw_tag="CP + L37",
         ram_impact="+2 steps · ~24 KB",
         step_weight=2,
@@ -594,9 +594,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="focus_rack",
         cli_flag="--no-focus-rack",
         category="monitoring_optics",
-        label="Focus Rack A↔B + Hyperfocal Servo Lock + 1:1 Punch",
-        short_label="Focus Rack + Hyperfocal",
-        description="Closed-loop E-mount Hermite S-curve A↔B focus pulls, Hyperfocal Servo Lock, 1:1 punch-in & live distance HUD.",
+        label="Focus Rack A↔B + Hyperfocal Lock + AF Limiter A–B",
+        short_label="Focus Rack + AF Limiter",
+        description="Closed-loop E-mount A↔B pulls, Hyperfocal Servo Lock, universal AF Focus Range Limiter A–B, 1:1 punch-in & live distance HUD.",
         hw_tag="AP / L37",
         ram_impact="+1 step · ~32 KB",
         step_weight=1,
@@ -641,7 +641,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="color_stills",
         label="Photochemical Film Rolls (12 Looks, Photo==Movie)",
         short_label="12 Film Rolls",
-        description="12 calibrated Fuji/Kodak/Ricoh photochemical looks with live Cetus ISP refresh & Photo==Movie parity.",
+        description="12 calibrated Fuji/Kodak/Ricoh photochemical looks with live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity.",
         hw_tag="ISP / L37",
         ram_impact="+1 step · ~61 KB",
         step_weight=1,
@@ -674,7 +674,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="color_stills",
         label="33 MP Double Exposure + Direct-DCT 35mm Grain/Halation",
         short_label="Stills Film FX",
-        description="Sub-second NEON Loeffler DCT 35mm grain, highlight-only halation & 33 MP in-camera Double Exposure.",
+        description="Sub-second NEON Loeffler DCT 35mm grain (0..9 + /DCIM/101CLEAN/), highlight halation, burst retry & 33 MP in-camera Double Exposure.",
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~58 KB",
         step_weight=1,
@@ -699,6 +699,28 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         description="Native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers).",
         hw_tag="AP / L37",
         ram_impact="+1 step · ~22 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="cinema_textures",
+        cli_flag="--no-cinema-textures",
+        category="color_stills",
+        label="ARRI-Style Optical Cinema Textures (6 Profiles)",
+        short_label="Cinema Textures",
+        description="Decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16) keeping Chroma NR & EVF 100% stock.",
+        hw_tag="ISP / L37",
+        ram_impact="+1 step · ~18 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="astro_macro_lab",
+        cli_flag="--no-astro-macro",
+        category="color_stills",
+        label="Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)",
+        short_label="Astro & Macro Lab",
+        description="Native >30s thermal-guarded Bulb Intervalometer, Optical-DoF A↔B Focus Stacker & 650 nm Star HFR Focus Meter.",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~36 KB",
         step_weight=1,
     ),
 )
@@ -728,6 +750,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "legacy_4k": False,
             "precap": False,
             "af_spot": False,
+            "tune_grain": False,
             "disabled_modules": [],
         },
     ),
@@ -748,6 +771,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "legacy_4k": False,
             "precap": False,
             "af_spot": False,
+            "tune_grain": False,
             "disabled_modules": [],
         },
     ),
@@ -768,6 +792,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "legacy_4k": False,
             "precap": False,
             "af_spot": False,
+            "tune_grain": False,
             "disabled_modules": [],
         },
     ),
@@ -799,6 +824,7 @@ class SuiteConfig:
     legacy_4k: bool = False
     precap: bool = False
     af_spot: bool = False
+    tune_grain: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -924,6 +950,8 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
 
     if cfg.af_spot and cfg.mode == "shutter-only":
         errors.append("--af-spot is not valid with mode 'shutter-only'.")
+    if cfg.tune_grain and cfg.mode == "shutter-only":
+        errors.append("--tune-grain is not valid with mode 'shutter-only'.")
 
     eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
     if cfg.mode != "shutter-only":
@@ -986,6 +1014,11 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         warnings.append(
             "Opt-in Custom Spot AF Box XS/XL & Cinema Bars adds 3 volatile modules (CP + Reticle + Cinema Lab Slot #20) "
             "and uses --no-wake-heal when combined with Flagship profiles."
+        )
+    if cfg.tune_grain:
+        warnings.append(
+            "Opt-in Imola2 --tune-grain disables HEVC SAO and softens deblocking (DbfAlpha/Beta=-6) in av-cam.bin "
+            "for finer organic grain retention (100% Wake-Heal compatible)."
         )
     if cfg.mode == "multi" and cfg.ff60_engine == "gate2g":
         warnings.append(
@@ -1306,8 +1339,14 @@ def _append_cinema_lab_tail(
         raw.append((16, "af_spot_custom_cp_c2_v1", "CP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks"))
         raw.append((19, "af_spot_custom_reticle_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Reticle AP RX Cave"))
         raw.append((37, "af_spot_custom_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars Menu (Slot #20)"))
+    if "cinema_textures" not in d:
+        raw.append((37, "cinema_textures_c2_v1", "ISP", "color_stills", "ARRI-Style Optical Cinema Textures (Decoupled YKNR/CAMNRS/YAP, Slot #21)"))
+    if "astro_macro_lab" not in d:
+        raw.append((37, "astro_macro_lab_c2_v1", "AP", "color_stills", "Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, Slot #22)"))
+    if cfg.tune_grain:
+        raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (21 Items)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (23 Items)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1359,6 +1398,8 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
                 argv.append(mod.cli_flag)
         if cfg.af_spot:
             argv.append("--af-spot")
+        if cfg.tune_grain:
+            argv.append("--tune-grain")
 
     # Wave 24 contract: apply_a7cii_suite.py enables Wake-Heal by default on eligible
     # NTSC Gate 2G / PAL Gate 1 Flagship profiles and opts out via --no-wake-heal.
@@ -1427,6 +1468,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "legacy_4k",
         "precap",
         "af_spot",
+        "tune_grain",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -1459,6 +1501,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "legacy_4k": False,
         "precap": False,
         "af_spot": False,
+        "tune_grain": False,
     }
     bool_vals: dict[str, bool] = {}
     for key, default in bool_defaults.items():
@@ -1496,6 +1539,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         legacy_4k=bool_vals["legacy_4k"],
         precap=bool_vals["precap"],
         af_spot=bool_vals["af_spot"],
+        tune_grain=bool_vals["tune_grain"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,

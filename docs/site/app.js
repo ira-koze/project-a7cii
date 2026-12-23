@@ -352,6 +352,8 @@
   const optMlut = document.getElementById("opt-mlut");
   const optDsq = document.getElementById("opt-dsq");
   const optStills = document.getElementById("opt-stills");
+  const optW25 = document.getElementById("opt-w25");
+  const optTuneGrain = document.getElementById("opt-tune-grain");
   const wakeHealNote = document.getElementById("wake-heal-note");
 
   const hubSummaryTitle = document.getElementById("hub-summary-title");
@@ -361,26 +363,29 @@
   const cmdCopyBtn = document.getElementById("cmd-copy-btn");
   const cmdCopyStatus = document.getElementById("cmd-copy-status");
 
-  const allToggles = [optWakeHeal, optFf60p, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills];
+  const allToggles = [optWakeHeal, optFf60p, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25, optTuneGrain];
 
   function applyPresetDefaults(preset) {
     hubState.preset = preset;
     if (preset === "flagship") {
-      allToggles.forEach(function (el) {
+      [optWakeHeal, optFf60p, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
+      if (optTuneGrain) optTuneGrain.checked = false;
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills].forEach(function (el) {
+      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
+      if (optTuneGrain) optTuneGrain.checked = false;
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills].forEach(function (el) {
+      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
+      if (optTuneGrain) optTuneGrain.checked = false;
     }
     renderHubConfig();
   }
@@ -488,6 +493,8 @@
     if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram", "--no-film-rolls", "--no-film-recipes");
     if (optDsq && !optDsq.checked) flags.push("--no-dsq", "--no-frame-guides");
     if (optStills && !optStills.checked) flags.push("--no-pixel-shift", "--no-xpan", "--no-stills-fx");
+    if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro");
+    if (optTuneGrain && optTuneGrain.checked) flags.push("--tune-grain");
 
     flags.push(hubState.action === "apply" ? "--go" : "--selftest");
 
@@ -609,9 +616,9 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–24 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–25 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab Hub &amp; Wave 24 UX:</strong> Dedicated top-level menu tab, Shutter Angle v22, Big6 Home v2, Digital TC Slate, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.",
+        "<strong>23-Child Cinema Lab Hub &amp; Wave 25 UX:</strong> Dedicated top-level menu tab, Shutter Angle v22, Big6 Home v2, Optical Cinema Textures, Astro &amp; Macro Lab (&gt;30s Bulb, Focus Stacker, Star HFR), Universal AF Limiter A–B, Digital TC Slate + SD Benchmark, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.",
         "<strong>Zero-Lag 60fps Scopes v4 + Auto-ETTR:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
         "<strong>Silicon-Proven Wake-Heal &amp; Safety:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms, 92/92 spans, dmm_success=1), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]
@@ -637,7 +644,7 @@
       bullets: [
         "<strong>2CORE_ESRAM_SPEED &amp; Level 6.0:</strong> Wave 21.2 proved single-core CORE0 caps at 530.84 MP/s; upgrading Mode 1 (3840×2560 @ 59.94p) to dual-core ESRAM + HEVC L6.0 (0xB4) / AVC L6.0 (0x3C) keeps 11.43 MB LD headroom.",
         "<strong>Auto-Safe Format Isolation:</strong> Modifies only target 24p/25p descriptors for Open Gate while leaving 30p/50p/60p/120p, S&amp;Q, Time-Lapse, and Proxy descriptors stock 16:9.",
-        "<strong>Native Playback &amp; --tune grain:</strong> avdec_og_c2_v2 adds 90-vsync grace for 4K/1080p 3:2 playback; Wave 23 uncovered Imola2's native HevcSaoMode=0 &amp; DbfAlpha/Beta=-6 grain-preserving controls."
+        "<strong>Native Playback &amp; --tune-grain:</strong> avdec_og_c2_v2 adds 90-vsync grace for 4K/1080p 3:2 playback; Wave 25 ships opt-in imola_tune_grain_c2_v1 (--tune-grain) setting HevcSaoMode=0 &amp; DbfAlpha/Beta=-6 in av-cam.bin (100% Wake-Heal compatible)."
       ]
     },
     imx710: {

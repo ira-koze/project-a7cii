@@ -77,4 +77,4 @@ Zero proprietary binaries are ever bundled into packaged executables:
 python -B test_studio_hub.py
 ```
 
-Tests all REST & SSE endpoints, conflict guards, NTSC/PAL Wave 24 plan counts (47/46/49/39 steps, 31 modules), Proven Wake-Heal default-ON / `--no-wake-heal` opt-out toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.
+Tests all REST & SSE endpoints, conflict guards, NTSC/PAL Wave 25 plan counts (49/48/50/51/41 steps, 33 modules + opt-in `--tune-grain`), Proven Wake-Heal default-ON / `--no-wake-heal` opt-out toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.

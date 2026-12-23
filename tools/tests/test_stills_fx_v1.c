@@ -140,6 +140,9 @@ static u32 g_mock_sysmode = 2u;    /* 2 = Stills, 3 = Movie */
 static u32 g_mock_rec_status = 0u; /* 0 = idle, 2 = recording */
 static u64 g_mock_clock_ms = 1000ULL;
 static int g_record_still_calls = 0;
+static u32 g_sleep_calls = 0u;
+static u32 g_sleep_ms_total = 0u;
+static u32 g_unlock_after_sleeps = 0u; /* If >0, unlock DATA()->hook_lock on the Nth sleep! */
 
 struct mock_dmm_unit {
     u32  handle;
@@ -191,6 +194,14 @@ void sfx_host_anon_munmap(void *va, u64 cap) {
 u64 sfx_host_now_ms(void) {
     g_mock_clock_ms += 17ULL;
     return g_mock_clock_ms;
+}
+
+void sfx_host_sleep_ms(u32 ms) {
+    g_sleep_calls++;
+    g_sleep_ms_total += ms;
+    if (g_unlock_after_sleeps > 0u && g_sleep_calls == g_unlock_after_sleeps && DATA()) {
+        __atomic_store_n(&DATA()->hook_lock, 0u, __ATOMIC_RELEASE);
+    }
 }
 
 u32 sfx_host_sysmode(void) { return g_mock_sysmode; }
@@ -2328,9 +2339,112 @@ static void test_wave24_per_stock_grain_and_clean_copy(struct sfx_workspace *ws)
     free(in_jpg); free(out_jpg); img_free(&flat);
 }
 
+static const struct ux_toast_slot *sfx_latest_toast(const struct ux_toast_bus *b) {
+    const struct ux_toast_slot *best = NULL;
+    for (u32 k = 0u; k < UXMB_NSLOTS; k++) {
+        if (b->slots[k].seq > 0u && (!best || b->slots[k].seq > best->seq)) {
+            best = &b->slots[k];
+        }
+    }
+    return best;
+}
+
+static void test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(struct sfx_workspace *ws) {
+    printf("[12/12] Testing Wave 25 [P2-03] 250ms burst lock retry, deferred disarm_pending, & UXMB toasts...\n");
+    const u16 W = 192u, H_IMG = 128u;
+    const u32 CAP = 256u * 1024u;
+    struct test_img src = img_alloc(W, H_IMG, 3u);
+    for (u32 i = 0; i < (u32)W * H_IMG; i++) src.y[i] = (u8)(64u + (i % 120u));
+    u8 *in_jpg = (u8 *)malloc(CAP);
+    CHECK(in_jpg != NULL, "oom");
+    u32 in_len = encode_test_jpeg(ws, &src, 2u, 1u, 2u, 0u, 0u, 1, in_jpg, CAP);
+
+    struct sfx_data *d = (struct sfx_data *)calloc(1, 0x1000);
+    H.data = (u64)d;
+    memset(&g_sfx_ux_bus, 0, sizeof(g_sfx_ux_bus));
+    g_mock_sysmode = 2u; g_mock_rec_status = 0u;
+    g_mock_roll = 0u; g_mock_cl = 0u;
+
+    g_dmm[0].handle = 0xB01u; g_dmm[0].cap = CAP; g_dmm[0].buf = (u8 *)calloc(1, CAP);
+    struct sfx_jpg_info ji;
+    struct sfx_record_still_in rin;
+    memset(&ji, 0, sizeof(ji)); memset(&rin, 0, sizeof(rin));
+    rin.jpg0 = &ji;
+    ji.main_jpg.mem_handle = 0xB01u;
+
+    /* 12A. FX mode switch emits UXMB toast ("STILLS FX * 35MM FINE" / "STILLS FX * DOUBLE EXP" / "STILLS FX * OFF") */
+    CHECK(sfx_commit(1035u) == 1u && d->mode == SFX_MODE_GRAIN_FINE, "commit 35mm Fine");
+    const struct ux_toast_slot *ts = sfx_latest_toast(&g_sfx_ux_bus);
+    CHECK(ts && ts->source_id == UX_SRC_SFX && ts->accent == UX_ACCENT_GOLD &&
+          strcmp(ts->text, "STILLS FX * 35MM FINE") == 0,
+          "expected STILLS FX * 35MM FINE toast, got '%s'", ts ? ts->text : "(null)");
+
+    /* 12B. Burst lock contention: hook_lock held transiently for 6 x 5ms = 30ms -> RECOVERS & processes shot! */
+    memcpy(g_dmm[0].buf, in_jpg, in_len);
+    ji.main_jpg.valid_size = in_len;
+    d->hook_lock = 1u;
+    g_sleep_calls = 0u; g_sleep_ms_total = 0u; g_unlock_after_sleeps = 6u;
+    sfx_hook_record_still(&rin, NULL);
+    g_unlock_after_sleeps = 0u;
+    CHECK(g_sleep_calls == 6u && g_sleep_ms_total == 30u,
+          "expected 6 x 5ms = 30ms sleeps, got %u (%u ms)", g_sleep_calls, g_sleep_ms_total);
+    CHECK(d->shots_processed == 1u && d->busy_skips == 0u && d->hook_lock == 0u,
+          "burst shot should have processed after transient lock release!");
+
+    /* 12C. Persistent hook_lock held > 250ms -> retries 50 x 5ms = 250ms, then safely falls through (busy_skips++)! */
+    memcpy(g_dmm[0].buf, in_jpg, in_len);
+    ji.main_jpg.valid_size = in_len;
+    d->hook_lock = 1u;
+    g_sleep_calls = 0u; g_sleep_ms_total = 0u; g_unlock_after_sleeps = 0u;
+    sfx_hook_record_still(&rin, NULL);
+    CHECK(g_sleep_calls == 50u && g_sleep_ms_total == 250u,
+          "expected 50 x 5ms = 250ms exhaustion, got %u (%u ms)", g_sleep_calls, g_sleep_ms_total);
+    CHECK(d->busy_skips == 1u && d->shots_processed == 1u &&
+          memcmp(g_dmm[0].buf, in_jpg, in_len) == 0,
+          "exhausted busy fallback must leave JPEG untouched and bump busy_skips!");
+    d->hook_lock = 0u;
+
+    /* 12D. Double Exposure Frame 1 arm emits "DBL EXP * FRAME 1 ARMED" toast! */
+    CHECK(sfx_commit(1527u) == 1u && d->mode == SFX_MODE_DOUBLE_EXP, "commit Double Exp");
+    ts = sfx_latest_toast(&g_sfx_ux_bus);
+    CHECK(ts && strcmp(ts->text, "STILLS FX * DOUBLE EXP") == 0,
+          "expected STILLS FX * DOUBLE EXP toast, got '%s'", ts ? ts->text : "(null)");
+    memcpy(g_dmm[0].buf, in_jpg, in_len);
+    ji.main_jpg.valid_size = in_len;
+    sfx_hook_record_still(&rin, NULL);
+    CHECK(d->double_exp_armed == 1u && d->mmap_active == 1u && g_live_mmaps == 1,
+          "Double Exp Frame 1 must be armed with 1 mmap!");
+    ts = sfx_latest_toast(&g_sfx_ux_bus);
+    CHECK(ts && ts->source_id == UX_SRC_SFX && ts->accent == UX_ACCENT_TEAL &&
+          strcmp(ts->text, "DBL EXP * FRAME 1 ARMED") == 0,
+          "expected DBL EXP * FRAME 1 ARMED toast, got '%s'", ts ? ts->text : "(null)");
+
+    /* 12E. Deferred disarm_pending race fix: mode switch to Off while hook_lock is held!
+     *      sfx_commit MUST NOT stall or lose the disarm; it sets disarm_pending=1, and the
+     *      holder's sfx_unlock_and_drain() MUST munmap the armed buffer cleanly (0 leaks)! */
+    d->hook_lock = 1u;
+    CHECK(sfx_commit(1034u) == 1u && d->mode == SFX_MODE_OFF, "commit Off while hook_lock held");
+    CHECK(d->disarm_pending == 1u && d->double_exp_armed == 1u && g_live_mmaps == 1,
+          "disarm_pending must be queued while hook_lock is held!");
+    ts = sfx_latest_toast(&g_sfx_ux_bus);
+    CHECK(ts && ts->accent == UX_ACCENT_SLATE && strcmp(ts->text, "STILLS FX * OFF") == 0,
+          "expected STILLS FX * OFF slate toast, got '%s'", ts ? ts->text : "(null)");
+    sfx_unlock_and_drain(d);
+    CHECK(d->hook_lock == 0u && d->disarm_pending == 0u &&
+          d->double_exp_armed == 0u && d->dexp_va == 0ULL &&
+          d->mmap_active == 0u && g_live_mmaps == 0,
+          "sfx_unlock_and_drain MUST disarm & munmap armed buffer with 0 leaks!");
+
+    printf("      12A-E. [P2-03] 250ms burst retry (6x5ms recover + 50x5ms timeout) + deferred disarm_pending (0 leaks) + UXMB toasts: PASS!\n");
+
+    free(g_dmm[0].buf); g_dmm[0].buf = NULL; g_dmm[0].handle = 0u;
+    free(d); H.data = 0ULL;
+    free(in_jpg); img_free(&src);
+}
+
 int main(int argc, char **argv) {
     const char *libmpr_path = (argc > 1) ? argv[1] : NULL;
-    printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 24 Parity) ===\n");
+    printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 25 [P2-03]) ===\n");
     printf("    sizeof(sfx_workspace) = %zu B (%.2f MB)\n",
            sizeof(struct sfx_workspace), (double)sizeof(struct sfx_workspace) / (1024.0 * 1024.0));
     printf("    sizeof(sfx_data)      = %zu B (<= 4096 B data page)\n",
@@ -2350,12 +2464,13 @@ int main(int argc, char **argv) {
     test_wave17_live_composite_and_gallery_frame(ws);
     test_wave19_perf_and_safety_fixes(ws);
     test_wave24_per_stock_grain_and_clean_copy(ws);
+    test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(ws);
 
     free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);
-    printf("=== ALL 11/11 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
+    printf("=== ALL 12/12 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
            (double)g_peak_mmap_bytes / (1024.0 * 1024.0));
     return 0;
 }

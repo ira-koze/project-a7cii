@@ -761,3 +761,101 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
     c->last_cmd_step = step;
     return FR_STEP_RUNNING;
 }
+
+/* =========================================================================
+ * Wave 25: Universal In-Body Software AF Focus Range Limiter [pos_A .. pos_B]
+ * ========================================================================= */
+
+static u16 fr_mm_to_dm_u16(u32 dist_mm) {
+    if (dist_mm == 0u) return 0u;
+    if (dist_mm >= FR_HYP_DIST_INF_MM) return 0xFFFFu;
+    u32 dm = (dist_mm + 50u) / 100u;
+    if (dm == 0u) dm = 1u;
+    if (dm > 65534u) dm = 65534u;
+    return (u16)dm;
+}
+
+static void fr_lim_ctrl_init(struct fr_lim_ctrl *c, u32 pos_a, u32 pos_b, u32 lens_id) {
+    c->pos_lo            = (pos_a <= pos_b) ? pos_a : pos_b;
+    c->pos_hi            = (pos_a <= pos_b) ? pos_b : pos_a;
+    c->expected_lens_id  = lens_id;
+    c->margin            = FR_LIM_HYST_TICKS;
+    c->cooldown          = 0u;
+    c->ring_pause        = 0u;
+    c->prev_pos          = 0u;
+    c->has_prev          = 0u;
+    c->last_clamp_dir    = 0;
+    c->last_clamp_target = 0u;
+}
+
+static u32 fr_lim_ctrl_step(struct fr_lim_ctrl *c, u32 meas_pos, u32 meas_lens_id,
+                            u32 read_err, u32 focus_mode, u32 *out_target) {
+    if (out_target) *out_target = 0u;
+
+    if (read_err != 0u || meas_lens_id == 0u) {
+        c->last_clamp_dir = 0;
+        return FR_LIM_ACT_NO_LENS;
+    }
+    if (c->expected_lens_id != 0u && meas_lens_id != c->expected_lens_id) {
+        c->last_clamp_dir = 0;
+        return FR_LIM_ACT_LENS_SWAP;
+    }
+
+    /* Yield immediately when camera/lens is in Manual Focus (mode 6) — never fight manual ring! */
+    if (focus_mode == 6u) {
+        c->prev_pos = meas_pos;
+        c->has_prev = 1u;
+        c->last_clamp_dir = 0;
+        c->cooldown = 0u;
+        return FR_LIM_ACT_RING_PAUSE;
+    }
+
+    /* Detect deliberate DMF / AF manual focus ring override against our last clamp direction */
+    if (c->has_prev && c->last_clamp_dir != 0) {
+        i64 dpos  = (i64)meas_pos - (i64)c->prev_pos;
+        i64 along = dpos * (i64)c->last_clamp_dir;
+        if (along < -24) {
+            c->ring_pause     = FR_LIM_RING_PAUSE_TICKS;
+            c->last_clamp_dir = 0;
+            c->cooldown       = 0u;
+            c->prev_pos       = meas_pos;
+            return FR_LIM_ACT_RING_PAUSE;
+        }
+    }
+
+    c->prev_pos = meas_pos;
+    c->has_prev = 1u;
+
+    if (c->ring_pause > 0u) {
+        c->ring_pause--;
+        return FR_LIM_ACT_RING_PAUSE;
+    }
+
+    u32 lo_bound = (c->pos_lo > c->margin) ? (c->pos_lo - c->margin) : 0u;
+    u32 hi_bound = (c->pos_hi <= (0xFFFFFFFFu - c->margin)) ? (c->pos_hi + c->margin) : 0xFFFFFFFFu;
+
+    if (meas_pos >= lo_bound && meas_pos <= hi_bound) {
+        c->cooldown       = 0u;
+        c->last_clamp_dir = 0;
+        return FR_LIM_ACT_INSIDE;
+    }
+
+    if (c->cooldown > 0u) {
+        c->cooldown--;
+        return FR_LIM_ACT_INSIDE;
+    }
+
+    if (meas_pos < lo_bound) {
+        if (out_target) *out_target = c->pos_lo;
+        c->last_clamp_dir    = +1;
+        c->last_clamp_target = c->pos_lo;
+        c->cooldown          = FR_LIM_COOLDOWN_TICKS;
+        return FR_LIM_ACT_CLAMP;
+    }
+
+    if (out_target) *out_target = c->pos_hi;
+    c->last_clamp_dir    = -1;
+    c->last_clamp_target = c->pos_hi;
+    c->cooldown          = FR_LIM_COOLDOWN_TICKS;
+    return FR_LIM_ACT_CLAMP;
+}

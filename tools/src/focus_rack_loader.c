@@ -51,7 +51,9 @@ _Static_assert(PB_BLOCK_BYTES >= 0x40, "focus block header");
 #define STATE_OFF_DEFERRED_ACT   0xF0ULL
 #define STATE_OFF_HUD_ACTIVE     0x100ULL
 #define STATE_OFF_HUD_SEQ        0x130ULL
+#define STATE_OFF_LIM_ACTIVE     0x260ULL
 #define STATE_OFF_HYP_LOCKED     0x30CULL
+#define STATE_OFF_HYP_LIM_ACTIVE 0x338ULL
 
 #define AT_FDCWD_    (-100)
 #define F_RDONLY     0
@@ -406,8 +408,10 @@ static void stop_focus_worker_cleanly(void) {
     (void)pb_wr(data_at + STATE_OFF_SHUTDOWN,     &one,  4u);
     (void)pb_wr(data_at + STATE_OFF_CANCEL_REQ,   &one,  4u);
     (void)pb_wr(data_at + STATE_OFF_DEFERRED_ACT, &zero, 4u);
-    (void)pb_wr(data_at + STATE_OFF_HUD_ACTIVE,   &zero, 4u);
-    (void)pb_wr(data_at + STATE_OFF_HYP_LOCKED,   &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_HUD_ACTIVE,     &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_LIM_ACTIVE,     &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_HYP_LOCKED,     &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_HYP_LIM_ACTIVE, &zero, 4u);
     u32 hseq = 0u;
     if (pb_rd(data_at + STATE_OFF_HUD_SEQ, &hseq, 4u)) {
         hseq++;

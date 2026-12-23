@@ -32,35 +32,34 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import capstone
 
-import os as _os, sys as _sys
+STAGE_DIR  = Path(__file__).resolve().parent
+BUILD_ROOT = STAGE_DIR.parent
+OUT_HELPER = BUILD_ROOT / "out" / "helper"
+OUT_C2     = BUILD_ROOT / "out" / "helper_c2"
 
 
-def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
     if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+        return Path(env).expanduser().resolve()
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
 
 
-REPO_TOOLS   = Path(__file__).resolve().parent.parent
-SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
-TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
+MOD_ROOT = _resolve_mod_root()
+PY = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
 APPFW = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
 HELPER = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2_TEST = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-HELPER_C2_KIT  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_HELPER = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 
-sys.path.insert(0, str(REPO_TOOLS.parent / "scripts"))
+sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
 from appfw_elf import AppElf
 
 
@@ -169,31 +168,35 @@ print("ALL 31 ASLR-safe relative .bss deltas & .act/.set page offsets verified 1
 # ==============================================================================
 # 1. Host-test cineei_stubs_v4.c (-DHOST_TEST -O2 -Wall -Wextra -Werror)
 # ==============================================================================
-run([
-    str(PY), "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
-    str(TESTS / "test_cineei_stubs_v4.c"),
-    str(SRC / "cineei_stubs_v4.c"),
-    str(SRC / "cineei_logic.c"),
-    "-o", str(MOD_ROOT / "test_cineei_stubs_v4.exe"),
-])
-print(run([str(MOD_ROOT / "test_cineei_stubs_v4.exe")]).strip())
+with tempfile.TemporaryDirectory() as _td:
+    _exe = Path(_td) / "test_cineei_stubs_v4.exe"
+    run([
+        str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
+        str(STAGE_DIR / "test_cineei_stubs_v4.c"),
+        str(STAGE_DIR / "cineei_stubs_v4.c"),
+        str(STAGE_DIR / "cineei_logic.c"),
+        "-o", str(_exe),
+    ])
+    print(run([str(_exe)]).strip())
 
 # ==============================================================================
 # 2. Cross-compile cineei_stubs_v4.c -> Dual RX caves (0 .data/.bss/.rodata, 0 ADRP)
 # ==============================================================================
-c_file   = SRC / "cineei_stubs_v4.c"
-ld_file  = SRC / "cineei_stubs_v4.ld"
-o_file   = MOD_ROOT / "cineei_stubs_v4.o"
-elf_file = MOD_ROOT / "cineei_stubs_v4.elf"
+c_file   = STAGE_DIR / "cineei_stubs_v4.c"
+ld_file  = STAGE_DIR / "cineei_stubs_v4.ld"
+_build_td = tempfile.TemporaryDirectory()
+o_file   = Path(_build_td.name) / "cineei_stubs_v4.o"
+elf_file = Path(_build_td.name) / "cineei_stubs_v4.elf"
 
 run([
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-Os", "-ffreestanding",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
+    "-Os", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-fno-jump-tables", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror",
     "-c", str(c_file), "-o", str(o_file),
 ])
 run([
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
     f"-Wl,-T,{ld_file}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
     str(o_file), "-o", str(elf_file),
 ])
@@ -492,11 +495,11 @@ def build_tramp3(va):
         struct.pack("<I", 0x528000e1),                # 29: mov  w1, #7
         struct.pack("<I", 0xb9400002),                # 30: L_man_ld: ldr w2, [x0]
         struct.pack("<I", 0x39416ba0),                # 31: L_apply: ldrb w0, [x29, #0x5a] (orig_lvl in {1, 2})
-        struct.pack("<I", 0x51000400),                # 32: sub  w0, w0, #1 (step DOWN: 2->1, 1->0)
+        struct.pack("<I", 0x51000403),                # 32: sub  w3, w0, #1 (stepped-down level: 2->1, 1->0)
         struct.pack("<I", 0x7100343f),                # 33: cmp  w1, #0xd (High Base 3200?)
-        struct.pack("<I", 0x1a8023e0),                # 34: csel w0, wzr, w0, hs -> force 0 (Low)
+        struct.pack("<I", 0x1a802060),                # 34: csel w0, w3, w0, hs -> step down -1 at High Base 3200
         struct.pack("<I", 0x6b01005f),                # 35: cmp  w2, w1 (ei_idx > base_idx?)
-        struct.pack("<I", 0x1a8083e0),                # 36: csel w0, wzr, w0, hi -> force 0 (Low)
+        struct.pack("<I", 0x1a808060),                # 36: csel w0, w3, w0, hi -> step down -1 on pushed EI
         struct.pack("<I", 0x39016ba0),                # 37: strb w0, [x29, #0x5a] (mag_key untouched!)
         struct.pack("<I", 0xa8c17bf4),                # 38: L_pop: ldp x20, x30, [sp], #0x10
         struct.pack("<I", 0xb9401661),                # 39: L_ret: ldr w1, [x19, #0x14]
@@ -516,9 +519,9 @@ def build_tramp3(va):
         "bl #0x286900c", "mov w1, #0xd", f"b #0x{L_man_ld:x}",
         "bl #0x2868fe4", "mov w1, #7",
         "ldr w2, [x0]",
-        "ldrb w0, [x29, #0x5a]", "sub w0, w0, #1",
-        "cmp w1, #0xd", "csel w0, wzr, w0, hs",
-        "cmp w2, w1", "csel w0, wzr, w0, hi",
+        "ldrb w0, [x29, #0x5a]", "sub w3, w0, #1",
+        "cmp w1, #0xd", "csel w0, w3, w0, hs",
+        "cmp w2, w1", "csel w0, w3, w0, hi",
         "strb w0, [x29, #0x5a]",
         "ldp x20, x30, [sp], #0x10",
         "ldr w1, [x19, #0x14]", "ret",
@@ -755,7 +758,7 @@ for disp in (0, 1):
                                 b_idx = (13 if eq >= 13 else 7) if log_s == 2 else (13 if bi == 1 else 7)
                                 e_idx = eq if log_s == 2 else (eh if bi == 1 else el)
                                 want_mag = orig_mag
-                                want_lvl = 0 if (b_idx >= 13 or e_idx > b_idx) else (orig_lvl - 1)
+                                want_lvl = (orig_lvl - 1) if (b_idx >= 13 or e_idx > b_idx) else orig_lvl
                             assert mem3[0x90005a] == want_lvl and mem3[0x90005b] == want_mag, (
                                 f"Tramp3 fail disp={disp} mv={mv} ls={log_s} bi={bi} eq={eq} lvl={orig_lvl} mag=0x{orig_mag:x}: "
                                 f"got ({mem3[0x90005a]}, 0x{mem3[0x90005b]:x}) want ({want_lvl}, 0x{want_mag:x})"
@@ -964,16 +967,18 @@ for hname in ACTIVE_CO_RESIDENT_HEADERS:
 print(f"Cross-module collision & guard-clash audit: 0 collisions across all {len(audited_hdrs)} active co-resident appFw.so modules: {audited_hdrs}")
 
 # ==============================================================================
-# 8. Emit helper/expected_mp_cineei_ui_c2_v4.h and compile L19/L20 .so to BOTH dirs
+# 8. Emit wave25_polish/out/helper/expected_mp_cineei_ui_c2_v4.h and compile L19/L20 .so STAGED ONLY
 # ==============================================================================
 mp_max = max(128, ((max(len(lm_guards) + len(lm_patches), len(ld_guards) + len(ld_writes)) + 15) // 16) * 16)
 print(f"mp_lm={len(lm_guards)+len(lm_patches)} ({len(lm_guards)} guards + {len(lm_patches)} writes), "
       f"mp_ld={len(ld_guards)+len(ld_writes)} ({len(ld_guards)} guards + {len(ld_writes)} writes), MP_MAX={mp_max}")
 
+OUT_HELPER.mkdir(parents=True, exist_ok=True)
+OUT_C2.mkdir(parents=True, exist_ok=True)
 ui_design = "cineei_ui_c2_v4"
-out_h = HELPER / f"expected_mp_{ui_design}.h"
+out_h = OUT_HELPER / f"expected_mp_{ui_design}.h"
 lines = [
-    '/* Generated for A7C II 2.01: cineei_ui_c2_v4 — Wave 4 Deep Audit: ALL 6 IPC 0x200d/0x15f callers locked @ 0x34efc24, Still-safe PID 0x4029 w/ stale-BaseSens clear, ALL 20 prop-table 0x5584c38 (.set + .act) raw .bss bypasses clamped, EI_Active 0x1e02 clamped, StopEV live-synced, ExpHigh rows 1..13, HAITA[0x0585]. */',
+    '/* Generated for A7C II 2.01: cineei_ui_c2_v4 — Wave 25 [P3-01] polish: full Focus Peaking at clean Low Base 800 (EI<=800), -1 step at High Base 3200 or pushed EI, plus all v4 Dual-CPU wire-ISO & StopEV fixes. */',
     f'#define MP_DESIGN "{ui_design}"',
     '#define MP_LIB "appFw.so"',
     '#define MP_LM_ORDERED 1',
@@ -1002,10 +1007,11 @@ lines.append('};')
 foffs = [hex(va - 0x10000) for va, _ in ld_guards] + [hex(va - 0x10000) for va, _, _ in ld_writes]
 lines.append(f'static const volatile u32 mp_ld_foff[] = {{ {", ".join(foffs)} }};')
 out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
-print(f"Wrote {out_h}")
+print(f"Wrote STAGED {out_h}")
 
 cc_so = [
-    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
+    "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
@@ -1014,32 +1020,29 @@ cc_so = [
 pins_v4 = {}
 for lv in (19, 20):
     fname = f"libJit_c2_level{lv}_{ui_design}.so"
-    out_test = HELPER_C2_TEST / fname
-    out_kit  = HELPER_C2_KIT  / fname
+    out_so = OUT_C2 / fname
     run(cc_so + [
-        f"-DLEVEL={lv}", f'-DMP_H="expected_mp_{ui_design}.h"',
-        "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_test),
-    ], cwd=HELPER)
-    shutil.copy2(out_test, out_kit)
-    d1, d2 = out_test.read_bytes(), out_kit.read_bytes()
-    assert d1 == d2, f"Copy mismatch for {fname}"
+        f"-DLEVEL={lv}", f'-DMP_H="{out_h.resolve().as_posix()}"',
+        "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so),
+    ], cwd=KIT_HELPER)
+    d1 = out_so.read_bytes()
     assert len(d1) <= 65520, f"Oversize .so: {len(d1)} B"
     sha = hashlib.sha256(d1).hexdigest()
-    print(f"BUILT & COPIED {fname}: {len(d1)} B, SHA256={sha}")
+    print(f"BUILT STAGED {fname}: {len(d1)} B, SHA256={sha}")
     pins_v4[lv] = (sha, len(d1))
 
 # Run c2_level_run --selftest across Levels 19 & 20 (36/36 PASS each!)
-TEST_CT6 = HELPER.parent
-sys.path.insert(0, str(TEST_CT6.parent / "CT1_usb_first_contact"))
-sys.path.insert(0, str(TEST_CT6))
+sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
+sys.path.insert(0, str(KIT_CT6))
 import c2_level_run as c2  # noqa: E402
 for lv, (sha, _) in pins_v4.items():
     c2.PINS[(lv, ui_design)] = sha
 c2.install()
 for lv, (sha, _) in pins_v4.items():
-    lib_bytes = (HELPER_C2_TEST / f"libJit_c2_level{lv}_{ui_design}.so").read_bytes()
+    lib_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{ui_design}.so").read_bytes()
     c2.R.LIB_SHA256 = sha
     c2.R.LEVEL = lv
     done = c2.R.selftest(lib_bytes)
     assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
     print(f"  c2_level_run --selftest L{lv} ({ui_design}): {len(done)}/36 PASS!")
+_build_td.cleanup()

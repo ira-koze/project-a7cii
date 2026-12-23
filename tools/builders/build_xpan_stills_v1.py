@@ -1140,9 +1140,9 @@ def build_and_deploy_xpan_stills():
     doc = {
         "design": PB_DESIGN,
         "build": "a7c2_201",
-        "wave": "23A",
+        "wave": "25",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "XPAN Stills + Wave 23A 'Never Lost' UX Engine (UXMB v1, 64-Glyph Font, Dynamic Focus Rack C0..C3, Cinema HUD 0x05ab8790)",
+        "title": "XPAN Stills + Wave 25 Cinema HUD Engine (UXMB v1, Zone D3 [AF LIM], Astro & Slate Peer Hooks)",
         "kind": "pb_block",
         "artifact": "appFw.so + cpapp-b.bin via DMM PCIe DMA, RAM only (0 NVRAM writes)",
         "companion_cp_design": CP_DESIGN,
@@ -1225,15 +1225,28 @@ our_appfw_guards = (
 )
 our_tree_keys = {(tva, key) for tva, key, _, _ in pb_trees}
 
-RETIRED_MP_HEADERS = {"expected_mp_lcdcycle_c2_v1.h"}
+RETIRED_MP_PREFIXES = (
+    "expected_mp_lcdcycle_c2_v1.h",
+    "expected_mp_shutter_restore_",
+    "expected_mp_shutter_state_",
+    "expected_mp_shutter_dial_v",
+)
+def _is_retired_header(name: str) -> bool:
+    if any(name.startswith(p) for p in RETIRED_MP_PREFIXES):
+        return True
+    m_sd = re.match(r"expected_mp_shutter_dial_c2_v(\d+)\.h$", name)
+    return bool(m_sd and int(m_sd.group(1)) < 22)
+
 peer_appfw_checked = 0
 peer_headers = sorted(
     list(KIT_PP.glob("expected_pb_*.h"))
     + list(KIT_HELPER.glob("expected_mp_*.h"))
-    + list((UX_BUILD_DIR / "cinema_lab").glob("expected_*.h"))
+    + list(HELPER_PP.glob("expected_pb_*.h"))
+    + list(HELPER.glob("expected_mp_*.h"))
+    + list(UX_BUILD_DIR.rglob("expected_*.h"))
 )
 for hp in peer_headers:
-    if hp.name in (f"expected_pb_{PB_DESIGN}.h",) or hp.name in RETIRED_MP_HEADERS:
+    if hp.name in (f"expected_pb_{PB_DESIGN}.h",) or _is_retired_header(hp.name):
         continue
     txt = hp.read_text(encoding="utf8", errors="ignore")
     if '"appFw.so"' not in txt:
@@ -1280,6 +1293,6 @@ for (lv, des), (sha, _) in sorted(pb_shas.items()):
     assert len(done) == 36
     print(f"  c2_level_run --selftest Level {lv} ({des}): {len(done)}/36 PASS!")
 
-print("\n=== STAGED SHA-256 PINS (xpan_stills_c2_v1 Wave 23A) ===")
+print("\n=== STAGED SHA-256 PINS (xpan_stills_c2_v1 Wave 25) ===")
 for (lv, des), (sha, sz) in pb_shas.items():
     print(f'    ({lv}, "{des}"): "{sha}",  # {sz:,} B')

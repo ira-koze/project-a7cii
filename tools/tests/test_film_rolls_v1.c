@@ -1000,6 +1000,40 @@ int main(int argc, char **argv) {
         CHECK(strcmp((const char *)g_host_data.toast_text, "STOCK SONY RESTORED") == 0,
               "Stock restore toast after auto-restore");
 
+        /* 11e2. Wave 25 [P2-04]: Browsing from auto-activated FL(5) to ANY of the 6 Film Roll slots
+         *       (VV2=4, FL=5, IN=6, SH=7, FL2=17, FL3=18) and then switching back to Stock Sony (Off)
+         *       MUST restore user's original Creative Look (e.g. ST=0), while switching to a non-roll
+         *       stock look (e.g. BW=8) MUST preserve BW=8 without clobbering it! */
+        {
+            static const u32 all_roll_slots[6] = { 4u, 5u, 6u, 7u, 17u, 18u };
+            for (u32 si = 0u; si < 6u; si++) {
+                u32 browsed = all_roll_slots[si];
+                g_sim_cl_val = 0u; g_sim_cl_base = 0u; /* start on ST(0) */
+                seed_live_cp_caches(0x16u, 0x00u, 0x00u);
+                CHECK(film_commit(FILM_ALIASES[1]) == 1u && g_sim_cl_val == 5u &&
+                      g_host_data.auto_saved_valid == 1u && g_host_data.auto_saved_cl == 0u,
+                      "P2-04 setup: ST(0) -> Roll 1 auto-activated FL(5)");
+                /* User browses Creative Look to another Film Roll slot! */
+                g_sim_cl_val  = browsed;
+                g_sim_cl_base = (browsed <= 9u) ? browsed : 0u;
+                seed_live_cp_caches(0x2du, 0x02u, 0x0fu);
+                reset_counters();
+                CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_sim_cl_val == 0u &&
+                      g_host_data.auto_saved_valid == 0u &&
+                      g_cnt_ipc_402f == 1u && g_cnt_ipc_40f3 == 1u && g_ipc_log_cl[0] == 0u,
+                      "P2-04: Off from any of the 6 Film Roll slots MUST restore original ST(0)!");
+            }
+            /* Negative check: if user switched away to stock BW(8), returning to Off must NOT clobber BW(8)! */
+            g_sim_cl_val = 0u; g_sim_cl_base = 0u;
+            seed_live_cp_caches(0x16u, 0x00u, 0x00u);
+            CHECK(film_commit(FILM_ALIASES[2]) == 1u && g_sim_cl_val == 5u && g_host_data.auto_saved_valid == 1u,
+                  "P2-04 neg setup: ST(0) -> Roll 2");
+            g_sim_cl_val = 8u; g_sim_cl_base = 8u; /* BW (stock non-roll look) */
+            reset_counters();
+            CHECK(film_commit(FILM_ALIASES[0]) == 1u && g_sim_cl_val == 8u && g_host_data.auto_saved_valid == 0u,
+                  "P2-04 neg: Off from non-roll BW(8) must preserve BW(8)!");
+        }
+
         /* 11f. Direct FL2(17) & Custom Look 10 based on IN(6) -> pushes PID 0x402f + 0x40f3 cleanly */
         g_sim_cl_val = 17u; g_sim_cl_base = 0u;
         seed_live_cp_caches(0x18u, 0x00u, 0x06u);

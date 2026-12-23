@@ -100,6 +100,10 @@ struct focus_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 #define WORKER_STARTING  1u
 #define WORKER_RUNNING   2u
 
+#define FR_JOB_NONE       0u
+#define FR_JOB_RACK       1u
+#define FR_JOB_HYPERFOCAL 2u
+
 #define CETUS_CH_MAIN    0x90030001u
 #define EV_NOOP_SENTINEL 0x20000001u
 
@@ -230,10 +234,20 @@ struct focus_data {
     u64 synth_ms;
     u64 libobj_base;
     u64 rec[2u * FOCUS_NLABELS];
-    u32 job_kind;           /* 0 = RACK_AB, 1 = HYPERFOCAL_SERVO */
+    u32 job_kind;           /* FR_JOB_NONE=0, FR_JOB_RACK=1, FR_JOB_HYPERFOCAL=2 */
     u32 ipc_4023_calls;
-    u8  pad_to_hyp[W24_HYPF_PEER_OFF - 0x250u];
-    struct w24_hyp_peer hyp; /* Fixed +0x0300: Wave 24 Hyperfocal Servo Lock & Live DoF peer ABI! */
+    /* Wave 25: Universal Software AF Focus Range Limiter state (+0x260..+0x283, 36 B) */
+    u32 lim_active;         /* +0x260: 1 = closed-loop [lim_lo..lim_hi] limiter armed */
+    u32 lim_lo;             /* +0x264: min(pos_a, pos_b) */
+    u32 lim_hi;             /* +0x268: max(pos_a, pos_b) */
+    u32 lim_clamps;         /* +0x26c: total PID 0x4175 zone clamps issued */
+    u32 lim_last_clamp_pos; /* +0x270: last clamp target issued */
+    u32 lim_ring_skips;     /* +0x274: ticks yielded to manual MF / ring override */
+    u32 lim_poll_ticks;     /* +0x278: total 50 Hz limiter poll ticks */
+    u32 lim_dist_lo_mm;     /* +0x27c: near limit physical distance (mm) */
+    u32 lim_dist_hi_mm;     /* +0x280: far limit physical distance (mm) */
+    u8  pad_to_hyp[W24_HYPF_PEER_OFF - 0x284u];
+    struct w24_hyp_peer hyp; /* Fixed +0x0300: Wave 24 Hyperfocal + Wave 25 AF Limiter peer ABI! */
 };
 
 _Static_assert(__builtin_offsetof(struct focus_data, staged)          == 0x00u, "dw[0]");
@@ -256,6 +270,7 @@ _Static_assert(__builtin_offsetof(struct focus_data, hud_seq)         == 0x130u,
 _Static_assert(__builtin_offsetof(struct focus_data, lv_armed)        == 0x138u, "lv_armed @ +0x138");
 _Static_assert(__builtin_offsetof(struct focus_data, dist_a_mm)       == 0x13cu, "dist_a_mm @ +0x13c");
 _Static_assert(__builtin_offsetof(struct focus_data, dist_b_mm)       == 0x140u, "dist_b_mm @ +0x140");
+_Static_assert(__builtin_offsetof(struct focus_data, lim_active)      == 0x260u, "lim_active @ +0x260");
 _Static_assert(__builtin_offsetof(struct focus_data, hyp)             == W24_HYPF_PEER_OFF, "hyp peer @ +0x0300");
 _Static_assert(sizeof(struct focus_data) <= 4096u, "focus_data must fit in 4KB page");
 
@@ -950,6 +965,17 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "[1:1 PUNCH-IN ON]");
         return;
     }
+    if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
+        char lbuf[36];
+        u32 lp = 0u;
+        lp = fr_append_str(lbuf, lp, 36u, "AF LIM: ");
+        lp = fr_append_mark_dist(lbuf, lp, 36u, d->lim_dist_lo_mm, d->lim_lo);
+        lp = fr_append_str(lbuf, lp, 36u, " - ");
+        lp = fr_append_mark_dist(lbuf, lp, 36u, d->lim_dist_hi_mm, d->lim_hi);
+        lbuf[lp] = '\0';
+        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, lbuf);
+        return;
+    }
 
     u32 spd = (d->speed_idx < FR_SPEED_COUNT) ? d->speed_idx : FR_SPEED_MED;
     u32 fm  = read_focus_mode_direct();
@@ -1062,6 +1088,10 @@ static int focus_publish_hyp_peer(volatile struct focus_data *d, u32 locked_val,
     d->hyp.aperture_x10  = fno_x10;
     d->hyp.coc_um        = (u16)(apsc ? W24_COC_APSC_UM : W24_COC_FF_UM);
     d->hyp.last_err      = err_code;
+    u32 lim_on = __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) ? 1u : 0u;
+    d->hyp.lim_active    = lim_on;
+    d->hyp.lim_lo_dm     = lim_on ? fr_mm_to_dm_u16(d->lim_dist_lo_mm) : 0u;
+    d->hyp.lim_hi_dm     = lim_on ? fr_mm_to_dm_u16(d->lim_dist_hi_mm) : 0u;
     u32 seq = __atomic_load_n(&d->hyp.seq, __ATOMIC_RELAXED) + 1u;
     __atomic_store_n(&d->hyp.seq, seq, __ATOMIC_RELEASE);
     if (out_h_mm)    *out_h_mm    = h_mm;
@@ -1367,6 +1397,118 @@ static void run_focus_rack_servo(volatile struct focus_data *d) {
     __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
 }
 
+/* Wave 25: Sync AF Limiter bounds & peer struct @ +0x0300 from current A/B marks */
+static void focus_sync_limiter_bounds(volatile struct focus_data *d) {
+    u32 lo = (d->pos_a <= d->pos_b) ? d->pos_a : d->pos_b;
+    u32 hi = (d->pos_a <= d->pos_b) ? d->pos_b : d->pos_a;
+    u32 d_lo = d->dist_a_mm;
+    u32 d_hi = d->dist_b_mm;
+    if (d_lo != 0u && d_hi != 0u) {
+        if (d_lo > d_hi) { u32 tmp = d_lo; d_lo = d_hi; d_hi = tmp; }
+    } else if (d->pos_a > d->pos_b) {
+        u32 tmp = d_lo; d_lo = d_hi; d_hi = tmp;
+    }
+    d->lim_lo         = lo;
+    d->lim_hi         = hi;
+    d->lim_dist_lo_mm = d_lo;
+    d->lim_dist_hi_mm = d_hi;
+    if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
+        d->hyp.magic      = W24_HYPF_MAGIC;
+        d->hyp.version    = W24_HYPF_VERSION;
+        d->hyp.lim_active = 1u;
+        d->hyp.lim_lo_dm  = fr_mm_to_dm_u16(d_lo);
+        d->hyp.lim_hi_dm  = fr_mm_to_dm_u16(d_hi);
+        u32 seq = __atomic_load_n(&d->hyp.seq, __ATOMIC_RELAXED) + 1u;
+        __atomic_store_n(&d->hyp.seq, seq, __ATOMIC_RELEASE);
+    }
+}
+
+static void focus_disarm_limiter(volatile struct focus_data *d, u32 emit_toast) {
+    u32 was_on = __atomic_exchange_n(&d->lim_active, 0u, __ATOMIC_ACQ_REL);
+    d->hyp.lim_active = 0u;
+    d->hyp.lim_lo_dm  = 0u;
+    d->hyp.lim_hi_dm  = 0u;
+    u32 seq = __atomic_load_n(&d->hyp.seq, __ATOMIC_RELAXED) + 1u;
+    __atomic_store_n(&d->hyp.seq, seq, __ATOMIC_RELEASE);
+    if (was_on) {
+        focus_refresh_hud(d);
+        if (emit_toast) {
+            focus_post_toast(d, "AF LIMIT * OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
+        }
+    }
+}
+
+static void focus_format_lim_on_toast(char out_buf[48], volatile struct focus_data *d) {
+    u32 p = 0u;
+    p = fr_append_str(out_buf, p, 48u, "AF LIMIT * ");
+    p = fr_append_mark_dist(out_buf, p, 48u, d->lim_dist_lo_mm, d->lim_lo);
+    p = fr_append_str(out_buf, p, 48u, " - ");
+    p = fr_append_mark_dist(out_buf, p, 48u, d->lim_dist_hi_mm, d->lim_hi);
+    p = fr_append_str(out_buf, p, 48u, " ON");
+    out_buf[p] = '\0';
+}
+
+/* Wave 25: 50 Hz Closed-Loop Software AF Focus Range Limiter [lim_lo .. lim_hi]
+ * Strictly pauses whenever rack_active != 0, deferred_action != NONE, job_kind != NONE,
+ * Menu/Playback is open, or operator is in MF / manually overriding the focus ring! */
+static void run_af_limiter_loop(volatile struct focus_data *d) {
+    struct fr_lim_ctrl lctrl;
+    u32 cur_lo = d->lim_lo;
+    u32 cur_hi = d->lim_hi;
+    u32 cur_lid = d->stored_lens_id;
+    fr_lim_ctrl_init(&lctrl, cur_lo, cur_hi, cur_lid);
+
+    while (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u &&
+           __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+        /* Yield immediately to higher-priority Rack A<->B, Hyperfocal, or Deferred Menu actions */
+        if (__atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE ||
+            __atomic_load_n(&d->job_kind, __ATOMIC_ACQUIRE) != FR_JOB_NONE) {
+            return;
+        }
+        if (!d->has_a || !d->has_b) {
+            focus_disarm_limiter(d, 0u);
+            return;
+        }
+        /* Re-sync bounds cleanly if user moved Point A or B while armed */
+        if (d->lim_lo != cur_lo || d->lim_hi != cur_hi || d->stored_lens_id != cur_lid) {
+            cur_lo  = d->lim_lo;
+            cur_hi  = d->lim_hi;
+            cur_lid = d->stored_lens_id;
+            fr_lim_ctrl_init(&lctrl, cur_lo, cur_hi, cur_lid);
+        }
+
+        u32 sm = read_sysmode_direct();
+        if ((sm == 2u || sm == 3u) &&
+            __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE) == 0u &&
+            is_shooting_or_mag_screen(read_active_screen_id())) {
+            u32 pos = 0u, lid = 0u, r_err = 0u;
+            (void)hw_ipc_414d_get_pos(&pos, &lid, &r_err);
+            u32 clamp_tgt = 0u;
+            u32 act = fr_lim_ctrl_step(&lctrl, pos, lid, r_err, read_focus_mode_direct(), &clamp_tgt);
+            d->lim_poll_ticks++;
+            d->tick_cnt++;
+
+            if (act == FR_LIM_ACT_CLAMP) {
+                (void)hw_ipc_4175_preset(0u, clamp_tgt, 7u);
+                d->lim_clamps++;
+                d->lim_last_clamp_pos = clamp_tgt;
+            } else if (act == FR_LIM_ACT_RING_PAUSE) {
+                d->lim_ring_skips++;
+            } else if (act == FR_LIM_ACT_LENS_SWAP) {
+                d->has_a = 0u; d->has_b = 0u;
+                d->dist_a_mm = 0u; d->dist_b_mm = 0u;
+                d->stored_lens_id = 0u;
+                d->swap_aborts++;
+                d->err = FR_ERR_LENS_SWAP;
+                focus_disarm_limiter(d, 0u);
+                focus_emit_toast(d, "LENS CHANGED - AF LIM OFF", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+                return;
+            }
+        }
+        sleep_ms(FR_TICK_MS);
+    }
+}
+
 void *focus_worker_main(void *arg) {
     (void)arg;
     volatile struct focus_data *d = DATA();
@@ -1382,13 +1524,13 @@ worker_loop:
                 __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u ||
                 __atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) == FR_DEF_NONE) {
                 d->defer_cancels++;
-                goto worker_exit;
+                goto worker_post_task;
             }
             u32 sm = read_sysmode_direct();
             if (sm != 2u && sm != 3u) {
                 __atomic_store_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_RELEASE);
                 d->defer_cancels++;
-                goto worker_exit;
+                goto worker_post_task;
             }
             if (is_shooting_or_mag_screen(read_active_screen_id())) {
                 lv_ready = 1;
@@ -1401,7 +1543,7 @@ worker_loop:
         if (!lv_ready) {
             __atomic_store_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_RELEASE);
             d->defer_cancels++;
-            goto worker_exit;
+            goto worker_post_task;
         }
 
         /* Settle delay so Sony Menu-exit animation & CP state complete before firing IPC */
@@ -1410,7 +1552,7 @@ worker_loop:
                 __atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u ||
                 __atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) == FR_DEF_NONE) {
                 d->defer_cancels++;
-                goto worker_exit;
+                goto worker_post_task;
             }
             sleep_ms(FR_DEFER_POLL_MS);
         }
@@ -1418,25 +1560,25 @@ worker_loop:
         u32 act = __atomic_exchange_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_ACQ_REL);
         if (act == FR_DEF_NONE || !is_shooting_or_mag_screen(read_active_screen_id())) {
             d->defer_cancels++;
-            goto worker_exit;
+            goto worker_post_task;
         }
 
         d->defer_fires++;
         if (act == FR_DEF_PUNCH_IN) {
             execute_toggle_punch_in_now(d);
-            goto worker_exit;
+            goto worker_post_task;
         }
         if (act == FR_DEF_SET_A) {
             execute_set_point_now(d, 1u, 0);
-            goto worker_exit;
+            goto worker_post_task;
         }
         if (act == FR_DEF_SET_B) {
             execute_set_point_now(d, 2u, 0);
-            goto worker_exit;
+            goto worker_post_task;
         }
         if (act == FR_DEF_HYPERFOCAL) {
             run_hyperfocal_servo(d);
-            goto worker_exit;
+            goto worker_post_task;
         }
         if (act == FR_DEF_RACK_AB) {
             /* Refresh live position & target right as Live View settles, then fall straight into Phase B! */
@@ -1445,33 +1587,34 @@ worker_loop:
             if (!d->has_a || !d->has_b) {
                 d->err = FR_ERR_NO_MARKS;
                 focus_emit_toast(d, "SET POINT A & B FIRST", FR_ACCENT_WARN, FR_TOAST_STD_MS);
-                goto worker_exit;
+                goto worker_post_task;
             }
             if (!is_focus_mode_ok_for_speed(read_focus_mode_direct(), spd_idx)) {
                 d->err = FR_ERR_AF_CONFLICT;
                 d->abort_cnt++;
                 focus_emit_toast(d, (spd_idx == FR_SPEED_SNAP) ? "SWITCH TO MF OR AF-C" : "SWITCH FOCUS TO MF",
                                  FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-                goto worker_exit;
+                goto worker_post_task;
             }
             if (fr_abs_u32_diff(d->pos_a, d->pos_b) < FR_MIN_MARK_DIST) {
                 d->err = FR_ERR_SAME_MARK;
                 d->abort_cnt++;
                 focus_emit_toast(d, "A & B TOO CLOSE * MOVE RING", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-                goto worker_exit;
+                goto worker_post_task;
             }
             if (!hw_ipc_414d_get_pos(&cur_pos, &lens_id, &ipc_err) || lens_id == 0u) {
                 d->err = FR_ERR_NO_LENS;
                 d->abort_cnt++;
                 focus_emit_toast(d, "NO AF LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-                goto worker_exit;
+                goto worker_post_task;
             }
             if (d->stored_lens_id != 0u && lens_id != d->stored_lens_id) {
                 d->has_a = 0u; d->has_b = 0u; d->dist_a_mm = 0u; d->dist_b_mm = 0u; d->stored_lens_id = 0u;
+                focus_disarm_limiter(d, 0u);
                 d->swap_aborts++; d->abort_cnt++;
                 d->err = FR_ERR_LENS_SWAP;
                 focus_emit_toast(d, "LENS CHANGED - CLEAR A/B", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-                goto worker_exit;
+                goto worker_post_task;
             }
             u32 tgt_mark = fr_choose_rack_target(cur_pos, d->pos_a, d->pos_b, d->target_mark);
             d->job_src_pos     = cur_pos;
@@ -1482,30 +1625,56 @@ worker_loop:
             focus_emit_toast(d, (tgt_mark == 2u) ? "RACK A->B STARTED" : "RACK B->A STARTED",
                              FR_ACCENT_CYAN, FR_TOAST_SHORT_MS);
             run_focus_rack_servo(d);
-            goto worker_exit;
+            goto worker_post_task;
         }
-        goto worker_exit;
+        goto worker_post_task;
     }
 
     /* Phase B (direct live-view start): run 50 Hz rack or hyperfocal servo immediately */
-    if (d->job_kind == 1u) {
-        d->job_kind = 0u;
-        run_hyperfocal_servo(d);
-    } else {
-        run_focus_rack_servo(d);
+    {
+        u32 jk = __atomic_exchange_n(&d->job_kind, FR_JOB_NONE, __ATOMIC_ACQ_REL);
+        if (jk == FR_JOB_HYPERFOCAL) {
+            run_hyperfocal_servo(d);
+            goto worker_post_task;
+        }
+        if (jk == FR_JOB_RACK) {
+            run_focus_rack_servo(d);
+            goto worker_post_task;
+        }
     }
 
-worker_exit:
+    /* Phase C (Wave 25): Passive 50 Hz Software AF Focus Range Limiter [A..B] */
+    if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u &&
+        __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+        run_af_limiter_loop(d);
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u &&
+            (__atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE ||
+             __atomic_load_n(&d->job_kind, __ATOMIC_ACQUIRE) != FR_JOB_NONE ||
+             __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u)) {
+            goto worker_loop;
+        }
+    }
+
+worker_post_task:
     __atomic_store_n(&d->cancel_req,   0u,             __ATOMIC_RELEASE);
     __atomic_store_n(&d->rack_active,  0u,             __ATOMIC_RELEASE);
     focus_refresh_hud(d);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u &&
+        (__atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE ||
+         __atomic_load_n(&d->job_kind, __ATOMIC_ACQUIRE) != FR_JOB_NONE ||
+         __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u)) {
+        goto worker_loop;
+    }
+
     d->exits++;
-    /* F-06 FIX (Dekker SEQ_CST barrier): publish WORKER_STOPPED, then re-check deferred_action!
-       If arm_deferred_action raced right before WORKER_STOPPED and saw CAS failure, we re-claim
-       worker_state here and immediately handle the deferred action — ZERO orphaned actions! */
+    /* F-06 FIX (Dekker SEQ_CST barrier): publish WORKER_STOPPED, then re-check pending work!
+       If arm_deferred_action / limiter / rack raced right before WORKER_STOPPED and saw CAS failure,
+       we re-claim worker_state here and handle it immediately — ZERO orphaned actions! */
     __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
-        __atomic_load_n(&d->deferred_action, __ATOMIC_SEQ_CST) != FR_DEF_NONE) {
+        (__atomic_load_n(&d->deferred_action, __ATOMIC_SEQ_CST) != FR_DEF_NONE ||
+         __atomic_load_n(&d->job_kind, __ATOMIC_SEQ_CST) != FR_JOB_NONE ||
+         __atomic_load_n(&d->lim_active, __ATOMIC_SEQ_CST) != 0u)) {
         u32 exp = WORKER_STOPPED;
         if (__atomic_compare_exchange_n(&d->worker_state, &exp, WORKER_RUNNING, 0,
                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
@@ -1553,9 +1722,17 @@ static void arm_deferred_action(volatile struct focus_data *d, u32 def_act,
 static void action_stop_rack(u32 reason, u32 emit_toast_if_idle) {
     volatile struct focus_data *d = DATA();
     u32 prev_def = __atomic_exchange_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_ACQ_REL);
-    u32 was_active = __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE) ||
+    u32 rack_on  = __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE);
+    u32 lim_on   = __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE);
+    if (!rack_on && prev_def == FR_DEF_NONE && lim_on) {
+        focus_disarm_limiter(d, emit_toast_if_idle);
+        d->err = reason;
+        return;
+    }
+    u32 was_active = rack_on ||
                      (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED) ||
                      (prev_def != FR_DEF_NONE);
+    __atomic_store_n(&d->job_kind, FR_JOB_NONE, __ATOMIC_RELEASE);
     __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
     emergency_motor_stop(1u);
     d->err = reason;
@@ -1595,6 +1772,7 @@ static void execute_set_point_now(volatile struct focus_data *d, u32 which_mark,
         d->has_b = 0u;
         d->dist_a_mm = 0u;
         d->dist_b_mm = 0u;
+        focus_disarm_limiter(d, 0u);
         d->swap_aborts++;
     }
     /* F-18 FIX: Reject silent zero-distance A==B marks (< FR_MIN_MARK_DIST) with clear ring-move prompt! */
@@ -1623,6 +1801,7 @@ static void execute_set_point_now(volatile struct focus_data *d, u32 which_mark,
         d->dist_a_mm = dist_mm;
         d->has_a = 1u;
         d->target_mark = 1u;
+        if (d->has_b && __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) focus_sync_limiter_bounds(d);
         focus_refresh_hud(d);
         tp = fr_append_str(tbuf, tp, sizeof(tbuf), "RACK * A LOCKED (");
         tp = fr_append_mark_dist(tbuf, tp, sizeof(tbuf), dist_mm, pos);
@@ -1634,6 +1813,7 @@ static void execute_set_point_now(volatile struct focus_data *d, u32 which_mark,
         d->dist_b_mm = dist_mm;
         d->has_b = 1u;
         d->target_mark = 2u;
+        if (d->has_a && __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) focus_sync_limiter_bounds(d);
         focus_refresh_hud(d);
         tp = fr_append_str(tbuf, tp, sizeof(tbuf), "RACK * B LOCKED (");
         tp = fr_append_mark_dist(tbuf, tp, sizeof(tbuf), dist_mm, pos);
@@ -1656,6 +1836,7 @@ static void action_clear_ab(void) {
         __atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE) {
         action_stop_rack(FR_ERR_USER_CANCEL, 0u);
     }
+    focus_disarm_limiter(d, 0u);
     d->has_a = 0u;
     d->has_b = 0u;
     d->pos_a = 0u;
@@ -1841,7 +2022,8 @@ static void action_start_or_toggle_rack(int from_menu) {
     }
 
     /* Cancel any pending deferred watcher before direct LiveView rack start */
-    if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED) {
+    u32 wst = __atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE);
+    if (wst != WORKER_STOPPED && __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) == 0u) {
         action_stop_rack(FR_ERR_USER_CANCEL, 1u);
         return;
     }
@@ -1861,6 +2043,7 @@ static void action_start_or_toggle_rack(int from_menu) {
         d->dist_a_mm = 0u;
         d->dist_b_mm = 0u;
         d->stored_lens_id = 0u;
+        focus_disarm_limiter(d, 0u);
         d->swap_aborts++;
         d->abort_cnt++;
         d->err = FR_ERR_LENS_SWAP;
@@ -1873,13 +2056,6 @@ static void action_start_or_toggle_rack(int from_menu) {
     u32 dst_pos  = (tgt_mark == 2u) ? d->pos_b : d->pos_a;
     u32 spd_idx  = (d->speed_idx < FR_SPEED_COUNT) ? d->speed_idx : FR_SPEED_MED;
 
-    /* Atomically claim worker slot (ARMv8.0 ldaxr/stlxr, 0 LSE!) */
-    u32 expected = WORKER_STOPPED;
-    if (!__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        return;
-    }
-
     __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_RELEASE);
     d->job_src_pos     = cur_pos;
@@ -1887,19 +2063,26 @@ static void action_start_or_toggle_rack(int from_menu) {
     d->job_lens_id     = lens_id;
     d->job_speed_idx   = spd_idx;
     d->job_target_mark = tgt_mark;
+    __atomic_store_n(&d->job_kind, FR_JOB_RACK, __ATOMIC_SEQ_CST);
 
     focus_emit_toast(d, (tgt_mark == 2u) ? ab_toasts[spd_idx] : ba_toasts[spd_idx],
                      FR_ACCENT_CYAN, FR_TOAST_STD_MS);
 
-    if (!spawn_worker_thread()) {
-        __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
-        d->err = FR_ERR_SPAWN_FAIL;
-        d->abort_cnt++;
-        focus_refresh_hud(d);
-        focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-        return;
+    /* Atomically claim worker slot (ARMv8.0 ldaxr/stlxr, 0 LSE!) or reuse live limiter worker */
+    u32 expected = WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        if (!spawn_worker_thread()) {
+            __atomic_store_n(&d->job_kind, FR_JOB_NONE, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+            d->err = FR_ERR_SPAWN_FAIL;
+            d->abort_cnt++;
+            focus_refresh_hud(d);
+            focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            return;
+        }
+        d->spawns++;
     }
-    d->spawns++;
 }
 
 static void action_snap_hyperfocal(int from_menu) {
@@ -1928,27 +2111,27 @@ static void action_snap_hyperfocal(int from_menu) {
         arm_deferred_action(d, FR_DEF_HYPERFOCAL, "EXIT MENU -> HYPERFOCAL", FR_ACCENT_GOLD);
         return;
     }
-    if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED) {
+    if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED &&
+        __atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) == 0u) {
         action_stop_rack(FR_ERR_USER_CANCEL, 1u);
-        return;
-    }
-    u32 expected = WORKER_STOPPED;
-    if (!__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return;
     }
     __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_RELEASE);
-    d->job_kind = 1u;
-    if (!spawn_worker_thread()) {
-        d->job_kind = 0u;
-        __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
-        d->err = FR_ERR_SPAWN_FAIL;
-        d->abort_cnt++;
-        focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-        return;
+    __atomic_store_n(&d->job_kind, FR_JOB_HYPERFOCAL, __ATOMIC_SEQ_CST);
+    u32 expected = WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        if (!spawn_worker_thread()) {
+            __atomic_store_n(&d->job_kind, FR_JOB_NONE, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+            d->err = FR_ERR_SPAWN_FAIL;
+            d->abort_cnt++;
+            focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            return;
+        }
+        d->spawns++;
     }
-    d->spawns++;
 }
 
 static void action_unlock_hyperfocal(void) {
@@ -1964,6 +2147,64 @@ static void action_unlock_hyperfocal(void) {
     d->ok_cnt++;
     focus_refresh_hud(d);
     focus_post_toast(d, "HYPERFOCAL \xC2\xB7 UNLOCKED", UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
+}
+
+/* Wave 25: Row 13 (alias 2522) — Universal Software AF Focus Range Limiter [pos_A .. pos_B] */
+static void action_toggle_af_limiter(void) {
+    volatile struct focus_data *d = DATA();
+    ensure_defaults(d);
+
+    if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
+        focus_disarm_limiter(d, 1u);
+        d->err = FR_ERR_OK;
+        d->ok_cnt++;
+        return;
+    }
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        d->err = FR_ERR_SHUTDOWN;
+        return;
+    }
+    u32 sm = read_sysmode_direct();
+    if (sm != 2u && sm != 3u) {
+        d->err = FR_ERR_BAD_MODE;
+        focus_emit_toast(d, "USE IN STILLS OR MOVIE", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+        return;
+    }
+    if (!d->has_a || !d->has_b) {
+        d->err = FR_ERR_NO_MARKS;
+        focus_emit_toast(d, "SET POINT A & B FIRST", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+        return;
+    }
+    if (fr_abs_u32_diff(d->pos_a, d->pos_b) < FR_MIN_MARK_DIST) {
+        d->err = FR_ERR_SAME_MARK;
+        focus_emit_toast(d, "A & B TOO CLOSE * MOVE RING", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        return;
+    }
+
+    __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->lim_active, 1u, __ATOMIC_SEQ_CST);
+    focus_sync_limiter_bounds(d);
+    focus_refresh_hud(d);
+    d->err = FR_ERR_OK;
+    d->ok_cnt++;
+
+    char tbuf[48];
+    focus_format_lim_on_toast(tbuf, d);
+    focus_post_toast(d, tbuf, UX_PRIO_ACTION, UX_ACCENT_TEAL, FR_TOAST_STD_MS);
+
+    u32 expected = WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        if (!spawn_worker_thread()) {
+            focus_disarm_limiter(d, 0u);
+            __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+            d->err = FR_ERR_SPAWN_FAIL;
+            d->abort_cnt++;
+            focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            return;
+        }
+        d->spawns++;
+    }
 }
 
 /* =========================================================================
@@ -1999,7 +2240,7 @@ void focus_hook_ck_event(void *ev_ptr) {
     if (ev == FOCUS_EV_ON) {
         d->ck_press_cnt++;
         u32 active = __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE) ||
-                     (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED);
+                     (__atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE);
         act = fr_ck_on_press(&ck_local, now_ms, active);
         /* F-18 FIX: Show immediate tactile hold-threshold guide on press while idle so user never wipes A/B blindly */
         if (act == FR_CK_ACT_NONE) {
@@ -2101,6 +2342,7 @@ u32 focus_commit(u32 alias) {
         case 10u: action_clear_ab(); break;                    /* Clear A & B */
         case 11u: action_snap_hyperfocal(1); break;            /* Wave 24: 1-Click Hyperfocal Servo Lock */
         case 12u: action_unlock_hyperfocal(); break;           /* Wave 24: Unlock Hyperfocal & restore AF/MF */
+        case 13u: action_toggle_af_limiter(); break;           /* Wave 25: Universal Software AF Focus Range Limiter */
         default: return 0u;
     }
     return 1u;

@@ -70,8 +70,8 @@ ROW_LABELS = [
     "Next Scene",
     "Next Roll",
     "Dump JSON Now",
-    "Card Preview",
-    "Reset R01 S01",
+    "SD Speed Bench",
+    "PwrOff Curtain",
 ]
 
 # Verified Ver. 2.01 appFw.so & libObj.so VAs
@@ -104,8 +104,21 @@ APPFW_GETTER_LOG       = 0x0286725C
 APPFW_LOG_OFF          = 0x07E6E478
 APPFW_GETTER_APSC      = 0x02867874
 APPFW_APSC_OFF         = 0x07E6E9A8
-APPFW_GETTER_TEMP      = 0x0287AE30
-APPFW_TEMP_OFF         = 0x07E82E90
+APPFW_GETTER_TEMP          = 0x0287AE30
+APPFW_TEMP_OFF             = 0x07E82E90
+APPFW_GETTER_BOARD_TEMP    = 0x0287AE58
+APPFW_BOARD_TEMP_OFF       = 0x07E82EB0
+APPFW_GETTER_HOURS_M       = 0x028781B0
+APPFW_HOURS_M_OFF          = 0x07E80880
+APPFW_GETTER_PITCH         = 0x0287A598
+APPFW_PITCH_OFF            = 0x07E82758
+APPFW_GETTER_ROLL          = 0x0287A570
+APPFW_ROLL_OFF             = 0x07E82720
+APPFW_GETTER_SILENT_PWROFF = 0x0286815C
+APPFW_SILENT_PWROFF_OFF    = 0x07E6F1C0
+APPFW_GETTER_SHUT_PWROFF   = 0x0286D248
+APPFW_SHUT_PWROFF_OFF      = 0x07E739A8
+APPFW_PID_4146             = 0x034CF888  # Shutter When Power OFF volatile IPC (wire=1 ON, 0 NVRAM!)
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -224,22 +237,32 @@ def build_pool_header(pool_h: Path):
                            0xAA0103F4, 0x52800000, 0x52801361, 0x9406ED5C), (
         f"Unexpected BEEP_SYNC prologue @ 0x{APPFW_BEEP_SYNC_FN:x}: {[hex(w) for w in g_beep_sync]}"
     )
+    g_pid_4146 = struct.unpack("<8I", appfw.at(APPFW_PID_4146, 32))
+    assert g_pid_4146[0] == 0xA9BE7BFD and g_pid_4146[5] == 0x52800140 and g_pid_4146[6] == 0x52802161, (
+        f"Unexpected PID 0x4146 prologue @ 0x{APPFW_PID_4146:x}: {[hex(w) for w in g_pid_4146]}"
+    )
 
     getters = {
-        "G_REC_STAT":  APPFW_GETTER_REC_STAT,
-        "G_SMPTE_TC":  APPFW_GETTER_SMPTE_TC,
-        "G_REC_TIME":  APPFW_GETTER_REC_TIME,
-        "G_CLIP_NAME": APPFW_GETTER_CLIP_NAME,
-        "G_SHUT":      APPFW_GETTER_SHUT,
-        "G_ISO":       APPFW_GETTER_ISO,
-        "G_FOCAL":     APPFW_GETTER_FOCAL,
-        "G_APERT":     APPFW_GETTER_APERT,
-        "G_WB_K":      APPFW_GETTER_WB_K,
-        "G_WB_LIVE":   APPFW_GETTER_WB_LIVE,
-        "G_PP":        APPFW_GETTER_PP,
-        "G_LOG":       APPFW_GETTER_LOG,
-        "G_APSC":      APPFW_GETTER_APSC,
-        "G_TEMP":      APPFW_GETTER_TEMP,
+        "G_REC_STAT":      APPFW_GETTER_REC_STAT,
+        "G_SMPTE_TC":      APPFW_GETTER_SMPTE_TC,
+        "G_REC_TIME":      APPFW_GETTER_REC_TIME,
+        "G_CLIP_NAME":     APPFW_GETTER_CLIP_NAME,
+        "G_SHUT":          APPFW_GETTER_SHUT,
+        "G_ISO":           APPFW_GETTER_ISO,
+        "G_FOCAL":         APPFW_GETTER_FOCAL,
+        "G_APERT":         APPFW_GETTER_APERT,
+        "G_WB_K":          APPFW_GETTER_WB_K,
+        "G_WB_LIVE":       APPFW_GETTER_WB_LIVE,
+        "G_PP":            APPFW_GETTER_PP,
+        "G_LOG":           APPFW_GETTER_LOG,
+        "G_APSC":          APPFW_GETTER_APSC,
+        "G_TEMP":          APPFW_GETTER_TEMP,
+        "G_BOARD_TEMP":    APPFW_GETTER_BOARD_TEMP,
+        "G_HOURS_M":       APPFW_GETTER_HOURS_M,
+        "G_PITCH":         APPFW_GETTER_PITCH,
+        "G_ROLL":          APPFW_GETTER_ROLL,
+        "G_SILENT_PWROFF": APPFW_GETTER_SILENT_PWROFF,
+        "G_SHUT_PWROFF":   APPFW_GETTER_SHUT_PWROFF,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
@@ -301,8 +324,21 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_LOG_OFF          0x{APPFW_LOG_OFF:x}UL",
         f"#define APPFW_GETTER_APSC      0x{APPFW_GETTER_APSC:x}UL",
         f"#define APPFW_APSC_OFF         0x{APPFW_APSC_OFF:x}UL",
-        f"#define APPFW_GETTER_TEMP      0x{APPFW_GETTER_TEMP:x}UL",
-        f"#define APPFW_TEMP_OFF         0x{APPFW_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_TEMP          0x{APPFW_GETTER_TEMP:x}UL",
+        f"#define APPFW_TEMP_OFF             0x{APPFW_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_BOARD_TEMP    0x{APPFW_GETTER_BOARD_TEMP:x}UL",
+        f"#define APPFW_BOARD_TEMP_OFF       0x{APPFW_BOARD_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_HOURS_M       0x{APPFW_GETTER_HOURS_M:x}UL",
+        f"#define APPFW_HOURS_M_OFF          0x{APPFW_HOURS_M_OFF:x}UL",
+        f"#define APPFW_GETTER_PITCH         0x{APPFW_GETTER_PITCH:x}UL",
+        f"#define APPFW_PITCH_OFF            0x{APPFW_PITCH_OFF:x}UL",
+        f"#define APPFW_GETTER_ROLL          0x{APPFW_GETTER_ROLL:x}UL",
+        f"#define APPFW_ROLL_OFF             0x{APPFW_ROLL_OFF:x}UL",
+        f"#define APPFW_GETTER_SILENT_PWROFF 0x{APPFW_GETTER_SILENT_PWROFF:x}UL",
+        f"#define APPFW_SILENT_PWROFF_OFF    0x{APPFW_SILENT_PWROFF_OFF:x}UL",
+        f"#define APPFW_GETTER_SHUT_PWROFF   0x{APPFW_GETTER_SHUT_PWROFF:x}UL",
+        f"#define APPFW_SHUT_PWROFF_OFF      0x{APPFW_SHUT_PWROFF_OFF:x}UL",
+        f"#define APPFW_PID_4146             0x{APPFW_PID_4146:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -310,6 +346,7 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_BEEP_SYNC[8] = {{ {fmt_u32(g_beep_sync)} }};",
+        f"static const u32 G_PID_4146[8]  = {{ {fmt_u32(g_pid_4146)} }};",
     ]
     for nm, ws in g_words.items():
         lines.append(f"static const u32 {nm}[5] = {{ {fmt_u32(ws)} }};")
@@ -367,10 +404,11 @@ def build_sites(labels):
     guards_d.sort(key=lambda x: x[0])
     pb_ds = guards_d + row_sites + label_sites + leaf_sites
 
-    # ZERO seg0 writes! Only read-only ELF header + BEEP_SYNC prologue guard (0 B RX cave!)
+    # ZERO seg0 writes! Only read-only ELF header + BEEP_SYNC + PID 0x4146 prologue guards (0 B RX cave!)
     pb_s0 = [
         (0x00000000,         0, appfw.buf[:16], b""),
         (APPFW_BEEP_SYNC_FN, 0, appfw.at(APPFW_BEEP_SYNC_FN, 16), b""),
+        (APPFW_PID_4146,     0, appfw.at(APPFW_PID_4146, 16), b""),
     ]
 
     # 21 Pointer slots in PT_GNU_RELRO:
@@ -440,7 +478,10 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
         parsed = json.loads(jp.read_text(encoding="utf-8"))
         assert parsed["schema"] == "a7cii.slate.v1" and parsed["camera"] == "ILCE-7CM2"
         assert parsed["firmware"] == "2.01" and len(parsed["tc"]) == 11
-    print(f"  Verified {len(written_jsons)} real disk JSON sidecars parse cleanly via json.loads()!")
+        for k in ("cmos_c", "board_c", "hours_m", "pitch_x10", "roll_x10"):
+            assert k in parsed, f"Missing Wave 25 telemetry key {k!r} in {jp.name}"
+    assert not (json_dir / "BENCH.TMP").exists(), "BENCH.TMP MUST be unlinked immediately (0 B left on SD!)"
+    print(f"  Verified {len(written_jsons)} real disk JSON sidecars parse cleanly via json.loads() & BENCH.TMP unlinked!")
 
     # Step B: Compile AArch64 Cortex-A53 freestanding PIC block (0 ADRP, 0 LSE, 0 .data/.bss/.got/.rela)
     (td / "link.ld").write_text(
@@ -524,6 +565,9 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
         assert w not in FORBIDDEN_NVRAM_U32, f"FORBIDDEN NVRAM addr 0x{w:08x} @ 0x{off:x}"
+    low_bytes = code_bytes.lower()
+    for bad_s in (b"backup_write", b"license_type_"):
+        assert bad_s not in low_bytes, f"Clean-room violation: found {bad_s!r} in PIC block!"
 
     print(f"  Capstone PIC audit PASSED: {len(code_bytes)} B ({n_ins} insns, 0 ADRP, 0 LSE, 0 NVRAM, e_hook=0x{syms['slate_render_offbitmap']:x})")
     return code_bytes, syms
@@ -583,9 +627,10 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
         ours_write.update(range(va, va + 8))
 
     scan_roots = [HELPER, HELPER_PP, KIT_H, KIT_PP]
-    for d in sorted(MOD_ROOT.glob("wave24_*")):
-        if d.is_dir():
-            scan_roots.append(d)
+    for pat in ("wave24_*", "wave25_*"):
+        for d in sorted(MOD_ROOT.glob(pat)):
+            if d.is_dir():
+                scan_roots.append(d)
 
     scanned = 0
     seen_files = set()

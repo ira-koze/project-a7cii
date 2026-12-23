@@ -15,13 +15,20 @@
 typedef unsigned char u8;
 typedef unsigned int  u32;
 
-/* Entry 1 (0x1656800): Replaces ret @ 0x28a06d8 (PRM_home_screen_state st @ 0x8025640)
-   Clears global inhibit (+0x14) and all 4 state inhibits (+0x15..+0x18: OFF, ON_CURSOR_OFF,
-   ON_CURSOR_ON, TEMP_OFF) without touching +0x00..+0x13 or +0x19.. */
+/* Verified Ver. 2.01 appFw.so static .bss delta (100% ASLR-safe, 0 ADRP):
+ *   PRM_home_screen_state st (0x28a06c8 -> 0x8025640) - APPFW_SYSTEM_MODE (0x285f040 -> 0x7e5d428) == 0x1c8218. */
+#define OFF_HOME_ST_TO_SYSMODE 0x1c8218u
+
+/* Entry 1 (0x1656880): Replaces ret @ 0x28a06d8 (PRM_home_screen_state st @ 0x8025640)
+   Wave 25 [P3-02]: Gate inhibit clearing strictly on sm == 2u (Stills) || sm == 3u (Movie)
+   so Playback (sm == 4) & USB Mass Storage / other modes keep 100% stock Sony inhibit guards! */
 __attribute__((section(".text.big6_home")))
 u8 *big6_clr_home_state(u8 *st) {
-    *(volatile u32 *)(st + 0x14) = 0u;
-    *(volatile u8  *)(st + 0x18) = 0u;
+    u32 sm = *(const volatile u32 *)(st - OFF_HOME_ST_TO_SYSMODE);
+    if (sm == 2u || sm == 3u) {
+        *(volatile u32 *)(st + 0x14) = 0u;
+        *(volatile u8  *)(st + 0x18) = 0u;
+    }
     return st;
 }
 

@@ -6,7 +6,7 @@
 
 ---
 
-## Executive Snapshot (Waves 1 → 24)
+## Executive Snapshot (Waves 1 → 25)
 
 | Metric | Verified Value | Proof Layer |
 | --- | --- | --- |
@@ -16,7 +16,8 @@
 | **Suspend-to-RAM Wake-Heal** | **PROVEN ON SILICON (`911 ms`, `92/92` spans, `dmm_success=1`, `0` errors)** — coherent CP `SenSlave WR` staging (`0x36900000`) | Real unplugged wake `CT6_20261222T150639Z` + `3,518` host tests ([Proof](docs/WAVE24_WAKE_HEAL_PROVEN.md)) |
 | **Wave 24 Frontier & Parity** | **Hyperfocal Servo Lock, Live Auto-ETTR, Proxy-OFF Guard, Digital TC Slate + JSON Sidecar, Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain `0..9` + `/DCIM/101CLEAN/`** | `71,883` Frontier + `6,319` LCD + `504` Recipes + `67` SD QEMU tests + `1,425`-leaf Layer-1 walk |
 | **Wave 24 Reclaims & Silicon** | **Native CP Pre-Capture (`0.3/0.5/1.0s`), EVF `Auto:1/2` (500 ms Debounce), Opt-In Real Spot `XS/XL` + Custom AF, `1080p 3:2 HFR OG` & `Gate 3 PAL 50p 12-Bit`** | `24/24` Spot AF + `11/11` Silicon Oracle A–P + `12/12` ARMv7-R sim + WSL2 QEMU AArch64 PASS |
-| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v24.0** (`apps/studio_hub/`, calm 4-view UI, zero external deps, Proven Wake-Heal toggle) + **GitHub Pages Monograph** (`docs/site/`) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
+| **Wave 25 Textures, Astro & Polish** | **ARRI-Style Optical Cinema Textures, Opt-In Imola2 `--tune-grain`, Astro & Macro Lab (`>30s` Bulb / DoF Stacker / 650 nm Star HFR), Universal AF Limiter A–B, SD Write Bench, Shutter-Close Guard & 6 Earlier-Wave Polish Upgrades** | `119` Tex + `32` Grain + `201` Astro + `319` Rack + `103` Slate + `70,637` XPAN + `684` Polish + Layer-1 QEMU PASS ([Details](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md)) |
+| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v25.0** (`apps/studio_hub/`, 33 modules + `--tune-grain`, calm 4-view UI, Proven Wake-Heal) + **GitHub Pages Monograph** (`docs/site/`, 22 capabilities) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
 | **100% FF 4K 50p/60p + 3:2 OG** | **Gate 2G v2 Native-`0x0821` 8-Lane Dual-Core + Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) & HEVC/AVC L6.0 (`0xB4`/`0x3C`)** | 16:9 60p PROVEN ON SILICON (`C4208.MP4`, 37.54 s, 0 drops) + `8/8` ARMv7-R Silicon Oracle |
 | **Automated Visual UI CI** | **WSL2 `qemu-aarch64-static` end-to-end Menu + State-Machine + 640×480 OffBitmap Visual Regression CI** | Apply/Re-Apply/Put-Back (`cp_diff=0 B`), `301/301` safe-zone & `1,425`-leaf menu walker PASS |
 
@@ -32,7 +33,7 @@ flowchart LR
 
     subgraph CAM["Sony ILCE-7CM2 (Ver. 2.01) — 100% Volatile RAM"]
         direction LR
-        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>21-Child Cinema Lab · UXMB v1 Toast Bus<br/>Cinema HUD · Scopes · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Digital Slate · Film Rolls · Stills FX · Wake-Heal"]
+        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>23-Child Cinema Lab · UXMB v1 Toast Bus<br/>Cinema HUD · Scopes · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Textures · Astro/Macro · Slate · Film Rolls · Wake-Heal"]
         CP["CP — Cortex-R5 BIONZ XR (ARMv7-R)<br/>cpapp-b.bin (Base 0x00108000)<br/>IMX710 SPI · 8-Lane SLVS-EC · CamCore<br/>CamLrc · CamDev · Cine EI · Focus Map · XPAN · TRINITY"]
         IMOLA["Imola2 — Video Codec DSP<br/>av-cam.bin (VIPT Cache-Safe)<br/>2CORE_ESRAM_SPEED · HEVC/AVC L6.0<br/>4K/5.7K/6.9K Open Gate + Pro Bitrate + Proxy"]
         SENS["IMX710 33 MP Sensor<br/>7008x4672 (12-bit 24p/25p)<br/>3504x2336 (11-bit MODE_SEL=0x08 50p/60p)"]
@@ -56,7 +57,7 @@ flowchart LR
 
 ---
 
-## Release Evolution Roadmap (Waves 1 → 24)
+## Release Evolution Roadmap (Waves 1 → 25)
 
 ### Phase I — Foundations & Multi-Resolution Open Gate (Waves 1–4)
 
@@ -105,6 +106,15 @@ flowchart LR
 | **W24-Reclaim** | **Native CP Pre-Capture, EVF `Auto:1/2` Debounce & Real Spot `XS`/`XL` Custom AF** | **VERIFIED (HOST + QEMU + ARMV7-R ORACLE)** | Overturned 3 early No-Gos cleanly in volatile RAM: live 500-node CP `TimeshiftQueueController` Pre-Capture (`0.3s/0.5s/1.0s`, S1/AF-ON, `0 B` cave); EVF `Auto:1` LCD-Open Lock & `Auto:2` 500 ms anti-chest debounce (`148 B` AP cave); opt-in Real Spot `XS/XL` + Custom Cinema AF (`--af-spot`, 5 CP hooks + AP reticle, `24/24` Oracle + `44/44` QEMU PASS). | [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) |
 | **W24-Silicon** | **`1080p 3:2 HFR OG` (50/59.94/100p PAL) & `Gate 3 PAL 50p 12-Bit 2.40:1`** | **VERIFIED (4-STAGE ORACLE + QEMU)** | Opt-in positive-margin IMX710 modes: `--lab-og1080-hfr` (`T_ro=8.52 ms`, 10-bit 4:2:2 `100p PAL` YC pool, `119.88p NTSC` stock) & `--lab-gate3-pal50` (`7008×2688` 28-block 12-bit unbinned → `3840×1600 @ 50p`, `T_ro=19.281 ms`, `Normal2Core`; `11/11` Oracle A–P, `12/12` ARMv7-R, `330+163` resolver PASS). | [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) |
 
+### Phase VI — Wave 25: Optical Cinema Textures, Imola2 `--tune-grain`, Astro & Macro Lab, Field Utilities & Deep Earlier-Wave Polish
+
+| Track | Milestone | Status | Key Technical Breakthrough | Documentation |
+| :---: | --- | --- | --- | --- |
+| **W25-A** | **ARRI-Style Optical Cinema Textures (`#21`) + Opt-In Imola2 `--tune-grain`** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `cinema_textures_c2_v1` (`0x0454/0x059C1C90`, `0 B` cave): 6 decoupled YKNR/CAMNRS/LFNR/YAP curves keeping CCNR (`0x018aa114`) & EVF (`0x0227ad94`) 0 B touched (`119/119` PASS). Opt-in `imola_tune_grain_c2_v1` (`--tune-grain`, L19/20 VIPT `av-cam.bin` `HevcSaoMode=0, DbfAlpha/Beta=-6`, 100% Wake-Heal safe, `32/32` PASS). | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
+| **W25-B** | **Astro & Macro Lab (`#22`: `>30s` Bulb, Optical Focus Stacker & 650 nm Star HFR)** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `astro_macro_lab_c2_v1` (`0x0057/0x05AE7018`, 8 native rows `362..369`, `0 B` cave): native `PID 0x4159` `>30s` Bulb Intervalometer w/ 45 °C cooling gap, Optical-DoF `A→B` Focus Stacker via live `PID 0x40CE` Silent E-Shutter, and pure-integer `isqrt64` 650 nm crimson Star HFR/FWHM Meter (`201/201` PASS). | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
+| **W25-C** | **Universal AF Limiter A–B, Sensor Hours/SD Bench/Shutter-Close Guard & 23-Child Hub** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | `focus_rack` Row 13 universal 50 Hz AF Limiter A–B + `[AF LIM]` HUD (`319/319`); `digital_slate` clean-room `"a7cii.slate.v1"` + Sensor Hours/Thermal/Pitch JSON + Row 6 SD Write Bench + Row 7 Shutter-Close Guard (`103/103`); 23-child `cinema_lab` + `xpan_stills` Astro peer OffBitmap hook (`70,637/70,637`). | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
+| **W25-D** | **Deep Earlier-Wave Polish (`[P2-01/03/04]`, `[P3-01/02]`, `[AP-UVC]`)** | **VERIFIED (HOST + QEMU NTSC/PAL + 684/684 SELFTEST)** | `dsqmenu_c2_v2` Playback toggle + 3-DMA cached preflight (`38,231`); `stills_fx` 250 ms burst retry & zero-leak drain; `film_rolls` 6-slot real Ver. `2.01` CL auto-restore (`18,057`); `cineei_ui_c2_v4` full ISO 800 Focus Peaking; `big6_home_c2_v2` Movie/Stills gate; `og_menu[_pal]` live `usb_streaming_mode` UVC 16:9 safe guard. | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) |
+
 ---
 
 ## 5-Layer Safety & Verification Pyramid
@@ -121,7 +131,8 @@ flowchart LR
 
 | Category | Documents | Scope |
 | --- | --- | --- |
-| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v24.0, cross-platform loaders |
+| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v25.0, cross-platform loaders |
+| **Wave 25 Textures, Astro & Polish** | [`WAVE25_TEXTURES_ASTRO_AND_POLISH.md`](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md) | Optical Cinema Textures, Imola2 `--tune-grain`, Astro & Macro Lab, AF Limiter, SD Bench, Shutter-Close Guard & Track D Polish |
 | **Wave 24 Releases & Proofs** | [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) · [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) · [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) | Real-silicon Wake-Heal proof (`911 ms`), Tier-1 Parity Gems, Reclaimed No-Gos, Frontier Tools & Silicon Lab Modes |
 | **Wave 23 Research & CI** | [`WAVE23_CINEMA_UX_CRAFT.md`](docs/WAVE23_CINEMA_UX_CRAFT.md) · [`WAVE23_QEMU_UI_CI.md`](docs/WAVE23_QEMU_UI_CI.md) · [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md) · [`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md) | "Never Lost" UX, Automated Visual UI CI, Zero-Lag Scopes v4, 28/28 IMX710 silicon envelope |
 | **Wave 23 Frontier & Film** | [`WAVE23_LIVE_VIDEO_GRAIN_HALATION.md`](docs/WAVE23_LIVE_VIDEO_GRAIN_HALATION.md) · [`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md) · [`WAVE23_PARITY_GEMS.md`](docs/WAVE23_PARITY_GEMS.md) · [`WAVE23_UNHEARD_OF_FRONTIER.md`](docs/WAVE23_UNHEARD_OF_FRONTIER.md) | Live NEON halation/grain, No-Go reclaim (Pre-Capture/Spot XS), parity gems, Top 6 zero-cave frontiers |

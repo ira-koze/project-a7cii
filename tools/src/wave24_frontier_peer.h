@@ -49,7 +49,9 @@ struct w24_hyp_peer {
     unsigned int   snap_ok;         /* +0x2c: successful hyperfocal servo locks */
     unsigned int   snap_abort;      /* +0x30: aborted hyperfocal attempts */
     unsigned int   last_err;        /* +0x34: W24_HYP_ERR_* */
-    unsigned int   pad[2];          /* +0x38..+0x3f */
+    unsigned int   lim_active;      /* +0x38: Wave 25: 1 = Universal Software AF Focus Range Limiter [A..B] armed */
+    unsigned short lim_lo_dm;       /* +0x3c: Wave 25: near limit distance in decimeters (12 = 1.2M, 0=unencoded, 0xFFFF=INF) */
+    unsigned short lim_hi_dm;       /* +0x3e: Wave 25: far limit distance in decimeters (38 = 3.8M, 0=unencoded, 0xFFFF=INF) */
 };
 
 _Static_assert(sizeof(struct w24_hyp_peer) == 0x40u, "w24_hyp_peer must be 64 bytes");
@@ -99,6 +101,19 @@ _Static_assert(sizeof(struct w24_ettr_peer) == 0x40u, "w24_ettr_peer must be 64 
 /* Direct 0-cave OffBitmap optical clapboard card renderer + REC-edge watcher hook.
  * Returns 1 if an optical slate card frame was painted on OffBitmap, 0 otherwise. */
 typedef unsigned int (*slate_render_fn_t)(
+    void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+    unsigned int rowpx, unsigned int fmt, unsigned int sm);
+
+/* -------------------------------------------------------------------------
+ * 4. Astro & Macro Lab Peer Render Contract (astro_macro_lab -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_ASTRO_LEAF_VA      0x05AE7018UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0057, grp=87, sid=0x0544) */
+#define PEER_ASTRO_MAGIC        0x52545341u  /* 'ASTR' */
+#define PEER_ASTRO_VERSION      1u
+
+/* Direct 0-cave OffBitmap 650nm Star HFR & Bulb/Stack progress HUD renderer hook.
+ * Returns 1 if an Astro/Macro HUD frame was painted on OffBitmap, 0 otherwise. */
+typedef unsigned int (*astro_render_fn_t)(
     void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
     unsigned int rowpx, unsigned int fmt, unsigned int sm);
 

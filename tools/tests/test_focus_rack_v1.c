@@ -92,6 +92,7 @@ static int g_lens_jitter_amp    = 0;
 static int g_inject_tick        = -1;
 static int g_inject_kind        = 0; /* 1=opp ring, 2=coast ring, 3=fast spin, 4=lens swap, 5=no lens, 6=shutdown, 7=mode switch */
 static i32 g_inject_delta       = 0;
+static void (*g_tick_hook)(int tick) = NULL;
 static int g_worker_tick_seen   = 0;
 static int g_motor_stopped_last = 1;
 static u32 g_max_4020_step_seen = 0u;
@@ -140,6 +141,7 @@ static void reset_sim(void) {
     g_inject_tick = -1;
     g_inject_kind = 0;
     g_inject_delta = 0;
+    g_tick_hook = NULL;
     g_worker_tick_seen = 0;
     g_motor_stopped_last = 1;
     g_max_4020_step_seen = 0u;
@@ -228,6 +230,7 @@ static void host_sleep_ms(u32 ms) {
             g_sid = 0u; /* User exited Menu back to Live View! */
         }
     }
+    if (g_tick_hook) g_tick_hook(g_worker_tick_seen);
 }
 
 static int host_ipc_414d(u32 *pos, u32 *lens_id, u32 *err) {
@@ -300,7 +303,7 @@ static int host_spawn_worker(void *(*fn)(void *)) {
     } else {
         g_pending_worker = fn;
         g_host_data.worker_state = WORKER_RUNNING;
-        if (g_host_data.deferred_action == FR_DEF_NONE) {
+        if (g_host_data.deferred_action == FR_DEF_NONE && g_host_data.job_kind != FR_JOB_NONE) {
             g_host_data.rack_active = 1u;
         }
     }
@@ -923,8 +926,8 @@ static void test_11_wave19_redteam_fixes(void) {
 static void test_12_wave23a_meters_labels_and_uxmb(void) {
     printf("[12] Wave 23A Physical Meters (UX-05), Numbered Labels (UX-09) & UXMB v1...\n");
 
-    /* 12a. UX-09: Verify all 11 numbered self-explaining row labels in generated FOCUS_LABELS[] */
-    static const char *exp_labels[13] = {
+    /* 12a. UX-09: Verify all 14 numbered self-explaining row labels in generated FOCUS_LABELS[] */
+    static const char *exp_labels[14] = {
         "1. Set Point A",
         "2. Set Point B",
         "3. Pull A<->B",
@@ -938,9 +941,10 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
         "Clear A & B",
         "Snap Hyperfocal",
         "Unlock Hyperfoc",
+        "AF Limiter A-B",
     };
-    CHK(FOCUS_NLABELS == 14u, "UX-09 + Wave 24: 1 leaf + 13 row labels");
-    for (u32 i = 0u; i < 13u; i++) {
+    CHK(FOCUS_NLABELS == 15u, "UX-09 + Wave 24 + Wave 25: 1 leaf + 14 row labels");
+    for (u32 i = 0u; i < 14u; i++) {
         CHK(strcmp(FOCUS_LABELS[i + 1u].text, exp_labels[i]) == 0, "UX-09 numbered row label exact");
         CHK(strlen(FOCUS_LABELS[i + 1u].text) <= 15u, "UX-09 row label <= 15 chars");
     }
@@ -1116,6 +1120,141 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
         "Deferred Menu-exit Snap Hyperfocal fires automatically on LiveView return");
 }
 
+static void lim_tick_scenario(int tick) {
+    if (tick == 1) {
+        g_lens_pos = 1198u; /* exactly lo - 2 -> MUST stay inside (hysteresis immunity!) */
+    } else if (tick == 2) {
+        g_lens_pos = 3802u; /* exactly hi + 2 -> MUST stay inside (hysteresis immunity!) */
+    } else if (tick == 3) {
+        g_lens_pos = 900u;  /* AF hunted far below lo -> MUST clamp to 1200 via PID 0x4175! */
+    } else if (tick == 6) {
+        g_lens_pos = 4500u; /* AF hunted past hi -> MUST clamp to 3800 via PID 0x4175! */
+    } else if (tick == 9) {
+        /* Switch to MF (6) and pull outside zone -> MUST yield (0 clamps!) */
+        g_focus_mode = 6u;
+        g_lens_pos = 500u;
+    } else if (tick == 11) {
+        /* Return to AF-C inside zone then cleanly toggle Row 13 OFF */
+        g_focus_mode = 2u;
+        g_lens_pos = 2000u;
+        focus_commit(FOCUS_ALIASES[13u]);
+    }
+}
+
+static void lim_lens_swap_scenario(int tick) {
+    if (tick == 2) {
+        g_lens_id = 0x8099u; /* Swap lens while AF Limiter armed! */
+    }
+}
+
+static void test_14_wave25_af_focus_range_limiter(void) {
+    printf("--- Test 14: Wave 25 Universal In-Body Software AF Focus Range Limiter ---\n");
+
+    /* 14a. Pure-C controller hysteresis (+/-2), clamping, MF yield, DMF manual override, lens swap */
+    {
+        struct fr_lim_ctrl lc;
+        u32 tgt = 0u;
+        /* Reversed A > B must normalize to lo=1200, hi=3800 */
+        fr_lim_ctrl_init(&lc, 3800u, 1200u, 0x8032u);
+        CHK(lc.pos_lo == 1200u && lc.pos_hi == 3800u, "AF Limiter normalizes min/max bounds");
+        CHK(fr_lim_ctrl_step(&lc, 2000u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_INSIDE, "Center inside");
+        CHK(fr_lim_ctrl_step(&lc, 1198u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_INSIDE, "lo-2 hysteresis inside");
+        CHK(fr_lim_ctrl_step(&lc, 3802u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_INSIDE, "hi+2 hysteresis inside");
+        CHK(fr_lim_ctrl_step(&lc, 1197u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_CLAMP && tgt == 1200u,
+            "lo-3 clamps cleanly to pos_lo (1200)");
+        /* Cooldown suppresses immediate next-tick spam while lens travels back */
+        CHK(fr_lim_ctrl_step(&lc, 1197u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_INSIDE, "Cooldown suppresses spam");
+        /* Simulate user manually twisting focus ring strongly opposite (+1 clamp -> -50 move) in DMF! */
+        CHK(fr_lim_ctrl_step(&lc, 1140u, 0x8032u, 0u, 4u, &tgt) == FR_LIM_ACT_RING_PAUSE,
+            "DMF opposite ring override triggers 500ms pause");
+        CHK(lc.ring_pause == FR_LIM_RING_PAUSE_TICKS, "ring_pause loaded cleanly");
+        /* Pure MF (6) always yields without clamping */
+        fr_lim_ctrl_init(&lc, 1200u, 3800u, 0x8032u);
+        CHK(fr_lim_ctrl_step(&lc, 500u, 0x8032u, 0u, 6u, &tgt) == FR_LIM_ACT_RING_PAUSE, "MF mode yields cleanly");
+        /* Above hi+2 clamps cleanly to pos_hi (3800) */
+        CHK(fr_lim_ctrl_step(&lc, 3803u, 0x8032u, 0u, 2u, &tgt) == FR_LIM_ACT_CLAMP && tgt == 3800u,
+            "hi+3 clamps cleanly to pos_hi (3800)");
+        /* Lens swap returns FR_LIM_ACT_LENS_SWAP */
+        CHK(fr_lim_ctrl_step(&lc, 2000u, 0x8099u, 0u, 2u, &tgt) == FR_LIM_ACT_LENS_SWAP, "Lens swap detected");
+        /* Distance mm -> decimeters u16 helper */
+        CHK(fr_mm_to_dm_u16(0u) == 0u && fr_mm_to_dm_u16(1200u) == 12u &&
+            fr_mm_to_dm_u16(3800u) == 38u && fr_mm_to_dm_u16(FR_DIST_INF_MM) == 0xFFFFu,
+            "fr_mm_to_dm_u16 exact");
+    }
+
+    /* 14b. Guard when A & B not yet set */
+    reset_sim();
+    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Row 13 commit runs");
+    CHK(g_host_data.lim_active == 0u && g_host_data.err == FR_ERR_NO_MARKS, "Refuses arming without A & B");
+    CHK(strcmp((const char *)g_host_data.toast_text, "SET POINT A & B FIRST") == 0, "Missing marks warning");
+
+    /* 14c. Full end-to-end 50 Hz AF Limiter cycle with physical meters (1.2M - 3.8M), peer ABI, clamps & toggle OFF */
+    reset_sim();
+    g_focus_mode = 2u; /* AF-C */
+    g_lens_native_speed = 800u;
+    g_lens_pos = 1200u; g_focus_dist_mm = 1200u;
+    focus_commit(FOCUS_ALIASES[0u]); /* Set A = 1.2M */
+    g_lens_pos = 3800u; g_focus_dist_mm = 3800u;
+    focus_commit(FOCUS_ALIASES[1u]); /* Set B = 3.8M */
+    g_lens_pos = 2400u;
+
+    /* Inspect armed state asynchronously BEFORE running worker loop */
+    g_auto_run_worker = 0;
+    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Row 13 arms AF Limiter A-B");
+    CHK(g_host_data.lim_active == 1u && g_host_data.hyp.lim_active == 1u, "lim_active published to data & w24_hyp_peer");
+    CHK(g_host_data.hyp.magic == W24_HYPF_MAGIC && g_host_data.hyp.version == W24_HYPF_VERSION, "w24_hyp_peer magic valid");
+    CHK(g_host_data.hyp.lim_lo_dm == 12u && g_host_data.hyp.lim_hi_dm == 38u, "w24_hyp_peer lim_lo_dm=12, lim_hi_dm=38");
+    CHK(strcmp((const char *)g_host_data.hud_text, "AF LIM: 1.2M - 3.8M") == 0, "HUD shows AF LIM: 1.2M - 3.8M");
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        CHK(s != NULL && strcmp(s->text, "AF LIMIT * 1.2M - 3.8M ON") == 0,
+            "UXMB toast exact: AF LIMIT * 1.2M - 3.8M ON");
+    }
+
+    /* Run real 50 Hz worker loop through hysteresis, low clamp, high clamp, MF yield, and toggle OFF */
+    g_tick_hook = lim_tick_scenario;
+    CHK(g_pending_worker != NULL, "AF Limiter worker spawned");
+    g_pending_worker(NULL);
+    g_pending_worker = NULL;
+    g_tick_hook = NULL;
+
+    CHK(g_host_data.lim_clamps == 2u, "Exactly 2 PID 0x4175 zone clamps issued (below-lo & above-hi; 0 on +/-2 hyst & MF)");
+    CHK(g_host_data.lim_ring_skips >= 1u, "MF mode yielded cleanly without clamping");
+    CHK(g_host_data.ipc_4175_calls >= 2u, "PID 0x4175 called for zone clamps");
+    CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u, "Toggle OFF disarmed limiter & peer flag");
+    CHK(g_host_data.worker_state == WORKER_STOPPED, "Limiter worker exited cleanly to WORKER_STOPPED");
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        CHK(s != NULL && strcmp(s->text, "AF LIMIT * OFF") == 0, "UXMB toast exact: AF LIMIT * OFF");
+    }
+
+    /* 14d. Lens swap while AF Limiter armed auto-disarms cleanly */
+    reset_sim();
+    g_focus_mode = 2u;
+    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[0u]);
+    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 2000u;
+    g_tick_hook = lim_lens_swap_scenario;
+    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Arm AF Limiter before lens swap");
+    g_tick_hook = NULL;
+    CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u, "Lens swap auto-disarmed AF Limiter");
+    CHK(g_host_data.has_a == 0u && g_host_data.has_b == 0u, "Lens swap cleared stale A/B marks");
+    CHK(g_host_data.err == FR_ERR_LENS_SWAP && g_host_data.worker_state == WORKER_STOPPED, "Exited cleanly on lens swap");
+
+    /* 14e. Clear A & B also disarms active AF Limiter */
+    reset_sim();
+    g_focus_mode = 2u;
+    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[0u]);
+    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[1u]);
+    g_auto_run_worker = 0;
+    focus_commit(FOCUS_ALIASES[13u]);
+    CHK(g_host_data.lim_active == 1u && g_host_data.hyp.lim_active == 1u, "Armed before Clear A & B");
+    focus_commit(FOCUS_ALIASES[10u]); /* Clear A & B */
+    CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u, "Clear A & B disarmed AF Limiter");
+    if (g_pending_worker) { g_pending_worker(NULL); g_pending_worker = NULL; }
+    CHK(g_host_data.worker_state == WORKER_STOPPED, "Worker exited cleanly after Clear A & B");
+}
+
 int main(void) {
     test_1_scurve_math();
     test_2_trajectory_convergence();
@@ -1130,6 +1269,7 @@ int main(void) {
     test_11_wave19_redteam_fixes();
     test_12_wave23a_meters_labels_and_uxmb();
     test_13_wave24_hyperfocal_servo_and_dof();
+    test_14_wave25_af_focus_range_limiter();
 
     printf("\n=== HOST TEST SUMMARY: %d checks, %d failures ===\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

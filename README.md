@@ -2,9 +2,9 @@
 
 > **Live Research Monograph & Interactive Architecture Site:** [**`https://ira-koze.github.io/project-a7cii/`**](https://ira-koze.github.io/project-a7cii/) *(source in [`docs/site/`](docs/site/), auto-deployed via GitHub Actions Pages)*
 >
-> **Flagship Desktop App — Cinema Lab Studio Hub:** Launch [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for live USB camera status (`054C:0E8A` / `054C:0336`), modular Wave 1–24 feature toggles, **Silicon-Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (`911 ms`, `0` NAND)**, live SSE terminal logs, 640×480 screen capture, and drag-and-drop `.cube` 3D MLUT pushing!
+> **Flagship Desktop App — Cinema Lab Studio Hub (`v25.0`):** Launch [`apps/studio_hub/launcher.py`](apps/studio_hub/) (zero external Python dependencies) for live USB camera status (`054C:0E8A` / `054C:0336`), modular Wave 1–25 feature toggles (`33` modules + opt-in `--tune-grain`), **Silicon-Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (`911 ms`, `0` NAND)**, live SSE terminal logs, 640×480 screen capture, and drag-and-drop `.cube` 3D MLUT pushing!
 >
-> **Full Waves 1 → 24 Roadmap:** Read [`ROADMAP.md`](ROADMAP.md) or open the offline interactive hub [`docs/roadmap.html`](docs/roadmap.html).
+> **Full Waves 1 → 25 Roadmap:** Read [`ROADMAP.md`](ROADMAP.md) or open the offline interactive hub [`docs/roadmap.html`](docs/roadmap.html).
 
 > [!WARNING]
 > **Disclaimer — Use At Your Own Risk (Your Choice, Your Risk)**
@@ -56,12 +56,13 @@ python -B apps\studio_hub\launcher.py
 
 ---
 
-## Master Feature Matrix (Waves 1–24)
+## Master Feature Matrix (Waves 1–25)
 
 ### Working, Hardware-Proven & Software-Verified Capabilities
 
 | Feature | Status | Modules (`cpapp` / `av-cam` / `libmpr` / `appFw`) | Camera Navigation / Technical Summary |
 | --- | --- | --- | --- |
+| **Wave 25 ARRI-Style Optical Cinema Textures, Opt-In Imola2 `--tune-grain`, Astro & Macro Lab, Universal AF Limiter, SD Speed Bench, Shutter-Close Guard & Deep Polish (`[P2/P3/AP-UVC]`)** | **Verified in Host + WSL2 QEMU AArch64 + Layer-1 Ver. `2.01` Firmware CI (`119` Tex + `32` Grain + `201` Astro + `319` Rack + `103` Slate + `70,637` XPAN + `684` Polish PASS)** | `cinema_textures_c2_v1`, `imola_tune_grain_c2_v1`, `astro_macro_lab_c2_v1`, `focus_rack_c2_v1`, `digital_slate_c2_v1`, `cinema_lab[_label]_c2_v1`, `xpan_stills_c2_v1`, `dsqmenu_c2_v2`, `stills_fx_c2_v1`, `film_rolls_c2_v1`, `cineei_ui_c2_v4`, `big6_home_c2_v2`, `og_menu[_pal]_c2_v1` | **23-Child Cinema Lab Hub**: **Optical Cinema Textures** (`#21`, 6 decoupled YKNR/CAMNRS/LFNR/YAP curves keeping CCNR & EVF `0 B` touched, `0 B` cave); opt-in **`--tune-grain`** (`av-cam.bin` `HevcSaoMode=0`, `DbfAlpha/Beta=-6`, 100% Wake-Heal compatible); **Astro & Macro Lab** (`#22`: native `PID 0x4159` `>30s` Bulb w/ 45 °C cooling, Optical-DoF `A→B` Focus Stacker via live `PID 0x40CE` Silent E-Shutter, 650 nm pure-crimson `isqrt64` Star HFR/FWHM Meter); **Universal AF Focus Limiter A–B** (`focus_rack` Row 13 + `[AF LIM]` HUD); **Sensor Hours/Thermal/Pitch JSON + In-Camera SD Write Benchmark + 1-Tap Shutter-Close Guard** (`digital_slate` Rows 6–7); plus **6 earlier-wave polish upgrades** (Playback De-Squeeze + 3-DMA cached preflight, 250 ms burst retry & zero-leak drain, 6-slot Creative Look auto-restore, clean ISO 800 Focus Peaking, Movie/Stills-gated Big6 home clear, live `usb_streaming_mode` UVC 16:9 safe guard). ([Wave 25 Details](docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md)) |
 | **Wave 24 Suspend-to-RAM CP Wake-Heal (default ON; `--no-wake-heal` opt-out)** | **PROVEN ON SILICON (`CT6_20261222T150639Z`: `911 ms`, `92/92` spans, `dmm_success=1`, `0` errors)** | `cp_wake_heal[_pal]_c2_v1` | Promoted from Beta to **Proven on Silicon**: coherent CP-side `SenSlave WR` staging (`0x36900000`) restores all 7 pooled CP modules + executes Cortex-R5 I-cache flush stub (`0x00c2ff00`) cleanly across Power OFF→ON and Auto-Sleep with `0` NAND writes (`1,924/1,924` NTSC · `1,594/1,594` PAL host tests). ([Wake-Heal Proof](docs/WAVE24_WAKE_HEAL_PROVEN.md)) |
 | **Wave 24 Frontier Cinema Suite (Hyperfocal Servo Lock, Live Auto-ETTR, On-Camera Proxy-OFF Guard & Digital TC Slate)** | **Verified in Host + WSL2 QEMU AArch64 + Layer-1 Ver. `2.01` Firmware CI (`71,883` assertions, `1,425` leaves, `0` errors)** | `focus_rack_c2_v1`, `scope_osd_c2_v1`, `xpan_stills_c2_v1`, `digital_slate_c2_v1`, `cinema_lab[_label]_c2_v1` | **Hyperfocal Servo Lock** (`H=f²/(N·CoC)+f`, 1-click snap + volatile MF + Zone D3 `[HYP LOCK]` Near/Far DoF bar); **Zero-DMA Live Auto-ETTR** (`0.1 EV` clip margin + Standby-only 1-click snap); **On-Camera Proxy-OFF Warning** (`PRX!` pill + priority toast before high-FPS REC); **Digital TC Slate** (full-screen optical clapboard, live SMPTE TC, HW speaker sync beep, detached `/mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON` sidecar, `0 B` cave, `0` `M4ROOT` touches). ([Wave 24 Frontier & Silicon](docs/WAVE24_FRONTIER_AND_SILICON.md)) |
 | **Wave 24 Tier-1 Parity Gems (Rear LCD D65 Cal, Smart V30+ SD V60/V90 Unlock, CineStill 800T 3200K, Composable Grain `0..9` + Clean Copy & 12B UVC Guard)** | **Verified in Host + WSL2 QEMU AArch64 + ARMv7-R Sim (`6,319` LCD + `67` SD + `504` Recipes + `40` UVC PASS)** | `lcd_d65_cal_c2_v1`, `sd_speed_unlock_c2_v1`, `film_recipes_c2_v1`, `stills_fx_c2_v1` | **Rear LCD D65 Cal** (`0 B` cave, disjoint `panel_idx=0` 49-knot LUTs fixing `+43.8%` shadow lift while OLED EVF stays `100%` stock); **SD V60/V90 Unlock** (smart `>=240 Mbps` V30+ SDXC/CFx floor keeping V10/FAT32 blocked & runtime write safety stock); **CineStill 800T** auto-Tungsten `3200K` WB; **Stills FX** per-stock composable grain `0..9` + `/DCIM/101CLEAN/` side-by-side clean copy; verified **12-byte Thumb-2 USB-C Webcam guard**. ([Wave 24 Parity & Reclaim](docs/WAVE24_PARITY_AND_RECLAIM.md)) |
@@ -104,14 +105,15 @@ Prefer a visual interface? Run `python -B apps/studio_hub/launcher.py` (see abov
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE='1'
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest              # 47-step Flagship + Proven Wake-Heal offline check
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                    # Apply 47-step Flagship + Proven Wake-Heal in ONE USB session
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go     # 46-step Flagship without Wake-Heal (classic battery-pull reset)
-python -B tools\apply_a7cii_suite.py --mode multi --pal --go                             # 47-step PAL 25p/50p Flagship + Proven PAL Wake-Heal
-python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go  # 49-step Flagship + Opt-In Real Spot XS/XL Custom AF
-python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go             # 39-step Wave 24 1080p 3:2 OG HFR (50p/59.94p/100p PAL)
-python -B tools\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go      # 39-step Wave 24 Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy = Off!)
-python -B tools\apply_a7cii_suite.py --telemetry all --go                                # Read-only L36 telemetry check (17 menus, 0 RAM writes)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest              # 49-step Flagship + Proven Wake-Heal offline check
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go                    # Apply 49-step Flagship + Proven Wake-Heal in ONE USB session
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --tune-grain --go       # 50-step Flagship + Opt-In Imola2 --tune-grain (Wake-Heal ON!)
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go     # 48-step Flagship without Wake-Heal (classic battery-pull reset)
+python -B tools\apply_a7cii_suite.py --mode multi --pal --go                             # 49-step PAL 25p/50p Flagship + Proven PAL Wake-Heal
+python -B tools\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go  # 51-step Flagship + Opt-In Real Spot XS/XL Custom AF
+python -B tools\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go             # 41-step Wave 24 1080p 3:2 OG HFR (50p/59.94p/100p PAL)
+python -B tools\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go      # 41-step Wave 24 Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy = Off!)
+python -B tools\apply_a7cii_suite.py --telemetry all --go                                # Read-only L36 telemetry check (19 menus, 0 RAM writes)
 python -B tools\push_mlut_cube.py --cube <file.cube> --slot 1 --go                       # Single-shot volatile RAM .cube MLUT push (0 flash writes)
 ```
 
@@ -127,8 +129,8 @@ python3 -B tools/apply_a7cii_suite.py --mode 6.9k --go
 python3 -B tools/apply_a7cii_suite.py --telemetry all --go
 ```
 
-- **Opt-In Flags:** `--lab-ff60p-2f` (Gate 2G v2 100% FF 4K 50p/60p), `--af-spot` (Wave 24 Real Spot `XS/XL` & Custom Cinema AF; pair with `--no-wake-heal` on Flagship pools), `--lab-og1080-hfr` (Wave 24 `1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Wave 24 Gate 3 Mode B PAL 50p 12-bit 2.40:1 — set camera Proxy Recording = Off), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 4K 30p 4:2:2 10-bit HEVC), `--hevc25` (PAL 4K 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--lab-scope120p` (Wave 22 Lab R&D `menus-only` — set Proxy Recording = Off), `--pal --lab-pal50-ff`.
-- **Opt-Out Flags:** `--no-wake-heal` (disable default-ON Proven Suspend-to-RAM CP Wake-Heal), `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`.
+- **Opt-In Flags:** `--lab-ff60p-2f` (Gate 2G v2 100% FF 4K 50p/60p), `--tune-grain` (Wave 25 Imola2 HEVC grain-retention `HevcSaoMode=0, DbfAlpha/Beta=-6`; 100% Wake-Heal compatible), `--af-spot` (Wave 24 Real Spot `XS/XL` & Custom Cinema AF; pair with `--no-wake-heal` on Flagship pools), `--lab-og1080-hfr` (Wave 24 `1080p 3:2` HFR OG), `--pal --lab-gate3-pal50` (Wave 24 Gate 3 Mode B PAL 50p 12-bit 2.40:1 — set camera Proxy Recording = Off), `--pro-bitrate` (`4k`/`menus-only`), `--hevc30` (NTSC 4K 30p 4:2:2 10-bit HEVC), `--hevc25` (PAL 4K 25p HEVC), `--si-hevc` (`5.7k` All-Intra HEVC), `--lab-scope120p` (Wave 22 Lab R&D `menus-only` — set Proxy Recording = Off), `--pal --lab-pal50-ff`.
+- **Opt-Out Flags:** `--no-wake-heal` (disable default-ON Proven Suspend-to-RAM CP Wake-Heal), `--no-cinema-textures`, `--no-astro-macro`, `--no-digital-slate`, `--no-lcd-cal`, `--no-sd-unlock`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-pixel-shift`, `--no-frame-guides`, `--no-film-recipes`, `--no-mlut-ram`, `--no-focus-rack`, `--no-cinema-lab`, `--no-dsq`, `--no-focusmap-og`, `--no-markers-og`, `--no-film-rolls`, `--no-xpan`, `--no-stills-fx`, `--no-shutter`, `--no-fx3`, `--no-big6`, `--no-cineei`, `--no-main-ctrl`, `--no-sleepers`, `--no-battery`, `--no-big6-pro`, `--no-cinema-pro`, `--no-frontier`, `--no-scopes`, `--no-play2560`, `--no-play57proxy`.
 - **Before USB re-apply, Put-Back, or shooting stock:** Revert `Log Shooting` from `Cine EI` to `Off`/`Flexible ISO` (Tier 1C native NVRAM safety note — see [`docs/TROUBLESHOOTING_AND_PERSISTENCE.md`](docs/TROUBLESHOOTING_AND_PERSISTENCE.md)), or pull the battery for 10–15 s.
 
 ---
@@ -147,6 +149,7 @@ apps/
   README.md                         # Cross-platform apps index
 docs/
   site/                             # Live GitHub Pages monograph site (https://ira-koze.github.io/project-a7cii/) + verify_site.py
+  WAVE25_TEXTURES_ASTRO_AND_POLISH.md # Wave 25: ARRI-Style Cinema Textures, Imola2 --tune-grain, Astro & Macro Lab, AF Limiter, SD Bench & Track D Polish
   WAVE24_WAKE_HEAL_PROVEN.md        # Wave 24: Real-silicon Suspend-to-RAM CP Wake-Heal proof (CT6_20261222T150639Z: 911 ms, 92/92 spans)
   WAVE24_PARITY_AND_RECLAIM.md      # Wave 24: Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain, UVC Guard, Pre-Capture, EVF Debounce & Spot XS/XL
   WAVE24_FRONTIER_AND_SILICON.md    # Wave 24: Hyperfocal Lock, Auto-ETTR, Proxy-OFF Warning, Digital TC Slate, 1080p 3:2 HFR OG & Gate 3 PAL 50p 12-bit

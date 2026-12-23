@@ -23,22 +23,25 @@ typedef long long          i64;
 #endif
 #endif
 
-#define SLATE_ROW_CLAP_BEEP   0u
-#define SLATE_ROW_AUTOLOG     1u
-#define SLATE_ROW_NEXT_TAKE   2u
-#define SLATE_ROW_NEXT_SCENE  3u
-#define SLATE_ROW_NEXT_ROLL   4u
-#define SLATE_ROW_DUMP_JSON   5u
-#define SLATE_ROW_PREVIEW     6u
-#define SLATE_ROW_RESET       7u
-#define SLATE_NROWS           8u
+#define SLATE_ROW_CLAP_BEEP    0u
+#define SLATE_ROW_AUTOLOG      1u
+#define SLATE_ROW_NEXT_TAKE    2u
+#define SLATE_ROW_NEXT_SCENE   3u
+#define SLATE_ROW_NEXT_ROLL    4u
+#define SLATE_ROW_DUMP_JSON    5u
+#define SLATE_ROW_SD_BENCH     6u
+#define SLATE_ROW_PWROFF_GUARD 7u
+#define SLATE_NROWS            8u
 
 #define SLATE_MAX_ROLL        99u
 #define SLATE_MAX_SCENE       999u
 #define SLATE_MAX_TAKE        999u
 #define SLATE_STEM_MAX        32u
-#define SLATE_JSON_MAX        768u
+#define SLATE_JSON_MAX        896u
 #define SLATE_PATH_MAX        128u
+
+#define SLATE_BENCH_CHUNK_BYTES (256u * 1024u)
+#define SLATE_BENCH_TOTAL_BYTES (8u * 1024u * 1024u)
 
 #define SLATE_BEEP_ID_RECSTART 5u /* Verified Ver. 2.01 appFw 0x034c7d98 BEEP_ID_RECSTART */
 
@@ -60,7 +63,11 @@ struct slate_snapshot {
     u32 pp;              /* Picture Profile index */
     u32 log_shoot;       /* Flexible ISO / Log Shooting active */
     u32 apsc;            /* 1 = APS-C / S35 crop, 0 = Full-Frame */
-    i32 temp_c;          /* imager temperature (C) */
+    i32 temp_c;          /* CMOS imager temperature (C, appFw+0x7e82e90) */
+    i32 board_c;         /* main board temperature (C, appFw+0x7e82eb0) */
+    u32 hours_m;         /* camera operating hours meter (appFw+0x7e80880) */
+    i32 pitch_x10;       /* body pitch * 10 deg (appFw+0x7e82758) */
+    i32 roll_x10;        /* body roll * 10 deg (appFw+0x7e82720) */
     u8  tc_hh;           /* SMPTE TC hours (0..23) */
     u8  tc_mm;           /* SMPTE TC minutes (0..59) */
     u8  tc_ss;           /* SMPTE TC seconds (0..59) */
@@ -253,7 +260,58 @@ static inline u32 sl_format_sidecar_path(char out[SLATE_PATH_MAX], const char *b
     return p;
 }
 
-/* Format deterministic, valid RFC-8259 JSON sidecar (~380-520 B) */
+/* Format isolated SD benchmark file path: "<base_dir>/BENCH.TMP" (0 M4ROOT/DATABASE.BIN touches!) */
+static inline u32 sl_format_bench_path(char out[SLATE_PATH_MAX], const char *base_dir) {
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, SLATE_PATH_MAX, base_dir);
+    p = sl_append_str(out, p, SLATE_PATH_MAX, "/BENCH.TMP");
+    return p;
+}
+
+/* Compute exact sequential write throughput in decimal MB/s (10^6 B/s) and Mbps (MB/s * 8) */
+static inline void sl_calc_bench_rates(u64 bytes_written, u64 elapsed_ns,
+                                       u32 *out_mb_s, u32 *out_mbps) {
+    if (elapsed_ns < 1000ULL) elapsed_ns = 1000ULL;
+    u64 mb_s = (bytes_written * 1000ULL + (elapsed_ns >> 1u)) / elapsed_ns;
+    u64 mbps = (bytes_written * 8000ULL + (elapsed_ns >> 1u)) / elapsed_ns;
+    if (mb_s > 99999ULL) mb_s = 99999ULL;
+    if (mbps > 999999ULL) mbps = 999999ULL;
+    if (out_mb_s) *out_mb_s = (u32)mb_s;
+    if (out_mbps) *out_mbps = (u32)mbps;
+}
+
+/* Classify bitrate tier and format crisp UXMB toast: "SD 142MB/S (1136M) * 5.7K 300M OK" */
+static inline u32 sl_format_bench_toast(char out[48], u32 mb_s, u32 mbps, u32 *out_accent) {
+    const char *tier;
+    u32 accent;
+    if (mbps >= 300u) {
+        tier = "5.7K 300M OK";
+        accent = 1u; /* UX_ACCENT_TEAL */
+    } else if (mbps >= 200u) {
+        tier = "4K PRO OK";
+        accent = 2u; /* UX_ACCENT_CYAN */
+    } else if (mbps >= 100u) {
+        tier = "4K STD OK";
+        accent = 0u; /* UX_ACCENT_GOLD */
+    } else {
+        tier = "SLOW CARD";
+        accent = 3u; /* UX_ACCENT_WARN */
+    }
+    if (out_accent) *out_accent = accent;
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, 48u, "SD ");
+    p = sl_append_u32(out, p, 48u, mb_s);
+    p = sl_append_str(out, p, 48u, "MB/S (");
+    p = sl_append_u32(out, p, 48u, mbps);
+    p = sl_append_str(out, p, 48u, "M) * ");
+    p = sl_append_str(out, p, 48u, tier);
+    out[p] = '\0';
+    return p;
+}
+
+/* Format deterministic, valid RFC-8259 JSON sidecar (~520-660 B) */
 static inline u32 sl_format_json(char out[SLATE_JSON_MAX], const struct slate_snapshot *s) {
     u32 p = 0u;
     out[0] = '\0';
@@ -294,8 +352,16 @@ static inline u32 sl_format_json(char out[SLATE_JSON_MAX], const struct slate_sn
     p = sl_append_str(out, p, SLATE_JSON_MAX, s->log_shoot ? "true" : "false");
     p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"crop\": \"");
     p = sl_append_str(out, p, SLATE_JSON_MAX, s->apsc ? "APSC" : "FF");
-    p = sl_append_str(out, p, SLATE_JSON_MAX, "\",\n  \"imager_temp_c\": ");
+    p = sl_append_str(out, p, SLATE_JSON_MAX, "\",\n  \"cmos_c\": ");
     p = sl_append_i32(out, p, SLATE_JSON_MAX, s->temp_c);
+    p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"board_c\": ");
+    p = sl_append_i32(out, p, SLATE_JSON_MAX, s->board_c);
+    p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"hours_m\": ");
+    p = sl_append_u32(out, p, SLATE_JSON_MAX, s->hours_m);
+    p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"pitch_x10\": ");
+    p = sl_append_i32(out, p, SLATE_JSON_MAX, s->pitch_x10);
+    p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"roll_x10\": ");
+    p = sl_append_i32(out, p, SLATE_JSON_MAX, s->roll_x10);
     p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"beep_sync\": ");
     p = sl_append_str(out, p, SLATE_JSON_MAX, s->beep_sync ? "true" : "false");
     p = sl_append_str(out, p, SLATE_JSON_MAX, ",\n  \"auto_log\": ");

@@ -32,6 +32,7 @@
       legacy_4k: false,
       precap: false,
       af_spot: false,
+      tune_grain: false,
       disabled_modules: [],
     },
     lastPlan: null,
@@ -105,6 +106,7 @@
       legacy_4k: Boolean(state.config.legacy_4k),
       precap: Boolean(state.config.precap),
       af_spot: Boolean(state.config.af_spot),
+      tune_grain: Boolean(state.config.tune_grain),
       disabled_modules: [...state.config.disabled_modules],
       action,
     };
@@ -152,6 +154,7 @@
         legacy_4k: Boolean(c.legacy_4k),
         precap: Boolean(c.precap),
         af_spot: Boolean(c.af_spot),
+        tune_grain: Boolean(c.tune_grain),
         disabled_modules: [...(c.disabled_modules || [])],
       };
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
@@ -255,6 +258,7 @@
       state.config.hevc30 = false;
       state.config.precap = false;
       state.config.af_spot = false;
+      state.config.tune_grain = false;
       state.config.wake_heal = false;
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
@@ -412,6 +416,10 @@
     const afCb = $("opt-af-spot");
     afCb.disabled = state.config.mode === "shutter-only";
     afCb.checked = Boolean(state.config.af_spot);
+
+    const tgCb = $("opt-tune-grain");
+    tgCb.disabled = state.config.mode === "shutter-only";
+    tgCb.checked = Boolean(state.config.tune_grain);
   }
 
   function renderModules() {
@@ -1027,6 +1035,11 @@
         state.config.wake_heal = false;
         showToast("Wake-Heal turned off (--af-spot uses --no-wake-heal).");
       }
+      state.activePreset = "custom";
+      syncAll();
+    });
+    $("opt-tune-grain").addEventListener("change", (ev) => {
+      state.config.tune_grain = ev.target.checked;
       state.activePreset = "custom";
       syncAll();
     });

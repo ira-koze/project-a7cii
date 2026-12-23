@@ -344,10 +344,11 @@ typedef struct {
     u8 mag_key;    /* [x29, #0x5b]: 0x00/0x0a=1x (hw 0..2), 0x14=2x (hw 3..5), 0x28=4x (hw 6..8), 0x50=8x (hw 9..11) */
 } cineei_peaking_res_t;
 
-/* Pure functional core matching v4 Wave 12 ARM64 peaking trampoline tramp3 (vdf_set_peaking @ 0x34e8118):
+/* Pure functional core matching v4 Wave 25 [P3-01] ARM64 peaking trampoline tramp3 (vdf_set_peaking @ 0x34e8118):
  *   - NEVER boosts mag_key (keeps 1x in 0x00/0x0a -> hw_val 0..2 instead of zoomed 4x/8x soft-edge-boost presets 6..11!).
- *   - Steps wire_level DOWN (2=High -> 1=Mid -> 0=Low) in Movie Cine EI / Quick, and clamps to 0=Low (maximum hardware
- *     noise rejection across BOTH cmd 0xb0 0x16 & HpeakingExecutor cmd 0xb0 0x05) at High Base 3200 or any pushed EI > Base! */
+ *   - Keeps full-strength Focus Peaking (nl = orig_wire_level) at clean Low Base ISO 800 with EI <= 800
+ *     (base_idx == 7u && ei_idx <= 7u), stepping down by 1 (High 2->Mid 1, Mid 1->Low 0) ONLY at
+ *     High Base ISO 3200 (base_idx >= 13u) or pushed EI (ei_idx > base_idx)! */
 cineei_peaking_res_t cineei_resolve_peaking_v4(
     u8 peaking_disp, u8 orig_wire_level, u8 orig_mag_key,
     u32 movie_mode, u32 log_shooting,
@@ -372,10 +373,11 @@ cineei_peaking_res_t cineei_resolve_peaking_v4(
             ei_idx   = exp_low_clamped;
         }
     }
-    /* Step wire_level DOWN (2->1->0); clamp straight to 0 (Low) at High Base 3200 (base_idx>=13) or EI pushed (>base_idx) */
-    u32 nl = (u32)orig_wire_level - 1u;
+    /* Wave 25 [P3-01]: Keep full peaking at clean Low Base 800 (base_idx==7 && ei_idx<=7);
+     * step down -1 ONLY at High Base 3200 (base_idx>=13) or pushed EI (ei_idx > base_idx). */
+    u32 nl = (u32)orig_wire_level;
     if (base_idx >= 13u || ei_idx > base_idx) {
-        nl = 0u;
+        nl = (u32)orig_wire_level - 1u;
     }
     r.wire_level = (u8)nl;
     return r;

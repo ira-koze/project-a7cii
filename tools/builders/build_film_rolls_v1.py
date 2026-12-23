@@ -31,8 +31,23 @@ from pathlib import Path
 
 import capstone as C
 
-MOD_ROOT     = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
-PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+STAGE_DIR    = Path(__file__).resolve().parent
+BUILD_ROOT   = STAGE_DIR.parent
+OUT_ROOT     = BUILD_ROOT / "out"
+
+
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
+    if env:
+        return Path(env).expanduser().resolve()
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
+
+
+MOD_ROOT     = _resolve_mod_root()
+PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
 UNPACKED     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked"
 DEV          = UNPACKED / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
@@ -44,15 +59,12 @@ PP0_P        = PP_DIR / "CX89700_ALLLANG.bin"
 
 TEST_CT6     = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_CT6      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-DESIGNS      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "modding" / "designs"
-STAGE_DIR    = Path(__file__).resolve().parent
-HELPER_C2    = STAGE_DIR
-KIT_C2       = STAGE_DIR
-HELPER_PP    = STAGE_DIR
-KIT_PP       = STAGE_DIR
-DESIGNS      = STAGE_DIR
-TEST_DESIGNS = STAGE_DIR
+HELPER_C2    = OUT_ROOT / "helper_c2"
+KIT_C2       = OUT_ROOT / "helper_c2"
+HELPER_PP    = OUT_ROOT / "helper_pp"
+KIT_PP       = OUT_ROOT / "helper_pp"
+DESIGNS      = OUT_ROOT / "designs"
+TEST_DESIGNS = OUT_ROOT / "designs"
 # Read-only peer dirs for cross-module collision audit ONLY (NEVER written!)
 AUDIT_HELPER = TEST_CT6 / "helper"
 AUDIT_KIT_H  = KIT_CT6 / "helper"
@@ -2043,16 +2055,17 @@ def main():
         "-fno-asynchronous-unwind-tables", "-Wl,-soname,libJit.so", "-Wl,--no-undefined",
         "-Wl,-z,now", "-g0", "-s", "-Wl,-z,max-page-size=4096",
     ]
+    HELPER_C2.mkdir(parents=True, exist_ok=True)
     pins = {}
     for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
+        out_so = HELPER_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         extra = ["-DPB_DATA_WORDS=18"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", "-I", str(STAGE_DIR), f'-DPB_H="expected_pb_{DESIGN}.h"'] + extra +
+        run(cc_so + [f"-DLEVEL={lv}", "-I", str(HELPER_PP), f'-DPB_H="expected_pb_{DESIGN}.h"'] + extra +
             ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
         audit_built_so(out_so, lv)
         data = out_so.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
-        print(f"STAGED {out_so}: {len(data)} B (<= 65520 B, 0 LSE, 0 NVRAM), SHA256={sha}")
+        print(f"STAGED {out_so}: {len(data)} B (<= 65520 B, headroom={65520 - len(data)} B, 0 LSE, 0 NVRAM), SHA256={sha}")
         pins[lv] = (sha, len(data))
 
     # 7. Run c2_level_run --selftest across Levels 36, 37, 38 (36/36 PASS each!)

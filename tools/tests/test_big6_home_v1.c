@@ -44,20 +44,34 @@ static u32 *sim_big6_default_swipe_down(u32 *slot) {
     return slot;
 }
 
+static uint8_t g_fake_bss[0x1c8218u + 0x28u];
+
 int main(void) {
     uint8_t buf[0x28];
+    uint32_t *p_sysmode = (uint32_t *)(void *)(g_fake_bss + 0u);
+    uint8_t  *p_home_st = g_fake_bss + 0x1c8218u;
 
-    /* 1. PRM_home_screen_state (0x8025640): clears +0x14..+0x18 only, preserves guards */
-    memset(buf, 0xA5, sizeof(buf));
-    uint8_t *ret = big6_clr_home_state(buf);
-    CHECK(ret == buf, "big6_clr_home_state changed returned ptr");
-    for (int i = 0; i < 0x14; i++) CHECK(buf[i] == 0xA5, "clobbered header byte +0x%x", i);
-    for (int i = 0x14; i <= 0x18; i++) CHECK(buf[i] == 0, "did not clear home inhibit +0x%x", i);
-    for (int i = 0x19; i < 0x28; i++) CHECK(buf[i] == 0xA5, "clobbered tail byte +0x%x", i);
+    /* 1. Wave 25 [P3-02]: PRM_home_screen_state (0x8025640) clears +0x14..+0x18 STRICTLY in Stills (2) & Movie (3),
+     *    and preserves 100% stock Sony inhibit bytes in Playback (4), USB Mass Storage (5/6), and unknown modes! */
+    static const u32 modes[8] = { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 99u };
+    for (int mi = 0; mi < 8; mi++) {
+        u32 sm = modes[mi];
+        *p_sysmode = sm;
+        memset(p_home_st, 0xA5, 0x28u);
+        uint8_t *ret = big6_clr_home_state(p_home_st);
+        CHECK(ret == p_home_st, "big6_clr_home_state changed returned ptr (sm=%u)", sm);
+        for (int i = 0; i < 0x14; i++) CHECK(p_home_st[i] == 0xA5, "clobbered header byte +0x%x (sm=%u)", i, sm);
+        if (sm == 2u || sm == 3u) {
+            for (int i = 0x14; i <= 0x18; i++) CHECK(p_home_st[i] == 0, "did not clear home inhibit +0x%x (sm=%u)", i, sm);
+        } else {
+            for (int i = 0x14; i <= 0x18; i++) CHECK(p_home_st[i] == 0xA5, "P3-02: must preserve stock inhibit +0x%x in sm=%u", i, sm);
+        }
+        for (int i = 0x19; i < 0x28; i++) CHECK(p_home_st[i] == 0xA5, "clobbered tail byte +0x%x (sm=%u)", i, sm);
+    }
 
     /* 2. MID 0x3eb Swipe Down (0x7e72e90): clears +0x14..+0x17 only, preserves guards */
     memset(buf, 0x5A, sizeof(buf));
-    ret = big6_clr_swipe_down(buf);
+    uint8_t *ret = big6_clr_swipe_down(buf);
     CHECK(ret == buf, "big6_clr_swipe_down changed returned ptr");
     for (int i = 0; i < 0x14; i++) CHECK(buf[i] == 0x5A, "clobbered header byte +0x%x", i);
     for (int i = 0x14; i <= 0x17; i++) CHECK(buf[i] == 0, "did not clear swipe inhibit +0x%x", i);
@@ -81,14 +95,14 @@ int main(void) {
     CHECK(n_lm <= MP_MAX && n_ld <= MP_MAX, "site count exceeds MP_MAX");
     CHECK(n_ld == sizeof(mp_ld_foff) / sizeof(mp_ld_foff[0]), "mp_ld_foff count mismatch");
 
-    u8 cave_img[64];
+    u8 cave_img[128];
     memset(cave_img, 0xFF, sizeof(cave_img));
     int cave_chunks = 0, saw_nvram_nop = 0, saw_h_home = 0, saw_h_clr = 0, saw_h_def = 0;
     size_t last_cave_idx = 0, first_hook_idx = n_lm;
 
     for (size_t i = 0; i < n_lm; i++) {
         if (mp_lm[i].kind != 1) continue;
-        if (mp_lm[i].off >= 0x1656880u && mp_lm[i].off < 0x16568c0u) {
+        if (mp_lm[i].off >= 0x1656880u && mp_lm[i].off < 0x1656900u) {
             CHECK(mp_lm[i].len == 16, "cave chunk must be 16B");
             memcpy(cave_img + (mp_lm[i].off - 0x1656880u), mp_lm[i].changed, 16);
             cave_chunks++;
@@ -111,18 +125,19 @@ int main(void) {
             }
         }
     }
-    CHECK(cave_chunks == 4, "expected 4 x 16B cave chunks (64B <= 128B budget)");
+    CHECK(BIG6_CAVE_BYTES <= 128u && (BIG6_CAVE_BYTES % 16u) == 0u, "cave bytes must fit <= 128B budget");
+    CHECK(cave_chunks == (int)(BIG6_CAVE_BYTES / 16u), "expected %u x 16B cave chunks", BIG6_CAVE_BYTES / 16u);
     CHECK(last_cave_idx < first_hook_idx, "all cave chunks must precede .text hook writes (MP_LM_ORDERED)");
     CHECK(saw_nvram_nop == 1 && saw_h_home == 1 && saw_h_clr == 1 && saw_h_def == 1, "missing required mp_lm hook/NOP");
 
-    /* Exact machine-word verification of big6_default_swipe_down @ cave + 0x18 (0x1656898..0x16568b3) */
-    CHECK(rd_u32_le(cave_img + 0x18) == 0xb9400410u, "0x1656898 must be ldr w16, [x0, #4]");
-    CHECK(rd_u32_le(cave_img + 0x1c) == 0x350000b0u, "0x165689c must be cbnz w16, +0x14 (0x16568b0)");
-    CHECK(rd_u32_le(cave_img + 0x20) == 0x52800030u, "0x16568a0 must be mov w16, #1");
-    CHECK(rd_u32_le(cave_img + 0x24) == 0xb9000410u, "0x16568a4 must be str w16, [x0, #4]");
-    CHECK(rd_u32_le(cave_img + 0x28) == 0xb900001fu, "0x16568a8 must be str wzr, [x0]");
-    CHECK(rd_u32_le(cave_img + 0x2c) == 0xb900081fu, "0x16568ac must be str wzr, [x0, #8]");
-    CHECK(rd_u32_le(cave_img + 0x30) == 0xd65f03c0u, "0x16568b0 must be ret");
+    /* Exact machine-word verification of big6_default_swipe_down @ cave + BIG6_DEF_SWIPE_OFF */
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x00u) == 0xb9400410u, "def_swipe+0x00 must be ldr w16, [x0, #4]");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x04u) == 0x350000b0u, "def_swipe+0x04 must be cbnz w16, +0x14");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x08u) == 0x52800030u, "def_swipe+0x08 must be mov w16, #1");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x0cu) == 0xb9000410u, "def_swipe+0x0c must be str w16, [x0, #4]");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x10u) == 0xb900001fu, "def_swipe+0x10 must be str wzr, [x0]");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x14u) == 0xb900081fu, "def_swipe+0x14 must be str wzr, [x0, #8]");
+    CHECK(rd_u32_le(cave_img + BIG6_DEF_SWIPE_OFF + 0x18u) == 0xd65f03c0u, "def_swipe+0x18 must be ret");
 
     /* 5. Verify all 5 MP_LD visibility writes and zero self-overlap across mp_lm & mp_ld */
     const u32 want_ld[5] = { 0x5a66ba4u, 0x5a6ad16u, 0x5a6ad26u, 0x5a269d2u, 0x5a26a8au };

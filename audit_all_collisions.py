@@ -153,6 +153,8 @@ W15_PB_TAIL = [
     "lcd_d65_cal_c2_v1",
     "precap_timeshift_c2_v1",
     "evf_auto_debounce_c2_v1",
+    "cinema_textures_c2_v1",
+    "astro_macro_lab_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -171,7 +173,9 @@ PROFILES = {
     # Wave 21 Wake-Heal is included only in the two profiles whose CP module
     # sets exactly match its regional restore pool.
     "multi-pal":                og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
+    "multi-pal-tune-grain":     og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-lab-ff60p-2f":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
+    "multi-lab-ff60p-2f-tune-grain": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
     "multi-lab-ff60p-2f-af-spot": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_c2_v1", "af_spot_custom_c2_v1"]),
     "multi-pal-af-spot":        og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_pal_c2_v1", "af_spot_custom_c2_v1"]),
     "multi-lab-ff60p-2e":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2e_v2_c2_v1"], ["og_menu_c2_v1"]),
@@ -253,7 +257,7 @@ PROFILES = {
         W10_PB_DSQ + W15_PB_TAIL,
     ),
     "menus-only-pro-bitrate": (
-        ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_tune_grain_c2_v1"] + COMMON_UI,
         W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + W15_PB_TAIL,
     ),
@@ -283,6 +287,13 @@ RUNTIME_CP_DMA = {
     "lcd_d65_cal_c2_v1": [(0x0226A420, 0x022728DA - 0x0226A420)],  # Strictly fenced Rear LCD Panel-0 LUTs only
     "precap_timeshift_c2_v1": [(0x01A53140, 64), (0x01A53480, 64), (0x00115880, 64)],  # TimeshiftQueueController + W23_TIMESHIFT_REG
     "af_spot_custom_c2_v1": [(0x00115840, 64)],  # W23_AF_BOX_REG
+    # Wave 25 Track A: Strictly fenced decoupled Luma-NR & YAP tables (CCNR 0x018aa114 & EVF 0x0227ad94 0 B touched)
+    "cinema_textures_c2_v1": [
+        (0x01AB16BE, 0x00C0), (0x01AB1B3E, 0x0780), (0x01AB288E, 0x06C0), (0x01AB2F6E, 0x0180),
+        (0x018A3A04, 0x0240), (0x018A3C7A, 0x00C0), (0x018A3D42, 0x0100), (0x018A3EC2, 0x0100),
+        (0x018A8A40, 0x0042), (0x018A8A9C, 0x0020), (0x018A9160, 0x0018),
+        (0x0189B894, 0x0080), (0x0189B934, 0x0004), (0x0189B952, 0x0004),
+    ],
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.

@@ -46,6 +46,8 @@ TELEMETRY_DESIGNS = [
     "lcd_d65_cal_c2_v1",
     "precap_timeshift_c2_v1",
     "evf_auto_debounce_c2_v1",
+    "cinema_textures_c2_v1",
+    "astro_macro_lab_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -275,6 +277,52 @@ PS_ERR_NAMES = {
     9: "PS_ERR_PROLOGUE",
 }
 
+TEX_ERR_NAMES = {
+    0: "TEX_ERR_OK",
+    1: "TEX_ERR_BADMODE",
+    2: "TEX_ERR_BADARG",
+    3: "TEX_ERR_RECORDING",
+    4: "TEX_ERR_DLSYM",
+    5: "TEX_ERR_ALLOC",
+    6: "TEX_ERR_DEVMEM",
+    7: "TEX_ERR_FENCE",
+    8: "TEX_ERR_DMA_READ",
+    9: "TEX_ERR_DMA_WRITE",
+    10: "TEX_ERR_VERIFY",
+    11: "TEX_ERR_SNAP_ALLOC",
+}
+
+TEX_MODE_NAMES = {
+    0: "K445 Stock",
+    1: "G733 Organic 500T",
+    2: "P180 Soft Pro-Mist",
+    3: "D210 Deep Contrast",
+    4: "S16 Fine Grain",
+    5: "Restore Stock Now",
+}
+
+ASTRO_ERR_NAMES = {
+    0: "ASTRO_ERR_OK",
+    1: "ASTRO_ERR_NOT_STILLS",
+    2: "ASTRO_ERR_REC_ACTIVE",
+    3: "ASTRO_ERR_NOT_BULB",
+    4: "ASTRO_ERR_USER_ABORT",
+    5: "ASTRO_ERR_SHUTDOWN",
+    6: "ASTRO_ERR_NO_MARKS",
+    7: "ASTRO_ERR_NO_LENS",
+    8: "ASTRO_ERR_LENS_SWAP",
+    9: "ASTRO_ERR_IPC_FAIL",
+    10: "ASTRO_ERR_TIMEOUT",
+    11: "ASTRO_ERR_SAME_MARKS",
+}
+
+ASTRO_MODE_NAMES = {
+    0: "Idle",
+    1: "Bulb Intervalometer",
+    2: "DoF A->B Focus Stacker",
+    3: "Star HFR/FWHM Meter",
+}
+
 # Exact 14 live-silicon-proven cpapp regions from film_rolls_block.c / build_film_rolls_v1.py
 FILM_REGIONS = (
     (0x00E07A10, 3456, "GamTblData FL/VV2/IN Photo"),
@@ -312,6 +360,10 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return LCD_ERR_NAMES.get(err_code, f"LCD_ERR_UNKNOWN({err_code})")
     if design == "precap_timeshift_c2_v1":
         return PRECAP_ERR_NAMES.get(err_code, f"PRECAP_ERR_UNKNOWN({err_code})")
+    if design == "cinema_textures_c2_v1":
+        return TEX_ERR_NAMES.get(err_code, f"TEX_ERR_UNKNOWN({err_code})")
+    if design == "astro_macro_lab_c2_v1":
+        return ASTRO_ERR_NAMES.get(err_code, f"ASTRO_ERR_UNKNOWN({err_code})")
     return None
 
 
@@ -456,6 +508,20 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"decoded af_spot_custom: mode={am} ({AF_SPOT_MODE_NAMES.get(am, '?')}), "
             f"osd_active={dw.get(6, 0)} half=({dw.get(7, 0)},{dw.get(8, 0)}), "
             f"err={aerr} ({AF_SPOT_ERR_NAMES.get(aerr, '?')}), ok={dw.get(11, 0)}, fail={dw.get(12, 0)}"
+        )
+    if design == "cinema_textures_c2_v1" and 12 in dw:
+        tm = dw.get(12, 0)
+        notes.append(
+            f"decoded cinema_textures: active_mode={tm} ({TEX_MODE_NAMES.get(tm, '?')}), "
+            f"snap_valid={dw.get(13, 0)}, cp_patched={dw.get(14, 0)}, spans_written={dw.get(15, 0)}, "
+            f"ok={dw.get(10, 0)}, fail={dw.get(11, 0)}, ipc_40f3={dw.get(23, 0)}"
+        )
+    if design == "astro_macro_lab_c2_v1" and 10 in dw:
+        am = dw.get(10, 0)
+        notes.append(
+            f"decoded astro_macro_lab: active_mode={am} ({ASTRO_MODE_NAMES.get(am, '?')}), "
+            f"worker={dw.get(8, 0)}, bulb_done={dw.get(13, 0)}, stack_done={dw.get(15, 0)}, "
+            f"hfr_samples={dw.get(17, 0)}, hud_renders={dw.get(18, 0)}"
         )
     return notes
 
@@ -644,6 +710,22 @@ def main() -> None:
             "0x00000001 0x00000086 0x0000002a 0x00000003 0x00000000 0x00000002 0x00000000",
         )
         assert af_notes and "Wide Bar (3:1)" in af_notes[0] and "AF_ERR_OK" in af_notes[0], f"af_notes={af_notes}"
+        # Verify Wave 25 decoders (Cinema Textures & Astro & Macro Lab)
+        tex_notes = decode_telemetry_text(
+            "cinema_textures_c2_v1",
+            "data words: 0x00000000 0x00000006 0x00000002 0x00000001 0x00000001 0x01000060 "
+            "0x00000000 0x00000003 0x00000d4e 0x00000001 0x00000002 0x00000000 "
+            "0x00000001 0x00000001 0x00000001 0x0000000e 0x00000000 0x00000000 "
+            "0x00000000 0x00000000 0x00000002 0x00000000 0x00000000 0x00000002",
+        )
+        assert len(tex_notes) == 2 and "TEX_ERR_OK" in tex_notes[0] and "G733 Organic 500T" in tex_notes[1] and "spans_written=14" in tex_notes[1], f"tex_notes={tex_notes}"
+        astro_notes = decode_telemetry_text(
+            "astro_macro_lab_c2_v1",
+            "data words: 0x00000000 0x00000008 0x00000003 0x00000007 0x00000001 0x01000070 "
+            "0x00000000 0x00000000 0x00000002 0x00000001 0x00000003 0x00000000 "
+            "0x00000000 0x00000004 0x00000000 0x00000002 0x00000000 0x00000020 0x00000015 0x00000001",
+        )
+        assert len(astro_notes) == 2 and "ASTRO_ERR_OK" in astro_notes[0] and "Star HFR/FWHM Meter" in astro_notes[1] and "hfr_samples=32" in astro_notes[1], f"astro_notes={astro_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

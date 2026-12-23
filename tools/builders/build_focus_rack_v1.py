@@ -60,9 +60,9 @@ LEAF_VA   = 0x05A7F400
 LEAF_DIDX = 0x025E       # 606 ("Cinema Lab" -> "Focus Rack A-B")
 LEAF_GRP  = 597
 LEAF_SID  = 0x06D1
-ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 13: 2509..2521)
-ALIASES   = list(range(2509, 2522))  # 13 rows (+Wave 24 Snap/Unlock Hyperfocal!)
-ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(13)}
+ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 14: 2509..2522)
+ALIASES   = list(range(2509, 2523))  # 14 rows (+Wave 24 Hyperfocal +Wave 25 AF Limiter A-B!)
+ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(14)}
 ROW_LABELS = [
     "1. Set Point A",
     "2. Set Point B",
@@ -77,6 +77,7 @@ ROW_LABELS = [
     "Clear A & B",
     "Snap Hyperfocal",
     "Unlock Hyperfoc",
+    "AF Limiter A-B",
 ]
 
 # Exclusive 100%-unique en9=0 Custom Key Event Pair (per #287/#288/#289)
@@ -637,8 +638,11 @@ def audit_cross_module_collisions(pb_s0, pb_ds, ptrs, pb_trees):
                  [(p[0], p[0] + 8) for p in ptrs])
     our_keys = {(va, key) for va, key, _, _ in pb_trees}
 
-    # Check Wave 14 helper/helper_pp headers + staged Wave 15 headers
+    # Check Wave 14 helper/helper_pp headers + staged Wave 15 + Wave 25 headers
     scan_dirs = [HELPER, HELPER_PP, KIT_H, KIT_PP, MOD_ROOT / "wave15_staging"]
+    for d in sorted(MOD_ROOT.glob("wave25_*")):
+        if d.is_dir():
+            scan_dirs.append(d)
     re_site = re.compile(r"\{\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*([12])[uU]?")
     re_ptr  = re.compile(r"\{\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*,\s*0x([0-9a-fA-F]+)[uU]?\s*\}")
     re_tree = re.compile(r"\{\s*0x(760[0-9a-fA-F]+)[uU]?\s*,\s*(?:0x([0-9a-fA-F]+)|(-?\d+))[uU]?\s*,")
@@ -927,7 +931,7 @@ def write_design_json(json_p: Path, pb_s0, pb_ds, ptrs, pb_trees, block_bytes, c
     doc = {
         "design": DESIGN,
         "firmware": "ILCE-7CM2 Ver. 2.01",
-        "wave": "Wave 15 Track 4",
+        "wave": "Wave 25 Track C",
         "ram_only": True,
         "nvram_writes": 0,
         "cpapp_patches": 0,
@@ -978,7 +982,14 @@ def write_design_json(json_p: Path, pb_s0, pb_ds, ptrs, pb_trees, block_bytes, c
             "pb_trees": len(pb_trees),
             "pb_block_bytes": len(block_bytes),
         },
-        "binaries": {f"level{k}": v for k, v in so_info.items()},
+        "binaries": {
+            f"level{k}": {
+                "filename": Path(v["path"]).name,
+                "size": v["size"],
+                "sha256": v["sha256"],
+            }
+            for k, v in so_info.items()
+        },
     }
     json_p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 

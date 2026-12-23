@@ -46,6 +46,14 @@ extern u32  dsq_commit(u32 alias);
 /* ------------------------------------------------------------------ Mock OS / HAL Boundary */
 struct data g_host_data;
 volatile u64 g_host_pb_bridge[2];
+static struct ux_toast_bus g_dsq_ux_bus;
+static u32 g_sleep_15ms_calls    = 0u;
+static u32 g_busy_clear_after    = 0u; /* if >0, clear g_host_data.busy after N sleep_15ms() calls */
+
+volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
+    (void)appfw_base;
+    return &g_dsq_ux_bus;
+}
 
 #define CP_BASE_ADDR 0x00108000u
 static u8 *g_cp_stock = NULL;
@@ -127,6 +135,16 @@ void host_dmm_free(void) {
 
 void host_sleep_retry(void) {
     g_sleep_retry_calls++;
+}
+
+void host_sleep_15ms(void) {
+    g_sleep_15ms_calls++;
+    if (g_busy_clear_after > 0u) {
+        g_busy_clear_after--;
+        if (g_busy_clear_after == 0u) {
+            g_host_data.busy = 0u;
+        }
+    }
 }
 
 int host_devmem_open(void) {
@@ -764,16 +782,19 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* 3. Mode gating, runtime label init (idempotent), and lock-free RAM-only dsq_get() */
+    /* 3. Mode gating (Wave 25 [P2-01]: Stills=2, Movie=3, AND Playback=4 enabled!), runtime label init, lock-free get */
     memset(&g_host_data, 0, sizeof(g_host_data));
+    memset(&g_dsq_ux_bus, 0, sizeof(g_dsq_ux_bus));
     g_sysmode = 2u;
     ASSERT_TEST(dsq_cond() == 1u);
     ASSERT_TEST(g_label_calls == 1u && g_host_data.label == 1u);
     ASSERT_TEST(dsq_avail() == 0u);
     g_sysmode = 3u;
     ASSERT_TEST(dsq_avail() == 0u);
-    for (u32 bad_sm = 0u; bad_sm <= 5u; bad_sm++) {
-        if (bad_sm == 2u || bad_sm == 3u) continue;
+    g_sysmode = 4u;
+    ASSERT_TEST(dsq_avail() == 0u);
+    for (u32 bad_sm = 0u; bad_sm <= 6u; bad_sm++) {
+        if (bad_sm == 2u || bad_sm == 3u || bad_sm == 4u) continue;
         g_sysmode = bad_sm;
         ASSERT_TEST(dsq_avail() == 1u);
         u32 dma_before = g_dma_read_calls + g_dma_write_calls;
@@ -912,15 +933,52 @@ int main(int argc, char **argv) {
                     evf_stock.w == evf_now.w && evf_stock.h == evf_now.h);
     }
 
-    /* 5. Atomic CAS busy serialization */
+    /* 5. Wave 25 [P2-01]: Atomic CAS busy 5 x 15 ms spin-retry + persistent busy exhaustion + UXMB toast + Playback toggle! */
     {
-        u32 dmm_b4 = g_dmm_alloc_calls, skip_b4 = g_host_data.busy_skip;
+        /* 5a. Persistent busy (> 5 x 15 ms retries) -> busy_skip++, 0 DMM allocs! */
+        u32 dmm_b4 = g_dmm_alloc_calls, skip_b4 = g_host_data.busy_skip, s15_b4 = g_sleep_15ms_calls;
+        g_busy_clear_after = 0u;
         g_host_data.busy = 1u;
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[3]) == 0u);
         ASSERT_TEST(g_host_data.busy == 1u);
         ASSERT_TEST(g_host_data.busy_skip == skip_b4 + 1u);
+        ASSERT_TEST(g_sleep_15ms_calls == s15_b4 + DSQ_BUSY_MAX_RETRIES);
         ASSERT_TEST(g_dmm_alloc_calls == dmm_b4);
-        g_host_data.busy = 0u;
+
+        /* 5b. Transient busy (clears after 3 x 15 ms retries) -> succeeds with 0 dropped presses & emits UXMB toast! */
+        skip_b4 = g_host_data.busy_skip;
+        s15_b4 = g_sleep_15ms_calls;
+        g_busy_clear_after = 3u;
+        g_host_data.busy = 1u;
+        ASSERT_TEST(dsq_commit(DSQ_ALIASES[2]) == 1u);
+        ASSERT_TEST(g_host_data.busy == 0u && g_host_data.busy_skip == skip_b4);
+        ASSERT_TEST(g_sleep_15ms_calls == s15_b4 + 3u && dsq_get() == 2u);
+        ASSERT_TEST(g_dsq_ux_bus.magic == UXMB_MAGIC && g_dsq_ux_bus.write_seq > 0u);
+        /* Verify exact UXMB toast text & accent for 1.50X H */
+        int found_150 = 0;
+        for (u32 k = 0u; k < UXMB_NSLOTS; k++) {
+            if (g_dsq_ux_bus.slots[k].seq == g_dsq_ux_bus.write_seq) {
+                found_150 = (g_dsq_ux_bus.slots[k].source_id == UX_SRC_DSQ &&
+                             g_dsq_ux_bus.slots[k].accent == UX_ACCENT_CYAN &&
+                             strcmp(g_dsq_ux_bus.slots[k].text, "DE-SQUEEZE * 1.50X H") == 0);
+            }
+        }
+        ASSERT_TEST(found_150 == 1);
+
+        /* 5c. Live De-Squeeze toggle in Playback (sm == 4) + OFF toast (UX_ACCENT_SLATE) */
+        g_sysmode = 4u;
+        ASSERT_TEST(dsq_avail() == 0u);
+        ASSERT_TEST(dsq_commit(DSQ_ALIASES[0]) == 1u && dsq_get() == 0u);
+        int found_off = 0;
+        for (u32 k = 0u; k < UXMB_NSLOTS; k++) {
+            if (g_dsq_ux_bus.slots[k].seq == g_dsq_ux_bus.write_seq) {
+                found_off = (g_dsq_ux_bus.slots[k].source_id == UX_SRC_DSQ &&
+                             g_dsq_ux_bus.slots[k].accent == UX_ACCENT_SLATE &&
+                             strcmp(g_dsq_ux_bus.slots[k].text, "DE-SQUEEZE * OFF") == 0);
+            }
+        }
+        ASSERT_TEST(found_off == 1);
+        g_sysmode = 2u;
     }
 
     /* 6. DMM unit 0x192 15 x 20ms retry backoff + exhaustion + /dev/mem failure */
@@ -976,8 +1034,9 @@ int main(int argc, char **argv) {
         ASSERT_TEST(rd32_mem(g_cp_ram, (u32)DSQ_REG_CP) == DSQ_WORDS[2] && dsq_get() == 2u);
         g_silent_corrupt_wr = 0u;
 
-        /* 7d. Post-write readback DMA failure (5th DMA read: hook, cave1, cave2+lit, reg, readback) -> rollback! */
-        g_cur_read_seq = 0u; g_fail_on_dma_read = 5u;
+        /* 7d. Post-write readback DMA failure (with cached caves_verified=1: 2nd DMA read = reg, readback) -> rollback! */
+        ASSERT_TEST(g_host_data.caves_verified == 1u);
+        g_cur_read_seq = 0u; g_fail_on_dma_read = 2u;
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[5]) == 0u);
         ASSERT_TEST(g_host_data.err == DSQ_ERR_WRITE);
         ASSERT_TEST(rd32_mem(g_cp_ram, (u32)DSQ_REG_CP) == DSQ_WORDS[2] && dsq_get() == 2u);
@@ -994,30 +1053,53 @@ int main(int argc, char **argv) {
     /* 8. Pre-flight foreign guard refusal (hook missing, cave corrupt, trailing guard dirty, foreign reg) */
     {
         u32 wr_b4 = g_dma_write_calls;
-        /* 8a. evffill_c2_v1 hook @ 0x1f9170 missing (stock bytes) */
+        /* 8a. evffill_c2_v1 hook @ 0x1f9170 missing (stock bytes) on unverified cold preflight */
+        g_host_data.caves_verified = 0u;
         u32 saved = rd32_mem(g_cp_ram, 0x001f9170u);
         wr32_mem(g_cp_ram, 0x001f9170u, rd32_mem(g_cp_stock, 0x001f9170u));
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[4]) == 0u && g_host_data.err == DSQ_ERR_HOOKGUARD);
+        ASSERT_TEST(g_host_data.caves_verified == 0u);
         wr32_mem(g_cp_ram, 0x001f9170u, saved);
 
         /* 8b. Cave word @ 0x00c2fe44 corrupted */
+        g_host_data.caves_verified = 0u;
         saved = rd32_mem(g_cp_ram, 0x00c2fe44u);
         wr32_mem(g_cp_ram, 0x00c2fe44u, saved ^ 1u);
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[4]) == 0u && g_host_data.err == DSQ_ERR_CAVEGUARD);
+        ASSERT_TEST(g_host_data.caves_verified == 0u);
         wr32_mem(g_cp_ram, 0x00c2fe44u, saved);
 
-        /* 8c. Trailing guard word @ 0x001157c4 non-zero */
+        /* 8c. Trailing guard word @ 0x001157c4 non-zero (also invalidates caves_verified!) */
         wr32_mem(g_cp_ram, 0x001157c4u, 0x12345678u);
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[4]) == 0u && g_host_data.err == DSQ_ERR_REGGUARD);
+        ASSERT_TEST(g_host_data.caves_verified == 0u);
         wr32_mem(g_cp_ram, 0x001157c4u, 0u);
 
         /* 8d. Foreign value @ 0x001157c0 */
         saved = rd32_mem(g_cp_ram, (u32)DSQ_REG_CP);
         wr32_mem(g_cp_ram, (u32)DSQ_REG_CP, 0xbadc0de0u);
         ASSERT_TEST(dsq_commit(DSQ_ALIASES[4]) == 0u && g_host_data.err == DSQ_ERR_REGDATA);
+        ASSERT_TEST(g_host_data.caves_verified == 0u);
         wr32_mem(g_cp_ram, (u32)DSQ_REG_CP, saved);
 
         ASSERT_TEST(g_dma_write_calls == wr_b4); /* ZERO DMA writes across all 4 guard refusals! */
+    }
+
+    /* 8e. Wave 25 [P2-01]: Verify caves_verified=1 cuts Playback clip-swipe DMAs in half (6 -> 3 total DMAs)! */
+    {
+        typedef u32 (*pb_fn_t)(u32);
+        pb_fn_t pb_set = (pb_fn_t)(uintptr_t)g_host_pb_bridge[1];
+        g_host_data.caves_verified = 0u;
+        u32 r0 = g_dma_read_calls, w0 = g_dma_write_calls;
+        ASSERT_TEST(pb_set(DSQ_PB_3_2) == 1u);
+        ASSERT_TEST(g_host_data.caves_verified == 1u);
+        u32 cold_dmas = (g_dma_read_calls - r0) + (g_dma_write_calls - w0);
+        ASSERT_TEST(cold_dmas == 6u); /* 3 preflight + 1 reg read + 1 reg write + 1 readback */
+        u32 r1 = g_dma_read_calls, w1 = g_dma_write_calls;
+        ASSERT_TEST(pb_set(DSQ_PB_24_1) == 1u);
+        u32 cached_dmas = (g_dma_read_calls - r1) + (g_dma_write_calls - w1);
+        ASSERT_TEST(cached_dmas == 3u); /* 0 preflight + 1 reg read + 1 reg write + 1 readback -> 50% fewer DMAs! */
+        ASSERT_TEST(pb_set(DSQ_PB_16_9) == 1u);
     }
 
     /* 9. Wave 12 Zero-Stale-I-Cache LiveView (all 6 OG modes) + Automatic Per-Clip Playback Aspect + Bridge! */

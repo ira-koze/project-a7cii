@@ -54,6 +54,7 @@ struct og_lcd_desc   { u32 line; u8 base, ng, nw, pad; u16 g_off; };
 struct og_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 
 #include "og_menu_pool.h"
+#include "ux_toast_bus.h"
 
 struct hdr {
     u32 magic, version;
@@ -144,6 +145,7 @@ _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data p
 #define OG_ERR_WRITE       17u
 #define OG_ERR_ROLLBACK    18u
 #define OG_ERR_CP_RELOADED 19u
+#define OG_ERR_UVC_ACTIVE  20u
 
 #define OG_HOOKS_FOREIGN   0u
 #define OG_HOOKS_PATCHED   1u
@@ -188,6 +190,7 @@ extern struct data g_host_data;
 #define DATA() (&g_host_data)
 #define DMB_ISH() do {} while (0)
 extern u32  host_sysmode(void);
+extern u32  host_uvc_mode(void);
 extern void host_vdf_layout(void);
 extern int  host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len);
 extern int  host_cp_cache_inv(u64 cp_addr, u32 len);
@@ -257,6 +260,16 @@ struct og_io {
 static u32 sysmode(void) {
     u32 *m = FN(mode_t_, APPFW_SYSTEM_MODE)();
     return m ? *m : 0u;
+}
+
+/* Wave 25 AP UVC Guard: prologue-guarded volatile read of usb_streaming_mode (appFw + 0x7eddbb8). */
+static int uvc_streaming_active(void) {
+    if (H.base < 0x10000UL) return 0;
+    const volatile u32 *fn = (const volatile u32 *)(H.base + APPFW_UVC_MODE_FN);
+    for (u32 k = 0u; k < 5u; k++) {
+        if (fn[k] != G_UVC_MODE[k]) return 0;
+    }
+    return (*(const volatile u32 *)(H.base + APPFW_UVC_MODE_OFF) != 0u) ? 1 : 0;
 }
 
 static int parse_hex(const char *s, u64 *out, const char **endp) {
@@ -433,6 +446,7 @@ static void trigger_vdf_layout(void) {
 }
 #else
 static u32 sysmode(void) { return host_sysmode(); }
+static int uvc_streaming_active(void) { return (host_uvc_mode() != 0u) ? 1 : 0; }
 static int cp_read_lines(struct og_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
     u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
@@ -460,6 +474,17 @@ static void ensure_labels(void) {
     if (!__atomic_compare_exchange_n(&d->label, &zero, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     u32 r = label_make();
     __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
+}
+
+__attribute__((noinline)) static void og_emit_uvc_toast(void) {
+#ifndef HOST_TEST
+    u64 base = H.base;
+#else
+    u64 base = 0ULL;
+#endif
+    (void)ux_post_toast(base, UX_SRC_OG, UX_PRIO_WARN, UX_ACCENT_WARN,
+                        3000u, UX_TF_REPLACE_SRC,
+                        "UVC ACTIVE * 16:9 SAFE (FILM LIVE)");
 }
 
 /* ------------------------------------------------------------------ Pure Table Check / Apply Engine */
@@ -1215,6 +1240,9 @@ u32 og_commit(u32 alias) {
             err = OG_ERR_BADARG;
         } else if (sm != 2u) {
             err = OG_ERR_NOTSTILL;
+        } else if (uvc_streaming_active()) {
+            err = OG_ERR_UVC_ACTIVE;
+            og_emit_uvc_toast();
         } else {
             ok = run_with_io(target, &err);
         }

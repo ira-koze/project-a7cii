@@ -39,10 +39,13 @@ extern u32  og_get(void);
 extern void og_set(u32 raw);
 extern u32  og_commit(u32 alias);
 
+#define UXMB_HOST_HOOK 1
 #include "og_menu_block.c"
 
 /* ------------------------------------------------------------------ Mock Hardware State */
 struct data g_host_data;
+static struct ux_toast_bus g_og_ux_bus;
+static u32 g_uvc_mode = 0u;
 
 #define CP_BASE_ADDR 0x00108000u
 #define CP_RAM_SIZE  0x01900000u /* covers 0x00108000..0x01a08000 including IMAGER 0x18aeb8c + heap! */
@@ -93,6 +96,8 @@ static u32 get32_cp(u32 addr) {
 }
 
 u32 host_sysmode(void) { return g_sysmode; }
+u32 host_uvc_mode(void) { return g_uvc_mode; }
+volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) { (void)appfw_base; return &g_og_ux_bus; }
 void host_vdf_layout(void) { g_vdf_calls++; }
 int host_label_make(void) { g_label_calls++; g_host_data.label_id = 0x01000042u; return 1; }
 u8 *host_av_map(void) { return g_av_win; }
@@ -170,6 +175,8 @@ int host_cp_cache_inv(u64 cp_addr, u32 len) {
 /* Initialize hardware to exact cold-boot post-suite Mode 1 (4K 3:2) state! */
 static void setup_mode1_boot(const u8 *stock_cp, size_t cp_sz, const u8 *stock_av) {
     memset(&g_host_data, 0, sizeof(g_host_data));
+    memset(&g_og_ux_bus, 0, sizeof(g_og_ux_bus));
+    g_uvc_mode = 0u;
     memset(g_cp_ram, 0, CP_RAM_SIZE);
     memcpy(g_cp_ram, stock_cp, cp_sz < CP_RAM_SIZE ? cp_sz : CP_RAM_SIZE);
 
@@ -780,8 +787,44 @@ int main(int argc, char **argv) {
     CHECK(g_host_data.err == OG_ERR_OK && g_vdf_calls == 1u && og_get() == 2u);
     assert_hardware_matches_mode(2u);
 
+    /* TEST 8 (Wave 25 AP UVC Guard): While USB-C Webcam (usb_streaming_mode != 0) is active,
+     * og_commit() MUST block mid-stream Open Gate resolution changes across ALL 6 modes with
+     * 0 DMM/DMA/av-cam/libmpr/VDF writes, set err == OG_ERR_UVC_ACTIVE, and emit UXMB toast
+     * "UVC ACTIVE * 16:9 SAFE (FILM LIVE)" (UX_SRC_OG, UX_PRIO_WARN, UX_ACCENT_WARN, 3000 ms)! */
+    setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    memcpy(snap_cp, g_cp_ram, CP_RAM_SIZE);
+    memcpy(snap_av, g_av_win, OG_AV_WIN_LEN);
+    g_uvc_mode = 1u;
+    g_dma_read_calls = 0u; g_dma_write_calls = 0u; g_dmm_alloc_calls = 0u; g_vdf_calls = 0u;
+    for (u32 m = 0u; m < 6u; m++) {
+        CHECK(og_commit(OG_ALIASES[m]) == 0u);
+        CHECK(g_host_data.err == OG_ERR_UVC_ACTIVE);
+        CHECK(g_host_data.fail_cnt == m + 1u && g_host_data.ok_cnt == 0u);
+    }
+    /* Non-1 nonzero mode (e.g. 2) also blocked */
+    g_uvc_mode = 2u;
+    CHECK(og_commit(OG_ALIASES[3]) == 0u && g_host_data.err == OG_ERR_UVC_ACTIVE);
+    CHECK(g_dmm_alloc_calls == 0u && g_dma_read_calls == 0u && g_dma_write_calls == 0u && g_vdf_calls == 0u);
+    CHECK(g_lm_mode == 0u && memcmp(g_cp_ram, snap_cp, CP_RAM_SIZE) == 0 && memcmp(g_av_win, snap_av, OG_AV_WIN_LEN) == 0);
+    CHECK(g_og_ux_bus.magic == UXMB_MAGIC && g_og_ux_bus.write_seq == 7u);
+    {
+        const struct ux_toast_slot *best = NULL;
+        for (u32 k = 0u; k < UXMB_NSLOTS; k++) {
+            if (g_og_ux_bus.slots[k].seq > 0u && (!best || g_og_ux_bus.slots[k].seq > best->seq))
+                best = &g_og_ux_bus.slots[k];
+        }
+        CHECK(best != NULL && best->seq == 7u);
+        CHECK(best->source_id == UX_SRC_OG && best->prio == UX_PRIO_WARN &&
+              best->accent == UX_ACCENT_WARN && best->dur_ms == 3000u);
+        CHECK(strcmp(best->text, "UVC ACTIVE * 16:9 SAFE (FILM LIVE)") == 0);
+    }
+    /* Clearing USB streaming mode immediately restores full Open Gate switching! */
+    g_uvc_mode = 0u;
+    CHECK(og_commit(OG_ALIASES[2]) == 1u && g_host_data.err == OG_ERR_OK);
+    assert_hardware_matches_mode(2u);
+
     free(snap_cp); free(snap_av); free(g_cp_ram); free(g_av_win); free(stock_cp); free(stock_av);
-    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 7 TEST SUITES (36 TRANSITIONS + BITRATES/STOCK-16M-PROXY + 3-FAMILY LIVEVIEW/DSQ + 9 FOREIGN REFUSALS + 24 ROLLBACKS + WAVE9/11 LOCKFREE/COALESCING/DMM-RETRY + WAVE14 CP-RELOAD/DESYNC RECOVERY) PASSED!\n",
+    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 8 TEST SUITES (36 TRANSITIONS + BITRATES/STOCK-16M-PROXY + 3-FAMILY LIVEVIEW/DSQ + 9 FOREIGN REFUSALS + 24 ROLLBACKS + WAVE9/11 LOCKFREE/COALESCING/DMM-RETRY + WAVE14 CP-RELOAD/DESYNC + WAVE25 AP UVC GUARD & UXMB TOAST) PASSED!\n",
            OG_MODE_ID);
     return 0;
 }

@@ -53,6 +53,10 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 struct dsq_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 
 #include "evf_dsq_pool.h"
+#ifdef HOST_TEST
+#define UXMB_HOST_HOOK
+#endif
+#include "ux_toast_bus.h"
 
 struct hdr {
     u32 magic, version;
@@ -83,6 +87,9 @@ struct data {
     u32 pb_calls;
     u32 pb_ok;
     u32 pb_err;
+    /* Wave 25 [P2-01] Polish fields (strictly appended; 0 ABI shift!) */
+    u32 caves_verified;
+    u32 toast_sent;
 };
 
 _Static_assert(sizeof(u64) == 8u, "u64 must be 8 bytes");
@@ -109,6 +116,8 @@ _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data p
 
 #define DSQ_DMM_MAX_RETRIES 15u
 #define DSQ_DMM_RETRY_NS    20000000L /* 20 ms -> max 300 ms DMM unit 0x192 retry window */
+#define DSQ_BUSY_MAX_RETRIES 5u
+#define DSQ_BUSY_RETRY_NS   15000000L /* 15 ms -> 5 x 15 ms = 75 ms transient busy retry */
 
 #define DSQ_REG_CP          0x001157c0UL
 #define DSQ_PB_REG_OFF      0x10u     /* 0x001157d0 inside dsqmenu's own 64B cache line! */
@@ -179,6 +188,7 @@ extern int  host_cp_cache_inv(u64 cp_addr, u32 len);
 extern int  host_dmm_alloc(void);
 extern void host_dmm_free(void);
 extern void host_sleep_retry(void);
+extern void host_sleep_15ms(void);
 extern int  host_devmem_open(void);
 extern int  host_label_make(void);
 #endif
@@ -363,6 +373,13 @@ static void sleep_20ms(void) {
     (void)sc2(101, (long)&ts, 0); /* SYS_nanosleep */
 }
 
+static void sleep_15ms(void) {
+    struct { long sec; long nsec; } ts;
+    ts.sec  = 0L;
+    ts.nsec = DSQ_BUSY_RETRY_NS;
+    (void)sc2(101, (long)&ts, 0); /* SYS_nanosleep */
+}
+
 __attribute__((noinline)) static int cp_read_lines(struct dsq_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
     u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
@@ -445,6 +462,7 @@ static int cp_write_lines(struct dsq_io *io, u64 addr, u32 len) {
 static u32 label_make(void) { return (u32)host_label_make(); }
 static void trigger_vdf_layout(void) { host_vdf_layout(); }
 static void sleep_20ms(void) { host_sleep_retry(); }
+static void sleep_15ms(void) { host_sleep_15ms(); }
 static void publish_pb_bridge_once(void) {
     volatile struct data *d = DATA();
     __atomic_store_n(&g_host_pb_bridge[1], (u64)(unsigned long long)(uintptr_t)dsq_set_pb_aspect, __ATOMIC_RELEASE);
@@ -530,19 +548,25 @@ __attribute__((noinline)) static u32 do_switch_inner(struct dsq_io *io, u32 is_p
     if (!is_pb) {
         if (val >= DSQ_NSTATES) { *out_err = DSQ_ERR_BADARG; return 0u; }
         u32 sm = sysmode();
-        if (sm != 2u && sm != 3u) { *out_err = DSQ_ERR_BADMODE; return 0u; }
+        /* Wave 25 [P2-01]: Allow Stills (2), Movie (3), AND Playback (4) for live anamorphic review! */
+        if (sm != 2u && sm != 3u && sm != 4u) { *out_err = DSQ_ERR_BADMODE; return 0u; }
     } else {
         if (!is_valid_pb_word(val)) { *out_err = DSQ_ERR_BADARG; return 0u; }
         val = canon_pb_word(val);
     }
 
-    if (!preflight_evf_caves(io, out_err)) return 0u;
+    /* Wave 25 [P2-01]: Cache caves_verified=1 after first verified preflight (cuts Playback swipe DMAs in half!). */
+    if (__atomic_load_n(&d->caves_verified, __ATOMIC_ACQUIRE) == 0u) {
+        if (!preflight_evf_caves(io, out_err)) return 0u;
+        __atomic_store_n(&d->caves_verified, 1u, __ATOMIC_RELEASE);
+    }
 
     /* Read 64B cache line @ 0x001157c0..0x001157ff, verify trailing zero guards (+4..+15),
      * DSQ_REG @ +0, and PB_ASPECT_REG @ +0x10! */
     u8 *at = 0;
     if (!cp_read_lines(io, DSQ_REG_CP, 64u, &at)) {
         if (!is_pb) d->cp_raw = 0xffffffffu;
+        __atomic_store_n(&d->caves_verified, 0u, __ATOMIC_RELEASE);
         *out_err = DSQ_ERR_REGGUARD;
         return 0u;
     }
@@ -553,11 +577,13 @@ __attribute__((noinline)) static u32 do_switch_inner(struct dsq_io *io, u32 is_p
     u32 orig_pb  = le32(orig_line + DSQ_PB_REG_OFF);
     if (!is_pb) d->cp_raw = orig_dsq;
     if (le32(orig_line + 4u) != 0u || le32(orig_line + 8u) != 0u || le32(orig_line + 12u) != 0u) {
+        __atomic_store_n(&d->caves_verified, 0u, __ATOMIC_RELEASE);
         *out_err = DSQ_ERR_REGGUARD;
         return 0u;
     }
     u32 cur_dsq = decode_dsq_word(orig_dsq);
     if (cur_dsq >= DSQ_NSTATES || !is_valid_pb_word(orig_pb)) {
+        __atomic_store_n(&d->caves_verified, 0u, __ATOMIC_RELEASE);
         *out_err = DSQ_ERR_REGDATA;
         return 0u;
     }
@@ -784,11 +810,37 @@ u32 dsq_cond(void) {
     return 1u;
 }
 
-/* leaf +0xa8 & all 11 rows +0x98 inhibit: 0 = enabled in Stills (2) & Movie (3); 1 = greyed out elsewhere. */
+__attribute__((noinline)) static void dsq_emit_toast(volatile struct data *d, u32 target) {
+    static const char msgs[DSQ_NSTATES][22] = {
+        "DE-SQUEEZE * OFF",
+        "DE-SQUEEZE * 1.33X H",
+        "DE-SQUEEZE * 1.50X H",
+        "DE-SQUEEZE * 1.60X H",
+        "DE-SQUEEZE * 1.80X H",
+        "DE-SQUEEZE * 2.00X H",
+        "DE-SQUEEZE * 1.33X V",
+        "DE-SQUEEZE * 1.50X V",
+        "DE-SQUEEZE * 1.60X V",
+        "DE-SQUEEZE * 1.80X V",
+        "DE-SQUEEZE * 2.00X V",
+    };
+    if (target >= DSQ_NSTATES) return;
+    u32 acc = (target == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_CYAN;
+#ifndef HOST_TEST
+    u64 app_base = H.base;
+#else
+    u64 app_base = 0x100000ULL;
+#endif
+    if (ux_post_toast(app_base, UX_SRC_DSQ, UX_PRIO_ACTION, acc, 1500u, UX_TF_REPLACE_SRC, msgs[target])) {
+        d->toast_sent++;
+    }
+}
+
+/* leaf +0xa8 & all 11 rows +0x98 inhibit: 0 = enabled in Stills (2), Movie (3), & Playback (4); 1 = greyed out elsewhere. */
 u32 dsq_avail(void) {
     ensure_labels();
     u32 sm = sysmode();
-    return (sm == 2u || sm == 3u) ? 0u : 1u;
+    return (sm == 2u || sm == 3u || sm == 4u) ? 0u : 1u;
 }
 
 /* leaf +0x78: returns browsed staged choice, else lock-free RAM-only cached_state (0 DMM, 0 /dev/mem, 0 DMA!). */
@@ -810,12 +862,21 @@ void dsq_set(u32 raw) {
     if (raw < DSQ_NSTATES) DATA()->staged = raw + 1u;
 }
 
-/* leaf +0x88: confirm alias -> serialized transactional switch + live EVF/LCD/HDMI VDF layout refresh! */
+/* leaf +0x88: confirm alias -> serialized transactional switch + live EVF/LCD/HDMI VDF layout refresh + UXMB toast! */
 u32 dsq_commit(u32 alias) {
     volatile struct data *d = DATA();
     ensure_labels();
 
-    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) {
+    /* Wave 25 [P2-01]: 5 x 15 ms spin-retry when d->busy is transiently held (eliminates silent dropped presses!). */
+    int got_lock = 0;
+    for (u32 attempt = 0u; attempt <= DSQ_BUSY_MAX_RETRIES; attempt++) {
+        if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) == 0u) {
+            got_lock = 1;
+            break;
+        }
+        if (attempt < DSQ_BUSY_MAX_RETRIES) sleep_15ms();
+    }
+    if (!got_lock) {
         d->busy_skip++;
         return 0u;
     }
@@ -837,7 +898,7 @@ u32 dsq_commit(u32 alias) {
     u32 need_vdf = 0u;
     if (target >= DSQ_NSTATES) {
         err = DSQ_ERR_BADARG;
-    } else if (sm != 2u && sm != 3u) {
+    } else if (sm != 2u && sm != 3u && sm != 4u) {
         err = DSQ_ERR_BADMODE;
     } else {
         ok = run_with_io(0u, target, &err, &need_vdf);
@@ -852,6 +913,7 @@ u32 dsq_commit(u32 alias) {
     if (ok) {
         d->last = target;
         d->ok_cnt++;
+        dsq_emit_toast(d, target);
     } else {
         d->fail_cnt++;
     }

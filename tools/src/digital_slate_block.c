@@ -32,6 +32,14 @@ struct ipc_beep_in {
 };
 typedef void (*ipc_beep_fn_t)(const struct ipc_beep_in *in, u32 *out_err);
 
+/* Verified Ver. 2.01 appFw 0x034cf888 PID 0x4146 Shutter-When-Power-OFF Guard (0 NVRAM!)
+ * Disassembly 0x03538640: in->shutter_pwroff == 0u -> wire=1 (ON / Close Curtain on Power OFF!) */
+struct ipc_4146_in {
+    u32 seq_hdr;        /* 0u */
+    u32 shutter_pwroff; /* 0u = ON (wire 1), 1u = OFF (wire 0) */
+};
+typedef void (*ipc_4146_fn_t)(const struct ipc_4146_in *in, u32 *out_err);
+
 struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "digital_slate_pool.h"
@@ -113,10 +121,20 @@ struct slate_data {
     u32 card_renders;
     u32 last_io_errno;
     u32 last_json_bytes;
-    u32 pad_78;
-    u32 pad_7c;
+    u32 bench_pending;
+    u32 bench_ok;
 
-    /* 0x80+: Captured live card snapshot + pending I/O snapshot + libObj records */
+    /* 0x80..0x9f: Wave 25 SD Write Benchmark + Power-Off Shutter Guard telemetry */
+    u32 bench_fail;
+    u32 bench_mb_s;
+    u32 bench_mbps;
+    u32 pwroff_armed;
+    u32 pwroff_ok;
+    u32 pwroff_fail;
+    u32 pad_98;
+    u32 pad_9c;
+
+    /* 0xa0+: Captured live card snapshot + pending I/O snapshot + libObj records */
     struct slate_snapshot card_snap;
     struct slate_snapshot io_snap;
     struct slate_snapshot rec_in_snap;
@@ -145,6 +163,11 @@ static inline long sc1(long n, long a) {
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
     return x0;
 }
+static inline long sc2(long n, long a, long b) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory", "cc");
+    return x0;
+}
 static inline long sc3(long n, long a, long b, long c) {
     register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
@@ -153,6 +176,12 @@ static inline long sc3(long n, long a, long b, long c) {
 static inline long sc4(long n, long a, long b, long c, long d) {
     register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory", "cc");
+    return x0;
+}
+static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c,
+                  x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
     return x0;
 }
 
@@ -243,6 +272,22 @@ static void capture_live_telemetry(struct slate_snapshot *out,
             i32 tc_val = *(const volatile i32 *)(H.base + APPFW_TEMP_OFF);
             if (tc_val >= -20 && tc_val <= 120) out->temp_c = tc_val;
         }
+        if (prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
+            i32 bt_val = *(const volatile i32 *)(H.base + APPFW_BOARD_TEMP_OFF);
+            if (bt_val >= -20 && bt_val <= 120) out->board_c = bt_val;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_HOURS_M, G_HOURS_M, 5u)) {
+            u32 hm = *(const volatile u32 *)(H.base + APPFW_HOURS_M_OFF);
+            if (hm <= 1000000u) out->hours_m = hm;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_PITCH, G_PITCH, 5u)) {
+            i32 pv = *(const volatile i32 *)(H.base + APPFW_PITCH_OFF);
+            if (pv >= -1800 && pv <= 1800) out->pitch_x10 = pv;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_ROLL, G_ROLL, 5u)) {
+            i32 rv = *(const volatile i32 *)(H.base + APPFW_ROLL_OFF);
+            if (rv >= -1800 && rv <= 1800) out->roll_x10 = rv;
+        }
         if (prologue_ok(H.base, APPFW_GETTER_CLIP_NAME, G_CLIP_NAME, 5u)) {
             char raw_clip[64];
             const volatile char *src = (const volatile char *)(H.base + APPFW_CLIP_NAME_OFF);
@@ -276,6 +321,28 @@ static int hw_fire_sync_beep(void) {
     in.pad[0]  = 0u; in.pad[1] = 0u; in.pad[2] = 0u;
     u32 out_err = 1u;
     APPFW_FN(ipc_beep_fn_t, APPFW_BEEP_SYNC_FN)(&in, &out_err);
+    return (out_err == 0u) ? 1 : 0;
+}
+
+/* Wave 25: 1-Tap Volatile RAM Shutter-Close-on-Power-Off Guard (0 NVRAM!)
+ *   - Writes volatile RAM *0x7e6f1c0 = 0 (Silent -> Shutter When Pwr OFF = Not Target)
+ *   - Writes volatile RAM *0x7e739a8 = 0 (Shutter When Pwr OFF = On)
+ *   - Invokes PID 0x4146 (appFw+0x034cf888) with {seq_hdr=0, shutter_pwroff=0} -> wire=1 ON! */
+__attribute__((noinline))
+static int hw_arm_pwroff_shutter(void) {
+    if (!cetus_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_GETTER_SILENT_PWROFF, G_SILENT_PWROFF, 5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_SHUT_PWROFF,   G_SHUT_PWROFF,   5u) ||
+        !prologue_ok(H.base, APPFW_PID_4146,             G_PID_4146,      8u)) {
+        return 0;
+    }
+    *(volatile u32 *)(H.base + APPFW_SILENT_PWROFF_OFF) = 0u;
+    *(volatile u32 *)(H.base + APPFW_SHUT_PWROFF_OFF)   = 0u;
+    struct ipc_4146_in in;
+    in.seq_hdr        = 0u;
+    in.shutter_pwroff = 0u; /* Disassembly 0x353866c: 0 -> pkt[8]=1 (wire=1 ON!) */
+    u32 out_err = 1u;
+    APPFW_FN(ipc_4146_fn_t, APPFW_PID_4146)(&in, &out_err);
     return (out_err == 0u) ? 1 : 0;
 }
 
@@ -333,6 +400,91 @@ static int posix_write_sidecar(volatile struct slate_data *d, const struct slate
         d->last_io_errno   = 0u;
     }
     return ok;
+}
+
+/* Wave 25: In-Camera Real SD Write Speed Benchmark (8 MiB in 256 KiB sequential chunks,
+ * fsync + CLOCK_MONOTONIC wall-clock throughput, unconditional SYS_unlinkat=35 leaving 0 B on SD!) */
+__attribute__((noinline))
+static int slate_run_sd_bench(volatile struct slate_data *d) {
+    static const char d_priv[] = "/mnt/sd/PRIVATE";
+    static const char d_lab[]  = "/mnt/sd/PRIVATE/CINEMALAB";
+
+    (void)sc3(34, -100, (long)d_priv, 0755);
+    long mr = sc3(34, -100, (long)d_lab, 0755);
+    if (mr < 0 && mr != -17) {
+        d->last_io_errno = (u32)(-mr);
+        return 0;
+    }
+
+    char path[SLATE_PATH_MAX];
+    (void)sl_format_bench_path(path, d_lab);
+
+    /* Allocate 256 KiB sequential buffer via SYS_mmap (0 stack bloat, freed via SYS_munmap!) */
+    long map_r = sc6(222, 0, (long)SLATE_BENCH_CHUNK_BYTES, 3 /* RW */, 0x22 /* PRIV|ANON */, -1, 0);
+    if (map_r < 0 || (u64)map_r < 0x10000ULL) {
+        d->last_io_errno = 12u; /* ENOMEM */
+        return 0;
+    }
+    u8 *chunk = (u8 *)map_r;
+    for (u32 i = 0u; i < SLATE_BENCH_CHUNK_BYTES; i++) {
+        chunk[i] = (u8)(((i * 131u) ^ (i >> 8u) ^ 0xA5u) & 0xFFu);
+    }
+
+    struct { long tv_sec; long tv_nsec; } ts0, ts1;
+    ts0.tv_sec = 0L; ts0.tv_nsec = 0L;
+    ts1.tv_sec = 0L; ts1.tv_nsec = 0L;
+    (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts0);
+
+    long fd = sc4(56, -100, (long)path, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+    if (fd < 0) {
+        d->last_io_errno = (u32)(-fd);
+        (void)sc2(215, map_r, (long)SLATE_BENCH_CHUNK_BYTES);
+        return 0;
+    }
+
+    u64 written = 0ULL;
+    int ok = 1;
+    while (written < (u64)SLATE_BENCH_TOTAL_BYTES) {
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+            ok = 0;
+            break;
+        }
+        u32 off = 0u;
+        while (off < SLATE_BENCH_CHUNK_BYTES) {
+            long w = sc3(64, fd, (long)(chunk + off), (long)(SLATE_BENCH_CHUNK_BYTES - off));
+            if (w <= 0) {
+                d->last_io_errno = (w < 0) ? (u32)(-w) : 5u;
+                ok = 0;
+                break;
+            }
+            off += (u32)w;
+            written += (u64)w;
+        }
+        if (!ok) break;
+    }
+    if (ok) (void)sc1(82, fd); /* SYS_fsync = 82 */
+    (void)sc1(57, fd);         /* SYS_close = 57 */
+    (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts1);
+
+    /* UNCONDITIONALLY remove BENCH.TMP via SYS_unlinkat = 35 (0 bytes left on SD!) */
+    (void)sc4(35, -100, (long)path, 0, 0);
+    (void)sc2(215, map_r, (long)SLATE_BENCH_CHUNK_BYTES); /* SYS_munmap = 215 */
+
+    if (!ok || written == 0ULL) return 0;
+
+    u64 ns0 = (u64)ts0.tv_sec * 1000000000ULL + (u64)ts0.tv_nsec;
+    u64 ns1 = (u64)ts1.tv_sec * 1000000000ULL + (u64)ts1.tv_nsec;
+    u64 dt_ns = (ns1 > ns0) ? (ns1 - ns0) : 1000000ULL;
+    u32 mb_s = 0u, mbps = 0u, accent = UX_ACCENT_TEAL;
+    sl_calc_bench_rates(written, dt_ns, &mb_s, &mbps);
+    d->bench_mb_s = mb_s;
+    d->bench_mbps = mbps;
+    d->last_io_errno = 0u;
+
+    char tbuf[48];
+    (void)sl_format_bench_toast(tbuf, mb_s, mbps, &accent);
+    slate_emit_toast(tbuf, accent, 3200u);
+    return 1;
 }
 
 void *slate_io_worker_main(void *arg);
@@ -421,8 +573,10 @@ extern u32  slate_host_read_rec_status(void);
 extern void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scene, u32 take,
                                          u32 seq, u32 beep_sync, u32 auto_log);
 extern int  slate_host_fire_beep(void);
+extern int  slate_host_arm_pwroff_shutter(void);
 extern void slate_host_emit_toast(const char *msg, u32 accent, u32 dur_ms);
 extern int  slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap);
+extern int  slate_host_run_sd_bench(volatile struct slate_data *d);
 extern int  slate_host_spawn_worker(void);
 extern u32  slate_host_label_make(void);
 
@@ -431,9 +585,13 @@ static void capture_live_telemetry(struct slate_snapshot *o, u32 r, u32 sc, u32 
     slate_host_capture_telemetry(o, r, sc, t, sq, bp, al);
 }
 static int  hw_fire_sync_beep(void) { return slate_host_fire_beep(); }
+static int  hw_arm_pwroff_shutter(void) { return slate_host_arm_pwroff_shutter(); }
 static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, a, dm); }
 static int  posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *s) {
     return slate_host_write_sidecar(d, s);
+}
+static int  slate_run_sd_bench(volatile struct slate_data *d) {
+    return slate_host_run_sd_bench(d);
 }
 static int  spawn_io_worker(void) { return slate_host_spawn_worker(); }
 static u32  label_make(void) { return slate_host_label_make(); }
@@ -474,14 +632,10 @@ static void copy_vol_to_snap(struct slate_snapshot *dst, const volatile struct s
     for (u32 i = 0u; i < (u32)sizeof(*dst); i++) p[i] = s[i];
 }
 
-static void queue_sidecar_dump(volatile struct slate_data *d, const struct slate_snapshot *snap) {
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
-    copy_snap_to_vol(&d->io_snap, snap);
-    __atomic_store_n(&d->io_pending, 1u, __ATOMIC_SEQ_CST);
-
+static void wake_io_worker(volatile struct slate_data *d) {
     u32 expected = SLATE_WORKER_STOPPED;
     if (__atomic_compare_exchange_n(&d->worker_state, &expected, SLATE_WORKER_STARTING, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
         if (spawn_io_worker()) {
             d->io_spawns++;
         } else {
@@ -490,7 +644,20 @@ static void queue_sidecar_dump(volatile struct slate_data *d, const struct slate
     }
 }
 
-/* Detached background POSIX JSON sidecar writer (never blocks GUI/LiveView thread!) */
+static void queue_sidecar_dump(volatile struct slate_data *d, const struct slate_snapshot *snap) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    copy_snap_to_vol(&d->io_snap, snap);
+    __atomic_store_n(&d->io_pending, 1u, __ATOMIC_SEQ_CST);
+    wake_io_worker(d);
+}
+
+static void queue_sd_bench(volatile struct slate_data *d) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    __atomic_store_n(&d->bench_pending, 1u, __ATOMIC_SEQ_CST);
+    wake_io_worker(d);
+}
+
+/* Detached background POSIX JSON sidecar writer & SD speed benchmark worker (never blocks GUI!) */
 void *slate_io_worker_main(void *arg) {
     (void)arg;
     volatile struct slate_data *d = DATA();
@@ -508,10 +675,20 @@ void *slate_io_worker_main(void *arg) {
             }
             continue;
         }
-        /* Dekker exit check: publish STOPPED then re-check io_pending so zero dumps are orphaned! */
+        if (__atomic_exchange_n(&d->bench_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            if (slate_run_sd_bench(d)) {
+                d->bench_ok++;
+            } else {
+                d->bench_fail++;
+                slate_emit_toast("SD BENCH * NO SD CARD", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
+            }
+            continue;
+        }
+        /* Dekker exit check: publish STOPPED then re-check pending queues so zero jobs are orphaned! */
         __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
-            __atomic_load_n(&d->io_pending, __ATOMIC_SEQ_CST) != 0u) {
+            (__atomic_load_n(&d->io_pending, __ATOMIC_SEQ_CST) != 0u ||
+             __atomic_load_n(&d->bench_pending, __ATOMIC_SEQ_CST) != 0u)) {
             u32 exp = SLATE_WORKER_STOPPED;
             if (__atomic_compare_exchange_n(&d->worker_state, &exp, SLATE_WORKER_RUNNING, 0,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -608,22 +785,21 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         return;
     }
 
-    if (row == SLATE_ROW_PREVIEW) {
-        struct slate_snapshot snap;
-        capture_live_telemetry(&snap, d->roll, d->scene, d->take, d->slate_seq, 0u, 0u);
-        copy_snap_to_vol(&d->card_snap, &snap);
-        d->card_flash_frames = 0u;
-        __atomic_store_n(&d->card_frames, 12u, __ATOMIC_RELEASE);
-        format_rst_toast(tbuf, "SLATE PREVIEW * ", snap.roll, snap.scene, snap.take, "");
-        slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+    if (row == SLATE_ROW_SD_BENCH) {
+        slate_emit_toast("SD BENCH * TESTING 8MB...", UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        queue_sd_bench(d);
         return;
     }
 
-    if (row == SLATE_ROW_RESET) {
-        d->roll  = 1u;
-        d->scene = 1u;
-        d->take  = 1u;
-        slate_emit_toast("SLATE RESET * R01 S01 T01", UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
+    if (row == SLATE_ROW_PWROFF_GUARD) {
+        if (hw_arm_pwroff_shutter()) {
+            d->pwroff_armed = 1u;
+            d->pwroff_ok++;
+            slate_emit_toast("PWR-OFF SHUTTER * ARMED (RAM)", UX_ACCENT_TEAL, SLATE_TOAST_STD_MS);
+        } else {
+            d->pwroff_fail++;
+            slate_emit_toast("PWR-OFF SHUTTER * IPC UNAVAIL", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
+        }
     }
 }
 

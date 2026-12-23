@@ -1,8 +1,9 @@
 /*
- * ux_toast_bus.h — Wave 23/24 Unified "Never Lost" Volatile Toast Ring Bus (`UXMB` v1)
+ * ux_toast_bus.h — Wave 23/24/25 Unified "Never Lost" Volatile Toast Ring Bus (`UXMB` v1)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) — 100% RAM-Only, 0 NVRAM, 0 LSE, 0 ADRP
  *
- * Extends Wave 23A ux_toast_bus.h with Wave 24 Reclaimed Feature source IDs (17..19).
+ * Byte-exact 320 B ABI copy of the unified UXMB v1 ring bus with Wave 25 Track A
+ * source ID UX_SRC_TEXTURE = 20u.
  */
 #ifndef WAVE23_UX_TOAST_BUS_H
 #define WAVE23_UX_TOAST_BUS_H
@@ -19,16 +20,16 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UXMB_DATA_OFF_DEFAULT 0x00000DA0u
 
 /* Priority tiers (lower integer = higher priority) */
-#define UX_PRIO_WARN          0u
-#define UX_PRIO_ACTION        1u
-#define UX_PRIO_INFO          2u
+#define UX_PRIO_WARN          0u /* 3000 ms: CP reload, Wake-Heal pending, thermal/batt, bad mode */
+#define UX_PRIO_ACTION        1u /* 1500 ms: Direct user switch */
+#define UX_PRIO_INFO          2u /* 1500 ms: Boot banner, passive confirmations */
 
-/* Standardized Accent Palette */
-#define UX_ACCENT_GOLD        0u /* Armed/Step prompts */
-#define UX_ACCENT_TEAL        1u /* Success/Restored */
-#define UX_ACCENT_CYAN        2u /* Sensor/Optics/EVF/AF */
-#define UX_ACCENT_WARN        3u /* Errors/Guards */
-#define UX_ACCENT_SLATE       4u /* Neutral OFF/Stock */
+/* Standardized ARRI/Leica Accent Palette */
+#define UX_ACCENT_GOLD        0u /* #F5A623 — Kodak/Recipes/Organic Grain, Armed prompts */
+#define UX_ACCENT_TEAL        1u /* #10C890 — Fuji/EL Zone, Success/Restored */
+#define UX_ACCENT_CYAN        2u /* #38BDF8 — Sensor/Codec/Aspect/Optics/Scopes/LCD Cal */
+#define UX_ACCENT_WARN        3u /* #F43F5E — Errors, Thermal, Mode Guards */
+#define UX_ACCENT_SLATE       4u /* #CBD5E1 — Neutral "OFF / Stock Restored" confirmations */
 
 /* Module source IDs */
 #define UX_SRC_OG             1u
@@ -45,34 +46,33 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UX_SRC_SFX            12u
 #define UX_SRC_DSQ            13u
 #define UX_SRC_HUD            14u
-#define UX_SRC_PRECAP         17u /* Wave 24 G4: Pre-Capture Timeshift */
-#define UX_SRC_EVF            18u /* Wave 24 G2: EVF Auto:1/2 + Debounce */
-#define UX_SRC_AFSPOT         19u /* Wave 24 G1: AF Spot XS/XL & Custom */
+#define UX_SRC_LCD_CAL        15u
+#define UX_SRC_TEXTURE        20u
 
-#define UX_TF_REPLACE_SRC     (1u << 0)
-#define UX_TF_SHOW_PROG       (1u << 1)
+#define UX_TF_REPLACE_SRC     (1u << 0) /* coalesce rapid clicks from same source_id */
+#define UX_TF_SHOW_PROG       (1u << 1) /* render subtle bottom countdown hairline */
 
 struct ux_toast_slot {
-    ux_u32 seq;
-    ux_u32 prio;
-    ux_u32 accent;
-    ux_u32 dur_ms;
-    ux_u32 source_id;
-    ux_u32 flags;
-    char   text[UXMB_TEXT_CAP];
-};
+    ux_u32 seq;                 /* +0x00: monotonic sequence (>0 when valid) */
+    ux_u32 prio;                /* +0x04: UX_PRIO_* */
+    ux_u32 accent;              /* +0x08: UX_ACCENT_* */
+    ux_u32 dur_ms;              /* +0x0c: 0 = tier default (P0:3000, P1:1500, P2:1500) */
+    ux_u32 source_id;           /* +0x10: UX_SRC_* */
+    ux_u32 flags;               /* +0x14: UX_TF_* */
+    char   text[UXMB_TEXT_CAP]; /* +0x18..+0x47: NUL-terminated ASCII (<=47 B) */
+}; /* 72 bytes */
 
 struct ux_toast_bus {
-    volatile ux_u32 magic;
-    volatile ux_u32 version;
-    volatile ux_u32 lock;
-    volatile ux_u32 write_seq;
-    volatile ux_u32 read_seq;
-    volatile ux_u32 dropped_cnt;
-    volatile ux_u32 active_prio;
-    volatile ux_u32 reserved;
-    struct ux_toast_slot slots[UXMB_NSLOTS];
-};
+    volatile ux_u32 magic;       /* +0x00: 'UXMB' */
+    volatile ux_u32 version;     /* +0x04: 1u */
+    volatile ux_u32 lock;        /* +0x08: ARMv8.0 LL/SC spinlock */
+    volatile ux_u32 write_seq;   /* +0x0c */
+    volatile ux_u32 read_seq;    /* +0x10 */
+    volatile ux_u32 dropped_cnt; /* +0x14 */
+    volatile ux_u32 active_prio; /* +0x18 */
+    volatile ux_u32 reserved;    /* +0x1c */
+    struct ux_toast_slot slots[UXMB_NSLOTS]; /* +0x20..+0x13f (288 B) */
+}; /* 320 bytes (0x140 B) */
 
 _Static_assert(sizeof(struct ux_toast_slot) == 72u,  "ux_toast_slot must be 72 B");
 _Static_assert(sizeof(struct ux_toast_bus)  == 320u, "ux_toast_bus must be 320 B");

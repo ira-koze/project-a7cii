@@ -19,7 +19,7 @@ Every Pull Request is audited against the following hard gates. PRs violating an
 3. **Strict Zero Paid Sony Commercial License Exclusion (`0` `LICENSE_TYPE_*`):**
    - Never touch, bypass, or document workarounds for Sony commercial paid upgrade licenses (`LICENSE_TYPE_GRIDLINE`, `LICENSE_TYPE_4K120P`, `LICENSE_TYPE_AUTHENTICITY`, Volume Photography B2B/B2C, MPEG HD, or any other `LICENSE_TYPE_*` gate).
 4. **Zero Personal Data or Secrets:**
-   - Never commit local user paths (`C:\Users\...`, `/Users/...`), machine identifiers, camera serial numbers, API tokens, or private scratch paths.
+   - Never commit local absolute home directory paths, machine identifiers, camera serial numbers, API tokens, or private scratch paths.
 5. **Honest Technical Rigor:**
    - Clearly distinguish hardware-proven capabilities, software/QEMU-verified prototypes, and binary No-Gos / silicon ceilings. Never fabricate benchmark numbers or claim hardware proof without reproducible verification.
 

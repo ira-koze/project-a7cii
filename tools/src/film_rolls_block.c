@@ -1056,7 +1056,10 @@ __attribute__((noinline)) static void refresh_live_isp_and_toast(u32 target, u32
         } else if (target == 0u && d->auto_saved_valid != 0u) {
             u32 saved = d->auto_saved_cl;
             d->auto_saved_valid = 0u;
-            if (cur_cl == 5u && saved <= 18u && saved != 16u && write_cl_ram_volatile(saved, cur_cl)) {
+            /* Wave 25 [P2-04]: Restore user's original Creative Look whenever cur_cl is ANY of the
+             * 6 Film Roll slots (VV2=4, FL=5, IN=6, SH=7, FL2=17, FL3=18) — not just FL(5)! */
+            int cur_is_roll_slot = ((cur_cl >= 4u && cur_cl <= 7u) || cur_cl == 17u || cur_cl == 18u);
+            if (cur_is_roll_slot && saved <= 18u && saved != 16u && write_cl_ram_volatile(saved, cur_cl)) {
                 cur_cl       = saved;
                 base_look    = (saved <= 9u) ? saved : 0u;
                 eff_slot     = cl_effective_slot(cur_cl, base_look);

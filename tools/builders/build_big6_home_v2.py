@@ -19,66 +19,66 @@ Unlocks Sony's native FX3/FX2 Big6 Home Screen (scr7286_0001) on a7C II Ver. 2.0
       4. 0x5a269d2 (row 0 @ 0x5a269a0 + 0x32: Open Home Screen)
       5. 0x5a26a8a (row 1 @ 0x5a26a58 + 0x32: Off)
 """
-import hashlib, shutil, struct, subprocess, sys
+import hashlib, os, struct, subprocess, sys, tempfile
 from pathlib import Path
 import capstone
 
 sys.dont_write_bytecode = True
 
-import os as _os, sys as _sys
+STAGE_DIR  = Path(__file__).resolve().parent
+BUILD_ROOT = STAGE_DIR.parent
+OUT_HELPER = BUILD_ROOT / "out" / "helper"
+OUT_C2     = BUILD_ROOT / "out" / "helper_c2"
 
 
-def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
     if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+        return Path(env).expanduser().resolve()
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
 
 
-REPO_TOOLS   = Path(__file__).resolve().parent.parent
-SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
-TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY        = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
+MOD_ROOT  = _resolve_mod_root()
+PY        = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
 APPFW     = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "appFw.so"
-HELPER    = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 KIT_H     = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_C2    = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_CT6   = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 
 sys.path.insert(0, str(MOD_ROOT / "sony-a7cii-feature-research" / "scripts"))
 from appfw_elf import AppElf
 
 def run(cmd, cwd=None):
     print("+", " ".join(str(x) for x in cmd))
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
     if r.returncode != 0:
         print("STDOUT:", r.stdout)
         print("STDERR:", r.stderr)
         raise SystemExit(r.returncode)
     return r.stdout
 
-c_file   = SRC / "big6_home_v1.c"
-ld_file  = SRC / "big6_home_v1.ld"
-o_file   = MOD_ROOT / "big6_home_v1.o"
-elf_file = MOD_ROOT / "big6_home_v1.elf"
-bin_file = MOD_ROOT / "big6_home_v1.bin"
+c_file   = STAGE_DIR / "big6_home_v1.c"
+ld_file  = STAGE_DIR / "big6_home_v1.ld"
+_td = tempfile.TemporaryDirectory()
+o_file   = Path(_td.name) / "big6_home_v1.o"
+elf_file = Path(_td.name) / "big6_home_v1.elf"
+bin_file = Path(_td.name) / "big6_home_v1.bin"
 
-run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-Os", "-ffreestanding",
+run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
+     "-Os", "-ffreestanding",
      "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
      "-fno-jump-tables", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror",
      "-c", str(c_file), "-o", str(o_file)])
 
-run([str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
+run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib",
      f"-Wl,-T,{ld_file}", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
      str(o_file), "-o", str(elf_file)])
 
-run([str(PY), "-m", "ziglang", "objcopy", "-O", "binary", str(elf_file), str(bin_file)])
+run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_file), str(bin_file)])
 
 elf_bytes = elf_file.read_bytes()
 e_shoff = struct.unpack_from("<Q", elf_bytes, 0x28)[0]
@@ -99,19 +99,20 @@ for i in range(e_shnum):
 CAVE_BASE = 0x1656880
 CAVE_END  = 0x1656900  # strict 128 B slice in MEMORY_MAP_AND_VERIFICATION.md
 base_code = bin_file.read_bytes()
-assert len(base_code) == 24, f"Expected 24B from big6_home_v1.bin, got {len(base_code)}B"
+assert len(base_code) % 4 == 0 and 24 <= len(base_code) <= 84, f"Unexpected base_code size {len(base_code)}B"
 assert syms["big6_clr_home_state"] == 0x1656880
-assert syms["big6_clr_swipe_down"] == 0x165688c
+assert CAVE_BASE < syms["big6_clr_swipe_down"] < CAVE_BASE + len(base_code)
 
-# Append big6_default_swipe_down at 0x1656898 (28 B, 0 ADRP, 0 stack, w16+wzr only):
-#   0x1656898: ldr  w16, [x0, #4]      (0xb9400410)
-#   0x165689c: cbnz w16, #0x16568b0    (0x350000b0)
-#   0x16568a0: mov  w16, #1            (0x52800030)
-#   0x16568a4: str  w16, [x0, #4]      (0xb9000410)
-#   0x16568a8: str  wzr, [x0]          (0xb900001f)
-#   0x16568ac: str  wzr, [x0, #8]      (0xb900081f)
-#   0x16568b0: ret                     (0xd65f03c0)
-syms["big6_default_swipe_down"] = CAVE_BASE + len(base_code)
+# Append big6_default_swipe_down right after base_code (28 B, 0 ADRP, 0 stack, w16+wzr only):
+#   +0x00: ldr  w16, [x0, #4]      (0xb9400410)
+#   +0x04: cbnz w16, +0x14         (0x350000b0)
+#   +0x08: mov  w16, #1            (0x52800030)
+#   +0x0c: str  w16, [x0, #4]      (0xb9000410)
+#   +0x10: str  wzr, [x0]          (0xb900001f)
+#   +0x14: str  wzr, [x0, #8]      (0xb900081f)
+#   +0x18: ret                     (0xd65f03c0)
+def_swipe_off = len(base_code)
+syms["big6_default_swipe_down"] = CAVE_BASE + def_swipe_off
 default_stub = struct.pack("<7I",
     0xb9400410,
     0x350000b0,
@@ -136,11 +137,19 @@ def fmt16(b: bytes):
 elf = AppElf(APPFW)
 md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
 
-print("=== Disasm big6 cave (Capstone 0-ADRP verification) ===")
+# Verify exact Ver. 2.01 .bss offset between PRM_home_screen_state_st (0x28a06c8) and APPFW_SYSTEM_MODE (0x285f040)!
+assert struct.unpack_from("<5I", elf.data, 0x285f040) == (0xb002af80, 0xd299ea01, 0x91136000, 0x8b010000, 0xd65f03c0)
+assert struct.unpack_from("<5I", elf.data, 0x28a06c8) == (0x9002ad80, 0x91136000, 0x91475400, 0x9105a000, 0xd65f03c0)
+assert (0x7e50000 + 0x4d8 + 0x1d5000 + 0x168) - (0x7e50000 + 0x4d8 + 0xcf50) == 0x1c8218
+
+print("=== Disasm big6 cave (Capstone 0-ADRP / 0-LSE verification) ===")
+LSE_PFX = ("ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin", "swp", "cas", "stadd", "stclr", "steor", "stset")
 cave_insns = list(md.disasm(code, CAVE_BASE))
 assert len(cave_insns) == len(code) // 4
 for i in cave_insns:
-    assert i.mnemonic != "adrp", f"FATAL ADRP in cave @ 0x{i.address:x}"
+    mn = i.mnemonic.lower()
+    assert mn != "adrp", f"FATAL ADRP in cave @ 0x{i.address:x}"
+    assert not any(mn.startswith(p) for p in LSE_PFX), f"FATAL LSE {mn} in cave @ 0x{i.address:x}"
     print(f"  0x{i.address:07x}: {i.bytes.hex()}  {i.mnemonic:7s} {i.op_str}")
 
 # Strictly order cave chunks BEFORE .text patches/hooks (MP_LM_ORDERED = 1)!
@@ -218,9 +227,11 @@ for i in range(ashnum):
                 assert b_va not in my_checked_bytes, f"FATAL {nm} overlap at 0x{b_va:x} (r_offset=0x{ro:x})"
 print(f"Relocation audit PASS: 0 overlaps across {rela_cnt} .rela.dyn/.rela.plt entries!")
 
-out_h = HELPER / "expected_mp_big6_home_c2_v2.h"
+OUT_HELPER.mkdir(parents=True, exist_ok=True)
+OUT_C2.mkdir(parents=True, exist_ok=True)
+out_h = OUT_HELPER / "expected_mp_big6_home_c2_v2.h"
 lines = [
-    '/* Generated for A7C II 2.01: Big6 Home Screen v2 (scr7286_0001) — 3 stubs @ 0x1656880 (home_state + swipe_down inhibit clear + volatile session-once Swipe Down default) + 0x2a6c730 0-NVRAM NOP + Shooting Screen & MID 0x3eb MP_LD visibility. */',
+    '/* Generated for A7C II 2.01: Big6 Home Screen v2 (scr7286_0001) — Wave 25 [P3-02] sm in {2,3}-gated home_state + swipe_down inhibit clear + volatile session-once Swipe Down default @ 0x1656880 + 0x2a6c730 0-NVRAM NOP + Shooting Screen & MID 0x3eb MP_LD visibility. */',
     '#define MP_DESIGN "big6_home_c2_v2"',
     '#define MP_LIB "appFw.so"',
     '#define MP_LM_ORDERED 1',
@@ -228,6 +239,8 @@ lines = [
     '#define MP_AV_FIRST 0x38f000UL',
     '#define MP_AV_BYTES 0x3000UL',
     '#define MP_MAX 32',
+    f'#define BIG6_CAVE_BYTES {len(cave_bytes)}u',
+    f'#define BIG6_DEF_SWIPE_OFF 0x{def_swipe_off:x}u',
     'struct mp_site { u32 off; u8 len; u8 kind; u8 stock[16]; u8 changed[16]; };',
     'static const struct mp_site mp_av[] = {',
     '    { 0x38f760, 16, 0, { 0x01, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x70, 0x08, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },',
@@ -249,31 +262,45 @@ lines.append('};')
 foffs = [hex(va - 0x10000) for va, _ in ld_guards] + [hex(va - 0x10000) for va in ld_write_vas]
 lines.append(f'static const volatile u32 mp_ld_foff[] = {{ {", ".join(foffs)} }};')
 out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
-shutil.copy2(out_h, KIT_H / out_h.name)
-print(f"Dual-deployed {out_h.name} (SHA256={hashlib.sha256(out_h.read_bytes()).hexdigest()})")
+print(f"Wrote STAGED {out_h.name} (SHA256={hashlib.sha256(out_h.read_bytes()).hexdigest()})")
 
 # Compile & run host unit tests!
-test_c   = TESTS / "test_big6_home_v1.c"
-test_exe = MOD_ROOT / "test_big6_home_v1.exe"
-run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-     f"-I{HELPER}", str(c_file), str(test_c), "-o", str(test_exe)])
+test_c   = STAGE_DIR / "test_big6_home_v1.c"
+test_exe = Path(_td.name) / "test_big6_home_v1.exe"
+run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
+     f"-I{OUT_HELPER}", str(c_file), str(test_c), "-o", str(test_exe)])
 print(run([str(test_exe)]).strip())
 
 cc_so = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
+    "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
     "-Wl,-z,max-page-size=4096"
 ]
+pins = {}
 for lv in (19, 20):
-    out_so = HELPER_C2 / f"libJit_c2_level{lv}_big6_home_c2_v2.so"
-    run(cc_so + [f"-DLEVEL={lv}", '-DMP_H="expected_mp_big6_home_c2_v2.h"',
-                 "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so)], cwd=HELPER)
+    out_so = OUT_C2 / f"libJit_c2_level{lv}_big6_home_c2_v2.so"
+    run(cc_so + [f"-DLEVEL={lv}", f'-DMP_H="{out_h.resolve().as_posix()}"',
+                 "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so)], cwd=KIT_H)
     data = out_so.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     assert len(data) <= 65520
-    kit_so = KIT_C2 / out_so.name
-    shutil.copy2(out_so, kit_so)
-    assert hashlib.sha256(kit_so.read_bytes()).hexdigest() == sha
-    print(f"BUILT & DUAL-DEPLOYED {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha}")
+    pins[lv] = (sha, len(data))
+    print(f"BUILT STAGED {out_so.name}: {len(data)} bytes (limit 65520), SHA256={sha}")
+
+sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
+sys.path.insert(0, str(KIT_CT6))
+import c2_level_run as c2  # noqa: E402
+for lv, (sha, _) in pins.items():
+    c2.PINS[(lv, "big6_home_c2_v2")] = sha
+c2.install()
+for lv, (sha, _) in pins.items():
+    lib_bytes = (OUT_C2 / f"libJit_c2_level{lv}_big6_home_c2_v2.so").read_bytes()
+    c2.R.LIB_SHA256 = sha
+    c2.R.LEVEL = lv
+    done = c2.R.selftest(lib_bytes)
+    assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
+    print(f"  c2_level_run --selftest L{lv} (big6_home_c2_v2): {len(done)}/36 PASS!")
+_td.cleanup()

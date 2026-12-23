@@ -15,6 +15,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import struct
 import subprocess
@@ -23,42 +24,44 @@ import tempfile
 from pathlib import Path
 import capstone
 
-import os as _os, sys as _sys
+STAGE_DIR    = Path(__file__).resolve().parent
+BUILD_ROOT   = STAGE_DIR.parent
+COMMON_DIR   = BUILD_ROOT / "common"
+OUT_ROOT     = BUILD_ROOT / "out"
+OUT_PP       = OUT_ROOT / "helper_pp"
+OUT_C2       = OUT_ROOT / "helper_c2"
+OUT_DESIGNS  = OUT_ROOT / "designs"
 
 
-def _find_mod_root() -> Path:
-    """Working dir holding YOUR OWN unpacked_201/ + a7cii-open-gate-kit-v1/ (set A7CII_MOD_ROOT)."""
-    env = _os.environ.get("A7CII_MOD_ROOT")
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
     if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for d in (Path.cwd(), *Path.cwd().parents, *here.parents):
-        if (d / "unpacked_201").is_dir() and (d / "a7cii-open-gate-kit-v1").is_dir():
-            return d
-    raise SystemExit("A7CII_MOD_ROOT not set and no parent dir contains unpacked_201/ + a7cii-open-gate-kit-v1/")
+        return Path(env).expanduser().resolve()
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() and (cand / "a7cii-open-gate-kit-v1").is_dir():
+            return cand
+    raise SystemExit("Set A7CII_MOD_ROOT to workspace containing unpacked_201/ and a7cii-open-gate-kit-v1/")
 
 
-REPO_TOOLS   = Path(__file__).resolve().parent.parent
-SRC          = REPO_TOOLS / "src"      # hand-written C/S/ld sources (this repo)
-TESTS        = REPO_TOOLS / "tests"    # host unit tests (this repo)
-MOD_ROOT     = _find_mod_root()        # firmware inputs + generated outputs (never written into the repo)
-PY           = Path(_os.environ.get("A7CII_PYTHON", _sys.executable))
+MOD_ROOT     = _resolve_mod_root()
+PY           = Path(os.environ.get("A7CII_PYTHON", str(MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe")))
 DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P      = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 
+# Read-only reference dirs for peer collision audit & readcheck.c / c2_level_run.py ONLY (NEVER written!)
 TEST_CT6     = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_CT6      = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 HELPER       = TEST_CT6 / "helper"
 KIT_HELPER   = KIT_CT6  / "helper"
 HELPER_PP    = TEST_CT6 / "helper_pp"
 KIT_PP       = KIT_CT6  / "helper_pp"
-HELPER_C2    = TEST_CT6 / "helper_c2"
-KIT_C2       = KIT_CT6  / "helper_c2"
-TEST_DESIGNS = MOD_ROOT / "a7cii-open-gate-test"   / "windows" / "tools" / "modding" / "designs"
-KIT_DESIGNS  = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "modding" / "designs"
+HELPER_C2    = OUT_C2
+KIT_C2       = OUT_C2
+TEST_DESIGNS = OUT_DESIGNS
+KIT_DESIGNS  = OUT_DESIGNS
 
 CP_BASE      = 0x00108000
 CAVE_VA      = 0x00c2fe30
@@ -524,11 +527,11 @@ def run_host_unit_test():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "evf_dsq_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
-        (td / "evf_dsq_block.c").write_bytes((SRC / "evf_dsq_block.c").read_bytes())
-        (td / "test_evf_dsq_v1.c").write_bytes((TESTS / "test_evf_dsq_v1.c").read_bytes())
+        (td / "evf_dsq_block.c").write_bytes((STAGE_DIR / "evf_dsq_block.c").read_bytes())
+        (td / "test_evf_dsq_v1.c").write_bytes((STAGE_DIR / "test_evf_dsq_v1.c").read_bytes())
         exe = td / "test_evf_dsq_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(td), str(td / "test_evf_dsq_v1.c"), "-o", str(exe)])
+             "-I", str(td), "-I", str(COMMON_DIR), str(td / "test_evf_dsq_v1.c"), "-o", str(exe)])
         out = run([str(exe), str(CPAPP_P)]).strip()
         print(out)
 
@@ -842,7 +845,7 @@ def build_dsqmenu_sites():
     return pb_s0, pb_ds, ptrs, pb_trees, block_rows
 
 def compile_pic_dsq_block(block_rows):
-    src_txt = (SRC / "evf_dsq_block.c").read_text(encoding="utf8")
+    src_txt = (STAGE_DIR / "evf_dsq_block.c").read_text(encoding="utf8")
     audit_zero_nvram_text(src_txt, "evf_dsq_block.c")
     audit_zero_nvram_text(pool_txt, "evf_dsq_pool.h")
     with tempfile.TemporaryDirectory() as td:
@@ -857,10 +860,11 @@ def compile_pic_dsq_block(block_rows):
         )
         obj, elf, raw_bin = td / "blk.o", td / "blk.elf", td / "blk.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-Oz", "-mcmodel=tiny",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIE", "-fno-plt",
             "-ffixed-x18", "-mgeneral-regs-only", "-fno-asynchronous-unwind-tables",
-            "-ffunction-sections", "-Wall", "-Wextra", "-Werror"
+            "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
+            "-I", str(COMMON_DIR),
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "evf_dsq_block.c"), "-o", str(obj)])
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
@@ -955,9 +959,11 @@ def build_dsqmenu_c2_v2():
         out.append("    " + ", ".join(f"0x{x:02x}" for x in block[k : k + 16]) + ",")
     out.append("};")
     h_txt = "\n".join(out) + "\n"
-    for pdir in (HELPER_PP, KIT_PP):
-        pdir.mkdir(parents=True, exist_ok=True)
-        (pdir / f"expected_pb_{design}.h").write_text(h_txt, encoding="utf8", newline="\n")
+    OUT_PP.mkdir(parents=True, exist_ok=True)
+    OUT_DESIGNS.mkdir(parents=True, exist_ok=True)
+    OUT_C2.mkdir(parents=True, exist_ok=True)
+    hdr_p = OUT_PP / f"expected_pb_{design}.h"
+    hdr_p.write_text(h_txt, encoding="utf8", newline="\n")
 
     des_doc = {
         "design": design,
@@ -1010,101 +1016,27 @@ def build_dsqmenu_c2_v2():
         "pb_trees": [{"container": hex(c), "key": key, "old": ov, "new": nv} for c, key, ov, nv in pb_trees],
     }
     j_txt = json.dumps(des_doc, indent=2) + "\n"
-    for ddir in (TEST_DESIGNS, KIT_DESIGNS):
-        (ddir / f"{design}.json").write_text(j_txt, encoding="utf8", newline="\n")
+    (OUT_DESIGNS / f"{design}.json").write_text(j_txt, encoding="utf8", newline="\n")
 
     shas = {}
     for lv in (36, 37, 38):
-        out_so = HELPER_C2 / f"libJit_c2_level{lv}_{design}.so"
+        out_so = OUT_C2 / f"libJit_c2_level{lv}_{design}.so"
         extra = ["-DPB_DATA_WORDS=18"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="../helper_pp/expected_pb_{design}.h"'] + extra +
+        run(cc_so + ["-mno-outline-atomics", f"-DLEVEL={lv}", f'-DPB_H="{hdr_p.resolve().as_posix()}"'] + extra +
             ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
         assert len(data) <= 65520, f"{out_so.name} > 65520 B!"
-        (KIT_C2 / out_so.name).write_bytes(data)
         sha = hashlib.sha256(data).hexdigest()
-        print(f"  BUILT {out_so.name}: {len(data)} B (s0={len(pb_s0)}, ds={len(pb_ds)}, ptr={len(pb_ptr)}, tree={len(pb_trees)}), SHA256={sha}")
+        print(f"  BUILT STAGED {out_so.name}: {len(data)} B (headroom={65520-len(data)} B, s0={len(pb_s0)}, ds={len(pb_ds)}, ptr={len(pb_ptr)}, tree={len(pb_trees)}), SHA256={sha}")
         shas[(lv, design)] = (sha, len(data))
     return shas, (pb_s0, pb_ds, pb_ptr, pb_trees)
 
-# ------------------------------------------------------------------ 6. Full-Suite Collision, Parity & c2_level_run --selftest Audit
-def audit_peer_collisions_and_parity(evf_words, evf_guards, dsq_tables, all_pins):
-    print("\n=== STEP 4: Cross-Suite Zero-Collision, Dual-Deploy Parity & c2_level_run --selftest ===")
+
+def audit_staged_dsqmenu(dsq_tables, dsq_pins):
+    print("\n=== STEP 3: Cross-Suite Zero-Collision & c2_level_run --selftest (STAGED ONLY) ===")
     pb_s0, pb_ds, pb_ptr, pb_trees = dsq_tables
 
-    # 1. Verify 100% byte-identical dual deployment across test & kit + original pins untouched!
-    rel_files = [
-        Path("tools/camera_tests/CT6_memory_read_check/helper/expected_words_evffill_c2_v1.h"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_pp/expected_pb_dsqmenu_c2_v2.h"),
-        Path("tools/modding/designs/evffill_c2_v1.json"),
-        Path("tools/modding/designs/dsqmenu_c2_v2.json"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level16_evffill_c2_v1.so"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level17_evffill_c2_v1.so"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level36_dsqmenu_c2_v2.so"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level37_dsqmenu_c2_v2.so"),
-        Path("tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level38_dsqmenu_c2_v2.so"),
-    ]
-    t_win = MOD_ROOT / "a7cii-open-gate-test"   / "windows"
-    k_win = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows"
-    for rf in rel_files:
-        tb, kb = (t_win / rf).read_bytes(), (k_win / rf).read_bytes()
-        assert tb == kb, f"Dual-deploy mismatch on {rf}!"
-    print(f"  [PASS] All {len(rel_files)} deployed files are 100% BYTE-IDENTICAL across test & kit!")
-
-    # Verify original lcdfill_c2_v2 and dsqmenu_c2_v1 .so files remain 100% intact!
-    orig_pins = {
-        "libJit_c2_level16_lcdfill_c2_v2.so": "4f0903afb480622e558ca163f0a07ac31d922e35b91cc30c1131cf8c81a90dfe",
-        "libJit_c2_level17_lcdfill_c2_v2.so": "1ff0f53b1505212b0704bc1db6af3866c583da7488cfbb943e3e08700be9abb9",
-        "libJit_c2_level36_dsqmenu_c2_v1.so": "45efddcdf873528487fb5c83e0c6679c25a7787713cd0c1c597d4e8663416649",
-        "libJit_c2_level37_dsqmenu_c2_v1.so": "b4ba9b212ae5092af055b3762d780b96ce2202cf22ec6d3240dda3b1a96fd5e3",
-        "libJit_c2_level38_dsqmenu_c2_v1.so": "28b68dbbe5a0c438309fa27c0a42cdfa57ec4b036baf26e7a1cec79fdc32dc53",
-    }
-    for fnm, exp_sha in orig_pins.items():
-        assert (KIT_C2 / fnm).is_file(), f"Missing original {fnm} in KIT_C2!"
-        for c2d in (HELPER_C2, KIT_C2):
-            if (c2d / fnm).is_file():
-                assert hashlib.sha256((c2d / fnm).read_bytes()).hexdigest() == exp_sha, f"{fnm} altered in {c2d}!"
-    print("  [PASS] Original lcdfill_c2_v2 and dsqmenu_c2_v1 .so pins 100% untouched!")
-
-    # 2. Exhaustive cpapp-b.bin collision audit against EVERY expected_words_*.h & expected_sites_*.h in helper/
-    evf_w_spans = [(va, 4) for va, _, _ in evf_words]
-    evf_g_spans = [(ga, len(gb)) for ga, gb in evf_guards]
-    cp_peers = 0
-    seen_cp = set()
-    for hp in sorted(list(KIT_HELPER.glob("expected_*.h")) + list(HELPER.glob("expected_*.h"))):
-        if hp.name in seen_cp or hp.name in ("expected_words_evffill_c2_v1.h",) or hp.name.startswith("expected_mp_"):
-            continue
-        seen_cp.add(hp.name)
-        txt = hp.read_text(encoding="utf8", errors="ignore")
-        peer_w, peer_g = [], []
-        # ram_words: { 0xADDR, { ... }, { ... } }
-        if "ram_words[]" in txt:
-            wm = re.search(r"ram_words\[\]\s*=\s*\{(.*?)\};", txt, re.S)
-            if wm:
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,", wm.group(1)):
-                    peer_w.append((int(m.group(1), 16), 4))
-            gm = re.search(r"ram_guards\[\]\s*=\s*\{(.*?)\};", txt, re.S)
-            if gm:
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*(\d+)\s*,", gm.group(1)):
-                    peer_g.append((int(m.group(1), 16), int(m.group(2))))
-        elif "cp_sites[]" in txt:
-            sm = re.search(r"cp_sites\[\]\s*=\s*\{(.*?)\};", txt, re.S)
-            if sm:
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*(\d+)\s*,", sm.group(1)):
-                    peer_w.append((int(m.group(1), 16), int(m.group(2))))
-        for a, la in evf_w_spans:
-            for b, lb in peer_w:
-                assert not (a < b + lb and b < a + la), f"CP write-vs-write collision with {hp.name}: 0x{a:x} vs 0x{b:x}"
-            for b, lb in peer_g:
-                assert not (a < b + lb and b < a + la), f"CP write-vs-guard collision with {hp.name}: 0x{a:x} vs 0x{b:x}"
-        for a, la in evf_g_spans:
-            for b, lb in peer_w:
-                assert not (a < b + lb and b < a + la), f"CP guard-vs-write collision with {hp.name}: 0x{a:x} vs 0x{b:x}"
-        cp_peers += 1
-    print(f"  [PASS] 0 cpapp-b.bin write/guard collisions across all {cp_peers} peer coprocessor headers (including lcdfill_c2_v2 & og_multi_cp)!")
-
-    # 3. Exhaustive appFw.so collision audit against EVERY expected_pb_*.h & expected_mp_*.h (excluding dsqmenu_c2_v1 which v2 replaces)
     dsq_w_spans = ([(va, len(ob)) for va, k, ob, _ in pb_s0 if k != 0] +
                    [(va, len(ob)) for va, k, ob, _, _ in pb_ds if k != 0] +
                    [(va, 8) for va, _, _, _ in pb_ptr])
@@ -1152,46 +1084,28 @@ def audit_peer_collisions_and_parity(evf_words, evf_guards, dsq_tables, all_pins
             for b, lb in peer_w:
                 assert not (a < b + lb and b < a + la), f"appFw guard-vs-write collision with {hp.name}: 0x{a:x} vs 0x{b:x}"
         app_peers += 1
-    print(f"  [PASS] 0 appFw.so write/guard/tree collisions across all {app_peers} peer appFw headers (including main_control_c2_v2 & og_menu)!")
+    print(f"  [PASS] 0 appFw.so write/guard/tree collisions across all {app_peers} peer appFw headers!")
 
-    # 4. Run c2_level_run --selftest across BOTH test & kit on existing pins + all 5 new pins (without modifying c2_level_run.py!)
-    for tag, ct6_dir in [("test", TEST_CT6), ("kit", KIT_CT6)]:
-        # Subprocess check on existing lcdfill_c2_v2 (& dsqmenu_c2_v1 where present)
-        run([str(PY), "-I", "-B", str(ct6_dir / "c2_level_run.py"), "--selftest", "--level", "16", "--design", "lcdfill_c2_v2"])
-        if (ct6_dir / "helper_c2" / "libJit_c2_level36_dsqmenu_c2_v1.so").is_file():
-            run([str(PY), "-I", "-B", str(ct6_dir / "c2_level_run.py"), "--selftest", "--level", "36", "--design", "dsqmenu_c2_v1"])
+    sys.path.insert(0, str(KIT_CT6.parent / "CT1_usb_first_contact"))
+    sys.path.insert(0, str(KIT_CT6))
+    import c2_level_run as c2  # noqa: E402
+    for (lv, des), (sha, _) in dsq_pins.items():
+        c2.PINS[(lv, des)] = sha
+    c2.install()
+    for (lv, des), (sha, _) in sorted(dsq_pins.items()):
+        so_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{des}.so").read_bytes()
+        c2.R.LIB_SHA256 = sha
+        c2.R.LEVEL = lv
+        done = c2.R.selftest(so_bytes)
+        assert len(done) == 36, f"Expected 36 selftest cases for L{lv}, got {len(done)}"
+        print(f"  [PASS] c2_level_run --selftest L{lv} ({des}): {len(done)}/36 PASS!")
 
-        # In-memory pin registration check in isolated subprocess (TEST_CT6 supports L1..34; KIT_CT6 supports L1..38!)
-        max_lv = 34 if tag == "test" else 38
-        sub_pins = {k: v for k, v in all_pins.items() if k[0] <= max_lv}
-        pin_dict_str = ", ".join(f'({lv}, "{des}"): "{sha}"' for (lv, des), (sha, _) in sub_pins.items())
-        probe_code = "\n".join([
-            "import sys",
-            "from pathlib import Path",
-            f"p = Path(r'{ct6_dir}')",
-            "sys.path.insert(0, str(p.parent / 'CT1_usb_first_contact'))",
-            "sys.path.insert(0, str(p))",
-            "import c2_level_run as M",
-            f"new_pins = {{{pin_dict_str}}}",
-            "M.PINS.update(new_pins)",
-            "for (lv, des) in new_pins:",
-            "    sys.argv = ['c2_level_run.py', '--selftest', '--level', str(lv), '--design', des]",
-            "    M.install()",
-            "    M.R.main()",
-        ])
-        out = run([str(PY), "-B", "-c", probe_code]).strip()
-        assert out.count("all checks passed; nothing was sent to any device") == len(sub_pins), out
-        print(f"  [PASS] c2_level_run --selftest ({tag}) PASSED on {len(sub_pins)}/{len(sub_pins)} new libraries + existing pins!")
 
 if __name__ == "__main__":
-    evf_shas, evf_words, evf_guards = build_evffill_c2_v1()
-    dsq_shas, dsq_tables            = build_dsqmenu_c2_v2()
-    all_pins = {}
-    all_pins.update(evf_shas)
-    all_pins.update(dsq_shas)
-    audit_peer_collisions_and_parity(evf_words, evf_guards, dsq_tables, all_pins)
+    dsq_shas, dsq_tables = build_dsqmenu_c2_v2()
+    audit_staged_dsqmenu(dsq_tables, dsq_shas)
 
-    print("\n=== WAVE 10 TRACK 2 SHA-256 PINS (evffill_c2_v1 + dsqmenu_c2_v2) ===")
-    for (lv, des), (sha, sz) in all_pins.items():
+    print("\n=== WAVE 25 [P2-01] SHA-256 PINS (dsqmenu_c2_v2) ===")
+    for (lv, des), (sha, sz) in dsq_shas.items():
         pad = " " * max(1, 16 - len(des))
         print(f'    ({lv}, "{des}"):{pad}"{sha}",  # {sz} B')

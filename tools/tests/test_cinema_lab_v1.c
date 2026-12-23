@@ -99,7 +99,7 @@ struct mock_container_008 {
     struct mock_cont_child children[32];
 };
 
-/* All 21 Wave 24 Cinema Lab children (#0..#20, incl. Digital Slate 0x0A7, LCD D65 Cal 0x138, Pre-Capture 0x29A, EVF Debounce 0x02B & Spot AF Size 0x43F!) */
+/* All 23 Wave 25 Cinema Lab children (#0..#22, incl. #21 Cinema Textures 0x454 & #22 Astro & Macro Lab 0x057!) */
 static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },
     { 0x441u, 0x05aa80b0u, 0u, 1, 1, "FF 4K 60p" },
@@ -122,6 +122,8 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x29au, 0x05ab8a90u, 0u, 1, 0, "Pre-Capture" },
     { 0x02bu, 0x05ae9440u, 0u, 1, 1, "EVF Debounce" },
     { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },
+    { 0x454u, 0x059c1c90u, 0u, 1, 1, "Cinema Textures" },
+    { 0x057u, 0x05ae7018u, 0u, 1, 1, "Astro & Macro Lab" },
 };
 
 static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
@@ -130,7 +132,7 @@ static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
     0x05af5978u, 0x05af4868u, 0x05a6a628u, 0x05a6a4a8u,
     0x05af4328u, 0x05af5c78u, 0x05af5a38u, 0x05af4928u,
     0x05a6a6e8u, 0x05a6a568u, 0u,          0u,
-    0u,
+    0u,          0u,          0u,
 };
 
 static const u64 MOCK_ASLR_BASE = 0x0000007f80000000ULL;
@@ -321,7 +323,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     CHECK(vis_st == 7u); /* OG + DSQ + CompGrid + Recipes + Roll + Cinema HUD + Pixel Shift */
     CHECK(vis_mv == 6u); /* Shutter + DSQ + CompGrid + Recipes + Roll + Cinema HUD */
 
-    /* Subtest C: Full Wave 24 suite loaded (all 21 leaves en9==1) */
+    /* Subtest C: Full Wave 25 suite loaded (all 23 leaves en9==1) */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 1u;
     vis_st = vis_mv = 0u;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
@@ -330,8 +332,24 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
         vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
         vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 18u); /* All 21 except Shutter Mode, Monitor LUT, Focus Rack */
-    CHECK(vis_mv == 16u); /* All 21 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
+    CHECK(vis_st == 20u); /* All 23 except Shutter Mode, Monitor LUT, Focus Rack */
+    CHECK(vis_mv == 18u); /* All 23 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
+
+    /* Subtest D: Dynamic compaction / auto-hide when --no-cinema-textures and/or --no-astro-macro opted out (en9==0)! */
+    g_leaves[21].en9 = 0u; /* Opt out Cinema Textures (0x454) */
+    vis_st = vis_mv = 0u;
+    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
+        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
+        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    }
+    CHECK(vis_st == 19u && vis_mv == 17u);
+    g_leaves[22].en9 = 0u; /* Also opt out Astro & Macro Lab (0x057) */
+    vis_st = vis_mv = 0u;
+    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
+        vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
+        vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
+    }
+    CHECK(vis_st == 18u && vis_mv == 16u);
 
     /* Step 3: Reverse Put-Back (L38 FIRST, then L20) -> 100% bit-exact stock restoration! */
     tab0_n_groups          = 1u;
@@ -369,6 +387,6 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_hub_apply_fixes_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 21 children incl. Digital Slate 0x0A7, LCD D65 Cal 0x138, Pre-Capture 0x29A, EVF Debounce 0x02B & Spot AF Size 0x43F, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 23 children incl. #21 Cinema Textures 0x454 & #22 Astro & Macro Lab 0x057, opt-out auto-hide, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

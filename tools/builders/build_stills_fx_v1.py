@@ -42,19 +42,19 @@ STAGE_DIR  = Path(__file__).resolve().parent
 BUILD_ROOT = STAGE_DIR.parent
 COMMON_DIR = BUILD_ROOT / "common"
 OUT_DIR    = BUILD_ROOT / "out"
-OUT_PP     = OUT_DIR
-OUT_DES    = OUT_DIR
-OUT_C2     = OUT_DIR
+OUT_PP     = OUT_DIR / "helper_pp"
+OUT_DES    = OUT_DIR / "designs"
+OUT_C2     = OUT_DIR / "helper_c2"
 
 
 def _resolve_mod_root() -> Path:
-    env = os.environ.get("A7CII_MOD_ROOT")
+    env = os.environ.get("SONY_MOD_ROOT")
     if env:
-        return Path(env).expanduser().resolve()
-    for cand in (STAGE_DIR, *STAGE_DIR.parents):
-        if (cand / "unpacked_201").is_dir() or (cand / "apply_a7cii_suite.py").is_file():
-            return cand
-    return BUILD_ROOT.parent
+        return Path(env).resolve()
+    for p in (STAGE_DIR, *STAGE_DIR.parents):
+        if (p / "unpacked_201").is_dir():
+            return p
+    raise FileNotFoundError("Could not locate unpacked_201 firmware root; set SONY_MOD_ROOT.")
 
 
 MOD_ROOT   = _resolve_mod_root()
@@ -644,7 +644,7 @@ def compile_pic_block(pool_h: Path, block_rows):
             encoding="ascii",
         )
         common_flags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
             "-mcmodel=tiny",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
             "-fno-strict-aliasing",
@@ -1117,7 +1117,7 @@ def main():
     # 6. Cross-compile Levels 36, 37, 38 .so from lean stills_fx_loader.c (STAGED IN OUT_C2 ONLY!)
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-ffunction-sections", "-fdata-sections",

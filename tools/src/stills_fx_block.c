@@ -157,16 +157,17 @@ struct sfx_data {
     volatile u32 clean_err_cnt;              /* +0xdb0: count of clean write errors */
     volatile u32 clean_seq;                  /* +0xdb4: monotonic CLN0xxxx sequence */
     volatile u32 toast_sent;                 /* +0xdb8: UXMB v1 toast telemetry */
-    u32          parity_rsv;                 /* +0xdbc */
+    volatile u32 disarm_pending;             /* +0xdbc: Wave 25 [P2-03] atomic deferred disarm while hook_lock held */
     u64          rec_ext[8u];                /* +0xdc0..+0xdff: mktext RecordPtr slots for rows 9..12 */
 };
 
 _Static_assert(sizeof(struct sfx_data) <= 0x1000u, "sfx_data must fit in 4096 B page");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_magic)  == 0x180u, "ghost_magic ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_ready)  == 0x184u, "ghost_ready ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_seq)    == 0x188u, "ghost_seq ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_y)      == 0x190u, "ghost_y ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, parity_magic) == 0xd90u, "parity_magic ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_magic)    == 0x180u, "ghost_magic ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_ready)    == 0x184u, "ghost_ready ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_seq)      == 0x188u, "ghost_seq ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_y)        == 0x190u, "ghost_y ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, parity_magic)   == 0xd90u, "parity_magic ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, disarm_pending) == 0xdbcu, "disarm_pending ABI");
 
 static inline struct sfx_data *DATA(void) {
     return (struct sfx_data *)(u64)H.data;
@@ -282,12 +283,17 @@ static u64 sfx_now_ms(void) {
     if (sc2(113, 1, (long)&ts) == 0) return (u64)ts.sec * 1000ULL + (u64)(ts.nsec / 1000000L);
     return 0ULL;
 }
+static void sfx_sleep_ms(u32 ms) {
+    struct { s64 sec; s64 nsec; } ts = { 0, (s64)ms * 1000000L };
+    (void)sc2(101, (long)&ts, 0); /* SYS_nanosleep */
+}
 
 #else /* HOST_TEST */
 
 extern void *sfx_host_anon_mmap(u64 bytes, u64 *out_aligned_cap);
 extern void  sfx_host_anon_munmap(void *va, u64 cap);
 extern u64   sfx_host_now_ms(void);
+extern void  sfx_host_sleep_ms(u32 ms);
 extern u32   sfx_host_sysmode(void);
 extern u32   sfx_host_rec_status(void);
 extern u32   sfx_host_label_make(void);
@@ -302,6 +308,7 @@ extern int   sfx_host_write_clean_file(u32 seq, const u8 *buf, u32 len);
 #define sfx_anon_mmap   sfx_host_anon_mmap
 #define sfx_anon_munmap sfx_host_anon_munmap
 #define sfx_now_ms      sfx_host_now_ms
+#define sfx_sleep_ms    sfx_host_sleep_ms
 
 #endif /* HOST_TEST */
 
@@ -339,6 +346,21 @@ static int sfx_try_lock_spin(volatile u32 *lk, u32 max_spins) {
 }
 static inline void sfx_unlock(volatile u32 *lk) {
     __atomic_store_n(lk, 0u, __ATOMIC_RELEASE);
+}
+
+#define SFX_HOOK_LOCK_STEP_MS 5u
+#define SFX_HOOK_LOCK_MAX_MS  250u
+
+/* Wave 25 [P2-03]: Wait cleanly with 5 ms nanosleep steps up to 250 ms so burst stills
+ * never fall through silently to unprocessed stock JPEG when the prior frame holds hook_lock! */
+static int sfx_lock_wait_ms(volatile u32 *lk, u32 max_ms, u32 step_ms) {
+    u32 waited = 0u;
+    for (;;) {
+        if (sfx_try_lock_spin(lk, 64u)) return 1;
+        if (waited >= max_ms) return 0;
+        sfx_sleep_ms(step_ms);
+        waited += step_ms;
+    }
 }
 
 static u32 read_sysmode_direct(void) {
@@ -484,6 +506,19 @@ static void sfx_disarm_double_exp_locked(struct sfx_data *d) {
     }
 }
 
+/* Wave 25 [P2-03]: Race-free unlock + deferred disarm drain (Dekker double-check).
+ * Eliminates the 48 MB Double Exposure disarm leak if a menu switch arrives while hook_lock is held! */
+__attribute__((noinline)) static void sfx_unlock_and_drain(struct sfx_data *d) {
+    for (;;) {
+        if (__atomic_exchange_n(&d->disarm_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            sfx_disarm_double_exp_locked(d);
+        }
+        sfx_unlock(&d->hook_lock);
+        if (__atomic_load_n(&d->disarm_pending, __ATOMIC_ACQUIRE) == 0u) return;
+        if (!sfx_try_lock_spin(&d->hook_lock, 0u)) return;
+    }
+}
+
 /* F-15: Atomic seqlock publish of 64x48 Y8 ghost (odd while copying, even when stable -> 0 torn reads!) */
 static void sfx_publish_ghost_seqlock(struct sfx_data *d, struct sfx_jpeg_dec *opt_dec,
                                       const u8 *g_src, u32 g_len) {
@@ -619,6 +654,29 @@ __attribute__((noinline)) static void sfx_emit_grain_toast(struct sfx_data *d, u
     sfx_emit_toast(d, (lvl == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD, buf);
 }
 
+/* Wave 25 [P2-03]: Zero-relocation FX mode switch UXMB toast */
+__attribute__((noinline)) static void sfx_emit_mode_toast(struct sfx_data *d, u32 target) {
+    static const char MN[SFX_MODE_COUNT][16] = {
+        "OFF",
+        "35MM FINE",
+        "35MM CLASSIC",
+        "35MM 800T+HAL",
+        "DOUBLE EXP",
+        "ANAMORPH 1.33X",
+        "ANAMORPH 1.6X",
+        "LIVE COMP",
+        "GALLERY FRAME",
+    };
+    char buf[36];
+    const char *p = "STILLS FX * ";
+    u32 o = 0u;
+    while (*p) buf[o++] = *p++;
+    const char *m = MN[(target < SFX_MODE_COUNT) ? target : 0u];
+    while (*m && o < 35u) buf[o++] = *m++;
+    buf[o] = '\0';
+    sfx_emit_toast(d, (target == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD, buf);
+}
+
 /* =========================================================================
  * 5 Native Sony Menu Entrypoints (`sfx_avail` pinned at offset 0x40!)
  * ========================================================================= */
@@ -698,12 +756,16 @@ u32 __attribute__((used)) sfx_commit(u32 alias) {
     if (prev != target) __atomic_fetch_add(&d->mode_switches, 1u, __ATOMIC_RELAXED);
 
     if (((target != (u32)SFX_MODE_DOUBLE_EXP && target != (u32)SFX_MODE_LIVE_COMP) || target != prev) &&
-        __atomic_load_n(&d->double_exp_armed, __ATOMIC_ACQUIRE) != 0u) {
+        (__atomic_load_n(&d->double_exp_armed, __ATOMIC_ACQUIRE) != 0u ||
+         __atomic_load_n(&d->hook_lock, __ATOMIC_ACQUIRE) != 0u)) {
+        /* Wave 25 [P2-03]: Publish atomic disarm_pending BEFORE trying hook_lock (Dekker ordering)
+         * so an in-flight shot immediately drains & munmaps the 48 MB buffer on lock release! */
+        __atomic_store_n(&d->disarm_pending, 1u, __ATOMIC_RELEASE);
         if (sfx_try_lock_spin(&d->hook_lock, 4096u)) {
-            sfx_disarm_double_exp_locked(d);
-            sfx_unlock(&d->hook_lock);
+            sfx_unlock_and_drain(d);
         }
     }
+    sfx_emit_mode_toast(d, target);
     return 1u;
 }
 
@@ -1240,7 +1302,7 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         return call_stock_record_still(in_param, out_param);
     }
 
-    if (!sfx_try_lock_spin(&d->hook_lock, 2048u)) {
+    if (!sfx_lock_wait_ms(&d->hook_lock, SFX_HOOK_LOCK_MAX_MS, SFX_HOOK_LOCK_STEP_MS)) {
         __atomic_fetch_add(&d->busy_skips, 1u, __ATOMIC_RELAXED);
         return call_stock_record_still(in_param, out_param);
     }
@@ -1257,7 +1319,12 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         d->last_err = (u32)er;
         u64 t1 = sfx_now_ms();
         d->ms_elapsed = (u32)((t1 >= t0) ? (t1 - t0) : 0ULL);
-        sfx_unlock(&d->hook_lock);
+        sfx_unlock_and_drain(d);
+        if (er == SFX_OK && __atomic_load_n(&d->double_exp_armed, __ATOMIC_ACQUIRE) != 0u) {
+            sfx_emit_toast(d, UX_ACCENT_TEAL,
+                           (mode == SFX_MODE_DOUBLE_EXP) ? "DBL EXP * FRAME 1 ARMED"
+                                                         : "LIVE COMP * FRAME 1 ARMED");
+        }
         return call_stock_record_still(in_param, out_param);
     }
 
@@ -1275,7 +1342,7 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
             if (d->mmap_active > 0u) d->mmap_active--;
         }
         d->last_err = (u32)SFX_ERR_MMAP_WS;
-        sfx_unlock(&d->hook_lock);
+        sfx_unlock_and_drain(d);
         return call_stock_record_still(in_param, out_param);
     }
     d->mmap_active++;
@@ -1347,7 +1414,7 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
 
     u64 t1 = sfx_now_ms();
     d->ms_elapsed = (u32)((t1 >= t0) ? (t1 - t0) : 0ULL);
-    sfx_unlock(&d->hook_lock);
+    sfx_unlock_and_drain(d);
 
     /* Call Sony stock mpr::RecordStill STRICTLY ONCE! */
     u32 rc = call_stock_record_still(in_param, out_param);
