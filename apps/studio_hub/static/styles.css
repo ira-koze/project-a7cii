@@ -75,7 +75,8 @@ button {
   outline-offset: 2px;
 }
 
-.hidden {
+.hidden,
+[hidden] {
   display: none !important;
 }
 

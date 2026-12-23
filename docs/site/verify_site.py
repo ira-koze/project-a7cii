@@ -244,13 +244,13 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
             if target_id not in parser.ids:
                 errors.append(f"Broken internal anchor '{href}' at line {line}")
         elif not href.startswith(("http://", "https://", "mailto:")):
-            target = (ROOT / href).resolve()
+            target = (ROOT / href.split("?", 1)[0]).resolve()
             if not target.exists():
                 errors.append(f"Broken local href '{href}' at line {line}")
 
     for src, line in parser.srcs + parser.lightbox_srcs:
         if not src.startswith(("http://", "https://", "data:")):
-            target = (ROOT / src).resolve()
+            target = (ROOT / src.split("?", 1)[0]).resolve()
             if not target.exists():
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
@@ -338,6 +338,8 @@ def check_css(css_path: Path) -> list[str]:
         errors.append("Missing @media (prefers-reduced-motion: reduce) rule")
     if ":focus-visible" not in text:
         errors.append("Missing :focus-visible accessibility focus ring")
+    if not re.search(r"\[hidden\]\s*\{[^}]*display\s*:\s*none\s*!important", text, re.S):
+        errors.append("Missing global '[hidden] { display: none !important; }' rule (required so display:flex cards actually hide when filtered)")
 
     def extract_tokens(block: str) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -395,6 +397,13 @@ def check_js(js_path: Path, html_ids: set[str]) -> list[str]:
         asset_rel = m.group(1)
         if not (ROOT / asset_rel).exists():
             errors.append(f"app.js references missing local asset '{asset_rel}'")
+
+    if 'querySelectorAll("[data-phase]")' in text or "querySelectorAll('[data-phase]')" in text:
+        errors.append("app.js must not select bare '[data-phase]' (collides with .wave-card items; use button[data-phase-filter])")
+    if 'data-phase-filter' not in text:
+        errors.append("app.js missing button[data-phase-filter] wave phase filter binding")
+    if '--wake-heal' in text or '--no-lcd-d65' in text:
+        errors.append("app.js contains stale Wave 23 CLI flag (--wake-heal or --no-lcd-d65)")
 
     node_bin = shutil.which("node")
     if node_bin:

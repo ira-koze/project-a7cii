@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=24.1">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -1173,11 +1173,14 @@
               </figcaption>
             </figure>
 
-            <div class="segmented" role="group" aria-label="Filter silicon envelope rows">
-              <button type="button" class="pill-btn" aria-pressed="true" data-env-filter="all">All Modes</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="go">Live &amp; Wave 24 Built</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="cond">Opt-In Lab R&amp;D</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="nogo">Hard Silicon No-Go</button>
+            <div class="cap-controls" style="margin-bottom:0;">
+              <div class="segmented" role="group" aria-label="Filter silicon envelope rows">
+                <button type="button" class="pill-btn" aria-pressed="true" data-env-filter="all">All Modes</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="go">Live &amp; Wave 24 Built</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="cond">Opt-In Lab R&amp;D</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="nogo">Hard Silicon No-Go</button>
+              </div>
+              <span class="cap-count" id="env-count" aria-live="polite">7 of 7 modes</span>
             </div>
 
             <div class="table-wrap">
@@ -1269,13 +1272,16 @@
           </summary>
 
           <div class="deep-dive__body">
-            <div class="segmented" role="group" aria-label="Filter wave chronicle phase">
-              <button type="button" class="pill-btn" aria-pressed="true" data-phase="all">All Waves</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p1">Phase I · W1–4</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p2">Phase II · W5–14</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p3">Phase III · W15–22</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p4">Phase IV · W23</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p5">Phase V · Wave 24</button>
+            <div class="cap-controls" style="margin-bottom:0;">
+              <div class="segmented" role="group" aria-label="Filter wave chronicle phase">
+                <button type="button" class="pill-btn" aria-pressed="true" data-phase-filter="all">All Waves</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p1">Phase I · W1–4</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p2">Phase II · W5–14</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p3">Phase III · W15–22</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p4">Phase IV · W23</button>
+                <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p5">Phase V · Wave 24</button>
+              </div>
+              <span class="cap-count" id="wave-count" aria-live="polite">5 of 5 phases</span>
             </div>
 
             <div class="wave-list" id="wave-list">
@@ -1459,6 +1465,6 @@
     </p>
   </footer>
 
-  <script src="app.js" defer></script>
+  <script src="app.js?v=24.1" defer></script>
 </body>
 </html>

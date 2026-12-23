@@ -254,6 +254,7 @@
       if (capCount) {
         capCount.textContent = shown + " of " + capCards.length + " capabilities";
       }
+      revealVisibleNow();
     });
   });
 
@@ -369,7 +370,7 @@
         if (el) el.checked = true;
       });
     } else if (preset === "multi") {
-      if (optFf60p) optFf60p.checked = false;
+      if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
       [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills].forEach(function (el) {
         if (el) el.checked = true;
@@ -399,11 +400,14 @@
     };
 
     const cliMode = modeMap[hubState.preset] || "multi";
+    const isPal = hubState.region === "pal";
     const wantFf60p = Boolean(optFf60p && optFf60p.checked);
+    const useNtsc2f = !isPal && wantFf60p && (hubState.preset === "flagship" || cliMode === "menus-only");
     const wantWake = Boolean(optWakeHeal && optWakeHeal.checked);
     const wakePoolMatches =
       cliMode === "multi" &&
-      ((hubState.region === "ntsc" && wantFf60p) || (hubState.region === "pal" && !wantFf60p)) &&
+      wantFf60p &&
+      (isPal || useNtsc2f) &&
       Boolean(optDsq && optDsq.checked) &&
       Boolean(optStills && optStills.checked);
     const wakeActive = wantWake && wakePoolMatches;
@@ -414,7 +418,7 @@
           "Active: hardware-proven recovery restores modules automatically after sleep and power switches with zero flash writes.";
       } else if (wantWake) {
         wakeHealNote.textContent =
-          "Requires NTSC Cinema Flagship or PAL Proven Baseline with De-Squeeze and XPAN enabled.";
+          "Requires Cinema Flagship (NTSC or PAL) or PAL Proven Baseline with Full-Frame 4K 50p/60p, De-Squeeze, and XPAN enabled.";
       } else {
         wakeHealNote.textContent =
           "Cold-boot mode: power-off or battery pull returns volatile camera memory to factory stock.";
@@ -424,7 +428,7 @@
     const enabledCount = allToggles.filter(function (el) {
       return el && el.checked;
     }).length;
-    const regionLabel = hubState.region === "pal" ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
+    const regionLabel = isPal ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
     const wakeTag = wakeActive ? "Wake-Heal Proven ON" : "Cold-Boot Reset";
 
     if (hubSummaryTitle) {
@@ -468,9 +472,9 @@
     }
 
     const flags = ["--mode", cliMode];
-    if (hubState.region === "pal") flags.push("--pal");
+    if (isPal) flags.push("--pal");
 
-    if (wantFf60p && (cliMode === "multi" || cliMode === "menus-only")) {
+    if (useNtsc2f) {
       flags.push("--lab-ff60p-2f");
     } else if (!wantFf60p && cliMode === "multi") {
       flags.push("--no-ff60p");
@@ -703,33 +707,49 @@
   /* ------------------------------------------------------------------
    * 10. Engineer Deep Dive — Envelope Table & Wave Phase Filters
    * ------------------------------------------------------------------ */
-  const envBtns = Array.prototype.slice.call(document.querySelectorAll("[data-env-filter]"));
+  const envBtns = Array.prototype.slice.call(document.querySelectorAll("button[data-env-filter]"));
   const envRows = Array.prototype.slice.call(document.querySelectorAll("#envelope-table tbody tr"));
+  const envCount = document.getElementById("env-count");
 
   envBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       const target = btn.getAttribute("data-env-filter");
+      let shown = 0;
       envBtns.forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
       envRows.forEach(function (row) {
-        row.hidden = target !== "all" && row.getAttribute("data-env") !== target;
+        const match = target === "all" || row.getAttribute("data-env") === target;
+        row.hidden = !match;
+        if (match) shown += 1;
       });
+      if (envCount) {
+        envCount.textContent = shown + " of " + envRows.length + " modes";
+      }
+      revealVisibleNow();
     });
   });
 
-  const phaseBtns = Array.prototype.slice.call(document.querySelectorAll("[data-phase]"));
+  const phaseBtns = Array.prototype.slice.call(document.querySelectorAll("button[data-phase-filter]"));
   const waveCards = Array.prototype.slice.call(document.querySelectorAll("#wave-list .wave-card"));
+  const waveCount = document.getElementById("wave-count");
 
   phaseBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      const phase = btn.getAttribute("data-phase");
+      const phase = btn.getAttribute("data-phase-filter");
+      let shown = 0;
       phaseBtns.forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
       waveCards.forEach(function (card) {
-        card.hidden = phase !== "all" && card.getAttribute("data-phase") !== phase;
+        const match = phase === "all" || card.getAttribute("data-phase") === phase;
+        card.hidden = !match;
+        if (match) shown += 1;
       });
+      if (waveCount) {
+        waveCount.textContent = shown + " of " + waveCards.length + " phases";
+      }
+      revealVisibleNow();
     });
   });
 })();
