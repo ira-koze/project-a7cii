@@ -1316,8 +1316,16 @@ int main(int argc, char **argv) {
                 pb_commits_executed++;
                 /* Wave 16.1: ff60p_menu (didx=0x441) intentionally refuses 3:2/2.4:1 (raw>=2) when CP driver num_profiles < 3! */
                 int expect_refuse = (didx == 0x441U && want_raw >= 2U && g_cp_ram[0x00117043U - CP_LO] < 3U);
+                /* Wave 24: stills_fx (didx=0x144) rows 9 (Stock Grain +) & 10 (Clean Copy) are non-destructive action toggles that preserve active mode! */
+                int expect_preserve = (didx == 0x144U && want_raw >= 9U);
                 if (expect_refuse) {
                     if (g_staged == want_raw && c_ret == 0U && g_after == g_prev) {
+                        transitions_ok++;
+                    } else {
+                        leaf_ok = 0;
+                    }
+                } else if (expect_preserve) {
+                    if (g_staged == want_raw && c_ret != 0U && g_after == g_prev) {
                         transitions_ok++;
                     } else {
                         leaf_ok = 0;

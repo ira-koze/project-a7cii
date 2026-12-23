@@ -211,7 +211,7 @@
     <div class="eyebrow">
       <span>ILCE-7CM2 · VER. 2.01 · BIONZ XR + IMX710</span>
       <span class="pill green"><span class="dot"></span>100% Volatile RAM-Only (0 NAND)</span>
-      <span class="pill cyan"><span class="dot"></span>Wave 22 Bench-Ready</span>
+      <span class="pill green"><span class="dot"></span>Wave 24 · Proven Wake-Heal (911 ms)</span>
       <span class="pill amber"><span class="dot"></span>0 Paid Sony Licenses</span>
     </div>
     <h1>Sony a7C II <span>Cinema Lab Pro</span> — Roadmap &amp; Architecture Hub</h1>
@@ -223,7 +223,7 @@
     <div class="kpi-grid">
       <div class="kpi">
         <div class="k-lbl">1-Session Plan</div>
-        <div class="k-val" style="color:var(--amber)">41 Steps</div>
+        <div class="k-val" style="color:var(--amber)">47 Steps</div>
         <div class="k-sub">1 USB cable · SHA-256 pinned</div>
       </div>
       <div class="kpi">
@@ -238,7 +238,7 @@
       </div>
       <div class="kpi">
         <div class="k-lbl">Collision Audit</div>
-        <div class="k-val" style="color:var(--green)">37 / 37</div>
+        <div class="k-val" style="color:var(--green)">41 / 41</div>
         <div class="k-sub">0 overlaps · 0 .rela.dyn clashes</div>
       </div>
       <div class="kpi">
@@ -256,7 +256,7 @@
 
   <!-- TABS -->
   <nav class="tabs-bar" role="tablist" aria-label="Roadmap views">
-    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="timeline">Wave Timeline (W1 → W22+)</button>
+    <button class="tab-btn active" role="tab" aria-selected="true" data-tab="timeline">Wave Timeline (W1 → W24)</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="arch">3-CPU Architecture Explorer</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="matrix">Cinema Feature Matrix</button>
     <button class="tab-btn" role="tab" aria-selected="false" data-tab="nogos">Honest No-Gos &amp; Silicon Limits</button>
@@ -268,7 +268,7 @@
     <div class="controls">
       <div class="chip-row" id="wave-filters">
         <button class="chip active" data-filter="all">All Milestones</button>
-        <button class="chip" data-filter="w21">Wave 21–22 Breakthroughs</button>
+        <button class="chip" data-filter="w21">Wave 21–24 Breakthroughs</button>
         <button class="chip" data-filter="silicon">Silicon Proven</button>
         <button class="chip" data-filter="bench">Software-Verified / Bench-Ready</button>
         <button class="chip" data-filter="rd">Frontier R&amp;D</button>
@@ -432,7 +432,7 @@
             <th>Capability</th>
             <th>Stock a7C II</th>
             <th>FX3 / FX6 Reference</th>
-            <th>a7C II Cinema Lab Pro (Wave 22)</th>
+            <th>a7C II Cinema Lab Pro (Wave 24)</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -461,11 +461,12 @@
       <h3>1-Session USB Command Builder (Windows PowerShell)</h3>
       <p>Select your region and target profile to generate the exact offline selftest and live 1-session USB command (0 NAND writes).</p>
       <div class="chip-row" id="cmd-profiles" style="margin-bottom:10px;">
-        <button class="chip active" data-cmd="flagship">Flagship Gate 2G v2 + Pixel Shift (41 steps)</button>
-        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (33 steps)</button>
-        <button class="chip" data-cmd="pal">PAL 25p/50p Multi + Wake-Heal (41 steps)</button>
-        <button class="chip" data-cmd="gate1">Standard Multi / Gate 1 Baseline (40 steps)</button>
-        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (0 RAM Writes)</button>
+        <button class="chip active" data-cmd="flagship">Wave 24 Flagship + Proven Wake-Heal (47 steps)</button>
+        <button class="chip" data-cmd="pal">PAL 25p/50p Flagship + Wake-Heal (47 steps)</button>
+        <button class="chip" data-cmd="og1080">Wave 24 1080p 3:2 HFR OG / PAL 50p 12-Bit (39 steps)</button>
+        <button class="chip" data-cmd="scope120p">Wave 22 FF 2.40:1 120p/100p Lab R&amp;D (39 steps · Proxy OFF)</button>
+        <button class="chip" data-cmd="gate1">Flagship Cold-Boot / Opt-In Spot AF (46 / 49 steps)</button>
+        <button class="chip" data-cmd="telemetry">Read-Only L36 Telemetry (17 Menus · 0 RAM Writes)</button>
         <button class="chip" data-cmd="mlut">Single-Shot USB .cube 3D MLUT Push</button>
       </div>
       <div class="cmd-box" id="cmd-out"></div>
@@ -486,7 +487,31 @@
 <script>
 const WAVES = [
   {
-    id: "W22", cat: ["w21","bench"], highlight: true,
+    id: "W24", cat: ["w21","silicon","bench"], highlight: true,
+    title: "Proven Wake-Heal (911 ms), Frontier Cinema Tools, Reclaimed No-Gos, Tier-1 Parity Gems & New Silicon Modes",
+    status: "Wake-Heal Proven on Silicon · Wave 24 Verified", badge: "green",
+    summary: "Promoted Suspend-to-RAM CP Wake-Heal to Proven on Silicon (CT6_20261222T150639Z: 911 ms, 92/92 spans, dmm_success=1, 0 errors), built 3 reclaimed No-Gos (Pre-Capture, EVF Auto:1/2 Debounce, Real Spot XS/XL), 4 Frontier tools (Hyperfocal Lock, Auto-ETTR, Proxy-OFF Guard, Digital TC Slate), Tier-1 Parity Gems (Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain 0..9 + /DCIM/101CLEAN/, 12B UVC Guard), and 2 new IMX710 Silicon Modes (1080p 3:2 HFR OG & Gate 3 PAL 50p 12-bit 2.40:1).",
+    tags: ["Wake-Heal 911ms PROVEN", "digital_slate_c2_v1", "lcd_d65_cal_c2_v1", "sd_speed_unlock_c2_v1", "precap_timeshift_c2_v1", "evf_auto_debounce_c2_v1", "af_spot_custom_c2_v1", "og1080_hfr", "gate3_pal50_12b"],
+    bullets: [
+      "Suspend-to-RAM CP Wake-Heal PROVEN ON SILICON (CT6_20261222T150639Z): coherent CP-side SenSlave WR staging (0x36900000) restores all 92/92 CP spans in 911 ms with icache_after=11, icache_fn_rb=0x00bef5c3, dmm_success=1, 0 errors.",
+      "Frontier Cinema Tools: Hyperfocal Servo Lock + Near/Far DoF bar (focus_rack), Zero-DMA Live Auto-ETTR + 1-Click Snap (scope_osd), On-Camera Proxy-OFF Warning (xpan_stills), and 0-cave Digital TC Slate + HW Sync Beep + /mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON (71,883 QEMU AArch64 assertions + 1,425-leaf Layer-1 firmware walk PASS).",
+      "Tier-1 Parity & Reclaimed No-Gos: Rear LCD D65 Calibration (panel_idx=0 disjoint from EVF, 6,319/6,319 PASS), Smart V30+ SD V60/V90 Unlock (67/67 QEMU PASS), CineStill 800T 3200K + Per-Stock Grain 0..9 + /DCIM/101CLEAN/, Native CP Pre-Capture (TimeshiftQueueController 0.3/0.5/1.0s), EVF Auto:1/2 + 500 ms Debounce, Real Spot XS/XL + Custom AF (24/24 Oracle + 44/44 QEMU), plus opt-in 1080p 3:2 HFR OG (50/59.94/100p PAL) and Gate 3 PAL 50p 28-Blk 12-bit 2.40:1."
+    ]
+  },
+  {
+    id: "W23", cat: ["w21","bench"], highlight: true,
+    title: "Wave 23A 'Never Lost' Cinema UX, Wave 23B Zero-Lag 60fps Scopes v4 + [P1-01..04] Polish & Calm 4-View Studio Hub",
+    status: "Verified in Automated AArch64 Visual UI CI", badge: "cyan",
+    summary: "Shipped the Pure-Stock 0-px Cinema HUD, 4-slot CAS UXMB v1 toast bus, Tier A 0.0 ms hardware IPSX Scopes v4 + 1.91x-3.47x NEON Waveform/Vectorscope/Parade, 28/28 IMX710 silicon envelope evaluations, and the zero-dependency Studio Hub.",
+    tags: ["UXMB v1", "scope_osd v4", "mlut_ram v3", "W23-P1 Fix", "apps/studio_hub"],
+    bullets: [
+      "Wave 23A: Dedicated Cinema HUD leaf (didx=0x281), 64-glyph UTF-8 font, 4-dock physical-meter Focus Rack, W23-P1 4-word prologue fix (10/10 Film Recipes + ST->FL Auto-Activate with fx3_pack), 301/301 safe-zone + 14/14 visual CI PASS.",
+      "Wave 23B: Tier A 0.0 ms HW IPSX False Color/EL Zone/IRE Spectrum/Astro Red (EmbedLUT==0 guard) + Tier B single-pass NEON RGBA4444 + [P1-01..04] polish (FG_MATTE_100, Shutter P/A/iAuto guard, 4:3/hev1 playback, unique Scope icon).",
+      "Normal2Core @ 0x004c79c1 routing for Lab scope120p + Calm 4-View Cinema Lab Studio Hub + GitHub Pages Monograph."
+    ]
+  },
+  {
+    id: "W22", cat: ["w21","bench"], highlight: false,
     title: "Opt-In Lab R&D: Non-Licensed 100.00% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600 @ 119.88p / 100.00p)",
     status: "Software-Verified / First-Silicon Bench-Ready", badge: "cyan",
     summary: "Strictly upgrades FREE stock XAVC S HD 120p/100p (100M / 60M 4:2:0 8-bit AVC, 0 LICENSE_TYPE_4K120P touches) into 100.00% Full-Frame 2x2-binned 2.40:1 CinemaScope 3840x1600 via IMX710 8-lane V-ROI MODE_SEL=0x08 + r0005=0x05!",
@@ -534,15 +559,15 @@ const WAVES = [
     ]
   },
   {
-    id: "W20–W21", cat: ["bench"],
+    id: "W20–W21", cat: ["silicon"],
     title: "Gate 2G Literal 100.00% Full-Frame 4K 50p/60p + RAM-Only CP Wake-Heal",
-    status: "Software-Verified / Bench-Ready", badge: "cyan",
-    summary: "Cracked literal 1.000x zero-crop Full-Frame 4K 50p/60p on Native 0x0821 Dual-Core 8-Lane SLVS-EC plus LZSS CP self-healing across Suspend-to-RAM.",
-    tags: ["3504x1972 / 3504x2328", "dw=-576 RDC6 64px", "T_ro=12.41ms", "cp_wake_heal[_pal]_c2_v1"],
+    status: "Proven on Silicon (16:9 60p & Wake-Heal 911 ms)", badge: "green",
+    summary: "Cracked literal 1.000x zero-crop Full-Frame 4K 50p/60p on Native 0x0821 Dual-Core 8-Lane SLVS-EC plus silicon-proven LZSS CP self-healing across Suspend-to-RAM.",
+    tags: ["3504x1972 / 3504x2328", "dw=-576 RDC6 64px", "T_ro=12.41ms", "cp_wake_heal[_pal]_c2_v1 PROVEN"],
     bullets: [
       "Fixed C4190 L1 CamNrv 3DNR RDC EncType=6 64x2 block alignment via dw=-576 (w_pipe=1792, full_w=3584, stride=7168 B) + Stock 0x0880 tight (6,4) CamDev (4336x2438).",
       "Native 8-Lane MODE_SEL=0x08 (r0111=0, r0652=3, r07d9=0) with live same-mode 0x0821->0x0821 MainTick WriteSpi + CetusSlvsecDriver hold/restart.",
-      "Wave 21 cp_wake_heal[_pal]_c2_v1 packs all 7 regional CP modules via LZSS to restore CP RAM after power-switch Suspend-to-RAM without NAND writes."
+      "cp_wake_heal[_pal]_c2_v1 packs all 7 regional CP modules via LZSS and uses coherent CP-side SenSlave WR (0x36900000) to restore 92/92 CP spans in 911 ms across Suspend-to-RAM (CT6_20261222T150639Z: dmm_success=1, 0 errors, 0 NAND writes)."
     ]
   },
   {
@@ -608,27 +633,15 @@ const WAVES = [
     ]
   },
   {
-    id: "R&D 1", cat: ["rd"],
-    title: "Wave 21.1 Field Qualification & Wake-Heal Real-Hardware UIPC Receipt Closure",
+    id: "R&D Next", cat: ["rd"],
+    title: "Wave 24 Real-Camera Bench Sign-Off, Live Video Grain/Halation & iOS USBDriverKit",
     status: "Frontier R&D", badge: "violet",
-    summary: "Final real-camera sign-off on Gate 2G v2 (smooth steady 60p, clean Movie 60p -> Stills, 3:2 OG 60p AVC/HEVC REC) + closing the Suspend-to-RAM CP cache-flush UIPC execution path.",
-    tags: ["Gate 2G v2 Bench", "Wake-Heal UIPC", "Suspend-to-RAM"],
+    summary: "Real-hardware capture sign-off across Wave 24's newly built modules (Pre-Capture, EVF Debounce, Spot XS/XL, LCD D65, Auto-ETTR, Hyperfocal Lock, TC Slate, 1080p 3:2 HFR, Gate 3 PAL 50p) plus live video grain & native iOS USBDriverKit.",
+    tags: ["Wave 24 Bench", "Live Video Grain", "Normal2Core 120p", "iOS USBDriverKit"],
     bullets: [
-      "Verify 0 lag/ghosting in steady 60p and 0 stretching/grain on Movie 60p -> Stills switch.",
-      "Verify 3840x2560 @ 60p recording in both XAVC S 4K (AVC L6.0) and XAVC HS 4K (HEVC L5.2).",
-      "Close the on-camera UIPC callback dispatch receipt so Suspend-to-RAM resume auto-restores all 7 CP modules with zero battery pull."
-    ]
-  },
-  {
-    id: "R&D 2", cat: ["rd"],
-    title: "Gate 3 PAL 50p 95%-FF 12-bit 2.4:1 + High-FPS 1080p 3:2 (50p/60p/100p PAL) + Full a7c2-qemu CI",
-    status: "Frontier R&D", badge: "violet",
-    summary: "Push IMX710's remaining positive-margin silicon envelope while automating full-system emulator UI regression and live video film-grain exploration.",
-    tags: ["Mode B PAL 50p 12-bit", "1080p 3:2 50/60/100p", "a7c2-qemu CI", "iOS USBDriverKit"],
-    bullets: [
-      "Mode B PAL 50p 95%-FF 2.4:1: 7008x2784 -> 3840x1600 via 29-block V-ROI (T_ro=19.46 ms < 20.00 ms, full 12-bit + PDAF).",
-      "1080p 3:2 Open Gate at 50p / 60p / 100p PAL (all safely above IMX710's 8.515 ms binned readout floor).",
-      "On-camera /log crash-report console, full a7c2-qemu menu CI, real-time video 35mm grain/halation R&D, and native iOS USBDriverKit transport."
+      "Real-hardware field captures for Wave 24 modules (Wake-Heal already proven on silicon at 911 ms in CT6_20261222T150639Z).",
+      "Integrate Wave 23's 4.89 ms ARM64 NEON live halation/grain PoC with BIONZ XR MBL/NADD/Imola2 --tune grain.",
+      "Native iOS/iPadOS USBDriverKit transport and full-system a7c2-qemu UI automation."
     ]
   }
 ];
@@ -694,7 +707,7 @@ const ARCH_NODES = {
     addrs: [
       ["USB Mass Storage", "VID 054C : PID 0E8A (initial handshake)"],
       ["USB Service Mode", "VID 054C : PID 0336 (Jiritsu category 0x1001)"],
-      ["Flagship Launcher", "tools/apply_a7cii_suite.py (40 steps, 1 session)"],
+      ["Flagship Launcher", "tools/apply_a7cii_suite.py (47 steps, 1 session)"],
       ["MLUT USB Pusher", "tools/push_mlut_cube.py (IPSX 48,128 B, 0 flash)"],
       ["Read-Only Check", "tools/dump_wave10_telemetry.py (0 RAM writes)"]
     ]
@@ -708,32 +721,39 @@ const MATRIX = [
   { cat:"video", name:"Shutter Angle Mode (180.0° / 172.8° / 90°)", stock:"No (Speed only)", fx:"Yes", ours:"Shutter Angle v22 (deterministic 180° <-> 1/50, 0 busy drives, Main/Fn/C2/Big6)", badge:"green", st:"Silicon Proven" },
   { cat:"video", name:"Dual-CPU True Cine EI & Cine EI Quick", stock:"Flexible ISO only", fx:"Yes (ISO 800 / 12800)", ours:"True Dual Native ISO 800/3200 HCG/LCG, 0 +7EV MLUT banding, Peaking step-down", badge:"green", st:"Silicon Proven" },
   { cat:"video", name:"4K Pro Bitrates & NTSC 30p 10-bit HEVC", stock:"100M/140M · No 30p HEVC", fx:"Up to 280M / 600M", ours:"200M/280M 4K Pro Bitrate + 300M 5.7K + opt-in NTSC 4K 30p 4:2:2 10-bit HEVC", badge:"green", st:"Silicon Proven" },
-  { cat:"monitor", name:"Live Hardware Cinema Scopes OSD (11 Modes)", stock:"Histogram only", fx:"Waveform (FX6)", ours:"Waveform, Vectorscope, Histogram, False Color, IRE Spectrum, RGB Parade, Traffic Light, Zebra+Focus, EL Zone S-Log3, 650nm Astro Red", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"Zero-Lag 60fps Scopes v4 (11 Modes) + Live Auto-ETTR + 1-Click Snap", stock:"Histogram only", fx:"Waveform (FX6)", ours:"Tier A 0.0ms HW IPSX False Color/EL Zone/IRE/Astro Red + <33ms NEON Waveform/Vectorscope/Parade + Zero-DMA Auto-ETTR clip-margin meter & snap", badge:"cyan", st:"Verified (W24)" },
   { cat:"monitor", name:"60fps Hardware 3D MLUTs + Volatile USB .cube", stock:"4 SD user LUT slots", fx:"16 user LUTs", ours:"5 instant zero-USB procedural 20^3 HW MLUTs + 16-slot volatile RAM 33^3 .cube pool (0 flash writes)", badge:"green", st:"Silicon Proven" },
-  { cat:"monitor", name:"Dual-Aspect Frame Guides + 23-Grid Atlas", stock:"Basic 1:1/4:3/2.35", fx:"Standard markers", ours:"12 Dual-Aspect Cinema/Social guides + 6 NEON Mattes + 23 Pro Composition Grids (Phi, Golden Spiral, Dynamic Symmetry) + Full-Gate Sony Markers", badge:"green", st:"Silicon Proven" },
+  { cat:"monitor", name:"Rear LCD D65 Color Calibration (EVF Stock)", stock:"Uncalibrated lifted LCD", fx:"Factory LCD only", ours:"Disjoint panel_idx=0 49-knot LUTs (D65 Studio / Warm Cinema) fixing +43.8% shadow lift while keeping OLED EVF 100% stock", badge:"cyan", st:"Verified (W24)" },
+  { cat:"monitor", name:"Dual-Aspect Frame Guides + 23-Grid Atlas", stock:"Basic 1:1/4:3/2.35", fx:"Standard markers", ours:"12 Dual-Aspect Cinema/Social guides + 6 NEON Mattes (incl. 100% blackout) + 23 Pro Composition Grids + Full-Gate Sony Markers", badge:"green", st:"Silicon Proven" },
   { cat:"monitor", name:"Anamorphic De-Squeeze (EVF + LCD + HDMI)", stock:"No", fx:"1.3x / 2.0x (limited)", ours:"11 choices (Off, 1.33x..2.0x + V) on EVF/LCD/HDMI with AF/Tracking kept + auto per-clip PB aspect", badge:"green", st:"Silicon Proven" },
-  { cat:"monitor", name:"1:1 Punch-In + Programmable A↔B Focus Rack", stock:"Manual Focus Mag", fx:"AF Transition only", ours:"LiveView 1:1 Standby Punch-In + closed-loop eased A↔B Focus Rack (0.5 s .. 4.0 s)", badge:"green", st:"Silicon Proven" },
-  { cat:"stills", name:"Live Custom Film Rolls (Photo == Movie)", stock:"Stock Creative Looks", fx:"S-Cinetone / LUTs", ours:"12 custom photochemical looks across 2 live rolls (FL/VV2/FL2/FL3/IN/SH), 1.00x Photo==Movie parity", badge:"green", st:"Silicon Proven" },
-  { cat:"stills", name:"XPAN 65:24 / 2.35:1 Stills, Double Exp & 35mm FX", stock:"3:2 / 16:9 / 4:3 / 1:1", fx:"Video-centric", ours:"True cropped XPAN/2.35:1 JPEGs, 33 MP Double Exposure, sub-second Direct-DCT 35mm Grain & NEON Halation, 9 Atomic Film Recipes", badge:"green", st:"Silicon Proven" },
-  { cat:"stills", name:"Native Pixel Shift Multi Shooting (4 / 16 Shots)", stock:"Hidden on a7C II", fx:"Stills feature (a7RV/a7CR)", ours:"Native MID 0x130 (TRINITY PID 0x40ee) + 18 interval sub-rows with fail-closed Zero-NVRAM guard (safe power-off without disabling!)", badge:"cyan", st:"Bench-Ready (W21.3)" },
+  { cat:"monitor", name:"Hyperfocal Servo Lock + A↔B Focus Rack + 1:1 Punch-In", stock:"Manual Focus Mag", fx:"AF Transition only", ours:"Eased A↔B Focus Rack in physical meters + 1:1 Punch-In + Wave 24 1-click Hyperfocal Servo Lock with live Near/Far DoF bar", badge:"green", st:"Proven + W24" },
+  { cat:"monitor", name:"Digital TC Slate + HW Sync Beep + JSON Sidecar + Proxy-OFF Guard", stock:"No", fx:"Manual TC slate", ours:"Full-screen optical clapboard + live SMPTE TC + HW speaker beep + /mnt/sd/PRIVATE/CINEMALAB JSON sidecar + live PRX! warning", badge:"cyan", st:"Verified (W24)" },
+  { cat:"monitor", name:"EVF Auto:1 / Auto:2 Debounce & Real Spot XS/XL Custom AF", stock:"No-op Auto:1/2 · S/M/L", fx:"EVF/LCD manual", ours:"Reclaimed Auto:1 (LCD-Open Lock), Auto:2 (500ms anti-chest debounce) & opt-in Real Spot XS/XL + Custom Cinema AF (5 CP hooks + reticle)", badge:"cyan", st:"Verified (W24)" },
+  { cat:"stills", name:"Live Custom Film Rolls (Photo == Movie) & 9 Atomic Recipes", stock:"Stock Creative Looks", fx:"S-Cinetone / LUTs", ours:"12 custom photochemical looks (1.00x Photo==Movie parity, W23-P1 fixed) + 9 Atomic Recipes incl. Wave 24 CineStill 800T 3200K Tungsten WB", badge:"green", st:"Proven + W24" },
+  { cat:"stills", name:"XPAN Stills, 33 MP Double Exp & Composable 35mm Grain", stock:"3:2 / 16:9 / 4:3 / 1:1", fx:"Video-centric", ours:"True cropped XPAN 65:24/2.35:1/2.40:1/1:1 JPEGs, 33 MP Double Exposure, Direct-DCT Grain 0..9 + /DCIM/101CLEAN/ clean copy", badge:"green", st:"Proven + W24" },
+  { cat:"stills", name:"Native CP Pre-Capture (0.3s / 0.5s / 1.0s) & Pixel Shift (4/16-Shot)", stock:"Hidden / stripped IPC", fx:"a1 II / a9 III / a7CR", ours:"Reclaimed live 500-node TimeshiftQueueController (S1/AF-ON, 0.3/0.5/1.0s) + Zero-NVRAM TRINITY Pixel Shift (4/16-shot)", badge:"cyan", st:"Verified (W24)" },
+  { cat:"video", name:"Wave 24 1080p 3:2 HFR OG & Gate 3 PAL 50p 12-Bit 2.40:1", stock:"16:9 HD / 1.5x APS-C 50p", fx:"16:9 / 17:9", ours:"Opt-in Lab Modes: 1080p 3:2 OG @ 50p/59.94p/100p PAL (T_ro=8.52ms) & Gate 3 PAL 50p 28-Blk 12-bit 2.40:1 (T_ro=19.28ms)", badge:"cyan", st:"Verified (W24)" },
+  { cat:"video", name:"SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)", stock:"Strict V60/V90 lockout", fx:"V60/V90 / CFexpress", ours:"Smart >=240 Mbps V30+ pre-record unlock for SDXC/CFx while keeping V10/FAT32 blocked & runtime Fsys_Write safety stock", badge:"cyan", st:"Verified (W24)" },
   { cat:"safety", name:"Universal In-Camera Playback (4K/5.7K/6.9K)", stock:"16:9 only", fx:"Native formats", ours:"Native 4K 3:2 / 2.4:1 + 1080p 3:2 + Cave 2 Cross-Codec Reopen + 5.7K/6.9K instant proxy playback", badge:"green", st:"Silicon Proven" },
-  { cat:"safety", name:"Zero-Brick Volatile RAM + Suspend Wake-Heal", stock:"Stock flash firmware", fx:"Stock flash firmware", ours:"0 NAND writes, instant 10 s battery-pull stock restore, plus Wave 21 LZSS Wake-Heal across Suspend-to-RAM", badge:"cyan", st:"Bench-Ready (W21.1)" }
+  { cat:"safety", name:"Zero-Brick Volatile RAM + Suspend-to-RAM Wake-Heal", stock:"Stock flash firmware", fx:"Stock flash firmware", ours:"0 NAND writes, instant 10 s battery-pull reset, plus PROVEN 911 ms CP Wake-Heal across Suspend-to-RAM (CT6_20261222T150639Z: 92/92 spans, dmm_success=1, 0 errors)", badge:"green", st:"Silicon Proven (W24)" }
 ];
 
 const NOGOS = [
   { cat:"silicon", title:"1080p 3:2 @ 119.88p NTSC (0x0ae0)", verdict:"HARD SILICON FLOOR", proof:"1,722 rows at IMX710's absolute 11-bit floor HMAX=356 (72 MHz) requires 8.515 ms (117.4 fps max), overflowing 119.88p's 8.342 ms window by -0.173 ms. (50p/60p/100p PAL fit cleanly!)" },
   { cat:"silicon", title:"12-bit Unbinned 4K 60p Full-Frame (7008px)", verdict:"HARD SILICON FLOOR", proof:"IMX710 12-bit unbinned full-width readout exceeds the 16.68 ms 60p frame budget. Solved cleanly via 11-bit 2x2-binned 8-lane MODE_SEL=0x08 (T_ro=12.41 ms, literal 100.00% FF!)." },
-  { cat:"trap", title:"Spot: XS / Spot: XL (MID 0x1fb/1fc/5a4)", verdict:"COSMETIC DSP TRAP", proof:"cpapp AF table 0x165cf50 stores ONLY L & M (S = M >> 1). Consumers 0x9a29b2, 0x3a1eae, 0x9fad10 alias XS/XL back to M/L while appFw aborts (0x35aa4b4) on >= 3." },
-  { cat:"trap", title:"Custom Focus Area 1..3 (mode=0x0d)", verdict:"HARD NO-GO", proof:"GetCustomW (0x99c782) & GetCustomH (0x99c792) have 0 AF DSP consumers in cpapp-b.bin; appFw 0x3529a4c & 0x3540874 abort on mode == 5." },
-  { cat:"trap", title:"Finder/Monitor Auto:1 / Auto:2 (MID 0x40e)", verdict:"NO-OP JUMP TABLE", proof:"Jump table 0x48b1f48 has byte offsets [0, 0, 0, 46, 46, 46, 79, 114]: Auto, Auto:1, and Auto:2 branch to identical code at 0x2670f2c." },
-  { cat:"silicon", title:"4K 120p Unbinned (FF 16:9 / S35) + LICENSE_TYPE_4K120P", verdict:"EXCLUDED + SILICON FLOOR", proof:"Paid LICENSE_TYPE_4K120P is strictly excluded. Independently, IMX710 unbinned readout maxes at 96.9 fps (FF 16:9, 10.32 ms) and 73.8 fps (S35, 13.55 ms) — physically below 120p (8.34 ms). Non-licensed 2x2-binned 2.40:1 3504x1460 -> 3840x1600 @ 119.88p/100p is now built & Oracle/QEMU-verified as opt-in Wave 22 --lab-scope120p (T_ro=7.94 ms, 0 paid license touches)." },
-  { cat:"compiled", title:"Pre-Capture / TIMESHIFT (MID 0x119..11b)", verdict:"COMPILED OUT", proof:"appFw IPC senders 0x352d56c/584/644 are 'str wzr, [x1]; ret'; cpapp PID 0x4172/4173 (0x8daa9c/a0) are 'movs r0, #1; bx lr' stubs." },
+  { cat:"trap", title:"Spot: XS / Spot: XL & Custom AF (Stock UI Trap -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock appFw rows remain a cosmetic trap (0x165cf50 stores only L/M). Wave 24 af_spot_custom_c2_v1 bypasses the stock UI cleanly via BOOT RAM 0x00115840, 5 CP AF hooks (24/24 Oracle PASS) & AP reticle scaling (44/44 QEMU PASS)." },
+  { cat:"trap", title:"Finder/Monitor Auto:1 / Auto:2 (Stock Jump Table -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock jump table 0x48b1f48 aliases Auto/Auto:1/Auto:2 to 0x2670f2c. Wave 24 evf_auto_debounce_c2_v1 hooks the live proximity & LCD-hinge handlers (0x25fbaf4/0x268cd88/0x268cf14, 148 B cave) for real LCD-Open Lock & 500 ms anti-chest debounce." },
+  { cat:"silicon", title:"4K 120p Unbinned (FF 16:9 / S35) + LICENSE_TYPE_4K120P", verdict:"EXCLUDED + SILICON FLOOR", proof:"Paid LICENSE_TYPE_4K120P is strictly excluded. Independently, IMX710 unbinned readout maxes at 96.9 fps (FF 16:9, 10.32 ms) and 73.8 fps (S35, 13.55 ms) — physically below 120p (8.34 ms). Non-licensed 2x2-binned 2.40:1 3504x1460 -> 3840x1600 @ 119.88p/100p ships as opt-in --lab-scope120p (T_ro=7.94 ms, 0 paid license touches)." },
+  { cat:"compiled", title:"Pre-Capture / TIMESHIFT (Stock IPC Stripped -> RECLAIMED IN WAVE 24)", verdict:"RECLAIMED (W24)", proof:"Stock appFw IPC senders (0x352d56c/584/644) and CP PID 0x4172/4173 are stubs, but Wave 24 precap_timeshift_c2_v1 drives Sony's live 500-node CP TimeshiftQueueController directly via coherent DMA ([0x01a53495]=0x11/0x21, [0x01a53497]=30/50/100 -> 0.3/0.5/1.0 s, 0 B cave, 0 NVRAM)." },
   { cat:"compiled", title:"Comp RAW NR, Step Crop, 16-bit HDMI RAW & Product Showcase", verdict:"COMPILED OUT", proof:"All four hit compiled-out 'str wzr, [x1]; ret' IPC stubs (0x352d704, 0x352d754, 0x352d5a4/b4, 0x352bdd8) with 0 cpapp handlers." },
   { cat:"policy", title:"All Sony Commercial Paid Licenses (LICENSE_TYPE_*)", verdict:"STRICTLY EXCLUDED", proof:"Custom Grid Line, DCI 4K 24.00p, 4K 120p, Authenticity/C2PA, Volume Photo, and MPEG HD licenses are strictly excluded from all research, docs, and tooling." }
 ];
 
 const DOCS = [
-  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones", desc:"Complete Waves 1 -> 22 markdown roadmap, Mermaid 3-CPU diagram, and Frontier R&D horizons." },
+  { href:"../ROADMAP.md", tag:"Roadmap", title:"Project Roadmap & Milestones (W1–W24)", desc:"Complete Waves 1 -> 24 markdown roadmap, Mermaid 3-CPU diagram, and verification pyramid." },
+  { href:"WAVE24_WAKE_HEAL_PROVEN.md", tag:"Wave 24 · Proven", title:"Wake-Heal Real-Silicon Proof (911 ms)", desc:"Hardware proof (CT6_20261222T150639Z), coherent CP SenSlave WR fix, and NTSC/PAL pool verification." },
+  { href:"WAVE24_PARITY_AND_RECLAIM.md", tag:"Wave 24", title:"Parity Gems, Reclaimed No-Gos & UVC Guard", desc:"Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain, Pre-Capture, EVF Debounce & Spot XS/XL." },
+  { href:"WAVE24_FRONTIER_AND_SILICON.md", tag:"Wave 24", title:"Frontier Tools & New Silicon Modes", desc:"Hyperfocal Lock, Auto-ETTR, Proxy-OFF Guard, Digital TC Slate, 1080p 3:2 HFR OG & Gate 3 PAL 50p 12-bit." },
   { href:"WAVE15_CINEMA_LAB_AND_FF60P.md", tag:"Flagship", title:"Cinema Lab & FF 4K 60p Guide", desc:"Cinema Lab hub, 23-Grid Atlas, USB .cube MLUT pusher, Focus Rack, and FF 4K 60p bench gates." },
   { href:"OPEN_GATE_ARCHITECTURE.md", tag:"Open Gate", title:"3-CPU Open Gate Architecture", desc:"IMX710 readout math, auto-safe 4K/5.7K/6.9K resolvers, live 6-mode switcher & Proxy v2." },
   { href:"CINEMA_FEATURES.md", tag:"Cinema", title:"Cinema Features Master Guide", desc:"Shutter Angle v22, Dual-CPU Cine EI v4, FX3 Pack v3, Big6, Main Control v2, Film Rolls & Stills FX." },
@@ -748,11 +768,12 @@ const DOCS = [
 ];
 
 const CMDS = {
-  flagship: `# Offline selftest (0 USB traffic) + 1-Session 41-Step Wave 21.3 Flagship (Gate 2G v2 + 2CORE 3:2 OG 60p + Volatile Pixel Shift + Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go`,
-  scope120p: `# Wave 22 Opt-In Lab R&D (33 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# Upgrades ONLY FREE XAVC S HD 120p/100p (100M / 60M, 0 LICENSE_TYPE_4K120P) — cold-boot battery pull (10-15s) restores 100% stock\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
-  pal: `# PAL 25p/50p 41-Step Multi Suite + Volatile Pixel Shift + PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
-  gate1: `# Standard 40-Step Multi Suite (Silicon-Proven Gate 1 FF 4K 60p + Volatile Pixel Shift)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --go`,
-  telemetry: `# Read-Only Level 36 Live Telemetry (All 13 Menus incl. Pixel Shift, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
+  flagship: `# Offline selftest (0 USB traffic) + 1-Session 47-Step Wave 24 Flagship (Gate 2G v2 + Frontier + Parity + Reclaims + Proven 911ms Wake-Heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go`,
+  pal: `# PAL 25p/50p 47-Step Wave 24 Flagship + Proven PAL Wake-Heal\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --pal --go`,
+  og1080: `# Wave 24 Opt-In Silicon Lab Modes (39 Steps): 1080p 3:2 HFR OG (50p/59.94p/100p PAL) OR Gate 3 PAL 50p 12-bit 2.40:1 (set Proxy Recording = Off!)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-og1080-hfr --go\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --pal --lab-gate3-pal50 --go`,
+  scope120p: `# Wave 22 Opt-In Lab R&D (39 Steps): Non-Licensed 100% FF 2.40:1 CinemaScope 3840x1600 @ 119.88p NTSC (add --pal for 100.00p PAL)\n# IMPORTANT: Set camera Movie -> Proxy Recording = Off before leaving the menu! Upgrades ONLY FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --selftest\n& $PY -B tools\\apply_a7cii_suite.py --mode menus-only --lab-scope120p --go`,
+  gate1: `# Flagship Cold-Boot (46 Steps, --no-wake-heal) or Opt-In Real Spot XS/XL Custom AF (49 Steps, --af-spot --no-wake-heal)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --no-wake-heal --go\n& $PY -B tools\\apply_a7cii_suite.py --mode multi --lab-ff60p-2f --af-spot --no-wake-heal --go`,
+  telemetry: `# Read-Only Level 36 Live Telemetry (All 17 Wave 24 Menus, 0 RAM Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\apply_a7cii_suite.py --telemetry all --go`,
   mlut: `# Single-Shot Volatile RAM 33^3 .cube MLUT Push (0 /usr/data/lut Flash Writes)\n$env:PYTHONDONTWRITEBYTECODE='1'; $PY=$env:A7CII_PYTHON\n& $PY -B tools\\push_mlut_cube.py --cube path\\to\\grade.cube --slot 1 --go`
 };
 

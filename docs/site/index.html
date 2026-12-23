@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Project a7C II — Cinema Capabilities for Sony a7C II</title>
-  <meta name="description" content="Full-Frame 4K 60p, Open Gate video, 60 fps hardware scopes, film rolls, XPAN stills, and automated focus pulls for the Sony a7C II — loaded in volatile RAM over USB-C.">
+  <title>Project a7C II — Cinema Capabilities for Sony a7C II (Release 24)</title>
+  <meta name="description" content="Full-Frame 4K 60p, Open Gate video, 60 fps hardware scopes, Auto-ETTR, Rear LCD D65 calibration, Pre-Capture, EVF debounce, Digital TC Slate, and Silicon-Proven Wake-Heal for the Sony a7C II — loaded in volatile RAM over USB-C.">
   <meta name="theme-color" content="#0c0d10">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Project a7C II — Cinema Capabilities for Sony a7C II">
-  <meta property="og:description" content="Loaded in RAM over USB-C. Never flashed. A 10-second battery pull restores factory Sony Ver. 2.01 firmware.">
+  <meta property="og:title" content="Project a7C II — Cinema Capabilities for Sony a7C II (Release 24)">
+  <meta property="og:description" content="Loaded in RAM over USB-C. Never flashed. Proven Suspend-to-RAM Wake-Heal (911 ms) and instant 10-second battery-pull return to factory Sony Ver. 2.01 firmware.">
   <meta property="og:url" content="https://ira-koze.github.io/project-a7cii/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -57,7 +57,7 @@
     <div class="engineer-bar__inner">
       <div class="engineer-bar__text">
         <span class="engineer-bar__badge">Engineer View</span>
-        <span>Technical drawers, 3-CPU architecture, IMX710 72 MHz timing envelope, and Wave 1–23 logs expanded.</span>
+        <span>Technical drawers, 3-CPU architecture, IMX710 72 MHz timing envelope, and Wave 1–24 logs expanded.</span>
       </div>
       <button type="button" class="engineer-bar__btn" id="switch-back-filmmaker">Filmmaker View</button>
     </div>
@@ -72,22 +72,22 @@
         <div class="hero__copy">
           <div class="hero__kicker">
             <span class="hero__kicker-dot" aria-hidden="true"></span>
-            <span>Sony a7C II · Ver. 2.01 · Release 23</span>
+            <span>Sony a7C II · Ver. 2.01 · Release 24</span>
           </div>
 
           <h1 id="hero-title" class="hero__title">Cinema capabilities for the Sony a7C II.</h1>
 
           <p class="hero__subtitle">
-            Loaded in RAM. Never flashed. Remove the battery for 10 seconds to restore factory firmware.
+            Loaded in volatile RAM over USB-C. Never flashed. Proven Suspend-to-RAM Wake-Heal keeps your setup alive across sleep — remove the battery for 10 seconds at any time to restore factory firmware.
           </p>
 
           <div class="hero__actions">
             <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-              <span>Download Studio Hub (v23.1)</span>
+              <span>Download Studio Hub (v24.0)</span>
               <span aria-hidden="true">↗</span>
             </a>
             <a href="#capabilities" class="btn btn--secondary">
-              <span>Capabilities</span>
+              <span>Explore All 20 Capabilities</span>
               <span aria-hidden="true">↓</span>
             </a>
             <a href="https://github.com/ira-koze/project-a7cii" class="btn btn--ghost" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -95,16 +95,16 @@
 
           <div class="hero__trust" aria-label="Core guarantees">
             <div class="trust-item">
-              <span class="trust-item__title">Volatile RAM Only</span>
-              <span class="trust-item__desc">Zero bytes written to flash. Pull the battery for 10 seconds to return to stock.</span>
+              <span class="trust-item__title">Volatile RAM + Proven Wake-Heal</span>
+              <span class="trust-item__desc">Zero bytes written to flash. Silicon-proven 911 ms wake recovery, or pull the battery for 10 seconds to return to stock.</span>
             </div>
             <div class="trust-item">
-              <span class="trust-item__title">Cinema &amp; Stills Suite</span>
-              <span class="trust-item__desc">Full-Frame 4K 60p, Open Gate, 60 fps scopes, film rolls, XPAN, and focus pulls.</span>
+              <span class="trust-item__title">Complete Waves 1–24 Suite</span>
+              <span class="trust-item__desc">FF 4K 60p, Open Gate, 60 fps scopes, Auto-ETTR, LCD D65, Pre-Capture, EVF debounce, Spot XS/XL, TC Slate, and Film Rolls.</span>
             </div>
             <div class="trust-item">
-              <span class="trust-item__title">Open Source</span>
-              <span class="trust-item__desc">No paid Sony commercial licenses unlocked. Clean-room source on GitHub.</span>
+              <span class="trust-item__title">Open Source &amp; Clean-Room</span>
+              <span class="trust-item__desc">Zero paid Sony commercial licenses unlocked. Reproducible source and automated AArch64 visual CI on GitHub.</span>
             </div>
           </div>
         </div>
@@ -138,252 +138,397 @@
             <button type="button" class="monitor__tab" role="tab" aria-selected="true" data-hero-preview="ff60p">FF 4K 60p</button>
             <button type="button" class="monitor__tab" role="tab" aria-selected="false" data-hero-preview="waveform">Waveform + Focus</button>
             <button type="button" class="monitor__tab" role="tab" aria-selected="false" data-hero-preview="elzone">EL Zone</button>
-            <button type="button" class="monitor__tab" role="tab" aria-selected="false" data-hero-preview="grain">35mm Film Look</button>
+            <button type="button" class="monitor__tab" role="tab" aria-selected="false" data-hero-preview="wakeheal">Wake-Heal</button>
           </div>
         </div>
       </div>
     </section>
 
     <!-- ====================================================================
-         01 · CAPABILITIES
+         01 · CAPABILITIES — COMPLETE WAVE 1–24 CATALOG
          ==================================================================== -->
     <section id="capabilities" class="section reveal" aria-labelledby="h-caps">
       <div class="section-head">
-        <span class="section-head__eyebrow">Capabilities</span>
-        <h2 id="h-caps" class="section-head__title">Full-frame imaging, monitoring, and color.</h2>
+        <span class="section-head__eyebrow">Complete Wave 1–24 Catalog</span>
+        <h2 id="h-caps" class="section-head__title">Every finished capability, clearly verified.</h2>
         <p class="section-head__lead">
-          Each module stays inactive until enabled in the camera menu. Open <strong>Technical details</strong> on any card, or switch to <strong>Engineer</strong> view for architecture and silicon timing.
+          Each module stays inactive until enabled in the camera menu. Badges distinguish <strong>Proven on Silicon</strong> hardware results, <strong>Verified &amp; Ready</strong> Wave 24 builds, and opt-in <strong>Lab Silicon</strong> modes. Open <strong>Under the hood</strong> on any card, or switch to <strong>Engineer</strong> view for full addresses and timing math.
         </p>
       </div>
 
       <div class="cap-controls">
-        <div class="segmented" role="group" aria-label="Filter modules by category">
-          <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Cinema Video</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; Focus</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="looks">Film &amp; Stills</button>
-          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="workflow">Workflow</button>
+        <div class="segmented" role="group" aria-label="Filter capabilities by category">
+          <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (20)</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Video &amp; Sensor</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="ergonomics">Ergonomics &amp; Focus</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; Color</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="stills">Stills, Film &amp; Safety</button>
         </div>
-        <span class="cap-count" id="cap-count" aria-live="polite">12 of 12 modules</span>
+        <span class="cap-count" id="cap-count" aria-live="polite">20 of 20 capabilities</span>
       </div>
 
       <div class="cap-grid" id="cap-grid">
-        <!-- CINEMA VIDEO -->
+        <!-- ==================== VIDEO & SENSOR (5) ==================== -->
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Video &amp; Sensor</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
           </div>
-          <h3 class="cap-card__title">Full-Frame 4K 60p</h3>
+          <h3 class="cap-card__title">Full-Frame 4K 50p/60p (Gate 2G v2)</h3>
           <p class="cap-card__desc">
-            Capture 4K at 50p or 60p across the full sensor width without the 1.5× crop. Includes 16:9, 3:2 Open Gate, and 2.40:1 options, off by default until enabled in-camera.
+            Record 100% full-frame 4K at 50p or 60p without the 1.5× APS-C crop across 16:9, 3:2 Open Gate, and 2.40:1 CinemaScope. Starts safely off until enabled in Cinema Lab.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p>Uses native 8-lane dual-core 2×2 sensor readout (<code>0x0821</code>, <code>T_ro = 12.41 ms</code>, <code>+4.27 ms</code> blanking margin, <code>dw=-576</code> 64-px RDC6 alignment). Proven zero-drop on physical hardware (<code>C4208.MP4</code>: 37.54 s, 2,250 frames, 10-bit 4:2:2 HEVC + Proxy).</p>
-              <p>Wave 21.2 upgrades codec dispatch to <code>2CORE_ESRAM_SPEED</code> + HEVC/AVC Level 6.0 for 3:2 Open Gate 60p recording. Modules: <code>ff60p_2f_8lane_c2_v1</code>, <code>ff60p_menu_c2_v1</code>.</p>
-            </div>
-          </details>
-        </article>
-
-        <article class="cap-card" data-cat="video">
-          <div class="cap-card__top">
-            <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Proven</span>
-          </div>
-          <h3 class="cap-card__title">3:2 Open Gate (4K / 5.7K / 6.9K)</h3>
-          <p class="cap-card__desc">
-            Record the full 3:2 height of the 33 MP sensor for simultaneous 16:9, 9:16, and 2.40:1 delivery. Switch rasters live inside the camera menu.
-          </p>
-          <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
-            <div class="hood__body">
-              <p>6-mode live switcher: Off (16:9), 4K 3:2 (<code>3840×2560</code>), 4K 2.40:1 (<code>3840×1600</code>), 5.7K 3:2 (<code>5760×3840</code>), 5.7K 2.40:1, and 6.9K 2.40:1 (<code>6912×2880</code>), plus oversampled 1080p 3:2 (<code>1920×1280</code>). 12-bit <code>7008×4672</code> readout clears 23.98p in <code>33.89 ms</code> (<code>+7.81 ms</code> margin).</p>
-              <p>Auto-safe 16:9 fallback protects 30/50/60/120p, S&amp;Q, Time-Lapse, and Proxy modes. Includes native in-camera playback and PAL high-res / Wave 23 high-fps 1080p 3:2 (50p/60p/100p) research profiles. Modules: <code>og_multi_cp_w15</code>, <code>og_multi_file_w15</code>, <code>play2560_c2_v2</code>, <code>play57proxy_c2_v2</code>.</p>
+              <p>Native 8-lane dual-core 2×2 sensor readout (<code>0x0821</code>, <code>T_ro = 12.41 ms</code>, <code>+4.27 ms</code> blanking margin, <code>dw = -576</code> 64-px RDC6 alignment). Real-silicon zero-drop proof on 16:9 59.94p (<code>C4208.MP4</code>: 37.54 s, 2,250 frames, 10-bit 4:2:2 HEVC + Proxy).</p>
+              <p>Dual-core codec dispatch (<code>2CORE_ESRAM_SPEED</code> + HEVC/AVC Level 6.0) supports <code>3840×2560 @ 60p</code> with <code>11.43 MB</code> LD headroom. Modules: <code>ff60p_2f_8lane_c2_v1</code>, <code>ff60p_menu_c2_v1</code>.</p>
             </div>
           </details>
         </article>
 
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Video &amp; Sensor</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
           </div>
-          <h3 class="cap-card__title">Shutter Angle &amp; Dual-ISO Cine EI</h3>
+          <h3 class="cap-card__title">Live 6-Mode Open Gate &amp; Universal Playback</h3>
           <p class="cap-card__desc">
-            Lock exposure cadence by shutter angle (180°, 172.8°, 90°) across frame rates, paired with Dual-ISO Cine EI at native bases 800 and 3200 for clean S-Log3 latitude.
+            Switch live in-camera between 4K 3:2, 4K 2.40:1, 5.7K 3:2, 5.7K 2.40:1, 6.9K 2.40:1, and 1080p 3:2 (plus Beyond-5.7K PAL) with native in-camera playback, cross-codec reopen, and per-clip auto de-squeeze.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>shutter_dial_c2_v22</code> runs closed-loop <code>SHUT_DRIVE</code> sync across all 13 cinema angles (5.6°–360°) and 8 frame rates (deterministic <code>180° → 1/50</code>, Movie-isolated, Wave 23B auto-disables cleanly in Movie P/A/iAuto; <code>24,550/24,550</code> checks).</p>
-              <p><code>cineei_cp_c2_v1</code> + <code>cineei_ui_c2_v4</code> align directly with IMX710's dual conversion gain switch at ISO 800 (LCG) and ISO 3200 (HCG) at 0 dB gain, eliminating +5..+7 EV display LUT banding and lowering peaking noise floor.</p>
+              <p>12-bit <code>7008×4672</code> full-height readout clears 23.98p in <code>33.89 ms</code> (<code>+7.81 ms</code> margin) while preserving Gyroflow <code>NonRealTimeMeta</code>. Auto-safe 16:9 fallback protects 30/50/60/120p, S&amp;Q, Time-Lapse, and Proxy modes.</p>
+              <p>Universal playback combines <code>play2560_c2_v2</code>, <code>avdec_og_c2_v2</code> (90-vsync VIPT grace), and <code>play57proxy_c2_v2</code> (cross-codec reopen, 4:3, 2.00:1, <code>hev1</code> FourCC, and D-cache coherent per-clip aspect via <code>0x459f10</code>).</p>
             </div>
           </details>
         </article>
 
         <article class="cap-card" data-cat="video">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Cinema Video</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Video &amp; Sensor</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
           </div>
-          <h3 class="cap-card__title">Pro 4K Bitrates, 10-Bit 30p/25p &amp; Playback</h3>
+          <h3 class="cap-card__title">4K Pro Bitrates (200M/280M), 10-Bit 30p HEVC &amp; USB-C Webcam</h3>
           <p class="cap-card__desc">
-            Raise 4K rate control up to 280 Mbps, record 10-bit 4:2:2 HEVC at 30p or 25p, and review Open Gate and widescreen footage in-camera at true aspect.
+            Raise 4K recording bitrates to 200M/280M, capture NTSC 4K 30p and PAL 25p in 10-bit 4:2:2 HEVC, and stream over USB-C Webcam with live Film Looks protected by an automatic 16:9 webcam guard.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>bitrate_4k_pro_c2_v1</code> raises 4K rate-control profiles to 200M / 280M / 150M; <code>hevc25_c2_v1</code> adds 25p/30p 10-bit 4:2:2 HEVC; <code>avdec_og_c2_v2</code> adds 90-vsync VIPT underflow grace for Open Gate playback.</p>
-              <p>Wave 23B <code>play57proxy_c2_v2</code> adds 4:3, 2.00:1, and <code>hev1</code> FourCC support alongside D-cache coherent per-clip aspect switching via <code>0x459f10</code>.</p>
+              <p><code>bitrate_4k_pro_c2_v1</code> upgrades 4K rate-control profiles to 200M / 280M / 150M (built natively into 6-mode Open Gate); <code>hevc25_c2_v1</code> unlocks NTSC 30p (<code>--hevc30</code>) and PAL 25p (<code>--hevc25</code>) 10-bit 4:2:2 HEVC.</p>
+              <p>Wave 24 verified the 12-byte Thumb-2 USB-C Webcam (UVC) guard checking <code>*(u32*)(0x0165a894)</code> (<code>PID 0x414f @ 0x00358a20</code>) so hot-plugging USB Streaming instantaneously enforces clean 16:9 output while Film Rolls remain live (<code>40/40</code> ARMv7-R concrete sim PASS).</p>
             </div>
           </details>
         </article>
 
-        <!-- MONITORING & FOCUS -->
+        <article class="cap-card" data-cat="video">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Video &amp; Sensor</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
+          </div>
+          <h3 class="cap-card__title">SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)</h3>
+          <p class="cap-card__desc">
+            Clears pre-record V60 and V90 card lockout warnings for high-throughput V30+ SDXC and CFexpress cards, while keeping slow V10/FAT32 cards safely blocked and runtime write protection intact.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p><code>sd_speed_unlock_c2_v1</code> (L19/20, 0 NVRAM): Gate 1 patches <code>libmpr.so @ 0x1056b0</code> in-place (<code>&gt;= 240 Mbps</code> V30+ floor, <code>0x1058a0/0x1058d4</code> allowing SDXC/CFx while blocking FAT32 SDHC); Gate 2 uses a clean 40 B cave at <code>appFw.so 0x01655fa0..0x01655fc7</code> (hook <code>0x3551b24</code>) clamping V30+ pre-record checks to <code>max(w0, 3200)</code>.</p>
+              <p>Runtime <code>Fsys_Write</code> and FIFO overflow safeguards stay 100% stock. Verified with <code>67/67</code> real WSL2 QEMU AArch64 machine-code tests + <code>72/72</code> selftest PASS.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="video">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Video &amp; Sensor</span>
+            <span class="status-pill status-pill--research">Wave 24 · Lab Silicon</span>
+          </div>
+          <h3 class="cap-card__title">New Silicon Modes: 1080p 3:2 HFR, Gate 3 PAL 50p 12-Bit &amp; 120p Scope</h3>
+          <p class="cap-card__desc">
+            Opt-in positive-margin silicon modes: 1080p 3:2 Open Gate at 50p/59.94p/100p PAL, unbinned 12-bit PAL 50p 2.40:1 CinemaScope, and non-licensed Full-Frame 2.40:1 at 120p/100p.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p><strong>Wave 24 <code>og1080_hfr_c2_v1</code> (<code>--lab-og1080-hfr</code>):</strong> 11-bit 3×3 1080p 3:2 OG @ 50p/59.94p/100p PAL (<code>T_ro = 8.52 ms</code>, <code>+1.48..+11.48 ms</code> margin, 100p PAL 10-bit 4:2:2 YC pool, 119.88p NTSC kept 100% stock; <code>330/330</code> resolver PASS).</p>
+              <p><strong>Wave 24 <code>gate3_pal50_12b_c2_v1</code> (<code>--lab-gate3-pal50</code>):</strong> 28-block 12-bit unbinned <code>7008×2688 → 3840×1600</code> PAL 50p (<code>T_ro = 19.281 ms &lt; 20.0 ms</code>, <code>+0.719 ms / +106L</code>, <code>Normal2Core</code>; <code>163/163</code> resolver PASS). <strong>Wave 22/23 <code>scope120p</code> (<code>--lab-scope120p</code>):</strong> Non-licensed free HD 120p/100p → FF 2.40:1 <code>3840×1600</code> (<code>T_ro = 7.94 ms</code>). All <code>11/11</code> Oracle A–P + <code>12/12</code> ARMv7-R sim PASS.</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- ==================== ERGONOMICS & FOCUS (5) ==================== -->
+        <article class="cap-card" data-cat="ergonomics">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Ergonomics &amp; Focus</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
+          </div>
+          <h3 class="cap-card__title">Shutter Angle v22 &amp; Dual-ISO 800/3200 True Cine EI</h3>
+          <p class="cap-card__desc">
+            Lock exposure cadence by shutter angle (180° ↔ 1/50, 172.8°, 90°) across frame rates, paired with true Dual Native ISO 800 and 3200 Cine EI for clean S-Log3 latitude without LUT banding.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p><code>shutter_dial_c2_v22</code> runs closed-loop <code>SHUT_DRIVE</code> sync across all 13 cinema angles (5.6°–360°) and 8 frame rates, Movie-isolated and auto-disabling cleanly in Movie P/A/iAuto (<code>24,550/24,550</code> checks).</p>
+              <p><code>cineei_cp_c2_v1</code> + <code>cineei_ui_c2_v4</code> align directly with IMX710's dual conversion gain switch at ISO 800 (LCG) and ISO 3200 (HCG) at 0 dB gain, eliminating +5..+7 EV display LUT banding and stepping down peaking noise.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Ergonomics &amp; Focus</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
+          </div>
+          <h3 class="cap-card__title">Big6 Home, Main Control v2, 14 Sleepers &amp; Battery %</h3>
+          <p class="cap-card__desc">
+            Every tool organized inside a dedicated Cinema Lab menu tab alongside the FX3-style Big6 home screen, Main Control tiles with distinct icons, 14 unlocked non-licensed sleepers, and real third-party battery percentage.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p><code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> consolidate all modules with distinct LZ4K icons and pure-stock 0 px default HUD (<code>301/301</code> LCD/EVF safe-zone checks), paired with <code>big6_home_c2_v2</code>, <code>big6_pro_c2_v1</code>, and <code>main_control_c2_v2</code>.</p>
+              <p>Also bundles <code>sleeper_pack_c2_v1</code> (14 non-licensed Sony sleepers), <code>cinema_pro_pack_c2_v1</code> (11 FX3/FX2/a1 II Fn &amp; dial gems), <code>frontier_cinema_c2_v1</code> (Bright Mon Focus Mag, Recall Hold, Audio Level), <code>fx3_pack_c2_v3</code>, and <code>battery_ui_c2_v1</code>.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Ergonomics &amp; Focus</span>
+            <span class="status-pill status-pill--proven">Proven + Wave 24</span>
+          </div>
+          <h3 class="cap-card__title">A↔B Focus Rack, Hyperfocal Servo Lock &amp; 45/45 Focus Map</h3>
+          <p class="cap-card__desc">
+            Automated A↔B electronic focus pulls in physical meters, 1:1 standby punch-in, Wave 24 one-click Hyperfocal Servo Lock with a live Near/Far depth-of-field bar, and edge-to-edge 45/45 Focus Map in Open Gate.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p><code>focus_rack_c2_v1</code> drives closed-loop E-mount stepping (<code>PID 0x414D / 0x4175</code>) with 5 eased durations, 1:1 punch-in, instant focus-ring override, and 4-dock physical meter HUD (<code>A:1.2M ━━━●━━ B:3.8M</code>). Wave 24 adds exact Hyperfocal Servo Lock (<code>H = f²/(N·CoC) + f</code>, FF <code>0.029 mm</code> / APS-C <code>0.019 mm</code>, volatile MF <code>PID 0x4023</code>, Zone D3 <code>[HYP LOCK]</code> Near/Far/H bar; <code>282/282</code> QEMU PASS).</p>
+              <p><code>focusmap_og_c2_v1</code> applies a 1-word <code>cpapp</code> fix (<code>0x00a45344</code>) restoring full 45/45-row Focus Map coverage in 3:2 Open Gate.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Ergonomics &amp; Focus</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
+          </div>
+          <h3 class="cap-card__title">EVF Auto:1 / Auto:2 &amp; 500 ms Anti-Chest Debounce</h3>
+          <p class="cap-card__desc">
+            Eliminates accidental viewfinder blackouts during waist-level and gimbal shooting: Auto:1 locks the EVF off whenever the rear LCD is open, and Auto:2 adds a 500 ms proximity debounce.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p>Reclaimed in Wave 24 (<code>evf_auto_debounce_c2_v1</code>, L18/19/20 + L36/37/38): bypasses Sony's no-op stock jump table by installing a 148 B AP cave (<code>0x01655e00..0x01655e93</code>) hooking live eye-sensor and hinge handlers (<code>0x25fbaf4</code>, <code>0x268cd88</code>, <code>0x268cf14</code>) via donor leaf <code>0x05ae9440</code> (<code>didx=0x02b</code>).</p>
+              <p>Verified with clean L38 worker drain, <code>25/25</code> host + <code>36/36</code> WSL2 QEMU AArch64 real cave-execution tests, and <code>216/216</code> selftest PASS.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Ergonomics &amp; Focus</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
+          </div>
+          <h3 class="cap-card__title">Real Spot XS / XL &amp; Custom Cinema AF</h3>
+          <p class="cap-card__desc">
+            Reclaimed true precision Spot XS, expanded Spot XL, and custom cinema focus windows that drive both the live autofocus engine and viewfinder reticle in lockstep.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p>Opt-in Wave 24 <code>af_spot_custom_c2_v1</code> (<code>--af-spot</code>): writes live AF box dimensions to CP BOOT RAM <code>0x00115840</code>, intercepts all 5 real CP AF window consumers (<code>0x003a26f6</code>, <code>0x009a72ee</code>, <code>0x009a7330</code>, <code>0x009a2b1a</code>, <code>0x009fad92</code>) across 176 B of disjoint Thumb-2 slices (leaving stock <code>0x0165cf50</code> and Wake-Heal's stub 100% untouched), and scales the AP reticle synchronously via 112 B cave <code>0x01655f00..0x01655f6f</code> (hook <code>0x251c754</code>).</p>
+              <p>Verified with <code>24/24</code> ARMv7-R concrete Oracle (all 5 hooks × 6 presets), <code>44/44</code> QEMU reticle cave-exec tests, and <code>288/288</code> selftest PASS.</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- ==================== MONITORING & COLOR (5) ==================== -->
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--ready">Wave 23B</span>
+            <span class="cap-card__cat">Monitoring &amp; Color</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
           </div>
-          <h3 class="cap-card__title">60 fps Hardware Scopes &amp; False Color</h3>
+          <h3 class="cap-card__title">Zero-Lag 60 fps Scopes v4 &amp; Live Auto-ETTR</h3>
           <p class="cap-card__desc">
-            Hardware-accelerated False Color, 15-stop EL Zone, IRE Spectrum, and Astro Red at 60 fps, alongside live Waveform, Vectorscope, Histogram, and RGB Parade while recording.
+            11 scope modes including zero-latency 60 fps hardware False Color, 15-stop EL Zone, IRE Spectrum, and 650 nm Astro Red, plus sub-33 ms Waveform, Vectorscope, RGB Parade, and Wave 24 Live Auto-ETTR with 1-click snap.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p>Wave 23B <code>scope_osd_c2_v1</code> v4 + <code>mlut_ram_c2_v1</code> v3. Tier A renders False Color, EL Zone, IRE Spectrum, and 650 nm Astro Red (<code>G=B=0</code>) at <code>0.0 ms</code> CPU cost through the IPSX hardware 3D LUT path (peer handshake at <code>MLUT_SCOPE_PEER_OFF=0x0600</code>) with a compact <code>352×20</code> legend, strict <code>EmbedLUT==0</code> guard so false color never bakes into video, and atomic user-LUT restore.</p>
-              <p>Tier B renders Waveform, Vectorscope, Histogram, and RGB Parade via direct-to-RGBA4444 ARM64 NEON kernels using ephemeral <code>61,440 B</code> DMM buffers (<code>30→2</code> pixel DMAs) with 0 px REC-timer overlap (<code>548+242</code> scope tests, <code>136,233/136,233</code> MLUT checks).</p>
+              <p><code>scope_osd_c2_v1</code> v4 + <code>mlut_ram_c2_v1</code> v3: Tier A runs False Color, EL Zone, IRE Spectrum, and Astro Red (<code>G=B=0</code>) at <code>0.0 ms</code> CPU cost through the IPSX hardware 3D LUT path (<code>EmbedLUT==0</code> guard so false color never bakes into video). Tier B renders Waveform, Vectorscope, Histogram, and RGB Parade in single-pass ARM64 NEON (<code>1.91×–3.47×</code> speedup, 0 px REC-timer overlap).</p>
+              <p>Wave 24 adds Zero-DMA HW Luma Histogram ETTR headroom (<code>0x0287d17c → 0x07e8a3c0</code>, <code>0.1 EV</code> across S-Log3/709/HLG, HUD <code>ETTR +1.7EV</code> / <code>CLIP</code> badge) + Standby-only clamped <code>[-9..+9]</code> 1-click Auto-ETTR Snap (<code>551/551</code> + <code>254/254</code> QEMU PASS).</p>
             </div>
           </details>
         </article>
 
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Monitoring &amp; Color</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
           </div>
-          <h3 class="cap-card__title">Automated A↔B Focus Pulls &amp; 1:1 Punch-In</h3>
+          <h3 class="cap-card__title">Hardware 3D MLUTs, 16-Slot USB .cube Pool &amp; Stock LUTs</h3>
           <p class="cap-card__desc">
-            Store focus marks A and B for eased electronic focus pulls (0.5 s to 4.0 s) with a live distance readout in meters. Turn the focus ring at any point for manual override.
+            Five instant zero-USB hardware 3D monitor LUTs, a 16-slot volatile RAM pool for custom 17³ or 33³ <code>.cube</code> LUTs pushed over USB with zero flash wear, plus stock-compatible SD False Color LUTs.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>focus_rack_c2_v1</code> drives closed-loop E-mount stepping over native lens IPC (<code>PID 0x414D / 0x4175</code>) with 5 cubic-eased durations, 1:1 standby magnification, and immediate manual-ring abort.</p>
-              <p>Wave 23A adds live physical distance readouts (<code>A:1.2M ━━━●━━ B:3.8M</code>) placed cleanly above Sony's bottom exposure bar with 0 px scope collision.</p>
+              <p><code>mlut_ram_c2_v1</code> compiles 5 procedural <code>20³</code> IPSX hardware 3D MLUTs (EL Zone S-Log3, ARRI False Color, Kodak 2383 D65, Clean Cine 709, Tri-X B&amp;W) plus 16 volatile <code>mmap</code> slots fed via <code>tools/push_mlut_cube.py</code> and Studio Hub's drag-and-drop pusher (<code>48,128 B</code> IPSX tables, 0 <code>/usr/data/lut</code> flash writes, <code>136,233/136,233</code> checks).</p>
+              <p>Also ships zero-patch <code>33³</code> S-Log3 and Rec.709 False Color <code>.cube</code> files in <code>luts/</code> for unmodified stock firmware.</p>
             </div>
           </details>
         </article>
 
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Monitoring &amp; Color</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
           </div>
-          <h3 class="cap-card__title">Frame Guides, 23 Grids &amp; Anamorphic De-Squeeze</h3>
+          <h3 class="cap-card__title">Rear LCD D65 Color Calibration (EVF Stock)</h3>
           <p class="cap-card__desc">
-            Simultaneous dual-aspect framing with edge mattes, 23 composition grids, and 1.33×–2.0× anamorphic de-squeeze across EVF, rear LCD, and HDMI output.
+            Corrects the rear monitor's factory lifted shadows and cool gray tint with balanced D65 Studio and Warm Cinema gamma curves while leaving the OLED EVF 100% factory calibrated.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>frame_guides_c2_v1</code> v3 (Wave 23B fixes vertical anamorphic ratio scaling, adds 4:3 PAL viewports and 100% solid blackout mattes; <code>5,428/5,428</code> tests) + <code>evffill_c2_v1</code> / <code>dsqmenu_c2_v2</code> (11 de-squeeze options across OLED EVF <code>1024×768</code>, LCD, and HDMI while preserving native AF tracking boxes).</p>
-              <p>Also unlocks full-gate 45/45 Focus Map (<code>focusmap_og_c2_v1</code>) and Open Gate Shooting Markers (<code>markers_og_c2_v1</code>) without touching paid commercial custom grid lines.</p>
+              <p><code>lcd_d65_cal_c2_v1</code> (L36/37/38, <code>0 B</code> RX cave, 0 NVRAM): snapshots and updates only Sony's physically disjoint Rear LCD 49-knot 11-bit LUT slots (<code>panel_idx=0</code>: <code>0x0226a420..0x022728da</code>, <code>8,096 B</code>) correcting the measured <code>+43.8%</code> shadow lift and <code>-4.2%</code> 75% green dip. The OLED EVF table (<code>0x0227ad94..0x0228324e</code>) is 0 bytes touched.</p>
+              <p>Restores bit-exact factory LUTs on <code>Off</code> and L38 Put-Back. Verified with <code>6,319/6,319</code> Host + WSL2 QEMU AArch64 checks and <code>108/108</code> selftest PASS.</p>
             </div>
           </details>
         </article>
 
         <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Monitoring &amp; Focus</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Monitoring &amp; Color</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
           </div>
-          <h3 class="cap-card__title">Cinema Lab Menu, Big6 &amp; Pro HUD</h3>
+          <h3 class="cap-card__title">Frame Guides, 6 Mattes, 23 Grids &amp; Anamorphic De-Squeeze</h3>
           <p class="cap-card__desc">
-            All modules live inside a single <strong>Cinema Lab</strong> menu tab alongside the FX3-style Big6 screen, optional Depth-of-Field focus tape, and third-party battery percentage.
+            12 dual-aspect framing guides, 6 edge mattes (including solid 100% blackout for 1:1, 65:24, and 2.40:1), 23 composition grids, full-gate Sony markers &amp; free grids 1–4, plus 11 anamorphic de-squeeze choices across EVF, LCD, and HDMI.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>cinema_lab_c2_v1</code> organizes 16 cleanly titled menu leaves (Wave 23B assigns 16/16 unique LZ4K icons including Sony's <code>0x02001d05</code> Metering reticle for Scopes), paired with <code>big6_home_c2_v2</code>, <code>main_control_c2_v2</code>, and <code>battery_ui_c2_v1</code>.</p>
-              <p>Wave 23A adds the lock-free 4-slot CAS <code>UXMB</code> v1 toast bus, 64-glyph cinema font, and Pure-Stock 0-px default Cinema HUD validated across <code>301/301</code> LCD/EVF safe-zone checks.</p>
+              <p><code>frame_guides_c2_v1</code> v3 (dual cinema/social guides, <code>FG_MATTE_100</code> solid blackout, vertical anamorphic pillarbox, 23 fixed-point Composition Grids; <code>5,428/5,428</code> tests) + <code>markers_og_c2_v1</code> (full-gate Sony Aspect Markers, Safety Zone, Guideframe, REC border &amp; free Grid Lines 1..4 without touching paid commercial custom grids).</p>
+              <p><code>evffill_c2_v1</code> + <code>dsqmenu_c2_v2</code> provide 11 de-squeeze ratios (<code>1.33×..2.0×</code> + vertical) across OLED EVF, rear LCD, HDMI, and playback while keeping AF tracking boxes accurate.</p>
             </div>
           </details>
         </article>
 
-        <!-- FILM LOOKS & STILLS -->
-        <article class="cap-card" data-cat="looks">
+        <article class="cap-card" data-cat="monitoring">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film &amp; Stills</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Monitoring &amp; Color</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
           </div>
-          <h3 class="cap-card__title">12 Film Rolls, 9 Recipes &amp; .cube LUTs</h3>
+          <h3 class="cap-card__title">Digital TC Slate, Sync Beep, JSON Sidecar &amp; Proxy-OFF Guard</h3>
           <p class="cap-card__desc">
-            Twelve photochemical color profiles matching identically across Photo and Video, nine one-tap recipes, and 16 volatile RAM slots for custom <code>.cube</code> LUTs over USB.
+            Full-screen optical clapboard with live SMPTE timecode, synchronized hardware speaker beep, and automatic on-set JSON sidecars, plus a live on-camera Proxy-OFF warning before high-FPS recording.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>film_rolls_c2_v1</code> swaps 14 verified CP color tables in volatile RAM with <code>1.00×</code> Photo==Movie parity and <code>0.00</code> neutral gray drift (min <code>5.72 dE2000</code>, 0 permanent storage writes). <code>film_recipes_c2_v1</code> coordinates Roll + WB Shift + Stills FX atomically.</p>
-              <p><code>mlut_ram_c2_v1</code> includes 5 instant built-in 20³ hardware 3D LUTs plus a 16-slot volatile 33³ <code>.cube</code> RAM pool via <code>push_mlut_cube.py</code> (zero flash wear).</p>
+              <p><code>digital_slate_c2_v1</code> (L36/37/38, <code>0 B</code> RX cave, donor <code>0x05AE6598</code> <code>didx=0x0A7</code>, 0 <code>M4ROOT</code>/<code>DATABASE.BIN</code> touches): reads live SMPTE TC (<code>0x7eec278</code>) + Clip ID (<code>0x7f02768</code>), fires a 1-call HW speaker beep (<code>0x034c7d98</code>) paired with a 1-frame optical clapboard, and logs detached JSON sidecars to <code>/mnt/sd/PRIVATE/CINEMALAB/&lt;CLIP&gt;_SLATE.JSON</code> (<code>82/82</code> QEMU PASS).</p>
+              <p><code>xpan_stills_c2_v1</code> watches Proxy Recording status (<code>0x02860dc8 → 0x07e65c38</code>) in high-FPS/FF60 modes, issuing a priority warning toast and <code>PRX!</code> HUD pill if Proxy Recording was left on (<code>70,628/70,628</code> QEMU PASS).</p>
             </div>
           </details>
         </article>
 
-        <article class="cap-card" data-cat="looks">
+        <!-- ==================== STILLS, FILM & SAFETY (5) ==================== -->
+        <article class="cap-card" data-cat="stills">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film &amp; Stills</span>
-            <span class="status-pill status-pill--proven">Proven</span>
+            <span class="cap-card__cat">Stills, Film &amp; Safety</span>
+            <span class="status-pill status-pill--proven">Proven + Wave 24</span>
           </div>
-          <h3 class="cap-card__title">XPAN Stills, Double Exposure &amp; 35mm Grain</h3>
+          <h3 class="cap-card__title">12 Photochemical Film Rolls &amp; 9 Atomic Recipes (800T 3200K)</h3>
           <p class="cap-card__desc">
-            In-camera 65:24 XPAN and 2.35:1 panoramic JPEGs, 33 MP double exposure, and sub-second 35mm silver grain with highlight halation.
+            Twelve calibrated Fuji, Kodak, and Ricoh color profiles matching identically across Photo and Movie, plus nine one-tap atomic recipes including Wave 24 CineStill 800T with automatic 3200K Tungsten white balance.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>xpan_cp_c2_v1</code> + <code>xpan_stills_c2_v1</code> produce real cropped <code>7008×2592</code> (65:24) and <code>7008×2976</code> (2.35:1) JPEGs. <code>stills_fx_c2_v1</code> runs Direct-DCT 35mm grain (~0.75 s, 0 IDCT/FDCT) and highlight-only NEON halation (~1.1 s) within a 48 MB RAM cap.</p>
-              <p>Wave 23's <code>live_halation_neon.c</code> (494 ARM64 NEON insns, <code>4.89 ms</code> QEMU, 0 HUD interference) pairs with decoupled CP luma NR bypass + Imola2 grain tuning (<code>HevcSaoMode=0</code>, <code>Dbf=-6</code>).</p>
+              <p><code>film_rolls_c2_v1</code> swaps 14 verified CP color tables in volatile RAM with <code>1.00×</code> Photo==Movie parity and <code>0.00</code> neutral gray drift (<code>W23-P1</code> fixed for full compatibility with <code>fx3_pack_c2_v3</code>). <code>film_recipes_c2_v1</code> coordinates Film Roll + WB Shift + Stills FX atomically.</p>
+              <p>Wave 24 upgrades Recipe #3 (CineStill 800T) to set volatile Tungsten WB <code>3200K</code> (Color Temp mode 11 → Cetus <code>0x0d</code> via <code>0x34cce88</code>) and restore prior WB cleanly on switch or <code>Off</code> (<code>504/504</code> Host + QEMU PASS).</p>
             </div>
           </details>
         </article>
 
-        <article class="cap-card" data-cat="looks">
+        <article class="cap-card" data-cat="stills">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Film &amp; Stills</span>
-            <span class="status-pill status-pill--ready">Beta</span>
+            <span class="cap-card__cat">Stills, Film &amp; Safety</span>
+            <span class="status-pill status-pill--proven">Proven + Wave 24</span>
           </div>
-          <h3 class="cap-card__title">RAM-Only Pixel Shift (4-Shot &amp; 16-Shot)</h3>
+          <h3 class="cap-card__title">XPAN Stills, 33 MP Double Exposure &amp; Composable 35mm Grain</h3>
           <p class="cap-card__desc">
-            Native tripod Pixel Shift for full-RGB color or high-resolution stills across 18 interval speeds, isolated so permanent camera settings are never altered.
+            Real cropped 65:24, 2.35:1, 2.40:1, and 1:1 panoramic JPEGs, 33 MP in-camera double exposure, and sub-second Direct-DCT 35mm grain with Wave 24 per-stock strength (0–9) and optional side-by-side clean backup.
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical details</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>pixel_shift_c2_v1</code> activates Sony's live stock CP <code>TRINITY</code> engine (<code>PID 0x40ee</code>, <code>cap_mode=0x17</code>, <code>MID 0x130</code> IBIS sensor stepping) while intercepting and neutralizing all 5 Backup NVRAM keys across <code>10/10</code> hash maps and <code>20/20</code> RB-trees (fail-closed Zero-NVRAM protection).</p>
+              <p><code>xpan_cp_c2_v1</code> + <code>xpan_stills_c2_v1</code> produce real cropped panoramic JPEGs. <code>stills_fx_c2_v1</code> runs Direct-DCT 35mm grain (~0.75 s) and highlight-only NEON halation (~1.1 s) within a 48 MB RAM cap.</p>
+              <p>Wave 24 adds composable Per-Stock Grain (<code>Off, 1..9</code>, Row 9) and Side-by-Side Clean Copy (Row 10, saving bit-exact clean originals to <code>/DCIM/101CLEAN/</code> while calling <code>mpr::RecordStill @ 0x0eb260</code> strictly once; <code>11/11</code> QEMU suites PASS).</p>
             </div>
           </details>
         </article>
 
-        <!-- WORKFLOW -->
-        <article class="cap-card" data-cat="workflow">
+        <article class="cap-card" data-cat="stills">
           <div class="cap-card__top">
-            <span class="cap-card__cat">Workflow</span>
-            <span class="status-pill status-pill--ready">Beta</span>
+            <span class="cap-card__cat">Stills, Film &amp; Safety</span>
+            <span class="status-pill status-pill--ready">Wave 24 · Verified</span>
           </div>
-          <h3 class="cap-card__title">Suspend-to-RAM Wake-Heal</h3>
+          <h3 class="cap-card__title">Zero-NVRAM Pixel Shift (4/16-Shot) &amp; Native Pre-Capture</h3>
           <p class="cap-card__desc">
-            Optional persistence across sleep and power switches with zero bytes written to flash. Remove the battery for 10 seconds at any time to restore stock firmware.
+            Native tripod 4-shot and 16-shot Pixel Shift with permanent-storage isolation, joined in Wave 24 by reclaimed native Pre-Capture (0.3 s, 0.5 s, or 1.0 s buffer triggered on half-shutter or AF-ON).
           </p>
           <details class="hood">
-            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Wake-Heal &amp; Wave 23 Roadmap</span></summary>
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
             <div class="hood__body">
-              <p><code>cp_wake_heal[_pal]_c2_v1</code> stores a compressed LZSS copy of all 7 active CP modules inside volatile AP RAM, detects Suspend-to-RAM wake events, restores CP RAM, and flushes the CP instruction cache cleanly (<code>1,924</code> NTSC / <code>1,594</code> PAL host checks, 0 NAND writes).</p>
+              <p><code>pixel_shift_c2_v1</code> activates Sony's live stock <code>TRINITY</code> engine (<code>PID 0x40ee</code>, <code>MID 0x130</code>, 18 interval speeds) while neutralizing all 5 Backup NVRAM keys across <code>10/10</code> hash maps and <code>20/20</code> RB-trees.</p>
+              <p>Wave 24 <code>precap_timeshift_c2_v1</code> (<code>0 B</code> RX cave, 0 NVRAM, donor <code>0x05ab8a90</code>) drives Sony's live 500-node CP <code>TimeshiftQueueController</code> directly via coherent DMA (<code>[0x01a53495] = 0x11/0x21</code> S1/AF-ON, <code>[0x01a53497] = 30/50/100</code> → 300/500/1000 ms; <code>35/35</code> QEMU + <code>3/3</code> ARMv7-R Oracle PASS).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="stills">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Stills, Film &amp; Safety</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
+          </div>
+          <h3 class="cap-card__title">Suspend-to-RAM Wake-Heal (911 ms, Zero Flash Writes)</h3>
+          <p class="cap-card__desc">
+            Hardware-proven volatile RAM recovery keeps active modules alive across sleep and power switches in under a second with zero bytes written to flash. Pull the battery for 10 seconds anytime for stock firmware.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Real-silicon proof (CT6_20261222T150639Z)</span></summary>
+            <div class="hood__body">
+              <p><strong>Promoted from Beta to Proven on Silicon in Wave 24:</strong> Verified across real unplugged Power OFF→ON Suspend-to-RAM wake on physical ILCE-7CM2 Ver. 2.01 hardware (<code>CT6_20261222T150639Z</code>): <code>last_heal_ms = 911 ms</code>, <code>l16_spans_wrote = 92/92</code>, <code>dmm_used = 1</code> (CP-side <code>SenSlave WR</code> staging at <code>0x36900000</code>), <code>icache_after = 11</code>, <code>icache_fn_rb = 0x00bef5c3</code>, <code>dmm_success = 1</code>, <code>heal_fail_cnt = 0</code>, <code>last_err = 0</code>.</p>
+              <p><code>cp_wake_heal[_pal]_c2_v1</code> packs all 7 active CP modules via LZSS in volatile AP RAM (<code>1,924/1,924</code> NTSC &amp; <code>1,594/1,594</code> PAL host checks, 0 NAND writes).</p>
               <img src="assets/renders/wake_heal_restored.png" alt="Rendered camera screen displaying Wake-Heal CP Restored OK confirmation toast" width="640" height="480" style="border-radius:10px;border:1px solid var(--ring);margin-top:4px;">
-              <p><span class="status-pill status-pill--research" style="margin-right:6px;">In Research</span> Next on the Wave 23 roadmap: Pre-Capture (live 500-node <code>TimeshiftQueueController</code>), EVF <code>Auto:1 / Auto:2</code> anti-chest debounce, Spot XS/XL AF, Hyperfocal Servo Lock, Auto-ETTR, and Digital TC Slate.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="stills">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Stills, Film &amp; Safety</span>
+            <span class="status-pill status-pill--proven">Proven on Silicon</span>
+          </div>
+          <h3 class="cap-card__title">Cross-Platform Apps &amp; Automated AArch64 Visual CI</h3>
+          <p class="cap-card__desc">
+            Calm 4-view Studio Hub (Windows, macOS, Linux), lightweight desktop loader, unrooted Android USB-C OTG app, $15 Wi-Fi USB Bridge, iOS companion, and automated AArch64 menu and visual regression CI.
+          </p>
+          <details class="hood">
+            <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Under the hood</span></summary>
+            <div class="hood__body">
+              <p>Zero-dependency <strong>Cinema Lab Studio Hub</strong> (<code>apps/studio_hub/</code>) binds loopback-only (<code>127.0.0.1</code>) with per-session CSRF token, live USB polling, SSE logs, 640×480 screen capture, and drag-and-drop <code>.cube</code> MLUT pushing. Companion clients cover <code>apps/desktop/</code>, <code>apps/android/</code> (unrooted USB-C OTG Kotlin), <code>apps/bridge/</code> ($15 Pi Zero 2 W), and <code>apps/ios-companion/</code>.</p>
+              <p>Every release passes WSL2 <code>qemu-aarch64-static</code> Layer-1 firmware smoke, menu-walker validation, 640×480 OffBitmap overlap inspection, and reverse Put-Back (<code>cp_diff = 0 B</code>).</p>
             </div>
           </details>
         </article>
@@ -448,13 +593,13 @@
         </article>
 
         <article class="gallery-card">
-          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/pixel_shift_safe.png" data-lightbox-title="RAM-Only Pixel Shift Multi Shooting" data-lightbox-caption="Native 4-Shot and 16-Shot Pixel Shift in Stills mode with active confirmation that permanent storage remains untouched.">
-            <img class="gallery-card__img" src="assets/renders/pixel_shift_safe.png" alt="Rendered stills camera screen showing Pixel Shift 4-Shot safe confirmation toast" width="640" height="480" loading="lazy">
+          <button type="button" class="gallery-card__trigger" data-lightbox-src="assets/renders/wake_heal_restored.png" data-lightbox-title="Proven Suspend-to-RAM Wake-Heal (911 ms)" data-lightbox-caption="Silicon-proven volatile RAM recovery confirms all active coprocessor spans restored cleanly after sleep with zero flash writes.">
+            <img class="gallery-card__img" src="assets/renders/wake_heal_restored.png" alt="Rendered camera screen displaying Wake-Heal CP Restored OK confirmation toast" width="640" height="480" loading="lazy">
             <span class="gallery-card__zoom">Inspect ↗</span>
           </button>
           <div class="gallery-card__body">
-            <h3 class="gallery-card__title">RAM-Only Pixel Shift</h3>
-            <p class="gallery-card__caption">Native 4-Shot and 16-Shot Pixel Shift in Stills mode with permanent-storage isolation.</p>
+            <h3 class="gallery-card__title">Proven Wake-Heal Restore</h3>
+            <p class="gallery-card__caption">Sub-second (911 ms) volatile RAM recovery after power-switch wake with zero flash writes.</p>
           </div>
         </article>
 
@@ -499,7 +644,7 @@
         <li class="step-card">
           <span class="step-card__num">02</span>
           <h3 class="step-card__title">Choose a preset</h3>
-          <p class="step-card__desc">Open <strong>Studio Hub</strong>, select Cinema Flagship, Proven Baseline, or Menus Only, toggle optional Wake-Heal, and click Apply.</p>
+          <p class="step-card__desc">Open <strong>Studio Hub</strong>, select Cinema Flagship, Proven Baseline, or Menus Only, toggle Proven Wake-Heal, and click Apply.</p>
         </li>
         <li class="step-card">
           <span class="step-card__num">03</span>
@@ -512,10 +657,10 @@
       <div class="panel">
         <div class="panel__head">
           <div>
-            <h3 class="panel__title">Configure Studio Hub</h3>
-            <p class="panel__sub">Preview presets, regional standard, and individual modules.</p>
+            <h3 class="panel__title">Configure Studio Hub (v24.0)</h3>
+            <p class="panel__sub">Preview presets, regional standard, and Wave 24 modules.</p>
           </div>
-          <span class="status-pill status-pill--proven">Volatile RAM</span>
+          <span class="status-pill status-pill--proven">Volatile RAM · Proven Wake-Heal</span>
         </div>
 
         <div class="config-group">
@@ -539,8 +684,8 @@
           <div class="toggle-grid">
             <label class="toggle-card toggle-card--featured">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Suspend-to-RAM Wake-Heal (No Battery Pull)</span>
-                <span class="toggle-card__sub" id="wake-heal-note">Active: restores modules automatically after sleep and power switches with zero flash writes.</span>
+                <span class="toggle-card__title">Suspend-to-RAM Wake-Heal · Proven (911 ms)</span>
+                <span class="toggle-card__sub" id="wake-heal-note">Active: hardware-proven recovery restores modules automatically after sleep and power switches with zero flash writes.</span>
               </span>
               <input type="checkbox" id="opt-wake-heal" checked>
             </label>
@@ -555,48 +700,48 @@
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">RAM-Only Pixel Shift (4-Shot &amp; 16-Shot)</span>
-                <span class="toggle-card__sub">Multi-shot tripod stills with permanent settings protection.</span>
-              </span>
-              <input type="checkbox" id="opt-pixel-shift" checked>
-            </label>
-
-            <label class="toggle-card">
-              <span class="toggle-card__text">
-                <span class="toggle-card__title">60 fps Scopes &amp; False Color</span>
-                <span class="toggle-card__sub">False Color, EL Zone, Waveform, Vectorscope, RGB Parade, and Astro Red.</span>
+                <span class="toggle-card__title">60 fps Scopes, Auto-ETTR &amp; Hyperfocal Lock</span>
+                <span class="toggle-card__sub">EL Zone, False Color, Waveform, Live Auto-ETTR snap, and Hyperfocal DoF bar.</span>
               </span>
               <input type="checkbox" id="opt-scopes" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">Custom .cube LUTs (16 RAM Slots)</span>
-                <span class="toggle-card__sub">Five built-in monitor LUTs plus USB loading for custom .cube files.</span>
+                <span class="toggle-card__title">Digital TC Slate, LCD D65 Cal &amp; SD Unlock</span>
+                <span class="toggle-card__sub">Optical clapboard + JSON sidecar, D65 rear LCD LUT, and smart V30+ SD unlock.</span>
+              </span>
+              <input type="checkbox" id="opt-w24-tools" checked>
+            </label>
+
+            <label class="toggle-card">
+              <span class="toggle-card__text">
+                <span class="toggle-card__title">Pre-Capture &amp; EVF Auto:1/2 Debounce</span>
+                <span class="toggle-card__sub">Native 0.3s–1.0s Pre-Capture plus LCD-open EVF lock and 500 ms chest debounce.</span>
+              </span>
+              <input type="checkbox" id="opt-w24-reclaim" checked>
+            </label>
+
+            <label class="toggle-card">
+              <span class="toggle-card__text">
+                <span class="toggle-card__title">Custom .cube LUTs &amp; Film Rolls (800T 3200K)</span>
+                <span class="toggle-card__sub">16 volatile .cube RAM slots, 12 Film Rolls, and 9 atomic Film Recipes.</span>
               </span>
               <input type="checkbox" id="opt-mlut" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">12 Film Rolls &amp; 9 Recipes</span>
-                <span class="toggle-card__sub">Photochemical profiles matching across Photo and Video.</span>
-              </span>
-              <input type="checkbox" id="opt-film" checked>
-            </label>
-
-            <label class="toggle-card">
-              <span class="toggle-card__text">
-                <span class="toggle-card__title">Anamorphic De-Squeeze (1.33×–2.0×)</span>
-                <span class="toggle-card__sub">Unsqueezed monitoring across EVF, rear LCD, HDMI, and playback.</span>
+                <span class="toggle-card__title">Anamorphic De-Squeeze &amp; 23 Grids</span>
+                <span class="toggle-card__sub">1.33×–2.0× EVF/LCD/HDMI de-squeeze, 12 frame guides, 6 mattes, and 23 grids.</span>
               </span>
               <input type="checkbox" id="opt-dsq" checked>
             </label>
 
             <label class="toggle-card">
               <span class="toggle-card__text">
-                <span class="toggle-card__title">XPAN, Double Exposure &amp; 35mm FX</span>
-                <span class="toggle-card__sub">65:24 XPAN JPEGs, 33 MP double exposure, and sub-second film grain.</span>
+                <span class="toggle-card__title">Pixel Shift, XPAN &amp; Composable 35mm FX</span>
+                <span class="toggle-card__sub">Zero-NVRAM 4/16-shot Pixel Shift, 65:24 XPAN, grain 0–9, and clean copy.</span>
               </span>
               <input type="checkbox" id="opt-stills" checked>
             </label>
@@ -606,11 +751,11 @@
         <!-- Clean Summary Bar -->
         <div class="hub-summary">
           <div class="hub-summary__info">
-            <span class="hub-summary__title" id="hub-summary-title">Cinema Flagship · 8 modules selected</span>
-            <span class="hub-summary__meta" id="hub-summary-meta">NTSC (24p / 60p) · Wake-Heal ON · Volatile RAM Only</span>
+            <span class="hub-summary__title" id="hub-summary-title">Cinema Flagship · 8 groups selected</span>
+            <span class="hub-summary__meta" id="hub-summary-meta">NTSC (24p / 60p) · Wake-Heal Proven ON · Volatile RAM Only</span>
           </div>
           <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-            <span>Download Studio Hub (v23.1)</span>
+            <span>Download Studio Hub (v24.0)</span>
             <span aria-hidden="true">↗</span>
           </a>
         </div>
@@ -677,7 +822,7 @@
           <li class="checklist__item">
             <input type="checkbox" id="chk-1" class="sr-only" data-check="1">
             <label for="chk-1" class="checklist__check" aria-hidden="true">2</label>
-            <label for="chk-1" class="checklist__label">Download <strong>Project a7C II v23.1</strong> from GitHub Releases and unpack all modules offline on your computer.</label>
+            <label for="chk-1" class="checklist__label">Download <strong>Project a7C II v24.0</strong> from GitHub Releases and unpack all modules offline on your computer.</label>
           </li>
           <li class="checklist__item">
             <input type="checkbox" id="chk-2" class="sr-only" data-check="2">
@@ -723,7 +868,7 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>All Cinema Lab Upgrades</strong><br><span class="mono">Open Gate · FF 60p · Scopes · MLUT · Film Rolls · Pixel Shift · XPAN · Wake-Heal</span></td>
+                    <td><strong>All Cinema Lab Upgrades</strong><br><span class="mono">Open Gate · FF 60p · Scopes · MLUT · LCD D65 · Pre-Capture · EVF Debounce · Slate · Pixel Shift · Wake-Heal</span></td>
                     <td><span class="status-pill status-pill--proven">No (RAM-Only)</span></td>
                     <td>Clears cleanly to 100% stock Sony Ver. 2.01 on every battery pull. Zero NAND flash writes; Pixel Shift neutralizes 10/10 Backup maps and 20/20 RB-trees.</td>
                   </tr>
@@ -749,7 +894,7 @@
         <div class="callout__content">
           <h3>Before You Shoot — Set Movie → Proxy Recording = Off for High-FPS Modes</h3>
           <p>
-            Before switching to experimental high-FPS or 120p CinemaScope modes (and when shooting Full-Frame 4K 60p 3:2 Open Gate), set <strong>Movie → Image Quality/Rec → Proxy Settings → Proxy Recording = Off</strong>. Leaving Proxy Recording active opens a simultaneous second encoder channel that conflicts at high frame rates. Re-enable Proxy Recording only when you need in-camera proxy playback for 5.7K or 6.9K Open Gate clips.
+            Before switching to high-FPS silicon lab modes (120p CinemaScope, 1080p 3:2 HFR, Gate 3 PAL 50p) or shooting Full-Frame 4K 60p 3:2 Open Gate, set <strong>Movie → Image Quality/Rec → Proxy Settings → Proxy Recording = Off</strong>. Wave 24 also displays a live on-camera <strong>PRX!</strong> warning if Proxy Recording is accidentally left enabled. Re-enable Proxy Recording only when you want in-camera proxy playback for 5.7K or 6.9K Open Gate clips.
           </p>
         </div>
       </div>
@@ -817,14 +962,14 @@
             <span class="cap-card__cat">Policy &amp; Timing</span>
             <span class="status-pill status-pill--limit">Excluded</span>
           </div>
-          <h3 class="limit-card__title">No Paid Commercial Licenses or 4K 120p</h3>
+          <h3 class="limit-card__title">No Paid Commercial Licenses or 120p 3:2 NTSC</h3>
           <p class="limit-card__desc">
-            Paid Sony upgrade licenses—Custom Grid Lines, paid 4K 120p, C2PA signatures, and Volume Photography—are strictly excluded. Sensor timing also floors full-height Open Gate below 120 fps.
+            Paid Sony upgrade licenses—Custom Grid Lines, paid 4K 120p, C2PA signatures, and Volume Photography—are strictly excluded. Sensor timing also floors 1080p 3:2 Open Gate at 117.4 fps (below 119.88p NTSC).
           </p>
           <details class="hood">
             <summary class="hood__summary"><span class="hood__chev" aria-hidden="true">▸</span><span>Technical proof</span></summary>
             <div class="hood__body">
-              <p>Every build passes automated zero-paid-license policy scans. Physically, IMX710's 72 MHz clock floors 11-bit 3×3 1080p 3:2 readout at <code>HMAX=356</code> → <code>8.515 ms</code> (<code>117.4 fps</code> max &lt; <code>8.342 ms</code> required for 119.88p NTSC).</p>
+              <p>Every build passes automated zero-paid-license policy scans. Physically, IMX710's 72 MHz clock floors 11-bit 3×3 1080p 3:2 readout at <code>HMAX=356</code> → <code>8.515 ms</code> (<code>117.4 fps</code> max &lt; <code>8.342 ms</code> required for 119.88p NTSC), while 50p/59.94p/100p PAL fit with positive margin and ship in Wave 24.</p>
             </div>
           </details>
         </article>
@@ -902,7 +1047,7 @@
                   <text x="58" y="80" fill="#f09c63" font-family="ui-monospace, monospace" font-size="10" font-weight="700">CPU 1 · AARCH64 LINUX</text>
                   <text x="58" y="102" fill="#ffffff" font-family="system-ui, sans-serif" font-size="16" font-weight="700">AP · Cortex-A53</text>
                   <text x="58" y="124" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">appFw.so · libmpr.so · libObj.so · libsencore.so</text>
-                  <text x="58" y="144" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">Cinema Lab · 60fps Scopes v4 · MLUT · Wake-Heal</text>
+                  <text x="58" y="144" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">Cinema Lab · Scopes/ETTR · LCD D65 · Slate · Wake-Heal</text>
                   <text x="58" y="166" fill="#929aa7" font-family="ui-monospace, monospace" font-size="10">L37 mmap PIC · ≤65,520 B · 0 LSE · 0 ADRP</text>
                 </g>
 
@@ -911,7 +1056,7 @@
                   <text x="462" y="80" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="10" font-weight="700">CPU 2 · ARMV7-R RTOS</text>
                   <text x="462" y="102" fill="#ffffff" font-family="system-ui, sans-serif" font-size="16" font-weight="700">CP · Cortex-R5 BIONZ XR</text>
                   <text x="462" y="124" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">cpapp-b.bin (Base 0x00108000)</text>
-                  <text x="462" y="144" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">SLVS-EC · Dual-Core LRC · Cine EI · TRINITY</text>
+                  <text x="462" y="144" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">SLVS-EC · LRC · Timeshift · Spot AF · TRINITY</text>
                   <text x="462" y="166" fill="#929aa7" font-family="ui-monospace, monospace" font-size="10">BOOT RAM 0x115780..0x117000 · Oracle A–P</text>
                 </g>
 
@@ -920,7 +1065,7 @@
                   <text x="58" y="244" fill="#e0b05c" font-family="ui-monospace, monospace" font-size="10" font-weight="700">CPU 3 · CODEC DSP (MIPS32 / A64)</text>
                   <text x="58" y="266" fill="#ffffff" font-family="system-ui, sans-serif" font-size="16" font-weight="700">Imola2 · av-cam.bin</text>
                   <text x="58" y="288" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">2CORE_ESRAM_SPEED · HEVC/AVC L6.0</text>
-                  <text x="58" y="308" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">4K/5.7K/6.9K OG · Pro Bitrate · 90-Vsync PB</text>
+                  <text x="58" y="308" fill="#c2c8d1" font-family="system-ui, sans-serif" font-size="11.5">4K/5.7K/6.9K OG · 1080p HFR · Gate 3 PAL</text>
                   <text x="58" y="330" fill="#929aa7" font-family="ui-monospace, monospace" font-size="10">VIPT Cache-Safe · 994.33 MP/s 2-Core Cap</text>
                 </g>
 
@@ -936,7 +1081,7 @@
                 <line x1="378" y1="106" x2="440" y2="106" stroke="#38bdf8" stroke-width="1.8" marker-start="url(#arw-c)" marker-end="url(#arw-c)"/>
                 <text x="410" y="97" text-anchor="middle" fill="#38bdf8" font-family="ui-monospace, monospace" font-size="9">IPC / DMA</text>
                 <line x1="378" y1="142" x2="440" y2="142" stroke="#34d399" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arw-g)"/>
-                <text x="410" y="158" text-anchor="middle" fill="#34d399" font-family="ui-monospace, monospace" font-size="8.5">Wake-Heal</text>
+                <text x="410" y="158" text-anchor="middle" fill="#34d399" font-family="ui-monospace, monospace" font-size="8.5">Wake-Heal (911ms)</text>
                 <line x1="208" y1="186" x2="208" y2="216" stroke="#d97a3f" stroke-width="1.8" marker-start="url(#arw-a)" marker-end="url(#arw-a)"/>
                 <text x="220" y="206" fill="#f09c63" font-family="ui-monospace, monospace" font-size="9">libmpr MP4 / 0x459f10</text>
                 <line x1="612" y1="218" x2="612" y2="188" stroke="#34d399" stroke-width="1.8" marker-end="url(#arw-g)"/>
@@ -953,12 +1098,12 @@
               </div>
               <h3 class="cpu-inspector__title" id="cpu-title">AP — Cortex-A53 Linux Application Processor</h3>
               <p class="cpu-inspector__summary" id="cpu-summary">
-                Hosts the Sony menu UI, media muxer, display compositor, and all 16 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.
+                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–24 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.
               </p>
               <ul class="cpu-inspector__bullets" id="cpu-bullets">
-                <li><strong>Cinema Lab Hub &amp; UX:</strong> Dedicated top-level menu tab (16 unique icons in Wave 23B), Shutter Angle v22, Big6 Home v2, Main Control v2, and lock-free UXMB v1 toast bus.</li>
-                <li><strong>Zero-Lag 60fps Scopes v4:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 ARM64 NEON Waveform, Vectorscope &amp; RGB Parade.</li>
-                <li><strong>Coherent Bridge &amp; Safety:</strong> D-cache coherent per-clip aspect bridge (0x459f10), fail-closed Zero-NVRAM Pixel Shift guard (10/10 maps + 20/20 RB-trees), and optional Wave 21 CP Wake-Heal pool.</li>
+                <li><strong>Cinema Lab Hub &amp; Wave 24 UX:</strong> Dedicated top-level menu tab, Shutter Angle v22, Big6 Home v2, Digital TC Slate, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.</li>
+                <li><strong>Zero-Lag 60fps Scopes v4 + Auto-ETTR:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.</li>
+                <li><strong>Silicon-Proven Wake-Heal &amp; Safety:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms, 92/92 spans, dmm_success=1), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard.</li>
               </ul>
             </div>
 
@@ -980,28 +1125,28 @@
                   <span class="pyramid__layer">LAYER 1</span>
                   <div class="pyramid__body">
                     <h4>Pure-C Host Suites &amp; Concrete ARMv7-R Silicon Oracle</h4>
-                    <p>Native host suites (<code>24,550</code> Shutter, <code>70,617</code> UX/HUD, <code>136,233</code> MLUT, <code>5,428</code> Frame Guides, <code>3,518</code> Wake-Heal checks) plus <code>cp_oracle.py</code> executing real Ver. 2.01 <code>cpapp-b.bin</code> across Invariants A–P.</p>
+                    <p>Native host + QEMU AArch64 suites (<code>71,883</code> Frontier, <code>6,319</code> LCD D65, <code>504</code> Recipes, <code>24,550</code> Shutter, <code>136,233</code> MLUT, <code>3,518</code> Wake-Heal checks) plus <code>cp_oracle.py</code> executing real Ver. 2.01 <code>cpapp-b.bin</code> across Invariants A–P.</p>
                   </div>
                 </li>
                 <li class="pyramid__step">
                   <span class="pyramid__layer">LAYER 2</span>
                   <div class="pyramid__body">
                     <h4>Global Collision &amp; <code>.rela.dyn</code> ASLR Audit</h4>
-                    <p><code>audit_all_collisions.py</code> validates every suite profile (37/37 live; 122 merged headers in Wave 23B) against real Ver. 2.01 stock bytes, CP DMA spans, Backup RB-trees, and ASLR relocations with zero overlaps.</p>
+                    <p><code>audit_all_collisions.py</code> validates every Wave 1–24 profile against real Ver. 2.01 stock bytes, CP DMA spans, Backup RB-trees, Wake-Heal's <code>0x00c2ff00..3f</code> stub, and ASLR relocations with zero overlaps.</p>
                   </div>
                 </li>
                 <li class="pyramid__step">
                   <span class="pyramid__layer">LAYER 3</span>
                   <div class="pyramid__body">
                     <h4>WSL2 <code>qemu-aarch64-static</code> Menu &amp; Visual OSD CI</h4>
-                    <p>Runs real compiled AArch64 payloads against real Ver. 2.01 libraries in 41.7 s: 115/115 apply/re-apply/Put-Back (<code>cp_diff=0</code>), 110 menu transitions, and 42/42 rendered 640×480 visual overlap checks.</p>
+                    <p>Runs real compiled AArch64 payloads against real Ver. 2.01 libraries: full Apply → Re-Apply → Live Menu/Callback Walker (<code>1,425</code> leaves, <code>5,849</code> rows, <code>0</code> errors) → 640×480 visual overlap checks → Reverse Put-Back (<code>cp_diff = 0 B</code>).</p>
                   </div>
                 </li>
                 <li class="pyramid__step">
                   <span class="pyramid__layer">LAYER 4</span>
                   <div class="pyramid__body">
                     <h4>Non-Destructive Real-Silicon Telemetry</h4>
-                    <p>Read-only Level 31/36 inspection (<code>--telemetry all</code>, <code>screen_grab_c2_v1</code>) verifies live camera registers with zero RAM writes before and after bench sessions.</p>
+                    <p>Read-only Level 31/36 inspection (<code>--telemetry all</code>, <code>screen_grab_c2_v1</code>) verifies live camera registers with zero RAM writes — including real-silicon Wake-Heal proof (<code>CT6_20261222T150639Z</code>: 911 ms, 92/92 spans, 0 errors).</p>
                   </div>
                 </li>
               </ol>
@@ -1030,8 +1175,8 @@
 
             <div class="segmented" role="group" aria-label="Filter silicon envelope rows">
               <button type="button" class="pill-btn" aria-pressed="true" data-env-filter="all">All Modes</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="go">Live &amp; Strong Go</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="cond">Conditional R&amp;D</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="go">Live &amp; Wave 24 Built</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="cond">Opt-In Lab R&amp;D</button>
               <button type="button" class="pill-btn" aria-pressed="false" data-env-filter="nogo">Hard Silicon No-Go</button>
             </div>
 
@@ -1059,24 +1204,24 @@
                     <td class="mono">11-bit 2×2 · 3504×2328</td>
                     <td class="mono">12.41 / 16.68 ms</td>
                     <td class="mono">+4.27 ms (+864L)</td>
-                    <td><span class="status-pill status-pill--proven">Proven 16:9 / Bench 3:2</span></td>
+                    <td><span class="status-pill status-pill--proven">Proven 16:9 / Verified 3:2</span></td>
                   </tr>
                   <tr data-env="go">
-                    <td><strong>W23 1080p 3:2 OG 50p / 59.94p / 100p PAL</strong><br><span class="mono">1920×1280 + 2160×1440 Active IBIS</span></td>
+                    <td><strong>W24 1080p 3:2 OG 50p / 59.94p / 100p PAL</strong><br><span class="mono">1920×1280 + 2160×1440 Active IBIS (--lab-og1080-hfr)</span></td>
                     <td class="mono">11-bit 3×3 · 2334×1554</td>
                     <td class="mono">8.52 / 10.00–20.0 ms</td>
                     <td class="mono">+1.48 to +11.48 ms</td>
-                    <td><span class="status-pill status-pill--ready">Strong Go (0E/0W)</span></td>
+                    <td><span class="status-pill status-pill--ready">Built &amp; Oracle-Verified</span></td>
                   </tr>
                   <tr data-env="cond">
-                    <td><strong>Gate 3 Mode B PAL 50p 28-Blk 2.40:1</strong><br><span class="mono">92.1%-FF 12-bit Unbinned · 3840×1600</span></td>
+                    <td><strong>W24 Gate 3 PAL 50p 28-Blk 12-Bit 2.40:1</strong><br><span class="mono">92.1%-FF 12-bit Unbinned · 3840×1600 (--lab-gate3-pal50)</span></td>
                     <td class="mono">12-bit · 7008×2688</td>
                     <td class="mono">19.28 / 20.00 ms</td>
                     <td class="mono">+0.72 ms (+106L)</td>
-                    <td><span class="status-pill status-pill--research">Conditional V-ROI</span></td>
+                    <td><span class="status-pill status-pill--ready">Built &amp; Oracle-Verified</span></td>
                   </tr>
                   <tr data-env="cond">
-                    <td><strong>W22/23 Lab FF 2.40:1 119.88p / 100p (Free HD)</strong><br><span class="mono">3840×1600 · Normal2Core @ 0x004c79c1</span></td>
+                    <td><strong>W22/23 Lab FF 2.40:1 119.88p / 100p (Free HD)</strong><br><span class="mono">3840×1600 · Normal2Core @ 0x004c79c1 (--lab-scope120p)</span></td>
                     <td class="mono">11-bit 2×2 · 3504×1460</td>
                     <td class="mono">7.94 / 8.34 ms</td>
                     <td class="mono">+0.40 ms (+81L)</td>
@@ -1103,22 +1248,22 @@
             <div class="callout">
               <span class="callout__icon" aria-hidden="true">✓</span>
               <div class="callout__content">
-                <h3>Where Deeper Forensics Overturned Early No-Gos</h3>
+                <h3>Where Deeper Forensics Overturned Early No-Gos (Now Built in Wave 24)</h3>
                 <p>
-                  <strong>TRINITY Pixel Shift</strong> (<code>PID 0x40ee</code>), <strong>Pre-Capture</strong> (live 500-node <code>TimeshiftQueueController</code> @ <code>0x01a45c70</code>), <strong>EVF Auto:1 / Auto:2</strong> (<code>0x25fb690</code>), and <strong>Spot XS/XL + Custom W×H AF</strong> (<code>0x03a1eae</code>) were all initially assumed stripped until deeper Ver. 2.01 disassembly proved the live engines still reside in firmware.
+                  <strong>TRINITY Pixel Shift</strong> (<code>PID 0x40ee</code>, Wave 21.3), <strong>Pre-Capture</strong> (live 500-node <code>TimeshiftQueueController</code> @ <code>0x01a45c70</code>), <strong>EVF Auto:1 / Auto:2</strong> (<code>0x25fbaf4</code>), and <strong>Real Spot XS/XL + Custom Cinema AF</strong> (5 CP consumers + AP reticle) were all initially assumed stripped until deeper Ver. 2.01 disassembly revealed the live engines — and Wave 24 turned all three reclaims into built, Oracle- and QEMU-verified volatile RAM modules.
                 </p>
               </div>
             </div>
           </div>
         </details>
 
-        <!-- Deep Dive 3: Wave 1-23 Engineering Chronicle -->
+        <!-- Deep Dive 3: Wave 1-24 Engineering Chronicle -->
         <details class="deep-dive" id="field-notes">
           <summary class="deep-dive__summary">
             <div class="deep-dive__meta">
               <span class="deep-dive__tag">03 · Release History</span>
-              <span class="deep-dive__title">Waves 1 → 23 Engineering Log</span>
-              <span class="deep-dive__hint">Twenty-three verification waves from Ver. 2.01 baseline mapping to Wave 23 hardware scopes.</span>
+              <span class="deep-dive__title">Waves 1 → 24 Engineering Log</span>
+              <span class="deep-dive__hint">Twenty-four verification waves from Ver. 2.01 baseline mapping to Wave 24 Proven Wake-Heal, Reclaimed No-Gos, and Frontier Cinema Tools.</span>
             </div>
             <span class="deep-dive__icon" aria-hidden="true">▸</span>
           </summary>
@@ -1129,20 +1274,21 @@
               <button type="button" class="pill-btn" aria-pressed="false" data-phase="p1">Phase I · W1–4</button>
               <button type="button" class="pill-btn" aria-pressed="false" data-phase="p2">Phase II · W5–14</button>
               <button type="button" class="pill-btn" aria-pressed="false" data-phase="p3">Phase III · W15–22</button>
-              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p4">Phase IV · Wave 23</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p4">Phase IV · W23</button>
+              <button type="button" class="pill-btn" aria-pressed="false" data-phase="p5">Phase V · Wave 24</button>
             </div>
 
             <div class="wave-list" id="wave-list">
-              <article class="wave-card" data-phase="p1">
-                <span class="wave-card__tag">WAVES 1–4 · FOUNDATIONS &amp; MULTI-RES OPEN GATE</span>
-                <h3 class="wave-card__title">Ver. 2.01 Mapping, Auto-Safe 3-CPU Open Gate &amp; 6-Mode Live Switcher</h3>
-                <p class="wave-card__desc">Confirmed <code>PRODUCT_MODEL_PP</code> (col 9), inventoried 6,450 <code>BKID_APP_*</code> records, built the 1-session volatile Jiritsu loader, solved auto-safe 4K/5.7K/6.9K/1080p 3:2 Open Gate across <code>cpapp</code> + <code>av-cam</code> + <code>libmpr</code>, and shipped live in-camera 6-mode switching with zero NVRAM writes.</p>
+              <article class="wave-card" data-phase="p5">
+                <span class="wave-card__tag">WAVE 24 · PROVEN WAKE-HEAL, FRONTIER TOOLS, RECLAIMS &amp; NEW SILICON MODES</span>
+                <h3 class="wave-card__title">Silicon-Proven Wake-Heal (911 ms), Pre-Capture, EVF Debounce, Spot XS/XL, Hyperfocal Lock, Auto-ETTR, LCD D65, TC Slate, SD Unlock &amp; Silicon Lab Modes</h3>
+                <p class="wave-card__desc">Promoted Suspend-to-RAM CP Wake-Heal from Beta to <strong>Proven on Silicon</strong> (<code>CT6_20261222T150639Z</code>: 911 ms, 92/92 spans, <code>dmm_success=1</code>, 0 errors); shipped Hyperfocal Servo Lock + Near/Far DoF Bar, Zero-DMA Live Auto-ETTR + 1-Click Snap, On-Camera Proxy-OFF Warning, Digital TC Slate + HW Sync Beep + JSON Sidecar, Rear LCD D65 Calibration (EVF untouched), Smart V30+ SD V60/V90 Unlock, CineStill 800T 3200K Tungsten WB, Composable Per-Stock Grain 0–9 + <code>/DCIM/101CLEAN/</code> clean backup, 12-Byte UVC Webcam Guard proof, Reclaimed Native Pre-Capture (<code>TimeshiftQueueController</code>), EVF <code>Auto:1/2</code> + 500 ms Anti-Chest Debounce, Real Spot <code>XS/XL</code> &amp; Custom AF, plus opt-in <code>1080p 3:2 HFR OG</code> and <code>Gate 3 PAL 50p 12-bit 2.40:1</code>.</p>
               </article>
 
-              <article class="wave-card" data-phase="p2">
-                <span class="wave-card__tag">WAVES 5–14 · CINEMA ERGONOMICS, FILM ENGINE &amp; PLAYBACK</span>
-                <h3 class="wave-card__title">Shutter Angle v22, True Cine EI v4, Photo==Movie Film Rolls, XPAN &amp; QEMU CI</h3>
-                <p class="wave-card__desc">Delivered deterministic <code>180° ↔ 1/50</code> Shutter Angle, Dual-ISO 800/3200 Cine EI, Big6 Home Screen, 200M/280M bitrates, universal EVF/LCD/HDMI De-Squeeze + coherent playback aspect, 12 Photo==Movie Film Rolls, XPAN 65:24 &amp; 2.35:1 stills, Direct-DCT 35mm grain, full-gate Focus Map 45/45, and WSL2 AArch64 QEMU smoke CI.</p>
+              <article class="wave-card" data-phase="p4">
+                <span class="wave-card__tag">WAVE 23 · NEVER-LOST UX, ZERO-LAG 60FPS SCOPES V4 &amp; STUDIO HUB</span>
+                <h3 class="wave-card__title">Wave 23A UX Craft, Wave 23B 60fps HW Scopes + [P1-01..04] Polish &amp; Calm 4-View Studio Hub</h3>
+                <p class="wave-card__desc">Completed 28/28 IMX710 envelope evaluations, deployed Wave 23A Never-Lost UX (<code>UXMB</code> v1 toast bus, 301/301 safe-zone assertions, automated visual UI CI), engineered Wave 23B Zero-Lag 60fps Scopes v4 (Tier A 0.0 ms HW IPSX MLUT + Tier B single-pass NEON RGBA4444) + <code>[P1-01..04]</code> polish, routed Lab <code>scope120p</code> cleanly via <code>Normal2Core @ 0x004c79c1</code>, and launched the calm 4-view Studio Hub.</p>
               </article>
 
               <article class="wave-card" data-phase="p3">
@@ -1151,10 +1297,16 @@
                 <p class="wave-card__desc">Consolidated all controls under <code>MENU → Cinema Lab</code>, built 12 dual-aspect Frame Guides, 23 Composition Grids, 9 atomic Film Recipes, 20³ HW 3D MLUTs + 16-slot <code>.cube</code> pusher, eased Focus Rack A↔B, concrete ARMv7-R <code>cp_oracle.py</code>, silicon-proven Gate 2G v2 FF 4K 59.94p (<code>C4208.MP4</code>, 0 drops), fail-closed Zero-NVRAM TRINITY Pixel Shift, and RAM-only CP Wake-Heal.</p>
               </article>
 
-              <article class="wave-card" data-phase="p4">
-                <span class="wave-card__tag">WAVE 23 · NEVER-LOST UX, ZERO-LAG 60FPS SCOPES V4 &amp; NORMAL2CORE</span>
-                <h3 class="wave-card__title">Wave 23A UX Craft, Wave 23B 60fps HW Scopes + [P1-01..04] Polish &amp; Studio Hub v23.0</h3>
-                <p class="wave-card__desc">Completed 28/28 IMX710 envelope evaluations, deployed Wave 23A Never-Lost UX (<code>UXMB</code> v1 toast bus, 301/301 safe-zone assertions, 41.7 s automated visual UI CI), engineered Wave 23B Zero-Lag 60fps Scopes v4 (Tier A 0.0 ms HW IPSX MLUT + Tier B single-pass NEON RGBA4444, 0 collisions across 122 headers) + <code>[P1-01..04]</code> polish, routed Lab <code>scope120p</code> cleanly via <code>Normal2Core @ 0x004c79c1</code> (154–309 MiB ≤ 387 MiB <code>mem=7</code>), and shipped Studio Hub v23.0.</p>
+              <article class="wave-card" data-phase="p2">
+                <span class="wave-card__tag">WAVES 5–14 · CINEMA ERGONOMICS, FILM ENGINE &amp; PLAYBACK</span>
+                <h3 class="wave-card__title">Shutter Angle v22, True Cine EI v4, Photo==Movie Film Rolls, XPAN &amp; QEMU CI</h3>
+                <p class="wave-card__desc">Delivered deterministic <code>180° ↔ 1/50</code> Shutter Angle, Dual-ISO 800/3200 Cine EI, Big6 Home Screen, 200M/280M bitrates, universal EVF/LCD/HDMI De-Squeeze + coherent playback aspect, 12 Photo==Movie Film Rolls, XPAN 65:24 &amp; 2.35:1 stills, Direct-DCT 35mm grain, full-gate Focus Map 45/45, and WSL2 AArch64 QEMU smoke CI.</p>
+              </article>
+
+              <article class="wave-card" data-phase="p1">
+                <span class="wave-card__tag">WAVES 1–4 · FOUNDATIONS &amp; MULTI-RES OPEN GATE</span>
+                <h3 class="wave-card__title">Ver. 2.01 Mapping, Auto-Safe 3-CPU Open Gate &amp; 6-Mode Live Switcher</h3>
+                <p class="wave-card__desc">Confirmed <code>PRODUCT_MODEL_PP</code> (col 9), inventoried 6,450 <code>BKID_APP_*</code> records, built the 1-session volatile Jiritsu loader, solved auto-safe 4K/5.7K/6.9K/1080p 3:2 Open Gate across <code>cpapp</code> + <code>av-cam</code> + <code>libmpr</code>, and shipped live in-camera 6-mode switching with zero NVRAM writes.</p>
               </article>
             </div>
           </div>
@@ -1261,12 +1413,12 @@
     <!-- Closing CTA Band -->
     <section class="closing-cta reveal" aria-labelledby="closing-title">
       <div>
-        <h2 id="closing-title" class="closing-cta__title">Project a7C II · Release 23</h2>
-        <p class="closing-cta__desc">Download Studio Hub v23.1 or inspect the clean-room source and test suite on GitHub.</p>
+        <h2 id="closing-title" class="closing-cta__title">Project a7C II · Release 24</h2>
+        <p class="closing-cta__desc">Download Studio Hub v24.0 or inspect the clean-room source and automated verification suite on GitHub.</p>
       </div>
       <div class="hero__actions">
         <a href="https://github.com/ira-koze/project-a7cii/releases/latest" class="btn btn--primary" target="_blank" rel="noopener noreferrer">
-          <span>Download Studio Hub (v23.1)</span>
+          <span>Download Studio Hub (v24.0)</span>
           <span aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/ira-koze/project-a7cii" class="btn btn--secondary" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -1292,10 +1444,10 @@
   <footer class="site-footer">
     <div class="site-footer__top">
       <div>
-        <strong style="color:var(--ink-strong);">Project a7C II</strong> · Sony a7C II (Ver. 2.01) · Volatile RAM-Only · Open Source · Zero Paid Licenses.
+        <strong style="color:var(--ink-strong);">Project a7C II</strong> · Sony a7C II (Ver. 2.01) · Volatile RAM-Only · Proven Wake-Heal · Open Source · Zero Paid Licenses.
       </div>
       <nav aria-label="Footer links" class="site-footer__links">
-        <a href="https://github.com/ira-koze/project-a7cii/releases/latest" target="_blank" rel="noopener noreferrer">Releases (v23.1)</a>
+        <a href="https://github.com/ira-koze/project-a7cii/releases/latest" target="_blank" rel="noopener noreferrer">Releases (v24.0)</a>
         <a href="https://github.com/ira-koze/project-a7cii" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="#capabilities">Capabilities</a>
         <a href="#limits">Hardware Limits</a>

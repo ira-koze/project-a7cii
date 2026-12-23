@@ -1049,10 +1049,18 @@ static sfx_u32 sfx_isqrt64(sfx_u64 v) {
     return (sfx_u32)x;
 }
 
-static void sfx_build_amp_luts(sfx_mode_t mode, sfx_u8 luma_lut[256], sfx_u8 chrm_lut[256]) {
-    sfx_s32 la = (mode == SFX_MODE_GRAIN_800T) ? 90 :
-                 (mode == SFX_MODE_GRAIN_CLASSIC) ? 64 : 36;
-    sfx_s32 ca = (mode == SFX_MODE_GRAIN_800T) ? 22 : 0;
+static void sfx_build_amp_luts(sfx_mode_t mode, sfx_u8 grain_level, sfx_u8 grain_halation,
+                               sfx_u8 luma_lut[256], sfx_u8 chrm_lut[256]) {
+    sfx_s32 la, ca;
+    if (grain_level >= 1u && grain_level <= 9u) {
+        static const sfx_u8 LA_LVL[10] = { 0u, 18u, 30u, 42u, 54u, 66u, 78u, 90u, 106u, 122u };
+        la = (sfx_s32)LA_LVL[grain_level];
+        ca = (grain_halation != 0u) ? (sfx_s32)(12u + grain_level * 2u) : 0;
+    } else {
+        la = (mode == SFX_MODE_GRAIN_800T) ? 90 :
+             (mode == SFX_MODE_GRAIN_CLASSIC) ? 64 : 36;
+        ca = (mode == SFX_MODE_GRAIN_800T) ? 22 : 0;
+    }
     for (sfx_u32 y = 0u; y < 256u; y++) {
         sfx_s32 d = (sfx_s32)y - 122;
         sfx_s32 d2 = (d * d) >> 6;
@@ -1165,12 +1173,21 @@ __attribute__((noinline)) static void sfx_build_grain_sheet(
     struct sfx_workspace *ws, sfx_mode_t mode, sfx_u32 seed)
 {
     struct sfx_grain_sheet *gs = &ws->grain;
-    sfx_u32 style_y = (mode == SFX_MODE_GRAIN_800T) ? 2u :
-                      (mode == SFX_MODE_GRAIN_CLASSIC) ? 1u : 0u;
-    /* Wave 19 F-12: Capped organic AC active bins (24 Fine / 20 Classic+800T) */
-    sfx_u32 act_y   = (mode == SFX_MODE_GRAIN_FINE) ? 24u : 20u;
+    sfx_u8 gl = ws->grain_level;
+    sfx_u32 style_y, act_y;
+    int do_c;
+    if (gl >= 1u && gl <= 9u) {
+        style_y = (gl <= 3u) ? 0u : ((gl <= 6u) ? 1u : 2u);
+        act_y   = (gl <= 3u) ? 24u : 20u;
+        do_c    = (ws->grain_halation != 0u && ws->dec1.ncomp > 1u);
+    } else {
+        style_y = (mode == SFX_MODE_GRAIN_800T) ? 2u :
+                  (mode == SFX_MODE_GRAIN_CLASSIC) ? 1u : 0u;
+        act_y   = (mode == SFX_MODE_GRAIN_FINE) ? 24u : 20u;
+        do_c    = (mode == SFX_MODE_GRAIN_800T && ws->dec1.ncomp > 1u);
+    }
     gs->y_zz_cnt    = SFX_GRAIN_YZZ; /* 24 (mult of 8: 3 NEON passes instead of 5!) */
-    gs->c_zz_cnt    = (mode == SFX_MODE_GRAIN_800T && ws->dec1.ncomp > 1u) ? SFX_GRAIN_CZZ : 0u;
+    gs->c_zz_cnt    = do_c ? SFX_GRAIN_CZZ : 0u;
 
     sfx_gen_grain_tile(SFX_GRAIN_P1, style_y, seed ^ 0x11111111u, SFX_GRAIN_YZZ, act_y,
                        &gs->y13[0][0], ws->st_pool);
@@ -1743,6 +1760,7 @@ struct sfx_mt_ctx {
     int     anam_shared_dct;
     int     native_422;
     int     tight_cap;
+    int     compose_grain; /* Wave 24: apply composable Per-Stock Grain inside same ring pass! */
     sfx_u32 pace1, pace2, pace3;
     sfx_u32 y_top, y_bot, h_act;
 
@@ -2043,6 +2061,11 @@ static void sfx_mt_worker_loop(struct sfx_mt_ctx *c, sfx_u32 wid) {
                         }
                         struct sfx_mt_slot *osl = &c->slots[os & rmask];
                         sfx_fdct_strip_common(&ws->enc, d1, os, oy, c->pad_w, ob, or_, cw, c->native_422, osl->dct1, osl->nzs);
+                        if (c->compose_grain) {
+                            sfx_dct_grain_strip(d1, &ws->enc, os, &ws->grain, c->q_scale_pct, 1,
+                                                c->luma_lut, c->chrm_lut, (ws->grain.c_zz_cnt > 0u) ? 1 : 0,
+                                                osl->dct1, osl->nzs);
+                        }
                         __atomic_store_n(&osl->enc_strip, os, __ATOMIC_RELEASE);
                         sfx_mt_wake(c);
                         idle_spins = 0u;
@@ -2077,11 +2100,21 @@ static void sfx_mt_worker_loop(struct sfx_mt_ctx *c, sfx_u32 wid) {
                             __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
                         } else if (c->pipe_kind == SFX_PIPE_FRAME) {
                             sfx_frame_compute_strip_mcu(d1, &ws->enc, p1, c->q_scale_pct, sl->dct1, sl->nzs);
+                            if (c->compose_grain) {
+                                sfx_dct_grain_strip(d1, &ws->enc, p1, &ws->grain, c->q_scale_pct, 1,
+                                                    c->luma_lut, c->chrm_lut, (ws->grain.c_zz_cnt > 0u) ? 1 : 0,
+                                                    sl->dct1, sl->nzs);
+                            }
                             __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
                         } else if (c->pipe_kind == SFX_PIPE_DEXP) {
                             sfx_dexp_compute_strip_mcu(d2, d1, &ws->enc, p1, c->inv_wsum,
                                                        (c->mode == SFX_MODE_LIVE_COMP) ? 1 : 0,
                                                        sl->dct1, (const sfx_s16 (*)[64])sl->dct2, sl->nzs);
+                            if (c->compose_grain) {
+                                sfx_dct_grain_strip(d1, &ws->enc, p1, &ws->grain, c->q_scale_pct, 1,
+                                                    c->luma_lut, c->chrm_lut, (ws->grain.c_zz_cnt > 0u) ? 1 : 0,
+                                                    sl->dct1, sl->nzs);
+                            }
                             __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
                         } else {
                             sfx_800t_p1_strip(&ws->dec1, p1, (const sfx_s16 (*)[64])sl->dct1, sl->nzs,
@@ -2199,14 +2232,17 @@ __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
     ctx->anam_shared_dct = anam_shared_dct;
     ctx->native_422 = native_422;
     ctx->y_top = y_top; ctx->y_bot = y_bot; ctx->h_act = h_act;
-    ctx->tight_cap = ((pipe_kind == SFX_PIPE_GRAIN || pipe_kind == SFX_PIPE_800T) &&
+    ctx->compose_grain = (ws->grain_level >= 1u && ws->grain_level <= 9u &&
+                          pipe_kind != SFX_PIPE_GRAIN && pipe_kind != SFX_PIPE_800T);
+    ctx->tight_cap = ((pipe_kind == SFX_PIPE_GRAIN || pipe_kind == SFX_PIPE_800T || ctx->compose_grain) &&
                       q_scale_pct == 100u && n_strips >= 32u &&
                       (sfx_u64)dst_cap < (sfx_u64)src_len * 3ULL);
     ctx->pace1 = n_strips >> 3; ctx->pace2 = n_strips >> 2; ctx->pace3 = n_strips >> 1;
 
-    if (pipe_kind == SFX_PIPE_GRAIN || pipe_kind == SFX_PIPE_800T) {
-        sfx_build_amp_luts(mode, ctx->luma_lut, ctx->chrm_lut);
-    } else if (pipe_kind == SFX_PIPE_DEXP) {
+    if (pipe_kind == SFX_PIPE_GRAIN || pipe_kind == SFX_PIPE_800T || ctx->compose_grain) {
+        sfx_build_amp_luts(mode, ws->grain_level, ws->grain_halation, ctx->luma_lut, ctx->chrm_lut);
+    }
+    if (pipe_kind == SFX_PIPE_DEXP) {
         for (sfx_u32 k = 48u; k < 560u; k++) ctx->inv_wsum[k] = (sfx_u16)((65536u + (k - 1u)) / k);
     }
 
@@ -2353,7 +2389,9 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
     sfx_enc_init_header(&ws->enc, d, dst, dst_cap, q_scale_pct);
     if (ws->enc.overflow) return SFX_ERR_OUT_OVERFLOW;
 
-    if (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC || mode == SFX_MODE_GRAIN_800T) {
+    int has_grain = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC ||
+                     mode == SFX_MODE_GRAIN_800T || (ws->grain_level >= 1u && ws->grain_level <= 9u));
+    if (has_grain) {
         sfx_build_grain_sheet(ws, mode, shot_seed);
     }
 
@@ -2372,10 +2410,20 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
         er = sfx_dexp_mismatched_samp(ws, n_strips, pad_w, (mode == SFX_MODE_LIVE_COMP) ? 1 : 0);
     } else {
         int want_mt = (n_strips >= 16u && d->mcus_x * d->mcus_y >= 512u);
-        sfx_u32 pk = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC) ? SFX_PIPE_GRAIN :
-                     is_dual_frame ? SFX_PIPE_DEXP :
-                     (mode == SFX_MODE_GALLERY_FRAME) ? SFX_PIPE_FRAME :
-                     (mode == SFX_MODE_GRAIN_800T) ? SFX_PIPE_800T : SFX_PIPE_ANAM;
+        sfx_u32 pk;
+        if (mode == SFX_MODE_OFF) {
+            pk = (ws->grain_halation != 0u) ? SFX_PIPE_800T : SFX_PIPE_GRAIN;
+        } else if (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC) {
+            pk = SFX_PIPE_GRAIN;
+        } else if (is_dual_frame) {
+            pk = SFX_PIPE_DEXP;
+        } else if (mode == SFX_MODE_GALLERY_FRAME) {
+            pk = SFX_PIPE_FRAME;
+        } else if (mode == SFX_MODE_GRAIN_800T) {
+            pk = SFX_PIPE_800T;
+        } else {
+            pk = SFX_PIPE_ANAM;
+        }
         er = sfx_run_unified_pipeline(ws, pk, mode, shot_seed, q_scale_pct, dst_cap, src_len,
                                       y_top, y_bot, h_act, want_mt);
     }
@@ -2396,7 +2444,7 @@ sfx_err_t sfx_process_jpeg(struct sfx_workspace *ws,
     if (!ws || !src || !dst || !out_len || src_len == 0u || dst_cap == 0u)
         return SFX_ERR_BAD_ARG;
 
-    if (mode == SFX_MODE_OFF) {
+    if (mode == SFX_MODE_OFF && (ws->grain_level == 0u || ws->grain_level > 9u)) {
         if (src_len > dst_cap) return SFX_ERR_OUT_OVERFLOW;
         sfx_memcpy(dst, src, src_len);
         *out_len = src_len;
@@ -2405,7 +2453,8 @@ sfx_err_t sfx_process_jpeg(struct sfx_workspace *ws,
 
     static const sfx_u16 Q_SCALES_STD[3]   = { 100u, 165u, 260u };
     static const sfx_u16 Q_SCALES_TIGHT[3] = { 145u, 200u, 280u };
-    int is_grain = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC || mode == SFX_MODE_GRAIN_800T);
+    int is_grain = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC ||
+                    mode == SFX_MODE_GRAIN_800T || (ws->grain_level >= 1u && ws->grain_level <= 9u));
     const sfx_u16 *q_scales = (is_grain && src_len >= 65536u &&
                                (sfx_u64)dst_cap * 100ULL < (sfx_u64)src_len * 135ULL)
                               ? Q_SCALES_TIGHT : Q_SCALES_STD;

@@ -67,6 +67,7 @@ struct xpan_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 struct hud_label_slot  { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "ux_toast_bus.h"
+#include "wave24_frontier_peer.h"
 #include "xpan_stills_pool.h"
 
 /* 64-byte Level 37 PIC block header at offset 0x00 of pb_block.
@@ -191,6 +192,14 @@ struct data {
     u32 last_telem_pro_hash;   /* +0x0f28: Zone D3 dirty hash */
     u32 hud_commits;           /* +0x0f2c: Cinema HUD commit counter */
     u64 rec_hud[2u * HUD_NLABELS]; /* +0x0f30..+0x0f8f: Cinema HUD leaf + 5 row mktext records (96 B) */
+
+    /* Wave 24 Frontier Cinema HUD tail (strictly at +0x0f90 -> 4008 B <= 4096 B, 0 shift to 0x00..0x0f8f!) */
+    u32 watch_proxy_warn;      /* +0x0f90: edge-trigger latch for Proxy-ON 120p/2CORE warning toast */
+    u32 proxy_pill_on;         /* +0x0f94: 1 while Zone A amber PRX! pill is active */
+    u32 had_slate_card;        /* +0x0f98: 1 if Digital TC Slate 1-frame optical card was drawn */
+    u32 slate_draws;           /* +0x0f9c: optical clapboard card frame counter */
+    u32 last_hyp_seq;          /* +0x0fa0: last observed focus_rack w24_hyp_peer.seq */
+    u32 last_ettr_seq;         /* +0x0fa4: last observed scope_osd w24_ettr_peer.seq */
 };
 
 _Static_assert(__builtin_offsetof(struct data, staged)          == 0x00u, "dw[0] staged");
@@ -411,6 +420,11 @@ extern int  host_w15_toast_mailbox(u32 idx, u32 *out_seq, u32 *out_accent, u32 *
 extern int  host_fcrk_hud_pill(u32 *out_accent, u32 *out_prog_pct, u32 *out_seq, char out_text[36]);
 extern int  host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq);
 extern void host_cinema_telem(u32 sm, u32 panel_kind, struct xpan_cinema_telem *out);
+extern u32  host_proxy_rec_on(void);
+extern u32  host_movie_120p_active(void);
+extern int  host_peer_hyp(struct w24_hyp_peer *out);
+extern int  host_peer_ettr(struct w24_ettr_peer *out);
+extern slate_render_fn_t host_peer_slate(void);
 #endif
 
 /* =========================================================================
@@ -722,7 +736,8 @@ static u32 xpan_next_glyph(const volatile char *s, u32 *pos) {
     } else if (b0 == 0xE2u) {
         u8 b1 = (u8)s[i + 1u];
         u8 b2 = b1 ? (u8)s[i + 2u] : 0u;
-        if (b1 == 0x80u && b2 == 0x94u) { *pos = i + 3u; return 63u; } /* '—' */
+        if (b1 == 0x80u && b2 == 0x93u) { *pos = i + 3u; return 40u; } /* '–' en-dash */
+        if (b1 == 0x80u && b2 == 0x94u) { *pos = i + 3u; return 63u; } /* '—' em-dash */
         if (b1 == 0x86u && b2 == 0x94u) { *pos = i + 3u; return 60u; } /* '↔' */
         if (b1 == 0x97u && b2 == 0x8Fu) { *pos = i + 3u; return 61u; } /* '●' */
         if (b1 == 0x94u && b2 == 0x81u) { *pos = i + 3u; return 62u; } /* '━' */
@@ -1169,8 +1184,27 @@ static u32 xp_sb_ch(char *b, u32 p, u32 cap, char c);
 static u32 xp_sb_u32(char *b, u32 p, u32 cap, u32 v);
 static u32 xp_sb_dist(char *b, u32 p, u32 cap, u32 mm, int with_m);
 
+static void xpan_fmt_ettr_tag(char out[16], const struct w24_ettr_peer *ettr) {
+    u32 p = 0u;
+    int hr = ettr->headroom_ev_x10;
+    int is_clip = (hr < -2 || ettr->clip_pct_x10 >= 10u);
+    const char *pfx = is_clip ? "CLIP " : "ETTR ";
+    for (u32 i = 0u; pfx[i] != '\0'; i++) out[p++] = pfx[i];
+    out[p++] = (hr >= 0) ? '+' : '-';
+    u32 mag = (u32)(hr >= 0 ? hr : -hr);
+    if (mag > 99u) mag = 99u;
+    p = xp_sb_u32(out, p, 16u, mag / 10u);
+    p = xp_sb_ch(out, p, 16u, '.');
+    p = xp_sb_ch(out, p, 16u, (char)('0' + (mag % 10u)));
+    p = xp_sb_ch(out, p, 16u, 'E');
+    p = xp_sb_ch(out, p, 16u, 'V');
+    out[p] = '\0';
+}
+
 static void xpan_paint_telem_pro_strip(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-                                       const struct xpan_cinema_telem *t)
+                                       const struct xpan_cinema_telem *t,
+                                       const struct w24_hyp_peer *hyp,
+                                       const struct w24_ettr_peer *ettr)
 {
     if (!dst_virt || !t || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return;
     int is_evf = (bmp_w >= 960u && bmp_h >= 700u);
@@ -1182,80 +1216,108 @@ static void xpan_paint_telem_pro_strip(void *dst_virt, u32 bmp_w, u32 bmp_h, u32
 
     xpan_paint_glass_box(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y0, bw, bh, 3u * scale, 188u, 196u);
 
-    /* Row 1 left: Optics + Focus + DoF + Hyperfocal */
+    /* Row 1 left: Optics + Focus + Live Near/Far DoF + Hyperfocal (+ [HYP LOCK] badge when servo locked!) */
     char lbuf[64];
     u32 lp = 0u;
-    int focal_ok = (t->focal_mm >= 4u && t->focal_mm <= 2000u);
-    int fno_ok   = (t->aperture_x10 >= 5u && t->aperture_x10 <= 640u);
+    int has_peer_hyp = (hyp && hyp->magic == W24_HYPF_MAGIC && hyp->hyperfocal_mm > 0u);
+    int hyp_locked   = (has_peer_hyp && hyp->locked != 0u);
+    u32 eff_focal    = (t->focal_mm >= 4u && t->focal_mm <= 2000u) ? t->focal_mm : (has_peer_hyp ? hyp->focal_mm : 0u);
+    u16 eff_fno      = (t->aperture_x10 >= 5u && t->aperture_x10 <= 640u) ? t->aperture_x10 : (has_peer_hyp ? hyp->aperture_x10 : 0u);
+    u32 eff_fdist    = (t->focus_dist_mm >= 50u) ? t->focus_dist_mm : (has_peer_hyp ? hyp->focus_dist_mm : 0u);
+    int focal_ok     = (eff_focal >= 4u && eff_focal <= 2000u);
+    int fno_ok       = (eff_fno >= 5u && eff_fno <= 640u);
     u32 h_mm = 0u, near_mm = 0u, far_mm = 0u;
     int has_dof = 0;
     if (focal_ok) {
-        lp = xp_sb_u32(lbuf, lp, sizeof(lbuf), t->focal_mm);
+        lp = xp_sb_u32(lbuf, lp, sizeof(lbuf), eff_focal);
         lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'M');
         lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'M');
     }
     if (fno_ok) {
         if (lp > 0u) lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
         lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'F');
-        lp = xp_sb_u32(lbuf, lp, sizeof(lbuf), (u32)(t->aperture_x10 / 10u));
+        lp = xp_sb_u32(lbuf, lp, sizeof(lbuf), (u32)(eff_fno / 10u));
         lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), '.');
-        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), (char)('0' + (t->aperture_x10 % 10u)));
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), (char)('0' + (eff_fno % 10u)));
     }
-    if (focal_ok && fno_ok && t->focus_dist_mm >= 50u) {
-        u32 coc = t->apsc_mode ? 19u : 30u;
-        if (xpan_calc_dof_mm(t->focal_mm, t->aperture_x10, t->focus_dist_mm, coc, &h_mm, &near_mm, &far_mm)) {
+    if (has_peer_hyp && hyp->near_mm > 0u) {
+        h_mm    = hyp->hyperfocal_mm;
+        near_mm = hyp->near_mm;
+        far_mm  = hyp->far_mm;
+        has_dof = 1;
+    } else if (focal_ok && fno_ok && eff_fdist >= 50u) {
+        u32 coc = t->apsc_mode ? W24_COC_APSC_UM : W24_COC_FF_UM;
+        if (xpan_calc_dof_mm(eff_focal, eff_fno, eff_fdist, coc, &h_mm, &near_mm, &far_mm)) {
             has_dof = 1;
+        }
+    }
+    if (has_dof) {
+        if (eff_fdist >= 50u) {
             lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
-            lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), t->focus_dist_mm, 1);
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'D');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'O');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'F');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
-            lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), near_mm, 0);
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), '-');
-            lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), far_mm, 1);
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'H');
-            lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ':');
-            lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), h_mm, 1);
+            lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), eff_fdist, 1);
+        }
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'D');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'O');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'F');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
+        lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), near_mm, 0);
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), '-');
+        lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), far_mm, 1);
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ' ');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), 'H');
+        lp = xp_sb_ch(lbuf, lp, sizeof(lbuf), ':');
+        lp = xp_sb_dist(lbuf, lp, sizeof(lbuf), h_mm, 1);
+        if (hyp_locked) {
+            static const char hl_tag[] = " [HYP LOCK]";
+            for (u32 i = 0u; hl_tag[i] != '\0' && lp + 1u < sizeof(lbuf); i++) lbuf[lp++] = hl_tag[i];
         }
     }
     lbuf[lp] = '\0';
 
-    /* Row 1 right: Thermal + Battery */
-    char rbuf[20];
+    /* Row 1 right: Live Auto-ETTR headroom OR Thermal + Battery */
+    char rbuf[24];
     u32 rp = 0u;
     int hot_c = 0;
     if (t->imager_temp_c > 0 && t->imager_temp_c < 150 && t->imager_temp_c > hot_c) hot_c = t->imager_temp_c;
     if (t->board_temp_c  > 0 && t->board_temp_c  < 150 && t->board_temp_c  > hot_c) hot_c = t->board_temp_c;
     int batt_ok = (t->batt_mv >= 3000u && t->batt_mv <= 25000u);
-    if (hot_c > 0) {
-        rp = xp_sb_u32(rbuf, rp, sizeof(rbuf), (u32)hot_c);
-        rbuf[rp++] = (char)0xB0u; /* degree symbol */
-        rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), 'C');
-    }
-    if (batt_ok) {
-        if (rp > 0u) rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), ' ');
-        u32 dv = (t->batt_mv + 50u) / 100u;
-        rp = xp_sb_u32(rbuf, rp, sizeof(rbuf), dv / 10u);
-        rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), '.');
-        rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), (char)('0' + (dv % 10u)));
-        rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), 'V');
+    int warn = (t->temp_warn != 0u || hot_c >= 63 || (batt_ok && t->batt_mv < 6800u));
+    int show_ettr_r = (!warn && ettr && ettr->active != 0u);
+    if (show_ettr_r) {
+        char et[16];
+        xpan_fmt_ettr_tag(et, ettr);
+        for (u32 i = 0u; et[i] != '\0' && rp + 1u < sizeof(rbuf); i++) rbuf[rp++] = et[i];
+        if (ettr->headroom_ev_x10 < -2 || ettr->clip_pct_x10 >= 10u) warn = 1;
+    } else {
+        if (hot_c > 0) {
+            rp = xp_sb_u32(rbuf, rp, sizeof(rbuf), (u32)hot_c);
+            rbuf[rp++] = (char)0xB0u; /* degree symbol */
+            rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), 'C');
+        }
+        if (batt_ok) {
+            if (rp > 0u) rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), ' ');
+            u32 dv = (t->batt_mv + 50u) / 100u;
+            rp = xp_sb_u32(rbuf, rp, sizeof(rbuf), dv / 10u);
+            rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), '.');
+            rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), (char)('0' + (dv % 10u)));
+            rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), 'V');
+        }
     }
     rbuf[rp] = '\0';
 
     u32 row1_y = is_evf ? (y0 + 8u) : (y0 + 6u);
-    u32 r_w = xpan_count_glyphs(rbuf, 19u) * 6u * scale;
+    u32 r_w = xpan_count_glyphs(rbuf, 23u) * 6u * scale;
     u32 rx  = (bw > r_w + 12u * scale) ? (x0 + bw - 10u * scale - r_w) : (x0 + bw - 10u * scale);
     xpan_draw_glyph_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, lbuf,
-                        x0 + 10u * scale, row1_y, rx - 4u * scale, scale, 0xF0u, 0xF4u, 0xF8u, 240u, 0u);
-    int warn = (t->temp_warn != 0u || hot_c >= 63 || (batt_ok && t->batt_mv < 6800u));
+                        x0 + 10u * scale, row1_y, rx - 4u * scale, scale,
+                        hyp_locked ? 0x10u : 0xF0u, hyp_locked ? 0xC8u : 0xF4u, hyp_locked ? 0x90u : 0xF8u,
+                        244u, 0u);
     xpan_draw_glyph_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, rbuf,
                         rx, row1_y, x0 + bw - 4u * scale, scale,
                         warn ? 0xF4u : 0x38u, warn ? 0x3Fu : 0xBDu, warn ? 0x5Eu : 0xF8u, 244u, 0u);
 
-    /* Row 2: Logarithmic Focus Distance Tape + Teal DoF Bracket + Gold Focus Caret */
+    /* Row 2: Logarithmic Focus Distance Tape + Teal DoF Bracket + Amber H-Tick + Gold Focus Caret */
     u32 tx0 = x0 + 14u * scale;
     u32 tw  = bw - 28u * scale;
     u32 ty  = is_evf ? (y0 + 36u) : (y0 + 24u);
@@ -1279,14 +1341,26 @@ static void xpan_paint_telem_pro_strip(void *dst_virt, u32 bmp_w, u32 bmp_h, u32
                 xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, xx, yy, 0x10u, 0xC8u, 0x90u, 232u);
             }
         }
-        /* Gold Focus Caret centered at focus_dist_mm */
-        u32 cx = tx0 + (tw * xpan_dist_to_tape_pm(t->focus_dist_mm)) / 1000u;
-        for (u32 h = 0u; h < 4u * scale; h++) {
-            u32 hw = (4u * scale - h) >> 1u;
-            u32 py = (ty >= 2u * scale + h) ? (ty - 2u * scale - h) : 0u;
-            for (u32 dx = 0u; dx <= 2u * hw; dx++) {
-                u32 px = (cx + dx >= hw) ? (cx + dx - hw) : 0u;
-                xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, px, py, 0xF5u, 0xA6u, 0x23u, 255u);
+        /* Amber Hyperfocal H-point diamond tick on focus tape */
+        if (h_mm >= 100u && h_mm < XPAN_DIST_INF_MM) {
+            u32 hx = tx0 + (tw * xpan_dist_to_tape_pm(h_mm)) / 1000u;
+            for (u32 dy = 0u; dy < 3u * scale; dy++) {
+                xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, hx, ty + dy, 0xF5u, 0xA6u, 0x23u, 248u);
+                if (hx > tx0) xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, hx - 1u, ty + scale, 0xF5u, 0xA6u, 0x23u, 240u);
+                if (hx + 1u < tx0 + tw) xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, hx + 1u, ty + scale, 0xF5u, 0xA6u, 0x23u, 240u);
+            }
+        }
+        /* Gold/White Focus Caret centered at focus_dist_mm */
+        if (eff_fdist >= 50u) {
+            u32 cx = tx0 + (tw * xpan_dist_to_tape_pm(eff_fdist)) / 1000u;
+            for (u32 h = 0u; h < 4u * scale; h++) {
+                u32 hw = (4u * scale - h) >> 1u;
+                u32 py = (ty >= 2u * scale + h) ? (ty - 2u * scale - h) : 0u;
+                for (u32 dx = 0u; dx <= 2u * hw; dx++) {
+                    u32 px = (cx + dx >= hw) ? (cx + dx - hw) : 0u;
+                    xpan_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt, px, py,
+                                 hyp_locked ? 0xFFu : 0xF5u, hyp_locked ? 0xFFu : 0xA6u, hyp_locked ? 0xFFu : 0x23u, 255u);
+                }
             }
         }
     }
@@ -1893,6 +1967,79 @@ static void read_cinema_telemetry_direct(u32 sm, u32 panel_kind, struct xpan_cin
     }
 }
 
+/* Wave 24 Feature 3: Ver. 2.01 Live Active Proxy Recording reader (BKID 0x0276: 0x02860dc8 -> 0x07e65c38)
+ * CRITICAL: 0u = PROXY_RECORDING_ON, 1u = OFF, 2u = INVALID -> requires boot-init self-pointer guard
+ * at meta_va + 8 (0x07e65c48 == H.base + 0x07e65c40) so zeroed QEMU .bss NEVER false-triggers! */
+static u32 read_proxy_rec_on_direct(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!prologue_ok(H.base, APPFW_PROXY_REC_FN, G_PROXY_REC_FN, 5u)) return 0u;
+    u64 meta_va = H.base + APPFW_PROXY_REC_META_OFF;
+    if (*(const volatile u64 *)(meta_va + 8ULL) != meta_va) return 0u;
+    return (*(const volatile u32 *)(H.base + APPFW_PROXY_REC_VAL_OFF) == 0u) ? 1u : 0u;
+}
+
+/* Wave 24 Feature 3: Ver. 2.01 Live Movie 120p / 100p Frame Rate detector (shutter_dial_v22 proven!) */
+static u32 read_movie_120p_direct(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!prologue_ok(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT_FN, 5u) ||
+        !prologue_ok(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5_FN, 5u)) return 0u;
+    u32 fmt = *(const volatile u32 *)(H.base + APPFW_MOV_FMT_OFF);
+    if (fmt == 12u) fmt = *(const volatile u32 *)(H.base + APPFW_MOV_FMT_BAK_OFF);
+    if (fmt < 5u || fmt >= 12u) return 0u;
+    u32 idx = fmt - 5u;
+    const volatile u32 *slot = (const volatile u32 *)(H.base + APPFW_FPS_FMT5_OFF + (u64)idx * 40ULL);
+    u32 fps = slot[0];
+    if (fps == 8u) fps = slot[2];
+    return (fps == 5u || fps == 6u) ? 1u : 0u; /* 5=120p NTSC, 6=100p PAL */
+}
+
+/* Wave 24 Feature 1: Lock-free focus_rack Hyperfocal Servo Lock + Live DoF peer reader (+0x0300) */
+static int probe_peer_hyp(struct w24_hyp_peer *out) {
+    if (!out) return 0;
+    const volatile u32 *dw = resolve_peer_dw(PEER_FCRK_LEAF_VA, PEER_FCRK_MAGIC, PEER_FCRK_MAGIC);
+    if (!dw) return 0;
+    const volatile struct w24_hyp_peer *p =
+        (const volatile struct w24_hyp_peer *)((const volatile u8 *)dw + W24_HYPF_PEER_OFF);
+    if (__atomic_load_n(&p->magic, __ATOMIC_ACQUIRE) != W24_HYPF_MAGIC || p->version != W24_HYPF_VERSION) return 0;
+    const volatile u32 *sp = (const volatile u32 *)p;
+    u32 *dp = (u32 *)out;
+    for (u32 i = 0u; i < (u32)(sizeof(struct w24_hyp_peer) / 4u); i++) dp[i] = sp[i];
+    return 1;
+}
+
+/* Wave 24 Feature 2: Lock-free scope_osd Live Auto-ETTR peer reader (state_mem + 0x17F000) */
+static int probe_peer_ettr(struct w24_ettr_peer *out) {
+    if (!out || H.base < 0x10000ULL) return 0;
+    u64 fn_va = *(const volatile u64 *)(H.base + PEER_SCOPE_LEAF_VA + 0xa8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0;
+    u64 blk = fn_va & ~0xfffULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    if (h32[0] != PEER_SCOPE_MAGIC || (h32[1] != 1u && h32[1] != 2u) || h64[1] != H.base) return 0;
+    if (blk + (u64)h32[10] != fn_va) return 0;
+    u64 dp = h64[2];
+    if (dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0;
+    const volatile struct w24_ettr_peer *p = (const volatile struct w24_ettr_peer *)(dp + W24_ETTR_PEER_OFF);
+    if (__atomic_load_n(&p->magic, __ATOMIC_ACQUIRE) != W24_ETTR_MAGIC ||
+        p->version != W24_ETTR_VERSION || p->active == 0u) return 0;
+    const volatile u32 *sp = (const volatile u32 *)p;
+    u32 *dst = (u32 *)out;
+    for (u32 i = 0u; i < (u32)(sizeof(struct w24_ettr_peer) / 4u); i++) dst[i] = sp[i];
+    return 1;
+}
+
+/* Wave 24 Feature 4: Lock-free digital_slate 1-frame optical clapboard card render dispatcher (0 B RX cave!) */
+static slate_render_fn_t probe_peer_slate(void) {
+    if (H.base < 0x10000ULL) return 0;
+    u64 fn_va = *(const volatile u64 *)(H.base + PEER_SLATE_LEAF_VA + 0xa8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0;
+    u64 blk = fn_va & ~0xfffULL;
+    const volatile struct hdr *ph = (const volatile struct hdr *)blk;
+    if (ph->magic != PEER_SLATE_MAGIC || ph->version != PEER_SLATE_VERSION || ph->base != H.base) return 0;
+    if (blk + (u64)ph->e_avail != fn_va || ph->e_hook == 0u) return 0;
+    return (slate_render_fn_t)(blk + (u64)ph->e_hook);
+}
+
 /* Lock-free Wave 15/15.1 Peer Toast Mailbox poller:
  *   [0] focus_rack ('FCRK'), [1] mlut_ram ('MLTR'), [2] film_rolls ('FILM' + blk+0x34=='2BMT'):
  *   data+0x50: u32 toast_seq, +0x54: u32 toast_accent, +0x58: u32 toast_dur_ms, +0x5c: char toast_text[36] */
@@ -2163,6 +2310,11 @@ static int read_peer_sfx_ghost_copy(u8 out_y[64u * 48u], u32 *out_seq) {
 static void read_cinema_telemetry_direct(u32 sm, u32 panel_kind, struct xpan_cinema_telem *out) {
     host_cinema_telem(sm, panel_kind, out);
 }
+static u32 read_proxy_rec_on_direct(void) { return host_proxy_rec_on(); }
+static u32 read_movie_120p_direct(void)   { return host_movie_120p_active(); }
+static int probe_peer_hyp(struct w24_hyp_peer *out)   { return host_peer_hyp(out); }
+static int probe_peer_ettr(struct w24_ettr_peer *out) { return host_peer_ettr(out); }
+static slate_render_fn_t probe_peer_slate(void)       { return host_peer_slate(); }
 #endif
 
 static void ensure_labels(void) {
@@ -2547,13 +2699,13 @@ static const char *xpan_roll_short_tag(u32 film_roll, u32 cl_val, u32 cl_inh) {
     return (film_roll == 1u) ? "FUJI" : "KODAK";
 }
 
-/* Wave 23A Full Active-Mods + Optional Optics Zone A Pill Builder:
- *   - HUD=Active Mods (0): 0 px when all Cinema Lab mods are OFF (except critical thermal/batt/Wake-Heal alerts!)
- *   - HUD=Mods+Optics (1) / Full Pro (2): appends focal/aperture/DoF/thermal/battery suffix
- *   - HUD=Toasts Only (3) / Off (4): returns 0u (0 px!) */
-u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u32 ff60_mode, u32 dsq_idx,
+/* Wave 24 Full Active-Mods + Proxy Warning + Hyperfocal Lock + Live Auto-ETTR Zone A Pill Builder */
+u32 xpan_build_status_pill_v3(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u32 ff60_mode, u32 dsq_idx,
                               u32 film_roll, u32 cl_val, u32 cl_inh, u32 mlut_mode, u32 ps_mode, u32 wh_pending,
                               u32 sfx_mode, u32 sfx_armed, u32 scope_mode,
+                              u32 proxy_warn,
+                              const struct w24_hyp_peer *hyp,
+                              const struct w24_ettr_peer *ettr,
                               const struct xpan_cinema_telem *telem,
                               char out_buf[72], u32 *out_accent)
 {
@@ -2562,7 +2714,7 @@ u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
     static const char dsq_tags[11][6] = { "", "1.33X", "1.5X", "1.6X", "1.8X", "2.0X", "1.33V", "1.5V", "1.6V", "1.8V", "2.0V" };
     static const char mlut_tags[7][8] = { "", "S-709", "ELZ", "ARRI FC", "2383", "C709", "TRI-X" };
     static const char sfx_tags[9][6]  = { "", "FINE", "400", "800T", "DEXP", "A1.33", "A1.6", "COMP", "FRAME" };
-    static const char scp_tags[11][6] = { "", "WF", "VS", "HIST", "FC", "IRE", "PRDE", "TL", "W+TL", "ELZ", "" };
+    static const char scp_tags[12][6] = { "", "WF", "VS", "HIST", "FC", "IRE", "PRDE", "TL", "W+TL", "ELZ", "", "ETTR" };
 
     out_buf[0] = '\0';
     *out_accent = XPAN_ACCENT_CYAN;
@@ -2575,6 +2727,12 @@ u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
     /* Priority 1: Persistent Wake-Heal pending reminder (UX-03) */
     if (wh_pending != 0u) {
         xpan_append_tag(out_buf, 72u, &pos, "HEAL->STILLS");
+        *out_accent = XPAN_ACCENT_GOLD;
+    }
+
+    /* Priority 1.5 (Wave 24 Feature 3): On-Camera Live Proxy-ON Safety Pill (Movie 120p/2CORE) */
+    if (sm == 3u && proxy_warn != 0u) {
+        xpan_append_tag(out_buf, 72u, &pos, "PRX!");
         *out_accent = XPAN_ACCENT_GOLD;
     }
 
@@ -2623,9 +2781,11 @@ u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
         }
         if (film_roll == 1u || film_roll == 2u) {
             xpan_append_tag(out_buf, 72u, &pos, xpan_roll_short_tag(film_roll, cl_val, cl_inh));
-            if (!wh_pending) *out_accent = (film_roll == 1u) ? XPAN_ACCENT_TEAL : XPAN_ACCENT_GOLD;
+            if (!wh_pending && !proxy_warn) *out_accent = (film_roll == 1u) ? XPAN_ACCENT_TEAL : XPAN_ACCENT_GOLD;
         }
-        if (scope_mode >= 1u && scope_mode < 10u) xpan_append_tag(out_buf, 72u, &pos, scp_tags[scope_mode]);
+        if (scope_mode >= 1u && scope_mode < 12u && !(scope_mode == 11u && ettr && ettr->active != 0u)) {
+            if (scp_tags[scope_mode][0] != '\0') xpan_append_tag(out_buf, 72u, &pos, scp_tags[scope_mode]);
+        }
     } else if (sm == 2u) {
         if (cur_xpan == XPAN_MODE_65_24)      xpan_append_tag(out_buf, 72u, &pos, "XPAN");
         else if (cur_xpan == XPAN_MODE_235_1) xpan_append_tag(out_buf, 72u, &pos, "2.35");
@@ -2654,6 +2814,26 @@ u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
         }
         if (scope_mode == 9u) xpan_append_tag(out_buf, 72u, &pos, "ELZ");
     }
+
+    /* Wave 24 Feature 1: Hyperfocal Servo Lock indicator */
+    if ((sm == 2u || sm == 3u) && hyp && hyp->magic == W24_HYPF_MAGIC && hyp->locked != 0u) {
+        xpan_append_tag(out_buf, 72u, &pos, "HYP LOCK");
+        if (!wh_pending && !proxy_warn && !has_warn) *out_accent = XPAN_ACCENT_TEAL;
+    }
+
+    /* Wave 24 Feature 2: Live Auto-ETTR Clip-Margin Badge */
+    if ((sm == 2u || sm == 3u) && ettr && ettr->active != 0u) {
+        char et[16];
+        xpan_fmt_ettr_tag(et, ettr);
+        xpan_append_tag(out_buf, 72u, &pos, et);
+        if (ettr->headroom_ev_x10 < -2 || ettr->clip_pct_x10 >= 10u) {
+            has_warn = 1;
+        } else if (!wh_pending && !proxy_warn && !has_warn &&
+                   ettr->headroom_ev_x10 >= -2 && ettr->headroom_ev_x10 <= 2) {
+            *out_accent = XPAN_ACCENT_TEAL;
+        }
+    }
+
     if ((sm == 2u || sm == 3u) && (hud_mode == XPAN_HUD_MODS_OPTICS || hud_mode == XPAN_HUD_FULL_PRO)) {
         xpan_append_cinema_telem(out_buf, 72u, &pos, telem, out_accent);
     }
@@ -2662,6 +2842,18 @@ u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
     u32 h = 2166136261u ^ (*out_accent << 24u);
     for (u32 i = 0u; i < pos; i++) h = (h ^ (u8)out_buf[i]) * 16777619u;
     return h ? h : 1u;
+}
+
+/* Wave 23A backward-compatible wrapper */
+u32 xpan_build_status_pill_v2(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u32 ff60_mode, u32 dsq_idx,
+                              u32 film_roll, u32 cl_val, u32 cl_inh, u32 mlut_mode, u32 ps_mode, u32 wh_pending,
+                              u32 sfx_mode, u32 sfx_armed, u32 scope_mode,
+                              const struct xpan_cinema_telem *telem,
+                              char out_buf[72], u32 *out_accent)
+{
+    return xpan_build_status_pill_v3(sm, hud_mode, cur_xpan, og_mode, ff60_mode, dsq_idx,
+                                     film_roll, cl_val, cl_inh, mlut_mode, ps_mode, wh_pending,
+                                     sfx_mode, sfx_armed, scope_mode, 0u, 0, 0, telem, out_buf, out_accent);
 }
 
 /* Legacy 12-arg wrapper preserved for existing Wave 19 unit tests (uses Mods+Optics mode). */
@@ -3566,48 +3758,90 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
            ((sfx_ghost_seq & 0xFFFFu) << 12u))
         : 0u;
 
-    /* Wave 23A Peer State Snapshot for Zone A Active Mods Pill & Zone C Aspect Awareness */
+    /* Wave 23A/24 Peer State Snapshot for Zone A Active Mods Pill, Proxy-OFF Warning, Hyperfocal, ETTR & Slate */
     u32 ff60_mode  = (is_liveview && sm == 3u) ? read_peer_ff60p_mode() : 0u;
     u32 mlut_mode  = is_liveview ? read_peer_mlut_mode() : 0u;
     u32 ps_mode    = (is_liveview && sm == 2u) ? read_peer_pixel_shift_mode() : 0u;
     u32 wh_pending = is_liveview ? read_peer_wake_heal_pending() : 0u;
     int is_241     = (sm == 3u && (og_mode >= 3u || ff60_mode == 3u));
 
-    /* Wave 23A Zone A Ambient Active Mods Pill (Pure Stock = 0 px in default Active Mods mode!) */
+    /* Wave 24 Feature 3: On-Camera Live Proxy-OFF Warning (Movie mode + Proxy==0 + 120p or FF60 3:2/2.4 2CORE!) */
+    u32 proxy_on   = (is_liveview && sm == 3u) ? read_proxy_rec_on_direct() : 0u;
+    u32 is_2core   = (sm == 3u && (ff60_mode == 2u || ff60_mode == 3u || read_movie_120p_direct() != 0u)) ? 1u : 0u;
+    u32 proxy_warn = (proxy_on != 0u && is_2core != 0u) ? 1u : 0u;
+    d->proxy_pill_on = proxy_warn;
+    if (proxy_warn != 0u && d->watch_proxy_warn == 0u) {
+        d->watch_proxy_warn = 1u;
+        (void)ux_post_toast_bus(&d->ux_bus, UX_SRC_HUD, UX_PRIO_WARN, UX_ACCENT_GOLD, 3000u,
+                                UX_TF_REPLACE_SRC, "PROXY REC ON \xC2\xB7 TURN OFF FOR 120P");
+        if (xpan_poll_uxmb_bus(d) && d->toast_pending) {
+            d->toast_start_ms = xpan_now_ms(d);
+            d->toast_active   = 1u;
+            d->toast_pending  = 0u;
+            toast_elapsed_ms  = 0u;
+            toast_draw_now    = (is_liveview && telem.disp_mode != XPAN_DISP_MON_OFF);
+            toast_str         = (d->active_toast_text[0] != '\0') ? d->active_toast_text : d->toast_text;
+        }
+    } else if (proxy_warn == 0u) {
+        d->watch_proxy_warn = 0u;
+    }
+
+    /* Wave 24 Feature 1 & 2 lock-free peer telemetry snapshots (Hyperfocal Lock + Live Auto-ETTR) */
+    struct w24_hyp_peer hyp_peer;
+    int has_hyp_peer = is_liveview ? probe_peer_hyp(&hyp_peer) : 0;
+    const struct w24_hyp_peer *hyp_ptr = has_hyp_peer ? &hyp_peer : 0;
+    if (has_hyp_peer) d->last_hyp_seq = hyp_peer.seq;
+
+    struct w24_ettr_peer ettr_peer;
+    int has_ettr_peer = is_liveview ? probe_peer_ettr(&ettr_peer) : 0;
+    const struct w24_ettr_peer *ettr_ptr = has_ettr_peer ? &ettr_peer : 0;
+    if (has_ettr_peer) d->last_ettr_seq = ettr_peer.seq;
+
+    /* Wave 24 Feature 4: Lock-free Digital TC Slate watcher + 1-frame optical clapboard card check (0 B cave!) */
+    slate_render_fn_t slate_fn = is_liveview ? probe_peer_slate() : 0;
+    int slate_active = (slate_fn != 0 && slate_fn(0, 0u, 0u, 0u, 0u, sm) != 0u);
+
+    /* Wave 23A/24 Zone A Ambient Active Mods Pill (Pure Stock = 0 px in default Active Mods mode!) */
     char status_txt[72];
     u32 status_acc = XPAN_ACCENT_CYAN;
     u32 status_hash = 0u;
     if (is_liveview && !toast_draw_now && !is_clean_disp) {
         u32 cl_inh_s = 1u;
         u32 cl_val_s = read_creative_look_direct(&cl_inh_s);
-        status_hash = xpan_build_status_pill_v2(sm, hud_mode, cur_mode, og_mode, ff60_mode, dsq_idx,
+        status_hash = xpan_build_status_pill_v3(sm, hud_mode, cur_mode, og_mode, ff60_mode, dsq_idx,
                                                 film_roll, cl_val_s, cl_inh_s, mlut_mode, ps_mode, wh_pending,
                                                 sfx_mode, sfx_armed, scope_mode,
+                                                proxy_warn, hyp_ptr, ettr_ptr,
                                                 &telem, status_txt, &status_acc);
     } else {
         status_txt[0] = '\0';
     }
     int status_pill_active = (status_hash != 0u);
 
-    /* Wave 23A Opt-In Zone D3 Telemetry Pro Focus Tape Strip (ONLY when HUD == Full Pro HUD!) */
+    /* Wave 23A/24 Zone D3 Telemetry Pro Focus Tape Strip:
+     *   Shown when HUD == Full Pro HUD OR when Wave 24 Hyperfocal Servo Lock is engaged (while HUD < Toasts Only)! */
     int has_telem_data = ((telem.focal_mm >= 4u && telem.focal_mm <= 2000u) ||
                           (telem.aperture_x10 >= 5u && telem.aperture_x10 <= 640u) ||
                           (telem.imager_temp_c > 0 && telem.imager_temp_c < 150) ||
-                          (telem.batt_mv >= 3000u && telem.batt_mv <= 25000u));
-    int telem_pro_active = (is_liveview && hud_mode == XPAN_HUD_FULL_PRO &&
+                          (telem.batt_mv >= 3000u && telem.batt_mv <= 25000u) ||
+                          (has_hyp_peer && hyp_peer.hyperfocal_mm > 0u));
+    int hyp_force_d3 = (has_hyp_peer && hyp_peer.locked != 0u && hud_mode < XPAN_HUD_TOASTS_ONLY);
+    int telem_pro_active = (is_liveview && (hud_mode == XPAN_HUD_FULL_PRO || hyp_force_d3) &&
                             !is_clean_disp && scope_mode != 10u && has_telem_data);
     u32 telem_pro_hash = telem_pro_active
         ? (1u ^ (telem.focal_mm * 31u) ^ ((u32)telem.aperture_x10 << 10u) ^
            (telem.focus_dist_mm << 1u) ^ ((u32)telem.imager_temp_c << 20u) ^
-           (((telem.batt_mv + 50u) / 100u) << 14u) ^ (telem.temp_warn << 28u))
+           (((telem.batt_mv + 50u) / 100u) << 14u) ^ (telem.temp_warn << 28u) ^
+           (has_hyp_peer ? ((hyp_peer.seq * 131u) ^ (hyp_peer.locked << 29u)) : 0u) ^
+           (has_ettr_peer ? ((u32)(ettr_peer.headroom_ev_x10 + 100) << 22u) : 0u))
         : 0u;
 
     int active = bars_active || fg_active || toast_draw_now || fcrk_hud_active ||
-                 status_pill_active || sfx_prev_active || telem_pro_active;
+                 status_pill_active || sfx_prev_active || telem_pro_active || slate_active;
 
     if (!active) {
         if (d->had_bars_drawn || d->had_fg_drawn || d->had_toast_drawn || d->had_fcrk_hud ||
-            d->had_status_pill || d->had_sfx_prev || d->had_telem_pro) {
+            d->had_status_pill || d->had_sfx_prev || d->had_telem_pro || d->had_slate_card) {
             d->had_bars_drawn      = 0u;
             d->had_fg_drawn        = 0u;
             d->had_toast_drawn     = 0u;
@@ -3615,6 +3849,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
             d->had_status_pill     = 0u;
             d->had_sfx_prev        = 0u;
             d->had_telem_pro       = 0u;
+            d->had_slate_card      = 0u;
             d->last_drawn_mode     = 0u;
             d->last_fg_key         = 0u;
             d->last_fcrk_hud_seq   = 0u;
@@ -3701,6 +3936,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->last_telem_pro_hash = 0u;
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
+    if (slate_active) {
+        d->dirty_boost = 2u;
+    } else if (!slate_active && d->had_slate_card) {
+        d->had_slate_card = 0u;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    }
 
     u8 *x19 = (u8 *)gfxeng;
     void *x20 = (void *)(x19 + 0xb0u);
@@ -3715,8 +3956,8 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->clear_ticks--;
         force_full_rect = 1;
     }
-    if (toast_draw_now) {
-        /* Force clean full-screen OffBitmap repaint on every animating toast frame -> ZERO ghost trails! */
+    if (toast_draw_now || slate_active) {
+        /* Force clean full-screen OffBitmap repaint on every animating toast / optical slate frame -> ZERO ghost trails! */
         force_full_rect = 1;
     }
 
@@ -3773,7 +4014,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         if (bmp_w >= 320u && bmp_w <= 1920u && bmp_h >= 240u && bmp_h <= 1280u &&
             rowpx >= bmp_w && rowpx <= 2048u && (fmt == 1u || fmt == 2u)) {
             u32 bar_h = bars_active ? xpan_calc_bar_height(bmp_h, disp_num, disp_den, cur_mode) : 0u;
-            if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active) {
+            if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active) {
                 (void)LIBOBJ_FN(lb, gperm_finish_t, LIBOBJ_GPERM)();
                 if (sfx_prev_active) {
                     xpan_paint_sfx_live_preview((void *)virt, bmp_w, bmp_h, rowpx, fmt,
@@ -3808,7 +4049,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                     d->fcrk_hud_draws++;
                 }
                 if (telem_pro_active) {
-                    xpan_paint_telem_pro_strip((void *)virt, bmp_w, bmp_h, rowpx, fmt, &telem);
+                    xpan_paint_telem_pro_strip((void *)virt, bmp_w, bmp_h, rowpx, fmt, &telem, hyp_ptr, ettr_ptr);
                     d->had_telem_pro       = 1u;
                     d->last_telem_pro_hash = telem_pro_hash;
                     d->telem_pro_draws++;
@@ -3832,6 +4073,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                                                   toast_elapsed_ms, d->toast_dur_ms);
                     d->had_toast_drawn = 1u;
                     d->toast_draws++;
+                }
+                if (slate_active && slate_fn) {
+                    if (slate_fn((void *)virt, bmp_w, bmp_h, rowpx, fmt, sm) != 0u) {
+                        d->had_slate_card = 1u;
+                        d->slate_draws++;
+                    }
                 }
                 DSB_SY();
                 d->last_wh    = (bmp_w << 16u) | (bmp_h & 0xFFFFu);
@@ -3900,11 +4147,17 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->last_telem_pro_hash = 0u;
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
+    if (slate_active) {
+        d->dirty_boost = 2u;
+    } else if (!slate_active && d->had_slate_card) {
+        d->had_slate_card = 0u;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    }
 
     int force_full_rect = 0;
     if (d->dirty_boost > 0u) { d->dirty_boost--; force_full_rect = 1; }
     if (d->clear_ticks > 0u) { d->clear_ticks--; force_full_rect = 1; }
-    if (toast_draw_now || fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active) { force_full_rect = 1; }
+    if (toast_draw_now || fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active) { force_full_rect = 1; }
     if (force_full_rect) {
         host_force_full_dirty(gfxeng);
         *((volatile u8 *)gfxeng + 0x32au) = 1u;
@@ -3918,7 +4171,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         ob.w >= 320u && ob.w <= 1920u && ob.h >= 240u && ob.h <= 1280u &&
         ob.rowpx >= ob.w && ob.rowpx <= 2048u && (ob.fmt == 1u || ob.fmt == 2u)) {
         u32 bar_h = bars_active ? xpan_calc_bar_height(ob.h, disp_num, disp_den, cur_mode) : 0u;
-        if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active) {
+        if (bar_h > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || slate_active) {
             host_gperm_finish();
             if (sfx_prev_active) {
                 xpan_paint_sfx_live_preview(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt,
@@ -3953,7 +4206,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                 d->fcrk_hud_draws++;
             }
             if (telem_pro_active) {
-                xpan_paint_telem_pro_strip(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, &telem);
+                xpan_paint_telem_pro_strip(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, &telem, hyp_ptr, ettr_ptr);
                 d->had_telem_pro       = 1u;
                 d->last_telem_pro_hash = telem_pro_hash;
                 d->telem_pro_draws++;
@@ -3977,6 +4230,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                                               toast_elapsed_ms, d->toast_dur_ms);
                 d->had_toast_drawn = 1u;
                 d->toast_draws++;
+            }
+            if (slate_active && slate_fn) {
+                if (slate_fn(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, sm) != 0u) {
+                    d->had_slate_card = 1u;
+                    d->slate_draws++;
+                }
             }
             d->last_wh    = (ob.w << 16u) | (ob.h & 0xFFFFu);
             d->offbmp_err = 0u;

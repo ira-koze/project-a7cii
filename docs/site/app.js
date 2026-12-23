@@ -197,11 +197,11 @@
       tag: "60 FPS EL ZONE",
       caption: "15-stop EL Zone exposure map with bottom stop legend, hardware-accelerated at 60 fps."
     },
-    grain: {
-      src: "assets/renders/cinema_grain_full.png",
-      alt: "Synthetic clean-room test chart showing warm 35mm highlight halation and organic film grain with sharp untouched camera UI",
-      tag: "35MM TEXTURE",
-      caption: "Highlight halation and 35mm film grain applied without softening focus boxes or audio meters."
+    wakeheal: {
+      src: "assets/renders/wake_heal_restored.png",
+      alt: "Rendered Sony a7C II camera screen displaying Proven Suspend-to-RAM Wake-Heal CP Restored OK confirmation banner",
+      tag: "PROVEN · 911 MS",
+      caption: "Silicon-proven Wake-Heal restores all 92 active coprocessor spans in 911 ms after sleep with zero flash writes."
     }
   };
 
@@ -252,7 +252,7 @@
       });
 
       if (capCount) {
-        capCount.textContent = shown + " of " + capCards.length + " modules";
+        capCount.textContent = shown + " of " + capCards.length + " capabilities";
       }
     });
   });
@@ -345,10 +345,10 @@
 
   const optWakeHeal = document.getElementById("opt-wake-heal");
   const optFf60p = document.getElementById("opt-ff60p");
-  const optPixelShift = document.getElementById("opt-pixel-shift");
   const optScopes = document.getElementById("opt-scopes");
+  const optW24Tools = document.getElementById("opt-w24-tools");
+  const optW24Reclaim = document.getElementById("opt-w24-reclaim");
   const optMlut = document.getElementById("opt-mlut");
-  const optFilm = document.getElementById("opt-film");
   const optDsq = document.getElementById("opt-dsq");
   const optStills = document.getElementById("opt-stills");
   const wakeHealNote = document.getElementById("wake-heal-note");
@@ -360,7 +360,7 @@
   const cmdCopyBtn = document.getElementById("cmd-copy-btn");
   const cmdCopyStatus = document.getElementById("cmd-copy-status");
 
-  const allToggles = [optWakeHeal, optFf60p, optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills];
+  const allToggles = [optWakeHeal, optFf60p, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills];
 
   function applyPresetDefaults(preset) {
     hubState.preset = preset;
@@ -371,13 +371,13 @@
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills].forEach(function (el) {
+      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills].forEach(function (el) {
         if (el) el.checked = true;
       });
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optPixelShift, optScopes, optMlut, optFilm, optDsq, optStills].forEach(function (el) {
+      [optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills].forEach(function (el) {
         if (el) el.checked = true;
       });
     }
@@ -401,17 +401,17 @@
     const cliMode = modeMap[hubState.preset] || "multi";
     const wantFf60p = Boolean(optFf60p && optFf60p.checked);
     const wantWake = Boolean(optWakeHeal && optWakeHeal.checked);
-    const wakeActive =
-      wantWake &&
+    const wakePoolMatches =
       cliMode === "multi" &&
       ((hubState.region === "ntsc" && wantFf60p) || (hubState.region === "pal" && !wantFf60p)) &&
       Boolean(optDsq && optDsq.checked) &&
       Boolean(optStills && optStills.checked);
+    const wakeActive = wantWake && wakePoolMatches;
 
     if (wakeHealNote) {
       if (wakeActive) {
         wakeHealNote.textContent =
-          "Active: restores modules automatically after sleep and power switches with zero flash writes.";
+          "Active: hardware-proven recovery restores modules automatically after sleep and power switches with zero flash writes.";
       } else if (wantWake) {
         wakeHealNote.textContent =
           "Requires NTSC Cinema Flagship or PAL Proven Baseline with De-Squeeze and XPAN enabled.";
@@ -425,14 +425,14 @@
       return el && el.checked;
     }).length;
     const regionLabel = hubState.region === "pal" ? "PAL (25p / 50p)" : "NTSC (24p / 60p)";
-    const wakeTag = wakeActive ? "Wake-Heal ON" : "Cold-Boot Reset";
+    const wakeTag = wakeActive ? "Wake-Heal Proven ON" : "Cold-Boot Reset";
 
     if (hubSummaryTitle) {
       hubSummaryTitle.textContent =
         (presetLabels[hubState.preset] || "Custom Profile") +
         " · " +
         enabledCount +
-        " module" +
+        " group" +
         (enabledCount === 1 ? "" : "s") +
         " selected";
     }
@@ -477,12 +477,13 @@
     }
 
     if (cliMode === "4k" || cliMode === "menus-only") flags.push("--pro-bitrate");
-    if (optPixelShift && !optPixelShift.checked) flags.push("--no-pixel-shift");
-    if (optScopes && !optScopes.checked) flags.push("--no-scopes");
-    if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram");
-    if (optFilm && !optFilm.checked) flags.push("--no-film-rolls", "--no-film-recipes");
-    if (optDsq && !optDsq.checked) flags.push("--no-dsq");
-    if (optStills && !optStills.checked) flags.push("--no-xpan", "--no-stills-fx");
+    if (wakePoolMatches && !wantWake) flags.push("--no-wake-heal");
+    if (optScopes && !optScopes.checked) flags.push("--no-scopes", "--no-focus-rack");
+    if (optW24Tools && !optW24Tools.checked) flags.push("--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock");
+    if (optW24Reclaim && !optW24Reclaim.checked) flags.push("--no-precap-timeshift", "--no-evf-debounce");
+    if (optMlut && !optMlut.checked) flags.push("--no-mlut-ram", "--no-film-rolls", "--no-film-recipes");
+    if (optDsq && !optDsq.checked) flags.push("--no-dsq", "--no-frame-guides");
+    if (optStills && !optStills.checked) flags.push("--no-pixel-shift", "--no-xpan", "--no-stills-fx");
 
     flags.push(hubState.action === "apply" ? "--go" : "--selftest");
 
@@ -604,11 +605,11 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all 16 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–24 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab Hub &amp; UX:</strong> Dedicated top-level menu tab (16 unique icons in Wave 23B), Shutter Angle v22, Big6 Home v2, Main Control v2, and lock-free UXMB v1 toast bus.",
-        "<strong>Zero-Lag 60fps Scopes v4:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 ARM64 NEON Waveform, Vectorscope &amp; RGB Parade.",
-        "<strong>Coherent Bridge &amp; Safety:</strong> D-cache coherent per-clip aspect bridge (0x459f10), fail-closed Zero-NVRAM Pixel Shift guard (10/10 maps + 20/20 RB-trees), and optional Wave 21 CP Wake-Heal pool."
+        "<strong>Cinema Lab Hub &amp; Wave 24 UX:</strong> Dedicated top-level menu tab, Shutter Angle v22, Big6 Home v2, Digital TC Slate, Rear LCD D65 Cal, EVF Auto:1/2 Debounce, Pre-Capture, and lock-free UXMB v1 toast bus.",
+        "<strong>Zero-Lag 60fps Scopes v4 + Auto-ETTR:</strong> Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
+        "<strong>Silicon-Proven Wake-Heal &amp; Safety:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms, 92/92 spans, dmm_success=1), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]
     },
     cp: {
@@ -618,9 +619,9 @@
       summary:
         "Controls IMX710 SPI timing, 8-lane SLVS-EC ingest, dual-core CamLrc scaling (4336×2438), CamNrv 3DNR, MBL ISP stripes, PDAF/CDAF focus engines, and Sony's native TRINITY Pixel Shift & TimeshiftQueueController state machines.",
       bullets: [
-        "<strong>Volatile BOOT RAM Registers:</strong> Shared cache-coherent control lines at 0x00115780 (Open Gate), 0x001157c0/d0 (De-Squeeze / Playback Aspect), 0x00115800 (XPAN), and 0x00117000 (Gate 2G FF 60p).",
-        "<strong>Concrete ARMv7-R Silicon Oracle:</strong> Every sensor/scaler change executes unmodified Ver. 2.01 cpapp-b.bin routines against Silicon Invariants A–P and all 7 live mode transitions before touching hardware.",
-        "<strong>Color, AF &amp; Normal2Core Flow:</strong> 14 Photo==Movie Film Roll color tables, Focus Map 45/45 fix (0x00a45344), True Cine EI LCG/HCG split, TRINITY PID 0x40ee, and Wave 23 Normal2Core @ 0x004c79c1."
+        "<strong>Volatile BOOT RAM Registers:</strong> Shared cache-coherent control lines at 0x00115780 (Open Gate), 0x001157c0/d0 (De-Squeeze / Playback Aspect), 0x00115800 (XPAN), 0x00115840/80 (Spot AF / Pre-Capture), and 0x00117000 (Gate 2G FF 60p).",
+        "<strong>Concrete ARMv7-R Silicon Oracle:</strong> Every sensor/scaler change executes unmodified Ver. 2.01 cpapp-b.bin routines against Silicon Invariants A–P and live mode transitions before touching hardware.",
+        "<strong>Color, Reclaims &amp; Normal2Core:</strong> 14 Photo==Movie Film Roll color tables, Focus Map 45/45 fix, True Cine EI LCG/HCG split, TRINITY Pixel Shift, live TimeshiftQueueController Pre-Capture, 5-hook Spot XS/XL AF, and Normal2Core @ 0x004c79c1."
       ]
     },
     imola2: {

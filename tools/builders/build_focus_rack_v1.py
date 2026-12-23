@@ -28,9 +28,10 @@ from pathlib import Path
 
 import capstone as C
 
-MOD_ROOT    = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
+MOD_ROOT    = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
 STAGE_DIR   = Path(__file__).resolve().parent
 UX_HDR      = (STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (STAGE_DIR.parent / "ux_toast_bus.h")
+W24_PEER_H  = STAGE_DIR.parent / "wave24_frontier_peer.h"
 OUT_DIR     = STAGE_DIR / "out"
 OUT_PP      = OUT_DIR / "helper_pp"
 OUT_C2      = OUT_DIR / "helper_c2"
@@ -59,9 +60,9 @@ LEAF_VA   = 0x05A7F400
 LEAF_DIDX = 0x025E       # 606 ("Cinema Lab" -> "Focus Rack A-B")
 LEAF_GRP  = 597
 LEAF_SID  = 0x06D1
-ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 11: 2509..2519)
-ALIASES   = list(range(2509, 2520))  # 11 rows
-ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(11)}
+ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 13: 2509..2521)
+ALIASES   = list(range(2509, 2522))  # 13 rows (+Wave 24 Snap/Unlock Hyperfocal!)
+ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(13)}
 ROW_LABELS = [
     "1. Set Point A",
     "2. Set Point B",
@@ -74,6 +75,8 @@ ROW_LABELS = [
     "Speed: Snap AF",
     "Stop Pull",
     "Clear A & B",
+    "Snap Hyperfocal",
+    "Unlock Hyperfoc",
 ]
 
 # Exclusive 100%-unique en9=0 Custom Key Event Pair (per #287/#288/#289)
@@ -104,6 +107,15 @@ APPFW_APSC_OFF         = 0x07E6E9A8  # 0x2867874
 APPFW_FOCUS_MODE_OFF   = 0x07E706C0  # 0x2869764
 APPFW_GETTER_FOCUS_DIST_MM = 0x0287A8B8  # Verified Ver. 2.01 getter (cinema_hud_pro.h) -> 0x7e829d8
 APPFW_FOCUS_DIST_MM_OFF    = 0x07E829D8  # s32/u32: physical focus distance in mm (0x7FFFFFFF=INF, 0=unavail)
+APPFW_GETTER_FOCAL_MM      = 0x028805A8  # Verified Ver. 2.01 getter -> 0x7eaf728 (0.1 mm units)
+APPFW_FOCAL_MM_OFF         = 0x07EAF728
+APPFW_GETTER_APERTURE      = 0x0286432C  # Verified Ver. 2.01 getter -> 0x7e69db8 (f-number * 100)
+APPFW_APERTURE_OFF         = 0x07E69DB8
+APPFW_CINE_IRIS_OFF        = 0x07F03288
+APPFW_CINE_IRIS_DEN_OFF    = 0x07F032A0
+APPFW_GETTER_APSC          = 0x02867874  # Verified Ver. 2.01 getter -> 0x7e6e9a8
+APPFW_GETTER_FOCUS_MODE    = 0x02869764  # Verified Ver. 2.01 getter -> 0x7e706c0
+APPFW_PID_4023             = 0x034CC548  # Verified Ver. 2.01 mutex-wrapped SET_FOCUS_MODE (volatile RAM ONLY!)
 APPFW_INIT_MAG_OFF     = 0x07E70B78  # 0x2869d04 (MID 0x215 volatile RAM ONLY!)
 APPFW_MAG_STATE_OFF    = 0x07E65678  # 0x2860710 (prop 0x24b FocusMagnificationMode: 0=OFF, 2=MAG1, 3=MAG2)
 APPFW_MAG_POSX_OFF     = 0x07E656E0  # 0x2860788 (FocusMag pos X)
@@ -372,6 +384,12 @@ def build_pool_header(pool_h: Path):
     assert g_focus_dist == (0xD002AEA0, 0x91136000, 0x9140C800, 0x91140000, 0xD65F03C0), (
         f"Unexpected focus_dist getter prologue @ 0x{APPFW_GETTER_FOCUS_DIST_MM:x}: {[hex(w) for w in g_focus_dist]}"
     )
+    g_focal      = struct.unpack("<5I", appfw.at(APPFW_GETTER_FOCAL_MM, 20))
+    g_aperture   = struct.unpack("<5I", appfw.at(APPFW_GETTER_APERTURE, 20))
+    g_apsc       = struct.unpack("<5I", appfw.at(APPFW_GETTER_APSC, 20))
+    g_fmode      = struct.unpack("<5I", appfw.at(APPFW_GETTER_FOCUS_MODE, 20))
+    g_pid_4023   = struct.unpack("<8I", appfw.at(APPFW_PID_4023, 32))
+    assert g_pid_4023[6] == 0x528007C1, f"Unexpected PID 0x4023 mutex prologue @ 0x{APPFW_PID_4023:x}"
 
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
     assert appfw.relative[APPFW_DRAW_STATE_B_GOT] == APPFW_DRAW_STATE_B_OFF
@@ -399,6 +417,15 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_FOCUS_MODE_OFF   0x{APPFW_FOCUS_MODE_OFF:x}UL",
         f"#define APPFW_GETTER_FOCUS_DIST_MM 0x{APPFW_GETTER_FOCUS_DIST_MM:x}UL",
         f"#define APPFW_FOCUS_DIST_MM_OFF    0x{APPFW_FOCUS_DIST_MM_OFF:x}UL",
+        f"#define APPFW_GETTER_FOCAL_MM      0x{APPFW_GETTER_FOCAL_MM:x}UL",
+        f"#define APPFW_FOCAL_MM_OFF         0x{APPFW_FOCAL_MM_OFF:x}UL",
+        f"#define APPFW_GETTER_APERTURE      0x{APPFW_GETTER_APERTURE:x}UL",
+        f"#define APPFW_APERTURE_OFF         0x{APPFW_APERTURE_OFF:x}UL",
+        f"#define APPFW_CINE_IRIS_OFF        0x{APPFW_CINE_IRIS_OFF:x}UL",
+        f"#define APPFW_CINE_IRIS_DEN_OFF    0x{APPFW_CINE_IRIS_DEN_OFF:x}UL",
+        f"#define APPFW_GETTER_APSC          0x{APPFW_GETTER_APSC:x}UL",
+        f"#define APPFW_GETTER_FOCUS_MODE    0x{APPFW_GETTER_FOCUS_MODE:x}UL",
+        f"#define APPFW_PID_4023             0x{APPFW_PID_4023:x}UL",
         f"#define APPFW_INIT_MAG_OFF     0x{APPFW_INIT_MAG_OFF:x}UL",
         f"#define APPFW_MAG_STATE_OFF    0x{APPFW_MAG_STATE_OFF:x}UL",
         f"#define APPFW_MAG_POSX_OFF     0x{APPFW_MAG_POSX_OFF:x}UL",
@@ -430,6 +457,11 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_PID_3019[6]   = {{ {fmt_u32(g_pid_3019)} }};",
         f"static const u32 G_CETUS_TX[6]   = {{ {fmt_u32(g_cetus_tx)} }};",
         f"static const u32 G_FOCUS_DIST_MM[5] = {{ {fmt_u32(g_focus_dist)} }};",
+        f"static const u32 G_FOCAL_MM[5]      = {{ {fmt_u32(g_focal)} }};",
+        f"static const u32 G_APERTURE[5]      = {{ {fmt_u32(g_aperture)} }};",
+        f"static const u32 G_APSC[5]          = {{ {fmt_u32(g_apsc)} }};",
+        f"static const u32 G_FOCUS_MODE[5]    = {{ {fmt_u32(g_fmode)} }};",
+        f"static const u32 G_PID_4023[8]      = {{ {fmt_u32(g_pid_4023)} }};",
         f"static const struct focus_label_slot FOCUS_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -650,6 +682,7 @@ def compile_pic_block(pool_h: Path):
             (td / fn).write_text(src_txt, encoding="utf-8")
         (td / "focus_rack_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes(UX_HDR.read_bytes())
+        (td / "wave24_frontier_peer.h").write_bytes(W24_PEER_H.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(focus_avail)\nSECTIONS {\n  . = 0;\n"
             "  .text : { KEEP(*(.text.0hdr)) KEEP(*(.text.1avail)) *(.text*) . = ALIGN(16); __rodata_start = .; *(.rodata*) }\n"
@@ -880,8 +913,8 @@ def build_loader_sos(hdr_p: Path):
             "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-Wl,-soname,libJit.so", "-Wl,--build-id=none", "-Wl,--gc-sections",
             "-Wall", "-Wextra", "-Werror",
-            f"-DLEVEL={lvl}", f'-DPB_H="{hdr_p.name}"',
-            f"-I{hdr_p.parent}",
+            f"-DLEVEL={lvl}", f'-DPB_H="{hdr_p.as_posix()}"',
+            f"-I{hdr_p.parent.as_posix()}",
             str(STAGE_DIR / "focus_rack_loader.c"),
             "-o", str(so_p),
         ])

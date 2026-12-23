@@ -60,6 +60,13 @@ static u32 g_apsc         = 0u;     /* Full Frame */
 static u32 g_mag_mode     = 0u;     /* OFF */
 static u32 g_focus_mode   = 6u;     /* MF (6=MF, 4=DMF, 2=AF-C, 0=AF-S) */
 static u32 g_focus_dist_mm = 0u;    /* Physical distance in mm (0=unavail, 0x7FFFFFFF=INF) */
+static u32 g_focal_x10    = 240u;   /* 24.0 mm (0.1 mm units) */
+static u16 g_fno_x100     = 560u;   /* f/5.6 (f-number * 100) */
+static u32 g_cine_num     = 0u;
+static u32 g_cine_den     = 0u;
+static int g_hyp_sim_dist = 0;      /* When 1: encoder pos maps monotonically to physical distance! */
+static u32 g_pid_4023_cnt = 0u;
+static int g_pid_4023_fail = 0;
 static u32 g_init_mag_ram = 0u;     /* Stock 0 (pre-mag box) */
 static u32 g_sid          = 0u;     /* Movie LiveView */
 static u64 g_now_ms       = 1000ULL;
@@ -103,6 +110,13 @@ static void reset_sim(void) {
     g_mag_mode = 0u;
     g_focus_mode = 6u;
     g_focus_dist_mm = 0u;
+    g_focal_x10 = 240u;
+    g_fno_x100 = 560u;
+    g_cine_num = 0u;
+    g_cine_den = 0u;
+    g_hyp_sim_dist = 0;
+    g_pid_4023_cnt = 0u;
+    g_pid_4023_fail = 0;
     g_init_mag_ram = 0u;
     memset(&g_uxmb_bus, 0, sizeof(g_uxmb_bus));
     g_uxmb_enabled = 1;
@@ -140,7 +154,27 @@ static u32  host_rec_status(void)        { return g_rec_status; }
 static u32  host_apsc(void)              { return g_apsc; }
 static u32  host_mag_mode(void)          { return g_mag_mode; }
 static u32  host_focus_mode(void)        { return g_focus_mode; }
-static u32  host_focus_dist_mm(void)     { return g_focus_dist_mm; }
+static u32  host_focus_dist_mm(void)     {
+    if (g_hyp_sim_dist) {
+        /* Realistic monotonic diopter-linear lens model:
+         * pos=10000 -> INF, pos=0 -> 250 mm (4.0 D); ud = (10000 - pos) * 400 -> dist = 10^9 / ud */
+        if (g_lens_pos >= 10000u) return FR_DIST_INF_MM;
+        u64 ud = (u64)(10000u - g_lens_pos) * 400ULL;
+        if (ud == 0ULL) return FR_DIST_INF_MM;
+        return (u32)(1000000000ULL / ud);
+    }
+    return g_focus_dist_mm;
+}
+static void host_read_optics(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc) {
+    fr_normalize_optics(g_focal_x10, g_fno_x100, g_cine_num, g_cine_den, out_focal_mm, out_fno_x10);
+    if (out_apsc) *out_apsc = g_apsc;
+}
+static int  host_ipc_4023(u32 focus_mode) {
+    if (g_pid_4023_fail) return 0;
+    g_pid_4023_cnt++;
+    g_focus_mode = focus_mode;
+    return 1;
+}
 static void host_write_init_mag(u32 val) { g_init_mag_ram = val; }
 static u32  host_read_init_mag(void)     { return g_init_mag_ram; }
 static u32  host_active_screen_id(void)  { return g_sid; }
@@ -890,7 +924,7 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
     printf("[12] Wave 23A Physical Meters (UX-05), Numbered Labels (UX-09) & UXMB v1...\n");
 
     /* 12a. UX-09: Verify all 11 numbered self-explaining row labels in generated FOCUS_LABELS[] */
-    static const char *exp_labels[11] = {
+    static const char *exp_labels[13] = {
         "1. Set Point A",
         "2. Set Point B",
         "3. Pull A<->B",
@@ -902,9 +936,11 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
         "Speed: Snap AF",
         "Stop Pull",
         "Clear A & B",
+        "Snap Hyperfocal",
+        "Unlock Hyperfoc",
     };
-    CHK(FOCUS_NLABELS == 12u, "UX-09: 1 leaf + 11 row labels");
-    for (u32 i = 0u; i < 11u; i++) {
+    CHK(FOCUS_NLABELS == 14u, "UX-09 + Wave 24: 1 leaf + 13 row labels");
+    for (u32 i = 0u; i < 13u; i++) {
         CHK(strcmp(FOCUS_LABELS[i + 1u].text, exp_labels[i]) == 0, "UX-09 numbered row label exact");
         CHK(strlen(FOCUS_LABELS[i + 1u].text) <= 15u, "UX-09 row label <= 15 chars");
     }
@@ -989,6 +1025,97 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
         "Fallback active pull HUD shows A:1200|B:3800|2.5S");
 }
 
+static void test_13_wave24_hyperfocal_servo_and_dof(void) {
+    printf("--- Test 13: Wave 24 Hyperfocal Servo Lock + Near/Far DoF ---\n");
+    /* 13a. Exact thin-lens H = f^2/(N*CoC) + f with CoC=29um FF / 19um APS-C */
+    {
+        u32 h = 0u, nr = 0u, fr = 0u;
+        /* 24mm f/5.6 FF: H = 576 / (5.6 * 0.029) + 24 = 3546.8 + 24 = 3571 mm */
+        CHK(fr_calc_dof_mm(24u, 56u, 3571u, 0u, &h, &nr, &fr) == 1, "24mm f/5.6 FF valid");
+        CHK(h >= 3568u && h <= 3574u, "24mm f/5.6 FF H == 3571 mm (+/-3 mm)");
+        CHK(nr >= 1780u && nr <= 1792u, "24mm f/5.6 FF near == 1786 mm (~H/2)");
+        CHK(fr == FR_HYP_DIST_INF_MM, "Focused at H -> far == INF");
+
+        /* 24mm f/5.6 APS-C (CoC=19um): H = 576 / (5.6 * 0.019) + 24 = 5413.5 + 24 = 5438 mm */
+        CHK(fr_calc_dof_mm(24u, 56u, 5438u, 1u, &h, &nr, &fr) == 1, "24mm f/5.6 APS-C valid");
+        CHK(h >= 5434u && h <= 5442u, "24mm f/5.6 APS-C H == 5438 mm (+/-4 mm)");
+        CHK(fr == FR_HYP_DIST_INF_MM, "APS-C at H -> far == INF");
+
+        /* 35mm f/8.0 FF (CoC=29um): H = 1225 / (8.0 * 0.029) + 35 = 5280.2 + 35 = 5315 mm */
+        CHK(fr_calc_dof_mm(35u, 80u, 2000u, 0u, &h, &nr, &fr) == 1, "35mm f/8 @ 2m valid");
+        CHK(h >= 5312u && h <= 5318u, "35mm f/8 FF H == 5315 mm");
+        CHK(nr > 1400u && nr < 1500u && fr > 3150u && fr < 3300u, "35mm f/8 @ 2m near~1.46m far~3.19m");
+
+        /* Cine-iris rational normalization fallback */
+        u32 fm = 0u; u16 fn = 0u;
+        fr_normalize_optics(350u, 0u, 28u, 10u, &fm, &fn);
+        CHK(fm == 35u && fn == 28u, "Cine-iris rational 28/10 -> f/2.8");
+    }
+
+    /* 13b. 1-Click Snap Hyperfocal from close focus (0.8m) in AF-C -> drives to H, locks volatile MF! */
+    reset_sim();
+    g_focal_x10 = 240u;  /* 24 mm */
+    g_fno_x100  = 560u;  /* f/5.6 -> H = 3571 mm */
+    g_focus_mode = 2u;   /* AF-C */
+    g_hyp_sim_dist = 1;
+    g_lens_pos = 6875u;  /* ud = 1250000 -> 800 mm (0.8 m) */
+    g_lens_cps = 4u;
+    g_sid = 0u;          /* LiveView */
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Row 11 (Snap Hyperfocal) commit returns 1");
+    CHK(g_host_data.hyp.magic == W24_HYPF_MAGIC && g_host_data.hyp.version == W24_HYPF_VERSION,
+        "w24_hyp_peer magic/version published at +0x0300");
+    CHK(g_host_data.hyp.locked == 1u, "Hyperfocal servo locked == 1");
+    CHK(g_host_data.hyp.far_mm == FR_HYP_DIST_INF_MM, "Locked far_mm == INF");
+    CHK(g_host_data.hyp.focus_dist_mm >= 3571u && g_host_data.hyp.focus_dist_mm <= 4050u,
+        "Lens converged cleanly into [H .. 1.125*H]");
+    CHK(g_focus_mode == 6u && g_pid_4023_cnt == 1u, "Volatile PID 0x4023 engaged MF lock");
+    CHK(g_host_data.hyp.orig_focus_mode == 2u, "Original AF-C saved for Unlock restore");
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        CHK(s != NULL && strstr(s->text, "HYPERFOCAL") != NULL &&
+            strstr(s->text, "LOCKED") != NULL && strstr(s->text, "-INF)") != NULL,
+            "UXMB toast formatted as HYPERFOCAL · X.XM LOCKED (Y.YM-INF)");
+    }
+
+    /* 13c. Unlock Hyperfocal restores original AF-C via PID 0x4023 & clears hyp.locked */
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Row 12 (Unlock Hyperfoc) commit returns 1");
+    CHK(g_host_data.hyp.locked == 0u && g_focus_mode == 2u && g_pid_4023_cnt == 2u,
+        "Unlock restored original AF-C via PID 0x4023 & cleared hyp.locked");
+
+    /* 13d. Converges cleanly starting from Infinity (pulls NEAR to H!) */
+    reset_sim();
+    g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 6u;
+    g_hyp_sim_dist = 1; g_lens_pos = 10000u; /* INF */
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u && g_host_data.hyp.locked == 1u &&
+        g_host_data.hyp.far_mm == FR_HYP_DIST_INF_MM && g_host_data.hyp.focus_dist_mm < FR_HYP_DIST_INF_MM,
+        "Hyperfocal pulls back cleanly from INF into [H..1.125*H]");
+
+    /* 13e. Unencoded lens (focus_dist_mm == 0) aborts cleanly without locking MF! */
+    reset_sim();
+    g_focal_x10 = 350u; g_fno_x100 = 280u; g_focus_mode = 2u;
+    g_hyp_sim_dist = 0; g_focus_dist_mm = 0u;
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Commit runs");
+    CHK(g_host_data.hyp.locked == 0u && g_host_data.err == FR_ERR_UNENCODED_LENS && g_focus_mode == 2u,
+        "Unencoded lens aborts safely without locking MF");
+
+    /* 13f. Manual focus ring touch mid-hyperfocal seek aborts & restores AF-C! */
+    reset_sim();
+    g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 2u;
+    g_hyp_sim_dist = 1; g_lens_pos = 5000u;
+    g_inject_tick = 3; g_inject_kind = 1; g_inject_delta = -260;
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Commit runs");
+    CHK(g_host_data.hyp.locked == 0u && g_host_data.err == FR_ERR_RING_TOUCH && g_focus_mode == 2u,
+        "Ring touch aborts hyperfocal seek & restores original AF-C");
+
+    /* 13g. Deferred Menu-exit Hyperfocal auto-fire */
+    reset_sim();
+    g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 6u;
+    g_hyp_sim_dist = 1; g_lens_pos = 7000u; g_sid = 0x2e1u; /* Main Menu open */
+    g_inject_tick = 3; g_inject_kind = 8; /* User exits menu -> LiveView */
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u && g_host_data.hyp.locked == 1u && g_host_data.defer_fires == 1u,
+        "Deferred Menu-exit Snap Hyperfocal fires automatically on LiveView return");
+}
+
 int main(void) {
     test_1_scurve_math();
     test_2_trajectory_convergence();
@@ -1002,6 +1129,7 @@ int main(void) {
     test_10_deferred_menu_exit_and_hud_pill();
     test_11_wave19_redteam_fixes();
     test_12_wave23a_meters_labels_and_uxmb();
+    test_13_wave24_hyperfocal_servo_and_dof();
 
     printf("\n=== HOST TEST SUMMARY: %d checks, %d failures ===\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

@@ -10,6 +10,7 @@
  *   - Atomic `dexp_va/cap` swap on Live Composite re-arm (zero `double_exp_armed` N->0->N+1 flicker!)
  */
 #include "stills_fx_core.h"
+#include "ux_toast_bus.h"
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -60,13 +61,19 @@ struct sfx_hdr {
 
 _Static_assert(sizeof(struct sfx_hdr) == 0x40u, "sfx_hdr must be 64 bytes");
 
+#define SFX_MENU_ROWS     11u /* 9 modes (0..8) + Row 9 (Stock Grain +) + Row 10 (Clean Copy) */
+#define SFX_ALIAS_GRAIN   999u
+#define SFX_ALIAS_CLEAN   1000u
+#define SFX_PARITY_MAGIC  0x394E5247u /* 'GRN9' */
+#define SFX_NSTOCKS       13u         /* 0=Stock, 1..6=Roll A (Fuji), 7..12=Roll B (Kodak/Cine) */
+
 #ifndef HOST_TEST
 static const volatile struct sfx_hdr H __attribute__((section(".text.hdr"), used)) = {
-    SFX_MAGIC, 1u, 0ULL, 0ULL, 0x40u, 0u, 0u, 0u, 0u, SFX_MODE_COUNT, 0u, 0u, 0u, 0u
+    SFX_MAGIC, 1u, 0ULL, 0ULL, 0x40u, 0u, 0u, 0u, 0u, SFX_MENU_ROWS, 0u, 0u, 0u, 0u
 };
 #else
 struct sfx_hdr H = {
-    SFX_MAGIC, 1u, 0ULL, 0ULL, 0x40u, 0u, 0u, 0u, 0u, SFX_MODE_COUNT, 0u, 0u, 0u, 0u
+    SFX_MAGIC, 1u, 0ULL, 0ULL, 0x40u, 0u, 0u, 0u, 0u, SFX_MENU_ROWS, 0u, 0u, 0u, 0u
 };
 #endif
 
@@ -119,7 +126,7 @@ struct sfx_data {
     u16          dexp_main_w;
     u16          dexp_main_h;
 
-    u64          rec[2u * SFX_NLABELS];
+    u64          rec[20u]; /* Frozen 10-slot size so ghost_magic stays pinned at +0x180! */
 
     u32          pt_resolved;
     u32          pt_pad;
@@ -138,13 +145,28 @@ struct sfx_data {
     volatile u32 ghost_seq;        /* +0x188: ODD while writing ghost_y, EVEN when consistent! */
     volatile u32 ghost_pad;        /* +0x18c */
     u8           ghost_y[SFX_GHOST_W * SFX_GHOST_H]; /* +0x190..+0xd8f */
+
+    /* Wave 24 Parity Extension (+0xd90..+0xe00, 100% volatile RAM, preserves all existing ABI!) */
+    volatile u32 parity_magic;               /* +0xd90: SFX_PARITY_MAGIC ('GRN9') */
+    u8           stock_grain_lvl[SFX_NSTOCKS]; /* +0xd94..+0xda0: Per-stock grain level 0..9 */
+    u8           dual_save_clean;            /* +0xda1: 0=Off, 1=Save clean original to /DCIM/101CLEAN/ */
+    u8           parity_pad[2];
+    volatile u32 active_stock_idx;           /* +0xda4: last active stock 0..12 */
+    volatile u32 eff_grain_lvl;              /* +0xda8: effective grain level on last shot (0..9) */
+    volatile u32 clean_saved_cnt;            /* +0xdac: count of clean originals saved */
+    volatile u32 clean_err_cnt;              /* +0xdb0: count of clean write errors */
+    volatile u32 clean_seq;                  /* +0xdb4: monotonic CLN0xxxx sequence */
+    volatile u32 toast_sent;                 /* +0xdb8: UXMB v1 toast telemetry */
+    u32          parity_rsv;                 /* +0xdbc */
+    u64          rec_ext[8u];                /* +0xdc0..+0xdff: mktext RecordPtr slots for rows 9..12 */
 };
 
 _Static_assert(sizeof(struct sfx_data) <= 0x1000u, "sfx_data must fit in 4096 B page");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_magic) == 0x180u, "ghost_magic ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_ready) == 0x184u, "ghost_ready ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_seq)   == 0x188u, "ghost_seq ABI");
-_Static_assert(__builtin_offsetof(struct sfx_data, ghost_y)     == 0x190u, "ghost_y ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_magic)  == 0x180u, "ghost_magic ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_ready)  == 0x184u, "ghost_ready ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_seq)    == 0x188u, "ghost_seq ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, ghost_y)      == 0x190u, "ghost_y ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, parity_magic) == 0xd90u, "parity_magic ABI");
 
 static inline struct sfx_data *DATA(void) {
     return (struct sfx_data *)(u64)H.data;
@@ -272,6 +294,8 @@ extern u32   sfx_host_label_make(void);
 extern int   sfx_host_dmm_resolve(u32 handle, u8 **out_base, u32 *out_cap);
 extern u32   sfx_host_stock_record_still(void *in_param, void *out_param);
 extern void  sfx_host_setup_mt(struct sfx_workspace *ws, struct sfx_data *d);
+extern void  sfx_host_get_active_stock(u32 *out_roll, u32 *out_cl);
+extern int   sfx_host_write_clean_file(u32 seq, const u8 *buf, u32 len);
 
 #define SFX_DSB_SY()    do {} while (0)
 #define SFX_CPU_RELAX() do {} while (0)
@@ -414,7 +438,8 @@ __attribute__((noinline)) static u32 label_make(void) {
 
     u32 code = 1u;
     for (u32 k = 0u; k < SFX_NLABELS && code == 1u; k++) {
-        int id = ((mktext_t)(lb + LIBOBJ_MKTEXT))((void *)table, SFX_LABELS[k].text, (void *)&d->rec[2u * k]);
+        u64 *rslot = (k < 10u) ? &d->rec[2u * k] : &d->rec_ext[2u * (k - 10u)];
+        int id = ((mktext_t)(lb + LIBOBJ_MKTEXT))((void *)table, SFX_LABELS[k].text, (void *)rslot);
         if (id == -1 || ((u32)id >> 24) != 1u) { code = 3u; break; }
         if (k == 0u) d->label_id = (u32)id;
         volatile u32 v = (u32)id;
@@ -519,6 +544,82 @@ static void sfx_install_armed_bundle_locked(struct sfx_data *d, struct sfx_jpeg_
 }
 
 /* =========================================================================
+ * Wave 24 Parity: Active Film Stock Detection, UXMB Toast & Clean Copy I/O
+ * ========================================================================= */
+
+static u32 sfx_map_stock_idx(u32 roll, u32 cl, u32 *out_is_800t) {
+    *out_is_800t = 0u;
+    if (roll == 1u) {
+        if (cl == 4u)  return 1u; /* Fuji Classic Chrome (VV2) */
+        if (cl == 5u)  return 2u; /* Fuji Classic Neg (FL) */
+        if (cl == 6u)  return 3u; /* Fuji Velvia 50 (IN) */
+        if (cl == 17u) return 4u; /* Fuji Acros / FL2 */
+        if (cl == 7u)  return 5u; /* Ricoh Positive (SH) */
+        if (cl == 18u) return 6u; /* Fuji Reala / FL3 */
+    } else if (roll == 2u) {
+        if (cl == 4u)  return 7u; /* Kodak Portra 400 (VV2) */
+        if (cl == 5u)  return 8u; /* Kodak Gold 200 (FL) */
+        if (cl == 17u) return 9u; /* Kodachrome 64 (FL2) */
+        if (cl == 18u) { *out_is_800t = 1u; return 10u; } /* CineStill 800T (FL3) */
+        if (cl == 6u)  return 11u; /* Tri-X 400 (IN) */
+        if (cl == 7u)  return 12u; /* Aerocolor 2460 (SH) */
+    }
+    return 0u; /* Stock Sony */
+}
+
+static u32 sfx_detect_active_stock(u32 *out_is_800t) {
+    u32 roll = 0u, cl = 0u;
+#ifndef HOST_TEST
+    if (H.appfw_base >= 0x10000ULL) {
+        u64 fn_va = *(const volatile u64 *)(H.appfw_base + PEER_FILM_LEAF_VA + 0xa8ULL);
+        if (fn_va >= 0x10000ULL && !(fn_va >= H.appfw_base && fn_va < H.appfw_base + 0x08000000ULL)) {
+            u64 blk = fn_va & ~0xfffULL;
+            const volatile u32 *h32 = (const volatile u32 *)blk;
+            const volatile u64 *h64 = (const volatile u64 *)blk;
+            if (h32[0] == PEER_FILM_MAGIC && h32[1] == 1u && h64[1] == H.appfw_base &&
+                blk + (u64)h32[6] == fn_va && h64[2] >= 0x10000ULL && (h64[2] & 0xfffULL) == 0ULL) {
+                const volatile u32 *fdw = (const volatile u32 *)h64[2];
+                u32 r = fdw[14];
+                if (r <= 2u) roll = r;
+            }
+        }
+        const volatile u32 *clfn = (const volatile u32 *)(H.appfw_base + APPFW_CL_VAL_FN);
+        int ok = 1;
+        for (u32 k = 0u; k < 4u; k++) if (clfn[k] != G_CL_VAL[k]) ok = 0;
+        if (ok) cl = __atomic_load_n((const volatile u32 *)(H.appfw_base + APPFW_CL_VAL_OFF), __ATOMIC_ACQUIRE);
+    }
+#else
+    sfx_host_get_active_stock(&roll, &cl);
+#endif
+    return sfx_map_stock_idx(roll, cl, out_is_800t);
+}
+
+__attribute__((noinline)) static void sfx_emit_toast(struct sfx_data *d, u32 accent, const char *msg) {
+    if (ux_post_toast(H.appfw_base, UX_SRC_SFX, UX_PRIO_ACTION, accent, 1500u, UX_TF_REPLACE_SRC, msg)) {
+        d->toast_sent++;
+    }
+}
+
+__attribute__((noinline)) static void sfx_emit_grain_toast(struct sfx_data *d, u32 stock, u32 lvl, u32 is_800t) {
+    static const char SN[] = "STOCK CHROMENEG   VELVIAACROS RICOH REALA PORTRAGOLD  K64   800T  TRIX  AERO  ";
+    char buf[36];
+    const char *p = "GRAIN * ";
+    u32 o = 0u;
+    while (*p) buf[o++] = *p++;
+    const char *sn = SN + ((stock < SFX_NSTOCKS) ? stock : 0u) * 6u;
+    for (u32 i = 0u; i < 6u; i++) if (sn[i] != ' ') buf[o++] = sn[i];
+    if (lvl == 0u) {
+        buf[o++] = ' '; buf[o++] = 'O'; buf[o++] = 'F'; buf[o++] = 'F';
+    } else {
+        buf[o++] = ' '; buf[o++] = 'L'; buf[o++] = 'V'; buf[o++] = 'L'; buf[o++] = ' ';
+        buf[o++] = (char)('0' + lvl);
+        if (is_800t) { buf[o++] = ' '; buf[o++] = '+'; buf[o++] = 'H'; buf[o++] = 'A'; buf[o++] = 'L'; }
+    }
+    buf[o] = '\0';
+    sfx_emit_toast(d, (lvl == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD, buf);
+}
+
+/* =========================================================================
  * 5 Native Sony Menu Entrypoints (`sfx_avail` pinned at offset 0x40!)
  * ========================================================================= */
 
@@ -532,12 +633,14 @@ u32 __attribute__((used)) sfx_cond(void) {
     return 1u;
 }
 
+#define SFX_NROWS 11u
+
 u32 __attribute__((used)) sfx_get(void) {
     struct sfx_data *d = DATA();
     if (!d) return 0u;
     __atomic_fetch_add(&d->gets, 1u, __ATOMIC_RELAXED);
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
-    if (st > 0u && st <= SFX_MODE_COUNT) return st - 1u;
+    if (st > 0u && st <= SFX_NROWS) return st - 1u;
     u32 m = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     return (m < SFX_MODE_COUNT) ? m : 0u;
 }
@@ -546,7 +649,7 @@ void __attribute__((used)) sfx_set(u32 raw) {
     struct sfx_data *d = DATA();
     if (!d) return;
     ensure_labels();
-    if (raw < SFX_MODE_COUNT) __atomic_store_n(&d->staged, raw + 1u, __ATOMIC_RELEASE);
+    if (raw < SFX_NROWS) __atomic_store_n(&d->staged, raw + 1u, __ATOMIC_RELEASE);
 }
 
 u32 __attribute__((used)) sfx_commit(u32 alias) {
@@ -557,14 +660,36 @@ u32 __attribute__((used)) sfx_commit(u32 alias) {
         return 0u;
     }
     ensure_labels();
+    d->parity_magic = SFX_PARITY_MAGIC;
+
+    __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&d->commits, 1u, __ATOMIC_RELAXED);
+
+    /* Wave 24 non-destructive toggle Row 9 (alias 999): cycle Per-Stock Grain Off, 1..9! */
+    if (alias == SFX_ALIAS_GRAIN) {
+        u32 is_800t = 0u;
+        u32 stock = sfx_detect_active_stock(&is_800t);
+        u32 nxt = ((u32)d->stock_grain_lvl[stock] + 1u) % 10u;
+        d->stock_grain_lvl[stock] = (u8)nxt;
+        d->active_stock_idx = stock;
+        d->eff_grain_lvl = nxt;
+        sfx_emit_grain_toast(d, stock, nxt, is_800t);
+        return 1u;
+    }
+
+    /* Wave 24 non-destructive toggle Row 10 (alias 1000): toggle Side-by-Side Clean Copy! */
+    if (alias == SFX_ALIAS_CLEAN) {
+        u8 nv = (d->dual_save_clean == 0u) ? 1u : 0u;
+        d->dual_save_clean = nv;
+        sfx_emit_toast(d, nv ? UX_ACCENT_TEAL : UX_ACCENT_SLATE,
+                       nv ? "STILLS FX * CLEAN COPY ON" : "STILLS FX * CLEAN COPY OFF");
+        return 1u;
+    }
 
     u32 target = 99u;
     for (u32 k = 0u; k < SFX_MODE_COUNT; k++) {
         if (SFX_ALIASES[k] == alias) { target = k; break; }
     }
-    __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&d->commits, 1u, __ATOMIC_RELAXED);
-
     if (target >= SFX_MODE_COUNT) { d->last_err = SFX_ERR_BAD_ARG; return 0u; }
 
     u32 prev = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
@@ -599,7 +724,7 @@ static int sfx_map_area(struct sfx_data *d, const struct sfx_area_info *ai,
                         struct sfx_mapped_area *ma) {
     ma->ptr = 0; ma->valid_len = 0u; ma->avail_cap = 0u;
     ma->munmap_va = 0ULL; ma->munmap_len = 0ULL; ma->devmem_fd = -1;
-    if (!ai || ai->mem_handle == 0u || ai->valid_size < 32u) return 0;
+    if (!ai || ai->mem_handle == 0u || ai->valid_size < 4u) return 0;
 
 #ifndef HOST_TEST
     static const char s_mpr[] = "/libmpr.so";
@@ -984,6 +1109,92 @@ static void sfx_process_jpg_info(struct sfx_data *d, struct sfx_workspace *ws,
 }
 
 /* =========================================================================
+ * Wave 24 Side-by-Side Clean Original Capture & Raw Syscall /DCIM/101CLEAN/ Writer
+ * (Keeps Sony mpr::RecordStill @ 0x0eb260 called STRICTLY ONCE!)
+ * ========================================================================= */
+
+struct sfx_clean_snap {
+    u8  *buf;
+    u64  cap;
+    u32  len;
+};
+
+__attribute__((noinline)) static void sfx_capture_clean_snap(
+    struct sfx_data *d, const struct sfx_jpg_info *ji, struct sfx_clean_snap *cs)
+{
+    cs->buf = 0; cs->cap = 0ULL; cs->len = 0u;
+    struct sfx_mapped_area mm, me;
+    if (!sfx_map_area(d, &ji->main_jpg, &mm)) return;
+    int has_soi = (mm.valid_len >= 2u && mm.ptr[0] == 0xFFu && mm.ptr[1] == 0xD8u);
+    int has_exif = (!has_soi && ji->exif_src.mem_handle != 0u && ji->exif_src.valid_size >= 4u)
+                   ? sfx_map_area(d, &ji->exif_src, &me) : 0;
+
+    u32 exif_skip = 0u;
+    if (has_exif && me.valid_len >= 2u && me.ptr[0] == 0xFFu && me.ptr[1] == 0xD8u) exif_skip = 2u;
+    u32 exif_copy = has_exif ? (me.valid_len - exif_skip) : 0u;
+    u64 tot = (has_soi ? 0ULL : 2ULL) + (u64)exif_copy + (u64)mm.valid_len;
+    if (tot > 0ULL && tot <= (u64)SFX_STAGE_MAX_BYTES) {
+        u64 cap = 0ULL;
+        u8 *b = (u8 *)sfx_anon_mmap(tot, &cap);
+        if (b) {
+            d->mmap_active++;
+            u32 pos = 0u;
+            if (!has_soi) { b[pos++] = 0xFFu; b[pos++] = 0xD8u; }
+            if (exif_copy > 0u) { sfx_burst_copy(b + pos, me.ptr + exif_skip, exif_copy); pos += exif_copy; }
+            sfx_burst_copy(b + pos, mm.ptr, mm.valid_len); pos += mm.valid_len;
+            cs->buf = b; cs->cap = cap; cs->len = pos;
+        }
+    }
+    if (has_exif) sfx_unmap_area(&me);
+    sfx_unmap_area(&mm);
+}
+
+#ifndef HOST_TEST
+__attribute__((noinline)) static int sfx_write_clean_file_raw(u32 seq, const u8 *buf, u32 len) {
+    /* Try /mnt/sd0/DCIM/101CLEAN/CLN0xxxx.JPG first, fallback /mnt/sd1/DCIM/101CLEAN/ */
+    static const char d0[] = "/mnt/sd0/DCIM/101CLEAN";
+    static const char d1[] = "/mnt/sd1/DCIM/101CLEAN";
+    const char *dir = d0;
+    /* mkdirat(AT_FDCWD=-100, dir, 0775); returns 0 or -EEXIST(-17) on valid card mount */
+    long mr = sc3(34, -100, (long)dir, 0775);
+    if (mr != 0 && mr != -17) {
+        dir = d1;
+        mr = sc3(34, -100, (long)dir, 0775);
+        if (mr != 0 && mr != -17) return 0;
+    }
+    char path[48];
+    u32 o = 0u;
+    while (dir[o]) { path[o] = dir[o]; o++; }
+    static const char pfx[] = "/CLN0";
+    for (u32 i = 0u; i < 5u; i++) path[o++] = pfx[i];
+    u32 n = seq % 10000u;
+    path[o++] = (char)('0' + (n / 1000u) % 10u);
+    path[o++] = (char)('0' + (n / 100u)  % 10u);
+    path[o++] = (char)('0' + (n / 10u)   % 10u);
+    path[o++] = (char)('0' + (n % 10u));
+    path[o++] = '.'; path[o++] = 'J'; path[o++] = 'P'; path[o++] = 'G'; path[o] = '\0';
+
+    /* openat(AT_FDCWD, path, O_WRONLY|O_CREAT|O_TRUNC=0x241, 0664) */
+    long fd = sc4(56, -100, (long)path, 1 | 0x40 | 0x200, 0664);
+    if (fd < 0) return 0;
+    u32 done = 0u;
+    int ok = 1;
+    while (done < len) {
+        long w = sc3(64, fd, (long)(buf + done), (long)(len - done));
+        if (w <= 0) { ok = 0; break; }
+        done += (u32)w;
+    }
+    if (ok) (void)sc1(82, fd); /* fsync */
+    (void)sc1(57, fd);         /* close */
+    return ok;
+}
+#else
+static int sfx_write_clean_file_raw(u32 seq, const u8 *buf, u32 len) {
+    return sfx_host_write_clean_file(seq, buf, len);
+}
+#endif
+
+/* =========================================================================
  * Hook Entrypoint: Intercepts `0x34d40f0: bl #0x357c9f0` (`mpr::RecordStill`)
  * ========================================================================= */
 
@@ -1000,7 +1211,17 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     if (!d || !in_param) return call_stock_record_still(in_param, out_param);
 
     u32 raw_mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
-    if (raw_mode == 0u || raw_mode >= SFX_MODE_COUNT) {
+    if (raw_mode >= SFX_MODE_COUNT) raw_mode = 0u;
+
+    /* Detect active film stock & per-stock grain level (0..9) */
+    u32 is_800t = 0u;
+    u32 stock = sfx_detect_active_stock(&is_800t);
+    u8  stock_grain = d->stock_grain_lvl[stock];
+    if (stock_grain > 9u) stock_grain = 0u;
+    d->active_stock_idx = stock;
+    d->eff_grain_lvl    = stock_grain;
+
+    if (raw_mode == 0u && stock_grain == 0u) {
         __atomic_fetch_add(&d->pass_thru_cnt, 1u, __ATOMIC_RELAXED);
         return call_stock_record_still(in_param, out_param);
     }
@@ -1040,15 +1261,30 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         return call_stock_record_still(in_param, out_param);
     }
 
+    /* Optional Side-by-Side Clean Original snapshot BEFORE in-place transform! */
+    struct sfx_clean_snap clean_snap = { 0, 0ULL, 0u };
+    if (d->dual_save_clean != 0u) {
+        sfx_capture_clean_snap(d, primary, &clean_snap);
+    }
+
     u64 ws_cap = 0ULL;
     struct sfx_workspace *ws = (struct sfx_workspace *)sfx_anon_mmap(sizeof(*ws), &ws_cap);
     if (!ws) {
+        if (clean_snap.buf && clean_snap.cap) {
+            sfx_anon_munmap(clean_snap.buf, clean_snap.cap);
+            if (d->mmap_active > 0u) d->mmap_active--;
+        }
         d->last_err = (u32)SFX_ERR_MMAP_WS;
         sfx_unlock(&d->hook_lock);
         return call_stock_record_still(in_param, out_param);
     }
     d->mmap_active++;
     sfx_setup_mt(ws, d);
+
+    /* Configure composable Per-Stock Grain level (0 = legacy mode behavior; 1..9 = per-stock level!) */
+    int explicit_grain_mode = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC || mode == SFX_MODE_GRAIN_800T);
+    ws->grain_level    = explicit_grain_mode ? 0u : stock_grain;
+    ws->grain_halation = (!explicit_grain_mode && stock_grain > 0u && is_800t) ? 1u : 0u;
 
     struct sfx_stage_pool stage_pool = { 0, 0ULL };
     struct sfx_lc_snap lc_snap = { 0, 0ULL, 0u, 0u, 0u, 0u, 0u, 0 };
@@ -1089,7 +1325,6 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         if (err_seen == (u32)SFX_OK) {
             u32 next_cnt = (prev_armed < 999u) ? (prev_armed + 1u) : 999u;
             if (lc_snap.ok && lc_snap.buf) {
-                /* Direct cached-RAM atomic swap (0 redundant `:uc` DMM readback, 0 N->0->N+1 flicker!) */
                 sfx_install_armed_bundle_locked(d, &ws->dec1, lc_snap.buf, lc_snap.cap,
                                                 lc_snap.main_len, lc_snap.scn_len, lc_snap.thm_len,
                                                 lc_snap.main_w, lc_snap.main_h, next_cnt);
@@ -1113,5 +1348,22 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     u64 t1 = sfx_now_ms();
     d->ms_elapsed = (u32)((t1 >= t0) ? (t1 - t0) : 0ULL);
     sfx_unlock(&d->hook_lock);
-    return call_stock_record_still(in_param, out_param);
+
+    /* Call Sony stock mpr::RecordStill STRICTLY ONCE! */
+    u32 rc = call_stock_record_still(in_param, out_param);
+
+    /* Write side-by-side clean original to /DCIM/101CLEAN/CLN0xxxx.JPG AFTER primary DCF write! */
+    if (clean_snap.buf && clean_snap.len > 0u) {
+        u32 cseq = __atomic_fetch_add(&d->clean_seq, 1u, __ATOMIC_RELAXED) + 1u;
+        if (sfx_write_clean_file_raw(cseq, clean_snap.buf, clean_snap.len)) {
+            __atomic_fetch_add(&d->clean_saved_cnt, 1u, __ATOMIC_RELAXED);
+        } else {
+            __atomic_fetch_add(&d->clean_err_cnt, 1u, __ATOMIC_RELAXED);
+        }
+    }
+    if (clean_snap.buf && clean_snap.cap) {
+        sfx_anon_munmap(clean_snap.buf, clean_snap.cap);
+        if (d->mmap_active > 0u) __atomic_fetch_sub(&d->mmap_active, 1u, __ATOMIC_RELAXED);
+    }
+    return rc;
 }

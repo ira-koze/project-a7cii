@@ -96,10 +96,10 @@ struct mock_container_008 {
     u32 ev_on;       /* +0x64 */
     u32 ev_off;      /* +0x68 */
     u32 pad6c;
-    struct mock_cont_child children[18];
+    struct mock_cont_child children[32];
 };
 
-/* All 16 Wave 23A Cinema Lab children (incl. FF 4K 60p, Cinema HUD 0x281 & Pixel Shift 0x130!) */
+/* All 21 Wave 24 Cinema Lab children (#0..#20, incl. Digital Slate 0x0A7, LCD D65 Cal 0x138, Pre-Capture 0x29A, EVF Debounce 0x02B & Spot AF Size 0x43F!) */
 static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x09au, 0x05a43bc8u, 0u, 1, 0, "Open Gate" },
     { 0x441u, 0x05aa80b0u, 0u, 1, 1, "FF 4K 60p" },
@@ -117,6 +117,11 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x144u, 0x05a657a8u, 0u, 1, 0, "Stills FX" },
     { 0x281u, 0x05ab8790u, 0u, 1, 1, "Cinema HUD" },
     { 0x130u, 0x05a3c338u, 0u, 1, 0, "Pixel Shift" },
+    { 0x0a7u, 0x05ae6598u, 0u, 1, 1, "Digital Slate" },
+    { 0x138u, 0x05aadd50u, 0u, 1, 1, "LCD D65 Cal" },
+    { 0x29au, 0x05ab8a90u, 0u, 1, 0, "Pre-Capture" },
+    { 0x02bu, 0x05ae9440u, 0u, 1, 1, "EVF Debounce" },
+    { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },
 };
 
 static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
@@ -124,6 +129,8 @@ static const u32 STOCK_CONT_LEAVES[CLAB_N_CHILDREN] = {
     0x05a52d70u, 0x05a52cb0u, 0x05af4268u, 0x05af5bb8u,
     0x05af5978u, 0x05af4868u, 0x05a6a628u, 0x05a6a4a8u,
     0x05af4328u, 0x05af5c78u, 0x05af5a38u, 0x05af4928u,
+    0x05a6a6e8u, 0x05a6a568u, 0u,          0u,
+    0u,
 };
 
 static const u64 MOCK_ASLR_BASE = 0x0000007f80000000ULL;
@@ -227,8 +234,8 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     c008.ev_on       = 0x02160000u;
     c008.ev_off      = 0x02160001u;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
-        c008.children[i].didx    = 9u + i;
-        c008.children[i].leaf_va = MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i];
+        c008.children[i].didx    = (i < 18u) ? (9u + i) : 0ULL;
+        c008.children[i].leaf_va = STOCK_CONT_LEAVES[i] ? (MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i]) : 0ULL;
     }
 
     struct mock_tab0_g01 stock_g01 = g01;
@@ -314,7 +321,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     CHECK(vis_st == 7u); /* OG + DSQ + CompGrid + Recipes + Roll + Cinema HUD + Pixel Shift */
     CHECK(vis_mv == 6u); /* Shutter + DSQ + CompGrid + Recipes + Roll + Cinema HUD */
 
-    /* Subtest C: Full Wave 23A suite loaded (all 16 leaves en9==1) */
+    /* Subtest C: Full Wave 24 suite loaded (all 21 leaves en9==1) */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 1u;
     vis_st = vis_mv = 0u;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
@@ -323,8 +330,8 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
         vis_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
         vis_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(vis_st == 13u); /* All 16 except Shutter Mode, Monitor LUT, Focus Rack */
-    CHECK(vis_mv == 12u); /* All 16 except Open Gate, XPAN, Stills FX, Pixel Shift */
+    CHECK(vis_st == 18u); /* All 21 except Shutter Mode, Monitor LUT, Focus Rack */
+    CHECK(vis_mv == 16u); /* All 21 except Open Gate, XPAN, Stills FX, Pixel Shift, Pre-Capture */
 
     /* Step 3: Reverse Put-Back (L38 FIRST, then L20) -> 100% bit-exact stock restoration! */
     tab0_n_groups          = 1u;
@@ -337,7 +344,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     tab2_g00_item1.cont_va = MOCK_ASLR_BASE + 0x05acd2c8ULL;
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) {
         g01.items[i].leaf_va     = 0ULL;
-        c008.children[i].leaf_va = MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i];
+        c008.children[i].leaf_va = STOCK_CONT_LEAVES[i] ? (MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i]) : 0ULL;
     }
     /* L20 MP Put-Back */
     text_1b59914_insn        = 0x54001b60u;
@@ -350,7 +357,7 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g01.items[i].didx = 0ULL;
     c008.movie_ok            = 0u;
     c008.nk                  = 18u;
-    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) c008.children[i].didx = 9u + i;
+    for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) c008.children[i].didx = (i < 18u) ? (9u + i) : 0ULL;
 
     CHECK(memcmp(&g01, &stock_g01, sizeof(g01)) == 0);
     CHECK(memcmp(&tab2_g00_item1, &stock_t2i1, sizeof(tab2_g00_item1)) == 0);
@@ -362,6 +369,6 @@ static void test_hub_apply_fixes_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_hub_apply_fixes_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 16 children incl. Cinema HUD 0x281 & Pixel Shift 0x130, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: 21 children incl. Digital Slate 0x0A7, LCD D65 Cal 0x138, Pre-Capture 0x29A, EVF Debounce 0x02B & Spot AF Size 0x43F, 0 J-FINE leak, 0 Image Quality/Rec leak, scr7001_1004 popup, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

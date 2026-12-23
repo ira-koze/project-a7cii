@@ -87,13 +87,15 @@ typedef enum {
     WF_MODE_WF_TRAFFIC    = 8, /* Live 256x128 Luma Waveform + docked RED/ARRI Traffic Light */
     WF_MODE_EL_ZONE       = 9, /* Wave 17: 15-Stop S-Log3 EL Zone Exposure Monitor (+ Stop Legend, Movie + Stills!) */
     WF_MODE_ASTRO_RED     = 10,/* Wave 17: 650 nm Scotopic Astro Night Vision (Pure Crimson +1.5 EV Lift, Movie + Stills!) */
+    WF_MODE_ETTR_LIVE     = 11,/* Wave 24: Zero-DMA Live Auto-ETTR Clip-Margin Assistant (Movie + Stills!) */
+    WF_MODE_ETTR_SNAP     = 12,/* Wave 24: 1-Click Volatile Auto-ETTR Exposure Snap (Standby only, 0 NVRAM!) */
     /* Wave 5 backwards-compatible aliases */
     WF_MODE_WAVEFORM_IRE   = 1,
     WF_MODE_WAVEFORM_SLOG3 = 2,
     WF_MODE_LUMA_HISTOGRAM = 3,
 } wf_mode_t;
 
-#define WF_MODE_MAX WF_MODE_ASTRO_RED
+#define WF_MODE_MAX WF_MODE_ETTR_SNAP
 
 /* RED/ARRI Exposure Traffic-Light & Goalpost Clipping Statistics (computed in-pass from UYVY) */
 typedef struct {

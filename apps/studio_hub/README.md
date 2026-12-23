@@ -39,9 +39,9 @@ Optional flags:
 2. **Modular Mod Configurator & Presets:**
    - Profiles: **Cinema Flagship (Recommended)**, **Gate 1 Proven Baseline**, **Menus & Tools Only**, and **Custom Build**.
    - Categorized interactive toggles across **Sensor & Video**, **Cinema Ergonomics**, **Monitoring & Optics**, and **Color & Stills** (including **Zero-NVRAM 4/16-Shot Pixel Shift**) with automatic dependency & conflict resolution.
-3. **Optional "No Battery Pull" Wake-Heal Toggle (`--wake-heal`):**
-   - Dedicated opt-in toggle for **RAM-Only Suspend-to-RAM CP Wake-Heal**.
-   - Keeps Open Gate, FF 4K 60p, Anamorphic De-Squeeze, Cine EI, and XPAN alive across Power OFF→ON and Auto-Sleep without writing to NAND or pulling the battery — or toggle OFF for classic cold-boot reset behavior.
+3. **Proven "No Battery Pull" Wake-Heal Toggle (default ON; `--no-wake-heal` opt-out):**
+   - Dedicated toggle for **Silicon-Proven RAM-Only Suspend-to-RAM CP Wake-Heal** (`911 ms`, `92/92` spans, `0` errors), enabled by default on eligible Flagship NTSC/PAL builds.
+   - Keeps Open Gate, FF 4K 60p, Anamorphic De-Squeeze, Cine EI, and XPAN alive across Power OFF→ON and Auto-Sleep without writing to NAND or pulling the battery — or toggle OFF (`--no-wake-heal`) for classic cold-boot reset behavior.
 4. **One-Click Action Deck & Synced CLI Box:**
    - **Apply Suite (1-Session USB)** with pre-flight confirmation modal, **Run Offline Selftest (0 USB)**, **Safe Put-Back (Restore Stock RAM)**, **Read-Only Telemetry Check (0 RAM Writes)**, and **640×480 Live Camera Screen Grabber**.
    - Live SSE streaming progress bar + colorized terminal log + copy-ready PowerShell / POSIX CLI command box synced to every UI switch.
@@ -77,4 +77,4 @@ Zero proprietary binaries are ever bundled into packaged executables:
 python -B test_studio_hub.py
 ```
 
-Tests all REST & SSE endpoints, conflict guards, NTSC/PAL plan counts, optional `--wake-heal` toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.
+Tests all REST & SSE endpoints, conflict guards, NTSC/PAL Wave 24 plan counts (47/46/49/39 steps, 31 modules), Proven Wake-Heal default-ON / `--no-wake-heal` opt-out toggling, `.cube` parsing, PNG screen-grab rendering, CSRF/origin security boundaries, and a strict clean-room 0-leak audit across every file in this directory.

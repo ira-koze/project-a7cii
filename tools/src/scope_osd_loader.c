@@ -33,7 +33,7 @@ struct pb_treev { u32 va; int key, old, new; };
 #include PB_H
 
 #ifndef PB_MAX
-#define PB_MAX 64
+#define PB_MAX 96
 #endif
 _Static_assert(PB_N_S0 >= 1 && PB_N_S0 <= PB_MAX && PB_N_DS <= PB_MAX && PB_N_PTR <= PB_MAX && PB_N_TREE <= PB_MAX, "pb table sizes");
 _Static_assert(PB_BLOCK_BYTES >= 80, "scope block header");

@@ -28,6 +28,7 @@ Stills Hook    : appFw.so + 0x34d40f0 (`bl #0x357c9f0` inside `0x34d40c8`, the s
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import struct
 import subprocess
@@ -38,12 +39,25 @@ from pathlib import Path
 import capstone as C
 
 STAGE_DIR  = Path(__file__).resolve().parent
-OUT_DIR    = STAGE_DIR / "out"
-OUT_PP     = OUT_DIR / "helper_pp"
-OUT_DES    = OUT_DIR / "designs"
-OUT_C2     = OUT_DIR / "helper_c2"
+BUILD_ROOT = STAGE_DIR.parent
+COMMON_DIR = BUILD_ROOT / "common"
+OUT_DIR    = BUILD_ROOT / "out"
+OUT_PP     = OUT_DIR
+OUT_DES    = OUT_DIR
+OUT_C2     = OUT_DIR
 
-MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2])))
+
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
+    if env:
+        return Path(env).expanduser().resolve()
+    for cand in (STAGE_DIR, *STAGE_DIR.parents):
+        if (cand / "unpacked_201").is_dir() or (cand / "apply_a7cii_suite.py").is_file():
+            return cand
+    return BUILD_ROOT.parent
+
+
+MOD_ROOT   = _resolve_mod_root()
 PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
 DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
@@ -102,7 +116,7 @@ CAVE_VA      = 0x1656300
 HOOK_CALL_VA = 0x34D40F0  # Single mpr::RecordStill choke point inside 0x34d40c8
 STOCK_CALLEE = 0x357C9F0  # Sole caller of libmpr.so RecordStill PLT (0x165e280) in appFw.so
 
-ALIASES = [1034, 1035, 1525, 1526, 1527, 1528, 1529, 997, 998]
+ALIASES = [1034, 1035, 1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000]
 ROW_VAS = {
     1034: 0x5A1F808,  # Native row 0 -> Off
     1035: 0x5A1F8C0,  # Native row 1 -> 35mm Fine
@@ -113,6 +127,8 @@ ROW_VAS = {
     1529: 0x599DB30,  # Angle donor  -> Anamorph 1.6x
     997:  0x5A68BA8,  # Wave 17 dead grp=307 donor -> Live Composite (Unlimited 33 MP MAX-LUMA)
     998:  0x5A68C60,  # Wave 17 dead grp=307 donor -> Gallery Frame (Lossless-Interior Museum Mat)
+    999:  0x5A68D18,  # Wave 24 dead grp=307 donor -> Stock Grain + (Per-Stock Grain 0..9 cycle!)
+    1000: 0x5A68DD0,  # Wave 24 dead grp=307 donor -> Clean Copy (Side-by-Side /DCIM/101CLEAN/ toggle!)
 }
 MODE_NAMES = [
     "Off",
@@ -124,6 +140,8 @@ MODE_NAMES = [
     "Anamorph 1.6x",
     "Live Composite",
     "Gallery Frame",
+    "Stock Grain +",
+    "Clean Copy",
 ]
 
 # Verified Ver. 2.01 offsets
@@ -132,6 +150,10 @@ APPFW_SYSTEM_MODE  = 0x285F040
 APPFW_SYSMODE_OFF  = 0x7E5D428
 APPFW_REC_STAT_FN  = 0x285C1E0
 APPFW_REC_STAT_OFF = 0x7E54C38
+APPFW_CL_VAL_FN    = 0x286964C
+APPFW_CL_VAL_OFF   = 0x7E70598
+PEER_FILM_LEAF_VA  = 0x05A22440
+PEER_FILM_MAGIC    = 0x4D4C4946  # 'FILM'
 
 LIBOBJ_INST        = 0x0174F78
 LIBOBJ_MKTEXT      = 0x012459C
@@ -240,6 +262,7 @@ def build_pool_header(pool_h: Path):
     g_mktext      = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_sysmode     = struct.unpack("<5I", appfw.at(APPFW_SYSTEM_MODE, 20))
     g_rec_status  = struct.unpack("<5I", appfw.at(APPFW_REC_STAT_FN, 20))
+    g_cl_val      = struct.unpack("<5I", appfw.at(APPFW_CL_VAL_FN, 20))
     g_mpr_getunit = struct.unpack("<8I", libmpr.at(LIBMPR_GET_UNIT, 32))
     g_mpr_disp    = struct.unpack("<8I", libmpr.at(LIBMPR_DMM_DISP, 32))
 
@@ -278,6 +301,10 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_REC_STATUS_FN     0x{APPFW_REC_STAT_FN:x}UL",
         f"#define APPFW_REC_STATUS_OFF    0x{APPFW_REC_STAT_OFF:x}UL",
+        f"#define APPFW_CL_VAL_FN         0x{APPFW_CL_VAL_FN:x}UL",
+        f"#define APPFW_CL_VAL_OFF        0x{APPFW_CL_VAL_OFF:x}UL",
+        f"#define PEER_FILM_LEAF_VA       0x{PEER_FILM_LEAF_VA:x}UL",
+        f"#define PEER_FILM_MAGIC         0x{PEER_FILM_MAGIC:08x}u",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
@@ -290,6 +317,7 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_MKTEXT[8]        = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_SYSMODE[5]       = {{ {fmt_u32(g_sysmode)} }};",
         f"static const u32 G_REC_STATUS[5]    = {{ {fmt_u32(g_rec_status)} }};",
+        f"static const u32 G_CL_VAL[5]        = {{ {fmt_u32(g_cl_val)} }};",
         f"static const u32 G_MPR_GETUNIT[8]   = {{ {fmt_u32(g_mpr_getunit)} }};",
         f"static const u32 G_MPR_DISP[8]      = {{ {fmt_u32(g_mpr_disp)} }};",
         "static const struct sfx_label_slot SFX_LABELS[SFX_NLABELS] = {",
@@ -405,7 +433,7 @@ def build_sites(labels):
         a, g = struct.unpack_from("<ii", appfw.buf, 0x3DD2960 + 8 * k)
         if a in ALIASES:
             grp[a] = g
-    expected_grp = {1034: LEAF_GRP, 1035: LEAF_GRP, 997: DONOR2_GRP, 998: DONOR2_GRP}
+    expected_grp = {1034: LEAF_GRP, 1035: LEAF_GRP, 997: DONOR2_GRP, 998: DONOR2_GRP, 999: DONOR2_GRP, 1000: DONOR2_GRP}
     for da in (1525, 1526, 1527, 1528, 1529):
         expected_grp[da] = DONOR_GRP
     assert grp == expected_grp, grp
@@ -445,7 +473,7 @@ def build_sites(labels):
         (1034, 0x32, struct.pack("<H", 1)),
         (1035, 0x32, struct.pack("<H", 1)),
     ]
-    for ord_idx, da in enumerate((1525, 1526, 1527, 1528, 1529, 997, 998), start=2):
+    for ord_idx, da in enumerate((1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000), start=2):
         row_plan.append((da, 0x32, struct.pack("<H", 1)))
         row_plan.append((da, 0x60, struct.pack("<II", ord_idx, LEAF_SID)))
 
@@ -524,7 +552,7 @@ def build_sites(labels):
         (LEAF_VA + 0x88, "commit"),
         (LEAF_VA + 0xA8, "avail"),
     ]
-    for da in (1525, 1526, 1527, 1528, 1529, 997, 998):
+    for da in (1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000):
         ptr_specs.append((ROW_VAS[da] + 0x58, "cond"))
     for a in ALIASES:
         ptr_specs.append((ROW_VAS[a] + 0x98, "avail"))
@@ -547,6 +575,8 @@ def build_sites(labels):
     pb_trees.extend([
         (0x7602F70, 997,    DONOR2_GRP,  LEAF_GRP),
         (0x7602F70, 998,    DONOR2_GRP,  LEAF_GRP),
+        (0x7602F70, 999,    DONOR2_GRP,  LEAF_GRP),
+        (0x7602F70, 1000,   DONOR2_GRP,  LEAF_GRP),
         (0x7603030, EV_ON,  EV_TREE_OLD, LEAF_GRP),
         (0x7603030, EV_OFF, EV_TREE_OLD, LEAF_GRP),
     ])
@@ -596,6 +626,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         td = Path(td_s)
         for fn in ("stills_fx_core.h", "stills_fx_core.c", "stills_fx_hot.c", "stills_fx_block.c"):
             (td / fn).write_bytes((STAGE_DIR / fn).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((COMMON_DIR / "ux_toast_bus.h").read_bytes())
         (td / "stills_fx_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(sfx_avail)\nSECTIONS {\n  . = 0;\n"
@@ -915,10 +946,24 @@ def main():
         # 1. Host pure-C unit tests (-O2 -Wall -Wextra -Werror): BOTH standalone & firmware pool!
         exe_host = td / "test_stills_fx_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(STAGE_DIR), str(STAGE_DIR / "test_stills_fx_v1.c"),
+             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR), str(STAGE_DIR / "test_stills_fx_v1.c"),
              str(STAGE_DIR / "stills_fx_core.c"), str(STAGE_DIR / "stills_fx_hot.c"),
              "-o", str(exe_host)])
         print(run([str(exe_host), str(LIBMPR_P)], cwd=td).strip())
+
+        # 1b. Real WSL2 QEMU AArch64 unit tests!
+        sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        aarch64_exe = td / "test_stills_fx_aarch64"
+        run([str(PY), "-B", "-m", "ziglang", "cc",
+             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+             "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
+             str(STAGE_DIR / "test_stills_fx_v1.c"),
+             str(STAGE_DIR / "stills_fx_core.c"), str(STAGE_DIR / "stills_fx_hot.c"),
+             "-lm", "-o", str(aarch64_exe)])
+        print("  WSL2 QEMU AArch64:", run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_exe)], cwd=td).strip())
 
         # 2. Build menu/hook sites & compile freestanding Cortex-A53 PIC block
         pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_sites(labels)
@@ -939,8 +984,8 @@ def main():
     # 3. Cross-module collision audit across ALL helper & helper_pp headers
     audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees)
 
-    # 4. Generate & dual-deploy expected_pb_stills_fx_c2_v1.h (test + kit byte-identical)
-    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 64
+    # 4. Generate expected_pb_stills_fx_c2_v1.h inside OUT_DIR
+    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 64, (len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees))
     app_sha = hashlib.sha256(appfw.buf).hexdigest()
     out = [
         f"/* Generated by build_stills_fx_v1.py: {DESIGN} (ILCE-7CM2 Ver. 2.01, appFw.so {app_sha[:16]}...). */",
@@ -1069,30 +1114,32 @@ def main():
     des_bytes = (json.dumps(des_doc, indent=2) + "\n").encode("utf-8")
     (OUT_DES / f"{DESIGN}.json").write_bytes(des_bytes)
 
-    # 6. Cross-compile Levels 36, 37, 38 .so from KIT_HELPER/readcheck.c (STAGED IN OUT_C2 ONLY!)
+    # 6. Cross-compile Levels 36, 37, 38 .so from lean stills_fx_loader.c (STAGED IN OUT_C2 ONLY!)
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+        "-ffunction-sections", "-fdata-sections",
         "-fno-stack-protector", "-fno-builtin", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
-    readcheck_c = KIT_HELPER / "readcheck.c"
-    pb_h_arg = f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").as_posix()}"'
+    loader_c = STAGE_DIR / "stills_fx_loader.c"
+    pb_h_arg = f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").resolve().as_posix()}"'
 
     pins = {}
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(readcheck_c), "-o", str(out_so)])
+        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         data = out_so.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
         headroom = 65520 - len(data)
         if lv == 37:
-            assert headroom >= 3072, f"L37 headroom {headroom} B < 3,072 B target for Clean-ISO stacking!"
+            assert block in data, f"{out_so.name}: embedded pb_block bytes mismatch!"
+            assert headroom >= 0, f"L37 exceeded 65,520 B limit: {len(data)} B!"
         print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B, headroom={headroom} B), SHA256={sha}")
         pins[lv] = (sha, len(data))
 

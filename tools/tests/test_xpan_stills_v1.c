@@ -179,6 +179,40 @@ static int g_sfx_ghost_ready = 0;
 static u32 g_sfx_ghost_seq = 0u;
 static u8  g_sfx_ghost_y[64u * 48u];
 static struct xpan_cinema_telem g_mock_telem;
+static u32 g_mock_proxy_rec_on = 0u;
+static u32 g_mock_movie_120p   = 0u;
+static int g_mock_hyp_en       = 0;
+static struct w24_hyp_peer g_mock_hyp_peer;
+static int g_mock_ettr_en      = 0;
+static struct w24_ettr_peer g_mock_ettr_peer;
+static int g_mock_slate_armed  = 0;
+static u32 g_mock_slate_paints = 0u;
+
+static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                         unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    (void)sm;
+    if (!dst_virt) return g_mock_slate_armed ? 1u : 0u;
+    if (!g_mock_slate_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[100u * rowpx + 100u] = 0xFFFFu;
+    else           ((u32 *)dst_virt)[100u * rowpx + 100u] = 0xFFFFFFFFu;
+    g_mock_slate_paints++;
+    g_mock_slate_armed = 0; /* 1-frame optical flash! */
+    return 1u;
+}
+
+u32 host_proxy_rec_on(void)      { return g_mock_proxy_rec_on; }
+u32 host_movie_120p_active(void) { return g_mock_movie_120p; }
+int host_peer_hyp(struct w24_hyp_peer *out) {
+    if (!g_mock_hyp_en) return 0;
+    *out = g_mock_hyp_peer;
+    return 1;
+}
+int host_peer_ettr(struct w24_ettr_peer *out) {
+    if (!g_mock_ettr_en || g_mock_ettr_peer.active == 0u) return 0;
+    *out = g_mock_ettr_peer;
+    return 1;
+}
+slate_render_fn_t host_peer_slate(void) { return mock_slate_render_cb; }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -2108,6 +2142,100 @@ int main(int argc, char **argv) {
                   "W23A Cinema HUD commit cleanly restores Active Mods (0)");
             memset(&g_mock_telem, 0, sizeof(g_mock_telem));
             g_mock_telem.imager_temp_c = XPAN_TEMP_INVALID; g_mock_telem.board_temp_c = XPAN_TEMP_INVALID;
+
+            /* 15. WAVE 24 FRONTIER CINEMA HUD VERIFICATION:
+             *     (a) Feature 3: On-Camera Live Proxy-OFF Warning (Movie + Proxy==ON + 120p/FF60 3:2)
+             *     (b) Feature 1: Zone D3 Hyperfocal Lock & Live Near/Far DoF auto-surface
+             *     (c) Feature 2: Zone A + Zone D3 Live Auto-ETTR clip-margin readout
+             *     (d) Feature 4: Digital TC Slate 1-frame optical clapboard card dispatch (0 B cave!) */
+            {
+                /* 15a. Proxy-OFF Warning: edge-triggered UXMB P0 WARN toast + Zone A PRX! pill that clears instantly */
+                g_sysmode = 3u; g_active_sid = 0u; g_ff60p_mock_mode = 2u; /* FF60 3:2 2CORE */
+                g_mock_proxy_rec_on = 1u; g_mock_movie_120p = 0u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_host_data.watch_proxy_warn = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
+                u32 trig0 = g_host_data.toast_triggers;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.watch_proxy_warn == 1u &&
+                      g_host_data.proxy_pill_on == 1u && g_host_data.toast_triggers == trig0 + 1u &&
+                      g_host_data.active_toast_prio == UX_PRIO_WARN &&
+                      strstr((const char *)g_host_data.active_toast_text, "PROXY REC ON") != NULL &&
+                      strstr((const char *)g_host_data.active_toast_text, "120P") != NULL,
+                      "W24 Proxy Warning: Movie + FF60 3:2 + Proxy==ON fires edge-triggered P0 WARN toast!");
+                /* Second frame while still ON -> does NOT re-trigger toast (no spam!) */
+                u32 trig1 = g_host_data.toast_triggers;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_triggers == trig1,
+                      "W24 Proxy Warning: steady Proxy==ON never spams toast");
+                /* Zone A Pill v3 shows amber PRX! when toast finishes */
+                char p3[72]; u32 a3 = 0u;
+                CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 0u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                                0u, 0u, 0u, 1u, NULL, NULL, NULL, p3, &a3) != 0u &&
+                      strstr(p3, "PRX!") != NULL && a3 == XPAN_ACCENT_GOLD,
+                      "W24 Proxy Warning: Zone A pill shows amber PRX!");
+                /* Toggle Proxy OFF -> clears PRX! pill and resets edge latch immediately! */
+                g_mock_proxy_rec_on = 0u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.watch_proxy_warn == 0u &&
+                      g_host_data.proxy_pill_on == 0u,
+                      "W24 Proxy Warning: turning Proxy OFF clears PRX! instantly and resets latch!");
+                /* Re-trigger via 120p Movie mode (with ff60==0) -> fires again cleanly! */
+                g_ff60p_mock_mode = 0u; g_mock_movie_120p = 1u; g_mock_proxy_rec_on = 1u;
+                u32 trig2 = g_host_data.toast_triggers;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.toast_triggers == trig2 + 1u &&
+                      g_host_data.proxy_pill_on == 1u,
+                      "W24 Proxy Warning: 120p Movie + Proxy==ON triggers warning even with ff60==0!");
+                /* Stills mode suppresses Proxy warning */
+                g_sysmode = 2u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.proxy_pill_on == 0u &&
+                      g_host_data.watch_proxy_warn == 0u,
+                      "W24 Proxy Warning: suppressed cleanly in Stills mode");
+                g_mock_proxy_rec_on = 0u; g_mock_movie_120p = 0u; g_sysmode = 3u;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
+
+                /* 15b. Hyperfocal Lock + Live Auto-ETTR Zone A & Zone D3 integration */
+                memset(&g_mock_hyp_peer, 0, sizeof(g_mock_hyp_peer));
+                g_mock_hyp_peer.magic = W24_HYPF_MAGIC; g_mock_hyp_peer.version = W24_HYPF_VERSION;
+                g_mock_hyp_peer.seq = 5u; g_mock_hyp_peer.locked = 1u;
+                g_mock_hyp_peer.hyperfocal_mm = 5280u; g_mock_hyp_peer.near_mm = 2640u;
+                g_mock_hyp_peer.far_mm = W24_DIST_INF_MM; g_mock_hyp_peer.focus_dist_mm = 5490u;
+                g_mock_hyp_peer.focal_mm = 35u; g_mock_hyp_peer.aperture_x10 = 80u; g_mock_hyp_peer.coc_um = 29u;
+                g_mock_hyp_en = 1;
+
+                memset(&g_mock_ettr_peer, 0, sizeof(g_mock_ettr_peer));
+                g_mock_ettr_peer.magic = W24_ETTR_MAGIC; g_mock_ettr_peer.version = W24_ETTR_VERSION;
+                g_mock_ettr_peer.seq = 9u; g_mock_ettr_peer.active = 1u;
+                g_mock_ettr_peer.headroom_ev_x10 = 17; g_mock_ettr_peer.clip_pct_x10 = 0u;
+                g_mock_ettr_en = 1;
+
+                CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                                0u, 0u, 11u, 0u, &g_mock_hyp_peer, &g_mock_ettr_peer, NULL, p3, &a3) != 0u &&
+                      strstr(p3, "HYP LOCK") != NULL && strstr(p3, "ETTR +1.7EV") != NULL,
+                      "W24 Pill v3: surfaces HYP LOCK + ETTR +1.7EV cleanly!");
+                /* Clipping ETTR (-0.3EV) switches accent to WARN! */
+                g_mock_ettr_peer.headroom_ev_x10 = -3; g_mock_ettr_peer.clip_pct_x10 = 25u;
+                CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                                0u, 0u, 11u, 0u, NULL, &g_mock_ettr_peer, NULL, p3, &a3) != 0u &&
+                      strstr(p3, "CLIP -0.3EV") != NULL && a3 == XPAN_ACCENT_WARN,
+                      "W24 Pill v3: negative ETTR shows CLIP -0.3EV in WARN accent!");
+                g_mock_ettr_peer.headroom_ev_x10 = 17; g_mock_ettr_peer.clip_pct_x10 = 0u;
+
+                /* Even in HUD=Active Mods (0), active Hyperfocal Lock auto-surfaces Zone D3 Focus Tape cleanly! */
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_telem_pro == 1u &&
+                      g_host_data.last_hyp_seq == 5u && g_host_data.last_ettr_seq == 9u,
+                      "W24 Zone D3: Hyperfocal Lock auto-surfaces Focus Tape & Near/Far/H readout with zero REC overlap!");
+                g_mock_hyp_en = 0; g_mock_ettr_en = 0;
+
+                /* 15c. Digital TC Slate 1-frame optical clapboard card peer render dispatch (0 B cave!) */
+                g_mock_slate_armed = 1; g_mock_slate_paints = 0u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_mock_slate_paints == 1u &&
+                      g_host_data.had_slate_card == 1u && g_host_data.slate_draws == 1u &&
+                      g_fb16[0][100u * 640u + 100u] == 0xFFFFu,
+                      "W24 Digital Slate: dispatches 1-frame optical card directly to OffBitmap!");
+                /* Next frame clears slate card cleanly via 2-FB wipe */
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_slate_card == 0u,
+                      "W24 Digital Slate: cleans up after 1-frame optical flash!");
+            }
         }
     }
 

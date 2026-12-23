@@ -21,20 +21,31 @@ import os
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 import capstone as C
 
-MOD_ROOT     = Path(os.environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[2]))).resolve()
+
+def _resolve_mod_root() -> Path:
+    env = os.environ.get("A7CII_MOD_ROOT")
+    if env:
+        return Path(env).expanduser().resolve()
+    here = Path(__file__).resolve().parent
+    for cand in (here, *here.parents):
+        if (cand / "unpacked_201").is_dir() or (cand / "apply_a7cii_suite.py").is_file():
+            return cand
+    return here.parent.parent
+
+
+MOD_ROOT     = _resolve_mod_root()
 STAGE_DIR    = Path(__file__).resolve().parent
 OUT_DIR      = STAGE_DIR / "out"
 OUT_PP       = OUT_DIR / "helper_pp"
 OUT_C2       = OUT_DIR / "helper_c2"
 OUT_DESIGNS  = OUT_DIR / "designs"
 
-PY           = Path(os.environ.get("A7CII_PYTHON", sys.executable))
+PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
 DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P      = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
 LIBOBJ_P     = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
@@ -60,7 +71,7 @@ LEAF_SID     = 0x07E9
 DONOR_GRP    = 417
 DONOR_SID    = 0x0638
 DONOR2_GRP   = 34
-ALIASES      = [3166, 3167, 1544, 1543, 1542, 1537, 1523, 1524, 1530, 130, 131]
+ALIASES      = [3166, 3167, 1544, 1543, 1542, 1537, 1523, 1524, 1530, 130, 131, 132, 133]
 ROW_VAS      = {
     3166: 0x59EA008,  # Native row 0 -> Off
     3167: 0x59EA0C0,  # Native row 1 -> Waveform
@@ -73,6 +84,8 @@ ROW_VAS      = {
     1530: 0x599DBE8,  # Wave 15 free Angle donor -> WF + Traffic (Waveform + docked Traffic Light)
     130:  0x59D72E0,  # Wave 17 dead grp=34 donor -> EL Zone S-Log3 (15-Stop S-Log3 EL Zone, Movie + Stills!)
     131:  0x59D7398,  # Wave 17 dead grp=34 donor -> Astro Night Red (650 nm Scotopic Display, Movie + Stills!)
+    132:  0x59D7450,  # Wave 24 dead grp=34 donor -> ETTR Live (Zero-DMA HW Hist + PRC L1 Fallback)
+    133:  0x59D7508,  # Wave 24 dead grp=34 donor -> Auto-ETTR Snap (1-Click Volatile EV/Shut/ISO Snap)
 }
 
 # Verified 100%-dead Custom Key event pair (from en9=0 Flash Timing Setting 0x5a654a8, grp=462)
@@ -109,6 +122,21 @@ APPFW_LOG_SHOOT_FN      = 0x286725C
 APPFW_LOG_SHOOT_OFF     = 0x7E6E478
 APPFW_EMBED_LUT_FN      = 0x28672AC
 APPFW_EMBED_LUT_OFF     = 0x7E6E4C0
+
+# Wave 24 Auto-ETTR Ver. 2.01 disassembly-verified zero-DMA readers & volatile IPCs (0 NVRAM!)
+APPFW_HWHIST_FN         = 0x287D17C
+APPFW_HWHIST_OFF        = 0x7E8A3C0
+APPFW_PP_FN             = 0x2864174
+APPFW_PP_OFF            = 0x7E698D8
+APPFW_EXP_MODE_FN       = 0x287A4D0
+APPFW_EXP_MODE_OFF      = 0x7E825F0
+APPFW_EXP_COMP_FN       = 0x286900C
+APPFW_EXP_COMP_OFF      = 0x7E6FFB8
+APPFW_ISO_FN            = 0x2877E68
+APPFW_ISO_OFF           = 0x7E800E0
+APPFW_PID_4048          = 0x34CCB88
+APPFW_PID_401C          = 0x34CD208
+APPFW_PID_4029          = 0x34CD088
 
 LIBOBJ_INST          = 0x174F78
 LIBOBJ_MKTEXT        = 0x12459C
@@ -242,6 +270,14 @@ def build_pool_header(pool_h: Path):
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
     g_log_shoot    = struct.unpack("<5I", appfw.at(APPFW_LOG_SHOOT_FN, 20))
     g_embed_lut    = struct.unpack("<5I", appfw.at(APPFW_EMBED_LUT_FN, 20))
+    g_hwhist       = struct.unpack("<5I", appfw.at(APPFW_HWHIST_FN, 20))
+    g_pp           = struct.unpack("<5I", appfw.at(APPFW_PP_FN, 20))
+    g_exp_mode     = struct.unpack("<5I", appfw.at(APPFW_EXP_MODE_FN, 20))
+    g_exp_comp     = struct.unpack("<5I", appfw.at(APPFW_EXP_COMP_FN, 20))
+    g_iso          = struct.unpack("<5I", appfw.at(APPFW_ISO_FN, 20))
+    g_pid_4048     = struct.unpack("<8I", appfw.at(APPFW_PID_4048, 32))
+    g_pid_401c     = struct.unpack("<8I", appfw.at(APPFW_PID_401C, 32))
+    g_pid_4029     = struct.unpack("<8I", appfw.at(APPFW_PID_4029, 32))
 
     # Verify exact Ver. 2.01 libObj GraphicsEngine singleton & libsencore.so dynsym offsets!
     assert libobj.dynsym_va("_ZN2ux6gfxeng14GraphicsEngine15sys_getInstanceEv") == LIBOBJ_GFXENG_INST
@@ -262,6 +298,11 @@ def build_pool_header(pool_h: Path):
     assert g_draw_state_b[6] == 0xD65F03C0  # ret
     assert g_log_shoot[4] == 0xD65F03C0     # ret
     assert g_embed_lut[4] == 0xD65F03C0     # ret
+    assert g_hwhist[4] == 0xD65F03C0        # ret
+    assert g_pp[4] == 0xD65F03C0            # ret
+    assert g_exp_mode[4] == 0xD65F03C0      # ret
+    assert g_exp_comp[4] == 0xD65F03C0      # ret
+    assert g_iso[4] == 0xD65F03C0           # ret
 
     labels = [
         (LEAF_VA + 0x00,      LEAF_VA + 0x0C,      appfw.u32(LEAF_VA + 0x00),      appfw.u32(LEAF_VA + 0x0C),      "Cinema Scopes"),
@@ -276,6 +317,8 @@ def build_pool_header(pool_h: Path):
         (ROW_VAS[1530] + 0x08, ROW_VAS[1530] + 0x10, appfw.u32(ROW_VAS[1530] + 0x08), appfw.u32(ROW_VAS[1530] + 0x10), "WF + Traffic"),
         (ROW_VAS[130]  + 0x08, ROW_VAS[130]  + 0x10, appfw.u32(ROW_VAS[130]  + 0x08), appfw.u32(ROW_VAS[130]  + 0x10), "EL Zone S-Log3"),
         (ROW_VAS[131]  + 0x08, ROW_VAS[131]  + 0x10, appfw.u32(ROW_VAS[131]  + 0x08), appfw.u32(ROW_VAS[131]  + 0x10), "Astro Night Red"),
+        (ROW_VAS[132]  + 0x08, ROW_VAS[132]  + 0x10, appfw.u32(ROW_VAS[132]  + 0x08), appfw.u32(ROW_VAS[132]  + 0x10), "ETTR Live"),
+        (ROW_VAS[133]  + 0x08, ROW_VAS[133]  + 0x10, appfw.u32(ROW_VAS[133]  + 0x08), appfw.u32(ROW_VAS[133]  + 0x10), "Auto-ETTR Snap"),
     ]
     for va_a, va_b, ea, eb, txt in labels:
         assert len(txt) < 16 and txt.isascii() and (ea >> 24) == 2 and (eb >> 24) == 2
@@ -300,6 +343,19 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_LOG_SHOOT_OFF    0x{APPFW_LOG_SHOOT_OFF:x}UL",
         f"#define APPFW_EMBED_LUT_FN     0x{APPFW_EMBED_LUT_FN:x}UL",
         f"#define APPFW_EMBED_LUT_OFF    0x{APPFW_EMBED_LUT_OFF:x}UL",
+        f"#define APPFW_HWHIST_FN        0x{APPFW_HWHIST_FN:x}UL",
+        f"#define APPFW_HWHIST_OFF       0x{APPFW_HWHIST_OFF:x}UL",
+        f"#define APPFW_PP_FN            0x{APPFW_PP_FN:x}UL",
+        f"#define APPFW_PP_OFF           0x{APPFW_PP_OFF:x}UL",
+        f"#define APPFW_EXP_MODE_FN      0x{APPFW_EXP_MODE_FN:x}UL",
+        f"#define APPFW_EXP_MODE_OFF     0x{APPFW_EXP_MODE_OFF:x}UL",
+        f"#define APPFW_EXP_COMP_FN      0x{APPFW_EXP_COMP_FN:x}UL",
+        f"#define APPFW_EXP_COMP_OFF     0x{APPFW_EXP_COMP_OFF:x}UL",
+        f"#define APPFW_ISO_FN           0x{APPFW_ISO_FN:x}UL",
+        f"#define APPFW_ISO_OFF          0x{APPFW_ISO_OFF:x}UL",
+        f"#define APPFW_PID_4048         0x{APPFW_PID_4048:x}UL",
+        f"#define APPFW_PID_401C         0x{APPFW_PID_401C:x}UL",
+        f"#define APPFW_PID_4029         0x{APPFW_PID_4029:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -329,6 +385,14 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
         f"static const u32 G_LOG_SHOOT[5]     = {{ {fmt_u32(g_log_shoot)} }};",
         f"static const u32 G_EMBED_LUT[5]     = {{ {fmt_u32(g_embed_lut)} }};",
+        f"static const u32 G_HWHIST[5]        = {{ {fmt_u32(g_hwhist)} }};",
+        f"static const u32 G_PP[5]            = {{ {fmt_u32(g_pp)} }};",
+        f"static const u32 G_EXP_MODE[5]      = {{ {fmt_u32(g_exp_mode)} }};",
+        f"static const u32 G_EXP_COMP[5]      = {{ {fmt_u32(g_exp_comp)} }};",
+        f"static const u32 G_ISO[5]           = {{ {fmt_u32(g_iso)} }};",
+        f"static const u32 G_PID_4048[8]      = {{ {fmt_u32(g_pid_4048)} }};",
+        f"static const u32 G_PID_401C[8]      = {{ {fmt_u32(g_pid_401c)} }};",
+        f"static const u32 G_PID_4029[8]      = {{ {fmt_u32(g_pid_4029)} }};",
         f"static const u32 G_DMM_ALLOC[8]     = {{ {fmt_u32(g_dmm_alloc)} }};",
         f"static const u32 G_DMM_FREE[8]      = {{ {fmt_u32(g_dmm_free)} }};",
         f"static const u32 G_DMA_XFER[8]      = {{ {fmt_u32(g_dma_xfer)} }};",
@@ -352,7 +416,7 @@ def build_menu_sites(labels):
         3166: LEAF_GRP, 3167: LEAF_GRP,
         1544: DONOR_GRP, 1543: DONOR_GRP, 1542: DONOR_GRP, 1537: DONOR_GRP,
         1523: DONOR_GRP, 1524: DONOR_GRP, 1530: DONOR_GRP,
-        130: DONOR2_GRP, 131: DONOR2_GRP,
+        130: DONOR2_GRP, 131: DONOR2_GRP, 132: DONOR2_GRP, 133: DONOR2_GRP,
     }, grp
 
     for k in range(5424):
@@ -411,6 +475,10 @@ def build_menu_sites(labels):
         (130,  0x60, struct.pack("<II", 9, LEAF_SID)),
         (131,  0x32, struct.pack("<H", 1)),
         (131,  0x60, struct.pack("<II", 10, LEAF_SID)),
+        (132,  0x32, struct.pack("<H", 1)),
+        (132,  0x60, struct.pack("<II", 11, LEAF_SID)),
+        (133,  0x32, struct.pack("<H", 1)),
+        (133,  0x60, struct.pack("<II", 12, LEAF_SID)),
     ]
     row_sites = []
     for a, off, new_b in row_plan:
@@ -454,6 +522,8 @@ def build_menu_sites(labels):
         (ROW_VAS[1530],   0, appfw.at(ROW_VAS[1530], 8),  b"", ROW_VAS[1530]   - RW_DELTA),
         (ROW_VAS[130],    0, appfw.at(ROW_VAS[130],  8),  b"", ROW_VAS[130]    - RW_DELTA),
         (ROW_VAS[131],    0, appfw.at(ROW_VAS[131],  8),  b"", ROW_VAS[131]    - RW_DELTA),
+        (ROW_VAS[132],    0, appfw.at(ROW_VAS[132],  8),  b"", ROW_VAS[132]    - RW_DELTA),
+        (ROW_VAS[133],    0, appfw.at(ROW_VAS[133],  8),  b"", ROW_VAS[133]    - RW_DELTA),
         (LEAF_VA + 0x10,  0, appfw.at(LEAF_VA + 0x10, 8), b"", LEAF_VA + 0x10  - RW_DELTA),
         (LEAF_VA + 0x60,  0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
     ]
@@ -497,6 +567,8 @@ def build_menu_sites(labels):
         (ROW_VAS[1530] + 0x58, "cond"),
         (ROW_VAS[130]  + 0x58, "cond"),
         (ROW_VAS[131]  + 0x58, "cond"),
+        (ROW_VAS[132]  + 0x58, "cond"),
+        (ROW_VAS[133]  + 0x58, "cond"),
         (ROW_VAS[3166] + 0x98, "avail"),
         (ROW_VAS[3167] + 0x98, "avail"),
         (ROW_VAS[1544] + 0x98, "avail"),
@@ -508,6 +580,8 @@ def build_menu_sites(labels):
         (ROW_VAS[1530] + 0x98, "avail"),
         (ROW_VAS[130]  + 0x98, "avail"),
         (ROW_VAS[131]  + 0x98, "avail"),
+        (ROW_VAS[132]  + 0x98, "avail"),
+        (ROW_VAS[133]  + 0x98, "avail"),
     ]
     ptrs = []
     for va, role in ptr_specs:
@@ -533,6 +607,8 @@ def build_menu_sites(labels):
         (0x7602F70, 1530,   DONOR_GRP,    LEAF_GRP),
         (0x7602F70, 130,    DONOR2_GRP,   LEAF_GRP),
         (0x7602F70, 131,    DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 132,    DONOR2_GRP,   LEAF_GRP),
+        (0x7602F70, 133,    DONOR2_GRP,   LEAF_GRP),
         (0x7603030, EV_ON,  EV_DONOR_MID, LEAF_GRP),
         (0x7603030, EV_OFF, EV_DONOR_MID, LEAF_GRP),
     ]
@@ -548,6 +624,9 @@ def compile_pic_block(pool_h: Path, block_rows):
         (td / "waveform_fc_core_v4.h").write_bytes((STAGE_DIR / "waveform_fc_core_v4.h").read_bytes())
         (td / "waveform_fc_core_v4.c").write_bytes((STAGE_DIR / "waveform_fc_core_v4.c").read_bytes())
         (td / "mlut_scope_peer_v3.h").write_bytes((STAGE_DIR / "mlut_scope_peer_v3.h").read_bytes())
+        (td / "ettr_core.h").write_bytes((STAGE_DIR / "ettr_core.h").read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((STAGE_DIR / "ux_toast_bus.h").read_bytes())
+        (td / "wave24_frontier_peer.h").write_bytes((STAGE_DIR.parent / "wave24_frontier_peer.h").read_bytes())
         (td / "scope_osd_block.c").write_bytes((STAGE_DIR / "scope_osd_block.c").read_bytes())
         (td / "scope_osd_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
@@ -558,10 +637,11 @@ def compile_pic_block(pool_h: Path, block_rows):
         )
         obj, elf, raw_bin = td / "blk.o", td / "blk.elf", td / "blk.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Os", "-mcmodel=tiny",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
+            "-fno-tree-vectorize", "-fno-unroll-loops",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
             "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
-            "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections",
+            "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "scope_osd_block.c"), "-o", str(obj)])
@@ -846,7 +926,7 @@ def main():
 
         exe = Path(td) / "test_scope_osd_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
-             "-I", str(STAGE_DIR), str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(exe)])
+             "-I", str(STAGE_DIR), "-I", str(STAGE_DIR.parent), str(STAGE_DIR / "test_scope_osd_v1.c"), "-o", str(exe)])
         print(run([str(exe)]).strip())
 
     # 2. Verify all Ver. 2.01 menu/CK sites & compile freestanding PIC AArch64 block
@@ -864,8 +944,8 @@ def main():
     # 3. Cross-module collision audit
     audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees)
 
-    # 4. Emit expected_pb_scope_osd_c2_v1.h to BOTH helper_pp/ dirs
-    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 64
+    # 4. Emit expected_pb_scope_osd_c2_v1.h strictly into staging out/helper_pp/
+    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 96
     out = [
         f"/* Generated by build_scope_osd_v1.py: {DESIGN} (ILCE-7CM2 Ver. 2.01). */",
         f'#define PB_DESIGN "{DESIGN}"',
@@ -874,7 +954,7 @@ def main():
         f"#define PB_N_DS {len(pb_ds)}",
         f"#define PB_N_PTR {len(pb_ptr)}",
         f"#define PB_N_TREE {len(pb_trees)}",
-        "#define PB_MAX 64",
+        "#define PB_MAX 96",
         f"#define PB_OFF_IS_DIRTY 0x{syms['scope_hook_is_dirty']:x}u",
         f"#define PB_OFF_PRESWAP  0x{syms['scope_hook_preswap']:x}u",
         f"static const u32 PB_G_IS_DIRTY[6]    = {{ {fmt_u32(g_is_dirty)} }};",
@@ -935,7 +1015,11 @@ def main():
         },
         "aliases": ALIASES,
         "rows": {str(a): hex(ROW_VAS[a]) for a in ALIASES},
-        "choices": ["Off", "Waveform", "Vectorscope", "Histogram", "False Color", "IRE Spectrum", "RGB Parade", "Traffic Light", "WF + Traffic"],
+        "choices": [
+            "Off", "Waveform", "Vectorscope", "Histogram", "False Color",
+            "IRE Spectrum", "RGB Parade", "Traffic Light", "WF + Traffic",
+            "EL Zone S-Log3", "Astro Night Red", "ETTR Live", "Auto-ETTR Snap",
+        ],
         "libobj_hooks": {
             "ops_ptr_va": hex(LIBOBJ_OPS_PTR),
             "is_dirty": {"ops_off": "0x20", "stock_va": hex(LIBOBJ_IS_DIRTY), "block_off": hex(syms["scope_hook_is_dirty"])},
@@ -1016,8 +1100,8 @@ def main():
         str(PY), "-B", "-m", "ziglang", "cc",
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz", "-fno-tree-vectorize",
         "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
-        "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
+        "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
 
@@ -1035,6 +1119,22 @@ def main():
         sha = hashlib.sha256(data).hexdigest()
         print(f"STAGED {out_so.name}: {len(data)} B (<= 65520 B, DT_SONAME=libJit.so), SHA256={sha}")
         pins[lv] = (sha, len(data))
+
+    import importlib.util, sys
+    ct6_dir = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    sys.path.insert(0, str(ct6_dir))
+    spec = importlib.util.spec_from_file_location("c2_level_run", str(ct6_dir / "c2_level_run.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for lv, (sha, _) in pins.items():
+        mod.PINS[(lv, DESIGN)] = sha
+    mod.install()
+    for lv, (sha, _) in sorted(pins.items()):
+        so_bytes = (OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so").read_bytes()
+        mod.R.LIB_SHA256 = sha
+        done = mod.R.selftest(so_bytes)
+        assert len(done) == 36
+        print(f"  c2_level_run --selftest Level {lv} ({DESIGN}): {len(done)}/36 PASS!")
 
     print(f"\n=== SUMMARY PINS ({DESIGN}) ===")
     for lv, (sha, sz) in pins.items():

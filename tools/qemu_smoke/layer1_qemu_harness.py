@@ -18,8 +18,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_paths import BENCH_DIR, MOD_ROOT, SCRIPT_DIR  # noqa: E402  (A7CII_MOD_ROOT / A7CII_QEMU_BENCH)
+BENCH_DIR = Path(__file__).resolve().parent
+MOD_ROOT = BENCH_DIR.parent
 WSL_TOOLS = BENCH_DIR / "wsl-tools"
 CACHE_DIR = BENCH_DIR / ".cache"
 
@@ -38,14 +38,12 @@ def ensure_guest_binaries(python_exe: Path | None = None) -> tuple[Path, Path]:
     py = python_exe or Path(sys.executable)
     qemu_bin = WSL_TOOLS / "qemu-aarch64-static"
     if not qemu_bin.is_file():
-        wsl_script = win_to_wsl_path(SCRIPT_DIR / "bootstrap_wsl_qemu.py")
-        WSL_TOOLS.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["wsl", "-d", "Ubuntu", "--", "python3", "-B", wsl_script, win_to_wsl_path(WSL_TOOLS)],
-                           capture_output=True, text=True)
+        wsl_script = win_to_wsl_path(BENCH_DIR / "bootstrap_wsl_qemu.py")
+        r = subprocess.run(["wsl", "-d", "Ubuntu", "--", "python3", "-B", wsl_script], capture_output=True, text=True)
         if r.returncode != 0 or not qemu_bin.is_file():
             raise RuntimeError(f"Failed to bootstrap qemu-aarch64-static in WSL2:\n{r.stderr}\n{r.stdout}")
 
-    src_c = SCRIPT_DIR / "guest_smoke_runner.c"
+    src_c = BENCH_DIR / "guest_smoke_runner.c"
     runner_bin = WSL_TOOLS / "guest_smoke_runner_aarch64"
     WSL_TOOLS.mkdir(parents=True, exist_ok=True)
     if not runner_bin.is_file() or runner_bin.stat().st_mtime < src_c.stat().st_mtime:
@@ -129,7 +127,7 @@ def run_layer1_smoke(
         }
         job_file.write_text(json.dumps(job_payload, indent=2) + "\n", encoding="utf8")
 
-        wsl_exec = win_to_wsl_path(SCRIPT_DIR / "wsl_guest_exec.py")
+        wsl_exec = win_to_wsl_path(BENCH_DIR / "wsl_guest_exec.py")
         wsl_job = win_to_wsl_path(job_file)
         proc = subprocess.run(
             ["wsl", "-d", wsl_distro, "--", "python3", "-B", wsl_exec, wsl_job],

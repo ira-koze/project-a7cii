@@ -32,6 +32,26 @@ static int g_fails  = 0;
 #define CHK(c, m) do { g_checks++; if (!(c)) { printf("FAIL: %s\n", m); g_fails++; } } while (0)
 
 struct scope_state g_host_state;
+struct w24_ettr_peer g_host_ettr_peer;
+
+/* Wave 24 Auto-ETTR mock hardware state */
+static u16 g_mock_hwhist[128];
+static int g_mock_hwhist_en   = 0;
+static u32 g_mock_pp          = 0u;
+static u32 g_mock_exp_mode    = 0u;  /* 0=P, 1=A, 2=S, 3=M */
+static u32 g_mock_exp_comp    = 20u; /* 0..40, 20 = 0.0 EV */
+static u32 g_mock_iso_idx     = 10u; /* 1..41, 0 = AUTO */
+static int g_mock_4048_calls  = 0;
+static u32 g_mock_4048_last   = 0u;
+static int g_mock_401c_calls  = 0;
+static u32 g_mock_401c_steps  = 0u;
+static u32 g_mock_401c_dir    = 0u;
+static int g_mock_4029_calls  = 0;
+static u32 g_mock_4029_last   = 0u;
+static int g_mock_ettr_toasts = 0;
+static u32 g_mock_ettr_toast_prio   = 0u;
+static u32 g_mock_ettr_toast_accent = 0u;
+static char g_mock_ettr_toast_msg[64];
 
 /* Mock hardware & OS state */
 static u32 g_sysmode    = 3u;
@@ -158,6 +178,31 @@ u32 host_rec_status_direct(void) { return g_rec_status; }
 u32 host_display_output_direct(void) { return g_disp_out; }
 u32 host_log_shoot_direct(void) { return g_log_shoot; }
 u32 host_embed_lut_direct(void) { return g_embed_lut; }
+int host_read_hw_hist128(u16 out[128]) {
+    if (!g_mock_hwhist_en) return 0;
+    memcpy(out, g_mock_hwhist, sizeof(g_mock_hwhist));
+    return 1;
+}
+u32 host_pp_direct(void)       { return g_mock_pp; }
+u32 host_exp_mode_direct(void) { return g_mock_exp_mode; }
+u32 host_exp_comp_direct(void) { return g_mock_exp_comp; }
+u32 host_iso_idx_direct(void)  { return g_mock_iso_idx; }
+int host_ipc_4048_ev(u32 ev_idx) {
+    g_mock_4048_calls++; g_mock_4048_last = ev_idx; g_mock_exp_comp = ev_idx; return 1;
+}
+int host_ipc_401c_shut(u32 steps, u32 dir) {
+    g_mock_401c_calls++; g_mock_401c_steps = steps; g_mock_401c_dir = dir; return 1;
+}
+int host_ipc_4029_iso(u32 iso_idx) {
+    g_mock_4029_calls++; g_mock_4029_last = iso_idx; g_mock_iso_idx = iso_idx; return 1;
+}
+void host_post_ettr_toast(u32 prio, u32 accent, const char *msg) {
+    g_mock_ettr_toasts++;
+    g_mock_ettr_toast_prio = prio;
+    g_mock_ettr_toast_accent = accent;
+    strncpy(g_mock_ettr_toast_msg, msg ? msg : "", sizeof(g_mock_ettr_toast_msg) - 1u);
+    g_mock_ettr_toast_msg[sizeof(g_mock_ettr_toast_msg) - 1u] = '\0';
+}
 static u32 host_mlut_override_cb(u32 cmd, u32 builtin_id) {
     if (cmd == MLUT_SCOPE_CMD_QUERY) return g_mock_mlut_active;
     if (cmd == MLUT_SCOPE_CMD_ENTER) {
@@ -1371,6 +1416,116 @@ int main(void) {
         g_mock_mlut_peer_en = 0u;
         g_host_state.clear_ticks = 0u;
         CHK(offbmp16_canaries_intact(), "Wave 23B Tier A canaries intact");
+    }
+
+    /* 8h. WAVE 24 LIVE AUTO-ETTR CLIP-MARGIN ASSISTANT + 1-CLICK VOLATILE SNAP */
+    {
+        memset(&g_host_ettr_peer, 0, sizeof(g_host_ettr_peer));
+        g_sysmode = 3u;
+        g_sid = 0u;
+        g_rec_status = 0u;
+        g_log_shoot = 1u; /* S-Log3 active */
+        g_mock_pp = 8u;
+        g_mock_hwhist_en = 1;
+        memset(g_mock_hwhist, 0, sizeof(g_mock_hwhist));
+        /* Put 99.5th-pct peak at bin 101 -> peak_code = 203 (target 234 -> (234-203)*40/75 = +1.7 EV headroom!) */
+        g_mock_hwhist[60]  = 8000u;
+        g_mock_hwhist[101] = 200u; /* 200 / 8200 = 2.4% > 0.5% -> 99.5th pct lands on bin 101 */
+
+        CHK(scope_commit(132u) == 1u && g_host_state.mode == WF_MODE_ETTR_LIVE,
+            "Wave 24 ETTR: commit ETTR Live (alias 132)");
+        int dmm_e0 = g_dmm_opens, dma_e0 = g_dma_calls;
+        CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == dmm_e0 && g_dma_calls == dma_e0,
+            "Wave 24 ETTR: zero-DMA HW hist appFw+0x7e8a3c0 uses 0 DMM & 0 DMA!");
+        CHK(g_host_ettr_peer.magic == W24_ETTR_MAGIC && g_host_ettr_peer.version == W24_ETTR_VERSION &&
+            g_host_ettr_peer.active == 1u && g_host_ettr_peer.src_kind == W24_ETTR_SRC_HWHIST &&
+            g_host_ettr_peer.curve_kind == W24_ETTR_CURVE_SLOG3 &&
+            g_host_ettr_peer.peak_code == 203u && g_host_ettr_peer.headroom_ev_x10 == 17,
+            "Wave 24 ETTR: S-Log3 HW hist reports exact +1.7 EV headroom at peak_code=203!");
+
+        /* 1-Click Auto-ETTR Snap in A/P/S mode -> PID 0x4048 Exposure Bias (+5/3 EV = +1.7 EV -> idx 20+5=25!) */
+        g_mock_exp_mode = 1u; /* A mode */
+        g_mock_exp_comp = 20u;
+        g_mock_4048_calls = 0; g_mock_401c_calls = 0; g_mock_4029_calls = 0;
+        CHK(scope_commit(133u) == 1u && g_host_state.mode == WF_MODE_ETTR_SNAP,
+            "Wave 24 ETTR: 1-Click Snap (alias 133) snaps cleanly and stays active for live ETTR");
+        CHK(g_mock_4048_calls == 1 && g_mock_4048_last == 25u &&
+            g_host_ettr_peer.last_snap_pid == 0x4048u && g_host_ettr_peer.last_delta_3rds == 5 &&
+            strstr(g_mock_ettr_toast_msg, "+1.7EV") != NULL,
+            "Wave 24 ETTR: A/P/S mode fires volatile PID 0x4048 (+5/3 EV -> idx 25) + crisp UXMB toast!");
+
+        /* 1-Click Auto-ETTR Snap in M Movie -> preserves 180-deg shutter, adjusts volatile ISO PID 0x4029! */
+        g_mock_exp_mode = 3u; /* M mode */
+        g_sysmode = 3u;       /* Movie */
+        g_mock_iso_idx = 12u;
+        CHK(scope_commit(133u) == 1u && g_mock_4029_calls == 1 && g_mock_4029_last == 17u &&
+            g_host_ettr_peer.last_snap_pid == 0x4029u,
+            "Wave 24 ETTR: M Movie preserves shutter angle and adjusts volatile ISO PID 0x4029 (12+5=17)!");
+
+        /* 1-Click Auto-ETTR Snap in M Stills -> adjusts volatile Shutter Drive PID 0x401c! */
+        g_sysmode = 2u;       /* Stills */
+        g_mock_exp_mode = 3u; /* M mode */
+        CHK(scope_commit(133u) == 1u && g_mock_401c_calls == 1 && g_mock_401c_steps == 5u &&
+            g_mock_401c_dir == 0u && g_host_ettr_peer.last_snap_pid == 0x401cu,
+            "Wave 24 ETTR: M Stills adjusts volatile Shutter Drive PID 0x401c (5 steps slower/brighter)!");
+
+        /* Clipping highlight (peak_code=249 -> S-Log3 -0.8 EV, >5% clipped) -> negative pull-down! */
+        g_sysmode = 3u;
+        g_mock_exp_mode = 1u;
+        g_mock_exp_comp = 20u;
+        memset(g_mock_hwhist, 0, sizeof(g_mock_hwhist));
+        g_mock_hwhist[60]  = 8000u;
+        g_mock_hwhist[124] = 800u; /* 249 > 240 ceil, 9.1% clipped */
+        CHK(scope_worker_step(&wio) == 1 && g_host_ettr_peer.headroom_ev_x10 == -8 &&
+            g_host_ettr_peer.clip_pct_x10 >= 90u,
+            "Wave 24 ETTR: detects clipping S-Log3 (-0.8 EV, >=9.0% clip)!");
+        CHK(scope_commit(133u) == 1u && g_mock_4048_last == 17u && g_host_ettr_peer.last_delta_3rds == -3,
+            "Wave 24 ETTR: pulls clipped highlights down safely (-3/3 EV -> idx 17)!");
+
+        /* Standby-only REC safety gate: mid-REC Snap MUST refuse with 0 IPC calls! */
+        g_rec_status = 2u; /* RECORDING */
+        int c48 = g_mock_4048_calls, c1c = g_mock_401c_calls, c29 = g_mock_4029_calls;
+        u32 sf0 = g_host_ettr_peer.snap_fail;
+        CHK(scope_commit(133u) == 1u && g_mock_4048_calls == c48 && g_mock_401c_calls == c1c &&
+            g_mock_4029_calls == c29 && g_host_ettr_peer.snap_fail == sf0 + 1u &&
+            strstr(g_mock_ettr_toast_msg, "STANDBY ONLY") != NULL,
+            "Wave 24 ETTR SAFETY GATE: mid-REC Snap strictly refused with 0 IPCs!");
+        g_rec_status = 0u;
+
+        /* Safe PRC L1 fallback when HW hist is empty: catches single-channel Red clip in Rec.709! */
+        g_mock_hwhist_en = 0;
+        g_log_shoot = 0u;
+        g_mock_pp = 0u; /* Rec.709 */
+        for (u32 y = 0u; y < 180u; y++) {
+            u8 *row = g_prc_l1_frame + y * 640u;
+            for (u32 mp = 0u; mp < 160u; mp++) {
+                /* Mid-luma Y=120 with saturated Red V=250 -> R clamps to 255 while Y stays 120! */
+                row[mp * 4u + 0u] = 100u; row[mp * 4u + 1u] = 120u;
+                row[mp * 4u + 2u] = 250u; row[mp * 4u + 3u] = 120u;
+            }
+        }
+        memset(g_prc_adam_win, 0, sizeof(g_prc_adam_win));
+        wr32(g_prc_adam_win + CP_PRC_ADAM_OFF + WF_PRC_ADAM_WIDX_OFF, 1u);
+        {
+            u8 *slot = g_prc_adam_win + CP_PRC_ADAM_OFF + WF_PRC_ADAM_RING_OFF;
+            wr64(slot + 0x10u, MOCK_PRC_L1_PHYS);
+            wr16(slot + 0x18u, 320u); wr16(slot + 0x1au, 180u); wr16(slot + 0x1cu, 320u); wr16(slot + 0x1eu, 180u);
+        }
+        wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 1u);
+        g_mock_prc_cnt = 500u;
+        CHK(scope_worker_step(&wio) == 1 && g_host_ettr_peer.src_kind == W24_ETTR_SRC_PRCL1 &&
+            g_host_ettr_peer.curve_kind == W24_ETTR_CURVE_709 &&
+            g_host_ettr_peer.peak_ch == 1u && g_host_ettr_peer.peak_code >= 250u &&
+            g_host_ettr_peer.headroom_ev_x10 < 0,
+            "Wave 24 ETTR PRC L1 fallback catches single-channel Red highlight clip (peak_ch=1, headroom<0)!");
+
+        /* Cleanly clears active=0 when switching to Off */
+        CHK(scope_commit(3166u) == 1u && g_host_ettr_peer.active == 0u,
+            "Wave 24 ETTR: switching to Off clears peer active=0 cleanly!");
+        g_mock_hwhist_en = 0;
+        g_log_shoot = 0u;
+        g_mock_pp = 0u;
+        g_host_state.clear_ticks = 0u;
     }
 
     /* 9. LINUX_DRAM bank fallback + 10-bit wordlen=1 chunked fallback */

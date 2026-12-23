@@ -31,6 +31,7 @@
       si_hevc: false,
       legacy_4k: false,
       precap: false,
+      af_spot: false,
       disabled_modules: [],
     },
     lastPlan: null,
@@ -103,6 +104,7 @@
       si_hevc: Boolean(state.config.si_hevc),
       legacy_4k: Boolean(state.config.legacy_4k),
       precap: Boolean(state.config.precap),
+      af_spot: Boolean(state.config.af_spot),
       disabled_modules: [...state.config.disabled_modules],
       action,
     };
@@ -149,6 +151,7 @@
         si_hevc: Boolean(c.si_hevc),
         legacy_4k: Boolean(c.legacy_4k),
         precap: Boolean(c.precap),
+        af_spot: Boolean(c.af_spot),
         disabled_modules: [...(c.disabled_modules || [])],
       };
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
@@ -174,8 +177,8 @@
     if (!isPal && modeSpec?.pal_only) {
       state.config.mode = "multi";
     }
-    if (!isPal && state.config.ff60_engine === "pal50_ff") {
-      state.config.ff60_engine = "gate2g";
+    if (!isPal && (state.config.ff60_engine === "pal50_ff" || state.config.ff60_engine === "gate3_pal50")) {
+      state.config.ff60_engine = state.config.mode === "multi" ? "gate2g" : "stock_s35";
     }
     if (state.config.wake_heal && state.config.mode === "multi") {
       state.config.ff60_engine = isPal ? "gate1" : "gate2g";
@@ -186,6 +189,7 @@
     const fam = effectiveFamily();
     state.config.mode = "multi";
     state.config.pro_bitrate = false;
+    state.config.af_spot = false;
     state.config.ff60_engine = fam === "PAL" ? "gate1" : "gate2g";
     const required = new Set(["xpan", "dsq", "focusmap_og", "cineei"]);
     state.config.disabled_modules = state.config.disabled_modules.filter((k) => !required.has(k));
@@ -250,6 +254,7 @@
       state.config.hevc25 = false;
       state.config.hevc30 = false;
       state.config.precap = false;
+      state.config.af_spot = false;
       state.config.wake_heal = false;
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
@@ -328,6 +333,7 @@
     ]) {
       if (state.config.disabled_modules.includes(k)) missing.push(nm);
     }
+    if (state.config.af_spot) missing.push("Spot AF off");
     if (fam === "NTSC" && state.config.ff60_engine !== "gate2g") missing.push("Gate 2G v2");
     if (fam === "PAL" && state.config.ff60_engine !== "gate1") missing.push("Gate 1 Baseline");
 
@@ -402,6 +408,10 @@
     const preCb = $("opt-precap");
     preCb.disabled = state.config.mode === "shutter-only";
     preCb.checked = Boolean(state.config.precap);
+
+    const afCb = $("opt-af-spot");
+    afCb.disabled = state.config.mode === "shutter-only";
+    afCb.checked = Boolean(state.config.af_spot);
   }
 
   function renderModules() {
@@ -444,7 +454,9 @@
     for (const mod of shown) {
       const na = isShutterOnly
         ? mod.key !== "shutter"
-        : mod.open_gate_only && !curMode?.open_gate && !["highfps_scope", "scope120p"].includes(state.config.ff60_engine);
+        : mod.open_gate_only &&
+          !curMode?.open_gate &&
+          !["highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50"].includes(state.config.ff60_engine);
       const enabled = !disabled.has(mod.key) && !na;
 
       const row = document.createElement("div");
@@ -1005,6 +1017,15 @@
       if (ev.target.checked && !state.config.disabled_modules.includes("sleepers")) {
         state.config.disabled_modules.push("sleepers");
         showToast("Auto-disabled Sleepers (required by Pre-Capture).");
+      }
+      state.activePreset = "custom";
+      syncAll();
+    });
+    $("opt-af-spot").addEventListener("change", (ev) => {
+      state.config.af_spot = ev.target.checked;
+      if (ev.target.checked && state.config.wake_heal) {
+        state.config.wake_heal = false;
+        showToast("Wake-Heal turned off (--af-spot uses --no-wake-heal).");
       }
       state.activePreset = "custom";
       syncAll();

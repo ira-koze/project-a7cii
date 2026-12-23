@@ -35,7 +35,7 @@ struct pb_treev { u32 va; int key, old, new; };
 #include PB_H
 
 #ifndef PB_MAX
-#define PB_MAX 80
+#define PB_MAX 128
 #endif
 _Static_assert(PB_N_S0 >= 1 && PB_N_S0 <= PB_MAX && PB_N_DS <= PB_MAX && PB_N_PTR <= PB_MAX && PB_N_TREE <= PB_MAX, "pb table sizes");
 _Static_assert(PB_BLOCK_BYTES >= 0x40, "focus block header");
@@ -51,6 +51,7 @@ _Static_assert(PB_BLOCK_BYTES >= 0x40, "focus block header");
 #define STATE_OFF_DEFERRED_ACT   0xF0ULL
 #define STATE_OFF_HUD_ACTIVE     0x100ULL
 #define STATE_OFF_HUD_SEQ        0x130ULL
+#define STATE_OFF_HYP_LOCKED     0x30CULL
 
 #define AT_FDCWD_    (-100)
 #define F_RDONLY     0
@@ -406,6 +407,7 @@ static void stop_focus_worker_cleanly(void) {
     (void)pb_wr(data_at + STATE_OFF_CANCEL_REQ,   &one,  4u);
     (void)pb_wr(data_at + STATE_OFF_DEFERRED_ACT, &zero, 4u);
     (void)pb_wr(data_at + STATE_OFF_HUD_ACTIVE,   &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_HYP_LOCKED,   &zero, 4u);
     u32 hseq = 0u;
     if (pb_rd(data_at + STATE_OFF_HUD_SEQ, &hseq, 4u)) {
         hseq++;

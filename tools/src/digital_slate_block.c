@@ -1,0 +1,747 @@
+/*
+ * digital_slate_block.c — Wave 24 Frontier Cinema Feature #4:
+ *                         Digital TC Slate + Hardware Speaker Sync Beep + On-Set JSON Sidecar
+ *                         (`digital_slate_c2_v1`, Standalone L36/37/38, 0 B appFw RX cave!)
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
+ *
+ * Resource Allocation (100% Ver. 2.01 Verified, 0 Collisions Across All 122+ Headers):
+ *   - Donor Leaf : 0x05AE6598 (didx=0x0A7, grp=166, sid=0x58A, en9=0, in_tab=0)
+ *   - Native Rows: 8 iconless rows 603..610 @ 0x05A55990 (0 grp=417 donor rows, 0 RB-tree rebinds!)
+ *   - Cinema Lab : Wired into Cinema Lab Hub Slot #16 (17 children total)
+ *   - OffBitmap  : 0 B RX cave! Direct peer render hook at hdr.e_hook (+0x34) called by xpan_stills_c2_v1!
+ *   - Hardware   : 1-call speaker sync beep appFw 0x034c7d98 (BEEP_ID_RECSTART = 5, 0 NVRAM!)
+ *   - Sidecar I/O: Isolated /mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON via POSIX syscalls
+ *                  (0 M4ROOT touches, 0 DATABASE.BIN touches, 0 NVRAM touches!)
+ *   - Freestanding PIC: 0 .data, 0 .bss, 0 .got, 0 .rela, 0 ADRP, 0 ARMv8.1 LSE (Cortex-A53 safe).
+ */
+#include "digital_slate_core.h"
+
+typedef void *(*dlsym_t)(void *handle, const char *name);
+typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+typedef int   (*pt_attr_init_t)(void *attr);
+typedef int   (*pt_attr_setint_t)(void *attr, int val);
+typedef int   (*pt_attr_destroy_t)(void *attr);
+typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+
+/* Verified Ver. 2.01 appFw 0x034c7d98 Hardware Speaker Sync Beep IPC (0 NVRAM!) */
+struct ipc_beep_in {
+    u32 beep_id; /* 5u = BEEP_ID_RECSTART */
+    u32 arg1;    /* 1u */
+    u8  flag;    /* 1u */
+    u8  pad[3];
+};
+typedef void (*ipc_beep_fn_t)(const struct ipc_beep_in *in, u32 *out_err);
+
+struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
+
+#include "digital_slate_pool.h"
+#include "ux_toast_bus.h"
+#include "wave24_frontier_peer.h"
+
+#define SLATE_WORKER_STOPPED   0u
+#define SLATE_WORKER_STARTING  1u
+#define SLATE_WORKER_RUNNING   2u
+
+#define SLATE_TOAST_STD_MS     2000u
+#define SLATE_TOAST_SHORT_MS   1400u
+
+/*
+ * 64-byte Level 37 PIC block header at offset 0x00 of pb_block.
+ * Exact peer ABI matched by xpan_stills_c2_v1 (`probe_peer_slate()`):
+ *   +0x00: magic   = PEER_SLATE_MAGIC ('SLAT')
+ *   +0x04: version = PEER_SLATE_VERSION (1)
+ *   +0x08: base    = appFw.so load base
+ *   +0x10: data    = 4096 B RW anonymous volatile data page
+ *   +0x18: e_avail = 0x40 (pinned in .text.1avail, stored at LEAF_VA + 0xA8!)
+ *   +0x34: e_hook  = offset of slate_render_offbitmap() from &H
+ */
+struct slate_hdr {
+    u32 magic, version; /* +0x00, +0x04 */
+    u64 base;           /* +0x08 */
+    u64 data;           /* +0x10 */
+    u32 e_avail;        /* +0x18: 0x40 */
+    u32 e_get;          /* +0x1c */
+    u32 e_set;          /* +0x20 */
+    u32 e_commit;       /* +0x24 */
+    u32 e_cond;         /* +0x28 */
+    u32 nrows;          /* +0x2c: 8 */
+    u32 e_worker;       /* +0x30: slate_io_worker_main */
+    u32 e_hook;         /* +0x34: slate_render_offbitmap (probed by xpan_stills!) */
+    u32 pad[2];         /* +0x38..+0x3f */
+};
+
+_Static_assert(sizeof(struct slate_hdr) == 0x40u, "slate_hdr must be 64 bytes");
+_Static_assert(__builtin_offsetof(struct slate_hdr, magic)    == 0x00u, "hdr.magic");
+_Static_assert(__builtin_offsetof(struct slate_hdr, version)  == 0x04u, "hdr.version");
+_Static_assert(__builtin_offsetof(struct slate_hdr, base)     == 0x08u, "hdr.base");
+_Static_assert(__builtin_offsetof(struct slate_hdr, data)     == 0x10u, "hdr.data");
+_Static_assert(__builtin_offsetof(struct slate_hdr, e_avail)  == 0x18u, "hdr.e_avail");
+_Static_assert(__builtin_offsetof(struct slate_hdr, e_worker) == 0x30u, "hdr.e_worker");
+_Static_assert(__builtin_offsetof(struct slate_hdr, e_hook)   == 0x34u, "hdr.e_hook");
+
+/*
+ * 4096 B anonymous RW volatile state page (H.data).
+ */
+struct slate_data {
+    /* 0x00..0x17: Standard L36/37/38 summary fields (dw[0..5]) */
+    u32 staged, gets, commits, last, label, label_id;
+
+    /* 0x18..0x4f: Slate state & telemetry (dw[6..19]) */
+    u32 err;
+    u32 shutdown;
+    u32 worker_state;
+    u32 inited;
+    u32 roll;
+    u32 scene;
+    u32 take;
+    u32 auto_log;
+    u32 card_frames;
+    u32 card_flash_frames;
+    u32 beep_ok;
+    u32 beep_fail;
+    u32 json_ok;
+    u32 json_fail;
+
+    /* 0x50..0x7f: Extended telemetry & REC-edge state */
+    u32 slate_seq;
+    u32 io_pending;
+    u32 io_spawns;
+    u32 io_exits;
+    u32 prev_rec_stat;
+    u32 rec_edge_in;
+    u32 rec_edge_out;
+    u32 card_renders;
+    u32 last_io_errno;
+    u32 last_json_bytes;
+    u32 pad_78;
+    u32 pad_7c;
+
+    /* 0x80+: Captured live card snapshot + pending I/O snapshot + libObj records */
+    struct slate_snapshot card_snap;
+    struct slate_snapshot io_snap;
+    struct slate_snapshot rec_in_snap;
+    u64 libobj_base;
+    u64 rec[2u * SLATE_NLABELS];
+    char last_path[SLATE_PATH_MAX];
+    char json_buf[SLATE_JSON_MAX];
+};
+
+_Static_assert(__builtin_offsetof(struct slate_data, shutdown)     == 0x1cu, "dw[7] shutdown");
+_Static_assert(__builtin_offsetof(struct slate_data, worker_state) == 0x20u, "dw[8] worker_state");
+_Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB page");
+
+#ifndef HOST_TEST
+__attribute__((section(".text.0hdr"), used))
+static const volatile struct slate_hdr H = {
+    PEER_SLATE_MAGIC, PEER_SLATE_VERSION, 0UL, 0UL,
+    0x40u, 0u, 0u, 0u, 0u, SLATE_NROWS, 0u, 0u, { 0u, 0u }
+};
+
+#define APPFW_FN(type, addr)   ((type)(H.base + (addr)))
+#define DATA()                 ((volatile struct slate_data *)H.data)
+
+static inline long sc1(long n, long a) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
+    return x0;
+}
+static inline long sc3(long n, long a, long b, long c) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+    return x0;
+}
+static inline long sc4(long n, long a, long b, long c, long d) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory", "cc");
+    return x0;
+}
+
+static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
+    if (base < 0x10000ULL) return 0;
+    const volatile u32 *p = (const volatile u32 *)(base + off);
+    for (u32 i = 0u; i < n; i++) {
+        if (p[i] != exp[i]) return 0;
+    }
+    return 1;
+}
+
+static int cetus_runtime_ready(void) {
+    if (H.base < 0x10000ULL) return 0;
+    u64 mgr = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    return (mgr >= 0x10000ULL) ? 1 : 0;
+}
+
+static u32 read_rec_status_direct(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!prologue_ok(H.base, APPFW_GETTER_REC_STAT, G_REC_STAT, 5u)) return 0u;
+    return *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+}
+
+static void capture_live_telemetry(struct slate_snapshot *out,
+                                   u32 roll, u32 scene, u32 take,
+                                   u32 seq, u32 beep_sync, u32 auto_log) {
+    for (u32 i = 0u; i < (u32)sizeof(*out); i++) ((u8 *)out)[i] = 0u;
+    out->roll      = roll;
+    out->scene     = scene;
+    out->take      = take;
+    out->slate_seq = seq;
+    out->beep_sync = beep_sync;
+    out->auto_log  = auto_log;
+
+    u32 w0 = 0u, w1 = 0u, w2 = 0u, w3 = 0u;
+    u32 rec_s = 0u;
+    if (H.base >= 0x10000ULL) {
+        if (prologue_ok(H.base, APPFW_GETTER_REC_TIME, G_REC_TIME, 5u)) {
+            rec_s = *(const volatile u32 *)(H.base + APPFW_REC_TIME_OFF);
+            if (rec_s > 86400u) rec_s = 0u;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_SMPTE_TC, G_SMPTE_TC, 5u)) {
+            const volatile u32 *tc = (const volatile u32 *)(H.base + APPFW_SMPTE_TC_OFF);
+            w0 = tc[0]; w1 = tc[1]; w2 = tc[2]; w3 = tc[3];
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_FOCAL, G_FOCAL, 5u)) {
+            u32 fraw = *(const volatile u32 *)(H.base + APPFW_FOCAL_OFF);
+            out->focal_mm = (fraw > 5000u) ? (fraw / 100u) : ((fraw > 2000u) ? (fraw / 10u) : fraw);
+            if (out->focal_mm > 2000u) out->focal_mm = 0u;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APERT, G_APERT, 5u)) {
+            u32 araw = *(const volatile u32 *)(H.base + APPFW_APERT_OFF);
+            u32 ax10 = (araw >= 100u) ? ((araw + 5u) / 10u) : araw;
+            if (ax10 >= 7u && ax10 <= 640u) out->aperture_x10 = ax10;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_SHUT, G_SHUT, 5u)) {
+            u32 sn = *(const volatile u32 *)(H.base + APPFW_SHUT_OFF);
+            u32 sd = *(const volatile u32 *)(H.base + APPFW_SHUT_OFF + 4UL);
+            if (sn > 0u && sn <= 600u && sd > 0u && sd <= 32000u) {
+                out->shutter_num = sn;
+                out->shutter_den = sd;
+            }
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_ISO, G_ISO, 5u)) {
+            u32 iso = *(const volatile u32 *)(H.base + APPFW_ISO_OFF);
+            if (iso <= 409600u) out->iso = iso;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_WB_LIVE, G_WB_LIVE, 5u)) {
+            u32 wbl = *(const volatile u32 *)(H.base + APPFW_WB_LIVE_OFF);
+            if (wbl >= 2000u && wbl <= 15000u) out->wb_k = wbl;
+        }
+        if (out->wb_k == 0u && prologue_ok(H.base, APPFW_GETTER_WB_K, G_WB_K, 5u)) {
+            u32 wbk = *(const volatile u32 *)(H.base + APPFW_WB_K_OFF);
+            if (wbk >= 2000u && wbk <= 15000u) out->wb_k = wbk;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_PP, G_PP, 5u)) {
+            u32 pp = *(const volatile u32 *)(H.base + APPFW_PP_OFF);
+            if (pp <= 32u) out->pp = pp;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_LOG, G_LOG, 5u)) {
+            out->log_shoot = (*(const volatile u32 *)(H.base + APPFW_LOG_OFF) != 0u) ? 1u : 0u;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APSC, G_APSC, 5u)) {
+            out->apsc = (*(const volatile u32 *)(H.base + APPFW_APSC_OFF) != 0u) ? 1u : 0u;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_TEMP, G_TEMP, 5u)) {
+            i32 tc_val = *(const volatile i32 *)(H.base + APPFW_TEMP_OFF);
+            if (tc_val >= -20 && tc_val <= 120) out->temp_c = tc_val;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_CLIP_NAME, G_CLIP_NAME, 5u)) {
+            char raw_clip[64];
+            const volatile char *src = (const volatile char *)(H.base + APPFW_CLIP_NAME_OFF);
+            for (u32 i = 0u; i < 63u; i++) {
+                char c = src[i];
+                raw_clip[i] = c;
+                if (c == '\0') break;
+            }
+            raw_clip[63] = '\0';
+            sl_sanitize_clip_stem(raw_clip, 63u, roll, scene, take, out->clip_stem);
+        } else {
+            sl_sanitize_clip_stem((const char *)0, 0u, roll, scene, take, out->clip_stem);
+        }
+    } else {
+        sl_sanitize_clip_stem((const char *)0, 0u, roll, scene, take, out->clip_stem);
+    }
+
+    out->rec_time_s = rec_s;
+    sl_decode_smpte_tc(w0, w1, w2, w3, rec_s,
+                       &out->tc_hh, &out->tc_mm, &out->tc_ss, &out->tc_ff, &out->tc_drop);
+}
+
+__attribute__((noinline))
+static int hw_fire_sync_beep(void) {
+    if (!cetus_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_BEEP_SYNC_FN, G_BEEP_SYNC, 8u)) return 0;
+    struct ipc_beep_in in;
+    in.beep_id = SLATE_BEEP_ID_RECSTART; /* 5 = BEEP_ID_RECSTART */
+    in.arg1    = 1u;
+    in.flag    = 1u;
+    in.pad[0]  = 0u; in.pad[1] = 0u; in.pad[2] = 0u;
+    u32 out_err = 1u;
+    APPFW_FN(ipc_beep_fn_t, APPFW_BEEP_SYNC_FN)(&in, &out_err);
+    return (out_err == 0u) ? 1 : 0;
+}
+
+static void slate_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
+    if (H.base >= 0x10000ULL) {
+        (void)ux_post_toast(H.base, 16u /* UX_SRC_SLATE */, UX_PRIO_ACTION, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+    }
+}
+
+/* Isolated POSIX sidecar write: /mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON
+ * ZERO touches to /mnt/sd/PRIVATE/M4ROOT or DATABASE.BIN! */
+__attribute__((noinline))
+static int posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap) {
+    static const char d_priv[] = "/mnt/sd/PRIVATE";
+    static const char d_lab[]  = "/mnt/sd/PRIVATE/CINEMALAB";
+
+    /* SYS_mkdirat = 34, AT_FDCWD = -100, mode = 0755 (ignore -EEXIST == -17) */
+    (void)sc3(34, -100, (long)d_priv, 0755);
+    long mr = sc3(34, -100, (long)d_lab, 0755);
+    if (mr < 0 && mr != -17) {
+        d->last_io_errno = (u32)(-mr);
+        return 0;
+    }
+
+    char path[SLATE_PATH_MAX];
+    char jbuf[SLATE_JSON_MAX];
+    (void)sl_format_sidecar_path(path, d_lab, snap);
+    u32 jlen = sl_format_json(jbuf, snap);
+    if (jlen == 0u) return 0;
+
+    /* SYS_openat = 56, O_WRONLY|O_CREAT|O_TRUNC = 0x241 (1 | 0x40 | 0x200), mode 0644 */
+    long fd = sc4(56, -100, (long)path, 0x241, 0644);
+    if (fd < 0) {
+        d->last_io_errno = (u32)(-fd);
+        return 0;
+    }
+    u32 off = 0u;
+    int ok = 1;
+    while (off < jlen) {
+        long w = sc3(64, fd, (long)(jbuf + off), (long)(jlen - off)); /* SYS_write = 64 */
+        if (w <= 0) {
+            d->last_io_errno = (w < 0) ? (u32)(-w) : 5u;
+            ok = 0;
+            break;
+        }
+        off += (u32)w;
+    }
+    if (ok) (void)sc1(82, fd); /* SYS_fsync = 82 */
+    (void)sc1(57, fd);         /* SYS_close = 57 */
+
+    if (ok) {
+        for (u32 i = 0u; i < SLATE_PATH_MAX; i++) d->last_path[i] = path[i];
+        for (u32 i = 0u; i <= jlen && i < SLATE_JSON_MAX; i++) d->json_buf[i] = jbuf[i];
+        d->last_json_bytes = jlen;
+        d->last_io_errno   = 0u;
+    }
+    return ok;
+}
+
+void *slate_io_worker_main(void *arg);
+
+__attribute__((noinline))
+static int spawn_io_worker(void) {
+    static const char s_ainit[] = "pthread_attr_init";
+    static const char s_adet[]  = "pthread_attr_setdetachstate";
+    static const char s_adest[] = "pthread_attr_destroy";
+    static const char s_pcr[]   = "pthread_create";
+    if (H.base < 0x10000ULL || H.e_worker == 0u) return 0;
+    dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    pt_attr_init_t    fn_ainit = (pt_attr_init_t)dl((void *)0, s_ainit);
+    pt_attr_setint_t  fn_adet  = (pt_attr_setint_t)dl((void *)0, s_adet);
+    pt_attr_destroy_t fn_adest = (pt_attr_destroy_t)dl((void *)0, s_adest);
+    pt_create_t       fn_pcr   = (pt_create_t)dl((void *)0, s_pcr);
+    if (!fn_pcr) return 0;
+
+    u8 attr[128];
+    for (u32 i = 0u; i < sizeof(attr); i++) attr[i] = 0u;
+    int has_attr = 0;
+    if (fn_ainit && fn_ainit(attr) == 0) {
+        has_attr = 1;
+        if (fn_adet) (void)fn_adet(attr, 1); /* PTHREAD_CREATE_DETACHED */
+    }
+    void *(*entry)(void *) = (void *(*)(void *))((u64)&H + (u64)H.e_worker);
+    u64 tid = 0UL;
+    int rc = fn_pcr(&tid, has_attr ? (const void *)attr : (const void *)0, entry, (void *)0);
+    if (has_attr && fn_adest) (void)fn_adest(attr);
+    return (rc == 0) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static u32 label_make(void) {
+    static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    static const char s_pm[]   __attribute__((aligned(8))) = "/proc/self/mem";
+    volatile struct slate_data *d = DATA();
+    if (H.base < 0x10000ULL) return 2u;
+    u64 a = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, s_inst);
+    u64 lb = a - LIBOBJ_INST;
+    if (!a || (lb & 0xFFFULL)) return 2u;
+    if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u) ||
+        !prologue_ok(lb, LIBOBJ_MKTEXT, G_MKTEXT, 8u)) return 2u;
+    u64 impl  = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
+    u64 table = impl ? *(const volatile u64 *)(impl + 0x20UL) : 0ULL;
+    if (!table) return 3u;
+    d->libobj_base = lb;
+
+    for (u32 i = 0u; i < SLATE_NLABELS; i++) {
+        u32 cur_a = *(const volatile u32 *)(H.base + SLATE_LABELS[i].va_a);
+        u32 cur_b = *(const volatile u32 *)(H.base + SLATE_LABELS[i].va_b);
+        if ((cur_a != SLATE_LABELS[i].exp_a && (cur_a >> 24u) != 1u) ||
+            (cur_b != SLATE_LABELS[i].exp_b && (cur_b >> 24u) != 1u)) {
+            return 4u;
+        }
+    }
+
+    mktext_t mk = (mktext_t)(lb + LIBOBJ_MKTEXT);
+    u32 ids[SLATE_NLABELS];
+    for (u32 i = 0u; i < SLATE_NLABELS; i++) {
+        int id = mk((void *)table, SLATE_LABELS[i].text, (void *)&d->rec[2u * i]);
+        if (id == -1 || ((u32)id >> 24u) != 1u) return 3u;
+        ids[i] = (u32)id;
+    }
+
+    long fd = sc3(56, -100, (long)s_pm, 2); /* O_RDWR */
+    if (fd < 0) return 5u;
+    u32 rc = 1u;
+    for (u32 i = 0u; i < SLATE_NLABELS; i++) {
+        volatile u32 v = ids[i];
+        if (sc4(68, fd, (long)&v, 4, (long)(H.base + SLATE_LABELS[i].va_a)) != 4 ||
+            sc4(68, fd, (long)&v, 4, (long)(H.base + SLATE_LABELS[i].va_b)) != 4) {
+            rc = 5u;
+            break;
+        }
+    }
+    (void)sc1(57, fd);
+    if (rc == 1u) d->label_id = ids[0];
+    return rc;
+}
+
+#else /* HOST_TEST stubs */
+extern struct slate_data g_slate_host_data;
+#define DATA() (&g_slate_host_data)
+extern u32  slate_host_read_rec_status(void);
+extern void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scene, u32 take,
+                                         u32 seq, u32 beep_sync, u32 auto_log);
+extern int  slate_host_fire_beep(void);
+extern void slate_host_emit_toast(const char *msg, u32 accent, u32 dur_ms);
+extern int  slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap);
+extern int  slate_host_spawn_worker(void);
+extern u32  slate_host_label_make(void);
+
+static u32  read_rec_status_direct(void) { return slate_host_read_rec_status(); }
+static void capture_live_telemetry(struct slate_snapshot *o, u32 r, u32 sc, u32 t, u32 sq, u32 bp, u32 al) {
+    slate_host_capture_telemetry(o, r, sc, t, sq, bp, al);
+}
+static int  hw_fire_sync_beep(void) { return slate_host_fire_beep(); }
+static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, a, dm); }
+static int  posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *s) {
+    return slate_host_write_sidecar(d, s);
+}
+static int  spawn_io_worker(void) { return slate_host_spawn_worker(); }
+static u32  label_make(void) { return slate_host_label_make(); }
+#endif
+
+static void ensure_defaults(volatile struct slate_data *d) {
+    if (!__atomic_load_n(&d->inited, __ATOMIC_ACQUIRE)) {
+        u32 zero = 0u;
+        if (__atomic_compare_exchange_n(&d->inited, &zero, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            d->roll     = 1u;
+            d->scene    = 1u;
+            d->take     = 1u;
+            d->auto_log = 1u; /* Auto-Log REC stop ON by default */
+        }
+    }
+}
+
+static void ensure_labels(void) {
+    volatile struct slate_data *d = DATA();
+    ensure_defaults(d);
+    if (__atomic_load_n(&d->label, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 zero = 0u;
+    if (__atomic_compare_exchange_n(&d->label, &zero, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        u32 r = label_make();
+        __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
+    }
+}
+
+static void copy_snap_to_vol(volatile struct slate_snapshot *dst, const struct slate_snapshot *src) {
+    const u8 *s = (const u8 *)src;
+    volatile u8 *p = (volatile u8 *)dst;
+    for (u32 i = 0u; i < (u32)sizeof(*src); i++) p[i] = s[i];
+}
+
+static void copy_vol_to_snap(struct slate_snapshot *dst, const volatile struct slate_snapshot *src) {
+    const volatile u8 *s = (const volatile u8 *)src;
+    u8 *p = (u8 *)dst;
+    for (u32 i = 0u; i < (u32)sizeof(*dst); i++) p[i] = s[i];
+}
+
+static void queue_sidecar_dump(volatile struct slate_data *d, const struct slate_snapshot *snap) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    copy_snap_to_vol(&d->io_snap, snap);
+    __atomic_store_n(&d->io_pending, 1u, __ATOMIC_SEQ_CST);
+
+    u32 expected = SLATE_WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &expected, SLATE_WORKER_STARTING, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (spawn_io_worker()) {
+            d->io_spawns++;
+        } else {
+            __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+/* Detached background POSIX JSON sidecar writer (never blocks GUI/LiveView thread!) */
+void *slate_io_worker_main(void *arg) {
+    (void)arg;
+    volatile struct slate_data *d = DATA();
+    __atomic_store_n(&d->worker_state, SLATE_WORKER_RUNNING, __ATOMIC_RELEASE);
+
+    for (;;) {
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
+        if (__atomic_exchange_n(&d->io_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            struct slate_snapshot local_snap;
+            copy_vol_to_snap(&local_snap, &d->io_snap);
+            if (posix_write_sidecar(d, &local_snap)) {
+                d->json_ok++;
+            } else {
+                d->json_fail++;
+            }
+            continue;
+        }
+        /* Dekker exit check: publish STOPPED then re-check io_pending so zero dumps are orphaned! */
+        __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
+            __atomic_load_n(&d->io_pending, __ATOMIC_SEQ_CST) != 0u) {
+            u32 exp = SLATE_WORKER_STOPPED;
+            if (__atomic_compare_exchange_n(&d->worker_state, &exp, SLATE_WORKER_RUNNING, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                continue;
+            }
+        }
+        d->io_exits++;
+        return (void *)0;
+    }
+
+    __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_RELEASE);
+    d->io_exits++;
+    return (void *)0;
+}
+
+static void format_rst_toast(char out[48], const char *prefix, u32 roll, u32 scene, u32 take, const char *suffix) {
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, 48u, prefix);
+    p = sl_append_ch(out, p, 48u, 'R');
+    p = sl_append_u2(out, p, 48u, roll);
+    p = sl_append_str(out, p, 48u, " S");
+    p = sl_append_u2(out, p, 48u, scene);
+    p = sl_append_str(out, p, 48u, " T");
+    p = sl_append_u2(out, p, 48u, take);
+    if (suffix && suffix[0]) p = sl_append_str(out, p, 48u, suffix);
+    out[p] = '\0';
+}
+
+static void execute_menu_row(volatile struct slate_data *d, u32 row) {
+    ensure_defaults(d);
+    char tbuf[48];
+
+    if (row == SLATE_ROW_CLAP_BEEP) {
+        u32 seq = d->slate_seq + 1u;
+        d->slate_seq = seq;
+        int b_ok = hw_fire_sync_beep();
+        if (b_ok) d->beep_ok++; else d->beep_fail++;
+
+        struct slate_snapshot snap;
+        capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, (u32)b_ok, 0u);
+        copy_snap_to_vol(&d->card_snap, &snap);
+        d->card_flash_frames = 1u;
+        __atomic_store_n(&d->card_frames, 2u, __ATOMIC_RELEASE); /* 1 flash frame + 1 readable sync frame */
+        queue_sidecar_dump(d, &snap);
+
+        format_rst_toast(tbuf, "SLATE * ", snap.roll, snap.scene, snap.take,
+                         b_ok ? " * BEEP+JSON" : " * CARD+JSON");
+        slate_emit_toast(tbuf, UX_ACCENT_GOLD, SLATE_TOAST_STD_MS);
+
+        d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+        return;
+    }
+
+    if (row == SLATE_ROW_AUTOLOG) {
+        d->auto_log = d->auto_log ? 0u : 1u;
+        slate_emit_toast(d->auto_log ? "SLATE AUTO-LOG * ON" : "SLATE AUTO-LOG * OFF",
+                         d->auto_log ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_NEXT_TAKE) {
+        d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_NEXT_SCENE) {
+        d->scene = (d->scene < SLATE_MAX_SCENE) ? (d->scene + 1u) : 1u;
+        d->take  = 1u;
+        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_NEXT_ROLL) {
+        d->roll  = (d->roll < SLATE_MAX_ROLL) ? (d->roll + 1u) : 1u;
+        d->scene = 1u;
+        d->take  = 1u;
+        format_rst_toast(tbuf, "SLATE * ", d->roll, d->scene, d->take, "");
+        slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_DUMP_JSON) {
+        u32 seq = d->slate_seq + 1u;
+        d->slate_seq = seq;
+        struct slate_snapshot snap;
+        capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, 0u, 0u);
+        queue_sidecar_dump(d, &snap);
+        format_rst_toast(tbuf, "SLATE JSON * ", snap.roll, snap.scene, snap.take, "");
+        slate_emit_toast(tbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_PREVIEW) {
+        struct slate_snapshot snap;
+        capture_live_telemetry(&snap, d->roll, d->scene, d->take, d->slate_seq, 0u, 0u);
+        copy_snap_to_vol(&d->card_snap, &snap);
+        d->card_flash_frames = 0u;
+        __atomic_store_n(&d->card_frames, 12u, __ATOMIC_RELEASE);
+        format_rst_toast(tbuf, "SLATE PREVIEW * ", snap.roll, snap.scene, snap.take, "");
+        slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
+        return;
+    }
+
+    if (row == SLATE_ROW_RESET) {
+        d->roll  = 1u;
+        d->scene = 1u;
+        d->take  = 1u;
+        slate_emit_toast("SLATE RESET * R01 S01 T01", UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
+    }
+}
+
+/*
+ * 0-Cave OffBitmap Peer Render Hook (`hdr.e_hook @ +0x34`), polled at 60 fps by xpan_stills_c2_v1!
+ *   - dst_virt == NULL: tick REC-edge auto-log watcher; return 1 if an optical card frame is queued!
+ *   - dst_virt != NULL: paint high-contrast optical clapboard card onto OffBitmap, decrement frame count!
+ */
+u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
+    (void)sm;
+    volatile struct slate_data *d = DATA();
+    ensure_defaults(d);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+
+    /* REC-edge Auto-Log watcher (0->2 capture TC-in/clip; 2->0 queue isolated JSON sidecar + bump take) */
+    u32 rec = read_rec_status_direct();
+    u32 prev = d->prev_rec_stat;
+    if (rec != prev) {
+        d->prev_rec_stat = rec;
+        if (d->auto_log) {
+            if (prev == 0u && (rec == 1u || rec == 2u)) {
+                d->rec_edge_in++;
+                struct slate_snapshot s_in;
+                capture_live_telemetry(&s_in, d->roll, d->scene, d->take, d->slate_seq, 0u, 1u);
+                copy_snap_to_vol(&d->rec_in_snap, &s_in);
+            } else if ((prev == 1u || prev == 2u) && rec == 0u) {
+                d->rec_edge_out++;
+                u32 seq = d->slate_seq + 1u;
+                d->slate_seq = seq;
+                struct slate_snapshot s_out;
+                capture_live_telemetry(&s_out, d->roll, d->scene, d->take, seq, 0u, 1u);
+                /* Preserve TC-in if live TC reset to 0 on REC stop */
+                if ((s_out.tc_hh | s_out.tc_mm | s_out.tc_ss | s_out.tc_ff) == 0u) {
+                    struct slate_snapshot s_in;
+                    copy_vol_to_snap(&s_in, &d->rec_in_snap);
+                    s_out.tc_hh = s_in.tc_hh; s_out.tc_mm = s_in.tc_mm;
+                    s_out.tc_ss = s_in.tc_ss; s_out.tc_ff = s_in.tc_ff;
+                    s_out.tc_drop = s_in.tc_drop;
+                }
+                queue_sidecar_dump(d, &s_out);
+                d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+            }
+        }
+    }
+
+    u32 rem = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
+    if (rem == 0u) return 0u;
+    if (!dst_virt) return 1u;
+
+    struct slate_snapshot snap;
+    copy_vol_to_snap(&snap, &d->card_snap);
+    u32 flash = 0u;
+    if (d->card_flash_frames > 0u) {
+        flash = 1u;
+        d->card_flash_frames--;
+    }
+    u32 painted = sl_render_card_bitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap, flash);
+    if (rem > 0u) __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
+    if (painted) d->card_renders++;
+    return painted;
+}
+
+/* =========================================================================
+ * Sony Menu Leaf Callbacks (pinned @ +0x40 for peer leaf+0xa8 discovery!)
+ * Exact Sony appFw.so Ver. 2.01 ABI:
+ *   - avail()  : inhibit predicate (0 = enabled, 1 = greyed out)
+ *   - cond()   : visibility predicate (1 = visible)
+ *   - get()    : returns raw row value (row + 0x60 = 0..7)
+ *   - set(raw) : stages raw row value (0..7)
+ *   - commit(alias): commits alias (603..610), stores last raw, returns 1
+ * ========================================================================= */
+__attribute__((section(".text.1avail"), used))
+u32 slate_avail(void) {
+    ensure_labels();
+    return 0u; /* 0 = AVAILABLE / ENABLED (Sony inhibit convention!) */
+}
+
+u32 slate_cond(void) {
+    ensure_labels();
+    return 1u;
+}
+
+u32 slate_get(void) {
+    volatile struct slate_data *d = DATA();
+    ensure_labels();
+    d->gets++;
+    u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
+    if (st >= 1u && st <= SLATE_NROWS) return st - 1u;
+    u32 last = d->last;
+    return (last < SLATE_NROWS) ? last : 0u;
+}
+
+void slate_set(u32 raw_val) {
+    volatile struct slate_data *d = DATA();
+    ensure_labels();
+    if (raw_val < SLATE_NROWS) {
+        __atomic_store_n(&d->staged, raw_val + 1u, __ATOMIC_RELEASE);
+    }
+}
+
+u32 slate_commit(u32 alias) {
+    volatile struct slate_data *d = DATA();
+    ensure_labels();
+    u32 st = __atomic_exchange_n(&d->staged, 0u, __ATOMIC_ACQ_REL);
+    d->commits++;
+
+    u32 idx = 99u;
+    for (u32 i = 0u; i < SLATE_NROWS; i++) {
+        if (SLATE_ALIASES[i] == alias) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx >= SLATE_NROWS && st >= 1u && st <= SLATE_NROWS) {
+        idx = st - 1u;
+    }
+    if (idx >= SLATE_NROWS) return 0u;
+    d->last = idx;
+    execute_menu_row(d, idx);
+    return 1u;
+}

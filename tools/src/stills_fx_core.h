@@ -199,6 +199,11 @@ struct sfx_workspace {
     struct sfx_jpeg_enc    enc;
     struct sfx_grain_sheet grain;
 
+    /* Wave 24 Composable Per-Stock Grain overrides (0 = legacy mode behavior; 1..9 = explicit level!) */
+    sfx_u8                 grain_level;    /* 0=Off/legacy, 1..3=Fine, 4..6=Classic, 7..9=Pushed */
+    sfx_u8                 grain_halation; /* 0=Off, 1=800T warm-red highlight halation/chroma */
+    sfx_u8                 grain_pad[6];
+
     /* Unified 64-byte aligned scratch pool for grain synthesis & zero-alloc ST ring fallback */
     sfx_u8 st_pool[SFX_ST_POOL_BYTES] __attribute__((aligned(64)));
 };

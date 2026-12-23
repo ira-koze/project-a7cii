@@ -84,10 +84,13 @@ struct film_recipe_spec {
     u8   cl_val;       /* Creative Look (0x066b): 4=VV2, 5=FL, 6=IN, 7=SH, 17=FL2, 18=FL3 */
     u8   sfx_mode;     /* Stills FX target (0..6, Stills-only) */
     u8   xpan_mode;    /* XPAN Pano Crop target (0..2, Stills-only) */
+    u8   wb_mode_ov;   /* 0xFF=preserve user WB mode; 11=Color Temp (Tungsten 3200K for 800T!) */
+    u8   pad_spec;
+    u16  wb_kelvin;    /* 0=preserve; 2500..9900 K (3200K for CineStill 800T!) */
     s32  wb_ab;        /* WB Shift A-B (0x0fcb): [-7000..+7000], step 500 (+A / -B) */
     s32  wb_gm;        /* WB Shift G-M (0x0fce): [-7000..+7000], step 250 (+G / -M) */
-    u32  accent;       /* xpan_stills toast accent: 0=GOLD, 1=TEAL, 2=CYAN, 3=WARN */
-    char toast[32];    /* Unified 60 fps Cinema OSD toast banner */
+    u32  accent;       /* UXMB toast accent: 0=GOLD, 1=TEAL, 2=CYAN, 3=WARN, 4=SLATE */
+    char toast[36];    /* Unified 60 fps Cinema OSD toast banner */
 };
 
 #ifndef REC_INLINE_HOST_POOL
@@ -163,6 +166,14 @@ struct data {
     volatile u32 ipc_4006_calls;
     volatile u32 last_log_on;
 
+    /* Wave 24 CineStill 800T Tungsten 3200K WB Mode/Kelvin volatile snapshot & state (0 NVRAM!) */
+    u32          snap_kelvin;
+    u32          snap_kelvin_valid;
+    u32          snap_wb_mode_raw; /* Original WB mode even if Custom 13..15 */
+    u32          wb_overridden;    /* 1 while active recipe overrode WB mode/Kelvin (e.g. 800T 3200K) */
+    volatile u32 cur_wb_mode;
+    volatile u32 cur_kelvin;
+
     /* libObj mktext RecordPtr slots (2 x u64 per label) */
     u64 rec[2u * REC_NLABELS];
 };
@@ -233,11 +244,17 @@ _Static_assert(__builtin_offsetof(struct xpan_toast_view, watch_xpan_ok)     == 
 #define REC_WB_AB_STEP        500
 #define REC_WB_GM_STEP        250
 #define REC_WB_STD_MAX        11u
+#define REC_WB_MODE_CTEMP     11u
+#define REC_WB_MODE_KEEP      0xFFu
 #define REC_WB_SLOT_STRIDE    0x60UL
+#define REC_WB_KELVIN_MIN     2500u
+#define REC_WB_KELVIN_MAX     9900u
 
+#define REC_PROP_WB_MODE      0x0665u
 #define REC_PROP_CL           0x066bu
 #define REC_PROP_WB_AB        0x0fcbu
 #define REC_PROP_WB_GM        0x0fceu
+#define REC_PROP_WB_KELVIN    0x0fd1u
 
 #define REC_ACCENT_GOLD       UX_ACCENT_GOLD
 #define REC_ACCENT_TEAL       UX_ACCENT_TEAL
@@ -250,25 +267,25 @@ _Static_assert(__builtin_offsetof(struct xpan_toast_view, watch_xpan_ok)     == 
 /* Curated 10-row Film Recipe Matrix (Index 0 = Off/Restore; Indices 1..9 = Curated Recipes) */
 static const struct film_recipe_spec REC_TABLE[REC_NCHOICES] = {
     /* 0: Off (Restore) — values unused; restores exact pre-recipe volatile snapshot */
-    { 0u,  0u, 0u, 0u,     0,     0, UX_ACCENT_SLATE, "RECIPE * OFF (RESTORED)" },
+    { 0u,  0u, 0u, 0u, REC_WB_MODE_KEEP,  0u,    0u,     0,     0, UX_ACCENT_SLATE, "RECIPE * OFF (RESTORED)" },
     /* 1: Leica Chrome Street — Roll 1 Fuji Classic Chrome (VV2=4), A1.0 G0.5, 35mm Fine, 3:2 */
-    { 1u,  4u, 1u, 0u,  1000,   500, UX_ACCENT_GOLD,  "RECIPE * LEICA CHROME" },
+    { 1u,  4u, 1u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  1000,   500, UX_ACCENT_GOLD,  "RECIPE * LEICA CHROME" },
     /* 2: Kodak Portra 400 — Roll 2 Portra 400 (VV2=4), A1.5 M0.5, 35mm Fine, 3:2 */
-    { 2u,  4u, 1u, 0u,  1500,  -500, UX_ACCENT_GOLD,  "RECIPE * KODAK PORTRA 400" },
-    /* 3: CineStill 800T Night — Roll 2 CineStill 800T (FL3=18), B1.5 G0.5, 800T+Hal, 3:2 */
-    { 2u, 18u, 3u, 0u, -1500,   500, UX_ACCENT_GOLD,  "RECIPE * CINESTILL 800T" },
+    { 2u,  4u, 1u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  1500,  -500, UX_ACCENT_GOLD,  "RECIPE * KODAK PORTRA 400" },
+    /* 3: CineStill 800T Night — Roll 2 CineStill 800T (FL3=18), Color Temp 3200K + B1.5 G0.5, 800T+Hal, 3:2 */
+    { 2u, 18u, 3u, 0u, REC_WB_MODE_CTEMP, 0u, 3200u, -1500,   500, UX_ACCENT_GOLD,  "RECIPE * CINESTILL 800T 3200K" },
     /* 4: XPAN Classic Neg — Roll 1 Classic Neg (FL=5), A0.5 G0.75, 35mm Classic, 65:24 XPAN */
-    { 1u,  5u, 2u, 1u,   500,   750, UX_ACCENT_GOLD,  "RECIPE * XPAN CLASSIC NEG" },
+    { 1u,  5u, 2u, 1u, REC_WB_MODE_KEEP,  0u,    0u,   500,   750, UX_ACCENT_GOLD,  "RECIPE * XPAN CLASSIC NEG" },
     /* 5: Kodachrome 64 — Roll 2 Kodachrome 64 (FL2=17), A2.0 M0.25, 35mm Classic, 3:2 */
-    { 2u, 17u, 2u, 0u,  2000,  -250, UX_ACCENT_GOLD,  "RECIPE * KODACHROME 64" },
+    { 2u, 17u, 2u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  2000,  -250, UX_ACCENT_GOLD,  "RECIPE * KODACHROME 64" },
     /* 6: Velvia 50 Landscape — Roll 1 Velvia 50 (IN=6), A0.5 M0.5, Off crisp, 2.35:1 Scope */
-    { 1u,  6u, 0u, 2u,   500,  -500, UX_ACCENT_TEAL,  "RECIPE * VELVIA 50 SCOPE" },
+    { 1u,  6u, 0u, 2u, REC_WB_MODE_KEEP,  0u,    0u,   500,  -500, UX_ACCENT_TEAL,  "RECIPE * VELVIA 50 SCOPE" },
     /* 7: Aerocolor 2460 — Roll 2 Aerocolor 2460 (SH=7), A1.0 M0.75, 35mm Fine, 3:2 */
-    { 2u,  7u, 1u, 0u,  1000,  -750, UX_ACCENT_GOLD,  "RECIPE * AEROCOLOR 2460" },
+    { 2u,  7u, 1u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  1000,  -750, UX_ACCENT_GOLD,  "RECIPE * AEROCOLOR 2460" },
     /* 8: Ricoh Positive Street — Roll 1 Ricoh Positive (SH=7), A1.0 M0.25, 35mm Fine, 3:2 */
-    { 1u,  7u, 1u, 0u,  1000,  -250, UX_ACCENT_TEAL,  "RECIPE * RICOH POSITIVE" },
+    { 1u,  7u, 1u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  1000,  -250, UX_ACCENT_TEAL,  "RECIPE * RICOH POSITIVE" },
     /* 9: Kodak Gold 200 Summer — Roll 2 Kodak Gold 200 (FL=5), A2.0 G0.25, 35mm Classic, 3:2 */
-    { 2u,  5u, 2u, 0u,  2000,   250, UX_ACCENT_GOLD,  "RECIPE * KODAK GOLD 200" },
+    { 2u,  5u, 2u, 0u, REC_WB_MODE_KEEP,  0u,    0u,  2000,   250, UX_ACCENT_GOLD,  "RECIPE * KODAK GOLD 200" },
 };
 
 static const u32 PEER_FR_ALIASES[3]   = { 1534u, 1535u, 1536u };
@@ -320,8 +337,8 @@ extern int  host_peer_xpan_get(u32 *out_xpan, u32 *out_ok_cnt);
 extern u32  host_peer_xpan_commit(u32 alias);
 extern int  host_cl_read(u32 *out_cl, u32 *out_inh);
 extern int  host_cl_write_ram(u32 cl_val, u32 log_on);
-extern int  host_wb_read(u32 *out_mode, s32 *out_ab, s32 *out_gm);
-extern int  host_wb_write_ram(u32 wb_mode, s32 ab_val, s32 gm_val);
+extern int  host_wb_read(u32 *out_mode, s32 *out_ab, s32 *out_gm, u32 *out_kelvin);
+extern int  host_wb_write_ram(u32 wb_mode, s32 ab_val, s32 gm_val, u32 kelvin_val, int set_mode_kelvin);
 extern u32  host_log_on(u32 sm);
 extern int  host_push_recipe_toast(const char *msg, u32 accent, u32 dur_ms,
                                    u32 xpan_mode, u32 xpan_ok, u32 film_ok, u32 cl_val, u32 sfx_commits);
@@ -483,14 +500,17 @@ __attribute__((noinline)) static int hw_ipc_402f(u32 cl_val, u32 base_look) {
 }
 
 /* Direct synchronous Cetus IPC PID 0x4006 (appFw 0x34cce88 -> cpapp 0x00354910 -> *(0x0165a720 + 0x934..0x942)).
- * Pushes live WB Shift A-B & G-M directly to cpapp ISP in BOTH Video AND Stills with ZERO NVRAM writes! */
-__attribute__((noinline)) static int hw_ipc_4006(u32 wb_mode, s32 ab_val, s32 gm_val) {
+ * Pushes live WB Mode + Kelvin (e.g. Color Temp 11 @ 3200K for CineStill 800T) + Shift A-B/G-M directly
+ * to cpapp ISP in BOTH Video AND Stills with ZERO NVRAM writes! */
+__attribute__((noinline)) static int hw_ipc_4006(u32 wb_mode, s32 ab_val, s32 gm_val, u32 kelvin_opt) {
     if (!cetus_runtime_ready() || wb_mode > REC_WB_STD_MAX) return 0;
     if (!prologue_ok(H.base, APPFW_PID_4006, G_PID_4006, 8u)) return 0;
     u32 kelvin = 5500u;
-    if (prologue_ok(H.base, APPFW_WB_KELVIN_FN, G_WB_KELVIN_FN, 5u)) {
+    if (kelvin_opt >= REC_WB_KELVIN_MIN && kelvin_opt <= REC_WB_KELVIN_MAX) {
+        kelvin = kelvin_opt;
+    } else if (prologue_ok(H.base, APPFW_WB_KELVIN_FN, G_WB_KELVIN_FN, 5u)) {
         u32 k = __atomic_load_n((const volatile u32 *)(H.base + APPFW_WB_KELVIN_OFF), __ATOMIC_ACQUIRE);
-        if (k >= 2500u && k <= 9900u) kelvin = k;
+        if (k >= REC_WB_KELVIN_MIN && k <= REC_WB_KELVIN_MAX) kelvin = k;
     }
     u32 awb_prio = 0u;
     if (prologue_ok(H.base, APPFW_WB_AWBPRIO_FN, G_WB_AWBPRIO_FN, 5u)) {
@@ -551,14 +571,19 @@ static int wb_prologues_ok(void) {
            prologue_ok(H.base, APPFW_WB_GM0_FN,  G_WB_GM0_FN,  5u);
 }
 
-static int wb_read_ram(u32 *out_mode, s32 *out_ab, s32 *out_gm) {
+static int wb_read_ram(u32 *out_mode, s32 *out_ab, s32 *out_gm, u32 *out_kelvin) {
     *out_mode = 0xFFu;
     *out_ab = 0;
     *out_gm = 0;
+    *out_kelvin = 5500u;
     if (!wb_prologues_ok()) return 0;
     u32 wb_mode = __atomic_load_n((const volatile u32 *)(H.base + APPFW_WB_MODE_OFF), __ATOMIC_ACQUIRE);
     *out_mode = wb_mode;
-    if (wb_mode > REC_WB_STD_MAX) return 0; /* Preserve Custom WB 13..15 & unused 12 untouched */
+    if (prologue_ok(H.base, APPFW_WB_KELVIN_FN, G_WB_KELVIN_FN, 5u)) {
+        u32 k = __atomic_load_n((const volatile u32 *)(H.base + APPFW_WB_KELVIN_OFF), __ATOMIC_ACQUIRE);
+        if (k >= REC_WB_KELVIN_MIN && k <= REC_WB_KELVIN_MAX) *out_kelvin = k;
+    }
+    if (wb_mode > REC_WB_STD_MAX) return 0; /* Preserve Custom WB 13..15 & unused 12 unless recipe overrides */
     u64 ab_slot = H.base + APPFW_WB_PER_AB_OFF + (u64)wb_mode * REC_WB_SLOT_STRIDE;
     u64 gm_slot = H.base + APPFW_WB_PER_GM_OFF + (u64)wb_mode * REC_WB_SLOT_STRIDE;
     *out_ab = (s32)__atomic_load_n((const volatile u32 *)ab_slot, __ATOMIC_ACQUIRE);
@@ -566,10 +591,56 @@ static int wb_read_ram(u32 *out_mode, s32 *out_ab, s32 *out_gm) {
     return 1;
 }
 
-__attribute__((noinline)) static int wb_write_ram(u32 wb_mode, s32 ab_in, s32 gm_in) {
-    if (!wb_prologues_ok() || wb_mode > REC_WB_STD_MAX) return 0;
+__attribute__((noinline)) static int wb_write_ram(u32 wb_mode, s32 ab_in, s32 gm_in, u32 kelvin_in, int set_mode_kelvin) {
+    if (!wb_prologues_ok()) return 0;
+    if (wb_mode > REC_WB_STD_MAX) {
+        /* Restoring a snapshotted Custom WB 13..15 mode pointer (when returning from 800T 3200K) */
+        if (set_mode_kelvin && wb_mode >= 13u && wb_mode <= 15u) {
+            u64 mode_va = H.base + APPFW_WB_MODE_OFF;
+            u32 cur_m = __atomic_load_n((const volatile u32 *)mode_va, __ATOMIC_ACQUIRE);
+            volatile u32 *sh_m = safe_shadow_ptr(mode_va, cur_m);
+            if (sh_m) __atomic_store_n(sh_m, wb_mode, __ATOMIC_RELEASE);
+            __atomic_store_n((volatile u32 *)mode_va, wb_mode, __ATOMIC_RELEASE);
+            if (kelvin_in >= REC_WB_KELVIN_MIN && kelvin_in <= REC_WB_KELVIN_MAX &&
+                prologue_ok(H.base, APPFW_WB_KELVIN_FN, G_WB_KELVIN_FN, 5u)) {
+                u64 k_va = H.base + APPFW_WB_KELVIN_OFF;
+                u32 cur_k = __atomic_load_n((const volatile u32 *)k_va, __ATOMIC_ACQUIRE);
+                volatile u32 *sh_k = safe_shadow_ptr(k_va, cur_k);
+                if (sh_k) __atomic_store_n(sh_k, kelvin_in, __ATOMIC_RELEASE);
+                __atomic_store_n((volatile u32 *)k_va, kelvin_in, __ATOMIC_RELEASE);
+            }
+            DMB_ISH();
+            if (prop_notify_ready()) {
+                FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_MODE);
+                FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_KELVIN);
+                FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_MODE);
+                FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_KELVIN);
+            }
+            return 1;
+        }
+        return 0;
+    }
+
     s32 ab_val = clamp_wb_step(ab_in, REC_WB_AB_STEP);
     s32 gm_val = clamp_wb_step(gm_in, REC_WB_GM_STEP);
+
+    /* 0. Optional WB Mode (0x0665) & Color Temp Kelvin (0x0fd1) update (CineStill 800T 3200K / restore!) */
+    if (set_mode_kelvin) {
+        u64 mode_va = H.base + APPFW_WB_MODE_OFF;
+        u32 cur_m = __atomic_load_n((const volatile u32 *)mode_va, __ATOMIC_ACQUIRE);
+        volatile u32 *sh_m = safe_shadow_ptr(mode_va, cur_m);
+        if (sh_m) __atomic_store_n(sh_m, wb_mode, __ATOMIC_RELEASE);
+        __atomic_store_n((volatile u32 *)mode_va, wb_mode, __ATOMIC_RELEASE);
+
+        if (kelvin_in >= REC_WB_KELVIN_MIN && kelvin_in <= REC_WB_KELVIN_MAX &&
+            prologue_ok(H.base, APPFW_WB_KELVIN_FN, G_WB_KELVIN_FN, 5u)) {
+            u64 k_va = H.base + APPFW_WB_KELVIN_OFF;
+            u32 cur_k = __atomic_load_n((const volatile u32 *)k_va, __ATOMIC_ACQUIRE);
+            volatile u32 *sh_k = safe_shadow_ptr(k_va, cur_k);
+            if (sh_k) __atomic_store_n(sh_k, kelvin_in, __ATOMIC_RELEASE);
+            __atomic_store_n((volatile u32 *)k_va, kelvin_in, __ATOMIC_RELEASE);
+        }
+    }
 
     u64 per_ab = H.base + APPFW_WB_PER_AB_OFF + (u64)wb_mode * REC_WB_SLOT_STRIDE;
     u64 per_gm = H.base + APPFW_WB_PER_GM_OFF + (u64)wb_mode * REC_WB_SLOT_STRIDE;
@@ -602,13 +673,21 @@ __attribute__((noinline)) static int wb_write_ram(u32 wb_mode, s32 ab_in, s32 gm
     }
 
     DMB_ISH();
-    /* Push live WB Shift immediately to cpapp ISP via synchronous Cetus PID 0x4006 (0 NVRAM writes!) */
+    /* Push live WB Mode + Kelvin + Shift immediately to cpapp ISP via synchronous Cetus PID 0x4006 (0 NVRAM writes!) */
     if (live_mode == wb_mode) {
-        (void)hw_ipc_4006(wb_mode, ab_val, gm_val);
+        (void)hw_ipc_4006(wb_mode, ab_val, gm_val, set_mode_kelvin ? kelvin_in : 0u);
     }
     if (prop_notify_ready()) {
+        if (set_mode_kelvin) {
+            FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_MODE);
+            FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_KELVIN);
+        }
         FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_AB);
         FN(prop_notify_t, APPFW_PROP_NOTIFY1)(REC_PROP_WB_GM);
+        if (set_mode_kelvin) {
+            FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_MODE);
+            FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_KELVIN);
+        }
         FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_AB);
         FN(prop_notify_t, APPFW_PROP_NOTIFY2)(REC_PROP_WB_GM);
     }
@@ -765,9 +844,9 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
     int has_cl = cl_read_ram(&cur_cl, &cl_inh) && (cl_inh == 0u);
     if (has_cl) peer_mask |= 8u;
 
-    u32 wb_mode = 0xFFu;
+    u32 wb_mode = 0xFFu, cur_kelvin = 5500u;
     s32 cur_ab = 0, cur_gm = 0;
-    int has_wb = wb_read_ram(&wb_mode, &cur_ab, &cur_gm);
+    int has_wb = wb_read_ram(&wb_mode, &cur_ab, &cur_gm, &cur_kelvin);
     if (has_wb) peer_mask |= 16u;
 #else
     u32 cur_roll = 0u, fr_ok_cnt = 0u;
@@ -786,9 +865,9 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
     int has_cl = host_cl_read(&cur_cl, &cl_inh) && (cl_inh == 0u);
     if (has_cl) peer_mask |= 8u;
 
-    u32 wb_mode = 0xFFu;
+    u32 wb_mode = 0xFFu, cur_kelvin = 5500u;
     s32 cur_ab = 0, cur_gm = 0;
-    int has_wb = host_wb_read(&wb_mode, &cur_ab, &cur_gm);
+    int has_wb = host_wb_read(&wb_mode, &cur_ab, &cur_gm, &cur_kelvin);
     if (has_wb) peer_mask |= 16u;
 #endif
 
@@ -796,19 +875,23 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
 
     /* Snapshot original user state ONLY on first activation (Off -> Recipe) */
     if (target != 0u && d->active_recipe == 0u && d->snap_valid == 0u) {
-        d->snap_roll_valid = has_fr ? 1u : 0u;
-        d->snap_roll       = (cur_roll <= 2u) ? cur_roll : 0u;
-        d->snap_cl_valid   = has_cl ? 1u : 0u;
-        d->snap_cl         = cur_cl;
-        d->snap_wb_valid   = has_wb ? 1u : 0u;
-        d->snap_wb_mode    = wb_mode;
-        d->snap_ab         = cur_ab;
-        d->snap_gm         = cur_gm;
-        d->snap_sfx_valid  = has_sfx ? 1u : 0u;
-        d->snap_sfx        = (cur_sfx <= 6u) ? cur_sfx : 0u;
-        d->snap_xpan_valid = has_xpan ? 1u : 0u;
-        d->snap_xpan       = (cur_xpan <= 2u) ? cur_xpan : 0u;
-        d->snap_valid      = 1u;
+        d->snap_roll_valid   = has_fr ? 1u : 0u;
+        d->snap_roll         = (cur_roll <= 2u) ? cur_roll : 0u;
+        d->snap_cl_valid     = has_cl ? 1u : 0u;
+        d->snap_cl           = cur_cl;
+        d->snap_wb_valid     = has_wb ? 1u : 0u;
+        d->snap_wb_mode      = wb_mode;
+        d->snap_wb_mode_raw  = wb_mode;
+        d->snap_kelvin       = cur_kelvin;
+        d->snap_kelvin_valid = (wb_mode != 0xFFu) ? 1u : 0u;
+        d->snap_ab           = cur_ab;
+        d->snap_gm           = cur_gm;
+        d->wb_overridden     = 0u;
+        d->snap_sfx_valid    = has_sfx ? 1u : 0u;
+        d->snap_sfx          = (cur_sfx <= 6u) ? cur_sfx : 0u;
+        d->snap_xpan_valid   = has_xpan ? 1u : 0u;
+        d->snap_xpan         = (cur_xpan <= 2u) ? cur_xpan : 0u;
+        d->snap_valid        = 1u;
     }
 
     /* Idempotent no-op if Off selected when already Off & no snapshot to restore */
@@ -819,19 +902,32 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
 
     u32 want_roll = 0u, want_cl = 0u, want_sfx = 0u, want_xpan = 0u;
     u32 want_wb_mode = wb_mode;
+    u32 want_kelvin  = cur_kelvin;
+    int want_set_mk  = 0;
     s32 want_ab = 0, want_gm = 0;
     int do_roll = 0, do_cl = 0, do_wb = 0, do_sfx = 0, do_xpan = 0;
 
     if (target == 0u) {
-        /* 0: Off (Restore exact pre-recipe volatile snapshot) */
+        /* 0: Off (Restore exact pre-recipe volatile snapshot including WB Mode & Kelvin!) */
         do_roll      = (has_fr && d->snap_roll_valid != 0u);
         want_roll    = d->snap_roll;
         do_cl        = (has_cl && d->snap_cl_valid != 0u);
         want_cl      = d->snap_cl;
-        do_wb        = (d->snap_wb_valid != 0u && d->snap_wb_mode <= REC_WB_STD_MAX);
-        want_wb_mode = d->snap_wb_mode;
-        want_ab      = d->snap_ab;
-        want_gm      = d->snap_gm;
+        if (d->wb_overridden != 0u && d->snap_kelvin_valid != 0u) {
+            do_wb        = 1;
+            want_wb_mode = d->snap_wb_mode_raw;
+            want_kelvin  = d->snap_kelvin;
+            want_set_mk  = 1;
+            want_ab      = d->snap_ab;
+            want_gm      = d->snap_gm;
+        } else {
+            do_wb        = (d->snap_wb_valid != 0u && d->snap_wb_mode <= REC_WB_STD_MAX);
+            want_wb_mode = d->snap_wb_mode;
+            want_kelvin  = d->snap_kelvin;
+            want_set_mk  = 0;
+            want_ab      = d->snap_ab;
+            want_gm      = d->snap_gm;
+        }
         do_sfx       = (sm == 2u && has_sfx && d->snap_sfx_valid != 0u);
         want_sfx     = d->snap_sfx;
         do_xpan      = (sm == 2u && has_xpan && d->snap_xpan_valid != 0u);
@@ -842,10 +938,30 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
         want_roll    = sp->roll;
         do_cl        = has_cl;
         want_cl      = sp->cl_val;
-        do_wb        = has_wb;
-        want_wb_mode = wb_mode;
-        want_ab      = sp->wb_ab;
-        want_gm      = sp->wb_gm;
+        if (sp->wb_mode_ov != REC_WB_MODE_KEEP && wb_mode != 0xFFu) {
+            /* Recipe explicitly overrides WB Mode & Kelvin (e.g. CineStill 800T -> Color Temp 11 @ 3200K!) */
+            do_wb        = 1;
+            want_wb_mode = sp->wb_mode_ov;
+            want_kelvin  = sp->wb_kelvin;
+            want_set_mk  = 1;
+            want_ab      = sp->wb_ab;
+            want_gm      = sp->wb_gm;
+        } else if (d->wb_overridden != 0u && d->snap_kelvin_valid != 0u) {
+            /* Switching out of an override recipe (e.g. 800T 3200K -> Portra 400): restore user's WB Mode & Kelvin first! */
+            do_wb        = (d->snap_wb_mode_raw <= REC_WB_STD_MAX) ? 1 : 1;
+            want_wb_mode = d->snap_wb_mode_raw;
+            want_kelvin  = d->snap_kelvin;
+            want_set_mk  = 1;
+            want_ab      = sp->wb_ab;
+            want_gm      = sp->wb_gm;
+        } else {
+            do_wb        = has_wb;
+            want_wb_mode = wb_mode;
+            want_kelvin  = cur_kelvin;
+            want_set_mk  = 0;
+            want_ab      = sp->wb_ab;
+            want_gm      = sp->wb_gm;
+        }
         do_sfx       = (sm == 2u && has_sfx);
         want_sfx     = sp->sfx_mode;
         do_xpan      = (sm == 2u && has_xpan);
@@ -884,21 +1000,27 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
 #endif
     }
 
-    /* Step 3: White Balance Shift (0x0fcb / 0x0fce, pure volatile RAM, ZERO NVRAM!) */
+    /* Step 3: White Balance Mode/Kelvin (0x0665 / 0x0fd1) & Shift (0x0fcb / 0x0fce), pure volatile RAM, ZERO NVRAM! */
     if (do_wb) {
         s32 q_ab = clamp_wb_step(want_ab, REC_WB_AB_STEP);
         s32 q_gm = clamp_wb_step(want_gm, REC_WB_GM_STEP);
 #ifndef HOST_TEST
-        if (wb_write_ram(want_wb_mode, q_ab, q_gm)) {
-            d->cur_ab = q_ab;
-            d->cur_gm = q_gm;
+        if (wb_write_ram(want_wb_mode, q_ab, q_gm, want_kelvin, want_set_mk)) {
+            d->cur_ab      = q_ab;
+            d->cur_gm      = q_gm;
+            d->cur_wb_mode = want_wb_mode;
+            d->cur_kelvin  = want_kelvin;
+            d->wb_overridden = (target != 0u && REC_TABLE[target].wb_mode_ov != REC_WB_MODE_KEEP) ? 1u : 0u;
         } else {
             d->wb_skipped++;
         }
 #else
-        if (host_wb_write_ram(want_wb_mode, q_ab, q_gm)) {
-            d->cur_ab = q_ab;
-            d->cur_gm = q_gm;
+        if (host_wb_write_ram(want_wb_mode, q_ab, q_gm, want_kelvin, want_set_mk)) {
+            d->cur_ab      = q_ab;
+            d->cur_gm      = q_gm;
+            d->cur_wb_mode = want_wb_mode;
+            d->cur_kelvin  = want_kelvin;
+            d->wb_overridden = (target != 0u && REC_TABLE[target].wb_mode_ov != REC_WB_MODE_KEEP) ? 1u : 0u;
         } else {
             d->wb_skipped++;
         }

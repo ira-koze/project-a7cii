@@ -67,11 +67,13 @@ static u32 g_cl = 0u, g_cl_inh = 0u;
 static u32 g_log_movie = 0u, g_log_still = 0u;
 static u32 g_cl_ipc_pushes = 0u;
 static u32 g_wb_mode = 0u;
+static u32 g_wb_kelvin = 5500u;
 static s32 g_wb_per_ab[16];
 static s32 g_wb_per_gm[16];
 static s32 g_wb_act_ab = 0;
 static s32 g_wb_act_gm = 0;
 static u32 g_wb_writes = 0u;
+static u32 g_wb_mk_writes = 0u;
 
 static char g_last_toast[64];
 static u32  g_last_toast_accent = 0u;
@@ -102,11 +104,13 @@ static void reset_env(void) {
     g_log_movie = 0u; g_log_still = 0u;
     g_cl_ipc_pushes = 0u;
     g_wb_mode = 0u;
+    g_wb_kelvin = 5500u;
     memset(g_wb_per_ab, 0, sizeof(g_wb_per_ab));
     memset(g_wb_per_gm, 0, sizeof(g_wb_per_gm));
     g_wb_act_ab = 0;
     g_wb_act_gm = 0;
     g_wb_writes = 0u;
+    g_wb_mk_writes = 0u;
     g_last_toast[0] = '\0';
     g_last_toast_accent = 0u;
     g_last_toast_dur = 0u;
@@ -206,19 +210,34 @@ int host_cl_write_ram(u32 cl_val, u32 log_on) {
     return 1;
 }
 
-int host_wb_read(u32 *out_mode, s32 *out_ab, s32 *out_gm) {
+int host_wb_read(u32 *out_mode, s32 *out_ab, s32 *out_gm, u32 *out_kelvin) {
     *out_mode = g_wb_mode;
+    *out_kelvin = g_wb_kelvin;
     if (g_wb_mode > REC_WB_STD_MAX) return 0;
     *out_ab = g_wb_per_ab[g_wb_mode];
     *out_gm = g_wb_per_gm[g_wb_mode];
     return 1;
 }
 
-int host_wb_write_ram(u32 wb_mode, s32 ab_val, s32 gm_val) {
-    assert(wb_mode <= REC_WB_STD_MAX);
+int host_wb_write_ram(u32 wb_mode, s32 ab_val, s32 gm_val, u32 kelvin_val, int set_mode_kelvin) {
+    g_seq_wb = ++g_seq;
+    if (wb_mode > REC_WB_STD_MAX) {
+        if (set_mode_kelvin && wb_mode >= 13u && wb_mode <= 15u) {
+            g_wb_mode = wb_mode;
+            if (kelvin_val >= REC_WB_KELVIN_MIN && kelvin_val <= REC_WB_KELVIN_MAX) g_wb_kelvin = kelvin_val;
+            g_wb_writes++;
+            g_wb_mk_writes++;
+            return 1;
+        }
+        return 0;
+    }
     assert(ab_val >= REC_WB_MIN && ab_val <= REC_WB_MAX && (ab_val % REC_WB_AB_STEP) == 0);
     assert(gm_val >= REC_WB_MIN && gm_val <= REC_WB_MAX && (gm_val % REC_WB_GM_STEP) == 0);
-    g_seq_wb = ++g_seq;
+    if (set_mode_kelvin) {
+        g_wb_mode = wb_mode;
+        if (kelvin_val >= REC_WB_KELVIN_MIN && kelvin_val <= REC_WB_KELVIN_MAX) g_wb_kelvin = kelvin_val;
+        g_wb_mk_writes++;
+    }
     g_wb_per_ab[wb_mode] = ab_val;
     g_wb_per_gm[wb_mode] = gm_val;
     if (wb_mode == g_wb_mode) {
@@ -288,8 +307,17 @@ static void test_all_recipes_and_ordering(void) {
         assert(rec_get() == i);
         assert(g_roll == REC_TABLE[i].roll);
         assert(g_cl == REC_TABLE[i].cl_val);
-        assert(g_wb_per_ab[1] == REC_TABLE[i].wb_ab);
-        assert(g_wb_per_gm[1] == REC_TABLE[i].wb_gm);
+        if (REC_TABLE[i].wb_mode_ov != REC_WB_MODE_KEEP) {
+            assert(g_wb_mode == REC_TABLE[i].wb_mode_ov);
+            assert(g_wb_kelvin == REC_TABLE[i].wb_kelvin);
+            assert(g_wb_per_ab[REC_TABLE[i].wb_mode_ov] == REC_TABLE[i].wb_ab);
+            assert(g_wb_per_gm[REC_TABLE[i].wb_mode_ov] == REC_TABLE[i].wb_gm);
+        } else {
+            assert(g_wb_mode == 1u);
+            assert(g_wb_kelvin == 5500u);
+            assert(g_wb_per_ab[1] == REC_TABLE[i].wb_ab);
+            assert(g_wb_per_gm[1] == REC_TABLE[i].wb_gm);
+        }
         assert(g_sfx == REC_TABLE[i].sfx_mode);
         assert(g_xpan == REC_TABLE[i].xpan_mode);
         assert(strcmp(g_last_toast, REC_TABLE[i].toast) == 0);
@@ -354,7 +382,8 @@ static void test_missing_peer_resilience(void) {
     assert(g_host_data.err == REC_ERR_OK);
     assert(g_host_data.peer_mask == (1u | 8u | 16u));
     assert(g_roll == 2u && g_cl == 18u);
-    assert(g_wb_per_ab[0] == -1500 && g_wb_per_gm[0] == 500);
+    assert(g_wb_mode == 11u && g_wb_kelvin == 3200u);
+    assert(g_wb_per_ab[11] == -1500 && g_wb_per_gm[11] == 500);
     assert(g_toast_count == 0u);
 
     /* Case B: ALL 3 peer modules absent (--no-film-rolls --no-stills-fx --no-xpan) */
@@ -422,13 +451,14 @@ static void test_guards_inhibit_custom_wb_and_clamping(void) {
     assert(g_last_toast_accent == REC_ACCENT_WARN && g_last_toast_dur == REC_TOAST_WARN_MS);
     assert(strcmp(g_last_toast, "TURN LOG OFF FOR FILM LOOKS") == 0);
 
-    /* 3c. Turn Log OFF in Movie -> same-roll recipe switch pushes live CL IPC + WB IPC + recipe banner! */
+    /* 3c. Turn Log OFF in Movie -> CineStill 800T pushes live CL IPC + 3200K Tungsten WB IPC + updated toast! */
     g_log_movie = 0u;
     assert(rec_commit(3247u) == 1u); /* CineStill 800T (same Roll 2!) */
     assert(g_host_data.last_log_on == 0u);
     assert(g_cl == 18u && g_cl_ipc_pushes == 1u);
-    assert(g_wb_per_ab[0] == -1500 && g_wb_per_gm[0] == 500);
-    assert(strcmp(g_last_toast, "RECIPE * CINESTILL 800T") == 0);
+    assert(g_wb_mode == 11u && g_wb_kelvin == 3200u);
+    assert(g_wb_per_ab[11] == -1500 && g_wb_per_gm[11] == 500);
+    assert(strcmp(g_last_toast, "RECIPE * CINESTILL 800T 3200K") == 0);
 
     /* 4. WB clamping & step quantization helper */
     assert(clamp_wb_step(9999, 500) == 7000);
@@ -531,12 +561,58 @@ static void test_w23_p1_and_uxmb_toasts(void) {
     free(sim_appfw);
 }
 
+static void test_w24_cinestill_800t_3200k_wb(void) {
+    /* 1. Start in Auto WB (0) @ 5600K -> CineStill 800T sets Color Temp (11) @ 3200K -> Off restores Auto WB @ 5600K! */
+    reset_env();
+    g_uxmb_enabled = 1;
+    g_wb_mode = 0u;
+    g_wb_kelvin = 5600u;
+    g_wb_per_ab[0] = 500;
+    g_wb_per_gm[0] = -250;
+    g_wb_act_ab = 500;
+    g_wb_act_gm = -250;
+
+    assert(rec_commit(3247u) == 1u); /* CineStill 800T */
+    assert(g_wb_mode == 11u && g_wb_kelvin == 3200u);
+    assert(g_wb_per_ab[11] == -1500 && g_wb_per_gm[11] == 500);
+    assert(g_wb_act_ab == -1500 && g_wb_act_gm == 500);
+    assert(g_host_data.cur_wb_mode == 11u && g_host_data.cur_kelvin == 3200u);
+    assert(g_host_data.wb_overridden == 1u);
+    const struct ux_toast_slot *s = find_latest_ux_slot(&g_ux_bus);
+    assert(s != NULL && strcmp(s->text, "RECIPE * CINESTILL 800T 3200K") == 0);
+
+    /* Direct switch 800T (11, 3200K) -> Kodak Portra 400 (preserve WB mode!) restores AWB (0) @ 5600K + Portra shift! */
+    assert(rec_commit(3246u) == 1u);
+    assert(g_wb_mode == 0u && g_wb_kelvin == 5600u);
+    assert(g_wb_per_ab[0] == 1500 && g_wb_per_gm[0] == -500);
+    assert(g_host_data.wb_overridden == 0u);
+
+    /* Back to 800T (11, 3200K), then Off (Restore) -> restores exact AWB (0) @ 5600K + original A0.5 M0.25! */
+    assert(rec_commit(3247u) == 1u);
+    assert(g_wb_mode == 11u && g_wb_kelvin == 3200u);
+    assert(rec_commit(3244u) == 1u);
+    assert(g_wb_mode == 0u && g_wb_kelvin == 5600u);
+    assert(g_wb_per_ab[0] == 500 && g_wb_per_gm[0] == -250);
+    assert(g_wb_act_ab == 500 && g_wb_act_gm == -250);
+    assert(g_host_data.snap_valid == 0u && g_host_data.wb_overridden == 0u);
+
+    /* 2. Start in Custom WB (13) @ 6100K -> CineStill 800T overrides to 11 @ 3200K -> Off restores Custom WB (13) @ 6100K! */
+    reset_env();
+    g_wb_mode = 13u;
+    g_wb_kelvin = 6100u;
+    assert(rec_commit(3247u) == 1u);
+    assert(g_wb_mode == 11u && g_wb_kelvin == 3200u);
+    assert(rec_commit(3244u) == 1u);
+    assert(g_wb_mode == 13u && g_wb_kelvin == 6100u);
+}
+
 int main(void) {
     test_all_recipes_and_ordering();
     test_movie_graceful_degradation();
     test_missing_peer_resilience();
     test_guards_inhibit_custom_wb_and_clamping();
     test_w23_p1_and_uxmb_toasts();
-    printf("PASS: test_film_recipes_v1 (%u/%u assertions: all 10 recipes, W23-P1 4-word CL guard, UXMB v1 bus, ordering, snapshot/restore, Movie degradation, missing peers, WB clamp, guards = 100%%)\n", g_checks, g_checks);
+    test_w24_cinestill_800t_3200k_wb();
+    printf("PASS: test_film_recipes_v1 (%u/%u assertions: all 10 recipes, CineStill 800T 3200K Tungsten WB auto-set/restore, W23-P1 4-word CL guard, UXMB v1 bus = 100%%)\n", g_checks, g_checks);
     return 0;
 }

@@ -1,0 +1,544 @@
+/*
+ * stills_fx_loader.c — Lean Freestanding Level 36/37/38 Loader for `stills_fx_c2_v1`
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01), AArch64 im.elf (euid 0)
+ *
+ * Implements the exact CT6 readcheck.c Level 36/37/38 wire contract + full support for:
+ *   - pb_s0    (seg0 RX/.rodata guards, Custom Key slot/mask/count, 56B cave, RecordStill callsite)
+ *   - pb_ds    (PT_GNU_RELRO data guards, option rows, kind=2 runtime labels, leaf activation)
+ *   - pb_ptr   (PT_GNU_RELRO R_AARCH64_RELATIVE pointers -> live PIC block)
+ *   - pb_trees (std::map RB-tree option->grp 0x7602f70 & Custom Key event->grp 0x7603030)
+ *   - pb_block (anonymous RX code + RW data page written via /proc/self/mem, icache-coherent)
+ *
+ * Why dedicated loader:
+ *   Wave 24 stills_fx_c2_v1 packs the full 33 MP NEON JPEG engine + Double Exposure +
+ *   Live Composite + Gallery Frame + Composable Per-Stock Grain 0..9 + Side-by-Side Clean Copy
+ *   into a 51.4 KB PIC block. Replacing generic readcheck.c (~15.6 KB overhead) with this
+ *   lean ~7.5 KB loader keeps Level 37 comfortably under the 65,520 B aj_cmd_set_file2 ceiling
+ *   with >4 KB of headroom while preserving 100% of readcheck.c's preflight, readback, and
+ *   reverse-order rollback invariants.
+ *
+ * Hard Invariants:
+ *   - ZERO pwrite64 (0x44) syscalls compiled into Level 36 (strict read-only check!)
+ *   - ZERO NVRAM writes, ZERO ARMv8.1 LSE instructions, DT_SONAME=libJit.so, <= 65,520 B.
+ *   - Exact CT6 wire header (`readcheck 1 level N\neuid 0\n`) and completion sentinel
+ *     (`== done, bytes written before this line: <exact_offset>\n`).
+ */
+
+#ifndef LEVEL
+#error "LEVEL must be 36 (check), 37 (apply), or 38 (put back)"
+#endif
+#if LEVEL < 36 || LEVEL > 38
+#error "LEVEL must be 36, 37, or 38"
+#endif
+#ifndef PB_H
+#error "define -DPB_H pointing to expected_pb_stills_fx_c2_v1.h"
+#endif
+
+typedef unsigned char      u8;
+typedef unsigned short     u16;
+typedef unsigned int       u32;
+typedef unsigned long long u64;
+typedef long long          i64;
+
+struct pb_site  { u32 off; u8 len, kind; u8 stock[16], changed[16]; };
+struct pb_ptr   { u32 va, foff, old_target, new_off; };
+struct pb_treev { u32 va; int key, old, new; };
+
+#include PB_H
+
+#ifndef PB_MAX
+#define PB_MAX 64
+#endif
+#ifndef PB_DATA_WORDS
+#define PB_DATA_WORDS 24
+#endif
+
+_Static_assert(PB_N_S0 >= 1 && PB_N_S0 <= PB_MAX &&
+               PB_N_DS <= PB_MAX && PB_N_PTR <= PB_MAX && PB_N_TREE <= PB_MAX,
+               "pb table sizes");
+
+#define RESULT_PATH "/tmp_wbshd/readcheck_result.txt"
+#define AT_FDCWD_   (-100)
+#define F_RDONLY    0
+#define F_RDWR      2
+#define F_NEW       (1 | 0x40 | 0x80) /* O_WRONLY | O_CREAT | O_EXCL */
+
+#define NR_openat   56
+#define NR_close    57
+#define NR_read     63
+#define NR_write    64
+#define NR_pread64  67
+#define NR_pwrite64 68
+#define NR_geteuid  175
+#define NR_munmap   215
+#define NR_mmap     222
+
+#if LEVEL == 36
+#define PB_VERB   "check (read-only)"
+#define LEVEL_STR "36"
+#elif LEVEL == 37
+#define PB_VERB   "apply"
+#define LEVEL_STR "37"
+#else
+#define PB_VERB   "put back"
+#define LEVEL_STR "38"
+#endif
+
+enum { PB_STOCK = 0, PB_TARGET = 1, PB_OTHER = 2, PB_UNREAD = 3 };
+
+static inline i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+    register i64 x8 __asm__("x8") = nr;
+    register i64 x0 __asm__("x0") = a0;
+    register i64 x1 __asm__("x1") = a1;
+    register i64 x2 __asm__("x2") = a2;
+    register i64 x3 __asm__("x3") = a3;
+    register i64 x4 __asm__("x4") = a4;
+    register i64 x5 __asm__("x5") = a5;
+    __asm__ volatile("svc #0"
+                     : "+r"(x0)
+                     : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+                     : "memory", "cc");
+    return x0;
+}
+
+static i64 sys_open(const char *p, int fl, int m) { return sc(NR_openat, AT_FDCWD_, (i64)p, fl, m, 0, 0); }
+static i64 sys_close(int fd)                      { return sc(NR_close, fd, 0, 0, 0, 0, 0); }
+static i64 sys_read(int fd, void *b, u64 n)       { return sc(NR_read, fd, (i64)b, (i64)n, 0, 0, 0); }
+static i64 sys_write(int fd, const void *b, u64 n){ return sc(NR_write, fd, (i64)b, (i64)n, 0, 0, 0); }
+static i64 sys_geteuid(void)                      { return sc(NR_geteuid, 0, 0, 0, 0, 0, 0); }
+#if LEVEL == 37
+static i64 sys_munmap(void *p, u64 n)             { return sc(NR_munmap, (i64)p, (i64)n, 0, 0, 0, 0); }
+#endif
+
+static int out_fd = -1;
+static u64 out_total = 0;
+#define OUT_CAP (256ULL * 1024ULL)
+
+static i64 pb_pm = -1;
+static u64 pb_lo = 0, pb_hi = 0, pb_block_at = 0;
+static u64 pb_node[PB_MAX];
+
+static void out_raw(const void *b, u64 n) {
+    if (out_fd < 0 || !n || out_total + n > OUT_CAP) return;
+    i64 r = sys_write(out_fd, b, n);
+    if (r > 0) out_total += (u64)r;
+}
+
+static void puts_(const char *s) { u64 n = 0; while (s[n]) n++; out_raw(s, n); }
+
+static void putnum(i64 v) {
+    char tmp[24], rev[24];
+    u64 u;
+    if (v < 0) { puts_("-"); u = (u64)(-v); } else { u = (u64)v; }
+    if (u == 0) { puts_("0"); return; }
+    u32 n = 0;
+    while (u > 0 && n < 22u) { tmp[n++] = (char)('0' + (u % 10u)); u /= 10u; }
+    for (u32 i = 0; i < n; i++) rev[i] = tmp[n - 1u - i];
+    out_raw(rev, n);
+}
+
+static void puthex(const u8 *b, u64 n) {
+    static const char H[] = "0123456789abcdef";
+    char tmp[64];
+    u32 pos = 0;
+    for (u64 i = 0; i < n; i++) {
+        tmp[pos++] = H[b[i] >> 4];
+        tmp[pos++] = H[b[i] & 0xfu];
+        if (pos == 64u) { out_raw(tmp, 64u); pos = 0; }
+    }
+    if (pos) out_raw(tmp, pos);
+}
+
+static void pb_x(u64 v) {
+    u8 be[8];
+    int k = 0;
+    for (int i = 0; i < 8; i++) be[i] = (u8)(v >> (8 * (7 - i)));
+    while (k < 7 && !be[k]) k++;
+    puts_("0x");
+    puthex(be + k, (u64)(8 - k));
+}
+
+__attribute__((noinline)) static int pb_rd(u64 at, void *out, u64 n) {
+    return sc(NR_pread64, pb_pm, (i64)out, (i64)n, (i64)at, 0, 0) == (i64)n;
+}
+
+#if LEVEL != 36
+__attribute__((noinline)) static int pb_wr(u64 at, const void *in, u64 n) {
+    return sc(NR_pwrite64, pb_pm, (i64)in, (i64)n, (i64)at, 0, 0) == (i64)n;
+}
+#endif
+
+static int pb_eq(const u8 *a, const u8 *b, u64 n) {
+    for (u64 i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+static int pb_hex(const char **pp, u64 *out) {
+    const char *p = *pp;
+    u64 v = 0;
+    int n = 0;
+    for (;; p++, n++) {
+        char c = *p;
+        u32 d;
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (u32)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+    }
+    *pp = p;
+    *out = v;
+    return n > 0;
+}
+
+static int pb_line(const char *s, u64 n, int want_base, u64 at, u64 len,
+                   u64 *lo, u64 *hi, u64 *foff, char *perms) {
+    static const volatile char want[] = "/" PB_LIB;
+    u64 w = sizeof(want) - 1u, a = 0, b = 0, off = 0;
+    const char *p = s;
+    if (n < w) return 0;
+    for (u64 k = 0; k < w; k++) if (s[n - w + k] != want[k]) return 0;
+    if (!pb_hex(&p, &a) || *p++ != '-' || !pb_hex(&p, &b) || *p++ != ' ') return 0;
+    for (int k = 0; k < 4; k++) { if (!*p) return 0; perms[k] = *p++; }
+    perms[4] = 0;
+    if (*p++ != ' ' || !pb_hex(&p, &off) || b <= a) return 0;
+    if (want_base) {
+        if (off != 0) return 0;
+        *lo = a;
+        *hi = b;
+        return 1;
+    }
+    if (at < a || at >= b || len > b - at) return 0;
+    *foff = off + (at - a);
+    return 1;
+}
+
+__attribute__((noinline)) static int pb_maps(int want_base, u64 at, u64 len,
+                                             u64 *lo, u64 *hi, u64 *foff, char *perms) {
+    u8 buf[512];
+    char line[256];
+    u64 n = 0;
+    int found = 0, over = 0;
+    i64 fd = sys_open("/proc/self/maps", F_RDONLY, 0);
+    if (fd < 0) return 0;
+    for (;;) {
+        i64 r = sys_read((int)fd, buf, sizeof(buf));
+        if (r <= 0) break;
+        for (i64 i = 0; i < r; i++) {
+            char c = (char)buf[i];
+            if (c != '\n') {
+                if (n + 1u < sizeof(line)) line[n++] = c;
+                else over = 1;
+                continue;
+            }
+            line[n] = 0;
+            if (!over && !found && pb_line(line, n, want_base, at, len, lo, hi, foff, perms)) found = 1;
+            n = 0;
+            over = 0;
+        }
+    }
+    sys_close((int)fd);
+    return found;
+}
+
+static int pb_mapped(u64 va, u64 len, u64 foff_want) {
+    u64 lo = 0, hi = 0, foff = 0;
+    char perms[8];
+    return pb_maps(0, pb_lo + va, len, &lo, &hi, &foff, perms) && perms[0] == 'r' && foff == foff_want;
+}
+
+/* Lightweight header-authenticated live block check (lets L36/L38 drop the 51 KB pb_block payload!) */
+struct blk_hdr_min {
+    u32 magic, version;
+    u64 base, data;
+    u32 e_avail, e_get, e_set, e_commit, rows, nrows, e_cond, e_hook, e_worker;
+};
+
+static int pb_block_ok_hdr(u64 b) {
+    if (!b || (b & 0xfffULL) != 0ULL) return 0;
+    struct blk_hdr_min h;
+    u32 dw0 = 0;
+    if (!pb_rd(b, &h, sizeof(h))) return 0;
+    u32 want_magic = 0x58465453u; /* 'STFX' */
+    if (h.magic != want_magic || h.version != 1u || h.base != pb_lo) return 0;
+    if (!h.data || (h.data & 0xfffULL) != 0ULL || !pb_rd(h.data, &dw0, 4)) return 0;
+    return 1;
+}
+
+#if LEVEL == 37
+__attribute__((noinline)) static int pb_block_ok_full(u64 b) {
+    u8 got[256];
+    if (!pb_block_ok_hdr(b)) return 0;
+    for (u64 o = 0; o < PB_BLOCK_BYTES; o += sizeof(got)) {
+        u64 n = (PB_BLOCK_BYTES - o < sizeof(got)) ? (PB_BLOCK_BYTES - o) : sizeof(got);
+        if (!pb_rd(b + o, got, n)) return 0;
+        for (u64 i = 0; i < n; i++) {
+            if ((o + i < 8u || o + i >= 24u) && got[i] != pb_block[o + i]) return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
+static int check_site(const struct pb_site *e, int mapped) {
+    u8 got[16];
+    if (!mapped || e->len > 16u || !pb_rd(pb_lo + e->off, got, e->len)) return PB_UNREAD;
+    if (e->kind == 2u) {
+        if (pb_eq(got, e->stock, e->len)) return PB_STOCK;
+        return (e->len == 4u && got[3] == 1u) ? PB_TARGET : PB_OTHER;
+    }
+    if (pb_eq(got, e->stock, e->len)) return PB_STOCK;
+    if (e->kind == 1u && pb_eq(got, e->changed, e->len)) return PB_TARGET;
+    return PB_OTHER;
+}
+
+static int check_ptr(const struct pb_ptr *p) {
+    u64 v = 0;
+    if (!pb_mapped(p->va, 8u, p->foff) || !pb_rd(pb_lo + p->va, &v, 8u)) return PB_UNREAD;
+    if (v == pb_lo + (u64)p->old_target) return PB_STOCK;
+    u64 b = v - (u64)p->new_off;
+    if (pb_block_at ? (b == pb_block_at) : pb_block_ok_hdr(b)) {
+        pb_block_at = b;
+        return PB_TARGET;
+    }
+    return PB_OTHER;
+}
+
+static int check_tree(u64 i) {
+    const volatile struct pb_treev *t = &pb_trees[i];
+    u64 n = 0;
+    int k = 0, v = 0;
+    if (!pb_rd(pb_lo + (u64)t->va + 0x10u, &n, 8u)) return PB_UNREAD;
+    for (u32 steps = 0; n && steps < 64u; steps++) {
+        if (!pb_rd(n + 0x20u, &k, 4u)) return PB_UNREAD;
+        if (k == t->key) {
+            if (!pb_rd(n + 0x24u, &v, 4u)) return PB_UNREAD;
+            pb_node[i] = n;
+            return (v == t->old) ? PB_STOCK : (v == t->new) ? PB_TARGET : PB_OTHER;
+        }
+        if (!pb_rd(n + (t->key < k ? 0x10u : 0x18u), &n, 8u)) return PB_UNREAD;
+    }
+    return PB_UNREAD;
+}
+
+#if LEVEL != 36
+__attribute__((noinline)) static int pb_put(u64 at, const void *bytes, u64 n, int undo) {
+    u8 back[16];
+    if (n > sizeof(back)) return 0;
+    if (undo && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n)) return 1;
+    return pb_wr(at, bytes, n) && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n);
+}
+#endif
+
+#if LEVEL == 37
+static int pb_make_block(void) {
+    u64 len = (PB_BLOCK_BYTES + 0xfffULL) & ~0xfffULL;
+    i64 code = sc(NR_mmap, 0, (i64)len, 5 /* RX */, 0x22 /* PRIV|ANON */, -1, 0);
+    i64 data = sc(NR_mmap, 0, 0x1000,   3 /* RW */, 0x22 /* PRIV|ANON */, -1, 0);
+    int c_ok = (u64)code < 0xfffffffffffff000ULL;
+    int d_ok = (u64)data < 0xfffffffffffff000ULL;
+    if (c_ok && d_ok) {
+        u64 words[2] = { pb_lo, (u64)data };
+        if (pb_wr((u64)code, pb_block, PB_BLOCK_BYTES) &&
+            pb_wr((u64)code + 8u, words, 16u) &&
+            pb_block_ok_full((u64)code)) {
+            pb_block_at = (u64)code;
+            return 1;
+        }
+    }
+    if (c_ok) sys_munmap((void *)code, len);
+    if (d_ok) sys_munmap((void *)data, 0x1000);
+    return 0;
+}
+#endif
+
+static void dump_data_words(void) {
+    if (!pb_block_at) return;
+    u64 dp = 0;
+    if (!pb_rd(pb_block_at + 16u, &dp, 8u) || !dp) return;
+    u32 dw[PB_DATA_WORDS];
+    if (pb_rd(dp, dw, sizeof(dw))) {
+        puts_("block in place at "); pb_x(pb_block_at); puts_(", data "); pb_x(dp);
+        puts_(": staged "); putnum((i64)dw[0]); puts_(" gets "); putnum((i64)dw[1]);
+        puts_(" commits "); putnum((i64)dw[2]); puts_(" last "); putnum((i64)dw[3]);
+        puts_(" label "); putnum((i64)dw[4]); puts_(" id "); pb_x(dw[5]);
+        puts_("\ndata words:");
+        for (u32 i = 0; i < PB_DATA_WORDS; i++) {
+            puts_(" ");
+            pb_x(dw[i]);
+        }
+        puts_("\n");
+    }
+}
+
+static void pb_run(void) {
+    u8 st_s0[PB_MAX], st_ds[PB_MAX], st_p[PB_MAX], st_t[PB_MAX];
+    int bad = 0, n_stock = 0, n_target = 0, n_runtime = 0, p_stock = 0;
+
+    for (u64 i = 0; i < PB_N_S0; i++) {
+        const struct pb_site *e = &pb_s0[i];
+        int mapped = (e->off < pb_hi - pb_lo) && (e->len <= pb_hi - pb_lo - e->off);
+        st_s0[i] = (u8)check_site(e, mapped);
+        if (st_s0[i] >= PB_OTHER) bad = 1;
+        else if (e->kind == 1u) { if (st_s0[i]) n_target++; else n_stock++; }
+    }
+    for (u64 i = 0; i < PB_N_DS; i++) {
+        const struct pb_site *e = &pb_ds[i];
+        st_ds[i] = (u8)check_site(e, pb_mapped(e->off, e->len, pb_ds_foff[i]));
+        if (st_ds[i] >= PB_OTHER) bad = 1;
+        else if (e->kind == 2u) { if (st_ds[i]) n_runtime++; }
+        else if (e->kind == 1u) { if (st_ds[i]) n_target++; else n_stock++; }
+    }
+    for (u64 i = 0; i < PB_N_PTR; i++) {
+        st_p[i] = (u8)check_ptr(&pb_ptr[i]);
+        if (st_p[i] >= PB_OTHER) bad = 1;
+        else if (st_p[i]) n_target++;
+        else { n_stock++; p_stock++; }
+    }
+    for (u64 i = 0; i < PB_N_TREE; i++) {
+        st_t[i] = (u8)check_tree(i);
+        if (st_t[i] >= PB_OTHER) bad = 1;
+        else if (st_t[i]) n_target++;
+        else n_stock++;
+    }
+    (void)p_stock;
+
+    puts_("sites stock="); putnum(n_stock);
+    puts_(" target="); putnum(n_target);
+    puts_(" runtime="); putnum(n_runtime);
+    puts_(" bad="); putnum(bad);
+    puts_("\n");
+    dump_data_words();
+
+#if LEVEL == 36
+    if (bad) puts_("== level 36 verdict: NOT READY: see the lines above\n");
+    else if (!n_target && !n_runtime) puts_("== level 36 verdict: READY: every guard is as in the file and every site holds the stock bytes\n");
+    else if (!n_stock) puts_("== level 36 verdict: APPLIED: every site holds the design's bytes\n");
+    else puts_("== level 36 verdict: PARTLY APPLIED: some sites hold the stock bytes, some the design's\n");
+#else
+    if (bad) { puts_("!! refused: a guard or a site is not as it must be; nothing is written\n"); return; }
+#if LEVEL == 37
+    if (!n_stock) { puts_("NOTHING TO DO: every site already holds the target bytes (apply)\n"); return; }
+#else
+    if (!n_target && !n_runtime) { puts_("NOTHING TO DO: every site already holds the target bytes (put back)\n"); return; }
+#endif
+    puts_("checks passed: every guard is as in the file, every site holds one of the two sets of bytes\n");
+    u8 done_s0[PB_MAX], done_ds[PB_MAX], done_p[PB_MAX], done_t[PB_MAX];
+    for (u32 i = 0; i < PB_MAX; i++) done_s0[i] = done_ds[i] = done_p[i] = done_t[i] = 0;
+    int failed = 0, tv = 0;
+
+#if LEVEL == 37
+    for (u64 i = 0; i < PB_N_S0 && !failed; i++) {
+        if (pb_s0[i].kind == 1u && st_s0[i] == PB_STOCK) {
+            done_s0[i] = 1;
+            failed = !pb_put(pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 0);
+        }
+    }
+    for (u64 i = 0; i < PB_N_TREE && !failed; i++) {
+        if (st_t[i] == PB_STOCK) {
+            tv = pb_trees[i].new;
+            done_t[i] = 1;
+            failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0);
+        }
+    }
+    if (!failed && p_stock && !pb_block_at) failed = !pb_make_block();
+    for (u64 i = 0; i < PB_N_PTR && !failed; i++) {
+        if (st_p[i] == PB_STOCK) {
+            u64 v = pb_block_at + (u64)pb_ptr[i].new_off;
+            done_p[i] = 1;
+            failed = !pb_put(pb_lo + pb_ptr[i].va, &v, 8u, 0);
+        }
+    }
+    for (u64 i = 0; i < PB_N_DS && !failed; i++) {
+        if (pb_ds[i].kind == 1u && st_ds[i] == PB_STOCK) {
+            done_ds[i] = 1;
+            failed = !pb_put(pb_lo + pb_ds[i].off, pb_ds[i].changed, pb_ds[i].len, 0);
+        }
+    }
+    if (!failed) {
+        dump_data_words();
+        puts_("DONE: every site holds the target bytes (apply)\n");
+        return;
+    }
+    /* Reverse rollback on failure */
+    for (u64 k = 0; k < PB_N_DS; k++) {
+        u64 i = PB_N_DS - 1u - k;
+        if (done_ds[i]) (void)pb_put(pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 1);
+    }
+    for (u64 k = 0; k < PB_N_PTR; k++) {
+        u64 i = PB_N_PTR - 1u - k;
+        u64 ov = pb_lo + (u64)pb_ptr[i].old_target;
+        if (done_p[i]) (void)pb_put(pb_lo + pb_ptr[i].va, &ov, 8u, 1);
+    }
+    for (u64 k = 0; k < PB_N_TREE; k++) {
+        u64 i = PB_N_TREE - 1u - k;
+        if (done_t[i]) { tv = pb_trees[i].old; (void)pb_put(pb_node[i] + 0x24u, &tv, 4u, 1); }
+    }
+    for (u64 k = 0; k < PB_N_S0; k++) {
+        u64 i = PB_N_S0 - 1u - k;
+        if (done_s0[i]) (void)pb_put(pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 1);
+    }
+    puts_("NOT DONE: a step failed; every site this run touched was put back\n");
+#else /* LEVEL == 38 */
+    for (u64 k = 0; k < PB_N_DS && !failed; k++) {
+        u64 i = PB_N_DS - 1u - k;
+        if (pb_ds[i].kind != 0u && st_ds[i] == PB_TARGET) {
+            done_ds[i] = 1;
+            failed = !pb_put(pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 0);
+        }
+    }
+    for (u64 k = 0; k < PB_N_PTR && !failed; k++) {
+        u64 i = PB_N_PTR - 1u - k;
+        u64 ov = pb_lo + (u64)pb_ptr[i].old_target;
+        if (st_p[i] == PB_TARGET) {
+            done_p[i] = 1;
+            failed = !pb_put(pb_lo + pb_ptr[i].va, &ov, 8u, 0);
+        }
+    }
+    for (u64 k = 0; k < PB_N_TREE && !failed; k++) {
+        u64 i = PB_N_TREE - 1u - k;
+        if (st_t[i] == PB_TARGET) {
+            tv = pb_trees[i].old;
+            done_t[i] = 1;
+            failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0);
+        }
+    }
+    for (u64 k = 0; k < PB_N_S0 && !failed; k++) {
+        u64 i = PB_N_S0 - 1u - k;
+        if (pb_s0[i].kind != 0u && st_s0[i] == PB_TARGET) {
+            done_s0[i] = 1;
+            failed = !pb_put(pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 0);
+        }
+    }
+    puts_(failed ? "NOT DONE: a step failed; every site this run touched was put back\n"
+                 : "DONE: every site holds the target bytes (put back)\n");
+#endif
+#endif
+}
+
+__attribute__((constructor))
+static void ct6_entry(void) {
+    out_fd = (int)sys_open(RESULT_PATH, F_NEW, 0644);
+    if (out_fd < 0) return;
+    puts_("readcheck 1 level " LEVEL_STR "\neuid ");
+    putnum(sys_geteuid());
+    puts_("\n== level " LEVEL_STR ": " PB_VERB " the sites of " PB_DESIGN " in " PB_LIB "\n");
+    u64 f = 0;
+    char perms[8];
+    if (pb_maps(1, 0, 0, &pb_lo, &pb_hi, &f, perms)) {
+        puts_(PB_LIB " mapped at "); pb_x(pb_lo); puts_("-"); pb_x(pb_hi); puts_(" "); puts_(perms); puts_("\n");
+        pb_pm = sys_open("/proc/self/mem", LEVEL == 36 ? F_RDONLY : F_RDWR, 0);
+        if (pb_pm >= 0) {
+            pb_run();
+            sys_close((int)pb_pm);
+            pb_pm = -1;
+        }
+    } else {
+        puts_("!! " PB_LIB " is not in this process's list of mappings; nothing is written\n");
+    }
+    puts_("== done, bytes written before this line: ");
+    putnum((i64)out_total);
+    puts_("\n");
+    sys_close(out_fd);
+    out_fd = -1;
+}

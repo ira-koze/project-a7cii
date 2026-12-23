@@ -381,7 +381,7 @@ class StudioHubRuntime:
                 "suite_available": bool(suite_path and suite_path.is_file()),
                 "mlut_pusher_available": bool(mlut_path and mlut_path.is_file()),
                 "screen_grabber_available": bool(grab_path and grab_path.is_file()),
-                "wake_heal_cli_native": M.script_supports_flag(suite_path, "--wake-heal"),
+                "wake_heal_cli_native": M.script_supports_flag(suite_path, "--no-wake-heal"),
             },
             "active_job_id": active_id if (active_job and active_job.status == "running") else None,
             "driver_guide": M.platform_driver_notice(),
@@ -586,7 +586,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=13,
+                total_steps=17,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -630,10 +630,10 @@ class StudioHubRuntime:
             return 0, None
 
         exec_argv = list(argv)
-        if "--wake-heal" in exec_argv and not M.script_supports_flag(suite_script, "--wake-heal"):
-            exec_argv.remove("--wake-heal")
+        if "--no-wake-heal" in exec_argv and not M.script_supports_flag(suite_script, "--no-wake-heal"):
+            exec_argv.remove("--no-wake-heal")
             job.emit_line(
-                "INFO  Target apply_a7cii_suite.py automatically binds cp_wake_heal for eligible NTSC Gate 2G / PAL Gate 1 profiles."
+                "INFO  Target apply_a7cii_suite.py predates --no-wake-heal; continuing without the opt-out flag."
             )
 
         cmd = [sys.executable, "-B", str(suite_script), *exec_argv]

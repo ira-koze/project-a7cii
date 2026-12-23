@@ -396,7 +396,8 @@ u32 wf_should_render_osd(u32 appfw_sysmode, u32 is_movie_liveview_screen, wf_mod
     if (mode == WF_MODE_OFF || (u32)mode > (u32)WF_MODE_MAX) return 0u;
     /* APPFW_SYSTEM_MODE (appFw + 0x07e5d428): 3 = Movie, 2 = Stills (1 = Playback, 4 = USB).
        Wave 17: EL Zone S-Log3 and 650 nm Astro Night Red work in BOTH Movie (3) and Stills (2)! */
-    if (mode == WF_MODE_EL_ZONE || mode == WF_MODE_ASTRO_RED) {
+    if (mode == WF_MODE_EL_ZONE || mode == WF_MODE_ASTRO_RED ||
+        mode == WF_MODE_ETTR_LIVE || mode == WF_MODE_ETTR_SNAP) {
         if (appfw_sysmode != 3u && appfw_sysmode != 2u) return 0u;
     } else {
         if (appfw_sysmode != 3u) return 0u;

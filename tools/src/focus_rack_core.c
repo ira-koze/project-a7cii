@@ -511,3 +511,253 @@ static u32 fr_choose_rack_target(u32 cur_pos, u32 pos_a, u32 pos_b, u32 last_tar
     /* Equidistant or identical marks: alternate from last_target_mark */
     return (last_target_mark == 2u) ? 1u : 2u;
 }
+
+/* =========================================================================
+ * Wave 24: Thin-Lens Hyperfocal & Live Near/Far DoF + Closed-Loop Diopter Servo
+ * ========================================================================= */
+
+static void fr_normalize_optics(u32 raw_focal_x10, u16 raw_fno_x100,
+                                u32 raw_cine_num, u32 raw_cine_den,
+                                u32 *out_focal_mm, u16 *out_fno_x10) {
+    u32 focal_mm = 0u;
+    if (raw_focal_x10 >= 40u && raw_focal_x10 <= 20000u) {
+        focal_mm = (raw_focal_x10 + 5u) / 10u;
+    }
+    u16 fno_x10 = 0u;
+    if (raw_fno_x100 >= 50u && raw_fno_x100 <= 6400u) {
+        fno_x10 = (u16)((raw_fno_x100 + 5u) / 10u);
+    } else if (raw_fno_x100 == 0u && raw_cine_num > 0u && raw_cine_den > 0u && raw_cine_den <= 10000u) {
+        u64 scaled = ((u64)raw_cine_num * 10ULL + ((u64)raw_cine_den >> 1u)) / (u64)raw_cine_den;
+        if (scaled >= 5ULL && scaled <= 640ULL) fno_x10 = (u16)scaled;
+    }
+    if (out_focal_mm) *out_focal_mm = focal_mm;
+    if (out_fno_x10)  *out_fno_x10  = fno_x10;
+}
+
+static int fr_calc_dof_mm(u32 focal_mm, u16 fno_x10, u32 focus_dist_mm, u32 apsc_mode,
+                          u32 *out_h_mm, u32 *out_near_mm, u32 *out_far_mm) {
+    if (focal_mm < 4u || focal_mm > 2000u || fno_x10 < 5u || fno_x10 > 640u) {
+        if (out_h_mm)    *out_h_mm    = 0u;
+        if (out_near_mm) *out_near_mm = 0u;
+        if (out_far_mm)  *out_far_mm  = 0u;
+        return 0;
+    }
+    u32 coc_um = (apsc_mode != 0u) ? FR_HYP_COC_APSC_UM : FR_HYP_COC_FF_UM;
+    u64 f   = (u64)focal_mm;
+    u64 num = f * f * 10000ULL;
+    u64 den = (u64)fno_x10 * (u64)coc_um;
+    u64 h   = (num + (den >> 1u)) / den + f;
+    if (h >= (u64)FR_HYP_DIST_INF_MM) h = (u64)FR_HYP_DIST_INF_MM - 1ULL;
+    if (out_h_mm) *out_h_mm = (u32)h;
+
+    if (focus_dist_mm == 0u) {
+        if (out_near_mm) *out_near_mm = 0u;
+        if (out_far_mm)  *out_far_mm  = 0u;
+        return 1;
+    }
+    if (focus_dist_mm >= FR_HYP_DIST_INF_MM) {
+        if (out_near_mm) *out_near_mm = (u32)h;
+        if (out_far_mm)  *out_far_mm  = FR_HYP_DIST_INF_MM;
+        return 1;
+    }
+    u64 s = (u64)focus_dist_mm;
+    if (s <= f) s = f + 1ULL;
+    u64 hmf = (h > f) ? (h - f) : 1ULL;
+    u64 near_den = h + s - (f << 1u);
+    if (near_den == 0ULL) near_den = 1ULL;
+    u64 near_v = (s * hmf + (near_den >> 1u)) / near_den;
+    if (near_v > s) near_v = s;
+    if (out_near_mm) *out_near_mm = (u32)near_v;
+    if (s >= h) {
+        if (out_far_mm) *out_far_mm = FR_HYP_DIST_INF_MM;
+    } else {
+        u64 far_den = h - s;
+        u64 far_v = (s * hmf + (far_den >> 1u)) / far_den;
+        if (out_far_mm) *out_far_mm = (far_v >= (u64)FR_HYP_DIST_INF_MM) ? FR_HYP_DIST_INF_MM : (u32)far_v;
+    }
+    return 1;
+}
+
+static u32 fr_dist_to_udiopter(u32 dist_mm) {
+    if (dist_mm == 0u || dist_mm >= FR_HYP_DIST_INF_MM) return 0u;
+    if (dist_mm < 50u) dist_mm = 50u;
+    return (u32)(1000000000ULL / (u64)dist_mm);
+}
+
+static void fr_hyp_ctrl_init(struct fr_hyp_ctrl *c, u32 h_mm, u32 start_pos,
+                             u32 start_dist_mm, u32 lens_id) {
+    u64 aim = (u64)h_mm + ((u64)h_mm + 12ULL) / 25ULL; /* 1.04 * H -> guarantees far == INF! */
+    u64 hi  = (u64)h_mm + ((u64)h_mm + 4ULL) / 8ULL;   /* 1.125 * H upper band */
+    if (aim >= (u64)FR_HYP_DIST_INF_MM - 1ULL) aim = (u64)FR_HYP_DIST_INF_MM - 2ULL;
+    if (hi  >= (u64)FR_HYP_DIST_INF_MM - 1ULL) hi  = (u64)FR_HYP_DIST_INF_MM - 1ULL;
+    if (hi < aim) hi = aim;
+
+    c->target_h_mm      = h_mm;
+    c->aim_mm           = (u32)aim;
+    c->hi_band_mm       = (u32)hi;
+    c->aim_ud           = fr_dist_to_udiopter((u32)aim);
+    c->expected_lens_id = lens_id;
+    c->elapsed_ms       = 0u;
+    c->tick_count       = 0u;
+    c->prev_pos         = start_pos;
+    c->prev_dist_mm     = start_dist_mm;
+    c->has_prev         = 1u;
+    c->last_cmd_dir     = 0;
+    c->last_cmd_step    = 0u;
+    c->best_err_ud      = 0xFFFFFFFFu;
+    c->stall_ticks      = 0u;
+    c->opp_ticks        = 0u;
+    c->settle_ticks     = 0u;
+    c->status           = FR_STEP_RUNNING;
+    c->abort_reason     = FR_ERR_OK;
+}
+
+static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_mm,
+                            u32 meas_lens_id, u32 read_err, u32 cancel_or_shutdown,
+                            u32 dt_ms, struct fr_cmd *out_cmd) {
+    out_cmd->kind      = FR_CMD_NONE;
+    out_cmd->dir       = 0;
+    out_cmd->step      = 0u;
+    out_cmd->speed     = 0u;
+    out_cmd->stop_cont = 0u;
+
+    if (cancel_or_shutdown != 0u) {
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = cancel_or_shutdown;
+        return FR_STEP_ABORT;
+    }
+    if (read_err != 0u || meas_lens_id == 0u) {
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = FR_ERR_NO_LENS;
+        return FR_STEP_ABORT;
+    }
+    if (c->expected_lens_id != 0u && meas_lens_id != c->expected_lens_id) {
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = FR_ERR_LENS_SWAP;
+        return FR_STEP_ABORT;
+    }
+    if (meas_dist_mm == 0u) {
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = FR_ERR_UNENCODED_LENS;
+        return FR_STEP_ABORT;
+    }
+
+    if (dt_ms == 0u) dt_ms = FR_TICK_MS;
+    if (dt_ms > 250u) dt_ms = 250u;
+    c->elapsed_ms += dt_ms;
+    c->tick_count++;
+
+    /* Ring touch guard via encoder position vs commanded direction */
+    if (c->tick_count > 1u && c->has_prev && c->last_cmd_dir != 0) {
+        i64 dpos = (i64)meas_pos - (i64)c->prev_pos;
+        i64 along = dpos * (i64)c->last_cmd_dir;
+        if (along < -24) {
+            out_cmd->kind = FR_CMD_STOP;
+            c->status = FR_STEP_ABORT;
+            c->abort_reason = FR_ERR_RING_TOUCH;
+            return FR_STEP_ABORT;
+        }
+        if (along < -6) {
+            c->opp_ticks++;
+            if (c->opp_ticks >= 2u) {
+                out_cmd->kind = FR_CMD_STOP;
+                c->status = FR_STEP_ABORT;
+                c->abort_reason = FR_ERR_RING_TOUCH;
+                return FR_STEP_ABORT;
+            }
+        } else {
+            c->opp_ticks = 0u;
+        }
+    }
+
+    /* Check acceptance band: [H .. 1.125 * H] -> strictly sharp to INF while maximizing near DoF! */
+    if (meas_dist_mm >= c->target_h_mm && meas_dist_mm <= c->hi_band_mm &&
+        meas_dist_mm < FR_HYP_DIST_INF_MM) {
+        c->settle_ticks++;
+        c->prev_pos     = meas_pos;
+        c->prev_dist_mm = meas_dist_mm;
+        if (c->settle_ticks >= 2u || c->tick_count == 1u) {
+            out_cmd->kind = FR_CMD_STOP;
+            c->status = FR_STEP_DONE;
+            c->abort_reason = FR_ERR_OK;
+            return FR_STEP_DONE;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_step = 0u;
+        return FR_STEP_RUNNING;
+    }
+    c->settle_ticks = 0u;
+
+    /* Compute diopter error: cur_ud > aim_ud => focused too close => drive Far (+1);
+     * cur_ud < aim_ud (e.g. at INF where cur_ud==0) => focused too far => drive Near (-1)! */
+    u32 cur_ud = fr_dist_to_udiopter(meas_dist_mm);
+    i64 err_ud = (i64)cur_ud - (i64)c->aim_ud;
+    u32 abs_ud = (u32)fr_abs_i64(err_ud);
+    i32 dir    = (err_ud > 0) ? 1 : ((err_ud < 0) ? -1 : 0);
+    if (dir == 0) {
+        dir = (meas_dist_mm < c->target_h_mm) ? 1 : -1;
+    }
+
+    int moved_pos = (c->has_prev && fr_abs_u32_diff(meas_pos, c->prev_pos) >= 1u);
+    if (abs_ud + 500u < c->best_err_ud || moved_pos) {
+        if (abs_ud < c->best_err_ud) c->best_err_ud = abs_ud;
+        c->stall_ticks = 0u;
+    } else if (c->last_cmd_dir != 0) {
+        c->stall_ticks++;
+    }
+
+    c->prev_pos     = meas_pos;
+    c->prev_dist_mm = meas_dist_mm;
+    c->has_prev     = 1u;
+
+    if (c->elapsed_ms >= FR_HYP_MAX_TIMEOUT_MS) {
+        /* If close enough to >= H and < INF, still accept cleanly */
+        if (meas_dist_mm >= c->target_h_mm && meas_dist_mm < FR_HYP_DIST_INF_MM) {
+            out_cmd->kind = FR_CMD_STOP;
+            c->status = FR_STEP_DONE;
+            c->abort_reason = FR_ERR_OK;
+            return FR_STEP_DONE;
+        }
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = FR_ERR_TIMEOUT;
+        return FR_STEP_ABORT;
+    }
+    if (c->stall_ticks >= FR_HYP_STALL_LIMIT) {
+        out_cmd->kind = FR_CMD_STOP;
+        c->status = FR_STEP_ABORT;
+        c->abort_reason = FR_ERR_STALL;
+        return FR_STEP_ABORT;
+    }
+
+    /* Proportional diopter-space step sizing (bounded 1..48 via PID 0x4020, micro-step near band!) */
+    u32 fine_ud = c->aim_ud / 16u;
+    if (fine_ud < 4000u) fine_ud = 4000u;
+    if (abs_ud <= fine_ud) {
+        out_cmd->kind = FR_CMD_MICRO_STEP;
+        out_cmd->dir  = dir;
+        out_cmd->step = 1u;
+        c->last_cmd_dir  = dir;
+        c->last_cmd_step = 1u;
+        return FR_STEP_RUNNING;
+    }
+
+    u32 step = abs_ud / 18000u;
+    if (step < 1u)  step = 1u;
+    if (step > 48u) step = 48u;
+    /* Reduce step if we just crossed over the target band (oscillation damping!) */
+    if (c->last_cmd_dir != 0 && c->last_cmd_dir != dir && c->last_cmd_step > 1u) {
+        step = c->last_cmd_step >> 1u;
+        if (step < 1u) step = 1u;
+    }
+    out_cmd->kind    = FR_CMD_MF_STEP;
+    out_cmd->dir     = dir;
+    out_cmd->step    = step;
+    c->last_cmd_dir  = dir;
+    c->last_cmd_step = step;
+    return FR_STEP_RUNNING;
+}

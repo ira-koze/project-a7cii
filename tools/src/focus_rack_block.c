@@ -71,10 +71,20 @@ struct ipc_3019_in {
     u8  pad[3];
 };
 
+/* Verified Ver. 2.01 appFw 0x034cc548 (PID 0x4023 volatile Focus Mode setter, 0 NVRAM!) */
+struct ipc_4023_in {
+    u32 seq_hdr;            /* 0 */
+    u32 focus_mode;         /* 0=AF-S, 1=AF-A, 2=AF-C, 4=DMF, 6=MF */
+    u32 arg2;               /* 0 */
+    u32 arg3;               /* 0 */
+    u32 arg4;               /* 0 */
+};
+
 typedef void (*ipc_414d_fn_t)(const u32 *seq_in, struct ipc_414d_out *out);
 typedef void (*ipc_4175_fn_t)(const struct ipc_4175_in *in, u32 *out_err);
 typedef void (*ipc_4020_fn_t)(const struct ipc_4020_in *in, u32 *out_err);
 typedef void (*ipc_3019_fn_t)(const struct ipc_3019_in *in, u32 *out_err);
+typedef void (*ipc_4023_fn_t)(const struct ipc_4023_in *in, u32 *out_err);
 typedef void (*cetus_tx_fn_t)(u32 ch, const void *tx_pkt, u64 tx_len,
                               u32 rx_pid, void *rx_buf, u64 rx_len);
 
@@ -82,6 +92,7 @@ struct focus_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "focus_rack_pool.h"
 #include "ux_toast_bus.h"
+#include "wave24_frontier_peer.h"
 
 #define FR_DIST_INF_MM   0x7FFFFFFFu
 
@@ -219,6 +230,10 @@ struct focus_data {
     u64 synth_ms;
     u64 libobj_base;
     u64 rec[2u * FOCUS_NLABELS];
+    u32 job_kind;           /* 0 = RACK_AB, 1 = HYPERFOCAL_SERVO */
+    u32 ipc_4023_calls;
+    u8  pad_to_hyp[W24_HYPF_PEER_OFF - 0x250u];
+    struct w24_hyp_peer hyp; /* Fixed +0x0300: Wave 24 Hyperfocal Servo Lock & Live DoF peer ABI! */
 };
 
 _Static_assert(__builtin_offsetof(struct focus_data, staged)          == 0x00u, "dw[0]");
@@ -241,6 +256,7 @@ _Static_assert(__builtin_offsetof(struct focus_data, hud_seq)         == 0x130u,
 _Static_assert(__builtin_offsetof(struct focus_data, lv_armed)        == 0x138u, "lv_armed @ +0x138");
 _Static_assert(__builtin_offsetof(struct focus_data, dist_a_mm)       == 0x13cu, "dist_a_mm @ +0x13c");
 _Static_assert(__builtin_offsetof(struct focus_data, dist_b_mm)       == 0x140u, "dist_b_mm @ +0x140");
+_Static_assert(__builtin_offsetof(struct focus_data, hyp)             == W24_HYPF_PEER_OFF, "hyp peer @ +0x0300");
 _Static_assert(sizeof(struct focus_data) <= 4096u, "focus_data must fit in 4KB page");
 
 #ifndef HOST_TEST
@@ -317,6 +333,53 @@ static u32 read_focus_dist_mm_direct(void) {
     if (raw == FR_DIST_INF_MM) return FR_DIST_INF_MM;
     if ((i32)raw <= 0) return 0u;
     return raw;
+}
+
+static void read_optics_direct(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc) {
+    u32 raw_f = 0u, cnum = 0u, cden = 0u, apsc = 0u;
+    u16 raw_a = 0u;
+    if (H.base >= 0x10000ULL) {
+        if (prologue_ok(H.base, APPFW_GETTER_FOCAL_MM, G_FOCAL_MM, 5u)) {
+            raw_f = *(const volatile u32 *)(H.base + APPFW_FOCAL_MM_OFF);
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APERTURE, G_APERTURE, 5u)) {
+            raw_a = *(const volatile u16 *)(H.base + APPFW_APERTURE_OFF);
+            if (raw_a == 0u) {
+                cnum = *(const volatile u32 *)(H.base + APPFW_CINE_IRIS_OFF);
+                cden = *(const volatile u32 *)(H.base + APPFW_CINE_IRIS_DEN_OFF);
+            }
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APSC, G_APSC, 5u)) {
+            apsc = (*(const volatile u32 *)(H.base + APPFW_APSC_OFF) != 0u) ? 1u : 0u;
+        }
+    }
+    fr_normalize_optics(raw_f, raw_a, cnum, cden, out_focal_mm, out_fno_x10);
+    if (out_apsc) *out_apsc = apsc;
+}
+
+static int cetus_runtime_ready(void);
+
+__attribute__((noinline))
+static int hw_ipc_4023_focus_mode(u32 focus_mode) {
+    volatile struct focus_data *d = DATA();
+    /* Permitted Sony focus mode values: 0=AF-S, 1=AF-A, 2=AF-C, 4=DMF, 6=MF (volatile RAM ONLY!) */
+    if (focus_mode > 6u || focus_mode == 3u || focus_mode == 5u) return 0;
+    if (!cetus_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_4023, G_PID_4023, 8u)) return 0;
+    struct ipc_4023_in in;
+    in.seq_hdr    = 0u;
+    in.focus_mode = focus_mode;
+    in.arg2       = 0u;
+    in.arg3       = 0u;
+    in.arg4       = 0u;
+    u32 err = 1u;
+    APPFW_FN(ipc_4023_fn_t, APPFW_PID_4023)(&in, &err);
+    d->ipc_4023_calls++;
+    if (err == 0u && prologue_ok(H.base, APPFW_GETTER_FOCUS_MODE, G_FOCUS_MODE, 5u)) {
+        /* Keep volatile RAM mirror synced immediately (0 NVRAM!) */
+        *(volatile u32 *)(H.base + APPFW_FOCUS_MODE_OFF) = focus_mode;
+    }
+    return (err == 0u) ? 1 : 0;
 }
 
 static inline ux_u64 focus_appfw_base(void) {
@@ -635,6 +698,8 @@ static u32  host_apsc(void);
 static u32  host_mag_mode(void);
 static u32  host_focus_mode(void);
 static u32  host_focus_dist_mm(void);
+static void host_read_optics(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc);
+static int  host_ipc_4023(u32 focus_mode);
 static void host_write_init_mag(u32 val);
 static u32  host_read_init_mag(void);
 static u32  host_active_screen_id(void);
@@ -656,6 +721,14 @@ static u32  read_apsc_direct(void)       { return host_apsc(); }
 static u32  read_mag_mode_direct(void)   { return host_mag_mode(); }
 static u32  read_focus_mode_direct(void) { return host_focus_mode(); }
 static u32  read_focus_dist_mm_direct(void) { return host_focus_dist_mm(); }
+static void read_optics_direct(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc) {
+    host_read_optics(out_focal_mm, out_fno_x10, out_apsc);
+}
+static int  hw_ipc_4023_focus_mode(u32 focus_mode) {
+    if (focus_mode > 6u || focus_mode == 3u || focus_mode == 5u) return 0;
+    DATA()->ipc_4023_calls++;
+    return host_ipc_4023(focus_mode);
+}
 static inline ux_u64 focus_appfw_base(void) { return 0ULL; }
 static void write_init_mag_ram_only(volatile struct focus_data *d, u32 val) {
     if (!d->init_mag_saved) {
@@ -857,6 +930,22 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         focus_set_hud(d, 1u, FR_ACCENT_GOLD, FR_HUD_NO_PROG, "[ARMED] EXIT MENU -> SET B");
         return;
     }
+    if (def == FR_DEF_HYPERFOCAL) {
+        focus_set_hud(d, 1u, FR_ACCENT_GOLD, FR_HUD_NO_PROG, "[ARMED] EXIT MENU -> HYPERFOCAL");
+        return;
+    }
+    if (d->hyp.locked != 0u && d->hyp.hyperfocal_mm != 0u) {
+        char hbuf[36];
+        u32 hp = 0u;
+        hp = fr_append_str(hbuf, hp, 36u, "HYP ");
+        hp = fr_append_mark_dist(hbuf, hp, 36u, d->hyp.hyperfocal_mm, 0u);
+        hp = fr_append_str(hbuf, hp, 36u, " LOCK (");
+        hp = fr_append_mark_dist(hbuf, hp, 36u, d->hyp.near_mm, 0u);
+        hp = fr_append_str(hbuf, hp, 36u, "-INF)");
+        hbuf[hp] = '\0';
+        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, hbuf);
+        return;
+    }
     if (live_mag != 0u) {
         focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "[1:1 PUNCH-IN ON]");
         return;
@@ -951,6 +1040,188 @@ static void emergency_motor_stop(u32 also_native_stop) {
     if (also_native_stop) {
         (void)hw_ipc_4175_preset(6u, 0u, 0u);
     }
+}
+
+/* Publish live thin-lens Near/Far/Hyperfocal telemetry into lock-free peer struct @ +0x0300! */
+static int focus_publish_hyp_peer(volatile struct focus_data *d, u32 locked_val, u32 err_code,
+                                  u32 *out_h_mm, u32 *out_near_mm, u32 *out_far_mm) {
+    u32 focal_mm = 0u, apsc = 0u;
+    u16 fno_x10 = 0u;
+    read_optics_direct(&focal_mm, &fno_x10, &apsc);
+    u32 dist_mm = read_focus_dist_mm_direct();
+    u32 h_mm = 0u, near_mm = 0u, far_mm = 0u;
+    int ok = fr_calc_dof_mm(focal_mm, fno_x10, dist_mm, apsc, &h_mm, &near_mm, &far_mm);
+    d->hyp.magic         = W24_HYPF_MAGIC;
+    d->hyp.version       = W24_HYPF_VERSION;
+    d->hyp.locked        = locked_val;
+    d->hyp.hyperfocal_mm = h_mm;
+    d->hyp.near_mm       = near_mm;
+    d->hyp.far_mm        = far_mm;
+    d->hyp.focus_dist_mm = dist_mm;
+    d->hyp.focal_mm      = focal_mm;
+    d->hyp.aperture_x10  = fno_x10;
+    d->hyp.coc_um        = (u16)(apsc ? W24_COC_APSC_UM : W24_COC_FF_UM);
+    d->hyp.last_err      = err_code;
+    u32 seq = __atomic_load_n(&d->hyp.seq, __ATOMIC_RELAXED) + 1u;
+    __atomic_store_n(&d->hyp.seq, seq, __ATOMIC_RELEASE);
+    if (out_h_mm)    *out_h_mm    = h_mm;
+    if (out_near_mm) *out_near_mm = near_mm;
+    if (out_far_mm)  *out_far_mm  = far_mm;
+    return ok;
+}
+
+/* Format dynamic Wave 24 Hyperfocal toast: "HYPERFOCAL \xC2\xB7 3.4M LOCKED (1.7M-INF)" */
+static void focus_format_hyp_toast(char out_buf[48], u32 h_mm, u32 near_mm) {
+    u32 p = 0u;
+    p = fr_append_str(out_buf, p, 48u, "HYPERFOCAL \xC2\xB7 ");
+    p = fr_append_mark_dist(out_buf, p, 48u, h_mm, 0u);
+    p = fr_append_str(out_buf, p, 48u, " LOCKED (");
+    p = fr_append_mark_dist(out_buf, p, 48u, near_mm, 0u);
+    p = fr_append_str(out_buf, p, 48u, "-INF)");
+    out_buf[p] = '\0';
+}
+
+/* Wave 24 Closed-Loop Hyperfocal Servo Lock:
+ *   1. Compute exact thin-lens H = f^2 / (N * CoC) + f (CoC = 29 um FF / 19 um APS-C)
+ *   2. Save original Sony focus mode & engage volatile MF via PID 0x4023 (0 NVRAM!)
+ *   3. Drive E-mount stepper in diopter space to [H .. 1.125*H] (guaranteeing far == INF)
+ *   4. Publish live Near/Far/H peer telemetry @ +0x0300 & post UXMB v1 confirmation toast! */
+static void run_hyperfocal_servo(volatile struct focus_data *d) {
+    __atomic_store_n(&d->rack_active, 1u, __ATOMIC_RELEASE);
+
+    u32 h_mm = 0u, near_mm = 0u, far_mm = 0u;
+    if (!focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_NO_OPTICS, &h_mm, &near_mm, &far_mm) || h_mm == 0u) {
+        d->err = FR_ERR_NO_OPTICS;
+        d->hyp.snap_abort++;
+        d->abort_cnt++;
+        focus_emit_toast(d, "HYPERFOCAL * NO LENS OPTICS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
+        return;
+    }
+
+    u32 start_dist = read_focus_dist_mm_direct();
+    if (start_dist == 0u) {
+        (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_UNENCODED, 0, 0, 0);
+        d->err = FR_ERR_UNENCODED_LENS;
+        d->hyp.snap_abort++;
+        d->abort_cnt++;
+        focus_emit_toast(d, "HYPERFOCAL * UNENCODED LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
+        return;
+    }
+
+    u32 start_pos = 0u, lens_id = 0u, ipc_err = 0u;
+    if (!hw_ipc_414d_get_pos(&start_pos, &lens_id, &ipc_err) || lens_id == 0u) {
+        (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_UNENCODED, 0, 0, 0);
+        d->err = FR_ERR_NO_LENS;
+        d->hyp.snap_abort++;
+        d->abort_cnt++;
+        focus_emit_toast(d, "NO AF LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
+        return;
+    }
+
+    /* Save current focus mode and lock volatile MF via PID 0x4023 (0 NVRAM!) */
+    u32 prev_fm = read_focus_mode_direct();
+    d->hyp.orig_focus_mode = prev_fm;
+    int switched_mf = 0;
+    if (prev_fm != 6u) {
+        if (!hw_ipc_4023_focus_mode(6u)) {
+            (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_MF_FAIL, 0, 0, 0);
+            d->err = FR_ERR_MF_FAIL;
+            d->hyp.snap_abort++;
+            d->abort_cnt++;
+            focus_emit_toast(d, "HYPERFOCAL * SWITCH TO MF", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
+            return;
+        }
+        switched_mf = 1;
+    }
+
+    struct fr_hyp_ctrl hctrl;
+    fr_hyp_ctrl_init(&hctrl, h_mm, start_pos, start_dist, lens_id);
+    u64 prev_ms = read_monotonic_ms();
+
+    for (;;) {
+        u32 sm = read_sysmode_direct();
+        u32 cancel_reason = FR_ERR_OK;
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+            cancel_reason = FR_ERR_SHUTDOWN;
+        } else if (__atomic_load_n(&d->cancel_req, __ATOMIC_ACQUIRE) != 0u) {
+            cancel_reason = FR_ERR_USER_CANCEL;
+        } else if (sm != 2u && sm != 3u) {
+            cancel_reason = FR_ERR_BAD_MODE;
+        }
+
+        u32 meas_pos = 0u, meas_lens = 0u, r_err = 0u, meas_dist = 0u;
+        if (cancel_reason == FR_ERR_OK) {
+            (void)hw_ipc_414d_get_pos(&meas_pos, &meas_lens, &r_err);
+            meas_dist = read_focus_dist_mm_direct();
+        }
+
+        u64 now_ms = read_monotonic_ms();
+        u32 dt_ms  = (now_ms > prev_ms) ? (u32)(now_ms - prev_ms) : FR_TICK_MS;
+        prev_ms    = now_ms;
+        if (dt_ms < 5u)   dt_ms = FR_TICK_MS;
+        if (dt_ms > 200u) dt_ms = 200u;
+
+        struct fr_cmd cmd;
+        u32 st = fr_hyp_ctrl_step(&hctrl, meas_pos, meas_dist, meas_lens, r_err, cancel_reason, dt_ms, &cmd);
+        d->tick_cnt++;
+
+        switch (cmd.kind) {
+            case FR_CMD_STOP:
+                emergency_motor_stop(0u);
+                break;
+            case FR_CMD_MF_STEP:
+                (void)hw_ipc_4020_step(cmd.dir, cmd.step);
+                break;
+            case FR_CMD_MICRO_STEP:
+                (void)hw_ipc_40dd_micro(cmd.dir);
+                break;
+            default:
+                break;
+        }
+
+        if (st == FR_STEP_DONE) {
+            u32 fh = 0u, fn = 0u, ff = 0u;
+            (void)focus_publish_hyp_peer(d, 1u, W24_HYP_ERR_OK, &fh, &fn, &ff);
+            if (fh == 0u) fh = h_mm;
+            if (fn == 0u) fn = fh >> 1u;
+            d->hyp.snap_ok++;
+            d->err = FR_ERR_OK;
+            d->ok_cnt++;
+            char tbuf[48];
+            focus_format_hyp_toast(tbuf, fh, fn);
+            focus_post_toast(d, tbuf, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+            break;
+        }
+        if (st == FR_STEP_ABORT) {
+            if (switched_mf && prev_fm != 6u) {
+                (void)hw_ipc_4023_focus_mode(prev_fm);
+            }
+            u32 herr = W24_HYP_ERR_TIMEOUT;
+            if (hctrl.abort_reason == FR_ERR_RING_TOUCH)          { herr = W24_HYP_ERR_RING_TOUCH; d->ring_aborts++; }
+            else if (hctrl.abort_reason == FR_ERR_LENS_SWAP)      { herr = W24_HYP_ERR_LENS_SWAP;  d->swap_aborts++; }
+            else if (hctrl.abort_reason == FR_ERR_UNENCODED_LENS) { herr = W24_HYP_ERR_UNENCODED; }
+            else if (hctrl.abort_reason == FR_ERR_STALL)          { herr = W24_HYP_ERR_TIMEOUT;    d->stall_aborts++; }
+            (void)focus_publish_hyp_peer(d, 0u, herr, 0, 0, 0);
+            d->hyp.snap_abort++;
+            d->err = hctrl.abort_reason;
+            d->abort_cnt++;
+            if (hctrl.abort_reason == FR_ERR_RING_TOUCH) {
+                focus_emit_toast(d, "HYPERFOCAL * CANCELLED RING", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+            } else if (hctrl.abort_reason == FR_ERR_UNENCODED_LENS) {
+                focus_emit_toast(d, "HYPERFOCAL * UNENCODED LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason != FR_ERR_SHUTDOWN) {
+                focus_emit_toast(d, "HYPERFOCAL * ABORTED", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+            }
+            break;
+        }
+        sleep_ms(FR_TICK_MS);
+    }
+
+    __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
 }
 
 /* =========================================================================
@@ -1163,6 +1434,10 @@ worker_loop:
             execute_set_point_now(d, 2u, 0);
             goto worker_exit;
         }
+        if (act == FR_DEF_HYPERFOCAL) {
+            run_hyperfocal_servo(d);
+            goto worker_exit;
+        }
         if (act == FR_DEF_RACK_AB) {
             /* Refresh live position & target right as Live View settles, then fall straight into Phase B! */
             u32 cur_pos = 0u, lens_id = 0u, ipc_err = 0u;
@@ -1212,8 +1487,13 @@ worker_loop:
         goto worker_exit;
     }
 
-    /* Phase B (direct live-view start): run 50 Hz servo immediately */
-    run_focus_rack_servo(d);
+    /* Phase B (direct live-view start): run 50 Hz rack or hyperfocal servo immediately */
+    if (d->job_kind == 1u) {
+        d->job_kind = 0u;
+        run_hyperfocal_servo(d);
+    } else {
+        run_focus_rack_servo(d);
+    }
 
 worker_exit:
     __atomic_store_n(&d->cancel_req,   0u,             __ATOMIC_RELEASE);
@@ -1622,6 +1902,70 @@ static void action_start_or_toggle_rack(int from_menu) {
     d->spawns++;
 }
 
+static void action_snap_hyperfocal(int from_menu) {
+    volatile struct focus_data *d = DATA();
+    ensure_defaults(d);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        d->err = FR_ERR_SHUTDOWN;
+        return;
+    }
+    u32 sm = read_sysmode_direct();
+    if (sm != 2u && sm != 3u) {
+        d->err = FR_ERR_BAD_MODE;
+        focus_emit_toast(d, "USE IN STILLS OR MOVIE", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+        return;
+    }
+    /* Refresh live DoF peer immediately so Zone D3 has current H/Near/Far even before seek completes */
+    u32 h_mm = 0u, near_mm = 0u, far_mm = 0u;
+    if (!focus_publish_hyp_peer(d, d->hyp.locked, W24_HYP_ERR_OK, &h_mm, &near_mm, &far_mm) || h_mm == 0u) {
+        d->err = FR_ERR_NO_OPTICS;
+        d->hyp.snap_abort++;
+        d->abort_cnt++;
+        focus_emit_toast(d, "HYPERFOCAL * NO LENS OPTICS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        return;
+    }
+    if (from_menu && !is_shooting_or_mag_screen(read_active_screen_id())) {
+        arm_deferred_action(d, FR_DEF_HYPERFOCAL, "EXIT MENU -> HYPERFOCAL", FR_ACCENT_GOLD);
+        return;
+    }
+    if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != WORKER_STOPPED) {
+        action_stop_rack(FR_ERR_USER_CANCEL, 1u);
+        return;
+    }
+    u32 expected = WORKER_STOPPED;
+    if (!__atomic_compare_exchange_n(&d->worker_state, &expected, WORKER_STARTING, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_RELEASE);
+    d->job_kind = 1u;
+    if (!spawn_worker_thread()) {
+        d->job_kind = 0u;
+        __atomic_store_n(&d->worker_state, WORKER_STOPPED, __ATOMIC_RELEASE);
+        d->err = FR_ERR_SPAWN_FAIL;
+        d->abort_cnt++;
+        focus_emit_toast(d, "RACK WORKER FAILED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+        return;
+    }
+    d->spawns++;
+}
+
+static void action_unlock_hyperfocal(void) {
+    volatile struct focus_data *d = DATA();
+    ensure_defaults(d);
+    u32 was_locked = d->hyp.locked;
+    u32 restore_fm = d->hyp.orig_focus_mode;
+    if (was_locked && restore_fm != 6u && restore_fm <= 6u && restore_fm != 3u && restore_fm != 5u) {
+        (void)hw_ipc_4023_focus_mode(restore_fm);
+    }
+    (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_OK, 0, 0, 0);
+    d->err = FR_ERR_OK;
+    d->ok_cnt++;
+    focus_refresh_hud(d);
+    focus_post_toast(d, "HYPERFOCAL \xC2\xB7 UNLOCKED", UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
+}
+
 /* =========================================================================
  * Custom Key Shooting-Screen Interceptor (called from RX cave 0x01656750)
  * ========================================================================= */
@@ -1687,6 +2031,7 @@ void focus_hook_ck_event(void *ev_ptr) {
 __attribute__((section(".text.1avail"), used))
 u32 focus_avail(void) {
     ensure_labels();
+    (void)focus_publish_hyp_peer(DATA(), DATA()->hyp.locked, DATA()->hyp.last_err, 0, 0, 0);
     u32 sm = read_sysmode_direct();
     return (sm == 2u || sm == 3u) ? 0u : 1u;
 }
@@ -1754,6 +2099,8 @@ u32 focus_commit(u32 alias) {
         case 8u:  action_set_speed(FR_SPEED_SNAP); break;      /* Speed Snap AF */
         case 9u:  action_stop_rack(FR_ERR_USER_CANCEL, 1u); break; /* Stop Rack / Cancel Armed */
         case 10u: action_clear_ab(); break;                    /* Clear A & B */
+        case 11u: action_snap_hyperfocal(1); break;            /* Wave 24: 1-Click Hyperfocal Servo Lock */
+        case 12u: action_unlock_hyperfocal(); break;           /* Wave 24: Unlock Hyperfocal & restore AF/MF */
         default: return 0u;
     }
     return 1u;

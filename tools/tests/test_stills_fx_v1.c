@@ -53,19 +53,24 @@
 #include <string.h>
 
 #define HOST_TEST 1
+#define UXMB_HOST_HOOK 1
 #define SFX_INLINE_HOST_POOL 1
 
 #include "stills_fx_core.h"
 
-/* Inline host pool constants matching Ver. 2.01 leaf 0x5a657a8 & rows 1034,1035,1525..1529 */
+/* Inline host pool constants matching Ver. 2.01 leaf 0x5a657a8 & rows 1034..1000 */
 #define SFX_MAGIC               0x58465453u
-#define SFX_NLABELS             10u
+#define SFX_NLABELS             12u
 #define APPFW_DLSYM             0x165e810UL
 #define APPFW_MPR_RECORD_STILL  0x357c9f0UL
 #define APPFW_SYSTEM_MODE       0x285f040UL
 #define APPFW_SYSMODE_OFF       0x7e5d428UL
 #define APPFW_REC_STATUS_FN     0x285c1e0UL
 #define APPFW_REC_STATUS_OFF    0x7e54c38UL
+#define APPFW_CL_VAL_FN         0x286964cUL
+#define APPFW_CL_VAL_OFF        0x7e70598UL
+#define PEER_FILM_LEAF_VA       0x05a22440UL
+#define PEER_FILM_MAGIC         0x4d4c4946u
 #define LIBOBJ_INST             0x174f78UL
 #define LIBOBJ_MKTEXT           0x12459cUL
 #define LIBOBJ_IMPL             0x2ec9b8UL
@@ -73,9 +78,46 @@
 #define LIBMPR_DMM_DISP         0x2b1d78UL
 #define LIBMPR_STREAM_GOT       0x2fda00UL
 
-static const sfx_u32 SFX_ALIASES[9] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u, 997u, 998u };
+static const sfx_u32 SFX_ALIASES[11] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u, 997u, 998u, 999u, 1000u };
 
 #include "stills_fx_block.c"
+
+static struct ux_toast_bus g_sfx_ux_bus;
+static u32 g_mock_roll = 0u;
+static u32 g_mock_cl   = 0u;
+static u8 *g_clean_file_buf = NULL;
+static u32 g_clean_file_len = 0u;
+static u32 g_clean_file_seq = 0u;
+static u32 g_clean_file_writes = 0u;
+static int g_clean_write_to_disk = 0;
+
+volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
+    (void)appfw_base;
+    return &g_sfx_ux_bus;
+}
+void sfx_host_get_active_stock(u32 *out_roll, u32 *out_cl) {
+    *out_roll = g_mock_roll;
+    *out_cl   = g_mock_cl;
+}
+int sfx_host_write_clean_file(u32 seq, const u8 *buf, u32 len) {
+    g_clean_file_writes++;
+    g_clean_file_seq = seq;
+    free(g_clean_file_buf);
+    g_clean_file_buf = (u8 *)malloc(len);
+    if (!g_clean_file_buf) return 0;
+    memcpy(g_clean_file_buf, buf, len);
+    g_clean_file_len = len;
+    if (g_clean_write_to_disk) {
+        char fname[64];
+        snprintf(fname, sizeof(fname), "CLN0%04u.JPG", seq % 10000u);
+        FILE *fp = fopen(fname, "wb");
+        if (!fp) return 0;
+        size_t nw = fwrite(buf, 1, len, fp);
+        fclose(fp);
+        if (nw != len) return 0;
+    }
+    return 1;
+}
 
 /* =========================================================================
  * Host Mock Runtime (Tracks Every Single mmap/munmap & DMM Handle!)
@@ -2132,9 +2174,163 @@ static void test_wave19_perf_and_safety_fixes(struct sfx_workspace *ws) {
     }
 }
 
+static void test_wave24_per_stock_grain_and_clean_copy(struct sfx_workspace *ws) {
+    printf("[11/11] Testing Wave 24 Composable Per-Stock Grain (0..9) + Side-by-Side Clean Copy (/DCIM/101CLEAN/)...\n");
+    const u16 W = 256u, H_IMG = 192u;
+    const u32 CAP = 512u * 1024u;
+    struct test_img flat = img_alloc(W, H_IMG, 3u);
+    for (u32 i = 0; i < (u32)W * H_IMG; i++) {
+        flat.y[i]  = 128u;
+        flat.cb[i] = 128u;
+        flat.cr[i] = 128u;
+    }
+    u8 *in_jpg  = (u8 *)malloc(CAP);
+    u8 *out_jpg = (u8 *)malloc(CAP);
+    CHECK(in_jpg && out_jpg, "oom");
+    u32 in_len = encode_test_jpeg(ws, &flat, 2u, 1u, 2u, 0u, 0u, 1, in_jpg, CAP);
+
+    /* 11A. Monotonic RMS hierarchy across Per-Stock Grain Levels 1, 3, 5, 7, 9 (standalone mode=OFF!) */
+    double prev_rms = 0.0;
+    const u8 test_lvls[5] = { 1u, 3u, 5u, 7u, 9u };
+    for (int li = 0; li < 5; li++) {
+        ws->grain_level = test_lvls[li];
+        ws->grain_halation = 0u;
+        u32 olen = 0u; u16 ow = 0, oh = 0;
+        sfx_err_t er = sfx_process_jpeg(ws, in_jpg, in_len, NULL, 0u, out_jpg, CAP, &olen,
+                                        SFX_MODE_OFF, 0x24A10000u + (u32)li, &ow, &oh);
+        CHECK(er == SFX_OK && ow == W && oh == H_IMG, "standalone grain lvl %u failed (%d)", test_lvls[li], (int)er);
+        struct test_img dec = decode_verify_jpeg(out_jpg, olen, 0u);
+        double mse = 0.0;
+        for (size_t i = 0; i < (size_t)W * H_IMG; i++) {
+            double dv = (double)dec.y[i] - 128.0;
+            mse += dv * dv;
+        }
+        double rms = sqrt(mse / (double)((size_t)W * H_IMG));
+        CHECK(rms > prev_rms + 0.4, "grain lvl %u RMS %.3f not strictly > prev %.3f", test_lvls[li], rms, prev_rms);
+        prev_rms = rms;
+        img_free(&dec);
+    }
+    ws->grain_level = 0u; ws->grain_halation = 0u;
+    printf("      11A. Per-Stock Grain Levels 1<3<5<7<9 strictly monotonic RMS (top=%.2f): PASS!\n", prev_rms);
+
+    /* 11B. Composable 2-Stage Single-Pass: Anamorphic 1.6x + Per-Stock Grain L6!
+     *      Letterbox matte bars MUST remain pure studio black while cinema interior carries grain! */
+    ws->grain_level = 6u;
+    ws->grain_halation = 0u;
+    u32 alen = 0u; u16 aow = 0, aoh = 0;
+    CHECK(sfx_process_jpeg(ws, in_jpg, in_len, NULL, 0u, out_jpg, CAP, &alen,
+                           SFX_MODE_ANAMORPH_160, 0x24B20001u, &aow, &aoh) == SFX_OK,
+          "composable Anamorphic 1.6x + Grain L6 failed");
+    ws->grain_level = 0u;
+    {
+        struct test_img dec = decode_verify_jpeg(out_jpg, alen, 0u);
+        /* Top 16 rows are pure black matte bar (y_top = (192 - 120)/2 = 36) */
+        double top_max = 0.0, mid_mse = 0.0;
+        for (u32 y = 0; y < 16u; y++)
+            for (u32 x = 0; x < W; x++)
+                if (dec.y[y * W + x] > top_max) top_max = dec.y[y * W + x];
+        for (u32 y = 64u; y < 128u; y++)
+            for (u32 x = 0; x < W; x++) {
+                double dv = (double)dec.y[y * W + x] - 128.0;
+                mid_mse += dv * dv;
+            }
+        double mid_rms = sqrt(mid_mse / (double)(64u * W));
+        CHECK(top_max <= 3.0, "Anamorphic+Grain corrupted black matte bar (max=%f)!", top_max);
+        CHECK(mid_rms >= 3.0, "Anamorphic+Grain missing grain in active cinema area (rms=%.2f)!", mid_rms);
+        printf("      11B. Composable Anamorphic 1.6x + Grain L6 (matte_max=%.1f, interior_rms=%.2f): PASS!\n", top_max, mid_rms);
+        img_free(&dec);
+    }
+
+    /* 11C. Full Hook + Per-Stock Persistence + Side-by-Side Clean Copy + RecordStill Called STRICTLY ONCE! */
+    struct sfx_data *d = (struct sfx_data *)calloc(1, 0x1000);
+    H.data = (u64)d;
+    memset(&g_sfx_ux_bus, 0, sizeof(g_sfx_ux_bus));
+    g_mock_sysmode = 2u; g_mock_rec_status = 0u;
+    g_clean_write_to_disk = 1;
+    g_clean_file_writes = 0u;
+
+    /* Select Roll 2 + FL3 (CineStill 800T = stock 10) -> cycle grain to Level 6! */
+    g_mock_roll = 2u; g_mock_cl = 18u;
+    for (int k = 0; k < 6; k++) CHECK(sfx_commit(SFX_ALIAS_GRAIN) == 1u, "cycle 800T grain");
+    CHECK(d->stock_grain_lvl[10] == 6u && d->active_stock_idx == 10u, "800T per-stock grain == 6");
+    CHECK(d->mode == SFX_MODE_OFF, "cycling grain preserves mode (non-destructive!)");
+    CHECK(g_sfx_ux_bus.magic == UXMB_MAGIC && d->toast_sent == 6u, "UXMB toasts emitted on grain cycle");
+
+    /* Switch to Roll 2 + VV2 (Portra 400 = stock 7) -> independent level 3! */
+    g_mock_roll = 2u; g_mock_cl = 4u;
+    for (int k = 0; k < 3; k++) CHECK(sfx_commit(SFX_ALIAS_GRAIN) == 1u, "cycle Portra grain");
+    CHECK(d->stock_grain_lvl[7] == 3u && d->stock_grain_lvl[10] == 6u, "per-stock grain levels independent!");
+
+    /* Enable Gallery Frame (mode 8) + Clean Copy toggle (row 10, alias 1000)! */
+    CHECK(sfx_commit(998u) == 1u && d->mode == SFX_MODE_GALLERY_FRAME, "commit Gallery Frame");
+    CHECK(sfx_commit(SFX_ALIAS_CLEAN) == 1u && d->dual_save_clean == 1u, "toggle Clean Copy ON");
+    CHECK(d->mode == SFX_MODE_GALLERY_FRAME, "Clean Copy toggle preserves Gallery Frame mode!");
+
+    /* Test BOTH standard SOI JPEG AND Sony BIONZ XR headerless FFDB + exif_src JPEG! */
+    g_dmm[0].handle = 0xA01u; g_dmm[0].cap = CAP; g_dmm[0].buf = (u8 *)calloc(1, CAP);
+    g_dmm[1].handle = 0xA02u; g_dmm[1].cap = 4096u; g_dmm[1].buf = (u8 *)calloc(1, 4096u);
+
+    /* Shot 1: BIONZ XR headerless main_jpg (strip FF D8 + APP1 into exif_src, leave FF DB.. in main_jpg!) */
+    u32 ffdb_pos = 0u;
+    for (u32 p = 2u; p + 1u < in_len; p++) {
+        if (in_jpg[p] == 0xFFu && in_jpg[p + 1u] == 0xDBu) { ffdb_pos = p; break; }
+    }
+    CHECK(ffdb_pos > 2u && ffdb_pos < 4000u, "found FFDB split for headerless BIONZ XR test");
+    memcpy(g_dmm[1].buf, in_jpg, ffdb_pos); /* exif_src starts with FF D8 + APP1 */
+    memcpy(g_dmm[0].buf, in_jpg + ffdb_pos, in_len - ffdb_pos); /* headerless main_jpg starts with FF DB */
+
+    struct sfx_jpg_info ji;
+    struct sfx_record_still_in rin;
+    memset(&ji, 0, sizeof(ji)); memset(&rin, 0, sizeof(rin));
+    rin.jpg0 = &ji;
+    ji.exif_src.mem_handle = 0xA02u; ji.exif_src.valid_size = ffdb_pos;
+    ji.main_jpg.mem_handle = 0xA01u; ji.main_jpg.valid_size = in_len - ffdb_pos;
+
+    int rs_before = g_record_still_calls;
+    sfx_hook_record_still(&rin, NULL);
+    int rs_delta = g_record_still_calls - rs_before;
+    CHECK(rs_delta == 1, "mpr::RecordStill MUST be called STRICTLY ONCE (got %d)!", rs_delta);
+    CHECK(d->clean_saved_cnt == 1u && d->clean_err_cnt == 0u, "clean backup saved cleanly");
+    CHECK(g_clean_file_writes == 1u && g_clean_file_len == in_len, "clean backup length exact");
+    CHECK(memcmp(g_clean_file_buf, in_jpg, in_len) == 0, "clean backup is BIT-EXACT original JPEG with SOI+EXIF!");
+
+    /* Verify clean backup JPEG decodes cleanly to RMSE == 0.0 vs original AND primary has Gallery Frame + Grain! */
+    struct test_img cln_dec = decode_verify_jpeg(g_clean_file_buf, g_clean_file_len, 0u);
+    CHECK(cln_dec.y[0] == 128u && cln_dec.y[(H_IMG / 2) * W + W / 2] == 128u, "clean backup decoded clean!");
+    img_free(&cln_dec);
+
+    /* Primary main_jpg (headerless) + SOI decodes cleanly with warm paper border (Y>220 at [0,0]) + grain interior! */
+    u8 *prim_full = (u8 *)malloc(ji.main_jpg.valid_size + 2u);
+    prim_full[0] = 0xFFu; prim_full[1] = 0xD8u;
+    memcpy(prim_full + 2u, g_dmm[0].buf, ji.main_jpg.valid_size);
+    struct test_img prm_dec = decode_verify_jpeg(prim_full, ji.main_jpg.valid_size + 2u, 0u);
+    CHECK(prm_dec.y[0] >= 220u, "primary received Gallery Frame archival border");
+    double p_mse = 0.0;
+    for (u32 y = 48u; y < 144u; y++)
+        for (u32 x = 48u; x < 208u; x++) {
+            double dv = (double)prm_dec.y[y * W + x] - 128.0;
+            p_mse += dv * dv;
+        }
+    double p_rms = sqrt(p_mse / (double)(96u * 160u));
+    CHECK(p_rms >= 1.5, "primary Gallery Frame interior received composable Portra L3 grain (rms=%.2f)!", p_rms);
+    printf("      11C. Headerless BIONZ XR + Clean Copy (/DCIM/101CLEAN/CLN00001.JPG bit-exact, RecordStill=%d, primary border=%u grain_rms=%.2f): PASS!\n",
+           rs_delta, (unsigned)prm_dec.y[0], p_rms);
+    img_free(&prm_dec);
+    free(prim_full);
+
+    /* Clean up temp disk file & mocks */
+    remove("CLN00001.JPG");
+    g_clean_write_to_disk = 0;
+    free(g_clean_file_buf); g_clean_file_buf = NULL;
+    free(g_dmm[0].buf); g_dmm[0].buf = NULL; g_dmm[0].handle = 0u;
+    free(g_dmm[1].buf); g_dmm[1].buf = NULL; g_dmm[1].handle = 0u;
+    free(d); H.data = 0ULL;
+    free(in_jpg); free(out_jpg); img_free(&flat);
+}
+
 int main(int argc, char **argv) {
     const char *libmpr_path = (argc > 1) ? argv[1] : NULL;
-    printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 19 Fast) ===\n");
+    printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 24 Parity) ===\n");
     printf("    sizeof(sfx_workspace) = %zu B (%.2f MB)\n",
            sizeof(struct sfx_workspace), (double)sizeof(struct sfx_workspace) / (1024.0 * 1024.0));
     printf("    sizeof(sfx_data)      = %zu B (<= 4096 B data page)\n",
@@ -2153,12 +2349,13 @@ int main(int argc, char **argv) {
     test_quadcore_bitexact_and_fault_injection(ws);
     test_wave17_live_composite_and_gallery_frame(ws);
     test_wave19_perf_and_safety_fixes(ws);
+    test_wave24_per_stock_grain_and_clean_copy(ws);
 
     free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);
-    printf("=== ALL 10/10 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
+    printf("=== ALL 11/11 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
            (double)g_peak_mmap_bytes / (1024.0 * 1024.0));
     return 0;
 }

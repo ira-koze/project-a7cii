@@ -60,7 +60,7 @@
 
       <div class="sidebar-foot">
         <span class="sidebar-ram-note">0 NAND · Volatile RAM</span>
-        <span class="sidebar-ver">v23.1</span>
+        <span class="sidebar-ver">v24.0</span>
       </div>
     </aside>
 
@@ -97,7 +97,7 @@
           <div class="install-wrap">
             <div class="view-header">
               <h1 class="view-title">Install Suite</h1>
-              <p class="view-sub" id="install-subtitle">NTSC · 41 volatile RAM steps · ~37s</p>
+              <p class="view-sub" id="install-subtitle">NTSC · 47 volatile RAM steps · ~42s</p>
             </div>
 
             <!-- 3-Card Preset Selector -->
@@ -119,8 +119,9 @@
                 <div class="row-copy">
                   <div class="row-title-line">
                     <span class="row-title">No-Battery-Pull Suspend-to-RAM CP Wake-Heal</span>
+                    <span class="status-tag passed">Proven</span>
                   </div>
-                  <p class="row-desc">Keep mods across sleep &amp; power-off — No battery pull, 0 permanent writes.</p>
+                  <p class="row-desc">Silicon-proven (911 ms) — keep mods across sleep &amp; power-off with 0 permanent writes.</p>
                   <div id="wake-prereq-bar" class="inline-prereq hidden">
                     <span id="wake-prereq-text"></span>
                     <button type="button" id="wake-align-btn" class="link-btn accent">Align prerequisites</button>
@@ -139,12 +140,12 @@
                 <div id="preflight-hints" class="preflight-list"></div>
               </div>
 
-              <!-- Collapsed-by-Default Customize Modules (26) Disclosure -->
+              <!-- Collapsed-by-Default Customize Modules (31) Disclosure -->
               <div class="surface-row customize-row">
                 <button type="button" id="customize-toggle" class="disclosure-trigger" aria-expanded="false" aria-controls="customize-drawer">
                   <span class="disclosure-label">
                     <span>Customize modules</span>
-                    <span id="customize-count" class="muted-count">(26)</span>
+                    <span id="customize-count" class="muted-count">(31)</span>
                   </span>
                   <span class="disclosure-chev" aria-hidden="true">›</span>
                 </button>
@@ -191,14 +192,21 @@
                       <label class="check-row" for="opt-precap">
                         <input type="checkbox" id="opt-precap" />
                         <span>
-                          <strong class="check-label">Experimental Pre-Capture</strong>
+                          <strong class="check-label">Legacy Experimental Pre-Capture</strong>
                           <span class="check-sub">Stills R&amp;D · auto-disables Sleepers</span>
+                        </span>
+                      </label>
+                      <label class="check-row" for="opt-af-spot">
+                        <input type="checkbox" id="opt-af-spot" />
+                        <span>
+                          <strong class="check-label">Custom Spot AF (XS / XL / Bars)</strong>
+                          <span class="check-sub">Opt-in CP + Reticle · uses --no-wake-heal</span>
                         </span>
                       </label>
                     </div>
                   </div>
 
-                  <!-- Categorized 26-Module Toggle Grid -->
+                  <!-- Categorized 31-Module Toggle Grid -->
                   <div class="drawer-section">
                     <div class="drawer-head">
                       <span class="drawer-label">Individual Modules</span>
@@ -232,7 +240,7 @@
               <div class="job-strip-top">
                 <span id="install-job-label" class="job-strip-label">Running check…</span>
                 <div class="job-strip-right">
-                  <span id="install-job-counter" class="mono-quiet tabular">0 / 41</span>
+                  <span id="install-job-counter" class="mono-quiet tabular">0 / 47</span>
                   <button type="button" id="install-job-cancel" class="link-btn danger hidden">Cancel</button>
                   <button type="button" id="install-job-openlog" class="link-btn">View log →</button>
                 </div>
@@ -376,7 +384,7 @@
                 </div>
                 <div class="head-actions">
                   <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                  <span id="progress-counter" class="mono-quiet tabular">0 / 41</span>
+                  <span id="progress-counter" class="mono-quiet tabular">0 / 47</span>
                   <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                   <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                   <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -407,14 +415,14 @@
               </div>
 
               <div class="cli-box">
-                <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --wake-heal --go</code>
+                <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go</code>
                 <button type="button" id="btn-copy-cli" class="btn-secondary btn-sm">Copy</button>
               </div>
 
               <details class="step-accordion" id="step-accordion">
                 <summary class="step-summary">
                   <span>Inspect ordered step plan</span>
-                  <span id="step-accordion-count" class="mono-quiet">41 steps</span>
+                  <span id="step-accordion-count" class="mono-quiet">47 steps</span>
                 </summary>
                 <ol id="step-list" class="step-list"></ol>
               </details>
@@ -523,7 +531,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 41</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 47</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

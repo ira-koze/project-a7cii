@@ -20,7 +20,10 @@ from pathlib import Path
 import capstone as C
 
 STAGE_DIR  = Path(__file__).resolve().parent
-MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(Path(__file__).resolve().parents[3])))
+BUILD_ROOT = STAGE_DIR.parent
+COMMON_DIR = BUILD_ROOT / "common"
+OUT_DIR    = BUILD_ROOT / "out"
+MOD_ROOT   = Path(__import__("os").environ.get("A7CII_MOD_ROOT", str(BUILD_ROOT.parent)))
 PY         = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
 DEV        = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 APPFW_P    = DEV / "nflasha15_unpacked" / "lib" / "appFw.so"
@@ -540,7 +543,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         td = Path(td_s)
         (td / "film_recipes_block.c").write_bytes((STAGE_DIR / "film_recipes_block.c").read_bytes())
         (td / "film_recipes_pool.h").write_bytes(pool_h.read_bytes())
-        (td / "ux_toast_bus.h").write_bytes(((STAGE_DIR / "ux_toast_bus.h") if (STAGE_DIR / "ux_toast_bus.h").is_file() else (STAGE_DIR.parent / "ux_toast_bus.h")).read_bytes())
+        (td / "ux_toast_bus.h").write_bytes((COMMON_DIR / "ux_toast_bus.h").read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(rec_avail)\nSECTIONS {\n  . = 0;\n"
             "  .text : {\n"
@@ -565,7 +568,7 @@ def compile_pic_block(pool_h: Path, block_rows):
             "-fno-asynchronous-unwind-tables", "-mno-outline-atomics",
             "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
-            "-I", str(STAGE_DIR.parent),
+            "-I", str(COMMON_DIR),
         ]
         obj_blk = td / "blk.o"
         elf     = td / "blk.elf"
@@ -806,9 +809,21 @@ def main():
         # 1. Host pure-C unit tests (-O2 -Wall -Wextra -Werror)
         exe_host = td / "test_film_recipes_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
-             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(STAGE_DIR.parent),
+             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
              str(STAGE_DIR / "test_film_recipes_v1.c"), "-o", str(exe_host)])
         print(run([str(exe_host)], cwd=td).strip())
+
+        # 1b. Real WSL2 QEMU AArch64 unit tests!
+        sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+        import layer1_qemu_harness as L1
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        aarch64_test = td / "test_film_recipes_aarch64"
+        run([str(PY), "-B", "-m", "ziglang", "cc",
+             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+             "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-I", str(td), "-I", str(STAGE_DIR), "-I", str(COMMON_DIR),
+             str(STAGE_DIR / "test_film_recipes_v1.c"), "-o", str(aarch64_test)])
+        print("  WSL2 QEMU AArch64:", run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_test)]).strip())
 
         # 2. Build menu/CK sites & compile freestanding Cortex-A53 PIC block
         pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_sites(labels)
@@ -868,7 +883,8 @@ def main():
         out.append("    " + hx(block[i : i + 16]) + ",")
     out.append("};")
 
-    hdr_path = STAGE_DIR / f"expected_pb_{DESIGN}.h"
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    hdr_path = OUT_DIR / f"expected_pb_{DESIGN}.h"
     hdr_path.write_text("\n".join(out) + "\n", encoding="ascii", newline="\n")
     print(f"Wrote staged header {hdr_path}")
 
@@ -918,9 +934,9 @@ def main():
             "entries": {k: hex(v) for k, v in sorted(syms.items())},
         },
     }
-    (STAGE_DIR / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
+    (OUT_DIR / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
 
-    # 6. Cross-compile Levels 36, 37, 38 .so strictly inside STAGE_DIR!
+    # 6. Cross-compile Levels 36, 37, 38 .so strictly inside OUT_DIR!
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
@@ -931,21 +947,23 @@ def main():
         "-Wl,-z,max-page-size=4096",
     ]
     readcheck_c = KIT_HELPER / "readcheck.c"
-    pb_h_arg = f'-DPB_H="{hdr_path.as_posix()}"'
+    pb_h_arg = f'-DPB_H="{hdr_path.resolve().as_posix()}"'
 
     pins = {}
     for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
+        out_so = OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
         extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
         run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(readcheck_c), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         data = out_so.read_bytes()
+        if lv == 37:
+            assert block in data, f"{out_so.name}: embedded pb_block bytes mismatch!"
         sha = hashlib.sha256(data).hexdigest()
         print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B), SHA256={sha}")
         pins[lv] = (sha, len(data))
 
     # 7. Run c2_level_run --selftest (36/36 per level = 108/108 PASS!)
-    run_c2_selftests(pins, STAGE_DIR)
+    run_c2_selftests(pins, OUT_DIR)
 
     print(f"\n=== SUMMARY PINS ({DESIGN}) ===")
     for lv, (sha, sz) in sorted(pins.items()):

@@ -6,19 +6,19 @@
 
 ---
 
-## Executive Snapshot (Waves 1 → 23)
+## Executive Snapshot (Waves 1 → 24)
 
 | Metric | Verified Value | Proof Layer |
 | --- | --- | --- |
 | **Target Camera & Firmware** | Sony ILCE-7CM2 (a7C II), Ver. `2.01` (`IMX710` 33 MP FF + `CXD90057` BIONZ XR) | Official `BODYDATA.DAT` SHA-256 `eb4943e6…e1e31` |
 | **Persistence & Brick Safety** | **100% Volatile RAM-Only** (`0` NAND writes, `0` `/usr` writes, `0` mod NVRAM writes — fail-closed Zero-NVRAM Pixel Shift) | Battery pull (10–15 s) restores 100% stock executable RAM |
 | **Paid License Policy** | **0 Paid Sony Licenses Touched** (`LICENSE_TYPE_*` strictly excluded, incl. `LICENSE_TYPE_4K120P`, `LICENSE_TYPE_GRIDLINE`) | Automated binary & builder audits |
-| **Flagship 1-Session Plan** | **41 Steps in ONE USB Connection** (`--mode multi --lab-ff60p-2f --wake-heal` NTSC / `--mode multi --pal --wake-heal` PAL) | `apply_a7cii_suite.py` + Studio Hub + SHA-256 pins |
-| **Desktop Manager & Pages** | **Cinema Lab Studio Hub** (`apps/studio_hub/`, zero external deps, optional `--wake-heal` toggle, SSE logs, `.cube` pusher) + **GitHub Pages Monograph** (`docs/site/`) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
-| **Wave 23A "Never Lost" UX** | **`UXMB` v1 4-slot CAS toast bus + 64-glyph UTF-8 font + `Cinema HUD` (`didx=0x281`) + 16-child Cinema Lab + `W23-P1` fix (`10/10` Recipes + `ST->FL` Auto-Activate)** | `301/301` safe-zone + `14/14` real AArch64 visual renders + `41/41` NTSC/PAL QEMU |
+| **Suspend-to-RAM Wake-Heal** | **PROVEN ON SILICON (`911 ms`, `92/92` spans, `dmm_success=1`, `0` errors)** — coherent CP `SenSlave WR` staging (`0x36900000`) | Real unplugged wake `CT6_20261222T150639Z` + `3,518` host tests ([Proof](docs/WAVE24_WAKE_HEAL_PROVEN.md)) |
+| **Wave 24 Frontier & Parity** | **Hyperfocal Servo Lock, Live Auto-ETTR, Proxy-OFF Guard, Digital TC Slate + JSON Sidecar, Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain `0..9` + `/DCIM/101CLEAN/`** | `71,883` Frontier + `6,319` LCD + `504` Recipes + `67` SD QEMU tests + `1,425`-leaf Layer-1 walk |
+| **Wave 24 Reclaims & Silicon** | **Native CP Pre-Capture (`0.3/0.5/1.0s`), EVF `Auto:1/2` (500 ms Debounce), Opt-In Real Spot `XS/XL` + Custom AF, `1080p 3:2 HFR OG` & `Gate 3 PAL 50p 12-Bit`** | `24/24` Spot AF + `11/11` Silicon Oracle A–P + `12/12` ARMv7-R sim + WSL2 QEMU AArch64 PASS |
+| **Desktop Manager & Pages** | **Cinema Lab Studio Hub v24.0** (`apps/studio_hub/`, calm 4-view UI, zero external deps, Proven Wake-Heal toggle) + **GitHub Pages Monograph** (`docs/site/`) | Automated REST/SSE/CSRF tests + WCAG AA & 0-leak verifiers |
 | **100% FF 4K 50p/60p + 3:2 OG** | **Gate 2G v2 Native-`0x0821` 8-Lane Dual-Core + Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) & HEVC/AVC L6.0 (`0xB4`/`0x3C`)** | 16:9 60p PROVEN ON SILICON (`C4208.MP4`, 37.54 s, 0 drops) + `8/8` ARMv7-R Silicon Oracle |
-| **Wave 23 Envelope & Scopes v4** | **28/28 IMX710 envelope audits** (`1080p 3:2` @ `50/60/100p PAL` Strong Go) · **Scopes v4 NEON `1.91×–3.47×` speedup** + Tier A `0.0 ms` HW IPSX FC/ELZ · **`4.89 ms` NEON Halation/Grain PoC** | Host + WSL2 `qemu-aarch64` NEON benchmarks & bit-exact diffs (`0` diffs) |
-| **Automated Visual UI CI** | **41.7 s WSL2 `qemu-aarch64-static` end-to-end Menu + State-Machine + 640×480 OffBitmap Visual Regression CI** | `115/115` Apply/Put-Back + `10/10` state machines + `42/42` + `14/14` visual renders PASS |
+| **Automated Visual UI CI** | **WSL2 `qemu-aarch64-static` end-to-end Menu + State-Machine + 640×480 OffBitmap Visual Regression CI** | Apply/Re-Apply/Put-Back (`cp_diff=0 B`), `301/301` safe-zone & `1,425`-leaf menu walker PASS |
 
 ---
 
@@ -32,7 +32,7 @@ flowchart LR
 
     subgraph CAM["Sony ILCE-7CM2 (Ver. 2.01) — 100% Volatile RAM"]
         direction LR
-        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>16-Child Cinema Lab · UXMB v1 Toast Bus<br/>Cinema HUD · Scopes · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Film Rolls · Stills FX · Wake-Heal"]
+        AP["AP — Cortex-A53 Linux (AArch64)<br/>appFw.so · libmpr.so · libObj.so<br/>21-Child Cinema Lab · UXMB v1 Toast Bus<br/>Cinema HUD · Scopes · 23-Grid Atlas · HW 3D MLUT<br/>Focus Rack · Digital Slate · Film Rolls · Stills FX · Wake-Heal"]
         CP["CP — Cortex-R5 BIONZ XR (ARMv7-R)<br/>cpapp-b.bin (Base 0x00108000)<br/>IMX710 SPI · 8-Lane SLVS-EC · CamCore<br/>CamLrc · CamDev · Cine EI · Focus Map · XPAN · TRINITY"]
         IMOLA["Imola2 — Video Codec DSP<br/>av-cam.bin (VIPT Cache-Safe)<br/>2CORE_ESRAM_SPEED · HEVC/AVC L6.0<br/>4K/5.7K/6.9K Open Gate + Pro Bitrate + Proxy"]
         SENS["IMX710 33 MP Sensor<br/>7008x4672 (12-bit 24p/25p)<br/>3504x2336 (11-bit MODE_SEL=0x08 50p/60p)"]
@@ -42,7 +42,7 @@ flowchart LR
     AP <-->|"libmpr.so MP4/PROF + 0x459f10 Aspect"| IMOLA
     CP <-->|"SLVS-EC 8-Lane + DMM 4336x2438"| IMOLA
     SENS -->|"SLVS-EC 8-Lane (T_ro = 12.41 ms @ 60p)"| CP
-    AP -.->|"Optional --wake-heal<br/>Auto-Restores 7 CP Modules on Resume"| CP
+    AP -.->|"Proven Wake-Heal (default ON; --no-wake-heal opt-out)<br/>Auto-Restores 7 CP Modules on Resume (911 ms)"| CP
 ```
 
 ---
@@ -56,7 +56,7 @@ flowchart LR
 
 ---
 
-## Release Evolution Roadmap (Waves 1 → 23 + Next Horizons)
+## Release Evolution Roadmap (Waves 1 → 24)
 
 ### Phase I — Foundations & Multi-Resolution Open Gate (Waves 1–4)
 
@@ -80,7 +80,7 @@ flowchart LR
 | Wave | Milestone | Status | Key Technical Breakthrough | Documentation |
 | :---: | --- | --- | --- | --- |
 | **W15–W19** | **Cinema Lab Hub, 23-Grid Atlas, 20³ HW 3D MLUT v2, 11-Mode Scopes v3, Focus Rack & ARMv7-R Oracle** | **PROVEN ON SILICON** | Dedicated `MENU -> Cinema Lab` tab, 12 Dual-Aspect Frame Guides + 6 NEON Mattes + 23 Composition Grids, 9 Film Recipes, 5 zero-USB procedural `20³` IPSX HW 3D MLUTs + 16-slot `.cube` USB pusher, eased Focus Rack A↔B, 11-mode Scopes v3 (`EL Zone` + `650nm Astro Red`), and concrete ARMv7-R Silicon Oracle (`cp_oracle.py`). | [`WAVE15_CINEMA_LAB_AND_FF60P.md`](docs/WAVE15_CINEMA_LAB_AND_FF60P.md) |
-| **W20–W21.2** | **Gate 2G v2 100.00% FF 4K 50p/60p + Imola2 `2CORE_ESRAM_SPEED` + RAM-Only CP Wake-Heal** | **16:9 60p PROVEN ON SILICON (`C4208.MP4`, 37.54 s, 0 drops) · 3:2 OG 60p & Wake-Heal Bench-Ready** | Solved RDC6 64-px alignment (`dw=-576`), native 8-lane `MODE_SEL=0x08` (`T_ro = 12.41 ms`), bounded 4-VD `0x01210F4A` pulse, Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) + HEVC/AVC Level 6.0 (`0xB4`/`0x3C`) for `3840×2560 @ 60p`, and optional `--wake-heal` LZSS pool restoring 7 CP modules across Suspend-to-RAM. | [`WAVE15_CINEMA_LAB_AND_FF60P.md`](docs/WAVE15_CINEMA_LAB_AND_FF60P.md) · `tools/builders/build_gate2f_8lane.py` |
+| **W20–W21.2** | **Gate 2G v2 100.00% FF 4K 50p/60p + Imola2 `2CORE_ESRAM_SPEED` + RAM-Only CP Wake-Heal** | **16:9 60p & WAKE-HEAL PROVEN ON SILICON (`C4208.MP4` + `CT6_20261222T150639Z` `911 ms`) · 3:2 OG 60p Verified** | Solved RDC6 64-px alignment (`dw=-576`), native 8-lane `MODE_SEL=0x08` (`T_ro = 12.41 ms`), bounded 4-VD `0x01210F4A` pulse, Imola2 `2CORE_ESRAM_SPEED` (`0x46f`) + HEVC/AVC Level 6.0 (`0xB4`/`0x3C`) for `3840×2560 @ 60p`, and silicon-proven Wake-Heal LZSS pool (default ON; `--no-wake-heal` opt-out) restoring all 7 CP modules in `911 ms` across Suspend-to-RAM. | [`WAVE15_CINEMA_LAB_AND_FF60P.md`](docs/WAVE15_CINEMA_LAB_AND_FF60P.md) · [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) |
 | **W21.3** | **100% Volatile Zero-NVRAM Native Sony Pixel Shift (`TRINITY` `PID 0x40ee`)** | **SOFTWARE-VERIFIED / BENCH-READY** | Unlocks stock live `TRINITY` (`MID 0x130`, 4/16-shot + 18 intervals, `0` `LICENSE_TYPE_*`) with fail-closed Zero-NVRAM neutralization across `10/10` Backup hash maps + `20/20` RB-trees. | [`HONEST_NO_GOS_AND_LIMITS.md`](docs/HONEST_NO_GOS_AND_LIMITS.md) · `tools/src/pixel_shift_block.c` |
 | **W22** | **Opt-In Lab R&D: Non-Licensed 100% FF `2.40:1` CinemaScope `3840×1600 @ 120p/100p`** | **OPT-IN LAB R&D (SILICON DEBUG)** | Upgrades FREE stock `XAVC S HD 120p/100p` (`0` `LICENSE_TYPE_4K120P`) via IMX710 `3504×1460` V-ROI (`T_ro = 7.94 ms`) -> `4336×1806` LRC -> `3840×1600` Imola2 `2CORE_ESRAM_SPEED` AVC High L6.0. | `tools/src/scope120p_cp_drv.c` · `tools/builders/verify_scope120p_v1.py` |
 
@@ -93,7 +93,17 @@ flowchart LR
 | **W23-Env** | **28/28 Concrete IMX710 Silicon Envelope & High-FPS Roadmap** | **COMPLETE (28/28 EVALUATED)** | Proved `1080p 3:2 Open Gate` @ `50p / 59.94p / 100p PAL` are Strong Go (`+1.48..+11.48 ms` positive margin, `ZAF_ALT`-clean); quantified PAL 50p 12-bit 28-block (`+0.72 ms`) vs 29-block (`+0.054 ms`) and NTSC `29.97p` tight timing envelopes. | [`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md) |
 | **W23-Grain** | **Live Video Organic Grain & 4.89 ms ARM64 NEON Halation PoC** | **PROTOTYPED & QEMU-BENCHMARKED** | Mapped full BIONZ XR `MBL_ISP0..3` / `CAMHEAD NADD` / `CamNrv` / `Imola2 --tune grain` registers + built 494-instruction freestanding ARM64 NEON LiveView halation & grain PoC (`4.89 ms/frame` in QEMU, `tools/src/live_halation_neon.{h,c}`). | [`WAVE23_LIVE_VIDEO_GRAIN_HALATION.md`](docs/WAVE23_LIVE_VIDEO_GRAIN_HALATION.md) · `tools/src/live_halation_neon.c` |
 | **W23-Reclaim & Frontier** | **No-Go Reclaim, Parity Gems & Top 6 Zero-Cave Frontiers** | **BLUEPRINTS COMPLETE (BINARY-PROVEN)** | Reclaimed live CP `TimeshiftQueueController` (Pre-Capture), `Spot XS/XL` / Custom AF window hooks, and `Auto:1/2` eye-sensor debounce; mapped FX3/a7V/Fujifilm parity gems + 6 zero-cave frontiers (Hardware Bulb Intervalometer, Optical Focus Stacker, ARRI Textures, SD Speed Bench, Cinema Slate + TC, 1-Tap ETTR). | [`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md) · [`WAVE23_PARITY_GEMS.md`](docs/WAVE23_PARITY_GEMS.md) · [`WAVE23_UNHEARD_OF_FRONTIER.md`](docs/WAVE23_UNHEARD_OF_FRONTIER.md) |
-| **W23-Release** | **Cinema Lab Studio Hub + GitHub Pages Monograph (`ira-koze/project-a7cii`)** | **SHIPPED** | Launched zero-dependency **Cinema Lab Studio Hub** installer app (`apps/studio_hub/`) with modular toggles & optional `--wake-heal`, plus the editorial GitHub Pages monograph (`docs/site/`) with interactive Studio Hub configurator, SVG diagrams, and prominent community credits. | [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`docs/site/`](docs/site/) |
+| **W23-Release** | **Cinema Lab Studio Hub + GitHub Pages Monograph (`ira-koze/project-a7cii`)** | **SHIPPED** | Launched zero-dependency **Cinema Lab Studio Hub** installer app (`apps/studio_hub/`) with modular toggles & Proven Wake-Heal (default ON / `--no-wake-heal` opt-out), plus the editorial GitHub Pages monograph (`docs/site/`) with interactive Studio Hub configurator, SVG diagrams, and prominent community credits. | [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`docs/site/`](docs/site/) |
+
+### Phase V — Wave 24: Proven Wake-Heal, Frontier Cinema Tools, Reclaimed No-Gos, Tier-1 Parity & New Silicon Modes
+
+| Track | Milestone | Status | Key Technical Breakthrough | Documentation |
+| :---: | --- | --- | --- | --- |
+| **W24-WakeHeal** | **Suspend-to-RAM CP Wake-Heal Promotion (`911 ms`, `92/92` spans)** | **PROVEN ON SILICON** | Forensic proof on physical Ver. `2.01` hardware (`CT6_20261222T150639Z`): coherent CP-side `SenSlave WR` staging (`0x36900000`) executes `WH_ICACHE_STUB`, restores `0x00bef5c3`, and recovers all 7 pooled CP modules with `dmm_success=1`, `0` errors, `0` NAND. | [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) |
+| **W24-Frontier** | **Hyperfocal Lock, Live Auto-ETTR, Proxy-OFF Guard & Digital TC Slate** | **VERIFIED (HOST + QEMU + LAYER-1 FIRMWARE)** | 1-click Hyperfocal Servo Lock + Zone D3 Near/Far DoF bar; Zero-DMA Live Auto-ETTR (`0.1 EV` + Standby snap); Live `BKID 0x0276` `PRX!` Proxy-OFF warning; `0 B` cave Digital TC Slate + HW sync beep + `/mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON` (`71,883` QEMU assertions + `1,425`-leaf menu walk PASS). | [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) |
+| **W24-Parity** | **Rear LCD D65 Cal, Smart V30+ SD Unlock, 800T 3200K, Composable Grain & UVC Guard** | **VERIFIED (HOST + QEMU + ARMV7-R SIM)** | Disjoint `panel_idx=0` Rear LCD D65/Warm Cinema LUTs (`0 B` EVF touched, `6,319/6,319` PASS); Smart `>=240 Mbps` V30+ SD V60/V90 unlock (`67/67` QEMU PASS); CineStill 800T `3200K` Tungsten WB (`504/504`); Per-Stock Grain `0..9` + `/DCIM/101CLEAN/` clean backup; 12-byte Thumb-2 UVC Webcam guard (`40/40` ARMv7-R PASS). | [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) |
+| **W24-Reclaim** | **Native CP Pre-Capture, EVF `Auto:1/2` Debounce & Real Spot `XS`/`XL` Custom AF** | **VERIFIED (HOST + QEMU + ARMV7-R ORACLE)** | Overturned 3 early No-Gos cleanly in volatile RAM: live 500-node CP `TimeshiftQueueController` Pre-Capture (`0.3s/0.5s/1.0s`, S1/AF-ON, `0 B` cave); EVF `Auto:1` LCD-Open Lock & `Auto:2` 500 ms anti-chest debounce (`148 B` AP cave); opt-in Real Spot `XS/XL` + Custom Cinema AF (`--af-spot`, 5 CP hooks + AP reticle, `24/24` Oracle + `44/44` QEMU PASS). | [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) |
+| **W24-Silicon** | **`1080p 3:2 HFR OG` (50/59.94/100p PAL) & `Gate 3 PAL 50p 12-Bit 2.40:1`** | **VERIFIED (4-STAGE ORACLE + QEMU)** | Opt-in positive-margin IMX710 modes: `--lab-og1080-hfr` (`T_ro=8.52 ms`, 10-bit 4:2:2 `100p PAL` YC pool, `119.88p NTSC` stock) & `--lab-gate3-pal50` (`7008×2688` 28-block 12-bit unbinned → `3840×1600 @ 50p`, `T_ro=19.281 ms`, `Normal2Core`; `11/11` Oracle A–P, `12/12` ARMv7-R, `330+163` resolver PASS). | [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) |
 
 ---
 
@@ -111,7 +121,8 @@ flowchart LR
 
 | Category | Documents | Scope |
 | --- | --- | --- |
-| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub, cross-platform loaders |
+| **Hub, Monograph & Apps** | [`README.md`](README.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/site/`](docs/site/) · [`apps/studio_hub/README.md`](apps/studio_hub/README.md) · [`apps/README.md`](apps/README.md) | Project overview, live GitHub Pages monograph, Cinema Lab Studio Hub v24.0, cross-platform loaders |
+| **Wave 24 Releases & Proofs** | [`WAVE24_WAKE_HEAL_PROVEN.md`](docs/WAVE24_WAKE_HEAL_PROVEN.md) · [`WAVE24_PARITY_AND_RECLAIM.md`](docs/WAVE24_PARITY_AND_RECLAIM.md) · [`WAVE24_FRONTIER_AND_SILICON.md`](docs/WAVE24_FRONTIER_AND_SILICON.md) | Real-silicon Wake-Heal proof (`911 ms`), Tier-1 Parity Gems, Reclaimed No-Gos, Frontier Tools & Silicon Lab Modes |
 | **Wave 23 Research & CI** | [`WAVE23_CINEMA_UX_CRAFT.md`](docs/WAVE23_CINEMA_UX_CRAFT.md) · [`WAVE23_QEMU_UI_CI.md`](docs/WAVE23_QEMU_UI_CI.md) · [`WAVE23_LOWLAT_SCOPES_AND_POLISH.md`](docs/WAVE23_LOWLAT_SCOPES_AND_POLISH.md) · [`WAVE23_SILICON_ENVELOPE.md`](docs/WAVE23_SILICON_ENVELOPE.md) | "Never Lost" UX, Automated Visual UI CI, Zero-Lag Scopes v4, 28/28 IMX710 silicon envelope |
 | **Wave 23 Frontier & Film** | [`WAVE23_LIVE_VIDEO_GRAIN_HALATION.md`](docs/WAVE23_LIVE_VIDEO_GRAIN_HALATION.md) · [`WAVE23_RECLAIM_BLUEPRINTS.md`](docs/WAVE23_RECLAIM_BLUEPRINTS.md) · [`WAVE23_PARITY_GEMS.md`](docs/WAVE23_PARITY_GEMS.md) · [`WAVE23_UNHEARD_OF_FRONTIER.md`](docs/WAVE23_UNHEARD_OF_FRONTIER.md) | Live NEON halation/grain, No-Go reclaim (Pre-Capture/Spot XS), parity gems, Top 6 zero-cave frontiers |
 | **Cinema Lab & FF 60p** | [`WAVE15_CINEMA_LAB_AND_FF60P.md`](docs/WAVE15_CINEMA_LAB_AND_FF60P.md) · [`OPEN_GATE_ARCHITECTURE.md`](docs/OPEN_GATE_ARCHITECTURE.md) · [`WAVE6_OG_MENU_UX.md`](docs/WAVE6_OG_MENU_UX.md) | Cinema Lab Hub, 23-Grid Atlas, HW 3D MLUTs, Focus Rack, Gate 2G FF 4K 60p, 3-CPU Open Gate |

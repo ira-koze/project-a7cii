@@ -144,7 +144,9 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "highfps_scope", "lab_scope120p", "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_wake_heal", "af_spot",
+        "highfps_scope", "lab_scope120p", "lab_og1080_hfr", "lab_gate3_pal50",
+        "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
     ):
         setattr(ca, attr, getattr(args, attr))
@@ -376,8 +378,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-lab", action="store_true")
     ap.add_argument("--no-pixel-shift", action="store_true")
     ap.add_argument("--no-ff60p", action="store_true")
+    ap.add_argument("--no-digital-slate", action="store_true")
+    ap.add_argument("--no-lcd-cal", action="store_true")
+    ap.add_argument("--no-sd-unlock", action="store_true")
+    ap.add_argument("--no-precap-timeshift", action="store_true")
+    ap.add_argument("--no-evf-debounce", action="store_true")
+    ap.add_argument("--no-wake-heal", action="store_true")
+    ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")
     ap.add_argument("--highfps-scope", action="store_true", help="Mode A S35 4K 2.4:1 (3840x1600) @ 50p/60p (--mode menus-only)")
     ap.add_argument("--lab-scope120p", action="store_true", help="Wave 22 Opt-In Lab R&D: Non-Licensed 100%% FF 2.40:1 CinemaScope @ 119.88p/100p (--mode menus-only)")
+    ap.add_argument("--lab-og1080-hfr", action="store_true", help="Wave 24 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 50/59.94/100p PAL (--mode menus-only)")
+    ap.add_argument("--lab-gate3-pal50", action="store_true", help="Wave 24 Opt-In Lab R&D: Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 (--mode menus-only --pal)")
     ap.add_argument("--lab-pal50-ff", action="store_true", help="Lab R&D Mode B: PAL 50p 95%%-FF 2.4:1 (requires --pal)")
     ap.add_argument("--lab-ff60p-2f", action="store_true", help="Wave 19e Native-0x0821 8-Lane Dual-Core Gate 2F FF 4K 60p (ff60p_2f_8lane_c2_v1, 8-lane MODE_SEL=0x08 r0111=0/r0652=3/r07d9=0 + live same-mode 0x0821->0x0821 SPI+SLVS-EC toggle, default-OFF)")
     ap.add_argument("--lab-ff60p-2e", action="store_true", help="Wave 19d Native-0x0821 Dual-Core Gate 2E v2 FF 4K 60p (ff60p_2e_v2_c2_v1, 6-lane 0x5002 SPI; superseded by --lab-ff60p-2f)")

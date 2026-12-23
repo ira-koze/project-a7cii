@@ -30,7 +30,7 @@ import capstone
 
 STAGE_DIR    = Path(__file__).resolve().parent
 UX_BUILD_DIR = STAGE_DIR.parent
-MOD_ROOT     = STAGE_DIR.parents[2]
+MOD_ROOT     = STAGE_DIR.parents[1]
 PY           = MOD_ROOT / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
 DEV          = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 CPAPP_P      = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
@@ -44,10 +44,15 @@ HELPER       = TEST_CT6 / "helper"
 KIT_HELPER   = KIT_CT6  / "helper"
 HELPER_PP    = TEST_CT6 / "helper_pp"
 KIT_PP       = KIT_CT6  / "helper_pp"
-HELPER_C2    = STAGE_DIR
-KIT_C2       = STAGE_DIR
-TEST_DESIGNS = STAGE_DIR
-KIT_DESIGNS  = STAGE_DIR
+OUT_DIR      = STAGE_DIR / "out"
+OUT_PP       = OUT_DIR / "helper_pp"
+HELPER_C2    = OUT_DIR / "helper_c2"
+KIT_C2       = OUT_DIR / "helper_c2"
+TEST_DESIGNS = OUT_DIR / "designs"
+KIT_DESIGNS  = OUT_DIR / "designs"
+OUT_PP.mkdir(parents=True, exist_ok=True)
+HELPER_C2.mkdir(parents=True, exist_ok=True)
+TEST_DESIGNS.mkdir(parents=True, exist_ok=True)
 
 CP_DESIGN    = "xpan_cp_c2_v1"
 PB_DESIGN    = "xpan_stills_c2_v1"
@@ -123,6 +128,16 @@ CHP_OFF_DISP_STILL_MON    = 0x7E76D70
 CHP_OFF_DISP_MOVIE_MON    = 0x7E76E50
 CHP_OFF_DISP_STILL_EVF    = 0x7E7C508
 CHP_OFF_DISP_MOVIE_EVF    = 0x7E7C528
+
+# Wave 24 Feature 3: Ver. 2.01 Live Active Proxy Recording (BKID 0x0276: 0=ON, 1=OFF) + Movie 120p/100p FPS
+APPFW_PROXY_REC_FN        = 0x2860DC8
+APPFW_PROXY_REC_VAL_OFF   = 0x7E65C38
+APPFW_PROXY_REC_META_OFF  = 0x7E65C40
+APPFW_MOV_FMT_FN          = 0x286608C
+APPFW_MOV_FMT_OFF         = 0x7E6CBD8
+APPFW_MOV_FMT_BAK_OFF     = 0x7E6CBE0
+APPFW_FPS_FMT5_FN         = 0x28660DC
+APPFW_FPS_FMT5_OFF        = 0x7E6CC28
 
 PEER_OG_LEAF_VA      = 0x5A43BC8
 PEER_OG_MAGIC_NTSC   = 0x4E474F4D
@@ -567,7 +582,11 @@ def make_pool_header_text():
     g_chp_temp   = struct.unpack("<5I", appfw.at(CHP_GETTER_IMAGER_TEMP_C, 20))
     g_chp_batt   = struct.unpack("<5I", appfw.at(CHP_GETTER_BATT_VOLT_MV, 20))
     g_chp_disp   = struct.unpack("<5I", appfw.at(CHP_GETTER_DISP_STILL_MON, 20))
-    for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_batt, g_chp_disp):
+    g_proxy_rec  = struct.unpack("<5I", appfw.at(APPFW_PROXY_REC_FN, 20))
+    g_mov_fmt    = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
+    g_fps_fmt5   = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
+    for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_batt, g_chp_disp,
+                    g_proxy_rec, g_mov_fmt, g_fps_fmt5):
         assert _getter[4] == 0xD65F03C0, f"Cinema telemetry getter must end in ret: {[hex(x) for x in _getter]}"
     g_sc_al      = struct.unpack("<8I", libsc.at(sc_alloc, 32))
     g_sc_fr      = struct.unpack("<8I", libsc.at(sc_free, 32))
@@ -649,6 +668,14 @@ def make_pool_header_text():
         f"#define CHP_OFF_DISP_MOVIE_MON  0x{CHP_OFF_DISP_MOVIE_MON:x}UL",
         f"#define CHP_OFF_DISP_STILL_EVF  0x{CHP_OFF_DISP_STILL_EVF:x}UL",
         f"#define CHP_OFF_DISP_MOVIE_EVF  0x{CHP_OFF_DISP_MOVIE_EVF:x}UL",
+        f"#define APPFW_PROXY_REC_FN       0x{APPFW_PROXY_REC_FN:x}UL",
+        f"#define APPFW_PROXY_REC_VAL_OFF  0x{APPFW_PROXY_REC_VAL_OFF:x}UL",
+        f"#define APPFW_PROXY_REC_META_OFF 0x{APPFW_PROXY_REC_META_OFF:x}UL",
+        f"#define APPFW_MOV_FMT_FN         0x{APPFW_MOV_FMT_FN:x}UL",
+        f"#define APPFW_MOV_FMT_OFF        0x{APPFW_MOV_FMT_OFF:x}UL",
+        f"#define APPFW_MOV_FMT_BAK_OFF    0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
+        f"#define APPFW_FPS_FMT5_FN        0x{APPFW_FPS_FMT5_FN:x}UL",
+        f"#define APPFW_FPS_FMT5_OFF       0x{APPFW_FPS_FMT5_OFF:x}UL",
         f"#define APPFW_PLT_DRAW_FB       0x{APPFW_PLT_DRAW_FB:x}UL",
         f"#define APPFW_DRAW_FB_GOT       0x{APPFW_DRAW_FB_GOT:x}UL",
         f"#define PEER_OG_LEAF_VA         0x{PEER_OG_LEAF_VA:x}UL",
@@ -709,6 +736,9 @@ def make_pool_header_text():
         f"static const u32 G_CHP_TEMP[5]     = {{ {fmt_u32(g_chp_temp)} }};",
         f"static const u32 G_CHP_BATT[5]     = {{ {fmt_u32(g_chp_batt)} }};",
         f"static const u32 G_CHP_DISP_SM[5]  = {{ {fmt_u32(g_chp_disp)} }};",
+        f"static const u32 G_PROXY_REC_FN[5] = {{ {fmt_u32(g_proxy_rec)} }};",
+        f"static const u32 G_MOV_FMT_FN[5]   = {{ {fmt_u32(g_mov_fmt)} }};",
+        f"static const u32 G_FPS_FMT5_FN[5]  = {{ {fmt_u32(g_fps_fmt5)} }};",
         f"static const u32 G_SC_ALLOC[8]     = {{ {fmt_u32(g_sc_al)} }};",
         f"static const u32 G_SC_FREE[8]      = {{ {fmt_u32(g_sc_fr)} }};",
         f"static const u32 G_SC_XFER[8]      = {{ {fmt_u32(g_sc_xf)} }};",
@@ -750,6 +780,7 @@ def run_host_unit_tests():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
+        (td / "wave24_frontier_peer.h").write_text((UX_BUILD_DIR / "wave24_frontier_peer.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "test_xpan_stills_v1.c").write_text(test_src, encoding="utf8", newline="\n")
@@ -764,6 +795,7 @@ def run_host_unit_tests():
         (td / "frame_guides_pool.h").write_text(fg_pool_txt, encoding="ascii", newline="\n")
         exe = td / "test_xpan_stills_v1.exe"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-Wno-unused-function",
              "-DHOST_TEST", str(td / "test_xpan_stills_v1.c"), str(td / "frame_guides_block.c"),
              "-o", str(exe)])
         out = run([str(exe), str(CPAPP_P), str(APPFW_P)])
@@ -964,6 +996,7 @@ def compile_and_audit_pic_block(block_rows):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
+        (td / "wave24_frontier_peer.h").write_text((UX_BUILD_DIR / "wave24_frontier_peer.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(
@@ -1101,7 +1134,7 @@ def build_and_deploy_xpan_stills():
         lines.append("    " + hx(block_blob[i : i + 16]) + ",")
     lines.append("};")
     h_txt = "\n".join(lines) + "\n"
-    pb_h = STAGE_DIR / f"expected_pb_{PB_DESIGN}.h"
+    pb_h = OUT_PP / f"expected_pb_{PB_DESIGN}.h"
     pb_h.write_text(h_txt, encoding="utf8", newline="\n")
 
     doc = {
@@ -1142,12 +1175,12 @@ def build_and_deploy_xpan_stills():
         ],
         "entry_offsets": {k: f"0x{v:x}" for k, v in entry_offs.items()},
     }
-    (STAGE_DIR / f"{PB_DESIGN}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8", newline="\n")
+    (TEST_DESIGNS / f"{PB_DESIGN}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8", newline="\n")
 
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
     shas = {}
     for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{PB_DESIGN}.so"
+        out_so = HELPER_C2 / f"libJit_c2_level{lv}_{PB_DESIGN}.so"
         extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"'] + extra +
             ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
@@ -1241,7 +1274,7 @@ for (lv, des), (sha, _) in pb_shas.items():
     mod.PINS[(lv, des)] = sha
 mod.install()
 for (lv, des), (sha, _) in sorted(pb_shas.items()):
-    so_bytes = (STAGE_DIR / f"libJit_c2_level{lv}_{des}.so").read_bytes()
+    so_bytes = (HELPER_C2 / f"libJit_c2_level{lv}_{des}.so").read_bytes()
     mod.R.LIB_SHA256 = sha
     done = mod.R.selftest(so_bytes)
     assert len(done) == 36

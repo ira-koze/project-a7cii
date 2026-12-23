@@ -72,40 +72,82 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
         designs_on = [s.design for s in steps_on]
-        self.assertEqual(len(steps_on), 41)
+        self.assertEqual(len(steps_on), 47)
         self.assertIn("cp_wake_heal_c2_v1", designs_on)
         self.assertIn("pixel_shift_c2_v1", designs_on)
         self.assertIn("ff60p_2f_8lane_c2_v1", designs_on)
+        for w24 in (
+            "sd_speed_unlock_c2_v1",
+            "digital_slate_c2_v1",
+            "lcd_d65_cal_c2_v1",
+            "precap_timeshift_c2_v1",
+            "evf_auto_debounce_cave_c2_v1",
+            "evf_auto_debounce_c2_v1",
+        ):
+            self.assertIn(w24, designs_on)
         argv_on = M.build_cli_args(cfg_on, action="go")
-        self.assertIn("--wake-heal", argv_on)
+        self.assertNotIn("--wake-heal", argv_on)
+        self.assertNotIn("--no-wake-heal", argv_on)
         self.assertIn("--lab-ff60p-2f", argv_on)
 
         cfg_off = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=False)
         self.assertEqual(M.validate_config(cfg_off), [])
         steps_off = M.build_plan_steps(cfg_off)
         designs_off = [s.design for s in steps_off]
-        self.assertEqual(len(steps_off), 40)
+        self.assertEqual(len(steps_off), 46)
         self.assertNotIn("cp_wake_heal_c2_v1", designs_off)
         argv_off = M.build_cli_args(cfg_off, action="go")
-        self.assertNotIn("--wake-heal", argv_off)
+        self.assertIn("--no-wake-heal", argv_off)
+
+        # Wave 24 Gate 4E: Flagship NTSC + opt-in --af-spot + --no-wake-heal = 49 steps
+        cfg_af = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=False, af_spot=True)
+        self.assertEqual(M.validate_config(cfg_af), [])
+        steps_af = M.build_plan_steps(cfg_af)
+        designs_af = [s.design for s in steps_af]
+        self.assertEqual(len(steps_af), 49)
+        self.assertIn("af_spot_custom_cp_c2_v1", designs_af)
+        self.assertIn("af_spot_custom_reticle_c2_v1", designs_af)
+        self.assertIn("af_spot_custom_c2_v1", designs_af)
+        argv_af = M.build_cli_args(cfg_af, action="go")
+        self.assertIn("--af-spot", argv_af)
+        self.assertIn("--no-wake-heal", argv_af)
 
     def test_pal_flagship_and_wake_heal_pool(self) -> None:
         cfg_pal_on = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_pal_on), [])
         steps = M.build_plan_steps(cfg_pal_on)
         designs = [s.design for s in steps]
-        self.assertEqual(len(steps), 41)
+        self.assertEqual(len(steps), 47)
         self.assertIn("cp_wake_heal_pal_c2_v1", designs)
         self.assertIn("og_multi_cp_pal_w15_c2_v1", designs)
         self.assertIn("og_menu_pal_c2_v1", designs)
         self.assertIn("ff60p_base_c2_v1", designs)
         argv = M.build_cli_args(cfg_pal_on, action="go")
         self.assertIn("--pal", argv)
-        self.assertIn("--wake-heal", argv)
+        self.assertNotIn("--wake-heal", argv)
+        self.assertNotIn("--no-wake-heal", argv)
 
         cfg_pal_off = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=False)
-        self.assertEqual(len(M.build_plan_steps(cfg_pal_off)), 40)
-        self.assertNotIn("--wake-heal", M.build_cli_args(cfg_pal_off, action="go"))
+        self.assertEqual(len(M.build_plan_steps(cfg_pal_off)), 46)
+        self.assertIn("--no-wake-heal", M.build_cli_args(cfg_pal_off, action="go"))
+
+    def test_wave24_silicon_modes_39_steps(self) -> None:
+        cfg_og = M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="og1080_hfr", wake_heal=False)
+        self.assertEqual(M.validate_config(cfg_og), [])
+        steps_og = M.build_plan_steps(cfg_og)
+        self.assertEqual(len(steps_og), 39)
+        self.assertIn("og1080_hfr_cp_c2_v1", [s.design for s in steps_og])
+        self.assertIn("og1080_hfr_file_c2_v1", [s.design for s in steps_og])
+        self.assertNotIn("ff60p_menu_c2_v1", [s.design for s in steps_og])
+        self.assertIn("--lab-og1080-hfr", M.build_cli_args(cfg_og, action="go"))
+
+        cfg_g3 = M.SuiteConfig(mode="menus-only", pal=True, ff60_engine="gate3_pal50", wake_heal=False)
+        self.assertEqual(M.validate_config(cfg_g3), [])
+        steps_g3 = M.build_plan_steps(cfg_g3)
+        self.assertEqual(len(steps_g3), 39)
+        self.assertIn("gate3_pal50_12b_cp_c2_v1", [s.design for s in steps_g3])
+        self.assertIn("gate3_pal50_12b_file_c2_v1", [s.design for s in steps_g3])
+        self.assertIn("--lab-gate3-pal50", M.build_cli_args(cfg_g3, action="go"))
 
     def test_wake_heal_conflict_guards(self) -> None:
         # Requires mode == multi
@@ -122,6 +164,9 @@ class TestDomainModelAndConflicts(unittest.TestCase):
         # PAL requires gate1 pool
         errs4 = M.validate_config(M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate2g", wake_heal=True))
         self.assertTrue(any("Gate 1" in e for e in errs4))
+        # Incompatible with opt-in --af-spot
+        errs5 = M.validate_config(M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True, af_spot=True))
+        self.assertTrue(any("--af-spot" in e for e in errs5))
 
     def test_all_suite_conflict_guards(self) -> None:
         cases = [
@@ -134,6 +179,10 @@ class TestDomainModelAndConflicts(unittest.TestCase):
             ("no-fx3 w/ main_ctrl", M.SuiteConfig(wake_heal=False, disabled_modules=frozenset({"fx3"}))),
             ("highfps_scope on multi", M.SuiteConfig(mode="multi", ff60_engine="highfps_scope", wake_heal=False)),
             ("scope120p on multi", M.SuiteConfig(mode="multi", ff60_engine="scope120p", wake_heal=False)),
+            ("og1080_hfr on multi", M.SuiteConfig(mode="multi", ff60_engine="og1080_hfr", wake_heal=False)),
+            ("gate3_pal50 on ntsc", M.SuiteConfig(mode="menus-only", pal=False, ff60_engine="gate3_pal50", wake_heal=False)),
+            ("gate3_pal50 on multi", M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate3_pal50", wake_heal=False)),
+            ("af_spot on shutter-only", M.SuiteConfig(mode="shutter-only", ff60_engine="stock_s35", wake_heal=False, af_spot=True)),
             ("pal50 on ntsc", M.SuiteConfig(mode="multi", pal=False, ff60_engine="pal50_ff", wake_heal=False)),
             ("si + si_hevc", M.SuiteConfig(mode="5.7k", ff60_engine="stock_s35", wake_heal=False, si=True, si_hevc=True)),
             ("bad clear_result", M.SuiteConfig(wake_heal=False, clear_result="not-hex")),
@@ -314,9 +363,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_keys = {m["key"] for m in presets["modules"]}
+        self.assertEqual(len(presets["modules"]), 31)
         self.assertIn("pixel_shift", mod_keys)
         self.assertIn("scopes", mod_keys)
         self.assertIn("mlut_ram", mod_keys)
+        for w24_key in ("sd_speed_unlock", "digital_slate", "lcd_d65_cal", "precap_timeshift", "evf_auto_debounce"):
+            self.assertIn(w24_key, mod_keys)
 
         st2, safety = self._json("GET", "/api/safety")
         self.assertEqual(st2, 200)
@@ -330,12 +382,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         # GET /api/plan default flagship
         st, default_plan = self._json("GET", "/api/plan")
         self.assertEqual(st, 200)
-        self.assertEqual(default_plan["total_steps"], 41)
+        self.assertEqual(default_plan["total_steps"], 47)
         self.assertTrue(default_plan["wake_heal"]["active"])
         self.assertEqual(default_plan["nand_bytes"], 0)
         self.assertIn("preflight_hints", default_plan)
         self.assertTrue(any("Mass Storage" in h["title"] for h in default_plan["preflight_hints"]))
         self.assertTrue(any("Proxy Recording = Off" in h["detail"] for h in default_plan["preflight_hints"]))
+        self.assertNotIn("--wake-heal", default_plan["command"]["argv"])
+        self.assertNotIn("--no-wake-heal", default_plan["command"]["argv"])
 
         # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off
         st_120, p_120 = self._json(
@@ -348,6 +402,21 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             any(
                 h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
                 for h in p_120["preflight_hints"]
+            )
+        )
+
+        # POST /api/plan gate3_pal50 explicitly warns Set Movie -> Proxy Recording = Off & totals 39 steps
+        st_g3, p_g3 = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": True, "ff60_engine": "gate3_pal50", "wake_heal": False},
+        )
+        self.assertEqual(st_g3, 200)
+        self.assertEqual(p_g3["total_steps"], 39)
+        self.assertTrue(
+            any(
+                h["severity"] == "warning" and "Proxy Recording = Off" in h["title"]
+                for h in p_g3["preflight_hints"]
             )
         )
 
@@ -365,18 +434,18 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         )
 
-        # POST /api/plan NTSC wake_heal OFF
+        # POST /api/plan NTSC wake_heal OFF emits --no-wake-heal (46 steps)
         st, p_off = self._json(
             "POST",
             "/api/plan",
             {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": False},
         )
         self.assertEqual(st, 200)
-        self.assertEqual(p_off["total_steps"], 40)
+        self.assertEqual(p_off["total_steps"], 46)
         self.assertFalse(p_off["wake_heal"]["active"])
-        self.assertNotIn("--wake-heal", p_off["command"]["argv"])
+        self.assertIn("--no-wake-heal", p_off["command"]["argv"])
 
-        # POST /api/command PAL wake_heal ON
+        # POST /api/command PAL wake_heal ON (default ON, no --no-wake-heal)
         st, cmd_pal = self._json(
             "POST",
             "/api/command",
@@ -386,7 +455,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(cmd_pal["family"], "PAL")
         self.assertTrue(cmd_pal["wake_heal"])
         self.assertIn("--pal", cmd_pal["selected"]["powershell"])
-        self.assertIn("--wake-heal", cmd_pal["selected"]["powershell"])
+        self.assertNotIn("--wake-heal", cmd_pal["selected"]["powershell"])
+        self.assertNotIn("--no-wake-heal", cmd_pal["selected"]["powershell"])
         self.assertIn("--selftest", cmd_pal["actions"]["selftest"]["posix"])
         self.assertIn("--telemetry", cmd_pal["actions"]["telemetry"]["posix"])
         self.assertIn("--putback", cmd_pal["actions"]["putback"]["posix"])

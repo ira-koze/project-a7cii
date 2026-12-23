@@ -73,6 +73,9 @@ typedef unsigned char      u8;
 #define FR_ERR_BAD_MODE       12u /* Not in Stills (sm=2) or Movie (sm=3) mode */
 #define FR_ERR_AF_CONFLICT    13u /* AF-C/AF-S mode conflicts with MF focus drive -> prompt user to set MF/DMF */
 #define FR_ERR_SAME_MARK      14u /* Point A and Point B are too close (< FR_MIN_MARK_DIST) -> move focus ring (F-18) */
+#define FR_ERR_NO_OPTICS      15u /* Focal length or f-number unavailable (manual/detached lens) */
+#define FR_ERR_UNENCODED_LENS 16u /* Lens reports focus_dist_mm == 0 (no distance encoder) */
+#define FR_ERR_MF_FAIL        17u /* Volatile PID 0x4023 MF lock failed prologue or Cetus IPC guard */
 
 /* Deferred Menu-Exit Auto-Fire action codes (when clicked while Menu is open!) */
 #define FR_DEF_NONE            0u
@@ -80,6 +83,7 @@ typedef unsigned char      u8;
 #define FR_DEF_RACK_AB         2u /* Auto-fire Rack A<->B upon LiveView return */
 #define FR_DEF_SET_A           3u /* Fallback: auto-capture Point A upon LiveView return */
 #define FR_DEF_SET_B           4u /* Fallback: auto-capture Point B upon LiveView return */
+#define FR_DEF_HYPERFOCAL      5u /* Wave 24: Auto-fire 1-Click Hyperfocal Servo Lock upon LiveView return */
 
 #define FR_DEFER_POLL_MS       40u    /* Poll ScreenManager z-order every 40 ms */
 #define FR_DEFER_SETTLE_MS     120u   /* Settle delay after Menu closes before firing IPC */
@@ -206,5 +210,56 @@ static u32 fr_ck_on_release(struct fr_ck_state *ck, u64 now_ms,
 
 /* Choose which mark (1=A, 2=B) to rack toward given current live focus position */
 static u32 fr_choose_rack_target(u32 cur_pos, u32 pos_a, u32 pos_b, u32 last_target_mark);
+
+/* =========================================================================
+ * Wave 24: Thin-Lens Hyperfocal & Live Near/Far DoF + Closed-Loop Diopter Servo
+ * ========================================================================= */
+#define FR_HYP_DIST_INF_MM    0x7FFFFFFFu
+#define FR_HYP_COC_FF_UM      29u   /* 0.029 mm Full-Frame CoC */
+#define FR_HYP_COC_APSC_UM    19u   /* 0.019 mm APS-C / S35 CoC */
+#define FR_HYP_MAX_TIMEOUT_MS 4500u /* Hard timeout for closed-loop hyperfocal seek */
+#define FR_HYP_STALL_LIMIT    28u   /* 560 ms stall guard */
+
+struct fr_hyp_ctrl {
+    u32 target_h_mm;        /* Exact thin-lens hyperfocal distance H (mm) */
+    u32 aim_mm;             /* Aim distance = 1.04 * H (ensures far == INF across encoder quantization!) */
+    u32 hi_band_mm;         /* Upper acceptance bound = 1.125 * H (strictly keeps near ~ H/2, far == INF) */
+    u32 aim_ud;             /* Aim in micro-diopters: 10^9 / aim_mm */
+    u32 expected_lens_id;
+    u32 elapsed_ms;
+    u32 tick_count;
+    u32 prev_pos;
+    u32 prev_dist_mm;
+    u32 has_prev;
+    i32 last_cmd_dir;
+    u32 last_cmd_step;
+    u32 best_err_ud;
+    u32 stall_ticks;
+    u32 opp_ticks;
+    u32 settle_ticks;
+    u32 status;
+    u32 abort_reason;
+};
+
+/* Normalize Ver. 2.01 appFw.so optical registers:
+ *   raw_focal_x10  (0x7eaf728): 0.1 mm units (350 -> 35 mm)
+ *   raw_fno_x100   (0x7e69db8): f-number * 100 (280 -> 28 = f/2.8), with cine-iris rational fallback */
+static void fr_normalize_optics(u32 raw_focal_x10, u16 raw_fno_x100,
+                                u32 raw_cine_num, u32 raw_cine_den,
+                                u32 *out_focal_mm, u16 *out_fno_x10);
+
+/* Pure 64-bit integer thin-lens Hyperfocal & Near/Far DoF calculator (0 float!) */
+static int fr_calc_dof_mm(u32 focal_mm, u16 fno_x10, u32 focus_dist_mm, u32 apsc_mode,
+                          u32 *out_h_mm, u32 *out_near_mm, u32 *out_far_mm);
+
+/* Diopter helper: dist_mm -> micro-diopters (10^9 / dist_mm; INF -> 0) */
+static u32 fr_dist_to_udiopter(u32 dist_mm);
+
+/* Initialize & step closed-loop diopter-space hyperfocal servo controller */
+static void fr_hyp_ctrl_init(struct fr_hyp_ctrl *c, u32 h_mm, u32 start_pos,
+                             u32 start_dist_mm, u32 lens_id);
+static u32  fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_mm,
+                             u32 meas_lens_id, u32 read_err, u32 cancel_or_shutdown,
+                             u32 dt_ms, struct fr_cmd *out_cmd);
 
 #endif /* FOCUS_RACK_CORE_H */

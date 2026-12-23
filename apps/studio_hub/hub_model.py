@@ -3,7 +3,7 @@
 Zero external UI dependencies, zero Sony proprietary binaries, zero personal paths.
 Provides:
   - Full modular catalog & presets matching apply_a7cii_suite.py (ILCE-7CM2 Ver. 2.01)
-  - Optional "No Battery Pull" RAM-only CP Wake-Heal toggle (--wake-heal) & conflict resolver
+  - Proven "No Battery Pull" RAM-only CP Wake-Heal (default ON on eligible profiles; opt-out via --no-wake-heal) & conflict resolver
   - Exact step plan builder, CLI generator (PowerShell + POSIX), and progress parser
   - Cross-platform read-only Sony USB camera detection (with serial redaction)
   - Pure-Python Adobe .cube (17^3 / 33^3) parser & preview swatch generator
@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "1.0.0"
+APP_VERSION = "24.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -327,6 +327,25 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         summary="Upgrades free XAVC S HD 120p/100p to 2x2-binned 2.40:1 CinemaScope (requires Menus-Only, 0 paid licenses).",
         requires_mode=("menus-only",),
     ),
+    Ff60EngineSpec(
+        id="og1080_hfr",
+        cli_flag="--lab-og1080-hfr",
+        label="Lab R&D · 1080p 3:2 Open Gate @ 50p/60p/100p",
+        badge="3:2 HFR · 8.52ms",
+        target_cpu="CP + DSP",
+        summary="1920x1280 + 2160x1440 Active IBIS 3:2 Open Gate at 50p / 59.94p / 100p PAL (requires Menus-Only).",
+        requires_mode=("menus-only",),
+    ),
+    Ff60EngineSpec(
+        id="gate3_pal50",
+        cli_flag="--lab-gate3-pal50",
+        label="Gate 3 Mode B · PAL 50p 12-Bit 2.40:1",
+        badge="PAL 12-bit · 19.28ms",
+        target_cpu="CP + DSP",
+        summary="92.1%-FF unbinned 12-bit 28-block 3840x1600 CinemaScope at PAL 50p (requires PAL + Menus-Only).",
+        requires_mode=("menus-only",),
+        pal_only=True,
+    ),
 )
 
 FF60_ENGINES_BY_ID: dict[str, Ff60EngineSpec] = {e.id: e for e in FF60_ENGINES}
@@ -368,6 +387,17 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         ram_impact="Included w/ PB",
         open_gate_only=True,
         step_weight=0,
+    ),
+    ModuleToggleSpec(
+        key="sd_speed_unlock",
+        cli_flag="--no-sd-unlock",
+        category="sensor_video",
+        label="SD UHS-I / V30 / V60 / V90 Speed Class Unlock",
+        short_label="SD Speed Unlock",
+        description="Removes artificial V60/V90 card-class nag blocks for capable UHS-I V30+ cards while keeping C4/V10/FAT32 blocked.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~8 KB",
+        step_weight=1,
     ),
     # --- Cinema Ergonomics ---
     ModuleToggleSpec(
@@ -486,11 +516,33 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="Dedicated 'Cinema Lab' Top-Level Hub",
+        label="Dedicated 'Cinema Lab' Top-Level Hub (21 Items)",
         short_label="Cinema Lab Hub",
-        description="Unified Tab 0 Cinema Lab menu grouping all live cinema, optics, color & stills modules cleanly.",
+        description="Unified Tab 0 Cinema Lab menu grouping all 21 live cinema, optics, slate, calibration & stills modules cleanly.",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~22 KB",
+        step_weight=2,
+    ),
+    ModuleToggleSpec(
+        key="digital_slate",
+        cli_flag="--no-digital-slate",
+        category="ergonomics",
+        label="Digital TC Slate + Sync Beep & JSON Sidecar",
+        short_label="Digital TC Slate",
+        description="Full-screen clapper slate with live Timecode, Roll/Scene/Take, 1 kHz hardware sync beep & JSON sidecar.",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~28 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="evf_auto_debounce",
+        cli_flag="--no-evf-debounce",
+        category="ergonomics",
+        label="EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock",
+        short_label="EVF Anti-Chest",
+        description="500 ms EVF proximity debounce eliminates hip-level chest blackouts, plus LCD-Only Lock mode.",
+        hw_tag="AP / L19+L37",
+        ram_impact="+2 steps · ~24 KB",
         step_weight=2,
     ),
     # --- Monitoring & Optics ---
@@ -498,9 +550,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="scopes",
         cli_flag="--no-scopes",
         category="monitoring_optics",
-        label="11-Mode NEON Cinema Scopes OSD",
-        short_label="11-Mode Scopes",
-        description="Waveform, Vectorscope, RGB Parade, Histogram, False Color, IRE Spectrum, EL Zone S-Log3 & 650nm Astro Red.",
+        label="11-Mode NEON Cinema Scopes + Auto-ETTR",
+        short_label="Scopes + Auto-ETTR",
+        description="Waveform, Vectorscope, Parade, Histogram, False Color, IRE, EL Zone S-Log3, Astro Red & Auto-ETTR highlight metering.",
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~54 KB",
         step_weight=1,
@@ -542,11 +594,22 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="focus_rack",
         cli_flag="--no-focus-rack",
         category="monitoring_optics",
-        label="Focus Rack A↔B + 1:1 Standby Punch-In",
-        short_label="Focus Rack A↔B",
-        description="Closed-loop E-mount Hermite S-curve A↔B electronic focus pulls + 1:1 punch-in & live distance HUD.",
+        label="Focus Rack A↔B + Hyperfocal Servo Lock + 1:1 Punch",
+        short_label="Focus Rack + Hyperfocal",
+        description="Closed-loop E-mount Hermite S-curve A↔B focus pulls, Hyperfocal Servo Lock, 1:1 punch-in & live distance HUD.",
         hw_tag="AP / L37",
         ram_impact="+1 step · ~32 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="lcd_d65_cal",
+        cli_flag="--no-lcd-cal",
+        category="monitoring_optics",
+        label="Rear LCD D65 Studio & Warm Cinema Calibration",
+        short_label="LCD D65 Cal",
+        description="Hardware 23-slot Rear LCD Panel-0 D65 & Warm Cinema calibration LUTs (EVF stays 100% stock).",
+        hw_tag="LCD / L37",
+        ram_impact="+1 step · ~18 KB",
         step_weight=1,
     ),
     ModuleToggleSpec(
@@ -627,6 +690,17 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         ram_impact="+1 step · ~16 KB",
         step_weight=1,
     ),
+    ModuleToggleSpec(
+        key="precap_timeshift",
+        cli_flag="--no-precap-timeshift",
+        category="color_stills",
+        label="Native CP Pre-Capture Timeshift (0.3s–1.0s)",
+        short_label="Pre-Capture Ring",
+        description="Native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers).",
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~22 KB",
+        step_weight=1,
+    ),
 )
 
 MODULES_BY_KEY: dict[str, ModuleToggleSpec] = {m.key: m for m in MODULE_TOGGLES}
@@ -653,6 +727,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "si_hevc": False,
             "legacy_4k": False,
             "precap": False,
+            "af_spot": False,
             "disabled_modules": [],
         },
     ),
@@ -672,6 +747,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "si_hevc": False,
             "legacy_4k": False,
             "precap": False,
+            "af_spot": False,
             "disabled_modules": [],
         },
     ),
@@ -691,6 +767,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "si_hevc": False,
             "legacy_4k": False,
             "precap": False,
+            "af_spot": False,
             "disabled_modules": [],
         },
     ),
@@ -712,7 +789,7 @@ class SuiteConfig:
 
     mode: str = "multi"
     pal: bool = False
-    ff60_engine: str = "gate2g"  # gate2g | gate1 | stock_s35 | highfps_scope | pal50_ff | scope120p
+    ff60_engine: str = "gate2g"  # gate2g | gate1 | stock_s35 | highfps_scope | pal50_ff | scope120p | og1080_hfr | gate3_pal50
     wake_heal: bool = True
     pro_bitrate: bool = False
     hevc25: bool = False
@@ -721,6 +798,7 @@ class SuiteConfig:
     si_hevc: bool = False
     legacy_4k: bool = False
     precap: bool = False
+    af_spot: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -730,6 +808,17 @@ class SuiteConfig:
         if self.pal or (spec is not None and spec.pal_only):
             return "PAL"
         return "NTSC"
+
+
+def _wake_heal_pool_matches(cfg: SuiteConfig) -> bool:
+    """Return True when apply_a7cii_suite.py would auto-bind Wake-Heal unless --no-wake-heal is passed."""
+    if cfg.mode != "multi":
+        return False
+    for req_key in ("xpan", "dsq", "focusmap_og", "cineei"):
+        if req_key in cfg.disabled_modules:
+            return False
+    family = cfg.effective_family()
+    return (family == "NTSC" and cfg.ff60_engine == "gate2g") or (family == "PAL" and cfg.ff60_engine == "gate1")
 
 
 def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
@@ -747,6 +836,8 @@ def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
     ):
         if req_key in cfg.disabled_modules:
             missing.append(f"Requires '{req_name}' enabled")
+    if cfg.af_spot:
+        missing.append("Incompatible with opt-in Custom Spot AF (--af-spot) outside the 7-module Wake-Heal pool")
 
     if family == "NTSC":
         if cfg.ff60_engine != "gate2g":
@@ -761,6 +852,7 @@ def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
 
     return {
         "eligible": len(missing) == 0,
+        "pool_matches": _wake_heal_pool_matches(cfg),
         "enabled": bool(cfg.wake_heal),
         "active": bool(cfg.wake_heal and len(missing) == 0),
         "family": family,
@@ -830,6 +922,9 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
                 "both share parent container 0x5a595f4."
             )
 
+    if cfg.af_spot and cfg.mode == "shutter-only":
+        errors.append("--af-spot is not valid with mode 'shutter-only'.")
+
     eng = FF60_ENGINES_BY_ID[cfg.ff60_engine]
     if cfg.mode != "shutter-only":
         if cfg.mode not in eng.requires_mode:
@@ -848,7 +943,7 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         elig = wake_heal_eligibility(cfg)
         if not elig["eligible"]:
             errors.append(
-                "Optional No-Battery-Pull Wake-Heal (--wake-heal) prerequisites not met: "
+                "No-Battery-Pull Wake-Heal prerequisites not met: "
                 + "; ".join(elig["missing_prerequisites"])
                 + "."
             )
@@ -883,6 +978,15 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
             "Lab R&D 120p/100p CinemaScope upgrades only stock free XAVC S HD 120p/100p "
             "(zero paid Sony license touches, 100% volatile RAM)."
         )
+    if cfg.ff60_engine == "gate3_pal50":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
+        )
+    if cfg.af_spot:
+        warnings.append(
+            "Opt-in Custom Spot AF Box XS/XL & Cinema Bars adds 3 volatile modules (CP + Reticle + Cinema Lab Slot #20) "
+            "and uses --no-wake-heal when combined with Flagship profiles."
+        )
     if cfg.mode == "multi" and cfg.ff60_engine == "gate2g":
         warnings.append(
             "Gate 2G v2 starts Default-OFF (safe stock S35) until toggled ON inside Camera Menu > Cinema Lab > FF 4K 60p."
@@ -907,7 +1011,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 "opens a second encoder channel that conflicts on menu exit."
             ),
         })
-    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff"):
+    elif cfg.ff60_engine in ("highfps_scope", "pal50_ff", "gate3_pal50"):
         hints.append({
             "id": "proxy_off_highfps",
             "severity": "warning",
@@ -951,8 +1055,8 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
         hints.append({
             "id": "wake_heal_active",
             "severity": "info",
-            "title": "Wake-Heal active · 0 permanent writes",
-            "detail": "Modules restore automatically in Stills mode after sleep; pull the battery for 10s anytime to reset.",
+            "title": "Wake-Heal active · Proven (911 ms) · 0 permanent writes",
+            "detail": "Modules restore automatically in Stills mode after sleep or power switch; pull the battery for 10s anytime to reset.",
         })
 
     return hints
@@ -991,6 +1095,24 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         elif cfg.ff60_engine == "scope120p":
             add(16, "scope120p_cp_c2_v1", "CP", "sensor_video", "Lab R&D Non-Licensed FF 2.40:1 @ 120p/100p cpapp")
             add(19, "scope120p_file_c2_v1", "DSP", "sensor_video", "Lab R&D Non-Licensed 2.40:1 @ 120p/100p Encoder")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "og1080_hfr":
+            add(16, "og1080_hfr_cp_c2_v1", "CP", "sensor_video", "1080p 3:2 Open Gate @ 50p/59.94p/100p PAL cpapp")
+            add(19, "og1080_hfr_file_c2_v1", "DSP", "sensor_video", "1080p 3:2 Open Gate 1920x1280 HFR Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "gate3_pal50":
+            add(16, "gate3_pal50_12b_cp_c2_v1", "CP", "sensor_video", "Gate 3 Mode B PAL 50p 28-Blk 12-Bit 2.40:1 cpapp")
+            add(19, "gate3_pal50_12b_file_c2_v1", "DSP", "sensor_video", "Gate 3 Mode B PAL 50p 3840x1600 Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
                 add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
                 add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
@@ -1150,7 +1272,7 @@ def _append_cinema_lab_tail(
                     "cp_wake_heal_c2_v1",
                     "AP+CP",
                     "ergonomics",
-                    "Optional No-Battery-Pull Suspend-to-RAM CP Wake-Heal (NTSC Gate 2G Pool)",
+                    "Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (NTSC Gate 2G Pool, 911 ms)",
                 ))
             else:
                 raw.append((
@@ -1158,7 +1280,7 @@ def _append_cinema_lab_tail(
                     "cp_wake_heal_pal_c2_v1",
                     "AP+CP",
                     "ergonomics",
-                    "Optional No-Battery-Pull Suspend-to-RAM CP Wake-Heal (PAL Gate 1 Pool)",
+                    "Proven No-Battery-Pull Suspend-to-RAM CP Wake-Heal (PAL Gate 1 Pool)",
                 ))
         raw.append((37, "xpan_stills_c2_v1", "AP", "color_stills", "XPAN Pano Menu + Cinema Telemetry Pro HUD Compositor"))
     if "film_rolls" not in d:
@@ -1169,8 +1291,23 @@ def _append_cinema_lab_tail(
         raw.append((37, "pixel_shift_c2_v1", "AP", "color_stills", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot, MID 0x130)"))
     if cfg.ff60_engine in ("gate2g", "gate1", "pal50_ff") and cfg.mode in ("multi", "menus-only"):
         raw.append((37, "ff60p_menu_c2_v1", "AP", "sensor_video", "Live In-Camera FF 4K 60p Switcher (Off S35 / 16:9 / 3:2 / 2.4:1)"))
+    if "sd_speed_unlock" not in d:
+        raw.append((19, "sd_speed_unlock_c2_v1", "AP", "sensor_video", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock (C4/V10/FAT32 blocked)"))
+    if "digital_slate" not in d:
+        raw.append((37, "digital_slate_c2_v1", "AP", "ergonomics", "Digital TC Slate + 1 kHz Sync Beep + On-Set JSON Sidecar (Slot #16)"))
+    if "lcd_d65_cal" not in d:
+        raw.append((37, "lcd_d65_cal_c2_v1", "LCD", "monitoring_optics", "Rear LCD D65 Studio & Warm Cinema Calibration (Slot #17)"))
+    if "precap_timeshift" not in d and not cfg.precap:
+        raw.append((37, "precap_timeshift_c2_v1", "AP", "color_stills", "Native CP Pre-Capture Timeshift 0.3s..1.0s RAM Ring (Slot #18)"))
+    if "evf_auto_debounce" not in d:
+        raw.append((19, "evf_auto_debounce_cave_c2_v1", "AP", "ergonomics", "EVF Auto:1/Auto:2 500ms Anti-Chest Debounce AP RX Cave"))
+        raw.append((37, "evf_auto_debounce_c2_v1", "AP", "ergonomics", "EVF Anti-Chest Debounce + LCD-Only Lock Menu (Slot #19)"))
+    if cfg.af_spot:
+        raw.append((16, "af_spot_custom_cp_c2_v1", "CP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks"))
+        raw.append((19, "af_spot_custom_reticle_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Reticle AP RX Cave"))
+        raw.append((37, "af_spot_custom_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars Menu (Slot #20)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Dedicated 'Cinema Lab' Hub Static Menu Tables (21 Items)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1213,13 +1350,20 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
     if cfg.mode != "shutter-only":
         for mod in MODULE_TOGGLES:
             if mod.open_gate_only and not spec.open_gate:
-                if not (cfg.ff60_engine in ("highfps_scope", "scope120p") and mod.key in ("play2560", "play_cinema")):
+                if not (
+                    cfg.ff60_engine in ("highfps_scope", "scope120p", "og1080_hfr", "gate3_pal50")
+                    and mod.key in ("play2560", "play_cinema")
+                ):
                     continue
             if mod.key in cfg.disabled_modules:
                 argv.append(mod.cli_flag)
+        if cfg.af_spot:
+            argv.append("--af-spot")
 
-    if include_wake_heal_flag and cfg.wake_heal:
-        argv.append("--wake-heal")
+    # Wave 24 contract: apply_a7cii_suite.py enables Wake-Heal by default on eligible
+    # NTSC Gate 2G / PAL Gate 1 Flagship profiles and opts out via --no-wake-heal.
+    if include_wake_heal_flag and _wake_heal_pool_matches(cfg) and not cfg.wake_heal:
+        argv.append("--no-wake-heal")
 
     if cfg.clear_result:
         argv.extend(["--clear-result", cfg.clear_result.lower()])
@@ -1261,7 +1405,7 @@ def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
         "argv": argv,
         "powershell": f"python -B tools/apply_a7cii_suite.py {ps_joined}",
         "posix": f"python3 -B tools/apply_a7cii_suite.py {sh_joined}",
-        "wake_heal_flag": "--wake-heal" if cfg.wake_heal else None,
+        "wake_heal_flag": "--no-wake-heal" if (_wake_heal_pool_matches(cfg) and not cfg.wake_heal) else None,
     }
 
 
@@ -1282,6 +1426,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "si_hevc",
         "legacy_4k",
         "precap",
+        "af_spot",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -1313,6 +1458,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "si_hevc": False,
         "legacy_4k": False,
         "precap": False,
+        "af_spot": False,
     }
     bool_vals: dict[str, bool] = {}
     for key, default in bool_defaults.items():
@@ -1349,6 +1495,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         si_hevc=bool_vals["si_hevc"],
         legacy_4k=bool_vals["legacy_4k"],
         precap=bool_vals["precap"],
+        af_spot=bool_vals["af_spot"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,
@@ -2000,11 +2147,11 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
             },
             {
                 "id": "optional_wake_heal",
-                "badge": "NO BATTERY PULL",
-                "title": "Optional Suspend-to-RAM CP Wake-Heal",
+                "badge": "PROVEN (911 ms)",
+                "title": "Proven Suspend-to-RAM CP Wake-Heal",
                 "detail": (
-                    "Opt-in RAM-only recovery keeps Open Gate, FF 60p, and CP patches alive across "
-                    "Power OFF->ON and Auto-Sleep without writing a single byte to NAND."
+                    "Silicon-proven RAM-only recovery (911 ms) keeps Open Gate, FF 60p, and CP patches alive across "
+                    "Power OFF->ON and Auto-Sleep without writing a single byte to NAND (disable anytime with --no-wake-heal)."
                 ),
             },
         ],

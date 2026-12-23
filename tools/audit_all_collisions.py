@@ -126,12 +126,15 @@ COMMON_UI = [
     "big6_pro_c2_v1",
     "cinema_pro_pack_c2_v1",
     "frontier_cinema_c2_v1",
+    "sd_speed_unlock_c2_v1",
+    "evf_auto_debounce_cave_c2_v1",
     "cinema_lab_c2_v1",
 ]
 
-# Wave 10-15: Universal EVF/LCD/HDMI De-Squeeze (evffill_c2_v1 + dsqmenu_c2_v2), Focus Map Open Gate Fix
-# (focusmap_og_c2_v1), Wave 15 CINEMA LAB suite (mlut_ram, focus_rack, frame_guides, scope_osd v2,
-# xpan_stills v2, film_rolls, stills_fx, cinema_lab_label, film_recipes).
+# Wave 10-24: Universal EVF/LCD/HDMI De-Squeeze (evffill_c2_v1 + dsqmenu_c2_v2), Focus Map Open Gate Fix
+# (focusmap_og_c2_v1), Wave 15-24 CINEMA LAB suite (mlut_ram, focus_rack, frame_guides, scope_osd,
+# xpan_stills, film_rolls, stills_fx, pixel_shift, ff60p_menu, digital_slate, lcd_d65_cal,
+# precap_timeshift, evf_auto_debounce, cinema_lab_label, film_recipes).
 W10_CP_DSQ = ["evffill_c2_v1"]
 W13_CP_FOCUSMAP = ["focusmap_og_c2_v1"]
 W10_PB_DSQ = ["dsqmenu_c2_v2"]
@@ -146,6 +149,10 @@ W15_PB_TAIL = [
     "stills_fx_c2_v1",
     "pixel_shift_c2_v1",
     "ff60p_menu_c2_v1",
+    "digital_slate_c2_v1",
+    "lcd_d65_cal_c2_v1",
+    "precap_timeshift_c2_v1",
+    "evf_auto_debounce_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -165,6 +172,8 @@ PROFILES = {
     # sets exactly match its regional restore pool.
     "multi-pal":                og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-lab-ff60p-2f":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
+    "multi-lab-ff60p-2f-af-spot": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_c2_v1", "af_spot_custom_c2_v1"]),
+    "multi-pal-af-spot":        og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1", "af_spot_custom_cp_c2_v1"], ["og_menu_pal_c2_v1", "af_spot_custom_c2_v1"]),
     "multi-lab-ff60p-2e":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2e_v2_c2_v1"], ["og_menu_c2_v1"]),
     "multi-lab-ff60p-2e-v1":    og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2e_0821_c2_v1"], ["og_menu_c2_v1"]),
     "multi-lab-ff60p-2d":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2d_fixed_c2_v1"], ["og_menu_c2_v1"]),
@@ -184,6 +193,16 @@ PROFILES = {
     "menus-only-lab-scope120p": (
         ["scope120p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
         ["scope120p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-og1080-hfr": (
+        ["og1080_hfr_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        ["og1080_hfr_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-pal-lab-gate3-pal50": (
+        ["gate3_pal50_12b_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
+        ["gate3_pal50_12b_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "4k":                 og_profile(["ogfile2560_safe_c2_v3"] + PLAY + ["hevc25_c2_v1"], ["outsz2560_safe_c2_v3"]),
@@ -241,7 +260,7 @@ PROFILES = {
     "menus-only-precap-no-sleepers": (
         ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "precap_ui_c2_v1"] + [m for m in COMMON_UI if m != "sleeper_pack_c2_v1"],
         W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "precap_cp_c2_v1"] + W10_CP_STILLS,
-        W10_PB_DSQ + W15_PB_TAIL,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "precap_timeshift_c2_v1"],
     ),
 }
 
@@ -261,6 +280,9 @@ RUNTIME_CP_DMA = {
         (0x0179A490, 3072), (0x0179B100, 3456),
         (0x02006B54, 2), (0x0206E5A0, 4),  # Wave 19 CP ColorSwitch & GamDirty live-cache invalidation
     ],
+    "lcd_d65_cal_c2_v1": [(0x0226A420, 0x022728DA - 0x0226A420)],  # Strictly fenced Rear LCD Panel-0 LUTs only
+    "precap_timeshift_c2_v1": [(0x01A53140, 64), (0x01A53480, 64), (0x00115880, 64)],  # TimeshiftQueueController + W23_TIMESHIFT_REG
+    "af_spot_custom_c2_v1": [(0x00115840, 64)],  # W23_AF_BOX_REG
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.
@@ -288,14 +310,24 @@ RUNTIME_LIBMPR_BSS = {
     "play_cinema_compat_c2_v1": [(0x00459F30, 8)],          # Wave 19 cinema aspect + proxy codec scratch
 }
 
+# Dual-library MP modules compiling two expected_mp_*.h headers into one L19/20 .so
+DUAL_MP_HEADERS = {
+    "sd_speed_unlock_c2_v1": ("sd_speed_unlock_c2_v1", "sd_speed_unlock_app_c2_v1"),
+}
+
+
+def mp_header_names(design: str):
+    return DUAL_MP_HEADERS.get(design, (design,))
+
+
 MP_ROW_RE = re.compile(
-    r"\{\s*(0x[0-9a-fA-F]+|\d+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
+    r"\{\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
 )
 RAM_WORD_RE = re.compile(
-    r"\{\s*(0x[0-9a-fA-F]+)[uU]?\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
+    r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,\s*\{([^}]+)\}\s*,\s*\{([^}]+)\}\s*\}"
 )
 RAM_GUARD_RE = re.compile(
-    r"\{\s*(0x[0-9a-fA-F]+)[uU]?\s*,\s*(\d+)[uU]?\s*,\s*\{([^}]+)\}\s*\}"
+    r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*\{([^}]+)\}\s*\}"
 )
 
 
@@ -334,13 +366,15 @@ def parse_mp_h(design):
     lib = m.group(1) if m else "libmpr.so"
     out = {"av": [], "lm": [], "ld": []}
     for arr in ("mp_av", "mp_lm", "mp_ld"):
-        am = re.search(rf"static const struct mp_site {arr}\[\] = \{{(.*?)\}};", txt, re.S)
+        am = re.search(rf"static const struct mp_site {arr}\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
         if not am:
             continue
         for row in MP_ROW_RE.finditer(am.group(1)):
             off = int(row.group(1), 0)
             ln = int(row.group(2), 0)
             kind = int(row.group(3), 0)
+            if ln == 0:
+                continue
             stock = parse_byte_list(row.group(4))[:ln]
             changed = parse_byte_list(row.group(5))[:ln]
             out[arr[3:]].append((off, ln, kind, stock, changed))
@@ -540,7 +574,7 @@ grand_errs = 0
 
 # 1. Real unpacked firmware stock-byte truth audit across EVERY unique module in the suite
 print("=== 1. REAL UNPACKED FIRMWARE STOCK-BYTE TRUTH AUDIT ===")
-all_mp = sorted({d for mp_list, _, _ in PROFILES.values() for d in mp_list})
+all_mp = sorted({h for mp_list, _, _ in PROFILES.values() for d in mp_list for h in mp_header_names(d)})
 all_cp = sorted({d for _, cp_list, _ in PROFILES.values() for d in cp_list})
 all_pb = sorted({d for _, _, pb_list in PROFILES.values() for d in pb_list})
 for d in all_mp:
@@ -579,14 +613,15 @@ for pname, (mp_list, cp_list, pb_list) in PROFILES.items():
     perrs = 0
 
     for d in mp_list:
-        lib, sections, _ = parse_mp_h(d)
-        for sec, rows in sections.items():
-            if not rows:
-                continue
-            bkey = "av-cam.bin" if sec == "av" else f"{lib}:{sec}"
-            buckets.setdefault(bkey, [])
-            for off, ln, kind, _, _ in rows:
-                buckets[bkey].append((d, off, ln, kind))
+        for hdr_name in mp_header_names(d):
+            lib, sections, _ = parse_mp_h(hdr_name)
+            for sec, rows in sections.items():
+                if not rows:
+                    continue
+                bkey = "av-cam.bin" if sec == "av" else f"{lib}:{sec}"
+                buckets.setdefault(bkey, [])
+                for off, ln, kind, _, _ in rows:
+                    buckets[bkey].append((hdr_name, off, ln, kind))
 
     for d in cp_list:
         buckets.setdefault("cpapp-b.bin", [])

@@ -37,6 +37,8 @@
 #include "waveform_fc_core.c"
 #include "waveform_fc_core_v4.c"
 #include "mlut_scope_peer_v3.h"
+#include "ettr_core.h"
+#include "ux_toast_bus.h"
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef u32  *(*mode_t_)(void);
@@ -54,6 +56,7 @@ typedef int   (*pt_attr_setparam_t)(void *attr, const void *param);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef void  (*ettr_ipc_fn_t)(const void *in, u32 *out_err);
 
 struct scope_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
@@ -245,6 +248,8 @@ struct scope_state {
     volatile u32 has_adam_tok;
     volatile u32 pad_v4_0;
     wf_adam_frame_token_t last_adam_tok;
+    volatile u32 ettr_snap_req;      /* Wave 24: deferred 1-click Auto-ETTR Snap request when HW hist empty */
+    volatile u32 ettr_pad;
 
     /* Large scratch & double-buffered 640x240 ABGR8888/RGBA4444 render surfaces (total <= 1.5 MB) */
     u8  rows_buf[SCOPE_ROWS_BUF_BYTES];                 /* 286,720 B (224 x 1280 B full 640px UYVY rows) */
@@ -253,7 +258,8 @@ struct scope_state {
     u32 fb[2][FC_W * FC_H];                             /* 1,228,800 B (2 * 640 * 240 * 4) */
 };
 
-_Static_assert(sizeof(struct scope_state) <= 0x180000UL, "scope_state must fit inside 1.5 MB state_mem");
+_Static_assert(sizeof(struct scope_state) <= W24_ETTR_PEER_OFF, "scope_state must leave last 4KB at +0x17F000 for w24_ettr_peer");
+_Static_assert(W24_ETTR_PEER_OFF + sizeof(struct w24_ettr_peer) <= 0x180000UL, "w24_ettr_peer must fit inside 1.5 MB state_mem");
 _Static_assert(__builtin_offsetof(struct scope_state, mode)            == 0x18u, "mode off");
 _Static_assert(__builtin_offsetof(struct scope_state, shutdown)        == 0x1cu, "shutdown off");
 _Static_assert(__builtin_offsetof(struct scope_state, worker_state)    == 0x20u, "worker_state off");
@@ -276,6 +282,7 @@ static const volatile struct scope_hdr H = {
     0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, SCOPE_NMODES, 0u
 };
 #define STATE() ((struct scope_state *)(u64)H.data)
+#define ETTR_PEER() ((volatile struct w24_ettr_peer *)((u64)H.data + W24_ETTR_PEER_OFF))
 #define APPFW_FN(type, addr)  ((type)(H.appfw_base + (addr)))
 #define LIBOBJ_FN(type, addr) ((type)(H.libobj_base + (addr)))
 #define DMB_ISH() __asm__ volatile("dmb ish" ::: "memory")
@@ -317,7 +324,9 @@ static void sleep_ms(u32 ms) {
 #else
 /* Host test harness mocks (implemented in test_scope_osd_v1.c) */
 extern struct scope_state g_host_state;
+extern struct w24_ettr_peer g_host_ettr_peer;
 #define STATE() (&g_host_state)
+#define ETTR_PEER() ((volatile struct w24_ettr_peer *)&g_host_ettr_peer)
 #define DMB_ISH() do {} while (0)
 #define DSB_SY()  do {} while (0)
 
@@ -332,6 +341,15 @@ extern u32  host_rec_status_direct(void);
 extern u32  host_display_output_direct(void);
 extern u32  host_log_shoot_direct(void);
 extern u32  host_embed_lut_direct(void);
+extern int  host_read_hw_hist128(u16 out[128]);
+extern u32  host_pp_direct(void);
+extern u32  host_exp_mode_direct(void);
+extern u32  host_exp_comp_direct(void);
+extern u32  host_iso_idx_direct(void);
+extern int  host_ipc_4048_ev(u32 ev_idx);
+extern int  host_ipc_401c_shut(u32 steps, u32 dir);
+extern int  host_ipc_4029_iso(u32 iso_idx);
+extern void host_post_ettr_toast(u32 prio, u32 accent, const char *msg);
 extern mlut_scope_override_fn_t host_resolve_mlut_override(void);
 extern u32  host_label_make(void);
 extern int  host_spawn_worker(void *(*fn)(void *));
@@ -565,6 +583,301 @@ static mlut_scope_override_fn_t resolve_mlut_scope_override(void) {
 #else
     return host_resolve_mlut_override();
 #endif
+}
+
+/* ========================================================================
+ * Wave 24 Live Auto-ETTR Guarded Ver. 2.01 Readers & Volatile Exposure IPCs
+ * (ZERO NVRAM writes! Pure Cetus volatile RAM IPCs + zero-DMA HW histogram!)
+ * ======================================================================== */
+
+#ifndef HOST_TEST
+static int scope_prologue_ok(u64 off, const u32 *exp, u32 n) {
+    if (H.appfw_base < 0x10000ULL) return 0;
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + off);
+    for (u32 k = 0u; k < n; k++) {
+        if (fn[k] != exp[k]) return 0;
+    }
+    return 1;
+}
+
+static int scope_cetus_ready(void) {
+    if (H.appfw_base < 0x10000ULL) return 0;
+    u64 sm = *(const volatile u64 *)(H.appfw_base + APPFW_SCRMGR_PTR);
+    return (sm >= 0x10000ULL) ? 1 : 0;
+}
+#endif
+
+static int read_hw_hist128_direct(u16 out[128]) {
+#ifndef HOST_TEST
+    if (!out || !scope_prologue_ok(APPFW_HWHIST_FN, G_HWHIST, 5u)) return 0;
+    const volatile u16 *src = (const volatile u16 *)(H.appfw_base + APPFW_HWHIST_OFF);
+    for (u32 i = 0u; i < 128u; i++) out[i] = src[i];
+    return 1;
+#else
+    return host_read_hw_hist128(out);
+#endif
+}
+
+static u32 read_pp_direct(void) {
+#ifndef HOST_TEST
+    if (!scope_prologue_ok(APPFW_PP_FN, G_PP, 5u)) return 0u;
+    return *(const volatile u32 *)(H.appfw_base + APPFW_PP_OFF);
+#else
+    return host_pp_direct();
+#endif
+}
+
+static u32 read_exp_mode_direct(void) {
+#ifndef HOST_TEST
+    if (!scope_prologue_ok(APPFW_EXP_MODE_FN, G_EXP_MODE, 5u)) return 0u;
+    return *(const volatile u32 *)(H.appfw_base + APPFW_EXP_MODE_OFF);
+#else
+    return host_exp_mode_direct();
+#endif
+}
+
+static u32 read_exp_comp_direct(void) {
+#ifndef HOST_TEST
+    if (!scope_prologue_ok(APPFW_EXP_COMP_FN, G_EXP_COMP, 5u)) return 20u;
+    u32 v = *(const volatile u32 *)(H.appfw_base + APPFW_EXP_COMP_OFF);
+    return (v <= 40u) ? v : 20u;
+#else
+    return host_exp_comp_direct();
+#endif
+}
+
+static u32 read_iso_idx_direct(void) {
+#ifndef HOST_TEST
+    if (!scope_prologue_ok(APPFW_ISO_FN, G_ISO, 5u)) return 0u;
+    u32 v = *(const volatile u32 *)(H.appfw_base + APPFW_ISO_OFF);
+    return (v <= 41u) ? v : 0u;
+#else
+    return host_iso_idx_direct();
+#endif
+}
+
+/* Volatile PID 0x4048 Exposure Bias (0..40, 20=0.0EV, 1/3-EV steps; 0 NVRAM!) */
+__attribute__((noinline))
+static int hw_ipc_4048_ev(u32 ev_idx) {
+    if (ev_idx > 40u) ev_idx = 40u;
+#ifndef HOST_TEST
+    if (!scope_cetus_ready() || !scope_prologue_ok(APPFW_PID_4048, G_PID_4048, 8u)) return 0;
+    struct { u32 seq; u32 idx; u32 step_mode; } in;
+    in.seq       = 0u;
+    in.idx       = ev_idx;
+    in.step_mode = 1u; /* 1/3 EV */
+    u32 err = 1u;
+    APPFW_FN(ettr_ipc_fn_t, APPFW_PID_4048)(&in, &err);
+    return (err == 0u) ? 1 : 0;
+#else
+    return host_ipc_4048_ev(ev_idx);
+#endif
+}
+
+/* Volatile PID 0x401c Shutter Drive (1..9 steps, dir 0=brighter/slower, 1=darker/faster; 0 NVRAM!) */
+__attribute__((noinline))
+static int hw_ipc_401c_shut(u32 steps, u32 dir) {
+    if (steps == 0u) return 1;
+    if (steps > (u32)ETTR_MAX_SNAP_3RDS) steps = (u32)ETTR_MAX_SNAP_3RDS;
+    dir = dir ? 1u : 0u;
+#ifndef HOST_TEST
+    if (!scope_cetus_ready() || !scope_prologue_ok(APPFW_PID_401C, G_PID_401C, 8u)) return 0;
+    struct { u32 seq; u32 steps; u32 dir; } in;
+    in.seq   = 0u;
+    in.steps = steps;
+    in.dir   = dir;
+    u32 err = 1u;
+    APPFW_FN(ettr_ipc_fn_t, APPFW_PID_401C)(&in, &err);
+    return (err == 0u) ? 1 : 0;
+#else
+    return host_ipc_401c_shut(steps, dir);
+#endif
+}
+
+/* Volatile PID 0x4029 ISO Speed Rate (1..41 = ISO 50..204800 in 1/3-EV steps; 0 NVRAM!) */
+__attribute__((noinline))
+static int hw_ipc_4029_iso(u32 iso_idx) {
+    if (iso_idx < 1u) iso_idx = 1u;
+    if (iso_idx > 41u) iso_idx = 41u;
+#ifndef HOST_TEST
+    if (!scope_cetus_ready() || !scope_prologue_ok(APPFW_PID_4029, G_PID_4029, 8u)) return 0;
+    u32 in[15];
+    for (u32 i = 0u; i < 15u; i++) in[i] = 0u;
+    in[1] = iso_idx;
+    in[2] = iso_idx;
+    in[3] = iso_idx;
+    u32 err = 1u;
+    APPFW_FN(ettr_ipc_fn_t, APPFW_PID_4029)(in, &err);
+    return (err == 0u) ? 1 : 0;
+#else
+    return host_ipc_4029_iso(iso_idx);
+#endif
+}
+
+static void scope_post_ettr_toast(u32 prio, u32 accent, const char *msg) {
+#ifndef HOST_TEST
+    (void)ux_post_toast(H.appfw_base, UX_SRC_SCOPE, prio, accent, 0u, UX_TF_REPLACE_SRC, msg);
+#else
+    host_post_ettr_toast(prio, accent, msg);
+#endif
+}
+
+static void scope_publish_ettr(const ettr_result_t *r, u32 active) {
+    volatile struct w24_ettr_peer *p = ETTR_PEER();
+    if (!p) return;
+    p->magic   = W24_ETTR_MAGIC;
+    p->version = W24_ETTR_VERSION;
+    if (r && r->valid) {
+        p->headroom_ev_x10 = r->headroom_ev_x10;
+        p->clip_pct_x10    = r->clip_pct_x10;
+        p->peak_code       = r->peak_code;
+        p->peak_ch         = r->peak_ch;
+        p->curve_kind      = r->curve_kind;
+        p->src_kind        = r->src_kind;
+    }
+    p->active = active;
+    u32 next_seq = __atomic_load_n(&p->seq, __ATOMIC_RELAXED) + 1u;
+    if (next_seq == 0u) next_seq = 1u;
+    __atomic_store_n(&p->seq, next_seq, __ATOMIC_RELEASE);
+}
+
+static void scope_clear_ettr_active(void) {
+    volatile struct w24_ettr_peer *p = ETTR_PEER();
+    if (p && p->magic == W24_ETTR_MAGIC && p->active != 0u) {
+        p->active = 0u;
+        __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+    }
+}
+
+static int scope_sample_hw_ettr(ettr_result_t *out) {
+    u16 h128[128];
+    u32 curve = ettr_detect_curve(read_log_shoot_direct(), read_pp_direct());
+    if (!read_hw_hist128_direct(h128)) {
+        out->valid = 0u;
+        return 0;
+    }
+    return ettr_analyze_hw_hist128(h128, curve, out);
+}
+
+static void scope_format_ev_delta_toast(char out[48], int delta_3rds) {
+    static const char pfx[] = "AUTO-ETTR - ";
+    static const char sfx[] = "EV APPLIED";
+    u32 pos = 0u;
+    for (u32 i = 0u; pfx[i] != '\0'; i++) out[pos++] = pfx[i];
+    out[pos++] = (delta_3rds >= 0) ? '+' : '-';
+    u32 mag3 = (u32)(delta_3rds >= 0 ? delta_3rds : -delta_3rds);
+    u32 ev_x10 = (mag3 * 10u + 1u) / 3u;
+    u32 whole = ev_x10 / 10u;
+    u32 frac  = ev_x10 % 10u;
+    out[pos++] = (char)('0' + (whole % 10u));
+    out[pos++] = '.';
+    out[pos++] = (char)('0' + frac);
+    for (u32 i = 0u; sfx[i] != '\0' && pos < 47u; i++) out[pos++] = sfx[i];
+    out[pos] = '\0';
+}
+
+/* 1-Click Volatile Auto-ETTR Snap: Standby-only, clamped [-9..+9] 1/3-EV, 0 NVRAM! */
+__attribute__((noinline))
+static int scope_execute_ettr_snap(struct scope_state *s, const ettr_result_t *live_opt) {
+    (void)s;
+    volatile struct w24_ettr_peer *p = ETTR_PEER();
+    p->magic   = W24_ETTR_MAGIC;
+    p->version = W24_ETTR_VERSION;
+
+    u32 sm  = read_sysmode_direct();
+    u32 rec = read_rec_status_direct();
+    if (sm == 3u && rec != 0u) {
+        p->snap_fail++;
+        __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+        scope_post_ettr_toast(UX_PRIO_WARN, UX_ACCENT_WARN, "ETTR SNAP - STANDBY ONLY");
+        return 0;
+    }
+
+    ettr_result_t r;
+    r.valid = 0u;
+    if (live_opt && live_opt->valid) {
+        r = *live_opt;
+    } else if (!scope_sample_hw_ettr(&r)) {
+        if (p->active != 0u && p->src_kind != W24_ETTR_SRC_NONE) {
+            r.headroom_ev_x10 = p->headroom_ev_x10;
+            r.clip_pct_x10    = p->clip_pct_x10;
+            r.peak_code       = p->peak_code;
+            r.peak_ch         = p->peak_ch;
+            r.curve_kind      = p->curve_kind;
+            r.src_kind        = p->src_kind;
+            r.valid           = 1u;
+        }
+    }
+    if (!r.valid) {
+        p->snap_fail++;
+        __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+        scope_post_ettr_toast(UX_PRIO_WARN, UX_ACCENT_GOLD, "ETTR SNAP - NO LIVE HISTOGRAM");
+        return 0;
+    }
+
+    scope_publish_ettr(&r, 1u);
+    int delta_3rds = ettr_calc_snap_delta_3rds(r.headroom_ev_x10, r.clip_pct_x10);
+    if (delta_3rds == 0) {
+        p->snap_ok++;
+        p->last_delta_3rds = 0;
+        p->last_snap_pid   = 0u;
+        __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+        scope_post_ettr_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL, "AUTO-ETTR - OPTIMAL (0.0EV)");
+        return 1;
+    }
+
+    u32 em = read_exp_mode_direct(); /* 3 = M Manual */
+    int ok = 0;
+    u32 used_pid = 0u;
+    if (em != 3u) {
+        int cur_ev = (int)read_exp_comp_direct();
+        int tgt_ev = cur_ev + delta_3rds;
+        if (tgt_ev < 0)  tgt_ev = 0;
+        if (tgt_ev > 40) tgt_ev = 40;
+        ok = hw_ipc_4048_ev((u32)tgt_ev);
+        used_pid = 0x4048u;
+    } else if (sm == 3u) {
+        /* M Movie: adjust volatile ISO (PID 0x4029) to preserve 180-deg cinema shutter angle;
+         * fall back to Exposure Bias (PID 0x4048) if ISO is Auto (0). */
+        u32 cur_iso = read_iso_idx_direct();
+        if (cur_iso >= 1u && cur_iso <= 41u) {
+            int tgt_iso = (int)cur_iso + delta_3rds;
+            if (tgt_iso < 1)  tgt_iso = 1;
+            if (tgt_iso > 41) tgt_iso = 41;
+            ok = hw_ipc_4029_iso((u32)tgt_iso);
+            used_pid = 0x4029u;
+        } else {
+            int cur_ev = (int)read_exp_comp_direct();
+            int tgt_ev = cur_ev + delta_3rds;
+            if (tgt_ev < 0)  tgt_ev = 0;
+            if (tgt_ev > 40) tgt_ev = 40;
+            ok = hw_ipc_4048_ev((u32)tgt_ev);
+            used_pid = 0x4048u;
+        }
+    } else {
+        /* M Stills: adjust volatile Shutter Drive (PID 0x401c) */
+        u32 steps = (u32)(delta_3rds > 0 ? delta_3rds : -delta_3rds);
+        u32 dir   = (delta_3rds > 0) ? 0u : 1u;
+        ok = hw_ipc_401c_shut(steps, dir);
+        used_pid = 0x401cu;
+    }
+
+    if (ok) {
+        p->snap_ok++;
+        p->last_delta_3rds = delta_3rds;
+        p->last_snap_pid   = used_pid;
+        __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+        char msg[48];
+        scope_format_ev_delta_toast(msg, delta_3rds);
+        scope_post_ettr_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, msg);
+        return 1;
+    }
+
+    p->snap_fail++;
+    p->last_snap_pid = used_pid;
+    __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+    scope_post_ettr_toast(UX_PRIO_WARN, UX_ACCENT_WARN, "ETTR SNAP - IPC BUSY");
+    return 0;
 }
 
 static void get_hint_bmp_dims(const struct scope_state *s, u32 *out_w, u32 *out_h) {
@@ -1028,6 +1341,7 @@ static int scope_worker_step(struct worker_io *io) {
     u32 cur_mode = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
     if (s->shutdown || cur_mode == WF_MODE_OFF || cur_mode > WF_MODE_MAX) {
         scope_release_tier_a(s);
+        scope_clear_ettr_active();
         return 0;
     }
 
@@ -1055,6 +1369,7 @@ static int scope_worker_step(struct worker_io *io) {
     }
 
     if (!active) {
+        scope_clear_ettr_active();
         s->consec_fail      = 0u;
         s->vph_probe_div    = 0u;
         s->diag_probe_div   = 0u;
@@ -1073,6 +1388,24 @@ static int scope_worker_step(struct worker_io *io) {
         s->rec_pauses++;
         sleep_ms(120u);
         return 1;
+    }
+
+    /* Wave 24 Zero-DMA Live Auto-ETTR Fast Path (cur_mode == WF_MODE_ETTR_LIVE):
+     *   Reads Ver. 2.01 HW luma histogram appFw+0x7e8a3c0 (128 x u16, 0 DMM, 0 DMA!)
+     *   and publishes exact highlight clip headroom directly to w24_ettr_peer @ +0x17F000.
+     *   If HW histogram is empty (e.g. non-Hist DISP or headless), transparently falls
+     *   through to PRC L1/L0 4-channel Y/R/G/B 99.5th-percentile fallback below! */
+    if (cur_mode == WF_MODE_ETTR_LIVE || cur_mode == WF_MODE_ETTR_SNAP) {
+        ettr_result_t hw_er;
+        if (scope_sample_hw_ettr(&hw_er)) {
+            scope_publish_ettr(&hw_er, 1u);
+            s->consec_fail = 0u;
+            if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                (void)scope_execute_ettr_snap(s, &hw_er);
+            }
+            sleep_ms(50u);
+            return 1;
+        }
     }
 
     /* Track active display panel (LCD 3:2 / EVF 4:3 / HDMI 16:9) lock-free before capture */
@@ -1458,6 +1791,34 @@ static int scope_worker_step(struct worker_io *io) {
         return 1;
     }
 
+    /* Wave 24 Live Auto-ETTR Peer Publish (PRC L1/L0 4-channel Y/R/G/B fallback + live side-channel during scopes):
+     *   In WF_MODE_ETTR_LIVE (when HW hist was empty), publish PRC ETTR and exit without OffBitmap scope blit! */
+    {
+        ettr_result_t prc_er;
+        u32 ettr_curve = ettr_detect_curve(read_log_shoot_direct(), read_pp_direct());
+        if (cur_mode == WF_MODE_ETTR_LIVE || cur_mode == WF_MODE_ETTR_SNAP) {
+            if (ettr_analyze_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, ettr_curve, &prc_er)) {
+                scope_publish_ettr(&prc_er, 1u);
+                s->consec_fail = 0u;
+                s->last_n_rows = n_rows;
+                s->frames_captured++;
+                if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                    (void)scope_execute_ettr_snap(s, &prc_er);
+                }
+            }
+            sleep_ms(40u);
+            return 1;
+        } else if (cur_mode >= 1u && cur_mode <= WF_MODE_EL_ZONE) {
+            if (scope_sample_hw_ettr(&prc_er) ||
+                ettr_analyze_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, ettr_curve, &prc_er)) {
+                scope_publish_ettr(&prc_er, 1u);
+                if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                    (void)scope_execute_ettr_snap(s, &prc_er);
+                }
+            }
+        }
+    }
+
     /* 4. Render into lock-free double-buffered ABGR8888 back surface */
     u32 cur_front = __atomic_load_n(&s->front_idx, __ATOMIC_ACQUIRE);
     u32 back = 1u - (cur_front & 1u);
@@ -1709,6 +2070,7 @@ void *scope_worker_main(void *arg) {
 
     /* Always atomically restore any active Tier A HW IPSX MLUT before worker exits (mode=Off or L38 shutdown!) */
     scope_release_tier_a(s);
+    scope_clear_ettr_active();
 
     s->last_stage = 9u;
     s->worker_exits++;
@@ -2484,6 +2846,34 @@ u32 scope_commit(u32 alias) {
     }
 
     u32 prev = __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE);
+
+    /* Wave 24 1-Click Action Row (WF_MODE_ETTR_SNAP, alias 133):
+     *   Snaps volatile exposure immediately if HW hist or live ETTR is available (else arms worker
+     *   for 1-shot PRC snap on LV return) and keeps/arms live ETTR monitoring instead of sticking on row 12! */
+    if (target == WF_MODE_ETTR_SNAP) {
+        ettr_result_t snap_er;
+        volatile struct w24_ettr_peer *p = ETTR_PEER();
+        if (read_sysmode_direct() == 3u && read_rec_status_direct() != 0u) {
+            (void)scope_execute_ettr_snap(s, 0);
+        } else if (scope_sample_hw_ettr(&snap_er)) {
+            (void)scope_execute_ettr_snap(s, &snap_er);
+        } else if (p && p->magic == W24_ETTR_MAGIC && p->active != 0u && p->src_kind != W24_ETTR_SRC_NONE) {
+            (void)scope_execute_ettr_snap(s, 0);
+        } else {
+            __atomic_store_n(&s->ettr_snap_req, 1u, __ATOMIC_RELEASE);
+            scope_post_ettr_toast(UX_PRIO_INFO, UX_ACCENT_GOLD, "AUTO-ETTR - ARMED FOR LIVEVIEW");
+        }
+        s->spawn_cooldown = 0u;
+        __atomic_store_n(&s->mode, WF_MODE_ETTR_SNAP, __ATOMIC_RELEASE);
+        s->last = WF_MODE_ETTR_SNAP;
+        return 1u;
+    }
+
+    if (target == WF_MODE_OFF) {
+        __atomic_store_n(&s->ettr_snap_req, 0u, __ATOMIC_RELEASE);
+        scope_clear_ettr_active();
+    }
+
     if (prev != target) {
         __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
         s->front_mode        = 0u;

@@ -376,7 +376,10 @@ int main(void) {
     CHK(wf_should_render_osd(3u, 1u, WF_MODE_ASTRO_RED)     == 1u, "Wave 17 mode 10 (Astro Night Red) Movie -> ACTIVE");
     CHK(wf_should_render_osd(2u, 1u, WF_MODE_ASTRO_RED)     == 1u, "Wave 17 mode 10 (Astro Night Red) Stills -> ACTIVE");
     CHK(wf_should_render_osd(1u, 1u, WF_MODE_ASTRO_RED)     == 0u, "Wave 17 Astro Night Red Playback -> SUPPRESS");
-    CHK(wf_should_render_osd(3u, 1u, (wf_mode_t)11)         == 0u, "Out-of-range mode 11 -> SUPPRESS");
+    CHK(wf_should_render_osd(3u, 1u, WF_MODE_ETTR_LIVE)     == 1u, "Wave 24 mode 11 (ETTR Live) Movie -> ACTIVE");
+    CHK(wf_should_render_osd(2u, 1u, WF_MODE_ETTR_LIVE)     == 1u, "Wave 24 mode 11 (ETTR Live) Stills -> ACTIVE");
+    CHK(wf_should_render_osd(1u, 1u, WF_MODE_ETTR_LIVE)     == 0u, "Wave 24 ETTR Live Playback -> SUPPRESS");
+    CHK(wf_should_render_osd(3u, 1u, (wf_mode_t)13)         == 0u, "Out-of-range mode 13 -> SUPPRESS");
     CHK(wf_should_render_osd(3u, 0u, WF_MODE_WAVEFORM)    == 0u, "Movie Menu/Big6 (not LV) -> SUPPRESS");
     CHK(wf_should_render_osd(2u, 1u, WF_MODE_WAVEFORM)    == 0u, "Stills mode (2) -> SUPPRESS");
     CHK(wf_should_render_osd(1u, 1u, WF_MODE_WAVEFORM)    == 0u, "Playback mode (1) -> SUPPRESS");

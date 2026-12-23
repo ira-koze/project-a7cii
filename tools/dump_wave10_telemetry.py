@@ -42,6 +42,10 @@ TELEMETRY_DESIGNS = [
     "film_rolls_c2_v1",
     "stills_fx_c2_v1",
     "pixel_shift_c2_v1",
+    "digital_slate_c2_v1",
+    "lcd_d65_cal_c2_v1",
+    "precap_timeshift_c2_v1",
+    "evf_auto_debounce_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -173,6 +177,8 @@ SCOPE_MODE_NAMES = {
     8: "WF + Traffic",
     9: "EL Zone S-Log3",
     10: "Astro Night Red",
+    11: "Auto-ETTR Live",
+    12: "Auto-ETTR Snap",
 }
 
 STILLS_FX_MODE_NAMES = {
@@ -185,6 +191,75 @@ STILLS_FX_MODE_NAMES = {
     6: "Anamorphic 1.6x",
     7: "Live Composite",
     8: "Gallery Frame",
+    9: "Stock Grain +",
+    10: "Clean Copy",
+}
+
+LCD_ERR_NAMES = {
+    0: "LCD_ERR_OK",
+    1: "LCD_ERR_BADMODE",
+    2: "LCD_ERR_BADARG",
+    3: "LCD_ERR_RECORDING",
+    4: "LCD_ERR_DLSYM",
+    5: "LCD_ERR_ALLOC",
+    6: "LCD_ERR_DEVMEM",
+    7: "LCD_ERR_PREFLIGHT",
+    8: "LCD_ERR_DMA_READ",
+    9: "LCD_ERR_DMA_WRITE",
+    10: "LCD_ERR_VERIFY",
+    11: "LCD_ERR_SNAP_ALLOC",
+}
+
+LCD_MODE_NAMES = {
+    0: "Off (Stock LCD)",
+    1: "D65 Studio",
+    2: "D65 Warm Cinema",
+}
+
+PRECAP_ERR_NAMES = {
+    0: "PRECAP_ERR_OK",
+    1: "PRECAP_ERR_ALIAS",
+    2: "PRECAP_ERR_REC",
+    3: "PRECAP_ERR_SENCORE",
+    4: "PRECAP_ERR_DMM",
+    5: "PRECAP_ERR_DMA_RD",
+    6: "PRECAP_ERR_DMA_WR",
+    7: "PRECAP_ERR_VERIFY",
+    8: "PRECAP_ERR_BUSY",
+}
+
+PRECAP_MODE_NAMES = {
+    0: "Off (Stock)",
+    1: "0.3s S1",
+    2: "0.5s S1",
+    3: "1.0s S1",
+    4: "0.5s AF-ON",
+}
+
+EVF_MODE_NAMES = {
+    0: "Auto:1 (Stock)",
+    1: "Auto:2 (Fast EVF)",
+    2: "Auto:1 + 500ms",
+    3: "Auto:2 + 500ms",
+    4: "LCD-Only Lock",
+}
+
+AF_SPOT_ERR_NAMES = {
+    0: "AF_ERR_OK",
+    1: "AF_ERR_ALIAS",
+    2: "AF_ERR_SENCORE",
+    3: "AF_ERR_DMM",
+    4: "AF_ERR_DMA_WR",
+    5: "AF_ERR_BUSY",
+}
+
+AF_SPOT_MODE_NAMES = {
+    0: "Stock (Off)",
+    1: "Spot: XS (14x16)",
+    2: "Spot: XL (79x64)",
+    3: "Wide Bar (3:1)",
+    4: "Tall Bar (1:3)",
+    5: "Micro Spot",
 }
 
 PS_ERR_NAMES = {
@@ -233,6 +308,10 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return FF60P_ERR_NAMES.get(err_code, f"FF60_ERR_UNKNOWN({err_code})")
     if design == "mlut_ram_c2_v1":
         return MLUT_ERR_NAMES.get(err_code, f"MLUT_ERR_UNKNOWN({err_code})")
+    if design == "lcd_d65_cal_c2_v1":
+        return LCD_ERR_NAMES.get(err_code, f"LCD_ERR_UNKNOWN({err_code})")
+    if design == "precap_timeshift_c2_v1":
+        return PRECAP_ERR_NAMES.get(err_code, f"PRECAP_ERR_UNKNOWN({err_code})")
     return None
 
 
@@ -342,6 +421,41 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"map_zeroed={dw.get(6, 0)}/10, tree_zeroed={dw.get(7, 0)}/20, "
             f"avail_leaf={dw.get(12, 0)}, raw_avail=0x{dw.get(13, 0):08x}, "
             f"commits={dw.get(2, 0)}, ok={dw.get(10, 0)}, refused={dw.get(11, 0)}, toasts={dw.get(15, 0)}"
+        )
+    if design == "digital_slate_c2_v1" and 10 in dw:
+        notes.append(
+            f"decoded digital_slate: R{dw.get(10, 1):02d} S{dw.get(11, 1):02d} T{dw.get(12, 1):02d}, "
+            f"auto_log={dw.get(13, 0)}, beep_ok={dw.get(16, 0)}, json_ok={dw.get(18, 0)}, "
+            f"commits={dw.get(2, 0)}, err={dw.get(6, 0)}"
+        )
+    if design == "lcd_d65_cal_c2_v1" and 12 in dw:
+        lm = dw.get(12, 0)
+        notes.append(
+            f"decoded lcd_d65_cal: active_mode={lm} ({LCD_MODE_NAMES.get(lm, '?')}), "
+            f"snap_valid={dw.get(13, 0)}, slot_mask=0x{dw.get(14, 0):06x}, slots_written={dw.get(15, 0)}, "
+            f"ok={dw.get(10, 0)}, fail={dw.get(11, 0)}, valid_flag={dw.get(23, 0)}"
+        )
+    if design == "precap_timeshift_c2_v1" and 7 in dw:
+        pm = dw.get(7, 0)
+        notes.append(
+            f"decoded precap_timeshift: mode={pm} ({PRECAP_MODE_NAMES.get(pm, '?')}), "
+            f"ok={dw.get(8, 0)}, fail={dw.get(9, 0)}, snap_valid={dw.get(10, 0)}, "
+            f"active_packed=0x{dw.get(12, 0):08x}, toasts={dw.get(14, 0)}"
+        )
+    if design == "evf_auto_debounce_c2_v1" and 8 in dw:
+        em = dw.get(8, 0)
+        notes.append(
+            f"decoded evf_auto_debounce: mode={em} ({EVF_MODE_NAMES.get(em, '?')}), "
+            f"w25_override={dw.get(6, 0)}, debounce_ms={dw.get(7, 0)}, "
+            f"suppressed={dw.get(12, 0)}, committed={dw.get(13, 0)}, toasts={dw.get(15, 0)}"
+        )
+    if design == "af_spot_custom_c2_v1" and 9 in dw:
+        am = dw.get(9, 0)
+        aerr = dw.get(10, 0)
+        notes.append(
+            f"decoded af_spot_custom: mode={am} ({AF_SPOT_MODE_NAMES.get(am, '?')}), "
+            f"osd_active={dw.get(6, 0)} half=({dw.get(7, 0)},{dw.get(8, 0)}), "
+            f"err={aerr} ({AF_SPOT_ERR_NAMES.get(aerr, '?')}), ok={dw.get(11, 0)}, fail={dw.get(12, 0)}"
         )
     return notes
 
@@ -492,6 +606,44 @@ def main() -> None:
             "0x00000000 0x00000000 0x00000003 0x00000002",
         )
         assert len(ps_notes) == 1 and "neuter_ok=1 (PS_ERR_OK)" in ps_notes[0] and "map_zeroed=10/10" in ps_notes[0] and "tree_zeroed=20/20" in ps_notes[0], f"ps_notes={ps_notes}"
+        # Verify Wave 24 decoders (Auto-ETTR, Digital Slate, LCD D65 Cal, Pre-Capture, EVF Debounce, Spot AF Size)
+        sc_ettr = decode_telemetry_text("scope_osd_c2_v1", "dw[0..5]: 0x0000000b 0x00000010 0x00000004 0x0000000b 0x00000001 0x01000100")
+        assert sc_ettr and "Auto-ETTR Live" in sc_ettr[0], f"sc_ettr={sc_ettr}"
+        sl_notes = decode_telemetry_text(
+            "digital_slate_c2_v1",
+            "data words: 0x00000000 0x00000008 0x00000003 0x00000000 0x00000001 0x01000010 "
+            "0x00000000 0x00000000 0x00000002 0x00000001 0x00000002 0x00000005 0x00000003 0x00000001 "
+            "0x00000000 0x00000000 0x00000004 0x00000000 0x00000004 0x00000000",
+        )
+        assert sl_notes and "R02 S05 T03" in sl_notes[0] and "beep_ok=4" in sl_notes[0] and "json_ok=4" in sl_notes[0], f"sl_notes={sl_notes}"
+        lcd_notes = decode_telemetry_text(
+            "lcd_d65_cal_c2_v1",
+            "data words: 0x00000000 0x00000006 0x00000002 0x00000001 0x00000001 0x01000020 "
+            "0x00000000 0x00000002 0x000003f1 0x00000001 0x00000002 0x00000000 "
+            "0x00000001 0x00000001 0x007fffff 0x00000017 0x00000000 0x00000000 "
+            "0x00000000 0x00000000 0x00000002 0x00000000 0x00000000 0x00000001",
+        )
+        assert len(lcd_notes) == 2 and "LCD_ERR_OK" in lcd_notes[0] and "D65 Studio" in lcd_notes[1] and "slots_written=23" in lcd_notes[1], f"lcd_notes={lcd_notes}"
+        pc_notes = decode_telemetry_text(
+            "precap_timeshift_c2_v1",
+            "data words: 0x00000000 0x00000004 0x00000002 0x00000002 0x00000001 0x01000030 "
+            "0x00000000 0x00000002 0x00000002 0x00000000 0x00000001 0x00000000 "
+            "0x32011101 0x00000000 0x00000002 0x00000000",
+        )
+        assert len(pc_notes) == 2 and "PRECAP_ERR_OK" in pc_notes[0] and "0.5s S1" in pc_notes[1] and "snap_valid=1" in pc_notes[1], f"pc_notes={pc_notes}"
+        evf_notes = decode_telemetry_text(
+            "evf_auto_debounce_c2_v1",
+            "data words: 0x00000000 0x00000005 0x00000002 0x00000003 0x00000001 0x01000040 "
+            "0x00000002 0x000001f4 0x00000003 0x00000001 0x00000000 0x00000000 "
+            "0x00000007 0x00000003 0x00000000 0x00000002",
+        )
+        assert evf_notes and "Auto:2 + 500ms" in evf_notes[0] and "debounce_ms=500" in evf_notes[0], f"evf_notes={evf_notes}"
+        af_notes = decode_telemetry_text(
+            "af_spot_custom_c2_v1",
+            "data words: 0x00000000 0x00000006 0x00000002 0x00000003 0x00000001 0x01000050 "
+            "0x00000001 0x00000086 0x0000002a 0x00000003 0x00000000 0x00000002 0x00000000",
+        )
+        assert af_notes and "Wide Bar (3:1)" in af_notes[0] and "AF_ERR_OK" in af_notes[0], f"af_notes={af_notes}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):
