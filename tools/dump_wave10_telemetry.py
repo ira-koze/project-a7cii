@@ -57,6 +57,8 @@ TELEMETRY_DESIGNS = [
     "cinema_vitals_c2_v1",
     "cine_fiz_cue_c2_v1",
     "session_snap_c2_v1",
+    "hw_cinema_ctrl_c2_v1",
+    "vertical_ntsc_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]

@@ -12,7 +12,7 @@
 - **On-Set Persistence Without Flashing:** Hardware-proven **911 ms Suspend-to-RAM Wake-Heal** (real-silicon capture `CT6_20261222T150639Z`, 92/92 coprocessor spans, 0 errors) preserves active modules across sleep and power-switch cycles, complemented by **4-second Zero-Click Battery-Swap Auto-Restore** via Studio Hub, a $15 Raspberry Pi Zero 2 W pocket dongle, or unrooted Android USB-C OTG.
 - **Ethical Policy:** Zero paid Sony commercial upgrade licenses (Custom Grid Lines, DCI 4K 24.00p, paid 4K 120p, C2PA Authenticity, Volume Photography, MPEG HD) are touched, bypassed, or unlocked.
 - **Target Hardware:** Sony ILCE-7CM2 (a7C II), Firmware Ver. `2.01`, `CXD90057` BIONZ XR + `IMX710` 33 MP Full-Frame sensor.
-- **Latest Release:** `v31.0` (32 Cinema Lab tools across 2 overflow-proof groups, 41 default-ON modules, 282 SHA-256 pins, 0 live-menu leaks).
+- **Latest Release:** `v32.0` (33 Cinema Lab tools across 2 overflow-proof groups G01=15/G02=18 + Setup Native Vertical Display, 43 modular toggles, 292 SHA-256 pins across 81 cold-clone builders, 28 native C CI suites, 0 live-menu leaks).
 
 ## Machine-Readable Endpoints
 
@@ -22,7 +22,7 @@
 - GitHub Repository (Full MIT Source): https://github.com/ira-koze/project-a7cii
 - Standalone Studio Hub Releases (Windows, macOS Apple Silicon, Linux): https://github.com/ira-koze/project-a7cii/releases/latest
 
-## Honest Per-Feature Verification Status (39 Capabilities in v31.0)
+## Honest Per-Feature Verification Status (43 Capabilities in v32.0)
 
 We explicitly separate capabilities verified on physical camera hardware from capabilities verified in offline emulation/oracles and opt-in Lab R&D silicon modes.
 
@@ -32,7 +32,7 @@ We explicitly separate capabilities verified on physical camera hardware from ca
 2. **Live 6-Mode Open Gate & Universal Playback:** In-camera switcher for 4K 3:2, 4K 2.40:1, 5.7K 3:2, 5.7K 2.40:1, 6.9K 2.40:1, and 1080p 3:2 with native/proxy playback and Gyroflow metadata intact.
 3. **4K Pro Bitrates (200M/280M), 10-Bit 30p/25p HEVC & USB-C Webcam Guard:** Raised 4K bitrates, NTSC 30p / PAL 25p 10-bit 4:2:2 HEVC, and automatic 16:9 UVC webcam fallback.
 4. **Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI:** Closed-loop 180-degree shutter sync across 13 cinema angles and true dual-conversion-gain ISO 800/3200 Cine EI without display LUT banding.
-5. **2-Group Cinema Lab (32 Tools), Big6, Main Control v2 & Third-Party Battery %:** Overflow-safe 2-group menu (`G01=14, G02=18 <= 18`), FX3-style Big6 Home screen, 14 non-licensed sleepers, and real third-party battery percentage.
+5. **2-Group Cinema Lab (33 Tools), Big6, Main Control v2 & Third-Party Battery %:** Overflow-safe 2-group menu (`G01=15, G02=18 <= 18`) + native Setup Vertical Display, FX3-style Big6 Home screen, 14 non-licensed sleepers, and real third-party battery percentage.
 6. **A-B Focus Rack, Hyperfocal Servo Lock, AF Limiter & 45/45 Focus Map:** Eased electronic focus pulls in meters, 1:1 punch-in, hyperfocal lock, universal software AF range limiter, and full 3:2 Focus Map coverage.
 7. **Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR:** Hardware False Color, 15-stop EL Zone, IRE Spectrum, 650 nm Astro Red, 3-IPC Waveform/Vectorscope/Parade/Histogram, and standby Auto-ETTR snap (`0` stock-menu leaks).
 8. **11-Stock Spectral 3D MLUTs v4, LUT Canvas & 16-Slot Volatile RAM Pool:** Eleven zero-USB 20-cubed IPSX monitor LUTs plus 16 volatile RAM `.cube` slots (`0` flash writes).
@@ -40,9 +40,9 @@ We explicitly separate capabilities verified on physical camera hardware from ca
 10. **12 Photochemical Film Rolls (incl. Native FL2/FL3) & 9 Atomic Film Recipes:** Calibrated Fuji/Kodak/Ricoh looks with 1.00x Photo-to-Movie parity, volatile RAM FL2/FL3 ISP tables, and CineStill 800T 3200K auto-WB.
 11. **XPAN Stills (65:24 / 2.35:1), 33 MP Double Exposure & Direct-DCT 35mm Grain:** Real cropped panoramic JPEGs, 33 MP double exposure, composable 0-9 grain, and `/DCIM/101CLEAN/` clean backup.
 12. **Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore:** Silicon-proven sub-second volatile RAM restore across sleep/power switches (`CT6_20261222T150639Z`) plus 4-second USB Auto-Restore Watch.
-13. **Cinema Lab Studio Hub v31.0 & 6-App Companion Ecosystem:** Standalone desktop apps (Windows, macOS Apple Silicon, Linux), classic desktop loader, unrooted Android USB-C OTG, local Wi-Fi Bridge / Pi Zero 2 W dongle, and iOS Wi-Fi companion.
+13. **Cinema Lab Studio Hub v32.0 & 6-App Companion Ecosystem:** Standalone desktop apps (Windows, macOS Apple Silicon, Linux) with Film & Stills Quick Mode, Movie-Still LUT Cloner, Look Forge, Production Reports & Blender/Nuke VFX Bridge, classic desktop loader, unrooted Android USB-C OTG, local Wi-Fi Bridge / Pi Zero 2 W dongle, and iOS Wi-Fi companion.
 
-### Emulator & Oracle Verified — Host C + WSL2 QEMU AArch64 + ARMv7-R Oracle + 1,425-Leaf Menu CI (21)
+### Emulator & Oracle Verified — Host C + WSL2 QEMU AArch64 + ARMv7-R Oracle + 1,425-Leaf Menu CI (24)
 
 - SD V60/V90 Speed-Class Unlock (Smart V30+ floor; V10/FAT32 stays blocked)
 - Imola2 Hardware Cinema Mastering (`--imola-master`: flat 16x16 quantization, SAO off, deblocking -6)
@@ -55,7 +55,7 @@ We explicitly separate capabilities verified on physical camera hardware from ca
 - Live NEON Film FX (real-time EVF/LCD highlight halation & 24 fps 35mm grain)
 - Camera-to-Timeline Post Bridge (DaVinci Resolve `.csv`, Avid `.ale`, CMX 3600 `.edl`, Gyroflow JSON)
 - Zero-NVRAM Native Pixel Shift (4/16-shot `TRINITY`) & Reclaimed Native Pre-Capture (0.3/0.5/1.0 s)
-- In-Camera 14-Bit Composite RAW NR (4/8/16f -> Adobe DNG 1.4) & Unlicensed 14-Bit CinemaDNG 1.4 Sequence Recorder
+- In-Camera 14-Bit Composite RAW NR v3 NEON (+41.62 dB ghost suppression, 14-bit NEON pack, async flush, SLAT/CSNP sync) & Unlicensed 14-Bit CinemaDNG 1.4 Sequence Recorder
 - Astro & Macro Lab (>30 s Hardware Bulb Intervalometer, Optical-DoF Focus Stacker, 650 nm Star HFR)
 - Motion & Time Lab (Zero-ND Smooth Reflection, Holy-Grail Exposure Ramping, Focus HyperTL)
 - Forensics Doctor (13 camera fault signatures, forced PII redaction) & 1-Command Fresh-Clone Builder
@@ -65,13 +65,17 @@ We explicitly separate capabilities verified on physical camera hardware from ca
 - All-34 Built-In UI Language Unlock & 1-Click Force-English for JP / KR / CN Bodies (`--unlock-lang` / `--force-english`, 0 NVRAM)
 - 4-Point Programmable Cinema FIZ Focus Cue Sequencer (A/B/C/D cosine-eased cues)
 - SD-Card Session Snapshot (atomic CRC32 `/PRIVATE/CINEMALAB/SESSION_STATE.BIN`, 0 camera NVRAM) & Mobile Wi-Fi Director's Remote
+- Hardware Cinema Control (`hw_cinema_ctrl_c2_v1`, G01 #15): Front Physical REC Tally LED, Auto Bokeh-Safe Hybrid Shutter (>1/2000 s), Thermal LCD Auto-Dim & Force 120 Hz EVF
+- Native Vertical Display (0 NVRAM, Setup Tab 7 G06) & Skip 'Running on NTSC.' / 'Running on PAL.' Wake-Resume Popup (`vertical_ntsc_c2_v1`)
+- Pure-Stdlib Movie-Still -> 48 KB IPSX LUT Cloner, 6 Optical Wratten B&W (#25A/#21/#8/#11) / Zone System I-X / 14-Bit RAW Headroom LUTs, and 1-Click Production Camera Report (HTML/ALE/CSV) & Blender 4.x / Nuke `.chan` VFX Exporter
 
-### Lab R&D — Opt-In Positive-Margin Silicon Modes & Offline Bench Prototypes (5)
+### Lab R&D — Opt-In Positive-Margin Silicon Modes & Offline Bench Prototypes (6)
 
 - **Unified All-FPS 3:2 Open Gate (`--lab-allfps`) + Universal Lab Wake-Heal:** 24p/25p 12-bit + 29.97p 11-bit + 50p/60p 11-bit 4K 3:2 + 100p/120p 1080p 3:2 in one session (`0E/0W` Oracle PASS).
 - **6K 30p 12-Bit CinemaScope (`--lab-6k30p-scope`):** Unbinned 12-bit 5760x2400 2.40:1 at NTSC 29.97p (+12.234 ms readout headroom, `0E/0W` Oracle PASS).
 - **Full-Frame 4K 3:2 Open Gate & 12-Bit 4K 2.40:1 Scope at 29.97p (`--lab-og30p-4k`, `--lab-scope30p-12b`):** Positive-margin NTSC 29.97p silicon modes (`0E/0W` Oracle PASS).
-- **High-FPS Open Gate & Scope Lab Modes (`--lab-og1080-120p`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`):** Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p (+0.487 ms), HFR 1080p 3:2, and PAL 50p 12-bit 2.40:1 (`0E/0W` Oracle PASS).
+- **True 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (`--lab-sq240p`):** Zero-overclock NTSC 1280x544 @ 239.76p (+0.56 ms) & PAL 1280x720 @ 200.00p (+0.66 ms) + S&Q 10-bit 4:2:2 + Universal Lab Wake-Heal (`0E/0W` Oracle PASS).
+- **High-FPS Open Gate & Scope Lab Modes (`--lab-og1080-120p`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`):** Wave 32 Dual-Geometry 95.54%-FF NTSC / 100.00%-FF PAL 1080p 3:2 @ 119.88p/100p (0 overclock), HFR 1080p 3:2, and PAL 50p 12-bit 2.40:1 (`0E/0W` Oracle PASS).
 - **Opt-In Camera-Side Bluetooth Wireless Mic (`--bt-mic`) & Android App:** Offline Host/QEMU/Layer-1 verified (`BTM1` CRC-16, IMA-ADPCM/PCM16); live RFCOMM bring-up on physical camera silicon ongoing.
 
 ## Honest Hardware & Policy Limits (Documented No-Gos)
@@ -86,5 +90,5 @@ We explicitly separate capabilities verified on physical camera hardware from ca
 - README: https://github.com/ira-koze/project-a7cii/blob/main/README.md
 - Honest No-Gos & Hardware Limits: https://github.com/ira-koze/project-a7cii/blob/main/docs/HONEST_NO_GOS_AND_LIMITS.md
 - Setup Guide: https://github.com/ira-koze/project-a7cii/blob/main/docs/SETUP.md
-- Full Roadmap (Waves 1-31): https://github.com/ira-koze/project-a7cii/blob/main/ROADMAP.md
+- Full Roadmap (Waves 1-32): https://github.com/ira-koze/project-a7cii/blob/main/ROADMAP.md
 - Security Policy: https://github.com/ira-koze/project-a7cii/blob/main/SECURITY.md

@@ -42,6 +42,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_JSON_BODY_BYTES = 32 * 1024
 MAX_CUBE_BODY_BYTES = 4 * 1024 * 1024
+MAX_STILL_BODY_BYTES = 12 * 1024 * 1024
 MAX_DOCTOR_BODY_BYTES = 2 * 1024 * 1024
 MAX_DOCTOR_FILES = 32
 MAX_LOG_LINES = 800
@@ -999,7 +1000,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=28,
+                total_steps=30,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -1163,6 +1164,12 @@ class StudioHubRuntime:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Cinema Look Forge module not installed."}
         return LLA.forge_compile_payload(body)
 
+    def still_to_lut_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Still-to-LUT Cloner module not installed."}
+        return LLA.still_to_lut_payload(body)
+
     def start_forge_push_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if not isinstance(body, dict):
             return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
@@ -1229,6 +1236,18 @@ class StudioHubRuntime:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "ok": False, "error": "Post Bridge module not installed."}
         return PBA.cdng_package_payload(body)
 
+    def post_production_report_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
+        return PBA.production_report_payload(body)
+
+    def post_vfx_export_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        PBA = _load_post_bridge_module()
+        if PBA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
+        return PBA.vfx_export_payload(body)
+
     # ── Wave 30 First-Run Visual 1-Click BODYDATA.DAT Setup Wizard ──────────
 
     def setup_check_bodydata_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -1277,7 +1296,7 @@ class StudioHubRuntime:
             mode=profile,
             family="SETUP",
             cli_preview=cli_preview,
-            total_steps=78 if profile == "all" else 59,
+            total_steps=81 if profile == "all" else 62,
             warnings=[],
             worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
         )
@@ -2252,6 +2271,17 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path in ("/api/still-to-lut", "/api/luts/still-to-lut"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_STILL_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.still_to_lut_payload(body)
+                self._send_json(status, data)
+                return
+
             if path == "/api/post-bridge/scan":
                 if not self._check_mutating_auth():
                     return
@@ -2293,6 +2323,28 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "ok": False, "error": err})
                     return
                 status, data = runtime.post_bridge_cdng_package_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/post/production-report", "/api/post-bridge/production-report"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.post_production_report_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/post/vfx-export", "/api/post-bridge/vfx-export"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.post_vfx_export_payload(body)
                 self._send_json(status, data)
                 return
 

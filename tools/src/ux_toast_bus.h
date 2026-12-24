@@ -64,6 +64,7 @@ typedef __UINT64_TYPE__ ux_u64;
 #define UX_SRC_VITALS         28u
 #define UX_SRC_FIZ            29u
 #define UX_SRC_SESSION        30u
+#define UX_SRC_HWCTRL         31u
 
 #define UX_TF_REPLACE_SRC     (1u << 0) /* coalesce rapid clicks from same source_id */
 #define UX_TF_SHOW_PROG       (1u << 1) /* render subtle bottom countdown hairline */

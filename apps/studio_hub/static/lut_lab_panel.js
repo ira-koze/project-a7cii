@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub v31.0 60fps Real-Time Browser Director's Monitor & Cinema Look Forge (`lut_lab_panel.js`)
+/* Project a7C II — Studio Hub v32.0 60fps Real-Time Browser Director's Monitor & Cinema Look Forge (`lut_lab_panel.js`)
  *
  * Pure vanilla ES2020 + HTML5 Canvas + WebRTC getUserMedia (zero CDN, zero external libraries).
  * Features:
@@ -14,7 +14,7 @@
 (function (root) {
   "use strict";
 
-  const ENGINE_VERSION = "v31.0";
+  const ENGINE_VERSION = "v32.0";
 
   // Published Sony S-Gamut3.Cine (D65) <-> ITU-R BT.709 (D65) & ACES AP1 (D60) exact matrices
   const M_SG3C_709 = [
@@ -132,6 +132,46 @@
       category: "B&W & Exposure Monitors",
       tagline: "Calibrated monochrome exposure monitor · >94% crimson clip · <3% cobalt crush",
       low_thresh: 0.03, high_thresh: 0.94,
+    },
+    mono_25a_red: {
+      label: "Wratten 25A Red B&W (Leica Mono)",
+      kind: "wratten_bw",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "Wratten 25A Red glass (0.90R/0.09G/0.01B, 585nm cut) · dramatic black skies · luminous skin",
+      weights: [0.90, 0.09, 0.01], gamma: 1.28, k_pivot: 4.20,
+    },
+    mono_21_orange: {
+      label: "Wratten 21 Orange B&W (Leica Mono)",
+      kind: "wratten_bw",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "Wratten 21 Orange glass (0.64R/0.32G/0.04B) · classic street & landscape haze cut",
+      weights: [0.64, 0.32, 0.04], gamma: 1.20, k_pivot: 4.20,
+    },
+    mono_8_yellow: {
+      label: "Wratten 8 K2 Yellow B&W (Leica Mono)",
+      kind: "wratten_bw",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "Wratten 8 K2 Yellow glass (0.40R/0.54G/0.06B) · natural orthochromatic tonal separation",
+      weights: [0.40, 0.54, 0.06], gamma: 1.12, k_pivot: 4.20,
+    },
+    mono_11_green: {
+      label: "Wratten 11 Green B&W (Leica Mono)",
+      kind: "wratten_bw",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "Wratten 11 X1 Yellow-Green (0.20R/0.68G/0.12B) · portrait skin depth & lush foliage",
+      weights: [0.20, 0.68, 0.12], gamma: 1.14, k_pivot: 4.20,
+    },
+    zone_system_ix: {
+      label: "Ansel Adams Zone System I–X",
+      kind: "zone_ix",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "Ansel Adams Zone System I–X 0.0 ms hardware exposure map anchored to Zone V 18% gray",
+    },
+    raw_headroom: {
+      label: "14-Bit RAW Highlight Headroom",
+      kind: "raw_headroom",
+      category: "Wave 32 Spectral B&W & Exposure",
+      tagline: "14-Bit RAW Highlight Headroom map revealing +0..+4 stops above Rec.709 clip inside S-Log3",
     },
   };
 
@@ -455,6 +495,47 @@
         ob  = clamp01(ob  - 0.055 * p.split_warmth * hi);
       }
       return applyFinishing(or_, og, ob, p);
+    }
+
+    if (kind === "wratten_bw") {
+      const [er, eg, eb] = sg3cTo709Exact(rl, gl, bl);
+      const [wr, wg, wb] = spec.weights;
+      const yf = Math.max(0, wr * er + wg * eg + wb * eb);
+      if (yf <= 1e-7) return [0, 0, 0];
+      const c = Math.pow(yf / 0.18, spec.gamma);
+      const bw = bt709Oetf(c / (c + spec.k_pivot));
+      return [bw, bw, bw];
+    }
+
+    if (kind === "zone_ix") {
+      const [er, eg, eb] = sg3cTo709Exact(rl, gl, bl);
+      const yl = 0.212639 * er + 0.715169 * eg + 0.072192 * eb;
+      const bands = [
+        [-4.5, [0.03, 0.02, 0.06]], [-3.5, [0.16, 0.08, 0.46]], [-2.5, [0.12, 0.28, 0.82]],
+        [-1.5, [0.06, 0.64, 0.92]], [-0.5, [0.08, 0.74, 0.56]], [ 0.5, [0.16, 0.86, 0.24]],
+        [ 1.5, [0.76, 0.88, 0.20]], [ 2.5, [0.98, 0.70, 0.22]], [ 3.5, [0.98, 0.42, 0.10]],
+        [ 5.0, [0.94, 0.16, 0.62]], [99.0, [0.98, 0.06, 0.12]],
+      ];
+      if (yl <= 1e-6) return bands[0][1];
+      const ev = Math.log2(yl / 0.18);
+      for (let i = 0; i < bands.length; i++) {
+        if (ev < bands[i][0] || i === bands.length - 1) return bands[i][1];
+      }
+      return bands[bands.length - 1][1];
+    }
+
+    if (kind === "raw_headroom") {
+      const [er, eg, eb] = sg3cTo709Exact(rl, gl, bl);
+      const yl = 0.212639 * er + 0.715169 * eg + 0.072192 * eb;
+      const pk = Math.max(er, eg, eb, yl);
+      const mono = bt709Oetf(Math.min(1.0, Math.max(0.0, yl))) * 0.72;
+      if (pk < 1.0) return [mono, mono, mono];
+      const st = Math.log2(pk);
+      if (st < 1.0) return [0.06, 0.82, 0.96];
+      if (st < 2.0) return [0.14, 0.92, 0.42];
+      if (st < 3.0) return [0.98, 0.80, 0.10];
+      if (st < 3.5) return [0.98, 0.36, 0.06];
+      return [0.98, 0.06, 0.14];
     }
 
     if (kind === "monoclip") {
@@ -1264,6 +1345,12 @@
         border:1px solid var(--border-strong,rgba(255,255,255,0.12)); background:var(--inset,#0b0d12);
         color:var(--ink,#eef0f4); font-size:12px; }
       .lutlab-forge-meta { font-family:var(--font-mono,monospace); font-size:11px; color:var(--ink-subtle,#8a93a6); margin-left:auto; }
+      .lutlab-clone-row { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px 14px; padding-top:12px; }
+      @media (max-width: 720px) { .lutlab-clone-row { grid-template-columns:1fr; } }
+      .lutlab-clone-swatches { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+      .lutlab-clone-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:999px;
+        background:var(--inset,#0b0d12); border:1px solid rgba(255,255,255,0.10); font-family:var(--font-mono,monospace); font-size:10.5px; color:#d8dde8; }
+      .lutlab-clone-dot { width:10px; height:10px; border-radius:999px; border:1px solid rgba(255,255,255,0.22); }
       @media (prefers-reduced-motion: reduce) { .lutlab-wipe-handle { transition:none; } }
     `;
     document.head.appendChild(style);
@@ -1362,7 +1449,7 @@
         <div class="lutlab-header">
           <div>
             <h3 class="card-title">Director's Monitor &amp; 3D LUT Studio</h3>
-            <p class="card-sub" id="lab-recipe-tagline">60fps WebRTC UVC/HDMI monitor · live Cinema Scopes · Anamorphic De-Squeeze · Continuity Ghost · 11 Spectral LUTs</p>
+            <p class="card-sub" id="lab-recipe-tagline">60fps WebRTC UVC/HDMI monitor · Cinema Scopes · Movie-Still → IPSX LUT Cloner · 17 Spectral &amp; Wratten B&amp;W / Zone I–X LUTs</p>
           </div>
           <span class="mono-quiet" id="lab-space-badge">S-Log3 → Rec.709 · ${ENGINE_VERSION}</span>
         </div>
@@ -1472,7 +1559,7 @@
           <summary class="lutlab-forge-summary">
             <span class="lutlab-forge-title">
               <span>Cinema Look Forge</span>
-              <span class="lutlab-forge-pill">v31.0 · 33³ → 48,128 B IPSX</span>
+              <span class="lutlab-forge-pill">v32.0 · 33³ → 48,128 B IPSX</span>
             </span>
             <span class="mono-quiet" id="lab-forge-summary-state">Real-Time Grading Deck · Live Scopes</span>
           </summary>
@@ -1489,11 +1576,52 @@
           </div>
         </details>
 
+        <!-- Wave 32 Collapsible Reference Movie-Still -> 48 KB IPSX LUT Cloner -->
+        <details class="lutlab-forge-deck" id="lab-still-cloner-deck">
+          <summary class="lutlab-forge-summary">
+            <span class="lutlab-forge-title">
+              <span>Movie-Still → 48 KB IPSX LUT Cloner</span>
+              <span class="lutlab-forge-pill">Wave 32 · OKLab · 123° Skin Protect</span>
+            </span>
+            <span class="mono-quiet" id="lab-clone-summary">Upload any movie frame → 33³ .cube + 48,128 B IPSX</span>
+          </summary>
+          <div class="lutlab-forge-body">
+            <div class="lutlab-clone-row">
+              <label class="lutlab-slider-row">
+                <span class="lutlab-slider-head"><span>Input Space</span><span class="lutlab-slider-val">Sony MLUT</span></span>
+                <select id="lab-clone-space" class="text-input">
+                  <option value="slog3_sgamut3cine" selected>S-Log3 / S-Gamut3.Cine (Live IPSX)</option>
+                  <option value="rec709">Rec.709 / sRGB</option>
+                </select>
+              </label>
+              <label class="lutlab-slider-row">
+                <span class="lutlab-slider-head"><span>Grade Strength</span><span class="lutlab-slider-val" id="lab-clone-str-v">80%</span></span>
+                <input type="range" class="lutlab-range" id="lab-clone-str" min="0.1" max="1.0" step="0.05" value="0.80" />
+              </label>
+              <label class="lutlab-slider-row">
+                <span class="lutlab-slider-head"><span>123° Skin Protect</span><span class="lutlab-slider-val" id="lab-clone-skin-v">90%</span></span>
+                <input type="range" class="lutlab-range" id="lab-clone-skin" min="0.0" max="1.0" step="0.05" value="0.90" />
+              </label>
+            </div>
+            <div id="lab-clone-palette" class="lutlab-clone-swatches hidden" aria-label="Extracted movie-still OKLab palette"></div>
+            <div class="lutlab-forge-actions">
+              <input type="file" id="lab-clone-file" accept="image/png,image/jpeg,image/webp,image/bmp,.ppm" hidden />
+              <input type="text" id="lab-clone-title" class="lutlab-forge-name" maxlength="32"
+                     value="Still_Clone_33" placeholder="Cloned LUT name" aria-label="Cloned LUT title" />
+              <button type="button" id="lab-clone-pick-btn" class="btn-secondary btn-sm">Pick Movie Still…</button>
+              <button type="button" id="lab-clone-run-btn" class="btn-primary btn-sm" disabled>Clone → 33³ + 48 KB IPSX</button>
+              <button type="button" id="lab-clone-dl-cube" class="btn-ghost btn-sm hidden">Download .cube</button>
+              <button type="button" id="lab-clone-dl-ipsx" class="btn-ghost btn-sm hidden">Download .ipsx</button>
+              <span class="lutlab-forge-meta" id="lab-clone-meta">Pure stdlib · 0 cloud uploads</span>
+            </div>
+          </div>
+        </details>
+
         <!-- Recipe Selector & 10 Parametric Grading Sliders -->
         <div class="lutlab-controls-panel">
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div class="field-group" style="margin:0;">
-              <label class="field-label" for="lab-recipe">Spectral Transform / Print Stock (11)</label>
+              <label class="field-label" for="lab-recipe">Spectral Stock · Wratten B&amp;W · Zone I–X (17)</label>
               <select id="lab-recipe" class="text-input"></select>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -2506,6 +2634,156 @@
         statusEl.textContent = String(err.message || err);
         if (typeof h.onError === "function") h.onError(String(err.message || err));
       }
+    });
+
+    // ── Wave 32 Reference Movie-Still -> 48 KB IPSX LUT Cloner Wiring ────
+    const cloneFileIn = mount.querySelector("#lab-clone-file");
+    const clonePickBtn = mount.querySelector("#lab-clone-pick-btn");
+    const cloneRunBtn = mount.querySelector("#lab-clone-run-btn");
+    const cloneDlCubeBtn = mount.querySelector("#lab-clone-dl-cube");
+    const cloneDlIpsxBtn = mount.querySelector("#lab-clone-dl-ipsx");
+    const cloneMetaEl = mount.querySelector("#lab-clone-meta");
+    const cloneSummaryEl = mount.querySelector("#lab-clone-summary");
+    const clonePalEl = mount.querySelector("#lab-clone-palette");
+    const cloneStrInp = mount.querySelector("#lab-clone-str");
+    const cloneSkinInp = mount.querySelector("#lab-clone-skin");
+    const cloneState = { imageB64: null, fileName: "", lastResult: null };
+
+    cloneStrInp.addEventListener("input", () => {
+      mount.querySelector("#lab-clone-str-v").textContent = `${Math.round(Number(cloneStrInp.value) * 100)}%`;
+    });
+    cloneSkinInp.addEventListener("input", () => {
+      mount.querySelector("#lab-clone-skin-v").textContent = `${Math.round(Number(cloneSkinInp.value) * 100)}%`;
+    });
+
+    function fileToPngBase64(file) {
+      return new Promise((resolve, reject) => {
+        const lower = (file.name || "").toLowerCase();
+        if (lower.endsWith(".png") || lower.endsWith(".bmp") || lower.endsWith(".ppm")) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const bytes = new Uint8Array(reader.result);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            resolve(btoa(bin));
+          };
+          reader.onerror = () => reject(new Error("Could not read still file."));
+          reader.readAsArrayBuffer(file);
+          return;
+        }
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 960;
+          const sc = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const cv = document.createElement("canvas");
+          cv.width = Math.max(16, Math.round(img.width * sc));
+          cv.height = Math.max(16, Math.round(img.height * sc));
+          cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+          const dataUrl = cv.toDataURL("image/png");
+          URL.revokeObjectURL(url);
+          resolve(dataUrl.split(",")[1] || "");
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error("Could not decode image file."));
+        };
+        img.src = url;
+      });
+    }
+
+    clonePickBtn.addEventListener("click", () => cloneFileIn.click());
+    cloneFileIn.addEventListener("change", async () => {
+      const f = cloneFileIn.files?.[0];
+      if (!f) return;
+      cloneMetaEl.textContent = `Preparing ${f.name}…`;
+      try {
+        cloneState.imageB64 = await fileToPngBase64(f);
+        cloneState.fileName = f.name;
+        const cleanStem = f.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 28) || "Still_Clone";
+        mount.querySelector("#lab-clone-title").value = cleanStem;
+        cloneRunBtn.disabled = false;
+        cloneMetaEl.textContent = `Ready: ${f.name}`;
+        cloneSummaryEl.textContent = `Loaded ${f.name} · Click Clone to synthesize`;
+      } catch (err) {
+        cloneMetaEl.textContent = String(err.message || err);
+      }
+    });
+
+    cloneRunBtn.addEventListener("click", async () => {
+      if (!cloneState.imageB64) return;
+      cloneRunBtn.disabled = true;
+      cloneMetaEl.textContent = "Cloning OKLab grade → 33³ .cube + 48,128 B IPSX…";
+      try {
+        const headers = { "Content-Type": "application/json" };
+        const tok = h.token || h.sessionToken || getSessionToken();
+        if (tok) headers["X-Hub-Token"] = tok;
+        const res = await fetch("/api/still-to-lut", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            image_b64: cloneState.imageB64,
+            title: (mount.querySelector("#lab-clone-title").value || "Still_Clone_33").trim().slice(0, 32),
+            size: 33,
+            input_space: mount.querySelector("#lab-clone-space").value || "slog3_sgamut3cine",
+            strength: Number(cloneStrInp.value) || 0.80,
+            skin_protect: Number(cloneSkinInp.value) || 0.90,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.valid) throw new Error(data.error || `HTTP ${res.status}`);
+        cloneState.lastResult = data;
+        loadCustomCubeText(data.cube_text, data.filename);
+        cloneDlCubeBtn.classList.remove("hidden");
+        cloneDlIpsxBtn.classList.remove("hidden");
+
+        const pal = data.palette || {};
+        const hexes = Array.isArray(pal.hex) ? pal.hex : [];
+        const chips = hexes
+          .map((hx) => `<span class="lutlab-clone-chip"><span class="lutlab-clone-dot" style="background:${hx}"></span>${hx}</span>`)
+          .join("");
+        const wb = pal.wb_shift_hint?.sony_wb_grid ? ` · WB ${pal.wb_shift_hint.sony_wb_grid}` : "";
+        const harm = pal.dominant_harmony ? `${pal.dominant_harmony}` : "OKLab";
+        clonePalEl.innerHTML = chips + `<span class="mono-quiet">${harm}${wb}</span>`;
+        clonePalEl.classList.remove("hidden");
+
+        const shortSha = String(data.ipsx_sha256 || "").slice(0, 12);
+        cloneMetaEl.textContent = `48,128 B IPSX verified · sha256:${shortSha}`;
+        cloneSummaryEl.textContent = `Cloned '${data.title}' · Previewing live in Director's Monitor`;
+        statusEl.textContent = `Cloned ${data.filename} (${data.ipsx_bytes.toLocaleString()} B IPSX ready for Slot 1–16)`;
+      } catch (err) {
+        cloneMetaEl.textContent = String(err.message || err);
+        if (typeof h.onError === "function") h.onError(String(err.message || err));
+      } finally {
+        cloneRunBtn.disabled = false;
+      }
+    });
+
+    cloneDlCubeBtn.addEventListener("click", () => {
+      const d = cloneState.lastResult;
+      if (!d) return;
+      const blob = new Blob([d.cube_text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = d.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    cloneDlIpsxBtn.addEventListener("click", () => {
+      const d = cloneState.lastResult;
+      if (!d || !d.ipsx_b64) return;
+      const rawStr = atob(d.ipsx_b64);
+      const buf = new Uint8Array(rawStr.length);
+      for (let i = 0; i < rawStr.length; i++) buf[i] = rawStr.charCodeAt(i);
+      const blob = new Blob([buf], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = d.ipsx_filename || "still_clone_ipsx.bin";
+      a.click();
+      URL.revokeObjectURL(url);
     });
 
     updateSourceButtons();

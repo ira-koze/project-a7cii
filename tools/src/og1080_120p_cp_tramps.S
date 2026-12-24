@@ -1,5 +1,7 @@
 /*
- * og1080_120p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 29 1080p 3:2 Open Gate @ 119.88p NTSC & 100p PAL
+ * og1080_120p_cp_tramps.S — ARMv7-R Thumb-2 trampolines for Wave 32 Dual-Geometry og1080_120p_cp_c2_v1
+ *   - NTSC 119.88p: A1-ZAF65-STK (95.54%-FF, 2230x1486 -> 1920x1280, stock H=357.5 V=1680)
+ *   - PAL  100.00p: PAL-100FF    (100.00%-FF, 2334x1554 -> 1920x1280, r0005=0x00 NO-ROI, stock H=356.436 V=2020)
  * Linked contiguously inside 0x00c2f400..0x00c2fd80 (2432 B; strictly < af_spot_custom_cp @ 0x00c2fd98 & evffill @ 0x00c2fe30!).
  *
  * Strictly zero overlap with af_spot_custom_cp, evffill, xpan_cp, focusmap_og, lcdfill, cineei_cp, cp_wake_heal!
@@ -23,8 +25,10 @@ vt_chk_act:
     cmp     r2, #0
     bne     1f
     push    {r0, r1, r2, r3, lr}
-    mov     r0, r12
-    bl      og12_gate
+    mov     r1, r0              /* orig_dp */
+    mov     r0, r12             /* is_spi */
+    bl      og12_gate           /* returns 0=stock, 2=NTSC, 3=PAL */
+    mov     r12, r0
     cmp     r0, #0
     pop     {r0, r1, r2, r3, pc}
 1:
@@ -37,7 +41,10 @@ tramp_vt18:
     mov     r3, lr
     bl      vt_chk_act
     mov     lr, r3
-    bne.w   og12_sync_shadow
+    beq     1f
+    mov     r1, r12             /* r0=orig_dp, r1=tag (2=NTSC, 3=PAL) */
+    b.w     og12_sync_shadow
+1:
     mov     r3, r0
     movs    r0, #0
     b.w     sym_vt18_cont
@@ -48,7 +55,10 @@ tramp_vt1c:
     mov     r3, lr
     bl      vt_chk_spi
     mov     lr, r3
-    bne.w   og12_sync_shadow
+    beq     1f
+    mov     r1, r12             /* r0=orig_dp, r1=tag (2=NTSC, 3=PAL) */
+    b.w     og12_sync_shadow
+1:
     mov     r3, r0
     movw    r0, #0xac7c
     b.w     sym_vt1c_cont
@@ -60,12 +70,11 @@ tramp_vt20:
     bl      vt_chk_act
     mov     lr, r3
     beq     1f
-    ldrb    r1, [r0, #0xc]
-    movw    r0, #0x7558         /* OG12_ADDR_BUNDLE + 0x58 (ntsc_hv) */
+    movw    r0, #0x75d8         /* OG12_ADDR_BUNDLES(0x00117580) + 0x58 (NTSC bundle ntsc_hv) */
     movt    r0, #0x0011
-    lsls    r1, r1, #31
-    it      mi
-    addmi   r0, #24             /* +24 -> pal_hv */
+    cmp     r12, #3             /* OG12_TAG_PAL? */
+    it      eq
+    addeq.w r0, r0, #0x168      /* +0x150 (PAL bundle) + 0x18 (pal_hv) = +0x168 -> 0x00117740 */
     bx      lr
 1:
     mov     r3, r0
@@ -79,8 +88,11 @@ tramp_vt24:
     bl      vt_chk_act
     mov     lr, r3
     beq     1f
-    movw    r0, #0x7530         /* OG12_ADDR_BUNDLE + 0x30 (tbl_b) */
+    movw    r0, #0x75b0         /* OG12_ADDR_BUNDLES(0x00117580) + 0x30 (NTSC bundle tbl_b) */
     movt    r0, #0x0011
+    cmp     r12, #3             /* OG12_TAG_PAL? */
+    it      eq
+    addeq.w r0, r0, #0x150      /* +0x150 (PAL bundle tbl_b) -> 0x00117700 */
     bx      lr
 1:
     mov     r3, r0
@@ -94,6 +106,7 @@ tramp_otp_hv:
     bne     1f
     push    {r0, r1, r2, r3, lr}
     movs    r0, #0
+    movs    r1, #0
     bl      og12_gate
     cmp     r0, #0
     pop     {r0, r1, r2, r3, lr}
@@ -126,7 +139,9 @@ cc_chk_0ae0:
     bne     1f
     push    {r0, r1, r3, lr}
     movs    r0, #0
+    movs    r1, #0
     bl      og12_gate
+    mov     r2, r0              /* r2 = tag (0=stock, 2=NTSC, 3=PAL) */
     cmp     r0, #0
     pop     {r0, r1, r3, pc}
 1:
@@ -140,7 +155,7 @@ tramp_cc_head:
     bl      cc_chk_0ae0
     mov     lr, r3
     beq     1f
-    movs    r1, #0
+    movs    r1, #0              /* r0=req, r1=0 (head), r2=tag */
     b.w     og12_get_cc
 1:
     movw    r2, #0x5020
@@ -153,7 +168,7 @@ tramp_cc_zaf:
     bl      cc_chk_0ae0
     mov     lr, r3
     beq     1f
-    movs    r1, #1
+    movs    r1, #1              /* r0=req, r1=1 (zaf), r2=tag */
     b.w     og12_get_cc
 1:
     movw    r2, #0x501f

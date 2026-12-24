@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v31.0 into a standalone Linux x64 binary via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v32.0 into a standalone Linux x64 binary via PyInstaller.
 #
 # Prerequisites (Ubuntu / Debian / Fedora / Arch):
 #   python3 -m pip install pyinstaller
@@ -66,6 +66,9 @@ cd "$SCRIPT_DIR"
     --hidden-import "cinema_dng_packager" \
     --hidden-import "sd_profile_sync" \
     --hidden-import "forensics_analyzer" \
+    --hidden-import "still_to_lut_cloner" \
+    --hidden-import "production_report_and_vfx" \
+    --hidden-import "spectral_bw_zone_luts" \
     --add-data "${SCRIPT_DIR}/static:static" \
     --add-data "${TOOLS_DIR}/forensics_analyzer.py:tools" \
     --add-data "${TOOLS_DIR}/lut_lab_generator.py:tools" \
@@ -73,6 +76,9 @@ cd "$SCRIPT_DIR"
     --add-data "${TOOLS_DIR}/cinema_post_bridge.py:tools" \
     --add-data "${TOOLS_DIR}/cinema_dng_packager.py:tools" \
     --add-data "${TOOLS_DIR}/sd_profile_sync.py:tools" \
+    --add-data "${TOOLS_DIR}/still_to_lut_cloner.py:tools" \
+    --add-data "${TOOLS_DIR}/production_report_and_vfx.py:tools" \
+    --add-data "${TOOLS_DIR}/spectral_bw_zone_luts.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
 
 if command -v sha256sum >/dev/null 2>&1; then

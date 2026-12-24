@@ -121,7 +121,8 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x02bu, 0x05ae9440u, 0u, 1, 1, "EVF Debounce" },        /* 11 */
     { 0x43fu, 0x05ac06d8u, 0u, 1, 1, "Spot AF Size" },        /* 12 */
     { 0x170u, 0x05a9ea48u, 0u, 1, 1, "Session Snapshot" },    /* 13 */
-    /* Tab 0 G02: "Cinema Lab: Tools" (14 items <= 18) */
+    { 0x174u, 0x05a19c10u, 0u, 1, 1, "Cinema HW Control" },   /* 14 */
+    /* Tab 0 G02: "Cinema Lab: Tools" (18 items <= 18) */
     { 0x42fu, 0x05a534f0u, 0u, 1, 1, "Film Recipes" },        /* 13 */
     { 0x18cu, 0x05a22440u, 0u, 1, 1, "Film Roll" },           /* 14 */
     { 0x0d4u, 0x05a31d60u, 0u, 1, 0, "Pano Crop (XPAN)" },    /* 15 */
@@ -144,7 +145,7 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
 
 /* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
 static const u32 CONT_LEAF_IDX[CLAB_N_CONT_CHILDREN] = {
-    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 14u, 15u, 16u, 17u, 18u, 19u, 22u
+    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 15u, 16u, 17u, 18u, 19u, 20u, 23u
 };
 
 static const u32 STOCK_CONT_LEAVES[CLAB_N_CONT_CHILDREN] = {
@@ -313,10 +314,10 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 
     /* Hard Sony x24 20-element list-view safety invariants (strictly <= 18 everywhere!) */
     CHECK(tab0_n_groups == 3u);
-    CHECK(g01.n_items == 14u && g01.n_items <= 18u);
+    CHECK(g01.n_items == 15u && g01.n_items <= 18u);
     CHECK(g02.n_items == 18u && g02.n_items <= 18u);
     CHECK(c008.nk == 18u && c008.nk <= 18u);
-    CHECK(g01.n_items + g02.n_items == 32u);
+    CHECK(g01.n_items + g02.n_items == 33u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
@@ -358,20 +359,20 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
         c_st += (u32)leaf_visible(c008.children[i].leaf_va, 2u);
         c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(g1_st == 11u && g1_mv == 13u); /* G01: 13 total (Stills hides Shutter/MLUT/FocusRack; Movie hides OpenGate) */
-    CHECK(g2_st == 18u && g2_mv == 14u); /* G02: 15 total (Movie hides XPAN/StillsFX/PixelShift/PreCap) */
+    CHECK(g1_st == 12u && g1_mv == 14u); /* G01: 15 total (Stills hides Shutter/MLUT/FocusRack; Movie hides OpenGate) */
+    CHECK(g2_st == 18u && g2_mv == 14u); /* G02: 18 total (Movie hides XPAN/StillsFX/PixelShift/PreCap) */
     CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total (15 visible in Stills, 15 visible in Movie) */
-    CHECK(g1_st + g2_st == 29u && g1_mv + g2_mv == 27u);
+    CHECK(g1_st + g2_st == 30u && g1_mv + g2_mv == 28u);
     CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && c_st <= 18u && c_mv <= 18u);
 
     /* Subtest C: Opt-out compaction when optional Wave 25-30 leaves are disabled (en9==0) */
-    g_leaves[25].en9 = 0u; /* Motion Lab off */
-    g_leaves[26].en9 = 0u; /* BT Wireless Mic off */
-    g_leaves[27].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
-    g_leaves[28].en9 = 0u; /* Ghost & Spot IRE off (--no-ghost-overlay) */
-    g_leaves[29].en9 = 0u; /* Pro Audio Lab off (--no-pro-audio) */
-    g_leaves[30].en9 = 0u; /* Cinema Vitals off (--no-cinema-vitals) */
-    g_leaves[31].en9 = 0u; /* Cine FIZ Cue off (--no-cine-fiz) */
+    g_leaves[26].en9 = 0u; /* Motion Lab off */
+    g_leaves[27].en9 = 0u; /* BT Wireless Mic off */
+    g_leaves[28].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
+    g_leaves[29].en9 = 0u; /* Ghost & Spot IRE off (--no-ghost-overlay) */
+    g_leaves[30].en9 = 0u; /* Pro Audio Lab off (--no-pro-audio) */
+    g_leaves[31].en9 = 0u; /* Cinema Vitals off (--no-cinema-vitals) */
+    g_leaves[32].en9 = 0u; /* Cine FIZ Cue off (--no-cine-fiz) */
     g2_st = g2_mv = 0u;
     for (u32 i = 0u; i < g02.n_items; i++) {
         g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
@@ -419,6 +420,6 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_two_group_hub_apply_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=14 [gid=63] + G02=18 [gid=65] + Cont008=18 [<=18 hard cap], 4-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=15 [gid=63] + G02=18 [gid=65] + Cont008=18 [<=18 hard cap], 4-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

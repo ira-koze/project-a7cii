@@ -58,8 +58,8 @@ try:
 except ImportError:  # pragma: no cover - optional fallback if tools/ unavailable
     S = None  # type: ignore[assignment]
 
-BRIDGE_VERSION = "3.1.0"
-SUITE_VERSION = "31.0"
+BRIDGE_VERSION = "3.2.0"
+SUITE_VERSION = "32.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -142,6 +142,9 @@ V31_SUPPORTED_FLAGS: tuple[str, ...] = (
     "--no-cinema-vitals",
     "--no-cine-fiz",
     "--no-session-snap",
+    "--lab-sq240p",
+    "--no-hw-ctrl",
+    "--no-vertical-ntsc",
 )
 
 REMOTE_PRESETS: tuple[dict[str, Any], ...] = (

@@ -42,6 +42,11 @@ try:
 except Exception:
     CDNG = None  # type: ignore[assignment]
 
+try:
+    import production_report_and_vfx as PRV  # noqa: E402
+except Exception:
+    PRV = None  # type: ignore[assignment]
+
 MAX_UPLOAD_FILES = 128
 MAX_TOTAL_UPLOAD_BYTES = 4 * 1024 * 1024
 MAX_CDNG_RESPONSE_FRAMES = 200
@@ -583,3 +588,263 @@ def cdng_package_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         "frames_truncated": len(frames) > MAX_CDNG_RESPONSE_FRAMES,
         "pii_scrubbed": True,
     }
+
+
+_W32_DEMO_EXTRA_FILES: tuple[dict[str, str], ...] = (
+    {
+        "name": "THERMAL_LOG.CSV",
+        "content": (
+            "elapsed_s,temp_c,trend_dc_min,batt_mv,batt_pct,sd_free_mb,est_rec_min,roll_deg10,pitch_deg10,shield_active\n"
+            "0,36.8,10,8140,96,184000,82,1,-6,0\n"
+            "120,41.4,23,8050,92,181500,80,2,-5,0\n"
+            "240,45.8,22,7960,88,179000,79,0,-4,0\n"
+            "360,48.3,12,7880,84,176500,78,-1,-3,1\n"
+            "480,44.9,-17,7820,81,174000,77,0,-4,0\n"
+        ),
+    },
+    {
+        "name": "C0001_VFX.JSON",
+        "content": json.dumps({
+            "schema": "a7cii.vfx.v1",
+            "clip": "C0001",
+            "fps": "23.976",
+            "width": 3840,
+            "height": 2560,
+            "crop_mode": "FF",
+            "open_gate_mode": "4K 3:2 Open Gate",
+            "anamorphic_par": 1.0,
+            "frames": [
+                {"frame": 1, "focal_mm": 35.0, "focus_m": 2.10, "fstop": 2.0, "pitch_deg": -0.6, "roll_deg": 0.2, "yaw_deg": 0.0},
+                {"frame": 120, "focal_mm": 35.0, "focus_m": 1.85, "fstop": 2.0, "pitch_deg": -0.4, "roll_deg": 0.1, "yaw_deg": 1.5},
+                {"frame": 240, "focal_mm": 35.0, "focus_m": 1.60, "fstop": 2.0, "pitch_deg": -0.2, "roll_deg": 0.0, "yaw_deg": 3.0},
+            ],
+        }),
+    },
+)
+
+
+def _resolve_w32_shoot_bundle(body: dict[str, Any]) -> Any:
+    par, default_fps, cam_id, _, title = _parse_common_options(body)
+    raw_files = body.get("files")
+    sd_path = body.get("sd_path")
+    use_demo = bool(body.get("demo", False))
+
+    if raw_files is not None:
+        if not isinstance(raw_files, list) or len(raw_files) > MAX_UPLOAD_FILES:
+            raise ValueError(f"Field 'files' must be a list of at most {MAX_UPLOAD_FILES} entries.")
+        total_bytes = 0
+        for idx, item in enumerate(raw_files):
+            if not isinstance(item, dict):
+                raise ValueError(f"files[{idx}] must be an object.")
+            content = item.get("content")
+            if not isinstance(content, str):
+                raise ValueError(f"files[{idx}].content must be a string.")
+            total_bytes += len(content.encode("utf-8", errors="ignore"))
+            if total_bytes > MAX_TOTAL_UPLOAD_BYTES:
+                raise ValueError(f"Uploaded files exceed {MAX_TOTAL_UPLOAD_BYTES:,} byte limit.")
+        return PRV.scan_uploaded_shoot_files(
+            raw_files,
+            title=title,
+            default_fps=default_fps,
+            default_par=par,
+            camera_id=cam_id,
+        )
+
+    if sd_path is not None and str(sd_path).strip():
+        return PRV.scan_shoot_folder(
+            _strip_quotes(str(sd_path)),
+            title=title,
+            default_fps=default_fps,
+            default_par=par,
+            camera_id=cam_id,
+        )
+
+    if use_demo:
+        return PRV.scan_uploaded_shoot_files(
+            [*_DEMO_FILES, *_W32_DEMO_EXTRA_FILES],
+            title=title if body.get("title") else "A7CII_DEMO_PRODUCTION",
+            default_fps=default_fps,
+            default_par=par,
+            camera_id=cam_id,
+        )
+
+    raise ValueError("Provide 'files', 'sd_path', or set 'demo': true.")
+
+
+def production_report_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Wave 32 1-Click Production Camera Report (.HTML / .ALE / .CSV, 0 PII, 0 CDNs)."""
+    if PRV is None:
+        return int(HTTPStatus.SERVICE_UNAVAILABLE), {
+            "valid": False,
+            "error": "Wave 32 Production Report & VFX module not installed.",
+        }
+    if not isinstance(body, dict):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
+
+    fmt = str(body.get("format") or "all").strip().lower()
+    allowed = {"html", "ale", "csv", "all"}
+    if fmt not in allowed:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "error": f"Unsupported report format '{fmt}'. Expected one of: {', '.join(sorted(allowed))}.",
+        }
+
+    try:
+        bundle = _resolve_w32_shoot_bundle(body)
+    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
+
+    stem = bundle.title
+    summary = {
+        "title": stem,
+        "clip_count": len(bundle.clips),
+        "open_gate_clips": sum(1 for c in bundle.clips if c.is_open_gate),
+        "vfx_track_count": len(bundle.vfx_tracks),
+        "peak_temp_c": bundle.vitals.peak_temp_c,
+        "thermal_shield_events": bundle.vitals.shield_triggers,
+        "privacy_redacted": True,
+    }
+
+    if fmt == "html":
+        return int(HTTPStatus.OK), {
+            "valid": True,
+            "version": PRV.EXPORTER_VERSION,
+            "format": "html",
+            "filename": f"{stem}_camera_report.html",
+            "mime": "text/html;charset=utf-8",
+            "content": PRV.export_html_camera_report(bundle),
+            "summary": summary,
+            "warnings": list(bundle.warnings),
+            "privacy_redacted": True,
+        }
+    if fmt == "ale":
+        return int(HTTPStatus.OK), {
+            "valid": True,
+            "version": PRV.EXPORTER_VERSION,
+            "format": "ale",
+            "filename": f"{stem}.ale",
+            "mime": "text/plain;charset=utf-8",
+            "content": PRV.export_production_ale(bundle),
+            "summary": summary,
+            "warnings": list(bundle.warnings),
+            "privacy_redacted": True,
+        }
+    if fmt == "csv":
+        return int(HTTPStatus.OK), {
+            "valid": True,
+            "version": PRV.EXPORTER_VERSION,
+            "format": "csv",
+            "filename": f"{stem}_shot_log.csv",
+            "mime": "text/csv;charset=utf-8",
+            "content": PRV.export_shot_log_csv(bundle),
+            "summary": summary,
+            "warnings": list(bundle.warnings),
+            "privacy_redacted": True,
+        }
+
+    return int(HTTPStatus.OK), {
+        "valid": True,
+        "version": PRV.EXPORTER_VERSION,
+        "format": "all",
+        "summary": summary,
+        "exports": {
+            "html": {
+                "filename": f"{stem}_camera_report.html",
+                "mime": "text/html;charset=utf-8",
+                "content": PRV.export_html_camera_report(bundle),
+            },
+            "ale": {
+                "filename": f"{stem}.ale",
+                "mime": "text/plain;charset=utf-8",
+                "content": PRV.export_production_ale(bundle),
+            },
+            "csv": {
+                "filename": f"{stem}_shot_log.csv",
+                "mime": "text/csv;charset=utf-8",
+                "content": PRV.export_shot_log_csv(bundle),
+            },
+        },
+        "warnings": list(bundle.warnings),
+        "privacy_redacted": True,
+    }
+
+
+def vfx_export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Wave 32 Nuke/Houdini .chan & 1-Click Blender 4.x Python Camera Exporter (IMX710 gate, 0 PII)."""
+    if PRV is None:
+        return int(HTTPStatus.SERVICE_UNAVAILABLE), {
+            "valid": False,
+            "error": "Wave 32 Production Report & VFX module not installed.",
+        }
+    if not isinstance(body, dict):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
+
+    fmt = str(body.get("format") or "all").strip().lower()
+    allowed = {"chan", "blender_py", "all"}
+    if fmt not in allowed:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "error": f"Unsupported VFX format '{fmt}'. Expected one of: {', '.join(sorted(allowed))}.",
+        }
+
+    extended = body.get("extended", True)
+    if not isinstance(extended, bool):
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "Field 'extended' must be a boolean."}
+
+    requested_clip = str(body.get("clip") or "").strip()
+
+    try:
+        bundle = _resolve_w32_shoot_bundle(body)
+    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
+
+    if not bundle.vfx_tracks:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "valid": False,
+            "error": "No clips or VFX camera tracks found in input.",
+        }
+
+    tracks_out: dict[str, dict[str, Any]] = {}
+    for stem, trk in sorted(bundle.vfx_tracks.items()):
+        entry: dict[str, Any] = {
+            "clip_stem": stem,
+            "source": trk.source,
+            "fps": trk.fps,
+            "fps_label": trk.fps_label,
+            "width": trk.width,
+            "height": trk.height,
+            "open_gate_mode": trk.open_gate_mode,
+            "anamorphic_par": trk.anamorphic_par,
+            "sensor_width_mm": trk.sensor_width_mm,
+            "sensor_height_mm": trk.sensor_height_mm,
+            "frame_count": len(trk.frames),
+        }
+        if fmt in ("chan", "all"):
+            entry["chan_filename"] = f"{stem}_camera.chan"
+            entry["chan_content"] = PRV.export_nuke_chan(trk, extended=extended)
+        if fmt in ("blender_py", "all"):
+            entry["blender_filename"] = f"{stem}_blender_cam.py"
+            entry["blender_content"] = PRV.export_blender_camera_script(trk)
+        tracks_out[stem] = entry
+
+    primary_key = requested_clip if requested_clip in tracks_out else sorted(tracks_out.keys())[0]
+    primary = tracks_out[primary_key]
+    resp: dict[str, Any] = {
+        "valid": True,
+        "version": PRV.EXPORTER_VERSION,
+        "format": fmt,
+        "primary_clip": primary_key,
+        "track_count": len(tracks_out),
+        "tracks": tracks_out,
+        "warnings": list(bundle.warnings),
+        "privacy_redacted": True,
+    }
+    if fmt == "chan":
+        resp["filename"] = primary["chan_filename"]
+        resp["mime"] = "text/plain;charset=utf-8"
+        resp["content"] = primary["chan_content"]
+    elif fmt == "blender_py":
+        resp["filename"] = primary["blender_filename"]
+        resp["mime"] = "text/x-python;charset=utf-8"
+        resp["content"] = primary["blender_content"]
+    return int(HTTPStatus.OK), resp

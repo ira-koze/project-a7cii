@@ -45,7 +45,7 @@ jobs:
       - name: Verify Camera Crash & Telemetry Forensics Doctor suite
         run: python3 -B tools/tests/test_forensics_analyzer.py
 
-      - name: Verify Wave 31 Spectral LUT Lab & Cinema Look Forge (11 stocks + IPSX)
+      - name: Verify Wave 32 Spectral LUT Lab & Cinema Look Forge (17 recipes + IPSX)
         run: python3 -B tools/tests/test_lut_lab_generator.py
 
       - name: Verify Wave 31 Camera-to-Timeline Post Bridge (CSV/ALE/EDL/FCPXML/Gyroflow)
@@ -56,6 +56,26 @@ jobs:
 
       - name: Verify Wave 29 14-Bit CinemaDNG 1.4 Sequence Packager & Validator
         run: python3 -B tools/tests/test_cinema_dng_packager.py
+
+      - name: Verify Wave 32 Movie-Still -> 48 KB IPSX LUT Cloner
+        run: python3 -B tools/tests/test_still_to_lut_cloner.py
+
+      - name: Verify Wave 32 Production Camera Report & Blender/Nuke VFX Exporter
+        run: python3 -B tools/tests/test_production_report_and_vfx.py
+
+      - name: Verify Wave 32 Wratten B&W / Zone System I-X / RAW Headroom LUTs
+        run: python3 -B tools/tests/test_spectral_bw_zone_luts.py
+
+      - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
+        run: |
+          python3 -B tools/prep_storyboard_ref.py \
+            docs/site/assets/renders/live_halation_clean_hud.png \
+            -o "${RUNNER_TEMP}/REF_01.CLG" --format rgba4444
+          python3 -B tools/prep_storyboard_ref.py --inspect "${RUNNER_TEMP}/REF_01.CLG"
+          python3 -B tools/prep_storyboard_ref.py \
+            docs/site/assets/renders/live_halation_clean_hud.png \
+            -o "${RUNNER_TEMP}/REF_02.CLG" --format edge4
+          python3 -B tools/prep_storyboard_ref.py --inspect "${RUNNER_TEMP}/REF_02.CLG"
 
       - name: Verify 640x480 showcase PNG geometry, metadata-free & 650nm invariants
         run: |
@@ -392,30 +412,54 @@ jobs:
 
           cat > "${BUILD_DIR}/rs_scalar_ref.c" <<'EOF'
           #define RS_FORCE_SCALAR 1
+          #define rs_neon_zero                     ref_rs_neon_zero
           #define rs_neon_accum_u16_to_u32         ref_rs_neon_accum_u16_to_u32
           #define rs_neon_accum_row_shifted        ref_rs_neon_accum_row_shifted
           #define rs_neon_finalize_pow2_u32_to_u16 ref_rs_neon_finalize_pow2_u32_to_u16
+          #define rs_neon_finalize_recip_u32_to_u16 ref_rs_neon_finalize_recip_u32_to_u16
           #define rs_neon_finalize_div_u32_to_u16  ref_rs_neon_finalize_div_u32_to_u16
           #define rs_neon_clamp14_copy_u16         ref_rs_neon_clamp14_copy_u16
           #define rs_neon_bayer_stats_u16          ref_rs_neon_bayer_stats_u16
+          #define rs_neon_ghost_init_band          ref_rs_neon_ghost_init_band
+          #define rs_neon_ghost_accum_u16          ref_rs_neon_ghost_accum_u16
+          #define rs_neon_ghost_accum_row_shifted  ref_rs_neon_ghost_accum_row_shifted
+          #define rs_neon_ghost_finalize_u16       ref_rs_neon_ghost_finalize_u16
+          #define rs_pack14_row_bytes              ref_rs_pack14_row_bytes
+          #define rs_pack14_image_bytes            ref_rs_pack14_image_bytes
+          #define rs_neon_pack14_u16               ref_rs_neon_pack14_u16
+          #define rs_unpack14_u16                  ref_rs_unpack14_u16
           #define rs_extract_superpixel_patch      ref_rs_extract_superpixel_patch
           #define rs_neon_patch_sad_u16            ref_rs_neon_patch_sad_u16
+          #define rs_align_tile_c2f                ref_rs_align_tile_c2f
           #define rs_estimate_bayer_shift          ref_rs_estimate_bayer_shift
+          #define rs_median9_i32                   ref_rs_median9_i32
+          #define rs_estimate_bayer_shift_3x3_mem  ref_rs_estimate_bayer_shift_3x3_mem
+          #define rs_sony_decrypt_words            ref_rs_sony_decrypt_words
           #define rs_arw_parse_header              ref_rs_arw_parse_header
           #define rs_smpte_frames_to_bcd           ref_rs_smpte_frames_to_bcd
           #define rs_smpte_bcd_to_str              ref_rs_smpte_bcd_to_str
+          #define rs_format_cdng_reel_name         ref_rs_format_cdng_reel_name
           #define rs_dng_build_header              ref_rs_dng_build_header
           #define rs_cdng_build_header             ref_rs_cdng_build_header
           #define rs_cdng_format_sidecar_json      ref_rs_cdng_format_sidecar_json
           #define rs_stack_scratch_bytes           ref_rs_stack_scratch_bytes
+          #define rs_stack_memory_burst_to_dng_ex  ref_rs_stack_memory_burst_to_dng_ex
           #define rs_stack_memory_burst_to_dng     ref_rs_stack_memory_burst_to_dng
+          #define rs_arw_memory_to_cdng_frame_ex   ref_rs_arw_memory_to_cdng_frame_ex
           #define rs_arw_memory_to_cdng_frame      ref_rs_arw_memory_to_cdng_frame
+          #define rs_parse_rawn_seq                ref_rs_parse_rawn_seq
+          #define rs_parse_cdng_seq                ref_rs_parse_cdng_seq
+          #define rs_flush_poll_init               ref_rs_flush_poll_init
+          #define rs_flush_poll_step               ref_rs_flush_poll_step
           #define rs_is_liveview_sid               ref_rs_is_liveview_sid
           #define rs_is_shooting_screen            ref_rs_is_shooting_screen
           #define rs_resolve_scrmgr_top_sid        ref_rs_resolve_scrmgr_top_sid
           #define rs_guard_init                    ref_rs_guard_init
           #define rs_guard_tick_wait               ref_rs_guard_tick_wait
           #define rs_guard_check_before_shot       ref_rs_guard_check_before_shot
+          #define rs_under_rgba4444                ref_rs_under_rgba4444
+          #define rs_under_abgr8888                ref_rs_under_abgr8888
+          #define rs_render_hud_offbitmap          ref_rs_render_hud_offbitmap
           #include "raw_stack_neon.c"
           EOF
           compile_and_run test_raw_stack_v1 \
@@ -472,7 +516,32 @@ jobs:
           compile_and_run test_cinema_lab_v1 \
             "${REPO_ROOT}/tools/tests/test_cinema_lab_v1.c"
 
-          echo "ALL 22/22 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          compile_and_run test_hw_cinema_ctrl_v1 \
+            "${REPO_ROOT}/tools/tests/test_hw_cinema_ctrl_v1.c"
+
+          compile_and_run test_vertical_ntsc_v1 \
+            "${REPO_ROOT}/tools/tests/test_vertical_ntsc_v1.c"
+
+          compile_and_run test_sq240p_file_v1 \
+            "${REPO_ROOT}/tools/src/sq240p_file_resolver.c" \
+            "${REPO_ROOT}/tools/tests/test_sq240p_file_v1.c"
+
+          compile_and_run test_w32_pro_dp_meters \
+            "${REPO_ROOT}/tools/src/dp_light_meter_core.c" \
+            "${REPO_ROOT}/tools/src/ref_storyboard_core.c" \
+            "${REPO_ROOT}/tools/src/vfx_metadata_core.c" \
+            "${REPO_ROOT}/tools/tests/test_w32_pro_dp_meters.c"
+
+          compile_and_run test_w32_optical_craft \
+            "${REPO_ROOT}/tools/src/flicker_scan_core.c" \
+            "${REPO_ROOT}/tools/src/nd_acutance_core.c" \
+            "${REPO_ROOT}/tools/tests/test_w32_optical_craft.c"
+
+          compile_and_run test_raw_hdr_merge_v1 \
+            "${REPO_ROOT}/tools/src/raw_hdr_merge_core.c" \
+            "${REPO_ROOT}/tools/tests/test_raw_hdr_merge_v1.c"
+
+          echo "ALL 28/28 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

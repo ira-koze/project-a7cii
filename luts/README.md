@@ -4,7 +4,7 @@ These standard 33×33×33 `.cube` 3D LUTs run natively on the Sony **ILCE-7CM2 (
 
 > Because `Display LUT` applies only to monitoring (never baked into the recorded file when `Embed LUT File = Off` and `Log Shooting` is enabled), you can toggle instant cinema print looks or False Color exposure checking on and off with a single button press while recording clean 10-bit S-Log3 footage.
 
-## Included LUT Files (`9 × 33³` `.cube`)
+## Included LUT Files (`19 × 33³` `.cube`)
 
 | File | Grid Size | Domain | Target Profile | Purpose |
 | --- | --- | --- | --- | --- |
@@ -17,6 +17,16 @@ These standard 33×33×33 `.cube` 3D LUTs run natively on the Sony **ILCE-7CM2 (
 | [`a7cii_mono_clip_check.cube`](a7cii_mono_clip_check.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Wave 27 monochrome contrast monitoring with vivid red highlight & blue shadow clip alerts. |
 | [`a7cii_FalseColor_SLOG3.cube`](a7cii_FalseColor_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Stop-calibrated False Color matched to Sony's S-Log3 curve (`41% IRE = 18%` middle grey, `52% IRE = +1 EV` skin, `94% IRE =` highlight clip). |
 | [`a7cii_FalseColor_REC709.cube`](a7cii_FalseColor_REC709.cube) | `33×33×33` | `0.0..1.0` | **Rec.709 / Standard / S-Cinetone** | ARRI-style Rec.709 IRE exposure bands (`38–42%` middle grey, `52–56%` skin tone, `97–100%` clip). |
+| [`a7cii_slog3_to_rec709_cst_33.cube`](a7cii_slog3_to_rec709_cst_33.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Exact S-Log3 / S-Gamut3.Cine → Rec.709 colorimetric CST with smooth highlight knee. |
+| [`a7cii_slog3_to_acescct_utility_33.cube`](a7cii_slog3_to_acescct_utility_33.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | S-Log3 / S-Gamut3.Cine → ACEScct grading-space utility transform. |
+| [`a7cii_open_filmic_rolloff_33.cube`](a7cii_open_filmic_rolloff_33.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Open Filmic perceptual highlight roll-off protecting skin hue into `+5 EV`. |
+| [`a7cii_kodak_2383_neutral_print_33.cube`](a7cii_kodak_2383_neutral_print_33.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | Balanced D60 Kodak 2383 Neutral Print reference stock. |
+| [`a7cii_Mono_25A_Red_SLOG3.cube`](a7cii_Mono_25A_Red_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** Kodak Wratten `#25A` Red optical B&W filter — dramatic dark skies, luminous skin, strict `R=G=B`. |
+| [`a7cii_Mono_21_Orange_SLOG3.cube`](a7cii_Mono_21_Orange_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** Kodak Wratten `#21` Orange optical B&W filter — crisp street/architectural haze cut. |
+| [`a7cii_Mono_8_Yellow_SLOG3.cube`](a7cii_Mono_8_Yellow_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** Kodak Wratten `#8` Yellow optical B&W filter — classic orthochromatic tonal separation. |
+| [`a7cii_Mono_11_Green_SLOG3.cube`](a7cii_Mono_11_Green_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** Kodak Wratten `#11` Green optical B&W filter — rich foliage and flattering outdoor portraits. |
+| [`a7cii_ZoneSystem_IX_SLOG3.cube`](a7cii_ZoneSystem_IX_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** Ansel Adams Zone System `I–X` quantized 1-stop B&W exposure monitor LUT (`Zone V = 18%` grey). |
+| [`a7cii_RAW_Headroom_SLOG3.cube`](a7cii_RAW_Headroom_SLOG3.cube) | `33×33×33` | `0.0..1.0` | **S-Log3 / S-Gamut3.Cine** | **Wave 32** 14-Bit RAW Headroom ETTR monitor LUT highlighting true sensor clip vs. S-Log3 roll-off. |
 
 ## Color Scale Reference
 

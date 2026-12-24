@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v31.0)
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v32.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -10,10 +10,122 @@
 
   const prefersReduced =
     window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const isFinePointer =
+    window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+  /* ------------------------------------------------------------------
+   * 0. Shared Design-Engineering Craft Primitives (Gliding Pill + Sheen)
+   * ------------------------------------------------------------------ */
+  const glideControllers = [];
+
+  function attachGlidingIndicator(container, itemSelector, isActiveFn, mode) {
+    if (!container) return { sync: function () {} };
+    const kind = mode === "underline" ? "underline" : "pill";
+    const indicator = document.createElement("span");
+    indicator.className = kind === "underline" ? "glide-underline" : "glide-pill";
+    indicator.setAttribute("aria-hidden", "true");
+    container.classList.add("has-glide");
+    container.insertBefore(indicator, container.firstChild);
+
+    let initialized = false;
+    function sync() {
+      const items = Array.prototype.slice.call(container.querySelectorAll(itemSelector));
+      const active = items.find(isActiveFn);
+      if (!active || active.offsetWidth <= 0) {
+        indicator.style.opacity = "0";
+        return;
+      }
+      const x = active.offsetLeft;
+      const y = active.offsetTop;
+      const w = active.offsetWidth;
+      const h = active.offsetHeight;
+      if (kind === "underline") {
+        const inset = Math.min(10, Math.round(w * 0.12));
+        indicator.style.width = Math.max(12, w - inset * 2) + "px";
+        indicator.style.transform = "translate3d(" + (x + inset) + "px, 0, 0)";
+      } else {
+        indicator.style.width = w + "px";
+        indicator.style.height = h + "px";
+        indicator.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
+      }
+      indicator.style.opacity = "";
+      if (!initialized) {
+        initialized = true;
+        if (!prefersReduced) {
+          window.requestAnimationFrame(function () {
+            window.requestAnimationFrame(function () {
+              container.classList.add("glide-ready");
+            });
+          });
+        } else {
+          container.classList.add("glide-ready");
+        }
+      }
+    }
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(function () {
+        sync();
+      });
+      ro.observe(container);
+    }
+
+    const ctrl = { sync: sync };
+    glideControllers.push(ctrl);
+    window.requestAnimationFrame(sync);
+    return ctrl;
+  }
+
+  window.addEventListener(
+    "resize",
+    function () {
+      glideControllers.forEach(function (c) {
+        c.sync();
+      });
+    },
+    { passive: true }
+  );
+
+  /* Fine-pointer top-edge architectural specular sheen (isolated to active card) */
+  if (isFinePointer && !prefersReduced) {
+    const sheenSel = ".cap-card, .gallery-card, .compare-card, .install-strip__step, .hub-preset-pill, .safety-strip";
+    let sheenRaf = 0;
+    let sheenCard = null;
+    let sheenClientX = 0;
+    document.addEventListener(
+      "pointermove",
+      function (e) {
+        if (e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+        const card = e.target && typeof e.target.closest === "function" ? e.target.closest(sheenSel) : null;
+        if (!card) return;
+        sheenCard = card;
+        sheenClientX = e.clientX;
+        if (!sheenRaf) {
+          sheenRaf = window.requestAnimationFrame(function () {
+            sheenRaf = 0;
+            if (!sheenCard) return;
+            const rect = sheenCard.getBoundingClientRect();
+            const relX = Math.max(0, Math.min(rect.width, sheenClientX - rect.left));
+            sheenCard.style.setProperty("--sheen-x", relX.toFixed(1) + "px");
+          });
+        }
+      },
+      { passive: true }
+    );
+  }
 
   /* ------------------------------------------------------------------
    * 1. Global Filmmaker | Engineer View Switcher (Progressive Disclosure)
    * ------------------------------------------------------------------ */
+  const viewSwitchGroup = document.getElementById("view-switch-group");
+  const viewGlide = attachGlidingIndicator(
+    viewSwitchGroup,
+    "[data-view-mode]",
+    function (el) {
+      return el.getAttribute("aria-pressed") === "true";
+    },
+    "pill"
+  );
   const viewBtns = Array.prototype.slice.call(document.querySelectorAll("[data-view-mode]"));
   const switchBackBtn = document.getElementById("switch-back-filmmaker");
   const allDrawers = Array.prototype.slice.call(document.querySelectorAll("details.hood, details.deep-dive"));
@@ -25,6 +137,7 @@
     viewBtns.forEach(function (btn) {
       btn.setAttribute("aria-pressed", btn.getAttribute("data-view-mode") === next ? "true" : "false");
     });
+    viewGlide.sync();
 
     if (shouldToggleDrawers) {
       allDrawers.forEach(function (det) {
@@ -104,16 +217,23 @@
   }
 
   /* ------------------------------------------------------------------
-   * 3. Hairline Reading Progress Bar & Calm Reveal Animations
+   * 3. Scroll-Activated Header Hairline, Reading Progress & Calm Reveals
    * ------------------------------------------------------------------ */
   const progressBar = document.getElementById("read-progress-bar");
-  if (progressBar && !prefersReduced) {
+  const siteTopbar = document.getElementById("site-topbar");
+  if (progressBar || siteTopbar) {
     let ticking = false;
-    function updateProgress() {
-      const doc = document.documentElement;
-      const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
-      const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-      progressBar.style.transform = "scaleX(" + ratio.toFixed(4) + ")";
+    function updateScrollChrome() {
+      const y = window.scrollY || 0;
+      if (siteTopbar) {
+        siteTopbar.classList.toggle("is-scrolled", y > 12);
+      }
+      if (progressBar) {
+        const doc = document.documentElement;
+        const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+        const ratio = Math.min(1, Math.max(0, y / maxScroll));
+        progressBar.style.transform = "scaleX(" + ratio.toFixed(4) + ")";
+      }
       ticking = false;
     }
     window.addEventListener(
@@ -121,12 +241,12 @@
       function () {
         if (!ticking) {
           ticking = true;
-          window.requestAnimationFrame(updateProgress);
+          window.requestAnimationFrame(updateScrollChrome);
         }
       },
       { passive: true }
     );
-    updateProgress();
+    updateScrollChrome();
   }
 
   const revealNodes = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
@@ -229,8 +349,17 @@
   });
 
   /* ------------------------------------------------------------------
-   * 4B. At a Glance — Accessible Category Tabs (Keyboard + Jump Filter)
+   * 4B. At a Glance — Accessible Category Tabs (Gliding Underline + Keys)
    * ------------------------------------------------------------------ */
+  const glanceTablist = document.getElementById("glance-tablist");
+  const glanceGlide = attachGlidingIndicator(
+    glanceTablist,
+    "[data-glance]",
+    function (el) {
+      return el.getAttribute("aria-selected") === "true";
+    },
+    "underline"
+  );
   const glanceTabs = Array.prototype.slice.call(document.querySelectorAll("#glance-tablist [data-glance]"));
   const glancePanels = {
     video: document.getElementById("gpanel-video"),
@@ -256,6 +385,7 @@
       const panel = glancePanels[k];
       if (panel) panel.hidden = k !== key;
     });
+    glanceGlide.sync();
   }
 
   glanceTabs.forEach(function (tab, idx) {
@@ -277,9 +407,28 @@
   });
 
   /* ------------------------------------------------------------------
-   * 5. Capabilities Category Tabs + Instant Live Keyword Search
+   * 5. Capabilities Category + Verification Filter + Instant Live Search
    * ------------------------------------------------------------------ */
+  const capCatGroup = document.getElementById("cap-cat-group");
+  const capVerGroup = document.getElementById("cap-ver-group");
+  const capCatGlide = attachGlidingIndicator(
+    capCatGroup,
+    "[data-cap-cat]",
+    function (el) {
+      return el.getAttribute("aria-pressed") === "true";
+    },
+    "pill"
+  );
+  const capVerGlide = attachGlidingIndicator(
+    capVerGroup,
+    "[data-cap-ver]",
+    function (el) {
+      return el.getAttribute("aria-pressed") === "true";
+    },
+    "pill"
+  );
   const capBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
+  const capVerBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-ver]"));
   const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
   const capCount = document.getElementById("cap-count");
   const capSearch = document.getElementById("cap-search");
@@ -288,12 +437,14 @@
   const capResetBtn = document.getElementById("cap-reset-btn");
 
   let activeCapCat = "all";
+  let activeCapVer = "all";
   let activeCapQuery = "";
 
   const capIndex = capCards.map(function (card) {
     return {
       el: card,
       cat: card.getAttribute("data-cat") || "",
+      ver: card.getAttribute("data-ver") || "",
       haystack: (card.textContent || "").toLowerCase()
     };
   });
@@ -306,15 +457,19 @@
     capBtns.forEach(function (b) {
       b.setAttribute("aria-pressed", b.getAttribute("data-cap-cat") === activeCapCat ? "true" : "false");
     });
+    capVerBtns.forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-cap-ver") === activeCapVer ? "true" : "false");
+    });
 
     capIndex.forEach(function (item) {
       const catOk = activeCapCat === "all" || item.cat === activeCapCat;
+      const verOk = activeCapVer === "all" || item.ver === activeCapVer;
       const queryOk =
         terms.length === 0 ||
         terms.every(function (t) {
           return item.haystack.indexOf(t) !== -1;
         });
-      const match = catOk && queryOk;
+      const match = catOk && verOk && queryOk;
       item.el.hidden = !match;
       if (match) shown += 1;
     });
@@ -331,12 +486,21 @@
     if (capEmpty) {
       capEmpty.hidden = shown > 0;
     }
+    capCatGlide.sync();
+    capVerGlide.sync();
     revealVisibleNow();
   }
 
   capBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       activeCapCat = btn.getAttribute("data-cap-cat") || "all";
+      applyCapabilityFilter();
+    });
+  });
+
+  capVerBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeCapVer = btn.getAttribute("data-cap-ver") || "all";
       applyCapabilityFilter();
     });
   });
@@ -362,6 +526,7 @@
   if (capResetBtn) {
     capResetBtn.addEventListener("click", function () {
       activeCapCat = "all";
+      activeCapVer = "all";
       activeCapQuery = "";
       if (capSearch) capSearch.value = "";
       applyCapabilityFilter();
@@ -372,6 +537,25 @@
   if (capAllBtn) {
     capAllBtn.textContent = "All (" + capCards.length + ")";
   }
+  const capVerAllBtn = document.querySelector('[data-cap-ver="all"]');
+  if (capVerAllBtn) {
+    capVerAllBtn.textContent = "All (" + capCards.length + ")";
+  }
+  (function initCapDeepLink() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qVer = params.get("ver");
+      if (qVer === "camera_tested" || qVer === "emulator_verified" || qVer === "lab_rd") {
+        activeCapVer = qVer;
+      }
+      const qCat = params.get("cat");
+      if (qCat === "video" || qCat === "ergonomics" || qCat === "monitoring" || qCat === "stills") {
+        activeCapCat = qCat;
+      }
+    } catch (_) {
+      /* Ignore */
+    }
+  })();
   applyCapabilityFilter();
 
   const jumpBtns = Array.prototype.slice.call(document.querySelectorAll("[data-jump-cat]"));
@@ -379,6 +563,7 @@
   jumpBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       activeCapCat = btn.getAttribute("data-jump-cat") || "all";
+      activeCapVer = "all";
       activeCapQuery = "";
       if (capSearch) capSearch.value = "";
       applyCapabilityFilter();
@@ -445,6 +630,15 @@
   const compareLeftLabel = document.getElementById("compare-left-label");
   const compareRightLabel = document.getElementById("compare-right-label");
   const comparePctPill = document.getElementById("compare-pct-pill");
+  const comparePairGroup = document.getElementById("compare-pair-group");
+  const comparePairGlide = attachGlidingIndicator(
+    comparePairGroup,
+    "[data-compare-pair]",
+    function (el) {
+      return el.getAttribute("aria-pressed") === "true";
+    },
+    "pill"
+  );
   const comparePairBtns = Array.prototype.slice.call(document.querySelectorAll("[data-compare-pair]"));
 
   const comparePreloadCache = Object.create(null);
@@ -513,6 +707,7 @@
       const isMatch = activeBtn ? b === activeBtn : b.getAttribute("data-compare-pair") === key;
       b.setAttribute("aria-pressed", isMatch ? "true" : "false");
     });
+    comparePairGlide.sync();
 
     if (compareTitle) compareTitle.textContent = pair.title;
     if (compareCaption) compareCaption.textContent = pair.caption;
@@ -558,11 +753,19 @@
     compareRange.addEventListener("input", function () {
       setComparePercent(compareRange.value);
     });
+    compareRange.addEventListener("keydown", function (e) {
+      if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        const cur = Number(compareRange.value) || 50;
+        setComparePercent(cur + (e.key === "ArrowRight" ? 10 : -10));
+      }
+    });
     setComparePercent(compareRange.value || 50);
   }
 
   if (compareStage) {
     let dragging = false;
+    let activePointerId = null;
     function updateFromPointer(clientX) {
       const rect = compareStage.getBoundingClientRect();
       if (rect.width <= 0) return;
@@ -574,7 +777,9 @@
     });
     compareStage.addEventListener("pointerdown", function (e) {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (dragging && activePointerId !== null && activePointerId !== e.pointerId) return;
       dragging = true;
+      activePointerId = e.pointerId;
       compareStage.classList.add("is-dragging");
       if (typeof compareStage.setPointerCapture === "function") {
         try {
@@ -586,16 +791,19 @@
       updateFromPointer(e.clientX);
     });
     compareStage.addEventListener("pointermove", function (e) {
-      if (!dragging) return;
+      if (!dragging || activePointerId !== e.pointerId) return;
       updateFromPointer(e.clientX);
     });
     function endDrag(e) {
       if (!dragging) return;
+      if (e && activePointerId !== null && e.pointerId !== activePointerId) return;
       dragging = false;
+      const pid = activePointerId;
+      activePointerId = null;
       compareStage.classList.remove("is-dragging");
-      if (e && typeof compareStage.releasePointerCapture === "function") {
+      if (pid !== null && typeof compareStage.releasePointerCapture === "function") {
         try {
-          compareStage.releasePointerCapture(e.pointerId);
+          compareStage.releasePointerCapture(pid);
         } catch (_) {
           /* Ignore */
         }
@@ -632,41 +840,91 @@
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightbox-img");
   const lightboxTitle = document.getElementById("lightbox-title");
+  const lightboxIndex = document.getElementById("lightbox-index");
   const lightboxCaption = document.getElementById("lightbox-caption");
   const lightboxClose = document.getElementById("lightbox-close");
+  const lightboxPrev = document.getElementById("lightbox-prev");
+  const lightboxNext = document.getElementById("lightbox-next");
   const lightboxTriggers = Array.prototype.slice.call(document.querySelectorAll("[data-lightbox-src]"));
   let lastFocusedTrigger = null;
+  let activeLightboxIdx = 0;
+  let lightboxCloseTimer = null;
 
-  function closeLightbox() {
-    if (!lightbox || lightbox.hidden) return;
-    lightbox.hidden = true;
-    document.body.style.overflow = "";
-    if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function") {
-      lastFocusedTrigger.focus();
+  function renderLightboxItem(idx) {
+    if (!lightboxTriggers.length) return;
+    activeLightboxIdx = (idx + lightboxTriggers.length) % lightboxTriggers.length;
+    const trigger = lightboxTriggers[activeLightboxIdx];
+    const src = trigger.getAttribute("data-lightbox-src");
+    const title = trigger.getAttribute("data-lightbox-title") || "Camera Screen Preview";
+    const caption = trigger.getAttribute("data-lightbox-caption") || "";
+
+    if (lightboxImg && src) {
+      lightboxImg.src = src;
+      lightboxImg.alt = title;
+    }
+    if (lightboxTitle) lightboxTitle.textContent = title;
+    if (lightboxCaption) lightboxCaption.textContent = caption;
+    if (lightboxIndex) {
+      lightboxIndex.textContent = (activeLightboxIdx + 1) + " / " + lightboxTriggers.length;
     }
   }
 
-  lightboxTriggers.forEach(function (trigger) {
+  function closeLightbox() {
+    if (!lightbox || lightbox.hidden) return;
+    if (lightboxCloseTimer) {
+      window.clearTimeout(lightboxCloseTimer);
+      lightboxCloseTimer = null;
+    }
+    lightbox.setAttribute("data-open", "false");
+    document.body.style.overflow = "";
+    const finish = function () {
+      lightbox.hidden = true;
+      lightboxCloseTimer = null;
+      if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function") {
+        lastFocusedTrigger.focus();
+      }
+    };
+    if (prefersReduced) {
+      finish();
+    } else {
+      lightboxCloseTimer = window.setTimeout(finish, 180);
+    }
+  }
+
+  lightboxTriggers.forEach(function (trigger, idx) {
     trigger.addEventListener("click", function () {
       if (!lightbox) return;
-      lastFocusedTrigger = trigger;
-      const src = trigger.getAttribute("data-lightbox-src");
-      const title = trigger.getAttribute("data-lightbox-title") || "Camera Screen Preview";
-      const caption = trigger.getAttribute("data-lightbox-caption") || "";
-
-      if (lightboxImg && src) {
-        lightboxImg.src = src;
-        lightboxImg.alt = title;
+      if (lightboxCloseTimer) {
+        window.clearTimeout(lightboxCloseTimer);
+        lightboxCloseTimer = null;
       }
-      if (lightboxTitle) lightboxTitle.textContent = title;
-      if (lightboxCaption) lightboxCaption.textContent = caption;
+      lastFocusedTrigger = trigger;
+      renderLightboxItem(idx);
 
       lightbox.hidden = false;
       document.body.style.overflow = "hidden";
+      if (prefersReduced) {
+        lightbox.setAttribute("data-open", "true");
+      } else {
+        lightbox.setAttribute("data-open", "false");
+        window.requestAnimationFrame(function () {
+          lightbox.setAttribute("data-open", "true");
+        });
+      }
       if (lightboxClose) lightboxClose.focus();
     });
   });
 
+  if (lightboxPrev) {
+    lightboxPrev.addEventListener("click", function () {
+      renderLightboxItem(activeLightboxIdx - 1);
+    });
+  }
+  if (lightboxNext) {
+    lightboxNext.addEventListener("click", function () {
+      renderLightboxItem(activeLightboxIdx + 1);
+    });
+  }
   if (lightboxClose) {
     lightboxClose.addEventListener("click", closeLightbox);
   }
@@ -676,12 +934,30 @@
     });
   }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeLightbox();
+    if (!lightbox || lightbox.hidden) return;
+    if (e.key === "Escape") {
+      closeLightbox();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      renderLightboxItem(activeLightboxIdx - 1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      renderLightboxItem(activeLightboxIdx + 1);
+    }
   });
 
   /* ------------------------------------------------------------------
    * 6B. Flagship #studio-hub 5-View Live App Preview + Real-Time 3D LUT Canvas
    * ------------------------------------------------------------------ */
+  const hubPrevTablist = document.getElementById("hub-prev-tablist");
+  const hubPrevGlide = attachGlidingIndicator(
+    hubPrevTablist,
+    "[data-hub-tab]",
+    function (el) {
+      return el.getAttribute("aria-selected") === "true";
+    },
+    "underline"
+  );
   const hubPrevTabs = Array.prototype.slice.call(document.querySelectorAll("#hub-prev-tablist [data-hub-tab]"));
   const hubPrevPanels = {
     quick: document.getElementById("hub-panel-quick"),
@@ -704,6 +980,7 @@
       const panel = hubPrevPanels[k];
       if (panel) panel.hidden = k !== key;
     });
+    hubPrevGlide.sync();
     if (key === "lutlab" && !lutLabInitialized) {
       initHubLutPreview();
     }
@@ -730,28 +1007,36 @@
   // Preview View 1: Quick Install interactive presets, Setup strip, Wake-Heal, Auto-Restore & Language Unlock
   const HUB_PREV_PRESETS = {
     flagship: {
-      steps: 57,
-      eta: "~52 s",
+      steps: 59,
+      eta: "~54 s",
       wakeDefault: true,
       wakeAllowed: true,
       wakeOnDesc: "Survives sleep and power switches in volatile RAM.",
-      label: "NTSC 24p/60p · 57 steps · ~52 s"
+      label: "NTSC 24p/60p · 59 steps · ~54 s"
+    },
+    film_stills: {
+      steps: 25,
+      eta: "~23 s",
+      wakeDefault: false,
+      wakeAllowed: false,
+      wakeOnDesc: "Fast 25-step stills & color session · 0 flash writes · 4 s USB Auto-Restore ready.",
+      label: "Film & Stills · 25 steps · ~23 s"
     },
     menus_only: {
-      steps: 45,
-      eta: "~41 s",
+      steps: 47,
+      eta: "~43 s",
       wakeDefault: false,
       wakeAllowed: false,
       wakeOnDesc: "Cold-boot reset active (switch to Cinema Flagship or All-FPS for Wake-Heal).",
-      label: "Stock 16:9 · 45 steps · ~41 s"
+      label: "Stock 16:9 · 47 steps · ~43 s"
     },
     lab_silicon: {
-      steps: 51,
-      eta: "~46 s",
+      steps: 53,
+      eta: "~48 s",
       wakeDefault: true,
       wakeAllowed: true,
       wakeOnDesc: "Universal Lab Wake-Heal preserves All-FPS Open Gate across sleep.",
-      label: "All-FPS Open Gate · 51 steps · ~46 s"
+      label: "All-FPS Open Gate · 53 steps · ~48 s"
     }
   };
   let hubPrevPresetKey = "flagship";
@@ -768,7 +1053,7 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Verified · 282 modules";
+        if (hubSetupPill) hubSetupPill.textContent = "Verified · 292 modules";
         return;
       }
       hubSetupSimBtn.disabled = true;
@@ -777,7 +1062,7 @@
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Verified · 282 modules";
+          if (hubSetupPill) hubSetupPill.textContent = "Verified · 292 modules";
           hubSetupTimer = null;
         }, 480);
       }, 380);
@@ -922,7 +1207,7 @@
   const hubPrevStepCount = document.getElementById("hub-prev-step-count");
 
   function updateHubPrevSteps() {
-    let steps = 49;
+    let steps = 51;
     hubModInputs.forEach(function (inp) {
       if (inp.checked) steps += Number(inp.getAttribute("data-hub-mod-step")) || 1;
     });
@@ -991,6 +1276,10 @@
     cinestill800t: {
       label: "CineStill 800T",
       desc: "Tungsten 3200K night-shoulder print curve with deep steel-blue shadows and glowing warm speculars."
+    },
+    wratten25a: {
+      label: "Wratten #25A Red B&W",
+      desc: "Wave 32 optical tricolor red-filter monochrome print curve — dramatic dark skies, luminous skin tones, and strict R=G=B neutrality."
     }
   };
 
@@ -1130,6 +1419,14 @@
         bo = bs * (1 - ds) + yTm * ds;
       }
       return [bt709Oetf(ro), bt709Oetf(go), bt709Oetf(bo)];
+    }
+
+    if (lookKey === "wratten25a") {
+      const lw = Math.max(0, 0.72 * r7 + 0.25 * g7 + 0.03 * b7);
+      const wSh = 0.18 * Math.pow(Math.max(1e-5, lw) / 0.18, 1.24) * 1.10;
+      const wTm = wSh / Math.pow(1.0 + Math.pow(wSh * 1.06, 1.48), 1.0 / 1.48);
+      const yv = bt709Oetf(wTm);
+      return [yv, yv, yv];
     }
 
     if (lookKey === "filmic") {
@@ -1723,7 +2020,9 @@
     gyroflow:
       '{"clip":"C0014.MP4","mode":"4K 3:2 Open Gate","sensor":"IMX710","non_real_time_meta_gyro":true,"recommended_par":1.50,"status":"READY"}',
     cdng:
-      "PASS  /DCIM/104CDNG/C0016/ (24 frames) · DNG 1.4.0.0 · 14-bit Linear RGGB · Sorted IFD\nPASS  TimeCodes incrementing 01:26:41:02 -> 01:26:42:01 · FrameRate 24000/1001 · Reel A001_C0016"
+      "PASS  /DCIM/104CDNG/C0016/ (24 frames) · DNG 1.4.0.0 · 14-bit Linear RGGB · Sorted IFD\nPASS  TimeCodes incrementing 01:26:41:02 -> 01:26:42:01 · FrameRate 24000/1001 · Reel A001_C0016",
+    vfx:
+      "# Blender 4.x / Nuke .chan VFX Rig · IMX710 35.9x23.9mm 3:2 Open Gate · PAR 1.50x\n# Frame  tx  ty  tz  rx(pitch)  ry(yaw)  rz(roll)  vfov_deg\n1  0.0000  0.0000  0.0000  -1.4000  0.0000  0.3000  37.7568"
   };
 
   const hubPbBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-pb-fmt]"));
@@ -1850,11 +2149,17 @@
       regionLock: "ntsc",
       note: "Auto-configured --mode menus-only (NTSC) · Unbinned 12-bit 4K 2.40:1 at 29.97p (+12.23 ms margin) · Universal Lab Wake-Heal supported (0 NAND)."
     },
+    sq240p: {
+      flag: "--lab-sq240p",
+      label: "239.76p 10× / 200p 8× V-ROI S&Q",
+      regionLock: null,
+      note: "Auto-configured --mode menus-only --lab-sq240p · NTSC 1280×544 @ 239.76p (10×) / PAL 1280×720 @ 200p (8×) at 0 overclock + S&Q 10-bit 4:2:2 · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
+    },
     og1080_120p: {
       flag: "--lab-og1080-120p",
-      label: "1080p 3:2 120p",
+      label: "95.5%-FF 1080p 3:2 120p v2",
       regionLock: null,
-      note: "Auto-configured --mode menus-only · Winner A4 91.4%-FF 1080p 3:2 at 119.88p/100p · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
+      note: "Auto-configured --mode menus-only · Wave 32 Dual-Geometry 95.54%-FF NTSC / 100.00%-FF PAL 1080p 3:2 at 119.88p/100p (0 overclock) · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
     },
     og1080_hfr: {
       flag: "--lab-og1080-hfr",
@@ -1879,6 +2184,8 @@
   const optWakeHeal = document.getElementById("opt-wake-heal");
   const optForceEnglish = document.getElementById("opt-force-english");
   const optUnlockLang = document.getElementById("opt-unlock-lang");
+  const optHwCtrl = document.getElementById("opt-hw-ctrl");
+  const optVerticalNtsc = document.getElementById("opt-vertical-ntsc");
   const optGhostOverlay = document.getElementById("opt-ghost-overlay");
   const optProAudio = document.getElementById("opt-pro-audio");
   const optCinemaVitals = document.getElementById("opt-cinema-vitals");
@@ -1913,6 +2220,8 @@
     optWakeHeal,
     optForceEnglish,
     optUnlockLang,
+    optHwCtrl,
+    optVerticalNtsc,
     optGhostOverlay,
     optProAudio,
     optCinemaVitals,
@@ -1955,7 +2264,7 @@
       hubState.labMode = "none";
     }
     if (preset === "flagship") {
-      [optWakeHeal, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optWakeHeal, optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1963,7 +2272,7 @@
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -1971,7 +2280,7 @@
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -2083,6 +2392,8 @@
 
     if (!isLabActive && (cliMode === "4k" || cliMode === "menus-only")) flags.push("--pro-bitrate");
     if ((wakePoolMatches || labWakeEligible) && !wantWake) flags.push("--no-wake-heal");
+    if (optHwCtrl && !optHwCtrl.checked) flags.push("--no-hw-ctrl");
+    if (optVerticalNtsc && !optVerticalNtsc.checked) flags.push("--no-vertical-ntsc");
     if (optGhostOverlay && !optGhostOverlay.checked) flags.push("--no-ghost-overlay");
     if (optProAudio && !optProAudio.checked) flags.push("--no-pro-audio");
     if (optCinemaVitals && !optCinemaVitals.checked) flags.push("--no-cinema-vitals");
@@ -2102,9 +2413,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v31.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v32.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v31.0 (zero external dependencies, built-in 1-Click Setup & Cinema Look Forge)\n" +
+        "# Launch Project a7C II Studio Hub v32.0 (zero external dependencies, built-in 1-Click Setup, Film & Stills Mode & Still LUT Cloner)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -2278,9 +2589,9 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–31 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–32 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab 2-Group Hub (Wave 31 · 32 Tools):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 14 + G02 Tools 18 = 32 tools, &lt;= 18 limit) uniting Continuity Ghost (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48 °C Thermal Shield (G02 #17), 4-Point Cine FIZ (G02 #18), and SD-Card Session Snapshot (G01 #14) with 0 live-menu leaks across all 1,425 leaves.",
+        "<strong>Cinema Lab 2-Group Hub (Wave 32 · 33 Tools):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 15 + G02 Tools 18 = 33 tools, &lt;= 18 limit) uniting Hardware Cinema Control (G01 #15), SD Session Snapshot (G01 #14), RAW NR v3 NEON (G02 #14), Continuity Ghost (G02 #15), Pro Audio + LTC (G02 #16), Cinema Vitals (G02 #17), and 4-Point Cine FIZ (G02 #18) plus Setup Tab 7 Vertical Display (7→8) with 0 live-menu leaks across all 1,425 leaves.",
         "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
         "<strong>Proven Wake-Heal + Universal Lab Wake-Heal:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Wave 30 cp_wake_heal_lab_c2_v1 for --lab-allfps &amp; opt-in Lab modes), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
       ]
@@ -2318,7 +2629,7 @@
       bullets: [
         "<strong>Dual Base ISO Architecture:</strong> Factory BK4 confirms LCG↔HCG Mconv switch at +2.0 EV (ISO 800 / ISO 3200 in S-Log3) with 0 dB PGA &amp; digital gain at both bases.",
         "<strong>Gate 2G v2 8-Lane Readout:</strong> MODE_SEL=0x08 (3504×2328) clears 59.94p in T_ro = 12.41 ms (+4.27 ms blanking margin), proven zero-drop across 2,250 frames (C4208.MP4).",
-        "<strong>Honest Physical Floors &amp; Wave 27–30 Silicon Modes:</strong> Unified All-FPS Open Gate (--lab-allfps: 24p/25p 12-bit + 29.97p 11-bit + 50p/59.94p 11-bit 4K 3:2 + 100p/119.88p Winner A4 3×3 V-ROI 1080p 3:2 in one live session) alongside standalone 4K 3:2 @ 29.97p (+20.96 ms), 12-bit unbinned 2.40:1 @ 29.97p (+12.23 ms), and 91.4%-FF 1080p 3:2 @ 119.88p (+0.487 ms)."
+        "<strong>Honest Physical Floors &amp; Wave 27–32 Silicon Modes:</strong> True 239.76p 10× NTSC / 200p 8× PAL V-ROI S&amp;Q (--lab-sq240p, 0 overclock), Dual-Geometry 95.54%-FF NTSC / 100%-FF PAL 1080p 3:2 @ 120p/100p (--lab-og1080-120p), Unified All-FPS Open Gate (--lab-allfps), 6K 30p 12-bit CinemaScope (--lab-6k30p-scope), and 4K 3:2 @ 29.97p (+20.96 ms)."
       ]
     }
   };
@@ -2421,4 +2732,74 @@
       revealVisibleNow();
     });
   });
+
+  /* ------------------------------------------------------------------
+   * 11. Interruptible <details> Disclosure Fallback (Non-interpolate-size)
+   * ------------------------------------------------------------------ */
+  const hasNativeDetailsSizing =
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("interpolate-size", "allow-keywords");
+
+  if (!prefersReduced && !hasNativeDetailsSizing && typeof Element !== "undefined" && Element.prototype.animate) {
+    const smoothDetails = Array.prototype.slice.call(
+      document.querySelectorAll("details.hood, details.deep-dive, details.hub-config-drawer")
+    );
+    smoothDetails.forEach(function (det) {
+      const summary = det.querySelector(":scope > summary");
+      if (!summary) return;
+      let anim = null;
+      let isClosing = false;
+      let isExpanding = false;
+
+      summary.addEventListener("click", function (e) {
+        e.preventDefault();
+        det.style.overflow = "hidden";
+        if (isClosing || !det.open) {
+          det.style.height = det.offsetHeight + "px";
+          det.open = true;
+          window.requestAnimationFrame(function () {
+            isExpanding = true;
+            isClosing = false;
+            const startH = det.offsetHeight + "px";
+            const endH = det.scrollHeight + "px";
+            if (anim) anim.cancel();
+            anim = det.animate(
+              { height: [startH, endH] },
+              { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }
+            );
+            anim.onfinish = function () {
+              det.style.height = "";
+              det.style.overflow = "";
+              anim = null;
+              isExpanding = false;
+            };
+            anim.oncancel = function () {
+              isExpanding = false;
+            };
+          });
+        } else if (isExpanding || det.open) {
+          isClosing = true;
+          isExpanding = false;
+          const startH = det.offsetHeight + "px";
+          const endH = summary.offsetHeight + "px";
+          if (anim) anim.cancel();
+          anim = det.animate(
+            { height: [startH, endH] },
+            { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+          );
+          anim.onfinish = function () {
+            det.open = false;
+            det.style.height = "";
+            det.style.overflow = "";
+            anim = null;
+            isClosing = false;
+          };
+          anim.oncancel = function () {
+            isClosing = false;
+          };
+        }
+      });
+    });
+  }
 })();

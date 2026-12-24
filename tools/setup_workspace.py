@@ -64,7 +64,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 78-builder DAG covering all 123 unique CUSTOM_PINS designs (282/282 pins).
+# Authoritative 81-builder DAG covering all 127 unique CUSTOM_PINS designs (292/292 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -165,6 +165,10 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_cine_fiz_cue_v1.py", ["cine_fiz_cue_c2_v1"]),
     (1, "build_lang_unlock_v1.py", ["lang_unlock_c2_v1", "lang_force_en_c2_v1"]),
     (1, "build_session_snap_v1.py", ["session_snap_c2_v1"]),
+    # Wave 32 — Hardware Cinema Control, Native Vertical Display + NTSC/PAL Wake-Resume Skip & True 240p/200p V-ROI S&Q
+    (1, "build_hw_cinema_ctrl_v1.py", ["hw_cinema_ctrl_c2_v1"]),
+    (1, "build_vertical_ntsc_v1.py", ["vertical_ntsc_c2_v1"]),
+    (1, "build_sq240p_v1.py", ["sq240p_cp_c2_v1", "sq240p_file_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
@@ -221,6 +225,8 @@ MENUS_ONLY_BUILDERS = [
     "build_cinema_vitals_v1.py",
     "build_cine_fiz_cue_v1.py",
     "build_session_snap_v1.py",
+    "build_hw_cinema_ctrl_v1.py",
+    "build_vertical_ntsc_v1.py",
     # Transitive prereqs for build_og_menu_v1.py & build_ff60p_menu_v1.py
     "build_cp_safe_v3.py",
     "build_ogfile57_69_proxy_v5.py",
@@ -1120,7 +1126,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=tuple(PROFILES.keys()),
         default="flagship",
-        help="Which module profile to check or build locally (default: flagship = 57-step NTSC 2F + PAL + Wake-Heal + Pro Audio + Vitals + Cine FIZ + Session Snapshot + Imola Master + BT Mic).",
+        help="Which module profile to check or build locally (default: flagship = 59-step NTSC 2F + PAL + Wake-Heal + Pro Audio + Vitals + Cine FIZ + Session Snapshot + HW Control + Vertical/NTSC + Imola Master + BT Mic).",
     )
     ap.add_argument(
         "--check",

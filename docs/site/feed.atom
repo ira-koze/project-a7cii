@@ -6,12 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-23T23:55:00Z</updated>
+  <updated>2026-12-24T02:00:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>MIT License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v32.0</id>
+    <title>Project a7C II v32.0 (Wave 32): Front Physical REC Tally LED &amp; Hybrid Shutter, 239.76p/200p V-ROI S&amp;Q, 95.54%-FF 120p OG v2, RAW NR v3 NEON, Native Vertical Display + NTSC Skip, Movie-Still LUT Cloner &amp; Blender/Nuke VFX Bridge</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v32.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-24T02:00:00Z</updated>
+    <published>2026-12-24T02:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-32"/>
+    <summary type="text">Wave 32 flagship release (33 Cinema Lab tools across 2 overflow-proof groups G01=15/G02=18 + Setup Vertical Display, 43 modular toggles, 292 SHA-256 pins across 81 cold-clone builders, 28 native C CI suites, 0 NAND writes, 0 live-menu leaks): adds default-ON Hardware Cinema Control (Front Physical REC Tally LED, Auto Bokeh-Safe Hybrid Shutter, Thermal LCD Auto-Dim, Force 120 Hz EVF), default-ON 0-NVRAM Native Vertical Display + NTSC/PAL wake popup skip, upgraded raw_stack v3 NEON (+41.62 dB ghost suppression, 14-bit NEON pack, async flush, SLAT/CSNP sync), opt-in True 239.76p 10x NTSC (1280x544) / 200p 8x PAL (1280x720) V-ROI S&amp;Q at 0% overclock + S&amp;Q 10-bit 4:2:2 (--lab-sq240p), upgraded Dual-Geometry 95.54%-FF NTSC / 100.00%-FF PAL 1080p 3:2 @ 120p/100p (--lab-og1080-120p), 6 Wratten B&amp;W / Ansel Adams Zone I-X / 14-Bit RAW Headroom .cube LUTs, pure-stdlib Movie-Still to 48 KB IPSX LUT Cloner, 1-Click Production Camera Report (HTML/ALE/CSV) &amp; Blender 4.x / Nuke .chan VFX Exporter, and Studio Hub v32.0 with 25-step Film &amp; Stills Quick Mode.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v31.0</id>

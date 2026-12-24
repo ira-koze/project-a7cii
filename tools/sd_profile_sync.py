@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """100% Volatile SD Session Profile Sync & USB Plug-In Auto-Restore Watch Helper.
 
-Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — Project a7C II (Wave 31).
+Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — Project a7C II (Wave 32).
 Zero external dependencies (pure Python 3.10+ stdlib).
 
 Safety & Clean-Room Guarantees:
@@ -62,6 +62,7 @@ ALLOWED_FF60_ENGINES: dict[str, str | None] = {
     "scope30p_12b": "--lab-scope30p-12b",
     "allfps": "--lab-allfps",
     "og6k30p_scope": "--lab-6k30p-scope",
+    "sq240p": "--lab-sq240p",
 }
 
 ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
@@ -103,6 +104,8 @@ ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
     "cinema_vitals": "--no-cinema-vitals",
     "cine_fiz": "--no-cine-fiz",
     "session_snap": "--no-session-snap",
+    "hw_ctrl": "--no-hw-ctrl",
+    "vertical_ntsc": "--no-vertical-ntsc",
     "play2560": "--no-play2560",
     "play57proxy": "--no-play57proxy",
     "play_cinema": "--no-play-cinema",

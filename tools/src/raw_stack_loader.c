@@ -1,9 +1,9 @@
 /*
- * raw_stack_loader.c — Standalone Freestanding Level 36/37/38 Loader for raw_stack_c2_v1 (v2)
- *                      RAW Lab: 14-Bit Multi-Frame RAW NR + CinemaDNG 1.4 Sequence Recorder
+ * raw_stack_loader.c — Standalone Freestanding Level 36/37/38 Loader for raw_stack_c2_v1 (v3)
+ *                      RAW Lab v3: 14-Bit NEON RAW NR + Ghost Rejector + Lossless 14b CinemaDNG
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01), AArch64 im.elf (euid 0)
  *
- * Implements the exact CT6 readcheck.c Level 36/37/38 contract:
+ * Implements the exact CT6 readcheck.c Level 36/37/38 contract + strict M11 banner:
  *   - Strict Level 36 compile-time read-only guarantee (ZERO pwrite64 syscalls when LEVEL == 36!)
  *   - 32 KB anonymous RW data region + anonymous RX PIC block via SYS_mmap (0 B RX cave!)
  *   - Graceful Level 38 worker shutdown & hardware restore drain BEFORE restoring appFw.so sites!
@@ -421,18 +421,19 @@ static void pb_run(void) {
 
     if (pb_block_at) {
         u64 data_at = 0;
-        u32 dw[24];
-        for (u32 i = 0; i < 24u; i++) dw[i] = 0u;
+        u32 dw[32];
+        for (u32 i = 0; i < 32u; i++) dw[i] = 0u;
         puts_("block in place at "); pb_x(pb_block_at);
         if (pb_rd(pb_block_at + 16ULL, &data_at, 8) && pb_rd(data_at, dw, sizeof(dw))) {
             puts_(" data="); pb_x(data_at);
             puts_(" staged="); putnum(dw[0]); puts_(" gets="); putnum(dw[1]);
             puts_(" commits="); putnum(dw[2]); puts_(" last="); putnum(dw[3]);
             puts_(" label="); putnum(dw[4]); puts_(" lid="); pb_x(dw[5]);
-            puts_("\n  rawnr/cdng state: mode="); putnum(dw[10]);
+            puts_("\n  rawnr_v3 state: mode="); putnum(dw[10]);
             puts_(" stacks_ok="); putnum(dw[13]); puts_(" cdng_clips="); putnum(dw[22]);
-            puts_(" cdng_frames="); putnum(dw[23]); puts_(" menu_aborts="); putnum(dw[15]);
-            puts_(" comp_skip="); putnum(dw[16]); puts_(" mmap_live="); putnum(dw[19]);
+            puts_(" cdng_frames="); putnum(dw[23]); puts_(" pack14="); putnum(dw[29]);
+            puts_(" sr2_wb="); putnum(dw[27]); puts_(" slate="); putnum(dw[28]);
+            puts_(" v3_flags="); pb_x(dw[24]); puts_(" mmap_live="); putnum(dw[19]);
         }
         puts_("\n");
     } else {

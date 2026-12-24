@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v31.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v32.0 Client (Calm 5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -13,6 +13,7 @@
   const LAB_WAKE_HEAL_ENGINES = new Set([
     "allfps",
     "og6k30p_scope",
+    "sq240p",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -20,27 +21,104 @@
     "gate3_pal50",
   ]);
 
+  const prefersReduced =
+    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const isFinePointer =
+    window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+  const FILM_STILLS_KEEP_MODULES = new Set([
+    "film_rolls",
+    "film_recipes",
+    "xpan",
+    "stills_fx",
+    "film_fx_live",
+    "cinema_textures",
+    "mlut_ram",
+    "frame_guides",
+    "lcd_d65_cal",
+    "pixel_shift",
+    "precap_timeshift",
+    "astro_macro_lab",
+    "motion_lab",
+    "raw_stack",
+    "cinema_lab",
+    "fx3",
+    "sleepers",
+    "battery",
+    "evf_auto_debounce",
+    "session_snap",
+    "hw_ctrl",
+    "vertical_ntsc",
+  ]);
+
+  const FILM_ROLL_BANKS = {
+    stock_sony: [
+      { slot: "VV2", name: "Sony VV2", stops: ["#1e2838", "#3a6b8a", "#c98b4e", "#e8d5b8"] },
+      { slot: "FL", name: "Sony FL", stops: ["#171b22", "#35535e", "#a46a49", "#d6c8b6"] },
+      { slot: "FL2", name: "Native FL2", stops: ["#262934", "#5c7a7c", "#c89f82", "#eae1d4"] },
+      { slot: "FL3", name: "Native FL3", stops: ["#19212a", "#2e6d68", "#c96e43", "#ebd7b4"] },
+      { slot: "IN", name: "Sony IN", stops: ["#292b30", "#616b6e", "#a88f79", "#d8cfc2"] },
+      { slot: "SH", name: "Sony SH", stops: ["#383e48", "#7d929b", "#d4b49a", "#f2ece2"] },
+    ],
+    fuji_ricoh: [
+      { slot: "VV2", name: "Classic Chrome", stops: ["#1c2128", "#486168", "#a87e5c", "#d8d1c5"] },
+      { slot: "FL", name: "Classic Neg", stops: ["#192226", "#2f5f60", "#b86b4b", "#e3ccb2"] },
+      { slot: "FL2", name: "Reala Ace", stops: ["#1c222a", "#436d78", "#c28c68", "#e8dfd2"] },
+      { slot: "FL3", name: "Nostalgic Neg", stops: ["#221d1a", "#665544", "#cc8a4e", "#ecd5ac"] },
+      { slot: "IN", name: "Velvia 50", stops: ["#162426", "#1e7a62", "#d45c38", "#f0cf8a"] },
+      { slot: "SH", name: "Ricoh Positive", stops: ["#141a24", "#2a547a", "#b87444", "#e4d8c4"] },
+    ],
+    kodak_cine: [
+      { slot: "VV2", name: "Portra 400", stops: ["#232226", "#5c6f74", "#cf9974", "#eedfd0"] },
+      { slot: "FL", name: "Gold 200", stops: ["#241f1b", "#686246", "#d69448", "#f2ddb2"] },
+      { slot: "FL2", name: "Kodachrome 64", stops: ["#18191e", "#3c5860", "#be543a", "#e4cfb4"] },
+      { slot: "FL3", name: "CineStill 800T", stops: ["#121c29", "#245470", "#cf6b42", "#f2c68a"] },
+      { slot: "IN", name: "Ektar 100", stops: ["#18202c", "#266886", "#d8593c", "#f0d4a4"] },
+      { slot: "SH", name: "Aerocolor 2460", stops: ["#1e242a", "#48727c", "#cf8c54", "#efe0c2"] },
+    ],
+  };
+
+  const FS_ASPECT_MAP = {
+    "3:2": { label: "3:2 Native", w: 54, h: 36 },
+    "65:24": { label: "65:24 XPAN", w: 58, h: 21 },
+    "2.35:1": { label: "2.35:1 Scope", w: 58, h: 25 },
+    "21:9": { label: "21:9 Cinema", w: 58, h: 25 },
+    "5:4": { label: "5:4 Large Format", w: 45, h: 36 },
+    "7:6": { label: "7:6 Medium Format", w: 42, h: 36 },
+  };
+
   const CURATED_PRESETS = [
     {
       id: "flagship",
       label: "Cinema Flagship",
       recommended: true,
-      desc: "6-Mode Open Gate, FF 4K 60p, Pro Audio + LTC, Vitals & CinemaDNG.",
-      pill: "41 modules",
+      badgeText: "Recommended",
+      desc: "6-Mode Open Gate, FF 4K 60p, Tally LED + 120Hz EVF, RAW NR v3 & Vitals.",
+      pill: "43 modules",
+    },
+    {
+      id: "film_stills",
+      label: "Film & Stills",
+      recommended: false,
+      badgeText: "Quick Mode",
+      desc: "12 Film Rolls, Bokeh Hybrid Shutter, 120Hz EVF, Vertical UI & Look Forge.",
+      pill: "25 steps · ~23s",
     },
     {
       id: "menus_only",
       label: "Menus & Film Tools",
       recommended: false,
-      desc: "Stock 16:9 with Shutter Angle, Cine EI, Scopes, Pro Audio & Vitals.",
-      pill: "36 modules",
+      badgeText: "",
+      desc: "Stock 16:9 with Shutter Angle, Cine EI, HW Control, Scopes & Pro Audio.",
+      pill: "38 modules",
     },
     {
       id: "lab_silicon",
       label: "All-FPS Open Gate",
       recommended: false,
+      badgeText: "",
       desc: "Unified 24p/30p/60p/120p 3:2 Open Gate + Lab Wake-Heal.",
-      pill: "49 steps",
+      pill: "53 steps",
     },
   ];
 
@@ -93,19 +171,166 @@
       inspection: null,
       slot: 1,
     },
+    filmStills: {
+      bank: "stock_sony",
+      selectedSlot: "FL2",
+      aspect: "3:2",
+    },
     pendingConfirm: null,
   };
 
   const $ = (id) => document.getElementById(id);
 
+  /* ── SHARED TACTILE CRAFT ENGINE (GLIDING PILLS + DRAWERS + SHEEN) ──── */
+
+  const glideControllers = [];
+  function attachGlidingIndicator(container, itemSelector, isActiveFn, mode = "pill") {
+    if (!container) return { sync() {} };
+    const cls = mode === "underline" ? "glide-underline" : "glide-pill";
+    let indicator = container.querySelector(`:scope > .${cls}`);
+    if (!indicator) {
+      indicator = document.createElement("span");
+      indicator.className = cls;
+      indicator.setAttribute("aria-hidden", "true");
+      container.classList.add("has-glide");
+      container.insertBefore(indicator, container.firstChild);
+    }
+
+    let initialized = container.classList.contains("glide-ready");
+    function sync() {
+      const items = Array.from(container.querySelectorAll(itemSelector));
+      const active = items.find(isActiveFn);
+      if (!active || active.offsetWidth <= 0) {
+        indicator.style.opacity = "0";
+        return;
+      }
+      const x = active.offsetLeft;
+      const y = active.offsetTop;
+      const w = active.offsetWidth;
+      const h = active.offsetHeight;
+      if (mode === "underline") {
+        const inset = Math.min(8, Math.round(w * 0.1));
+        indicator.style.width = `${Math.max(12, w - inset * 2)}px`;
+        indicator.style.transform = `translate3d(${x + inset}px, 0, 0)`;
+      } else {
+        indicator.style.width = `${w}px`;
+        indicator.style.height = `${h}px`;
+        indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+      indicator.style.opacity = "";
+      if (!initialized) {
+        initialized = true;
+        if (prefersReduced) {
+          container.classList.add("glide-ready");
+        } else {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => container.classList.add("glide-ready"));
+          });
+        }
+      }
+    }
+
+    if (typeof ResizeObserver !== "undefined" && !container.dataset.glideObserved) {
+      container.dataset.glideObserved = "1";
+      const ro = new ResizeObserver(() => sync());
+      ro.observe(container);
+    }
+
+    const ctrl = { sync };
+    glideControllers.push(ctrl);
+    requestAnimationFrame(sync);
+    return ctrl;
+  }
+
+  let topNavPillGlide = { sync() {} };
+  let topNavLineGlide = { sync() {} };
+  let regionGlide = { sync() {} };
+  let shellGlide = { sync() {} };
+  let catGlide = { sync() {} };
+  let fsBankGlide = { sync() {} };
+  let fsAspectGlide = { sync() {} };
+
+  const drawerAnims = new WeakMap();
+  function setSmoothDrawerVisible(el, show) {
+    if (!el) return;
+    const prev = drawerAnims.get(el);
+    if (prev) {
+      prev.cancel();
+      drawerAnims.delete(el);
+    }
+    if (prefersReduced || typeof el.animate !== "function") {
+      el.hidden = !show;
+      el.style.height = "";
+      el.style.overflow = "";
+      return;
+    }
+    if (show) {
+      if (!el.hidden) return;
+      el.hidden = false;
+      const targetH = el.scrollHeight;
+      if (targetH <= 0) return;
+      el.style.overflow = "hidden";
+      const anim = el.animate(
+        [
+          { height: "0px", opacity: 0 },
+          { height: `${targetH}px`, opacity: 1 },
+        ],
+        { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }
+      );
+      drawerAnims.set(el, anim);
+      anim.onfinish = () => {
+        el.style.height = "";
+        el.style.overflow = "";
+        drawerAnims.delete(el);
+      };
+    } else {
+      if (el.hidden) return;
+      const startH = el.offsetHeight;
+      if (startH <= 0) {
+        el.hidden = true;
+        return;
+      }
+      el.style.overflow = "hidden";
+      const anim = el.animate(
+        [
+          { height: `${startH}px`, opacity: 1 },
+          { height: "0px", opacity: 0 },
+        ],
+        { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+      );
+      drawerAnims.set(el, anim);
+      anim.onfinish = () => {
+        el.hidden = true;
+        el.style.height = "";
+        el.style.overflow = "";
+        drawerAnims.delete(el);
+      };
+    }
+  }
+
   let toastTimer = null;
+  let toastHideTimer = null;
   function showToast(msg) {
     const el = $("toast");
     if (!el) return;
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
     el.textContent = msg;
     el.classList.remove("hidden");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+    if (prefersReduced) {
+      el.setAttribute("data-open", "true");
+    } else {
+      el.setAttribute("data-open", "false");
+      requestAnimationFrame(() => el.setAttribute("data-open", "true"));
+    }
+    toastTimer = setTimeout(() => {
+      el.setAttribute("data-open", "false");
+      if (prefersReduced) {
+        el.classList.add("hidden");
+      } else {
+        toastHideTimer = setTimeout(() => el.classList.add("hidden"), 200);
+      }
+    }, 2800);
   }
 
   function escapeHtml(str) {
@@ -190,6 +415,15 @@
         if (active && shouldFocusTab) nav.focus();
       }
     }
+    topNavPillGlide.sync();
+    topNavLineGlide.sync();
+    requestAnimationFrame(() => {
+      regionGlide.sync();
+      shellGlide.sync();
+      catGlide.sync();
+      fsBankGlide.sync();
+      fsAspectGlide.sync();
+    });
 
     try {
       window.dispatchEvent(new CustomEvent("hub:viewchange", { detail: { viewId } }));
@@ -223,7 +457,7 @@
     const body = $("activity-body");
     if (drawer) drawer.dataset.expanded = String(state.activityExpanded);
     if (toggle) toggle.setAttribute("aria-expanded", String(state.activityExpanded));
-    if (body) body.hidden = !state.activityExpanded;
+    setSmoothDrawerVisible(body, state.activityExpanded);
   }
 
   function renderWatchStatus(w) {
@@ -301,7 +535,10 @@
     const endpoint = want ? "/api/profile/watch/start" : "/api/profile/watch/stop";
     const body = want
       ? {
-          preset: state.activePreset === "lab_silicon" ? "custom" : state.activePreset,
+          preset:
+            state.activePreset === "lab_silicon" || state.activePreset === "film_stills"
+              ? "custom"
+              : state.activePreset,
           config: cloneConfigForApi("go"),
           cooldown_sec: 60,
         }
@@ -325,6 +562,33 @@
     const keepPal = Boolean(state.config.pal);
     const keepImola = Boolean(state.config.imola_master);
     state.activePreset = presetId;
+
+    if (presetId === "film_stills") {
+      const allKeys = (state.catalog?.modules || []).map((m) => m.key);
+      const disabled = allKeys.filter((k) => !FILM_STILLS_KEEP_MODULES.has(k));
+      state.config = {
+        mode: "menus-only",
+        pal: keepPal,
+        ff60_engine: "stock_s35",
+        wake_heal: false,
+        pro_bitrate: false,
+        hevc25: false,
+        hevc30: false,
+        si: false,
+        si_hevc: false,
+        legacy_4k: false,
+        precap: false,
+        af_spot: false,
+        tune_grain: false,
+        imola_master: false,
+        bt_mic: false,
+        unlock_lang: Boolean(state.config.unlock_lang),
+        force_english: Boolean(state.config.force_english),
+        disabled_modules: disabled,
+      };
+      syncAll();
+      return;
+    }
 
     if (presetId === "lab_silicon") {
       state.config = {
@@ -522,7 +786,7 @@
   function selectFf60Engine(engineId) {
     state.config.ff60_engine = engineId;
     state.activePreset =
-      ["allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
+      ["allfps", "og6k30p_scope", "sq240p", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
       state.config.mode === "menus-only"
         ? "lab_silicon"
         : "custom";
@@ -544,7 +808,7 @@
   function renderPresets() {
     const grid = $("preset-grid");
     grid.innerHTML = "";
-    const totalMods = (state.catalog?.modules || []).length || 41;
+    const totalMods = (state.catalog?.modules || []).length || 43;
 
     for (const p of CURATED_PRESETS) {
       const active = state.activePreset === p.id;
@@ -554,7 +818,7 @@
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", String(active));
       btn.dataset.preset = p.id;
-      const rec = p.recommended ? `<span class="preset-tag">Recommended</span>` : "";
+      const rec = p.badgeText ? `<span class="preset-tag">${escapeHtml(p.badgeText)}</span>` : "";
       const pillText = p.id === "flagship" ? `${totalMods} modules` : p.pill;
       btn.innerHTML = `
         <div class="preset-top">
@@ -571,6 +835,93 @@
     }
 
     $("custom-indicator").classList.toggle("hidden", state.activePreset !== "custom");
+    renderFilmStillsWorkbench();
+  }
+
+  function renderFilmStillsWorkbench() {
+    const wb = $("film-stills-workbench");
+    if (!wb) return;
+    const active = state.activePreset === "film_stills";
+    setSmoothDrawerVisible(wb, active);
+    if (!active) return;
+
+    const bankKey = state.filmStills.bank;
+    const bank = FILM_ROLL_BANKS[bankKey] || FILM_ROLL_BANKS.stock_sony;
+
+    for (const b of document.querySelectorAll("#fs-bank-group [data-fs-bank]")) {
+      const isCur = b.dataset.fsBank === bankKey;
+      b.classList.toggle("active", isCur);
+      b.setAttribute("aria-pressed", String(isCur));
+    }
+
+    const grid = $("fs-look-grid");
+    grid.innerHTML = "";
+    for (const item of bank) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.setAttribute("role", "listitem");
+      card.className = "fs-look-card" + (state.filmStills.selectedSlot === item.slot ? " active" : "");
+      card.title = `${item.slot} · ${item.name}`;
+
+      const cv = document.createElement("canvas");
+      cv.className = "fs-look-canvas";
+      cv.width = 120;
+      cv.height = 44;
+      const ctx = cv.getContext("2d");
+      if (ctx) {
+        const g = ctx.createLinearGradient(0, 0, 120, 44);
+        g.addColorStop(0, item.stops[0]);
+        g.addColorStop(0.36, item.stops[1]);
+        g.addColorStop(0.72, item.stops[2]);
+        g.addColorStop(1, item.stops[3]);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 120, 44);
+        const sw = 18;
+        item.stops.forEach((col, i) => {
+          ctx.fillStyle = col;
+          ctx.fillRect(6 + i * (sw + 3), 29, sw, 9);
+        });
+      }
+
+      const slotSpan = document.createElement("span");
+      slotSpan.className = "fs-look-slot";
+      slotSpan.textContent = item.slot;
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "fs-look-name";
+      nameSpan.textContent = item.name;
+
+      card.appendChild(cv);
+      card.appendChild(slotSpan);
+      card.appendChild(nameSpan);
+      card.addEventListener("click", () => {
+        state.filmStills.selectedSlot = item.slot;
+        renderFilmStillsWorkbench();
+        showToast(`Previewing ${item.slot} · ${item.name} (0 NAND writes).`);
+      });
+      grid.appendChild(card);
+    }
+
+    const aspectKey = state.filmStills.aspect;
+    const aspectSpec = FS_ASPECT_MAP[aspectKey] || FS_ASPECT_MAP["3:2"];
+    for (const b of document.querySelectorAll("#fs-aspect-group [data-fs-aspect]")) {
+      const isCur = b.dataset.fsAspect === aspectKey;
+      b.classList.toggle("active", isCur);
+      b.setAttribute("aria-pressed", String(isCur));
+    }
+    $("fs-aspect-label").textContent = aspectSpec.label;
+    const frame = $("fs-aspect-frame");
+    frame.style.width = `${aspectSpec.w}px`;
+    frame.style.height = `${aspectSpec.h}px`;
+
+    const disabled = new Set(state.config.disabled_modules);
+    $("fs-rolls-toggle").checked = !disabled.has("film_rolls") || !disabled.has("film_recipes");
+    $("fs-halation-toggle").checked = !disabled.has("film_fx_live") || !disabled.has("stills_fx");
+    $("fs-raw-toggle").checked = !disabled.has("pixel_shift") || !disabled.has("raw_stack");
+
+    requestAnimationFrame(() => {
+      fsBankGlide.sync();
+      fsAspectGlide.sync();
+    });
   }
 
   function renderRegionAndQuickSwitches() {
@@ -580,6 +931,7 @@
     $("region-ntsc").setAttribute("aria-pressed", String(!isPal));
     $("region-pal").classList.toggle("active", isPal);
     $("region-pal").setAttribute("aria-pressed", String(isPal));
+    regionGlide.sync();
     $("region-pill-quiet").textContent = isPal ? "PAL 25p/50p" : "NTSC 24p/60p";
 
     $("quick-pal-toggle").checked = isPal;
@@ -717,7 +1069,9 @@
       enabledCount === totalCount ? String(totalCount) : `${enabledCount}/${totalCount}`;
 
     const catTabs = $("category-tabs");
+    const existingCatGlide = catTabs.querySelector(":scope > .glide-pill");
     catTabs.innerHTML = "";
+    if (existingCatGlide) catTabs.appendChild(existingCatGlide);
     const tabs = [{ id: "all", label: "All", enabled: enabledCount, total: totalCount }];
     for (const cat of state.catalog.categories) {
       const items = state.catalog.modules.filter((m) => m.category === cat.id);
@@ -735,6 +1089,7 @@
       });
       catTabs.appendChild(btn);
     }
+    catGlide.sync();
 
     const q = state.moduleQuery.trim().toLowerCase();
     const grid = $("module-grid");
@@ -760,7 +1115,7 @@
         : mod.open_gate_only &&
           !curMode?.open_gate &&
           !(
-            (["allfps", "og6k30p_scope", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
+            (["allfps", "og6k30p_scope", "sq240p", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
               state.config.ff60_engine
             ) && (mod.key === "play2560" || mod.key === "play_cinema")) ||
             (state.config.ff60_engine === "og6k30p_scope" && mod.key === "play57proxy")
@@ -782,6 +1137,12 @@
       }
       if (mod.key === "session_snap") {
         badges.push(`<span class="mod-badge clean">G01 #14 · SD Snapshot</span>`);
+      }
+      if (mod.key === "hw_ctrl") {
+        badges.push(`<span class="mod-badge clean">G01 #15 · Tally + 120 Hz EVF</span>`);
+      }
+      if (mod.key === "vertical_ntsc") {
+        badges.push(`<span class="mod-badge clean">Tab 7 · 0 NVRAM</span>`);
       }
       if (mod.key === "raw_stack") {
         badges.push(`<span class="mod-badge dng">14-bit CinemaDNG Seq</span>`);
@@ -988,7 +1349,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 282);
+        const expected = Number(ws.helpers_expected || 292);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -1331,7 +1692,10 @@
 
   /* ── PRE-FLIGHT + LIVE PROGRESS MODAL ───────────────────────────────── */
 
+  let modalCloseTimer = null;
+
   function openConfirmModal(opts) {
+    clearTimeout(modalCloseTimer);
     state.modalJobMode = false;
     state.pendingConfirm = opts;
 
@@ -1346,7 +1710,14 @@
 
     $("modal-confirm-body").classList.remove("hidden");
     $("modal-progress-body").classList.add("hidden");
-    $("confirm-modal").classList.remove("hidden");
+    const modal = $("confirm-modal");
+    modal.classList.remove("hidden");
+    if (prefersReduced) {
+      modal.setAttribute("data-open", "true");
+    } else {
+      modal.setAttribute("data-open", "false");
+      requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
+    }
   }
 
   function transitionModalToProgress(title) {
@@ -1362,9 +1733,16 @@
   }
 
   function closeConfirmModal() {
-    $("confirm-modal").classList.add("hidden");
+    clearTimeout(modalCloseTimer);
+    const modal = $("confirm-modal");
+    modal.setAttribute("data-open", "false");
     state.modalJobMode = false;
     state.pendingConfirm = null;
+    if (prefersReduced) {
+      modal.classList.add("hidden");
+    } else {
+      modalCloseTimer = setTimeout(() => modal.classList.add("hidden"), 180);
+    }
   }
 
   async function cancelActiveJob() {
@@ -1487,7 +1865,77 @@
     $("customize-toggle").addEventListener("click", () => {
       state.customizeOpen = !state.customizeOpen;
       $("customize-toggle").setAttribute("aria-expanded", String(state.customizeOpen));
-      $("customize-drawer").hidden = !state.customizeOpen;
+      setSmoothDrawerVisible($("customize-drawer"), state.customizeOpen);
+    });
+
+    // Film & Stills Quick Workbench Events
+    for (const b of document.querySelectorAll("#fs-bank-group [data-fs-bank]")) {
+      b.addEventListener("click", () => {
+        state.filmStills.bank = b.dataset.fsBank || "stock_sony";
+        renderFilmStillsWorkbench();
+      });
+    }
+
+    for (const b of document.querySelectorAll("#fs-aspect-group [data-fs-aspect]")) {
+      b.addEventListener("click", () => {
+        state.filmStills.aspect = b.dataset.fsAspect || "3:2";
+        renderFilmStillsWorkbench();
+      });
+    }
+
+    const bindFsModuleGroup = (id, keys) => {
+      const cb = $(id);
+      if (!cb) return;
+      cb.addEventListener("change", () => {
+        const disabled = new Set(state.config.disabled_modules);
+        for (const k of keys) {
+          if (cb.checked) disabled.delete(k);
+          else disabled.add(k);
+        }
+        state.config.disabled_modules = [...disabled];
+        syncAll();
+      });
+    };
+    bindFsModuleGroup("fs-rolls-toggle", ["film_rolls", "film_recipes"]);
+    bindFsModuleGroup("fs-halation-toggle", ["film_fx_live", "stills_fx"]);
+    bindFsModuleGroup("fs-raw-toggle", ["pixel_shift", "raw_stack"]);
+
+    const fsCubeDrop = $("fs-cube-drop");
+    const fsCubeInput = $("fs-cube-input");
+    const handleFsCubeFile = (file) => {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        switchView("luts");
+        void loadCubeText(String(reader.result || ""), file.name);
+      };
+      reader.readAsText(file);
+    };
+    $("fs-browse-cube-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      fsCubeInput.click();
+    });
+    $("fs-open-look-forge").addEventListener("click", (e) => {
+      e.stopPropagation();
+      switchView("luts");
+    });
+    fsCubeDrop.addEventListener("click", () => fsCubeInput.click());
+    fsCubeDrop.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fsCubeInput.click();
+      }
+    });
+    fsCubeInput.addEventListener("change", () => handleFsCubeFile(fsCubeInput.files?.[0]));
+    fsCubeDrop.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      fsCubeDrop.classList.add("drag-over");
+    });
+    fsCubeDrop.addEventListener("dragleave", () => fsCubeDrop.classList.remove("drag-over"));
+    fsCubeDrop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      fsCubeDrop.classList.remove("drag-over");
+      handleFsCubeFile(e.dataTransfer?.files?.[0]);
     });
 
     $("btn-copy-quick-cli").addEventListener("click", async () => {
@@ -1772,8 +2220,16 @@
       await loadCubeText(data.cube_text, "Cinema2383_Demo.cube");
     });
     $("mlut-dryrun-btn").addEventListener("click", () => {
+      clearTimeout(modalCloseTimer);
       transitionModalToProgress("Dry-Run 3D MLUT");
-      $("confirm-modal").classList.remove("hidden");
+      const modal = $("confirm-modal");
+      modal.classList.remove("hidden");
+      if (prefersReduced) {
+        modal.setAttribute("data-open", "true");
+      } else {
+        modal.setAttribute("data-open", "false");
+        requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
+      }
       void pushMlut(false).then((ok) => {
         if (!ok) closeConfirmModal();
       });
@@ -2124,6 +2580,7 @@
         for (const t of document.querySelectorAll(".cli-tab")) {
           t.classList.toggle("active", t.dataset.shell === state.cliShell);
         }
+        shellGlide.sync();
         renderCliBox();
       });
     }
@@ -2162,7 +2619,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "31.0",
+    version: "32.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -2180,6 +2637,108 @@
 
   async function init() {
     wireEvents();
+
+    // Attach gliding active tab / pill indicators across top nav & segmented controls
+    topNavPillGlide = attachGlidingIndicator(
+      $("top-tablist"),
+      ".top-tab",
+      (el) => el.getAttribute("aria-selected") === "true",
+      "pill"
+    );
+    topNavLineGlide = attachGlidingIndicator(
+      $("top-tablist"),
+      ".top-tab",
+      (el) => el.getAttribute("aria-selected") === "true",
+      "underline"
+    );
+    regionGlide = attachGlidingIndicator(
+      $("region-seg-group"),
+      ".seg-btn",
+      (el) => el.classList.contains("active"),
+      "pill"
+    );
+    shellGlide = attachGlidingIndicator(
+      $("shell-seg-group"),
+      ".seg-btn",
+      (el) => el.classList.contains("active"),
+      "pill"
+    );
+    catGlide = attachGlidingIndicator(
+      $("category-tabs"),
+      ".cat-tab",
+      (el) => el.classList.contains("active"),
+      "pill"
+    );
+    fsBankGlide = attachGlidingIndicator(
+      $("fs-bank-group"),
+      ".seg-btn",
+      (el) => el.classList.contains("active"),
+      "pill"
+    );
+    fsAspectGlide = attachGlidingIndicator(
+      $("fs-aspect-group"),
+      ".seg-btn",
+      (el) => el.classList.contains("active"),
+      "pill"
+    );
+
+    window.addEventListener(
+      "resize",
+      () => {
+        for (const c of glideControllers) c.sync();
+      },
+      { passive: true }
+    );
+
+    // Scroll-activated sticky topbar elevation
+    const hubTopbar = $("hub-topbar");
+    if (hubTopbar) {
+      let scrollTicking = false;
+      const syncTopbar = () => {
+        hubTopbar.classList.toggle("is-scrolled", (window.scrollY || 0) > 8);
+        scrollTicking = false;
+      };
+      window.addEventListener(
+        "scroll",
+        () => {
+          if (!scrollTicking) {
+            scrollTicking = true;
+            requestAnimationFrame(syncTopbar);
+          }
+        },
+        { passive: true }
+      );
+      syncTopbar();
+    }
+
+    // Fine-pointer top-edge architectural specular sheen on cards
+    if (isFinePointer && !prefersReduced) {
+      const sheenSel = ".surface-card, .preset-card, .fs-look-card";
+      let sheenRaf = 0;
+      let sheenCard = null;
+      let sheenClientX = 0;
+      document.addEventListener(
+        "pointermove",
+        (e) => {
+          if (e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+          const card = e.target && typeof e.target.closest === "function" ? e.target.closest(sheenSel) : null;
+          if (!card) return;
+          sheenCard = card;
+          sheenClientX = e.clientX;
+          if (!sheenRaf) {
+            sheenRaf = requestAnimationFrame(() => {
+              sheenRaf = 0;
+              if (!sheenCard) return;
+              const rect = sheenCard.getBoundingClientRect();
+              const relX = Math.max(0, Math.min(rect.width, sheenClientX - rect.left));
+              sheenCard.style.setProperty("--sheen-x", `${relX.toFixed(1)}px`);
+            });
+          }
+        },
+        { passive: true }
+      );
+    }
+
     renderMlutSlots();
 
     try {

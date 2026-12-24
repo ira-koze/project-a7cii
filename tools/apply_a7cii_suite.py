@@ -1,6 +1,6 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 31 (`v31.0`) "6K 30p CINEMASCOPE + PRO AUDIO/VITALS/FIZ + ALL-34 LANGUAGE UNLOCK + SESSION SNAPSHOT" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 32 (`v32.0`) "HW CINEMA CONTROL + 240p/200p V-ROI S&Q + 95.5%-FF 120p + RAW STACK v3 NEON + VERTICAL DISPLAY" Flagship Suite.
 
-Applies in ONE single USB session (no unplugging between steps; default --mode multi, 56 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 57 steps; Full Flagship + --imola-master --bt-mic, 60 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 51 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 52 steps):
+Applies in ONE single USB session (no unplugging between steps; default --mode multi, 58 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 59 steps; Full Flagship + --imola-master --bt-mic, 62 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 53 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 54 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 52 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
         - Live MENU > Shooting > Image Quality/Rec > Open Gate (Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1)
         - Preserves stock 4K 50p/60p (3840x2160) & 1080p HD recording parity across all 6 Open Gate modes
@@ -254,15 +254,15 @@ CUSTOM_PINS = {
     (36, "stills_fx_c2_v1"):             "3b6870e8662bebd1f21e64808101bbe1d1a38f13ca84390d67db2217ed784a1e",
     (37, "stills_fx_c2_v1"):             "4c05093f7b804fea9d9ab3b059e8d06bed7267b731e7b5b5608c272bba23b248",
     (38, "stills_fx_c2_v1"):             "d70425bb6342dd5b979b82059e19114013e7946f8292ff8cfc87afee6621b8cc",
-    # Wave 31: 2-Group Unified Cinema Lab Hub (Tab0 G01 "Cinema Lab: Video" gid=63 14 items incl. Session Snapshot + Tab0 G02 "Cinema Lab: Tools" gid=65 18 items incl. RAW NR Stack + Ghost & Spot IRE + Pro Audio + Cinema Vitals + Cine FIZ, Cont008 capped at 18 <= 18, 32 tools, ZERO x24 >20 overflow!)
+    # Wave 32: 2-Group Unified Cinema Lab Hub (Tab0 G01 "Cinema Lab: Video" gid=63 15 items incl. Session Snapshot + Cinema HW Control + Tab0 G02 "Cinema Lab: Tools" gid=65 18 items, Cont008 capped at 18 <= 18, 33 tools, ZERO x24 >20 overflow!)
     (36, "film_recipes_c2_v1"):          "562f8beeb72a84ae91965ebb37526a434ba634e6f57934d8556926176e453794",
     (37, "film_recipes_c2_v1"):          "0cf704927b38b4f1b56d5c969f2574cc9f1adb9917c7131931296b7f8dfbf10a",
     (38, "film_recipes_c2_v1"):          "bcc9e2fcb100b15d795320b34cdae977f31fe6d1f160e28c056803e5ccb10f83",
-    (19, "cinema_lab_c2_v1"):            "a5504570500d1fdc1134e842500c66ced50cfe921a834d2a6732e87108bd3cd1",
-    (20, "cinema_lab_c2_v1"):            "2f9b7b42cd84ecf66b4f02ea4e3a3835edaea39228876ff9f4bc5d991d143c9c",
-    (36, "cinema_lab_label_c2_v1"):      "b558d8562df70832dc1e3ae81642589e4a7b94d25e0c4955a35ec2d4e4e282f0",
-    (37, "cinema_lab_label_c2_v1"):      "c29d6e2cd6a46446dd66478e8b33e29a9c6fe92cb9c00b15241bb0bbb3c42d09",
-    (38, "cinema_lab_label_c2_v1"):      "cc3f5237712d67c82f0a097baa2ea8cd52087a769777f35c3e6a5e1203c135c9",
+    (19, "cinema_lab_c2_v1"):            "61e4450f42d5049b00045d5a1cb1b9b7426ed073c793a600d478bf113c35f07d",
+    (20, "cinema_lab_c2_v1"):            "034ce5d9ad687bf1a31394e7c1161b521d1f10a241bcf4fe48ec6c9c92632e3b",
+    (36, "cinema_lab_label_c2_v1"):      "de593114aa179de51f18e49b284a0f36a0b9f741180a5bf411e262833ed4c1b5",
+    (37, "cinema_lab_label_c2_v1"):      "22daa379ae2f10f7dc5d03b43f74efc4ce2bdd2305e9fc15fcca438482e189db",
+    (38, "cinema_lab_label_c2_v1"):      "148661d83d1fd707157654bf68d505e9e68e63a1ee2005c50ea0b388488e75ac",
     # Wave 29 Zero-Leak (#585): Live FF 4K 60p Switcher (dead-owner 0x5AB4B08 rows, 0 didx=0x443 leaks, 2CORE_ESRAM_SPEED + HEVC L6.0 0xB4)
     (36, "ff60p_menu_c2_v1"):            "9fbe300d3738b70270506657fb2d25a5d0b52c42bf6b9e0f7fa24cedfe17c548",
     (37, "ff60p_menu_c2_v1"):            "fec159be1ee7c8cc8815c93920eabe3c952e9ab9ca939ef734aa3f40e004f73a",
@@ -405,15 +405,15 @@ CUSTOM_PINS = {
     (36, "bt_mic_c2_v1"):                "40d05e3cb18871530d61a63956529e372a2eee171719af1f96435ee61415e458",
     (37, "bt_mic_c2_v1"):                "1adf7ecf48644b8d2049d63d88fee3ca13b5a0cd8ffc35fd6269db2a1f2bcf8a",
     (38, "bt_mic_c2_v1"):                "e66a08eb903b10c06c6edb44e8594903813714688c9418a98811346c3a6bb7d8",
-    # Wave 29 Fixed Silicon Limit Breaker (#589): 1080p 3:2 OG @ 119.88p NTSC & 100p PAL (Winner A4 3x3 V-ROI 91.4% FF, Q16.16/orig_dp[0x0c]/evffill, 0E/0W Oracle)
-    (16, "og1080_120p_cp_c2_v1"):        "14d8f809f9cd35fde6edcaafaa84492bce6dbcc2fc383565846f621042e52866",
-    (17, "og1080_120p_cp_c2_v1"):        "d8fed6d61428b6519afa1e78820f1d3e5b44895ea8ff19ddd70c33885418c6c7",
+    # Wave 32 Dual-Geometry 1080p 3:2 OG @ 119.88p NTSC (95.54%-FF, 0-overclock) & 100p PAL (100.00%-FF, 0E/0W Oracle, 100% Lab Wake-Heal covered)
+    (16, "og1080_120p_cp_c2_v1"):        "41331df9c74477812baf4fa7433c14ada2c9fc76fdc9339cb936ffccd9d2d378",
+    (17, "og1080_120p_cp_c2_v1"):        "5a629e91c2488a3e421634738562e2d229d02c5c4f550a3edaa60eb06000acb1",
     (19, "og1080_120p_file_c2_v1"):      "9f3d019fadffbd05c446080aa99c86d3551606a082ddd8f1bfeea85637ad3fc6",
     (20, "og1080_120p_file_c2_v1"):      "2363b3b3248d9c4797bba57e8e25f176b7f3f51bb5e25bcb0efb6b7ef86139db",
-    # Wave 29 In-Camera 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (#587, G02 Tools #14, 0x043E/0x05AC0618, 6 rows incl. Row #5 /DCIM/104CDNG/, 31 DNG 1.4 tags, ARM64 NEON, 0 B cave, 0 B CP)
-    (36, "raw_stack_c2_v1"):             "f48177d5ef46cec5e6183bf49a464b2fbfe1522b45a6fccc1764549588862471",
-    (37, "raw_stack_c2_v1"):             "51d738923dec07b70b078c40bef0d53f4fb14344a8f780425ee868b69ecf6b9e",
-    (38, "raw_stack_c2_v1"):             "5ba4db1bd175fdc01f8a9b6e0f8816d20449abca02924450f81cda6cb2061adc",
+    # Wave 32 RAW NR Stack v3 NEON (+41.62 dB ghost suppression, 14-bit NEON pack, O_DIRECTORY=0x4000, async flush, atomic TMP->renameat, SR2 0x7313 + SLAT/CSNP, G02 Tools #14, 0x043E/0x05AC0618)
+    (36, "raw_stack_c2_v1"):             "6b6a79e58bb6e3606c3fdc3d28615f8a2e9dc7e084a63b9b4fe962ff5b92b944",
+    (37, "raw_stack_c2_v1"):             "037d49fb6d7e591ff48928202e215144ce7345fb3b1fe94c741f30314ad65c67",
+    (38, "raw_stack_c2_v1"):             "36d50951e9c8f73a04615d3ec73ea2661ee6f34f186d5851c10993a39b92e01a",
     # Wave 30 Track 1: Unified All-FPS 3:2 Open Gate (--lab-allfps, 24p/25p 12-bit + 29.97p/50p/59.94p 11-bit 4K + 100p/119.88p A4 HD) + Universal Lab Suspend-to-RAM CP Wake-Heal
     (16, "og_allfps_cp_c2_v1"):          "88f827a06fbf0f28d784c5de02e5a49a956be28308ee5b5ffabe353ab3a2cbcd",
     (17, "og_allfps_cp_c2_v1"):          "c1b78241b42bb8a2b52a38887c64aa1a35be753daed81556f3bc3866baed2c2a",
@@ -449,6 +449,17 @@ CUSTOM_PINS = {
     (36, "session_snap_c2_v1"):           "902235d6c2d6e51bc4e26f903a961a8640d2fd5bc0102be328ec662955f8c8e0",
     (37, "session_snap_c2_v1"):           "a593ec1a54920513bd33e44050bdd4428db3b1e63f5ec453d747a7005cbeb99a",
     (38, "session_snap_c2_v1"):           "c466a1bb90f9b8ab3b3d05a33e85b04c09c63ff27914de8db8ce9a391e533145",
+    # Wave 32 (v32.0): Hardware Cinema Control (G01 #15, 0x05A19C10), Native Vertical Display + NTSC/PAL Wake-Resume Skip (Tab 7 G06, 0 NVRAM), True 239.76p 10x / 200p 8x V-ROI S&Q
+    (36, "hw_cinema_ctrl_c2_v1"):         "28eae9506553a1a7e7d77bf103f816c60a3d91e8791c7a3ce42ad7e57de6a44a",
+    (37, "hw_cinema_ctrl_c2_v1"):         "a1c0a49cf1676f19991cf8a73d01982c7faea50974ffd10b1cfc7018d6dc1455",
+    (38, "hw_cinema_ctrl_c2_v1"):         "f213ce993404dfd126ec8237df75d19c2e7dbfdc27b1a16608ad869ad1a14c63",
+    (36, "vertical_ntsc_c2_v1"):          "f214f5e5c73efc469d9b4289023bd76b53822008a834a393f32b9f7d39aab84f",
+    (37, "vertical_ntsc_c2_v1"):          "1c7c010a4dc5a8577339675d6fd74dffb14ab1a3d0d12994c846e2b6f108c071",
+    (38, "vertical_ntsc_c2_v1"):          "60efda6b7463f00154c6074e1cf6b4c973863339d1a0fa28adef2e8ba561383d",
+    (16, "sq240p_cp_c2_v1"):              "d96809a961045399905f463a672d398ed3de274509d07563496ee10af36c2cc5",
+    (17, "sq240p_cp_c2_v1"):              "355f89592a4174d79f71bbda1623bc3eece20ffa6f9b3ea4b55889d269e0bfcf",
+    (19, "sq240p_file_c2_v1"):            "d91156a37d3fc65f6f9b0f6bc7dc8007890f1078269297d2d396782e29e34317",
+    (20, "sq240p_file_c2_v1"):            "cf069e4daec4668f0635fff88fac784481243a1a9dd6c1310f0f0612d2bc59bb",
 }
 
 
@@ -463,7 +474,7 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 28 Wave 31 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 30 Wave 32 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
@@ -486,13 +497,15 @@ def build_telemetry_plan(family: str) -> list:
         ("film_fx_live_c2_v1",       "Read-only L36 telemetry: Live Film FX (ARM64 NEON Wide-Radius Halation + 35mm Grain Preview, 0x0110)"),
         ("motion_lab_c2_v1",         "Read-only L36 telemetry: Motion Lab (Smooth Reflection NEON Stacker + Holy-Grail Timelapse + HyperTL, 0x044B)"),
         ("bt_mic_c2_v1",             "Read-only L36 telemetry: Wave 28 Relocated BT Wireless Mic (BSA SPP Auto-Heal + BTAB 0x46BF00, 0x0011)"),
-        ("raw_stack_c2_v1",          "Read-only L36 telemetry: Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (6 rows, /DCIM/104CDNG/, 0x043E)"),
+        ("raw_stack_c2_v1",          "Read-only L36 telemetry: Wave 32 RAW NR Stack v3 NEON (+41.62 dB ghost suppression, 14-bit pack, /DCIM/104CDNG/, 0x043E)"),
         ("ghost_overlay_c2_v1",      "Read-only L36 telemetry: Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE (0x02A5)"),
         ("pro_audio_lab_c2_v1",      "Read-only L36 telemetry: Wave 31 Pro Audio Lab + Stereo VU/Phase/Scope + SMPTE ST 12-1 LTC (G02 #16, 0x03B4)"),
         ("cinema_vitals_c2_v1",      "Read-only L36 telemetry: Wave 31 Cinema Vitals + 2-Axis Level + 48C Thermal Shield + Black-Box CSV (G02 #17, 0x03B7)"),
         ("cine_fiz_cue_c2_v1",       "Read-only L36 telemetry: Wave 31 4-Point Programmable Cine FIZ Cue Sequencer (G02 #18, 0x03B5)"),
         ("session_snap_c2_v1",       "Read-only L36 telemetry: Wave 31 SD-Card Session Snapshot (22-Peer State Restore, G01 #14, 0x0170)"),
-        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 31 2-Group Cinema Lab Hub (G01=14 Video + G02=18 Tools = 32, Cont008=18)"),
+        ("hw_cinema_ctrl_c2_v1",     "Read-only L36 telemetry: Wave 32 Hardware Cinema Control (Front Tally LED + Bokeh Hybrid Shutter + Thermal Dim + 120Hz EVF, G01 #15, 0x0174)"),
+        ("vertical_ntsc_c2_v1",      "Read-only L36 telemetry: Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (0x0418)"),
+        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 32 2-Group Cinema Lab Hub (G01=15 Video + G02=18 Tools = 33, Cont008=18)"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
     return [(36, d, CUSTOM_PINS[(36, d)], "level3638", what) for d, what in order]
@@ -536,6 +549,7 @@ def _newest_ct6_result_file(private_dir: Path) -> Path | None:
 LAB_WAKE_HEAL_FLAGS = (
     "lab_allfps",
     "lab_6k30p_scope",
+    "lab_sq240p",
     "lab_og30p_4k",
     "lab_scope30p_12b",
     "lab_og1080_120p",
@@ -574,7 +588,7 @@ def _wake_heal_family(args) -> str | None:
         for k in (
             "lab_ff60p", "lab_ff60p_og32", "lab_pal50_ff", "lab_ff60p_2a", "lab_ff60p_dual",
             "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_baseline",
-            "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_og1080_hfr", "lab_og1080_120p",
+            "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_og1080_hfr", "lab_og1080_120p",
             "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         )
     )
@@ -633,7 +647,7 @@ def validate_cli_args(args) -> None:
     lab_scope120p = bool(getattr(args, "lab_scope120p", False))
     lab_allfps = bool(getattr(args, "lab_allfps", False))
     lab_6k30p_scope = bool(getattr(args, "lab_6k30p_scope", False))
-    lab_6k30p_scope = bool(getattr(args, "lab_6k30p_scope", False))
+    lab_sq240p = bool(getattr(args, "lab_sq240p", False))
     unlock_lang = bool(getattr(args, "unlock_lang", False))
     force_english = bool(getattr(args, "force_english", False))
     if unlock_lang and force_english:
@@ -705,9 +719,14 @@ def validate_cli_args(args) -> None:
             )
         if family != "NTSC":
             raise SystemExit("--lab-6k30p-scope targets NTSC 29.97p (fr=3); do not pass --pal. Nothing was sent.")
-    if int(highfps_scope) + int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b) > 1:
+    if lab_sq240p and args.mode != "menus-only":
         raise SystemExit(
-            "--highfps-scope, --lab-scope120p, --lab-allfps, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, and --lab-scope30p-12b share "
+            "--lab-sq240p (Wave 32 True 239.76p 10x NTSC 1280x544 & 200p 8x PAL 1280x720 V-ROI S&Q + Normal) requires --mode menus-only "
+            "(sq240p_cp/file share cpapp RX cave 0x00c2f400 and libmpr 0x2e4700 with Open Gate modes). Nothing was sent."
+        )
+    if int(highfps_scope) + int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_sq240p) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b) > 1:
+        raise SystemExit(
+            "--highfps-scope, --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, and --lab-scope30p-12b share "
             "cpapp RX cave 0x00c2f400 and libmpr 0x2e4700 and are mutually exclusive. Nothing was sent."
         )
     lab_pal50   = bool(getattr(args, "lab_pal50_ff", False))
@@ -722,13 +741,13 @@ def validate_cli_args(args) -> None:
     lab_base    = bool(getattr(args, "lab_ff60p_baseline", False))
     use_ff60p = lab_ff60p or lab_og32
     active_labs = (
-        int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b)
+        int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_sq240p) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b)
         + int(lab_pal50) + int(use_ff60p) + int(lab_2a) + int(lab_dual)
         + int(lab_2d) + int(lab_2d_4336) + int(lab_2e) + int(lab_2f) + int(lab_base)
     )
     if active_labs > 1:
         raise SystemExit(
-            "Opt-in Lab R&D flags --lab-scope120p, --lab-allfps, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, "
+            "Opt-in Lab R&D flags --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, "
             "--lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, --lab-ff60p-2e, --lab-ff60p-2d, --lab-ff60p-2d-4336, "
             "--lab-ff60p-2a, --lab-ff60p-dual, and --lab-ff60p-baseline share cpapp RX cave 0x00c2f400..0x00c2fc3f "
             "and are mutually exclusive. Nothing was sent."
@@ -739,7 +758,7 @@ def validate_cli_args(args) -> None:
         if not _is_lab_wake_heal_eligible(args):
             raise SystemExit(
                 "--lab-wake-heal (cp_wake_heal_lab_c2_v1) is strictly valid with --mode menus-only and one of "
-                "--lab-allfps, --lab-6k30p-scope, --lab-og30p-4k, --lab-scope30p-12b, --lab-og1080-120p, --lab-og1080-hfr, or --pal --lab-gate3-pal50 "
+                "--lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-og30p-4k, --lab-scope30p-12b, --lab-og1080-120p, --lab-og1080-hfr, or --pal --lab-gate3-pal50 "
                 "(Flagship --mode multi uses proven cp_wake_heal[_pal]_c2_v1 automatically). Nothing was sent."
             )
         if args.no_xpan:
@@ -849,12 +868,18 @@ def lab_rd_banner(args) -> str | None:
             "and 100p/119.88p A4 1080p 3:2 (2134x1422 -> 1920x1280, FREE XAVC S HD). Universal Lab Wake-Heal active unless --no-wake-heal. "
             "Set Movie -> Proxy Recording = OFF. 100% volatile RAM; battery pull restores 100% stock."
         )
+    if getattr(args, "lab_sq240p", False):
+        return (
+            "[OPT-IN LAB R&D — WAVE 32 TRUE 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q + NORMAL (0 OVERCLOCK, 0E/0W ORACLE)] "
+            "sq240p_cp_c2_v1 + sq240p_file_c2_v1 active: upgrades stock FREE XAVC S HD 120p/100p & S&Q 120/100fps (incl. 10-bit 4:2:2) "
+            "at 0 pixel-clock overclock via 3x3 V-ROI. Universal Lab Wake-Heal active unless --no-wake-heal. "
+            "Set Movie -> Proxy Recording = OFF. Standalone --mode menus-only session; battery pull restores 100% stock."
+        )
     if getattr(args, "lab_og1080_120p", False):
         return (
-            "[OPT-IN LAB R&D — WAVE 28 1080p 3:2 OPEN GATE @ 119.88p NTSC & 100p PAL (WINNER A4, 0E/0W ORACLE)] "
-            "og1080_120p_cp_c2_v1 + og1080_120p_file_c2_v1 active: IMX710 3x3 V-ROI E=4 (91.4% FF, 2134x1422 -> 1920x1280) "
-            "at 100% stock 0x0ae0 H/V (T_ro=7.855 ms [+0.487 ms/+98L] NTSC, 7.832 ms [+2.168 ms/+438L] PAL, 1-core AVC L5.2, "
-            "strictly FREE XAVC S HD 120p/100p). Standalone --mode menus-only session; battery pull restores 100% stock."
+            "[OPT-IN LAB R&D — WAVE 32 DUAL-GEOMETRY 1080p 3:2 OPEN GATE @ 119.88p NTSC (95.54%-FF) & 100p PAL (100.00%-FF, 0E/0W ORACLE)] "
+            "og1080_120p_cp_c2_v1 (v2) + og1080_120p_file_c2_v1 active: 95.54%-FF NTSC 0-overclock + 100.00%-FF PAL -> 1920x1280 3:2 OG "
+            "(1-core AVC L5.2, strictly FREE XAVC S HD 120p/100p, 100% Lab Wake-Heal covered). Standalone --mode menus-only session; battery pull restores 100% stock."
         )
     if getattr(args, "lab_og30p_4k", False):
         return (
@@ -884,6 +909,20 @@ def lab_rd_banner(args) -> str | None:
             "3840x1600 @ 50p PAL (18 4K 50p PAL profiles; NTSC 59.94p & 25p untouched). "
             "Standalone --mode menus-only --pal session; battery pull restores 100% stock."
         )
+    if getattr(args, "lab_sq240p", False):
+        target_desc = "200.00p 8x PAL (1280x720)" if family == "PAL" else "239.76p 10x NTSC (1280x544)"
+        return "\n".join([
+            "!" * 78,
+            f"  PRE-FLIGHT CHECKLIST -- --lab-sq240p (True {target_desc}, 0 Overclock)",
+            "-" * 78,
+            "  1. Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
+            "     before selecting XAVC S HD 120p/100p or S&Q 120/100fps (10-bit 4:2:2 supported).",
+            "  2. Select XAVC S HD 120p (NTSC -> 239.76p 10x) or 100p (PAL -> 200p 8x), or S&Q 120/100fps;",
+            "     all 4K, 24..60p, S&Q <=60fps, Time-Lapse, and Stills remain 100% stock.",
+            "  3. Universal Lab Wake-Heal preserves volatile CP patches across sleep/power-off",
+            "     (pass --no-wake-heal to disable); battery pull (10 s) always restores stock.",
+            "!" * 78,
+        ])
     if getattr(args, "lab_scope120p", False):
         return (
             "[OPT-IN LAB R&D — WAVE 22 NON-LICENSED 100% FF 2.40:1 CINEMASCOPE @ 119.88p / 100p] "
@@ -1018,6 +1057,7 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "lab_scope120p", False)
         or getattr(args, "lab_allfps", False)
         or getattr(args, "lab_6k30p_scope", False)
+        or getattr(args, "lab_sq240p", False)
         or getattr(args, "unlock_lang", False)
         or getattr(args, "force_english", False)
         or getattr(args, "lab_og1080_hfr", False)
@@ -1252,6 +1292,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-vitals", action="store_true", help="Skip Wave 31 Cinema Vitals HUD + 2-Axis Level + 48C Thermal Shield + Black-Box CSV (cinema_vitals_c2_v1, G02 Tools #17, 0x03B7)")
     ap.add_argument("--no-cine-fiz", action="store_true", help="Skip Wave 31 4-Point Programmable Cine FIZ Focus Cue Sequencer (cine_fiz_cue_c2_v1, G02 Tools #18, 0x03B5)")
     ap.add_argument("--no-session-snap", action="store_true", help="Skip Wave 31 SD-Card Session Snapshot 22-Peer Save/Restore (session_snap_c2_v1, G01 Video #14, 0x0170)")
+    ap.add_argument("--no-hw-ctrl", action="store_true", help="Skip Wave 32 Hardware Cinema Control: Front Physical REC Tally LED + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim + Force 120 Hz EVF (hw_cinema_ctrl_c2_v1, G01 Video #15, 0x0174)")
+    ap.add_argument("--no-vertical-ntsc", action="store_true", help="Skip Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (vertical_ntsc_c2_v1)")
     ap.add_argument("--unlock-lang", action="store_true", help="Opt-in Wave 31 All-34 UI Language Unlock in Setup -> Language for JP/KR/CN bodies (lang_unlock_c2_v1, 0 NAND, 0 NVRAM; mutually exclusive with --force-english)")
     ap.add_argument("--force-english", action="store_true", help="Opt-in Wave 31 All-34 UI Language Unlock + 1-Click Force-English for JP/KR/CN bodies (lang_force_en_c2_v1, 0 NAND, 0 NVRAM; mutually exclusive with --unlock-lang)")
     ap.add_argument("--imola-master", action="store_true", help="Opt-in Wave 27 Imola2 Hardware Cinema Mastering (imola_cinema_master_c2_v1 L19: SM_NONE flat 16x16 @ 0x242794 + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6; 0 B cave, 0 B CP, Wake-Heal safe)")
@@ -1266,8 +1308,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lab-scope120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 22 Non-Licensed 100%% FF 2x2-Binned 2.40:1 CinemaScope (3840x1600) @ 119.88p/100p via Stock FREE XAVC S HD 120p/100p (0 LICENSE_TYPE_4K120P; PRE-FLIGHT: set Movie -> Proxy Recording = OFF)")
     ap.add_argument("--lab-allfps", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 30 Unified All-FPS 3:2 Open Gate (24/25p 12-bit + 29.97p/50/59.94p 11-bit 4K 3:2 + 100/119.88p A4 1080p 3:2 FREE HD + dmmwb4688 + Lab Wake-Heal; PRE-FLIGHT: Proxy Recording = OFF)")
     ap.add_argument("--lab-6k30p-scope", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 31 12-Bit Unbinned 6K (5760x2400) 2.40:1 CinemaScope @ 29.97p (+12.234 ms, dmmwb4688 + play57proxy_c2_v2 + Lab Wake-Heal; PRE-FLIGHT: Proxy Recording = OFF)")
+    ap.add_argument("--lab-sq240p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 32 True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q + Normal Slow-Mo at 0 overclock + S&Q 10-bit 4:2:2 (sq240p_cp + sq240p_file + Lab Wake-Heal; PRE-FLIGHT: Proxy Recording = OFF)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 24 1080p 3:2 Open Gate (1920x1280) @ 50p / 59.94p / 100p PAL (og1080_hfr_cp + og1080_hfr_file)")
-    ap.add_argument("--lab-og1080-120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 28 1080p 3:2 Open Gate (1920x1280) @ 119.88p NTSC & 100p PAL (Winner A4 3x3 V-ROI 91.4%% FF, +0.487 ms/+98L NTSC, 0E/0W Oracle, strictly FREE HD 120p/100p)")
+    ap.add_argument("--lab-og1080-120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 32 Dual-Geometry 1080p 3:2 Open Gate (1920x1280) @ 119.88p NTSC (95.54%%-FF 0-overclock) & 100p PAL (100.00%%-FF, 0E/0W Oracle, strictly FREE HD 120p/100p)")
     ap.add_argument("--lab-gate3-pal50", action="store_true", help="Opt-in Lab R&D (--mode menus-only --pal): Wave 24 Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 CinemaScope (gate3_pal50_12b_cp + gate3_pal50_12b_file)")
     ap.add_argument("--lab-og30p-4k", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 27 Full-Frame 4K 3:2 Open Gate (3840x2560) @ 29.97p (+20.96 ms, ZERO V-ROI, 0E/0W Oracle)")
     ap.add_argument("--lab-scope30p-12b", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 27 Full-Frame 12-bit Unbinned 4K 2.40:1 CinemaScope (3840x1600) @ 29.97p (+12.23 ms, Gate 3 V-ROI bench lab mode)")
@@ -1290,7 +1333,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--strict-pins", action="store_true",
                     help="Require exact upstream reference SHA-256 hashes (CUSTOM_PINS) even when helper_c2/local_pins.json is present")
     ap.add_argument("--telemetry", choices=TELEMETRY_CHOICES, default=None,
-                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 28 Wave 31 L36 checks in ONE USB session (writes nothing to camera RAM). "
+                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 30 Wave 32 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--putback", action="store_true", help="Reverse-order RAM put-back (L38 -> L20 -> L17 -> L14 -> L6) restoring stock bytes cleanly in ONE USB session; combine with --selftest, dry-run, or --go")
     ap.add_argument("--go", action="store_true", help="Send to live camera over USB (non-interactive)")
@@ -1381,9 +1424,9 @@ def build_plan(args, OG) -> list:
     FOCUS_RACK_STEP = (37, "focus_rack_c2_v1", CUSTOM_PINS[(37, "focus_rack_c2_v1")], "level3638",
                        "1:1 Standby Punch-In ('1:1 ON · HALF-SHUTTER/C2 EXIT') + Closed-Loop A<->B Focus Rack + Hyperfocal Lock + AF Limiter (Wave 28)")
     CINEMA_LAB_MP_STEP = (19, "cinema_lab_c2_v1", CUSTOM_PINS[(19, "cinema_lab_c2_v1")], "level1920",
-                          "Wave 31 2-Group 'Cinema Lab' Hub static tables (G01 Video gid=63 14 items + G02 Tools gid=65 18 items = 32 tools, Cont008=18 <= 18, ZERO >20 SEGV)")
+                          "Wave 32 2-Group 'Cinema Lab' Hub static tables (G01 Video gid=63 15 items + G02 Tools gid=65 18 items = 33 tools, Cont008=18 <= 18, ZERO >20 SEGV)")
     CINEMA_LAB_LABEL_STEP = (37, "cinema_lab_label_c2_v1", CUSTOM_PINS[(37, "cinema_lab_label_c2_v1")], "level3638",
-                             "Wave 31 2-Group 'Cinema Lab' Hub 52 ASLR pointers & 4-slot runtime labelizer (activates LAST, hides FIRST)")
+                             "Wave 32 2-Group 'Cinema Lab' Hub 53 ASLR pointers & 4-slot runtime labelizer (activates LAST, hides FIRST)")
     FILM_RECIPES_STEP = (37, "film_recipes_c2_v1", CUSTOM_PINS[(37, "film_recipes_c2_v1")], "level3638",
                          "9 Fuji/Leica/Kodak Film Recipes (Wave 15): atomic Roll-before-CL + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off")
     OG_MULTI_CP_NTSC = (16, "og_multi_cp_w15_c2_v1", CUSTOM_PINS[(16, "og_multi_cp_w15_c2_v1")], "level1617",
@@ -1410,12 +1453,16 @@ def build_plan(args, OG) -> list:
                              "OPT-IN LAB R&D Wave 31 6K (5760x2400) 12-Bit Unbinned 2.40:1 CinemaScope @ 29.97p cpapp (+12.234 ms, 414.30 MP/s, 0E/0W Oracle)")
     OG6K30P_SCOPE_FILE_STEP = (19, "og6k30p_scope_file_c2_v1", CUSTOM_PINS[(19, "og6k30p_scope_file_c2_v1")], "level1920",
                                "OPT-IN LAB R&D Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p encoder+MP4 (21 exclusive f8==2 profiles, fr==3 ONLY)")
+    SQ240P_CP_STEP = (16, "sq240p_cp_c2_v1", CUSTOM_PINS[(16, "sq240p_cp_c2_v1")], "level1617",
+                      "OPT-IN LAB R&D Wave 32 True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q + Normal cpapp (0 overclock, 0E/0W Oracle)")
+    SQ240P_FILE_STEP = (19, "sq240p_file_c2_v1", CUSTOM_PINS[(19, "sq240p_file_c2_v1")], "level1920",
+                        "OPT-IN LAB R&D Wave 32 True 239.76p 10x NTSC & 200p 8x PAL encoder+MP4 (24 HD/S&Q profiles incl. S&Q 10-bit 4:2:2)")
     OG1080_HFR_CP_STEP = (16, "og1080_hfr_cp_c2_v1", CUSTOM_PINS[(16, "og1080_hfr_cp_c2_v1")], "level1617",
                           "OPT-IN LAB R&D Wave 24 1080p 3:2 Open Gate @ 50/59.94/100p PAL cpapp (1920x1280 3:2 OG HFR)")
     OG1080_HFR_FILE_STEP = (19, "og1080_hfr_file_c2_v1", CUSTOM_PINS[(19, "og1080_hfr_file_c2_v1")], "level1920",
                             "OPT-IN LAB R&D Wave 24 1080p 3:2 Open Gate 1920x1280 @ 50/59.94/100p PAL encoder+MP4 (51 HD profiles, 1-core esram=0xb40, AVC L5.1/HEVC L5.0)")
     OG1080_120P_CP_STEP = (16, "og1080_120p_cp_c2_v1", CUSTOM_PINS[(16, "og1080_120p_cp_c2_v1")], "level1617",
-                           "OPT-IN LAB R&D Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL cpapp (Winner A4 3x3 V-ROI 91.4% FF, +0.487ms NTSC, 0E/0W Oracle)")
+                           "OPT-IN LAB R&D Wave 32 Dual-Geometry 1080p 3:2 Open Gate @ 119.88p NTSC (95.54%-FF) / 100p PAL (100.00%-FF) cpapp (0 overclock, 0E/0W Oracle)")
     OG1080_120P_FILE_STEP = (19, "og1080_120p_file_c2_v1", CUSTOM_PINS[(19, "og1080_120p_file_c2_v1")], "level1920",
                              "OPT-IN LAB R&D Wave 28 1080p 3:2 Open Gate 1920x1280 @ 119.88p NTSC / 100p PAL encoder+MP4 (4 FREE HD 120p/100p profiles, 1-core AVC L5.2)")
     GATE3_PAL50_12B_CP_STEP = (16, "gate3_pal50_12b_cp_c2_v1", CUSTOM_PINS[(16, "gate3_pal50_12b_cp_c2_v1")], "level1617",
@@ -1515,7 +1562,7 @@ def build_plan(args, OG) -> list:
     BT_MIC_STEP = (37, "bt_mic_c2_v1", CUSTOM_PINS[(37, "bt_mic_c2_v1")], "level3638",
                    "Opt-In Wave 28 Camera-Side Bluetooth Wireless Mic (G02 Tools, 0x0011: BSA SPP RFCOMM + synced BTAB 0x40146BF00 + auto stale-pairing heal)")
     RAW_STACK_STEP = (37, "raw_stack_c2_v1", CUSTOM_PINS[(37, "raw_stack_c2_v1")], "level3638",
-                      "Wave 29 In-Camera 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (G02 Tools #14, 0x043E, 6 rows incl. /DCIM/104CDNG/, ARM64 NEON, 0 B cave)")
+                      "Wave 32 RAW NR Stack v3 NEON (+41.62 dB ghost suppression, 14-bit pack, async flush, atomic rename, G02 Tools #14, 0x043E, 0 B cave)")
     GHOST_OVERLAY_STEP = (37, "ghost_overlay_c2_v1", CUSTOM_PINS[(37, "ghost_overlay_c2_v1")], "level3638",
                           "Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 Tools #15, 0x02A5, 7 dead rows, ARM64 NEON, 0 B cave)")
     PRO_AUDIO_LAB_STEP = (37, "pro_audio_lab_c2_v1", CUSTOM_PINS[(37, "pro_audio_lab_c2_v1")], "level3638",
@@ -1526,6 +1573,10 @@ def build_plan(args, OG) -> list:
                          "Wave 31 4-Point Programmable Cine FIZ Focus Cue Sequencer (G02 Tools #18, 0x03B5, 0 B cave)")
     SESSION_SNAP_STEP = (37, "session_snap_c2_v1", CUSTOM_PINS[(37, "session_snap_c2_v1")], "level3638",
                          "Wave 31 SD-Card Session Snapshot (22-Peer Atomic Save/Restore, G01 Video #14, 0x0170, 0 B cave)")
+    HW_CINEMA_CTRL_STEP = (37, "hw_cinema_ctrl_c2_v1", CUSTOM_PINS[(37, "hw_cinema_ctrl_c2_v1")], "level3638",
+                           "Wave 32 Hardware Cinema Control: Front Physical REC Tally LED + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim + Force 120 Hz EVF (G01 Video #15, 0x0174, 0 B cave)")
+    VERTICAL_NTSC_STEP = (37, "vertical_ntsc_c2_v1", CUSTOM_PINS[(37, "vertical_ntsc_c2_v1")], "level3638",
+                          "Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (0x0418, 0 B cave; ordered strictly after sleeper_pack & big6_pro)")
     LANG_UNLOCK_STEP = (37, "lang_unlock_c2_v1", CUSTOM_PINS[(37, "lang_unlock_c2_v1")], "level3638",
                         "Opt-In Wave 31 All-34 UI Language Unlock in Setup -> Language (0x031E/0x059C1A50, 0 NAND, 0 NVRAM)")
     LANG_FORCE_EN_STEP = (37, "lang_force_en_c2_v1", CUSTOM_PINS[(37, "lang_force_en_c2_v1")], "level3638",
@@ -1566,7 +1617,7 @@ def build_plan(args, OG) -> list:
         if not getattr(args, "no_pixel_shift", False):
             out.append(PIXEL_SHIFT_STEP)
         if not getattr(args, "no_ff60p", False) and (args.mode in ("multi", "menus-only") or use_ff60p or lab_2a or lab_dual or lab_2d or lab_2d_4336 or lab_2e or lab_2f or lab_base or lab_pal50):
-            if not highfps_scope and not lab_scope120p and not lab_allfps and not lab_6k30p_scope and not lab_og1080_hfr and not lab_og1080_120p and not lab_gate3_pal50 and not lab_og30p_4k and not lab_scope30p_12b:
+            if not highfps_scope and not lab_scope120p and not lab_allfps and not lab_6k30p_scope and not lab_sq240p and not lab_og1080_hfr and not lab_og1080_120p and not lab_gate3_pal50 and not lab_og30p_4k and not lab_scope30p_12b:
                 out.append(FF60P_MENU_STEP)
         if not getattr(args, "no_sd_unlock", False):
             out.append(SD_SPEED_UNLOCK_STEP)
@@ -1600,6 +1651,11 @@ def build_plan(args, OG) -> list:
             out.append(CINE_FIZ_CUE_STEP)
         if not getattr(args, "no_session_snap", False):
             out.append(SESSION_SNAP_STEP)
+        if not getattr(args, "no_hw_ctrl", False):
+            out.append(HW_CINEMA_CTRL_STEP)
+        # Guardrail #5: vertical_ntsc_c2_v1 runs strictly AFTER sleeper_pack & big6_pro (and reverses FIRST on --putback)
+        if not getattr(args, "no_vertical_ntsc", False):
+            out.append(VERTICAL_NTSC_STEP)
         if getattr(args, "force_english", False):
             out.append(LANG_FORCE_EN_STEP)
         elif getattr(args, "unlock_lang", False):
@@ -1625,6 +1681,7 @@ def build_plan(args, OG) -> list:
     lab_scope120p = bool(getattr(args, "lab_scope120p", False))
     lab_allfps = bool(getattr(args, "lab_allfps", False))
     lab_6k30p_scope = bool(getattr(args, "lab_6k30p_scope", False))
+    lab_sq240p = bool(getattr(args, "lab_sq240p", False))
     lab_og1080_hfr = bool(getattr(args, "lab_og1080_hfr", False))
     lab_og1080_120p = bool(getattr(args, "lab_og1080_120p", False))
     lab_gate3_pal50 = bool(getattr(args, "lab_gate3_pal50", False))
@@ -1665,6 +1722,8 @@ def build_plan(args, OG) -> list:
             steps.append(OG_ALLFPS_CP_STEP)
         elif lab_6k30p_scope:
             steps.append(OG6K30P_SCOPE_CP_STEP)
+        elif lab_sq240p:
+            steps.append(SQ240P_CP_STEP)
         elif lab_og1080_hfr:
             steps.append(OG1080_HFR_CP_STEP)
         elif lab_og1080_120p:
@@ -1691,7 +1750,7 @@ def build_plan(args, OG) -> list:
             steps.append(LAB_FF60P_2A_STEP)
         elif lab_base or not no_ff60p:
             steps.append(LAB_FF60P_BASE_STEP)
-        if highfps_scope or lab_scope120p or lab_allfps or lab_6k30p_scope or lab_og1080_hfr or lab_og1080_120p or lab_gate3_pal50 or lab_og30p_4k or lab_scope30p_12b:
+        if highfps_scope or lab_scope120p or lab_allfps or lab_6k30p_scope or lab_sq240p or lab_og1080_hfr or lab_og1080_120p or lab_gate3_pal50 or lab_og30p_4k or lab_scope30p_12b:
             if highfps_scope:
                 steps.append(HIGHFPS_SCOPE_FILE_STEP)
             elif lab_scope120p:
@@ -1700,6 +1759,8 @@ def build_plan(args, OG) -> list:
                 steps.append(OG_ALLFPS_FILE_STEP)
             elif lab_6k30p_scope:
                 steps.append(OG6K30P_SCOPE_FILE_STEP)
+            elif lab_sq240p:
+                steps.append(SQ240P_FILE_STEP)
             elif lab_og1080_hfr:
                 steps.append(OG1080_HFR_FILE_STEP)
             elif lab_og1080_120p:
@@ -2196,6 +2257,8 @@ def main():
         print(f"[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD -> {fps_sel}.")
     elif getattr(args, "lab_allfps", False):
         print("[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before recording Unified All-FPS 3:2 Open Gate (50/60p or 100/120p).")
+    elif getattr(args, "lab_sq240p", False):
+        print("[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD 120p/100p or S&Q 120/100fps (239.76p 10x / 200p 8x).")
     print("=" * 78)
 
 

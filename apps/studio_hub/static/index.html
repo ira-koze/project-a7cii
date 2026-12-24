@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="color-scheme" content="dark" />
   <meta name="hub-session-token" content="__HUB_SESSION_TOKEN__" />
   <title>Project a7C II — Cinema Lab Studio Hub</title>
@@ -11,7 +11,7 @@
 <body>
   <div class="hub-shell">
     <!-- Restrained Dark-Cinema Single Top Bar (5-View Architecture) -->
-    <header class="topbar" role="banner">
+    <header class="topbar" id="hub-topbar" role="banner">
       <div class="topbar-inner">
         <div class="topbar-brand">
           <span class="brand-glyph" aria-hidden="true">
@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v31.0</span>
+          <span class="brand-ver">v32.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,12 +68,12 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (282 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (292 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
             </div>
-            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 57 volatile RAM steps · ~52s · Wake-Heal on</p>
+            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 59 volatile RAM steps · ~53s · Wake-Heal on</p>
           </div>
 
           <!-- 1. First-Run Visual 1-Click BODYDATA.DAT Setup Wizard (ONLY shown when needs_setup === true) -->
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 282 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 292 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -108,7 +108,7 @@
               <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
                 <div class="setup-build-head">
                   <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 78</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 81</span>
                 </div>
                 <div class="progress-track">
                   <div id="ws-build-fill" class="progress-fill"></div>
@@ -135,7 +135,7 @@
             </div>
           </section>
 
-          <!-- 2. 3 Curated Preset Cards -->
+          <!-- 2. 4 Curated Preset Cards (incl. Film & Stills Quick Mode) -->
           <div class="section-block">
             <div class="block-label-row">
               <span class="block-label">Preset</span>
@@ -146,6 +146,88 @@
             </div>
             <div id="preset-grid" class="preset-grid" role="radiogroup" aria-label="Curated suite presets"></div>
           </div>
+
+          <!-- 2B. Film & Stills Quick Workbench (Shown cleanly when Film & Stills preset is active) -->
+          <section id="film-stills-workbench" class="surface-card fs-workbench" aria-label="Film and Stills Quick Mode workbench" hidden>
+            <div class="fs-safety-line">
+              <span class="fs-safety-dot" aria-hidden="true"></span>
+              <span>Volatile RAM-Only · 0 Flash Writes · 10 s Battery Pull = Factory Ver. 2.01 · MIT Open Source</span>
+            </div>
+
+            <div class="fs-body">
+              <div class="fs-head">
+                <div class="row-copy">
+                  <span class="row-title">6-Slot Film Look Shelf</span>
+                  <p class="row-desc">Preview Creative Look banks (VV2, FL, FL2, FL3, IN, SH) or push any custom <code>.cube</code> into volatile RAM.</p>
+                </div>
+                <div class="segmented" id="fs-bank-group" role="group" aria-label="Film roll bank">
+                  <button type="button" class="seg-btn active" data-fs-bank="stock_sony" aria-pressed="true">Stock Sony</button>
+                  <button type="button" class="seg-btn" data-fs-bank="fuji_ricoh" aria-pressed="false">Fuji / Ricoh 6</button>
+                  <button type="button" class="seg-btn" data-fs-bank="kodak_cine" aria-pressed="false">Kodak / Cine 6</button>
+                </div>
+              </div>
+
+              <div id="fs-look-grid" class="fs-look-grid" role="list" aria-label="Six Creative Look slots"></div>
+
+              <div class="fs-controls-row">
+                <div class="fs-aspect-box">
+                  <div class="fs-aspect-head">
+                    <span class="block-label">Aspect6 Stills Crop</span>
+                    <span id="fs-aspect-label" class="mono-quiet tabular">3:2 Native</span>
+                  </div>
+                  <div class="fs-aspect-main">
+                    <div class="segmented fs-aspect-seg" id="fs-aspect-group" role="group" aria-label="Stills crop aspect ratio">
+                      <button type="button" class="seg-btn active" data-fs-aspect="3:2" aria-pressed="true">Off</button>
+                      <button type="button" class="seg-btn" data-fs-aspect="65:24" aria-pressed="false">65:24 XPAN</button>
+                      <button type="button" class="seg-btn" data-fs-aspect="2.35:1" aria-pressed="false">2.35:1</button>
+                      <button type="button" class="seg-btn" data-fs-aspect="21:9" aria-pressed="false">21:9</button>
+                      <button type="button" class="seg-btn" data-fs-aspect="5:4" aria-pressed="false">5:4</button>
+                      <button type="button" class="seg-btn" data-fs-aspect="7:6" aria-pressed="false">7:6</button>
+                    </div>
+                    <div class="fs-aspect-stage" aria-hidden="true">
+                      <div id="fs-aspect-frame" class="fs-aspect-frame"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="fs-toggles-box">
+                  <label class="fs-mini-toggle" for="fs-rolls-toggle">
+                    <span>
+                      <strong>12 Film Rolls &amp; 9 Atomic Recipes</strong>
+                      <span>Fuji, Kodak, Ricoh looks + native FL2/FL3</span>
+                    </span>
+                    <input type="checkbox" id="fs-rolls-toggle" checked />
+                  </label>
+                  <label class="fs-mini-toggle" for="fs-halation-toggle">
+                    <span>
+                      <strong>Live Halation &amp; 35mm Film Grain</strong>
+                      <span>Real-time EVF/LCD halation + DCT stills grain</span>
+                    </span>
+                    <input type="checkbox" id="fs-halation-toggle" checked />
+                  </label>
+                  <label class="fs-mini-toggle" for="fs-raw-toggle">
+                    <span>
+                      <strong>Pixel Shift &amp; 14-Bit RAW NR Stack</strong>
+                      <span>Zero-NVRAM 4/16-shot + multi-frame DNG</span>
+                    </span>
+                    <input type="checkbox" id="fs-raw-toggle" checked />
+                  </label>
+                </div>
+              </div>
+
+              <div class="fs-drop-strip" id="fs-cube-drop" tabindex="0" role="button" aria-label="Drop a .cube LUT to push to camera RAM or open Look Forge">
+                <input type="file" id="fs-cube-input" accept=".cube,.CUBE" hidden />
+                <div class="fs-drop-copy">
+                  <strong>1-Click Look Forge &amp; <code>.cube</code> RAM Push</strong>
+                  <span>Drop any 17³ / 33³ <code>.cube</code> LUT here — or grade live in Director's Monitor with 0 flash writes.</span>
+                </div>
+                <div class="fs-drop-actions">
+                  <button type="button" id="fs-browse-cube-btn" class="btn-secondary btn-sm">Load .cube</button>
+                  <button type="button" id="fs-open-look-forge" class="btn-ghost btn-sm">Open Look Forge →</button>
+                </div>
+              </div>
+            </div>
+          </section>
 
           <!-- 3. Essential Quick Switches (Zero-Redundancy Editorial Layout) -->
           <div class="surface-card">
@@ -241,7 +323,7 @@
             <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">41</span> modules →
+                Customize all <span id="customize-count">43</span> modules →
               </button>
               <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
                 Quick CLI preview
@@ -297,7 +379,7 @@
                 <span id="install-job-label" class="activity-label">Idle — ready for offline check or USB apply</span>
               </span>
               <span class="activity-bar-right">
-                <span id="install-job-counter" class="mono-quiet tabular">0 / 57</span>
+                <span id="install-job-counter" class="mono-quiet tabular">0 / 59</span>
                 <span class="activity-chev" aria-hidden="true">›</span>
               </span>
             </button>
@@ -307,7 +389,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v31.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v32.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -327,12 +409,12 @@
           <div class="view-header">
             <div class="view-title-row">
               <h2 class="view-title">Custom Modules</h2>
-              <div class="segmented" role="group" aria-label="Broadcast region">
+              <div class="segmented" id="region-seg-group" role="group" aria-label="Broadcast region">
                 <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true">NTSC</button>
                 <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
               </div>
             </div>
-            <p class="view-sub">Fine-tune capture modes, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 41 modular unlocks with inline dependency checks.</p>
+            <p class="view-sub">Fine-tune capture modes, 240p/200p V-ROI S&amp;Q, 95.5%-FF 120p OG, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 43 modular unlocks with inline dependency checks.</p>
           </div>
 
           <!-- Capture Mode & Silicon Engine Card -->
@@ -434,7 +516,7 @@
             <div class="mod-toolbar">
               <div class="mod-search-wrap">
                 <label for="mod-search" class="sr-only">Search modules</label>
-                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 41 modules (e.g. Pro Audio, LTC, Cinema Vitals, Cine FIZ, Session Snapshot, Ghost, CinemaDNG, LUT, Pixel Shift)..." autocomplete="off" />
+                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 43 modules (e.g. Tally LED, 120 Hz EVF, Vertical, Pro Audio, Cinema Vitals, Cine FIZ, Ghost, RAW NR v3, Pixel Shift)..." autocomplete="off" />
               </div>
               <div class="drawer-actions">
                 <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
@@ -451,10 +533,10 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Live CLI Command</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">57 steps</span></p>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">59 steps</span></p>
               </div>
               <div class="head-actions">
-                <div class="segmented" role="group" aria-label="Shell syntax">
+                <div class="segmented" id="shell-seg-group" role="group" aria-label="Shell syntax">
                   <button type="button" class="seg-btn cli-tab active" data-shell="powershell">PowerShell</button>
                   <button type="button" class="seg-btn cli-tab" data-shell="posix">Bash</button>
                 </div>
@@ -485,7 +567,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Director's Monitor &amp; 3D LUT Studio</h2>
-            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Look Forge 33³ grading, Cinema Scopes, Anamorphic De-Squeeze, Continuity Ghost / Onion-Skin, and 1-click Hardware IPSX push.</p>
+            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Look Forge 33³ grading, Movie-Still → 48 KB IPSX LUT Cloner, Wratten B&amp;W / Zone I–X presets, Cinema Scopes, Anamorphic De-Squeeze &amp; Continuity Ghost.</p>
           </div>
 
           <!-- Dedicated Wave 29 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for lut_lab_panel.js) -->
@@ -586,7 +668,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Post Bridge</h2>
-            <p class="view-sub">Camera-to-timeline metadata bridge: pair Digital TC Slate sidecars with Sony clip XML and verify 14-bit CinemaDNG 1.4 sequences for DaVinci Resolve, Apple Final Cut Pro (.fcpxml), Avid ALE, CMX 3600 EDL, and Gyroflow.</p>
+            <p class="view-sub">Camera-to-timeline &amp; VFX metadata bridge: 1-click Production Camera Reports (HTML/ALE/CSV), Nuke .chan &amp; Blender 4.x .py IMX710 camera tracks, Resolve/FCPXML/EDL/Gyroflow &amp; 14-bit CinemaDNG 1.4.</p>
           </div>
 
           <div id="post-bridge-root">
@@ -731,7 +813,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Read-Only L36 Telemetry</h3>
-                <p class="card-sub">Inspect all 28 active camera modules with zero RAM or flash writes.</p>
+                <p class="card-sub">Inspect all 30 active camera modules with zero RAM or flash writes.</p>
               </div>
               <div class="head-actions">
                 <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
@@ -752,7 +834,7 @@
               </div>
               <div class="head-actions">
                 <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                <span id="progress-counter" class="mono-quiet tabular">0 / 55</span>
+                <span id="progress-counter" class="mono-quiet tabular">0 / 59</span>
                 <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                 <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                 <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -764,7 +846,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v31.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v32.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -868,7 +950,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 55</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 59</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

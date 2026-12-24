@@ -29,7 +29,8 @@ EXTRA_HEADER_DIRS = [
     for p in os.environ.get("A7CII_EXTRA_HEADER_DIRS", "").split(os.pathsep)
     if p.strip()
 ]
-PART_DEV = MOD_ROOT / "unpacked_201" / "firmware.tar_unpacked" / "0700_part_image" / "dev"
+UNPACKED_ROOT = Path(os.environ["A7CII_UNPACKED_DIR"]).expanduser().resolve() if os.environ.get("A7CII_UNPACKED_DIR") else (MOD_ROOT / "unpacked_201")
+PART_DEV = UNPACKED_ROOT / "firmware.tar_unpacked" / "0700_part_image" / "dev"
 LIB_DIR = PART_DEV / "nflasha15_unpacked" / "lib"
 AVCAM_PATH = PART_DEV / "nflasha3_unpacked" / "av-cam.bin"
 CPAPP_PATH = PART_DEV / "nflasha8_unpacked" / "cpapp-b.bin"
@@ -171,6 +172,8 @@ W15_PB_TAIL = [
     "cinema_vitals_c2_v1",
     "cine_fiz_cue_c2_v1",
     "session_snap_c2_v1",
+    "hw_cinema_ctrl_c2_v1",
+    "vertical_ntsc_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -226,6 +229,11 @@ PROFILES = {
         ["og_allfps_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "af_spot_custom_reticle_c2_v1"] + COMMON_UI,
         ["og_allfps_cp_c2_v1", "af_spot_custom_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + ["af_spot_custom_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-sq240p": (
+        ["sq240p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["sq240p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "menus-only-lab-6k30p-scope": (
         ["og6k30p_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,

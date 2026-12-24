@@ -1,20 +1,22 @@
 /*
- * raw_stack_block.c — Wave 29 Level 37 Freestanding PIC Block (`raw_stack_c2_v1` v2)
- *                     In-Camera 14-Bit RAW Lab:
- *                       Row 0..4: Multi-Frame Composite RAW NR (4f/8f/16f/Handheld 8f -> .DNG 1.4)
- *                       Row 5   : Unlicensed 14-Bit Linear Bayer CinemaDNG 1.4 Sequence Recorder
- *                                 (/DCIM/104CDNG/C0001/C0001_000001.DNG.. + C0001_CDNG.JSON)
- * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
+ * raw_stack_block.c — Wave 32 Level 37 Freestanding PIC Block (`raw_stack_c2_v1` v3)
+ *                     In-Camera 14-Bit RAW Lab (NEON v3 + 6 Real-Silicon Fixes):
+ *                       Row 0..3: Static 4f/8f/16f RAW NR (+6/+9/+12 dB .DNG 1.4, 64-row band I/O)
+ *                       Row 4   : Handheld 8f 3x3 Multi-Tile +-64px Align + Adaptive Ghost Rejector
+ *                       Row 5   : Lossless 14-Bit Bit-Packed CinemaDNG 1.4 Sequence Recorder
+ *                                 (/DCIM/104CDNG/Cxxxx/ + Cxxxx_CDNG.JSON, -12.5% BW, Hi+ Burst,
+ *                                  Live PAL 25p / NTSC 23.976p, Live Digital Slate 'SLAT' ReelName!)
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01, ARMv8.0-A Cortex-A53 NEON)
  *
- * Non-Overlapping Ver. 2.01 Resource Allocation:
- *   - Donor Leaf : 0x05AC0618 (didx=0x043e >= 0x200, grp=1073 < 1425, sid=0x07fd, en9=0->1, stock nrows=6!)
- *   - Native Rows: ALL 6 exclusive iconless rows 3313..3318 @ 0x05A84E70 (0 shared rows_ptr, 0 collisions!)
+ * Non-Overlapping Ver. 2.01 Resource Allocation (Zero New Menus, Zero Collisions):
+ *   - Donor Leaf : 0x05AC0618 (didx=0x043e >= 0x200, grp=1073 < 1425, sid=0x07fd, en9=0->1, nrows=6!)
+ *   - Native Rows: ALL 6 exclusive iconless rows 3313..3318 @ 0x05A84E70..0x05A85208
  *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave!
- *   - Menu Guard : Defers PID 0x4038 burst until Menu exits (rs_is_shooting_screen), auto-cancels if Menu opens!
- *   - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), magic 0x4E574152 ('RAWN')
+ *   - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), y = 54..66, fmt 1 & 2 Porter-Duff UNDER
  *   - Toast Bus  : UXMB v1 (UX_SRC_RAWNR = 25u, Cinema Lab Group 2 Tools Item #14)
- *   - Safety     : 100% RAM-Only, 0 NAND, 0 NVRAM, 0 paid licenses, 0 float arith, 0 libc heap
- *                  (bounded < 4 MB anon mmap unmapped -> mmap_live==0!), 0 ADRP, 0 LSE, <= 65,520 B
+ *   - Peer Sync  : Digital Slate 'SLAT' (0x05AE6598) + Session Snapshot 'CSNP' (0x05A9EA48) ABI
+ *   - Safety     : 100% RAM+SD Only, 0 NAND, 0 NVRAM, 0 paid licenses, 0 FP, 0 libc heap
+ *                  (< 4 MB anon mmap unmapped -> mmap_live==0!), 0 ADRP, 0 LSE, <= 65,520 B
  */
 #include "raw_stack_core.h"
 
@@ -39,7 +41,7 @@ struct rs_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #include "raw_stack_pool.h"
 #include "ux_toast_bus.h"
 
-/* Include pure-integer ARM64 NEON RAW stacker, CinemaDNG 1.4 writer, ARW parser & Menu guard directly */
+/* Include pure-integer ARM64 NEON v3 stacker, ghost rejector, pack14, SR2 parser, HUD & guards */
 #include "raw_stack_neon.c"
 
 #define RAWNR_MAGIC           0x4E574152u /* 'RAWN' */
@@ -49,6 +51,33 @@ struct rs_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #define RS_WORKER_STARTING    1u
 #define RS_WORKER_RUNNING     2u
 #define RS_TICK_MS            50u
+
+/* Exact Linux AArch64 ABI syscall numbers & fcntl.h flags (Bug 1 Fix: O_DIRECTORY = 0x4000!) */
+#define RS_AT_FDCWD           (-100L)
+#define RS_NR_MKDIRAT         34L
+#define RS_NR_UNLINKAT        35L
+#define RS_NR_RENAMEAT        38L
+#define RS_NR_OPENAT          56L
+#define RS_NR_CLOSE           57L
+#define RS_NR_GETDENTS64      61L
+#define RS_NR_LSEEK           62L
+#define RS_NR_WRITE           64L
+#define RS_NR_PREAD64         67L
+#define RS_NR_PWRITE64        68L
+#define RS_NR_FSYNC           82L
+#define RS_NR_NANOSLEEP       101L
+#define RS_NR_MUNMAP          215L
+#define RS_NR_MMAP            222L
+
+#define RS_O_RDONLY           0x0000L
+#define RS_O_WRONLY           0x0001L
+#define RS_O_RDWR             0x0002L
+#define RS_O_CREAT            0x0040L
+#define RS_O_TRUNC            0x0200L
+#define RS_O_DIRECTORY        0x4000L /* AArch64 O_DIRECTORY = 0x4000 (0x10000 is O_DIRECT!) */
+#define RS_O_WR_NEW           (RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC) /* 0x241 */
+
+#define RS_APPFW_SPAN         0x098A2000ULL
 
 struct rs_hdr {
     u32 magic, version; /* +0x00, +0x04 */
@@ -70,7 +99,7 @@ _Static_assert(__builtin_offsetof(struct rs_hdr, e_avail)  == 0x18u, "hdr.e_avai
 _Static_assert(__builtin_offsetof(struct rs_hdr, e_worker) == 0x30u, "hdr.e_worker");
 _Static_assert(__builtin_offsetof(struct rs_hdr, e_hook)   == 0x34u, "hdr.e_hook");
 
-/* 32 KB anonymous RW volatile state region (H.data) */
+/* 32 KB anonymous RW volatile state region (H.data) — preserves ALL CSNP/L36 ABI offsets! */
 struct rs_data {
     /* 0x00..0x17: Standard L36/37/38 summary fields (dw[0..5]) */
     u32 staged, gets, commits, last, label, label_id;
@@ -91,13 +120,19 @@ struct rs_data {
     u32 hud_renders;    /* +0x48 (dw[18]) */
     u32 mmap_live;      /* +0x4c (dw[19]): active anonymous mmap scratch count (0 when idle!) */
 
-    /* 0x50..0x6f: Extended telemetry including CinemaDNG 1.4 Sequence counters (dw[20..27]) */
-    u32 out_seq;        /* +0x50 (dw[20]): Monotonic RAWNxxxx.DNG counter */
-    u32 cdng_clip_seq;  /* +0x54 (dw[21]): Monotonic 104CDNG/Cxxxx clip counter */
+    /* 0x50..0x7f: CSNP-preserved sequence counters & v3 telemetry (dw[20..31]) */
+    u32 out_seq;        /* +0x50 (dw[20]): Monotonic RAWNxxxx.DNG counter (CSNP reserved_tail[0]) */
+    u32 cdng_clip_seq;  /* +0x54 (dw[21]): Monotonic 104CDNG/Cxxxx counter (CSNP reserved_tail[1]) */
     u32 cdng_clips_done;/* +0x58 (dw[22]): Completed CinemaDNG 1.4 sequences */
     u32 cdng_frames_ok; /* +0x5c (dw[23]): Total lossless 14-bit CinemaDNG frames written */
-    u32 worker_spawns;
-    u32 worker_exits;
+    u32 v3_flags;       /* +0x60 (dw[24]): RS_V3_FLAG_* (CSNP reserved_tail[2]) */
+    u32 seq_scanned;    /* +0x64 (dw[25]): 1 once reboot-safe SD directory scan ran */
+    u32 flush_polls;    /* +0x68 (dw[26]): Total SD flush stability poll ticks */
+    u32 sr2_wb_hits;    /* +0x6c (dw[27]): ARWs with Sony SR2SubIFD WB (0x7313) extracted */
+    u32 slate_sync_hits;/* +0x70 (dw[28]): CinemaDNG clips synced with live Digital Slate 'SLAT' */
+    u32 pack14_frames;  /* +0x74 (dw[29]): Lossless 14-bit bit-packed DNG frames written */
+    u32 worker_spawns;  /* +0x78 (dw[30]) */
+    u32 worker_exits;   /* +0x7c (dw[31]) */
     u32 last_out_bytes;
     u32 ipc_40ce_calls;
     u32 ipc_4038_calls;
@@ -106,6 +141,7 @@ struct rs_data {
     struct rs_saved_hw      saved;
     struct rs_capture_guard guard;
     struct rs_hud_snap      hud;
+    struct rs_flush_poll    flush;
 
     u64 libobj_base;
     u64 rec[2u * RS_NLABELS];
@@ -120,12 +156,15 @@ struct rs_data {
     char               cdng_json[RS_CDNG_SIDECAR_CAP];
 };
 
-_Static_assert(__builtin_offsetof(struct rs_data, shutdown)       == 0x1cu, "dw[7] shutdown");
-_Static_assert(__builtin_offsetof(struct rs_data, worker_state)   == 0x20u, "dw[8] worker_state");
-_Static_assert(__builtin_offsetof(struct rs_data, cancel_req)     == 0x30u, "dw[12] cancel_req");
-_Static_assert(__builtin_offsetof(struct rs_data, mmap_live)      == 0x4cu, "dw[19] mmap_live");
-_Static_assert(__builtin_offsetof(struct rs_data, cdng_clips_done)== 0x58u, "dw[22] cdng_clips_done");
-_Static_assert(__builtin_offsetof(struct rs_data, cdng_frames_ok) == 0x5cu, "dw[23] cdng_frames_ok");
+_Static_assert(__builtin_offsetof(struct rs_data, shutdown)        == 0x1cu, "dw[7] shutdown");
+_Static_assert(__builtin_offsetof(struct rs_data, worker_state)    == 0x20u, "dw[8] worker_state");
+_Static_assert(__builtin_offsetof(struct rs_data, cancel_req)      == 0x30u, "dw[12] cancel_req");
+_Static_assert(__builtin_offsetof(struct rs_data, mmap_live)       == 0x4cu, "dw[19] mmap_live");
+_Static_assert(__builtin_offsetof(struct rs_data, out_seq)         == RS_DATA_OFF_OUT_SEQ,  "CSNP out_seq @ +0x50");
+_Static_assert(__builtin_offsetof(struct rs_data, cdng_clip_seq)   == RS_DATA_OFF_CDNG_SEQ, "CSNP cdng_seq @ +0x54");
+_Static_assert(__builtin_offsetof(struct rs_data, cdng_clips_done) == 0x58u, "dw[22] cdng_clips_done");
+_Static_assert(__builtin_offsetof(struct rs_data, cdng_frames_ok)  == 0x5cu, "dw[23] cdng_frames_ok");
+_Static_assert(__builtin_offsetof(struct rs_data, v3_flags)        == RS_DATA_OFF_V3_FLAGS, "CSNP v3_flags @ +0x60");
 _Static_assert(sizeof(struct rs_data) <= 32768u, "rs_data must fit in 32 KB mapping");
 
 __attribute__((section(".text.0hdr"), used))
@@ -157,12 +196,12 @@ static void rs_sleep_ms(u32 ms) {
     struct { i64 sec; i64 nsec; } ts;
     ts.sec  = (i64)(ms / 1000u);
     ts.nsec = (i64)((ms % 1000u) * 1000000u);
-    (void)rs_sc(101 /* SYS_nanosleep */, (i64)&ts, 0, 0, 0, 0, 0);
+    (void)rs_sc(RS_NR_NANOSLEEP, (i64)&ts, 0, 0, 0, 0, 0);
 }
 
 static void *rs_anon_mmap(volatile struct rs_data *d, u64 bytes) {
     u64 sz = (bytes + 4095ULL) & ~4095ULL;
-    i64 p = rs_sc(222 /* SYS_mmap */, 0, (i64)sz, 3 /* PROT_RW */, 0x22 /* PRIV|ANON */, -1, 0);
+    i64 p = rs_sc(RS_NR_MMAP, 0, (i64)sz, 3 /* PROT_RW */, 0x22 /* PRIV|ANON */, -1, 0);
     if (p < 0 || (u64)p < 0x10000ULL) return (void *)0;
     __atomic_add_fetch(&d->mmap_live, 1u, __ATOMIC_RELAXED);
     return (void *)p;
@@ -171,7 +210,7 @@ static void *rs_anon_mmap(volatile struct rs_data *d, u64 bytes) {
 static void rs_anon_munmap(volatile struct rs_data *d, void *p, u64 bytes) {
     if (!p) return;
     u64 sz = (bytes + 4095ULL) & ~4095ULL;
-    (void)rs_sc(215 /* SYS_munmap */, (i64)p, (i64)sz, 0, 0, 0, 0);
+    (void)rs_sc(RS_NR_MUNMAP, (i64)p, (i64)sz, 0, 0, 0, 0);
     if (d->mmap_live > 0u) __atomic_sub_fetch(&d->mmap_live, 1u, __ATOMIC_RELAXED);
 }
 
@@ -185,6 +224,12 @@ static int rs_prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
 static int rs_cetus_ready(void) {
     if (H.base < 0x10000ULL) return 0;
     return (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) >= 0x10000ULL) ? 1 : 0;
+}
+
+static int rs_is_outside_appfw(u64 ptr) {
+    if (ptr < 0x10000ULL || H.base < 0x10000ULL) return 0;
+    if (ptr >= H.base && ptr < H.base + RS_APPFW_SPAN) return 0;
+    return 1;
 }
 
 /* Lock-free Ver. 2.01 ScreenManager active screen ID reader (Menu-Safe Guard!) */
@@ -203,7 +248,8 @@ static u32 rs_read_active_screen_id(void) {
 }
 
 /* =========================================================================
- * Live Ver. 2.01 RAM Getters & Silent E-Shutter Cetus IPC (0 NVRAM!)
+ * Live Ver. 2.01 RAM Getters, Cross-Module Peer Readers ('SLAT' & 'CSNP'),
+ * and Silent E-Shutter / Continuous Hi+ S2 Hold Cetus IPC (0 NVRAM!)
  * ========================================================================= */
 static i32 rs_read_temp_c(void) {
     if (!rs_prologue_ok(H.base, APPFW_GETTER_TEMP, G_TEMP, 5u)) return 30;
@@ -216,6 +262,53 @@ static u32 rs_read_u32_getter(u64 fn_off, const u32 *sig, u64 ram_off, u32 defv)
     return *(const volatile u32 *)(H.base + ram_off);
 }
 
+/* Bug 6 Fix: Live Ver. 2.01 PRM_setting_ntsc_pal_selector reader (0 = NTSC 23.976p, 1 = PAL 25p) */
+static u32 rs_read_is_pal(void) {
+    u32 v = rs_read_u32_getter(APPFW_GETTER_NTSC_PAL, G_NTSC_PAL, APPFW_NTSC_PAL_OFF, 0u);
+    return (v == 1u) ? 1u : 0u;
+}
+
+/* Bug 6 Fix: Lock-free live Digital Slate 'SLAT' (0x05AE6598) Roll/Scene/Take reader (0 PII!) */
+static void rs_read_slate_peer(struct rs_slate_info *out) {
+    rs_zero(out, (u32)sizeof(*out));
+    if (H.base < 0x10000ULL) return;
+    u64 fn_avail = *(const volatile u64 *)(H.base + RS_SLATE_LEAF_VA + 0xA8ULL);
+    if (!rs_is_outside_appfw(fn_avail) || (fn_avail & 0xFFFULL) != 0x40ULL) return;
+    u64 blk = fn_avail - 0x40ULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    if (h32[0] != RS_SLATE_MAGIC || h64[1] != H.base) return;
+    u64 dp = h64[2];
+    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;
+
+    u32 inited = __atomic_load_n((const volatile u32 *)(dp + RS_SLATE_OFF_INITED), __ATOMIC_ACQUIRE);
+    if (inited != 0u) {
+        u32 r  = *(const volatile u32 *)(dp + RS_SLATE_OFF_ROLL);
+        u32 sc = *(const volatile u32 *)(dp + RS_SLATE_OFF_SCENE);
+        u32 tk = *(const volatile u32 *)(dp + RS_SLATE_OFF_TAKE);
+        out->roll  = (r  >= 1u && r  <= RS_SLATE_MAX_ROLL)  ? r  : 1u;
+        out->scene = (sc >= 1u && sc <= RS_SLATE_MAX_SCENE) ? sc : 1u;
+        out->take  = (tk >= 1u && tk <= RS_SLATE_MAX_TAKE)  ? tk : 1u;
+    } else {
+        out->roll = 1u; out->scene = 1u; out->take = 1u;
+    }
+    out->present = 1u;
+}
+
+/* Bug 6 Fix: Optional lock-free monotonic sync from Session Snapshot 'CSNP' (0x05A9EA48) if loaded */
+static void rs_sync_from_csnp_peer(volatile struct rs_data *d) {
+    if (H.base < 0x10000ULL) return;
+    u64 fn_avail = *(const volatile u64 *)(H.base + RS_CSNP_LEAF_VA + 0xA8ULL);
+    if (!rs_is_outside_appfw(fn_avail) || (fn_avail & 0xFFFULL) != 0x40ULL) return;
+    u64 blk = fn_avail - 0x40ULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    if (h32[0] != RS_CSNP_MAGIC || h64[1] != H.base) return;
+    /* CSNP peer reads/writes our +0x50/+0x54/+0x60 directly when idle (worker_state == 0).
+     * Nothing further to mutate here — preserve monotonic values safely! */
+    (void)d;
+}
+
 static int rs_ipc_shutter_type(volatile struct rs_data *d, u32 stype) {
     if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_40CE, G_PID_40CE, 3u)) return 0;
     struct rs_ipc_40ce_in in = { 0u, (stype <= 2u) ? stype : 0u, 0u, 0u };
@@ -225,25 +318,130 @@ static int rs_ipc_shutter_type(volatile struct rs_data *d, u32 stype) {
     return (err == 0u);
 }
 
-static int rs_ipc_capture_once(volatile struct rs_data *d) {
-    if (!rs_cetus_ready() ||
-        !rs_prologue_ok(H.base, APPFW_PID_4038, G_PID_4038, 3u) ||
-        !rs_prologue_ok(H.base, APPFW_PID_4039, G_PID_4039, 3u)) return 0;
+static int rs_ipc_s2_press(volatile struct rs_data *d) {
+    if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_4038, G_PID_4038, 3u)) return 0;
     struct rs_ipc_4038_in i38 = { 0u, 0u, 0u };
-    struct rs_ipc_4039_in i39 = { 0u, 0u, 0u };
-    u32 e1 = 1u, e2 = 1u;
+    u32 e1 = 1u;
     APPFW_FN(rs_ipc_4038_fn_t, APPFW_PID_4038)(&i38, &e1);
     d->ipc_4038_calls++;
-    rs_sleep_ms(60u);
+    return (e1 == 0u);
+}
+
+static int rs_ipc_s2_release(volatile struct rs_data *d) {
+    if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_4039, G_PID_4039, 3u)) return 0;
+    struct rs_ipc_4039_in i39 = { 0u, 0u, 0u };
+    u32 e2 = 1u;
     APPFW_FN(rs_ipc_4039_fn_t, APPFW_PID_4039)(&i39, &e2);
     d->ipc_4039_calls++;
-    for (u32 w = 0u; w < 40u; w++) {
-        if (d->cancel_req || d->shutdown) break;
-        u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
-        if (st == 0u && w >= 3u) break;
-        rs_sleep_ms(50u);
+    return (e2 == 0u);
+}
+
+/* Bug 5 Fix: Continuous Hi+ E-Shutter S2 hold burst (~10 fps, 3x faster than v2 single-shot loop!),
+ * with automatic fallback re-trigger if Drive Mode is Single-Shot & guaranteed S2 release on ANY exit! */
+static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *menu_cancelled_out) {
+    u32 cap_ok = 0u;
+    int menu_cancelled = 0;
+    u32 hi_plus = ((d->v3_flags & RS_V3_FLAG_HI_PLUS_BURST) != 0u && n_frames > 1u) ? 1u : 0u;
+
+    if (hi_plus) {
+        /* Guard check before asserting continuous S2 */
+        u32 sid0 = rs_read_active_screen_id();
+        u32 chk0 = rs_guard_check_before_shot((struct rs_capture_guard *)&d->guard, sid0,
+                                              (d->cancel_req || d->shutdown) ? 1u : 0u);
+        if (chk0 != RS_GUARD_READY) {
+            if (chk0 == RS_GUARD_ABORT_MENU) { menu_cancelled = 1; d->menu_aborts++; d->hud.last_err = RS_ERR_MENU_ABORT; }
+            if (menu_cancelled_out) *menu_cancelled_out = menu_cancelled;
+            return 0u;
+        }
+        i32 tc0 = rs_read_temp_c();
+        d->hud.temp_c = tc0;
+        if (tc0 >= RS_TEMP_ABORT_C) {
+            d->hud.last_err = RS_ERR_THERMAL_ABORT;
+            if (menu_cancelled_out) *menu_cancelled_out = 0;
+            return 0u;
+        }
+
+        int s2_held = rs_ipc_s2_press(d);
+        if (s2_held) {
+            cap_ok = 1u;
+            d->hud.done_frames = 1u;
+            u32 idle_ticks = 0u;
+            u32 sub_ticks  = 0u;
+            /* Hold S2 continuously at ~10 fps (100 ms/frame = 4 x 25 ms ticks) while monitoring
+             * Menu screen, Thermal ceiling, Cancel, and STILL_STAT! */
+            while (cap_ok < n_frames) {
+                rs_sleep_ms(25u);
+                sub_ticks++;
+
+                u32 sid = rs_read_active_screen_id();
+                if (!rs_is_shooting_screen(sid)) {
+                    menu_cancelled = 1;
+                    d->menu_aborts++;
+                    d->hud.last_err = RS_ERR_MENU_ABORT;
+                    break;
+                }
+                if (d->cancel_req || d->shutdown) break;
+
+                i32 tc = rs_read_temp_c();
+                d->hud.temp_c = tc;
+                if (tc >= RS_TEMP_ABORT_C) {
+                    d->hud.last_err = RS_ERR_THERMAL_ABORT;
+                    break;
+                }
+
+                u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
+                if (st == 0u) idle_ticks++;
+                else idle_ticks = 0u;
+
+                /* If camera is in Single-Shot drive mode (still_stat stays 0 for 150 ms after frame 1),
+                 * smoothly release S2 and switch to rapid single-shot re-trigger for remaining frames! */
+                if (idle_ticks >= 6u) {
+                    (void)rs_ipc_s2_release(d);
+                    s2_held = 0;
+                    break;
+                }
+                if (sub_ticks >= 4u) { /* ~100 ms Hi+ E-Shutter cadence */
+                    sub_ticks = 0u;
+                    cap_ok++;
+                    d->hud.done_frames = cap_ok;
+                }
+            }
+            /* Guaranteed S2 release on ANY completion / abort / cancel / thermal exit */
+            if (s2_held) {
+                (void)rs_ipc_s2_release(d);
+            }
+        }
     }
-    return (e1 == 0u && e2 == 0u);
+
+    /* Rapid single-shot pulse loop for Single-Shot drive mode fallback or when hi_plus == 0 */
+    while (cap_ok < n_frames && !menu_cancelled && !d->cancel_req && !d->shutdown && d->hud.last_err == RS_OK) {
+        u32 sid = rs_read_active_screen_id();
+        u32 chk = rs_guard_check_before_shot((struct rs_capture_guard *)&d->guard, sid,
+                                             (d->cancel_req || d->shutdown) ? 1u : 0u);
+        if (chk != RS_GUARD_READY) {
+            if (chk == RS_GUARD_ABORT_MENU) { menu_cancelled = 1; d->menu_aborts++; d->hud.last_err = RS_ERR_MENU_ABORT; }
+            break;
+        }
+        i32 tc = rs_read_temp_c();
+        d->hud.temp_c = tc;
+        if (tc >= RS_TEMP_ABORT_C) { d->hud.last_err = RS_ERR_THERMAL_ABORT; break; }
+
+        int ok1 = rs_ipc_s2_press(d);
+        rs_sleep_ms(40u);
+        int ok2 = rs_ipc_s2_release(d);
+        for (u32 w = 0u; w < 30u; w++) {
+            if (d->cancel_req || d->shutdown) break;
+            u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
+            if (st == 0u && w >= 2u) break;
+            rs_sleep_ms(30u);
+        }
+        if (ok1 && ok2) cap_ok++;
+        else break;
+        d->hud.done_frames = cap_ok;
+    }
+
+    if (menu_cancelled_out) *menu_cancelled_out = menu_cancelled;
+    return cap_ok;
 }
 
 static void rs_save_stock_hw(volatile struct rs_data *d) {
@@ -265,7 +463,8 @@ static void rs_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
 }
 
 /* =========================================================================
- * Read-Only SD DCIM .ARW Scanner & Isolated /103RAWN/ + /104CDNG/ Writers
+ * AArch64 POSIX SD I/O (O_DIRECTORY=0x4000, /mnt/sd/DCIM first, Reboot-Safe
+ * Sequence Scanner, SD Flush Stability Barrier & Atomic *.TMP -> renameat!)
  * ========================================================================= */
 struct rs_linux_dirent64 {
     u64 d_ino;
@@ -284,6 +483,15 @@ static u32 rs_strlen(const char *s) {
 static int rs_str_cmp(const char *a, const char *b) {
     while (*a && (*a == *b)) { a++; b++; }
     return (int)(u8)*a - (int)(u8)*b;
+}
+
+static u32 rs_fnv1a_str(const char *s) {
+    u32 h = 2166136261u;
+    for (; *s; s++) {
+        h ^= (u32)(u8)(*s);
+        h *= 16777619u;
+    }
+    return h;
 }
 
 static int rs_is_arw_name(const char *nm) {
@@ -308,20 +516,79 @@ static void rs_fmt_digits(char *dst, u32 val, u32 width) {
     }
 }
 
-/* Probe SD DCIM mount root: /mnt/sd0/DCIM -> /mnt/sd1/DCIM -> /mnt/sd/DCIM */
+static void rs_fsync_dir(const char *dir_path) {
+    if (!dir_path) return;
+    i64 dfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)dir_path, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
+    if (dfd >= 0) {
+        (void)rs_sc(RS_NR_FSYNC, dfd, 0, 0, 0, 0, 0);
+        (void)rs_sc(RS_NR_CLOSE, dfd, 0, 0, 0, 0, 0);
+    }
+}
+
+/* Bug 1 Fix: Probe /mnt/sd/DCIM first, then /mnt/sd0/DCIM, then /mnt/sd1/DCIM using AArch64 O_DIRECTORY=0x4000! */
 static const char *rs_find_dcim_root(void) {
-    static const char r0[] = "/mnt/sd0/DCIM";
-    static const char r1[] = "/mnt/sd1/DCIM";
-    static const char r2[] = "/mnt/sd/DCIM";
+    static const char r0[] = "/mnt/sd/DCIM";
+    static const char r1[] = "/mnt/sd0/DCIM";
+    static const char r2[] = "/mnt/sd1/DCIM";
     const char *cands[3] = { r0, r1, r2 };
     for (u32 i = 0u; i < 3u; i++) {
-        i64 fd = rs_sc(56 /* openat */, -100, (i64)cands[i], 0x10000 /* O_RDONLY|O_DIRECTORY */, 0, 0, 0);
+        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)cands[i], RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
         if (fd >= 0) {
-            (void)rs_sc(57 /* close */, fd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
             return cands[i];
         }
     }
     return (const char *)0;
+}
+
+/* Bug 4 Fix: Scan existing /DCIM/103RAWN/ & /DCIM/104CDNG/ on init so sequences NEVER clobber after reboot! */
+static void rs_init_seq_from_sd(volatile struct rs_data *d, const char *dcim_root) {
+    if (!dcim_root || d->seq_scanned != 0u) return;
+    rs_sync_from_csnp_peer(d);
+
+    char dir_p[96];
+    /* 1. Scan /DCIM/103RAWN/ for max RAWNxxxx.DNG */
+    rs_join_path(dir_p, sizeof(dir_p), dcim_root, RS_OUT_DIR_NAME);
+    i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)dir_p, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
+    if (fd >= 0) {
+        u32 max_seq = d->out_seq;
+        for (;;) {
+            i64 nr = rs_sc(RS_NR_GETDENTS64, fd, (i64)d->dirent_buf, 4096, 0, 0, 0);
+            if (nr <= 0) break;
+            i64 pos = 0;
+            while (pos < nr) {
+                const struct rs_linux_dirent64 *de = (const struct rs_linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
+                u32 v = 0u;
+                if (rs_parse_rawn_seq(de->d_name, &v) && v > max_seq) max_seq = v;
+                if (de->d_reclen == 0u) break;
+                pos += de->d_reclen;
+            }
+        }
+        (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
+        d->out_seq = max_seq;
+    }
+
+    /* 2. Scan /DCIM/104CDNG/ for max Cxxxx */
+    rs_join_path(dir_p, sizeof(dir_p), dcim_root, RS_CDNG_DIR_NAME);
+    fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)dir_p, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
+    if (fd >= 0) {
+        u32 max_c = d->cdng_clip_seq;
+        for (;;) {
+            i64 nr = rs_sc(RS_NR_GETDENTS64, fd, (i64)d->dirent_buf, 4096, 0, 0, 0);
+            if (nr <= 0) break;
+            i64 pos = 0;
+            while (pos < nr) {
+                const struct rs_linux_dirent64 *de = (const struct rs_linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
+                u32 v = 0u;
+                if (rs_parse_cdng_seq(de->d_name, &v) && v > max_c) max_c = v;
+                if (de->d_reclen == 0u) break;
+                pos += de->d_reclen;
+            }
+        }
+        (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
+        d->cdng_clip_seq = max_c;
+    }
+    d->seq_scanned = 1u;
 }
 
 /* Scan newest max_n .ARW files from <dcim>/<folder>/ (excluding 103RAWN/104CDNG/102MOTN/101CLEAN), read-only! */
@@ -329,12 +596,12 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
     if (!dcim_root || max_n == 0u) return 0u;
     if (max_n > RS_CDNG_MAX_FRAMES) max_n = RS_CDNG_MAX_FRAMES;
 
-    i64 dfd = rs_sc(56, -100, (i64)dcim_root, 0x10000, 0, 0, 0);
+    i64 dfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)dcim_root, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
     if (dfd < 0) return 0u;
     char best_sub[32];
     best_sub[0] = '\0';
     for (;;) {
-        i64 nr = rs_sc(61 /* getdents64 */, dfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
+        i64 nr = rs_sc(RS_NR_GETDENTS64, dfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
         if (nr <= 0) break;
         i64 pos = 0;
         while (pos < nr) {
@@ -355,17 +622,17 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
             pos += de->d_reclen;
         }
     }
-    (void)rs_sc(57, dfd, 0, 0, 0, 0, 0);
+    (void)rs_sc(RS_NR_CLOSE, dfd, 0, 0, 0, 0, 0);
     if (best_sub[0] == '\0') return 0u;
 
     char sub_path[96];
     rs_join_path(sub_path, 96u, dcim_root, best_sub);
-    i64 sfd = rs_sc(56, -100, (i64)sub_path, 0x10000, 0, 0, 0);
+    i64 sfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)sub_path, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
     if (sfd < 0) return 0u;
 
     u32 cnt = 0u;
     for (;;) {
-        i64 nr = rs_sc(61, sfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
+        i64 nr = rs_sc(RS_NR_GETDENTS64, sfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
         if (nr <= 0) break;
         i64 pos = 0;
         while (pos < nr) {
@@ -390,7 +657,7 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
             pos += de->d_reclen;
         }
     }
-    (void)rs_sc(57, sfd, 0, 0, 0, 0, 0);
+    (void)rs_sc(RS_NR_CLOSE, sfd, 0, 0, 0, 0, 0);
 
     for (u32 i = 1u; i < cnt; i++) {
         char key[128];
@@ -405,11 +672,48 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
     return cnt;
 }
 
+/* Bug 3 Fix: Async SD burst-completion stability poll (waits until STILL_STAT==0, expected ARW count
+ * appears, and total file byte sizes stop growing for 200 ms, up to 20 s timeout with clean cancel!) */
+static u32 rs_wait_sd_burst_flush(volatile struct rs_data *d, const char *dcim_root, u32 expected_n) {
+    if (!dcim_root || expected_n == 0u) return 0u;
+    d->hud.phase = RS_PHASE_FLUSHING_SD;
+    rs_toast("RAW Lab: Flushing SD...", UX_PRIO_INFO, UX_ACCENT_GOLD, 1800u);
+
+    rs_flush_poll_init((struct rs_flush_poll *)&d->flush, expected_n);
+    u32 found = 0u;
+    for (;;) {
+        found = rs_scan_latest_dcim_arws(d, dcim_root, expected_n);
+        u64 size_sum = 0ULL;
+        u32 ready_cnt = 0u;
+        for (u32 i = 0u; i < found; i++) {
+            i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)d->scan_paths[i], RS_O_RDONLY, 0, 0, 0);
+            if (fd >= 0) {
+                i64 fsz = rs_sc(RS_NR_LSEEK, fd, 0, 2 /* SEEK_END */, 0, 0, 0);
+                (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
+                if (fsz >= 65536) {
+                    size_sum += (u64)fsz;
+                    ready_cnt++;
+                }
+            }
+        }
+        u32 newest_h = (found > 0u) ? rs_fnv1a_str((const char *)d->scan_paths[found - 1u]) : 0u;
+        u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
+        u32 fstate = rs_flush_poll_step((struct rs_flush_poll *)&d->flush, st, ready_cnt, size_sum,
+                                        newest_h, (d->cancel_req || d->shutdown) ? 1u : 0u);
+        d->flush_polls++;
+        d->hud.done_frames = ready_cnt;
+        if (fstate == RS_FLUSH_READY) return found;
+        if (fstate == RS_FLUSH_CANCELLED) return 0u;
+        if (fstate == RS_FLUSH_TIMEOUT) return found; /* Graceful partial proceed if >= 1 stable */
+        rs_sleep_ms(RS_TICK_MS);
+    }
+}
+
 static int rs_pread_exact(int fd, void *buf, u64 len, u64 off) {
     u8 *p = (u8 *)buf;
     u64 done = 0ULL;
     while (done < len) {
-        i64 r = rs_sc(67 /* SYS_pread64 */, fd, (i64)(p + done), (i64)(len - done), (i64)(off + done), 0, 0);
+        i64 r = rs_sc(RS_NR_PREAD64, fd, (i64)(p + done), (i64)(len - done), (i64)(off + done), 0, 0);
         if (r <= 0) return 0;
         done += (u64)r;
     }
@@ -420,46 +724,115 @@ static int rs_write_exact(int fd, const void *buf, u64 len) {
     const u8 *p = (const u8 *)buf;
     u64 done = 0ULL;
     while (done < len) {
-        i64 w = rs_sc(64 /* SYS_write */, fd, (i64)(p + done), (i64)(len - done), 0, 0, 0);
+        i64 w = rs_sc(RS_NR_WRITE, fd, (i64)(p + done), (i64)(len - done), 0, 0, 0);
         if (w <= 0) return 0;
         done += (u64)w;
     }
     return 1;
 }
 
-/* Stream-stack validated uncompressed 14-bit .ARW files into /mnt/sd0/DCIM/103RAWN/RAWNxxxx.DNG. */
+/* Read one full 64-row band (with Bayer-safe top/bottom clamping for dy != 0) in ONE single pread64! */
+static int rs_pread_band_shifted(int fd, u32 strip_offset, u32 ref_w, u32 ref_h,
+                                 u32 y0, u32 bh, i32 dy, u16 *dst_band) {
+    dy &= ~1;
+    u64 row_bytes = (u64)ref_w * 2ULL;
+    i32 sy0 = (i32)y0 + dy;
+    i32 sy1 = sy0 + (i32)bh; /* exclusive */
+
+    /* Fast path (99%+ of bands): completely in-bounds -> ONE contiguous pread64 (64x fewer syscalls!) */
+    if (sy0 >= 0 && sy1 <= (i32)ref_h) {
+        return rs_pread_exact(fd, dst_band, (u64)bh * row_bytes, (u64)strip_offset + (u64)(u32)sy0 * row_bytes);
+    }
+
+    /* Boundary band: single pread64 of overlapping in-bounds slice + Bayer-parity row edge replicate */
+    i32 r_lo = (sy0 < 0) ? 0 : sy0;
+    i32 r_hi = (sy1 > (i32)ref_h) ? (i32)ref_h : sy1;
+    if (r_hi > r_lo) {
+        u32 dst_r = (u32)(r_lo - sy0);
+        u32 n_rows = (u32)(r_hi - r_lo);
+        if (!rs_pread_exact(fd, dst_band + (u64)dst_r * (u64)ref_w, (u64)n_rows * row_bytes,
+                            (u64)strip_offset + (u64)(u32)r_lo * row_bytes)) {
+            return 0;
+        }
+    }
+    /* Replicate clamped rows from row 0..1 (top) or ref_h-2..ref_h-1 (bottom) preserving Bayer parity */
+    for (u32 r = 0u; r < bh; r++) {
+        i32 sy = sy0 + (i32)r;
+        if (sy < 0) {
+            u32 src_row = (y0 + r) & 1u;
+            if (!rs_pread_exact(fd, dst_band + (u64)r * (u64)ref_w, row_bytes,
+                                (u64)strip_offset + (u64)src_row * row_bytes)) return 0;
+        } else if (sy >= (i32)ref_h) {
+            u32 src_row = (ref_h - 2u) + ((y0 + r) & 1u);
+            if (!rs_pread_exact(fd, dst_band + (u64)r * (u64)ref_w, row_bytes,
+                                (u64)strip_offset + (u64)src_row * row_bytes)) return 0;
+        }
+    }
+    return 1;
+}
+
+/* Extract one 2x2 superpixel tile from an open ARW fd using fast band pread64 (<= 4 syscalls/tile!) */
+static int rs_pread_superpixel_tile(int fd, u32 strip_offset, u32 ref_w,
+                                    u32 x0_even, u32 y0_even, u32 pw, u32 ph,
+                                    u16 *band_tmp, u32 band_rows, u16 *out_tile) {
+    u64 row_bytes = (u64)ref_w * 2ULL;
+    u32 chunk_super = band_rows >> 1;
+    if (chunk_super < 1u) chunk_super = 1u;
+    for (u32 v0 = 0u; v0 < ph; v0 += chunk_super) {
+        u32 vh = (v0 + chunk_super <= ph) ? chunk_super : (ph - v0);
+        u64 roff = (u64)strip_offset + (u64)(y0_even + v0 * 2u) * row_bytes;
+        if (!rs_pread_exact(fd, band_tmp, (u64)(vh * 2u) * row_bytes, roff)) return 0;
+        for (u32 v = 0u; v < vh; v++) {
+            const u16 *r0 = band_tmp + (u64)(v * 2u) * (u64)ref_w + x0_even;
+            const u16 *r1 = r0 + ref_w;
+            u16 *prow = out_tile + (v0 + v) * pw;
+            for (u32 u = 0u; u < pw; u++) {
+                u32 s = (u32)r0[u * 2u] + (u32)r0[u * 2u + 1u]
+                      + (u32)r1[u * 2u] + (u32)r1[u * 2u + 1u] + 2u;
+                prow[u] = (u16)(s >> 2);
+            }
+        }
+    }
+    return 1;
+}
+
+/* Stream-stack validated uncompressed 14-bit .ARW files into /DCIM/103RAWN/RAWNxxxx.DNG (atomic!).
+ * Uses 64-row band pread64 (64x fewer syscalls!), 3x3 multi-tile +-64px alignment, NEON ghost
+ * rejection, Q32 reciprocal divide, and bounded < 4 MB anon mmap unconditionally unmapped on return! */
 static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *dcim_root,
                                        u32 found, u32 do_align) {
     int fds[RS_MAX_FRAMES];
     u32 n_valid = 0u;
     for (u32 i = 0u; i < RS_MAX_FRAMES; i++) fds[i] = -1;
 
-    const u64 hdr_cap = 65536ULL;
+    /* Bug 6 Fix: 256 KB header probe captures full Sony SR2SubIFD WB (0x7313) & BlackLevel (0x7310)! */
+    const u64 hdr_cap = RS_ARW_HDR_PROBE_BYTES;
     u8 *hdr_buf = (u8 *)rs_anon_mmap(d, hdr_cap);
     if (!hdr_buf) return RS_ERR_MMAP_FAIL;
 
     u32 ref_w = 0u, ref_h = 0u;
     for (u32 i = 0u; i < found && n_valid < RS_MAX_FRAMES; i++) {
-        i64 fd = rs_sc(56, -100, (i64)d->scan_paths[i], 0 /* O_RDONLY */, 0, 0, 0);
+        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)d->scan_paths[i], RS_O_RDONLY, 0, 0, 0);
         if (fd < 0) continue;
-        i64 fsz = rs_sc(62 /* lseek */, fd, 0, 2 /* SEEK_END */, 0, 0, 0);
-        if (fsz < 64) { (void)rs_sc(57, fd, 0, 0, 0, 0, 0); continue; }
+        i64 fsz = rs_sc(RS_NR_LSEEK, fd, 0, 2 /* SEEK_END */, 0, 0, 0);
+        if (fsz < 64) { (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0); continue; }
         u64 rd_n = ((u64)fsz < hdr_cap) ? (u64)fsz : hdr_cap;
-        i64 got = rs_sc(67, fd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
-        if (got < 64) { (void)rs_sc(57, fd, 0, 0, 0, 0, 0); continue; }
+        i64 got = rs_sc(RS_NR_PREAD64, fd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
+        if (got < 64) { (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0); continue; }
 
         struct rs_arw_info info;
         u32 rc = rs_arw_parse_header(hdr_buf, (u32)got, (u64)fsz, &info);
         if (rc != RS_OK) {
             if (rc == RS_ERR_UNSUP_COMP) d->comp_skipped++;
-            (void)rs_sc(57, fd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
             continue;
         }
+        if (info.wb_from_sr2) d->sr2_wb_hits++;
         if (n_valid == 0u) {
             ref_w = info.width;
             ref_h = info.height;
         } else if (info.width != ref_w || info.height != ref_h) {
-            (void)rs_sc(57, fd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
             continue;
         }
         fds[n_valid] = (int)fd;
@@ -477,62 +850,101 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     u32 band_rows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
     band_rows &= ~1u;
     if (band_rows < 2u) band_rows = 2u;
-    u64 row_bytes = (u64)ref_w * 2ULL;
-    u64 scratch_sz = rs_stack_scratch_bytes(ref_w, band_rows) + ((row_bytes + 4095ULL) & ~4095ULL);
+
+    /* Peak 33 MP (7008x64) scratch = 3.85 MiB (< 4 MiB!) unconditionally unmapped on return! */
+    u64 scratch_sz = rs_stack_scratch_bytes(ref_w, band_rows);
     u8 *scratch = (u8 *)rs_anon_mmap(d, scratch_sz);
     if (!scratch) {
-        for (u32 i = 0u; i < n_valid; i++) (void)rs_sc(57, fds[i], 0, 0, 0, 0, 0);
+        for (u32 i = 0u; i < n_valid; i++) (void)rs_sc(RS_NR_CLOSE, fds[i], 0, 0, 0, 0, 0);
         return RS_ERR_MMAP_FAIL;
     }
 
     u64 band_px = (u64)ref_w * (u64)band_rows;
     u64 acc_sz  = (band_px * 4ULL + 63ULL) & ~63ULL;
-    u64 out_sz  = (band_px * 2ULL + 63ULL) & ~63ULL;
-    u64 pat_sz  = (u64)RS_ALIGN_PATCH_MAX * (u64)RS_ALIGN_PATCH_MAX * 2ULL;
+    u64 ref_sz  = (band_px * 2ULL + 63ULL) & ~63ULL;
+    u64 cur_sz  = (band_px * 2ULL + 63ULL) & ~63ULL;
 
     u32 *acc_band  = (u32 *)scratch;
-    u16 *out_band  = (u16 *)(scratch + acc_sz);
-    u16 *ref_patch = (u16 *)(scratch + acc_sz + out_sz);
-    u16 *cur_patch = (u16 *)(scratch + acc_sz + out_sz + pat_sz);
-    u16 *row_tmp   = (u16 *)(scratch + acc_sz + out_sz + 2ULL * pat_sz);
+    u16 *ref_band  = (u16 *)(scratch + acc_sz);
+    u16 *cur_band  = (u16 *)(scratch + acc_sz + ref_sz); /* reused as out_band! */
+    u8  *wacc_band = (u8  *)(scratch + acc_sz + ref_sz + cur_sz);
 
     for (u32 f = 0u; f < n_valid; f++) {
-        d->shifts[f].dx = 0; d->shifts[f].dy = 0; d->shifts[f].min_sad = 0ULL;
+        rs_zero((void *)&d->shifts[f], (u32)sizeof(d->shifts[f]));
     }
+
+    /* Phase 4: 3x3 Multi-Tile 3-Level Pyramid Alignment (+-64 px + Q4 sub-pixel + outlier median!) */
     if (do_align && n_valid > 1u && ref_w >= 48u && ref_h >= 48u) {
-        d->hud.phase = 3u;
+        d->hud.phase = RS_PHASE_ALIGNING;
         d->align_runs++;
-        u32 pw = ref_w / 2u; if (pw > RS_ALIGN_PATCH_MAX) pw = RS_ALIGN_PATCH_MAX;
-        u32 ph = ref_h / 2u; if (ph > RS_ALIGN_PATCH_MAX) ph = RS_ALIGN_PATCH_MAX;
-        u32 x0 = ((ref_w - pw * 2u) / 2u) & ~1u;
-        u32 y0 = ((ref_h - ph * 2u) / 2u) & ~1u;
-        for (u32 f = 0u; f < n_valid && !d->cancel_req && !d->shutdown; f++) {
-            u16 *dst_p = (f == 0u) ? ref_patch : cur_patch;
-            u32 base_off = d->arw_infos[f].strip_offset;
-            for (u32 v = 0u; v < ph; v++) {
-                u64 roff = (u64)base_off + (u64)(y0 + v * 2u) * row_bytes;
-                if (!rs_pread_exact(fds[f], out_band, row_bytes * 2ULL, roff)) break;
-                const u16 *r0 = out_band + x0;
-                const u16 *r1 = out_band + ref_w + x0;
-                u16 *prow = dst_p + v * pw;
-                for (u32 u = 0u; u < pw; u++) {
-                    u32 s = (u32)r0[u * 2u] + (u32)r0[u * 2u + 1u]
-                          + (u32)r1[u * 2u] + (u32)r1[u * 2u + 1u] + 2u;
-                    prow[u] = (u16)(s >> 2);
+        /* Alias acc_band for tile pyramid buffers (finished before stacking begins!) */
+        u16 *ref_s2 = (u16 *)scratch;
+        u16 *cur_s2 = ref_s2 + (RS_ALIGN_PATCH_MAX * RS_ALIGN_PATCH_MAX);
+        u16 *ref_s4 = cur_s2 + (RS_ALIGN_PATCH_MAX * RS_ALIGN_PATCH_MAX);
+        u16 *cur_s4 = ref_s4 + ((RS_ALIGN_PATCH_MAX / 2u) * (RS_ALIGN_PATCH_MAX / 2u));
+
+        if (ref_w >= 768u && ref_h >= 768u) {
+            const u32 pw = RS_ALIGN_PATCH_MAX, ph = RS_ALIGN_PATCH_MAX;
+            const u32 tw = pw * 2u, th = ph * 2u;
+            i32 tile_dx[RS_MAX_FRAMES][9];
+            i32 tile_dy[RS_MAX_FRAMES][9];
+            for (u32 ty = 0u; ty < 3u && !d->cancel_req && !d->shutdown; ty++) {
+                u32 cy = (ref_h * (ty + 1u)) / 4u;
+                u32 y0 = (cy > th / 2u) ? (cy - th / 2u) : 0u;
+                if (y0 + th > ref_h) y0 = ref_h - th;
+                y0 &= ~1u;
+                for (u32 tx = 0u; tx < 3u && !d->cancel_req && !d->shutdown; tx++) {
+                    u32 cx = (ref_w * (tx + 1u)) / 4u;
+                    u32 x0 = (cx > tw / 2u) ? (cx - tw / 2u) : 0u;
+                    if (x0 + tw > ref_w) x0 = ref_w - tw;
+                    x0 &= ~1u;
+
+                    (void)rs_pread_superpixel_tile(fds[0], d->arw_infos[0].strip_offset, ref_w,
+                                                   x0, y0, pw, ph, cur_band, band_rows, ref_s2);
+                    u32 tidx = ty * 3u + tx;
+                    for (u32 f = 1u; f < n_valid && !d->cancel_req && !d->shutdown; f++) {
+                        (void)rs_pread_superpixel_tile(fds[f], d->arw_infos[f].strip_offset, ref_w,
+                                                       x0, y0, pw, ph, cur_band, band_rows, cur_s2);
+                        struct rs_shift sh = rs_align_tile_c2f(ref_s2, cur_s2, pw, ph, ref_s4, cur_s4, RS_ALIGN_MAX_C4);
+                        tile_dx[f][tidx] = sh.dx;
+                        tile_dy[f][tidx] = sh.dy;
+                    }
                 }
             }
-            if (f > 0u) {
-                struct rs_shift sh = rs_estimate_bayer_shift(ref_patch, cur_patch, pw, ph, RS_ALIGN_MAX_SUPER);
+            for (u32 f = 1u; f < n_valid; f++) {
+                i32 mdx = rs_median9_i32(tile_dx[f]) & ~1;
+                i32 mdy = rs_median9_i32(tile_dy[f]) & ~1;
+                d->shifts[f].dx = mdx;
+                d->shifts[f].dy = mdy;
+                d->hud.last_dx = mdx;
+                d->hud.last_dy = mdy;
+                d->hud.done_frames = f + 1u;
+            }
+        } else {
+            u32 pw = (ref_w / 2u) & ~3u; if (pw > RS_ALIGN_PATCH_MAX) pw = RS_ALIGN_PATCH_MAX;
+            u32 ph = (ref_h / 2u) & ~3u; if (ph > RS_ALIGN_PATCH_MAX) ph = RS_ALIGN_PATCH_MAX;
+            u32 x0 = ((ref_w - pw * 2u) / 2u) & ~1u;
+            u32 y0 = ((ref_h - ph * 2u) / 2u) & ~1u;
+            (void)rs_pread_superpixel_tile(fds[0], d->arw_infos[0].strip_offset, ref_w,
+                                           x0, y0, pw, ph, cur_band, band_rows, ref_s2);
+            for (u32 f = 1u; f < n_valid && !d->cancel_req && !d->shutdown; f++) {
+                (void)rs_pread_superpixel_tile(fds[f], d->arw_infos[f].strip_offset, ref_w,
+                                               x0, y0, pw, ph, cur_band, band_rows, cur_s2);
+                struct rs_shift sh = rs_align_tile_c2f(ref_s2, cur_s2, pw, ph, ref_s4, cur_s4, 8);
                 d->shifts[f].dx = sh.dx;
                 d->shifts[f].dy = sh.dy;
-                d->shifts[f].min_sad = sh.min_sad;
+                d->shifts[f].dx_q4 = sh.dx_q4;
+                d->shifts[f].dy_q4 = sh.dy_q4;
                 d->hud.last_dx = sh.dx;
                 d->hud.last_dy = sh.dy;
+                d->hud.done_frames = f + 1u;
             }
         }
     }
 
-    d->hud.phase = 4u;
+    d->hud.phase = RS_PHASE_STACKING_DNG;
+    u32 use_ghost = (do_align && n_valid > 1u && ((d->v3_flags & RS_V3_FLAG_GHOST_REJECT) != 0u)) ? 1u : 0u;
+
     struct rs_dng_params dp;
     rs_zero(&dp, (u32)sizeof(dp));
     dp.width       = ref_w;
@@ -547,81 +959,138 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     u32 hdr_len = 0u, pix_off = 0u;
     u32 rc = rs_dng_build_header(&dp, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off);
     if (rc == RS_OK && !d->cancel_req && !d->shutdown) {
-        char out_dir[96], fname[16], fpath[128];
+        char out_dir[96], fname[16], tname[16], fpath[128], tpath[128];
         rs_join_path(out_dir, 96u, dcim_root, RS_OUT_DIR_NAME);
-        (void)rs_sc(34 /* mkdirat */, -100, (i64)out_dir, 0755, 0, 0, 0);
+        (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)out_dir, 0755, 0, 0, 0);
+
+        /* Bug 4 Fix: Monotonic reboot-safe seq + atomic *.TMP -> fsync -> renameat! */
         d->out_seq++;
         u32 seq = d->out_seq % 10000u;
+        if (seq == 0u) seq = 1u;
         fname[0] = 'R'; fname[1] = 'A'; fname[2] = 'W'; fname[3] = 'N';
         rs_fmt_digits(fname + 4u, seq, 4u);
         fname[8] = '.'; fname[9] = 'D'; fname[10] = 'N'; fname[11] = 'G'; fname[12] = '\0';
+        rs_copy(tname, fname, 13u);
+        tname[9] = 'T'; tname[10] = 'M'; tname[11] = 'P';
         rs_join_path(fpath, 128u, out_dir, fname);
+        rs_join_path(tpath, 128u, out_dir, tname);
 
-        i64 ofd = rs_sc(56, -100, (i64)fpath, 0x241 /* WRONLY|CREAT|TRUNC */, 0644, 0, 0);
+        i64 ofd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)tpath, RS_O_WR_NEW, 0644, 0, 0);
         if (ofd < 0) {
             rc = RS_ERR_IO_FAIL;
         } else {
             int ok = rs_write_exact((int)ofd, (const void *)d->dng_hdr, hdr_len);
+            u16 g_bl = (u16)d->arw_infos[0].black_level;
             for (u32 y0 = 0u; y0 < ref_h && ok && !d->cancel_req && !d->shutdown; y0 += band_rows) {
-                u32 bh = (y0 + band_rows <= ref_h) ? band_rows : (ref_h - y0);
+                u32 bh  = (y0 + band_rows <= ref_h) ? band_rows : (ref_h - y0);
                 u32 bpx = bh * ref_w;
-                rs_zero(acc_band, bpx * 4u);
 
-                for (u32 f = 0u; f < n_valid && ok; f++) {
-                    i32 dx = d->shifts[f].dx & ~1;
-                    i32 dy = d->shifts[f].dy & ~1;
-                    u32 soff = d->arw_infos[f].strip_offset;
-                    for (u32 r = 0u; r < bh; r++) {
-                        u32 out_y = y0 + r;
-                        i32 sy = (i32)out_y + dy;
-                        if (sy < 0) sy = (i32)(out_y & 1u);
-                        else if (sy >= (i32)ref_h) sy = (i32)((ref_h - 2u) + (out_y & 1u));
-                        if (!rs_pread_exact(fds[f], row_tmp, row_bytes, (u64)soff + (u64)(u32)sy * row_bytes)) {
-                            ok = 0;
-                            break;
+                if (use_ghost) {
+                    /* Read frame 0 band in ONE pread64 -> initialize weighted accumulator */
+                    if (!rs_pread_band_shifted(fds[0], d->arw_infos[0].strip_offset, ref_w, ref_h, y0, bh, 0, ref_band)) {
+                        ok = 0; break;
+                    }
+                    rs_neon_ghost_init_band(acc_band, wacc_band, ref_band, bpx);
+                    for (u32 f = 1u; f < n_valid && ok; f++) {
+                        i32 dx = d->shifts[f].dx & ~1;
+                        i32 dy = d->shifts[f].dy & ~1;
+                        if (!rs_pread_band_shifted(fds[f], d->arw_infos[f].strip_offset, ref_w, ref_h, y0, bh, dy, cur_band)) {
+                            ok = 0; break;
                         }
-                        rs_neon_accum_row_shifted(acc_band + r * ref_w, row_tmp, ref_w, dx);
+                        if (dx == 0) {
+                            rs_neon_ghost_accum_u16(acc_band, wacc_band, ref_band, cur_band,
+                                                    bpx, g_bl, (u16)RS_GHOST_DEFAULT_THR, RS_GHOST_DEFAULT_SHIFT);
+                        } else {
+                            for (u32 r = 0u; r < bh; r++) {
+                                rs_neon_ghost_accum_row_shifted(acc_band + r * ref_w, wacc_band + r * ref_w,
+                                                                ref_band + r * ref_w, cur_band + r * ref_w,
+                                                                ref_w, dx, g_bl, (u16)RS_GHOST_DEFAULT_THR, RS_GHOST_DEFAULT_SHIFT);
+                            }
+                        }
+                    }
+                    if (ok) {
+                        rs_neon_ghost_finalize_u16(cur_band, acc_band, wacc_band, bpx);
+                        ok = rs_write_exact((int)ofd, cur_band, (u64)bpx * 2ULL);
+                    }
+                } else {
+                    rs_neon_zero(acc_band, bpx * 4u);
+                    for (u32 f = 0u; f < n_valid && ok; f++) {
+                        i32 dx = d->shifts[f].dx & ~1;
+                        i32 dy = d->shifts[f].dy & ~1;
+                        if (!rs_pread_band_shifted(fds[f], d->arw_infos[f].strip_offset, ref_w, ref_h, y0, bh, dy, cur_band)) {
+                            ok = 0; break;
+                        }
+                        if (dx == 0) {
+                            rs_neon_accum_u16_to_u32(acc_band, cur_band, bpx);
+                        } else {
+                            for (u32 r = 0u; r < bh; r++) {
+                                rs_neon_accum_row_shifted(acc_band + r * ref_w, cur_band + r * ref_w, ref_w, dx);
+                            }
+                        }
+                    }
+                    if (ok) {
+                        rs_neon_finalize_div_u32_to_u16(cur_band, acc_band, bpx, n_valid);
+                        ok = rs_write_exact((int)ofd, cur_band, (u64)bpx * 2ULL);
                     }
                 }
-                if (ok) {
-                    rs_neon_finalize_div_u32_to_u16(out_band, acc_band, bpx, n_valid);
-                    ok = rs_write_exact((int)ofd, out_band, (u64)bpx * 2ULL);
-                }
             }
+
             if (ok && !d->cancel_req && !d->shutdown) {
-                (void)rs_sc(82 /* fsync */, ofd, 0, 0, 0, 0, 0);
-                (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
-                rs_copy((void *)d->last_out_path, fpath, 128u);
-                d->last_out_bytes = hdr_len + ref_w * ref_h * 2u;
-                rc = RS_OK;
+                (void)rs_sc(RS_NR_FSYNC, ofd, 0, 0, 0, 0, 0);
+                (void)rs_sc(RS_NR_CLOSE, ofd, 0, 0, 0, 0, 0);
+                i64 rr = rs_sc(RS_NR_RENAMEAT, RS_AT_FDCWD, (i64)tpath, RS_AT_FDCWD, (i64)fpath, 0, 0);
+                if (rr == 0) {
+                    rs_fsync_dir(out_dir);
+                    rs_copy((void *)d->last_out_path, fpath, 128u);
+                    d->last_out_bytes = hdr_len + ref_w * ref_h * 2u;
+                    rc = RS_OK;
+                } else {
+                    (void)rs_sc(RS_NR_UNLINKAT, RS_AT_FDCWD, (i64)tpath, 0, 0, 0, 0);
+                    rc = RS_ERR_IO_FAIL;
+                }
             } else {
-                (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
-                (void)rs_sc(35 /* unlinkat */, -100, (i64)fpath, 0, 0, 0, 0);
+                (void)rs_sc(RS_NR_CLOSE, ofd, 0, 0, 0, 0, 0);
+                (void)rs_sc(RS_NR_UNLINKAT, RS_AT_FDCWD, (i64)tpath, 0, 0, 0, 0);
                 rc = (d->cancel_req || d->shutdown) ? RS_ERR_CANCELLED : RS_ERR_IO_FAIL;
             }
         }
     }
 
     rs_anon_munmap(d, scratch, scratch_sz);
-    for (u32 i = 0u; i < n_valid; i++) (void)rs_sc(57, fds[i], 0, 0, 0, 0, 0);
+    for (u32 i = 0u; i < n_valid; i++) (void)rs_sc(RS_NR_CLOSE, fds[i], 0, 0, 0, 0, 0);
     return rc;
 }
 
 /* Stream validated 14-bit uncompressed .ARW burst into DaVinci Resolve-native CinemaDNG 1.4 sequence:
- *   /mnt/sd0/DCIM/104CDNG/C0001/C0001_000001.DNG .. C0001_000024.DNG + C0001_CDNG.JSON
- * Uses bounded < 2 MB anonymous mmap band buffer unconditionally unmapped on return (mmap_live == 0). */
+ *   /DCIM/104CDNG/Cxxxx/Cxxxx_000001.DNG .. + Cxxxx_CDNG.JSON (all atomic *.TMP -> fsync -> renameat!)
+ *   - Bug 5 Fix: Lossless 14-bit NEON bit-packed DNG (-12.5% SD bandwidth!)
+ *   - Bug 6 Fix: Live PAL 25p vs NTSC 23.976p, Live Digital Slate 'SLAT' ReelName & JSON Roll/Scene/Take,
+ *                Sony SR2SubIFD WB (0x7313) via 256 KB header probe! */
 static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const char *dcim_root, u32 found) {
     if (!dcim_root || found == 0u) return RS_ERR_NO_FRAMES;
     if (found > RS_CDNG_MAX_FRAMES) found = RS_CDNG_MAX_FRAMES;
 
-    const u64 hdr_cap = 65536ULL;
+    const u64 hdr_cap = RS_ARW_HDR_PROBE_BYTES;
     u8 *hdr_buf = (u8 *)rs_anon_mmap(d, hdr_cap);
     if (!hdr_buf) return RS_ERR_MMAP_FAIL;
 
-    /* Create /DCIM/104CDNG/Cxxxx/ clip directory */
-    char cdng_root[96], clip_id[8], clip_dir[112], reel[16];
+    /* Read live PAL vs NTSC & Digital Slate 'SLAT' peer metadata */
+    u32 is_pal = rs_read_is_pal();
+    if (is_pal) d->v3_flags |= RS_V3_FLAG_PAL_25P_TC;
+    else d->v3_flags &= ~RS_V3_FLAG_PAL_25P_TC;
+    i32 fps_num  = is_pal ? RS_CDNG_FPS_NUM_25 : RS_CDNG_FPS_NUM_23976;
+    i32 fps_den  = is_pal ? RS_CDNG_FPS_DEN_25 : RS_CDNG_FPS_DEN_23976;
+    u32 timebase = is_pal ? RS_CDNG_TB_25      : RS_CDNG_TB_24;
+    u32 pack14   = ((d->v3_flags & RS_V3_FLAG_PACK14_CDNG) != 0u) ? 1u : 0u;
+
+    struct rs_slate_info slate;
+    rs_read_slate_peer(&slate);
+    if (slate.present) d->slate_sync_hits++;
+
+    /* Create /DCIM/104CDNG/Cxxxx/ clip directory using reboot-safe monotonic cdng_clip_seq */
+    char cdng_root[96], clip_id[8], clip_dir[112], reel[32];
     rs_join_path(cdng_root, 96u, dcim_root, RS_CDNG_DIR_NAME);
-    (void)rs_sc(34 /* mkdirat */, -100, (i64)cdng_root, 0755, 0, 0, 0);
+    (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)cdng_root, 0755, 0, 0, 0);
 
     d->cdng_clip_seq++;
     u32 cseq = d->cdng_clip_seq % 10000u;
@@ -630,52 +1099,57 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
     rs_fmt_digits(clip_id + 1u, cseq, 4u);
     clip_id[5] = '\0';
     rs_join_path(clip_dir, 112u, cdng_root, clip_id);
-    (void)rs_sc(34 /* mkdirat */, -100, (i64)clip_dir, 0755, 0, 0, 0);
+    (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)clip_dir, 0755, 0, 0, 0);
 
-    reel[0] = 'A'; reel[1] = '0'; reel[2] = '0'; reel[3] = '1'; reel[4] = '_';
-    rs_copy(reel + 5u, clip_id, 6u);
+    rs_format_cdng_reel_name(reel, clip_id, &slate);
 
     u8 *band_buf = (u8 *)0;
-    u64 band_cap = 0ULL;
+    u8 *pack_buf = (u8 *)0;
+    u64 band_mmap_sz = 0ULL;
     u32 ref_w = 0u, ref_h = 0u, ref_bl = RS_DEFAULT_BLACK_LEVEL, ref_wl = RS_DEFAULT_WHITE_LEVEL;
     u32 written = 0u;
     u32 rc = RS_OK;
     u8 start_bcd[8], end_bcd[8];
-    rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, start_bcd);
-    rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, end_bcd);
+    rs_smpte_frames_to_bcd(0u, timebase, 0u, start_bcd);
+    rs_smpte_frames_to_bcd(0u, timebase, 0u, end_bcd);
 
-    d->hud.phase = 5u; /* CinemaDNG streaming */
+    d->hud.phase = RS_PHASE_CINEMADNG;
     for (u32 i = 0u; i < found && !d->cancel_req && !d->shutdown; i++) {
-        i64 ifd = rs_sc(56, -100, (i64)d->scan_paths[i], 0 /* O_RDONLY */, 0, 0, 0);
+        i64 ifd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)d->scan_paths[i], RS_O_RDONLY, 0, 0, 0);
         if (ifd < 0) continue;
-        i64 fsz = rs_sc(62, ifd, 0, 2 /* SEEK_END */, 0, 0, 0);
-        if (fsz < 64) { (void)rs_sc(57, ifd, 0, 0, 0, 0, 0); continue; }
+        i64 fsz = rs_sc(RS_NR_LSEEK, ifd, 0, 2 /* SEEK_END */, 0, 0, 0);
+        if (fsz < 64) { (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0); continue; }
         u64 rd_n = ((u64)fsz < hdr_cap) ? (u64)fsz : hdr_cap;
-        i64 got = rs_sc(67, ifd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
-        if (got < 64) { (void)rs_sc(57, ifd, 0, 0, 0, 0, 0); continue; }
+        i64 got = rs_sc(RS_NR_PREAD64, ifd, (i64)hdr_buf, (i64)rd_n, 0, 0, 0);
+        if (got < 64) { (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0); continue; }
 
         struct rs_arw_info info;
         u32 prc = rs_arw_parse_header(hdr_buf, (u32)got, (u64)fsz, &info);
         if (prc != RS_OK) {
             if (prc == RS_ERR_UNSUP_COMP) d->comp_skipped++;
-            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
             continue;
         }
+        if (info.wb_from_sr2) d->sr2_wb_hits++;
+
         if (written == 0u) {
             ref_w = info.width;
             ref_h = info.height;
             ref_bl = info.black_level;
             ref_wl = info.white_level;
             u32 brows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
-            band_cap = (u64)ref_w * (u64)brows * 2ULL;
-            band_buf = (u8 *)rs_anon_mmap(d, band_cap);
+            u64 raw_b = ((u64)ref_w * (u64)brows * 2ULL + 63ULL) & ~63ULL;
+            u64 pk_b  = pack14 ? (((u64)rs_pack14_row_bytes(ref_w) * (u64)brows + 63ULL) & ~63ULL) : 0ULL;
+            band_mmap_sz = raw_b + pk_b;
+            band_buf = (u8 *)rs_anon_mmap(d, band_mmap_sz);
             if (!band_buf) {
-                (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+                (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
                 rc = RS_ERR_MMAP_FAIL;
                 break;
             }
+            pack_buf = pack14 ? (band_buf + raw_b) : (u8 *)0;
         } else if (info.width != ref_w || info.height != ref_h) {
-            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
             continue;
         }
 
@@ -686,35 +1160,39 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
         dp.black_level      = info.black_level;
         dp.white_level      = info.white_level;
         dp.is_cinemadng     = 1u;
+        dp.pack_14bit       = (u8)pack14;
         dp.baseline_exp_num = 0;
         dp.baseline_exp_den = 100;
-        dp.fps_num          = RS_CDNG_FPS_NUM_23976;
-        dp.fps_den          = RS_CDNG_FPS_DEN_23976;
+        dp.fps_num          = fps_num;
+        dp.fps_den          = fps_den;
         for (u32 k = 0u; k < 4u; k++) dp.cfa_pattern[k] = info.cfa_pattern[k];
         if (info.has_neutral) {
             for (u32 k = 0u; k < 6u; k++) dp.as_shot_neutral[k] = info.as_shot_neutral[k];
         }
-        rs_smpte_frames_to_bcd(written, RS_CDNG_TB_24, 0u, dp.timecode_bcd);
-        rs_copy(dp.reel_name, reel, 11u);
+        rs_smpte_frames_to_bcd(written, timebase, 0u, dp.timecode_bcd);
+        rs_copy(dp.reel_name, reel, rs_strlen(reel) + 1u);
 
         u32 hdr_len = 0u, pix_off = 0u;
         if (rs_cdng_build_header(&dp, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off) != RS_OK) {
-            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
             rc = RS_ERR_IO_FAIL;
             break;
         }
 
-        /* Filename: C0001_000001.DNG (1-based frame numbering standard in DaVinci Resolve!) */
-        char fname[24], fpath[128];
+        /* Atomic per-frame write: C0001_000001.TMP -> fsync -> close -> renameat -> C0001_000001.DNG */
+        char fname[24], tname[24], fpath[128], tpath[128];
         rs_copy(fname, clip_id, 5u);
         fname[5] = '_';
         rs_fmt_digits(fname + 6u, written + 1u, 6u);
         fname[12] = '.'; fname[13] = 'D'; fname[14] = 'N'; fname[15] = 'G'; fname[16] = '\0';
+        rs_copy(tname, fname, 17u);
+        tname[13] = 'T'; tname[14] = 'M'; tname[15] = 'P';
         rs_join_path(fpath, 128u, clip_dir, fname);
+        rs_join_path(tpath, 128u, clip_dir, tname);
 
-        i64 ofd = rs_sc(56, -100, (i64)fpath, 0x241, 0644, 0, 0);
+        i64 ofd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)tpath, RS_O_WR_NEW, 0644, 0, 0);
         if (ofd < 0) {
-            (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
             rc = RS_ERR_IO_FAIL;
             break;
         }
@@ -722,67 +1200,92 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
         int ok = rs_write_exact((int)ofd, (const void *)d->dng_hdr, hdr_len);
         u32 brows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
         u64 row_bytes = (u64)ref_w * 2ULL;
+        u32 pk_row_b  = pack14 ? rs_pack14_row_bytes(ref_w) : (ref_w * 2u);
         for (u32 y0 = 0u; y0 < ref_h && ok && !d->cancel_req && !d->shutdown; y0 += brows) {
             u32 bh = (y0 + brows <= ref_h) ? brows : (ref_h - y0);
             u64 bbytes = (u64)bh * row_bytes;
             if (!rs_pread_exact((int)ifd, band_buf, bbytes, (u64)info.strip_offset + (u64)y0 * row_bytes)) {
-                ok = 0;
-                break;
+                ok = 0; break;
             }
-            rs_neon_clamp14_copy_u16((u16 *)band_buf, (const u16 *)band_buf, bh * ref_w);
-            ok = rs_write_exact((int)ofd, band_buf, bbytes);
+            if (pack14 && pack_buf) {
+                if ((ref_w & 7u) == 0u) {
+                    rs_neon_pack14_u16(pack_buf, (const u16 *)band_buf, bh * ref_w);
+                } else {
+                    for (u32 r = 0u; r < bh; r++) {
+                        rs_neon_pack14_u16(pack_buf + (u64)r * (u64)pk_row_b,
+                                           (const u16 *)band_buf + (u64)r * (u64)ref_w, ref_w);
+                    }
+                }
+                ok = rs_write_exact((int)ofd, pack_buf, (u64)bh * (u64)pk_row_b);
+            } else {
+                rs_neon_clamp14_copy_u16((u16 *)band_buf, (const u16 *)band_buf, bh * ref_w);
+                ok = rs_write_exact((int)ofd, band_buf, bbytes);
+            }
         }
-        (void)rs_sc(57, ifd, 0, 0, 0, 0, 0);
+        (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
 
         if (ok && !d->cancel_req && !d->shutdown) {
-            (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
-            rs_copy(end_bcd, dp.timecode_bcd, 8u);
-            rs_copy((void *)d->last_out_path, fpath, 128u);
-            d->last_out_bytes = hdr_len + ref_w * ref_h * 2u;
-            written++;
-            d->cdng_frames_ok++;
-            d->hud.done_frames = written;
+            (void)rs_sc(RS_NR_FSYNC, ofd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ofd, 0, 0, 0, 0, 0);
+            i64 rr = rs_sc(RS_NR_RENAMEAT, RS_AT_FDCWD, (i64)tpath, RS_AT_FDCWD, (i64)fpath, 0, 0);
+            if (rr == 0) {
+                rs_copy(end_bcd, dp.timecode_bcd, 8u);
+                rs_copy((void *)d->last_out_path, fpath, 128u);
+                d->last_out_bytes = hdr_len + (pack14 ? rs_pack14_image_bytes(ref_w, ref_h) : (ref_w * ref_h * 2u));
+                written++;
+                d->cdng_frames_ok++;
+                if (pack14) d->pack14_frames++;
+                d->hud.done_frames = written;
+            } else {
+                (void)rs_sc(RS_NR_UNLINKAT, RS_AT_FDCWD, (i64)tpath, 0, 0, 0, 0);
+                rc = RS_ERR_IO_FAIL;
+                break;
+            }
         } else {
-            (void)rs_sc(57, ofd, 0, 0, 0, 0, 0);
-            (void)rs_sc(35 /* unlinkat */, -100, (i64)fpath, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_CLOSE, ofd, 0, 0, 0, 0, 0);
+            (void)rs_sc(RS_NR_UNLINKAT, RS_AT_FDCWD, (i64)tpath, 0, 0, 0, 0);
             rc = (d->cancel_req || d->shutdown) ? RS_ERR_CANCELLED : RS_ERR_IO_FAIL;
             break;
         }
     }
 
-    /* Emit C0001_CDNG.JSON sidecar inside /DCIM/104CDNG/C0001/ */
+    /* Atomic sidecar JSON emission: Cxxxx_CDNG.TMP -> fsync -> renameat -> Cxxxx_CDNG.JSON */
     if (written > 0u) {
         u32 jlen = rs_cdng_format_sidecar_json(
             (char *)d->cdng_json, RS_CDNG_SIDECAR_CAP,
             clip_id, reel, ref_w, ref_h, written,
-            RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
-            start_bcd, end_bcd, ref_bl, ref_wl);
+            fps_num, fps_den, start_bcd, end_bcd, ref_bl, ref_wl, pack14, &slate);
         if (jlen > 0u) {
-            char jname[24], jpath[128];
+            char jname[24], jtname[24], jpath[128], jtpath[128];
             rs_copy(jname, clip_id, 5u);
             rs_copy(jname + 5u, "_CDNG.JSON", 11u);
+            rs_copy(jtname, clip_id, 5u);
+            rs_copy(jtname + 5u, "_CDNG.TMP", 10u);
             rs_join_path(jpath, 128u, clip_dir, jname);
-            i64 jfd = rs_sc(56, -100, (i64)jpath, 0x241, 0644, 0, 0);
+            rs_join_path(jtpath, 128u, clip_dir, jtname);
+            i64 jfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)jtpath, RS_O_WR_NEW, 0644, 0, 0);
             if (jfd >= 0) {
-                (void)rs_write_exact((int)jfd, (const void *)d->cdng_json, jlen);
-                (void)rs_sc(82 /* fsync */, jfd, 0, 0, 0, 0, 0);
-                (void)rs_sc(57, jfd, 0, 0, 0, 0, 0);
+                int jok = rs_write_exact((int)jfd, (const void *)d->cdng_json, jlen);
+                if (jok) (void)rs_sc(RS_NR_FSYNC, jfd, 0, 0, 0, 0, 0);
+                (void)rs_sc(RS_NR_CLOSE, jfd, 0, 0, 0, 0, 0);
+                if (jok) (void)rs_sc(RS_NR_RENAMEAT, RS_AT_FDCWD, (i64)jtpath, RS_AT_FDCWD, (i64)jpath, 0, 0);
+                else (void)rs_sc(RS_NR_UNLINKAT, RS_AT_FDCWD, (i64)jtpath, 0, 0, 0, 0);
             }
         }
+        rs_fsync_dir(clip_dir);
     } else if (rc == RS_OK) {
         if (d->comp_skipped > 0u) rs_toast("CDNG: Use Uncompressed ARW", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         else rs_toast("CDNG: No Valid ARW Found", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
         rc = (d->comp_skipped > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
     }
 
-    /* Unconditionally unmap ALL anonymous mmap buffers -> mmap_live == 0 guaranteed! */
-    rs_anon_munmap(d, band_buf, band_cap);
+    rs_anon_munmap(d, band_buf, band_mmap_sz);
     rs_anon_munmap(d, hdr_buf, hdr_cap);
     return rc;
 }
 
 /* =========================================================================
- * Worker Job Runner with Menu-Safe Capture Guard (RAW NR & CinemaDNG Seq)
+ * Worker Job Runner with Menu-Safe Guard, Hi+ Burst & SD Flush Stability Barrier
  * ========================================================================= */
 static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     u32 n_frames = 4u;
@@ -796,7 +1299,7 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     rs_guard_init((struct rs_capture_guard *)&d->guard, n_frames);
     d->hud.active = 1u;
     d->hud.mode = mode;
-    d->hud.phase = 1u;
+    d->hud.phase = RS_PHASE_WAIT_MENU;
     d->hud.done_frames = 0u;
     d->hud.total_frames = n_frames;
     d->hud.last_err = RS_OK;
@@ -820,43 +1323,29 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
                      UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
         }
         d->hud.active = 0u;
-        d->hud.phase = 0u;
+        d->hud.phase = RS_PHASE_IDLE;
         return;
     }
 
-    /* Phase 2: Silent E-Shutter burst (auto-cancels cleanly if Menu opens mid-burst!) */
+    /* Phase 2: Silent E-Shutter Continuous Hi+ Burst (auto-cancels cleanly if Menu opens!) */
     rs_save_stock_hw(d);
     (void)rs_ipc_shutter_type(d, 2u /* Silent E-Shutter via PID 0x40CE */);
-    d->hud.phase = 2u;
-    rs_toast(is_cdng ? "CDNG 14b: Recording Sequence" : (do_align ? "RAW NR: Handheld 8f Burst" : "RAW NR: Silent Burst"),
+    d->hud.phase = RS_PHASE_CAPTURING;
+    rs_toast(is_cdng ? "CDNG 14b: Hi+ Burst Roll" : (do_align ? "RAW NR: Handheld 8f Burst" : "RAW NR: Silent Hi+ Burst"),
              UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
 
-    u32 cap_ok = 0u;
     int menu_cancelled = 0;
-    for (u32 f = 0u; f < n_frames; f++) {
-        u32 sid = rs_read_active_screen_id();
-        u32 chk = rs_guard_check_before_shot((struct rs_capture_guard *)&d->guard, sid,
-                                             (d->cancel_req || d->shutdown) ? 1u : 0u);
-        if (chk != RS_GUARD_READY) {
-            if (chk == RS_GUARD_ABORT_MENU) { menu_cancelled = 1; d->menu_aborts++; d->hud.last_err = RS_ERR_MENU_ABORT; }
-            break;
-        }
-        i32 tc = rs_read_temp_c();
-        d->hud.temp_c = tc;
-        if (tc >= RS_TEMP_ABORT_C) { d->hud.last_err = RS_ERR_THERMAL_ABORT; break; }
-        if (rs_ipc_capture_once(d)) cap_ok++;
-        d->hud.done_frames = f + 1u;
-        rs_sleep_ms(is_cdng ? 80u : 120u);
-    }
+    u32 cap_ok = rs_capture_burst_v3(d, n_frames, &menu_cancelled);
 
     /* Restore stock shutter immediately after burst finishes or aborts */
     rs_restore_stock_hw(d);
 
-    /* Phase 3: Stream-process newest uncompressed 14-bit .ARW files */
+    /* Phase 3: Reboot-safe sequence init + Async SD Flush Stability Barrier + NEON v3 Processing */
     if (!menu_cancelled && !d->cancel_req && !d->shutdown && d->hud.last_err == RS_OK && cap_ok > 0u) {
         const char *dcim = rs_find_dcim_root();
-        u32 found = rs_scan_latest_dcim_arws(d, dcim, n_frames);
-        if (found > 0u) {
+        rs_init_seq_from_sd(d, dcim);
+        u32 found = rs_wait_sd_burst_flush(d, dcim, cap_ok);
+        if (found > 0u && !d->cancel_req && !d->shutdown) {
             u32 rc = is_cdng
                    ? rs_stream_arws_to_cinemadng_seq(d, dcim, found)
                    : rs_stream_stack_arws_to_dng(d, dcim, found, do_align);
@@ -872,6 +1361,9 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
                 d->stacks_abort++;
                 d->hud.last_err = rc;
             }
+        } else if (d->cancel_req || d->shutdown) {
+            d->stacks_abort++;
+            d->hud.last_err = RS_ERR_CANCELLED;
         } else {
             d->stacks_abort++;
             d->hud.last_err = RS_ERR_NO_FRAMES;
@@ -887,7 +1379,7 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     }
 
     d->hud.active = 0u;
-    d->hud.phase = 0u;
+    d->hud.phase = RS_PHASE_IDLE;
 }
 
 __attribute__((noinline))
@@ -980,18 +1472,18 @@ static u32 rs_seed_labels(volatile struct rs_data *d) {
         ids[i] = (u32)id;
     }
 
-    i64 fd = rs_sc(56, -100, (i64)s_pm, 2 /* O_RDWR */, 0, 0, 0);
+    i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)s_pm, RS_O_RDWR, 0, 0, 0);
     if (fd < 0) return 5u;
     u32 rc = 1u;
     for (u32 i = 0u; i < RS_NLABELS; i++) {
         volatile u32 v = ids[i];
-        if (rs_sc(68 /* pwrite64 */, fd, (i64)&v, 4, (i64)(H.base + RS_LABELS[i].va_a), 0, 0) != 4 ||
-            rs_sc(68 /* pwrite64 */, fd, (i64)&v, 4, (i64)(H.base + RS_LABELS[i].va_b), 0, 0) != 4) {
+        if (rs_sc(RS_NR_PWRITE64, fd, (i64)&v, 4, (i64)(H.base + RS_LABELS[i].va_a), 0, 0) != 4 ||
+            rs_sc(RS_NR_PWRITE64, fd, (i64)&v, 4, (i64)(H.base + RS_LABELS[i].va_b), 0, 0) != 4) {
             rc = 5u;
             break;
         }
     }
-    (void)rs_sc(57, fd, 0, 0, 0, 0, 0);
+    (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
     if (rc == 1u) d->label_id = ids[0];
     return rc;
 }
@@ -1000,8 +1492,9 @@ static void rs_ensure_labels(volatile struct rs_data *d) {
     if (!__atomic_load_n(&d->inited, __ATOMIC_ACQUIRE)) {
         u32 z = 0u;
         if (__atomic_compare_exchange_n(&d->inited, &z, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            d->last = 0u;
-            d->staged = 0u;
+            d->last     = 0u;
+            d->staged   = 0u;
+            d->v3_flags = RS_V3_FLAGS_DEFAULT;
         }
     }
     if (__atomic_load_n(&d->label, __ATOMIC_ACQUIRE) != 0u) return;
@@ -1076,29 +1569,29 @@ u32 rawnr_commit(u32 alias) {
     return 1u; /* Sony Ver. 2.01 commit convention: non-zero = accepted */
 }
 
-/* 0-Cave Peer OffBitmap HUD Hook (hdr.e_hook @ +0x34, 6-arg peer ABI) */
+/* Bug 2 Fix: 0-Cave Peer OffBitmap HUD Hook (hdr.e_hook @ +0x34, 6-arg peer ABI)
+ * Strictly safe-zone y = 54..66 (0 px on y < 48 & y >= 432!) + BOTH fmt==1 (RGBA4444)
+ * and fmt==2 (ABGR8888) via Porter-Duff UNDER compositing! */
 __attribute__((noinline))
 u32 rawnr_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
-    (void)fmt; (void)sm;
+    (void)sm;
     volatile struct rs_data *d = DATA();
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
     if (!d->hud.active) return 0u;
     if (!dst_virt) return 1u; /* Lock-free active probe */
-    if (bmp_w < 160u || bmp_h < 64u) return 0u;
-    u16 *fb = (u16 *)dst_virt;
-    u32 x0 = 16u, y0 = 32u, pw = 120u, ph = 10u;
-    u16 col = (d->hud.phase == 1u) ? 0xFFC4u
-            : ((d->hud.phase == 5u) ? 0xFF45u /* CinemaDNG crimson-amber */
-            : ((d->hud.phase == 4u) ? 0xF3ECu : 0xF3BCu));
-    u32 fill = (d->hud.total_frames > 0u) ? ((d->hud.done_frames * pw) / d->hud.total_frames) : pw;
-    if (d->hud.phase == 1u) fill = pw / 4u;
-    if (fill > pw) fill = pw;
-    for (u32 dy = 0u; dy < ph && (y0 + dy) < bmp_h; dy++) {
-        u16 *row = fb + (y0 + dy) * rowpx + x0;
-        for (u32 dx = 0u; dx < pw && (x0 + dx) < bmp_w; dx++) {
-            row[dx] = (dx < fill) ? col : 0xA222u;
-        }
-    }
-    d->hud_renders++;
-    return 1u;
+
+    struct rs_hud_snap snap;
+    snap.active       = d->hud.active;
+    snap.mode         = d->hud.mode;
+    snap.phase        = d->hud.phase;
+    snap.done_frames  = d->hud.done_frames;
+    snap.total_frames = d->hud.total_frames;
+    snap.temp_c       = d->hud.temp_c;
+    snap.last_dx      = d->hud.last_dx;
+    snap.last_dy      = d->hud.last_dy;
+    snap.last_err     = d->hud.last_err;
+
+    u32 ok = rs_render_hud_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap);
+    if (ok) d->hud_renders++;
+    return ok;
 }

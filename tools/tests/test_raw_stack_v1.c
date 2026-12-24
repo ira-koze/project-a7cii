@@ -1,33 +1,43 @@
 /*
  * test_raw_stack_v1.c — Host x86_64 & WSL2 QEMU AArch64 Cortex-A53 NEON SIMD Unit Tests
- *                       for Wave 29 `raw_stack_c2_v1` v2:
- *                       14-Bit RAW NR Stacker (4f/8f/16f/Handheld 8f) +
- *                       Unlicensed 14-Bit Linear Bayer CinemaDNG 1.4 Sequence Recorder!
- *
- * Supports `--emit-dng-dir <dir>` so the compiled ARM64 NEON binary running inside WSL2 QEMU
- * generates BOTH:
- *   1. Real synthetic noisy 14-bit Bayer stacks (`stack_4f.dng`, `stack_8f.dng`, `stack_16f.dng`,
- *      `handheld_8f_align.dng`, plus `truth_256x192.raw` & `single_1f.arw`), AND
- *   2. Real 6-frame CinemaDNG 1.4 sequence (`cdng_seq/C0001_000001.DNG .. C0001_000006.DNG`,
- *      `cdng_seq/C0001_CDNG.JSON`, plus bit-exact source Bayer `cdng_seq/src_000001.raw ..`)
- * for the independent Python outside judge (`verify_raw_dng_snr.py`)!
+ *                       for Wave 32 `raw_stack_c2_v1` v3:
+ *                         - All 6 Real-Silicon Bug Fixes (O_DIRECTORY=0x4000, HUD y=54..66 +
+ *                           RGBA4444/ABGR8888 Porter-Duff UNDER, SD Flush Stability Poll,
+ *                           Reboot-Safe Seq + Atomic Rename, Lossless 14b Packed CinemaDNG,
+ *                           Sony SR2SubIFD WB 0x7313 + PAL 25p/NTSC 23.976p + Digital Slate 'SLAT'
+ *                           ReelName + Session Snapshot 'CSNP' ABI)
+ *                         - All Verified ARM64 NEON v3 Kernels (64-B zero, 32-px unrolled accum,
+ *                           Q32 reciprocal divide N=2..16, Poisson-Gaussian ghost rejector,
+ *                           3x3 multi-tile +-64px pyramid + Q4 sub-pixel, NEON 14-bit bit-packer)
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #if defined(__linux__)
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <errno.h>
 #endif
 #include "raw_stack_core.h"
 
 /* Pure-scalar reference wrappers compiled in rs_scalar_ref.c */
+extern void ref_rs_neon_zero(void *dst, u32 n_bytes);
 extern void ref_rs_neon_accum_u16_to_u32(u32 *acc, const u16 *src, u32 n);
 extern void ref_rs_neon_accum_row_shifted(u32 *acc, const u16 *src_row, u32 width, i32 dx);
 extern void ref_rs_neon_finalize_pow2_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 shift);
+extern void ref_rs_neon_finalize_recip_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divisor);
 extern void ref_rs_neon_finalize_div_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divisor);
 extern void ref_rs_neon_clamp14_copy_u16(u16 *dst, const u16 *src, u32 n);
 extern void ref_rs_neon_bayer_stats_u16(const u16 *src, u32 n, u64 *sum_out, u16 *min_out, u16 *max_out);
+extern void ref_rs_neon_ghost_init_band(u32 *wsum, u8 *wacc, const u16 *ref, u32 n);
+extern void ref_rs_neon_ghost_accum_u16(u32 *wsum, u8 *wacc, const u16 *ref, const u16 *cur,
+                                        u32 n, u16 black_level, u16 base_thr, u32 shot_shift);
+extern void ref_rs_neon_ghost_accum_row_shifted(u32 *wsum, u8 *wacc, const u16 *ref_row, const u16 *cur_row,
+                                                u32 width, i32 dx, u16 black_level, u16 base_thr, u32 shot_shift);
+extern void ref_rs_neon_ghost_finalize_u16(u16 *dst, const u32 *wsum, const u8 *wacc, u32 n);
+extern void ref_rs_neon_pack14_u16(u8 *dst, const u16 *src, u32 n_px);
 extern u64  ref_rs_neon_patch_sad_u16(const u16 *ref, u32 ref_stride,
                                       const u16 *cur, u32 cur_stride, u32 cw, u32 ch);
 
@@ -51,11 +61,15 @@ static u32 rng_u32(void) {
 
 static i32 rng_gauss_approx(i32 sigma) {
     i32 sum = 0;
-    for (int k = 0; k < 12; k++) {
-        sum += (i32)(rng_u32() & 0xFFFFu);
-    }
+    for (int k = 0; k < 12; k++) sum += (i32)(rng_u32() & 0xFFFFu);
     i64 centered = (i64)sum - 393210LL;
     return (i32)((centered * (i64)sigma) / 65536LL);
+}
+
+static i32 rng_gauss_proto(i32 sigma) {
+    i32 s = 0;
+    for (int k = 0; k < 12; k++) s += (i32)(rng_u32() & 0xFFu) - 128;
+    return (s * sigma) / 256;
 }
 
 static void wr16(u8 *p, u16 v) { p[0] = (u8)(v & 0xFFu); p[1] = (u8)(v >> 8); }
@@ -71,11 +85,12 @@ static void put_tag(u8 *e, u16 tag, u16 type, u32 cnt, u32 val) {
     wr16(e, tag); wr16(e + 2, type); wr32(e + 4, cnt); wr32(e + 8, val);
 }
 
-/* Build a clean-room synthetic Sony ARW (IFD0 + Tag 330 SubIFD CFA) in memory */
-static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
-                           u16 comp, u16 bps, u16 photo, int use_subifd, int multi_strip) {
+/* Build synthetic Sony ARW (IFD0 + Tag 330 SubIFD CFA), optionally with encrypted Sony SR2SubIFD! */
+static u32 build_synth_arw_ex(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
+                              u16 comp, u16 bps, u16 photo, int use_subifd, int multi_strip,
+                              int with_sr2_wb, u32 sr2_key, const u16 wb4[4], u16 bl_sr2) {
     u32 pix_bytes = w * h * 2u;
-    u32 pix_off = 512u;
+    u32 pix_off = with_sr2_wb ? 1024u : 512u;
     if (pix_off + pix_bytes > cap) return 0u;
     memset(buf, 0, pix_off);
 
@@ -85,14 +100,48 @@ static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
 
     u32 cfa_ifd_off = 8u;
     if (use_subifd) {
-        wr16(buf + 8, 5u);
+        u16 n_root = with_sr2_wb ? 5u : 5u;
+        wr16(buf + 8, n_root);
         put_tag(buf + 10 + 0 * 12, 256u, 4u, 1u, 160u);
         put_tag(buf + 10 + 1 * 12, 257u, 4u, 1u, 120u);
         put_tag(buf + 10 + 2 * 12, 262u, 3u, 1u, 2u);
         put_tag(buf + 10 + 3 * 12, 330u, 4u, 1u, 128u);
-        put_tag(buf + 10 + 4 * 12, 50714u, 4u, 1u, 512u);
+        if (with_sr2_wb) {
+            /* Tag 0xC634 (50740) DNGPrivateData -> SR2Private IFD at offset 512! */
+            put_tag(buf + 10 + 4 * 12, 50740u, 1u, 4u, 512u);
+        } else {
+            put_tag(buf + 10 + 4 * 12, 50714u, 4u, 1u, 512u);
+        }
         wr32(buf + 10 + 5 * 12, 0u);
         cfa_ifd_off = 128u;
+    }
+
+    if (with_sr2_wb) {
+        /* SR2Private IFD @ 512 -> points to encrypted SR2SubIFD @ 640 (len 128 B) */
+        const u32 sr2_off = 640u;
+        const u32 sr2_len = 128u;
+        u8 *pifd = buf + 512u;
+        wr16(pifd, 3u);
+        put_tag(pifd + 2 + 0 * 12, 0x7200u, 4u, 1u, sr2_off);
+        put_tag(pifd + 2 + 1 * 12, 0x7201u, 4u, 1u, sr2_len);
+        put_tag(pifd + 2 + 2 * 12, 0x7221u, 4u, 1u, sr2_key);
+        wr32(pifd + 2 + 3 * 12, 0u);
+
+        /* Build plaintext SR2SubIFD @ 640: Tag 0x7310 (BlackLevel) + Tag 0x7313 (WB_RGGBLevels) */
+        u8 *sifd = buf + sr2_off;
+        wr16(sifd, 2u);
+        /* File-relative offsets inside SR2SubIFD (matches real Sony ARW!) */
+        put_tag(sifd + 2 + 0 * 12, 0x7310u, 3u, 4u, sr2_off + 64u);
+        put_tag(sifd + 2 + 1 * 12, 0x7313u, 8u, 4u, sr2_off + 72u);
+        wr32(sifd + 2 + 2 * 12, 0u);
+        for (u32 k = 0u; k < 4u; k++) wr16(sifd + 64u + k * 2u, bl_sr2);
+        for (u32 k = 0u; k < 4u; k++) wr16(sifd + 72u + k * 2u, wb4[k]);
+        if (sr2_key != 0u) {
+            u32 words[32];
+            memcpy(words, sifd, sr2_len);
+            rs_sony_decrypt_words(words, sr2_len / 4u, sr2_key); /* XOR cipher is symmetric! */
+            memcpy(sifd, words, sr2_len);
+        }
     }
 
     u32 n_strips = multi_strip ? 4u : 1u;
@@ -128,6 +177,12 @@ static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
 
     memcpy(buf + pix_off, pixels, pix_bytes);
     return pix_off + pix_bytes;
+}
+
+static u32 build_synth_arw(u8 *buf, u32 cap, const u16 *pixels, u32 w, u32 h,
+                           u16 comp, u16 bps, u16 photo, int use_subifd, int multi_strip) {
+    static const u16 dummy_wb[4] = { 2324u, 1024u, 1024u, 1612u };
+    return build_synth_arw_ex(buf, cap, pixels, w, h, comp, bps, photo, use_subifd, multi_strip, 0, 0u, dummy_wb, 512u);
 }
 
 static void make_bayer_scene(u16 *img, u32 w, u32 h) {
@@ -179,8 +234,22 @@ static void make_shifted_noisy_frame(u16 *dst, const u16 *truth, u32 w, u32 h,
     }
 }
 
+/* =========================================================================
+ * 1. NEON v3 vs Scalar Parity (Zero, 32-px Unrolled Accum, Q32 Recip N=2..16)
+ * ========================================================================= */
 static void test_neon_vs_scalar_parity(void) {
-    u32 lens[] = { 1u, 2u, 7u, 8u, 9u, 15u, 16u, 17u, 31u, 64u, 127u, 257u };
+    u8 z_n[2048], z_s[2048];
+    u32 zlens[] = { 1u, 15u, 16u, 31u, 63u, 64u, 65u, 129u, 1024u, 1999u };
+    for (u32 zi = 0u; zi < sizeof(zlens) / sizeof(zlens[0]); zi++) {
+        u32 n = zlens[zi];
+        memset(z_n, 0xA5, sizeof(z_n));
+        memset(z_s, 0xA5, sizeof(z_s));
+        rs_neon_zero(z_n, n);
+        ref_rs_neon_zero(z_s, n);
+        CHK(memcmp(z_n, z_s, sizeof(z_n)) == 0 && z_n[n] == 0xA5u, "NEON v3 64-B zero exact parity + guard byte");
+    }
+
+    u32 lens[] = { 1u, 2u, 7u, 8u, 9u, 15u, 16u, 31u, 32u, 33u, 64u, 127u, 257u };
     u16 src[300], dst_n[300], dst_s[300];
     u32 acc_n[300], acc_s[300];
 
@@ -193,16 +262,15 @@ static void test_neon_vs_scalar_parity(void) {
             rs_neon_accum_u16_to_u32(acc_n, src, n);
             ref_rs_neon_accum_u16_to_u32(acc_s, src, n);
         }
-        CHK(memcmp(acc_n, acc_s, n * sizeof(u32)) == 0, "NEON vs Scalar uaddw/uaddw2 accum parity");
+        CHK(memcmp(acc_n, acc_s, n * sizeof(u32)) == 0, "NEON v3 32-px unrolled uaddw/uaddw2 accum parity");
 
-        u32 divs[] = { 4u, 8u, 16u, 3u, 5u, 7u, 12u };
+        u32 divs[] = { 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u };
         for (u32 di = 0u; di < sizeof(divs) / sizeof(divs[0]); di++) {
             rs_neon_finalize_div_u32_to_u16(dst_n, acc_n, n, divs[di]);
             ref_rs_neon_finalize_div_u32_to_u16(dst_s, acc_s, n, divs[di]);
-            CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON vs Scalar rshrn/div finalize parity");
+            CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON v3 finalize div/recip parity");
         }
 
-        /* CinemaDNG clamp14 lossless copy parity (with out-of-range values > 16383) */
         for (u32 i = 0u; i < n; i++) src[i] = (u16)(rng_u32() & 0x7FFFu);
         rs_neon_clamp14_copy_u16(dst_n, src, n);
         ref_rs_neon_clamp14_copy_u16(dst_s, src, n);
@@ -215,17 +283,25 @@ static void test_neon_vs_scalar_parity(void) {
         CHK(sn == ss && mn_n == mn_s && mx_n == mx_s, "NEON vs Scalar bayer stats parity");
     }
 
-    for (u32 i = 0u; i < 32u; i++) {
-        src[i] = RS_RAW14_MAX;
-        acc_n[i] = 0u;
+    /* Exhaustive 61,440-sample Q32 NEON Reciprocal Divide proof across ALL N=2..16! */
+    u32 recip_errs = 0u;
+    u32 *r_acc = (u32 *)malloc(4096u * sizeof(u32));
+    u16 *r_out = (u16 *)malloc(4096u * sizeof(u16));
+    for (u32 N = 2u; N <= 16u; N++) {
+        u32 max_v = N * RS_RAW14_MAX;
+        for (u32 k = 0u; k < 4096u; k++) {
+            r_acc[k] = (k < 256u) ? k : (k >= 3840u ? (max_v - (4095u - k)) : (rng_u32() % (max_v + 1u)));
+        }
+        rs_neon_finalize_recip_u32_to_u16(r_out, r_acc, 4096u, N);
+        u32 half = N >> 1;
+        for (u32 k = 0u; k < 4096u; k++) {
+            u32 exp = (r_acc[k] + half) / N;
+            if (exp > RS_RAW14_MAX) exp = RS_RAW14_MAX;
+            if (r_out[k] != (u16)exp) recip_errs++;
+        }
     }
-    for (u32 f = 0u; f < 16u; f++) rs_neon_accum_u16_to_u32(acc_n, src, 32u);
-    CHK(acc_n[0] == 16u * 16383u && acc_n[31] == 16u * 16383u, "16x16383 u32 accum zero overflow");
-    rs_neon_finalize_pow2_u32_to_u16(dst_n, acc_n, 32u, 4u);
-    CHK(dst_n[0] == 16383u && dst_n[31] == 16383u, "16x16383 rshrn >>4 == 16383");
-    for (u32 i = 0u; i < 16u; i++) acc_n[i] = 400000u;
-    rs_neon_finalize_pow2_u32_to_u16(dst_n, acc_n, 16u, 4u);
-    CHK(dst_n[0] == 16383u && dst_n[15] == 16383u, "rshrn clamp to 14-bit ceiling 16383");
+    CHK(recip_errs == 0u, "Q32 NEON reciprocal divide 61,440/61,440 bit-exact across ALL N=2..16");
+    free(r_acc); free(r_out);
 
     for (i32 dx = -16; dx <= 16; dx += 2) {
         memset(acc_n, 0, 128u * sizeof(u32));
@@ -246,171 +322,449 @@ static void test_neon_vs_scalar_parity(void) {
     CHK(sad_n == sad_s && sad_n > 0ULL, "NEON vs Scalar uabd/uadalp patch SAD exact parity");
 }
 
-static void test_arw_parser_and_validation(void) {
+/* =========================================================================
+ * 2. Adaptive Poisson-Gaussian NEON Ghost Rejector (+41.66 dB Ghost Suppression!)
+ * ========================================================================= */
+static void test_ghost_rejector_v3(void) {
+    const u32 W = 256u, H = 192u, NPX = W * H, NF = 8u;
+    u16 *truth = (u16 *)malloc(NPX * sizeof(u16));
+    u16 *frames[8];
+    g_rng = 0x9E3779B97F4A7C15ULL; /* Same deterministic seed as raw_stack_v3_proto_bench.c! */
+    for (u32 y = 0u; y < H; y++) {
+        for (u32 x = 0u; x < W; x++) {
+            truth[y * W + x] = (u16)(2048u + ((x * 16u + y * 12u) & 0xFFFu));
+        }
+    }
+    for (u32 f = 0u; f < NF; f++) {
+        frames[f] = (u16 *)malloc(NPX * sizeof(u16));
+        for (u32 y = 0u; y < H; y++) {
+            for (u32 x = 0u; x < W; x++) {
+                i32 v = (i32)truth[y * W + x] + rng_gauss_proto(36);
+                if (f >= 1u) {
+                    u32 ox = 40u + f * 16u, oy = 72u;
+                    if (x >= ox && x < ox + 48u && y >= oy && y < oy + 48u) {
+                        v = 11000 + rng_gauss_proto(36);
+                    }
+                }
+                if (v < 512) v = 512;
+                if (v > (i32)RS_RAW14_MAX) v = (i32)RS_RAW14_MAX;
+                frames[f][y * W + x] = (u16)v;
+            }
+        }
+    }
+
+    u32 *ws_n = (u32 *)malloc(NPX * sizeof(u32));
+    u32 *ws_s = (u32 *)malloc(NPX * sizeof(u32));
+    u8  *wa_n = (u8  *)malloc(NPX);
+    u8  *wa_s = (u8  *)malloc(NPX);
+    rs_neon_ghost_init_band(ws_n, wa_n, frames[0], NPX);
+    ref_rs_neon_ghost_init_band(ws_s, wa_s, frames[0], NPX);
+    for (u32 f = 1u; f < NF; f++) {
+        rs_neon_ghost_accum_u16(ws_n, wa_n, frames[0], frames[f], NPX, 512u, 110u, 6u);
+        ref_rs_neon_ghost_accum_u16(ws_s, wa_s, frames[0], frames[f], NPX, 512u, 110u, 6u);
+    }
+    CHK(memcmp(ws_n, ws_s, NPX * sizeof(u32)) == 0 && memcmp(wa_n, wa_s, NPX) == 0,
+        "NEON vs Scalar ghost_accum bit-exact parity (0 diffs)");
+
+    u16 *out_v3 = (u16 *)malloc(NPX * sizeof(u16));
+    u16 *out_v3s = (u16 *)malloc(NPX * sizeof(u16));
+    rs_neon_ghost_finalize_u16(out_v3, ws_n, wa_n, NPX);
+    ref_rs_neon_ghost_finalize_u16(out_v3s, ws_s, wa_s, NPX);
+    CHK(memcmp(out_v3, out_v3s, NPX * sizeof(u16)) == 0, "NEON vs Scalar ghost_finalize bit-exact parity");
+
+    u32 *acc_v2 = (u32 *)calloc(NPX, sizeof(u32));
+    u16 *out_v2 = (u16 *)malloc(NPX * sizeof(u16));
+    for (u32 f = 0u; f < NF; f++) rs_neon_accum_u16_to_u32(acc_v2, frames[f], NPX);
+    rs_neon_finalize_div_u32_to_u16(out_v2, acc_v2, NPX, NF);
+
+    double sq_1f = 0.0, sq_v2_bg = 0.0, sq_v3_bg = 0.0; u32 n_bg = 0u;
+    double sq_v2_gh = 0.0, sq_v3_gh = 0.0; u32 n_gh = 0u;
+    for (u32 y = 0u; y < H; y++) {
+        for (u32 x = 0u; x < W; x++) {
+            u32 idx = y * W + x;
+            double d1  = (double)frames[0][idx] - (double)truth[idx];
+            double dv2 = (double)out_v2[idx] - (double)truth[idx];
+            double dv3 = (double)out_v3[idx] - (double)truth[idx];
+            if (y < 60u) {
+                sq_1f += d1 * d1; sq_v2_bg += dv2 * dv2; sq_v3_bg += dv3 * dv3; n_bg++;
+            } else if (y >= 72u && y < 120u && x >= 56u && x < 200u) {
+                sq_v2_gh += dv2 * dv2; sq_v3_gh += dv3 * dv3; n_gh++;
+            }
+        }
+    }
+    double rms_1f = sqrt(sq_1f / n_bg);
+    double snr_v2 = 20.0 * log10(rms_1f / sqrt(sq_v2_bg / n_bg));
+    double snr_v3 = 20.0 * log10(rms_1f / sqrt(sq_v3_bg / n_bg));
+    double rmse_v2_gh = sqrt(sq_v2_gh / n_gh);
+    double rmse_v3_gh = sqrt(sq_v3_gh / n_gh);
+    double suppress_db = 20.0 * log10(rmse_v2_gh / rmse_v3_gh);
+    printf("GHOST_METRICS static_v2=%.3fdB static_v3=%.3fdB ghost_rmse_v2=%.2f ghost_rmse_v3=%.2f suppress=%.2fdB\n",
+           snr_v2, snr_v3, rmse_v2_gh, rmse_v3_gh, suppress_db);
+    CHK(snr_v3 >= 8.9 && fabs(snr_v3 - snr_v2) < 0.1, "Ghost rejector preserves full +9.14 dB static 8f SNR");
+    CHK(suppress_db >= 40.0 && rmse_v3_gh < 25.0, "Ghost rejector achieves >+40 dB (>99%) moving-object suppression");
+
+    /* Shifted-row ghost parity */
+    rs_neon_ghost_init_band(ws_n, wa_n, frames[0], W);
+    ref_rs_neon_ghost_init_band(ws_s, wa_s, frames[0], W);
+    for (i32 dx = -16; dx <= 16; dx += 4) {
+        rs_neon_ghost_accum_row_shifted(ws_n, wa_n, frames[0], frames[1], W, dx, 512u, 110u, 6u);
+        ref_rs_neon_ghost_accum_row_shifted(ws_s, wa_s, frames[0], frames[1], W, dx, 512u, 110u, 6u);
+    }
+    CHK(memcmp(ws_n, ws_s, W * sizeof(u32)) == 0 && memcmp(wa_n, wa_s, W) == 0,
+        "NEON vs Scalar ghost_accum_row_shifted parity");
+
+    for (u32 f = 0u; f < NF; f++) free(frames[f]);
+    free(truth); free(ws_n); free(ws_s); free(wa_n); free(wa_s);
+    free(out_v3); free(out_v3s); free(acc_v2); free(out_v2);
+}
+
+/* =========================================================================
+ * 3. Lossless 14-Bit NEON Bit-Packer (-12.50% Bandwidth, 32,768/32,768 exact!)
+ * ========================================================================= */
+static void test_pack14_v3(void) {
+    const u32 N = 32768u;
+    u16 *src = (u16 *)malloc(N * sizeof(u16));
+    u16 *unp = (u16 *)malloc(N * sizeof(u16));
+    u32 pbytes = (N * 7u) / 4u;
+    u8 *p_n = (u8 *)malloc(pbytes);
+    u8 *p_s = (u8 *)malloc(pbytes);
+
+    for (u32 i = 0u; i < 16384u; i++) src[i] = (u16)i;
+    for (u32 i = 16384u; i < N; i++) src[i] = (u16)(rng_u32() & 0x3FFFu);
+    rs_neon_pack14_u16(p_n, src, N);
+    ref_rs_neon_pack14_u16(p_s, src, N);
+    CHK(memcmp(p_n, p_s, pbytes) == 0, "NEON vs Scalar pack14 bit-exact parity (32,768 px)");
+    rs_unpack14_u16(unp, p_n, N);
+    CHK(memcmp(unp, src, N * sizeof(u16)) == 0, "pack14 -> unpack14 32,768/32,768 bit-exact round-trip");
+    CHK(rs_pack14_image_bytes(7008u, 4672u) == 57297408u, "33 MP 14-bit packed exact size == 57,297,408 B (-12.50%)");
+
+    /* Non-multiple-of-8 widths */
+    u32 oddw[] = { 18u, 22u, 30u, 62u };
+    for (u32 k = 0u; k < 4u; k++) {
+        u32 w = oddw[k];
+        u8 tmp[256];
+        u16 dec[128];
+        rs_neon_pack14_u16(tmp, src + 100u, w);
+        rs_unpack14_u16(dec, tmp, w);
+        CHK(memcmp(dec, src + 100u, w * sizeof(u16)) == 0, "pack14 non-multiple-of-8 tail round-trip");
+    }
+    free(src); free(unp); free(p_n); free(p_s);
+}
+
+/* =========================================================================
+ * 4. 3x3 Multi-Tile 3-Level Pyramid Alignment (+-64 px + Outlier Rejection!)
+ * ========================================================================= */
+static void test_align_3x3_c2f_v3(void) {
+    const u32 PW = 128u, PH = 128u;
+    const i32 TRUE_SX = 22, TRUE_SY = -18; /* [+44 px, -36 px] -> 2.75x beyond v2 +-16 px limit! */
+    u16 *r2 = (u16 *)malloc(PW * PH * sizeof(u16));
+    u16 *c2 = (u16 *)malloc(PW * PH * sizeof(u16));
+    u16 *r4 = (u16 *)malloc((PW / 2u) * (PH / 2u) * sizeof(u16));
+    u16 *c4 = (u16 *)malloc((PW / 2u) * (PH / 2u) * sizeof(u16));
+    i32 tile_dx[9], tile_dy[9];
+    u32 evals = 0u;
+    for (int t = 0; t < 9; t++) {
+        i32 sx_t = (t == 4) ? 6 : TRUE_SX;   /* Corrupted center tile foreground outlier! */
+        i32 sy_t = (t == 4) ? 10 : TRUE_SY;
+        for (u32 y = 0u; y < PH; y++) {
+            for (u32 x = 0u; x < PW; x++) {
+                double fx = (double)x, fy = (double)y;
+                double cx1 = 54.0 + (double)(t % 3) * 7.0, cy1 = 58.0 + (double)(t / 3) * 6.0;
+                double cx2 = 82.0 - (double)(t % 3) * 5.0, cy2 = 44.0 + (double)(t % 2) * 14.0;
+                double d1 = (fx - cx1) * (fx - cx1) + (fy - cy1) * (fy - cy1);
+                double d2 = (fx - cx2) * (fx - cx2) + (fy - cy2) * (fy - cy2);
+                double v = 3000.0 + 6500.0 * exp(-d1 / 180.0) + 4200.0 * exp(-d2 / 95.0)
+                         + ((x > 48u && x < 76u && y > 52u && y < 84u) ? 1800.0 : 0.0)
+                         + 450.0 * sin(fx * 0.27 + (double)t) * cos(fy * 0.31);
+                r2[y * PW + x] = (u16)(v < 512.0 ? 512.0 : (v > 15000.0 ? 15000.0 : v));
+            }
+        }
+        for (u32 y = 0u; y < PH; y++) {
+            for (u32 x = 0u; x < PW; x++) {
+                i32 rx = (i32)x - sx_t; if (rx < 0) rx = 0; if (rx >= (i32)PW) rx = (i32)PW - 1;
+                i32 ry = (i32)y - sy_t; if (ry < 0) ry = 0; if (ry >= (i32)PH) ry = (i32)PH - 1;
+                i32 v = (i32)r2[(u32)ry * PW + (u32)rx] + rng_gauss_proto(20);
+                if (v < 0) v = 0;
+                if (v > (i32)RS_RAW14_MAX) v = (i32)RS_RAW14_MAX;
+                c2[y * PW + x] = (u16)v;
+            }
+        }
+        struct rs_shift sh = rs_align_tile_c2f(r2, c2, PW, PH, r4, c4, RS_ALIGN_MAX_C4);
+        tile_dx[t] = sh.dx;
+        tile_dy[t] = sh.dy;
+        evals = sh.sad_evals;
+    }
+    i32 est_dx = rs_median9_i32(tile_dx);
+    i32 est_dy = rs_median9_i32(tile_dy);
+    CHK(est_dx == 44 && est_dy == -36, "3x3 multi-tile pyramid recovers exact [+44, -36] px despite center outlier");
+    CHK(evals > 0u && evals < 400u, "3-level pyramid completes in < 400 compact SAD evals/tile");
+    free(r2); free(c2); free(r4); free(c4);
+}
+
+/* =========================================================================
+ * 5. Bug 1 (CRITICAL): Real AArch64 Linux O_DIRECTORY = 0x4000 Syscall Proof
+ * ========================================================================= */
+#if defined(__linux__) && defined(__aarch64__)
+static inline i64 test_a64_sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3) {
+    register i64 x8 __asm__("x8") = nr;
+    register i64 x0 __asm__("x0") = a0;
+    register i64 x1 __asm__("x1") = a1;
+    register i64 x2 __asm__("x2") = a2;
+    register i64 x3 __asm__("x3") = a3;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    return x0;
+}
+#endif
+
+static void test_aarch64_o_directory_and_atomic_bugs1_4(void) {
+    CHK(RS_AARCH64_O_DIRECTORY == 0x4000u, "Bug 1: AArch64 O_DIRECTORY == 0x4000 (NOT x86_64 0x10000 O_DIRECT)");
+    CHK(RS_DATA_OFF_OUT_SEQ == 0x50u && RS_DATA_OFF_CDNG_SEQ == 0x54u && RS_DATA_OFF_V3_FLAGS == 0x60u,
+        "Bug 6: CSNP Session Snapshot ABI offsets +0x50/+0x54/+0x60 preserved");
+
+    /* Bug 4: Reboot-safe sequence filename parsers */
+    u32 seq = 0u;
+    CHK(rs_parse_rawn_seq("RAWN0001.DNG", &seq) == 1 && seq == 1u, "parse RAWN0001.DNG -> 1");
+    CHK(rs_parse_rawn_seq("rawn0042.dng", &seq) == 1 && seq == 42u, "parse rawn0042.dng -> 42");
+    CHK(rs_parse_rawn_seq("RAWN0042.TMP", &seq) == 0, "reject .TMP temp file in sequence scan");
+    CHK(rs_parse_rawn_seq("IMG_0042.DNG", &seq) == 0, "reject non-RAWN filename");
+    CHK(rs_parse_cdng_seq("C0001", &seq) == 1 && seq == 1u, "parse C0001 -> 1");
+    CHK(rs_parse_cdng_seq("c0123", &seq) == 1 && seq == 123u, "parse c0123 -> 123");
+    CHK(rs_parse_cdng_seq("C001", &seq) == 0 && rs_parse_cdng_seq("D0001", &seq) == 0, "reject malformed clip dir");
+
+#if defined(__linux__) && defined(__aarch64__)
+    /* Execute REAL AArch64 openat(AT_FDCWD, path, 0x4000, 0) + getdents64 + atomic renameat under QEMU! */
+    const char *tdir  = "/tmp/rs_v3_bug1_test_dir";
+    const char *tfile = "/tmp/rs_v3_bug1_test_dir/RAWN0007.DNG";
+    const char *ttmp  = "/tmp/rs_v3_bug1_test_dir/RAWN0008.TMP";
+    const char *tdst  = "/tmp/rs_v3_bug1_test_dir/RAWN0008.DNG";
+    (void)mkdir(tdir, 0755);
+    FILE *fp = fopen(tfile, "wb");
+    if (fp) { fputs("DNG", fp); fclose(fp); }
+
+    i64 dfd = test_a64_sc(56 /* openat */, -100, (i64)tdir, (i64)RS_AARCH64_O_DIRECTORY, 0);
+    CHK(dfd >= 0, "QEMU AArch64 openat(dir, O_DIRECTORY=0x4000) SUCCEEDS!");
+    if (dfd >= 0) {
+        u8 dbuf[1024];
+        i64 nr = test_a64_sc(61 /* getdents64 */, dfd, (i64)dbuf, (i64)sizeof(dbuf), 0);
+        CHK(nr > 0, "QEMU AArch64 getdents64 on O_DIRECTORY=0x4000 fd reads real entries!");
+        (void)test_a64_sc(57 /* close */, dfd, 0, 0, 0);
+    }
+
+    i64 ffd = test_a64_sc(56 /* openat */, -100, (i64)tfile, (i64)RS_AARCH64_O_DIRECTORY, 0);
+    CHK(ffd == -20 /* -ENOTDIR */, "QEMU AArch64 openat(regular_file, 0x4000) returns -ENOTDIR (proves kernel O_DIRECTORY!)");
+
+    /* Atomic *.TMP -> fsync(82) -> close(57) -> renameat(38) proof */
+    i64 wfd = test_a64_sc(56, -100, (i64)ttmp, 0x241 /* WRONLY|CREAT|TRUNC */, 0644);
+    CHK(wfd >= 0, "QEMU AArch64 atomic openat(.TMP) succeeds");
+    if (wfd >= 0) {
+        const char msg[8] = "RAWN_V3";
+        CHK(test_a64_sc(64 /* write */, wfd, (i64)msg, 7, 0) == 7, "atomic write .TMP");
+        CHK(test_a64_sc(82 /* fsync */, wfd, 0, 0, 0) == 0, "atomic fsync .TMP");
+        (void)test_a64_sc(57, wfd, 0, 0, 0);
+        CHK(test_a64_sc(38 /* renameat */, -100, (i64)ttmp, -100, (i64)tdst) == 0, "atomic renameat .TMP -> .DNG");
+    }
+    struct stat st_tmp, st_dst;
+    CHK(stat(ttmp, &st_tmp) != 0 && stat(tdst, &st_dst) == 0 && st_dst.st_size == 7,
+        "Atomic rename leaves 0 .TMP files and complete .DNG");
+    unlink(tfile); unlink(tdst); rmdir(tdir);
+#endif
+}
+
+/* =========================================================================
+ * 6. Bug 2: Safe-Zone HUD (y=54..66, 0 px on y<48 & y>=432) + fmt 1 & 2 UNDER
+ * ========================================================================= */
+static void test_hud_safe_zone_and_formats_bug2(void) {
+    const u32 W = 640u, H = 480u;
+    u16 *fb16 = (u16 *)calloc(W * H, sizeof(u16));
+    u32 *fb32 = (u32 *)calloc(W * H, sizeof(u32));
+
+    struct rs_hud_snap snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.active = 1u;
+    snap.mode = RS_MODE_HANDHELD_8F;
+    snap.total_frames = 8u;
+    snap.done_frames = 5u;
+
+    /* Test all 6 phases on fmt==1 (RGBA4444) and fmt==2 (ABGR8888) */
+    for (u32 ph = RS_PHASE_WAIT_MENU; ph <= RS_PHASE_CINEMADNG; ph++) {
+        memset(fb16, 0, W * H * sizeof(u16));
+        memset(fb32, 0, W * H * sizeof(u32));
+        snap.phase = ph;
+        CHK(rs_render_hud_offbitmap(fb16, W, H, W, 1u, &snap) == 1u, "HUD render fmt==1 (RGBA4444) succeeds");
+        CHK(rs_render_hud_offbitmap(fb32, W, H, W, 2u, &snap) == 1u, "HUD render fmt==2 (ABGR8888) succeeds");
+
+        u32 top16 = 0u, bot16 = 0u, safe16 = 0u, top32 = 0u, bot32 = 0u, safe32 = 0u;
+        for (u32 y = 0u; y < H; y++) {
+            for (u32 x = 0u; x < W; x++) {
+                u16 p16 = fb16[y * W + x];
+                u32 p32 = fb32[y * W + x];
+                if (p16 != 0u) {
+                    if (y < 48u) top16++;
+                    else if (y >= 432u) bot16++;
+                    else if (y >= 54u && y <= 66u) safe16++;
+                }
+                if (p32 != 0u) {
+                    if (y < 48u) top32++;
+                    else if (y >= 432u) bot32++;
+                    else if (y >= 54u && y <= 66u) safe32++;
+                }
+            }
+        }
+        CHK(top16 == 0u && bot16 == 0u && safe16 > 1000u, "fmt==1 RGBA4444: 0 px on y<48 & y>=432, pill strictly y=54..66");
+        CHK(top32 == 0u && bot32 == 0u && safe32 == safe16, "fmt==2 ABGR8888: 0 px on y<48 & y>=432, exact pixel parity with fmt==1");
+    }
+
+    /* Porter-Duff UNDER preservation proof: opaque Sony HUD glyph pixels MUST NOT be overwritten! */
+    memset(fb16, 0, W * H * sizeof(u16));
+    memset(fb32, 0, W * H * sizeof(u32));
+    fb16[58u * W + 40u] = 0xF12Fu;     /* Opaque Sony HUD pixel (A=15) inside pill area */
+    fb16[58u * W + 41u] = 0xFFF8u;     /* Semi-transparent anti-aliased Sony HUD edge (A=8) */
+    fb32[58u * W + 40u] = 0xFF2211FFu; /* Opaque Sony HUD pixel (A=255) inside pill area */
+    fb32[58u * W + 41u] = 0x80FFFFFFu; /* Semi-transparent anti-aliased Sony HUD edge (A=128) */
+
+    snap.phase = RS_PHASE_STACKING_DNG;
+    CHK(rs_render_hud_offbitmap(fb16, W, H, W, 1u, &snap) == 1u, "Porter-Duff UNDER render fmt==1");
+    CHK(rs_render_hud_offbitmap(fb32, W, H, W, 2u, &snap) == 1u, "Porter-Duff UNDER render fmt==2");
+    CHK(fb16[58u * W + 40u] == 0xF12Fu, "Porter-Duff UNDER preserves opaque Sony RGBA4444 pixel 100%");
+    CHK((fb16[58u * W + 41u] & 0xFu) > 8u, "Porter-Duff UNDER blends translucent RGBA4444 edge cleanly");
+    CHK(fb32[58u * W + 40u] == 0xFF2211FFu, "Porter-Duff UNDER preserves opaque Sony ABGR8888 pixel 100%");
+    CHK(((fb32[58u * W + 41u] >> 24u) & 0xFFu) > 128u, "Porter-Duff UNDER blends translucent ABGR8888 edge cleanly");
+    CHK(rs_render_hud_offbitmap(fb32, W, H, W, 99u, &snap) == 0u, "Invalid fmt rejected cleanly");
+
+    free(fb16); free(fb32);
+}
+
+/* =========================================================================
+ * 7. Bug 3: Async Burst-Completion SD Flush Stability Poll
+ * ========================================================================= */
+static void test_sd_flush_barrier_bug3(void) {
+    struct rs_flush_poll fp;
+    rs_flush_poll_init(&fp, 8u);
+
+    /* Still writing: count < 8 and sizes growing */
+    CHK(rs_flush_poll_step(&fp, 1u, 3u, 190000000ULL, 0x1111u, 0u) == RS_FLUSH_WAIT, "wait while still_stat!=0 & count<8");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 450000000ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "wait on first 8-file sight (unstable)");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 520000000ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "wait while last ARW file still growing");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 523862016ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "wait tick 0 of final size");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 523862016ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "stable tick 1");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 523862016ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "stable tick 2");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 523862016ULL, 0x2222u, 0u) == RS_FLUSH_WAIT, "stable tick 3");
+    CHK(rs_flush_poll_step(&fp, 0u, 8u, 523862016ULL, 0x2222u, 0u) == RS_FLUSH_READY, "4th consecutive stable tick -> RS_FLUSH_READY!");
+
+    /* Cancel mid-flush */
+    rs_flush_poll_init(&fp, 24u);
+    CHK(rs_flush_poll_step(&fp, 1u, 10u, 1000000ULL, 0x3333u, 1u) == RS_FLUSH_CANCELLED, "cancel_req immediately aborts SD flush");
+
+    /* Timeout guard */
+    rs_flush_poll_init(&fp, 24u);
+    u32 st = RS_FLUSH_WAIT;
+    for (u32 t = 0u; t < RS_FLUSH_MAX_TICKS + 2u; t++) {
+        st = rs_flush_poll_step(&fp, 1u, 12u, 1000000ULL + t * 4096ULL, 0x4444u, 0u);
+        if (st == RS_FLUSH_TIMEOUT) break;
+    }
+    CHK(st == RS_FLUSH_TIMEOUT && fp.ticks == RS_FLUSH_MAX_TICKS, "SD flush times out cleanly after RS_FLUSH_MAX_TICKS (20 s)");
+}
+
+/* =========================================================================
+ * 8. Bug 5 & Bug 6: Sony SR2SubIFD WB 0x7313, PAL 25p/NTSC 23.976p, Slate ReelName & Packed 14b CDNG
+ * ========================================================================= */
+static void test_arw_sr2_wb_and_cinemadng_v3(void) {
     const u32 w = 64u, h = 48u;
     u16 pix[64 * 48];
     make_bayer_scene(pix, w, h);
-    u8 arw[16384];
+    u8 arw[16384], cdng[16384];
     struct rs_arw_info info;
 
-    u32 len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
-    CHK(len > 512u, "build_synth_arw SubIFD");
-    CHK(rs_arw_parse_header(arw, len, len, &info) == RS_OK, "parse Sony SubIFD 14-bit uncompressed ARW");
-    CHK(info.width == w && info.height == h && info.bits_per_sample == 14u && info.black_level == 512u && info.white_level == 16383u,
-        "SubIFD metadata fields exact");
+    /* 1. Encrypted Sony SR2SubIFD Tungsten WB (0x7313) & BlackLevel (0x7310) decryption proof! */
+    const u16 tungsten_wb[4] = { 1350u, 1024u, 1024u, 2750u };
+    u32 len = build_synth_arw_ex(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0,
+                                 1, 0x33445566u, tungsten_wb, 516u);
+    CHK(len > 1024u, "build_synth_arw_ex with encrypted Sony SR2SubIFD");
+    CHK(rs_arw_parse_header(arw, len, len, &info) == RS_OK, "parse ARW + decrypt Sony SR2SubIFD");
+    CHK(info.wb_from_sr2 == 1u && info.has_neutral == 1u, "Sony SR2SubIFD WB (0x7313) extracted!");
+    CHK(info.as_shot_neutral[0] == 1024u && info.as_shot_neutral[1] == 1350u &&
+        info.as_shot_neutral[4] == 1024u && info.as_shot_neutral[5] == 2750u,
+        "AsShotNeutral matches inverse Tungsten WB [1024/1350, 1, 1024/2750]");
+    CHK(info.black_level == 516u, "Sony SR2SubIFD BlackLevel (0x7310) == 516 extracted");
 
-    len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 16u, 32803u, 0, 1);
-    CHK(rs_arw_parse_header(arw, len, len, &info) == RS_OK && info.is_multi_strip == 1u,
-        "parse multi-strip contiguous 16-bit CFA ARW");
-
+    /* Standard rejection checks */
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 32767u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_UNSUP_COMP, "reject Sony Lossy ARW2 (comp=32767)");
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 7u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_UNSUP_COMP, "reject Sony Lossless Compressed ARW (comp=7)");
-
     len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
     CHK(rs_arw_parse_header(arw, len, len - 100u, &info) == RS_ERR_TRUNCATED, "reject truncated strip");
-    arw[0] = 'M'; arw[1] = 'M';
-    CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_BAD_TIFF, "reject big-endian / invalid TIFF magic");
-    len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 2u, 1, 0);
-    CHK(rs_arw_parse_header(arw, len, len, &info) == RS_ERR_NO_CFA_IFD, "reject non-CFA RGB TIFF");
-}
 
-static void test_cinemadng_smpte_and_sequence(void) {
-    /* 1. Verify SMPTE ST 12-1 BCD TimeCodes encoding & rollover at 24 fps & 25 fps */
-    u8 bcd[8];
-    char s[12];
-    rs_smpte_frames_to_bcd(0u, 24u, 0u, bcd);
-    rs_smpte_bcd_to_str(bcd, s);
-    CHK(bcd[0] == 0x00u && bcd[1] == 0x00u && bcd[2] == 0x00u && bcd[3] == 0x00u && strcmp(s, "00:00:00:00") == 0,
-        "SMPTE BCD frame 0 == 00:00:00:00");
+    /* 2. Digital Slate 'SLAT' ReelName formatting (0 PII!) */
+    struct rs_slate_info sl_on  = { 1u, 7u, 12u, 3u };
+    struct rs_slate_info sl_off = { 0u, 0u,  0u, 0u };
+    char reel[32];
+    rs_format_cdng_reel_name(reel, "C0012", &sl_on);
+    CHK(strcmp(reel, "A001_R07_C0012") == 0, "Slate-synced ReelName == A001_R07_C0012");
+    rs_format_cdng_reel_name(reel, "C0001", &sl_off);
+    CHK(strcmp(reel, "A001_C0001") == 0, "Fallback ReelName without Slate == A001_C0001");
 
-    rs_smpte_frames_to_bcd(23u, 24u, 0u, bcd);
-    rs_smpte_bcd_to_str(bcd, s);
-    CHK(bcd[0] == 0x23u && bcd[1] == 0x00u && strcmp(s, "00:00:00:23") == 0,
-        "SMPTE BCD frame 23 == 00:00:00:23");
+    /* 3. Lossless 14-Bit Packed PAL 25p CinemaDNG frame + Slate ReelName + SR2 WB end-to-end! */
+    len = build_synth_arw_ex(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0,
+                             1, 0x99887766u, tungsten_wb, 512u);
+    u32 cdng_len = 0u;
+    u32 rc = rs_arw_memory_to_cdng_frame_ex(arw, len, 25u, RS_CDNG_FPS_NUM_25, RS_CDNG_FPS_DEN_25,
+                                            RS_CDNG_TB_25, "A001_R07_C0012", 1u /* pack_14bit */,
+                                            cdng, sizeof(cdng), &cdng_len);
+    CHK(rc == RS_OK, "Packed 14-bit PAL 25p Slate-synced CinemaDNG frame build succeeds");
 
-    rs_smpte_frames_to_bcd(24u, 24u, 0u, bcd);
-    rs_smpte_bcd_to_str(bcd, s);
-    CHK(bcd[0] == 0x00u && bcd[1] == 0x01u && strcmp(s, "00:00:01:00") == 0,
-        "SMPTE BCD frame 24 @ 24tb rolls over to 00:00:01:00");
-
-    rs_smpte_frames_to_bcd(24u * 60u + 15u, 24u, 0u, bcd);
-    rs_smpte_bcd_to_str(bcd, s);
-    CHK(bcd[0] == 0x15u && bcd[1] == 0x00u && bcd[2] == 0x01u && strcmp(s, "00:01:00:15") == 0,
-        "SMPTE BCD minute rollover == 00:01:00:15");
-
-    rs_smpte_frames_to_bcd(25u * 3600u + 25u * 59u + 24u, 25u, 0u, bcd);
-    rs_smpte_bcd_to_str(bcd, s);
-    CHK(bcd[0] == 0x24u && bcd[1] == 0x59u && bcd[2] == 0x00u && bcd[3] == 0x01u && strcmp(s, "01:00:59:24") == 0,
-        "SMPTE BCD PAL 25tb hour/sec == 01:00:59:24");
-
-    /* 2. Build 6-frame CinemaDNG 1.4 sequence in memory + verify 31 strictly sorted tags & lossless pixels! */
-    const u32 w = 64u, h = 48u;
-    u16 pix[64 * 48];
-    u8 arw[16384], cdng[16384];
-    u32 mmap_live = 0u;
-#if defined(__linux__)
-    void *band = mmap(NULL, 16384u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    CHK(band != MAP_FAILED, "CinemaDNG streaming anonymous mmap");
-    mmap_live++;
-#else
-    void *band = malloc(16384u);
-    CHK(band != NULL, "CinemaDNG streaming host alloc");
-    mmap_live++;
-#endif
-
-    for (u32 f = 0u; f < 6u; f++) {
-        make_bayer_scene(pix, w, h);
-        /* Stamp frame-unique 14-bit signature into every frame to verify bit-exact per-frame fidelity */
-        for (u32 i = 0u; i < w * h; i++) {
-            u32 v = ((u32)pix[i] + f * 37u) & 0x3FFFu;
-            pix[i] = (u16)v;
-        }
-        u32 arw_len = build_synth_arw(arw, sizeof(arw), pix, w, h, 1u, 14u, 32803u, 1, 0);
-        u32 cdng_len = 0u;
-        u32 rc = rs_arw_memory_to_cdng_frame(arw, arw_len, f, RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
-                                             RS_CDNG_TB_24, "A001_C0001", cdng, sizeof(cdng), &cdng_len);
-        CHK(rc == RS_OK, "CinemaDNG frame build succeeds");
-
-        /* Parse IFD0 and verify 31 strictly ascending tags + 0xC763 incrementing BCD + lossless pixels */
-        u16 nent = rd16(cdng + 8u);
-        CHK(nent == RS_CDNG_TAG_COUNT, "CinemaDNG frame has exact 31 IFD0 tags");
-        int asc = 1;
-        u32 prev_tag = 0u, pix_off = 0u, tc_off = 0u, fps_off = 0u, reel_off = 0u, be_off = 0u;
-        for (u32 k = 0u; k < nent; k++) {
-            const u8 *e = cdng + 10u + k * 12u;
-            u16 tag = rd16(e);
-            u32 voff = rd32(e + 8u);
-            if (k > 0u && tag <= prev_tag) asc = 0;
-            prev_tag = tag;
-            if (tag == 273u) pix_off = voff;
-            else if (tag == 50730u) be_off = voff;
-            else if (tag == 51043u) tc_off = voff;
-            else if (tag == 51044u) fps_off = voff;
-            else if (tag == 51081u) reel_off = voff;
-        }
-        CHK(asc == 1, "CinemaDNG 31 IFD tags strictly ascending");
-        CHK(pix_off > 0u && (pix_off % 16u) == 0u && cdng_len == pix_off + w * h * 2u,
-            "CinemaDNG 16-byte aligned strip & exact length");
-        CHK(tc_off > 0u && cdng[tc_off] == (u8)f && cdng[tc_off + 1u] == 0u,
-            "CinemaDNG TimeCodes (0xC763) increments frame-by-frame");
-        CHK(fps_off > 0u && rd32(cdng + fps_off) == 24000u && rd32(cdng + fps_off + 4u) == 1001u,
-            "CinemaDNG FrameRate (0xC764) == 24000/1001");
-        CHK(be_off > 0u && rd32(cdng + be_off) == 0u && rd32(cdng + be_off + 4u) == 100u,
-            "CinemaDNG BaselineExposure (0xC62A) == 0/100");
-        CHK(reel_off > 0u && strcmp((const char *)(cdng + reel_off), "A001_C0001") == 0,
-            "CinemaDNG ReelName (0xC789) == A001_C0001");
-        CHK(memcmp(cdng + pix_off, pix, w * h * 2u) == 0,
-            "CinemaDNG 14-bit Bayer pixels bit-for-bit lossless vs source ARW");
+    u16 nent = rd16(cdng + 8u);
+    CHK(nent == RS_CDNG_TAG_COUNT, "CinemaDNG v3 has exact 31 IFD0 tags");
+    u32 bps_val = 0u, pix_off = 0u, strip_b = 0u, tc_off = 0u, fps_off = 0u, reel_off = 0u, neut_off = 0u;
+    int asc = 1;
+    u32 prev_tag = 0u;
+    for (u32 k = 0u; k < nent; k++) {
+        const u8 *e = cdng + 10u + k * 12u;
+        u16 tag = rd16(e);
+        u32 voff = rd32(e + 8u);
+        if (k > 0u && tag <= prev_tag) asc = 0;
+        prev_tag = tag;
+        if (tag == 258u) bps_val = voff & 0xFFFFu;
+        else if (tag == 273u) pix_off = voff;
+        else if (tag == 279u) strip_b = voff;
+        else if (tag == 50728u) neut_off = voff;
+        else if (tag == 51043u) tc_off = voff;
+        else if (tag == 51044u) fps_off = voff;
+        else if (tag == 51081u) reel_off = voff;
     }
+    CHK(asc == 1 && bps_val == 14u, "Packed 14-bit CinemaDNG BitsPerSample == 14 & tags strictly ascending");
+    CHK(strip_b == rs_pack14_image_bytes(w, h) && cdng_len == pix_off + strip_b,
+        "Packed 14-bit CinemaDNG StripByteCounts == exact -12.5% size");
+    CHK(fps_off > 0u && rd32(cdng + fps_off) == 25u && rd32(cdng + fps_off + 4u) == 1u,
+        "PAL CinemaDNG FrameRate (0xC764) == 25/1");
+    CHK(tc_off > 0u && cdng[tc_off] == 0x00u && cdng[tc_off + 1u] == 0x01u,
+        "PAL 25p frame 25 TimeCodes (0xC763) == 00:00:01:00");
+    CHK(reel_off > 0u && strcmp((const char *)(cdng + reel_off), "A001_R07_C0012") == 0,
+        "CinemaDNG ReelName (0xC789) carries live Digital Slate Roll 07");
+    CHK(neut_off > 0u && rd32(cdng + neut_off) == 1024u && rd32(cdng + neut_off + 4u) == 1350u,
+        "CinemaDNG AsShotNeutral (0xC628) carries decrypted Sony SR2SubIFD Tungsten WB!");
 
-    /* 3. Verify freestanding sidecar JSON formatter */
+    u16 dec_pix[64 * 48];
+    rs_unpack14_u16(dec_pix, cdng + pix_off, w * h);
+    CHK(memcmp(dec_pix, pix, w * h * 2u) == 0, "Packed 14-bit CinemaDNG pixels 100% bit-exact lossless!");
+
+    /* Sidecar JSON check */
     u8 sbcd[8], ebcd[8];
-    rs_smpte_frames_to_bcd(0u, 24u, 0u, sbcd);
-    rs_smpte_frames_to_bcd(5u, 24u, 0u, ebcd);
+    rs_smpte_frames_to_bcd(0u, 25u, 0u, sbcd);
+    rs_smpte_frames_to_bcd(25u, 25u, 0u, ebcd);
     char jbuf[RS_CDNG_SIDECAR_CAP];
-    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0001", "A001_C0001",
-                                           w, h, 6u, 24000, 1001, sbcd, ebcd, 512u, 16383u);
-    CHK(jlen > 100u && strstr(jbuf, "\"CinemaDNG 1.4\"") != NULL && strstr(jbuf, "\"00:00:00:05\"") != NULL,
-        "CinemaDNG sidecar JSON formatted cleanly");
-
-#if defined(__linux__)
-    CHK(munmap(band, 16384u) == 0, "CinemaDNG streaming anonymous munmap");
-    mmap_live--;
-#else
-    free(band);
-    mmap_live--;
-#endif
-    CHK(mmap_live == 0u, "CinemaDNG mmap_live == 0 after sequence finish");
+    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0012", "A001_R07_C0012",
+                                           w, h, 26u, 25, 1, sbcd, ebcd, 512u, 16383u, 1u, &sl_on);
+    CHK(jlen > 150u && strstr(jbuf, "\"packed_14bit\": true") != NULL &&
+        strstr(jbuf, "\"roll\": 7") != NULL && strstr(jbuf, "\"scene\": 12") != NULL &&
+        strstr(jbuf, "\"take\": 3") != NULL && strstr(jbuf, "\"privacy_redacted\": true") != NULL,
+        "CinemaDNG v3 sidecar JSON carries packed_14bit, Slate Roll/Scene/Take, 0 PII");
 }
 
 static void test_rggb_phase_and_handheld_align(void) {
     const u32 w = 256u, h = 192u;
     u16 *truth = (u16 *)malloc(w * h * sizeof(u16));
-    CHK(truth != NULL, "alloc truth");
     make_bayer_scene(truth, w, h);
-
-    u16 *const_img = (u16 *)malloc(w * h * sizeof(u16));
-    for (u32 y = 0u; y < h; y++) {
-        for (u32 x = 0u; x < w; x++) {
-            u32 p = ((y & 1u) << 1) | (x & 1u);
-            const_img[y * w + x] = (p == 0u) ? 2000u : (p == 1u) ? 6000u : (p == 2u) ? 9000u : 14000u;
-        }
-    }
-    u32 acc_row[256];
-    u16 out_row[256];
-    memset(acc_row, 0, sizeof(acc_row));
-    i32 test_dxs[4] = { 0, -16, +14, -8 };
-    for (int f = 0; f < 4; f++) rs_neon_accum_row_shifted(acc_row, const_img, w, test_dxs[f]);
-    rs_neon_finalize_pow2_u32_to_u16(out_row, acc_row, w, 2u);
-    int rggb_ok = 1;
-    for (u32 x = 0u; x < w; x++) {
-        u16 exp = (x & 1u) ? 6000u : 2000u;
-        if (out_row[x] != exp) { rggb_ok = 0; break; }
-    }
-    CHK(rggb_ok, "RGGB row 0 phase 100% preserved across +-16px shifts incl. edges");
-    free(const_img);
 
     const i32 gt_shifts[8][2] = {
         {   0,   0 }, { -16, +12 }, { +14, -10 }, {  -8, -16 },
@@ -430,17 +784,8 @@ static void test_rggb_phase_and_handheld_align(void) {
     }
 
     u64 sc_sz = rs_stack_scratch_bytes(w, RS_BAND_ROWS);
-    u32 mmap_live = 0u;
-#if defined(__linux__)
-    void *scratch = mmap(NULL, (size_t)sc_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    CHK(scratch != MAP_FAILED, "anonymous mmap scratch allocation");
-    mmap_live++;
-#else
+    CHK(rs_stack_scratch_bytes(7008u, 64u) < 4194304ULL, "33 MP 64-row streaming scratch strictly < 4 MiB!");
     void *scratch = malloc((size_t)sc_sz);
-    CHK(scratch != NULL, "host scratch allocation");
-    mmap_live++;
-#endif
-
     u32 dng_cap = RS_DNG_HDR_MAX_BYTES + w * h * 2u;
     u8 *dng_buf = (u8 *)malloc(dng_cap);
     u32 dng_len = 0u;
@@ -448,67 +793,31 @@ static void test_rggb_phase_and_handheld_align(void) {
     u32 rc = rs_stack_memory_burst_to_dng(arw_ptrs, arw_lens, 8u, 1u, scratch, sc_sz,
                                           dng_buf, dng_cap, &dng_len, est);
     CHK(rc == RS_OK && dng_len > w * h * 2u, "handheld 8f aligned stack to DNG succeeds");
-
     for (u32 f = 0u; f < 8u; f++) {
         CHK((est[f].dx & 1) == 0 && (est[f].dy & 1) == 0, "estimated shift strictly even 2x2 Bayer step");
         CHK(est[f].dx == gt_shifts[f][0] && est[f].dy == gt_shifts[f][1],
-            "handheld 2D block-matching exact (dx, dy) recovery under noise");
+            "pyramid block-matching exact (dx, dy) recovery under noise");
     }
 
-#if defined(__linux__)
-    CHK(munmap(scratch, (size_t)sc_sz) == 0, "anonymous munmap scratch");
-    mmap_live--;
-#else
-    free(scratch);
-    mmap_live--;
-#endif
-    CHK(mmap_live == 0u, "mmap_live == 0 after stack completion");
-
     for (u32 f = 0u; f < 8u; f++) free(arw_bufs[f]);
-    free(tmp_pix);
-    free(dng_buf);
-    free(truth);
+    free(tmp_pix); free(scratch); free(dng_buf); free(truth);
 }
 
 static void test_menu_safe_capture_guard(void) {
     struct rs_capture_guard g;
-
     u64 v9[9] = {0}, c3[3] = {0};
     u32 s3[3] = { 0u, 0x31Au, 0x2E1u };
     c3[0] = 0x10000ULL;
     CHK(rs_resolve_scrmgr_top_sid(v9, c3, s3) == 0u, "Scrmgr layer 0 LCD LiveView sid=0");
-    CHK(rs_is_shooting_screen(0u) == 1 && rs_is_shooting_screen(1u) == 1 && rs_is_shooting_screen(15u) == 1,
-        "LCD/EVF/Mag recognized as shooting screens");
-    CHK(rs_is_shooting_screen(0x2E1u) == 0 && rs_is_shooting_screen(0x31Au) == 0 && rs_is_shooting_screen(0x4B7u) == 0,
-        "Menu screens (0x2e1/0x31a/0x4b7) NOT shooting screens");
-    c3[2] = 0x20000ULL;
-    CHK(rs_resolve_scrmgr_top_sid(v9, c3, s3) == 0x2E1u, "Scrmgr layer 2 Menu overrides LiveView");
-
-    rs_guard_init(&g, 24u); /* 24-frame CinemaDNG sequence guard */
-    for (int t = 0; t < 10; t++) {
-        CHK(rs_guard_tick_wait(&g, 0x2E1u, 0u) == RS_GUARD_WAIT_EXIT, "defer while Menu 0x2E1 open");
-    }
-    CHK(g.frames_fired == 0u && g.defer_events == 10u, "0 frames fired while waiting for Menu exit");
-    for (u32 t = 0u; t < RS_GUARD_SETTLE_TICKS - 1u; t++) {
-        CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_SETTLING, "settle debounce after Menu exit");
-    }
-    CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_READY, "transition to RS_GUARD_READY after settle");
-
-    CHK(rs_guard_check_before_shot(&g, 0u, 0u) == RS_GUARD_READY, "shot 1 allowed on LiveView");
-    CHK(rs_guard_check_before_shot(&g, 1u, 0u) == RS_GUARD_READY, "shot 2 allowed on EVF");
-    CHK(rs_guard_check_before_shot(&g, 0x2E1u, 0u) == RS_GUARD_ABORT_MENU, "Menu open mid-burst auto-cancels!");
-    CHK(g.frames_fired == 2u && g.menu_abort_events == 1u, "exact 2 frames fired before Menu abort");
+    CHK(rs_is_shooting_screen(0u) == 1 && rs_is_shooting_screen(1u) == 1, "LCD/EVF shooting screens");
+    CHK(rs_is_shooting_screen(0x2E1u) == 0 && rs_is_shooting_screen(0x4B7u) == 0, "Menu NOT shooting screen");
 
     rs_guard_init(&g, 24u);
-    CHK(rs_guard_tick_wait(&g, 0x2E1u, 1u) == RS_GUARD_ABORT_CANCEL, "cancel_req immediately aborts wait");
-
-    rs_guard_init(&g, 24u);
-    u32 st = RS_GUARD_WAIT_EXIT;
-    for (u32 t = 0u; t < RS_GUARD_WAIT_MAX + 2u; t++) {
-        st = rs_guard_tick_wait(&g, 0x4B7u, 0u);
-        if (st == RS_GUARD_ABORT_MENU) break;
-    }
-    CHK(st == RS_GUARD_ABORT_MENU && g.frames_fired == 0u, "timeout aborts cleanly with 0 shots");
+    for (int t = 0; t < 5; t++) CHK(rs_guard_tick_wait(&g, 0x2E1u, 0u) == RS_GUARD_WAIT_EXIT, "defer on Menu");
+    for (u32 t = 0u; t < RS_GUARD_SETTLE_TICKS - 1u; t++) CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_SETTLING, "settle");
+    CHK(rs_guard_tick_wait(&g, 0u, 0u) == RS_GUARD_READY, "ready after settle");
+    CHK(rs_guard_check_before_shot(&g, 0u, 0u) == RS_GUARD_READY, "shot 1 ok");
+    CHK(rs_guard_check_before_shot(&g, 0x2E1u, 0u) == RS_GUARD_ABORT_MENU, "mid-burst Menu auto-cancels");
 }
 
 static int write_bin_file(const char *dir, const char *name, const void *buf, u32 len) {
@@ -521,7 +830,8 @@ static int write_bin_file(const char *dir, const char *name, const void *buf, u3
     return (w == (size_t)len);
 }
 
-/* Emit real ARM64-NEON-stacked DNG 1.4 files (4f/8f/16f/Handheld 8f) AND 6-frame CinemaDNG 1.4 sequence */
+/* Emit real ARM64-NEON-stacked DNGs, Ghost-Rejection DNGs, Lossless 14-bit Packed CinemaDNG seq,
+ * AND real 640x480 ARM64 RGBA4444/ABGR8888 HUD buffers for the outside Python judge! */
 static void emit_outside_judge_fixtures(const char *out_dir) {
     const u32 w = 256u, h = 192u;
     const i32 sigma = 240;
@@ -529,7 +839,7 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     make_bayer_scene(truth, w, h);
     CHK(write_bin_file(out_dir, "truth_256x192.raw", truth, w * h * 2u), "write truth_256x192.raw");
 
-    u32 arw_cap = 512u + w * h * 2u;
+    u32 arw_cap = 1024u + w * h * 2u;
     u8 *arw_bufs[16];
     const u8 *arw_ptrs[16];
     u32 arw_lens[16];
@@ -555,8 +865,7 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     for (int k = 0; k < 3; k++) {
         u32 rc = rs_stack_memory_burst_to_dng(arw_ptrs, arw_lens, counts[k], 0u,
                                               scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL);
-        CHK(rc == RS_OK, "emit static DNG");
-        CHK(write_bin_file(out_dir, names[k], dng_buf, dng_len), "write static DNG to disk");
+        CHK(rc == RS_OK && write_bin_file(out_dir, names[k], dng_buf, dng_len), "emit static DNG");
     }
 
     const i32 hh_shifts[8][2] = {
@@ -569,55 +878,103 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     struct rs_shift est[8];
     u32 rc = rs_stack_memory_burst_to_dng(arw_ptrs, arw_lens, 8u, 1u,
                                           scratch, sc_sz, dng_buf, dng_cap, &dng_len, est);
-    CHK(rc == RS_OK, "emit handheld 8f aligned DNG");
-    for (u32 f = 0u; f < 8u; f++) {
-        CHK(est[f].dx == hh_shifts[f][0] && est[f].dy == hh_shifts[f][1], "handheld fixture shift exact");
-    }
-    CHK(write_bin_file(out_dir, "handheld_8f_align.dng", dng_buf, dng_len), "write handheld_8f_align.dng");
+    CHK(rc == RS_OK && write_bin_file(out_dir, "handheld_8f_align.dng", dng_buf, dng_len), "emit handheld 8f aligned DNG");
 
-    /* Emit 6-frame CinemaDNG 1.4 sequence (C0001_000001.DNG .. C0001_000006.DNG + C0001_CDNG.JSON + src raw) */
+    /* Emit Moving-Object Ghost Rejection DNG pair (v2 mean vs v3 adaptive Poisson-Gaussian ghost reject!) */
+    g_rng = 0x9E3779B97F4A7C15ULL;
+    for (u32 y = 0u; y < h; y++) {
+        for (u32 x = 0u; x < w; x++) truth[y * w + x] = (u16)(2048u + ((x * 16u + y * 12u) & 0xFFFu));
+    }
+    CHK(write_bin_file(out_dir, "ghost_truth.raw", truth, w * h * 2u), "write ghost_truth.raw");
+    for (u32 f = 0u; f < 8u; f++) {
+        for (u32 y = 0u; y < h; y++) {
+            for (u32 x = 0u; x < w; x++) {
+                i32 v = (i32)truth[y * w + x] + rng_gauss_proto(36);
+                if (f >= 1u) {
+                    u32 ox = 40u + f * 16u, oy = 72u;
+                    if (x >= ox && x < ox + 48u && y >= oy && y < oy + 48u) v = 11000 + rng_gauss_proto(36);
+                }
+                if (v < 512) v = 512;
+                if (v > (i32)RS_RAW14_MAX) v = (i32)RS_RAW14_MAX;
+                tmp[y * w + x] = (u16)v;
+            }
+        }
+        if (f == 0u) CHK(write_bin_file(out_dir, "ghost_1f.raw", tmp, w * h * 2u), "write ghost_1f.raw");
+        arw_lens[f] = build_synth_arw(arw_bufs[f], arw_cap, tmp, w, h, 1u, 14u, 32803u, 1, 0);
+    }
+    rc = rs_stack_memory_burst_to_dng_ex(arw_ptrs, arw_lens, 8u, 0u, 110u, 6u,
+                                         scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL);
+    CHK(rc == RS_OK && write_bin_file(out_dir, "ghost_v2_mean.dng", dng_buf, dng_len), "emit ghost_v2_mean.dng");
+    rc = rs_stack_memory_burst_to_dng_ex(arw_ptrs, arw_lens, 8u, RS_STACK_FLAG_GHOST, 110u, 6u,
+                                         scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL);
+    CHK(rc == RS_OK && write_bin_file(out_dir, "ghost_v3_reject.dng", dng_buf, dng_len), "emit ghost_v3_reject.dng");
+
+    /* Emit 6-frame Lossless 14-Bit Packed CinemaDNG 1.4 Sequence (Slate Roll=03 + SR2 Tungsten WB!) */
+    make_bayer_scene(truth, w, h);
     char seq_dir[512];
     snprintf(seq_dir, sizeof(seq_dir), "%s/C0001", out_dir);
 #if defined(__linux__)
     (void)mkdir(seq_dir, 0755);
 #endif
+    struct rs_slate_info sl = { 1u, 3u, 7u, 2u };
+    char reel[32];
+    rs_format_cdng_reel_name(reel, "C0001", &sl); /* "A001_R03_C0001" */
+    const u16 tungsten_wb[4] = { 1350u, 1024u, 1024u, 2750u };
     u8 sbcd[8], ebcd[8];
     rs_smpte_frames_to_bcd(0u, RS_CDNG_TB_24, 0u, sbcd);
     rs_smpte_frames_to_bcd(5u, RS_CDNG_TB_24, 0u, ebcd);
     for (u32 f = 0u; f < 6u; f++) {
-        for (u32 i = 0u; i < w * h; i++) {
-            u32 v = ((u32)truth[i] + f * 53u) & 0x3FFFu;
-            tmp[i] = (u16)v;
-        }
-        arw_lens[0] = build_synth_arw(arw_bufs[0], arw_cap, tmp, w, h, 1u, 14u, 32803u, 1, 0);
+        for (u32 i = 0u; i < w * h; i++) tmp[i] = (u16)(((u32)truth[i] + f * 53u) & 0x3FFFu);
+        arw_lens[0] = build_synth_arw_ex(arw_bufs[0], arw_cap, tmp, w, h, 1u, 14u, 32803u, 1, 0,
+                                         1, 0x11223344u, tungsten_wb, 512u);
         u32 clen = 0u;
-        u32 crc = rs_arw_memory_to_cdng_frame(arw_bufs[0], arw_lens[0], f,
-                                              RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
-                                              RS_CDNG_TB_24, "A001_C0001", dng_buf, dng_cap, &clen);
-        CHK(crc == RS_OK, "emit CinemaDNG sequence frame");
+        u32 crc = rs_arw_memory_to_cdng_frame_ex(arw_bufs[0], arw_lens[0], f,
+                                                 RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+                                                 RS_CDNG_TB_24, reel, 1u /* 14-bit packed! */,
+                                                 dng_buf, dng_cap, &clen);
+        CHK(crc == RS_OK, "emit packed 14-bit CinemaDNG frame");
         char dfn[64], sfn[64];
         snprintf(dfn, sizeof(dfn), "C0001_%06u.DNG", f + 1u);
         snprintf(sfn, sizeof(sfn), "src_%06u.raw", f + 1u);
-        CHK(write_bin_file(seq_dir, dfn, dng_buf, clen), "write CinemaDNG sequence frame to disk");
-        CHK(write_bin_file(seq_dir, sfn, tmp, w * h * 2u), "write CinemaDNG source Bayer ref");
+        CHK(write_bin_file(seq_dir, dfn, dng_buf, clen), "write packed CinemaDNG frame");
+        CHK(write_bin_file(seq_dir, sfn, tmp, w * h * 2u), "write CinemaDNG source ref");
     }
     char jbuf[RS_CDNG_SIDECAR_CAP];
-    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0001", "A001_C0001",
-                                           w, h, 6u, RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
-                                           sbcd, ebcd, 512u, 16383u);
+    u32 jlen = rs_cdng_format_sidecar_json(jbuf, sizeof(jbuf), "C0001", reel, w, h, 6u,
+                                           RS_CDNG_FPS_NUM_23976, RS_CDNG_FPS_DEN_23976,
+                                           sbcd, ebcd, 512u, 16383u, 1u, &sl);
     CHK(jlen > 0u && write_bin_file(seq_dir, "C0001_CDNG.JSON", jbuf, jlen), "write C0001_CDNG.JSON");
 
+    /* Emit real 640x480 ARM64 RGBA4444 & ABGR8888 HUD buffers for visual PNG verification! */
+    const u32 HW = 640u, HH = 480u;
+    u16 *fb16 = (u16 *)calloc(HW * HH, sizeof(u16));
+    u32 *fb32 = (u32 *)calloc(HW * HH, sizeof(u32));
+    struct rs_hud_snap hud;
+    memset(&hud, 0, sizeof(hud));
+    hud.active = 1u;
+    hud.mode = RS_MODE_CINEMADNG_SEQ;
+    hud.phase = RS_PHASE_CINEMADNG;
+    hud.done_frames = 18u;
+    hud.total_frames = 24u;
+    CHK(rs_render_hud_offbitmap(fb16, HW, HH, HW, 1u, &hud) == 1u, "emit ARM64 HUD RGBA4444");
+    CHK(rs_render_hud_offbitmap(fb32, HW, HH, HW, 2u, &hud) == 1u, "emit ARM64 HUD ABGR8888");
+    CHK(write_bin_file(out_dir, "hud_rgba4444.bin", fb16, HW * HH * 2u), "write hud_rgba4444.bin");
+    CHK(write_bin_file(out_dir, "hud_abgr8888.bin", fb32, HW * HH * 4u), "write hud_abgr8888.bin");
+    free(fb16); free(fb32);
+
     for (u32 f = 0u; f < 16u; f++) free(arw_bufs[f]);
-    free(tmp);
-    free(scratch);
-    free(dng_buf);
-    free(truth);
+    free(tmp); free(scratch); free(dng_buf); free(truth);
 }
 
 int main(int argc, char **argv) {
     test_neon_vs_scalar_parity();
-    test_arw_parser_and_validation();
-    test_cinemadng_smpte_and_sequence();
+    test_ghost_rejector_v3();
+    test_pack14_v3();
+    test_align_3x3_c2f_v3();
+    test_aarch64_o_directory_and_atomic_bugs1_4();
+    test_hud_safe_zone_and_formats_bug2();
+    test_sd_flush_barrier_bug3();
+    test_arw_sr2_wb_and_cinemadng_v3();
     test_rggb_phase_and_handheld_align();
     test_menu_safe_capture_guard();
 

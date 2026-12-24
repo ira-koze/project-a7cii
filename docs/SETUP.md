@@ -82,9 +82,9 @@ python -B tools\setup_workspace.py `
 
 **Fast / Full Profile Options:**
 - `--profile shutter-only` — 1 builder (`2` `.so` helpers, ~3 s): fastest way to test your setup end-to-end.
-- `--profile menus-only` — 49 builders (`181` `.so` helpers, ~70 s): full Wave 31 32-tool 2-Group Cinema Lab menu suite (`G01=14, G02=18`) without Open Gate playback overrides.
-- `--profile flagship` — 59 builders (`207` `.so` helpers, ~68 s): Flagship NTSC (`--mode multi --lab-ff60p-2f`), Flagship PAL (`--mode multi --pal`), Proven Wake-Heal, Menus-Only, `4k`, `5.7k`, `6.9k`, `shutter-only`, and `--telemetry all`.
-- `--profile all` — 78 builders (`282` `.so` helpers across `123` designs, ~85 s): every single Wave 1–31 mode, opt-in flag (`--unlock-lang`, `--force-english`, `--imola-master`, `--bt-mic`, `--tune-grain`, `--af-spot`, `--pro-bitrate`, `--precap`), PAL `6.1k`/`6.5k`/`5.7k-4x3`, and Lab R&D mode (`--lab-6k30p-scope`, `--lab-allfps`, `--lab-og1080-120p`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`, `--highfps-scope`).
+- `--profile menus-only` — 51 builders (`187` `.so` helpers, ~72 s): full Wave 32 33-tool 2-Group Cinema Lab menu suite (`G01=15, G02=18`) + Setup Native Vertical Display without Open Gate playback overrides.
+- `--profile flagship` — 62 builders (`215` `.so` helpers, ~70 s): Flagship NTSC (`--mode multi --lab-ff60p-2f`), Flagship PAL (`--mode multi --pal`), Film & Stills Quick Mode, Proven Wake-Heal, Menus-Only, `4k`, `5.7k`, `6.9k`, `shutter-only`, and `--telemetry all`.
+- `--profile all` — 81 builders (`292` `.so` helpers across `127` designs, ~90 s): every single Wave 1–32 mode, opt-in flag (`--unlock-lang`, `--force-english`, `--imola-master`, `--bt-mic`, `--tune-grain`, `--af-spot`, `--pro-bitrate`, `--precap`), PAL `6.1k`/`6.5k`/`5.7k-4x3`, and Lab R&D mode (`--lab-sq240p`, `--lab-6k30p-scope`, `--lab-allfps`, `--lab-og1080-120p`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`, `--highfps-scope`).
 
 **Already unpacked Ver. `2.01` elsewhere?** Skip `--bodydata` and pass `--unpacked-dir /path/to/unpacked_201`.
 
@@ -103,16 +103,16 @@ Always run the offline simulated-camera selftest first (zero USB traffic):
 # Check workspace health
 python3 -B tools/setup_workspace.py --check --profile flagship
 
-# Run 57-step Flagship NTSC + Proven Wake-Heal simulated-camera selftest
+# Run 59-step Flagship NTSC + Proven Wake-Heal simulated-camera selftest
 python3 -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --selftest
 ```
 You must see:
 ```text
-ALL 57 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).
+ALL 59 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).
 ```
 
 > **About `local_pins.json` vs `--strict-pins`:**
-> Every locally built `.so` is audited by `setup_workspace.py` for valid AArch64 ELF64 structure, `DT_SONAME=libJit.so`, size `<= 65,520 B`, and SHA-256 integrity, then recorded in `helper_c2/local_pins.json`. On reference `ziglang 0.17.1`, `282/282` Wave 31 helpers compile and verify cleanly offline. If your installed `ziglang` version produces different valid hashes, `apply_a7cii_suite.py` verifies them against `local_pins.json` automatically; tampered or unverified `.so` files are always rejected. Pass `--strict-pins` to require exact upstream `CUSTOM_PINS` hashes (for CI / release gates).
+> Every locally built `.so` is audited by `setup_workspace.py` for valid AArch64 ELF64 structure, `DT_SONAME=libJit.so`, size `<= 65,520 B`, and SHA-256 integrity, then recorded in `helper_c2/local_pins.json`. On reference `ziglang 0.17.1`, `292/292` Wave 32 helpers compile and verify cleanly offline. If your installed `ziglang` version produces different valid hashes, `apply_a7cii_suite.py` verifies them against `local_pins.json` automatically; tampered or unverified `.so` files are always rejected. Pass `--strict-pins` to require exact upstream `CUSTOM_PINS` hashes (for CI / release gates).
 
 ---
 

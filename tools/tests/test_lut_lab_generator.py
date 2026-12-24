@@ -260,8 +260,8 @@ class LutLabGeneratorV28Tests(unittest.TestCase):
 
     def test_studio_hub_lut_lab_api_v28(self) -> None:
         rec = ll.recipes_payload()
-        self.assertEqual(rec["version"], "v28.0")
-        self.assertEqual(len(rec["recipes"]), 11)
+        self.assertEqual(rec["version"], "v32.0")
+        self.assertEqual(len(rec["recipes"]), 17)
         self.assertEqual(rec["bounds"]["size"], [17, 33, 65])
         for k in ("pivot", "highlight_rolloff", "halation_tint", "film_density"):
             self.assertIn(k, rec["bounds"])

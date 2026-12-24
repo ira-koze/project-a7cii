@@ -25,7 +25,7 @@ import re
 import sys
 from typing import Any, Iterable, Sequence
 
-ANALYZER_VERSION = "28.0"
+ANALYZER_VERSION = "32.0"
 TARGET_CAMERA = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 EXPECTED_KERNEL_BUILD = "Sat Oct 11 04:09:59 JST 2025"

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v31.0",
+  "generated_for_release": "v32.0",
   "license": "MIT",
   "brick_risk": "none_ram_only",
   "project": {
@@ -29,10 +29,10 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 39,
+    "total": 43,
     "camera_tested": 13,
-    "emulator_verified": 21,
-    "lab_rd": 5
+    "emulator_verified": 24,
+    "lab_rd": 6
   },
   "capabilities": [
     {
@@ -109,12 +109,12 @@
     },
     {
       "id": "silicon-lab-120p-hfr-pal50",
-      "name": "Silicon Lab Modes: 1080p 3:2 @ 120p, HFR, PAL 50p 12-Bit & 120p Scope",
+      "name": "Silicon Lab Modes: 95.5%-FF 1080p 3:2 @ 120p v2, HFR, PAL 50p 12-Bit & 120p Scope",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
       "license": "MIT",
-      "wave": "Wave 28",
+      "wave": "Wave 32",
       "source_files": [
         "tools/src/og1080_120p_cp_drv.c",
         "tools/src/og1080_120p_file_resolver.c",
@@ -122,7 +122,7 @@
         "tools/src/gate3_pal50_12b_cp_drv.c",
         "tools/src/scope120p_cp_drv.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_1080_120P_AND_HDMI_AUDIT.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md"
     },
     {
       "id": "imola2-cinema-mastering",
@@ -168,7 +168,7 @@
     },
     {
       "id": "cinema-lab-big6-main-ctrl-battery",
-      "name": "2-Group Cinema Lab (32 Tools), Big6, Main Control v2 & Battery %",
+      "name": "2-Group Cinema Lab (33 Tools), Big6, Main Control v2 & Battery %",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -403,19 +403,19 @@
     },
     {
       "id": "raw-nr-stack-and-cinemadng-14b",
-      "name": "In-Camera 14-Bit RAW NR & CinemaDNG 1.4 Sequence Recorder",
+      "name": "In-Camera 14-Bit RAW NR v3 NEON & CinemaDNG 1.4 Sequence Recorder",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "MIT",
-      "wave": "Wave 28",
+      "wave": "Wave 32",
       "source_files": [
         "tools/src/raw_stack_block.c",
         "tools/src/raw_stack_core.h",
         "tools/src/raw_stack_neon.c",
         "tools/cinema_dng_packager.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_CXD90057_HDMI_RAW_AND_CINEMADNG.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md"
     },
     {
       "id": "suspend-to-ram-wake-heal-auto-restore",
@@ -505,7 +505,7 @@
     },
     {
       "id": "studio-hub-6-app-ecosystem",
-      "name": "Calm 5-View Studio Hub v31.0 & 6-App Companion Ecosystem",
+      "name": "Calm 5-View Studio Hub v32.0 & 6-App Companion Ecosystem",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -606,27 +606,71 @@
         "apps/bridge/static/remote.html"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md"
+    },
+    {
+      "id": "hardware-cinema-control",
+      "name": "Hardware Cinema Control (Front REC Tally LED, Hybrid Shutter, Thermal Dim & 120 Hz EVF)",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 32",
+      "source_files": [
+        "tools/src/hw_cinema_ctrl_block.c",
+        "tools/src/hw_cinema_ctrl_core.h",
+        "tools/builders/build_hw_cinema_ctrl_v1.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_HW_CINEMA_CTRL.md"
+    },
+    {
+      "id": "sq-240p-200p-vroi-slowmo",
+      "name": "True 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (Zero Overclock)",
+      "category": "video",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 32",
+      "source_files": [
+        "tools/src/sq240p_cp_drv.c",
+        "tools/src/sq240p_file_resolver.c",
+        "tools/builders/build_sq240p_cp_v1.py",
+        "tools/builders/build_sq240p_file_v1.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md"
+    },
+    {
+      "id": "vertical-display-and-ntsc-skip",
+      "name": "Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 32",
+      "source_files": [
+        "tools/src/vertical_ntsc_block.c",
+        "tools/src/vertical_ntsc_core.h",
+        "tools/builders/build_vertical_ntsc_v1.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_VERTICAL_NTSC.md"
+    },
+    {
+      "id": "still-to-lut-wratten-bw-vfx-bridge",
+      "name": "Movie-Still -> 48 KB IPSX LUT Cloner, Wratten B&W / Zone I-X & Blender/Nuke VFX Bridge",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 32",
+      "source_files": [
+        "tools/still_to_lut_cloner.py",
+        "tools/spectral_bw_zone_luts.py",
+        "tools/production_report_and_vfx.py",
+        "tools/prep_storyboard_ref.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_STILL_TO_LUT_AND_VFX_BRIDGE.md"
     }
   ],
   "wave32_parity_blueprints": [
-    {
-      "id": "ntsc-pal-startup-nag-skip",
-      "name": "Skip 'Running on NTSC.' / 'Running on PAL.' Wake/Resume Popup",
-      "category": "ergonomics",
-      "verification": "lab_rd",
-      "brick_risk": "none_ram_only",
-      "license": "MIT",
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
-    },
-    {
-      "id": "vertical-display-orientation",
-      "name": "Vertical Display Orientation Unlock (0 B Cave)",
-      "category": "ergonomics",
-      "verification": "lab_rd",
-      "brick_risk": "none_ram_only",
-      "license": "MIT",
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
-    },
     {
       "id": "custom-eshutter-sound-ram",
       "name": "Custom E-Shutter Sound (SysSound.bin 32B-BFP RAM Remap / Upload)",

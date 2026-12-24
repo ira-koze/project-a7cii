@@ -349,8 +349,8 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         )
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
-        self.assertEqual(data["bridge_version"], "3.1.0")
-        self.assertEqual(data["suite_version"], "31.0")
+        self.assertEqual(data["bridge_version"], "3.2.0")
+        self.assertEqual(data["suite_version"], "32.0")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (
@@ -377,7 +377,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         p6k = json.loads(raw_6k.decode("utf-8"))
         self.assertTrue(p6k["valid"])
         self.assertTrue(p6k["wake_heal_active"])
-        self.assertEqual(p6k["total_steps"], 52)
+        self.assertEqual(p6k["total_steps"], 54)
         self.assertIn("--lab-6k30p-scope", p6k["cli_args"])
 
         # Wave 31 --lab-6k30p-scope with wake_heal=False emits --no-wake-heal (51 steps)
@@ -391,7 +391,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st_6k_off, 200)
         p6k_off = json.loads(raw_6k_off.decode("utf-8"))
         self.assertFalse(p6k_off["wake_heal_active"])
-        self.assertEqual(p6k_off["total_steps"], 51)
+        self.assertEqual(p6k_off["total_steps"], 53)
         self.assertIn("--no-wake-heal", p6k_off["cli_args"])
 
         # Wave 31 language unlock + Wave 31 modular disables
@@ -403,14 +403,14 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
                 "mode": "multi",
                 "lab_ff60p_2f": True,
                 "unlock_lang": True,
-                "disabled_modules": ["pro_audio_lab", "cinema_vitals", "cine_fiz", "session_snap"],
+                "disabled_modules": ["pro_audio_lab", "cinema_vitals", "cine_fiz", "session_snap", "hw_ctrl", "vertical_ntsc"],
                 "action": "selftest",
             },
             headers={"Authorization": f"Bearer {self.local_token}"},
         )
         self.assertEqual(st_lang, 200)
         plang = json.loads(raw_lang.decode("utf-8"))
-        for expected_flag in ("--unlock-lang", "--no-pro-audio", "--no-cinema-vitals", "--no-cine-fiz", "--no-session-snap"):
+        for expected_flag in ("--unlock-lang", "--no-pro-audio", "--no-cinema-vitals", "--no-cine-fiz", "--no-session-snap", "--no-hw-ctrl", "--no-vertical-ntsc"):
             self.assertIn(expected_flag, plang["cli_args"])
 
         # Wave 31 conflicts MUST return 400

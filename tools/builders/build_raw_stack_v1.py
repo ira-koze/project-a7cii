@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
-"""Clean-Room Builder for Wave 29 `raw_stack_c2_v1` v2 (Levels 36/37/38):
-In-Camera 14-Bit RAW Lab:
-  - Rows 0..4 (3313..3317): Multi-Frame Composite RAW NR (4f/8f/16f/Handheld 8f -> Adobe DNG 1.4)
-  - Row  5    (3318)      : Unlicensed 14-Bit Linear Bayer CinemaDNG 1.4 Sequence Recorder
-                            (/DCIM/104CDNG/C0001/C0001_000001.DNG.. + C0001_CDNG.JSON)
-Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01).
+"""Clean-Room Builder for Wave 32 `raw_stack_c2_v1` v3 (Levels 36/37/38):
+In-Camera 14-Bit RAW Lab v3 (NEON v3 + All 6 Real-Silicon Bug Fixes):
+  - Rows 0..3 (3313..3316): Static 4f/8f/16f RAW NR (+6/+9/+12 dB .DNG 1.4, 64-row band I/O)
+  - Row  4    (3317)      : Handheld 8f 3x3 Multi-Tile +-64px Align + Adaptive Ghost Rejector
+  - Row  5    (3318)      : Lossless 14-Bit Bit-Packed CinemaDNG 1.4 Sequence Recorder
+                            (/DCIM/104CDNG/Cxxxx/ + Cxxxx_CDNG.JSON, -12.5% BW, Hi+ Burst,
+                             Live PAL 25p / NTSC 23.976p, Live Digital Slate 'SLAT' ReelName)
+Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01, ARMv8.0-A Cortex-A53 NEON).
 
-Exclusive Ver. 2.01 Resource Allocation (didx >= 0x200, 0 Collisions):
-  - Donor Leaf : 0x05AC0618 (didx=0x043e, grp=1073 < 1425, sid=0x07fd, en9=0->1, stock nrows=6!)
+Exclusive Ver. 2.01 Resource Allocation (Zero New Menus, Zero Collisions):
+  - Donor Leaf : 0x05AC0618 (didx=0x043e >= 0x200, grp=1073 < 1425, sid=0x07fd, en9=0->1, nrows=6!)
   - Native Rows: ALL 6 exclusive iconless rows 3313..3318 @ 0x05A84E70..0x05A85208
   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave
-  - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), magic 0x4E574152 ('RAWN')
+  - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), y = 54..66, fmt 1 & 2 Porter-Duff UNDER
   - Toast Bus  : UXMB v1 (UX_SRC_RAWNR = 25u, Cinema Lab Group 2 Tools Item #14)
 """
 from __future__ import annotations
 
+import os
 import sys as _sys_p
 from pathlib import Path as _Path_p
 
 _HERE_DIR = _Path_p(__file__).resolve().parent
 _LOCAL_TOOLS = _HERE_DIR.parent
-for _cand in (
+_MOD_ROOT_ENV = os.environ.get("A7CII_MOD_ROOT", "")
+_cand_paths = [
     _HERE_DIR,
     *(_p / "sony-a7cii-feature-research" / "tools" / "builders" for _p in _HERE_DIR.parents),
-):
+]
+if _MOD_ROOT_ENV:
+    _cand_paths.append(_Path_p(_MOD_ROOT_ENV) / "sony-a7cii-feature-research" / "tools" / "builders")
+for _cand in _cand_paths:
     if (_cand / "_paths.py").is_file():
         if str(_cand) not in _sys_p.path:
             _sys_p.path.insert(0, str(_cand))
@@ -35,8 +42,8 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -48,7 +55,7 @@ import capstone as C
 sys.dont_write_bytecode = True
 
 LOCAL_EXTRA_DIRS = (_LOCAL_TOOLS / "src", _LOCAL_TOOLS / "tests", _HERE_DIR)
-OUT_DIR     = _paths.work_dir("build_raw_stack_v1") / "out"
+OUT_DIR     = _paths.work_dir("build_raw_stack_v1") / "out"  # Default to work_dir (harvested by setup_workspace.py)
 MOD_ROOT    = _paths.MOD_ROOT
 PY          = _paths.PY
 APPFW_P     = _paths.APPFW
@@ -96,6 +103,8 @@ APPFW_GETTER_SHUT_TYPE  = 0x02862BD4
 APPFW_SHUT_TYPE_OFF     = 0x07E67D60
 APPFW_GETTER_TEMP       = 0x0287AE30
 APPFW_TEMP_OFF          = 0x07E82E90
+APPFW_GETTER_NTSC_PAL   = 0x0287ABD8  # Wave 32 Bug 6: PRM_setting_ntsc_pal_selector (0=NTSC, 1=PAL)
+APPFW_NTSC_PAL_OFF      = 0x07E82C90
 
 LIBOBJ_INST             = 0x00174F78
 LIBOBJ_MKTEXT           = 0x0012459C
@@ -126,7 +135,10 @@ FORBIDDEN_FP_ARITH_PREFIXES = (
     "fmax", "fmin", "frint", "fcsel", "fmla", "fmls", "frecpe", "frsqrte",
 )
 FORBIDDEN_FP_SIMD_REG_RE = re.compile(r"\b[vqdshb](?:[0-9]|[12][0-9]|3[01])\b")
-REQUIRED_NEON_INT_OPS = ("uaddw", "uaddw2", "rshrn", "rshrn2", "umin", "uabd", "uadalp", "addv")
+REQUIRED_NEON_INT_OPS = (
+    "uaddw", "uaddw2", "rshrn", "rshrn2", "umin", "uabd", "uadalp", "addv",
+    "umull", "umull2", "umlal", "umlal2", "shrn", "ld4", "st4", "st3",
+)
 
 
 class Elf64:
@@ -240,10 +252,11 @@ def build_pool_header(pool_h: Path):
         "G_STILL_STAT": APPFW_GETTER_STILL_STAT,
         "G_SHUT_TYPE":  APPFW_GETTER_SHUT_TYPE,
         "G_TEMP":       APPFW_GETTER_TEMP,
+        "G_NTSC_PAL":   APPFW_GETTER_NTSC_PAL,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
-    for ws in g_words.values():
-        assert ws[4] == 0xD65F03C0
+    for nm, ws in g_words.items():
+        assert ws[4] == 0xD65F03C0, f"Getter {nm} must end in ret!"
 
     assert LEAF_DIDX >= 0x200
     found_master = False
@@ -260,7 +273,6 @@ def build_pool_header(pool_h: Path):
     for cva in (0x05A462A8, 0x05A53F70, 0x05A6D9D8):
         assert appfw.u16(cva + 0x4E) == 0
 
-    # Verify sole ownership of ROWS_BASE (0x05A84E70, covering all 6 rows 3313..3318 incl. 0x05A85208!)
     row_users = []
     for off in range(0x51C1858, 0x51C7168, 16):
         didx, lva = struct.unpack_from("<QQ", appfw.at(off, 16))
@@ -284,7 +296,7 @@ def build_pool_header(pool_h: Path):
         assert len(txt) < 24 and txt.isascii() and (ea >> 24) == 2 and (eb >> 24) == 2
 
     lines = [
-        f"/* Auto-generated by build_raw_stack_v1.py (v29.0) for {DESIGN} (ILCE-7CM2 Ver. 2.01). Do not edit. */",
+        f"/* Auto-generated by build_raw_stack_v1.py (v32.0) for {DESIGN} (ILCE-7CM2 Ver. 2.01). Do not edit. */",
         f"#define RS_NROWS                {len(ALIASES)}u",
         f"#define RS_NLABELS              {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
@@ -300,6 +312,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SHUT_TYPE_OFF     0x{APPFW_SHUT_TYPE_OFF:x}UL",
         f"#define APPFW_GETTER_TEMP       0x{APPFW_GETTER_TEMP:x}UL",
         f"#define APPFW_TEMP_OFF          0x{APPFW_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_NTSC_PAL   0x{APPFW_GETTER_NTSC_PAL:x}UL",
+        f"#define APPFW_NTSC_PAL_OFF      0x{APPFW_NTSC_PAL_OFF:x}UL",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
@@ -329,7 +343,6 @@ def build_sites(labels):
     assert appfw.u16(LEAF_VA + 0x3E) == 0 and appfw.u32(LEAF_VA + 0x90) == 0
     assert appfw.relative[LEAF_VA + 0x58] == ROWS_BASE
 
-    # Since stock nrows (+0x54) is ALREADY 6, guard it cleanly (0 redundant writes!)
     guards_d = [
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 8),  b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x24, 0, appfw.at(LEAF_VA + 0x24, 6),  b"", LEAF_VA + 0x24 - RW_DELTA),
@@ -342,8 +355,8 @@ def build_sites(labels):
         assert appfw.in_relro(rva, ROW_BYTES)
         assert appfw.u32(rva) == a and appfw.u32(rva + 4) == a
         assert appfw.at(rva + 0x1C, 2) == b"\x01\x01"
-        assert appfw.u16(rva + 0x32) == 0, f"Row {i} ({hex(rva)}) en9 != 0!"
-        assert appfw.at(rva + 0x48, 8) == b"\xff" * 8, f"Row {i} ({hex(rva)}) ic48 != 0xFFFFFFFFFFFFFFFF!"
+        assert appfw.u16(rva + 0x32) == 0
+        assert appfw.at(rva + 0x48, 8) == b"\xff" * 8
         assert appfw.u32(rva + 0x60) == i and appfw.u32(rva + 0x64) == LEAF_SID
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
@@ -356,7 +369,6 @@ def build_sites(labels):
             assert not (appfw.relocated & set(range(va, va + 4)))
             label_sites.append((va, 2, ob, ob, va - RW_DELTA))
 
-    # Leaf en9 (+0x3E) written LAST on L37 Apply & restored FIRST on L38 Put-Back!
     leaf_sites = [
         (LEAF_VA + 0x3E, 1, b"\x00\x00", struct.pack("<H", 1), LEAF_VA + 0x3E - RW_DELTA),
     ]
@@ -406,30 +418,54 @@ def compile_and_test(td: Path, pool_h: Path):
 
     (td / "rs_scalar_ref.c").write_text(
         "#define RS_FORCE_SCALAR 1\n"
-        "#define rs_neon_accum_u16_to_u32        ref_rs_neon_accum_u16_to_u32\n"
-        "#define rs_neon_accum_row_shifted       ref_rs_neon_accum_row_shifted\n"
+        "#define rs_neon_zero                     ref_rs_neon_zero\n"
+        "#define rs_neon_accum_u16_to_u32         ref_rs_neon_accum_u16_to_u32\n"
+        "#define rs_neon_accum_row_shifted        ref_rs_neon_accum_row_shifted\n"
         "#define rs_neon_finalize_pow2_u32_to_u16 ref_rs_neon_finalize_pow2_u32_to_u16\n"
-        "#define rs_neon_finalize_div_u32_to_u16 ref_rs_neon_finalize_div_u32_to_u16\n"
-        "#define rs_neon_clamp14_copy_u16        ref_rs_neon_clamp14_copy_u16\n"
-        "#define rs_neon_bayer_stats_u16         ref_rs_neon_bayer_stats_u16\n"
-        "#define rs_extract_superpixel_patch     ref_rs_extract_superpixel_patch\n"
-        "#define rs_neon_patch_sad_u16           ref_rs_neon_patch_sad_u16\n"
-        "#define rs_estimate_bayer_shift         ref_rs_estimate_bayer_shift\n"
-        "#define rs_arw_parse_header             ref_rs_arw_parse_header\n"
-        "#define rs_smpte_frames_to_bcd          ref_rs_smpte_frames_to_bcd\n"
-        "#define rs_smpte_bcd_to_str             ref_rs_smpte_bcd_to_str\n"
-        "#define rs_dng_build_header             ref_rs_dng_build_header\n"
-        "#define rs_cdng_build_header            ref_rs_cdng_build_header\n"
-        "#define rs_cdng_format_sidecar_json     ref_rs_cdng_format_sidecar_json\n"
-        "#define rs_stack_scratch_bytes          ref_rs_stack_scratch_bytes\n"
-        "#define rs_stack_memory_burst_to_dng    ref_rs_stack_memory_burst_to_dng\n"
-        "#define rs_arw_memory_to_cdng_frame     ref_rs_arw_memory_to_cdng_frame\n"
-        "#define rs_is_liveview_sid              ref_rs_is_liveview_sid\n"
-        "#define rs_is_shooting_screen           ref_rs_is_shooting_screen\n"
-        "#define rs_resolve_scrmgr_top_sid       ref_rs_resolve_scrmgr_top_sid\n"
-        "#define rs_guard_init                   ref_rs_guard_init\n"
-        "#define rs_guard_tick_wait              ref_rs_guard_tick_wait\n"
-        "#define rs_guard_check_before_shot      ref_rs_guard_check_before_shot\n"
+        "#define rs_neon_finalize_recip_u32_to_u16 ref_rs_neon_finalize_recip_u32_to_u16\n"
+        "#define rs_neon_finalize_div_u32_to_u16  ref_rs_neon_finalize_div_u32_to_u16\n"
+        "#define rs_neon_clamp14_copy_u16         ref_rs_neon_clamp14_copy_u16\n"
+        "#define rs_neon_bayer_stats_u16          ref_rs_neon_bayer_stats_u16\n"
+        "#define rs_neon_ghost_init_band          ref_rs_neon_ghost_init_band\n"
+        "#define rs_neon_ghost_accum_u16          ref_rs_neon_ghost_accum_u16\n"
+        "#define rs_neon_ghost_accum_row_shifted  ref_rs_neon_ghost_accum_row_shifted\n"
+        "#define rs_neon_ghost_finalize_u16       ref_rs_neon_ghost_finalize_u16\n"
+        "#define rs_pack14_row_bytes              ref_rs_pack14_row_bytes\n"
+        "#define rs_pack14_image_bytes            ref_rs_pack14_image_bytes\n"
+        "#define rs_neon_pack14_u16               ref_rs_neon_pack14_u16\n"
+        "#define rs_unpack14_u16                  ref_rs_unpack14_u16\n"
+        "#define rs_extract_superpixel_patch      ref_rs_extract_superpixel_patch\n"
+        "#define rs_neon_patch_sad_u16            ref_rs_neon_patch_sad_u16\n"
+        "#define rs_align_tile_c2f                ref_rs_align_tile_c2f\n"
+        "#define rs_estimate_bayer_shift          ref_rs_estimate_bayer_shift\n"
+        "#define rs_median9_i32                   ref_rs_median9_i32\n"
+        "#define rs_estimate_bayer_shift_3x3_mem  ref_rs_estimate_bayer_shift_3x3_mem\n"
+        "#define rs_sony_decrypt_words            ref_rs_sony_decrypt_words\n"
+        "#define rs_arw_parse_header              ref_rs_arw_parse_header\n"
+        "#define rs_smpte_frames_to_bcd           ref_rs_smpte_frames_to_bcd\n"
+        "#define rs_smpte_bcd_to_str              ref_rs_smpte_bcd_to_str\n"
+        "#define rs_format_cdng_reel_name         ref_rs_format_cdng_reel_name\n"
+        "#define rs_dng_build_header              ref_rs_dng_build_header\n"
+        "#define rs_cdng_build_header             ref_rs_cdng_build_header\n"
+        "#define rs_cdng_format_sidecar_json      ref_rs_cdng_format_sidecar_json\n"
+        "#define rs_stack_scratch_bytes           ref_rs_stack_scratch_bytes\n"
+        "#define rs_stack_memory_burst_to_dng_ex  ref_rs_stack_memory_burst_to_dng_ex\n"
+        "#define rs_stack_memory_burst_to_dng     ref_rs_stack_memory_burst_to_dng\n"
+        "#define rs_arw_memory_to_cdng_frame_ex   ref_rs_arw_memory_to_cdng_frame_ex\n"
+        "#define rs_arw_memory_to_cdng_frame      ref_rs_arw_memory_to_cdng_frame\n"
+        "#define rs_parse_rawn_seq                ref_rs_parse_rawn_seq\n"
+        "#define rs_parse_cdng_seq                ref_rs_parse_cdng_seq\n"
+        "#define rs_flush_poll_init               ref_rs_flush_poll_init\n"
+        "#define rs_flush_poll_step               ref_rs_flush_poll_step\n"
+        "#define rs_is_liveview_sid               ref_rs_is_liveview_sid\n"
+        "#define rs_is_shooting_screen            ref_rs_is_shooting_screen\n"
+        "#define rs_resolve_scrmgr_top_sid        ref_rs_resolve_scrmgr_top_sid\n"
+        "#define rs_guard_init                    ref_rs_guard_init\n"
+        "#define rs_guard_tick_wait               ref_rs_guard_tick_wait\n"
+        "#define rs_guard_check_before_shot       ref_rs_guard_check_before_shot\n"
+        "#define rs_under_rgba4444                ref_rs_under_rgba4444\n"
+        "#define rs_under_abgr8888                ref_rs_under_abgr8888\n"
+        "#define rs_render_hud_offbitmap          ref_rs_render_hud_offbitmap\n"
         '#include "raw_stack_neon.c"\n',
         encoding="ascii", newline="\n",
     )
@@ -454,13 +490,14 @@ def compile_and_test(td: Path, pool_h: Path):
             qemu_bin, _ = L1.ensure_guest_binaries(PY)
             a64_bin = td / "test_raw_stack_v1_a64"
             run([str(PY), "-B", "-m", "ziglang", "cc",
-                 "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static", "-O2",
+                 "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics", "-static", "-O2",
                  "-Wall", "-Wextra", "-Werror", "-I", str(td),
                  str(td / "test_raw_stack_v1.c"), str(td / "raw_stack_neon.c"), str(td / "rs_scalar_ref.c"),
                  "-o", str(a64_bin)])
             dng_dir = td / "qemu_dng_out"
             dng_dir.mkdir(parents=True, exist_ok=True)
-            qemu_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(a64_bin),
+            qemu_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin),
+                            "-cpu", "cortex-a53", L1.win_to_wsl_path(a64_bin),
                             "--emit-dng-dir", L1.win_to_wsl_path(dng_dir)])
             print("  [QEMU AARCH64 NEON]", qemu_out.strip().replace("\n", "\n  [QEMU AARCH64 NEON] "))
             assert "TARGET=AArch64-NEON-SIMD" in qemu_out and "RAW_STACK UNIT ASSERTIONS PASSED" in qemu_out
@@ -469,10 +506,13 @@ def compile_and_test(td: Path, pool_h: Path):
             snr_script = _paths.find_file("verify_raw_dng_snr.py", extra_dirs=LOCAL_EXTRA_DIRS)
             if snr_script.is_file():
                 snr_report_p = OUT_DIR / "raw_stack_dng_snr_report.json"
+                hud_png_p = OUT_DIR / "renders" / "raw_stack_v3_hud.png"
                 judge_out = run([str(PY), "-B", str(snr_script),
-                                 "--fixture-dir", str(dng_dir), "--report-out", str(snr_report_p)])
+                                 "--fixture-dir", str(dng_dir),
+                                 "--report-out", str(snr_report_p),
+                                 "--hud-png-out", str(hud_png_p)])
                 print(judge_out.strip())
-                assert "ALL 4 DNG 1.4 SNR GATES + 6-FRAME CINEMADNG 1.4 SEQUENCE GATES PASSED!" in judge_out
+                assert "ALL 4 DNG 1.4 SNR + GHOST REJECTION + PACKED-14B CINEMADNG + SAFE-ZONE HUD GATES PASSED!" in judge_out
                 snr_report = json.loads(snr_report_p.read_text(encoding="utf-8"))
 
     (td / "link.ld").write_text(
@@ -568,12 +608,13 @@ def compile_and_test(td: Path, pool_h: Path):
         if ins.mnemonic in REQUIRED_NEON_INT_OPS:
             neon_seen.add(ins.mnemonic)
     assert n_ins == len(text_slice) // 4
-    assert not (set(REQUIRED_NEON_INT_OPS) - neon_seen), f"Missing NEON ops: {set(REQUIRED_NEON_INT_OPS) - neon_seen}"
+    missing_neon = set(REQUIRED_NEON_INT_OPS) - neon_seen
+    assert not missing_neon, f"Missing NEON v3 ops: {missing_neon}"
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
         assert w not in FORBIDDEN_NVRAM_U32
 
-    print(f"  Capstone PIC+NEON audit PASSED: {len(code_bytes):,} B ({n_ins} insns, NEON={sorted(neon_seen)})")
+    print(f"  Capstone PIC+NEON v3 audit PASSED: {len(code_bytes):,} B ({n_ins} insns, NEON={sorted(neon_seen)})")
     return code_bytes, syms, sorted(neon_seen), host_summary, qemu_summary, snr_report
 
 
@@ -581,6 +622,13 @@ def audit_built_so(so_path: Path, level: int):
     raw = so_path.read_bytes()
     assert len(raw) <= SO_SIZE_CAP, f"{so_path.name} exceeds cap ({len(raw)} > {SO_SIZE_CAP})"
     assert raw[:4] == b"\x7fELF" and raw[4] == 2 and raw[5] == 1
+
+    # Strict M11 banner check inside compiled .so binary!
+    verb = {36: "check (read-only)", 37: "apply", 38: "put back"}[level]
+    exp_banner = f"== level {level}: {verb} the sites of {DESIGN} in appFw.so".encode("ascii")
+    assert exp_banner in raw, f"Missing strict M11 banner {exp_banner!r} in {so_path.name}!"
+    assert b" mapped at " in raw, f"Missing ' mapped at ' marker in {so_path.name}!"
+
     e_shoff, = struct.unpack_from("<Q", raw, 0x28)
     e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", raw, 0x3A)
     shstr_off, = struct.unpack_from("<Q", raw, e_shoff + e_shstr * e_shent + 24)
@@ -620,7 +668,7 @@ def audit_built_so(so_path: Path, level: int):
         )
         if level == 36 and ins.mnemonic == "svc":
             window = " | ".join(f"{x.mnemonic} {x.op_str}" for x in insns[max(0, idx - 6) : idx])
-            assert "#0x44" not in window and "#68" not in window
+            assert "#0x44" not in window and "#68" not in window, "pwrite64 found in Level 36!"
     for off in range(0, len(raw) - 3, 4):
         w, = struct.unpack_from("<I", raw, off)
         assert w not in FORBIDDEN_NVRAM_U32
@@ -641,7 +689,12 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
         HELPER_PP,
         MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check",
         MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check",
-        _paths.WORK_ROOT,
+        MOD_ROOT / "wave31_cinema_feel" / "out",
+        MOD_ROOT / "wave31_cinema_vitals" / "out",
+        MOD_ROOT / "wave31_cine_fiz" / "out",
+        MOD_ROOT / "wave31_pro_audio" / "out",
+        MOD_ROOT / "wave31_lang_unlock" / "out",
+        OUT_DIR.parent.parent / "wave31_sd_session" / "out",
     ]
     scanned = 0
     seen_files = set()
@@ -669,7 +722,7 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
                         collisions.append((hp.name, f"{arr}(k={kd}) 0x{va:x}+{ln}", hex(min(rng & ours_write))))
                     elif kd != 0 and (rng & ours_guard):
                         collisions.append((hp.name, f"{arr}(k={kd}) 0x{va:x}+{ln}", hex(min(rng & ours_guard))))
-            pm = re.search(r"\bpb_ptr\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+            pm = re.search(r"\bpb_ptr\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
             if pm:
                 for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,", pm.group(1)):
                     va = int(m.group(1), 16)
@@ -681,7 +734,7 @@ def audit_collisions(pb_s0, pb_ds, ptrs):
     return scanned
 
 
-def run_selftests(pins):
+def run_selftests(pins, helper_c2_dir: Path):
     if _paths.skip_builder_selftest():
         return
     c2_dir = _paths.CT6_DIR
@@ -694,120 +747,208 @@ def run_selftests(pins):
         mod.PINS[(lv, DESIGN)] = sha
     mod.install()
     for lv, (sha, _) in sorted(pins.items()):
-        so_bytes = (OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so").read_bytes()
+        so_bytes = (helper_c2_dir / f"libJit_c2_level{lv}_{DESIGN}.so").read_bytes()
         mod.R.LIB_SHA256 = sha
         done = mod.R.selftest(so_bytes)
         assert len(done) == 36
         print(f"  c2_level_run --selftest Level {lv} ({DESIGN}): {len(done)}/36 PASS!")
 
 
-def run_solo_layer1_qemu_smoke():
+def run_layer1_qemu_coexistence(helper_c2_dir: Path, helper_pp_dir: Path):
     if _paths.skip_qemu():
         return {}
     sys.path.insert(0, str(BENCH_DIR))
     import layer1_qemu_harness as L1  # type: ignore
+
+    # Full Cinema Lab coexistence stack:
+    # cinema_lab + xpan_cp + scope_osd + frame_guides + xpan_stills + digital_slate
+    # + ghost_overlay + session_snap + raw_stack_c2_v1 (v3!) + cinema_lab_label!
+    kit_ct6 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+    kit_c2 = kit_ct6 / "helper_c2"
+    kit_h = kit_ct6 / "helper"
+    kit_pp = kit_ct6 / "helper_pp"
+    csnp_dir = OUT_DIR.parent.parent / "wave31_sd_session" / "out"
+
+    apply_steps = []
+    check36_steps = []
+    extra_hdr_dirs = [helper_pp_dir]
+    if kit_h.is_dir():
+        extra_hdr_dirs.append(kit_h)
+    if kit_pp.is_dir():
+        extra_hdr_dirs.append(kit_pp)
+
+    # Base infrastructure + Cinema Lab peers (all READ-ONLY from kit_c2 / staged Wave 31)
+    peer_specs = [
+        (19, 20, None, "cinema_lab_c2_v1",       kit_c2, None),
+        (16, 17, None, "xpan_cp_c2_v1",          kit_c2, None),
+        (37, 38, 36,   "scope_osd_c2_v1",        kit_c2, None),
+        (37, 38, 36,   "frame_guides_c2_v1",     kit_c2, None),
+        (37, 38, 36,   "xpan_stills_c2_v1",      kit_c2, None),
+        (37, 38, 36,   "digital_slate_c2_v1",    kit_c2, None),
+        (37, 38, 36,   "ghost_overlay_c2_v1",    kit_c2, None),
+        (37, 38, 36,   "session_snap_c2_v1",     csnp_dir / "helper_c2", csnp_dir / "helper_pp"),
+    ]
+    putback_pairs = []
+    for lv_app, lv_pb, lv_chk, pname, pc2, ppp in peer_specs:
+        s_app = pc2 / f"libJit_c2_level{lv_app}_{pname}.so"
+        s_pb = pc2 / f"libJit_c2_level{lv_pb}_{pname}.so"
+        s_chk = (pc2 / f"libJit_c2_level{lv_chk}_{pname}.so") if lv_chk else None
+        if s_app.is_file() and s_pb.is_file() and (s_chk is None or s_chk.is_file()):
+            apply_steps.append({"level": lv_app, "design": pname, "so_path": s_app})
+            if s_chk is not None:
+                check36_steps.append({"level": lv_chk, "design": pname, "so_path": s_chk})
+            putback_pairs.append({"level": lv_pb, "design": pname, "so_path": s_pb})
+            if ppp and ppp.is_dir():
+                extra_hdr_dirs.append(ppp)
+
+    # Our newly built Wave 32 raw_stack_c2_v1 v3!
+    apply_steps.append({"level": 37, "design": DESIGN, "so_path": helper_c2_dir / f"libJit_c2_level37_{DESIGN}.so"})
+    check36_steps.append({"level": 36, "design": DESIGN, "so_path": helper_c2_dir / f"libJit_c2_level36_{DESIGN}.so"})
+    putback_pairs.append({"level": 38, "design": DESIGN, "so_path": helper_c2_dir / f"libJit_c2_level38_{DESIGN}.so"})
+
+    # Cinema Lab runtime label hook (applied last, put back first)
+    cll_36 = kit_c2 / "libJit_c2_level36_cinema_lab_label_c2_v1.so"
+    cll_37 = kit_c2 / "libJit_c2_level37_cinema_lab_label_c2_v1.so"
+    cll_38 = kit_c2 / "libJit_c2_level38_cinema_lab_label_c2_v1.so"
+    if cll_36.is_file() and cll_37.is_file() and cll_38.is_file():
+        apply_steps.append({"level": 37, "design": "cinema_lab_label_c2_v1", "so_path": cll_37})
+        check36_steps.append({"level": 36, "design": "cinema_lab_label_c2_v1", "so_path": cll_36})
+        putback_pairs.append({"level": 38, "design": "cinema_lab_label_c2_v1", "so_path": cll_38})
+
+    putback_steps = list(reversed(putback_pairs))
+
     rep = L1.run_layer1_smoke(
-        apply_steps=[{"level": 37, "design": DESIGN, "so_path": OUT_DIR / f"libJit_c2_level37_{DESIGN}.so"}],
-        check36_steps=[{"level": 36, "design": DESIGN, "so_path": OUT_DIR / f"libJit_c2_level36_{DESIGN}.so"}],
-        putback_steps=[{"level": 38, "design": DESIGN, "so_path": OUT_DIR / f"libJit_c2_level38_{DESIGN}.so"}],
-        extra_header_dirs=(OUT_DIR,),
+        apply_steps=apply_steps,
+        check36_steps=check36_steps,
+        putback_steps=putback_steps,
+        extra_header_dirs=tuple(extra_hdr_dirs),
         test_reapply=True,
         run_menu_walker=True,
     )
-    assert rep.get("all_ok") is True and rep.get("menu_walker", {}).get("ok") is True
-    pbs = rep.get("pb_callbacks", [])
-    assert len(pbs) == 1 and pbs[0].get("nrows") == 6 and pbs[0].get("transitions_ok") == 6
-    assert pbs[0].get("row_runtime_labels") == 6 and pbs[0].get("ok") is True
-    assert rep.get("putback_clean", {}).get("cp_diff_bytes") == 0
     (OUT_DIR / f"{DESIGN}_layer1_report.json").write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
-    print(f"  Layer-1 QEMU + Menu Walker PASS: nrows=6, transitions=6/6, row_labels=6/6, cp_diff=0 B!")
+    cbs = rep.get("pb_callbacks", [])
+    cb_ok = sum(1 for c in cbs if c.get("ok"))
+    mw = rep.get("menu_walker", {})
+    lrl = rep.get("live_leaf_row_leaks", {})
+    pc = rep.get("putback_clean", {})
+    peer_names = [s["design"] for s in apply_steps]
+    print(
+        f"  Layer-1 QEMU Coexistence ({len(peer_names)} modules: {', '.join(peer_names)}): "
+        f"all_ok={rep.get('all_ok')}, pb_cb={cb_ok}/{len(cbs)}, "
+        f"mw_ok={mw.get('ok')}, leaks={lrl.get('leaks_count')}, "
+        f"cp_diff={pc.get('cp_diff_bytes')} B"
+    )
+    assert rep.get("all_ok") is True and mw.get("ok") is True, f"Layer-1 failed: {rep.get('errors')}"
+    assert lrl.get("leaks_count") == 0
+    assert pc.get("cp_diff_bytes") == 0 and pc.get("appfw_text_restored") is True
+    assert cb_ok == len(cbs)
+    rs_pb = [x for x in cbs if int(x.get("didx", "0"), 16) == LEAF_DIDX]
+    assert len(rs_pb) == 1 and rs_pb[0].get("nrows") == 6 and rs_pb[0].get("transitions_ok") == 6
+    assert rs_pb[0].get("row_runtime_labels") == 6 and rs_pb[0].get("ok") is True
+    print(
+        f"  Layer-1 QEMU Coexistence PASS ({len(peer_names)} modules): "
+        f"all_ok=True, pb_callbacks={cb_ok}/{len(cbs)}, leaks=0, cp_diff=0 B, "
+        f"raw_stack didx=0x43e nrows=6 transitions=6/6 labels=6/6!"
+    )
     return rep
 
 
 def main():
     global OUT_DIR
-    ap = argparse.ArgumentParser(description="Build & Verify Wave 29 raw_stack_c2_v1 v2")
-    ap.add_argument("--out-dir", type=Path, default=None, help="Optional custom output directory")
+    ap = argparse.ArgumentParser(description="Build & Verify Wave 32 raw_stack_c2_v1 v3")
+    ap.add_argument("--out-dir", type=Path, default=None, help="Staged output root directory")
     args = ap.parse_args()
     if args.out_dir is not None:
         OUT_DIR = args.out_dir.resolve()
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUT_DIR, prefix="_bld_rs_") as td_s:
+    helper_c2_dir = OUT_DIR / "helper_c2"
+    helper_pp_dir = OUT_DIR / "helper_pp"
+    helper_dir    = OUT_DIR / "helper"
+    designs_dir   = OUT_DIR / "designs"
+    renders_dir   = OUT_DIR / "renders"
+    for d in (OUT_DIR, helper_c2_dir, helper_pp_dir, helper_dir, designs_dir, renders_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    work_parent = _paths.WORK_ROOT
+    work_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_parent, prefix="_bld_rs_v3_") as td_s:
         td = Path(td_s)
         pool_h = td / "raw_stack_pool.h"
         labels = build_pool_header(pool_h)
         pb_s0, pb_ds, ptrs = build_sites(labels)
         code_bytes, syms, neon_ops, host_summary, qemu_summary, snr_report = compile_and_test(td, pool_h)
 
-    role_off = {
-        "avail":  syms["rawnr_avail"],
-        "cond":   syms["rawnr_cond"],
-        "get":    syms["rawnr_get"],
-        "set":    syms["rawnr_set"],
-        "commit": syms["rawnr_commit"],
-    }
-    blk_sha = hashlib.sha256(code_bytes).hexdigest()
-    pb_h = OUT_DIR / f"expected_pb_{DESIGN}.h"
-    out = [
-        f"/* Auto-generated by build_raw_stack_v1.py (v29.0): {DESIGN} (ILCE-7CM2 Ver. 2.01, 0 B RX cave, 0 NVRAM). */",
-        f'#define PB_DESIGN "{DESIGN}"',
-        '#define PB_LIB "appFw.so"',
-        f"#define PB_N_S0 {len(pb_s0)}",
-        f"#define PB_N_DS {len(pb_ds)}",
-        f"#define PB_N_PTR {len(ptrs)}",
-        f"static const struct pb_site pb_s0[{len(pb_s0)}] = {{",
-    ]
-    for va, k, ob, nb in pb_s0:
-        out.append(f"    {{ 0x{va:x}, {len(ob)}, {k}, {{ {fmt16(ob)} }}, {{ {fmt16(nb)} }} }},")
-    out.append("};")
-    out.append(f"static const struct pb_site pb_ds[{len(pb_ds)}] = {{")
-    for va, k, ob, nb, _ in pb_ds:
-        out.append(f"    {{ 0x{va:x}, {len(ob)}, {k}, {{ {fmt16(ob)} }}, {{ {fmt16(nb)} }} }},")
-    out.append("};")
-    out.append(f"static const volatile u32 pb_ds_foff[{len(pb_ds)}] = {{ {', '.join(f'0x{e[4]:x}' for e in pb_ds)} }};")
-    out.append(f"static const volatile struct pb_ptr pb_ptr[{len(ptrs)}] = {{")
-    for va, foff, ot, role in ptrs:
-        out.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{ot:x}, 0x{role_off[role]:x} }},")
-    out.append("};")
-    out.append(f"#define PB_BLOCK_BYTES {len(code_bytes)}UL")
-    out.append(f"static const u8 pb_block[{len(code_bytes)}] = {{ /* sha256 {blk_sha[:16]} */")
-    for i in range(0, len(code_bytes), 16):
-        out.append("    " + hx(code_bytes[i : i + 16]) + ",")
-    out.append("};")
-    pb_h.write_text("\n".join(out) + "\n", encoding="ascii", newline="\n")
+        role_off = {
+            "avail":  syms["rawnr_avail"],
+            "cond":   syms["rawnr_cond"],
+            "get":    syms["rawnr_get"],
+            "set":    syms["rawnr_set"],
+            "commit": syms["rawnr_commit"],
+        }
+        blk_sha = hashlib.sha256(code_bytes).hexdigest()
+        pb_h_pp = helper_pp_dir / f"expected_pb_{DESIGN}.h"
+        pb_h_hp = helper_dir / f"expected_pb_{DESIGN}.h"
+        out = [
+            f"/* Auto-generated by build_raw_stack_v1.py (v32.0): {DESIGN} v3 (ILCE-7CM2 Ver. 2.01, 0 B RX cave, 0 NVRAM). */",
+            f'#define PB_DESIGN "{DESIGN}"',
+            '#define PB_LIB "appFw.so"',
+            f"#define PB_N_S0 {len(pb_s0)}",
+            f"#define PB_N_DS {len(pb_ds)}",
+            f"#define PB_N_PTR {len(ptrs)}",
+            f"static const struct pb_site pb_s0[{len(pb_s0)}] = {{",
+        ]
+        for va, k, ob, nb in pb_s0:
+            out.append(f"    {{ 0x{va:x}, {len(ob)}, {k}, {{ {fmt16(ob)} }}, {{ {fmt16(nb)} }} }},")
+        out.append("};")
+        out.append(f"static const struct pb_site pb_ds[{len(pb_ds)}] = {{")
+        for va, k, ob, nb, _ in pb_ds:
+            out.append(f"    {{ 0x{va:x}, {len(ob)}, {k}, {{ {fmt16(ob)} }}, {{ {fmt16(nb)} }} }},")
+        out.append("};")
+        out.append(f"static const volatile u32 pb_ds_foff[{len(pb_ds)}] = {{ {', '.join(f'0x{e[4]:x}' for e in pb_ds)} }};")
+        out.append(f"static const volatile struct pb_ptr pb_ptr[{len(ptrs)}] = {{")
+        for va, foff, ot, role in ptrs:
+            out.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{ot:x}, 0x{role_off[role]:x} }},")
+        out.append("};")
+        out.append(f"#define PB_BLOCK_BYTES {len(code_bytes)}UL")
+        out.append(f"static const u8 pb_block[{len(code_bytes)}] = {{ /* sha256 {blk_sha[:16]} */")
+        for i in range(0, len(code_bytes), 16):
+            out.append("    " + hx(code_bytes[i : i + 16]) + ",")
+        out.append("};")
+        pb_txt = "\n".join(out) + "\n"
+        pb_h_pp.write_text(pb_txt, encoding="ascii", newline="\n")
+        pb_h_hp.write_text(pb_txt, encoding="ascii", newline="\n")
 
-    loader_p = _paths.find_file("raw_stack_loader.c", extra_dirs=LOCAL_EXTRA_DIRS)
-    cc_so = [
-        str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics",
-        "-mgeneral-regs-only", "-std=gnu11", "-Oz",
-        "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
-        "-Wall", "-Wextra", "-Werror",
-        "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
-        "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
-        "-Wl,-z,max-page-size=4096",
-    ]
-    pins = {}
-    for lv in (36, 37, 38):
-        out_so = OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"', str(loader_p), "-o", str(out_so)])
-        audit_built_so(out_so, lv)
-        raw = out_so.read_bytes()
-        sha = hashlib.sha256(raw).hexdigest()
-        print(f"  BUILT {out_so.name}: {len(raw):,} B, SHA256={sha}")
-        pins[lv] = (sha, len(raw))
+        loader_p = _paths.find_file("raw_stack_loader.c", extra_dirs=LOCAL_EXTRA_DIRS)
+        cc_so = [
+            str(PY), "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics",
+            "-mgeneral-regs-only", "-std=gnu11", "-Oz",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
+            "-Wall", "-Wextra", "-Werror",
+            "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+            "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+            "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
+            "-Wl,-z,max-page-size=4096",
+        ]
+        pins = {}
+        for lv in (36, 37, 38):
+            out_so = helper_c2_dir / f"libJit_c2_level{lv}_{DESIGN}.so"
+            run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h_pp.as_posix()}"', str(loader_p), "-o", str(out_so)])
+            audit_built_so(out_so, lv)
+            raw = out_so.read_bytes()
+            sha = hashlib.sha256(raw).hexdigest()
+            print(f"  BUILT {out_so.name}: {len(raw):,} B, SHA256={sha}")
+            pins[lv] = (sha, len(raw))
 
     scanned = audit_collisions(pb_s0, pb_ds, ptrs)
-    run_selftests(pins)
-    run_solo_layer1_qemu_smoke()
+    run_selftests(pins, helper_c2_dir)
+    l1_rep = run_layer1_qemu_coexistence(helper_c2_dir, helper_pp_dir)
 
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (a7C II), firmware 2.01",
-        "wave": "29",
-        "module_revision": 2,
+        "wave": "32",
+        "module_revision": 3,
         "title": LEAF_TITLE,
         "magic": hex(MAGIC),
         "donor_leaf_va": hex(LEAF_VA),
@@ -827,22 +968,42 @@ def main():
         "nand_writes": 0,
         "pic_block_bytes": len(code_bytes),
         "neon_int_simd_ops": neon_ops,
+        "v3_silicon_fixes": [
+            "B1_aarch64_O_DIRECTORY_0x4000_and_mnt_sd_first",
+            "B2_hud_safe_zone_y54_66_fmt1_fmt2_porter_duff_under",
+            "B3_async_sd_burst_flush_stability_poll",
+            "B4_reboot_safe_seq_scan_and_atomic_tmp_fsync_renameat",
+            "B5_lossless_14bit_pack_minus_12_5pct_and_hi_plus_s2_hold",
+            "B6_sr2subifd_wb_0x7313_live_pal_ntsc_slate_reel_csnp_abi",
+        ],
         "ux_src_id": 25,
         "cinema_lab_group": "G02_Tools",
         "peer_headers_audited": scanned,
         "host_unit_tests": host_summary,
         "qemu_neon_unit_tests": qemu_summary,
         "dng_snr_judge_cases": snr_report.get("cases", []),
+        "ghost_rejection_judge": snr_report.get("ghost_rejection", {}),
         "cinemadng_sequence_judge": {
             "clip_id": snr_report.get("cinemadng_sequence", {}).get("clip_id"),
+            "reel_name": snr_report.get("cinemadng_sequence", {}).get("reel_name"),
+            "packed_14bit": snr_report.get("cinemadng_sequence", {}).get("packed_14bit"),
+            "bandwidth_saving_pct": snr_report.get("cinemadng_sequence", {}).get("bandwidth_saving_pct"),
+            "sr2_wb_verified": snr_report.get("cinemadng_sequence", {}).get("sr2_wb_verified"),
             "frame_count": snr_report.get("cinemadng_sequence", {}).get("frame_count"),
             "all_lossless": snr_report.get("cinemadng_sequence", {}).get("all_lossless"),
             "sidecar_valid": snr_report.get("cinemadng_sequence", {}).get("sidecar_valid"),
         },
+        "hud_audit": snr_report.get("hud_audit", {}),
+        "layer1_coexistence": {
+            "all_ok": l1_rep.get("all_ok"),
+            "modules": [s.get("design") for s in l1_rep.get("apply_steps", [])],
+            "live_leaf_row_leaks": l1_rep.get("live_leaf_row_leaks", {}).get("leaks_count"),
+            "cp_diff_bytes": l1_rep.get("putback_clean", {}).get("cp_diff_bytes"),
+        },
         "pins": {str(lv): {"sha256": sha, "bytes": sz} for lv, (sha, sz) in pins.items()},
     }
-    (OUT_DIR / f"{DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"=== {DESIGN} v2 COMPLETE ===")
+    (designs_dir / f"{DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(f"=== {DESIGN} v3 COMPLETE ===")
 
 
 if __name__ == "__main__":

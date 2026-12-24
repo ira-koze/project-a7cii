@@ -29,17 +29,18 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "31.0"
+APP_VERSION = "32.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 282
+EXPECTED_HELPERS_TOTAL = 292
 MIN_FLAGSHIP_HELPERS = 207
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
     "og6k30p_scope",
+    "sq240p",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -361,10 +362,10 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
     Ff60EngineSpec(
         id="og1080_120p",
         cli_flag="--lab-og1080-120p",
-        label="Wave 29 · 1080p 3:2 Open Gate @ 119.88p/100p",
-        badge="91.4% FF · +0.487ms · Lab Wake-Heal",
+        label="Wave 32 · 1080p 3:2 Open Gate @ 119.88p/100p (v2)",
+        badge="95.54% FF NTSC · 100% FF PAL · Lab Wake-Heal",
         target_cpu="CP + DSP",
-        summary="Candidate A4 11-bit 3x3 V-ROI 1920x1280 3:2 Open Gate at 119.88p NTSC & 100p PAL on free XAVC S HD (stock H/V, requires Menus-Only, supports Lab Wake-Heal).",
+        summary="Dual-Geometry 11-bit 1920x1280 3:2 Open Gate at 119.88p NTSC (95.54%-FF, 0 overclock) & 100p PAL (100.00%-FF) on free XAVC S HD (requires Menus-Only, supports Lab Wake-Heal).",
         requires_mode=("menus-only",),
         ntsc_wake_heal_compatible=True,
         pal_wake_heal_compatible=True,
@@ -430,6 +431,21 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         pal_only=False,
         ntsc_wake_heal_compatible=True,
         pal_wake_heal_compatible=False,
+    ),
+    Ff60EngineSpec(
+        id="sq240p",
+        cli_flag="--lab-sq240p",
+        label="True 239.76p 10× / 200p 8× V-ROI S&Q Slow-Mo",
+        badge="Wave 32 · 0 Overclock · 10-Bit 4:2:2 · Lab Wake-Heal",
+        target_cpu="CP + DSP",
+        summary=(
+            "True 239.76p 10× NTSC (1280×544) & 200.00p 8× PAL (1280×720) V-ROI S&Q + Normal slow motion at 0 overclock "
+            "+ S&Q 10-bit 4:2:2 (requires Menus-Only, Proxy=Off, supports Universal Lab Wake-Heal)."
+        ),
+        requires_mode=("menus-only",),
+        pal_only=False,
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=True,
     ),
 )
 
@@ -601,9 +617,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="2-Group 'Cinema Lab' Top-Level Hub (32 Tools)",
+        label="2-Group 'Cinema Lab' Top-Level Hub (33 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (14 items, incl. Session Snapshot) and G02 Cinema Lab: Tools (18 items, incl. Pro Audio Lab, Cinema Vitals, 4-Point Cine FIZ, Continuity Ghost + Spot IRE & RAW NR Stack).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (15 items, incl. Hardware Cinema Control & Session Snapshot) and G02 Cinema Lab: Tools (18 items, incl. Pro Audio Lab, Cinema Vitals, 4-Point Cine FIZ, Continuity Ghost + Spot IRE & RAW NR Stack v3).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~28 KB",
         step_weight=2,
@@ -642,6 +658,36 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         ),
         hw_tag="AP / L37",
         ram_impact="+1 step · ~28 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="hw_ctrl",
+        cli_flag="--no-hw-ctrl",
+        category="ergonomics",
+        label="Hardware Cinema Control (Front Tally LED + Bokeh Hybrid + 120 Hz EVF)",
+        short_label="Cinema HW Control",
+        description=(
+            "Front physical REC Tally LED, Auto Bokeh-Safe Hybrid Shutter (>1/1000s e-shutter handover), "
+            "Thermal LCD Auto-Dim & Force 120 Hz EVF (hw_cinema_ctrl_c2_v1, G01 #15, 0 B cave, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~16 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="vertical_ntsc",
+        cli_flag="--no-vertical-ntsc",
+        category="ergonomics",
+        label="Native Vertical Display + Skip NTSC/PAL Popup (0 NVRAM)",
+        short_label="Vertical UI + NTSC Skip",
+        description=(
+            "Native Sony Vertical Display toggle in Setup Tab 7 G06 (0 NVRAM) + automatic suppression of the "
+            "NTSC/PAL wake-resume nag popup (vertical_ntsc_c2_v1, 0 B cave, ordered strictly after Sleepers/Big6 Pro)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · ~12 KB",
         open_gate_only=False,
         step_weight=1,
     ),
@@ -917,14 +963,14 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="raw_stack",
         cli_flag="--no-raw-stack",
         category="color_stills",
-        label="14-Bit Multi-Frame RAW NR + CinemaDNG 1.4 Seq",
-        short_label="14-Bit RAW NR & CDNG",
+        label="14-Bit Multi-Frame RAW NR v3 NEON + CinemaDNG 1.4 Seq",
+        short_label="14-Bit RAW NR v3",
         description=(
-            "In-camera ARM64 NEON 14-bit Bayer RAW stacker (4/8/16-frame tripod + handheld 8f block-align) "
-            "& CinemaDNG 1.4 sequence writer (/DCIM/104CDNG/, 31 DNG tags, SMPTE BCD TC, raw_stack_c2_v1, 0 B cave, 0 NVRAM)."
+            "Wave 32 ARM64 NEON 14-bit Bayer RAW stacker (+41.62 dB ghost suppression, 14-bit pack, async flush, "
+            "SLAT/CSNP sync) & CinemaDNG 1.4 sequence writer (/DCIM/104CDNG/, 31 DNG tags, raw_stack_c2_v1, 0 B cave)."
         ),
         hw_tag="NEON / L37",
-        ram_impact="+1 step · ~33 KB",
+        ram_impact="+1 step · ~41 KB",
         open_gate_only=False,
         step_weight=1,
     ),
@@ -1023,6 +1069,71 @@ PRESETS: tuple[PresetSpec, ...] = (
 )
 
 PRESETS_BY_ID: dict[str, PresetSpec] = {p.id: p for p in PRESETS}
+
+FILM_STILLS_KEEP_MODULES: frozenset[str] = frozenset({
+    "film_rolls",
+    "film_recipes",
+    "xpan",
+    "stills_fx",
+    "film_fx_live",
+    "cinema_textures",
+    "mlut_ram",
+    "frame_guides",
+    "lcd_d65_cal",
+    "pixel_shift",
+    "precap_timeshift",
+    "astro_macro_lab",
+    "motion_lab",
+    "raw_stack",
+    "cinema_lab",
+    "fx3",
+    "sleepers",
+    "battery",
+    "evf_auto_debounce",
+    "session_snap",
+    "hw_ctrl",
+    "vertical_ntsc",
+})
+
+FILM_ROLL_BANKS: dict[str, tuple[dict[str, str], ...]] = {
+    "stock_sony": (
+        {"slot": "VV2", "name": "Sony VV2", "tone": "Clean vivid neutral"},
+        {"slot": "FL", "name": "Sony FL", "tone": "Crisp contrast & matte shadows"},
+        {"slot": "FL2", "name": "Native FL2", "tone": "Soft pastel nostalgic film"},
+        {"slot": "FL3", "name": "Native FL3", "tone": "Rich saturated daylight film"},
+        {"slot": "IN", "name": "Sony IN", "tone": "Muted matte instant print"},
+        {"slot": "SH", "name": "Sony SH", "tone": "Airy high-key soft tone"},
+    ),
+    "fuji_ricoh": (
+        {"slot": "VV2", "name": "Classic Chrome", "tone": "Muted blues, editorial documentary"},
+        {"slot": "FL", "name": "Classic Neg", "tone": "Hard warm-cyan street negative"},
+        {"slot": "FL2", "name": "Reala Ace", "tone": "True-to-life skin & gentle rolloff"},
+        {"slot": "FL3", "name": "Nostalgic Neg", "tone": "Amber highlights, deep shadow body"},
+        {"slot": "IN", "name": "Velvia 50", "tone": "High-chroma landscape slide"},
+        {"slot": "SH", "name": "Ricoh Positive", "tone": "Punchy deep blues & crisp street"},
+    ),
+    "kodak_cine": (
+        {"slot": "VV2", "name": "Portra 400", "tone": "Warm skin latitude & soft grain"},
+        {"slot": "FL", "name": "Gold 200", "tone": "Golden nostalgia & warm midtones"},
+        {"slot": "FL2", "name": "Kodachrome 64", "tone": "Archival reds & deep neutral blacks"},
+        {"slot": "FL3", "name": "CineStill 800T", "tone": "3200K tungsten cool shadows & halation"},
+        {"slot": "IN", "name": "Ektar 100", "tone": "Fine-grain vivid scarlet & cobalt"},
+        {"slot": "SH", "name": "Aerocolor 2460", "tone": "Aerial daylight clarity & amber glow"},
+    ),
+}
+
+
+def build_film_stills_config(pal: bool = False) -> SuiteConfig:
+    """Return a validated, 0-NAND Film & Stills Quick Mode configuration."""
+    disabled = frozenset(m.key for m in MODULE_TOGGLES if m.key not in FILM_STILLS_KEEP_MODULES)
+    return SuiteConfig(
+        mode="menus-only",
+        pal=bool(pal),
+        ff60_engine="stock_s35",
+        wake_heal=False,
+        pro_bitrate=False,
+        disabled_modules=disabled,
+    )
 
 
 @dataclass(frozen=True)
@@ -1289,8 +1400,13 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         )
     if cfg.ff60_engine == "og1080_120p":
         warnings.append(
-            "Set Movie -> Proxy Recording = Off before recording Wave 28 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL "
-            "(Candidate A4 91.4% FF, free XAVC S HD 120p/100p, 0 commercial licenses)."
+            "Set Movie -> Proxy Recording = Off before recording Wave 32 Dual-Geometry 1080p 3:2 Open Gate @ 119.88p NTSC "
+            "(95.54%-FF, 0 overclock) / 100p PAL (100.00%-FF, free XAVC S HD 120p/100p, 0 commercial licenses)."
+        )
+    if cfg.ff60_engine == "sq240p":
+        warnings.append(
+            "Set Movie -> Proxy Recording = Off before recording Wave 32 True 239.76p 10x NTSC (1280x544) / "
+            "200.00p 8x PAL (1280x720) V-ROI S&Q + Normal slow motion (0 overclock, S&Q 10-bit 4:2:2, 0 commercial licenses)."
         )
     if cfg.af_spot:
         warnings.append(
@@ -1362,7 +1478,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
             ),
         })
     elif cfg.ff60_engine in (
-        "allfps", "og6k30p_scope", "highfps_scope", "pal50_ff", "gate3_pal50",
+        "allfps", "og6k30p_scope", "sq240p", "highfps_scope", "pal50_ff", "gate3_pal50",
         "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b",
     ):
         hints.append({
@@ -1473,8 +1589,8 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
         elif cfg.ff60_engine == "og1080_120p":
-            add(16, "og1080_120p_cp_c2_v1", "CP", "sensor_video", "Wave 28 1080p 3:2 Open Gate @ 119.88p/100p cpapp (A4, 91.4% FF)")
-            add(19, "og1080_120p_file_c2_v1", "DSP", "sensor_video", "Wave 28 1080p 3:2 1920x1280 @ 119.88p/100p Encoder + MP4")
+            add(16, "og1080_120p_cp_c2_v1", "CP", "sensor_video", "Wave 32 Dual-Geometry 1080p 3:2 Open Gate @ 119.88p (95.54% FF) / 100p (100% FF) cpapp")
+            add(19, "og1080_120p_file_c2_v1", "DSP", "sensor_video", "Wave 32 1080p 3:2 1920x1280 @ 119.88p/100p Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
                 add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
                 add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
@@ -1530,6 +1646,15 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
             if "play57proxy" not in cfg.disabled_modules:
                 add(19, "play57proxy_c2_v2", "DSP", "sensor_video", "5.7K/6K/6.9K Proxy Redirect & Cross-Codec Reopen Engine")
+        elif cfg.ff60_engine == "sq240p":
+            add(16, "sq240p_cp_c2_v1", "CP", "sensor_video", "Wave 32 True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q cpapp (0 Overclock)")
+            add(19, "sq240p_file_c2_v1", "DSP", "sensor_video", "Wave 32 True 239.76p / 200p S&Q + Normal 10-Bit 4:2:2 Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
         elif cfg.ff60_engine == "gate2g":
             add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
         elif cfg.ff60_engine == "gate1":
@@ -1731,17 +1856,10 @@ def _append_cinema_lab_tail(
         raw.append((37, "astro_macro_lab_c2_v1", "AP", "color_stills", "Astro & Macro Lab (>30s Bulb + DoF Focus Stacker + 650nm Star HFR, Slot #22)"))
     if "film_fx_live" not in d:
         raw.append((37, "film_fx_live_c2_v1", "NEON", "color_stills", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)"))
-    if cfg.imola_master:
-        raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
-    elif cfg.tune_grain:
-        raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
-    if cfg.bt_mic:
-        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Wireless Mic Bridge (Fail-Safe Pass-Through)"))
-        raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "motion_lab" not in d:
         raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 28 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Menu-Safe)"))
     if "raw_stack" not in d:
-        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 29 14-Bit RAW NR Stack + CinemaDNG 1.4 Seq (/DCIM/104CDNG/, 31 DNG tags)"))
+        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 32 14-Bit RAW NR Stack v3 NEON (+41.62 dB ghost suppression) + CinemaDNG 1.4 Seq"))
     if "ghost_overlay" not in d:
         raw.append((37, "ghost_overlay_c2_v1", "NEON", "monitoring_optics", "Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 #15)"))
     if "pro_audio_lab" not in d:
@@ -1752,12 +1870,23 @@ def _append_cinema_lab_tail(
         raw.append((37, "cine_fiz_cue_c2_v1", "AP", "monitoring_optics", "Wave 31 4-Point Programmable Cinema FIZ Focus Cue Sequencer (A->B->C->D, G02 #18)"))
     if "session_snap" not in d:
         raw.append((37, "session_snap_c2_v1", "AP", "ergonomics", "Wave 31 SD-Card Session Snapshot Quick Save / Restore (G01 #14, 0 NAND/NVRAM)"))
+    if "hw_ctrl" not in d:
+        raw.append((37, "hw_cinema_ctrl_c2_v1", "AP", "ergonomics", "Wave 32 Hardware Cinema Control: Front REC Tally LED + Auto Bokeh Hybrid + Thermal LCD Dim + 120 Hz EVF (G01 #15)"))
+    if "vertical_ntsc" not in d:
+        raw.append((37, "vertical_ntsc_c2_v1", "AP", "ergonomics", "Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup"))
     if cfg.force_english:
         raw.append((37, "lang_force_en_c2_v1", "AP", "ergonomics", "Wave 31 All-34 Language Unlock + 1-Click Force-English (JP/KR/CN -> EN, Volatile RAM Only)"))
     elif cfg.unlock_lang:
         raw.append((37, "lang_unlock_c2_v1", "AP", "ergonomics", "Wave 31 All-34 Language Unlock for JP/KR/CN Bodies (Setup -> Language, Volatile RAM Only)"))
+    if cfg.imola_master:
+        raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
+    elif cfg.tune_grain:
+        raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
+    if cfg.bt_mic:
+        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Wireless Mic Bridge (Fail-Safe Pass-Through)"))
+        raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 14 Video + G02 18 Tools = 32)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub Static Menu Tables (G01 15 Video + G02 18 Tools = 33)"))
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "2-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
@@ -1803,7 +1932,7 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
                 if not (
                     (
                         cfg.ff60_engine in (
-                            "allfps", "og6k30p_scope", "highfps_scope", "scope120p", "og1080_hfr",
+                            "allfps", "og6k30p_scope", "sq240p", "highfps_scope", "scope120p", "og1080_hfr",
                             "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b",
                         )
                         and mod.key in ("play2560", "play_cinema")

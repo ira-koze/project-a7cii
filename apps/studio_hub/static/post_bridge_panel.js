@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub v31.0 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 (`post_bridge_panel.js`)
+/* Project a7C II — Studio Hub v32.0 Camera-to-Timeline Post-Production Bridge & CinemaDNG 1.4 (`post_bridge_panel.js`)
  *
  * Pure vanilla ES2020 (zero external libraries).
  * Connects cleanly to:
@@ -7,6 +7,8 @@
  *   - POST /api/post-bridge/export
  *   - POST /api/post-bridge/cdng-validate
  *   - POST /api/post-bridge/cdng-package
+ *   - POST /api/post/production-report
+ *   - POST /api/post/vfx-export
  *
  * Mounts automatically into `hooks.mount` -> `#post-bridge-root` -> `#post-bridge-mount`.
  */
@@ -174,6 +176,33 @@
               <button type="button" class="btn-ghost btn-sm pb-exp-btn" data-fmt="gyroflow_txt">Summary .txt</button>
               <span class="pbridge-status" id="pb-status">Ready</span>
             </div>
+          </div>
+        </div>
+
+        <!-- Wave 32 · 1-Click Production Camera Report & Blender / Nuke VFX Exporter -->
+        <div class="surface-card padded-card pbridge-shell" id="w32-prod-vfx-card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">Production Camera Report &amp; VFX Camera-Track Exporter</h3>
+              <p class="card-sub">1-click print-ready dark/light HTML Camera Report, Production <code>.ALE</code>/<code>.CSV</code>, Nuke/Houdini <code>.chan</code> &amp; Blender 4.x <code>.py</code> with exact Sony IMX710 gates (<code>35.6 × 23.8 mm</code>)</p>
+            </div>
+            <span class="mono-quiet">Wave 32 · 0 PII · 0 CDNs</span>
+          </div>
+
+          <div class="pbridge-metrics" id="w32-pv-metrics">
+            <div class="pbridge-metric"><span class="pbridge-metric-val" id="w32-pv-clips">—</span><span class="pbridge-metric-lbl">Report Clips</span></div>
+            <div class="pbridge-metric"><span class="pbridge-metric-val" id="w32-pv-gate">35.6×23.8 mm</span><span class="pbridge-metric-lbl">IMX710 Gate</span></div>
+            <div class="pbridge-metric"><span class="pbridge-metric-val" id="w32-pv-tracks">—</span><span class="pbridge-metric-lbl">VFX Tracks</span></div>
+            <div class="pbridge-metric"><span class="pbridge-metric-val" id="w32-pv-temp">—</span><span class="pbridge-metric-lbl">Peak Temp / Shield</span></div>
+          </div>
+
+          <div class="pbridge-exports">
+            <button type="button" class="btn-primary btn-sm w32-rep-btn" data-rep-fmt="html">Camera Report .html</button>
+            <button type="button" class="btn-secondary btn-sm w32-rep-btn" data-rep-fmt="ale">Production .ale</button>
+            <button type="button" class="btn-secondary btn-sm w32-rep-btn" data-rep-fmt="csv">Shot Log .csv</button>
+            <button type="button" class="btn-secondary btn-sm w32-vfx-btn" data-vfx-fmt="chan">Nuke / Houdini .chan</button>
+            <button type="button" class="btn-secondary btn-sm w32-vfx-btn" data-vfx-fmt="blender_py">Blender 4.x .py</button>
+            <span class="pbridge-status" id="w32-pv-status">Uses active scan above (or Demo if empty)</span>
           </div>
         </div>
 
@@ -608,6 +637,67 @@
       switchCdngTab("validate");
       void runCdngValidate(lastPackagedSeqDir);
     });
+
+    // ── Wave 32 · 1-Click Production Camera Report & VFX Exporter Wiring ──
+    const pvStatus = mount.querySelector("#w32-pv-status");
+
+    function buildW32SourcePayload(extra) {
+      const base = buildRequestPayload(extra);
+      if (!state.sourceKind || state.sourceKind === "demo") {
+        base.demo = true;
+      }
+      return base;
+    }
+
+    function updateW32SummaryMetrics(sum, tracks) {
+      if (sum) {
+        mount.querySelector("#w32-pv-clips").textContent = String(sum.clip_count ?? "—");
+        mount.querySelector("#w32-pv-tracks").textContent = String(sum.vfx_track_count ?? "—");
+        const pt = sum.peak_temp_c != null ? `${Number(sum.peak_temp_c).toFixed(1)}°C` : "—";
+        const sh = Number(sum.thermal_shield_events || 0);
+        mount.querySelector("#w32-pv-temp").textContent = `${pt} · ${sh}×`;
+      }
+      if (tracks) {
+        const first = Object.values(tracks)[0];
+        if (first && first.sensor_width_mm && first.sensor_height_mm) {
+          mount.querySelector("#w32-pv-gate").textContent =
+            `${Number(first.sensor_width_mm).toFixed(1)}×${Number(first.sensor_height_mm).toFixed(1)} mm`;
+        }
+        mount.querySelector("#w32-pv-tracks").textContent = String(Object.keys(tracks).length);
+      }
+    }
+
+    for (const btn of mount.querySelectorAll(".w32-rep-btn")) {
+      btn.addEventListener("click", async () => {
+        const fmt = btn.dataset.repFmt || "html";
+        pvStatus.textContent = `Generating ${fmt.toUpperCase()} Production Report…`;
+        try {
+          const data = await postJson("/api/post/production-report", buildW32SourcePayload({ format: fmt }));
+          updateW32SummaryMetrics(data.summary, null);
+          triggerDownload(data.filename, data.content, data.mime);
+          pvStatus.textContent = `Exported ${data.filename} (0 PII)`;
+        } catch (err) {
+          pvStatus.textContent = String(err.message || err);
+          if (typeof h.onError === "function") h.onError(String(err.message || err));
+        }
+      });
+    }
+
+    for (const btn of mount.querySelectorAll(".w32-vfx-btn")) {
+      btn.addEventListener("click", async () => {
+        const fmt = btn.dataset.vfxFmt || "blender_py";
+        pvStatus.textContent = `Exporting VFX ${fmt === "chan" ? "Nuke .chan" : "Blender 4.x .py"}…`;
+        try {
+          const data = await postJson("/api/post/vfx-export", buildW32SourcePayload({ format: fmt }));
+          updateW32SummaryMetrics(null, data.tracks);
+          triggerDownload(data.filename, data.content, data.mime);
+          pvStatus.textContent = `Exported ${data.filename} (${data.track_count} track(s), IMX710)`;
+        } catch (err) {
+          pvStatus.textContent = String(err.message || err);
+          if (typeof h.onError === "function") h.onError(String(err.message || err));
+        }
+      });
+    }
 
     return { state, runScan, runCdngValidate };
   }

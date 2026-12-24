@@ -16,6 +16,7 @@ Checks:
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import struct
@@ -255,13 +256,14 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
     required_ids = [
-        "read-progress", "overview", "at-a-glance", "capabilities", "cap-search", "gallery",
-        "compare-stage", "compare-range", "compare-pct-pill", "studio-hub", "hub-preview",
+        "read-progress", "site-topbar", "view-switch-group", "overview", "at-a-glance",
+        "capabilities", "cap-cat-group", "cap-ver-group", "cap-search", "gallery",
+        "compare-pair-group", "compare-stage", "compare-range", "compare-pct-pill", "studio-hub", "hub-preview",
         "hub-setup-card", "hub-quick-watch-toggle", "hub-quick-lang-toggle",
         "hub-downloads", "hub-configurator-drawer", "hub-configurator", "hub-lut-canvas", "hub-lut-scope-canvas",
         "hub-lut-range", "hub-forge-contrast", "hub-forge-warmth", "hub-forge-density",
         "opt-ghost-overlay", "opt-pro-audio", "opt-cinema-vitals", "opt-cine-fiz", "opt-session-snap", "opt-force-english", "opt-unlock-lang",
-        "disclaimer", "install", "architecture-compare", "limits", "architecture", "silicon-limits",
+        "disclaimer", "safety-strip", "install", "architecture-compare", "limits", "architecture", "silicon-limits",
         "field-notes", "credits", "view-filmmaker", "view-engineer",
     ]
     for rid in required_ids:
@@ -325,6 +327,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Missing Wave 30 Phase XI filter pill (data-phase-filter='p11')")
     if 'data-phase-filter="p12"' not in text:
         ux_errors.append("Missing Wave 31 Phase XII filter pill (data-phase-filter='p12')")
+    if 'data-phase-filter="p13"' not in text:
+        ux_errors.append("Missing Wave 32 Phase XIII filter pill (data-phase-filter='p13')")
     if 'data-compare-pair=' not in text:
         ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
     for hub_tab in ("quick", "modules", "lutlab", "postbridge", "doctor"):
@@ -336,13 +340,13 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     for ghost_mode in ("off", "onion", "edgediff"):
         if f'data-hub-ghost="{ghost_mode}"' not in text:
             ux_errors.append(f"Missing Director's Monitor Continuity Ghost toggle (data-hub-ghost='{ghost_mode}')")
-    for lab_mode in ("none", "allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50"):
+    for lab_mode in ("none", "allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "sq240p", "og1080_120p", "og1080_hfr", "gate3_pal50"):
         if f'data-lab-mode="{lab_mode}"' not in text:
             ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 39:
-        ux_errors.append(f"Expected 39 Wave 1-31 .cap-card entries, found {actual_caps}")
+    if actual_caps != 43:
+        ux_errors.append(f"Expected 43 Wave 1-32 .cap-card entries, found {actual_caps}")
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
     if not m_all:
         ux_errors.append("Missing 'All (N)' capability filter pill label")
@@ -353,6 +357,39 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     m_cnt = re.search(r'id="cap-count"[^>]*>\s*(\d+)\s+of\s+(\d+)\s+capabilities\s*<', text)
     if not m_cnt or int(m_cnt.group(1)) != actual_caps or int(m_cnt.group(2)) != actual_caps:
         ux_errors.append(f"Initial #cap-count text does not match actual .cap-card count ({actual_caps})")
+
+    # Wave 32: verify 1-to-1 parity between .cap-card (data-cat, data-ver) and capabilities.json
+    caps_json_path = ROOT / "capabilities.json"
+    if caps_json_path.exists():
+        try:
+            caps_data = json.loads(caps_json_path.read_text(encoding="utf-8"))
+            json_caps = caps_data.get("capabilities", [])
+            card_pairs = re.findall(
+                r'<article\s+class="cap-card"\s+data-cat="([^"]+)"\s+data-ver="([^"]+)">',
+                text,
+            )
+            if len(card_pairs) != len(json_caps):
+                ux_errors.append(
+                    f"capabilities.json count ({len(json_caps)}) != HTML .cap-card data-cat/data-ver count ({len(card_pairs)})"
+                )
+            else:
+                for idx_c, ((h_cat, h_ver), j_entry) in enumerate(zip(card_pairs, json_caps), 1):
+                    if h_cat != j_entry.get("category") or h_ver != j_entry.get("verification"):
+                        ux_errors.append(
+                            f"Card #{idx_c} ({h_cat}/{h_ver}) != capabilities.json ({j_entry.get('category')}/{j_entry.get('verification')})"
+                        )
+        except Exception as exc:
+            ux_errors.append(f"Failed parsing capabilities.json: {exc}")
+
+    # Wave 32: verify RFC 4287 feed.atom XML validity when present
+    feed_path = ROOT / "feed.atom"
+    if feed_path.exists():
+        try:
+            feed_root = ET.fromstring(feed_path.read_text(encoding="utf-8"))
+            if not feed_root.tag.endswith("feed"):
+                ux_errors.append(f"feed.atom root element is not <feed>: {feed_root.tag}")
+        except ET.ParseError as exc:
+            ux_errors.append(f"Invalid XML in feed.atom: {exc}")
 
     return errors, ux_errors, parser.ids
 

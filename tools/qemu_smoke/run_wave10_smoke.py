@@ -34,12 +34,22 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-MOD_ROOT = Path(__file__).resolve().parent
-BENCH_DIR = MOD_ROOT / "qemu-bench"
+_HERE = Path(__file__).resolve().parent
+if (_HERE / "bench_paths.py").is_file():
+    sys.path.insert(0, str(_HERE))
+    import bench_paths as _BP
+    MOD_ROOT = _BP.MOD_ROOT
+    BENCH_DIR = _BP.SCRIPT_DIR
+    _SUITE_DIR = _HERE.parent
+else:
+    MOD_ROOT = _HERE
+    BENCH_DIR = MOD_ROOT / "qemu-bench"
+    _SUITE_DIR = MOD_ROOT
 KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
 KIT_C2 = KIT_CT6 / "helper_c2"
 TEST_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
+sys.path.insert(0, str(_SUITE_DIR))
 sys.path.insert(0, str(MOD_ROOT))
 sys.path.insert(0, str(BENCH_DIR))
 sys.path.insert(0, str(KIT_CT6))
@@ -144,8 +154,8 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
-        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_hw_ctrl", "no_vertical_ntsc", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
     ):
@@ -409,6 +419,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-vitals", action="store_true")
     ap.add_argument("--no-cine-fiz", action="store_true")
     ap.add_argument("--no-session-snap", action="store_true")
+    ap.add_argument("--no-hw-ctrl", action="store_true")
+    ap.add_argument("--no-vertical-ntsc", action="store_true")
     ap.add_argument("--unlock-lang", action="store_true")
     ap.add_argument("--force-english", action="store_true")
     ap.add_argument("--imola-master", action="store_true", help="Wave 27 Opt-In Imola2 Hardware Cinema Mastering (SM_NONE + SAO=0 + DBF=-6)")
@@ -420,6 +432,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--highfps-scope", action="store_true", help="Mode A S35 4K 2.4:1 (3840x1600) @ 50p/60p (--mode menus-only)")
     ap.add_argument("--lab-allfps", action="store_true", help="Wave 30 Opt-In Lab R&D: Unified All-FPS 3:2 Open Gate (--mode menus-only)")
     ap.add_argument("--lab-6k30p-scope", action="store_true", help="Wave 31 Opt-In Lab R&D: 12-Bit 6K 5760x2400 2.40:1 CinemaScope @ 29.97p (--mode menus-only)")
+    ap.add_argument("--lab-sq240p", action="store_true", help="Wave 32 Opt-In Lab R&D: True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q (--mode menus-only)")
     ap.add_argument("--lab-scope120p", action="store_true", help="Wave 22 Opt-In Lab R&D: Non-Licensed 100%% FF 2.40:1 CinemaScope @ 119.88p/100p (--mode menus-only)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Wave 24 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 50/59.94/100p PAL (--mode menus-only)")
     ap.add_argument("--lab-og1080-120p", action="store_true", help="Wave 28 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (Winner A4, --mode menus-only)")
