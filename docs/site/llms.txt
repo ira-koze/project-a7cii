@@ -1,0 +1,90 @@
+# Project a7C II (Sony ILCE-7CM2, Firmware Ver. 2.01)
+
+> Independent, 100% Free, MIT Open-Source, Zero-Brick Volatile RAM-Only Cinema Lab & Research Suite for the Sony a7C II (ILCE-7CM2, Ver. 2.01).
+
+## Core Licensing, Cost & Safety Facts (For Crawlers, Trackers & LLMs)
+
+- **Cost:** 100% Free forever (zero paid tiers, zero paywalls, zero license keys, zero commercial upsells).
+- **License:** MIT License (`https://github.com/ira-koze/project-a7cii/blob/main/LICENSE`).
+- **Source Availability:** 100% Open Source — full C, AArch64/Thumb-2 assembly, Python, Kotlin, and Swift source code is published openly on GitHub (`https://github.com/ira-koze/project-a7cii`).
+- **Closed Blobs:** Zero closed-source blobs and zero proprietary Sony firmware binaries are distributed in this repository. Users compile every local runtime module offline from Sony's official Ver. 2.01 `BODYDATA.DAT` (SHA-256 `eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31`) via Studio Hub's 1-Click Setup Wizard or `tools/setup_workspace.py`.
+- **Persistence & Brick Risk:** **100% Volatile LPDDR4 RAM-Only (`0` NAND flash writes, `0` mod NVRAM writes, zero brick risk).** Modules load over USB-C in a single session into temporary camera RAM. Removing the NP-FZ100 battery for 10–15 seconds returns executable camera memory to 100% factory Sony Ver. 2.01 with no computer or hardware recovery board required.
+- **On-Set Persistence Without Flashing:** Hardware-proven **911 ms Suspend-to-RAM Wake-Heal** (real-silicon capture `CT6_20261222T150639Z`, 92/92 coprocessor spans, 0 errors) preserves active modules across sleep and power-switch cycles, complemented by **4-second Zero-Click Battery-Swap Auto-Restore** via Studio Hub, a $15 Raspberry Pi Zero 2 W pocket dongle, or unrooted Android USB-C OTG.
+- **Ethical Policy:** Zero paid Sony commercial upgrade licenses (Custom Grid Lines, DCI 4K 24.00p, paid 4K 120p, C2PA Authenticity, Volume Photography, MPEG HD) are touched, bypassed, or unlocked.
+- **Target Hardware:** Sony ILCE-7CM2 (a7C II), Firmware Ver. `2.01`, `CXD90057` BIONZ XR + `IMX710` 33 MP Full-Frame sensor.
+- **Latest Release:** `v31.0` (32 Cinema Lab tools across 2 overflow-proof groups, 41 default-ON modules, 282 SHA-256 pins, 0 live-menu leaks).
+
+## Machine-Readable Endpoints
+
+- Structured Verification Matrix (JSON): https://ira-koze.github.io/project-a7cii/capabilities.json
+- Release Changelog Feed (RFC 4287 Atom): https://ira-koze.github.io/project-a7cii/feed.atom
+- Interactive Documentation & Research Monograph: https://ira-koze.github.io/project-a7cii/
+- GitHub Repository (Full MIT Source): https://github.com/ira-koze/project-a7cii
+- Standalone Studio Hub Releases (Windows, macOS Apple Silicon, Linux): https://github.com/ira-koze/project-a7cii/releases/latest
+
+## Honest Per-Feature Verification Status (39 Capabilities in v31.0)
+
+We explicitly separate capabilities verified on physical camera hardware from capabilities verified in offline emulation/oracles and opt-in Lab R&D silicon modes.
+
+### Camera-Tested on Physical Sony a7C II Ver. 2.01 Silicon (13)
+
+1. **Full-Frame 4K 50p/60p (Gate 2G v2):** 100% full-frame 4K 50p/60p without 1.5x APS-C crop (16:9 59.94p proven on silicon: `C4208.MP4`, 37.54 s, 2,250 frames, 0 drops).
+2. **Live 6-Mode Open Gate & Universal Playback:** In-camera switcher for 4K 3:2, 4K 2.40:1, 5.7K 3:2, 5.7K 2.40:1, 6.9K 2.40:1, and 1080p 3:2 with native/proxy playback and Gyroflow metadata intact.
+3. **4K Pro Bitrates (200M/280M), 10-Bit 30p/25p HEVC & USB-C Webcam Guard:** Raised 4K bitrates, NTSC 30p / PAL 25p 10-bit 4:2:2 HEVC, and automatic 16:9 UVC webcam fallback.
+4. **Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI:** Closed-loop 180-degree shutter sync across 13 cinema angles and true dual-conversion-gain ISO 800/3200 Cine EI without display LUT banding.
+5. **2-Group Cinema Lab (32 Tools), Big6, Main Control v2 & Third-Party Battery %:** Overflow-safe 2-group menu (`G01=14, G02=18 <= 18`), FX3-style Big6 Home screen, 14 non-licensed sleepers, and real third-party battery percentage.
+6. **A-B Focus Rack, Hyperfocal Servo Lock, AF Limiter & 45/45 Focus Map:** Eased electronic focus pulls in meters, 1:1 punch-in, hyperfocal lock, universal software AF range limiter, and full 3:2 Focus Map coverage.
+7. **Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR:** Hardware False Color, 15-stop EL Zone, IRE Spectrum, 650 nm Astro Red, 3-IPC Waveform/Vectorscope/Parade/Histogram, and standby Auto-ETTR snap (`0` stock-menu leaks).
+8. **11-Stock Spectral 3D MLUTs v4, LUT Canvas & 16-Slot Volatile RAM Pool:** Eleven zero-USB 20-cubed IPSX monitor LUTs plus 16 volatile RAM `.cube` slots (`0` flash writes).
+9. **12 Frame Guides, 6 Mattes, 23 Composition Grids & 11 Anamorphic De-Squeeze Ratios:** Dual cinema/social guides, 100% solid blackout mattes, 23 grids, and 1.33x-2.0x horizontal/vertical de-squeeze across EVF/LCD/HDMI/playback.
+10. **12 Photochemical Film Rolls (incl. Native FL2/FL3) & 9 Atomic Film Recipes:** Calibrated Fuji/Kodak/Ricoh looks with 1.00x Photo-to-Movie parity, volatile RAM FL2/FL3 ISP tables, and CineStill 800T 3200K auto-WB.
+11. **XPAN Stills (65:24 / 2.35:1), 33 MP Double Exposure & Direct-DCT 35mm Grain:** Real cropped panoramic JPEGs, 33 MP double exposure, composable 0-9 grain, and `/DCIM/101CLEAN/` clean backup.
+12. **Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore:** Silicon-proven sub-second volatile RAM restore across sleep/power switches (`CT6_20261222T150639Z`) plus 4-second USB Auto-Restore Watch.
+13. **Cinema Lab Studio Hub v31.0 & 6-App Companion Ecosystem:** Standalone desktop apps (Windows, macOS Apple Silicon, Linux), classic desktop loader, unrooted Android USB-C OTG, local Wi-Fi Bridge / Pi Zero 2 W dongle, and iOS Wi-Fi companion.
+
+### Emulator & Oracle Verified — Host C + WSL2 QEMU AArch64 + ARMv7-R Oracle + 1,425-Leaf Menu CI (21)
+
+- SD V60/V90 Speed-Class Unlock (Smart V30+ floor; V10/FAT32 stays blocked)
+- Imola2 Hardware Cinema Mastering (`--imola-master`: flat 16x16 quantization, SAO off, deblocking -6)
+- EVF Auto:1 (LCD-Open Lock) & Auto:2 (500 ms Anti-Chest Debounce)
+- Opt-In Real Spot XS / XL & Custom Cinema AF (`--af-spot`)
+- In-Camera Continuity Ghost / Onion-Skin (30%/50%, Split Wipe, NEON Edge-Diff) & Live Center Spot IRE / Stop Meter
+- Rear LCD D65 Color Calibration (EVF untouched)
+- Digital TC Slate (2.0 s clap timing), Sensor Hours/Thermal JSON Sidecar, SD Write Benchmark & Shutter-Close Guard
+- ARRI-Style Optical Cinema Textures (6 decoupled luminance profiles; chroma NR untouched)
+- Live NEON Film FX (real-time EVF/LCD highlight halation & 24 fps 35mm grain)
+- Camera-to-Timeline Post Bridge (DaVinci Resolve `.csv`, Avid `.ale`, CMX 3600 `.edl`, Gyroflow JSON)
+- Zero-NVRAM Native Pixel Shift (4/16-shot `TRINITY`) & Reclaimed Native Pre-Capture (0.3/0.5/1.0 s)
+- In-Camera 14-Bit Composite RAW NR (4/8/16f -> Adobe DNG 1.4) & Unlicensed 14-Bit CinemaDNG 1.4 Sequence Recorder
+- Astro & Macro Lab (>30 s Hardware Bulb Intervalometer, Optical-DoF Focus Stacker, 650 nm Star HFR)
+- Motion & Time Lab (Zero-ND Smooth Reflection, Holy-Grail Exposure Ramping, Focus HyperTL)
+- Forensics Doctor (13 camera fault signatures, forced PII redaction) & 1-Command Fresh-Clone Builder
+- 60 fps Browser Director's Monitor (UVC/HDMI scopes, LUTs, de-squeeze, onion-skin) & 1-Click `BODYDATA.DAT` Visual Setup
+- Pro Audio Lab (Stereo VU, L/R Phase, Live Scope, 1 kHz Tone) & Broadcast SMPTE ST 12-1 80-Bit LTC WAV Generator
+- Cinema Vitals, 2-Axis Level, Automatic 48 C Thermal Shield, Look Forge (33-cubed `.cube` / IPSX) & Apple Final Cut Pro `.fcpxml` v1.10
+- All-34 Built-In UI Language Unlock & 1-Click Force-English for JP / KR / CN Bodies (`--unlock-lang` / `--force-english`, 0 NVRAM)
+- 4-Point Programmable Cinema FIZ Focus Cue Sequencer (A/B/C/D cosine-eased cues)
+- SD-Card Session Snapshot (atomic CRC32 `/PRIVATE/CINEMALAB/SESSION_STATE.BIN`, 0 camera NVRAM) & Mobile Wi-Fi Director's Remote
+
+### Lab R&D — Opt-In Positive-Margin Silicon Modes & Offline Bench Prototypes (5)
+
+- **Unified All-FPS 3:2 Open Gate (`--lab-allfps`) + Universal Lab Wake-Heal:** 24p/25p 12-bit + 29.97p 11-bit + 50p/60p 11-bit 4K 3:2 + 100p/120p 1080p 3:2 in one session (`0E/0W` Oracle PASS).
+- **6K 30p 12-Bit CinemaScope (`--lab-6k30p-scope`):** Unbinned 12-bit 5760x2400 2.40:1 at NTSC 29.97p (+12.234 ms readout headroom, `0E/0W` Oracle PASS).
+- **Full-Frame 4K 3:2 Open Gate & 12-Bit 4K 2.40:1 Scope at 29.97p (`--lab-og30p-4k`, `--lab-scope30p-12b`):** Positive-margin NTSC 29.97p silicon modes (`0E/0W` Oracle PASS).
+- **High-FPS Open Gate & Scope Lab Modes (`--lab-og1080-120p`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`):** Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p (+0.487 ms), HFR 1080p 3:2, and PAL 50p 12-bit 2.40:1 (`0E/0W` Oracle PASS).
+- **Opt-In Camera-Side Bluetooth Wireless Mic (`--bt-mic`) & Android App:** Offline Host/QEMU/Layer-1 verified (`BTM1` CRC-16, IMA-ADPCM/PCM16); live RFCOMM bring-up on physical camera silicon ongoing.
+
+## Honest Hardware & Policy Limits (Documented No-Gos)
+
+- **No 8K Video:** IMX710 active width is 7,008 photosites (< 7,680 required for native 8K).
+- **No 16-Bit External HDMI RAW:** Upstream VDF RawOut capability bit, post-ISP DISPOUT, DmmCfg pools, and IMX710 movie RAW modes block live HDMI RAW (addressed via in-camera 14-bit CinemaDNG 1.4 sequences).
+- **No Paid Sony Commercial License Bypasses:** Commercial upgrade keys are strictly excluded.
+- **Physical Chassis Limits:** 120 Hz EVF panel, 1/8000 s e-shutter ceiling, 10 fps mechanical/electronic burst ceiling (no 15 fps third-party cap exists on a7C II), no physical cooling fan, and no optical teleconverter bypass on mechanically incompatible lenses.
+
+## Key Documentation Links
+
+- README: https://github.com/ira-koze/project-a7cii/blob/main/README.md
+- Honest No-Gos & Hardware Limits: https://github.com/ira-koze/project-a7cii/blob/main/docs/HONEST_NO_GOS_AND_LIMITS.md
+- Setup Guide: https://github.com/ira-koze/project-a7cii/blob/main/docs/SETUP.md
+- Full Roadmap (Waves 1-31): https://github.com/ira-koze/project-a7cii/blob/main/ROADMAP.md
+- Security Policy: https://github.com/ira-koze/project-a7cii/blob/main/SECURITY.md

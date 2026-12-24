@@ -394,43 +394,43 @@
   const COMPARE_PAIRS = {
     halation: {
       title: "Clean Night Skyline vs. Live 800T Halation",
-      caption: "Drag the divider or use arrow keys across the exact same 640×480 camera scene to inspect real-time red-orange 800T halation & 35mm grain beneath Sony's HUD.",
+      caption: "Drag the divider or use arrow keys across the exact same 640×480 night skyline to inspect real-time red-orange 800T halation and 35mm grain beneath Sony's HUD.",
       leftLabel: "Clean Night Skyline",
       rightLabel: "Live 800T Halation",
       beforeSrc: "assets/renders/live_halation_clean_hud.png",
-      beforeAlt: "Pixel-matched clean night skyline render with identical Sony HUD and zero halation or grain",
+      beforeAlt: "Pixel-matched 640x480 clean night skyline render with Sony HUD and zero halation or grain",
       afterSrc: "assets/renders/live_halation_800t_hud.png",
-      afterAlt: "Compiled camera screen render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
+      afterAlt: "Pixel-matched 640x480 night skyline render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
     },
     ghost: {
-      title: "Continuity Ghost Edge-Diff: Aligned vs. Shifted",
-      caption: "Compare pixel-aligned dark zero-difference vs. shifted cyan/amber ARM64 NEON Edge-Diff alignment heatmap on the exact same 640×480 frame.",
-      leftLabel: "Edge-Diff Aligned",
-      rightLabel: "Edge-Diff Shifted",
-      beforeSrc: "assets/renders/edge_diff_aligned.png",
-      beforeAlt: "Compiled Continuity Ghost Edge-Diff render showing zero residual error when camera is aligned",
-      afterSrc: "assets/renders/edge_diff_shifted.png",
-      afterAlt: "Compiled Continuity Ghost Edge-Diff render highlighting lateral camera shift in cyan and amber"
+      title: "Live Frame vs. Continuity Ghost + Spot IRE",
+      caption: "Drag across the exact same 640×480 night skyline to inspect the shifted Cyan Sobel continuity edge-contour, 25% onion-skin ghost, and live Spot IRE / EV meter cleanly inside Sony's HUD.",
+      leftLabel: "Live Frame Only",
+      rightLabel: "Ghost Edge-Diff + Spot IRE",
+      beforeSrc: "assets/renders/live_halation_clean_hud.png",
+      beforeAlt: "Pixel-matched 640x480 clean live night skyline frame with Sony HUD",
+      afterSrc: "assets/renders/compare_ghost_spot_ire.png",
+      afterAlt: "Pixel-matched 640x480 night skyline displaying shifted Cyan Sobel continuity edge-contours, subtle 25% onion-skin ghost, center spot reticle, and Spot IRE / EV pill inside Sony's HUD"
     },
     scopes: {
       title: "Live Waveform + Focus Rack vs. 15-Stop EL Zone",
-      caption: "Compare Tier B ARM64 NEON live waveform beside A↔B focus distance scaling against Tier A zero-latency 60 fps hardware EL Zone stops.",
+      caption: "Drag across the exact same 640×480 night skyline to compare the real pixel-computed luma waveform and A↔B focus rack against 60 fps 15-stop S-Log3 EL Zone false color with zero HUD bleed.",
       leftLabel: "Waveform + Focus",
       rightLabel: "15-Stop EL Zone",
-      beforeSrc: "assets/renders/focus_rack_waveform.png",
-      beforeAlt: "Rendered camera screen showing live A to B focus pull track beside compact exposure waveform",
-      afterSrc: "assets/renders/el_zone_exposure.png",
-      afterAlt: "Rendered camera screen displaying 15-stop EL Zone color scale legend"
+      beforeSrc: "assets/renders/compare_skyline_waveform.png",
+      beforeAlt: "Pixel-matched 640x480 night skyline with live pixel-computed luma waveform trace and A to B focus rack scale inside Sony's HUD",
+      afterSrc: "assets/renders/compare_skyline_elzone.png",
+      afterAlt: "Pixel-matched 640x480 night skyline mapped through the 15-stop S-Log3 EL Zone false color LUT with bottom stop legend and pure black Sony HUD bars"
     },
     hud: {
-      title: "Pro Depth-of-Field Tape vs. Open Gate Mode Banner",
-      caption: "Compare the optional ARRI-style Depth-of-Field Focus Tape against the transient Full-Frame 4K 60p Open Gate confirmation banner on the exact same SMPTE calibration frame.",
-      leftLabel: "Pro DoF Tape",
-      rightLabel: "FF 4K 60p Banner",
-      beforeSrc: "assets/renders/pro_dof_tape.png",
-      beforeAlt: "Rendered camera screen showing Pro Depth-of-Field focus tape, lens data, temperature, and voltage",
-      afterSrc: "assets/renders/ff60p_open_gate_toast.png",
-      afterAlt: "Rendered camera screen showing Full-Frame 4K 60p 3:2 Open Gate confirmation toast beneath Sony recording timer"
+      title: "Pure Stock View vs. Cinema HUD + REC Tally",
+      caption: "Drag across the exact same 640×480 night skyline to compare pure stock (0 px mods) against the ARRI 3 px crimson REC tally border, dual 16:9 and 9:16 guides, Pro DoF focus tape, and Open Gate banner.",
+      leftLabel: "Pure Stock (0 px Mods)",
+      rightLabel: "Cinema HUD + REC Tally",
+      beforeSrc: "assets/renders/live_halation_clean_hud.png",
+      beforeAlt: "Pixel-matched 640x480 pure stock night skyline viewfinder with zero extra HUD overlays",
+      afterSrc: "assets/renders/compare_cinema_hud_tally.png",
+      afterAlt: "Pixel-matched 640x480 night skyline with ARRI 3 px crimson REC tally border, dual 16:9 and 9:16 guides, Pro DoF focus tape, and Full-Frame 4K 60p Open Gate confirmation pill inside Sony's HUD"
     }
   };
 
@@ -447,21 +447,110 @@
   const comparePctPill = document.getElementById("compare-pct-pill");
   const comparePairBtns = Array.prototype.slice.call(document.querySelectorAll("[data-compare-pair]"));
 
+  const comparePreloadCache = Object.create(null);
+  let compareSwapToken = 0;
+
+  function preloadCompareAsset(src) {
+    if (!src) return Promise.resolve();
+    let entry = comparePreloadCache[src];
+    if (!entry) {
+      const img = new Image();
+      img.decoding = "async";
+      const ready = new Promise(function (resolve) {
+        img.addEventListener("load", function () {
+          if (typeof img.decode === "function") {
+            img.decode().then(resolve, resolve);
+          } else {
+            resolve();
+          }
+        });
+        img.addEventListener("error", resolve);
+      });
+      img.src = src;
+      entry = { img: img, ready: ready };
+      comparePreloadCache[src] = entry;
+    }
+    if (entry.img.complete && entry.img.naturalWidth > 0) {
+      return Promise.resolve();
+    }
+    return entry.ready;
+  }
+
+  Object.keys(COMPARE_PAIRS).forEach(function (key) {
+    preloadCompareAsset(COMPARE_PAIRS[key].beforeSrc);
+    preloadCompareAsset(COMPARE_PAIRS[key].afterSrc);
+  });
+
   function setComparePercent(pct) {
     const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
     const rounded = Math.round(clamped);
-    const rightInset = (100 - clamped).toFixed(2) + "%";
+    const posStr = clamped.toFixed(2) + "%";
+    if (compareStage) {
+      compareStage.style.setProperty("--pos", posStr);
+    }
     if (compareBeforeWrap) {
-      compareBeforeWrap.style.clipPath = "inset(0 " + rightInset + " 0 0)";
+      compareBeforeWrap.style.clipPath = "inset(0 calc(100% - " + posStr + ") 0 0)";
     }
     if (compareDivider) {
-      compareDivider.style.left = clamped.toFixed(2) + "%";
+      compareDivider.style.left = posStr;
     }
     if (comparePctPill) {
       comparePctPill.textContent = rounded + "% / " + (100 - rounded) + "%";
     }
-    if (compareRange && String(compareRange.value) !== String(rounded)) {
-      compareRange.value = String(rounded);
+    if (compareRange) {
+      if (String(compareRange.value) !== String(rounded)) {
+        compareRange.value = String(rounded);
+      }
+      compareRange.setAttribute("aria-valuetext", rounded + "% left, " + (100 - rounded) + "% right");
+    }
+  }
+
+  function setComparePair(key, activeBtn) {
+    const pair = COMPARE_PAIRS[key];
+    if (!pair) return;
+
+    comparePairBtns.forEach(function (b) {
+      const isMatch = activeBtn ? b === activeBtn : b.getAttribute("data-compare-pair") === key;
+      b.setAttribute("aria-pressed", isMatch ? "true" : "false");
+    });
+
+    if (compareTitle) compareTitle.textContent = pair.title;
+    if (compareCaption) compareCaption.textContent = pair.caption;
+    if (compareLeftLabel) compareLeftLabel.textContent = pair.leftLabel;
+    if (compareRightLabel) compareRightLabel.textContent = pair.rightLabel;
+
+    const token = ++compareSwapToken;
+    function commitImages() {
+      if (token !== compareSwapToken) return;
+      if (compareBeforeImg) {
+        if (compareBeforeImg.getAttribute("src") !== pair.beforeSrc) {
+          compareBeforeImg.src = pair.beforeSrc;
+        }
+        compareBeforeImg.alt = pair.beforeAlt;
+      }
+      if (compareAfterImg) {
+        if (compareAfterImg.getAttribute("src") !== pair.afterSrc) {
+          compareAfterImg.src = pair.afterSrc;
+        }
+        compareAfterImg.alt = pair.afterAlt;
+      }
+      setComparePercent(50);
+    }
+
+    const bEntry = comparePreloadCache[pair.beforeSrc];
+    const aEntry = comparePreloadCache[pair.afterSrc];
+    const bothCached =
+      bEntry &&
+      bEntry.img.complete &&
+      bEntry.img.naturalWidth > 0 &&
+      aEntry &&
+      aEntry.img.complete &&
+      aEntry.img.naturalWidth > 0;
+
+    if (bothCached) {
+      commitImages();
+    } else {
+      Promise.all([preloadCompareAsset(pair.beforeSrc), preloadCompareAsset(pair.afterSrc)]).then(commitImages);
     }
   }
 
@@ -480,9 +569,13 @@
       const pct = ((clientX - rect.left) / rect.width) * 100;
       setComparePercent(pct);
     }
+    compareStage.addEventListener("dragstart", function (e) {
+      e.preventDefault();
+    });
     compareStage.addEventListener("pointerdown", function (e) {
-      if (e.target === compareRange) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       dragging = true;
+      compareStage.classList.add("is-dragging");
       if (typeof compareStage.setPointerCapture === "function") {
         try {
           compareStage.setPointerCapture(e.pointerId);
@@ -496,35 +589,25 @@
       if (!dragging) return;
       updateFromPointer(e.clientX);
     });
-    compareStage.addEventListener("pointerup", function () {
+    function endDrag(e) {
+      if (!dragging) return;
       dragging = false;
-    });
-    compareStage.addEventListener("pointercancel", function () {
-      dragging = false;
-    });
+      compareStage.classList.remove("is-dragging");
+      if (e && typeof compareStage.releasePointerCapture === "function") {
+        try {
+          compareStage.releasePointerCapture(e.pointerId);
+        } catch (_) {
+          /* Ignore */
+        }
+      }
+    }
+    compareStage.addEventListener("pointerup", endDrag);
+    compareStage.addEventListener("pointercancel", endDrag);
   }
 
   comparePairBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      const key = btn.getAttribute("data-compare-pair");
-      const pair = COMPARE_PAIRS[key];
-      if (!pair) return;
-      comparePairBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-      });
-      if (compareTitle) compareTitle.textContent = pair.title;
-      if (compareCaption) compareCaption.textContent = pair.caption;
-      if (compareLeftLabel) compareLeftLabel.textContent = pair.leftLabel;
-      if (compareRightLabel) compareRightLabel.textContent = pair.rightLabel;
-      if (compareBeforeImg) {
-        compareBeforeImg.src = pair.beforeSrc;
-        compareBeforeImg.alt = pair.beforeAlt;
-      }
-      if (compareAfterImg) {
-        compareAfterImg.src = pair.afterSrc;
-        compareAfterImg.alt = pair.afterAlt;
-      }
-      setComparePercent(50);
+      setComparePair(btn.getAttribute("data-compare-pair"), btn);
     });
   });
 

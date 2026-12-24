@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>https://ira-koze.github.io/project-a7cii/feed.atom</id>
+  <title>Project a7C II — Release Feed (Sony ILCE-7CM2 Ver. 2.01)</title>
+  <subtitle>100% Free, MIT Open-Source, Zero-Brick Volatile RAM-Only Cinema Lab &amp; Research Suite for the Sony a7C II.</subtitle>
+  <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
+  <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
+  <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
+  <updated>2026-12-23T23:55:00Z</updated>
+  <author>
+    <name>Project a7C II Contributors</name>
+    <uri>https://github.com/ira-koze/project-a7cii</uri>
+  </author>
+  <rights>MIT License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v31.0</id>
+    <title>Project a7C II v31.0 (Wave 31): 6K 30p 12-Bit CinemaScope, Pro Audio + SMPTE LTC, Cinema Vitals, 4-Point Cine FIZ, SD Session Snapshot, All-34 Language Unlock &amp; Studio Hub Look Forge</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v31.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T23:55:00Z</updated>
+    <published>2026-12-23T23:55:00Z</published>
+    <category term="release"/>
+    <category term="wave-31"/>
+    <summary type="text">Wave 31 flagship release (32 Cinema Lab tools across 2 overflow-proof groups G01=14/G02=18, 41 default-ON modules, 282 SHA-256 pins, 0 NAND writes, 0 live-menu leaks): adds opt-in 6K (5760x2400) 12-Bit 2.40:1 CinemaScope at 29.97p, Pro Audio Lab with broadcast 80-bit SMPTE LTC WAV generation, Cinema Vitals with automatic 48 C Thermal Shield and black-box CSV/SVG chart, 4-Point programmable Cinema FIZ focus sequencer, atomic CRC32 SD-Card Session Snapshot (SESSION_STATE.BIN), 100% volatile RAM All-34 Language Unlock and 1-Click Force-English for JP/KR/CN bodies, 2.0 s Digital Slate polish, zero-CDN Mobile Wi-Fi Remote plus $15 Pi Zero 2 W pocket dongle with safe --putback, and Studio Hub v31.0 Cinema Look Forge (33-cubed .cube + IPSX RAM push) and Apple Final Cut Pro .fcpxml v1.10 export.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v30.0</id>
+    <title>Project a7C II v30.0 (Wave 30): Unified All-FPS 3:2 Open Gate, Universal Lab Wake-Heal, Continuity Ghost &amp; Spot IRE, Studio Hub v30.0 Director's Monitor</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v30.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T20:46:19Z</updated>
+    <published>2026-12-23T20:46:19Z</published>
+    <category term="release"/>
+    <category term="wave-30"/>
+    <summary type="text">Wave 30 unifies 24p/25p 12-bit 4K 3:2, 29.97p 11-bit 4K 3:2, 50p/60p 11-bit 4K 3:2, and 100p/120p Winner A4 1080p 3:2 Open Gate into one live session (--lab-allfps) backed by Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1, 0 NAND). Adds default-ON in-camera Continuity Ghost / Onion-Skin (30%/50%, Split Wipe, ARM64 NEON Edge-Diff) and live center 16x16 Spot IRE / S-Log3 Stop Meter (G02 #15), Studio Hub v30.0 with 1-Click BODYDATA.DAT Visual Setup, 4-second Zero-Click Battery-Swap Auto-Restore Watch, 60 fps pure-browser Director's Monitor over UVC/HDMI, and 260/260 cold-clone SHA-256 pins.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v29.0</id>
+    <title>Project a7C II v29.0 (Wave 29): Zero-Leak Stock Menus, In-Camera 14-Bit CinemaDNG 1.4, 30p/120p Silicon Fixes &amp; Live 5-View Studio Hub</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v29.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T18:17:22Z</updated>
+    <published>2026-12-23T18:17:22Z</published>
+    <category term="release"/>
+    <category term="wave-29"/>
+    <summary type="text">Wave 29 eliminates all stock-menu row leaks by relocating scope_osd and ff60p_menu onto verified dead-owner donor rows (0 leaks across 962 live leaves / 4,146 rows, enforced permanently in static and Layer-1 QEMU CI). Completes CXD90057 DWC_hdmi_tx register audit proving upstream HDMI RAW walls and ships in-camera 14-bit linear Bayer CinemaDNG 1.4 sequence capture (raw_stack_c2_v1 v2 Row #5 + tools/cinema_dng_packager.py), real-silicon fixes for og30p_4k, scope30p_12b, og1080_120p, and og1080_hfr, plus macos-15 Apple Silicon release packaging.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v28.0</id>
+    <title>Project a7C II v28.0 (Wave 28): 1080p 3:2 120p Winner A4, 14-Bit RAW NR Stack DNG, 2-Group Cinema Lab &amp; Calm 5-View Studio Hub</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v28.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T16:25:28Z</updated>
+    <published>2026-12-23T16:25:28Z</published>
+    <category term="release"/>
+    <category term="wave-28"/>
+    <summary type="text">Wave 28 overturns the 1080p 3:2 @ 119.88p ceiling cleanly via native 3x3 V-ROI Winner A4 (91.4%-FF 2134x1422 -> 1920x1280, +0.487 ms margin on free HD modes), splits Cinema Lab into 2 overflow-safe groups under Sony's 20-item ListView cap, adds default-ON in-camera 14-bit Composite RAW NR stacking (4/8/16f + handheld +-16 px -> Adobe DNG 1.4, +6/+9/+12 dB SNR), relocates opt-in BT Mic into Page-0 zero cave, adds SD Profile Sync + headless Auto-Restore Watch, LUT Lab v28 (11 recipes), DaVinci/ALE/EDL/Gyroflow Post Bridge, and calm 5-view Studio Hub v28.0 (250/250 pins).</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v27.0</id>
+    <title>Project a7C II v27.0 (Wave 27): Full-Frame 30p Open Gate &amp; 12-Bit Scope, Imola2 Mastering, Spectral MLUT v4, Motion Lab &amp; 1-Command Fresh Setup</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v27.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T14:11:50Z</updated>
+    <published>2026-12-23T14:11:50Z</published>
+    <category term="release"/>
+    <category term="wave-27"/>
+    <summary type="text">Wave 27 delivers opt-in Imola2 Hardware Cinema Mastering (--imola-master: flat 16x16 quantization, SAO disabled, deblocking -6, 0 CP touches), 11-stock Spectral 3D-MLUT v4 (Kodak 2383, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400), positive-margin NTSC 29.97p FF 4K 3:2 Open Gate (+20.96 ms) and 12-bit 4K 2.40:1 Scope (+12.23 ms), Motion &amp; Time Lab (Zero-ND Smooth Reflection, Holy-Grail, HyperTL), opt-in camera-side Bluetooth Wireless Mic (--bt-mic), 12-signature Forensics Doctor with PII redaction, GitHub CI verification, and 1-command cold-clone bootstrapper tools/setup_workspace.py (243/243 pins).</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v26.0</id>
+    <title>Project a7C II v26.0 (Wave 26): Live NEON Film FX, 3-IPC Scopes v4.1, 61 KB Bulk Film Rolls &amp; Cross-Platform Release CI</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v26.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T11:40:19Z</updated>
+    <published>2026-12-23T11:40:19Z</published>
+    <category term="release"/>
+    <category term="wave-26"/>
+    <summary type="text">Wave 26 introduces real-time ARM64 NEON Live Film FX (wide-radius optical highlight halation and 24 fps 35mm grain preview composited beneath Sony HUD), upgrades Scopes to 3-IPC persistent DMM v4.1 with Dekker DMYL coordination (11.7x fewer IPCs/frame), accelerates Film Rolls 3.44x via 61 KB 4-cluster bulk DMA, ships the Android Bluetooth Wireless Mic companion app (apps/android-bt-mic/), and automates standalone Windows, macOS, and Linux Studio Hub release packaging.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v25.0</id>
+    <title>Project a7C II v25.0 (Wave 25): ARRI-Style Optical Cinema Textures, Astro &amp; Macro Lab, Universal AF Limiter &amp; Field Polish</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v25.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T04:11:07Z</updated>
+    <published>2026-12-23T04:11:07Z</published>
+    <category term="release"/>
+    <category term="wave-25"/>
+    <summary type="text">Wave 25 adds 6 decoupled ARRI-style Optical Cinema Texture profiles (preserving factory chroma NR and EVF untouched), Astro &amp; Macro Lab (>30 s hardware Bulb Intervalometer with 45 C cooling gaps, Optical-DoF Focus Stacker, and 650 nm crimson Star HFR meter), universal 50 Hz software AF Focus Limiter A-B for any E-mount lens, in-camera sequential SD write benchmark, 1-tap Shutter-Close-on-Power-Off guard, and six earlier-wave polish upgrades across De-Squeeze, Stills FX, Film Rolls, Cine EI, Big6, and UVC Webcam.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v24.0</id>
+    <title>Project a7C II v24.0 (Wave 24): Proven 911 ms Suspend-to-RAM Wake-Heal, Frontier Cinema Tools, Reclaimed No-Gos &amp; IMX710 Silicon Modes</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v24.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-23T02:22:14Z</updated>
+    <published>2026-12-23T02:22:14Z</published>
+    <category term="release"/>
+    <category term="wave-24"/>
+    <summary type="text">Wave 24 promotes Suspend-to-RAM CP Wake-Heal to Proven on Silicon (CT6_20261222T150639Z: 911 ms, 92/92 spans, 0 errors, 0 NAND writes) and adds Hyperfocal Servo Lock, Live Auto-ETTR, Proxy-OFF Warning, Digital TC Slate with JSON sidecars, Rear LCD D65 Calibration, Smart V30+ SD Unlock, CineStill 800T 3200K auto-WB, composable 0-9 grain + /DCIM/101CLEAN/, reclaimed Native CP Pre-Capture (0.3/0.5/1.0 s), EVF Auto:1/Auto:2 500 ms debounce, opt-in Real Spot XS/XL Custom AF, plus opt-in 1080p 3:2 HFR OG and Gate 3 PAL 50p 12-bit CinemaScope.</summary>
+  </entry>
+</feed>

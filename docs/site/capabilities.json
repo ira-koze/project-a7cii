@@ -1,0 +1,663 @@
+{
+  "schema_version": "1.0.0",
+  "generated_for_release": "v31.0",
+  "license": "MIT",
+  "brick_risk": "none_ram_only",
+  "project": {
+    "name": "Project a7C II",
+    "repository": "https://github.com/ira-koze/project-a7cii",
+    "website": "https://ira-koze.github.io/project-a7cii/",
+    "releases_url": "https://github.com/ira-koze/project-a7cii/releases/latest",
+    "camera_model": "Sony ILCE-7CM2 (a7C II)",
+    "firmware_version": "2.01",
+    "official_bodydata_sha256": "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
+    "license": "MIT",
+    "license_url": "https://github.com/ira-koze/project-a7cii/blob/main/LICENSE",
+    "cost": "free",
+    "open_source": true,
+    "closed_blobs": false,
+    "paid_sony_licenses_touched": false,
+    "persistence_model": "volatile_ram_only_with_wake_heal",
+    "nand_writes_bytes": 0,
+    "mod_nvram_writes": 0,
+    "brick_risk": "none_ram_only",
+    "factory_recovery": "10-15 second NP-FZ100 battery pull restores 100% factory Sony Ver. 2.01 executable RAM"
+  },
+  "verification_legend": {
+    "camera_tested": "Confirmed on physical Sony ILCE-7CM2 Ver. 2.01 hardware (recordings, stills, live USB telemetry, or hardware Wake-Heal captures).",
+    "emulator_verified": "Passed Host x86_64 C unit tests, WSL2 qemu-aarch64-static Cortex-A53 execution, ARMv7-R Silicon Oracle (where applicable), 1,425-leaf Menu Walker, zero-leak static/live CI, and bit-exact Level 38 Put-Back.",
+    "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
+  },
+  "verification_counts": {
+    "total": 39,
+    "camera_tested": 13,
+    "emulator_verified": 21,
+    "lab_rd": 5
+  },
+  "capabilities": [
+    {
+      "id": "unified-allfps-open-gate",
+      "name": "Unified All-FPS Open Gate (24p / 30p / 60p / 120p) + Universal Lab Wake-Heal",
+      "category": "video",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 30",
+      "source_files": [
+        "tools/src/og_allfps_cp_drv.c",
+        "tools/src/og_allfps_file_resolver.c",
+        "tools/src/cp_wake_heal_lab_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md"
+    },
+    {
+      "id": "full-frame-4k-50p-60p",
+      "name": "Full-Frame 4K 50p/60p (Gate 2G v2)",
+      "category": "video",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 20",
+      "source_files": [
+        "tools/src/ff60p_2f_8lane_drv.c",
+        "tools/src/ff60p_menu_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md"
+    },
+    {
+      "id": "live-6-mode-open-gate-playback",
+      "name": "Live 6-Mode Open Gate & Universal Playback",
+      "category": "video",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 4",
+      "source_files": [
+        "tools/src/og_menu_block.c",
+        "tools/src/og_multi_resolver_w15.c",
+        "tools/src/play57proxy_v2.c",
+        "tools/src/play_cinema_compat.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/OPEN_GATE_ARCHITECTURE.md"
+    },
+    {
+      "id": "pro-4k-bitrates-hevc-webcam",
+      "name": "4K Pro Bitrates (200M/280M), 10-Bit 30p/25p HEVC & USB-C Webcam Guard",
+      "category": "video",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 9",
+      "source_files": [
+        "tools/src/og_height_resolver_v3.c",
+        "tools/src/w15_syncrc_stubs_uvc.S"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "sd-v60-v90-speed-unlock",
+      "name": "SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/sd_speed_unlock_loader.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "silicon-lab-120p-hfr-pal50",
+      "name": "Silicon Lab Modes: 1080p 3:2 @ 120p, HFR, PAL 50p 12-Bit & 120p Scope",
+      "category": "video",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 28",
+      "source_files": [
+        "tools/src/og1080_120p_cp_drv.c",
+        "tools/src/og1080_120p_file_resolver.c",
+        "tools/src/og1080_hfr_cp_drv.c",
+        "tools/src/gate3_pal50_12b_cp_drv.c",
+        "tools/src/scope120p_cp_drv.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_1080_120P_AND_HDMI_AUDIT.md"
+    },
+    {
+      "id": "imola2-cinema-mastering",
+      "name": "Imola2 Hardware Cinema Mastering",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 27",
+      "source_files": [
+        "tools/src/readcheck_imola_master_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_IMOLA2_MASTERING.md"
+    },
+    {
+      "id": "ff-4k-30p-og-and-12b-scope",
+      "name": "Full-Frame 4K 3:2 Open Gate & 12-Bit Scope at 29.97p",
+      "category": "video",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 27",
+      "source_files": [
+        "tools/src/ntsc30p_cp_drv.c",
+        "tools/src/ntsc30p_file_resolver.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_SILICON_30P_120P_FIXES.md"
+    },
+    {
+      "id": "shutter-angle-v22-true-cine-ei",
+      "name": "Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI",
+      "category": "ergonomics",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 6",
+      "source_files": [
+        "tools/src/shutter_dial_v22.c",
+        "tools/src/cineei_logic.c",
+        "tools/src/cineei_stubs_v4.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CINEMA_FEATURES.md"
+    },
+    {
+      "id": "cinema-lab-big6-main-ctrl-battery",
+      "name": "2-Group Cinema Lab (32 Tools), Big6, Main Control v2 & Battery %",
+      "category": "ergonomics",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 15",
+      "source_files": [
+        "tools/src/cinema_lab_block.c",
+        "tools/src/big6_home_v1.c",
+        "tools/src/main_control_v2.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_SILICON_FIXES_AND_UX.md"
+    },
+    {
+      "id": "focus-rack-hyperfocal-af-limiter-focusmap",
+      "name": "A-B Focus Rack, Hyperfocal Lock, AF Limiter & 45/45 Focus Map",
+      "category": "ergonomics",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 15",
+      "source_files": [
+        "tools/src/focus_rack_block.c",
+        "tools/src/focus_rack_core.c",
+        "tools/src/focus_rack_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+    },
+    {
+      "id": "evf-auto-debounce",
+      "name": "EVF Auto:1 / Auto:2 & 500 ms Anti-Chest Debounce",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/evf_auto_debounce_block.c",
+        "tools/src/evf_cave.S"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "real-spot-xs-xl-custom-af",
+      "name": "Real Spot XS / XL & Custom Cinema AF",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/af_spot_custom_block.c",
+        "tools/src/af_spot_custom_cp.S",
+        "tools/src/af_reticle_cave.S"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "continuity-ghost-spot-ire",
+      "name": "In-Camera Continuity Ghost / Onion-Skin & Live Spot IRE / Stop Meter",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 30",
+      "source_files": [
+        "tools/src/ghost_overlay_block.c",
+        "tools/src/ghost_overlay_core.h",
+        "tools/src/ghost_overlay_neon.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_GHOST_OVERLAY_AND_SPOT_IRE.md"
+    },
+    {
+      "id": "zero-lag-60fps-scopes-auto-ettr",
+      "name": "Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR",
+      "category": "monitoring",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 6",
+      "source_files": [
+        "tools/src/scope_osd_block.c",
+        "tools/src/waveform_fc_core_v4.c",
+        "tools/src/ettr_core.h",
+        "tools/src/scope_dmm_yield.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_ZERO_MENU_LEAKS_AND_SHOWCASE.md"
+    },
+    {
+      "id": "spectral-3d-mluts-16-slot-pool",
+      "name": "11-Stock Spectral 3D MLUTs v4, Real-Time LUT Canvas & 16-Slot Pool",
+      "category": "monitoring",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 15",
+      "source_files": [
+        "tools/src/mlut_ram_block.c",
+        "tools/src/mlut_usb_uploader.c",
+        "tools/lut_lab_generator.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_COLOR_SCIENCE.md"
+    },
+    {
+      "id": "rear-lcd-d65-calibration",
+      "name": "Rear LCD D65 Color Calibration (EVF Stock)",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/lcd_d65_cal_block.c",
+        "tools/src/lcd_d65_cal_loader.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "frame-guides-mattes-grids-desqueeze",
+      "name": "Frame Guides, 6 Mattes, 23 Grids & Anamorphic De-Squeeze",
+      "category": "monitoring",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 10",
+      "source_files": [
+        "tools/src/frame_guides_block.c",
+        "tools/src/frame_guides_core.h",
+        "tools/src/evf_dsq_block.c",
+        "tools/src/markers_og_cave.S"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md"
+    },
+    {
+      "id": "digital-tc-slate-sd-bench-shutter-guard",
+      "name": "Digital TC Slate, SD Write Benchmark & Shutter-Close Guard",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/digital_slate_block.c",
+        "tools/src/digital_slate_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_FEEL_AND_SLATE.md"
+    },
+    {
+      "id": "optical-cinema-textures",
+      "name": "ARRI-Style Optical Cinema Textures & Grain-Preserving HEVC",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 25",
+      "source_files": [
+        "tools/src/cinema_textures_block.c",
+        "tools/src/cinema_textures_loader.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+    },
+    {
+      "id": "live-neon-film-fx",
+      "name": "Live Film FX: Real-Time NEON Halation & 35mm Grain",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 26",
+      "source_files": [
+        "tools/src/film_fx_live_block.c",
+        "tools/src/live_halation_neon.c",
+        "tools/src/live_halation_neon.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md"
+    },
+    {
+      "id": "camera-to-timeline-post-bridge",
+      "name": "Camera-to-Timeline Post Bridge (DaVinci CSV, ALE, EDL & Gyroflow)",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 28",
+      "source_files": [
+        "tools/cinema_post_bridge.py",
+        "apps/studio_hub/post_bridge_api.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_CINEMA_ECOSYSTEM.md"
+    },
+    {
+      "id": "film-rolls-fl23-atomic-recipes",
+      "name": "12 Photochemical Film Rolls (incl. Native FL2/FL3) & 9 Atomic Recipes (800T 3200K)",
+      "category": "stills",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 10",
+      "source_files": [
+        "tools/src/film_rolls_block.c",
+        "tools/src/film_recipes_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md"
+    },
+    {
+      "id": "xpan-stills-double-exposure-dct-grain",
+      "name": "XPAN Stills, 33 MP Double Exposure & Composable 35mm Grain",
+      "category": "stills",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 10",
+      "source_files": [
+        "tools/src/xpan_stills_block.c",
+        "tools/src/stills_fx_block.c",
+        "tools/src/stills_fx_core.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md"
+    },
+    {
+      "id": "pixel-shift-and-precapture",
+      "name": "Zero-NVRAM Pixel Shift (4/16-Shot) & Native Pre-Capture",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 21",
+      "source_files": [
+        "tools/src/pixel_shift_block.c",
+        "tools/src/precap_timeshift_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+    },
+    {
+      "id": "raw-nr-stack-and-cinemadng-14b",
+      "name": "In-Camera 14-Bit RAW NR & CinemaDNG 1.4 Sequence Recorder",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 28",
+      "source_files": [
+        "tools/src/raw_stack_block.c",
+        "tools/src/raw_stack_core.h",
+        "tools/src/raw_stack_neon.c",
+        "tools/cinema_dng_packager.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_CXD90057_HDMI_RAW_AND_CINEMADNG.md"
+    },
+    {
+      "id": "suspend-to-ram-wake-heal-auto-restore",
+      "name": "Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore",
+      "category": "stills",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 24",
+      "source_files": [
+        "tools/src/cp_wake_heal_block.c",
+        "tools/sd_profile_sync.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_WAKE_HEAL_PROVEN.md"
+    },
+    {
+      "id": "astro-and-macro-lab",
+      "name": "Astro & Macro Lab: >30s Bulb, Optical Focus Stacker & Star HFR",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 25",
+      "source_files": [
+        "tools/src/astro_macro_block.c",
+        "tools/src/astro_macro_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+    },
+    {
+      "id": "motion-and-time-lab",
+      "name": "Motion & Time Lab: Smooth Reflection, Holy-Grail & HyperTL",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 27",
+      "source_files": [
+        "tools/src/motion_lab_block.c",
+        "tools/src/motion_lab_core.h",
+        "tools/src/motion_lab_neon.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md"
+    },
+    {
+      "id": "camera-bt-wireless-mic",
+      "name": "Camera-Side Bluetooth Wireless Mic & Android Companion",
+      "category": "stills",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 27",
+      "source_files": [
+        "tools/src/bt_mic_block.c",
+        "tools/src/bt_mic_core.c",
+        "tools/src/avcam_bt_audio_cave.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_BT_MIC.md"
+    },
+    {
+      "id": "forensics-doctor-fresh-setup-ci",
+      "name": "Forensics Doctor, 1-Command Fresh Setup & GitHub CI",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 27",
+      "source_files": [
+        "tools/forensics_analyzer.py",
+        "tools/setup_workspace.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/SETUP.md"
+    },
+    {
+      "id": "directors-monitor-visual-setup-auto-restore",
+      "name": "60fps Browser Director's Monitor, 1-Click BODYDATA.DAT Setup & Zero-Click Auto-Restore",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 30",
+      "source_files": [
+        "apps/studio_hub/launcher.py",
+        "apps/studio_hub/server.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_DIRECTOR_HUB_AND_DOMINANCE.md"
+    },
+    {
+      "id": "studio-hub-6-app-ecosystem",
+      "name": "Calm 5-View Studio Hub v31.0 & 6-App Companion Ecosystem",
+      "category": "stills",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 23",
+      "source_files": [
+        "apps/studio_hub/launcher.py",
+        "apps/studio_hub/hub_model.py",
+        "apps/desktop/loader_model.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CROSS_PLATFORM_APPS.md"
+    },
+    {
+      "id": "6k-30p-12bit-cinemascope",
+      "name": "6K 30p 12-Bit CinemaScope (5760x2400)",
+      "category": "video",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/og6k30p_scope_cp_drv.c",
+        "tools/src/og6k30p_scope_file_resolver.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_6K30P_SILICON_REPORT.md"
+    },
+    {
+      "id": "pro-audio-lab-smpte-ltc",
+      "name": "Pro Audio Lab & SMPTE LTC Timecode Generator",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/pro_audio_lab_block.c",
+        "tools/src/pro_audio_dsp.c",
+        "tools/src/pro_audio_lab_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_PRO_AUDIO_LAB_AND_LTC.md"
+    },
+    {
+      "id": "cinema-vitals-thermal-shield-look-forge-fcpxml",
+      "name": "Cinema Vitals, 48 C Thermal Shield, Look Forge & Apple FCPXML",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/cinema_vitals_block.c",
+        "tools/src/cinema_vitals_core.h",
+        "tools/cinema_post_bridge.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_VITALS_AND_THERMAL_SHIELD.md"
+    },
+    {
+      "id": "all-34-language-unlock-force-english",
+      "name": "All-34 Language Unlock & 1-Click Force-English (JP / KR / CN)",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/lang_unlock_block.c",
+        "tools/src/lang_unlock_core.h",
+        "tools/src/lang_unlock_loader.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_LANGUAGE_UNLOCK.md"
+    },
+    {
+      "id": "cine-fiz-4-point-focus-sequencer",
+      "name": "4-Point Programmable Cinema FIZ Focus Cue Sequencer",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/cine_fiz_cue_block.c",
+        "tools/src/cine_fiz_cue_core.h",
+        "tools/src/cine_fiz_cue_loader.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINE_FIZ_SEQUENCER.md"
+    },
+    {
+      "id": "sd-session-snapshot-2s-slate-mobile-remote",
+      "name": "SD-Card Session Snapshot, 2.0 s Slate & Mobile Wi-Fi Remote",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "wave": "Wave 31",
+      "source_files": [
+        "tools/src/session_snap_block.c",
+        "tools/src/session_snap_core.h",
+        "apps/bridge/static/remote.html"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md"
+    }
+  ],
+  "wave32_parity_blueprints": [
+    {
+      "id": "ntsc-pal-startup-nag-skip",
+      "name": "Skip 'Running on NTSC.' / 'Running on PAL.' Wake/Resume Popup",
+      "category": "ergonomics",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
+    },
+    {
+      "id": "vertical-display-orientation",
+      "name": "Vertical Display Orientation Unlock (0 B Cave)",
+      "category": "ergonomics",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
+    },
+    {
+      "id": "custom-eshutter-sound-ram",
+      "name": "Custom E-Shutter Sound (SysSound.bin 32B-BFP RAM Remap / Upload)",
+      "category": "ergonomics",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
+    },
+    {
+      "id": "aspect6-full-stills-superset",
+      "name": "Aspect6 Full Stills Superset (17:6, 65:24, 5:4, 7:6, 21:9, 2.35:1)",
+      "category": "stills",
+      "verification": "lab_rd",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
+    },
+    {
+      "id": "raw-hdr-bracket-merge-dng16",
+      "name": "14-Bit Linear RAW HDR Bracket Merge (3-Shot -> 16-Bit HDR .DNG)",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "MIT",
+      "source_files": [
+        "tools/src/raw_hdr_merge_core.h",
+        "tools/src/raw_hdr_merge_core.c",
+        "tools/tests/test_raw_hdr_merge_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
+    }
+  ]
+}

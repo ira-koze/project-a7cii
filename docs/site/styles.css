@@ -2346,6 +2346,7 @@ p {
 }
 
 .compare-stage {
+  --pos: 50%;
   position: relative;
   width: 100%;
   max-width: 760px;
@@ -2356,6 +2357,7 @@ p {
   background: #050608;
   border: 1px solid var(--ring);
   user-select: none;
+  -webkit-user-select: none;
   touch-action: pan-y;
   cursor: ew-resize;
 }
@@ -2363,8 +2365,11 @@ p {
 .compare-stage__before {
   position: absolute;
   inset: 0;
-  clip-path: inset(0 50% 0 0);
+  width: 100%;
+  height: 100%;
+  clip-path: inset(0 calc(100% - var(--pos, 50%)) 0 0);
   pointer-events: none;
+  will-change: clip-path;
 }
 
 .compare-stage__img {
@@ -2373,9 +2378,12 @@ p {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  max-width: none;
+  object-fit: fill;
   background: #050608;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .compare-badge {
@@ -2405,11 +2413,11 @@ p {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
+  left: var(--pos, 50%);
   width: 2px;
   transform: translateX(-1px);
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.7);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.72);
   z-index: 4;
   pointer-events: none;
 }
@@ -2431,6 +2439,12 @@ p {
   justify-content: center;
   font-size: 13px;
   font-weight: 700;
+  transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.compare-stage.is-dragging .compare-knob {
+  transform: translate(-50%, -50%) scale(1.06);
+  border-color: #ffffff;
 }
 
 .compare-range {
@@ -2441,6 +2455,7 @@ p {
   height: 100%;
   margin: 0;
   opacity: 0;
+  pointer-events: none;
   cursor: ew-resize;
 }
 

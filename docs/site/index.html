@@ -11,7 +11,7 @@
   <meta property="og:description" content="Loaded in volatile RAM over USB-C. Never flashed. Proven 911 ms Wake-Heal, Universal Lab Wake-Heal, 4-second Zero-Click Battery-Swap Auto-Restore, and 10-second battery-pull return to factory Sony Ver. 2.01 firmware.">
   <meta property="og:url" content="https://ira-koze.github.io/project-a7cii/">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="styles.css?v=31.0">
+  <link rel="stylesheet" href="styles.css?v=31.1">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -1084,13 +1084,13 @@
         <div class="compare-card__head">
           <div>
             <h3 class="compare-card__title" id="compare-title">Clean Night Skyline vs. Live 800T Halation</h3>
-            <p class="compare-card__sub" id="compare-caption">Drag the divider or use left/right arrow keys across the exact same 640×480 camera scene.</p>
+            <p class="compare-card__sub" id="compare-caption">Drag the divider or use arrow keys across the exact same 640×480 night skyline to inspect real-time red-orange 800T halation and 35mm grain beneath Sony's HUD.</p>
           </div>
           <div class="segmented" role="group" aria-label="Choose comparison pair">
             <button type="button" class="pill-btn" aria-pressed="true" data-compare-pair="halation">800T Halation</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-compare-pair="ghost">Ghost Edge-Diff</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-compare-pair="ghost">Ghost + Spot IRE</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-compare-pair="scopes">Waveform / EL Zone</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-compare-pair="hud">DoF Tape / Open Gate</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-compare-pair="hud">Cinema HUD / Tally</button>
           </div>
         </div>
 
@@ -1105,18 +1105,20 @@
             id="compare-after-img"
             class="compare-stage__img"
             src="assets/renders/live_halation_800t_hud.png"
-            alt="Compiled camera screen render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
+            alt="Pixel-matched 640x480 night skyline render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
             width="640"
             height="480"
+            draggable="false"
           >
           <div class="compare-stage__before" id="compare-before-wrap">
             <img
               id="compare-before-img"
               class="compare-stage__img"
               src="assets/renders/live_halation_clean_hud.png"
-              alt="Pixel-matched clean night skyline render with identical Sony HUD and zero halation or grain"
+              alt="Pixel-matched 640x480 clean night skyline render with Sony HUD and zero halation or grain"
               width="640"
               height="480"
+              draggable="false"
             >
           </div>
           <div class="compare-divider" id="compare-divider" aria-hidden="true">
@@ -2868,6 +2870,6 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
     </p>
   </footer>
 
-  <script src="app.js?v=31.0" defer></script>
+  <script src="app.js?v=31.1" defer></script>
 </body>
 </html>
