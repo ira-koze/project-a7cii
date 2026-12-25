@@ -140,6 +140,28 @@ int main(void) {
         "UXMB toast coalesce OFF");
     CHK(strstr(g_bus.slots[0].text, "OFF") != NULL && g_bus.slots[0].accent == UX_ACCENT_SLATE && g_bus.write_seq == 2u, "toast coalesced in-place");
 
+    /* 6. Ver. 2.01 fused REC active classifier & 1-based e-Shutter guidance toast */
+    CHK(precap_is_rec_active(0u, 0u, 0u) == 0u, "STANDBY -> enabled");
+    CHK(precap_is_rec_active(4u, 4u, 4u) == 0u, "STOP_PROC -> not active REC");
+    CHK(precap_is_rec_active(2u, 0u, 0u) == 1u, "master RECORDING -> blocks");
+    CHK(precap_is_rec_active(0u, 3u, 0u) == 1u, "procam RECORDING -> blocks");
+    CHK(precap_is_rec_active(0u, 0u, 1u) == 1u, "slot1 START_PROC -> blocks");
+
+    CHK(precap_is_eshutter_active(1u, 1u) == 0u, "Silent=OFF(1) + Shutter=AUTO(1) -> not e-shutter");
+    CHK(precap_is_eshutter_active(1u, 2u) == 0u, "Silent=OFF(1) + Shutter=MECHA(2) -> not e-shutter");
+    CHK(precap_is_eshutter_active(2u, 1u) == 1u, "Silent=ON(2) -> e-shutter active");
+    CHK(precap_is_eshutter_active(1u, 3u) == 1u, "Shutter=ELEC(3) -> e-shutter active");
+
+    u32 acc = 0u, dur = 0u;
+    const char *m_esh = precap_commit_toast(2u, 2u, 0u, &acc, &dur);
+    CHK(strstr(m_esh, "E-SHUTTER+CONT") != NULL && acc == UX_ACCENT_GOLD && dur == 3000u, "EFCS guidance toast");
+    const char *m_mov = precap_commit_toast(2u, 3u, 1u, &acc, &dur);
+    CHK(strstr(m_mov, "STILLS") != NULL && acc == UX_ACCENT_GOLD && dur == 3000u, "Movie standby guidance toast");
+    const char *m_ok = precap_commit_toast(2u, 2u, 1u, &acc, &dur);
+    CHK(strstr(m_ok, "0.5S S1 ARMED") != NULL && acc == UX_ACCENT_TEAL && dur == 2200u, "Stills+e-Shutter armed toast");
+    const char *m_off = precap_commit_toast(0u, 2u, 0u, &acc, &dur);
+    CHK(strstr(m_off, "OFF") != NULL && acc == UX_ACCENT_SLATE && dur == 1500u, "Off toast");
+
     printf("test_precap_timeshift_v1: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

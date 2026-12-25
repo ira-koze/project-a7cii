@@ -64,11 +64,9 @@ static i32  g_mock_pitch_x10 = -25;
 static i32  g_mock_roll_x10 = 12;
 static int  g_mock_beep_ok = 1;
 static u32  g_beep_calls = 0u;
-static int  g_mock_pwroff_ok = 1;
-static u32  g_pwroff_calls = 0u;
-static u32  g_mock_ram_silent_pwroff = 1u;
-static u32  g_mock_ram_shut_pwroff = 1u;
-static u32  g_mock_4146_arg = 99u;
+static u32  g_cp_hidden_state = 0u;
+static u32  g_cp_hide_calls = 0u;
+static u32  g_cp_show_calls = 0u;
 static u32  g_toast_calls = 0u;
 static u32  g_last_toast_prio = 0u;
 static u32  g_last_toast_acc = 0u;
@@ -110,15 +108,9 @@ int slate_host_fire_beep(void) {
     g_beep_calls++;
     return g_mock_beep_ok;
 }
-
-int slate_host_arm_pwroff_shutter(void) {
-    g_pwroff_calls++;
-    if (!g_mock_pwroff_ok) return 0;
-    /* Mirror exact Ver. 2.01 volatile RAM writes & PID 0x4146 (in.shutter_pwroff=0 -> wire=1 ON!) */
-    g_mock_ram_silent_pwroff = 0u;
-    g_mock_ram_shut_pwroff   = 0u;
-    g_mock_4146_arg          = 0u;
-    return 1;
+void slate_host_set_cp_hidden(u32 hide) {
+    g_cp_hidden_state = hide ? 1u : 0u;
+    if (hide) g_cp_hide_calls++; else g_cp_show_calls++;
 }
 
 void slate_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
@@ -229,11 +221,9 @@ static void reset_env(void) {
     g_mock_pitch_x10 = -25; g_mock_roll_x10 = 12;
     g_mock_beep_ok = 1;
     g_beep_calls = 0u;
-    g_mock_pwroff_ok = 1;
-    g_pwroff_calls = 0u;
-    g_mock_ram_silent_pwroff = 1u;
-    g_mock_ram_shut_pwroff = 1u;
-    g_mock_4146_arg = 99u;
+    g_cp_hidden_state = 0u;
+    g_cp_hide_calls = 0u;
+    g_cp_show_calls = 0u;
     g_toast_calls = 0u;
     g_last_toast_prio = 0u;
     g_last_toast_acc = 0u;
@@ -319,9 +309,13 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
     CHECK(slate_cond() == 1u);
     CHECK(g_slate_host_data.label == 1u);
     CHECK(g_slate_host_data.roll == 1u && g_slate_host_data.scene == 1u && g_slate_host_data.take == 1u);
-    CHECK(g_slate_host_data.auto_log == 1u);
+    /* Wave 32.3 Fix A: Starts cleanly Off (Row 0 = "Off", auto_log == 0)! */
+    CHECK(g_slate_host_data.auto_log == 0u);
+    CHECK(slate_get() == SLATE_ROW_OFF);
+    CHECK(strcmp(SLATE_LABELS[1].text, "Off") == 0);
+    CHECK(strcmp(SLATE_LABELS[2].text, "Show Slate Card") == 0);
 
-    /* PART A: Trigger Row 0 (Show Slate Card) INSIDE Sony's opaque Menu (menu_open == 1)!
+    /* PART A: Trigger Row 1 (Show Slate Card) INSIDE Sony's opaque Menu (menu_open == 1)!
      * MUST defer optical clapboard + sync beep + 120-frame countdown until Menu exit (!menu_open)! */
     g_mock_menu_open = 1u;
     slate_set(SLATE_ROW_CLAP_BEEP);
@@ -357,6 +351,7 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
     CHECK(slate_render_offbitmap(fb_flash, 640u, 480u, 640u, 1u, 3u) == 1u);
     CHECK(g_slate_host_data.card_armed == 0u);
     CHECK(g_beep_calls == 1u && g_slate_host_data.beep_ok == 1u);
+    CHECK(g_cp_hidden_state == 1u && g_cp_hide_calls == 1u && g_cp_show_calls == 0u); /* CP Shutter/F-stop/ISO hidden! */
     CHECK(g_slate_host_data.json_ok == 1u && g_slate_host_data.json_fail == 0u);
     CHECK(g_slate_host_data.take == 2u); /* Auto-bumped after clap! */
     CHECK(g_slate_host_data.card_flash_frames == SLATE_CARD_FLASH_FRAMES - 1u); /* 5 left */
@@ -382,20 +377,24 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
     }
     dump_raw_rgba4444("slate_hold_640x480.rgba4444", fb_hold, 640u, 480u);
 
-    /* Frame 121: strictly idle (0u), total renders == 120u (exact 2.0 s @ 60 fps)! */
+    /* Frame 121: strictly idle (0u), total renders == 120u (exact 2.0 s @ 60 fps), menu returns to Off! */
     CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
     CHECK(slate_render_offbitmap(fb_tmp, 640u, 480u, 640u, 1u, 3u) == 0u);
     CHECK(g_slate_host_data.card_renders == SLATE_CARD_HOLD_FRAMES);
+    CHECK(g_cp_hidden_state == 0u && g_cp_show_calls == 1u); /* CP Shutter/F-stop/ISO restored on frame 120! */
+    CHECK(slate_get() == SLATE_ROW_OFF);
 
-    /* Verify ZERO pixel overlap on Sony top bar (y < 48) and bottom bar (y >= 432) on BOTH renders! */
+    /* Verify 100% FULL-SCREEN FLUSH (x=0..639 AND y=0..479 — zero top/bottom letterbox bars!) */
     u32 flash_top_bar_white = 0u, hold_top_bar_black = 0u, hold_top_bar_white = 0u;
     for (u32 y = 0u; y < 480u; y++) {
+        CHECK(fb_flash[y * 640u + 0u]   != 0u);
+        CHECK(fb_flash[y * 640u + 639u] != 0u);
+        CHECK(fb_hold[y * 640u + 0u]    != 0u);
+        CHECK(fb_hold[y * 640u + 639u]  != 0u);
         for (u32 x = 0u; x < 640u; x++) {
-            if (y < 48u || y >= 432u) {
-                CHECK(fb_flash[y * 640u + x] == 0u);
-                CHECK(fb_hold[y * 640u + x] == 0u);
-            }
-            if (y >= 54u && y < 100u && x >= 46u && x < 594u) {
+            CHECK(fb_flash[y * 640u + x] != 0u);
+            CHECK(fb_hold[y * 640u + x] != 0u);
+            if (y >= 8u && y < 68u) {
                 if (fb_flash[y * 640u + x] == 0xFFFFu) flash_top_bar_white++;
                 if (fb_hold[y * 640u + x] == 0xFFFFu)  hold_top_bar_white++;
                 if (fb_hold[y * 640u + x] == 0x000Fu)  hold_top_bar_black++;
@@ -403,8 +402,8 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
         }
     }
     /* Flash frame top band is predominantly solid white (>80%), hold frame has 50/50 B&W diagonal stripes! */
-    CHECK(flash_top_bar_white > hold_top_bar_white + 5000u);
-    CHECK(hold_top_bar_white > 8000u && hold_top_bar_black > 8000u);
+    CHECK(flash_top_bar_white > hold_top_bar_white + 10000u);
+    CHECK(hold_top_bar_white > 15000u && hold_top_bar_black > 15000u);
 
     /* Read back written JSON file from disk and verify structure + fields */
     FILE *fp = fopen(g_slate_host_data.last_path, "rb");
@@ -443,8 +442,9 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
     CHECK(g_slate_host_data.card_frames == SLATE_CARD_HOLD_FRAMES);
     CHECK(g_slate_host_data.card_flash_frames == SLATE_CARD_FLASH_FRAMES);
     CHECK(g_beep_calls == 2u && g_slate_host_data.take == 3u);
+    CHECK(slate_get() == SLATE_ROW_CLAP_BEEP);
 
-    /* Test ABGR8888 (fmt == 2, real Sony OffBitmap 32-bit format) 960x540 clapboard rendering */
+    /* Test ABGR8888 (fmt == 2, real Sony OffBitmap 32-bit format) 960x540 100% full-screen flush rendering */
     g_slate_host_data.card_frames = 1u;
     g_slate_host_data.card_flash_frames = 0u;
     u32 *fb8888 = (u32 *)calloc(960u * 540u, sizeof(u32));
@@ -453,12 +453,58 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
     CHECK(g_slate_host_data.card_frames == 0u);
     u32 nz = 0u;
     for (u32 i = 0u; i < 960u * 540u; i++) if (fb8888[i] != 0u) nz++;
-    CHECK(nz > 100000u);
-    CHECK(fb8888[0] == 0u && fb8888[539u * 960u + 959u] == 0u);
+    CHECK(nz == 960u * 540u);
+    CHECK(fb8888[0] != 0u && fb8888[539u * 960u + 959u] != 0u);
     free(fb8888);
+
+    /* Test 1024x768 EVF RGBA4444 (fmt == 1) 100% full-screen flush rendering (x=0..1023, y=0..767!) */
+    g_slate_host_data.card_frames = 1u;
+    g_slate_host_data.card_flash_frames = 0u;
+    u16 *fb_evf = (u16 *)calloc(1024u * 768u, sizeof(u16));
+    CHECK(fb_evf != NULL);
+    CHECK(slate_render_offbitmap(fb_evf, 1024u, 768u, 1024u, 1u, 3u) == 1u);
+    u32 evf_nz = 0u;
+    for (u32 i = 0u; i < 1024u * 768u; i++) if (fb_evf[i] != 0u) evf_nz++;
+    CHECK(evf_nz == 1024u * 768u);
+    CHECK(fb_evf[0] != 0u && fb_evf[767u * 1024u + 1023u] != 0u);
+    free(fb_evf);
     free(fb_flash);
     free(fb_hold);
     free(fb_tmp);
+}
+
+static void test_off_toggle_and_cancel(void) {
+    reset_env();
+    slate_avail();
+    CHECK(slate_get() == SLATE_ROW_OFF && g_slate_host_data.auto_log == 0u);
+
+    /* 1. Off cancels an ARMED Menu-deferred card before exiting Menu */
+    g_mock_menu_open = 1u;
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_CLAP_BEEP]) == 1u);
+    CHECK(g_slate_host_data.card_armed == 1u && slate_get() == SLATE_ROW_CLAP_BEEP);
+    slate_set(SLATE_ROW_OFF);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_OFF]) == 1u);
+    CHECK(g_slate_host_data.card_armed == 0u && g_slate_host_data.card_frames == 0u);
+    CHECK(g_slate_host_data.auto_log == 0u && slate_get() == SLATE_ROW_OFF);
+    CHECK(strcmp(g_last_toast, "SLATE \xC2\xB7 OFF") == 0 && g_last_toast_acc == UX_ACCENT_SLATE);
+    /* Exiting Menu after Off MUST NOT fire clap/beep/JSON! */
+    g_mock_menu_open = 0u;
+    CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+    CHECK(g_beep_calls == 0u && g_slate_host_data.json_ok == 0u);
+
+    /* 2. Off cancels an ACTIVE mid-countdown card + disables Auto-Log simultaneously */
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
+    CHECK(g_slate_host_data.auto_log == 1u && slate_get() == SLATE_ROW_AUTOLOG);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_CLAP_BEEP]) == 1u);
+    CHECK(g_slate_host_data.card_frames == SLATE_CARD_HOLD_FRAMES);
+    CHECK(g_cp_hidden_state == 1u);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_OFF]) == 1u);
+    CHECK(g_cp_hidden_state == 0u); /* SLATE_ROW_OFF restores CP exposure widgets immediately! */
+    CHECK(g_slate_host_data.card_frames == 0u && g_slate_host_data.card_flash_frames == 0u);
+    CHECK(g_slate_host_data.card_armed == 0u && g_slate_host_data.auto_log == 0u);
+    CHECK(slate_get() == SLATE_ROW_OFF);
+    CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+    CHECK(strcmp(g_last_toast, "SLATE \xC2\xB7 OFF") == 0);
 }
 
 static void test_roll_scene_take_and_rec_autolog(void) {
@@ -483,6 +529,16 @@ static void test_roll_scene_take_and_rec_autolog(void) {
     CHECK(g_slate_host_data.roll == 2u && g_slate_host_data.scene == 1u && g_slate_host_data.take == 1u);
     CHECK(strcmp(g_last_toast, "ROLL B SC01 TK01") == 0);
 
+    /* Starts cleanly Off (auto_log == 0): REC cycle produces ZERO auto-log dumps until user enables Auto-Log! */
+    g_mock_rec_status = 2u; slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u);
+    g_mock_rec_status = 0u; slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u);
+    CHECK(g_slate_host_data.json_ok == 0u);
+
+    /* Enable Auto-Log ON -> highlights Row 2 (SLATE_ROW_AUTOLOG) */
+    slate_set(SLATE_ROW_AUTOLOG); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
+    CHECK(g_slate_host_data.auto_log == 1u && slate_get() == SLATE_ROW_AUTOLOG);
+    CHECK(strcmp(g_last_toast, "SLATE AUTO-LOG: ON") == 0);
+
     /* REC-edge Auto-Log: 0 -> 2 (captures TC-in 01:12:34:08) -> 2 -> 0 (writes JSON, bumps T01->T02!) */
     strcpy(g_mock_clip, "C0099.MP4");
     g_mock_rec_status = 0u;
@@ -503,16 +559,16 @@ static void test_roll_scene_take_and_rec_autolog(void) {
     CHECK(strstr(g_slate_host_data.json_buf, "\"tc\": \"01:12:34:08\"") != NULL);
     CHECK(strstr(g_slate_host_data.json_buf, "\"auto_log\": true") != NULL);
 
-    /* Toggle Auto-Log OFF -> clear UXMB toast & REC cycle produces NO extra dump */
+    /* Toggle Auto-Log OFF -> clear UXMB toast, menu highlight returns to Row 0 ("Off"), REC cycle produces NO extra dump */
     slate_set(SLATE_ROW_AUTOLOG); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
-    CHECK(g_slate_host_data.auto_log == 0u);
+    CHECK(g_slate_host_data.auto_log == 0u && slate_get() == SLATE_ROW_OFF);
     CHECK(strcmp(g_last_toast, "SLATE AUTO-LOG: OFF") == 0);
     g_mock_rec_status = 2u; slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u);
     g_mock_rec_status = 0u; slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u);
     CHECK(g_slate_host_data.json_ok == 1u);
     /* Toggle Auto-Log back ON -> clear UXMB toast */
     CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
-    CHECK(g_slate_host_data.auto_log == 1u && strcmp(g_last_toast, "SLATE AUTO-LOG: ON") == 0);
+    CHECK(g_slate_host_data.auto_log == 1u && slate_get() == SLATE_ROW_AUTOLOG && strcmp(g_last_toast, "SLATE AUTO-LOG: ON") == 0);
 
     /* Manual Dump JSON Now */
     slate_set(SLATE_ROW_DUMP_JSON); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_DUMP_JSON]) == 1u);
@@ -524,13 +580,15 @@ static void test_roll_scene_take_and_rec_autolog(void) {
     slate_set(SLATE_ROW_NEXT_ROLL); CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_NEXT_ROLL]) == 1u);
     CHECK(g_slate_host_data.roll == 1u && g_slate_host_data.scene == 1u && g_slate_host_data.take == 1u);
 
-    /* L38 shutdown gate: suppresses card renders & queues cleanly */
+    /* L38 shutdown gate: suppresses card renders & restores CP widgets cleanly */
     g_slate_host_data.card_frames = 5u;
+    g_slate_host_data.cp_widget_hidden = 1u; g_cp_hidden_state = 1u;
     g_slate_host_data.shutdown = 1u;
     CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+    CHECK(g_cp_hidden_state == 0u && g_slate_host_data.cp_widget_hidden == 0u);
 }
 
-static void test_wave25_sd_bench_and_pwroff_curtain(void) {
+static void test_wave25_sd_bench(void) {
     reset_env();
     slate_avail();
 
@@ -557,7 +615,7 @@ static void test_wave25_sd_bench_and_pwroff_curtain(void) {
         CHECK(strcmp(tb, "SD 9MB/S (72M) * SLOW CARD") == 0 && acc == UX_ACCENT_WARN);
     }
 
-    /* 2. Row 6 (609: SD Speed Bench): real POSIX write + fsync + CLOCK_MONOTONIC + immediate unlink! */
+    /* 2. Row 7 (610: SD Speed Bench): real POSIX write + fsync + CLOCK_MONOTONIC + immediate unlink! */
     slate_set(SLATE_ROW_SD_BENCH);
     CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_SD_BENCH]) == 1u);
     CHECK(slate_get() == SLATE_ROW_SD_BENCH);
@@ -570,19 +628,6 @@ static void test_wave25_sd_bench_and_pwroff_curtain(void) {
     sl_format_bench_path(bpath, g_out_dir);
     FILE *chk = fopen(bpath, "rb");
     CHECK(chk == NULL);
-
-    /* 3. Row 7 (610: PwrOff Curtain): volatile RAM writes + PID 0x4146 (arg=0 -> wire=1 ON) + toast! */
-    slate_set(SLATE_ROW_PWROFF_GUARD);
-    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_PWROFF_GUARD]) == 1u);
-    CHECK(slate_get() == SLATE_ROW_PWROFF_GUARD);
-    CHECK(g_pwroff_calls == 1u && g_slate_host_data.pwroff_armed == 1u && g_slate_host_data.pwroff_ok == 1u);
-    CHECK(g_mock_ram_silent_pwroff == 0u && g_mock_ram_shut_pwroff == 0u && g_mock_4146_arg == 0u);
-    CHECK(strcmp(g_last_toast, "PWR-OFF SHUTTER: ARMED (RAM)") == 0);
-
-    /* IPC unavailable failure path handled cleanly without crash */
-    g_mock_pwroff_ok = 0;
-    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_PWROFF_GUARD]) == 1u);
-    CHECK(g_slate_host_data.pwroff_fail == 1u);
 }
 
 int main(int argc, char **argv) {
@@ -596,8 +641,9 @@ int main(int argc, char **argv) {
     }
     test_tc_and_sanitization();
     test_menu_exit_deferral_and_2s_optical_clapboard();
+    test_off_toggle_and_cancel();
     test_roll_scene_take_and_rec_autolog();
-    test_wave25_sd_bench_and_pwroff_curtain();
+    test_wave25_sd_bench();
     printf("ALL %u HOST ASSERTIONS PASSED (test_digital_slate_v1)\n", g_checks);
     return 0;
 }

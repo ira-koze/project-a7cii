@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v32.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v33.0 Client (Calm 5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -46,6 +46,7 @@
     "sleepers",
     "battery",
     "evf_auto_debounce",
+    "proxy_autogate",
     "session_snap",
     "hw_ctrl",
     "vertical_ntsc",
@@ -93,8 +94,8 @@
       label: "Cinema Flagship",
       recommended: true,
       badgeText: "Recommended",
-      desc: "6-Mode Open Gate, FF 4K 60p, Tally LED + 120Hz EVF, RAW NR v3 & Vitals.",
-      pill: "43 modules",
+      desc: "6-Mode Open Gate, FF 4K 60p, Proxy Auto-Gate, Tally LED, RAW NR v3 & Session Snapshot.",
+      pill: "44 modules",
     },
     {
       id: "film_stills",
@@ -102,7 +103,7 @@
       recommended: false,
       badgeText: "Quick Mode",
       desc: "12 Film Rolls, Bokeh Hybrid Shutter, 120Hz EVF, Vertical UI & Look Forge.",
-      pill: "25 steps · ~23s",
+      pill: "26 steps · ~24s",
     },
     {
       id: "menus_only",
@@ -110,7 +111,7 @@
       recommended: false,
       badgeText: "",
       desc: "Stock 16:9 with Shutter Angle, Cine EI, HW Control, Scopes & Pro Audio.",
-      pill: "38 modules",
+      pill: "39 modules",
     },
     {
       id: "lab_silicon",
@@ -118,7 +119,7 @@
       recommended: false,
       badgeText: "",
       desc: "Unified 24p/30p/60p/120p 3:2 Open Gate + Lab Wake-Heal.",
-      pill: "53 steps",
+      pill: "54 steps",
     },
   ];
 
@@ -155,6 +156,8 @@
       bt_mic: false,
       unlock_lang: false,
       force_english: false,
+      unfilter_lens: false,
+      arcade: false,
       disabled_modules: [],
     },
     lastPlan: null,
@@ -384,6 +387,8 @@
       bt_mic: Boolean(state.config.bt_mic),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
+      unfilter_lens: Boolean(state.config.unfilter_lens),
+      arcade: Boolean(state.config.arcade),
       disabled_modules: [...state.config.disabled_modules],
       action,
     };
@@ -584,6 +589,8 @@
         bt_mic: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
+        unfilter_lens: false,
+        arcade: false,
         disabled_modules: disabled,
       };
       syncAll();
@@ -609,6 +616,8 @@
         bt_mic: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
+        unfilter_lens: false,
+        arcade: false,
         disabled_modules: [],
       };
       syncAll();
@@ -637,6 +646,8 @@
         bt_mic: Boolean(c.bt_mic),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
+        unfilter_lens: Boolean(c.unfilter_lens),
+        arcade: Boolean(c.arcade),
         disabled_modules: [...(c.disabled_modules || [])],
       };
       if (presetId === "flagship" && keepPal && state.config.wake_heal) {
@@ -768,6 +779,8 @@
       state.config.bt_mic = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
+      state.config.unfilter_lens = false;
+      state.config.arcade = false;
       state.config.wake_heal = false;
     }
     const eng = (state.catalog?.ff60_engines || []).find((e) => e.id === state.config.ff60_engine);
@@ -1055,6 +1068,12 @@
 
     $("opt-tune-grain").disabled = state.config.mode === "shutter-only";
     $("opt-tune-grain").checked = Boolean(state.config.tune_grain);
+
+    $("opt-unfilter-lens").disabled = state.config.mode === "shutter-only";
+    $("opt-unfilter-lens").checked = Boolean(state.config.unfilter_lens);
+
+    $("opt-arcade").disabled = state.config.mode === "shutter-only";
+    $("opt-arcade").checked = Boolean(state.config.arcade);
   }
 
   function renderModules() {
@@ -1144,6 +1163,27 @@
       if (mod.key === "vertical_ntsc") {
         badges.push(`<span class="mod-badge clean">Tab 7 · 0 NVRAM</span>`);
       }
+      if (mod.key === "ddx_badpixel") {
+        badges.push(`<span class="mod-badge clean">G03 #1 · Bad-Pixel DDX</span>`);
+      }
+      if (mod.key === "auto_recog") {
+        badges.push(`<span class="mod-badge clean">G03 #2 · Subject AI</span>`);
+      }
+      if (mod.key === "focus_hold") {
+        badges.push(`<span class="mod-badge clean">G03 #3 · AF-Lock Latch</span>`);
+      }
+      if (mod.key === "ultra_hdr") {
+        badges.push(`<span class="mod-badge clean">G03 #4 · ISO 21496-1</span>`);
+      }
+      if (mod.key === "ibis_assist") {
+        badges.push(`<span class="mod-badge clean">G03 #5 · IBIS + Zoom Pill</span>`);
+      }
+      if (mod.key === "menu_icons_ux") {
+        badges.push(`<span class="mod-badge clean">G03 #6 · 43 Icons + UX</span>`);
+      }
+      if (mod.key === "proxy_autogate") {
+        badges.push(`<span class="mod-badge clean">Auto-Gate · ExcMgr Guard</span>`);
+      }
       if (mod.key === "raw_stack") {
         badges.push(`<span class="mod-badge dng">14-bit CinemaDNG Seq</span>`);
       }
@@ -1186,7 +1226,8 @@
       const parts = list.slice(0, 2).map((h) => h.title);
       const div = document.createElement("div");
       div.className = "hint-item";
-      const extra = list.find((h) => h.id === "ff60p_32_reminder")
+      const hasProxyAuto = Boolean(list.find((h) => h.id === "proxy_autogate_active"));
+      const extra = !hasProxyAuto && list.find((h) => h.id === "ff60p_32_reminder")
         ? " · Set Movie → Proxy Recording = Off for FF 4K 60p 3:2."
         : "";
       div.innerHTML = `<span class="hint-dot" aria-hidden="true"></span><div><strong>Pre-flight:</strong> ${escapeHtml(parts.join(" · "))}${escapeHtml(extra)}</div>`;
@@ -1349,7 +1390,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 292);
+        const expected = Number(ws.helpers_expected || 301);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -2056,6 +2097,16 @@
       state.activePreset = "custom";
       syncAll();
     });
+    $("opt-unfilter-lens").addEventListener("change", (ev) => {
+      state.config.unfilter_lens = ev.target.checked;
+      state.activePreset = "custom";
+      syncAll();
+    });
+    $("opt-arcade").addEventListener("change", (ev) => {
+      state.config.arcade = ev.target.checked;
+      state.activePreset = "custom";
+      syncAll();
+    });
 
     const runBodydataCheck = async (verifySha256) => {
       const rawPath = ($("ws-bodydata-path").value || "").trim();
@@ -2133,7 +2184,7 @@
       syncAll();
     });
     $("mods-minimal").addEventListener("click", () => {
-      const keep = new Set(["shutter", "cineei", "scopes", "mlut_ram", "play2560", "play57proxy", "play_cinema"]);
+      const keep = new Set(["shutter", "cineei", "scopes", "mlut_ram", "proxy_autogate", "play2560", "play57proxy", "play_cinema"]);
       state.config.disabled_modules = state.catalog.modules.map((m) => m.key).filter((k) => !keep.has(k));
       state.config.wake_heal = false;
       state.activePreset = "custom";
@@ -2619,7 +2670,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "32.0",
+    version: "32.3",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

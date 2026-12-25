@@ -453,8 +453,8 @@ static void pb_run(void) {
 
     if (pb_block_at) {
         u64 data_at = 0;
-        u32 dw[20];
-        for (u32 i = 0; i < 20u; i++) dw[i] = 0u;
+        u32 dw[40];
+        for (u32 i = 0; i < 40u; i++) dw[i] = 0u;
         puts_("block in place at "); pb_x(pb_block_at);
         if (pb_rd(pb_block_at + 16ULL, &data_at, 8) && pb_rd(data_at, dw, sizeof(dw))) {
             puts_(" data="); pb_x(data_at);
@@ -464,9 +464,16 @@ static void pb_run(void) {
             puts_("\n  hw_cinema_ctrl: tally="); putnum(dw[9]);
             puts_(" bokeh="); putnum(dw[10]); puts_(" therm="); putnum(dw[11]);
             puts_(" stealth="); putnum(dw[12]); puts_(" evf120="); putnum(dw[13]);
-            puts_(" led_on="); putnum(dw[15]);
-            puts_(" ipc(uipc="); putnum(dw[16]); puts_(",40ce="); putnum(dw[17]);
-            puts_(",404d="); putnum(dw[18]); puts_(",evf="); putnum(dw[19]); puts_(")");
+            puts_(" led_f="); putnum(dw[15]); puts_(" led_r="); putnum(dw[25]);
+            puts_(" ipc(uipc="); putnum(dw[16]); puts_(",pmic="); putnum(dw[27]);
+            puts_(",rear="); putnum(dw[26]); puts_(",40ce="); putnum(dw[17]);
+            puts_(",lcd="); putnum(dw[18]); puts_(",evf="); putnum(dw[19]); puts_(")");
+            puts_("\n  hw_diag: rc(f="); pb_x(dw[28]); puts_(",r="); pb_x(dw[29]);
+            puts_(",lcd_rx="); pb_x(dw[30]); puts_(") lcd(dim="); putnum(dw[22]);
+            puts_(",lvl="); putnum(dw[23]); puts_(",usr="); putnum(dw[33]);
+            puts_(") sid="); pb_x(dw[31]); puts_(" menu="); putnum(dw[32]);
+            puts_(" sm="); putnum(dw[36]); puts_(" rec="); putnum(dw[37]);
+            puts_(" tv="); putnum(dw[38]); puts_("/"); putnum(dw[39]);
         }
         puts_("\n");
     } else {

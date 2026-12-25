@@ -6,6 +6,7 @@
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 
 typedef unsigned long long u64;
 typedef unsigned int       u32;
@@ -16,6 +17,21 @@ typedef unsigned char      u8;
 
 static struct ux_toast_bus g_uxmb_bus;
 static int g_uxmb_enabled = 1;
+static struct scope_dmm_yield_ctrl g_sdy_ctrl;
+static u32 g_sdy_sleep_cnt = 0u;
+static u32 g_cp_rd_fail_once = 0u;
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return (g_sdy_ctrl.magic == SCOPE_DMM_YIELD_MAGIC) ? &g_sdy_ctrl : NULL;
+}
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleep_cnt++;
+    if (g_sdy_ctrl.dmm_held) {
+        g_sdy_ctrl.dmm_held = 0u;
+        g_sdy_ctrl.yield_releases++;
+    }
+}
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
@@ -37,6 +53,21 @@ static const struct ux_toast_slot *find_latest_uxmb_slot(void) {
 struct data g_ff60_host_data;
 static u32 g_sysmode    = 3u;
 static u32 g_rec_stat   = 0u;
+static u32 g_shoot_mode = 12u; /* Normal Movie bit 12 in 0x0801f000 */
+static u32 g_uvc_mode   = 0u;
+static int g_model_lock_owned = 1;
+static int g_model_lock_released = 0;
+static int g_mpr_enc_open = 0;
+static int g_cp_in_movie_ee = 0;
+static u32 g_next_req_id = 0x80000001u;
+static u32 g_fail_mpr_exit_err = 0u;
+static u32 g_fail_set_still_err = 0u;
+static u32 g_fail_set_movie_err = 0u;
+static u32 g_fail_mpr_enter_err = 0u;
+static char g_seq_log[64];
+static u32 g_seq_log_n = 0u;
+static void seq_push(char c) { if (g_seq_log_n + 1u < sizeof(g_seq_log)) { g_seq_log[g_seq_log_n++] = c; g_seq_log[g_seq_log_n] = '\0'; } }
+static u32 g_movie_fps  = 0u; /* 0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p, 0xff=unknown */
 static u32 g_cp_kind    = 4u;
 static u32 g_cp_nprof   = 1u;
 static u32 g_cp_reg     = 0x46460000u; /* Gate 2F Default-OFF */
@@ -65,6 +96,61 @@ static u32 rd32(const u8 *b, u32 abs_off) {
 
 u32 host_read_sysmode(void)    { return g_sysmode; }
 u32 host_read_rec_status(void) { return g_rec_stat; }
+u32 host_read_shoot_mode(void) { return g_shoot_mode; }
+u32 host_read_uvc_mode(void)   { return g_uvc_mode; }
+int host_model_lock_owned(void) { return g_model_lock_owned && !g_model_lock_released; }
+void host_release_model_mutex(void) {
+    assert(g_model_lock_owned && !g_model_lock_released);
+    g_model_lock_released = 1;
+    seq_push('U');
+}
+void host_restraint_model_mutex(void) {
+    assert(g_model_lock_owned && g_model_lock_released);
+    g_model_lock_released = 0;
+    seq_push('L');
+}
+u32 host_get_img_req_id(void) { return g_next_req_id++; }
+void host_mpr_exit_rec(u32 *out_err) {
+    assert(!g_model_lock_owned || g_model_lock_released);
+    seq_push('X');
+    if (g_fail_mpr_exit_err) { *out_err = g_fail_mpr_exit_err; return; }
+    assert(g_mpr_enc_open == 1);
+    g_mpr_enc_open = 0;
+    *out_err = 0u;
+}
+void host_img_set_still_ee(u32 req_id, u32 *out_err) {
+    (void)req_id;
+    assert(!g_model_lock_owned || g_model_lock_released);
+    assert(g_mpr_enc_open == 0);
+    seq_push('S');
+    if (g_fail_set_still_err) { *out_err = g_fail_set_still_err; return; }
+    assert(g_cp_in_movie_ee == 1);
+    g_cp_in_movie_ee = 0;
+    *out_err = 0u;
+}
+void host_img_set_movie_ee(u32 req_id, u32 *out_err) {
+    (void)req_id;
+    assert(!g_model_lock_owned || g_model_lock_released);
+    assert(g_mpr_enc_open == 0 && g_cp_in_movie_ee == 0);
+    seq_push('M');
+    if (g_fail_set_movie_err) { *out_err = g_fail_set_movie_err; return; }
+    g_cp_in_movie_ee = 1;
+    *out_err = 0u;
+}
+void host_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
+    assert(!g_model_lock_owned || g_model_lock_released);
+    assert(ff60_is_normal_movie_shoot_mode(shoot_mode));
+    assert(g_mpr_enc_open == 0);
+    seq_push('E');
+    if (g_fail_mpr_enter_err) {
+        *out_err = g_fail_mpr_enter_err;
+        if (ff60_mpr_enter_err_ok(g_fail_mpr_enter_err)) g_mpr_enc_open = 1;
+        return;
+    }
+    g_mpr_enc_open = 1;
+    *out_err = 0u;
+}
+u32 host_read_movie_fps(void)  { return g_movie_fps; }
 void host_notify_sid(void)     { g_notify_cnt++; }
 void host_ensure_labels(void)  { g_ff60_host_data.label = 1u; }
 void host_post_toast(const char *msg, u32 accent, u32 dur_ms) {
@@ -75,13 +161,27 @@ void host_post_toast(const char *msg, u32 accent, u32 dur_ms) {
     g_last_toast[sizeof(g_last_toast) - 1u] = '\0';
 }
 volatile u32 *host_lm_reg_ptr(void) { return g_lm_present ? &g_lm_reg : NULL; }
-volatile u8  *host_av_map(void)     { g_av_map_cnt++; return g_av_live; }
+volatile u8  *host_av_map(void)     {
+    assert(g_mpr_enc_open == 0 && g_cp_in_movie_ee == 0); /* NEVER mutate av-cam while encoder or MOVIE_EE live! */
+    g_av_map_cnt++;
+    return g_av_live;
+}
 void          host_av_unmap(volatile u8 *win) { (void)win; }
 
 u32 host_cp_rw_reg(u32 write_val, u32 do_write, u32 *out_kind, u32 *out_nprof, u32 *out_reg) {
-    if (do_write) g_wr_cnt++; else g_rd_cnt++;
+    if (g_sdy_ctrl.magic == SCOPE_DMM_YIELD_MAGIC) {
+        assert(g_sdy_ctrl.yield_req >= 1u && g_sdy_ctrl.dmm_held == 0u);
+    }
+    if (do_write) {
+        assert(g_mpr_enc_open == 0 && g_cp_in_movie_ee == 0); /* NEVER mutate CP 0x00117000 while encoder or MOVIE_EE live! */
+        if (g_seq_log_n == 0u || g_seq_log[g_seq_log_n - 1u] != 'W') seq_push('W');
+        g_wr_cnt++;
+    } else {
+        g_rd_cnt++;
+    }
     if (out_kind)  *out_kind  = g_cp_kind;
     if (out_nprof) *out_nprof = g_cp_nprof;
+    if (!do_write && g_cp_rd_fail_once) { g_cp_rd_fail_once = 0u; return FF60_ERR_DMM_ALLOC; }
     if (g_cp_kind == 0u || g_cp_kind > 4u) return FF60_ERR_NO_DRV;
     if (do_write && g_cp_wr_fail) return FF60_ERR_DMA_WR;
     if (do_write && (write_val == FF60_REG_3X2 || write_val == FF60_REG_241) && g_cp_nprof < 3u)
@@ -110,23 +210,60 @@ int main(int argc, char **argv) {
 
     /* 0. Default-OFF before any sync AND zero DMA when Playback/Recording */
     memset(&g_ff60_host_data, 0, sizeof(g_ff60_host_data));
+    memset(&g_sdy_ctrl, 0, sizeof(g_sdy_ctrl));
+    g_sdy_ctrl.magic = SCOPE_DMM_YIELD_MAGIC;
+    g_sdy_ctrl.version = SCOPE_DMM_YIELD_VERSION;
+    g_sdy_ctrl.dmm_held = 1u;
     g_sysmode = 4u; /* Playback */
     g_cp_kind = 4u; g_cp_nprof = 1u; g_cp_reg = 0x46460000u; g_lm_reg = 0u;
     g_rd_cnt = 0u; g_wr_cnt = 0u; g_av_map_cnt = 0u;
     assert(ff60_get() == 0u);
     assert(ff60_avail() == 1u && g_rd_cnt == 0u && g_ff60_host_data.inited_mode == 0u);
     assert(ff60_cond() == 1u  && g_rd_cnt == 0u && g_ff60_host_data.inited_mode == 0u);
-    assert(g_lm_reg == 0u && g_av_map_cnt == 0u);
+    assert(g_lm_reg == 0u && g_av_map_cnt == 0u && g_sdy_ctrl.yield_req == 0u);
 
-    /* 1. Gate 2F Default-OFF (0x46460000): enters Movie -> ONE read-only CP sync + libmpr+0x459f04 init to 0x46460001 (0 av-cam writes!) */
-    g_sysmode = 3u;
+    /* 0b. Transient DMM alloc failure during sync_mode_once() MUST NOT permanently latch inited_mode=1! */
+    g_sysmode = 2u;
+    g_cp_rd_fail_once = 1u;
     assert(ff60_avail() == 0u);
-    assert(g_rd_cnt == 1u && g_wr_cnt == 0u && g_av_map_cnt == 0u && g_ff60_host_data.inited_mode == 1u);
+    assert(g_rd_cnt == 1u && g_ff60_host_data.inited_mode == 0u && g_ff60_host_data.err == FF60_ERR_DMM_ALLOC);
+    assert(g_sdy_ctrl.yield_req == 0u && g_sdy_ctrl.yield_releases == 1u && g_sdy_sleep_cnt == 1u);
+
+    /* 0c. Wave 33: S&Q (sm==3, shoot_mode=17) & Playback (sm==4) greyed out & refused with 0 writes + WARN toast;
+     *     read-only sync_mode_once() retries and succeeds cleanly in idle sm==3! */
+    g_sdy_ctrl.dmm_held = 1u;
+    g_sysmode = 3u;
+    g_shoot_mode = 17u; /* S&Q Motion (excluded from 0x0801f000!) */
+    g_mpr_enc_open = 1;
+    g_cp_in_movie_ee = 1;
+    assert(ff60_avail() == 1u); /* greyed in S&Q, read-only sync_mode_once() retries and succeeds! */
+    assert(g_rd_cnt == 2u && g_wr_cnt == 0u && g_av_map_cnt == 0u && g_ff60_host_data.inited_mode == 1u);
+    assert(g_sdy_ctrl.yield_req == 0u && g_sdy_ctrl.yield_releases == 2u);
     assert(ff60_get() == 0u && g_ff60_host_data.cp_reg_val == 0x46460000u && g_lm_reg == 0x46460001u);
+    assert(ff60_commit(4738u) == 0u && g_ff60_host_data.err == FF60_ERR_NOT_STILLS);
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_NOT_STILLS);
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        assert(s != NULL && strcmp(s->text, "FF 60P * NOT IN S&Q / TL") == 0);
+        assert(s->source_id == UX_SRC_FF60 && s->prio == UX_PRIO_WARN && s->accent == UX_ACCENT_WARN);
+    }
+    g_sysmode = 4u; /* Playback */
+    assert(ff60_avail() == 1u);
+    assert(ff60_commit(4739u) == 0u && g_ff60_host_data.err == FF60_ERR_NOT_STILLS);
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        assert(s != NULL && strcmp(s->text, "FF 60P * STILLS OR MOVIE ONLY") == 0);
+    }
+    assert(g_wr_cnt == 0u && g_av_map_cnt == 0u && g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u);
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
-    /* Subsequent avail/cond/get calls MUST NOT do any extra DMA reads! */
+    g_shoot_mode = 12u;
+    g_mpr_enc_open = 0;
+    g_cp_in_movie_ee = 0;
+
+    /* 1. Enter Stills (sm==2): avail()==0, subsequent avail/cond/get calls MUST NOT do any extra DMA reads! */
+    g_sysmode = 2u;
     assert(ff60_avail() == 0u && ff60_cond() == 1u && ff60_get() == 0u);
-    assert(g_rd_cnt == 1u && g_wr_cnt == 0u);
+    assert(g_rd_cnt == 2u && g_wr_cnt == 0u && g_sdy_ctrl.yield_req == 0u);
 
     /* 2. Switch ON 16:9 -> CP=0x46460001, libmpr=0x46460001, 0 av-cam maps/writes; then Off -> CP=0x46460000 */
     ff60_set(1u);
@@ -142,7 +279,7 @@ int main(int argc, char **argv) {
     assert(ff60_commit(4738u) == 1u && g_cp_reg == 0x46460000u && g_lm_reg == 0x46460001u && ff60_get() == 0u);
     {
         const struct ux_toast_slot *s = find_latest_uxmb_slot();
-        assert(g_av_map_cnt == 0u && s != NULL && strcmp(s->text, "STOCK S35 * 4K 60P (1.5x CROP)") == 0);
+        assert(g_av_map_cnt == 0u && s != NULL && strcmp(s->text, "FF 4K 60P * OFF") == 0);
         assert(s->source_id == UX_SRC_FF60 && s->prio == UX_PRIO_ACTION && s->accent == UX_ACCENT_SLATE);
     }
 
@@ -170,12 +307,14 @@ int main(int argc, char **argv) {
     assert(rd16(g_av_live, 0x3c311cu + 0x8cu) == 2560u && g_av_live[0x3c311cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
     assert(g_av_live[0x39fbccu + 0x85u - (u32)FF60_AV_WIN_BASE] == 3u);
     assert(g_av_live[0x3c311cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 3u && g_av_live[0x3c311cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 3u);
-    /* Pro-BR HEVC 60p/50p (0x3c581c / 0x3c591c): conditionally upgraded 0x9c -> 0xB4 + 2CORE! */
+    assert(g_av_live[0x3c311cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x00u && g_av_live[0x3c311cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x00u);
+    /* Pro-BR HEVC 60p/50p (0x3c581c / 0x3c591c): conditionally upgraded 0x9c -> 0xB4 + 2CORE + GopStrFlags 0x00! */
     assert(rd32(g_av_live, 0x3a11bcu + 0x38u) == 2u && rd32(g_av_live, 0x3a11bcu + 0x3cu) == 6u && rd16(g_av_live, 0x3a11bcu + 0x78u) == 2u);
     assert(rd16(g_av_live, 0x3c581cu + 0x56u) == 1280u && rd16(g_av_live, 0x3c581cu + 0x8cu) == 2560u);
     assert(g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u && g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
     assert(g_av_live[0x3a11bcu + 0x85u - (u32)FF60_AV_WIN_BASE] == 3u);
     assert(g_av_live[0x3c581cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 3u && g_av_live[0x3c581cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 3u);
+    assert(g_av_live[0x3c581cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x00u && g_av_live[0x3c581cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x00u);
     /* AVC Long-GOP 2CORE + L6.0 (0x3c), S-I 1CORE idx=160 -> 2CORE uc=7, S-I 2CORE p56=1280, HEVC Proxy idx=661 compat[4]=6! */
     assert(rd32(g_av_live, 0x391a3cu + 0x38u) == 2u && rd32(g_av_live, 0x391a3cu + 0x3cu) == 6u && rd16(g_av_live, 0x391a3cu + 0x78u) == 2u);
     assert(rd16(g_av_live, 0x3a9e1cu + 0x56u) == 1280u && rd16(g_av_live, 0x3a9e1cu + 0x90u) == 2560u && g_av_live[0x3a9e1cu + 0xa7u - (u32)FF60_AV_WIN_BASE] == 0x3cu);
@@ -198,8 +337,10 @@ int main(int argc, char **argv) {
     assert(rd16(g_av_live, 0x3c311cu + 0x8cu) == 1600u && g_av_live[0x3c311cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x99u);
     assert(g_av_live[0x39fbccu + 0x85u - (u32)FF60_AV_WIN_BASE] == 4u);
     assert(g_av_live[0x3c311cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 4u && g_av_live[0x3c311cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 4u);
+    assert(g_av_live[0x3c311cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x80u && g_av_live[0x3c311cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x01u);
     assert(g_av_live[0x3a11bcu + 0x85u - (u32)FF60_AV_WIN_BASE] == 4u);
     assert(g_av_live[0x3c581cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 4u && g_av_live[0x3c581cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 4u);
+    assert(g_av_live[0x3c581cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x80u && g_av_live[0x3c581cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x01u);
     assert(g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x9cu && g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0x9cu);
     assert(rd32(g_av_live, 0x39728cu + 0x3cu) == 3u && rd16(g_av_live, 0x39728cu + 0x78u) == 0u);
     assert(rd16(g_av_live, 0x3b071cu + 0x56u) == 800u && rd16(g_av_live, 0x3b071cu + 0x90u) == 1600u);
@@ -268,16 +409,124 @@ int main(int argc, char **argv) {
         assert(ff60_commit(old_a) == 0u && g_ff60_host_data.err == FF60_ERR_BAD_ALIAS);
     }
 
+    /* 8b. Live Movie FPS-aware UX hint toast matrix (60p/50p/unknown -> CYAN 1500ms; 30p/25p/24p/120p/100p -> GOLD 2600ms) */
+    {
+        const u32 fps_cases[8] = { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 0xffu };
+        for (u32 fi = 0u; fi < 8u; fi++) {
+            g_movie_fps = fps_cases[fi];
+            int expect_hint = (g_movie_fps != 0xffu && g_movie_fps > 1u);
+            u32 exp_acc = expect_hint ? UX_ACCENT_GOLD : UX_ACCENT_CYAN;
+            u32 exp_dur = expect_hint ? 2600u : 1500u;
+
+            assert(ff60_commit(4739u) == 1u);
+            const struct ux_toast_slot *s1 = find_latest_uxmb_slot();
+            assert(s1 != NULL && s1->accent == exp_acc && s1->dur_ms == exp_dur && s1->prio == UX_PRIO_ACTION);
+            assert(strcmp(s1->text, expect_hint ? "FF 60P 16:9 * SET REC FPS TO 60P" : "FF 4K 60P * 16:9 FULL-FRAME") == 0);
+
+            assert(ff60_commit(4740u) == 1u);
+            const struct ux_toast_slot *s2 = find_latest_uxmb_slot();
+            assert(s2 != NULL && s2->accent == exp_acc && s2->dur_ms == exp_dur && s2->prio == UX_PRIO_ACTION);
+            assert(strcmp(s2->text, expect_hint ? "FF 60P 3:2 OG * SET REC FPS TO 60P" : "FF 4K 60P * 3:2 OPEN GATE (3840x2560)") == 0);
+
+            assert(ff60_commit(4741u) == 1u);
+            const struct ux_toast_slot *s3 = find_latest_uxmb_slot();
+            assert(s3 != NULL && s3->accent == exp_acc && s3->dur_ms == exp_dur && s3->prio == UX_PRIO_ACTION);
+            assert(strcmp(s3->text, expect_hint ? "FF 60P 2.4:1 * SET REC FPS TO 60P" : "FF 4K 60P * 2.4:1 SCOPE (3840x1600)") == 0);
+
+            /* Off (4738) ALWAYS posts SLATE 1500ms regardless of current Movie FPS! */
+            assert(ff60_commit(4738u) == 1u);
+            const struct ux_toast_slot *s0 = find_latest_uxmb_slot();
+            assert(s0 != NULL && s0->accent == UX_ACCENT_SLATE && s0->dur_ms == 1500u && s0->prio == UX_PRIO_ACTION);
+            assert(strcmp(s0->text, "FF 4K 60P * OFF") == 0);
+        }
+        g_movie_fps = 0u;
+        assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
+    }
+
     /* 9. Legacy fallback when UXMB bus is absent (Wave 21 xpan_stills compatibility) */
     g_uxmb_enabled = 0;
     u32 ux_seq_before = g_uxmb_bus.write_seq;
     u32 leg_before    = g_toast_cnt;
     assert(ff60_commit(4738u) == 1u);
     assert(g_uxmb_bus.write_seq == ux_seq_before && g_toast_cnt == leg_before + 1u);
-    assert(strcmp(g_last_toast, "STOCK S35 * 4K 60P (1.5x CROP)") == 0 && g_last_toast_acc == UX_ACCENT_CYAN);
+    assert(strcmp(g_last_toast, "FF 4K 60P * OFF") == 0 && g_last_toast_acc == UX_ACCENT_CYAN);
+    assert(g_sdy_ctrl.yield_req == 0u);
     g_uxmb_enabled = 1;
 
-    printf("ALL FF60P_MENU v2 + UXMB v1 UNIT TESTS PASSED (ok=%u, fail=%u, av_sync=%u, lm_sync=%u, uxmb_seq=%u, legacy_toasts=%u)!\n",
+    /* 10. Wave 33: TRUE IN-MOVIE SEAMLESS LIVE SWITCHING (sm == 3, Zero Stills-Dial Dance!) */
+    g_sysmode = 3u;
+    g_shoot_mode = 12u; /* Normal Movie */
+    g_rec_stat = 0u;
+    g_uvc_mode = 0u;
+    g_cp_kind = 4u;
+    g_cp_nprof = 3u;
+    g_mpr_enc_open = 1;
+    g_cp_in_movie_ee = 1;
+    assert(ff60_avail() == 0u); /* Enabled directly inside Movie mode! */
+
+    /* 10a. Full 4-mode live-switch tour directly inside Movie mode (Off -> 16:9 -> 3:2 OG -> 2.4:1 -> Off) */
+    {
+        const u32 aliases[4] = { 4739u, 4740u, 4741u, 4738u };
+        const u32 exp_cp[4]  = { FF60_REG_16X9, FF60_REG_3X2, FF60_REG_241, FF60_REG_OFF };
+        const u32 exp_lm[4]  = { FF60_REG_16X9, FF60_REG_3X2, FF60_REG_241, FF60_REG_16X9 };
+        for (u32 ti = 0u; ti < 4u; ti++) {
+            g_seq_log_n = 0u; g_seq_log[0] = '\0';
+            assert(ff60_commit(aliases[ti]) == 1u && g_ff60_host_data.err == FF60_ERR_OK);
+            assert(strcmp(g_seq_log, "UXSWMEL") == 0);
+            assert(g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+            assert(g_cp_reg == exp_cp[ti] && g_lm_reg == exp_lm[ti]);
+        }
+        assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
+    }
+
+    /* 10b. REC == 1 in Movie mode: greyed out & strictly refused with 0 quiesce & 0 writes! */
+    g_rec_stat = 1u;
+    assert(ff60_avail() == 1u);
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4739u) == 0u && g_ff60_host_data.err == FF60_ERR_REC_ACTIVE);
+    assert(g_seq_log_n == 0u && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    g_rec_stat = 0u;
+
+    /* 10c. UVC active in Movie mode -> greyed out & strictly refused with 0 quiesce & 0 writes! */
+    g_uvc_mode = 1u;
+    assert(ff60_avail() == 1u);
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4739u) == 0u && g_ff60_host_data.err == FF60_ERR_UVC_ACTIVE);
+    assert(g_seq_log_n == 0u && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1);
+    g_uvc_mode = 0u;
+    assert(ff60_avail() == 0u);
+
+    /* 10d. mpr_ExitRec failure -> aborts with 0 writes, ModelLock restored! */
+    g_fail_mpr_exit_err = 0xbbu;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_QUIESCE);
+    assert(strcmp(g_seq_log, "UXL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    g_fail_mpr_exit_err = 0u;
+
+    /* 10e. img_set_still_ee failure -> aborts with 0 writes, re-opens mpr_EnterRec, restores ModelLock! */
+    g_fail_set_still_err = 1u;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_QUIESCE);
+    assert(strcmp(g_seq_log, "UXSEL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    g_fail_set_still_err = 0u;
+
+    /* 10f. Mid-write CP DMA fault in Movie mode -> bit-exact 3-plane rollback AND unconditional MOVIE_EE + EnterRec + ModelLock restore! */
+    g_cp_wr_fail = 1u;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_DMA_WR);
+    assert(strcmp(g_seq_log, "UXSWMEL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    assert(g_cp_reg == FF60_REG_OFF && g_lm_reg == FF60_REG_16X9 && memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
+    g_cp_wr_fail = 0u;
+
+    /* 10g. Non-fatal no-SD-card mpr_EnterRec warning (0xbd) succeeds cleanly in Movie mode! */
+    g_fail_mpr_enter_err = 0xbdu;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    assert(ff60_commit(4739u) == 1u && g_ff60_host_data.err == FF60_ERR_OK);
+    assert(strcmp(g_seq_log, "UXSWMEL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    assert(g_cp_reg == FF60_REG_16X9);
+    g_fail_mpr_enter_err = 0u;
+
+    printf("ALL FF60P_MENU v2 + WAVE33 IN-MOVIE LIVE-SWITCH + UXMB v1 UNIT TESTS PASSED (ok=%u, fail=%u, av_sync=%u, lm_sync=%u, uxmb_seq=%u, legacy_toasts=%u)!\n",
            g_ff60_host_data.ok_cnt, g_ff60_host_data.fail_cnt,
            g_ff60_host_data.avcam_sync_ok, g_ff60_host_data.lm_sync_ok,
            g_uxmb_bus.write_seq, g_toast_cnt);

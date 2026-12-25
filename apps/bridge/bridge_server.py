@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "32.0"
+SUITE_VERSION = "33.2"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -145,6 +145,15 @@ V31_SUPPORTED_FLAGS: tuple[str, ...] = (
     "--lab-sq240p",
     "--no-hw-ctrl",
     "--no-vertical-ntsc",
+    "--no-proxy-autogate",
+    "--no-ddx",
+    "--no-auto-recog",
+    "--no-focus-hold",
+    "--no-ultra-hdr",
+    "--no-ibis-assist",
+    "--no-menu-icons",
+    "--unfilter-lens",
+    "--arcade",
 )
 
 REMOTE_PRESETS: tuple[dict[str, Any], ...] = (

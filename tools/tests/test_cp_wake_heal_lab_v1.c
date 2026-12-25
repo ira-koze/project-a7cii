@@ -28,12 +28,35 @@
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 #define WH_INLINE_HOST_POOL 1
 #include "cp_wake_heal_lab_pool.h"
 #include "cp_wake_heal_lab_block.c"
 
 /* Real Wave 30 og_allfps_cp_c2_v1 expected words table (defines struct ram_word & ram_words[]) */
 #include "expected_words_og_allfps_cp_c2_v1.h"
+
+/* Real Wave 22 scope120p_cp_c2_v1 & Wave 32 sq240p_cp_c2_v1 expected words tables */
+#undef WORDS_DESIGN
+#define ram_word scope120p_ram_word
+#define ram_words scope120p_ram_words
+#define ram_guard scope120p_ram_guard
+#define ram_guards scope120p_ram_guards
+#include "expected_words_scope120p_cp_c2_v1.h"
+#undef ram_guards
+#undef ram_guard
+#undef ram_words
+#undef ram_word
+#undef WORDS_DESIGN
+#define ram_word sq240p_ram_word
+#define ram_words sq240p_ram_words
+#define ram_guard sq240p_ram_guard
+#define ram_guards sq240p_ram_guards
+#include "expected_words_sq240p_cp_c2_v1.h"
+#undef ram_guards
+#undef ram_guard
+#undef ram_words
+#undef ram_word
 
 /* Simulated 48 MB CP DRAM window [0x00108000 .. 0x03108000) */
 #define SIM_CP_BASE 0x00108000UL
@@ -67,6 +90,12 @@ static u32  g_last_toast_acc = 99u;
 static u32  g_toast_cnt = 0u;
 static struct ux_toast_bus g_uxmb_bus;
 static int  g_uxmb_enabled = 1;
+static u32  g_fail_open_io = WH_ERR_OK;
+static struct scope_dmm_yield_ctrl g_sdy_ctrl;
+static int  g_sdy_enabled = 0;
+static u32  g_sdy_sleep_cnt = 0;
+static u32  g_sdy_dmm_held_at_open = 99u;
+static u32  g_sdy_yield_req_at_open = 99u;
 
 struct hdr  host_hdr;
 struct data host_data;
@@ -80,6 +109,19 @@ static int g_pass = 0, g_fail = 0;
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
     return g_uxmb_enabled ? &g_uxmb_bus : NULL;
+}
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return g_sdy_enabled ? &g_sdy_ctrl : NULL;
+}
+
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleep_cnt++;
+    if (g_sdy_sleep_cnt >= 2u && g_sdy_ctrl.dmm_held) {
+        g_sdy_ctrl.dmm_held = 0u;
+        g_sdy_ctrl.yield_releases++;
+    }
 }
 
 static const struct ux_toast_slot *find_latest_uxmb_slot(void) {
@@ -159,6 +201,14 @@ static void reset_state_only(void) {
     g_toast_cnt = 0u;
     memset(&g_uxmb_bus, 0, sizeof(g_uxmb_bus));
     g_uxmb_enabled = 1;
+    g_fail_open_io = WH_ERR_OK;
+    memset(&g_sdy_ctrl, 0, sizeof(g_sdy_ctrl));
+    g_sdy_ctrl.magic = SCOPE_DMM_YIELD_MAGIC;
+    g_sdy_ctrl.version = SCOPE_DMM_YIELD_VERSION;
+    g_sdy_enabled = 0;
+    g_sdy_sleep_cnt = 0;
+    g_sdy_dmm_held_at_open = 99u;
+    g_sdy_yield_req_at_open = 99u;
 }
 
 static void load_allfps_mod_image(int with_dmmwb, int with_peers) {
@@ -231,7 +281,14 @@ static int cp_matches_mod_except_stub_receipt_and_regs(const u8 *a, const u8 *b)
 /* ---- Host Hardware Abstraction Stubs ---- */
 u64 host_read_clock_ns(u32 clk_id) { return (clk_id < 8u) ? g_clk[clk_id] : 0ULL; }
 u32 host_read_rec_status(void)     { return g_rec_status; }
-u32 host_open_io(struct wh_io *io, u32 max_tries) { (void)io; (void)max_tries; return WH_ERR_OK; }
+u32 host_open_io(struct wh_io *io, u32 max_tries) {
+    (void)io; (void)max_tries;
+    if (g_sdy_enabled) {
+        g_sdy_dmm_held_at_open = g_sdy_ctrl.dmm_held;
+        g_sdy_yield_req_at_open = g_sdy_ctrl.yield_req;
+    }
+    return g_fail_open_io;
+}
 void host_close_io(struct wh_io *io) { (void)io; }
 u8  *host_alloc_scratch(u64 len) { return (u8 *)calloc(1, (size_t)len); }
 void host_free_scratch(u8 *p, u64 len) { (void)len; free(p); }
@@ -516,7 +573,7 @@ static void test_icache_fallbacks_and_pcie_backoff(void) {
 }
 
 static void test_all_other_lab_profiles(void) {
-    printf("[3] Testing all 5 additional Lab CP profiles (all 48 union hooks + all 5 scan regions) + dmmwb-only...\n");
+    printf("[3] Testing all 5 additional Lab CP profiles (all %u union hooks + all 5 scan regions) + dmmwb-only...\n", WH_LAB_NHOOKS);
     static const struct {
         const char *name;
         u32 magic;
@@ -530,7 +587,7 @@ static void test_all_other_lab_profiles(void) {
         { "--lab-scope30p-12b", 0x30334353u, 10u, 10u, 1, 0x520u, 0x1600u },
         { "--lab-og1080-120p",  0x3032314Fu, 20u, 10u, 0, 0x600u, 0x1800u },
         { "--lab-og1080-hfr",   0x5246484Fu, 30u, 10u, 0, 0x680u, 0x1900u },
-        { "--lab-gate3-pal50",  0x35503347u, 38u, 10u, 0, 0x700u, 0x2000u },
+        { "--lab-gate3-pal50",  0x35503347u, 38u, 32u, 0, 0x700u, 0x2000u },
     };
 
     for (u32 p = 0u; p < 5u; p++) {
@@ -667,6 +724,55 @@ int main(void) {
     test_icache_fallbacks_and_pcie_backoff();
     test_all_other_lab_profiles();
     test_fail_closed_guards();
+
+    /* [5] Wave 32.2: Real scope120p + sq240p snapshot/restore + DMYL yield + early-boot retry + backward RTC */
+    printf("[5] Testing Wave 32.2 real scope120p/sq240p union hooks, DMYL yield, early-boot retry, backward RTC...\n");
+    /* 5A. Real scope120p_cp_c2_v1 live snapshot -> cold reboot -> 100% byte-for-byte restore! */
+    reset_state_only();
+    memcpy(g_cp_ram, g_cp_stock, SIM_CP_SIZE);
+    for (u32 i = 0u; i < (u32)(sizeof(scope120p_ram_words) / sizeof(scope120p_ram_words[0])); i++) {
+        memcpy(g_cp_ram + (scope120p_ram_words[i].address - SIM_CP_BASE), scope120p_ram_words[i].changed, 4u);
+    }
+    memcpy(g_cp_mod, g_cp_ram, SIM_CP_SIZE);
+    g_sdy_enabled = 1;
+    g_sdy_ctrl.dmm_held = 1u;
+    CHECK(wake_heal_tick(2u) == 0u && host_data.snap_ok == 1u, "scope120p live snapshot ok with DMYL yield");
+    CHECK(g_sdy_yield_req_at_open == 1u && g_sdy_dmm_held_at_open == 0u && g_sdy_ctrl.yield_req == 0u,
+          "DMYL yielded before Lab snapshot open_io and released after close_io");
+    simulate_cp_cold_reboot();
+    g_sdy_ctrl.dmm_held = 1u;
+    g_sdy_sleep_cnt = 0;
+    advance_wake_clock(2u);
+    CHECK(wake_heal_tick(2u) == 1u && host_data.heal_ok_cnt == 1u, "scope120p wake-heal succeeds");
+    CHECK(g_sdy_ctrl.yield_req == 0u && g_sdy_dmm_held_at_open == 0u, "DMYL yield clean on wake-heal");
+    CHECK(cp_matches_mod_except_stub_receipt_and_regs(g_cp_ram, g_cp_mod),
+          "scope120p 100% byte-for-byte CP DRAM restore (all 56 hooks + 2250 cave words!)");
+    free_active_snap();
+
+    /* 5B. Real sq240p_cp_c2_v1 live snapshot -> cold reboot -> 100% byte-for-byte restore! */
+    reset_state_only();
+    memcpy(g_cp_ram, g_cp_stock, SIM_CP_SIZE);
+    for (u32 i = 0u; i < (u32)(sizeof(sq240p_ram_words) / sizeof(sq240p_ram_words[0])); i++) {
+        memcpy(g_cp_ram + (sq240p_ram_words[i].address - SIM_CP_BASE), sq240p_ram_words[i].changed, 4u);
+    }
+    memcpy(g_cp_mod, g_cp_ram, SIM_CP_SIZE);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.snap_ok == 1u, "sq240p live snapshot ok");
+    simulate_cp_cold_reboot();
+    /* Also verify early-boot NULL uipc_node retry & backward CLOCK_REALTIME trigger */
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, 0u);
+    g_clk[0] -= 500000000ULL;
+    g_clk[1] += 33000000ULL;
+    g_clk[7] += 33000000ULL;
+    CHECK(wake_heal_tick(2u) == 0u && (host_data.trig_mask & 4u) != 0u &&
+          host_data.last_err == WH_ERR_UIPC_NODE && host_data.heal_fail_cnt == 0u &&
+          host_data.heal_pending == 1u, "Lab backward RTC triggers & NULL uipc_node retries");
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, g_uipc_node_va);
+    g_clk[0] += 150000000ULL; g_clk[1] += 150000000ULL; g_clk[7] += 150000000ULL;
+    CHECK(wake_heal_tick(2u) == 1u && host_data.heal_ok_cnt == 1u && host_data.heal_fail_cnt == 0u,
+          "sq240p heals cleanly once UIPC comes up");
+    CHECK(cp_matches_mod_except_stub_receipt_and_regs(g_cp_ram, g_cp_mod),
+          "sq240p 100% byte-for-byte CP DRAM restore (all 32 hooks + 2089 cave words!)");
+    free_active_snap();
 
     free(g_cp_ram);
     free(g_cp_stock);

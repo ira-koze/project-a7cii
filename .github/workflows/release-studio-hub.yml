@@ -59,7 +59,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '32.0'; assert len(M.MODULE_TOGGLES) >= 43; assert M.EXPECTED_HELPERS_TOTAL == 292; print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES))"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '33.2'; assert len(M.MODULE_TOGGLES) >= 43; assert M.EXPECTED_HELPERS_TOTAL == 325; print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
@@ -72,7 +72,7 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "32.0", data'
+              '            assert data["app_version"] == "33.2", data'
               '            assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
               '            assert r3.status == 200'
@@ -95,8 +95,8 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
-              '            assert "v32.0" in html'
-              '        print("Live smoke test OK: v32.0")'
+              '            assert "v33.2" in html'
+              '        print("Live smoke test OK: v33.2")'
               '        break'
               '    except Exception:'
               '        time.sleep(0.25)'
@@ -164,7 +164,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "32.0", data
+                      assert data["app_version"] == "33.2", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -186,8 +186,8 @@ jobs:
                       assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v32.0" in r2.read().decode("utf-8")
-                  print("macOS live smoke test OK: v32.0")
+                      assert "v33.2" in r2.read().decode("utf-8")
+                  print("macOS live smoke test OK: v33.2")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -248,7 +248,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "32.0", data
+                      assert data["app_version"] == "33.2", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -270,8 +270,8 @@ jobs:
                       assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v32.0" in r2.read().decode("utf-8")
-                  print("Linux live smoke test OK: v32.0")
+                      assert "v33.2" in r2.read().decode("utf-8")
+                  print("Linux live smoke test OK: v33.2")
                   break
               except Exception:
                   time.sleep(0.25)

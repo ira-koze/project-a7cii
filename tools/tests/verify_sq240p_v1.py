@@ -221,6 +221,8 @@ def run_stage1(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
 # =========================================================================
 def run_file_resolver_unit_test(out_dir: Path) -> int:
     src_c = out_dir / "tools" / "src" / "sq240p_file_resolver.c"
+    if not src_c.is_file():
+        src_c = _THIS.parent.parent / "src" / "sq240p_file_resolver.c"
     harness = r"""
 #include <stdio.h>
 #include <stdint.h>
@@ -493,7 +495,7 @@ def run_stage2(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
     if (he, re_) != (1, 0) or sim.read_u8(0x01210F4A) != 0:
         errs.append("[T5] PEER_EXIT_CLEAR_FAIL")
 
-    # T6: Exhaustive SyncRCCalc @ 0x004d442c (480 combos: BOTH Normal Movie AND S&Q active; Time-Lapse excluded!)
+    # T6: Exhaustive SyncRCCalc @ 0x004d442c (Normal Movie reads +0x88, S&Q reads +0xe8; Time-Lapse excluded!)
     r6_b, r8_b, b98_b, sl_b = 0x01B62000, 0x01B62200, 0x01B62400, 0x01B62600
     sim.write_u32(r8_b + 0x0C, b98_b)
     syncrc_cnt = 0
@@ -502,9 +504,13 @@ def run_stage2(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
             set_pal(pal)
             for sz in (3, 4, 5):
                 for b98 in (0, 1, 2, 4, 6):
+                    is_sq = (b98 & 7) in (2, 6)
+                    rec_fr_88 = (5 if fr == 0 else 3) if is_sq else fr
+                    cap_fr_e8 = fr if is_sq else (0 if fr in (5, 6) else 5)
                     for reg_v in (SQ24_REG_ON, REG_OFF):
                         sim.write_u32(ADDR_REG, reg_v)
-                        sim.write_u32(r6_b + 0x88, fr)
+                        sim.write_u32(r6_b + 0x88, rec_fr_88)
+                        sim.write_u32(r6_b + 0xE8, cap_fr_e8)
                         sim.write_u32(r6_b + 0x94, sz)
                         sim.write_u32(b98_b + 0xB98, b98)
                         sim.write_u32(sl_b + 0x48, 0)
@@ -514,11 +520,29 @@ def run_stage2(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
                         exp = (((720 if pal else 544) << 16) | 1280) if want else stock_wh
                         if (r[0] != exp or r[1] != 0xCAFEBABE or r[2] != 0x2222 or r[3] != 0x3333 or
                             sim.read_u16(sl_b + 0x48) != (exp & 0xFFFF)):
-                            errs.append(f"[T6] SYNCRC_FAIL fr={fr} pal={pal} sz={sz} b98={b98} reg=0x{reg_v:x} got=0x{r[0]:x} exp=0x{exp:x}")
+                            errs.append(f"[T6] SYNCRC_FAIL fr={fr} (88={rec_fr_88},e8={cap_fr_e8}) pal={pal} sz={sz} b98={b98} reg=0x{reg_v:x} got=0x{r[0]:x} exp=0x{exp:x}")
                             break
                         syncrc_cnt += 1
+    # Explicit S&Q matrix: RecFr in {0(60p), 2(30p), 3(24p)} @ +0x88 with SqCapFr in {0, 5(120fps), 6(240fps)} @ +0xe8
+    for pal in (False, True):
+        set_pal(pal)
+        for rec_fr_88 in (0, 2, 3):
+            for cap_fr_e8 in (0, 5, 6):
+                for b98 in (2, 6):
+                    sim.write_u32(ADDR_REG, SQ24_REG_ON)
+                    sim.write_u32(r6_b + 0x88, rec_fr_88)
+                    sim.write_u32(r6_b + 0xE8, cap_fr_e8)
+                    sim.write_u32(r6_b + 0x94, 4)
+                    sim.write_u32(b98_b + 0xB98, b98)
+                    sim.write_u32(sl_b + 0x48, 0)
+                    stock_wh = (1080 << 16) | 1920
+                    _, r = run_snippet(0x004D442C, {0x004D4430}, {0: stock_wh, 1: 0xCAFEBABE, 2: 0x2222, 3: 0x3333, 6: r6_b, 8: r8_b, 10: sl_b})
+                    exp = (((720 if pal else 544) << 16) | 1280) if cap_fr_e8 in (5, 6) else stock_wh
+                    if r[0] != exp or sim.read_u16(sl_b + 0x48) != (exp & 0xFFFF):
+                        errs.append(f"[T6-SQ] SYNCRC_SQ_FAIL pal={pal} rec88={rec_fr_88} capE8={cap_fr_e8} b98={b98} got=0x{r[0]:x} exp=0x{exp:x}")
+                    syncrc_cnt += 1
 
-    # T7: Exhaustive Stage-2 Aspect @ 0x004d4db6 (360 combos: NTSC 40:17 & IBIS; PAL stays stock 16:9!)
+    # T7: Exhaustive Stage-2 Aspect @ 0x004d4db6 (Normal Movie +0x88, S&Q +0xe8; NTSC 40:17 & IBIS; PAL stays 16:9!)
     sp0 = 0x01B7D800
     sim.write_u32(sp0 + 0x1C, r8_b)
     aspect_cnt = 0
@@ -526,11 +550,15 @@ def run_stage2(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
         for pal in (False, True):
             set_pal(pal)
             for sz in (3, 4, 5):
-                for b98 in (0, 2, 4):
+                for b98 in (0, 2, 4, 6):
+                    is_sq = (b98 & 7) in (2, 6)
+                    rec_fr_88 = (5 if fr == 0 else 3) if is_sq else fr
+                    cap_fr_e8 = fr if is_sq else (0 if fr in (5, 6) else 5)
                     for win_w, win_h in ((16, 9), (1000, 562)):
                         for reg_v in (SQ24_REG_ON, REG_OFF):
                             sim.write_u32(ADDR_REG, reg_v)
-                            sim.write_u32(r6_b + 0x88, fr)
+                            sim.write_u32(r6_b + 0x88, rec_fr_88)
+                            sim.write_u32(r6_b + 0xE8, cap_fr_e8)
                             sim.write_u32(r6_b + 0x94, sz)
                             sim.write_u32(r6_b + 0x9C, 0)
                             sim.write_u32(b98_b + 0xB98, b98)
@@ -540,7 +568,7 @@ def run_stage2(out_dir: Path, base_ram: bytearray, base_meta: dict) -> dict:
                             want = (not pal) and (fr in (5, 6)) and (sz >= 4) and ((b98 & 7) != 4) and (reg_v != REG_OFF)
                             exp = ((40, 17) if win_w == 16 else (1000, (562 * 34 + 22) // 45)) if want else (win_w, win_h)
                             if (gw, gh) != exp or (r[0], r[1], r[2], r[3]) != (0xAA, 0xBB, 0xCC, 0xDD) or r[14] != 0x004D4DBB:
-                                errs.append(f"[T7] ASPECT_FAIL fr={fr} pal={pal} sz={sz} b98={b98}: got {(gw,gh)} want {exp}")
+                                errs.append(f"[T7] ASPECT_FAIL fr={fr} (88={rec_fr_88},e8={cap_fr_e8}) pal={pal} sz={sz} b98={b98}: got {(gw,gh)} want {exp}")
                                 break
                             aspect_cnt += 1
 

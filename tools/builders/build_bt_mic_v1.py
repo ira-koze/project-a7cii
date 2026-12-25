@@ -70,7 +70,7 @@ ALIASES      = [49, 50, 51, 52, 53]
 ROW_VAS      = {49 + i: ROWS_BASE + i * ROW_BYTES for i in range(5)}
 LEAF_TITLE   = "BT Wireless Mic"
 ROW_LABELS   = [
-    "Off (Stock Mic)",
+    "Off",
     "BT Mic On (Auto-Heal)",
     "BT Mic +6dB Boost",
     "BT Mic +12dB Boost",

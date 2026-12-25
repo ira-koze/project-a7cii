@@ -1000,7 +1000,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=30,
+                total_steps=39,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )

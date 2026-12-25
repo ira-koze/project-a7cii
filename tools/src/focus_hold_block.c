@@ -1,0 +1,787 @@
+/*
+ * focus_hold_block.c -- Wave 33: Native Ver. 2.01 Focus-Hold Pro Module
+ *                       (`focus_hold_c2_v1`, Levels 36/37/38, 0 B RX cave, 0 NVRAM)
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) -- ARMv8.0-A Cortex-A53
+ *
+ * Clean-room native Ver. 2.01 implementation combining:
+ *   1. Occlusion-resistant anti-distractor AF tracking hold inspired by
+ *      `z6ii-focus-hold` using LIVE Ver. 2.01 `frame_info_holder` bounding boxes
+ *      (`appFw:0x035A60CC / 0x035A7088 -> 0x0955D6E0`, `trk_ring` 5x32 B &
+ *      `face_ring` 50x32 B, synchronized via `pthread_mutex_trylock(mgr + 0x18)`),
+ *      genuine dual-read snapshot into `primary` & `shadow` for `fh_agree()`,
+ *      physical S1/AF-ON/Lens-FH polling via `libObj.so` `InfraInput` (`0x002EB6F8`),
+ *      live CP AF/Eye-AF lock (`0x07E65760`/`0x07E657B0`) + AF tracking status
+ *      (`0x07E668E8`/`0x07E81F98`), and foreground lens encoder depth-snap rejection
+ *      (`0x0287A8B8 -> 0x07E829D8`).
+ *   2. Native Sony Focus-Hold / AF-Lock Latch ergonomics via Ver. 2.01 mutex-wrapped
+ *      `PID_SET_FOCUS_HOLD_MODE` (`0x406F`, `appFw.so:0x034CC508 -> 0x03543E38`)
+ *      with Sony's monotonic Cetus `sub_id` (`appFw.so:0x0352D794()`, identical
+ *      to `PID 0x406F` ctor `0x03109E34`) and state getter `0x0285C460 -> 0x07E55CA0`.
+ *
+ * Exclusive Ver. 2.01 Resource Allocation:
+ *   - Donor Leaf : `0x05AE95C0` (`didx=0x0268`, `grp=607 < 1425`, `sid=0x06D7`,
+ *     sole parent `0x05AC1E98` `vis4c=0, vis4e=0`, `in_tab=0`, 6 native rows
+ *     `0x05AA4C48..0x05AA4FE0` aliases `2632..2637`).
+ *   - Safety     : 0 B AP RX cave, 0 B CP RX cave, 0 NVRAM, 0 NAND, 0 FP/SIMD regs,
+ *     0 ADRP, 0 ARMv8.1 LSE, lock-free `fh_get()`, guaranteed L38 Focus-Hold release!
+ *
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "focus_hold_core.h"
+
+typedef fh_u8  u8;
+typedef fh_u16 u16;
+typedef fh_u32 u32;
+typedef fh_i32 i32;
+typedef fh_u64 u64;
+
+typedef void *(*dlsym_t)(void *handle, const char *name);
+typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+typedef int   (*pt_attr_init_t)(void *attr);
+typedef int   (*pt_attr_setint_t)(void *attr, int val);
+typedef int   (*pt_attr_destroy_t)(void *attr);
+typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef int   (*pt_mtx_op_t)(void *mtx);
+typedef u32   (*cetus_sub_id_t)(void);
+
+/* Ver. 2.01 PID 0x406F ABI (`appFw.so:0x034CC508 -> 0x03543E38`) */
+struct fh_pid406f_in {
+    u32 sub_id; /* +0x00: monotonic Cetus req_id from `0x0352D794()` */
+    u32 mode;   /* +0x04: 0=OFF, 1=ON */
+};
+_Static_assert(sizeof(struct fh_pid406f_in) == 8u, "fh_pid406f_in size");
+
+typedef void (*pid406f_t)(const struct fh_pid406f_in *in, u32 *out_err);
+
+struct fh_label_slot {
+    u32 va_a, va_b, exp_a, exp_b;
+    char text[28];
+};
+
+#include "focus_hold_pool.h"
+#include "ux_toast_bus.h"
+
+#define UX_SRC_FOCUS_HOLD   36u
+#define FH_TOAST_STD_MS     1500u
+#define FH_TOAST_HOLD_MS    1000u
+#define FH_TOAST_WARN_MS    2500u
+
+#define FH_NR_OPENAT        56L
+#define FH_NR_CLOSE         57L
+#define FH_NR_READ          63L
+#define FH_NR_PWRITE64      68L
+#define FH_NR_NANOSLEEP     101L
+#define FH_NR_CLOCK_GETTIME 113L
+#define FH_AT_FDCWD         (-100L)
+#define FH_O_RDONLY         0L
+#define FH_O_RDWR           2L
+
+/* 64-byte RX block header at +0x00 (reclaim_pb_loader.c +0x34 = e_putback) */
+struct fh_hdr {
+    u32 magic;      /* +0x00: 'FHLD' (0x444C4846) */
+    u32 ver;        /* +0x04: 1 */
+    u64 base;       /* +0x08: appFw.so load base */
+    u64 data;       /* +0x10: 4096 B RW data page */
+    u32 e_avail;    /* +0x18 */
+    u32 e_get;      /* +0x1c */
+    u32 e_set;      /* +0x20 */
+    u32 e_commit;   /* +0x24 */
+    u32 rows;       /* +0x28: FH_NROWS (6) */
+    u32 nrows;      /* +0x2c: FH_NROWS (6) */
+    u32 e_cond;     /* +0x30 */
+    u32 e_putback;  /* +0x34: synchronous L38 teardown (`fh_teardown_sync`) */
+    u32 e_worker;   /* +0x38: detached 20 Hz monitor (`fh_worker_main`) */
+    u32 pad0;       /* +0x3c */
+};
+_Static_assert(sizeof(struct fh_hdr) == 64u, "fh_hdr must be 64 B");
+
+__attribute__((section(".text.0hdr"), used))
+static const volatile struct fh_hdr H = {
+    0x444C4846u, 1u, 0ULL, 0ULL,
+    0u, 0u, 0u, 0u, FH_NROWS, FH_NROWS, 0u, 0u, 0u, 0u
+};
+
+/* 4096 B volatile RW data page layout */
+struct fh_data {
+    u32 staged;          /* +0x00 */
+    u32 gets;            /* +0x04 */
+    u32 commits;         /* +0x08 */
+    u32 last;            /* +0x0c */
+    u32 label;           /* +0x10 */
+    u32 label_id;        /* +0x14 */
+    u32 err;             /* +0x18 */
+    u32 shutdown;        /* +0x1c */
+    u32 worker_state;    /* +0x20 */
+    u32 mode;            /* +0x24: FH_ROW_OFF..FH_ROW_WATCH_ONLY */
+    u32 latch;           /* +0x28: 1 when AF-Lock Latch (Row 5) active */
+    u32 teardown_done;   /* +0x2c */
+    u32 pid_calls;       /* +0x30 */
+    u32 pid_errors;      /* +0x34 */
+    u32 last_dist_mm;    /* +0x38 */
+    u32 last_s1_afon;    /* +0x3c: bit0=S1, bit1=AF-ON, bit2=LensFH */
+    u32 ticks;           /* +0x40 */
+    u32 worker_spawns;   /* +0x44 */
+    u32 worker_exits;    /* +0x48 */
+    u32 box_reads;       /* +0x4c: live frame_info_holder snapshots */
+    fh_state_t st;       /* +0x50..+0xB7 */
+    i32 last_box_x;
+    i32 last_box_y;
+    u32 last_box_side;
+    u32 ring_fresh_ttl;
+    u64 libobj_base;
+    u64 prev_ring_ts;
+    u64 fn_mtx_trylock;
+    u64 fn_mtx_unlock;
+    u64 rec[FH_NLABELS * 2u];
+};
+_Static_assert(sizeof(struct fh_data) <= 4096u, "fh_data fits in 4096 B page");
+
+void *fh_worker_main(void *arg);
+
+#ifndef HOST_TEST
+#define DATA() ((volatile struct fh_data *)(H.data))
+#define APPFW_FN(T, OFF) ((T)(H.base + (OFF)))
+
+static inline long sc1(long nr, long a0) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory");
+    return x0;
+}
+static inline long sc2(long nr, long a0, long a1) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory");
+    return x0;
+}
+static inline long sc3(long nr, long a0, long a1, long a2) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    register long x2 __asm__("x2") = a2;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+    return x0;
+}
+static inline long sc4(long nr, long a0, long a1, long a2, long a3) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    register long x2 __asm__("x2") = a2;
+    register long x3 __asm__("x3") = a3;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    return x0;
+}
+
+static void sleep_ms(u32 ms) {
+    struct { volatile long sec; volatile long nsec; } ts;
+    ts.sec  = (long)(ms / 1000u);
+    ts.nsec = (long)((ms % 1000u) * 1000000u);
+    (void)sc2(FH_NR_NANOSLEEP, (long)&ts, 0L);
+}
+
+static u64 mono_ms(void) {
+    struct { volatile long sec; volatile long nsec; } tm;
+    tm.sec = 0L; tm.nsec = 0L;
+    if (sc2(FH_NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)&tm) != 0L) return 0ULL;
+    return (u64)tm.sec * 1000ULL + (u64)(tm.nsec / 1000000L);
+}
+
+static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
+    if (base < 0x10000ULL) return 0;
+    const volatile u32 *p = (const volatile u32 *)(base + off);
+    for (u32 i = 0u; i < n; i++) {
+        if (p[i] != exp[i]) return 0;
+    }
+    return 1;
+}
+
+static int camera_runtime_ready(void) {
+    if (H.base < 0x10000ULL) return 0;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) < 0x10000ULL) return 0;
+    return 1;
+}
+
+static void fh_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
+    (void)ux_post_toast(H.base, UX_SRC_FOCUS_HOLD, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+}
+
+static int parse_hex(const char **pp, u64 *out) {
+    const char *p = *pp;
+    u64 v = 0ULL;
+    int n = 0;
+    for (;; p++, n++) {
+        char c = *p;
+        u32 d;
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else break;
+        v = (v << 4) | (u64)d;
+    }
+    *pp = p;
+    *out = v;
+    return n;
+}
+
+static int line_ends_with(const char *s, u32 n, const char *suf) {
+    u32 w = 0u;
+    while (suf[w]) w++;
+    if (n < w) return 0;
+    for (u32 i = 0u; i < w; i++) {
+        if (s[n - w + i] != suf[i]) return 0;
+    }
+    return 1;
+}
+
+static u64 find_libobj_base(void) {
+    static const char s_maps[] = "/proc/self/maps";
+    static const char s_lib[]  = "/libObj.so";
+    long fd = sc3(FH_NR_OPENAT, FH_AT_FDCWD, (long)s_maps, FH_O_RDONLY);
+    if (fd < 0L) return 0ULL;
+    char rbuf[512], line[256];
+    u32 ln = 0u;
+    int over = 0;
+    u64 found = 0ULL;
+    for (;;) {
+        long r = sc3(FH_NR_READ, fd, (long)rbuf, (long)sizeof(rbuf));
+        if (r <= 0L) break;
+        for (long i = 0L; i < r && !found; i++) {
+            char c = rbuf[i];
+            if (c != '\n') {
+                if (ln + 1u < (u32)sizeof(line)) line[ln++] = c;
+                else over = 1;
+                continue;
+            }
+            if (!over && line_ends_with(line, ln, s_lib)) {
+                const char *p = line;
+                u64 a = 0ULL, b = 0ULL, foff = 0ULL;
+                if (parse_hex(&p, &a) && *p++ == '-' && parse_hex(&p, &b) &&
+                    *p++ == ' ' && p[0] == 'r' && p[2] == 'x' &&
+                    p[4] == ' ' && (p += 5, parse_hex(&p, &foff)) && foff == 0ULL) {
+                    found = a;
+                }
+            }
+            ln = 0u;
+            over = 0;
+        }
+        if (found) break;
+    }
+    (void)sc1(FH_NR_CLOSE, fd);
+    return found;
+}
+
+static u64 ensure_libobj_base(volatile struct fh_data *d) {
+    u64 lb = d->libobj_base;
+    if (lb >= 0x10000ULL) return lb;
+    lb = find_libobj_base();
+    if (lb >= 0x10000ULL) d->libobj_base = lb;
+    return lb;
+}
+
+static void ensure_mtx_fns(volatile struct fh_data *d) {
+    if (d->fn_mtx_trylock >= 0x10000ULL && d->fn_mtx_unlock >= 0x10000ULL) return;
+    if (!camera_runtime_ready()) return;
+    static const char s_tl[] = "pthread_mutex_trylock";
+    static const char s_ul[] = "pthread_mutex_unlock";
+    dlsym_t ds = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    u64 tl = (u64)ds((void *)0, s_tl);
+    u64 ul = (u64)ds((void *)0, s_ul);
+    if (tl >= 0x10000ULL && ul >= 0x10000ULL) {
+        d->fn_mtx_trylock = tl;
+        d->fn_mtx_unlock  = ul;
+    }
+}
+
+static void fh_copy_obs(volatile fh_obs_copy_t *dst, const fh_obs_copy_t *src) {
+    dst->x            = src->x;
+    dst->y            = src->y;
+    dst->side         = src->side;
+    dst->score        = src->score;
+    dst->weak_matches = src->weak_matches;
+    dst->lost         = src->lost;
+}
+
+__attribute__((noinline))
+static int hw_read_live_box(volatile struct fh_data *d,
+                            u32 af_lock,
+                            u32 eye_lock,
+                            fh_obs_copy_t *primary,
+                            fh_obs_copy_t *shadow) {
+    if (!prologue_ok(H.base, APPFW_FACETRK_GETINST, G_FACETRK_GETINST, 8u) ||
+        !prologue_ok(H.base, APPFW_FACETRK_UPDATE,  G_FACETRK_UPDATE,  8u)) {
+        return 0;
+    }
+    u8 guard = __atomic_load_n((const volatile u8 *)(H.base + APPFW_FACETRK_GUARD), __ATOMIC_ACQUIRE);
+    if ((guard & 1u) == 0u) return 0;
+    u64 mgr = *(const volatile u64 *)(H.base + APPFW_FACETRK_MGR_PTR);
+    if (mgr < 0x10000ULL) return 0;
+
+    ensure_mtx_fns(d);
+    if (d->fn_mtx_trylock < 0x10000ULL || d->fn_mtx_unlock < 0x10000ULL) return 0;
+
+    pt_mtx_op_t p_trylock = (pt_mtx_op_t)d->fn_mtx_trylock;
+    pt_mtx_op_t p_unlock  = (pt_mtx_op_t)d->fn_mtx_unlock;
+    void *mtx = (void *)(mgr + 0x18ULL);
+    if (p_trylock(mtx) != 0) return -1; /* busy: skip single tick safely */
+
+    u64 trk_ptr  = *(const volatile u64 *)(mgr + 0x00ULL);
+    u64 face_ptr = *(const volatile u64 *)(mgr + 0x08ULL);
+    u64 prev_ts  = d->prev_ring_ts;
+    u32 ttl      = d->ring_fresh_ttl;
+    int got = fh_extract_live_box_dual(
+        (trk_ptr  >= 0x10000ULL) ? (const volatile u8 *)trk_ptr  : (const volatile u8 *)0,
+        (face_ptr >= 0x10000ULL) ? (const volatile u8 *)face_ptr : (const volatile u8 *)0,
+        af_lock, eye_lock, &prev_ts, &ttl, primary, shadow);
+
+    (void)p_unlock(mtx);
+
+    d->prev_ring_ts   = prev_ts;
+    d->ring_fresh_ttl = ttl;
+    if (got > 0) {
+        d->last_box_x    = primary->x;
+        d->last_box_y    = primary->y;
+        d->last_box_side = primary->side;
+        d->box_reads++;
+    }
+    return got;
+}
+
+__attribute__((noinline))
+static int hw_read_sample(fh_sample_t *s) {
+    volatile struct fh_data *d = DATA();
+    volatile u32 *zp = (volatile u32 *)s;
+    for (u32 i = 0u; i < (u32)(sizeof(*s) / 4u); i++) zp[i] = 0u;
+    s->now_ms        = mono_ms();
+    s->sysmode       = 2u;
+    s->primary.side  = 64u;
+    s->primary.score = 10u;
+    fh_copy_obs(&s->shadow, &s->primary);
+
+    if (!camera_runtime_ready()) return 1;
+
+    if (prologue_ok(H.base, APPFW_GETTER_SYSMODE, G_SYSMODE, 5u)) {
+        s->sysmode = *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_FOCUS_MODE, G_FOCUS_MODE, 5u)) {
+        s->focus_mode = *(const volatile u32 *)(H.base + APPFW_FOCUS_MODE_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_FOCUS_DIST, G_FOCUS_DIST, 5u)) {
+        s->dist_mm = *(const volatile u32 *)(H.base + APPFW_FOCUS_DIST_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_FOCUS_HOLD, G_FOCUS_HOLD, 5u)) {
+        s->hw_fh_state = (*(const volatile u32 *)(H.base + APPFW_FOCUS_HOLD_OFF) != 0u) ? 1u : 0u;
+    }
+
+    /* Live S1, AF-ON, and physical Lens Focus-Hold via read-only Ver. 2.01 libObj.so InfraInput */
+    u32 lens_fh_held = 0u;
+    u64 lb = ensure_libobj_base(d);
+    if (lb >= 0x10000ULL &&
+        prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) &&
+        prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) &&
+        prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
+        u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+        if (inst >= 0x10000ULL) {
+            u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
+            u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
+            u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
+            if (fh_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, FH_PHY_KEY_S1_HALF) ||
+                fh_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, FH_PHY_KEY_VGRIP_S1)) {
+                s->s1_held = 1u;
+            }
+            if (fh_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, FH_PHY_KEY_AF_ON)) {
+                s->af_on_held = 1u;
+            }
+            if (fh_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, FH_PHY_KEY_LENS_FH)) {
+                lens_fh_held = 1u;
+            }
+        }
+    }
+    d->last_s1_afon = (s->s1_held ? 1u : 0u) | (s->af_on_held ? 2u : 0u) | (lens_fh_held ? 4u : 0u);
+
+    /* Live CP AF/Eye-AF lock (`NID_AF_LOCK_STATUS 0x2004`) & Tracking (`NID_TRACKING_STATUS 0x202D`) */
+    u32 af_lock = 0u, eye_lock = 0u, trk = 0u;
+    if (prologue_ok(H.base, APPFW_GETTER_AF_LOCK, G_AF_LOCK, 5u)) {
+        if (*(const volatile u32 *)(H.base + APPFW_AF_LOCK_OFF) != 0u) af_lock = 1u;
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_EYE_LOCK, G_EYE_LOCK, 5u)) {
+        if (*(const volatile u32 *)(H.base + APPFW_EYE_LOCK_OFF) != 0u) eye_lock = 1u;
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_TRACK_STAT, G_TRACK_STAT, 5u)) {
+        if (*(const volatile u32 *)(H.base + APPFW_TRACK_STAT_OFF) != 0u) trk = 1u;
+    }
+    if (prologue_ok(H.base, APPFW_GETTER_TRACK_ACTIVE, G_TRACK_ACTIVE, 5u)) {
+        if (*(const volatile u32 *)(H.base + APPFW_TRACK_ACTIVE_OFF) != 0u) trk = 1u;
+    }
+    s->tracking_on   = trk;
+    s->face_detected = (eye_lock != 0u || af_lock != 0u) ? 1u : 0u;
+
+    /* Live bounding-box dual-read from Ver. 2.01 `frame_info_holder` (`trk_ring` / `face_ring`) */
+    int got_box = hw_read_live_box(d, af_lock, eye_lock, &s->primary, &s->shadow);
+    if (got_box < 0) return 0; /* mutex busy: skip tick cleanly */
+    if (got_box > 0) {
+        s->face_detected = 1u;
+    } else {
+        /* Fallback when no box ring is populated yet: preserve depth-snap guard & reacquisition yield */
+        s->primary.x            = d->last_box_x;
+        s->primary.y            = d->last_box_y;
+        s->primary.side         = (d->last_box_side >= 16u) ? d->last_box_side : 64u;
+        s->primary.score        = (s->face_detected || s->tracking_on) ? 10u : 120u;
+        s->primary.weak_matches = (s->face_detected == 0u && s->tracking_on == 0u) ? 1u : 0u;
+        s->primary.lost         = (s->face_detected == 0u && s->tracking_on == 0u && s->dist_mm == 0u) ? 1u : 0u;
+        fh_copy_obs(&s->shadow, &s->primary);
+    }
+    return 1;
+}
+
+__attribute__((noinline))
+static int hw_set_focus_hold(u32 on) {
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_406F, G_PID_406F, 6u)) return 0;
+    if (!prologue_ok(H.base, APPFW_CETUS_SUB_ID, G_CETUS_SUB_ID, 6u)) return 0;
+
+    struct fh_pid406f_in in;
+    u32 out_err = 0xFFFFFFFFu;
+    in.sub_id = APPFW_FN(cetus_sub_id_t, APPFW_CETUS_SUB_ID)();
+    in.mode   = (on != 0u) ? 1u : 0u;
+    APPFW_FN(pid406f_t, APPFW_PID_406F)(&in, &out_err);
+    return (out_err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int spawn_fh_worker(void) {
+    if (!camera_runtime_ready()) return 0;
+    dlsym_t ds = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    static const char s_ai[] = "pthread_attr_init";
+    static const char s_ad[] = "pthread_attr_setdetachstate";
+    static const char s_as[] = "pthread_attr_setstacksize";
+    static const char s_ax[] = "pthread_attr_destroy";
+    static const char s_pc[] = "pthread_create";
+    static const char s_pd[] = "pthread_detach";
+
+    pt_attr_init_t    p_ai = (pt_attr_init_t)ds((void *)0, s_ai);
+    pt_attr_setint_t  p_ad = (pt_attr_setint_t)ds((void *)0, s_ad);
+    pt_attr_setint_t  p_as = (pt_attr_setint_t)ds((void *)0, s_as);
+    pt_attr_destroy_t p_ax = (pt_attr_destroy_t)ds((void *)0, s_ax);
+    pt_create_t       p_pc = (pt_create_t)ds((void *)0, s_pc);
+    pt_detach_tid_t   p_pd = (pt_detach_tid_t)ds((void *)0, s_pd);
+    if (!p_pc) return 0;
+
+    u64 tid = 0ULL;
+    u64 attr_buf[16];
+    int rc = -1;
+    if (p_ai && p_ad && p_ax) {
+        volatile u64 *ap = (volatile u64 *)attr_buf;
+        for (u32 i = 0u; i < 16u; i++) ap[i] = 0ULL;
+        if (p_ai(attr_buf) == 0) {
+            (void)p_ad(attr_buf, 1);
+            if (p_as) (void)p_as(attr_buf, 65536);
+            rc = p_pc(&tid, attr_buf, fh_worker_main, (void *)0);
+            (void)p_ax(attr_buf);
+        }
+    } else {
+        rc = p_pc(&tid, (const void *)0, fh_worker_main, (void *)0);
+        if (rc == 0 && p_pd && tid) (void)p_pd(tid);
+    }
+    return (rc == 0) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static u32 label_make(void) {
+    static const char s_pm[] = "/proc/self/mem";
+    volatile struct fh_data *d = DATA();
+    u64 lb = ensure_libobj_base(d);
+    if (!lb) return 2u;
+    if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u)) return 2u;
+    if (!prologue_ok(lb, LIBOBJ_MKTEXT, G_MKTEXT, 8u)) return 2u;
+
+    u64 impl  = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
+    u64 table = impl ? *(const volatile u64 *)(impl + 0x20ULL) : 0ULL;
+    if (!table) return 3u;
+
+    for (u32 i = 0u; i < FH_NLABELS; i++) {
+        u32 cur_a = *(const volatile u32 *)(H.base + FH_LABELS[i].va_a);
+        u32 cur_b = *(const volatile u32 *)(H.base + FH_LABELS[i].va_b);
+        if ((cur_a != FH_LABELS[i].exp_a && (cur_a >> 24u) != 1u) ||
+            (cur_b != FH_LABELS[i].exp_b && (cur_b >> 24u) != 1u)) {
+            return 4u;
+        }
+    }
+
+    mktext_t mk = (mktext_t)(lb + LIBOBJ_MKTEXT);
+    u32 ids[FH_NLABELS];
+    for (u32 i = 0u; i < FH_NLABELS; i++) {
+        int id = mk((void *)table, FH_LABELS[i].text, (void *)&d->rec[2u * i]);
+        if (id == -1 || ((u32)id >> 24u) != 1u) return 3u;
+        ids[i] = (u32)id;
+    }
+
+    long fd = sc3(FH_NR_OPENAT, FH_AT_FDCWD, (long)s_pm, FH_O_RDWR);
+    if (fd < 0L) return 5u;
+    u32 rc = 1u;
+    for (u32 i = 0u; i < FH_NLABELS; i++) {
+        volatile u32 v = ids[i];
+        if (sc4(FH_NR_PWRITE64, fd, (long)&v, 4L, (long)(H.base + FH_LABELS[i].va_a)) != 4L ||
+            sc4(FH_NR_PWRITE64, fd, (long)&v, 4L, (long)(H.base + FH_LABELS[i].va_b)) != 4L) {
+            rc = 5u;
+            break;
+        }
+    }
+    (void)sc1(FH_NR_CLOSE, fd);
+    if (rc == 1u) d->label_id = ids[0];
+    return rc;
+}
+
+#else /* HOST_TEST stubs */
+extern struct fh_data g_fh_host_data;
+#define DATA() ((volatile struct fh_data *)&g_fh_host_data)
+
+extern void fh_host_sleep_ms(u32 ms);
+extern void fh_host_read_sample(fh_sample_t *s);
+extern int  fh_host_set_focus_hold(u32 on);
+extern void fh_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
+extern int  fh_host_spawn_worker(void);
+extern u32  fh_host_label_make(void);
+
+static void sleep_ms(u32 ms) { fh_host_sleep_ms(ms); }
+static int  hw_read_sample(fh_sample_t *s) { fh_host_read_sample(s); return 1; }
+static int  hw_set_focus_hold(u32 on) { return fh_host_set_focus_hold(on); }
+static void fh_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
+    (void)ux_post_toast(0ULL, UX_SRC_FOCUS_HOLD, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+    fh_host_emit_toast(msg, prio, accent, dur_ms);
+}
+static int  spawn_fh_worker(void) { return fh_host_spawn_worker(); }
+static u32  label_make(void) { return fh_host_label_make(); }
+#endif
+
+static int fh_worker_tick(volatile struct fh_data *d) {
+    u32 shut  = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
+    u32 want  = __atomic_load_n(&d->mode,     __ATOMIC_ACQUIRE);
+    u32 latch = __atomic_load_n(&d->latch,    __ATOMIC_ACQUIRE);
+
+    fh_sample_t sample;
+    int got_sample = hw_read_sample(&sample);
+    if (!got_sample && shut == 0u && want != FH_ROW_OFF && latch == 0u) {
+        return 1; /* trylock busy: skip one 50ms tick cleanly */
+    }
+    d->last_dist_mm = sample.dist_mm;
+#ifdef HOST_TEST
+    d->last_s1_afon = (sample.s1_held ? 1u : 0u) | (sample.af_on_held ? 2u : 0u);
+#endif
+
+    fh_state_t local_st;
+    {
+        const volatile u8 *sp = (const volatile u8 *)&d->st;
+        u8 *dp = (u8 *)&local_st;
+        for (u32 i = 0u; i < (u32)sizeof(local_st); i++) dp[i] = sp[i];
+    }
+
+    fh_action_t act;
+    fh_step(&local_st, want, latch, shut, &sample, &act);
+
+    if (act.set_pid_406f) {
+        if (hw_set_focus_hold(act.pid_406f_val)) {
+            d->pid_calls++;
+        } else {
+            d->pid_errors++;
+            d->err = 11u;
+        }
+    }
+    if (act.emit_fault_toast) {
+        fh_emit_toast("FOCUS HOLD \xC2\xB7 SAFETY DISARMED", UX_PRIO_WARN, UX_ACCENT_WARN, FH_TOAST_WARN_MS);
+    } else if (act.emit_hold_toast) {
+        fh_emit_toast("FOCUS HOLD \xC2\xB7 OCCLUSION LOCK", UX_PRIO_INFO, UX_ACCENT_GOLD, FH_TOAST_HOLD_MS);
+    }
+
+    {
+        const u8 *sp = (const u8 *)&local_st;
+        volatile u8 *dp = (volatile u8 *)&d->st;
+        for (u32 i = 0u; i < (u32)sizeof(local_st); i++) dp[i] = sp[i];
+    }
+
+    d->ticks++;
+    if (shut != 0u) {
+        __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
+        return 0;
+    }
+    return (__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != FH_ROW_OFF ||
+            __atomic_load_n(&d->latch, __ATOMIC_ACQUIRE) != 0u ||
+            local_st.pid_hold_asserted != 0u) ? 1 : 0;
+}
+
+/* Synchronous Level 38 Put-Back hook (header +0x34) */
+__attribute__((used, noinline))
+void fh_teardown_sync(void) {
+    volatile struct fh_data *d = DATA();
+    __atomic_store_n(&d->mode,     FH_ROW_OFF, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->latch,    0u,         __ATOMIC_RELEASE);
+    __atomic_store_n(&d->shutdown, 1u,         __ATOMIC_RELEASE);
+
+    for (u32 i = 0u; i < 15u; i++) {
+        if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == FH_WORKER_STOPPED) break;
+        sleep_ms(20u);
+    }
+    if (__atomic_load_n(&d->teardown_done, __ATOMIC_ACQUIRE) == 0u) {
+        (void)fh_worker_tick(d);
+    }
+    if (d->st.pid_hold_asserted != 0u) {
+        (void)hw_set_focus_hold(0u);
+        d->st.pid_hold_asserted = 0u;
+    }
+    __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
+}
+
+__attribute__((used))
+void *fh_worker_main(void *arg) {
+    (void)arg;
+    volatile struct fh_data *d = DATA();
+    __atomic_store_n(&d->worker_state, FH_WORKER_RUNNING, __ATOMIC_RELEASE);
+
+    u32 resume_settle = 0u;
+#ifndef HOST_TEST
+    long prev_susp = -1L;
+#endif
+
+    for (;;) {
+#ifndef HOST_TEST
+        {
+            struct { volatile long sec; volatile long nsec; } tb, tm;
+            tb.sec = 0L; tb.nsec = 0L; tm.sec = 0L; tm.nsec = 0L;
+            if (sc2(FH_NR_CLOCK_GETTIME, 7L, (long)&tb) == 0L &&
+                sc2(FH_NR_CLOCK_GETTIME, 1L, (long)&tm) == 0L) {
+                long susp = ((tb.sec - tm.sec) << 10) + ((tb.nsec - tm.nsec) >> 20);
+                if (prev_susp >= 0L && susp > prev_susp + 512L) {
+                    resume_settle = 20u; /* 1.0 s wake-settle */
+                }
+                prev_susp = susp;
+            }
+        }
+#endif
+        if (resume_settle > 0u && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+            resume_settle--;
+            sleep_ms(FH_TICK_MS);
+            continue;
+        }
+        if (!fh_worker_tick(d)) break;
+        sleep_ms(FH_TICK_MS);
+    }
+
+    __atomic_store_n(&d->worker_state, FH_WORKER_STOPPED, __ATOMIC_RELEASE);
+    d->worker_exits++;
+    return (void *)0;
+}
+
+static void ensure_labels(void) {
+    volatile struct fh_data *d = DATA();
+    if (__atomic_load_n(&d->label, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 zero = 0u;
+    if (__atomic_compare_exchange_n(&d->label, &zero, 9u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        u32 r = label_make();
+        __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
+    }
+}
+
+static int ensure_worker_started(volatile struct fh_data *d) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0;
+    u32 wst = __atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE);
+    if (wst == FH_WORKER_RUNNING || wst == FH_WORKER_STARTING) return 1;
+    u32 exp = FH_WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &exp, FH_WORKER_STARTING, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (spawn_fh_worker()) {
+            d->worker_spawns++;
+            return 1;
+        }
+        __atomic_store_n(&d->worker_state, FH_WORKER_STOPPED, __ATOMIC_RELEASE);
+    }
+    return (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) != FH_WORKER_STOPPED) ? 1 : 0;
+}
+
+/* 5 Native Menu Callbacks (`fh_avail` pinned @ +0x40; `fh_get` 100% lock-free!) */
+__attribute__((section(".text.1avail"), used, noinline))
+u32 fh_avail(void) {
+    ensure_labels();
+    return 0u;
+}
+
+__attribute__((used, noinline))
+u32 fh_cond(void) {
+    ensure_labels();
+    return 1u;
+}
+
+__attribute__((used, noinline))
+u32 fh_get(void) {
+    volatile struct fh_data *d = DATA();
+    d->gets++;
+    u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
+    if (st >= 1u && st <= FH_NROWS) return st - 1u;
+    u32 last = d->last;
+    return (last < FH_NROWS) ? last : 0u;
+}
+
+__attribute__((used, noinline))
+void fh_set(u32 raw_val) {
+    volatile struct fh_data *d = DATA();
+    ensure_labels();
+    if (raw_val < FH_NROWS) {
+        __atomic_store_n(&d->staged, raw_val + 1u, __ATOMIC_RELEASE);
+    }
+}
+
+__attribute__((used, noinline))
+u32 fh_commit(u32 alias) {
+    volatile struct fh_data *d = DATA();
+    ensure_labels();
+    u32 st = __atomic_exchange_n(&d->staged, 0u, __ATOMIC_ACQ_REL);
+    d->commits++;
+
+    u32 idx = 99u;
+    for (u32 i = 0u; i < FH_NROWS; i++) {
+        if (FH_ALIASES[i] == alias) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx >= FH_NROWS && st >= 1u && st <= FH_NROWS) {
+        idx = st - 1u;
+    }
+    if (idx >= FH_NROWS) return 0u;
+
+    d->last = idx;
+    u32 need_worker = 0u;
+    if (idx == FH_ROW_OFF) {
+        __atomic_store_n(&d->mode,  FH_ROW_OFF, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->latch, 0u,         __ATOMIC_RELEASE);
+        fh_emit_toast("FOCUS HOLD PRO \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, FH_TOAST_STD_MS);
+    } else if (idx == FH_ROW_AFLOCK_TOGGLE) {
+        __atomic_store_n(&d->mode,  FH_ROW_OFF, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->latch, 1u,         __ATOMIC_RELEASE);
+        fh_emit_toast("FOCUS HOLD \xC2\xB7 AF-LOCK LATCHED", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
+        need_worker = 1u;
+    } else {
+        __atomic_store_n(&d->latch, 0u,  __ATOMIC_RELEASE);
+        __atomic_store_n(&d->mode,  idx, __ATOMIC_RELEASE);
+        if (idx == FH_ROW_STANDARD) {
+            fh_emit_toast("FOCUS HOLD \xC2\xB7 STANDARD (500MS)", UX_PRIO_ACTION, UX_ACCENT_TEAL, FH_TOAST_STD_MS);
+        } else if (idx == FH_ROW_SPORTS) {
+            fh_emit_toast("FOCUS HOLD \xC2\xB7 SPORTS (300MS)", UX_PRIO_ACTION, UX_ACCENT_TEAL, FH_TOAST_STD_MS);
+        } else if (idx == FH_ROW_TIGHT) {
+            fh_emit_toast("FOCUS HOLD \xC2\xB7 TIGHT (700MS)", UX_PRIO_ACTION, UX_ACCENT_TEAL, FH_TOAST_STD_MS);
+        } else {
+            fh_emit_toast("FOCUS HOLD \xC2\xB7 WATCH-ONLY LOG", UX_PRIO_ACTION, UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        }
+        need_worker = 1u;
+    }
+
+    if (need_worker) {
+        if (!ensure_worker_started(d)) {
+            (void)fh_worker_tick(d);
+        }
+    } else if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == FH_WORKER_STOPPED) {
+        (void)fh_worker_tick(d);
+    }
+    return 1u;
+}

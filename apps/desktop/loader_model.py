@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "32.0"
+APP_VERSION = "33.2"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v32.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v33.2 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -195,6 +195,8 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("lcd_d65_cal", "--no-lcd-cal", "Rear LCD D65 Studio & Warm Cinema Calibration", "lcd_d65_cal_c2_v1 (L37, Slot #17): hardware 23-slot Rear LCD Panel-0 D65 & Warm Cinema calibration LUTs (EVF stays 100% stock)."),
     ModuleToggleSpec("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s–1.0s)", "precap_timeshift_c2_v1 (L37, Slot #18): native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers)."),
     ModuleToggleSpec("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", "evf_auto_debounce_cave_c2_v1 (L19) + evf_auto_debounce_c2_v1 (L37, Slot #19): 500 ms EVF proximity debounce eliminates hip-level chest blackouts + LCD-Only Lock.", step_weight=2),
+    ModuleToggleSpec("proxy_autogate", "--no-proxy-autogate", "Smart Proxy Auto-Gate + ExcMgr Resume Crash Guard", "proxy_autogate_c2_v1 (L19, 324 B cave): auto-mutes Proxy upstream in appFw.so on 100p/120p/240p/FF 4K 60p/Lab 2CORE while keeping 24p/25p play57proxy ON, plus ExcMgr INT_MIN Suspend-to-RAM resume guard."),
+    ModuleToggleSpec("swipe_clean_ui", "--no-swipe-clean-ui", "Smart Progressive Touch-Swipe Clean UI", "swipe_clean_ui_c2_v1 (L19, 1,220 B cave): progressive horizontal touch-swipe cleanly hides/restores Shooting Info & Custom HUD in LiveView (0 NVRAM)."),
     ModuleToggleSpec("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)", "cinema_textures_c2_v1 (L37, Slot #21): decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16) keeping Chroma NR & EVF 100% stock."),
     ModuleToggleSpec("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)", "astro_macro_lab_c2_v1 (L37, Slot #22): native >30s thermal-guarded Bulb Intervalometer, Optical-DoF A↔B Focus Stacker & 650 nm Star HFR Focus Meter."),
     ModuleToggleSpec("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)", "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD (film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone)."),
@@ -206,7 +208,14 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("cine_fiz", "--no-cine-fiz", "4-Point Programmable Cinema FIZ Focus Cue Sequencer", "cine_fiz_cue_c2_v1 (L37, G02 #18): 4-point programmable A→B→C→D E-mount focus cue sequencer with S-curve easing, 0.5–10 s durations, dwell timers & HUD progress bar (0 B cave, 0 NAND)."),
     ModuleToggleSpec("session_snap", "--no-session-snap", "SD-Card Session Snapshot (Quick Save / Restore)", "session_snap_c2_v1 (L37, G01 #14): 1-tap SD-card snapshot/restore of active Cinema Lab settings to /PRIVATE/CINEMALAB/SESSION_STATE.BIN (0 NAND, 0 NVRAM)."),
     ModuleToggleSpec("hw_ctrl", "--no-hw-ctrl", "Hardware Cinema Control (Tally LED, Hybrid Shutter, 120 Hz EVF)", "hw_cinema_ctrl_c2_v1 (L37, G01 #15): front physical REC tally LED, bokeh-safe hybrid shutter, thermal LCD auto-dim & 120 Hz EVF lock (0 B cave, 0 NAND)."),
+    ModuleToggleSpec("shutter_sound", "--no-shutter-sound", "Custom Electronic Shutter Sounds (5 Presets + SD WAV)", "shutter_sound_c2_v1 (L37, G02 #18): 5 clean-room integer-DSP shutter presets + SD WAV loader + 1-click Preview (0 B cave, 0 NAND, 0 NVRAM)."),
     ModuleToggleSpec("vertical_ntsc", "--no-vertical-ntsc", "Native Vertical Display (0 NVRAM) & NTSC/PAL Popup Skip", "vertical_ntsc_c2_v1 (L37): native Setup Tab 7 Vertical Display in volatile RAM + suppresses Running on NTSC/PAL wake popup (0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("ddx_badpixel", "--no-ddx", "Bad-Pixel DDX Defective-Pixel Remapper", "ddx_badpixel_c2_v1 (L37, G03 #1): live CP DB0/DB1 defective-pixel projection tracking Open Gate & FF 4K 60p crops (0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("auto_recog", "--no-auto-recog", "Auto Subject AI Auto-Recognition Switcher", "auto_recog_c2_v1 (L37, G03 #2): live Human/Animal/Bird/Vehicle subject-recognition switcher (0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("focus_hold", "--no-focus-hold", "Focus-Hold Pro (AF-Lock Latch & Smart Trigger)", "focus_hold_c2_v1 (L37, G03 #3): programmable Lens Focus-Hold latch & AF-Lock smart trigger (0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("ultra_hdr", "--no-ultra-hdr", "ISO 21496-1 Ultra HDR Gain Map & Playback Badge", "ultra_hdr_c2_v1 (L37, G03 #4): ISO 21496-1 Ultra HDR JPEG gain-map encoder & Playback UHDR badge (<=3 open FDs, 0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("ibis_assist", "--no-ibis-assist", "IBIS Stability Box (<=1/15s) & Zoom Focal Pill", "ibis_assist_c2_v1 (L37, G03 #5): 3-axis Hall stability reticle & zoom focal-length pill (read-only CP DMA, 0 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("menu_icons_ux", "--no-menu-icons", "43-Icon Cinema Lab Catalog + Roll ID + Dual-DISP + 2xISO", "menu_icons_ux_c2_v1 (L37, G03 #6): 43 curated 70x60 icons, Playback Roll ID badge, Dual-DISP Hist+Level & double-tap Auto-ISO (324 B cave, 0 NVRAM)."),
     ModuleToggleSpec("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", "play2560_c2_v2 + avdec_og_c2_v2 (90-vsync 1.5s underflow grace) + avcam_aspect_compat_c2_v1 for native 4K 3:2 / 2.40:1 / 1080p 3:2 playback.", open_gate_only=True, step_weight=3),
     ModuleToggleSpec("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", "play57proxy_c2_v2 + play_cinema_compat_c2_v1: Cave 2 cross-codec reopen + >256 KB moov + per-clip 2.40:1/3:2/16:9 playback aspect bridge.", open_gate_only=True, step_weight=2),
     ModuleToggleSpec("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam (included with OG playback).", open_gate_only=True, step_weight=0),
@@ -255,6 +264,8 @@ class SuitePlan:
     lab_sq240p: bool = False
     unlock_lang: bool = False
     force_english: bool = False
+    unfilter_lens: bool = False
+    arcade: bool = False
     disabled_modules: frozenset[str] = field(default_factory=frozenset)
     clear_result: str | None = None
     remove_library: str | None = None
@@ -276,6 +287,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             plan.lab_allfps
             or plan.lab_og1080_hfr
             or plan.lab_og1080_120p
+            or plan.lab_scope120p
             or plan.lab_sq240p
             or (plan.lab_og30p_4k and family == "NTSC")
             or (plan.lab_scope30p_12b and family == "NTSC")
@@ -391,6 +403,10 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
     if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
         errors.append("--unlock-lang and --force-english are not valid with mode 'shutter-only'.")
+    if plan.unfilter_lens and plan.mode == "shutter-only":
+        errors.append("--unfilter-lens is not valid with mode 'shutter-only'.")
+    if plan.arcade and plan.mode == "shutter-only":
+        errors.append("--arcade is not valid with mode 'shutter-only'.")
 
     if plan.af_spot:
         if plan.mode == "shutter-only":
@@ -573,6 +589,10 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 2
     if plan.unlock_lang or plan.force_english:
         count += 1
+    if plan.unfilter_lens:
+        count += 1
+    if plan.arcade:
+        count += 1
 
     return count
 
@@ -591,45 +611,30 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append(
             f"WARNING: --no-play57proxy with --mode {plan.mode} disables instant >4K proxy playback redirect."
         )
+    proxy_auto = "proxy_autogate" not in plan.disabled_modules
+    p_lead = (
+        "INFO: Smart Proxy Auto-Gate active (auto-mutes Proxy on incompatible high-FPS / 2CORE modes) — "
+        if proxy_auto
+        else "WARNING: Set Movie -> Proxy Recording = Off before recording — "
+    )
     if plan.lab_scope120p:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before selecting XAVC S HD 120p/100p "
-            "(leaving Proxy ON conflicts with 2CORE_ESRAM_SPEED on menu exit)."
-        )
+        warnings.append(f"{p_lead}XAVC S HD 120p/100p CinemaScope (2CORE_ESRAM_SPEED).")
     if plan.lab_og1080_hfr:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording 1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
-        )
+        warnings.append(f"{p_lead}1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL).")
     if plan.lab_og1080_120p:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before selecting XAVC S HD 120p/100p "
-            "(Wave 28 Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p)."
-        )
+        warnings.append(f"{p_lead}Wave 32 1080p 3:2 @ 119.88p/100p.")
     if plan.lab_gate3_pal50:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
-        )
+        warnings.append(f"{p_lead}Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope.")
     if plan.highfps_scope or plan.lab_pal50_ff:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording high-FPS CinemaScope Lab modes."
-        )
+        warnings.append(f"{p_lead}high-FPS CinemaScope Lab modes.")
     if plan.lab_allfps:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 30 Unified All-FPS 3:2 Open Gate "
-            "(24p/25p + 29.97p + 50p/59.94p 4K 3:2 + 100p/119.88p 1080p 3:2 in one live session)."
-        )
+        warnings.append(f"{p_lead}Wave 30 Unified All-FPS 3:2 Open Gate (24p/25p + 29.97p + 50p/59.94p 4K 3:2 + 100p/119.88p 1080p 3:2).")
     if plan.lab_scope30p_12b:
-        warnings.append(
-            "WARNING: --lab-scope30p-12b uses Gate 3 30-block V-ROI (bench verification mode); set Proxy Recording = Off."
-        )
+        warnings.append(f"{p_lead}--lab-scope30p-12b Gate 3 30-block V-ROI (bench verification mode).")
     if plan.lab_6k30p_scope:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p (V60/V90 SD recommended)."
-        )
+        warnings.append(f"{p_lead}Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p (V60/V90 SD recommended).")
     if plan.lab_sq240p:
-        warnings.append(
-            "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (0 overclock)."
-        )
+        warnings.append(f"{p_lead}Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (0 overclock).")
     if plan.force_english:
         warnings.append(
             "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
@@ -739,6 +744,10 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--force-english")
         elif plan.unlock_lang:
             argv.append("--unlock-lang")
+        if plan.unfilter_lens:
+            argv.append("--unfilter-lens")
+        if plan.arcade:
+            argv.append("--arcade")
         if not plan.wake_heal:
             argv.append("--no-wake-heal")
 
@@ -793,6 +802,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_sq240p",
         "unlock_lang",
         "force_english",
+        "unfilter_lens",
+        "arcade",
         "disabled_modules",
         "clear_result",
         "remove_library",
@@ -845,6 +856,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_sq240p": False,
         "unlock_lang": False,
         "force_english": False,
+        "unfilter_lens": False,
+        "arcade": False,
     }
     bool_vals: dict[str, bool] = {}
     for bf, default_val in bool_defaults.items():
@@ -902,6 +915,8 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         lab_sq240p=bool_vals["lab_sq240p"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
+        unfilter_lens=bool_vals["unfilter_lens"],
+        arcade=bool_vals["arcade"],
         disabled_modules=frozenset(raw_disabled),
         clear_result=clear_result,
         remove_library=remove_library,

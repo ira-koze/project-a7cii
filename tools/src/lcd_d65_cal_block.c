@@ -1,23 +1,30 @@
 /*
- * lcd_d65_cal_block.c — Wave 24 Tier-1 Parity Gem #1: Rear LCD D65 Calibration (`lcd_d65_cal_c2_v1`)
+ * lcd_d65_cal_block.c — Wave 33 True DCL3 VPH-P1 Hardware CABC & Chroma Bypass Upgrade
+ *                       for Rear LCD D65 Calibration (`lcd_d65_cal_c2_v1`)
  *                       Freestanding PIC AArch64 runtime block (Levels 36/37/38)
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
- * Pure volatile RAM-only CP DMA Rear LCD 1D Gamma LUT calibration:
+ * Pure volatile RAM-only CP DMA Rear LCD 1D Gamma LUT + True DCL3 VPH-P1 CABC/Chroma Bypass:
  *   - 0 B CP/AP RX cave, 0 NVRAM / Backup_write / NAND writes.
- *   - 0 ARMv8.1 LSE instructions, 0 ADRP, 0 .data/.bss/.got/.rela.
+ *   - 0 ARMv8.1 LSE instructions, 0 ADRP, 0 FP/SIMD, 0 .data/.bss/.got/.rela.
  *   - Strictly fenced to Rear LCD panel_idx=0 (0x0226a420..0x022728da); physically incapable of
  *     touching OLED EVF panel_idx=2 (0x0227ad94..0x0228324e, +0x10974 B away).
- *   - Snapshots all 23 Rear LCD 49-knot 11-bit RGB LUTs (0x0226a7be, 0x0226f94a, and
- *     0x022705d6 + k*0x160 for k=0..20 = 8,096 B) into volatile anonymous 8 KB RAM via
- *     sen_dma_transfer + _Z20sen_control_cache_cpimj on first non-Off commit.
+ *   - Snapshots into volatile anonymous 16 KB RAM via `sen_dma_transfer` + `sen_control_cache_cpimj`
+ *     (coordinated via cooperative `scope_dmm_yield` `DMYL` handshake) on first non-Off commit:
+ *       1) All 23 Rear LCD 49-knot 11-bit RGB LUTs (0x0226a7be, 0x0226f94a, 0x022705d6+k*0x160 = 8,096 B)
+ *       2) Rear LCD VPH-P1 CABC master sub-block enables (0x0226a496..0x0226a498, BK4 0x0066:02 +0x74..+0x76)
+ *       3) All 54 Rear LCD VPH-P1 130-byte 4-quadrant chroma + dynamic luma/CABC records
+ *          (std +0x54a8, 16 brightness +0x013a+k*0x1e2, 16 CABC-active +0x1f5c+k*0x82,
+ *           21 display/gamma-assist modes +0x570c+k*0x82 = 7,020 B)
  *   - Corrects Sony's proven factory BK4 0x00660008 Rear LCD defects (+43.8% shadow lift,
- *     cool/magenta 50% gray, -4.2% green 75% dip, ~7200K cool white) across 3 selectable modes:
- *       0: Off (Stock LCD)  — bit-exact restoration from volatile 8 KB stock snapshot
- *       1: D65 Studio       — neutral 6500K reference ramp + Bradford D65 gains
- *       2: D65 Warm Cinema  — cinema shadow anchor + warm D60/D65-P3 white point
- *   - Exports e_restore at H + 0x34 so Level 38 Put-Back ALSO restores bit-exact stock LUTs!
- *   - Posts UXMB v1 toast ("LCD CAL * D65 STUDIO (EVF STOCK)" etc.) via lock-free xpan bus.
+ *     cool/magenta 50% gray, -4.2% green 75% dip, ~7200K cool white) AND disables Rear LCD
+ *     VPH-P1 CABC auto-dimming + 4-quadrant chroma/hue boost (using Sony's own proven
+ *     BK4 0x0066:25 / 0x00bccfcc / 0x00bcc838 neutral bypass tables) across 3 selectable modes:
+ *       0: Off              — bit-exact restoration of all LUTs + CABC header + VPH-P1 records
+ *       1: D65 Studio       — neutral 6500K reference ramp + Bradford D65 + VPH-P1 CABC bypass
+ *       2: D65 Warm Cinema  — cinema shadow anchor + warm D60/D65-P3 + VPH-P1 CABC bypass
+ *   - Exports e_restore at H + 0x34 so Level 38 Put-Back ALSO restores bit-exact stock LUTs & VPH-P1 state!
+ *   - Posts UXMB v1 toast ("LCD CAL * D65 STUDIO + CABC OFF" etc.) via lock-free xpan bus.
  */
 
 #ifndef HOST_TEST
@@ -53,6 +60,7 @@ struct lcd_label_slot {
 #include "lcd_d65_cal_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 /* ------------------------------------------------------------------ 64-Byte Level 37 PIC Header */
 
@@ -71,17 +79,41 @@ _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
 
 /* ------------------------------------------------------------------ Rear LCD Hardware Constants */
 
-#define LCD_NCHOICES          3u    /* 0=Off (Stock LCD), 1=D65 Studio, 2=D65 Warm Cinema */
+#define LCD_NCHOICES          3u    /* 0=Off, 1=D65 Studio, 2=D65 Warm Cinema */
 #define LCD_NLUTS             23u   /* slot 0: +0x39e, slot 1: +0x552a, slots 2..22: +0x61b6+k*0x160 */
 #define LCD_LUT_BYTES         352u  /* 0x160 B = 176 x u16 (R[49]+7z, G[49]+7z, B[49]+15z) */
 #define LCD_NKNOTS            49u
 #define LCD_MAX_11BIT         2047u
-#define LCD_SNAP_BYTES        8192u /* >= 23 * 352 = 8,096 B */
+
+/* True DCL3 VPH-P1 Rear LCD CABC & 4-Quadrant Chroma / Dynamic-Luma Bypass constants
+ * (100% Ver. 2.01 cpapp-b.bin proven inside panel_idx=0: 0x0226a420..0x022728da!) */
+#define LCD_CABC_HDR_BYTES    3u    /* BK4 0x0066:02 +0x74..+0x76 -> panel0 +0x0076..+0x0078 */
+#define LCD_VPH_REC_BYTES     130u  /* 0x82 B per VPH-P1 chroma+luma+MTX2 record */
+#define LCD_NVPH_RECS         54u   /* 1 std + 16 brightness + 16 CABC-active + 21 mode records */
+#define LCD_VPH_CHROMA_A_OFF  0x04u /* 16 B: 4-quadrant chroma enhancer bank A */
+#define LCD_VPH_CHROMA_LEN    16u
+#define LCD_VPH_LUMA_OFF      0x18u /* 14 B: dynamic contrast / CABC luma drift (+0x18..+0x25) */
+#define LCD_VPH_LUMA_LEN      14u
+#define LCD_VPH_CHROMA_B_OFF  0x72u /* 16 B: 4-quadrant chroma enhancer bank B */
+
+/* Volatile anonymous snapshot layout (16 KB total, 0 NVRAM, lost on cold boot):
+ *   0x0000..0x1F9F : 23 x 352 B = 8,096 B stock LUTs
+ *   0x1FA0..0x1FA3 : 3 B stock CABC master enables (+1 B pad)
+ *   0x1FA4..0x3B0F : 54 x 130 B = 7,020 B stock VPH-P1 130 B records (total 15,120 B <= 16,384 B) */
+#define LCD_SNAP_CABC_OFF     (LCD_NLUTS * LCD_LUT_BYTES)          /* 8096 */
+#define LCD_SNAP_VPH_OFF      (LCD_SNAP_CABC_OFF + 4u)             /* 8100 */
+#define LCD_SNAP_BYTES        16384u
 
 /* Strictly fenced Rear LCD panel_idx=0 struct in live CP RAM (OLED EVF panel_idx=2 is 0x0227ad94..0x0228324e!) */
 #define LCD_PANEL0_BASE       0x0226A420UL
 #define LCD_CP_LO             0x0226A420UL
 #define LCD_CP_HI             0x022728DAUL
+#define LCD_CABC_HDR_ADDR     (LCD_PANEL0_BASE + 0x0076UL) /* 0x0226a496 (3 B: stock {1,1,1}) */
+#define LCD_VPH_BRI0_ADDR     (LCD_PANEL0_BASE + 0x013AUL) /* 0x0226a55a (16 x 130 B, stride 0x1e2) */
+#define LCD_VPH_BRI_STRIDE    0x01E2UL
+#define LCD_VPH_CABC0_ADDR    (LCD_PANEL0_BASE + 0x1F5CUL) /* 0x0226c37c (16 x 130 B, stride 0x82) */
+#define LCD_VPH_STD_ADDR      (LCD_PANEL0_BASE + 0x54A8UL) /* 0x0226f8c8 (130 B, right before std LUT) */
+#define LCD_VPH_MODE0_ADDR    (LCD_PANEL0_BASE + 0x570CUL) /* 0x0226fb2c (21 x 130 B, stride 0x82) */
 #define LCD_VALID_FLAG_ADDR   (LCD_PANEL0_BASE + 0x82ADUL) /* 0x022726cd (u8 != 0) */
 #define LCD_LUT_BOOT_ADDR     (LCD_PANEL0_BASE + 0x039EUL) /* 0x0226a7be (352 B) */
 #define LCD_LUT_STD_ADDR      (LCD_PANEL0_BASE + 0x552AUL) /* 0x0226f94a (352 B) */
@@ -135,9 +167,17 @@ struct data {
     volatile u32 valid_flag_seen;
 
     u64          libsencore_base;
-    u64          snap_va;          /* 8 KB volatile anonymous RAM buffer (0 NVRAM, lost on cold boot) */
+    u64          snap_va;            /* 16 KB volatile anonymous RAM buffer (0 NVRAM, lost on cold boot) */
+    u64          vph_slot_mask;      /* 54-bit mask of active Rear LCD VPH-P1 130B records bypassed */
+    volatile u32 cabc_bypass_active; /* 1 while Rear LCD VPH-P1 CABC & chroma bypass is engaged */
+    volatile u32 vph_slots_written;  /* count of VPH-P1 130B records written on last commit */
+    volatile u32 cabc_hdr_valid;     /* 1 if 0x0226a496..98 CABC header was captured & toggled */
+    volatile u32 dmyl_yields;        /* count of cooperative scope_dmm_yield handshakes */
     u64          rec[2u * LCD_NLABELS];
 };
+
+_Static_assert(LCD_SNAP_VPH_OFF + LCD_NVPH_RECS * LCD_VPH_REC_BYTES <= LCD_SNAP_BYTES,
+               "snapshot layout must fit in 16 KB anonymous RAM");
 
 _Static_assert(__builtin_offsetof(struct data, staged)           == 0x00u, "dw[0]");
 _Static_assert(__builtin_offsetof(struct data, err)              == 0x18u, "dw[6]");
@@ -217,14 +257,49 @@ static inline u64 lcd_slot_addr(u32 slot) {
     return LCD_LUT_MODE0_ADDR + (u64)(slot - 2u) * (u64)LCD_LUT_BYTES;
 }
 
-static inline int lcd_mode_ok(u32 sm) {
-    /* Allowed in Stills (2), Movie/S&Q (3), and Playback (4) when not recording */
-    return (sm == 2u || sm == 3u || sm == 4u);
+/* Map VPH-P1 130-byte record index (0..53) strictly inside Rear LCD panel_idx=0 (0x0226a420..0x022728da). */
+static inline u64 lcd_vph_rec_addr(u32 idx) {
+    if (idx == 0u) return LCD_VPH_STD_ADDR;
+    if (idx <= 16u) return LCD_VPH_BRI0_ADDR + (u64)(idx - 1u) * LCD_VPH_BRI_STRIDE;
+    if (idx <= 32u) return LCD_VPH_CABC0_ADDR + (u64)(idx - 17u) * (u64)LCD_VPH_REC_BYTES;
+    return LCD_VPH_MODE0_ADDR + (u64)(idx - 33u) * (u64)LCD_VPH_REC_BYTES;
+}
+
+/* Validate 130-byte Rear LCD VPH-P1 record factory signature (`00 00 00 80` at +0x00..+0x03). */
+static inline int lcd_vph_rec_is_active_valid(const u8 *raw) {
+    return (raw[0] == 0x00u && raw[1] == 0x00u && raw[2] == 0x00u && raw[3] == 0x80u);
 }
 
 static inline void copy_bytes(u8 *dst, const u8 *src, u32 n) {
     for (u32 i = 0u; i < n; i++) dst[i] = src[i];
 }
+
+/* Build DCL3 VPH-P1 CABC/Chroma-bypassed 130-byte record from stock record:
+ *   - Preserves header (+0x00..+0x03), MTX1 (+0x2c..+0x3d), MTX2 (+0x52..+0x63) & reserved bytes verbatim.
+ *   - Neutralizes 4-quadrant Chroma Enhancer Bank A (+0x04..+0x13) & Bank B (+0x72..+0x81) to Sony's
+ *     proven BK4 0x0066:25 / 0x00bccfcc identity: gains = 0x40 (1.00x), hue shifts = 0x00 (0 deg).
+ *   - Neutralizes VPH-P1 Dynamic Luma/Contrast/CABC drift (+0x18..+0x25) to Sony's proven
+ *     BK4 0x0066:25 / 0x00bcc838 / 0x00bccc8c bypass: enable=0, gain=0, neutral knee 0x10/0x20. */
+__attribute__((noinline)) static void lcd_build_dcl3_vph_rec(const u8 *stock_rec, u8 *out_rec) {
+    static const u8 k_neutral_chroma[LCD_VPH_CHROMA_LEN] = {
+        0x40u, 0x40u, 0x40u, 0x40u, 0x40u, 0x40u, 0x40u, 0x40u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    static const u8 k_neutral_luma[LCD_VPH_LUMA_LEN] = {
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x10u, 0x20u, 0x00u
+    };
+    copy_bytes(out_rec, stock_rec, LCD_VPH_REC_BYTES);
+    copy_bytes(out_rec + LCD_VPH_CHROMA_A_OFF, k_neutral_chroma, LCD_VPH_CHROMA_LEN);
+    copy_bytes(out_rec + LCD_VPH_LUMA_OFF,     k_neutral_luma,   LCD_VPH_LUMA_LEN);
+    copy_bytes(out_rec + LCD_VPH_CHROMA_B_OFF, k_neutral_chroma, LCD_VPH_CHROMA_LEN);
+}
+
+static inline int lcd_mode_ok(u32 sm) {
+    /* Allowed in Stills (2), Movie/S&Q (3), and Playback (4) when not recording */
+    return (sm == 2u || sm == 3u || sm == 4u);
+}
+
 
 static int eq_bytes(const u8 *a, const u8 *b, u32 n) {
     for (u32 i = 0u; i < n; i++) {
@@ -564,10 +639,10 @@ static void emit_lcd_toast(u32 target, u32 err) {
         msg = "LCD CAL * PREFLIGHT SKIPPED";
         prio = UX_PRIO_WARN; accent = UX_ACCENT_WARN; dur = 3000u;
     } else if (target == 1u) {
-        msg = "LCD CAL * D65 STUDIO (EVF STOCK)";
+        msg = "LCD CAL * D65 STUDIO + CABC OFF";
         accent = UX_ACCENT_CYAN;
     } else if (target == 2u) {
-        msg = "LCD CAL * D65 WARM CINEMA";
+        msg = "LCD CAL * D65 WARM + CABC OFF";
         accent = UX_ACCENT_GOLD;
     } else {
         msg = "LCD CAL * OFF (STOCK LCD)";
@@ -609,7 +684,7 @@ __attribute__((noinline)) static u32 do_lcd_apply_inner(struct lcd_io *io, u32 t
         return 1u;
     }
 
-    /* 3. Capture bit-exact 23-LUT stock snapshot on first non-Off commit */
+    /* 3. Capture bit-exact stock snapshot on first non-Off commit (23 LUTs + CABC hdr + 54 VPH-P1 recs) */
     u8 *snap = (u8 *)d->snap_va;
     if (d->snap_valid == 0u) {
         if (!snap) {
@@ -637,18 +712,47 @@ __attribute__((noinline)) static u32 do_lcd_apply_inner(struct lcd_io *io, u32 t
             *out_err = LCD_ERR_PREFLIGHT;
             return 0u;
         }
-        d->slot_mask = mask;
+        /* Capture 3-byte Rear LCD CABC master sub-block enable header (0x0226a496..98) */
+        u8 *cabc_snap = snap + LCD_SNAP_CABC_OFF;
+        if (!cp_read_exact(io, LCD_CABC_HDR_ADDR, cabc_snap, LCD_CABC_HDR_BYTES)) {
+            *out_err = LCD_ERR_DMA_READ;
+            return 0u;
+        }
+        u32 cabc_ok = (cabc_snap[0] <= 1u && cabc_snap[1] <= 1u && cabc_snap[2] <= 1u) ? 1u : 0u;
+
+        /* Capture all 54 Rear LCD VPH-P1 130-byte chroma+luma records strictly inside panel_idx=0 */
+        u64 vmask = 0ULL;
+        for (u32 v = 0u; v < LCD_NVPH_RECS; v++) {
+            u8 *vdst = snap + LCD_SNAP_VPH_OFF + v * LCD_VPH_REC_BYTES;
+            if (!cp_read_exact(io, lcd_vph_rec_addr(v), vdst, LCD_VPH_REC_BYTES)) {
+                *out_err = LCD_ERR_DMA_READ;
+                return 0u;
+            }
+            if (lcd_vph_rec_is_active_valid(vdst)) {
+                vmask |= (1ULL << v);
+            }
+        }
+
+        d->slot_mask      = mask;
+        d->cabc_hdr_valid = cabc_ok;
+        d->vph_slot_mask  = vmask;
         DMB_ISH();
         d->snap_valid = 1u;
     }
 
     u32 mask = d->slot_mask;
+    u64 vmask = d->vph_slot_mask;
     u32 written_mask = 0u;
+    u64 vph_written_mask = 0ULL;
+    u32 cabc_written = 0u;
     u32 n_written = 0u;
+    u32 v_written = 0u;
     u8 work_lut[LCD_LUT_BYTES];
     u8 check_lut[LCD_LUT_BYTES];
+    u8 work_vph[LCD_VPH_REC_BYTES];
+    u8 check_vph[LCD_VPH_REC_BYTES];
 
-    /* 4. Apply calibrated LUTs (or bit-exact stock snapshot for target == 0) + readback verify! */
+    /* 4A. Apply calibrated LUTs (or bit-exact stock snapshot for target == 0) + readback verify! */
     for (u32 s = 0u; s < LCD_NLUTS; s++) {
         if ((mask & (1u << s)) == 0u) continue;
         const u8 *stock_s = snap + s * LCD_LUT_BYTES;
@@ -660,7 +764,7 @@ __attribute__((noinline)) static u32 do_lcd_apply_inner(struct lcd_io *io, u32 t
             want_s = work_lut;
         }
         u64 addr = lcd_slot_addr(s);
-        written_mask |= (1u << s); /* Mark before write so even partial/verify-failed slot rolls back! */
+        written_mask |= (1u << s);
         if (!cp_write_exact(io, addr, want_s, LCD_LUT_BYTES)) {
             *out_err = LCD_ERR_DMA_WRITE;
             goto rollback;
@@ -673,19 +777,73 @@ __attribute__((noinline)) static u32 do_lcd_apply_inner(struct lcd_io *io, u32 t
         n_written++;
     }
 
-    d->active_mode   = target;
-    d->slots_written = n_written;
+    /* 4B. Apply True DCL3 Rear LCD VPH-P1 CABC master bypass (0x0226a496..98: {0,0,0} vs exact stock) */
+    if (d->cabc_hdr_valid != 0u) {
+        static const u8 k_cabc_off[LCD_CABC_HDR_BYTES] = { 0u, 0u, 0u };
+        const u8 *want_cabc = (target == 0u) ? (snap + LCD_SNAP_CABC_OFF) : k_cabc_off;
+        u8 chk_cabc[LCD_CABC_HDR_BYTES];
+        cabc_written = 1u;
+        if (!cp_write_exact(io, LCD_CABC_HDR_ADDR, want_cabc, LCD_CABC_HDR_BYTES)) {
+            *out_err = LCD_ERR_DMA_WRITE;
+            goto rollback;
+        }
+        if (!cp_read_exact(io, LCD_CABC_HDR_ADDR, chk_cabc, LCD_CABC_HDR_BYTES) ||
+            !eq_bytes(chk_cabc, want_cabc, LCD_CABC_HDR_BYTES)) {
+            *out_err = LCD_ERR_VERIFY;
+            goto rollback;
+        }
+    }
+
+    /* 4C. Apply True DCL3 Rear LCD VPH-P1 4-quadrant chroma + dynamic-luma/CABC bypass across all active slots */
+    for (u32 v = 0u; v < LCD_NVPH_RECS; v++) {
+        if ((vmask & (1ULL << v)) == 0ULL) continue;
+        const u8 *stock_v = snap + LCD_SNAP_VPH_OFF + v * LCD_VPH_REC_BYTES;
+        const u8 *want_v;
+        if (target == 0u) {
+            want_v = stock_v;
+        } else {
+            lcd_build_dcl3_vph_rec(stock_v, work_vph);
+            want_v = work_vph;
+        }
+        u64 addr = lcd_vph_rec_addr(v);
+        vph_written_mask |= (1ULL << v);
+        if (!cp_write_exact(io, addr, want_v, LCD_VPH_REC_BYTES)) {
+            *out_err = LCD_ERR_DMA_WRITE;
+            goto rollback;
+        }
+        if (!cp_read_exact(io, addr, check_vph, LCD_VPH_REC_BYTES) ||
+            !eq_bytes(check_vph, want_v, LCD_VPH_REC_BYTES)) {
+            *out_err = LCD_ERR_VERIFY;
+            goto rollback;
+        }
+        v_written++;
+    }
+
+    d->active_mode        = target;
+    d->slots_written      = n_written;
+    d->vph_slots_written  = v_written;
+    d->cabc_bypass_active = (target != 0u && (d->cabc_hdr_valid != 0u || v_written > 0u)) ? 1u : 0u;
     return 1u;
 
 rollback:
-    /* Restore every already-written slot back to bit-exact stock snapshot on ANY failure! */
+    /* Restore every already-written LUT, CABC header, and VPH-P1 record back to BIT-EXACT stock! */
     d->rollback_cnt++;
+    for (u32 v = 0u; v < LCD_NVPH_RECS; v++) {
+        if ((vph_written_mask & (1ULL << v)) != 0ULL) {
+            (void)cp_write_exact(io, lcd_vph_rec_addr(v),
+                                 snap + LCD_SNAP_VPH_OFF + v * LCD_VPH_REC_BYTES, LCD_VPH_REC_BYTES);
+        }
+    }
+    if (cabc_written) {
+        (void)cp_write_exact(io, LCD_CABC_HDR_ADDR, snap + LCD_SNAP_CABC_OFF, LCD_CABC_HDR_BYTES);
+    }
     for (u32 s = 0u; s < LCD_NLUTS; s++) {
         if ((written_mask & (1u << s)) != 0u) {
             (void)cp_write_exact(io, lcd_slot_addr(s), snap + s * LCD_LUT_BYTES, LCD_LUT_BYTES);
         }
     }
-    d->active_mode = 0u;
+    d->active_mode        = 0u;
+    d->cabc_bypass_active = 0u;
     return 0u;
 }
 
@@ -723,6 +881,9 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         return 0u;
     }
 
+    int dmyl_held = scope_dmm_yield_acquire(H.base);
+    if (dmyl_held) d->dmyl_yields++;
+
     u32 handle = 0u;
     u64 phys = 0UL;
     for (u32 attempt = 0u; attempt <= LCD_DMM_MAX_RETRIES; attempt++) {
@@ -736,6 +897,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
     }
     if (!phys) {
         d->dmm_fail++;
+        if (dmyl_held) scope_dmm_yield_release(H.base);
         *out_err = LCD_ERR_ALLOC;
         return 0u;
     }
@@ -767,6 +929,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         *out_err = LCD_ERR_ALLOC;
     }
     dfree(handle);
+    if (dmyl_held) scope_dmm_yield_release(H.base);
     return res;
 }
 #else
@@ -904,6 +1067,14 @@ u32 __attribute__((used)) lcd_restore_stock(void) {
         __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
         d->last = 0u;
         d->putback_restored = 1u;
+#ifndef HOST_TEST
+        u64 snap = d->snap_va;
+        if (snap) {
+            d->snap_va = 0UL;
+            d->snap_valid = 0u;
+            (void)sc2(215, (long)snap, (long)LCD_SNAP_BYTES);
+        }
+#endif
     }
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
     if (ok) emit_lcd_toast(0u, LCD_ERR_OK);

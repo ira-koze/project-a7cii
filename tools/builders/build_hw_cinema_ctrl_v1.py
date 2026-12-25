@@ -13,13 +13,18 @@ Four 100%-GO Zero-CP-Patch Ver. 2.01 Hardware Breakthroughs:
   1. Real Physical Front REC Tally Lamp (Front Self-Timer / AF-Illuminator LED, physID=5):
      Direct isolated CP slot=2 UIPC 0x90B80904 via libObj.so:0x000CA684
      ({2, 0, 3, 0}=ON 4.4% thermal-derated PMIC current, {2, 0, 2, 0}=OFF).
-     Steady ON + 1 Hz Pulse + safe 150 ms Pulse Test; strictly OFF on idle, Playback, and L38!
+     Fused Ver. 2.01 rec status (0x07E54C38 procam + 0x07E54C60 slot1; 3=RECORDING) +
+     Steady ON (1 Hz keep-alive) + 1 Hz Pulse + safe 150 ms Pulse Test; strictly OFF on
+     idle/stop, Playback (4/5/6), and L38!
   2. Auto Bokeh-Safe Hybrid Shutter (<= 1/800 s EFCS <-> >= 1/1000 s Pure e-Shutter):
-     Volatile Cetus IPC PID_SET_SHUTTER_TYPE (0x40CE, 0=EFCS, 1=Elec) via appFw.so:0x035358B8
-     in STILLS mode (!rec && !flash) with 1/3-stop hysteresis and clean original restore!
-  3. Thermal Shield v2 — Proactive LCD Backlight Dim (PID 0x404D):
-     Fuses Linux thermal_zone0..3 + appFw CMOS/Board thermistors; dims at >= 48.0 C
-     (hysteresis release <= 45.0 C) or manual Stealth LCD Dim (auto-undims in Menu & L38!).
+     Volatile Cetus IPC dual-PID setter (0x40B1: 0=EFCS/1=Elec + 0x40CE: 0=Auto/1=EFCS/2=Elec)
+     via appFw.so:0x035358B8 in STILLS mode (!rec && !flash) with 1/3-stop hysteresis,
+     live UXMB switch toasts, and exact original baseline restore (including Auto=0)!
+  3. Thermal Shield v2 & Stealth LCD Dim — Real Volatile VDF Panel Brightness:
+     Direct OSAL BB send-and-wait (appFw.so:0x034E552C -> dst 0x92840747, VDF 0x013D slope-off +
+     VDF 0x011A LCD panel brightness): drops rear LCD to Sony power-save dim floor (level 1) at
+     >= 48.0 C (hysteresis release <= 45.0 C) or manual Stealth LCD Dim, restoring exact live PRM
+     Monitor Brightness (levels 2..14) in Menu, Playback (4/5/6), Off, and L38 (0 NVRAM!).
   4. Force 120 Hz EVF Lock (PID 0x40D4 + PID 0x40B8):
      Locks EVF High Frame Rate (120 Hz) via volatile Cetus IPC with clean L38 restore!
 
@@ -107,7 +112,7 @@ ROW_VAS      = {a: ROWS_BASE + i * ROW_BYTES for i, a in enumerate(ALIASES)}
 
 LEAF_TITLE   = "Cinema HW Control"
 ROW_LABELS   = [
-    "Front Tally: Off",
+    "Tally LED: Off",
     "Bokeh Shutter: Off",
     "Thermal Dim: Off",
     "Stealth LCD: Off",
@@ -133,31 +138,52 @@ APPFW_DLSYM              = 0x0165E810
 APPFW_DLSYM_GOT          = 0x05BC1C10
 APPFW_SYSTEM_MODE        = 0x0285F040
 APPFW_SYSMODE_OFF        = 0x07E5D428
+APPFW_REC_MASTER_FN      = 0x0285C1B8
+APPFW_REC_MASTER_OFF     = 0x07E54C20
 APPFW_REC_STATUS_FN      = 0x0285C1E0
 APPFW_REC_STATUS_OFF     = 0x07E54C38
-APPFW_SCRMGR_PTR         = 0x075B1BB0
-APPFW_SCRMGR_GETID       = 0x01E4BA34
-APPFW_SCRMGR_TOPID       = 0x01E4BD4C
-APPFW_CETUS_TX           = 0x035358B8
-APPFW_GETTER_SHUT        = 0x028636AC
-APPFW_SHUT_OFF           = 0x07E685F0
-APPFW_GETTER_STROBE      = 0x0286A1DC
-APPFW_STROBE_OFF         = 0x07E70F80
-APPFW_GETTER_FLASH_S2    = 0x0286F9A4
-APPFW_FLASH_S2_OFF       = 0x07E76E30
-APPFW_GETTER_IMAGER_TEMP = 0x0287AE30
-APPFW_IMAGER_TEMP_OFF    = 0x07E82E90
-APPFW_TEMP_STATE_BOX_OFF = 0x07E73728
-APPFW_TEMP_WARN_MAIN_OFF = 0x07E5DF90
-APPFW_GETTER_BOARD_TEMP  = 0x0287AE58
-APPFW_BOARD_TEMP_OFF     = 0x07E82EB0
-APPFW_GETTER_FINDER_FR   = 0x028666A4
-APPFW_FINDER_FR_OFF      = 0x07E6D4A0
+APPFW_REC_SLOT1_FN       = 0x0285C208
+APPFW_REC_SLOT1_OFF      = 0x07E54C60
+APPFW_DRAW_STATE_B_FN    = 0x01E4C4DC
+APPFW_DRAW_STATE_B_GOT   = 0x05B884E0
+APPFW_DRAW_STATE_B_OFF   = 0x05C1EFE0
+APPFW_SCRMGR_PTR            = 0x075B1BB0
+APPFW_SCRMGR_GETID          = 0x01E4BA34
+APPFW_SCRMGR_TOPID          = 0x01E4BD4C
+APPFW_CETUS_TX              = 0x035358B8
+APPFW_BB_SEND_WAIT          = 0x034E552C
+APPFW_GETTER_SHUT           = 0x028636AC
+APPFW_SHUT_OFF              = 0x07E685F0
+APPFW_GETTER_STROBE         = 0x0286A1DC
+APPFW_STROBE_OFF            = 0x07E70F80
+APPFW_GETTER_FLASH_S2       = 0x0286F9A4
+APPFW_FLASH_S2_OFF          = 0x07E76E30
+APPFW_GETTER_IMAGER_TEMP    = 0x0287AE30
+APPFW_IMAGER_TEMP_OFF       = 0x07E82E90
+APPFW_TEMP_STATE_BOX_OFF    = 0x07E73728
+APPFW_TEMP_WARN_MAIN_OFF    = 0x07E5DF90
+APPFW_GETTER_BOARD_TEMP     = 0x0287AE58
+APPFW_BOARD_TEMP_OFF        = 0x07E82EB0
+APPFW_GETTER_FINDER_FR      = 0x028666A4
+APPFW_FINDER_FR_OFF         = 0x07E6D4A0
+APPFW_GETTER_LCD_MODE       = 0x0286C960
+APPFW_LCD_MODE_OFF          = 0x07E731A0
+APPFW_GETTER_LCD_MAN_STEP   = 0x0286E580
+APPFW_LCD_MAN_STEP_OFF      = 0x07E756D0
+APPFW_GETTER_LCD_AUTO_LVL   = 0x0285EBE4
+APPFW_LCD_AUTO_LVL_OFF      = 0x07E5C4D8
+APPFW_GETTER_LCD_FORCE_HI   = 0x028643F4
+APPFW_LCD_FORCE_HI_OFF      = 0x07E69E40
+APPFW_GETTER_SHUTTER_SILENT = 0x028681AC
+APPFW_SHUTTER_SILENT_OFF    = 0x07E6F200
+APPFW_GETTER_SHUTTER_ANTI   = 0x028681D4
+APPFW_SHUTTER_ANTI_OFF      = 0x07E6F220
 
 LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
 LIBOBJ_IMPL              = 0x002EC9B8
 LIBOBJ_UIPC_SEND         = 0x000CA684
+LIBOBJ_OSAL_SYNC         = 0x000C9A98
 
 FORBIDDEN_NVRAM_U32 = (
     0x036830A8, 0x01C032CC, 0x02CF195C, 0x02CF01FC,
@@ -290,34 +316,108 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
         assert tok not in low, f"FORBIDDEN NVRAM/LICENSE/DB token {tok!r} in {label}!"
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Assert ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE relocs in compiled .o BEFORE objcopy."""
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1, f"{obj_path.name}: expected ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total_relocs = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total_relocs += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, f"FORBIDDEN unrelocated PIC relocs in {obj_path.name}: {bad[:12]}"
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total_relocs} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    """Assert 0 8-byte aligned qwords in pb_block[0x40..] point to internal ASCII C-strings."""
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def build_pool_header(pool_h: Path):
     g_dlsym       = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
     g_inst        = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
-    g_mktext      = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
-    g_libobj_uipc = struct.unpack("<8I", libobj.at(LIBOBJ_UIPC_SEND, 32))
-    g_sysmode     = struct.unpack("<5I", appfw.at(APPFW_SYSTEM_MODE, 20))
-    g_rec_status  = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
-    g_scrmgr_get  = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
-    g_scrmgr_top  = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
-    g_cetus_tx    = struct.unpack("<6I", appfw.at(APPFW_CETUS_TX, 24))
-    g_shut        = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUT, 20))
-    g_strobe      = struct.unpack("<5I", appfw.at(APPFW_GETTER_STROBE, 20))
-    g_flash_s2    = struct.unpack("<5I", appfw.at(APPFW_GETTER_FLASH_S2, 20))
-    g_imager_temp = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMAGER_TEMP, 20))
-    g_board_temp  = struct.unpack("<5I", appfw.at(APPFW_GETTER_BOARD_TEMP, 20))
-    g_finder_fr   = struct.unpack("<5I", appfw.at(APPFW_GETTER_FINDER_FR, 20))
+    g_mktext           = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_libobj_uipc      = struct.unpack("<8I", libobj.at(LIBOBJ_UIPC_SEND, 32))
+    g_libobj_osal_sync = struct.unpack("<8I", libobj.at(LIBOBJ_OSAL_SYNC, 32))
+    g_sysmode        = struct.unpack("<5I", appfw.at(APPFW_SYSTEM_MODE, 20))
+    g_rec_master     = struct.unpack("<5I", appfw.at(APPFW_REC_MASTER_FN, 20))
+    g_rec_status     = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
+    g_rec_slot1      = struct.unpack("<5I", appfw.at(APPFW_REC_SLOT1_FN, 20))
+    g_draw_state_b   = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
+    g_scrmgr_get     = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
+    g_scrmgr_top     = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
+    g_cetus_tx       = struct.unpack("<6I", appfw.at(APPFW_CETUS_TX, 24))
+    g_bb_send_wait   = struct.unpack("<8I", appfw.at(APPFW_BB_SEND_WAIT, 32))
+    g_shut           = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUT, 20))
+    g_strobe         = struct.unpack("<5I", appfw.at(APPFW_GETTER_STROBE, 20))
+    g_flash_s2       = struct.unpack("<5I", appfw.at(APPFW_GETTER_FLASH_S2, 20))
+    g_imager_temp    = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMAGER_TEMP, 20))
+    g_board_temp     = struct.unpack("<5I", appfw.at(APPFW_GETTER_BOARD_TEMP, 20))
+    g_finder_fr      = struct.unpack("<5I", appfw.at(APPFW_GETTER_FINDER_FR, 20))
+    g_lcd_mode       = struct.unpack("<5I", appfw.at(APPFW_GETTER_LCD_MODE, 20))
+    g_lcd_man_step   = struct.unpack("<5I", appfw.at(APPFW_GETTER_LCD_MAN_STEP, 20))
+    g_lcd_auto_lvl   = struct.unpack("<4I", appfw.at(APPFW_GETTER_LCD_AUTO_LVL, 16))
+    g_lcd_force_hi   = struct.unpack("<5I", appfw.at(APPFW_GETTER_LCD_FORCE_HI, 20))
+    g_shutter_silent = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUTTER_SILENT, 20))
+    g_shutter_anti   = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUTTER_ANTI, 20))
 
-    assert g_dlsym[3]       == 0xD61F0220, f"Unexpected dlsym@plt prologue: {[hex(w) for w in g_dlsym]}"
-    assert g_sysmode[4]     == 0xD65F03C0
-    assert g_rec_status[4]  == 0xD65F03C0
-    assert g_shut[4]        == 0xD65F03C0
-    assert g_strobe[4]      == 0xD65F03C0
-    assert g_flash_s2[4]    == 0xD65F03C0
-    assert g_imager_temp[4] == 0xD65F03C0
-    assert g_board_temp[4]  == 0xD65F03C0
-    assert g_finder_fr[4]   == 0xD65F03C0
-    # Confirm libObj:0x000CA684 stateless `mov w0, #0x2a` at +4!
+    assert g_dlsym[3]          == 0xD61F0220, f"Unexpected dlsym@plt prologue: {[hex(w) for w in g_dlsym]}"
+    assert g_sysmode[4]        == 0xD65F03C0
+    assert g_rec_master[4]     == 0xD65F03C0
+    assert g_rec_status[4]     == 0xD65F03C0
+    assert g_rec_slot1[4]      == 0xD65F03C0
+    assert g_draw_state_b[6]   == 0xD65F03C0
+    assert appfw.relative[APPFW_DRAW_STATE_B_GOT] == APPFW_DRAW_STATE_B_OFF
+    assert g_bb_send_wait[0]   == 0xA9B87BFD, f"Unexpected BB send_and_wait prologue: 0x{g_bb_send_wait[0]:08x}"
+    assert g_shut[4]           == 0xD65F03C0
+    assert g_strobe[4]         == 0xD65F03C0
+    assert g_flash_s2[4]       == 0xD65F03C0
+    assert g_imager_temp[4]    == 0xD65F03C0
+    assert g_board_temp[4]     == 0xD65F03C0
+    assert g_finder_fr[4]      == 0xD65F03C0
+    assert g_lcd_mode[4]       == 0xD65F03C0
+    assert g_lcd_man_step[4]   == 0xD65F03C0
+    assert g_lcd_auto_lvl[3]   == 0xD65F03C0
+    assert g_lcd_force_hi[4]   == 0xD65F03C0
+    assert g_shutter_silent[4] == 0xD65F03C0
+    assert g_shutter_anti[4]   == 0xD65F03C0
+    # Confirm libObj:0x000CA684 stateless `mov w0, #0x2a` at +4 and libObj:0x000C9A98 OSAL sync prologue!
     assert g_libobj_uipc[1] == 0x52800540, f"Unexpected libObj UIPC send insn[1]: 0x{g_libobj_uipc[1]:08x}"
+    assert g_libobj_osal_sync[0] == 0xA9BB7BFD and g_libobj_osal_sync[3] == 0x2A0303F3, (
+        f"Unexpected libObj OSAL sync prologue: {[hex(w) for w in g_libobj_osal_sync[:4]]}"
+    )
 
     # Strict disjointness vs all Wave 31 reserved leaves
     assert LEAF_VA not in WAVE31_RESERVED_LEAVES, f"Donor leaf {hex(LEAF_VA)} collides with Wave 31 reserved set!"
@@ -419,54 +519,88 @@ def build_pool_header(pool_h: Path):
         labels.append((rva + 0x08, rva + 0x10, appfw.u32(rva + 0x08), appfw.u32(rva + 0x10), txt))
     for va_a, va_b, ea, eb, txt in labels:
         assert len(txt) < 24 and txt.isascii() and (ea >> 24) == 2 and (eb >> 24) == 2, f"Bad label {txt!r}"
+        if "Off" in txt:
+            assert "(" not in txt and ")" not in txt, f"Parenthetical Off label forbidden: {txt!r}"
 
     lines = [
         f"/* Auto-generated by build_hw_cinema_ctrl_v1.py for {DESIGN} (ILCE-7CM2 Ver. 2.01). Do not edit. */",
-        f"#define HWCTRL_NLABELS           {len(labels)}u",
-        f"#define APPFW_DLSYM              0x{APPFW_DLSYM:x}UL",
-        f"#define APPFW_DLSYM_GOT          0x{APPFW_DLSYM_GOT:x}UL",
-        f"#define APPFW_SYSTEM_MODE        0x{APPFW_SYSTEM_MODE:x}UL",
-        f"#define APPFW_SYSMODE_OFF        0x{APPFW_SYSMODE_OFF:x}UL",
-        f"#define APPFW_REC_STATUS_FN      0x{APPFW_REC_STATUS_FN:x}UL",
-        f"#define APPFW_REC_STATUS_OFF     0x{APPFW_REC_STATUS_OFF:x}UL",
-        f"#define APPFW_SCRMGR_PTR         0x{APPFW_SCRMGR_PTR:x}UL",
-        f"#define APPFW_SCRMGR_GETID       0x{APPFW_SCRMGR_GETID:x}UL",
-        f"#define APPFW_SCRMGR_TOPID       0x{APPFW_SCRMGR_TOPID:x}UL",
-        f"#define APPFW_CETUS_TX           0x{APPFW_CETUS_TX:x}UL",
-        f"#define APPFW_GETTER_SHUT        0x{APPFW_GETTER_SHUT:x}UL",
-        f"#define APPFW_SHUT_OFF           0x{APPFW_SHUT_OFF:x}UL",
-        f"#define APPFW_GETTER_STROBE      0x{APPFW_GETTER_STROBE:x}UL",
-        f"#define APPFW_STROBE_OFF         0x{APPFW_STROBE_OFF:x}UL",
-        f"#define APPFW_GETTER_FLASH_S2    0x{APPFW_GETTER_FLASH_S2:x}UL",
-        f"#define APPFW_FLASH_S2_OFF       0x{APPFW_FLASH_S2_OFF:x}UL",
-        f"#define APPFW_GETTER_IMAGER_TEMP 0x{APPFW_GETTER_IMAGER_TEMP:x}UL",
-        f"#define APPFW_IMAGER_TEMP_OFF    0x{APPFW_IMAGER_TEMP_OFF:x}UL",
-        f"#define APPFW_TEMP_STATE_BOX_OFF 0x{APPFW_TEMP_STATE_BOX_OFF:x}UL",
-        f"#define APPFW_TEMP_WARN_MAIN_OFF 0x{APPFW_TEMP_WARN_MAIN_OFF:x}UL",
-        f"#define APPFW_GETTER_BOARD_TEMP  0x{APPFW_GETTER_BOARD_TEMP:x}UL",
-        f"#define APPFW_BOARD_TEMP_OFF     0x{APPFW_BOARD_TEMP_OFF:x}UL",
-        f"#define APPFW_GETTER_FINDER_FR   0x{APPFW_GETTER_FINDER_FR:x}UL",
-        f"#define APPFW_FINDER_FR_OFF      0x{APPFW_FINDER_FR_OFF:x}UL",
-        f"#define LIBOBJ_INST              0x{LIBOBJ_INST:x}UL",
-        f"#define LIBOBJ_MKTEXT            0x{LIBOBJ_MKTEXT:x}UL",
-        f"#define LIBOBJ_IMPL              0x{LIBOBJ_IMPL:x}UL",
-        f"#define LIBOBJ_UIPC_SEND         0x{LIBOBJ_UIPC_SEND:x}UL",
+        f"#define HWCTRL_NLABELS              {len(labels)}u",
+        f"#define APPFW_DLSYM                 0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT             0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_SYSTEM_MODE           0x{APPFW_SYSTEM_MODE:x}UL",
+        f"#define APPFW_SYSMODE_OFF           0x{APPFW_SYSMODE_OFF:x}UL",
+        f"#define APPFW_REC_MASTER_FN         0x{APPFW_REC_MASTER_FN:x}UL",
+        f"#define APPFW_REC_MASTER_OFF        0x{APPFW_REC_MASTER_OFF:x}UL",
+        f"#define APPFW_REC_STATUS_FN         0x{APPFW_REC_STATUS_FN:x}UL",
+        f"#define APPFW_REC_STATUS_OFF        0x{APPFW_REC_STATUS_OFF:x}UL",
+        f"#define APPFW_REC_SLOT1_FN          0x{APPFW_REC_SLOT1_FN:x}UL",
+        f"#define APPFW_REC_SLOT1_OFF         0x{APPFW_REC_SLOT1_OFF:x}UL",
+        f"#define APPFW_DRAW_STATE_B_FN       0x{APPFW_DRAW_STATE_B_FN:x}UL",
+        f"#define APPFW_DRAW_STATE_B_GOT      0x{APPFW_DRAW_STATE_B_GOT:x}UL",
+        f"#define APPFW_DRAW_STATE_B_OFF      0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_SCRMGR_PTR            0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID          0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID          0x{APPFW_SCRMGR_TOPID:x}UL",
+        f"#define APPFW_CETUS_TX              0x{APPFW_CETUS_TX:x}UL",
+        f"#define APPFW_BB_SEND_WAIT          0x{APPFW_BB_SEND_WAIT:x}UL",
+        f"#define APPFW_GETTER_SHUT           0x{APPFW_GETTER_SHUT:x}UL",
+        f"#define APPFW_SHUT_OFF              0x{APPFW_SHUT_OFF:x}UL",
+        f"#define APPFW_GETTER_STROBE         0x{APPFW_GETTER_STROBE:x}UL",
+        f"#define APPFW_STROBE_OFF            0x{APPFW_STROBE_OFF:x}UL",
+        f"#define APPFW_GETTER_FLASH_S2       0x{APPFW_GETTER_FLASH_S2:x}UL",
+        f"#define APPFW_FLASH_S2_OFF          0x{APPFW_FLASH_S2_OFF:x}UL",
+        f"#define APPFW_GETTER_IMAGER_TEMP    0x{APPFW_GETTER_IMAGER_TEMP:x}UL",
+        f"#define APPFW_IMAGER_TEMP_OFF       0x{APPFW_IMAGER_TEMP_OFF:x}UL",
+        f"#define APPFW_TEMP_STATE_BOX_OFF    0x{APPFW_TEMP_STATE_BOX_OFF:x}UL",
+        f"#define APPFW_TEMP_WARN_MAIN_OFF    0x{APPFW_TEMP_WARN_MAIN_OFF:x}UL",
+        f"#define APPFW_GETTER_BOARD_TEMP     0x{APPFW_GETTER_BOARD_TEMP:x}UL",
+        f"#define APPFW_BOARD_TEMP_OFF        0x{APPFW_BOARD_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_FINDER_FR      0x{APPFW_GETTER_FINDER_FR:x}UL",
+        f"#define APPFW_FINDER_FR_OFF         0x{APPFW_FINDER_FR_OFF:x}UL",
+        f"#define APPFW_GETTER_LCD_MODE       0x{APPFW_GETTER_LCD_MODE:x}UL",
+        f"#define APPFW_LCD_MODE_OFF          0x{APPFW_LCD_MODE_OFF:x}UL",
+        f"#define APPFW_GETTER_LCD_MAN_STEP   0x{APPFW_GETTER_LCD_MAN_STEP:x}UL",
+        f"#define APPFW_LCD_MAN_STEP_OFF      0x{APPFW_LCD_MAN_STEP_OFF:x}UL",
+        f"#define APPFW_GETTER_LCD_AUTO_LVL   0x{APPFW_GETTER_LCD_AUTO_LVL:x}UL",
+        f"#define APPFW_LCD_AUTO_LVL_OFF      0x{APPFW_LCD_AUTO_LVL_OFF:x}UL",
+        f"#define APPFW_GETTER_LCD_FORCE_HI   0x{APPFW_GETTER_LCD_FORCE_HI:x}UL",
+        f"#define APPFW_LCD_FORCE_HI_OFF      0x{APPFW_LCD_FORCE_HI_OFF:x}UL",
+        f"#define APPFW_GETTER_SHUTTER_SILENT 0x{APPFW_GETTER_SHUTTER_SILENT:x}UL",
+        f"#define APPFW_SHUTTER_SILENT_OFF    0x{APPFW_SHUTTER_SILENT_OFF:x}UL",
+        f"#define APPFW_GETTER_SHUTTER_ANTI   0x{APPFW_GETTER_SHUTTER_ANTI:x}UL",
+        f"#define APPFW_SHUTTER_ANTI_OFF      0x{APPFW_SHUTTER_ANTI_OFF:x}UL",
+        f"#define LIBOBJ_INST                 0x{LIBOBJ_INST:x}UL",
+        f"#define LIBOBJ_MKTEXT               0x{LIBOBJ_MKTEXT:x}UL",
+        f"#define LIBOBJ_IMPL                 0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBOBJ_UIPC_SEND            0x{LIBOBJ_UIPC_SEND:x}UL",
+        f"#define LIBOBJ_OSAL_SYNC            0x{LIBOBJ_OSAL_SYNC:x}UL",
         f"static const u32 HWCTRL_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
-        f"static const u32 G_DLSYM[4]       = {{ {fmt_u32(g_dlsym)} }};",
-        f"static const u32 G_INST[7]        = {{ {fmt_u32(g_inst)} }};",
-        f"static const u32 G_MKTEXT[8]      = {{ {fmt_u32(g_mktext)} }};",
-        f"static const u32 G_LIBOBJ_UIPC[8] = {{ {fmt_u32(g_libobj_uipc)} }};",
-        f"static const u32 G_SYSMODE[5]     = {{ {fmt_u32(g_sysmode)} }};",
-        f"static const u32 G_REC_STATUS[5]  = {{ {fmt_u32(g_rec_status)} }};",
-        f"static const u32 G_SCRMGR_GET[8]  = {{ {fmt_u32(g_scrmgr_get)} }};",
-        f"static const u32 G_SCRMGR_TOP[8]  = {{ {fmt_u32(g_scrmgr_top)} }};",
-        f"static const u32 G_CETUS_TX[6]    = {{ {fmt_u32(g_cetus_tx)} }};",
-        f"static const u32 G_SHUT[5]        = {{ {fmt_u32(g_shut)} }};",
-        f"static const u32 G_STROBE[5]      = {{ {fmt_u32(g_strobe)} }};",
-        f"static const u32 G_FLASH_S2[5]    = {{ {fmt_u32(g_flash_s2)} }};",
-        f"static const u32 G_IMAGER_TEMP[5] = {{ {fmt_u32(g_imager_temp)} }};",
-        f"static const u32 G_BOARD_TEMP[5]  = {{ {fmt_u32(g_board_temp)} }};",
-        f"static const u32 G_FINDER_FR[5]   = {{ {fmt_u32(g_finder_fr)} }};",
+        f"static const u32 G_DLSYM[4]          = {{ {fmt_u32(g_dlsym)} }};",
+        f"static const u32 G_INST[7]           = {{ {fmt_u32(g_inst)} }};",
+        f"static const u32 G_MKTEXT[8]         = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_LIBOBJ_UIPC[8]    = {{ {fmt_u32(g_libobj_uipc)} }};",
+        f"static const u32 G_LIBOBJ_OSAL_SYNC[8] = {{ {fmt_u32(g_libobj_osal_sync)} }};",
+        f"static const u32 G_SYSMODE[5]        = {{ {fmt_u32(g_sysmode)} }};",
+        f"static const u32 G_REC_MASTER[5]     = {{ {fmt_u32(g_rec_master)} }};",
+        f"static const u32 G_REC_STATUS[5]     = {{ {fmt_u32(g_rec_status)} }};",
+        f"static const u32 G_REC_SLOT1[5]      = {{ {fmt_u32(g_rec_slot1)} }};",
+        f"static const u32 G_DRAW_STATE_B[7]   = {{ {fmt_u32(g_draw_state_b)} }};",
+        f"static const u32 G_SCRMGR_GET[8]     = {{ {fmt_u32(g_scrmgr_get)} }};",
+        f"static const u32 G_SCRMGR_TOP[8]     = {{ {fmt_u32(g_scrmgr_top)} }};",
+        f"static const u32 G_CETUS_TX[6]       = {{ {fmt_u32(g_cetus_tx)} }};",
+        f"static const u32 G_BB_SEND_WAIT[8]   = {{ {fmt_u32(g_bb_send_wait)} }};",
+        f"static const u32 G_SHUT[5]           = {{ {fmt_u32(g_shut)} }};",
+        f"static const u32 G_STROBE[5]         = {{ {fmt_u32(g_strobe)} }};",
+        f"static const u32 G_FLASH_S2[5]       = {{ {fmt_u32(g_flash_s2)} }};",
+        f"static const u32 G_IMAGER_TEMP[5]    = {{ {fmt_u32(g_imager_temp)} }};",
+        f"static const u32 G_BOARD_TEMP[5]     = {{ {fmt_u32(g_board_temp)} }};",
+        f"static const u32 G_FINDER_FR[5]      = {{ {fmt_u32(g_finder_fr)} }};",
+        f"static const u32 G_LCD_MODE[5]       = {{ {fmt_u32(g_lcd_mode)} }};",
+        f"static const u32 G_LCD_MAN_STEP[5]   = {{ {fmt_u32(g_lcd_man_step)} }};",
+        f"static const u32 G_LCD_AUTO_LVL[4]   = {{ {fmt_u32(g_lcd_auto_lvl)} }};",
+        f"static const u32 G_LCD_FORCE_HI[5]   = {{ {fmt_u32(g_lcd_force_hi)} }};",
+        f"static const u32 G_SHUTTER_SILENT[5] = {{ {fmt_u32(g_shutter_silent)} }};",
+        f"static const u32 G_SHUTTER_ANTI[5]   = {{ {fmt_u32(g_shutter_anti)} }};",
         f"static const struct hwctrl_label_slot HWCTRL_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -533,11 +667,12 @@ def build_sites(labels):
     guards_d.sort(key=lambda x: x[0])
     pb_ds = guards_d + row_sites + label_sites + leaf_sites
 
-    # ZERO seg0 writes! Only read-only ELF header + dlsym@plt + Cetus TX prologue guards (0 B RX cave!)
+    # ZERO seg0 writes! Only read-only ELF header + dlsym@plt + Cetus TX + VDF BB send-wait prologue guards (0 B RX cave!)
     pb_s0 = [
-        (0x00000000,     0, appfw.buf[:16], b""),
-        (APPFW_DLSYM,    0, appfw.at(APPFW_DLSYM, 16), b""),
-        (APPFW_CETUS_TX, 0, appfw.at(APPFW_CETUS_TX, 16), b""),
+        (0x00000000,         0, appfw.buf[:16], b""),
+        (APPFW_DLSYM,        0, appfw.at(APPFW_DLSYM, 16), b""),
+        (APPFW_CETUS_TX,     0, appfw.at(APPFW_CETUS_TX, 16), b""),
+        (APPFW_BB_SEND_WAIT, 0, appfw.at(APPFW_BB_SEND_WAIT, 16), b""),
     ]
 
     # 21 pb_block pointer slots in PT_GNU_RELRO:
@@ -643,6 +778,7 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "hwctrl.elf"
     raw = td / "hwctrl.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "hw_cinema_ctrl_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,hwctrl_avail", "-Wl,-u,hwctrl_cond", "-Wl,-u,hwctrl_get",
@@ -714,6 +850,7 @@ def compile_and_test(td: Path, pool_h: Path):
     low_b = code_bytes.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
         assert tok.encode("ascii") not in low_b, f"FORBIDDEN clean-room bytes {tok!r} in pb_block!"
+    audit_pb_block_zero_internal_str_ptrs(code_bytes, DESIGN)
 
     print(f"  Capstone PIC audit PASSED: {len(code_bytes):,} B ({n_ins} insns, 0 ADRP, 0 LSE, 0 FP-arith, "
           f"0 FP/SIMD regs, 0 NVRAM, lock-free get(), teardown=0x{syms['hwctrl_teardown_sync']:x})")
@@ -1103,6 +1240,9 @@ def main():
                 "libobj_uipc_send_va": f"0x{LIBOBJ_UIPC_SEND:08x}",
                 "uipc_channel": "0x90b80904",
                 "cp_slot": 2,
+                "rec_status_fused_bss": [f"0x{APPFW_REC_MASTER_OFF:08x}", f"0x{APPFW_REC_STATUS_OFF:08x}", f"0x{APPFW_REC_SLOT1_OFF:08x}"],
+                "rec_active_enum_vals": [1, 2, 3],
+                "steady_keepalive_ms": 200,
                 "payload_on": "02 00 03 00 (4.4% thermal-derated PMIC current)",
                 "payload_off": "02 00 02 00 (OFF)",
                 "modes": ["Off", "Steady", "1Hz Pulse", "150ms Pulse Test"],
@@ -1110,18 +1250,25 @@ def main():
             "bokeh_hybrid_shutter": {
                 "appfw_cetus_tx_va": f"0x{APPFW_CETUS_TX:08x}",
                 "cetus_channel": "0x90030001",
-                "pid": "0x40ce",
-                "threshold_efcs": "<= 1/800 s (val=0)",
-                "threshold_elec": ">= 1/1000 s (val=1)",
+                "pids": ["0x40b1", "0x40ce"],
+                "threshold_efcs": "<= 1/800 s (40b1=0, 40ce=1)",
+                "threshold_elec": ">= 1/1000 s (40b1=1, 40ce=2)",
+                "restore_orig_auto_supported": True,
+                "live_switch_toasts": True,
                 "flash_guard": True,
             },
             "thermal_lcd_dim": {
-                "appfw_cetus_tx_va": f"0x{APPFW_CETUS_TX:08x}",
-                "pid": "0x404d",
+                "appfw_bb_send_wait_va": f"0x{APPFW_BB_SEND_WAIT:08x}",
+                "osal_dst": "0x92840747",
+                "vdf_cmds": ["0x013d (SET_DISP_BRIGHTNESS_SLOPE OFF)", "0x011a (SET_PANEL_BRIGHTNESS LCD)"],
+                "dim_level": 1,
+                "restore_live_prm_levels": "2..14 (Manual -2..+2 / Auto / Sunny Weather)",
                 "engage_c": 48.0,
                 "release_c": 45.0,
                 "manual_stealth_dim": True,
                 "menu_safe_undim": True,
+                "playback_safe_undim": True,
+                "evf_to_lcd_reassert": True,
             },
             "force_120hz_evf": {
                 "appfw_cetus_tx_va": f"0x{APPFW_CETUS_TX:08x}",

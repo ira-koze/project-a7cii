@@ -154,6 +154,7 @@ enum class ModuleToggle(
     LCD_D65_CAL("lcd_d65_cal", "--no-lcd-cal", "Rear LCD D65 Studio & Warm Cinema Calibration"),
     PRECAP_TIMESHIFT("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s-1.0s)"),
     EVF_AUTO_DEBOUNCE("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", stepWeight = 2),
+    PROXY_AUTOGATE("proxy_autogate", "--no-proxy-autogate", "Smart Proxy Auto-Gate + ExcMgr Resume Crash Guard"),
     CINEMA_TEXTURES("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)"),
     ASTRO_MACRO_LAB("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)"),
     FILM_FX_LIVE("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)"),
@@ -225,7 +226,7 @@ data class SuitePlan(
     fun labWakeHealActive(): Boolean {
         if (!wakeHeal || mode != SuiteMode.MENUS_ONLY || ModuleToggle.XPAN in disabledModules) return false
         val eff = effectiveFamily()
-        return labAllfps || labSq240p || labOg1080Hfr || labOg1080120p ||
+        return labAllfps || labScope120p || labSq240p || labOg1080Hfr || labOg1080120p ||
             (labOg30p4k && eff == TvFamily.NTSC) ||
             (labScope30p12b && eff == TvFamily.NTSC) ||
             (lab6k30pScope && eff == TvFamily.NTSC) ||
@@ -414,33 +415,17 @@ data class SuitePlan(
         if (ModuleToggle.FX3 in disabledModules && ModuleToggle.FILM_ROLLS !in disabledModules) {
             out += "WARNING: --no-fx3 without --no-film-rolls: film rolls' FL2/FL3 slots are unreachable from the Creative Look menu (FL2/FL3 rows are unlocked by fx3_pack_c2_v3); the other 4 slots still work."
         }
-        if (labScope120p) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before selecting XAVC S HD 120p/100p."
-        }
-        if (labOg1080Hfr) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording 1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
-        }
-        if (labOg1080120p) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before selecting XAVC S HD 120p/100p (Wave 28 Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p)."
-        }
-        if (labGate3Pal50) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
-        }
-        if (highfpsScope || labPal50Ff) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording high-FPS CinemaScope Lab modes."
-        }
-        if (labAllfps) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 30 Unified All-FPS 3:2 Open Gate (24p/30p/60p/120p)."
-        }
-        if (lab6k30pScope) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p."
-        }
-        if (labSq240p) {
-            out += "WARNING: Set Movie -> Proxy Recording = Off before recording Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo."
-        }
-        if (labScope30p12b) {
-            out += "WARNING: --lab-scope30p-12b uses Gate 3 30-block V-ROI (bench verification mode); set Proxy Recording = Off."
-        }
+        val proxyAuto = ModuleToggle.PROXY_AUTOGATE !in disabledModules
+        val pLead = if (proxyAuto) "INFO: Smart Proxy Auto-Gate active — " else "WARNING: Set Movie -> Proxy Recording = Off before recording — "
+        if (labScope120p) out += "${pLead}XAVC S HD 120p/100p CinemaScope."
+        if (labOg1080Hfr) out += "${pLead}1080p 3:2 Open Gate HFR (50p/59.94p/100p PAL)."
+        if (labOg1080120p) out += "${pLead}Wave 32 1080p 3:2 @ 119.88p/100p."
+        if (labGate3Pal50) out += "${pLead}Gate 3 Mode B PAL 50p 12-bit 2.40:1 CinemaScope."
+        if (highfpsScope || labPal50Ff) out += "${pLead}high-FPS CinemaScope Lab modes."
+        if (labAllfps) out += "${pLead}Wave 30 Unified All-FPS 3:2 Open Gate (24p/30p/60p/120p)."
+        if (lab6k30pScope) out += "${pLead}Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p."
+        if (labSq240p) out += "${pLead}Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo."
+        if (labScope30p12b) out += "${pLead}--lab-scope30p-12b Gate 3 30-block V-ROI."
         return out
     }
 
@@ -834,6 +819,9 @@ data class SuitePlan(
         if (ModuleToggle.EVF_AUTO_DEBOUNCE !in disabledModules) {
             steps += StepDescriptor(19, "evf_auto_debounce_cave_c2_v1", "level1920", "EVF Anti-Chest Debounce AP RX Cave")
             steps += StepDescriptor(37, "evf_auto_debounce_c2_v1", "level3638", "EVF Anti-Chest Debounce + LCD-Only Lock Menu (Slot #19)")
+        }
+        if (ModuleToggle.PROXY_AUTOGATE !in disabledModules) {
+            steps += StepDescriptor(19, "proxy_autogate_c2_v1", "level1920", "Wave 32.1 Smart Proxy Auto-Gate + ExcMgr INT_MIN Resume Guard")
         }
         if (afSpot) {
             steps += StepDescriptor(16, "af_spot_custom_cp_c2_v1", "level1617", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks")

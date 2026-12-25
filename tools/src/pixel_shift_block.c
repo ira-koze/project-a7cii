@@ -1,6 +1,7 @@
 /*
- * pixel_shift_block.c — Wave 21.3: 100% Volatile Zero-NVRAM Native Sony Pixel Shift Multi Shooting (`pixel_shift_c2_v1`)
- *                       Freestanding PIC AArch64 runtime block (Levels 36/37/38, 0 B RX cave, 0 NVRAM, 0 LSE, 0 ADRP)
+ * pixel_shift_block.c — Wave 21.3 / Wave 32.3: 100% Volatile Zero-NVRAM & Suspend-to-RAM Safe
+ *                       Native Sony Pixel Shift Multi Shooting (`pixel_shift_c2_v1`)
+ *                       Freestanding PIC AArch64 runtime block (Levels 36/37/38, 36 B RX cave, 0 NVRAM, 0 LSE, 0 ADRP)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
  *
  * Menu Placement:
@@ -10,15 +11,21 @@
  *   - CP (cpapp-b.bin) PID 0x40ee (PID_SET_TRINITY_MODE) & CaptureManager IBIS stepping are 100% live in stock 2.01!
  *   - Zero LICENSE_TYPE_* checks anywhere in Pixel Shift (free native Sony feature).
  *
- * Zero-NVRAM Fail-Closed Safety Guarantee (eliminates flash-mod "turn off before power-down" hazard!):
- *   Before ANY non-Off Pixel Shift selection is allowed to reach Sony's native set/commit:
- *     1. Neutralizes ALL 5 Pixel Shift properties (sid 0x5db, 0x5dc, 0x5dd, 0x8a8, 0x8a9) in BOTH live single-prop
- *        and MR-bank Backup hash maps (0x08838b08 & 0x08854a40) by setting node->len (+0x1a) = 0 -> memcmp(..., 0) == 0
- *        in 0x02f3a364 / 0x02f3a3e0 -> NEVER enqueues Backup_write (0x02ff0a84 / 0x02ff09d0)!
+ * Zero-NVRAM & Suspend-to-RAM Safe Fail-Closed Guarantee (Wave 32.3 fix):
+ *   Why we NEVER zero node->len (+0x1a) in 0x08838b08 / 0x08854a40:
+ *     On Suspend-to-RAM resume (Power OFF -> ON), Sony's 0x0209d1e4 -> 0x02e8cb70 (read_backup_multi_save) &
+ *     0x02e8cd7c (read_backup_multi_mr) pass every node->len (+0x1a) to backup.ko:Backup_nread_multi (0x002688),
+ *     which treats len[i] == 0 as an END-OF-LIST sentinel! Zeroing node->len caused Backup_nread_multi to abort
+ *     early, leaving 0x8894a78 zeroed -> SID 0x513 (movie_fmt) = 0 & SID 0x515 = 0 -> ExcMgr INT_MIN SEGV / SIGABRT!
+ *   Safe architecture (0 NVRAM writes AND 100% Suspend-to-RAM / Wake-Heal safe):
+ *     1. Seg0 36 B RX cave @ 0x01655bc0 hooked from 0x02e90554 (the SOLE enqueue entrypoint for ALL 6 callers of
+ *        single-prop & MR-bank Backup_write 0x02ff0ae8 / 0x02ff0a30) silently drops all 5 Pixel Shift SIDs
+ *        (0x5db, 0x5dc, 0x5dd, 0x8a8, 0x8a9) while keeping 0x08838b08 & 0x08854a40 100% UNMUTATED (len == 1)!
  *     2. Neutralizes ALL 5 Pixel Shift properties in ALL 4 bulk/power-off/MR Backup RB-trees
  *        (0x088d9260, 0x088d9298, 0x088d92d8, 0x088d9338) by setting node->valid (+0x3a) = 0 & node->active (+0x3b) = 0
- *        -> blocks ALL 5 bulk Backup_write loops (0x02f9b060, 0x02f9bb58, 0x02fada70, 0x02ff06a8, 0x02f62ec0) & 0x02ec6b78!
- *     3. Strictly verifies 10/10 map entries AND 20/20 RB-tree entries == 0; otherwise fails CLOSED (refuses enable)!
+ *        -> blocks ALL 5 bulk Backup_write loops (0x02f9b060, 0x02f9bb58, 0x02fada70, 0x02ff06a8, 0x02f62e50) & 0x02ec6b78!
+ *     3. Strictly verifies the live 0x02e90554 branch + 36 B cave bit-for-bit, verifies 10/10 hash-map entries remain
+ *        intact (len == 1), AND verifies 20/20 RB-tree entries == 0; otherwise fails CLOSED (refuses enable)!
  */
 
 #ifndef HOST_TEST
@@ -131,17 +138,15 @@ static int ptr_sane(u64 p) {
 }
 
 /*
- * Neutralize all matching PS_SIDS in a single Sony std::unordered_map<u64 sid, BackupDesc>
- * (0x8838b08 main & 0x8854a40 MR bank).
- * Layout verified from appFw.so 0x2e8cbf4 & 0x2f3a334 & 0x2f3a3c4:
- *   map  + 0x10 : void *head (_M_before_begin._M_nxt)
- *   node + 0x00 : void *next
- *   node + 0x08 : u64 sid
- *   node + 0x10 : u32 typ (== 3)
- *   node + 0x18 : u16 flg (== 0)
- *   node + 0x1a : u16 len (stock == 1 -> 0 so memcmp(..., 0) == 0 -> ZERO Backup_write!)
+ * Verify (READ-ONLY!) that all matching PS_SIDS in Sony's std::unordered_map<u32 sid, BackupDesc>
+ * (0x8838b08 main & 0x8854a40 MR bank) remain 100% intact with stock len == 1!
+ *
+ * CRITICAL (Wave 32.3 Suspend-to-RAM Fix):
+ *   NEVER write 0 to node->len (+0x1a)! backup.ko:Backup_nread_multi (0x002688) treats len[i] == 0 as an
+ *   end-of-list sentinel, aborting read_backup_multi_save (0x02e8cb70) on Power OFF -> ON resume!
+ *   Single-prop & MR-bank NVRAM writes are blocked cleanly at the 0x02e90554 -> 0x01655bc0 RX cave instead.
  */
-static u32 neuter_unordered_map(u64 map_addr, u32 *out_cnt) {
+static u32 verify_unordered_map_intact(u64 map_addr, u32 *out_cnt) {
     if (!ptr_sane(map_addr)) return PS_ERR_NO_BASE;
     u64 node = *(const volatile u64 *)(map_addr + 0x10UL);
     u32 steps = 0u;
@@ -154,15 +159,8 @@ static u32 neuter_unordered_map(u64 map_addr, u32 *out_cnt) {
             u32 typ = *(const volatile u32 *)(node + 0x10UL);
             u16 flg = *(const volatile u16 *)(node + 0x18UL);
             u16 cur = *(const volatile u16 *)(node + 0x1aUL);
-            if (typ != 3u || flg != 0u || (cur != 1u && cur != 0u)) {
+            if (typ != 3u || flg != 0u || cur != 1u) {
                 return PS_ERR_MAP_BADLEN;
-            }
-            if (cur != 0u) {
-                *(volatile u16 *)(node + 0x1aUL) = 0u;
-                DMB_ISH();
-            }
-            if (*(const volatile u16 *)(node + 0x1aUL) != 0u) {
-                return PS_ERR_MAP_VERIFY;
             }
             hit++;
         }
@@ -300,6 +298,13 @@ static void post_film_toast(const char *msg, u32 accent, u32 dur_ms) {
     DATA()->toast_sent++;
 }
 
+static int verify_enqueue_cave_active(void) {
+    if (H.base < 0x10000UL) return 0;
+    if (*(const volatile u32 *)(H.base + APPFW_BK_ENQUEUE_FN) != PS_ENQ_BRANCH_WORD) return 0;
+    if (!prologue_ok(H.base, APPFW_PS_CAVE_VA, G_PS_CAVE, 9u)) return 0;
+    return 1;
+}
+
 static u64 get_map_addr(u32 idx) {
     if (H.base < 0x10000UL) return 0UL;
     return H.base + (idx == 0u ? APPFW_BK_MAP_MAIN : APPFW_BK_MAP_MR);
@@ -345,6 +350,7 @@ extern struct data g_ps_host_data;
 #define DATA() (&g_ps_host_data)
 extern u32  host_read_sysmode(void);
 extern u32  host_read_rec_status(void);
+extern int  host_verify_enqueue_cave_active(void);
 extern u64  host_get_map_addr(u32 idx);
 extern u64  host_get_tree_addr(u32 idx);
 extern u32  host_call_native_avail(u32 *out_raw_bytes, u32 *out_cur_val);
@@ -353,6 +359,7 @@ extern int  host_call_native_commit(u32 alias, u32 *out_ret);
 extern void host_post_toast(const char *msg, u32 accent, u32 dur_ms);
 #define read_sysmode()                   host_read_sysmode()
 #define read_rec_status()                host_read_rec_status()
+#define verify_enqueue_cave_active()     host_verify_enqueue_cave_active()
 #define get_map_addr(i)                  host_get_map_addr((i))
 #define get_tree_addr(i)                 host_get_tree_addr((i))
 #define call_native_avail(rb, cv)        host_call_native_avail((rb), (cv))
@@ -392,13 +399,21 @@ static u32 nvram_neuter_once(void) {
     u32 map_cnt = 0u;
     u32 tree_cnt = 0u;
 
-    for (u32 m = 0u; m < 2u; m++) {
-        err = neuter_unordered_map(get_map_addr(m), &map_cnt);
-        if (err != PS_ERR_OK) break;
+    /* 1. Fail-closed check: 0x02e90554 -> 0x01655bc0 RX cave MUST be live before allowing enable! */
+    if (!verify_enqueue_cave_active()) {
+        err = PS_ERR_PROLOGUE;
+    }
+    /* 2. Verify (read-only!) all 10/10 hash-map entries keep stock len == 1 (Suspend-to-RAM safe!) */
+    if (err == PS_ERR_OK) {
+        for (u32 m = 0u; m < 2u; m++) {
+            err = verify_unordered_map_intact(get_map_addr(m), &map_cnt);
+            if (err != PS_ERR_OK) break;
+        }
     }
     if (err == PS_ERR_OK && map_cnt != PS_EXPECT_MAPS) {
         err = PS_ERR_MAP_COUNT;
     }
+    /* 3. Neutralize all 20/20 bulk/power-off/MR Backup RB-tree nodes (valid=0, active=0) */
     if (err == PS_ERR_OK) {
         for (u32 t = 0u; t < 4u; t++) {
             err = neuter_rb_tree(get_tree_addr(t), &tree_cnt);

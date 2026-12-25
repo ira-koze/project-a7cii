@@ -81,7 +81,7 @@ ALIASES     = [4738, 4739, 4740, 4741]
 ROW_BASE_VA = 0x059E2038
 ROW_VAS     = {a: ROW_BASE_VA + (a - 4738) * ROW_BYTES for a in ALIASES}
 LABELS_TXT  = [
-    "Off (Stock S35)",
+    "Off",
     "FF 60p 16:9",
     "FF 60p 3:2 OG",
     "FF 60p 2.4:1",
@@ -89,8 +89,23 @@ LABELS_TXT  = [
 
 APPFW_DLSYM            = 0x165E810
 APPFW_DLSYM_GOT        = 0x5BC1C10
-APPFW_SYSTEM_MODE      = 0x285F040
-APPFW_REC_STAT_FN      = 0x285C1E0
+APPFW_SYSTEM_MODE              = 0x285F040
+APPFW_REC_STAT_FN              = 0x285C1E0
+APPFW_SHOOT_MODE_FN            = 0x287A4D0
+APPFW_UVC_MODE_FN              = 0x288BADC
+APPFW_UVC_MODE_OFF             = 0x7EDDBB8
+APPFW_MODEL_LOCK_OWNER         = 0x88385F0
+APPFW_MODEL_GET_TID_FN         = 0x2E063C0
+APPFW_RELEASE_MODEL_MUTEX_FN   = 0x2E06A24
+APPFW_RESTRAINT_MODEL_MUTEX_FN = 0x2E07630
+APPFW_GET_IMG_REQ_ID_FN        = 0x352D794
+APPFW_IMG_SET_STILL_EE_FN      = 0x3546040
+APPFW_IMG_SET_MOVIE_EE_FN      = 0x35461E8
+APPFW_MPR_EXIT_REC_FN          = 0x357CF94
+APPFW_MPR_ENTER_REC_FN         = 0x357CDE0
+APPFW_MOV_FMT_FN       = 0x286608C
+APPFW_MOV_FMT_BAK_FN   = 0x28660A0
+APPFW_FPS_FMT5_FN      = 0x28660DC
 APPFW_PROP_NOTIFY1     = 0x2506FF0
 APPFW_PROP_OBSMAP      = 0x5BA9ED0
 APPFW_PROP_READY1      = 0x7E4E608
@@ -283,9 +298,17 @@ def build_avcam_3mode_table():
             assert avcam[poff + 0x97] == 4, f"Unexpected HEVC EncConfig.M {avcam[poff + 0x97]} @ 0x{poff:x}"
             n_val, idr_val = struct.unpack_from("<HH", avcam, poff + 0x98)
             assert n_val in (48, 60) and idr_val == n_val and (n_val % 3) == 0, f"Unexpected HEVC GOP N={n_val} IDR={idr_val} @ 0x{poff:x}"
+            # CRITICAL Imola2 HEVC PredMode=3/M=3 parity fix (verified across all 222 stock HEVC profiles):
+            # 107/107 stock PredMode=4 (M=4) profiles set PF+0xc8=0x80 (dyadic hierarchical B-frame pyramid,
+            # requiring M=4) and PF+0xcc=0x01; 115/115 stock PredMode=3 (M=3) profiles set PF+0xc8=0x00 and
+            # PF+0xcc=0x00. Clear both in Mode 1 (3:2 OG) so Imola2 never receives M=3 with pyramid flag 0x80!
+            assert avcam[poff + 0xC8] == 0x80, f"Unexpected HEVC GopStrFlags 0x{avcam[poff + 0xC8]:02x} @ 0x{poff:x}"
+            assert avcam[poff + 0xCC] == 0x01, f"Unexpected HEVC poff+0xcc 0x{avcam[poff + 0xCC]:02x} @ 0x{poff:x}"
             runs.append((base + 0x85, b"\x04", b"\x03", b"\x04"))
             runs.append((poff + 0x91, b"\x04", b"\x03", b"\x04"))
             runs.append((poff + 0x97, b"\x04", b"\x03", b"\x04"))
+            runs.append((poff + 0xC8, b"\x80", b"\x00", b"\x80"))
+            runs.append((poff + 0xCC, b"\x01", b"\x00", b"\x01"))
             # Wave 21.2 HEVC Level 6.0 (0xB4): 3840x2560 (9.83M px, 589.23 MP/s) exceeds HEVC L5.2 (MaxLumaPS=8.91M, MaxLumaSR=534.77M).
             # Stock av-cam.bin 8K profiles use 0xB4 (Level 6.0: MaxLumaPS=35.65M, MaxLumaSR=1,069.5M).
             # The 2 Pro-BR profiles (0x3c581c & 0x3c591c) are conditionally upgraded to 0xB4 at runtime in ff60p_menu_block.c (0-byte static overlap!).
@@ -406,16 +429,16 @@ def build_avcam_3mode_table():
                 pos += 6 * ln
             assert not (ours_bytes & og_b), f"av-cam overlap with {fn}: {[hex(x) for x in sorted(ours_bytes & og_b)[:8]]}"
     for fn in ("expected_mp_og_multi_file_w15_c2_v1.h", "expected_mp_og_multi_file_pal_w15_c2_v1.h"):
-        p = HELPER / fn
-        if p.exists():
-            txt = p.read_text(encoding="utf-8")
-            m = re.search(r"static const struct mp_site mp_av\[\]\s*=\s*\{(.*?)\};", txt, re.S)
-            mp_b = set()
-            for mm in re.finditer(r"\{\s*(0x[0-9a-fA-F]+),\s*(\d+),\s*(\d+),", m.group(1)):
-                o, l = int(mm.group(1), 16), int(mm.group(2))
-                for x in range(o, o + l):
-                    mp_b.add(x)
-            assert not (ours_bytes & mp_b), f"av-cam overlap with {fn}: {[hex(x) for x in sorted(ours_bytes & mp_b)[:8]]}"
+        for p in (_paths.work_dir("build_mode_a_and_og_w15") / fn, HELPER / fn):
+            if p.exists():
+                txt = p.read_text(encoding="utf-8")
+                m = re.search(r"static const struct mp_site mp_av\[\]\s*=\s*\{(.*?)\};", txt, re.S)
+                mp_b = set()
+                for mm in re.finditer(r"\{\s*(0x[0-9a-fA-F]+),\s*(\d+),\s*(\d+),", m.group(1)):
+                    o, l = int(mm.group(1), 16), int(mm.group(2))
+                    for x in range(o, o + l):
+                        mp_b.add(x)
+                assert not (ours_bytes & mp_b), f"av-cam overlap with {p}: {[hex(x) for x in sorted(ours_bytes & mp_b)[:8]]}"
 
     # Delta-encode into compact FF60_AV_TBL
     tbl = bytearray()
@@ -475,8 +498,23 @@ def build_pool_header(path: Path):
         f"#define FF60_AV_NGUARDS        {len(av_guards)}u",
         f"#define APPFW_DLSYM            0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT        0x{APPFW_DLSYM_GOT:x}UL",
-        f"#define APPFW_SYSTEM_MODE      0x{APPFW_SYSTEM_MODE:x}UL",
-        f"#define APPFW_REC_STAT_FN      0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_SYSTEM_MODE              0x{APPFW_SYSTEM_MODE:x}UL",
+        f"#define APPFW_REC_STAT_FN              0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_SHOOT_MODE_FN            0x{APPFW_SHOOT_MODE_FN:x}UL",
+        f"#define APPFW_UVC_MODE_FN              0x{APPFW_UVC_MODE_FN:x}UL",
+        f"#define APPFW_UVC_MODE_OFF             0x{APPFW_UVC_MODE_OFF:x}UL",
+        f"#define APPFW_MODEL_LOCK_OWNER         0x{APPFW_MODEL_LOCK_OWNER:x}UL",
+        f"#define APPFW_MODEL_GET_TID_FN         0x{APPFW_MODEL_GET_TID_FN:x}UL",
+        f"#define APPFW_RELEASE_MODEL_MUTEX_FN   0x{APPFW_RELEASE_MODEL_MUTEX_FN:x}UL",
+        f"#define APPFW_RESTRAINT_MODEL_MUTEX_FN 0x{APPFW_RESTRAINT_MODEL_MUTEX_FN:x}UL",
+        f"#define APPFW_GET_IMG_REQ_ID_FN        0x{APPFW_GET_IMG_REQ_ID_FN:x}UL",
+        f"#define APPFW_IMG_SET_STILL_EE_FN      0x{APPFW_IMG_SET_STILL_EE_FN:x}UL",
+        f"#define APPFW_IMG_SET_MOVIE_EE_FN      0x{APPFW_IMG_SET_MOVIE_EE_FN:x}UL",
+        f"#define APPFW_MPR_EXIT_REC_FN          0x{APPFW_MPR_EXIT_REC_FN:x}UL",
+        f"#define APPFW_MPR_ENTER_REC_FN         0x{APPFW_MPR_ENTER_REC_FN:x}UL",
+        f"#define APPFW_MOV_FMT_FN       0x{APPFW_MOV_FMT_FN:x}UL",
+        f"#define APPFW_MOV_FMT_BAK_FN   0x{APPFW_MOV_FMT_BAK_FN:x}UL",
+        f"#define APPFW_FPS_FMT5_FN      0x{APPFW_FPS_FMT5_FN:x}UL",
         f"#define APPFW_PROP_NOTIFY1     0x{APPFW_PROP_NOTIFY1:x}UL",
         f"#define APPFW_PROP_OBSMAP      0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1      0x{APPFW_PROP_READY1:x}UL",
@@ -496,6 +534,19 @@ def build_pool_header(path: Path):
         f"static const u32 G_DLSYM[4]         = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
         f"static const u32 G_SYSMODE[2]       = {{ {fmt_u32(appfw.words(APPFW_SYSTEM_MODE, 2))} }};",
         f"static const u32 G_RECSTAT[2]       = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 2))} }};",
+        f"static const u32 G_SHOOTMODE[2]     = {{ {fmt_u32(appfw.words(APPFW_SHOOT_MODE_FN, 2))} }};",
+        f"static const u32 G_UVC_MODE[5]      = {{ {fmt_u32(appfw.words(APPFW_UVC_MODE_FN, 5))} }};",
+        f"static const u32 G_GET_TID[2]       = {{ {fmt_u32(appfw.words(APPFW_MODEL_GET_TID_FN, 2))} }};",
+        f"static const u32 G_REL_MMUTEX[2]    = {{ {fmt_u32(appfw.words(APPFW_RELEASE_MODEL_MUTEX_FN, 2))} }};",
+        f"static const u32 G_RES_MMUTEX[2]    = {{ {fmt_u32(appfw.words(APPFW_RESTRAINT_MODEL_MUTEX_FN, 2))} }};",
+        f"static const u32 G_GET_REQ_ID[2]    = {{ {fmt_u32(appfw.words(APPFW_GET_IMG_REQ_ID_FN, 2))} }};",
+        f"static const u32 G_SET_STILL_EE[2]  = {{ {fmt_u32(appfw.words(APPFW_IMG_SET_STILL_EE_FN, 2))} }};",
+        f"static const u32 G_SET_MOVIE_EE[2]  = {{ {fmt_u32(appfw.words(APPFW_IMG_SET_MOVIE_EE_FN, 2))} }};",
+        f"static const u32 G_MPR_EXIT_REC[2]  = {{ {fmt_u32(appfw.words(APPFW_MPR_EXIT_REC_FN, 2))} }};",
+        f"static const u32 G_MPR_ENTER_REC[2] = {{ {fmt_u32(appfw.words(APPFW_MPR_ENTER_REC_FN, 2))} }};",
+        f"static const u32 G_MOV_FMT[5]       = {{ {fmt_u32(appfw.words(APPFW_MOV_FMT_FN, 5))} }};",
+        f"static const u32 G_MOV_FMT_BAK[5]   = {{ {fmt_u32(appfw.words(APPFW_MOV_FMT_BAK_FN, 5))} }};",
+        f"static const u32 G_FPS_FMT5[5]      = {{ {fmt_u32(appfw.words(APPFW_FPS_FMT5_FN, 5))} }};",
         f"static const u32 G_PROP1[4]         = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4]  = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]          = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
@@ -763,7 +814,7 @@ SECTIONS {
              "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
-             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(LOCAL_SRC), "-I", str(UX_DIR),
+             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(LOCAL_SRC), "-I", str(_paths.SRC_DIR), "-I", str(UX_DIR),
              "-c", str(_find_src("ff60p_menu_block.c")), "-o", str(obj_p)])
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
@@ -1010,7 +1061,7 @@ def main():
 
     des_doc = {
         "design": DESIGN, "build": "a7c2_201", "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "title": "Wave 29: Live In-Camera Uncropped FF 4K 60p Switcher (Zero Live-Leaf Row Leaks, UXMB v1, Off S35 / FF 16:9 / FF 3:2 OG / FF 2.4:1, 0 NVRAM, 0 RX cave)",
+        "title": "Wave 32: Live In-Camera Uncropped FF 4K 60p Switcher (Stills-Only Guard, DMM Yield, Plain Off Label, UXMB v1, 0 NVRAM, 0 RX cave)",
         "generated_by": "tools/builders/build_ff60p_menu_v1.py", "library": "appFw.so", "levels": [36, 37, 38],
         "nvram_writes": 0, "rx_cave_bytes": 0,
         "wave29_anti_leak": {

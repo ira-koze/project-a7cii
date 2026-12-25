@@ -7,9 +7,9 @@
  *   When the user selects False Color, IRE Spectrum, EL Zone S-Log3, or Astro Night Red AND
  *   all Ver. 2.01 hardware preconditions hold:
  *     1. Active Movie LiveView (`APPFW_SYSTEM_MODE == 3`, active LiveView sid, not REC transition)
- *     2. `LogShooting_val (appFw + 0x07E6E478) != 0` (Flexible ISO / Cine EI Quick / Cine EI)
- *     3. `EmbedLUT_val    (appFw + 0x07E6E4C0) == 0` (**SAFETY GUARD**: Embed LUT File MUST be OFF
- *        so False Color / IRE Spectrum / EL Zone / Astro Red can NEVER be embedded/baked into MP4!)
+ *     2. `LogShooting_val (appFw + 0x07E6E478) in 1..3` (Flexible ISO / Cine EI Quick / Cine EI)
+ *     3. `EmbedLUT_val    (appFw + 0x07E6E4C0) == 1` (**SAFETY GUARD**: Ver. 2.01 0=ON, 1=OFF, 2=INVALID —
+ *        Embed LUT File MUST be strictly 1 (OFF) so scopes can NEVER be embedded/baked into MP4!)
  *     4. `mlut_ram_c2_v1` peer block discovered at `*(u64*)(appFw + 0x059ECA18 + 0xa8) - 0x40`
  *        with `magic == 'MLTR'` and `e_scope_override != 0`
  *   -> `scope_osd` engages **Tier A Hardware IPSX 20^3 3D MLUT**:
@@ -36,15 +36,28 @@
 #define MLUT_ROW_RAM_BASE       7u
 #define MLUT_SLOT_NONE          0xFFFFFFFFu
 #define MLUT_LEAF_VA            0x059ECA18UL
-#define MLUT_OFF_DISP_LUT_VAL   0x07E6E4E0UL
+#define MLUT_OFF_DISP_LUT_VAL   0x07E73340UL /* PRM_setting_apply_lut (sid=0x07e7): 0=ON, 1=OFF */
 #define MLUT_OFF_SEL_LUT_VAL    0x07E70620UL
 #endif
 
-/* Verified Ver. 2.01 appFw.so volatile-RAM property offsets (binary-proven from 0x286725c / 0x28672ac) */
-#define APPFW_FN_LOG_SHOOT_VAL   0x0286725CUL /* -> 0x07E6E478: 0=Off, 1=FlexISO, 2=CineEIQuick, 3=CineEI */
+/* Verified Ver. 2.01 appFw.so volatile-RAM property offsets & exact VAL_setting_* polarities:
+ *   - PRM_setting_log_shooting   (0x0286725c -> 0x07E6E478): 0=OFF, 1=FLEXIBLE_ISO, 2=CINE_EI_QUICK, 3=CINE_EI
+ *   - PRM_setting_embed_lut_file (0x028672ac -> 0x07E6E4C0): 0=ON, 1=OFF (ONLY safe state!), 2=INVALID
+ *   - PRM_setting_apply_lut      (0x0286cb40 -> 0x07E73340): 0=APPLY_LUT_ON, 1=APPLY_LUT_OFF
+ *   - general_shooting_mode      (0x02879804 -> 0x07E81AF0): 0=STILL, 1=MOVIE */
+#define APPFW_FN_LOG_SHOOT_VAL   0x0286725CUL
 #define APPFW_OFF_LOG_SHOOT_VAL  0x07E6E478UL
-#define APPFW_FN_EMBED_LUT_VAL   0x028672ACUL /* -> 0x07E6E4C0: 0=Off, 1=On (MUST be 0 for Tier A!) */
+#define APPFW_FN_EMBED_LUT_VAL   0x028672ACUL
 #define APPFW_OFF_EMBED_LUT_VAL  0x07E6E4C0UL
+#define MLSP_EMBED_LUT_ON        0u
+#define MLSP_EMBED_LUT_OFF       1u
+#define MLSP_EMBED_LUT_INVALID   2u
+#define APPFW_FN_DISP_LUT_VAL    0x0286CB40UL
+#define APPFW_OFF_DISP_LUT_VAL   0x07E73340UL
+#define MLSP_DISP_LUT_ON         0u
+#define MLSP_DISP_LUT_OFF        1u
+#define APPFW_FN_GEN_MODE_VAL    0x02879804UL
+#define APPFW_OFF_GEN_MODE_VAL   0x07E81AF0UL
 
 /* Extended procedural built-in IDs for Tier A Hardware 60fps Scopes (added alongside built-ins 0..4) */
 #define MLUT_BUILTIN_IRESPEC     5u  /* Full-Field 11-Band Stepped IRE Spectrum on S-Log3 IPSX */
@@ -79,7 +92,7 @@ struct mlut_scope_peer_state {
     /* Atomic snapshot of user's prior MLUT state captured ONCE on 0 -> 1 transition */
     u32 saved_valid;
     u32 saved_active_mode;      /* prior d->active_mode (0=Off, 1=S-709, 2..6=built-in, 7..22=RAM) */
-    u32 saved_disp_lut;         /* prior *(u32*)(base + 0x07E6E4E0) */
+    u32 saved_disp_lut;         /* prior *(u32*)(base + 0x07E73340): 0=ON, 1=OFF */
     u32 saved_sel_lut;          /* prior *(u32*)(base + 0x07E70620) */
     u32 saved_builtin_id;       /* prior d->builtin_active_id */
     u32 saved_ram_slot;         /* prior pool->active_slot (or MLUT_SLOT_NONE) */
@@ -103,8 +116,8 @@ static inline u32 scope_mode_to_mlut_builtin(u32 wf_mode) {
 /* Pure precondition gate: returns 1 IFF Tier A HW IPSX 3D MLUT is 100% safe & active.
  * Guarantees:
  *   - Movie LiveView ONLY (`sysmode == 3`, `is_lv == 1`, `!rec_trans`)
- *   - Log Shooting active (`log_shoot != 0`: Flexible ISO / Cine EI Quick / Cine EI)
- *   - Embed LUT strictly OFF (`embed_lut == 0`: NEVER risks baking False Color into recorded MP4/proxy!) */
+ *   - Log Shooting active (`log_shoot in 1..3`: Flexible ISO / Cine EI Quick / Cine EI)
+ *   - Embed LUT strictly OFF (`embed_lut == MLSP_EMBED_LUT_OFF [1]`: 0=ON & 2=INVALID both BLOCK!) */
 static inline u32 scope_tier_a_precond_ok(
     u32 wf_mode, u32 sysmode, u32 is_lv, u32 rec_trans,
     u32 log_shoot_val, u32 embed_lut_val, u32 peer_ready)
@@ -112,8 +125,8 @@ static inline u32 scope_tier_a_precond_ok(
     if (!peer_ready) return 0u;
     if (scope_mode_to_mlut_builtin(wf_mode) == 0xFFFFFFFFu) return 0u;
     if (sysmode != 3u || !is_lv || rec_trans) return 0u;
-    if (log_shoot_val == 0u) return 0u;
-    if (embed_lut_val != 0u) return 0u;
+    if (log_shoot_val == 0u || log_shoot_val > 3u) return 0u;
+    if (embed_lut_val != MLSP_EMBED_LUT_OFF) return 0u;
     return 1u;
 }
 

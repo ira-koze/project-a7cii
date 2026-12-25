@@ -81,8 +81,22 @@ def parse_ram_words(path: Path) -> list[tuple[int, bytes, bytes]]:
     return rows
 
 
+def _helper_dirs(out_dir: Path | None = None) -> tuple[Path, ...]:
+    dirs = []
+    if out_dir is not None:
+        dirs.append(out_dir / "helper")
+    dirs.extend([
+        KIT_HLP,
+        TEST_HLP,
+        _paths.HELPER_DIR,
+        _paths.MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper",
+        _paths.MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper",
+    ])
+    return tuple(dirs)
+
+
 def parse_dmm_records() -> list[tuple[int, int, int, bytes]]:
-    path = KIT_HLP / "expected_dmm_dmmwb4688_c2_v1.h"
+    path = _paths.find_file("expected_dmm_dmmwb4688_c2_v1.h", extra_dirs=_helper_dirs())
     txt = path.read_text(encoding="utf-8")
     sm = re.search(r"static\s+const\s+struct\s+dmm_site\s+dmm_sites\[\]\s*=\s*\{(.*?)\n\};", txt, re.S)
     sites = {}
@@ -101,16 +115,19 @@ def parse_dmm_records() -> list[tuple[int, int, int, bytes]]:
 
 
 def collect_union_hook_spans(out_dir: Path) -> tuple[list[tuple[int, bytes]], list[str]]:
-    """Collect the exact union of all non-zero-stock hook words across all 6 Lab CP modes + all 6 co-resident peers."""
-    extra_dirs = (out_dir / "helper", KIT_HLP, TEST_HLP, _paths.HELPER_DIR)
+    """Collect the exact union of all non-zero-stock hook words across all Lab CP modes + all 6 co-resident peers."""
+    extra_dirs = _helper_dirs(out_dir)
     candidates = [
         ("og_allfps_cp_c2_v1",       _paths.find_file("expected_words_og_allfps_cp_c2_v1.h", extra_dirs=extra_dirs)),
-        ("og6k30p_scope_cp_c2_v1",  _paths.find_file("expected_words_og6k30p_scope_cp_c2_v1.h", extra_dirs=extra_dirs)),
+        ("og6k30p_scope_cp_c2_v1",   _paths.find_file("expected_words_og6k30p_scope_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("og30p_4k_cp_c2_v1",        _paths.find_file("expected_words_og30p_4k_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("scope30p_12b_cp_c2_v1",    _paths.find_file("expected_words_scope30p_12b_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("og1080_120p_cp_c2_v1",     _paths.find_file("expected_words_og1080_120p_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("og1080_hfr_cp_c2_v1",      _paths.find_file("expected_words_og1080_hfr_cp_c2_v1.h", extra_dirs=extra_dirs)),
         ("gate3_pal50_12b_cp_c2_v1", _paths.find_file("expected_words_gate3_pal50_12b_cp_c2_v1.h", extra_dirs=extra_dirs)),
+        ("scope120p_cp_c2_v1",       _paths.find_file("expected_words_scope120p_cp_c2_v1.h", extra_dirs=extra_dirs)),
+        ("sq240p_cp_c2_v1",          _paths.find_file("expected_words_sq240p_cp_c2_v1.h", extra_dirs=extra_dirs)),
+        ("pal50_ff241_lab_c2_v1",    _paths.find_file("expected_words_pal50_ff241_lab_c2_v1.h", extra_dirs=extra_dirs)),
         ("evffill_c2_v1",            _paths.find_file("expected_words_evffill_c2_v1.h", extra_dirs=extra_dirs)),
         ("lcdfill_c2_v2",            _paths.find_file("expected_words_lcdfill_c2_v2.h", extra_dirs=extra_dirs)),
         ("focusmap_og_c2_v1",        _paths.find_file("expected_words_focusmap_og_c2_v1.h", extra_dirs=extra_dirs)),
@@ -143,7 +160,7 @@ def collect_union_hook_spans(out_dir: Path) -> tuple[list[tuple[int, bytes]], li
             j += 1
         spans.append((addr, bytes(buf)))
         i = j
-    assert len(spans) <= 64, f"Too many union hook spans: {len(spans)}"
+    assert len(spans) <= 96, f"Too many union hook spans: {len(spans)}"
     return spans, covered
 
 
@@ -403,9 +420,31 @@ def fmt16(data: bytes) -> str:
     return ", ".join(f"0x{b:02x}" for b in data.ljust(16, b"\x00"))
 
 
+def run_host_tests(out_dir: Path, src_dir: Path) -> None:
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    exe = _paths.host_exe(out_dir / "test_cp_wake_heal_lab_host.exe")
+    test_c = _paths.find_file("test_cp_wake_heal_lab_v1.c")
+    inc_hlps = [f"-I{d}" for d in _helper_dirs(out_dir) if d.is_dir()]
+    cmd = [
+        str(PY), "-B", "-m", "ziglang", "cc", "-std=gnu11", "-O2",
+        "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+        f"-I{out_dir}", f"-I{src_dir}", *inc_hlps,
+        str(test_c), "-o", str(exe),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"Lab Wake-Heal host test compile failed:\n{r.stdout}\n{r.stderr}")
+    r2 = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
+    print(r2.stdout.strip())
+    if r2.returncode != 0 or "fail=0" not in r2.stdout:
+        raise RuntimeError(f"Lab Wake-Heal host tests failed (rc={r2.returncode}):\n{r2.stdout}\n{r2.stderr}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", type=Path, default=_DEFAULT_OUT)
+    ap.add_argument("--skip-tests", action="store_true")
     args = ap.parse_args()
     out_dir = args.out_dir.resolve()
     src_dir = _paths.SRC_DIR
@@ -414,12 +453,11 @@ def main():
     (out_dir / "designs").mkdir(parents=True, exist_ok=True)
 
     print("=== Building cp_wake_heal_lab_c2_v1 (Levels 36/37/38, Universal Lab Suspend-to-RAM Wake-Heal) ===")
-    with tempfile.TemporaryDirectory(dir=out_dir, prefix="_whlab_pool_") as pool_td:
-        pool_hdr = Path(pool_td) / "cp_wake_heal_lab_pool.h"
-        spans, covered = generate_pool_header(out_dir, pool_hdr)
-        print(f"  [POOL HDR] {pool_hdr.name}: {len(spans)} union hook spans covering {len(covered)} Lab/peer CP modules + 4 DMM records")
+    pool_hdr = out_dir / "cp_wake_heal_lab_pool.h"
+    spans, covered = generate_pool_header(out_dir, pool_hdr)
+    print(f"  [POOL HDR] {pool_hdr.name}: {len(spans)} union hook spans covering {len(covered)} Lab/peer CP modules + 4 DMM records")
 
-        block_blob = compile_wake_lab_block(out_dir, src_dir, pool_hdr)
+    block_blob = compile_wake_lab_block(out_dir, src_dir, pool_hdr)
     pb_s0, pb_ds, pb_ptrs = build_pb_sites()
     scanned = audit_appfw_collisions(pb_ds, pb_ptrs)
 
@@ -512,7 +550,7 @@ def main():
         "version": 1,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "Wave 30 Universal Lab Suspend-to-RAM CP Wake-Heal (Dynamic Live Snapshot + 0x36900000 DMM Staging + 0x00C2FF00 I-Cache Flush)",
+        "title": "Wave 32.2 Universal Lab Suspend-to-RAM CP Wake-Heal (DMYL Yield + Early-Resume Retry + scope120p/sq240p/pal50_ff241 Union Hooks)",
         "kind": "pb_block",
         "artifact": "appFw.so, RAM only (0 NAND, 0 NVRAM)",
         "generated_by": "tools/builders/build_cp_wake_heal_lab_v1.py",
@@ -528,6 +566,8 @@ def main():
         "pins": pins,
     }
     (out_dir / "designs" / f"{DESIGN}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    if not args.skip_tests:
+        run_host_tests(out_dir, src_dir)
     print(f"\nBuilt {DESIGN} successfully (L36/37/38 all <= 65,520 B, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 pwrite64@L36)!")
 
 

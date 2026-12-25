@@ -93,6 +93,7 @@ typedef enum {
 /* Audio input source status */
 #define AUD_SRC_SILENCE         0u
 #define AUD_SRC_ALSA_PCM        1u
+#define AUD_SRC_CP_PEAK         2u
 
 typedef struct {
     au_u8 hh;
@@ -166,6 +167,18 @@ void aud_meter_process_s16_stereo(
     aud_scope_ring_t *ring,
     const au_i16 *pcm_lr,
     au_u32 n_frames,
+    au_u32 src_status);
+
+/* Process live Ver. 2.01 CP Peak-Detect stereo steps (0..16 -> -48..0 dBFS, 3 dB/step):
+ * updates ballistic VU, PPM peak-hold decay, CLIP! latch at step 16, stereo balance indicator
+ * (0 false PHASE! alerts on scalar peak data), and perceptual scrolling oscilloscope envelope. */
+void aud_meter_process_cp_levels(
+    aud_meter_state_t *st,
+    aud_scope_ring_t *ring,
+    au_u32 lvl_l,
+    au_u32 lvl_r,
+    au_u32 pk_l,
+    au_u32 pk_r,
     au_u32 src_status);
 
 /* Format exact 44-byte RIFF/WAVE PCM header (48 kHz, 16-bit, channels = 1 or 2). */

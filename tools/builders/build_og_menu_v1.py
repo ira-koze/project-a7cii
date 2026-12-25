@@ -49,8 +49,19 @@ HELPER_PP    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6
 KIT_PP       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
 HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-APPFW_UVC_MODE_FN  = 0x288badc
-APPFW_UVC_MODE_OFF = 0x7eddbb8
+APPFW_UVC_MODE_FN              = 0x288badc
+APPFW_UVC_MODE_OFF             = 0x7eddbb8
+APPFW_REC_STAT_FN              = 0x0285c1e0
+APPFW_SHOOT_MODE_FN            = 0x0287a4d0
+APPFW_MODEL_LOCK_OWNER         = 0x088385f0
+APPFW_MODEL_GET_TID_FN         = 0x02e063c0
+APPFW_RELEASE_MODEL_MUTEX_FN   = 0x02e06a24
+APPFW_RESTRAINT_MODEL_MUTEX_FN = 0x02e07630
+APPFW_GET_IMG_REQ_ID_FN        = 0x0352d794
+APPFW_IMG_SET_STILL_EE_FN      = 0x03546040
+APPFW_IMG_SET_MOVIE_EE_FN      = 0x035461e8
+APPFW_MPR_EXIT_REC_FN          = 0x0357cf94
+APPFW_MPR_ENTER_REC_FN         = 0x0357cde0
 
 CP_BASE   = 0x00108000
 RW_DELTA  = 0x10000
@@ -186,7 +197,9 @@ def fmt16(b: bytes) -> str: return hx(b.ljust(16, b"\x00"))
 
 # ------------------------------------------------------------------ 1. Extract verified 5-mode binary delta tables
 def parse_mp_av_sites(design: str):
-    hp = HELPER / f"expected_mp_{design}.h"
+    hp = _paths.work_dir("build_mode_a_and_og_w15") / f"expected_mp_{design}.h"
+    if not hp.is_file():
+        hp = HELPER / f"expected_mp_{design}.h"
     if not hp.is_file():
         hp = KIT_HELPER / f"expected_mp_{design}.h"
     txt = hp.read_text(encoding="utf8")
@@ -211,10 +224,10 @@ def sites_to_bmap(sites):
     return d
 
 def build_av_table():
-    sites_m1 = parse_mp_av_sites("og_multi_file_c2_v1")
+    sites_m1 = parse_mp_av_sites("og_multi_file_w15_c2_v1")
     sites_57 = parse_mp_av_sites("ogfile57_safe_c2_v2")
     sites_69 = parse_mp_av_sites("ogfile69_safe_c2_v2")
-    assert sites_to_bmap(sites_m1) == sites_to_bmap(parse_mp_av_sites("og_multi_file_pal_c2_v1"))
+    assert sites_to_bmap(sites_m1) == sites_to_bmap(parse_mp_av_sites("og_multi_file_pal_w15_c2_v1"))
     assert sites_to_bmap(sites_57) == sites_to_bmap(parse_mp_av_sites("ogfile57_safe_pal_c2_v2"))
     assert sites_to_bmap(sites_69) == sites_to_bmap(parse_mp_av_sites("ogfile69_safe_pal_c2_v2"))
 
@@ -253,9 +266,16 @@ def build_av_table():
     for i, b in enumerate(a0_valid_b):
         if avcam[0x39181c + i] != b:
             av0[0x39181c + i] = b
-    # Mode 1 (4K 3:2 + 1080p 3:2 + Unified 4K Pro Bitrate & Stock 16M L4.1 Proxy — 100% bit-exact og_multi_file!)
+    # Mode 1 (4K 3:2 2CORE+L6.0 + HEVC secondary compat + 1080p 3:2 + Unified 4K Pro Bitrate — bit-exact og_multi_file_w15!)
     av1 = sites_to_bmap(sites_m1)
-    assert av1 == {**sites_to_bmap(parse_mp_av_sites("ogfile2560_safe_c2_v3")), **av0}
+    # Assert Wave 32 4K 3:2 2CORE + L6.0 + HEVC secondary compat parity directly from freshly built og_multi_file_w15!
+    assert av1[0x391bec + 0x38] == 2 and av1[0x391bec + 0x3c] == 6 and av1[0x391bec + 0x78] == 2
+    assert av1.get(0x3aa11c + 0x56, avcam[0x3aa11c + 0x56]) == 0x00 and av1[0x3aa11c + 0x57] == 0x05 and av1[0x3aa11c + 0xa7] == 0x3c
+    assert av1[0x39fcec + 0x38] == 2 and av1[0x39fcec + 0x3c] == 6 and av1[0x39fcec + 0x78] == 2
+    assert av1.get(0x3c331c + 0x56, avcam[0x3c331c + 0x56]) == 0x00 and av1[0x3c331c + 0x57] == 0x05 and av1[0x3c331c + 0x9e] == 0xb4
+    assert av1[0x3b0d1c + 0xa7] == 0x3c
+    for pidx in (657, 659, 667, 669):
+        assert av1[0x39188c + pidx * 0x90 + 0x50] == 6
 
     # Build Mode 5 (4K 2.4:1 = 3840x1600 Spherical CinemaScope + stock 1080p + 4K Pro Bitrate + native Imola2 playback!)
     d_hs = json.loads((DESIGNS / "ogfile2560_hs_s_c2_v2.json").read_text(encoding="utf8"))
@@ -359,9 +379,15 @@ def build_av_table():
                 else:
                     md.pop(poff + rc_off + i, None)
 
+    # Propagate 24p/25p HEVC secondary-channel 2CORE compat (idx 657, 659, 667, 669) to 5.7K/6.9K 2CORE modes too!
+    for pidx in (657, 659, 667, 669):
+        po = 0x39188c + pidx * 0x90 + 0x50
+        for md in (av2, av3, av4):
+            md[po] = 6
+
     # Keep non-24/25p 4K Pro Bitrate (30p 200M/150M, 50/60p 280M) active in Modes 2, 3, 4 while Proxy stays 100% stock 16M!
     for o, b in av0.items():
-        if o < 0x3a901c:
+        if o < 0x3a9c1c:
             continue  # 0x39181c A0_UNIT already holds A0_57K in Modes 2, 3, 4!
         poff = ((o - 0x3a901c) // 0x100) * 0x100 + 0x3a901c
         if poff not in gt4k_profs:
@@ -369,7 +395,12 @@ def build_av_table():
                 assert o not in md
                 md[o] = b
 
-    offs = sorted(set(av0) | set(av1) | set(av2) | set(av3) | set(av4) | set(av5))
+    # Wave 32 Co-Residency Fix with ff60p_menu_c2_v1:
+    # 0x3c58ba (0x3c581c+0x9e) and 0x3c59ba (0x3c591c+0x9e) are 50p/60p HEVC Pro-BR levels (constant 0x9c across all
+    # 6 og_menu modes, set at boot by og_multi_file_w15). ff60p_menu dynamically toggles them 0x9c <-> 0xb4 (L6.0)
+    # for FF 60p 3:2 OG! Exclude those 2 bytes from OG_AV_TBL so og_menu never clashes with active FF 60p 3:2 OG!
+    FF60_PRO_LV_OFFS = {0x3c58ba, 0x3c59ba}
+    offs = sorted((set(av0) | set(av1) | set(av2) | set(av3) | set(av4) | set(av5)) - FF60_PRO_LV_OFFS)
     runs = []
     for o in offs:
         if runs and o == runs[-1][0] + runs[-1][1] and runs[-1][1] < 250:
@@ -518,6 +549,28 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
     g_uvc_mode = struct.unpack("<5I", appfw.at(APPFW_UVC_MODE_FN, 20))
     assert g_uvc_mode == (0xb002ae20, 0x91136000, 0x91423400, 0x911bc000, 0xd65f03c0), [hex(w) for w in g_uvc_mode]
 
+    # Wave 33: Ver. 2.01 Movie-mode seamless live-switch prologue guards (exact verified appFw.so words!)
+    g_recstat       = struct.unpack("<2I", appfw.at(APPFW_REC_STAT_FN, 8))
+    g_shootmode     = struct.unpack("<2I", appfw.at(APPFW_SHOOT_MODE_FN, 8))
+    g_get_tid       = struct.unpack("<2I", appfw.at(APPFW_MODEL_GET_TID_FN, 8))
+    g_rel_mmutex    = struct.unpack("<2I", appfw.at(APPFW_RELEASE_MODEL_MUTEX_FN, 8))
+    g_res_mmutex    = struct.unpack("<2I", appfw.at(APPFW_RESTRAINT_MODEL_MUTEX_FN, 8))
+    g_get_req_id    = struct.unpack("<2I", appfw.at(APPFW_GET_IMG_REQ_ID_FN, 8))
+    g_set_still_ee  = struct.unpack("<2I", appfw.at(APPFW_IMG_SET_STILL_EE_FN, 8))
+    g_set_movie_ee  = struct.unpack("<2I", appfw.at(APPFW_IMG_SET_MOVIE_EE_FN, 8))
+    g_mpr_exit_rec  = struct.unpack("<2I", appfw.at(APPFW_MPR_EXIT_REC_FN, 8))
+    g_mpr_enter_rec = struct.unpack("<2I", appfw.at(APPFW_MPR_ENTER_REC_FN, 8))
+    assert g_recstat       == (0x9002afa0, 0xd288ec01), [hex(w) for w in g_recstat]
+    assert g_shootmode     == (0xd002aea0, 0x91136000), [hex(w) for w in g_shootmode]
+    assert g_get_tid       == (0xd0016ce0, 0xf9417800), [hex(w) for w in g_get_tid]
+    assert g_rel_mmutex    == (0xa9ba7bfd, 0xd002d181), [hex(w) for w in g_rel_mmutex]
+    assert g_res_mmutex    == (0xa9b87bfd, 0xb002d181), [hex(w) for w in g_res_mmutex]
+    assert g_get_req_id    == (0xa9bd7bfd, 0xb002df40), [hex(w) for w in g_get_req_id]
+    assert g_set_still_ee  == (0xa9bb7bfd, 0xd2800202), [hex(w) for w in g_set_still_ee]
+    assert g_set_movie_ee  == (0xa9bb7bfd, 0x910003fd), [hex(w) for w in g_set_movie_ee]
+    assert g_mpr_exit_rec  == (0xd11703ff, 0x52800d40), [hex(w) for w in g_mpr_exit_rec]
+    assert g_mpr_enter_rec == (0xd11743ff, 0xa9ba7bfd), [hex(w) for w in g_mpr_enter_rec]
+
     # Dynamically verify Ver. 2.01 libsencore.so dynsym offsets & 8-word prologues for direct resolution
     sc_alloc_va  = libsc.dynsym_va("_Z9dmm_allocjPj")
     sc_free_va   = libsc.dynsym_va("_Z8dmm_freej")
@@ -535,7 +588,7 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
 
     labels = [
         (LEAF_VA + 0x00, LEAF_VA + 0x0c, appfw.u32(LEAF_VA + 0x00), appfw.u32(LEAF_VA + 0x0c), "Open Gate"),
-        (ROW_VAS[577]  + 0x08, ROW_VAS[577]  + 0x10, appfw.u32(ROW_VAS[577]  + 0x08), appfw.u32(ROW_VAS[577]  + 0x10), "Off 16:9"),
+        (ROW_VAS[577]  + 0x08, ROW_VAS[577]  + 0x10, appfw.u32(ROW_VAS[577]  + 0x08), appfw.u32(ROW_VAS[577]  + 0x10), "Off"),
         (ROW_VAS[578]  + 0x08, ROW_VAS[578]  + 0x10, appfw.u32(ROW_VAS[578]  + 0x08), appfw.u32(ROW_VAS[578]  + 0x10), "4K 3:2"),
         (ROW_VAS[1538] + 0x08, ROW_VAS[1538] + 0x10, appfw.u32(ROW_VAS[1538] + 0x08), appfw.u32(ROW_VAS[1538] + 0x10), "4K 2.4:1"),
         (ROW_VAS[579]  + 0x08, ROW_VAS[579]  + 0x10, appfw.u32(ROW_VAS[579]  + 0x08), appfw.u32(ROW_VAS[579]  + 0x10), "5.7K 3:2"),
@@ -561,8 +614,19 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
         "#define APPFW_DLSYM        0x165e810UL",
         "#define APPFW_SYSTEM_MODE  0x285f040UL",
         "#define APPFW_VDF_LAYOUT   0x34c5f18UL",
-        f"#define APPFW_UVC_MODE_FN  0x{APPFW_UVC_MODE_FN:x}UL",
-        f"#define APPFW_UVC_MODE_OFF 0x{APPFW_UVC_MODE_OFF:x}UL",
+        f"#define APPFW_UVC_MODE_FN              0x{APPFW_UVC_MODE_FN:x}UL",
+        f"#define APPFW_UVC_MODE_OFF             0x{APPFW_UVC_MODE_OFF:x}UL",
+        f"#define APPFW_REC_STAT_FN              0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_SHOOT_MODE_FN            0x{APPFW_SHOOT_MODE_FN:x}UL",
+        f"#define APPFW_MODEL_LOCK_OWNER         0x{APPFW_MODEL_LOCK_OWNER:x}UL",
+        f"#define APPFW_MODEL_GET_TID_FN         0x{APPFW_MODEL_GET_TID_FN:x}UL",
+        f"#define APPFW_RELEASE_MODEL_MUTEX_FN   0x{APPFW_RELEASE_MODEL_MUTEX_FN:x}UL",
+        f"#define APPFW_RESTRAINT_MODEL_MUTEX_FN 0x{APPFW_RESTRAINT_MODEL_MUTEX_FN:x}UL",
+        f"#define APPFW_GET_IMG_REQ_ID_FN        0x{APPFW_GET_IMG_REQ_ID_FN:x}UL",
+        f"#define APPFW_IMG_SET_STILL_EE_FN      0x{APPFW_IMG_SET_STILL_EE_FN:x}UL",
+        f"#define APPFW_IMG_SET_MOVIE_EE_FN      0x{APPFW_IMG_SET_MOVIE_EE_FN:x}UL",
+        f"#define APPFW_MPR_EXIT_REC_FN          0x{APPFW_MPR_EXIT_REC_FN:x}UL",
+        f"#define APPFW_MPR_ENTER_REC_FN         0x{APPFW_MPR_ENTER_REC_FN:x}UL",
         "#define LIBOBJ_INST       0x174f78UL",
         "#define LIBOBJ_MKTEXT     0x12459cUL",
         "#define LIBOBJ_IMPL       0x2ec9b8UL",
@@ -585,6 +649,16 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
         f"static const u32 G_INST[7] = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8] = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_UVC_MODE[5] = {{ {fmt_u32(g_uvc_mode)} }};",
+        f"static const u32 G_RECSTAT[2] = {{ {fmt_u32(g_recstat)} }};",
+        f"static const u32 G_SHOOTMODE[2] = {{ {fmt_u32(g_shootmode)} }};",
+        f"static const u32 G_GET_TID[2] = {{ {fmt_u32(g_get_tid)} }};",
+        f"static const u32 G_REL_MMUTEX[2] = {{ {fmt_u32(g_rel_mmutex)} }};",
+        f"static const u32 G_RES_MMUTEX[2] = {{ {fmt_u32(g_res_mmutex)} }};",
+        f"static const u32 G_GET_REQ_ID[2] = {{ {fmt_u32(g_get_req_id)} }};",
+        f"static const u32 G_SET_STILL_EE[2] = {{ {fmt_u32(g_set_still_ee)} }};",
+        f"static const u32 G_SET_MOVIE_EE[2] = {{ {fmt_u32(g_set_movie_ee)} }};",
+        f"static const u32 G_MPR_EXIT_REC[2] = {{ {fmt_u32(g_mpr_exit_rec)} }};",
+        f"static const u32 G_MPR_ENTER_REC[2] = {{ {fmt_u32(g_mpr_enter_rec)} }};",
         f"static const u32 G_SC_ALLOC[8] = {{ {fmt_u32(g_sc_alloc)} }};",
         f"static const u32 G_SC_FREE[8] = {{ {fmt_u32(g_sc_free)} }};",
         f"static const u32 G_SC_CCACHE[8] = {{ {fmt_u32(g_sc_ccache)} }};",
@@ -900,6 +974,7 @@ def compile_pic_block(pool_h: Path, magic: int, block_rows):
         (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(og_get)\nSECTIONS {\n  . = 0;\n"
             "  .text : { KEEP(*(.text.0hdr)) *(.text*) *(.rodata*) }\n"
@@ -1021,12 +1096,32 @@ def build_variant(design: str, is_pal: bool):
         td = Path(td)
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
         (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
         (td / "test_og_menu_v1.c").write_bytes((_paths.find_file("test_og_menu_v1.c")).read_bytes())
         exe = _paths.host_exe(td / f"test_og_menu_{tag}.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
              "-I", str(td), str(td / "test_og_menu_v1.c"), "-o", str(exe)])
         print(run([str(exe), str(CPAPP_P), str(AVCAM_P)]).strip())
+
+        # 1b. WSL2 QEMU AArch64 execution of test_og_menu_v1.c (real ARM64 validation!)
+        a64_exe = STAGE_DIR / f"_tmp_test_og_menu_{tag}_a64"
+        try:
+            run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+                 "-I", str(td), str(td / "test_og_menu_v1.c"), "-o", str(a64_exe)])
+            if not _paths.skip_qemu():
+                wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
+                wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+                rel_a64  = a64_exe.relative_to(MOD_ROOT).as_posix()
+                rel_cp   = CPAPP_P.relative_to(MOD_ROOT).as_posix()
+                rel_av   = AVCAM_P.relative_to(MOD_ROOT).as_posix()
+                print("WSL2 QEMU AArch64:", run([
+                    "wsl", "--", wsl_qemu,
+                    f"{wsl_root}/{rel_a64}", f"{wsl_root}/{rel_cp}", f"{wsl_root}/{rel_av}"
+                ]).strip())
+        finally:
+            a64_exe.unlink(missing_ok=True)
 
     # 2. Build menu sites + compile freestanding PIC AArch64 block
     pb_s0, pb_ds, ptrs, pb_trees, block_rows = build_menu_sites(labels)
@@ -1091,7 +1186,7 @@ def build_variant(design: str, is_pal: bool):
         "aliases": ALIASES,
         "menu_row_order": MENU_ROW_ORDER,
         "rows": {str(a): hex(ROW_VAS[a]) for a in MENU_ROW_ORDER},
-        "choices": ["Off 16:9", "4K 3:2", "4K 2.4:1", "5.7K 3:2", "5.7K 2.4:1", "6.9K 2.4:1"],
+        "choices": ["Off", "4K 3:2", "4K 2.4:1", "5.7K 3:2", "5.7K 2.4:1", "6.9K 2.4:1"],
         "unified_bitrates": {
             "57k_69k_100m_140m_rec_setting_mbps": 300.0,
             "57k_69k_50m_60m_rec_setting_mbps": 190.0,

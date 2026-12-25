@@ -1,0 +1,26 @@
+{
+  "schema": "project-a7cii-pilot-ap.pin.v1",
+  "license": "GPL-3.0-only",
+  "scope": "AP-only SD-card bootstrap for Sony ILCE-7CM2 (a7C II) Ver. 2.01; CP NAND patching strictly excluded",
+  "upstream_pilot": {
+    "repository": "https://github.com/Himpq/Pilot",
+    "commit": "368e58e4ee40cd9ccf9d71c1a62e155584a5391d",
+    "license": "GPL-3.0-only"
+  },
+  "community_a7c2_reference": {
+    "repository": "https://github.com/UzLung1435/Pilot-a7c2",
+    "commit": "92149058d4912440ec187bb00dd6d76e81c49965",
+    "license": "GPL-3.0-only",
+    "note": "Referenced for A7C II hardware cold-boot AP/SD findings only; CP NAND flashing changes intentionally excluded."
+  },
+  "target_firmware": {
+    "model": "Sony ILCE-7CM2 (a7C II)",
+    "firmware_version": "2.01",
+    "official_bodydata_sha256": "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
+    "appfw_path_in_nflasha15": "/lib/appFw.so",
+    "appfw_size_bytes": 99960744,
+    "appfw_stock_sha256": "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b",
+    "appfw_patched_ap_sha256": "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b",
+    "cp_patching_allowed": false
+  }
+}

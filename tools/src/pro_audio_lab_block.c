@@ -38,6 +38,18 @@ typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef void  (*aud_lvl_ipc_t)(const u8 *peak_reset, u32 out_words[10]);
+typedef u32   (*fsys_get_mount_drives_t)(void);
+typedef int   (*fsys_get_drive_letter_t)(const char *dev);
+typedef int   (*fsys_mkdir_t)(const char *path);
+typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
+typedef int   (*fsys_flush_t)(void *hdl);
+typedef int   (*fsys_close_t)(void *hdl);
+
+/* Ver. 2.01 eSOL PrFILE2 libInfraFsys.so Fsys_Open flags (verified appFw.so:0x02E318C8/0x030711C0) */
+#define AUD_FSYS_O_RDONLY  0x01u
+#define AUD_FSYS_O_WRCREAT 0x0Eu /* write | create | trunc */
 
 struct audio_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
@@ -138,7 +150,7 @@ struct audio_data {
     u32 meter_seqlock;      /* even = stable, odd = writer updating meter */
     u32 ltc_seq;            /* monotonic LTC file counter (1..9999) */
     u32 last_io_errno;
-    u32 pad_align0;
+    u32 cp_ipc_div;         /* Rate-limit CP audio IPC fallback to <= 10 Hz (0 contention!) */
 
     u64 scratch_ptr;        /* volatile pointer to lazy aud_scratch_t (0 when unmapped!) */
     u64 libobj_base;
@@ -155,6 +167,40 @@ _Static_assert(__builtin_offsetof(struct audio_data, mode)         == 0x24u, "dw
 _Static_assert(__builtin_offsetof(struct audio_data, ready_seq)    == 0x2cu, "dw[11] ready_seq");
 _Static_assert(__builtin_offsetof(struct audio_data, mmap_live)    == 0x48u, "dw[18] mmap_live");
 _Static_assert(sizeof(struct audio_data) <= 4096u, "audio_data must fit in 4 KB control page");
+
+/* Pure Ver. 2.01 fused REC status & eSOL PrFILE2 SD drive/path helpers (Host + Target shared!) */
+static inline u32 aud_fuse_rec_status3(u32 master, u32 procam, u32 slot1) {
+    if (master == 3u || procam == 3u || slot1 == 3u) return 3u;
+    if (master == 2u || procam == 2u || slot1 == 2u) return 2u;
+    if (master == 1u || procam == 1u || slot1 == 1u) return 1u;
+    if (master == 4u || procam == 4u || slot1 == 4u) return 4u;
+    return 0u;
+}
+
+static inline u32 aud_is_rec_active(u32 rst) {
+    return (rst == 1u || rst == 2u || rst == 3u) ? 1u : 0u;
+}
+
+static inline char aud_fsys_validate_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
+    char c = (char)(raw_letter & 0xFF);
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z') return '\0';
+    if (have_mask && ((mount_mask >> (u32)(c - 'A')) & 1u) == 0u) return '\0';
+    return c;
+}
+
+static inline u32 aud_fsys_build_path(char *dst, u32 cap, char drv, const char *sub, const char *leaf) {
+    u32 p = 0u;
+    if (cap < 4u || drv < 'A' || drv > 'Z') { if (cap > 0u) dst[0] = '\0'; return 0u; }
+    p = aud_app_ch(dst, p, cap, drv);
+    p = aud_app_ch(dst, p, cap, ':');
+    if (sub && sub[0] != '\0') p = aud_app_str(dst, p, cap, sub);
+    if (leaf && leaf[0] != '\0') {
+        if (p > 0u && dst[p - 1u] != '/') p = aud_app_ch(dst, p, cap, '/');
+        p = aud_app_str(dst, p, cap, leaf);
+    }
+    return p;
+}
 
 /* Lock-free Ver. 2.01 LiveView screen classifier & ScreenManager z-order resolver */
 static u32 aud_is_liveview_sid(u32 sid) {
@@ -243,8 +289,17 @@ static u32 read_sysmode(void) {
 }
 
 static u32 read_rec_status(void) {
-    if (!prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) return 0u;
-    return *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    u32 master = 0u, procam = 0u, slot1 = 0u;
+    if (prologue_ok(H.base, APPFW_REC_MASTER_FN, G_REC_MASTER, 5u)) {
+        master = *(const volatile u32 *)(H.base + APPFW_REC_MASTER_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) {
+        procam = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_SLOT1_FN, G_REC_SLOT1, 5u)) {
+        slot1 = *(const volatile u32 *)(H.base + APPFW_REC_SLOT1_OFF);
+    }
+    return aud_fuse_rec_status3(master, procam, slot1);
 }
 
 static u32 read_active_sid(void) {
@@ -278,8 +333,8 @@ static void request_appfw_redraw(void) {
     if (got_val != dsb_va) return;
     volatile u32 *dsb = (volatile u32 *)dsb_va;
     u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
-    while (cur > 0u && cur <= 3u) {
-        if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    while (cur > 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             d->wakeup_calls++;
             return;
         }
@@ -313,49 +368,79 @@ static void audio_emit_toast(const char *msg, u32 accent) {
     if (H.base >= 0x10000ULL) {
         (void)ux_post_toast(H.base, UX_SRC_AUDIO, UX_PRIO_ACTION, accent, AUDIO_TOAST_DUR_MS,
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
+        request_appfw_redraw();
     }
 }
 
-/* Safe non-blocking read-only ALSA PCM tap:
- *   - Opens /dev/snd/pcmC* strictly O_RDONLY | O_NONBLOCK (never O_RDWR, never HW_PARAMS ioctl!).
- *   - Never grabs exclusive codec ownership or stalls Sony's movie recording pipeline.
- *   - Falls back cleanly to fail-safe digital silence if device is busy or unavailable! */
+/* Real ILCE-7CM2 Ver. 2.01 has NO /dev/snd/pcm* ALSA capture nodes; skipping /dev/snd opens
+ * eliminates unnecessary syscalls & any risk of blocking Sony's audio HAL! */
 static u32 audio_read_pcm_nonblock(i16 *out_lr, u32 max_frames, long *pcm_fd_io) {
-    static const char p0[] = "/dev/snd/pcmC0D0c";
-    static const char p1[] = "/dev/snd/pcmC0D1c";
-    static const char p2[] = "/dev/snd/pcmC1D0c";
-    const char *devs[3] = { p0, p1, p2 };
-
-    if (*pcm_fd_io < 0) {
-        for (u32 i = 0u; i < 3u; ++i) {
-            /* O_RDONLY (0) | O_NONBLOCK (0x800) */
-            long fd = sc3(56 /* SYS_openat */, -100, (long)devs[i], 0x800);
-            if (fd >= 0) {
-                *pcm_fd_io = fd;
-                break;
-            }
-        }
-    }
-    if (*pcm_fd_io < 0) return 0u;
-
-    long want = (long)(max_frames * 4u);
-    long r = sc3(63 /* SYS_read */, *pcm_fd_io, (long)out_lr, want);
-    if (r >= 4L) {
-        return (u32)(r / 4L);
-    }
-    /* On fatal fd error (not -EAGAIN == -11), close fd cleanly so fallback stays silent */
-    if (r < 0 && r != -11L) {
-        (void)sc1(57, *pcm_fd_io);
-        *pcm_fd_io = -1;
-    }
+    (void)out_lr; (void)max_frames; (void)pcm_fd_io;
     return 0u;
 }
 
 static void audio_close_pcm_tap(long *pcm_fd_io) {
-    if (*pcm_fd_io >= 0) {
-        (void)sc1(57, *pcm_fd_io);
-        *pcm_fd_io = -1;
+    *pcm_fd_io = -1;
+}
+
+static int camera_runtime_ready(void) {
+    if (H.base < 0x10000ULL) return 0;
+    return (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) >= 0x10000ULL) ? 1 : 0;
+}
+
+static int dlsym_ready(void) {
+    if (H.base < 0x10000ULL) return 0;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0;
+    return (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+}
+
+/* Read live Ver. 2.01 audio levels (0..16 steps -> -48..0 dBFS, 100% read-only, 0 NVRAM, ZERO FREEZE!):
+ *   1. PRIMARY (ZERO CP IPC, LOCK-FREE RAM): Read Sony's live appFw RAM audio PRM getters
+ *      0x07E827F8/0x07E82818 (ch1/2 lvl) & 0x07E82878/0x07E82898 (ch1/2 pk) populated continuously
+ *      by Sony's own 0x030D35C8 monitor thread! Zero OSAL BB contention with Thermal Shield 0x92840747!
+ *   2. GENTLE <=10 Hz FALLBACK: Only if RAM meters are all zero AND rate-limiter allows (every 100 ms
+ *      max, NEVER at 45 Hz!), issue read-only CP Peak Detect IPC 0x034C7358 (peak_reset=0). */
+__attribute__((noinline))
+static int audio_read_cp_levels(volatile struct audio_data *d, u32 *out_ll, u32 *out_lr, u32 *out_pl, u32 *out_pr) {
+    *out_ll = 0u; *out_lr = 0u; *out_pl = 0u; *out_pr = 0u;
+    if (H.base < 0x10000ULL) return 0;
+
+    if (prologue_ok(H.base, APPFW_GETTER_AUD_CH1_LVL, G_AUD_CH1_LVL, 5u) &&
+        prologue_ok(H.base, APPFW_GETTER_AUD_CH2_LVL, G_AUD_CH2_LVL, 5u) &&
+        prologue_ok(H.base, APPFW_GETTER_AUD_CH1_PK,  G_AUD_CH1_PK,  5u) &&
+        prologue_ok(H.base, APPFW_GETTER_AUD_CH2_PK,  G_AUD_CH2_PK,  5u)) {
+        u32 ll = *(const volatile u32 *)(H.base + APPFW_AUD_CH1_LVL_OFF);
+        u32 lr = *(const volatile u32 *)(H.base + APPFW_AUD_CH2_LVL_OFF);
+        u32 pl = *(const volatile u32 *)(H.base + APPFW_AUD_CH1_PK_OFF);
+        u32 pr = *(const volatile u32 *)(H.base + APPFW_AUD_CH2_PK_OFF);
+        if (ll <= 16u && lr <= 16u && pl <= 16u && pr <= 16u && (ll | lr | pl | pr) != 0u) {
+            *out_ll = ll; *out_lr = lr; *out_pl = pl; *out_pr = pr;
+            d->cp_ipc_div = 0u;
+            return 1;
+        }
     }
+
+    /* Rate-limit fallback CP IPC 0x034C7358 to every 2nd 50 ms tick (<= 10 Hz max!) */
+    if (d->cp_ipc_div > 0u) {
+        d->cp_ipc_div--;
+        return 0;
+    }
+    d->cp_ipc_div = 1u;
+
+    if (camera_runtime_ready() && prologue_ok(H.base, APPFW_GET_AUDIO_LEVEL_IPC, G_AUD_LVL_IPC, 6u)) {
+        u8 peak_reset = 0u; /* strictly read-only: never clears Sony's native peak hold */
+        u32 out[10];
+        for (u32 i = 0u; i < 10u; ++i) out[i] = 0u;
+        APPFW_FN(aud_lvl_ipc_t, APPFW_GET_AUDIO_LEVEL_IPC)(&peak_reset, out);
+        if (out[0] == 0u && out[2] <= 16u && out[3] <= 16u && out[6] <= 16u && out[7] <= 16u) {
+            *out_ll = out[2];
+            *out_lr = out[3];
+            *out_pl = out[6];
+            *out_pr = out[7];
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int audio_write_all_fd(long fd, const void *buf, u32 len) {
@@ -370,12 +455,13 @@ static int audio_write_all_fd(long fd, const void *buf, u32 len) {
 }
 
 static const char *audio_find_dcim_root(void) {
-    static const char d0[] = "/mnt/sd/DCIM";
-    static const char d1[] = "/mnt/sd0/DCIM";
-    static const char d2[] = "/mnt/sd1/DCIM";
-    static const char d3[] = "/mnt/sd2/DCIM";
-    static const char d4[] = "/DCIM";
-    const char *roots[5] = { d0, d1, d2, d3, d4 };
+    static const char roots[5][16] = {
+        "/mnt/sd/DCIM",
+        "/mnt/sd0/DCIM",
+        "/mnt/sd1/DCIM",
+        "/mnt/sd2/DCIM",
+        "/DCIM",
+    };
     for (u32 i = 0u; i < 5u; ++i) {
         /* AArch64 Linux: O_RDONLY (0) | O_DIRECTORY (0x4000); 0x10000 is O_DIRECT on arm64! */
         long dfd = sc3(56 /* SYS_openat */, -100, (long)roots[i], 0x4000);
@@ -387,29 +473,123 @@ static const char *audio_find_dcim_root(void) {
     return 0;
 }
 
+/* Ver. 2.01 Sony eSOL PrFILE2 SD card filesystem API (`libInfraFsys.so`, linked by `appFw.so`!).
+ * ILCE-7CM2 does NOT mount SD in Linux VFS (/proc/mounts has 0 /mnt/sd entries). */
+struct audio_fsys_api {
+    fsys_get_drive_letter_t get_drive_letter;
+    fsys_get_mount_drives_t get_mount_drives;
+    fsys_mkdir_t            mkdir_fn;
+    fsys_open_t             open_fn;
+    fsys_write_t            write_fn;
+    fsys_flush_t            flush_fn;
+    fsys_close_t            close_fn;
+};
+
+__attribute__((noinline))
+static int audio_fsys_resolve(struct audio_fsys_api *api) {
+    static const char s_gdl[]   = "Fsys_GetDriveLetter";
+    static const char s_gmd[]   = "Fsys_GetMountDrives";
+    static const char s_mkdir[] = "Fsys_Mkdir";
+    static const char s_open[]  = "Fsys_Open";
+    static const char s_write[] = "Fsys_Write";
+    static const char s_flush[] = "Fsys_Flush";
+    static const char s_close[] = "Fsys_Close";
+    if (!dlsym_ready()) return 0;
+    dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    api->get_drive_letter = (fsys_get_drive_letter_t)dl(0, s_gdl);
+    api->get_mount_drives = (fsys_get_mount_drives_t)dl(0, s_gmd);
+    api->mkdir_fn         = (fsys_mkdir_t)dl(0, s_mkdir);
+    api->open_fn          = (fsys_open_t)dl(0, s_open);
+    api->write_fn         = (fsys_write_t)dl(0, s_write);
+    api->flush_fn         = (fsys_flush_t)dl(0, s_flush);
+    api->close_fn         = (fsys_close_t)dl(0, s_close);
+    return (api->get_drive_letter && api->mkdir_fn && api->open_fn && api->write_fn && api->close_fn) ? 1 : 0;
+}
+
+/* Strictly resolves ONLY removable SD slots (/dev/mmca, /dev/mmcb) -- NEVER touches /dev/nflasha* NAND! */
+static char audio_fsys_sd_drive(const struct audio_fsys_api *api) {
+    static const char s_mmca[] = "/dev/mmca";
+    static const char s_mmcb[] = "/dev/mmcb";
+    u32 mask = api->get_mount_drives ? api->get_mount_drives() : 0u;
+    int have_mask = api->get_mount_drives ? 1 : 0;
+    char d = aud_fsys_validate_sd_drive(api->get_drive_letter(s_mmca), mask, have_mask);
+    if (d != '\0') return d;
+    return aud_fsys_validate_sd_drive(api->get_drive_letter(s_mmcb), mask, have_mask);
+}
+
+static int audio_write_all_fsys(fsys_write_t wfn, void *hdl, const void *buf, u32 len) {
+    const u8 *p = (const u8 *)buf;
+    u32 off = 0u;
+    while (off < len) {
+        u32 chunk = len - off;
+        if (chunk > 32768u) chunk = 32768u;
+        int w = wfn(hdl, (const void *)(p + off), (int)chunk);
+        if (w <= 0) return 0;
+        off += (u32)w;
+    }
+    return 1;
+}
+
+static void audio_fsys_ensure_aud_dirs(const struct audio_fsys_api *api, char drv) {
+    char p[40];
+    (void)aud_fsys_build_path(p, (u32)sizeof(p), drv, "/DCIM", 0);
+    (void)api->mkdir_fn(p);
+    (void)aud_fsys_build_path(p, (u32)sizeof(p), drv, "/DCIM/106AUD", 0);
+    (void)api->mkdir_fn(p);
+}
+
 static int audio_export_cal_1khz_wav(volatile struct audio_data *d, aud_scratch_t *sc) {
-    const char *dcim = audio_find_dcim_root();
-    if (!dcim) { d->last_io_errno = 2u; return 0; }
-
-    char path[96];
-    u32 p = 0u;
-    p = aud_app_str(path, p, sizeof(path), dcim);
-    p = aud_app_str(path, p, sizeof(path), "/106AUD");
-    (void)sc3(34 /* SYS_mkdirat */, -100, (long)path, 0755);
-    p = aud_app_str(path, p, sizeof(path), "/CAL_1KHZ.WAV");
-
-    long fd = sc4(56 /* SYS_openat */, -100, (long)path, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
-    if (fd < 0) { d->last_io_errno = (u32)(-fd); return 0; }
+    if (aud_is_rec_active(read_rec_status())) { d->last_io_errno = 16u /* EBUSY */; return 0; }
 
     u32 total_frames = AUD_CAL_TOTAL_FRAMES;
     u32 data_bytes   = total_frames * 4u;
     u8 hdr44[44];
     aud_write_wav_header(hdr44, AUD_SAMPLE_RATE, 2u, data_bytes);
-    int ok = audio_write_all_fd(fd, hdr44, 44u);
 
-    u32 phase = 0u;
-    u32 rem = total_frames;
-    u32 chunk_frames = AUD_WAV_CHUNK_SAMPLES / 2u; /* stereo */
+    char path[96];
+    struct audio_fsys_api fs;
+    if (audio_fsys_resolve(&fs)) {
+        char drv = audio_fsys_sd_drive(&fs);
+        if (drv == '\0') { d->last_io_errno = 2u; return 0; }
+        audio_fsys_ensure_aud_dirs(&fs, drv);
+        (void)aud_fsys_build_path(path, (u32)sizeof(path), drv, "/DCIM/106AUD", "CAL_1KHZ.WAV");
+        void *hdl = 0;
+        int rc = fs.open_fn(path, &hdl, AUD_FSYS_O_WRCREAT);
+        if (rc != 0 || !hdl) { d->last_io_errno = (u32)(rc ? -rc : 5); return 0; }
+        int ok = audio_write_all_fsys(fs.write_fn, hdl, hdr44, 44u);
+        u32 phase = 0u, rem = total_frames;
+        u32 chunk_frames = AUD_WAV_CHUNK_SAMPLES / 2u;
+        while (ok && rem > 0u) {
+            if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) { ok = 0; break; }
+            u32 take = (rem > chunk_frames) ? chunk_frames : rem;
+            aud_cal_1khz_fill_stereo(sc->wav_out, take, &phase);
+            ok = audio_write_all_fsys(fs.write_fn, hdl, sc->wav_out, take * 4u);
+            rem -= take;
+        }
+        if (ok && fs.flush_fn) (void)fs.flush_fn(hdl);
+        (void)fs.close_fn(hdl);
+        if (ok) {
+            for (u32 i = 0u; i < sizeof(d->last_export_path); ++i) d->last_export_path[i] = path[i];
+            d->last_io_errno = 0u;
+        } else {
+            d->last_io_errno = 5u;
+        }
+        return ok;
+    }
+
+    /* POSIX fallback ONLY when libInfraFsys.so is absent (offline QEMU / synthetic harness) */
+    const char *dcim = audio_find_dcim_root();
+    if (!dcim) { d->last_io_errno = 2u; return 0; }
+    u32 p = 0u;
+    p = aud_app_str(path, p, sizeof(path), dcim);
+    p = aud_app_str(path, p, sizeof(path), "/106AUD");
+    (void)sc3(34 /* SYS_mkdirat */, -100, (long)path, 0755);
+    p = aud_app_str(path, p, sizeof(path), "/CAL_1KHZ.WAV");
+    long fd = sc4(56 /* SYS_openat */, -100, (long)path, 0x241, 0644);
+    if (fd < 0) { d->last_io_errno = (u32)(-fd); return 0; }
+    int ok = audio_write_all_fd(fd, hdr44, 44u);
+    u32 phase = 0u, rem = total_frames;
+    u32 chunk_frames = AUD_WAV_CHUNK_SAMPLES / 2u;
     while (ok && rem > 0u) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) { ok = 0; break; }
         u32 take = (rem > chunk_frames) ? chunk_frames : rem;
@@ -426,58 +606,118 @@ static int audio_export_cal_1khz_wav(volatile struct audio_data *d, aud_scratch_
     return ok;
 }
 
-static int audio_export_smpte_ltc_wav(volatile struct audio_data *d, aud_scratch_t *sc,
-                                      const aud_smpte_tc_t *start_tc_in, u32 seq) {
-    const char *dcim = audio_find_dcim_root();
-    if (!dcim) { d->last_io_errno = 2u; return 0; }
-
-    char dirp[96], wavp[96], jsonp[96], wname[20];
-    u32 dp = 0u;
-    dp = aud_app_str(dirp, dp, sizeof(dirp), dcim);
-    dp = aud_app_str(dirp, dp, sizeof(dirp), "/106AUD");
-    (void)sc3(34 /* SYS_mkdirat */, -100, (long)dirp, 0755);
-
-    u32 n = (seq == 0u) ? 1u : (seq % 10000u);
-    if (n == 0u) n = 1u;
+static void audio_fmt_ltc_names(u32 n, char wname[20], char jname[20]) {
     wname[0] = 'L'; wname[1] = 'T'; wname[2] = 'C'; wname[3] = '_';
     wname[4] = (char)('0' + ((n / 1000u) % 10u));
     wname[5] = (char)('0' + ((n / 100u)  % 10u));
     wname[6] = (char)('0' + ((n / 10u)   % 10u));
     wname[7] = (char)('0' + (n % 10u));
     wname[8] = '.'; wname[9] = 'W'; wname[10] = 'A'; wname[11] = 'V'; wname[12] = '\0';
+    for (u32 i = 0u; i < 8u; ++i) jname[i] = wname[i];
+    jname[8] = '.'; jname[9] = 'J'; jname[10] = 'S'; jname[11] = 'O'; jname[12] = 'N'; jname[13] = '\0';
+}
 
-    u32 wp = 0u;
-    wp = aud_app_str(wavp, wp, sizeof(wavp), dirp);
-    wp = aud_app_ch(wavp, wp, sizeof(wavp), '/');
-    wp = aud_app_str(wavp, wp, sizeof(wavp), wname);
+static int audio_export_smpte_ltc_wav(volatile struct audio_data *d, aud_scratch_t *sc,
+                                      const aud_smpte_tc_t *start_tc_in, u32 seq) {
+    if (aud_is_rec_active(read_rec_status())) { d->last_io_errno = 16u /* EBUSY */; return 0; }
 
-    u32 jp = 0u;
-    jp = aud_app_str(jsonp, jp, sizeof(jsonp), dirp);
-    jp = aud_app_ch(jsonp, jp, sizeof(jsonp), '/');
-    for (u32 i = 0u; i < 8u; ++i) jp = aud_app_ch(jsonp, jp, sizeof(jsonp), wname[i]);
-    jp = aud_app_str(jsonp, jp, sizeof(jsonp), ".JSON");
+    char dirp[96], wavp[96], jsonp[96], wname[20], jname[20];
+    u32 n = (seq == 0u) ? 1u : (seq % 10000u);
+    if (n == 0u) n = 1u;
 
     u32 nframes = aud_ltc_clip_frame_count(start_tc_in->fps_mode, AUD_LTC_DURATION_SEC);
-    /* Exact sample count for 10 s: 23.976->480480, 25->480000, 29.97->480480 */
     u32 total_samples = (start_tc_in->fps_mode == (u32)AUD_FPS_25)
                       ? (nframes * 1920u)
                       : (start_tc_in->fps_mode == (u32)AUD_FPS_2997)
                         ? ((nframes * 8008u) / 5u)
                         : (nframes * 2002u);
-
-    long fd = sc4(56, -100, (long)wavp, 0x241, 0644);
-    if (fd < 0) { d->last_io_errno = (u32)(-fd); return 0; }
-
     u8 hdr44[44];
     aud_write_wav_header(hdr44, AUD_SAMPLE_RATE, 1u, total_samples * 2u);
-    int ok = audio_write_all_fd(fd, hdr44, 44u);
 
+    struct audio_fsys_api fs;
+    if (audio_fsys_resolve(&fs)) {
+        char drv = audio_fsys_sd_drive(&fs);
+        if (drv == '\0') { d->last_io_errno = 2u; return 0; }
+        audio_fsys_ensure_aud_dirs(&fs, drv);
+        /* Probe up to 32 existing LTC_NNNN.WAV slots so reboots never overwrite prior takes! */
+        for (u32 probe = 0u; probe < 32u; ++probe) {
+            audio_fmt_ltc_names(n, wname, jname);
+            (void)aud_fsys_build_path(wavp, (u32)sizeof(wavp), drv, "/DCIM/106AUD", wname);
+            void *ph = 0;
+            if (fs.open_fn(wavp, &ph, AUD_FSYS_O_RDONLY) == 0 && ph) {
+                (void)fs.close_fn(ph);
+                n = (n >= 9999u) ? 1u : (n + 1u);
+            } else {
+                break;
+            }
+        }
+        audio_fmt_ltc_names(n, wname, jname);
+        (void)aud_fsys_build_path(wavp,  (u32)sizeof(wavp),  drv, "/DCIM/106AUD", wname);
+        (void)aud_fsys_build_path(jsonp, (u32)sizeof(jsonp), drv, "/DCIM/106AUD", jname);
+
+        void *hdl = 0;
+        int rc = fs.open_fn(wavp, &hdl, AUD_FSYS_O_WRCREAT);
+        if (rc != 0 || !hdl) { d->last_io_errno = (u32)(rc ? -rc : 5); return 0; }
+        int ok = audio_write_all_fsys(fs.write_fn, hdl, hdr44, 44u);
+        aud_smpte_tc_t cur = *start_tc_in;
+        aud_smpte_tc_t last_tc = cur;
+        aud_ltc_mod_t mod;
+        aud_ltc_mod_init(&mod, cur.fps_mode);
+        au_u8 bits80[80];
+        u32 written_samples = 0u;
+        for (u32 fi = 0u; ok && fi < nframes; ++fi) {
+            if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) { ok = 0; break; }
+            last_tc = cur;
+            aud_ltc_pack_frame_80(&cur, bits80);
+            u32 ns = aud_ltc_modulate_frame(&mod, bits80, sc->wav_out, AUD_WAV_CHUNK_SAMPLES);
+            ok = audio_write_all_fsys(fs.write_fn, hdl, sc->wav_out, ns * 2u);
+            written_samples += ns;
+            aud_smpte_tc_increment(&cur);
+        }
+        if (ok && fs.flush_fn) (void)fs.flush_fn(hdl);
+        (void)fs.close_fn(hdl);
+        if (!ok) { d->last_io_errno = 5u; return 0; }
+
+        u32 jlen = aud_format_ltc_json(sc->json_buf, sizeof(sc->json_buf), wname,
+                                       start_tc_in, &last_tc, nframes, written_samples);
+        if (jlen > 0u) {
+            void *jhdl = 0;
+            if (fs.open_fn(jsonp, &jhdl, AUD_FSYS_O_WRCREAT) == 0 && jhdl) {
+                (void)audio_write_all_fsys(fs.write_fn, jhdl, sc->json_buf, jlen);
+                if (fs.flush_fn) (void)fs.flush_fn(jhdl);
+                (void)fs.close_fn(jhdl);
+            }
+        }
+        d->ltc_seq = n;
+        for (u32 i = 0u; i < sizeof(d->last_export_path); ++i) d->last_export_path[i] = wavp[i];
+        d->last_io_errno = 0u;
+        return 1;
+    }
+
+    /* POSIX fallback ONLY when libInfraFsys.so is absent (offline QEMU / synthetic harness) */
+    const char *dcim = audio_find_dcim_root();
+    if (!dcim) { d->last_io_errno = 2u; return 0; }
+    u32 dp = 0u;
+    dp = aud_app_str(dirp, dp, sizeof(dirp), dcim);
+    dp = aud_app_str(dirp, dp, sizeof(dirp), "/106AUD");
+    (void)sc3(34 /* SYS_mkdirat */, -100, (long)dirp, 0755);
+    audio_fmt_ltc_names(n, wname, jname);
+    u32 wp = 0u;
+    wp = aud_app_str(wavp, wp, sizeof(wavp), dirp);
+    wp = aud_app_ch(wavp, wp, sizeof(wavp), '/');
+    wp = aud_app_str(wavp, wp, sizeof(wavp), wname);
+    u32 jp = 0u;
+    jp = aud_app_str(jsonp, jp, sizeof(jsonp), dirp);
+    jp = aud_app_ch(jsonp, jp, sizeof(jsonp), '/');
+    jp = aud_app_str(jsonp, jp, sizeof(jsonp), jname);
+    long fd = sc4(56, -100, (long)wavp, 0x241, 0644);
+    if (fd < 0) { d->last_io_errno = (u32)(-fd); return 0; }
+    int ok = audio_write_all_fd(fd, hdr44, 44u);
     aud_smpte_tc_t cur = *start_tc_in;
     aud_smpte_tc_t last_tc = cur;
     aud_ltc_mod_t mod;
     aud_ltc_mod_init(&mod, cur.fps_mode);
     au_u8 bits80[80];
-
     u32 written_samples = 0u;
     for (u32 fi = 0u; ok && fi < nframes; ++fi) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) { ok = 0; break; }
@@ -491,8 +731,6 @@ static int audio_export_smpte_ltc_wav(volatile struct audio_data *d, aud_scratch
     if (ok) (void)sc1(82, fd);
     (void)sc1(57, fd);
     if (!ok) return 0;
-
-    /* Write detached privacy-redacted LTC_NNNN.JSON sync sidecar (0 PII, 0 M4ROOT!) */
     u32 jlen = aud_format_ltc_json(sc->json_buf, sizeof(sc->json_buf), wname,
                                    start_tc_in, &last_tc, nframes, written_samples);
     if (jlen > 0u) {
@@ -503,7 +741,6 @@ static int audio_export_smpte_ltc_wav(volatile struct audio_data *d, aud_scratch
             (void)sc1(57, jfd);
         }
     }
-
     for (u32 i = 0u; i < sizeof(d->last_export_path); ++i) d->last_export_path[i] = wavp[i];
     d->last_io_errno = 0u;
     return 1;
@@ -518,7 +755,7 @@ static int spawn_audio_worker(void) {
     static const char s_adest[] = "pthread_attr_destroy";
     static const char s_pcr[]   = "pthread_create";
     static const char s_pdet[]  = "pthread_detach";
-    if (H.base < 0x10000ULL || H.e_worker == 0u) return 0;
+    if (H.base < 0x10000ULL || H.e_worker == 0u || !dlsym_ready()) return 0;
     dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
     pt_create_t p_cr = (pt_create_t)dl(0, s_pcr);
     if (!p_cr) return 0;
@@ -552,7 +789,7 @@ static u32 label_make(void) {
     static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
     static const char s_pm[]   __attribute__((aligned(8))) = "/proc/self/mem";
     volatile struct audio_data *d = DATA();
-    if (H.base < 0x10000ULL) return 2u;
+    if (H.base < 0x10000ULL || !dlsym_ready()) return 2u;
     u64 a  = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
     u64 lb = a - LIBOBJ_INST;
     if (!a || (lb & 0xFFFULL)) return 2u;
@@ -609,6 +846,7 @@ extern void audio_host_request_redraw(void);
 extern aud_scratch_t *audio_host_scratch_alloc(void);
 extern void audio_host_scratch_free(aud_scratch_t *sc);
 extern u32  audio_host_read_pcm(i16 *out_lr, u32 max_frames);
+extern int  audio_host_read_cp_levels(u32 *out_ll, u32 *out_lr, u32 *out_pl, u32 *out_pr);
 extern int  audio_host_export_cal_wav(aud_scratch_t *sc);
 extern int  audio_host_export_ltc_wav(aud_scratch_t *sc, const aud_smpte_tc_t *start_tc, u32 seq);
 extern int  audio_host_spawn_worker(void);
@@ -625,6 +863,7 @@ static int  spawn_audio_worker(void) { return audio_host_spawn_worker(); }
 static u32  label_make(void)         { return audio_host_label_make(); }
 static u32  audio_read_pcm_nonblock(i16 *out_lr, u32 max_f, long *fdp) { (void)fdp; return audio_host_read_pcm(out_lr, max_f); }
 static void audio_close_pcm_tap(long *fdp) { *fdp = -1; }
+static int  audio_read_cp_levels(volatile struct audio_data *d, u32 *ll, u32 *lr, u32 *pl, u32 *pr) { (void)d; return audio_host_read_cp_levels(ll, lr, pl, pr); }
 static int  audio_export_cal_1khz_wav(volatile struct audio_data *d, aud_scratch_t *sc) { (void)d; return audio_host_export_cal_wav(sc); }
 static int  audio_export_smpte_ltc_wav(volatile struct audio_data *d, aud_scratch_t *sc, const aud_smpte_tc_t *tc, u32 seq) {
     (void)d; return audio_host_export_ltc_wav(sc, tc, seq);
@@ -658,10 +897,10 @@ static void ensure_labels(void) {
 }
 
 static void ensure_worker_started(volatile struct audio_data *d) {
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u) return;
     u32 exp = AUDIO_WORKER_STOPPED;
     if (__atomic_compare_exchange_n(&d->worker_state, &exp, AUDIO_WORKER_STARTING, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                                    __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
         if (spawn_audio_worker()) {
             d->worker_spawns++;
         } else {
@@ -707,6 +946,10 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
         if (audio_export_cal_1khz_wav(d, sc)) {
             d->wav_exports++;
             queue_menusafe_toast(d, "1KHZ -20DB TONE SAVED", UX_ACCENT_TEAL);
+        } else if (d->last_io_errno == 16u) {
+            queue_menusafe_toast(d, "STOP REC BEFORE SD EXPORT", UX_ACCENT_WARN);
+        } else if (d->last_io_errno == 2u) {
+            queue_menusafe_toast(d, "AUDIO * INSERT SD CARD", UX_ACCENT_WARN);
         } else {
             queue_menusafe_toast(d, "AUDIO SD WRITE FAIL", UX_ACCENT_WARN);
         }
@@ -719,9 +962,13 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
         u32 next_ltc = d->ltc_seq + 1u;
         if (next_ltc > 9999u) next_ltc = 1u;
         if (audio_export_smpte_ltc_wav(d, sc, &tc, next_ltc)) {
-            d->ltc_seq = next_ltc;
+            if (d->ltc_seq < next_ltc) d->ltc_seq = next_ltc;
             d->ltc_exports++;
             queue_menusafe_toast(d, "SMPTE LTC WAV + JSON SAVED", UX_ACCENT_TEAL);
+        } else if (d->last_io_errno == 16u) {
+            queue_menusafe_toast(d, "STOP REC BEFORE SD EXPORT", UX_ACCENT_WARN);
+        } else if (d->last_io_errno == 2u) {
+            queue_menusafe_toast(d, "LTC * INSERT SD CARD", UX_ACCENT_WARN);
         } else {
             queue_menusafe_toast(d, "LTC SD WRITE FAIL", UX_ACCENT_WARN);
         }
@@ -752,23 +999,32 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
         audio_emit_toast(tmsg, d->pending_accent);
     }
 
-    /* One-shot export modes (4 & 5) leave 0 px OSD clutter once toast is delivered */
+    /* One-shot export modes (4 & 5) leave 0 px OSD clutter & idle gently at 200 ms once toast is delivered */
     if (mode == (u32)AUD_MODE_CAL_TONE || mode == (u32)AUD_MODE_SMPTE_LTC) {
         __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
-        sleep_ms(60u);
+        sleep_ms(200u);
         return 1;
     }
 
     /* Modes 1..3: Real-time Pro VU / Stereo Phase / Live Audio Scope
-     * Never contend during recording start/stop transitions! */
+     * Ver. 2.01 fused rec_status: 0=STANDBY, 1=START_PROC, 2=REC/DELAY, 3=RECORDING, 4=STOP_PROC.
+     * Actively meters in STANDBY (0) & RECORDING (2/3); pauses only during start/stop transitions (1/4)! */
     u32 rst = read_rec_status();
     u32 got = 0u;
-    if (rst != 1u && rst != 3u && rst != 4u) {
+    u32 cp_ll = 0u, cp_lr = 0u, cp_pl = 0u, cp_pr = 0u;
+    int cp_ok = 0;
+    if (rst != 1u && rst != 4u) {
         got = audio_read_pcm_nonblock(sc->pcm_in, AUD_PCM_BLOCK_FRAMES, pcm_fd);
+        if (got == 0u) {
+            cp_ok = audio_read_cp_levels(d, &cp_ll, &cp_lr, &cp_pl, &cp_pr);
+        }
     }
     if (got > 0u) {
         d->alsa_reads++;
         aud_meter_process_s16_stereo(local_m, &sc->scope, sc->pcm_in, got, AUD_SRC_ALSA_PCM);
+    } else if (cp_ok) {
+        d->alsa_reads++;
+        aud_meter_process_cp_levels(local_m, &sc->scope, cp_ll, cp_lr, cp_pl, cp_pr, AUD_SRC_CP_PEAK);
     } else {
         d->alsa_fallbacks++;
         aud_meter_process_s16_stereo(local_m, &sc->scope, 0, 0u, AUD_SRC_SILENCE);
@@ -783,7 +1039,7 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
     if (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE)) {
         request_appfw_redraw();
     }
-    sleep_ms(22u);
+    sleep_ms(50u); /* 20 Hz smooth VU/Scope, 0 CP OSAL IPC starvation! */
     return 1;
 }
 
@@ -802,39 +1058,54 @@ void *audio_worker_main(void *arg) {
     }
 #endif
 
-    aud_scratch_t *sc = alloc_scratch_anon(d);
-    if (!sc) {
-        d->err = 8u;
-        d->worker_exits++;
-        __atomic_store_n(&d->worker_state, AUDIO_WORKER_STOPPED, __ATOMIC_RELEASE);
-        return (void *)0;
+    for (;;) {
+        aud_scratch_t *sc = alloc_scratch_anon(d);
+        if (!sc) {
+            d->err = 8u;
+            d->worker_exits++;
+            __atomic_store_n(&d->worker_state, AUDIO_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+            return (void *)0;
+        }
+
+        aud_meter_state_t local_m;
+        aud_meter_init(&local_m);
+        aud_scope_init(&sc->scope);
+        publish_meter_seqlock(d, &local_m);
+        __atomic_store_n(&d->scratch_ptr, (u64)sc, __ATOMIC_RELEASE);
+
+        long pcm_fd = -1;
+        while (audio_worker_step(sc, &local_m, &pcm_fd)) {
+            /* runs until mode == OFF or shutdown == 1 */
+        }
+        audio_close_pcm_tap(&pcm_fd);
+
+        /* Dekker-safe teardown: revoke ready_seq & scratch_ptr BEFORE UI drain & munmap! */
+        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->scratch_ptr, 0ULL, __ATOMIC_SEQ_CST);
+        d->meter.valid = 0u;
+        for (u32 wait = 0u; wait < 50u; ++wait) {
+            if (__atomic_load_n(&d->ui_reading, __ATOMIC_SEQ_CST) == 0u) break;
+            sleep_ms(1u);
+        }
+
+        free_scratch_anon(d, sc);
+        request_appfw_redraw();
+
+        /* Dekker exit check: publish STOPPED then re-check mode so rapid Off->On never orphans mode! */
+        __atomic_store_n(&d->worker_state, AUDIO_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+        u32 m_chk = __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
+            m_chk != (u32)AUD_MODE_OFF && m_chk < (u32)AUD_MODE_COUNT) {
+            u32 exp = AUDIO_WORKER_STOPPED;
+            if (__atomic_compare_exchange_n(&d->worker_state, &exp, AUDIO_WORKER_RUNNING, 0,
+                                            __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
+                continue;
+            }
+        }
+        break;
     }
 
-    aud_meter_state_t local_m;
-    aud_meter_init(&local_m);
-    aud_scope_init(&sc->scope);
-    publish_meter_seqlock(d, &local_m);
-    __atomic_store_n(&d->scratch_ptr, (u64)sc, __ATOMIC_RELEASE);
-
-    long pcm_fd = -1;
-    while (audio_worker_step(sc, &local_m, &pcm_fd)) {
-        /* runs until mode == OFF or shutdown == 1 */
-    }
-    audio_close_pcm_tap(&pcm_fd);
-
-    /* Dekker-safe teardown: revoke ready_seq & scratch_ptr BEFORE UI drain & munmap! */
-    __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&d->scratch_ptr, 0ULL, __ATOMIC_SEQ_CST);
-    d->meter.valid = 0u;
-    for (u32 wait = 0u; wait < 50u; ++wait) {
-        if (__atomic_load_n(&d->ui_reading, __ATOMIC_SEQ_CST) == 0u) break;
-        sleep_ms(1u);
-    }
-
-    free_scratch_anon(d, sc);
-    request_appfw_redraw();
     d->worker_exits++;
-    __atomic_store_n(&d->worker_state, AUDIO_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
 }
 
@@ -969,7 +1240,7 @@ u32 audio_commit(u32 alias) {
 
     d->last = idx;
     __atomic_store_n(&d->clip_clear_req, 1u, __ATOMIC_RELEASE);
-    __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
 
     if (idx == (u32)AUD_MODE_OFF) {
         __atomic_store_n(&d->cal_req, 0u, __ATOMIC_RELEASE);

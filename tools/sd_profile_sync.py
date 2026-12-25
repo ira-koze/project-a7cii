@@ -94,6 +94,7 @@ ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
     "lcd_d65_cal": "--no-lcd-cal",
     "precap_timeshift": "--no-precap-timeshift",
     "evf_auto_debounce": "--no-evf-debounce",
+    "proxy_autogate": "--no-proxy-autogate",
     "cinema_textures": "--no-cinema-textures",
     "astro_macro_lab": "--no-astro-macro",
     "film_fx_live": "--no-film-fx-live",

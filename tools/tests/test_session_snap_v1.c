@@ -341,7 +341,7 @@ int snap_host_read_slate(struct snap_slate_meta *out) {
         out->take     = (g_slate_take >= 1u && g_slate_take <= SNAP_SLATE_MAX_TAKE) ? g_slate_take : 1u;
         out->auto_log = g_slate_auto_log ? 1u : 0u;
     } else {
-        out->roll = 1u; out->scene = 1u; out->take = 1u; out->auto_log = 1u;
+        out->roll = 1u; out->scene = 1u; out->take = 1u; out->auto_log = 0u;
     }
     out->present = 1u;
     return 1;
@@ -545,6 +545,14 @@ static void test_crc32_and_abi(void) {
     CHECK(snap_peer_row_safe(SNAP_PEER_COMP_GRID, 22u)== 1);
     CHECK(snap_peer_row_safe(SNAP_PEER_GUIDE_MATTE, 5u)== 1);
     CHECK(snap_peer_row_safe(SNAP_PEER_CINEMA_HUD, 4u)== 1);
+
+    /* Uninitialized Digital Slate fallback must align with Digital Slate's Off default (auto_log == 0) */
+    g_slate_loaded = 1;
+    g_slate_inited = 0u;
+    struct snap_slate_meta uninit_sl;
+    CHECK(snap_host_read_slate(&uninit_sl) == 1);
+    CHECK(uninit_sl.present == 1u && uninit_sl.roll == 1u && uninit_sl.scene == 1u &&
+          uninit_sl.take == 1u && uninit_sl.auto_log == 0u);
 }
 
 static void test_battery_swap_full_cycle(void) {

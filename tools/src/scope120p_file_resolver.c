@@ -5,14 +5,16 @@
  * Strict invariants:
  *   - 0 B .data / .bss / .rodata / .got, 0 ADRP/ADR instructions
  *   - Triggers ONLY for stock FREE XAVC S HD main stream (comb in {3, 10} or comb==1 non-proxy)
- *     at fr == 10 (100p PAL) or fr == 11 (119.88p NTSC) with sq_mode == 0 and is_sub == 0!
+ *     at fr == 8 (100p PAL) or fr == 9 (119.88p NTSC) with sq_mode == 0 and is_sub == 0!
  *   - S&Q (sq_mode != 0), sub/proxy stream (is_sub != 0 or proxy br_enum), 4K, and 24p/25p/30p/50p/60p stay 100% stock!
  *   - elst is NEVER modified (native Imola2 in-camera playback preserved!).
  */
 #include <stdint.h>
 
 static inline int s120_fr_ok(uint32_t fr) {
-    return (fr == 10u) || (fr == 11u); /* 10 = 100p (PAL), 11 = 119.88p (NTSC) */
+    /* Verified from libmpr.so:0x2d5d78 (mdhd timescale table):
+     * 8 = 100.000p (PAL), 9 = 119.880p (NTSC); 10/11 are 200p/239.76p! */
+    return (fr == 8u) || (fr == 9u);
 }
 
 static inline int s120_is_proxy_br(uint32_t br_enum) {

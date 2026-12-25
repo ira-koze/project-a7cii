@@ -293,7 +293,7 @@ int guest_sen_ccache(int dir, uint64_t addr, uint32_t size) {
 }
 
 uint32_t guest_sen_dma_transfer(uint32_t dir, uint64_t src, uint64_t dst, uint32_t size) {
-    if (size == 0 || (size & 63U) != 0 || size > 4096U) return 1U;
+    if (size == 0 || (size & 63U) != 0 || size > 65536U) return 1U;
     if (dir == 0U) {
         /* CP (src) -> Main DRAM bounce buffer (dst in /dev/mem) */
         if ((src & 63ULL) != 0 || src < CP_LO || src + size > CP_HI) return 2U;
@@ -305,20 +305,46 @@ uint32_t guest_sen_dma_transfer(uint32_t dir, uint64_t src, uint64_t dst, uint32
         /* Main DRAM bounce buffer (src in /dev/mem) -> CP (dst) */
         if ((dst & 63ULL) != 0 || dst < CP_LO || dst + size > CP_HI) return 4U;
         uint8_t tmp[4096];
-        ssize_t r = pread(g_devmem_fd, tmp, size, (off_t)src);
-        if (r != (ssize_t)size) return 5U;
-        memcpy(g_cp_ram + (dst - CP_LO), tmp, size);
+        uint32_t off = 0U;
+        while (off < size) {
+            uint32_t chunk = (size - off > sizeof(tmp)) ? (uint32_t)sizeof(tmp) : (size - off);
+            ssize_t r = pread(g_devmem_fd, tmp, chunk, (off_t)(src + off));
+            if (r != (ssize_t)chunk) return 5U;
+            memcpy(g_cp_ram + (dst - CP_LO) + off, tmp, chunk);
+            off += chunk;
+        }
         g_dma_write_calls++;
         return 0U;
     }
     return 6U;
 }
 
+static volatile size_t g_mktext_last_len = 0U;
+
 int guest_hal_mktext(void *table, const char *text, uint64_t *rec_ptr) {
     (void)table;
+    uintptr_t text_addr = (uintptr_t)text;
+    if (text_addr < 0x10000ULL) {
+        fprintf(stderr,
+                "FATAL: guest_hal_mktext (0x12459C) rejected unrelocated/low text pointer 0x%lx (< 0x10000)!\n",
+                (unsigned long)text_addr);
+        fflush(stderr);
+        exit(3);
+    }
+    /* Dereference text via strlen() exactly like real libObj.so mktext (0x12459C)
+     * so any unrelocated offset (e.g. 0x1f32) or unmapped pointer fails smoke immediately! */
+    size_t slen = strlen(text);
+    g_mktext_last_len = slen;
+    if (slen > 256U) {
+        fprintf(stderr,
+                "FATAL: guest_hal_mktext (0x12459C) rejected absurd text length=%zu (ptr=0x%lx)!\n",
+                slen, (unsigned long)text_addr);
+        fflush(stderr);
+        exit(3);
+    }
     uint32_t id = 0x01000000U | (++g_mktext_seq & 0x00ffffffU);
     if (rec_ptr) {
-        rec_ptr[0] = (uint64_t)(uintptr_t)text;
+        rec_ptr[0] = (uint64_t)text_addr;
         rec_ptr[1] = id;
     }
     return (int)id;
@@ -935,7 +961,7 @@ struct plan_step {
     char path[384];
 };
 
-#define MAX_STEPS 160
+#define MAX_STEPS 320
 static struct plan_step g_steps[MAX_STEPS];
 static uint32_t g_nsteps = 0;
 
@@ -1043,6 +1069,8 @@ int main(int argc, char **argv) {
     int all_ok = 1;
     uint32_t wake_heal_tested = 0U;
     uint32_t wake_heal_ok = 0U;
+    uint32_t pixel_shift_tested = 0U;
+    uint32_t pixel_shift_ok = 0U;
     static char res_txt[262144];
     char vline[512];
 
@@ -1157,9 +1185,11 @@ int main(int argc, char **argv) {
                 else all_ok = 0;
                 continue;
             }
-            /* Wave 21.3: pixel_shift_c2_v1 (MID 0x130, MAGIC 'SHFT' = 0x54464853) — native Sony get/set/commit delegate
-             * with fail-closed Zero-NVRAM Backup map (0x8838b08/0x8854a40) & 4x RB-tree (0x88d9260/298/2d8/338) neutralizer! */
+            /* Wave 21.3 / Wave 32.3: pixel_shift_c2_v1 (MID 0x130, MAGIC 'SHFT' = 0x54464853) — native Sony delegate
+             * with Suspend-to-RAM-safe 0x02e90554 -> 0x01655bc0 RX enqueue-guard cave, READ-ONLY Backup map check
+             * (0x8838b08/0x8854a40 len MUST stay 1!), and 4x RB-tree (0x88d9260/298/2d8/338) neutralizer! */
             if (wh_magic == 0x54464853U && didx == 0x130U) {
+                pixel_shift_tested++;
                 uint64_t ps_base = *(const uint64_t *)(uintptr_t)(wh_hdr_va + 0x08ULL);
                 uint64_t ps_data = *(const uint64_t *)(uintptr_t)(wh_hdr_va + 0x10ULL);
                 int ps_ok = (ps_base == APPFW_BASE && is_outside_appfw(ps_data));
@@ -1191,9 +1221,19 @@ int main(int argc, char **argv) {
                     volatile uint32_t *ps_dw = (volatile uint32_t *)(uintptr_t)ps_data;
                     uint32_t cr = fn_ps_cond();
                     if (cr != 1U || ps_dw[4] != 1U || ps_dw[5] != 0U || ps_dw[6] != 10U || ps_dw[7] != 20U) ps_ok = 0;
+                    /* Wave 32.3 Suspend-to-RAM invariant: ALL 12/12 Backup hash-map nodes MUST keep stock len == 1! */
                     for (int m = 0; m < 2; m++) {
-                        if (ps_mn[m][0].len != 1U) ps_ok = 0; /* bystander 0x5da MUST stay 1 */
-                        for (int k = 1; k < 6; k++) if (ps_mn[m][k].len != 0U) ps_ok = 0;
+                        for (int k = 0; k < 6; k++) if (ps_mn[m][k].len != 1U) ps_ok = 0;
+                    }
+                    /* Exercise live AArch64 RX enqueue-guard cave (0x02e90554 -> 0x01655bc0): must drop all 5 PS SIDs cleanly! */
+                    uint32_t enq_br = *(const uint32_t *)(uintptr_t)(APPFW_BASE + 0x02e90554ULL);
+                    if ((enq_br & 0xfc000000U) != 0x14000000U) {
+                        ps_ok = 0;
+                    } else {
+                        void (*fn_enq)(uint32_t, uint64_t) = (void (*)(uint32_t, uint64_t))(uintptr_t)(APPFW_BASE + 0x02e90554ULL);
+                        for (int k = 1; k < 6; k++) {
+                            fn_enq(ps_sids[k], 0ULL);
+                        }
                     }
                     for (int t = 0; t < 4; t++) {
                         if (ps_tn[t][0].val != 1U || ps_tn[t][0].act != 1U) ps_ok = 0;
@@ -1216,7 +1256,8 @@ int main(int argc, char **argv) {
                 }
                 for (int m = 0; m < 2; m++) *(uint64_t *)(uintptr_t)(APPFW_BASE + map_offs[m] + 0x10ULL) = 0ULL;
                 for (int t = 0; t < 4; t++) *(uint64_t *)(uintptr_t)(APPFW_BASE + tree_offs[t] + 0x10ULL) = 0ULL;
-                if (!ps_ok) all_ok = 0;
+                if (ps_ok) pixel_shift_ok++;
+                else all_ok = 0;
                 continue;
             }
         }
@@ -1303,6 +1344,102 @@ int main(int argc, char **argv) {
             *(uint32_t *)(uintptr_t)(APPFW_BASE + APPFW_SYSMODE_VAR) = active_sm;
         }
 
+        /* Wave 33.0: ddx_badpixel_c2_v1 (didx=0x2a3) reads live CP defect DB0/DB1 via PCIe DMA;
+         * static unbooted cpapp-b.bin has BSS=0 at 0x01871A08 (so DDX fails closed!). Seed a
+         * minimal realistic Ver. 2.01 DB0/DB1 fixture inside g_cp_ram for live AArch64 DMA+projection
+         * verification, then restore exact stock g_cp_ram bytes right after returning to Off! */
+        uint8_t *ddx_bak_db0 = NULL, *ddx_bak_db1 = NULL, *ddx_bak_p0 = NULL, *ddx_bak_p1 = NULL;
+        uint32_t ddx_bak_valid = 0U;
+        uint8_t  ddx_bak_dis = 0U;
+        uint16_t ddx_bak_gen = 0U;
+        if (leaf_ok && didx == 0x2a3U) {
+            const uint32_t db_sz = 0x20F0U;
+            const uint32_t p_sz  = 0x2000U;
+            const uint32_t p0_va = 0x02000000U;
+            const uint32_t p1_va = 0x01F59A30U;
+            ddx_bak_db0 = (uint8_t *)malloc(db_sz);
+            ddx_bak_db1 = (uint8_t *)malloc(db_sz);
+            ddx_bak_p0  = (uint8_t *)malloc(p_sz);
+            ddx_bak_p1  = (uint8_t *)malloc(p_sz);
+            if (ddx_bak_db0 && ddx_bak_db1 && ddx_bak_p0 && ddx_bak_p1) {
+                memcpy(&ddx_bak_valid, g_cp_ram + (0x01871A08U - CP_LO), 4U);
+                ddx_bak_dis = g_cp_ram[0x01B04715U - CP_LO];
+                memcpy(&ddx_bak_gen,   g_cp_ram + (0x01AA9F8EU - CP_LO), 2U);
+                memcpy(ddx_bak_db0,    g_cp_ram + (0x01871D28U - CP_LO), db_sz);
+                memcpy(ddx_bak_db1,    g_cp_ram + (0x01873E18U - CP_LO), db_sz);
+                memcpy(ddx_bak_p0,     g_cp_ram + (p0_va - CP_LO), p_sz);
+                memcpy(ddx_bak_p1,     g_cp_ram + (p1_va - CP_LO), p_sz);
+
+                uint8_t *db0 = g_cp_ram + (0x01871D28U - CP_LO);
+                uint8_t *db1 = g_cp_ram + (0x01873E18U - CP_LO);
+                uint8_t *p0  = g_cp_ram + (p0_va - CP_LO);
+                uint8_t *p1  = g_cp_ram + (p1_va - CP_LO);
+                memset(db0, 0, db_sz);
+                memset(db1, 0, db_sz);
+                memset(p0,  0, p_sz);
+                memset(p1,  0, p_sz);
+
+                /* DB0 (Factory): 3 entries (0=master 0x8000, 1=pipe L, 2=pipe R), 5 keys */
+                *(uint32_t *)(db0 + 0x0000U) = 0x00D00000U; /* vtable */
+                *(uint32_t *)(db0 + 0x0004U) = 0x00020000U; /* pool_cap_bytes */
+                *(uint32_t *)(db0 + 0x0008U) = p0_va;       /* pool_base_va */
+                *(uint32_t *)(db0 + 0x0010U) = 3U;          /* num_entries */
+                *(uint32_t *)(db0 + 0x0014U) = 5U;          /* num_keys */
+                /* keys @ +0x0018 (8 B each: u32 drive_mode, u8 flags, u8 pad, u16 entry_idx) */
+                const uint32_t k_dm[5]  = { 0x8000U, 0x08C0U, 0x08C0U, 0x0821U, 0x0821U };
+                const uint8_t  k_flg[5] = { 0x00U,   0x01U,   0x02U,   0x01U,   0x02U   };
+                const uint16_t k_idx[5] = { 0U,      1U,      2U,      1U,      2U      };
+                for (uint32_t k = 0; k < 5U; k++) {
+                    uint8_t *ke = db0 + 0x0018U + k * 8U;
+                    *(uint32_t *)(ke + 0U) = k_dm[k];
+                    *(uint8_t  *)(ke + 4U) = k_flg[k];
+                    *(uint16_t *)(ke + 6U) = k_idx[k];
+                }
+                /* spans @ +0x0978 (8 B each: u32 off, u32 sz) */
+                *(uint32_t *)(db0 + 0x0978U + 0U) = 0U;   *(uint32_t *)(db0 + 0x0978U + 4U)  = 16U;
+                *(uint32_t *)(db0 + 0x0978U + 8U) = 64U;  *(uint32_t *)(db0 + 0x0978U + 12U) = 8U;
+                *(uint32_t *)(db0 + 0x0978U + 16U) = 128U;*(uint32_t *)(db0 + 0x0978U + 20U) = 8U;
+                /* attr[0] @ +0x12D8 (12 B): flags=0x02 uncropped, x0=0, y0=0, w=7032, h=4688, conv_mode=1 */
+                *(uint8_t  *)(db0 + 0x12D8U + 0U)  = 0x02U;
+                *(uint16_t *)(db0 + 0x12D8U + 6U)  = 7032U;
+                *(uint16_t *)(db0 + 0x12D8U + 8U)  = 4688U;
+                *(uint8_t  *)(db0 + 0x12D8U + 10U) = 1U;
+                *(uint32_t *)(db0 + 0x20E8U) = 1U; /* db_state != 2 */
+                *(uint8_t  *)(db0 + 0x20ECU) = 0U; /* is_user_db = 0 */
+                /* Master pool0 words: 2 valid pixels + 2 sentinels */
+                *(uint32_t *)(p0 + 0U)   = ((100U & 0x3FFFU) << 16) | (((400U >> 2) & 0xFFFU) << 4) | 1U;
+                *(uint32_t *)(p0 + 4U)   = ((2200U & 0x3FFFU) << 16) | (((5000U >> 2) & 0xFFFU) << 4) | 2U;
+                *(uint32_t *)(p0 + 8U)   = 0x3FFEFFE0U;
+                *(uint32_t *)(p0 + 12U)  = 0x3FFEFFE0U;
+                *(uint32_t *)(p0 + 64U)  = 0x3FFEFFE0U; *(uint32_t *)(p0 + 68U)  = 0x3FFEFFE0U;
+                *(uint32_t *)(p0 + 128U) = 0x3FFEFFE0U; *(uint32_t *)(p0 + 132U) = 0x3FFEFFE0U;
+
+                /* DB1 (User): 1 empty master entry */
+                *(uint32_t *)(db1 + 0x0000U) = 0x00D00000U;
+                *(uint32_t *)(db1 + 0x0004U) = 0x00010000U;
+                *(uint32_t *)(db1 + 0x0008U) = p1_va;
+                *(uint32_t *)(db1 + 0x0010U) = 1U;
+                *(uint32_t *)(db1 + 0x0014U) = 1U;
+                *(uint32_t *)(db1 + 0x0018U) = 0x8000U;
+                *(uint32_t *)(db1 + 0x0978U + 0U) = 0U;
+                *(uint32_t *)(db1 + 0x0978U + 4U) = 8U;
+                *(uint8_t  *)(db1 + 0x12D8U + 0U) = 0x02U;
+                *(uint16_t *)(db1 + 0x12D8U + 6U) = 7032U;
+                *(uint16_t *)(db1 + 0x12D8U + 8U) = 4688U;
+                *(uint8_t  *)(db1 + 0x12D8U + 10U) = 1U;
+                *(uint32_t *)(db1 + 0x20E8U) = 1U;
+                *(uint8_t  *)(db1 + 0x20ECU) = 1U; /* is_user_db = 1 */
+                *(uint32_t *)(p1 + 0U) = 0x3FFEFFE0U;
+                *(uint32_t *)(p1 + 4U) = 0x3FFEFFE0U;
+
+                uint32_t one = 1U;
+                uint16_t gen0 = 5U;
+                memcpy(g_cp_ram + (0x01871A08U - CP_LO), &one, 4U);
+                g_cp_ram[0x01B04715U - CP_LO] = 0U;
+                memcpy(g_cp_ram + (0x01AA9F8EU - CP_LO), &gen0, 2U);
+            }
+        }
+
         /* Exercise full option cycle 0 .. nrows-1 (via exact row+0x60 raw_val & row+0x00 alias) and restore init_row */
         uint32_t transitions_ok = 0U;
         if (leaf_ok) {
@@ -1318,6 +1455,8 @@ int main(int argc, char **argv) {
                 int expect_refuse = (didx == 0x441U && want_raw >= 2U && g_cp_ram[0x00117043U - CP_LO] < 3U);
                 /* Wave 24: stills_fx (didx=0x144) rows 9 (Stock Grain +) & 10 (Clean Copy) are non-destructive action toggles that preserve active mode! */
                 int expect_preserve = (didx == 0x144U && want_raw >= 9U);
+                /* Wave 32.2: cinema_textures (didx=0x454) row 5 ("Restore Stock Now") resets active mode back to row 0 ("Stock (Off)")! */
+                int expect_reset_zero = (didx == 0x454U && want_raw == 5U);
                 if (expect_refuse) {
                     if (g_staged == want_raw && c_ret == 0U && g_after == g_prev) {
                         transitions_ok++;
@@ -1326,6 +1465,12 @@ int main(int argc, char **argv) {
                     }
                 } else if (expect_preserve) {
                     if (g_staged == want_raw && c_ret != 0U && g_after == g_prev) {
+                        transitions_ok++;
+                    } else {
+                        leaf_ok = 0;
+                    }
+                } else if (expect_reset_zero) {
+                    if (g_staged == want_raw && c_ret != 0U && g_after == 0U) {
                         transitions_ok++;
                     } else {
                         leaf_ok = 0;
@@ -1353,6 +1498,22 @@ int main(int argc, char **argv) {
             if (restore_c == 0U || fn_get() != init_raw) {
                 leaf_ok = 0;
             }
+        }
+        if (ddx_bak_db0) {
+            const uint32_t db_sz = 0x20F0U;
+            const uint32_t p_sz  = 0x2000U;
+            /* Confirm DDX cleanly restored stock DB0 num_entries==3 on return to Off! */
+            if (*(const uint32_t *)(g_cp_ram + (0x01871D28U - CP_LO) + 0x0010U) != 3U) {
+                leaf_ok = 0;
+            }
+            memcpy(g_cp_ram + (0x01871A08U - CP_LO), &ddx_bak_valid, 4U);
+            g_cp_ram[0x01B04715U - CP_LO] = ddx_bak_dis;
+            memcpy(g_cp_ram + (0x01AA9F8EU - CP_LO), &ddx_bak_gen, 2U);
+            memcpy(g_cp_ram + (0x01871D28U - CP_LO), ddx_bak_db0, db_sz);
+            memcpy(g_cp_ram + (0x01873E18U - CP_LO), ddx_bak_db1, db_sz);
+            memcpy(g_cp_ram + (0x02000000U - CP_LO), ddx_bak_p0, p_sz);
+            memcpy(g_cp_ram + (0x01F59A30U - CP_LO), ddx_bak_p1, p_sz);
+            free(ddx_bak_db0); free(ddx_bak_db1); free(ddx_bak_p0); free(ddx_bak_p1);
         }
         *(uint32_t *)(uintptr_t)(APPFW_BASE + APPFW_SYSMODE_VAR) = 2U;
 
@@ -1536,6 +1697,8 @@ int main(int argc, char **argv) {
             pb_bridge_decclose ? "true" : "false", pb_bridge_ok ? "true" : "false", cp_pb_final);
     fprintf(rf, "  \"wake_heal\": {\"blocks_tested\": %u, \"blocks_ok\": %u},\n",
             wake_heal_tested, wake_heal_ok);
+    fprintf(rf, "  \"pixel_shift\": {\"blocks_tested\": %u, \"blocks_ok\": %u},\n",
+            pixel_shift_tested, pixel_shift_ok);
 
     /* ====================================================================
      * Phase 3: Optional Post-Apply appFw.so Memory Dump for Menu/Tree Walker

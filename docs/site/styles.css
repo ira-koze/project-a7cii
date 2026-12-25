@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v31.0)
+   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v32.2)
    Clean-room static CSS · Zero external frameworks or CDNs · WCAG AA verified
    ========================================================================== */
 
@@ -4565,6 +4565,7 @@ input[type="range"].hub-forge-range::-moz-range-thumb {
   border: 2px solid #d98a3c;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
+
 
 /* 9. Windows High Contrast & Reduced Transparency Accessibility */
 @media (forced-colors: active) {

@@ -81,7 +81,7 @@ int host_cp_write(uint64_t addr, const uint8_t *src, uint32_t len) {
     return 1;
 }
 
-uint8_t g_host_snap_buf[8192];
+uint8_t g_host_snap_buf[16384];
 
 #include "lcd_d65_cal_block.c"
 
@@ -133,6 +133,34 @@ static uint16_t read_cp_knot(uint64_t lut_addr, uint32_t ch, uint32_t k) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
 
+static void seed_factory_vph_rec_at(uint64_t addr, int is_cabc_variant) {
+    /* Exact factory BK4 0x0066:0007 (standard) or 0x0066:0658 (CABC-active) 130-byte VPH-P1 record */
+    static const uint8_t k_std_chroma[16] = {
+        0x45, 0x40, 0x45, 0x40, 0x39, 0x3f, 0x3f, 0x39,
+        0x00, 0xe8, 0xe8, 0x00, 0x01, 0xff, 0x01, 0xff
+    };
+    static const uint8_t k_cabc_chroma[16] = {
+        0x3e, 0x54, 0x3e, 0x54, 0x3d, 0x42, 0x42, 0x3d,
+        0xfe, 0x01, 0x01, 0xfe, 0x06, 0xfa, 0x06, 0xfa
+    };
+    static const uint8_t k_std_luma[14] = {
+        0x01, 0x14, 0xec, 0x03, 0x10, 0x00, 0x00, 0x4a,
+        0x4d, 0x00, 0x1f, 0x0a, 0x0a, 0x07
+    };
+    static const uint8_t k_cabc_luma[14] = {
+        0x01, 0x13, 0xf0, 0x03, 0x08, 0x00, 0x00, 0x49,
+        0x47, 0x00, 0x00, 0x10, 0x20, 0x00
+    };
+    uint8_t *p = g_cp_ram + (addr - SIM_CP_BASE);
+    memset(p, 0, LCD_VPH_REC_BYTES);
+    p[3] = 0x80u;
+    memcpy(p + LCD_VPH_CHROMA_A_OFF, is_cabc_variant ? k_cabc_chroma : k_std_chroma, 16u);
+    memcpy(p + LCD_VPH_LUMA_OFF,     is_cabc_variant ? k_cabc_luma   : k_std_luma,   14u);
+    p[0x2d] = 0x02u; p[0x35] = 0x02u; p[0x3d] = 0x02u;
+    p[0x53] = 0x01u; p[0x5b] = 0x01u; p[0x63] = 0x01u;
+    memcpy(p + LCD_VPH_CHROMA_B_OFF, is_cabc_variant ? k_cabc_chroma : k_std_chroma, 16u);
+}
+
 static void reset_sim(void) {
     memset(g_cp_ram, 0xA5, sizeof(g_cp_ram));
     memset(&g_host_data, 0, sizeof(g_host_data));
@@ -149,6 +177,21 @@ static void reset_sim(void) {
 
     /* Valid flag at 0x022726cd = 1 */
     g_cp_ram[LCD_VALID_FLAG_ADDR - SIM_CP_BASE] = 1u;
+
+    /* Seed Rear LCD CABC master enables at 0x0226a496..98 = {1, 1, 1} */
+    g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 0] = 1u;
+    g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 1] = 1u;
+    g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 2] = 1u;
+
+    /* Seed Rear LCD VPH-P1 130B records (50 active + 4 zeroed slots) */
+    seed_factory_vph_rec_at(lcd_vph_rec_addr(0u), 0);
+    for (uint32_t v = 1u; v <= 15u; v++) seed_factory_vph_rec_at(lcd_vph_rec_addr(v), 0);
+    memset(g_cp_ram + (lcd_vph_rec_addr(16u) - SIM_CP_BASE), 0, LCD_VPH_REC_BYTES);
+    for (uint32_t v = 17u; v <= 31u; v++) seed_factory_vph_rec_at(lcd_vph_rec_addr(v), 1);
+    memset(g_cp_ram + (lcd_vph_rec_addr(32u) - SIM_CP_BASE), 0, LCD_VPH_REC_BYTES);
+    for (uint32_t v = 33u; v <= 51u; v++) seed_factory_vph_rec_at(lcd_vph_rec_addr(v), 0);
+    memset(g_cp_ram + (lcd_vph_rec_addr(52u) - SIM_CP_BASE), 0, LCD_VPH_REC_BYTES);
+    memset(g_cp_ram + (lcd_vph_rec_addr(53u) - SIM_CP_BASE), 0, LCD_VPH_REC_BYTES);
 
     /* Seed Rear LCD LUTs: slot 0 (boot), slot 1 (std), slots 2..19 (std), slot 20 (S-Log assist), slots 21..22 (zero/unused) */
     seed_factory_lut_at(lcd_slot_addr(0u));
@@ -173,10 +216,16 @@ static int evf_untouched(void) {
 int main(void) {
     reset_sim();
 
-    /* Save full stock Rear LCD LUT region for bit-exact restore verification */
+    /* Save full stock Rear LCD LUTs + CABC header + all 54 VPH-P1 records for bit-exact restore verification */
     uint8_t orig_slots[LCD_NLUTS][LCD_LUT_BYTES];
     for (uint32_t s = 0; s < LCD_NLUTS; s++) {
         memcpy(orig_slots[s], g_cp_ram + (lcd_slot_addr(s) - SIM_CP_BASE), LCD_LUT_BYTES);
+    }
+    uint8_t orig_cabc[LCD_CABC_HDR_BYTES];
+    memcpy(orig_cabc, g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), LCD_CABC_HDR_BYTES);
+    uint8_t orig_vph[LCD_NVPH_RECS][LCD_VPH_REC_BYTES];
+    for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+        memcpy(orig_vph[v], g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE), LCD_VPH_REC_BYTES);
     }
 
     /* 1. Verify avail / cond / get / set basics (appFw.so row+0x60 raw values 0..2!) */
@@ -206,6 +255,34 @@ int main(void) {
     CHECK(g_host_data.active_mode == 1u, "active_mode == 1 (D65 Studio)");
     CHECK(g_host_data.snap_valid == 1u, "stock snapshot captured");
     CHECK(g_host_data.slots_written == 21u, "21 active Rear LCD LUTs patched (2 zero slots skipped)");
+    CHECK(g_host_data.cabc_bypass_active == 1u, "DCL3 VPH-P1 CABC bypass active");
+    CHECK(g_host_data.cabc_hdr_valid == 1u, "CABC master header captured");
+    CHECK(g_host_data.vph_slots_written == 50u, "50 active VPH-P1 records bypassed (4 zero slots skipped)");
+    CHECK(g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 0] == 0u &&
+          g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 1] == 0u &&
+          g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 2] == 0u,
+          "Rear LCD CABC master enables 0x0226a496..98 disabled (0,0,0)");
+    {
+        static const uint8_t k_exp_chroma[16] = {
+            0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        };
+        static const uint8_t k_exp_luma[14] = {
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x10, 0x20, 0x00
+        };
+        for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+            const uint8_t *vp = g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE);
+            if (v == 16u || v == 32u || v == 52u || v == 53u) {
+                CHECK(memcmp(vp, orig_vph[v], LCD_VPH_REC_BYTES) == 0, "zero VPH-P1 slot untouched");
+            } else {
+                CHECK(memcmp(vp + LCD_VPH_CHROMA_A_OFF, k_exp_chroma, 16u) == 0, "VPH-P1 Chroma A neutralized");
+                CHECK(memcmp(vp + LCD_VPH_LUMA_OFF,     k_exp_luma,   14u) == 0, "VPH-P1 Dynamic Luma/CABC bypassed");
+                CHECK(memcmp(vp + LCD_VPH_CHROMA_B_OFF, k_exp_chroma, 16u) == 0, "VPH-P1 Chroma B neutralized");
+                CHECK(vp[0x2d] == 0x02u && vp[0x53] == 0x01u, "VPH-P1 MTX1/MTX2 preserved intact");
+            }
+        }
+    }
     CHECK(lcd_get() == 1u, "lcd_get reflects D65 Studio (raw 1)");
     CHECK(evf_untouched(), "OLED EVF 0x0227ad94..0x0228324e 100% untouched!");
 
@@ -213,7 +290,7 @@ int main(void) {
     CHECK(g_toast_bus.magic == UXMB_MAGIC, "UXMB bus initialized");
     int found_studio_toast = 0;
     for (uint32_t k = 0; k < UXMB_NSLOTS; k++) {
-        if (strcmp(g_toast_bus.slots[k].text, "LCD CAL * D65 STUDIO (EVF STOCK)") == 0) {
+        if (strcmp(g_toast_bus.slots[k].text, "LCD CAL * D65 STUDIO + CABC OFF") == 0) {
             found_studio_toast = 1;
             CHECK(g_toast_bus.slots[k].accent == UX_ACCENT_CYAN, "D65 Studio toast accent CYAN");
         }
@@ -268,24 +345,37 @@ int main(void) {
     CHECK(read_cp_knot(LCD_LUT_STD_ADDR, 2, 40) < 930u, "Warm Cinema warmer white point than D65 Studio");
     CHECK(evf_untouched(), "EVF still untouched after Warm Cinema");
 
-    /* 5. Mode 0: Off (Stock LCD) restores BIT-EXACT stock across all 23 Rear LCD slots */
+    /* 5. Mode 0: Off restores BIT-EXACT stock across all 23 LUTs + CABC header + all 54 VPH-P1 records */
     g_sysmode = 4u; /* Playback mode */
     CHECK(lcd_commit(LCD_ALIASES[0]) == 1u, "commit Off in Playback mode");
     CHECK(g_host_data.active_mode == 0u, "active_mode == 0");
+    CHECK(g_host_data.cabc_bypass_active == 0u, "cabc_bypass_active == 0 on Off");
+    CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) == 0,
+          "Off restores bit-exact stock CABC master enables");
+    for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+        CHECK(memcmp(g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE), orig_vph[v], LCD_VPH_REC_BYTES) == 0,
+              "Off restores bit-exact stock VPH-P1 record");
+    }
     for (uint32_t s = 0; s < LCD_NLUTS; s++) {
         CHECK(memcmp(g_cp_ram + (lcd_slot_addr(s) - SIM_CP_BASE), orig_slots[s], LCD_LUT_BYTES) == 0,
               "Off restores bit-exact stock Rear LCD LUT");
     }
     CHECK(evf_untouched(), "EVF still untouched after Off");
 
-    /* 6. DMA mid-write error triggers automatic rollback to BIT-EXACT stock! */
+    /* 6. DMA mid-write error DURING VPH-P1 phase triggers full rollback of LUTs + CABC + VPH-P1 to BIT-EXACT stock! */
     g_sysmode = 2u;
-    g_fail_write_at = g_dma_writes + 5; /* Fail on 6th slot write */
-    CHECK(lcd_commit(LCD_ALIASES[1]) == 0u, "mid-DMA write error returns 0");
+    g_fail_write_at = g_dma_writes + 25; /* Fails inside VPH-P1 writes after 21 LUTs + CABC header succeeded! */
+    CHECK(lcd_commit(LCD_ALIASES[1]) == 0u, "mid-VPH-P1 DMA write error returns 0");
     CHECK(g_host_data.err == LCD_ERR_DMA_WRITE, "err == LCD_ERR_DMA_WRITE");
     CHECK(g_host_data.rollback_cnt == 1u, "rollback_cnt == 1");
-    CHECK(g_host_data.active_mode == 0u, "rolled back active_mode == 0");
+    CHECK(g_host_data.active_mode == 0u && g_host_data.cabc_bypass_active == 0u, "rolled back active_mode == 0");
     g_fail_write_at = -1;
+    CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) == 0,
+          "DMA failure rollback restores bit-exact CABC header");
+    for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+        CHECK(memcmp(g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE), orig_vph[v], LCD_VPH_REC_BYTES) == 0,
+              "DMA failure rollback restores bit-exact VPH-P1 records");
+    }
     for (uint32_t s = 0; s < LCD_NLUTS; s++) {
         CHECK(memcmp(g_cp_ram + (lcd_slot_addr(s) - SIM_CP_BASE), orig_slots[s], LCD_LUT_BYTES) == 0,
               "DMA failure rollback restores bit-exact stock LUTs");
@@ -297,18 +387,32 @@ int main(void) {
     CHECK(g_host_data.err == LCD_ERR_VERIFY, "err == LCD_ERR_VERIFY");
     CHECK(g_host_data.rollback_cnt == 2u, "rollback_cnt == 2");
     g_corrupt_readback_at = -1;
+    CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) == 0,
+          "verify rollback restores CABC header");
+    for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+        CHECK(memcmp(g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE), orig_vph[v], LCD_VPH_REC_BYTES) == 0,
+              "verify rollback restores VPH-P1 records");
+    }
     for (uint32_t s = 0; s < LCD_NLUTS; s++) {
         CHECK(memcmp(g_cp_ram + (lcd_slot_addr(s) - SIM_CP_BASE), orig_slots[s], LCD_LUT_BYTES) == 0,
               "verify failure rollback restores bit-exact stock LUTs");
     }
 
-    /* 8. Level 38 Put-Back automatic restore hook (`lcd_restore_stock`) restores active D65 Studio to BIT-EXACT stock! */
-    CHECK(lcd_commit(LCD_ALIASES[1]) == 1u, "re-apply D65 Studio before Put-Back");
+    /* 8. Level 38 Put-Back automatic restore hook (`lcd_restore_stock`) restores active D65 + VPH-P1 CABC to BIT-EXACT stock! */
+    CHECK(lcd_commit(LCD_ALIASES[1]) == 1u, "re-apply D65 Studio + CABC bypass before Put-Back");
     CHECK(memcmp(g_cp_ram + (LCD_LUT_STD_ADDR - SIM_CP_BASE), orig_slots[1], LCD_LUT_BYTES) != 0,
           "Rear LCD LUT actively calibrated before Put-Back");
+    CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) != 0,
+          "Rear LCD CABC actively bypassed before Put-Back");
     CHECK(lcd_restore_stock() == 1u, "lcd_restore_stock() succeeds on Put-Back");
     CHECK(g_host_data.putback_restored == 1u, "putback_restored == 1");
-    CHECK(g_host_data.active_mode == 0u, "active_mode == 0 after Put-Back");
+    CHECK(g_host_data.active_mode == 0u && g_host_data.cabc_bypass_active == 0u, "active_mode & cabc_bypass == 0 after Put-Back");
+    CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) == 0,
+          "Put-Back restores bit-exact stock CABC header");
+    for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
+        CHECK(memcmp(g_cp_ram + (lcd_vph_rec_addr(v) - SIM_CP_BASE), orig_vph[v], LCD_VPH_REC_BYTES) == 0,
+              "Put-Back restores bit-exact stock VPH-P1 records");
+    }
     for (uint32_t s = 0; s < LCD_NLUTS; s++) {
         CHECK(memcmp(g_cp_ram + (lcd_slot_addr(s) - SIM_CP_BASE), orig_slots[s], LCD_LUT_BYTES) == 0,
               "Put-Back restores bit-exact stock Rear LCD LUT");

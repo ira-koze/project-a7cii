@@ -870,17 +870,18 @@ def collect_av_sq240p_writes():
             continue
         is_norm_120 = (f4 == 0 and f0 == 0x04 and f8 in (6, 8) and (w, h) == (1920, 1080))
         is_nat_240  = (f4 == 0 and f0 == 0x04 and f8 == 7 and key == 104904 and (w, h) == (1280, 720))
-        is_sq_hd    = (f4 == 240 and f0 == 0x04 and key < 900000 and (w, h) == (1920, 1080))
+        # Patch ALL 3 codecs accepted by sq24_is_hd_main_comb (comb 1=XAVC-S 0x04, comb 3=XAVC S-I 0x18, comb 10=XAVC HS 0x0E)
+        is_sq_hd    = (f4 == 240 and f0 in (0x04, 0x18, 0x0E) and key < 900000 and (w, h) == (1920, 1080))
         if is_norm_120:
-            target_descs.append(("norm", idx, base, f8, key, w, h))
+            target_descs.append(("norm", idx, base, f0, f8, key, w, h))
         elif is_nat_240:
-            target_descs.append(("nat240", idx, base, f8, key, w, h))
+            target_descs.append(("nat240", idx, base, f0, f8, key, w, h))
         elif is_sq_hd:
-            target_descs.append(("sq_hd", idx, base, f8, key, w, h))
+            target_descs.append(("sq_hd", idx, base, f0, f8, key, w, h))
         else:
             other_keys.add(key)
 
-    assert len(target_descs) == 24, f"Expected 24 target descriptors (4 norm + 1 nat240 + 19 sq_hd), got {len(target_descs)}"
+    assert len(target_descs) == 41, f"Expected 41 target descriptors (4 norm + 1 nat240 + 36 sq_hd), got {len(target_descs)}"
     writes: list[tuple[int, bytes, bytes]] = []
 
     # ClipFrame: native 1280x720 already at 0x38F7B4; repurpose unused 8K 0x38F734 -> (1280, 544, 29)
@@ -891,7 +892,7 @@ def collect_av_sq240p_writes():
     writes.append((0x38F734, cf_old, cf_new))
 
     seen_profs = set()
-    for kind, idx, base, f8, key, old_w, old_h in target_descs:
+    for kind, idx, base, f0, f8, key, old_w, old_h in target_descs:
         assert key not in other_keys, f"Shared profile key {key}!"
         poff = prof_by_key[key]
         assert poff not in seen_profs
@@ -900,19 +901,43 @@ def collect_av_sq240p_writes():
         is_pal = f8 in (1, 3, 8, 9)
         new_w = 1280
         new_h = 720 if is_pal else 544
+        core_val = struct.unpack_from("<H", av, base + 0x78)[0]
 
         # D0 selector width/height (+0x7e u16 w, +0x80 u16 h)
         writes.append((base + 0x7E, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
-        # Profile (+0x04 u16 w,h), (+0x34 u32 w,h), (+0x8e u16 w,h)
+        # Profile (+0x04 u16 w,h), (+0x34 u32 w,h), and codec-specific EncConfig (+0x8a HEVC / +0x8e AVC & S-I)
         writes.append((poff + 0x04, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
         writes.append((poff + 0x34, struct.pack("<II", old_w, old_h), struct.pack("<II", new_w, new_h)))
-        writes.append((poff + 0x8E, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
+        wh3_off = 0x8A if f0 == 0x0E else 0x8E
+        writes.append((poff + wh3_off, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
 
         if old_w == 1920:
             assert struct.unpack_from("<I", av, poff + 0x4C)[0] == 0xB40
             writes.append((poff + 0x4C, struct.pack("<I", 0xB40), struct.pack("<I", 0x780)))
         else:
             assert struct.unpack_from("<I", av, poff + 0x4C)[0] == 0x780
+
+        # CRITICAL Imola2 VCD 2CORE stripe height invariant (vcd_firmware_imola2.bin 0x196c60 / 0x196c98):
+        #   - AVC progressive (f0 in 0x04/0x18): (p56 & 0xf) == 0 && abs(p56 - H/2) <= 16  (else ERR 0x3006!)
+        #   - HEVC (f0 == 0x0E):                 (p56 & 0x1f) == 0 && abs(p56 - H/2) <= 32 (else ERR 0x3006!)
+        # All 36 stock S&Q HD profiles carry p56 = 544 (for H=1080); shrink to 272/288 (NTSC 544) or 352 (PAL 720)!
+        if kind == "sq_hd":
+            old_p56 = struct.unpack_from("<H", av, poff + 0x56)[0]
+            assert old_p56 == 544, f"Unexpected sq_hd p56={old_p56} @ 0x{poff:x} (idx={idx}, f0=0x{f0:02x})"
+            if f0 == 0x0E:
+                new_p56 = 352 if is_pal else 288
+                assert (new_p56 & 0x1F) == 0 and abs(new_p56 - (new_h // 2)) <= 32
+            else:
+                new_p56 = 352 if is_pal else 272
+                assert (new_p56 & 0x0F) == 0 and abs(new_p56 - (new_h // 2)) <= 16
+            writes.append((poff + 0x56, struct.pack("<H", old_p56), struct.pack("<H", new_p56)))
+        elif core_val == 2:
+            cur_p56 = struct.unpack_from("<H", av, poff + 0x56)[0]
+            align_m = 0x1F if f0 == 0x0E else 0x0F
+            max_d   = 32 if f0 == 0x0E else 16
+            assert (cur_p56 & align_m) == 0 and abs(cur_p56 - (new_h // 2)) <= max_d, (
+                f"2CORE stripe violation @ 0x{poff:x}: p56={cur_p56}, H={new_h}"
+            )
 
         if kind == "norm":
             if is_pal:

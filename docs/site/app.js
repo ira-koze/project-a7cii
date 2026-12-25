@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v32.0)
+/* Project a7C II — Progressive-Disclosure Interactive Runtime (v32.2)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -1007,20 +1007,20 @@
   // Preview View 1: Quick Install interactive presets, Setup strip, Wake-Heal, Auto-Restore & Language Unlock
   const HUB_PREV_PRESETS = {
     flagship: {
-      steps: 59,
-      eta: "~54 s",
+      steps: 60,
+      eta: "~55 s",
       wakeDefault: true,
       wakeAllowed: true,
       wakeOnDesc: "Survives sleep and power switches in volatile RAM.",
-      label: "NTSC 24p/60p · 59 steps · ~54 s"
+      label: "NTSC 24p/60p · 60 steps · ~55 s"
     },
     film_stills: {
-      steps: 25,
-      eta: "~23 s",
+      steps: 26,
+      eta: "~24 s",
       wakeDefault: false,
       wakeAllowed: false,
-      wakeOnDesc: "Fast 25-step stills & color session · 0 flash writes · 4 s USB Auto-Restore ready.",
-      label: "Film & Stills · 25 steps · ~23 s"
+      wakeOnDesc: "Fast 26-step stills & color session · 0 flash writes · SD Session Snapshot + 4 s USB Auto-Restore ready.",
+      label: "Film & Stills · 26 steps · ~24 s"
     },
     menus_only: {
       steps: 47,
@@ -1031,12 +1031,12 @@
       label: "Stock 16:9 · 47 steps · ~43 s"
     },
     lab_silicon: {
-      steps: 53,
-      eta: "~48 s",
+      steps: 54,
+      eta: "~49 s",
       wakeDefault: true,
       wakeAllowed: true,
       wakeOnDesc: "Universal Lab Wake-Heal preserves All-FPS Open Gate across sleep.",
-      label: "All-FPS Open Gate · 53 steps · ~48 s"
+      label: "All-FPS Open Gate · 54 steps · ~49 s"
     }
   };
   let hubPrevPresetKey = "flagship";
@@ -1053,7 +1053,7 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Verified · 292 modules";
+        if (hubSetupPill) hubSetupPill.textContent = "Verified · 295 modules";
         return;
       }
       hubSetupSimBtn.disabled = true;
@@ -1062,7 +1062,7 @@
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Verified · 292 modules";
+          if (hubSetupPill) hubSetupPill.textContent = "Verified · 295 modules";
           hubSetupTimer = null;
         }, 480);
       }, 380);
@@ -1087,7 +1087,7 @@
     const watchOn = Boolean(hubQuickWatchToggle && hubQuickWatchToggle.checked);
     if (hubQuickWatchDesc) {
       hubQuickWatchDesc.textContent = watchOn
-        ? "Reloads active profile over USB-C after battery swaps."
+        ? "Reloads active profile over USB-C after battery swaps (pairs with SD Session Snapshot)."
         : "Watch paused — click Apply manually after battery swaps.";
     }
   }
@@ -1207,7 +1207,7 @@
   const hubPrevStepCount = document.getElementById("hub-prev-step-count");
 
   function updateHubPrevSteps() {
-    let steps = 51;
+    let steps = 52;
     hubModInputs.forEach(function (inp) {
       if (inp.checked) steps += Number(inp.getAttribute("data-hub-mod-step")) || 1;
     });
@@ -2191,6 +2191,7 @@
   const optCinemaVitals = document.getElementById("opt-cinema-vitals");
   const optCineFiz = document.getElementById("opt-cine-fiz");
   const optSessionSnap = document.getElementById("opt-session-snap");
+  const optProxyAutogate = document.getElementById("opt-proxy-autogate");
   const optFf60p = document.getElementById("opt-ff60p");
   const optRawStack = document.getElementById("opt-raw-stack");
   const optScopes = document.getElementById("opt-scopes");
@@ -2227,6 +2228,7 @@
     optCinemaVitals,
     optCineFiz,
     optSessionSnap,
+    optProxyAutogate,
     optFf60p,
     optRawStack,
     optScopes,
@@ -2264,7 +2266,7 @@
       hubState.labMode = "none";
     }
     if (preset === "flagship") {
-      [optWakeHeal, optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optWakeHeal, optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -2272,7 +2274,7 @@
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
-      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -2280,7 +2282,7 @@
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
-      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
+      [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
       if (optTuneGrain) optTuneGrain.checked = false;
@@ -2399,6 +2401,7 @@
     if (optCinemaVitals && !optCinemaVitals.checked) flags.push("--no-cinema-vitals");
     if (optCineFiz && !optCineFiz.checked) flags.push("--no-cine-fiz");
     if (optSessionSnap && !optSessionSnap.checked) flags.push("--no-session-snap");
+    if (optProxyAutogate && !optProxyAutogate.checked) flags.push("--no-proxy-autogate");
     if (optRawStack && !optRawStack.checked) flags.push("--no-raw-stack");
     if (optScopes && !optScopes.checked) flags.push("--no-scopes", "--no-focus-rack");
     if (optW24Tools && !optW24Tools.checked) flags.push("--no-digital-slate", "--no-lcd-cal", "--no-sd-unlock");
@@ -2413,9 +2416,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v32.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v32.2 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v32.0 (zero external dependencies, built-in 1-Click Setup, Film & Stills Mode & Still LUT Cloner)\n" +
+        "# Launch Project a7C II Studio Hub v32.2 (zero external dependencies, 1-Click Setup, Film & Stills Mode & Still LUT Cloner)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");

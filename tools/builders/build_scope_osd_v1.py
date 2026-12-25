@@ -136,12 +136,16 @@ APPFW_LOG_SHOOT_FN      = 0x286725C
 APPFW_LOG_SHOOT_OFF     = 0x7E6E478
 APPFW_EMBED_LUT_FN      = 0x28672AC
 APPFW_EMBED_LUT_OFF     = 0x7E6E4C0
+APPFW_DISP_LUT_FN       = 0x286CB40
+APPFW_DISP_LUT_OFF      = 0x7E73340
+APPFW_GEN_MODE_FN       = 0x2879804
+APPFW_GEN_MODE_OFF      = 0x7E81AF0
 
 # Wave 24 Auto-ETTR Ver. 2.01 disassembly-verified zero-DMA readers & volatile IPCs (0 NVRAM!)
 APPFW_HWHIST_FN         = 0x287D17C
 APPFW_HWHIST_OFF        = 0x7E8A3C0
-APPFW_PP_FN             = 0x2864174
-APPFW_PP_OFF            = 0x7E698D8
+APPFW_PP_FN             = 0x286969C  # PRM_setting_picture_profile (sid=0x066d, 0=Off, 1..11=PP1..11, 12..15=PPLUT1..4)
+APPFW_PP_OFF            = 0x7E705F0
 APPFW_EXP_MODE_FN       = 0x287A4D0
 APPFW_EXP_MODE_OFF      = 0x7E825F0
 APPFW_EXP_COMP_FN       = 0x286900C
@@ -284,6 +288,8 @@ def build_pool_header(pool_h: Path):
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
     g_log_shoot    = struct.unpack("<5I", appfw.at(APPFW_LOG_SHOOT_FN, 20))
     g_embed_lut    = struct.unpack("<5I", appfw.at(APPFW_EMBED_LUT_FN, 20))
+    g_disp_lut     = struct.unpack("<5I", appfw.at(APPFW_DISP_LUT_FN, 20))
+    g_gen_mode     = struct.unpack("<5I", appfw.at(APPFW_GEN_MODE_FN, 20))
     g_hwhist       = struct.unpack("<5I", appfw.at(APPFW_HWHIST_FN, 20))
     g_pp           = struct.unpack("<5I", appfw.at(APPFW_PP_FN, 20))
     g_exp_mode     = struct.unpack("<5I", appfw.at(APPFW_EXP_MODE_FN, 20))
@@ -312,6 +318,8 @@ def build_pool_header(pool_h: Path):
     assert g_draw_state_b[6] == 0xD65F03C0  # ret
     assert g_log_shoot[4] == 0xD65F03C0     # ret
     assert g_embed_lut[4] == 0xD65F03C0     # ret
+    assert g_disp_lut[4] == 0xD65F03C0      # ret
+    assert g_gen_mode[4] == 0xD65F03C0      # ret
     assert g_hwhist[4] == 0xD65F03C0        # ret
     assert g_pp[4] == 0xD65F03C0            # ret
     assert g_exp_mode[4] == 0xD65F03C0      # ret
@@ -357,6 +365,10 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_LOG_SHOOT_OFF    0x{APPFW_LOG_SHOOT_OFF:x}UL",
         f"#define APPFW_EMBED_LUT_FN     0x{APPFW_EMBED_LUT_FN:x}UL",
         f"#define APPFW_EMBED_LUT_OFF    0x{APPFW_EMBED_LUT_OFF:x}UL",
+        f"#define APPFW_DISP_LUT_FN      0x{APPFW_DISP_LUT_FN:x}UL",
+        f"#define APPFW_DISP_LUT_OFF     0x{APPFW_DISP_LUT_OFF:x}UL",
+        f"#define APPFW_GEN_MODE_FN      0x{APPFW_GEN_MODE_FN:x}UL",
+        f"#define APPFW_GEN_MODE_OFF     0x{APPFW_GEN_MODE_OFF:x}UL",
         f"#define APPFW_HWHIST_FN        0x{APPFW_HWHIST_FN:x}UL",
         f"#define APPFW_HWHIST_OFF       0x{APPFW_HWHIST_OFF:x}UL",
         f"#define APPFW_PP_FN            0x{APPFW_PP_FN:x}UL",
@@ -399,6 +411,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
         f"static const u32 G_LOG_SHOOT[5]     = {{ {fmt_u32(g_log_shoot)} }};",
         f"static const u32 G_EMBED_LUT[5]     = {{ {fmt_u32(g_embed_lut)} }};",
+        f"static const u32 G_DISP_LUT[5]      = {{ {fmt_u32(g_disp_lut)} }};",
+        f"static const u32 G_GEN_MODE[5]      = {{ {fmt_u32(g_gen_mode)} }};",
         f"static const u32 G_HWHIST[5]        = {{ {fmt_u32(g_hwhist)} }};",
         f"static const u32 G_PP[5]            = {{ {fmt_u32(g_pp)} }};",
         f"static const u32 G_EXP_MODE[5]      = {{ {fmt_u32(g_exp_mode)} }};",

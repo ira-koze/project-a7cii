@@ -180,6 +180,7 @@ static u32 g_sfx_ghost_seq = 0u;
 static u8  g_sfx_ghost_y[64u * 48u];
 static struct xpan_cinema_telem g_mock_telem;
 static u32 g_mock_proxy_rec_on = 0u;
+static u32 g_mock_proxy_autogate = 0u;
 static u32 g_mock_movie_120p   = 0u;
 static int g_mock_hyp_en       = 0;
 static struct w24_hyp_peer g_mock_hyp_peer;
@@ -200,6 +201,16 @@ static int g_mock_vitals_armed = 0;
 static u32 g_mock_vitals_paints = 0u;
 static int g_mock_fiz_armed    = 0;
 static u32 g_mock_fiz_paints   = 0u;
+static int g_mock_uhdr_pb      = 0;
+static int g_mock_uhdr_shoot   = 0;
+static u32 g_mock_uhdr_paints  = 0u;
+static int g_mock_ibis_armed   = 0;
+static u32 g_mock_ibis_paints  = 0u;
+static int g_mock_uxer_pb      = 0;
+static int g_mock_uxer_shoot   = 0;
+static u32 g_mock_uxer_paints  = 0u;
+static int g_mock_arcade_armed = 0;
+static u32 g_mock_arcade_paints = 0u;
 
 static unsigned int mock_slate_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
@@ -338,7 +349,52 @@ static unsigned int mock_fiz_render_cb(void *dst_virt, unsigned int bmp_w, unsig
     return 1u;
 }
 
+static unsigned int mock_uhdr_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                        unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    int want = (sm == 4u && g_mock_uhdr_pb) || (sm == 2u && g_mock_uhdr_shoot);
+    if (!dst_virt) return want ? 1u : 0u;
+    if (!want || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[60u * rowpx + 540u] = 0xFD4Fu; /* UHDR gold badge pixel */
+    else           ((u32 *)dst_virt)[60u * rowpx + 540u] = 0xFF44DDFFu;
+    g_mock_uhdr_paints++;
+    return 1u;
+}
+
+static unsigned int mock_ibis_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                        unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    if (sm != 2u && sm != 3u) return 0u;
+    if (!dst_virt) return g_mock_ibis_armed ? 1u : 0u;
+    if (!g_mock_ibis_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[120u * rowpx + 560u] = 0x2E7Fu; /* IBIS emerald stability pixel */
+    else           ((u32 *)dst_virt)[120u * rowpx + 560u] = 0xFF77EE22u;
+    g_mock_ibis_paints++;
+    return 1u;
+}
+
+static unsigned int mock_uxer_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                        unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    int want = (sm == 4u && g_mock_uxer_pb) || ((sm == 2u || sm == 3u) && g_mock_uxer_shoot);
+    if (!dst_virt) return want ? 1u : 0u;
+    if (!want || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[360u * rowpx + 500u] = 0x4CEFu; /* UXER cyan badge/hist pixel */
+    else           ((u32 *)dst_virt)[360u * rowpx + 500u] = 0xFFEECC44u;
+    g_mock_uxer_paints++;
+    return 1u;
+}
+
+static unsigned int mock_arcade_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
+                                          unsigned int rowpx, unsigned int fmt, unsigned int sm) {
+    if (sm != 2u && sm != 3u) return 0u;
+    if (!dst_virt) return g_mock_arcade_armed ? 1u : 0u;
+    if (!g_mock_arcade_armed || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+    if (fmt == 1u) ((u16 *)dst_virt)[240u * rowpx + 320u] = 0x0F0Fu; /* Arcade phosphor green pixel */
+    else           ((u32 *)dst_virt)[240u * rowpx + 320u] = 0xFF00FF00u;
+    g_mock_arcade_paints++;
+    return 1u;
+}
+
 u32 host_proxy_rec_on(void)      { return g_mock_proxy_rec_on; }
+u32 host_proxy_autogate_on(void) { return g_mock_proxy_autogate; }
 u32 host_movie_120p_active(void) { return g_mock_movie_120p; }
 u32 host_rec_active(void)        { return g_mock_rec_active; }
 int host_peer_hyp(struct w24_hyp_peer *out) {
@@ -358,6 +414,10 @@ ghost_render_fn_t  host_peer_ghost(void)  { return mock_ghost_render_cb;  }
 audio_render_fn_t  host_peer_audio(void)  { return mock_audio_render_cb;  }
 vitals_render_fn_t host_peer_vitals(void) { return mock_vitals_render_cb; }
 fiz_render_fn_t    host_peer_fiz(void)    { return mock_fiz_render_cb;    }
+uhdr_render_fn_t   host_peer_uhdr(void)   { return mock_uhdr_render_cb;   }
+ibis_render_fn_t   host_peer_ibis(void)   { return mock_ibis_render_cb;   }
+uxer_render_fn_t   host_peer_uxer(void)   { return mock_uxer_render_cb;   }
+arcade_render_fn_t host_peer_arcade(void) { return mock_arcade_render_cb; }
 
 int host_sfx_ghost(const u8 **out_y64x48, u32 *out_seq) {
     if (!g_sfx_ghost_ready) { *out_y64x48 = NULL; *out_seq = 0u; return 0; }
@@ -1705,12 +1765,19 @@ int main(int argc, char **argv) {
               g_fb16[0][57u * 640u + 320u] != 0x0000u &&
               g_fb16[0][240u * 640u + 320u] == 0x0000u,
               "Wave 18 Micro-Status Pill sits at y=52..64 (0 overlap with Sony STBY/0:00 at y=35 & center AF!)");
-        /* Sony native DISP -> No Disp. Info (sid==2) auto-hides Status Pill for pure unobstructed viewfinder! */
+        /* Wave 33.2 Default-ON: DISP -> No Disp. Info (sid==2) keeps enabled Status Pill visible by default;
+         * explicit Stage-2 swipe_clean_mute==1 cleanly hides it! */
         g_active_sid = 2u;
+        g_host_data.swipe_clean_mute = 0u;
+        g_fb_idx = 0u; (void)xpan_hook_draw_fb(fake_gfxeng);
+        CHECK(g_host_data.had_status_pill == 1u && g_fb16[0][57u * 640u + 320u] != 0x0000u,
+              "W33.2 Default-ON: DISP No-Info (sid=2) keeps enabled Micro-Status Pill visible!");
+        g_host_data.swipe_clean_mute = 1u;
         g_fb_idx = 0u; (void)xpan_hook_draw_fb(fake_gfxeng);
         g_fb_idx = 1u; (void)xpan_hook_draw_fb(fake_gfxeng);
         CHECK(g_host_data.had_status_pill == 0u && g_fb16[0][57u * 640u + 320u] == 0x0000u,
-              "Wave 18 DISP No-Info (sid=2) cleanly hides Micro-Status Pill!");
+              "W33.2 Stage-2 Swipe: swipe_clean_mute==1 cleanly hides Micro-Status Pill!");
+        g_host_data.swipe_clean_mute = 0u;
         g_active_sid = 0u;
         /* Astro Night Red (mode 10): fires WARN toast & hides Micro-Status Pill for 0 glare! */
         g_scope_mock_mode = 10u; g_scope_mock_commits = 2u;
@@ -1771,7 +1838,9 @@ int main(int argc, char **argv) {
         g_mock_telem.board_temp_c  = XPAN_TEMP_INVALID;
         g_fg_present = 0; g_scope_mock_present = 0; g_ff60p_mock_mode = 0u;
         memset(&g_fcrk_hud, 0, sizeof(g_fcrk_hud));
+        memset(g_w15_mb, 0, sizeof(g_w15_mb));
         g_host_data.toast_watch_init = 1u; /* skip boot banner */
+        g_host_data.watch_cl_val = g_cl_val;
 
         /* 13a. Bit-exact 0-division quantizer: ((v * 15 + 135) >> 8) == (v + 8) / 17 for ALL v in [0..255] */
         for (u32 v = 0u; v <= 255u; v++) {
@@ -1779,8 +1848,11 @@ int main(int argc, char **argv) {
                   "Wave 19 0-div RGBA4444 quantizer matches (v+8)/17 bit-exact for all 0..255");
         }
 
-        /* 13b. Defect 2 [CRITICAL]: Ver. 2.01 DISP -> No Disp. Info (sid 9/10/11 + 2/4 + PRM_disp_mode=1/6) */
+        /* 13b. Wave 33.2 Default-ON Cinema Overlays: enabled overlays render IMMEDIATELY on DISP=NO_INFO
+         * (sid 2/4/9/10/11 & PRM_disp_mode=NO_INFO=1) without waiting for a swipe, and ONLY hide on
+         * explicit Stage-2 Swipe Clean View (swipe_clean_mute==1), HUD=Off, or MONITOR_OFF (6)! */
         g_sysmode = 2u; g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u; g_fb_fmt = 1u; g_fb_idx = 0u;
+        g_host_data.swipe_clean_mute = 0u; g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
         g_peers[XPAN_PEER_SFX].present = 1; g_peers[XPAN_PEER_SFX].last = 3u; /* 800T grain */
         const u32 clean_sids[] = { 2u, 4u, 9u, 10u, 11u };
         for (u32 si = 0u; si < 5u; si++) {
@@ -1790,45 +1862,41 @@ int main(int argc, char **argv) {
             g_fb_rowpx = g_fb_w;
             memset(g_fb16[0], 0, sizeof(g_fb16[0]));
             (void)xpan_hook_draw_fb(fake_gfxeng);
-            u32 leaked = 0u;
-            for (u32 y = 0u; y < g_fb_h; y++) {
-                for (u32 x = 0u; x < g_fb_w; x++) {
-                    if ((y == 16u && (x == 50u || x == 51u)) || (y == g_fb_h - 20u && x == 100u)) continue;
-                    if (g_fb16[0][y * g_fb_w + x] != 0u) leaked++;
-                }
-            }
-            CHECK(leaked == 0u && g_host_data.had_status_pill == 0u && g_host_data.had_sfx_prev == 0u,
-                  "Defect 2: DISP No-Disp-Info sid (2/4/9/10/11) leaks 0 px of 800T Grain & Pill");
+            CHECK(g_host_data.had_status_pill == 1u && g_host_data.had_sfx_prev == 1u,
+                  "W33.2 Default-ON: DISP=NO_INFO sid (2/4/9/10/11) renders enabled overlays immediately!");
         }
-        /* Also test PRM_disp_mode == NO_INFO (1) and MONITOR_OFF (6) on normal sid=0 */
+        /* PRM_disp_mode == NO_INFO (1) STILL renders immediately by default; MONITOR_OFF (6) suppresses 0 px! */
         g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u; g_active_sid = 0u;
         g_mock_telem.focal_mm = 35u; g_mock_telem.aperture_x10 = 14u; g_mock_telem.imager_temp_c = 42; g_mock_telem.batt_mv = 7820u;
         g_mock_telem.disp_mode = XPAN_DISP_NO_INFO;
         memset(g_fb16[0], 0, sizeof(g_fb16[0]));
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(g_host_data.had_status_pill == 0u && g_host_data.had_sfx_prev == 0u && g_fb16[0][57u * 640u + 320u] == 0x0000u,
-              "Defect 2: PRM_disp_mode==NO_INFO (1) suppresses Grain, Pill & Cinema Telemetry Pro (0 px!)");
+        CHECK(g_host_data.had_status_pill == 1u && g_host_data.had_sfx_prev == 1u,
+              "W33.2 Default-ON: PRM_disp_mode==NO_INFO (1) renders enabled overlays immediately without swipe!");
         g_mock_telem.disp_mode = XPAN_DISP_MON_OFF;
+        memset(g_fb16[0], 0, sizeof(g_fb16[0]));
         (void)xpan_hook_draw_fb(fake_gfxeng);
         CHECK(g_host_data.had_status_pill == 0u && g_host_data.had_sfx_prev == 0u,
-              "Defect 2: PRM_disp_mode==MONITOR_OFF (6) suppresses Grain, Pill & Cinema Telemetry Pro (0 px!)");
-        /* Preserve Gallery Frame (8) & armed Ghost (4) on sid=9 while hiding Pill! */
+              "W33.2 MONITOR_OFF: PRM_disp_mode==MONITOR_OFF (6) suppresses all overlays (0 px!)");
+        /* Preserve Gallery Frame (8) & armed Ghost (4) on sid=9 as well! */
         g_mock_telem.disp_mode = 0u;
         g_active_sid = 9u;
         g_peers[XPAN_PEER_SFX].last = 8u; /* Gallery Frame */
         memset(g_fb16[0], 0, sizeof(g_fb16[0]));
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(g_host_data.had_sfx_prev == 1u && g_host_data.had_status_pill == 0u &&
-              g_fb16[0][4u * 640u + 4u] != 0x0000u && g_fb16[0][57u * 640u + 320u] == 0x0000u,
-              "Defect 2: sid=9 preserves Gallery Frame while hiding Pill");
+        CHECK(g_host_data.had_sfx_prev == 1u && g_host_data.had_status_pill == 1u &&
+              g_fb16[0][4u * 640u + 4u] != 0x0000u,
+              "W33.2 Default-ON: sid=9 preserves Gallery Frame & Status Pill immediately");
         g_peers[XPAN_PEER_SFX].last = 4u; g_peers[XPAN_PEER_SFX].extra = 1u;
         memset(g_sfx_ghost_y, 200, sizeof(g_sfx_ghost_y));
         g_sfx_ghost_ready = 1; g_sfx_ghost_seq = 2u;
         memset(g_fb16[0], 0, sizeof(g_fb16[0]));
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(g_host_data.had_sfx_prev == 1u && g_host_data.had_status_pill == 0u &&
+        g_clock_ms += 2500ULL; /* expire DOUBLE EXP ARMED toast so Zone A Status Pill displays */
+        (void)xpan_hook_draw_fb(fake_gfxeng);
+        CHECK(g_host_data.had_sfx_prev == 1u && g_host_data.had_status_pill == 1u &&
               g_fb16[0][240u * 640u + 320u] != 0x0000u,
-              "Defect 2: sid=9 preserves armed Onion-Skin Ghost while hiding Pill");
+              "W33.2 Default-ON: sid=9 preserves armed Onion-Skin Ghost & Status Pill immediately");
         g_sfx_ghost_ready = 0; g_peers[XPAN_PEER_SFX].extra = 0u;
         memset(&g_mock_telem, 0, sizeof(g_mock_telem));
         g_mock_telem.imager_temp_c = XPAN_TEMP_INVALID; g_mock_telem.board_temp_c = XPAN_TEMP_INVALID;
@@ -2120,18 +2188,26 @@ int main(int argc, char **argv) {
             (void)xpan_hook_draw_fb(fake_gfxeng);
             CHECK(g_host_data.had_fcrk_hud == 0u && g_fb16[0][425u * 640u + 320u] == 0x0000u,
                   "#355/#356: Astro Night Red suppresses live racking Focus Rack HUD pill too (0 non-red px!)");
-            /* DISP=NO_INFO (sid=9) suppresses idle lv_armed pill (prog>100), preserves active racking (prog<=100) */
+            /* Wave 33.2 Default-ON: DISP=NO_INFO (sid=9) shows enabled Focus Rack pill immediately;
+             * explicit swipe_clean_mute==1 hides idle pill (prog>100) while preserving active racking (prog<=100)! */
             g_scope_mock_mode = 0u; g_host_data.watch_scope_mode = 0u;
             g_active_sid = 9u; g_fcrk_hud.prog_pct = 0xFFFFFFFFu;
+            g_host_data.swipe_clean_mute = 0u;
+            memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+            CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_fcrk_hud == 1u &&
+                  g_fb16[0][425u * 640u + 320u] != 0x0000u,
+                  "W33.2 Default-ON: DISP=NO_INFO (sid=9) shows armed Focus Rack pill by default!");
+            g_host_data.swipe_clean_mute = 1u;
             memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
             (void)xpan_hook_draw_fb(fake_gfxeng);
             CHECK(g_host_data.had_fcrk_hud == 0u && g_fb16[0][425u * 640u + 320u] == 0x0000u,
-                  "#355/#356: DISP=NO_INFO (sid=9) suppresses idle lv_armed Focus Rack pill (0 px!)");
+                  "W33.2 Swipe Clean View: swipe_clean_mute==1 suppresses idle lv_armed Focus Rack pill (0 px!)");
             g_fcrk_hud.prog_pct = 50u;
             memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
             CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_fcrk_hud == 1u &&
                   g_fb16[0][425u * 640u + 320u] != 0x0000u,
-                  "#355/#356: DISP=NO_INFO preserves live Focus Rack progress pill while actively racking (prog<=100)");
+                  "W33.2 Swipe Clean View: preserves live Focus Rack progress pill while actively racking (prog<=100)");
+            g_host_data.swipe_clean_mute = 0u;
             g_fcrk_hud.active = 0; g_scope_mock_present = 0; g_active_sid = 0u;
         }
 
@@ -2333,7 +2409,22 @@ int main(int argc, char **argv) {
                 CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.proxy_pill_on == 0u &&
                       g_host_data.watch_proxy_warn == 0u,
                       "W24 Proxy Warning: suppressed cleanly in Stills mode");
-                g_mock_proxy_rec_on = 0u; g_mock_movie_120p = 0u; g_sysmode = 3u;
+                /* Wave 32.1: When proxy_autogate_c2_v1 is active, calm PRX AUTO replaces amber PRX! warning */
+                g_sysmode = 3u; g_mock_proxy_rec_on = 1u; g_mock_movie_120p = 1u; g_mock_proxy_autogate = 1u;
+                g_host_data.watch_proxy_warn = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.proxy_pill_on == 2u &&
+                      g_host_data.watch_proxy_warn == 2u &&
+                      strstr((const char *)g_host_data.active_toast_text, "PROXY AUTO-MUTED") != NULL,
+                      "W32.1 Proxy Auto-Gate: calm P1 INFO toast instead of amber crash warning!");
+                { char pa[72]; u32 aa = 99u;
+                  CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, NULL, NULL, NULL, pa, &aa) > 0u &&
+                        strstr(pa, "PRX AUTO") != NULL && strstr(pa, "PRX!") == NULL && aa == XPAN_ACCENT_TEAL,
+                        "W32.1 Proxy Auto-Gate: Zone A pill shows calm teal PRX AUTO (no PRX!)");
+                  CHECK(xpan_build_status_pill_v3(3u, XPAN_HUD_OFF, 0u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 2u, NULL, NULL, NULL, pa, &aa) == 0u,
+                        "W32.1 Proxy Auto-Gate: Clean-View suppresses calm PRX AUTO cleanly");
+                }
+                g_mock_proxy_autogate = 0u; g_mock_proxy_rec_on = 0u; g_mock_movie_120p = 0u; g_sysmode = 3u;
                 g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u; g_host_data.active_toast_prio = UX_PRIO_INFO;
 
                 /* 15b. Hyperfocal Lock + Live Auto-ETTR Zone A & Zone D3 integration */
@@ -2673,6 +2764,237 @@ int main(int argc, char **argv) {
                       g_host_data.had_vitals_hud == 0u && g_host_data.had_fiz_hud == 0u &&
                       g_host_data.had_rec_tally == 0u,
                       "W31 Peers & Tally Teardown: 2-FB clean wipe leaves 0 residual ticks!");
+
+                /* 20. WAVE 32.3 SMART PROGRESSIVE SWIPE CLEAN UI & PLAIN "Off" LABEL:
+                 *     (a) Cinema HUD Off toast is plain "HUD * OFF" (no parenthetical "(STOCK UI)")
+                 *     (b) Pure-stock LiveView publishes swipe_has_overlays == 0 (100% silent on native swipe!)
+                 *     (c) Active Cinema Lab overlays publish swipe_has_overlays == 1 (preserved during brief hints!)
+                 *     (d) swipe_clean_mute == 1 mutes ALL floating Cinema Lab overlays (Zone A/D3, Guides, XPAN,
+                 *         Audio, Vitals, FIZ, REC Tally, Idle Focus Rack, Live Film FX, Ghost, Astro) with 2-FB wipe,
+                 *         while ALWAYS preserving P0 warnings (PRX!/65C!), active Focus Rack pull, Slate, & swipe hints!
+                 *     (e) Manual Menu Cinema HUD commit resets swipe_clean_mute == 0 cleanly! */
+                CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_OFF]) == 1u &&
+                      strcmp((const char *)g_host_data.active_toast_text, "HUD * OFF") == 0,
+                      "W32.3 HUD Off toast normalized to plain HUD * OFF");
+                CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_ACTIVE_MODS]) == 1u,
+                      "W32.3 restore HUD Active Mods");
+
+                /* (b) Pure-stock LiveView -> swipe_has_overlays == 0 */
+                memset(g_peers, 0, sizeof(g_peers));
+                g_sysmode = 2u; g_active_sid = 0u; g_host_data.mode = XPAN_MODE_OFF;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_host_data.swipe_clean_mute = 0u; g_host_data.swipe_has_overlays = 1u;
+                g_fg_present = 0; g_mock_astro_armed = 0; g_mock_ffx_armed = 0; g_mock_ghost_armed = 0;
+                g_mock_audio_armed = 0; g_mock_vitals_armed = 0; g_mock_fiz_armed = 0; g_mock_rec_active = 0u;
+                g_fcrk_hud.active = 0; g_mock_hyp_en = 0; g_mock_ettr_en = 0;
+                memset(&g_mock_telem, 0, sizeof(g_mock_telem));
+                g_mock_telem.imager_temp_c = XPAN_TEMP_INVALID; g_mock_telem.board_temp_c = XPAN_TEMP_INVALID;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.swipe_has_overlays == 0u,
+                      "W32.3 Pure Stock LiveView sets swipe_has_overlays == 0 (no swipe hint spam)");
+
+                /* (c) Zone A mod pill alone sets swipe_has_overlays == 1 AND keeps it 1 during a brief Zone B hint toast! */
+                g_sysmode = 3u; g_peers[XPAN_PEER_OG].present = 1; g_peers[XPAN_PEER_OG].last = 1u; /* OG 4K */
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_status_pill == 1u && g_host_data.swipe_has_overlays == 1u,
+                      "W32.3 Active OG 4K Zone A pill sets swipe_has_overlays == 1");
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, 32u, UX_PRIO_WARN, UX_ACCENT_SLATE,
+                                        1400u, UX_TF_REPLACE_SRC, "SWIPE RIGHT AGAIN \xC2\xB7 CLEAN VIEW") == 1,
+                      "W32.3 Post mid-swipe hint toast via UXMB");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_toast_drawn == 1u &&
+                      g_host_data.swipe_has_overlays == 1u,
+                      "W32.3 swipe_has_overlays stays 1 while brief Zone B hint toast yields Zone A pill!");
+
+                /* (d) Engage ALL floating Cinema Lab overlays, then flip swipe_clean_mute = 1 -> total Clean Optical View! */
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_host_data.hud_mode = XPAN_HUD_FULL_PRO;
+                g_mock_telem.focal_mm = 35u; g_mock_telem.aperture_x10 = 14u; g_mock_telem.focus_dist_mm = 2000u;
+                g_mock_telem.imager_temp_c = 42; g_mock_telem.batt_mv = 7800u;
+                g_fg_present = 1; CHECK(fg_grid_commit(1190u) == 1u, "W32.3 arm Frame Guides grid");
+                g_mock_astro_armed = 1; g_mock_ffx_armed = 1; g_mock_ghost_armed = 1;
+                g_mock_audio_armed = 1; g_mock_vitals_armed = 1; g_mock_fiz_armed = 1; g_mock_rec_active = 1u;
+                g_fcrk_hud.active = 1; g_fcrk_hud.prog_pct = 0xFFFFFFFFu; g_fcrk_hud.seq = 91u;
+                strcpy(g_fcrk_hud.text, "A:1.2M | B:3.8M");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_fg_drawn == 1u && g_host_data.had_telem_pro == 1u &&
+                      g_host_data.had_astro_hud == 1u && g_host_data.had_ffx_hud == 1u &&
+                      g_host_data.had_ghost_hud == 1u && g_host_data.had_audio_hud == 1u &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.had_fiz_hud == 1u &&
+                      g_host_data.had_rec_tally == 1u && g_host_data.had_fcrk_hud == 1u &&
+                      g_host_data.swipe_has_overlays == 1u,
+                      "W32.3 Pre-Swipe: all 10 floating Cinema Lab overlays active");
+
+                /* Swipe Right -> Clean Optical View (swipe_clean_mute = 1) + brief hint toast! */
+                g_host_data.swipe_clean_mute = 1u;
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, 32u, UX_PRIO_WARN, UX_ACCENT_SLATE,
+                                        1400u, UX_TF_REPLACE_SRC, "CLEAN VIEW \xC2\xB7 SWIPE LEFT TO SHOW") == 1,
+                      "W32.3 Post Clean View confirmation hint");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_fg_drawn == 0u && g_host_data.had_telem_pro == 0u &&
+                      g_host_data.had_astro_hud == 0u && g_host_data.had_ffx_hud == 0u &&
+                      g_host_data.had_ghost_hud == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_vitals_hud == 0u && g_host_data.had_fiz_hud == 0u &&
+                      g_host_data.had_rec_tally == 0u && g_host_data.had_fcrk_hud == 0u &&
+                      g_host_data.had_toast_drawn == 1u && g_host_data.toast_dur_ms == 1400u &&
+                      strstr((const char *)g_host_data.active_toast_text, "CLEAN VIEW") != NULL,
+                      "W32.3 Swipe Clean View mutes ALL 10 floating overlays while rendering brief 1.4s hint!");
+
+                /* In Clean View: active Focus Rack pull (prog<=100), 1-frame Slate, AND P0 65C!/PRX! STILL render! */
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                g_fcrk_hud.prog_pct = 55u; g_fcrk_hud.seq = 92u;
+                g_mock_slate_armed = 1; g_mock_slate_paints = 0u;
+                g_mock_telem.imager_temp_c = 66;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_fcrk_hud == 1u && g_host_data.had_slate_card == 1u &&
+                      g_host_data.had_status_pill == 1u &&
+                      g_host_data.had_fg_drawn == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_ffx_hud == 0u && g_host_data.had_ghost_hud == 0u,
+                      "W32.3 Clean View preserves active Focus Rack pull, 1-frame Slate & P0 66C! safety pill!");
+
+                /* Also verify XPAN bars muted in Stills Clean View */
+                g_sysmode = 2u; g_host_data.mode = XPAN_MODE_65_24; g_host_data.watch_xpan_mode = XPAN_MODE_65_24; g_fcrk_hud.active = 0; g_mock_telem.imager_temp_c = 42;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_bars_drawn == 0u, "W32.3 Clean View mutes XPAN framing bars in Stills");
+                g_host_data.mode = XPAN_MODE_OFF;
+                g_host_data.watch_xpan_mode = XPAN_MODE_OFF;
+                g_mock_slate_armed = 0;
+
+                /* Wave 33.2 Default-ON Cinema Overlays: BOTH Swipe Stage-1 AND boot-in DISP=NO_INFO keep ALL
+                 * enabled Cinema Lab overlays visible immediately without waiting for a swipe!
+                 * ONLY MONITOR_OFF (6), HUD=Off, or explicit swipe_clean_mute==1 hides them! */
+                g_sysmode = 3u; g_active_sid = 11u; g_mock_telem.disp_mode = XPAN_DISP_NO_INFO;
+                g_host_data.swipe_clean_mute = 0u;
+                g_host_data.swipe_saved_disp = 0u; /* Booted directly in DISP=NO_INFO without ever swiping! */
+                g_fcrk_hud.active = 1; g_fcrk_hud.prog_pct = 0xFFFFFFFFu;
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_status_pill == 1u && g_host_data.had_telem_pro == 1u &&
+                      g_host_data.had_fg_drawn == 1u && g_host_data.had_audio_hud == 1u &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.had_ghost_hud == 1u &&
+                      g_host_data.had_fcrk_hud == 1u && g_host_data.swipe_has_overlays == 1u,
+                      "W33.2 Default-ON: Booting in DISP=NO_INFO renders ALL Cinema Lab overlays immediately!");
+                /* Auto-unmute on enabling ANY Cinema Lab overlay (non-swipe UX_PRIO_ACTION toast clears swipe_clean_mute!) */
+                g_host_data.swipe_clean_mute = 1u;
+                CHECK(ux_post_toast_bus(&g_host_data.ux_bus, UX_SRC_VITALS, UX_PRIO_ACTION, UX_ACCENT_CYAN,
+                                        1800u, UX_TF_REPLACE_SRC, "VITALS * HUD PILL ON") == 1,
+                      "W33.2 Auto-Unmute: post UX_PRIO_ACTION from Cinema Vitals while swipe_clean_mute==1");
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.swipe_clean_mute == 0u &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.had_audio_hud == 1u &&
+                      g_host_data.had_ghost_hud == 1u && g_host_data.had_fg_drawn == 1u,
+                      "W33.2 Auto-Unmute: enabling Cinema Vitals immediately clears swipe_clean_mute and renders overlays!");
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                /* MONITOR_OFF (6) still suppresses all overlays cleanly */
+                g_mock_telem.disp_mode = XPAN_DISP_MON_OFF;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_status_pill == 0u && g_host_data.had_telem_pro == 0u &&
+                      g_host_data.had_vitals_hud == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_ghost_hud == 0u && g_host_data.had_fcrk_hud == 0u,
+                      "W33.2 MONITOR_OFF (6) cleanly suppresses all Cinema Lab overlays!");
+                g_active_sid = 0u; g_mock_telem.disp_mode = 0u;
+
+                /* Swipe Left -> swipe_clean_mute = 0 restores all active overlays immediately! */
+                g_sysmode = 3u; g_host_data.swipe_clean_mute = 0u;
+                g_fcrk_hud.active = 1; g_fcrk_hud.prog_pct = 0xFFFFFFFFu;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_fg_drawn == 1u && g_host_data.had_telem_pro == 1u &&
+                      g_host_data.had_astro_hud == 1u && g_host_data.had_ffx_hud == 1u &&
+                      g_host_data.had_ghost_hud == 1u && g_host_data.had_audio_hud == 1u &&
+                      g_host_data.had_vitals_hud == 1u && g_host_data.had_fiz_hud == 1u &&
+                      g_host_data.had_rec_tally == 1u && g_host_data.had_fcrk_hud == 1u,
+                      "W32.3 Swipe Left restore brings ALL 10 Cinema Lab overlays back immediately!");
+
+                /* (e) Manual Menu Cinema HUD change resets swipe_clean_mute == 0! */
+                g_host_data.swipe_clean_mute = 1u;
+                CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_ACTIVE_MODS]) == 1u &&
+                      g_host_data.swipe_clean_mute == 0u && g_host_data.hud_mode == XPAN_HUD_ACTIVE_MODS,
+                      "W32.3 Menu Cinema HUD commit cleanly resets swipe_clean_mute = 0!");
+
+                /* Clean teardown */
+                g_fg_present = 0; g_mock_astro_armed = 0; g_mock_ffx_armed = 0; g_mock_ghost_armed = 0;
+                g_mock_audio_armed = 0; g_mock_vitals_armed = 0; g_mock_fiz_armed = 0; g_mock_rec_active = 0u;
+                g_fcrk_hud.active = 0; memset(g_peers, 0, sizeof(g_peers));
+                g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                memset(&g_mock_telem, 0, sizeof(g_mock_telem));
+                g_mock_telem.imager_temp_c = XPAN_TEMP_INVALID; g_mock_telem.board_temp_c = XPAN_TEMP_INVALID;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u, "W32.3 clean teardown 0 residual ticks");
+
+                /* 21. WAVE 33 FOUR NEW OFFBITMAP PEER COMPOSITORS ('UHDR', 'IBIS', 'UXER', 'ARCD') */
+                g_host_data.uhdr_draws = 0u; g_host_data.ibis_draws = 0u;
+                g_host_data.uxer_draws = 0u; g_host_data.arcade_draws = 0u;
+                g_host_data.w33_peer_draws = 0u;
+                g_mock_uhdr_paints = 0u; g_mock_ibis_paints = 0u; g_mock_uxer_paints = 0u; g_mock_arcade_paints = 0u;
+
+                /* 21a. Playback (sm==4, sid==54): UHDR + UXER ALWAYS draw even with swipe_clean_mute==1 & HUD=Off! */
+                g_sysmode = 4u; g_active_sid = 54u;
+                g_host_data.swipe_clean_mute = 1u; g_host_data.hud_mode = XPAN_HUD_OFF;
+                g_mock_uhdr_pb = 1; g_mock_uxer_pb = 1;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_uhdr_hud == 1u && g_host_data.uhdr_draws == 1u &&
+                      g_host_data.had_uxer_hud == 1u && g_host_data.uxer_draws == 1u &&
+                      g_fb16[0][60u * 640u + 540u] == 0xFD4Fu && g_fb16[0][360u * 640u + 500u] == 0x4CEFu,
+                      "W33 Playback (sm==4): UHDR + UXER badges draw even with swipe_clean_mute==1 & HUD=Off!");
+                g_active_sid = 0x2e1u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_uhdr_hud == 0u && g_host_data.had_uxer_hud == 0u && g_host_data.clear_ticks == 1u,
+                      "W33 Playback Menu (0x2e1): suppresses UHDR + UXER badges and triggers 2-FB clean wipe!");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u, "W33 Playback 2-FB wipe finishes cleanly");
+                g_mock_uhdr_pb = 0; g_mock_uxer_pb = 0;
+                g_host_data.swipe_clean_mute = 0u; g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
+
+                /* 21b. Shooting LiveView: IBIS + UXER + UHDR active status -> draw & publish swipe_has_overlays==1! */
+                g_sysmode = 2u; g_active_sid = 0u;
+                g_host_data.swipe_has_overlays = 0u;
+                g_mock_ibis_armed = 1; g_mock_uxer_shoot = 1; g_mock_uhdr_shoot = 1;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_ibis_hud == 1u && g_host_data.ibis_draws == 1u &&
+                      g_host_data.had_uxer_hud == 1u && g_host_data.uxer_draws == 2u &&
+                      g_host_data.had_uhdr_hud == 1u && g_host_data.uhdr_draws == 2u &&
+                      g_host_data.swipe_has_overlays == 1u &&
+                      g_fb16[0][120u * 640u + 560u] == 0x2E7Fu && g_fb16[0][360u * 640u + 500u] == 0x4CEFu &&
+                      g_fb16[0][60u * 640u + 540u] == 0xFD4Fu,
+                      "W33 Shooting: IBIS + UXER + UHDR draw cleanly and publish swipe_has_overlays==1!");
+                g_host_data.swipe_clean_mute = 1u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_ibis_hud == 0u && g_host_data.had_uxer_hud == 0u &&
+                      g_host_data.had_uhdr_hud == 0u && g_host_data.clear_ticks == 1u,
+                      "W33 Stage-2 Swipe: swipe_clean_mute==1 mutes IBIS + UXER + UHDR shooting overlays!");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u, "W33 Shooting swipe wipe finishes cleanly");
+                g_host_data.swipe_clean_mute = 0u;
+
+                /* 21c. Opt-in Camera Arcade ('ARCD'): yields floating Cinema HUD tags cleanly & wipes 2-FB on exit! */
+                g_sysmode = 3u; g_active_sid = 0u;
+                g_peers[XPAN_PEER_OG].present = 1; g_peers[XPAN_PEER_OG].last = 1u;
+                g_mock_audio_armed = 1; g_mock_arcade_armed = 1;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_arcade_hud == 1u && g_host_data.arcade_draws == 1u &&
+                      g_host_data.had_status_pill == 0u && g_host_data.had_audio_hud == 0u &&
+                      g_host_data.had_ibis_hud == 0u && g_host_data.had_uxer_hud == 0u &&
+                      g_fb16[0][240u * 640u + 320u] == 0x0F0Fu,
+                      "W33 Arcade: renders unobstructed and yields floating Cinema HUD tags + peers cleanly!");
+                g_mock_rec_active = 1u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_arcade_hud == 0u && g_host_data.had_rec_tally == 1u &&
+                      g_host_data.had_audio_hud == 1u,
+                      "W33 Arcade REC guard: yields immediately when REC starts!");
+                g_mock_rec_active = 0u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_arcade_hud == 1u,
+                      "W33 Arcade re-active");
+                g_mock_arcade_armed = 0; g_mock_audio_armed = 0; g_mock_ibis_armed = 0;
+                g_mock_uxer_shoot = 0; g_mock_uhdr_shoot = 0; memset(g_peers, 0, sizeof(g_peers));
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.had_arcade_hud == 0u && g_host_data.clear_ticks == 1u,
+                      "W33 Arcade exit: clears had_arcade_hud and triggers 2-FB clean wipe!");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u && g_host_data.w33_peer_draws >= 7u,
+                      "W33 Arcade exit: 2-FB wipe finishes cleanly and w33_peer_draws tracked!");
             }
         }
     }

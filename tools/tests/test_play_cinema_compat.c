@@ -196,6 +196,9 @@ static void test_boxaware_mp4_and_proxy(void) {
     probed = pcc_mp4_probe_boxaware(&rd);
     CHECK(PCC_PROBE_W(probed) == 6912u && PCC_PROBE_H(probed) == 2880u && PCC_PROBE_CODEC(probed) == 1u,
           "Box-aware prober parses 6912x2880 AVC1 past 512 KB udta");
+    CHECK(PCC_ASPECT_16_9  == 0x50420000u, "PCC_ASPECT_16_9 matches evf_dsq ABI 0x50420000");
+    CHECK(PCC_ASPECT_3_2   == 0x50420203u, "PCC_ASPECT_3_2 matches evf_dsq ABI 0x50420203");
+    CHECK(PCC_ASPECT_240_1 == 0x5042050cu, "PCC_ASPECT_240_1 matches evf_dsq ABI 0x5042050c");
     CHECK(pcc_classify_aspect(6912u, 2880u) == PCC_ASPECT_240_1, "6912x2880 classified as 2.40:1");
     CHECK(pcc_classify_aspect(5760u, 3840u) == PCC_ASPECT_3_2,   "5760x3840 classified as 3:2");
     CHECK(pcc_classify_aspect(3840u, 2160u) == PCC_ASPECT_16_9,  "3840x2160 classified as 16:9");

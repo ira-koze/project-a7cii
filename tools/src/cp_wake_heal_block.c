@@ -85,6 +85,7 @@ struct wh_small_site {
 #endif
 
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 /* ---- Magic & Constants ---- */
 #define WH_VER                  1u
@@ -170,7 +171,8 @@ struct wh_small_site {
 #define WH_JUMP_NS              100000000ULL  /* 100 ms clock delta jump */
 #define WH_FRAME_GAP_NS         1500000000ULL /* 1.5 s frame gap (fallback wake signal) */
 #define WH_PROBE_INTERVAL_NS    100000000ULL  /* 100 ms between CP probe retries */
-#define WH_PROBE_BUDGET_INIT    25u           /* up to 2.5 s while CP PCIe EP boots */
+#define WH_PROBE_BUDGET_INIT    50u           /* up to 5.0 s while CP PCIe EP / UIPC / IMAGER boots */
+#define WH_STILLS_BUDGET_INIT   30u           /* up to 3.0 s retry budget upon entering Stills */
 #define WH_DMM_MAX_RETRIES      6u
 #define WH_DMM_RETRY_NS         15000000L     /* 15 ms */
 
@@ -601,6 +603,7 @@ struct wh_io {
     u64      dma_maplen;
     volatile u8 *dma_buf;
     u64      lm_base;
+    int      dmm_yielded;
 };
 
 static int resolve_sencore(u64 sb, struct wh_io *io) {
@@ -863,6 +866,7 @@ static void post_film_toast(const char *msg, u32 accent, u32 dur_ms) {
 #else /* HOST_TEST */
 struct wh_io {
     int dummy;
+    int dmm_yielded;
 };
 extern u64  host_read_clock_ns(u32 clk_id);
 extern u32  host_read_rec_status(void);
@@ -911,6 +915,26 @@ static void wh_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
         return;
     }
     post_film_toast(msg, accent, dur_ms);
+}
+
+/* Wave 32.2: Yield `scope_osd` persistent 61 KB DMM Unit 0x192 cleanly before
+ * allocating our 4 KB DMM buffer, and release strictly after `dmm_free`. */
+static u32 wh_open_io(struct wh_io *io, u32 max_tries) {
+    io->dmm_yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
+    u32 oerr = open_io(io, max_tries);
+    if (oerr != WH_ERR_OK && io->dmm_yielded) {
+        scope_dmm_yield_release((sdy_u64)H.base);
+        io->dmm_yielded = 0;
+    }
+    return oerr;
+}
+
+static void wh_close_io(struct wh_io *io) {
+    close_io(io);
+    if (io->dmm_yielded) {
+        scope_dmm_yield_release((sdy_u64)H.base);
+        io->dmm_yielded = 0;
+    }
 }
 
 #ifndef HOST_TEST
@@ -1028,21 +1052,29 @@ static void split_tbl_apply_mode(u8 *buf, const u8 *tbl, u32 mode) {
 
 /* ---- L5 DrvParam Chain Finder ----
  * 0x018aeb8c holds the control object, +0x684 holds the driver object, and
- * the driver object header is {unknown, count, ids, ?, base} at +0x18. */
+ * the driver object header is {unknown, count, ids, ?, base} at +0x18.
+ * Returns:  1 = valid record VA found,
+ *          -1 = transient CP boot / DMA not-ready state (NULL pointer or DMA fail),
+ *           0 = hard corrupt / non-stock chain. */
 static int find_drv_record(struct wh_io *io, u64 *out_rec_va) {
     u32 ctrl = 0u;
-    if (!cp_read32(io, WH_CP_IMAGER_VA, &ctrl) || bad_cp_ptr(ctrl)) return 0;
+    if (!cp_read32(io, WH_CP_IMAGER_VA, &ctrl)) return -1;
+    if (ctrl == 0u) return -1;
+    if (bad_cp_ptr(ctrl)) return 0;
     u32 obj = 0u;
-    if (!cp_read32(io, (u64)ctrl + WH_CP_CTRL_DRVPARAM, &obj) || bad_cp_ptr(obj)) return 0;
+    if (!cp_read32(io, (u64)ctrl + WH_CP_CTRL_DRVPARAM, &obj)) return -1;
+    if (obj == 0u) return -1;
+    if (bad_cp_ptr(obj)) return 0;
     u8 hdr_b[0x18];
-    if (!cp_read(io, (u64)obj, 0x18u, hdr_b)) return 0;
+    if (!cp_read(io, (u64)obj, 0x18u, hdr_b)) return -1;
     u32 count = rd_le32(hdr_b + 4);
     u32 ids   = rd_le32(hdr_b + 8);
     u32 base  = rd_le32(hdr_b + 0x10);
-    if (count == 0u || count > 64u || bad_cp_ptr(ids) || bad_cp_ptr(base)) return 0;
+    if (count == 0u || ids == 0u || base == 0u) return -1;
+    if (count > 64u || bad_cp_ptr(ids) || bad_cp_ptr(base)) return 0;
 
     u8 id_buf[256];
-    if (!cp_read(io, (u64)ids, count * 4u, id_buf)) return 0;
+    if (!cp_read(io, (u64)ids, count * 4u, id_buf)) return -1;
     u32 idx = 0xffu;
     for (u32 i = 0u; i < count; i++) {
         if (rd_le32(id_buf + i * 4u) == WH_DRV_MODE_ID) { idx = i; break; }
@@ -1110,15 +1142,37 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         goto fail;
     }
 
-    /* 3B. Verify UIPC SenSlave handle chain (0x01a7eaac -> node+0x14 == 0x00bef5c3) */
+    /* 3B. Verify UIPC SenSlave handle chain (0x01a7eaac -> node+0x14 == 0x00bef5c3).
+     *     During early CP boot after Suspend-to-RAM resume, DMA reads or NULL pointers
+     *     are transient (0 bytes written to CP yet) -> retry while probe_budget > 0. */
     u32 uipc_node = 0u, uipc_fn = 0u;
-    if (!cp_read32(io, WH_CP_UIPC_HDL_VA, &uipc_node) || bad_cp_ptr(uipc_node)) {
+    if (!cp_read32(io, WH_CP_UIPC_HDL_VA, &uipc_node)) {
+        d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (uipc_node == 0u) {
+        d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
+        err = WH_ERR_UIPC_NODE;
+        goto retry_or_fail;
+    }
+    if (bad_cp_ptr(uipc_node)) {
         d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
         err = WH_ERR_UIPC_NODE;
         goto fail;
     }
     d->last_uipc_node = uipc_node;
-    if (!cp_read32(io, (u64)uipc_node + WH_CP_UIPC_FN_OFF, &uipc_fn) || uipc_fn != WH_CP_UIPC_STOCK_FN) {
+    if (!cp_read32(io, (u64)uipc_node + WH_CP_UIPC_FN_OFF, &uipc_fn)) {
+        d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (uipc_fn == 0u) {
+        d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
+        err = WH_ERR_UIPC_FN;
+        goto retry_or_fail;
+    }
+    if (uipc_fn != WH_CP_UIPC_STOCK_FN) {
         d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
         err = WH_ERR_UIPC_FN;
         goto fail;
@@ -1127,7 +1181,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     /* 3C. Verify Cold Cave 0x00c2ff00..0x00c2ff3f is 64 zero bytes */
     if (!cp_read(io, WH_CP_COLD_CAVE_VA, 64u, tmp_buf)) {
         err = WH_ERR_DMA_RD;
-        goto fail;
+        goto retry_or_fail;
     }
     for (u32 i = 0u; i < 64u; i++) {
         if (tmp_buf[i] != 0u) {
@@ -1141,7 +1195,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     for (u32 i = 0u; i < 4u; i++) {
         if (!cp_read(io, (u64)WH_DMM_RECS[i].rec_addr, 20u, tmp_buf)) {
             err = WH_ERR_DMA_RD;
-            goto fail;
+            goto retry_or_fail;
         }
         for (u32 j = 0u; j < 20u; j++) {
             if (tmp_buf[j] != WH_DMM_RECS[i].stock[j]) {
@@ -1154,15 +1208,17 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
 
     /* 3E. Verify L5 DrvParam chain + all 31 stock bytes */
     u64 drv_va = 0UL;
-    if (!find_drv_record(io, &drv_va)) {
+    int drv_rc = find_drv_record(io, &drv_va);
+    if (drv_rc <= 0) {
         d->last_guard_addr = (u32)WH_CP_IMAGER_VA;
         err = WH_ERR_DRV_CHAIN;
+        if (drv_rc < 0) goto retry_or_fail;
         goto fail;
     }
     d->last_drv_addr = (u32)drv_va;
     if (!cp_read(io, drv_va, WH_CP_REC_LEN, tmp_buf)) {
         err = WH_ERR_DMA_RD;
-        goto fail;
+        goto retry_or_fail;
     }
     for (u32 i = 0u; i < 31u; i++) {
         if (tmp_buf[WH_DRV_OFFS[i]] != WH_DRV_STOCK[i]) {
@@ -1173,14 +1229,20 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     }
 
     /* 3F. Verify L5 split0 & split1 match stock Mode 0 */
-    if (!cp_read(io, WH_CP_SPLIT0_VA, WH_CP_SPLIT_LEN, tmp_buf) ||
-        !split_tbl_matches_stock(tmp_buf, WH_SPLIT0_TBL)) {
+    if (!cp_read(io, WH_CP_SPLIT0_VA, WH_CP_SPLIT_LEN, tmp_buf)) {
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (!split_tbl_matches_stock(tmp_buf, WH_SPLIT0_TBL)) {
         d->last_guard_addr = (u32)WH_CP_SPLIT0_VA;
         err = WH_ERR_SPLIT_GUARD;
         goto fail;
     }
-    if (!cp_read(io, WH_CP_SPLIT1_VA, WH_CP_SPLIT_LEN, tmp_buf) ||
-        !split_tbl_matches_stock(tmp_buf, WH_SPLIT1_TBL)) {
+    if (!cp_read(io, WH_CP_SPLIT1_VA, WH_CP_SPLIT_LEN, tmp_buf)) {
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (!split_tbl_matches_stock(tmp_buf, WH_SPLIT1_TBL)) {
         d->last_guard_addr = (u32)WH_CP_SPLIT1_VA;
         err = WH_ERR_SPLIT_GUARD;
         goto fail;
@@ -1191,7 +1253,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         u32 slen = WH_SMALL[i].len;
         if (!cp_read(io, (u64)WH_SMALL[i].addr, slen, tmp_buf)) {
             err = WH_ERR_DMA_RD;
-            goto fail;
+            goto retry_or_fail;
         }
         for (u32 j = 0u; j < slen; j++) {
             if (tmp_buf[j] != WH_SMALL[i].stock[j]) {
@@ -1220,7 +1282,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
             const u8 *old_b = is_cave ? 0 : (l16_stream + pos + s_len);
             if (!cp_read(io, (u64)s_addr, s_len, tmp_buf)) {
                 err = WH_ERR_DMA_RD;
-                goto fail;
+                goto retry_or_fail;
             }
             if (is_cave) {
                 for (u32 k = 0u; k < s_len; k++) {
@@ -1500,6 +1562,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
          * copy service.  It writes the 16-byte node window with CP CPU stores,
          * which bypasses the AP-DMA rejection on the runtime-allocated node. */
         int dmm_success = 0;
+        int dmm_commit_tried = 0;
         if (!first_success && !rawpoke_success) {
             u8 node_orig[16];
             u8 node_patch[16];
@@ -1509,7 +1572,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
                 d->dmm_used = 1u;
                 int set_ok = cp_dmm_write_block(io, fn_slot, node_patch, 16u, 0u);
                 d->dmm_set_ok = (u32)(set_ok != 0);
-                int commit_tried = (d->dmm_commit_rc != 0xffffffffu) ? 1 : 0;
+                dmm_commit_tried = (d->dmm_commit_rc != 0xffffffffu) ? 1 : 0;
                 if (set_ok) {
                     int dt_ok = cp_trigger_cache_clean(io, WH_CP_RECEIPT_VA, 64u);
                     d->dmm_trigger_ok = (u32)(dt_ok != 0);
@@ -1519,7 +1582,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
                     dmm_success = (dt_ok && dr_ok && dr > r_before) ? 1 : 0;
                 }
                 d->dmm_success = (u32)(dmm_success != 0);
-                if (commit_tried) {
+                if (dmm_commit_tried) {
                     int drest = cp_dmm_write_block(io, fn_slot, node_orig, 16u, 1u);
                     d->dmm_rest_ok = (u32)(drest != 0);
                     u32 dfrb = 0u;
@@ -1540,8 +1603,8 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
             }
         }
 
-        /* The normal cached path still needs its immediate restore. */
-        if (!rawpoke_used) {
+        /* The normal cached path still needs its immediate restore (unless rawpoke or DMM already restored). */
+        if (!rawpoke_used && !dmm_commit_tried) {
             d->icache_step = 7u;
             int rest_ok = cp_write32(io, fn_slot, WH_CP_UIPC_STOCK_FN);
             u32 final_rb = 0u;
@@ -1560,7 +1623,8 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         d->icache_step = 9u;
         int ra_ok = cp_read32(io, WH_CP_RECEIPT_VA, &r_after);
         d->icache_after = r_after;
-        if (!trig_ok || !d->icache_rest_ok || !rb_ok || fn_rb != WH_CP_UIPC_STOCK_FN ||
+        int any_trig_ok = (trig_ok || rawpoke_success || dmm_success) ? 1 : 0;
+        if (!any_trig_ok || !d->icache_rest_ok || !rb_ok || fn_rb != WH_CP_UIPC_STOCK_FN ||
             !ra_ok || r_after <= r_before) {
             err = WH_ERR_ICACHE_FLUSH;
             goto fail;
@@ -1624,6 +1688,14 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     wh_post_toast("WAKE-HEAL * CP RESTORED (OK)", UX_PRIO_ACTION, WH_ACCENT_GREEN, 2000u);
     return WH_ERR_OK;
 
+retry_or_fail:
+    if (d->probe_budget > 0u) {
+        if (scratch) free_scratch(scratch, 20480UL);
+        d->last_err = err;
+        d->probe_dma_retry++;
+        return err;
+    }
+
 fail:
     if (scratch) free_scratch(scratch, 20480UL);
     d->last_err = err;
@@ -1666,15 +1738,20 @@ u32 wake_heal_tick(u32 sm) {
         trig |= 1u;
     } else {
         u64 d_mono = mono_ns - d->last_mono_ns;
-        if (boot_ns >= d->last_boot_ns) {
+        if (boot_ns < d->last_boot_ns) {
+            trig |= 2u;
+        } else {
             u64 d_boot = boot_ns - d->last_boot_ns;
             if (d_boot > d_mono + WH_JUMP_NS) trig |= 2u; /* Signal 2: BOOTTIME advanced over MONO */
         }
-        if (real_ns >= d->last_real_ns) {
+        if (real_ns < d->last_real_ns) {
+            trig |= 4u;
+        } else {
             u64 d_real = real_ns - d->last_real_ns;
             if (d_real > d_mono + WH_JUMP_NS) trig |= 4u; /* Signal 3: REALTIME advanced over MONO */
-            if (d_real >= WH_FRAME_GAP_NS)    trig |= 8u; /* Signal 4: >= 500 ms frame gap */
+            if (d_real >= WH_FRAME_GAP_NS)    trig |= 8u; /* Signal 4: >= 1.5 s frame gap */
         }
+        if (d_mono >= WH_FRAME_GAP_NS) trig |= 8u; /* Signal 4b: monotonic frame gap (even if RTC stepped back) */
     }
 
     if (d->force_probe) {
@@ -1697,7 +1774,7 @@ u32 wake_heal_tick(u32 sm) {
     int want_heal_now = (d->heal_pending != 0u && sm == 2u);
     if (want_heal_now && d->probe_budget == 0u) {
         /* Fresh retry budget when entering Stills after a Movie-mode wake */
-        d->probe_budget  = 10u;
+        d->probe_budget  = WH_STILLS_BUDGET_INIT;
         d->last_probe_ns = 0ULL;
     }
     if (!want_heal_now && d->probe_budget == 0u) {
@@ -1721,11 +1798,11 @@ u32 wake_heal_tick(u32 sm) {
     if (d->probe_budget > 0u) d->probe_budget--;
 
     struct wh_io io;
-    u32 oerr = open_io(&io, want_heal_now ? WH_DMM_MAX_RETRIES : 1u);
+    u32 oerr = wh_open_io(&io, want_heal_now ? WH_DMM_MAX_RETRIES : 1u);
     u32 res = 0u;
     if (oerr == WH_ERR_OK) {
         u32 herr = do_wake_heal_inner(&io, sm);
-        close_io(&io);
+        wh_close_io(&io);
         res = (herr == WH_ERR_OK && d->heal_pending == 0u) ? 1u : 0u;
     } else {
         /* DMM/PCIe EP might still be coming up right after resume; retry while probe_budget > 0 */

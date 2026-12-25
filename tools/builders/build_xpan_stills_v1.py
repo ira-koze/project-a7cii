@@ -207,7 +207,7 @@ HUD_STATES = [
     (1, 2690, 0x5A8A190, "Mods + Optics"),
     (2, 2691, 0x5A8A248, "Full Pro HUD"),
     (3, 2692, 0x5A8A300, "Toasts Only"),
-    (4, 2693, 0x5A8A3B8, "Off (Stock UI)"),
+    (4, 2693, 0x5A8A3B8, "Off"),
 ]
 HUD_ALIASES = [s[1] for s in HUD_STATES]
 
@@ -834,8 +834,22 @@ def run_host_unit_tests():
              "-DHOST_TEST", str(td / "test_xpan_stills_v1.c"), str(td / "frame_guides_block.c"),
              "-o", str(exe)])
         out = run([str(exe), str(CPAPP_P), str(APPFW_P)])
-        print(" ", out.strip())
+        print("  [HOST x86_64]", out.strip())
         assert "ALL " in out and "HOST ASSERTIONS PASSED" in out
+        qemu_bin = MOD_ROOT / "qemu-bench" / "wsl-tools" / "qemu-aarch64-static"
+        if qemu_bin.is_file():
+            def _wsl(p_):
+                rp = str(Path(p_).resolve()).replace("\\", "/")
+                return f"/mnt/{rp[0].lower()}{rp[2:]}" if (len(rp) >= 2 and rp[1] == ":") else rp
+            a64 = td / "test_xpan_stills_v1_a64"
+            run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl",
+                 "-mcpu=cortex_a53", "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-Wno-unused-function", "-DHOST_TEST",
+                 str(td / "test_xpan_stills_v1.c"), str(td / "frame_guides_block.c"),
+                 "-o", str(a64)])
+            qout = run(["wsl", "-d", "Ubuntu", "--", _wsl(qemu_bin), _wsl(a64), _wsl(CPAPP_P), _wsl(APPFW_P)])
+            print("  [QEMU AARCH64]", qout.strip())
+            assert "ALL " in qout and "HOST ASSERTIONS PASSED" in qout
 
 
 print("=== Step 1: Pure-C Host Unit Test & Wave 23A UX Verification ===")

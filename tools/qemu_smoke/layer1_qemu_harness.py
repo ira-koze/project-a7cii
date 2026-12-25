@@ -21,7 +21,15 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 _HERE = Path(__file__).resolve().parent
-if (_HERE / "guest_smoke_runner.c").is_file():
+if (_HERE / "bench_paths.py").is_file():
+    if str(_HERE) not in sys.path:
+        sys.path.insert(0, str(_HERE))
+    import bench_paths as _BP
+    SCRIPT_DIR = _BP.SCRIPT_DIR
+    MOD_ROOT = _BP.MOD_ROOT
+    BENCH_DIR = _BP.BENCH_DIR
+elif (_HERE / "guest_smoke_runner.c").is_file():
+    SCRIPT_DIR = _HERE
     BENCH_DIR = _HERE
     MOD_ROOT = BENCH_DIR.parent
 else:
@@ -37,11 +45,12 @@ else:
         _found = next((p for p in _HERE.parents if (p / "qemu-bench" / "cp_state_builder.py").is_file()), None)
         MOD_ROOT = _found if _found is not None else _HERE.parent.parent.parent
         BENCH_DIR = MOD_ROOT / "qemu-bench"
+    SCRIPT_DIR = BENCH_DIR
 WSL_TOOLS = BENCH_DIR / "wsl-tools"
 CACHE_DIR = BENCH_DIR / ".cache"
 
-if str(BENCH_DIR) not in sys.path:
-    sys.path.insert(0, str(BENCH_DIR))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 import cp_state_builder  # noqa: E402
 
 # Wave 28 Hard Anti-Overflow Limits (Ver. 2.01 Sony 3rd-column Menu Group List View `x24` @ appFw 0x180dcac
@@ -460,12 +469,12 @@ def ensure_guest_binaries(python_exe: Path | None = None) -> tuple[Path, Path]:
     py = python_exe or Path(sys.executable)
     qemu_bin = WSL_TOOLS / "qemu-aarch64-static"
     if not qemu_bin.is_file():
-        wsl_script = win_to_wsl_path(BENCH_DIR / "bootstrap_wsl_qemu.py")
-        r = subprocess.run(["wsl", "-d", "Ubuntu", "--", "python3", "-B", wsl_script], capture_output=True, text=True)
+        wsl_script = win_to_wsl_path(SCRIPT_DIR / "bootstrap_wsl_qemu.py")
+        r = subprocess.run(["wsl", "-d", "Ubuntu", "--", "python3", "-B", wsl_script, win_to_wsl_path(WSL_TOOLS)], capture_output=True, text=True)
         if r.returncode != 0 or not qemu_bin.is_file():
             raise RuntimeError(f"Failed to bootstrap qemu-aarch64-static in WSL2:\n{r.stderr}\n{r.stdout}")
 
-    src_c = BENCH_DIR / "guest_smoke_runner.c"
+    src_c = SCRIPT_DIR / "guest_smoke_runner.c"
     runner_bin = WSL_TOOLS / "guest_smoke_runner_aarch64"
     WSL_TOOLS.mkdir(parents=True, exist_ok=True)
     if not runner_bin.is_file() or runner_bin.stat().st_mtime < src_c.stat().st_mtime:
@@ -554,7 +563,7 @@ def run_layer1_smoke(
             job_payload["dump_appfw_out"] = win_to_wsl_path(dump_file)
         job_file.write_text(json.dumps(job_payload, indent=2) + "\n", encoding="utf8")
 
-        wsl_exec = win_to_wsl_path(BENCH_DIR / "wsl_guest_exec.py")
+        wsl_exec = win_to_wsl_path(SCRIPT_DIR / "wsl_guest_exec.py")
         wsl_job = win_to_wsl_path(job_file)
         proc = subprocess.run(
             ["wsl", "-d", wsl_distro, "--", "python3", "-B", wsl_exec, wsl_job],

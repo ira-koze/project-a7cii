@@ -33,6 +33,7 @@ from pathlib import Path
 WAVE_DIR = _paths.work_dir("build_cp_wake_heal_v1")
 MOD_ROOT = _paths.MOD_ROOT
 UX_HDR = _paths.find_file("ux_toast_bus.h")
+SDY_HDR = _paths.find_file("scope_dmm_yield.h")
 HELPER = (
     _paths.UPSTREAM_DIR
     / "windows"
@@ -66,6 +67,19 @@ FORBIDDEN_LSE_PREFIXES = (
     "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
     "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
 )
+FP_SIMD_RE = re.compile(r"\b(?:[bhsdqv]\d+|fpcr|fpsr)\b")
+
+
+def find_helper_file(name: str) -> Path:
+    for d in (
+        HELPER,
+        MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper",
+        MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper",
+    ):
+        p = d / name
+        if p.is_file():
+            return p
+    raise FileNotFoundError(f"Missing helper header {name}")
 
 
 @dataclass(frozen=True)
@@ -144,7 +158,7 @@ def parse_ram_words(path: Path) -> list[tuple[int, bytes, bytes]]:
 
 
 def parse_dmm_records() -> list[tuple[int, int, int, bytes]]:
-    path = HELPER / "expected_dmm_dmmwb4688_c2_v1.h"
+    path = find_helper_file("expected_dmm_dmmwb4688_c2_v1.h")
     text = path.read_text(encoding="utf8")
     site_text = re.search(
         r"static\s+const\s+struct\s+dmm_site\s+dmm_sites\[\]\s*=\s*\{(.*?)\n\};\s*",
@@ -271,7 +285,7 @@ def build_raw_spans(modules: tuple[str, ...]) -> tuple[bytes, dict[str, int]]:
     all_words: dict[int, tuple[bytes, bytes, str]] = {}
     module_counts: dict[str, int] = {}
     for design in modules:
-        rows = parse_ram_words(HELPER / f"expected_words_{design}.h")
+        rows = parse_ram_words(find_helper_file(f"expected_words_{design}.h"))
         module_counts[design] = len(rows)
         for addr, stock, changed in rows:
             if addr in all_words:
@@ -418,7 +432,7 @@ def validate_raw(raw: bytes) -> tuple[int, int]:
 
 def build_region(region: Region) -> None:
     dlsym, recstat = appfw_prologues()
-    og_pool = _paths.find_file(region.pool_name)
+    og_pool = _paths.find_file(region.pool_name, extra_dirs=(MOD_ROOT, _paths.work_dir("build_og_menu_v1")))
     lines = transform_og_pool(og_pool, region)
     lines += [
         "static const u32 G_DLSYM[4] = {" + fmt_u32(dlsym) + "};",
@@ -517,6 +531,7 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
         ):
             shutil.copyfile((WAVE_DIR / name) if (WAVE_DIR / name).is_file() else _paths.find_file(name), td / name)
         shutil.copyfile(UX_HDR, td / "ux_toast_bus.h")
+        shutil.copyfile(SDY_HDR, td / "scope_dmm_yield.h")
         ld = td / "link.ld"
         ld.write_text(
             "ENTRY(wake_heal_tick)\nSECTIONS {\n  . = 0;\n  .text : {\n"
@@ -527,11 +542,14 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
         )
         obj, elf, raw_path = td / "block.o", td / "block.elf", td / "block.bin"
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-Oz", "-mcmodel=tiny", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-            "-fPIE", "-fno-plt", "-ffixed-x18", "-fno-asynchronous-unwind-tables",
-            "-fno-jump-tables", "-ffunction-sections", "-mgeneral-regs-only",
-            "-Wall", "-Wextra", "-Werror",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
+            "-Xclang", "-target-feature", "-Xclang", "-neon",
+            "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+            "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+            "-mno-outline-atomics", "-Oz", "-mcmodel=tiny", "-ffreestanding",
+            "-fno-builtin", "-fno-stack-protector", "-fPIE", "-fno-plt",
+            "-ffixed-x18", "-fno-asynchronous-unwind-tables", "-fno-jump-tables",
+            "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
         ]
         if region.is_pal:
             cflags.append("-DWH_REGION_PAL")
@@ -569,6 +587,8 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
                     raise ValueError(f"forbidden ADRP in {name} at {ins.address:#x}")
                 if any(mn.startswith(prefix) for prefix in FORBIDDEN_LSE_PREFIXES):
                     raise ValueError(f"forbidden ARMv8.1 LSE {mn} in {name} at {ins.address:#x}")
+                if FP_SIMD_RE.search(ins.op_str):
+                    raise ValueError(f"forbidden FP/SIMD {mn} {ins.op_str} in {name} at {ins.address:#x}")
             if name == "wake_heal_tick" and not any(
                 ins.mnemonic == "ldr" and "#0x10" in ins.op_str
                 for ins in insns[:12]
@@ -580,7 +600,7 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
         audit_zero_nvram(bytes(raw), f"{region.name} Wake-Heal block")
         print(
             f"{region.name}: block={len(raw)} B, funcs={len(funcs)}, insns={total_insns}, "
-            "H=0, wake_heal_tick=0x40, 0 ADRP, 0 LSE, 0 NVRAM"
+            "H=0, wake_heal_tick=0x40, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 NVRAM"
         )
         (WAVE_DIR / f"cp_wake_heal_block_{region.name.lower()}.bin").write_bytes(raw)
         shutil.copyfile(elf, WAVE_DIR / f"cp_wake_heal_block_{region.name.lower()}.elf")
@@ -677,11 +697,17 @@ def elf_soname(data: bytes) -> str:
     if dynamic is None:
         raise ValueError("missing PT_DYNAMIC")
     tags: dict[int, int] = {}
+    needed = 0
     for off in range(dynamic[0], dynamic[0] + dynamic[1], 16):
         tag, value = struct.unpack_from("<qQ", data, off)
         if tag == 0:
             break
-        tags.setdefault(tag, value)
+        if tag == 1:
+            needed += 1
+        else:
+            tags.setdefault(tag, value)
+    if needed != 0:
+        raise ValueError(f"forbidden DT_NEEDED entries: {needed}")
     strtab_va = tags[5] + tags[14]
     for start, end, file_off in loads:
         if start <= strtab_va < end:
@@ -699,10 +725,14 @@ def build_modules(region: Region) -> dict[int, tuple[str, int]]:
     pb_h = build_pb_header(design, block_blob, pb_s0, pb_ds, pb_ptrs)
     cc_so = [
         PY, "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib", "-ffreestanding",
+        "-mcpu=cortex_a53-fp_armv8-neon",
+        "-Xclang", "-target-feature", "-Xclang", "-neon",
+        "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+        "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-mno-outline-atomics", "-shared", "-fPIC", "-Os", "-nostdlib", "-ffreestanding",
         "-fno-builtin", "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
         "-Wall", "-Wextra", "-Werror", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
-        "-Wl,-soname,libJit.so",
+        "-Wl,-soname,libJit.so", "-g0", "-s",
     ]
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
     pins: dict[int, tuple[str, int]] = {}
@@ -723,22 +753,37 @@ def build_modules(region: Region) -> dict[int, tuple[str, int]]:
         soname = elf_soname(data)
         if soname != "libJit.so":
             raise ValueError(f"wrong DT_SONAME on {out_so.name}: {soname!r}")
+        pwrite_cnt = 0
         for _, flags, off, va, _, fsz, _, _ in so_elf.loads:
             if not (flags & 1):
                 continue
+            prev_x8_imm = None
             for ins in md.disasm(data[off : off + (fsz & ~3)], va):
                 mn = ins.mnemonic.lower()
                 if any(mn.startswith(prefix) for prefix in FORBIDDEN_LSE_PREFIXES):
                     raise ValueError(f"LSE {mn} in {out_so.name} at {ins.address:#x}")
+                if FP_SIMD_RE.search(ins.op_str):
+                    raise ValueError(f"FP/SIMD {mn} {ins.op_str} in {out_so.name} at {ins.address:#x}")
+                if mn == "mov" and ins.op_str.startswith("x8, #"):
+                    try:
+                        prev_x8_imm = int(ins.op_str.split("#")[1], 0)
+                    except Exception:
+                        prev_x8_imm = None
+                elif mn == "svc" and prev_x8_imm == 68:
+                    pwrite_cnt += 1
+                elif mn in ("b", "bl", "ret", "br", "blr"):
+                    prev_x8_imm = None
+        if level == 36 and pwrite_cnt != 0:
+            raise ValueError(f"L36 {out_so.name} must have 0 pwrite64 syscalls, found {pwrite_cnt}")
         digest = hashlib.sha256(data).hexdigest()
         pins[level] = (digest, len(data))
-        print(f"{region.name}: L{level} {out_so.name}: {len(data)} B SHA256={digest}")
+        print(f"{region.name}: L{level} {out_so.name}: {len(data)} B pwrite64={pwrite_cnt} SHA256={digest}")
     doc = {
         "design": design,
         "version": 1,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "Wave 23A RAM-only CP Wake-Heal (UX-03 Accent Fix + UXMB v1)",
+        "title": "Wave 32.2 RAM-only CP Wake-Heal (DMYL Yield + Early-Resume Retry + DMM I-Cache Fix)",
         "kind": "pb_block",
         "artifact": "appFw.so, RAM only (0 NAND, 0 NVRAM)",
         "region": region.name,

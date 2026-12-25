@@ -1920,16 +1920,16 @@ int main(void) {
     set_screen_state(3U, 0U, 0U, 1U, 0); /* Movie LiveView LCD */
     g_hud_enabled = 1U;
 
-    /* State 1: A Set (real focus_commit(2509) @ lens pos 1200) */
+    /* State 1: A Set (real focus_commit(2510) @ lens pos 1200; row 0 = 2509 Off/Standby) */
     g_sim_lens_pos = 1200U;
-    leaf_commit(LEAF_FOCUS_RACK, 0, 2509);
+    leaf_commit(LEAF_FOCUS_RACK, 1, 2510);
     dismiss_xpan_toast(xpan_dw);
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
     record_capture("focus_02_a_set", "focus_hud", "Focus Rack: A Set", "portrait", 3, 0, 0, 1, fcrk_dw[64], fcrk_dw[66]);
 
-    /* State 2: A+B Ready (real focus_commit(2510) @ lens pos 4800; LCD fmt=1 AND EVF ABGR8888 fmt=2!) */
+    /* State 2: A+B Ready (real focus_commit(2511) @ lens pos 4800; LCD fmt=1 AND EVF ABGR8888 fmt=2!) */
     g_sim_lens_pos = 4800U;
-    leaf_commit(LEAF_FOCUS_RACK, 1, 2510);
+    leaf_commit(LEAF_FOCUS_RACK, 2, 2511);
     dismiss_xpan_toast(xpan_dw);
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
     record_capture("focus_03_ab_ready", "focus_hud", "Focus Rack: A+B Ready", "portrait", 3, 0, 0, 1, fcrk_dw[64], fcrk_dw[66]);
@@ -1945,22 +1945,22 @@ int main(void) {
 
     /* State 3: Armed (deferred Menu-exit trigger: commit Rack while Menu 0x2e1 is open!) */
     set_screen_state(3U, 0x2e1U, 0U, 1U, 1); /* Menu open */
-    leaf_commit(LEAF_FOCUS_RACK, 2, 2511);   /* Arms deferred [ARMED] EXIT MENU -> RACK! */
+    leaf_commit(LEAF_FOCUS_RACK, 3, 2512);   /* Arms deferred [ARMED] EXIT MENU -> RACK! */
     /* Snapshot HUD right when LiveView first appears (within 120ms settle window) */
     set_screen_state(3U, 0U, 0U, 1U, 0);
     dismiss_xpan_toast(xpan_dw);
     render_one_frame();
     record_capture("focus_01_armed", "focus_hud", "Focus Rack: Armed (Deferred)", "portrait", 3, 0, 0, 1, fcrk_dw[64], fcrk_dw[60]);
     /* Stop deferred worker cleanly */
-    leaf_commit(LEAF_FOCUS_RACK, 9, 2518);
+    leaf_commit(LEAF_FOCUS_RACK, 10, 2519);
     msleep(80U);
 
     /* State 4: Racking 50% (real focus_worker_main servo held cleanly at midpoint 3000 between 1200 and 4800!) */
     g_sim_lens_pos = 1200U;
     g_sim_lens_hold_target = 3000U; /* exact 50% between 1200 and 4800 */
     g_sim_lens_hold_mid = 1U;
-    leaf_commit(LEAF_FOCUS_RACK, 4, 2513); /* Speed Fast 1.0s */
-    leaf_commit(LEAF_FOCUS_RACK, 2, 2511); /* Start Rack A->B! */
+    leaf_commit(LEAF_FOCUS_RACK, 5, 2514); /* Speed Fast 1.0s */
+    leaf_commit(LEAF_FOCUS_RACK, 3, 2512); /* Start Rack A->B! */
     /* Wait until real worker updates hud_prog_pct == 50 (or close to 50) */
     for (int w = 0; w < 200; w++) {
         uint32_t pct = __atomic_load_n(&fcrk_dw[66], __ATOMIC_ACQUIRE);
@@ -1974,15 +1974,15 @@ int main(void) {
 
     /* Cancel active rack cleanly & wait for worker exit */
     g_sim_lens_hold_mid = 0U;
-    leaf_commit(LEAF_FOCUS_RACK, 9, 2518);
+    leaf_commit(LEAF_FOCUS_RACK, 10, 2519);
     for (int w = 0; w < 100; w++) {
         if (__atomic_load_n(&fcrk_dw[8], __ATOMIC_ACQUIRE) == 0U) break;
         msleep(10U);
     }
 
-    /* State 5: 1:1 Punch-In ON (real focus_commit(2512) -> PID 0x3019!) */
-    leaf_commit(LEAF_FOCUS_RACK, 10, 2519); /* Clear A/B */
-    leaf_commit(LEAF_FOCUS_RACK, 3, 2512);  /* 1:1 Punch-In ON */
+    /* State 5: 1:1 Punch-In ON (real focus_commit(2513) -> PID 0x3019!) */
+    leaf_commit(LEAF_FOCUS_RACK, 11, 2520); /* Clear A/B */
+    leaf_commit(LEAF_FOCUS_RACK, 4, 2513);  /* 1:1 Punch-In ON */
     dismiss_xpan_toast(xpan_dw);
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
     record_capture("focus_05_punch_in", "focus_hud", "Focus Rack: 1:1 Punch-In ON", "portrait", 3, 0, 0, 1, fcrk_dw[64], g_sim_mag_mode);
@@ -1995,7 +1995,7 @@ int main(void) {
     record_capture("focus_05_punch_in_evf", "focus_hud_evf", "Focus Rack: Punch-In (EVF)", "portrait", 3, 1, 0, 1, fcrk_dw[64], g_sim_mag_mode);
 
     /* Turn Punch-In OFF cleanly */
-    leaf_commit(LEAF_FOCUS_RACK, 3, 2512);
+    leaf_commit(LEAF_FOCUS_RACK, 4, 2513);
     dismiss_xpan_toast(xpan_dw);
     set_fb_config(640U, 480U, 1U);
     set_screen_state(3U, 0U, 0U, 1U, 0);
@@ -2029,7 +2029,7 @@ int main(void) {
     /* ISOLATED Cinema Toast Banner: Slide-In (t=45ms) & Steady Hold (t=265ms) in fmt=1 + Hold in ABGR8888 fmt=2 */
     film_dw[3] = 0U; film_dw[14] = 0U;
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
-    leaf_commit(LEAF_FOCUS_RACK, 5, 2514); /* triggers "RACK SPEED * MED 2.5S" toast cleanly! */
+    leaf_commit(LEAF_FOCUS_RACK, 6, 2515); /* triggers "RACK SPEED * MED 2.5S" toast cleanly! */
     render_one_frame(); /* arms toast_start_ms = now */
     msleep(45U);        /* entrance slide: MUST stay strictly y >= 46 (0 px STBY/REC collision!) */
     render_one_frame();
@@ -2042,14 +2042,14 @@ int main(void) {
     set_fb_config(640U, 480U, 2U);
     set_screen_state(3U, 0U, 2U, 1U, 0);
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
-    leaf_commit(LEAF_FOCUS_RACK, 6, 2515); /* triggers "RACK SPEED * SLOW 4.5S" toast in ABGR8888! */
+    leaf_commit(LEAF_FOCUS_RACK, 7, 2516); /* triggers "RACK SPEED * SLOW 4.5S" toast in ABGR8888! */
     render_one_frame();
     msleep(250U);
     render_one_frame();
     record_capture("toast_hold_abgr8888", "hud_toast_abgr8888", "Cinema Toast Hold (LCD ABGR8888)", "colorchecker", 3, 0, 2, 1, 0, 0);
     dismiss_xpan_toast(xpan_dw);
-    /* Disarm Wave 19 F-05 Focus Rack lv_armed triggered by speed picks (2514/2515) before isolated Pill/Telemetry suites */
-    leaf_commit(LEAF_FOCUS_RACK, 10, 2519); /* Clear A/B + lv_armed=0 */
+    /* Disarm Wave 19 F-05 Focus Rack lv_armed triggered by speed picks (2515/2516) before isolated Pill/Telemetry suites */
+    leaf_commit(LEAF_FOCUS_RACK, 11, 2520); /* Clear A/B + lv_armed=0 */
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
 
     /* Micro-Status Pill on 1024x768 EVF in Movie REC (y=84 clearance!) */
@@ -2160,7 +2160,7 @@ int main(void) {
     film_dw[3] = 0U; film_dw[14] = 0U;
     set_fb_config(640U, 480U, 1U);
     set_screen_state(3U, 0U, 0U, 1U, 0);
-    leaf_commit(LEAF_FOCUS_RACK, 5, 2514); /* Arms Wave 19 F-05 lv_armed=1 persistent HUD pill */
+    leaf_commit(LEAF_FOCUS_RACK, 6, 2515); /* Arms Wave 19 F-05 lv_armed=1 persistent HUD pill */
     int ok_af = render_scope_mode(sc_dw, 10, scope_aliases[10]);
     dismiss_xpan_toast(xpan_dw);
     g_hud_enabled = 0U;
@@ -2173,7 +2173,7 @@ int main(void) {
     set_screen_state(3U, 9U, 0U, 1U, 0);
     render_one_frame(); dismiss_xpan_toast(xpan_dw); render_one_frame();
     record_capture("disp_sid9_fcrk_idle_suppress", "telemetry_verify", "DISP sid=9 + Idle Focus Rack: 0 px", "portrait", 3, 9, 0, 1, fcrk_dw[64], fcrk_dw[66]);
-    leaf_commit(LEAF_FOCUS_RACK, 10, 2519); /* Disarm Focus Rack cleanly */
+    leaf_commit(LEAF_FOCUS_RACK, 11, 2520); /* Disarm Focus Rack cleanly */
 
     /* Clean up telemetry & Film Roll, then shut down workers cleanly */
     set_cinema_telemetry(0U, 0U, 0U, 0, 0, 0, 0U, 0U);

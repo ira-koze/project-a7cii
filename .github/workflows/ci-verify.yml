@@ -66,6 +66,12 @@ jobs:
       - name: Verify Wave 32 Wratten B&W / Zone System I-X / RAW Headroom LUTs
         run: python3 -B tools/tests/test_spectral_bw_zone_luts.py
 
+      - name: Verify Wave 33.2 Beat-Fuji SOOC Recipe Studio (8 Presets + IPSX)
+        run: python3 -B tools/tests/test_sooc_recipe_studio.py
+
+      - name: Verify Wave 33.2 Clean Photos/Videos SD Media Organizer
+        run: python3 -B tools/tests/test_clean_media_organizer.py
+
       - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
         run: |
           python3 -B tools/prep_storyboard_ref.py \
@@ -227,7 +233,8 @@ jobs:
           tok_lic = "LICENSE_" + "TYPE_"
 
           allowed_repo_re = re.compile(
-              r"ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii|(?![A-Za-z0-9_-]))",
+              r"(?:ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii|(?![A-Za-z0-9_-]))"
+              r"|(?:ko-fi\.com/|ko_fi:\s*)" + tok_brand_a + r"ira" + tok_user + r")",
               re.IGNORECASE,
           )
           forbidden_exts = {
@@ -460,6 +467,9 @@ jobs:
           #define rs_under_rgba4444                ref_rs_under_rgba4444
           #define rs_under_abgr8888                ref_rs_under_abgr8888
           #define rs_render_hud_offbitmap          ref_rs_render_hud_offbitmap
+          #define rs_is_excluded_dcim_dir          ref_rs_is_excluded_dcim_dir
+          #define rs_arw_path_is_newer             ref_rs_arw_path_is_newer
+          #define rs_format_saved_toast            ref_rs_format_saved_toast
           #include "raw_stack_neon.c"
           EOF
           compile_and_run test_raw_stack_v1 \
@@ -541,7 +551,43 @@ jobs:
             "${REPO_ROOT}/tools/src/raw_hdr_merge_core.c" \
             "${REPO_ROOT}/tools/tests/test_raw_hdr_merge_v1.c"
 
-          echo "ALL 28/28 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          compile_and_run test_arcade_optin_v1 \
+            "${REPO_ROOT}/tools/tests/test_arcade_optin_v1.c"
+
+          # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
+          gcc -std=c11 -O2 -Wall -Wextra -Werror \
+            "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
+            -o "${BUILD_DIR}/test_pilot_ap_bridge" -ldl -lpthread
+          "${BUILD_DIR}/test_pilot_ap_bridge"
+
+          PILOT_FI_DIR="${BUILD_DIR}/pilot_fi_fixture"
+          mkdir -p "${PILOT_FI_DIR}"
+          gcc -std=c11 -O1 -Wall -Wextra -Werror \
+            -DPILOT_FLASH_HOST_TEST -DPILOT_FLASH_TEST \
+            -DPILOT_USR_LIB_DIR="\"${PILOT_FI_DIR}\"" \
+            -DPILOT_BOOTSTRAP_PATH="\"${PILOT_FI_DIR}/pilot.so\"" \
+            -DPILOT_BOOTSTRAP_TMP_PATH="\"${PILOT_FI_DIR}/.pilot.so.tmp\"" \
+            -DPILOT_WBI_DEV_PATH="\"${PILOT_FI_DIR}/nflasha5\"" \
+            -DPILOT_WBI_BACKUP_PATH="\"${PILOT_FI_DIR}/pilot_wbi_hdr.bak\"" \
+            -DPILOT_WBI_BACKUP_TMP_PATH="\"${PILOT_FI_DIR}/.pilot_wbi_hdr.bak.tmp\"" \
+            -DPILOT_WBI_TMP_BACKUP_PATH="\"${PILOT_FI_DIR}/pilotflash.wbi.bak\"" \
+            -DPILOT_WBI_HOST_PATH="\"${PILOT_FI_DIR}/pilotflash.wbi.host\"" \
+            -DPILOT_WBI_TMP_BACKUP_TMP_PATH="\"${PILOT_FI_DIR}/.pilotflash.wbi.bak.tmp\"" \
+            -DPILOT_FLASH_TEST_APPFW_PATH="\"${PILOT_FI_DIR}/appFw.so\"" \
+            -DPILOT_FLASH_MODE_PATH="\"${PILOT_FI_DIR}/pilotflash.mode\"" \
+            -DPILOT_FLASH_RESULT_PATH="\"${PILOT_FI_DIR}/pilotflash.result\"" \
+            -DPILOT_FLASH_RESULT_TMP_PATH="\"${PILOT_FI_DIR}/.pilotflash.result.tmp\"" \
+            -DPILOT_FLASH_PLAN_PATH="\"${PILOT_FI_DIR}/pilotflash-plan.bin\"" \
+            -DPILOT_FLASH_PILOT_PATH="\"${PILOT_FI_DIR}/pilotflash-pilot.so\"" \
+            -I"${REPO_ROOT}/pilot-ap/patch" \
+            "${REPO_ROOT}/pilot-ap/tests/test_pilot_ap_flash_fault_injection.c" \
+            "${REPO_ROOT}/pilot-ap/patch/pilot_ap_flash.c" \
+            -o "${BUILD_DIR}/test_pilot_ap_flash_fi"
+          "${BUILD_DIR}/test_pilot_ap_flash_fi"
+
+          python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
+
+          echo "ALL 31/31 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

@@ -13,7 +13,8 @@
  *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave, 0 libObj vtable hooks!
  *   - Toast Bus  : Lock-free UXMB v1 priority toast bus (UX_SRC_HWCTRL = 31u)
  *   - Hardware   : 100% volatile Linux IPC (libObj:0x000CA684 UIPC 0x90B80904 slot=2 +
- *                  appFw:0x035358B8 Cetus TX PIDs 0x40CE / 0x404D / 0x40D4 / 0x40B8),
+ *                  appFw:0x035358B8 Cetus TX PIDs 0x40B1 / 0x40CE / 0x40D4 / 0x40B8 +
+ *                  appFw:0x034E552C VDF BB send-wait 0x92840747 cmds 0x013D + 0x011A),
  *                  0 CP patches, 0 NVRAM, 0 NAND, 0 FP/SIMD, 0 ADRP, 0 ARMv8.1 LSE!
  */
 #include "hw_cinema_ctrl_core.h"
@@ -35,8 +36,11 @@ typedef int   (*pt_detach_tid_t)(u64 tid);
 
 /* Verified Ver. 2.01 cross-core IPC entrypoints */
 typedef int   (*libobj_uipc_send_t)(void *unused_x0, const void *payload, u32 len, u32 uipc_dst);
+typedef int   (*libobj_osal_sync_t)(void *unused_x0, void *buf, u32 len, u32 osal_dst);
 typedef void  (*appfw_cetus_tx_t)(u32 ch, const void *tx_pkt, u64 tx_len,
                                   u32 rx_pid, void *rx_buf, u64 rx_len);
+typedef void  (*appfw_bb_send_wait_t)(u32 dst, const void *tx_pkt, i32 tx_len,
+                                      void *rx_buf, i32 rx_len);
 
 struct hwctrl_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
@@ -58,6 +62,7 @@ static const u32 HWCTRL_ALIASES[HWCTRL_NROWS] = {
 #define HWCTRL_WORKER_RUNNING    2u
 
 #define HWCTRL_TOAST_STD_MS      1800u
+#define HWCTRL_TOAST_BOKEH_MS    2200u
 #define HWCTRL_TOAST_WARN_MS     2600u
 
 /* Linux AArch64 ABI syscall numbers */
@@ -72,8 +77,8 @@ static const u32 HWCTRL_ALIASES[HWCTRL_NROWS] = {
 #define HWCTRL_O_RDONLY          0L
 #define HWCTRL_O_RDWR            2L
 
-/* 6 extra pre-allocated dynamic state labels (all (id >> 24) == 1u!) */
-#define HWCTRL_EXTRA_LABELS      6u
+/* 8 extra pre-allocated dynamic state labels (all (id >> 24) == 1u!) */
+#define HWCTRL_EXTRA_LABELS      8u
 
 /*
  * Standardized 64-byte Level 37 PIC block header at offset 0x00 of pb_block.
@@ -122,20 +127,31 @@ struct hwctrl_data {
     u32 teardown_done;      /* +0x38 (dw[14]): 1 once L38 HW restore completed */
     u32 tally_hw_on;        /* +0x3c (dw[15]): live slot=2 LED state (0=OFF, 1=ON) */
     u32 ipc_tally_calls;    /* +0x40 (dw[16]): UIPC 0x90B80904 sends */
-    u32 ipc_40ce_calls;     /* +0x44 (dw[17]): PID_SET_SHUTTER_TYPE sends */
-    u32 ipc_404d_calls;     /* +0x48 (dw[18]): PID_SET_AUTO_BACKLIGHT_MODE sends */
+    u32 ipc_40ce_calls;     /* +0x44 (dw[17]): PID 0x40B1 + 0x40CE shutter pair sends */
+    u32 ipc_404d_calls;     /* +0x48 (dw[18]): VDF 0x013D + 0x011A LCD brightness sends */
     u32 ipc_evf_calls;      /* +0x4c (dw[19]): PID 0x40D4 + 0x40B8 pair sends */
 
-    /* 0x50+: Extended live state, telemetry & dynamic label cache */
-    u32 bokeh_hw_type;      /* 0=EFCS, 1=Elec */
-    u32 lcd_hw_dimmed;      /* 0=Normal, 1=Dimmed */
-    u32 evf_hw_locked;      /* 0=Restored, 1=120Hz Locked */
-    u32 tally_test_req;     /* 1 = pending 150 ms diagnostic pulse */
-    u32 tally_test_runs;
-    u32 last_sysmode;
-    u32 last_rec_stat;
-    u32 last_tv_num;
-    u32 last_tv_den;
+    /* 0x50+: Extended live state, telemetry & dynamic label cache (dw[20..39] readable by L36!) */
+    u32 bokeh_hw_type;      /* +0x50 (dw[20]): 0x40B1: 0=EFCS, 1=Elec */
+    u32 bokeh_hw_40ce;      /* +0x54 (dw[21]): 0x40CE: 0=Auto, 1=Mech/EFCS, 2=Elec */
+    u32 lcd_hw_dimmed;      /* +0x58 (dw[22]): 0=Normal, 1=Dimmed (VDF level 1) */
+    u32 last_lcd_level;     /* +0x5c (dw[23]): last VDF LCD level written (1..14) */
+    u32 evf_hw_locked;      /* +0x60 (dw[24]): 0=Restored, 1=120Hz Locked */
+    u32 tally_rear_on;      /* +0x64 (dw[25]): live Rear Access LED state (0=OFF, 1=ON) */
+    u32 ipc_rear_calls;     /* +0x68 (dw[26]): OSAL 0x004E013B Rear Access LED sends */
+    u32 ipc_pmic_calls;     /* +0x6c (dw[27]): OSAL 0x902801D4 Front PMIC sends */
+    u32 last_front_rc;      /* +0x70 (dw[28]): last Front PMIC OSAL return code */
+    u32 last_rear_rc;       /* +0x74 (dw[29]): last Rear Access OSAL return code */
+    u32 last_lcd_rx;        /* +0x78 (dw[30]): last VDF 0x011A rx[2] status word */
+    u32 last_sid;           /* +0x7c (dw[31]): last ScreenManager top SID */
+    u32 last_menu_open;     /* +0x80 (dw[32]): last is_menu_open flag */
+    u32 last_user_lcd_lvl;  /* +0x84 (dw[33]): last resolved user LCD level (2..14) */
+    u32 tally_test_req;     /* +0x88 (dw[34]): 1 = pending 300 ms dual-LED pulse */
+    u32 tally_test_runs;    /* +0x8c (dw[35]) */
+    u32 last_sysmode;       /* +0x90 (dw[36]) */
+    u32 last_rec_stat;      /* +0x94 (dw[37]) */
+    u32 last_tv_num;        /* +0x98 (dw[38]) */
+    u32 last_tv_den;        /* +0x9c (dw[39]) */
     u32 last_flash;
     i32 last_temp_dc;
     u32 last_evf_fr;
@@ -146,8 +162,10 @@ struct hwctrl_data {
 
     /* Pre-allocated runtime text IDs for dynamic menu rows 0..4 */
     u32 id_tally_off;
-    u32 id_tally_steady;
+    u32 id_tally_both;
     u32 id_tally_pulse;
+    u32 id_tally_rear;
+    u32 id_tally_front;
     u32 id_bokeh_off;
     u32 id_bokeh_on;
     u32 id_therm_off;
@@ -262,8 +280,17 @@ static u32 read_sysmode(void) {
 }
 
 static u32 read_rec_status(void) {
-    if (!prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) return 0u;
-    return *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    u32 master = 0u, procam = 0u, slot1 = 0u;
+    if (prologue_ok(H.base, APPFW_REC_MASTER_FN, G_REC_MASTER, 5u)) {
+        master = *(const volatile u32 *)(H.base + APPFW_REC_MASTER_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) {
+        procam = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_SLOT1_FN, G_REC_SLOT1, 5u)) {
+        slot1 = *(const volatile u32 *)(H.base + APPFW_REC_SLOT1_OFF);
+    }
+    return hwctrl_fuse_rec_status3(master, procam, slot1);
 }
 
 static u32 read_active_sid(void) {
@@ -319,10 +346,16 @@ static void read_hw_sensors(hwctrl_sensors_t *out, i32 cached_sysfs_dc) {
     out->temp_dc = HWCTRL_TEMP_INVALID_DC;
 
     u32 sid = read_active_sid();
+    DATA()->last_sid = sid;
     out->is_menu_open = (cetus_runtime_ready() && !hwctrl_is_liveview_sid(sid)) ? 1u : 0u;
+    out->evf_active   = (cetus_runtime_ready() && hwctrl_is_evf_sid(sid)) ? 1u : 0u;
 
     i32 cmos_c = 0, board_c = 0;
     u32 sony_warn = 0u;
+    u32 sh_silent = HWCTRL_SHUTTER_EFCS;
+    u32 sh_anti   = HWCTRL_40CE_AUTO;
+    u32 lcd_mode  = 1u, lcd_step = 2u, lcd_auto = 0u, lcd_force = 0u;
+    u32 lcd_prm_ok = 0u;
     if (H.base >= 0x10000ULL) {
         if (prologue_ok(H.base, APPFW_GETTER_SHUT, G_SHUT, 5u)) {
             u32 sn = *(const volatile u32 *)(H.base + APPFW_SHUT_OFF);
@@ -352,25 +385,84 @@ static void read_hw_sensors(hwctrl_sensors_t *out, i32 cached_sysfs_dc) {
             u32 fr = *(const volatile u32 *)(H.base + APPFW_FINDER_FR_OFF);
             out->cur_evf_fr = (fr <= 1u) ? fr : 0u;
         }
+        if (prologue_ok(H.base, APPFW_GETTER_SHUTTER_SILENT, G_SHUTTER_SILENT, 5u)) {
+            u32 sv = *(const volatile u32 *)(H.base + APPFW_SHUTTER_SILENT_OFF);
+            sh_silent = hwctrl_decode_prm_silent(sv);
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_SHUTTER_ANTI, G_SHUTTER_ANTI, 5u)) {
+            u32 av = *(const volatile u32 *)(H.base + APPFW_SHUTTER_ANTI_OFF);
+            sh_anti = hwctrl_decode_prm_shutter_type(av);
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_LCD_MODE, G_LCD_MODE, 5u) &&
+            prologue_ok(H.base, APPFW_GETTER_LCD_MAN_STEP, G_LCD_MAN_STEP, 5u) &&
+            prologue_ok(H.base, APPFW_GETTER_LCD_AUTO_LVL, G_LCD_AUTO_LVL, 4u) &&
+            prologue_ok(H.base, APPFW_GETTER_LCD_FORCE_HI, G_LCD_FORCE_HI, 5u)) {
+            lcd_mode   = *(const volatile u32 *)(H.base + APPFW_LCD_MODE_OFF);
+            lcd_step   = *(const volatile u32 *)(H.base + APPFW_LCD_MAN_STEP_OFF);
+            lcd_auto   = *(const volatile u32 *)(H.base + APPFW_LCD_AUTO_LVL_OFF);
+            lcd_force  = *(const volatile u32 *)(H.base + APPFW_LCD_FORCE_HI_OFF);
+            lcd_prm_ok = 1u;
+        }
     }
-    out->sony_temp_warn = sony_warn;
-    out->temp_dc        = hwctrl_fuse_temp_dc(cached_sysfs_dc, cmos_c, board_c);
-    out->orig_shutter   = HWCTRL_SHUTTER_EFCS;
+    out->sony_temp_warn    = sony_warn;
+    out->temp_dc           = hwctrl_fuse_temp_dc(cached_sysfs_dc, cmos_c, board_c);
+    out->orig_shutter      = sh_silent;
+    out->orig_shutter_anti = sh_anti;
+    out->user_lcd_level    = lcd_prm_ok
+                                 ? hwctrl_resolve_user_lcd_level(lcd_mode, lcd_step, lcd_auto, lcd_force)
+                                 : HWCTRL_LCD_LEVEL_NORMAL;
 }
 
-/* Feature 1 Actuator: Direct Isolated slot=2 UIPC 0x90B80904 via libObj.so:0x000CA684 */
+/* Feature 1A Actuator: Front Self-Timer / AF-Assist Red Lamp
+ *   1) Companion isolated slot=2 UIPC 0x90B80904 via libObj.so:0x000CA684 FIRST
+ *   2) Direct PMIC OSAL sync 0x902801D4 via libObj.so:0x000C9A98 SECOND so direct PMIC
+ *      always wins even while CP Movie-REC afled_inhibit (0x01AD402D) is asserted! */
 __attribute__((noinline))
 static int hw_send_tally_led(volatile struct hwctrl_data *d, u32 led_on) {
     if (!cetus_runtime_ready()) return 0;
     u64 lb = resolve_libobj_base(d);
-    if (!lb || !prologue_ok(lb, LIBOBJ_UIPC_SEND, G_LIBOBJ_UIPC, 8u)) return 0;
-    u8 payload[4];
-    hwctrl_pack_afled_uipc(payload, led_on);
-    int rc = ((libobj_uipc_send_t)(lb + LIBOBJ_UIPC_SEND))(
-        (void *)0, payload, 4u, HWCTRL_UIPC_AFLED_DST);
-    d->ipc_tally_calls++;
+    if (!lb) return 0;
+    int pmic_ok = 0, uipc_ok = 0;
+
+    if (prologue_ok(lb, LIBOBJ_UIPC_SEND, G_LIBOBJ_UIPC, 8u)) {
+        u8 payload[4];
+        hwctrl_pack_afled_uipc(payload, led_on);
+        int rc = ((libobj_uipc_send_t)(lb + LIBOBJ_UIPC_SEND))(
+            (void *)0, payload, 4u, HWCTRL_UIPC_AFLED_DST);
+        d->ipc_tally_calls++;
+        uipc_ok = (rc == 0) ? 1 : 0;
+    }
+
+    if (prologue_ok(lb, LIBOBJ_OSAL_SYNC, G_LIBOBJ_OSAL_SYNC, 8u)) {
+        u8 pmic_msg[8];
+        hwctrl_zero_bytes(pmic_msg, (u32)sizeof(pmic_msg));
+        hwctrl_pack_afled_pmic(pmic_msg, led_on);
+        int prc = ((libobj_osal_sync_t)(lb + LIBOBJ_OSAL_SYNC))(
+            (void *)0, pmic_msg, 5u, HWCTRL_OSAL_AFLED_PMIC_DST);
+        d->ipc_pmic_calls++;
+        d->last_front_rc = (u32)prc;
+        pmic_ok = (prc == 0) ? 1 : 0;
+    }
+
     d->tally_hw_on = (led_on != 0u) ? 1u : 0u;
-    return (rc == 0) ? 1 : 0;
+    return (pmic_ok || uipc_ok) ? 1 : 0;
+}
+
+/* Feature 1B Actuator: Rear Bottom-Left Access LED (indctr.ko physID=2, GPIO 18:0, 0 CP inhibit!)
+ * Uses libObj.so:0x000C9A98 -> OSAL sync 0x004E013B (exact match to libObj:0x000C9D2C cmdSetIndctr). */
+__attribute__((noinline))
+static int hw_send_tally_rear_led(volatile struct hwctrl_data *d, u32 led_on) {
+    if (!cetus_runtime_ready()) return 0;
+    u64 lb = resolve_libobj_base(d);
+    if (!lb || !prologue_ok(lb, LIBOBJ_OSAL_SYNC, G_LIBOBJ_OSAL_SYNC, 8u)) return 0;
+    u32 msg[16];
+    hwctrl_pack_indctr_rear(msg, led_on);
+    int rc = ((libobj_osal_sync_t)(lb + LIBOBJ_OSAL_SYNC))(
+        (void *)0, msg, 64u, HWCTRL_OSAL_INDCTR_DST);
+    d->ipc_rear_calls++;
+    d->last_rear_rc  = (rc != 0) ? (u32)rc : msg[1];
+    d->tally_rear_on = (led_on != 0u) ? 1u : 0u;
+    return (rc == 0 && msg[1] == 0u) ? 1 : 0;
 }
 
 /* Features 2, 3, 4 Actuator: Direct Volatile Cetus TX (appFw.so:0x035358B8, 0 NVRAM!) */
@@ -385,24 +477,47 @@ static int hw_send_cetus_pid_u8(u16 pid, u8 val) {
     return 1;
 }
 
-static int hw_send_shutter_type(volatile struct hwctrl_data *d, u32 val) {
-    u8 v = (val != 0u) ? (u8)HWCTRL_SHUTTER_ELEC : (u8)HWCTRL_SHUTTER_EFCS;
-    int ok = hw_send_cetus_pid_u8(HWCTRL_PID_SHUTTER_TYPE, v);
-    if (ok) {
+static int hw_send_shutter_type(volatile struct hwctrl_data *d, u32 val_40b1, u32 val_40ce) {
+    u8 v1 = (val_40b1 != 0u) ? (u8)HWCTRL_SHUTTER_ELEC : (u8)HWCTRL_SHUTTER_EFCS;
+    u8 v2 = (val_40ce <= HWCTRL_40CE_ELEC) ? (u8)val_40ce : (u8)hwctrl_shutter_to_40ce(v1);
+    /* Match Sony sequence_set_shutter_type::run (appFw:0x0346DA90): 0x40B1 then 0x40CE! */
+    int ok1 = hw_send_cetus_pid_u8(HWCTRL_PID_SILENT_SHUTTER, v1);
+    int ok2 = hw_send_cetus_pid_u8(HWCTRL_PID_SHUTTER_TYPE, v2);
+    if (ok1 || ok2) {
         d->ipc_40ce_calls++;
-        d->bokeh_hw_type = (u32)v;
+        d->bokeh_hw_type = (u32)v1;
+        d->bokeh_hw_40ce = (u32)v2;
     }
-    return ok;
+    return (ok1 && ok2) ? 1 : 0;
 }
 
-static int hw_send_backlight_dim(volatile struct hwctrl_data *d, u32 val) {
-    u8 v = (val != 0u) ? (u8)HWCTRL_BACKLIGHT_NORMAL : (u8)HWCTRL_BACKLIGHT_DIM;
-    int ok = hw_send_cetus_pid_u8(HWCTRL_PID_AUTO_BACKLIGHT, v);
-    if (ok) {
-        d->ipc_404d_calls++;
-        d->lcd_hw_dimmed = (v == HWCTRL_BACKLIGHT_DIM) ? 1u : 0u;
-    }
-    return ok;
+/* Feature 3 Actuator: Real Volatile VDF LCD Panel Brightness via appFw.so:0x034E552C
+ * (OSAL BB dst 0x92840747, cmd 0x013D slope-off + cmd 0x011A LCD level 1..14, 0 NVRAM!) */
+__attribute__((noinline))
+static int hw_send_backlight_dim(volatile struct hwctrl_data *d, u32 level) {
+    if (!cetus_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_BB_SEND_WAIT, G_BB_SEND_WAIT, 8u)) return 0;
+    u32 clamped = level;
+    if (clamped < HWCTRL_LCD_LEVEL_DIM) clamped = HWCTRL_LCD_LEVEL_DIM;
+    if (clamped > HWCTRL_LCD_LEVEL_MAX) clamped = HWCTRL_LCD_LEVEL_MAX;
+
+    u8 slope_pkt[HWCTRL_VDF_SLOPE_LEN];
+    u8 bright_pkt[HWCTRL_VDF_BRIGHT_LEN];
+    u32 rx[3];
+    hwctrl_pack_vdf_slope_off(slope_pkt);
+    hwctrl_pack_vdf_lcd_brightness(bright_pkt, clamped);
+
+    appfw_bb_send_wait_t bb_tx = APPFW_FN(appfw_bb_send_wait_t, APPFW_BB_SEND_WAIT);
+    rx[0] = 0u; rx[1] = 0u; rx[2] = 0u;
+    bb_tx(HWCTRL_VDF_BB_DST, slope_pkt, (i32)HWCTRL_VDF_SLOPE_LEN, rx, (i32)HWCTRL_VDF_RX_LEN);
+    rx[0] = 0u; rx[1] = 0u; rx[2] = 0u;
+    bb_tx(HWCTRL_VDF_BB_DST, bright_pkt, (i32)HWCTRL_VDF_BRIGHT_LEN, rx, (i32)HWCTRL_VDF_RX_LEN);
+
+    d->ipc_404d_calls++;
+    d->last_lcd_rx    = rx[2];
+    d->last_lcd_level = clamped;
+    d->lcd_hw_dimmed  = (clamped <= HWCTRL_LCD_LEVEL_DIM) ? 1u : 0u;
+    return 1;
 }
 
 static int hw_send_evf_120hz(volatile struct hwctrl_data *d, u32 val) {
@@ -416,10 +531,27 @@ static int hw_send_evf_120hz(volatile struct hwctrl_data *d, u32 val) {
     return (ok1 && ok2) ? 1 : 0;
 }
 
+static void request_appfw_redraw(void) {
+    if (H.base < 0x10000ULL) return;
+    if (!prologue_ok(H.base, APPFW_DRAW_STATE_B_FN, G_DRAW_STATE_B, 7u)) return;
+    u64 got_val = *(const volatile u64 *)(H.base + APPFW_DRAW_STATE_B_GOT);
+    u64 dsb_va  = H.base + APPFW_DRAW_STATE_B_OFF;
+    if (got_val != dsb_va) return;
+    volatile u32 *dsb = (volatile u32 *)dsb_va;
+    u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
+    while (cur > 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+    }
+}
+
 static void hwctrl_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     if (H.base >= 0x10000ULL) {
-        (void)ux_post_toast(H.base, UX_SRC_HWCTRL, prio, accent, dur_ms,
-                            UX_TF_REPLACE_SRC, msg);
+        if (ux_post_toast(H.base, UX_SRC_HWCTRL, prio, accent, dur_ms,
+                          UX_TF_REPLACE_SRC, msg)) {
+            request_appfw_redraw();
+        }
     }
 }
 
@@ -430,9 +562,11 @@ static void target_sync_row_labels(volatile struct hwctrl_data *d) {
 
     u32 tm = __atomic_load_n(&d->tally_mode, __ATOMIC_ACQUIRE);
     u32 want[5];
-    want[0] = (tm == HWCTRL_TALLY_STEADY) ? d->id_tally_steady
-            : (tm == HWCTRL_TALLY_PULSE)  ? d->id_tally_pulse
-                                          : d->id_tally_off;
+    want[0] = (tm == HWCTRL_TALLY_BOTH_STEADY)  ? d->id_tally_both
+            : (tm == HWCTRL_TALLY_BOTH_PULSE)   ? d->id_tally_pulse
+            : (tm == HWCTRL_TALLY_REAR_STEADY)  ? d->id_tally_rear
+            : (tm == HWCTRL_TALLY_FRONT_STEADY) ? d->id_tally_front
+                                                : d->id_tally_off;
     want[1] = __atomic_load_n(&d->bokeh_en,     __ATOMIC_ACQUIRE) ? d->id_bokeh_on   : d->id_bokeh_off;
     want[2] = __atomic_load_n(&d->therm_dim_en, __ATOMIC_ACQUIRE) ? d->id_therm_on   : d->id_therm_off;
     want[3] = __atomic_load_n(&d->stealth_dim,  __ATOMIC_ACQUIRE) ? d->id_stealth_on : d->id_stealth_off;
@@ -497,13 +631,17 @@ static int spawn_hwctrl_worker(void) {
 
 __attribute__((noinline))
 static u32 label_make(void) {
-    static const char s_pm[]           __attribute__((aligned(8))) = "/proc/self/mem";
-    static const char s_tally_steady[] = "Front Tally: Steady";
-    static const char s_tally_pulse[]  = "Front Tally: Pulse";
-    static const char s_bokeh_on[]     = "Bokeh: Auto >1/1000";
-    static const char s_therm_on[]     = "Thermal Dim: 48C";
-    static const char s_stealth_on[]   = "Stealth LCD: Dim";
-    static const char s_evf_on[]       = "Force 120Hz EVF: On";
+    static const char s_pm[] __attribute__((aligned(8))) = "/proc/self/mem";
+    static const char extras[HWCTRL_EXTRA_LABELS][24] = {
+        "Tally: Front+Rear",
+        "Tally: 1Hz Pulse",
+        "Tally: Rear Only",
+        "Tally: Front Only",
+        "Bokeh: >=1/1000 eSh",
+        "Thermal Dim: 48C",
+        "Stealth: Dims on Exit",
+        "Force 120Hz EVF: On",
+    };
 
     volatile struct hwctrl_data *d = DATA();
     u64 lb = resolve_libobj_base(d);
@@ -529,9 +667,6 @@ static u32 label_make(void) {
         ids[i] = (u32)id;
     }
 
-    const char *extras[HWCTRL_EXTRA_LABELS] = {
-        s_tally_steady, s_tally_pulse, s_bokeh_on, s_therm_on, s_stealth_on, s_evf_on
-    };
     u32 eids[HWCTRL_EXTRA_LABELS];
     for (u32 i = 0u; i < HWCTRL_EXTRA_LABELS; i++) {
         int id = mk((void *)table, extras[i], (void *)&d->rec[2u * (HWCTRL_NLABELS + i)]);
@@ -539,17 +674,19 @@ static u32 label_make(void) {
         eids[i] = (u32)id;
     }
 
-    d->id_tally_off    = ids[1];
-    d->id_tally_steady = eids[0];
-    d->id_tally_pulse  = eids[1];
-    d->id_bokeh_off    = ids[2];
-    d->id_bokeh_on     = eids[2];
-    d->id_therm_off    = ids[3];
-    d->id_therm_on     = eids[3];
-    d->id_stealth_off  = ids[4];
-    d->id_stealth_on   = eids[4];
-    d->id_evf_off      = ids[5];
-    d->id_evf_on       = eids[5];
+    d->id_tally_off   = ids[1];
+    d->id_tally_both  = eids[0];
+    d->id_tally_pulse = eids[1];
+    d->id_tally_rear  = eids[2];
+    d->id_tally_front = eids[3];
+    d->id_bokeh_off   = ids[2];
+    d->id_bokeh_on    = eids[4];
+    d->id_therm_off   = ids[3];
+    d->id_therm_on    = eids[5];
+    d->id_stealth_off = ids[4];
+    d->id_stealth_on  = eids[6];
+    d->id_evf_off     = ids[5];
+    d->id_evf_on      = eids[7];
 
     long fd = sc3(HWCTRL_NR_OPENAT, HWCTRL_AT_FDCWD, (long)s_pm, HWCTRL_O_RDWR);
     if (fd < 0) return 5u;
@@ -574,8 +711,9 @@ extern struct hwctrl_data g_hwctrl_host_data;
 extern void hwctrl_host_sleep_ms(u32 ms);
 extern void hwctrl_host_read_sensors(hwctrl_sensors_t *out);
 extern int  hwctrl_host_send_tally(volatile struct hwctrl_data *d, u32 led_on);
-extern int  hwctrl_host_send_shutter(volatile struct hwctrl_data *d, u32 val);
-extern int  hwctrl_host_send_backlight(volatile struct hwctrl_data *d, u32 val);
+extern int  hwctrl_host_send_tally_rear(volatile struct hwctrl_data *d, u32 led_on);
+extern int  hwctrl_host_send_shutter(volatile struct hwctrl_data *d, u32 val_40b1, u32 val_40ce);
+extern int  hwctrl_host_send_backlight(volatile struct hwctrl_data *d, u32 level);
 extern int  hwctrl_host_send_evf(volatile struct hwctrl_data *d, u32 val);
 extern void hwctrl_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern void hwctrl_host_sync_labels(volatile struct hwctrl_data *d);
@@ -586,8 +724,9 @@ static void sleep_ms(u32 ms) { hwctrl_host_sleep_ms(ms); }
 static i32  poll_sysfs_peak_dc(void) { return HWCTRL_TEMP_INVALID_DC; }
 static void read_hw_sensors(hwctrl_sensors_t *out, i32 cached_dc) { (void)cached_dc; hwctrl_host_read_sensors(out); }
 static int  hw_send_tally_led(volatile struct hwctrl_data *d, u32 on) { return hwctrl_host_send_tally(d, on); }
-static int  hw_send_shutter_type(volatile struct hwctrl_data *d, u32 v) { return hwctrl_host_send_shutter(d, v); }
-static int  hw_send_backlight_dim(volatile struct hwctrl_data *d, u32 v) { return hwctrl_host_send_backlight(d, v); }
+static int  hw_send_tally_rear_led(volatile struct hwctrl_data *d, u32 on) { return hwctrl_host_send_tally_rear(d, on); }
+static int  hw_send_shutter_type(volatile struct hwctrl_data *d, u32 v1, u32 v2) { return hwctrl_host_send_shutter(d, v1, v2); }
+static int  hw_send_backlight_dim(volatile struct hwctrl_data *d, u32 lvl) { return hwctrl_host_send_backlight(d, lvl); }
 static int  hw_send_evf_120hz(volatile struct hwctrl_data *d, u32 v) { return hwctrl_host_send_evf(d, v); }
 static void hwctrl_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(0ULL, UX_SRC_HWCTRL, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
@@ -614,8 +753,11 @@ static void dispatch_hw_actions(volatile struct hwctrl_data *d, const hwctrl_act
     if (act->send_tally) {
         (void)hw_send_tally_led(d, act->tally_val);
     }
+    if (act->send_tally_rear) {
+        (void)hw_send_tally_rear_led(d, act->tally_rear_val);
+    }
     if (act->send_shutter) {
-        (void)hw_send_shutter_type(d, act->shutter_val);
+        (void)hw_send_shutter_type(d, act->shutter_val, act->shutter_40ce_val);
     }
     if (act->send_backlight) {
         (void)hw_send_backlight_dim(d, act->backlight_val);
@@ -627,6 +769,15 @@ static void dispatch_hw_actions(volatile struct hwctrl_data *d, const hwctrl_act
         hwctrl_emit_toast("THERMAL LCD DIM \xC2\xB7 48C", UX_PRIO_WARN, UX_ACCENT_GOLD, HWCTRL_TOAST_WARN_MS);
     } else if (act->evt_therm == HWCTRL_EVT_THERM_CLEARED) {
         hwctrl_emit_toast("THERMAL LCD CLEAR \xC2\xB7 45C", UX_PRIO_INFO, UX_ACCENT_TEAL, HWCTRL_TOAST_STD_MS);
+    } else if (act->evt_stealth == HWCTRL_EVT_STEALTH_ENGAGED) {
+        hwctrl_emit_toast("STEALTH LCD \xC2\xB7 DIMMED", UX_PRIO_ACTION, UX_ACCENT_CYAN, HWCTRL_TOAST_STD_MS);
+    }
+    if (act->evt_bokeh == HWCTRL_EVT_BOKEH_TO_ELEC) {
+        hwctrl_emit_toast("BOKEH \xC2\xB7 E-SHUTTER (>=1/1000)", UX_PRIO_ACTION, UX_ACCENT_CYAN, HWCTRL_TOAST_BOKEH_MS);
+    } else if (act->evt_bokeh == HWCTRL_EVT_BOKEH_TO_EFCS) {
+        hwctrl_emit_toast("BOKEH \xC2\xB7 EFCS (<=1/800)", UX_PRIO_ACTION, UX_ACCENT_TEAL, HWCTRL_TOAST_BOKEH_MS);
+    } else if (act->evt_bokeh == HWCTRL_EVT_BOKEH_NOT_STILLS) {
+        hwctrl_emit_toast("BOKEH \xC2\xB7 SWITCH TO STILLS", UX_PRIO_WARN, UX_ACCENT_GOLD, HWCTRL_TOAST_WARN_MS);
     }
 }
 
@@ -636,32 +787,45 @@ static int hwctrl_worker_tick(volatile struct hwctrl_data *d, i32 cached_sysfs_d
     hwctrl_cfg_t cfg;
     read_cfg_snapshot(d, &cfg);
 
-    /* Safe 1-shot 150 ms Front Tally diagnostic blink (skipped on shutdown or active REC) */
+    /* Safe 1-shot 300 ms Dual Tally (Front + Rear Access) diagnostic blink (skipped on shutdown, Playback, or active REC) */
     if (!shut && __atomic_exchange_n(&d->tally_test_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
         hwctrl_sensors_t st;
         read_hw_sensors(&st, cached_sysfs_dc);
-        if (!hwctrl_is_rec_active(st.rec_stat) && st.sysmode != HWCTRL_SYSMODE_PLAYBACK) {
-            (void)hw_send_tally_led(d, 1u);
-            d->fsm.tally_touched = 1u;
-            for (u32 k = 0u; k < 3u; k++) {
+        if (!hwctrl_is_rec_active(st.rec_stat) && hwctrl_is_shoot_mode(st.sysmode)) {
+            int f_ok = hw_send_tally_led(d, 1u);
+            int r_ok = hw_send_tally_rear_led(d, 1u);
+            d->fsm.tally_touched |= 3u;
+            for (u32 k = 0u; k < 6u; k++) {
                 if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
-                sleep_ms(HWCTRL_TALLY_TEST_MS / 3u);
+                sleep_ms(HWCTRL_TALLY_TEST_MS / 6u);
             }
             (void)hw_send_tally_led(d, 0u);
-            d->fsm.tally_hw_on = 0u;
+            (void)hw_send_tally_rear_led(d, 0u);
+            d->fsm.tally_hw_on      = 0u;
+            d->fsm.tally_rear_on    = 0u;
+            d->fsm.tally_last_tx_ms = st.now_ms;
             d->tally_test_runs++;
+            if (f_ok && r_ok) {
+                hwctrl_emit_toast("TALLY TEST \xC2\xB7 FRONT+REAR OK", UX_PRIO_ACTION, UX_ACCENT_TEAL, HWCTRL_TOAST_STD_MS);
+            } else if (r_ok) {
+                hwctrl_emit_toast("TALLY TEST \xC2\xB7 REAR LED OK", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
+            } else if (f_ok) {
+                hwctrl_emit_toast("TALLY TEST \xC2\xB7 FRONT LED OK", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
+            }
         }
     }
 
     hwctrl_sensors_t s;
     read_hw_sensors(&s, cached_sysfs_dc);
-    d->last_sysmode  = s.sysmode;
-    d->last_rec_stat = s.rec_stat;
-    d->last_tv_num   = s.tv_num;
-    d->last_tv_den   = s.tv_den;
-    d->last_flash    = s.flash_active;
-    d->last_temp_dc  = s.temp_dc;
-    d->last_evf_fr   = s.cur_evf_fr;
+    d->last_sysmode      = s.sysmode;
+    d->last_rec_stat     = s.rec_stat;
+    d->last_tv_num       = s.tv_num;
+    d->last_tv_den       = s.tv_den;
+    d->last_flash        = s.flash_active;
+    d->last_temp_dc      = s.temp_dc;
+    d->last_evf_fr       = s.cur_evf_fr;
+    d->last_menu_open    = s.is_menu_open;
+    d->last_user_lcd_lvl = s.user_lcd_level;
 
     hwctrl_fsm_t local_fsm;
     {
@@ -700,9 +864,12 @@ void hwctrl_teardown_sync(void) {
     __atomic_store_n(&d->evf_120_en,   0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->shutdown,     1u, __ATOMIC_RELEASE);
     (void)hwctrl_worker_tick(d, HWCTRL_TEMP_INVALID_DC);
-    /* Extra belt-and-suspenders: if tally was ever active, guarantee slot=2 OFF */
+    /* Extra belt-and-suspenders: if either LED was ever active, guarantee BOTH OFF */
     if (d->tally_hw_on != 0u) {
         (void)hw_send_tally_led(d, 0u);
+    }
+    if (d->tally_rear_on != 0u) {
+        (void)hw_send_tally_rear_led(d, 0u);
     }
     __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
 }
@@ -716,8 +883,32 @@ void *hwctrl_worker_main(void *arg) {
 
     i32 cached_sysfs_dc = HWCTRL_TEMP_INVALID_DC;
     u32 sysfs_div = 0u;
+    u32 resume_settle = 0u;
+#ifndef HOST_TEST
+    long prev_susp = -1L;
+#endif
 
     for (;;) {
+#ifndef HOST_TEST
+        {
+            /* Suspend-to-RAM wake-settle guard: pause Cetus/UIPC commands for 1.5 s after
+               Linux suspend resume so CP boot + cp_wake_heal finish cleanly first. */
+            struct { long sec; long nsec; } tb, tm;
+            if (sc2(HWCTRL_NR_CLOCK_GETTIME, 7L /* CLOCK_BOOTTIME */, (long)&tb) == 0L &&
+                sc2(HWCTRL_NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)&tm) == 0L) {
+                long susp = ((tb.sec - tm.sec) << 10) + ((tb.nsec - tm.nsec) >> 20);
+                if (prev_susp >= 0L && susp > prev_susp + 512L) {
+                    resume_settle = 30u; /* 30 x 50 ms = 1.5 s */
+                }
+                prev_susp = susp;
+            }
+        }
+#endif
+        if (resume_settle > 0u && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+            resume_settle--;
+            sleep_ms(50u);
+            continue;
+        }
         if (sysfs_div == 0u) {
             cached_sysfs_dc = poll_sysfs_peak_dc();
             sysfs_div = 20u; /* Poll sysfs once per second (20 x 50 ms) */
@@ -726,11 +917,29 @@ void *hwctrl_worker_main(void *arg) {
         }
 
         int keep_going = hwctrl_worker_tick(d, cached_sysfs_dc);
-        if (!keep_going) break;
+        if (!keep_going) {
+            /* Dekker exit check: publish STOPPED then re-check config/test_req so a concurrent
+             * Menu commit (e.g. enabling Tally LED right after Tally Pulse Test) is never lost! */
+            __atomic_store_n(&d->worker_state, HWCTRL_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u) {
+                hwctrl_cfg_t chk_cfg;
+                read_cfg_snapshot(d, &chk_cfg);
+                u32 chk_test = __atomic_load_n(&d->tally_test_req, __ATOMIC_SEQ_CST);
+                if (chk_test != 0u || hwctrl_any_active(&chk_cfg, (const hwctrl_fsm_t *)0)) {
+                    u32 exp = HWCTRL_WORKER_STOPPED;
+                    if (__atomic_compare_exchange_n(&d->worker_state, &exp, HWCTRL_WORKER_RUNNING, 0,
+                                                    __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
+                        continue;
+                    }
+                }
+            }
+            d->worker_exits++;
+            return (void *)0;
+        }
         sleep_ms(50u);
     }
 
-    __atomic_store_n(&d->worker_state, HWCTRL_WORKER_STOPPED, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->worker_state, HWCTRL_WORKER_STOPPED, __ATOMIC_SEQ_CST);
     d->worker_exits++;
     return (void *)0;
 }
@@ -825,14 +1034,20 @@ u32 hwctrl_commit(u32 alias) {
             u32 nxt = (cur + 1u) % HWCTRL_TALLY_MODE_COUNT;
             __atomic_store_n(&d->tally_mode, nxt, __ATOMIC_RELEASE);
             target_sync_row_labels(d);
-            if (nxt == HWCTRL_TALLY_STEADY) {
-                hwctrl_emit_toast("FRONT TALLY LED \xC2\xB7 STEADY", UX_PRIO_ACTION, UX_ACCENT_TEAL, HWCTRL_TOAST_STD_MS);
+            if (nxt == HWCTRL_TALLY_BOTH_STEADY) {
+                hwctrl_emit_toast("TALLY LED \xC2\xB7 FRONT+REAR STEADY", UX_PRIO_ACTION, UX_ACCENT_TEAL, HWCTRL_TOAST_STD_MS);
                 need_worker = 1u;
-            } else if (nxt == HWCTRL_TALLY_PULSE) {
-                hwctrl_emit_toast("FRONT TALLY LED \xC2\xB7 1HZ PULSE", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
+            } else if (nxt == HWCTRL_TALLY_BOTH_PULSE) {
+                hwctrl_emit_toast("TALLY LED \xC2\xB7 FRONT+REAR 1HZ", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
+                need_worker = 1u;
+            } else if (nxt == HWCTRL_TALLY_REAR_STEADY) {
+                hwctrl_emit_toast("TALLY LED \xC2\xB7 REAR ACCESS ONLY", UX_PRIO_ACTION, UX_ACCENT_CYAN, HWCTRL_TOAST_STD_MS);
+                need_worker = 1u;
+            } else if (nxt == HWCTRL_TALLY_FRONT_STEADY) {
+                hwctrl_emit_toast("TALLY LED \xC2\xB7 FRONT LAMP ONLY", UX_PRIO_ACTION, UX_ACCENT_CYAN, HWCTRL_TOAST_STD_MS);
                 need_worker = 1u;
             } else {
-                hwctrl_emit_toast("FRONT TALLY LED \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, HWCTRL_TOAST_STD_MS);
+                hwctrl_emit_toast("TALLY LED \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, HWCTRL_TOAST_STD_MS);
             }
             break;
         }
@@ -840,7 +1055,7 @@ u32 hwctrl_commit(u32 alias) {
             u32 nxt = __atomic_load_n(&d->bokeh_en, __ATOMIC_ACQUIRE) ? 0u : 1u;
             __atomic_store_n(&d->bokeh_en, nxt, __ATOMIC_RELEASE);
             target_sync_row_labels(d);
-            hwctrl_emit_toast(nxt ? "BOKEH HYBRID \xC2\xB7 AUTO >1/1000" : "BOKEH HYBRID \xC2\xB7 OFF",
+            hwctrl_emit_toast(nxt ? "BOKEH HYBRID \xC2\xB7 EXIT MENU (STILLS)" : "BOKEH HYBRID \xC2\xB7 OFF",
                               UX_PRIO_ACTION, nxt ? UX_ACCENT_CYAN : UX_ACCENT_SLATE, HWCTRL_TOAST_STD_MS);
             need_worker = nxt;
             break;
@@ -858,7 +1073,7 @@ u32 hwctrl_commit(u32 alias) {
             u32 nxt = __atomic_load_n(&d->stealth_dim, __ATOMIC_ACQUIRE) ? 0u : 1u;
             __atomic_store_n(&d->stealth_dim, nxt, __ATOMIC_RELEASE);
             target_sync_row_labels(d);
-            hwctrl_emit_toast(nxt ? "STEALTH LCD \xC2\xB7 DIM ACTIVE" : "STEALTH LCD \xC2\xB7 NORMAL",
+            hwctrl_emit_toast(nxt ? "STEALTH LCD ARMED \xC2\xB7 DIMS ON EXIT" : "STEALTH LCD \xC2\xB7 NORMAL",
                               UX_PRIO_ACTION, nxt ? UX_ACCENT_CYAN : UX_ACCENT_SLATE, HWCTRL_TOAST_STD_MS);
             need_worker = nxt;
             break;
@@ -873,7 +1088,7 @@ u32 hwctrl_commit(u32 alias) {
             break;
         }
         case HWCTRL_ROW_PRESET_ALL: {
-            __atomic_store_n(&d->tally_mode,   HWCTRL_TALLY_STEADY, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->tally_mode,   HWCTRL_TALLY_BOTH_STEADY, __ATOMIC_RELEASE);
             __atomic_store_n(&d->bokeh_en,     1u, __ATOMIC_RELEASE);
             __atomic_store_n(&d->therm_dim_en, 1u, __ATOMIC_RELEASE);
             __atomic_store_n(&d->evf_120_en,   1u, __ATOMIC_RELEASE);
@@ -884,7 +1099,7 @@ u32 hwctrl_commit(u32 alias) {
         }
         case HWCTRL_ROW_TALLY_TEST: {
             __atomic_store_n(&d->tally_test_req, 1u, __ATOMIC_RELEASE);
-            hwctrl_emit_toast("FRONT TALLY LED \xC2\xB7 PULSE TEST", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
+            hwctrl_emit_toast("TALLY LED \xC2\xB7 FRONT+REAR PULSE", UX_PRIO_ACTION, UX_ACCENT_GOLD, HWCTRL_TOAST_STD_MS);
             need_worker = 1u;
             break;
         }

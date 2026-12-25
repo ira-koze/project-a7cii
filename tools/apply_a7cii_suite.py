@@ -1,6 +1,6 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 32 (`v32.0`) "HW CINEMA CONTROL + 240p/200p V-ROI S&Q + 95.5%-FF 120p + RAW STACK v3 NEON + VERTICAL DISPLAY" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 33.2 (`v33.2`) "REAL-SILICON HARDENING + BEAT-FUJI SOOC + OPT-IN ARCADE INPUT GUARD" Flagship Suite.
 
-Applies in ONE single USB session (no unplugging between steps; default --mode multi, 58 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 59 steps; Full Flagship + --imola-master --bt-mic, 62 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 53 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 54 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 52 steps):
+Applies in ONE single USB session (no unplugging between steps; default --mode multi, 61 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 62 steps; Full Flagship + --imola-master --bt-mic, 65 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 56 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 57 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 55 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
         - Live MENU > Shooting > Image Quality/Rec > Open Gate (Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1)
         - Preserves stock 4K 50p/60p (3840x2160) & 1080p HD recording parity across all 6 Open Gate modes
@@ -136,8 +136,8 @@ CUSTOM_PINS = {
     # Wave 19 (#352): av-cam.bin imola_dec_state::get_aspect_ratio (L19/20 VIPT) + libmpr.so PROF/QualityLevel/>256KB moov proxy & 2.40:1 aspect compat
     (19, "avcam_aspect_compat_c2_v1"): "1c009f9ede734a3c134cd24e24f2f946f225846ff068d9585d53cbca1b3e7c2e",
     (20, "avcam_aspect_compat_c2_v1"): "42beef666d8923d81979a0c941cc3f072f7444ff7636e11b9700ca8f8c146c7a",
-    (19, "play_cinema_compat_c2_v1"):  "d1e1e94c0febb67bf731b753910faaccd968403d0f6c19f94b503fbeb6c39a8d",
-    (20, "play_cinema_compat_c2_v1"):  "673562e380f9efc5799892e32782147ecb752e4286cd81a9c93dfc103a445f64",
+    (19, "play_cinema_compat_c2_v1"):  "e05985d323b75f82ac687121c89e4bb97e66ce12525e836f52ff8ad5b301f63e",
+    (20, "play_cinema_compat_c2_v1"):  "7a4fcccb2f5d8615b608a32ca494d5e0dade80ef39450abeccc3bed9804d658b",
     # Wave 19b: Hardened Read-Only Screen Grabber L31 (VM_IO direct_vmio fallback + exact CT6 trailer + USB sysmode=4 PRC probe)
     (31, "screen_grab_c2_v1"):         "a8e3a9918270a0b6f4bc28c53e4f0260f0cab4d37e4aa41ba90900de848d5c1e",
     # Wave 14.1 (#278): Cave 2 0x09be00..0x09c090 cross-codec open_fmt/reopen_flag/reopen_open_pending (+0x459f28) + Hook #23 RecvCallbackDecOpenComplete (0x103740) + state-8 INTERNAL_PAUSE EOF reopen fix + 0x10c9a8 720p 24.00p sp=0x34->0x11 fix + zero-wedge No-Proxy recovery
@@ -195,9 +195,9 @@ CUSTOM_PINS = {
     (19, "frontier_cinema_c2_v1"):       "4a379859649308bd0e0786d1714dd5e56b51c96f18fb96f482982a114b8a8ac4",
     (20, "frontier_cinema_c2_v1"):       "36f0651f0276da7393c2b0e7654739880f3a48cb9b635d0eb732f6fc56c1f51d",
     # Wave 29 Zero-Leak (#585): 13-Mode Cinema Scopes OSD (dead-owner 0x5AB4B08 rows, 0 File Format leaks, Auto-ETTR + EL Zone + Astro Red + EVF margin_b=80)
-    (36, "scope_osd_c2_v1"):             "512b056624e5878664e0835e9151ee0cf45abb51b396fef532e85d6e05e820f2",
-    (37, "scope_osd_c2_v1"):             "4748dce6a8e618b6eb62a68ab54152d6a3690fb98ab8494a581f33b484be0b0b",
-    (38, "scope_osd_c2_v1"):             "7578e00f06676d7ad3d26286f4ff8ca961d3e59aa95eed4762aeccb4bd264a75",
+    (36, "scope_osd_c2_v1"):             "530da0d2bf4019ffc21e37909ec92027391a63084e3032755db6f47ed0b0aa26",
+    (37, "scope_osd_c2_v1"):             "923cceddd48e9def73c3b972809a40b6d10227c392a895e8a8376ebb7cf0763f",
+    (38, "scope_osd_c2_v1"):             "62f2f5d43b6e8106ffdd3e102d6c684f79a1a555b0e3d7d9d8449ca59eb01133",
     # Wave 15.2 (#320): Master 23-Grid Composition Atlas, Dual-Aspect Cinema Frame Guides & NEON Matte (Leaf 3 0x166/0x05a86b50: 23 native exclusive rows 1188..1210, 0x02160094/95 CK)
     (36, "frame_guides_c2_v1"):          "4dcac60dbb5cb1173bfa97f7a879adcc0b8f7aac33028342f3542d25d6897d78",
     (37, "frame_guides_c2_v1"):          "57c8cd1d8dcbbd45bdd412e3bc73db5f885d0006703f4293691f171068f666fd",
@@ -214,12 +214,12 @@ CUSTOM_PINS = {
     (19, "og_multi_file_pal_c2_v1"):     "a45ecdf9b9cc48e6ccdc9bf0e160f589eb222bcb9859aeb97b872fd659c14c57",
     (20, "og_multi_file_pal_c2_v1"):     "d9c7e6ca0facd847e2bad42c6db7fee756594c9ebbf712af80a9f6378a76280f",
     # Wave 25 Track D [AP-UVC]: Live 6-Mode Open Gate Switcher + UVC 16:9 safe guard (usb_streaming_mode 0x7eddbb8) + WBI CP-reload self-heal
-    (36, "og_menu_c2_v1"):               "5ae6be396d6860e86189e150253873ad53de5f44b475e6bcd3a34b72d5cd07dd",
-    (37, "og_menu_c2_v1"):               "15a655c5e77d1902b7a50a36b0692b9515e19bf234b9636b8acba850944d7da6",
-    (38, "og_menu_c2_v1"):               "c7c7278d9744bd65b3f75dffca9dcfde2e5a02f555c376ff2f06851b9f99870e",
-    (36, "og_menu_pal_c2_v1"):           "d7b0a7d2d631da8e8b8fe62ed6de77d6ba6a1f6e59f8ed229ebcdeacec1571e8",
-    (37, "og_menu_pal_c2_v1"):           "9ebeaa00025e03d7fc5214ad484dd00fe5a3a2df065a20b8e03775ac263f210f",
-    (38, "og_menu_pal_c2_v1"):           "94299e2df75fd95f54e2e8a3ce3813be57fd238d27f7a8ec83baee1e83588472",
+    (36, "og_menu_c2_v1"):               "3b7a63c20c294a5f336a98b7832090cce9705ceb1ad5086bc4353b90fe7d51b6",
+    (37, "og_menu_c2_v1"):               "aba94933328df6f9085652ebde55081107a1088b351c2f01c4117056ef7c35c3",
+    (38, "og_menu_c2_v1"):               "1ef37987a09f546737becb147efbcc9b1633fab3d8b8c93386332876432fb8a3",
+    (36, "og_menu_pal_c2_v1"):           "4f4d51028668ff4feae1d15f802279025a2e8ef73ebd0fede2cbcc9795042d43",
+    (37, "og_menu_pal_c2_v1"):           "5116ee765f94a648199bb3e7cab8d419ee51cc381aab0aa7928a604841127d37",
+    (38, "og_menu_pal_c2_v1"):           "a1067b9235659377469f2874137d31235a038a0d2ca7182da2876799a179edf0",
     # Wave 25 Track D [P2-01]: Universal EVF/LCD/HDMI De-Squeeze v2 (Playback toggle, cached preflight halving swipe DMAs 6->3, 5x15ms retry, UXMB toast)
     (16, "evffill_c2_v1"):               "f8b23af33c222df06f9b7140121e0dc4bda540b316b8d749974a40a0417ed2ef",
     (17, "evffill_c2_v1"):               "294760551110b46241f18b0ddcca6dd438fb0733eb7252da2d573d41c6f9d7c8",
@@ -233,61 +233,61 @@ CUSTOM_PINS = {
     (19, "markers_og_c2_v1"):            "b86802e81fbfad827cbfa872e1919c603d25bcb69094b7f832232604c0fadc24",
     (20, "markers_og_c2_v1"):            "ceec53ba26555d69c243d466978db060c0ff6a44c1034b3639adb4cb9915732c",
     # Wave 25 Track D [P2-04]: Live Custom Film Rolls (6-slot auto_saved_cl restore across real Ver. 2.01 CL IDs VV2/FL/IN/SH/FL2/FL3 + CP live-cache invalidation + PID 0x40f3)
-    (36, "film_rolls_c2_v1"):            "277381cdc8e74b5370ea0de09e9223e5f601244869ebeab9e0fe5996919b256c",
-    (37, "film_rolls_c2_v1"):            "fb343a2acb72a5c2d6f87df754be05871b841d3547200961219c98a7764ef2ac",
-    (38, "film_rolls_c2_v1"):            "a7a99f26be48ef5fb7f047658ada6598ce60fdd2d923a8e2501cb923535f6a3e",
-    # Wave 30: XPAN CP (untouched!) + HUD Polish / Proxy-OFF warning / HYP+ETTR+[AF LIM] telemetry / Slate + Astro + Live-FX + Continuity Ghost & Spot IRE peer hook
+    (36, "film_rolls_c2_v1"):            "080cb0eafae1fdbb406184af12a514c30eb9461f90e37dc0daf8622a21e53909",
+    (37, "film_rolls_c2_v1"):            "9df2ccbbbaf5dec1a367d583aa4a5a70b3f12fe53e217f3bac2894cb2682ca9f",
+    (38, "film_rolls_c2_v1"):            "9eee81d24394d321e1b3502f4a16d5eed22103c5dfa28928cff080d7ed30c04d",
+    # Wave 32.1: XPAN CP (untouched!) + HUD Polish / PRX AUTO calm pill (when proxy_autogate active) / HYP+ETTR+[AF LIM] telemetry / Slate + Astro + Live-FX + Ghost/Audio/Vitals/FIZ peer hooks
     (16, "xpan_cp_c2_v1"):               "37cdd18c743b9ff37fcdb590728a04d8839c0c884ad648c6b8d23ec598032411",
     (17, "xpan_cp_c2_v1"):               "246ce347228a74ff942b52078e88a64bb1ecf883a21418bae9e6bb77436fc4c9",
-    (36, "xpan_stills_c2_v1"):           "4e142fa01fbeef41868d99a31ac3c4d1ca0979592198176d4fd1b9d7aa927654",
-    (37, "xpan_stills_c2_v1"):           "4b2bac47b336866b70bf96e12fc4ce0bdfe1036a58a596a105f6fb59b0525e6d",
-    (38, "xpan_stills_c2_v1"):           "e3d92ee1adb71591dde86f9183372346faaec623f282b76e8f0698115480da33",
+    (36, "xpan_stills_c2_v1"):           "d6746e2d33295bf12203ba0b8bf105d86aa16e746a3e51061116186435616468",
+    (37, "xpan_stills_c2_v1"):           "7cc816a11426f947a8b054dae1b197c874245ae22142755207a96f6436454812",
+    (38, "xpan_stills_c2_v1"):           "422f799fb83f8bddd133a5cb784cf24fc1e79ebe024c8d144fe99785713e2692",
     # Wave 21: RAM-only CP Wake-Heal after Suspend-to-RAM. Regional pools target
     # NTSC multi + Gate 2F and PAL default multi + Gate 1 base respectively.
-    (36, "cp_wake_heal_c2_v1"):           "7c8ab7bc3ac8c84e2ef20b58cd46470596614b7546fdfbda4f3d5a51d58c18a0",
-    (37, "cp_wake_heal_c2_v1"):           "2425cdb228630a0b0b000492570f9bccb67806b8e3cafbc4e3ee312cd3aba29a",
-    (38, "cp_wake_heal_c2_v1"):           "959c58d3a5bbb8bc68bcea98fb247074aec9ed20a7b66982415a05e024e93034",
-    (36, "cp_wake_heal_pal_c2_v1"):       "19cce7b4b273492f28d74f6f6b5359f114cf0182e63c2c9ab12d62baacc482ea",
-    (37, "cp_wake_heal_pal_c2_v1"):       "fd454db560e8ce5609fda36f5bae3789efc92dca85c1af78eecb6e53e791f273",
-    (38, "cp_wake_heal_pal_c2_v1"):       "740de7100a0944e685606a0c8e7d97acea4edd5ff4ce980ed586e724e51d160b",
+    (36, "cp_wake_heal_c2_v1"):           "0a46def9d6d4195064f2bbfacd3433c1ce6f9b5c9cf9468087bfce59ef987675",
+    (37, "cp_wake_heal_c2_v1"):           "7af1a0b13d7ee8671a07d48dc021c1d6f02a91f43e6b85f408631bebc8abb3cb",
+    (38, "cp_wake_heal_c2_v1"):           "cee8d5ad9f462d9550f473725db7aef419ce1c388a473610b361e2000b79488b",
+    (36, "cp_wake_heal_pal_c2_v1"):       "af7cbfd8fa377c818e00ff96cba33dfc7c9f70790df04bfc117a7f685a010331",
+    (37, "cp_wake_heal_pal_c2_v1"):       "485248496d729f33927762e7b406f35904a612901a839a35f0b7f3fd4c9fdca1",
+    (38, "cp_wake_heal_pal_c2_v1"):       "d9a897f03724948851b1c1f13cf248fcbe5fc1d12b2678d10c50a580843bc97f",
     # Wave 25 Track D [P2-03]: 11-Row Accelerated Stills Film FX (250ms burst lock retry + deferred disarm_pending 0-leak drain + UXMB toasts + Grain 0..9 + /DCIM/101CLEAN/)
-    (36, "stills_fx_c2_v1"):             "3b6870e8662bebd1f21e64808101bbe1d1a38f13ca84390d67db2217ed784a1e",
-    (37, "stills_fx_c2_v1"):             "4c05093f7b804fea9d9ab3b059e8d06bed7267b731e7b5b5608c272bba23b248",
-    (38, "stills_fx_c2_v1"):             "d70425bb6342dd5b979b82059e19114013e7946f8292ff8cfc87afee6621b8cc",
-    # Wave 32: 2-Group Unified Cinema Lab Hub (Tab0 G01 "Cinema Lab: Video" gid=63 15 items incl. Session Snapshot + Cinema HW Control + Tab0 G02 "Cinema Lab: Tools" gid=65 18 items, Cont008 capped at 18 <= 18, 33 tools, ZERO x24 >20 overflow!)
-    (36, "film_recipes_c2_v1"):          "562f8beeb72a84ae91965ebb37526a434ba634e6f57934d8556926176e453794",
-    (37, "film_recipes_c2_v1"):          "0cf704927b38b4f1b56d5c969f2574cc9f1adb9917c7131931296b7f8dfbf10a",
-    (38, "film_recipes_c2_v1"):          "bcc9e2fcb100b15d795320b34cdae977f31fe6d1f160e28c056803e5ccb10f83",
-    (19, "cinema_lab_c2_v1"):            "61e4450f42d5049b00045d5a1cb1b9b7426ed073c793a600d478bf113c35f07d",
-    (20, "cinema_lab_c2_v1"):            "034ce5d9ad687bf1a31394e7c1161b521d1f10a241bcf4fe48ec6c9c92632e3b",
-    (36, "cinema_lab_label_c2_v1"):      "de593114aa179de51f18e49b284a0f36a0b9f741180a5bf411e262833ed4c1b5",
-    (37, "cinema_lab_label_c2_v1"):      "22daa379ae2f10f7dc5d03b43f74efc4ce2bdd2305e9fc15fcca438482e189db",
-    (38, "cinema_lab_label_c2_v1"):      "148661d83d1fd707157654bf68d505e9e68e63a1ee2005c50ea0b388488e75ac",
+    (36, "stills_fx_c2_v1"):             "2e7532f9ac4bd14e54dd7239f42b1826dcc07e60cb64e459c7d8a86db5705295",
+    (37, "stills_fx_c2_v1"):             "d6d6ca23a2f93ea76261689a8566f0c9aac3c1c1c479b51dca130d2d148e7f49",
+    (38, "stills_fx_c2_v1"):             "6ac8b87bbb1b07a59712001e87d9dae2b96004821f6ba5f4b9c8eeccb4db5ae8",
+    # Wave 32.3: 2-Group Unified Cinema Lab Hub (Tab0 G01 "Cinema Lab: Video" gid=63 16 items incl. Cine FIZ Cue + Tab0 G02 "Cinema Lab: Tools" gid=65 18 items incl. Custom Shutter Sound, Cont008 capped at 18 <= 18, 34 tools, ZERO x24 >20 overflow!)
+    (36, "film_recipes_c2_v1"):          "32932887fe3f9b56d9aa282ce61a918dcc20428b75895ceb81ff526a011f84bc",
+    (37, "film_recipes_c2_v1"):          "a7f2dae504db925ec24e77fd8427a7ef63b88be3d8e7055861523922f3a0ba13",
+    (38, "film_recipes_c2_v1"):          "2cc9e6441031ae09b4c99a861fccbf38d851dd3f6596870b22f19f6a5900e1be",
+    (19, "cinema_lab_c2_v1"):            "202fbf74ab6755b507501879075da869d0d515e834416513afbb7bd50939d37b",
+    (20, "cinema_lab_c2_v1"):            "de9a8a02fc5c2264d0d9c68f8b2ac552e14d34072b4a8f35975d82a0339e622a",
+    (36, "cinema_lab_label_c2_v1"):      "a499d24c7dc351d2908d8c600c8605fc7a3713ce4f986576cc143b8bd0e3b39d",
+    (37, "cinema_lab_label_c2_v1"):      "79395922e2b681c78f6c492e67a9724a3fef3109526b22b2520a2acf7762c276",
+    (38, "cinema_lab_label_c2_v1"):      "912fda2034933f1a3403a148885bf4cc10a76e7143e2292232326d9d39ab2e6b",
     # Wave 29 Zero-Leak (#585): Live FF 4K 60p Switcher (dead-owner 0x5AB4B08 rows, 0 didx=0x443 leaks, 2CORE_ESRAM_SPEED + HEVC L6.0 0xB4)
-    (36, "ff60p_menu_c2_v1"):            "9fbe300d3738b70270506657fb2d25a5d0b52c42bf6b9e0f7fa24cedfe17c548",
-    (37, "ff60p_menu_c2_v1"):            "fec159be1ee7c8cc8815c93920eabe3c952e9ab9ca939ef734aa3f40e004f73a",
-    (38, "ff60p_menu_c2_v1"):            "69fccb2eccd038f7a9bd30daf83e1cdfe8fe6d3a4cf49907bf22430a31ae8813",
+    (36, "ff60p_menu_c2_v1"):            "1114db102adba015db8d95c43a1b76914c76108b6a4c1ef8f8a4e81c2c45f48e",
+    (37, "ff60p_menu_c2_v1"):            "d47e53b3b471c67071bbdcb3643f2c975e95332311cb09ac676c6d50e1baad13",
+    (38, "ff60p_menu_c2_v1"):            "6bf6fb01b0a91c73f0d2fe2f0f8c062349f216071574a8216c15f1f63ce21692",
     # Wave 21.3: 100% Volatile Zero-NVRAM Native Sony Pixel Shift Multi Shooting (MID 0x130, 4/16 Shots + 18 Interval Sub-Rows, fail-closed NVRAM guard)
-    (36, "pixel_shift_c2_v1"):           "17fd7079a6629227c9053383fabcff9fb8e849cef77fe4b774941fd7aa620faa",
-    (37, "pixel_shift_c2_v1"):           "18ca01884c69970a256fac58ac0c25e348d0a1c620f717c5628ac8652490dd66",
-    (38, "pixel_shift_c2_v1"):           "78c18005f879a637e2d6dec259c5e96d12029a61f045a194d6accc900e3fe2ba",
+    (36, "pixel_shift_c2_v1"):           "9d52cb38ada47be1825617b670af17d47a225416ea3f7d17622b83c3d384c0d3",
+    (37, "pixel_shift_c2_v1"):           "b6949cfd32596873c0f3a4261399c7cfb37a39d71a8750ad38546d9d74015b30",
+    (38, "pixel_shift_c2_v1"):           "c0471006377b7ae3eb4cc3135d69cc7f3964d726a7cb554da21d2b68bb41fb9e",
     # Wave 27 Color Science: Zero-Lag 60fps Hardware 3D-MLUT v4 — 11 spectral pure-integer built-ins (ARRI Reveal 709, Kodak 2383 D65/D55, Fuji 3513DI, CineStill 800T, Tri-X 400, Mono Clip, Tier-A MLSP) + 16-slot volatile mmap pool (27 native rows)
-    (36, "mlut_ram_c2_v1"):              "ad55e35bcd070557501b3b1b22c6d1b28d3570af2a686d719ac34583d13d9d39",
-    (37, "mlut_ram_c2_v1"):              "22dcab0ab2a2d30cec7816dadcb1dfa265db5fbcf43210b708b7bf391606c0da",
-    (38, "mlut_ram_c2_v1"):              "ea9f511441e2fb0cc5649da77ea81284efe7014623829956d36a593adfdb4b2e",
-    # Wave 28 Focus Rack: 1:1 Standby Punch-In ("1:1 ON · HALF-SHUTTER/C2 EXIT") + Focus Rack + Hyperfocal Servo Lock + Universal AF Focus Range Limiter A-B (Row 13)
-    (36, "focus_rack_c2_v1"):            "993495bf1b449f25c63aeecfaa959beada976aa9c0dd1ab8081f2e8c1ba888db",
-    (37, "focus_rack_c2_v1"):            "e79ade636bd3e2ad384f305fcddfae5a12835a22958ade15c47451b04183326c",
-    (38, "focus_rack_c2_v1"):            "5979de223e7a7d5a6bcaf29c1c8878b3fe183a5c0195c55e9501c85d9a5400de",
+    (36, "mlut_ram_c2_v1"):              "7897ba14ce690bf9d70c5c23114a39a5a8314115dbe42326507f19a2ba78a248",
+    (37, "mlut_ram_c2_v1"):              "73d5757e469068e6155e170d5da1686af171af265ffb61859eda88217f8699d0",
+    (38, "mlut_ram_c2_v1"):              "91c62ada38d4a6a73414c092b0e34ef4892dc5fb5498e85280598bbbdb8259c8",
+    # Wave 32.2 Focus Rack: Row 0 Off (Standby) + 1:1 Standby Punch-In ("1:1 ON · HALF-SHUTTER EXIT", 1-tap C-key exit) + Focus Rack + Hyperfocal Servo Lock + Universal AF Focus Range Limiter A-B (15 native rows 2509..2523)
+    (36, "focus_rack_c2_v1"):            "d2cfcb90b85931f7404300d602e6b315d55f9b0cbc7665c05b016c8ba276393e",
+    (37, "focus_rack_c2_v1"):            "ad50d33e8832d7ce29dc40072b26f3964fdac3bd70d4f79c7b5fb2b383b9808d",
+    (38, "focus_rack_c2_v1"):            "6c8a50f0ca9e9bcf8fcf3a86c7fdd70e8689b94649d53ced02c5b8f37c276d1d",
     # Wave 15.1 Track D (#317): Strongly-Ordered RAM alignment fixed (-mno-unaligned-access) + DfeCoreCtrl (0x00873fb0/0x00874094) + 1080p HD 0x004c0e1a fix + stock 50p/60p 2160 parity + unified ff60p_og32_file
     (16, "og_multi_cp_w15_c2_v1"):       "5e603863008ff2e9cea97e60f59a18adaa795b43b23ef7414aaf4ee61257f583",
     (17, "og_multi_cp_w15_c2_v1"):       "0b3fce15aff7c3967b6c9867171b06b4b043d14af39946aa2f3703a8d6000d26",
     (16, "og_multi_cp_pal_w15_c2_v1"):   "58c2c337cf64a90b9ea30cdb57ed599bc54d410d56b98223db8112494566fe12",
     (17, "og_multi_cp_pal_w15_c2_v1"):   "e0a41b617d18e7400786125e01df5d2cc15683f85e4a3dbd684f7eef3de0bd47",
-    (19, "og_multi_file_w15_c2_v1"):     "b3ef6b278b4988f64a65d09c74e31d3ee067bd873f813dbaf6e484215146c51e",
-    (20, "og_multi_file_w15_c2_v1"):     "f2db7150ef97fe7eff11102be0d2b6a25ad487bf3acc0a6bd47fd2e0e8b2b160",
-    (19, "og_multi_file_pal_w15_c2_v1"): "d13d47aae4c3947c8a9874ebedaccb8759d970e1e71757f397fd5e73dafb8a19",
-    (20, "og_multi_file_pal_w15_c2_v1"): "a41f42c7364f87fb1e3ce83944e38fef412996f9c372acbbb089255c64b45d2f",
+    (19, "og_multi_file_w15_c2_v1"):     "9a323208ffe7870f078ce586cdd17adcd858c29501c4db94ee39a32f68bef9b7",
+    (20, "og_multi_file_w15_c2_v1"):     "9195a2d315f34a90352e96705bc7d61f89b05c6d16af6c053979f634870eceae",
+    (19, "og_multi_file_pal_w15_c2_v1"): "49f6554a299aed9618cb7541d04ff6702c4414e9a547baf731f2127c4c400406",
+    (20, "og_multi_file_pal_w15_c2_v1"): "f4bd547c7793677d1787f502bc3c5f75e651c5e3152000f0fb3601ae379e4635",
     (16, "highfps_scope_cp_c2_v1"):      "c8355cade69d699d3b2d9ccfd8520350b9c5990effea36f506065aa06a146516",
     (17, "highfps_scope_cp_c2_v1"):      "a29f60aaf3c41105030d189233829916170550acb41b4941a730f1abd6cd7ea6",
     (19, "highfps_scope_file_c2_v1"):    "77fead19286dbb3b81059f1e64f3c24d699095b80956e96d45771933d459b177",
@@ -300,8 +300,8 @@ CUSTOM_PINS = {
     (17, "ff60p_2a_c2_v1"):              "ca52e9992d72bfb3e4b5c1396c319a99783963c3e10983a3b2527cd5a8050b49",
     (16, "ff60p_dual_c2_v1"):            "0a6c0c7b5f5bcc4b1fffc71d1fd52e1005a84cb59f41018bcfc173cab34cf716",
     (17, "ff60p_dual_c2_v1"):            "2d986e6fc96d6a7eb9391d91a2b72a2399d25849d5f6b6de73c0230737c1b39c",
-    (19, "ff60p_og32_file_c2_v1"):       "40d7ce3d0f8bb6fe4e6b81b8a4151565144916ece291d54357e814988b0ac327",
-    (20, "ff60p_og32_file_c2_v1"):       "12b1cd9da3172eb6f0efba73a6c14debd4ce1053712f6020d34d76d6d52ebdd8",
+    (19, "ff60p_og32_file_c2_v1"):       "b5987572458e47123d9fd50f14e2a06812e5b2315a058b2094c23c8204df6102",
+    (20, "ff60p_og32_file_c2_v1"):       "e442c57aa79d014dea4dae8c324d5fe0909a01572842d4e68a3e124ccfff7afa",
     (16, "ff60p_base_c2_v1"):            "afe5048e87ae5efb81d8453110de9bbabd3d1746b189bdcac4a80ee89798f049",
     (17, "ff60p_base_c2_v1"):            "4ee62538828593a235ae5cf9b23ee0faafb0ca5335154c900f37d9b9a5073fc7",
     # Wave 19 (#354, superseded by Wave 19b ff60p_2d_fixed_* — retained in KNOWN_LIBS for leftover cleanup)
@@ -330,36 +330,40 @@ CUSTOM_PINS = {
     # Wave 22: Opt-In Lab R&D Non-Licensed 100.00% FF 2x2-Binned 2.40:1 CinemaScope @ 119.88p / 100.00p (Stock FREE XAVC S HD 120p/100p, 0 LICENSE_TYPE_4K120P)
     (16, "scope120p_cp_c2_v1"):          "4b9a5d113413f0999bf74a2f7b65314d0d443727146c56550209d47cb50cfcee",
     (17, "scope120p_cp_c2_v1"):          "66c442094fc9727a5db84ea8109c67663ad874a8fa80bb261971da77dca1b156",
-    (19, "scope120p_file_c2_v1"):        "dec067276ee30709f886cd5ecb796b6e2007704882c04b4fb213d7c3990efcb4",
-    (20, "scope120p_file_c2_v1"):        "6f6f6579bb3f6654cc93df44f2c50b112992ed78fc2ac08546e82dde5aafa9cf",
+    (19, "scope120p_file_c2_v1"):        "b54259a9153f5e676c87f28c7d6c0e31177738271fc0816d1c94d0c9133c2253",
+    (20, "scope120p_file_c2_v1"):        "4cca9f55dfb289c3488f19d1a133f807ec9f5b6df06a6d339b615600da29e500",
     # Wave 25 Track C: Digital TC Slate + Hardware Sync Beep + Sensor Hours/Thermal/Pitch JSON + Row 6 SD Benchmark + Row 7 Shutter-Close Guard (Slot #16, 0x0A7)
-    (36, "digital_slate_c2_v1"):         "ab67a03d9637e53baebaea5c8e4a5810389e3dfd93c32c08e7101933724e1002",
-    (37, "digital_slate_c2_v1"):         "5b7e94e8266e252c556adb33f9fb54d07c04da1fc66b047d0d38a1c7719477bf",
-    (38, "digital_slate_c2_v1"):         "b25b47de63963c5331ba8c87e247942a4f05d8972eaefae8e8e845af5b16e2df",
+    (36, "digital_slate_c2_v1"):         "eb3e265900ffdf5f8a7c3266b7930bc36e20ed04c037f4cc7eb1cb007099b63a",
+    (37, "digital_slate_c2_v1"):         "4638376868932c0514991b7a9027b52198d5ab8ab2d40df8b201a3b5bb5721ef",
+    (38, "digital_slate_c2_v1"):         "1fe5a8b6fac0fa6a6b04d742614c69c67624bd573b023d257212303a7f4b1dc5",
     # Wave 24 Parity: Rear LCD D65 Calibration (Slot #17, 0x138, 0 B cave, Rear LCD Panel-0 only) + SD UHS-I/V30/V60/V90 Speed Unlock (0x01655fa0)
-    (36, "lcd_d65_cal_c2_v1"):           "28ee8e56611b7e75252357fd01b1b5aae04ecb0c22c22cc2bb0c1a188e0b1515",
-    (37, "lcd_d65_cal_c2_v1"):           "063279c48fb1b9462c09124f71ff1984895b06b7bc94c9989267fc23102277f3",
-    (38, "lcd_d65_cal_c2_v1"):           "f64b1550849167b15597fb8a916526bbfe2c7c00ab7dc7ef1fb3449003bdd19a",
+    (36, "lcd_d65_cal_c2_v1"):           "88aa8a762d393371a0bbb30dca64d4cb0b4f396396c91d906f13b785839ca5be",
+    (37, "lcd_d65_cal_c2_v1"):           "cc9b152cc6386cceca36c949236a42a4ee3b34e5d1691292bc0434e9035f4d30",
+    (38, "lcd_d65_cal_c2_v1"):           "0f2908c9387d9a3864ae256f3bbc073713127185dc60de9b4fb4adce37a6664f",
     (19, "sd_speed_unlock_c2_v1"):       "404105c9776d334b4f7f929f9ff72a19b4ee9175155631cdd016b73f3e105ad6",
     (20, "sd_speed_unlock_c2_v1"):       "52e48f4e713174953ceafd1788547675a6881e0ad2bc7f9d3c89d0bcd4a73e09",
     # Wave 24 Reclaim: Pre-Capture Timeshift (Slot #18, 0x29A), EVF Auto:1/Auto:2 + 500ms Debounce (Slot #19, 0x02B), & Opt-In Custom Spot AF Size (Slot #20, 0x43F)
-    (36, "precap_timeshift_c2_v1"):      "01fd0eaf4ef7c4f4658138ed0aa85c4136f20360b47ff56f3d9e76074471a30b",
-    (37, "precap_timeshift_c2_v1"):      "3fb17e9f04ae9e765b4d4eb05d881b3627ca0484678af7b86f32b794e7e2c59f",
-    (38, "precap_timeshift_c2_v1"):      "c49bc55dba4bb488c40d82c9bc278d087c37a18aea2389adeddbad8c30457c1c",
+    (36, "precap_timeshift_c2_v1"):      "e34a07830f651672a254f4a24d14caf39b156da11e13b51108a655eb7299f15f",
+    (37, "precap_timeshift_c2_v1"):      "af0f5677be9239306f7f4f97e821c1b2a09addfc3333e9e793aee2035c5407b7",
+    (38, "precap_timeshift_c2_v1"):      "0e795d3872418df876171c3b8d3b9030f1c39c15a5abaf4a5a0c969699b3d44f",
     (18, "evf_auto_debounce_cave_c2_v1"): "0df14e07bfcf65f34bfd9dc1803fc4a988e93f17c360837372e02d5329edd0a1",
     (19, "evf_auto_debounce_cave_c2_v1"): "ca77323144ac080779c9a64673cc7871d8e7f8c403e453f32a119b86bb81c25f",
     (20, "evf_auto_debounce_cave_c2_v1"): "75d10441c107c5481429b3ec066a04a1a09070a2ea30ab8a30de8d7fa0fdbc55",
-    (36, "evf_auto_debounce_c2_v1"):     "d9b75c8d227b0ceb47e60b824422cfbfbd8d876aa9b07b37b73a776ec93f0030",
-    (37, "evf_auto_debounce_c2_v1"):     "e9387111477ba6febe8cc8f1aab29296c538019422a2fa51ebff1f9d8fa907ff",
-    (38, "evf_auto_debounce_c2_v1"):     "9ae22da7b0098868d413a548b017ade573b8db0f9635d2b98e9e30d0cc4cb0f6",
+    (36, "evf_auto_debounce_c2_v1"):     "f08b36cd515124f6c57513a1102d6d2011453e6ff95ec602c8435fa12d991127",
+    (37, "evf_auto_debounce_c2_v1"):     "662f1b27a1156e4605bdeb6d552c3d020bb626823cd16fb235d912c696e0197e",
+    (38, "evf_auto_debounce_c2_v1"):     "3b725b898efbeb6991fd06229437b407e1b0442bc8f046015f11b773736e05fd",
+    # Wave 32.1: Smart Proxy Auto-Gate (0x03554EF4 convert2proxyParams) + ExcMgr::run_exclusion INT_MIN Resume Crash Guard (0x02470F4C, 324 B cave 0x01655A00)
+    (18, "proxy_autogate_c2_v1"):        "724b575e9669ed3d502b5f65d6b5b9890b4551c2c541cd0cd97fd60d692ee8b5",
+    (19, "proxy_autogate_c2_v1"):        "2e68488d4b797c7c13536c58f90393206565fb2532191b29a578d36180394be9",
+    (20, "proxy_autogate_c2_v1"):        "f975679defdc9ba754ed7f1575639bfbb2132c274a7dd4ae279da9cef6e3363c",
     (16, "af_spot_custom_cp_c2_v1"):     "1772c50f603f67dd385193ebd27bd8640d20acae20f3ae7ec9d44b1b8e3b7cd8",
     (17, "af_spot_custom_cp_c2_v1"):     "da763abd4dcb4cd87bc449e1e5c6fc2bad14207aaa1982d589fa9a8efbf14d0b",
     (18, "af_spot_custom_reticle_c2_v1"): "e5f03d99bceb9eafec15a65037345d937b2b81a6704f9626103673f5d9f4c8d1",
     (19, "af_spot_custom_reticle_c2_v1"): "9ddbbe1a715cb8859e8724efa1b33e9c620e4109ea0ed3ac3df37e200c240706",
     (20, "af_spot_custom_reticle_c2_v1"): "e488d6a1030f87e8c75c84224b5110608dc9f85c496149e6ff90827ad79ed3ef",
-    (36, "af_spot_custom_c2_v1"):        "01c8a7bdc3f71e4d16eb9ac980a82b33795bbae4db3d6c9ccc39abf812465f03",
-    (37, "af_spot_custom_c2_v1"):        "a3daac04c8b7251a95a3511fa8a834bf87d3fbff98ad9aa50b9a1383734988b2",
-    (38, "af_spot_custom_c2_v1"):        "e92f596466ceadc8702ba888aa1992b34ea938a8c5bfd8ed0c09f72db3fcc852",
+    (36, "af_spot_custom_c2_v1"):        "83f27a53d1c971c39653d756bdd132d5ac7591cd637e75af52e178402c94a069",
+    (37, "af_spot_custom_c2_v1"):        "875a909fd05c2445618eb34140927ef1b3799bd317bfa090ce05f71aad0c7671",
+    (38, "af_spot_custom_c2_v1"):        "9dc67a338da572c3a1d94606bcd62ff42fb1e6d4468ebb1598636ca95c8793a0",
     # Wave 29 Fixed Opt-In Silicon Modes (#589): 1080p 3:2 OG @ 50/59.94/100p PAL (Q16.16/orig_dp[0x0c]/evffill) & Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1
     (16, "og1080_hfr_cp_c2_v1"):         "d16541e21424018cf8797bdc1c184b1582f077bb3cf00b5011410316e737feec",
     (17, "og1080_hfr_cp_c2_v1"):         "045d7f42b53072ce47be1b7dbaaedcff4bc9e8064e76b90609ffe4226f0607ad",
@@ -370,15 +374,15 @@ CUSTOM_PINS = {
     (19, "gate3_pal50_12b_file_c2_v1"):  "11976284b8a075ec4a314c92aa04deca39ea3a0a22cb7003b7d61c648fce70e5",
     (20, "gate3_pal50_12b_file_c2_v1"):  "96063dcd5a3cec9e3986c38bf5736702a3bca57e364d88187681ca1124d6bccf",
     # Wave 25 Track A: ARRI-Style Optical Cinema Textures (Slot #21, 0x0454/0x059C1C90, decoupled YKNR/CAMNRS/LFNR/YAP) + Opt-In Imola2 --tune-grain (av-cam.bin VIPT)
-    (36, "cinema_textures_c2_v1"):       "b65e7a8e54392ac9786f8c9a97a378c9d8d059e526bf9503dcfeddded876b90b",
-    (37, "cinema_textures_c2_v1"):       "54fc0f09d48ecdfe775f2fc838a41b99468b2a267163b400bb7d939385cbbf21",
-    (38, "cinema_textures_c2_v1"):       "b349d0cecacb172516b3198affa2d057e5c678b7b4c59d3df8aefa3e1dc6628d",
+    (36, "cinema_textures_c2_v1"):       "21a5ea40bde10552038f598fc8821e5b4766b1fa9f5c6ab7450413d67d7ba5b7",
+    (37, "cinema_textures_c2_v1"):       "0fd44b9c8118427d117e6752b4adda7cc6c20b2d0fa5982458c46befb0196711",
+    (38, "cinema_textures_c2_v1"):       "1351800fa755432a156da5db265dbeb8ca3b99f03489a19db2d0a81fc7c83920",
     (19, "imola_tune_grain_c2_v1"):      "78bdbd18ebbdda95da355553e16f571b41c528920de3e37dec82c3fece88af0c",
     (20, "imola_tune_grain_c2_v1"):      "cf1cf403b58a452afd5296df550c966caf17df36994bce3d0eac4c16c39296bb",
     # Wave 28 Menu-Safe Astro & Macro Lab (0x0057/0x05AE7018: defers capture until Menu exit; >30s CP HW Bulb Intervalometer + Optical-DoF A->B Focus Stacker + 650nm Star HFR/FWHM Meter)
-    (36, "astro_macro_lab_c2_v1"):       "e0e7f69762a68ac52b3b5d463a5473a5d048a97b23ce1537914d3bfcd5f8e054",
-    (37, "astro_macro_lab_c2_v1"):       "cd3627c119048347b4ed8a97e639d691b7b95ff05d6729d8b9bc666433b3d079",
-    (38, "astro_macro_lab_c2_v1"):       "94796074e61746cb26a0b78c8a5396ded6e65cdc3ed7be2214685308aa20a851",
+    (36, "astro_macro_lab_c2_v1"):       "36b982ba3e367e754001a3c5f09e889f505335a17cfe25ec82f03aa01a9d9f2d",
+    (37, "astro_macro_lab_c2_v1"):       "4a1a815bcc02efce9f9a8d268ab2d3a6042c49bf4fd1daec22136d8dc00e0756",
+    (38, "astro_macro_lab_c2_v1"):       "7f4cc39ac2c6e02b5d403a1884c06253d3e728b99662eebeff30ca1fd2ec2444",
     # Wave 26 Track B: Live Film FX (Slot #23, 0x0110/0x05ADDAD8: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview, 0 B cave, unified DMYL yield)
     (36, "film_fx_live_c2_v1"):          "506e5ec2968e7873f509711e7ba5c87741fd07a161236ff60b04c6625f88249f",
     (37, "film_fx_live_c2_v1"):          "0afcbfa0513b79a8ab0b32295ef55d3f15bdb3d25ab4db062e07c64c842ecb6a",
@@ -396,70 +400,102 @@ CUSTOM_PINS = {
     (19, "scope30p_12b_file_c2_v1"):     "df9f3680a6d216eebea17efa954ca377cba1288b753fd7ed62bf230b3e8bec65",
     (20, "scope30p_12b_file_c2_v1"):     "0a54f67835a5087adf47594b90029e9d3c4d163251b8634271e3b106af661729",
     # Wave 28 Menu-Safe Motion Lab (G02 Tools, 0x044B/0x05AF3EA8: defers capture until Menu exit; Zero-ND Smooth Reflection ARM64 NEON Stacker + Holy-Grail Exposure-Ramping Timelapse + Focus HyperTL)
-    (36, "motion_lab_c2_v1"):            "cf24c9780eac349e9f2853b4b3e4ad770d47a34b2d08db555de9f294277faf99",
-    (37, "motion_lab_c2_v1"):            "45e2401550986d5888722a8f85964bd3e2be86a7f683339a01f5d527e837e3c1",
-    (38, "motion_lab_c2_v1"):            "3660565775a0e7658405d835ce9a4d7987a3d22344e15585b896aeae9bbfb204",
+    (36, "motion_lab_c2_v1"):            "a3a293375c9306471ffa489d5681749867d402e1bf31f8cae685438bcf1e497e",
+    (37, "motion_lab_c2_v1"):            "bab8234ac61d52a1ceefae32c13106c5d9a761f14b1ba4a9c0dbeecedfb87467",
+    (38, "motion_lab_c2_v1"):            "e901f3dfb82432cda8e08db6169f2222558c712a04c7c8da2e609868ef1f8b4e",
     # Wave 28 Relocated Camera-Side BT Wireless Mic (G02 Tools, 0x0011/0x05AF5978 + av-cam.bin cave 0x089020..0x0895F0 / BTAB 0x46BF00 phys 0x40146BF00, 0 Page-0 touches, 0 B CP, Wake-Heal safe)
     (19, "avcam_bt_audio_c2_v1"):        "1aff9b71bb1fd4c69a09f09b160f58c4cf5e5bf288591d446cacf7519047e9ef",
     (20, "avcam_bt_audio_c2_v1"):        "405e19bec6eebae4361d55793b985db815729a712d9a86dcce947d9632a51344",
-    (36, "bt_mic_c2_v1"):                "40d05e3cb18871530d61a63956529e372a2eee171719af1f96435ee61415e458",
-    (37, "bt_mic_c2_v1"):                "1adf7ecf48644b8d2049d63d88fee3ca13b5a0cd8ffc35fd6269db2a1f2bcf8a",
-    (38, "bt_mic_c2_v1"):                "e66a08eb903b10c06c6edb44e8594903813714688c9418a98811346c3a6bb7d8",
+    (36, "bt_mic_c2_v1"):                "7d53a3d749372cea2ca08a775f6695b06dca26994a2fdf097b976323b40194c6",
+    (37, "bt_mic_c2_v1"):                "0697c8833aa8d40862a566e224a36acf55a3104be80ce91078260b8d0b5bdd3d",
+    (38, "bt_mic_c2_v1"):                "7def7eb525261b40b41dc6b433def20efb98273756440d17c59124f0a11c1b89",
     # Wave 32 Dual-Geometry 1080p 3:2 OG @ 119.88p NTSC (95.54%-FF, 0-overclock) & 100p PAL (100.00%-FF, 0E/0W Oracle, 100% Lab Wake-Heal covered)
     (16, "og1080_120p_cp_c2_v1"):        "41331df9c74477812baf4fa7433c14ada2c9fc76fdc9339cb936ffccd9d2d378",
     (17, "og1080_120p_cp_c2_v1"):        "5a629e91c2488a3e421634738562e2d229d02c5c4f550a3edaa60eb06000acb1",
     (19, "og1080_120p_file_c2_v1"):      "9f3d019fadffbd05c446080aa99c86d3551606a082ddd8f1bfeea85637ad3fc6",
     (20, "og1080_120p_file_c2_v1"):      "2363b3b3248d9c4797bba57e8e25f176b7f3f51bb5e25bcb0efb6b7ef86139db",
     # Wave 32 RAW NR Stack v3 NEON (+41.62 dB ghost suppression, 14-bit NEON pack, O_DIRECTORY=0x4000, async flush, atomic TMP->renameat, SR2 0x7313 + SLAT/CSNP, G02 Tools #14, 0x043E/0x05AC0618)
-    (36, "raw_stack_c2_v1"):             "6b6a79e58bb6e3606c3fdc3d28615f8a2e9dc7e084a63b9b4fe962ff5b92b944",
-    (37, "raw_stack_c2_v1"):             "037d49fb6d7e591ff48928202e215144ce7345fb3b1fe94c741f30314ad65c67",
-    (38, "raw_stack_c2_v1"):             "36d50951e9c8f73a04615d3ec73ea2661ee6f34f186d5851c10993a39b92e01a",
+    (36, "raw_stack_c2_v1"):             "1591a6c05d0dbee0b8d2a92bafb17c09668a6a8627df795c5b579d8e98bd3156",
+    (37, "raw_stack_c2_v1"):             "c3f4fc9a2a5f05f2313e123c9ac2b3b0793729f1ffa99f4815f56bd567e44922",
+    (38, "raw_stack_c2_v1"):             "385fbdbfbe4519a1083db4078507846dd73ea5d413adc4871ed927f5a1b632f0",
     # Wave 30 Track 1: Unified All-FPS 3:2 Open Gate (--lab-allfps, 24p/25p 12-bit + 29.97p/50p/59.94p 11-bit 4K + 100p/119.88p A4 HD) + Universal Lab Suspend-to-RAM CP Wake-Heal
     (16, "og_allfps_cp_c2_v1"):          "88f827a06fbf0f28d784c5de02e5a49a956be28308ee5b5ffabe353ab3a2cbcd",
     (17, "og_allfps_cp_c2_v1"):          "c1b78241b42bb8a2b52a38887c64aa1a35be753daed81556f3bc3866baed2c2a",
-    (19, "og_allfps_file_c2_v1"):        "f14ba7f83e1bb4c7a4e6eab79cebb8df25426d39acdb2c038cd6ea36d246e038",
-    (20, "og_allfps_file_c2_v1"):        "2f5385aacd955df46a93db7a931aecd269fadfb16ba1fdc7792fe1d80d7f9419",
-    (36, "cp_wake_heal_lab_c2_v1"):      "0539099a97e05738ced86c22631e0e4151096d654554f5bae9a837c97fcbe9de",
-    (37, "cp_wake_heal_lab_c2_v1"):      "803a242e5ddc872dcccfea9873f6f55bbb5d17bd2bb55e748c53677b025bc200",
-    (38, "cp_wake_heal_lab_c2_v1"):      "870d65d4b679ea69e2a22fd01919ffaac07577e663cc9c3e707244cde9cf934b",
+    (19, "og_allfps_file_c2_v1"):        "dd70b12221bc50cd7574cd97124d9237683124f632f117f80da03846380b5179",
+    (20, "og_allfps_file_c2_v1"):        "04e5ba7f81d8ee8508889e69290ffea86d7c4935fba98d16ca25c9d7e34f033d",
+    (36, "cp_wake_heal_lab_c2_v1"):      "2a0b57fbbb37f63844491603403e4731369b3fe45c528e8271f46de27479503c",
+    (37, "cp_wake_heal_lab_c2_v1"):      "0828a54f12feb16a19d3621e992a2c01f8b84e8bd4419ef809879a4b9beaa936",
+    (38, "cp_wake_heal_lab_c2_v1"):      "9f6d0593d8e790422479eae3ff2c05fd062e1298f56e92817a482e46f1fecedf",
     # Wave 30 Track 2: Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 Tools #15, 0x02A5/0x05AB8C10, 7 dead iconless rows, ARM64 NEON, 0 B cave, 0 B CP)
-    (36, "ghost_overlay_c2_v1"):         "9583d98d06953cdab5e11c7f5e041d350da98ae7dd4171f7acde5ed9e555870d",
-    (37, "ghost_overlay_c2_v1"):         "d79334af74a603e267953a06a77eb95b52c0f2690442101183b66d7627245868",
-    (38, "ghost_overlay_c2_v1"):         "403217479ab1c0c9d0d12ef162ba92125c7224b1a6f87fb477b3e1a79d60612f",
+    (36, "ghost_overlay_c2_v1"):         "e88a7b8719584d967b827e2d7d47f640f53fdc99edd838c707a4e6b996f8ac19",
+    (37, "ghost_overlay_c2_v1"):         "dc3d1279a70270129930c06c6c80d0560535eab01b6f0a77d6a297aed19cb511",
+    (38, "ghost_overlay_c2_v1"):         "d38ddc8afd1c2832e99a2b04c4705335dcf57d3031daed7c72b3b2faa8ae436c",
     # Wave 31 (v31.0): 6K 30p CinemaScope (5760x2400 12-bit), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), All-34 Language Unlock & Force-English (0x059C1A50), SD Session Snapshot (G01 #14)
     (16, "og6k30p_scope_cp_c2_v1"):       "0dbd9e78f3ad22bcd10494f6a12b032f07386d3ffdc342766a977e7924450b57",
     (17, "og6k30p_scope_cp_c2_v1"):       "6a4d4c4a833dda8632b345a475e7c6b743ac8a618442b17ee2040ef34295fa0b",
     (19, "og6k30p_scope_file_c2_v1"):     "371fee5d33ddbf0046945e64811cf7d324b9388dfd531a3cc17c132f934eb17e",
     (20, "og6k30p_scope_file_c2_v1"):     "227f1b3e93f7d0b3115857c80b2d6cb0e8f7e6f0ea887d4aeb2f4b883a6093ea",
-    (36, "pro_audio_lab_c2_v1"):          "dc79abab507dd8482c87cfb25f4cb3ba6475be5214ffb9f85429ed0182b7ddf5",
-    (37, "pro_audio_lab_c2_v1"):          "5648c9d433c72d0433487b5c0cd865c65538eee2c3be5f04a2c320eaf0132cda",
-    (38, "pro_audio_lab_c2_v1"):          "9b20b28a4bbf230654838cce1415c4e23d0a206ee6937a37e92ed379951421b8",
-    (36, "cinema_vitals_c2_v1"):          "2d5ce1e98cee1e04a4c7ee16c160420b0685521c6846577547d3dbaf88e9c461",
-    (37, "cinema_vitals_c2_v1"):          "a4d995ec1584c660e6a19bb437c63c1af24bf407ac0de317bdd2ca584ef3dbb4",
-    (38, "cinema_vitals_c2_v1"):          "315fe67bfc363cea866b5966be8b30728e35c0818238ed83dcef584d7a374e38",
-    (36, "cine_fiz_cue_c2_v1"):           "f506c5ab80cb34b681083d07693dcfc35592ec769dc22ea5e97d232ce028aaf8",
-    (37, "cine_fiz_cue_c2_v1"):           "7cb728181caf85e5138b78014a8c3350df70d3ec4966cb5f20d4c5ac181b82ec",
-    (38, "cine_fiz_cue_c2_v1"):           "1360d5516c5fb02aaf9dc13f5d518df5c96254f75f8de7f6cf0f5e3b88194d65",
+    (36, "pro_audio_lab_c2_v1"):          "f574aab38f4d3725f7ab31d2131997bb6f4bcb9e94a9fc01798cc5c5feeb58ec",
+    (37, "pro_audio_lab_c2_v1"):          "958b266dbeed70c6ba84ba6c07528c54fb1ca796c382a683aef0b87909803f30",
+    (38, "pro_audio_lab_c2_v1"):          "54aa68dad6c7d98700475d9c374e2476a928e16b97ef39252d3e0e0bb406b0f3",
+    (36, "cinema_vitals_c2_v1"):          "9fa92434ed90b086d084df6a74a5eaf3882bbd96ce99be50caf65d9b2af24b7a",
+    (37, "cinema_vitals_c2_v1"):          "d78bc86bd2c684f68734ed491f8e8d91fabd7886fc64b82d901abd8a590f2a87",
+    (38, "cinema_vitals_c2_v1"):          "d1a28bdfff66194004bbfcd72e9d68d66aeae1d93645b151dc64bf52cf4bcf33",
+    (36, "cine_fiz_cue_c2_v1"):           "3de1d94785f7ad805fdbfbeb225b0cca1727031ed29ed1baccd842b19a07c626",
+    (37, "cine_fiz_cue_c2_v1"):           "6c1d673f15fbfac30bb69114c9d6ddbf5f2c250055cf12eea21d15cd7e2ffacc",
+    (38, "cine_fiz_cue_c2_v1"):           "8431ee678b93574ea106fcaeeeeca96ab41fa6ca5c8ce68017b7b5a7ad0acab0",
     (36, "lang_unlock_c2_v1"):            "178ccd71dec48f7677ad0ba96b2d6b64c6b540411d0f24cc8028079da0920c28",
     (37, "lang_unlock_c2_v1"):            "7acf3ef052af1e1d208f84346892fa6cd5b7ca9420aeeef1ac3690f0b3f05630",
     (38, "lang_unlock_c2_v1"):            "cd6f53f0b3d27f5690b7c6c8f1e7111e3afec1a3f6e0e6448dfbb49d4d91de79",
     (36, "lang_force_en_c2_v1"):          "10fc0d1b30c6d928c0e111947e7ab827bf18afdb485fe0a9d93aa6611925c9e0",
     (37, "lang_force_en_c2_v1"):          "b030e1f58dfa0ad6ff45f96d482775d5d092c2334919631a9f9f376965d37729",
     (38, "lang_force_en_c2_v1"):          "a067d6be51429403b31b60b288130924c91faad79ad72db6989ecb4429cee9c1",
-    (36, "session_snap_c2_v1"):           "902235d6c2d6e51bc4e26f903a961a8640d2fd5bc0102be328ec662955f8c8e0",
-    (37, "session_snap_c2_v1"):           "a593ec1a54920513bd33e44050bdd4428db3b1e63f5ec453d747a7005cbeb99a",
-    (38, "session_snap_c2_v1"):           "c466a1bb90f9b8ab3b3d05a33e85b04c09c63ff27914de8db8ce9a391e533145",
+    (36, "session_snap_c2_v1"):           "a314309d10bb0cff181e9d4c39b1b4e86bf357a11f879c56594afb9d79748ed0",
+    (37, "session_snap_c2_v1"):           "d896f53dde0a7ba385c0e18bbac3fbf26e7f37ee5f2409589a0aa9a392541e3b",
+    (38, "session_snap_c2_v1"):           "78ba10b090f162c57902a9cdbe01df6b784a9ae44ba7260e3b41c3bb88062a42",
     # Wave 32 (v32.0): Hardware Cinema Control (G01 #15, 0x05A19C10), Native Vertical Display + NTSC/PAL Wake-Resume Skip (Tab 7 G06, 0 NVRAM), True 239.76p 10x / 200p 8x V-ROI S&Q
-    (36, "hw_cinema_ctrl_c2_v1"):         "28eae9506553a1a7e7d77bf103f816c60a3d91e8791c7a3ce42ad7e57de6a44a",
-    (37, "hw_cinema_ctrl_c2_v1"):         "a1c0a49cf1676f19991cf8a73d01982c7faea50974ffd10b1cfc7018d6dc1455",
-    (38, "hw_cinema_ctrl_c2_v1"):         "f213ce993404dfd126ec8237df75d19c2e7dbfdc27b1a16608ad869ad1a14c63",
+    (36, "hw_cinema_ctrl_c2_v1"):         "292a504325f2295c43487587497671c0cc396a7f8682fcdb8f3278bc1532ec9f",
+    (37, "hw_cinema_ctrl_c2_v1"):         "e3e84e79612b2f3e4e8a79b4424b63ad7dd83e12059b954d538c9b2d47953037",
+    (38, "hw_cinema_ctrl_c2_v1"):         "0f2de9d1f56774791c9bf36c5e3086510f94e265d8b2f4c20a6e1dc412b95782",
     (36, "vertical_ntsc_c2_v1"):          "f214f5e5c73efc469d9b4289023bd76b53822008a834a393f32b9f7d39aab84f",
     (37, "vertical_ntsc_c2_v1"):          "1c7c010a4dc5a8577339675d6fd74dffb14ab1a3d0d12994c846e2b6f108c071",
     (38, "vertical_ntsc_c2_v1"):          "60efda6b7463f00154c6074e1cf6b4c973863339d1a0fa28adef2e8ba561383d",
-    (16, "sq240p_cp_c2_v1"):              "d96809a961045399905f463a672d398ed3de274509d07563496ee10af36c2cc5",
-    (17, "sq240p_cp_c2_v1"):              "355f89592a4174d79f71bbda1623bc3eece20ffa6f9b3ea4b55889d269e0bfcf",
-    (19, "sq240p_file_c2_v1"):            "d91156a37d3fc65f6f9b0f6bc7dc8007890f1078269297d2d396782e29e34317",
-    (20, "sq240p_file_c2_v1"):            "cf069e4daec4668f0635fff88fac784481243a1a9dd6c1310f0f0612d2bc59bb",
+    (16, "sq240p_cp_c2_v1"):              "270279a2bf7aa3a76c9c573897f74596fa21011da8177f9dd37ea5f661ab78e6",
+    (17, "sq240p_cp_c2_v1"):              "82676271189e43502ff7166f560f7d14da7d4452eaa2aa2a7b937223e58d220c",
+    (19, "sq240p_file_c2_v1"):            "acaabbab601e985cccb6684b440376e3575adefac73184d49da64cb4e18171e8",
+    (20, "sq240p_file_c2_v1"):            "46bb9bbd655eb4f6eb55a54394177d5e37ba4018791aeadbcda008efb7cfca47",
+    # Wave 32.3 (v32.3): Smart Progressive Touch-Swipe Clean UI (appFw 0x01655500, 1,220 B cave) & Custom Electronic Shutter Sounds (G02 #18, 0x016F/0x05A9E988, 5 synth presets + SD WAV + Preview, 0 B cave)
+    (18, "swipe_clean_ui_c2_v1"):         "a7581a9b903d23232254d9814d13d38797f6a33c1e21740acad4a29cdc4b53e8",
+    (19, "swipe_clean_ui_c2_v1"):         "9e10c41084103030d46b4575962fdde32b0a4975b3f23d398e058d8dfc63196f",
+    (20, "swipe_clean_ui_c2_v1"):         "93085260da8e24c535b732513831a745aa692103a65a699d63f41521d0dee418",
+    (36, "shutter_sound_c2_v1"):          "6757ee0c81db022fde5edcd7be43c0a971d325ca4dffc07e3293f7e985efc006",
+    (37, "shutter_sound_c2_v1"):          "bbfb25a4999ac09113e80b060462c97928d79d3c667b777666e29b417abe1862",
+    (38, "shutter_sound_c2_v1"):          "f75d46e7c3447b933f3fbfcaabb3ffa05272d346b3e35943dab14e64565038b6",
+    # Wave 33.0 (v33.0): Bad-Pixel DDX (0x02A3), Auto Subject AI (0x00A8), Focus-Hold Pro (0x0268), Ultra HDR (0x0175), IBIS Assist (0x02A6), Menu Icons & UX (0x0171), Opt-In Lens & Burst Lab (0x03B8) & Camera Arcade (0x0172)
+    (36, "ddx_badpixel_c2_v1"):             "ae1ce16e41c0e5023c4d816c17b6d9961b117ff899b4fac9665d64fbb6f01981",
+    (37, "ddx_badpixel_c2_v1"):             "a0ef8a29dc0520d6384955e26001111ffa455edbea8bb5f3cde7d615650f86f6",
+    (38, "ddx_badpixel_c2_v1"):             "19c837c6f5b49f19f54d276f799eb2367afb48744dbbc6d252232246c9daac1f",
+    (36, "auto_recog_c2_v1"):               "497d8fb60330c9041a2db73006975bdc024dc9c711772009fab9238fc5573515",
+    (37, "auto_recog_c2_v1"):               "0dcaf08d2e8f117b17ab49290ebcb93ad004fd63fadc64707287a9ce1c3cacd0",
+    (38, "auto_recog_c2_v1"):               "08a4f4b53b170db4dcd507572edd2c9b93ed7defc4edc71b32f89ac344cd4338",
+    (36, "focus_hold_c2_v1"):               "35855dcdac5411bb9e162640740f0a1b9ef31a369d6b1b4c2dc33be3746e18fe",
+    (37, "focus_hold_c2_v1"):               "82046af1014abffc87c2ace19c53d43dfd0e30ec779ef5375b0e259462381afa",
+    (38, "focus_hold_c2_v1"):               "3ee94297e7ef689f8e851b7d609dfd527e8aace5d829a49d2aea3f2a8c3e2108",
+    (36, "ultra_hdr_c2_v1"):                "2ee9bf63b21881f670c6df18d7b5aec457d5ace1e2cf07f6d942e82cf8de4baf",
+    (37, "ultra_hdr_c2_v1"):                "b20507274abba73688676b931e0ea93c6678aa7c4209c01bce3b9e6a35d94648",
+    (38, "ultra_hdr_c2_v1"):                "2c0383942633389b1a5f922f77f383d03a0f8f63e7429c2082d26c0963209671",
+    (36, "ibis_assist_c2_v1"):              "160af531c1599d5597bc79e7e42f7de0a8bfc62b28a22f651eaa119b7614b598",
+    (37, "ibis_assist_c2_v1"):              "e4ded1a56cd2c4d5e0d629642b068727d77372e3e9cb0cd2df4e3764b8f6c2c4",
+    (38, "ibis_assist_c2_v1"):              "3bf60b0484cefb7a8cb9f56c73ecd7afc1a09b0f589637e0fdb5ff18cba0444d",
+    (36, "menu_icons_ux_c2_v1"):            "9bbbd1f42ce1bc210e29f8cadd748317f63208c5a28356c6003e531c85851d19",
+    (37, "menu_icons_ux_c2_v1"):            "8ff7a0675090f0fa8c192eedb9dc3448500a3a547c5206986733cc744a6fd475",
+    (38, "menu_icons_ux_c2_v1"):            "1edef9d8641f6dbbb52ad67f4d2966e233f852c4d90d8631f21e8a7b0ef9a0f2",
+    (36, "lens_burst_unfilter_c2_v1"):      "37568bad61f04e61a2b47c9e94e010d0328e3edbc0a3b3d51421fd4800ce8dc2",
+    (37, "lens_burst_unfilter_c2_v1"):      "4d1ba86244ce904e338de2daebfe9011c02018a2c2af7ce4313897f986281b4d",
+    (38, "lens_burst_unfilter_c2_v1"):      "339e64a5d3b0aef6e56ac513f31cfbcbe244129cdf2d7ea248e62372b881f639",
+    (36, "arcade_optin_c2_v1"):             "c416c0f4458aab1522c39d96c65faff5126460814e1459af6b38492990b41da1",
+    (37, "arcade_optin_c2_v1"):             "470289d1d67981972a8ac8a579ca834db13c3ffd55d7ca10f9715cad2b7824c6",
+    (38, "arcade_optin_c2_v1"):             "cb0f8a9376e6412fec87ff3a0166d198af7e534a7fcd338a65e79d011c896719",
 }
 
 
@@ -474,7 +510,7 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 30 Wave 32 flagship read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 39 Wave 33.0 read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
@@ -503,9 +539,18 @@ def build_telemetry_plan(family: str) -> list:
         ("cinema_vitals_c2_v1",      "Read-only L36 telemetry: Wave 31 Cinema Vitals + 2-Axis Level + 48C Thermal Shield + Black-Box CSV (G02 #17, 0x03B7)"),
         ("cine_fiz_cue_c2_v1",       "Read-only L36 telemetry: Wave 31 4-Point Programmable Cine FIZ Cue Sequencer (G02 #18, 0x03B5)"),
         ("session_snap_c2_v1",       "Read-only L36 telemetry: Wave 31 SD-Card Session Snapshot (22-Peer State Restore, G01 #14, 0x0170)"),
-        ("hw_cinema_ctrl_c2_v1",     "Read-only L36 telemetry: Wave 32 Hardware Cinema Control (Front Tally LED + Bokeh Hybrid Shutter + Thermal Dim + 120Hz EVF, G01 #15, 0x0174)"),
+        ("hw_cinema_ctrl_c2_v1",     "Read-only L36 telemetry: Wave 32.3 Hardware Cinema Control (Front Tally LED + Bokeh Hybrid Shutter + Thermal Dim + 120Hz EVF, G01 #15, 0x0174)"),
+        ("shutter_sound_c2_v1",      "Read-only L36 telemetry: Wave 32.3 Custom Electronic Shutter Sounds (5 synth presets + SD WAV + Preview, G02 #18, 0x016F)"),
         ("vertical_ntsc_c2_v1",      "Read-only L36 telemetry: Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (0x0418)"),
-        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 32 2-Group Cinema Lab Hub (G01=15 Video + G02=18 Tools = 33, Cont008=18)"),
+        ("ddx_badpixel_c2_v1",       "Read-only L36 telemetry: Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (G03 #1, 0x02A3)"),
+        ("auto_recog_c2_v1",         "Read-only L36 telemetry: Wave 33.0 Auto Subject AI Auto-Recognition (G03 #2, 0x00A8)"),
+        ("focus_hold_c2_v1",         "Read-only L36 telemetry: Wave 33.0 Focus-Hold Pro AF Lock & Smart Trigger (G03 #3, 0x0268)"),
+        ("ultra_hdr_c2_v1",          "Read-only L36 telemetry: Wave 33.0 ISO 21496-1 Ultra HDR Gain Map & Playback Badge (G03 #4, 0x0175)"),
+        ("ibis_assist_c2_v1",        "Read-only L36 telemetry: Wave 33.0 IBIS Stability Box & Zoom Focal Pill (G03 #5, 0x02A6)"),
+        ("menu_icons_ux_c2_v1",      "Read-only L36 telemetry: Wave 33.0 Menu Icons (43 Curated) + Roll ID + Dual-DISP + Double-Tap ISO (G03 #6, 0x0171)"),
+        ("lens_burst_unfilter_c2_v1","Read-only L36 telemetry: Opt-In Wave 33.0 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab (G03 #7, 0x03B8)"),
+        ("arcade_optin_c2_v1",       "Read-only L36 telemetry: Opt-In Wave 33.0 Camera Arcade Suite (G03 #8, 0x0172)"),
+        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 33.0 3-Group Cinema Lab Hub (G01=16 Video + G02=18 Tools + G03=8 Pro Lab = 42, Cont008=18)"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
     return [(36, d, CUSTOM_PINS[(36, d)], "level3638", what) for d, what in order]
@@ -549,6 +594,7 @@ def _newest_ct6_result_file(private_dir: Path) -> Path | None:
 LAB_WAKE_HEAL_FLAGS = (
     "lab_allfps",
     "lab_6k30p_scope",
+    "lab_scope120p",
     "lab_sq240p",
     "lab_og30p_4k",
     "lab_scope30p_12b",
@@ -559,7 +605,7 @@ LAB_WAKE_HEAL_FLAGS = (
 
 
 def _is_lab_wake_heal_eligible(args) -> bool:
-    """Return True when `args` selects one of the 6 union-covered Wave 30 Lab CP modes."""
+    """Return True when `args` selects one of the union-covered Lab CP modes (incl. scope120p & sq240p)."""
     if getattr(args, "mode", None) != "menus-only":
         return False
     return any(bool(getattr(args, k, False)) for k in LAB_WAKE_HEAL_FLAGS)
@@ -774,6 +820,10 @@ def validate_cli_args(args) -> None:
         )
     if getattr(args, "bt_mic", False) and args.mode == "shutter-only":
         raise SystemExit("--bt-mic is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "unfilter_lens", False) and args.mode == "shutter-only":
+        raise SystemExit("--unfilter-lens is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "arcade", False) and args.mode == "shutter-only":
+        raise SystemExit("--arcade is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "af_spot", False):
         if args.mode == "shutter-only":
             raise SystemExit("--af-spot is not valid with --mode shutter-only. Nothing was sent.")
@@ -909,20 +959,6 @@ def lab_rd_banner(args) -> str | None:
             "3840x1600 @ 50p PAL (18 4K 50p PAL profiles; NTSC 59.94p & 25p untouched). "
             "Standalone --mode menus-only --pal session; battery pull restores 100% stock."
         )
-    if getattr(args, "lab_sq240p", False):
-        target_desc = "200.00p 8x PAL (1280x720)" if family == "PAL" else "239.76p 10x NTSC (1280x544)"
-        return "\n".join([
-            "!" * 78,
-            f"  PRE-FLIGHT CHECKLIST -- --lab-sq240p (True {target_desc}, 0 Overclock)",
-            "-" * 78,
-            "  1. Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
-            "     before selecting XAVC S HD 120p/100p or S&Q 120/100fps (10-bit 4:2:2 supported).",
-            "  2. Select XAVC S HD 120p (NTSC -> 239.76p 10x) or 100p (PAL -> 200p 8x), or S&Q 120/100fps;",
-            "     all 4K, 24..60p, S&Q <=60fps, Time-Lapse, and Stills remain 100% stock.",
-            "  3. Universal Lab Wake-Heal preserves volatile CP patches across sleep/power-off",
-            "     (pass --no-wake-heal to disable); battery pull (10 s) always restores stock.",
-            "!" * 78,
-        ])
     if getattr(args, "lab_scope120p", False):
         return (
             "[OPT-IN LAB R&D — WAVE 22 NON-LICENSED 100% FF 2.40:1 CINEMASCOPE @ 119.88p / 100p] "
@@ -995,43 +1031,99 @@ def lab_rd_banner(args) -> str | None:
 
 def lab_preflight_checklist(args, family: str = "NTSC") -> str | None:
     """Return a high-visibility pre-flight safety checklist for opt-in Lab R&D runs."""
+    proxy_auto = not getattr(args, "no_proxy_autogate", False)
+    border = "=" if proxy_auto else "!"
     if getattr(args, "lab_6k30p_scope", False):
+        p_lines = (
+            [
+                "  1. [OK] Smart Proxy Auto-Gate ACTIVE (proxy_autogate_c2_v1 @ 0x03554EF4):",
+                "     auto-mutes Proxy upstream on 29.97p 6K 2CORE while keeping 24p/25p ON (V60/V90 SD recommended).",
+            ]
+            if proxy_auto
+            else [
+                "  1. [--no-proxy-autogate] Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
+                "     (use a fast V60/V90 SD card; native 5760x2400 playback uses play57proxy_c2_v2).",
+            ]
+        )
         return "\n".join([
-            "!" * 78,
+            border * 78,
             f"  PRE-FLIGHT CHECKLIST -- --lab-6k30p-scope (12-Bit 6K 5760x2400 @ 29.97p, {family})",
             "-" * 78,
-            "  1. Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
-            "     (use a fast V60/V90 SD card; native 5760x2400 playback uses play57proxy_c2_v2).",
+            *p_lines,
             "  2. Select XAVC HS/S/S-I 4K -> 30p (29.97p) in Movie mode; 24p/60p/HD & Stills stay stock.",
-            "  3. Universal Lab Wake-Heal preserves volatile CP patches across sleep/power-off",
+            "  3. Universal Lab Wake-Heal + ExcMgr INT_MIN guard keep CP patches alive across sleep/power-off",
             "     (pass --no-wake-heal to disable); battery pull (10 s) always restores stock.",
-            "!" * 78,
+            border * 78,
         ])
     if getattr(args, "lab_allfps", False):
+        p_lines = (
+            [
+                "  1. [OK] Smart Proxy Auto-Gate ACTIVE (proxy_autogate_c2_v1 @ 0x03554EF4):",
+                "     auto-mutes Proxy upstream on 30p/50p/60p/100p/120p while keeping 24p/25p play57proxy ON!",
+            ]
+            if proxy_auto
+            else [
+                "  1. [--no-proxy-autogate] Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
+                "     before switching to 4K 50p/60p or XAVC S HD 100p/120p (2CORE_ESRAM_SPEED).",
+            ]
+        )
         return "\n".join([
-            "!" * 78,
+            border * 78,
             f"  PRE-FLIGHT CHECKLIST -- --lab-allfps (Unified All-FPS 3:2 Open Gate, {family})",
             "-" * 78,
-            "  1. Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
-            "     before switching to 4K 50p/60p or XAVC S HD 100p/120p (2CORE_ESRAM_SPEED).",
+            *p_lines,
             "  2. Switch frame rates normally in Sony's Movie menu (24/25p, 30p, 50/60p 4K 3:2",
             "     + 100/120p 1080p 3:2 on FREE XAVC S HD); S&Q, APS-C/S35 & Stills stay stock.",
-            "  3. Universal Lab Wake-Heal preserves volatile CP patches across sleep/power-off",
+            "  3. Universal Lab Wake-Heal + ExcMgr INT_MIN guard keep CP patches alive across sleep/power-off",
             "     (pass --no-wake-heal to disable); battery pull (10 s) always restores stock.",
-            "!" * 78,
+            border * 78,
+        ])
+    if getattr(args, "lab_sq240p", False):
+        target_desc = "200.00p 8x PAL (1280x720)" if family == "PAL" else "239.76p 10x NTSC (1280x544)"
+        p_lines = (
+            [
+                "  1. [OK] Smart Proxy Auto-Gate ACTIVE (proxy_autogate_c2_v1 @ 0x03554EF4):",
+                "     auto-mutes Proxy upstream on 100p/120p/200p/240p (10-bit 4:2:2 S&Q supported; no menu switch needed).",
+            ]
+            if proxy_auto
+            else [
+                "  1. [--no-proxy-autogate] Set Movie -> Image Quality/Rec -> Proxy Settings -> Proxy Recording = OFF",
+                "     before selecting XAVC S HD 120p/100p or S&Q 120/100fps (10-bit 4:2:2 supported).",
+            ]
+        )
+        return "\n".join([
+            border * 78,
+            f"  PRE-FLIGHT CHECKLIST -- --lab-sq240p (True {target_desc}, 0 Overclock)",
+            "-" * 78,
+            *p_lines,
+            "  2. Select XAVC S HD 120p (NTSC -> 239.76p 10x) or 100p (PAL -> 200p 8x), or S&Q 120/100fps;",
+            "     all 4K, 24..60p, S&Q <=60fps, Time-Lapse, and Stills remain 100% stock.",
+            "  3. Universal Lab Wake-Heal + ExcMgr INT_MIN guard keep CP patches alive across sleep/power-off",
+            "     (pass --no-wake-heal to disable); battery pull (10 s) always restores stock.",
+            border * 78,
         ])
     if getattr(args, "lab_scope120p", False):
         fps_target = "100p (PAL)" if family == "PAL" else "120p (NTSC)"
+        p_lines = (
+            [
+                "  1. [OK] Smart Proxy Auto-Gate ACTIVE (proxy_autogate_c2_v1 @ 0x03554EF4):",
+                "     automatically mutes ENC_PROXY upstream on 100p/120p even if Movie -> Proxy Recording = ON!",
+            ]
+            if proxy_auto
+            else [
+                "  1. [--no-proxy-autogate] Set Movie -> Proxy Recording = OFF before switching to XAVC S HD 120p",
+                "     (or 100p PAL). Sony fires VIDEO_ENC_OPEN on menu exit; leaving Proxy ON",
+                "     triggers Imola2 2CORE_ESRAM_SPEED (0x46f) contention & immediate reboot.",
+            ]
+        )
         return "\n".join([
-            "!" * 78,
+            border * 78,
             f"  PRE-FLIGHT CHECKLIST -- --lab-scope120p (2.40:1 CinemaScope {fps_target})",
             "-" * 78,
-            "  1. Set Movie -> Proxy Recording = OFF before switching to XAVC S HD 120p",
-            "     (or 100p PAL). Sony fires VIDEO_ENC_OPEN on menu exit; leaving Proxy ON",
-            "     triggers Imola2 2CORE_ESRAM_SPEED (0x46f) contention & immediate reboot.",
+            *p_lines,
             "  2. Note: --mode menus-only --lab-scope120p runs standalone (no Open Gate / FF 60p menus in this session)",
             "  3. Battery pull (10 s) always restores 100% stock",
-            "!" * 78,
+            border * 78,
         ])
     return None
 
@@ -1060,6 +1152,8 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "lab_sq240p", False)
         or getattr(args, "unlock_lang", False)
         or getattr(args, "force_english", False)
+        or getattr(args, "unfilter_lens", False)
+        or getattr(args, "arcade", False)
         or getattr(args, "lab_og1080_hfr", False)
         or getattr(args, "lab_og1080_120p", False)
         or getattr(args, "lab_gate3_pal50", False)
@@ -1282,6 +1376,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-sd-unlock", action="store_true", help="Skip Wave 24 SD UHS-I / V30 / V60 / V90 Speed Class Unlock (sd_speed_unlock_c2_v1 L19)")
     ap.add_argument("--no-precap-timeshift", action="store_true", help="Skip Wave 24 Native CP Pre-Capture Timeshift 0.3s..1.0s (precap_timeshift_c2_v1, Slot #18)")
     ap.add_argument("--no-evf-debounce", action="store_true", help="Skip Wave 24 EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce + LCD-Only Lock (evf_auto_debounce_c2_v1, Slot #19)")
+    ap.add_argument("--no-proxy-autogate", action="store_true", help="Skip Wave 32.1 Smart Proxy Auto-Gate (0x03554EF4: auto-mutes Proxy on 100/120/240p/FF60p/2CORE, keeps 24/25p ON) + ExcMgr INT_MIN Resume Crash Guard (0x02470F4C)")
+    ap.add_argument("--no-swipe-clean-ui", action="store_true", help="Skip Wave 33.2 Smart Progressive Horizontal Touch-Swipe Clean UI (swipe_clean_ui_c2_v1, 0x01655500, 1,276 B cave, Stage-1/2 PRM 0x0930/0x0937/0x093E)")
     ap.add_argument("--no-cinema-textures", action="store_true", help="Skip Wave 25 ARRI-Style Optical Cinema Textures (cinema_textures_c2_v1, Slot #21, 0x0454)")
     ap.add_argument("--no-astro-macro", action="store_true", help="Skip Wave 25 Astro & Macro Lab: >30s Bulb + DoF Focus Stacker + 650nm Star HFR Meter (astro_macro_lab_c2_v1, Slot #22, 0x0057)")
     ap.add_argument("--no-film-fx-live", action="store_true", help="Skip Wave 26 Live Film FX: Real-Time ARM64 NEON Wide-Radius Halation + 35mm Band-Pass Grain Preview (film_fx_live_c2_v1, Slot #23, 0x0110)")
@@ -1292,8 +1388,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-vitals", action="store_true", help="Skip Wave 31 Cinema Vitals HUD + 2-Axis Level + 48C Thermal Shield + Black-Box CSV (cinema_vitals_c2_v1, G02 Tools #17, 0x03B7)")
     ap.add_argument("--no-cine-fiz", action="store_true", help="Skip Wave 31 4-Point Programmable Cine FIZ Focus Cue Sequencer (cine_fiz_cue_c2_v1, G02 Tools #18, 0x03B5)")
     ap.add_argument("--no-session-snap", action="store_true", help="Skip Wave 31 SD-Card Session Snapshot 22-Peer Save/Restore (session_snap_c2_v1, G01 Video #14, 0x0170)")
-    ap.add_argument("--no-hw-ctrl", action="store_true", help="Skip Wave 32 Hardware Cinema Control: Front Physical REC Tally LED + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim + Force 120 Hz EVF (hw_cinema_ctrl_c2_v1, G01 Video #15, 0x0174)")
+    ap.add_argument("--no-hw-ctrl", action="store_true", help="Skip Wave 32.3 Hardware Cinema Control: Front Physical REC Tally LED + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim + Force 120 Hz EVF (hw_cinema_ctrl_c2_v1, G01 Video #15, 0x0174)")
+    ap.add_argument("--no-shutter-sound", action="store_true", help="Skip Wave 32.3 Custom Electronic Shutter Sounds: 5 integer-DSP presets + SD WAV + Preview (shutter_sound_c2_v1, G02 Tools #18, 0x016F)")
     ap.add_argument("--no-vertical-ntsc", action="store_true", help="Skip Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (vertical_ntsc_c2_v1)")
+    ap.add_argument("--no-ddx", action="store_true", help="Skip Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (ddx_badpixel_c2_v1, G03 #1, 0x02A3)")
+    ap.add_argument("--no-auto-recog", action="store_true", help="Skip Wave 33.0 Auto Subject AI Auto-Recognition (auto_recog_c2_v1, G03 #2, 0x00A8)")
+    ap.add_argument("--no-focus-hold", action="store_true", help="Skip Wave 33.0 Focus-Hold Pro AF Lock & Smart Trigger (focus_hold_c2_v1, G03 #3, 0x0268)")
+    ap.add_argument("--no-ultra-hdr", action="store_true", help="Skip Wave 33.0 ISO 21496-1 Ultra HDR Gain Map & Playback Badge (ultra_hdr_c2_v1, G03 #4, 0x0175)")
+    ap.add_argument("--no-ibis-assist", action="store_true", help="Skip Wave 33.0 IBIS Stability Box & Zoom Focal Pill (ibis_assist_c2_v1, G03 #5, 0x02A6)")
+    ap.add_argument("--no-menu-icons", action="store_true", help="Skip Wave 33.0 Menu Icons (43 Curated) + Roll ID + Dual-DISP Hist/Level + Double-Tap ISO (menu_icons_ux_c2_v1, G03 #6, 0x0171)")
+    ap.add_argument("--unfilter-lens", action="store_true", help="Opt-In Wave 33.0 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab (lens_burst_unfilter_c2_v1, G03 #7, 0x03B8, Default OFF)")
+    ap.add_argument("--arcade", action="store_true", help="Opt-In Wave 33.0 Camera Arcade Suite (arcade_optin_c2_v1, G03 #8, 0x0172, Default OFF, 0 mmap when Off)")
     ap.add_argument("--unlock-lang", action="store_true", help="Opt-in Wave 31 All-34 UI Language Unlock in Setup -> Language for JP/KR/CN bodies (lang_unlock_c2_v1, 0 NAND, 0 NVRAM; mutually exclusive with --force-english)")
     ap.add_argument("--force-english", action="store_true", help="Opt-in Wave 31 All-34 UI Language Unlock + 1-Click Force-English for JP/KR/CN bodies (lang_force_en_c2_v1, 0 NAND, 0 NVRAM; mutually exclusive with --unlock-lang)")
     ap.add_argument("--imola-master", action="store_true", help="Opt-in Wave 27 Imola2 Hardware Cinema Mastering (imola_cinema_master_c2_v1 L19: SM_NONE flat 16x16 @ 0x242794 + RC-table HevcSaoMode=0 & DbfAlpha/Beta=-6; 0 B cave, 0 B CP, Wake-Heal safe)")
@@ -1333,7 +1438,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--strict-pins", action="store_true",
                     help="Require exact upstream reference SHA-256 hashes (CUSTOM_PINS) even when helper_c2/local_pins.json is present")
     ap.add_argument("--telemetry", choices=TELEMETRY_CHOICES, default=None,
-                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 30 Wave 32 L36 checks in ONE USB session (writes nothing to camera RAM). "
+                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 39 Wave 33.0 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--putback", action="store_true", help="Reverse-order RAM put-back (L38 -> L20 -> L17 -> L14 -> L6) restoring stock bytes cleanly in ONE USB session; combine with --selftest, dry-run, or --go")
     ap.add_argument("--go", action="store_true", help="Send to live camera over USB (non-interactive)")
@@ -1422,11 +1527,11 @@ def build_plan(args, OG) -> list:
     MLUT_RAM_STEP = (37, "mlut_ram_c2_v1", CUSTOM_PINS[(37, "mlut_ram_c2_v1")], "level3638",
                      "Spectral Hardware 3D-MLUT v4 (Wave 27): 11 pure-integer spectral built-ins (ARRI Reveal 709, Kodak 2383 D65/D55, Fuji 3513DI, CineStill 800T, Tri-X, Mono Clip, Tier-A MLSP) + 16-slot pool (27 native rows)")
     FOCUS_RACK_STEP = (37, "focus_rack_c2_v1", CUSTOM_PINS[(37, "focus_rack_c2_v1")], "level3638",
-                       "1:1 Standby Punch-In ('1:1 ON · HALF-SHUTTER/C2 EXIT') + Closed-Loop A<->B Focus Rack + Hyperfocal Lock + AF Limiter (Wave 28)")
+                       "Row 0 Off (Standby) + 1:1 Standby Punch-In ('1:1 ON · HALF-SHUTTER EXIT', 1-tap exit) + Closed-Loop A<->B Focus Rack + Hyperfocal Lock + AF Limiter (Wave 32.2)")
     CINEMA_LAB_MP_STEP = (19, "cinema_lab_c2_v1", CUSTOM_PINS[(19, "cinema_lab_c2_v1")], "level1920",
-                          "Wave 32 2-Group 'Cinema Lab' Hub static tables (G01 Video gid=63 15 items + G02 Tools gid=65 18 items = 33 tools, Cont008=18 <= 18, ZERO >20 SEGV)")
+                          "Wave 33.0 3-Group 'Cinema Lab' Hub static tables (G01 Video gid=63 16 + G02 Tools gid=65 18 + G03 Pro Lab gid=66 8 = 42 tools, Cont008=18 <= 18, ZERO >20 SEGV)")
     CINEMA_LAB_LABEL_STEP = (37, "cinema_lab_label_c2_v1", CUSTOM_PINS[(37, "cinema_lab_label_c2_v1")], "level3638",
-                             "Wave 32 2-Group 'Cinema Lab' Hub 53 ASLR pointers & 4-slot runtime labelizer (activates LAST, hides FIRST)")
+                             "Wave 33.0 3-Group 'Cinema Lab' Hub 62 ASLR pointers & 5-slot runtime labelizer (Tab0 n_groups 1->4 activates LAST, hides FIRST)")
     FILM_RECIPES_STEP = (37, "film_recipes_c2_v1", CUSTOM_PINS[(37, "film_recipes_c2_v1")], "level3638",
                          "9 Fuji/Leica/Kodak Film Recipes (Wave 15): atomic Roll-before-CL + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off")
     OG_MULTI_CP_NTSC = (16, "og_multi_cp_w15_c2_v1", CUSTOM_PINS[(16, "og_multi_cp_w15_c2_v1")], "level1617",
@@ -1539,6 +1644,10 @@ def build_plan(args, OG) -> list:
                             "Wave 24 EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce AP RX cave (0x01655e00, hooks 0x25fbaf4/0x268cd88/0x268cf14)")
     EVF_DEBOUNCE_PB_STEP = (37, "evf_auto_debounce_c2_v1", CUSTOM_PINS[(37, "evf_auto_debounce_c2_v1")], "level3638",
                             "Wave 24 EVF Auto:1/Auto:2 + 500ms Anti-Chest Debounce + LCD-Only Lock Menu (Slot #19, 0x02B)")
+    PROXY_AUTOGATE_STEP = (19, "proxy_autogate_c2_v1", CUSTOM_PINS[(19, "proxy_autogate_c2_v1")], "level1920",
+                           "Wave 32.3 Smart Proxy Auto-Gate (0x03554EF4: auto-mutes Proxy on 100/120/240p/FF60p/2CORE, keeps 24/25p play57proxy ON) + ExcMgr INT_MIN Resume Guard (0x02470F4C, 324 B cave 0x01655A00)")
+    SWIPE_CLEAN_UI_STEP = (19, "swipe_clean_ui_c2_v1", CUSTOM_PINS[(19, "swipe_clean_ui_c2_v1")], "level1920",
+                           "Wave 33.2 Smart Progressive Horizontal Touch-Swipe Clean UI (appFw 0x01655500, 1,276 B cave, Stage-1/2 PRM 0x0930/0x0937/0x093E + hideCpWidget, 0 NVRAM)")
     AF_SPOT_CP_STEP = (16, "af_spot_custom_cp_c2_v1", CUSTOM_PINS[(16, "af_spot_custom_cp_c2_v1")], "level1617",
                        "Opt-In Wave 24 Custom Spot AF Box XS/XL & Cinema Bars CP hooks (W23_AF_BOX_REG 0x00115840)")
     AF_SPOT_RETICLE_STEP = (19, "af_spot_custom_reticle_c2_v1", CUSTOM_PINS[(19, "af_spot_custom_reticle_c2_v1")], "level1920",
@@ -1574,13 +1683,31 @@ def build_plan(args, OG) -> list:
     SESSION_SNAP_STEP = (37, "session_snap_c2_v1", CUSTOM_PINS[(37, "session_snap_c2_v1")], "level3638",
                          "Wave 31 SD-Card Session Snapshot (22-Peer Atomic Save/Restore, G01 Video #14, 0x0170, 0 B cave)")
     HW_CINEMA_CTRL_STEP = (37, "hw_cinema_ctrl_c2_v1", CUSTOM_PINS[(37, "hw_cinema_ctrl_c2_v1")], "level3638",
-                           "Wave 32 Hardware Cinema Control: Front Physical REC Tally LED + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim + Force 120 Hz EVF (G01 Video #15, 0x0174, 0 B cave)")
+                           "Wave 32.3 Hardware Cinema Control: Front Physical REC Tally LED (live AF-assist GPIO) + Auto Bokeh-Safe Hybrid Shutter + Thermal LCD Auto-Dim (live Panel-0) + Force 120 Hz EVF (G01 Video #15, 0x0174, 0 B cave)")
+    SHUTTER_SOUND_STEP = (37, "shutter_sound_c2_v1", CUSTOM_PINS[(37, "shutter_sound_c2_v1")], "level3638",
+                          "Wave 32.3 Custom Electronic Shutter Sounds: 5 integer-DSP presets + SD WAV (/PRIVATE/CINEMALAB/SHUTTER.WAV) + Preview (G02 Tools #18, 0x016F, 0 B cave, 0 NVRAM)")
     VERTICAL_NTSC_STEP = (37, "vertical_ntsc_c2_v1", CUSTOM_PINS[(37, "vertical_ntsc_c2_v1")], "level3638",
                           "Wave 32 Native Vertical Display (Tab 7 G06, 0 NVRAM) + Skip NTSC/PAL Wake-Resume Popup (0x0418, 0 B cave; ordered strictly after sleeper_pack & big6_pro)")
     LANG_UNLOCK_STEP = (37, "lang_unlock_c2_v1", CUSTOM_PINS[(37, "lang_unlock_c2_v1")], "level3638",
                         "Opt-In Wave 31 All-34 UI Language Unlock in Setup -> Language (0x031E/0x059C1A50, 0 NAND, 0 NVRAM)")
     LANG_FORCE_EN_STEP = (37, "lang_force_en_c2_v1", CUSTOM_PINS[(37, "lang_force_en_c2_v1")], "level3638",
                           "Opt-In Wave 31 All-34 UI Language Unlock + 1-Click Force-English (0x031E/0x059C1A50, 0 NAND, 0 NVRAM)")
+    DDX_BADPIXEL_STEP = (37, "ddx_badpixel_c2_v1", CUSTOM_PINS[(37, "ddx_badpixel_c2_v1")], "level3638",
+                         "Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (G03 #1, 0x02A3/0x05AE6AD8, live OG+FF60p DB0/DB1 projection, 0 B cave, 0 NVRAM)")
+    AUTO_RECOG_STEP = (37, "auto_recog_c2_v1", CUSTOM_PINS[(37, "auto_recog_c2_v1")], "level3638",
+                       "Wave 33.0 Auto Subject AI Auto-Recognition (G03 #2, 0x00A8/0x05ADDDD8, live Human/Animal/Bird/Vehicle FSM, 0 B cave, 0 NVRAM)")
+    FOCUS_HOLD_STEP = (37, "focus_hold_c2_v1", CUSTOM_PINS[(37, "focus_hold_c2_v1")], "level3638",
+                       "Wave 33.0 Focus-Hold Pro AF Lock & Smart Trigger (G03 #3, 0x0268/0x05AE95C0, AF-Lock latch & distance assist, 0 B cave, 0 NVRAM)")
+    ULTRA_HDR_STEP = (37, "ultra_hdr_c2_v1", CUSTOM_PINS[(37, "ultra_hdr_c2_v1")], "level3638",
+                      "Wave 33.0 ISO 21496-1 Ultra HDR Gain Map & Playback UHDR Badge (G03 #4, 0x0175/0x05A12048, <=3 open FDs, 0 B cave, 0 NVRAM)")
+    IBIS_ASSIST_STEP = (37, "ibis_assist_c2_v1", CUSTOM_PINS[(37, "ibis_assist_c2_v1")], "level3638",
+                        "Wave 33.0 IBIS Stability Box (<=1/15s) & Zoom Focal-Length Pill (G03 #5, 0x02A6/0x05AB8B50, read-only CP DMA, 0 B cave, 0 NVRAM)")
+    MENU_ICONS_UX_STEP = (37, "menu_icons_ux_c2_v1", CUSTOM_PINS[(37, "menu_icons_ux_c2_v1")], "level3638",
+                          "Wave 33.0 43-Icon Cinema Lab Catalog + Playback Roll ID + Dual-DISP Hist/Level + Double-Tap ISO (G03 #6, 0x0171/0x05A98018, 324 B cave 0x01655C00)")
+    LENS_UNFILTER_STEP = (37, "lens_burst_unfilter_c2_v1", CUSTOM_PINS[(37, "lens_burst_unfilter_c2_v1")], "level3638",
+                          "Opt-In Wave 33.0 3rd-Party Lens Unfilter & 12-Bit E-Shutter Continuous Burst Lab (G03 #7, 0x03B8/0x05AA7030, 0 B cave, 0 NVRAM)")
+    ARCADE_OPTIN_STEP = (37, "arcade_optin_c2_v1", CUSTOM_PINS[(37, "arcade_optin_c2_v1")], "level3638",
+                         "Opt-In Wave 33.2 Camera Arcade Suite (G03 #8, 0x0172/0x05A980D8, 232 B onKeyEvent key-swallow guard cave 0x01655400, 0 mmap when Off, full-frame wipe on exit)")
 
     def wave15_cinema_lab_tail():
         """Exact Wave 27 safe apply order (exact reverse on Put-Back):
@@ -1629,6 +1756,11 @@ def build_plan(args, OG) -> list:
             out.append(PRECAP_TIMESHIFT_STEP)
         if not getattr(args, "no_evf_debounce", False):
             out.extend([EVF_DEBOUNCE_MP_STEP, EVF_DEBOUNCE_PB_STEP])
+        if not getattr(args, "no_proxy_autogate", False):
+            out.append(PROXY_AUTOGATE_STEP)
+        # Wave 32.3: swipe_clean_ui runs strictly AFTER xpan_stills (and reverses BEFORE xpan_stills on --putback)
+        if not getattr(args, "no_swipe_clean_ui", False):
+            out.append(SWIPE_CLEAN_UI_STEP)
         if getattr(args, "af_spot", False):
             out.extend([AF_SPOT_CP_STEP, AF_SPOT_RETICLE_STEP, AF_SPOT_PB_STEP])
         if not getattr(args, "no_cinema_textures", False):
@@ -1653,6 +1785,8 @@ def build_plan(args, OG) -> list:
             out.append(SESSION_SNAP_STEP)
         if not getattr(args, "no_hw_ctrl", False):
             out.append(HW_CINEMA_CTRL_STEP)
+        if not getattr(args, "no_shutter_sound", False):
+            out.append(SHUTTER_SOUND_STEP)
         # Guardrail #5: vertical_ntsc_c2_v1 runs strictly AFTER sleeper_pack & big6_pro (and reverses FIRST on --putback)
         if not getattr(args, "no_vertical_ntsc", False):
             out.append(VERTICAL_NTSC_STEP)
@@ -1666,8 +1800,30 @@ def build_plan(args, OG) -> list:
             out.append(IMOLA_TUNE_GRAIN_STEP)
         if getattr(args, "bt_mic", False):
             out.extend([AVCAM_BT_AUDIO_STEP, BT_MIC_STEP])
+        # Wave 33.0 teardown invariant: cinema_lab L19 writes static G01/G02/G03 tables while n_groups==1,
+        # then all Wave 33 L37 modules arm cleanly, then cinema_lab_label L37 activates n_groups 1->4 LAST.
+        # On reverse --putback: cinema_lab_label L38 hides n_groups 4->1 FIRST -> all Wave 33 L38 modules drain
+        # cleanly BEFORE cinema_lab L20, swipe_clean_ui L20, and xpan_cp L17!
         if not getattr(args, "no_cinema_lab", False):
-            out.extend([CINEMA_LAB_MP_STEP, CINEMA_LAB_LABEL_STEP])
+            out.append(CINEMA_LAB_MP_STEP)
+        if not getattr(args, "no_ddx", False):
+            out.append(DDX_BADPIXEL_STEP)
+        if not getattr(args, "no_auto_recog", False):
+            out.append(AUTO_RECOG_STEP)
+        if not getattr(args, "no_focus_hold", False):
+            out.append(FOCUS_HOLD_STEP)
+        if not getattr(args, "no_ultra_hdr", False):
+            out.append(ULTRA_HDR_STEP)
+        if not getattr(args, "no_ibis_assist", False):
+            out.append(IBIS_ASSIST_STEP)
+        if not getattr(args, "no_menu_icons", False):
+            out.append(MENU_ICONS_UX_STEP)
+        if getattr(args, "unfilter_lens", False):
+            out.append(LENS_UNFILTER_STEP)
+        if getattr(args, "arcade", False):
+            out.append(ARCADE_OPTIN_STEP)
+        if not getattr(args, "no_cinema_lab", False):
+            out.append(CINEMA_LAB_LABEL_STEP)
         if not getattr(args, "no_film_recipes", False):
             out.append(FILM_RECIPES_STEP)
         return out
@@ -2249,16 +2405,87 @@ def main():
     clear = args.clear_result or OG.last_result_sha()
     if clear:
         print(f"Passing first_clear={clear[:16]}...")
-    OG.one_session_apply(steps, P.FIRMWARE, family, clear)
+    def _try_reset_stale_msc() -> bool:
+        """Reset a wedged Windows libusb0 MSC endpoint (054C:0E8A) and wait for clean re-enumeration."""
+        try:
+            import struct as _st
+            import time as _tm
+            import usb.core as _uc
+            import usb.util as _uu
+        except Exception:
+            return False
+        dev = _uc.find(idVendor=0x054C, idProduct=0x0E8A)
+        if dev is None:
+            return False
+        print("[USB AUTO-HEAL] Stale Mass Storage endpoint detected on 054C:0E8A — issuing clean USB port reset...")
+        try:
+            dev.reset()
+        except Exception:
+            pass
+        try:
+            _uu.dispose_resources(dev)
+        except Exception:
+            pass
+        deadline = _tm.monotonic() + 8.0
+        while _tm.monotonic() < deadline:
+            _tm.sleep(0.5)
+            d2 = _uc.find(idVendor=0x054C, idProduct=0x0E8A)
+            if d2 is None:
+                continue
+            try:
+                intf = d2.get_active_configuration()[(0, 0)]
+                ep_o = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_OUT)
+                ep_i = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_IN)
+                cbw = _st.pack("<4sIIBBB", b"USBC", 1, 36, 0x80, 0, 6) + b"\x12\x00\x00\x00\x24\x00" + b"\x00" * 10
+                d2.write(ep_o.bEndpointAddress, cbw, timeout=1500)
+                d2.read(ep_i.bEndpointAddress, 36, timeout=1500)
+                csw = d2.read(ep_i.bEndpointAddress, 13, timeout=1500).tobytes()
+                _uu.dispose_resources(d2)
+                if len(csw) == 13 and csw[:4] == b"USBS" and csw[12] == 0:
+                    print("[USB AUTO-HEAL] 054C:0E8A re-enumerated and passed SCSI INQUIRY — retrying session!")
+                    return True
+            except Exception:
+                try:
+                    _uu.dispose_resources(d2)
+                except Exception:
+                    pass
+        return False
+
+    for _attempt in range(2):
+        try:
+            OG.one_session_apply(steps, P.FIRMWARE, family, clear)
+            break
+        except Exception as exc:
+            exc_name = type(exc).__name__
+            exc_msg = str(exc)
+            is_usb = exc_name in ("GenericUsbException", "USBError") or "libusb" in exc_msg.lower() or "usb" in exc_name.lower()
+            if is_usb and _attempt == 0 and _try_reset_stale_msc():
+                continue
+            if is_usb:
+                print("\n" + "!" * 78)
+                print(f"[USB HANDSHAKE ERROR] {exc_name}: {exc_msg or 'camera MSC endpoint did not respond'}")
+                print("  If this happened before Step 1, ZERO bytes were written to camera RAM.")
+                print("  On Windows libusb-win32, this happens when Mass Storage (054C:0E8A) is stale,")
+                print("  the camera auto-slept / has no active Mass Storage screen, or an older session is in RAM.")
+                print("  Quick recovery (15 seconds, 0% brick risk):")
+                print("    1. Unplug the USB-C cable.")
+                print("    2. Power camera OFF and pull the NP-FZ100 battery for 10 seconds (clean stock RAM).")
+                print("    3. Confirm an SD card is seated, reinsert battery, and Power ON in STILLS mode.")
+                print("    4. Plug USB-C back in, select 'Mass Storage (MSC)' on the camera LCD, wait 2 s, and re-run.")
+                print("!" * 78)
+                raise SystemExit(2)
+            raise
     print("\n" + "=" * 78)
     print(f"ALL {len(steps)} STEPS APPLIED CLEANLY IN ONE USB SESSION!")
-    if getattr(args, "lab_scope120p", False):
+    if not getattr(args, "no_proxy_autogate", False):
+        print("[OK] Smart Proxy Auto-Gate + ExcMgr Resume Guard ACTIVE: Proxy is auto-muted on 100p/120p/240p/FF60p/Lab 2CORE while 24p/25p play57proxy stays ON.")
+    elif getattr(args, "lab_scope120p", False):
         fps_sel = "100p 100M (PAL)" if family == "PAL" else "120p 100M (NTSC)"
-        print(f"[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD -> {fps_sel}.")
+        print(f"[!] PRE-FLIGHT REMINDER (--no-proxy-autogate): Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD -> {fps_sel}.")
     elif getattr(args, "lab_allfps", False):
-        print("[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before recording Unified All-FPS 3:2 Open Gate (50/60p or 100/120p).")
+        print("[!] PRE-FLIGHT REMINDER (--no-proxy-autogate): Confirm Movie -> Proxy Recording = OFF before recording Unified All-FPS 3:2 Open Gate (50/60p or 100/120p).")
     elif getattr(args, "lab_sq240p", False):
-        print("[!] PRE-FLIGHT REMINDER: Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD 120p/100p or S&Q 120/100fps (239.76p 10x / 200p 8x).")
+        print("[!] PRE-FLIGHT REMINDER (--no-proxy-autogate): Confirm Movie -> Proxy Recording = OFF before selecting XAVC S HD 120p/100p or S&Q 120/100fps (239.76p 10x / 200p 8x).")
     print("=" * 78)
 
 

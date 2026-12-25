@@ -19,7 +19,7 @@
  *      @ 0x0ff2f4 / 0x0ff38c (GetPbStartParam) & 0x1001f4 / 0x100268 (ChangeContents):
  *      - Hierarchically walks moov->trak->mdia->minf->stbl->stsd via O(1) lseek (handles 64-bit
  *        largesize mdat & arbitrarily large >256 KB moov atoms on long 5.7K/6.9K 2.40:1 clips!).
- *      - Preserves true 2.40:1 (0x50420002) / 3:2 (0x50420001) aspect across play57proxy_c2_v2.
+ *      - Preserves true 2.40:1 (0x5042050c) / 3:2 (0x50420203) aspect across play57proxy_c2_v2 & evf_dsq_block.c.
  *   4. av-cam.bin imola_dec_state::get_aspect_ratio inline fix @ 0x23c688 (0 cave bytes):
  *      - Returns valid aspect 2 for 3840x2560, 3840x1600, 1920x1280, 5760x2400, 6912x2880,
  *        5760x3840, 6912x4608 instead of logging unsupported width/height & returning 6 (UNKNOWN).
@@ -40,8 +40,8 @@ typedef signed long long   pcc_s64;
 
 /* Sony Playback Aspect Bridge words (shared with play57proxy_c2_v2 @ libmpr + 0x459f10) */
 #define PCC_ASPECT_16_9   0x50420000u
-#define PCC_ASPECT_3_2    0x50420001u
-#define PCC_ASPECT_240_1  0x50420002u
+#define PCC_ASPECT_3_2    0x50420203u
+#define PCC_ASPECT_240_1  0x5042050cu
 
 /* Exact libmpr.so 0x221df0 input struct layout (verified from Ver. 2.01 0x225520 & 0x221df0) */
 struct pcc_prof_in {

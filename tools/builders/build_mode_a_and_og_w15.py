@@ -536,26 +536,57 @@ def collect_av_highfps_4k_writes(f8_allowed, target_h: int, bump_hevc_l52: bool 
         writes.append((poff + 0x06, struct.pack("<H", 2160), struct.pack("<H", target_h)))
         assert av[poff + 0x38 : poff + 0x3c] == struct.pack("<I", 2160)
         writes.append((poff + 0x38, struct.pack("<I", 2160), struct.pack("<I", target_h)))
+        u38_s, uc_s = struct.unpack_from("<II", av, base + 0x38)
+        core_s, esr_s = struct.unpack_from("<HH", av, base + 0x78)
+        p56_s = struct.unpack_from("<H", av, poff + 0x56)[0]
+        if target_h == 2560 and f0 in (0x04, 0x0e):
+            # Wave 21.2 2CORE_ESRAM_SPEED (3840x2560 > 8.85 MP CORE0 ceiling!)
+            assert (u38_s, uc_s, core_s, esr_s, p56_s) == (0, 1, 0, 1, 0)
+            writes.append((base + 0x38, struct.pack("<II", 0, 1), struct.pack("<II", 2, 6)))
+            writes.append((base + 0x78, struct.pack("<H", 0), struct.pack("<H", 2)))
+            writes.append((poff + 0x56, struct.pack("<H", 0), struct.pack("<H", 1280)))
         if f0 == 0x18:
             # XAVC S-I verified half-height @ +0x56 (stock 1072 -> 800 for 1600, 1280 for 2560)
-            assert av[poff + 0x56 : poff + 0x58] == struct.pack("<H", 1072), f"Unexpected SI +0x56 @ 0x{poff:x}"
+            assert p56_s == 1072, f"Unexpected SI +0x56 @ 0x{poff:x}"
             writes.append((poff + 0x56, struct.pack("<H", 1072), struct.pack("<H", target_h // 2)))
+            if target_h == 2560 and core_s == 0:
+                assert (u38_s, uc_s, core_s, esr_s) == (0, 3, 0, 0)
+                writes.append((base + 0x38, struct.pack("<II", 0, 3), struct.pack("<II", 2, 7)))
+                writes.append((base + 0x78, struct.pack("<H", 0), struct.pack("<H", 2)))
         if f0 in (0x04, 0x18):
             assert av[poff + 0x90 : poff + 0x92] == struct.pack("<H", 2160)
             writes.append((poff + 0x90, struct.pack("<H", 2160), struct.pack("<H", target_h)))
+            if target_h == 2560:
+                assert av[poff + 0xa7] == 0x34
+                writes.append((poff + 0xa7, b"\x34", b"\x3c"))  # AVC Level 6.0
         if f0 == 0x0e:
             assert av[poff + 0x8c : poff + 0x8e] == struct.pack("<H", 2160)
             writes.append((poff + 0x8c, struct.pack("<H", 2160), struct.pack("<H", target_h)))
             if target_h == 2560:
-                # Wave 20.3 IMOLA2 VCD fix: PredMode 4 -> 3 (4 LD buffers -> 0x02588000 <= 0x03070000!)
+                # Wave 20.3 + 21.2 IMOLA2 VCD fix: PredMode 4->3 + GopStrFlags 0x80->0x00, +0xcc 0x01->0x00 + HEVC L6.0 (0xB4)
                 assert av[base + 0x85] == 4 and av[poff + 0x91] == 4 and av[poff + 0x97] == 4
+                assert av[poff + 0xc8] == 0x80 and av[poff + 0xcc] == 0x01
                 writes.append((base + 0x85, b"\x04", b"\x03"))
                 writes.append((poff + 0x91, b"\x04", b"\x03"))
                 writes.append((poff + 0x97, b"\x04", b"\x03"))
-        if bump_hevc_l52 and f0 == 0x0e:
-            lv = av[poff + 0x9e]
-            if lv < 0x9c:
-                writes.append((poff + 0x9e, bytes([lv]), b"\x9c"))
+                writes.append((poff + 0xc8, b"\x80", b"\x00"))
+                writes.append((poff + 0xcc, b"\x01", b"\x00"))
+                lv = av[poff + 0x9e]
+                assert lv == 0x99
+                writes.append((poff + 0x9e, b"\x99", b"\xb4"))
+            elif bump_hevc_l52:
+                lv = av[poff + 0x9e]
+                if lv < 0x9c:
+                    writes.append((poff + 0x9e, bytes([lv]), b"\x9c"))
+
+    if target_h == 2560:
+        for pidx in (651, 653, 661, 663):
+            pbase = D0 + pidx * 0x90
+            pf0, pf4, pf8 = struct.unpack_from("<III", av, pbase)
+            puc = struct.unpack_from("<I", av, pbase + 0x3c)[0]
+            pcomp = struct.unpack_from("<8I", av, pbase + 0x40)
+            assert pf0 == 0x13 and pf4 == 0 and pf8 in (0, 1) and puc == 5 and pcomp == (1, 0, 3, 2, 10, 10, 10, 256)
+            writes.append((pbase + 0x50, struct.pack("<I", 10), struct.pack("<I", 6)))
 
     expected_n = 18 * len(f8_allowed)
     assert len(target_descs) == expected_n, f"Expected {expected_n} 4K 50p/60p descriptors, got {len(target_descs)}"
@@ -563,11 +594,12 @@ def collect_av_highfps_4k_writes(f8_allowed, target_h: int, bump_hevc_l52: bool 
 
 
 def collect_av_w14_og_multi():
-    """Exact Wave 14 og_multi_file av-cam.bin writes (251 writes: Mode 1 4K/1080p 3:2 + 4K Pro Bitrate)."""
+    """Wave 32 og_multi_file av-cam.bin writes: Mode 1 4K 3:2 (2CORE + AVC/HEVC L6.0 + HEVC secondary compat) + 1080p 3:2 + 4K Pro Bitrate."""
     d_hs = json.loads((DESIGNS / "ogfile2560_hs_s_c2_v2.json").read_text(encoding="utf8"))
     d_si = json.loads((DESIGNS / "ogfilesi2560_c2_v1.json").read_text(encoding="utf8"))
     writes = []
     touched_4k_profs = set()
+    touched_4k_descs = set()
     for src in (d_hs, d_si):
         for p in src["patches"]:
             if p.get("binary") == "av-cam.bin":
@@ -575,8 +607,11 @@ def collect_av_w14_og_multi():
                 old_b, new_b = bytes.fromhex(p["old"]), bytes.fromhex(p["new"])
                 assert av[fo : fo + len(old_b)] == old_b
                 writes.append((fo, old_b, new_b))
-                if 0x3a901c <= fo < 0x3d501c:
+                if 0x3a9c1c <= fo < 0x3d501c:
                     touched_4k_profs.add(((fo - 0x3a901c) // 0x100) * 0x100 + 0x3a901c)
+                elif 0x39188c <= fo < 0x3a9c1c:
+                    touched_4k_descs.add(0x39188c + ((fo - 0x39188c) // 0x90) * 0x90)
+    assert len(touched_4k_profs) == 33 and len(touched_4k_descs) == 33
     for poff in sorted(touched_4k_profs):
         k = struct.unpack_from("<I", av, poff)[0]
         if k in (0x04, 0x18):
@@ -585,12 +620,56 @@ def collect_av_w14_og_multi():
     writes.append((0x38f734, struct.pack("<III", 7680, 4320, 4), struct.pack("<III", 1920, 1280, 26)))
 
     prof_by_key = {}
-    for poff in range(0x3a901c, 0x3d501c, 0x100):
+    for poff in range(0x3a9c1c, 0x3d501c, 0x100):
         if poff + 0x100 > len(av): break
         k = struct.unpack_from("<I", av, poff + 0x20)[0]
         w, h = struct.unpack_from("<HH", av, poff + 0x04)
         if k and w in (1280, 1920, 3840, 4096):
             prof_by_key[k] = poff
+
+    # Wave 32 CRITICAL 4K 3:2 (3840x2560) 24p/25p Imola2 VCD fix:
+    #   3840x2560 = 9,830,400 px (38,400 MBs) exceeds BOTH av-cam.bin:0x21ac4c CORE0 ceiling (8,847,360 px)
+    #   AND AVC L5.1 MaxFS (36,864) / HEVC L5.0-L5.2 MaxLumaPS (8,912,896)!
+    #   Upgrade all 29 Long-GOP 24p/25p descriptors to 2CORE_ESRAM_SPEED (+0x38=(2,6), +0x78=2, prof+0x56=1280),
+    #   all 21 AVC/S-I profiles to Level 6.0 (0x3c), and all 12 HEVC profiles to Level 6.0 (0xb4).
+    #   LD in 2CORE PredMode=3 = 0x0258a000 (39.36 MB <= 50.79 MB 0x474 limit, +11.43 MB headroom).
+    n_lg, n_si, n_hevc, n_avc = 0, 0, 0, 0
+    for base in sorted(touched_4k_descs):
+        f0, f4, f8 = struct.unpack_from("<III", av, base)
+        key = struct.unpack_from("<I", av, base + 0x28)[0]
+        poff = prof_by_key[key]
+        assert poff in touched_4k_profs and f4 == 0 and f8 in (3, 5)
+        u38, uc = struct.unpack_from("<II", av, base + 0x38)
+        core, esr = struct.unpack_from("<HH", av, base + 0x78)
+        p56 = struct.unpack_from("<H", av, poff + 0x56)[0]
+        if f0 in (0x04, 0x0e):
+            assert (u38, uc, core, esr, p56) == (0, 1, 0, 1, 0), f"Unexpected 24p/25p LG @ 0x{base:x}"
+            writes.append((base + 0x38, struct.pack("<II", 0, 1), struct.pack("<II", 2, 6)))
+            writes.append((base + 0x78, struct.pack("<H", 0), struct.pack("<H", 2)))
+            writes.append((poff + 0x56, struct.pack("<H", 0), struct.pack("<H", 1280)))
+            n_lg += 1
+        else:
+            assert f0 == 0x18 and (u38, core, esr, p56) == (2, 2, 0, 1072) and uc in (7, 8)
+            n_si += 1
+        if f0 == 0x0e:
+            assert av[poff + 0x9e] == 0x96 and av[base + 0x85] == 3 and av[poff + 0x97] == 3
+            writes.append((poff + 0x9e, b"\x96", b"\xb4"))
+            n_hevc += 1
+        else:
+            assert av[poff + 0xa7] == 0x33
+            writes.append((poff + 0xa7, b"\x33", b"\x3c"))
+            n_avc += 1
+    assert (n_lg, n_si, n_hevc, n_avc) == (29, 4, 12, 21), (n_lg, n_si, n_hevc, n_avc)
+
+    # 24p/25p HEVC secondary-channel 2CORE_ESRAM_SPEED compat (idx 657, 659, 667, 669; mirrors Wave 21.2 50p/60p fix):
+    for pidx in (657, 659, 667, 669):
+        pbase = 0x39188c + pidx * 0x90
+        pf0, pf4, pf8 = struct.unpack_from("<III", av, pbase)
+        puc = struct.unpack_from("<I", av, pbase + 0x3c)[0]
+        pcomp = struct.unpack_from("<8I", av, pbase + 0x40)
+        assert pf0 == 0x13 and pf4 == 0 and pf8 in (3, 5) and puc == 5 and pcomp == (1, 0, 3, 2, 10, 10, 10, 256)
+        writes.append((pbase + 0x50, struct.pack("<I", 10), struct.pack("<I", 6)))
+
     for idx in range(700):
         base = 0x39188c + idx * 0x90
         if base + 0x90 > len(av): break
@@ -613,7 +692,8 @@ def collect_av_w14_og_multi():
     REF_AVC_200M_F8 = av[0x3ae71c + 0xf8 : 0x3ae71c + 0xfc]
     REF_AVC_150M    = av[0x3a9e1c + 0xb0 : 0x3a9e1c + 0xc8]
     for poff, want_lv in [(0x3c331c, b"\x99"), (0x3c341c, b"\x9c"), (0x3c351c, b"\x9c"), (0x3c481c, b"\x99"), (0x3c491c, b"\x99")]:
-        writes.append((poff + 0x9e, b"\x96", want_lv))
+        if poff not in touched_4k_profs:
+            writes.append((poff + 0x9e, b"\x96", want_lv))
         writes.append((poff + 0xac, av[poff + 0xac : poff + 0xbc], REF_HEVC_200M[:16]))
         writes.append((poff + 0xbc, av[poff + 0xbc : poff + 0xc4], REF_HEVC_200M[16:24]))
     for poff in (0x3c581c, 0x3c591c, 0x3c5f1c, 0x3c601c):
@@ -627,7 +707,7 @@ def collect_av_w14_og_multi():
     for poff in (0x3a9f1c, 0x3aa01c, 0x3aa11c):
         writes.append((poff + 0xb0, av[poff + 0xb0 : poff + 0xc0], REF_AVC_150M[:16]))
         writes.append((poff + 0xc0, av[poff + 0xc0 : poff + 0xc8], REF_AVC_150M[16:24]))
-    assert len(writes) == 251
+    assert len(writes) == 251 + 29 * 3 + 33 + 4 - 4, f"Unexpected write count: {len(writes)}"
     return writes
 
 
@@ -910,7 +990,13 @@ SECTIONS {{
         (0x3c691c, av[0x3c691c:0x3c692c]),
         (0x3cf01c, av[0x3cf01c:0x3cf02c]),
     ]
-    av_entries, av_first, av_bytes = finalize_av_entries(w14_av + hf_av, av_guards)
+    if unified_og32_60p:
+        # In unified 60p 3:2 OG companion, 50p/60p Pro-BR HEVC L6.0 (0x3c58ba/0x3c59ba -> 0xb4) supersedes 0x9c.
+        hf_offs = {fo for fo, _, _ in hf_av}
+        merged_av = [(fo, ob, nb) for fo, ob, nb in w14_av if fo not in hf_offs] + hf_av
+    else:
+        merged_av = w14_av
+    av_entries, av_first, av_bytes = finalize_av_entries(merged_av, av_guards)
     des = {
         "design": design, "camera": "ILCE-7CM2 (a7C II Ver. 2.01)", "label": label,
         "mode_register": f"libmpr_base + 0x{MPR_MODE_REG_VA:x}",

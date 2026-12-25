@@ -7,7 +7,7 @@
 - `SysSound.bin` (`66,368 B`, bit-for-bit identical in `nflasha15/share/avsystemsound/SysSound.bin` and `nflasha8/SysSound.bin`, SHA-256 `5d94c660c48afde364fbb936105abdaf5c35f8bf8fc0bfd6945cd12146f6824a`)
 - `share/app/string_english*.uxc`, `share/app/image.uxb`, `share/avsystemsound/beeplist.txt`
 
-**Safety & Licensing Contract:** 100% Free, MIT Open-Source, 100% Volatile LPDDR4 RAM-Only (`0` NAND flash writes, `0` NVRAM / `Backup_write` calls, `0` paid Sony commercial upgrade licenses). Negative findings and physical/cold-boot boundaries are reported with the same rigor as Go designs.
+**Safety & Licensing Contract:** 100% Free, GPL-3.0 Open-Source, 100% Volatile LPDDR4 RAM-Only (`0` NAND flash writes, `0` NVRAM / `Backup_write` calls, `0` paid Sony commercial upgrade licenses). Negative findings and physical/cold-boot boundaries are reported with the same rigor as Go designs.
 
 ---
 

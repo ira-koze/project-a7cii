@@ -87,7 +87,7 @@ _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
 
 /* ------------------------------------------------------------------ CP RAM Windows & Fence Bounds */
 
-#define TEX_NCHOICES          6u    /* 0:K445, 1:G733, 2:P180, 3:D210, 4:S16, 5:Restore Stock Now */
+#define TEX_NCHOICES          6u    /* 0:Stock (Off), 1:G733, 2:P180, 3:D210, 4:S16, 5:Restore Stock Now */
 #define TEX_NSPANS            14u
 #define TEX_SNAP_BYTES        8192u /* >= 5,762 B exact total across all 14 sub-spans */
 #define TEX_MAX_SPAN_BYTES    1920u /* largest sub-span = 0x780 B (fits easily in 4096 B DMM chunk) */
@@ -156,7 +156,7 @@ struct tex_preset {
 };
 
 static const struct tex_preset TEX_PRESETS[TEX_NCHOICES] = {
-    /* 0: K445 Stock (bit-exact snapshot restore) */
+    /* 0: Stock (Off) (bit-exact snapshot restore) */
     { 1u, 100u, 100u, 100u, 100u, UX_ACCENT_SLATE },
     /* 1: G733 Organic 500T (10% YKNR, 15% CAMNRS, 100% CCNR untouched, soft 70% YAP coring) */
     { 0u,  10u,  10u,  15u,  70u, UX_ACCENT_GOLD  },
@@ -763,7 +763,7 @@ static void emit_tex_toast(u32 target, u32 err) {
     } else if (target == 5u) {
         msg = "TEXTURE * STOCK RESTORED BIT-EXACT";
     } else {
-        msg = "TEXTURE * K445 STOCK (CCNR 100%)";
+        msg = "TEXTURE \xC2\xB7 OFF";
     }
 
 #ifndef HOST_TEST
@@ -786,7 +786,7 @@ __attribute__((noinline)) static u32 do_tex_apply_inner(struct tex_io *io, u32 t
 
     /* 1. Idempotent stock select when no snapshot has ever been taken yet */
     if (pr->is_stock && d->snap_valid == 0u) {
-        d->active_mode   = target;
+        d->active_mode   = 0u;
         d->cp_patched    = 0u;
         d->spans_written = 0u;
         (void)trigger_isp_refresh_40f3();
@@ -845,7 +845,7 @@ __attribute__((noinline)) static u32 do_tex_apply_inner(struct tex_io *io, u32 t
         n_written++;
     }
 
-    d->active_mode   = target;
+    d->active_mode   = pr->is_stock ? 0u : target;
     d->cp_patched    = pr->is_stock ? 0u : 1u;
     d->spans_written = n_written;
     (void)trigger_isp_refresh_40f3();
@@ -1054,7 +1054,7 @@ u32 __attribute__((used)) tex_commit(u32 alias) {
     u32 ok = run_with_io(target, &err);
     d->err = err;
     if (ok) {
-        d->last = target;
+        d->last = (target == 5u) ? 0u : target;
         d->ok_cnt++;
     } else {
         d->fail_cnt++;

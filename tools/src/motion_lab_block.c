@@ -456,10 +456,11 @@ static void ml_join_path(char *dst, u32 cap, const char *a, const char *b) {
 
 /* Probe SD DCIM mount root: /mnt/sd0/DCIM -> /mnt/sd1/DCIM -> /mnt/sd/DCIM */
 static const char *ml_find_dcim_root(void) {
-    static const char r0[] = "/mnt/sd0/DCIM";
-    static const char r1[] = "/mnt/sd1/DCIM";
-    static const char r2[] = "/mnt/sd/DCIM";
-    const char *cands[3] = { r0, r1, r2 };
+    static const char cands[3][16] = {
+        "/mnt/sd0/DCIM",
+        "/mnt/sd1/DCIM",
+        "/mnt/sd/DCIM",
+    };
     for (u32 i = 0u; i < 3u; i++) {
         i64 fd = ml_sc(56 /* openat */, -100, (i64)cands[i], 0x10000 /* O_RDONLY|O_DIRECTORY */, 0, 0, 0);
         if (fd >= 0) {

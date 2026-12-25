@@ -38,6 +38,10 @@ typedef unsigned char      u8;
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef u32  *(*mode_t_)(void);
+typedef u64   (*tid_t_)(void);
+typedef void  (*void_fn_t)(void);
+typedef u32   (*reqid_t_)(void);
+typedef void  (*ipc2_t_)(const void *in, void *out);
 typedef u64   (*alloc_t)(u32 size, u32 *handle);
 typedef u64   (*free_t)(u32 handle);
 typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
@@ -64,6 +68,7 @@ struct ff60_av_guard {
 #include "ff60p_menu_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 #define FF60_MAGIC          0x50303646u /* 'F60P' */
 #define FF60_NCHOICES       4u
@@ -99,6 +104,22 @@ struct ff60_av_guard {
 #define FF60_ERR_AVCAM_MAP   12u
 #define FF60_ERR_AVCAM_GUARD 13u
 #define FF60_ERR_AVCAM_WR    14u
+#define FF60_ERR_NOT_STILLS  15u
+#define FF60_ERR_UVC_ACTIVE  16u
+#define FF60_ERR_QUIESCE     17u
+#define FF60_ERR_RESTART     18u
+
+/* Exact Ver. 2.01 appFw.so is_movie_mode (0x02d464e4): bits 12..16, 27 = Normal Movie only (excludes S&Q & Time-lapse) */
+#define FF60_NORMAL_MOVIE_MASK 0x0801f000u
+
+static inline int ff60_is_normal_movie_shoot_mode(u32 smode) {
+    return (smode <= 29u) && (((FF60_NORMAL_MOVIE_MASK >> smode) & 1u) != 0u);
+}
+
+/* Exact Ver. 2.01 sequence_set_movie_format::comEnterRec (0x03450e64..0x03450e88) non-fatal media/slot codes */
+static inline int ff60_mpr_enter_err_ok(u32 e) {
+    return (e == 0u || e == 0xbau || e == 0xbbu || e == 0xbdu || e == 0xbeu) ? 1 : 0;
+}
 
 #define FF60_DMM_MAX_RETRIES 10u
 #define FF60_DMM_RETRY_NS    15000000L /* 15 ms */
@@ -162,6 +183,9 @@ struct data {
     volatile u32 lm_sync_ok;
     u64 rec_labels[2u * FF60_NLABELS];
 };
+_Static_assert(__builtin_offsetof(struct data, cur_mode)    == 0x24u, "cur_mode off (cp_wake_heal + proxy_autogate ABI)");
+_Static_assert(__builtin_offsetof(struct data, inited_mode) == 0x48u, "inited_mode off");
+_Static_assert(__builtin_offsetof(struct data, avcam_mode)  == 0x4cu, "avcam_mode off (proxy_autogate ABI)");
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page");
 
 static const u32 A0_STOCK[4] = { 0x0000u, 0x0473u, 0x0476u, 0x0479u };
@@ -478,10 +502,95 @@ static u32 read_sysmode(void) {
 }
 
 static u32 read_rec_status(void) {
-    if (H.base < 0x10000UL) return 0u;
-    if (!prologue_ok(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 2u)) return 0u;
+    if (H.base < 0x10000UL) return 1u; /* fail-closed if base invalid */
+    if (!prologue_ok(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 2u)) return 1u;
     u32 *p = FN(mode_t_, APPFW_REC_STAT_FN)();
-    return p ? *p : 0u;
+    return p ? *p : 1u;
+}
+
+static int read_normal_movie_mode(u32 *out_shoot_mode) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_SHOOT_MODE_FN, G_SHOOTMODE, 2u)) return 0;
+    u32 *p = FN(mode_t_, APPFW_SHOOT_MODE_FN)();
+    if (!p) return 0;
+    u32 v = *p;
+    if (out_shoot_mode) *out_shoot_mode = v;
+    return ff60_is_normal_movie_shoot_mode(v);
+}
+
+static int uvc_streaming_active(void) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_UVC_MODE_FN, G_UVC_MODE, 5u)) return 0;
+    return (*(const volatile u32 *)(H.base + APPFW_UVC_MODE_OFF) != 0u) ? 1 : 0;
+}
+
+static int movie_switch_prologues_ok(void) {
+    if (H.base < 0x10000UL) return 0;
+    return prologue_ok(H.base, APPFW_MODEL_GET_TID_FN,         G_GET_TID,       2u) &&
+           prologue_ok(H.base, APPFW_RELEASE_MODEL_MUTEX_FN,   G_REL_MMUTEX,    2u) &&
+           prologue_ok(H.base, APPFW_RESTRAINT_MODEL_MUTEX_FN, G_RES_MMUTEX,    2u) &&
+           prologue_ok(H.base, APPFW_GET_IMG_REQ_ID_FN,        G_GET_REQ_ID,    2u) &&
+           prologue_ok(H.base, APPFW_IMG_SET_STILL_EE_FN,      G_SET_STILL_EE,  2u) &&
+           prologue_ok(H.base, APPFW_IMG_SET_MOVIE_EE_FN,      G_SET_MOVIE_EE,  2u) &&
+           prologue_ok(H.base, APPFW_MPR_EXIT_REC_FN,          G_MPR_EXIT_REC,  2u) &&
+           prologue_ok(H.base, APPFW_MPR_ENTER_REC_FN,         G_MPR_ENTER_REC, 2u);
+}
+
+static int model_lock_is_owned(void) {
+    u64 tid = FN(tid_t_, APPFW_MODEL_GET_TID_FN)();
+    u64 owner = *(const volatile u64 *)(H.base + APPFW_MODEL_LOCK_OWNER);
+    return (tid != 0UL && owner == tid) ? 1 : 0;
+}
+
+static void call_release_model_mutex(void)   { FN(void_fn_t, APPFW_RELEASE_MODEL_MUTEX_FN)(); }
+static void call_restraint_model_mutex(void) { FN(void_fn_t, APPFW_RESTRAINT_MODEL_MUTEX_FN)(); }
+static u32  call_get_img_req_id(void)        { return FN(reqid_t_, APPFW_GET_IMG_REQ_ID_FN)(); }
+
+static void call_img_set_still_ee(u32 req_id, u32 *out_err) {
+    u32 in[2] = { req_id, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_IMG_SET_STILL_EE_FN)(in, out_err);
+}
+
+static void call_img_set_movie_ee(u32 req_id, u32 *out_err) {
+    u32 in[2] = { req_id, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_IMG_SET_MOVIE_EE_FN)(in, out_err);
+}
+
+static void call_mpr_exit_rec(u32 *out_err) {
+    u32 in[2] = { 0u, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_MPR_EXIT_REC_FN)(in, out_err);
+}
+
+static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
+    u32 in[8] = { shoot_mode, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_MPR_ENTER_REC_FN)(in, out_err);
+}
+
+/* Live Ver. 2.01 Movie Rec Frame Rate enum: 0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p; 0xff=unknown */
+static u32 read_movie_fps(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT, 5u) ||
+        !prologue_ok(H.base, APPFW_MOV_FMT_BAK_FN, G_MOV_FMT_BAK, 5u) ||
+        !prologue_ok(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5, 5u)) return 0xffu;
+    u32 *pfmt = FN(mode_t_, APPFW_MOV_FMT_FN)();
+    u32 *pbak = FN(mode_t_, APPFW_MOV_FMT_BAK_FN)();
+    u32 *pfps = FN(mode_t_, APPFW_FPS_FMT5_FN)();
+    if (!pfmt || !pfps) return 0xffu;
+    u32 fmt = *pfmt;
+    if (fmt == 12u) {
+        if (!pbak) return 0xffu;
+        fmt = *pbak;
+    }
+    u32 idx = fmt - 5u;
+    if (idx >= 7u) return 0xffu;
+    u32 *slot = pfps + idx * 10u;
+    u32 fps = slot[0];
+    if (fps == 8u) fps = slot[2];
+    return (fps <= 7u) ? fps : 0xffu;
 }
 
 static void sleep_retry(void) {
@@ -491,24 +600,30 @@ static void sleep_retry(void) {
 
 static u32 dmm_rw_cp_reg(const struct sc_io *io, u32 write_val, u32 do_write, u32 *out_kind, u32 *out_nprof, u32 *out_reg) {
     static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+    int yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
     u32 handle = 0u;
     u64 phys = 0UL;
-    u32 max_tries = do_write ? FF60_DMM_MAX_RETRIES : 2u;
+    u32 max_tries = do_write ? FF60_DMM_MAX_RETRIES : 4u;
     for (u32 r = 0u; r < max_tries; r++) {
         handle = 0u;
         phys = io->alloc(4096u, &handle);
         if (phys) break;
         sleep_retry();
     }
-    if (!phys) return FF60_ERR_DMM_ALLOC;
+    if (!phys) {
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
+        return FF60_ERR_DMM_ALLOC;
+    }
     if ((phys & 0x3fUL) || phys < 0x400000000UL || phys + 4096UL > 0x500000000UL) {
         io->free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return FF60_ERR_DMM_ALLOC;
     }
 
     long fd_sync = sc3(56, -100, (long)s_mem, 2 | 0x101000); /* O_RDWR | O_SYNC */
     if (fd_sync < 0) {
         io->free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return FF60_ERR_DMA_RD;
     }
     u64 lead   = phys & 0xfffUL;
@@ -517,6 +632,7 @@ static u32 dmm_rw_cp_reg(const struct sc_io *io, u32 write_val, u32 do_write, u3
     if ((m_dma & 0xfffL) != 0 || (u64)m_dma >= 0xfffffffffffff000UL) {
         sc1(57, fd_sync);
         io->free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return FF60_ERR_DMA_RD;
     }
     volatile u8 *buf = (volatile u8 *)(m_dma + (long)lead);
@@ -575,6 +691,7 @@ cleanup:
     sc2(215, m_dma, (long)maplen); /* munmap */
     sc1(57, fd_sync);
     io->free_(handle);
+    if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
     return err;
 }
 
@@ -721,6 +838,17 @@ extern struct data g_ff60_host_data;
 #define DATA() (&g_ff60_host_data)
 extern u32           host_read_sysmode(void);
 extern u32           host_read_rec_status(void);
+extern u32           host_read_shoot_mode(void);
+extern u32           host_read_uvc_mode(void);
+extern int           host_model_lock_owned(void);
+extern void          host_release_model_mutex(void);
+extern void          host_restraint_model_mutex(void);
+extern u32           host_get_img_req_id(void);
+extern void          host_img_set_still_ee(u32 req_id, u32 *out_err);
+extern void          host_img_set_movie_ee(u32 req_id, u32 *out_err);
+extern void          host_mpr_exit_rec(u32 *out_err);
+extern void          host_mpr_enter_rec(u32 shoot_mode, u32 *out_err);
+extern u32           host_read_movie_fps(void);
 extern u32           host_cp_rw_reg(u32 write_val, u32 do_write, u32 *out_kind, u32 *out_nprof, u32 *out_reg);
 extern volatile u32 *host_lm_reg_ptr(void);
 extern volatile u8  *host_av_map(void);
@@ -730,6 +858,22 @@ extern void          host_notify_sid(void);
 extern void          host_ensure_labels(void);
 #define read_sysmode()                   host_read_sysmode()
 #define read_rec_status()                host_read_rec_status()
+#define read_movie_fps()                 host_read_movie_fps()
+static int read_normal_movie_mode(u32 *out_shoot_mode) {
+    u32 v = host_read_shoot_mode();
+    if (out_shoot_mode) *out_shoot_mode = v;
+    return ff60_is_normal_movie_shoot_mode(v);
+}
+static int  uvc_streaming_active(void) { return (host_read_uvc_mode() != 0u) ? 1 : 0; }
+static int  movie_switch_prologues_ok(void) { return 1; }
+static int  model_lock_is_owned(void) { return host_model_lock_owned(); }
+static void call_release_model_mutex(void) { host_release_model_mutex(); }
+static void call_restraint_model_mutex(void) { host_restraint_model_mutex(); }
+static u32  call_get_img_req_id(void) { return host_get_img_req_id(); }
+static void call_img_set_still_ee(u32 req_id, u32 *out_err) { host_img_set_still_ee(req_id, out_err); }
+static void call_img_set_movie_ee(u32 req_id, u32 *out_err) { host_img_set_movie_ee(req_id, out_err); }
+static void call_mpr_exit_rec(u32 *out_err) { host_mpr_exit_rec(out_err); }
+static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) { host_mpr_enter_rec(shoot_mode, out_err); }
 #define post_film_toast(m, a, d)         host_post_toast((m), (a), (d))
 #define notify_leaf_sid()                host_notify_sid()
 #define ensure_labels()                  host_ensure_labels()
@@ -740,7 +884,10 @@ struct ff60_sys_ctx {
 };
 static u32 sys_cp_rw(struct ff60_sys_ctx *ctx, u32 write_val, u32 do_write, u32 *kind, u32 *nprof, u32 *reg) {
     (void)ctx;
-    return host_cp_rw_reg(write_val, do_write, kind, nprof, reg);
+    int yielded = scope_dmm_yield_acquire(0ULL);
+    u32 err = host_cp_rw_reg(write_val, do_write, kind, nprof, reg);
+    if (yielded) scope_dmm_yield_release(0ULL);
+    return err;
 }
 static volatile u8 *sys_map_avcam(struct ff60_sys_ctx *ctx) {
     ctx->av_win = host_av_map();
@@ -755,6 +902,68 @@ static void sys_unmap_avcam(struct ff60_sys_ctx *ctx) {
     }
 }
 #endif
+
+/* Wave 33: Ver. 2.01-proven In-Movie Quiesce & Restart (Zero Stills-Dial Dance!) */
+struct ff60_movie_ctx {
+    u32 shoot_mode;
+    int released_lock;
+    int quiesced;
+};
+
+__attribute__((noinline)) static int ff60_movie_quiesce(u32 shoot_mode, struct ff60_movie_ctx *mq) {
+    mq->shoot_mode = shoot_mode;
+    mq->released_lock = 0;
+    mq->quiesced = 0;
+    if (!movie_switch_prologues_ok()) return 0;
+
+    if (model_lock_is_owned()) {
+        call_release_model_mutex();
+        mq->released_lock = 1;
+    }
+
+    u32 mpr_err = 1u;
+    call_mpr_exit_rec(&mpr_err);
+    if (mpr_err != 0u) {
+        if (mq->released_lock) {
+            call_restraint_model_mutex();
+            mq->released_lock = 0;
+        }
+        return 0;
+    }
+
+    u32 req_id = call_get_img_req_id();
+    u32 ee_err = 1u;
+    call_img_set_still_ee(req_id, &ee_err);
+    if (ee_err != 0u) {
+        u32 re_err = 1u;
+        call_mpr_enter_rec(shoot_mode, &re_err);
+        if (mq->released_lock) {
+            call_restraint_model_mutex();
+            mq->released_lock = 0;
+        }
+        return 0;
+    }
+
+    mq->quiesced = 1;
+    return 1;
+}
+
+__attribute__((noinline)) static int ff60_movie_restart(struct ff60_movie_ctx *mq) {
+    if (!mq->quiesced) return 1;
+    u32 req_id = call_get_img_req_id();
+    u32 ee_err = 1u;
+    call_img_set_movie_ee(req_id, &ee_err);
+
+    u32 mpr_err = 1u;
+    call_mpr_enter_rec(mq->shoot_mode, &mpr_err);
+
+    if (mq->released_lock) {
+        call_restraint_model_mutex();
+        mq->released_lock = 0;
+    }
+    mq->quiesced = 0;
+    return (ee_err == 0u && ff60_mpr_enter_err_ok(mpr_err)) ? 1 : 0;
+}
 
 static void ff60_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     if (ux_post_toast(ff60_appfw_base(), UX_SRC_FF60, prio, accent, dur_ms,
@@ -817,12 +1026,42 @@ static void sync_mode_once(void) {
                 DMB_ISH();
                 d->lm_reg_val = *ctx.lm_ptr;
             }
+            __atomic_store_n(&d->inited_mode, 1u, __ATOMIC_RELEASE);
         } else {
-            d->cur_mode = 0u;
+            /* Do NOT permanently latch inited_mode on transient DMM/CP failure; retry cleanly next call. */
+            d->err = err;
         }
-        __atomic_store_n(&d->inited_mode, 1u, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+}
+
+
+/* Wave 33 Optional 'DDXP' Bad-Pixel DDX Peer Sync (0-overhead no-op if ddx_badpixel_c2_v1 is not loaded).
+ * Invoked ONLY while CP is quiescent (Stills sm==2 or Movie sm==3 inside STILL_EE) & after local DMM/DMYL release! */
+#define PEER_DDX_LEAF_VA  0x05AE6AD8UL
+#define PEER_DDX_MAGIC    0x50584444u /* 'DDXP' */
+
+typedef u32 (*ddx_peer_sync_fn_t)(u32 og_reg_hint, u32 ff60_reg_hint);
+
+__attribute__((noinline))
+static void notify_ddx_peer_sync(u32 og_reg_hint, u32 ff60_reg_hint) {
+#ifndef HOST_TEST
+    if (H.base < 0x10000UL) return;
+    u64 avail_ptr = *(const volatile u64 *)(H.base + PEER_DDX_LEAF_VA + 0xA8UL);
+    if (avail_ptr < 0x10040UL) return;
+    if (avail_ptr >= H.base && avail_ptr < H.base + 0x9900000UL) return;
+    u64 hdr_va = avail_ptr - 0x40UL;
+    if ((hdr_va & 0xfffUL) != 0UL) return;
+    const volatile u32 *hdr = (const volatile u32 *)hdr_va;
+    if (hdr[0] != PEER_DDX_MAGIC || hdr[1] != 1u) return;
+    u64 peer_base = *(const volatile u64 *)(hdr_va + 0x08UL);
+    if (peer_base != H.base) return;
+    u32 e_sync = hdr[13]; /* +0x34: e_peer_sync */
+    if (e_sync < 0x40u || e_sync > 0xE000u) return;
+    ((ddx_peer_sync_fn_t)(hdr_va + (u64)e_sync))(og_reg_hint, ff60_reg_hint);
+#else
+    (void)og_reg_hint; (void)ff60_reg_hint;
+#endif
 }
 
 static u32 do_commit_inner(u32 alias) {
@@ -839,11 +1078,30 @@ static u32 do_commit_inner(u32 alias) {
         d->fail_cnt++;
         return 0u;
     }
-    if ((sm != 2u && sm != 3u) || read_rec_status() != 0u) {
+    if (read_rec_status() != 0u) {
         d->err = FF60_ERR_REC_ACTIVE;
         d->fail_cnt++;
-        ff60_post_toast(read_rec_status() != 0u ? "FF 4K 60P * STOP REC FIRST" : "FF 4K 60P * USE IN STILLS/MOVIE",
-                        UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        ff60_post_toast("FF 4K 60P * STOP REC FIRST", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        return 0u;
+    }
+    /* Wave 33: Allow Stills (sm == 2) AND idle Normal Movie (sm == 3, rec == 0, non-S&Q/TL, non-UVC)! */
+    u32 shoot_mode = 0u;
+    if (sm != 2u && sm != 3u) {
+        d->err = FF60_ERR_NOT_STILLS;
+        d->fail_cnt++;
+        ff60_post_toast("FF 60P * STILLS OR MOVIE ONLY", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        return 0u;
+    }
+    if (sm == 3u && !read_normal_movie_mode(&shoot_mode)) {
+        d->err = FF60_ERR_NOT_STILLS;
+        d->fail_cnt++;
+        ff60_post_toast("FF 60P * NOT IN S&Q / TL", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        return 0u;
+    }
+    if (uvc_streaming_active()) {
+        d->err = FF60_ERR_UVC_ACTIVE;
+        d->fail_cnt++;
+        ff60_post_toast("FF 4K 60P * UVC ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         return 0u;
     }
 
@@ -889,6 +1147,18 @@ static u32 do_commit_inner(u32 alias) {
         goto done;
     }
 
+    /* Wave 33: In Movie mode (sm == 3), cleanly quiesce VIDEO_ENC_CLOSE + CP MOVIE_EE->STILL_EE BEFORE any write! */
+    struct ff60_movie_ctx mq;
+    mq.shoot_mode = shoot_mode;
+    mq.released_lock = 0;
+    mq.quiesced = 0;
+    if (sm == 3u) {
+        if (!ff60_movie_quiesce(shoot_mode, &mq)) {
+            err = FF60_ERR_QUIESCE;
+            goto done;
+        }
+    }
+
     /* 2. Pre-flight & Stage 1: av-cam.bin 36x 4K 50p/60p profiles + 4x HEVC Proxy + 0x38f744 + conditional 0x39181c & Pro-BR HEVC L6.0.
      *    When transitioning Off <-> 16:9 and avcam_mode is already 0, check-only if mapped or skip writes! */
     int cur_av = (int)d->avcam_mode;
@@ -906,7 +1176,7 @@ static u32 do_commit_inner(u32 alias) {
         volatile u8 *win = sys_map_avcam(&ctx);
         if (!win) {
             err = FF60_ERR_AVCAM_MAP;
-            goto done;
+            goto cleanup;
         }
         if (!check_av_guards(win)) {
             err = FF60_ERR_AVCAM_GUARD;
@@ -1033,15 +1303,33 @@ rollback:
 
 cleanup:
     sys_unmap_avcam(&ctx);
+    if (err == FF60_ERR_OK) notify_ddx_peer_sync(0xFFFFFFFFu, want_cp);
+    if (mq.quiesced) {
+        int rest_ok = ff60_movie_restart(&mq);
+        if (err == FF60_ERR_OK && !rest_ok) {
+            err = FF60_ERR_RESTART;
+        }
+    }
 
 done:
     d->err = err;
     if (err == FF60_ERR_OK) {
         notify_leaf_sid();
-        if (target == 0u)      ff60_post_toast("STOCK S35 * 4K 60P (1.5x CROP)",        UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
-        else if (target == 1u) ff60_post_toast("FF 4K 60P * 16:9 FULL-FRAME",           UX_PRIO_ACTION, UX_ACCENT_CYAN,  1500u);
-        else if (target == 2u) ff60_post_toast("FF 4K 60P * 3:2 OPEN GATE (3840x2560)", UX_PRIO_ACTION, UX_ACCENT_CYAN,  1500u);
-        else                   ff60_post_toast("FF 4K 60P * 2.4:1 SCOPE (3840x1600)",   UX_PRIO_ACTION, UX_ACCENT_CYAN,  1500u);
+        if (target == 0u) {
+            ff60_post_toast("FF 4K 60P * OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
+        } else {
+            u32 fps = read_movie_fps();
+            int need_60p_hint = (fps != 0xffu && fps > 1u);
+            if (need_60p_hint) {
+                if (target == 1u)      ff60_post_toast("FF 60P 16:9 * SET REC FPS TO 60P",   UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
+                else if (target == 2u) ff60_post_toast("FF 60P 3:2 OG * SET REC FPS TO 60P", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
+                else                   ff60_post_toast("FF 60P 2.4:1 * SET REC FPS TO 60P",  UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
+            } else {
+                if (target == 1u)      ff60_post_toast("FF 4K 60P * 16:9 FULL-FRAME",           UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+                else if (target == 2u) ff60_post_toast("FF 4K 60P * 3:2 OPEN GATE (3840x2560)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+                else                   ff60_post_toast("FF 4K 60P * 2.4:1 SCOPE (3840x1600)",   UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+            }
+        }
     } else {
         d->fail_cnt++;
         if (err == FF60_ERR_UNSUP_PROF) {
@@ -1050,6 +1338,10 @@ done:
             ff60_post_toast("FF 4K 60P * DRIVER NOT LOADED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         } else if (err == FF60_ERR_AVCAM_GUARD || err == FF60_ERR_AVCAM_MAP || err == FF60_ERR_AVCAM_WR) {
             ff60_post_toast("FF 4K 60P * AV-CAM SYNC REFUSED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        } else if (err == FF60_ERR_QUIESCE) {
+            ff60_post_toast("FF 4K 60P * MOVIE QUIESCE BUSY", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        } else if (err == FF60_ERR_RESTART) {
+            ff60_post_toast("FF 4K 60P * MOVIE RESTART ERR", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         } else {
             ff60_post_toast("FF 4K 60P * CP SYNC FAILED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         }
@@ -1058,8 +1350,8 @@ done:
     return (err == FF60_ERR_OK) ? 1u : 0u;
 }
 
-/* Fixed entry slots matching readcheck.c / film_recipes_block.c ABI:
- *   avail() : 0 = enabled, 1 = greyed out (Playback or active recording)
+/* Fixed entry slots matching readcheck.c / og_menu_block.c ABI:
+ *   avail() : 0 = enabled STRICTLY in Stills (sm == 2u && rec == 0u); 1 = greyed out in Movie/Playback/Rec
  *   get()   : returns choice index 0..3 (100% lock-free, syscall-free!)
  *   set(r)  : stages browsed choice index 0..3
  *   commit(a): confirms dead-owner alias 4738..4741 -> transactional av-cam + libmpr + CP 0x00117000 sync */
@@ -1070,8 +1362,9 @@ u32 ff60_avail(void) {
     u32 rec = read_rec_status();
     if ((sm == 2u || sm == 3u) && rec == 0u) {
         sync_mode_once();
-        return 0u;
     }
+    if (sm == 2u && rec == 0u) return 0u;
+    if (sm == 3u && rec == 0u && read_normal_movie_mode(0) && !uvc_streaming_active()) return 0u;
     return 1u;
 }
 

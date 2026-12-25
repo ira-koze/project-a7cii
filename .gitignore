@@ -58,3 +58,9 @@ feature-property-trace.json
 Thumbs.db
 .idea/
 .vscode/
+
+# Optional AP-only Pilot offline package build outputs
+pilot-ap/build/
+pilot-ap/dist/
+pilot-ap/device-state/
+pilot-ap/sd_card_staged/

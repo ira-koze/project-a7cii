@@ -243,8 +243,8 @@ pcc_u32 pcc_mp4_probe_boxaware(const struct pcc_reader *rd) {
 }
 
 /* Classify Open Gate / CinemaScope playback aspect for PB_ASPECT bridge:
- *   2.40:1 (aspect > 2.0, e.g. 5760x2400, 6912x2880, 3840x1600): PCC_ASPECT_240_1 (0x50420002)
- *   3:2    (aspect < 1.65, e.g. 5760x3840, 6912x4608, 3840x2560, 1920x1280): PCC_ASPECT_3_2 (0x50420001)
+ *   2.40:1 (aspect > 2.0, e.g. 5760x2400, 6912x2880, 3840x1600): PCC_ASPECT_240_1 (0x5042050c)
+ *   3:2    (aspect < 1.65, e.g. 5760x3840, 6912x4608, 3840x2560, 1920x1280): PCC_ASPECT_3_2 (0x50420203)
  *   16:9   (otherwise): PCC_ASPECT_16_9 (0x50420000) */
 pcc_u32 pcc_classify_aspect(pcc_u32 width, pcc_u32 height) {
     if (width == 0u || height == 0u) return PCC_ASPECT_16_9;

@@ -42,6 +42,8 @@ static u32 g_stub_ltc_ok     = 0u;
 static u32 g_stub_toast_cnt  = 0u;
 static char g_stub_last_toast[64];
 static u32 g_stub_pcm_mode   = 0u;     /* 0=silence, 1=in-phase -12dB, 2=inverted -6dB, 3=clip */
+static int g_stub_cp_ok      = 0;
+static u32 g_stub_cp_ll = 0u, g_stub_cp_lr = 0u, g_stub_cp_pl = 0u, g_stub_cp_pr = 0u;
 static aud_smpte_tc_t g_stub_tc = { 1u, 0u, 0u, 0u, (au_u8)AUD_FPS_23976, 0u, { 0u, 0u } };
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
@@ -94,6 +96,15 @@ u32 audio_host_read_pcm(i16 *out_lr, u32 max_frames) {
         }
     }
     return n;
+}
+
+int audio_host_read_cp_levels(u32 *out_ll, u32 *out_lr, u32 *out_pl, u32 *out_pr) {
+    if (!g_stub_cp_ok) return 0;
+    *out_ll = g_stub_cp_ll;
+    *out_lr = g_stub_cp_lr;
+    *out_pl = g_stub_cp_pl;
+    *out_pr = g_stub_cp_pr;
+    return 1;
 }
 
 int audio_host_export_cal_wav(aud_scratch_t *sc) {
@@ -294,6 +305,23 @@ static void test_vu_ppm_clip_and_phase(void) {
 
     aud_meter_reset_clip(&st);
     CHECK(st.clip_latch[0] == 0u && st.clip_latch[1] == 0u, "CLIP! latch clears cleanly on reset");
+
+    /* 5. Ver. 2.01 CP Peak-Detect (0..16 -> -48..0 dBFS, CLIP at 16, 0 false PHASE!, live scope envelope!) */
+    aud_meter_init(&st);
+    aud_scope_init(&ring);
+    for (u32 t = 0u; t < 12u; ++t) {
+        aud_meter_process_cp_levels(&st, &ring, 12u, 12u, 14u, 13u, AUD_SRC_CP_PEAK);
+    }
+    CHECK(st.src_status == AUD_SRC_CP_PEAK, "CP peak source recorded");
+    CHECK(abs(st.rms_db_x10[0] - (-120)) <= 2 && abs(st.rms_db_x10[1] - (-120)) <= 2, "CP step 12 -> -12.0 dBFS exact");
+    CHECK(st.peak_hold_db_x10[0] == -60 && st.peak_hold_db_x10[1] == -90, "CP peak 14/13 -> -6.0/-9.0 dBFS exact");
+    CHECK(st.clip_latch[0] == 0u && st.clip_latch[1] == 0u, "No clip below step 16");
+    CHECK(st.phase_corr_q10 >= 900 && st.phase_alert == 0u, "Balanced CP levels -> +0.9..+1.0, 0 false PHASE! alert");
+    CHECK(ring.filled == 12u && ring.env_max[0][0] >= 100 && ring.env_min[0][0] <= -100, "CP peak drives live scrolling Audio Scope!");
+
+    aud_meter_process_cp_levels(&st, &ring, 16u, 8u, 16u, 8u, AUD_SRC_CP_PEAK);
+    CHECK(st.clip_latch[0] == 1u && st.clip_latch[1] == 0u && st.peak_hold_db_x10[0] == 0, "CP step 16 latches CLIP! & 0.0 dBFS");
+    CHECK(st.phase_alert == 0u && st.phase_corr_q10 == 500, "Asymmetric CP L/R reports 0.50 balance with 0 false PHASE! alert");
 }
 
 static void test_cal_1khz_tone_wav(void) {
@@ -455,11 +483,21 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 5");
     CHECK(g_stub_ltc_ok == 1u && g_audio_host_data.ltc_exports == 1u, "SMPTE LTC export triggered");
 
-    /* Mode 1: Safe silence fallback when ALSA unavailable, then live clip + Porter-Duff UNDER check */
+    /* Mode 1: Safe silence fallback when ALSA & CP unavailable, then CP Peak Detect live during RECORDING (rst=2)! */
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_VU_PEAK]) == 1u, "audio_commit Mode 1 succeeds");
     g_stub_pcm_mode = 0u;
+    g_stub_cp_ok = 0;
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 1 silence fallback");
     CHECK(g_audio_host_data.alsa_fallbacks >= 1u && g_audio_host_data.meter.rms_db_x10[0] == -480, "Safe silence fallback -48 dB");
+
+    g_stub_rec_status = 2u; /* Ver. 2.01 RECORDING */
+    g_stub_cp_ok = 1; g_stub_cp_ll = 13u; g_stub_cp_lr = 11u; g_stub_cp_pl = 14u; g_stub_cp_pr = 12u;
+    for (u32 t = 0u; t < 10u; ++t) {
+        CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step meters CP live during RECORDING (rst==2)");
+    }
+    CHECK(g_audio_host_data.meter.src_status == AUD_SRC_CP_PEAK && g_audio_host_data.meter.rms_db_x10[0] >= -100,
+          "CP peak detect actively drives VU & Scope during active recording!");
+    g_stub_cp_ok = 0; g_stub_rec_status = 0u;
 
     g_stub_pcm_mode = 3u; /* Clip L + -6 dB R */
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 1 live PCM");
@@ -523,6 +561,22 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
         }
     }
     CHECK(bot_ov == 0u && drawn_px > 15000u, "Mode 3 Audio Scope HUD: 0 px Sony bar overlap");
+
+    /* Verify 1024x768 EVF safe-zone placement (above EVF 76 px bottom bar: y < 692!) */
+    static au_u16 evf_fb[1024u * 768u];
+    memset(evf_fb, 0, sizeof(evf_fb));
+    CHECK(audio_render_offbitmap(evf_fb, 1024u, 768u, 1024u, 1u, 3u) == 1u, "Render Mode 3 on 1024x768 EVF succeeds");
+    u32 evf_px = 0u, evf_bot = 0u, evf_mid = 0u;
+    for (u32 y = 0u; y < 768u; ++y) {
+        for (u32 x = 0u; x < 1024u; ++x) {
+            if (evf_fb[y * 1024u + x] != 0u) {
+                evf_px++;
+                if (y >= 692u) evf_bot++;
+                if (y >= 600u && y < 692u) evf_mid++;
+            }
+        }
+    }
+    CHECK(evf_px > 15000u && evf_mid == evf_px && evf_bot == 0u, "EVF 1024x768 Audio Scope docks cleanly at y=600..691 (0 px EVF bottom bar overlap)");
 
     /* Mode 0 (Off): worker exits & scratch unmapped -> mmap_live == 0! */
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_OFF]) == 1u, "audio_commit Mode 0 (Off) succeeds");
@@ -651,6 +705,22 @@ static void test_aarch64_linux_fcntl_flags(void) {
 
 int main(int argc, char **argv) {
     test_aarch64_linux_fcntl_flags();
+    {
+        /* Verify Ver. 2.01 eSOL PrFILE2 Fsys drive validation, path formatting & 3-way REC fusion */
+        CHECK(aud_fsys_validate_sd_drive('A', 0x1u, 1) == 'A', "Fsys drive A mounted valid");
+        CHECK(aud_fsys_validate_sd_drive('b', 0x2u, 1) == 'B', "Fsys lowercase b normalized to B");
+        CHECK(aud_fsys_validate_sd_drive('A', 0x2u, 1) == '\0', "Fsys unmounted drive A rejected");
+        CHECK(aud_fsys_validate_sd_drive(0, 0x3u, 1) == '\0', "Fsys null drive rejected (0 NAND write)");
+        char fp[96];
+        (void)aud_fsys_build_path(fp, sizeof(fp), 'A', "/DCIM/106AUD", "CAL_1KHZ.WAV");
+        CHECK(strcmp(fp, "A:/DCIM/106AUD/CAL_1KHZ.WAV") == 0, "Fsys CAL WAV path exact");
+        (void)aud_fsys_build_path(fp, sizeof(fp), 'B', "/DCIM/106AUD", 0);
+        CHECK(strcmp(fp, "B:/DCIM/106AUD") == 0, "Fsys mkdir dir path exact");
+        CHECK(aud_fuse_rec_status3(0u, 0u, 0u) == 0u && aud_is_rec_active(0u) == 0u, "REC standby");
+        CHECK(aud_fuse_rec_status3(2u, 0u, 0u) == 2u && aud_is_rec_active(2u) == 1u, "master REC active");
+        CHECK(aud_fuse_rec_status3(0u, 3u, 0u) == 3u && aud_is_rec_active(3u) == 1u, "procam REC active");
+        CHECK(aud_fuse_rec_status3(4u, 4u, 4u) == 4u && aud_is_rec_active(4u) == 0u, "STOP_PROC not active");
+    }
     test_fixed_point_dbfs_and_sqrt();
     test_vu_ppm_clip_and_phase();
     test_cal_1khz_tone_wav();

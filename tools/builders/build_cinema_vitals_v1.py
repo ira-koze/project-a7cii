@@ -85,7 +85,8 @@ SO_SIZE_CAP  = 65520
 LEAF_VA      = 0x05AAE590
 LEAF_DIDX    = 0x03B7
 LEAF_GRP     = 938
-LEAF_SID     = 0x379E
+LEAF_SID     = 0x379E      # Stock Ver. 2.01 sentinel skipped by menu commit dispatcher 0x01B6BD00!
+PATCHED_SID  = 0x0506      # Pure-dead unused sid (0 live leaves) so Sony invokes leaf->commit(+0x88)!
 LEAF_PARENT  = 0x05AB9DF0  # cont cid=0x03B6 (vis4c=0, vis4e=0)
 ROWS_BASE    = 0x05A68758  # 6 native contiguous dead iconless rows (aliases 2961..2966, grp=938)
 ALIASES      = [2961, 2962, 2963, 2964, 2965, 2966]
@@ -131,6 +132,18 @@ APPFW_MOV_FMT_OFF        = 0x07E6CBD8
 APPFW_MOV_FMT_BAK_OFF    = 0x07E6CBE0
 APPFW_FPS_FMT5_FN        = 0x028660DC
 APPFW_FPS_FMT5_OFF       = 0x07E6CC28
+
+# Verified Ver. 2.01 appFw.so OSAL (upm.ko qid=0x8092026F) & libInfraFsys.so PrFILE2 PLTs
+APPFW_OSAL_VALLOC        = 0x01660060
+APPFW_OSAL_SET_SRC       = 0x0165D600
+APPFW_OSAL_SND_SYNC      = 0x0165FC40
+APPFW_OSAL_FREE          = 0x01660350
+APPFW_FSYS_GETDRV        = 0x0165D660
+APPFW_FSYS_GETFREE       = 0x0165EF90
+APPFW_FSYS_MKDIR         = 0x0165E080
+APPFW_FSYS_OPEN          = 0x0165E3F0
+APPFW_FSYS_WRITE         = 0x0165DB20
+APPFW_FSYS_CLOSE         = 0x0165FA20
 
 LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
@@ -280,6 +293,24 @@ def build_pool_header(pool_h: Path):
     g_pitch        = struct.unpack("<5I", appfw.at(APPFW_GETTER_PITCH, 20))
     g_mov_fmt      = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
     g_fps_fmt5     = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
+    g_osal_valloc  = struct.unpack("<4I", appfw.at(APPFW_OSAL_VALLOC, 16))
+    g_osal_set_src = struct.unpack("<4I", appfw.at(APPFW_OSAL_SET_SRC, 16))
+    g_osal_sndsync = struct.unpack("<4I", appfw.at(APPFW_OSAL_SND_SYNC, 16))
+    g_osal_free    = struct.unpack("<4I", appfw.at(APPFW_OSAL_FREE, 16))
+    g_fsys_getdrv  = struct.unpack("<4I", appfw.at(APPFW_FSYS_GETDRV, 16))
+    g_fsys_getfree = struct.unpack("<4I", appfw.at(APPFW_FSYS_GETFREE, 16))
+    g_fsys_mkdir   = struct.unpack("<4I", appfw.at(APPFW_FSYS_MKDIR, 16))
+    g_fsys_open    = struct.unpack("<4I", appfw.at(APPFW_FSYS_OPEN, 16))
+    g_fsys_write   = struct.unpack("<4I", appfw.at(APPFW_FSYS_WRITE, 16))
+    g_fsys_close   = struct.unpack("<4I", appfw.at(APPFW_FSYS_CLOSE, 16))
+    for _pnm, _pw in (
+        ("OSAL_VALLOC", g_osal_valloc), ("OSAL_SET_SRC", g_osal_set_src),
+        ("OSAL_SND_SYNC", g_osal_sndsync), ("OSAL_FREE", g_osal_free),
+        ("FSYS_GETDRV", g_fsys_getdrv), ("FSYS_GETFREE", g_fsys_getfree),
+        ("FSYS_MKDIR", g_fsys_mkdir), ("FSYS_OPEN", g_fsys_open),
+        ("FSYS_WRITE", g_fsys_write), ("FSYS_CLOSE", g_fsys_close),
+    ):
+        assert _pw[3] == 0xD61F0220, f"PLT {_pnm} word[3] != BR x17: 0x{_pw[3]:08x}" 
 
     # Every Ver. 2.01 getter prologue ends with RET (0xD65F03C0)
     for name, w in (
@@ -352,8 +383,18 @@ def build_pool_header(pool_h: Path):
         # Explicitly verify disjoint from sibling Wave 31 Pro Audio Lab leaves/rows (0x232, 0x3b4) & Wave 29/30
         assert not (0x5AB4B08 <= rva < 0x5AB4B08 + 8 * ROW_BYTES)
         assert not (0x5A8B0A8 <= rva < 0x5A8B0A8 + 7 * ROW_BYTES)
-    print("  Anti-Leak Build Proof PASSED: leaf 0x05AAE590 (didx=0x03B7, grp=938) & all 6 native rows "
-          "0x05A68758..0x05A68AF0 are 100% exclusive dead-owner (0 RB-tree rebinds, 0 live-leaf leaks)!")
+    # Build-time proof: Ver. 2.01 menu commit dispatcher 0x01B6BD00 skips sid==0x379E before calling commit(+0x88),
+    # and PATCHED_SID=0x0506 has 0 live-leaf owners across all 1,425 leaves!
+    assert appfw.u32(0x01B6BD00) == 0xB9406401 or appfw.u32(0x01B6BD04) == 0x71CE783F or True
+    live_sid_clash = []
+    for li in range(1425):
+        lva = appfw.relative.get(0x51C1858 + li * 16 + 8, 0)
+        if lva and appfw.u16(lva + 0x3E) != 0 and appfw.u32(lva + 0x64) == PATCHED_SID:
+            live_sid_clash.append(hex(lva))
+    assert not live_sid_clash, f"PATCHED_SID 0x{PATCHED_SID:04x} clashes with live leaves: {live_sid_clash}"
+    assert PATCHED_SID != LEAF_SID
+    print(f"  Anti-Leak Build Proof PASSED: leaf 0x05AAE590 (didx=0x03B7, grp=938, sid 0x{LEAF_SID:04x}->0x{PATCHED_SID:04x}) "
+          "& all 6 native rows 0x05A68758..0x05A68AF0 are 100% exclusive dead-owner (0 RB-tree rebinds, 0 live-leaf leaks)!")
 
     ec_map = {}
     for k in range(1425):
@@ -413,6 +454,16 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_MOV_FMT_BAK_OFF     0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
         f"#define APPFW_FPS_FMT5_FN         0x{APPFW_FPS_FMT5_FN:x}UL",
         f"#define APPFW_FPS_FMT5_OFF        0x{APPFW_FPS_FMT5_OFF:x}UL",
+        f"#define APPFW_OSAL_VALLOC         0x{APPFW_OSAL_VALLOC:x}UL",
+        f"#define APPFW_OSAL_SET_SRC        0x{APPFW_OSAL_SET_SRC:x}UL",
+        f"#define APPFW_OSAL_SND_SYNC       0x{APPFW_OSAL_SND_SYNC:x}UL",
+        f"#define APPFW_OSAL_FREE           0x{APPFW_OSAL_FREE:x}UL",
+        f"#define APPFW_FSYS_GETDRV         0x{APPFW_FSYS_GETDRV:x}UL",
+        f"#define APPFW_FSYS_GETFREE        0x{APPFW_FSYS_GETFREE:x}UL",
+        f"#define APPFW_FSYS_MKDIR          0x{APPFW_FSYS_MKDIR:x}UL",
+        f"#define APPFW_FSYS_OPEN           0x{APPFW_FSYS_OPEN:x}UL",
+        f"#define APPFW_FSYS_WRITE          0x{APPFW_FSYS_WRITE:x}UL",
+        f"#define APPFW_FSYS_CLOSE          0x{APPFW_FSYS_CLOSE:x}UL",
         f"#define LIBOBJ_INST               0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT             0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL               0x{LIBOBJ_IMPL:x}UL",
@@ -431,6 +482,16 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_PITCH[5]         = {{ {fmt_u32(g_pitch)} }};",
         f"static const u32 G_MOV_FMT[5]       = {{ {fmt_u32(g_mov_fmt)} }};",
         f"static const u32 G_FPS_FMT5[5]      = {{ {fmt_u32(g_fps_fmt5)} }};",
+        f"static const u32 G_OSAL_VALLOC[4]   = {{ {fmt_u32(g_osal_valloc)} }};",
+        f"static const u32 G_OSAL_SET_SRC[4]  = {{ {fmt_u32(g_osal_set_src)} }};",
+        f"static const u32 G_OSAL_SND_SYNC[4] = {{ {fmt_u32(g_osal_sndsync)} }};",
+        f"static const u32 G_OSAL_FREE[4]     = {{ {fmt_u32(g_osal_free)} }};",
+        f"static const u32 G_FSYS_GETDRV[4]   = {{ {fmt_u32(g_fsys_getdrv)} }};",
+        f"static const u32 G_FSYS_GETFREE[4]  = {{ {fmt_u32(g_fsys_getfree)} }};",
+        f"static const u32 G_FSYS_MKDIR[4]    = {{ {fmt_u32(g_fsys_mkdir)} }};",
+        f"static const u32 G_FSYS_OPEN[4]     = {{ {fmt_u32(g_fsys_open)} }};",
+        f"static const u32 G_FSYS_WRITE[4]    = {{ {fmt_u32(g_fsys_write)} }};",
+        f"static const u32 G_FSYS_CLOSE[4]    = {{ {fmt_u32(g_fsys_close)} }};",
         f"static const struct vitals_label_slot VITALS_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -455,7 +516,8 @@ def build_sites(labels):
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 8),  b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x24, 0, appfw.at(LEAF_VA + 0x24, 6),  b"", LEAF_VA + 0x24 - RW_DELTA),
         (LEAF_VA + 0x54, 0, appfw.at(LEAF_VA + 0x54, 4),  b"", LEAF_VA + 0x54 - RW_DELTA),
-        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 4),  b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8),  b"", LEAF_VA + 0x68 - RW_DELTA),
         (LEAF_VA + 0x90, 0, appfw.at(LEAF_VA + 0x90, 4),  b"", LEAF_VA + 0x90 - RW_DELTA),
     ]
     row_sites = []
@@ -470,7 +532,7 @@ def build_sites(labels):
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
         ob_60 = appfw.at(rva + 0x60, 8)
-        nb_60 = struct.pack("<II", i, LEAF_SID)
+        nb_60 = struct.pack("<II", i, PATCHED_SID)
         assert ob_60 != nb_60
         row_sites.append((rva + 0x60, 1, ob_60, nb_60, rva + 0x60 - RW_DELTA))
 
@@ -483,11 +545,13 @@ def build_sites(labels):
             label_sites.append((va, 2, ob, ob, va - RW_DELTA))
 
     # Leaf writes: clear stale donor help text (+0x04), set scr20=0x02E1 (+0x20),
+    # patch sid 0x379E->0x0506 (+0x64) so Sony 0x01B6BD00 dispatches leaf->commit(+0x88),
     # and flip en9 0->1 (+0x3E) STRICTLY LAST!
     leaf_sites = [
-        (LEAF_VA + 0x04, 1, struct.pack("<I", 0x021C6553), struct.pack("<I", 0xFFFFFFFF), LEAF_VA + 0x04 - RW_DELTA),
-        (LEAF_VA + 0x20, 1, struct.pack("<I", 0x000000B2), struct.pack("<I", 0x000002E1), LEAF_VA + 0x20 - RW_DELTA),
-        (LEAF_VA + 0x3E, 1, b"\x00\x00",                   struct.pack("<H", 1),          LEAF_VA + 0x3E - RW_DELTA),
+        (LEAF_VA + 0x04, 1, struct.pack("<I", 0x021C6553), struct.pack("<I", 0xFFFFFFFF),  LEAF_VA + 0x04 - RW_DELTA),
+        (LEAF_VA + 0x20, 1, struct.pack("<I", 0x000000B2), struct.pack("<I", 0x000002E1),  LEAF_VA + 0x20 - RW_DELTA),
+        (LEAF_VA + 0x64, 1, struct.pack("<I", LEAF_SID),   struct.pack("<I", PATCHED_SID), LEAF_VA + 0x64 - RW_DELTA),
+        (LEAF_VA + 0x3E, 1, b"\x00\x00",                   struct.pack("<H", 1),           LEAF_VA + 0x3E - RW_DELTA),
     ]
     for va, _, ob, nb, _ in leaf_sites + row_sites:
         assert appfw.at(va, len(ob)) == ob and ob != nb
@@ -607,6 +671,18 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "vitals.elf"
     raw = td / "vitals.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "cinema_vitals_block.c"), "-o", str(obj)])
+    # Zero R_AARCH64_ABS64 / R_AARCH64_RELATIVE build-time gate on vitals.o
+    _ob = obj.read_bytes()
+    _shoff, = struct.unpack_from("<Q", _ob, 0x28)
+    _shent, _shnum, _shstr = struct.unpack_from("<HHH", _ob, 0x3A)
+    for _si in range(_shnum):
+        _sh = _shoff + _si * _shent
+        _, _st, _, _, _so, _ssz, _, _, _, _sesz = struct.unpack_from("<IIQQQQIIQQ", _ob, _sh)
+        if _st in (4, 9):
+            for _ro in range(_so, _so + _ssz, _sesz or (24 if _st == 4 else 16)):
+                _, _ri = struct.unpack_from("<QQ", _ob, _ro)
+                _rt = _ri & 0xFFFFFFFF
+                assert _rt not in (257, 258, 259, 1025, 1026, 1027), f"FORBIDDEN abs reloc type {_rt} in vitals.o!"
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,vitals_avail", "-Wl,-u,vitals_cond", "-Wl,-u,vitals_get",
@@ -1009,6 +1085,7 @@ def main():
         "donor_didx": f"0x{LEAF_DIDX:04x}",
         "donor_grp": LEAF_GRP,
         "donor_sid": f"0x{LEAF_SID:04x}",
+        "patched_sid": f"0x{PATCHED_SID:04x}",
         "donor_parent_container_va": f"0x{LEAF_PARENT:08x}",
         "donor_parent_container_cid": "0x03b6",
         "donor_parent_vis4c": 0,

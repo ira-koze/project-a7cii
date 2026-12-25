@@ -349,6 +349,8 @@ extern u32  host_rec_status_direct(void);
 extern u32  host_display_output_direct(void);
 extern u32  host_log_shoot_direct(void);
 extern u32  host_embed_lut_direct(void);
+extern u32  host_disp_lut_direct(void);
+extern u32  host_gen_mode_direct(void);
 extern int  host_read_hw_hist128(u16 out[128]);
 extern u32  host_pp_direct(void);
 extern u32  host_exp_mode_direct(void);
@@ -515,15 +517,27 @@ static u32 read_active_screen_id(void) {
 #endif
 }
 
+#ifndef HOST_TEST
+__attribute__((noinline))
+static int scope_prologue_ok(u64 off, const u32 *exp, u32 n) {
+    if (H.appfw_base < 0x10000ULL) return 0;
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + off);
+    for (u32 k = 0u; k < n; k++) {
+        if (fn[k] != exp[k]) return 0;
+    }
+    return 1;
+}
+
+__attribute__((noinline))
+static u32 read_guarded_appfw_u32(u64 fn_off, const u32 *exp, u64 ram_off, u32 fb) {
+    if (!scope_prologue_ok(fn_off, exp, 5u)) return fb;
+    return __atomic_load_n((const volatile u32 *)(H.appfw_base + ram_off), __ATOMIC_ACQUIRE);
+}
+#endif
+
 static u32 read_rec_status_direct(void) {
 #ifndef HOST_TEST
-    if (H.appfw_base < 0x10000ULL) return 0u;
-    /* Verify Ver. 2.01 movie_recording_status getter (appFw + 0x285c1e0 -> appFw + 0x7e54c38) */
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_REC_STATUS_FN);
-    for (u32 k = 0u; k < 5u; k++) {
-        if (fn[k] != G_REC_STATUS[k]) return 0u;
-    }
-    return *(const volatile u32 *)(H.appfw_base + APPFW_REC_STATUS_OFF);
+    return read_guarded_appfw_u32(APPFW_REC_STATUS_FN, G_REC_STATUS, APPFW_REC_STATUS_OFF, 0u);
 #else
     return host_rec_status_direct();
 #endif
@@ -533,28 +547,20 @@ static u32 read_rec_status_direct(void) {
    0 = DISPLAY_OUTPUT_EVF (4:3), 1 = DISPLAY_OUTPUT_MONITOR (3:2 LCD), 2 = NONE (HDMI-only). */
 static u32 read_display_output_direct(void) {
 #ifndef HOST_TEST
-    if (H.appfw_base < 0x10000ULL) return 1u;
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_DISPLAY_OUTPUT);
-    for (u32 k = 0u; k < 5u; k++) {
-        if (fn[k] != G_DISP_OUT[k]) return 1u;
-    }
-    return *(const volatile u32 *)(H.appfw_base + APPFW_DISP_OUT_OFF);
+    return read_guarded_appfw_u32(APPFW_DISPLAY_OUTPUT, G_DISP_OUT, APPFW_DISP_OUT_OFF, 1u);
 #else
     return host_display_output_direct();
 #endif
 }
 
-/* Wave 23B Tier A Ver. 2.01 guarded volatile RAM readers + mlut_ram v3 peer resolver:
+/* Wave 23B Tier A Ver. 2.01 guarded volatile RAM readers + mlut_ram peer resolver:
  *   - LogShooting (0x07E6E478): 0=Off, 1=FlexISO, 2=CineEIQuick, 3=CineEI
- *   - EmbedLUT    (0x07E6E4C0): 0=Off, 1=On (FAIL-CLOSED -> returns 1 if guard fails!) */
+ *   - EmbedLUT    (0x07E6E4C0): 0=ON, 1=OFF (ONLY safe state!), 2=INVALID (fail-closed returns 0=ON!)
+ *   - DisplayLUT  (0x07E73340): 0=APPLY_LUT_ON, 1=APPLY_LUT_OFF (fail-closed returns 1=OFF!)
+ *   - GenMode     (0x07E81AF0): 0=Still, 1=Movie (fail-closed returns 0=Still!) */
 static u32 read_log_shoot_direct(void) {
 #ifndef HOST_TEST
-    if (H.appfw_base < 0x10000ULL) return 0u;
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_LOG_SHOOT_FN);
-    for (u32 k = 0u; k < 5u; k++) {
-        if (fn[k] != G_LOG_SHOOT[k]) return 0u;
-    }
-    return __atomic_load_n((const volatile u32 *)(H.appfw_base + APPFW_LOG_SHOOT_OFF), __ATOMIC_ACQUIRE);
+    return read_guarded_appfw_u32(APPFW_LOG_SHOOT_FN, G_LOG_SHOOT, APPFW_LOG_SHOOT_OFF, 0u);
 #else
     return host_log_shoot_direct();
 #endif
@@ -562,14 +568,25 @@ static u32 read_log_shoot_direct(void) {
 
 static u32 read_embed_lut_direct(void) {
 #ifndef HOST_TEST
-    if (H.appfw_base < 0x10000ULL) return 1u; /* fail-closed! */
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_EMBED_LUT_FN);
-    for (u32 k = 0u; k < 5u; k++) {
-        if (fn[k] != G_EMBED_LUT[k]) return 1u; /* fail-closed! */
-    }
-    return __atomic_load_n((const volatile u32 *)(H.appfw_base + APPFW_EMBED_LUT_OFF), __ATOMIC_ACQUIRE);
+    return read_guarded_appfw_u32(APPFW_EMBED_LUT_FN, G_EMBED_LUT, APPFW_EMBED_LUT_OFF, MLSP_EMBED_LUT_ON);
 #else
     return host_embed_lut_direct();
+#endif
+}
+
+static u32 read_disp_lut_direct(void) {
+#ifndef HOST_TEST
+    return read_guarded_appfw_u32(APPFW_DISP_LUT_FN, G_DISP_LUT, APPFW_DISP_LUT_OFF, MLSP_DISP_LUT_OFF);
+#else
+    return host_disp_lut_direct();
+#endif
+}
+
+static u32 read_gen_mode_direct(void) {
+#ifndef HOST_TEST
+    return read_guarded_appfw_u32(APPFW_GEN_MODE_FN, G_GEN_MODE, APPFW_GEN_MODE_OFF, 0u);
+#else
+    return host_gen_mode_direct();
 #endif
 }
 
@@ -599,15 +616,6 @@ static mlut_scope_override_fn_t resolve_mlut_scope_override(void) {
  * ======================================================================== */
 
 #ifndef HOST_TEST
-static int scope_prologue_ok(u64 off, const u32 *exp, u32 n) {
-    if (H.appfw_base < 0x10000ULL) return 0;
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + off);
-    for (u32 k = 0u; k < n; k++) {
-        if (fn[k] != exp[k]) return 0;
-    }
-    return 1;
-}
-
 static int scope_cetus_ready(void) {
     if (H.appfw_base < 0x10000ULL) return 0;
     u64 sm = *(const volatile u64 *)(H.appfw_base + APPFW_SCRMGR_PTR);
@@ -628,8 +636,7 @@ static int read_hw_hist128_direct(u16 out[128]) {
 
 static u32 read_pp_direct(void) {
 #ifndef HOST_TEST
-    if (!scope_prologue_ok(APPFW_PP_FN, G_PP, 5u)) return 0u;
-    return *(const volatile u32 *)(H.appfw_base + APPFW_PP_OFF);
+    return read_guarded_appfw_u32(APPFW_PP_FN, G_PP, APPFW_PP_OFF, 0u);
 #else
     return host_pp_direct();
 #endif
@@ -637,8 +644,7 @@ static u32 read_pp_direct(void) {
 
 static u32 read_exp_mode_direct(void) {
 #ifndef HOST_TEST
-    if (!scope_prologue_ok(APPFW_EXP_MODE_FN, G_EXP_MODE, 5u)) return 0u;
-    return *(const volatile u32 *)(H.appfw_base + APPFW_EXP_MODE_OFF);
+    return read_guarded_appfw_u32(APPFW_EXP_MODE_FN, G_EXP_MODE, APPFW_EXP_MODE_OFF, 0u);
 #else
     return host_exp_mode_direct();
 #endif
@@ -646,8 +652,7 @@ static u32 read_exp_mode_direct(void) {
 
 static u32 read_exp_comp_direct(void) {
 #ifndef HOST_TEST
-    if (!scope_prologue_ok(APPFW_EXP_COMP_FN, G_EXP_COMP, 5u)) return 20u;
-    u32 v = *(const volatile u32 *)(H.appfw_base + APPFW_EXP_COMP_OFF);
+    u32 v = read_guarded_appfw_u32(APPFW_EXP_COMP_FN, G_EXP_COMP, APPFW_EXP_COMP_OFF, 20u);
     return (v <= 40u) ? v : 20u;
 #else
     return host_exp_comp_direct();
@@ -656,8 +661,7 @@ static u32 read_exp_comp_direct(void) {
 
 static u32 read_iso_idx_direct(void) {
 #ifndef HOST_TEST
-    if (!scope_prologue_ok(APPFW_ISO_FN, G_ISO, 5u)) return 0u;
-    u32 v = *(const volatile u32 *)(H.appfw_base + APPFW_ISO_OFF);
+    u32 v = read_guarded_appfw_u32(APPFW_ISO_FN, G_ISO, APPFW_ISO_OFF, 0u);
     return (v <= 41u) ? v : 0u;
 #else
     return host_iso_idx_direct();
@@ -730,12 +734,20 @@ static void scope_post_ettr_toast(u32 prio, u32 accent, const char *msg) {
 #endif
 }
 
-static void scope_publish_ettr(const ettr_result_t *r, u32 active) {
+static void request_appfw_redraw(void);
+
+static void scope_publish_ettr(const ettr_result_t *r, u32 active, u32 wake_ui) {
     volatile struct w24_ettr_peer *p = ETTR_PEER();
     if (!p) return;
+    int changed = (p->magic != W24_ETTR_MAGIC || p->active != active);
     p->magic   = W24_ETTR_MAGIC;
     p->version = W24_ETTR_VERSION;
     if (r && r->valid) {
+        if (p->headroom_ev_x10 != r->headroom_ev_x10 ||
+            p->clip_pct_x10    != r->clip_pct_x10 ||
+            p->curve_kind      != r->curve_kind) {
+            changed = 1;
+        }
         p->headroom_ev_x10 = r->headroom_ev_x10;
         p->clip_pct_x10    = r->clip_pct_x10;
         p->peak_code       = r->peak_code;
@@ -747,13 +759,15 @@ static void scope_publish_ettr(const ettr_result_t *r, u32 active) {
     u32 next_seq = __atomic_load_n(&p->seq, __ATOMIC_RELAXED) + 1u;
     if (next_seq == 0u) next_seq = 1u;
     __atomic_store_n(&p->seq, next_seq, __ATOMIC_RELEASE);
+    if (changed && wake_ui) request_appfw_redraw();
 }
 
-static void scope_clear_ettr_active(void) {
+static void scope_clear_ettr_active(u32 wake_ui) {
     volatile struct w24_ettr_peer *p = ETTR_PEER();
     if (p && p->magic == W24_ETTR_MAGIC && p->active != 0u) {
         p->active = 0u;
         __atomic_store_n(&p->seq, p->seq + 1u, __ATOMIC_RELEASE);
+        if (wake_ui) request_appfw_redraw();
     }
 }
 
@@ -823,7 +837,7 @@ static int scope_execute_ettr_snap(struct scope_state *s, const ettr_result_t *l
         return 0;
     }
 
-    scope_publish_ettr(&r, 1u);
+    scope_publish_ettr(&r, 1u, 1u);
     int delta_3rds = ettr_calc_snap_delta_3rds(r.headroom_ev_x10, r.clip_pct_x10);
     if (delta_3rds == 0) {
         p->snap_ok++;
@@ -1351,12 +1365,22 @@ static void scope_release_tier_a(struct scope_state *s) {
         (void)fn(MLUT_SCOPE_CMD_RESTORE, 0u);
     }
     __atomic_store_n(&s->tier_a_active, 0u, __ATOMIC_RELEASE);
-    s->tier_a_lut_id = 0xFFFFFFFFu;
+    s->tier_a_lut_id    = 0xFFFFFFFFu;
+    /* Drop static 1x1 Tier A sentinel and reset PRC dedup so Tier B renders immediately! */
+    __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
+    s->front_w          = 0u;
+    s->front_h          = 0u;
+    s->front_mode       = 0u;
+    s->last_cap_prc_cnt = 0u;
+    s->has_adam_tok     = 0u;
     s->tier_a_restore_cnt++;
     if (s->clear_ticks < 2u) s->clear_ticks = 2u;
 }
 
-/* Synchronize Tier A Hardware IPSX 20^3 3D MLUT (returns 1 iff Tier A owns the live video feed at 0.0 ms 60fps!) */
+/* Synchronize Tier A Hardware IPSX 20^3 3D MLUT (returns 1 IFF HW IPSX Display LUT is confirmably ON!).
+ * IRONCLAD FALLBACK: if Embed LUT != OFF (1), Log Shooting == OFF, general_shooting_mode != Movie (1),
+ * peer enter fails, OR live Display LUT (0x07E73340) != ON (0), immediately releases Tier A and falls
+ * through to Tier B Direct NEON OSD (NEVER shows legend-bar-only!). */
 static u32 scope_sync_tier_a(struct scope_state *s, u32 cur_mode, u32 sm, u32 active, u32 rec_tr) {
     mlut_scope_override_fn_t fn = resolve_mlut_scope_override();
     u32 want_lut   = scope_mode_to_mlut_builtin(cur_mode);
@@ -1365,16 +1389,19 @@ static u32 scope_sync_tier_a(struct scope_state *s, u32 cur_mode, u32 sm, u32 ac
     u32 peer_ready = fn ? 1u : 0u;
 
     if (peer_ready && want_lut != 0xFFFFFFFFu && sm == 3u && active && !rec_tr) {
-        if (log_shoot == 0u) s->tier_a_log_blocks++;
-        else if (embed_lut != 0u) s->tier_a_embed_blocks++;
+        if (log_shoot == 0u || log_shoot > 3u) s->tier_a_log_blocks++;
+        else if (embed_lut != MLSP_EMBED_LUT_OFF) s->tier_a_embed_blocks++;
     }
 
-    u32 can_tier_a = scope_tier_a_precond_ok(
+    u32 can_tier_a = (read_gen_mode_direct() == 1u) && scope_tier_a_precond_ok(
         cur_mode, sm, active, rec_tr, log_shoot, embed_lut, peer_ready);
 
     if (can_tier_a) {
         if (__atomic_load_n(&s->tier_a_active, __ATOMIC_ACQUIRE) == 0u || s->tier_a_lut_id != want_lut) {
-            if (fn(MLUT_SCOPE_CMD_ENTER, want_lut)) {
+            int entered = fn(MLUT_SCOPE_CMD_ENTER, want_lut);
+            if (entered &&
+                read_disp_lut_direct() == MLSP_DISP_LUT_ON &&
+                fn(MLUT_SCOPE_CMD_QUERY, 0u) != 0u) {
                 s->tier_a_lut_id = want_lut;
                 __atomic_store_n(&s->tier_a_active, 1u, __ATOMIC_RELEASE);
                 s->tier_a_enter_cnt++;
@@ -1388,7 +1415,15 @@ static u32 scope_sync_tier_a(struct scope_state *s, u32 cur_mode, u32 sm, u32 ac
                 request_appfw_redraw();
                 return 1u;
             }
-            /* Peer enter failed (e.g. DMM 0x62a busy) -> cleanly fall through to Tier B Direct OSD! */
+            /* Peer enter or HW Display LUT confirmation failed -> undo any partial override & drop to Tier B! */
+            if (entered) {
+                (void)fn(MLUT_SCOPE_CMD_RESTORE, 0u);
+            }
+            scope_release_tier_a(s);
+            return 0u;
+        }
+        /* Steady-state liveness check: if Display LUT was turned OFF externally, drop to Tier B immediately! */
+        if (read_disp_lut_direct() != MLSP_DISP_LUT_ON || fn(MLUT_SCOPE_CMD_QUERY, 0u) == 0u) {
             scope_release_tier_a(s);
             return 0u;
         }
@@ -1408,7 +1443,7 @@ static int scope_worker_step(struct worker_io *io) {
     if (s->shutdown || cur_mode == WF_MODE_OFF || cur_mode > WF_MODE_MAX) {
         worker_dmm_release(io, 0u);
         scope_release_tier_a(s);
-        scope_clear_ettr_active();
+        scope_clear_ettr_active(1u);
         return 0;
     }
 
@@ -1422,7 +1457,7 @@ static int scope_worker_step(struct worker_io *io) {
     if (worker_dmm_is_held(io) &&
         scope_mode_to_mlut_builtin(cur_mode) != 0xFFFFFFFFu &&
         sm == 3u && active && !rec_tr &&
-        read_log_shoot_direct() != 0u && read_embed_lut_direct() == 0u) {
+        read_log_shoot_direct() != 0u && read_embed_lut_direct() == MLSP_EMBED_LUT_OFF) {
         worker_dmm_release(io, 0u);
     }
 
@@ -1446,7 +1481,9 @@ static int scope_worker_step(struct worker_io *io) {
 
     if (!active) {
         worker_dmm_release(io, 0u);
-        scope_clear_ettr_active();
+        u32 will_wake = (__atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u ||
+                         s->front_mode != 0u || s->clear_ticks > 0u) ? 1u : 0u;
+        scope_clear_ettr_active(!will_wake);
         s->consec_fail      = 0u;
         s->vph_probe_div    = 0u;
         s->diag_probe_div   = 0u;
@@ -1477,7 +1514,7 @@ static int scope_worker_step(struct worker_io *io) {
         ettr_result_t hw_er;
         if (scope_sample_hw_ettr(&hw_er)) {
             worker_dmm_release(io, 0u);
-            scope_publish_ettr(&hw_er, 1u);
+            scope_publish_ettr(&hw_er, 1u, 1u);
             s->consec_fail = 0u;
             if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
                 (void)scope_execute_ettr_snap(s, &hw_er);
@@ -1902,7 +1939,7 @@ static int scope_worker_step(struct worker_io *io) {
         u32 ettr_curve = ettr_detect_curve(read_log_shoot_direct(), read_pp_direct());
         if (cur_mode == WF_MODE_ETTR_LIVE || cur_mode == WF_MODE_ETTR_SNAP) {
             if (ettr_analyze_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, ettr_curve, &prc_er)) {
-                scope_publish_ettr(&prc_er, 1u);
+                scope_publish_ettr(&prc_er, 1u, 1u);
                 s->consec_fail = 0u;
                 s->last_n_rows = n_rows;
                 s->frames_captured++;
@@ -1916,7 +1953,7 @@ static int scope_worker_step(struct worker_io *io) {
         } else if (cur_mode >= 1u && cur_mode <= WF_MODE_EL_ZONE) {
             if (scope_sample_hw_ettr(&prc_er) ||
                 ettr_analyze_uyvy8(s->rows_buf, vd.width, n_rows, render_stride, ettr_curve, &prc_er)) {
-                scope_publish_ettr(&prc_er, 1u);
+                scope_publish_ettr(&prc_er, 1u, 0u);
                 if (__atomic_exchange_n(&s->ettr_snap_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
                     (void)scope_execute_ettr_snap(s, &prc_er);
                 }
@@ -2154,8 +2191,23 @@ void *scope_worker_main(void *arg) {
             io.dmm_map_len  = 0ULL;
             io.dmm_buf      = 0;
 
+            /* Suspend-to-RAM wake-settle guard: CLOCK_BOOTTIME - CLOCK_MONOTONIC jumps ONLY across
+               real Linux suspend; pause 1.5s & drop DMM so CP boot + Wake-Heal settle cleanly! */
+            long prev_susp = -1L;
             while (scope_worker_step(&io)) {
-                /* exits cleanly on mode == OFF or shutdown == 1; NEVER spins! */
+                struct { long sec; long nsec; } tb, tm;
+                if (sc2(113 /* clock_gettime */, 7 /* CLOCK_BOOTTIME */, (long)&tb) == 0L &&
+                    sc2(113 /* clock_gettime */, 1 /* CLOCK_MONOTONIC */, (long)&tm) == 0L) {
+                    long susp = (tb.sec - tm.sec) * 1024L + ((tb.nsec - tm.nsec) >> 20);
+                    if (prev_susp >= 0L && susp > prev_susp + 512L) {
+                        worker_dmm_release(&io, 0u);
+                        sleep_ms(1500u);
+                        if (sc2(113, 7, (long)&tb) == 0L && sc2(113, 1, (long)&tm) == 0L) {
+                            susp = (tb.sec - tm.sec) * 1024L + ((tb.nsec - tm.nsec) >> 20);
+                        }
+                    }
+                    prev_susp = susp;
+                }
             }
 
             worker_dmm_release(&io, 0u);
@@ -2182,7 +2234,7 @@ void *scope_worker_main(void *arg) {
 
     /* Always atomically restore any active Tier A HW IPSX MLUT before worker exits (mode=Off or L38 shutdown!) */
     scope_release_tier_a(s);
-    scope_clear_ettr_active();
+    scope_clear_ettr_active(1u);
 
     s->last_stage = 9u;
     s->worker_exits++;
@@ -2871,12 +2923,39 @@ void scope_hook_preswap(void) {
             (fmode == WF_MODE_FALSE_COLOR || fmode == WF_MODE_FC_SPECTRUM ||
              fmode == WF_MODE_EL_ZONE || fmode == WF_MODE_ASTRO_RED)) {
             /* Wave 23B Tier A: BIONZ XR HW IPSX 20^3 MLUT colors live video at 0.0 ms / 60fps!
-             * Paint ONLY the crisp static 352x20 IRE / EL-Zone legend bar (omitted in Astro 650nm)! */
+             * Paint ONLY the crisp static 352x20 IRE / EL-Zone legend bar; in Astro 650nm,
+             * tint Sony's white/green/blue HUD glyphs to pure 650nm crimson (zero scotopic glare!). */
             if (fmode != WF_MODE_ASTRO_RED) {
                 fc_profile_t prof = FC_PROFILE_CINE_KEY;
                 if (fmode == WF_MODE_FC_SPECTRUM)  prof = FC_PROFILE_IRE_SPECTRUM;
                 else if (fmode == WF_MODE_EL_ZONE) prof = FC_PROFILE_EL_ZONE;
                 blit_ire_legend_to_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &vp, og_mode, prof);
+            } else {
+                if (fmt == 1u) {
+                    u16 *d16 = (u16 *)dst_virt;
+                    for (u32 y = 0u; y < bmp_h; y++) {
+                        u16 *row = d16 + y * rowpx;
+                        for (u32 x = 0u; x < bmp_w; x++) {
+                            u16 p = row[x];
+                            if ((p & 0x000Fu) != 0u) {
+                                u16 r = (u16)((p >> 12u) | ((p >> 8u) & 0xFu) | ((p >> 4u) & 0xFu));
+                                row[x] = (u16)((r << 12u) | (p & 0x000Fu));
+                            }
+                        }
+                    }
+                } else {
+                    u32 *d32 = (u32 *)dst_virt;
+                    for (u32 y = 0u; y < bmp_h; y++) {
+                        u32 *row = d32 + y * rowpx;
+                        for (u32 x = 0u; x < bmp_w; x++) {
+                            u32 p = row[x];
+                            if ((p >> 24u) != 0u) {
+                                u32 r = (p & 0xFFu) | ((p >> 8u) & 0xFFu) | ((p >> 16u) & 0xFFu);
+                                row[x] = (p & 0xFF000000u) | r;
+                            }
+                        }
+                    }
+                }
             }
         } else {
             blit_scope_to_offbitmap(
@@ -2994,7 +3073,13 @@ u32 scope_commit(u32 alias) {
 
     if (target == WF_MODE_OFF) {
         __atomic_store_n(&s->ettr_snap_req, 0u, __ATOMIC_RELEASE);
-        scope_clear_ettr_active();
+        scope_clear_ettr_active(1u);
+    } else if (target == WF_MODE_ETTR_LIVE) {
+        ettr_result_t live_er;
+        if (scope_sample_hw_ettr(&live_er)) {
+            scope_publish_ettr(&live_er, 1u, 1u);
+        }
+        scope_post_ettr_toast(UX_PRIO_INFO, UX_ACCENT_TEAL, "ETTR LIVE - ACTIVE");
     }
 
     if (prev != target) {

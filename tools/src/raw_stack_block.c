@@ -154,6 +154,8 @@ struct rs_data {
     struct rs_shift    shifts[RS_MAX_FRAMES];
     u8                 dng_hdr[RS_DNG_HDR_MAX_BYTES];
     char               cdng_json[RS_CDNG_SIDECAR_CAP];
+    char               baseline_arw[128u];
+    char               scan_dirs[16u][32u];
 };
 
 _Static_assert(__builtin_offsetof(struct rs_data, shutdown)        == 0x1cu, "dw[7] shutdown");
@@ -527,10 +529,11 @@ static void rs_fsync_dir(const char *dir_path) {
 
 /* Bug 1 Fix: Probe /mnt/sd/DCIM first, then /mnt/sd0/DCIM, then /mnt/sd1/DCIM using AArch64 O_DIRECTORY=0x4000! */
 static const char *rs_find_dcim_root(void) {
-    static const char r0[] = "/mnt/sd/DCIM";
-    static const char r1[] = "/mnt/sd0/DCIM";
-    static const char r2[] = "/mnt/sd1/DCIM";
-    const char *cands[3] = { r0, r1, r2 };
+    static const char cands[3][16] = {
+        "/mnt/sd/DCIM",
+        "/mnt/sd0/DCIM",
+        "/mnt/sd1/DCIM",
+    };
     for (u32 i = 0u; i < 3u; i++) {
         i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)cands[i], RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
         if (fd >= 0) {
@@ -591,15 +594,17 @@ static void rs_init_seq_from_sd(volatile struct rs_data *d, const char *dcim_roo
     d->seq_scanned = 1u;
 }
 
-/* Scan newest max_n .ARW files from <dcim>/<folder>/ (excluding 103RAWN/104CDNG/102MOTN/101CLEAN), read-only! */
-static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim_root, u32 max_n) {
+/* Scan newest max_n .ARW files strictly newer than after_path (if non-empty).
+ * Excludes 101CLEAN/102MOTN/103RAWN/104CDNG/105UHDR and iterates candidate DCIM folders
+ * descending until a folder with matching .ARW files is found (read-only!). */
+static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim_root,
+                                    u32 max_n, const char *after_path) {
     if (!dcim_root || max_n == 0u) return 0u;
     if (max_n > RS_CDNG_MAX_FRAMES) max_n = RS_CDNG_MAX_FRAMES;
 
     i64 dfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)dcim_root, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
     if (dfd < 0) return 0u;
-    char best_sub[32];
-    best_sub[0] = '\0';
+    u32 n_dirs = 0u;
     for (;;) {
         i64 nr = rs_sc(RS_NR_GETDENTS64, dfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
         if (nr <= 0) break;
@@ -607,15 +612,22 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
         while (pos < nr) {
             const struct rs_linux_dirent64 *de = (const struct rs_linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
             const char *nm = de->d_name;
-            if (nm[0] >= '1' && nm[0] <= '9' &&
-                rs_str_cmp(nm, RS_OUT_DIR_NAME) != 0 &&
-                rs_str_cmp(nm, RS_CDNG_DIR_NAME) != 0 &&
-                rs_str_cmp(nm, "102MOTN") != 0 &&
-                rs_str_cmp(nm, "101CLEAN") != 0) {
-                if (best_sub[0] == '\0' || rs_str_cmp(nm, best_sub) > 0) {
-                    u32 k = 0u;
-                    while (nm[k] && k < 31u) { best_sub[k] = nm[k]; k++; }
-                    best_sub[k] = '\0';
+            if (!rs_is_excluded_dcim_dir(nm)) {
+                char cand[32];
+                u32 k = 0u;
+                while (nm[k] && k < 31u) { cand[k] = nm[k]; k++; }
+                cand[k] = '\0';
+                if (n_dirs < 16u) {
+                    rs_copy((void *)d->scan_dirs[n_dirs], cand, 32u);
+                    n_dirs++;
+                } else {
+                    u32 min_i = 0u;
+                    for (u32 i = 1u; i < 16u; i++) {
+                        if (rs_str_cmp((const char *)d->scan_dirs[i], (const char *)d->scan_dirs[min_i]) < 0) min_i = i;
+                    }
+                    if (rs_str_cmp(cand, (const char *)d->scan_dirs[min_i]) > 0) {
+                        rs_copy((void *)d->scan_dirs[min_i], cand, 32u);
+                    }
                 }
             }
             if (de->d_reclen == 0u) break;
@@ -623,41 +635,57 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
         }
     }
     (void)rs_sc(RS_NR_CLOSE, dfd, 0, 0, 0, 0, 0);
-    if (best_sub[0] == '\0') return 0u;
+    if (n_dirs == 0u) return 0u;
 
-    char sub_path[96];
-    rs_join_path(sub_path, 96u, dcim_root, best_sub);
-    i64 sfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)sub_path, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
-    if (sfd < 0) return 0u;
+    /* Sort candidate DCIM subfolders descending (newest folder checked first!) */
+    for (u32 i = 1u; i < n_dirs; i++) {
+        char key[32];
+        rs_copy(key, (const void *)d->scan_dirs[i], 32u);
+        u32 j = i;
+        while (j > 0u && rs_str_cmp((const char *)d->scan_dirs[j - 1u], key) < 0) {
+            rs_copy((void *)d->scan_dirs[j], (const void *)d->scan_dirs[j - 1u], 32u);
+            j--;
+        }
+        rs_copy((void *)d->scan_dirs[j], key, 32u);
+    }
 
     u32 cnt = 0u;
-    for (;;) {
-        i64 nr = rs_sc(RS_NR_GETDENTS64, sfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
-        if (nr <= 0) break;
-        i64 pos = 0;
-        while (pos < nr) {
-            const struct rs_linux_dirent64 *de = (const struct rs_linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
-            if (rs_is_arw_name(de->d_name)) {
-                char full[128];
-                rs_join_path(full, 128u, sub_path, de->d_name);
-                if (cnt < max_n) {
-                    rs_copy((void *)d->scan_paths[cnt], full, 128u);
-                    cnt++;
-                } else {
-                    u32 min_i = 0u;
-                    for (u32 i = 1u; i < cnt; i++) {
-                        if (rs_str_cmp((const char *)d->scan_paths[i], (const char *)d->scan_paths[min_i]) < 0) min_i = i;
-                    }
-                    if (rs_str_cmp(full, (const char *)d->scan_paths[min_i]) > 0) {
-                        rs_copy((void *)d->scan_paths[min_i], full, 128u);
+    for (u32 di = 0u; di < n_dirs && cnt == 0u; di++) {
+        char sub_path[96];
+        rs_join_path(sub_path, 96u, dcim_root, (const char *)d->scan_dirs[di]);
+        i64 sfd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)sub_path, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
+        if (sfd < 0) continue;
+
+        for (;;) {
+            i64 nr = rs_sc(RS_NR_GETDENTS64, sfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
+            if (nr <= 0) break;
+            i64 pos = 0;
+            while (pos < nr) {
+                const struct rs_linux_dirent64 *de = (const struct rs_linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
+                if (rs_is_arw_name(de->d_name)) {
+                    char full[128];
+                    rs_join_path(full, 128u, sub_path, de->d_name);
+                    if (rs_arw_path_is_newer(full, after_path)) {
+                        if (cnt < max_n) {
+                            rs_copy((void *)d->scan_paths[cnt], full, 128u);
+                            cnt++;
+                        } else {
+                            u32 min_i = 0u;
+                            for (u32 i = 1u; i < cnt; i++) {
+                                if (rs_str_cmp((const char *)d->scan_paths[i], (const char *)d->scan_paths[min_i]) < 0) min_i = i;
+                            }
+                            if (rs_str_cmp(full, (const char *)d->scan_paths[min_i]) > 0) {
+                                rs_copy((void *)d->scan_paths[min_i], full, 128u);
+                            }
+                        }
                     }
                 }
+                if (de->d_reclen == 0u) break;
+                pos += de->d_reclen;
             }
-            if (de->d_reclen == 0u) break;
-            pos += de->d_reclen;
         }
+        (void)rs_sc(RS_NR_CLOSE, sfd, 0, 0, 0, 0, 0);
     }
-    (void)rs_sc(RS_NR_CLOSE, sfd, 0, 0, 0, 0, 0);
 
     for (u32 i = 1u; i < cnt; i++) {
         char key[128];
@@ -672,17 +700,20 @@ static u32 rs_scan_latest_dcim_arws(volatile struct rs_data *d, const char *dcim
     return cnt;
 }
 
-/* Bug 3 Fix: Async SD burst-completion stability poll (waits until STILL_STAT==0, expected ARW count
- * appears, and total file byte sizes stop growing for 200 ms, up to 20 s timeout with clean cancel!) */
-static u32 rs_wait_sd_burst_flush(volatile struct rs_data *d, const char *dcim_root, u32 expected_n) {
+/* Bug 3 + Round-2 Fix: Async SD burst-completion stability poll strictly accepting ONLY newly
+ * captured ARW files newer than after_path (never pre-existing SD files!), waiting until
+ * STILL_STAT==0, expected new ARW count appears, and sizes stop growing for 200 ms! */
+static u32 rs_wait_sd_burst_flush(volatile struct rs_data *d, const char *dcim_root,
+                                  u32 expected_n, const char *after_path) {
     if (!dcim_root || expected_n == 0u) return 0u;
     d->hud.phase = RS_PHASE_FLUSHING_SD;
     rs_toast("RAW Lab: Flushing SD...", UX_PRIO_INFO, UX_ACCENT_GOLD, 1800u);
 
     rs_flush_poll_init((struct rs_flush_poll *)&d->flush, expected_n);
     u32 found = 0u;
+    u32 zero_idle = 0u;
     for (;;) {
-        found = rs_scan_latest_dcim_arws(d, dcim_root, expected_n);
+        found = rs_scan_latest_dcim_arws(d, dcim_root, expected_n, after_path);
         u64 size_sum = 0ULL;
         u32 ready_cnt = 0u;
         for (u32 i = 0u; i < found; i++) {
@@ -705,6 +736,13 @@ static u32 rs_wait_sd_burst_flush(volatile struct rs_data *d, const char *dcim_r
         if (fstate == RS_FLUSH_READY) return found;
         if (fstate == RS_FLUSH_CANCELLED) return 0u;
         if (fstate == RS_FLUSH_TIMEOUT) return found; /* Graceful partial proceed if >= 1 stable */
+        /* Fast exit (5 s) if camera is completely idle and ZERO new ARW files appeared (e.g. JPEG-only) */
+        if (st == 0u && ready_cnt == 0u) {
+            zero_idle++;
+            if (zero_idle >= 100u) return 0u;
+        } else {
+            zero_idle = 0u;
+        }
         rs_sleep_ms(RS_TICK_MS);
     }
 }
@@ -811,6 +849,7 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     if (!hdr_buf) return RS_ERR_MMAP_FAIL;
 
     u32 ref_w = 0u, ref_h = 0u;
+    u32 job_comp_skip = 0u;
     for (u32 i = 0u; i < found && n_valid < RS_MAX_FRAMES; i++) {
         i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)d->scan_paths[i], RS_O_RDONLY, 0, 0, 0);
         if (fd < 0) continue;
@@ -823,7 +862,7 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
         struct rs_arw_info info;
         u32 rc = rs_arw_parse_header(hdr_buf, (u32)got, (u64)fsz, &info);
         if (rc != RS_OK) {
-            if (rc == RS_ERR_UNSUP_COMP) d->comp_skipped++;
+            if (rc == RS_ERR_UNSUP_COMP) { d->comp_skipped++; job_comp_skip++; }
             (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
             continue;
         }
@@ -842,9 +881,9 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     rs_anon_munmap(d, hdr_buf, hdr_cap);
 
     if (n_valid == 0u) {
-        if (d->comp_skipped > 0u) rs_toast("RAW NR: Use Uncompressed ARW", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
-        else rs_toast("RAW NR: No Valid ARW Found", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
-        return (d->comp_skipped > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
+        if (job_comp_skip > 0u) rs_toast("RAW LAB: SET UNCOMPRESSED RAW!", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
+        else rs_toast("RAW LAB: USE STILLS + UNCOMP RAW", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
+        return (job_comp_skip > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
     }
 
     u32 band_rows = (ref_h < RS_BAND_ROWS) ? ref_h : RS_BAND_ROWS;
@@ -1087,27 +1126,17 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
     rs_read_slate_peer(&slate);
     if (slate.present) d->slate_sync_hits++;
 
-    /* Create /DCIM/104CDNG/Cxxxx/ clip directory using reboot-safe monotonic cdng_clip_seq */
+    /* Lazy clip dir creation: only increment cdng_clip_seq & mkdir Cxxxx after >=1 valid uncompressed ARW! */
     char cdng_root[96], clip_id[8], clip_dir[112], reel[32];
+    cdng_root[0] = '\0'; clip_id[0] = '\0'; clip_dir[0] = '\0'; reel[0] = '\0';
     rs_join_path(cdng_root, 96u, dcim_root, RS_CDNG_DIR_NAME);
-    (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)cdng_root, 0755, 0, 0, 0);
-
-    d->cdng_clip_seq++;
-    u32 cseq = d->cdng_clip_seq % 10000u;
-    if (cseq == 0u) cseq = 1u;
-    clip_id[0] = 'C';
-    rs_fmt_digits(clip_id + 1u, cseq, 4u);
-    clip_id[5] = '\0';
-    rs_join_path(clip_dir, 112u, cdng_root, clip_id);
-    (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)clip_dir, 0755, 0, 0, 0);
-
-    rs_format_cdng_reel_name(reel, clip_id, &slate);
 
     u8 *band_buf = (u8 *)0;
     u8 *pack_buf = (u8 *)0;
     u64 band_mmap_sz = 0ULL;
     u32 ref_w = 0u, ref_h = 0u, ref_bl = RS_DEFAULT_BLACK_LEVEL, ref_wl = RS_DEFAULT_WHITE_LEVEL;
     u32 written = 0u;
+    u32 job_comp_skip = 0u;
     u32 rc = RS_OK;
     u8 start_bcd[8], end_bcd[8];
     rs_smpte_frames_to_bcd(0u, timebase, 0u, start_bcd);
@@ -1126,13 +1155,23 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
         struct rs_arw_info info;
         u32 prc = rs_arw_parse_header(hdr_buf, (u32)got, (u64)fsz, &info);
         if (prc != RS_OK) {
-            if (prc == RS_ERR_UNSUP_COMP) d->comp_skipped++;
+            if (prc == RS_ERR_UNSUP_COMP) { d->comp_skipped++; job_comp_skip++; }
             (void)rs_sc(RS_NR_CLOSE, ifd, 0, 0, 0, 0, 0);
             continue;
         }
         if (info.wb_from_sr2) d->sr2_wb_hits++;
 
         if (written == 0u) {
+            (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)cdng_root, 0755, 0, 0, 0);
+            d->cdng_clip_seq++;
+            u32 cseq = d->cdng_clip_seq % 10000u;
+            if (cseq == 0u) cseq = 1u;
+            clip_id[0] = 'C';
+            rs_fmt_digits(clip_id + 1u, cseq, 4u);
+            clip_id[5] = '\0';
+            rs_join_path(clip_dir, 112u, cdng_root, clip_id);
+            (void)rs_sc(RS_NR_MKDIRAT, RS_AT_FDCWD, (i64)clip_dir, 0755, 0, 0, 0);
+            rs_format_cdng_reel_name(reel, clip_id, &slate);
             ref_w = info.width;
             ref_h = info.height;
             ref_bl = info.black_level;
@@ -1274,9 +1313,9 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
         }
         rs_fsync_dir(clip_dir);
     } else if (rc == RS_OK) {
-        if (d->comp_skipped > 0u) rs_toast("CDNG: Use Uncompressed ARW", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
-        else rs_toast("CDNG: No Valid ARW Found", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
-        rc = (d->comp_skipped > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
+        if (job_comp_skip > 0u) rs_toast("RAW LAB: SET UNCOMPRESSED RAW!", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
+        else rs_toast("RAW LAB: USE STILLS + UNCOMP RAW", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
+        rc = (job_comp_skip > 0u) ? RS_ERR_UNSUP_COMP : RS_ERR_NO_FRAMES;
     }
 
     rs_anon_munmap(d, band_buf, band_mmap_sz);
@@ -1302,9 +1341,10 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     d->hud.phase = RS_PHASE_WAIT_MENU;
     d->hud.done_frames = 0u;
     d->hud.total_frames = n_frames;
+    d->err = RS_OK;
     d->hud.last_err = RS_OK;
     rs_toast(is_cdng ? "CDNG 14b: Exit Menu to Roll" : "RAW NR: Exit Menu to Start",
-             UX_PRIO_INFO, UX_ACCENT_GOLD, 2500u);
+             UX_PRIO_ACTION, UX_ACCENT_GOLD, 2500u);
 
     /* Phase 1: Strictly defer PID 0x4038 burst until user exits Menu to Live View! */
     u32 gst = RS_GUARD_WAIT_EXIT;
@@ -1318,13 +1358,37 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
         d->stacks_abort++;
         if (gst == RS_GUARD_ABORT_MENU) {
             d->menu_aborts++;
+            d->err = RS_ERR_MENU_ABORT;
             d->hud.last_err = RS_ERR_MENU_ABORT;
             rs_toast(is_cdng ? "CDNG 14b: Cancelled (Menu)" : "RAW NR: Cancelled (Menu)",
                      UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
+        } else {
+            d->err = RS_ERR_CANCELLED;
+            d->hud.last_err = RS_ERR_CANCELLED;
         }
         d->hud.active = 0u;
         d->hud.phase = RS_PHASE_IDLE;
         return;
+    }
+
+    /* Phase 1.5: Verify camera is in STILLS mode (PID 0x4038 requires sysmode == 2!) */
+    u32 sysmode = rs_read_u32_getter(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, RS_SYSMODE_STILLS);
+    if (sysmode != RS_SYSMODE_STILLS) {
+        d->stacks_abort++;
+        d->err = RS_ERR_NOT_STILLS;
+        d->hud.last_err = RS_ERR_NOT_STILLS;
+        rs_toast("RAW LAB: SWITCH TO STILLS!", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
+        d->hud.active = 0u;
+        d->hud.phase = RS_PHASE_IDLE;
+        return;
+    }
+
+    /* Phase 1.75: Snapshot pre-burst latest ARW path so post-burst flush ONLY collects NEW burst ARWs! */
+    const char *dcim = rs_find_dcim_root();
+    rs_init_seq_from_sd(d, dcim);
+    d->baseline_arw[0] = '\0';
+    if (dcim && rs_scan_latest_dcim_arws(d, dcim, 1u, (const char *)0) > 0u) {
+        rs_copy((void *)d->baseline_arw, (const void *)d->scan_paths[0], 128u);
     }
 
     /* Phase 2: Silent E-Shutter Continuous Hi+ Burst (auto-cancels cleanly if Menu opens!) */
@@ -1340,38 +1404,52 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     /* Restore stock shutter immediately after burst finishes or aborts */
     rs_restore_stock_hw(d);
 
-    /* Phase 3: Reboot-safe sequence init + Async SD Flush Stability Barrier + NEON v3 Processing */
+    /* Phase 3: Async SD Flush Stability Barrier (strictly NEW ARWs > baseline) + NEON v3 Processing */
     if (!menu_cancelled && !d->cancel_req && !d->shutdown && d->hud.last_err == RS_OK && cap_ok > 0u) {
-        const char *dcim = rs_find_dcim_root();
-        rs_init_seq_from_sd(d, dcim);
-        u32 found = rs_wait_sd_burst_flush(d, dcim, cap_ok);
+        if (!dcim) {
+            dcim = rs_find_dcim_root();
+            rs_init_seq_from_sd(d, dcim);
+        }
+        u32 found = rs_wait_sd_burst_flush(d, dcim, cap_ok, (const char *)d->baseline_arw);
         if (found > 0u && !d->cancel_req && !d->shutdown) {
             u32 rc = is_cdng
                    ? rs_stream_arws_to_cinemadng_seq(d, dcim, found)
                    : rs_stream_stack_arws_to_dng(d, dcim, found, do_align);
             if (rc == RS_OK) {
+                char ok_msg[48];
+                d->err = RS_OK;
                 if (is_cdng) {
                     d->cdng_clips_done++;
-                    rs_toast("CDNG 14b: 104CDNG Seq Saved", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+                    rs_format_saved_toast(ok_msg, 1u, d->cdng_clip_seq);
                 } else {
                     d->stacks_done++;
-                    rs_toast("RAW NR: 103RAWN .DNG Saved", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+                    rs_format_saved_toast(ok_msg, 0u, d->out_seq);
                 }
+                rs_toast(ok_msg, UX_PRIO_ACTION, UX_ACCENT_TEAL, 3500u);
             } else {
                 d->stacks_abort++;
+                d->err = rc;
                 d->hud.last_err = rc;
             }
         } else if (d->cancel_req || d->shutdown) {
             d->stacks_abort++;
+            d->err = RS_ERR_CANCELLED;
             d->hud.last_err = RS_ERR_CANCELLED;
         } else {
             d->stacks_abort++;
+            d->err = RS_ERR_NO_FRAMES;
             d->hud.last_err = RS_ERR_NO_FRAMES;
-            rs_toast(is_cdng ? "CDNG 14b: No ARW on SD Card" : "RAW NR: No ARW on SD Card",
-                     UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+            rs_toast("RAW LAB: USE STILLS + UNCOMP RAW", UX_PRIO_WARN, UX_ACCENT_WARN, 3500u);
         }
     } else {
         d->stacks_abort++;
+        if (d->hud.last_err != RS_OK) {
+            d->err = d->hud.last_err;
+        } else if (d->cancel_req || d->shutdown) {
+            d->err = RS_ERR_CANCELLED;
+        } else {
+            d->err = RS_ERR_NO_FRAMES;
+        }
         if (menu_cancelled) {
             rs_toast(is_cdng ? "CDNG 14b: Cancelled (Menu)" : "RAW NR: Cancelled (Menu)",
                      UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);

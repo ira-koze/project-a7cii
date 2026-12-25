@@ -45,10 +45,33 @@ static struct appfw_set_user_lut_in g_last_ipc;
 static u32 g_vfx_calls = 0u;
 static struct appfw_set_vfx_mlut_in g_last_vfx;
 
-static u32 g_disp_lut_val = 0u;
-static u32 g_sel_lut_val  = 0u;
-static u32 g_log_shoot_val = 3u; /* Cine EI default */
-static u32 g_embed_lut_val = 0u; /* Embed LUT Off default */
+static u32 g_base_pic_calls = 0u;
+static u32 g_base_pic_ret   = 0u;
+static struct appfw_set_base_pic_in g_last_base_pic;
+
+static u32 g_apply_lut_calls = 0u;
+static u32 g_apply_lut_ret   = 0u;
+static struct appfw_set_apply_lut_in g_last_apply_lut;
+
+static u32 g_mpr_disp_calls = 0u;
+static u32 g_mpr_disp_ret   = 0u;
+static struct appfw_video_set_disp_lut_in g_last_mpr_disp;
+
+static u32 g_user_exist[MLUT_MAX_SLOTS];
+static u32 g_user_insig[MLUT_MAX_SLOTS];
+static u32 g_seq_ctr = 100u;
+
+static u32 g_disp_lut_val  = MLUT_DISP_LUT_OFF; /* Ver. 2.01: 0=ON, 1=OFF */
+static u32 g_sel_lut_val   = 0u;
+static u32 g_log_shoot_val = 1u; /* Flexible ISO default */
+static u32 g_embed_lut_val = MLUT_EMBED_LUT_OFF; /* Ver. 2.01: 0=ON, 1=OFF, 2=INVALID */
+static u32 g_gamut_val     = 0u; /* S-Gamut3.Cine */
+static u32 g_pp_val        = 0u;
+static u32 g_gen_mode_val  = 1u; /* Movie */
+static u32 g_sub_mode_val  = 0u;
+static u32 g_disp_x2c_val  = 0u;
+static u32 g_cine_mode_val = 1u; /* OFF */
+static u32 g_cine_look_val = 0u;
 static u32 g_redraws      = 0u;
 static u32 g_label_inits  = 0u;
 static char g_slot_labels[MLUT_MAX_SLOTS][32];
@@ -97,6 +120,31 @@ u32 host_mpr_set_vfx_mlut(const struct appfw_set_vfx_mlut_in *in) {
     return 0u;
 }
 
+u32 host_ipc_set_base_pic(const struct appfw_set_base_pic_in *in) {
+    g_base_pic_calls++;
+    g_last_base_pic = *in;
+    return g_base_pic_ret;
+}
+
+u32 host_ipc_set_apply_lut(const struct appfw_set_apply_lut_in *in) {
+    g_apply_lut_calls++;
+    g_last_apply_lut = *in;
+    return g_apply_lut_ret;
+}
+
+u32 host_mpr_video_set_disp_lut(const struct appfw_video_set_disp_lut_in *in) {
+    g_mpr_disp_calls++;
+    g_last_mpr_disp = *in;
+    return g_mpr_disp_ret;
+}
+
+void host_set_user_lut_exist(u32 slot, u32 exist, u32 input_sig) {
+    if (slot < MLUT_MAX_SLOTS) {
+        g_user_exist[slot] = exist;
+        g_user_insig[slot] = input_sig;
+    }
+}
+
 void host_set_ram_prop(u32 prop_id, u32 val) {
     if (prop_id == MLUT_PROP_DISP_LUT_ID) g_disp_lut_val = val;
     else if (prop_id == MLUT_PROP_SEL_LUT_ID) g_sel_lut_val = val;
@@ -106,8 +154,16 @@ u32 host_get_ram_prop(u32 prop_id) {
     if (prop_id == MLUT_PROP_SEL_LUT_ID) return g_sel_lut_val;
     return 0u;
 }
-u32 host_log_shoot_val(void) { return g_log_shoot_val; }
-u32 host_embed_lut_val(void) { return g_embed_lut_val; }
+u32 host_log_shoot_val(void)  { return g_log_shoot_val; }
+u32 host_embed_lut_val(void)  { return g_embed_lut_val; }
+u32 host_gamut_val(void)      { return g_gamut_val; }
+u32 host_pp_val(void)         { return g_pp_val; }
+u32 host_gen_shoot_mode(void) { return g_gen_mode_val; }
+u32 host_sub_mode(void)       { return g_sub_mode_val; }
+u32 host_disp_x2c(void)       { return g_disp_x2c_val; }
+u32 host_cine_mode(void)      { return g_cine_mode_val; }
+u32 host_cine_look(void)      { return g_cine_look_val; }
+u32 host_seq_next_id(void)    { return ++g_seq_ctr; }
 
 u32 host_label_init(void) {
     g_label_inits++;
@@ -343,9 +399,12 @@ int main(int argc, char **argv) {
         CHECK(g_host_data.builtin_cached_id == bi + 1u);
         CHECK(g_host_data.builtin_hw_idx == 15u);
         CHECK(g_host_data.builtin_synth_cnt == i + 1u);
-        CHECK(g_sel_lut_val == 18u && g_disp_lut_val == 1u);
+        CHECK(g_sel_lut_val == 18u && g_disp_lut_val == MLUT_DISP_LUT_ON);
+        CHECK(g_user_exist[15] == 1u && g_user_insig[15] == 1u);
         CHECK(g_last_ipc.user_idx == 15u && g_last_ipc.pool_id == 0x62Au && g_last_ipc.is_ipsx_bin == 1u);
         CHECK(g_last_vfx.select_lut == 18u && g_last_vfx.l3d_size == 0xBB80u && g_last_vfx.reg_size == 0x7Cu);
+        CHECK(g_last_base_pic.select_lut == 18u && g_last_base_pic.is_exist_user_lut == 1u);
+        CHECK(g_last_apply_lut.apply_lut == MLUT_DISP_LUT_ON && g_last_mpr_disp.apply_lut == MLUT_DISP_LUT_ON);
         CHECK(strcmp(g_host_data.toast_text, exp_direct_toasts[i]) == 0);
         CHECK(memcmp(g_last_dmm_data, ref_bi[bi], MLUT_IPSX_BIN_SIZE) == 0);
 
@@ -387,8 +446,12 @@ int main(int argc, char **argv) {
 
     /* Custom Key cycle with ZERO USB/SD RAM slots: Off -> S-709 -> 7 Direct -> 2 Bank -> Off */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
-    CHECK(g_host_data.builtin_active_id == 0u && g_disp_lut_val == 0u);
+    CHECK(g_host_data.builtin_active_id == 0u && g_disp_lut_val == MLUT_DISP_LUT_OFF);
+    CHECK(g_last_apply_lut.apply_lut == MLUT_DISP_LUT_OFF && g_last_mpr_disp.apply_lut == MLUT_DISP_LUT_OFF);
     CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_S709);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_ON && g_sel_lut_val == 0u);
+    CHECK(g_last_base_pic.select_lut == 0u && g_last_base_pic.is_exist_user_lut == 0u);
+    CHECK(g_last_apply_lut.apply_lut == MLUT_DISP_LUT_ON && g_last_mpr_disp.apply_lut == MLUT_DISP_LUT_ON);
     for (u32 i = 0u; i < MLUT_ROW_DIRECT_BI_CNT; i++) {
         CHECK(mlut_ck_cycle(NULL) == 1u && mlut_get() == MLUT_ROW_BUILTIN_BASE + i);
     }
@@ -468,26 +531,58 @@ int main(int argc, char **argv) {
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_RAM_BASE + 15u) == 1u);
     CHECK(g_ux_bus.slots[0].accent == UX_ACCENT_CYAN && strcmp(g_ux_bus.slots[0].text, "MLUT * USB_SLOT16 [#16]") == 0);
 
-    /* 9. Wave 23B/27 MLSP Tier A Scope Override & Atomic Restore (for RAM slots AND new v4 built-ins!) */
+    /* 9. Wave 23B/27 MLSP Tier A Scope Override & Atomic Restore (Ver. 2.01 real polarities!) */
     g_sysmode = 3u;
-    g_log_shoot_val = 0u; g_embed_lut_val = 0u;
+    g_gen_mode_val = 1u;
+    g_log_shoot_val = 0u; g_embed_lut_val = MLUT_EMBED_LUT_OFF;
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 0u);
     CHECK(g_host_data.scope_peer.log_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
 
-    g_log_shoot_val = 3u; g_embed_lut_val = 1u; /* Embed LUT ON -> MUST REFUSE! */
+    /* Real Ver. 2.01 Embed LUT polarity: 0 = ON (MUST REFUSE!), 2 = INVALID (MUST REFUSE!), 1 = OFF (SAFE!) */
+    g_log_shoot_val = 1u; g_embed_lut_val = MLUT_EMBED_LUT_ON;
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 0u);
     CHECK(g_host_data.scope_peer.embed_guard_blocks == 1u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
 
-    /* Restore RAM slot #16 after IRE Spectrum -> Astro Red */
-    g_embed_lut_val = 0u;
+    g_embed_lut_val = MLUT_EMBED_LUT_INVALID;
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ELZONE) == 0u);
+    CHECK(g_host_data.scope_peer.embed_guard_blocks == 2u && mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
+
+    /* general_shooting_mode == 0 (Still) MUST REFUSE Tier A! */
+    g_embed_lut_val = MLUT_EMBED_LUT_OFF;
+    g_gen_mode_val = 0u;
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 0u);
+    g_gen_mode_val = 1u;
+
+    /* Display LUT IPC failure (PID 0x4154 error) MUST fail Tier A enter cleanly so scope_osd uses Tier B! */
+    g_apply_lut_ret = 7u;
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 0u);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
+    g_apply_lut_ret = 0u;
+
+    /* Restore RAM slot #16 after IRE Spectrum -> Astro Red (verifies PID 0x4157 + 0x4154 + video_set_disp_lut!) */
+    g_embed_lut_val = MLUT_EMBED_LUT_OFF;
+    u32 bp_before = g_base_pic_calls, al_before = g_apply_lut_calls, vd_before = g_mpr_disp_calls;
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_IRESPEC) == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 1u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_ON);
+    CHECK(g_base_pic_calls == bp_before + 1u && g_last_base_pic.is_exist_user_lut == 1u);
+    CHECK(g_apply_lut_calls == al_before + 1u && g_last_apply_lut.apply_lut == MLUT_DISP_LUT_ON);
+    CHECK(g_mpr_disp_calls == vd_before + 1u && g_last_mpr_disp.apply_lut == MLUT_DISP_LUT_ON);
     CHECK(g_host_data.scope_peer.saved_ram_slot == 15u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ASTRORED) == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_QUERY, 0u) == 0u);
     CHECK(g_host_data.builtin_active_id == 0u && pool->active_slot == 15u);
     CHECK(memcmp(g_last_dmm_data, ofc, MLUT_IPSX_BIN_SIZE) == 0);
+
+    /* Enter Tier A from Stock Off (Display LUT = OFF [1]) -> activates Display LUT ON (0) -> Restore turns Display LUT OFF (1)! */
+    CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_OFF);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ARRIFC) == 1u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_ON && g_last_apply_lut.apply_lut == MLUT_DISP_LUT_ON);
+    CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_OFF && g_last_apply_lut.apply_lut == MLUT_DISP_LUT_OFF &&
+          g_last_mpr_disp.apply_lut == MLUT_DISP_LUT_OFF);
 
     /* Restore new v4 built-in Fujifilm 3513DI (id=8) atomically after EL Zone Tier A scope! */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + 7u) == 1u); /* Fujifilm 3513DI */
@@ -498,13 +593,13 @@ int main(int argc, char **argv) {
     CHECK(g_host_data.builtin_active_id == MLUT_BUILTIN_FUJI3513 + 1u);
     CHECK(memcmp(g_last_dmm_data, ref_bi[MLUT_BUILTIN_FUJI3513], MLUT_IPSX_BIN_SIZE) == 0);
 
-    /* Restore Stock Off (DispLUT=0) after Astro Red */
+    /* Restore Stock Off (DispLUT=OFF [1]) after Astro Red */
     CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
-    CHECK(g_disp_lut_val == 0u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_OFF);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_ENTER, MLUT_BUILTIN_ASTRORED) == 1u);
-    CHECK(g_disp_lut_val == 1u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_ON);
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
-    CHECK(g_disp_lut_val == 0u && g_host_data.builtin_active_id == 0u);
+    CHECK(g_disp_lut_val == MLUT_DISP_LUT_OFF && g_host_data.builtin_active_id == 0u);
 
     free((void *)g_host_data.builtin_ptr);
     free(pool);

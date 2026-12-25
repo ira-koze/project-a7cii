@@ -260,6 +260,39 @@ static inline cv_i32 vitals_sysfs_temp_to_dc(cv_i32 raw_val) {
     return dc;
 }
 
+/* Wave 33.2 Round 3B: Normalize Ver. 2.01 kernel upm.ko raw u16/i16 sensor temperature to decicelsius.
+ * Rejects 0xFFFF / 0x7FFF / 0x8000 / 0 sentinels; handles centi-C (1500..12000), deci-C (130..1200),
+ * and whole-C (-20..129) cleanly with 0 FP arithmetic! */
+static inline cv_i32 vitals_upm_temp_to_dc(cv_u16 raw_u16) {
+    if (raw_u16 == 0xFFFFu || raw_u16 == 0x7FFFu || raw_u16 == 0x8000u || raw_u16 == 0u) {
+        return VITALS_TEMP_INVALID_DC;
+    }
+    cv_i32 v = (cv_i32)(cv_i16)raw_u16;
+    cv_i32 dc = VITALS_TEMP_INVALID_DC;
+    if (v >= 1500 && v <= 12000) {
+        dc = (v + 5) / 10;
+    } else if (v >= 130 && v <= 1200) {
+        dc = v;
+    } else if (v >= -20 && v < 130) {
+        dc = v * 10;
+    } else if (v <= -130 && v >= -200) {
+        dc = v;
+    }
+    if (dc < VITALS_TEMP_MIN_VALID_DC || dc > VITALS_TEMP_MAX_VALID_DC) {
+        return VITALS_TEMP_INVALID_DC;
+    }
+    return dc;
+}
+
+/* Wave 33.2 Round 3B: Normalize Ver. 2.01 upm.ko InfoLITHIUM battery voltage (sub=0x04) to mV.
+ * Accepts mV (4500..10500), cV (450..1050), or dV (45..105) for 2S NP-FZ100 packs. */
+static inline cv_u32 vitals_upm_volt_to_mv(cv_u16 raw_v) {
+    if (raw_v >= 4500u && raw_v <= 10500u) return (cv_u32)raw_v;
+    if (raw_v >= 450u  && raw_v <= 1050u)  return (cv_u32)raw_v * 10u;
+    if (raw_v >= 45u   && raw_v <= 105u)   return (cv_u32)raw_v * 100u;
+    return 0u;
+}
+
 /* Fuse peak valid temperature across Linux sysfs thermal zones (0.1 C precision)
  * and verified Ver. 2.01 Sony appFw CMOS imager & BIONZ XR board thermistors. */
 static inline cv_i32 vitals_fuse_temp_dc(cv_i32 sysfs_dc, cv_i32 cmos_c, cv_i32 board_c) {
@@ -631,6 +664,11 @@ static inline cv_u32 vitals_format_hud_pill(char *out, cv_u32 cap, const vitals_
     if (s->batt_mv >= 3000u && s->batt_mv <= 25000u) {
         p = cv_append_volts2(out, p, cap, s->batt_mv);
         p = cv_append_str(out, p, cap, "V * ");
+        p = cv_append_u32(out, p, cap, s->batt_est_min);
+        p = cv_append_ch(out, p, cap, 'M');
+    } else if (s->batt_pct > 0u || s->batt_est_min > 0u) {
+        p = cv_append_u32(out, p, cap, s->batt_pct);
+        p = cv_append_str(out, p, cap, "% * ");
         p = cv_append_u32(out, p, cap, s->batt_est_min);
         p = cv_append_ch(out, p, cap, 'M');
     } else {

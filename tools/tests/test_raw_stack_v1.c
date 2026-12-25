@@ -531,6 +531,27 @@ static void test_aarch64_o_directory_and_atomic_bugs1_4(void) {
     CHK(rs_parse_cdng_seq("c0123", &seq) == 1 && seq == 123u, "parse c0123 -> 123");
     CHK(rs_parse_cdng_seq("C001", &seq) == 0 && rs_parse_cdng_seq("D0001", &seq) == 0, "reject malformed clip dir");
 
+    /* Round-2 Fix: 105UHDR/mod folder exclusion, strict post-burst baseline filter & exact saved toast! */
+    CHK(rs_is_excluded_dcim_dir("105UHDR") == 1 && rs_is_excluded_dcim_dir("105uhdr") == 1, "exclude Ultra HDR 105UHDR folder");
+    CHK(rs_is_excluded_dcim_dir("103RAWN") == 1 && rs_is_excluded_dcim_dir("104CDNG") == 1, "exclude 103RAWN & 104CDNG");
+    CHK(rs_is_excluded_dcim_dir("101CLEAN") == 1 && rs_is_excluded_dcim_dir("102MOTN") == 1, "exclude 101CLEAN & 102MOTN");
+    CHK(rs_is_excluded_dcim_dir(".Trash") == 1 && rs_is_excluded_dcim_dir("000MISC") == 1, "exclude non-DCIM folders");
+    CHK(rs_is_excluded_dcim_dir("100MSDCF") == 0 && rs_is_excluded_dcim_dir("10050829") == 0, "accept Sony standard & date DCIM folders");
+
+    CHK(rs_arw_path_is_newer("/mnt/sd/DCIM/100MSDCF/DSC00001.ARW", "") == 1, "empty baseline accepts first ARW");
+    CHK(rs_arw_path_is_newer("/mnt/sd/DCIM/100MSDCF/DSC00100.ARW", "/mnt/sd/DCIM/100MSDCF/DSC00100.ARW") == 0, "equal baseline ARW rejected (no stale stack!)");
+    CHK(rs_arw_path_is_newer("/mnt/sd/DCIM/100MSDCF/DSC00099.ARW", "/mnt/sd/DCIM/100MSDCF/DSC00100.ARW") == 0, "older pre-burst ARW rejected");
+    CHK(rs_arw_path_is_newer("/mnt/sd/DCIM/100MSDCF/DSC00101.ARW", "/mnt/sd/DCIM/100MSDCF/DSC00100.ARW") == 1, "newly captured ARW strictly newer -> accepted");
+    CHK(rs_arw_path_is_newer("/mnt/sd/DCIM/101MSDCF/DSC00001.ARW", "/mnt/sd/DCIM/100MSDCF/DSC09999.ARW") == 1, "folder rollover 100MSDCF -> 101MSDCF accepted");
+
+    char tbuf[48];
+    rs_format_saved_toast(tbuf, 0u, 1u);
+    CHK(strcmp(tbuf, "RAW NR \xC2\xB7 SAVED 103RAWN/RAWN0001") == 0 && strlen(tbuf) < 47u, "RAW NR completion toast exact");
+    rs_format_saved_toast(tbuf, 0u, 42u);
+    CHK(strcmp(tbuf, "RAW NR \xC2\xB7 SAVED 103RAWN/RAWN0042") == 0, "RAW NR seq 42 toast exact");
+    rs_format_saved_toast(tbuf, 1u, 7u);
+    CHK(strcmp(tbuf, "CDNG \xC2\xB7 SAVED 104CDNG/C0007") == 0 && strlen(tbuf) < 47u, "CinemaDNG completion toast exact");
+
 #if defined(__linux__) && defined(__aarch64__)
     /* Execute REAL AArch64 openat(AT_FDCWD, path, 0x4000, 0) + getdents64 + atomic renameat under QEMU! */
     const char *tdir  = "/tmp/rs_v3_bug1_test_dir";

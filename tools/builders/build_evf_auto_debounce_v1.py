@@ -66,7 +66,7 @@ ROW_BASE_VA = 0x05ACEC78
 ALIASES     = [210, 211, 212, 213, 214]
 LABELS_TXT  = [
     "EVF Auto & Debounce",
-    "Auto:1 (Stock)",
+    "Off",
     "Auto:2 (Fast EVF)",
     "Auto:1 + 500ms",
     "Auto:2 + 500ms",

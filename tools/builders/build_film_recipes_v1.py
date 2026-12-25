@@ -74,7 +74,7 @@ ALIASES = list(range(3244, 3254))  # 10 native iconless rows @ 0x05a02a60 (strid
 ROW_BASE_VA = 0x05A02A60
 ROW_VAS = {a: ROW_BASE_VA + (a - 3244) * ROW_BYTES for a in ALIASES}
 RECIPE_LABELS = [
-    "Off (Restore)",
+    "Off",
     "Leica Chrome",
     "Kodak Portra",
     "CineStill 800T",

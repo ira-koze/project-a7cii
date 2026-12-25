@@ -160,4 +160,36 @@ typedef peer_offbmp_render_fn_t vitals_render_fn_t;
 #define PEER_FIZ_VERSION        1u
 typedef peer_offbmp_render_fn_t fiz_render_fn_t;
 
+/* -------------------------------------------------------------------------
+ * 10. Ultra HDR ISO 21496-1 Gain Map Peer Contract (ultra_hdr -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_UHDR_LEAF_VA       0x05A12048UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0175, grp=370) */
+#define PEER_UHDR_MAGIC         0x52444855u  /* 'UHDR' */
+#define PEER_UHDR_VERSION       1u
+typedef peer_offbmp_render_fn_t uhdr_render_fn_t;
+
+/* -------------------------------------------------------------------------
+ * 11. Handheld IBIS Stability Assist Peer Contract (ibis_assist -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_IBIS_LEAF_VA       0x05AB8B50UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x02A6, grp=666) */
+#define PEER_IBIS_MAGIC         0x53494249u  /* 'IBIS' */
+#define PEER_IBIS_VERSION       1u
+typedef peer_offbmp_render_fn_t ibis_render_fn_t;
+
+/* -------------------------------------------------------------------------
+ * 12. Menu Icons & Daily UX Craft Peer Contract (menu_icons_ux -> xpan_stills)
+ * ------------------------------------------------------------------------- */
+#define PEER_UXER_LEAF_VA       0x05A98018UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0171, grp=366) */
+#define PEER_UXER_MAGIC         0x52455855u  /* 'UXER' */
+#define PEER_UXER_VERSION       1u
+typedef peer_offbmp_render_fn_t uxer_render_fn_t;
+
+/* -------------------------------------------------------------------------
+ * 13. Opt-In Camera Arcade Peer Contract (arcade_optin -> xpan_stills, --arcade)
+ * ------------------------------------------------------------------------- */
+#define PEER_ARCADE_LEAF_VA     0x05A980D8UL /* Verified Ver. 2.01 en9==0 dead donor leaf (didx=0x0172, grp=367) */
+#define PEER_ARCADE_MAGIC       0x44435241u  /* 'ARCD' */
+#define PEER_ARCADE_VERSION     1u
+typedef peer_offbmp_render_fn_t arcade_render_fn_t;
+
 #endif /* WAVE24_FRONTIER_PEER_H */

@@ -38,6 +38,20 @@ typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef int   (*osal_valloc_t)(u32 qid, void **out_msg, u32 size, u32 wait);
+typedef void  (*osal_set_src_t)(void *msg, u32 src_id);
+typedef int   (*osal_snd_sync_t)(u32 qid, void *msg);
+typedef int   (*osal_free_t)(u32 qid, void *msg);
+typedef int   (*fsys_getdrv_t)(const char *dev);
+typedef int   (*fsys_getfree_t)(char drv, u32 out_info[14]);
+typedef int   (*fsys_mkdir_t)(const char *path);
+typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
+typedef int   (*fsys_close_t)(void *hdl);
+
+#define VITALS_UPM_QID           0x8092026Fu
+#define VITALS_UPM_SRC_ID        0x00DC0000u
+#define VITALS_UPM_MSG_SIZE      0x150u
 
 struct vitals_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
@@ -251,6 +265,38 @@ static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
     return 1;
 }
 
+/* Verified Ver. 2.01 appFw.so .rela.plt GOT slots for unloaded-GOT safety */
+#define APPFW_DLSYM_GOT         0x05BC1C10UL
+#define APPFW_OSAL_VALLOC_GOT   0x05BC2838UL
+#define APPFW_OSAL_SET_SRC_GOT  0x05BC1308UL
+#define APPFW_OSAL_SND_SYNC_GOT 0x05BC2628UL
+#define APPFW_OSAL_FREE_GOT     0x05BC29B0UL
+#define APPFW_FSYS_GETDRV_GOT   0x05BC1338UL
+#define APPFW_FSYS_GETFREE_GOT  0x05BC1FD0UL
+#define APPFW_FSYS_MKDIR_GOT    0x05BC1848UL
+#define APPFW_FSYS_OPEN_GOT     0x05BC1A00UL
+#define APPFW_FSYS_WRITE_GOT    0x05BC1598UL
+#define APPFW_FSYS_CLOSE_GOT    0x05BC2518UL
+
+static int plt_ready(u64 plt_off, u64 got_off, const u32 *exp) {
+    if (!prologue_ok(H.base, plt_off, exp, 4u)) return 0;
+    return (*(const volatile u64 *)(H.base + got_off) >= 0x10000ULL) ? 1 : 0;
+}
+
+/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 Fsys_GetDriveLetter@0x0321b0:
+ * Queries ONLY /dev/mmca and /dev/mmcb (returns 0 if unmounted — NEVER falls back to 'A'!). */
+static int resolve_sd_drive_letter(void) {
+    if (!plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) return 0;
+    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
+    fsys_getdrv_t fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
+    for (u32 i = 0u; i < 2u; i++) {
+        int drv = fn_gd(devs[i]);
+        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+        if (drv >= 'A' && drv <= 'Z') return drv;
+    }
+    return 0;
+}
+
 static u32 read_sysmode(void) {
     if (!prologue_ok(H.base, APPFW_SYSTEM_MODE, G_SYSMODE, 5u)) return 0u;
     return *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
@@ -283,8 +329,8 @@ static void request_appfw_redraw(void) {
     if (got_val != dsb_va) return;
     volatile u32 *dsb = (volatile u32 *)dsb_va;
     u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
-    while (cur > 0u && cur <= 3u) {
-        if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    while (cur > 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             d->wakeup_calls++;
             return;
         }
@@ -302,7 +348,65 @@ static int read_sysfs_i32_file(const char *path, i32 *out_val) {
     return vitals_parse_sysfs_i32(buf, (u32)r, out_val);
 }
 
-/* Read verified Ver. 2.01 live hardware telemetry (sysfs thermal/power + appFw thermistors/batt/IMU + SYS_statfs) */
+static inline u16 cv_rd16_le(const u8 *p) {
+    return (u16)((u16)p[0] | ((u16)p[1] << 8u));
+}
+
+/* Wave 33.2 Round 3B: Verified Ver. 2.01 kernel upm.ko synchronous OSAL sensor query (qid=0x8092026F).
+ * Instant in-RAM kernel lookup (verified in kmod/upm.ko k_upm_apicb_senser -> AdjustCodeRes):
+ *   - Request : msg[0]=1, msg[1]=1, msg[0x26]=sub, msg[0x28]=arg, src=0x00DC0000
+ *   - Reply   : valid iff rc == 0 && msg[0] == 8 && msg[1] == 1; payload at msg[0x1C..0x2B]
+ *   - ALWAYS calls osal_free_msg(qid, msg) on every exit path (0 OSAL msg leaks!). */
+__attribute__((noinline))
+static int upm_query(u8 sub, u8 arg, u8 out16[16]) {
+    if (H.base < 0x10000ULL) return 0;
+    if (!plt_ready(APPFW_OSAL_VALLOC,   APPFW_OSAL_VALLOC_GOT,   G_OSAL_VALLOC)   ||
+        !plt_ready(APPFW_OSAL_SET_SRC,  APPFW_OSAL_SET_SRC_GOT,  G_OSAL_SET_SRC)  ||
+        !plt_ready(APPFW_OSAL_SND_SYNC, APPFW_OSAL_SND_SYNC_GOT, G_OSAL_SND_SYNC) ||
+        !plt_ready(APPFW_OSAL_FREE,     APPFW_OSAL_FREE_GOT,     G_OSAL_FREE)) {
+        return 0;
+    }
+    void *msg = 0;
+    if (APPFW_FN(osal_valloc_t, APPFW_OSAL_VALLOC)(VITALS_UPM_QID, &msg, VITALS_UPM_MSG_SIZE, 1u) != 0 || !msg) {
+        return 0;
+    }
+    u8 *b = (u8 *)msg;
+    for (u32 i = 0u; i < 0x40u; i++) b[i] = 0u;
+    APPFW_FN(osal_set_src_t, APPFW_OSAL_SET_SRC)(msg, VITALS_UPM_SRC_ID);
+    b[0x00u] = 1u;
+    b[0x01u] = 1u;
+    b[0x26u] = sub;
+    b[0x28u] = arg;
+
+    int rc = APPFW_FN(osal_snd_sync_t, APPFW_OSAL_SND_SYNC)(VITALS_UPM_QID, msg);
+    int ok = (rc == 0 && b[0x00u] == 8u && b[0x01u] == 1u) ? 1 : 0;
+    if (ok && out16) {
+        for (u32 i = 0u; i < 16u; i++) out16[i] = b[0x1Cu + i];
+    }
+    (void)APPFW_FN(osal_free_t, APPFW_OSAL_FREE)(VITALS_UPM_QID, msg);
+    return ok;
+}
+
+static void read_fast_imu_rec(vitals_sample_t *out) {
+    u32 rec_st = read_rec_status();
+    out->rec_active = (rec_st == 2u) ? 1u : 0u;
+    if (H.base >= 0x10000ULL) {
+        if (prologue_ok(H.base, APPFW_GETTER_ROLL, G_ROLL, 5u)) {
+            i32 rv = *(const volatile i32 *)(H.base + APPFW_ROLL_OFF);
+            if (rv >= -1800 && rv <= 1800) out->roll_deg10 = rv;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_PITCH, G_PITCH, 5u)) {
+            i32 pv = *(const volatile i32 *)(H.base + APPFW_PITCH_OFF);
+            if (pv >= -1800 && pv <= 1800) out->pitch_deg10 = pv;
+        }
+    }
+}
+
+/* Read verified Ver. 2.01 live hardware telemetry:
+ *   1. Primary: kernel upm.ko OSAL IPC (Imager/Board/Box/Batt temp, InfoLITHIUM V/%/min)
+ *               + libInfraFsys.so PrFILE2 Fsys_GetFreeSpace (real SD free MiB & rec minutes!)
+ *   2. Fast RAM: appFw.so IMU roll/pitch, thermal warning flags, movie bitrate, REC status
+ *   3. Fallback: appFw.so PRMs + Linux sysfs / SYS_statfs if UPM/Fsys unavailable */
 __attribute__((noinline))
 static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
     static const char tz_paths[4][40] = {
@@ -315,63 +419,86 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
     static const char ps_v1[] = "/sys/class/power_supply/BAT0/voltage_now";
     static const char ps_c0[] = "/sys/class/power_supply/battery/capacity";
     static const char ps_c1[] = "/sys/class/power_supply/BAT0/capacity";
-    static const char sd_paths[3][12] = {
+    static const char sd_paths[4][12] = {
         "/mnt/sd",
+        "/mnt/sd0",
         "/mnt/sd1",
         "/mnt/sd2",
     };
 
     u8 *zp = (u8 *)out;
     for (u32 i = 0u; i < (u32)sizeof(*out); i++) zp[i] = 0u;
-    out->valid     = 1u;
-    out->elapsed_s = elapsed_s;
-    out->seq       = seq;
-    out->sysfs_dc  = VITALS_TEMP_INVALID_DC;
-    out->temp_dc   = VITALS_TEMP_INVALID_DC;
+    out->valid        = 1u;
+    out->elapsed_s    = elapsed_s;
+    out->seq          = seq;
+    out->sysfs_dc     = VITALS_TEMP_INVALID_DC;
+    out->temp_dc      = VITALS_TEMP_INVALID_DC;
     out->eta_warn_min = VITALS_ETA_NONE;
 
-    /* 1. Linux kernel thermal_zone0..3/temp (0.1 C precision) */
-    i32 max_sysfs_dc = VITALS_TEMP_INVALID_DC;
-    for (u32 i = 0u; i < 4u; i++) {
-        i32 raw_t = 0;
-        if (read_sysfs_i32_file(tz_paths[i], &raw_t)) {
-            i32 dc = vitals_sysfs_temp_to_dc(raw_t);
-            if (dc != VITALS_TEMP_INVALID_DC && (max_sysfs_dc == VITALS_TEMP_INVALID_DC || dc > max_sysfs_dc)) {
-                max_sysfs_dc = dc;
+    read_fast_imu_rec(out);
+
+    i32 peak_upm_dc = VITALS_TEMP_INVALID_DC;
+    i32 cmos_c = 0, board_c = 0;
+    u32 sony_warn = 0u, batt_mv = 0u, batt_pct = 0u, batt_min_hw = 0u;
+    u32 mov_fmt = 0u, fps_code = 0u;
+
+    /* 1. Primary Ver. 2.01 kernel upm.ko live thermistors + InfoLITHIUM battery sensors */
+    {
+        u8 r[16];
+        /* Imager (dev_id=2), Main Board (17/16/12/13), Set Temp (0) via sub=0x25 upm_senser_heat_info */
+        static const u8 heat_devs[6] = { 2u, 17u, 16u, 12u, 13u, 0u };
+        for (u32 i = 0u; i < 6u; i++) {
+            if (upm_query(0x25u, heat_devs[i], r)) {
+                i32 dc = vitals_upm_temp_to_dc(cv_rd16_le(r + 2u));
+                if (dc != VITALS_TEMP_INVALID_DC) {
+                    if (heat_devs[i] == 2u && cmos_c == 0) cmos_c = (dc + 5) / 10;
+                    else if (heat_devs[i] != 2u && board_c == 0) board_c = (dc + 5) / 10;
+                    if (peak_upm_dc == VITALS_TEMP_INVALID_DC || dc > peak_upm_dc) peak_upm_dc = dc;
+                }
+            }
+        }
+        /* Box temperature (sub=0x1C) & Battery temperature (sub=0x01) */
+        if (upm_query(0x1Cu, 0u, r)) {
+            i32 bdc = vitals_upm_temp_to_dc(cv_rd16_le(r));
+            if (bdc != VITALS_TEMP_INVALID_DC) {
+                if (board_c == 0) board_c = (bdc + 5) / 10;
+                if (peak_upm_dc == VITALS_TEMP_INVALID_DC || bdc > peak_upm_dc) peak_upm_dc = bdc;
+            }
+        }
+        if (peak_upm_dc == VITALS_TEMP_INVALID_DC && upm_query(0x01u, 0u, r)) {
+            i32 bt = (i32)(cv_i8)r[0];
+            if (bt > 0 && bt <= 95) peak_upm_dc = bt * 10;
+        }
+        /* InfoLITHIUM battery voltage (sub=0x04), percentage (sub=0x19), remaining min (sub=0x18) */
+        for (u8 slot = 0u; slot <= 1u && batt_mv == 0u; slot++) {
+            if (upm_query(0x04u, slot, r)) batt_mv = vitals_upm_volt_to_mv(cv_rd16_le(r));
+        }
+        for (u8 slot = 0u; slot <= 1u && batt_pct == 0u; slot++) {
+            if (upm_query(0x19u, slot, r) && r[0] <= 100u && r[0] > 0u) batt_pct = (u32)r[0];
+        }
+        for (u8 slot = 0u; slot <= 1u && batt_min_hw == 0u; slot++) {
+            if (upm_query(0x18u, slot, r)) {
+                u32 m = (u32)cv_rd16_le(r);
+                if (m >= 1u && m <= 999u) batt_min_hw = m;
             }
         }
     }
-    out->sysfs_dc = max_sysfs_dc;
 
-    /* 2. Verified Ver. 2.01 appFw.so CMOS/Board thermistors, battery mV, IMU pitch/roll, movie format */
-    i32 cmos_c = 0, board_c = 0;
-    u32 sony_warn = 0u, batt_mv = 0u, batt_pct = 0u;
-    u32 mov_fmt = 0u, fps_code = 0u;
-    u32 rec_st = read_rec_status();
-    out->rec_active = (rec_st == 2u) ? 1u : 0u;
-
+    /* 2. Verified Ver. 2.01 appFw.so thermal warn flags, movie format & PRM fallbacks */
     if (H.base >= 0x10000ULL) {
         if (prologue_ok(H.base, APPFW_GETTER_IMAGER_TEMP, G_IMAGER_TEMP, 5u)) {
             i32 tc = *(const volatile i32 *)(H.base + APPFW_IMAGER_TEMP_OFF);
-            if (tc > 0 && tc <= 120) cmos_c = tc;
+            if (cmos_c == 0 && tc > 0 && tc <= 120) cmos_c = tc;
             sony_warn = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BOX_OFF) |
                         *(const volatile u32 *)(H.base + APPFW_TEMP_WARN_MAIN_OFF);
         }
-        if (prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
+        if (board_c == 0 && prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
             i32 bc = *(const volatile i32 *)(H.base + APPFW_BOARD_TEMP_OFF);
             if (bc > 0 && bc <= 120) board_c = bc;
         }
-        if (prologue_ok(H.base, APPFW_GETTER_BATT_VOLT, G_BATT_VOLT, 5u)) {
+        if (batt_mv == 0u && prologue_ok(H.base, APPFW_GETTER_BATT_VOLT, G_BATT_VOLT, 5u)) {
             u32 mv = *(const volatile u32 *)(H.base + APPFW_BATT_VOLT_OFF);
             if (mv >= 3000u && mv <= 25000u) batt_mv = mv;
-        }
-        if (prologue_ok(H.base, APPFW_GETTER_ROLL, G_ROLL, 5u)) {
-            i32 rv = *(const volatile i32 *)(H.base + APPFW_ROLL_OFF);
-            if (rv >= -1800 && rv <= 1800) out->roll_deg10 = rv;
-        }
-        if (prologue_ok(H.base, APPFW_GETTER_PITCH, G_PITCH, 5u)) {
-            i32 pv = *(const volatile i32 *)(H.base + APPFW_PITCH_OFF);
-            if (pv >= -1800 && pv <= 1800) out->pitch_deg10 = pv;
         }
         if (prologue_ok(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT, 5u)) {
             mov_fmt = *(const volatile u32 *)(H.base + APPFW_MOV_FMT_OFF);
@@ -384,7 +511,19 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
         }
     }
 
-    /* 3. Sysfs power_supply fallback / capacity refinement */
+    /* 3. Linux sysfs fallback ONLY if UPM did not return temp/battery */
+    i32 max_sysfs_dc = peak_upm_dc;
+    if (max_sysfs_dc == VITALS_TEMP_INVALID_DC) {
+        for (u32 i = 0u; i < 4u; i++) {
+            i32 raw_t = 0;
+            if (read_sysfs_i32_file(tz_paths[i], &raw_t)) {
+                i32 dc = vitals_sysfs_temp_to_dc(raw_t);
+                if (dc != VITALS_TEMP_INVALID_DC && (max_sysfs_dc == VITALS_TEMP_INVALID_DC || dc > max_sysfs_dc)) {
+                    max_sysfs_dc = dc;
+                }
+            }
+        }
+    }
     if (batt_mv == 0u) {
         i32 uv = 0;
         if (read_sysfs_i32_file(ps_v0, &uv) || read_sysfs_i32_file(ps_v1, &uv)) {
@@ -392,7 +531,7 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
             else if (uv >= 3000 && uv <= 25000) batt_mv = (u32)uv;
         }
     }
-    {
+    if (batt_pct == 0u) {
         i32 cap = 0;
         if (read_sysfs_i32_file(ps_c0, &cap) || read_sysfs_i32_file(ps_c1, &cap)) {
             if (cap >= 0 && cap <= 100) batt_pct = (u32)cap;
@@ -402,27 +541,50 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
         batt_pct = vitals_batt_mv_to_pct(batt_mv);
     }
 
+    out->sysfs_dc       = max_sysfs_dc;
     out->cmos_c         = cmos_c;
     out->board_c        = board_c;
     out->sony_temp_warn = sony_warn;
     out->temp_dc        = vitals_fuse_temp_dc(max_sysfs_dc, cmos_c, board_c);
     out->batt_mv        = batt_mv;
     out->batt_pct       = batt_pct;
-    out->batt_est_min   = vitals_calc_batt_est_min(batt_mv, batt_pct, out->rec_active);
+    out->batt_est_min   = batt_min_hw ? batt_min_hw : vitals_calc_batt_est_min(batt_mv, batt_pct, out->rec_active);
     out->bitrate_mbps   = vitals_resolve_bitrate_mbps(mov_fmt, fps_code);
 
-    /* 4. Direct AArch64 SYS_statfs (NR=43) on /mnt/sd (fallback /mnt/sd1, /mnt/sd2)
-     * Verified AArch64 struct statfs ABI: sz=120 B, f_bsize @ +8, f_bavail @ +32 */
+    /* 4. Primary Ver. 2.01 SD free space via libInfraFsys.so PrFILE2 (Fsys_GetDriveLetter + Fsys_GetFreeSpace).
+     *    Exact Ver. 2.01 libInfraFsys.so@0x034f64..0x034f88 struct layout (0x34 B):
+     *      info[3] (+0x0C) = free clusters, info[4] (+0x10) = extra free clusters when info[5] (+0x14) > 1,
+     *      info[6] (+0x18) = sectors/cluster, info[7] (+0x1C) = bytes/sector!
+     *    Strict 0-NAND: queries ONLY /dev/mmca and /dev/mmcb (0 fallback to 'A'!). */
     u64 free_bytes = 0ULL;
-    for (u32 i = 0u; i < 3u; i++) {
-        u64 sfs[16]; /* 128 B >= 120 B */
-        for (u32 k = 0u; k < 16u; k++) sfs[k] = 0ULL;
-        if (sc2(43 /* SYS_statfs */, (long)sd_paths[i], (long)sfs) == 0L) {
-            u64 bsize  = sfs[1]; /* +8 */
-            u64 bavail = sfs[4]; /* +32 */
-            if (bsize >= 512ULL && bsize <= 1048576ULL && bavail > 0ULL) {
-                free_bytes = bsize * bavail;
-                break;
+    int fsys_live = 0;
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV,  APPFW_FSYS_GETDRV_GOT,  G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_GETFREE, APPFW_FSYS_GETFREE_GOT, G_FSYS_GETFREE)) {
+        fsys_live = 1;
+        int drv = resolve_sd_drive_letter();
+        if (drv != 0) {
+            u32 info[14];
+            for (u32 k = 0u; k < 14u; k++) info[k] = 0u;
+            if (APPFW_FN(fsys_getfree_t, APPFW_FSYS_GETFREE)((char)drv, info) == 0 &&
+                info[6] > 0u && info[7] > 0u) {
+                u64 cl_bytes = (u64)info[6] * (u64)info[7];
+                u64 free_cl  = (u64)info[3] + ((info[5] > 1u) ? (u64)info[4] : 0ULL);
+                free_bytes   = free_cl * cl_bytes;
+            }
+        }
+    }
+    if (!fsys_live && free_bytes == 0ULL) {
+        for (u32 i = 0u; i < 4u; i++) {
+            u64 sfs[16];
+            for (u32 k = 0u; k < 16u; k++) sfs[k] = 0ULL;
+            if (sc2(43 /* SYS_statfs */, (long)sd_paths[i], (long)sfs) == 0L) {
+                u64 bsize  = sfs[1];
+                u64 bavail = sfs[4];
+                if (bsize >= 512ULL && bsize <= 1048576ULL && bavail > 0ULL) {
+                    free_bytes = bsize * bavail;
+                    break;
+                }
             }
         }
     }
@@ -463,8 +625,9 @@ static void vitals_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms)
 static int vitals_dmyl_acquire_hw(void) { return scope_dmm_yield_acquire(H.base); }
 static void vitals_dmyl_release_hw(void) { scope_dmm_yield_release(H.base); }
 
-/* Isolated Black-Box SD Logger: /mnt/sd/PRIVATE/CINEMALAB/THERMAL_LOG.CSV & VITALS_REPORT.JSON
- * ZERO touches to /mnt/sd/PRIVATE/M4ROOT or DATABASE.BIN, ZERO serial numbers, ZERO PII! */
+/* Isolated Black-Box SD Logger: A:/PRIVATE/CINEMALAB/THERMAL_LOG.CSV & VITALS_REPORT.JSON
+ * Primary via Ver. 2.01 libInfraFsys.so PrFILE2 (fallback POSIX VFS).
+ * ZERO touches to M4ROOT or DATABASE.BIN, ZERO serial numbers, ZERO PII! */
 __attribute__((noinline))
 static int posix_append_blackbox(volatile struct vitals_data *d, vitals_scratch_t *sc,
                                  const vitals_sample_t *smp) {
@@ -474,15 +637,86 @@ static int posix_append_blackbox(volatile struct vitals_data *d, vitals_scratch_
     static const char p_json[] = "/mnt/sd/PRIVATE/CINEMALAB/VITALS_REPORT.JSON";
     static const char csv_hdr[] = VITALS_CSV_HEADER;
 
+    u32 rlen = vitals_format_csv_row(sc->row_buf, sizeof(sc->row_buf), smp);
+    if (rlen == 0u) return 0;
+
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
+        plt_ready(APPFW_FSYS_OPEN,   APPFW_FSYS_OPEN_GOT,   G_FSYS_OPEN)   &&
+        plt_ready(APPFW_FSYS_WRITE,  APPFW_FSYS_WRITE_GOT,  G_FSYS_WRITE)  &&
+        plt_ready(APPFW_FSYS_CLOSE,  APPFW_FSYS_CLOSE_GOT,  G_FSYS_CLOSE)) {
+        int drv = resolve_sd_drive_letter();
+        if (drv == 0) {
+            d->io_errors++;
+            return 0; /* No removable SD mounted -> fail closed (0 NAND!) */
+        }
+
+        char fpriv[20], flab[32], fcsv[56], fjson[56];
+        u32 p = 0u;
+        fpriv[p++] = (char)drv; p = cv_append_str(fpriv, p, sizeof(fpriv), ":/PRIVATE");
+        p = 0u; flab[p++] = (char)drv;  p = cv_append_str(flab,  p, sizeof(flab),  ":/PRIVATE/CINEMALAB");
+        p = 0u; fcsv[p++] = (char)drv;  p = cv_append_str(fcsv,  p, sizeof(fcsv),  ":/PRIVATE/CINEMALAB/THERMAL_LOG.CSV");
+        p = 0u; fjson[p++] = (char)drv; p = cv_append_str(fjson, p, sizeof(fjson), ":/PRIVATE/CINEMALAB/VITALS_REPORT.JSON");
+
+        fsys_mkdir_t fn_mk = APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR);
+        fsys_open_t  fn_op = APPFW_FN(fsys_open_t,  APPFW_FSYS_OPEN);
+        fsys_write_t fn_wr = APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE);
+        fsys_close_t fn_cl = APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE);
+        (void)fn_mk(fpriv);
+        (void)fn_mk(flab);
+
+        int need_hdr = 0;
+        if (d->csv_header_done == 0u) {
+            void *rhdl = 0;
+            if (fn_op(fcsv, &rhdl, 0x01u /* READ probe */) == 0 && rhdl != 0) {
+                (void)fn_cl(rhdl);
+                d->csv_header_done = 1u;
+            } else {
+                need_hdr = 1;
+            }
+        }
+        void *chdl = 0;
+        if (fn_op(fcsv, &chdl, 0x16u /* W|CREAT|APPEND */) == 0 && chdl != 0) {
+            int ok = 1;
+            if (need_hdr) {
+                u32 hlen = (u32)(sizeof(csv_hdr) - 1u);
+                if (fn_wr(chdl, csv_hdr, (int)hlen) != (int)hlen) ok = 0;
+                else d->csv_header_done = 1u;
+            }
+            if (ok && fn_wr(chdl, sc->row_buf, (int)rlen) != (int)rlen) ok = 0;
+            (void)fn_cl(chdl);
+            if (ok) {
+                d->csv_rows++;
+                sc->session.csv_rows_written++;
+                u32 jlen = vitals_format_report_json(sc->json_buf, sizeof(sc->json_buf), &sc->session, smp);
+                if (jlen > 0u) {
+                    void *jhdl = 0;
+                    if (fn_op(fjson, &jhdl, 0x0Eu /* W|CREAT|TRUNC */) == 0 && jhdl != 0) {
+                        if (fn_wr(jhdl, sc->json_buf, (int)jlen) == (int)jlen) {
+                            d->json_writes++;
+                            sc->session.json_writes++;
+                        } else {
+                            d->io_errors++;
+                        }
+                        (void)fn_cl(jhdl);
+                    }
+                }
+                return 1;
+            }
+        }
+        d->io_errors++;
+        return 0;
+    }
+
+    /* POSIX VFS fallback */
     (void)sc3(34 /* SYS_mkdirat */, -100, (long)d_priv, 0755);
     long mr = sc3(34, -100, (long)d_lab, 0755);
     if (mr < 0 && mr != -17 /* EEXIST */) {
         d->io_errors++;
         return 0;
     }
-
-    u32 rlen = vitals_format_csv_row(sc->row_buf, sizeof(sc->row_buf), smp);
-    if (rlen == 0u) return 0;
 
     /* O_WRONLY | O_CREAT | O_APPEND = 0x441 (1 | 0x40 | 0x400), mode 0644 */
     long fd = sc4(56 /* SYS_openat */, -100, (long)p_csv, 0x441, 0644);
@@ -540,6 +774,7 @@ static int spawn_vitals_worker(void) {
     static const char s_pcr[]   = "pthread_create";
     static const char s_pdet[]  = "pthread_detach";
     if (H.base < 0x10000ULL || H.e_worker == 0u) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0;
     dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
     pt_create_t p_cr = (pt_create_t)dl(0, s_pcr);
     if (!p_cr) return 0;
@@ -574,6 +809,7 @@ static u32 label_make(void) {
     static const char s_pm[]   __attribute__((aligned(8))) = "/proc/self/mem";
     volatile struct vitals_data *d = DATA();
     if (H.base < 0x10000ULL) return 2u;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 2u;
     u64 a  = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
     u64 lb = a - LIBOBJ_INST;
     if (!a || (lb & 0xFFFULL)) return 2u;
@@ -641,6 +877,13 @@ static u64  read_monotonic_sec(void)   { return vitals_host_monotonic_sec(); }
 static void sleep_ms(u32 ms)           { vitals_host_sleep_ms(ms); }
 static void request_appfw_redraw(void) { vitals_host_request_redraw(); DATA()->wakeup_calls++; }
 static void read_hw_telemetry(vitals_sample_t *o, u32 es, u32 sq) { vitals_host_read_telemetry(o, es, sq); }
+static void read_fast_imu_rec(vitals_sample_t *o) {
+    vitals_sample_t tmp;
+    vitals_host_read_telemetry(&tmp, o->elapsed_s, o->seq);
+    o->roll_deg10  = tmp.roll_deg10;
+    o->pitch_deg10 = tmp.pitch_deg10;
+    o->rec_active  = tmp.rec_active;
+}
 static int  spawn_vitals_worker(void)  { return vitals_host_spawn_worker(); }
 static u32  label_make(void)           { return vitals_host_label_make(); }
 static int  vitals_dmyl_acquire_hw(void) { return scope_dmm_yield_acquire(0ULL); }
@@ -699,10 +942,10 @@ static void ensure_labels(void) {
 }
 
 static void ensure_worker_started(volatile struct vitals_data *d) {
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u) return;
     u32 exp = VITALS_WORKER_STOPPED;
     if (__atomic_compare_exchange_n(&d->worker_state, &exp, VITALS_WORKER_STARTING, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                                    __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
         if (spawn_vitals_worker()) {
             d->worker_spawns++;
         } else {
@@ -755,8 +998,19 @@ static int vitals_worker_step(vitals_scratch_t *sc, u64 t0_sec, u32 *io_seq) {
     u32 elapsed_s = (now_s >= t0_sec) ? (u32)(now_s - t0_sec) : 0u;
     u32 seq = ++(*io_seq);
 
+    /* Wave 33.2 Thermal Shield Freeze Fix:
+     * Rate-limit slow kernel UPM + Fsys_GetFreeSpace queries to strictly 1 Hz (when elapsed_s changes
+     * or on first sample!); on intermediate 50 ms 2-Axis Level ticks, refresh ONLY lock-free IMU roll/pitch! */
     vitals_sample_t smp;
-    read_hw_telemetry(&smp, elapsed_s, seq);
+    if (sc->latest.valid != 0u && elapsed_s == sc->latest.elapsed_s) {
+        const u8 *sp = (const u8 *)&sc->latest;
+        u8 *dp = (u8 *)&smp;
+        for (u32 i = 0u; i < (u32)sizeof(vitals_sample_t); i++) dp[i] = sp[i];
+        smp.seq = seq;
+        read_fast_imu_rec(&smp);
+    } else {
+        read_hw_telemetry(&smp, elapsed_s, seq);
+    }
 
     /* Thermal Shield hysteresis runs in Mode 4 (Thermal Shield 48C) and Mode 5 (Black Box Log) */
     u32 shield_en = (mode == (u32)VITALS_MODE_THERMAL_SHIELD || mode == (u32)VITALS_MODE_BLACKBOX) ? 1u : 0u;
@@ -789,6 +1043,20 @@ static int vitals_worker_step(vitals_scratch_t *sc, u64 t0_sec, u32 *io_seq) {
         }
     }
 
+    int changed = (sc->latest.valid == 0u ||
+                   smp.temp_dc      != sc->latest.temp_dc ||
+                   smp.trend_dir    != sc->latest.trend_dir ||
+                   smp.eta_warn_min != sc->latest.eta_warn_min ||
+                   smp.batt_mv      != sc->latest.batt_mv ||
+                   smp.batt_pct     != sc->latest.batt_pct ||
+                   smp.batt_est_min != sc->latest.batt_est_min ||
+                   smp.est_rec_min  != sc->latest.est_rec_min ||
+                   smp.bitrate_mbps != sc->latest.bitrate_mbps ||
+                   smp.shield_active!= sc->latest.shield_active ||
+                   smp.roll_deg10   != sc->latest.roll_deg10 ||
+                   smp.pitch_deg10  != sc->latest.pitch_deg10 ||
+                   d->drawn_seq     == 0u) ? 1 : 0;
+
     {
         const u8 *sp = (const u8 *)&smp;
         u8 *dp = (u8 *)&sc->latest;
@@ -797,7 +1065,7 @@ static int vitals_worker_step(vitals_scratch_t *sc, u64 t0_sec, u32 *io_seq) {
     d->samples_taken++;
     publish_live_snap(d, &smp);
 
-    if (in_liveview && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+    if (changed && in_liveview && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
         request_appfw_redraw();
     }
 
@@ -812,39 +1080,64 @@ __attribute__((used, noinline))
 void *vitals_worker_main(void *arg) {
     (void)arg;
     volatile struct vitals_data *d = DATA();
-    __atomic_store_n(&d->worker_state, VITALS_WORKER_RUNNING, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->worker_state, VITALS_WORKER_RUNNING, __ATOMIC_SEQ_CST);
 
-    vitals_scratch_t *sc = alloc_scratch_anon(d);
-    if (!sc) {
-        d->err = 8u;
+#ifndef HOST_TEST
+    /* Wave 33.2 Freeze Fix: Drop inherited Sony UI SCHED_FIFO RT priority to SCHED_OTHER immediately
+     * so background UPM/Fsys/Black-Box work NEVER starves camera UI or Thermal Shield IPC! */
+    {
+        struct { int sched_priority; } sp;
+        sp.sched_priority = 0;
+        (void)sc3(119 /* SYS_sched_setscheduler */, 0, 0 /* SCHED_OTHER */, (long)&sp);
+    }
+#endif
+
+    for (;;) {
+        vitals_scratch_t *sc = alloc_scratch_anon(d);
+        if (!sc) {
+            d->err = 8u;
+            vitals_dmyl_set_thermal(d, 0u);
+            d->worker_exits++;
+            __atomic_store_n(&d->worker_state, VITALS_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+            return (void *)0;
+        }
+
+        vitals_session_reset(&sc->session);
+        d->csv_header_done    = 0u;
+        d->last_log_elapsed_s = 0u;
+        __atomic_store_n(&d->scratch_ptr, (u64)sc, __ATOMIC_RELEASE);
+
+        u64 t0_sec = read_monotonic_sec();
+        u32 seq = 0u;
+        while (vitals_worker_step(sc, t0_sec, &seq)) {
+            /* runs until mode == OFF or shutdown == 1 */
+        }
+
+        /* Clean teardown: disarm DMYL thermal yield, revoke ready_seq, unmap scratch -> mmap_live == 0! */
+        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->scratch_ptr, 0ULL, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->shield_active, 0u, __ATOMIC_RELEASE);
+        d->live_snap.valid = 0u;
         vitals_dmyl_set_thermal(d, 0u);
-        d->worker_exits++;
-        __atomic_store_n(&d->worker_state, VITALS_WORKER_STOPPED, __ATOMIC_RELEASE);
-        return (void *)0;
+
+        free_scratch_anon(d, sc);
+        request_appfw_redraw();
+
+        /* Dekker exit check: publish STOPPED then re-check mode so rapid Off->On never orphans mode! */
+        __atomic_store_n(&d->worker_state, VITALS_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+        u32 m_chk = __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
+            m_chk != (u32)VITALS_MODE_OFF && m_chk < (u32)VITALS_MODE_COUNT) {
+            u32 exp = VITALS_WORKER_STOPPED;
+            if (__atomic_compare_exchange_n(&d->worker_state, &exp, VITALS_WORKER_RUNNING, 0,
+                                            __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
+                continue;
+            }
+        }
+        break;
     }
 
-    vitals_session_reset(&sc->session);
-    d->csv_header_done    = 0u;
-    d->last_log_elapsed_s = 0u;
-    __atomic_store_n(&d->scratch_ptr, (u64)sc, __ATOMIC_RELEASE);
-
-    u64 t0_sec = read_monotonic_sec();
-    u32 seq = 0u;
-    while (vitals_worker_step(sc, t0_sec, &seq)) {
-        /* runs until mode == OFF or shutdown == 1 */
-    }
-
-    /* Clean teardown: disarm DMYL thermal yield, revoke ready_seq, unmap scratch -> mmap_live == 0! */
-    __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&d->scratch_ptr, 0ULL, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&d->shield_active, 0u, __ATOMIC_RELEASE);
-    d->live_snap.valid = 0u;
-    vitals_dmyl_set_thermal(d, 0u);
-
-    free_scratch_anon(d, sc);
-    request_appfw_redraw();
     d->worker_exits++;
-    __atomic_store_n(&d->worker_state, VITALS_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
 }
 
@@ -969,7 +1262,7 @@ u32 vitals_commit(u32 alias) {
     if (idx >= VITALS_NROWS) return 0u;
 
     d->last = idx;
-    __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
 
     /* Post mode-switch confirmation BEFORE spawning worker so async thermal alerts always layer cleanly after it */
     vitals_emit_toast(toast_msgs[idx], UX_PRIO_ACTION, (u32)toast_acc[idx], VITALS_TOAST_STD_MS);
@@ -985,6 +1278,7 @@ u32 vitals_commit(u32 alias) {
             vitals_dmyl_set_thermal(d, 0u);
         }
         ensure_worker_started(d);
+        request_appfw_redraw();
     }
 
     return 1u;

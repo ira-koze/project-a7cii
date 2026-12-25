@@ -12,7 +12,7 @@
  *   6. Mechanical limit stall guard + mode-switch abort + Level 38 clean worker shutdown
  *   7. 1:1 Focus Magnifier Punch-In (FF 4.0x, S35 2.7x, volatile RAM MID 0x215 unlock, Movie REC gate!)
  *   8. 1-press Custom Key workflow (Tap A->B->Rack, press-to-cancel, med-hold Punch-In, long-hold Clear, screen isolation)
- *   9. Menu leaf callbacks (all 11 rows, lock-free 0-IPC focus_get) + #289 Toast Mailbox ABI verification
+ *   9. Menu leaf callbacks (all 15 rows, Row 0 neutral Off (Standby), lock-free 0-IPC focus_get) + #289 Toast Mailbox ABI verification
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -350,10 +350,10 @@ static void run_pull_case(const char *name, u32 a, u32 b, u32 speed_idx,
     g_lens_jitter_amp = jitter;
     g_lens_pos = a;
 
-    focus_commit(FOCUS_ALIASES[4u + speed_idx]); /* select speed */
-    focus_commit(FOCUS_ALIASES[0u]); /* Set A */
+    focus_commit(FOCUS_ALIASES[5u + speed_idx]); /* select speed */
+    focus_commit(FOCUS_ALIASES[1u]); /* Set A */
     g_lens_pos = b;
-    focus_commit(FOCUS_ALIASES[1u]); /* Set B */
+    focus_commit(FOCUS_ALIASES[2u]); /* Set B */
     g_lens_pos = a;
 
     u32 dist = fr_abs_u32_diff(a, b);
@@ -362,7 +362,7 @@ static void run_pull_case(const char *name, u32 a, u32 b, u32 speed_idx,
     if (tol > FR_MAX_SETTLE_TOL) tol = FR_MAX_SETTLE_TOL;
 
     u64 t0 = g_now_ms;
-    focus_commit(FOCUS_ALIASES[2u]); /* Rack A -> B */
+    focus_commit(FOCUS_ALIASES[3u]); /* Rack A -> B */
     u64 dt = g_now_ms - t0;
 
     u32 rem = fr_abs_u32_diff(g_lens_pos, b);
@@ -376,7 +376,7 @@ static void run_pull_case(const char *name, u32 a, u32 b, u32 speed_idx,
     CHK(strcmp((const char *)g_host_data.toast_text, "RACK A->B DONE") == 0, "done toast published");
 
     /* Now reverse B -> A! */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     u32 rem_rev = fr_abs_u32_diff(g_lens_pos, a);
     snprintf(msg, sizeof(msg), "%s [REV]: converged rem=%u <= tol=%u (err=%u)",
              name, rem_rev, tol, g_host_data.err);
@@ -412,12 +412,12 @@ static void test_3_native_and_fallback(void) {
     reset_sim();
     g_lens_supports_4175 = 1;
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[8u]); /* Speed Snap AF */
-    focus_commit(FOCUS_ALIASES[0u]); /* Set A */
+    focus_commit(FOCUS_ALIASES[9u]); /* Speed Snap AF */
+    focus_commit(FOCUS_ALIASES[1u]); /* Set A */
     g_lens_pos = 9000u;
-    focus_commit(FOCUS_ALIASES[1u]); /* Set B */
+    focus_commit(FOCUS_ALIASES[2u]); /* Set B */
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[2u]); /* Rack A->B */
+    focus_commit(FOCUS_ALIASES[3u]); /* Rack A->B */
     CHK(g_host_data.err == FR_ERR_OK && g_lens_pos == 9000u, "Native PID 0x4175 nailed 9000");
     CHK(g_host_data.ipc_4175_calls >= 1u && g_host_data.native_fallbacks == 0u, "Used native PID 0x4175 without fallback");
     CHK(g_host_data.ipc_4020_calls == 0u, "0 MF steps needed on native lens");
@@ -427,12 +427,12 @@ static void test_3_native_and_fallback(void) {
     g_lens_supports_4175 = 0;
     g_lens_cps = 5u;
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[8u]); /* Speed Snap AF */
-    focus_commit(FOCUS_ALIASES[0u]); /* Set A */
+    focus_commit(FOCUS_ALIASES[9u]); /* Speed Snap AF */
+    focus_commit(FOCUS_ALIASES[1u]); /* Set A */
     g_lens_pos = 7000u;
-    focus_commit(FOCUS_ALIASES[1u]); /* Set B */
+    focus_commit(FOCUS_ALIASES[2u]); /* Set B */
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[2u]); /* Rack A->B */
+    focus_commit(FOCUS_ALIASES[3u]); /* Rack A->B */
     CHK(g_host_data.err == FR_ERR_OK && fr_abs_u32_diff(g_lens_pos, 7000u) <= 16u, "3rd-party fallback converged to 7000");
     CHK(g_host_data.native_fallbacks == 1u, "native_fallbacks == 1");
     CHK(g_host_data.ipc_4020_calls > 0u, "fallback drove universal PID 0x4020/0x40dd");
@@ -443,15 +443,15 @@ static void test_4_ring_touch_abort(void) {
     /* 4A: Opposite-direction human twist mid-pull */
     reset_sim();
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[5u]); /* Med 2.5s */
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[6u]); /* Med 2.5s */
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_inject_tick = 15;
     g_inject_kind = 1;
     g_inject_delta = -250; /* pulled opposite while moving +1! */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_RING_TOUCH, "opposite ring twist -> FR_ERR_RING_TOUCH");
     CHK(g_host_data.ring_aborts == 1u && g_motor_stopped_last == 1, "motor immediately stopped on ring touch");
     CHK(strcmp((const char *)g_host_data.toast_text, "RACK CANCELLED * RING") == 0, "ring abort toast");
@@ -460,15 +460,15 @@ static void test_4_ring_touch_abort(void) {
     reset_sim();
     g_lens_cps = 2u;
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[6u]); /* Slow 5.0s */
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[7u]); /* Slow 5.0s */
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_inject_tick = 20;
     g_inject_kind = 3;
     g_inject_delta = +1800; /* sudden human spin! */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_RING_TOUCH, "runaway same-dir spin -> FR_ERR_RING_TOUCH");
     CHK(g_motor_stopped_last == 1, "motor stopped on runaway spin");
 
@@ -476,15 +476,15 @@ static void test_4_ring_touch_abort(void) {
     reset_sim();
     g_lens_cps = 2u;
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[7u]); /* Ultra 8.0s */
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 1400u;
+    focus_commit(FOCUS_ALIASES[8u]); /* Ultra 8.0s */
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1400u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_inject_tick = 4; /* early ease-in coast tick */
     g_inject_kind = 2;
     g_inject_delta = -80;
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_RING_TOUCH, "coast-phase ring twist -> FR_ERR_RING_TOUCH");
 }
 
@@ -494,12 +494,12 @@ static void test_5_lens_swap_and_no_af_guard(void) {
     reset_sim();
     g_lens_id = 0x8032u;
     g_lens_pos = 500u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 2500u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 2500u;
+    focus_commit(FOCUS_ALIASES[2u]);
     CHK(g_host_data.has_a == 1u && g_host_data.has_b == 1u, "A & B set for lens 0x8032");
     g_lens_id = 0x8049u; /* swapped lens! */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_LENS_SWAP, "pre-rack lens swap rejected");
     CHK(g_host_data.has_a == 0u && g_host_data.has_b == 0u, "A & B invalidated on lens swap");
     CHK(g_host_data.spawns == 0u, "0 workers spawned after lens swap");
@@ -509,33 +509,33 @@ static void test_5_lens_swap_and_no_af_guard(void) {
     reset_sim();
     g_lens_id = 0x8032u;
     g_lens_pos = 500u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 4500u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 4500u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 500u;
     g_inject_tick = 10;
     g_inject_kind = 4; /* mid-rack lens_id change! */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_LENS_SWAP && g_host_data.swap_aborts == 1u, "mid-rack lens swap aborted");
     CHK(g_host_data.has_a == 0u && g_host_data.has_b == 0u && g_motor_stopped_last == 1, "mid-rack swap cleared A/B & stopped");
 
     /* 5C: Manual / non-AF lens guard */
     reset_sim();
     g_lens_414d_err = 1u;
-    focus_commit(FOCUS_ALIASES[0u]);
+    focus_commit(FOCUS_ALIASES[1u]);
     CHK(g_host_data.err == FR_ERR_NO_LENS && g_host_data.has_a == 0u, "manual lens blocked Set Point A");
     CHK(strcmp((const char *)g_host_data.toast_text, "NO AF LENS") == 0, "NO AF LENS toast");
 
     /* 5D: Mid-rack lens detach */
     reset_sim();
     g_lens_pos = 500u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 4500u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 4500u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 500u;
     g_inject_tick = 8;
     g_inject_kind = 5;
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_NO_LENS && g_motor_stopped_last == 1, "mid-rack detach aborted safely");
 }
 
@@ -544,38 +544,38 @@ static void test_6_stall_shutdown_mode_guards(void) {
     /* 6A: Frozen / mechanical end-stop stall guard */
     reset_sim();
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 5000u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_lens_frozen = 1;
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_STALL && g_host_data.stall_aborts == 1u, "frozen lens -> FR_ERR_STALL");
     CHK(g_motor_stopped_last == 1 && g_host_data.worker_state == WORKER_STOPPED, "stall stopped motor & exited");
 
     /* 6B: L38 shutdown mid-rack */
     reset_sim();
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 5000u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_inject_tick = 10;
     g_inject_kind = 6; /* L38 shutdown = 1 */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_SHUTDOWN && g_motor_stopped_last == 1, "L38 shutdown stopped motor cleanly");
     CHK(g_host_data.worker_state == WORKER_STOPPED && g_host_data.exits == 1u, "L38 worker exited cleanly");
 
     /* 6C: Playback mode switch mid-rack */
     reset_sim();
     g_lens_pos = 1000u;
-    focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 5000u;
     focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 5000u;
+    focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 1000u;
     g_inject_tick = 10;
     g_inject_kind = 7; /* sysmode = 4 */
-    focus_commit(FOCUS_ALIASES[2u]);
+    focus_commit(FOCUS_ALIASES[3u]);
     CHK(g_host_data.err == FR_ERR_BAD_MODE && g_motor_stopped_last == 1, "mode switch aborted cleanly");
 }
 
@@ -585,30 +585,30 @@ static void test_7_punch_in_and_rec_gate(void) {
     g_sysmode = 3u; g_rec_status = 0u; g_apsc = 0u; g_init_mag_ram = 0u;
 
     /* Movie Standby FF -> 4.0x punch-in */
-    focus_commit(FOCUS_ALIASES[3u]); /* 1:1 Punch-In */
+    focus_commit(FOCUS_ALIASES[4u]); /* 1:1 Focus Check */
     CHK(g_init_mag_ram == 1u && g_host_data.init_mag_saved == 1u && g_host_data.orig_init_mag == 0u,
         "Volatile MID 0x215 RAM unlocked & original saved");
     CHK(g_last_3019_mode == 2u && g_last_3019_sub == 0u && g_host_data.punch_active == 1u,
         "PID 0x3019 ON_MAG1 sent cleanly");
-    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0, "4.0x FF exit-hint toast");
+    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER EXIT") == 0, "4.0x FF exit-hint toast");
 
     /* Toggle OFF */
-    focus_commit(FOCUS_ALIASES[3u]);
+    focus_commit(FOCUS_ALIASES[4u]);
     CHK(g_last_3019_mode == 0u && g_last_3019_sub == 2u && g_host_data.punch_active == 0u,
         "PID 0x3019 OFF sent cleanly");
     CHK(strcmp((const char *)g_host_data.toast_text, "1:1 PUNCH-IN OFF") == 0, "Punch-In OFF toast");
 
     /* Movie Standby S35 -> 2.7x punch-in */
     g_apsc = 1u;
-    focus_commit(FOCUS_ALIASES[3u]);
+    focus_commit(FOCUS_ALIASES[4u]);
     CHK(g_last_3019_mode == 2u && g_host_data.punch_active == 1u, "S35 ON_MAG1");
-    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0, "2.7x S35 exit-hint toast");
-    focus_commit(FOCUS_ALIASES[3u]); /* exit */
+    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER EXIT") == 0, "2.7x S35 exit-hint toast");
+    focus_commit(FOCUS_ALIASES[4u]); /* exit */
 
     /* CRITICAL SPEC SECTION 2B: Movie REC active -> MUST REFUSE PID 0x3019! */
     u32 calls_before = g_host_data.ipc_3019_calls;
     g_rec_status = 2u; /* RECORDING! */
-    focus_commit(FOCUS_ALIASES[3u]);
+    focus_commit(FOCUS_ALIASES[4u]);
     CHK(g_host_data.ipc_3019_calls == calls_before, "ZERO PID 0x3019 sent during Movie REC!");
     CHK(g_host_data.rec_mag_blocked == 1u && g_host_data.err == FR_ERR_REC_MAG_GATED, "REC mag gate recorded");
     CHK(strcmp((const char *)g_host_data.toast_text, "REC MAG GATED OFF") == 0, "REC MAG GATED OFF toast");
@@ -677,11 +677,27 @@ static void test_8_custom_key_workflow(void) {
     CHK(g_host_data.spawns == spawns_before, "release after cancel did NOT start new rack");
     g_auto_run_worker = 1;
 
-    /* Medium Hold (900 ms) -> Toggle 1:1 Punch-In */
+    /* Medium Hold (900 ms) -> Toggle 1:1 Punch-In ON */
     send_ck_ev(FOCUS_EV_ON, &after);
     g_now_ms += 900u;
     send_ck_ev(FOCUS_EV_OFF, &after);
-    CHK(g_host_data.punch_active == 1u && g_last_3019_mode == 2u, "Med hold -> 1:1 Punch-In ON");
+    CHK(g_host_data.punch_active == 1u && g_last_3019_mode == 2u && g_mag_mode == 2u, "Med hold -> 1:1 Punch-In ON");
+
+    /* Single instant tap while 1:1 magnified -> IMMEDIATELY exits 1:1 on press, zero double-fire on release! */
+    g_sid = 0x343u;
+    u32 ipc3019_before = g_host_data.ipc_3019_calls;
+    u32 spawns_before_1to1 = g_host_data.spawns;
+    send_ck_ev(FOCUS_EV_ON, &after);
+    CHK(after == EV_NOOP_SENTINEL && g_mag_mode == 0u && g_host_data.punch_active == 0u,
+        "Instant 1-tap FOCUS_EV_ON exits 1:1 Punch-In immediately (no 0.6s hold!)");
+    CHK(g_last_3019_mode == 0u && g_last_3019_sub == 2u && g_host_data.ipc_3019_calls == ipc3019_before + 1u,
+        "Instant 1-tap exit issued single PID 0x3019 OFF");
+    CHK(strcmp((const char *)g_host_data.toast_text, "1:1 PUNCH-IN OFF") == 0, "Instant exit emits 1:1 PUNCH-IN OFF");
+    g_now_ms += 100u;
+    g_sid = 0u;
+    send_ck_ev(FOCUS_EV_OFF, &after);
+    CHK(g_host_data.ipc_3019_calls == ipc3019_before + 1u && g_host_data.spawns == spawns_before_1to1,
+        "Release after instant 1:1 exit does NOT double-fire or start rack!");
 
     /* Long Hold (2000 ms) -> Clear A & B */
     send_ck_ev(FOCUS_EV_ON, &after);
@@ -702,7 +718,7 @@ static void test_9_menu_and_toast_abi(void) {
     g_sysmode = 2u;
     CHK(focus_avail() == 0u, "focus_avail enabled in Stills");
 
-    /* Lock-free 0-IPC focus_get() speaking Sony raw_val (0..10) */
+    /* Lock-free 0-IPC focus_get() speaking Sony raw_val (0..14; default 0 = Off (Standby)) */
     u32 ipc_before = g_host_data.ipc_414d_calls + g_host_data.ipc_4175_calls +
                      g_host_data.ipc_4069_calls + g_host_data.ipc_4020_calls +
                      g_host_data.ipc_40dd_calls + g_host_data.ipc_3019_calls;
@@ -710,16 +726,16 @@ static void test_9_menu_and_toast_abi(void) {
     u32 ipc_after = g_host_data.ipc_414d_calls + g_host_data.ipc_4175_calls +
                     g_host_data.ipc_4069_calls + g_host_data.ipc_4020_calls +
                     g_host_data.ipc_40dd_calls + g_host_data.ipc_3019_calls;
-    CHK(gval == 0u, "initial focus_get returns raw_val 0");
+    CHK(gval == 0u, "initial focus_get returns raw_val 0 (Off (Standby))");
     CHK(ipc_before == ipc_after, "focus_get issued ZERO IPC calls");
 
     /* Check set(raw_val) -> get() staging, commit(alias) -> return 1 & get()==raw_val, and Playback refusal */
     u32 seq0 = g_host_data.toast_seq;
-    focus_set(7u); /* raw_val 7 = Speed Ultra 8s */
-    CHK(focus_get() == 7u, "focus_get reflects staged raw_val 7");
-    u32 rc = focus_commit(9999u); /* unknown alias falls back to staged raw_val 7 */
+    focus_set(8u); /* raw_val 8 = Speed: 8.0s */
+    CHK(focus_get() == 8u, "focus_get reflects staged raw_val 8");
+    u32 rc = focus_commit(9999u); /* unknown alias falls back to staged raw_val 8 */
     CHK(rc == 1u && g_host_data.speed_idx == FR_SPEED_ULTRA, "staged fallback selected Ultra 8s");
-    CHK(focus_get() == 7u, "focus_get reflects committed raw_val 7");
+    CHK(focus_get() == 8u, "focus_get reflects committed raw_val 8");
     CHK(g_host_data.toast_seq == seq0 + 1u, "toast_seq incremented by 1");
     CHK(g_host_data.toast_dur_ms >= 500u && g_host_data.toast_dur_ms <= 4000u, "toast_dur_ms in [500..4000]");
     CHK(g_host_data.toast_accent <= 3u, "toast_accent in [0..3]");
@@ -727,7 +743,7 @@ static void test_9_menu_and_toast_abi(void) {
 
     /* Playback mode refusal check */
     g_sysmode = 4u;
-    CHK(focus_commit(FOCUS_ALIASES[4u]) == 0u && focus_get() == 7u, "Playback mode refused commit cleanly");
+    CHK(focus_commit(FOCUS_ALIASES[5u]) == 0u && focus_get() == 8u, "Playback mode refused commit cleanly");
     g_sysmode = 2u;
 }
 
@@ -735,10 +751,10 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
     printf("--- Test 10: Deferred Menu-Exit Auto-Fire, LiveView Armed HUD Pill & AF-C Guard ---\n");
     reset_sim();
 
-    /* 10a. Menu open (0x2e1): click 1:1 Punch-In -> arms deferred auto-fire, does NOT fire PID 0x3019 behind Menu! */
+    /* 10a. Menu open (0x2e1): click 1:1 Focus Check -> arms deferred auto-fire, does NOT fire PID 0x3019 behind Menu! */
     g_sid = 0x2e1u; /* Main Menu */
     g_auto_run_worker = 0; /* inspect armed state BEFORE worker runs */
-    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u, "Menu 1:1 Punch-In armed cleanly");
+    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u, "Menu 1:1 Punch-In armed cleanly");
     CHK(g_host_data.ipc_3019_calls == 0u, "PID 0x3019 NOT fired while Menu is still open");
     CHK(g_host_data.deferred_action == FR_DEF_PUNCH_IN, "FR_DEF_PUNCH_IN armed");
     CHK(g_host_data.toast_seq == 0u, "Deferred 1:1 does NOT emit clobberable toast (HUD pill only)");
@@ -756,31 +772,31 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
     CHK(g_host_data.ipc_3019_calls == 1u && g_last_3019_mode == 2u && g_host_data.punch_active == 1u,
         "1:1 Punch-In activated cleanly on Live View return");
     CHK(g_host_data.hud_active == 1u &&
-        strcmp((const char *)g_host_data.hud_text, "1:1 ON \xC2\xB7 HALF-SHUTTER/C2 EXIT") == 0,
-        "LiveView HUD pill updated to 1:1 ON · HALF-SHUTTER/C2 EXIT");
+        strcmp((const char *)g_host_data.hud_text, "1:1 ON \xC2\xB7 HALF-SHUTTER EXIT") == 0,
+        "LiveView HUD pill updated to 1:1 ON · HALF-SHUTTER EXIT");
 
     /* Turn 1:1 Punch-In OFF directly in LiveView -> HUD wipes cleanly (hud_active == 0) */
     g_auto_run_worker = 1;
     g_inject_tick = -1;
-    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_host_data.punch_active == 0u, "1:1 Punch-In turned OFF");
+    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u && g_host_data.punch_active == 0u, "1:1 Punch-In turned OFF");
     CHK(g_host_data.hud_active == 0u, "HUD pill hidden when idle");
 
     /* 10b. Set Point A -> ARRI HUD [A:1200|---] TAP:SET B; Set Point B -> [A:1200<->B:2400|2.5S] TAP */
     g_sid = 0x2e1u;
     g_lens_pos = 1200u;
-    CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u && g_host_data.has_a == 1u, "Set Point A in Menu");
+    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.has_a == 1u, "Set Point A in Menu");
     CHK(g_host_data.hud_active == 1u &&
         strcmp((const char *)g_host_data.hud_text, "A:1200 | --- (SET B)") == 0,
         "HUD pill shows fallback A:1200 | --- (SET B)");
     g_lens_pos = 2400u;
-    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.has_b == 1u, "Set Point B in Menu");
+    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.has_b == 1u, "Set Point B in Menu");
     CHK(g_host_data.hud_active == 1u &&
         strcmp((const char *)g_host_data.hud_text, "RACK: A 1200 <-> B 2400 (2.5S)") == 0,
         "HUD pill shows fallback RACK: A 1200 <-> B 2400 (2.5S)");
 
     /* 10c. Click Rack A<->B inside Menu -> defers until Live View return, then auto-racks smoothly to A! */
     g_auto_run_worker = 0;
-    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u, "Menu Rack A<->B armed cleanly");
+    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u, "Menu Rack A<->B armed cleanly");
     CHK(g_host_data.deferred_action == FR_DEF_RACK_AB && g_host_data.rack_active == 0u,
         "FR_DEF_RACK_AB armed without moving motor behind Menu");
     CHK(strcmp((const char *)g_host_data.hud_text, "[ARMED] EXIT MENU -> RACK") == 0,
@@ -798,12 +814,12 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
         strcmp((const char *)g_host_data.hud_text, "RACK: A 1200 <-> B 2400 (2.5S)") == 0,
         "HUD pill restored to RACK scale after completion");
 
-    /* 10d. Cancel armed deferred action via Stop Rack */
+    /* 10d. Cancel armed deferred action via Stop Pull */
     g_sid = 0x2e1u;
     g_auto_run_worker = 0;
-    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_host_data.deferred_action == FR_DEF_PUNCH_IN, "Armed 1:1");
+    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u && g_host_data.deferred_action == FR_DEF_PUNCH_IN, "Armed 1:1");
     u32 c3019 = g_host_data.ipc_3019_calls;
-    CHK(focus_commit(FOCUS_ALIASES[9u]) == 1u && g_host_data.deferred_action == FR_DEF_NONE, "Stop Rack cancels armed");
+    CHK(focus_commit(FOCUS_ALIASES[10u]) == 1u && g_host_data.deferred_action == FR_DEF_NONE, "Stop Pull cancels armed");
     CHK(strcmp((const char *)g_host_data.toast_text, "ARMED ACTION CANCELLED") == 0, "Cancel armed toast");
     g_sid = 0u;
     if (g_pending_worker) { g_pending_worker(NULL); g_pending_worker = NULL; }
@@ -819,7 +835,7 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
     g_lens_frozen = 0;
     u32 calls_4175_before = g_host_data.ipc_4175_calls;
     u32 calls_4020_before = g_host_data.ipc_4020_calls;
-    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u, "AF-C in Med 2.5s rejected immediately");
+    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u, "AF-C in Med 2.5s rejected immediately");
     CHK(g_host_data.err == FR_ERR_AF_CONFLICT, "AF-C in S-curve reports FR_ERR_AF_CONFLICT in 0 ms");
     CHK(g_host_data.ipc_4175_calls == calls_4175_before && g_host_data.ipc_4020_calls == calls_4020_before,
         "F-08: 0 motor IPC calls & 0ms stall on AF-C S-curve pre-flight reject!");
@@ -829,21 +845,21 @@ static void test_10_deferred_menu_exit_and_hud_pill(void) {
         "F-08: Amber HUD pre-flight cue [FOCUS RACK: SWITCH TO MF]");
 
     /* Explicit Snap AF preset DOES allow AF-C + PID 0x4175! */
-    CHK(focus_commit(FOCUS_ALIASES[8u]) == 1u && g_host_data.speed_idx == FR_SPEED_SNAP, "Select Speed Snap AF");
-    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.err == FR_ERR_OK, "Snap AF works in AF-C via 0x4175");
+    CHK(focus_commit(FOCUS_ALIASES[9u]) == 1u && g_host_data.speed_idx == FR_SPEED_SNAP, "Select Speed Snap AF");
+    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_host_data.err == FR_ERR_OK, "Snap AF works in AF-C via 0x4175");
     CHK(g_host_data.ipc_4175_calls > calls_4175_before, "PID 0x4175 used for explicit Snap AF");
     CHK(fr_abs_u32_diff(g_lens_pos, 2400u) <= 4u, "Snap AF landed at Point B in AF-C");
 
     /* AF-S (fm==0) rejects even Snap AF in 0 ms (ZERO 1.0s stall!) */
     g_focus_mode = 0u; /* AF-S */
     u32 c4175_afs = g_host_data.ipc_4175_calls;
-    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.err == FR_ERR_AF_CONFLICT, "AF-S rejected in 0 ms");
+    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_host_data.err == FR_ERR_AF_CONFLICT, "AF-S rejected in 0 ms");
     CHK(g_host_data.ipc_4175_calls == c4175_afs, "F-08: ZERO 1.0s stall in AF-S");
     g_focus_mode = 6u;
-    CHK(focus_commit(FOCUS_ALIASES[5u]) == 1u, "Restore Med 2.5s");
+    CHK(focus_commit(FOCUS_ALIASES[6u]) == 1u, "Restore Med 2.5s");
 
     /* 10f. Clear A & B wipes HUD cleanly */
-    CHK(focus_commit(FOCUS_ALIASES[10u]) == 1u && g_host_data.hud_active == 0u, "Clear A & B hides HUD pill");
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u && g_host_data.hud_active == 0u, "Clear A & B hides HUD pill");
 }
 
 static void test_11_wave19_redteam_fixes(void) {
@@ -851,9 +867,9 @@ static void test_11_wave19_redteam_fixes(void) {
 
     /* 11a. F-07: punch_active desync on half-shutter/REC/Menu exit -> NO double-click, NO sticky HUD! */
     reset_sim();
-    g_lens_pos = 1000u; focus_commit(FOCUS_ALIASES[0u]); /* A=1000 */
-    g_lens_pos = 2000u; focus_commit(FOCUS_ALIASES[1u]); /* B=2000 */
-    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_mag_mode == 2u && g_host_data.punch_active == 1u,
+    g_lens_pos = 1000u; focus_commit(FOCUS_ALIASES[1u]); /* A=1000 */
+    g_lens_pos = 2000u; focus_commit(FOCUS_ALIASES[2u]); /* B=2000 */
+    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u && g_mag_mode == 2u && g_host_data.punch_active == 1u,
         "F-07: Entered 1:1 Punch-In");
     /* Simulate Sony half-shutter / REC / Menu cancelling magnification inside cpapp without telling focus_rack! */
     g_mag_mode = 0u;
@@ -866,22 +882,22 @@ static void test_11_wave19_redteam_fixes(void) {
     g_host_data.punch_active = 1u;
     g_mag_mode = 0u;
     g_last_3019_mode = 99u;
-    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_last_3019_mode == 2u && g_mag_mode == 2u,
+    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u && g_last_3019_mode == 2u && g_mag_mode == 2u,
         "F-07: Single click re-enters 1:1 immediately even if punch_active was stale=1!");
 
     /* 11b. F-18: Zero-distance A==B (|A-B| < 8) rejected with explicit ring-move feedback */
     reset_sim();
     g_lens_pos = 1500u;
-    CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u && g_host_data.has_a == 1u, "F-18: Set A=1500");
+    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.has_a == 1u, "F-18: Set A=1500");
     g_lens_pos = 1503u; /* < FR_MIN_MARK_DIST (8) */
-    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.has_b == 0u && g_host_data.err == FR_ERR_SAME_MARK,
+    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.has_b == 0u && g_host_data.err == FR_ERR_SAME_MARK,
         "F-18: Rejects B too close to A (|1503-1500|<8)");
     CHK(strcmp((const char *)g_host_data.toast_text, "MOVE FOCUS RING FOR B") == 0,
         "F-18: Clear MOVE FOCUS RING FOR B toast");
     /* Even if pos_a==pos_b somehow forced, Rack refuses cleanly without 20ms fake Done */
     g_host_data.has_b = 1u; g_host_data.pos_b = 1500u;
     u32 ok_before = g_host_data.ok_cnt;
-    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.err == FR_ERR_SAME_MARK && g_host_data.ok_cnt == ok_before,
+    CHK(focus_commit(FOCUS_ALIASES[3u]) == 1u && g_host_data.err == FR_ERR_SAME_MARK && g_host_data.ok_cnt == ok_before,
         "F-18: Rack refuses pos_a==pos_b cleanly");
     CHK(fr_ck_hold_stage(200u) == 0u && fr_ck_hold_stage(800u) == 1u && fr_ck_hold_stage(2000u) == 2u,
         "F-18: Live hold-stage thresholds exact");
@@ -912,12 +928,12 @@ static void test_11_wave19_redteam_fixes(void) {
     /* Also test real race: during Phase A exit (e.g. deferred_action fires), a 2nd deferred action is armed mid-exit */
     reset_sim();
     g_sid = 0u;
-    g_lens_pos = 1000u; focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 1500u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1000u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1500u; focus_commit(FOCUS_ALIASES[2u]);
     g_auto_run_worker = 1;
     /* Speed pick arms LiveView HUD immediately (F-05) */
     g_host_data.has_a = 0u; g_host_data.has_b = 0u;
-    CHK(focus_commit(FOCUS_ALIASES[4u]) == 1u && g_host_data.lv_armed == 1u && g_host_data.hud_active == 1u,
+    CHK(focus_commit(FOCUS_ALIASES[5u]) == 1u && g_host_data.lv_armed == 1u && g_host_data.hud_active == 1u,
         "F-05: Selecting speed arms Apple/ARRI LiveView HUD immediately");
     CHK(strcmp((const char *)g_host_data.hud_text, "[RACK 1.0S] TAP:SET A") == 0,
         "F-05: LiveView HUD shows [RACK 1.0S] TAP:SET A");
@@ -926,8 +942,9 @@ static void test_11_wave19_redteam_fixes(void) {
 static void test_12_wave23a_meters_labels_and_uxmb(void) {
     printf("[12] Wave 23A Physical Meters (UX-05), Numbered Labels (UX-09) & UXMB v1...\n");
 
-    /* 12a. UX-09: Verify all 14 numbered self-explaining row labels in generated FOCUS_LABELS[] */
-    static const char *exp_labels[14] = {
+    /* 12a. UX-09: Verify all 15 row labels (Row 0 Off (Standby) + 14 actions) in generated FOCUS_LABELS[] */
+    static const char *exp_labels[15] = {
+        "Off",
         "1. Set Point A",
         "2. Set Point B",
         "3. Pull A<->B",
@@ -943,17 +960,18 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
         "Unlock Hyperfoc",
         "AF Limiter A-B",
     };
-    CHK(FOCUS_NLABELS == 15u, "UX-09 + Wave 24 + Wave 25: 1 leaf + 14 row labels");
-    for (u32 i = 0u; i < 14u; i++) {
-        CHK(strcmp(FOCUS_LABELS[i + 1u].text, exp_labels[i]) == 0, "UX-09 numbered row label exact");
-        CHK(strlen(FOCUS_LABELS[i + 1u].text) <= 15u, "UX-09 row label <= 15 chars");
+    CHK(FOCUS_NROWS == 15u, "15 native contiguous rows (2509..2523)");
+    CHK(FOCUS_NLABELS == 16u, "1 leaf + 15 row labels");
+    for (u32 i = 0u; i < 15u; i++) {
+        CHK(strcmp(FOCUS_LABELS[i + 1u].text, exp_labels[i]) == 0, "Row label exact");
+        CHK(strlen(FOCUS_LABELS[i + 1u].text) <= 15u, "Row label <= 15 chars");
     }
 
     /* 12b. UX-05: Physical meters 1.2M / 3.8M in toasts, armed HUD, active pull HUD & UXMB v1 */
     reset_sim();
     g_lens_pos = 1200u;
     g_focus_dist_mm = 1200u; /* 1.2M */
-    CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u && g_host_data.dist_a_mm == 1200u, "UX-05: dist_a_mm sampled = 1200");
+    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.dist_a_mm == 1200u, "UX-05: dist_a_mm sampled = 1200");
     CHK(strcmp((const char *)g_host_data.hud_text, "A:1.2M | --- (SET B)") == 0,
         "UX-05: Set A HUD shows A:1.2M | --- (SET B)");
     CHK(strcmp((const char *)g_host_data.toast_text, "RACK * A LOCKED (1.2M) - SET B") == 0,
@@ -968,7 +986,7 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
 
     g_lens_pos = 3800u;
     g_focus_dist_mm = 3800u; /* 3.8M */
-    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.dist_b_mm == 3800u, "UX-05: dist_b_mm sampled = 3800");
+    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.dist_b_mm == 3800u, "UX-05: dist_b_mm sampled = 3800");
     CHK(strcmp((const char *)g_host_data.hud_text, "RACK: A 1.2M <-> B 3.8M (2.5S)") == 0,
         "UX-05: Set B HUD shows RACK: A 1.2M <-> B 3.8M (2.5S)");
     CHK(strcmp((const char *)g_host_data.toast_text, "RACK * B LOCKED (3.8M) - READY") == 0,
@@ -995,7 +1013,7 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
     /* 12c. UX-05: Infinity (0x7FFFFFFF -> INF) formatting */
     g_lens_pos = 9000u;
     g_focus_dist_mm = FR_DIST_INF_MM;
-    CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u && g_host_data.dist_b_mm == FR_DIST_INF_MM, "UX-05: INF sampled");
+    CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u && g_host_data.dist_b_mm == FR_DIST_INF_MM, "UX-05: INF sampled");
     CHK(strcmp((const char *)g_host_data.hud_text, "RACK: A 1.2M <-> B INF (2.5S)") == 0,
         "UX-05: Armed HUD formats INF cleanly");
     CHK(strcmp((const char *)g_host_data.toast_text, "RACK * B LOCKED (INF) - READY") == 0,
@@ -1005,7 +1023,7 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
         "UX-05: Active pull HUD formats INF cleanly");
 
     /* 12d. Clear A & B zeroes dist_a_mm / dist_b_mm and publishes UX_ACCENT_SLATE to UXMB while legacy stays <= 3 */
-    CHK(focus_commit(FOCUS_ALIASES[10u]) == 1u &&
+    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u &&
         g_host_data.dist_a_mm == 0u && g_host_data.dist_b_mm == 0u,
         "UX-05: Clear A & B zeroes dist_a_mm/dist_b_mm");
     {
@@ -1018,8 +1036,8 @@ static void test_12_wave23a_meters_labels_and_uxmb(void) {
     /* 12e. Fallback when dist_mm == 0 (unencoded vintage lens) */
     reset_sim();
     g_focus_dist_mm = 0u;
-    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[2u]);
     CHK(g_host_data.dist_a_mm == 0u && g_host_data.dist_b_mm == 0u, "Fallback dist==0 stored");
     CHK(strcmp((const char *)g_host_data.hud_text, "RACK: A 1200 <-> B 3800 (2.5S)") == 0,
         "Fallback armed HUD shows encoder ticks");
@@ -1065,7 +1083,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     g_lens_pos = 6875u;  /* ud = 1250000 -> 800 mm (0.8 m) */
     g_lens_cps = 4u;
     g_sid = 0u;          /* LiveView */
-    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Row 11 (Snap Hyperfocal) commit returns 1");
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Row 12 (Snap Hyperfocal) commit returns 1");
     CHK(g_host_data.hyp.magic == W24_HYPF_MAGIC && g_host_data.hyp.version == W24_HYPF_VERSION,
         "w24_hyp_peer magic/version published at +0x0300");
     CHK(g_host_data.hyp.locked == 1u, "Hyperfocal servo locked == 1");
@@ -1082,7 +1100,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     }
 
     /* 13c. Unlock Hyperfocal restores original AF-C via PID 0x4023 & clears hyp.locked */
-    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Row 12 (Unlock Hyperfoc) commit returns 1");
+    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Row 13 (Unlock Hyperfoc) commit returns 1");
     CHK(g_host_data.hyp.locked == 0u && g_focus_mode == 2u && g_pid_4023_cnt == 2u,
         "Unlock restored original AF-C via PID 0x4023 & cleared hyp.locked");
 
@@ -1090,7 +1108,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     reset_sim();
     g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 6u;
     g_hyp_sim_dist = 1; g_lens_pos = 10000u; /* INF */
-    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u && g_host_data.hyp.locked == 1u &&
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u && g_host_data.hyp.locked == 1u &&
         g_host_data.hyp.far_mm == FR_HYP_DIST_INF_MM && g_host_data.hyp.focus_dist_mm < FR_HYP_DIST_INF_MM,
         "Hyperfocal pulls back cleanly from INF into [H..1.125*H]");
 
@@ -1098,7 +1116,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     reset_sim();
     g_focal_x10 = 350u; g_fno_x100 = 280u; g_focus_mode = 2u;
     g_hyp_sim_dist = 0; g_focus_dist_mm = 0u;
-    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Commit runs");
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Commit runs");
     CHK(g_host_data.hyp.locked == 0u && g_host_data.err == FR_ERR_UNENCODED_LENS && g_focus_mode == 2u,
         "Unencoded lens aborts safely without locking MF");
 
@@ -1107,7 +1125,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 2u;
     g_hyp_sim_dist = 1; g_lens_pos = 5000u;
     g_inject_tick = 3; g_inject_kind = 1; g_inject_delta = -260;
-    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "Commit runs");
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Commit runs");
     CHK(g_host_data.hyp.locked == 0u && g_host_data.err == FR_ERR_RING_TOUCH && g_focus_mode == 2u,
         "Ring touch aborts hyperfocal seek & restores original AF-C");
 
@@ -1116,7 +1134,7 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     g_focal_x10 = 240u; g_fno_x100 = 560u; g_focus_mode = 6u;
     g_hyp_sim_dist = 1; g_lens_pos = 7000u; g_sid = 0x2e1u; /* Main Menu open */
     g_inject_tick = 3; g_inject_kind = 8; /* User exits menu -> LiveView */
-    CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u && g_host_data.hyp.locked == 1u && g_host_data.defer_fires == 1u,
+    CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u && g_host_data.hyp.locked == 1u && g_host_data.defer_fires == 1u,
         "Deferred Menu-exit Snap Hyperfocal fires automatically on LiveView return");
 }
 
@@ -1134,10 +1152,10 @@ static void lim_tick_scenario(int tick) {
         g_focus_mode = 6u;
         g_lens_pos = 500u;
     } else if (tick == 11) {
-        /* Return to AF-C inside zone then cleanly toggle Row 13 OFF */
+        /* Return to AF-C inside zone then cleanly toggle Row 14 OFF */
         g_focus_mode = 2u;
         g_lens_pos = 2000u;
-        focus_commit(FOCUS_ALIASES[13u]);
+        focus_commit(FOCUS_ALIASES[14u]);
     }
 }
 
@@ -1184,7 +1202,7 @@ static void test_14_wave25_af_focus_range_limiter(void) {
 
     /* 14b. Guard when A & B not yet set */
     reset_sim();
-    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Row 13 commit runs");
+    CHK(focus_commit(FOCUS_ALIASES[14u]) == 1u, "Row 14 commit runs");
     CHK(g_host_data.lim_active == 0u && g_host_data.err == FR_ERR_NO_MARKS, "Refuses arming without A & B");
     CHK(strcmp((const char *)g_host_data.toast_text, "SET POINT A & B FIRST") == 0, "Missing marks warning");
 
@@ -1193,14 +1211,14 @@ static void test_14_wave25_af_focus_range_limiter(void) {
     g_focus_mode = 2u; /* AF-C */
     g_lens_native_speed = 800u;
     g_lens_pos = 1200u; g_focus_dist_mm = 1200u;
-    focus_commit(FOCUS_ALIASES[0u]); /* Set A = 1.2M */
+    focus_commit(FOCUS_ALIASES[1u]); /* Set A = 1.2M */
     g_lens_pos = 3800u; g_focus_dist_mm = 3800u;
-    focus_commit(FOCUS_ALIASES[1u]); /* Set B = 3.8M */
+    focus_commit(FOCUS_ALIASES[2u]); /* Set B = 3.8M */
     g_lens_pos = 2400u;
 
     /* Inspect armed state asynchronously BEFORE running worker loop */
     g_auto_run_worker = 0;
-    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Row 13 arms AF Limiter A-B");
+    CHK(focus_commit(FOCUS_ALIASES[14u]) == 1u, "Row 14 arms AF Limiter A-B");
     CHK(g_host_data.lim_active == 1u && g_host_data.hyp.lim_active == 1u, "lim_active published to data & w24_hyp_peer");
     CHK(g_host_data.hyp.magic == W24_HYPF_MAGIC && g_host_data.hyp.version == W24_HYPF_VERSION, "w24_hyp_peer magic valid");
     CHK(g_host_data.hyp.lim_lo_dm == 12u && g_host_data.hyp.lim_hi_dm == 38u, "w24_hyp_peer lim_lo_dm=12, lim_hi_dm=38");
@@ -1231,11 +1249,11 @@ static void test_14_wave25_af_focus_range_limiter(void) {
     /* 14d. Lens swap while AF Limiter armed auto-disarms cleanly */
     reset_sim();
     g_focus_mode = 2u;
-    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[2u]);
     g_lens_pos = 2000u;
     g_tick_hook = lim_lens_swap_scenario;
-    CHK(focus_commit(FOCUS_ALIASES[13u]) == 1u, "Arm AF Limiter before lens swap");
+    CHK(focus_commit(FOCUS_ALIASES[14u]) == 1u, "Arm AF Limiter before lens swap");
     g_tick_hook = NULL;
     CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u, "Lens swap auto-disarmed AF Limiter");
     CHK(g_host_data.has_a == 0u && g_host_data.has_b == 0u, "Lens swap cleared stale A/B marks");
@@ -1244,15 +1262,83 @@ static void test_14_wave25_af_focus_range_limiter(void) {
     /* 14e. Clear A & B also disarms active AF Limiter */
     reset_sim();
     g_focus_mode = 2u;
-    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[0u]);
-    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 1200u; focus_commit(FOCUS_ALIASES[1u]);
+    g_lens_pos = 3800u; focus_commit(FOCUS_ALIASES[2u]);
     g_auto_run_worker = 0;
-    focus_commit(FOCUS_ALIASES[13u]);
+    focus_commit(FOCUS_ALIASES[14u]);
     CHK(g_host_data.lim_active == 1u && g_host_data.hyp.lim_active == 1u, "Armed before Clear A & B");
-    focus_commit(FOCUS_ALIASES[10u]); /* Clear A & B */
+    focus_commit(FOCUS_ALIASES[11u]); /* Clear A & B */
     CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u, "Clear A & B disarmed AF Limiter");
     if (g_pending_worker) { g_pending_worker(NULL); g_pending_worker = NULL; }
     CHK(g_host_data.worker_state == WORKER_STOPPED, "Worker exited cleanly after Clear A & B");
+}
+
+static void test_15_off_standby_and_instant_1to1_exit(void) {
+    printf("--- Test 15: Row 0 Off (Standby) Default & Instant 1:1 Punch-In Exit ---\n");
+
+    /* 15a. Row 0 neutral default when fresh + full clean teardown when ALL features active */
+    reset_sim();
+    CHK(focus_get() == 0u && FOCUS_ALIASES[0u] == 2509u && FOCUS_ALIASES[14u] == 2523u,
+        "Row 0 (alias 2509) is default, Row 14 is alias 2523");
+
+    /* Arm active rack, deferred action, 1:1 Punch-In, AF Limiter, Hyperfocal lock, and lv_armed simultaneously */
+    g_focus_mode = 6u; /* MF locked by hyperfocal */
+    g_mag_mode = 2u;   /* 1:1 active */
+    g_host_data.punch_active = 1u;
+    g_host_data.rack_active = 1u;
+    g_host_data.job_kind = FR_JOB_RACK;
+    g_host_data.deferred_action = FR_DEF_RACK_AB;
+    g_host_data.lim_active = 1u;
+    g_host_data.hyp.lim_active = 1u;
+    g_host_data.hyp.locked = 1u;
+    g_host_data.hyp.orig_focus_mode = 2u; /* AF-C */
+    g_host_data.lv_armed = 1u;
+    g_host_data.last = 5u;
+    g_motor_stopped_last = 0;
+
+    CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u, "Row 0 Off (Standby) commit returns 1");
+    CHK(g_host_data.last == 0u && focus_get() == 0u, "Row 0 sets last=0 and focus_get()==0");
+    CHK(g_host_data.cancel_req == 1u && g_host_data.job_kind == FR_JOB_NONE &&
+        g_host_data.deferred_action == FR_DEF_NONE && g_motor_stopped_last == 1,
+        "Row 0 cancelled rack pull, deferred action, and stopped motor");
+    CHK(g_mag_mode == 0u && g_host_data.punch_active == 0u && g_last_3019_mode == 0u && g_last_3019_sub == 2u,
+        "Row 0 exited active 1:1 Punch-In via PID 0x3019 OFF");
+    CHK(g_host_data.lim_active == 0u && g_host_data.hyp.lim_active == 0u,
+        "Row 0 disarmed AF Limiter");
+    CHK(g_host_data.hyp.locked == 0u && g_focus_mode == 2u && g_pid_4023_cnt == 1u,
+        "Row 0 unlocked Hyperfocal & restored AF-C via volatile PID 0x4023");
+    CHK(g_host_data.lv_armed == 0u && g_host_data.hud_active == 0u,
+        "Row 0 disarmed LiveView HUD pill cleanly");
+    CHK(strcmp((const char *)g_host_data.toast_text, "FOCUS RACK \xC2\xB7 OFF") == 0,
+        "Row 0 emitted exact legacy standby toast");
+    {
+        const struct ux_toast_slot *s = find_latest_uxmb_slot();
+        CHK(s != NULL && strcmp(s->text, "FOCUS RACK \xC2\xB7 OFF") == 0 &&
+            s->accent == UX_ACCENT_SLATE && s->prio == UX_PRIO_ACTION,
+            "Row 0 emitted calm UXMB SLATE standby toast");
+    }
+
+    /* 15b. Row 0 strictly honors Spec Sec 2B Movie REC gate (never calls PID 0x3019 while recording!) */
+    reset_sim();
+    g_sysmode = 3u; g_rec_status = 2u; g_mag_mode = 2u;
+    u32 c3019_rec = g_host_data.ipc_3019_calls;
+    CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u, "Row 0 succeeds during Movie REC without touching mag IPC");
+    CHK(g_host_data.ipc_3019_calls == c3019_rec, "Row 0 sent ZERO PID 0x3019 calls while Movie REC active!");
+
+    /* 15c. Instant 1-tap CK exit when A & B are NOT set MUST NEVER accidentally set Point A on release! */
+    reset_sim();
+    g_sid = 0x343u;
+    g_mag_mode = 2u;
+    g_host_data.punch_active = 1u;
+    u32 after = 0u;
+    send_ck_ev(FOCUS_EV_ON, &after);
+    CHK(after == EV_NOOP_SENTINEL && g_mag_mode == 0u && g_host_data.punch_active == 0u,
+        "1-tap CK press exited 1:1 immediately even with no A/B set");
+    g_now_ms += 120u;
+    g_sid = 0u;
+    send_ck_ev(FOCUS_EV_OFF, &after);
+    CHK(g_host_data.has_a == 0u && g_host_data.has_b == 0u,
+        "Release after instant 1:1 exit NEVER sets Point A or B!");
 }
 
 int main(void) {
@@ -1270,6 +1356,7 @@ int main(void) {
     test_12_wave23a_meters_labels_and_uxmb();
     test_13_wave24_hyperfocal_servo_and_dof();
     test_14_wave25_af_focus_range_limiter();
+    test_15_off_standby_and_instant_1to1_exit();
 
     printf("\n=== HOST TEST SUMMARY: %d checks, %d failures ===\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

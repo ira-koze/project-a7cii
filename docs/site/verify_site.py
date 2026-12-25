@@ -345,8 +345,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
             ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 43:
-        ux_errors.append(f"Expected 43 Wave 1-32 .cap-card entries, found {actual_caps}")
+    if actual_caps != 44:
+        ux_errors.append(f"Expected 44 Wave 1-32.2 .cap-card entries, found {actual_caps}")
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
     if not m_all:
         ux_errors.append("Missing 'All (N)' capability filter pill label")
@@ -578,7 +578,8 @@ def check_clean_room_zero_leaks() -> list[str]:
     tok_lic = "LICENSE_" + "TYPE_"
 
     allowed_repo_re = re.compile(
-        r"ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii)",
+        r"(?:ira-" + tok_user + r"(?:/project-a7cii|\.github\.io/project-a7cii)"
+        r"|ko-fi\.com/" + tok_brand_a + r"ira" + tok_user + r")",
         re.IGNORECASE,
     )
     forbidden_binary_exts = {".so", ".bin", ".exe", ".dll", ".dat", ".o", ".elf", ".img"}

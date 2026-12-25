@@ -81,6 +81,8 @@ class A7CIILoaderApp:
         self.lab_sq240p_var = tk.BooleanVar(value=False)
         self.unlock_lang_var = tk.BooleanVar(value=False)
         self.force_english_var = tk.BooleanVar(value=False)
+        self.unfilter_lens_var = tk.BooleanVar(value=False)
+        self.arcade_var = tk.BooleanVar(value=False)
         self.lab_og1080_hfr_var = tk.BooleanVar(value=False)
         self.lab_og1080_120p_var = tk.BooleanVar(value=False)
         self.lab_gate3_pal50_var = tk.BooleanVar(value=False)
@@ -462,6 +464,24 @@ class A7CIILoaderApp:
         )
         self.unlock_lang_cb.pack(anchor="w", pady=1)
 
+        self.unfilter_lens_cb = ttk.Checkbutton(
+            tv_card,
+            text="--unfilter-lens  (Opt-In: 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab; G03 #7)",
+            variable=self.unfilter_lens_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.unfilter_lens_cb.pack(anchor="w", pady=1)
+
+        self.arcade_cb = ttk.Checkbutton(
+            tv_card,
+            text="--arcade  (Opt-In: Camera Arcade Suite, 0 extra mmap when Off; G03 #8)",
+            variable=self.arcade_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.arcade_cb.pack(anchor="w", pady=1)
+
         self.lab_og1080_120p_cb = ttk.Checkbutton(
             tv_card,
             text="--lab-og1080-120p  (menus-only: Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p; Proxy=Off)",
@@ -732,6 +752,8 @@ class A7CIILoaderApp:
             lab_sq240p=bool(self.lab_sq240p_var.get()),
             unlock_lang=bool(self.unlock_lang_var.get()),
             force_english=bool(self.force_english_var.get()),
+            unfilter_lens=bool(self.unfilter_lens_var.get()),
+            arcade=bool(self.arcade_var.get()),
             lab_og1080_hfr=bool(self.lab_og1080_hfr_var.get()),
             lab_og1080_120p=bool(self.lab_og1080_120p_var.get()),
             lab_gate3_pal50=bool(self.lab_gate3_pal50_var.get()),
@@ -872,6 +894,8 @@ class A7CIILoaderApp:
             self.af_spot_var.set(False)
             self.unlock_lang_var.set(False)
             self.force_english_var.set(False)
+            self.unfilter_lens_var.set(False)
+            self.arcade_var.set(False)
         if spec.id not in ("multi", "menus-only"):
             self.lab_ff60p_2f_var.set(False)
         if spec.id != "menus-only":
@@ -910,6 +934,8 @@ class A7CIILoaderApp:
         self.lab_sq240p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.force_english_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.unlock_lang_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.unfilter_lens_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.arcade_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_og30p_4k_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_scope30p_12b_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_og1080_hfr_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")

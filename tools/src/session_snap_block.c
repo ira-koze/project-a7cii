@@ -85,6 +85,7 @@ static const u32 SNAP_ALIASES[SNAP_NROWS] = {
 #define SNAP_NR_PWRITE64       68L
 #define SNAP_NR_FSYNC          82L
 #define SNAP_NR_NANOSLEEP      101L
+#define SNAP_NR_CLOCK_GETTIME  113L
 
 #define SNAP_O_RDONLY          0x0000L
 #define SNAP_O_WRONLY          0x0001L
@@ -375,7 +376,7 @@ static int target_read_slate(struct snap_slate_meta *out) {
         out->take     = (tk >= 1u && tk <= SNAP_SLATE_MAX_TAKE) ? tk : 1u;
         out->auto_log = (al != 0u) ? 1u : 0u;
     } else {
-        out->roll = 1u; out->scene = 1u; out->take = 1u; out->auto_log = 1u;
+        out->roll = 1u; out->scene = 1u; out->take = 1u; out->auto_log = 0u;
     }
     out->present = 1u;
     return 1;
@@ -499,9 +500,10 @@ static void snap_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
  *   - ZERO touches to any camera database or video folder!
  * ========================================================================= */
 static const char *snap_find_sd_root(void) {
-    static const char r0[] = "/mnt/sd";
-    static const char r1[] = "/mnt/sd0";
-    const char *roots[2] = { r0, r1 };
+    static const char roots[2][16] = {
+        "/mnt/sd",
+        "/mnt/sd0",
+    };
     for (u32 i = 0u; i < 2u; i++) {
         long dfd = sc3(SNAP_NR_OPENAT, SNAP_AT_FDCWD, (long)roots[i], SNAP_O_RDONLY | SNAP_O_DIRECTORY);
         if (dfd >= 0) {
@@ -1271,15 +1273,46 @@ void *snap_worker_main(void *arg) {
 
     /* Phase 2: Steady-state boot restore + 3 s zero-wear auto-save + command pump */
     u32 auto_ticks = 0u;
+    u32 resume_holdoff = 0u;
+#ifndef HOST_TEST
+    long prev_susp = -1L;
+    long prev_rt   = -1L;
+#endif
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
+
+#ifndef HOST_TEST
+        {
+            /* Suspend-to-RAM wake-settle guard: hold off SD auto-save/restore for 5.0 s
+               when CLOCK_BOOTTIME - CLOCK_MONOTONIC or CLOCK_REALTIME jumps across suspend,
+               letting SD-TRAN remount + cp_wake_heal finish cleanly first. */
+            struct { long sec; long nsec; } tb, tm, tr;
+            int wake_hit = 0;
+            if (sc2(SNAP_NR_CLOCK_GETTIME, 7L /* CLOCK_BOOTTIME */, (long)&tb) == 0L &&
+                sc2(SNAP_NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)&tm) == 0L) {
+                long susp = ((tb.sec - tm.sec) << 10) + ((tb.nsec - tm.nsec) >> 20);
+                if (prev_susp >= 0L && susp > prev_susp + 512L) wake_hit = 1;
+                prev_susp = susp;
+            }
+            if (sc2(SNAP_NR_CLOCK_GETTIME, 0L /* CLOCK_REALTIME */, (long)&tr) == 0L) {
+                if (prev_rt >= 0L && (tr.sec < prev_rt - 1L || tr.sec > prev_rt + 2L)) wake_hit = 1;
+                prev_rt = tr.sec;
+            }
+            if (wake_hit) {
+                auto_ticks = 0u;
+                resume_holdoff = 100u; /* 100 x 50 ms = 5.0 s */
+            }
+        }
+#endif
 
         u32 cmd = __atomic_exchange_n(&d->cmd_pending, SNAP_CMD_NONE, __ATOMIC_ACQ_REL);
         if (cmd != SNAP_CMD_NONE) {
             snap_execute_cmd(d, cmd);
         }
 
-        if (__atomic_load_n(&d->boot_restored, __ATOMIC_ACQUIRE) == 0u) {
+        if (resume_holdoff > 0u) {
+            resume_holdoff--;
+        } else if (__atomic_load_n(&d->boot_restored, __ATOMIC_ACQUIRE) == 0u) {
             (void)snap_boot_restore_step(d);
         } else {
             auto_ticks++;

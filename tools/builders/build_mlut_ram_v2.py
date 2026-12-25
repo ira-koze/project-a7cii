@@ -357,7 +357,7 @@ def make_pool_header():
 
     row_texts = (
         [
-            "Off (Stock)",
+            "Off",
             "S-709",
             "EL Zone S-Log3",
             "ARRI False Color",

@@ -137,6 +137,8 @@ COMMON_UI = [
     "frontier_cinema_c2_v1",
     "sd_speed_unlock_c2_v1",
     "evf_auto_debounce_cave_c2_v1",
+    "proxy_autogate_c2_v1",
+    "swipe_clean_ui_c2_v1",
     "cinema_lab_c2_v1",
 ]
 
@@ -173,7 +175,14 @@ W15_PB_TAIL = [
     "cine_fiz_cue_c2_v1",
     "session_snap_c2_v1",
     "hw_cinema_ctrl_c2_v1",
+    "shutter_sound_c2_v1",
     "vertical_ntsc_c2_v1",
+    "ddx_badpixel_c2_v1",
+    "auto_recog_c2_v1",
+    "focus_hold_c2_v1",
+    "ultra_hdr_c2_v1",
+    "ibis_assist_c2_v1",
+    "menu_icons_ux_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -194,6 +203,8 @@ PROFILES = {
     "multi-pal":                og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-pal-tune-grain":     og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     "multi-lab-ff60p-2f":       og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
+    "multi-lab-ff60p-2f-w33-all-optin": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1"]),
+    "multi-pal-w33-all-optin":  og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1", "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1"]),
     "multi-lab-ff60p-2f-imola-master-bt-mic": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1"]),
     "multi-pal-imola-master-bt-mic": og_profile(["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"], ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"], ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1"]),
     "multi-lab-ff60p-2f-tune-grain": og_profile(["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_tune_grain_c2_v1"], ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"], ["og_menu_c2_v1", "cp_wake_heal_c2_v1"]),
@@ -329,6 +340,11 @@ PROFILES = {
         W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "precap_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "precap_timeshift_c2_v1"],
     ),
+    "menus-only-w33-all-optin": (
+        ["hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["bt_mic_c2_v1", "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1"] + W15_PB_TAIL,
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
@@ -356,6 +372,13 @@ RUNTIME_CP_DMA = {
         (0x018A3A04, 0x0240), (0x018A3C7A, 0x00C0), (0x018A3D42, 0x0100), (0x018A3EC2, 0x0100),
         (0x018A8A40, 0x0042), (0x018A8A9C, 0x0020), (0x018A9160, 0x0018),
         (0x0189B894, 0x0080), (0x0189B934, 0x0004), (0x0189B952, 0x0004),
+    ],
+    # Wave 33.0: Bad-Pixel DDX (CP DB0/DB1 + 0x01AA9F8E gen bump) & Opt-In Lens/Burst Unfilter (CP .bss 3 cache lines)
+    "ddx_badpixel_c2_v1": [
+        (0x01871D28, 0x20F0), (0x01873E18, 0x20F0), (0x01AA9F8E, 2),
+    ],
+    "lens_burst_unfilter_c2_v1": [
+        (0x01211300, 64), (0x01B1AD00, 64), (0x01AC56C0, 64),
     ],
 }
 
@@ -735,6 +758,67 @@ def check_spans(bucket_name, entries):
     return errs
 
 
+
+PB_BLOCK_RE = re.compile(r"\bpb_block\[[^\]]*\]\s*=\s*\{(.*?)\};", re.S)
+HEX_BYTE_RE = re.compile(r"0x[0-9a-fA-F]{2}")
+
+
+def parse_pb_block(pb_path: Path) -> bytes:
+    """Extract raw pb_block[] bytes from an expected_pb_*.h header."""
+    txt = pb_path.read_text(encoding="utf8")
+    m = PB_BLOCK_RE.search(txt)
+    if not m:
+        return b""
+    return bytes(int(x, 16) for x in HEX_BYTE_RE.findall(m.group(1)))
+
+
+def scan_pb_block_unrelocated_ptrs(pb_bytes: bytes):
+    """Detect 8-byte aligned qwords in pb_block[0x40..] pointing to internal ASCII C-strings.
+
+    Flat PIC pb_block binaries linked at 0x0 have no dynamic linker; any R_AARCH64_ABS64
+    pointer table promoted to .rodata leaves raw link-time offsets (0x40..len(pb_block)-1)
+    that dereference near-NULL and immediately SEGV on real camera silicon.
+    """
+    hits = []
+    n = len(pb_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", pb_bytes, off)
+        if 0x40 <= q < n:
+            end = pb_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= c <= 0x7E for c in pb_bytes[q:end]):
+                hits.append((off, q, pb_bytes[q:end].decode("ascii")))
+    return hits
+
+
+def verify_pb_zero_unrelocated_pic_ptrs(design: str, pb_path: Path | None = None) -> int:
+    """Permanent Zero Unrelocated PIC Pointer Gate for one expected_pb_<design>.h header."""
+    p = pb_path if pb_path is not None else find_pb_h(design)
+    pb_bytes = parse_pb_block(p)
+    if not pb_bytes:
+        print(f"  UNRELOCATED PIC PTR GATE ERROR [{design}]: missing/empty pb_block[] in {p}")
+        return 1
+    hits = scan_pb_block_unrelocated_ptrs(pb_bytes)
+    for off, target, sval in hits:
+        print(
+            f"  UNRELOCATED PIC PTR [{design}] ({p.name}): "
+            f"qword @ +0x{off:x} -> +0x{target:x} ({sval!r})"
+        )
+    return len(hits)
+
+
+def discover_all_pb_designs(profile_pb_designs) -> list[str]:
+    """Return every unique expected_pb_<design>.h design across profiles + EXTRA/KIT/TEST header dirs."""
+    found = set(profile_pb_designs)
+    for d in (*EXTRA_HEADER_DIRS, HELPER_PP, TEST_HELPER_PP):
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("expected_pb_*.h")):
+            stem = p.stem
+            if stem.startswith("expected_pb_"):
+                found.add(stem[len("expected_pb_"):])
+    return sorted(found)
+
+
 grand_errs = 0
 
 # 1. Real unpacked firmware stock-byte truth audit across EVERY unique module in the suite
@@ -775,6 +859,26 @@ for d in all_pb:
     if not e:
         extra = f" relptr={len(clab_ptrs):2d}" if clab_ptrs else ""
         print(f"  PASS [{d:28s}] s0={len(s0):2d} ds={len(ds):2d} ptr={len(ptrs):2d} tree={len(trees):2d}{extra} match real unpacked appFw.so (0 live-leaf row leaks)")
+
+# 1B. Permanent Zero Unrelocated PIC Pointer Gate across EVERY expected_pb_*.h binary (46+ headers)
+print("\n=== 1B. ZERO UNRELOCATED PIC POINTER GATE (ALL expected_pb_*.h BINARIES) ===")
+all_pb_headers = discover_all_pb_designs(all_pb)
+pic_ptr_bad_mods = 0
+pic_ptr_total_hits = 0
+for d in all_pb_headers:
+    pe = verify_pb_zero_unrelocated_pic_ptrs(d)
+    if pe:
+        pic_ptr_bad_mods += 1
+        pic_ptr_total_hits += pe
+        grand_errs += pe
+    else:
+        pb_p = find_pb_h(d)
+        pb_len = len(parse_pb_block(pb_p))
+        print(f"  PASS [{d:28s}] {pb_len:6d} B pb_block -> 0 unrelocated internal string ptrs")
+if pic_ptr_bad_mods:
+    print(f"  GATE FAILED: {pic_ptr_bad_mods}/{len(all_pb_headers)} pb_block binaries contain {pic_ptr_total_hits} unrelocated PIC string pointers!")
+else:
+    print(f"  GATE PASSED: ALL {len(all_pb_headers)} expected_pb_*.h binaries have 0 unrelocated PIC string pointers!")
 
 # 2. Cross-step collision, guard clash, tree-key, and .rela.dyn ASLR audit across ALL profiles
 for pname, (mp_list, cp_list, pb_list) in PROFILES.items():
@@ -891,4 +995,4 @@ for pname, (mp_list, cp_list, pb_list) in PROFILES.items():
 
 if grand_errs:
     raise SystemExit(f"AUDIT FAILED with {grand_errs} total errors!")
-print(f"\nALL {len(PROFILES)} MODE PROFILES ({len(all_mp)} MP + {len(all_cp)} CP + {len(all_pb)} L37 PB modules) PASSED: 100% REAL-FIRMWARE STOCK MATCH, 0 COLLISIONS, 0 GUARD CLASHES, AND 0 .RELA.DYN OVERLAPS!")
+print(f"\nALL {len(PROFILES)} MODE PROFILES ({len(all_mp)} MP + {len(all_cp)} CP + {len(all_pb)} L37 PB modules; {len(all_pb_headers)} expected_pb_*.h PIC-ptr clean) PASSED: 100% REAL-FIRMWARE STOCK MATCH, 0 UNRELOCATED PIC PTRS, 0 COLLISIONS, 0 GUARD CLASHES, AND 0 .RELA.DYN OVERLAPS!")

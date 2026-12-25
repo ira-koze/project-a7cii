@@ -1911,6 +1911,53 @@ int rs_parse_cdng_seq(const char *name, u32 *out_seq) {
     return 1;
 }
 
+static int rs_str_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (rs_toupper(*a) != rs_toupper(*b)) return 0;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0') ? 1 : 0;
+}
+
+/* Exclude non-numeric folders and all Cinema Lab output folders (incl. 105UHDR!) */
+int rs_is_excluded_dcim_dir(const char *name) {
+    if (!name || name[0] < '1' || name[0] > '9') return 1;
+    if (rs_str_eq_ci(name, RS_OUT_DIR_NAME) ||
+        rs_str_eq_ci(name, RS_CDNG_DIR_NAME) ||
+        rs_str_eq_ci(name, "105UHDR") ||
+        rs_str_eq_ci(name, "102MOTN") ||
+        rs_str_eq_ci(name, "101CLEAN")) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Strict lexicographical baseline filter so post-burst scan ONLY accepts newly captured ARWs! */
+int rs_arw_path_is_newer(const char *full_path, const char *after_path) {
+    if (!full_path || !full_path[0]) return 0;
+    if (!after_path || !after_path[0]) return 1;
+    const char *a = full_path, *b = after_path;
+    while (*a && (*a == *b)) { a++; b++; }
+    return ((int)(u8)*a - (int)(u8)*b) > 0 ? 1 : 0;
+}
+
+/* Format unmistakable completion toast naming exact saved folder & sequence ID */
+void rs_format_saved_toast(char out[48], u32 is_cdng, u32 seq) {
+    if (!out) return;
+    u32 s = seq % 10000u;
+    if (s == 0u) s = 1u;
+    const char *pfx = is_cdng ? "CDNG \xC2\xB7 SAVED 104CDNG/C"
+                              : "RAW NR \xC2\xB7 SAVED 103RAWN/RAWN";
+    u32 p = 0u;
+    while (pfx[p] && p < 40u) { out[p] = pfx[p]; p++; }
+    out[p++] = (char)('0' + ((s / 1000u) % 10u));
+    out[p++] = (char)('0' + ((s / 100u)  % 10u));
+    out[p++] = (char)('0' + ((s / 10u)   % 10u));
+    out[p++] = (char)('0' + (s % 10u));
+    out[p]   = '\0';
+}
+
 void rs_flush_poll_init(struct rs_flush_poll *fp, u32 expected_min) {
     if (!fp) return;
     rs_zero(fp, (u32)sizeof(*fp));

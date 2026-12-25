@@ -59,4 +59,4 @@ When modifying freestanding C code under `tools/src/` or host tests under `tools
 
 ## License & Disclaimer
 
-By submitting a Pull Request, you confirm that your contribution is your original clean-room work and agree to license it under the repository's [MIT License](LICENSE). All tools and research are provided **"AS IS"**; using any tool in this repository is entirely the user's own choice and risk, and neither the author nor contributors are responsible for what happens to any camera, lens, SD card, footage, or warranty.
+By submitting a Pull Request, you confirm that your contribution is your original clean-room work and agree to license it under the repository's [GPL-3.0 License](LICENSE). All tools and research are provided **"AS IS"**; using any tool in this repository is entirely the user's own choice and risk, and neither the author nor contributors are responsible for what happens to any camera, lens, SD card, footage, or warranty.

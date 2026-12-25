@@ -23,14 +23,14 @@ typedef long long          i64;
 #endif
 #endif
 
-#define SLATE_ROW_CLAP_BEEP    0u
-#define SLATE_ROW_AUTOLOG      1u
-#define SLATE_ROW_NEXT_TAKE    2u
-#define SLATE_ROW_NEXT_SCENE   3u
-#define SLATE_ROW_NEXT_ROLL    4u
-#define SLATE_ROW_DUMP_JSON    5u
-#define SLATE_ROW_SD_BENCH     6u
-#define SLATE_ROW_PWROFF_GUARD 7u
+#define SLATE_ROW_OFF          0u
+#define SLATE_ROW_CLAP_BEEP    1u
+#define SLATE_ROW_AUTOLOG      2u
+#define SLATE_ROW_NEXT_TAKE    3u
+#define SLATE_ROW_NEXT_SCENE   4u
+#define SLATE_ROW_NEXT_ROLL    5u
+#define SLATE_ROW_DUMP_JSON    6u
+#define SLATE_ROW_SD_BENCH     7u
 #define SLATE_NROWS            8u
 
 #define SLATE_MAX_ROLL        99u
@@ -524,6 +524,25 @@ static inline void sl_fill_rect(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
     }
 }
 
+static inline u32 sl_strlen(const char *s) {
+    u32 n = 0u;
+    if (!s) return 0u;
+    while (s[n] != '\0') n++;
+    return n;
+}
+
+static inline u32 sl_text_width(const char *s, u32 scale) {
+    u32 n = sl_strlen(s);
+    if (n == 0u || scale == 0u) return 0u;
+    return (n * 6u - 1u) * scale;
+}
+
+static inline u32 sl_center_x(u32 x_start, u32 width, const char *s, u32 scale) {
+    u32 tw = sl_text_width(s, scale);
+    if (tw >= width) return x_start;
+    return x_start + ((width - tw) >> 1u);
+}
+
 static inline void sl_draw_text(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
                                 u32 x0, u32 y0, u32 scale, const char *s,
                                 u16 px4444, u32 px8888) {
@@ -548,9 +567,12 @@ static inline void sl_draw_text(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
 }
 
 /* Render high-contrast Cinema Digital Clapboard Card onto OffBitmap (RGBA4444 or ABGR8888).
- * Strictly contained inside Sony's LiveView safe band (y = 48..431 on 640x480 LCD -> 0 px bar overlap!).
- *   - flash_inv == 1 (first ~6 frames / 100 ms): bright white optical sync clap flash header & inverted stripes!
- *   - flash_inv == 0 (remaining 114 frames / 1.9 s, total 2.0 s hold): crisp matte slate + live countdown bar! */
+ * 100% FULL-SCREEN FLUSH edge-to-edge AND top-to-bottom (`mx = 0, my = 0, cw = bw, ch = bh` —
+ * utilizes the entire 640x480 LCD and entire 1024x768 EVF viewfinder with zero 16:9 letterbox bars!).
+ *   - flash_inv == 1 (first ~6 frames / 100 ms): bright white optical sync clap flash header!
+ *   - flash_inv == 0 (remaining 114 frames / 1.9 s, total 2.0 s hold): crisp proportional cinema
+ *     clapboard grid (diagonal sticks, PROD/CLIP header, giant centered SMPTE TC LED box,
+ *     bordered 3-column ROLL | SCENE | TAKE grid, optics/exposure/log strip, flush bottom countdown bar). */
 static inline u32 sl_render_card_bitmap_ex(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
                                            const struct slate_snapshot *s, u32 flash_inv,
                                            u32 rem_frames, u32 total_frames) {
@@ -559,169 +581,246 @@ static inline u32 sl_render_card_bitmap_ex(void *dst, u32 bw, u32 bh, u32 rowpx,
     if (rem_frames > total_frames) rem_frames = total_frames;
 
     /* Colors: RGBA4444 (Sony OffBitmap fmt==1) & ABGR8888 (fmt==2 / fmt==0) */
-    const u16 C4_BG    = 0x111Fu;  const u32 C8_BG    = 0xFF161414u;
-    const u16 C4_PANEL = 0x223Fu;  const u32 C8_PANEL = 0xFF2C2422u;
+    const u16 C4_BG    = 0x111Fu;  const u32 C8_BG    = 0xFF141212u;
+    const u16 C4_PANEL = 0x223Fu;  const u32 C8_PANEL = 0xFF282220u;
     const u16 C4_WHITE = 0xFFFFu;  const u32 C8_WHITE = 0xFFFFFFFFu;
     const u16 C4_BLACK = 0x000Fu;  const u32 C8_BLACK = 0xFF000000u;
     const u16 C4_GOLD  = 0xFA2Fu;  const u32 C8_GOLD  = 0xFF23A6F5u; /* ABGR: R=F5 G=A6 B=23 */
     const u16 C4_CYAN  = 0x3BFFu;  const u32 C8_CYAN  = 0xFFF8BD38u; /* ABGR: R=38 G=BD B=F8 */
     const u16 C4_TEAL  = 0x1C9Fu;  const u32 C8_TEAL  = 0xFF90C810u; /* ABGR: R=10 G=C8 B=90 */
+    const u16 C4_DIM   = 0x99AFu;  const u32 C8_DIM   = 0xFFA8A098u;
     const u16 C4_RULE  = 0x556Fu;  const u32 C8_RULE  = 0xFF645E5Au;
 
-    /* LiveView safe band: y in [48..431] on 640x480 LCD (0 px overlap on Sony top/bottom HUD bars!) */
-    u32 my = (bh * 48u) / 480u;
-    if (my < 12u) my = 12u;
-    u32 mx = bw / 16u;
-    if (mx < 12u) mx = 12u;
-    u32 cw = bw - 2u * mx;
-    u32 ch = bh - 2u * my;
-    u32 rim = flash_inv ? 4u : 2u;
-    u32 ix = mx + rim;
-    u32 iy = my + rim;
-    u32 iw = (cw > 2u * rim) ? (cw - 2u * rim) : cw;
-    u32 ih = (ch > 2u * rim) ? (ch - 2u * rim) : ch;
-    u32 bar_h = ih / 7u;
-    if (bar_h < 22u) bar_h = 22u;
-    if (bar_h > 64u) bar_h = 64u;
+    /* 100% Full-Screen Flush: mx=0, my=0, cw=bw, ch=bh (0 letterbox bars top/bottom/left/right!) */
+    u32 rim   = flash_inv ? 4u : 3u;
+    u32 ix    = rim;
+    u32 iy    = rim;
+    u32 iw    = (bw > 2u * rim) ? (bw - 2u * rim) : bw;
+    u32 ih    = (bh > 2u * rim) ? (bh - 2u * rim) : bh;
+    u32 rule  = (bh >= 640u) ? 3u : 2u;
 
-    /* Outer frame (strictly inside [mx..mx+cw-1] x [my..my+ch-1] -> 0 px bar leak!) + dark slate body */
-    sl_fill_rect(dst, bw, bh, rowpx, fmt, mx, my, cw, ch, C4_WHITE, C8_WHITE);
+    /* Full-bleed crisp outer frame (flush with y=0, y=bh-1, x=0, x=bw-1) + matte obsidian slate body */
+    sl_fill_rect(dst, bw, bh, rowpx, fmt, 0u, 0u, bw, bh,
+                 flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
     sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy, iw, ih, C4_BG, C8_BG);
 
-    /* Top clapperboard band:
-     *   - flash_inv == 1 (~100 ms sync flash): bright solid white optical flash band with crisp dark diagonal chevrons!
-     *   - flash_inv == 0 (1.9 s hold): classic 45-degree black/white cinema clapperboard diagonal bars! */
-    u32 stripe = (iw >= 500u) ? 28u : 20u;
+    /* Proportional typography scales for 640x480 LCD, 960x540, and 1024x768 EVF (zero stretch!) */
+    u32 sc_sm = (bw >= 900u && bh >= 640u) ? 2u : 1u;
+    u32 sc_md = (bw >= 900u && bh >= 640u) ? 3u : ((bw >= 560u) ? 2u : 1u);
+    u32 sc_lg = (bw >= 900u && bh >= 640u) ? 6u : ((bw >= 560u) ? 4u : 2u);
+    u32 sc_tc = (bw >= 900u && bh >= 640u) ? 7u : ((bw >= 560u) ? 5u : 3u);
+
+    /* ---------------------------------------------------------------------
+     * ZONE 1: Top Diagonal Cinema Clapper Sticks Band (flush with top rim!)
+     * --------------------------------------------------------------------- */
+    u32 bar_h = (ih * 15u) / 100u;
+    if (bar_h < 36u) bar_h = 36u;
+    if (bar_h > 116u) bar_h = 116u;
+    u32 stripe = bw / 18u;
+    if (stripe < 18u) stripe = 18u;
+
     if (flash_inv) {
         sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy, iw, bar_h, C4_WHITE, C8_WHITE);
-        /* Crisp centered high-contrast "SYNC CLAP FLASH" stamp inside white flash bar */
-        u32 sc_fl = (bw >= 560u) ? 2u : 1u;
+        const char *fl_txt = "SYNC CLAP FLASH  *  OPTICAL MARK";
+        u32 sc_fl = (bw >= 900u && bh >= 640u) ? 3u : ((bw >= 560u) ? 2u : 1u);
+        u32 fx = sl_center_x(ix, iw, fl_txt, sc_fl);
         u32 fy = iy + ((bar_h > 7u * sc_fl) ? ((bar_h - 7u * sc_fl) >> 1u) : 2u);
-        sl_draw_text(dst, bw, bh, rowpx, fmt, ix + 16u, fy, sc_fl,
-                     "SYNC CLAP FLASH  *  OPTICAL MARK", C4_BLACK, C8_BLACK);
+        sl_draw_text(dst, bw, bh, rowpx, fmt, fx, fy, sc_fl, fl_txt, C4_BLACK, C8_BLACK);
     } else {
         for (u32 y = 0u; y < bar_h; y++) {
             u32 py = iy + y;
             for (u32 x = 0u; x < iw; x++) {
                 u32 phase = ((x + y) / stripe) & 1u;
-                u16 c4 = phase ? C4_WHITE : C4_BLACK;
-                u32 c8 = phase ? C8_WHITE : C8_BLACK;
-                sl_put_px(dst, rowpx, fmt, ix + x, py, c4, c8);
+                sl_put_px(dst, rowpx, fmt, ix + x, py,
+                          phase ? C4_WHITE : C4_BLACK,
+                          phase ? C8_WHITE : C8_BLACK);
             }
         }
     }
-    /* Crisp sync divider line */
-    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy + bar_h, iw, 3u,
+    /* Crisp hinge divider bar */
+    u32 div_h = rule + 1u;
+    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy + bar_h, iw, div_h,
                  flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
 
-    u32 sc_lg = (bw >= 560u) ? 3u : 2u;
-    u32 sc_md = (bw >= 560u) ? 2u : 1u;
-    u32 pad_x = ix + 16u;
-    u32 y_cur = iy + bar_h + 14u;
-    u32 y_bot_lim = iy + ih - 24u;
+    u32 body_y = iy + bar_h + div_h;
+    u32 body_h = (iy + ih > body_y) ? (iy + ih - body_y) : 0u;
+    if (body_h < 80u) return 1u;
 
-    /* Line 1: Production header + SYNC FLASH / 2.0S HOLD status */
-    sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x, y_cur, sc_md,
-                 flash_inv ? "A7CII SLATE * SYNC CLAP" : "A7CII DIGITAL TC SLATE * 2.0S",
-                 flash_inv ? C4_GOLD : C4_CYAN, flash_inv ? C8_GOLD : C8_CYAN);
-    y_cur += 7u * sc_md + 12u;
-    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + 10u, y_cur, iw - 20u, 2u, C4_RULE, C8_RULE);
-    y_cur += 14u;
+    /* Wave 33.2 Round 3B: Full-screen opaque obsidian board covers 100% of 0..bw-1 x 0..bh-1,
+     * while lifting Zone 5/6 typography cleanly above Sony's bottom exposure strip (safe_bot_h)
+     * so Shutter/F-stop/ISO NEVER collide with clapboard text even during async CP hide transitions! */
+    u32 bot_guard = (bh >= 440u) ? ((bh * 11u) / 100u) : 0u; /* 52 px on 480p, 84 px on 768p EVF */
+    u32 content_h = (body_h > bot_guard + 80u) ? (body_h - bot_guard) : body_h;
+    u32 h_hdr  = (content_h * 13u) / 100u; /* Zone 2: PROD / CLIP header */
+    u32 h_tc   = (content_h * 29u) / 100u; /* Zone 3: Giant SMPTE TC LED banner */
+    u32 h_rst  = (content_h * 31u) / 100u; /* Zone 4: Bordered 3-col ROLL | SCENE | TAKE */
+    u32 h_meta = (content_h * 15u) / 100u; /* Zone 5: Optics / Exposure / Log metadata */
+    u32 y_hdr  = body_y;
+    u32 y_tc   = y_hdr + h_hdr;
+    u32 y_rst  = y_tc + h_tc;
+    u32 y_meta = y_rst + h_rst;
+    u32 y_foot = y_meta + h_meta;
+    u32 foot_end = body_y + content_h;
+    u32 h_foot = (foot_end > y_foot) ? (foot_end - y_foot) : 0u;
+    u32 pad_x  = (bw >= 900u) ? 24u : 14u;
 
-    /* Line 2: Giant ROLL / SCENE / TAKE strip ("ROLL A  SC01  TK01") */
-    char rst[40];
-    u32 p = 0u;
-    p = sl_append_str(rst, p, sizeof(rst), "ROLL ");
-    p = sl_append_roll_code(rst, p, sizeof(rst), s->roll);
-    p = sl_append_str(rst, p, sizeof(rst), "  SC");
-    p = sl_append_u2(rst, p, sizeof(rst), s->scene);
-    p = sl_append_str(rst, p, sizeof(rst), "  TK");
-    p = sl_append_u2(rst, p, sizeof(rst), s->take);
-    rst[p] = '\0';
-    sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x, y_cur, sc_lg, rst, C4_WHITE, C8_WHITE);
-    y_cur += 7u * sc_lg + 18u;
+    /* ---------------------------------------------------------------------
+     * ZONE 2: Production & Clip Header Strip ("PROD: A7CII LAB" | "CLIP C0042")
+     * --------------------------------------------------------------------- */
+    {
+        const char *prod_txt = flash_inv ? "A7CII SLATE * SYNC CLAP" : "A7CII DIGITAL TC SLATE";
+        char clp[40];
+        u32 p = 0u;
+        p = sl_append_str(clp, p, sizeof(clp), "CLIP ");
+        p = sl_append_str(clp, p, sizeof(clp), s->clip_stem);
+        clp[p] = '\0';
 
-    /* Line 3: SMPTE Timecode banner box */
-    u32 tc_box_h = 7u * sc_lg + 18u;
-    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + 12u, y_cur, iw - 24u, tc_box_h, C4_PANEL, C8_PANEL);
-    char tcb[32];
-    p = 0u;
-    p = sl_append_str(tcb, p, sizeof(tcb), "TC ");
-    p = sl_format_tc(tcb, p, sizeof(tcb), s);
-    tcb[p] = '\0';
-    sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x + 4u, y_cur + 9u, sc_lg, tcb, C4_GOLD, C8_GOLD);
-    y_cur += tc_box_h + 18u;
-
-    /* Line 4: Clip Stem + Camera + Crop + Log */
-    char clp[48];
-    p = 0u;
-    p = sl_append_str(clp, p, sizeof(clp), "CLIP ");
-    p = sl_append_str(clp, p, sizeof(clp), s->clip_stem);
-    p = sl_append_str(clp, p, sizeof(clp), s->apsc ? " * S35" : " * FF");
-    if (s->log_shoot) p = sl_append_str(clp, p, sizeof(clp), " * SLOG3");
-    clp[p] = '\0';
-    if (y_cur + 7u * sc_md <= y_bot_lim) {
-        sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x, y_cur, sc_md, clp, C4_WHITE, C8_WHITE);
-        y_cur += 7u * sc_md + 16u;
-    }
-
-    /* Line 5: Live Optics & Exposure telemetry */
-    char opt[56];
-    p = 0u;
-    if (s->focal_mm > 0u) {
-        p = sl_append_u32(opt, p, sizeof(opt), s->focal_mm);
-        p = sl_append_str(opt, p, sizeof(opt), "MM ");
-    }
-    if (s->aperture_x10 > 0u) {
-        p = sl_append_ch(opt, p, sizeof(opt), 'F');
-        p = sl_append_u32(opt, p, sizeof(opt), s->aperture_x10 / 10u);
-        p = sl_append_ch(opt, p, sizeof(opt), '.');
-        p = sl_append_u32(opt, p, sizeof(opt), s->aperture_x10 % 10u);
-        p = sl_append_ch(opt, p, sizeof(opt), ' ');
-    }
-    if (s->shutter_num > 0u && s->shutter_den > 0u) {
-        p = sl_append_u32(opt, p, sizeof(opt), s->shutter_num);
-        p = sl_append_ch(opt, p, sizeof(opt), '/');
-        p = sl_append_u32(opt, p, sizeof(opt), s->shutter_den);
-        p = sl_append_ch(opt, p, sizeof(opt), ' ');
-    }
-    if (s->iso > 0u) {
-        p = sl_append_str(opt, p, sizeof(opt), "ISO");
-        p = sl_append_u32(opt, p, sizeof(opt), s->iso);
-        p = sl_append_ch(opt, p, sizeof(opt), ' ');
-    }
-    if (s->wb_k > 0u) {
-        p = sl_append_u32(opt, p, sizeof(opt), s->wb_k);
-        p = sl_append_ch(opt, p, sizeof(opt), 'K');
-    }
-    opt[p] = '\0';
-    if (opt[0] != '\0' && y_cur + 7u * sc_md <= y_bot_lim) {
-        sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x, y_cur, sc_md, opt, C4_CYAN, C8_CYAN);
-        y_cur += 7u * sc_md + 16u;
-    }
-
-    /* Line 6: Slate sequence + sync beep badge */
-    char foot[48];
-    p = 0u;
-    p = sl_append_str(foot, p, sizeof(foot), "ILCE-7CM2 * CLAP #");
-    p = sl_append_u2(foot, p, sizeof(foot), s->slate_seq);
-    if (s->beep_sync) p = sl_append_str(foot, p, sizeof(foot), " * BEEP SYNC");
-    foot[p] = '\0';
-    if (y_cur + 7u * sc_md <= y_bot_lim) {
-        sl_draw_text(dst, bw, bh, rowpx, fmt, pad_x, y_cur, sc_md, foot, C4_TEAL, C8_TEAL);
-    }
-
-    /* Bottom 2.0 s live countdown progress bar (smoothly tracks 120 -> 0 frames @ 60 fps) */
-    if (iw > 32u && ih > 24u) {
-        u32 pb_x = ix + 12u;
-        u32 pb_w = iw - 24u;
-        u32 pb_h = (bh >= 480u) ? 6u : 4u;
-        u32 pb_y = iy + ih - pb_h - 8u;
-        sl_fill_rect(dst, bw, bh, rowpx, fmt, pb_x, pb_y, pb_w, pb_h, C4_PANEL, C8_PANEL);
-        u32 fill_w = (pb_w * rem_frames) / total_frames;
-        if (fill_w > 0u) {
-            sl_fill_rect(dst, bw, bh, rowpx, fmt, pb_x, pb_y, fill_w, pb_h,
+        u32 ty = y_hdr + ((h_hdr > 7u * sc_md) ? ((h_hdr - 7u * sc_md) >> 1u) : 2u);
+        u32 tw_l = sl_text_width(prod_txt, sc_md);
+        u32 tw_r = sl_text_width(clp, sc_md);
+        if (tw_l + tw_r + 3u * pad_x <= iw) {
+            sl_draw_text(dst, bw, bh, rowpx, fmt, ix + pad_x, ty, sc_md, prod_txt,
+                         flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
+            sl_draw_text(dst, bw, bh, rowpx, fmt, ix + iw - pad_x - tw_r, ty, sc_md, clp,
+                         C4_CYAN, C8_CYAN);
+        } else {
+            sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(ix, iw, prod_txt, sc_md), ty, sc_md, prod_txt,
                          flash_inv ? C4_GOLD : C4_CYAN, flash_inv ? C8_GOLD : C8_CYAN);
+        }
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_tc - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ---------------------------------------------------------------------
+     * ZONE 3: Giant Centered SMPTE Timecode LED Display Box
+     * --------------------------------------------------------------------- */
+    {
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_tc, iw, h_tc, C4_PANEL, C8_PANEL);
+        char tcb[32];
+        u32 p = 0u;
+        p = sl_append_str(tcb, p, sizeof(tcb), "TC ");
+        p = sl_format_tc(tcb, p, sizeof(tcb), s);
+        tcb[p] = '\0';
+        u32 sc_use = sc_tc;
+        while (sc_use > 1u && (sl_text_width(tcb, sc_use) + 16u > iw || 7u * sc_use + 8u > h_tc)) {
+            sc_use--;
+        }
+        u32 ty = y_tc + ((h_tc > 7u * sc_use) ? ((h_tc - 7u * sc_use) >> 1u) : 2u);
+        sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(ix, iw, tcb, sc_use), ty, sc_use, tcb,
+                     C4_GOLD, C8_GOLD);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_rst - rule, iw, rule, C4_WHITE, C8_WHITE);
+    }
+
+    /* ---------------------------------------------------------------------
+     * ZONE 4: Bordered 3-Column Cinema Grid: ROLL | SCENE | TAKE
+     * --------------------------------------------------------------------- */
+    {
+        u32 c1 = iw / 3u;
+        u32 c2 = (iw * 2u) / 3u;
+        u32 cell_x[3] = { ix, ix + c1, ix + c2 };
+        u32 cell_w[3] = { c1, c2 - c1, iw - c2 };
+        static const char hdrs[3][8] = { "ROLL", "SCENE", "TAKE" };
+
+        char v_roll[12], v_scn[12], v_tk[12];
+        u32 p = 0u;
+        p = sl_append_roll_code(v_roll, p, sizeof(v_roll), s->roll); v_roll[p] = '\0';
+        p = 0u; p = sl_append_u2(v_scn, p, sizeof(v_scn), s->scene); v_scn[p]  = '\0';
+        p = 0u; p = sl_append_u2(v_tk,  p, sizeof(v_tk),  s->take);  v_tk[p]   = '\0';
+        const char *vals[3] = { v_roll, v_scn, v_tk };
+
+        /* Crisp vertical grid dividers */
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + c1, y_rst, rule, h_rst, C4_RULE, C8_RULE);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + c2, y_rst, rule, h_rst, C4_RULE, C8_RULE);
+
+        u32 lbl_y = y_rst + ((h_rst > 7u * sc_sm + 7u * sc_lg + 18u) ? 10u : 4u);
+        u32 val_area_y = lbl_y + 7u * sc_sm + 6u;
+        u32 val_area_h = (y_meta > val_area_y + rule) ? (y_meta - rule - val_area_y) : 1u;
+        u32 sc_v = sc_lg;
+        while (sc_v > 1u && 7u * sc_v + 4u > val_area_h) sc_v--;
+        u32 val_y = val_area_y + ((val_area_h > 7u * sc_v) ? ((val_area_h - 7u * sc_v) >> 1u) : 0u);
+
+        for (u32 k = 0u; k < 3u; k++) {
+            sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(cell_x[k], cell_w[k], hdrs[k], sc_sm),
+                         lbl_y, sc_sm, hdrs[k], C4_DIM, C8_DIM);
+            sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(cell_x[k], cell_w[k], vals[k], sc_v),
+                         val_y, sc_v, vals[k], C4_WHITE, C8_WHITE);
+        }
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_meta - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ---------------------------------------------------------------------
+     * ZONE 5: Live Optics, Exposure, Crop & Log Metadata Row
+     * --------------------------------------------------------------------- */
+    {
+        char opt[64];
+        u32 p = 0u;
+        if (s->focal_mm > 0u) {
+            p = sl_append_u32(opt, p, sizeof(opt), s->focal_mm);
+            p = sl_append_str(opt, p, sizeof(opt), "MM ");
+        }
+        if (s->aperture_x10 > 0u) {
+            p = sl_append_ch(opt, p, sizeof(opt), 'F');
+            p = sl_append_u32(opt, p, sizeof(opt), s->aperture_x10 / 10u);
+            p = sl_append_ch(opt, p, sizeof(opt), '.');
+            p = sl_append_u32(opt, p, sizeof(opt), s->aperture_x10 % 10u);
+            p = sl_append_ch(opt, p, sizeof(opt), ' ');
+        }
+        if (s->shutter_num > 0u && s->shutter_den > 0u) {
+            p = sl_append_u32(opt, p, sizeof(opt), s->shutter_num);
+            p = sl_append_ch(opt, p, sizeof(opt), '/');
+            p = sl_append_u32(opt, p, sizeof(opt), s->shutter_den);
+            p = sl_append_ch(opt, p, sizeof(opt), ' ');
+        }
+        if (s->iso > 0u) {
+            p = sl_append_str(opt, p, sizeof(opt), "ISO");
+            p = sl_append_u32(opt, p, sizeof(opt), s->iso);
+            p = sl_append_ch(opt, p, sizeof(opt), ' ');
+        }
+        if (s->wb_k > 0u) {
+            p = sl_append_u32(opt, p, sizeof(opt), s->wb_k);
+            p = sl_append_str(opt, p, sizeof(opt), "K ");
+        }
+        p = sl_append_str(opt, p, sizeof(opt), s->apsc ? "S35" : "FF");
+        if (s->log_shoot) p = sl_append_str(opt, p, sizeof(opt), " * SLOG3");
+        opt[p] = '\0';
+
+        u32 sc_m = sc_md;
+        while (sc_m > 1u && sl_text_width(opt, sc_m) + 16u > iw) sc_m--;
+        u32 ty = y_meta + ((h_meta > 7u * sc_m) ? ((h_meta - 7u * sc_m) >> 1u) : 2u);
+        sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(ix, iw, opt, sc_m), ty, sc_m, opt,
+                     C4_CYAN, C8_CYAN);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_foot - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ---------------------------------------------------------------------
+     * ZONE 6: Footer Status (above bottom guard) + Sleek 2.0 s Countdown Bar
+     * --------------------------------------------------------------------- */
+    {
+        u32 pb_h = (bh >= 640u) ? 10u : 7u;
+        u32 pb_y = (foot_end > pb_h + 2u) ? (foot_end - pb_h - 2u) : (iy + ih - pb_h - 4u);
+
+        char foot[56];
+        u32 p = 0u;
+        p = sl_append_str(foot, p, sizeof(foot), "ILCE-7CM2 * CLAP #");
+        p = sl_append_u2(foot, p, sizeof(foot), s->slate_seq);
+        if (s->beep_sync) p = sl_append_str(foot, p, sizeof(foot), " * BEEP SYNC");
+        foot[p] = '\0';
+
+        u32 foot_text_area = (pb_y > y_foot + 2u) ? (pb_y - y_foot - 2u) : h_foot;
+        u32 sc_f = sc_md;
+        while (sc_f > 1u && (sl_text_width(foot, sc_f) + 16u > iw || 7u * sc_f + 4u > foot_text_area)) {
+            sc_f--;
+        }
+        u32 fy = y_foot + ((foot_text_area > 7u * sc_f) ? ((foot_text_area - 7u * sc_f) >> 1u) : 1u);
+        sl_draw_text(dst, bw, bh, rowpx, fmt, sl_center_x(ix, iw, foot, sc_f), fy, sc_f, foot,
+                     C4_TEAL, C8_TEAL);
+
+        if (iw > 32u && pb_y > y_foot) {
+            sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, pb_y, iw, pb_h, C4_PANEL, C8_PANEL);
+            u32 fill_w = (iw * rem_frames) / total_frames;
+            if (fill_w > 0u) {
+                sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, pb_y, fill_w, pb_h,
+                             flash_inv ? C4_GOLD : C4_CYAN, flash_inv ? C8_GOLD : C8_CYAN);
+            }
         }
     }
     return 1u;

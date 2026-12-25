@@ -162,8 +162,51 @@ static const char *precap_toast_text(u32 mode) {
     return s0;
 }
 
-static u32 precap_toast_accent(u32 mode) {
+__attribute__((unused)) static inline u32 precap_toast_accent(u32 mode) {
     return (mode == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD;
+}
+
+/* Ver. 2.01 fused REC active classifier across 0x07E54C20 (master), 0x07E54C38 (procam), 0x07E54C60 (slot1).
+ * 0=STANDBY, 1=START_PROC, 2=REC/DELAY, 3=RECORDING, 4=STOP_PROC -> only 1..3 block Pre-Capture! */
+static u32 precap_is_rec_active(u32 master, u32 procam, u32 slot1) {
+    if ((master >= 1u && master <= 3u) ||
+        (procam >= 1u && procam <= 3u) ||
+        (slot1  >= 1u && slot1  <= 3u)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+/* Ver. 2.01 1-based PRM Electronic Shutter detector:
+ *   - 0x07E6F200 (EXTERN_VAL_SILENT_SHUTTER_MODE): 0=INVALID, 1=OFF, 2=ON
+ *   - 0x07E6F220 (EXTERN_VAL_SHUTTER_TYPE):        0=INVALID, 1=AUTO, 2=MECHA, 3=ELEC */
+static u32 precap_is_eshutter_active(u32 silent_prm, u32 sh_type_prm) {
+    return (silent_prm == 2u || sh_type_prm == 3u) ? 1u : 0u;
+}
+
+/* Context-aware Pre-Capture commit toast (guides user if Movie mode or Mechanical/EFCS shutter). */
+static const char *precap_commit_toast(u32 mode, u32 sysmode, u32 eshutter_on,
+                                       u32 *out_accent, u32 *out_dur_ms) {
+    static const char s_mov[]  = "PRE-CAP ARMED \xc2\xb7 USE STILLS+E-SHUTTER";
+    static const char s_esh[]  = "PRE-CAP ARMED \xc2\xb7 SET E-SHUTTER+CONT";
+    if (mode == 0u || mode >= PRECAP_NCHOICES) {
+        if (out_accent) *out_accent = UX_ACCENT_SLATE;
+        if (out_dur_ms) *out_dur_ms = 1500u;
+        return precap_toast_text(0u);
+    }
+    if (sysmode == 3u) {
+        if (out_accent) *out_accent = UX_ACCENT_GOLD;
+        if (out_dur_ms) *out_dur_ms = 3000u;
+        return s_mov;
+    }
+    if (!eshutter_on) {
+        if (out_accent) *out_accent = UX_ACCENT_GOLD;
+        if (out_dur_ms) *out_dur_ms = 3000u;
+        return s_esh;
+    }
+    if (out_accent) *out_accent = UX_ACCENT_TEAL;
+    if (out_dur_ms) *out_dur_ms = 2200u;
+    return precap_toast_text(mode);
 }
 
 /* Pure transactional state machine shared identically between HOST_TEST and AArch64 target */
@@ -454,8 +497,13 @@ static u32 precap_apply_hw(u32 mode) {
         return PRECAP_ERR_DMA_RD;
     }
 
-    struct hw_dma_ctx ctx = { io, phys, (volatile u8 *)(mp + (long)lead) };
-    struct precap_dma_ops ops = { hw_read_line, hw_write_line_verify };
+    struct hw_dma_ctx ctx;
+    ctx.io   = io;
+    ctx.phys = phys;
+    ctx.buf  = (volatile u8 *)(mp + (long)lead);
+    struct precap_dma_ops ops;
+    ops.read_line         = hw_read_line;
+    ops.write_line_verify = hw_write_line_verify;
     u32 err = precap_apply_tx(d, mode, &ops, &ctx);
 
     sc2(215, mp, (long)maplen);
@@ -464,11 +512,40 @@ static u32 precap_apply_hw(u32 mode) {
     return err;
 }
 
-static u32 read_rec_status(void) {
+static u32 read_sysmode(void) {
     if (H.base < 0x10000UL) return 0u;
-    if (!prologue_ok(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 2u)) return 0u;
-    u32 *p = FN(mode_t_, APPFW_REC_STAT_FN)();
-    return p ? *p : 0u;
+    if (!prologue_ok(H.base, APPFW_SYSMODE_FN, G_SYSMODE, 5u)) return 0u;
+    return *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
+}
+
+static u32 read_rec_active(void) {
+    if (H.base < 0x10000UL) return 0u;
+    u32 master = 0u, procam = 0u, slot1 = 0u;
+    if (prologue_ok(H.base, APPFW_REC_MASTER_FN, G_RECMASTER, 5u)) {
+        master = *(const volatile u32 *)(H.base + APPFW_REC_MASTER_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 5u)) {
+        procam = *(const volatile u32 *)(H.base + APPFW_REC_STAT_OFF);
+    }
+    if (prologue_ok(H.base, APPFW_REC_SLOT1_FN, G_RECSLOT1, 5u)) {
+        slot1 = *(const volatile u32 *)(H.base + APPFW_REC_SLOT1_OFF);
+    }
+    return precap_is_rec_active(master, procam, slot1);
+}
+
+static u32 read_eshutter_active(void) {
+    if (H.base < 0x10000UL) return 1u;
+    u32 sil = 0u, sht = 0u, have = 0u;
+    if (prologue_ok(H.base, APPFW_SH_SILENT_FN, G_SH_SILENT, 5u)) {
+        sil = *(const volatile u32 *)(H.base + APPFW_SH_SILENT_OFF);
+        have = 1u;
+    }
+    if (prologue_ok(H.base, APPFW_SH_TYPE_FN, G_SH_TYPE, 5u)) {
+        sht = *(const volatile u32 *)(H.base + APPFW_SH_TYPE_OFF);
+        have = 1u;
+    }
+    if (!have) return 1u;
+    return precap_is_eshutter_active(sil, sht);
 }
 
 static void trigger_osd_redraw(void) {
@@ -548,12 +625,12 @@ static void ensure_labels(void) {
 __attribute__((section(".text.1avail"), used))
 u32 precap_avail(void) {
     ensure_labels();
-    return (read_rec_status() == 0u) ? 0u : 1u; /* Sony inhibit ABI: 0=enabled, 1=greyed out */
+    return read_rec_active() ? 1u : 0u; /* Sony inhibit ABI: 0=enabled, 1=greyed ONLY during active Movie REC */
 }
 
+/* 100% lock-free RAM-only getter (0 svc, 0 bl, 0 blr) */
 __attribute__((section(".text.2get"), used))
 u32 precap_get(void) {
-    ensure_labels();
     volatile struct data *d = DATA();
     d->gets++;
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
@@ -584,7 +661,7 @@ u32 precap_commit(u32 alias) {
         d->fail_cnt++;
         return 0u;
     }
-    if (read_rec_status() != 0u) {
+    if (read_rec_active() != 0u) {
         d->err = PRECAP_ERR_REC;
         d->fail_cnt++;
         static const char s_rec[] = "PRE-CAPTURE \xc2\xb7 STOP REC FIRST";
@@ -613,8 +690,10 @@ u32 precap_commit(u32 alias) {
         return 0u;
     }
 
-    if (ux_post_toast(H.base, UX_SRC_PRECAP, UX_PRIO_ACTION, precap_toast_accent(m),
-                      1500u, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, precap_toast_text(m))) {
+    u32 t_acc = UX_ACCENT_GOLD, t_dur = 2000u;
+    const char *t_msg = precap_commit_toast(m, read_sysmode(), read_eshutter_active(), &t_acc, &t_dur);
+    if (ux_post_toast(H.base, UX_SRC_PRECAP, UX_PRIO_ACTION, t_acc,
+                      t_dur, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, t_msg)) {
         d->toast_sent++;
         trigger_osd_redraw();
     }

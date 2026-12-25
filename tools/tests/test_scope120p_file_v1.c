@@ -38,7 +38,7 @@ int main(void) {
             for (uint32_t br = 0; br <= 32; br++) {
                 for (uint32_t sq = 0; sq <= 3; sq++) {
                     uint32_t got = s120_resolve_track_packed(cid, fr, br, sq);
-                    int want_hit = (sq == 0u) && (fr == 10u || fr == 11u) &&
+                    int want_hit = (sq == 0u) && (fr == 8u || fr == 9u) &&
                                    (cid == 3u || cid == 10u || (cid == 1u && !is_proxy_br(br)));
                     uint32_t exp = want_hit ? ((1600u << 16) | 3840u) : 0u;
                     CHECK(got == exp);
@@ -55,7 +55,7 @@ int main(void) {
                 for (uint32_t sq = 0; sq <= 3; sq++) {
                     uint32_t got = s120_resolve_enc_packed(comb, fr, sub, sq);
                     uint32_t exp = ref_stock_wh(comb);
-                    if (exp != 0u && sub == 0u && sq == 0u && (fr == 10u || fr == 11u) &&
+                    if (exp != 0u && sub == 0u && sq == 0u && (fr == 8u || fr == 9u) &&
                         (comb == 1u || comb == 3u || comb == 10u)) {
                         exp = (1600u << 16) | 3840u;
                     }

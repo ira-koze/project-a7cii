@@ -75,12 +75,15 @@ static u32 g_sid        = 0u; /* scr0132_0001 Movie LiveView */
 static u32 g_rec_status = 0u; /* 0=STANDBY, 1=START_PROC, 2=RECORDING, 3=STOP_PROC, 4=START_DELAY */
 static u32 g_disp_out   = 1u; /* 0=EVF (4:3), 1=LCD (3:2), 2=NONE/HDMI (16:9) */
 static u32 g_log_shoot  = 0u; /* 0=Off (so legacy Tier B tests run direct OSD; toggled in Wave 23B Tier A tests!) */
-static u32 g_embed_lut  = 0u; /* 0=Off, 1=On (MUST block Tier A!) */
+static u32 g_embed_lut  = MLSP_EMBED_LUT_OFF; /* Ver. 2.01: 0=ON (BLOCKS!), 1=OFF (SAFE!), 2=INVALID (BLOCKS!) */
+static u32 g_disp_lut   = MLSP_DISP_LUT_OFF;  /* Ver. 2.01: 0=APPLY_LUT_ON, 1=APPLY_LUT_OFF */
+static u32 g_gen_mode   = 1u;                  /* Ver. 2.01: 0=Still, 1=Movie */
 static u32 g_mock_mlut_peer_en = 0u;
 static u32 g_mock_mlut_active  = 0u;
 static u32 g_mock_mlut_id      = 0xFFFFFFFFu;
 static u32 g_mock_mlut_enters  = 0u;
 static u32 g_mock_mlut_restores = 0u;
+static u32 g_mock_mlut_skip_disp = 0u;         /* 1 -> simulate broken HW DispLUT staying OFF to prove Tier B fallback! */
 static int g_dmm_reject_fast   = 0; /* 1 -> simulate 61440 B refusal to test 4096 B fallback! */
 static u32 g_mock_og_reg  = 0x4F470000u; /* Default Off 16:9 for legacy tests; switched live in Wave 13 tests! */
 static u32 g_mock_dsq_reg = 0u;          /* 0=Off, else (mul_n<<8)|mul_d */
@@ -194,6 +197,8 @@ u32 host_rec_status_direct(void) { return g_rec_status; }
 u32 host_display_output_direct(void) { return g_disp_out; }
 u32 host_log_shoot_direct(void) { return g_log_shoot; }
 u32 host_embed_lut_direct(void) { return g_embed_lut; }
+u32 host_disp_lut_direct(void)  { return g_disp_lut; }
+u32 host_gen_mode_direct(void)  { return g_gen_mode; }
 int host_read_hw_hist128(u16 out[128]) {
     if (!g_mock_hwhist_en) return 0;
     memcpy(out, g_mock_hwhist, sizeof(g_mock_hwhist));
@@ -224,12 +229,14 @@ static u32 host_mlut_override_cb(u32 cmd, u32 builtin_id) {
     if (cmd == MLUT_SCOPE_CMD_ENTER) {
         g_mock_mlut_active = 1u;
         g_mock_mlut_id = builtin_id;
+        if (!g_mock_mlut_skip_disp) g_disp_lut = MLSP_DISP_LUT_ON;
         g_mock_mlut_enters++;
         return 1u;
     }
     if (cmd == MLUT_SCOPE_CMD_RESTORE) {
         g_mock_mlut_active = 0u;
         g_mock_mlut_id = 0xFFFFFFFFu;
+        g_disp_lut = MLSP_DISP_LUT_OFF;
         g_mock_mlut_restores++;
         return 1u;
     }
@@ -1380,9 +1387,10 @@ int main(void) {
         CHK(offbmp16_canaries_intact(), "Wave 19 EVF/LCD compact scope canaries intact");
     }
 
-    /* 8g. WAVE 23B TIER A (0.0 ms 60fps HW IPSX 3D MLUT + Static Legend + Embed-LUT Safety + Atomic Restore) */
+    /* 8g. WAVE 23B TIER A (0.0 ms 60fps HW IPSX 3D MLUT + Ver. 2.01 Real Polarities + Ironclad Tier B Fallback!) */
     {
         g_sysmode = 3u;
+        g_gen_mode = 1u;
         g_sid = 0u;
         g_rec_status = 0u;
         g_offbmp_fmt = 1u;
@@ -1390,22 +1398,41 @@ int main(void) {
         g_mock_mlut_active = 0u;
         g_mock_mlut_enters = 0u;
         g_mock_mlut_restores = 0u;
+        g_mock_mlut_skip_disp = 0u;
+        g_disp_lut = MLSP_DISP_LUT_OFF;
 
-        /* Embed LUT ON -> MUST REFUSE Tier A & stay on Tier B! */
-        g_log_shoot = 3u; g_embed_lut = 1u;
+        /* Ver. 2.01 REAL polarity: Embed LUT == 0 (ON) & == 2 (INVALID) -> MUST REFUSE Tier A & run Tier B! */
+        g_log_shoot = 1u; g_embed_lut = MLSP_EMBED_LUT_ON;
         CHK(scope_commit(1537u) == 1u, "Wave 23B Tier A: commit IRE Spectrum (1537)");
         u32 eb_before = g_host_state.tier_a_embed_blocks;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
-            g_host_state.tier_a_embed_blocks == eb_before + 1u && g_mock_mlut_enters == 0u,
-            "Wave 23B Tier A SAFETY GUARD: Embed LUT == ON strictly blocks HW MLUT & falls back to Tier B!");
+            g_host_state.tier_a_embed_blocks == eb_before + 1u && g_mock_mlut_enters == 0u &&
+            g_host_state.front_w >= 320u,
+            "Wave 23B Tier A SAFETY GUARD: Embed LUT == 0 (ON) strictly blocks HW MLUT & runs full-field Tier B!");
 
-        /* Embed LUT OFF + Log ON -> ENGAGES Tier A with ZERO DMM allocs & ZERO DMAs! */
-        g_embed_lut = 0u;
+        g_embed_lut = MLSP_EMBED_LUT_INVALID;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
+            g_host_state.tier_a_embed_blocks == eb_before + 2u && g_mock_mlut_enters == 0u,
+            "Wave 23B Tier A SAFETY GUARD: Embed LUT == 2 (INVALID) strictly blocks HW MLUT!");
+
+        /* IRONCLAD NEVER-LEGEND-ONLY PROOF: If Display LUT stays OFF (1) after peer ENTER -> MUST drop to Tier B! */
+        g_embed_lut = MLSP_EMBED_LUT_OFF;
+        g_mock_mlut_skip_disp = 1u;
+        g_disp_lut = MLSP_DISP_LUT_OFF;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u && g_host_state.front_w >= 320u,
+            "IRONCLAD FALLBACK: unconfirmed HW Display LUT (==OFF) drops straight to full-field Tier B (NEVER legend-only!)");
+        g_mock_mlut_skip_disp = 0u;
+        g_mock_mlut_active = 0u;
+        g_mock_mlut_restores = 0u;
+
+        /* Embed LUT OFF (1) + Log ON (1) + HW Display LUT confirmed ON (0) -> ENGAGES Tier A with 0 DMM & 0 DMAs! */
+        worker_dmm_release(&wio, 0u);
         int dmm_ta0 = g_dmm_opens, dma_ta0 = g_dma_calls;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u &&
+            g_disp_lut == MLSP_DISP_LUT_ON &&
             g_mock_mlut_active == 1u && g_mock_mlut_id == MLUT_BUILTIN_IRESPEC &&
             g_dmm_opens == dmm_ta0 && g_dma_calls == dma_ta0,
-            "Wave 23B Tier A ENGAGED for IRE Spectrum: 0 DMM allocs, 0 DMAs, HW IPSX MLUT #5 active!");
+            "Wave 23B Tier A ENGAGED for IRE Spectrum: 0 DMM allocs, 0 DMAs, HW IPSX MLUT #5 + DispLUT ON!");
 
         /* OffBitmap preswap in Tier A paints ONLY static 352x20 legend (0 full-screen pixel blits at y=200!) */
         memset(g_offbmp16_guard.px, 0, sizeof(g_offbmp16_guard.px));
@@ -1422,17 +1449,34 @@ int main(void) {
             CHK(leg_w >= 100u, "Wave 23B Tier A: static 352x20 IRE Legend Bar rendered cleanly on OffBitmap!");
         }
 
-        /* Live toggle Embed LUT ON while active -> instant atomic MLUT restore! */
-        g_embed_lut = 1u;
+        /* Steady-state external Display LUT OFF -> instant fallback to Tier B (never stuck legend-only!) */
+        g_disp_lut = MLSP_DISP_LUT_OFF;
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u && g_host_state.front_w >= 320u,
+            "IRONCLAD STEADY-STATE FALLBACK: external Display LUT OFF drops straight to full-field Tier B!");
+        g_mock_mlut_restores = 0u;
+
+        /* Re-engage Tier A then live toggle Embed LUT ON (0) while active -> instant atomic MLUT restore! */
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u,
+            "Wave 23B Tier A: re-engaged cleanly after Display LUT restored");
+        g_embed_lut = MLSP_EMBED_LUT_ON;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
             g_mock_mlut_active == 0u && g_mock_mlut_restores == 1u,
-            "Wave 23B Tier A: toggling Embed LUT ON immediately restores user's prior MLUT!");
+            "Wave 23B Tier A: toggling Embed LUT ON (0) immediately restores user's prior MLUT!");
 
-        /* Re-engage Astro Red (#6) then exit via Menu (sid=0x2e1) -> atomic restore! */
-        g_embed_lut = 0u;
+        /* Re-engage Astro Red (#6): verifies HW IPSX crimson + HUD white/green pixels tinted 650nm crimson! */
+        g_embed_lut = MLSP_EMBED_LUT_OFF;
         CHK(scope_commit(4735u) == 1u && scope_worker_step(&wio) == 1 &&
             g_host_state.tier_a_active == 1u && g_mock_mlut_id == MLUT_BUILTIN_ASTRORED,
             "Wave 23B Tier A: engages Astro Night Red (#6) 650nm HW IPSX!");
+        memset(g_offbmp16_guard.px, 0, sizeof(g_offbmp16_guard.px));
+        g_offbmp16_guard.px[10u * BMP_W + 20u] = 0xFFFFu; /* white Sony HUD text */
+        g_offbmp16_guard.px[10u * BMP_W + 21u] = 0x0F0Fu; /* green AF box */
+        scope_hook_preswap();
+        CHK(g_offbmp16_guard.px[200u * BMP_W + 320u] == 0x0000u &&
+            g_offbmp16_guard.px[10u * BMP_W + 20u] == 0xF00Fu &&
+            g_offbmp16_guard.px[10u * BMP_W + 21u] == 0xF00Fu,
+            "Astro Night Red Tier A: video transparent for 650nm HW IPSX & white/green HUD tinted pure crimson (0xF00F)!");
+
         g_sid = 0x2e1u;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
             g_mock_mlut_active == 0u && g_mock_mlut_restores == 2u,
@@ -1459,8 +1503,10 @@ int main(void) {
         g_mock_hwhist[60]  = 8000u;
         g_mock_hwhist[101] = 200u; /* 200 / 8200 = 2.4% > 0.5% -> 99.5th pct lands on bin 101 */
 
-        CHK(scope_commit(4736u) == 1u && g_host_state.mode == WF_MODE_ETTR_LIVE && scope_get() == WF_MODE_ETTR_LIVE,
-            "Wave 24/29 ETTR: commit ETTR Live (dead-owner alias 4736)");
+        int wk_e0 = g_wakeup_calls;
+        CHK(scope_commit(4736u) == 1u && g_host_state.mode == WF_MODE_ETTR_LIVE && scope_get() == WF_MODE_ETTR_LIVE &&
+            strstr(g_mock_ettr_toast_msg, "ETTR LIVE") != NULL && g_wakeup_calls > wk_e0,
+            "Wave 24/29 ETTR: commit ETTR Live posts immediate toast + wakes UI redraw for live HUD pill!");
         int dmm_e0 = g_dmm_opens, dma_e0 = g_dma_calls;
         CHK(scope_worker_step(&wio) == 1 && g_dmm_opens == dmm_e0 && g_dma_calls == dma_e0,
             "Wave 24 ETTR: zero-DMA HW hist appFw+0x7e8a3c0 uses 0 DMM & 0 DMA!");
@@ -1691,7 +1737,7 @@ int main(void) {
         wr32(adam + WF_PRC_ADAM_COUNT_OFF, 213u);
         CHK(scope_worker_step(&wio) == 1 && wio.dmm_held == 1 && g_host_yield_ctrl.dmm_held == 1u,
             "Wave 26 v4.1: False Color Tier B holds persistent DMM");
-        g_log_shoot = 3u; g_embed_lut = 0u; g_mock_mlut_peer_en = 1u;
+        g_log_shoot = 3u; g_embed_lut = MLSP_EMBED_LUT_OFF; g_gen_mode = 1u; g_mock_mlut_peer_en = 1u;
         CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u &&
             wio.dmm_held == 0 && g_host_yield_ctrl.dmm_held == 0u && g_dmm_opens == g_dmm_closes,
             "Wave 26 v4.1: engaging Tier A HW IPSX immediately releases held persistent DMM!");

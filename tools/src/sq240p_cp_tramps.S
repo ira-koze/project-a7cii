@@ -221,23 +221,34 @@ tramp_dfe_ptr:
 .global tramp_syncrc_sq24
 .thumb_func
 tramp_syncrc_sq24:
-    push    {r1}
-    ldr.w   r1, [r6, #0x88]     /* Fr in {5 (100p/120p), 6 (200p/240p)} */
-    subs    r1, #5
-    cmp     r1, #1
-    bhi     1f
+    push    {r1, r2}
     ldr.w   r1, [r6, #0x94]     /* size_enum >= 4 (HD) */
     cmp     r1, #4
     blo     1f
-    ldr.w   r1, [r8, #0x0c]
-    ldr.w   r1, [r1, #0xb98]
-    and     r1, r1, #7
-    cmp     r1, #4              /* Exclude Time-Lapse ONLY; ALLOW Normal Movie & S&Q! */
+    ldr.w   r2, [r8, #0x0c]
+    ldr.w   r2, [r2, #0xb98]
+    and     r2, r2, #7
+    cmp     r2, #4              /* Exclude Time-Lapse ONLY; ALLOW Normal Movie & S&Q! */
     beq     1f
-    push    {r0, r2, r3, ip, lr}
+    /* Verified from cpapp-b.bin:0x004be2bc..0x004be2dc & 0x00b2fbe0:
+     * In S&Q mode ((sq_flags & 7) in {2, 6}), [r6, #0x88] is playback Rec FPS (0/2/3),
+     * whereas S&Q Capture FPS (5=100/120fps, 6=200/240fps) lives at [r6, #0xe8]! */
+    cmp     r2, #2
+    beq     2f
+    cmp     r2, #6
+    beq     2f
+    ldr.w   r1, [r6, #0x88]     /* Normal Movie: Rec FPS in {5, 6} */
+    b       3f
+2:
+    ldr.w   r1, [r6, #0xe8]     /* S&Q Mode: Capture FPS in {5, 6} */
+3:
+    subs    r1, #5
+    cmp     r1, #1
+    bhi     1f
+    push    {r0, r3, ip, lr}
     bl      sq24_live_mode      /* 0=OFF, 2=NTSC 239.76p, 3=PAL 200p */
     mov     r1, r0
-    pop     {r0, r2, r3, ip, lr}
+    pop     {r0, r3, ip, lr}
     cbz     r1, 1f
     movw    r0, #1280
     cmp     r1, #3              /* PAL 200p -> 1280x720; NTSC 239.76p -> 1280x544 */
@@ -245,7 +256,7 @@ tramp_syncrc_sq24:
     movteq  r0, #720
     movtne  r0, #544
 1:
-    pop     {r1}
+    pop     {r1, r2}
     strh.w  r0, [sl, #0x48]
     b.w     sym_syncrc_cont
 
@@ -255,10 +266,6 @@ tramp_syncrc_sq24:
 .thumb_func
 tramp_aspect_sq24:
     push    {r0, r1, r2, r3, lr}
-    ldr.w   r0, [fp, #0x88]     /* Fr in {5, 6} */
-    subs    r0, #5
-    cmp     r0, #1
-    bhi     9f
     ldr.w   r0, [fp, #0x94]     /* size_enum >= 4 (HD) */
     cmp     r0, #4
     blo     9f
@@ -267,10 +274,22 @@ tramp_aspect_sq24:
     bne     9f
     ldr.w   r1, [sp, #0x30]     /* orig [sp,#0x1c] + 20 B push */
     ldr.w   r1, [r1, #0x0c]
-    ldr.w   r0, [r1, #0xb98]
-    and     r0, r0, #7
-    cmp     r0, #4              /* Exclude Time-Lapse ONLY; ALLOW Normal Movie & S&Q! */
+    ldr.w   r1, [r1, #0xb98]
+    and     r1, r1, #7
+    cmp     r1, #4              /* Exclude Time-Lapse ONLY; ALLOW Normal Movie & S&Q! */
     beq     9f
+    cmp     r1, #2
+    beq     2f
+    cmp     r1, #6
+    beq     2f
+    ldr.w   r0, [fp, #0x88]     /* Normal Movie: Rec FPS in {5, 6} */
+    b       3f
+2:
+    ldr.w   r0, [fp, #0xe8]     /* S&Q Mode: Capture FPS in {5, 6} */
+3:
+    subs    r0, #5
+    cmp     r0, #1
+    bhi     9f
     bl      sq24_live_mode
     cmp     r0, #2              /* NTSC 239.76p (1280x544 = 40:17) only; PAL 1280x720 stays 16:9! */
     bne     9f

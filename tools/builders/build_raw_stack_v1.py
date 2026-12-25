@@ -80,7 +80,7 @@ ALIASES     = [3313, 3314, 3315, 3316, 3317, 3318]
 ROW_VAS     = {3313 + i: ROWS_BASE + i * ROW_BYTES for i in range(6)}
 LEAF_TITLE  = "RAW Lab / CinemaDNG"
 ROW_LABELS  = [
-    "Off / Restore Stock",
+    "Off",
     "4f RAW NR (+6dB .DNG)",
     "8f RAW NR (+9dB .DNG)",
     "16f RAW NR (+12dB DNG)",
@@ -97,10 +97,12 @@ APPFW_PID_40CE          = 0x034CD308
 APPFW_PID_4038          = 0x034D1588
 APPFW_PID_4039          = 0x034D15C8
 
+APPFW_GETTER_SYSMODE    = 0x0285F040  # Ver. 2.01 PRM_whole_system_mode (2=STILLS, 3=MOVIE, 4/5/6=PLAY)
+APPFW_SYSMODE_OFF       = 0x07E5D428
 APPFW_GETTER_STILL_STAT = 0x0285F25C
 APPFW_STILL_STAT_OFF    = 0x07E5D5F8
-APPFW_GETTER_SHUT_TYPE  = 0x02862BD4
-APPFW_SHUT_TYPE_OFF     = 0x07E67D60
+APPFW_GETTER_SHUT_TYPE  = 0x028681D4  # Ver. 2.01 PRM_setting_still_shutter_type_anti_distortion_shutter (0/1/2)
+APPFW_SHUT_TYPE_OFF     = 0x07E6F220
 APPFW_GETTER_TEMP       = 0x0287AE30
 APPFW_TEMP_OFF          = 0x07E82E90
 APPFW_GETTER_NTSC_PAL   = 0x0287ABD8  # Wave 32 Bug 6: PRM_setting_ntsc_pal_selector (0=NTSC, 1=PAL)
@@ -220,6 +222,58 @@ def fmt16(b: bytes) -> str: return hx(b.ljust(16, b"\x00"))
 def fmt_u32(ws) -> str:     return ", ".join(f"0x{w:08x}u" for w in ws)
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Assert ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE (or other abs/dyn) relocs in compiled .o BEFORE objcopy."""
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1, f"{obj_path.name}: expected ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total_relocs = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):  # SHT_RELA, SHT_REL
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total_relocs += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, (
+        f"FORBIDDEN unrelocated PIC relocations in {obj_path.name} "
+        f"(flat pb_block has no dynamic linker): {bad[:12]}"
+    )
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total_relocs} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    """Assert 0 8-byte aligned qwords in pb_block[0x40..] point to internal ASCII C-strings."""
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def audit_clean_and_zero_nvram(txt: str, label: str):
     low_full = txt.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
@@ -249,6 +303,7 @@ def build_pool_header(pool_h: Path):
         ipc_words[nm] = ws
 
     getters = {
+        "G_SYSMODE":    APPFW_GETTER_SYSMODE,
         "G_STILL_STAT": APPFW_GETTER_STILL_STAT,
         "G_SHUT_TYPE":  APPFW_GETTER_SHUT_TYPE,
         "G_TEMP":       APPFW_GETTER_TEMP,
@@ -257,6 +312,10 @@ def build_pool_header(pool_h: Path):
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
         assert ws[4] == 0xD65F03C0, f"Getter {nm} must end in ret!"
+    # Verify exact Ver. 2.01 ADRP+ADD target offsets for SHUT_TYPE (0x07E6F220)
+    assert g_words["G_SHUT_TYPE"][2] == 0x91407800 and g_words["G_SHUT_TYPE"][3] == 0x91352000, (
+        f"Unexpected G_SHUT_TYPE encoding: {[hex(w) for w in g_words['G_SHUT_TYPE']]}"
+    )
 
     assert LEAF_DIDX >= 0x200
     found_master = False
@@ -306,6 +365,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_PID_40CE          0x{APPFW_PID_40CE:x}UL",
         f"#define APPFW_PID_4038          0x{APPFW_PID_4038:x}UL",
         f"#define APPFW_PID_4039          0x{APPFW_PID_4039:x}UL",
+        f"#define APPFW_GETTER_SYSMODE    0x{APPFW_GETTER_SYSMODE:x}UL",
+        f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_GETTER_STILL_STAT 0x{APPFW_GETTER_STILL_STAT:x}UL",
         f"#define APPFW_STILL_STAT_OFF    0x{APPFW_STILL_STAT_OFF:x}UL",
         f"#define APPFW_GETTER_SHUT_TYPE  0x{APPFW_GETTER_SHUT_TYPE:x}UL",
@@ -455,6 +516,9 @@ def compile_and_test(td: Path, pool_h: Path):
         "#define rs_arw_memory_to_cdng_frame      ref_rs_arw_memory_to_cdng_frame\n"
         "#define rs_parse_rawn_seq                ref_rs_parse_rawn_seq\n"
         "#define rs_parse_cdng_seq                ref_rs_parse_cdng_seq\n"
+        "#define rs_is_excluded_dcim_dir          ref_rs_is_excluded_dcim_dir\n"
+        "#define rs_arw_path_is_newer             ref_rs_arw_path_is_newer\n"
+        "#define rs_format_saved_toast            ref_rs_format_saved_toast\n"
         "#define rs_flush_poll_init               ref_rs_flush_poll_init\n"
         "#define rs_flush_poll_step               ref_rs_flush_poll_step\n"
         "#define rs_is_liveview_sid               ref_rs_is_liveview_sid\n"
@@ -544,6 +608,7 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "rawnr.elf"
     raw = td / "rawnr.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "raw_stack_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,rawnr_avail", "-Wl,-u,rawnr_cond", "-Wl,-u,rawnr_get",
@@ -613,6 +678,7 @@ def compile_and_test(td: Path, pool_h: Path):
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
         assert w not in FORBIDDEN_NVRAM_U32
+    audit_pb_block_zero_internal_str_ptrs(code_bytes, DESIGN)
 
     print(f"  Capstone PIC+NEON v3 audit PASSED: {len(code_bytes):,} B ({n_ins} insns, NEON={sorted(neon_seen)})")
     return code_bytes, syms, sorted(neon_seen), host_summary, qemu_summary, snr_report

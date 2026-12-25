@@ -253,6 +253,58 @@ def fmt16(b: bytes) -> str: return hx(b.ljust(16, b"\x00"))
 def fmt_u32(ws) -> str:     return ", ".join(f"0x{w:08x}u" for w in ws)
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Assert ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE (or other abs/dyn) relocs in compiled .o BEFORE objcopy."""
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1, f"{obj_path.name}: expected ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total_relocs = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):  # SHT_RELA, SHT_REL
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total_relocs += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, (
+        f"FORBIDDEN unrelocated PIC relocations in {obj_path.name} "
+        f"(flat pb_block has no dynamic linker): {bad[:12]}"
+    )
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total_relocs} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    """Assert 0 8-byte aligned qwords in pb_block[0x40..] point to internal ASCII C-strings."""
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def audit_clean_and_zero_nvram(txt: str, label: str):
     low_full = txt.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
@@ -574,6 +626,7 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "snap.elf"
     raw = td / "snap.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "session_snap_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,snap_avail", "-Wl,-u,snap_cond", "-Wl,-u,snap_get",
@@ -645,6 +698,7 @@ def compile_and_test(td: Path, pool_h: Path):
     low_b = code_bytes.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
         assert tok.encode("ascii") not in low_b, f"FORBIDDEN clean-room bytes {tok!r} in pb_block!"
+    audit_pb_block_zero_internal_str_ptrs(code_bytes, DESIGN)
 
     print(f"  Capstone PIC audit PASSED: {len(code_bytes):,} B ({n_ins} insns, 0 ADRP, 0 LSE, 0 FP-arith, "
           f"0 FP/SIMD regs, 0 NVRAM, lock-free get(), boot_kick=0x{syms['snap_boot_kick']:x})")
@@ -773,7 +827,9 @@ def audit_collisions_and_leaks(pb_s0, pb_ds, ptrs):
             [p[0] for p in p_list] + [p[0] for p in rp_list],
         )
         assert leak_errs == 0, f"verify_no_live_leaf_row_leaks_static failed: {leak_errs} leaks!"
-        print("  audit_all_collisions static stock + live-leaf anti-leak PASS: 0 mismatches, 0 leaks!")
+        pic_errs = ns["verify_pb_zero_unrelocated_pic_ptrs"](DESIGN)
+        assert pic_errs == 0, f"verify_pb_zero_unrelocated_pic_ptrs failed: {pic_errs} hits!"
+        print("  audit_all_collisions static stock + live-leaf anti-leak + 0 PIC ptrs PASS: 0 mismatches, 0 leaks, 0 ptrs!")
     return scanned
 
 

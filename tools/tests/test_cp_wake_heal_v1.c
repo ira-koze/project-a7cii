@@ -33,6 +33,7 @@
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 #define WH_INLINE_HOST_POOL 1
 #include "cp_wake_heal_pool.h"
 #include "cp_wake_heal_block.c"
@@ -47,6 +48,13 @@ static u64  g_clk[8] = { 10000000000ULL, 10000000000ULL, 0, 0, 0, 0, 0, 10000000
 static u32  g_rec_status = 0;
 static int  g_fail_dma_reads = 0;
 static int  g_fail_icache_trig = 0;
+static int  g_fail_icache_trig_once = 0;
+static u32  g_fail_open_io = WH_ERR_OK;
+static struct scope_dmm_yield_ctrl g_sdy_ctrl;
+static int  g_sdy_enabled = 0;
+static u32  g_sdy_sleep_cnt = 0;
+static u32  g_sdy_dmm_held_at_open = 99u;
+static u32  g_sdy_yield_req_at_open = 99u;
 static u32  g_dma_read_cnt = 0;
 static u32  g_dma_write_cnt = 0;
 static u32  g_icache_stub_runs = 0;
@@ -76,6 +84,19 @@ static int  g_uxmb_enabled = 1;
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
     return g_uxmb_enabled ? &g_uxmb_bus : NULL;
+}
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return g_sdy_enabled ? &g_sdy_ctrl : NULL;
+}
+
+void sdy_host_sleep_2ms(void) {
+    g_sdy_sleep_cnt++;
+    if (g_sdy_sleep_cnt >= 2u && g_sdy_ctrl.dmm_held) {
+        g_sdy_ctrl.dmm_held = 0u;
+        g_sdy_ctrl.yield_releases++;
+    }
 }
 
 static const struct ux_toast_slot *find_latest_uxmb_slot(void) {
@@ -188,6 +209,15 @@ static void reset_sim(void) {
     g_rec_status = 0;
     g_fail_dma_reads = 0;
     g_fail_icache_trig = 0;
+    g_fail_icache_trig_once = 0;
+    g_fail_open_io = WH_ERR_OK;
+    memset(&g_sdy_ctrl, 0, sizeof(g_sdy_ctrl));
+    g_sdy_ctrl.magic = SCOPE_DMM_YIELD_MAGIC;
+    g_sdy_ctrl.version = SCOPE_DMM_YIELD_VERSION;
+    g_sdy_enabled = 0;
+    g_sdy_sleep_cnt = 0;
+    g_sdy_dmm_held_at_open = 99u;
+    g_sdy_yield_req_at_open = 99u;
     g_dma_read_cnt = 0;
     g_dma_write_cnt = 0;
     g_icache_stub_runs = 0;
@@ -214,7 +244,14 @@ static void reset_sim(void) {
 /* ---- Host Stubs ---- */
 u64 host_read_clock_ns(u32 clk_id) { return (clk_id < 8u) ? g_clk[clk_id] : 0ULL; }
 u32 host_read_rec_status(void)     { return g_rec_status; }
-u32 host_open_io(struct wh_io *io, u32 max_tries) { (void)io; (void)max_tries; return WH_ERR_OK; }
+u32 host_open_io(struct wh_io *io, u32 max_tries) {
+    (void)io; (void)max_tries;
+    if (g_sdy_enabled) {
+        g_sdy_dmm_held_at_open = g_sdy_ctrl.dmm_held;
+        g_sdy_yield_req_at_open = g_sdy_ctrl.yield_req;
+    }
+    return g_fail_open_io;
+}
 void host_close_io(struct wh_io *io) { (void)io; }
 u8  *host_alloc_scratch(u64 len) { return (u8 *)calloc(1, (size_t)len); }
 void host_free_scratch(u8 *p, u64 len) { (void)len; free(p); }
@@ -288,6 +325,7 @@ int host_cp_dmm_cp(struct wh_io *io, int mode, int op, u64 *ptr, u32 size) {
 int host_cp_trigger_cache_clean(struct wh_io *io, u64 addr, u32 len) {
     (void)io; (void)len;
     if (g_fail_icache_trig) return 0;
+    if (g_fail_icache_trig_once > 0) { g_fail_icache_trig_once--; return 0; }
     u32 fn = (g_sim_cb_stale && g_sim_cb_cache_valid)
            ? g_sim_cb_cache
            : cp_get32(g_cp_ram, (u64)g_uipc_node_va + WH_CP_UIPC_FN_OFF);
@@ -738,6 +776,80 @@ int main(void) {
           strcmp(g_last_toast, "WAKE-HEAL * CP RESTORED (OK)") == 0 &&
           g_last_toast_acc == 1u,
           "legacy fallback delivered green restored toast with WH_ACCENT_GREEN==1u");
+
+    /* Test 9A: Wave 32.2 scope_dmm_yield handshake (acquire before open_io, release after close_io & on error) */
+    reset_sim();
+    wake_heal_tick(2u);
+    g_sdy_enabled = 1;
+    g_sdy_ctrl.dmm_held = 1u;
+    simulate_suspend_resume(0, 2000000000ULL);
+    CHECK(wake_heal_tick(2u) == 1u, "DMYL yield + heal succeeded");
+    CHECK(g_sdy_yield_req_at_open == 1u && g_sdy_dmm_held_at_open == 0u,
+          "scope_osd yielded DMM (dmm_held==0) BEFORE open_io allocated");
+    CHECK(g_sdy_ctrl.yield_req == 0u && g_sdy_ctrl.yield_releases == 1u,
+          "DMYL yield_req released cleanly back to 0 after close_io");
+    /* Error path in open_io must also release yield_req back to 0 */
+    reset_sim();
+    wake_heal_tick(2u);
+    g_sdy_enabled = 1;
+    g_sdy_ctrl.dmm_held = 1u;
+    g_fail_open_io = WH_ERR_DMM_ALLOC;
+    simulate_suspend_resume(0, 2000000000ULL);
+    CHECK(wake_heal_tick(2u) == 0u && g_sdy_ctrl.yield_req == 0u,
+          "DMYL yield_req released cleanly even when open_io fails");
+
+    /* Test 9B: Early-resume transient CP boot retry (NULL uipc_node / NULL IMAGER ctrl) */
+    reset_sim();
+    wake_heal_tick(2u);
+    simulate_suspend_resume(0, 2000000000ULL);
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, 0u);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.last_err == WH_ERR_UIPC_NODE &&
+          host_data.heal_fail_cnt == 0u && host_data.heal_pending == 1u,
+          "NULL uipc_node during early boot retries instead of permanent fail");
+    advance_awake(150000000ULL);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.heal_fail_cnt == 0u && host_data.heal_pending == 1u,
+          "NULL uipc_node tick 2 still retrying with 0 fail count");
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, g_uipc_node_va);
+    cp_put32(g_cp_ram, WH_CP_IMAGER_VA, 0u);
+    advance_awake(150000000ULL);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.last_err == WH_ERR_DRV_CHAIN &&
+          host_data.heal_fail_cnt == 0u && host_data.heal_pending == 1u,
+          "NULL IMAGER ctrl during early boot retries cleanly");
+    cp_put32(g_cp_ram, WH_CP_IMAGER_VA, cp_get32(g_cp_stock, WH_CP_IMAGER_VA));
+    advance_awake(150000000ULL);
+    CHECK(wake_heal_tick(2u) == 1u && host_data.heal_ok_cnt == 1u && host_data.heal_fail_cnt == 0u,
+          "CP finishes booting -> heals cleanly with 0 fail count");
+    /* Permanent NULL uipc_node exhausts 50-tick budget and fails closed with red toast */
+    reset_sim();
+    wake_heal_tick(2u);
+    simulate_suspend_resume(0, 2000000000ULL);
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, 0u);
+    for (u32 t = 0u; t < WH_PROBE_BUDGET_INIT; t++) {
+        if (t > 0u) advance_awake(150000000ULL);
+        CHECK(wake_heal_tick(2u) == 0u, "budget countdown returns 0");
+    }
+    CHECK(host_data.heal_fail_cnt == 1u && host_data.heal_pending == 0u &&
+          host_data.last_err == WH_ERR_UIPC_NODE && g_dma_write_cnt == 0u,
+          "exhausted budget fails closed cleanly with 0 CP writes");
+
+    /* Test 9C: Flagship initial trig_fail -> DMM 0x36900000 fallback recovery (BUG WH-3) */
+    reset_sim();
+    wake_heal_tick(2u);
+    simulate_suspend_resume(0, 2000000000ULL);
+    g_fail_icache_trig_once = 1;
+    CHECK(wake_heal_tick(2u) == 1u && host_data.dmm_used == 1u && host_data.dmm_success == 1u &&
+          host_data.icache_rest_ok == 1u && host_data.heal_ok_cnt == 1u,
+          "Flagship trig_fail -> DMM 0x36900000 fallback recovers cleanly");
+
+    /* Test 9D: Backward CLOCK_REALTIME step + monotonic frame gap wake detection (BUG WH-4) */
+    reset_sim();
+    wake_heal_tick(2u);
+    memcpy(g_cp_ram, g_cp_stock, SIM_CP_SIZE);
+    g_clk[0] -= 500000000ULL; /* RTC stepped backward by 500 ms across resume */
+    g_clk[1] += 33000000ULL;
+    g_clk[7] += 33000000ULL;
+    CHECK(wake_heal_tick(2u) == 1u && (host_data.trig_mask & 4u) != 0u &&
+          host_data.heal_ok_cnt == 1u, "backward CLOCK_REALTIME triggers Wake-Heal");
 
     free(g_cp_ram);
     free(g_cp_stock);

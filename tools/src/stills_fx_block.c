@@ -61,9 +61,11 @@ struct sfx_hdr {
 
 _Static_assert(sizeof(struct sfx_hdr) == 0x40u, "sfx_hdr must be 64 bytes");
 
-#define SFX_MENU_ROWS     11u /* 9 modes (0..8) + Row 9 (Stock Grain +) + Row 10 (Clean Copy) */
+#define SFX_MENU_ROWS     13u /* 9 modes (0..8) + Row 9..12 (Grain+/Clean/Mist/ColorChrome) */
 #define SFX_ALIAS_GRAIN   999u
 #define SFX_ALIAS_CLEAN   1000u
+#define SFX_ALIAS_MIST    1001u
+#define SFX_ALIAS_CHROME  298u
 #define SFX_PARITY_MAGIC  0x394E5247u /* 'GRN9' */
 #define SFX_NSTOCKS       13u         /* 0=Stock, 1..6=Roll A (Fuji), 7..12=Roll B (Kodak/Cine) */
 
@@ -150,7 +152,8 @@ struct sfx_data {
     volatile u32 parity_magic;               /* +0xd90: SFX_PARITY_MAGIC ('GRN9') */
     u8           stock_grain_lvl[SFX_NSTOCKS]; /* +0xd94..+0xda0: Per-stock grain level 0..9 */
     u8           dual_save_clean;            /* +0xda1: 0=Off, 1=Save clean original to /DCIM/101CLEAN/ */
-    u8           parity_pad[2];
+    u8           mist_mode;                  /* +0xda2: Wave 33.2 Optical Mist (0=Off,1=1/8,2=1/4,3=HDF) */
+    u8           color_chrome;               /* +0xda3: Wave 33.2 Fuji Color Chrome (0=Off,1=Weak,2=Strong) */
     volatile u32 active_stock_idx;           /* +0xda4: last active stock 0..12 */
     volatile u32 eff_grain_lvl;              /* +0xda8: effective grain level on last shot (0..9) */
     volatile u32 clean_saved_cnt;            /* +0xdac: count of clean originals saved */
@@ -159,6 +162,17 @@ struct sfx_data {
     volatile u32 toast_sent;                 /* +0xdb8: UXMB v1 toast telemetry */
     volatile u32 disarm_pending;             /* +0xdbc: Wave 25 [P2-03] atomic deferred disarm while hook_lock held */
     u64          rec_ext[8u];                /* +0xdc0..+0xdff: mktext RecordPtr slots for rows 9..12 */
+
+    /* Wave 33.2 (#183) Cached Ver. 2.01 libInfraFsys.so (eSOL PrFILE2) SD Card API (+0xe00..+0xe40) */
+    u32          fsys_resolved;
+    u32          fsys_pad;
+    u64          fn_fsys_get_drv;
+    u64          fn_fsys_get_mnt;
+    u64          fn_fsys_mkdir;
+    u64          fn_fsys_open;
+    u64          fn_fsys_write;
+    u64          fn_fsys_flush;
+    u64          fn_fsys_close;
 };
 
 _Static_assert(sizeof(struct sfx_data) <= 0x1000u, "sfx_data must fit in 4096 B page");
@@ -167,6 +181,8 @@ _Static_assert(__builtin_offsetof(struct sfx_data, ghost_ready)    == 0x184u, "g
 _Static_assert(__builtin_offsetof(struct sfx_data, ghost_seq)      == 0x188u, "ghost_seq ABI");
 _Static_assert(__builtin_offsetof(struct sfx_data, ghost_y)        == 0x190u, "ghost_y ABI");
 _Static_assert(__builtin_offsetof(struct sfx_data, parity_magic)   == 0xd90u, "parity_magic ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, mist_mode)      == 0xda2u, "mist_mode ABI");
+_Static_assert(__builtin_offsetof(struct sfx_data, color_chrome)   == 0xda3u, "color_chrome ABI");
 _Static_assert(__builtin_offsetof(struct sfx_data, disarm_pending) == 0xdbcu, "disarm_pending ABI");
 
 static inline struct sfx_data *DATA(void) {
@@ -215,6 +231,12 @@ typedef int   (*sfx_pt_attr_setint_t)(void *attr, int val);
 typedef int   (*sfx_pt_attr_setparam_t)(void *attr, const void *param);
 typedef int   (*sfx_pt_attr_setsize_t)(void *attr, u64 val);
 typedef int   (*sfx_pt_attr_destroy_t)(void *attr);
+typedef int   (*sfx_fsys_get_drv_t)(const char *dev);
+typedef u32   (*sfx_fsys_get_mnt_t)(void);
+typedef int   (*sfx_fsys_mkdir_t)(const char *path);
+typedef int   (*sfx_fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*sfx_fsys_write_t)(void *hdl, const void *buf, int size);
+typedef int   (*sfx_fsys_hdl_t)(void *hdl);
 
 /* =========================================================================
  * Raw AArch64 Linux Syscalls & Host Test Shims
@@ -312,28 +334,13 @@ extern int   sfx_host_write_clean_file(u32 seq, const u8 *buf, u32 len);
 
 #endif /* HOST_TEST */
 
-static void sfx_burst_copy(void *dst, const void *src, u32 n) {
-    u8 *d = (u8 *)dst;
-    const u8 *s = (const u8 *)src;
-    u32 i = 0u;
-#ifdef __ARM_NEON
-    for (; i + 64u <= n; i += 64u) {
-        uint8x16_t v0 = vld1q_u8(s + i +  0u); uint8x16_t v1 = vld1q_u8(s + i + 16u);
-        uint8x16_t v2 = vld1q_u8(s + i + 32u); uint8x16_t v3 = vld1q_u8(s + i + 48u);
-        vst1q_u8(d + i +  0u, v0); vst1q_u8(d + i + 16u, v1);
-        vst1q_u8(d + i + 32u, v2); vst1q_u8(d + i + 48u, v3);
-    }
-    for (; i + 16u <= n; i += 16u) vst1q_u8(d + i, vld1q_u8(s + i));
-#endif
-    d += i; s += i; n -= i;
-    if ((((u64)d | (u64)s) & 7ULL) == 0ULL) {
-        u64 *d64 = (u64 *)d;
-        const u64 *s64 = (const u64 *)s;
-        u32 n64 = n >> 3;
-        for (u32 k = 0u; k < n64; k++) d64[k] = s64[k];
-        d += n64 << 3; s += n64 << 3; n &= 7u;
-    }
+static inline void sfx_burst_copy(void *dst, const void *src, u32 n) {
+#ifndef HOST_TEST
+    sfx_memcpy(dst, src, n);
+#else
+    u8 *d = (u8 *)dst; const u8 *s = (const u8 *)src;
     for (u32 k = 0u; k < n; k++) d[k] = s[k];
+#endif
 }
 
 static int sfx_try_lock_spin(volatile u32 *lk, u32 max_spins) {
@@ -493,17 +500,21 @@ static void ensure_labels(void) {
  * Double Exposure / Live Composite Armed Buffer Lifecycle & Seqlock Ghost
  * ========================================================================= */
 
-static void sfx_disarm_double_exp_locked(struct sfx_data *d) {
+__attribute__((noinline)) static void sfx_munmap_tracked(struct sfx_data *d, void *va, u64 cap) {
+    if (va && cap) {
+        sfx_anon_munmap(va, cap);
+        if (d->mmap_active > 0u) __atomic_fetch_sub(&d->mmap_active, 1u, __ATOMIC_RELAXED);
+    }
+}
+
+__attribute__((noinline)) static void sfx_disarm_double_exp_locked(struct sfx_data *d) {
     u64 old_va = d->dexp_va, old_cap = d->dexp_cap;
     d->dexp_va = 0ULL; d->dexp_cap = 0ULL;
     d->dexp_main_len = 0u; d->dexp_scn_len = 0u; d->dexp_thm_len = 0u;
     d->dexp_main_w = 0u; d->dexp_main_h = 0u; d->dexp_buf_bytes = 0u;
     __atomic_store_n(&d->ghost_ready, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->double_exp_armed, 0u, __ATOMIC_RELEASE);
-    if (old_va && old_cap) {
-        sfx_anon_munmap((void *)old_va, old_cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-    }
+    sfx_munmap_tracked(d, (void *)old_va, old_cap);
 }
 
 /* Wave 25 [P2-03]: Race-free unlock + deferred disarm drain (Dekker double-check).
@@ -543,10 +554,7 @@ static void sfx_publish_ghost_seqlock(struct sfx_data *d, struct sfx_jpeg_dec *o
         __atomic_store_n(&d->ghost_seq, odd + 1u, __ATOMIC_RELEASE);
     }
 
-    if (dec_cap != 0ULL) {
-        sfx_anon_munmap(gdec, dec_cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-    }
+    sfx_munmap_tracked(d, gdec, dec_cap);
 }
 
 /* F-15: Atomic armed-buffer swap (never drops double_exp_armed N->0->N+1 on Live Comp!) */
@@ -572,10 +580,7 @@ static void sfx_install_armed_bundle_locked(struct sfx_data *d, struct sfx_jpeg_
     d->last_out_bytes = main_len;
     __atomic_store_n(&d->double_exp_armed, arm_cnt ? arm_cnt : 1u, __ATOMIC_RELEASE);
 
-    if (old_va && old_cap) {
-        sfx_anon_munmap((void *)old_va, old_cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-    }
+    sfx_munmap_tracked(d, (void *)old_va, old_cap);
 }
 
 /* =========================================================================
@@ -691,7 +696,7 @@ u32 __attribute__((used)) sfx_cond(void) {
     return 1u;
 }
 
-#define SFX_NROWS 11u
+#define SFX_NROWS 13u
 
 u32 __attribute__((used)) sfx_get(void) {
     struct sfx_data *d = DATA();
@@ -741,6 +746,33 @@ u32 __attribute__((used)) sfx_commit(u32 alias) {
         d->dual_save_clean = nv;
         sfx_emit_toast(d, nv ? UX_ACCENT_TEAL : UX_ACCENT_SLATE,
                        nv ? "STILLS FX * CLEAN COPY ON" : "STILLS FX * CLEAN COPY OFF");
+        return 1u;
+    }
+
+    /* Wave 33.2 non-destructive toggle Row 11 (alias 1001): cycle Optical Mist HDF (0..3)! */
+    if (alias == SFX_ALIAS_MIST) {
+        static const char MT[SFX_MIST_COUNT][20] = {
+            "MIST * OFF",
+            "MIST * BLACK 1/8",
+            "MIST * BLACK 1/4",
+            "MIST * WHITE HDF",
+        };
+        u8 nv = (u8)(((u32)d->mist_mode + 1u) % (u32)SFX_MIST_COUNT);
+        d->mist_mode = nv;
+        sfx_emit_toast(d, nv ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, MT[nv]);
+        return 1u;
+    }
+
+    /* Wave 33.2 non-destructive toggle Row 12 (alias 298): cycle Fuji Color Chrome (0..2)! */
+    if (alias == SFX_ALIAS_CHROME) {
+        static const char CT[SFX_CHROME_COUNT][20] = {
+            "CHROME * OFF",
+            "CHROME * WEAK",
+            "CHROME * STRONG",
+        };
+        u8 nv = (u8)(((u32)d->color_chrome + 1u) % (u32)SFX_CHROME_COUNT);
+        d->color_chrome = nv;
+        sfx_emit_toast(d, nv ? UX_ACCENT_GOLD : UX_ACCENT_SLATE, CT[nv]);
         return 1u;
     }
 
@@ -872,11 +904,18 @@ void * __attribute__((used)) sfx_worker_entry(void *arg) {
 }
 
 #ifndef HOST_TEST
+__attribute__((noinline)) static sfx_dlsym_t sfx_get_dlsym(void) {
+    if (H.appfw_base < 0x10000ULL) return 0;
+    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_DLSYM);
+    for (u32 k = 0u; k < 4u; k++) if (fn[k] != G_DLSYM[k]) return 0;
+    if (*(const volatile u64 *)(H.appfw_base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0;
+    return (sfx_dlsym_t)(H.appfw_base + APPFW_DLSYM);
+}
+
 static int sfx_resolve_pthread(struct sfx_data *d) {
     if (d->pt_resolved != 0u) return (d->pt_resolved == 1u);
-    if (H.appfw_base < 0x10000ULL || H.e_worker == 0u) { d->pt_resolved = 2u; return 0; }
-    const volatile u32 *fn = (const volatile u32 *)(H.appfw_base + APPFW_DLSYM);
-    for (u32 k = 0u; k < 4u; k++) if (fn[k] != G_DLSYM[k]) { d->pt_resolved = 2u; return 0; }
+    sfx_dlsym_t dl = H.e_worker ? sfx_get_dlsym() : 0;
+    if (!dl) { d->pt_resolved = 2u; return 0; }
 
     static const char s_create[]  = "pthread_create";
     static const char s_join[]    = "pthread_join";
@@ -886,8 +925,6 @@ static int sfx_resolve_pthread(struct sfx_data *d) {
     static const char s_param[]   = "pthread_attr_setschedparam";
     static const char s_stack[]   = "pthread_attr_setstacksize";
     static const char s_destroy[] = "pthread_attr_destroy";
-
-    sfx_dlsym_t dl = (sfx_dlsym_t)(H.appfw_base + APPFW_DLSYM);
     void *pc = dl(0, s_create), *pj = dl(0, s_join);
     if (!pc || !pj) { d->pt_resolved = 2u; return 0; }
     d->fn_pt_create = (u64)pc; d->fn_pt_join = (u64)pj;
@@ -982,11 +1019,8 @@ struct sfx_lc_snap {
 
 static u8 *sfx_stage_ensure(struct sfx_data *d, struct sfx_stage_pool *pool, u64 need) {
     if (pool->va && pool->cap >= need) return pool->va;
-    if (pool->va && pool->cap) {
-        sfx_anon_munmap(pool->va, pool->cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-        pool->va = 0; pool->cap = 0ULL;
-    }
+    sfx_munmap_tracked(d, pool->va, pool->cap);
+    pool->va = 0; pool->cap = 0ULL;
     u64 cap = 0ULL;
     u8 *p = (u8 *)sfx_anon_mmap(need, &cap);
     if (!p) return 0;
@@ -996,10 +1030,7 @@ static u8 *sfx_stage_ensure(struct sfx_data *d, struct sfx_stage_pool *pool, u64
 }
 
 static void sfx_stage_free(struct sfx_data *d, struct sfx_stage_pool *pool) {
-    if (pool->va && pool->cap) {
-        sfx_anon_munmap(pool->va, pool->cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-    }
+    sfx_munmap_tracked(d, pool->va, pool->cap);
     pool->va = 0; pool->cap = 0ULL;
 }
 
@@ -1078,8 +1109,7 @@ static sfx_err_t sfx_arm_double_exp_cnt(struct sfx_data *d, struct sfx_jpeg_dec 
     u16 w1 = 0u, h1 = 0u;
     sfx_err_t er = sfx_jpeg_probe(buf, m_main.valid_len, &w1, &h1, 0);
     if (er != SFX_OK) {
-        sfx_anon_munmap(buf, tmp_cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
+        sfx_munmap_tracked(d, buf, tmp_cap);
         return er;
     }
 
@@ -1212,46 +1242,56 @@ __attribute__((noinline)) static void sfx_capture_clean_snap(
 }
 
 #ifndef HOST_TEST
-__attribute__((noinline)) static int sfx_write_clean_file_raw(u32 seq, const u8 *buf, u32 len) {
-    /* Try /mnt/sd0/DCIM/101CLEAN/CLN0xxxx.JPG first, fallback /mnt/sd1/DCIM/101CLEAN/ */
-    static const char d0[] = "/mnt/sd0/DCIM/101CLEAN";
-    static const char d1[] = "/mnt/sd1/DCIM/101CLEAN";
-    const char *dir = d0;
-    /* mkdirat(AT_FDCWD=-100, dir, 0775); returns 0 or -EEXIST(-17) on valid card mount */
-    long mr = sc3(34, -100, (long)dir, 0775);
-    if (mr != 0 && mr != -17) {
-        dir = d1;
-        mr = sc3(34, -100, (long)dir, 0775);
-        if (mr != 0 && mr != -17) return 0;
+/* Wave 33.2 (#183/#190): Strict 0-NAND Removable-SD-Only Writer via libInfraFsys.so */
+__attribute__((noinline)) static int sfx_write_clean_file_raw(struct sfx_data *d, u32 seq, const u8 *buf, u32 len) {
+    if (d->fsys_resolved == 0u) {
+        sfx_dlsym_t dl = sfx_get_dlsym();
+        void *fo = dl ? dl(0, "Fsys_Open") : 0, *fw = dl ? dl(0, "Fsys_Write") : 0;
+        void *fc = dl ? dl(0, "Fsys_Close") : 0, *fg = dl ? dl(0, "Fsys_GetDriveLetter") : 0;
+        if (!fo || !fw || !fc || !fg) { d->fsys_resolved = 2u; return 0; }
+        d->fn_fsys_open = (u64)fo; d->fn_fsys_write = (u64)fw; d->fn_fsys_close = (u64)fc;
+        d->fn_fsys_get_drv = (u64)fg;
+        d->fn_fsys_mkdir = (u64)dl(0, "Fsys_Mkdir"); d->fn_fsys_flush = (u64)dl(0, "Fsys_Flush");
+        d->fn_fsys_get_mnt = (u64)dl(0, "Fsys_GetMountDrives");
+        d->fsys_resolved = 1u;
     }
-    char path[48];
-    u32 o = 0u;
-    while (dir[o]) { path[o] = dir[o]; o++; }
-    static const char pfx[] = "/CLN0";
-    for (u32 i = 0u; i < 5u; i++) path[o++] = pfx[i];
+    if (d->fsys_resolved != 1u || !d->fn_fsys_get_drv) return 0;
+    u32 mnt_mask = d->fn_fsys_get_mnt ? ((sfx_fsys_get_mnt_t)d->fn_fsys_get_mnt)() : 0x03FFFFFFu;
+    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
+    char drv = 0;
+    for (u32 slot = 0u; slot < 2u && !drv; slot++) {
+        int r = ((sfx_fsys_get_drv_t)d->fn_fsys_get_drv)(devs[slot]);
+        if (r >= 'a' && r <= 'z') r -= ('a' - 'A');
+        if (r >= 'A' && r <= 'Z' && ((mnt_mask >> (u32)(r - 'A')) & 1u) != 0u) drv = (char)r;
+    }
+    if (!drv) return 0;
+    char path[36];
+    static const char tmpl[] = "X:/DCIM/101CLEAN/CLN00000.JPG";
+    for (u32 i = 0u; i < sizeof(tmpl); i++) path[i] = tmpl[i];
+    path[0] = drv;
+    if (d->fn_fsys_mkdir) {
+        path[7] = '\0';  (void)((sfx_fsys_mkdir_t)d->fn_fsys_mkdir)(path); path[7] = '/';
+        path[16] = '\0'; (void)((sfx_fsys_mkdir_t)d->fn_fsys_mkdir)(path); path[16] = '/';
+    }
     u32 n = seq % 10000u;
-    path[o++] = (char)('0' + (n / 1000u) % 10u);
-    path[o++] = (char)('0' + (n / 100u)  % 10u);
-    path[o++] = (char)('0' + (n / 10u)   % 10u);
-    path[o++] = (char)('0' + (n % 10u));
-    path[o++] = '.'; path[o++] = 'J'; path[o++] = 'P'; path[o++] = 'G'; path[o] = '\0';
-
-    /* openat(AT_FDCWD, path, O_WRONLY|O_CREAT|O_TRUNC=0x241, 0664) */
-    long fd = sc4(56, -100, (long)path, 1 | 0x40 | 0x200, 0664);
-    if (fd < 0) return 0;
-    u32 done = 0u;
-    int ok = 1;
+    path[21] = (char)('0' + (n / 1000u) % 10u); path[22] = (char)('0' + (n / 100u) % 10u);
+    path[23] = (char)('0' + (n / 10u) % 10u);  path[24] = (char)('0' + (n % 10u));
+    void *hdl = 0;
+    if (((sfx_fsys_open_t)d->fn_fsys_open)(path, &hdl, 0x0Eu) != 0 || !hdl) return 0;
+    u32 done = 0u; int ok = 1;
     while (done < len) {
-        long w = sc3(64, fd, (long)(buf + done), (long)(len - done));
+        u32 chunk = len - done; if (chunk > 0x100000u) chunk = 0x100000u;
+        int w = ((sfx_fsys_write_t)d->fn_fsys_write)(hdl, buf + done, (int)chunk);
         if (w <= 0) { ok = 0; break; }
         done += (u32)w;
     }
-    if (ok) (void)sc1(82, fd); /* fsync */
-    (void)sc1(57, fd);         /* close */
+    if (ok && d->fn_fsys_flush) (void)((sfx_fsys_hdl_t)d->fn_fsys_flush)(hdl);
+    (void)((sfx_fsys_hdl_t)d->fn_fsys_close)(hdl);
     return ok;
 }
 #else
-static int sfx_write_clean_file_raw(u32 seq, const u8 *buf, u32 len) {
+static int sfx_write_clean_file_raw(struct sfx_data *d, u32 seq, const u8 *buf, u32 len) {
+    (void)d;
     return sfx_host_write_clean_file(seq, buf, len);
 }
 #endif
@@ -1283,7 +1323,10 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     d->active_stock_idx = stock;
     d->eff_grain_lvl    = stock_grain;
 
-    if (raw_mode == 0u && stock_grain == 0u) {
+    u8 mist_mode    = (d->mist_mode < (u8)SFX_MIST_COUNT) ? d->mist_mode : 0u;
+    u8 color_chrome = (d->color_chrome < (u8)SFX_CHROME_COUNT) ? d->color_chrome : 0u;
+
+    if (raw_mode == 0u && stock_grain == 0u && mist_mode == 0u && color_chrome == 0u) {
         __atomic_fetch_add(&d->pass_thru_cnt, 1u, __ATOMIC_RELAXED);
         return call_stock_record_still(in_param, out_param);
     }
@@ -1337,10 +1380,7 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     u64 ws_cap = 0ULL;
     struct sfx_workspace *ws = (struct sfx_workspace *)sfx_anon_mmap(sizeof(*ws), &ws_cap);
     if (!ws) {
-        if (clean_snap.buf && clean_snap.cap) {
-            sfx_anon_munmap(clean_snap.buf, clean_snap.cap);
-            if (d->mmap_active > 0u) d->mmap_active--;
-        }
+        sfx_munmap_tracked(d, clean_snap.buf, clean_snap.cap);
         d->last_err = (u32)SFX_ERR_MMAP_WS;
         sfx_unlock_and_drain(d);
         return call_stock_record_still(in_param, out_param);
@@ -1348,10 +1388,12 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     d->mmap_active++;
     sfx_setup_mt(ws, d);
 
-    /* Configure composable Per-Stock Grain level (0 = legacy mode behavior; 1..9 = per-stock level!) */
+    /* Configure composable Per-Stock Grain + Wave 33.2 Optical Mist HDF + Fuji Color Chrome */
     int explicit_grain_mode = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC || mode == SFX_MODE_GRAIN_800T);
     ws->grain_level    = explicit_grain_mode ? 0u : stock_grain;
     ws->grain_halation = (!explicit_grain_mode && stock_grain > 0u && is_800t) ? 1u : 0u;
+    ws->mist_mode      = mist_mode;
+    ws->color_chrome   = color_chrome;
 
     struct sfx_stage_pool stage_pool = { 0, 0ULL };
     struct sfx_lc_snap lc_snap = { 0, 0ULL, 0u, 0u, 0u, 0u, 0u, 0 };
@@ -1404,13 +1446,8 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         }
     }
 
-    if (lc_snap.buf && lc_snap.cap) {
-        sfx_anon_munmap(lc_snap.buf, lc_snap.cap);
-        if (d->mmap_active > 0u) d->mmap_active--;
-    }
-
-    sfx_anon_munmap(ws, ws_cap);
-    if (d->mmap_active > 0u) d->mmap_active--;
+    sfx_munmap_tracked(d, lc_snap.buf, lc_snap.cap);
+    sfx_munmap_tracked(d, ws, ws_cap);
 
     u64 t1 = sfx_now_ms();
     d->ms_elapsed = (u32)((t1 >= t0) ? (t1 - t0) : 0ULL);
@@ -1422,15 +1459,12 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     /* Write side-by-side clean original to /DCIM/101CLEAN/CLN0xxxx.JPG AFTER primary DCF write! */
     if (clean_snap.buf && clean_snap.len > 0u) {
         u32 cseq = __atomic_fetch_add(&d->clean_seq, 1u, __ATOMIC_RELAXED) + 1u;
-        if (sfx_write_clean_file_raw(cseq, clean_snap.buf, clean_snap.len)) {
+        if (sfx_write_clean_file_raw(d, cseq, clean_snap.buf, clean_snap.len)) {
             __atomic_fetch_add(&d->clean_saved_cnt, 1u, __ATOMIC_RELAXED);
         } else {
             __atomic_fetch_add(&d->clean_err_cnt, 1u, __ATOMIC_RELAXED);
         }
     }
-    if (clean_snap.buf && clean_snap.cap) {
-        sfx_anon_munmap(clean_snap.buf, clean_snap.cap);
-        if (d->mmap_active > 0u) __atomic_fetch_sub(&d->mmap_active, 1u, __ATOMIC_RELAXED);
-    }
+    sfx_munmap_tracked(d, clean_snap.buf, clean_snap.cap);
     return rc;
 }

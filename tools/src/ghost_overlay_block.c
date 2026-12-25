@@ -41,6 +41,11 @@ typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef int   (*fsys_getdrv_t)(const char *dev);
+typedef int   (*fsys_mkdir_t)(const char *path);
+typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
+typedef int   (*fsys_close_t)(void *hdl);
 
 struct ghost_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
@@ -95,6 +100,12 @@ static const u32 GHOST_ALIASES[7] = { 2751u, 2748u, 2749u, 2740u, 2741u, 2742u, 
 
 #define GHOST_PEER_SCOPE_LEAF_VA 0x05A196D0UL
 #define GHOST_PEER_SCOPE_MAGIC   0x504F4353u /* 'SCOP' */
+#define GHOST_PEER_OG_LEAF_VA    0x05A43BC8UL
+#define GHOST_PEER_OG_MAGIC_N    0x4E4D474Fu /* 'OGMN' */
+#define GHOST_PEER_OG_MAGIC_P    0x504D474Fu /* 'OGMP' */
+#define GHOST_PEER_FF60_LEAF_VA  0x05AA80B0UL
+#define GHOST_PEER_FF60_MAGIC    0x50303646u /* 'F60P' */
+#define GHOST_CP_OG_REG_BASE     0x00115780u /* 64B-aligned RO CP OG_MODE_REG_CP */
 #define GHOST_TOAST_DUR_MS       1600u
 
 /*
@@ -203,7 +214,7 @@ struct ghost_data {
     u32 ui_reading_idx;     /* Dekker guard: 0=idle, 1=fb[0], 2=fb[1], 3=spot */
     u32 has_adam_tok;
     u32 spot_seqlock;       /* even = stable, odd = writer updating spot */
-    u32 pad_align0;
+    u32 cp_og_mode;         /* CP-probed OG_MODE_REG_CP fallback (reuses 4B pad -> 0 ABI shift!) */
 
     u64 scratch_ptr;        /* volatile pointer to lazy ghost_scratch_t (0 when unmapped!) */
     u64 libsencore_base;
@@ -427,6 +438,33 @@ static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
     return 1;
 }
 
+/* Verified Ver. 2.01 appFw.so .rela.plt GOT slots for unloaded-GOT safety */
+#define APPFW_DLSYM_GOT       0x05BC1C10UL
+#define APPFW_FSYS_GETDRV_GOT 0x05BC1338UL
+#define APPFW_FSYS_MKDIR_GOT  0x05BC1848UL
+#define APPFW_FSYS_OPEN_GOT   0x05BC1A00UL
+#define APPFW_FSYS_WRITE_GOT  0x05BC1598UL
+#define APPFW_FSYS_CLOSE_GOT  0x05BC2518UL
+
+static int plt_ready(u64 plt_off, u64 got_off, const u32 *exp) {
+    if (!prologue_ok(H.base, plt_off, exp, 4u)) return 0;
+    return (*(const volatile u64 *)(H.base + got_off) >= 0x10000ULL) ? 1 : 0;
+}
+
+/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 Fsys_GetDriveLetter@0x0321b0:
+ * Queries ONLY /dev/mmca and /dev/mmcb (returns 0 if unmounted — NEVER falls back to 'A'!). */
+static int resolve_sd_drive_letter(void) {
+    if (!plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) return 0;
+    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
+    fsys_getdrv_t fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
+    for (u32 i = 0u; i < 2u; i++) {
+        int drv = fn_gd(devs[i]);
+        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+        if (drv >= 'A' && drv <= 'Z') return drv;
+    }
+    return 0;
+}
+
 static u32 read_sysmode(void) {
     if (!prologue_ok(H.base, APPFW_SYSTEM_MODE, G_SYSMODE, 5u)) return 0u;
     return *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
@@ -477,6 +515,41 @@ static u32 probe_peer_scope_info(u32 *out_dmm_yield) {
     return __atomic_load_n(&dw[6], __ATOMIC_ACQUIRE);
 }
 
+/* Lock-free probe of active Open Gate / CinemaScope mode from AP peer open_gate_c2 (0x05A43BC8)
+ * or ff60p_c2 (0x05AA80B0, mode 3 == 2.40:1 Scope 120p). Returns 0..7 (0 = 16:9 stock). */
+static u32 probe_peer_og_mode(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    u64 fn_va = *(const volatile u64 *)(H.base + GHOST_PEER_OG_LEAF_VA + 0xa8ULL);
+    if (fn_va >= 0x10000ULL && !(fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) {
+        u64 blk = fn_va & ~0xfffULL;
+        const volatile u32 *h32 = (const volatile u32 *)blk;
+        const volatile u64 *h64 = (const volatile u64 *)blk;
+        if ((h32[0] == GHOST_PEER_OG_MAGIC_N || h32[0] == GHOST_PEER_OG_MAGIC_P) &&
+            h32[1] == 1u && h64[1] == H.base && blk + (u64)h32[6] == fn_va) {
+            u64 dp = h64[2];
+            if (dp >= 0x10000ULL && (dp & 0xfffULL) == 0ULL) {
+                u32 og = __atomic_load_n(&((const volatile u32 *)dp)[3], __ATOMIC_ACQUIRE);
+                if (og >= 1u && og <= 6u) return og;
+            }
+        }
+    }
+    u64 f60_va = *(const volatile u64 *)(H.base + GHOST_PEER_FF60_LEAF_VA + 0xa8ULL);
+    if (f60_va >= 0x10000ULL && !(f60_va >= H.base && f60_va < H.base + 0x08000000ULL)) {
+        u64 blk = f60_va & ~0xfffULL;
+        const volatile u32 *h32 = (const volatile u32 *)blk;
+        const volatile u64 *h64 = (const volatile u64 *)blk;
+        if (h32[0] == GHOST_PEER_FF60_MAGIC && h32[1] == 1u &&
+            h64[1] == H.base && blk + (u64)h32[6] == f60_va) {
+            u64 dp = h64[2];
+            if (dp >= 0x10000ULL && (dp & 0xfffULL) == 0ULL) {
+                u32 fm = __atomic_load_n(&((const volatile u32 *)dp)[3], __ATOMIC_ACQUIRE);
+                if (fm == 3u) return 7u; /* Wave 22 2.40:1 CinemaScope 120p */
+            }
+        }
+    }
+    return 0u;
+}
+
 static void request_appfw_redraw(void) {
     volatile struct ghost_data *d = DATA();
     if (H.base < 0x10000ULL) return;
@@ -486,8 +559,8 @@ static void request_appfw_redraw(void) {
     if (got_val != dsb_va) return;
     volatile u32 *dsb = (volatile u32 *)dsb_va;
     u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
-    while (cur > 0u && cur <= 3u) {
-        if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    while (cur > 1u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             d->wakeup_calls++;
             return;
         }
@@ -524,17 +597,76 @@ static void ghost_emit_toast(const char *msg, u32 accent) {
     }
 }
 
-/* Optional clean reference .PPM snapshot to /DCIM/105REF/REF_NNNN.PPM (pure SD, 0 M4ROOT touches!) */
+/* Optional clean reference .PPM snapshot to A:/DCIM/105REF/REF_NNNN.PPM via Sony libInfraFsys.so
+ * (eSOL PrFILE2 — real SD card on ILCE-7CM2 Ver. 2.01!), with POSIX VFS fallback (0 M4ROOT touches!). */
 static int ghost_export_ref_ppm(const ghost_scratch_t *sc, u32 ref_h, u32 seq) {
-    static const char d0[] = "/mnt/sd/DCIM";
-    static const char d1[] = "/mnt/sd1/DCIM";
-    static const char d2[] = "/mnt/sd2/DCIM";
-    static const char d3[] = "/DCIM";
-    const char *roots[4] = { d0, d1, d2, d3 };
-    const char *dcim = 0;
+    char hdr[32];
+    u32 hlen = ghost_format_ppm_header(GHOST_SRC_W, ref_h, hdr);
+    u8 row_rgb[GHOST_SRC_W * 3u];
+    u32 n = seq % 10000u;
 
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
+        plt_ready(APPFW_FSYS_OPEN,   APPFW_FSYS_OPEN_GOT,   G_FSYS_OPEN)   &&
+        plt_ready(APPFW_FSYS_WRITE,  APPFW_FSYS_WRITE_GOT,  G_FSYS_WRITE)  &&
+        plt_ready(APPFW_FSYS_CLOSE,  APPFW_FSYS_CLOSE_GOT,  G_FSYS_CLOSE)) {
+        int drv = resolve_sd_drive_letter();
+        if (drv == 0) return 0; /* No removable SD mounted -> fail closed (0 NAND!) */
+
+        char fpath[48];
+        u32 fp = 0u;
+        fpath[fp++] = (char)drv; fpath[fp++] = ':'; fpath[fp++] = '/';
+        fpath[fp++] = 'D'; fpath[fp++] = 'C'; fpath[fp++] = 'I'; fpath[fp++] = 'M';
+        fpath[fp] = '\0';
+        (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(fpath);
+
+        static const char fsub[] = "/105REF";
+        for (u32 i = 0u; fsub[i]; i++) fpath[fp++] = fsub[i];
+        fpath[fp] = '\0';
+        (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(fpath);
+
+        static const char fpfx[] = "/REF_";
+        for (u32 i = 0u; fpfx[i]; i++) fpath[fp++] = fpfx[i];
+        fpath[fp++] = (char)('0' + ((n / 1000u) % 10u));
+        fpath[fp++] = (char)('0' + ((n / 100u)  % 10u));
+        fpath[fp++] = (char)('0' + ((n / 10u)   % 10u));
+        fpath[fp++] = (char)('0' + (n % 10u));
+        fpath[fp++] = '.'; fpath[fp++] = 'P'; fpath[fp++] = 'P'; fpath[fp++] = 'M';
+        fpath[fp] = '\0';
+
+        void *hdl = 0;
+        if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(fpath, &hdl, 0x0Eu /* W|CREAT|TRUNC */) == 0 && hdl != 0) {
+            fsys_write_t fn_wr = APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE);
+            int ok = (fn_wr(hdl, hdr, (int)hlen) == (int)hlen);
+            for (u32 y = 0u; ok && y < ref_h; y++) {
+                const u8 *sr = sc->ref_r + y * GHOST_SRC_W;
+                const u8 *sg = sc->ref_g + y * GHOST_SRC_W;
+                const u8 *sb = sc->ref_b + y * GHOST_SRC_W;
+                for (u32 x = 0u; x < GHOST_SRC_W; x++) {
+                    row_rgb[x * 3u + 0u] = sr[x];
+                    row_rgb[x * 3u + 1u] = sg[x];
+                    row_rgb[x * 3u + 2u] = sb[x];
+                }
+                if (fn_wr(hdl, row_rgb, (int)sizeof(row_rgb)) != (int)sizeof(row_rgb)) ok = 0;
+            }
+            (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(hdl);
+            return ok;
+        }
+        return 0;
+    }
+
+    /* Fallback POSIX VFS path (AArch64 O_DIRECTORY == 0x4000!) */
+    static const char roots[4][16] = {
+        "/mnt/sd/DCIM",
+        "/mnt/sd1/DCIM",
+        "/mnt/sd2/DCIM",
+        "/DCIM",
+    };
+    const char *dcim = 0;
     for (u32 i = 0u; i < 4u; i++) {
-        long dfd = sc3(56 /* SYS_openat */, -100, (long)roots[i], 0x10000 /* O_RDONLY|O_DIRECTORY */);
+        long dfd = sc3(56 /* SYS_openat */, -100, (long)roots[i], 0x4000 /* AArch64 O_RDONLY|O_DIRECTORY */);
         if (dfd >= 0) {
             (void)sc1(57, dfd);
             dcim = roots[i];
@@ -553,7 +685,6 @@ static int ghost_export_ref_ppm(const ghost_scratch_t *sc, u32 ref_h, u32 seq) {
 
     static const char pfx[] = "/REF_";
     for (u32 i = 0u; pfx[i]; i++) path[p++] = pfx[i];
-    u32 n = seq % 10000u;
     path[p++] = (char)('0' + ((n / 1000u) % 10u));
     path[p++] = (char)('0' + ((n / 100u)  % 10u));
     path[p++] = (char)('0' + ((n / 10u)   % 10u));
@@ -564,10 +695,7 @@ static int ghost_export_ref_ppm(const ghost_scratch_t *sc, u32 ref_h, u32 seq) {
     long fd = sc4(56 /* SYS_openat */, -100, (long)path, 1 | 0x40 | 0x200 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
     if (fd < 0) return 0;
 
-    char hdr[32];
-    u32 hlen = ghost_format_ppm_header(GHOST_SRC_W, ref_h, hdr);
     int ok = (sc3(64 /* SYS_write */, fd, (long)hdr, (long)hlen) == (long)hlen);
-    u8 row_rgb[GHOST_SRC_W * 3u];
     for (u32 y = 0u; ok && y < ref_h; y++) {
         const u8 *sr = sc->ref_r + y * GHOST_SRC_W;
         const u8 *sg = sc->ref_g + y * GHOST_SRC_W;
@@ -822,6 +950,7 @@ static int spawn_ghost_worker(void) {
     static const char s_pcr[]   = "pthread_create";
     static const char s_pdet[]  = "pthread_detach";
     if (H.base < 0x10000ULL || H.e_worker == 0u) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0;
     dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
     pt_create_t p_cr = (pt_create_t)dl(0, s_pcr);
     if (!p_cr) return 0;
@@ -856,6 +985,7 @@ static u32 label_make(void) {
     static const char s_pm[]   __attribute__((aligned(8))) = "/proc/self/mem";
     volatile struct ghost_data *d = DATA();
     if (H.base < 0x10000ULL) return 2u;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 2u;
     u64 a  = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
     u64 lb = a - LIBOBJ_INST;
     if (!a || (lb & 0xFFFULL)) return 2u;
@@ -912,6 +1042,7 @@ extern u32  ghost_host_sysmode(void);
 extern u32  ghost_host_rec_status(void);
 extern u32  ghost_host_active_sid(void);
 extern u32  ghost_host_peer_scope(u32 *out_dmm_yield);
+extern u32  ghost_host_og_mode(void);
 extern void ghost_host_sleep_ms(u32 ms);
 extern void ghost_host_request_redraw(void);
 extern ghost_scratch_t *ghost_host_scratch_alloc(void);
@@ -929,6 +1060,7 @@ static u32  read_sysmode(void)       { return ghost_host_sysmode(); }
 static u32  read_rec_status(void)    { return ghost_host_rec_status(); }
 static u32  read_active_sid(void)    { return ghost_host_active_sid(); }
 static u32  probe_peer_scope_info(u32 *y) { return ghost_host_peer_scope(y); }
+static u32  probe_peer_og_mode(void) { return ghost_host_og_mode(); }
 static void sleep_ms(u32 ms)         { ghost_host_sleep_ms(ms); }
 static void request_appfw_redraw(void) { ghost_host_request_redraw(); DATA()->wakeup_calls++; }
 static int  spawn_ghost_worker(void) { return ghost_host_spawn_worker(); }
@@ -1109,6 +1241,20 @@ static int ghost_capture_live_uyvy(
         }
     }
 
+    /* Also sample RO CP OG_MODE_REG_CP (0x00115780) while DMM is already held (cold-boot OG fallback!) */
+    {
+        u8 og_raw[64];
+        if (ghost_cp_read_ro(io, GHOST_CP_OG_REG_BASE, og_raw, 64u)) {
+            u32 ogw = gh_rd32(og_raw);
+            if ((ogw & 0xFFFF0000u) == 0x4F470000u) {
+                u32 oi = ogw & 0xFFFFu;
+                d->cp_og_mode = (oi <= 6u) ? oi : 0u;
+            } else {
+                d->cp_og_mode = 0u;
+            }
+        }
+    }
+
     /* Release DMM unit 0x192 IMMEDIATELY before NEON processing or PPM export! */
     ghost_dmm_release(io);
 
@@ -1250,7 +1396,13 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
             sleep_ms(40u);
             return 1;
         }
+        u32 og_eff = probe_peer_og_mode();
+        if (og_eff == 0u) og_eff = d->cp_og_mode;
+        u32 out_y0 = 0u, out_h = GHOST_HALF_OUT_H;
+        ghost_resolve_active_band(sm, og_eff, sid, d->ref_h, &out_y0, &out_h);
+
         if (d->rendered_mode == mode && d->rendered_ref_seq == d->ref_seq &&
+            d->active_y0_240 == out_y0 && d->active_h_240 == out_h &&
             __atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) != 0u) {
             sleep_ms(25u);
             return 1;
@@ -1262,9 +1414,6 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
             sleep_ms(2u);
             if (__atomic_load_n(&d->ui_reading_idx, __ATOMIC_ACQUIRE) == back + 1u) return 1;
         }
-
-        u32 out_y0 = (d->ref_h >= 200u) ? 0u : GHOST_ACTIVE_Y0_240;
-        u32 out_h  = (d->ref_h >= 200u) ? GHOST_HALF_OUT_H : GHOST_ACTIVE_H_240;
 
         if (mode == (u32)GHOST_MODE_SPLIT_WIPE_50) {
             ghost_render_split_wipe_240(sc->ref_r, sc->ref_g, sc->ref_b, d->ref_h,
@@ -1319,8 +1468,10 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
         }
 
         u32 cmp_h  = (src_h < d->ref_h) ? src_h : d->ref_h;
-        u32 out_y0 = (cmp_h >= 200u) ? 0u : GHOST_ACTIVE_Y0_240;
-        u32 out_h  = (cmp_h >= 200u) ? GHOST_HALF_OUT_H : GHOST_ACTIVE_H_240;
+        u32 og_eff = probe_peer_og_mode();
+        if (og_eff == 0u) og_eff = d->cp_og_mode;
+        u32 out_y0 = 0u, out_h = GHOST_HALF_OUT_H;
+        ghost_resolve_active_band(sm, og_eff, sid, cmp_h, &out_y0, &out_h);
 
         ghost_edge_stats_t est;
         ghost_render_edge_diff_240(sc->live_y, sc->ref_y, cmp_h, sc->fb[back], out_y0, out_h, &est);

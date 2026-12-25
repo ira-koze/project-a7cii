@@ -77,12 +77,25 @@ APPFW_HOOK_ISBIN   = 0x02887B58
 # Verified Ver. 2.01 appFw.so & libObj.so runtime functions/offsets
 APPFW_FN_MEM_ALLOC     = 0x03020F70
 APPFW_FN_COPY_TO_DMM   = 0x030210C8
-APPFW_FN_IPC_SET_USER  = 0x034CFAC8
-APPFW_FN_MPR_SET_VFX   = 0x034C6418
-APPFW_FN_DISP_LUT_VAL  = 0x028672D4
-APPFW_FN_SEL_LUT_VAL   = 0x028696C4
-APPFW_FN_LOG_SHOOT_VAL = 0x0286725C
-APPFW_FN_EMBED_LUT_VAL = 0x028672AC
+APPFW_FN_IPC_SET_APPLY = 0x034CFA08  # Cetus PID 0x4154 (set_apply_lut)
+APPFW_FN_IPC_SET_BASE  = 0x034CFA48  # Cetus PID 0x4157 (set_base_picture_setting)
+APPFW_FN_IPC_SET_USER  = 0x034CFAC8  # Cetus PID 0x4155 (set_user_lut_binary_data)
+APPFW_FN_MPR_SET_DISP  = 0x034C6398  # MPR 0x200d/0x0163 (video_set_disp_lut)
+APPFW_FN_MPR_SET_VFX   = 0x034C6418  # MPR 0x200d/0x0166 (SetVfxMlutParam)
+APPFW_FN_SEQ_NEXT_ID   = 0x0352D794  # volatile monotonic IPC seq_id counter
+APPFW_FN_DISP_LUT_VAL  = 0x0286CB40  # PRM_setting_apply_lut (sid=0x07e7, 0x07e73340, 0=ON, 1=OFF!)
+APPFW_FN_SEL_LUT_VAL   = 0x028696C4  # PRM_setting_select_lut (sid=0x066e, 0x07e70620)
+APPFW_FN_LOG_SHOOT_VAL = 0x0286725C  # PRM_setting_log_shooting (sid=0x0585, 0x07e6e478)
+APPFW_FN_GAMUT_VAL     = 0x02867284  # PRM_setting_gamut (sid=0x0586, 0x07e6e4a0)
+APPFW_FN_EMBED_LUT_VAL = 0x028672AC  # PRM_setting_embed_lut_file (sid=0x0587, 0x07e6e4c0, 0=ON, 1=OFF, 2=INVALID!)
+APPFW_FN_PP_VAL        = 0x0286969C  # PRM_setting_picture_profile (sid=0x066d, 0x07e705f0)
+APPFW_FN_GEN_MODE_VAL  = 0x02879804  # general_shooting_mode (0x07e81af0, 0=Still, 1=Movie)
+APPFW_FN_SUB_MODE_VAL  = 0x0287A9F8  # sub_mode (0x07e82ae8)
+APPFW_FN_DISP_X2C_VAL  = 0x0286CFC8  # sid=0x0804 (0x07e73770)
+APPFW_FN_CINE_MODE_VAL = 0x02868C24  # cinematic_mode (0x07e6fb60)
+APPFW_FN_CINE_LOOK_VAL = 0x0286DCE8  # cinematic_mode_look (0x07e74ce0)
+APPFW_FN_USER_EXIST    = 0x0288E2D8  # is_exist_user_lut[16] (0x07ee92d0)
+APPFW_FN_USER_INSIG    = 0x0288E328  # user_lut_input_sig[16] (0x07eeb468)
 APPFW_FN_PROP_NOTIFY1  = 0x02506FF0
 APPFW_FN_PROP_NOTIFY2  = 0x02506218
 APPFW_FN_DRAW_STATE_B  = 0x01E4C4DC
@@ -364,23 +377,45 @@ cave_bytes, patch_load, patch_exist, patch_isbin, va_load_fb, va_exist_fb = buil
 # 2. Generate mlut_ram_pool.h (ALL 27 Native Rows + Ver. 2.01 Prologue Guards)
 # =========================================================================
 def make_pool_header():
-    g_inst         = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
-    g_mktext       = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
-    g_mem_alloc    = struct.unpack("<6I", appfw.at(APPFW_FN_MEM_ALLOC, 24))
-    g_copy_to_dmm  = struct.unpack("<6I", appfw.at(APPFW_FN_COPY_TO_DMM, 24))
-    g_ipc_set_user = struct.unpack("<6I", appfw.at(APPFW_FN_IPC_SET_USER, 24))
-    g_mpr_set_vfx  = struct.unpack("<6I", appfw.at(APPFW_FN_MPR_SET_VFX, 24))
-    g_disp_lut_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_DISP_LUT_VAL, 20))
-    g_sel_lut_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_SEL_LUT_VAL, 20))
-    g_log_shoot_fn = struct.unpack("<5I", appfw.at(APPFW_FN_LOG_SHOOT_VAL, 20))
-    g_embed_lut_fn = struct.unpack("<5I", appfw.at(APPFW_FN_EMBED_LUT_VAL, 20))
-    g_prop_n1      = struct.unpack("<6I", appfw.at(APPFW_FN_PROP_NOTIFY1, 24))
-    g_prop_n2      = struct.unpack("<2I", appfw.at(APPFW_FN_PROP_NOTIFY2, 8))
-    g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_FN_DRAW_STATE_B, 28))
+    g_inst          = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
+    g_mktext        = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_mem_alloc     = struct.unpack("<6I", appfw.at(APPFW_FN_MEM_ALLOC, 24))
+    g_copy_to_dmm   = struct.unpack("<6I", appfw.at(APPFW_FN_COPY_TO_DMM, 24))
+    g_ipc_set_apply = struct.unpack("<8I", appfw.at(APPFW_FN_IPC_SET_APPLY, 32))
+    g_ipc_set_base  = struct.unpack("<8I", appfw.at(APPFW_FN_IPC_SET_BASE, 32))
+    g_ipc_set_user  = struct.unpack("<6I", appfw.at(APPFW_FN_IPC_SET_USER, 24))
+    g_mpr_set_disp  = struct.unpack("<8I", appfw.at(APPFW_FN_MPR_SET_DISP, 32))
+    g_mpr_set_vfx   = struct.unpack("<6I", appfw.at(APPFW_FN_MPR_SET_VFX, 24))
+    g_seq_next_id   = struct.unpack("<6I", appfw.at(APPFW_FN_SEQ_NEXT_ID, 24))
+    g_disp_lut_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_DISP_LUT_VAL, 20))
+    g_sel_lut_fn    = struct.unpack("<5I", appfw.at(APPFW_FN_SEL_LUT_VAL, 20))
+    g_log_shoot_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_LOG_SHOOT_VAL, 20))
+    g_gamut_fn      = struct.unpack("<5I", appfw.at(APPFW_FN_GAMUT_VAL, 20))
+    g_embed_lut_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_EMBED_LUT_VAL, 20))
+    g_pp_fn         = struct.unpack("<5I", appfw.at(APPFW_FN_PP_VAL, 20))
+    g_gen_mode_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_GEN_MODE_VAL, 20))
+    g_sub_mode_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_SUB_MODE_VAL, 20))
+    g_disp_x2c_fn   = struct.unpack("<5I", appfw.at(APPFW_FN_DISP_X2C_VAL, 20))
+    g_cine_mode_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_CINE_MODE_VAL, 20))
+    g_cine_look_fn  = struct.unpack("<5I", appfw.at(APPFW_FN_CINE_LOOK_VAL, 20))
+    g_user_exist_fn = struct.unpack("<5I", appfw.at(APPFW_FN_USER_EXIST, 20))
+    g_user_insig_fn = struct.unpack("<5I", appfw.at(APPFW_FN_USER_INSIG, 20))
+    g_prop_n1       = struct.unpack("<6I", appfw.at(APPFW_FN_PROP_NOTIFY1, 24))
+    g_prop_n2       = struct.unpack("<2I", appfw.at(APPFW_FN_PROP_NOTIFY2, 8))
+    g_draw_state_b  = struct.unpack("<7I", appfw.at(APPFW_FN_DRAW_STATE_B, 28))
+
+    # Binary-verify unique trace IDs & getter RET epilogues on Ver. 2.01 appFw.so!
+    assert g_ipc_set_apply[6] == 0x52802221, hex(g_ipc_set_apply[6])  # mov w1, #0x111 (set_apply_lut)
+    assert g_ipc_set_base[6]  == 0x52802241, hex(g_ipc_set_base[6])   # mov w1, #0x112 (set_base_picture_setting)
+    assert g_mpr_set_disp[6]  == 0x52800661, hex(g_mpr_set_disp[6])   # mov w1, #0x33  (video_set_disp_lut)
+    for g in (g_disp_lut_fn, g_sel_lut_fn, g_log_shoot_fn, g_gamut_fn, g_embed_lut_fn,
+              g_pp_fn, g_gen_mode_fn, g_sub_mode_fn, g_disp_x2c_fn, g_cine_mode_fn,
+              g_cine_look_fn, g_user_exist_fn, g_user_insig_fn):
+        assert g[4] == 0xD65F03C0, [hex(x) for x in g]
 
     row_texts = (
         [
-            "Off (Stock)",
+            "Off",
             "S-709",
             "EL Zone S-Log3",
             "ARRI False Color",
@@ -418,12 +453,25 @@ def make_pool_header():
         f"static const u32 G_SEL_LUT_FN[5]    = {{ {fmt_u32(g_sel_lut_fn)} }};",
         f"static const u32 G_LOG_SHOOT_FN[5]  = {{ {fmt_u32(g_log_shoot_fn)} }};",
         f"static const u32 G_EMBED_LUT_FN[5]  = {{ {fmt_u32(g_embed_lut_fn)} }};",
-        f"static const u32 G_PROP_NOTIFY1[6]  = {{ {fmt_u32(g_prop_n1)} }};",
-        f"static const u32 G_PROP_NOTIFY2[2]  = {{ {fmt_u32(g_prop_n2)} }};",
-        f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
+        f"static const u32 G_PROP_NOTIFY1[6]   = {{ {fmt_u32(g_prop_n1)} }};",
+        f"static const u32 G_PROP_NOTIFY2[2]   = {{ {fmt_u32(g_prop_n2)} }};",
+        f"static const u32 G_DRAW_STATE_B[7]   = {{ {fmt_u32(g_draw_state_b)} }};",
         "#ifndef MLUT_NO_LABELS",
-        f"static const u32 G_INST[7]          = {{ {fmt_u32(g_inst)} }};",
-        f"static const u32 G_MKTEXT[8]        = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_IPC_SET_APPLY[8]  = {{ {fmt_u32(g_ipc_set_apply)} }};",
+        f"static const u32 G_IPC_SET_BASE[8]   = {{ {fmt_u32(g_ipc_set_base)} }};",
+        f"static const u32 G_MPR_SET_DISP[8]   = {{ {fmt_u32(g_mpr_set_disp)} }};",
+        f"static const u32 G_SEQ_NEXT_ID[6]    = {{ {fmt_u32(g_seq_next_id)} }};",
+        f"static const u32 G_GAMUT_FN[5]       = {{ {fmt_u32(g_gamut_fn)} }};",
+        f"static const u32 G_PP_FN[5]          = {{ {fmt_u32(g_pp_fn)} }};",
+        f"static const u32 G_GEN_MODE_FN[5]    = {{ {fmt_u32(g_gen_mode_fn)} }};",
+        f"static const u32 G_SUB_MODE_FN[5]    = {{ {fmt_u32(g_sub_mode_fn)} }};",
+        f"static const u32 G_DISP_X2C_FN[5]    = {{ {fmt_u32(g_disp_x2c_fn)} }};",
+        f"static const u32 G_CINE_MODE_FN[5]   = {{ {fmt_u32(g_cine_mode_fn)} }};",
+        f"static const u32 G_CINE_LOOK_FN[5]   = {{ {fmt_u32(g_cine_look_fn)} }};",
+        f"static const u32 G_USER_EXIST_FN[5]  = {{ {fmt_u32(g_user_exist_fn)} }};",
+        f"static const u32 G_USER_INSIG_FN[5]  = {{ {fmt_u32(g_user_insig_fn)} }};",
+        f"static const u32 G_INST[7]           = {{ {fmt_u32(g_inst)} }};",
+        f"static const u32 G_MKTEXT[8]         = {{ {fmt_u32(g_mktext)} }};",
         "static const struct mlut_label_slot MLUT_LABELS[MLUT_NLABELS] = {",
     ]
     for va_a, va_b, ea, eb, txt in labels:

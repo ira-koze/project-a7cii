@@ -74,6 +74,7 @@ struct wh_hook_spec {
 #endif
 
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 /* ---- Constants & ABI ---- */
 #define WH_VER                  1u
@@ -110,7 +111,7 @@ struct wh_hook_spec {
 /* Snapshot buffer sizing (40 KB persistent anonymous RW mmap in AP LPDDR4) */
 #define WH_SNAP_MAGIC           0x504E534Cu /* 'LSNP' */
 #define WH_SNAP_MMAP_BYTES      40960UL
-#define WH_SNAP_MAX_HOOKS       64u
+#define WH_SNAP_MAX_HOOKS       96u         /* covers all Lab CP modes incl. scope120p + sq240p + pal50_ff241 */
 #define WH_SNAP_MAX_CAVES       64u
 #define WH_SNAP_DATA_CAP        36864u      /* 36 KB raw cave payload cap (max Lab mode ~14 KB) */
 #define WH_CHUNK_MAX            2048u
@@ -140,7 +141,8 @@ struct wh_hook_spec {
 #define WH_JUMP_NS              100000000ULL  /* 100 ms clock delta jump */
 #define WH_FRAME_GAP_NS         1500000000ULL /* 1.5 s frame gap */
 #define WH_PROBE_INTERVAL_NS    100000000ULL  /* 100 ms between probe retries */
-#define WH_PROBE_BUDGET_INIT    25u
+#define WH_PROBE_BUDGET_INIT    50u           /* up to 5.0 s while CP PCIe EP / UIPC boots */
+#define WH_STILLS_BUDGET_INIT   30u           /* up to 3.0 s retry budget upon entering Stills */
 #define WH_DMM_MAX_RETRIES      6u
 #define WH_DMM_RETRY_NS         15000000L     /* 15 ms */
 
@@ -553,6 +555,7 @@ struct wh_io {
     long     dma_map;
     u64      dma_maplen;
     volatile u8 *dma_buf;
+    int      dmm_yielded;
 };
 
 static int resolve_sencore(u64 sb, struct wh_io *io) {
@@ -792,7 +795,7 @@ static void post_film_toast(const char *msg, u32 accent, u32 dur_ms) {
 }
 
 #else /* HOST_TEST */
-struct wh_io { int dummy; };
+struct wh_io { int dummy; int dmm_yielded; };
 extern u64  host_read_clock_ns(u32 clk_id);
 extern u32  host_read_rec_status(void);
 extern u32  host_open_io(struct wh_io *io, u32 max_tries);
@@ -838,6 +841,26 @@ static void wh_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
         return;
     }
     post_film_toast(msg, accent, dur_ms);
+}
+
+/* Wave 32.2: Yield `scope_osd` persistent 61 KB DMM Unit 0x192 cleanly before
+ * allocating our 4 KB DMM buffer, and release strictly after `dmm_free`. */
+static u32 wh_open_io(struct wh_io *io, u32 max_tries) {
+    io->dmm_yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
+    u32 oerr = open_io(io, max_tries);
+    if (oerr != WH_ERR_OK && io->dmm_yielded) {
+        scope_dmm_yield_release((sdy_u64)H.base);
+        io->dmm_yielded = 0;
+    }
+    return oerr;
+}
+
+static void wh_close_io(struct wh_io *io) {
+    close_io(io);
+    if (io->dmm_yielded) {
+        scope_dmm_yield_release((sdy_u64)H.base);
+        io->dmm_yielded = 0;
+    }
 }
 
 static int cp_read32(struct wh_io *io, u64 addr, u32 *out) {
@@ -1146,22 +1169,44 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     tmp_buf = alloc_scratch(WH_CHUNK_MAX);
     if (!tmp_buf) { err = WH_ERR_SCRATCH_MMAP; goto fail; }
 
-    /* 3B. Verify UIPC SenSlave handle chain (0x01a7eaac -> node+0x14 == 0x00bef5c3) */
+    /* 3B. Verify UIPC SenSlave handle chain (0x01a7eaac -> node+0x14 == 0x00bef5c3).
+     *     During early CP boot after Suspend-to-RAM resume, DMA reads or NULL pointers
+     *     are transient (0 bytes written to CP yet) -> retry while probe_budget > 0. */
     u32 uipc_node = 0u, uipc_fn = 0u;
-    if (!cp_read32(io, WH_CP_UIPC_HDL_VA, &uipc_node) || bad_cp_ptr(uipc_node)) {
+    if (!cp_read32(io, WH_CP_UIPC_HDL_VA, &uipc_node)) {
+        d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (uipc_node == 0u) {
+        d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
+        err = WH_ERR_UIPC_NODE;
+        goto retry_or_fail;
+    }
+    if (bad_cp_ptr(uipc_node)) {
         d->last_guard_addr = (u32)WH_CP_UIPC_HDL_VA;
         err = WH_ERR_UIPC_NODE;
         goto fail;
     }
     d->last_uipc_node = uipc_node;
-    if (!cp_read32(io, (u64)uipc_node + WH_CP_UIPC_FN_OFF, &uipc_fn) || uipc_fn != WH_CP_UIPC_STOCK_FN) {
+    if (!cp_read32(io, (u64)uipc_node + WH_CP_UIPC_FN_OFF, &uipc_fn)) {
+        d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
+        err = WH_ERR_DMA_RD;
+        goto retry_or_fail;
+    }
+    if (uipc_fn == 0u) {
+        d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
+        err = WH_ERR_UIPC_FN;
+        goto retry_or_fail;
+    }
+    if (uipc_fn != WH_CP_UIPC_STOCK_FN) {
         d->last_guard_addr = uipc_node + (u32)WH_CP_UIPC_FN_OFF;
         err = WH_ERR_UIPC_FN;
         goto fail;
     }
 
     /* 3C. Verify Cold Cave 0x00c2ff00..0x00c2ff3f is 64 zero bytes */
-    if (!cp_read(io, WH_CP_COLD_CAVE_VA, 64u, tmp_buf)) { err = WH_ERR_DMA_RD; goto fail; }
+    if (!cp_read(io, WH_CP_COLD_CAVE_VA, 64u, tmp_buf)) { err = WH_ERR_DMA_RD; goto retry_or_fail; }
     for (u32 i = 0u; i < 64u; i++) {
         if (tmp_buf[i] != 0u) {
             d->last_guard_addr = (u32)WH_CP_COLD_CAVE_VA + i;
@@ -1173,7 +1218,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     /* 3D. If dmmwb4688 was active at snapshot time, verify all 4x20B stock records match bit-for-bit */
     if (snap->has_dmmwb) {
         for (u32 i = 0u; i < 4u; i++) {
-            if (!cp_read(io, (u64)WH_DMM_RECS[i].rec_addr, 20u, tmp_buf)) { err = WH_ERR_DMA_RD; goto fail; }
+            if (!cp_read(io, (u64)WH_DMM_RECS[i].rec_addr, 20u, tmp_buf)) { err = WH_ERR_DMA_RD; goto retry_or_fail; }
             for (u32 j = 0u; j < 20u; j++) {
                 if (tmp_buf[j] != WH_DMM_RECS[i].stock[j]) {
                     d->last_guard_addr = WH_DMM_RECS[i].rec_addr + j;
@@ -1192,7 +1237,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         while (off < len) {
             u32 n = len - off;
             if (n > WH_CHUNK_MAX) n = WH_CHUNK_MAX;
-            if (!cp_read(io, (u64)addr + off, n, tmp_buf)) { err = WH_ERR_DMA_RD; goto fail; }
+            if (!cp_read(io, (u64)addr + off, n, tmp_buf)) { err = WH_ERR_DMA_RD; goto retry_or_fail; }
             for (u32 k = 0u; k < n; k++) {
                 if (tmp_buf[k] != 0u) {
                     d->last_guard_addr = addr + off + k;
@@ -1208,7 +1253,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     for (u32 i = 0u; i < snap->nhooks; i++) {
         u32 addr = snap->hooks[i].addr;
         u32 len  = snap->hooks[i].len;
-        if (!cp_read(io, (u64)addr, len, tmp_buf)) { err = WH_ERR_DMA_RD; goto fail; }
+        if (!cp_read(io, (u64)addr, len, tmp_buf)) { err = WH_ERR_DMA_RD; goto retry_or_fail; }
         for (u32 k = 0u; k < len; k++) {
             if (tmp_buf[k] != snap->hooks[i].stock[k]) {
                 d->last_guard_addr = addr + k;
@@ -1455,6 +1500,14 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     wh_post_toast("LAB WAKE-HEAL * CP RESTORED (OK)", UX_PRIO_ACTION, WH_ACCENT_GREEN, 2000u);
     return WH_ERR_OK;
 
+retry_or_fail:
+    if (d->probe_budget > 0u) {
+        if (tmp_buf) free_scratch(tmp_buf, WH_CHUNK_MAX);
+        d->last_err = err;
+        d->probe_dma_retry++;
+        return err;
+    }
+
 fail:
     if (tmp_buf) free_scratch(tmp_buf, WH_CHUNK_MAX);
     d->last_err = err;
@@ -1490,10 +1543,10 @@ u32 wake_heal_tick(u32 sm) {
     if ((!d->snap_ok || d->force_resnap) && sm == 2u && read_rec_status() == 0u) {
         if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQ_REL) == 0u) {
             struct wh_io io;
-            u32 oerr = open_io(&io, 2u);
+            u32 oerr = wh_open_io(&io, 2u);
             if (oerr == WH_ERR_OK) {
                 u32 serr = do_take_snapshot(&io);
-                close_io(&io);
+                wh_close_io(&io);
                 d->last_err = serr;
                 if (serr == WH_ERR_OK) d->force_resnap = 0u;
             } else {
@@ -1513,12 +1566,16 @@ u32 wake_heal_tick(u32 sm) {
         trig |= 1u;
     } else {
         u64 d_mono = mono_ns - d->last_mono_ns;
-        if (boot_ns >= d->last_boot_ns && (boot_ns - d->last_boot_ns) > d_mono + WH_JUMP_NS) trig |= 2u;
-        if (real_ns >= d->last_real_ns) {
+        if (boot_ns < d->last_boot_ns) trig |= 2u;
+        else if ((boot_ns - d->last_boot_ns) > d_mono + WH_JUMP_NS) trig |= 2u;
+        if (real_ns < d->last_real_ns) {
+            trig |= 4u;
+        } else {
             u64 d_real = real_ns - d->last_real_ns;
             if (d_real > d_mono + WH_JUMP_NS) trig |= 4u;
             if (d_real >= WH_FRAME_GAP_NS)    trig |= 8u;
         }
+        if (d_mono >= WH_FRAME_GAP_NS) trig |= 8u;
     }
     if (d->force_probe) { d->force_probe = 0u; trig |= 16u; }
 
@@ -1535,7 +1592,7 @@ u32 wake_heal_tick(u32 sm) {
 
     int want_heal_now = (d->heal_pending != 0u && sm == 2u);
     if (want_heal_now && d->probe_budget == 0u) {
-        d->probe_budget  = 10u;
+        d->probe_budget  = WH_STILLS_BUDGET_INIT;
         d->last_probe_ns = 0ULL;
     }
     if (!want_heal_now && d->probe_budget == 0u) return 0u;
@@ -1552,12 +1609,12 @@ u32 wake_heal_tick(u32 sm) {
     if (d->probe_budget > 0u) d->probe_budget--;
 
     struct wh_io io;
-    u32 oerr = open_io(&io, want_heal_now ? WH_DMM_MAX_RETRIES : 1u);
+    u32 oerr = wh_open_io(&io, want_heal_now ? WH_DMM_MAX_RETRIES : 1u);
     u32 res = 0u;
     if (oerr == WH_ERR_OK) {
         u32 prev_ok = d->heal_ok_cnt;
         u32 herr = do_wake_heal_inner(&io, sm);
-        close_io(&io);
+        wh_close_io(&io);
         res = (herr == WH_ERR_OK && d->heal_ok_cnt > prev_ok) ? 1u : 0u;
     } else {
         d->probe_dma_retry++;

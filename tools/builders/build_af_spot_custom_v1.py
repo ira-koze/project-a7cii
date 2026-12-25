@@ -84,7 +84,7 @@ ROW_BASE_VA = 0x05A852C0
 ALIASES     = [3319, 3320, 3321, 3322, 3323, 3324]
 LABELS_TXT  = [
     "AF Spot Custom",
-    "Stock (Off)",
+    "Off",
     "Spot: XS (14x16)",
     "Spot: XL (79x64)",
     "Wide Bar (3:1)",

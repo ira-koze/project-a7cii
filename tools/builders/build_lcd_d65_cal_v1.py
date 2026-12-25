@@ -57,7 +57,7 @@ ROW_BASE   = 0x05A7A9D0
 ALIASES    = [1008, 1009, 1010]
 ROW_VAS    = {a: ROW_BASE + idx * ROW_BYTES for idx, a in enumerate(ALIASES)}
 LABELS_TXT = [
-    "Off (Stock LCD)",
+    "Off",
     "D65 Studio",
     "D65 Warm Cinema",
 ]
@@ -440,14 +440,18 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
     md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
     insns = list(md.disasm(code, base_va))
     assert len(insns) * 4 == len(code), f"{label}: undecoded words ({len(insns)*4} vs {len(code)})!"
-    adrp_hits, lse_hits = [], []
+    adrp_hits, lse_hits, fp_hits = [], [], []
     reg_val = {}
     for ins in insns:
         mn = ins.mnemonic.lower()
+        ops = ins.op_str.lower()
         if forbid_adrp and mn == "adrp":
             adrp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
         if mn.startswith(LSE_PREFIXES):
             lse_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
+        if forbid_adrp and (mn.startswith(("f", "uaddv", "addv", "dup", "ext", "ins", "movi")) or re.search(r"\b[vqdsbh]\d+\b", ops)):
+            if not mn.startswith(("f" + "or",)) and re.search(r"\b[vqds]\d+\b", ops):
+                fp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
         if mn in ("mov", "movz", "movk"):
             m = re.match(r"^([wx]\d+),\s*#(0x[0-9a-fA-F]+|\d+)(?:,\s*lsl\s*#(0x[0-9a-fA-F]+|\d+))?$", ins.op_str)
             if m:
@@ -464,6 +468,7 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
                 assert val not in NVRAM_BLACKLIST, f"{label}: Forbidden NVRAM writer @ 0x{ins.address:x}: 0x{val:08x}"
     assert not adrp_hits, f"{label}: Forbidden ADRP: {adrp_hits[:8]}"
     assert not lse_hits,  f"{label}: Forbidden ARMv8.1 LSE: {lse_hits[:8]}"
+    assert not fp_hits,   f"{label}: Forbidden FP/SIMD in PIC .text: {fp_hits[:8]}"
 
 
 def compile_pic_block(pool_h: Path, block_rows: list[bytes]):
@@ -486,7 +491,8 @@ def compile_pic_block(pool_h: Path, block_rows: list[bytes]):
         )
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53-fp_armv8-neon",
+            "-mgeneral-regs-only", "-mno-implicit-float", "-mno-outline-atomics",
             "-mcmodel=tiny", "-Oz", "-fPIC", "-fno-plt", "-fno-jump-tables", "-fno-builtin",
             "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror",
@@ -553,7 +559,7 @@ def compile_pic_block(pool_h: Path, block_rows: list[bytes]):
             syms["lcd_avail"], syms["lcd_get"], syms["lcd_set"], syms["lcd_commit"],
             rows_off, len(block_rows), syms["lcd_cond"], syms["lcd_restore_stock"],
         )
-        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, lock-free lcd_get ({gsz} B), "
+        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 FP/SIMD, 0 NVRAM, lock-free lcd_get ({gsz} B), "
               f"code+rodata={len(code)} B, total_block={len(img)} B")
         return bytes(img), len(code), rows_off, syms
 
@@ -735,8 +741,10 @@ def main():
         so_path = OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-shared", "-nostdlib", "-Oz", "-fno-plt", "-fno-stack-protector",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
+            "-mgeneral-regs-only", "-mno-implicit-float", "-mno-outline-atomics",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
+            "-shared", "-nostdlib", "-ffreestanding", "-fno-builtin", "-Oz", "-fno-plt", "-fno-stack-protector",
             "-fno-asynchronous-unwind-tables", "-fvisibility=hidden",
             "-Wall", "-Wextra", "-Werror",
             f"-DLEVEL={lv}", f"-DPB_DATA_WORDS={DATA_WORDS}",
@@ -758,13 +766,26 @@ def main():
         "design": DESIGN,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "title": "Rear LCD D65 Calibration (Pure sen_dma_transfer 23-LUT Panel-0 Calibration, EVF Stock, 0 B Cave, 0 NVRAM)",
+        "title": "Rear LCD D65 Calibration + True DCL3 VPH-P1 Hardware CABC & Chroma Bypass (Panel-0 Only, EVF Stock, 0 B Cave, 0 NVRAM)",
         "library": "appFw.so",
         "levels": [36, 37, 38],
         "rx_cave_bytes": 0,
         "nvram_writes": 0,
         "cp_panel0_range": ["0x0226a420", "0x022728da"],
         "cp_evf_panel2_untouched": ["0x0227ad94", "0x0228324e"],
+        "cp_vph_p1_cabc_bypass": {
+            "cabc_hdr_addr": "0x0226a496",
+            "cabc_hdr_bytes": 3,
+            "vph_std_rec": "0x0226f8c8",
+            "vph_bri_base": "0x0226a55a",
+            "vph_bri_count": 16,
+            "vph_cabc_base": "0x0226c37c",
+            "vph_cabc_count": 16,
+            "vph_mode_base": "0x0226fb2c",
+            "vph_mode_count": 21,
+            "total_vph_recs": 54,
+            "dmyl_handshake": True,
+        },
         "cp_luts_calibrated": {
             "valid_flag": "0x022726cd",
             "boot_lut": "0x0226a7be",
@@ -772,7 +793,7 @@ def main():
             "mode_luts_base": "0x022705d6",
             "mode_luts_count": 21,
             "total_slots": 23,
-            "snapshot_bytes": 8096,
+            "snapshot_bytes": 16384,
         },
         "menu": {
             "leaf_va": hex(LEAF_VA),

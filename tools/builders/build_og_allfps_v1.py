@@ -992,9 +992,12 @@ def collect_av_allfps_writes():
         if f0 == 0x0E:
             raw.append((poff + 0x8C, struct.pack("<H", 2160), struct.pack("<H", 2560)))
             assert av[base + 0x85] == 4 and av[poff + 0x91] == 4 and av[poff + 0x97] == 4
+            assert av[poff + 0xC8] == 0x80 and av[poff + 0xCC] == 0x01
             raw.append((base + 0x85, b"\x04", b"\x03"))
             raw.append((poff + 0x91, b"\x04", b"\x03"))
             raw.append((poff + 0x97, b"\x04", b"\x03"))
+            raw.append((poff + 0xC8, b"\x80", b"\x00"))
+            raw.append((poff + 0xCC, b"\x01", b"\x00"))
             if poff not in BITRATE_4K_PRO_SKIP_HEVC_LV:
                 assert av[poff + 0x9E] == 0x99
                 raw.append((poff + 0x9E, b"\x99", b"\xb4"))

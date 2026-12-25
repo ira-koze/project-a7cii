@@ -8,7 +8,7 @@ build_focus_rack_v1.py — Build, Capstone-Audit, Collision-Check & Stage Wave 1
 Strictly staged inside wave15_staging/focus_rack/out/ — ZERO writes to Wave 14 directories!
 
 Non-Overlapping Ver. 2.01 Resource Allocation:
-  - Donor Leaf : 0x05a7f400 (didx=0x25e, grp=597, sid=0x6d1, 11 native iconless rows 2509..2519
+  - Donor Leaf : 0x05a7f400 (didx=0x25e, grp=597, sid=0x6d1, 15 native iconless rows 2509..2523
                  @ 0x05a35fe8 — 0 grp=417 donor rows, 0 0x7602f70 RB-tree rebinds!)
   - Custom Key : Unique en9=0 pair (0x02160098, 0x02160099) (mid=365 @ 0x3de1368 -> grp 597)
                  CK Menu Slot: Focus > AF/MF slot[18] @ 0x03e6f65c (cnt @ 0x03e6e338: 18->19)
@@ -68,10 +68,11 @@ LEAF_VA   = 0x05A7F400
 LEAF_DIDX = 0x025E       # 606 ("Cinema Lab" -> "Focus Rack A-B")
 LEAF_GRP  = 597
 LEAF_SID  = 0x06D1
-ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 14: 2509..2522)
-ALIASES   = list(range(2509, 2523))  # 14 rows (+Wave 24 Hyperfocal +Wave 25 AF Limiter A-B!)
-ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(14)}
+ROWS_BASE = 0x05A35FE8   # Native contiguous rows 2509..2535 (we use first 15: 2509..2523)
+ALIASES   = list(range(2509, 2524))  # 15 rows: Row 0 neutral Off (Standby) + 14 actions
+ROW_VAS   = {2509 + i: ROWS_BASE + i * ROW_BYTES for i in range(15)}
 ROW_LABELS = [
+    "Off",
     "1. Set Point A",
     "2. Set Point B",
     "3. Pull A<->B",
@@ -508,7 +509,7 @@ def build_sites(labels, cave_bytes: bytes, hook_bl: bytes):
     assert struct.unpack_from("<III", appfw.buf, CK_GRP_VA) == (22, 0x0200602B, 18)
     assert appfw.buf[CK_SLOT18_VA : CK_SLOT18_VA + 0x110] == b"\x00" * 0x110
 
-    # 4. Verify all 11 native rows (2509..2519) in PT_GNU_RELRO
+    # 4. Verify all 15 native rows (2509..2523) in PT_GNU_RELRO
     row_sites = []
     guards_d = [
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 8),  b"", LEAF_VA + 0x10 - RW_DELTA),
@@ -524,7 +525,7 @@ def build_sites(labels, cave_bytes: bytes, hook_bl: bytes):
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
 
-    # Label slots (kind=2): leaf title/help + 11 rows text/help (24 slots)
+    # Label slots (kind=2): leaf title/help + 15 rows text/help (32 slots)
     label_sites = []
     for va_a, va_b, ea, eb, _ in labels:
         for va, ev in ((va_a, ea), (va_b, eb)):
@@ -595,8 +596,8 @@ def build_sites(labels, cave_bytes: bytes, hook_bl: bytes):
         if k == 1:
             assert len(ob) == len(nb) and ob != nb
 
-    # 27 Pointer slots in PT_GNU_RELRO:
-    #   5 Leaf pointers (cond, get, set, commit [stock NULL], avail) + 22 Row pointers (11 x cond + avail)
+    # 35 Pointer slots (+ 4 Image Jump shifts = 39 total) in PT_GNU_RELRO:
+    #   5 Leaf pointers (cond, get, set, commit [stock NULL], avail) + 30 Row pointers (15 x cond + avail)
     ptr_specs = [
         (LEAF_VA + 0x70, "cond",   True),
         (LEAF_VA + 0x78, "get",    True),

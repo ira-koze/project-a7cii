@@ -179,3 +179,27 @@ Implemented in `tools/apply_a7cii_suite.py` (synced at repo root) and `apps/stud
 | Proxy UX & Binary Proof Regression | Targeted NTSC/PAL dry-run, 33-step selftests, negative checks & `av-cam.bin`/`appFw.so` byte proofs | **PASS (8/8)** |
 | Targeted Suite Regression | All 5 `--lab-scope120p` modes (`33/33/34/31/29` steps) + `menus-only` (`29`) + `multi` (`40`) + 4 conflict guards | **PASS (11/11)** |
 | Studio Hub Pre-Flight Hints | `python -B apps/studio_hub/test_studio_hub.py` | **PASS (16/16)** |
+
+
+---
+
+## Wave 32.1 Resolution — Smart Proxy Auto-Gate (`proxy_autogate_c2_v1`) & `ExcMgr` Resume Crash Guard
+
+Instead of asking users to manually toggle **Movie → Proxy Recording = Off** before switching into high-FPS / 2CORE modes, Wave 32.1 ships **`proxy_autogate_c2_v1`** (default-ON across all non-`shutter-only` profiles; opt-out via `--no-proxy-autogate`), compiled from `tools/src/proxy_autogate_cave.S` (`324 B` in virgin `.rela.dyn` cave `appFw.so + 0x01655A00..0x01655B44`, magic `'PRXG'`, `0` ADRP/LSE/FP-SIMD, `0` `av-cam.bin` code writes, `0` NVRAM writes):
+
+1. **Hook 1 — Upstream Proxy Auto-Gate (`appFw.so + 0x03554EF4`, `infra_wrapper_mpr::detail::convert2proxyParams`):**
+   - Intercepts the single universal choke point (only 2 callers in `appFw.so`: `MprMovieSetParam @ 0x035709F4` on LiveView `VIDEO_ENC_OPEN` and `MprMovieRecStart @ 0x03574C54`).
+   - Reads MPR framerate enum `w3` (`0=23.98p, 1=24p, 2=25p, 3=29.97p, 5=50p, 7=59.94p, 8=100p, 9=119.88p`) and dynamically probes loaded peer states (`ff60p_menu_c2_v1` `'F60P'` `cur_mode`, `cp_wake_heal_lab_c2_v1` `'WHAL'`):
+     - **`100p / 119.88p` (`w3 ∈ {8, 9}`):** ALWAYS auto-mutes `ENC_PROXY` (`w0 = 1 → 0x03554F00` clean `PROXY_OFF` path) — protects `--lab-scope120p`, `--lab-sq240p`, `--lab-og1080-120p`, `--lab-og1080-hfr` 100p, and `--lab-allfps` 100p/120p with zero manual menu changes.
+     - **`23.98p / 24p / 25p` (`w3 ≤ 2`):** ALWAYS preserves Proxy ON so `play57proxy_c2_v2` 5.7K/6.1K/6.5K/6.9K 16M HEVC Proxy recording & in-camera playback remain 100% intact.
+     - **`50p / 59.94p` (`w3 ∈ {5, 7}`):** Auto-mutes when `ff60p_menu_c2_v1` `cur_mode != 0` (`1=FF 16:9, 2=3:2 OG, 3=2.40 Scope`) OR when a Lab CP mode (`'WHAL'`) is active; stock S35 50p/60p (`cur_mode == 0`) stays Proxy ON.
+     - **`29.97p` (`w3 == 3`):** Preserves Proxy ON on Flagship/stock; auto-mutes when Lab CP (`'WHAL'`, e.g. `--lab-6k30p-scope` 2CORE / Lab 30p) is active.
+   - Leaves Sony's saved Proxy menu setting completely untouched (`0` NVRAM writes) and never causes `ImolaEncStart` desync because `libmpr.so` receives Sony's exact native `PROXY_OFF` parameter block before `VIDEO_ENC_OPEN`.
+
+2. **Hook 2 — `ExcMgr::run_exclusion` `INT_MIN` Suspend-to-RAM Resume Guard (`appFw.so + 0x02470F4C`):**
+   - Bench kernel telemetry (`CT6_20261224T112352Z`) captured `im.elf(AppFw)` faulting `0.642 s` into Power OFF → ON Suspend-to-RAM resume at `appFw.so + 0x02470F58` (`ldr w2, [x20, x2, lsl #3]`, `lr = 0x02471BAC`) because Sony checked `eid == 0x80000000` (`INT_MIN`) in sibling routines (`0x0246F560`, `0x024715FC`) but omitted that check at `0x02470F4C` (`ldrsw x2, [x1, #8]`).
+   - Hook 2 guards `tbnz x2, #31, 0x02471050` (clean ABI epilogue return), preventing the `0.642 s` resume `SEGV -> WARMBOOT` so 911 ms Suspend-to-RAM `cp_wake_heal_c2_v1` runs reliably on Power OFF → ON.
+
+3. **Calm On-Camera HUD (`xpan_stills_c2_v1`):**
+   - Probes `0x03554EF4` + `'PRXG'` magic at `0x01655A00`: when active, replaces the amber `PRX!` / `"PROXY REC ON · TURN OFF FOR 120P"` warning with a calm teal **`PRX AUTO`** Zone A pill + one-time info toast **`"PROXY AUTO-MUTED · HIGH-FPS"`** (preserving the amber warning as fallback when `--no-proxy-autogate` is passed).
+   - Verified with `16/16` Host + `121/121` WSL2 QEMU AArch64 real-cave execution tests, `70,679` `xpan_stills_v1` host assertions, and `0` collisions across all `appFw.so` peer headers.

@@ -63,7 +63,8 @@ enum rs_err {
     RS_ERR_NO_FRAMES       = 11u,
     RS_ERR_MENU_ABORT      = 12u, /* Auto-cancelled because Menu opened or did not exit */
     RS_ERR_THERMAL_ABORT   = 13u,
-    RS_ERR_CANCELLED       = 14u
+    RS_ERR_CANCELLED       = 14u,
+    RS_ERR_NOT_STILLS      = 15u  /* Camera is in Movie/Playback mode (RAW Lab requires Stills) */
 };
 
 /* HUD worker phases */
@@ -94,6 +95,7 @@ enum rs_hud_phase {
 #define RS_ALIGN_PATCH_MAX     128u     /* Max 2x2 superpixel tile dim (256x256 sensor pixels) */
 #define RS_OUT_DIR_NAME        "103RAWN"
 #define RS_CDNG_DIR_NAME       "104CDNG"
+#define RS_SYSMODE_STILLS      2u
 #define RS_TEMP_ABORT_C        55
 
 /* v3 feature flags stored in rs_data.v3_flags (+0x60) & synced with CSNP reserved_tail[2] */
@@ -376,9 +378,12 @@ u32  rs_arw_memory_to_cdng_frame(const u8 *arw_buf, u32 arw_len,
                                  const char *reel_name,
                                  u8 *dng_out, u32 dng_cap, u32 *dng_len_out);
 
-/* 8. Reboot-Safe Sequence Filename Parsers & Async SD Flush Stability Poll */
+/* 8. Reboot-Safe Sequence Parsers, DCIM Filter, Toast Formatter & Async SD Flush Poll */
 int  rs_parse_rawn_seq(const char *name, u32 *out_seq);
 int  rs_parse_cdng_seq(const char *name, u32 *out_seq);
+int  rs_is_excluded_dcim_dir(const char *name);
+int  rs_arw_path_is_newer(const char *full_path, const char *after_path);
+void rs_format_saved_toast(char out[48], u32 is_cdng, u32 seq);
 void rs_flush_poll_init(struct rs_flush_poll *fp, u32 expected_min);
 u32  rs_flush_poll_step(struct rs_flush_poll *fp, u32 still_stat,
                         u32 found_count, u64 size_sum, u32 newest_hash, u32 cancel_req);

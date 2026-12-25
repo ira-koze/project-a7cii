@@ -85,7 +85,8 @@ SO_SIZE_CAP  = 65520
 LEAF_VA      = 0x05AAEA10
 LEAF_DIDX    = 0x03B4
 LEAF_GRP     = 935
-LEAF_SID     = 0x379E
+LEAF_SID     = 0x379E      # Stock Ver. 2.01 sentinel skipped by menu commit dispatcher 0x01B6BD00!
+PATCHED_SID  = 0x0507      # Pure-dead unused sid (0 live leaves) so Sony invokes leaf->commit(+0x88)!
 LEAF_PARENT  = 0x05ABA380  # cont cid=0x03B3 (v4c=0, v4e=0)
 ROWS_BASE    = 0x05A690B0  # first 6 of 7 contiguous dead iconless rows (aliases 2943..2948)
 ALIASES      = [2943, 2944, 2945, 2946, 2947, 2948]
@@ -102,10 +103,15 @@ ROW_LABELS   = [
 
 # Verified Ver. 2.01 appFw.so & libObj.so VAs
 APPFW_DLSYM            = 0x0165E810
+APPFW_DLSYM_GOT        = 0x05BC1C10
 APPFW_SYSTEM_MODE      = 0x0285F040
 APPFW_SYSMODE_OFF      = 0x07E5D428
+APPFW_REC_MASTER_FN    = 0x0285C1B8
+APPFW_REC_MASTER_OFF   = 0x07E54C20
 APPFW_REC_STATUS_FN    = 0x0285C1E0
 APPFW_REC_STATUS_OFF   = 0x07E54C38
+APPFW_REC_SLOT1_FN     = 0x0285C208
+APPFW_REC_SLOT1_OFF    = 0x07E54C60
 APPFW_SCRMGR_PTR       = 0x075B1BB0
 APPFW_SCRMGR_GETID     = 0x01E4BA34
 APPFW_SCRMGR_TOPID     = 0x01E4BD4C
@@ -114,6 +120,18 @@ APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
 APPFW_GETTER_SMPTE_TC  = 0x0288E5F8
 APPFW_SMPTE_TC_OFF     = 0x07EEC278
+
+# Verified Ver. 2.01 read-only CP Audio Peak Detect IPC (UIPC 0x200d/0x033e, 0 NVRAM!)
+# and companion appFw RAM PRM getters (0x0F97..0x0F9C -> 0..16 steps: -48..0 dBFS!)
+APPFW_GET_AUDIO_LEVEL_IPC = 0x034C7358
+APPFW_GETTER_AUD_CH1_LVL  = 0x0287A660
+APPFW_AUD_CH1_LVL_OFF     = 0x07E827F8
+APPFW_GETTER_AUD_CH2_LVL  = 0x0287A688
+APPFW_AUD_CH2_LVL_OFF     = 0x07E82818
+APPFW_GETTER_AUD_CH1_PK   = 0x0287A700
+APPFW_AUD_CH1_PK_OFF      = 0x07E82878
+APPFW_GETTER_AUD_CH2_PK   = 0x0287A728
+APPFW_AUD_CH2_PK_OFF      = 0x07E82898
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -237,6 +255,58 @@ def fmt16(b: bytes) -> str: return hx(b.ljust(16, b"\x00"))
 def fmt_u32(ws) -> str:     return ", ".join(f"0x{w:08x}u" for w in ws)
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Assert ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE (or other abs/dyn) relocs in compiled .o BEFORE objcopy."""
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1, f"{obj_path.name}: expected ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total_relocs = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):  # SHT_RELA, SHT_REL
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total_relocs += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, (
+        f"FORBIDDEN unrelocated PIC relocations in {obj_path.name} "
+        f"(flat pb_block has no dynamic linker): {bad[:12]}"
+    )
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total_relocs} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    """Assert 0 8-byte aligned qwords in pb_block[0x40..] point to internal ASCII C-strings."""
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def audit_clean_and_zero_nvram(txt: str, label: str):
     low_full = txt.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
@@ -249,19 +319,35 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
 
 
 def build_pool_header(pool_h: Path):
+    g_dlsym        = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
     g_inst         = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext       = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_sysmode      = struct.unpack("<5I", appfw.at(APPFW_SYSTEM_MODE, 20))
+    g_rec_master   = struct.unpack("<5I", appfw.at(APPFW_REC_MASTER_FN, 20))
     g_rec_status   = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
+    g_rec_slot1    = struct.unpack("<5I", appfw.at(APPFW_REC_SLOT1_FN, 20))
     g_scrmgr       = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top   = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
     g_smpte_tc     = struct.unpack("<5I", appfw.at(APPFW_GETTER_SMPTE_TC, 20))
+    g_aud_lvl_ipc  = struct.unpack("<6I", appfw.at(APPFW_GET_AUDIO_LEVEL_IPC, 24))
+    g_aud_ch1_lvl  = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH1_LVL, 20))
+    g_aud_ch2_lvl  = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH2_LVL, 20))
+    g_aud_ch1_pk   = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH1_PK, 20))
+    g_aud_ch2_pk   = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH2_PK, 20))
 
+    assert g_dlsym[3] == 0xD61F0220
     assert g_sysmode[4] == 0xD65F03C0
+    assert g_rec_master[4] == 0xD65F03C0
     assert g_rec_status[4] == 0xD65F03C0
+    assert g_rec_slot1[4] == 0xD65F03C0
     assert g_draw_state_b[6] == 0xD65F03C0
     assert g_smpte_tc[4] == 0xD65F03C0
+    assert g_aud_lvl_ipc == (0xA9BE7BFD, 0x910003FD, 0xA90153F3, 0xAA0003F3, 0xAA0103F4, 0x52800000)
+    assert appfw.u32(APPFW_GET_AUDIO_LEVEL_IPC + 0x28) == 0x94008FF4  # bl #0x34eb350
+    for nm, gw in (("CH1_LVL", g_aud_ch1_lvl), ("CH2_LVL", g_aud_ch2_lvl),
+                   ("CH1_PK", g_aud_ch1_pk), ("CH2_PK", g_aud_ch2_pk)):
+        assert gw[4] == 0xD65F03C0, f"Audio getter {nm} prologue[4] != RET" 
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
     assert appfw.relative[APPFW_DRAW_STATE_B_GOT] == APPFW_DRAW_STATE_B_OFF
 
@@ -318,7 +404,15 @@ def build_pool_header(pool_h: Path):
             assert len9 == 0, f"LIVE-LEAF ROW LEAK: alias {a} owned by LIVE leaf {hex(ldidx)}!"
             for cid, c_en9, c_e4e in leaf_cont_en9.get(lva, []):
                 assert c_en9 == 0 and c_e4e == 0, f"LIVE-CONTAINER LEAK: cont {hex(cid)} v4c={c_en9} v4e={c_e4e}!"
-    print("  Anti-Leak Build Proof PASSED: leaf 0x05AAEA10 (didx=0x03B4) & all 6 native rows 0x05A690B0..0x05A69448 are 100% dead-owner!")
+    live_sid_clash = []
+    for li in range(1425):
+        lva = appfw.relative.get(0x51C1858 + li * 16 + 8, 0)
+        if lva and appfw.u16(lva + 0x3E) != 0 and appfw.u32(lva + 0x64) == PATCHED_SID:
+            live_sid_clash.append(hex(lva))
+    assert not live_sid_clash, f"PATCHED_SID 0x{PATCHED_SID:04x} clashes with live leaves: {live_sid_clash}"
+    assert PATCHED_SID != LEAF_SID
+    print(f"  Anti-Leak Build Proof PASSED: leaf 0x05AAEA10 (didx=0x03B4, sid 0x{LEAF_SID:04x}->0x{PATCHED_SID:04x}) "
+          "& all 6 native rows 0x05A690B0..0x05A69448 are 100% dead-owner!")
 
     ec_map = {}
     for k in range(1425):
@@ -351,30 +445,52 @@ def build_pool_header(pool_h: Path):
         f"/* Auto-generated by build_pro_audio_lab_v1.py for {DESIGN} (ILCE-7CM2 Ver. 2.01). Do not edit. */",
         f"#define AUDIO_NLABELS           {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
         f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
+        f"#define APPFW_REC_MASTER_FN     0x{APPFW_REC_MASTER_FN:x}UL",
+        f"#define APPFW_REC_MASTER_OFF    0x{APPFW_REC_MASTER_OFF:x}UL",
         f"#define APPFW_REC_STATUS_FN     0x{APPFW_REC_STATUS_FN:x}UL",
         f"#define APPFW_REC_STATUS_OFF    0x{APPFW_REC_STATUS_OFF:x}UL",
+        f"#define APPFW_REC_SLOT1_FN      0x{APPFW_REC_SLOT1_FN:x}UL",
+        f"#define APPFW_REC_SLOT1_OFF     0x{APPFW_REC_SLOT1_OFF:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
         f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
         f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
-        f"#define APPFW_GETTER_SMPTE_TC   0x{APPFW_GETTER_SMPTE_TC:x}UL",
-        f"#define APPFW_SMPTE_TC_OFF      0x{APPFW_SMPTE_TC_OFF:x}UL",
+        f"#define APPFW_GETTER_SMPTE_TC     0x{APPFW_GETTER_SMPTE_TC:x}UL",
+        f"#define APPFW_SMPTE_TC_OFF        0x{APPFW_SMPTE_TC_OFF:x}UL",
+        f"#define APPFW_GET_AUDIO_LEVEL_IPC 0x{APPFW_GET_AUDIO_LEVEL_IPC:x}UL",
+        f"#define APPFW_GETTER_AUD_CH1_LVL  0x{APPFW_GETTER_AUD_CH1_LVL:x}UL",
+        f"#define APPFW_AUD_CH1_LVL_OFF     0x{APPFW_AUD_CH1_LVL_OFF:x}UL",
+        f"#define APPFW_GETTER_AUD_CH2_LVL  0x{APPFW_GETTER_AUD_CH2_LVL:x}UL",
+        f"#define APPFW_AUD_CH2_LVL_OFF     0x{APPFW_AUD_CH2_LVL_OFF:x}UL",
+        f"#define APPFW_GETTER_AUD_CH1_PK   0x{APPFW_GETTER_AUD_CH1_PK:x}UL",
+        f"#define APPFW_AUD_CH1_PK_OFF      0x{APPFW_AUD_CH1_PK_OFF:x}UL",
+        f"#define APPFW_GETTER_AUD_CH2_PK   0x{APPFW_GETTER_AUD_CH2_PK:x}UL",
+        f"#define APPFW_AUD_CH2_PK_OFF      0x{APPFW_AUD_CH2_PK_OFF:x}UL",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
         f"static const u32 AUDIO_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
+        f"static const u32 G_DLSYM[4]         = {{ {fmt_u32(g_dlsym)} }};",
         f"static const u32 G_INST[7]          = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]        = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_SYSMODE[5]       = {{ {fmt_u32(g_sysmode)} }};",
+        f"static const u32 G_REC_MASTER[5]    = {{ {fmt_u32(g_rec_master)} }};",
         f"static const u32 G_REC_STATUS[5]    = {{ {fmt_u32(g_rec_status)} }};",
+        f"static const u32 G_REC_SLOT1[5]     = {{ {fmt_u32(g_rec_slot1)} }};",
         f"static const u32 G_SCRMGR[8]        = {{ {fmt_u32(g_scrmgr)} }};",
         f"static const u32 G_SCRMGR_TOP[8]    = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
         f"static const u32 G_SMPTE_TC[5]      = {{ {fmt_u32(g_smpte_tc)} }};",
+        f"static const u32 G_AUD_LVL_IPC[6]   = {{ {fmt_u32(g_aud_lvl_ipc)} }};",
+        f"static const u32 G_AUD_CH1_LVL[5]   = {{ {fmt_u32(g_aud_ch1_lvl)} }};",
+        f"static const u32 G_AUD_CH2_LVL[5]   = {{ {fmt_u32(g_aud_ch2_lvl)} }};",
+        f"static const u32 G_AUD_CH1_PK[5]    = {{ {fmt_u32(g_aud_ch1_pk)} }};",
+        f"static const u32 G_AUD_CH2_PK[5]    = {{ {fmt_u32(g_aud_ch2_pk)} }};",
         f"static const struct audio_label_slot AUDIO_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -397,7 +513,8 @@ def build_sites(labels):
     guards_d = [
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 16), b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x24, 0, appfw.at(LEAF_VA + 0x24, 6),  b"", LEAF_VA + 0x24 - RW_DELTA),
-        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 4),  b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8),  b"", LEAF_VA + 0x68 - RW_DELTA),
         (LEAF_VA + 0x90, 0, appfw.at(LEAF_VA + 0x90, 4),  b"", LEAF_VA + 0x90 - RW_DELTA),
     ]
     row_sites = []
@@ -411,7 +528,7 @@ def build_sites(labels):
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
         ob_60 = appfw.at(rva + 0x60, 8)
-        nb_60 = struct.pack("<II", i, LEAF_SID)
+        nb_60 = struct.pack("<II", i, PATCHED_SID)
         assert ob_60 != nb_60
         row_sites.append((rva + 0x60, 1, ob_60, nb_60, rva + 0x60 - RW_DELTA))
 
@@ -424,12 +541,14 @@ def build_sites(labels):
             label_sites.append((va, 2, ob, ob, va - RW_DELTA))
 
     # Leaf sites: clear stale help string (+0x04), set Main Menu ENTER-commit screen 0x02E1 (+0x20),
-    # nrows 7->6 (+0x54), and en9 0->1 (+0x3E) STRICTLY LAST!
+    # nrows 7->6 (+0x54), patch sid 0x379E->0x0507 (+0x64) so Sony 0x01B6BD00 dispatches leaf->commit(+0x88),
+    # and en9 0->1 (+0x3E) STRICTLY LAST!
     leaf_sites = [
-        (LEAF_VA + 0x04, 1, appfw.at(LEAF_VA + 0x04, 4), struct.pack("<I", 0xFFFFFFFF), LEAF_VA + 0x04 - RW_DELTA),
-        (LEAF_VA + 0x20, 1, appfw.at(LEAF_VA + 0x20, 4), struct.pack("<I", 0x000002E1), LEAF_VA + 0x20 - RW_DELTA),
+        (LEAF_VA + 0x04, 1, appfw.at(LEAF_VA + 0x04, 4), struct.pack("<I", 0xFFFFFFFF),   LEAF_VA + 0x04 - RW_DELTA),
+        (LEAF_VA + 0x20, 1, appfw.at(LEAF_VA + 0x20, 4), struct.pack("<I", 0x000002E1),   LEAF_VA + 0x20 - RW_DELTA),
         (LEAF_VA + 0x54, 1, struct.pack("<I", 7),        struct.pack("<I", len(ALIASES)), LEAF_VA + 0x54 - RW_DELTA),
-        (LEAF_VA + 0x3E, 1, b"\x00\x00",                 struct.pack("<H", 1),          LEAF_VA + 0x3E - RW_DELTA),
+        (LEAF_VA + 0x64, 1, struct.pack("<I", LEAF_SID), struct.pack("<I", PATCHED_SID),  LEAF_VA + 0x64 - RW_DELTA),
+        (LEAF_VA + 0x3E, 1, b"\x00\x00",                 struct.pack("<H", 1),            LEAF_VA + 0x3E - RW_DELTA),
     ]
     for va, _, ob, nb, _ in leaf_sites + row_sites:
         assert appfw.at(va, len(ob)) == ob and ob != nb
@@ -545,6 +664,7 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "audio.elf"
     raw = td / "audio.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "pro_audio_lab_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,audio_avail", "-Wl,-u,audio_cond", "-Wl,-u,audio_get",
@@ -613,6 +733,7 @@ def compile_and_test(td: Path, pool_h: Path):
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
         assert w not in FORBIDDEN_NVRAM_U32, f"FORBIDDEN NVRAM addr 0x{w:08x} @ 0x{off:x}"
+    audit_pb_block_zero_internal_str_ptrs(code_bytes, DESIGN)
 
     print(f"  Capstone PIC & Zero-FP audit PASSED: {len(code_bytes):,} B ({n_ins} insns, "
           f"0 ADRP, 0 LSE, 0 FP-arith, 0 FP/SIMD regs, 0 NVRAM, e_hook=0x{syms['audio_render_offbitmap']:x})")
@@ -736,7 +857,9 @@ def audit_collisions_and_leaks(pb_s0, pb_ds, ptrs):
             [p[0] for p in p_list] + [p[0] for p in rp_list],
         )
         assert leak_errs == 0, f"verify_no_live_leaf_row_leaks_static failed: {leak_errs} leaks!"
-        print("  audit_all_collisions static stock + live-leaf anti-leak PASS: 0 mismatches, 0 leaks!")
+        pic_errs = ns["verify_pb_zero_unrelocated_pic_ptrs"](DESIGN)
+        assert pic_errs == 0, f"verify_pb_zero_unrelocated_pic_ptrs failed: {pic_errs} hits!"
+        print("  audit_all_collisions static stock + live-leaf anti-leak + 0 PIC ptrs PASS: 0 mismatches, 0 leaks, 0 ptrs!")
     return scanned
 
 

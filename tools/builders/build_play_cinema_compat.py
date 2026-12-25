@@ -616,12 +616,13 @@ def main():
         a64_bin = OUT_DIR / "test_play_cinema_compat_aarch64"
         run([
             str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-mcpu=cortex_a53",
-            "-O2", "-static", "-Wall", "-Wextra", "-Werror",
+            "-O2", "-static", "-Wall", "-Wextra", "-Werror", f"-I{_paths.SRC_DIR}", f"-I{OUT_DIR}",
             str(_paths.find_file("play_cinema_compat.c")), str(_paths.find_file("test_play_cinema_compat.c")),
             "-o", str(a64_bin),
         ])
-        wsl_qemu = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/qemu-bench/wsl-tools/qemu-aarch64-static"
-        wsl_bin  = f"{__import__('os').environ.get('A7CII_WSL_ROOT', '/mnt/c/a7cii-mod')}/wave19_cinema_pro/playback_fix/test_play_cinema_compat_aarch64"
+        wsl_root = "/mnt/c/" + str(_paths.MOD_ROOT)[3:].replace("\\", "/")
+        wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
+        wsl_bin  = "/mnt/c/" + str(a64_bin.resolve())[3:].replace("\\", "/")
         print("WSL2 QEMU AArch64:", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
     else:
         print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")

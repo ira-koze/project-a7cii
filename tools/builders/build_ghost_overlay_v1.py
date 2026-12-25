@@ -114,6 +114,11 @@ APPFW_SCRMGR_TOPID     = 0x01E4BD4C
 APPFW_DRAW_STATE_B_FN  = 0x01E4C4DC
 APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
+APPFW_FSYS_GETDRV      = 0x0165D660
+APPFW_FSYS_MKDIR       = 0x0165E080
+APPFW_FSYS_OPEN        = 0x0165E3F0
+APPFW_FSYS_WRITE       = 0x0165DB20
+APPFW_FSYS_CLOSE       = 0x0165FA20
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -260,6 +265,58 @@ def fmt16(b: bytes) -> str: return hx(b.ljust(16, b"\x00"))
 def fmt_u32(ws) -> str:     return ", ".join(f"0x{w:08x}u" for w in ws)
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Assert ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE (or other abs/dyn) relocs in compiled .o BEFORE objcopy."""
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1, f"{obj_path.name}: expected ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total_relocs = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):  # SHT_RELA, SHT_REL
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total_relocs += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, (
+        f"FORBIDDEN unrelocated PIC relocations in {obj_path.name} "
+        f"(flat pb_block has no dynamic linker): {bad[:12]}"
+    )
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total_relocs} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    """Assert 0 8-byte aligned qwords in pb_block[0x40..] point to internal ASCII C-strings."""
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def audit_clean_and_zero_nvram(txt: str, label: str):
     low_full = txt.lower()
     for tok in FORBIDDEN_CLEANROOM_TOKS:
@@ -279,6 +336,14 @@ def build_pool_header(pool_h: Path):
     g_scrmgr       = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top   = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
+    g_fsys_getdrv  = struct.unpack("<4I", appfw.at(APPFW_FSYS_GETDRV, 16))
+    g_fsys_mkdir   = struct.unpack("<4I", appfw.at(APPFW_FSYS_MKDIR, 16))
+    g_fsys_open    = struct.unpack("<4I", appfw.at(APPFW_FSYS_OPEN, 16))
+    g_fsys_write   = struct.unpack("<4I", appfw.at(APPFW_FSYS_WRITE, 16))
+    g_fsys_close   = struct.unpack("<4I", appfw.at(APPFW_FSYS_CLOSE, 16))
+    for _fnm, _fw in (("FSYS_GETDRV", g_fsys_getdrv), ("FSYS_MKDIR", g_fsys_mkdir),
+                      ("FSYS_OPEN", g_fsys_open), ("FSYS_WRITE", g_fsys_write), ("FSYS_CLOSE", g_fsys_close)):
+        assert _fw[3] == 0xD61F0220, f"PLT {_fnm} word[3] != BR x17: 0x{_fw[3]:08x}"
 
     assert g_sysmode[4] == 0xD65F03C0
     assert g_rec_status[4] == 0xD65F03C0
@@ -390,6 +455,11 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_FSYS_GETDRV       0x{APPFW_FSYS_GETDRV:x}UL",
+        f"#define APPFW_FSYS_MKDIR        0x{APPFW_FSYS_MKDIR:x}UL",
+        f"#define APPFW_FSYS_OPEN         0x{APPFW_FSYS_OPEN:x}UL",
+        f"#define APPFW_FSYS_WRITE        0x{APPFW_FSYS_WRITE:x}UL",
+        f"#define APPFW_FSYS_CLOSE        0x{APPFW_FSYS_CLOSE:x}UL",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
@@ -404,6 +474,11 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_SCRMGR[8]        = {{ {fmt_u32(g_scrmgr)} }};",
         f"static const u32 G_SCRMGR_TOP[8]    = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
+        f"static const u32 G_FSYS_GETDRV[4]   = {{ {fmt_u32(g_fsys_getdrv)} }};",
+        f"static const u32 G_FSYS_MKDIR[4]    = {{ {fmt_u32(g_fsys_mkdir)} }};",
+        f"static const u32 G_FSYS_OPEN[4]     = {{ {fmt_u32(g_fsys_open)} }};",
+        f"static const u32 G_FSYS_WRITE[4]    = {{ {fmt_u32(g_fsys_write)} }};",
+        f"static const u32 G_FSYS_CLOSE[4]    = {{ {fmt_u32(g_fsys_close)} }};",
         f"static const u32 G_DMM_ALLOC[8]     = {{ {fmt_u32(g_dmm_alloc)} }};",
         f"static const u32 G_DMM_FREE[8]      = {{ {fmt_u32(g_dmm_free)} }};",
         f"static const u32 G_DMA_XFER[8]      = {{ {fmt_u32(g_dma_xfer)} }};",
@@ -604,6 +679,7 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "ghost.elf"
     raw = td / "ghost.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "ghost_overlay_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,ghost_avail", "-Wl,-u,ghost_cond", "-Wl,-u,ghost_get",
@@ -691,6 +767,7 @@ def compile_and_test(td: Path, pool_h: Path):
     for off in range(0, len(code_bytes) - 3, 4):
         w, = struct.unpack_from("<I", code_bytes, off)
         assert w not in FORBIDDEN_NVRAM_U32, f"FORBIDDEN NVRAM addr 0x{w:08x} @ 0x{off:x}"
+    audit_pb_block_zero_internal_str_ptrs(code_bytes, DESIGN)
 
     print(f"  Capstone PIC & NEON audit PASSED: {len(code_bytes):,} B ({n_ins} insns, {neon_hits} NEON vector ops "
           f"{sorted(neon_found)}, 0 ADRP, 0 LSE, 0 FP, 100% RO DMA dir==0, 0 NVRAM, e_hook=0x{syms['ghost_render_offbitmap']:x})")
@@ -822,7 +899,9 @@ def audit_collisions_and_leaks(pb_s0, pb_ds, ptrs, rel_ptrs, rb_trees):
             [p[0] for p in p_list] + [p[0] for p in rp_list],
         )
         assert leak_errs == 0, f"verify_no_live_leaf_row_leaks_static failed: {leak_errs} leaks!"
-        print("  audit_all_collisions static stock + live-leaf anti-leak PASS: 0 mismatches, 0 leaks!")
+        pic_errs = ns["verify_pb_zero_unrelocated_pic_ptrs"](DESIGN)
+        assert pic_errs == 0, f"verify_pb_zero_unrelocated_pic_ptrs failed: {pic_errs} hits!"
+        print("  audit_all_collisions static stock + live-leaf anti-leak + 0 PIC ptrs PASS: 0 mismatches, 0 leaks, 0 ptrs!")
     return scanned
 
 

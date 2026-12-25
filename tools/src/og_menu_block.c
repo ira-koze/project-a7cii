@@ -41,6 +41,10 @@ typedef unsigned char u8;
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef u32  *(*mode_t_)(void);
+typedef u64   (*tid_t_)(void);
+typedef void  (*void_fn_t)(void);
+typedef u32   (*reqid_t_)(void);
+typedef void  (*ipc2_t_)(const void *in, void *out);
 typedef void  (*layout_t)(void *in, void *out);
 typedef u64   (*alloc_t)(u32 size, u32 *handle);
 typedef u64   (*free_t)(u32 handle);
@@ -55,6 +59,7 @@ struct og_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 
 #include "og_menu_pool.h"
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 struct hdr {
     u32 magic, version;
@@ -146,6 +151,21 @@ _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data p
 #define OG_ERR_ROLLBACK    18u
 #define OG_ERR_CP_RELOADED 19u
 #define OG_ERR_UVC_ACTIVE  20u
+#define OG_ERR_REC_ACTIVE  21u
+#define OG_ERR_QUIESCE     22u
+#define OG_ERR_RESTART     23u
+
+/* Exact Ver. 2.01 appFw.so is_movie_mode (0x02d464e4): bits 12..16, 27 = Normal Movie only (excludes S&Q & Time-lapse) */
+#define OG_NORMAL_MOVIE_MASK 0x0801f000u
+
+static inline int is_normal_movie_shoot_mode(u32 smode) {
+    return (smode <= 29u) && (((OG_NORMAL_MOVIE_MASK >> smode) & 1u) != 0u);
+}
+
+/* Exact Ver. 2.01 sequence_set_movie_format::comEnterRec (0x03450e64..0x03450e88) non-fatal media/slot codes */
+static inline int mpr_enter_err_ok(u32 e) {
+    return (e == 0u || e == 0xbau || e == 0xbbu || e == 0xbdu || e == 0xbeu) ? 1 : 0;
+}
 
 #define OG_HOOKS_FOREIGN   0u
 #define OG_HOOKS_PATCHED   1u
@@ -190,7 +210,17 @@ extern struct data g_host_data;
 #define DATA() (&g_host_data)
 #define DMB_ISH() do {} while (0)
 extern u32  host_sysmode(void);
+extern u32  host_rec_status(void);
+extern u32  host_shoot_mode(void);
 extern u32  host_uvc_mode(void);
+extern int  host_model_lock_owned(void);
+extern void host_release_model_mutex(void);
+extern void host_restraint_model_mutex(void);
+extern u32  host_get_img_req_id(void);
+extern void host_img_set_still_ee(u32 req_id, u32 *out_err);
+extern void host_img_set_movie_ee(u32 req_id, u32 *out_err);
+extern void host_mpr_exit_rec(u32 *out_err);
+extern void host_mpr_enter_rec(u32 shoot_mode, u32 *out_err);
 extern void host_vdf_layout(void);
 extern int  host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len);
 extern int  host_cp_cache_inv(u64 cp_addr, u32 len);
@@ -257,9 +287,79 @@ struct og_io {
 
 /* ------------------------------------------------------------------ Platform HAL helpers */
 #ifndef HOST_TEST
+static int prologue_ok_n(u64 base, u64 off, const u32 *exp, u32 n) {
+    const volatile u32 *p = (const volatile u32 *)(base + off);
+    for (u32 k = 0u; k < n; k++)
+        if (p[k] != exp[k]) return 0;
+    return 1;
+}
+
 static u32 sysmode(void) {
     u32 *m = FN(mode_t_, APPFW_SYSTEM_MODE)();
     return m ? *m : 0u;
+}
+
+static u32 read_rec_status(void) {
+    if (H.base < 0x10000UL) return 1u; /* fail-closed if base invalid */
+    if (!prologue_ok_n(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 2u)) return 1u;
+    u32 *p = FN(mode_t_, APPFW_REC_STAT_FN)();
+    return p ? *p : 1u;
+}
+
+static int read_normal_movie_mode(u32 *out_shoot_mode) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok_n(H.base, APPFW_SHOOT_MODE_FN, G_SHOOTMODE, 2u)) return 0;
+    u32 *p = FN(mode_t_, APPFW_SHOOT_MODE_FN)();
+    if (!p) return 0;
+    u32 v = *p;
+    if (out_shoot_mode) *out_shoot_mode = v;
+    return is_normal_movie_shoot_mode(v);
+}
+
+static int movie_switch_prologues_ok(void) {
+    if (H.base < 0x10000UL) return 0;
+    return prologue_ok_n(H.base, APPFW_MODEL_GET_TID_FN,         G_GET_TID,       2u) &&
+           prologue_ok_n(H.base, APPFW_RELEASE_MODEL_MUTEX_FN,   G_REL_MMUTEX,    2u) &&
+           prologue_ok_n(H.base, APPFW_RESTRAINT_MODEL_MUTEX_FN, G_RES_MMUTEX,    2u) &&
+           prologue_ok_n(H.base, APPFW_GET_IMG_REQ_ID_FN,        G_GET_REQ_ID,    2u) &&
+           prologue_ok_n(H.base, APPFW_IMG_SET_STILL_EE_FN,      G_SET_STILL_EE,  2u) &&
+           prologue_ok_n(H.base, APPFW_IMG_SET_MOVIE_EE_FN,      G_SET_MOVIE_EE,  2u) &&
+           prologue_ok_n(H.base, APPFW_MPR_EXIT_REC_FN,          G_MPR_EXIT_REC,  2u) &&
+           prologue_ok_n(H.base, APPFW_MPR_ENTER_REC_FN,         G_MPR_ENTER_REC, 2u);
+}
+
+static int model_lock_is_owned(void) {
+    u64 tid = FN(tid_t_, APPFW_MODEL_GET_TID_FN)();
+    u64 owner = *(const volatile u64 *)(H.base + APPFW_MODEL_LOCK_OWNER);
+    return (tid != 0UL && owner == tid) ? 1 : 0;
+}
+
+static void call_release_model_mutex(void)   { FN(void_fn_t, APPFW_RELEASE_MODEL_MUTEX_FN)(); }
+static void call_restraint_model_mutex(void) { FN(void_fn_t, APPFW_RESTRAINT_MODEL_MUTEX_FN)(); }
+static u32  call_get_img_req_id(void)        { return FN(reqid_t_, APPFW_GET_IMG_REQ_ID_FN)(); }
+
+static void call_img_set_still_ee(u32 req_id, u32 *out_err) {
+    u32 in[2] = { req_id, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_IMG_SET_STILL_EE_FN)(in, out_err);
+}
+
+static void call_img_set_movie_ee(u32 req_id, u32 *out_err) {
+    u32 in[2] = { req_id, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_IMG_SET_MOVIE_EE_FN)(in, out_err);
+}
+
+static void call_mpr_exit_rec(u32 *out_err) {
+    u32 in[2] = { 0u, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_MPR_EXIT_REC_FN)(in, out_err);
+}
+
+static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
+    u32 in[8] = { shoot_mode, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+    *out_err = 1u;
+    FN(ipc2_t_, APPFW_MPR_ENTER_REC_FN)(in, out_err);
 }
 
 /* Wave 25 AP UVC Guard: prologue-guarded volatile read of usb_streaming_mode (appFw + 0x7eddbb8). */
@@ -446,6 +546,21 @@ static void trigger_vdf_layout(void) {
 }
 #else
 static u32 sysmode(void) { return host_sysmode(); }
+static u32 read_rec_status(void) { return host_rec_status(); }
+static int read_normal_movie_mode(u32 *out_shoot_mode) {
+    u32 v = host_shoot_mode();
+    if (out_shoot_mode) *out_shoot_mode = v;
+    return is_normal_movie_shoot_mode(v);
+}
+static int  movie_switch_prologues_ok(void) { return 1; }
+static int  model_lock_is_owned(void) { return host_model_lock_owned(); }
+static void call_release_model_mutex(void) { host_release_model_mutex(); }
+static void call_restraint_model_mutex(void) { host_restraint_model_mutex(); }
+static u32  call_get_img_req_id(void) { return host_get_img_req_id(); }
+static void call_img_set_still_ee(u32 req_id, u32 *out_err) { host_img_set_still_ee(req_id, out_err); }
+static void call_img_set_movie_ee(u32 req_id, u32 *out_err) { host_img_set_movie_ee(req_id, out_err); }
+static void call_mpr_exit_rec(u32 *out_err) { host_mpr_exit_rec(out_err); }
+static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) { host_mpr_enter_rec(shoot_mode, out_err); }
 static int uvc_streaming_active(void) { return (host_uvc_mode() != 0u) ? 1 : 0; }
 static int cp_read_lines(struct og_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
@@ -476,15 +591,86 @@ static void ensure_labels(void) {
     __atomic_store_n(&d->label, r, __ATOMIC_RELEASE);
 }
 
-__attribute__((noinline)) static void og_emit_uvc_toast(void) {
+__attribute__((noinline)) static void og_emit_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
 #ifndef HOST_TEST
     u64 base = H.base;
 #else
     u64 base = 0ULL;
 #endif
-    (void)ux_post_toast(base, UX_SRC_OG, UX_PRIO_WARN, UX_ACCENT_WARN,
-                        3000u, UX_TF_REPLACE_SRC,
-                        "UVC ACTIVE * 16:9 SAFE (FILM LIVE)");
+    (void)ux_post_toast(base, UX_SRC_OG, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+}
+
+__attribute__((noinline)) static void og_emit_uvc_toast(void) {
+    og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "UVC ACTIVE * 16:9 SAFE (FILM LIVE)");
+}
+
+/* Wave 33: Ver. 2.01-proven In-Movie Quiesce & Restart (Zero Stills-Dial Dance!):
+ *   1. Suspend ModelLock (0x02e06a24) so background mpr/CP event threads can never deadlock.
+ *   2. mpr::ExitRec (0x0357cf94) -> VIDEO_ENC_CLOSE (ImolaRemoveCh + frees Imola2 DMM pools).
+ *   3. img::set_still_ee (0x03546040, 0x3003) -> CP LiroSeq MOVIE_EE (0x08) -> STILL_EE (0x02)
+ *      (exact quiescent hardware state proven safe in Stills mode; releases Movie 0x43f YC pool!).
+ *   4. Caller runs atomic 4-space transactional patch (with strict reverse-order rollback).
+ *   5. UNCONDITIONAL og_movie_restart(): img::set_movie_ee (0x035461e8, 0x3000) -> STILL_EE -> MOVIE_EE
+ *      -> mpr::EnterRec (0x0357cde0, VIDEO_ENC_OPEN reading patched av-cam + libmpr) -> restraint_model_mutex (0x02e07630). */
+struct og_movie_ctx {
+    u32 shoot_mode;
+    int released_lock;
+    int quiesced;
+};
+
+__attribute__((noinline)) static int og_movie_quiesce(u32 shoot_mode, struct og_movie_ctx *mq) {
+    mq->shoot_mode = shoot_mode;
+    mq->released_lock = 0;
+    mq->quiesced = 0;
+    if (!movie_switch_prologues_ok()) return 0;
+
+    if (model_lock_is_owned()) {
+        call_release_model_mutex();
+        mq->released_lock = 1;
+    }
+
+    u32 mpr_err = 1u;
+    call_mpr_exit_rec(&mpr_err);
+    if (mpr_err != 0u) {
+        if (mq->released_lock) {
+            call_restraint_model_mutex();
+            mq->released_lock = 0;
+        }
+        return 0;
+    }
+
+    u32 req_id = call_get_img_req_id();
+    u32 ee_err = 1u;
+    call_img_set_still_ee(req_id, &ee_err);
+    if (ee_err != 0u) {
+        u32 re_err = 1u;
+        call_mpr_enter_rec(shoot_mode, &re_err);
+        if (mq->released_lock) {
+            call_restraint_model_mutex();
+            mq->released_lock = 0;
+        }
+        return 0;
+    }
+
+    mq->quiesced = 1;
+    return 1;
+}
+
+__attribute__((noinline)) static int og_movie_restart(struct og_movie_ctx *mq) {
+    if (!mq->quiesced) return 1;
+    u32 req_id = call_get_img_req_id();
+    u32 ee_err = 1u;
+    call_img_set_movie_ee(req_id, &ee_err);
+
+    u32 mpr_err = 1u;
+    call_mpr_enter_rec(mq->shoot_mode, &mpr_err);
+
+    if (mq->released_lock) {
+        call_restraint_model_mutex();
+        mq->released_lock = 0;
+    }
+    mq->quiesced = 0;
+    return (ee_err == 0u && mpr_enter_err_ok(mpr_err)) ? 1 : 0;
 }
 
 /* ------------------------------------------------------------------ Pure Table Check / Apply Engine */
@@ -768,11 +954,12 @@ static u32 query_live_mode_fast(void) {
     return decode_mode_word(lm_raw);
 }
 
-__attribute__((noinline)) static u32 do_switch_inner(struct og_io *io, u32 target, u32 *out_err) {
+__attribute__((noinline)) static u32 do_switch_inner(struct og_io *io, u32 target, u32 allow_movie, u32 *out_err) {
     volatile struct data *d = DATA();
     *out_err = OG_ERR_OK;
     if (target >= 6u) { *out_err = OG_ERR_BADARG; return 0u; }
-    if (sysmode() != 2u) { *out_err = OG_ERR_NOTSTILL; return 0u; }
+    u32 sm = sysmode();
+    if (sm != 2u && !(allow_movie && sm == 3u)) { *out_err = OG_ERR_NOTSTILL; return 0u; }
 
     /* 1. Read cpapp + libmpr mode registers & verify og_multi_cp hook state FIRST! */
 #ifndef HOST_TEST
@@ -1041,7 +1228,7 @@ rollback:
 
 /* ------------------------------------------------------------------ Resource Wrapper (acquire/release all OS handles) */
 #ifndef HOST_TEST
-__attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
+__attribute__((noinline)) static u32 run_with_io(u32 target, u32 allow_movie, u32 *out_err) {
     static const char s_alloc[]  = "_Z9dmm_allocjPj";
     static const char s_free[]   = "_Z8dmm_freej";
     static const char s_xfer[]   = "sen_dma_transfer";
@@ -1074,8 +1261,8 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
     }
     if (!alloc || !dfree || !xfer || !cc) { *out_err = OG_ERR_DLSYM; return 0u; }
 
-    /* DMM unit 0x192 (extent 0x1d0, count==1) fails non-blocking if transiently held (e.g. scope_osd
-     * finishing its final DMA during Movie->Stills): retry up to 15x x 20ms (300ms max window)! */
+    /* Cooperatively request scope_osd (DMYL v1) to yield persistent DMM Unit 0x192 before alloc! */
+    int yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
     u32 handle = 0u;
     u64 phys = 0UL;
     for (u32 attempt = 0u; attempt <= OG_DMM_MAX_RETRIES; attempt++) {
@@ -1088,6 +1275,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         }
     }
     if (!phys) {
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         d->dmm_fail++;
         *out_err = OG_ERR_ALLOC;
         return 0u;
@@ -1117,7 +1305,7 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
                                     (long)(OG_AV_PHYS + OG_AV_WIN_BASE));
                     if ((m_av & 0xfffL) == 0 && (u64)m_av < 0xfffffffffffff000UL) {
                         io.av_win = (u8 *)m_av;
-                        res = do_switch_inner(&io, target, out_err);
+                        res = do_switch_inner(&io, target, allow_movie, out_err);
                         sc2(215, m_av, (long)OG_AV_WIN_LEN);
                     } else {
                         *out_err = OG_ERR_DEVMEM;
@@ -1139,15 +1327,17 @@ __attribute__((noinline)) static u32 run_with_io(u32 target, u32 *out_err) {
         *out_err = OG_ERR_ALLOC;
     }
     dfree(handle);
+    if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
     return res;
 }
 #else
-static u32 run_with_io(u32 target, u32 *out_err) {
+static u32 run_with_io(u32 target, u32 allow_movie, u32 *out_err) {
     volatile struct data *d = DATA();
     *out_err = OG_ERR_OK;
     struct og_io io;
     io.lm_reg = host_lm_mode_ptr();
     if (!io.lm_reg) { *out_err = OG_ERR_LIBMPR; return 0u; }
+    int yielded = scope_dmm_yield_acquire(0ULL);
     int got_dmm = 0;
     for (u32 attempt = 0u; attempt <= OG_DMM_MAX_RETRIES; attempt++) {
         if (host_dmm_alloc() == 0) { got_dmm = 1; break; }
@@ -1157,6 +1347,7 @@ static u32 run_with_io(u32 target, u32 *out_err) {
         }
     }
     if (!got_dmm) {
+        if (yielded) scope_dmm_yield_release(0ULL);
         d->dmm_fail++;
         *out_err = OG_ERR_ALLOC;
         return 0u;
@@ -1164,15 +1355,46 @@ static u32 run_with_io(u32 target, u32 *out_err) {
     io.av_win = host_av_map();
     if (!io.av_win) {
         host_dmm_free();
+        if (yielded) scope_dmm_yield_release(0ULL);
         *out_err = OG_ERR_DEVMEM;
         return 0u;
     }
-    u32 r = do_switch_inner(&io, target, out_err);
+    u32 r = do_switch_inner(&io, target, allow_movie, out_err);
     host_av_unmap(io.av_win);
     host_dmm_free();
+    if (yielded) scope_dmm_yield_release(0ULL);
     return r;
 }
 #endif
+
+
+/* Wave 33 Optional 'DDXP' Bad-Pixel DDX Peer Sync (0-overhead no-op if ddx_badpixel_c2_v1 is not loaded).
+ * Invoked ONLY while CP is quiescent (Stills sm==2 or Movie sm==3 inside STILL_EE) & after local DMM/DMYL release! */
+#define PEER_DDX_LEAF_VA  0x05AE6AD8UL
+#define PEER_DDX_MAGIC    0x50584444u /* 'DDXP' */
+
+typedef u32 (*ddx_peer_sync_fn_t)(u32 og_reg_hint, u32 ff60_reg_hint);
+
+__attribute__((noinline))
+static void notify_ddx_peer_sync(u32 og_reg_hint, u32 ff60_reg_hint) {
+#ifndef HOST_TEST
+    if (H.base < 0x10000UL) return;
+    u64 avail_ptr = *(const volatile u64 *)(H.base + PEER_DDX_LEAF_VA + 0xA8UL);
+    if (avail_ptr < 0x10040UL) return;
+    if (avail_ptr >= H.base && avail_ptr < H.base + 0x9900000UL) return;
+    u64 hdr_va = avail_ptr - 0x40UL;
+    if ((hdr_va & 0xfffUL) != 0UL) return;
+    const volatile u32 *hdr = (const volatile u32 *)hdr_va;
+    if (hdr[0] != PEER_DDX_MAGIC || hdr[1] != 1u) return;
+    u64 peer_base = *(const volatile u64 *)(hdr_va + 0x08UL);
+    if (peer_base != H.base) return;
+    u32 e_sync = hdr[13]; /* +0x34: e_peer_sync */
+    if (e_sync < 0x40u || e_sync > 0xE000u) return;
+    ((ddx_peer_sync_fn_t)(hdr_va + (u64)e_sync))(og_reg_hint, ff60_reg_hint);
+#else
+    (void)og_reg_hint; (void)ff60_reg_hint;
+#endif
+}
 
 /* ------------------------------------------------------------------ 5 Menu Entrypoints */
 
@@ -1182,10 +1404,14 @@ u32 og_cond(void) {
     return 1u;
 }
 
-/* leaf +0xa8 & all 5 rows' inhibit +0x98: nonzero = greyed out. Enabled STRICTLY in Stills (sysmode == 2)! */
+/* leaf +0xa8 & all 6 rows' inhibit +0x98: nonzero = greyed out.
+ * Wave 33: Enabled in Stills (sm == 2) AND idle Normal Movie (sm == 3, rec == 0, non-S&Q/TL)! */
 u32 og_avail(void) {
     ensure_labels();
-    return (sysmode() == 2u) ? 0u : 1u;
+    u32 sm = sysmode();
+    if (sm == 2u) return 0u;
+    if (sm == 3u && read_rec_status() == 0u && read_normal_movie_mode(0)) return 0u;
+    return 1u;
 }
 
 /* leaf +0x78: returns browsed staged choice, else lock-free RAM-only live mode (0 DMM, 0 DMA!) */
@@ -1236,15 +1462,37 @@ u32 og_commit(u32 alias) {
 
         ok = 0u;
         u32 err = OG_ERR_OK;
+        u32 shoot_mode = 0u;
         if (target >= 6u) {
             err = OG_ERR_BADARG;
-        } else if (sm != 2u) {
+        } else if (sm != 2u && sm != 3u) {
+            err = OG_ERR_NOTSTILL;
+        } else if (sm == 3u && read_rec_status() != 0u) {
+            err = OG_ERR_REC_ACTIVE;
+            og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "OPEN GATE * STOP REC FIRST");
+        } else if (sm == 3u && !read_normal_movie_mode(&shoot_mode)) {
             err = OG_ERR_NOTSTILL;
         } else if (uvc_streaming_active()) {
             err = OG_ERR_UVC_ACTIVE;
             og_emit_uvc_toast();
+        } else if (sm == 3u) {
+            struct og_movie_ctx mq;
+            if (!og_movie_quiesce(shoot_mode, &mq)) {
+                err = OG_ERR_QUIESCE;
+                og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "OPEN GATE * MOVIE QUIESCE BUSY");
+            } else {
+                ok = run_with_io(target, 1u, &err);
+                if (ok) notify_ddx_peer_sync(OG_MAGIC_PREFIX | target, 0xFFFFFFFFu);
+                int rest_ok = og_movie_restart(&mq);
+                if (ok && !rest_ok) {
+                    ok = 0u;
+                    err = OG_ERR_RESTART;
+                    og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "OPEN GATE * MOVIE RESTART ERR");
+                }
+            }
         } else {
-            ok = run_with_io(target, &err);
+            ok = run_with_io(target, 0u, &err);
+            if (ok) notify_ddx_peer_sync(OG_MAGIC_PREFIX | target, 0xFFFFFFFFu);
         }
 
         d->err = err;

@@ -64,6 +64,7 @@ static u32 g_sysmode        = 3u;
 static u32 g_rec_status     = 0u;
 static u32 g_active_sid     = 0u;
 static u32 g_scope_mode     = 0u;
+static u32 g_og_mode        = 0u;
 static u32 g_dmm_yield      = 0u;
 static u32 g_redraw_count   = 0u;
 static u32 g_scratch_allocs = 0u;
@@ -178,6 +179,7 @@ static void reset_mock_env(void) {
     g_rec_status     = 0u;
     g_active_sid     = 0u;
     g_scope_mode     = 0u;
+    g_og_mode        = 0u;
     g_dmm_yield      = 0u;
     g_redraw_count   = 0u;
     g_scratch_allocs = 0u;
@@ -210,6 +212,7 @@ u32  ghost_host_sysmode(void)       { return g_sysmode; }
 u32  ghost_host_rec_status(void)    { return g_rec_status; }
 u32  ghost_host_active_sid(void)    { return g_active_sid; }
 u32  ghost_host_peer_scope(u32 *y)  { if (y) *y = g_dmm_yield; return g_scope_mode; }
+u32  ghost_host_og_mode(void)       { return g_og_mode; }
 void ghost_host_request_redraw(void){ g_redraw_count++; }
 u32  ghost_host_label_make(void)    { return 1u; }
 int  ghost_host_export_ppm(const ghost_scratch_t *sc, u32 ref_h, u32 seq) {
@@ -623,6 +626,37 @@ static void test_runtime_safety_and_menu(void) {
         CHECK(ghost_render_offbitmap(offbmp, GHOST_OUT_W, GHOST_OUT_H, GHOST_OUT_W, 1u, 3u) == 1u, "blit mode 2..4");
     }
     CHECK(g_pixel_dmas == dmas_before, "Modes 2..4 reuse locked Ref with 0 extra pixel DMAs");
+    CHECK(g_ghost_host_data.active_y0_240 == GHOST_LCD169_Y0_240 &&
+          g_ghost_host_data.active_h_240  == GHOST_LCD169_H_240,
+          "W33.2 Stock 16:9 Movie on LCD uses exact Sony VDF band [19..221) (y=38..441)");
+
+    /* 3c-bis. Wave 33.2 Round 3B: Open Gate (og_mode=1,2,6) & Stills (sm=2) flush 100% top-to-bottom [0..240)
+     * EVEN when PRC L1 src_h == 180! Zero extra pixel DMAs on 16:9 -> Open Gate viewport re-render! */
+    g_og_mode = 1u; /* 4K 3:2 Open Gate */
+    CHECK(ghost_worker_step(&io, sc) == 1, "Open Gate transition re-renders locked Ref flush to top!");
+    CHECK(g_pixel_dmas == dmas_before, "Open Gate viewport transition reuses locked Ref (0 extra DMAs)");
+    CHECK(g_ghost_host_data.active_y0_240 == 0u && g_ghost_host_data.active_h_240 == GHOST_HALF_OUT_H,
+          "W33.2 Open Gate (og_mode=1, src_h=180) resolves full-frame [0..240) flush!");
+    memset(offbmp, 0, sizeof(offbmp));
+    CHECK(ghost_render_offbitmap(offbmp, GHOST_OUT_W, GHOST_OUT_H, GHOST_OUT_W, 1u, 3u) == 1u, "Open Gate Split Wipe blits");
+    CHECK(offbmp[0u * GHOST_OUT_W + 100u] != 0u && offbmp[479u * GHOST_OUT_W + 100u] != 0u &&
+          offbmp[0u * GHOST_OUT_W + 319u] == GHOST_DIVIDER_RGBA4444 &&
+          offbmp[479u * GHOST_OUT_W + 319u] == GHOST_DIVIDER_RGBA4444,
+          "W33.2 Open Gate Split Wipe reaches y=0 AND y=479 100% flush with zero 16:9 gap!");
+    {
+        gh_u32 by0 = 99u, bh = 0u;
+        ghost_resolve_active_band(3u, 2u, 0u, 180u, &by0, &bh);
+        CHECK(by0 == 0u && bh == 240u, "5.7K 3:2 Open Gate on LCD -> [0..240) flush");
+        ghost_resolve_active_band(3u, 6u, 0u, 180u, &by0, &bh);
+        CHECK(by0 == 0u && bh == 240u, "4:3 PAL Open Gate on LCD -> [0..240) flush");
+        ghost_resolve_active_band(2u, 0u, 0u, 180u, &by0, &bh);
+        CHECK(by0 == 0u && bh == 240u, "Stills 3:2 (sm=2, src_h=180) on LCD -> [0..240) flush");
+        ghost_resolve_active_band(3u, 3u, 0u, 180u, &by0, &bh);
+        CHECK(by0 == GHOST_LCD240_Y0_240 && bh == GHOST_LCD240_H_240, "2.40:1 CinemaScope on LCD -> [45..195)");
+        ghost_resolve_active_band(3u, 0u, 1u, 180u, &by0, &bh);
+        CHECK(by0 == GHOST_ACTIVE_Y0_240 && bh == GHOST_ACTIVE_H_240, "16:9 Movie on EVF (sid=1) -> [30..210)");
+    }
+    g_og_mode = 0u;
 
     /* 3d. scope_dmm_yield (`DMYL`) yield & scope_osd full-field mutual exclusion */
     ghost_set(GHOST_MODE_EDGE_DIFF);

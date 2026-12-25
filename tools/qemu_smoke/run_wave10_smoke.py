@@ -49,10 +49,10 @@ KIT_CT6 = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_te
 KIT_C2 = KIT_CT6 / "helper_c2"
 TEST_C2 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 
-sys.path.insert(0, str(_SUITE_DIR))
-sys.path.insert(0, str(MOD_ROOT))
-sys.path.insert(0, str(BENCH_DIR))
 sys.path.insert(0, str(KIT_CT6))
+sys.path.insert(0, str(BENCH_DIR))
+sys.path.insert(0, str(MOD_ROOT))
+sys.path.insert(0, str(_SUITE_DIR))
 
 import apply_a7cii_suite as SUITE  # noqa: E402
 import c2_level_run as C2_RUN      # noqa: E402
@@ -154,7 +154,7 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_hw_ctrl", "no_vertical_ntsc", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_proxy_autogate", "no_swipe_clean_ui", "no_hw_ctrl", "no_shutter_sound", "no_vertical_ntsc", "no_ddx", "no_auto_recog", "no_focus_hold", "no_ultra_hdr", "no_ibis_assist", "no_menu_icons", "unfilter_lens", "arcade", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
         "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
@@ -419,8 +419,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cinema-vitals", action="store_true")
     ap.add_argument("--no-cine-fiz", action="store_true")
     ap.add_argument("--no-session-snap", action="store_true")
+    ap.add_argument("--no-proxy-autogate", action="store_true")
+    ap.add_argument("--no-swipe-clean-ui", action="store_true")
     ap.add_argument("--no-hw-ctrl", action="store_true")
+    ap.add_argument("--no-shutter-sound", action="store_true")
     ap.add_argument("--no-vertical-ntsc", action="store_true")
+    ap.add_argument("--no-ddx", action="store_true")
+    ap.add_argument("--no-auto-recog", action="store_true")
+    ap.add_argument("--no-focus-hold", action="store_true")
+    ap.add_argument("--no-ultra-hdr", action="store_true")
+    ap.add_argument("--no-ibis-assist", action="store_true")
+    ap.add_argument("--no-menu-icons", action="store_true")
+    ap.add_argument("--unfilter-lens", action="store_true", help="Wave 33.0 Opt-In 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab")
+    ap.add_argument("--arcade", action="store_true", help="Wave 33.0 Opt-In Camera Arcade Suite")
     ap.add_argument("--unlock-lang", action="store_true")
     ap.add_argument("--force-english", action="store_true")
     ap.add_argument("--imola-master", action="store_true", help="Wave 27 Opt-In Imola2 Hardware Cinema Mastering (SM_NONE + SAO=0 + DBF=-6)")

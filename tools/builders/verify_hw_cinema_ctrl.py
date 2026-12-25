@@ -49,8 +49,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 MOD_ROOT     = _paths.MOD_ROOT
-OUT_DIR      = _LOCAL_TOOLS.parent
-STAGE_PARENT = OUT_DIR.parent
 BENCH_DIR    = MOD_ROOT / "qemu-bench"
 PY           = _paths.PY
 
@@ -61,9 +59,13 @@ def main():
     import layer1_qemu_harness as L1  # type: ignore
     import build_hw_cinema_ctrl_v1 as B  # type: ignore
 
+    out_dir = B.OUT_DIR
+    stage_parent = B.STAGE_PARENT
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     # 1. Independent QEMU AArch64 execution of unit tests
     qemu_bin, _ = L1.ensure_guest_binaries(PY)
-    with tempfile.TemporaryDirectory(dir=STAGE_PARENT, prefix="_vjudge_") as td_s:
+    with tempfile.TemporaryDirectory(dir=stage_parent, prefix="_vjudge_") as td_s:
         td = Path(td_s)
         for fn in ("hw_cinema_ctrl_core.h", "hw_cinema_ctrl_block.c", "ux_toast_bus.h", "test_hw_cinema_ctrl_v1.c"):
             txt = B._find_src(fn).read_text(encoding="utf-8")
@@ -114,7 +116,7 @@ def main():
         "header_sha256": hashlib.sha256(b_pp).hexdigest(),
         "levels": so_info,
     }
-    rep_path = OUT_DIR / "hw_cinema_ctrl_verify_report.json"
+    rep_path = out_dir / "hw_cinema_ctrl_verify_report.json"
     rep_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     B.audit_clean_and_zero_nvram(rep_path.read_text(encoding="utf-8"), rep_path.name)
     print(f"  OUTSIDE JUDGE PASSED! Wrote {rep_path}")

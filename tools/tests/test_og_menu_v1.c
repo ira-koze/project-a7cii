@@ -40,12 +40,27 @@ extern void og_set(u32 raw);
 extern u32  og_commit(u32 alias);
 
 #define UXMB_HOST_HOOK 1
+#define SCOPE_DMM_YIELD_HOST_HOOK 1
 #include "og_menu_block.c"
 
 /* ------------------------------------------------------------------ Mock Hardware State */
 struct data g_host_data;
 static struct ux_toast_bus g_og_ux_bus;
 static u32 g_uvc_mode = 0u;
+static struct scope_dmm_yield_ctrl g_og_sdy;
+static u32 g_og_sdy_sleeps = 0u;
+
+volatile struct scope_dmm_yield_ctrl *sdy_host_discover(sdy_u64 appfw_base) {
+    (void)appfw_base;
+    return (g_og_sdy.magic == SCOPE_DMM_YIELD_MAGIC) ? &g_og_sdy : NULL;
+}
+void sdy_host_sleep_2ms(void) {
+    g_og_sdy_sleeps++;
+    if (g_og_sdy.dmm_held) {
+        g_og_sdy.dmm_held = 0u;
+        g_og_sdy.yield_releases++;
+    }
+}
 
 #define CP_BASE_ADDR 0x00108000u
 #define CP_RAM_SIZE  0x01900000u /* covers 0x00108000..0x01a08000 including IMAGER 0x18aeb8c + heap! */
@@ -58,6 +73,23 @@ static u8 *g_cp_ram;
 static u8 *g_av_win;
 static u32 g_lm_mode;
 static u32 g_sysmode = 2u;
+static u32 g_rec_status = 0u;
+static u32 g_shoot_mode = 12u; /* bit 12 in 0x0801f000 = Normal Movie */
+static int g_model_lock_owned = 1;
+static int g_model_lock_released = 0;
+static int g_mpr_enc_open = 0;
+static int g_cp_in_movie_ee = 0;
+static u32 g_next_req_id = 0x80000001u;
+static u32 g_fail_mpr_exit_err = 0u;
+static u32 g_fail_set_still_err = 0u;
+static u32 g_fail_set_movie_err = 0u;
+static u32 g_fail_mpr_enter_err = 0u;
+static u32 g_mpr_exit_calls = 0u, g_mpr_enter_calls = 0u;
+static u32 g_set_still_calls = 0u, g_set_movie_calls = 0u;
+static u32 g_rel_mmutex_calls = 0u, g_res_mmutex_calls = 0u;
+static char g_seq_log[64];
+static u32 g_seq_log_n = 0u;
+static void seq_push(char c) { if (g_seq_log_n + 1u < sizeof(g_seq_log)) { g_seq_log[g_seq_log_n++] = c; g_seq_log[g_seq_log_n] = '\0'; } }
 static u32 g_vdf_calls = 0u;
 static u32 g_label_calls = 0u;
 static u32 g_cache_inv_calls = 0u;
@@ -96,7 +128,67 @@ static u32 get32_cp(u32 addr) {
 }
 
 u32 host_sysmode(void) { return g_sysmode; }
+u32 host_rec_status(void) { return g_rec_status; }
+u32 host_shoot_mode(void) { return g_shoot_mode; }
 u32 host_uvc_mode(void) { return g_uvc_mode; }
+int host_model_lock_owned(void) { return g_model_lock_owned && !g_model_lock_released; }
+void host_release_model_mutex(void) {
+    CHECK(g_model_lock_owned && !g_model_lock_released);
+    g_model_lock_released = 1;
+    g_rel_mmutex_calls++;
+    seq_push('U');
+}
+void host_restraint_model_mutex(void) {
+    CHECK(g_model_lock_owned && g_model_lock_released);
+    g_model_lock_released = 0;
+    g_res_mmutex_calls++;
+    seq_push('L');
+}
+u32 host_get_img_req_id(void) { return g_next_req_id++; }
+void host_mpr_exit_rec(u32 *out_err) {
+    CHECK(!g_model_lock_owned || g_model_lock_released);
+    g_mpr_exit_calls++;
+    seq_push('X');
+    if (g_fail_mpr_exit_err) { *out_err = g_fail_mpr_exit_err; return; }
+    CHECK(g_mpr_enc_open == 1);
+    g_mpr_enc_open = 0;
+    *out_err = 0u;
+}
+void host_img_set_still_ee(u32 req_id, u32 *out_err) {
+    (void)req_id;
+    CHECK(!g_model_lock_owned || g_model_lock_released);
+    CHECK(g_mpr_enc_open == 0);
+    g_set_still_calls++;
+    seq_push('S');
+    if (g_fail_set_still_err) { *out_err = g_fail_set_still_err; return; }
+    CHECK(g_cp_in_movie_ee == 1);
+    g_cp_in_movie_ee = 0;
+    *out_err = 0u;
+}
+void host_img_set_movie_ee(u32 req_id, u32 *out_err) {
+    (void)req_id;
+    CHECK(!g_model_lock_owned || g_model_lock_released);
+    CHECK(g_mpr_enc_open == 0 && g_cp_in_movie_ee == 0);
+    g_set_movie_calls++;
+    seq_push('M');
+    if (g_fail_set_movie_err) { *out_err = g_fail_set_movie_err; return; }
+    g_cp_in_movie_ee = 1;
+    *out_err = 0u;
+}
+void host_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
+    CHECK(!g_model_lock_owned || g_model_lock_released);
+    CHECK(is_normal_movie_shoot_mode(shoot_mode));
+    CHECK(g_mpr_enc_open == 0);
+    g_mpr_enter_calls++;
+    seq_push('E');
+    if (g_fail_mpr_enter_err) {
+        *out_err = g_fail_mpr_enter_err;
+        if (mpr_enter_err_ok(g_fail_mpr_enter_err)) g_mpr_enc_open = 1;
+        return;
+    }
+    g_mpr_enc_open = 1;
+    *out_err = 0u;
+}
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) { (void)appfw_base; return &g_og_ux_bus; }
 void host_vdf_layout(void) { g_vdf_calls++; }
 int host_label_make(void) { g_label_calls++; g_host_data.label_id = 0x01000042u; return 1; }
@@ -114,6 +206,9 @@ int host_lm_write_mode(volatile u32 *p, u32 val) {
 }
 
 int host_dmm_alloc(void) {
+    if (g_og_sdy.magic == SCOPE_DMM_YIELD_MAGIC) {
+        CHECK(g_og_sdy.yield_req >= 1u && g_og_sdy.dmm_held == 0u);
+    }
     g_dmm_alloc_calls++;
     CHECK(g_dmm_held == 0u); /* unit 0x192 count==1 invariant */
     if (g_dmm_fail_count > 0u) {
@@ -140,6 +235,8 @@ int host_cp_dma(u32 dir, u64 cp_addr, u8 *buf, u32 len) {
         return 0;
     }
     g_dma_write_calls++;
+    CHECK(g_mpr_enc_open == 0 && g_cp_in_movie_ee == 0);
+    if (g_seq_log_n == 0u || g_seq_log[g_seq_log_n - 1u] != 'W') seq_push('W');
     if (g_write_log_n < 256u) g_write_addrs[g_write_log_n++] = cp_addr;
     if (g_mid_dma_reentrant_stage == 1u && g_dma_write_calls == 2u) {
         /* Simulate user rapidly scrolling 0x00d4 popup past Off 16:9 -> 5.7K 3:2 -> 4K 2.4:1 mid-DMA! */
@@ -224,6 +321,16 @@ static void setup_mode1_boot(const u8 *stock_cp, size_t cp_sz, const u8 *stock_a
     CHECK(write_av_mode(g_av_win, 1u));
 
     g_sysmode = 2u;
+    g_rec_status = 0u;
+    g_shoot_mode = 12u;
+    g_model_lock_owned = 1;
+    g_model_lock_released = 0;
+    g_mpr_enc_open = 0;
+    g_cp_in_movie_ee = 0;
+    g_fail_mpr_exit_err = g_fail_set_still_err = g_fail_set_movie_err = g_fail_mpr_enter_err = 0u;
+    g_mpr_exit_calls = g_mpr_enter_calls = g_set_still_calls = g_set_movie_calls = 0u;
+    g_rel_mmutex_calls = g_res_mmutex_calls = g_seq_log_n = 0u;
+    g_seq_log[0] = '\0';
     g_vdf_calls = g_label_calls = g_cache_inv_calls = g_mode_reg_cache_inv_calls = 0u;
     g_dma_read_calls = g_dma_write_calls = g_write_log_n = 0u;
     g_dmm_alloc_calls = g_dmm_free_calls = g_dmm_held = g_dmm_fail_count = g_sleep_retry_calls = 0u;
@@ -279,9 +386,31 @@ static void assert_hardware_matches_mode(u32 mode) {
         u16 exp_si_th = (mode == 0u) ? 1072u : ((mode == 1u) ? 1280u : 800u);
         CHECK(rd16_av(0x3c331cu + 0x04u) == 3840u && rd16_av(0x3c331cu + 0x06u) == exp_h);
         CHECK(rd16_av(0x3b0d1cu + 0x56u) == exp_si_th);
-        /* 24p/25p 4K Pro Bitrate: 200M 10-bit HS (L5.2 0x9c on Main 10 4:2:0!) & S, 150M 8-bit S */
-        CHECK(g_av_win[0x3c341cu + 0x9eu - OG_AV_WIN_BASE] == 0x9cu);
-        CHECK(g_av_win[0x3c351cu + 0x9eu - OG_AV_WIN_BASE] == 0x9cu);
+        if (mode == 1u) {
+            /* Wave 32 4K 3:2 (3840x2560): 2CORE_ESRAM_SPEED + AVC/HEVC L6.0 (0x3c / 0xb4) + HEVC secondary compat=6 */
+            CHECK(le32(g_av_win + (0x391becu + 0x38u - OG_AV_WIN_BASE)) == 2u);
+            CHECK(le32(g_av_win + (0x391becu + 0x3cu - OG_AV_WIN_BASE)) == 6u);
+            CHECK(rd16_av(0x391becu + 0x78u) == 2u && rd16_av(0x3aa11cu + 0x56u) == 1280u);
+            CHECK(g_av_win[0x3aa11cu + 0xa7u - OG_AV_WIN_BASE] == 0x3cu);
+            CHECK(g_av_win[0x3b0d1cu + 0xa7u - OG_AV_WIN_BASE] == 0x3cu);
+            CHECK(le32(g_av_win + (0x39fcecu + 0x38u - OG_AV_WIN_BASE)) == 2u);
+            CHECK(le32(g_av_win + (0x39fcecu + 0x3cu - OG_AV_WIN_BASE)) == 6u);
+            CHECK(rd16_av(0x39fcecu + 0x78u) == 2u && rd16_av(0x3c331cu + 0x56u) == 1280u);
+            CHECK(g_av_win[0x3c331cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
+            CHECK(g_av_win[0x3c341cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
+            CHECK(g_av_win[0x3c351cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
+            CHECK(le32(g_av_win + (0x3a8a1cu + 0x50u - OG_AV_WIN_BASE)) == 6u);
+            CHECK(le32(g_av_win + (0x3a90dcu + 0x50u - OG_AV_WIN_BASE)) == 6u);
+        } else {
+            /* Mode 0 (Off 2160) & Mode 5 (4K 2.4:1 1600): CORE0 + L5.1/L5.2 + stock compat[4]=10 */
+            CHECK(le32(g_av_win + (0x391becu + 0x3cu - OG_AV_WIN_BASE)) == 1u && rd16_av(0x3aa11cu + 0x56u) == 0u);
+            CHECK(g_av_win[0x3aa11cu + 0xa7u - OG_AV_WIN_BASE] == 0x33u);
+            CHECK(le32(g_av_win + (0x39fcecu + 0x3cu - OG_AV_WIN_BASE)) == 1u && rd16_av(0x3c331cu + 0x56u) == 0u);
+            CHECK(g_av_win[0x3c341cu + 0x9eu - OG_AV_WIN_BASE] == 0x9cu);
+            CHECK(g_av_win[0x3c351cu + 0x9eu - OG_AV_WIN_BASE] == 0x9cu);
+            CHECK(le32(g_av_win + (0x3a8a1cu + 0x50u - OG_AV_WIN_BASE)) == 10u);
+            CHECK(le32(g_av_win + (0x3a90dcu + 0x50u - OG_AV_WIN_BASE)) == 10u);
+        }
         CHECK(rc_bps_av(0x3c331cu + 0xacu) >= 199500000ULL && rc_bps_av(0x3c331cu + 0xacu) <= 200500000ULL);
         CHECK(rc_bps_av(0x3ac41cu + 0xb0u) >= 199500000ULL && rc_bps_av(0x3ac41cu + 0xb0u) <= 200500000ULL);
         CHECK(rc_bps_av(0x3aa11cu + 0xb0u) == 150000000ULL);
@@ -346,9 +475,9 @@ int main(int argc, char **argv) {
     og_set(4u); CHECK(og_get() == 4u); /* Staged browsing (Mode 4: 5.7K 2.4:1) */
     og_set(2u); CHECK(og_get() == 2u); /* Staged browsing (Mode 2: 5.7K 3:2) */
 
-    /* Movie (3), Playback (4), Unknown (0): greyed out & commit REFUSED with 0 writes! */
+    /* Playback (4), Unknown (0), Boot (1): greyed out & commit REFUSED with 0 writes! */
     for (u32 sm = 0u; sm <= 4u; sm++) {
-        if (sm == 2u) continue;
+        if (sm == 2u || sm == 3u) continue;
         g_sysmode = sm;
         CHECK(og_avail() == 1u);
         u32 w0 = g_dma_write_calls;
@@ -823,8 +952,116 @@ int main(int argc, char **argv) {
     CHECK(og_commit(OG_ALIASES[2]) == 1u && g_host_data.err == OG_ERR_OK);
     assert_hardware_matches_mode(2u);
 
+    /* TEST 9 (Wave 32 Co-Residency with FF 60p 3:2 OG + Scope DMM Yield Handshake):
+     * When ff60p_menu upgrades 0x3c58ba/0x3c59ba to 0xb4 (HEVC L6.0) AND scope_osd holds DMM 0x192,
+     * og_menu MUST cooperatively yield DMM, switch across ALL 6 modes cleanly, and preserve 0xb4! */
+    setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    memset(&g_og_sdy, 0, sizeof(g_og_sdy));
+    g_og_sdy.magic = SCOPE_DMM_YIELD_MAGIC;
+    g_og_sdy.version = SCOPE_DMM_YIELD_VERSION;
+    g_og_sdy.dmm_held = 1u;
+    g_av_win[0x3c58bau - OG_AV_WIN_BASE] = 0xb4u;
+    g_av_win[0x3c59bau - OG_AV_WIN_BASE] = 0xb4u;
+    {
+        const u32 seq[6] = { 0u, 2u, 3u, 4u, 5u, 1u };
+        for (u32 si = 0u; si < 6u; si++) {
+            g_og_sdy.dmm_held = 1u;
+            CHECK(og_commit(OG_ALIASES[seq[si]]) == 1u && g_host_data.err == OG_ERR_OK);
+            CHECK(g_og_sdy.yield_req == 0u);
+            CHECK(g_av_win[0x3c58bau - OG_AV_WIN_BASE] == 0xb4u && g_av_win[0x3c59bau - OG_AV_WIN_BASE] == 0xb4u);
+            assert_hardware_matches_mode(seq[si]);
+        }
+        CHECK(g_og_sdy.yield_releases == 6u);
+    }
+    memset(&g_og_sdy, 0, sizeof(g_og_sdy));
+
+    /* TEST 10 (Wave 33): TRUE IN-MOVIE SEAMLESS LIVE SWITCHING (sm == 3, Zero Stills-Dial Dance!) */
+    setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    g_sysmode = 3u;
+    g_shoot_mode = 12u; /* Normal Movie */
+    g_rec_status = 0u;
+    g_mpr_enc_open = 1;
+    g_cp_in_movie_ee = 1;
+    CHECK(og_avail() == 0u);
+
+    /* 10a. Full 6-mode live-switch tour directly inside Movie mode (sm == 3) */
+    {
+        const u32 tour[6] = { 2u, 3u, 0u, 5u, 4u, 1u };
+        for (u32 ti = 0u; ti < 6u; ti++) {
+            g_seq_log_n = 0u; g_seq_log[0] = '\0';
+            CHECK(og_commit(OG_ALIASES[tour[ti]]) == 1u);
+            CHECK(g_host_data.err == OG_ERR_OK);
+            CHECK(strcmp(g_seq_log, "UXSWMEL") == 0);
+            CHECK(g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+            assert_hardware_matches_mode(tour[ti]);
+        }
+    }
+
+    /* 10b. Active Recording (rec == 1): greyed out & strictly refused with 0 quiesce & 0 writes! */
+    g_rec_status = 1u;
+    CHECK(og_avail() == 1u);
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    {
+        u32 w0 = g_dma_write_calls;
+        CHECK(og_commit(OG_ALIASES[2]) == 0u && g_host_data.err == OG_ERR_REC_ACTIVE);
+        CHECK(g_seq_log_n == 0u && g_dma_write_calls == w0);
+        CHECK(g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    }
+    g_rec_status = 0u;
+
+    /* 10c. S&Q (bit 17) & Time-lapse (bit 22) in sm==3: greyed out & refused with 0 quiesce & 0 writes! */
+    for (u32 bad_smode_i = 0u; bad_smode_i < 2u; bad_smode_i++) {
+        g_shoot_mode = bad_smode_i ? 22u : 17u;
+        CHECK(og_avail() == 1u);
+        g_seq_log_n = 0u; g_seq_log[0] = '\0';
+        CHECK(og_commit(OG_ALIASES[2]) == 0u && g_host_data.err == OG_ERR_NOTSTILL);
+        CHECK(g_seq_log_n == 0u && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1);
+    }
+    g_shoot_mode = 16u; /* Normal Movie bit 16 (FlexExp) -> enabled! */
+    CHECK(og_avail() == 0u);
+
+    /* 10d. UVC active in Movie mode -> refused with 0 quiesce & 0 writes! */
+    g_uvc_mode = 1u;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(OG_ALIASES[2]) == 0u && g_host_data.err == OG_ERR_UVC_ACTIVE);
+    CHECK(g_seq_log_n == 0u && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1);
+    g_uvc_mode = 0u;
+
+    /* 10e. mpr_ExitRec failure -> aborts with 0 writes, ModelLock restored, MOVIE_EE + enc untouched! */
+    g_fail_mpr_exit_err = 0xbbu;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(OG_ALIASES[2]) == 0u && g_host_data.err == OG_ERR_QUIESCE);
+    CHECK(strcmp(g_seq_log, "UXL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    g_fail_mpr_exit_err = 0u;
+
+    /* 10f. img_set_still_ee failure -> aborts with 0 writes, re-opens mpr_EnterRec, restores ModelLock! */
+    g_fail_set_still_err = 1u;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(OG_ALIASES[2]) == 0u && g_host_data.err == OG_ERR_QUIESCE);
+    CHECK(strcmp(g_seq_log, "UXSEL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    g_fail_set_still_err = 0u;
+
+    /* 10g. Mid-write DMA fault in Movie mode -> bit-exact 4-space rollback AND unconditional MOVIE_EE + EnterRec + ModelLock restore! */
+    memcpy(snap_cp, g_cp_ram, CP_RAM_SIZE);
+    memcpy(snap_av, g_av_win, OG_AV_WIN_LEN);
+    g_dma_write_calls = 0u;
+    g_fail_on_write_idx = 5u;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(OG_ALIASES[0]) == 0u && g_host_data.err == OG_ERR_WRITE);
+    CHECK(strcmp(g_seq_log, "UXSWMEL") == 0);
+    CHECK(g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    CHECK(memcmp(g_cp_ram, snap_cp, CP_RAM_SIZE) == 0 && memcmp(g_av_win, snap_av, OG_AV_WIN_LEN) == 0);
+
+    /* 10h. Non-fatal no-SD-card mpr_EnterRec warning (0xba) succeeds cleanly! */
+    g_fail_mpr_enter_err = 0xbau;
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(OG_ALIASES[2]) == 1u && g_host_data.err == OG_ERR_OK);
+    CHECK(strcmp(g_seq_log, "UXSWMEL") == 0 && g_mpr_enc_open == 1 && g_cp_in_movie_ee == 1 && !g_model_lock_released);
+    assert_hardware_matches_mode(2u);
+    g_fail_mpr_enter_err = 0u;
+
     free(snap_cp); free(snap_av); free(g_cp_ram); free(g_av_win); free(stock_cp); free(stock_av);
-    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 8 TEST SUITES (36 TRANSITIONS + BITRATES/STOCK-16M-PROXY + 3-FAMILY LIVEVIEW/DSQ + 9 FOREIGN REFUSALS + 24 ROLLBACKS + WAVE9/11 LOCKFREE/COALESCING/DMM-RETRY + WAVE14 CP-RELOAD/DESYNC + WAVE25 AP UVC GUARD & UXMB TOAST) PASSED!\n",
+    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 10 TEST SUITES (STILLS + WAVE33 IN-MOVIE LIVE-SWITCH + REC/S&Q/UVC GUARDS + QUIESCE/ROLLBACK/RESTART ORDERING) PASSED!\n",
            OG_MODE_ID);
     return 0;
 }

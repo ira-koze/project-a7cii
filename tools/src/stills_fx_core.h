@@ -39,6 +39,23 @@ typedef enum {
     SFX_MODE_COUNT         = 9
 } sfx_mode_t;
 
+/* Wave 33.2 Optical Diffusion Mist / Ricoh GR-Style HDF Modes */
+typedef enum {
+    SFX_MIST_OFF       = 0, /* Untouched highlights                          */
+    SFX_MIST_BLACK_1_8 = 1, /* Optical Black Mist 1/8 (subtle neutral bloom) */
+    SFX_MIST_BLACK_1_4 = 2, /* Optical Black Mist 1/4 (cinematic diffusion)  */
+    SFX_MIST_WHITE_HDF = 3, /* White Mist HDF (Ricoh GR dreamy halation)     */
+    SFX_MIST_COUNT     = 4
+} sfx_mist_t;
+
+/* Wave 33.2 Fuji-Style Color Chrome (deep-saturation luminance rolloff) */
+typedef enum {
+    SFX_CHROME_OFF    = 0, /* Standard luminance                             */
+    SFX_CHROME_WEAK   = 1, /* Subtle deep-color richness                     */
+    SFX_CHROME_STRONG = 2, /* Deep rich tonal separation                     */
+    SFX_CHROME_COUNT  = 3
+} sfx_chrome_t;
+
 /* Result / Error Telemetry Codes (recorded in Level 36 sfx_data.last_err) */
 typedef enum {
     SFX_OK                 = 0,
@@ -199,10 +216,12 @@ struct sfx_workspace {
     struct sfx_jpeg_enc    enc;
     struct sfx_grain_sheet grain;
 
-    /* Wave 24 Composable Per-Stock Grain overrides (0 = legacy mode behavior; 1..9 = explicit level!) */
+    /* Wave 24/33.2 Composable Per-Stock Grain + Optical Mist HDF + Color Chrome overrides */
     sfx_u8                 grain_level;    /* 0=Off/legacy, 1..3=Fine, 4..6=Classic, 7..9=Pushed */
     sfx_u8                 grain_halation; /* 0=Off, 1=800T warm-red highlight halation/chroma */
-    sfx_u8                 grain_pad[6];
+    sfx_u8                 mist_mode;      /* 0=Off, 1=Black 1/8, 2=Black 1/4, 3=White HDF */
+    sfx_u8                 color_chrome;   /* 0=Off, 1=Weak, 2=Strong */
+    sfx_u8                 grain_pad[4];
 
     /* Unified 64-byte aligned scratch pool for grain synthesis & zero-alloc ST ring fallback */
     sfx_u8 st_pool[SFX_ST_POOL_BYTES] __attribute__((aligned(64)));

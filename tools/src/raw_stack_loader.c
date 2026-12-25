@@ -421,8 +421,8 @@ static void pb_run(void) {
 
     if (pb_block_at) {
         u64 data_at = 0;
-        u32 dw[32];
-        for (u32 i = 0; i < 32u; i++) dw[i] = 0u;
+        u32 dw[36];
+        for (u32 i = 0; i < 36u; i++) dw[i] = 0u;
         puts_("block in place at "); pb_x(pb_block_at);
         if (pb_rd(pb_block_at + 16ULL, &data_at, 8) && pb_rd(data_at, dw, sizeof(dw))) {
             puts_(" data="); pb_x(data_at);
@@ -430,9 +430,12 @@ static void pb_run(void) {
             puts_(" commits="); putnum(dw[2]); puts_(" last="); putnum(dw[3]);
             puts_(" label="); putnum(dw[4]); puts_(" lid="); pb_x(dw[5]);
             puts_("\n  rawnr_v3 state: mode="); putnum(dw[10]);
-            puts_(" stacks_ok="); putnum(dw[13]); puts_(" cdng_clips="); putnum(dw[22]);
-            puts_(" cdng_frames="); putnum(dw[23]); puts_(" pack14="); putnum(dw[29]);
-            puts_(" sr2_wb="); putnum(dw[27]); puts_(" slate="); putnum(dw[28]);
+            puts_(" err="); putnum(dw[6]);
+            puts_(" stacks_ok="); putnum(dw[13]); puts_(" aborts="); putnum(dw[14]);
+            puts_(" menu_ab="); putnum(dw[15]); puts_(" comp_skip="); putnum(dw[16]);
+            puts_(" cdng_clips="); putnum(dw[22]); puts_(" cdng_frames="); putnum(dw[23]);
+            puts_(" pack14="); putnum(dw[29]); puts_(" sr2_wb="); putnum(dw[27]);
+            puts_(" slate="); putnum(dw[28]); puts_(" ipc4038="); putnum(dw[34]);
             puts_(" v3_flags="); pb_x(dw[24]); puts_(" mmap_live="); putnum(dw[19]);
         }
         puts_("\n");

@@ -98,6 +98,7 @@ LEAF_SID     = 0x05EA
 DONOR_GRP    = 417
 DONOR_SID    = 0x0638
 DONOR2_GRP   = 307
+DONOR3_GRP   = 76
 
 # Dead (en9=0) Custom Key event pair (Pixel Shift Multi Shoot. @ 0x5a535b0; 37 Live View screen tables)
 EV_DONOR_LEAF = 0x5A535B0
@@ -118,7 +119,7 @@ CAVE_VA      = 0x1656300
 HOOK_CALL_VA = 0x34D40F0  # Single mpr::RecordStill choke point inside 0x34d40c8
 STOCK_CALLEE = 0x357C9F0  # Sole caller of libmpr.so RecordStill PLT (0x165e280) in appFw.so
 
-ALIASES = [1034, 1035, 1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000]
+ALIASES = [1034, 1035, 1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000, 1001, 298]
 ROW_VAS = {
     1034: 0x5A1F808,  # Native row 0 -> Off
     1035: 0x5A1F8C0,  # Native row 1 -> 35mm Fine
@@ -131,6 +132,8 @@ ROW_VAS = {
     998:  0x5A68C60,  # Wave 17 dead grp=307 donor -> Gallery Frame (Lossless-Interior Museum Mat)
     999:  0x5A68D18,  # Wave 24 dead grp=307 donor -> Stock Grain + (Per-Stock Grain 0..9 cycle!)
     1000: 0x5A68DD0,  # Wave 24 dead grp=307 donor -> Clean Copy (Side-by-Side /DCIM/101CLEAN/ toggle!)
+    1001: 0x5A68E88,  # Wave 33.2 dead grp=307 donor -> Optical Mist (Off/Black1/8/Black1/4/White HDF)
+    298:  0x5A1F978,  # Wave 33.2 dead grp=76 donor  -> Color Chrome (Off/Weak/Strong)
 }
 MODE_NAMES = [
     "Off",
@@ -144,10 +147,13 @@ MODE_NAMES = [
     "Gallery Frame",
     "Stock Grain +",
     "Clean Copy",
+    "Optical Mist",
+    "Color Chrome",
 ]
 
 # Verified Ver. 2.01 offsets
 APPFW_DLSYM        = 0x165E810
+APPFW_DLSYM_GOT    = 0x5BC1C10
 APPFW_SYSTEM_MODE  = 0x285F040
 APPFW_SYSMODE_OFF  = 0x7E5D428
 APPFW_REC_STAT_FN  = 0x285C1E0
@@ -269,6 +275,7 @@ def build_pool_header(pool_h: Path):
     g_mpr_disp    = struct.unpack("<8I", libmpr.at(LIBMPR_DMM_DISP, 32))
 
     assert g_dlsym[3] == 0xD61F0220       # br x17 (PLT stub)
+    assert g_dlsym[1] == (0xF9400211 | ((APPFW_DLSYM_GOT & 0xFFF) // 8) << 10)  # ldr x17, [x16, #0xc10]
     assert g_sysmode[4] == 0xD65F03C0     # ret
     assert g_rec_status[4] == 0xD65F03C0  # ret
     assert libmpr.relative[LIBMPR_STREAM_GOT] == 0x3D8298
@@ -298,6 +305,7 @@ def build_pool_header(pool_h: Path):
         f"#define SFX_MAGIC               0x{MAGIC:08x}u",
         f"#define SFX_NLABELS             {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_MPR_RECORD_STILL  0x{STOCK_CALLEE:x}UL",
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
         f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
@@ -435,7 +443,7 @@ def build_sites(labels):
         a, g = struct.unpack_from("<ii", appfw.buf, 0x3DD2960 + 8 * k)
         if a in ALIASES:
             grp[a] = g
-    expected_grp = {1034: LEAF_GRP, 1035: LEAF_GRP, 997: DONOR2_GRP, 998: DONOR2_GRP, 999: DONOR2_GRP, 1000: DONOR2_GRP}
+    expected_grp = {1034: LEAF_GRP, 1035: LEAF_GRP, 997: DONOR2_GRP, 998: DONOR2_GRP, 999: DONOR2_GRP, 1000: DONOR2_GRP, 1001: DONOR2_GRP, 298: DONOR3_GRP}
     for da in (1525, 1526, 1527, 1528, 1529):
         expected_grp[da] = DONOR_GRP
     assert grp == expected_grp, grp
@@ -475,7 +483,7 @@ def build_sites(labels):
         (1034, 0x32, struct.pack("<H", 1)),
         (1035, 0x32, struct.pack("<H", 1)),
     ]
-    for ord_idx, da in enumerate((1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000), start=2):
+    for ord_idx, da in enumerate((1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000, 1001, 298), start=2):
         row_plan.append((da, 0x32, struct.pack("<H", 1)))
         row_plan.append((da, 0x60, struct.pack("<II", ord_idx, LEAF_SID)))
 
@@ -554,7 +562,7 @@ def build_sites(labels):
         (LEAF_VA + 0x88, "commit"),
         (LEAF_VA + 0xA8, "avail"),
     ]
-    for da in (1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000):
+    for da in (1525, 1526, 1527, 1528, 1529, 997, 998, 999, 1000, 1001, 298):
         ptr_specs.append((ROW_VAS[da] + 0x58, "cond"))
     for a in ALIASES:
         ptr_specs.append((ROW_VAS[a] + 0x98, "avail"))
@@ -579,6 +587,8 @@ def build_sites(labels):
         (0x7602F70, 998,    DONOR2_GRP,  LEAF_GRP),
         (0x7602F70, 999,    DONOR2_GRP,  LEAF_GRP),
         (0x7602F70, 1000,   DONOR2_GRP,  LEAF_GRP),
+        (0x7602F70, 1001,   DONOR2_GRP,  LEAF_GRP),
+        (0x7602F70, 298,    DONOR3_GRP,  LEAF_GRP),
         (0x7603030, EV_ON,  EV_TREE_OLD, LEAF_GRP),
         (0x7603030, EV_OFF, EV_TREE_OLD, LEAF_GRP),
     ])
@@ -656,7 +666,7 @@ def compile_pic_block(pool_h: Path, block_rows):
             "-Wall", "-Wextra", "-Werror",
         ]
         cold_flags = common_flags + ["-Oz", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops"]
-        hot_flags  = common_flags + ["-O2", "-fno-unroll-loops"]
+        hot_flags  = common_flags + ["-Os", "-fno-unroll-loops"]
         obj_blk = td / "blk.o"
         obj_hot = td / "hot.o"
         elf     = td / "blk.elf"
@@ -664,6 +674,28 @@ def compile_pic_block(pool_h: Path, block_rows):
 
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cold_flags + ["-c", str(td / "stills_fx_block.c"), "-o", str(obj_blk)])
         run([str(PY), "-B", "-m", "ziglang", "cc"] + hot_flags  + ["-c", str(td / "stills_fx_hot.c"),   "-o", str(obj_hot)])
+
+        # Wave 33.2 Section 1B Hard Gate: 0 R_AARCH64_ABS64 (257) / R_AARCH64_RELATIVE (1027) in object files!
+        for obj_p in (obj_blk, obj_hot):
+            ob = obj_p.read_bytes()
+            o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+            o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+            o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+            bad_rel = []
+            for i in range(o_shnum):
+                sh = o_shoff + i * o_shent
+                sh_name, sh_type = struct.unpack_from("<II", ob, sh)
+                sh_off, sh_sz = struct.unpack_from("<QQ", ob, sh + 24)
+                if sh_type == 4:  # SHT_RELA
+                    snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+                    if snm.startswith((".rela.debug", ".rela.eh_frame")):
+                        continue
+                    for ro in range(sh_off, sh_off + sh_sz, 24):
+                        r_off, r_info, _ = struct.unpack_from("<QQq", ob, ro)
+                        r_type = r_info & 0xFFFFFFFF
+                        if r_type in (257, 1027):
+                            bad_rel.append((obj_p.name, snm, hex(r_off), r_type))
+            assert not bad_rel, f"Forbidden ABS64/RELATIVE relocs in PIC object: {bad_rel[:8]}"
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
              f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
              "-Wl,-u,sfx_avail", "-Wl,-u,sfx_cond", "-Wl,-u,sfx_get", "-Wl,-u,sfx_set",
@@ -938,7 +970,13 @@ def audit_qemu_invariants():
     c1 = src.index("ensure_labels();", c0)
     assert "read_sysmode_direct() != 2u" in src[c0:c1], \
         "sfx_commit() must refuse non-Stills sysmode BEFORE touching d->mode!"
-    print("  QEMU invariants PASSED: label_make() 0 pb_block writes, sfx_commit() Stills-only guard at entry")
+    f0 = src.index("static int sfx_write_clean_file_raw(")
+    f1 = src.index("#else", f0)
+    fbody = src[f0:f1]
+    assert '"/dev/mmca"' in fbody and '"/dev/mmcb"' in fbody and "if (!drv) return 0;" in fbody, \
+        "sfx_write_clean_file_raw() must strictly gate on /dev/mmca|/dev/mmcb and fail closed on drv==0!"
+    assert "APPFW_DLSYM_GOT" in src, "sfx_get_dlsym() must guard unloaded APPFW_DLSYM_GOT!"
+    print("  QEMU invariants PASSED: 0 pb_block writes, Stills-only guard, strict 0-NAND /dev/mmca|b + DLSYM_GOT guards")
 
 
 def main():
@@ -993,7 +1031,7 @@ def main():
     audit_peer_collisions(pb_s0, pb_ds, pb_ptr, pb_trees)
 
     # 4. Generate expected_pb_stills_fx_c2_v1.h inside OUT_DIR
-    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 64, (len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees))
+    assert max(len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees)) <= 80, (len(pb_s0), len(pb_ds), len(pb_ptr), len(pb_trees))
     app_sha = hashlib.sha256(appfw.buf).hexdigest()
     out = [
         f"/* Generated by build_stills_fx_v1.py: {DESIGN} (ILCE-7CM2 Ver. 2.01, appFw.so {app_sha[:16]}...). */",
@@ -1003,7 +1041,7 @@ def main():
         f"#define PB_N_DS {len(pb_ds)}",
         f"#define PB_N_PTR {len(pb_ptr)}",
         f"#define PB_N_TREE {len(pb_trees)}",
-        "#define PB_MAX 64",
+        "#define PB_MAX 80",
         f"static const struct pb_site pb_s0[{len(pb_s0)}] = {{",
     ]
     for va, k, ob, nb in pb_s0:

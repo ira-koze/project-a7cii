@@ -54,10 +54,50 @@ typedef unsigned long long gh_u64;
 #define GHOST_OUT_W           640u
 #define GHOST_OUT_H           480u
 #define GHOST_HALF_OUT_H      240u
-#define GHOST_ACTIVE_Y0_240   30u  /* 16:9 letterbox in 640x240 -> [30..210) -> [60..420) on 640x480 */
+#define GHOST_ACTIVE_Y0_240   30u  /* 16:9 EVF letterbox in 640x240 -> [30..210) -> [60..420) on 4:3 EVF */
 #define GHOST_ACTIVE_H_240    180u
 #define GHOST_ACTIVE_Y0_480   60u
 #define GHOST_ACTIVE_H_480    360u
+#define GHOST_LCD169_Y0_240   19u  /* 16:9 exact Sony VDF LCD band -> [19..221) -> [38..442) on 3:2 LCD */
+#define GHOST_LCD169_H_240    202u
+#define GHOST_LCD240_Y0_240   45u  /* 2.40:1 CinemaScope on 3:2 LCD -> [45..195) -> [90..390) */
+#define GHOST_LCD240_H_240    150u
+#define GHOST_EVF240_Y0_240   53u  /* 2.40:1 CinemaScope on 4:3 EVF -> [53..187) -> [106..374) */
+#define GHOST_EVF240_H_240    134u
+#define GHOST_EVF32_Y0_240    13u  /* 3:2 Open Gate / Stills on 4:3 EVF -> [13..227) -> [26..454) */
+#define GHOST_EVF32_H_240     214u
+
+/* Wave 33.2 Round 3B: Resolve active 640x240 vertical band matching Open Gate / Stills / 16:9 / 2.4:1!
+ * On ILCE-7CM2 Ver. 2.01, PRC L1 `valid_h` can remain 180 even in 3:2 Open Gate or Stills (3:2),
+ * so we determine full-frame flush [0..240) from (sm, og_mode, sid, src_h):
+ *   - Stills (sm==2), Open Gate 3:2 (og_mode 1,2), PAL 4:3 (og_mode 6), or src_h>=200:
+ *       3:2 LCD -> [0..240) (y=0..479, 100% FLUSH top-to-bottom!)
+ *       4:3 EVF -> [0..240) for 4:3 PAL, [13..227) for 3:2
+ *   - 2.40:1 CinemaScope (og_mode 3,4,5,7): [45..195) LCD / [53..187) EVF
+ *   - Stock 16:9 Movie (sm==3, og_mode==0, src_h<200): [19..221) LCD / [30..210) EVF */
+static inline void ghost_resolve_active_band(
+    gh_u32 sm, gh_u32 og_mode, gh_u32 sid, gh_u32 src_h,
+    gh_u32 *out_y0, gh_u32 *out_h)
+{
+    int is_evf = ((sid < 32u && (((0x01002412u >> sid) & 1u) != 0u)) || sid == 226u) ? 1 : 0;
+    if (og_mode == 6u) {
+        *out_y0 = 0u;
+        *out_h  = GHOST_HALF_OUT_H;
+        return;
+    }
+    if (sm == 2u || og_mode == 1u || og_mode == 2u || src_h >= 200u) {
+        *out_y0 = is_evf ? GHOST_EVF32_Y0_240 : 0u;
+        *out_h  = is_evf ? GHOST_EVF32_H_240  : GHOST_HALF_OUT_H;
+        return;
+    }
+    if ((og_mode >= 3u && og_mode <= 5u) || og_mode == 7u) {
+        *out_y0 = is_evf ? GHOST_EVF240_Y0_240 : GHOST_LCD240_Y0_240;
+        *out_h  = is_evf ? GHOST_EVF240_H_240  : GHOST_LCD240_H_240;
+        return;
+    }
+    *out_y0 = is_evf ? GHOST_ACTIVE_Y0_240 : GHOST_LCD169_Y0_240;
+    *out_h  = is_evf ? GHOST_ACTIVE_H_240  : GHOST_LCD169_H_240;
+}
 
 /* Crisp 2 px warm gold Split-Wipe center hairline divider (RGBA4444: R=15, G=15, B=12, A=10) */
 #define GHOST_DIVIDER_RGBA4444 0xFFCAu

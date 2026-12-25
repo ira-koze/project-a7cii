@@ -460,7 +460,7 @@ static void run_uploader(void) {
 
     u32 sel_val = 3u + slot;
     set_ram_prop_standalone(base, MLUT_PROP_SEL_LUT_ID, sel_val);
-    if (disp_on) set_ram_prop_standalone(base, MLUT_PROP_DISP_LUT_ID, 1u);
+    if (disp_on) set_ram_prop_standalone(base, MLUT_PROP_DISP_LUT_ID, MLUT_DISP_LUT_ON);
 
     struct appfw_set_user_lut_in ipc_in;
     zero_b(&ipc_in, sizeof(ipc_in));

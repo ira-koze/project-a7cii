@@ -60,8 +60,9 @@
 
 /* Inline host pool constants matching Ver. 2.01 leaf 0x5a657a8 & rows 1034..1000 */
 #define SFX_MAGIC               0x58465453u
-#define SFX_NLABELS             12u
+#define SFX_NLABELS             14u
 #define APPFW_DLSYM             0x165e810UL
+#define APPFW_DLSYM_GOT         0x5bc1c10UL
 #define APPFW_MPR_RECORD_STILL  0x357c9f0UL
 #define APPFW_SYSTEM_MODE       0x285f040UL
 #define APPFW_SYSMODE_OFF       0x7e5d428UL
@@ -78,7 +79,7 @@
 #define LIBMPR_DMM_DISP         0x2b1d78UL
 #define LIBMPR_STREAM_GOT       0x2fda00UL
 
-static const sfx_u32 SFX_ALIASES[11] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u, 997u, 998u, 999u, 1000u };
+static const sfx_u32 SFX_ALIASES[13] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u, 997u, 998u, 999u, 1000u, 1001u, 298u };
 
 #include "stills_fx_block.c"
 
@@ -2442,6 +2443,206 @@ static void test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(struct sfx_
     free(in_jpg); img_free(&src);
 }
 
+static void test_wave33_2_optical_mist_hdf_and_color_chrome(struct sfx_workspace *ws) {
+    printf("[13/13] Testing Wave 33.2 Beat-Fuji SOOC: Optical Mist HDF (Black 1/8, 1/4, White HDF) + Fuji Color Chrome...\n");
+    const u16 W = 256u, H_IMG = 160u;
+    const u32 CAP = 512u * 1024u;
+
+    /* 13A. Optical Black Mist 1/8, Black Mist 1/4, & White Mist HDF across 16-row MCU strip boundary!
+     *      Bright neutral white highlight box (Y=252, Cb=128, Cr=128) at y=64..95, x=96..159 on dark neutral bg (Y=36).
+     *      Verify strictly NEUTRAL bloom (|Cb-128| <= 3, |Cr-128| <= 3) and monotonic bloom strength:
+     *      Off < Black 1/8 < Black 1/4 < White HDF, seamlessly across the y=64 MCU boundary! */
+    struct test_img hi = img_alloc(W, H_IMG, 3u);
+    for (u32 y = 0u; y < H_IMG; y++) {
+        for (u32 x = 0u; x < W; x++) {
+            int in_box = (y >= 64u && y < 96u && x >= 96u && x < 160u);
+            hi.y[y * W + x]  = in_box ? 252u : 36u;
+            hi.cb[y * W + x] = 128u;
+            hi.cr[y * W + x] = 128u;
+        }
+    }
+    u8 *hi_jpg = (u8 *)malloc(CAP);
+    u8 *out_jpg = (u8 *)malloc(CAP);
+    CHECK(hi_jpg && out_jpg, "oom");
+    u32 hi_len = encode_test_jpeg(ws, &hi, 2u, 1u, 2u, 0u, 0u, 1, hi_jpg, CAP);
+
+    double mist_halo_y[4] = { 0.0, 0.0, 0.0, 0.0 };
+    double mist_far_y[4]  = { 0.0, 0.0, 0.0, 0.0 };
+    for (u32 m = 0u; m < 4u; m++) {
+        ws->grain_level = 0u;
+        ws->grain_halation = 0u;
+        ws->mist_mode = (sfx_u8)m;
+        ws->color_chrome = 0u;
+        u32 olen = 0u;
+        sfx_err_t er = sfx_process_jpeg(ws, hi_jpg, hi_len, NULL, 0u, out_jpg, CAP, &olen, SFX_MODE_OFF, 0x3321u + m, NULL, NULL);
+        CHECK(er == SFX_OK && olen > 0u, "mist mode %u failed er=%d", m, (int)er);
+        if (m == 0u) {
+            CHECK(olen == hi_len && memcmp(out_jpg, hi_jpg, hi_len) == 0, "mist=0 + Off must be bit-exact pass-through!");
+        }
+        struct test_img dec = decode_verify_jpeg(out_jpg, olen, 0u);
+        /* Measure halo zone just ABOVE y=64 MCU boundary (y=59..62, x=104..152) */
+        double sy = 0.0, scb = 0.0, scr = 0.0;
+        u32 cnt = 0u;
+        for (u32 y = 59u; y <= 62u; y++) {
+            for (u32 x = 104u; x < 152u; x++) {
+                sy  += (double)dec.y[y * W + x];
+                scb += (double)dec.cb[y * W + x];
+                scr += (double)dec.cr[y * W + x];
+                cnt++;
+            }
+        }
+        mist_halo_y[m] = sy / (double)cnt;
+        double mean_cb = scb / (double)cnt;
+        double mean_cr = scr / (double)cnt;
+        CHECK(fabs(mean_cb - 128.0) <= 3.0 && fabs(mean_cr - 128.0) <= 3.0,
+              "Optical Mist mode %u must stay chroma-neutral on white light (Cb=%.2f Cr=%.2f)", m, mean_cb, mean_cr);
+
+        /* Far dark region (y=4..20, x=4..40) must remain unpolluted! */
+        double fy = 0.0;
+        u32 fcnt = 0u;
+        for (u32 y = 4u; y < 20u; y++)
+            for (u32 x = 4u; x < 40u; x++) { fy += (double)dec.y[y * W + x]; fcnt++; }
+        mist_far_y[m] = fy / (double)fcnt;
+        CHECK(fabs(mist_far_y[m] - 36.0) <= 2.0, "mist %u far dark drifted to %.2f", m, mist_far_y[m]);
+        img_free(&dec);
+    }
+    CHECK(mist_halo_y[1] > mist_halo_y[0] + 4.0,
+          "Black Mist 1/8 must lift halo above Off (%.2f vs %.2f)", mist_halo_y[1], mist_halo_y[0]);
+    CHECK(mist_halo_y[2] > mist_halo_y[1] + 4.0,
+          "Black Mist 1/4 must lift halo above 1/8 (%.2f vs %.2f)", mist_halo_y[2], mist_halo_y[1]);
+    CHECK(mist_halo_y[3] > mist_halo_y[2] + 4.0,
+          "White Mist HDF must lift halo above Black 1/4 (%.2f vs %.2f)", mist_halo_y[3], mist_halo_y[2]);
+    printf("      13A. Optical Mist HDF monotonic neutral cross-MCU bloom (Off=%.1f < 1/8=%.1f < 1/4=%.1f < HDF=%.1f): PASS!\n",
+           mist_halo_y[0], mist_halo_y[1], mist_halo_y[2], mist_halo_y[3]);
+
+    /* 13B. Fuji-style Color Chrome (Off / Weak / Strong):
+     *      4 quadrants:
+     *        TL: Neutral gray (Y=136, Cb=128, Cr=128)         -> MUST stay untouched!
+     *        TR: Warm skin tone (Y=160, Cb=114, Cr=142)       -> sat2=392 <= 625 -> MUST stay untouched!
+     *        BL: Deep Fuji blue sky (Y=140, Cb=204, Cr=106)   -> MUST deepen monotonically: Off > Weak > Strong!
+     *        BR: Vivid crimson petal (Y=124, Cb=104, Cr=212)  -> MUST deepen monotonically: Off > Weak > Strong! */
+    struct test_img cc = img_alloc(W, H_IMG, 3u);
+    for (u32 y = 0u; y < H_IMG; y++) {
+        for (u32 x = 0u; x < W; x++) {
+            u32 idx = y * W + x;
+            if (y < H_IMG / 2u && x < W / 2u) {
+                cc.y[idx] = 136u; cc.cb[idx] = 128u; cc.cr[idx] = 128u;
+            } else if (y < H_IMG / 2u) {
+                cc.y[idx] = 160u; cc.cb[idx] = 114u; cc.cr[idx] = 142u;
+            } else if (x < W / 2u) {
+                cc.y[idx] = 140u; cc.cb[idx] = 204u; cc.cr[idx] = 106u;
+            } else {
+                cc.y[idx] = 124u; cc.cb[idx] = 104u; cc.cr[idx] = 212u;
+            }
+        }
+    }
+    u32 cc_len = encode_test_jpeg(ws, &cc, 2u, 1u, 2u, 0u, 0u, 1, hi_jpg, CAP);
+    double y_gray[3], y_skin[3], y_blue[3], y_red[3];
+    for (u32 ch = 0u; ch < 3u; ch++) {
+        ws->grain_level = 0u;
+        ws->grain_halation = 0u;
+        ws->mist_mode = 0u;
+        ws->color_chrome = (sfx_u8)ch;
+        u32 olen = 0u;
+        sfx_err_t er = sfx_process_jpeg(ws, hi_jpg, cc_len, NULL, 0u, out_jpg, CAP, &olen, SFX_MODE_OFF, 0x3329u + ch, NULL, NULL);
+        CHECK(er == SFX_OK && olen > 0u, "color_chrome %u failed er=%d", ch, (int)er);
+        struct test_img dec = decode_verify_jpeg(out_jpg, olen, 0u);
+        double sg = 0, ss = 0, sb = 0, sr = 0;
+        u32 cg = 0, cs = 0, cb = 0, cr = 0;
+        for (u32 y = 16u; y < 64u; y++)
+            for (u32 x = 16u; x < 112u; x++) { sg += dec.y[y * W + x]; cg++; }
+        for (u32 y = 16u; y < 64u; y++)
+            for (u32 x = 144u; x < 240u; x++) { ss += dec.y[y * W + x]; cs++; }
+        for (u32 y = 96u; y < 144u; y++)
+            for (u32 x = 16u; x < 112u; x++) { sb += dec.y[y * W + x]; cb++; }
+        for (u32 y = 96u; y < 144u; y++)
+            for (u32 x = 144u; x < 240u; x++) { sr += dec.y[y * W + x]; cr++; }
+        y_gray[ch] = sg / (double)cg;
+        y_skin[ch] = ss / (double)cs;
+        y_blue[ch] = sb / (double)cb;
+        y_red[ch]  = sr / (double)cr;
+        img_free(&dec);
+    }
+    CHECK(fabs(y_gray[2] - y_gray[0]) <= 1.5 && fabs(y_skin[2] - y_skin[0]) <= 1.5,
+          "Color Chrome must protect neutral gray (%.1f->%.1f) & skin tones (%.1f->%.1f)!",
+          y_gray[0], y_gray[2], y_skin[0], y_skin[2]);
+    CHECK(y_blue[0] - y_blue[1] >= 8.0 && y_blue[1] - y_blue[2] >= 6.0,
+          "Color Chrome deep blue rolloff must be monotonic (Off=%.1f > Weak=%.1f > Strong=%.1f)",
+          y_blue[0], y_blue[1], y_blue[2]);
+    CHECK(y_red[0] - y_red[1] >= 8.0 && y_red[1] - y_red[2] >= 6.0,
+          "Color Chrome deep red rolloff must be monotonic (Off=%.1f > Weak=%.1f > Strong=%.1f)",
+          y_red[0], y_red[1], y_red[2]);
+    printf("      13B. Color Chrome (Neutral %.1f->%.1f, Skin %.1f->%.1f untouched; Blue %.1f>%.1f>%.1f; Red %.1f>%.1f>%.1f): PASS!\n",
+           y_gray[0], y_gray[2], y_skin[0], y_skin[2], y_blue[0], y_blue[1], y_blue[2], y_red[0], y_red[1], y_red[2]);
+
+    /* 13C. Menu Rows 11 (Optical Mist alias 1001) & 12 (Color Chrome alias 298) non-destructive toggles,
+     *      UXMB toasts, & full SOOC hook composition (Mode=Off + Black Mist 1/4 + Color Chrome Strong + Clean Copy)! */
+    struct sfx_data *d = (struct sfx_data *)calloc(1, 0x1000);
+    H.data = (u64)d;
+    memset(&g_sfx_ux_bus, 0, sizeof(g_sfx_ux_bus));
+    g_mock_sysmode = 2u; g_mock_rec_status = 0u;
+    g_mock_roll = 1u; g_mock_cl = 5u; /* Fuji Classic Neg */
+
+    CHECK(sfx_commit(1035u) == 1u && d->mode == SFX_MODE_GRAIN_FINE, "set base mode 35mm Fine");
+    /* Cycle Row 11 (Optical Mist): 0->1->2->3->0 while preserving d->mode! */
+    const char *exp_mt[4] = { "MIST * BLACK 1/8", "MIST * BLACK 1/4", "MIST * WHITE HDF", "MIST * OFF" };
+    for (u32 step = 0u; step < 4u; step++) {
+        CHECK(sfx_commit(SFX_ALIAS_MIST) == 1u, "mist toggle step %u", step);
+        CHECK(d->mode == SFX_MODE_GRAIN_FINE, "Row 11 must preserve d->mode!");
+        CHECK(d->mist_mode == ((step + 1u) % 4u), "mist_mode expected %u got %u", (step + 1u) % 4u, d->mist_mode);
+        const struct ux_toast_slot *ts = sfx_latest_toast(&g_sfx_ux_bus);
+        CHECK(ts && strcmp(ts->text, exp_mt[step]) == 0, "mist toast expected '%s' got '%s'", exp_mt[step], ts ? ts->text : "(null)");
+    }
+    /* Cycle Row 12 (Color Chrome): 0->1->2->0 while preserving d->mode! */
+    const char *exp_ct[3] = { "CHROME * WEAK", "CHROME * STRONG", "CHROME * OFF" };
+    for (u32 step = 0u; step < 3u; step++) {
+        CHECK(sfx_commit(SFX_ALIAS_CHROME) == 1u, "chrome toggle step %u", step);
+        CHECK(d->mode == SFX_MODE_GRAIN_FINE, "Row 12 must preserve d->mode!");
+        CHECK(d->color_chrome == ((step + 1u) % 3u), "color_chrome expected %u got %u", (step + 1u) % 3u, d->color_chrome);
+        const struct ux_toast_slot *ts = sfx_latest_toast(&g_sfx_ux_bus);
+        CHECK(ts && strcmp(ts->text, exp_ct[step]) == 0, "chrome toast expected '%s' got '%s'", exp_ct[step], ts ? ts->text : "(null)");
+    }
+
+    /* Full Beat-Fuji SOOC shot with Mode=Off + Mist=Black 1/4 + Color Chrome=Strong + Clean Copy ON! */
+    CHECK(sfx_commit(1034u) == 1u && d->mode == SFX_MODE_OFF, "set mode Off");
+    CHECK(sfx_commit(SFX_ALIAS_MIST) == 1u && sfx_commit(SFX_ALIAS_MIST) == 1u && d->mist_mode == SFX_MIST_BLACK_1_4, "arm Black 1/4");
+    CHECK(sfx_commit(SFX_ALIAS_CHROME) == 1u && sfx_commit(SFX_ALIAS_CHROME) == 1u && d->color_chrome == SFX_CHROME_STRONG, "arm Chrome Strong");
+    CHECK(sfx_commit(SFX_ALIAS_CLEAN) == 1u && d->dual_save_clean == 1u, "arm Clean Copy");
+
+    g_dmm[0].handle = 0xC01u; g_dmm[0].cap = CAP; g_dmm[0].buf = (u8 *)calloc(1, CAP);
+    memcpy(g_dmm[0].buf, hi_jpg, cc_len);
+    struct sfx_jpg_info ji;
+    struct sfx_record_still_in rin;
+    memset(&ji, 0, sizeof(ji)); memset(&rin, 0, sizeof(rin));
+    rin.jpg0 = &ji;
+    ji.main_jpg.mem_handle = 0xC01u;
+    ji.main_jpg.valid_size = cc_len;
+    g_clean_file_writes = 0u;
+    int rs0 = g_record_still_calls;
+    sfx_hook_record_still(&rin, NULL);
+    CHECK(g_record_still_calls == rs0 + 1, "RecordStill called strictly once");
+    CHECK(d->shots_processed == 1u && d->pass_thru_cnt == 0u && d->last_err == SFX_OK,
+          "SOOC shot processed even with mode=Off when Mist+Chrome active!");
+    CHECK(d->clean_saved_cnt == 1u && g_clean_file_writes == 1u && g_clean_file_len == cc_len &&
+          memcmp(g_clean_file_buf, hi_jpg, cc_len) == 0,
+          "Clean Copy preserved untouched original!");
+    struct test_img dec_sooc = decode_verify_jpeg(g_dmm[0].buf, ji.main_jpg.valid_size, 0u);
+    double blue_sooc = 0.0;
+    for (u32 y = 96u; y < 144u; y++)
+        for (u32 x = 16u; x < 112u; x++) blue_sooc += dec_sooc.y[y * W + x];
+    blue_sooc /= (double)(48u * 96u);
+    CHECK(y_blue[0] - blue_sooc >= 14.0, "Hook applied Color Chrome Strong on primary SOOC JPEG (%.1f -> %.1f)", y_blue[0], blue_sooc);
+    printf("      13C. Menu Rows 11/12 toggles + UXMB toasts + Composable SOOC hook (Blue %.1f->%.1f + Clean Copy bit-exact): PASS!\n",
+           y_blue[0], blue_sooc);
+
+    ws->mist_mode = 0u; ws->color_chrome = 0u;
+    img_free(&dec_sooc);
+    free(g_clean_file_buf); g_clean_file_buf = NULL;
+    free(g_dmm[0].buf); g_dmm[0].buf = NULL; g_dmm[0].handle = 0u;
+    free(d); H.data = 0ULL;
+    free(hi_jpg); free(out_jpg); img_free(&hi); img_free(&cc);
+}
+
 int main(int argc, char **argv) {
     const char *libmpr_path = (argc > 1) ? argv[1] : NULL;
     printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 25 [P2-03]) ===\n");
@@ -2465,12 +2666,13 @@ int main(int argc, char **argv) {
     test_wave19_perf_and_safety_fixes(ws);
     test_wave24_per_stock_grain_and_clean_copy(ws);
     test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(ws);
+    test_wave33_2_optical_mist_hdf_and_color_chrome(ws);
 
     free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);
-    printf("=== ALL 12/12 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
+    printf("=== ALL 13/13 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
            (double)g_peak_mmap_bytes / (1024.0 * 1024.0));
     return 0;
 }

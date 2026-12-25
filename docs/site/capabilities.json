@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v32.0",
-  "license": "MIT",
+  "generated_for_release": "v32.2",
+  "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
     "name": "Project a7C II",
@@ -11,7 +11,7 @@
     "camera_model": "Sony ILCE-7CM2 (a7C II)",
     "firmware_version": "2.01",
     "official_bodydata_sha256": "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
-    "license": "MIT",
+    "license": "GPL-3.0-only",
     "license_url": "https://github.com/ira-koze/project-a7cii/blob/main/LICENSE",
     "cost": "free",
     "open_source": true,
@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 43,
-    "camera_tested": 13,
-    "emulator_verified": 24,
+    "total": 44,
+    "camera_tested": 15,
+    "emulator_verified": 23,
     "lab_rd": 6
   },
   "capabilities": [
@@ -41,14 +41,17 @@
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 30",
       "source_files": [
         "tools/src/og_allfps_cp_drv.c",
         "tools/src/og_allfps_file_resolver.c",
         "tools/src/cp_wake_heal_lab_block.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md",
+      "badge": "Wave 30 · Unified Lab",
+      "title": "Unified All-FPS Open Gate (24p / 30p / 60p / 120p) + Lab Wake-Heal",
+      "summary": "Switch Sony's native frame rate across 24p/25p 12-bit 4K 3:2, 30p 11-bit 4K 3:2, 50p/60p 11-bit 4K 3:2, and 100p/120p 1080p 3:2 in one live session with zero reboots — paired with Universal Lab Wake-Heal to survive sleep and power switches without NAND writes."
     },
     {
       "id": "full-frame-4k-50p-60p",
@@ -56,13 +59,16 @@
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 20",
       "source_files": [
         "tools/src/ff60p_2f_8lane_drv.c",
         "tools/src/ff60p_menu_block.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md",
+      "badge": "16:9 Proven · v32.2 Fix",
+      "title": "Full-Frame 4K 50p/60p (Gate 2G v2)",
+      "summary": "100% full-frame 4K 50p/60p without the 1.5× crop: 16:9 is proven on real silicon, 3:2 Open Gate gains a v32.2 HEVC recording fix plus a live frame-rate hint banner (recorded MP4 is undistorted 3:2; pair LiveView with De-Squeeze), and 2.40:1 Scope records clean 1:1 1-Core widescreen (pair with 2.39:1 Frame Guides)."
     },
     {
       "id": "live-6-mode-open-gate-playback",
@@ -70,7 +76,7 @@
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 4",
       "source_files": [
         "tools/src/og_menu_block.c",
@@ -78,7 +84,10 @@
         "tools/src/play57proxy_v2.c",
         "tools/src/play_cinema_compat.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/OPEN_GATE_ARCHITECTURE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/OPEN_GATE_ARCHITECTURE.md",
+      "badge": "Proven on Silicon",
+      "title": "Live 6-Mode Open Gate & Universal Playback",
+      "summary": "Switch live in-camera between 4K 3:2, 4K 2.40:1, 5.7K 3:2, 5.7K 2.40:1, 6.9K 2.40:1, and 1080p 3:2 (plus Beyond-5.7K PAL) with native in-camera playback, cross-codec reopen, and per-clip auto de-squeeze."
     },
     {
       "id": "pro-4k-bitrates-hevc-webcam",
@@ -86,13 +95,16 @@
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 9",
       "source_files": [
         "tools/src/og_height_resolver_v3.c",
         "tools/src/w15_syncrc_stubs_uvc.S"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Proven on Silicon",
+      "title": "4K Pro Bitrates (200M/280M), 10-Bit 30p HEVC & USB-C Webcam",
+      "summary": "Raise 4K recording bitrates to 200M/280M, capture NTSC 4K 30p and PAL 25p in 10-bit 4:2:2 HEVC, and stream over USB-C Webcam with live Film Looks protected by an automatic 16:9 webcam guard."
     },
     {
       "id": "sd-v60-v90-speed-unlock",
@@ -100,12 +112,15 @@
       "category": "video",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/sd_speed_unlock_loader.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Wave 24 · Verified",
+      "title": "SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)",
+      "summary": "Clears pre-record V60 and V90 card lockout warnings for high-throughput V30+ SDXC and CFexpress cards, while keeping slow V10/FAT32 cards safely blocked and runtime write protection intact."
     },
     {
       "id": "silicon-lab-120p-hfr-pal50",
@@ -113,7 +128,7 @@
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/src/og1080_120p_cp_drv.c",
@@ -122,7 +137,10 @@
         "tools/src/gate3_pal50_12b_cp_drv.c",
         "tools/src/scope120p_cp_drv.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md",
+      "badge": "Wave 32 · Dual-Geometry",
+      "title": "Silicon Lab Modes: 95.5%-FF 1080p 3:2 @ 120p v2, HFR, PAL 50p 12-Bit & 120p Scope",
+      "summary": "Opt-in zero-overclock positive-margin silicon modes upgraded in Wave 32: Dual-Geometry 95.54%-FF NTSC / 100.00%-FF PAL 1080p 3:2 at 119.88p/100p, full-height 1080p 3:2 HFR, unbinned 12-bit PAL 50p 2.40:1 CinemaScope, and non-licensed FF 2.40:1 at 120p/100p."
     },
     {
       "id": "imola2-cinema-mastering",
@@ -130,12 +148,15 @@
       "category": "video",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 27",
       "source_files": [
         "tools/src/readcheck_imola_master_v1.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_IMOLA2_MASTERING.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_IMOLA2_MASTERING.md",
+      "badge": "Wave 27 · Verified",
+      "title": "Imola2 Hardware Cinema Mastering",
+      "summary": "Opt-in hardware HEVC mastering mode replacing factory high-frequency quantization roll-off with a flat 16×16 cinema matrix, disabled SAO smoothing, and softened deblocking to retain fine filmic texture without touching the coprocessor."
     },
     {
       "id": "ff-4k-30p-og-and-12b-scope",
@@ -143,13 +164,16 @@
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 27",
       "source_files": [
         "tools/src/ntsc30p_cp_drv.c",
         "tools/src/ntsc30p_file_resolver.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_SILICON_30P_120P_FIXES.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_SILICON_30P_120P_FIXES.md",
+      "badge": "Wave 29 · Lab Silicon",
+      "title": "Full-Frame 4K 3:2 Open Gate & 12-Bit Scope at 29.97p",
+      "summary": "Two positive-margin NTSC 29.97p silicon modes with Wave 29 3:2 Open Gate LiveView and recording forensic fixes: full-frame 4K 3:2 Open Gate with over 20 ms of sensor headroom, plus unbinned 12-bit 4K 2.40:1 CinemaScope with over 12 ms of headroom."
     },
     {
       "id": "shutter-angle-v22-true-cine-ei",
@@ -157,14 +181,17 @@
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 6",
       "source_files": [
         "tools/src/shutter_dial_v22.c",
         "tools/src/cineei_logic.c",
         "tools/src/cineei_stubs_v4.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CINEMA_FEATURES.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CINEMA_FEATURES.md",
+      "badge": "Proven on Silicon",
+      "title": "Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI",
+      "summary": "Lock exposure cadence by shutter angle (180° ↔ 1/50, 172.8°, 90°) across frame rates, paired with true Dual Native ISO 800 and 3200 Cine EI for clean S-Log3 latitude without LUT banding."
     },
     {
       "id": "cinema-lab-big6-main-ctrl-battery",
@@ -172,14 +199,17 @@
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 15",
       "source_files": [
         "tools/src/cinema_lab_block.c",
         "tools/src/big6_home_v1.c",
         "tools/src/main_control_v2.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_SILICON_FIXES_AND_UX.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_SILICON_FIXES_AND_UX.md",
+      "badge": "Proven on Silicon",
+      "title": "2-Group Cinema Lab (33 Tools), Big6, Main Control v2 & Battery %",
+      "summary": "All 33 cinema tools organized cleanly into two overflow-safe Cinema Lab menu groups (Video 15 + Tools 18) plus native Setup Vertical Display, alongside the FX3-style Big6 home screen, Main Control tiles, 14 unlocked sleepers, and real third-party battery percentage."
     },
     {
       "id": "focus-rack-hyperfocal-af-limiter-focusmap",
@@ -187,14 +217,17 @@
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 15",
       "source_files": [
         "tools/src/focus_rack_block.c",
         "tools/src/focus_rack_core.c",
         "tools/src/focus_rack_core.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
+      "badge": "Proven + v32.2 Fix",
+      "title": "A↔B Focus Rack, Hyperfocal Lock, AF Limiter & Focus Map",
+      "summary": "Automated A↔B electronic focus pulls in physical meters with a v32.2 Off (Standby) default and single-tap 1:1 punch-in exit, one-click Hyperfocal Servo Lock, universal software AF Focus Range Limiter A–B for any E-mount lens, and edge-to-edge 45/45 Focus Map."
     },
     {
       "id": "evf-auto-debounce",
@@ -202,13 +235,16 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/evf_auto_debounce_block.c",
         "tools/src/evf_cave.S"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Wave 24 · Verified",
+      "title": "EVF Auto:1 / Auto:2 & 500 ms Anti-Chest Debounce",
+      "summary": "Eliminates accidental viewfinder blackouts during waist-level and gimbal shooting: Auto:1 locks the EVF off whenever the rear LCD is open, and Auto:2 adds a 500 ms proximity debounce."
     },
     {
       "id": "real-spot-xs-xl-custom-af",
@@ -216,14 +252,17 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/af_spot_custom_block.c",
         "tools/src/af_spot_custom_cp.S",
         "tools/src/af_reticle_cave.S"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Wave 24 · Verified",
+      "title": "Real Spot XS / XL & Custom Cinema AF",
+      "summary": "Reclaimed true precision Spot XS, expanded Spot XL, and custom cinema focus windows that drive both the live autofocus engine and viewfinder reticle in lockstep."
     },
     {
       "id": "continuity-ghost-spot-ire",
@@ -231,14 +270,17 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 30",
       "source_files": [
         "tools/src/ghost_overlay_block.c",
         "tools/src/ghost_overlay_core.h",
         "tools/src/ghost_overlay_neon.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_GHOST_OVERLAY_AND_SPOT_IRE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_GHOST_OVERLAY_AND_SPOT_IRE.md",
+      "badge": "Wave 30 · In-Camera",
+      "title": "In-Camera Continuity Ghost / Onion-Skin & Live Spot IRE / Stop Meter",
+      "summary": "Lock a live reference frame in volatile RAM for 30%/50% Onion-Skin match cuts, 50/50 Split Wipe framing compare, and Edge-Diff tripod alignment heatmaps — plus a real-time center Spot IRE and S-Log3 Stop readout directly inside the EVF and rear LCD."
     },
     {
       "id": "zero-lag-60fps-scopes-auto-ettr",
@@ -246,7 +288,7 @@
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 6",
       "source_files": [
         "tools/src/scope_osd_block.c",
@@ -254,7 +296,10 @@
         "tools/src/ettr_core.h",
         "tools/src/scope_dmm_yield.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_ZERO_MENU_LEAKS_AND_SHOWCASE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_ZERO_MENU_LEAKS_AND_SHOWCASE.md",
+      "badge": "Proven + v32.2 Fix",
+      "title": "Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR",
+      "summary": "13 scope modes including zero-latency 60 fps hardware False Color, 15-stop EL Zone, IRE Spectrum, and 650 nm Astro Red (with v32.2 automatic direct-NEON fallback so overlays never drop to legend-only in non-Log or Stills, plus crimson HUD tinting and instant ETTR feedback), alongside Waveform, Vectorscope, RGB Parade, and zero stock-menu leaks."
     },
     {
       "id": "spectral-3d-mluts-16-slot-pool",
@@ -262,14 +307,17 @@
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 15",
       "source_files": [
         "tools/src/mlut_ram_block.c",
         "tools/src/mlut_usb_uploader.c",
         "tools/lut_lab_generator.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_COLOR_SCIENCE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_COLOR_SCIENCE.md",
+      "badge": "Proven + v32.2 Fix",
+      "title": "11-Stock Spectral 3D MLUTs v4, Real-Time LUT Canvas & 16-Slot Pool",
+      "summary": "Eleven instant zero-USB hardware 3D monitor LUTs built from colorimetric print curves (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400 + 5 classic stocks) with v32.2 pure-volatile Movie Display LUT activation, paired with Studio Hub's 17-recipe LUT Canvas and a 16-slot volatile RAM USB pool."
     },
     {
       "id": "rear-lcd-d65-calibration",
@@ -277,13 +325,16 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/lcd_d65_cal_block.c",
         "tools/src/lcd_d65_cal_loader.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Wave 24 · Verified",
+      "title": "Rear LCD D65 Color Calibration (EVF Stock)",
+      "summary": "Corrects the rear monitor's factory lifted shadows and cool gray tint with balanced D65 Studio and Warm Cinema gamma curves while leaving the OLED EVF 100% factory calibrated."
     },
     {
       "id": "frame-guides-mattes-grids-desqueeze",
@@ -291,7 +342,7 @@
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 10",
       "source_files": [
         "tools/src/frame_guides_block.c",
@@ -299,7 +350,10 @@
         "tools/src/evf_dsq_block.c",
         "tools/src/markers_og_cave.S"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md",
+      "badge": "Proven on Silicon",
+      "title": "Frame Guides, 6 Mattes, 23 Grids & Anamorphic De-Squeeze",
+      "summary": "12 dual-aspect framing guides, 6 edge mattes (including solid 100% blackout for 1:1, 65:24, and 2.40:1), 23 composition grids, full-gate Sony markers & free grids 1–4, plus 11 anamorphic de-squeeze choices across EVF, LCD, and HDMI."
     },
     {
       "id": "digital-tc-slate-sd-bench-shutter-guard",
@@ -307,13 +361,16 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/digital_slate_block.c",
         "tools/src/digital_slate_core.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_FEEL_AND_SLATE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_FEEL_AND_SLATE.md",
+      "badge": "Wave 25 · Verified",
+      "title": "Digital TC Slate, SD Write Benchmark & Shutter-Close Guard",
+      "summary": "Full-screen optical clapboard with live timecode, hardware sync beep, sensor hours and thermal JSON sidecars, in-camera SD sustained write benchmark, 1-tap Shutter-Close-on-Power-Off guard, and live Proxy-OFF warning."
     },
     {
       "id": "optical-cinema-textures",
@@ -321,13 +378,16 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 25",
       "source_files": [
         "tools/src/cinema_textures_block.c",
         "tools/src/cinema_textures_loader.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
+      "badge": "Verified + v32.2 UX",
+      "title": "ARRI-Style Optical Cinema Textures & Grain-Preserving HEVC",
+      "summary": "Six decoupled optical texture profiles—Stock (Off) default, Organic 500T, Soft Pro-Mist, Deep Contrast, and S16 Fine Grain with one-tap Restore Stock Now—retaining filmic luminance micro-texture while keeping factory chroma noise reduction and EVF color untouched."
     },
     {
       "id": "live-neon-film-fx",
@@ -335,14 +395,17 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 26",
       "source_files": [
         "tools/src/film_fx_live_block.c",
         "tools/src/live_halation_neon.c",
         "tools/src/live_halation_neon.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE26_LIVE_FX_SCOPES_AND_ECOSYSTEM.md",
+      "badge": "Wave 26 · Verified",
+      "title": "Live Film FX: Real-Time NEON Halation & 35mm Grain",
+      "summary": "Preview wide-radius red-orange optical highlight halation and 24 fps 35mm silver-halide grain live in the EVF and rear LCD during standby and recording — layered cleanly underneath frame guides and Sony HUD."
     },
     {
       "id": "camera-to-timeline-post-bridge",
@@ -350,13 +413,16 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 28",
       "source_files": [
         "tools/cinema_post_bridge.py",
         "apps/studio_hub/post_bridge_api.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_CINEMA_ECOSYSTEM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_CINEMA_ECOSYSTEM.md",
+      "badge": "Wave 28 · Verified",
+      "title": "Camera-to-Timeline Post Bridge (DaVinci CSV, ALE, EDL & Gyroflow)",
+      "summary": "Scan your camera SD card directly inside Studio Hub to merge Digital TC Slate sidecars with Sony clip XML metadata, exporting DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL markers, and Gyroflow Open Gate / anamorphic readiness reports."
     },
     {
       "id": "film-rolls-fl23-atomic-recipes",
@@ -364,13 +430,16 @@
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 10",
       "source_files": [
         "tools/src/film_rolls_block.c",
         "tools/src/film_recipes_block.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md",
+      "badge": "Proven + Wave 24",
+      "title": "12 Photochemical Film Rolls & 9 Atomic Recipes (800T 3200K)",
+      "summary": "Twelve calibrated Fuji, Kodak, and Ricoh color profiles matching identically across Photo and Movie, plus nine one-tap atomic recipes including CineStill 800T with automatic 3200K Tungsten white balance."
     },
     {
       "id": "xpan-stills-double-exposure-dct-grain",
@@ -378,14 +447,17 @@
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 10",
       "source_files": [
         "tools/src/xpan_stills_block.c",
         "tools/src/stills_fx_block.c",
         "tools/src/stills_fx_core.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md",
+      "badge": "Proven + Wave 24",
+      "title": "XPAN Stills, 33 MP Double Exposure & Composable 35mm Grain",
+      "summary": "Real cropped 65:24, 2.35:1, 2.40:1, and 1:1 panoramic JPEGs, 33 MP in-camera double exposure, and sub-second Direct-DCT 35mm grain with per-stock strength (0–9) and optional side-by-side clean backup."
     },
     {
       "id": "pixel-shift-and-precapture",
@@ -393,13 +465,16 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 21",
       "source_files": [
         "tools/src/pixel_shift_block.c",
         "tools/src/precap_timeshift_block.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
+      "badge": "Wave 24 · Verified",
+      "title": "Zero-NVRAM Pixel Shift (4/16-Shot) & Native Pre-Capture",
+      "summary": "Native tripod 4-shot and 16-shot Pixel Shift with permanent-storage isolation, joined by reclaimed native Pre-Capture (0.3 s, 0.5 s, or 1.0 s buffer triggered on half-shutter or AF-ON)."
     },
     {
       "id": "raw-nr-stack-and-cinemadng-14b",
@@ -407,7 +482,7 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/src/raw_stack_block.c",
@@ -415,7 +490,10 @@
         "tools/src/raw_stack_neon.c",
         "tools/cinema_dng_packager.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md",
+      "badge": "Wave 32 · v3 NEON",
+      "title": "In-Camera 14-Bit RAW NR v3 NEON & CinemaDNG 1.4 Sequence Recorder",
+      "summary": "Upgraded in Wave 32 with +41.62 dB motion-ghost suppression, 14-bit packed NEON output, and non-blocking async SD flush: stack 4, 8, or 16 silent 14-bit frames into clean Adobe DNG 1.4 stills or capture numbered 14-bit CinemaDNG 1.4 sequences with live SMPTE timecode directly in-camera."
     },
     {
       "id": "suspend-to-ram-wake-heal-auto-restore",
@@ -423,13 +501,16 @@
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 24",
       "source_files": [
         "tools/src/cp_wake_heal_block.c",
         "tools/sd_profile_sync.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_WAKE_HEAL_PROVEN.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_WAKE_HEAL_PROVEN.md",
+      "badge": "Proven + v32.2 Hardened",
+      "title": "Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore",
+      "summary": "Hardware-proven volatile RAM recovery keeps active modules alive across sleep and power switches in under a second with zero flash writes — hardened in v32.2 with DMM yield coordination, early-resume CP boot retries, expanded 16-module Lab coverage, and the twin resume-crash guard, paired with optional SD profile sync and USB Auto-Restore."
     },
     {
       "id": "astro-and-macro-lab",
@@ -437,13 +518,16 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 25",
       "source_files": [
         "tools/src/astro_macro_block.c",
         "tools/src/astro_macro_core.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
+      "badge": "Wave 25 · Verified",
+      "title": "Astro & Macro Lab: >30s Bulb, Optical Focus Stacker & Star HFR",
+      "summary": "Hardware-timed Bulb exposures beyond 30 seconds with automatic thermal cooling gaps, automated A→B macro focus stacking calculated from true optical depth of field, and a 650 nm night-vision star sharpness meter."
     },
     {
       "id": "motion-and-time-lab",
@@ -451,14 +535,17 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 27",
       "source_files": [
         "tools/src/motion_lab_block.c",
         "tools/src/motion_lab_core.h",
         "tools/src/motion_lab_neon.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md",
+      "badge": "Wave 27 · Verified",
+      "title": "Motion & Time Lab: Smooth Reflection, Holy-Grail & HyperTL",
+      "summary": "Zero-ND multi-frame water and cloud smoothing rendered on-camera, automated Holy-Grail day-to-night exposure ramping timelapse, and focus-ramping HyperTL grouped cleanly inside Cinema Lab."
     },
     {
       "id": "camera-bt-wireless-mic",
@@ -466,14 +553,17 @@
       "category": "stills",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 27",
       "source_files": [
         "tools/src/bt_mic_block.c",
         "tools/src/bt_mic_core.c",
         "tools/src/avcam_bt_audio_cave.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_BT_MIC.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_BT_MIC.md",
+      "badge": "Wave 27 · Opt-In Module",
+      "title": "Camera-Side Bluetooth Wireless Mic & Android Companion",
+      "summary": "Turn an Android phone into a low-latency 48 kHz wireless microphone over Bluetooth Classic SPP with opt-in camera-side audio bridging, soft-knee peak limiting, live VU metering, IMA-ADPCM long-range streaming, and automatic stale-bond recovery."
     },
     {
       "id": "forensics-doctor-fresh-setup-ci",
@@ -481,13 +571,16 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 27",
       "source_files": [
         "tools/forensics_analyzer.py",
         "tools/setup_workspace.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/SETUP.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/SETUP.md",
+      "badge": "Wave 27 · Verified",
+      "title": "Forensics Doctor, 1-Command Fresh Setup & GitHub CI",
+      "summary": "Zero-dependency log diagnostics with automatic privacy redaction inside Studio Hub, a single-command cold-clone workspace bootstrapper from official Sony firmware, and continuous automated GitHub verification on every push."
     },
     {
       "id": "directors-monitor-visual-setup-auto-restore",
@@ -495,28 +588,34 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 30",
       "source_files": [
         "apps/studio_hub/launcher.py",
         "apps/studio_hub/server.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_DIRECTOR_HUB_AND_DOMINANCE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_DIRECTOR_HUB_AND_DOMINANCE.md",
+      "badge": "Wave 30 · Studio Hub",
+      "title": "60fps Browser Director's Monitor, 1-Click BODYDATA.DAT Setup & Zero-Click Auto-Restore",
+      "summary": "Zero-terminal visual setup directly inside Studio Hub v33.2, a live ~4-second Battery-Swap Auto-Restore Watch daemon pairing with SD-Card Session Snapshots, a 60fps pure-browser Director's Monitor over USB-C UVC or HDMI capture with live scopes, LUTs, de-squeeze, and onion-skin wipe, plus 1-click CinemaDNG 1.4 packaging."
     },
     {
       "id": "studio-hub-6-app-ecosystem",
-      "name": "Calm 5-View Studio Hub v32.0 & 6-App Companion Ecosystem",
+      "name": "Calm 5-View Studio Hub v33.2 & 6-App Companion Ecosystem",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 23",
       "source_files": [
         "apps/studio_hub/launcher.py",
         "apps/studio_hub/hub_model.py",
         "apps/desktop/loader_model.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CROSS_PLATFORM_APPS.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CROSS_PLATFORM_APPS.md",
+      "badge": "Proven + Wave 32",
+      "title": "Calm 5-View Studio Hub v33.2 & 6-App Companion Ecosystem",
+      "summary": "Leica-grade Studio Hub v33.2 (Quick Install with Film & Stills 26-step Quick Mode, 1-Click Setup & Auto-Restore Watch, 44 Custom Modules, 60fps Director's Monitor + Movie-Still LUT Cloner & Look Forge, Post Bridge with Production Camera Reports, Blender/Nuke VFX, Apple FCPXML & CinemaDNG 1.4, and Doctor) alongside standalone Apple Silicon macOS, Windows, and Linux builds, Android OTG, BT Mic, Pi Zero Bridge, and iOS companion."
     },
     {
       "id": "6k-30p-12bit-cinemascope",
@@ -524,13 +623,16 @@
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/og6k30p_scope_cp_drv.c",
         "tools/src/og6k30p_scope_file_resolver.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_6K30P_SILICON_REPORT.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_6K30P_SILICON_REPORT.md",
+      "badge": "Wave 31 · Silicon Lab",
+      "title": "6K 30p 12-Bit CinemaScope (5760×2400)",
+      "summary": "Full-width unbinned 12-bit widescreen capture at NTSC 29.97p delivering crisp 2.40:1 cinema framing with +12.23 ms sensor readout headroom and Universal Lab Wake-Heal support in volatile RAM."
     },
     {
       "id": "pro-audio-lab-smpte-ltc",
@@ -538,14 +640,17 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/pro_audio_lab_block.c",
         "tools/src/pro_audio_dsp.c",
         "tools/src/pro_audio_lab_core.h"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_PRO_AUDIO_LAB_AND_LTC.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_PRO_AUDIO_LAB_AND_LTC.md",
+      "badge": "Wave 31 · Default-ON",
+      "title": "Pro Audio Lab & SMPTE LTC Timecode Generator",
+      "summary": "In-camera stereo VU meters with peak hold, L/R phase correlation meter, live audio scope, 1 kHz -20 dB calibration tone, and broadcast SMPTE ST 12-1 80-bit LTC timecode WAV generation for multi-cam sync."
     },
     {
       "id": "cinema-vitals-thermal-shield-look-forge-fcpxml",
@@ -553,14 +658,17 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/cinema_vitals_block.c",
         "tools/src/cinema_vitals_core.h",
         "tools/cinema_post_bridge.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_VITALS_AND_THERMAL_SHIELD.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_VITALS_AND_THERMAL_SHIELD.md",
+      "badge": "Wave 31 · Ecosystem",
+      "title": "Cinema Vitals, 48 °C Thermal Shield, Look Forge & Apple FCPXML",
+      "summary": "Live body vitals pill, 2-axis cine level, automatic 48 °C Thermal Shield with black-box CSV & Doctor SVG chart, real-time Studio Hub Cinema Look Forge (33³ .cube & 1-click HW push), and Final Cut Pro .fcpxml v1.10 export."
     },
     {
       "id": "all-34-language-unlock-force-english",
@@ -568,14 +676,17 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/lang_unlock_block.c",
         "tools/src/lang_unlock_core.h",
         "tools/src/lang_unlock_loader.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_LANGUAGE_UNLOCK.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_LANGUAGE_UNLOCK.md",
+      "badge": "Wave 31 · Global",
+      "title": "All-34 Language Unlock & 1-Click Force-English (JP / KR / CN)",
+      "summary": "Unlock all 34 built-in Ver. 2.01 UI languages on Japanese, South Korean, and Asian a7C II bodies — or switch straight to English in one click from macOS, Windows, or Linux with zero flash writes."
     },
     {
       "id": "cine-fiz-4-point-focus-sequencer",
@@ -583,14 +694,17 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/cine_fiz_cue_block.c",
         "tools/src/cine_fiz_cue_core.h",
         "tools/src/cine_fiz_cue_loader.c"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINE_FIZ_SEQUENCER.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINE_FIZ_SEQUENCER.md",
+      "badge": "Wave 31 · Default-ON",
+      "title": "4-Point Programmable Cinema FIZ Focus Cue Sequencer",
+      "summary": "Store up to four repeatable focus marks (A, B, C, D) on any native E-mount lens and execute smooth cosine-eased multi-beat pulls with adjustable duration, automatic dwell timing, and instant manual ring abort."
     },
     {
       "id": "sd-session-snapshot-2s-slate-mobile-remote",
@@ -598,14 +712,17 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 31",
       "source_files": [
         "tools/src/session_snap_block.c",
         "tools/src/session_snap_core.h",
         "apps/bridge/static/remote.html"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md",
+      "badge": "Wave 31 · Default-ON",
+      "title": "SD-Card Session Snapshot, 2.0 s Slate & Mobile Wi-Fi Remote",
+      "summary": "Atomically saves and recalls your Cinema Lab setup (modes, looks, guides, scopes, focus marks, slate counters) to SD (SESSION_STATE.BIN + Slots A/B, CRC-32, 0 camera NVRAM) so settings auto-restore when reconnected after a battery swap — paired with a 2.0 s Digital Slate and mobile Wi-Fi Director's Remote."
     },
     {
       "id": "hardware-cinema-control",
@@ -613,14 +730,17 @@
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/src/hw_cinema_ctrl_block.c",
         "tools/src/hw_cinema_ctrl_core.h",
         "tools/builders/build_hw_cinema_ctrl_v1.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_HW_CINEMA_CTRL.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_HW_CINEMA_CTRL.md",
+      "badge": "Wave 32 · Default-ON",
+      "title": "Hardware Cinema Control (Front REC Tally LED, Hybrid Shutter, Thermal Dim & 120 Hz EVF)",
+      "summary": "Blinks the physical front AF-assist LED as a cinema REC tally lamp while recording, automatically switches to silent e-shutter above 1/2000 s to preserve round fast-prime bokeh, dims the rear LCD automatically under thermal load, and locks the OLED EVF to smooth 120 Hz."
     },
     {
       "id": "sq-240p-200p-vroi-slowmo",
@@ -628,7 +748,7 @@
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/src/sq240p_cp_drv.c",
@@ -636,22 +756,28 @@
         "tools/builders/build_sq240p_cp_v1.py",
         "tools/builders/build_sq240p_file_v1.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md",
+      "badge": "Lab · v32.2 REC Fix",
+      "title": "True 239.76p 10× / 200p 8× V-ROI S&Q Slow-Mo (Zero Overclock)",
+      "summary": "Unlocks genuine 239.76 fps (10× slow motion at 1280×544 Scope) in NTSC and 200.00 fps (8× slow motion at 1280×720) in PAL at zero sensor overclock, paired with S&Q 10-bit 4:2:2 recording, v32.2 S&Q recording fixes across all XAVC formats, and 100% Universal Lab Wake-Heal coverage in volatile RAM."
     },
     {
       "id": "vertical-display-and-ntsc-skip",
       "name": "Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/src/vertical_ntsc_block.c",
         "tools/src/vertical_ntsc_core.h",
         "tools/builders/build_vertical_ntsc_v1.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_VERTICAL_NTSC.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_VERTICAL_NTSC.md",
+      "badge": "Proven on Silicon · W32",
+      "title": "Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup",
+      "summary": "Unlocks Sony's native Setup → Vertical Display orientation setting directly in volatile RAM with zero NVRAM writes, and eliminates the repetitive \"Running on NTSC.\" / \"Running on PAL.\" nag dialog every time the camera wakes."
     },
     {
       "id": "still-to-lut-wratten-bw-vfx-bridge",
@@ -659,7 +785,7 @@
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "wave": "Wave 32",
       "source_files": [
         "tools/still_to_lut_cloner.py",
@@ -667,7 +793,28 @@
         "tools/production_report_and_vfx.py",
         "tools/prep_storyboard_ref.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_STILL_TO_LUT_AND_VFX_BRIDGE.md"
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_STILL_TO_LUT_AND_VFX_BRIDGE.md",
+      "badge": "Wave 32 · Studio Hub",
+      "title": "Movie-Still → 48 KB IPSX LUT Cloner, Wratten B&W / Zone I–X & Blender/Nuke VFX Bridge",
+      "summary": "Drop any reference movie still into Studio Hub to synthesize a matched 33³ .cube and 48 KB in-camera IPSX LUT in pure stdlib Python, monitor with 6 optical Wratten B&W (#25A/#21/#8/#11) and Ansel Adams Zone I–X LUTs, and export printable Production Camera Reports plus Blender 4.x / Nuke .chan VFX camera rigs in one click."
+    },
+    {
+      "id": "smart-proxy-autogate-and-resume-guard",
+      "name": "Smart Proxy Auto-Gate & Wake-Resume Crash Guard",
+      "category": "video",
+      "verification": "camera_tested",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 32.1",
+      "source_files": [
+        "tools/src/proxy_autogate_cave.S",
+        "tools/builders/build_proxy_autogate_v1.py",
+        "tools/tests/test_proxy_autogate_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE23_PROXY_UX_SAFETY.md",
+      "badge": "Proven · W32.1 + v32.2",
+      "title": "Smart Proxy Auto-Gate & Wake-Resume Crash Guard",
+      "summary": "Automatically mutes Proxy Recording upstream on 100p/120p/240p, Full-Frame 4K 60p, and 2-Core Lab modes while keeping 24p/25p 5.7K/6.9K Proxy playback intact — paired with dual Suspend-to-RAM resume crash guards (v32.2 Hook 3) so sleep and power switches recover cleanly without toggling Proxy manually."
     }
   ],
   "wave32_parity_blueprints": [
@@ -703,5 +850,7 @@
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md"
     }
-  ]
+  ],
+  "release": "v33.2",
+  "updated": "2026-12-24"
 }

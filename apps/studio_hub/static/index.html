@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v32.0</span>
+          <span class="brand-ver">v33.2</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,12 +68,12 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (292 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (325 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
             </div>
-            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 59 volatile RAM steps · ~53s · Wake-Heal on</p>
+            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 68 volatile RAM steps · ~60s · Wake-Heal on</p>
           </div>
 
           <!-- 1. First-Run Visual 1-Click BODYDATA.DAT Setup Wizard (ONLY shown when needs_setup === true) -->
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 292 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 325 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -108,7 +108,7 @@
               <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
                 <div class="setup-build-head">
                   <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 81</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 92</span>
                 </div>
                 <div class="progress-track">
                   <div id="ws-build-fill" class="progress-fill"></div>
@@ -151,7 +151,7 @@
           <section id="film-stills-workbench" class="surface-card fs-workbench" aria-label="Film and Stills Quick Mode workbench" hidden>
             <div class="fs-safety-line">
               <span class="fs-safety-dot" aria-hidden="true"></span>
-              <span>Volatile RAM-Only · 0 Flash Writes · 10 s Battery Pull = Factory Ver. 2.01 · MIT Open Source</span>
+              <span>Volatile RAM-Only · 0 Flash Writes · 10 s Battery Pull = Factory Ver. 2.01 · GPL-3.0 Open Source</span>
             </div>
 
             <div class="fs-body">
@@ -295,7 +295,7 @@
                   <span class="row-title">Auto-Restore (4 s)</span>
                   <span id="watch-status-pill" class="status-tag neutral">Standby</span>
                 </div>
-                <p class="row-desc">Reloads active session over USB-C after battery swaps.</p>
+                <p class="row-desc">Reloads active session over USB-C after battery swaps; pairs with in-camera SD Session Snapshot (<code>SESSION_STATE.BIN</code>).</p>
                 <p id="watch-meta-line" class="watch-meta-line mono-quiet">Daemon idle · 0 restores · 054C:096F guard</p>
               </div>
               <label class="switch" for="quick-autorestore-toggle">
@@ -309,9 +309,9 @@
             <div class="surface-row quick-flight-bar" role="note" aria-label="Safe pre-flight camera settings">
               <span class="quick-flight-copy">
                 <span class="quick-flight-dot" aria-hidden="true"></span>
-                <span><strong>Pre-flight:</strong> Stills dial · Mass Storage · Proxy = Off for 120p / 2-Core</span>
+                <span><strong>Pre-flight:</strong> Stills dial · Mass Storage · Smart Proxy Auto-Gate ON</span>
               </span>
-              <span class="mono-quiet">10 s battery reset</span>
+              <span class="mono-quiet">10 s battery reset · 0 NAND</span>
             </div>
 
             <!-- Quiet Pre-Flight Summary Line -->
@@ -323,7 +323,7 @@
             <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">43</span> modules →
+                Customize all <span id="customize-count">52</span> modules →
               </button>
               <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
                 Quick CLI preview
@@ -379,7 +379,7 @@
                 <span id="install-job-label" class="activity-label">Idle — ready for offline check or USB apply</span>
               </span>
               <span class="activity-bar-right">
-                <span id="install-job-counter" class="mono-quiet tabular">0 / 59</span>
+                <span id="install-job-counter" class="mono-quiet tabular">0 / 68</span>
                 <span class="activity-chev" aria-hidden="true">›</span>
               </span>
             </button>
@@ -389,7 +389,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v32.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v33.2 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -414,7 +414,7 @@
                 <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
               </div>
             </div>
-            <p class="view-sub">Fine-tune capture modes, 240p/200p V-ROI S&amp;Q, 95.5%-FF 120p OG, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 43 modular unlocks with inline dependency checks.</p>
+            <p class="view-sub">Fine-tune capture modes, 240p/200p V-ROI S&amp;Q, 95.5%-FF 120p OG, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 52 modular unlocks with inline dependency checks.</p>
           </div>
 
           <!-- Capture Mode & Silicon Engine Card -->
@@ -507,6 +507,20 @@
                     <span class="check-sub">SAO off + DBF -6 (superseded by --imola-master)</span>
                   </span>
                 </label>
+                <label class="check-row" for="opt-unfilter-lens">
+                  <input type="checkbox" id="opt-unfilter-lens" />
+                  <span>
+                    <strong class="check-label">Opt-In: Lens &amp; Burst Lab (--unfilter-lens)</strong>
+                    <span class="check-sub">Opt-In (Default Off) · 3rd-party lens unfilter &amp; 12-bit E-shutter burst · G03 #7</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-arcade">
+                  <input type="checkbox" id="opt-arcade" />
+                  <span>
+                    <strong class="check-label">Opt-In: Camera Arcade Suite (--arcade)</strong>
+                    <span class="check-sub">Opt-In (Default Off) · 5 retro mini-games in volatile RAM (0 mmap when Off) · G03 #8</span>
+                  </span>
+                </label>
               </div>
             </div>
           </div>
@@ -516,7 +530,7 @@
             <div class="mod-toolbar">
               <div class="mod-search-wrap">
                 <label for="mod-search" class="sr-only">Search modules</label>
-                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 43 modules (e.g. Tally LED, 120 Hz EVF, Vertical, Pro Audio, Cinema Vitals, Cine FIZ, Ghost, RAW NR v3, Pixel Shift)..." autocomplete="off" />
+                <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search 52 modules (e.g. Proxy Auto-Gate, Session Snapshot, Tally LED, Vertical, Pro Audio, Cinema Vitals, Cine FIZ, Ghost, RAW NR v3)..." autocomplete="off" />
               </div>
               <div class="drawer-actions">
                 <button type="button" id="mods-enable-all" class="link-btn">Enable all</button>
@@ -533,7 +547,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Live CLI Command</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">59 steps</span></p>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">68 steps</span></p>
               </div>
               <div class="head-actions">
                 <div class="segmented" id="shell-seg-group" role="group" aria-label="Shell syntax">
@@ -834,7 +848,7 @@
               </div>
               <div class="head-actions">
                 <span id="job-status-chip" class="status-tag neutral">Standby</span>
-                <span id="progress-counter" class="mono-quiet tabular">0 / 59</span>
+                <span id="progress-counter" class="mono-quiet tabular">0 / 60</span>
                 <button type="button" id="btn-cancel-job" class="btn-ghost btn-sm danger hidden">Cancel</button>
                 <button type="button" id="btn-copy-log" class="btn-ghost btn-sm">Copy</button>
                 <button type="button" id="btn-clear-log" class="btn-ghost btn-sm">Clear</button>
@@ -846,7 +860,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v32.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v33.2 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -909,9 +923,12 @@
     <!-- Quiet 1-Line Footer -->
     <footer class="hub-footer" role="contentinfo">
       <p class="footer-line">
-        <strong>Use At Your Own Risk:</strong> Unofficial open-source project (not affiliated with Sony). Usage is entirely your own choice; authors are not responsible for any damage or warranty.
+        <strong>Use At Your Own Risk:</strong> Free forever, open-source GPL-3.0 (not affiliated with Sony). Usage is entirely your own choice; authors are not responsible for any damage or warranty.
       </p>
-      <button type="button" id="footer-safety-btn" class="link-btn">Safety &amp; Disclaimer</button>
+      <div style="display:flex;align-items:center;gap:14px;flex-shrink:0;">
+        <a href="https://ko-fi.com/hrntirakoze" target="_blank" rel="noopener noreferrer" class="link-btn" title="Project a7C II is free forever — optional support on Ko-fi">Sponsor on Ko-fi ↗</a>
+        <button type="button" id="footer-safety-btn" class="link-btn">Safety &amp; Disclaimer</button>
+      </div>
     </footer>
   </div>
 
@@ -950,7 +967,7 @@
       <div id="modal-progress-body" class="hidden">
         <div class="modal-prog-top">
           <span id="modal-prog-status" class="status-tag running">Running</span>
-          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 59</span>
+          <span id="modal-prog-counter" class="mono-quiet tabular">0 / 60</span>
         </div>
         <div class="progress-track">
           <div id="modal-prog-fill" class="progress-fill"></div>

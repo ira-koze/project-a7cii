@@ -94,7 +94,7 @@ ROW_VAS      = {a: ROWS_BASE + i * ROW_BYTES for i, a in enumerate(ALIASES)}
 
 LEAF_TITLE   = "Cine FIZ Cues"
 ROW_LABELS   = [
-    "Off / Clear Cues",
+    "Off",
     "Mark Cue A",
     "Mark Cue B",
     "Mark Cue C",

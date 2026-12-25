@@ -287,6 +287,94 @@ void aud_meter_process_s16_stereo(
     }
 }
 
+/* Perceptual 0..16 CP step -> signed oscilloscope envelope half-height (0..127) */
+static const au_u8 k_aud_cp_scope_amp[17] = {
+    0u, 6u, 10u, 14u, 19u, 25u, 32u, 40u,
+    49u, 59u, 70u, 82u, 94u, 106u, 116u, 122u, 127u
+};
+
+void aud_meter_process_cp_levels(
+    aud_meter_state_t *st,
+    aud_scope_ring_t *ring,
+    au_u32 lvl_l,
+    au_u32 lvl_r,
+    au_u32 pk_l,
+    au_u32 pk_r,
+    au_u32 src_status)
+{
+    if (!st) return;
+    if (lvl_l > 16u) lvl_l = 16u;
+    if (lvl_r > 16u) lvl_r = 16u;
+    if (pk_l  > 16u) pk_l  = 16u;
+    if (pk_r  > 16u) pk_r  = 16u;
+
+    au_u32 lv[2] = { lvl_l, lvl_r };
+    au_u32 pk[2] = { pk_l,  pk_r  };
+    au_u32 env_step[2] = { 0u, 0u };
+
+    for (au_u32 ch = 0u; ch < 2u; ++ch) {
+        au_u32 cur_lv = lv[ch];
+        au_u32 cur_pk = (pk[ch] > cur_lv) ? pk[ch] : cur_lv;
+        env_step[ch] = cur_pk;
+
+        au_i32 target_vu = AUD_DB_MIN_X10 + (au_i32)(cur_lv * 30u);
+        au_i32 inst_pk   = AUD_DB_MIN_X10 + (au_i32)(cur_pk * 30u);
+        if (target_vu > AUD_DB_MAX_X10) target_vu = AUD_DB_MAX_X10;
+        if (inst_pk   > AUD_DB_MAX_X10) inst_pk   = AUD_DB_MAX_X10;
+
+        /* Same smooth ballistic VU + PPM peak-hold dynamics as PCM path */
+        au_i32 cur_vu = st->rms_db_x10[ch];
+        if (target_vu >= cur_vu) {
+            au_i32 delta = target_vu - cur_vu;
+            cur_vu += (delta * 3 + 3) / 4;
+            if (cur_vu > target_vu) cur_vu = target_vu;
+        } else {
+            cur_vu -= 12;
+            if (cur_vu < target_vu) cur_vu = target_vu;
+        }
+        if (cur_vu < AUD_DB_MIN_X10) cur_vu = AUD_DB_MIN_X10;
+        if (cur_vu > AUD_DB_MAX_X10) cur_vu = AUD_DB_MAX_X10;
+        st->rms_db_x10[ch]       = cur_vu;
+        st->inst_peak_db_x10[ch] = inst_pk;
+
+        if (inst_pk >= st->peak_hold_db_x10[ch]) {
+            st->peak_hold_db_x10[ch] = inst_pk;
+            st->peak_hold_ticks[ch]  = AUD_PPM_HOLD_TICKS;
+        } else if (st->peak_hold_ticks[ch] > 0u) {
+            st->peak_hold_ticks[ch]--;
+        } else {
+            au_i32 dec = st->peak_hold_db_x10[ch] - AUD_PPM_DECAY_X10;
+            if (dec < cur_vu) dec = cur_vu;
+            if (dec < AUD_DB_MIN_X10) dec = AUD_DB_MIN_X10;
+            st->peak_hold_db_x10[ch] = dec;
+        }
+
+        if (cur_lv >= 16u || cur_pk >= 16u) {
+            st->clip_latch[ch] = 1u;
+        }
+    }
+
+    /* Scalar CP peak detect carries L/R amplitude balance (never negative polarity -> 0 false PHASE! alerts) */
+    au_u32 mx = (env_step[0] >= env_step[1]) ? env_step[0] : env_step[1];
+    au_u32 mn = (env_step[0] <= env_step[1]) ? env_step[0] : env_step[1];
+    st->phase_corr_q10 = (mx > 0u) ? (au_i32)((mn * 1000u + (mx >> 1u)) / mx) : 0;
+    st->phase_alert    = 0u;
+    st->src_status     = src_status;
+    st->valid          = 1u;
+    st->seq            = st->seq + 1u;
+
+    if (ring) {
+        au_u32 col = ring->head % AUD_SCOPE_COLS;
+        for (au_u32 ch = 0u; ch < 2u; ++ch) {
+            au_i32 amp = (au_i32)k_aud_cp_scope_amp[env_step[ch]];
+            ring->env_min[ch][col] = (au_i8)(-amp);
+            ring->env_max[ch][col] = (au_i8)(amp);
+        }
+        ring->head = (col + 1u) % AUD_SCOPE_COLS;
+        if (ring->filled < AUD_SCOPE_COLS) ring->filled++;
+    }
+}
+
 /* =========================================================================
  * 3. RIFF/WAVE Header + Bit-Exact 1 kHz -20.0 dBFS Calibration Generator
  * ========================================================================= */
@@ -742,12 +830,18 @@ static inline au_u32 aud_glyph_idx(char ch) {
     return 0u;
 }
 
+static inline au_u32 aud_bot_safe_y(au_u32 bmp_h) {
+    /* 640x480 LCD: strict y < 432; 1024x768 EVF: strict y < 692 (76 px EVF bottom bar!) */
+    return (bmp_h >= 700u) ? (bmp_h - 76u) : AUD_SONY_BOT_BAR_Y;
+}
+
 static inline void aud_put_px_under(
     void *dst_virt, au_u32 bmp_w, au_u32 bmp_h, au_u32 rowpx, au_u32 fmt,
     au_u32 x, au_u32 y, au_u16 px16)
 {
-    /* HARD INVARIANT: 0 px overlap with Sony bottom bar (y >= 432) or top strip! */
-    if (x >= bmp_w || y >= bmp_h || y >= AUD_SONY_BOT_BAR_Y || y < AUD_SONY_TOP_SAFE_Y) return;
+    /* HARD INVARIANT: 0 px overlap with Sony bottom bar (y >= 432 LCD / >= 692 EVF) or top strip! */
+    au_u32 bot_lim = aud_bot_safe_y(bmp_h);
+    if (x >= bmp_w || y >= bmp_h || y >= bot_lim || y < AUD_SONY_TOP_SAFE_Y) return;
     if (fmt == 1u) {
         au_u16 *p = (au_u16 *)dst_virt + y * rowpx + x;
         *p = aud_composite_under_hud_rgba4444(*p, px16);
@@ -854,8 +948,9 @@ void aud_render_hud_offbmp(
     if (panel_w > bmp_w - 16u) panel_w = bmp_w - 16u;
     au_u32 panel_h = (mode == (au_u32)AUD_MODE_VU_PEAK) ? 48u : 68u;
     au_u32 px0 = (bmp_w - panel_w) / 2u;
-    /* Place strictly above Sony bottom bar (y = 432) with 8 px clear margin */
-    au_u32 py1 = (bmp_h > AUD_SONY_BOT_BAR_Y) ? (AUD_SONY_BOT_BAR_Y - 8u) : (bmp_h - 8u);
+    /* Place strictly above Sony bottom bar (y=432 LCD, y=692 EVF) with 8 px clear margin */
+    au_u32 bot_lim = aud_bot_safe_y(bmp_h);
+    au_u32 py1 = (bmp_h > bot_lim) ? (bot_lim - 8u) : (bmp_h - 8u);
     if (py1 <= panel_h + AUD_SONY_TOP_SAFE_Y) return;
     au_u32 py0 = py1 - panel_h; /* VU: y=376..423, VU+Phase/Scope: y=356..423 */
 

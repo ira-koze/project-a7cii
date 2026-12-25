@@ -22,6 +22,14 @@ typedef int   (*pt_attr_init_t)(void *attr);
 typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+typedef void *(*cpw_inst_t)(void);
+typedef void  (*cpw_hide_t)(void *mgr, u32 mode);
+typedef int   (*fsys_getdrv_t)(const char *dev);
+typedef int   (*fsys_mkdir_t)(const char *path);
+typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
+typedef int   (*fsys_close_t)(void *hdl);
+typedef int   (*fsys_remove_t)(const char *path);
 
 /* Verified Ver. 2.01 appFw 0x034c7d98 Hardware Speaker Sync Beep IPC (0 NVRAM!) */
 struct ipc_beep_in {
@@ -31,14 +39,6 @@ struct ipc_beep_in {
     u8  pad[3];
 };
 typedef void (*ipc_beep_fn_t)(const struct ipc_beep_in *in, u32 *out_err);
-
-/* Verified Ver. 2.01 appFw 0x034cf888 PID 0x4146 Shutter-When-Power-OFF Guard (0 NVRAM!)
- * Disassembly 0x03538640: in->shutter_pwroff == 0u -> wire=1 (ON / Close Curtain on Power OFF!) */
-struct ipc_4146_in {
-    u32 seq_hdr;        /* 0u */
-    u32 shutter_pwroff; /* 0u = ON (wire 1), 1u = OFF (wire 0) */
-};
-typedef void (*ipc_4146_fn_t)(const struct ipc_4146_in *in, u32 *out_err);
 
 struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
@@ -124,13 +124,13 @@ struct slate_data {
     u32 bench_pending;
     u32 bench_ok;
 
-    /* 0x80..0x9f: Wave 25 SD Write Benchmark + Power-Off Shutter Guard + Wave 31 Menu-Exit Arming */
+    /* 0x80..0x9f: Wave 25 SD Write Benchmark + ABI-preserved slots + Wave 31 Menu-Exit Arming */
     u32 bench_fail;
     u32 bench_mb_s;
     u32 bench_mbps;
-    u32 pwroff_armed;
-    u32 pwroff_ok;
-    u32 pwroff_fail;
+    u32 cp_widget_hidden;/* +0x8c: Wave 33.2: 1 while we hid Sony CP hardware exposure widgets during 2.0s clap */
+    u32 cp_widget_orig;  /* +0x90: Wave 33.2: saved [osd_transfer_sender+0x50] prior hide state */
+    u32 reserved_r2;     /* +0x94: ABI-preserved */
     u32 card_armed;      /* +0x98: Wave 31: 1 = armed from Menu, deferred until !menu_open */
     u32 card_armed_cnt;  /* +0x9c: Wave 31: telemetry count of deferred Menu-exit claps */
 
@@ -146,6 +146,11 @@ struct slate_data {
 
 _Static_assert(__builtin_offsetof(struct slate_data, shutdown)     == 0x1cu, "dw[7] shutdown");
 _Static_assert(__builtin_offsetof(struct slate_data, worker_state) == 0x20u, "dw[8] worker_state");
+_Static_assert(__builtin_offsetof(struct slate_data, inited)       == 0x24u, "peer ABI inited");
+_Static_assert(__builtin_offsetof(struct slate_data, roll)         == 0x28u, "peer ABI roll");
+_Static_assert(__builtin_offsetof(struct slate_data, scene)        == 0x2cu, "peer ABI scene");
+_Static_assert(__builtin_offsetof(struct slate_data, take)         == 0x30u, "peer ABI take");
+_Static_assert(__builtin_offsetof(struct slate_data, auto_log)     == 0x34u, "peer ABI auto_log");
 _Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB page");
 
 #ifndef HOST_TEST
@@ -192,6 +197,34 @@ static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
         if (p[i] != exp[i]) return 0;
     }
     return 1;
+}
+
+/* Verified Ver. 2.01 appFw.so .rela.plt GOT slots for unloaded-GOT safety */
+#define APPFW_DLSYM_GOT       0x05BC1C10UL
+#define APPFW_FSYS_GETDRV_GOT 0x05BC1338UL
+#define APPFW_FSYS_MKDIR_GOT  0x05BC1848UL
+#define APPFW_FSYS_OPEN_GOT   0x05BC1A00UL
+#define APPFW_FSYS_WRITE_GOT  0x05BC1598UL
+#define APPFW_FSYS_CLOSE_GOT  0x05BC2518UL
+#define APPFW_FSYS_REMOVE_GOT 0x05BC1508UL
+
+static int plt_ready(u64 plt_off, u64 got_off, const u32 *exp) {
+    if (!prologue_ok(H.base, plt_off, exp, 4u)) return 0;
+    return (*(const volatile u64 *)(H.base + got_off) >= 0x10000ULL) ? 1 : 0;
+}
+
+/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 Fsys_GetDriveLetter@0x0321b0:
+ * Queries ONLY /dev/mmca and /dev/mmcb (returns 0 if unmounted — NEVER falls back to 'A'!). */
+static int resolve_sd_drive_letter(void) {
+    if (!plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) return 0;
+    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
+    fsys_getdrv_t fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
+    for (u32 i = 0u; i < 2u; i++) {
+        int drv = fn_gd(devs[i]);
+        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+        if (drv >= 'A' && drv <= 'Z') return drv;
+    }
+    return 0;
 }
 
 static int cetus_runtime_ready(void) {
@@ -267,8 +300,15 @@ static void capture_live_telemetry(struct slate_snapshot *out,
             }
         }
         if (prologue_ok(H.base, APPFW_GETTER_ISO, G_ISO, 5u)) {
-            u32 iso = *(const volatile u32 *)(H.base + APPFW_ISO_OFF);
-            if (iso <= 409600u) out->iso = iso;
+            /* Verified Ver. 2.01 PRM 0x063B (appFw+0x07E6FE08) -> exact 0x04C67038[0..40] ISO values (0=AUTO) */
+            static const u32 k_iso_vals[41] = {
+                40u, 50u, 64u, 80u, 100u, 125u, 160u, 200u, 250u, 320u,
+                400u, 500u, 640u, 800u, 1000u, 1250u, 1600u, 2000u, 2500u, 3200u,
+                4000u, 5000u, 6400u, 8000u, 10000u, 12800u, 16000u, 20000u, 25600u, 32000u,
+                40000u, 51200u, 64000u, 80000u, 102400u, 128000u, 160000u, 204800u, 256000u, 320000u, 409600u
+            };
+            u32 iso_idx = *(const volatile u32 *)(H.base + APPFW_ISO_OFF);
+            if (iso_idx >= 1u && iso_idx <= 41u) out->iso = k_iso_vals[iso_idx - 1u];
         }
         if (prologue_ok(H.base, APPFW_GETTER_WB_LIVE, G_WB_LIVE, 5u)) {
             u32 wbl = *(const volatile u32 *)(H.base + APPFW_WB_LIVE_OFF);
@@ -344,26 +384,46 @@ static int hw_fire_sync_beep(void) {
     return (out_err == 0u) ? 1 : 0;
 }
 
-/* Wave 25: 1-Tap Volatile RAM Shutter-Close-on-Power-Off Guard (0 NVRAM!)
- *   - Writes volatile RAM *0x7e6f1c0 = 0 (Silent -> Shutter When Pwr OFF = Not Target)
- *   - Writes volatile RAM *0x7e739a8 = 0 (Shutter When Pwr OFF = On)
- *   - Invokes PID 0x4146 (appFw+0x034cf888) with {seq_hdr=0, shutter_pwroff=0} -> wire=1 ON! */
+/* Wave 33.2 Round 3B: Hide/Restore Sony CP hardware exposure widgets (Shutter/F-stop/ISO)
+ * via verified Ver. 2.01 osd_transfer_sender::hideCpWidget (0x017937FC / 0x01793BB4, async non-blocking
+ * OSAL IPC 0x8280074D, 0 NVRAM!) so Shutter/F-stop/ISO cleanly go behind/off during the 2.0 s clap! */
 __attribute__((noinline))
-static int hw_arm_pwroff_shutter(void) {
-    if (!cetus_runtime_ready()) return 0;
-    if (!prologue_ok(H.base, APPFW_GETTER_SILENT_PWROFF, G_SILENT_PWROFF, 5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_SHUT_PWROFF,   G_SHUT_PWROFF,   5u) ||
-        !prologue_ok(H.base, APPFW_PID_4146,             G_PID_4146,      8u)) {
-        return 0;
+static void hw_set_cp_widget_hidden(volatile struct slate_data *d, u32 hide) {
+    if (!cetus_runtime_ready()) return;
+    if (!prologue_ok(H.base, APPFW_CPW_INST, G_CPW_INST, 4u) ||
+        !prologue_ok(H.base, APPFW_CPW_HIDE, G_CPW_HIDE, 4u)) {
+        return;
     }
-    *(volatile u32 *)(H.base + APPFW_SILENT_PWROFF_OFF) = 0u;
-    *(volatile u32 *)(H.base + APPFW_SHUT_PWROFF_OFF)   = 0u;
-    struct ipc_4146_in in;
-    in.seq_hdr        = 0u;
-    in.shutter_pwroff = 0u; /* Disassembly 0x353866c: 0 -> pkt[8]=1 (wire=1 ON!) */
-    u32 out_err = 1u;
-    APPFW_FN(ipc_4146_fn_t, APPFW_PID_4146)(&in, &out_err);
-    return (out_err == 0u) ? 1 : 0;
+    if (hide != 0u) {
+        u32 exp = 0u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 1u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        void *mgr = APPFW_FN(cpw_inst_t, APPFW_CPW_INST)();
+        if ((u64)mgr < 0x10000ULL) {
+            __atomic_store_n(&d->cp_widget_hidden, 0u, __ATOMIC_RELEASE);
+            return;
+        }
+        u32 orig = *(const volatile u32 *)((const volatile u8 *)mgr + 0x50u);
+        d->cp_widget_orig = orig;
+        if (orig == 0u) {
+            APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 1u);
+        }
+    } else {
+        u32 exp = 1u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 0u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        if (d->cp_widget_orig == 0u) {
+            void *mgr = APPFW_FN(cpw_inst_t, APPFW_CPW_INST)();
+            if ((u64)mgr >= 0x10000ULL) {
+                APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 0u);
+            }
+        }
+        d->cp_widget_orig = 0u;
+    }
 }
 
 static void slate_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
@@ -373,26 +433,63 @@ static void slate_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
     }
 }
 
-/* Isolated POSIX sidecar write: /mnt/sd/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON
- * ZERO touches to /mnt/sd/PRIVATE/M4ROOT or DATABASE.BIN! */
+/* Isolated sidecar write: A:/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON via Ver. 2.01 libInfraFsys.so
+ * PrFILE2 (fallback POSIX /mnt/sd/...). ZERO touches to M4ROOT or DATABASE.BIN! */
 __attribute__((noinline))
 static int posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap) {
     static const char d_priv[] = "/mnt/sd/PRIVATE";
     static const char d_lab[]  = "/mnt/sd/PRIVATE/CINEMALAB";
 
-    /* SYS_mkdirat = 34, AT_FDCWD = -100, mode = 0755 (ignore -EEXIST == -17) */
+    char path[SLATE_PATH_MAX];
+    char jbuf[SLATE_JSON_MAX];
+    u32 jlen = sl_format_json(jbuf, snap);
+    if (jlen == 0u) return 0;
+
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
+        plt_ready(APPFW_FSYS_OPEN,   APPFW_FSYS_OPEN_GOT,   G_FSYS_OPEN)   &&
+        plt_ready(APPFW_FSYS_WRITE,  APPFW_FSYS_WRITE_GOT,  G_FSYS_WRITE)  &&
+        plt_ready(APPFW_FSYS_CLOSE,  APPFW_FSYS_CLOSE_GOT,  G_FSYS_CLOSE)) {
+        int drv = resolve_sd_drive_letter();
+        if (drv == 0) {
+            d->last_io_errno = 19u; /* ENODEV: no removable SD mounted (0 NAND!) */
+            return 0;
+        }
+
+        char fpriv[20], flab[32];
+        u32 p = 0u;
+        fpriv[p++] = (char)drv; p = sl_append_str(fpriv, p, sizeof(fpriv), ":/PRIVATE");
+        p = 0u; flab[p++] = (char)drv; p = sl_append_str(flab, p, sizeof(flab), ":/PRIVATE/CINEMALAB");
+        (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(fpriv);
+        (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(flab);
+        (void)sl_format_sidecar_path(path, flab, snap);
+
+        void *hdl = 0;
+        if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(path, &hdl, 0x0Eu /* W|CREAT|TRUNC */) == 0 && hdl != 0) {
+            int ok = (APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE)(hdl, jbuf, (int)jlen) == (int)jlen);
+            (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(hdl);
+            if (ok) {
+                for (u32 i = 0u; i < SLATE_PATH_MAX; i++) d->last_path[i] = path[i];
+                for (u32 i = 0u; i <= jlen && i < SLATE_JSON_MAX; i++) d->json_buf[i] = jbuf[i];
+                d->last_json_bytes = jlen;
+                d->last_io_errno   = 0u;
+                return 1;
+            }
+        }
+        d->last_io_errno = 5u; /* EIO */
+        return 0;
+    }
+
+    /* POSIX VFS fallback */
     (void)sc3(34, -100, (long)d_priv, 0755);
     long mr = sc3(34, -100, (long)d_lab, 0755);
     if (mr < 0 && mr != -17) {
         d->last_io_errno = (u32)(-mr);
         return 0;
     }
-
-    char path[SLATE_PATH_MAX];
-    char jbuf[SLATE_JSON_MAX];
     (void)sl_format_sidecar_path(path, d_lab, snap);
-    u32 jlen = sl_format_json(jbuf, snap);
-    if (jlen == 0u) return 0;
 
     /* SYS_openat = 56, O_WRONLY|O_CREAT|O_TRUNC = 0x241 (1 | 0x40 | 0x200), mode 0644 */
     long fd = sc4(56, -100, (long)path, 0x241, 0644);
@@ -423,22 +520,12 @@ static int posix_write_sidecar(volatile struct slate_data *d, const struct slate
     return ok;
 }
 
-/* Wave 25: In-Camera Real SD Write Speed Benchmark (8 MiB in 256 KiB sequential chunks,
- * fsync + CLOCK_MONOTONIC wall-clock throughput, unconditional SYS_unlinkat=35 leaving 0 B on SD!) */
+/* Wave 25/33.2: In-Camera Real SD Write Speed Benchmark (8 MiB in 256 KiB sequential chunks,
+ * Primary via Ver. 2.01 libInfraFsys.so PrFILE2 + unconditional Fsys_Remove, fallback POSIX!) */
 __attribute__((noinline))
 static int slate_run_sd_bench(volatile struct slate_data *d) {
     static const char d_priv[] = "/mnt/sd/PRIVATE";
     static const char d_lab[]  = "/mnt/sd/PRIVATE/CINEMALAB";
-
-    (void)sc3(34, -100, (long)d_priv, 0755);
-    long mr = sc3(34, -100, (long)d_lab, 0755);
-    if (mr < 0 && mr != -17) {
-        d->last_io_errno = (u32)(-mr);
-        return 0;
-    }
-
-    char path[SLATE_PATH_MAX];
-    (void)sl_format_bench_path(path, d_lab);
 
     /* Allocate 256 KiB sequential buffer via SYS_mmap (0 stack bloat, freed via SYS_munmap!) */
     long map_r = sc6(222, 0, (long)SLATE_BENCH_CHUNK_BYTES, 3 /* RW */, 0x22 /* PRIV|ANON */, -1, 0);
@@ -451,44 +538,99 @@ static int slate_run_sd_bench(volatile struct slate_data *d) {
         chunk[i] = (u8)(((i * 131u) ^ (i >> 8u) ^ 0xA5u) & 0xFFu);
     }
 
+    char path[SLATE_PATH_MAX];
     struct { long tv_sec; long tv_nsec; } ts0, ts1;
     ts0.tv_sec = 0L; ts0.tv_nsec = 0L;
     ts1.tv_sec = 0L; ts1.tv_nsec = 0L;
-    (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts0);
-
-    long fd = sc4(56, -100, (long)path, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
-    if (fd < 0) {
-        d->last_io_errno = (u32)(-fd);
-        (void)sc2(215, map_r, (long)SLATE_BENCH_CHUNK_BYTES);
-        return 0;
-    }
-
     u64 written = 0ULL;
-    int ok = 1;
-    while (written < (u64)SLATE_BENCH_TOTAL_BYTES) {
-        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
-            ok = 0;
-            break;
-        }
-        u32 off = 0u;
-        while (off < SLATE_BENCH_CHUNK_BYTES) {
-            long w = sc3(64, fd, (long)(chunk + off), (long)(SLATE_BENCH_CHUNK_BYTES - off));
-            if (w <= 0) {
-                d->last_io_errno = (w < 0) ? (u32)(-w) : 5u;
-                ok = 0;
-                break;
-            }
-            off += (u32)w;
-            written += (u64)w;
-        }
-        if (!ok) break;
-    }
-    if (ok) (void)sc1(82, fd); /* SYS_fsync = 82 */
-    (void)sc1(57, fd);         /* SYS_close = 57 */
-    (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts1);
+    int ok = 0;
 
-    /* UNCONDITIONALLY remove BENCH.TMP via SYS_unlinkat = 35 (0 bytes left on SD!) */
-    (void)sc4(35, -100, (long)path, 0, 0);
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    int fsys_live = 0;
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
+        plt_ready(APPFW_FSYS_OPEN,   APPFW_FSYS_OPEN_GOT,   G_FSYS_OPEN)   &&
+        plt_ready(APPFW_FSYS_WRITE,  APPFW_FSYS_WRITE_GOT,  G_FSYS_WRITE)  &&
+        plt_ready(APPFW_FSYS_CLOSE,  APPFW_FSYS_CLOSE_GOT,  G_FSYS_CLOSE)  &&
+        plt_ready(APPFW_FSYS_REMOVE, APPFW_FSYS_REMOVE_GOT, G_FSYS_REMOVE)) {
+        fsys_live = 1;
+        int drv = resolve_sd_drive_letter();
+        if (drv != 0) {
+            char fpriv[20], flab[32];
+            u32 p = 0u;
+            fpriv[p++] = (char)drv; p = sl_append_str(fpriv, p, sizeof(fpriv), ":/PRIVATE");
+            p = 0u; flab[p++] = (char)drv; p = sl_append_str(flab, p, sizeof(flab), ":/PRIVATE/CINEMALAB");
+            (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(fpriv);
+            (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(flab);
+            (void)sl_format_bench_path(path, flab);
+
+            (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts0);
+            void *hdl = 0;
+            if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(path, &hdl, 0x0Eu /* W|CREAT|TRUNC */) == 0 && hdl != 0) {
+                fsys_write_t fn_wr = APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE);
+                ok = 1;
+                while (written < (u64)SLATE_BENCH_TOTAL_BYTES) {
+                    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+                        ok = 0;
+                        break;
+                    }
+                    int w = fn_wr(hdl, chunk, (int)SLATE_BENCH_CHUNK_BYTES);
+                    if (w != (int)SLATE_BENCH_CHUNK_BYTES) {
+                        ok = 0;
+                        break;
+                    }
+                    written += (u64)w;
+                }
+                (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(hdl);
+                (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts1);
+                /* UNCONDITIONALLY remove BENCH.TMP via Fsys_Remove (0 bytes left on SD!) */
+                (void)APPFW_FN(fsys_remove_t, APPFW_FSYS_REMOVE)(path);
+            }
+        } else {
+            d->last_io_errno = 19u; /* ENODEV: no removable SD mounted (0 NAND!) */
+        }
+    }
+
+    /* POSIX VFS fallback ONLY when libInfraFsys.so is absent (QEMU / Linux host) */
+    if (!fsys_live && !ok && written == 0ULL) {
+        (void)sc3(34, -100, (long)d_priv, 0755);
+        long mr = sc3(34, -100, (long)d_lab, 0755);
+        if (mr == 0 || mr == -17) {
+            (void)sl_format_bench_path(path, d_lab);
+            (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts0);
+            long fd = sc4(56, -100, (long)path, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+            if (fd >= 0) {
+                ok = 1;
+                while (written < (u64)SLATE_BENCH_TOTAL_BYTES) {
+                    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+                        ok = 0;
+                        break;
+                    }
+                    u32 off = 0u;
+                    while (off < SLATE_BENCH_CHUNK_BYTES) {
+                        long w = sc3(64, fd, (long)(chunk + off), (long)(SLATE_BENCH_CHUNK_BYTES - off));
+                        if (w <= 0) {
+                            d->last_io_errno = (w < 0) ? (u32)(-w) : 5u;
+                            ok = 0;
+                            break;
+                        }
+                        off += (u32)w;
+                        written += (u64)w;
+                    }
+                    if (!ok) break;
+                }
+                if (ok) (void)sc1(82, fd); /* SYS_fsync = 82 */
+                (void)sc1(57, fd);         /* SYS_close = 57 */
+                (void)sc2(113, 1L /* CLOCK_MONOTONIC */, (long)&ts1);
+                (void)sc4(35, -100, (long)path, 0, 0);
+            } else {
+                d->last_io_errno = (u32)(-fd);
+            }
+        } else {
+            d->last_io_errno = (u32)(-mr);
+        }
+    }
     (void)sc2(215, map_r, (long)SLATE_BENCH_CHUNK_BYTES); /* SYS_munmap = 215 */
 
     if (!ok || written == 0ULL) return 0;
@@ -517,6 +659,7 @@ static int spawn_io_worker(void) {
     static const char s_adest[] = "pthread_attr_destroy";
     static const char s_pcr[]   = "pthread_create";
     if (H.base < 0x10000ULL || H.e_worker == 0u) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0;
     dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
     pt_attr_init_t    fn_ainit = (pt_attr_init_t)dl((void *)0, s_ainit);
     pt_attr_setint_t  fn_adet  = (pt_attr_setint_t)dl((void *)0, s_adet);
@@ -544,6 +687,7 @@ static u32 label_make(void) {
     static const char s_pm[]   __attribute__((aligned(8))) = "/proc/self/mem";
     volatile struct slate_data *d = DATA();
     if (H.base < 0x10000ULL) return 2u;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 2u;
     u64 a = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, s_inst);
     u64 lb = a - LIBOBJ_INST;
     if (!a || (lb & 0xFFFULL)) return 2u;
@@ -595,7 +739,7 @@ extern u32  slate_host_read_rec_status(void);
 extern void slate_host_capture_telemetry(struct slate_snapshot *out, u32 roll, u32 scene, u32 take,
                                          u32 seq, u32 beep_sync, u32 auto_log);
 extern int  slate_host_fire_beep(void);
-extern int  slate_host_arm_pwroff_shutter(void);
+extern void slate_host_set_cp_hidden(u32 hide);
 extern void slate_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap);
 extern int  slate_host_run_sd_bench(volatile struct slate_data *d);
@@ -608,7 +752,13 @@ static void capture_live_telemetry(struct slate_snapshot *o, u32 r, u32 sc, u32 
     slate_host_capture_telemetry(o, r, sc, t, sq, bp, al);
 }
 static int  hw_fire_sync_beep(void) { return slate_host_fire_beep(); }
-static int  hw_arm_pwroff_shutter(void) { return slate_host_arm_pwroff_shutter(); }
+static void hw_set_cp_widget_hidden(volatile struct slate_data *d, u32 hide) {
+    if (hide != 0u) {
+        if (d->cp_widget_hidden == 0u) { d->cp_widget_hidden = 1u; slate_host_set_cp_hidden(1u); }
+    } else {
+        if (d->cp_widget_hidden != 0u) { d->cp_widget_hidden = 0u; slate_host_set_cp_hidden(0u); }
+    }
+}
 static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, UX_PRIO_ACTION, a, dm); }
 static int  posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *s) {
     return slate_host_write_sidecar(d, s);
@@ -627,7 +777,8 @@ static void ensure_defaults(volatile struct slate_data *d) {
             d->roll     = 1u;
             d->scene    = 1u;
             d->take     = 1u;
-            d->auto_log = 1u; /* Auto-Log REC stop ON by default */
+            d->auto_log = 0u; /* Starts cleanly Off until user turns Auto-Log On or triggers Show Slate Card */
+            d->last     = SLATE_ROW_OFF;
         }
     }
 }
@@ -685,6 +836,14 @@ void *slate_io_worker_main(void *arg) {
     (void)arg;
     volatile struct slate_data *d = DATA();
     __atomic_store_n(&d->worker_state, SLATE_WORKER_RUNNING, __ATOMIC_RELEASE);
+
+#ifndef HOST_TEST
+    {
+        struct { int sched_priority; } sp;
+        sp.sched_priority = 0;
+        (void)sc3(119 /* SYS_sched_setscheduler */, 0, 0 /* SCHED_OTHER */, (long)&sp);
+    }
+#endif
 
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
@@ -749,6 +908,7 @@ static void trigger_clap_now(volatile struct slate_data *d) {
     struct slate_snapshot snap;
     capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, (u32)b_ok, 0u);
     copy_snap_to_vol(&d->card_snap, &snap);
+    hw_set_cp_widget_hidden(d, 1u); /* Hide Sony CP Shutter/F-stop/ISO widgets cleanly behind board! */
     d->card_flash_frames = SLATE_CARD_FLASH_FRAMES; /* 6 frames (~100 ms) bright white optical flash */
     __atomic_store_n(&d->card_frames, SLATE_CARD_HOLD_FRAMES, __ATOMIC_RELEASE); /* 120 frames (2.0 s @ 60 fps) */
     queue_sidecar_dump(d, &snap);
@@ -764,6 +924,17 @@ static void trigger_clap_now(volatile struct slate_data *d) {
 static void execute_menu_row(volatile struct slate_data *d, u32 row) {
     ensure_defaults(d);
     char tbuf[48];
+
+    if (row == SLATE_ROW_OFF) {
+        __atomic_store_n(&d->card_armed, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->card_frames, 0u, __ATOMIC_RELEASE);
+        d->card_flash_frames = 0u;
+        hw_set_cp_widget_hidden(d, 0u);
+        d->auto_log = 0u;
+        d->last = SLATE_ROW_OFF;
+        slate_emit_toast("SLATE \xC2\xB7 OFF", UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
+        return;
+    }
 
     if (row == SLATE_ROW_CLAP_BEEP) {
         if (is_menu_open() != 0u) {
@@ -782,6 +953,13 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
 
     if (row == SLATE_ROW_AUTOLOG) {
         d->auto_log = d->auto_log ? 0u : 1u;
+        if (!d->auto_log &&
+            __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE) == 0u) {
+            d->last = SLATE_ROW_OFF;
+        } else {
+            d->last = SLATE_ROW_AUTOLOG;
+        }
         slate_emit_toast(d->auto_log ? "SLATE AUTO-LOG: ON" : "SLATE AUTO-LOG: OFF",
                          d->auto_log ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
         return;
@@ -827,17 +1005,6 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         queue_sd_bench(d);
         return;
     }
-
-    if (row == SLATE_ROW_PWROFF_GUARD) {
-        if (hw_arm_pwroff_shutter()) {
-            d->pwroff_armed = 1u;
-            d->pwroff_ok++;
-            slate_emit_toast("PWR-OFF SHUTTER: ARMED (RAM)", UX_ACCENT_TEAL, SLATE_TOAST_STD_MS);
-        } else {
-            d->pwroff_fail++;
-            slate_emit_toast("PWR-OFF SHUTTER: IPC UNAVAIL", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
-        }
-    }
 }
 
 /*
@@ -852,7 +1019,10 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     (void)sm;
     volatile struct slate_data *d = DATA();
     ensure_defaults(d);
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        hw_set_cp_widget_hidden(d, 0u);
+        return 0u;
+    }
 
     /* REC-edge Auto-Log watcher (0->2 capture TC-in/clip; 2->0 queue isolated JSON sidecar + bump take) */
     u32 rec = read_rec_status_direct();
@@ -889,7 +1059,10 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     }
 
     /* Strictly defer card activation & countdown while Sony's opaque Menu / Dialog is open! */
-    if (is_menu_open() != 0u) return 0u;
+    if (is_menu_open() != 0u) {
+        hw_set_cp_widget_hidden(d, 0u);
+        return 0u;
+    }
 
     u32 armed = __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE);
     u32 rem   = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
@@ -912,7 +1085,12 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     }
     u32 painted = sl_render_card_bitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap, flash,
                                            rem, SLATE_CARD_HOLD_FRAMES);
-    if (rem > 0u) __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
+    if (rem > 0u) {
+        __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
+        if (rem == 1u) {
+            hw_set_cp_widget_hidden(d, 0u); /* Clap complete -> restore Sony CP exposure bar! */
+        }
+    }
     if (painted) d->card_renders++;
     return painted;
 }
@@ -944,7 +1122,15 @@ u32 slate_get(void) {
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
     if (st >= 1u && st <= SLATE_NROWS) return st - 1u;
     u32 last = d->last;
-    return (last < SLATE_NROWS) ? last : 0u;
+    if (last == SLATE_ROW_CLAP_BEEP &&
+        __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE) == 0u) {
+        return d->auto_log ? SLATE_ROW_AUTOLOG : SLATE_ROW_OFF;
+    }
+    if (last == SLATE_ROW_OFF && d->auto_log != 0u) {
+        return SLATE_ROW_AUTOLOG;
+    }
+    return (last < SLATE_NROWS) ? last : SLATE_ROW_OFF;
 }
 
 void slate_set(u32 raw_val) {

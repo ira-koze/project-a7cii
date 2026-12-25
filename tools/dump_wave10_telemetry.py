@@ -58,7 +58,16 @@ TELEMETRY_DESIGNS = [
     "cine_fiz_cue_c2_v1",
     "session_snap_c2_v1",
     "hw_cinema_ctrl_c2_v1",
+    "shutter_sound_c2_v1",
     "vertical_ntsc_c2_v1",
+    "ddx_badpixel_c2_v1",
+    "auto_recog_c2_v1",
+    "focus_hold_c2_v1",
+    "ultra_hdr_c2_v1",
+    "ibis_assist_c2_v1",
+    "menu_icons_ux_c2_v1",
+    "lens_burst_unfilter_c2_v1",
+    "arcade_optin_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -135,6 +144,11 @@ FF60P_ERR_NAMES = {
     8:  "FF60_ERR_VERIFY",
     9:  "FF60_ERR_BUSY",
     10: "FF60_ERR_UNSUP_PROF (loaded 0x0820 driver has <3 profiles; use --lab-ff60p for 3:2 / 2.4:1)",
+    11: "FF60_ERR_LIBMPR",
+    12: "FF60_ERR_AVCAM_MAP",
+    13: "FF60_ERR_AVCAM_GUARD",
+    14: "FF60_ERR_AVCAM_WR",
+    15: "FF60_ERR_NOT_STILLS (switch dial to Stills before changing FF 4K 60p)",
 }
 
 FF60P_MODE_NAMES = {
@@ -209,6 +223,8 @@ STILLS_FX_MODE_NAMES = {
     8: "Gallery Frame",
     9: "Stock Grain +",
     10: "Clean Copy",
+    11: "Optical Mist",
+    12: "Color Chrome",
 }
 
 LCD_ERR_NAMES = {
@@ -307,7 +323,7 @@ TEX_ERR_NAMES = {
 }
 
 TEX_MODE_NAMES = {
-    0: "K445 Stock",
+    0: "Stock (Off)",
     1: "G733 Organic 500T",
     2: "P180 Soft Pro-Mist",
     3: "D210 Deep Contrast",
@@ -439,6 +455,30 @@ GHOST_MODE_NAMES = {
     6: "Spot IRE + Stop",
 }
 
+SHUTTER_SOUND_MODE_NAMES = {
+    0: "Off (Stock)",
+    1: "Leica M Click",
+    2: "Film SLR Mech",
+    3: "Hasselblad Leaf",
+    4: "Contax G2 Snick",
+    5: "Soft Studio Tick",
+    6: "SD Custom WAV",
+}
+
+SHUTTER_SOUND_WAV_ERR_NAMES = {
+    0: "SHUTTER_WAV_OK",
+    1: "SHUTTER_WAV_ERR_NULL",
+    2: "SHUTTER_WAV_ERR_TOO_SMALL",
+    3: "SHUTTER_WAV_ERR_TOO_LARGE",
+    4: "SHUTTER_WAV_ERR_BAD_MAGIC",
+    5: "SHUTTER_WAV_ERR_TRUNCATED",
+    6: "SHUTTER_WAV_ERR_BAD_FMT",
+    7: "SHUTTER_WAV_ERR_BAD_RATE",
+    8: "SHUTTER_WAV_ERR_NO_DATA",
+    9: "SHUTTER_WAV_ERR_OUT_CAP",
+    10: "SHUTTER_WAV_ERR_NOT_FOUND",
+}
+
 WH_LAB_ERR_NAMES = {
     0: "WH_ERR_OK",
     1: "WH_ERR_NO_SENCORE",
@@ -512,6 +552,8 @@ def decode_err_code(design: str, err_code: int) -> str | None:
         return RAW_STACK_ERR_NAMES.get(err_code, f"RS_ERR_UNKNOWN({err_code})")
     if design == "ghost_overlay_c2_v1":
         return GHOST_ERR_NAMES.get(err_code, f"GHOST_ERR_UNKNOWN({err_code})")
+    if design == "shutter_sound_c2_v1":
+        return "SHUTTER_OK" if err_code == 0 else f"SHUTTER_ERR({err_code})"
     return None
 
 
@@ -710,6 +752,15 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"captured={dw.get(15, 0)}, blitted={dw.get(16, 0)}, scope_yields={dw.get(17, 0)}, "
             f"mmap_live={dw.get(18, 0)}, grab_deferred={dw.get(19, 0)}"
         )
+    if design == "shutter_sound_c2_v1" and 9 in dw:
+        sm = dw.get(9, 0)
+        werr = dw.get(19, 0)
+        notes.append(
+            f"decoded shutter_sound: mode={sm} ({SHUTTER_SOUND_MODE_NAMES.get(sm, '?')}), "
+            f"worker={dw.get(8, 0)}, cp_reg={dw.get(13, 0)}, dmm_h=0x{dw.get(14, 0):x}, "
+            f"pcm_bytes={dw.get(15, 0)}, uploads={dw.get(16, 0)}, regs={dw.get(17, 0)}, "
+            f"previews={dw.get(18, 0)}, wav_err={werr} ({SHUTTER_SOUND_WAV_ERR_NAMES.get(werr, '?')})"
+        )
     if design == "cp_wake_heal_lab_c2_v1" and 7 in dw:
         werr = dw.get(7, 0)
         notes.append(
@@ -717,6 +768,59 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"heal_ok={dw.get(5, 0)}, heal_fail={dw.get(6, 0)}, last_err={werr} ({WH_LAB_ERR_NAMES.get(werr, '?')}), "
             f"pending={dw.get(8, 0)}, lab_magic=0x{dw.get(12, 0):08x}, dmmwb={dw.get(13, 0)}, "
             f"hooks={dw.get(17, 0)}, last_heal_ms={dw.get(18, 0)}"
+        )
+    if design == "ddx_badpixel_c2_v1" and 9 in dw:
+        ddx_modes = {0: "Off", 1: "Auto (OG+60p)", 2: "OG Only"}
+        notes.append(
+            f"decoded ddx_badpixel: mode={dw.get(9, 0)} ({ddx_modes.get(dw.get(9, 0), '?')}), "
+            f"err={dw.get(6, 0)}, applied_mask=0x{dw.get(10, 0):x}, ok={dw.get(11, 0)}, fail={dw.get(12, 0)}, "
+            f"mmap_live={dw.get(14, 0)}, dmyl_held={dw.get(15, 0)}, proj_og={dw.get(16, 0)}, proj_60p={dw.get(17, 0)}, "
+            f"gen_bumps={dw.get(18, 0)}, peer_syncs={dw.get(19, 0)}"
+        )
+    if design == "auto_recog_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded auto_recog: mode={dw.get(9, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, "
+            f"ipc_calls={dw.get(12, 0)}, ipc_errors={dw.get(13, 0)}, last_target={dw.get(14, 0)}, "
+            f"last_face={dw.get(18, 0)}, last_track={dw.get(19, 0)}"
+        )
+    if design == "focus_hold_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded focus_hold: mode={dw.get(9, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, "
+            f"latch={dw.get(10, 0)}, pid_calls={dw.get(12, 0)}, pid_errors={dw.get(13, 0)}, "
+            f"dist_mm={dw.get(14, 0)}, box_reads={dw.get(19, 0)}"
+        )
+    if design == "ultra_hdr_c2_v1" and 9 in dw:
+        uhdr_modes = {0: "Off", 1: "+1.5EV", 2: "+2.0EV", 3: "+3.0EV", 4: "Night Pure HDR", 5: "In-Place +2.0EV"}
+        notes.append(
+            f"decoded ultra_hdr: mode={dw.get(9, 0)} ({uhdr_modes.get(dw.get(9, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, open_fds={dw.get(10, 0)} (peak={dw.get(11, 0)}), "
+            f"mmap_live={dw.get(12, 0)}, encoded={dw.get(13, 0)}, pb_yields={dw.get(14, 0)}, blits={dw.get(17, 0)}"
+        )
+    if design == "ibis_assist_c2_v1" and 9 in dw:
+        ibis_modes = {0: "Off", 1: "Auto <=1/15s", 2: "Always On", 3: "Zoom Pill Only"}
+        notes.append(
+            f"decoded ibis_assist: mode={dw.get(9, 0)} ({ibis_modes.get(dw.get(9, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, ready_seq={dw.get(10, 0)}, dmyl_held={dw.get(12, 0)}, "
+            f"mmap_live={dw.get(13, 0)}, cp_reads={dw.get(14, 0)}, zoom_triggers={dw.get(16, 0)}, blits={dw.get(17, 0)}"
+        )
+    if design == "menu_icons_ux_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded menu_icons_ux: feature_mask=0x{dw.get(8, 0):x}, dual_mode={dw.get(9, 0)}, err={dw.get(6, 0)}, "
+            f"icon_hits={dw.get(10, 0)}, pb_badges={dw.get(12, 0)}, dual_lvl={dw.get(13, 0)}, dual_hist={dw.get(14, 0)}, "
+            f"iso_dtap={dw.get(15, 0)}, iso_ipc_ok={dw.get(16, 0)}"
+        )
+    if design == "lens_burst_unfilter_c2_v1" and 7 in dw:
+        notes.append(
+            f"decoded lens_burst_unfilter: mode={dw.get(7, 0)}, err={dw.get(6, 0)}, ok={dw.get(8, 0)}, "
+            f"fail={dw.get(9, 0)}, snap_valid={dw.get(10, 0)}, saved=0x{dw.get(11, 0):08x}, active=0x{dw.get(12, 0):08x}, "
+            f"dma_rd={dw.get(17, 0)}, dma_wr={dw.get(18, 0)}"
+        )
+    if design == "arcade_optin_c2_v1" and 9 in dw:
+        arcd_modes = {0: "Off", 1: "Mini-DOOM 3D", 2: "Digital Rain", 3: "Rain LiveView", 4: "Cinema Snake", 5: "Lens Breakout"}
+        notes.append(
+            f"decoded arcade_optin: mode={dw.get(9, 0)} ({arcd_modes.get(dw.get(9, 0), '?')}), "
+            f"phase={dw.get(10, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, mmap_live={dw.get(12, 0)}, "
+            f"frames={dw.get(14, 0)}, score={dw.get(16, 0)} (hi={dw.get(17, 0)}), teardown_ok={dw.get(19, 0)}"
         )
     return notes
 
@@ -775,9 +879,9 @@ def main() -> None:
     args = ap.parse_args()
 
     here_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(MOD_ROOT))
     if (here_dir / "apply_a7cii_suite.py").is_file():
         sys.path.insert(0, str(here_dir))
-    sys.path.insert(0, str(MOD_ROOT))
     import apply_a7cii_suite as SUITE
     SUITE.ensure_custom_copied()
 
@@ -963,6 +1067,32 @@ def main() -> None:
             "0x41465053 0x00000001 0x00000000 0x00000000 0x00000000 0x0000001c 0x0000029a 0x00000000",
         )
         assert len(whl_notes) == 1 and "WH_ERR_OK" in whl_notes[0] and "heal_ok=1" in whl_notes[0] and "lab_magic=0x41465053" in whl_notes[0] and "dmmwb=1" in whl_notes[0], f"whl_notes={whl_notes}"
+        sh_notes = decode_telemetry_text(
+            "shutter_sound_c2_v1",
+            "data words: 0x00000001 0x00000006 0x00000002 0x00000001 0x00000001 0x010000d0 "
+            "0x00000000 0x00000000 0x00000002 0x00000001 0x00000001 0x00000000 "
+            "0x00000000 0x00000001 0x00000007 0x00001200 0x00000001 0x00000012 0x00000002 0x00000000",
+        )
+        assert len(sh_notes) == 2 and "SHUTTER_OK" in sh_notes[0] and "Leica M Click" in sh_notes[1] and "cp_reg=1" in sh_notes[1] and "pcm_bytes=4608" in sh_notes[1] and "SHUTTER_WAV_OK" in sh_notes[1], f"sh_notes={sh_notes}"
+        ff_st = decode_telemetry_text("ff60p_menu_c2_v1", "dw[6..11]: 0x0000000f 0x00000003 0x00000d03 0x00000000 0x00000000 0x00000001")
+        assert ff_st and "FF60_ERR_NOT_STILLS" in ff_st[0], f"ff_st={ff_st}"
+        # Verify Wave 33.0 decoders (all 8 new modules)
+        ddx_n = decode_telemetry_text("ddx_badpixel_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000100 0x0 0x2 0xab0 0x1 0x3 0x2 0x0 0x0 0x0 0x0 0x24 0x12 0x3 0x4")
+        assert ddx_n and "Auto (OG+60p)" in ddx_n[0] and "proj_og=36" in ddx_n[0] and "gen_bumps=3" in ddx_n[0], f"ddx_n={ddx_n}"
+        ar_n = decode_telemetry_text("auto_recog_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000101 0x0 0x0 0x2 0x1 0x0 0x0 0x7 0x0 0x2 0x2 0x0 0x0 0x1 0x1")
+        assert ar_n and "ipc_calls=7" in ar_n[0] and "last_target=2" in ar_n[0], f"ar_n={ar_n}"
+        fh_n = decode_telemetry_text("focus_hold_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000102 0x0 0x0 0x2 0x5 0x1 0x0 0x4 0x0 0x05dc 0x1 0x10 0x1 0x0 0x9")
+        assert fh_n and "latch=1" in fh_n[0] and "dist_mm=1500" in fh_n[0] and "box_reads=9" in fh_n[0], f"fh_n={fh_n}"
+        uh_n = decode_telemetry_text("ultra_hdr_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000103 0x0 0x0 0x2 0x2 0x0 0x2 0x0 0x3 0x1 0x0 0x0 0x5 0x1 0x0")
+        assert uh_n and "+2.0EV" in uh_n[0] and "encoded=3" in uh_n[0] and "peak=2" in uh_n[0], f"uh_n={uh_n}"
+        ib_n = decode_telemetry_text("ibis_assist_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000104 0x0 0x0 0x2 0x1 0xa 0x9 0x0 0x0 0x1e 0x0 0x2 0xc 0x1 0x0")
+        assert ib_n and "Auto <=1/15s" in ib_n[0] and "cp_reads=30" in ib_n[0] and "blits=12" in ib_n[0], f"ib_n={ib_n}"
+        ux_n = decode_telemetry_text("menu_icons_ux_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000105 0x0 0x0 0xf 0x1 0x2b 0x5 0x3 0x4 0x5 0x2 0x2 0x0 0x0 0x1")
+        assert ux_n and "icon_hits=43" in ux_n[0] and "iso_dtap=2" in ux_n[0], f"ux_n={ux_n}"
+        lb_n = decode_telemetry_text("lens_burst_unfilter_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000106 0x0 0x3 0x2 0x0 0x1 0x00640100 0x002d0002 0x0 0x1 0x0 0x0 0x6 0x3 0x0")
+        assert lb_n and "mode=3" in lb_n[0] and "snap_valid=1" in lb_n[0] and "dma_wr=3" in lb_n[0], f"lb_n={lb_n}"
+        ac_n = decode_telemetry_text("arcade_optin_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000107 0x0 0x0 0x2 0x1 0x2 0x5 0x0 0x0 0x3c 0x3c 0x64 0xc8 0x8 0x1")
+        assert ac_n and "Mini-DOOM 3D" in ac_n[0] and "score=100 (hi=200)" in ac_n[0] and "mmap_live=0" in ac_n[0], f"ac_n={ac_n}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

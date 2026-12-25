@@ -68,7 +68,18 @@ LABELS_TXT  = [
 
 APPFW_DLSYM            = 0x165E810
 APPFW_DLSYM_GOT        = 0x5BC1C10
+APPFW_SYSMODE_FN       = 0x285F040
+APPFW_SYSMODE_OFF      = 0x7E5D428
+APPFW_REC_MASTER_FN    = 0x285C1B8
+APPFW_REC_MASTER_OFF   = 0x7E54C20
 APPFW_REC_STAT_FN      = 0x285C1E0
+APPFW_REC_STAT_OFF     = 0x7E54C38
+APPFW_REC_SLOT1_FN     = 0x285C208
+APPFW_REC_SLOT1_OFF    = 0x7E54C60
+APPFW_SH_SILENT_FN     = 0x28681AC
+APPFW_SH_SILENT_OFF    = 0x7E6F200
+APPFW_SH_TYPE_FN       = 0x28681D4
+APPFW_SH_TYPE_OFF      = 0x7E6F220
 APPFW_PROP_NOTIFY1     = 0x2506FF0
 APPFW_PROP_OBSMAP      = 0x5BA9ED0
 APPFW_PROP_READY1      = 0x7E4E608
@@ -231,7 +242,18 @@ def build_pool_header(path: Path, label_slots):
         f"#define PRECAP_NLABELS         {len(label_slots)}u",
         f"#define APPFW_DLSYM            0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT        0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_SYSMODE_FN       0x{APPFW_SYSMODE_FN:x}UL",
+        f"#define APPFW_SYSMODE_OFF      0x{APPFW_SYSMODE_OFF:x}UL",
+        f"#define APPFW_REC_MASTER_FN    0x{APPFW_REC_MASTER_FN:x}UL",
+        f"#define APPFW_REC_MASTER_OFF   0x{APPFW_REC_MASTER_OFF:x}UL",
         f"#define APPFW_REC_STAT_FN      0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_REC_STAT_OFF     0x{APPFW_REC_STAT_OFF:x}UL",
+        f"#define APPFW_REC_SLOT1_FN     0x{APPFW_REC_SLOT1_FN:x}UL",
+        f"#define APPFW_REC_SLOT1_OFF    0x{APPFW_REC_SLOT1_OFF:x}UL",
+        f"#define APPFW_SH_SILENT_FN     0x{APPFW_SH_SILENT_FN:x}UL",
+        f"#define APPFW_SH_SILENT_OFF    0x{APPFW_SH_SILENT_OFF:x}UL",
+        f"#define APPFW_SH_TYPE_FN       0x{APPFW_SH_TYPE_FN:x}UL",
+        f"#define APPFW_SH_TYPE_OFF      0x{APPFW_SH_TYPE_OFF:x}UL",
         f"#define APPFW_PROP_NOTIFY1     0x{APPFW_PROP_NOTIFY1:x}UL",
         f"#define APPFW_PROP_OBSMAP      0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1      0x{APPFW_PROP_READY1:x}UL",
@@ -249,7 +271,12 @@ def build_pool_header(path: Path, label_slots):
         f"#define LIBSC_XFER             0x{LIBSC_XFER:x}UL",
         f"static const u32 PRECAP_ALIASES[5] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
-        f"static const u32 G_RECSTAT[2]      = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 2))} }};",
+        f"static const u32 G_SYSMODE[5]      = {{ {fmt_u32(appfw.words(APPFW_SYSMODE_FN, 5))} }};",
+        f"static const u32 G_RECMASTER[5]    = {{ {fmt_u32(appfw.words(APPFW_REC_MASTER_FN, 5))} }};",
+        f"static const u32 G_RECSTAT[5]      = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 5))} }};",
+        f"static const u32 G_RECSLOT1[5]     = {{ {fmt_u32(appfw.words(APPFW_REC_SLOT1_FN, 5))} }};",
+        f"static const u32 G_SH_SILENT[5]    = {{ {fmt_u32(appfw.words(APPFW_SH_SILENT_FN, 5))} }};",
+        f"static const u32 G_SH_TYPE[5]      = {{ {fmt_u32(appfw.words(APPFW_SH_TYPE_FN, 5))} }};",
         f"static const u32 G_PROP1[4]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
@@ -311,6 +338,9 @@ def build_sites(label_slots):
 
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
+    # Patch leaf callbacks AND ALL 5 row cond(+0x58)/avail(+0x98) callbacks!
+    # Stock rows 2726..2730 +0x98 pointed to 0x01BB0680..0x01BB05A0 reading dead donor 0x029A
+    # inhibit bytes [0x07E718D8 + 0x15..0x19] -> caused "This function is currently disabled"!
     ptr_specs = [
         (LEAF_VA + 0x70, "cond"),
         (LEAF_VA + 0x78, "get"),
@@ -318,6 +348,10 @@ def build_sites(label_slots):
         (LEAF_VA + 0x88, "commit"),
         (LEAF_VA + 0xA8, "avail"),
     ]
+    for idx in range(len(ALIASES)):
+        rva = ROW_BASE_VA + idx * ROW_BYTES
+        ptr_specs.append((rva + 0x58, "cond"))
+        ptr_specs.append((rva + 0x98, "avail"))
     ptrs = []
     for va, role in ptr_specs:
         assert va in appfw.relative and (va & 7) == 0 and appfw.in_relro(va, 8)
@@ -354,6 +388,46 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
     assert b"Backup_write" not in code and b"LICENSE_TYPE" not in code
 
 
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64", 258: "R_AARCH64_ABS32", 259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT", 1026: "R_AARCH64_JUMP_SLOT", 1027: "R_AARCH64_RELATIVE",
+}
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad, total = [], 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9): continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, f"FORBIDDEN unrelocated PIC relocs in {obj_path.name}: {bad[:12]}"
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total} relocs!")
+
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    hits, n = [], len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN unrelocated internal ASCII string pointers in {label}: {hits[:10]}"
+
+
 def compile_pic_block(pool_h: Path):
     with tempfile.TemporaryDirectory() as td_s:
         td = Path(td_s)
@@ -387,12 +461,13 @@ SECTIONS {
         elf_p = td / "blk.elf"
         bin_p = td / "blk.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc",
-             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-std=gnu11", "-Oz",
              "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
              "-c", str(_paths.find_file("precap_timeshift_block.c")), "-o", str(obj_p)])
+        audit_obj_zero_abs_relocs(obj_p)
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -421,7 +496,11 @@ SECTIONS {
         code = bin_p.read_bytes()
         ro_s = syms["__rodata_start"]
         audit_isa_and_nvram(code[0x40:ro_s], 0x40, f"{DESIGN} PIC .text", forbid_adrp=True)
-        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, code=0x40..0x{ro_s:x}, total={len(code)} B")
+        md_g = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
+        g0 = syms["precap_get"]
+        g1 = min(v for k, v in syms.items() if v > g0)
+        bad_g = [f"{i.mnemonic} {i.op_str}" for i in md_g.disasm(code[g0:g1], g0) if i.mnemonic in ("svc", "bl", "blr")]
+        assert not bad_g, f"precap_get() must be 100% lock-free, saw {bad_g}"
 
         img = bytearray(code)
         img += b"\x00" * ((-len(img)) % 16)
@@ -430,6 +509,8 @@ SECTIONS {
             syms["precap_avail"], syms["precap_get"], syms["precap_set"], syms["precap_commit"],
             0, len(ALIASES), syms["precap_cond"], syms["precap_putback"],
         )
+        audit_pb_block_zero_internal_str_ptrs(bytes(img), DESIGN)
+        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, lock-free get(), code=0x40..0x{ro_s:x}, total={len(code)} B")
         return bytes(img), len(code), syms
 
 

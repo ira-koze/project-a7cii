@@ -45,7 +45,11 @@ typedef void  (*prop_notify_t)(u32 prop_id);
 typedef u32   (*lut_mem_alloc_t)(void);
 typedef u32   (*lut_copy_dmm_t)(const struct appfw_lut_buf *buf);
 typedef void  (*ipc_set_user_t)(const struct appfw_set_user_lut_in *in, u32 *out_err);
+typedef void  (*ipc_set_base_t)(const struct appfw_set_base_pic_in *in, u32 *out_err);
+typedef void  (*ipc_set_apply_t)(const struct appfw_set_apply_lut_in *in, u32 *out_err);
 typedef void  (*mpr_set_vfx_t)(const struct appfw_set_vfx_mlut_in *in, u32 *out_err);
+typedef void  (*mpr_set_disp_t)(const struct appfw_video_set_disp_lut_in *in, u32 *out_err);
+typedef u32   (*seq_next_id_t)(void);
 typedef u32   (*stock_load_t)(u32 user_idx, struct appfw_lut_buf *out);
 typedef u32   (*stock_remove_t)(u32 user_idx);
 
@@ -99,11 +103,23 @@ extern void  host_free_anon(void *p, u64 size);
 extern u32   host_ensure_dmm_ready(u32 *out_handle);
 extern u32   host_lut_copy_to_dmm(const struct appfw_lut_buf *buf);
 extern u32   host_ipc_set_user_lut(const struct appfw_set_user_lut_in *in);
+extern u32   host_ipc_set_base_pic(const struct appfw_set_base_pic_in *in);
+extern u32   host_ipc_set_apply_lut(const struct appfw_set_apply_lut_in *in);
 extern u32   host_mpr_set_vfx_mlut(const struct appfw_set_vfx_mlut_in *in);
+extern u32   host_mpr_video_set_disp_lut(const struct appfw_video_set_disp_lut_in *in);
+extern void  host_set_user_lut_exist(u32 slot, u32 exist, u32 input_sig);
 extern void  host_set_ram_prop(u32 prop_id, u32 val);
 extern u32   host_get_ram_prop(u32 prop_id);
 extern u32   host_log_shoot_val(void);
 extern u32   host_embed_lut_val(void);
+extern u32   host_gamut_val(void);
+extern u32   host_pp_val(void);
+extern u32   host_gen_shoot_mode(void);
+extern u32   host_sub_mode(void);
+extern u32   host_disp_x2c(void);
+extern u32   host_cine_mode(void);
+extern u32   host_cine_look(void);
+extern u32   host_seq_next_id(void);
 extern u32   host_label_init(void);
 extern int   host_update_slot_label(u32 slot, const char *txt);
 extern int   host_update_bank_label(const char *txt);
@@ -293,9 +309,9 @@ static void request_appfw_redraw(void) {
 }
 
 static u32 read_ram_prop_volatile(u32 prop_id) {
-    if (H.base < 0x10000ULL) return 0u;
+    if (H.base < 0x10000ULL) return (prop_id == MLUT_PROP_DISP_LUT_ID) ? MLUT_DISP_LUT_OFF : 0u;
     if (prop_id == MLUT_PROP_DISP_LUT_ID) {
-        if (!prologue_ok(H.base, MLUT_FN_DISP_LUT_VAL, G_DISP_LUT_FN, 5u)) return 0u;
+        if (!prologue_ok(H.base, MLUT_FN_DISP_LUT_VAL, G_DISP_LUT_FN, 5u)) return MLUT_DISP_LUT_OFF;
         return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_DISP_LUT_VAL), __ATOMIC_ACQUIRE);
     }
     if (prop_id == MLUT_PROP_SEL_LUT_ID) {
@@ -305,16 +321,67 @@ static u32 read_ram_prop_volatile(u32 prop_id) {
     return 0u;
 }
 
-static u32 read_log_shoot_val(void) {
-    if (H.base < 0x10000ULL) return 0u;
-    if (!prologue_ok(H.base, MLUT_FN_LOG_SHOOT_VAL, G_LOG_SHOOT_FN, 5u)) return 0u;
-    return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_LOG_SHOOT_VAL), __ATOMIC_ACQUIRE);
+static u32 read_guarded_u32(u64 fn_off, const u32 *guard, u64 ram_off, u32 fallback) {
+    if (H.base < 0x10000ULL) return fallback;
+    if (!prologue_ok(H.base, fn_off, guard, 5u)) return fallback;
+    return __atomic_load_n((const volatile u32 *)(H.base + ram_off), __ATOMIC_ACQUIRE);
 }
 
+static u32 read_log_shoot_val(void) {
+    return read_guarded_u32(MLUT_FN_LOG_SHOOT_VAL, G_LOG_SHOOT_FN, MLUT_OFF_LOG_SHOOT_VAL, 0u);
+}
+
+/* Binary-verified Ver. 2.01: 0 = ON, 1 = OFF, 2 = INVALID. Fail-closed returns 0 (ON/BLOCK)! */
 static u32 read_embed_lut_val(void) {
-    if (H.base < 0x10000ULL) return 1u; /* fail-closed (safe!) if base invalid */
-    if (!prologue_ok(H.base, MLUT_FN_EMBED_LUT_VAL, G_EMBED_LUT_FN, 5u)) return 1u; /* fail-closed! */
-    return __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_EMBED_LUT_VAL), __ATOMIC_ACQUIRE);
+    return read_guarded_u32(MLUT_FN_EMBED_LUT_VAL, G_EMBED_LUT_FN, MLUT_OFF_EMBED_LUT_VAL, MLUT_EMBED_LUT_ON);
+}
+
+static u32 read_gamut_val(void) {
+    if (H.base < 0x10000ULL || !prologue_ok(H.base, MLUT_FN_GAMUT_VAL, G_GAMUT_FN, 5u)) return 0u;
+    u32 v = __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_GAMUT_VAL), __ATOMIC_ACQUIRE);
+    if (v == 2u) {
+        v = __atomic_load_n((const volatile u32 *)(H.base + MLUT_OFF_GAMUT_CUR), __ATOMIC_ACQUIRE);
+    }
+    return (v <= 1u) ? v : 0u;
+}
+
+static u32 read_pp_val(void) {
+    return read_guarded_u32(MLUT_FN_PP_VAL, G_PP_FN, MLUT_OFF_PP_VAL, 0u);
+}
+
+static u32 read_gen_shoot_mode(void) {
+    return read_guarded_u32(MLUT_FN_GEN_MODE_VAL, G_GEN_MODE_FN, MLUT_OFF_GEN_MODE_VAL, 0u);
+}
+
+static u32 read_sub_mode(void) {
+    return read_guarded_u32(MLUT_FN_SUB_MODE_VAL, G_SUB_MODE_FN, MLUT_OFF_SUB_MODE_VAL, 0u);
+}
+
+static u32 read_disp_x2c(void) {
+    return read_guarded_u32(MLUT_FN_DISP_X2C_VAL, G_DISP_X2C_FN, MLUT_OFF_DISP_X2C_VAL, 0u);
+}
+
+static u32 read_cine_mode(void) {
+    return read_guarded_u32(MLUT_FN_CINE_MODE_VAL, G_CINE_MODE_FN, MLUT_OFF_CINE_MODE_VAL, 1u);
+}
+
+static u32 read_cine_look(void) {
+    return read_guarded_u32(MLUT_FN_CINE_LOOK_VAL, G_CINE_LOOK_FN, MLUT_OFF_CINE_LOOK_VAL, 0u);
+}
+
+/* Mirror user_lut existence & input_signal in Sony's volatile RAM arrays (0 NVRAM!)
+ * so Sony's own sequence_set_base_picture_setting preserves our RAM User LUT across Exposure/WB updates. */
+static void set_user_lut_exist_volatile(u32 slot, u32 exist, u32 input_sig) {
+    if (H.base < 0x10000ULL || slot >= MLUT_MAX_SLOTS) return;
+    if (prologue_ok(H.base, MLUT_FN_USER_EXIST_TBL, G_USER_EXIST_FN, 5u)) {
+        volatile u32 *tbl = (volatile u32 *)(H.base + MLUT_OFF_USER_EXIST_TBL);
+        __atomic_store_n(&tbl[slot], exist ? 1u : 0u, __ATOMIC_RELEASE);
+    }
+    if (prologue_ok(H.base, MLUT_FN_USER_INSIG_TBL, G_USER_INSIG_FN, 5u)) {
+        volatile u32 *tbl = (volatile u32 *)(H.base + MLUT_OFF_USER_INSIG_TBL);
+        __atomic_store_n(&tbl[slot], input_sig ? 1u : 0u, __ATOMIC_RELEASE);
+    }
+    DMB_ISH();
 }
 
 /* Pure volatile-RAM property write + guarded observer notify (ZERO NVRAM writes!) */
@@ -403,6 +470,12 @@ static u32 runtime_dmm_linked(void) {
     return 1u;
 }
 
+static u32 call_seq_next_id(void) {
+    if (H.base < 0x10000ULL || !runtime_dmm_linked()) return 0u;
+    if (!prologue_ok(H.base, MLUT_FN_SEQ_NEXT_ID, G_SEQ_NEXT_ID, 6u)) return 0u;
+    return APPFW_FN(seq_next_id_t, MLUT_FN_SEQ_NEXT_ID)();
+}
+
 static u32 call_ipc_set_user_lut(const struct appfw_set_user_lut_in *in) {
     if (!runtime_dmm_linked()) return 0u;
     if (!prologue_ok(H.base, MLUT_FN_IPC_SET_USER, G_IPC_SET_USER, 6u)) return 0xFFFFFFFFu;
@@ -411,11 +484,35 @@ static u32 call_ipc_set_user_lut(const struct appfw_set_user_lut_in *in) {
     return err;
 }
 
+static u32 call_ipc_set_base_pic(const struct appfw_set_base_pic_in *in) {
+    if (!runtime_dmm_linked()) return 0u;
+    if (!prologue_ok(H.base, MLUT_FN_IPC_SET_BASEPIC, G_IPC_SET_BASE, 8u)) return 0xFFFFFFFFu;
+    u32 err = 0u;
+    APPFW_FN(ipc_set_base_t, MLUT_FN_IPC_SET_BASEPIC)(in, &err);
+    return err;
+}
+
+static u32 call_ipc_set_apply_lut(const struct appfw_set_apply_lut_in *in) {
+    if (!runtime_dmm_linked()) return 0u;
+    if (!prologue_ok(H.base, MLUT_FN_IPC_SET_APPLY, G_IPC_SET_APPLY, 8u)) return 0xFFFFFFFFu;
+    u32 err = 0u;
+    APPFW_FN(ipc_set_apply_t, MLUT_FN_IPC_SET_APPLY)(in, &err);
+    return err;
+}
+
 static u32 call_mpr_set_vfx_mlut(const struct appfw_set_vfx_mlut_in *in) {
     if (!runtime_dmm_linked()) return 0u;
     if (!prologue_ok(H.base, MLUT_FN_MPR_SET_VFX, G_MPR_SET_VFX, 6u)) return 0xFFFFFFFFu;
     u32 err = 0u;
     APPFW_FN(mpr_set_vfx_t, MLUT_FN_MPR_SET_VFX)(in, &err);
+    return err;
+}
+
+static u32 call_mpr_video_set_disp_lut(const struct appfw_video_set_disp_lut_in *in) {
+    if (!runtime_dmm_linked()) return 0u;
+    if (!prologue_ok(H.base, MLUT_FN_MPR_SET_DISP, G_MPR_SET_DISP, 8u)) return 0xFFFFFFFFu;
+    u32 err = 0u;
+    APPFW_FN(mpr_set_disp_t, MLUT_FN_MPR_SET_DISP)(in, &err);
     return err;
 }
 
@@ -506,10 +603,22 @@ static void set_ram_prop_volatile(u32 prop_id, u32 val) { host_set_ram_prop(prop
 static u32  read_ram_prop_volatile(u32 prop_id) { return host_get_ram_prop(prop_id); }
 static u32  read_log_shoot_val(void) { return host_log_shoot_val(); }
 static u32  read_embed_lut_val(void) { return host_embed_lut_val(); }
+static u32  read_gamut_val(void) { return host_gamut_val(); }
+static u32  read_pp_val(void) { return host_pp_val(); }
+static u32  read_gen_shoot_mode(void) { return host_gen_shoot_mode(); }
+static u32  read_sub_mode(void) { return host_sub_mode(); }
+static u32  read_disp_x2c(void) { return host_disp_x2c(); }
+static u32  read_cine_mode(void) { return host_cine_mode(); }
+static u32  read_cine_look(void) { return host_cine_look(); }
+static void set_user_lut_exist_volatile(u32 slot, u32 exist, u32 input_sig) { host_set_user_lut_exist(slot, exist, input_sig); }
+static u32  call_seq_next_id(void) { return host_seq_next_id(); }
 static u32  ensure_dmm_ready(u32 *out_handle) { return host_ensure_dmm_ready(out_handle); }
 static u32  call_lut_copy_to_dmm(const struct appfw_lut_buf *buf) { return host_lut_copy_to_dmm(buf); }
 static u32  call_ipc_set_user_lut(const struct appfw_set_user_lut_in *in) { return host_ipc_set_user_lut(in); }
+static u32  call_ipc_set_base_pic(const struct appfw_set_base_pic_in *in) { return host_ipc_set_base_pic(in); }
+static u32  call_ipc_set_apply_lut(const struct appfw_set_apply_lut_in *in) { return host_ipc_set_apply_lut(in); }
 static u32  call_mpr_set_vfx_mlut(const struct appfw_set_vfx_mlut_in *in) { return host_mpr_set_vfx_mlut(in); }
+static u32  call_mpr_video_set_disp_lut(const struct appfw_video_set_disp_lut_in *in) { return host_mpr_video_set_disp_lut(in); }
 static u32  label_make_once(void) { return host_label_init(); }
 static u32  runtime_dmm_linked(void) { return 1u; }
 static int  update_one_slot_label(u32 slot, const char *txt) {
@@ -1466,6 +1575,65 @@ static u32 mlut_pick_free_hw_idx(volatile struct mlut_data *d) {
     return hw_idx;
 }
 
+/* Synchronize CP IPSX Base Picture Setting (PID 0x4157), CP Display LUT (PID 0x4154),
+ * and MPR Video Display LUT (0x200d/0x0163) — 100% volatile IPCs, 0 NVRAM, 0 abort! */
+__attribute__((noinline))
+static u32 mlut_sync_hw_disp_and_base(
+    volatile struct mlut_data *d,
+    u32 select_lut,
+    u32 is_user_lut,
+    u32 apply_lut_val)
+{
+    u32 log_shoot = read_log_shoot_val();
+    if (log_shoot > 3u) log_shoot = 0u; /* HARD CLAMP: 0x352c5dc aborts if w2 > 3! */
+    u32 gamut     = read_gamut_val();
+    u32 input_sig = (gamut == 0u) ? 1u : 0u; /* match live S-Gamut3.Cine (1) vs S-Gamut3 (0) */
+    u32 pp        = read_pp_val();
+    u32 gen_mode  = read_gen_shoot_mode();
+    u32 sm        = read_sysmode();
+    u32 sub_mode  = read_sub_mode();
+    u32 disp_x2c  = read_disp_x2c();
+    u32 cine_mode = read_cine_mode();
+    u32 cine_look = read_cine_look();
+    u32 apply_norm = (apply_lut_val == MLUT_DISP_LUT_ON) ? MLUT_DISP_LUT_ON : MLUT_DISP_LUT_OFF;
+
+    struct appfw_set_base_pic_in bp;
+    zero_bytes(&bp, sizeof(bp));
+    bp.select_lut        = select_lut;
+    bp.is_exist_user_lut = is_user_lut ? 1u : 0u;
+    bp.seq_id            = call_seq_next_id();
+    bp.picture_profile   = pp;
+    bp.log_shooting      = log_shoot;
+    bp.input_signal      = input_sig;
+    bp.gamut             = gamut;
+    bp.gen_shoot_mode    = gen_mode;
+    bp.cine_mode         = cine_mode;
+    bp.cine_look         = cine_look;
+    u32 err_bp = call_ipc_set_base_pic(&bp);
+
+    struct appfw_video_set_disp_lut_in vd;
+    vd.apply_lut      = apply_norm;
+    vd.gen_shoot_mode = gen_mode;
+    vd.sysmode        = sm;
+    vd.sub_mode       = sub_mode;
+    u32 err_vd = call_mpr_video_set_disp_lut(&vd);
+
+    struct appfw_set_apply_lut_in al;
+    al.seq_id          = call_seq_next_id();
+    al.picture_profile = pp;
+    al.apply_lut       = apply_norm;
+    al.disp_x2c        = disp_x2c;
+    al.gen_shoot_mode  = gen_mode;
+    al.cine_mode       = cine_mode;
+    al.cine_look       = cine_look;
+    u32 err_al = call_ipc_set_apply_lut(&al);
+
+    if (err_bp != 0u) d->ipc_err = err_bp;
+    else if (err_al != 0u) d->ipc_err = err_al;
+    else if (err_vd != 0u) d->ipc_err = err_vd;
+    return (err_bp == 0u && err_al == 0u && err_vd == 0u) ? 1u : 0u;
+}
+
 static u32 mlut_push_ipsx_to_hw(
     volatile struct mlut_data *d,
     u32 hw_user_idx,
@@ -1493,10 +1661,13 @@ static u32 mlut_push_ipsx_to_hw(
     }
 
     u32 sel_val = 3u + hw_user_idx;
+    u32 gamut   = read_gamut_val();
+    set_user_lut_exist_volatile(hw_user_idx, 1u, (gamut == 0u) ? 1u : 0u);
     set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, sel_val);
     if (ensure_disp_on) {
-        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, 1u);
+        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, MLUT_DISP_LUT_ON);
     }
+    u32 eff_apply = ensure_disp_on ? MLUT_DISP_LUT_ON : read_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID);
 
     struct appfw_set_user_lut_in ipc_in;
     zero_bytes(&ipc_in, sizeof(ipc_in));
@@ -1528,6 +1699,13 @@ static u32 mlut_push_ipsx_to_hw(
         d->err = MLUT_ERR_IPC;
         d->fail_cnt++;
         mlut_post_toast(d, MLUT_ACCENT_WARN, MLUT_TOAST_WARN_MS, "MLUT * IPC 0x4155 ERR");
+        return 0u;
+    }
+
+    if (!mlut_sync_hw_disp_and_base(d, sel_val, 1u, eff_apply)) {
+        d->err = MLUT_ERR_IPC;
+        d->fail_cnt++;
+        mlut_post_toast(d, MLUT_ACCENT_WARN, MLUT_TOAST_WARN_MS, "MLUT * DISP LUT IPC ERR");
         return 0u;
     }
     return 1u;
@@ -1934,7 +2112,9 @@ u32 mlut_commit(u32 alias) {
         mlut_post_toast(d, MLUT_ACCENT_WARN, MLUT_TOAST_WARN_MS, "MLUT * SHOOT MODE ONLY");
     } else if (choice == MLUT_ROW_OFF) {
         __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
-        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, 0u);
+        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, MLUT_DISP_LUT_OFF);
+        u32 cur_sel = read_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID);
+        (void)mlut_sync_hw_disp_and_base(d, cur_sel, (cur_sel >= 3u) ? 1u : 0u, MLUT_DISP_LUT_OFF);
         struct mlut_ram_pool *pool = get_pool_existing(d);
         if (pool) pool->active_slot = MLUT_SLOT_NONE;
         __atomic_store_n(&d->active_row, MLUT_ROW_OFF, __ATOMIC_RELEASE);
@@ -1947,11 +2127,12 @@ u32 mlut_commit(u32 alias) {
     } else if (choice == MLUT_ROW_S709) {
         __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
         set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, 0u);
-        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, 1u);
+        set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, MLUT_DISP_LUT_ON);
         struct appfw_set_vfx_mlut_in vfx_in;
         zero_bytes(&vfx_in, sizeof(vfx_in));
         vfx_in.select_lut = 0u; /* Sony built-in S-709 */
         (void)call_mpr_set_vfx_mlut(&vfx_in);
+        (void)mlut_sync_hw_disp_and_base(d, 0u, 0u, MLUT_DISP_LUT_ON);
         struct mlut_ram_pool *pool = get_pool_existing(d);
         if (pool) pool->active_slot = MLUT_SLOT_NONE;
         __atomic_store_n(&d->active_row, MLUT_ROW_S709, __ATOMIC_RELEASE);
@@ -2042,7 +2223,7 @@ static u32 mlut_push_ipsx_silent(
     u32 hw_user_idx,
     u8 *ipsx_bin,
     const char *lut_name,
-    u32 disp_lut_target)
+    u32 apply_lut_val)
 {
     u32 dmm_handle = 0u;
     if (!ensure_dmm_ready(&dmm_handle)) return 0u;
@@ -2054,8 +2235,11 @@ static u32 mlut_push_ipsx_silent(
     if (!call_lut_copy_to_dmm(&lbuf)) return 0u;
 
     u32 sel_val = 3u + hw_user_idx;
+    u32 gamut   = read_gamut_val();
+    u32 apply_norm = (apply_lut_val == MLUT_DISP_LUT_ON) ? MLUT_DISP_LUT_ON : MLUT_DISP_LUT_OFF;
+    set_user_lut_exist_volatile(hw_user_idx, 1u, (gamut == 0u) ? 1u : 0u);
     set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, sel_val);
-    set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, disp_lut_target ? 1u : 0u);
+    set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, apply_norm);
 
     struct appfw_set_user_lut_in ipc_in;
     zero_bytes(&ipc_in, sizeof(ipc_in));
@@ -2072,6 +2256,7 @@ static u32 mlut_push_ipsx_silent(
     u32 ipc_err = call_ipc_set_user_lut(&ipc_in);
     d->ipc_err = ipc_err;
     d->ipc_seq_ctr++;
+    if (ipc_err != 0u) return 0u;
 
     struct appfw_set_vfx_mlut_in vfx_in;
     vfx_in.select_lut = sel_val;
@@ -2081,8 +2266,13 @@ static u32 mlut_push_ipsx_silent(
     vfx_in.l3d_size   = MLUT_IPSX_SRAM_SIZE;
     vfx_in.reg_off    = MLUT_IPSX_REG_OFF;
     vfx_in.reg_size   = MLUT_IPSX_REG_SIZE;
-    (void)call_mpr_set_vfx_mlut(&vfx_in);
-    return (ipc_err == 0u) ? 1u : 0u;
+    u32 vfx_err = call_mpr_set_vfx_mlut(&vfx_in);
+    if (vfx_err != 0u) {
+        d->ipc_err = vfx_err;
+        return 0u;
+    }
+
+    return mlut_sync_hw_disp_and_base(d, sel_val, 1u, apply_norm);
 }
 
 __attribute__((noinline, used))
@@ -2103,12 +2293,14 @@ u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
                         builtin_id == MLUT_BUILTIN_ARRIFC ||
                         builtin_id == MLUT_BUILTIN_IRESPEC ||
                         builtin_id == MLUT_BUILTIN_ASTRORED) ? 1u : 0u;
-        if (!valid_id || read_sysmode() != 3u) {
+        u32 log_shoot = read_log_shoot_val();
+        u32 embed_lut = read_embed_lut_val();
+        if (!valid_id || read_sysmode() != 3u || read_gen_shoot_mode() != 1u) {
             d->scope_peer.enter_fail_cnt++;
-        } else if (read_log_shoot_val() == 0u) {
+        } else if (log_shoot == 0u || log_shoot > 3u) {
             d->scope_peer.log_guard_blocks++;
-        } else if (read_embed_lut_val() != 0u) {
-            /* HARD SAFETY GUARD: NEVER engage scope MLUT while Embed LUT File is ON! */
+        } else if (embed_lut != MLUT_EMBED_LUT_OFF) {
+            /* HARD SAFETY GUARD: Ver. 2.01 0=ON, 1=OFF, 2=INVALID -> allow ONLY 1 (OFF)! */
             d->scope_peer.embed_guard_blocks++;
         } else if (!runtime_dmm_linked()) {
             d->scope_peer.enter_fail_cnt++;
@@ -2145,7 +2337,8 @@ u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
                     DMB_ISH();
                     __atomic_store_n(&d->builtin_active_id, want_id, __ATOMIC_RELEASE);
 
-                    if (mlut_push_ipsx_silent(d, hw_idx, buf, BUILTIN_NAMES[builtin_id], 1u)) {
+                    if (mlut_push_ipsx_silent(d, hw_idx, buf, BUILTIN_NAMES[builtin_id], MLUT_DISP_LUT_ON) &&
+                        read_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID) == MLUT_DISP_LUT_ON) {
                         d->scope_peer.override_builtin_id = builtin_id;
                         DMB_ISH();
                         __atomic_store_n(&d->scope_peer.override_active, 1u, __ATOMIC_RELEASE);
@@ -2198,14 +2391,16 @@ u32 mlut_scope_override(u32 cmd, u32 builtin_id) {
                 }
             } else {
                 __atomic_store_n(&d->builtin_active_id, 0u, __ATOMIC_RELEASE);
-                set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, s_sel);
+                u32 restore_sel = (s_mode == MLUT_ROW_S709) ? 0u : s_sel;
+                set_ram_prop_volatile(MLUT_PROP_SEL_LUT_ID, restore_sel);
                 set_ram_prop_volatile(MLUT_PROP_DISP_LUT_ID, s_disp);
-                if (s_mode == MLUT_ROW_S709 || s_sel <= 2u) {
+                if (s_mode == MLUT_ROW_S709 || restore_sel <= 2u) {
                     struct appfw_set_vfx_mlut_in vfx_in;
                     zero_bytes(&vfx_in, sizeof(vfx_in));
-                    vfx_in.select_lut = (s_mode == MLUT_ROW_S709) ? 0u : s_sel;
+                    vfx_in.select_lut = restore_sel;
                     (void)call_mpr_set_vfx_mlut(&vfx_in);
                 }
+                (void)mlut_sync_hw_disp_and_base(d, restore_sel, (restore_sel >= 3u) ? 1u : 0u, s_disp);
                 if (pool) pool->active_slot = MLUT_SLOT_NONE;
             }
 

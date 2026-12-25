@@ -6,7 +6,7 @@
  *      plus out-of-window addresses, leaving CCNR & EVF 0 B touched across all runs.
  *   2. REC-active guard (rec_status != 0) refuses write & emits exact UXMB warn toast
  *      "TEXTURE * STOP REC TO SWITCH" (UX_SRC_TEXTURE = 20u).
- *   3. All 6 ARRI-style rows (K445 Stock, G733 Organic 500T, P180 Soft Pro-Mist,
+ *   3. All 6 ARRI-style rows (Stock (Off), G733 Organic 500T, P180 Soft Pro-Mist,
  *      D210 Deep Contrast shadow-weighted 80%->50%, S16 Fine Grain, Restore Stock Now).
  *   4. Exact scaling math on MBL YKNR, CAMNRS, CalcNrLfnr, YAP monotonic u32 LUT & u16 params.
  *   5. Live PID 0x40f3 refresh trigger count on every commit/restore.
@@ -292,7 +292,8 @@ int main(void) {
     /* 2. Menu callbacks & REC-active guard */
     CHECK(tex_cond() == 1u, "tex_cond visible");
     CHECK(tex_avail() == 0u, "tex_avail enabled in Movie standby");
-    CHECK(tex_get() == 0u, "initial tex_get == 0 (K445 Stock)");
+    CHECK(tex_get() == 0u, "initial tex_get == 0 (Stock (Off))");
+    CHECK(strcmp(TEX_LABELS[1].text, "Off") == 0, "Row 0 label == Off");
     CHECK(tex_set(3u) == 1u && tex_get() == 3u, "tex_set(3) stages raw 3");
     CHECK(tex_set(0u) == 1u && tex_get() == 0u, "tex_set(0) stages raw 0");
     CHECK(tex_set(6u) == 0u, "tex_set(6) out of range rejected");
@@ -354,19 +355,20 @@ int main(void) {
     CHECK(rd_u16_le(sim_ptr(0x018A3A04ULL, 2u)) == 100u, "S16 CAMNRS[0]: 400 * 25% == 100");
     CHECK(rd_u32_le(sim_ptr(0x0189B894ULL + 4u * 10u, 4u)) == 3400u, "S16 YAP LUT[10]: 4000 * 85% == 3400");
 
-    /* 7. Row 0: K445 Stock restores BIT-EXACT stock across all 14 spans */
+    /* 7. Row 0: Stock (Off) restores BIT-EXACT stock across all 14 spans */
     g_sysmode = 3u;
-    CHECK(tex_commit(TEX_ALIASES[0]) == 1u, "Row 0 K445 Stock restore succeeds");
-    CHECK(g_host_data.active_mode == 0u && tex_get() == 0u, "active_mode == 0");
+    CHECK(tex_commit(TEX_ALIASES[0]) == 1u, "Row 0 Stock (Off) restore succeeds");
+    CHECK(g_host_data.active_mode == 0u && g_host_data.last == 0u && tex_get() == 0u, "active_mode == 0");
     CHECK(g_host_data.cp_patched == 0u, "cp_patched == 0");
-    CHECK(all_spans_match_orig(orig_snap), "Row 0 K445 Stock restores 100% bit-exact CP RAM");
-    CHECK(find_toast("TEXTURE * K445 STOCK (CCNR 100%)", UX_PRIO_ACTION, UX_ACCENT_SLATE), "K445 toast exact");
+    CHECK(all_spans_match_orig(orig_snap), "Row 0 Stock (Off) restores 100% bit-exact CP RAM");
+    CHECK(find_toast("TEXTURE \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE), "Off toast exact");
 
-    /* 8. Row 5: Restore Stock Now restores BIT-EXACT stock from active G733 + emits toast */
+    /* 8. Row 5: Restore Stock Now restores BIT-EXACT stock from active G733 + resets highlight to Row 0 + emits toast */
     CHECK(tex_commit(TEX_ALIASES[1]) == 1u && g_host_data.cp_patched == 1u, "re-apply G733 before Row 5 restore");
     CHECK(!all_spans_match_orig(orig_snap), "CP RAM differs from stock while G733 active");
     CHECK(tex_commit(TEX_ALIASES[5]) == 1u, "Row 5 Restore Stock Now succeeds");
-    CHECK(g_host_data.active_mode == 5u && tex_get() == 5u, "Row 5 returns raw 5 for menu consistency");
+    CHECK(g_host_data.active_mode == 0u && g_host_data.last == 0u && tex_get() == 0u,
+          "Row 5 resets active_mode, last, and tex_get() cleanly to Row 0 Stock (Off)");
     CHECK(g_host_data.cp_patched == 0u, "cp_patched == 0 after Row 5 restore");
     CHECK(all_spans_match_orig(orig_snap), "Row 5 restores 100% bit-exact CP RAM");
     CHECK(find_toast("TEXTURE * STOCK RESTORED BIT-EXACT", UX_PRIO_ACTION, UX_ACCENT_TEAL), "Row 5 restore toast exact");
@@ -447,6 +449,14 @@ int main(void) {
           "W26: absent scope_osd peer incurs 0 yield sleeps and 0 DMM leak");
     CHECK(ccnr_and_evf_untouched() && all_spans_match_orig(orig_snap),
           "W26: final CCNR/EVF untouched and CP RAM bit-exact stock");
+
+    /* 14. Cold-start Row 5 Restore Stock Now (snap_valid == 0) cleanly resets highlight to Row 0 Stock (Off) */
+    seed_sim();
+    CHECK(tex_commit(TEX_ALIASES[5]) == 1u && g_host_data.active_mode == 0u &&
+          g_host_data.last == 0u && tex_get() == 0u && g_host_data.cp_patched == 0u,
+          "Cold-start Row 5 Restore Stock Now returns menu highlight cleanly to Row 0 Stock (Off)");
+    CHECK(g_dmm_allocs == g_dmm_frees && ccnr_and_evf_untouched(),
+          "Cold-start Row 5 leaves 0 DMM leaks and CCNR/EVF untouched");
 
     printf("cinema_textures_c2_v1 unit tests: %d/%d PASS! (DMM allocs=%d frees=%d, 40f3=%u, CCNR=0B, EVF=0B)\n",
            g_checks, g_checks, g_dmm_allocs, g_dmm_frees, g_host_data.ipc_40f3_calls);

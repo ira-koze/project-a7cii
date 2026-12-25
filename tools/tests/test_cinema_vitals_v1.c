@@ -274,6 +274,27 @@ static void test_sysfs_and_fusion(void) {
     CHECK(vitals_fuse_temp_dc(394, 42, 38) == 420, "cmos 42C > sysfs 39.4C");
     CHECK(vitals_fuse_temp_dc(VITALS_TEMP_INVALID_DC, 0, 45) == 450, "board 45C fallback");
     CHECK(vitals_fuse_temp_dc(VITALS_TEMP_INVALID_DC, 0, 0) == VITALS_TEMP_INVALID_DC, "all invalid -> INVALID");
+
+    /* Wave 33.2 Round 3B: Ver. 2.01 kernel upm.ko raw temp & voltage normalizers */
+    CHECK(vitals_upm_temp_to_dc(0xFFFFu) == VITALS_TEMP_INVALID_DC, "UPM 0xFFFF sentinel -> INVALID");
+    CHECK(vitals_upm_temp_to_dc(0u)      == VITALS_TEMP_INVALID_DC, "UPM 0 sentinel -> INVALID");
+    CHECK(vitals_upm_temp_to_dc(42u)     == 420, "UPM whole-C 42 -> 420 dC (42.0 C)");
+    CHECK(vitals_upm_temp_to_dc(394u)    == 394, "UPM deci-C 394 -> 394 dC (39.4 C)");
+    CHECK(vitals_upm_temp_to_dc(4180u)   == 418, "UPM centi-C 4180 -> 418 dC (41.8 C)");
+    CHECK(vitals_upm_volt_to_mv(7840u)   == 7840u, "UPM mV 7840 -> 7840 mV");
+    CHECK(vitals_upm_volt_to_mv(784u)    == 7840u, "UPM cV 784 -> 7840 mV");
+    CHECK(vitals_upm_volt_to_mv(78u)     == 7800u, "UPM dV 78 -> 7800 mV");
+    CHECK(vitals_upm_volt_to_mv(0u)      == 0u,    "UPM 0V -> 0 mV");
+    {
+        vitals_sample_t sp_pct;
+        memset(&sp_pct, 0, sizeof(sp_pct));
+        sp_pct.valid = 1u; sp_pct.temp_dc = 410; sp_pct.batt_pct = 82u; sp_pct.batt_est_min = 95u;
+        sp_pct.est_rec_min = 240u; sp_pct.bitrate_mbps = 140u;
+        char pbuf[84];
+        (void)vitals_format_hud_pill(pbuf, sizeof(pbuf), &sp_pct, 0u);
+        CHECK(strstr(pbuf, "41.0C") != NULL && strstr(pbuf, "82% * 95M") != NULL && strstr(pbuf, "SD 240M") != NULL,
+              "W33.2 HUD pill displays live UPM temp, %/min fallback & Fsys SD minutes cleanly");
+    }
 }
 
 static void test_battery_and_sd_math(void) {
@@ -414,6 +435,23 @@ static void test_level_trig_and_geometry(void) {
     smp.batt_est_min = 74u; smp.est_rec_min = 412u; smp.bitrate_mbps = 200u;
     vitals_draw_hud_pill_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, &smp, 0u);
     CHECK(fb[405u * VITALS_OSD_W + 320u] == 0xABCFull, "Porter-Duff UNDER preserves opaque Sony HUD pixel");
+
+    /* Verify EVF 1024x768 safe-zone rendering (0 px overlap on top/bottom 48 px bars) */
+    static u16 evf_fb[1024u * 768u];
+    memset(evf_fb, 0, sizeof(evf_fb));
+    vitals_draw_cine_level_offbmp(evf_fb, 1024u, 768u, 1024u, 1u, 14, -10);
+    vitals_draw_hud_pill_offbmp(evf_fb, 1024u, 768u, 1024u, 1u, &smp, 0u);
+    u32 evf_px = 0u, evf_top = 0u, evf_bot = 0u;
+    for (u32 y = 0u; y < 768u; y++) {
+        for (u32 x = 0u; x < 1024u; x++) {
+            if (evf_fb[y * 1024u + x] != 0u) {
+                evf_px++;
+                if (y < 48u) evf_top++;
+                if (y >= 720u) evf_bot++;
+            }
+        }
+    }
+    CHECK(evf_px > 5000u && evf_top == 0u && evf_bot == 0u, "EVF 1024x768 Full Vitals + Level renders cleanly in safe band");
 }
 
 static void test_worker_dmyl_blackbox_and_menu(void) {

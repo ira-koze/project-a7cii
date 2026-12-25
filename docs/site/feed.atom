@@ -2,16 +2,38 @@
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>https://ira-koze.github.io/project-a7cii/feed.atom</id>
   <title>Project a7C II — Release Feed (Sony ILCE-7CM2 Ver. 2.01)</title>
-  <subtitle>100% Free, MIT Open-Source, Zero-Brick Volatile RAM-Only Cinema Lab &amp; Research Suite for the Sony a7C II.</subtitle>
+  <subtitle>100% Free, GPL-3.0 Open-Source, Zero-Brick Volatile RAM-Only Cinema Lab &amp; Research Suite for the Sony a7C II.</subtitle>
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-24T02:00:00Z</updated>
+  <updated>2026-12-24T20:30:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
-  <rights>MIT License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+  <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v33.2</id>
+    <title>Project a7C II v33.2 (Waves 32.3–33.2): 3-Group 42-Tool Cinema Lab Pro, In-Movie Mode Switch, Real-Silicon libInfraFsys SD &amp; upm.ko Vitals, Auto Subject AI, Ultra HDR, Beat-Fuji Mist/Color Chrome SOOC, Clean Media Organizer &amp; Optional AP-Only Pilot Tier</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v33.2" rel="alternate" type="text/html"/>
+    <updated>2026-12-24T20:30:00Z</updated>
+    <published>2026-12-24T20:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-33"/>
+    <summary type="text">Major GPL-3.0 release (325 SHA-256 pins, 42 Cinema Lab tools across 3 overflow-proof groups G01=16/G02=18/G03=8, 73-step MAX Opt-In / 68-step Flagship hardened Layer-1 QEMU smoke PASS, 47/47 zero-unrelocated-PIC-pointer Section 1B gate, 0 NAND writes in default tier): ships true in-movie seamless Open Gate/FF60p switching, 4K 3:2 OG 2CORE fix, universal Cinema playback ABI, custom RAM-only electronic shutter sounds, Smart Progressive Swipe Clean UI with Stage-1/2 DISP hiding and Default-ON overlays, Bad-Pixel DDX, Auto Subject AI live PRM 0x68C/0x7C4 switcher, Focus-Hold Pro, ISO 21496-1 Ultra HDR, IBIS Stability Assist, 43-icon Menu UX, opt-in 3rd-party Lens/Burst &amp; Camera Arcade with upstream onKeyEvent key-swallow guard, real-silicon libInfraFsys.so strict removable-SD-only writes across 6 modules, real upm.ko Cinema Vitals sensors, Tally master REC &amp; Bokeh 1-based PRM fixes, Pre-Capture 5-row unlock, Beat-Fuji Optical Black/White Mist HDF + Color Chrome SOOC + 8-preset SOOC Recipe Studio, Clean Photos/Videos SD Organizer, Ver. 2.01 BT HFP/A2DP binary audit, optional strictly AP-only pilot-ap/ tier, and Wave 34 Continuous 24p RAW Video silicon blueprint.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v32.2</id>
+    <title>Project a7C II v32.2 (Waves 32.1–32.2): Smart Proxy Auto-Gate, Dual ExcMgr Wake-Resume Guard, Movie Mode Scopes &amp; Display LUT IPCs, 120p/240p/FF 60p 3:2 OG REC Fixes &amp; Focus/Textures UX</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v32.2" rel="alternate" type="text/html"/>
+    <updated>2026-12-24T10:00:00Z</updated>
+    <published>2026-12-24T10:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-32"/>
+    <summary type="text">Wave 32.1–32.2 real-silicon update (44 modular toggles, 295 SHA-256 pins across 82 builders, 60-step Flagship / 26-step Film &amp; Stills, 0 NAND writes, 0 live-menu leaks): adds default-ON Smart Proxy Auto-Gate + dual ExcMgr::run_exclusion INT_MIN resume crash guards (0x02470F4C + twin 0x02470E4C) eliminating Suspend-to-RAM WARMBOOT; hardens all 3 Wake-Heal engines (DMYL DMM yield, 5.0 s / 3.0 s early-resume CP retry, Flagship I-Cache fallback fix, backward clock detection, 65 union spans across 16 Lab CP modules); fixes Movie Mode Scopes &amp; Monitor LUT (Display LUT sid=0x7e7 polarity, volatile PID 0x4157/0x4154/video_set_disp_lut IPCs, inverted EmbedLUT &amp; PictureProfile getters, same-tick Tier A to Tier B Direct NEON fallback, 650 nm HUD crimson tint, ETTR toast/redraw wake, 1.5 s suspend settle); fixes real-silicon REC-START bugs in --lab-scope120p (libmpr fr=8/9), --lab-sq240p (CP S&amp;Q +0xe8, Imola2 VCD 0x3006 2CORE stripe height, all 41 XAVC S/S-I/HS descriptors), and FF 4K 60p 3:2 OG (HEVC PF+0xc8/0xcc parity + live SET REC FPS TO 60P hint toast); refines Focus Rack (Off Standby default, single-tap 1:1 exit) and Cinema Textures (Stock Off default + Row 5 cursor return) with a confirmed zero-interference Playback audit.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v32.0</id>

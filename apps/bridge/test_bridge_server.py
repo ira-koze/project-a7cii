@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "32.0")
+        self.assertEqual(body_health["suite_version"], "33.2")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "32.0")
+        self.assertEqual(data["suite_version"], "33.2")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -181,7 +181,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(modes["app_version"], M.APP_VERSION)
         self.assertEqual(modes["target_model"], "ILCE-7CM2")
         self.assertEqual(len(modes["modes"]), 9)
-        self.assertEqual(len(modes["modules"]), 43)
+        self.assertEqual(len(modes["modules"]), 52)
         self.assertTrue(any(m["key"] == "motion_lab" and m["cli_flag"] == "--no-motion-lab" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "raw_stack" and m["cli_flag"] == "--no-raw-stack" for m in modes["modules"]))
         self.assertTrue(any(m["key"] == "ghost_overlay" and m["cli_flag"] == "--no-ghost-overlay" for m in modes["modules"]))
@@ -237,7 +237,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(body["valid"])
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 59)
+        self.assertEqual(body["total_steps"], 68)
         self.assertEqual(body["cli_args"], ["--mode", "multi", "--lab-ff60p-2f", "--go"])
 
         # Flagship NTSC with --no-wake-heal: 1 fewer step
@@ -280,21 +280,21 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         st_af, b_af = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_allfps": True, "action": "go"})
         self.assertEqual(st_af, 200)
         self.assertTrue(b_af["wake_heal_active"])
-        self.assertEqual(b_af["total_steps"], 53)
+        self.assertEqual(b_af["total_steps"], 62)
         self.assertIn("--lab-allfps", b_af["cli_args"])
-        self.assertTrue(any("Proxy Recording = Off" in w for w in b_af["warnings"]))
+        self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in b_af["warnings"]))
 
         # Wave 27/28/30 Silicon Lab modes with default-ON Lab Wake-Heal & scope120p
         st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
         self.assertEqual(st_og30, 200)
-        self.assertEqual(b_og30["total_steps"], 52)
+        self.assertEqual(b_og30["total_steps"], 61)
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 
         st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})
         self.assertEqual(st_sc30, 200)
-        self.assertEqual(b_sc30["total_steps"], 52)
+        self.assertEqual(b_sc30["total_steps"], 61)
         self.assertIn("--lab-scope30p-12b", b_sc30["cli_args"])
-        self.assertTrue(any("Proxy Recording = Off" in w for w in b_sc30["warnings"]))
+        self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in b_sc30["warnings"]))
 
         for lab_body in (
             {"mode": "menus-only", "lab_og1080_120p": True, "action": "go"},
@@ -304,7 +304,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         ):
             st_lab, b_lab = self._req("POST", "/api/plan", body=lab_body)
             self.assertEqual(st_lab, 200, msg=str(lab_body))
-            self.assertTrue(any("Proxy Recording = Off" in w for w in b_lab["warnings"]), msg=str(lab_body))
+            self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in b_lab["warnings"]), msg=str(lab_body))
 
         st, body_dis = self._req(
             "POST",

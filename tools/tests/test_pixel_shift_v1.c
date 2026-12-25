@@ -79,6 +79,7 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 }
 static u32 g_sysmode      = 2u; /* Stills */
 static u32 g_rec_stat     = 0u;
+static int g_cave_active  = 1;  /* 0x02e90554 -> 0x01655bc0 RX cave active */
 static u32 g_native_avail = 0u;
 static u32 g_native_sets  = 0u;
 static u32 g_native_comms = 0u;
@@ -136,6 +137,7 @@ static void init_mock_structures(void) {
 
 u32  host_read_sysmode(void)       { return g_sysmode; }
 u32  host_read_rec_status(void)    { return g_rec_stat; }
+int  host_verify_enqueue_cave_active(void) { return g_cave_active; }
 u64  host_get_map_addr(u32 idx)    { return (u64)(uintptr_t)&g_maps[idx]; }
 u64  host_get_tree_addr(u32 idx)   { return (u64)(uintptr_t)&g_trees[idx]; }
 u32  host_call_native_avail(u32 *rb, u32 *cv) {
@@ -161,19 +163,37 @@ void host_post_toast(const char *msg, u32 accent, u32 dur_ms) {
     g_last_toast[sizeof(g_last_toast) - 1u] = '\0';
 }
 
+/* Exact simulation of backup.ko:Backup_nread_multi (0x002688: cbz len[i], end_of_list)
+ * invoked by read_backup_multi_save (0x02e8cb70) & read_backup_multi_mr (0x02e8cd7c) on Suspend-to-RAM resume! */
+static u32 sim_backup_nread_multi(const struct mock_map_hdr *hdr) {
+    u32 read_cnt = 0u;
+    u64 n = hdr->head;
+    while (n != 0UL) {
+        const struct mock_map_node *nd = (const struct mock_map_node *)(uintptr_t)n;
+        if (nd->bkid == 0u || nd->len == 0u) break; /* backup.ko 0x002684 / 0x00268c early terminator! */
+        read_cnt++;
+        n = nd->next;
+    }
+    return read_cnt;
+}
+
 int main(void) {
-    /* 1. Happy path: ps_cond() neutralizes 10/10 map entries + 20/20 RB-tree entries, bystanders untouched! */
+    /* 1. Happy path: ps_cond() verifies 0x02e90554 cave + keeps 10/10 map entries INTACT (len==1!)
+     *    + neutralizes 20/20 RB-tree entries (valid=0, active=0), bystanders untouched! */
     memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
     init_mock_structures();
+    g_cave_active = 1;
     assert(ps_cond() == 1u);
     assert(g_ps_host_data.neuter_ok == 1u && g_ps_host_data.neuter_err == PS_ERR_OK);
     assert(g_ps_host_data.map_zeroed == 10u && g_ps_host_data.tree_zeroed == 20u);
 
+    /* Wave 32.3 Suspend-to-RAM Regression Guard:
+     * EVERY node in BOTH Backup hash maps MUST preserve stock len == 1 so Backup_nread_multi reads 8/8! */
     for (u32 m = 0u; m < 2u; m++) {
         for (u32 i = 0u; i < 8u; i++) {
-            u16 want = is_ps_sid((u32)g_map_nodes[m][i].sid) ? 0u : 1u;
-            assert(g_map_nodes[m][i].len == want);
+            assert(g_map_nodes[m][i].len == 1u);
         }
+        assert(sim_backup_nread_multi(&g_maps[m]) == 8u);
     }
     for (u32 t = 0u; t < 4u; t++) {
         for (u32 i = 0u; i < 7u; i++) {
@@ -181,6 +201,19 @@ int main(void) {
             assert(g_rb_nodes[t][i].valid == want && g_rb_nodes[t][i].active == want);
         }
     }
+
+    /* 1b. Fail-closed proof on missing/unpatched 0x02e90554 RX cave! */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    g_cave_active = 0;
+    assert(ps_avail() == 1u);
+    assert(g_ps_host_data.neuter_ok == 0u && g_ps_host_data.neuter_err == PS_ERR_PROLOGUE);
+    ps_set(1u);
+    assert(g_native_sets == 0u && g_ps_host_data.refused == 1u);
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == 0u && g_ps_host_data.refused == 2u);
+    /* Re-arm cave -> recovers cleanly */
+    g_cave_active = 1;
+    assert(ps_cond() == 1u && g_ps_host_data.neuter_ok == 1u && g_ps_host_data.neuter_err == PS_ERR_OK);
 
     /* 2. Availability: enabled in Stills (sm=2, rec=0), greyed out in Movie (sm=3), Playback (sm=4), or REC! */
     g_sysmode = 2u; g_rec_stat = 0u; g_native_avail = 0u;
@@ -220,7 +253,20 @@ int main(void) {
     assert(g_native_sets == sets_before + 1u);
     assert(ps_commit(PS_ALIAS_OFF) == 1u && g_native_comms == comms_before + 1u);
 
+    /* 4b. Fail-closed proof: if any PS hash-map node had len != 1 -> PS_ERR_MAP_BADLEN! */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    g_map_nodes[0][1].len = 0u;
+    assert(ps_avail() == 1u && g_ps_host_data.neuter_ok == 0u && g_ps_host_data.neuter_err == PS_ERR_MAP_BADLEN);
+    assert(sim_backup_nread_multi(&g_maps[0]) < 8u); /* confirms why len==0 would have broken Suspend-to-RAM! */
+    g_map_nodes[0][1].len = 1u;
+    assert(ps_avail() == 0u && g_ps_host_data.neuter_ok == 1u);
+
     /* 5. Recovery after missing entry restored (fail-closed lock was released for retry!) */
+    memset(&g_ps_host_data, 0, sizeof(g_ps_host_data));
+    init_mock_structures();
+    g_map_nodes[1][5].sid = 0x9999u;
+    assert(ps_avail() == 1u && g_ps_host_data.neuter_ok == 0u);
     g_map_nodes[1][5].sid = 0x08a8u;
     assert(ps_avail() == 0u && g_ps_host_data.neuter_ok == 1u && g_ps_host_data.map_zeroed == 10u && g_ps_host_data.tree_zeroed == 20u);
 

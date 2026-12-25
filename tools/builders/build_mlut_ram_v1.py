@@ -394,7 +394,7 @@ def make_pool_header():
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_FN_DRAW_STATE_B, 28))
 
     # 1 leaf title/help + 19 native rows (Off, S-709, RAM #1..#16, Import SD *.cube)
-    row_texts = ["Off (Stock)", "S-709"] + [f"RAM #{i}" for i in range(1, 17)] + ["Import SD *.cube"]
+    row_texts = ["Off", "S-709"] + [f"RAM #{i}" for i in range(1, 17)] + ["Import SD *.cube"]
     assert len(row_texts) == NROWS
 
     labels = [

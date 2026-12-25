@@ -6,13 +6,14 @@
  *
  * Menu Placement:
  *   MENU > Cinema Lab > Focus Rack A-B (dead donor leaf 0x05a7f400, didx=0x25e, grp=597, sid=0x6d1,
- *   11 native iconless rows 2509..2519 @ 0x05a35fe8 — 0 grp=417 donor rows, 0 0x7602f70 rebinds!)
+ *   15 native iconless rows 2509..2523 @ 0x05a35fe8 — Row 0 neutral "Off" + 14 actions!)
  * Custom Key Placement:
  *   MENU > Setup > Operation Customize > Custom Key/Dial Set. > Focus > AF/MF > Focus Rack A-B
  *   (slot[18] @ 0x03e6f65c, cnt @ 0x03e6e338 18->19; unique en9=0 pair (0x02160098, 0x02160099), mid=365)
  *   Intercepted cleanly via single BL hook @ 0x01e79e7c -> exclusive RX cave 0x01656750..0x01656800 (0 ADRP!).
  *
  * 1-Press Custom Key Ergonomics (Shooting LiveView & Focus Magnifier screens):
+ *   - Press while in 1:1   : INSTANT 1-TAP EXIT from 1:1 Focus Magnifier (no hold, never sets A/B!)
  *   - Press while Racking  : INSTANT STOP / CANCEL (PID 0x4069 Stop + PID 0x4175 Stop) + Toast
  *   - Short Tap (< 600 ms) : Set Point A -> Set Point B -> Rack A<->B (auto alternates!)
  *   - Med Hold (0.6..1.8s) : Toggle 1:1 Focus Magnifier Punch-In (4.0x FF / 2.7x S35, Standby only!)
@@ -134,7 +135,7 @@ struct focus_hdr {
     u32 e_cond;           /* +0x28 */
     u32 e_ck_hook;        /* +0x2c: called by RX cave 0x01656750 */
     u32 e_worker;         /* +0x30: offset of focus_worker_main from &H */
-    u32 nrows;            /* +0x34: 11 */
+    u32 nrows;            /* +0x34: 15 (Row 0 neutral Off + 14 actions) */
     u32 pad[2];           /* +0x38: FOCUS_HUD_CAP_MAGIC ('2DUH'), +0x3c: 0 */
 };
 
@@ -233,7 +234,7 @@ struct focus_data {
     struct fr_ck_state ck;
     u64 synth_ms;
     u64 libobj_base;
-    u64 rec[2u * FOCUS_NLABELS];
+    u64 rec_reserved[30];   /* Preserves fixed +0x260 lim_active & +0x0300 hyp peer ABI across row growth */
     u32 job_kind;           /* FR_JOB_NONE=0, FR_JOB_RACK=1, FR_JOB_HYPERFOCAL=2 */
     u32 ipc_4023_calls;
     /* Wave 25: Universal Software AF Focus Range Limiter state (+0x260..+0x283, 36 B) */
@@ -248,6 +249,7 @@ struct focus_data {
     u32 lim_dist_hi_mm;     /* +0x280: far limit physical distance (mm) */
     u8  pad_to_hyp[W24_HYPF_PEER_OFF - 0x284u];
     struct w24_hyp_peer hyp; /* Fixed +0x0300: Wave 24 Hyperfocal + Wave 25 AF Limiter peer ABI! */
+    u64 rec[2u * FOCUS_NLABELS]; /* Internal MakeText records (+0x0340; safely decoupled from peer ABI) */
 };
 
 _Static_assert(__builtin_offsetof(struct focus_data, staged)          == 0x00u, "dw[0]");
@@ -962,7 +964,7 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         return;
     }
     if (live_mag != 0u) {
-        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "1:1 ON \xC2\xB7 HALF-SHUTTER/C2 EXIT");
+        focus_set_hud(d, 1u, FR_ACCENT_TEAL, FR_HUD_NO_PROG, "1:1 ON \xC2\xB7 HALF-SHUTTER EXIT");
         return;
     }
     if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
@@ -1915,8 +1917,8 @@ static void execute_toggle_punch_in_now(volatile struct focus_data *d) {
         d->ok_cnt++;
         focus_refresh_hud(d);
         u32 apsc = read_apsc_direct();
-        focus_emit_toast(d, (apsc != 0u) ? "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER/C2 EXIT"
-                                         : "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER/C2 EXIT",
+        focus_emit_toast(d, (apsc != 0u) ? "1:1 ON 2.7X \xC2\xB7 HALF-SHUTTER EXIT"
+                                         : "1:1 ON 4.0X \xC2\xB7 HALF-SHUTTER EXIT",
                          FR_ACCENT_TEAL, FR_TOAST_STD_MS);
     }
 }
@@ -2150,7 +2152,57 @@ static void action_unlock_hyperfocal(void) {
     focus_post_toast(d, "HYPERFOCAL \xC2\xB7 UNLOCKED", UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
 }
 
-/* Wave 25: Row 13 (alias 2522) — Universal Software AF Focus Range Limiter [pos_A .. pos_B] */
+/* Row 0 (alias 2509): Neutral default "Off" — cleanly cancels any active rack pull,
+   pending deferred action, 1:1 Punch-In, AF Limiter, Hyperfocal lock, and armed LV HUD! */
+static void action_off_standby(void) {
+    volatile struct focus_data *d = DATA();
+    ensure_defaults(d);
+
+    /* 1. Cancel any pending deferred action & active rack/hyperfocal motor job */
+    u32 prev_def = __atomic_exchange_n(&d->deferred_action, FR_DEF_NONE, __ATOMIC_ACQ_REL);
+    u32 rack_on  = __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE);
+    u32 job_on   = __atomic_exchange_n(&d->job_kind, FR_JOB_NONE, __ATOMIC_ACQ_REL);
+    if (rack_on || job_on != FR_JOB_NONE || prev_def != FR_DEF_NONE) {
+        __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+        if (rack_on || job_on != FR_JOB_NONE) {
+            emergency_motor_stop(1u);
+        }
+    }
+
+    /* 2. Disarm AF Limiter silently (clears lim_active + w24_hyp_peer.lim_active) */
+    if (__atomic_load_n(&d->lim_active, __ATOMIC_ACQUIRE) != 0u) {
+        focus_disarm_limiter(d, 0u);
+    }
+
+    /* 3. Unlock Hyperfocal silently if locked (restore original focus mode via volatile PID 0x4023) */
+    if (d->hyp.locked != 0u) {
+        u32 restore_fm = d->hyp.orig_focus_mode;
+        if (restore_fm != 6u && restore_fm <= 6u && restore_fm != 3u && restore_fm != 5u) {
+            (void)hw_ipc_4023_focus_mode(restore_fm);
+        }
+        (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_OK, 0, 0, 0);
+    }
+
+    /* 4. Exit 1:1 Punch-In cleanly if active (strictly honoring Spec Sec 2B Movie REC gate!) */
+    if (read_mag_mode_direct() != 0u) {
+        u32 sm  = read_sysmode_direct();
+        u32 rec = read_rec_status_direct();
+        if (!(sm == 3u && rec != 0u)) {
+            (void)hw_ipc_3019_mag(0u, 2u);
+        }
+    }
+    d->punch_active = 0u;
+
+    /* 5. Disarm LiveView armed HUD state and post calm standby toast */
+    d->lv_armed = 0u;
+    d->err      = FR_ERR_OK;
+    d->ok_cnt++;
+    focus_refresh_hud(d);
+    focus_post_toast(d, "FOCUS RACK \xC2\xB7 OFF",
+                     UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
+}
+
+/* Wave 25: Row 14 (alias 2523) — Universal Software AF Focus Range Limiter [pos_A .. pos_B] */
 static void action_toggle_af_limiter(void) {
     volatile struct focus_data *d = DATA();
     ensure_defaults(d);
@@ -2240,6 +2292,18 @@ void focus_hook_ck_event(void *ev_ptr) {
 
     if (ev == FOCUS_EV_ON) {
         d->ck_press_cnt++;
+        if (read_mag_mode_direct() != 0u) {
+            /* Instant 1-tap exit from 1:1 Punch-In on press: no 0.6s hold needed, never sets A/B,
+               and resets ck_local press state so subsequent FOCUS_EV_OFF release cannot double-fire! */
+            if (__atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE) != 0u) {
+                action_stop_rack(FR_ERR_USER_CANCEL, 0u);
+            }
+            ck_local.pressed         = 0u;
+            ck_local.consumed_cancel = 0u;
+            d->ck                    = ck_local;
+            execute_toggle_punch_in_now(d);
+            return;
+        }
         u32 active = __atomic_load_n(&d->rack_active, __ATOMIC_ACQUIRE) ||
                      (__atomic_load_n(&d->deferred_action, __ATOMIC_ACQUIRE) != FR_DEF_NONE);
         act = fr_ck_on_press(&ck_local, now_ms, active);
@@ -2266,7 +2330,7 @@ void focus_hook_ck_event(void *ev_ptr) {
 }
 
 /* =========================================================================
- * 5 Native Sony Menu Entrypoints (leaf 0x05a7f400 & native rows 2509..2519)
+ * 5 Native Sony Menu Entrypoints (leaf 0x05a7f400 & native rows 2509..2523)
  * ========================================================================= */
 
 /* Pinned at pb_block + 0x40 (.text.1avail) for RX cave & xpan_stills toast discovery! */
@@ -2284,7 +2348,7 @@ u32 focus_cond(void) {
 }
 
 /* 100% LOCK-FREE RAM-only getter (0 syscalls, 0 bl/blr, 0 IPC on menu paint!)
-   Speaks exact Sony raw_val (row+0x60 = 0..10): returns staged if set, else last committed row. */
+   Speaks exact Sony raw_val (row+0x60 = 0..14): returns staged if set, else last committed row (default 0 = Off (Standby)). */
 u32 focus_get(void) {
     volatile struct focus_data *d = DATA();
     d->gets++;
@@ -2330,20 +2394,21 @@ u32 focus_commit(u32 alias) {
 
     d->last = (u32)idx;
     switch ((u32)idx) {
-        case 0u:  action_set_point(1u, 1); break;              /* Set Point A */
-        case 1u:  action_set_point(2u, 1); break;              /* Set Point B */
-        case 2u:  action_start_or_toggle_rack(1); break;       /* Rack A <-> B (auto-defers if Menu open!) */
-        case 3u:  action_toggle_punch_in(1); break;            /* 1:1 Punch-In (auto-defers if Menu open!) */
-        case 4u:  action_set_speed(FR_SPEED_FAST); break;      /* Speed Fast 1.0s */
-        case 5u:  action_set_speed(FR_SPEED_MED); break;       /* Speed Med 2.5s */
-        case 6u:  action_set_speed(FR_SPEED_SLOW); break;      /* Speed Slow 5.0s */
-        case 7u:  action_set_speed(FR_SPEED_ULTRA); break;     /* Speed Ultra 8s */
-        case 8u:  action_set_speed(FR_SPEED_SNAP); break;      /* Speed Snap AF */
-        case 9u:  action_stop_rack(FR_ERR_USER_CANCEL, 1u); break; /* Stop Rack / Cancel Armed */
-        case 10u: action_clear_ab(); break;                    /* Clear A & B */
-        case 11u: action_snap_hyperfocal(1); break;            /* Wave 24: 1-Click Hyperfocal Servo Lock */
-        case 12u: action_unlock_hyperfocal(); break;           /* Wave 24: Unlock Hyperfocal & restore AF/MF */
-        case 13u: action_toggle_af_limiter(); break;           /* Wave 25: Universal Software AF Focus Range Limiter */
+        case 0u:  action_off_standby(); break;                 /* Off — neutral default */
+        case 1u:  action_set_point(1u, 1); break;              /* 1. Set Point A */
+        case 2u:  action_set_point(2u, 1); break;              /* 2. Set Point B */
+        case 3u:  action_start_or_toggle_rack(1); break;       /* 3. Pull A<->B (auto-defers if Menu open!) */
+        case 4u:  action_toggle_punch_in(1); break;            /* 1:1 Focus Check (auto-defers if Menu open!) */
+        case 5u:  action_set_speed(FR_SPEED_FAST); break;      /* Speed: 1.0s */
+        case 6u:  action_set_speed(FR_SPEED_MED); break;       /* Speed: 2.5s */
+        case 7u:  action_set_speed(FR_SPEED_SLOW); break;      /* Speed: 5.0s */
+        case 8u:  action_set_speed(FR_SPEED_ULTRA); break;     /* Speed: 8.0s */
+        case 9u:  action_set_speed(FR_SPEED_SNAP); break;      /* Speed: Snap AF */
+        case 10u: action_stop_rack(FR_ERR_USER_CANCEL, 1u); break; /* Stop Pull / Cancel Armed */
+        case 11u: action_clear_ab(); break;                    /* Clear A & B */
+        case 12u: action_snap_hyperfocal(1); break;            /* Wave 24: 1-Click Hyperfocal Servo Lock */
+        case 13u: action_unlock_hyperfocal(); break;           /* Wave 24: Unlock Hyperfocal & restore AF/MF */
+        case 14u: action_toggle_af_limiter(); break;           /* Wave 25: Universal Software AF Focus Range Limiter */
         default: return 0u;
     }
     return 1u;

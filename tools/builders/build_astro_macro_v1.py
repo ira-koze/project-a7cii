@@ -70,7 +70,7 @@ ROWS_BASE   = 0x05AB2F28
 ALIASES     = list(range(362, 370))  # 8 exclusive rows 362..369
 ROW_VAS     = {362 + i: ROWS_BASE + i * ROW_BYTES for i in range(8)}
 ROW_LABELS  = [
-    "Off / Abort Run",
+    "Off",
     "Bulb 60s x 25",
     "Bulb 120s x 25",
     "Bulb 300s x 10",

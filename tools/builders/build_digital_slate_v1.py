@@ -93,6 +93,7 @@ ROWS_BASE  = 0x05A55990
 ALIASES    = list(range(603, 611))  # 8 native rows 603..610
 ROW_VAS    = {603 + i: ROWS_BASE + i * ROW_BYTES for i in range(8)}
 ROW_LABELS = [
+    "Off",
     "Show Slate Card",
     "Auto-Log On/Off",
     "Next Take",
@@ -100,7 +101,6 @@ ROW_LABELS = [
     "Next Roll",
     "Dump JSON Now",
     "SD Speed Bench",
-    "PwrOff Curtain",
 ]
 
 # Verified Ver. 2.01 appFw.so & libObj.so VAs
@@ -109,6 +109,14 @@ APPFW_SCRMGR_PTR       = 0x075B1BB0
 APPFW_SCRMGR_GETID     = 0x01E4BA34
 APPFW_SCRMGR_TOPID     = 0x01E4BD4C
 APPFW_BEEP_SYNC_FN     = 0x034C7D98  # Hardware speaker sync beep (BEEP_ID_RECSTART=5, 0 NVRAM!)
+APPFW_CPW_INST         = 0x017937FC  # Verified Ver. 2.01 osd_transfer_sender::getInstance()
+APPFW_CPW_HIDE         = 0x01793BB4  # Verified Ver. 2.01 osd_transfer_sender::hideCpWidget(mgr, 1/0)
+APPFW_FSYS_GETDRV      = 0x0165D660  # Verified Ver. 2.01 libInfraFsys.so Fsys_GetDriveLetter
+APPFW_FSYS_MKDIR       = 0x0165E080  # Verified Ver. 2.01 libInfraFsys.so Fsys_Mkdir
+APPFW_FSYS_OPEN        = 0x0165E3F0  # Verified Ver. 2.01 libInfraFsys.so Fsys_Open
+APPFW_FSYS_WRITE       = 0x0165DB20  # Verified Ver. 2.01 libInfraFsys.so Fsys_Write
+APPFW_FSYS_CLOSE       = 0x0165FA20  # Verified Ver. 2.01 libInfraFsys.so Fsys_Close
+APPFW_FSYS_REMOVE      = 0x0165DA00  # Verified Ver. 2.01 libInfraFsys.so Fsys_Remove
 APPFW_GETTER_REC_STAT  = 0x0285C1E0
 APPFW_REC_STATUS_OFF   = 0x07E54C38
 APPFW_GETTER_SMPTE_TC  = 0x0288E5F8
@@ -119,8 +127,8 @@ APPFW_GETTER_CLIP_NAME = 0x02895D98
 APPFW_CLIP_NAME_OFF    = 0x07F02768
 APPFW_GETTER_SHUT      = 0x028636AC
 APPFW_SHUT_OFF         = 0x07E685F0
-APPFW_GETTER_ISO       = 0x02877E68
-APPFW_ISO_OFF          = 0x07E800E0
+APPFW_GETTER_ISO       = 0x02868ECC  # Verified Ver. 2.01 PRM_setting_iso_sensitivity (0x063B)
+APPFW_ISO_OFF          = 0x07E6FE08
 APPFW_GETTER_FOCAL     = 0x028805A8
 APPFW_FOCAL_OFF        = 0x07EAF728
 APPFW_GETTER_APERT     = 0x0286432C
@@ -145,11 +153,6 @@ APPFW_GETTER_PITCH         = 0x0287A598
 APPFW_PITCH_OFF            = 0x07E82758
 APPFW_GETTER_ROLL          = 0x0287A570
 APPFW_ROLL_OFF             = 0x07E82720
-APPFW_GETTER_SILENT_PWROFF = 0x0286815C
-APPFW_SILENT_PWROFF_OFF    = 0x07E6F1C0
-APPFW_GETTER_SHUT_PWROFF   = 0x0286D248
-APPFW_SHUT_PWROFF_OFF      = 0x07E739A8
-APPFW_PID_4146             = 0x034CF888  # Shutter When Power OFF volatile IPC (wire=1 ON, 0 NVRAM!)
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -240,7 +243,9 @@ assert hashlib.sha256(libobj.buf).hexdigest() == "c0897d72a40bf0a161fa7f89e9a34e
 
 def run(cmd, cwd=None):
     print("+", " ".join(str(x) for x in cmd))
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     if r.returncode != 0:
         print("STDOUT:", r.stdout)
         print("STDERR:", r.stderr)
@@ -271,10 +276,19 @@ def build_pool_header(pool_h: Path):
                            0xAA0103F4, 0x52800000, 0x52801361, 0x9406ED5C), (
         f"Unexpected BEEP_SYNC prologue @ 0x{APPFW_BEEP_SYNC_FN:x}: {[hex(w) for w in g_beep_sync]}"
     )
-    g_pid_4146 = struct.unpack("<8I", appfw.at(APPFW_PID_4146, 32))
-    assert g_pid_4146[0] == 0xA9BE7BFD and g_pid_4146[5] == 0x52800140 and g_pid_4146[6] == 0x52802161, (
-        f"Unexpected PID 0x4146 prologue @ 0x{APPFW_PID_4146:x}: {[hex(w) for w in g_pid_4146]}"
-    )
+    g_cpw_inst = struct.unpack("<4I", appfw.at(APPFW_CPW_INST, 16))
+    g_cpw_hide = struct.unpack("<4I", appfw.at(APPFW_CPW_HIDE, 16))
+    assert g_cpw_inst == (0xA9BD7BFD, 0x910003FD, 0xA90153F3, 0xB0023E93), f"Bad CPW_INST: {[hex(w) for w in g_cpw_inst]}"
+    assert g_cpw_hide == (0xA9BE7BFD, 0x910003FD, 0xF9000BF3, 0xAA0003F3), f"Bad CPW_HIDE: {[hex(w) for w in g_cpw_hide]}"
+    g_fsys_getdrv = struct.unpack("<4I", appfw.at(APPFW_FSYS_GETDRV, 16))
+    g_fsys_mkdir  = struct.unpack("<4I", appfw.at(APPFW_FSYS_MKDIR, 16))
+    g_fsys_open   = struct.unpack("<4I", appfw.at(APPFW_FSYS_OPEN, 16))
+    g_fsys_write  = struct.unpack("<4I", appfw.at(APPFW_FSYS_WRITE, 16))
+    g_fsys_close  = struct.unpack("<4I", appfw.at(APPFW_FSYS_CLOSE, 16))
+    g_fsys_remove = struct.unpack("<4I", appfw.at(APPFW_FSYS_REMOVE, 16))
+    for _fnm, _fw in (("FSYS_GETDRV", g_fsys_getdrv), ("FSYS_MKDIR", g_fsys_mkdir), ("FSYS_OPEN", g_fsys_open),
+                      ("FSYS_WRITE", g_fsys_write), ("FSYS_CLOSE", g_fsys_close), ("FSYS_REMOVE", g_fsys_remove)):
+        assert _fw[3] == 0xD61F0220, f"PLT {_fnm} word[3] != BR x17: 0x{_fw[3]:08x}" 
 
     getters = {
         "G_REC_STAT":      APPFW_GETTER_REC_STAT,
@@ -295,8 +309,6 @@ def build_pool_header(pool_h: Path):
         "G_HOURS_M":       APPFW_GETTER_HOURS_M,
         "G_PITCH":         APPFW_GETTER_PITCH,
         "G_ROLL":          APPFW_GETTER_ROLL,
-        "G_SILENT_PWROFF": APPFW_GETTER_SILENT_PWROFF,
-        "G_SHUT_PWROFF":   APPFW_GETTER_SHUT_PWROFF,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
@@ -334,6 +346,14 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SCRMGR_GETID     0x{APPFW_SCRMGR_GETID:x}UL",
         f"#define APPFW_SCRMGR_TOPID     0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_BEEP_SYNC_FN     0x{APPFW_BEEP_SYNC_FN:x}UL",
+        f"#define APPFW_CPW_INST         0x{APPFW_CPW_INST:x}UL",
+        f"#define APPFW_CPW_HIDE         0x{APPFW_CPW_HIDE:x}UL",
+        f"#define APPFW_FSYS_GETDRV      0x{APPFW_FSYS_GETDRV:x}UL",
+        f"#define APPFW_FSYS_MKDIR       0x{APPFW_FSYS_MKDIR:x}UL",
+        f"#define APPFW_FSYS_OPEN        0x{APPFW_FSYS_OPEN:x}UL",
+        f"#define APPFW_FSYS_WRITE       0x{APPFW_FSYS_WRITE:x}UL",
+        f"#define APPFW_FSYS_CLOSE       0x{APPFW_FSYS_CLOSE:x}UL",
+        f"#define APPFW_FSYS_REMOVE      0x{APPFW_FSYS_REMOVE:x}UL",
         f"#define APPFW_GETTER_REC_STAT  0x{APPFW_GETTER_REC_STAT:x}UL",
         f"#define APPFW_REC_STATUS_OFF   0x{APPFW_REC_STATUS_OFF:x}UL",
         f"#define APPFW_GETTER_SMPTE_TC  0x{APPFW_GETTER_SMPTE_TC:x}UL",
@@ -370,11 +390,6 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_PITCH_OFF            0x{APPFW_PITCH_OFF:x}UL",
         f"#define APPFW_GETTER_ROLL          0x{APPFW_GETTER_ROLL:x}UL",
         f"#define APPFW_ROLL_OFF             0x{APPFW_ROLL_OFF:x}UL",
-        f"#define APPFW_GETTER_SILENT_PWROFF 0x{APPFW_GETTER_SILENT_PWROFF:x}UL",
-        f"#define APPFW_SILENT_PWROFF_OFF    0x{APPFW_SILENT_PWROFF_OFF:x}UL",
-        f"#define APPFW_GETTER_SHUT_PWROFF   0x{APPFW_GETTER_SHUT_PWROFF:x}UL",
-        f"#define APPFW_SHUT_PWROFF_OFF      0x{APPFW_SHUT_PWROFF_OFF:x}UL",
-        f"#define APPFW_PID_4146             0x{APPFW_PID_4146:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -384,7 +399,14 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_SCRMGR[8]    = {{ {fmt_u32(g_scrmgr)} }};",
         f"static const u32 G_SCRMGR_TOP[8]= {{ {fmt_u32(g_scrmgr_tp)} }};",
         f"static const u32 G_BEEP_SYNC[8] = {{ {fmt_u32(g_beep_sync)} }};",
-        f"static const u32 G_PID_4146[8]  = {{ {fmt_u32(g_pid_4146)} }};",
+        f"static const u32 G_CPW_INST[4]  = {{ {fmt_u32(g_cpw_inst)} }};",
+        f"static const u32 G_CPW_HIDE[4]  = {{ {fmt_u32(g_cpw_hide)} }};",
+        f"static const u32 G_FSYS_GETDRV[4]= {{ {fmt_u32(g_fsys_getdrv)} }};",
+        f"static const u32 G_FSYS_MKDIR[4] = {{ {fmt_u32(g_fsys_mkdir)} }};",
+        f"static const u32 G_FSYS_OPEN[4]  = {{ {fmt_u32(g_fsys_open)} }};",
+        f"static const u32 G_FSYS_WRITE[4] = {{ {fmt_u32(g_fsys_write)} }};",
+        f"static const u32 G_FSYS_CLOSE[4] = {{ {fmt_u32(g_fsys_close)} }};",
+        f"static const u32 G_FSYS_REMOVE[4]= {{ {fmt_u32(g_fsys_remove)} }};",
     ]
     for nm, ws in g_words.items():
         lines.append(f"static const u32 {nm}[5] = {{ {fmt_u32(ws)} }};")
@@ -442,11 +464,10 @@ def build_sites(labels):
     guards_d.sort(key=lambda x: x[0])
     pb_ds = guards_d + row_sites + label_sites + leaf_sites
 
-    # ZERO seg0 writes! Only read-only ELF header + BEEP_SYNC + PID 0x4146 prologue guards (0 B RX cave!)
+    # ZERO seg0 writes! Only read-only ELF header + BEEP_SYNC prologue guards (0 B RX cave!)
     pb_s0 = [
         (0x00000000,         0, appfw.buf[:16], b""),
         (APPFW_BEEP_SYNC_FN, 0, appfw.at(APPFW_BEEP_SYNC_FN, 16), b""),
-        (APPFW_PID_4146,     0, appfw.at(APPFW_PID_4146, 16), b""),
     ]
 
     # 21 Pointer slots in PT_GNU_RELRO:
@@ -480,6 +501,51 @@ def build_sites(labels):
         assert a + la <= b, f"pb_ds self-overlap: 0x{a:x}+{la} vs 0x{b:x}"
 
     return pb_s0, pb_ds, ptrs
+
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    """Build-time ZERO R_AARCH64_ABS64 / R_AARCH64_RELATIVE / .data.rel.ro* gate on compiled .o."""
+    FORBIDDEN_RELOC_NAMES = {
+        257: "R_AARCH64_ABS64",
+        258: "R_AARCH64_ABS32",
+        259: "R_AARCH64_ABS16",
+        275: "R_AARCH64_ADR_PREL_PG_HI21",
+        311: "R_AARCH64_ADR_GOT_PAGE",
+        312: "R_AARCH64_LD64_GOT_LO12_NC",
+        1025: "R_AARCH64_GLOB_DAT",
+        1026: "R_AARCH64_JUMP_SLOT",
+        1027: "R_AARCH64_RELATIVE",
+    }
+    ALLOWED_PIC_RELOCS = {260, 261, 262, 273, 274, 279, 280, 282, 283}
+    ob = obj_path.read_bytes()
+    assert ob[:4] == b"\x7fELF" and ob[4] == 2 and ob[5] == 1, f"{obj_path.name}: not ELF64 LE"
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    sec_names, shdrs = [], []
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, sh_link, sh_info = struct.unpack_from("<IIQQQQII", ob, sh)
+        nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        sec_names.append(nm)
+        shdrs.append((nm, sh_type, sh_off, sh_sz, sh_link, sh_info))
+    reloc_counts = {}
+    bad_relocs = []
+    for nm, sh_type, sh_off, sh_sz, _, sh_info in shdrs:
+        if nm.startswith((".data.rel.ro", ".got", ".data.", ".bss.")) or nm in (".data", ".bss"):
+            assert sh_sz == 0, f"FORBIDDEN non-empty section {nm} ({sh_sz} B) in {obj_path.name}"
+        if sh_type in (4, 9):  # SHT_RELA / SHT_REL
+            step = 24 if sh_type == 4 else 16
+            tgt_nm = sec_names[sh_info] if sh_info < len(sec_names) else "?"
+            for off in range(sh_off, sh_off + sh_sz, step):
+                r_off, r_info = struct.unpack_from("<QQ", ob, off)
+                r_type = r_info & 0xFFFFFFFF
+                reloc_counts[r_type] = reloc_counts.get(r_type, 0) + 1
+                if r_type in FORBIDDEN_RELOC_NAMES or r_type not in ALLOWED_PIC_RELOCS:
+                    rname = FORBIDDEN_RELOC_NAMES.get(r_type, f"r_type_{r_type}")
+                    bad_relocs.append((nm, tgt_nm, hex(r_off), rname))
+    assert not bad_relocs, f"FORBIDDEN PIC relocations in {obj_path.name}: {bad_relocs[:12]}"
+    print(f"  Zero-reloc .o audit PASSED ({obj_path.name}): 0 ABS64/ABS32/ABS16/RELATIVE, 0 .data.rel.ro* (PC-rel types={dict(sorted(reloc_counts.items()))})")
 
 
 def compile_and_audit_pic(td: Path, pool_h: Path):
@@ -521,6 +587,25 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     assert not (json_dir / "BENCH.TMP").exists(), "BENCH.TMP MUST be unlinked immediately (0 B left on SD!)"
     print(f"  Verified {len(written_jsons)} real disk JSON sidecars parse cleanly via json.loads() & BENCH.TMP unlinked!")
 
+    # Step A2: WSL2 QEMU AArch64 Cortex-A53 static unit test verification
+    if not _paths.skip_qemu():
+        bench_dir = MOD_ROOT / "qemu-bench"
+        if str(bench_dir) not in sys.path:
+            sys.path.insert(0, str(bench_dir))
+        import layer1_qemu_harness as L1  # type: ignore
+        qemu_bin, _ = L1.ensure_guest_binaries(PY)
+        a64_bin = td / "test_digital_slate_v1_a64"
+        q_json_dir = td / "slate_json_out_a64"
+        q_json_dir.mkdir(exist_ok=True)
+        run([str(PY), "-B", "-m", "ziglang", "cc",
+             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static", "-O2",
+             "-Wall", "-Wextra", "-Werror",
+             "-I", str(td), str(td / "test_digital_slate_v1.c"), "-o", str(a64_bin)])
+        q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin),
+                     L1.win_to_wsl_path(a64_bin), L1.win_to_wsl_path(q_json_dir)])
+        print("  [QEMU AARCH64]", q_out.strip())
+        assert "ALL " in q_out and "HOST ASSERTIONS PASSED" in q_out
+
     # Step B: Compile AArch64 Cortex-A53 freestanding PIC block (0 ADRP, 0 LSE, 0 .data/.bss/.got/.rela)
     (td / "link.ld").write_text(
         "ENTRY(slate_avail)\nSECTIONS {\n  . = 0;\n"
@@ -550,6 +635,7 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     elf = td / "slate.elf"
     raw = td / "slate.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "digital_slate_block.c"), "-o", str(obj)])
+    audit_obj_zero_abs_relocs(obj)
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,slate_avail", "-Wl,-u,slate_cond", "-Wl,-u,slate_get",
@@ -568,7 +654,7 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
         sh_name, sh_type = struct.unpack_from("<II", eb, sh)
         sh_off, sh_sz, sh_link = struct.unpack_from("<QQI", eb, sh + 24)
         nm = eb[shstr_off + sh_name : eb.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
-        if nm.startswith(".rela") or nm in (".got", ".got.plt", ".data", ".bss", ".dynamic"):
+        if sh_type in (4, 9) or nm.startswith((".rela", ".rel.", ".got", ".data", ".bss", ".dynamic")):
             assert sh_sz == 0, f"Forbidden section {nm}: {sh_sz} B"
         if sh_type == 2:
             str_off, = struct.unpack_from("<Q", eb, e_shoff + sh_link * e_shent + 24)
@@ -611,6 +697,14 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     low_bytes = code_bytes.lower()
     for bad_s in (b"backup_write", b"license_type_"):
         assert bad_s not in low_bytes, f"Clean-room violation: found {bad_s!r} in PIC block!"
+    str_ptrs = []
+    for off in range(0x40, len(code_bytes) - 7, 8):
+        val, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= val < len(code_bytes):
+            end = code_bytes.find(b"\x00", val)
+            if end != -1 and 2 <= end - val <= 64 and all(32 <= b < 127 for b in code_bytes[val:end]):
+                str_ptrs.append((hex(off), hex(val), code_bytes[val:end].decode("ascii")))
+    assert not str_ptrs, f"FORBIDDEN unrelocated internal string pointers in pb_block: {str_ptrs[:8]}"
 
     print(f"  Capstone PIC audit PASSED: {len(code_bytes)} B ({n_ins} insns, 0 FP/SIMD, 0 ADRP, 0 LSE, 0 NVRAM, e_hook=0x{syms['slate_render_offbitmap']:x})")
     return code_bytes, syms
@@ -818,7 +912,7 @@ def main():
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "wave": "31",
+        "wave": "32.3",
         "donor_leaf_va": hex(LEAF_VA),
         "donor_didx": hex(LEAF_DIDX),
         "donor_grp": LEAF_GRP,
@@ -826,6 +920,8 @@ def main():
         "rows_base": hex(ROWS_BASE),
         "aliases": ALIASES,
         "row_labels": ROW_LABELS,
+        "default_auto_log": False,
+        "edge_to_edge_card": True,
         "menu_exit_deferral": True,
         "card_hold_frames": 120,
         "card_flash_frames": 6,

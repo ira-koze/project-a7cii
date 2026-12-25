@@ -89,11 +89,16 @@ typedef unsigned char      u8;
 #define MLUT_SCOPE_CMD_ENTER    1u
 #define MLUT_SCOPE_CMD_RESTORE  2u
 
-/* Verified Ver. 2.01 LogShooting & EmbedLUT volatile RAM getters (safety guards for Tier A!) */
+/* Verified Ver. 2.01 LogShooting & EmbedLUT volatile RAM getters (safety guards for Tier A!)
+ * Binary-proven Ver. 2.01 VAL_setting_embed_lut_file_*:
+ *   0 = EMBED_LUT_FILE_ON, 1 = EMBED_LUT_FILE_OFF, 2 = EMBED_LUT_FILE_INVALID! */
 #define MLUT_FN_LOG_SHOOT_VAL   0x0286725CUL /* -> 0x07E6E478: 0=Off, 1=FlexISO, 2=CineEIQuick, 3=CineEI */
 #define MLUT_OFF_LOG_SHOOT_VAL  0x07E6E478UL
-#define MLUT_FN_EMBED_LUT_VAL   0x028672ACUL /* -> 0x07E6E4C0: 0=Off, 1=On (MUST be 0 for Tier A!) */
+#define MLUT_FN_EMBED_LUT_VAL   0x028672ACUL /* -> 0x07E6E4C0: 0=ON, 1=OFF (ONLY safe state!), 2=INVALID */
 #define MLUT_OFF_EMBED_LUT_VAL  0x07E6E4C0UL
+#define MLUT_EMBED_LUT_ON       0u           /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_ON */
+#define MLUT_EMBED_LUT_OFF      1u           /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_OFF */
+#define MLUT_EMBED_LUT_INVALID  2u           /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_INVALID */
 
 #define MLUT_IPSX_BIN_SIZE      0xBC00u      /* 48,128 B */
 #define MLUT_IPSX_MMAP_SIZE     0xC000u      /* 49,152 B (12 pages, page-aligned volatile mmap) */
@@ -146,8 +151,12 @@ typedef unsigned char      u8;
 #define MLUT_FN_COPY_TO_DMM     0x030210C8UL /* lut_copy_to_dmm(const struct appfw_lut_buf *) */
 #define MLUT_FN_LOAD_USER       0x03021228UL /* load_user_lut(u32 user_idx, struct appfw_lut_buf *out) */
 #define MLUT_FN_REMOVE_BIN      0x03021338UL /* lut_remove_bin(u32 user_idx) */
+#define MLUT_FN_IPC_SET_APPLY   0x034CFA08UL /* Cetus PID 0x4154 (set_apply_lut -> 0x353806c -> 0x352c578) */
+#define MLUT_FN_IPC_SET_BASEPIC 0x034CFA48UL /* Cetus PID 0x4157 (set_base_picture_setting -> 0x3537fd0 -> 0x352c5dc) */
 #define MLUT_FN_IPC_SET_USER    0x034CFAC8UL /* PID 0x4155 wrapper -> 0x3537eac -> 0x352c85c */
+#define MLUT_FN_MPR_SET_DISP    0x034C6398UL /* MPR 0x200d/0x0163 (video_set_disp_lut -> 0x34ebabc) */
 #define MLUT_FN_MPR_SET_VFX     0x034C6418UL /* SetVfxMlutParam (0x92840747) -> 0x34ebb84 */
+#define MLUT_FN_SEQ_NEXT_ID     0x0352D794UL /* volatile monotonic IPC seq_id counter (0x05ef3fe0) */
 
 #define MLUT_PTR_DMM_SLOT0      0x05B70DF8UL /* *ptr + 4 == handle0 (checked by 0x30210c8) */
 #define MLUT_PTR_DMM_SLOT1      0x05BBDEB8UL /* *ptr + 4 == dmm_handle passed to PID 0x4155 & SetVfxMlutParam */
@@ -155,18 +164,42 @@ typedef unsigned char      u8;
 #define MLUT_GOT_PLT_IPC        0x05BC2570UL /* PLT 0x165fad0 GOT slot (unlinked file val 0x0165cfd0) */
 #define MLUT_PLT0_UNLINKED      0x0165CFD0UL
 
-/* Pure-RAM Display LUT (0x0588) & Select LUT (0x066e) volatile property slots (0 NVRAM!) */
-#define MLUT_PROP_DISP_LUT_ID   0x0588u
-#define MLUT_FN_DISP_LUT_VAL    0x028672D4UL
-#define MLUT_OFF_DISP_LUT_VAL   0x07E6E4E0UL
-#define MLUT_OFF_DISP_LUT_SHAD  0x07E6E4F0UL
-#define MLUT_OFF_DISP_LUT_INH   0x07E6E4FCUL
+/* Pure-RAM Display LUT (PRM_setting_apply_lut, sid=0x07e7, en9=1, didx=0x0420) & Select LUT (0x066e) — 0 NVRAM!
+ * Binary-proven Ver. 2.01 VAL_setting_apply_lut_*: 0 = APPLY_LUT_ON, 1 = APPLY_LUT_OFF! */
+#define MLUT_PROP_DISP_LUT_ID   0x07E7u
+#define MLUT_FN_DISP_LUT_VAL    0x0286CB40UL
+#define MLUT_OFF_DISP_LUT_VAL   0x07E73340UL
+#define MLUT_OFF_DISP_LUT_SHAD  0x07E73350UL
+#define MLUT_OFF_DISP_LUT_INH   0x07E7335CUL
+#define MLUT_DISP_LUT_ON        0u           /* VAL_setting_apply_lut_APPLY_LUT_ON */
+#define MLUT_DISP_LUT_OFF       1u           /* VAL_setting_apply_lut_APPLY_LUT_OFF */
 
 #define MLUT_PROP_SEL_LUT_ID    0x066Eu
 #define MLUT_FN_SEL_LUT_VAL     0x028696C4UL
 #define MLUT_OFF_SEL_LUT_VAL    0x07E70620UL
 #define MLUT_OFF_SEL_LUT_SHAD   0x07E70630UL
 #define MLUT_OFF_SEL_LUT_INH    0x07E7063CUL
+
+/* Verified Ver. 2.01 volatile RAM getters used by PID 0x4157, PID 0x4154 & video_set_disp_lut */
+#define MLUT_FN_GAMUT_VAL       0x02867284UL /* -> 0x07E6E4A0 (shadow 0x07E6E4A8): 0=SGamut3.Cine, 1=SGamut3, 2=Invalid */
+#define MLUT_OFF_GAMUT_VAL      0x07E6E4A0UL
+#define MLUT_OFF_GAMUT_CUR      0x07E6E4A8UL
+#define MLUT_FN_PP_VAL          0x0286969CUL /* -> 0x07E705F0: 0=Off, 1..11=PP1..11, 12..15=PPLUT1..4 */
+#define MLUT_OFF_PP_VAL         0x07E705F0UL
+#define MLUT_FN_GEN_MODE_VAL    0x02879804UL /* -> 0x07E81AF0: 0=Still, 1=Movie */
+#define MLUT_OFF_GEN_MODE_VAL   0x07E81AF0UL
+#define MLUT_FN_SUB_MODE_VAL    0x0287A9F8UL /* -> 0x07E82AE8: sub-mode for video_set_disp_lut */
+#define MLUT_OFF_SUB_MODE_VAL   0x07E82AE8UL
+#define MLUT_FN_DISP_X2C_VAL    0x0286CFC8UL /* -> 0x07E73770: sid=0x0804 w5 for PID 0x4154 */
+#define MLUT_OFF_DISP_X2C_VAL   0x07E73770UL
+#define MLUT_FN_CINE_MODE_VAL   0x02868C24UL /* -> 0x07E6FB60: 0=ON, 1=OFF (en9=0 on a7C II) */
+#define MLUT_OFF_CINE_MODE_VAL  0x07E6FB60UL
+#define MLUT_FN_CINE_LOOK_VAL   0x0286DCE8UL /* -> 0x07E74CE0: 0..21 */
+#define MLUT_OFF_CINE_LOOK_VAL  0x07E74CE0UL
+#define MLUT_FN_USER_EXIST_TBL  0x0288E2D8UL /* -> 0x07EE92D0: u32[16] is_exist_user_lut (slot 0..15) */
+#define MLUT_OFF_USER_EXIST_TBL 0x07EE92D0UL
+#define MLUT_FN_USER_INSIG_TBL  0x0288E328UL /* -> 0x07EEB468: u32[16] user_lut_input_signal (slot 0..15) */
+#define MLUT_OFF_USER_INSIG_TBL 0x07EEB468UL
 
 #define MLUT_FN_PROP_NOTIFY1    0x02506FF0UL
 #define MLUT_FN_PROP_NOTIFY2    0x02506218UL
@@ -215,6 +248,42 @@ struct appfw_set_vfx_mlut_in {
     u32 l3d_size;       /* +0x10: 0xbb80 */
     u32 reg_off;        /* +0x14: 0xbb80 */
     u32 reg_size;       /* +0x18: 0x7c */
+};
+
+/* Input struct for appFw.so 0x34cfa48 -> 0x3537fd0 -> 0x352c5dc (Cetus PID 0x4157 set_base_picture_setting) */
+struct appfw_set_base_pic_in {
+    u32 select_lut;        /* +0x00 -> w0: 0=S709, 1=R709, 2=SLog3, 3..18=User1..16 */
+    u32 is_exist_user_lut; /* +0x04 -> w1: 1 = User LUT exists (pkt[8]=0x0a), 0 = none */
+    u32 seq_id;            /* +0x08 -> pkt[4..7]: monotonic id from 0x352d794 */
+    u32 picture_profile;   /* +0x0c -> w5: 0=Off, 1..11=PP1..11, 12..15=PPLUT1..4 */
+    u32 log_shooting;      /* +0x10 -> w2: 0=Off, 1=FlexISO, 2=CineEIQuick, 3=CineEI (CLAMPED <=3!) */
+    u32 pad_14;            /* +0x14 */
+    u32 input_signal;      /* +0x18 -> w3: 0=S-Gamut3/S-Log3, 1=S-Gamut3.Cine/S-Log3 */
+    u32 gamut;             /* +0x1c -> w4: 0=S-Gamut3.Cine, 1=S-Gamut3 */
+    u32 pad_20;            /* +0x20 */
+    u32 gen_shoot_mode;    /* +0x24 -> w6: 0=Still, 1=Movie */
+    u32 cine_mode;         /* +0x28 -> w7: 0=ON, 1=OFF */
+    u32 cine_look;         /* +0x2c -> [sp]: 0..21 */
+    u32 pad_30;            /* +0x30 */
+};
+
+/* Input struct for appFw.so 0x34cfa08 -> 0x353806c -> 0x352c578 (Cetus PID 0x4154 set_apply_lut) */
+struct appfw_set_apply_lut_in {
+    u32 seq_id;            /* +0x00 -> pkt[4..7]: monotonic id from 0x352d794 */
+    u32 picture_profile;   /* +0x04 -> w0: 0=Off, 1..15 */
+    u32 apply_lut;         /* +0x08 -> w1: 0=APPLY_LUT_ON, 1=APPLY_LUT_OFF */
+    u32 disp_x2c;          /* +0x0c -> w5: live *(u32*)(base + 0x07E73770) */
+    u32 gen_shoot_mode;    /* +0x10 -> w4: 0=Still, 1=Movie */
+    u32 cine_mode;         /* +0x14 -> w2: 0=ON, 1=OFF */
+    u32 cine_look;         /* +0x18 -> w3: 0..21 */
+};
+
+/* Input struct for appFw.so 0x34c6398 -> 0x34ebabc (MPR 0x200d/0x0163 video_set_disp_lut) */
+struct appfw_video_set_disp_lut_in {
+    u32 apply_lut;         /* +0x00: 0=APPLY_LUT_ON, 1=APPLY_LUT_OFF */
+    u32 gen_shoot_mode;    /* +0x04: 0=Still, 1=Movie */
+    u32 sysmode;           /* +0x08: 3=Movie, 5=S&Q/MR */
+    u32 sub_mode;          /* +0x0c: live *(u32*)(base + 0x07E82AE8) */
 };
 
 /* 64-byte PIC block header at pb_block + 0x00 (xpan_stills v2 compatible: e_avail@+0x18, e_cond@+0x30) */
@@ -329,6 +398,12 @@ _Static_assert(sizeof(struct appfw_set_user_lut_in) == 0x60u, "appfw_set_user_lu
 _Static_assert(__builtin_offsetof(struct appfw_set_user_lut_in, name) == 0x1cu, "name offset");
 _Static_assert(__builtin_offsetof(struct appfw_set_user_lut_in, is_ipsx_bin) == 0x5cu, "is_ipsx_bin offset");
 _Static_assert(sizeof(struct appfw_set_vfx_mlut_in) == 0x1cu, "appfw_set_vfx_mlut_in size");
+_Static_assert(sizeof(struct appfw_set_base_pic_in) == 0x34u, "appfw_set_base_pic_in size");
+_Static_assert(__builtin_offsetof(struct appfw_set_base_pic_in, gen_shoot_mode) == 0x24u, "gen_shoot_mode offset");
+_Static_assert(__builtin_offsetof(struct appfw_set_base_pic_in, cine_look) == 0x2cu, "cine_look offset");
+_Static_assert(sizeof(struct appfw_set_apply_lut_in) == 0x1cu, "appfw_set_apply_lut_in size");
+_Static_assert(__builtin_offsetof(struct appfw_set_apply_lut_in, apply_lut) == 0x08u, "apply_lut offset");
+_Static_assert(sizeof(struct appfw_video_set_disp_lut_in) == 0x10u, "appfw_video_set_disp_lut_in size");
 _Static_assert(sizeof(struct mlut_hdr) == 0x40u, "mlut_hdr must be 64 bytes");
 _Static_assert(__builtin_offsetof(struct mlut_hdr, e_avail) == 0x18u, "e_avail at +0x18 for xpan_stills");
 _Static_assert(__builtin_offsetof(struct mlut_hdr, e_cond) == 0x30u, "e_cond at +0x30 for xpan_stills");

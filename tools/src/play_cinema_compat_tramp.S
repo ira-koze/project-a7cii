@@ -349,7 +349,7 @@ cave_pre_pb_resolve:
     lsl     w8, w21, #1
     cmp     w20, w8
     b.ls    1f
-    orr     w23, w23, #2           /* 2.40:1 */
+    movk    w23, #0x050c           /* 2.40:1 -> 0x5042050c (evf_dsq_block.c ABI) */
     b       2f
 1:
     mov     w8, #20
@@ -358,7 +358,7 @@ cave_pre_pb_resolve:
     mul     w9, w21, w9
     cmp     w8, w9
     b.hs    2f
-    orr     w23, w23, #1           /* 3:2 */
+    movk    w23, #0x0203           /* 3:2 -> 0x50420203 (evf_dsq_block.c ABI) */
 2:
     /* Try candidate proxies: step 0 = p->proxy_path, steps 1..4 = S03/S01/S02/S04 (case-insensitive /CLIP/) */
     sub     sp, sp, #272

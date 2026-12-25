@@ -22,7 +22,7 @@ Builds BOTH paired modules:
      - Upgrades ONLY the 4 stock FREE XAVC S HD 120p/100p descriptors (idx=10..13, shared=False, 0 LICENSE_TYPE_4K120P,
        60M/100M 4:2:0 8-bit AVC bitrates untouched) to Imola2 2CORE_ESRAM_SPEED 3840x1600 AVC High Level 6.0 (0x3c).
      - PIC AArch64 libmpr.so resolver (0x2e4700..0x2e4ab0, 0 ADRP, 0 B .data/.bss, stock elst) rewriting ONLY
-       HD main stream (fr in {10, 11}, sq_mode == 0, is_sub == 0) to 3840x1600.
+       HD main stream (fr in {8, 9} = 100p PAL / 119.88p NTSC, sq_mode == 0, is_sub == 0) to 3840x1600.
 """
 from __future__ import annotations
 
@@ -1186,7 +1186,8 @@ SECTIONS {{
 """, encoding="utf8")
 
     cc_a64_cave = [
-        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53",
+        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
         "-mno-outline-atomics", "-Oz", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
         "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-fomit-frame-pointer",
         "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
@@ -1296,7 +1297,8 @@ SECTIONS {{
     OUT_SO.mkdir(parents=True, exist_ok=True)
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53", "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-fno-vectorize", "-fno-slp-vectorize",
+        "-mno-outline-atomics", "-shared", "-fPIC", "-Os", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
         "-Wl,-soname,libJit.so", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",

@@ -1168,7 +1168,7 @@ def build_presets_header(presets_h: Path):
     # 4. Fixed Film Roll menu labels & dynamic Creative Look row[4..9] labels (< 16 ASCII chars each!)
     fixed_labels = [
         (LEAF_VA + 0x00,        LEAF_VA + 0x0C,        appfw.u32(LEAF_VA + 0x00),        appfw.u32(LEAF_VA + 0x0C),        "Film Roll (CL)", "Creative Rolls"),
-        (ROW_VAS[1534] + 0x08,  ROW_VAS[1534] + 0x10,  appfw.u32(ROW_VAS[1534] + 0x08),  appfw.u32(ROW_VAS[1534] + 0x10),  "Off (Sony CL)",  "Sony Ver.2.01"),
+        (ROW_VAS[1534] + 0x08,  ROW_VAS[1534] + 0x10,  appfw.u32(ROW_VAS[1534] + 0x08),  appfw.u32(ROW_VAS[1534] + 0x10),  "Off",            "Sony Ver.2.01"),
         (ROW_VAS[1535] + 0x08,  ROW_VAS[1535] + 0x10,  appfw.u32(ROW_VAS[1535] + 0x08),  appfw.u32(ROW_VAS[1535] + 0x10),  "Fuji/Ricoh (6)", "Roll A: 6 Film"),
         (ROW_VAS[1536] + 0x08,  ROW_VAS[1536] + 0x10,  appfw.u32(ROW_VAS[1536] + 0x08),  appfw.u32(ROW_VAS[1536] + 0x10),  "Kodak/Cine (6)", "Roll B: 6 Film"),
     ]

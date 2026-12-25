@@ -67,12 +67,12 @@ ALIASES     = [3405, 3406, 3407, 3408, 3409, 3410]
 ROW_VAS     = {a: ROWS_BASE + idx * ROW_BYTES for idx, a in enumerate(ALIASES)}
 LEAF_TITLE  = "Cinema Textures"
 LABELS_TXT  = [
-    "K445 Stock",
+    "Off",
     "G733 Organic 500T",
     "P180 Soft Pro-Mist",
     "D210 Deep Contrast",
     "S16 Fine Grain",
-    "Restore Stock Now",
+    "Restore Now",
 ]
 
 # Verified Ver. 2.01 offsets
@@ -392,7 +392,8 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
     md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
     insns = list(md.disasm(code, base_va))
     assert len(insns) * 4 == len(code), f"{label}: undecoded words ({len(insns)*4} vs {len(code)})!"
-    adrp_hits, lse_hits = [], []
+    fp_re = re.compile(r"\b[vqdshb]\d{1,2}\b")
+    adrp_hits, lse_hits, fp_hits = [], [], []
     reg_val = {}
     for ins in insns:
         mn = ins.mnemonic.lower()
@@ -400,6 +401,8 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
             adrp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
         if mn.startswith(LSE_PREFIXES):
             lse_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
+        if fp_re.search(ins.op_str):
+            fp_hits.append((hex(ins.address), f"{ins.mnemonic} {ins.op_str}"))
         if mn in ("mov", "movz", "movk"):
             m = re.match(r"^([wx]\d+),\s*#(0x[0-9a-fA-F]+|\d+)(?:,\s*lsl\s*#(0x[0-9a-fA-F]+|\d+))?$", ins.op_str)
             if m:
@@ -416,6 +419,7 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
                 assert val not in NVRAM_BLACKLIST, f"{label}: Forbidden NVRAM writer @ 0x{ins.address:x}: 0x{val:08x}"
     assert not adrp_hits, f"{label}: Forbidden ADRP: {adrp_hits[:8]}"
     assert not lse_hits,  f"{label}: Forbidden ARMv8.1 LSE: {lse_hits[:8]}"
+    assert not fp_hits,   f"{label}: Forbidden FP/SIMD: {fp_hits[:8]}"
 
 
 def compile_pic_block(pool_h: Path):
@@ -438,7 +442,10 @@ def compile_pic_block(pool_h: Path):
         )
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
+            "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+            "-Xclang", "-target-feature", "-Xclang", "-neon",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-mcmodel=tiny", "-Oz", "-fPIC", "-fno-plt", "-fno-jump-tables", "-fno-builtin",
             "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror",
@@ -684,7 +691,10 @@ def main():
         so_path = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
-            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
+            "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+            "-Xclang", "-target-feature", "-Xclang", "-neon",
+            "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-shared", "-nostdlib", "-Oz", "-fno-plt", "-fno-stack-protector",
             "-fno-asynchronous-unwind-tables", "-fvisibility=hidden",
             "-Wall", "-Wextra", "-Werror",
