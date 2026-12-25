@@ -29,19 +29,20 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "33.2"
+APP_VERSION = "38.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 325
+EXPECTED_HELPERS_TOTAL = 361  # Wave 38.0 unified pin set (361 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 228
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
     "og6k30p_scope",
     "scope120p",
     "sq240p",
+    "og58k_50p",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -450,6 +451,21 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         ntsc_wake_heal_compatible=True,
         pal_wake_heal_compatible=True,
     ),
+    Ff60EngineSpec(
+        id="og58k_50p",
+        cli_flag="--lab-58k-50p",
+        label="5.8K (5760×2400) 12-Bit PAL 50p + 3.5K FF 1080p 50/60p",
+        badge="Wave 35 · 5760×2400 12-Bit 50p · Lab Wake-Heal",
+        target_cpu="CP + DSP",
+        summary=(
+            "5760×2400 12-bit unbinned PAL 50p (18.942 ms readout < 20.0 ms, 0E/0W) plus full-frame 3.5K oversampled "
+            "1080p 50p/59.94p 10-bit 4:2:2 (requires Menus-Only, mutually exclusive with other --lab-* CP modes, supports Lab Wake-Heal)."
+        ),
+        requires_mode=("menus-only",),
+        pal_only=False,
+        ntsc_wake_heal_compatible=True,
+        pal_wake_heal_compatible=True,
+    ),
 )
 
 FF60_ENGINES_BY_ID: dict[str, Ff60EngineSpec] = {e.id: e for e in FF60_ENGINES}
@@ -697,10 +713,10 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="swipe_clean_ui",
         cli_flag="--no-swipe-clean-ui",
         category="ergonomics",
-        label="Smart Progressive Touch-Swipe Clean UI",
+        label="2-Stage Touch-Swipe Clean UI",
         short_label="Swipe Clean UI",
         description=(
-            "Progressive horizontal touch-swipe cleanly hides/restores Shooting Info & Custom HUD overlays "
+            "Horizontal touch-swipe cleanly hides/restores Shooting Info, Sony CP widgets & Custom HUD overlays "
             "in LiveView without toggling DISP cycles (swipe_clean_ui_c2_v1, 1,220 B cave, 0 NVRAM)."
         ),
         hw_tag="AP / L19",
@@ -1142,6 +1158,15 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "bt_a2dp": False,
+            "bt_earbud_mic": False,
+            "field_triggers": False,
+            "vintage_lens": False,
+            "wifi_gallery": False,
+            "apple_live_photo": False,
+            "face_af_burst": False,
+            "melanin_lab": False,
+            "af_pro": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1169,6 +1194,15 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "bt_a2dp": False,
+            "bt_earbud_mic": False,
+            "field_triggers": False,
+            "vintage_lens": False,
+            "wifi_gallery": False,
+            "apple_live_photo": False,
+            "face_af_burst": False,
+            "melanin_lab": False,
+            "af_pro": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1196,6 +1230,15 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tune_grain": False,
             "imola_master": False,
             "bt_mic": False,
+            "bt_a2dp": False,
+            "bt_earbud_mic": False,
+            "field_triggers": False,
+            "vintage_lens": False,
+            "wifi_gallery": False,
+            "apple_live_photo": False,
+            "face_af_burst": False,
+            "melanin_lab": False,
+            "af_pro": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1302,6 +1345,15 @@ class SuiteConfig:
     tune_grain: bool = False
     imola_master: bool = False
     bt_mic: bool = False
+    bt_a2dp: bool = False
+    bt_earbud_mic: bool = False
+    field_triggers: bool = False
+    vintage_lens: bool = False
+    wifi_gallery: bool = False
+    apple_live_photo: bool = False
+    face_af_burst: bool = False
+    melanin_lab: bool = False
+    af_pro: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1476,6 +1528,24 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("Choose either --imola-master (recommended Wave 27) or legacy --tune-grain, not both.")
     if cfg.bt_mic and cfg.mode == "shutter-only":
         errors.append("--bt-mic is not valid with mode 'shutter-only'.")
+    if cfg.bt_a2dp and cfg.mode == "shutter-only":
+        errors.append("--bt-a2dp is not valid with mode 'shutter-only'.")
+    if cfg.bt_earbud_mic and cfg.mode == "shutter-only":
+        errors.append("--bt-earbud-mic is not valid with mode 'shutter-only'.")
+    if cfg.field_triggers and cfg.mode == "shutter-only":
+        errors.append("--field-triggers is not valid with mode 'shutter-only'.")
+    if cfg.vintage_lens and cfg.mode == "shutter-only":
+        errors.append("--vintage-lens is not valid with mode 'shutter-only'.")
+    if cfg.wifi_gallery and cfg.mode == "shutter-only":
+        errors.append("--wifi-gallery is not valid with mode 'shutter-only'.")
+    if cfg.apple_live_photo and cfg.mode == "shutter-only":
+        errors.append("--apple-live-photo is not valid with mode 'shutter-only'.")
+    if cfg.face_af_burst and cfg.mode == "shutter-only":
+        errors.append("--face-af-burst is not valid with mode 'shutter-only'.")
+    if cfg.melanin_lab and cfg.mode == "shutter-only":
+        errors.append("--melanin-lab is not valid with mode 'shutter-only'.")
+    if cfg.af_pro and cfg.mode == "shutter-only":
+        errors.append("--af-pro is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1566,6 +1636,11 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
             f"{proxy_lead}Wave 32 True 239.76p 10x NTSC (1280x544) / "
             "200.00p 8x PAL (1280x720) V-ROI S&Q + Normal slow motion (0 overclock, S&Q 10-bit 4:2:2, 0 commercial licenses)."
         )
+    if cfg.ff60_engine == "og58k_50p":
+        warnings.append(
+            f"{proxy_lead}Wave 35 5760×2400 12-bit unbinned PAL 50p (18.942 ms) + Full-Frame 3.5K Oversampled 1080p 50/59.94p "
+            "(10-bit 4:2:2, 0 commercial licenses)."
+        )
     if cfg.af_spot:
         warnings.append(
             "Opt-in Custom Spot AF Box XS/XL & Cinema Bars adds 3 volatile modules (CP + Reticle + Cinema Lab Slot #20) "
@@ -1585,6 +1660,44 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         warnings.append(
             "Opt-in Wave 27 --bt-mic installs the av-cam.bin 48 kHz LPCM Wireless Mic Bridge + Cinema Lab Slot #24 "
             "(fail-safe stock mic pass-through until enabled; 0 B CP footprint, 100% Wake-Heal compatible)."
+        )
+    if cfg.bt_a2dp:
+        warnings.append(
+            "Opt-in Wave 35 --bt-a2dp enables Wireless Bluetooth A2DP Headphone Monitoring (48 kHz stereo PCM -> SBC via libbsa.so + shared BTAB tap, "
+            "0 NAND / 0 NVRAM, 100% Wake-Heal compatible)."
+        )
+    if cfg.bt_earbud_mic:
+        warnings.append(
+            "Opt-in Wave 36 --bt-earbud-mic enables Direct Bluetooth Earbuds HFP/mSBC 16 kHz -> 48 kHz Wireless Mic + BTAB capture ring "
+            "(0 NAND / 0 NVRAM, 100% Wake-Heal compatible)."
+        )
+    if cfg.field_triggers:
+        warnings.append(
+            "Opt-in Wave 36 --field-triggers enables Optical Motion & Acoustic Clap/Snap Field Triggers (0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.vintage_lens:
+        warnings.append(
+            "Opt-in Wave 36 --vintage-lens enables Vintage Manual Lens Profiles (SD LENSES.CFG + Instant IBIS Focal + Focus Assist, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.wifi_gallery:
+        warnings.append(
+            "Opt-in Wave 36 --wifi-gallery enables In-Camera Wi-Fi Instant Photo Gallery & Web Server (read-only SD, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.apple_live_photo:
+        warnings.append(
+            "Opt-in Wave 37 --apple-live-photo enables Native Apple Live Photos (3 s MJPEG QuickTime .MOV + Paired UUID JPEG on SD, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.face_af_burst:
+        warnings.append(
+            "Opt-in Wave 37 --face-af-burst enables Face-Only Video AF Hold + Smart Burst Buffer Throttle & Live Gauge (0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.melanin_lab:
+        warnings.append(
+            "Opt-in Wave 38 --melanin-lab enables Real-Tone Melanin Cinema Lab: MST 1-10 False Color (Rec.709/S-Log3 HW IPSX MLUT), 4 Spectral MLUTs & Sheen/Shadow Spot Meter (0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.af_pro:
+        warnings.append(
+            "Opt-in Wave 38 --af-pro enables AF Pro & Melanin-Safe Face AE Tuning: 11 Ver. 2.01 volatile AF/AE presets + frame_info_holder dual-read lock telemetry (0 B cave, 0 NAND / 0 NVRAM)."
         )
     if cfg.force_english:
         warnings.append(
@@ -1646,7 +1759,7 @@ def build_preflight_hints(cfg: SuiteConfig) -> list[dict[str, str]]:
                 ),
             })
         elif cfg.ff60_engine in (
-            "allfps", "og6k30p_scope", "sq240p", "highfps_scope", "pal50_ff", "gate3_pal50",
+            "allfps", "og6k30p_scope", "sq240p", "og58k_50p", "highfps_scope", "pal50_ff", "gate3_pal50",
             "og1080_hfr", "og1080_120p", "og30p_4k", "scope30p_12b",
         ):
             hints.append({
@@ -1834,6 +1947,18 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                 if not no_play_cinema:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+        elif cfg.ff60_engine == "og58k_50p":
+            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 12-Bit Raw Write Buffer Allocation (5760x2400 PAL 50p)")
+            add(16, "og58k_50p_cp_c2_v1", "CP", "sensor_video", "Wave 35 5760x2400 12-Bit Unbinned PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p cpapp")
+            add(19, "og58k_50p_file_c2_v1", "DSP", "sensor_video", "Wave 35 5760x2400 PAL 50p + FF 3.5K 1080p 50/59.94p 10-Bit 4:2:2 Encoder + MP4")
+            if "play2560" not in cfg.disabled_modules:
+                add(19, "play2560_c2_v2", "DSP", "sensor_video", "All-OG 4K/5.7K/6K/6.9K + 1080p Playback Gates")
+                add(19, "avdec_og_c2_v2", "DSP", "sensor_video", "av-cam 90-VSync Underflow Grace & Native Playback")
+                if not no_play_cinema:
+                    add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
+                    add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
+            if "play57proxy" not in cfg.disabled_modules:
+                add(19, "play57proxy_c2_v2", "DSP", "sensor_video", "5.7K/6K/6.9K Proxy Redirect & Cross-Codec Reopen Engine")
         elif cfg.ff60_engine == "gate2g":
             add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
         elif cfg.ff60_engine == "gate1":
@@ -2028,7 +2153,7 @@ def _append_cinema_lab_tail(
     if "proxy_autogate" not in d:
         raw.append((19, "proxy_autogate_c2_v1", "AP", "sensor_video", "Wave 32.3 Smart Proxy Auto-Gate (0x03554EF4) + ExcMgr INT_MIN Resume Crash Guard (0x02470F4C)"))
     if "swipe_clean_ui" not in d:
-        raw.append((19, "swipe_clean_ui_c2_v1", "AP", "ergonomics", "Wave 32.3 Smart Progressive Horizontal Touch-Swipe Clean UI (1,220 B cave, 0 NVRAM)"))
+        raw.append((19, "swipe_clean_ui_c2_v1", "AP", "ergonomics", "2-Stage Horizontal Touch-Swipe Clean UI + CP Widget Hide (1,220 B cave, 0 NVRAM)"))
     if cfg.af_spot:
         raw.append((16, "af_spot_custom_cp_c2_v1", "CP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks"))
         raw.append((19, "af_spot_custom_reticle_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Reticle AP RX Cave"))
@@ -2067,8 +2192,9 @@ def _append_cinema_lab_tail(
         raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
     elif cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
+    if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp:
+        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Shared av-cam.bin 48 kHz LPCM BTAB Audio Ring Bridge (Fail-Safe Pass-Through)"))
     if cfg.bt_mic:
-        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Opt-In Wave 27 av-cam.bin 48 kHz LPCM Wireless Mic Bridge (Fail-Safe Pass-Through)"))
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
         raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "3-Group 'Cinema Lab' Hub Static Menu Tables (G01 16 Video + G02 18 Tools + G03 8 Pro Lab = 42)"))
@@ -2088,6 +2214,24 @@ def _append_cinema_lab_tail(
         raw.append((37, "lens_burst_unfilter_c2_v1", "CP+AP", "monitoring_optics", "Opt-In Wave 33.0 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab (G03 #7, 0x03B8)"))
     if cfg.arcade:
         raw.append((37, "arcade_optin_c2_v1", "AP", "ergonomics", "Opt-In Wave 33.0 Camera Arcade Suite (G03 #8, 0x0172, 0 mmap when Off)"))
+    if cfg.bt_a2dp:
+        raw.append((37, "bt_a2dp_mon_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 35 Wireless Bluetooth A2DP Headphone Monitoring (48 kHz Stereo SBC via libbsa.so)"))
+    if cfg.bt_earbud_mic:
+        raw.append((37, "bt_earbud_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 36 Direct Bluetooth Earbuds Mic (HFP/mSBC 16 kHz -> 48 kHz BTAB)"))
+    if cfg.field_triggers:
+        raw.append((37, "field_triggers_c2_v1", "AP", "color_stills", "Opt-In Wave 36 Optical Motion & Acoustic Clap/Snap Field Triggers"))
+    if cfg.vintage_lens:
+        raw.append((37, "vintage_lens_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 36 Vintage Manual Lens Profiles (SD LENSES.CFG + IBIS + Focus Assist)"))
+    if cfg.wifi_gallery:
+        raw.append((37, "wifi_gallery_c2_v1", "AP", "ergonomics", "Opt-In Wave 36 In-Camera Wi-Fi Instant Photo Gallery & Web Server (Read-Only SD)"))
+    if cfg.apple_live_photo:
+        raw.append((37, "apple_live_photo_c2_v1", "AP", "color_stills", "Opt-In Wave 37 Native Apple Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG)"))
+    if cfg.face_af_burst:
+        raw.append((37, "face_af_burst_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 37 Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge"))
+    if cfg.melanin_lab:
+        raw.append((37, "melanin_tone_c2_v1", "AP", "color_stills", "Opt-In Wave 38 Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter"))
+    if cfg.af_pro:
+        raw.append((37, "af_pro_tune_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 38 AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "3-Group 'Cinema Lab' Hub 62 ASLR Child Pointers & 5-Slot Runtime Labels (n_groups 1->4 LAST)"))
     if "film_recipes" not in d:
@@ -2134,12 +2278,12 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
                 if not (
                     (
                         cfg.ff60_engine in (
-                            "allfps", "og6k30p_scope", "sq240p", "highfps_scope", "scope120p", "og1080_hfr",
+                            "allfps", "og6k30p_scope", "sq240p", "og58k_50p", "highfps_scope", "scope120p", "og1080_hfr",
                             "og1080_120p", "gate3_pal50", "og30p_4k", "scope30p_12b",
                         )
                         and mod.key in ("play2560", "play_cinema")
                     )
-                    or (cfg.ff60_engine == "og6k30p_scope" and mod.key == "play57proxy")
+                    or (cfg.ff60_engine in ("og6k30p_scope", "og58k_50p") and mod.key == "play57proxy")
                 ):
                     continue
             if mod.key in cfg.disabled_modules:
@@ -2152,6 +2296,24 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--tune-grain")
         if cfg.bt_mic:
             argv.append("--bt-mic")
+        if cfg.bt_a2dp:
+            argv.append("--bt-a2dp")
+        if cfg.bt_earbud_mic:
+            argv.append("--bt-earbud-mic")
+        if cfg.field_triggers:
+            argv.append("--field-triggers")
+        if cfg.vintage_lens:
+            argv.append("--vintage-lens")
+        if cfg.wifi_gallery:
+            argv.append("--wifi-gallery")
+        if cfg.apple_live_photo:
+            argv.append("--apple-live-photo")
+        if cfg.face_af_burst:
+            argv.append("--face-af-burst")
+        if cfg.melanin_lab:
+            argv.append("--melanin-lab")
+        if cfg.af_pro:
+            argv.append("--af-pro")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2235,6 +2397,15 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tune_grain",
         "imola_master",
         "bt_mic",
+        "bt_a2dp",
+        "bt_earbud_mic",
+        "field_triggers",
+        "vintage_lens",
+        "wifi_gallery",
+        "apple_live_photo",
+        "face_af_burst",
+        "melanin_lab",
+        "af_pro",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2274,6 +2445,15 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tune_grain": False,
         "imola_master": False,
         "bt_mic": False,
+        "bt_a2dp": False,
+        "bt_earbud_mic": False,
+        "field_triggers": False,
+        "vintage_lens": False,
+        "wifi_gallery": False,
+        "apple_live_photo": False,
+        "face_af_burst": False,
+        "melanin_lab": False,
+        "af_pro": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2318,6 +2498,15 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         tune_grain=bool_vals["tune_grain"],
         imola_master=bool_vals["imola_master"],
         bt_mic=bool_vals["bt_mic"],
+        bt_a2dp=bool_vals["bt_a2dp"],
+        bt_earbud_mic=bool_vals["bt_earbud_mic"],
+        field_triggers=bool_vals["field_triggers"],
+        vintage_lens=bool_vals["vintage_lens"],
+        wifi_gallery=bool_vals["wifi_gallery"],
+        apple_live_photo=bool_vals["apple_live_photo"],
+        face_af_burst=bool_vals["face_af_burst"],
+        melanin_lab=bool_vals["melanin_lab"],
+        af_pro=bool_vals["af_pro"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],
@@ -3231,6 +3420,109 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
     }
 
 
+_TECH_PAREN_RE = re.compile(
+    r"\s*\((?:[^)]*(?:0x[0-9a-fA-F]+|_c2_v\d+|cave|G0[1-3]\s*#|NVRAM|MID\s+0x|Slot\s*#|IPC|DMA|FDs|Hook\s+\d)[^)]*)\)"
+)
+_TECH_PREFIX_RE = re.compile(r"^(?:Wave\s+\d+(?:\.\d+)?\s+|Opt-In\s+Wave\s+\d+(?:\.\d+)?\s+)", re.IGNORECASE)
+
+
+def plain_summary_for_module(mod: ModuleToggleSpec) -> str:
+    """Return a jargon-free plain-English summary for everyday shooters (strips hex VAs, caves & slot IDs)."""
+    text = _TECH_PAREN_RE.sub("", mod.description)
+    text = _TECH_PREFIX_RE.sub("", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    text = text.rstrip(" .;,") + "."
+    return text
+
+
+QUICK_EXPERIENCE_HIGHLIGHTS: tuple[dict[str, str], ...] = (
+    {
+        "id": "ff60p",
+        "title": "Uncropped 4K 50p / 60p",
+        "detail": "Use 100% of your full-frame sensor width at 50p/60p instead of Sony's 1.5x APS-C crop, with automatic Proxy protection.",
+    },
+    {
+        "id": "open_gate",
+        "title": "True 3:2 Open Gate Video",
+        "detail": "Record the full sensor height in 4K, 5.7K, and 6.9K so one take reframes cleanly for both widescreen and vertical delivery.",
+    },
+    {
+        "id": "film_stills",
+        "title": "12 Film Rolls, Mist HDF & Ultra HDR",
+        "detail": "Fuji, Kodak, and Ricoh color rolls, optical Black/White Mist softening, Color Chrome, XPAN 65:24 panoramas, and 35mm grain.",
+    },
+    {
+        "id": "cinema_tools",
+        "title": "Cinema Tools & 911 ms Wake-Heal",
+        "detail": "180-degree Shutter Angle, Dual Base ISO Cine EI, 60 fps scopes, front REC tally LED, and instant Wake-Heal across power switches.",
+    },
+)
+
+
+def _disabled_except(keep_keys: Iterable[str]) -> list[str]:
+    keep = set(keep_keys)
+    return [m.key for m in MODULE_TOGGLES if m.key not in keep]
+
+
+CUSTOM_QUICK_PICKS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "ff60p_minimal",
+        "label": "No-Crop 4K 50p/60p (Minimal)",
+        "badge": "Fastest · Stock 16:9",
+        "summary": "Uncropped full-frame 4K 50p/60p + automatic Proxy safety on stock 16:9 video. Nothing else changes.",
+        "config": {
+            "mode": "menus-only",
+            "ff60_engine": "gate2g",
+            "wake_heal": False,
+            "pro_bitrate": False,
+            "disabled_modules": _disabled_except({"cinema_lab", "proxy_autogate", "vertical_ntsc", "battery"}),
+        },
+    },
+    {
+        "id": "ff60p_wake_heal",
+        "label": "No-Crop 4K 50p/60p + Wake-Heal",
+        "badge": "Survives Sleep",
+        "summary": "Uncropped 4K 50p/60p + Open Gate core with 911 ms Wake-Heal so power switches keep your session alive.",
+        "config": {
+            "mode": "multi",
+            "ff60_engine": "gate2g",
+            "wake_heal": True,
+            "pro_bitrate": False,
+            "disabled_modules": _disabled_except({
+                "cinema_lab", "proxy_autogate", "xpan", "dsq", "focusmap_og", "cineei",
+                "play2560", "play57proxy", "play_cinema", "vertical_ntsc", "battery",
+            }),
+        },
+    },
+    {
+        "id": "allfps_og",
+        "label": "All-FPS 3:2 Open Gate",
+        "badge": "24/30/60/120p",
+        "summary": "Switch between 24p, 30p, 60p, and 120p in true 3:2 Open Gate from Sony's frame-rate menu with Wake-Heal.",
+        "config": {
+            "mode": "menus-only",
+            "ff60_engine": "allfps",
+            "wake_heal": True,
+            "pro_bitrate": False,
+            "disabled_modules": [],
+        },
+    },
+    {
+        "id": "menus_tools_only",
+        "label": "Stock 16:9 + Pro Tools",
+        "badge": "No Sensor Mods",
+        "summary": "Keep Sony's stock 16:9 video untouched; add Shutter Angle, Cine EI, Scopes, Film Rolls & Pro Audio.",
+        "config": {
+            "mode": "menus-only",
+            "ff60_engine": "stock_s35",
+            "wake_heal": False,
+            "pro_bitrate": True,
+            "disabled_modules": [],
+        },
+    },
+)
+
+
 def catalog_payload() -> dict[str, Any]:
     return {
         "app_name": APP_NAME,
@@ -3238,6 +3530,20 @@ def catalog_payload() -> dict[str, Any]:
         "target_model": TARGET_MODEL,
         "target_firmware": TARGET_FIRMWARE,
         "categories": list(CATEGORIES),
+        "experience_highlights": [dict(h) for h in QUICK_EXPERIENCE_HIGHLIGHTS],
+        "custom_quick_picks": [
+            {
+                "id": qp["id"],
+                "label": qp["label"],
+                "badge": qp["badge"],
+                "summary": qp["summary"],
+                "config": {
+                    **qp["config"],
+                    "disabled_modules": list(qp["config"]["disabled_modules"]),
+                },
+            }
+            for qp in CUSTOM_QUICK_PICKS
+        ],
         "presets": [
             {
                 "id": p.id,
@@ -3286,6 +3592,7 @@ def catalog_payload() -> dict[str, Any]:
                 "label": mod.label,
                 "short_label": mod.short_label,
                 "description": mod.description,
+                "plain_summary": plain_summary_for_module(mod),
                 "hw_tag": mod.hw_tag,
                 "ram_impact": mod.ram_impact,
                 "open_gate_only": mod.open_gate_only,

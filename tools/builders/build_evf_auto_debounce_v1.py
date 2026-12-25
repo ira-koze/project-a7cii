@@ -75,6 +75,10 @@ LABELS_TXT  = [
 
 APPFW_DLSYM            = 0x165E810
 APPFW_DLSYM_GOT        = 0x5BC1C10
+APPFW_REC_STAT_FN      = 0x285C1E0
+APPFW_REC_STAT0_OFF    = 0x7E54C20
+APPFW_REC_STAT1_OFF    = 0x7E54C38
+APPFW_REC_STAT2_OFF    = 0x7E54C60
 APPFW_RAW_EYE_FN       = 0x2880D28
 APPFW_APPLY_DISP_FN    = 0x268A554
 APPFW_PROP_NOTIFY1     = 0x2506FF0
@@ -308,6 +312,10 @@ def build_pool_header(path: Path, label_slots, cave_syms: dict):
         f"#define EVF_CAVE_ORIG_OFF      0x{cave_syms['orig_eye_off']:x}UL",
         f"#define APPFW_DLSYM            0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT        0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_REC_STAT_FN      0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_REC_STAT0_OFF    0x{APPFW_REC_STAT0_OFF:x}UL",
+        f"#define APPFW_REC_STAT1_OFF    0x{APPFW_REC_STAT1_OFF:x}UL",
+        f"#define APPFW_REC_STAT2_OFF    0x{APPFW_REC_STAT2_OFF:x}UL",
         f"#define APPFW_RAW_EYE_FN       0x{APPFW_RAW_EYE_FN:x}UL",
         f"#define APPFW_APPLY_DISP_FN    0x{APPFW_APPLY_DISP_FN:x}UL",
         f"#define APPFW_PROP_NOTIFY1     0x{APPFW_PROP_NOTIFY1:x}UL",
@@ -323,6 +331,7 @@ def build_pool_header(path: Path, label_slots, cave_syms: dict):
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
         f"static const u32 EVF_ALIASES[5]    = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
+        f"static const u32 G_REC_STAT[5]     = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 5))} }};",
         f"static const u32 G_RAW_EYE[5]      = {{ {fmt_u32(appfw.words(APPFW_RAW_EYE_FN, 5))} }};",
         f"static const u32 G_APPLY_DISP[4]   = {{ {fmt_u32(appfw.words(APPFW_APPLY_DISP_FN, 4))} }};",
         f"static const u32 G_PROP1[4]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
@@ -376,8 +385,21 @@ def build_pb_sites(label_slots):
         if k == 1: assert ob != nb
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
+    # Wave 35 Un-Grey Fix: hook ALL 5 leaf ptrs + ALL 5 rows' +0x58(cond) and +0x98(avail)
+    # so Sony's dead donor PRM 0x051C inhibit callbacks (0x1BE0118..0x1BE0038 & 0x1B8C7BC) NEVER grey out EVF!
+    ptr_specs = [
+        (LEAF_VA + 0x70, "cond"),
+        (LEAF_VA + 0x78, "get"),
+        (LEAF_VA + 0x80, "set"),
+        (LEAF_VA + 0x88, "commit"),
+        (LEAF_VA + 0xA8, "avail"),
+    ]
+    for idx in range(len(ALIASES)):
+        rva = ROW_BASE_VA + idx * ROW_BYTES
+        ptr_specs.append((rva + 0x58, "cond"))
+        ptr_specs.append((rva + 0x98, "avail"))
     ptrs = []
-    for va, role in [(LEAF_VA+0x70,"cond"),(LEAF_VA+0x78,"get"),(LEAF_VA+0x80,"set"),(LEAF_VA+0x88,"commit"),(LEAF_VA+0xA8,"avail")]:
+    for va, role in ptr_specs:
         assert va in appfw.relative and (va & 7) == 0 and appfw.in_relro(va, 8)
         ptrs.append((va, va - RW_DELTA, appfw.relative[va], role))
 
@@ -423,11 +445,27 @@ SECTIONS {
         obj_p, elf_p, bin_p = td / "blk.o", td / "blk.elf", td / "blk.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
-             "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
+             "-mgeneral-regs-only", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
              "-c", str(_paths.find_file("evf_auto_debounce_block.c")), "-o", str(obj_p)])
+        # Zero R_AARCH64_ABS64 / R_AARCH64_ABS32 reloc audit on object file (prevents Section 1B ptrs!)
+        ob = obj_p.read_bytes()
+        o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+        o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+        o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+        for i in range(o_shnum):
+            sh = o_shoff + i * o_shent
+            sh_name, sh_type, _, _, sh_off, sh_sz = struct.unpack_from("<IIQQQQ", ob, sh)
+            if sh_type == 4:
+                snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+                for roff in range(sh_off, sh_off + sh_sz, 24):
+                    r_off, r_info, _ = struct.unpack_from("<QQq", ob, roff)
+                    rtype = r_info & 0xFFFFFFFF
+                    assert rtype not in (257, 258, 1025, 1027), (
+                        f"FORBIDDEN absolute reloc type {rtype} in {snm} @ 0x{r_off:x}!"
+                    )
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -674,7 +712,7 @@ def main():
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
-        "-fno-tree-vectorize", "-mno-outline-atomics", "-Wall", "-Wextra", "-Werror",
+        "-mgeneral-regs-only", "-fno-tree-vectorize", "-mno-outline-atomics", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
         "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",

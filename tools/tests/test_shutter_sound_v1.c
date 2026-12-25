@@ -39,6 +39,11 @@ static u32  g_mock_reg_lpcm     = 0u;
 static u32  g_mock_unreg        = 0u;
 static u32  g_mock_restore      = 0u;
 static u32  g_mock_previews     = 0u;
+static u32  g_mock_captures     = 0u;
+static u32  g_mock_sysmode      = 2u; /* Stills */
+static u32  g_mock_rec_active   = 0u;
+static u32  g_mock_interval_rec = 0u;
+static u32  g_mock_still_stat   = 0u;
 static u32  g_mock_toasts       = 0u;
 static char g_mock_last_toast[64];
 
@@ -57,6 +62,11 @@ static void reset_mock(void) {
     g_mock_unreg        = 0u;
     g_mock_restore      = 0u;
     g_mock_previews     = 0u;
+    g_mock_captures     = 0u;
+    g_mock_sysmode      = 2u;
+    g_mock_rec_active   = 0u;
+    g_mock_interval_rec = 0u;
+    g_mock_still_stat   = 0u;
     g_mock_toasts       = 0u;
     memset(g_mock_last_toast, 0, sizeof(g_mock_last_toast));
 }
@@ -130,9 +140,26 @@ void shutter_host_restore_stock(volatile struct shutter_data *d) {
     g_mock_restore++;
 }
 
+void shutter_host_read_capture_state(volatile struct shutter_data *d,
+                                     u32 *out_sysmode, u32 *out_rec_active,
+                                     u32 *out_interval_rec, u32 *out_still_stat) {
+    d->last_sysmode      = g_mock_sysmode;
+    d->last_interval_rec = g_mock_interval_rec;
+    *out_sysmode      = g_mock_sysmode;
+    *out_rec_active   = g_mock_rec_active;
+    *out_interval_rec = g_mock_interval_rec;
+    *out_still_stat   = g_mock_still_stat;
+}
+
 int shutter_host_play_preview(volatile struct shutter_data *d) {
     d->preview_calls++;
     g_mock_previews++;
+    return 1;
+}
+
+int shutter_host_play_capture(volatile struct shutter_data *d) {
+    d->capture_calls++;
+    g_mock_captures++;
     return 1;
 }
 
@@ -520,10 +547,83 @@ static void test_gate_and_block_fsm(void) {
     CHECK(g_mock_restore == restores_after_first, "L38 shutter_teardown_sync is cleanly idempotent");
 }
 
+/* =========================================================================
+ * Test Group 4: Wave 35 Real Electronic Shutter Capture Edge Trigger & Auto-Mute
+ * ========================================================================= */
+static void test_real_capture_edge_trigger(void) {
+    reset_mock();
+
+    /* Activate Contax G2 Snick with Silent Mode OFF + Audio Signals OFF (real-silicon default!) */
+    g_mock_silent_mode = SHUTTER_SILENT_OFF;
+    g_mock_audio_sig   = SHUTTER_ASIG_OFF;
+    shutter_set(SHUTTER_ROW_CONTAX);
+    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_CONTAX]) == 1u, "commit Contax G2 succeeds");
+    CHECK(g_shutter_host_data.cp_registered == 1u && g_shutter_host_data.cp_audio_override == 1u,
+          "Contax G2 registered with CP shutter override");
+
+    /* Idle STILL_STAT == 0 -> fast poll enabled (returns 1), 0 capture plays */
+    g_mock_sysmode = 2u; g_mock_rec_active = 0u; g_mock_interval_rec = 0u; g_mock_still_stat = 0u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 0u,
+          "idle Stills LiveView enables fast 5ms poll with 0 spurious plays");
+
+    /* Real Electronic Shutter Capture #1: STILL_STAT 0 -> 1 rising edge fires speaker IPC immediately! */
+    u32 ovr_before = g_mock_cp_ovr_calls;
+    g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u &&
+          g_shutter_host_data.capture_calls == 1u && g_mock_cp_ovr_calls == ovr_before + 1u,
+          "STILL_STAT 0->1 re-asserts CP audio gate & fires proven speaker IPC once!");
+
+    /* Holding STILL_STAT == 1 does NOT double-fire */
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u,
+          "sustained STILL_STAT==1 does not double-fire");
+
+    /* Releasing STILL_STAT 1 -> 0 re-arms cleanly, and Shot #2 (0 -> 1) fires again! */
+    g_mock_still_stat = 0u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u, "STILL_STAT 1->0 re-arms");
+    g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 2u, "Shot #2 STILL_STAT 0->1 fires!");
+    g_mock_still_stat = 0u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Auto-mute #1: Movie mode (sysmode == 3) */
+    g_mock_sysmode = 3u; g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
+          "Movie mode strictly auto-mutes capture sound & drops to 100ms idle poll");
+    g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Auto-mute #2: Active Video REC (rec_active == 1) */
+    g_mock_sysmode = 2u; g_mock_rec_active = 1u; g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
+          "Active Video REC strictly auto-mutes capture sound");
+    g_mock_rec_active = 0u; g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Auto-mute #3: Timelapse / Intervalometer (PRM 0x0145 interval_rec != 0) */
+    g_mock_interval_rec = 1u; g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
+          "Timelapse / Intervalometer strictly auto-mutes capture sound");
+    g_mock_interval_rec = 0u; g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Auto-mute #4: Silent Mode ON strictly mutes capture sound */
+    g_mock_silent_mode = SHUTTER_SILENT_ON;
+    g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
+          "Silent Mode ON strictly mutes capture sound");
+    g_mock_silent_mode = SHUTTER_SILENT_OFF; g_mock_still_stat = 0u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Auto-mute #5: Mode == OFF produces 0 capture plays */
+    shutter_set(SHUTTER_ROW_OFF);
+    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_OFF]) == 1u, "commit Off");
+    g_mock_still_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
+          "Mode OFF strictly produces 0 capture plays");
+}
+
 int main(void) {
     test_synthesizer();
     test_wav_parser_and_fuzz();
     test_gate_and_block_fsm();
+    test_real_capture_edge_trigger();
     printf("ALL %d UNIT ASSERTIONS PASSED (%d failed)\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

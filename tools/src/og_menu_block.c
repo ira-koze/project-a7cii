@@ -1398,18 +1398,20 @@ static void notify_ddx_peer_sync(u32 og_reg_hint, u32 ff60_reg_hint) {
 
 /* ------------------------------------------------------------------ 5 Menu Entrypoints */
 
-/* leaf +0x70, row 579 +0x58, donor rows 1541 & 1545 +0x58: create runtime labels BEFORE first paint, always show! */
+/* leaf +0x70 & all 6 rows' +0x58: create runtime labels BEFORE first paint and return 1
+ * (matching 67/115 stock Sony Ver. 2.01 Movie-only leaves + 0x01b753d0 init cache; Stills-mode
+ * hiding is strictly enforced by Sony's native leaf+0x28=0/leaf+0x29=1 @ 0x01b7662c & 0x01b6f650,
+ * all 6 rows +0x1c=0/+0x1d=1, and Movie-only Fn 0x3e1a73c / Custom Key col9 mask!). */
 u32 og_cond(void) {
     ensure_labels();
     return 1u;
 }
 
 /* leaf +0xa8 & all 6 rows' inhibit +0x98: nonzero = greyed out.
- * Wave 33: Enabled in Stills (sm == 2) AND idle Normal Movie (sm == 3, rec == 0, non-S&Q/TL)! */
+ * Wave 35: Active & enabled in idle Normal Movie (sm == 3, rec == 0, non-S&Q/TL); hidden/unavailable in Stills! */
 u32 og_avail(void) {
     ensure_labels();
     u32 sm = sysmode();
-    if (sm == 2u) return 0u;
     if (sm == 3u && read_rec_status() == 0u && read_normal_movie_mode(0)) return 0u;
     return 1u;
 }

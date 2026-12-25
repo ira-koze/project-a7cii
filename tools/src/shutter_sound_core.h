@@ -162,6 +162,28 @@ static inline sh_u32 shutter_can_cp_override_asig(sh_u32 silent_mode, sh_u32 aud
     return (audio_sig == SHUTTER_ASIG_OTHER_ONLY || audio_sig == SHUTTER_ASIG_OFF) ? 1u : 0u;
 }
 
+/* Wave 35 Real-Capture Trigger Decision (100% shared between target & host/QEMU tests):
+ * Fires our proven 24 kHz LPCM sound via adf_sys_request(kind_id=2) on PRM 0x0180 STILL_STAT
+ * (0x07E5D5F0) rising edge (0 -> !0) in Stills mode (sysmode == 2) when custom shutter sound
+ * is active, audible, & registered — strictly auto-muting during Movie, Video REC (1..3),
+ * and Timelapse / Intervalometer (PRM 0x0145 @ 0x07E5C280 != 0)! */
+static inline sh_u32 shutter_capture_should_play(sh_u32 mode,
+                                                 sh_u32 audio_ok,
+                                                 sh_u32 cp_registered,
+                                                 sh_u32 sysmode,
+                                                 sh_u32 rec_active,
+                                                 sh_u32 interval_rec,
+                                                 sh_u32 prev_still_stat,
+                                                 sh_u32 cur_still_stat) {
+    if (mode < SHUTTER_ROW_LEICA || mode > SHUTTER_ROW_SD_WAV) return 0u;
+    if (audio_ok == 0u || cp_registered == 0u) return 0u;
+    if (sysmode != 2u) return 0u;
+    if (rec_active != 0u) return 0u;
+    if (interval_rec != 0u) return 0u;
+    if (prev_still_stat != 0u || cur_still_stat == 0u) return 0u;
+    return 1u;
+}
+
 /* =========================================================================
  * Clean-Room Fixed-Point Integer Modal Synthesizer (24 kHz Mono, Q14)
  * ========================================================================= */

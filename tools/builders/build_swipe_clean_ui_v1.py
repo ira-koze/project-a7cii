@@ -190,6 +190,9 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
         ("PRM_NOTIFY_218", 0x02506218, 0x52800021),
         ("CPW_GET_INST",   0x017937FC, 0xA9BD7BFD),
         ("CPW_HIDE_WGT",   0x01793BB4, 0xA9BE7BFD),
+        ("GET_DISP_0F3B",  0x0287987C, 0xF002AEA0),
+        ("GET_DISP_3552",  0x028A176C, 0xF002AD60),
+        ("GET_DISP_3553",  0x028A1794, 0xF002AD60),
     ):
         got = struct.unpack_from("<I", appfw, va)[0]
         assert got == exp, f"Unexpected {name} @ 0x{va:x}: 0x{got:08x} != 0x{exp:08x}"

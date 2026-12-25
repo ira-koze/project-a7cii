@@ -23,6 +23,7 @@ typedef unsigned long      u64;
 typedef unsigned long long u64;
 #endif
 typedef unsigned int       u32;
+typedef int                i32;
 typedef unsigned short     u16;
 typedef unsigned char      u8;
 
@@ -34,6 +35,11 @@ typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
 typedef int   (*ccache_t)(int dir, u64 addr, u32 size);
 typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 typedef void  (*prop_notify_t)(u32 prop_id);
+typedef int   (*pt_attr_init_t)(void *attr);
+typedef int   (*pt_attr_setint_t)(void *attr, int val);
+typedef int   (*pt_attr_destroy_t)(void *attr);
+typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+typedef int   (*pt_detach_tid_t)(u64 tid);
 
 struct precap_label_slot {
     u32  va_a;
@@ -70,6 +76,20 @@ struct precap_label_slot {
 #define PRECAP_DMM_RETRIES  8u
 #define PRECAP_DMM_RETRY_NS 15000000L
 
+#define PRECAP_WORKER_STOPPED  0u
+#define PRECAP_WORKER_STARTING 1u
+#define PRECAP_WORKER_RUNNING  2u
+#define PRECAP_POLL_MS         40u
+#define PRECAP_HOLD_REFRESH_T  30u /* ~1.2 s refresh while S1 / AF-ON stays held */
+
+/* Verified Ver. 2.01 LiveView shooting screen IDs (LCD 3:2 + EVF 4:3; excludes Menu/Fn/Playback) */
+#define PRECAP_LCD_SID_MASK    0x00805A2Du
+#define PRECAP_EVF_SID_MASK    0x01002412u
+
+/* Disassembly-proven Ver. 2.01 physical InfraInput key_codes (appFw 0x03706E98) */
+#define PHY_KEY_TACT_LOCK      0x000001F1u /* log 0x001D: S1 Half-Press Shutter */
+#define PHY_KEY_TACT_AFON      0x0F000004u /* log 0x02D7: AF-ON Button */
+
 struct precap_preset {
     u8 en;
     u8 trig;
@@ -92,10 +112,13 @@ struct hdr {
     u64 data;
     u32 e_avail, e_get, e_set, e_commit, rows, nrows;
     u32 e_cond;
-    u32 e_putback; /* pad[0]: invoked by reclaim_pb_loader.c on Level 38 Put-Back */
-    u32 pad[2];
+    u32 e_putback; /* +0x34: invoked by reclaim_pb_loader.c on Level 38 Put-Back */
+    u32 e_worker;  /* +0x38: lazy armed-only S1/AF-ON live buffering feedback worker */
+    u32 pad;       /* +0x3c */
 };
 _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
+_Static_assert(__builtin_offsetof(struct hdr, e_putback) == 0x34u, "hdr.e_putback");
+_Static_assert(__builtin_offsetof(struct hdr, e_worker)  == 0x38u, "hdr.e_worker");
 
 /*
  * First 6 u32 words match readcheck.c / reclaim_pb_loader.c telemetry verbatim.
@@ -119,6 +142,15 @@ struct data {
     volatile u32 toast_sent;
     volatile u32 putback_cnt;
     u64 libsencore_base;
+    u64 libobj_base;
+    volatile u32 shutdown;
+    volatile u32 worker_state;   /* 0=STOPPED, 1=STARTING, 2=RUNNING */
+    volatile u32 prev_trig_held;
+    volatile u32 hold_ticks;
+    volatile u32 buf_toast_cnt;
+    volatile u32 worker_spawns;
+    volatile u32 worker_exits;
+    volatile u32 redraw_calls;
     u64 rec_labels[2u * PRECAP_NLABELS];
 };
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page");
@@ -150,11 +182,11 @@ static void precap_target_bytes(u32 mode, u32 saved_packed, u8 *out_en, u8 out_c
 }
 
 static const char *precap_toast_text(u32 mode) {
-    static const char s0[] = "PRE-CAPTURE \xc2\xb7 OFF";
-    static const char s1[] = "PRE-CAPTURE \xc2\xb7 0.3S S1 ARMED";
-    static const char s2[] = "PRE-CAPTURE \xc2\xb7 0.5S S1 ARMED";
-    static const char s3[] = "PRE-CAPTURE \xc2\xb7 1.0S S1 ARMED";
-    static const char s4[] = "PRE-CAPTURE \xc2\xb7 0.5S AF-ON ARMED";
+    static const char s0[] = "PRE-CAP \xc2\xb7 OFF";
+    static const char s1[] = "PRE-CAP 0.3s READY \xc2\xb7 HOLD S1";
+    static const char s2[] = "PRE-CAP 0.5s READY \xc2\xb7 HOLD S1";
+    static const char s3[] = "PRE-CAP 1.0s READY \xc2\xb7 HOLD S1";
+    static const char s4[] = "PRE-CAP 0.5s READY \xc2\xb7 HOLD AF-ON";
     if (mode == 1u) return s1;
     if (mode == 2u) return s2;
     if (mode == 3u) return s3;
@@ -162,8 +194,26 @@ static const char *precap_toast_text(u32 mode) {
     return s0;
 }
 
+static const char *precap_req_toast_text(u32 mode) {
+    static const char r1[] = "PRE-CAP 0.3s \xc2\xb7 SET E-SHUTTER + CONT";
+    static const char r2[] = "PRE-CAP 0.5s \xc2\xb7 SET E-SHUTTER + CONT";
+    static const char r3[] = "PRE-CAP 1.0s \xc2\xb7 SET E-SHUTTER + CONT";
+    if (mode == 1u) return r1;
+    if (mode == 3u) return r3;
+    return r2;
+}
+
+static const char *precap_buffering_toast_text(u32 mode) {
+    static const char b1[] = "PRE-CAP BUFFERING 0.3s";
+    static const char b2[] = "PRE-CAP BUFFERING 0.5s";
+    static const char b3[] = "PRE-CAP BUFFERING 1.0s";
+    if (mode == 1u) return b1;
+    if (mode == 3u) return b3;
+    return b2;
+}
+
 __attribute__((unused)) static inline u32 precap_toast_accent(u32 mode) {
-    return (mode == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD;
+    return (mode == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_TEAL;
 }
 
 /* Ver. 2.01 fused REC active classifier across 0x07E54C20 (master), 0x07E54C38 (procam), 0x07E54C60 (slot1).
@@ -184,11 +234,63 @@ static u32 precap_is_eshutter_active(u32 silent_prm, u32 sh_type_prm) {
     return (silent_prm == 2u || sh_type_prm == 3u) ? 1u : 0u;
 }
 
-/* Context-aware Pre-Capture commit toast (guides user if Movie mode or Mechanical/EFCS shutter). */
-static const char *precap_commit_toast(u32 mode, u32 sysmode, u32 eshutter_on,
+/* Ver. 2.01 PRM_setting_menu_drive_mode (0x02867BE4 -> 0x07E6ECE8, leaf 0x059E38C8):
+ *   - 0 = Single Shooting; 1 = Continuous Shooting (Lo/Mid/Hi/Hi+); 2..4 = legacy Cont; 5..16 = Timer/Bracket */
+static u32 precap_is_cont_drive(u32 drive_mode_prm) {
+    return (drive_mode_prm >= 1u && drive_mode_prm <= 4u) ? 1u : 0u;
+}
+
+/* Lock-free Ver. 2.01 LiveView screen classifier & ScreenManager z-order resolver */
+static u32 precap_is_liveview_sid(u32 sid) {
+    if (sid < 32u && ((((PRECAP_LCD_SID_MASK | PRECAP_EVF_SID_MASK) >> sid) & 1u) != 0u)) {
+        return 1u;
+    }
+    return (sid == 225u || sid == 226u) ? 1u : 0u;
+}
+
+static u32 precap_resolve_scrmgr_top_sid(const volatile u64 *view9,
+                                         const volatile u64 *ctrl3,
+                                         const volatile u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4b7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        u32 s2 = sid3[2];
+        return (s2 < 0x4b7u && !precap_is_liveview_sid(s2)) ? s2 : 0x4b7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        u32 s1 = sid3[1];
+        return (s1 < 0x4b7u && !precap_is_liveview_sid(s1)) ? s1 : 0x31au;
+    }
+    if (view9[2] != 0ULL || view9[1] != 0ULL) {
+        u32 s0 = sid3[0];
+        return (s0 < 0x4b7u && !precap_is_liveview_sid(s0)) ? s0 : 0x2e1u;
+    }
+    if (ctrl3[0] != 0ULL) return sid3[0];
+    return 0x4b7u;
+}
+
+/* Pure read-only binary search over Ver. 2.01 libObj.so InfraInput tables (0 locks!) */
+static u32 precap_infra_key_held_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl, u32 key_code) {
+    if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return 0u;
+    i32 lo = 0;
+    i32 hi = (i32)n_keys - 1;
+    while (lo <= hi) {
+        i32 mid = lo + ((hi - lo) >> 1);
+        u32 kc = *(const volatile u32 *)(cfg_tbl + (u64)(u32)mid * 0x30ULL + 0x08ULL);
+        if (kc == key_code) {
+            u32 st = *(const volatile u32 *)(cache_tbl + (u64)(u32)mid * 0x2CULL + 0x08ULL);
+            if ((st + 0x80000004u) > 3u && st == 1u) return 1u;
+            return 0u;
+        }
+        if (kc < key_code) lo = mid + 1;
+        else               hi = mid - 1;
+    }
+    return 0u;
+}
+
+/* Context-aware Pre-Capture commit toast checking SysMode + Electronic Shutter + Continuous Drive. */
+static const char *precap_commit_toast(u32 mode, u32 sysmode, u32 eshutter_on, u32 cont_drive_on,
                                        u32 *out_accent, u32 *out_dur_ms) {
-    static const char s_mov[]  = "PRE-CAP ARMED \xc2\xb7 USE STILLS+E-SHUTTER";
-    static const char s_esh[]  = "PRE-CAP ARMED \xc2\xb7 SET E-SHUTTER+CONT";
+    static const char s_mov[] = "PRE-CAP \xc2\xb7 SWITCH TO STILLS+E-SHUTTER";
     if (mode == 0u || mode >= PRECAP_NCHOICES) {
         if (out_accent) *out_accent = UX_ACCENT_SLATE;
         if (out_dur_ms) *out_dur_ms = 1500u;
@@ -196,16 +298,16 @@ static const char *precap_commit_toast(u32 mode, u32 sysmode, u32 eshutter_on,
     }
     if (sysmode == 3u) {
         if (out_accent) *out_accent = UX_ACCENT_GOLD;
-        if (out_dur_ms) *out_dur_ms = 3000u;
+        if (out_dur_ms) *out_dur_ms = 3200u;
         return s_mov;
     }
-    if (!eshutter_on) {
+    if (!eshutter_on || !cont_drive_on) {
         if (out_accent) *out_accent = UX_ACCENT_GOLD;
-        if (out_dur_ms) *out_dur_ms = 3000u;
-        return s_esh;
+        if (out_dur_ms) *out_dur_ms = 3200u;
+        return precap_req_toast_text(mode);
     }
     if (out_accent) *out_accent = UX_ACCENT_TEAL;
-    if (out_dur_ms) *out_dur_ms = 2200u;
+    if (out_dur_ms) *out_dur_ms = 2600u;
     return precap_toast_text(mode);
 }
 
@@ -278,7 +380,7 @@ __attribute__((section(".text.0hdr"), used))
 static const volatile struct hdr H = {
     PRECAP_MAGIC, 1u, 0UL, 0UL,
     0x40u, 0x80u, 0xc0u, 0x100u, 0u, PRECAP_NCHOICES,
-    0x140u, 0u, { 0u, 0u }
+    0x140u, 0u, 0u, 0u
 };
 #define FN(type, addr) ((type)(H.base + (addr)))
 #define DATA() ((volatile struct data *)H.data)
@@ -548,14 +650,66 @@ static u32 read_eshutter_active(void) {
     return precap_is_eshutter_active(sil, sht);
 }
 
+static u32 read_cont_drive_active(void) {
+    if (H.base < 0x10000UL) return 1u;
+    if (!prologue_ok(H.base, APPFW_DRIVE_MODE_FN, G_DRIVE_MODE, 5u)) return 1u;
+    u32 dm = *(const volatile u32 *)(H.base + APPFW_DRIVE_MODE_OFF);
+    return precap_is_cont_drive(dm);
+}
+
+static u32 read_active_sid(void) {
+    if (H.base < 0x10000UL) return 0x4b7u;
+    if (!prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR_GET, 8u) ||
+        !prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) return 0x4b7u;
+    u64 mgr = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (mgr < 0x10000UL) return 0x4b7u;
+    return precap_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(mgr + 0x2e8UL),
+        (const volatile u64 *)(mgr + 0x330UL),
+        (const volatile u32 *)(mgr + 0x348UL));
+}
+
+static void sleep_ms(u32 ms) {
+    struct { long sec; long nsec; } ts;
+    ts.sec  = (long)(ms / 1000u);
+    ts.nsec = (long)((ms % 1000u) * 1000000u);
+    (void)sc2(101, (long)&ts, 0L); /* SYS_nanosleep */
+}
+
 static void trigger_osd_redraw(void) {
     if (H.base < 0x10000UL) return;
     if (prologue_ok(H.base, APPFW_DRAW_STATE_B_FN, G_DRAW_STATE_B, 4u)) {
         u64 dsb_va = *(const volatile u64 *)(H.base + APPFW_DRAW_STATE_B_GOT);
         if (dsb_va == H.base + APPFW_DRAW_STATE_B_OFF) {
-            *(volatile u32 *)dsb_va = 1u;
+            volatile u32 *dsb = (volatile u32 *)dsb_va;
+            u32 v = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
+            if (v == 2u || v == 3u) {
+                (void)__atomic_compare_exchange_n(dsb, &v, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            }
+            DATA()->redraw_calls++;
         }
     }
+}
+
+static int precap_post_ux_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
+    return ux_post_toast(H.base, UX_SRC_PRECAP, prio, accent, dur_ms,
+                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
+}
+
+static u32 read_phy_key_held(volatile struct data *d, u32 key_code) {
+    u64 lb = __atomic_load_n(&d->libobj_base, __ATOMIC_ACQUIRE);
+    if (lb < 0x10000UL) return 0u;
+    if (!prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
+        return 0u;
+    }
+    u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+    if (inst < 0x10000UL) return 0u;
+    u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20UL);
+    u32 n_keys    = *(const volatile u32 *)(inst + 0x2CUL);
+    u64 cache_tbl = *(const volatile u64 *)(inst + 0x38UL);
+    return precap_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, key_code);
 }
 
 static void notify_leaf_sid(void) {
@@ -584,6 +738,7 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u) ||
         !prologue_ok(lb, LIBOBJ_MKTEXT, G_MKTEXT, 8u)) return 2u;
 
+    __atomic_store_n(&d->libobj_base, lb, __ATOMIC_RELEASE);
     u64 impl  = *(const volatile u64 *)(lb + LIBOBJ_IMPL);
     u64 table = impl ? *(const volatile u64 *)(impl + 0x20UL) : 0UL;
     if (!table) return 0u;
@@ -620,6 +775,60 @@ __attribute__((noinline)) static u32 label_init_once(void) {
 static void ensure_labels(void) {
     volatile struct data *d = DATA();
     if (d->label == 0u) d->label = label_init_once();
+}
+
+void *precap_worker_main(void *arg);
+
+__attribute__((noinline))
+static int spawn_s1_worker(void) {
+    static const char s_ainit[] = "pthread_attr_init";
+    static const char s_adet[]  = "pthread_attr_setdetachstate";
+    static const char s_adest[] = "pthread_attr_destroy";
+    static const char s_pcr[]   = "pthread_create";
+    static const char s_pdet[]  = "pthread_detach";
+    if (H.base < 0x10000UL || H.e_worker == 0u) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000UL) return 0;
+    dlsym_t dl = FN(dlsym_t, APPFW_DLSYM);
+    pt_create_t p_cr = (pt_create_t)dl(0, s_pcr);
+    if (!p_cr) return 0;
+    pt_attr_init_t    p_init = (pt_attr_init_t)dl(0, s_ainit);
+    pt_attr_setint_t  p_det  = (pt_attr_setint_t)dl(0, s_adet);
+    pt_attr_destroy_t p_dest = (pt_attr_destroy_t)dl(0, s_adest);
+    void *(*entry)(void *) = (void *(*)(void *))((u64)&H + (u64)H.e_worker);
+    u64 tid = 0UL;
+    u64 attr[16];
+    int rc = -1;
+    if (p_init && p_det && p_dest) {
+        for (u32 i = 0u; i < 16u; i++) attr[i] = 0UL;
+        if (p_init(attr) == 0) {
+            (void)p_det(attr, 1); /* PTHREAD_CREATE_DETACHED */
+            rc = p_cr(&tid, (const void *)attr, entry, 0);
+            (void)p_dest(attr);
+        }
+    }
+    if (rc != 0) {
+        rc = p_cr(&tid, 0, entry, 0);
+        if (rc == 0) {
+            pt_detach_tid_t p_dt = (pt_detach_tid_t)dl(0, s_pdet);
+            if (p_dt) (void)p_dt(tid);
+        }
+    }
+    return (rc == 0) ? 1 : 0;
+}
+
+static void ensure_s1_worker_started(volatile struct data *d) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 exp = PRECAP_WORKER_STOPPED;
+    if (__atomic_compare_exchange_n(&d->worker_state, &exp, PRECAP_WORKER_STARTING, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (spawn_s1_worker()) {
+            d->worker_spawns++;
+        } else {
+            __atomic_store_n(&d->worker_state, PRECAP_WORKER_STOPPED, __ATOMIC_RELEASE);
+        }
+    }
 }
 
 __attribute__((section(".text.1avail"), used))
@@ -690,13 +899,14 @@ u32 precap_commit(u32 alias) {
         return 0u;
     }
 
-    u32 t_acc = UX_ACCENT_GOLD, t_dur = 2000u;
-    const char *t_msg = precap_commit_toast(m, read_sysmode(), read_eshutter_active(), &t_acc, &t_dur);
-    if (ux_post_toast(H.base, UX_SRC_PRECAP, UX_PRIO_ACTION, t_acc,
-                      t_dur, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, t_msg)) {
+    u32 t_acc = UX_ACCENT_GOLD, t_dur = 2600u;
+    const char *t_msg = precap_commit_toast(m, read_sysmode(), read_eshutter_active(),
+                                            read_cont_drive_active(), &t_acc, &t_dur);
+    if (precap_post_ux_toast(UX_PRIO_ACTION, t_acc, t_dur, t_msg)) {
         d->toast_sent++;
-        trigger_osd_redraw();
     }
+    trigger_osd_redraw();
+    if (m != 0u) ensure_s1_worker_started(d);
     notify_leaf_sid();
     return 1u;
 }
@@ -711,9 +921,118 @@ __attribute__((section(".text.6putback"), used))
 void precap_putback(void) {
     volatile struct data *d = DATA();
     d->putback_cnt++;
+    __atomic_store_n(&d->shutdown, 1u, __ATOMIC_SEQ_CST);
+    for (u32 w = 0u; w < 40u; w++) {
+        if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == PRECAP_WORKER_STOPPED) break;
+        sleep_ms(10u);
+    }
     if (!d->snap_valid || d->cur_mode == 0u) return;
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
     (void)precap_apply_hw(0u);
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
 }
+
+static int precap_worker_step(volatile struct data *d);
+
+__attribute__((used, noinline))
+void *precap_worker_main(void *arg) {
+    (void)arg;
+    volatile struct data *d = DATA();
+    __atomic_store_n(&d->worker_state, PRECAP_WORKER_RUNNING, __ATOMIC_RELEASE);
+    d->prev_trig_held = 0u;
+    d->hold_ticks     = 0u;
+    while (precap_worker_step(d)) {
+        /* polls read-only InfraInput S1 / AF-ON while Pre-Capture is armed */
+    }
+    d->prev_trig_held = 0u;
+    d->hold_ticks     = 0u;
+    d->worker_exits++;
+    __atomic_store_n(&d->worker_state, PRECAP_WORKER_STOPPED, __ATOMIC_RELEASE);
+    return (void *)0;
+}
+#else /* HOST_TEST stubs for live S1/AF-ON buffering step */
+extern u32  precap_host_sysmode(void);
+extern u32  precap_host_rec_active(void);
+extern u32  precap_host_active_sid(void);
+extern u32  precap_host_eshutter(void);
+extern u32  precap_host_cont_drive(void);
+extern u32  precap_host_key_held(u32 key_code);
+extern void precap_host_redraw(void);
+extern void precap_host_sleep_ms(u32 ms);
+static u32  read_sysmode(void) { return precap_host_sysmode(); }
+static u32  read_rec_active(void) { return precap_host_rec_active(); }
+static u32  read_active_sid(void) { return precap_host_active_sid(); }
+static u32  read_eshutter_active(void) { return precap_host_eshutter(); }
+static u32  read_cont_drive_active(void) { return precap_host_cont_drive(); }
+static u32  read_phy_key_held(volatile struct data *d, u32 kc) { (void)d; return precap_host_key_held(kc); }
+static void trigger_osd_redraw(void) { precap_host_redraw(); }
+static void sleep_ms(u32 ms) { precap_host_sleep_ms(ms); }
+static int  precap_post_ux_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
+    return ux_post_toast(0x100000ULL, UX_SRC_PRECAP, prio, accent, dur_ms,
+                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
+}
 #endif /* HOST_TEST */
+
+/* Shared live S1 / AF-ON buffering monitor tick (target + HOST_TEST identical!).
+ * Returns 1 while armed, 0 on Off or L38 shutdown so the lazy worker exits cleanly. */
+static int precap_worker_step(volatile struct data *d) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        d->prev_trig_held = 0u;
+        d->hold_ticks     = 0u;
+        return 0;
+    }
+    u32 mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0u || mode >= PRECAP_NCHOICES) {
+        d->prev_trig_held = 0u;
+        d->hold_ticks     = 0u;
+        return 0;
+    }
+
+    u32 trig_kc = (mode == 4u) ? PHY_KEY_TACT_AFON : PHY_KEY_TACT_LOCK;
+    u32 held    = read_phy_key_held(d, trig_kc);
+    u32 prev    = d->prev_trig_held;
+    d->prev_trig_held = held;
+
+    if (held != 0u) {
+        u32 sm  = read_sysmode();
+        u32 rec = read_rec_active();
+        u32 sid = read_active_sid();
+        if (sm == 2u && rec == 0u && precap_is_liveview_sid(sid)) {
+            u32 esh  = read_eshutter_active();
+            u32 cont = read_cont_drive_active();
+            if (prev == 0u) {
+                d->hold_ticks = 0u;
+                if (esh && cont) {
+                    if (precap_post_ux_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL, 1600u,
+                                             precap_buffering_toast_text(mode))) {
+                        d->buf_toast_cnt++;
+                        d->toast_sent++;
+                    }
+                    trigger_osd_redraw();
+                } else {
+                    if (precap_post_ux_toast(UX_PRIO_WARN, UX_ACCENT_GOLD, 2400u,
+                                             precap_req_toast_text(mode))) {
+                        d->toast_sent++;
+                    }
+                    trigger_osd_redraw();
+                }
+            } else if (esh && cont) {
+                d->hold_ticks++;
+                if (d->hold_ticks >= PRECAP_HOLD_REFRESH_T) {
+                    d->hold_ticks = 0u;
+                    if (precap_post_ux_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL, 1600u,
+                                             precap_buffering_toast_text(mode))) {
+                        d->buf_toast_cnt++;
+                        d->toast_sent++;
+                    }
+                    trigger_osd_redraw();
+                }
+            }
+        }
+    } else {
+        d->hold_ticks = 0u;
+    }
+
+    sleep_ms(PRECAP_POLL_MS);
+    return 1;
+}

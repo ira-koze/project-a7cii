@@ -152,6 +152,18 @@ APPFW_AUDIO_VOL_OFF          = 0x07E73600
 APPFW_SET_AUDIO_SIGNALS_IPC  = 0x034C73D8
 APPFW_GETTER_SHUTTER_FIELD   = 0x028681AC
 APPFW_SHUTTER_FIELD_OFF      = 0x07E6F200
+APPFW_GETTER_STILL_STAT      = 0x0285F248  # PRM 0x0180 still_image_shooting_status (u8 @ 0x07E5D5F0)
+APPFW_STILL_STAT_OFF         = 0x07E5D5F0
+APPFW_GETTER_SYSMODE         = 0x0285F040  # system_mode (u32 @ 0x07E5D428: 2=Stills, 3=Movie)
+APPFW_SYSMODE_OFF            = 0x07E5D428
+APPFW_GETTER_REC_STAT0       = 0x0285C1B8  # Movie REC status words (1..3 = active)
+APPFW_REC_STAT0_OFF          = 0x07E54C20
+APPFW_GETTER_REC_STAT1       = 0x0285C1E0
+APPFW_REC_STAT1_OFF          = 0x07E54C38
+APPFW_GETTER_REC_STAT2       = 0x0285C230
+APPFW_REC_STAT2_OFF          = 0x07E54C60
+APPFW_GETTER_INTVL_REC       = 0x0285E914  # PRM 0x0145 interval_rec_state (u32 @ 0x07E5C280: !=0 = Timelapse/Intervalometer)
+APPFW_INTVL_REC_OFF          = 0x07E5C280
 APPFW_AUDIO_VOL_LEAF_EN9_OFF = 0x05A5346E  # Leaf didx=0x42e @ 0x05A53430 + 0x3E (0 on ILCE-7CM2)
 
 LIBOBJ_INST              = 0x00174F78
@@ -883,13 +895,25 @@ def build_pool_header(pool_h: Path):
     g_avol        = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUDIO_VOL, 20))
     g_set_asig    = struct.unpack("<6I", appfw.at(APPFW_SET_AUDIO_SIGNALS_IPC, 24))
     g_sh_field    = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUTTER_FIELD, 20))
+    g_still_stat  = struct.unpack("<5I", appfw.at(APPFW_GETTER_STILL_STAT, 20))
+    g_sysmode     = struct.unpack("<5I", appfw.at(APPFW_GETTER_SYSMODE, 20))
+    g_rec_stat0   = struct.unpack("<5I", appfw.at(APPFW_GETTER_REC_STAT0, 20))
+    g_rec_stat1   = struct.unpack("<5I", appfw.at(APPFW_GETTER_REC_STAT1, 20))
+    g_rec_stat2   = struct.unpack("<5I", appfw.at(APPFW_GETTER_REC_STAT2, 20))
+    g_intvl_rec   = struct.unpack("<5I", appfw.at(APPFW_GETTER_INTVL_REC, 20))
 
-    assert g_dlsym[3]    == 0xD61F0220
-    assert g_beep_tbl[4] == 0xD65F03C0
-    assert g_silent[4]   == 0xD65F03C0
-    assert g_asig[4]     == 0xD65F03C0
-    assert g_avol[4]     == 0xD65F03C0
-    assert g_sh_field[4] == 0xD65F03C0
+    assert g_dlsym[3]      == 0xD61F0220
+    assert g_beep_tbl[4]   == 0xD65F03C0
+    assert g_silent[4]     == 0xD65F03C0
+    assert g_asig[4]       == 0xD65F03C0
+    assert g_avol[4]       == 0xD65F03C0
+    assert g_sh_field[4]   == 0xD65F03C0
+    assert g_still_stat[4] == 0xD65F03C0
+    assert g_sysmode[4]    == 0xD65F03C0
+    assert g_rec_stat0[4]  == 0xD65F03C0
+    assert g_rec_stat1[4]  == 0xD65F03C0
+    assert g_rec_stat2[4]  == 0xD65F03C0
+    assert g_intvl_rec[4]  == 0xD65F03C0
     assert appfw.u16(APPFW_AUDIO_VOL_LEAF_EN9_OFF) == 0, "Expected leaf 0x42e en9==0 on ILCE-7CM2!"
     # Confirm STP x29, x30, [sp, #-0x20]! on all 8 audio/DMM wrappers
     for nm, g in (
@@ -1019,6 +1043,18 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SET_AUDIO_SIGNALS_IPC  0x{APPFW_SET_AUDIO_SIGNALS_IPC:x}UL",
         f"#define APPFW_GETTER_SHUTTER_FIELD   0x{APPFW_GETTER_SHUTTER_FIELD:x}UL",
         f"#define APPFW_SHUTTER_FIELD_OFF      0x{APPFW_SHUTTER_FIELD_OFF:x}UL",
+        f"#define APPFW_GETTER_STILL_STAT      0x{APPFW_GETTER_STILL_STAT:x}UL",
+        f"#define APPFW_STILL_STAT_OFF         0x{APPFW_STILL_STAT_OFF:x}UL",
+        f"#define APPFW_GETTER_SYSMODE         0x{APPFW_GETTER_SYSMODE:x}UL",
+        f"#define APPFW_SYSMODE_OFF            0x{APPFW_SYSMODE_OFF:x}UL",
+        f"#define APPFW_GETTER_REC_STAT0       0x{APPFW_GETTER_REC_STAT0:x}UL",
+        f"#define APPFW_REC_STAT0_OFF          0x{APPFW_REC_STAT0_OFF:x}UL",
+        f"#define APPFW_GETTER_REC_STAT1       0x{APPFW_GETTER_REC_STAT1:x}UL",
+        f"#define APPFW_REC_STAT1_OFF          0x{APPFW_REC_STAT1_OFF:x}UL",
+        f"#define APPFW_GETTER_REC_STAT2       0x{APPFW_GETTER_REC_STAT2:x}UL",
+        f"#define APPFW_REC_STAT2_OFF          0x{APPFW_REC_STAT2_OFF:x}UL",
+        f"#define APPFW_GETTER_INTVL_REC       0x{APPFW_GETTER_INTVL_REC:x}UL",
+        f"#define APPFW_INTVL_REC_OFF          0x{APPFW_INTVL_REC_OFF:x}UL",
         f"#define APPFW_AUDIO_VOL_LEAF_EN9_OFF 0x{APPFW_AUDIO_VOL_LEAF_EN9_OFF:x}UL",
         f"#define LIBOBJ_INST                  0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT             0x{LIBOBJ_MKTEXT:x}UL",
@@ -1040,6 +1076,12 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_AUDIO_VOL[5]     = {{ {fmt_u32(g_avol)} }};",
         f"static const u32 G_SET_AUDIO_SIG[6] = {{ {fmt_u32(g_set_asig)} }};",
         f"static const u32 G_SHUTTER_FIELD[5] = {{ {fmt_u32(g_sh_field)} }};",
+        f"static const u32 G_STILL_STAT[5]    = {{ {fmt_u32(g_still_stat)} }};",
+        f"static const u32 G_SYSMODE[5]       = {{ {fmt_u32(g_sysmode)} }};",
+        f"static const u32 G_REC_STAT0[5]     = {{ {fmt_u32(g_rec_stat0)} }};",
+        f"static const u32 G_REC_STAT1[5]     = {{ {fmt_u32(g_rec_stat1)} }};",
+        f"static const u32 G_REC_STAT2[5]     = {{ {fmt_u32(g_rec_stat2)} }};",
+        f"static const u32 G_INTVL_REC[5]     = {{ {fmt_u32(g_intvl_rec)} }};",
         f"static const struct shutter_label_slot SHUTTER_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -1219,6 +1261,22 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "shutter.elf"
     raw = td / "shutter.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "shutter_sound_block.c"), "-o", str(obj)])
+    # Zero R_AARCH64_ABS64 / R_AARCH64_ABS32 reloc audit on object file (prevents Section 1B ptrs!)
+    ob = obj.read_bytes()
+    o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+    for i in range(o_shnum):
+        sh = o_shoff + i * o_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz = struct.unpack_from("<IIQQQQ", ob, sh)
+        if sh_type == 4:
+            snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+            for roff in range(sh_off, sh_off + sh_sz, 24):
+                r_off, r_info, _ = struct.unpack_from("<QQq", ob, roff)
+                rtype = r_info & 0xFFFFFFFF
+                assert rtype not in (257, 258, 1025, 1027), (
+                    f"FORBIDDEN absolute reloc type {rtype} in {snm} @ 0x{r_off:x}!"
+                )
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,shutter_avail", "-Wl,-u,shutter_cond", "-Wl,-u,shutter_get",

@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "33.2")
+        self.assertEqual(M.APP_VERSION, "38.0")
         self.assertEqual(len(M.MODULE_TOGGLES), 52)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -457,6 +457,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
             M.SuitePlan(mode="menus-only", highfps_scope=True),
             M.SuitePlan(mode="menus-only", lab_scope30p_12b=True),
             M.SuitePlan(mode="menus-only", lab_sq240p=True),
+            M.SuitePlan(mode="menus-only", lab_58k_50p=True),
         ):
             warns = M.plan_warnings(lab_plan)
             self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in warns), msg=str(lab_plan))
@@ -539,6 +540,69 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
             M.build_cli_args(plan_af, action_af or "go"),
             ["--mode", "menus-only", "--lab-allfps", "--go"],
         )
+
+        # Wave 35-37 opt-in --bt-a2dp, --lab-58k-50p & 6 Wave 36-37 frontier flags (default OFF)
+        plan_a2dp, act_a2dp, errs_a2dp = M.plan_from_dict(
+            {"mode": "multi", "lab_ff60p_2f": True, "bt_a2dp": True, "wake_heal": True, "action": "go"}
+        )
+        self.assertEqual(errs_a2dp, [])
+        assert plan_a2dp is not None
+        self.assertEqual(M.estimate_step_count(plan_a2dp), 70)
+        self.assertEqual(
+            M.build_cli_args(plan_a2dp, act_a2dp or "go"),
+            ["--mode", "multi", "--lab-ff60p-2f", "--bt-a2dp", "--go"],
+        )
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", bt_a2dp=True)))
+
+        # Shared avcam_bt_audio_c2_v1 deduplicates ONCE across --bt-mic + --bt-earbud-mic + --bt-a2dp
+        plan_bt3, _, errs_bt3 = M.plan_from_dict(
+            {"mode": "multi", "lab_ff60p_2f": True, "bt_mic": True, "bt_earbud_mic": True, "bt_a2dp": True, "wake_heal": True, "action": "go"}
+        )
+        self.assertEqual(errs_bt3, [])
+        assert plan_bt3 is not None
+        self.assertEqual(M.estimate_step_count(plan_bt3), 72)
+
+        plan_58k, act_58k, errs_58k = M.plan_from_dict(
+            {"mode": "menus-only", "lab_58k_50p": True, "action": "go"}
+        )
+        self.assertEqual(errs_58k, [])
+        assert plan_58k is not None
+        self.assertEqual(M.wake_heal_family(plan_58k), "LAB")
+        self.assertEqual(M.estimate_step_count(plan_58k), 63)
+        self.assertEqual(
+            M.build_cli_args(plan_58k, act_58k or "go"),
+            ["--mode", "menus-only", "--lab-58k-50p", "--go"],
+        )
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_58k_50p=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", lab_58k_50p=True, lab_sq240p=True)))
+
+        # MAX Frontier Opt-In (Flagship + 9 Wave 35-38 frontier flags + arcade = 79 steps w/ Wake-Heal)
+        plan_max, act_max, errs_max = M.plan_from_dict(
+            {
+                "mode": "multi",
+                "lab_ff60p_2f": True,
+                "wake_heal": True,
+                "bt_a2dp": True,
+                "bt_earbud_mic": True,
+                "field_triggers": True,
+                "vintage_lens": True,
+                "wifi_gallery": True,
+                "apple_live_photo": True,
+                "face_af_burst": True,
+                "melanin_lab": True,
+                "af_pro": True,
+                "arcade": True,
+                "action": "go",
+            }
+        )
+        self.assertEqual(errs_max, [])
+        assert plan_max is not None
+        self.assertEqual(M.estimate_step_count(plan_max), 79)
+        max_argv = M.build_cli_args(plan_max, act_max or "go")
+        for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--arcade"):
+            self.assertIn(flag, max_argv)
+        for key in ("bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro"):
+            self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", **{key: True})), msg=key)
 
     def test_pro_bitrate_error_mentions_multi_native(self) -> None:
         errs = M.validate_plan(M.SuitePlan(mode="multi", pro_bitrate=True))

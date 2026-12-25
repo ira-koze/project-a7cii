@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="hub-shell">
+  <div class="hub-shell" id="hub-shell" data-tech-details="false">
     <!-- Restrained Dark-Cinema Single Top Bar (5-View Architecture) -->
     <header class="topbar" id="hub-topbar" role="banner">
       <div class="topbar-inner">
@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v33.2</span>
+          <span class="brand-ver">v38.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,12 +68,12 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (325 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (361 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
             </div>
-            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · 68 volatile RAM steps · ~60s · Wake-Heal on</p>
+            <p class="view-sub" id="install-subtitle">NTSC 24p/60p · Ready in ~60s · Wake-Heal on · 0 flash writes</p>
           </div>
 
           <!-- 1. First-Run Visual 1-Click BODYDATA.DAT Setup Wizard (ONLY shown when needs_setup === true) -->
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 325 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 361 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -108,7 +108,7 @@
               <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
                 <div class="setup-build-head">
                   <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 92</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 101</span>
                 </div>
                 <div class="progress-track">
                   <div id="ws-build-fill" class="progress-fill"></div>
@@ -135,17 +135,54 @@
             </div>
           </section>
 
-          <!-- 2. 4 Curated Preset Cards (incl. Film & Stills Quick Mode) -->
+          <!-- 2. Calm 3-Path Chooser (Flagship · Film & Stills · Custom Pick) -->
           <div class="section-block">
             <div class="block-label-row">
-              <span class="block-label">Preset</span>
-              <span id="custom-indicator" class="custom-indicator hidden">
-                <span>Custom selection</span>
-                <button type="button" id="reset-preset-btn" class="link-btn">Reset to Flagship</button>
-              </span>
+              <span class="block-label">Choose Your Setup</span>
+              <div class="block-label-actions">
+                <span id="custom-indicator" class="custom-indicator hidden">
+                  <span>Custom selection</span>
+                  <button type="button" id="reset-preset-btn" class="link-btn">Reset to Flagship</button>
+                </span>
+                <button type="button" id="tech-details-toggle" class="tech-pill-btn" aria-pressed="false" title="Show or hide technical step counts, hardware tags, and CLI commands">
+                  Technical details &amp; CLI
+                </button>
+              </div>
             </div>
-            <div id="preset-grid" class="preset-grid" role="radiogroup" aria-label="Curated suite presets"></div>
+            <div id="preset-grid" class="preset-grid preset-grid-three" role="radiogroup" aria-label="Curated suite presets"></div>
           </div>
+
+          <!-- 2A. 2-Click Custom Pick Focus Bar (Shown cleanly when Custom Pick is active) -->
+          <section id="custom-pick-bar" class="surface-card padded-card custom-pick-card" aria-label="2-click modular quick picks" hidden>
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">2-Click Modular Focus</h2>
+                <p class="card-sub">Start with a focused combination using existing modular toggles, or cherry-pick individual features.</p>
+              </div>
+              <button type="button" id="custom-pick-open-all" class="link-btn accent">Pick individual features →</button>
+            </div>
+            <div id="custom-pick-grid" class="quick-pick-grid" role="group" aria-label="Modular focus quick picks"></div>
+          </section>
+
+          <!-- 2A-2. Plain-English "What Your Camera Gains" Summary Cards -->
+          <section id="camera-gains-strip" class="gains-grid" aria-label="What your camera gains">
+            <div class="gain-card">
+              <span class="gain-title">Uncropped 4K 50p / 60p</span>
+              <p class="gain-copy">Shoot full-frame 4K 50p/60p without Sony's 1.5× APS-C crop, protected by automatic Proxy safety.</p>
+            </div>
+            <div class="gain-card">
+              <span class="gain-title">True 3:2 Open Gate Video</span>
+              <p class="gain-copy">Capture the full sensor height in 4K, 5.7K, and 6.9K so one take reframes cleanly for wide and vertical edits.</p>
+            </div>
+            <div class="gain-card">
+              <span class="gain-title">12 Film Rolls, Mist &amp; Ultra HDR</span>
+              <p class="gain-copy">Fuji, Kodak, and Ricoh looks, optical Black/White Mist, Color Chrome, XPAN 65:24 stills, and 35mm grain.</p>
+            </div>
+            <div class="gain-card">
+              <span class="gain-title">Cinema Tools &amp; Wake-Heal</span>
+              <p class="gain-copy">180° Shutter Angle, Dual Base ISO Cine EI, 60 fps scopes, front REC tally LED, and 911 ms Wake-Heal.</p>
+            </div>
+          </section>
 
           <!-- 2B. Film & Stills Quick Workbench (Shown cleanly when Film & Stills preset is active) -->
           <section id="film-stills-workbench" class="surface-card fs-workbench" aria-label="Film and Stills Quick Mode workbench" hidden>
@@ -237,7 +274,7 @@
                   <span class="row-title">Wake-Heal (911 ms)</span>
                   <span class="status-tag passed">Proven</span>
                 </div>
-                <p class="row-desc">Restores volatile RAM across sleep &amp; power switches.</p>
+                <p class="row-desc">Keeps your cinema tools active across sleep and power switches — zero flash writes.</p>
                 <div id="wake-prereq-bar" class="inline-prereq hidden">
                   <span id="wake-prereq-text"></span>
                   <button type="button" id="wake-align-btn" class="link-btn accent">Align prerequisites</button>
@@ -253,7 +290,7 @@
             <div class="surface-row toggle-row">
               <div class="row-copy">
                 <span class="row-title">PAL 25p / 50p Region</span>
-                <p class="row-desc">Switch timing pools from NTSC (24p/60p) to PAL (25p/50p).</p>
+                <p class="row-desc">Switch camera video standards from NTSC (24p / 60p) to PAL (25p / 50p) for 50 Hz regions.</p>
               </div>
               <label class="switch" for="quick-pal-toggle">
                 <input type="checkbox" id="quick-pal-toggle" class="switch-input" />
@@ -264,8 +301,11 @@
 
             <div class="surface-row toggle-row">
               <div class="row-copy">
-                <span class="row-title">Imola2 Cinema Master</span>
-                <p class="row-desc">Flat 16×16 quantization, SAO off, softened deblocking.</p>
+                <div class="row-title-line">
+                  <span class="row-title">Cleaner 4K Detail</span>
+                  <span class="status-tag neutral tech-only-inline">Imola2 Cinema Master</span>
+                </div>
+                <p class="row-desc">Preserves fine 4K texture and natural film grain by softening aggressive video smoothing.</p>
               </div>
               <label class="switch" for="quick-imola-toggle">
                 <input type="checkbox" id="quick-imola-toggle" class="switch-input" />
@@ -278,9 +318,9 @@
               <div class="row-copy">
                 <div class="row-title-line">
                   <span class="row-title">JP / KR / CN → English (34 Languages)</span>
-                  <span class="status-tag neutral">Wave 31</span>
+                  <span class="status-tag neutral">RAM Only</span>
                 </div>
-                <p class="row-desc">Unlock all 34 built-in Ver. 2.01 languages &amp; switch active UI to English in volatile RAM.</p>
+                <p class="row-desc">Unlocks all 34 built-in menu languages and switches the camera UI to English in temporary RAM.</p>
               </div>
               <label class="switch" for="quick-force-en-toggle">
                 <input type="checkbox" id="quick-force-en-toggle" class="switch-input" />
@@ -295,8 +335,8 @@
                   <span class="row-title">Auto-Restore (4 s)</span>
                   <span id="watch-status-pill" class="status-tag neutral">Standby</span>
                 </div>
-                <p class="row-desc">Reloads active session over USB-C after battery swaps; pairs with in-camera SD Session Snapshot (<code>SESSION_STATE.BIN</code>).</p>
-                <p id="watch-meta-line" class="watch-meta-line mono-quiet">Daemon idle · 0 restores · 054C:096F guard</p>
+                <p class="row-desc">Reloads your active session over USB-C after battery swaps; pairs with SD Session Snapshot (<code>SESSION_STATE.BIN</code>).</p>
+                <p id="watch-meta-line" class="watch-meta-line mono-quiet">Ready · Automatically reloads after battery swaps</p>
               </div>
               <label class="switch" for="quick-autorestore-toggle">
                 <input type="checkbox" id="quick-autorestore-toggle" class="switch-input" />
@@ -323,10 +363,10 @@
             <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">52</span> modules →
+                Customize all <span id="customize-count">52</span> features →
               </button>
               <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
-                Quick CLI preview
+                Technical details &amp; CLI
               </button>
             </div>
 
@@ -389,7 +429,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v33.2 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v38.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -409,12 +449,17 @@
           <div class="view-header">
             <div class="view-title-row">
               <h2 class="view-title">Custom Modules</h2>
-              <div class="segmented" id="region-seg-group" role="group" aria-label="Broadcast region">
-                <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true">NTSC</button>
-                <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
+              <div class="head-actions">
+                <button type="button" id="custom-tech-toggle" class="tech-pill-btn" aria-pressed="false">
+                  Technical details &amp; CLI
+                </button>
+                <div class="segmented" id="region-seg-group" role="group" aria-label="Broadcast region">
+                  <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true">NTSC</button>
+                  <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
+                </div>
               </div>
             </div>
-            <p class="view-sub">Fine-tune capture modes, 240p/200p V-ROI S&amp;Q, 95.5%-FF 120p OG, 6K 30p CinemaScope &amp; Unified All-FPS Lab Silicon engines, codec flags, and all 52 modular unlocks with inline dependency checks.</p>
+            <p class="view-sub">Pick exactly which camera capabilities you want active — toggle Technical details &amp; CLI anytime to inspect hardware tags and exact command lines.</p>
           </div>
 
           <!-- Capture Mode & Silicon Engine Card -->
@@ -470,6 +515,69 @@
                   <span>
                     <strong class="check-label">Camera-Side BT Wireless Mic (--bt-mic)</strong>
                     <span class="check-sub">48 kHz LPCM av-cam bridge + Slot #24 · Wake-Heal safe</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-bt-a2dp">
+                  <input type="checkbox" id="opt-bt-a2dp" />
+                  <span>
+                    <strong class="check-label">Wireless BT A2DP Headphone Monitor (--bt-a2dp)</strong>
+                    <span class="check-sub">48 kHz stereo Bluetooth earbud monitoring via libbsa.so + shared BTAB · Wake-Heal safe</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-bt-earbud-mic">
+                  <input type="checkbox" id="opt-bt-earbud-mic" />
+                  <span>
+                    <strong class="check-label">Direct BT Earbuds Mic (--bt-earbud-mic)</strong>
+                    <span class="check-sub">HFP/mSBC 16 kHz → 48 kHz wireless earbud mic + shared BTAB · Wake-Heal safe</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-field-triggers">
+                  <input type="checkbox" id="opt-field-triggers" />
+                  <span>
+                    <strong class="check-label">Motion &amp; Clap/Snap Field Triggers (--field-triggers)</strong>
+                    <span class="check-sub">Optical motion &amp; acoustic clap/snap shutter/REC triggers · 0 B cave</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-vintage-lens">
+                  <input type="checkbox" id="opt-vintage-lens" />
+                  <span>
+                    <strong class="check-label">Vintage Manual Lens Profiles (--vintage-lens)</strong>
+                    <span class="check-sub">SD LENSES.CFG profiles, instant IBIS focal switch &amp; focus assist · 0 NVRAM</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-wifi-gallery">
+                  <input type="checkbox" id="opt-wifi-gallery" />
+                  <span>
+                    <strong class="check-label">In-Camera Wi-Fi Instant Gallery (--wifi-gallery)</strong>
+                    <span class="check-sub">Read-only SD HTTP/1.1 gallery server over camera Wi-Fi · 0 NAND</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-apple-live-photo">
+                  <input type="checkbox" id="opt-apple-live-photo" />
+                  <span>
+                    <strong class="check-label">Native Apple Live Photos (--apple-live-photo)</strong>
+                    <span class="check-sub">3 s MJPEG QuickTime .MOV + paired UUID JPEG on SD · 0 NAND</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-face-af-burst">
+                  <input type="checkbox" id="opt-face-af-burst" />
+                  <span>
+                    <strong class="check-label">Face-Only Video AF Hold + Smart Burst (--face-af-burst)</strong>
+                    <span class="check-sub">Anti-background-hunt Face AF Hold + adaptive burst buffer throttle &amp; gauge</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-melanin-lab">
+                  <input type="checkbox" id="opt-melanin-lab" />
+                  <span>
+                    <strong class="check-label">Real-Tone Melanin Cinema Lab (--melanin-lab)</strong>
+                    <span class="check-sub">MST 1–10 False Color (Rec.709/S-Log3 0 ms IPSX MLUT), 4 Spectral MLUTs &amp; Spot Meter</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-af-pro">
+                  <input type="checkbox" id="opt-af-pro" />
+                  <span>
+                    <strong class="check-label">AF Pro &amp; Melanin-Safe Face AE Tuning (--af-pro)</strong>
+                    <span class="check-sub">Ver. 2.01 volatile AF/AE presets + frame_info_holder dual-read lock telemetry</span>
                   </span>
                 </label>
                 <label class="check-row" for="opt-pro-bitrate">
@@ -542,15 +650,15 @@
             <div id="module-grid" class="module-grid"></div>
           </div>
 
-          <!-- Docked Live CLI Command Preview Bar -->
+          <!-- Docked Apply Bar & Expandable CLI Preview -->
           <div class="surface-card padded-card cli-dock" id="custom-cli-bar">
             <div class="card-head">
               <div>
-                <h3 class="card-title">Live CLI Command</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet">68 steps</span></p>
+                <h3 class="card-title">Ready to Apply</h3>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet tech-only-inline">68 steps</span><span class="plain-only-inline">100% volatile RAM · 0 flash writes</span></p>
               </div>
               <div class="head-actions">
-                <div class="segmented" id="shell-seg-group" role="group" aria-label="Shell syntax">
+                <div class="segmented tech-only-flex" id="shell-seg-group" role="group" aria-label="Shell syntax">
                   <button type="button" class="seg-btn cli-tab active" data-shell="powershell">PowerShell</button>
                   <button type="button" class="seg-btn cli-tab" data-shell="posix">Bash</button>
                 </div>
@@ -558,18 +666,20 @@
               </div>
             </div>
 
-            <div class="cli-box">
-              <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go</code>
-              <button type="button" id="btn-copy-cli" class="btn-secondary btn-sm">Copy</button>
-            </div>
+            <div class="tech-only-block">
+              <div class="cli-box">
+                <code id="cli-command-code" class="cli-code">python -B tools/apply_a7cii_suite.py --mode multi --lab-ff60p-2f --go</code>
+                <button type="button" id="btn-copy-cli" class="btn-secondary btn-sm">Copy</button>
+              </div>
 
-            <details class="step-accordion" id="step-accordion">
-              <summary class="step-summary">
-                <span>Inspect ordered step plan</span>
-                <span class="mono-quiet">Volatile RAM · 0 NAND</span>
-              </summary>
-              <ol id="step-list" class="step-list"></ol>
-            </details>
+              <details class="step-accordion" id="step-accordion">
+                <summary class="step-summary">
+                  <span>Inspect ordered step plan</span>
+                  <span class="mono-quiet">Volatile RAM · 0 NAND</span>
+                </summary>
+                <ol id="step-list" class="step-list"></ol>
+              </details>
+            </div>
           </div>
         </div>
       </section>
@@ -580,98 +690,170 @@
       <section id="view-luts" class="view-panel" role="tabpanel" aria-labelledby="nav-luts" hidden>
         <div class="wide-wrap">
           <div class="view-header">
-            <h2 class="view-title">Director's Monitor &amp; 3D LUT Studio</h2>
-            <p class="view-sub">60fps real-time UVC/HDMI live monitoring with Cinema Look Forge 33³ grading, Movie-Still → 48 KB IPSX LUT Cloner, Wratten B&amp;W / Zone I–X presets, Cinema Scopes, Anamorphic De-Squeeze &amp; Continuity Ghost.</p>
+            <h2 class="view-title">Director's Monitor</h2>
+            <p class="view-sub">Live USB-C/HDMI camera preview, scopes, and hardware 3D LUTs.</p>
           </div>
 
-          <!-- Dedicated Wave 29 LUT Lab Canvas Mount Root (also hosts #lut-lab-mount for lut_lab_panel.js) -->
+          <!-- Dedicated LUT Lab Canvas Mount Root (hosts #lut-lab-mount for lut_lab_panel.js) -->
           <div id="lut-lab-root">
             <div id="lut-lab-mount"></div>
           </div>
 
-          <div class="two-col-grid">
-            <!-- Column 1: .cube 3D MLUT USB Pusher -->
-            <div class="surface-card padded-card">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title">3D MLUT USB Pusher</h3>
-                  <p class="card-sub">Slots 1–16 · volatile BIONZ XR IPSX RAM · 0 flash writes</p>
-                </div>
-              </div>
+          <!-- Collapsed Drawer: Beat-Fuji & Melanin SOOC Recipe Studio (12 Built-In Presets -> .cube + 48 KB IPSX .bin) -->
+          <details class="monitor-drawer monitor-drawer-outer" id="drawer-sooc-recipes">
+            <summary class="monitor-drawer-summary">
+              <span class="monitor-drawer-title">
+                <span>Beat-Fuji SOOC Recipe Studio</span>
+                <span class="monitor-drawer-sub">12 film &amp; Melanin recipes → 33³ .cube &amp; 48 KB IPSX</span>
+              </span>
+              <span class="monitor-drawer-right">
+                <span id="sooc-status-chip" class="status-tag passed">12 Recipes · 0 NAND</span>
+                <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+              </span>
+            </summary>
+            <div class="monitor-drawer-body">
+              <section class="sooc-studio-card" id="sooc-studio-card" aria-label="Beat-Fuji SOOC Recipe Studio">
+                <div id="sooc-recipe-grid" class="sooc-recipe-grid" role="radiogroup" aria-label="Built-in Beat-Fuji SOOC recipes"></div>
 
-              <div id="mlut-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .cube LUT file or click to browse">
-                <input type="file" id="mlut-file-input" accept=".cube,.CUBE" hidden />
-                <p class="dropzone-title">Drop a 17³ or 33³ <code>.cube</code> file</p>
-                <p class="dropzone-sub">Compiles 48,128 B hardware table · 1 USB step</p>
-                <div class="dropzone-actions">
-                  <button type="button" id="mlut-browse-btn" class="btn-secondary btn-sm">Browse file</button>
-                  <button type="button" id="mlut-demo-btn" class="btn-ghost btn-sm">Load demo LUT</button>
-                </div>
-              </div>
-
-              <div id="mlut-preview" class="mlut-preview hidden">
-                <div class="mlut-preview-top">
-                  <div>
-                    <p id="mlut-meta-title" class="mlut-title">—</p>
-                    <p id="mlut-meta-sub" class="mlut-sub">—</p>
+                <div id="sooc-inspector" class="sooc-inspector">
+                  <div class="sooc-inspector-copy">
+                    <div class="sooc-inspector-head">
+                      <strong id="sooc-detail-title">Select a recipe above</strong>
+                      <span id="sooc-detail-cat" class="status-tag neutral">SOOC</span>
+                    </div>
+                    <p id="sooc-detail-desc" class="card-sub">Compiles a 33³ Adobe <code>.cube</code> and exact 48,128-byte camera IPSX table locally with zero flash writes.</p>
+                    <div id="sooc-detail-chips" class="sooc-chip-row"></div>
                   </div>
-                  <span id="mlut-grid-pill" class="mono-quiet"></span>
+                  <div class="sooc-inspector-actions">
+                    <label class="sooc-slot-label" for="sooc-slot-select">
+                      <span>RAM Slot</span>
+                      <select id="sooc-slot-select" class="text-input sooc-slot-select">
+                        <option value="1">Slot 01</option>
+                        <option value="2">Slot 02</option>
+                        <option value="3">Slot 03</option>
+                        <option value="4">Slot 04</option>
+                        <option value="5">Slot 05</option>
+                        <option value="6">Slot 06</option>
+                        <option value="7">Slot 07</option>
+                        <option value="8">Slot 08</option>
+                        <option value="9">Slot 09</option>
+                        <option value="10">Slot 10</option>
+                        <option value="11">Slot 11</option>
+                        <option value="12">Slot 12</option>
+                        <option value="13">Slot 13</option>
+                        <option value="14">Slot 14</option>
+                        <option value="15">Slot 15</option>
+                        <option value="16">Slot 16</option>
+                      </select>
+                    </label>
+                    <button type="button" id="sooc-load-pusher-btn" class="btn-secondary btn-sm">Load in Pusher</button>
+                    <button type="button" id="sooc-dl-cube-btn" class="btn-ghost btn-sm">Download .cube</button>
+                    <button type="button" id="sooc-dl-ipsx-btn" class="btn-ghost btn-sm">Download 48 KB IPSX</button>
+                    <button type="button" id="sooc-push-btn" class="btn-primary btn-sm">Push to Camera RAM</button>
+                  </div>
                 </div>
-                <div id="mlut-swatches" class="swatch-strip" aria-label="LUT neutral ramp preview"></div>
-              </div>
+              </section>
+            </div>
+          </details>
 
-              <div class="field-group">
-                <span class="field-label">Target RAM Slot (1–16)</span>
-                <div id="mlut-slots" class="slot-grid" role="radiogroup" aria-label="RAM MLUT slot"></div>
-              </div>
+          <!-- Collapsed Drawer: Manual .cube RAM Uploader & Camera Screen Grabber -->
+          <details class="monitor-drawer monitor-drawer-outer" id="drawer-mlut-tools">
+            <summary class="monitor-drawer-summary">
+              <span class="monitor-drawer-title">
+                <span>Manual .cube RAM Pusher &amp; Camera Screen Grabber</span>
+                <span class="monitor-drawer-sub">Slots 1–16 IPSX uploader · 640×480 live OSD capture</span>
+              </span>
+              <span class="monitor-drawer-right">
+                <span class="mono-quiet">0 NAND</span>
+                <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+              </span>
+            </summary>
+            <div class="monitor-drawer-body">
+              <div class="two-col-grid">
+                <!-- Column 1: .cube 3D MLUT USB Pusher -->
+                <div class="surface-card padded-card">
+                  <div class="card-head">
+                    <div>
+                      <h3 class="card-title">3D MLUT USB Pusher</h3>
+                      <p class="card-sub">Slots 1–16 · volatile BIONZ XR IPSX RAM · 0 flash writes</p>
+                    </div>
+                  </div>
 
-              <div class="field-group">
-                <label class="field-label" for="mlut-name-input">Camera Display Name</label>
-                <input type="text" id="mlut-name-input" class="text-input" maxlength="32" placeholder="Cinema2383" />
-              </div>
+                  <div id="mlut-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .cube LUT file or click to browse">
+                    <input type="file" id="mlut-file-input" accept=".cube,.CUBE" hidden />
+                    <p class="dropzone-title">Drop a 17³ or 33³ <code>.cube</code> file</p>
+                    <p class="dropzone-sub">Compiles 48,128 B hardware table · 1 USB step</p>
+                    <div class="dropzone-actions">
+                      <button type="button" id="mlut-browse-btn" class="btn-secondary btn-sm">Browse file</button>
+                      <button type="button" id="mlut-demo-btn" class="btn-ghost btn-sm">Load demo LUT</button>
+                    </div>
+                  </div>
 
-              <div class="mlut-checks">
-                <label class="mini-check">
-                  <input type="checkbox" id="mlut-go-check" checked />
-                  <span>Activate immediately</span>
-                </label>
-                <label class="mini-check">
-                  <input type="checkbox" id="mlut-disp-check" checked />
-                  <span>Enable Display LUT</span>
-                </label>
-              </div>
+                  <div id="mlut-preview" class="mlut-preview hidden">
+                    <div class="mlut-preview-top">
+                      <div>
+                        <p id="mlut-meta-title" class="mlut-title">—</p>
+                        <p id="mlut-meta-sub" class="mlut-sub">—</p>
+                      </div>
+                      <span id="mlut-grid-pill" class="mono-quiet"></span>
+                    </div>
+                    <div id="mlut-swatches" class="swatch-strip" aria-label="LUT neutral ramp preview"></div>
+                  </div>
 
-              <div class="card-actions">
-                <button type="button" id="mlut-push-btn" class="btn-primary btn-sm" disabled>Push to Camera RAM</button>
-                <button type="button" id="mlut-dryrun-btn" class="btn-secondary btn-sm" disabled>Dry-Run Check</button>
+                  <div class="field-group">
+                    <span class="field-label">Target RAM Slot (1–16)</span>
+                    <div id="mlut-slots" class="slot-grid" role="radiogroup" aria-label="RAM MLUT slot"></div>
+                  </div>
+
+                  <div class="field-group">
+                    <label class="field-label" for="mlut-name-input">Camera Display Name</label>
+                    <input type="text" id="mlut-name-input" class="text-input" maxlength="32" placeholder="Cinema2383" />
+                  </div>
+
+                  <div class="mlut-checks">
+                    <label class="mini-check">
+                      <input type="checkbox" id="mlut-go-check" checked />
+                      <span>Activate immediately</span>
+                    </label>
+                    <label class="mini-check">
+                      <input type="checkbox" id="mlut-disp-check" checked />
+                      <span>Enable Display LUT</span>
+                    </label>
+                  </div>
+
+                  <div class="card-actions">
+                    <button type="button" id="mlut-push-btn" class="btn-primary btn-sm" disabled>Push to Camera RAM</button>
+                    <button type="button" id="mlut-dryrun-btn" class="btn-secondary btn-sm" disabled>Dry-Run Check</button>
+                  </div>
+                </div>
+
+                <!-- Column 2: Live Camera Screen Grabber (640x480) -->
+                <div class="surface-card padded-card">
+                  <div class="card-head">
+                    <div>
+                      <h3 class="card-title">Camera Screen Grabber</h3>
+                      <p class="card-sub">640×480 live OSD preview · read-only · 0 RAM writes</p>
+                    </div>
+                  </div>
+
+                  <div class="screen-frame">
+                    <img id="screen-grab-img" src="/api/screen-grab/latest" alt="640x480 camera OSD and live view frame" width="640" height="480" />
+                  </div>
+
+                  <div class="screen-meta">
+                    <span id="grab-meta-source" class="mono-quiet">640×480 · Simulated preview</span>
+                    <span id="grab-meta-note" class="screen-note">Read-only probe</span>
+                  </div>
+
+                  <div class="card-actions">
+                    <button type="button" id="grab-live-btn" class="btn-secondary btn-sm">Capture Live Screen</button>
+                    <button type="button" id="grab-selftest-btn" class="btn-ghost btn-sm">Simulate 640×480</button>
+                    <a id="grab-download-link" class="btn-ghost btn-sm" href="/api/screen-grab/latest" download="a7cii_screen_grab.png">Download PNG</a>
+                  </div>
+                </div>
               </div>
             </div>
-
-            <!-- Column 2: Live Camera Screen Grabber (640x480) -->
-            <div class="surface-card padded-card">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title">Camera Screen Grabber</h3>
-                  <p class="card-sub">640×480 live OSD preview · read-only · 0 RAM writes</p>
-                </div>
-              </div>
-
-              <div class="screen-frame">
-                <img id="screen-grab-img" src="/api/screen-grab/latest" alt="640x480 camera OSD and live view frame" width="640" height="480" />
-              </div>
-
-              <div class="screen-meta">
-                <span id="grab-meta-source" class="mono-quiet">640×480 · Simulated preview</span>
-                <span id="grab-meta-note" class="screen-note">Read-only probe</span>
-              </div>
-
-              <div class="card-actions">
-                <button type="button" id="grab-live-btn" class="btn-secondary btn-sm">Capture Live Screen</button>
-                <button type="button" id="grab-selftest-btn" class="btn-ghost btn-sm">Simulate 640×480</button>
-                <a id="grab-download-link" class="btn-ghost btn-sm" href="/api/screen-grab/latest" download="a7cii_screen_grab.png">Download PNG</a>
-              </div>
-            </div>
-          </div>
+          </details>
         </div>
       </section>
 
@@ -684,6 +866,52 @@
             <h2 class="view-title">Post Bridge</h2>
             <p class="view-sub">Camera-to-timeline &amp; VFX metadata bridge: 1-click Production Camera Reports (HTML/ALE/CSV), Nuke .chan &amp; Blender 4.x .py IMX710 camera tracks, Resolve/FCPXML/EDL/Gyroflow &amp; 14-bit CinemaDNG 1.4.</p>
           </div>
+
+          <!-- Wave 34 Clean Photos/ & Videos/ SD Organizer (Strictly Read-Only Source) -->
+          <section class="surface-card padded-card organizer-card" id="media-organizer-card" aria-label="Clean Photos and Videos SD Organizer">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Clean <code>Photos/</code> &amp; <code>Videos/</code> SD Organizer</h3>
+                <p class="card-sub">Copy Sony SD cards (<code>DCIM/</code> + <code>M4ROOT/CLIP/</code>) into clean <code>Photos/</code> and <code>Videos/</code> folders with automatic Gyroflow XML pairing and SHA-256 verification. Source SD stays 100% read-only.</p>
+              </div>
+              <span id="org-status-chip" class="status-tag passed">Read-Only Source</span>
+            </div>
+
+            <div class="org-inputs-grid">
+              <div class="field-group">
+                <label class="field-label" for="org-source-path">Source Sony SD Card Folder</label>
+                <input type="text" id="org-source-path" class="text-input" placeholder="e.g. E:\ or /Volumes/Untitled" autocomplete="off" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="org-dest-path">Destination Folder (optional for dry-run preview)</label>
+                <input type="text" id="org-dest-path" class="text-input" placeholder="e.g. D:\Shoots\2026_Session" autocomplete="off" />
+              </div>
+            </div>
+
+            <div class="org-options-row">
+              <label class="mini-check"><input type="checkbox" id="org-group-date" /><span>Group by shoot date (YYYY-MM-DD)</span></label>
+              <label class="mini-check"><input type="checkbox" id="org-verify-sha" checked /><span>Verify SHA-256 checksums</span></label>
+              <label class="mini-check"><input type="checkbox" id="org-include-proxies" checked /><span>Include Proxies</span></label>
+              <label class="mini-check"><input type="checkbox" id="org-include-logs" checked /><span>Include Slate &amp; Thermal Logs</span></label>
+            </div>
+
+            <div class="org-action-row">
+              <div class="card-actions">
+                <button type="button" id="org-preview-btn" class="btn-secondary btn-sm">Preview Plan (Read-Only)</button>
+                <button type="button" id="org-run-btn" class="btn-primary btn-sm">Organize to Photos/ &amp; Videos/</button>
+              </div>
+              <span class="mono-quiet">Never edits or deletes source SD files</span>
+            </div>
+
+            <div id="org-results" class="org-results hidden" aria-live="polite">
+              <div class="org-summary-bar">
+                <span id="org-summary-text" class="org-summary-text"></span>
+                <span id="org-meta-pill" class="mono-quiet"></span>
+              </div>
+              <div id="org-category-pills" class="sooc-chip-row"></div>
+              <div id="org-actions-list" class="org-actions-list"></div>
+            </div>
+          </section>
 
           <div id="post-bridge-root">
             <div id="post-bridge-mount"></div>
@@ -827,7 +1055,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Read-Only L36 Telemetry</h3>
-                <p class="card-sub">Inspect all 30 active camera modules with zero RAM or flash writes.</p>
+                <p class="card-sub">Inspect all 47 active camera modules with zero RAM or flash writes.</p>
               </div>
               <div class="head-actions">
                 <button type="button" id="tele-live-btn" class="btn-secondary btn-sm">Run Live Check</button>
@@ -860,7 +1088,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v33.2 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v38.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -926,7 +1154,6 @@
         <strong>Use At Your Own Risk:</strong> Free forever, open-source GPL-3.0 (not affiliated with Sony). Usage is entirely your own choice; authors are not responsible for any damage or warranty.
       </p>
       <div style="display:flex;align-items:center;gap:14px;flex-shrink:0;">
-        <a href="https://ko-fi.com/hrntirakoze" target="_blank" rel="noopener noreferrer" class="link-btn" title="Project a7C II is free forever — optional support on Ko-fi">Sponsor on Ko-fi ↗</a>
         <button type="button" id="footer-safety-btn" class="link-btn">Safety &amp; Disclaimer</button>
       </div>
     </footer>

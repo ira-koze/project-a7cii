@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import plistlib
 import struct
@@ -71,7 +72,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "33.2")
+        self.assertEqual(M.APP_VERSION, "38.0")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -660,7 +661,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v33.2", html)
+        self.assertIn("v38.0", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -731,6 +732,66 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for js_tok in ("attachGlidingIndicator", "film_stills", "renderFilmStillsWorkbench", "setSmoothDrawerVisible"):
             self.assertIn(js_tok, js_text)
 
+        # Studio Hub Technical Details, Wave 35 Director's Monitor Collapsed Drawers, SOOC Studio & Clean Media Organizer
+        self.assertIn('data-tech-details="false"', html)
+        self.assertNotIn("ko-fi", html.lower())
+        # Director's Monitor secondary drawers MUST start collapsed (zero `open` attributes)
+        self.assertIn('<details class="monitor-drawer monitor-drawer-outer" id="drawer-sooc-recipes">', html)
+        self.assertIn('<details class="monitor-drawer monitor-drawer-outer" id="drawer-mlut-tools">', html)
+        self.assertIn('scopeMode: "off"', lut_js)
+        self.assertIn('class="monitor-bar"', lut_js)
+        self.assertIn('id="lab-scope-select"', lut_js)
+        for drawer_id in ("lab-overlays-drawer", "lab-forge-deck", "lab-still-cloner-deck", "drawer-sooc-recipes"):
+            self.assertIn(f'data-drawer-toggle="{drawer_id}"', lut_js)
+        self.assertIn('<details class="monitor-drawer" id="lab-overlays-drawer">', lut_js)
+        self.assertIn('<details class="monitor-drawer lutlab-forge-deck" id="lab-forge-deck">', lut_js)
+        self.assertIn('<details class="monitor-drawer lutlab-forge-deck" id="lab-still-cloner-deck">', lut_js)
+        self.assertNotIn('id="lab-forge-deck" open', lut_js)
+        self.assertNotIn('id="lab-overlays-drawer" open', lut_js)
+        self.assertNotIn('id="lab-still-cloner-deck" open', lut_js)
+        self.assertNotIn('id="drawer-sooc-recipes" open', html)
+        self.assertNotIn('id="drawer-mlut-tools" open', html)
+        # Purge meta/AI UX buzzwords from all user-facing Studio Hub surfaces
+        for check_path in (
+            HERE / "static" / "index.html",
+            HERE / "static" / "app.js",
+            HERE / "static" / "lut_lab_panel.js",
+            HERE / "static" / "styles.css",
+            HERE / "hub_model.py",
+            HERE / "README.md",
+        ):
+            low = check_path.read_text(encoding="utf-8").lower()
+            for banned in ("progressive disclosure", "progressive-disclosure", "human-readable", "read like a human", "calm leica-grade"):
+                self.assertNotIn(banned, low, f"Banned buzzword '{banned}' found in {check_path.name}")
+        for w34_id in (
+            "tech-details-toggle",
+            "custom-tech-toggle",
+            "custom-pick-bar",
+            "custom-pick-grid",
+            "camera-gains-strip",
+            "sooc-studio-card",
+            "sooc-recipe-grid",
+            "sooc-push-btn",
+            "sooc-dl-cube-btn",
+            "sooc-dl-ipsx-btn",
+            "media-organizer-card",
+            "org-source-path",
+            "org-dest-path",
+            "org-preview-btn",
+            "org-run-btn",
+        ):
+            self.assertIn(f'id="{w34_id}"', html)
+        for w34_js in (
+            "/api/lut-lab/sooc-recipes",
+            "/api/lut-lab/sooc-recipes/compile",
+            "/api/lut-lab/sooc-recipes/push",
+            "/api/post-bridge/media-organizer/preview",
+            "/api/post-bridge/media-organizer/organize",
+            "setTechDetails",
+            "applyQuickPick",
+        ):
+            self.assertIn(w34_js, js_text)
+
     def test_api_status_connection_states(self) -> None:
         # Offline Simulation
         st, data = self._json("GET", "/api/status")
@@ -760,7 +821,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "33.2")
+        self.assertEqual(presets["app_version"], "38.0")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1029,7 +1090,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_tele, 202)
-        self.assertEqual(j_tele["total_steps"], 39)
+        self.assertEqual(j_tele["total_steps"], 47)
         self.block_gate.set()
         self.hold_job = False
         self._wait_job(j_tele["job_id"])
@@ -1044,7 +1105,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "33.2")
+            self.assertEqual(data["app_version"], "38.0")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1053,7 +1114,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 325)
+            self.assertEqual(ws["helpers_expected"], 361)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -1454,7 +1515,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "33.2")
+            self.assertEqual(pdata["app_version"], "38.0")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1864,6 +1925,457 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         ast.parse(c1["blender_content"])
         self.assertIn("35.6000", c1["blender_content"])
 
+    def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
+        st, presets = self._json("GET", "/api/presets")
+        self.assertEqual(st, 200)
+        self.assertEqual(presets["app_version"], "38.0")
+
+        # Plain-English experience highlights (zero hex VAs or register codes)
+        highlights = presets.get("experience_highlights")
+        self.assertIsInstance(highlights, list)
+        self.assertEqual(len(highlights), 4)
+        for h in highlights:
+            combined = f"{h['title']} {h['detail']}"
+            self.assertNotIn("0x", combined)
+            self.assertNotIn("L19", combined)
+            self.assertNotIn("L37", combined)
+
+        # Every module provides a clean plain_summary free of hex VAs & cave jargon
+        self.assertEqual(len(presets["modules"]), 52)
+        for mod in presets["modules"]:
+            ps = mod.get("plain_summary", "")
+            self.assertTrue(ps, msg=mod["key"])
+            self.assertIsNone(re.search(r"\b0x[0-9a-fA-F]+\b", ps), msg=mod["key"])
+            self.assertNotIn("cave", ps.lower(), msg=mod["key"])
+
+        # All 4 modular 2-click quick picks validate cleanly in BOTH NTSC & PAL using existing flags
+        qps = presets.get("custom_quick_picks")
+        self.assertIsInstance(qps, list)
+        self.assertEqual([q["id"] for q in qps], ["ff60p_minimal", "ff60p_wake_heal", "allfps_og", "menus_tools_only"])
+        for qp in qps:
+            for pal in (False, True):
+                body = dict(qp["config"])
+                body["pal"] = pal
+                if pal and body.get("mode") == "multi" and body.get("wake_heal"):
+                    body["ff60_engine"] = "gate1"
+                st_p, plan = self._json("POST", "/api/plan", body)
+                self.assertEqual(st_p, 200, msg=f"{qp['id']} pal={pal}: {plan}")
+                self.assertTrue(plan["valid"])
+                self.assertEqual(plan["nand_bytes"], 0)
+                self.assertNotIn("ff60p-only", plan["command"]["argv"])
+                if qp["id"] == "ff60p_minimal":
+                    self.assertEqual(plan["total_steps"], 7)
+                    designs = [s["design"] for s in plan["steps"]]
+                    self.assertIn("ff60p_2f_8lane_c2_v1", designs)
+                    self.assertIn("ff60p_menu_c2_v1", designs)
+                    self.assertIn("proxy_autogate_c2_v1", designs)
+                elif qp["id"] == "ff60p_wake_heal":
+                    self.assertTrue(plan["wake_heal"]["active"])
+                    self.assertEqual(plan["total_steps"], 26)
+
+    def test_wave35_optin_bt_a2dp_and_58k_50p_plans_and_guards(self) -> None:
+        # Default Flagship stays 68 steps with Wave 35 opt-in flags OFF
+        st_base, base = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True})
+        self.assertEqual(st_base, 200)
+        base_designs = [s["design"] for s in base["steps"]]
+        self.assertEqual(base["total_steps"], 68)
+        self.assertNotIn("bt_a2dp_mon_c2_v1", base_designs)
+        self.assertNotIn("og58k_50p_cp_c2_v1", base_designs)
+
+        # Opt-in --bt-a2dp (+2 standalone: shared avcam_bt_audio_c2_v1 + bt_a2dp_mon_c2_v1, Wake-Heal safe)
+        st_bt, plan_bt = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "bt_a2dp": True},
+        )
+        self.assertEqual(st_bt, 200, msg=plan_bt)
+        self.assertTrue(plan_bt["wake_heal"]["active"])
+        self.assertEqual(plan_bt["total_steps"], 70)
+        bt_designs = [s["design"] for s in plan_bt["steps"]]
+        self.assertEqual(bt_designs.count("avcam_bt_audio_c2_v1"), 1)
+        self.assertIn("bt_a2dp_mon_c2_v1", bt_designs)
+        self.assertIn("--bt-a2dp", plan_bt["command"]["argv"])
+
+        # Shared avcam_bt_audio_c2_v1 deduplicates ONCE across --bt-mic + --bt-earbud-mic + --bt-a2dp (68 + 4 = 72)
+        st_bt3, plan_bt3 = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "bt_mic": True, "bt_earbud_mic": True, "bt_a2dp": True},
+        )
+        self.assertEqual(st_bt3, 200, msg=plan_bt3)
+        self.assertEqual(plan_bt3["total_steps"], 72)
+        bt3_designs = [s["design"] for s in plan_bt3["steps"]]
+        self.assertEqual(bt3_designs.count("avcam_bt_audio_c2_v1"), 1)
+        self.assertIn("bt_mic_c2_v1", bt3_designs)
+        self.assertIn("bt_earbud_mic_c2_v1", bt3_designs)
+        self.assertIn("bt_a2dp_mon_c2_v1", bt3_designs)
+
+        st_bt_bad, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "bt_a2dp": True})
+        self.assertEqual(st_bt_bad, 400)
+
+        # Opt-in --lab-58k-50p (menus-only + DMM + play57proxy + Universal Lab Wake-Heal = 63 steps, refused in multi)
+        st_58k, plan_58k = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "ff60_engine": "og58k_50p", "wake_heal": True},
+        )
+        self.assertEqual(st_58k, 200, msg=plan_58k)
+        self.assertTrue(plan_58k["wake_heal"]["active"])
+        self.assertTrue(plan_58k["wake_heal"]["is_lab_wake_heal"])
+        self.assertEqual(plan_58k["total_steps"], 63)
+        designs_58k = [s["design"] for s in plan_58k["steps"]]
+        self.assertIn("dmmwb4688_c2_v1", designs_58k)
+        self.assertIn("og58k_50p_cp_c2_v1", designs_58k)
+        self.assertIn("og58k_50p_file_c2_v1", designs_58k)
+        self.assertIn("play57proxy_c2_v2", designs_58k)
+        self.assertIn("cp_wake_heal_lab_c2_v1", designs_58k)
+        self.assertIn("--lab-58k-50p", plan_58k["command"]["argv"])
+
+        st_58k_bad, _ = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "og58k_50p", "wake_heal": False})
+        self.assertEqual(st_58k_bad, 400)
+
+        # Wave 36-38 frontier opt-ins: MAX Frontier Opt-In = 79 steps (Wake-Heal ON) & all rejected in shutter-only
+        frontier_flags = [
+            ("bt_earbud_mic", "--bt-earbud-mic", "bt_earbud_mic_c2_v1"),
+            ("field_triggers", "--field-triggers", "field_triggers_c2_v1"),
+            ("vintage_lens", "--vintage-lens", "vintage_lens_c2_v1"),
+            ("wifi_gallery", "--wifi-gallery", "wifi_gallery_c2_v1"),
+            ("apple_live_photo", "--apple-live-photo", "apple_live_photo_c2_v1"),
+            ("face_af_burst", "--face-af-burst", "face_af_burst_c2_v1"),
+            ("melanin_lab", "--melanin-lab", "melanin_tone_c2_v1"),
+            ("af_pro", "--af-pro", "af_pro_tune_c2_v1"),
+        ]
+        for key, _flag, design in frontier_flags:
+            self.assertNotIn(design, base_designs)
+            st_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", key: True})
+            self.assertEqual(st_sh, 400, msg=key)
+
+        st_max, plan_max = self._json(
+            "POST",
+            "/api/plan",
+            {
+                "mode": "multi",
+                "ff60_engine": "gate2g",
+                "wake_heal": True,
+                "bt_a2dp": True,
+                "bt_earbud_mic": True,
+                "field_triggers": True,
+                "vintage_lens": True,
+                "wifi_gallery": True,
+                "apple_live_photo": True,
+                "face_af_burst": True,
+                "melanin_lab": True,
+                "af_pro": True,
+                "arcade": True,
+            },
+        )
+        self.assertEqual(st_max, 200, msg=plan_max)
+        self.assertEqual(plan_max["total_steps"], 79)
+        max_designs = [s["design"] for s in plan_max["steps"]]
+        self.assertEqual(max_designs.count("avcam_bt_audio_c2_v1"), 1)
+        for _key, flag, design in frontier_flags:
+            self.assertIn(design, max_designs)
+            self.assertIn(flag, plan_max["command"]["argv"])
+
+        # Ver. 2.01 5760x2400 12-bit PAL 50p silicon truth (zero pre-research 5760x3240 claims)
+        for p in (HERE / "hub_model.py", HERE / "README.md", HERE / "static" / "index.html", HERE / "static" / "app.js"):
+            txt = p.read_text(encoding="utf-8")
+            self.assertNotIn("5760x3240", txt, msg=p.name)
+            self.assertNotIn("5760×3240", txt, msg=p.name)
+
+    def test_wave34_clean_media_organizer_endpoints_readonly_and_security(self) -> None:
+        from unittest import mock
+
+        # 1. Auth & cross-origin enforcement across primary and alias routes
+        for ep in (
+            "/api/post-bridge/media-organizer/preview",
+            "/api/post/media-organizer/preview",
+            "/api/post-bridge/media-organizer/organize",
+            "/api/post/media-organizer/organize",
+        ):
+            st_u, _ = self._json("POST", ep, {"source_path": "SD"})
+            self.assertEqual(st_u, 401, msg=ep)
+            st_o, _ = self._json(
+                "POST",
+                ep,
+                {"source_path": "SD"},
+                headers={"X-Hub-Token": self.token, "Origin": "https://evil.example"},
+            )
+            self.assertEqual(st_o, 403, msg=ep)
+
+        # 2. Path traversal, NUL, Windows UNC shares, and device prefix rejection (400 BEFORE any syscall)
+        unc_and_bad_paths = (
+            "../etc",
+            "foo/../../bar",
+            r"C:\tmp\..\secret",
+            "bad\x00dir",
+            r"\\127.0.0.1\c$\Windows",
+            "//attacker.example/share",
+            r"\\?\C:\Windows",
+            r"\\.\PhysicalDrive0",
+            r"\/attacker/share",
+            r"/\attacker\share",
+        )
+        for bad_path in unc_and_bad_paths:
+            st_b, d_b = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/preview",
+                {"source_path": bad_path},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_b, 400, msg=f"source_path={bad_path!r}")
+            self.assertFalse(d_b["ok"])
+
+            st_bd, d_bd = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/organize",
+                {"source_path": str(Path(self._tmpdir.name)), "dest_path": bad_path},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_bd, 400, msg=f"dest_path={bad_path!r}")
+            self.assertFalse(d_bd["ok"])
+
+        # Build synthetic Sony SD card tree
+        sd_root = Path(self._tmpdir.name) / "SONY_SD"
+        (sd_root / "DCIM" / "100MSDCF").mkdir(parents=True)
+        (sd_root / "PRIVATE" / "M4ROOT" / "CLIP").mkdir(parents=True)
+        (sd_root / "PRIVATE" / "M4ROOT" / "SUB").mkdir(parents=True)
+        (sd_root / "PRIVATE" / "CINEMALAB").mkdir(parents=True)
+        (sd_root / "AVF_INFO").mkdir(parents=True)
+
+        src_files = {
+            sd_root / "DCIM" / "100MSDCF" / "DSC00001.JPG": b"\xff\xd8\xff\xe0FAKE_JPEG_DATA_001",
+            sd_root / "DCIM" / "100MSDCF" / "DSC00001.ARW": b"II*\x00FAKE_ARW_DATA_001",
+            sd_root / "PRIVATE" / "M4ROOT" / "CLIP" / "C0001.MP4": b"\x00\x00\x00\x18ftypmp42VIDEO",
+            sd_root / "PRIVATE" / "M4ROOT" / "CLIP" / "C0001M01.XML": b"<NonRealTimeMeta><Gyro/></NonRealTimeMeta>",
+            sd_root / "PRIVATE" / "M4ROOT" / "SUB" / "C0001S03.MP4": b"\x00\x00\x00\x18ftypmp42PROXY",
+            sd_root / "PRIVATE" / "CINEMALAB" / "C0001_SLATE.JSON": b'{"clip":"C0001","roll":1}',
+            sd_root / "AVF_INFO" / "AVIN0001.INP": b"SONY_INDEX_IGNORED",
+        }
+        for fp, data in src_files.items():
+            fp.write_bytes(data)
+
+        def snapshot_tree(root: Path) -> dict[str, str]:
+            out: dict[str, str] = {}
+            for p in sorted(root.rglob("*")):
+                if p.is_file():
+                    out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            return out
+
+        before_snap = snapshot_tree(sd_root)
+
+        # Reject unsafe modes ('move', 'symlink') and dest-inside-source / dest==source
+        for bad_mode in ("move", "symlink", "delete"):
+            st_m, _ = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/organize",
+                {"source_path": str(sd_root), "dest_path": str(Path(self._tmpdir.name) / "OUT_BAD"), "mode": bad_mode},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_m, 400, msg=bad_mode)
+
+        for overlap_dst in (sd_root, sd_root / "Organized", sd_root.parent):
+            st_ov, d_ov = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/organize",
+                {"source_path": str(sd_root), "dest_path": str(overlap_dst)},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_ov, 400, msg=str(overlap_dst))
+            self.assertFalse(d_ov["ok"])
+            self.assertNotIn(self._tmpdir.name, json.dumps(d_ov))
+
+        # Symlink rejection guards (source AND existing destination subtree write-through escape)
+        with mock.patch.object(Path, "is_symlink", return_value=True):
+            st_sym, d_sym = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/preview",
+                {"source_path": str(sd_root)},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_sym, 400)
+            self.assertFalse(d_sym["ok"])
+
+        # Existing destination containing a symlinked Photos/ or Videos/ subtree MUST be rejected (400)
+        trap_dest = Path(self._tmpdir.name) / "TRAP_DEST"
+        (trap_dest / "Photos" / "JPEG").mkdir(parents=True)
+        (trap_dest / "Videos").mkdir(parents=True)
+        trap_target = trap_dest / "Photos" / "JPEG"
+        orig_is_symlink = Path.is_symlink
+
+        def _fake_dest_subtree_symlink(self_path: Path) -> bool:
+            if self_path == trap_target:
+                return True
+            return orig_is_symlink(self_path)
+
+        with mock.patch.object(Path, "is_symlink", _fake_dest_subtree_symlink):
+            st_dtrap, d_dtrap = self._json(
+                "POST",
+                "/api/post-bridge/media-organizer/organize",
+                {"source_path": str(sd_root), "dest_path": str(trap_dest)},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_dtrap, 400)
+            self.assertFalse(d_dtrap["ok"])
+            self.assertIn("symlink", d_dtrap.get("error", "").lower())
+
+        # 3. Preview (strictly read-only, no dest_path needed, zero host paths leaked)
+        st_prev, prev = self._json(
+            "POST",
+            "/api/post-bridge/media-organizer/preview",
+            {"source_path": str(sd_root), "group_by_date": False, "verify_sha256": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_prev, 200, msg=prev)
+        self.assertTrue(prev["valid"])
+        self.assertTrue(prev["dry_run"])
+        self.assertTrue(prev["source_read_only"])
+        self.assertEqual(prev["source_label"], "SONY_SD")
+        self.assertEqual(prev["scanned_files"], 6)
+        self.assertEqual(prev["paired_xml_sidecars"], 1)
+        self.assertEqual(prev["copied_files"], 0)
+        prev_raw = json.dumps(prev)
+        self.assertNotIn(self._tmpdir.name, prev_raw)
+        self.assertNotIn("C:\\" + "Users\\", prev_raw)
+        self.assertNotIn("/Users" + "/", prev_raw)
+
+        # 4. Real Organize copy with SHA-256 verification + idempotency + source read-only invariance
+        out_dir = Path(self._tmpdir.name) / "CLEAN_OUT"
+        st_org, org = self._json(
+            "POST",
+            "/api/post-bridge/media-organizer/organize",
+            {"source_path": str(sd_root), "dest_path": str(out_dir), "verify_sha256": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_org, 200, msg=org)
+        self.assertTrue(org["valid"])
+        self.assertTrue(org["ok"])
+        self.assertFalse(org["dry_run"])
+        self.assertTrue(org["source_read_only"])
+        self.assertEqual(org["copied_files"], 6)
+        self.assertEqual(org["skipped_duplicates"], 0)
+        self.assertEqual(org["paired_xml_sidecars"], 1)
+        self.assertNotIn(self._tmpdir.name, json.dumps(org))
+
+        for rel_out in (
+            "Photos/JPEG/DSC00001.JPG",
+            "Photos/RAW/DSC00001.ARW",
+            "Videos/C0001.MP4",
+            "Videos/C0001M01.XML",
+            "Videos/Proxies/C0001S03.MP4",
+            "Slate_Logs/C0001_SLATE.JSON",
+        ):
+            self.assertTrue((out_dir / rel_out).is_file(), msg=f"Missing organized output {rel_out}")
+
+        # Re-run organize: idempotent duplicate skip
+        st_org2, org2 = self._json(
+            "POST",
+            "/api/post-bridge/media-organizer/organize",
+            {"source_path": str(sd_root), "dest_path": str(out_dir), "verify_sha256": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_org2, 200)
+        self.assertEqual(org2["copied_files"], 0)
+        self.assertEqual(org2["skipped_duplicates"], 6)
+
+        # Verify source SD card stayed 100% untouched byte-for-byte
+        self.assertEqual(snapshot_tree(sd_root), before_snap)
+
+    def test_wave34_sooc_recipe_studio_endpoints_and_security(self) -> None:
+        import base64
+
+        # 1. GET catalog returns all 12 Beat-Fuji + Melanin SOOC recipes with swatches & 0 NAND/NVRAM
+        for ep in ("/api/lut-lab/sooc-recipes", "/api/luts/sooc-recipes"):
+            st, cat = self._json("GET", ep)
+            self.assertEqual(st, 200, msg=ep)
+            self.assertTrue(cat["valid"])
+            self.assertEqual(cat["recipe_count"], 12)
+            self.assertEqual(len(cat["recipes"]), 12)
+            self.assertEqual(cat["nand_writes"], 0)
+            self.assertEqual(cat["nvram_writes"], 0)
+            for rec in cat["recipes"]:
+                self.assertEqual(len(rec["swatches"]), 4)
+                self.assertIn("optical_mist", rec)
+                self.assertIn("color_chrome", rec)
+
+        # 2. Auth & origin enforcement on compile and push
+        for ep in (
+            "/api/lut-lab/sooc-recipes/compile",
+            "/api/luts/sooc-recipes/compile",
+            "/api/lut-lab/sooc-recipes/push",
+            "/api/luts/sooc-recipes/push",
+        ):
+            st_u, _ = self._json("POST", ep, {"recipe_id": "classic_cuban_neg"})
+            self.assertEqual(st_u, 401, msg=ep)
+            st_o, _ = self._json(
+                "POST",
+                ep,
+                {"recipe_id": "classic_cuban_neg"},
+                headers={"X-Hub-Token": self.token, "Origin": "https://evil.example"},
+            )
+            self.assertEqual(st_o, 403, msg=ep)
+
+        # 3. Validation guards on compile (unknown recipe, bad size, bad override bounds)
+        for bad_body in (
+            {"recipe_id": "../etc/passwd"},
+            {"recipe_id": "unknown_recipe"},
+            {"recipe_id": "classic_cuban_neg", "size": 65},
+            {"recipe_id": "classic_cuban_neg", "size": True},
+            {"recipe_id": "classic_cuban_neg", "overrides": {"stock_grain_level": 99}},
+        ):
+            st_bad, d_bad = self._json(
+                "POST",
+                "/api/lut-lab/sooc-recipes/compile",
+                bad_body,
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_bad, 400, msg=str(bad_body))
+            self.assertFalse(d_bad["valid"])
+
+        # 4. Valid 33^3 .cube + 48,128 B IPSX compile
+        st_c, comp = self._json(
+            "POST",
+            "/api/lut-lab/sooc-recipes/compile",
+            {"recipe_id": "classic_cuban_neg", "size": 33, "emit_ipsx": True},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_c, 200, msg=comp)
+        self.assertTrue(comp["valid"])
+        self.assertEqual(comp["filename"], "CLASSIC_CUBAN_NEG.cube")
+        self.assertEqual(comp["ipsx_filename"], "CLASSIC_CUBAN_NEG.bin")
+        self.assertEqual(comp["ipsx_bytes"], 48128)
+        self.assertEqual(len(base64.b64decode(comp["ipsx_b64"])), 48128)
+        self.assertEqual(len(comp["cube_sha256"]), 64)
+        self.assertEqual(len(comp["ipsx_sha256"]), 64)
+        self.assertIn("LUT_3D_SIZE 33", comp["cube_text"])
+        self.assertEqual(comp["nand_writes"], 0)
+        self.assertEqual(comp["nvram_writes"], 0)
+
+        # 5. Push slot bounds (400) + valid dry-run RAM push (202 -> succeeded)
+        for bad_slot in (0, 17, -1, True, "4"):
+            st_bs, _ = self._json(
+                "POST",
+                "/api/lut-lab/sooc-recipes/push",
+                {"recipe_id": "cinestill_night_mist", "slot": bad_slot},
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_bs, 400, msg=f"slot={bad_slot!r}")
+
+        st_p, pjob = self._json(
+            "POST",
+            "/api/lut-lab/sooc-recipes/push",
+            {"recipe_id": "cinestill_night_mist", "slot": 4, "usb_send": False},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_p, 202, msg=pjob)
+        self.assertEqual(pjob["slot"], 4)
+        self.assertEqual(pjob["recipe_id"], "cinestill_night_mist")
+        self.assertEqual(pjob["ipsx_bytes"], 48128)
+        self.assertEqual(pjob["nand_writes"], 0)
+        self.assertEqual(pjob["nvram_writes"], 0)
+        snap = self._wait_job(pjob["job_id"])
+        self.assertEqual(snap["status"], "succeeded")
+
     def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -1919,7 +2431,6 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
             self.assertFalse(path.name.startswith("expected_") and path.suffix == ".h", f"Forbidden header: {path.name}")
             self.assertFalse(path.name.endswith("_pool.h"), f"Forbidden pool header: {path.name}")
             text = path.read_text(encoding="utf-8", errors="ignore").lower()
-            text = text.replace("https://ko-fi.com/" + "h" + "rntira" + "k" + "oze", "")
             for tok in forbidden_tokens:
                 self.assertNotIn(tok.lower(), text, f"Forbidden token found in {path.relative_to(HERE)}")
         self.assertGreaterEqual(scanned, 8)

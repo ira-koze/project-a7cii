@@ -64,7 +64,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 92-builder DAG covering all 138 unique CUSTOM_PINS designs (325/325 pins).
+# Authoritative 103-builder DAG covering all 151 unique CUSTOM_PINS designs (361/361 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -182,6 +182,21 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_menu_icons_ux_v1.py", ["menu_icons_ux_c2_v1"]),
     (1, "build_lens_burst_unfilter_v1.py", ["lens_burst_unfilter_c2_v1"]),
     (1, "build_arcade_optin_v1.py", ["arcade_optin_c2_v1"]),
+    # Wave 34.0 — Opt-In Path A Continuous 24p Internal Bayer RAW Video (CP + AP)
+    (1, "build_raw_video_v1.py", ["raw_video_cp_c2_v1", "raw_video_c2_v1"]),
+    # Wave 35.0 — Opt-In Wireless BT A2DP Headphone Monitoring & 5.8K (5760x2400) 12-Bit PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p
+    (1, "build_bt_a2dp_mon_v1.py", ["bt_a2dp_mon_c2_v1"]),
+    (1, "build_og58k_50p_v1.py", ["og58k_50p_cp_c2_v1", "og58k_50p_file_c2_v1"]),
+    # Waves 36-37 Frontier Pack — Opt-In BT Earbud Mic, Field Triggers, Vintage Lens, Wi-Fi Gallery, Apple Live Photo, Face-AF & Burst Throttle
+    (1, "build_bt_earbud_mic_v1.py", ["bt_earbud_mic_c2_v1"]),
+    (1, "build_field_triggers_v1.py", ["field_triggers_c2_v1"]),
+    (1, "build_vintage_lens_v1.py", ["vintage_lens_c2_v1"]),
+    (1, "build_wifi_gallery_v1.py", ["wifi_gallery_c2_v1"]),
+    (1, "build_apple_live_photo_v1.py", ["apple_live_photo_c2_v1"]),
+    (1, "build_face_af_burst_v1.py", ["face_af_burst_c2_v1"]),
+    # Wave 38 — Opt-In Real-Tone Melanin Cinema Lab & AF Pro + Melanin-Safe Face AE Tuning
+    (1, "build_melanin_tone_v1.py", ["melanin_tone_c2_v1"]),
+    (1, "build_af_pro_tune_v1.py", ["af_pro_tune_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",

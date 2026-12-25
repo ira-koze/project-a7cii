@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Packages Project a7C II — Cinema Lab Studio Hub v32.0 into a standalone Windows .exe via PyInstaller.
+    Packages Project a7C II — Cinema Lab Studio Hub v38.0 into a standalone Windows .exe via PyInstaller.
 
 .DESCRIPTION
     Bundles launcher.py, server.py, hub_model.py, and static/ (HTML/CSS/JS) into
@@ -64,6 +64,8 @@ try {
         --hidden-import "still_to_lut_cloner" `
         --hidden-import "production_report_and_vfx" `
         --hidden-import "spectral_bw_zone_luts" `
+        --hidden-import "clean_media_organizer" `
+        --hidden-import "sooc_recipe_studio" `
         --add-data "${StaticDir};static" `
         --add-data "$(Join-Path $ToolsDir 'forensics_analyzer.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'lut_lab_generator.py');tools" `
@@ -74,6 +76,8 @@ try {
         --add-data "$(Join-Path $ToolsDir 'still_to_lut_cloner.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'production_report_and_vfx.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'spectral_bw_zone_luts.py');tools" `
+        --add-data "$(Join-Path $ToolsDir 'clean_media_organizer.py');tools" `
+        --add-data "$(Join-Path $ToolsDir 'sooc_recipe_studio.py');tools" `
         (Join-Path $HubDir "launcher.py")
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller build failed with exit code $LASTEXITCODE"

@@ -33,6 +33,18 @@ typedef ar_i64 i64;
 
 typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
+typedef void *(*cpw_inst_t)(void);
+typedef void  (*cpw_hide_t)(void *mgr, u32 hide);
+
+/* Verified Ver. 2.01 appFw 0x034C7D98 adf_sys_request Speaker SFX ABI (0 NVRAM!) */
+struct arcade_adf_req_in {
+    u32 kind_id; /* +0x00: 2=SHA, 3=KASHA, 4=FOCUSLOCK, 5=RECSTART, 6=RECSTOP */
+    u32 arg1;    /* +0x04: 1=play */
+    u8  sync;    /* +0x08: 1=synchronous UIPC ACK */
+    u8  pad[3];  /* +0x09 */
+};
+_Static_assert(sizeof(struct arcade_adf_req_in) == 0x0Cu, "arcade_adf_req_in size");
+typedef void  (*arcade_adf_request_t)(const struct arcade_adf_req_in *in, u32 *out_err);
 typedef int   (*pt_attr_init_t)(void *attr);
 typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
@@ -178,6 +190,13 @@ struct arcade_data {
     u32 swallowed_events;   /* telemetry: total gameplay keys/dials swallowed before LiveView */
     u32 exit_pass_events;   /* telemetry: total MENU/REC/PLAY auto-exit passthroughs */
     u32 prev_comb_held;     /* combined held baseline for rising-edge dedup */
+    u32 cp_widget_hidden;   /* 1 while CP exposure widgets hidden via osd_transfer_sender::hideCpWidget */
+    u32 cp_widget_orig;     /* original *(mgr + 0x50) value captured before hiding */
+    u32 sfx_calls;          /* total gated hardware speaker SFX cues fired via 0x034C7D98 */
+    u32 sfx_muted_skips;    /* cues skipped due to Silent Mode / Audio Signals Off / User Mute */
+    u32 sfx_cooldown;       /* rate-limit ticks (>= 4 ticks between UIPC calls) */
+    u32 last_silent_mode;   /* cached Ver. 2.01 Silent Mode (0=ON muted, 1=OFF audible) */
+    u32 last_audio_sig;     /* cached Ver. 2.01 Audio Signals (0=ON, 1=SHUTTER, 2=OTHER, 3=OFF) */
 
     u64 scratch_ptr;        /* volatile pointer to lazy arcade_scratch_t (0 when unmapped!) */
     u64 libobj_base;
@@ -465,6 +484,116 @@ static void arcade_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms)
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
 }
 
+/* Hide/Restore Sony CP hardware exposure widgets (Shutter/F-stop/ISO) while Camera Arcade
+ * is active via verified Ver. 2.01 osd_transfer_sender::hideCpWidget (0x017937FC / 0x01793BB4,
+ * async non-blocking OSAL IPC 0x8280074D, 0 NVRAM!). */
+__attribute__((noinline))
+static void hw_set_cp_widget_hidden(volatile struct arcade_data *d, u32 hide) {
+    if (hide != 0u) {
+        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) != 0u) return;
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST) == ARCADE_MODE_OFF ||
+            __atomic_load_n(&d->phase, __ATOMIC_SEQ_CST) != ARCADE_PHASE_ACTIVE) {
+            return;
+        }
+        if (!camera_runtime_ready()) return;
+        if (!prologue_ok(H.base, APPFW_CPW_INST, G_CPW_INST, 4u) ||
+            !prologue_ok(H.base, APPFW_CPW_HIDE, G_CPW_HIDE, 4u)) {
+            return;
+        }
+        u32 exp = 0u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 1u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        void *mgr = APPFW_FN(cpw_inst_t, APPFW_CPW_INST)();
+        if ((u64)mgr < 0x10000ULL) {
+            __atomic_store_n(&d->cp_widget_hidden, 0u, __ATOMIC_RELEASE);
+            return;
+        }
+        u32 orig = *(const volatile u32 *)((const volatile u8 *)mgr + 0x50u);
+        d->cp_widget_orig = orig;
+        if (orig == 0u) {
+            APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 1u);
+        }
+        /* Race guard: if Arcade exited concurrently while hiding, immediately restore! */
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST) == ARCADE_MODE_OFF ||
+            __atomic_load_n(&d->phase, __ATOMIC_SEQ_CST) != ARCADE_PHASE_ACTIVE) {
+            __atomic_store_n(&d->cp_widget_hidden, 0u, __ATOMIC_SEQ_CST);
+            if (orig == 0u) {
+                APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 0u);
+            }
+            d->cp_widget_orig = 0u;
+        }
+    } else {
+        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) == 0u) return;
+        if (!camera_runtime_ready()) return;
+        if (!prologue_ok(H.base, APPFW_CPW_INST, G_CPW_INST, 4u) ||
+            !prologue_ok(H.base, APPFW_CPW_HIDE, G_CPW_HIDE, 4u)) {
+            return;
+        }
+        u32 exp = 1u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 0u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        if (d->cp_widget_orig == 0u) {
+            void *mgr = APPFW_FN(cpw_inst_t, APPFW_CPW_INST)();
+            if ((u64)mgr >= 0x10000ULL) {
+                APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 0u);
+            }
+        }
+        d->cp_widget_orig = 0u;
+    }
+}
+
+/* Gated Sony Speaker SFX via proven Ver. 2.01 adf_sys_request @ 0x034C7D98 (0 NVRAM!):
+ * Strictly silenced when Silent Mode is ON (0x07E6F140 != 1), Audio Signals is OFF
+ * (0x07E735B8 == 3), user mute is toggled, REC is active, or outside live camera runtime! */
+__attribute__((noinline))
+static int hw_play_sfx_cue(volatile struct arcade_data *d, u32 cue, u32 user_muted) {
+    u32 kind_id = arcade_sfx_cue_to_kind(cue);
+    if (kind_id == 0u) return 0;
+    if (d->sfx_cooldown > 0u) return 0;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == ARCADE_MODE_OFF ||
+        __atomic_load_n(&d->phase, __ATOMIC_ACQUIRE) != ARCADE_PHASE_ACTIVE ||
+        read_rec_active() != 0u) {
+        return 0;
+    }
+    if (!camera_runtime_ready()) return 0;
+
+    u32 sm = AR_SILENT_ON;
+    u32 asig = AR_ASIG_OFF;
+    if (prologue_ok(H.base, APPFW_GETTER_SILENT_MODE, G_SILENT_MODE, 5u) &&
+        prologue_ok(H.base, APPFW_GETTER_AUDIO_SIG,   G_AUDIO_SIG,   5u)) {
+        sm   = *(const volatile u32 *)(H.base + APPFW_SILENT_MODE_OFF);
+        asig = *(const volatile u32 *)(H.base + APPFW_AUDIO_SIG_OFF);
+    }
+    d->last_silent_mode = sm;
+    d->last_audio_sig   = asig;
+    if (!arcade_sfx_kind_allowed(sm, asig, user_muted, kind_id)) {
+        d->sfx_muted_skips++;
+        return 0;
+    }
+    if (!prologue_ok(H.base, APPFW_ADF_REQUEST, G_ADF_REQUEST, 6u)) return 0;
+
+    struct arcade_adf_req_in req;
+    req.kind_id = kind_id;
+    req.arg1    = 1u;
+    req.sync    = 1u;
+    req.pad[0]  = 0u; req.pad[1] = 0u; req.pad[2] = 0u;
+    u32 err = 1u;
+    APPFW_FN(arcade_adf_request_t, APPFW_ADF_REQUEST)(&req, &err);
+    d->sfx_cooldown = 4u;
+    if (err == 0u) {
+        d->sfx_calls++;
+        return 1;
+    }
+    return 0;
+}
+
 void *arcade_worker_main(void *arg);
 
 __attribute__((noinline))
@@ -567,6 +696,11 @@ extern void arcade_host_scratch_free(arcade_scratch_t *sc);
 extern void arcade_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  arcade_host_spawn_worker(void);
 extern u32  arcade_host_label_make(void);
+extern u32  arcade_host_cp_widget_orig(void);
+extern void arcade_host_set_cp_widget_hidden(u32 hide);
+extern u32  arcade_host_silent_mode(void);
+extern u32  arcade_host_audio_sig(void);
+extern int  arcade_host_play_sfx(u32 kind_id);
 
 static u32  read_sysmode(void)         { return arcade_host_sysmode(); }
 static u32  read_rec_active(void)      { return arcade_host_rec_active(); }
@@ -596,7 +730,62 @@ static void arcade_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms)
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     arcade_host_emit_toast(msg, prio, accent, dur_ms);
 }
+static void hw_set_cp_widget_hidden(volatile struct arcade_data *d, u32 hide) {
+    if (hide != 0u) {
+        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) != 0u) return;
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST) == ARCADE_MODE_OFF ||
+            __atomic_load_n(&d->phase, __ATOMIC_SEQ_CST) != ARCADE_PHASE_ACTIVE) {
+            return;
+        }
+        u32 exp = 0u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 1u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        u32 orig = arcade_host_cp_widget_orig();
+        d->cp_widget_orig = orig;
+        if (orig == 0u) arcade_host_set_cp_widget_hidden(1u);
+    } else {
+        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) == 0u) return;
+        u32 exp = 1u;
+        if (!__atomic_compare_exchange_n(&d->cp_widget_hidden, &exp, 0u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        if (d->cp_widget_orig == 0u) arcade_host_set_cp_widget_hidden(0u);
+        d->cp_widget_orig = 0u;
+    }
+}
+static int hw_play_sfx_cue(volatile struct arcade_data *d, u32 cue, u32 user_muted) {
+    u32 kind_id = arcade_sfx_cue_to_kind(cue);
+    if (kind_id == 0u || d->sfx_cooldown > 0u) return 0;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == ARCADE_MODE_OFF ||
+        __atomic_load_n(&d->phase, __ATOMIC_ACQUIRE) != ARCADE_PHASE_ACTIVE ||
+        read_rec_active() != 0u) {
+        return 0;
+    }
+    u32 sm   = arcade_host_silent_mode();
+    u32 asig = arcade_host_audio_sig();
+    d->last_silent_mode = sm;
+    d->last_audio_sig   = asig;
+    if (!arcade_sfx_kind_allowed(sm, asig, user_muted, kind_id)) {
+        d->sfx_muted_skips++;
+        return 0;
+    }
+    d->sfx_cooldown = 4u;
+    if (arcade_host_play_sfx(kind_id)) {
+        d->sfx_calls++;
+        return 1;
+    }
+    return 0;
+}
 #endif
+
+static u32 is_menu_open(void) {
+    return ar_is_liveview_sid(read_active_sid()) ? 0u : 1u;
+}
 
 /* =========================================================================
  * Synchronization, Worker Loop & 2-Frame Clean Framebuffer Wipe
@@ -658,6 +847,7 @@ static void arcade_request_exit_nonblock(volatile struct arcade_data *d, u32 rea
     __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->wipe_frames, 2u, __ATOMIC_RELEASE);
+    hw_set_cp_widget_hidden(d, 0u);
     arcade_clear_hook_latches(d);
     request_appfw_redraw();
 }
@@ -669,6 +859,7 @@ static void trigger_two_frame_wipe(volatile struct arcade_data *d, u32 reason) {
     __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->wipe_frames, 2u, __ATOMIC_RELEASE);
+    hw_set_cp_widget_hidden(d, 0u);
     arcade_clear_hook_latches(d);
     request_appfw_redraw();
     sleep_ms(24u);
@@ -794,6 +985,8 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
         } else {
             __atomic_store_n(&d->exit_reason, exit_r, __ATOMIC_RELEASE);
         }
+        __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_SEQ_CST);
+        hw_set_cp_widget_hidden(d, 0u);
         if (exit_r == ARCADE_EXIT_MENU_KEY || exit_r == ARCADE_EXIT_SCREEN_LEFT) {
             arcade_emit_toast("ARCADE * EXITED", UX_PRIO_INFO, UX_ACCENT_SLATE, 1200u);
         }
@@ -808,8 +1001,9 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
                 arcade_scratch_init_mode(sc, mode);
                 ar_lock_release(d);
                 arcade_clear_hook_latches(d);
-                __atomic_store_n(&d->phase, ARCADE_PHASE_ACTIVE, __ATOMIC_RELEASE);
+                __atomic_store_n(&d->phase, ARCADE_PHASE_ACTIVE, __ATOMIC_SEQ_CST);
                 __atomic_store_n(&d->ready_seq, 1u, __ATOMIC_RELEASE);
+                hw_set_cp_widget_hidden(d, 1u);
                 request_appfw_redraw();
             }
         }
@@ -818,8 +1012,11 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
     }
 
     if (ph != ARCADE_PHASE_ACTIVE) {
+        hw_set_cp_widget_hidden(d, 0u);
         return 0;
     }
+
+    hw_set_cp_widget_hidden(d, 1u);
 
     /* Active Gameplay / Rain Physics Step (strict mutual exclusion with GFX renderer!) */
     if (!ar_lock_acquire_worker(d)) {
@@ -833,9 +1030,13 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
     }
     arcade_scratch_step(sc, mode, &inp);
     u32 sc_score = 0u, sc_hi = d->high_score;
+    u32 sfx_cue  = AR_SFX_NONE, sfx_mute = 0u;
     if (mode == ARCADE_MODE_DOOM3D) {
         sc_score = sc->doom.score;
         if (sc_score > sc_hi) sc_hi = sc_score;
+        sfx_cue  = sc->doom.sfx_pending;
+        sfx_mute = sc->doom.sfx_muted;
+        sc->doom.sfx_pending = AR_SFX_NONE;
     } else if (mode == ARCADE_MODE_SNAKE) {
         sc_score = sc->snake.score;
         if (sc->snake.high_score > sc_hi) sc_hi = sc->snake.high_score;
@@ -844,6 +1045,11 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
         if (sc->brk.high_score > sc_hi) sc_hi = sc->brk.high_score;
     }
     ar_lock_release(d);
+
+    if (d->sfx_cooldown > 0u) d->sfx_cooldown--;
+    if (sfx_cue != AR_SFX_NONE) {
+        (void)hw_play_sfx_cue(d, sfx_cue, sfx_mute);
+    }
 
     d->last_score = sc_score;
     d->high_score = sc_hi;
@@ -933,17 +1139,31 @@ void arcade_teardown_sync(void) {
 __attribute__((used, noinline))
 u32 arcade_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
     volatile struct arcade_data *d = DATA();
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        hw_set_cp_widget_hidden(d, 0u);
+        return 0u;
+    }
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
-    if (mode == ARCADE_MODE_OFF || mode >= ARCADE_NROWS) return 0u;
-    if (__atomic_load_n(&d->phase, __ATOMIC_ACQUIRE) != ARCADE_PHASE_ACTIVE) return 0u;
+    if (mode == ARCADE_MODE_OFF || mode >= ARCADE_NROWS) {
+        hw_set_cp_widget_hidden(d, 0u);
+        return 0u;
+    }
+    if (__atomic_load_n(&d->phase, __ATOMIC_ACQUIRE) != ARCADE_PHASE_ACTIVE) {
+        hw_set_cp_widget_hidden(d, 0u);
+        return 0u;
+    }
+    if (is_menu_open() != 0u) {
+        arcade_request_exit_nonblock(d, ARCADE_EXIT_SCREEN_LEFT);
+        return 0u;
+    }
     if (__atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) == 0u) return 0u;
 
     /* Instant lock-free real-time safety check on GFX thread (0 ms lag on REC/Playback!) */
     if ((sm != 2u && sm != 3u) || read_rec_active() != 0u) {
-        __atomic_store_n(&d->mode, ARCADE_MODE_OFF, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->mode, ARCADE_MODE_OFF, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
+        hw_set_cp_widget_hidden(d, 0u);
         return 0u;
     }
 
@@ -1046,8 +1266,9 @@ u32 arcade_commit(u32 alias) {
 
     if (idx == ARCADE_MODE_OFF) {
         d->exit_reason = ARCADE_EXIT_USER_OFF;
-        __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->phase, ARCADE_PHASE_OFF, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
+        hw_set_cp_widget_hidden(d, 0u);
         arcade_emit_toast(toast_msgs[0], UX_PRIO_ACTION, (u32)toast_acc[0], 1400u);
         request_appfw_redraw();
     } else {

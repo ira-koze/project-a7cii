@@ -27,6 +27,14 @@ static char g_last_toast[64];
 static arcade_input_t g_mock_inp;
 static int g_mock_allocs   = 0;
 static int g_mock_frees    = 0;
+static ar_u32 g_mock_cp_hidden     = 0u;
+static ar_u32 g_mock_cp_orig       = 0u;
+static ar_u32 g_mock_cp_hide_calls = 0u;
+static ar_u32 g_mock_cp_show_calls = 0u;
+static ar_u32 g_mock_silent        = AR_SILENT_OFF;
+static ar_u32 g_mock_asig          = AR_ASIG_ON;
+static ar_u32 g_mock_sfx_calls     = 0u;
+static ar_u32 g_mock_last_sfx_kind = 0u;
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
@@ -68,6 +76,21 @@ int arcade_host_spawn_worker(void) {
 u32 arcade_host_label_make(void) {
     g_arcade_host_data.label_id = 0x01000041u;
     return 1u;
+}
+u32 arcade_host_cp_widget_orig(void) {
+    return g_mock_cp_orig;
+}
+void arcade_host_set_cp_widget_hidden(u32 hide) {
+    g_mock_cp_hidden = hide ? 1u : 0u;
+    if (hide) g_mock_cp_hide_calls++;
+    else      g_mock_cp_show_calls++;
+}
+u32 arcade_host_silent_mode(void) { return g_mock_silent; }
+u32 arcade_host_audio_sig(void)   { return g_mock_asig; }
+int arcade_host_play_sfx(u32 kind_id) {
+    g_mock_sfx_calls++;
+    g_mock_last_sfx_kind = kind_id;
+    return 1;
 }
 
 static int g_asserts = 0;
@@ -132,10 +155,19 @@ static void reset_host_env(void) {
     g_mock_spawns = 0u;
     g_mock_toasts = 0u;
     g_last_toast[0] = '\0';
+    g_mock_cp_hidden = 0u;
+    g_mock_cp_orig = 0u;
+    g_mock_cp_hide_calls = 0u;
+    g_mock_cp_show_calls = 0u;
+    g_mock_silent        = AR_SILENT_OFF;
+    g_mock_asig          = AR_ASIG_ON;
+    g_mock_sfx_calls     = 0u;
+    g_mock_last_sfx_kind = 0u;
 }
 
 /* =========================================================================
- * Test 1: Fixed-Point Trig & Exhaustive 360-deg x All-Map-Cells DDA Raycaster
+ * Test 1: Authentic 1993 E1M1 DOOM Engine — Trig, DDA, 5 Textures, Parting
+ *         Blast Doors, Z-Buffer Clipping, AI/Fireballs, Pickups, STBAR, Automap
  * ========================================================================= */
 static int test_doom_raycaster_exhaustive(void) {
     /* 1a. Verify Q12 trig unit-circle identity across all 1,024 angles */
@@ -145,11 +177,10 @@ static int test_doom_raycaster_exhaustive(void) {
         CHECK(s >= -4096 && s <= 4096);
         CHECK(c >= -4096 && c <= 4096);
         i64 r2 = (i64)s * (i64)s + (i64)c * (i64)c;
-        /* 4096^2 = 16,777,216; allow tight interpolation tolerance */
         CHECK(r2 >= 16550000LL && r2 <= 16900000LL);
     }
 
-    /* 1b. Exhaustive zero-div-by-zero & hit accuracy across ALL open cells x ALL 1024 angles */
+    /* 1b. Exhaustive zero-div-by-zero & hit accuracy across ALL open cells x 256 angles */
     u32 rays_cast = 0u;
     for (u32 my = 1u; my < AR_MAP_H - 1u; my++) {
         for (u32 mx = 1u; mx < AR_MAP_W - 1u; mx++) {
@@ -161,75 +192,245 @@ static int test_doom_raycaster_exhaustive(void) {
                 ar_doom_cast_ray(px, py, ar_cos1024_q12(a), ar_sin1024_q12(a), &rh);
                 CHECK(rh.hit == 1u);
                 CHECK(rh.perp_q12 >= 64u && rh.perp_q12 <= 0x00400000u);
-                CHECK(rh.wall_type >= 1u && rh.wall_type <= 4u);
+                CHECK(rh.wall_type >= 1u && rh.wall_type <= 5u);
                 CHECK(rh.tex_u < 16u);
                 CHECK(rh.side <= 1u);
                 rays_cast++;
             }
         }
     }
-    CHECK(rays_cast > 35000u);
+    CHECK(rays_cast > 30000u);
 
-    /* 1c. Exact cardinal ray distance check: from (1.5, 1.5) looking West (180 deg) -> hits wall at x=1.0 -> dist=0.5 */
+    /* 1c. Exact cardinal ray checks covering all 5 E1M1 wall types + degenerate (0,0) guard */
     {
         ar_ray_hit_t rh;
-        ar_doom_cast_ray(6144, 6144, -4096, 0, &rh);
-        CHECK(rh.hit == 1u && rh.side == 0u && rh.wall_type == 1u);
-        CHECK(rh.perp_q12 >= 2000u && rh.perp_q12 <= 2100u); /* 0.5 * 4096 = 2048 */
+        /* (1.5, 6.5) looking West (-X) -> STARTAN wall at x=1.0, dist=0.5 (2048) */
+        ar_doom_cast_ray(6144, 26624, -4096, 0, &rh);
+        CHECK(rh.hit == 1u && rh.side == 0u && rh.wall_type == AR_WALL_STARTAN);
+        CHECK(rh.perp_q12 >= 2000u && rh.perp_q12 <= 2100u);
 
-        /* Looking East (+X) from (1.5, 1.5) -> wall type 2 at x=6 -> dist = 4.5 tiles = 18432 */
-        ar_doom_cast_ray(6144, 6144, 4096, 0, &rh);
-        CHECK(rh.hit == 1u && rh.side == 0u && rh.wall_type == 2u);
-        CHECK(rh.perp_q12 >= 18300u && rh.perp_q12 <= 18550u);
+        /* (7.5, 2.5) looking North (-Y) -> Stone Brick at y=1.0, dist=1.5 (6144) */
+        ar_doom_cast_ray(30720, 10240, 0, -4096, &rh);
+        CHECK(rh.hit == 1u && rh.side == 1u && rh.wall_type == AR_WALL_STONE);
+        CHECK(rh.perp_q12 >= 6050u && rh.perp_q12 <= 6250u);
+
+        /* (5.5, 8.5) looking South (+Y) -> Computer Terminal at y=9.0, dist=0.5 (2048) */
+        ar_doom_cast_ray(22528, 34816, 0, 4096, &rh);
+        CHECK(rh.hit == 1u && rh.side == 1u && rh.wall_type == AR_WALL_COMPUTER);
+        CHECK(rh.perp_q12 >= 2000u && rh.perp_q12 <= 2100u);
+
+        /* (2.5, 7.5) looking East (+X) -> Recessed closed Blast Door at x=8.5, dist=6.0 (24576) */
+        ar_doom_cast_ray(10240, 30720, 4096, 0, &rh);
+        CHECK(rh.hit == 1u && rh.side == 0u && rh.wall_type == AR_WALL_DOOR);
+        CHECK(rh.perp_q12 >= 24400u && rh.perp_q12 <= 24750u);
+
+        /* (13.5, 12.5) looking East (+X) -> Glowing Exit Switch at x=14.0, dist=0.5 (2048) */
+        ar_doom_cast_ray(55296, 51200, 4096, 0, &rh);
+        CHECK(rh.hit == 1u && rh.side == 0u && rh.wall_type == AR_WALL_EXIT);
+        CHECK(rh.perp_q12 >= 2000u && rh.perp_q12 <= 2100u);
 
         /* Degenerate (0, 0) ray vector must NOT divide by zero */
-        ar_doom_cast_ray(6144, 6144, 0, 0, &rh);
+        ar_doom_cast_ray(10240, 30720, 0, 0, &rh);
         CHECK(rh.perp_q12 >= 64u);
     }
 
-    /* 1d. Wall-clip bounds safety + target beacon tagging + wave clear + rendering (640x480 & 1024x768) */
+    /* 1d. Verify all 5 textures produce rich distinct non-uniform texels + emissive glow */
+    for (u8 wt = 1u; wt <= 5u; wt++) {
+        u16 first_px = ar_doom_wall_texel_ex(wt, 0u, 0u, 15u, 0u, 0u, 0u);
+        u32 changes = 0u;
+        for (u8 v = 0u; v < 16u; v++) {
+            for (u8 u = 0u; u < 16u; u++) {
+                u16 px = ar_doom_wall_texel_ex(wt, u, v, 15u, 0u, 0u, 0u);
+                CHECK((px & 0xFu) == 0xFu);
+                if (px != first_px) changes++;
+            }
+        }
+        CHECK(changes > 120u);
+    }
+    /* Door LED shifts from red-amber (closed) to emerald (opening) */
+    CHECK(ar_doom_wall_texel_ex(AR_WALL_DOOR, 6u, 7u, 8u, 0u, 0u, 0u) !=
+          ar_doom_wall_texel_ex(AR_WALL_DOOR, 6u, 7u, 8u, 1u, 0u, 0u));
+    /* Exit switch shifts from fiery orange-red to emerald when activated */
+    CHECK(ar_doom_wall_texel_ex(AR_WALL_EXIT, 7u, 7u, 8u, 0u, 0u, 0u) !=
+          ar_doom_wall_texel_ex(AR_WALL_EXIT, 7u, 7u, 8u, 0u, 1u, 0u));
+
+    /* 1e. Sliding Blast Door opening (manual USE + smooth slide + ray passthrough + walkability) */
     arcade_scratch_t sc;
     memset(&sc, 0, sizeof(sc));
     arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
-    CHECK(sc.doom.targets_left == AR_DOOM_MAX_BEACONS);
-    CHECK(sc.doom.wave == 1u);
+    CHECK(sc.doom.enemies_left == AR_DOOM_MAX_ENEMIES);
+    CHECK(sc.doom.hp == 100u && sc.doom.armor == 25u && sc.doom.ammo == 16u && sc.doom.wave == 1u);
 
-    /* Hammer forward into walls across 400 steps while rotating */
+    /* Stand right in front of Door 0 (8, 7) at (6.7, 7.5) facing East */
+    sc.doom.px_q12 = 6 * AR_Q12 + 2800;
+    sc.doom.py_q12 = 7 * AR_Q12 + 2048;
+    sc.doom.ang10  = 0u;
+    CHECK(ar_doom_can_stand_ex(&sc.doom, 8 * AR_Q12 + 2048, 7 * AR_Q12 + 2048) == 0u);
+
     arcade_input_t inp;
+    memset(&inp, 0, sizeof(inp));
+    inp.pressed = AR_BTN_USE;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.doors[0].state == AR_DOOR_OPENING);
+    CHECK(sc.doom.sfx_pending == AR_SFX_DOOR);
+
+    memset(&inp, 0, sizeof(inp));
+    for (u32 t = 0u; t < 16u; t++) arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.doors[0].state == AR_DOOR_OPEN && sc.doom.doors[0].open_q8 == 255u);
+    CHECK(ar_doom_can_stand_ex(&sc.doom, 8 * AR_Q12 + 2048, 7 * AR_Q12 + 2048) == 1u);
+
+    /* Ray from (2.5, 7.5) looking East now passes through open Door 0 all the way to x=15! */
+    {
+        ar_ray_hit_t rh;
+        ar_doom_cast_ray_ex(&sc.doom, 10240, 30720, 4096, 0, 0u, &rh);
+        CHECK(rh.wall_type == AR_WALL_STARTAN && rh.perp_q12 > 45000u);
+    }
+
+    /* 1f. Real Z-Buffer Sprite Clipping Proof behind closed vs open Blast Door! */
+    {
+        arcade_scratch_t sc_z;
+        memset(&sc_z, 0, sizeof(sc_z));
+        arcade_scratch_init_mode(&sc_z, ARCADE_MODE_DOOM3D);
+        /* Hide all pickups & enemies except Enemy 0 placed directly behind Door 0 at (9.5, 7.5) */
+        for (u32 i = 0u; i < AR_DOOM_MAX_PICKUPS; i++) sc_z.doom.pickups[i].active = 0u;
+        for (u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+            sc_z.doom.enemies[i].x_q12 = 1 * AR_Q12 + 2048;
+            sc_z.doom.enemies[i].y_q12 = 1 * AR_Q12 + 2048;
+        }
+        sc_z.doom.px_q12 = 6 * AR_Q12 + 2048;
+        sc_z.doom.py_q12 = 7 * AR_Q12 + 2048;
+        sc_z.doom.ang10  = 0u;
+        sc_z.doom.doors[0].state   = AR_DOOR_CLOSED;
+        sc_z.doom.doors[0].open_q8 = 0u;
+
+        u16 *fbA = alloc_fb16(640u, 480u, 0x0000u);
+        u16 *fbB = alloc_fb16(640u, 480u, 0x0000u);
+        CHECK(fbA != NULL && fbB != NULL);
+
+        /* Render without Imp behind door */
+        CHECK(arcade_scratch_render(&sc_z, ARCADE_MODE_DOOM3D, fbA, 640u, 480u, 640u, 1u) == 1u);
+        /* Place Imp directly behind closed Blast Door (8, 7) at (9.5, 7.5) -> MUST clip 100%! */
+        sc_z.doom.enemies[0].x_q12 = 9 * AR_Q12 + 2048;
+        sc_z.doom.enemies[0].y_q12 = 7 * AR_Q12 + 2048;
+        sc_z.doom.enemies[0].alive = 1u;
+        CHECK(arcade_scratch_render(&sc_z, ARCADE_MODE_DOOM3D, fbB, 640u, 480u, 640u, 1u) == 1u);
+        CHECK(memcmp(fbA, fbB, 640u * 416u * sizeof(u16)) == 0); /* 0 pixels leaked through door! */
+
+        /* Now open Door 0 -> Imp MUST render visibly in front of East wall! */
+        sc_z.doom.doors[0].open_q8 = 255u;
+        sc_z.doom.doors[0].state   = AR_DOOR_OPEN;
+        CHECK(arcade_scratch_render(&sc_z, ARCADE_MODE_DOOM3D, fbB, 640u, 480u, 640u, 1u) == 1u);
+        sc_z.doom.enemies[0].x_q12 = 1 * AR_Q12 + 2048;
+        sc_z.doom.enemies[0].y_q12 = 1 * AR_Q12 + 2048;
+        CHECK(arcade_scratch_render(&sc_z, ARCADE_MODE_DOOM3D, fbA, 640u, 480u, 640u, 1u) == 1u);
+        u32 diff_px = 0u;
+        for (u32 i = 0u; i < 640u * 416u; i++) if (fbA[i] != fbB[i]) diff_px++;
+        CHECK(diff_px > 400u); /* Visible Imp billboard pixels through open doorway! */
+        CHECK(check_fb16_canary(fbA, 640u, 480u) == 1 && check_fb16_canary(fbB, 640u, 480u) == 1);
+        free_fb16(fbA);
+        free_fb16(fbB);
+    }
+
+    /* 1g. Wall-clip bounds safety across 400 chaotic movement/strafe/turn steps */
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
     memset(&inp, 0, sizeof(inp));
     inp.held = AR_BTN_UP;
     for (u32 t = 0u; t < 400u; t++) {
-        inp.wheel_step = ((t % 45u) == 0u) ? 2 : 0;
+        inp.wheel_step = ((t % 37u) == 0u) ? 2 : 0;
+        inp.held = AR_BTN_UP | (((t & 31u) < 8u) ? AR_BTN_STRAFE_L : 0u);
         arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
-        CHECK(ar_doom_can_stand(sc.doom.px_q12, sc.doom.py_q12) == 1u);
+        CHECK(ar_doom_can_stand_ex(&sc.doom, sc.doom.px_q12, sc.doom.py_q12) == 1u);
     }
 
-    /* Directly align player with each beacon and verify pulse tags & wave clear */
-    for (u32 b = 0u; b < AR_DOOM_MAX_BEACONS; b++) {
-        /* Stand 1 tile west of beacon (or east if west is a wall), facing straight at it */
-        i32 bx = sc.doom.beacons[b].x_q12;
-        i32 by = sc.doom.beacons[b].y_q12;
-        if (ar_doom_can_stand(bx - AR_Q12, by)) {
-            sc.doom.px_q12 = bx - AR_Q12;
-            sc.doom.py_q12 = by;
-            sc.doom.ang10  = 0u; /* +X */
-        } else {
-            sc.doom.px_q12 = bx + AR_Q12;
-            sc.doom.py_q12 = by;
-            sc.doom.ang10  = 512u; /* -X */
-        }
-        memset(&inp, 0, sizeof(inp));
-        inp.pressed = AR_BTN_ACTION;
-        arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
-        CHECK(sc.doom.flash_ticks == 4u);
-    }
-    CHECK(sc.doom.wave == 2u);
-    CHECK(sc.doom.targets_left == AR_DOOM_MAX_BEACONS);
-    CHECK(sc.doom.score == 6u * 100u + 250u);
+    /* 1h. Combat: Shotgun kill + Ammo depletion Pistol backup + Imp Fireball + Armor + Pickups + Doomguy Faces */
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
+    /* Stand facing Imp #0 directly at close range (1.5 tiles West) */
+    sc.doom.px_q12 = sc.doom.enemies[0].x_q12 - 6144;
+    sc.doom.py_q12 = sc.doom.enemies[0].y_q12;
+    sc.doom.ang10  = 0u;
+    sc.doom.enemies[0].cooldown = 200u;
+    memset(&inp, 0, sizeof(inp));
+    inp.pressed = AR_BTN_ACTION;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.ammo == 15u && sc.doom.fire_ticks == 14u && sc.doom.flash_ticks == 4u);
+    CHECK(sc.doom.enemies[0].hp == 1u && sc.doom.enemies[0].hurt_ticks == 5u);
+    CHECK(sc.doom.sfx_pending == AR_SFX_SHOT);
 
-    /* Render 640x480 RGBA4444 (fmt=1) and verify non-zero colored wall/HUD/minimap pixels & canary */
+    /* Wait out fire cooldown and finish Imp #0 -> kills==1, SFX_KILL! */
+    memset(&inp, 0, sizeof(inp));
+    for (u32 t = 0u; t < 15u; t++) arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    inp.pressed = AR_BTN_ACTION;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.enemies[0].alive == 0u && sc.doom.kills == 1u);
+    CHECK(sc.doom.enemies_left == AR_DOOM_MAX_ENEMIES - 1u);
+    CHECK(sc.doom.score >= 150u && sc.doom.sfx_pending == AR_SFX_KILL);
+
+    /* Backup Pistol fires cleanly when ammo == 0 */
+    sc.doom.ammo = 0u;
+    sc.doom.fire_ticks = 0u;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.ammo == 0u && sc.doom.fire_ticks == 9u && sc.doom.sfx_pending == AR_SFX_SHOT);
+
+    /* Enemy Imp Fireball hits player -> 50% Armor absorption + Pain face + SFX_HURT! */
+    sc.doom.hp = 100u;
+    sc.doom.armor = 20u;
+    sc.doom.projs[0].active = 1u;
+    sc.doom.projs[0].kind   = AR_ENEMY_IMP;
+    sc.doom.projs[0].ttl    = 30u;
+    sc.doom.projs[0].x_q12  = sc.doom.px_q12 + 400;
+    sc.doom.projs[0].y_q12  = sc.doom.py_q12;
+    sc.doom.projs[0].dx_q12 = -200;
+    sc.doom.projs[0].dy_q12 = 0;
+    memset(&inp, 0, sizeof(inp));
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.projs[0].active == 0u);
+    CHECK(sc.doom.armor == 14u && sc.doom.hp == 94u); /* 12 dmg -> 6 armor, 6 HP! */
+    CHECK(sc.doom.face_state == AR_FACE_PAIN && sc.doom.pain_ticks > 0u);
+    CHECK(sc.doom.sfx_pending == AR_SFX_HURT);
+
+    /* Low HP -> Doomguy bruised face (step away from nearby Medkit first!) */
+    sc.doom.px_q12 = 2 * AR_Q12 + 2048;
+    sc.doom.py_q12 = 7 * AR_Q12 + 2048;
+    sc.doom.pain_ticks = 0u;
+    sc.doom.grin_ticks = 0u;
+    sc.doom.hp = 30u;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.face_state == AR_FACE_BRUISED);
+
+    /* Collectible Pickups: Medkit (+25 HP), Shotgun Shells (+4 AMMO), Green Armor (+50 ARMOR) -> Evil Grin! */
+    sc.doom.px_q12 = sc.doom.pickups[0].x_q12;
+    sc.doom.py_q12 = sc.doom.pickups[0].y_q12;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.pickups[0].active == 0u && sc.doom.hp == 55u);
+    CHECK(sc.doom.face_state == AR_FACE_GRIN && sc.doom.sfx_pending == AR_SFX_PICKUP);
+
+    sc.doom.px_q12 = sc.doom.pickups[1].x_q12;
+    sc.doom.py_q12 = sc.doom.pickups[1].y_q12;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.pickups[1].active == 0u && sc.doom.ammo == 4u && sc.doom.sfx_pending == AR_SFX_PICKUP);
+
+    sc.doom.px_q12 = sc.doom.pickups[2].x_q12;
+    sc.doom.py_q12 = sc.doom.pickups[2].y_q12;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.pickups[2].active == 0u && sc.doom.armor == 64u && sc.doom.sfx_pending == AR_SFX_PICKUP);
+
+    /* Exit Switch (14, 12) activation advances wave cleanly! */
+    sc.doom.px_q12 = 13 * AR_Q12 + 2048;
+    sc.doom.py_q12 = 12 * AR_Q12 + 2048;
+    sc.doom.ang10  = 0u;
+    inp.pressed = AR_BTN_USE;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.wave == 2u && sc.doom.enemies_left == AR_DOOM_MAX_ENEMIES);
+
+    /* Automap toggle + Mute toggle */
+    inp.pressed = AR_BTN_MAP | AR_BTN_MUTE;
+    arcade_scratch_step(&sc, ARCADE_MODE_DOOM3D, &inp);
+    CHECK(sc.doom.automap_on == 1u && sc.doom.sfx_muted == 1u);
+
+    /* 1i. Render 640x480 RGBA4444 (normal + automap) & 1024x768 EVF ABGR8888 with canary checks */
     u16 *fb640 = alloc_fb16(640u, 480u, 0x0000u);
     CHECK(fb640 != NULL);
+    sc.doom.automap_on = 0u;
     CHECK(arcade_scratch_render(&sc, ARCADE_MODE_DOOM3D, fb640, 640u, 480u, 640u, 1u) == 1u);
     CHECK(check_fb16_canary(fb640, 640u, 480u) == 1);
     u32 nonzero = 0u, distinct_colors = 0u;
@@ -238,13 +439,18 @@ static int test_doom_raycaster_exhaustive(void) {
         if (fb640[i] != 0x0000u) nonzero++;
         if (fb640[i] != last_c) { distinct_colors++; last_c = fb640[i]; }
     }
-    CHECK(nonzero == 640u * 480u); /* Full opaque RGBA4444 DOOM frame */
-    CHECK(distinct_colors > 1000u);
+    CHECK(nonzero == 640u * 480u);
+    CHECK(distinct_colors > 4000u); /* Rich textured walls, skybox, floor, sprites, shotgun & STBAR! */
+
+    /* Render Automap overlay + canary check */
+    sc.doom.automap_on = 1u;
+    CHECK(arcade_scratch_render(&sc, ARCADE_MODE_DOOM3D, fb640, 640u, 480u, 640u, 1u) == 1u);
+    CHECK(check_fb16_canary(fb640, 640u, 480u) == 1);
     free_fb16(fb640);
 
-    /* Render 1024x768 EVF ABGR8888 (fmt=2) and verify bounds & canary */
     u32 *fb1024 = alloc_fb32(1024u, 768u, 0x00000000u);
     CHECK(fb1024 != NULL);
+    sc.doom.automap_on = 0u;
     CHECK(arcade_scratch_render(&sc, ARCADE_MODE_DOOM3D, fb1024, 1024u, 768u, 1024u, 2u) == 1u);
     CHECK(check_fb32_canary(fb1024, 1024u, 768u) == 1);
     u32 evf_nz = 0u;
@@ -746,19 +952,19 @@ static int test_key_guard_swallow_and_passthrough(void) {
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_DOWN,  1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_DOWN);
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_LEFT,  1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_LEFT);
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_RIGHT, 1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_RIGHT);
-        /* Action keys: Center, C1, C2, Trash/Delete */
+        /* Action & Use keys: Center, C1 (Fire/Use), C2, Trash/Delete */
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_ENTER,   1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_ACTION);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_CUSTOM,  1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_ACTION);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_CUSTOM,  1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == (AR_BTN_ACTION | AR_BTN_USE));
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_CUSTOM2, 1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_ACTION);
         CHECK(arcade_classify_key_event(LOG_KEY_TACT_DELETE,  1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_ACTION);
-        /* Camera LiveView keys that would pop up menus: DISP, ISO, Drive, WB, Fn, AEL, AF-ON */
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_DISP,    1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_ISO,     1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_DRIVE,   1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_WB,      1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_FN,      1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_TACT_AEL,     1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
-        CHECK(arcade_classify_key_event(LOG_KEY_RELEASE_AFON, 1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == 0u);
+        /* Camera LiveView keys swallowed & mapped cleanly: DISP=Map, Fn/ISO=Mute, Drive/WB=Strafe, AEL/AF-ON=Use */
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_DISP,    1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_MAP);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_ISO,     1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_MUTE);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_DRIVE,   1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_STRAFE_L);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_WB,      1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_STRAFE_R);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_FN,      1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_MUTE);
+        CHECK(arcade_classify_key_event(LOG_KEY_TACT_AEL,     1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_USE);
+        CHECK(arcade_classify_key_event(LOG_KEY_RELEASE_AFON, 1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && btn == AR_BTN_USE);
         /* ALL Dials & Control Wheel (0x02D8..0x02F8) */
         CHECK(arcade_classify_key_event(LOG_DIAL_KURU_LEFT,    1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && wd == -1);
         CHECK(arcade_classify_key_event(LOG_DIAL_KURU_RIGHT,   1, &btn, &wd, &ex) == ARCADE_KEY_SWALLOW && wd ==  1);
@@ -885,6 +1091,105 @@ static int test_key_guard_swallow_and_passthrough(void) {
     make_key_ev(ev, LOG_KEY_TACT_UP, 1, 0u);
     CHECK(arcade_hook_key_event(ev) == 0u);
     CHECK(g_arcade_host_data.mode == ARCADE_MODE_OFF && g_arcade_host_data.exit_reason == ARCADE_EXIT_SCREEN_LEFT);
+    return 0;
+}
+
+/* =========================================================================
+ * Test 7: Ver. 2.01 CP Exposure Widget Hide/Restore (`hideCpWidget` 1 <-> 0)
+ * ========================================================================= */
+static int test_cp_widget_hide_and_restore(void) {
+    arcade_scratch_t sc;
+    u32 ev[8];
+
+    /* 7a. ARMED in Menu (sid=0x2E1) -> NOT hidden; enter LiveView -> hideCpWidget(1)! */
+    reset_host_env();
+    memset(&sc, 0, sizeof(sc));
+    g_mock_sid = 0x2E1u;
+    CHECK(arcade_commit(ARCADE_ALIASES[ARCADE_MODE_DOOM3D]) == 1u);
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_arcade_host_data.phase == ARCADE_PHASE_ARMED);
+    CHECK(g_mock_cp_hidden == 0u && g_mock_cp_hide_calls == 0u);
+
+    g_mock_sid = 0u; /* Exit Menu -> LiveView */
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_arcade_host_data.phase == ARCADE_PHASE_ACTIVE);
+    CHECK(g_arcade_host_data.cp_widget_hidden == 1u);
+    CHECK(g_mock_cp_hidden == 1u && g_mock_cp_hide_calls == 1u && g_mock_cp_show_calls == 0u);
+
+    /* Extra ACTIVE ticks stay idempotent (0 redundant hideCpWidget calls!) */
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hide_calls == 1u && g_mock_cp_hidden == 1u);
+
+    /* 7b. MENU press via key-guard hook unconditionally restores hideCpWidget(0)! */
+    make_key_ev(ev, LOG_KEY_TACT_MENU, 1, 0u);
+    CHECK(arcade_hook_key_event(ev) == 0u);
+    CHECK(g_mock_cp_hidden == 0u && g_mock_cp_show_calls == 1u);
+    CHECK(g_arcade_host_data.cp_widget_hidden == 0u);
+
+    /* 7c. REC key press restores hideCpWidget(0) */
+    g_arcade_host_data.mode = ARCADE_MODE_DOOM3D;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hidden == 1u);
+    make_key_ev(ev, LOG_KEY_TACT_STARTSTOP, 1, 0u);
+    CHECK(arcade_hook_key_event(ev) == 0u);
+    CHECK(g_mock_cp_hidden == 0u && g_arcade_host_data.cp_widget_hidden == 0u);
+
+    /* 7d. PLAY key press restores hideCpWidget(0) */
+    g_arcade_host_data.mode = ARCADE_MODE_SNAKE;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hidden == 1u);
+    make_key_ev(ev, LOG_KEY_TACT_PLAY, 1, 0u);
+    CHECK(arcade_hook_key_event(ev) == 0u);
+    CHECK(g_mock_cp_hidden == 0u && g_arcade_host_data.cp_widget_hidden == 0u);
+
+    /* 7e. is_menu_open() != 0 (sid=0x2E1) in OffBitmap render hook restores hideCpWidget(0)! */
+    g_arcade_host_data.mode = ARCADE_MODE_DOOM3D;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hidden == 1u);
+    g_mock_sid = 0x2E1u;
+    CHECK(arcade_render_offbitmap(NULL, 0u, 0u, 0u, 0u, 2u) == 0u);
+    CHECK(g_mock_cp_hidden == 0u && g_arcade_host_data.cp_widget_hidden == 0u);
+    CHECK(g_arcade_host_data.mode == ARCADE_MODE_OFF);
+    g_mock_sid = 0u;
+
+    /* 7f. Commit Off restores hideCpWidget(0) */
+    g_arcade_host_data.mode = ARCADE_MODE_BREAKOUT;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hidden == 1u);
+    CHECK(arcade_commit(ARCADE_ALIASES[ARCADE_MODE_OFF]) == 1u);
+    CHECK(g_mock_cp_hidden == 0u && g_arcade_host_data.cp_widget_hidden == 0u);
+
+    /* 7g. L38 shutdown != 0 (arcade_teardown_sync) unconditionally restores hideCpWidget(0)! */
+    g_arcade_host_data.mode = ARCADE_MODE_DOOM3D;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    g_arcade_host_data.scratch_ptr = 0ULL;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hidden == 1u);
+    arcade_teardown_sync();
+    CHECK(g_arcade_host_data.shutdown == 1u);
+    CHECK(g_mock_cp_hidden == 0u && g_arcade_host_data.cp_widget_hidden == 0u);
+
+    /* 7h. Pre-hidden orig != 0 (Sony / Digital Slate already hid CP widget) is preserved untouched! */
+    reset_host_env();
+    g_mock_cp_orig = 1u;
+    g_mock_cp_hidden = 1u;
+    g_arcade_host_data.mode = ARCADE_MODE_DOOM3D;
+    g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq = 1u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_cp_hide_calls == 0u && g_mock_cp_show_calls == 0u && g_mock_cp_hidden == 1u);
+    arcade_teardown_sync();
+    CHECK(g_mock_cp_hide_calls == 0u && g_mock_cp_show_calls == 0u && g_mock_cp_hidden == 1u);
     return 0;
 }
 
@@ -1059,17 +1364,152 @@ static int run_real_aarch64_cave_exec_test(void) {
 }
 #endif
 
-int main(void) {
+/* =========================================================================
+ * Test 8: Gated Speaker SFX (`adf_sys_request`) + Silent Mode / Mute Safety
+ * ========================================================================= */
+static int test_sfx_hardware_gate_and_mute(void) {
+    /* 8a. Exhaustive pure audio safety gate verification */
+    for (u32 cue = AR_SFX_SHOT; cue <= AR_SFX_HURT; cue++) {
+        u32 kid = arcade_sfx_cue_to_kind(cue);
+        CHECK(kid >= 2u && kid <= 6u);
+        /* Silent Mode ON -> ALWAYS muted! */
+        CHECK(arcade_sfx_kind_allowed(AR_SILENT_ON, AR_ASIG_ON, 0u, kid) == 0u);
+        /* Audio Signals OFF -> ALWAYS muted! */
+        CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_OFF, 0u, kid) == 0u);
+        /* User Mute ON -> ALWAYS muted! */
+        CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_ON, 1u, kid) == 0u);
+        /* Silent Mode OFF + Audio Signals ON + Unmuted -> audible! */
+        CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_ON, 0u, kid) == 1u);
+    }
+    /* Shutter-only vs Other-only signal channel gating */
+    CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_SHUTTER_ONLY, 0u, 2u) == 1u);
+    CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_SHUTTER_ONLY, 0u, 4u) == 0u);
+    CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_OTHER_ONLY,   0u, 2u) == 0u);
+    CHECK(arcade_sfx_kind_allowed(AR_SILENT_OFF, AR_ASIG_OTHER_ONLY,   0u, 4u) == 1u);
+
+    /* 8b. End-to-end worker SFX dispatch, rate-limit, Silent Mode & User Mute */
+    reset_host_env();
+    arcade_scratch_t sc;
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
+    g_arcade_host_data.mode        = ARCADE_MODE_DOOM3D;
+    g_arcade_host_data.phase       = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq   = 1u;
+    g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+    g_mock_sm     = 2u;
+    g_mock_sid    = 0u;
+    g_mock_rec    = 0u;
+    g_mock_silent = AR_SILENT_OFF;
+    g_mock_asig   = AR_ASIG_ON;
+
+    /* Fire Shotgun -> invokes adf_sys_request with KindID 2 (BEEP_ID_SHA) */
+    g_mock_inp.held    = AR_BTN_ACTION;
+    g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 1u && g_mock_last_sfx_kind == 2u);
+    CHECK(g_arcade_host_data.sfx_calls == 1u);
+
+    /* Release & wait out weapon + SFX cooldown, then enable Silent Mode ON -> strictly muted! */
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+    for (u32 t = 0u; t < 16u; t++) CHECK(arcade_worker_step(&sc) == 1);
+    g_mock_silent = AR_SILENT_ON;
+    g_mock_inp.held    = AR_BTN_ACTION;
+    g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 1u && g_arcade_host_data.sfx_muted_skips == 1u);
+
+    /* Restore Silent Mode OFF, toggle User Mute via Fn -> strictly muted! */
+    g_mock_silent = AR_SILENT_OFF;
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+    for (u32 t = 0u; t < 16u; t++) CHECK(arcade_worker_step(&sc) == 1);
+    g_mock_inp.held = AR_BTN_MUTE; g_mock_inp.pressed = AR_BTN_MUTE;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.doom.sfx_muted == 1u);
+    g_mock_inp.held = AR_BTN_ACTION; g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 1u && g_arcade_host_data.sfx_muted_skips == 2u);
+    return 0;
+}
+
+static int write_doom_preview_ppm(const char *path) {
+    arcade_scratch_t sc;
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
+
+    /* Stage iconic live E1M1 combat moment right at Hangar spawn looking East:
+     * - STARTAN riveted panels left, Phobos overcast mountain courtyard & stone bricks mid-left
+     * - Glowing green CRT computer terminals on E1M1 royal blue carpet right
+     * - Parted hazard-striped ribbed Blast Door dead ahead showing East corridor
+     * - Attacking Imp hurling a glowing orange fireball + Zombieman + Medkit + Shotgun Shells
+     * - First-person Shotgun + metallic beveled DOOM STBAR + Doomguy mugshot & big red numerals! */
+    sc.doom.px_q12 = (2 * AR_Q12) + 1800;
+    sc.doom.py_q12 = (7 * AR_Q12) + 2048;
+    sc.doom.ang10  = 0u;
+    sc.doom.hp     = 88u;
+    sc.doom.armor  = 50u;
+    sc.doom.ammo   = 15u;
+    sc.doom.kills  = 3u;
+    sc.doom.wave   = 1u;
+    sc.doom.tick   = 12u;
+    sc.doom.doors[0].state   = AR_DOOR_OPENING;
+    sc.doom.doors[0].open_q8 = 84u; /* Smoothly parting blast doors! */
+    sc.doom.enemies[0].x_q12 = (6 * AR_Q12) + 400;
+    sc.doom.enemies[0].y_q12 = (6 * AR_Q12) + 2800;
+    sc.doom.enemies[0].atk_ticks = 8u; /* Imp raising fiery claws! */
+    sc.doom.enemies[1].x_q12 = (6 * AR_Q12) + 3200;
+    sc.doom.enemies[1].y_q12 = (8 * AR_Q12) + 600;
+    sc.doom.projs[0].active  = 1u;
+    sc.doom.projs[0].kind    = AR_ENEMY_IMP;
+    sc.doom.projs[0].ttl     = 40u;
+    sc.doom.projs[0].x_q12   = (4 * AR_Q12) + 3400;
+    sc.doom.projs[0].y_q12   = (7 * AR_Q12) + 400;
+    sc.doom.fire_ticks       = 13u; /* Active shotgun blast muzzle flash! */
+    sc.doom.flash_ticks      = 3u;
+
+    u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+    if (!fb) return 1;
+    if (arcade_scratch_render(&sc, ARCADE_MODE_DOOM3D, fb, 640u, 480u, 640u, 1u) != 1u ||
+        check_fb16_canary(fb, 640u, 480u) != 1) {
+        free_fb16(fb);
+        return 1;
+    }
+    FILE *fp = fopen(path, "wb");
+    if (!fp) { free_fb16(fb); return 1; }
+    fprintf(fp, "P6\n640 480\n255\n");
+    for (u32 i = 0u; i < 640u * 480u; i++) {
+        u16 px = fb[i];
+        u8 rgb[3];
+        rgb[0] = (u8)(((px >> 12u) & 0xFu) * 17u);
+        rgb[1] = (u8)(((px >>  8u) & 0xFu) * 17u);
+        rgb[2] = (u8)(((px >>  4u) & 0xFu) * 17u);
+        if (fwrite(rgb, 1u, 3u, fp) != 3u) { fclose(fp); free_fb16(fb); return 1; }
+    }
+    fclose(fp);
+    free_fb16(fb);
+    return 0;
+}
+
+int main(int argc, char **argv) {
     if (test_doom_raycaster_exhaustive() != 0) return 1;
     if (test_digital_rain_and_liveview() != 0) return 1;
     if (test_cinema_snake() != 0) return 1;
     if (test_lens_breakout() != 0) return 1;
     if (test_infrainput_ro_and_auto_exit() != 0) return 1;
     if (test_key_guard_swallow_and_passthrough() != 0) return 1;
+    if (test_cp_widget_hide_and_restore() != 0) return 1;
+    if (test_sfx_hardware_gate_and_mute() != 0) return 1;
 #if defined(__aarch64__) && defined(__linux__) && defined(ARCD_HAS_CAVE_BYTES)
     if (run_real_aarch64_cave_exec_test() != 0) return 1;
 #endif
-    printf("ALL %d UNIT ASSERTIONS PASSED (Mini-DOOM 3D + Digital Rain + LiveView + Snake + Breakout + Key-Guard Swallow/Passthrough + Auto-Exit/2-Frame Wipe)\n",
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--preview") == 0) {
+            if (write_doom_preview_ppm(argv[i + 1]) != 0) {
+                fprintf(stderr, "FAIL: could not write preview PPM to %s\n", argv[i + 1]);
+                return 1;
+            }
+        }
+    }
+    printf("ALL %d UNIT ASSERTIONS PASSED (Authentic E1M1 DOOM + Digital Rain + LiveView + Snake + Breakout + Key-Guard + CP Widget + Gated SFX + Auto-Exit)\n",
            g_asserts);
     return 0;
 }

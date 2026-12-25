@@ -1,4 +1,4 @@
-/* Project a7C II — Studio Hub v32.0 60fps Real-Time Browser Director's Monitor & Cinema Look Forge (`lut_lab_panel.js`)
+/* Project a7C II — Studio Hub v35.0 60fps Real-Time Browser Director's Monitor & Cinema Look Forge (`lut_lab_panel.js`)
  *
  * Pure vanilla ES2020 + HTML5 Canvas + WebRTC getUserMedia (zero CDN, zero external libraries).
  * Features:
@@ -14,7 +14,7 @@
 (function (root) {
   "use strict";
 
-  const ENGINE_VERSION = "v32.0";
+  const ENGINE_VERSION = "v35.0";
 
   // Published Sony S-Gamut3.Cine (D65) <-> ITU-R BT.709 (D65) & ACES AP1 (D60) exact matrices
   const M_SG3C_709 = [
@@ -1252,10 +1252,24 @@
     const style = document.createElement("style");
     style.id = "lut-lab-v30-css";
     style.textContent = `
-      .lutlab-shell { display:flex; flex-direction:column; gap:16px; }
-      .lutlab-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+      .lutlab-shell { display:flex; flex-direction:column; gap:12px; }
+      .lutlab-top-strip { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+        padding:0 2px; min-height:22px; }
+      .lutlab-top-meta { display:inline-flex; align-items:center; gap:12px; flex-wrap:wrap; margin-left:auto; }
       .lutlab-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
         padding:10px 12px; border-radius:10px; background:var(--inset,#0b0d12); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .monitor-bar { display:flex; align-items:center; justify-content:space-between; gap:10px 14px; flex-wrap:wrap;
+        padding:9px 12px; border-radius:10px; background:var(--inset,#0b0d12); border:1px solid var(--border,rgba(255,255,255,0.08)); }
+      .monitor-bar-group { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
+      .monitor-inline-field { display:inline-flex; align-items:center; gap:6px; margin:0; }
+      .monitor-select { height:30px; padding:0 9px; border-radius:7px; background:var(--surface,#111318);
+        border:1px solid var(--border-strong,rgba(255,255,255,0.12)); color:var(--ink,#eef0f4); font-size:12px; cursor:pointer; }
+      .monitor-look-select { max-width:220px; }
+      .monitor-drawer-btn { height:30px; padding:0 11px; border-radius:7px; border:1px solid var(--border,rgba(255,255,255,0.09));
+        background:rgba(255,255,255,0.025); color:var(--ink-muted,#98a0b0); font-size:12px; font-weight:500;
+        cursor:pointer; white-space:nowrap; transition:border-color 150ms ease, background-color 150ms ease, color 150ms ease; }
+      .monitor-drawer-btn:hover { color:var(--ink,#eef0f4); border-color:var(--border-strong,rgba(255,255,255,0.18)); }
+      .monitor-drawer-btn.active { border-color:rgba(217,138,60,0.52); background:rgba(217,138,60,0.13); color:#f2c28b; }
       .lutlab-tool-group { display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; }
       .lutlab-tool-lbl { font-size:11px; color:var(--ink-subtle,#788194); font-weight:500; letter-spacing:0.02em; }
       .lutlab-seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px;
@@ -1273,8 +1287,20 @@
       .lutlab-canvas-stage { width:100%; display:flex; align-items:center; justify-content:center;
         background:#06070b; border-radius:10px; border:1px solid var(--border-strong,rgba(255,255,255,0.12));
         padding:6px; overflow:hidden; }
-      .lutlab-canvas-box { position:relative; width:100%; max-height:420px; aspect-ratio:16/9; border-radius:7px; overflow:hidden;
+      .lutlab-canvas-box { position:relative; width:100%; max-height:480px; aspect-ratio:16/9; border-radius:7px; overflow:hidden;
         background:#090b10; user-select:none; touch-action:none; }
+      .lutlab-wratten-section { display:flex; flex-direction:column; gap:7px; padding-top:10px;
+        border-top:1px solid rgba(255,255,255,0.06); }
+      .lutlab-wratten-gallery { display:flex; flex-wrap:wrap; gap:6px; }
+      .lutlab-wratten-chip { border:1px solid var(--border,rgba(255,255,255,0.09)); background:var(--inset,#0b0d12);
+        color:var(--ink-muted,#98a0b0); padding:4px 10px; border-radius:999px; font-size:11.5px; cursor:pointer; }
+      .lutlab-wratten-chip:hover { color:var(--ink,#eef0f4); border-color:var(--border-strong,rgba(255,255,255,0.18)); }
+      .lutlab-wratten-chip.active { border-color:rgba(217,138,60,0.52); background:rgba(217,138,60,0.14); color:#f2c28b; }
+      .monitor-subdrawer { border:1px solid rgba(255,255,255,0.07); border-radius:8px; background:rgba(9,11,16,0.55); overflow:hidden; }
+      .monitor-subdrawer-summary { display:flex; align-items:center; justify-content:space-between; gap:8px;
+        padding:8px 11px; cursor:pointer; list-style:none; font-size:12px; font-weight:500; color:var(--ink-muted,#98a0b0); user-select:none; }
+      .monitor-subdrawer-summary::-webkit-details-marker { display:none; }
+      .monitor-subdrawer-body { padding:10px 11px 12px; border-top:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:10px; }
       .lutlab-canvas-box.drag-over { box-shadow:0 0 0 2px var(--accent,#d98a3c); }
       .lutlab-canvas { width:100%; height:100%; display:block; }
       .lutlab-wipe-line { position:absolute; top:0; bottom:0; width:2px; background:rgba(255,255,255,0.88);
@@ -1416,7 +1442,7 @@
       targetSlot: 1,
       wipeFrac: 0.50,
       sourceMode: "procedural", // "procedural" | "custom" | "camera"
-      scopeMode: "parade",      // "off" | "waveform" | "parade" | "vectorscope" | "elzone"
+      scopeMode: "off",         // "off" | "waveform" | "parade" | "vectorscope" | "elzone"
       desqueeze: 1.0,           // 1.0 | 1.33 | 1.5 | 1.6 | 1.8 | 2.0
       ghostMode: "off",         // "off" | "onion" | "split" | "diff"
       refFrame: null,           // Uint8ClampedArray (FRAME_W * FRAME_H * 4) or null
@@ -1446,69 +1472,18 @@
 
     mount.innerHTML = `
       <div class="surface-card padded-card lutlab-shell">
-        <div class="lutlab-header">
-          <div>
-            <h3 class="card-title">Director's Monitor &amp; 3D LUT Studio</h3>
-            <p class="card-sub" id="lab-recipe-tagline">60fps WebRTC UVC/HDMI monitor · Cinema Scopes · Movie-Still → IPSX LUT Cloner · 17 Spectral &amp; Wratten B&amp;W / Zone I–X LUTs</p>
-          </div>
-          <span class="mono-quiet" id="lab-space-badge">S-Log3 → Rec.709 · ${ENGINE_VERSION}</span>
-        </div>
-
-        <!-- Director's Monitor Control Strip: Source · Scopes · Anamorphic · Continuity Ghost -->
-        <div class="lutlab-toolbar">
-          <div class="lutlab-tool-group">
-            <span class="lutlab-tool-lbl">Source</span>
-            <div class="lutlab-seg" role="radiogroup" aria-label="Video source">
-              <button type="button" class="lutlab-seg-btn active" data-src="procedural">Test Chart (S-Log3)</button>
-              <button type="button" class="lutlab-seg-btn" data-src="custom">Upload Still</button>
-              <button type="button" class="lutlab-seg-btn" data-src="camera" id="lab-live-cam-btn">Live Camera (UVC / HDMI)</button>
-            </div>
-            <select id="lab-cam-select" class="lutlab-cam-select hidden" aria-label="Select USB-C UVC or HDMI capture device"></select>
-            <button type="button" id="lab-cam-stop-btn" class="btn-ghost btn-sm danger hidden">Stop Live</button>
-          </div>
-
-          <div class="lutlab-tool-group">
-            <span class="lutlab-tool-lbl">Scope</span>
-            <div class="lutlab-seg" role="radiogroup" aria-label="Real-time cinema scope">
-              <button type="button" class="lutlab-seg-btn" data-scope="off">Off</button>
-              <button type="button" class="lutlab-seg-btn" data-scope="waveform">Luma Waveform</button>
-              <button type="button" class="lutlab-seg-btn active" data-scope="parade">RGB Parade</button>
-              <button type="button" class="lutlab-seg-btn" data-scope="vectorscope">Vectorscope</button>
-              <button type="button" class="lutlab-seg-btn" data-scope="elzone">EL Zone</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="lutlab-toolbar">
-          <div class="lutlab-tool-group">
-            <span class="lutlab-tool-lbl">De-Squeeze</span>
-            <div class="lutlab-seg" role="radiogroup" aria-label="Anamorphic de-squeeze ratio">
-              <button type="button" class="lutlab-seg-btn active" data-dsq="1">1.0×</button>
-              <button type="button" class="lutlab-seg-btn" data-dsq="1.33">1.33×</button>
-              <button type="button" class="lutlab-seg-btn" data-dsq="1.5">1.5×</button>
-              <button type="button" class="lutlab-seg-btn" data-dsq="1.6">1.6×</button>
-              <button type="button" class="lutlab-seg-btn" data-dsq="1.8">1.8×</button>
-              <button type="button" class="lutlab-seg-btn" data-dsq="2">2.0×</button>
-            </div>
-          </div>
-
-          <div class="lutlab-tool-group">
-            <span class="lutlab-tool-lbl">Continuity Ghost</span>
-            <button type="button" id="lab-ghost-grab" class="btn-secondary btn-sm">Grab Ref Frame</button>
-            <button type="button" id="lab-ghost-clear" class="btn-ghost btn-sm hidden">Clear Ref</button>
-            <div class="lutlab-seg" role="radiogroup" aria-label="Continuity ghost overlay mode">
-              <button type="button" class="lutlab-seg-btn active" data-ghost="off">Off</button>
-              <button type="button" class="lutlab-seg-btn" data-ghost="onion">Onion 40%</button>
-              <button type="button" class="lutlab-seg-btn" data-ghost="split">Split Wipe</button>
-              <button type="button" class="lutlab-seg-btn" data-ghost="diff">Edge Diff</button>
-            </div>
+        <div class="lutlab-top-strip">
+          <p class="card-sub" id="lab-recipe-tagline">Drop a still or .cube onto the monitor, or connect USB-C / HDMI.</p>
+          <div class="lutlab-top-meta">
+            <span class="lutlab-status" id="lab-status">Ready · 0 NAND writes</span>
+            <span class="mono-quiet" id="lab-space-badge">S-Log3 → Rec.709 · ${ENGINE_VERSION}</span>
           </div>
         </div>
 
         <div id="lab-cam-error" class="lutlab-cam-notice hidden" role="alert"></div>
 
-        <!-- Primary Monitor + Side-by-Side Live Cinema Scope -->
-        <div class="lutlab-monitor-row" id="lab-monitor-row">
+        <!-- Full-Width Monitor Stage + Optional Side Scope (Starts Off) -->
+        <div class="lutlab-monitor-row scope-off" id="lab-monitor-row">
           <div class="lutlab-stage-wrap">
             <div class="lutlab-canvas-stage">
               <div class="lutlab-canvas-box" id="lab-canvas-box" aria-label="Director's Monitor preview canvas. Drop a photo or drag the split wipe handle.">
@@ -1522,25 +1497,10 @@
                 <span class="lutlab-spot-hud" id="lab-spot-hud">SPOT 41 IRE · 0.0 EV</span>
               </div>
             </div>
-
-            <div class="lutlab-stage-bar">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <input type="file" id="lab-img-input" accept="image/png,image/jpeg,image/webp" hidden />
-                <input type="file" id="lab-cube-input" accept=".cube,.CUBE" hidden />
-                <button type="button" id="lab-load-img-btn" class="btn-secondary btn-sm">Upload Still</button>
-                <button type="button" id="lab-load-cube-btn" class="btn-ghost btn-sm">Preview Custom .cube</button>
-                <button type="button" id="lab-clear-cube-btn" class="btn-ghost btn-sm hidden">Back to Spectral</button>
-                <label class="mini-check" id="lab-srgb-wrap" style="display:none;font-size:12px;">
-                  <input type="checkbox" id="lab-srgb-conv" checked />
-                  <span>Convert sRGB → S-Log3</span>
-                </label>
-              </div>
-              <span class="mono-quiet" id="lab-perf-badge">17³ Tetrahedral · 1.0× · 50% wipe</span>
-            </div>
           </div>
 
-          <!-- Side-by-Side Live Browser Cinema Scope Panel -->
-          <div class="lutlab-scope-panel" id="lab-scope-panel">
+          <!-- Side-by-Side Live Browser Cinema Scope Panel (Opens when Scope != Off) -->
+          <div class="lutlab-scope-panel hidden" id="lab-scope-panel">
             <div class="lutlab-scope-head">
               <span class="lutlab-scope-title" id="lab-scope-title">RGB Parade</span>
               <span class="mono-quiet" id="lab-scope-readout">R·G·B Live</span>
@@ -1554,14 +1514,121 @@
           </div>
         </div>
 
-        <!-- Wave 31 Collapsible Cinema Look Forge Deck -->
-        <details class="lutlab-forge-deck" id="lab-forge-deck" open>
+        <!-- ONE Minimal Primary Control Bar: Source · Scope · Look · Compact Drawer Toggles -->
+        <div class="monitor-bar" role="toolbar" aria-label="Director's Monitor primary controls">
+          <div class="monitor-bar-group">
+            <div class="lutlab-seg" role="radiogroup" aria-label="Video source">
+              <button type="button" class="lutlab-seg-btn active" data-src="procedural">Demo</button>
+              <button type="button" class="lutlab-seg-btn" data-src="custom">Still</button>
+              <button type="button" class="lutlab-seg-btn" data-src="camera" id="lab-live-cam-btn">Connect Camera</button>
+            </div>
+            <select id="lab-cam-select" class="lutlab-cam-select hidden" aria-label="Select USB-C UVC or HDMI capture device"></select>
+            <button type="button" id="lab-cam-stop-btn" class="btn-ghost btn-sm danger hidden">Stop Live</button>
+          </div>
+
+          <div class="monitor-bar-group">
+            <label class="monitor-inline-field" for="lab-scope-select">
+              <span class="lutlab-tool-lbl">Scope</span>
+              <select id="lab-scope-select" class="monitor-select" aria-label="Real-time cinema scope">
+                <option value="off" selected>Off</option>
+                <option value="waveform">Luma Waveform</option>
+                <option value="parade">RGB Parade</option>
+                <option value="vectorscope">Vectorscope</option>
+                <option value="elzone">EL Zone</option>
+              </select>
+            </label>
+
+            <label class="monitor-inline-field" for="lab-recipe">
+              <span class="lutlab-tool-lbl">Look</span>
+              <select id="lab-recipe" class="monitor-select monitor-look-select" aria-label="Spectral look preset"></select>
+            </label>
+          </div>
+
+          <div class="monitor-bar-group" aria-label="Monitor tool drawers">
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-overlays-drawer" aria-expanded="false" aria-controls="lab-overlays-drawer">Overlays</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-forge-deck" aria-expanded="false" aria-controls="lab-forge-deck">Look Forge</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-still-cloner-deck" aria-expanded="false" aria-controls="lab-still-cloner-deck">Clone Still</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="drawer-sooc-recipes" aria-expanded="false" aria-controls="drawer-sooc-recipes">SOOC Recipes</button>
+          </div>
+        </div>
+
+        <!-- Drawer 1 (Collapsed): Overlays, Anamorphic De-Squeeze, Continuity Ghost & Input -->
+        <details class="monitor-drawer" id="lab-overlays-drawer">
+          <summary class="monitor-drawer-summary">
+            <span class="monitor-drawer-title">
+              <span>Overlays, Framing &amp; Input</span>
+              <span class="monitor-drawer-sub">Anamorphic De-Squeeze · Continuity Ghost · Custom .cube</span>
+            </span>
+            <span class="monitor-drawer-right">
+              <span class="mono-quiet" id="lab-perf-badge">17³ Tetrahedral · 1.0× · 50% wipe</span>
+              <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+            </span>
+          </summary>
+          <div class="monitor-drawer-body">
+            <div class="lutlab-toolbar">
+              <div class="lutlab-tool-group">
+                <span class="lutlab-tool-lbl">De-Squeeze</span>
+                <div class="lutlab-seg" role="radiogroup" aria-label="Anamorphic de-squeeze ratio">
+                  <button type="button" class="lutlab-seg-btn active" data-dsq="1">1.0×</button>
+                  <button type="button" class="lutlab-seg-btn" data-dsq="1.33">1.33×</button>
+                  <button type="button" class="lutlab-seg-btn" data-dsq="1.5">1.5×</button>
+                  <button type="button" class="lutlab-seg-btn" data-dsq="1.6">1.6×</button>
+                  <button type="button" class="lutlab-seg-btn" data-dsq="1.8">1.8×</button>
+                  <button type="button" class="lutlab-seg-btn" data-dsq="2">2.0×</button>
+                </div>
+              </div>
+
+              <div class="lutlab-tool-group">
+                <span class="lutlab-tool-lbl">Scope</span>
+                <div class="lutlab-seg" role="radiogroup" aria-label="Scope quick selector">
+                  <button type="button" class="lutlab-seg-btn active" data-scope="off">Off</button>
+                  <button type="button" class="lutlab-seg-btn" data-scope="waveform">Waveform</button>
+                  <button type="button" class="lutlab-seg-btn" data-scope="parade">Parade</button>
+                  <button type="button" class="lutlab-seg-btn" data-scope="vectorscope">Vector</button>
+                  <button type="button" class="lutlab-seg-btn" data-scope="elzone">EL Zone</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lutlab-toolbar">
+              <div class="lutlab-tool-group">
+                <span class="lutlab-tool-lbl">Continuity Ghost</span>
+                <button type="button" id="lab-ghost-grab" class="btn-secondary btn-sm">Grab Ref Frame</button>
+                <button type="button" id="lab-ghost-clear" class="btn-ghost btn-sm hidden">Clear Ref</button>
+                <div class="lutlab-seg" role="radiogroup" aria-label="Continuity ghost overlay mode">
+                  <button type="button" class="lutlab-seg-btn active" data-ghost="off">Off</button>
+                  <button type="button" class="lutlab-seg-btn" data-ghost="onion">Onion 40%</button>
+                  <button type="button" class="lutlab-seg-btn" data-ghost="split">Split Wipe</button>
+                  <button type="button" class="lutlab-seg-btn" data-ghost="diff">Edge Diff</button>
+                </div>
+              </div>
+
+              <div class="lutlab-tool-group">
+                <input type="file" id="lab-img-input" accept="image/png,image/jpeg,image/webp" hidden />
+                <input type="file" id="lab-cube-input" accept=".cube,.CUBE" hidden />
+                <button type="button" id="lab-load-img-btn" class="btn-secondary btn-sm">Upload Still</button>
+                <button type="button" id="lab-load-cube-btn" class="btn-ghost btn-sm">Preview Custom .cube</button>
+                <button type="button" id="lab-clear-cube-btn" class="btn-ghost btn-sm hidden">Back to Spectral</button>
+                <label class="mini-check" id="lab-srgb-wrap" style="display:none;font-size:12px;">
+                  <input type="checkbox" id="lab-srgb-conv" checked />
+                  <span>Convert sRGB → S-Log3</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Drawer 2 (Collapsed): Cinema Look Forge, Wratten B&W Gallery & Camera Push -->
+        <details class="monitor-drawer lutlab-forge-deck" id="lab-forge-deck">
           <summary class="lutlab-forge-summary">
             <span class="lutlab-forge-title">
               <span>Cinema Look Forge</span>
-              <span class="lutlab-forge-pill">v32.0 · 33³ → 48,128 B IPSX</span>
+              <span class="lutlab-forge-pill">${ENGINE_VERSION} · 33³ → 48,128 B IPSX</span>
             </span>
-            <span class="mono-quiet" id="lab-forge-summary-state">Real-Time Grading Deck · Live Scopes</span>
+            <span class="monitor-drawer-right">
+              <span class="mono-quiet" id="lab-forge-summary-state">Grading Deck · Wratten B&amp;W · Hardware Push</span>
+              <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+            </span>
           </summary>
           <div class="lutlab-forge-body">
             <div class="lutlab-forge-grid" id="lab-forge-sliders"></div>
@@ -1573,17 +1640,58 @@
               <button type="button" id="lab-forge-push-btn" class="btn-primary btn-sm">Push Custom Look to Camera Slot</button>
               <span class="lutlab-forge-meta" id="lab-forge-meta">0 NAND · IPSX 20³ Ready</span>
             </div>
+
+            <div class="lutlab-wratten-section">
+              <span class="lutlab-tool-lbl">Wratten B&amp;W &amp; Exposure Gallery</span>
+              <div class="lutlab-wratten-gallery" id="lab-wratten-gallery" role="group" aria-label="Wratten B&W and exposure presets">
+                <button type="button" class="lutlab-wratten-chip" data-wratten="mono_25a_red">25A Red B&amp;W</button>
+                <button type="button" class="lutlab-wratten-chip" data-wratten="mono_21_orange">21 Orange B&amp;W</button>
+                <button type="button" class="lutlab-wratten-chip" data-wratten="mono_8_yellow">8 K2 Yellow B&amp;W</button>
+                <button type="button" class="lutlab-wratten-chip" data-wratten="mono_11_green">11 Green B&amp;W</button>
+                <button type="button" class="lutlab-wratten-chip" data-wratten="zone_system_ix">Zone System I–X</button>
+                <button type="button" class="lutlab-wratten-chip" data-wratten="raw_headroom">14-Bit RAW Headroom</button>
+              </div>
+            </div>
+
+            <details class="monitor-subdrawer" id="lab-spectral-fine-drawer">
+              <summary class="monitor-subdrawer-summary">
+                <span>Spectral Fine-Tune Sliders (10 Controls)</span>
+                <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+              </summary>
+              <div class="monitor-subdrawer-body">
+                <div class="lutlab-slider-grid" id="lab-sliders"></div>
+                <div style="display:flex;justify-content:flex-end;">
+                  <button type="button" id="lab-reset-btn" class="btn-ghost btn-sm">Reset Spectral Controls</button>
+                </div>
+              </div>
+            </details>
+
+            <div class="lutlab-export-bar">
+              <div class="lutlab-size-group" role="radiogroup" aria-label="Export LUT grid size">
+                <button type="button" class="lutlab-size-btn" data-size="17">17³</button>
+                <button type="button" class="lutlab-size-btn active" data-size="33">33³</button>
+                <button type="button" class="lutlab-size-btn" data-size="65">65³</button>
+              </div>
+              <button type="button" id="lab-download-btn" class="btn-secondary btn-sm">Download .cube (33³)</button>
+
+              <select id="lab-slot-select" class="lutlab-slot-select" aria-label="Camera RAM MLUT Slot"></select>
+              <button type="button" id="lab-push-hw-btn" class="btn-primary btn-sm">Push to Camera HW Slot 1–16</button>
+              <button type="button" id="lab-gen-load-btn" class="btn-ghost btn-sm">Load into Pusher</button>
+            </div>
           </div>
         </details>
 
-        <!-- Wave 32 Collapsible Reference Movie-Still -> 48 KB IPSX LUT Cloner -->
-        <details class="lutlab-forge-deck" id="lab-still-cloner-deck">
+        <!-- Drawer 3 (Collapsed): Reference Movie-Still -> 48 KB IPSX LUT Cloner -->
+        <details class="monitor-drawer lutlab-forge-deck" id="lab-still-cloner-deck">
           <summary class="lutlab-forge-summary">
             <span class="lutlab-forge-title">
               <span>Movie-Still → 48 KB IPSX LUT Cloner</span>
-              <span class="lutlab-forge-pill">Wave 32 · OKLab · 123° Skin Protect</span>
+              <span class="lutlab-forge-pill">OKLab · 123° Skin Protect</span>
             </span>
-            <span class="mono-quiet" id="lab-clone-summary">Upload any movie frame → 33³ .cube + 48,128 B IPSX</span>
+            <span class="monitor-drawer-right">
+              <span class="mono-quiet" id="lab-clone-summary">Upload any movie frame → 33³ .cube + 48,128 B IPSX</span>
+              <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+            </span>
           </summary>
           <div class="lutlab-forge-body">
             <div class="lutlab-clone-row">
@@ -1612,40 +1720,10 @@
               <button type="button" id="lab-clone-run-btn" class="btn-primary btn-sm" disabled>Clone → 33³ + 48 KB IPSX</button>
               <button type="button" id="lab-clone-dl-cube" class="btn-ghost btn-sm hidden">Download .cube</button>
               <button type="button" id="lab-clone-dl-ipsx" class="btn-ghost btn-sm hidden">Download .ipsx</button>
-              <span class="lutlab-forge-meta" id="lab-clone-meta">Pure stdlib · 0 cloud uploads</span>
+              <span class="lutlab-forge-meta" id="lab-clone-meta">Local only · 0 cloud uploads</span>
             </div>
           </div>
         </details>
-
-        <!-- Recipe Selector & 10 Parametric Grading Sliders -->
-        <div class="lutlab-controls-panel">
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <div class="field-group" style="margin:0;">
-              <label class="field-label" for="lab-recipe">Spectral Stock · Wratten B&amp;W · Zone I–X (17)</label>
-              <select id="lab-recipe" class="text-input"></select>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" id="lab-reset-btn" class="btn-ghost btn-sm">Reset Controls</button>
-            </div>
-          </div>
-
-          <div class="lutlab-slider-grid" id="lab-sliders"></div>
-        </div>
-
-        <!-- Export & 1-Click Camera Hardware IPSX Push Bar -->
-        <div class="lutlab-export-bar">
-          <div class="lutlab-size-group" role="radiogroup" aria-label="Export LUT grid size">
-            <button type="button" class="lutlab-size-btn" data-size="17">17³</button>
-            <button type="button" class="lutlab-size-btn active" data-size="33">33³</button>
-            <button type="button" class="lutlab-size-btn" data-size="65">65³</button>
-          </div>
-          <button type="button" id="lab-download-btn" class="btn-secondary btn-sm">Download .cube (33³)</button>
-
-          <select id="lab-slot-select" class="lutlab-slot-select" aria-label="Camera RAM MLUT Slot"></select>
-          <button type="button" id="lab-push-hw-btn" class="btn-primary btn-sm">Push to Camera HW Slot 1–16</button>
-          <button type="button" id="lab-gen-load-btn" class="btn-ghost btn-sm">Load into Pusher</button>
-          <span class="lutlab-status" id="lab-status">Ready · 0 NAND writes</span>
-        </div>
       </div>
     `;
 
@@ -2191,13 +2269,73 @@
       }
     });
 
-    // Cinema Scope Switcher
+    // Cinema Scope Switcher (synced between primary bar select & Overlays drawer pills)
+    const scopeSel = mount.querySelector("#lab-scope-select");
+    function setScopeMode(mode) {
+      state.scopeMode = mode || "off";
+      if (scopeSel && scopeSel.value !== state.scopeMode) {
+        scopeSel.value = state.scopeMode;
+      }
+      for (const b of mount.querySelectorAll("[data-scope]")) {
+        b.classList.toggle("active", b.dataset.scope === state.scopeMode);
+      }
+      scheduleRender();
+    }
+    if (scopeSel) {
+      scopeSel.addEventListener("change", () => setScopeMode(scopeSel.value));
+    }
     for (const btn of mount.querySelectorAll("[data-scope]")) {
-      btn.addEventListener("click", () => {
-        state.scopeMode = btn.dataset.scope;
-        for (const b of mount.querySelectorAll("[data-scope]")) {
-          b.classList.toggle("active", b === btn);
+      btn.addEventListener("click", () => setScopeMode(btn.dataset.scope));
+    }
+
+    // Compact Primary Bar Drawer Toggle Buttons (synced with <details> elements)
+    const drawerButtons = Array.from(mount.querySelectorAll("[data-drawer-toggle]"));
+    function syncDrawerButton(drawerId) {
+      const el = document.getElementById(drawerId);
+      const isOpen = Boolean(el && el.open);
+      for (const b of drawerButtons) {
+        if (b.dataset.drawerToggle === drawerId) {
+          b.classList.toggle("active", isOpen);
+          b.setAttribute("aria-expanded", String(isOpen));
         }
+      }
+    }
+    for (const btn of drawerButtons) {
+      const targetId = btn.dataset.drawerToggle;
+      const drawerEl = document.getElementById(targetId);
+      if (drawerEl && !drawerEl.dataset.monitorToggleWired) {
+        drawerEl.dataset.monitorToggleWired = "1";
+        drawerEl.addEventListener("toggle", () => syncDrawerButton(targetId));
+      }
+      btn.addEventListener("click", () => {
+        const el = document.getElementById(targetId);
+        if (!el) return;
+        el.open = !el.open;
+        syncDrawerButton(targetId);
+        if (el.open && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+      syncDrawerButton(targetId);
+    }
+
+    // Wratten B&W & Exposure Gallery quick chips
+    function syncWrattenChips() {
+      for (const chip of mount.querySelectorAll("[data-wratten]")) {
+        chip.classList.toggle("active", !state.customLut && chip.dataset.wratten === state.params.recipe);
+      }
+    }
+    for (const chip of mount.querySelectorAll("[data-wratten]")) {
+      chip.addEventListener("click", () => {
+        const id = chip.dataset.wratten;
+        if (!RECIPES[id]) return;
+        state.params.recipe = id;
+        recipeSel.value = id;
+        state.customLut = null;
+        clearCubeBtn.classList.add("hidden");
+        state.dirtyLut = true;
+        syncWrattenChips();
+        updateRecipeHeader();
         scheduleRender();
       });
     }
@@ -2261,6 +2399,7 @@
       state.customLut = null;
       clearCubeBtn.classList.add("hidden");
       state.dirtyLut = true;
+      syncWrattenChips();
       updateRecipeHeader();
       scheduleRender();
     });
@@ -2788,6 +2927,7 @@
 
     updateSourceButtons();
     updateDesqueezeLayout();
+    syncWrattenChips();
     updateRecipeHeader();
     renderFrame();
     return { state, renderFrame, stopLiveCamera, loadCustomCubeText };

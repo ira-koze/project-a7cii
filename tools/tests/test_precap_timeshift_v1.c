@@ -6,6 +6,7 @@
 #define UXMB_HOST_HOOK 1
 
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -15,12 +16,28 @@ static const unsigned int PRECAP_ALIASES[5] = { 2726u, 2727u, 2728u, 2729u, 2730
 #include "ux_toast_bus.h"
 
 static struct ux_toast_bus g_bus;
+static unsigned int g_h_sm = 2u, g_h_rec = 0u, g_h_sid = 0u;
+static unsigned int g_h_esh = 1u, g_h_cont = 1u;
+static unsigned int g_h_key_s1 = 0u, g_h_key_afon = 0u, g_h_redraws = 0u;
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
     return &g_bus;
 }
 
 #include "precap_timeshift_block.c"
+
+u32  precap_host_sysmode(void) { return g_h_sm; }
+u32  precap_host_rec_active(void) { return g_h_rec; }
+u32  precap_host_active_sid(void) { return g_h_sid; }
+u32  precap_host_eshutter(void) { return g_h_esh; }
+u32  precap_host_cont_drive(void) { return g_h_cont; }
+u32  precap_host_key_held(u32 kc) {
+    if (kc == PHY_KEY_TACT_LOCK) return g_h_key_s1;
+    if (kc == PHY_KEY_TACT_AFON) return g_h_key_afon;
+    return 0u;
+}
+void precap_host_redraw(void) { g_h_redraws++; }
+void precap_host_sleep_ms(u32 ms) { (void)ms; }
 
 static int g_pass = 0, g_fail = 0;
 #define CHK(cond, msg) do { \
@@ -133,9 +150,9 @@ int main(void) {
     CHK(precap_apply_tx(&d, 9u, &ops, &cp) == PRECAP_ERR_ALIAS, "OOB mode rejected");
 
     memset(&g_bus, 0, sizeof g_bus);
-    CHK(ux_post_toast(0x100000ULL, UX_SRC_PRECAP, UX_PRIO_ACTION, precap_toast_accent(2u), 1500u, UX_TF_REPLACE_SRC, precap_toast_text(2u)) == 1,
+    CHK(ux_post_toast(0x100000ULL, UX_SRC_PRECAP, UX_PRIO_ACTION, precap_toast_accent(2u), 2600u, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, precap_toast_text(2u)) == 1,
         "UXMB toast post armed");
-    CHK(strstr(g_bus.slots[0].text, "0.5S S1 ARMED") != NULL && g_bus.slots[0].accent == UX_ACCENT_GOLD, "toast text/accent armed");
+    CHK(strstr(g_bus.slots[0].text, "0.5s READY") != NULL && strstr(g_bus.slots[0].text, "HOLD S1") != NULL && g_bus.slots[0].accent == UX_ACCENT_TEAL, "toast text/accent ready");
     CHK(ux_post_toast(0x100000ULL, UX_SRC_PRECAP, UX_PRIO_ACTION, precap_toast_accent(0u), 1500u, UX_TF_REPLACE_SRC, precap_toast_text(0u)) == 1,
         "UXMB toast coalesce OFF");
     CHK(strstr(g_bus.slots[0].text, "OFF") != NULL && g_bus.slots[0].accent == UX_ACCENT_SLATE && g_bus.write_seq == 2u, "toast coalesced in-place");
@@ -152,15 +169,105 @@ int main(void) {
     CHK(precap_is_eshutter_active(2u, 1u) == 1u, "Silent=ON(2) -> e-shutter active");
     CHK(precap_is_eshutter_active(1u, 3u) == 1u, "Shutter=ELEC(3) -> e-shutter active");
 
+    /* 6b. Ver. 2.01 Drive Mode PRM continuous classifier (0=Single, 1=Cont Lo/Mid/Hi/Hi+, 5..12=Timer/Brk) */
+    CHK(precap_is_cont_drive(0u) == 0u, "DriveMode=0 Single -> not cont");
+    CHK(precap_is_cont_drive(1u) == 1u, "DriveMode=1 Continuous -> cont");
+    CHK(precap_is_cont_drive(5u) == 0u && precap_is_cont_drive(7u) == 0u && precap_is_cont_drive(12u) == 0u, "Timer/Bracket -> not cont");
+
     u32 acc = 0u, dur = 0u;
-    const char *m_esh = precap_commit_toast(2u, 2u, 0u, &acc, &dur);
-    CHK(strstr(m_esh, "E-SHUTTER+CONT") != NULL && acc == UX_ACCENT_GOLD && dur == 3000u, "EFCS guidance toast");
-    const char *m_mov = precap_commit_toast(2u, 3u, 1u, &acc, &dur);
-    CHK(strstr(m_mov, "STILLS") != NULL && acc == UX_ACCENT_GOLD && dur == 3000u, "Movie standby guidance toast");
-    const char *m_ok = precap_commit_toast(2u, 2u, 1u, &acc, &dur);
-    CHK(strstr(m_ok, "0.5S S1 ARMED") != NULL && acc == UX_ACCENT_TEAL && dur == 2200u, "Stills+e-Shutter armed toast");
-    const char *m_off = precap_commit_toast(0u, 2u, 0u, &acc, &dur);
+    const char *m_esh = precap_commit_toast(2u, 2u, 0u, 1u, &acc, &dur);
+    CHK(strstr(m_esh, "0.5s") != NULL && strstr(m_esh, "SET E-SHUTTER + CONT") != NULL && acc == UX_ACCENT_GOLD && dur == 3200u, "EFCS guidance toast");
+    const char *m_sng = precap_commit_toast(2u, 2u, 1u, 0u, &acc, &dur);
+    CHK(strstr(m_sng, "0.5s") != NULL && strstr(m_sng, "SET E-SHUTTER + CONT") != NULL && acc == UX_ACCENT_GOLD && dur == 3200u, "Single-drive guidance toast");
+    const char *m_mov = precap_commit_toast(2u, 3u, 1u, 1u, &acc, &dur);
+    CHK(strstr(m_mov, "STILLS") != NULL && acc == UX_ACCENT_GOLD && dur == 3200u, "Movie standby guidance toast");
+    const char *m_ok1 = precap_commit_toast(1u, 2u, 1u, 1u, &acc, &dur);
+    CHK(strstr(m_ok1, "0.3s READY") != NULL && strstr(m_ok1, "HOLD S1") != NULL && acc == UX_ACCENT_TEAL && dur == 2600u, "0.3s Ready toast");
+    const char *m_ok2 = precap_commit_toast(2u, 2u, 1u, 1u, &acc, &dur);
+    CHK(strstr(m_ok2, "0.5s READY") != NULL && strstr(m_ok2, "HOLD S1") != NULL && acc == UX_ACCENT_TEAL && dur == 2600u, "0.5s Ready toast");
+    const char *m_ok3 = precap_commit_toast(3u, 2u, 1u, 1u, &acc, &dur);
+    CHK(strstr(m_ok3, "1.0s READY") != NULL && strstr(m_ok3, "HOLD S1") != NULL && acc == UX_ACCENT_TEAL && dur == 2600u, "1.0s Ready toast");
+    const char *m_ok4 = precap_commit_toast(4u, 2u, 1u, 1u, &acc, &dur);
+    CHK(strstr(m_ok4, "0.5s READY") != NULL && strstr(m_ok4, "HOLD AF-ON") != NULL && acc == UX_ACCENT_TEAL && dur == 2600u, "0.5s AF-ON Ready toast");
+    const char *m_off = precap_commit_toast(0u, 2u, 0u, 0u, &acc, &dur);
     CHK(strstr(m_off, "OFF") != NULL && acc == UX_ACCENT_SLATE && dur == 1500u, "Off toast");
+
+    /* 7. Live S1 / AF-ON Half-Press Buffering Feedback Worker + Read-Only InfraInput Binary Search */
+    {
+        u8 cfg[2u * 0x30u];
+        u8 cache[2u * 0x2Cu];
+        memset(cfg, 0, sizeof cfg);
+        memset(cache, 0, sizeof cache);
+        *(u32 *)(cfg + 0u * 0x30u + 0x08u) = PHY_KEY_TACT_LOCK;
+        *(u32 *)(cfg + 1u * 0x30u + 0x08u) = PHY_KEY_TACT_AFON;
+        *(u32 *)(cache + 0u * 0x2Cu + 0x08u) = 1u; /* S1 held */
+        *(u32 *)(cache + 1u * 0x2Cu + 0x08u) = 0x7FFFFFFEu; /* invalid sentinel -> must read 0 */
+        CHK(precap_infra_key_held_ro((u64)(uintptr_t)cfg, 2u, (u64)(uintptr_t)cache, PHY_KEY_TACT_LOCK) == 1u, "InfraInput S1 held");
+        CHK(precap_infra_key_held_ro((u64)(uintptr_t)cfg, 2u, (u64)(uintptr_t)cache, PHY_KEY_TACT_AFON) == 0u, "InfraInput sentinel rejected");
+        *(u32 *)(cache + 1u * 0x2Cu + 0x08u) = 1u;
+        CHK(precap_infra_key_held_ro((u64)(uintptr_t)cfg, 2u, (u64)(uintptr_t)cache, PHY_KEY_TACT_AFON) == 1u, "InfraInput AF-ON held");
+    }
+    {
+        struct data wd;
+        memset(&wd, 0, sizeof wd);
+        memset(&g_bus, 0, sizeof g_bus);
+        g_h_sm = 2u; g_h_rec = 0u; g_h_sid = 0u; g_h_esh = 1u; g_h_cont = 1u;
+        g_h_key_s1 = 0u; g_h_key_afon = 0u; g_h_redraws = 0u;
+
+        /* Mode 0 Off -> worker exits immediately */
+        CHK(precap_worker_step(&wd) == 0, "worker exits when Off");
+
+        /* Armed 0.5s S1: rising edge S1 emits PRE-CAP BUFFERING 0.5s + redraw! */
+        wd.cur_mode = 2u;
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 0u, "idle S1 -> 0 toasts");
+        g_h_key_s1 = 1u;
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 1u && g_h_redraws == 1u, "S1 half-press emits buffering toast + redraw");
+        CHK(strcmp(g_bus.slots[0].text, "PRE-CAP BUFFERING 0.5s") == 0 && g_bus.slots[0].accent == UX_ACCENT_TEAL, "exact buffering toast 0.5s");
+        /* Sustained S1 hold stays quiet until PRECAP_HOLD_REFRESH_T (~1.2 s), then refreshes! */
+        for (u32 t = 0u; t < PRECAP_HOLD_REFRESH_T - 1u; t++) CHK(precap_worker_step(&wd) == 1, "hold tick");
+        CHK(wd.buf_toast_cnt == 1u, "no spam before refresh interval");
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 2u, "sustained hold refreshes buffering cue");
+
+        /* Missing Cont Drive on S1 half-press -> warns SET E-SHUTTER + CONT */
+        g_h_key_s1 = 0u; CHK(precap_worker_step(&wd) == 1, "release S1");
+        g_h_cont = 0u; g_h_key_s1 = 1u;
+        u32 r_before = g_h_redraws;
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 2u && g_h_redraws == r_before + 1u, "missing cont warns on S1");
+        CHK(strstr(g_bus.slots[0].text, "SET E-SHUTTER + CONT") != NULL && g_bus.slots[0].accent == UX_ACCENT_GOLD, "warn toast exact");
+        g_h_cont = 1u; g_h_key_s1 = 0u; CHK(precap_worker_step(&wd) == 1, "reset S1");
+
+        /* Menu open (sid=0x2E1) suppresses buffering toast cleanly */
+        g_h_sid = 0x2E1u; g_h_key_s1 = 1u;
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 2u, "menu open suppresses buffering toast");
+        g_h_sid = 0u; g_h_key_s1 = 0u; CHK(precap_worker_step(&wd) == 1, "return LV");
+
+        /* Row 4 (0.5s AF-ON): ignores S1, triggers on AF-ON! */
+        wd.cur_mode = 4u;
+        g_h_key_s1 = 1u; CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 2u, "AF-ON mode ignores S1");
+        g_h_key_s1 = 0u; g_h_key_afon = 1u;
+        CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 3u, "AF-ON triggers buffering toast");
+        CHK(strcmp(g_bus.slots[0].text, "PRE-CAP BUFFERING 0.5s") == 0, "AF-ON buffering text");
+
+        /* L38 shutdown == 1 exits worker immediately! */
+        wd.shutdown = 1u;
+        CHK(precap_worker_step(&wd) == 0, "L38 shutdown stops worker immediately");
+    }
+
+    /* 7b. ScreenManager z-order resolver unit check */
+    {
+        u64 view9[9] = { 0 };
+        u64 ctrl3[3] = { 0 };
+        u32 sid3[3]  = { 0u, 0x31Au, 0x4B7u };
+        ctrl3[0] = 1ULL;
+        CHK(precap_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0u, "scrmgr LV");
+        view9[1] = 1ULL; sid3[0] = 0x2E1u;
+        CHK(precap_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x2E1u, "scrmgr menu");
+        ctrl3[1] = 1ULL;
+        CHK(precap_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x31Au, "scrmgr fn");
+        ctrl3[2] = 1ULL;
+        CHK(precap_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x4B7u, "scrmgr dialog");
+        CHK(precap_resolve_scrmgr_top_sid(NULL, ctrl3, sid3) == 0x4B7u, "scrmgr null safe");
+    }
 
     printf("test_precap_timeshift_v1: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

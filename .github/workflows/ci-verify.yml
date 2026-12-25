@@ -66,11 +66,20 @@ jobs:
       - name: Verify Wave 32 Wratten B&W / Zone System I-X / RAW Headroom LUTs
         run: python3 -B tools/tests/test_spectral_bw_zone_luts.py
 
-      - name: Verify Wave 33.2 Beat-Fuji SOOC Recipe Studio (8 Presets + IPSX)
+      - name: Verify Wave 38 Beat-Fuji & Melanin SOOC Recipe Studio (12 Presets + IPSX)
         run: python3 -B tools/tests/test_sooc_recipe_studio.py
 
       - name: Verify Wave 33.2 Clean Photos/Videos SD Media Organizer
         run: python3 -B tools/tests/test_clean_media_organizer.py
+
+      - name: Verify Wave 34.0 Path A .MLV v2.0 -> CinemaDNG 1.4 Converter & Validator
+        run: python3 -B tools/tests/test_mlv_to_cinemadng.py
+
+      - name: Verify Wave 35-37 Zero-Install WebUSB PMCA Browser Loader
+        run: python3 -B tools/tests/test_webusb_loader.py
+
+      - name: Verify Wave 38 Quantitative AF Evaluation Harness
+        run: python3 -B tools/tests/test_af_eval_harness.py
 
       - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
         run: |
@@ -341,7 +350,7 @@ jobs:
               -I"${REPO_ROOT}/tools/src" \
               "$@" \
               -o "${BUILD_DIR}/${name}" \
-              -lm
+              -lm -lpthread
             # Execute inside temporary build dir so generated fixtures (.cube) never dirty the repo
             (cd "$BUILD_DIR" && "./${name}")
           }
@@ -554,6 +563,42 @@ jobs:
           compile_and_run test_arcade_optin_v1 \
             "${REPO_ROOT}/tools/tests/test_arcade_optin_v1.c"
 
+          compile_and_run test_raw_video_v1 \
+            "${REPO_ROOT}/tools/tests/test_raw_video_v1.c"
+
+          # Wave 35-37 Native Clean-Room C Test Suites (+8 -> 40/40 total)
+          compile_and_run test_bt_a2dp_mon_v1 \
+            "${REPO_ROOT}/tools/tests/test_bt_a2dp_mon_v1.c"
+
+          compile_and_run test_og58k_50p_file_v1 \
+            "${REPO_ROOT}/tools/tests/test_og58k_50p_file_v1.c"
+
+          compile_and_run test_bt_earbud_mic_v1 \
+            "${REPO_ROOT}/tools/src/bt_earbud_mic_msbc.c" \
+            "${REPO_ROOT}/tools/tests/test_bt_earbud_mic_v1.c"
+
+          compile_and_run test_field_triggers_v1 \
+            "${REPO_ROOT}/tools/tests/test_field_triggers_v1.c"
+
+          compile_and_run test_vintage_lens_v1 \
+            "${REPO_ROOT}/tools/tests/test_vintage_lens_v1.c"
+
+          compile_and_run test_wifi_gallery_v1 \
+            "${REPO_ROOT}/tools/tests/test_wifi_gallery_v1.c"
+
+          compile_and_run test_apple_live_photo_v1 \
+            "${REPO_ROOT}/tools/tests/test_apple_live_photo_v1.c"
+
+          compile_and_run test_face_af_burst_v1 \
+            "${REPO_ROOT}/tools/tests/test_face_af_burst_v1.c"
+
+          # Wave 38 Native Clean-Room C Test Suites (+2 -> 42/42 total)
+          compile_and_run test_melanin_tone_v1 \
+            "${REPO_ROOT}/tools/tests/test_melanin_tone_v1.c"
+
+          compile_and_run test_af_pro_tune_v1 \
+            "${REPO_ROOT}/tools/tests/test_af_pro_tune_v1.c"
+
           # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
           gcc -std=c11 -O2 -Wall -Wextra -Werror \
             "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
@@ -587,7 +632,7 @@ jobs:
 
           python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
 
-          echo "ALL 31/31 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 42/42 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

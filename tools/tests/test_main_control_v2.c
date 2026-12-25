@@ -168,7 +168,7 @@ int main(void) {
     CHECK(main_leaf_icon_hook(0xffffffffu, 0x416u) == 0xffffffffu); /* Neighbor untouched */
     CHECK(main_leaf_icon_hook(0xffffffffu, 0x12fu) == 0xffffffffu); /* Pixel Shift mid untouched */
     CHECK(main_leaf_icon_hook(0x02002f7bu, 0x12fu) == 0x02002f7bu); /* Pixel Shift native icon preserved */
-    CHECK(main_leaf_icon_hook(0x02004b57u, 0x09au) == 0x02004b57u); /* Stills Main 1 (1,19) Open Gate 4K AoV icon untouched */
+    CHECK(main_leaf_icon_hook(0x02004b57u, 0x09au) == 0x02004b57u); /* Open Gate 4K AoV native icon untouched */
     CHECK(main_leaf_icon_hook(0x020047deu, 0x09eu) == 0x020047deu); /* Embed LUT untouched */
     CHECK(main_leaf_icon_hook(0x02003aeau, 0x09cu) == 0x02003aeau); /* Log Shooting untouched */
     CHECK(main_leaf_icon_hook(0x02002f7du, 0x19fu) == 0x02002f7du); /* Shutter Mode untouched */

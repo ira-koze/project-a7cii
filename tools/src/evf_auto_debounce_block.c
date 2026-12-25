@@ -125,6 +125,12 @@ static u32 evf_debounce_for_mode(u32 mode) {
     return (mode == 2u || mode == 3u) ? 500u : 0u;
 }
 
+/* Pure availability helper: enabled (0) in Stills & Movie idle; greyed (1) ONLY during active Movie REC (1..3)! */
+static u32 evf_avail_for_rec(u32 r0, u32 r1, u32 r2) {
+    if ((r0 >= 1u && r0 <= 3u) || (r1 >= 1u && r1 <= 3u) || (r2 >= 1u && r2 <= 3u)) return 1u;
+    return 0u;
+}
+
 static const char *evf_toast_text(u32 mode) {
     static const char s0[] = "EVF \xc2\xb7 AUTO:1 (LCD LOCK)";
     static const char s1[] = "EVF \xc2\xb7 AUTO:2 (ALWAYS READY)";
@@ -433,10 +439,20 @@ static void ensure_labels(void) {
     if (d->label == 0u) d->label = label_init_once();
 }
 
+static u32 evf_read_rec_active(void) {
+    if (H.base < 0x10000UL) return 0u;
+    if (!prologue_ok(H.base, APPFW_REC_STAT_FN, G_REC_STAT, 5u)) return 0u;
+    u32 r0 = *(const volatile u32 *)(H.base + APPFW_REC_STAT0_OFF);
+    u32 r1 = *(const volatile u32 *)(H.base + APPFW_REC_STAT1_OFF);
+    u32 r2 = *(const volatile u32 *)(H.base + APPFW_REC_STAT2_OFF);
+    return evf_avail_for_rec(r0, r1, r2);
+}
+
 __attribute__((section(".text.1avail"), used))
 u32 evf_avail(void) {
     ensure_labels();
-    return 0u; /* Sony inhibit ABI: 0=enabled, 1=greyed out */
+    /* Sony inhibit ABI: 0=enabled in Stills & Movie idle; 1=greyed out ONLY during active Movie REC (1..3)! */
+    return evf_read_rec_active() ? 1u : 0u;
 }
 
 __attribute__((section(".text.2get"), used))

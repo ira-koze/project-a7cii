@@ -44,7 +44,9 @@ enum rs_mode {
     RS_MODE_STACK_16F      = 3u, /* Row 3 (3316): 16-Frame RAW NR (+12dB .DNG, Night/Astro) */
     RS_MODE_HANDHELD_8F    = 4u, /* Row 4 (3317): Handheld 8f 3x3 Align + Ghost Rej (.DNG) */
     RS_MODE_CINEMADNG_SEQ  = 5u, /* Row 5 (3318): CinemaDNG Seq (14b Packed) -> /DCIM/104CDNG/Cxxxx/ */
-    RS_MODE_COUNT          = 6u
+    RS_MODE_COUNT          = 6u,
+    RS_MODE_HDR_3F         = 6u, /* Wave 35 Row 3 (3316): 3-Shot RAW HDR Merge -> /DCIM/103RAWN/HDR0xxxx.DNG */
+    RS_MODE_PS4_RGB        = 7u  /* Wave 35 Row 4 (3317): 4-Shot Pixel Shift True-RGB -> /DCIM/109PXSH/PXSHxxxx.DNG */
 };
 
 /* Error & status codes */
@@ -64,7 +66,9 @@ enum rs_err {
     RS_ERR_MENU_ABORT      = 12u, /* Auto-cancelled because Menu opened or did not exit */
     RS_ERR_THERMAL_ABORT   = 13u,
     RS_ERR_CANCELLED       = 14u,
-    RS_ERR_NOT_STILLS      = 15u  /* Camera is in Movie/Playback mode (RAW Lab requires Stills) */
+    RS_ERR_NOT_STILLS      = 15u, /* Camera is in Movie/Playback mode (RAW Lab requires Stills) */
+    RS_ERR_NO_SD           = 16u, /* No SD card mounted (libInfraFsys.so fail-closed 0-NAND!) */
+    RS_ERR_FD_LIMIT        = 17u  /* Hard <= 3 simultaneous FD limit guard */
 };
 
 /* HUD worker phases */
@@ -75,7 +79,9 @@ enum rs_hud_phase {
     RS_PHASE_FLUSHING_SD   = 3u, /* v3 Bug 3: SD Flush Stability Barrier */
     RS_PHASE_ALIGNING      = 4u, /* v3: 3x3 Multi-Tile Pyramid Registration */
     RS_PHASE_STACKING_DNG  = 5u, /* v3: NEON Stack + Ghost Reject + Atomic DNG */
-    RS_PHASE_CINEMADNG     = 6u  /* v3: Lossless 14-Bit Packed CinemaDNG 1.4 */
+    RS_PHASE_CINEMADNG     = 6u, /* v3: Lossless 14-Bit Packed CinemaDNG 1.4 */
+    RS_PHASE_HDR_MERGE     = 7u, /* Wave 35: 3-Shot RAW HDR 16-bit Linear DNG Merge */
+    RS_PHASE_PS4_RGB       = 8u  /* Wave 35: 4-Shot Pixel Shift True-RGB 16-bit DNG Merge */
 };
 
 /* Sensor & pipeline limits (IMX710 full-res uncompressed 14-bit RAW: 7008 x 4672) */
@@ -95,6 +101,8 @@ enum rs_hud_phase {
 #define RS_ALIGN_PATCH_MAX     128u     /* Max 2x2 superpixel tile dim (256x256 sensor pixels) */
 #define RS_OUT_DIR_NAME        "103RAWN"
 #define RS_CDNG_DIR_NAME       "104CDNG"
+#define RS_PXSH_DIR_NAME       "109PXSH"
+#define RS_MAX_OPEN_FDS        3u
 #define RS_SYSMODE_STILLS      2u
 #define RS_TEMP_ABORT_C        55
 

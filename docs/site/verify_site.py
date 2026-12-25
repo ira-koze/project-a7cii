@@ -4,7 +4,7 @@
 Checks:
 1. Valid HTML5 structure, balanced tags, landmarks, single <h1>, lang, viewport, skip link.
 2. Zero broken internal #anchor links and zero broken local src/href/data-lightbox-src assets.
-3. Progressive disclosure: default Filmmaker view, Filmmaker/Engineer toggle, closed <details>
+3. Layered technical drawers: default Filmmaker view, Filmmaker/Engineer toggle, closed <details>
    drawers, ZERO raw hex/register/ELF jargon visible by default in Filmmaker view, and required
    prominent Use-At-Your-Own-Risk disclaimer in both main page and footer.
 4. Valid CSS syntax, responsive breakpoints, prefers-reduced-motion, focus-visible, and
@@ -256,14 +256,18 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
     required_ids = [
-        "read-progress", "site-topbar", "view-switch-group", "overview", "at-a-glance",
+        "read-progress", "site-topbar", "view-switch-group", "overview", "choose-path",
+        "onboard-detail", "plain-install-flow", "everyday-howto", "at-a-glance",
         "capabilities", "cap-cat-group", "cap-ver-group", "cap-search", "gallery",
         "compare-pair-group", "compare-stage", "compare-range", "compare-pct-pill", "studio-hub", "hub-preview",
         "hub-setup-card", "hub-quick-watch-toggle", "hub-quick-lang-toggle",
         "hub-downloads", "hub-configurator-drawer", "hub-configurator", "hub-lut-canvas", "hub-lut-scope-canvas",
         "hub-lut-range", "hub-forge-contrast", "hub-forge-warmth", "hub-forge-density",
-        "opt-ghost-overlay", "opt-pro-audio", "opt-cinema-vitals", "opt-cine-fiz", "opt-session-snap", "opt-force-english", "opt-unlock-lang",
-        "disclaimer", "safety-strip", "install", "architecture-compare", "limits", "architecture", "silicon-limits",
+        "opt-ghost-overlay", "opt-pro-audio", "opt-cinema-vitals", "opt-cine-fiz", "opt-session-snap", "opt-force-english", "opt-unlock-lang", "opt-bt-a2dp",
+        "opt-bt-earbud-mic", "opt-field-triggers", "opt-vintage-lens", "opt-wifi-gallery", "opt-apple-live-photo", "opt-face-af-burst", "opt-melanin-lab", "opt-af-pro", "opt-arcade-optin",
+        "disclaimer", "safety-strip", "install", "architecture-compare", "faq",
+        "faq-compatibility", "faq-recovery", "faq-testing", "faq-pilot-ap", "faq-contributing",
+        "limits", "architecture", "silicon-limits",
         "field-notes", "credits", "view-filmmaker", "view-engineer",
     ]
     for rid in required_ids:
@@ -282,17 +286,19 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         "https://github.com/soralis0912/sony-a7cii-feature-research",
         "https://github.com/ira-koze/project-a7cii",
         "https://github.com/ira-koze/project-a7cii/releases/latest",
+        "https://github.com/Himpq/Pilot",
+        "https://github.com/UzLung1435/Pilot-a7c2",
     ]
     href_set = {h for h, _ in parser.hrefs}
     for url in required_urls:
         if url not in href_set:
             errors.append(f"Missing required credit/repo link: {url}")
 
-    # Progressive Disclosure, Filmmaker Default & Disclaimer Checks
+    # Layered Drawers, Filmmaker Default & Disclaimer Checks
     if parser.html_view != "filmmaker":
         ux_errors.append(f"Expected default <html data-view='filmmaker'>, got {parser.html_view!r}")
     if parser.details_total < 16:
-        ux_errors.append(f"Expected >= 16 progressive-disclosure <details> drawers, found {parser.details_total}")
+        ux_errors.append(f"Expected >= 16 collapsed <details> drawers, found {parser.details_total}")
     if parser.details_open_default != 0:
         ux_errors.append(f"Expected 0 <details> open by default in Filmmaker view, found {parser.details_open_default}")
 
@@ -329,6 +335,17 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Missing Wave 31 Phase XII filter pill (data-phase-filter='p12')")
     if 'data-phase-filter="p13"' not in text:
         ux_errors.append("Missing Wave 32 Phase XIII filter pill (data-phase-filter='p13')")
+    if 'data-phase-filter="p14"' not in text:
+        ux_errors.append("Missing Wave 33-34 Phase XIV filter pill (data-phase-filter='p14')")
+    if 'data-phase-filter="p15"' not in text:
+        ux_errors.append("Missing Wave 35 Phase XV filter pill (data-phase-filter='p15')")
+    if 'data-phase-filter="p16"' not in text:
+        ux_errors.append("Missing Waves 36-37 Phase XVI filter pill (data-phase-filter='p16')")
+    if 'data-phase-filter="p17"' not in text:
+        ux_errors.append("Missing Wave 38 Phase XVII filter pill (data-phase-filter='p17')")
+    for path_key in ("flagship", "film_stills", "custom_pick"):
+        if f'data-onboard-path="{path_key}"' not in text:
+            ux_errors.append(f"Missing 3-path onboarding chooser card (data-onboard-path='{path_key}')")
     if 'data-compare-pair=' not in text:
         ux_errors.append("Missing interactive Before/After wipe comparison pair controls")
     for hub_tab in ("quick", "modules", "lutlab", "postbridge", "doctor"):
@@ -340,13 +357,39 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     for ghost_mode in ("off", "onion", "edgediff"):
         if f'data-hub-ghost="{ghost_mode}"' not in text:
             ux_errors.append(f"Missing Director's Monitor Continuity Ghost toggle (data-hub-ghost='{ghost_mode}')")
-    for lab_mode in ("none", "allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "sq240p", "og1080_120p", "og1080_hfr", "gate3_pal50"):
+    for lab_mode in ("none", "allfps", "og6k30p_scope", "og30p_4k", "scope30p_12b", "sq240p", "og1080_120p", "og1080_hfr", "gate3_pal50", "raw_video", "og58k_50p"):
         if f'data-lab-mode="{lab_mode}"' not in text:
             ux_errors.append(f"Missing Silicon Lab Mode configurator option (data-lab-mode='{lab_mode}')")
+    if "--mode ff60p-only" in text:
+        ux_errors.append("Found disallowed --mode ff60p-only reference in index.html (use Studio Hub modular toggles)")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 44:
-        ux_errors.append(f"Expected 44 Wave 1-32.2 .cap-card entries, found {actual_caps}")
+    if actual_caps != 59:
+        ux_errors.append(f"Expected 59 Wave 1-38.0 .cap-card entries, found {actual_caps}")
+
+    # Copy hygiene: zero meta UX buzzwords and at most 1 quiet footer Ko-fi link
+    buzz_re = re.compile(
+        r"progressive[- ]disclosure|human-readable|read like a human|explained like a human|leica-grade|streamlined ux",
+        re.IGNORECASE,
+    )
+    stale_50p_re = re.compile(r"5760[x\u00d7]3240|\b0x0882\b", re.IGNORECASE)
+    for fname in ("index.html", "capabilities.json", "llms.txt", "feed.atom", "app.js", "styles.css"):
+        fpath = ROOT / fname
+        if fpath.exists():
+            ftxt = fpath.read_text(encoding="utf-8")
+            bm = buzz_re.search(ftxt)
+            if bm:
+                ux_errors.append(f"Disallowed UX buzzword {bm.group(0)!r} found in {fname}")
+            sm = stale_50p_re.search(ftxt)
+            if sm:
+                ux_errors.append(f"Stale pre-research 50p silicon claim {sm.group(0)!r} found in {fname}")
+
+    kofi_links = [(h, ln) for h, ln in parser.hrefs if "ko-fi.com" in h.lower()]
+    if len(kofi_links) > 1:
+        ux_errors.append(f"Expected at most 1 quiet footer Ko-fi link in index.html, found {len(kofi_links)}: {kofi_links}")
+    footer_match = re.search(r"<footer\b[^>]*>.*?</footer>", text, re.S | re.I)
+    if kofi_links and (not footer_match or "ko-fi.com" not in footer_match.group(0).lower()):
+        ux_errors.append("Ko-fi link in index.html must reside strictly inside <footer>")
     m_all = re.search(r'data-cap-cat="all"[^>]*>\s*All\s*\((\d+)\)\s*</button>', text)
     if not m_all:
         ux_errors.append("Missing 'All (N)' capability filter pill label")
@@ -645,7 +688,7 @@ def main() -> int:
 
     sections = [
         ("HTML5 Structure, Anchors & Accessibility", html_errs),
-        ("Progressive Disclosure, Filmmaker Default & Disclaimer", ux_errs),
+        ("Filmmaker Default, Drawers, Copy Hygiene & Disclaimer", ux_errs),
         ("CSS Syntax, Responsive & WCAG AA Contrast (Dark + Light)", css_errs),
         ("JavaScript Syntax, DOM IDs & Asset Binding", js_errs),
         ("SVG Diagrams, Clean-Room PNG Renders & Workflow", asset_errs),

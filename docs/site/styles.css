@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Progressive-Disclosure Stylesheet (v32.2)
+   Project a7C II — Editorial Stylesheet (v38.0)
    Clean-room static CSS · Zero external frameworks or CDNs · WCAG AA verified
    ========================================================================== */
 
@@ -252,7 +252,7 @@ p {
   top: 14px;
 }
 
-/* Global View Mode Progressive Disclosure Visibility */
+/* Global View Mode Visibility */
 :root[data-view="filmmaker"] .engineer-only {
   display: none !important;
 }
@@ -625,7 +625,7 @@ p {
   border-color: var(--ink-strong);
 }
 
-/* Human Status Pills */
+/* Status Pills */
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -857,7 +857,7 @@ p {
 }
 
 /* ==========================================================================
-   What Your Camera Gets — Curated Plain-English Showcase + Progressive Drawers
+   What Your Camera Gets — Curated Plain-English Showcase + Collapsible Drawers
    ========================================================================== */
 .cap-controls {
   display: flex;
@@ -925,7 +925,7 @@ p {
   flex: 1;
 }
 
-/* Under the Hood Progressive Disclosure Drawer */
+/* Under the Hood Technical Drawer */
 .hood {
   margin-top: 6px;
   border-top: 1px solid var(--divider);
@@ -1642,6 +1642,16 @@ p {
   line-height: 1.6;
 }
 
+.callout__content a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.callout__content a:hover {
+  color: var(--ink-strong);
+}
+
 /* ==========================================================================
    Honest Limits Section
    ========================================================================== */
@@ -1676,7 +1686,7 @@ p {
 }
 
 /* ==========================================================================
-   Engineering Deep-Dive Drawers (Progressive Disclosure Hub)
+   Engineering Deep-Dive Drawers
    ========================================================================== */
 .deep-stack {
   display: flex;
@@ -4400,6 +4410,7 @@ p {
   contain: layout style;
 }
 
+.onboard-card::before,
 .cap-card::before,
 .gallery-card::before,
 .compare-card::before,
@@ -4425,6 +4436,7 @@ p {
   z-index: 2;
 }
 
+:root[data-theme="light"] .onboard-card::before,
 :root[data-theme="light"] .cap-card::before,
 :root[data-theme="light"] .gallery-card::before,
 :root[data-theme="light"] .compare-card::before,
@@ -4438,6 +4450,7 @@ p {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .onboard-card:hover::before,
   .cap-card:hover::before,
   .gallery-card:hover::before,
   .compare-card:hover::before,
@@ -4609,6 +4622,7 @@ input[type="range"].hub-forge-range::-moz-range-thumb {
     transform: none;
   }
 
+  .onboard-card::before,
   .cap-card::before,
   .gallery-card::before,
   .compare-card::before,
@@ -4632,6 +4646,371 @@ input[type="range"].hub-forge-range::-moz-range-thumb {
   .hub-wtab:active,
   .lightbox__nav:active,
   .lightbox__close:active {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Wave 34 Editorial UX: 3-Path Onboarding Chooser, Plain-English 3-Step Flow,
+   Everyday How-To Tips & Accessible 5-Question FAQ Accordion (Dark + Light AA)
+   ========================================================================== */
+.onboard-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 900px) {
+  .onboard-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+
+.onboard-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 22px 20px;
+  text-align: left;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ring);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 160ms var(--ease-out);
+  contain: layout style;
+}
+
+.onboard-card:hover {
+  border-color: var(--ring-hover);
+}
+
+.onboard-card[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--surface) 48%);
+  box-shadow: 0 0 0 1px var(--accent-border), var(--shadow-card);
+}
+
+.onboard-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.onboard-card__num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-subtle);
+}
+
+.onboard-card__title {
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink-strong);
+}
+
+.onboard-card__desc {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+  flex: 1 1 auto;
+}
+
+.onboard-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.onboard-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--divider);
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+}
+
+.onboard-detail {
+  margin-top: 18px;
+  padding: 22px 24px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 24px;
+}
+
+.onboard-detail__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 460px;
+  min-width: 0;
+}
+
+.onboard-detail__kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.onboard-detail__title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink-strong);
+}
+
+.onboard-detail__body {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+.onboard-detail__steps {
+  font-size: 12.5px;
+  color: var(--emerald);
+  padding-top: 2px;
+}
+
+.onboard-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Plain-English 3-Step Install Flow */
+.plain-flow {
+  margin-top: 24px;
+  padding: 20px 22px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ring);
+  background: var(--bg-elev);
+}
+
+.plain-flow__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.plain-flow__eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.plain-flow__badge {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--emerald);
+}
+
+.plain-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 760px) {
+  .plain-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+.plain-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.plain-step__num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.plain-step strong {
+  display: block;
+  font-size: 14.5px;
+  color: var(--ink-strong);
+  margin-bottom: 4px;
+}
+
+.plain-step p {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
+/* Everyday How-To Tips Grid */
+.howto-wrap {
+  margin-top: 24px;
+}
+
+.howto-wrap__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+}
+
+.howto-wrap__title {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.howto-wrap__sub {
+  font-size: 13px;
+  color: var(--ink-subtle);
+}
+
+.howto-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 760px) {
+  .howto-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.howto-item {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ring);
+  background: var(--surface);
+  padding: 2px 14px;
+}
+
+.howto-item .hood__summary {
+  padding: 12px 2px;
+  font-size: 14px;
+  color: var(--ink-strong);
+}
+
+.howto-item .hood__body {
+  padding: 0 2px 14px;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Accessible 5-Question FAQ Accordion (#faq) */
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 920px;
+}
+
+.faq-item {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--ring);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  padding: 4px 20px;
+  transition: border-color 180ms var(--ease-out);
+}
+
+.faq-item[open] {
+  border-color: var(--accent-border);
+}
+
+.faq-item__summary {
+  padding: 16px 2px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-strong);
+  gap: 10px;
+}
+
+.faq-item__q {
+  line-height: 1.4;
+}
+
+.faq-item__body {
+  padding: 0 2px 18px 22px;
+  font-size: 14.5px;
+  line-height: 1.68;
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.faq-item__body code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--ink-strong);
+}
+
+.faq-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.faq-steps li {
+  line-height: 1.64;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .onboard-card:active {
+    transform: scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboard-card:active {
     transform: none !important;
   }
 }

@@ -45,6 +45,7 @@ static u32 g_mock_vitals_lvl = 0u;
 static u32 g_mock_scope_on   = 0u;
 static u32 g_mock_swipe_mute = 0u;
 static u32 g_mock_toasts     = 0u;
+static u32 g_mock_toast_prio = 99u;
 static char g_mock_toast_txt[64];
 static u32 g_mock_redraws    = 0u;
 
@@ -67,8 +68,9 @@ u32  host_peer_vitals_level(void) { return g_mock_vitals_lvl; }
 u32  host_peer_scope_active(void) { return g_mock_scope_on; }
 u32  host_peer_swipe_mute(void) { return g_mock_swipe_mute; }
 void host_post_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
-    (void)prio; (void)accent; (void)dur_ms;
+    (void)accent; (void)dur_ms;
     g_mock_toasts++;
+    g_mock_toast_prio = prio;
     strncpy(g_mock_toast_txt, msg ? msg : "", sizeof(g_mock_toast_txt) - 1u);
     g_mock_toast_txt[sizeof(g_mock_toast_txt) - 1u] = '\0';
 }
@@ -97,6 +99,7 @@ static void reset_env(void) {
     g_mock_scope_on   = 0u;
     g_mock_swipe_mute = 0u;
     g_mock_toasts     = 0u;
+    g_mock_toast_prio = 99u;
     g_mock_toast_txt[0] = '\0';
     g_mock_redraws    = 0u;
 }
@@ -202,15 +205,22 @@ static int run_real_aarch64_cave_exec_test(void) {
     iso_tramp_fn  fn_iso  = (iso_tramp_fn)(uintptr_t)(arena + UXER_TRAMP_ISO_VA);
 
     reset_env();
-    /* 1. Icons OFF -> real cave falls straight through to stock stub (0x570C0001) */
+    /* 1. Default-ON on first open/lookup -> curated Open Gate / Menu Icons & UX / Camera Arcade MIDs active! */
+    CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x02003C34u); /* Open Gate (mid=0x009A) */
+    CHECK(fn_icon((void *)0x1234, 0x016Eu) == 0x02002607u); /* Menu Icons & UX (mid=0x016E) */
+    CHECK(fn_icon((void *)0x1234, 0x016Fu) == 0x0200483Au); /* Camera Arcade (mid=0x016F) */
+    /* 1b. Explicit Row 0 Off -> real cave falls straight through to stock stub (0x570C0001) */
+    uxer_commit(UXER_ALIASES[0]); /* Off */
     CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x570C0001u);
-    /* 2. Icons ON -> real cave returns curated Open Gate icon 0x02003C34 directly! */
+    /* 2. All UX Pro ON -> real cave returns curated icons by exact Ver. 2.01 MID! */
     uxer_commit(UXER_ALIASES[1]); /* All UX Pro */
     CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x02003C34u);
-    CHECK(fn_icon((void *)0x1234, 0x0171u) == 0x02002607u);
-    CHECK(fn_icon((void *)0x1234, 0x0172u) == 0x0200483Au);
-    /* 3. Non-Cinema-Lab stock didx (0x01AF = stock ISO) -> stock stub 0x570C0001! */
+    CHECK(fn_icon((void *)0x1234, 0x016Eu) == 0x02002607u);
+    CHECK(fn_icon((void *)0x1234, 0x016Fu) == 0x0200483Au);
+    /* 3. Non-Cinema-Lab stock MIDs (0x01AF, 0x018C, 0x02A3) -> stock stub 0x570C0001! */
     CHECK(fn_icon((void *)0x1234, 0x01AFu) == 0x570C0001u);
+    CHECK(fn_icon((void *)0x1234, 0x018Cu) == 0x570C0001u);
+    CHECK(fn_icon((void *)0x1234, 0x02A3u) == 0x570C0001u);
     /* 4. Non-ISO event through tramp_iso_event -> fast-path stock stub 0x1791C380, 0 hook calls! */
     u32 ev_other[4] = { 0u, 0u, 0x02160098u, 0u };
     u32 prev_iso_calls = g_a64_cave_iso_calls;
@@ -237,38 +247,49 @@ static int run_real_aarch64_cave_exec_test(void) {
 #endif
 
 int main(void) {
-    /* 1. Menu lifecycle & plain "Off" Row 0 */
+    /* 1. Default-ON Cinema Lab Icons immediately on open/lookup, plus explicit Off override */
     reset_env();
     CHECK(uxer_avail() == 0u);
     CHECK(uxer_cond()  == 1u);
-    CHECK(uxer_get()   == 0u);
+    CHECK(uxer_get()   == 2u); /* Default-ON Row 2: Cinema Menu Icons */
+    CHECK(g_uxer_host_data.feature_mask == UXER_F_ICONS);
+    CHECK(uxer_hook_get_item_icon(0x009Au) == 0x02003C34u); /* Active BEFORE any manual commit! */
+    CHECK(uxer_hook_get_item_icon(0x016Eu) == 0x02002607u); /* Menu Icons & UX exact Ver. 2.01 MID */
     uxer_set(1u);
     CHECK(uxer_get() == 1u);
     CHECK(uxer_commit(UXER_ALIASES[1]) == 1u); /* All UX Pro */
     CHECK(g_uxer_host_data.feature_mask == UXER_F_ALL);
     CHECK(g_uxer_host_data.dual_mode == UXER_DUAL_AUTO_PAIR);
     CHECK(uxer_get() == 1u);
+    CHECK(g_mock_toasts == 1u && g_mock_toast_prio == UX_PRIO_ACTION && g_mock_redraws == 1u);
 
-    /* 2. Bespoke Cinema Lab Icon Mapper (all 43 curated 70x60 icons incl. Bad-Pixel DDX 0x02A3!) */
+    /* 2. Bespoke Cinema Lab Icon Mapper (all 43 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
     CHECK(UXER_N_ICON_ENTRIES == 43u);
-    CHECK(uxer_hook_get_item_icon(0x02A3u) == 0x02002F80u);
+    CHECK(uxer_hook_get_item_icon(0x0297u) == 0x02002F80u); /* Bad-Pixel DDX (didx=0x02A3 -> mid=0x0297) */
+    CHECK(uxer_hook_get_item_icon(0x016Fu) == 0x0200483Au); /* Camera Arcade (didx=0x0172 -> mid=0x016F) */
     for (u32 i = 0u; i < UXER_N_ICON_ENTRIES; i++) {
-        u32 d = k_uxer_cinema_icons[i].didx;
+        u32 m = k_uxer_cinema_icons[i].mid;
         u32 exp = k_uxer_cinema_icons[i].icon_id;
-        CHECK(uxer_hook_get_item_icon(d) == exp);
+        CHECK(uxer_hook_get_item_icon(m) == exp);
         CHECK((exp >> 24u) == 2u);
     }
-    /* Stock non-Cinema-Lab leaves stay 100% passthrough (return 0) */
+    /* Stock non-Cinema-Lab MIDs (including old collided didx values!) stay 100% passthrough (return 0) */
     CHECK(uxer_hook_get_item_icon(0x0000u) == 0u);
     CHECK(uxer_hook_get_item_icon(0x01AFu) == 0u);
+    CHECK(uxer_hook_get_item_icon(0x018Cu) == 0u);
+    CHECK(uxer_hook_get_item_icon(0x02A3u) == 0u);
+    CHECK(uxer_hook_get_item_icon(0x0441u) == 0u);
+    CHECK(uxer_hook_get_item_icon(0x0454u) == 0u);
     CHECK(uxer_hook_get_item_icon(0x01E1u) == 0u);
     CHECK(uxer_hook_get_item_icon(0x05FFu) == 0u);
-    /* Full 8-row deterministic 1-to-1 Sony menu radio bijection check */
+    /* Full 8-row deterministic 1-to-1 Sony menu radio bijection + UX_PRIO_ACTION toast + redraw check */
     for (u32 r = 0u; r < UXER_NROWS; r++) {
+        u32 t0 = g_mock_toasts, r0 = g_mock_redraws;
         uxer_set(r);
         CHECK(uxer_get() == r);
         CHECK(uxer_commit(UXER_ALIASES[r]) == 1u);
         CHECK(uxer_get() == r);
+        CHECK(g_mock_toasts == t0 + 1u && g_mock_toast_prio == UX_PRIO_ACTION && g_mock_redraws == r0 + 1u);
     }
     /* Row 0 ("Off") & Row 4 (2x ISO only) immediately restore stock icon passthrough */
     CHECK(uxer_commit(UXER_ALIASES[0]) == 1u);

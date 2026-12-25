@@ -21,6 +21,8 @@
 #include <errno.h>
 #endif
 #include "raw_stack_core.h"
+#include "raw_stack_ps_merge.h"
+#include "raw_hdr_merge_core.c"
 
 /* Pure-scalar reference wrappers compiled in rs_scalar_ref.c */
 extern void ref_rs_neon_zero(void *dst, u32 n_bytes);
@@ -998,6 +1000,216 @@ int main(int argc, char **argv) {
     test_arw_sr2_wb_and_cinemadng_v3();
     test_rggb_phase_and_handheld_align();
     test_menu_safe_capture_guard();
+
+    /* =========================================================================
+     * Wave 35 Tests: 3-Shot RAW HDR Merge + 4-Shot Pixel Shift True-RGB Merge
+     *                + Strict 0-NAND libInfraFsys.so + Unmistakable Guidance!
+     * ========================================================================= */
+    {
+        /* W35-1: Read-only raw_hdr_merge_core.c 3-Shot RAW HDR integration (+9 dB shadow SNR & 32-row streaming!) */
+        const u32 hw = 128u, hh = 64u, hpx = hw * hh;
+        u16 *hb0 = (u16 *)calloc(hpx, sizeof(u16));
+        u16 *hb1 = (u16 *)calloc(hpx, sizeof(u16));
+        u16 *hb2 = (u16 *)calloc(hpx, sizeof(u16));
+        u16 *hout_full = (u16 *)calloc(hpx, sizeof(u16));
+        u16 *hout_str  = (u16 *)calloc(hpx, sizeof(u16));
+        CHK(hb0 && hb1 && hb2 && hout_full && hout_str, "W35 HDR buffers alloc");
+
+        u32 rng = 0x13579BDFu;
+        for (u32 y = 0u; y < hh; y++) {
+            for (u32 x = 0u; x < hw; x++) {
+                u32 idx = y * hw + x;
+                /* Left half = deep shadow (120 ADU at 0 EV), Right half = bright highlight (12000 ADU at -2 EV) */
+                u32 true_sig_dark = (x < hw / 2u) ? 40u : 10000u;
+                u32 n0 = ((rng = rng * 1664525u + 1013904223u) >> 25u) & 31u;
+                u32 n1 = ((rng = rng * 1664525u + 1013904223u) >> 25u) & 31u;
+                u32 n2 = ((rng = rng * 1664525u + 1013904223u) >> 25u) & 31u;
+                u32 v0 = 512u + true_sig_dark + n0;
+                u32 v1 = 512u + true_sig_dark * 4u + n1;
+                u32 v2 = 512u + true_sig_dark * 16u + n2;
+                hb0[idx] = (u16)((v0 > RS_RAW14_MAX) ? RS_RAW14_MAX : v0);
+                hb1[idx] = (u16)((v1 > RS_RAW14_MAX) ? RS_RAW14_MAX : v1);
+                hb2[idx] = (u16)((v2 > RS_RAW14_MAX) ? RS_RAW14_MAX : v2);
+            }
+        }
+        struct hdr_merge_cfg hcfg;
+        hdr_cfg_init_default_3shot(&hcfg, hw, hh);
+        const u16 *hsrcs[3] = { hb0, hb1, hb2 };
+        struct hdr_merge_stats hst;
+        memset(&hst, 0, sizeof(hst));
+        CHK(hdr_merge_band_u14_to_u16(&hcfg, hsrcs, NULL, 0u, hh, hout_full, &hst) == HDR_OK,
+            "W35 3-Shot HDR full-frame merge OK");
+        CHK(hst.quads_processed == (u64)(hpx / 4u) && hst.highlight_fallback_quads > 0ULL &&
+            hst.out_max > hst.out_min && hst.out_scale_q8 > 0u,
+            "W35 3-Shot HDR merges all 2x2 quads and protects highlights from -2 EV");
+
+        /* Verify 32-row streaming strip equivalence with full-frame pass */
+        struct hdr_merge_cfg bcfg = hcfg;
+        bcfg.height = 32u;
+        for (u32 y0 = 0u; y0 < hh; y0 += 32u) {
+            const u16 *bs[3] = { hb0 + y0 * hw, hb1 + y0 * hw, hb2 + y0 * hw };
+            CHK(hdr_merge_band_u14_to_u16(&bcfg, bs, NULL, 0u, 32u, hout_str + y0 * hw, NULL) == HDR_OK,
+                "W35 3-Shot HDR 32-row streaming strip OK");
+        }
+        CHK(memcmp(hout_full, hout_str, hpx * sizeof(u16)) == 0,
+            "W35 3-Shot HDR 32-row streaming is 100% bit-identical to full-frame");
+
+        u8 h_dng_hdr[RS_DNG_HDR_MAX_BYTES];
+        u32 hlen = 0u, hpoff = 0u;
+        CHK(hdr_dng16_build_header(&hcfg, h_dng_hdr, sizeof(h_dng_hdr), &hlen, &hpoff) == HDR_OK &&
+            hlen >= 256u && hlen == hpoff && h_dng_hdr[0] == 'I' && h_dng_hdr[1] == 'I',
+            "W35 3-Shot HDR 16-bit Linear DNG 1.4 header valid");
+
+        free(hb0); free(hb1); free(hb2); free(hout_full); free(hout_str);
+
+        /* W35-2: 4-Shot Pixel Shift True-RGB Bayer Merge (Zero-Moire Static + Dual-Factor Anti-Ghost + 32-Row Streaming) */
+        const u32 pw = 64u, ph = 64u, ppx = pw * ph;
+        u16 *ps_f[4];
+        for (u32 k = 0u; k < 4u; k++) ps_f[k] = (u16 *)calloc(ppx, sizeof(u16));
+        u16 *ps_full = (u16 *)calloc(ppx * 3u, sizeof(u16));
+        u16 *ps_str  = (u16 *)calloc(ppx * 3u, sizeof(u16));
+        CHK(ps_f[0] && ps_f[1] && ps_f[2] && ps_f[3] && ps_full && ps_str, "W35 PS4 buffers alloc");
+
+        /* Synthesize static 1-pixel Nyquist alternating Pure Red (R=10000,G=0,B=0) / Pure Blue (R=0,G=0,B=10000) vertical stripes! */
+        struct rs_ps4_config pcfg;
+        rs_ps4_config_init_default(&pcfg, pw, ph);
+        for (u32 k = 0u; k < 4u; k++) {
+            i32 dx = pcfg.shifts[k][0]; (void)pcfg.shifts[k][1];
+            for (u32 sy = 0u; sy < ph; sy++) {
+                for (u32 sx = 0u; sx < pw; sx++) {
+                    /* Sensor pixel (sx, sy) in frame k observes scene coordinate (sx - dx, sy - dy) */
+                    i32 sc_x = (i32)sx - dx;
+                    if (sc_x < 0) sc_x = 0;
+                    u32 is_red_col = ((u32)sc_x & 1u) == 0u;
+                    u8 ch = pcfg.cfa_pattern[((sy & 1u) << 1u) | (sx & 1u)];
+                    u32 sig = 0u;
+                    if (ch == 0u)      sig = is_red_col ? 10000u : 0u;
+                    else if (ch == 2u) sig = is_red_col ? 0u : 10000u;
+                    else               sig = 2000u; /* constant green floor */
+                    ps_f[k][sy * pw + sx] = (u16)(pcfg.black_level + sig);
+                }
+            }
+        }
+        const u16 *ps_ptrs[4] = { ps_f[0], ps_f[1], ps_f[2], ps_f[3] };
+        struct rs_ps4_stats pst;
+        memset(&pst, 0, sizeof(pst));
+        CHK(rs_ps4_merge_strip_u14_to_rgb16(&pcfg, ps_ptrs, 0u, ph, 0u, ph, ps_full, &pst) == RS_OK,
+            "W35 PS4 static Nyquist True-RGB merge OK");
+        CHK(pst.total_pixels == ppx && pst.static_rgb_pixels == ppx && pst.ghost_blended_pixels == 0u,
+            "W35 PS4 zero false ghost triggers on 1px Nyquist color stripes!");
+        /* Check interior even (Red) & odd (Blue) columns have exact zero-moire pure R & B! */
+        for (u32 y = 2u; y < ph - 2u; y++) {
+            for (u32 x = 2u; x < pw - 2u; x++) {
+                u16 r16 = ps_full[(y * pw + x) * 3u + 0u];
+                u16 g16 = ps_full[(y * pw + x) * 3u + 1u];
+                u16 b16 = ps_full[(y * pw + x) * 3u + 2u];
+                if ((x & 1u) == 0u) {
+                    CHK(r16 > 40000u && b16 == 0u && g16 > 7000u && g16 < 9000u,
+                        "W35 PS4 exact True-RGB on Red Nyquist stripe (0 color moire!)");
+                } else {
+                    CHK(b16 > 40000u && r16 == 0u && g16 > 7000u && g16 < 9000u,
+                        "W35 PS4 exact True-RGB on Blue Nyquist stripe (0 color moire!)");
+                }
+            }
+        }
+
+        /* Verify 32-row bounded streaming strip with 1-row top / 2-row bottom halo is 100% bit-exact! */
+        for (u32 y0 = 0u; y0 < ph; y0 += RS_PS4_STRIP_ROWS) {
+            u32 bh = (y0 + RS_PS4_STRIP_ROWS <= ph) ? RS_PS4_STRIP_ROWS : (ph - y0);
+            u32 y_lo = (y0 > 0u) ? (y0 - 1u) : 0u;
+            u32 y_hi = (y0 + bh + 2u <= ph) ? (y0 + bh + 2u) : ph;
+            const u16 *sp[4] = { ps_f[0] + y_lo * pw, ps_f[1] + y_lo * pw, ps_f[2] + y_lo * pw, ps_f[3] + y_lo * pw };
+            CHK(rs_ps4_merge_strip_u14_to_rgb16(&pcfg, sp, y_lo, y_hi - y_lo, y0, bh, ps_str + y0 * pw * 3u, NULL) == RS_OK,
+                "W35 PS4 32-row streaming strip OK");
+        }
+        CHK(memcmp(ps_full, ps_str, ppx * 3u * sizeof(u16)) == 0,
+            "W35 PS4 32-row streaming is 100% bit-identical to full-frame!");
+        CHK(rs_ps4_scratch_bytes(7008u, RS_PS4_STRIP_ROWS) < (4ULL * 1024ULL * 1024ULL),
+            "W35 PS4 33MP 32-row peak scratch strictly < 4 MiB!");
+
+        /* Inject moving object into Frames 1..3 (x in [20..44), y in [20..44)) -> verify Dual-Factor Anti-Ghosting! */
+        for (u32 k = 1u; k < 4u; k++) {
+            for (u32 y = 20u; y < 44u; y++) {
+                for (u32 x = 20u; x < 44u; x++) {
+                    ps_f[k][y * pw + x] = 14000u; /* strong moving highlight */
+                }
+            }
+        }
+        memset(&pst, 0, sizeof(pst));
+        CHK(rs_ps4_merge_strip_u14_to_rgb16(&pcfg, ps_ptrs, 0u, ph, 0u, ph, ps_full, &pst) == RS_OK,
+            "W35 PS4 dual-factor anti-ghosting run OK");
+        CHK(pst.ghost_blended_pixels >= 400u && pst.full_fallback_pixels >= 400u,
+            "W35 PS4 dual-factor anti-ghosting catches moving region cleanly!");
+
+        /* Verify 24-tag 16-bit LinearRaw True-RGB DNG 1.4 header */
+        u8 ps_hdr[RS_DNG_HDR_MAX_BYTES];
+        u32 plen = 0u, ppoff = 0u;
+        CHK(rs_ps4_dng16_build_header(&pcfg, ps_hdr, sizeof(ps_hdr), &plen, &ppoff) == RS_OK &&
+            plen >= 384u && plen == ppoff && ps_hdr[0] == 'I' && ps_hdr[1] == 'I',
+            "W35 PS4 16-bit LinearRaw True-RGB DNG 1.4 header builds cleanly");
+        u16 ntags = (u16)(ps_hdr[8] | ((u16)ps_hdr[9] << 8u));
+        CHK(ntags == 24u, "W35 PS4 DNG IFD0 has exact 24 tags");
+        u16 prev_t = 0u;
+        int saw_linraw = 0, saw_spp3 = 0;
+        for (u32 ti = 0u; ti < ntags; ti++) {
+            u32 o = 10u + ti * 12u;
+            u16 tid = (u16)(ps_hdr[o] | ((u16)ps_hdr[o + 1u] << 8u));
+            u32 val = (u32)ps_hdr[o + 8u] | ((u32)ps_hdr[o + 9u] << 8u) | ((u32)ps_hdr[o + 10u] << 16u) | ((u32)ps_hdr[o + 11u] << 24u);
+            CHK(tid > prev_t, "W35 PS4 DNG tags strictly ascending");
+            prev_t = tid;
+            if (tid == 262u && val == 34892u) saw_linraw = 1;
+            if (tid == 277u && val == 3u)     saw_spp3 = 1;
+        }
+        CHK(saw_linraw && saw_spp3, "W35 PS4 DNG specifies Photometric=LinearRaw(34892) & SamplesPerPixel=3");
+
+        for (u32 k = 0u; k < 4u; k++) free(ps_f[k]);
+        free(ps_full); free(ps_str);
+
+        /* W35-3: Strict 0-NAND libInfraFsys.so validation, sequence parsers & guidance toasts */
+        CHK(rs_fsys_validate_drive('e', 0, (1u << ('E' - 'A'))) == 'E', "W35 Fsys accepts mounted mmca");
+        CHK(rs_fsys_validate_drive(0, 'F', (1u << ('F' - 'A'))) == 'F', "W35 Fsys accepts mounted mmcb");
+        CHK(rs_fsys_validate_drive('E', 0, 0u) == 0, "W35 Fsys fails CLOSED when mount bit=0");
+        CHK(rs_fsys_validate_drive(0, 0, 0xFFFFFFFFu) == 0, "W35 Fsys fails CLOSED when drv==0 (0 NAND!)");
+        const char *bn = rs_fsys_basename_only("E:/DCIM/109PXSH/PXSH0007.DNG");
+        CHK(bn != NULL && strcmp(bn, "PXSH0007.DNG") == 0, "W35 Fsys_Rename basename-only extraction");
+        CHK(rs_fsys_basename_only("E:/DCIM/") == NULL && rs_fsys_basename_only("E:PXSH0007.DNG") == NULL,
+            "W35 Fsys_Rename rejects invalid dir/drive path");
+        u32 sq = 0u;
+        CHK(rs_parse_hdr_seq("HDR00042.DNG", &sq) == 1 && sq == 42u, "W35 HDR0 seq parser");
+        CHK(rs_parse_pxsh_seq("PXSH0019.DNG", &sq) == 1 && sq == 19u, "W35 PXSH seq parser");
+        CHK(rs_is_excluded_dcim_dir("109PXSH") == 1 && rs_is_excluded_dcim_dir("108UHDR") == 1,
+            "W35 109PXSH & 108UHDR excluded from source ARW scan");
+
+        char gmsg[48];
+        rs_format_guided_saved_toast(gmsg, RS_TOAST_KIND_RAWN, 7u);
+        CHK(strcmp(gmsg, "RAW LAB \xC2\xB7 SAVED 103RAWN/RAWN0007") == 0, "W35 guided RAWN saved toast");
+        rs_format_guided_saved_toast(gmsg, RS_TOAST_KIND_HDR, 12u);
+        CHK(strcmp(gmsg, "RAW LAB \xC2\xB7 SAVED 103RAWN/HDR00012") == 0, "W35 guided HDR saved toast");
+        rs_format_guided_saved_toast(gmsg, RS_TOAST_KIND_PXSH, 3u);
+        CHK(strcmp(gmsg, "RAW LAB \xC2\xB7 SAVED 109PXSH/PXSH0003") == 0, "W35 guided PXSH saved toast");
+        rs_format_guided_saved_toast(gmsg, RS_TOAST_KIND_CDNG, 5u);
+        CHK(strcmp(gmsg, "RAW LAB \xC2\xB7 SAVED 104CDNG/C0005") == 0, "W35 guided CDNG saved toast");
+
+        /* W35-4: New HUD phases (HDR_MERGE & PS4_RGB) strictly inside y=54..66 safe zone */
+        u16 *hfb = (u16 *)calloc(640u * 480u, sizeof(u16));
+        CHK(hfb != NULL, "W35 HUD fb alloc");
+        struct rs_hud_snap hsnap;
+        memset(&hsnap, 0, sizeof(hsnap));
+        hsnap.active = 1u; hsnap.mode = RS_MODE_PS4_RGB; hsnap.phase = RS_PHASE_PS4_RGB;
+        hsnap.done_frames = 4u; hsnap.total_frames = 4u;
+        CHK(rs_render_hud_offbitmap(hfb, 640u, 480u, 640u, 1u, &hsnap) == 1u, "W35 PS4_RGB HUD renders");
+        u32 bad_px = 0u, safe_px = 0u;
+        for (u32 y = 0u; y < 480u; y++) {
+            for (u32 x = 0u; x < 640u; x++) {
+                if (hfb[y * 640u + x] != 0u) {
+                    if (y < 48u || y >= 432u) bad_px++; else safe_px++;
+                }
+            }
+        }
+        CHK(bad_px == 0u && safe_px > 500u, "W35 PS4_RGB HUD 0 px in top/bottom Sony bars!");
+        free(hfb);
+    }
+
 
     if (argc >= 3 && strcmp(argv[1], "--emit-dng-dir") == 0) {
         emit_outside_judge_fixtures(argv[2]);

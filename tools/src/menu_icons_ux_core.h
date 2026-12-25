@@ -100,9 +100,11 @@ typedef long long          uxer_i64;
 
 /* =========================================================================
  * 1. Curated 43-Entry Ver. 2.01 Cinema Lab Menu Icon Table (all 70x60 UXC!)
+ *    Keyed strictly on Ver. 2.01 MenuDataMgr::getItemIconId `mid` (0x03DF5D38
+ *    DIDX -> MID mapping; 0 collisions with any stock en9=1 Sony leaf!).
  * ========================================================================= */
 typedef struct {
-    uxer_u16 didx;
+    uxer_u16 mid;
     uxer_u16 pad;
     uxer_u32 icon_id;
 } uxer_icon_entry_t;
@@ -111,58 +113,58 @@ typedef struct {
 
 static const uxer_icon_entry_t k_uxer_cinema_icons[UXER_N_ICON_ENTRIES] = {
     /* Master Cinema Lab Popup Container */
-    { 0x0008u, 0u, 0x0200275Au }, /* Cinema Lab Container */
+    { 0x0008u, 0u, 0x0200275Au }, /* cid=0x0008  Cinema Lab Container */
     /* Tab 0 G01: Cinema Lab Video (16 items) */
-    { 0x009Au, 0u, 0x02003C34u }, /* Open Gate               -> Movie File Format */
-    { 0x0441u, 0u, 0x02003B52u }, /* FF 4K 60p               -> Rec Frame Rate */
-    { 0x01A8u, 0u, 0x02002737u }, /* Shutter Mode            -> Var. Shutter */
-    { 0x0421u, 0u, 0x02000DE8u }, /* De-Squeeze Display      -> Aspect Ratio */
-    { 0x0422u, 0u, 0x02000F8Du }, /* Cinema Scopes           -> Zebra Display */
-    { 0x042Cu, 0u, 0x02004879u }, /* Cinema Frame Guides     -> Aspect Marker */
-    { 0x042Eu, 0u, 0x02002F73u }, /* Frame Guide Matte       -> Marker Display */
-    { 0x0166u, 0u, 0x020023A6u }, /* Composition Grid        -> Grid Line Type */
-    { 0x0263u, 0u, 0x02003C3Du }, /* Monitor LUT             -> Display LUT */
-    { 0x025Eu, 0u, 0x02002396u }, /* Focus Rack A-B          -> AF Transition Speed */
-    { 0x0281u, 0u, 0x02002CEEu }, /* Cinema HUD              -> Live View Display */
-    { 0x002Bu, 0u, 0x0200485Bu }, /* EVF Debounce            -> Select Finder/Monitor */
-    { 0x043Fu, 0u, 0x02000DDEu }, /* Spot AF Size            -> Focus Area */
-    { 0x0170u, 0u, 0x02004AA3u }, /* Session Snapshot        -> Clip Flag */
-    { 0x0174u, 0u, 0x02002F74u }, /* Cinema HW Control       -> Finder Frame Rate / HW */
-    { 0x03B5u, 0u, 0x02001C78u }, /* Cine FIZ Cue            -> Focus Map */
+    { 0x009Au, 0u, 0x02003C34u }, /* didx=0x009A Open Gate               -> Movie File Format */
+    { 0x0434u, 0u, 0x02003B52u }, /* didx=0x0441 FF 4K 60p               -> Rec Frame Rate */
+    { 0x019Fu, 0u, 0x02002737u }, /* didx=0x01A8 Shutter Mode            -> Var. Shutter */
+    { 0x0414u, 0u, 0x02000DE8u }, /* didx=0x0421 De-Squeeze Display      -> Aspect Ratio */
+    { 0x0415u, 0u, 0x02000F8Du }, /* didx=0x0422 Cinema Scopes           -> Zebra Display */
+    { 0x041Fu, 0u, 0x02004879u }, /* didx=0x042C Cinema Frame Guides     -> Aspect Marker */
+    { 0x0421u, 0u, 0x02002F73u }, /* didx=0x042E Frame Guide Matte       -> Marker Display */
+    { 0x0165u, 0u, 0x020023A6u }, /* didx=0x0166 Composition Grid        -> Grid Line Type */
+    { 0x025Au, 0u, 0x02003C3Du }, /* didx=0x0263 Monitor LUT             -> Display LUT */
+    { 0x0255u, 0u, 0x02002396u }, /* didx=0x025E Focus Rack A-B          -> AF Transition Speed */
+    { 0x0278u, 0u, 0x02002CEEu }, /* didx=0x0281 Cinema HUD              -> Live View Display */
+    { 0x002Bu, 0u, 0x0200485Bu }, /* didx=0x002B EVF Debounce            -> Select Finder/Monitor */
+    { 0x0432u, 0u, 0x02000DDEu }, /* didx=0x043F Spot AF Size            -> Focus Area */
+    { 0x016Du, 0u, 0x02004AA3u }, /* didx=0x0170 Session Snapshot        -> Clip Flag */
+    { 0x0171u, 0u, 0x02002F74u }, /* didx=0x0174 Cinema HW Control       -> Finder Frame Rate / HW */
+    { 0x03A8u, 0u, 0x02001C78u }, /* didx=0x03B5 Cine FIZ Cue            -> Focus Map */
     /* Tab 0 G02: Cinema Lab Tools (18 items) */
-    { 0x042Fu, 0u, 0x02002F6Eu }, /* Film Recipes            -> Picture Profile */
-    { 0x018Cu, 0u, 0x02002290u }, /* Film Roll               -> Creative Look */
-    { 0x00D4u, 0u, 0x0200483Fu }, /* Pano Crop (XPAN)        -> Crop */
-    { 0x0144u, 0u, 0x02000DB0u }, /* Stills FX               -> D-Range Optimizer */
-    { 0x0110u, 0u, 0x02002F76u }, /* Live Film FX            -> Gamma Display Assist */
-    { 0x0454u, 0u, 0x02000DE6u }, /* Cinema Textures         -> Soft Skin / Diffusion */
-    { 0x0130u, 0u, 0x020020A3u }, /* Pixel Shift             -> Interval Shooting */
-    { 0x029Au, 0u, 0x02000DAFu }, /* Pre-Capture             -> Drive Mode */
-    { 0x00A7u, 0u, 0x0200486Bu }, /* Digital Slate           -> TC/UB Disp. Setting */
-    { 0x0138u, 0u, 0x02000DECu }, /* LCD D65 Cal             -> White Balance */
-    { 0x0057u, 0u, 0x02004838u }, /* Astro & Macro Lab       -> Enlarge Image / Loupe */
-    { 0x044Bu, 0u, 0x02002F7Du }, /* Motion Lab              -> Shutter Type */
-    { 0x0011u, 0u, 0x02004594u }, /* BT Wireless Mic         -> Streaming / Wireless */
-    { 0x043Eu, 0u, 0x02004B01u }, /* RAW NR Stack            -> NR Shooting Settings */
-    { 0x02A5u, 0u, 0x02001D05u }, /* Ghost & Spot IRE        -> Metering Mode */
-    { 0x03B4u, 0u, 0x02000F65u }, /* Pro Audio Lab           -> Audio Rec Level */
-    { 0x03B7u, 0u, 0x0200241Fu }, /* Cinema Vitals           -> Exposure Effect / Vitals */
-    { 0x016Fu, 0u, 0x020048EBu }, /* Shutter Sound           -> Audio Signal (Shooting) */
+    { 0x0422u, 0u, 0x02002F6Eu }, /* didx=0x042F Film Recipes            -> Picture Profile */
+    { 0x0183u, 0u, 0x02002290u }, /* didx=0x018C Film Roll               -> Creative Look */
+    { 0x00D3u, 0u, 0x0200483Fu }, /* didx=0x00D4 Pano Crop (XPAN)        -> Crop */
+    { 0x0143u, 0u, 0x02000DB0u }, /* didx=0x0144 Stills FX               -> D-Range Optimizer */
+    { 0x010Fu, 0u, 0x02002F76u }, /* didx=0x0110 Live Film FX            -> Gamma Display Assist */
+    { 0x0447u, 0u, 0x02000DE6u }, /* didx=0x0454 Cinema Textures         -> Soft Skin / Diffusion */
+    { 0x012Fu, 0u, 0x020020A3u }, /* didx=0x0130 Pixel Shift             -> Interval Shooting */
+    { 0x0290u, 0u, 0x02000DAFu }, /* didx=0x029A Pre-Capture             -> Drive Mode */
+    { 0x00A6u, 0u, 0x0200486Bu }, /* didx=0x00A7 Digital Slate           -> TC/UB Disp. Setting */
+    { 0x0137u, 0u, 0x02000DECu }, /* didx=0x0138 LCD D65 Cal             -> White Balance */
+    { 0x0057u, 0u, 0x02004838u }, /* didx=0x0057 Astro & Macro Lab       -> Enlarge Image / Loupe */
+    { 0x043Eu, 0u, 0x02002F7Du }, /* didx=0x044B Motion Lab              -> Shutter Type */
+    { 0x0011u, 0u, 0x02004594u }, /* didx=0x0011 BT Wireless Mic         -> Streaming / Wireless */
+    { 0x0431u, 0u, 0x02004B01u }, /* didx=0x043E RAW NR Stack            -> NR Shooting Settings */
+    { 0x0299u, 0u, 0x02001D05u }, /* didx=0x02A5 Ghost & Spot IRE        -> Metering Mode */
+    { 0x03A7u, 0u, 0x02000F65u }, /* didx=0x03B4 Pro Audio Lab           -> Audio Rec Level */
+    { 0x03AAu, 0u, 0x0200241Fu }, /* didx=0x03B7 Cinema Vitals           -> Exposure Effect / Vitals */
+    { 0x016Cu, 0u, 0x020048EBu }, /* didx=0x016F Shutter Sound           -> Audio Signal (Shooting) */
     /* Tab 0 G03 (0x051E0180, gid=66): Wave 33 Pro Lab (8 items) */
-    { 0x02A3u, 0u, 0x02002F80u }, /* Bad-Pixel DDX           -> Setup Option / Sensor Remap */
-    { 0x0171u, 0u, 0x02002607u }, /* Menu Icons & UX         -> ISO Auto/Manual + UX */
-    { 0x00A8u, 0u, 0x02002732u }, /* Auto Subject Recog      -> Recognition Target */
-    { 0x0268u, 0u, 0x02001D02u }, /* Focus-Hold Pro          -> Focus Mode */
-    { 0x03B8u, 0u, 0x0200162Bu }, /* Lens Unfilter / Burst   -> Focal Length / Lens */
-    { 0x0175u, 0u, 0x02002546u }, /* Ultra HDR Gain Map      -> HLG Still Image */
-    { 0x02A6u, 0u, 0x02000DE7u }, /* IBIS Stability Assist   -> SteadyShot */
-    { 0x0172u, 0u, 0x0200483Au }, /* Camera Arcade           -> Rating / Arcade Star */
+    { 0x0297u, 0u, 0x02002F80u }, /* didx=0x02A3 Bad-Pixel DDX           -> Setup Option / Sensor Remap */
+    { 0x016Eu, 0u, 0x02002607u }, /* didx=0x0171 Menu Icons & UX         -> ISO Auto/Manual + UX */
+    { 0x00A7u, 0u, 0x02002732u }, /* didx=0x00A8 Auto Subject Recog      -> Recognition Target */
+    { 0x025Fu, 0u, 0x02001D02u }, /* didx=0x0268 Focus-Hold Pro          -> Focus Mode */
+    { 0x03ABu, 0u, 0x0200162Bu }, /* didx=0x03B8 Lens Unfilter / Burst   -> Focal Length / Lens */
+    { 0x0172u, 0u, 0x02002546u }, /* didx=0x0175 Ultra HDR Gain Map      -> HLG Still Image */
+    { 0x029Au, 0u, 0x02000DE7u }, /* didx=0x02A6 IBIS Stability Assist   -> SteadyShot */
+    { 0x016Fu, 0u, 0x0200483Au }, /* didx=0x0172 Camera Arcade           -> Rating / Arcade Star */
 };
 
-static inline uxer_u32 uxer_lookup_menu_icon(uxer_u32 didx, uxer_u32 icons_enabled) {
-    if (!icons_enabled || didx == 0u || didx >= 0x500u) return 0u;
+static inline uxer_u32 uxer_lookup_menu_icon(uxer_u32 mid, uxer_u32 icons_enabled) {
+    if (!icons_enabled || mid == 0u || mid >= 0x500u) return 0u;
     for (uxer_u32 i = 0u; i < UXER_N_ICON_ENTRIES; i++) {
-        if ((uxer_u32)k_uxer_cinema_icons[i].didx == didx) {
+        if ((uxer_u32)k_uxer_cinema_icons[i].mid == mid) {
             return k_uxer_cinema_icons[i].icon_id;
         }
     }

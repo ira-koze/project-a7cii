@@ -73,12 +73,22 @@ class A7CIILoaderApp:
         self.imola_master_var = tk.BooleanVar(value=False)
         self.tune_grain_var = tk.BooleanVar(value=False)
         self.bt_mic_var = tk.BooleanVar(value=False)
+        self.bt_a2dp_var = tk.BooleanVar(value=False)
+        self.bt_earbud_mic_var = tk.BooleanVar(value=False)
+        self.field_triggers_var = tk.BooleanVar(value=False)
+        self.vintage_lens_var = tk.BooleanVar(value=False)
+        self.wifi_gallery_var = tk.BooleanVar(value=False)
+        self.apple_live_photo_var = tk.BooleanVar(value=False)
+        self.face_af_burst_var = tk.BooleanVar(value=False)
+        self.melanin_lab_var = tk.BooleanVar(value=False)
+        self.af_pro_var = tk.BooleanVar(value=False)
         self.af_spot_var = tk.BooleanVar(value=False)
         self.lab_allfps_var = tk.BooleanVar(value=False)
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
         self.lab_scope30p_12b_var = tk.BooleanVar(value=False)
         self.lab_6k30p_scope_var = tk.BooleanVar(value=False)
         self.lab_sq240p_var = tk.BooleanVar(value=False)
+        self.lab_58k_50p_var = tk.BooleanVar(value=False)
         self.unlock_lang_var = tk.BooleanVar(value=False)
         self.force_english_var = tk.BooleanVar(value=False)
         self.unfilter_lens_var = tk.BooleanVar(value=False)
@@ -383,6 +393,87 @@ class A7CIILoaderApp:
         )
         self.bt_mic_cb.pack(anchor="w", pady=1)
 
+        self.bt_a2dp_cb = ttk.Checkbutton(
+            tv_card,
+            text="--bt-a2dp  (Wireless Bluetooth A2DP Headphone Monitor: 48 kHz stereo SBC + BTAB; Wake-Heal safe)",
+            variable=self.bt_a2dp_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.bt_a2dp_cb.pack(anchor="w", pady=1)
+
+        self.bt_earbud_mic_cb = ttk.Checkbutton(
+            tv_card,
+            text="--bt-earbud-mic  (Direct BT Earbuds Mic: HFP/mSBC 16->48 kHz + BTAB; Wake-Heal safe)",
+            variable=self.bt_earbud_mic_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.bt_earbud_mic_cb.pack(anchor="w", pady=1)
+
+        self.field_triggers_cb = ttk.Checkbutton(
+            tv_card,
+            text="--field-triggers  (Optical Motion & Acoustic Clap/Snap Field Triggers; Wake-Heal safe)",
+            variable=self.field_triggers_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.field_triggers_cb.pack(anchor="w", pady=1)
+
+        self.vintage_lens_cb = ttk.Checkbutton(
+            tv_card,
+            text="--vintage-lens  (Vintage Manual Lens Profiles: SD LENSES.CFG + IBIS + Focus Assist)",
+            variable=self.vintage_lens_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.vintage_lens_cb.pack(anchor="w", pady=1)
+
+        self.wifi_gallery_cb = ttk.Checkbutton(
+            tv_card,
+            text="--wifi-gallery  (In-Camera Wi-Fi Instant Photo Gallery & Web Server; Read-Only SD)",
+            variable=self.wifi_gallery_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.wifi_gallery_cb.pack(anchor="w", pady=1)
+
+        self.apple_live_photo_cb = ttk.Checkbutton(
+            tv_card,
+            text="--apple-live-photo  (Native Apple Live Photos: 3 s MJPEG .MOV + Paired UUID JPEG)",
+            variable=self.apple_live_photo_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.apple_live_photo_cb.pack(anchor="w", pady=1)
+
+        self.face_af_burst_cb = ttk.Checkbutton(
+            tv_card,
+            text="--face-af-burst  (Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge)",
+            variable=self.face_af_burst_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.face_af_burst_cb.pack(anchor="w", pady=1)
+
+        self.melanin_lab_cb = ttk.Checkbutton(
+            tv_card,
+            text="--melanin-lab  (Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs)",
+            variable=self.melanin_lab_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.melanin_lab_cb.pack(anchor="w", pady=1)
+
+        self.af_pro_cb = ttk.Checkbutton(
+            tv_card,
+            text="--af-pro  (AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry)",
+            variable=self.af_pro_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.af_pro_cb.pack(anchor="w", pady=1)
+
         self.af_spot_cb = ttk.Checkbutton(
             tv_card,
             text="--af-spot  (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
@@ -445,6 +536,15 @@ class A7CIILoaderApp:
             command=lambda: self._on_lab_flag_toggle("lab_sq240p"),
         )
         self.lab_sq240p_cb.pack(anchor="w", pady=1)
+
+        self.lab_58k_50p_cb = ttk.Checkbutton(
+            tv_card,
+            text="--lab-58k-50p  (menus-only: 5760x2400 12-bit PAL 50p + FF 3.5K 1080p 50/59.94p + Lab WH)",
+            variable=self.lab_58k_50p_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._on_lab_flag_toggle("lab_58k_50p"),
+        )
+        self.lab_58k_50p_cb.pack(anchor="w", pady=1)
 
         self.force_english_cb = ttk.Checkbutton(
             tv_card,
@@ -582,7 +682,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 43 v32.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 52 v38.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -743,6 +843,15 @@ class A7CIILoaderApp:
             imola_master=bool(self.imola_master_var.get()),
             tune_grain=bool(self.tune_grain_var.get()),
             bt_mic=bool(self.bt_mic_var.get()),
+            bt_a2dp=bool(self.bt_a2dp_var.get()),
+            bt_earbud_mic=bool(self.bt_earbud_mic_var.get()),
+            field_triggers=bool(self.field_triggers_var.get()),
+            vintage_lens=bool(self.vintage_lens_var.get()),
+            wifi_gallery=bool(self.wifi_gallery_var.get()),
+            apple_live_photo=bool(self.apple_live_photo_var.get()),
+            face_af_burst=bool(self.face_af_burst_var.get()),
+            melanin_lab=bool(self.melanin_lab_var.get()),
+            af_pro=bool(self.af_pro_var.get()),
             af_spot=bool(self.af_spot_var.get()),
             lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
             lab_allfps=bool(self.lab_allfps_var.get()),
@@ -750,6 +859,7 @@ class A7CIILoaderApp:
             lab_scope30p_12b=bool(self.lab_scope30p_12b_var.get()),
             lab_6k30p_scope=bool(self.lab_6k30p_scope_var.get()),
             lab_sq240p=bool(self.lab_sq240p_var.get()),
+            lab_58k_50p=bool(self.lab_58k_50p_var.get()),
             unlock_lang=bool(self.unlock_lang_var.get()),
             force_english=bool(self.force_english_var.get()),
             unfilter_lens=bool(self.unfilter_lens_var.get()),
@@ -813,6 +923,7 @@ class A7CIILoaderApp:
             "lab_allfps": self.lab_allfps_var,
             "lab_6k30p_scope": self.lab_6k30p_scope_var,
             "lab_sq240p": self.lab_sq240p_var,
+            "lab_58k_50p": self.lab_58k_50p_var,
             "lab_og30p_4k": self.lab_og30p_4k_var,
             "lab_scope30p_12b": self.lab_scope30p_12b_var,
             "lab_og1080_hfr": self.lab_og1080_hfr_var,
@@ -824,7 +935,7 @@ class A7CIILoaderApp:
             for name, var in lab_vars.items():
                 if name != active:
                     var.set(False)
-            if active in ("lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
+            if active in ("lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
                 self.mode_var.set("menus-only")
                 if active == "lab_gate3_pal50":
                     self.family_var.set("PAL")
@@ -891,6 +1002,15 @@ class A7CIILoaderApp:
             self.imola_master_var.set(False)
             self.tune_grain_var.set(False)
             self.bt_mic_var.set(False)
+            self.bt_a2dp_var.set(False)
+            self.bt_earbud_mic_var.set(False)
+            self.field_triggers_var.set(False)
+            self.vintage_lens_var.set(False)
+            self.wifi_gallery_var.set(False)
+            self.apple_live_photo_var.set(False)
+            self.face_af_burst_var.set(False)
+            self.melanin_lab_var.set(False)
+            self.af_pro_var.set(False)
             self.af_spot_var.set(False)
             self.unlock_lang_var.set(False)
             self.force_english_var.set(False)
@@ -902,6 +1022,7 @@ class A7CIILoaderApp:
             self.lab_allfps_var.set(False)
             self.lab_6k30p_scope_var.set(False)
             self.lab_sq240p_var.set(False)
+            self.lab_58k_50p_var.set(False)
             self.lab_og30p_4k_var.set(False)
             self.lab_scope30p_12b_var.set(False)
             self.lab_og1080_hfr_var.set(False)
@@ -927,11 +1048,21 @@ class A7CIILoaderApp:
         self.imola_master_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.tune_grain_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.bt_mic_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.bt_a2dp_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.bt_earbud_mic_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.field_triggers_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.vintage_lens_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.wifi_gallery_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.apple_live_photo_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.face_af_burst_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.melanin_lab_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.af_pro_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.lab_6k30p_scope_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_sq240p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
+        self.lab_58k_50p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.force_english_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.unlock_lang_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.unfilter_lens_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
@@ -961,6 +1092,7 @@ class A7CIILoaderApp:
             self.lab_allfps_var.get(),
             self.lab_6k30p_scope_var.get(),
             self.lab_sq240p_var.get(),
+            self.lab_58k_50p_var.get(),
             self.lab_og30p_4k_var.get(),
             self.lab_scope30p_12b_var.get(),
             self.lab_og1080_hfr_var.get(),
@@ -970,7 +1102,7 @@ class A7CIILoaderApp:
         ))
         for mod in M.MODULE_TOGGLES:
             cb = self.module_checks[mod.key]
-            allow_og_in_lab = (standalone_lab and mod.key in ("play2560", "play_cinema")) or (self.lab_6k30p_scope_var.get() and mod.key == "play57proxy")
+            allow_og_in_lab = (standalone_lab and mod.key in ("play2560", "play_cinema")) or ((self.lab_6k30p_scope_var.get() or self.lab_58k_50p_var.get()) and mod.key == "play57proxy")
             disabled_ui = spec.id == "shutter-only" or (mod.open_gate_only and not spec.open_gate and not allow_og_in_lab)
             cb.configure(state="disabled" if disabled_ui else "normal")
 

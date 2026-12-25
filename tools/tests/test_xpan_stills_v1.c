@@ -2996,6 +2996,274 @@ int main(int argc, char **argv) {
                 CHECK(g_host_data.clear_ticks == 0u && g_host_data.w33_peer_draws >= 7u,
                       "W33 Arcade exit: 2-FB wipe finishes cleanly and w33_peer_draws tracked!");
             }
+
+                /* 22. Wave 35: Full Custom Crop Parity (9 Ratios), Pillarbox/Letterbox Live Mask,
+                 *     cp_wake_heal safety, Adobe crs: XMP Sidecar + EXIF Film-Roll Tag, Strict 0-NAND Fsys! */
+                {
+                    /* 22a. Row 2 compact cycling across ALL 8 Row-2 ratios + wrap-around */
+                    g_sysmode = 2u; g_active_sid = 0u;
+                    CHECK(xpan_commit(1531u) == 1u && g_host_data.crop_ratio == XPAN_CROP_OFF &&
+                          g_host_data.mode == XPAN_MODE_OFF && xpan_get() == 0u,
+                          "W35 reset to Off before Custom Crop cycle");
+                    CHECK(xpan_commit(1532u) == 1u && g_host_data.crop_ratio == XPAN_CROP_65_24 &&
+                          g_host_data.mode == XPAN_MODE_65_24 && xpan_get() == 1u &&
+                          g_host_data.cp_raw == XPAN_WORD_65_24,
+                          "W35 Row 1 -> 65:24 XPAN CP HW");
+                    CHECK(xpan_commit(1532u) == 1u && g_host_data.crop_ratio == XPAN_CROP_65_24,
+                          "W35 Row 1 re-click stays 65:24 XPAN");
+
+                    static const u32 exp_cycle[9] = {
+                        XPAN_CROP_235_1, XPAN_CROP_240_1, XPAN_CROP_16_9,
+                        XPAN_CROP_1_1, XPAN_CROP_4_5, XPAN_CROP_9_16,
+                        XPAN_CROP_5_4, XPAN_CROP_7_6, XPAN_CROP_235_1
+                    };
+                    for (u32 ci = 0u; ci < 9u; ci++) {
+                        u32 want = exp_cycle[ci];
+                        u32 want_cp_mode = (want == XPAN_CROP_235_1) ? XPAN_MODE_235_1 : XPAN_MODE_OFF;
+                        u32 want_cp_word = (want == XPAN_CROP_235_1) ? XPAN_WORD_235_1 : XPAN_WORD_OFF;
+                        CHECK(xpan_commit(1533u) == 1u &&
+                              g_host_data.crop_ratio == want &&
+                              xpan_get() == XPAN_MODE_235_1 &&
+                              g_host_data.mode == want_cp_mode &&
+                              g_host_data.cp_raw == want_cp_word,
+                              "W35 Row 2 cycle: exact crop_ratio, xpan_get()==2, cp_wake_heal mode safety!");
+
+                        /* Verify Zone A pill tag & LCD + EVF bar geometry for every ratio */
+                        u32 bh_lcd = 0u, bw_lcd = 0u, bh_evf = 0u, bw_evf = 0u;
+                        xpan_calc_crop_bars(640u, 480u, 3u, 2u, want, &bh_lcd, &bw_lcd);
+                        xpan_calc_crop_bars(1024u, 768u, 4u, 3u, want, &bh_evf, &bw_evf);
+                        if (xpan_crop_spec_at(want)->is_vertical == 0u) {
+                            CHECK(bh_lcd > 0u && bw_lcd == 0u && bh_evf > 0u && bw_evf == 0u,
+                                  "W35 horizontal ratio produces symmetric letterbox bars on LCD & EVF");
+                        } else {
+                            CHECK(bw_lcd > 0u && bh_lcd == 0u && bw_evf > 0u && bh_evf == 0u,
+                                  "W35 vertical/MF/LF ratio produces symmetric pillarbox bars on LCD & EVF");
+                        }
+
+                        /* Render LiveView frame on 640x480 RGBA4444 (paint_mock_hud_widgets paints 0xFFFFu at (50, 16)) */
+                        memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                        g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+                        CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_bars_drawn == 1u,
+                              "W35 LiveView renders framing bars for active custom ratio");
+                        CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu,
+                              "W35 HUD pixel preserved 100% under letterbox/pillarbox bar!");
+                        if (bw_lcd > 0u) {
+                            CHECK(g_fb16[0][240u * 640u + 0u] == XPAN_RGBA4444_BLACK &&
+                                  g_fb16[0][240u * 640u + (bw_lcd - 1u)] == XPAN_RGBA4444_GUIDE &&
+                                  g_fb16[0][240u * 640u + (640u - bw_lcd)] == XPAN_RGBA4444_GUIDE &&
+                                  g_fb16[0][240u * 640u + 320u] == 0x0000u,
+                                  "W35 pillarbox renders exact black bar + 1px hairline + untouched center!");
+                            /* Strict idempotency on second pass */
+                            u16 snap_g = g_fb16[0][240u * 640u + (bw_lcd - 1u)];
+                            xpan_paint_pillarbox_on_offbitmap(g_fb16[0], 640u, 480u, 640u, 1u, bw_lcd);
+                            CHECK(g_fb16[0][240u * 640u + (bw_lcd - 1u)] == snap_g,
+                                  "W35 pillarbox RGBA4444 is strictly idempotent");
+                        }
+                    }
+
+                    /* 22b. Pillarbox ABGR8888 idempotency + exact 9:16 width check (640 -> active 240, bar_w=200) */
+                    {
+                        u32 bh = 0u, bw = 0u;
+                        xpan_calc_crop_bars(640u, 480u, 3u, 2u, XPAN_CROP_9_16, &bh, &bw);
+                        CHECK(bh == 0u && bw == 200u, "W35 9:16 on 640x480 LCD -> exact bar_w == 200 px");
+                        xpan_calc_crop_bars(640u, 480u, 3u, 2u, XPAN_CROP_1_1, &bh, &bw);
+                        CHECK(bh == 0u && bw == 107u, "W35 1:1 on 640x480 LCD -> exact bar_w == 107 px");
+                        memset(g_fb32[0], 0, 640u * 480u * sizeof(u32));
+                        g_fb32[0][200u * 640u + 5u] = 0xFFFFFFFFu;
+                        xpan_paint_pillarbox_on_offbitmap(g_fb32[0], 640u, 480u, 640u, 2u, 200u);
+                        CHECK(g_fb32[0][200u * 640u + 0u] == XPAN_ABGR8888_BLACK &&
+                              g_fb32[0][200u * 640u + 5u] == 0xFFFFFFFFu &&
+                              g_fb32[0][200u * 640u + 199u] == XPAN_ABGR8888_GUIDE &&
+                              g_fb32[0][200u * 640u + 440u] == XPAN_ABGR8888_GUIDE &&
+                              g_fb32[0][200u * 640u + 320u] == 0u,
+                              "W35 pillarbox ABGR8888 exact black/guide/HUD preservation");
+                    }
+
+                    /* 22c. Non-Destructive Adobe crs: XMP Sidecar + EXIF Film-Roll Tag across all 9 ratios */
+                    for (u32 r = 1u; r < XPAN_CROP_COUNT; r++) {
+                        u32 t = 0u, l = 0u, b = 0u, ri = 0u;
+                        CHECK(xpan_calc_crop_xmp_rect_ppm(r, &t, &l, &b, &ri) == 1 &&
+                              t < b && l < ri && b <= 1000000u && ri <= 1000000u &&
+                              (t + b) == 1000000u && (l + ri) == 1000000u,
+                              "W35 XMP crop rect symmetric & normalized [0..1,000,000]");
+                        char xml[1536];
+                        u32 xlen = xpan_format_xmp_sidecar(xml, sizeof(xml), r, "KODAK PORTRA 400");
+                        CHECK(xlen > 400u && xlen < sizeof(xml) - 1u &&
+                              strstr(xml, "crs:HasCrop=\"True\"") != NULL &&
+                              strstr(xml, "crs:HasSettings=\"True\"") != NULL &&
+                              strstr(xml, "crs:CropTop=\"") != NULL &&
+                              strstr(xml, "crs:CropLeft=\"") != NULL &&
+                              strstr(xml, "crs:CropBottom=\"") != NULL &&
+                              strstr(xml, "crs:CropRight=\"") != NULL &&
+                              strstr(xml, "exif:UserComment=\"Crop=") != NULL &&
+                              strstr(xml, "FilmRoll=KODAK PORTRA 400") != NULL &&
+                              strstr(xml, xpan_crop_spec_at(r)->name) != NULL,
+                              "W35 XMP sidecar contains valid crs: crop + EXIF Film-Roll tag");
+                    }
+                    {
+                        /* Exact normalized coordinates check for 4:5 (w_frac=8/15 -> left=0.233333, right=0.766667) */
+                        char xml[1536];
+                        u32 xlen = xpan_format_xmp_sidecar(xml, sizeof(xml), XPAN_CROP_4_5, "FUJI CLASSIC CHROME");
+                        CHECK(xlen > 400u &&
+                              strstr(xml, "crs:CropTop=\"0.000000\"") != NULL &&
+                              strstr(xml, "crs:CropBottom=\"1.000000\"") != NULL &&
+                              strstr(xml, "crs:CropLeft=\"0.233333\"") != NULL &&
+                              strstr(xml, "crs:CropRight=\"0.766667\"") != NULL &&
+                              strstr(xml, "FUJI CLASSIC CHROME") != NULL,
+                              "W35 4:5 XMP exact normalized rect + Fuji Classic Chrome EXIF tag");
+                        /* Off ratio refuses to emit XMP */
+                        CHECK(xpan_format_xmp_sidecar(xml, sizeof(xml), XPAN_CROP_OFF, "TEST") == 0u,
+                              "W35 Off ratio emits 0-byte XMP");
+                    }
+
+                    /* 22d. Strict 0-NAND Ver. 2.01 libInfraFsys.so validation helpers */
+                    {
+                        CHECK(xpan_fsys_validate_drive('e', 0, (1u << ('E' - 'A'))) == 'E',
+                              "W35 Fsys drive validation accepts mounted /dev/mmca");
+                        CHECK(xpan_fsys_validate_drive(0, 'F', (1u << ('F' - 'A'))) == 'F',
+                              "W35 Fsys drive validation accepts mounted /dev/mmcb");
+                        CHECK(xpan_fsys_validate_drive('E', 0, 0u) == 0,
+                              "W35 Fsys drive fails CLOSED when mount mask bit is 0");
+                        CHECK(xpan_fsys_validate_drive(0, 0, 0xFFFFFFFFu) == 0,
+                              "W35 Fsys drive fails CLOSED when neither mmca/mmcb returned a drive (0 NAND!)");
+                        const char *bn = xpan_fsys_basename_only("E:/DCIM/100MSDCF/DSC01234.xmp");
+                        CHECK(bn != NULL && strcmp(bn, "DSC01234.xmp") == 0,
+                              "W35 Fsys_Rename extracts strictly basename-only target");
+                        CHECK(xpan_fsys_basename_only("E:/DCIM/") == NULL &&
+                              xpan_fsys_basename_only("E:DSC01234.xmp") == NULL,
+                              "W35 Fsys_Rename rejects trailing slash or drive prefix");
+                        char xmp_p[96];
+                        CHECK(xpan_arw_to_xmp_path("E:/DCIM/100MSDCF/DSC00042.ARW", xmp_p, sizeof(xmp_p)) == 1 &&
+                              strcmp(xmp_p, "E:/DCIM/100MSDCF/DSC00042.xmp") == 0,
+                              "W35 ARW -> non-destructive .xmp sidecar path derivation");
+                        CHECK(xpan_arw_to_xmp_path("E:/DCIM/100MSDCF/DSC00042.JPG", xmp_p, sizeof(xmp_p)) == 0,
+                              "W35 non-ARW rejected cleanly by ARW->XMP helper");
+                    }
+
+                    /* 22e. Wave 38 Leica M11 Automatic Upright Perspective Metadata (IMU Pitch + Roll -> Lightroom XMP) */
+                    {
+                        /* (i) Roll normalization & [-10.0, +10.0] deg clamping (landscape + portrait cardinals) */
+                        CHECK(xpan_upright_rotate_d10(0) == 0,       "W38 level roll 0.0 -> 0.0 deg");
+                        CHECK(xpan_upright_rotate_d10(25) == -25,    "W38 +2.5 deg CW roll -> -2.5 deg CCW level");
+                        CHECK(xpan_upright_rotate_d10(-34) == 34,    "W38 -3.4 deg CCW roll -> +3.4 deg CW level");
+                        CHECK(xpan_upright_rotate_d10(150) == -100,  "W38 +15.0 deg roll clamps safely to -10.0 deg");
+                        CHECK(xpan_upright_rotate_d10(-180) == 100,  "W38 -18.0 deg roll clamps safely to +10.0 deg");
+                        CHECK(xpan_upright_rotate_d10(915) == -15,   "W38 portrait +91.5 deg folds to -1.5 deg level");
+                        CHECK(xpan_upright_rotate_d10(-880) == -20,  "W38 portrait -88.0 deg folds to -2.0 deg level");
+
+                        /* (ii) Pitch + Focal-Length pure-integer projective Vertical perspective math [-100..+100] */
+                        CHECK(xpan_upright_vertical(0, 35u) == 0,    "W38 zero pitch -> 0 Vertical");
+                        int v24_up = xpan_upright_vertical(150, 24u);  /* +15.0 deg tilt up @ 24mm */
+                        int v24_dn = xpan_upright_vertical(-150, 24u); /* -15.0 deg tilt down @ 24mm */
+                        int v16_up = xpan_upright_vertical(150, 16u);  /* +15.0 deg @ 16mm wide */
+                        int v50_up = xpan_upright_vertical(150, 50u);  /* +15.0 deg @ 50mm normal */
+                        int v0_def = xpan_upright_vertical(150, 0u);   /* 0mm fallback -> 35mm */
+                        int v35_up = xpan_upright_vertical(150, 35u);
+                        CHECK(v24_up <= -35 && v24_up >= -45 && v24_dn == -v24_up,
+                              "W38 +15 deg @ 24mm gives symmetric architectural Vertical (~ -40 / +40)");
+                        CHECK(v16_up < v24_up && v24_up < v35_up && v35_up < v50_up && v50_up < 0,
+                              "W38 wider focal length yields strictly stronger Vertical perspective correction");
+                        CHECK(v0_def == v35_up, "W38 focal_35mm==0 cleanly defaults to 35mm");
+                        CHECK(xpan_upright_vertical(450, 16u) == -100 &&
+                              xpan_upright_vertical(-450, 16u) == 100,
+                              "W38 extreme tilt clamps strictly to [-100..+100]");
+
+                        /* (iii) Full XMP XML formatting with ALL 9 custom crops + Leica M11 Upright tags */
+                        char xbuf[1536];
+                        for (u32 r = 1u; r < XPAN_CROP_COUNT; r++) {
+                            u32 n = xpan_format_xmp_sidecar_upright(xbuf, sizeof(xbuf), r, "KODAK PORTRA 400",
+                                                                    150, -25, 24u, 1);
+                            CHECK(n > 650u && n < sizeof(xbuf) - 1u &&
+                                  strstr(xbuf, "xmlns:aux=\"http://ns.adobe.com/exif/1.0/aux/\"") != NULL &&
+                                  strstr(xbuf, "crs:HasCrop=\"True\"") != NULL &&
+                                  strstr(xbuf, "crs:UprightVersion=\"151388160\"") != NULL &&
+                                  strstr(xbuf, "crs:UprightTransformCount=\"6\"") != NULL &&
+                                  strstr(xbuf, "crs:PerspectiveRotate=\"2.5\"") != NULL &&
+                                  strstr(xbuf, "crs:PerspectiveVertical=\"-40\"") != NULL &&
+                                  strstr(xbuf, "crs:UprightFocalLength35mm=\"24\"") != NULL &&
+                                  strstr(xbuf, "exif:CameraElevationAngle=\"15.0\"") != NULL &&
+                                  strstr(xbuf, "aux:CameraPitchDeg=\"15.0\"") != NULL &&
+                                  strstr(xbuf, "aux:CameraRollDeg=\"-2.5\"") != NULL &&
+                                  strstr(xbuf, xpan_crop_spec_at(r)->name) != NULL,
+                                  "W38 Upright+Crop XMP sidecar valid across all 9 custom crop ratios");
+                        }
+
+                        /* (iv) Negative pitch + positive roll + 3:2 Full Frame (crop_idx==0, has_imu==1) */
+                        u32 n_ff = xpan_format_xmp_sidecar_upright(xbuf, sizeof(xbuf), XPAN_CROP_OFF, "FUJI PROVIA 100F",
+                                                                   -125, 135, 50u, 1);
+                        CHECK(n_ff > 500u && n_ff < sizeof(xbuf) - 1u &&
+                              strstr(xbuf, "crs:HasSettings=\"True\"") != NULL &&
+                              strstr(xbuf, "crs:HasCrop=\"False\"") != NULL &&
+                              strstr(xbuf, "crs:PerspectiveRotate=\"-10.0\"") != NULL &&
+                              strstr(xbuf, "crs:UprightFocalLength35mm=\"50\"") != NULL &&
+                              strstr(xbuf, "exif:CameraElevationAngle=\"-12.5\"") != NULL &&
+                              strstr(xbuf, "aux:CameraPitchDeg=\"-12.5\"") != NULL &&
+                              strstr(xbuf, "aux:CameraRollDeg=\"13.5\"") != NULL,
+                              "W38 Full-Frame (Off crop) Upright XMP emits clamped roll & negative pitch");
+
+                        /* (v) Off crop + no IMU emits 0 bytes; active crop + no IMU omits Upright tags cleanly */
+                        CHECK(xpan_format_xmp_sidecar_upright(xbuf, sizeof(xbuf), XPAN_CROP_OFF, "TEST", 0, 0, 35u, 0) == 0u,
+                              "W38 Off crop + no IMU emits 0-byte XMP");
+                        u32 n_noimu = xpan_format_xmp_sidecar_upright(xbuf, sizeof(xbuf), XPAN_CROP_65_24, "SONY STOCK",
+                                                                      100, 20, 35u, 0);
+                        CHECK(n_noimu > 400u && strstr(xbuf, "crs:HasCrop=\"True\"") != NULL &&
+                              strstr(xbuf, "crs:UprightVersion") == NULL,
+                              "W38 has_imu==0 preserves pure crop XMP without Upright tags");
+
+                        /* (vi) Ver. 2.01 raw IMU whole-deg normalization ([0..359] roll, signed pitch, PRM 0x02D1) & 0.1mm focal! */
+                        {
+                            int pd10 = 0, rd10 = 0; u32 f35 = 0u;
+                            /* 24.0mm FF (raw=240), roll=357 deg (-3 deg), pitch=+15 deg */
+                            CHECK(xpan_normalize_imu_and_focal(15, 357, 0u, 240u, 0u, &pd10, &rd10, &f35) == 1 &&
+                                  pd10 == 150 && rd10 == -30 && f35 == 24u,
+                                  "W38 PRM 0x0F92 roll=357 -> -3.0 deg, 0x0F93 pitch=+15 -> +15.0 deg, focal 240 -> 24mm");
+                            /* 35.0mm FF (raw=350), portrait roll=270 (-90 deg) */
+                            CHECK(xpan_normalize_imu_and_focal(-8, 270, 0u, 350u, 0u, &pd10, &rd10, &f35) == 1 &&
+                                  pd10 == -80 && rd10 == -900 && f35 == 35u,
+                                  "W38 roll=270 -> -90.0 deg portrait, pitch=-8 -> -8.0 deg, focal 350 -> 35mm");
+                            /* 300.0mm telephoto (raw=3000) + APS-C 1.5x (240 -> 36mm, 350 -> 53mm) */
+                            CHECK(xpan_normalize_imu_and_focal(5, 181, 0u, 3000u, 0u, &pd10, &rd10, &f35) == 1 &&
+                                  pd10 == 50 && rd10 == -1790 && f35 == 300u,
+                                  "W38 300mm lens (raw=3000 -> 300mm) & roll=181 -> -179.0 deg");
+                            CHECK(xpan_normalize_imu_and_focal(10, 92, 0u, 240u, 1u, &pd10, &rd10, &f35) == 1 &&
+                                  pd10 == 100 && rd10 == 920 && f35 == 36u,
+                                  "W38 APS-C 24mm (raw=240) -> 36mm equiv & roll=92 -> +92.0 deg");
+                            CHECK(xpan_normalize_imu_and_focal(0, 0, 0u, 0u, 0u, &pd10, &rd10, &f35) == 1 &&
+                                  pd10 == 0 && rd10 == 0 && f35 == 35u,
+                                  "W38 manual lens raw_focal=0 defaults to 35mm");
+                            /* PRM 0x02D1 imu_inv != 0 or out-of-range raw angles strictly rejected */
+                            CHECK(xpan_normalize_imu_and_focal(10, 5, 1u, 240u, 0u, &pd10, &rd10, &f35) == 0 &&
+                                  xpan_normalize_imu_and_focal(181, 0, 0u, 240u, 0u, &pd10, &rd10, &f35) == 0 &&
+                                  xpan_normalize_imu_and_focal(0, 360, 0u, 240u, 0u, &pd10, &rd10, &f35) == 0,
+                                  "W38 PRM 0x02D1 invalid flag & out-of-range IMU angles rejected cleanly");
+                            /* Full end-to-end Ver. 2.01 raw -> XMP round-trip (24mm, pitch=+15, roll=357 -> rot=+3.0, vert=-40) */
+                            CHECK(xpan_normalize_imu_and_focal(15, 357, 0u, 240u, 0u, &pd10, &rd10, &f35) == 1, "W38 round-trip normalize ok");
+                            u32 n_rt = xpan_format_xmp_sidecar_upright(xbuf, sizeof(xbuf), XPAN_CROP_65_24, "KODAK PORTRA 400",
+                                                                       pd10, rd10, f35, 1);
+                            CHECK(n_rt > 650u &&
+                                  strstr(xbuf, "crs:PerspectiveRotate=\"3.0\"") != NULL &&
+                                  strstr(xbuf, "crs:PerspectiveVertical=\"-40\"") != NULL &&
+                                  strstr(xbuf, "crs:UprightFocalLength35mm=\"24\"") != NULL &&
+                                  strstr(xbuf, "aux:CameraPitchDeg=\"15.0\"") != NULL &&
+                                  strstr(xbuf, "aux:CameraRollDeg=\"-3.0\"") != NULL,
+                                  "W38 end-to-end Ver. 2.01 raw IMU+0.1mm focal -> Lightroom Upright XMP exact");
+                        }
+
+                        /* (vii) Verify Ver. 2.01 real appFw.so IMU Roll (0x0287A598), Pitch (0x0287A5C0) & Invalid (0x02861BFC) */
+                        CHECK(APPFW_GETTER_ROLL == 0x287A598UL && APPFW_ROLL_OFF == 0x7E82758UL &&
+                              APPFW_GETTER_PITCH == 0x287A5C0UL && APPFW_PITCH_OFF == 0x7E82778UL &&
+                              APPFW_GETTER_IMU_INV == 0x2861BFCUL && APPFW_IMU_INV_OFF == 0x7E66A50UL &&
+                              memcmp(g_appfw_img + APPFW_GETTER_ROLL,    G_ROLL,    sizeof(G_ROLL))    == 0 &&
+                              memcmp(g_appfw_img + APPFW_GETTER_PITCH,   G_PITCH,   sizeof(G_PITCH))   == 0 &&
+                              memcmp(g_appfw_img + APPFW_GETTER_IMU_INV, G_IMU_INV, sizeof(G_IMU_INV)) == 0,
+                              "W38 Ver. 2.01 appFw.so IMU Roll/Pitch/Invalid getter prologues verified bit-exact");
+                    }
+
+                    /* Return cleanly to Off and verify bit-exact CP restoration */
+                    CHECK(xpan_commit(1531u) == 1u && g_host_data.crop_ratio == XPAN_CROP_OFF &&
+                          memcmp(g_cp_img, g_cp_baseline, MOCK_CP_BYTES) == 0,
+                          "W35 return to Off restores CP bit-for-bit");
+                }
         }
     }
 

@@ -81,14 +81,18 @@ ROW_VAS     = {3313 + i: ROWS_BASE + i * ROW_BYTES for i in range(6)}
 LEAF_TITLE  = "RAW Lab / CinemaDNG"
 ROW_LABELS  = [
     "Off",
-    "4f RAW NR (+6dB .DNG)",
-    "8f RAW NR (+9dB .DNG)",
-    "16f RAW NR (+12dB DNG)",
+    "RAW NR 4f/8f/16f DNG",
     "Handheld 8f Align DNG",
+    "3-Shot RAW HDR (.DNG)",
+    "4-Shot Pixel Shift RGB",
     "CinemaDNG Seq (14b)",
 ]
 
 APPFW_DLSYM             = 0x0165E810
+APPFW_DLSYM_GOT         = 0x05BC1C10
+APPFW_DRAW_STATE_B_FN   = 0x01E4C4DC
+APPFW_DRAW_STATE_B_GOT  = 0x05B884E0
+APPFW_DRAW_STATE_B_OFF  = 0x05C1EFE0
 APPFW_SCRMGR_PTR        = 0x075B1BB0
 APPFW_SCRMGR_GETID      = 0x01E4BA34
 APPFW_SCRMGR_TOPID      = 0x01E4BD4C
@@ -290,6 +294,9 @@ def build_pool_header(pool_h: Path):
     g_mktext     = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_scrmgr_get = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
+    g_dlsym      = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
+    assert g_dlsym[3] == 0xD61F0220
+    g_dsb        = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
 
     ipc_wraps = {
         "G_PID_40CE": APPFW_PID_40CE,
@@ -359,6 +366,10 @@ def build_pool_header(pool_h: Path):
         f"#define RS_NROWS                {len(ALIASES)}u",
         f"#define RS_NLABELS              {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
+        f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
+        f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
         f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
         f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
@@ -383,6 +394,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_MKTEXT[8]     = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_SCRMGR_GET[8] = {{ {fmt_u32(g_scrmgr_get)} }};",
         f"static const u32 G_SCRMGR_TOP[8] = {{ {fmt_u32(g_scrmgr_top)} }};",
+        f"static const u32 G_DLSYM[4]      = {{ {fmt_u32(g_dlsym)} }};",
+        f"static const u32 G_DRAW_STATE_B[7] = {{ {fmt_u32(g_dsb)} }};",
     ]
     for nm, ws in ipc_words.items():
         lines.append(f"static const u32 {nm}[3] = {{ {fmt_u32(ws)} }};")
@@ -470,7 +483,8 @@ def build_sites(labels):
 
 
 def compile_and_test(td: Path, pool_h: Path):
-    for fn in ("raw_stack_core.h", "raw_stack_neon.c", "raw_stack_block.c",
+    for fn in ("raw_stack_core.h", "raw_stack_ps_merge.h", "raw_stack_neon.c", "raw_stack_block.c",
+               "raw_hdr_merge_core.h", "raw_hdr_merge_core.c",
                "raw_stack_loader.c", "ux_toast_bus.h", "test_raw_stack_v1.c"):
         txt = _paths.find_file(fn, extra_dirs=LOCAL_EXTRA_DIRS).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
@@ -849,7 +863,9 @@ def run_layer1_qemu_coexistence(helper_c2_dir: Path, helper_pp_dir: Path):
         (16, 17, None, "xpan_cp_c2_v1",          kit_c2, None),
         (37, 38, 36,   "scope_osd_c2_v1",        kit_c2, None),
         (37, 38, 36,   "frame_guides_c2_v1",     kit_c2, None),
-        (37, 38, 36,   "xpan_stills_c2_v1",      kit_c2, None),
+        (37, 38, 36,   "xpan_stills_c2_v1",
+         (_paths.work_dir("build_xpan_stills_v1") / "helper_c2") if (_paths.work_dir("build_xpan_stills_v1") / "helper_c2" / "libJit_c2_level37_xpan_stills_c2_v1.so").is_file() else kit_c2,
+         (_paths.work_dir("build_xpan_stills_v1") / "helper_pp") if (_paths.work_dir("build_xpan_stills_v1") / "helper_pp" / "expected_pb_xpan_stills_c2_v1.h").is_file() else None),
         (37, 38, 36,   "digital_slate_c2_v1",    kit_c2, None),
         (37, 38, 36,   "ghost_overlay_c2_v1",    kit_c2, None),
         (37, 38, 36,   "session_snap_c2_v1",     csnp_dir / "helper_c2", csnp_dir / "helper_pp"),

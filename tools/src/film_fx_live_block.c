@@ -656,7 +656,12 @@ static int resolve_sencore_ro_hal(alloc_t *out_al, free_t *out_fr, xfer_t *out_x
     return (*out_al && *out_fr && *out_xf) ? 1 : 0;
 }
 
+static int ffx_io_has_dmm(const struct ffx_worker_io *io) {
+    return (io->dmm_phys != 0ULL && io->dmm_buf != 0 && io->dmm_size != 0u) ? 1 : 0;
+}
+
 static int ffx_dmm_acquire(struct ffx_worker_io *io) {
+    if (ffx_io_has_dmm(io)) return 1;
     volatile struct ffx_data *d = DATA();
     u32 try_sizes[2] = { FFX_DMM_FAST_SIZE, FFX_DMM_SAFE_SIZE };
     io->dmm_size     = 0u;
@@ -901,7 +906,11 @@ static void ffx_emit_toast(const char *msg, u32 accent) {
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     ffx_host_emit_toast(msg, accent);
 }
+static int ffx_io_has_dmm(const struct ffx_worker_io *io) {
+    return (io->dmm_held != 0 && io->dmm_size != 0u) ? 1 : 0;
+}
 static int ffx_dmm_acquire(struct ffx_worker_io *io) {
+    if (ffx_io_has_dmm(io)) return 1;
     volatile struct ffx_data *d = DATA();
     u32 try_sizes[2] = { FFX_DMM_FAST_SIZE, FFX_DMM_SAFE_SIZE };
     io->dmm_held = 0; io->dmm_size = 0u;
@@ -956,14 +965,14 @@ static void ensure_labels(void) {
 }
 
 static void ensure_worker_started(volatile struct ffx_data *d) {
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u) return;
     u32 exp = FFX_WORKER_STOPPED;
     if (__atomic_compare_exchange_n(&d->worker_state, &exp, FFX_WORKER_STARTING, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
         if (spawn_ffx_worker()) {
             d->worker_spawns++;
         } else {
-            __atomic_store_n(&d->worker_state, FFX_WORKER_STOPPED, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->worker_state, FFX_WORKER_STOPPED, __ATOMIC_SEQ_CST);
         }
     }
 }
@@ -989,6 +998,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     u32 preset = __atomic_load_n(&d->preset, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
         preset == (u32)LH_PRESET_OFF || preset >= (u32)LH_PRESET_COUNT) {
+        ffx_dmm_release(io);
         return 0;
     }
 
@@ -999,6 +1009,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
 
     /* Active ONLY in Stills (2) or Movie (3) LiveView; pause cleanly in Menus/Playback/Dialogs */
     if ((sm != 2u && sm != 3u) || !ffx_is_liveview_sid(sid)) {
+        ffx_dmm_release(io);
         d->has_adam_tok = 0u;
         clear_front_ready(d, 1u);
         sleep_ms(100u);
@@ -1007,6 +1018,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
 
     /* Pause during Movie REC transitions (rst in {1, 3, 4}) -> 0 DMM/DMA contention! */
     if (is_rec_transition()) {
+        ffx_dmm_release(io);
         d->rec_pauses++;
         sleep_ms(100u);
         return 1;
@@ -1017,6 +1029,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     u32 dmm_yield = 0u;
     u32 scope_mode = probe_peer_scope_info(&dmm_yield);
     if (ffx_is_scope_fullfield_mode(scope_mode)) {
+        ffx_dmm_release(io);
         d->scope_yields++;
         d->has_adam_tok = 0u;
         clear_front_ready(d, 1u);
@@ -1024,10 +1037,19 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
         return 1;
     }
     if (dmm_yield != 0u) {
+        ffx_dmm_release(io);
         d->dmm_yield_skips++;
-        sleep_ms(4u);
+        sleep_ms(2u);
         return 1;
     }
+
+    /* Wave 35 zero-lag capture:
+     *   - When scope_osd is OFF (scope_mode == 0) & no peer DMYL yield is requested, hold our
+     *     61,440 B DMM persistently across LiveView frames (matching scope_osd's proven 3-IPC
+     *     steady-state path: 0 per-frame dmm_alloc/mmap/munmap/dmm_free overhead!).
+     *   - When a compact scope overlay (1..3, 6..8) is co-resident, release DMM after every frame
+     *     so both modules share DMM unit 0x192 cooperatively without starvation! */
+    int keep_dmm_persistent = (scope_mode == 0u) ? 1 : 0;
 
     lh_config_t cfg = lh_config_for_preset((lh_preset_t)preset);
     u32 preset_changed = (preset != d->last_rendered_preset) ? 1u : 0u;
@@ -1042,7 +1064,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
         }
     }
 
-    /* Acquire ephemeral 61,440 B (or 4,096 B fallback) DMM buffer ONLY for capture (~1.5 ms)! */
+    /* Acquire (or reuse persistent) 61,440 B (or 4,096 B fallback) DMM buffer */
     if (!ffx_dmm_acquire(io)) {
         sleep_ms(150u);
         return 1;
@@ -1054,12 +1076,21 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     u32 src_kind = 0u;
     u32 dup_frame = 0u;
 
-    /* Step 1: Read 512 B AdamSequencer 4-slot PRC L1 ring (0x01211c80, 100% RO DMA!) */
-    u8 adam_raw[FFX_CP_PRC_ADAM_LEN];
-    if (ffx_cp_read_ro(io, FFX_CP_PRC_ADAM_BASE, adam_raw, FFX_CP_PRC_ADAM_LEN) &&
-        ffx_parse_adam_ring_l1(adam_raw + FFX_CP_PRC_ADAM_OFF, FFX_PRC_ADAM_SPAN, &pd, &tok)) {
-        src_kind = 1u;
+    /* Wave 38 60fps Cadence Fix (verified cpapp-b.bin 0x00a46fa6 vs 0x0015e07c):
+     *   Step 1A: Prefer LC PRC (0x0169d840, 192 B RO DMA = 2.67x smaller!) updated UNCONDITIONALLY
+     *            on EVERY LiveView frame (60fps even when AI Subject Recognition / PowerSave throttles
+     *            AdamSequencer!). Dedup on (widx=0x4C, id@+0x54, seq@+0x50, id@+0x58, y_phys).
+     *   Step 1B: Seamless fallback to AdamSequencer 4-slot PRC L1 ring (0x01211c80, 512 B RO DMA). */
+    u8 lc_raw[FFX_CP_PRC_LC_LEN];
+    if (ffx_cp_read_ro(io, FFX_CP_PRC_LC_BASE, lc_raw, FFX_CP_PRC_LC_LEN) &&
+        ffx_parse_prc_slot_l1(lc_raw + FFX_CP_PRC_LC_OFF, FFX_PRC_LC_SPAN, &pd)) {
+        src_kind = 2u;
         have_tok = 1u;
+        tok.widx       = 0x4Cu; /* 'L' distinguishes LC PRC token from AdamSequencer widx 0..3 */
+        tok.ring_count = ffx_rd32(lc_raw + FFX_CP_PRC_LC_OFF + 0x54u);
+        tok.frame_seq  = pd.frame_seq;
+        tok.frame_id   = pd.frame_id;
+        tok.y_phys     = pd.y_phys;
         u32 has_hw_seq = (tok.ring_count != 0u || tok.frame_seq != 0u || tok.frame_id != 0u) ? 1u : 0u;
         if (!preset_changed && has_hw_seq && d->has_adam_tok &&
             ffx_adam_tok_eq(&tok, &d->last_adam_tok) &&
@@ -1067,11 +1098,17 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
             dup_frame = 1u;
         }
     } else {
-        /* Fallback: LC PRC descriptor (0x0169d840) */
-        u8 lc_raw[FFX_CP_PRC_LC_LEN];
-        if (ffx_cp_read_ro(io, FFX_CP_PRC_LC_BASE, lc_raw, FFX_CP_PRC_LC_LEN) &&
-            ffx_parse_prc_slot_l1(lc_raw + FFX_CP_PRC_LC_OFF, FFX_PRC_LC_SPAN, &pd)) {
-            src_kind = 2u;
+        u8 adam_raw[FFX_CP_PRC_ADAM_LEN];
+        if (ffx_cp_read_ro(io, FFX_CP_PRC_ADAM_BASE, adam_raw, FFX_CP_PRC_ADAM_LEN) &&
+            ffx_parse_adam_ring_l1(adam_raw + FFX_CP_PRC_ADAM_OFF, FFX_PRC_ADAM_SPAN, &pd, &tok)) {
+            src_kind = 1u;
+            have_tok = 1u;
+            u32 has_hw_seq = (tok.ring_count != 0u || tok.frame_seq != 0u || tok.frame_id != 0u) ? 1u : 0u;
+            if (!preset_changed && has_hw_seq && d->has_adam_tok &&
+                ffx_adam_tok_eq(&tok, &d->last_adam_tok) &&
+                __atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) != 0u) {
+                dup_frame = 1u;
+            }
         }
     }
 
@@ -1083,11 +1120,13 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     }
 
     /* Duplicate frame fast-skip: 0 pixel DMAs!
-     * If grain isn't due (or halation-only), skip render completely too! */
+     * Keep persistent DMM when scope_osd is OFF & 61,440 B fast buffer is held -> 1 ms cadence lock! */
     if (dup_frame && (!grain_due || !d->have_cached_uyvy)) {
-        ffx_dmm_release(io);
+        if (!keep_dmm_persistent || io->dmm_size < FFX_DMM_FAST_SIZE) {
+            ffx_dmm_release(io);
+        }
         d->dup_skips++;
-        sleep_ms(4u);
+        sleep_ms(1u);
         return 1;
     }
 
@@ -1149,8 +1188,11 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
         d->dup_skips++;
     }
 
-    /* IMMEDIATELY release DMM unit 0x192 BEFORE NEON rendering/sleeping so pool stays >85% free! */
-    ffx_dmm_release(io);
+    /* Release DMM immediately if sharing with compact scope_osd, on fallback 4 KB DMM, or on DMA error;
+     * otherwise keep 61,440 B persistent handle for 3-IPC zero-lag 60 fps tracking! */
+    if (!cap_ok || !keep_dmm_persistent || io->dmm_size < FFX_DMM_FAST_SIZE) {
+        ffx_dmm_release(io);
+    }
 
     if (!cap_ok) {
         sleep_ms(60u);
@@ -1161,7 +1203,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     u32 cur_front = __atomic_load_n(&d->front_idx, __ATOMIC_ACQUIRE);
     u32 back = 1u - (cur_front & 1u);
     if (__atomic_load_n(&d->ui_reading_idx, __ATOMIC_ACQUIRE) == back + 1u) {
-        sleep_ms(2u);
+        sleep_ms(1u);
         if (__atomic_load_n(&d->ui_reading_idx, __ATOMIC_ACQUIRE) == back + 1u) return 1;
     }
 
@@ -1184,6 +1226,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
 
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
         __atomic_load_n(&d->preset, __ATOMIC_ACQUIRE) != preset) {
+        ffx_dmm_release(io);
         return 1;
     }
 
@@ -1201,7 +1244,7 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
         request_appfw_redraw();
     }
 
-    sleep_ms(4u);
+    /* Wave 35 zero-lag: immediately loop to poll next AdamSequencer token (0 artificial sleep lag!) */
     return 1;
 }
 
@@ -1293,7 +1336,15 @@ void *ffx_worker_main(void *arg) {
     request_appfw_redraw();
 
     d->worker_exits++;
-    __atomic_store_n(&d->worker_state, FFX_WORKER_STOPPED, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->worker_state, FFX_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+    /* Wave 38 linearizable Off -> Preset re-arm closure: if a new preset was committed
+     * concurrently while this worker was draining/freeing scratch, re-arm immediately! */
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u) {
+        u32 re_p = __atomic_load_n(&d->preset, __ATOMIC_SEQ_CST);
+        if (re_p != (u32)LH_PRESET_OFF && re_p < (u32)LH_PRESET_COUNT) {
+            ensure_worker_started(d);
+        }
+    }
     return (void *)0;
 }
 
@@ -1421,7 +1472,7 @@ u32 ffx_commit(u32 alias) {
     if (idx >= FFX_NROWS) return 0u;
 
     d->last = idx;
-    __atomic_store_n(&d->preset, idx, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->preset, idx, __ATOMIC_SEQ_CST);
 
     if (idx == (u32)LH_PRESET_OFF) {
         clear_front_ready(d, 1u);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v32.0 into a native macOS .app bundle via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v38.0 into a native macOS .app bundle via PyInstaller.
 #
 # Prerequisites (macOS 12+, Apple Silicon or Intel):
 #   brew install libusb
@@ -66,6 +66,8 @@ cd "$SCRIPT_DIR"
     --hidden-import "still_to_lut_cloner" \
     --hidden-import "production_report_and_vfx" \
     --hidden-import "spectral_bw_zone_luts" \
+    --hidden-import "clean_media_organizer" \
+    --hidden-import "sooc_recipe_studio" \
     --add-data "${SCRIPT_DIR}/static:static" \
     --add-data "${TOOLS_DIR}/forensics_analyzer.py:tools" \
     --add-data "${TOOLS_DIR}/lut_lab_generator.py:tools" \
@@ -76,6 +78,8 @@ cd "$SCRIPT_DIR"
     --add-data "${TOOLS_DIR}/still_to_lut_cloner.py:tools" \
     --add-data "${TOOLS_DIR}/production_report_and_vfx.py:tools" \
     --add-data "${TOOLS_DIR}/spectral_bw_zone_luts.py:tools" \
+    --add-data "${TOOLS_DIR}/clean_media_organizer.py:tools" \
+    --add-data "${TOOLS_DIR}/sooc_recipe_studio.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
 
 echo ""

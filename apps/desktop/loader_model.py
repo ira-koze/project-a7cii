@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "33.2"
+APP_VERSION = "38.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v33.2 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v38.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -196,7 +196,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s–1.0s)", "precap_timeshift_c2_v1 (L37, Slot #18): native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers)."),
     ModuleToggleSpec("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", "evf_auto_debounce_cave_c2_v1 (L19) + evf_auto_debounce_c2_v1 (L37, Slot #19): 500 ms EVF proximity debounce eliminates hip-level chest blackouts + LCD-Only Lock.", step_weight=2),
     ModuleToggleSpec("proxy_autogate", "--no-proxy-autogate", "Smart Proxy Auto-Gate + ExcMgr Resume Crash Guard", "proxy_autogate_c2_v1 (L19, 324 B cave): auto-mutes Proxy upstream in appFw.so on 100p/120p/240p/FF 4K 60p/Lab 2CORE while keeping 24p/25p play57proxy ON, plus ExcMgr INT_MIN Suspend-to-RAM resume guard."),
-    ModuleToggleSpec("swipe_clean_ui", "--no-swipe-clean-ui", "Smart Progressive Touch-Swipe Clean UI", "swipe_clean_ui_c2_v1 (L19, 1,220 B cave): progressive horizontal touch-swipe cleanly hides/restores Shooting Info & Custom HUD in LiveView (0 NVRAM)."),
+    ModuleToggleSpec("swipe_clean_ui", "--no-swipe-clean-ui", "2-Stage Touch-Swipe Clean UI", "swipe_clean_ui_c2_v1 (L19, 1,220 B cave): horizontal touch-swipe cleanly hides/restores Shooting Info, Sony CP widgets & Custom HUD in LiveView (0 NVRAM)."),
     ModuleToggleSpec("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)", "cinema_textures_c2_v1 (L37, Slot #21): decoupled Luma-NR & YAP micro-contrast profiles (G733 500T, P180 Pro-Mist, D210, S16) keeping Chroma NR & EVF 100% stock."),
     ModuleToggleSpec("astro_macro_lab", "--no-astro-macro", "Astro & Macro Lab (Bulb / Focus Stacker / Star HFR)", "astro_macro_lab_c2_v1 (L37, Slot #22): native >30s thermal-guarded Bulb Intervalometer, Optical-DoF A↔B Focus Stacker & 650 nm Star HFR Focus Meter."),
     ModuleToggleSpec("film_fx_live", "--no-film-fx-live", "Live Film FX (NEON Halation & 35mm Grain)", "Real-time Cortex-A53 NEON wide-radius red-orange halation & 35mm band-pass grain preview on EVF/LCD (film_fx_live_c2_v1, 7 presets, 0 B cave, HUD-preserving, yields to False Color/EL Zone)."),
@@ -230,7 +230,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v32.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v38.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -245,6 +245,15 @@ class SuitePlan:
     imola_master: bool = False
     tune_grain: bool = False
     bt_mic: bool = False
+    bt_a2dp: bool = False
+    bt_earbud_mic: bool = False
+    field_triggers: bool = False
+    vintage_lens: bool = False
+    wifi_gallery: bool = False
+    apple_live_photo: bool = False
+    face_af_burst: bool = False
+    melanin_lab: bool = False
+    af_pro: bool = False
     af_spot: bool = False
     no_ff60p: bool = False
     highfps_scope: bool = False
@@ -262,6 +271,7 @@ class SuitePlan:
     lab_scope30p_12b: bool = False
     lab_6k30p_scope: bool = False
     lab_sq240p: bool = False
+    lab_58k_50p: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -289,6 +299,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             or plan.lab_og1080_120p
             or plan.lab_scope120p
             or plan.lab_sq240p
+            or plan.lab_58k_50p
             or (plan.lab_og30p_4k and family == "NTSC")
             or (plan.lab_scope30p_12b and family == "NTSC")
             or (plan.lab_6k30p_scope and family == "NTSC")
@@ -319,6 +330,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             plan.lab_scope30p_12b,
             plan.lab_6k30p_scope,
             plan.lab_sq240p,
+            plan.lab_58k_50p,
         )
     )
     if family == "NTSC" and plan.lab_ff60p_2f and not other_gate:
@@ -329,7 +341,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
 
 
 def validate_plan(plan: SuitePlan) -> list[str]:
-    """Pure validator. Never raises; returns a list of human-readable error strings."""
+    """Pure validator. Never raises; returns a list of plain error strings."""
     errors: list[str] = []
 
     if plan.mode not in MODES_BY_ID:
@@ -399,6 +411,24 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
     if plan.bt_mic and plan.mode == "shutter-only":
         errors.append("--bt-mic is not valid with mode 'shutter-only'.")
+    if plan.bt_a2dp and plan.mode == "shutter-only":
+        errors.append("--bt-a2dp is not valid with mode 'shutter-only'.")
+    if plan.bt_earbud_mic and plan.mode == "shutter-only":
+        errors.append("--bt-earbud-mic is not valid with mode 'shutter-only'.")
+    if plan.field_triggers and plan.mode == "shutter-only":
+        errors.append("--field-triggers is not valid with mode 'shutter-only'.")
+    if plan.vintage_lens and plan.mode == "shutter-only":
+        errors.append("--vintage-lens is not valid with mode 'shutter-only'.")
+    if plan.wifi_gallery and plan.mode == "shutter-only":
+        errors.append("--wifi-gallery is not valid with mode 'shutter-only'.")
+    if plan.apple_live_photo and plan.mode == "shutter-only":
+        errors.append("--apple-live-photo is not valid with mode 'shutter-only'.")
+    if plan.face_af_burst and plan.mode == "shutter-only":
+        errors.append("--face-af-burst is not valid with mode 'shutter-only'.")
+    if plan.melanin_lab and plan.mode == "shutter-only":
+        errors.append("--melanin-lab is not valid with mode 'shutter-only'.")
+    if plan.af_pro and plan.mode == "shutter-only":
+        errors.append("--af-pro is not valid with mode 'shutter-only'.")
     if plan.unlock_lang and plan.force_english:
         errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
     if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
@@ -451,6 +481,8 @@ def validate_plan(plan: SuitePlan) -> list[str]:
             errors.append("--lab-6k30p-scope targets NTSC 29.97p; do not pass --pal.")
     if plan.lab_sq240p and plan.mode != "menus-only":
         errors.append("--lab-sq240p (Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo, 0 overclock) requires mode 'menus-only'.")
+    if plan.lab_58k_50p and plan.mode != "menus-only":
+        errors.append("--lab-58k-50p (Wave 35 5760x2400 12-bit unbinned PAL 50p + FF 3.5K oversampled 1080p 50/59.94p) requires mode 'menus-only'.")
 
     use_ff60p = plan.lab_ff60p or plan.lab_ff60p_og32
     active_labs = (
@@ -464,6 +496,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         + int(plan.lab_scope30p_12b)
         + int(plan.lab_6k30p_scope)
         + int(plan.lab_sq240p)
+        + int(plan.lab_58k_50p)
         + int(plan.lab_pal50_ff)
         + int(use_ff60p)
         + int(plan.lab_ff60p_2f)
@@ -472,7 +505,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
     if active_labs > 1:
         errors.append(
             "Opt-in Lab R&D flags (--highfps-scope, --lab-allfps, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, "
-            "--lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-6k30p-scope, --lab-sq240p, --lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, "
+            "--lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, "
             "--lab-ff60p-2f, --lab-ff60p-baseline) share cpapp RX cave 0x00c2f400..0x00c2fc3f and are mutually exclusive."
         )
     if plan.no_ff60p and (use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff):
@@ -508,7 +541,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v32.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v38.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -529,6 +562,7 @@ def estimate_step_count(plan: SuitePlan) -> int:
         or plan.lab_scope30p_12b
         or plan.lab_6k30p_scope
         or plan.lab_sq240p
+        or plan.lab_58k_50p
     )
     explicit_ff60 = use_ff60p or plan.lab_ff60p_2f or plan.lab_ff60p_baseline or plan.lab_pal50_ff
     count = 0
@@ -551,10 +585,10 @@ def estimate_step_count(plan: SuitePlan) -> int:
             count += 1  # ff60p_menu_c2_v1
     else:
         if standalone_lab:
-            count += 3 if (plan.lab_allfps or plan.lab_6k30p_scope) else 2  # dmmwb4688 + *_cp + *_file
+            count += 3 if (plan.lab_allfps or plan.lab_6k30p_scope or plan.lab_58k_50p) else 2  # dmmwb4688 + *_cp + *_file
             if "play2560" not in d:
                 count += 2 if no_play_cinema else 4
-            if plan.lab_6k30p_scope and "play57proxy" not in d:
+            if (plan.lab_6k30p_scope or plan.lab_58k_50p) and "play57proxy" not in d:
                 count += 1  # play57proxy_c2_v2 for >4K 5760x2400 proxy playback redirect
         else:
             if explicit_ff60 or not plan.no_ff60p:
@@ -585,8 +619,28 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     elif plan.tune_grain:
         count += 1
+    if plan.bt_mic or plan.bt_earbud_mic or plan.bt_a2dp:
+        count += 1  # shared avcam_bt_audio_c2_v1 (BTAB audio capture ring) deduplicated once
     if plan.bt_mic:
-        count += 2
+        count += 1
+    if plan.bt_a2dp:
+        count += 1
+    if plan.bt_earbud_mic:
+        count += 1
+    if plan.field_triggers:
+        count += 1
+    if plan.vintage_lens:
+        count += 1
+    if plan.wifi_gallery:
+        count += 1
+    if plan.apple_live_photo:
+        count += 1
+    if plan.face_af_burst:
+        count += 1
+    if plan.melanin_lab:
+        count += 1
+    if plan.af_pro:
+        count += 1
     if plan.unlock_lang or plan.force_english:
         count += 1
     if plan.unfilter_lens:
@@ -635,6 +689,30 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append(f"{p_lead}Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p (V60/V90 SD recommended).")
     if plan.lab_sq240p:
         warnings.append(f"{p_lead}Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (0 overclock).")
+    if plan.lab_58k_50p:
+        warnings.append(f"{p_lead}Wave 35 5760x2400 12-bit unbinned PAL 50p (18.942 ms) + FF 3.5K Oversampled 1080p 50/59.94p (10-bit 4:2:2).")
+    if plan.bt_a2dp:
+        warnings.append(
+            "INFO: --bt-a2dp enables Wireless Bluetooth A2DP Headphone Monitoring (48 kHz stereo SBC via libbsa.so + shared BTAB tap, 0 NAND/NVRAM)."
+        )
+    if plan.bt_earbud_mic:
+        warnings.append(
+            "INFO: --bt-earbud-mic enables Direct Bluetooth Earbuds HFP/mSBC 16 kHz -> 48 kHz Wireless Mic + BTAB ring (0 NAND/NVRAM)."
+        )
+    if plan.field_triggers:
+        warnings.append("INFO: --field-triggers enables Optical Motion & Acoustic Clap/Snap Field Triggers (0 NAND/NVRAM).")
+    if plan.vintage_lens:
+        warnings.append("INFO: --vintage-lens enables Vintage Manual Lens Profiles (SD LENSES.CFG + IBIS focal + Focus Assist, 0 NAND/NVRAM).")
+    if plan.wifi_gallery:
+        warnings.append("INFO: --wifi-gallery enables In-Camera Wi-Fi Instant Photo Gallery & Web Server (read-only SD, 0 NAND/NVRAM).")
+    if plan.apple_live_photo:
+        warnings.append("INFO: --apple-live-photo enables Native Apple Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG on SD, 0 NAND/NVRAM).")
+    if plan.face_af_burst:
+        warnings.append("INFO: --face-af-burst enables Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge (0 NAND/NVRAM).")
+    if plan.melanin_lab:
+        warnings.append("INFO: --melanin-lab enables Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter (0 NAND/NVRAM).")
+    if plan.af_pro:
+        warnings.append("INFO: --af-pro enables AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry (0 NAND/NVRAM).")
     if plan.force_english:
         warnings.append(
             "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
@@ -671,6 +749,7 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         or plan.lab_scope30p_12b
         or plan.lab_6k30p_scope
         or plan.lab_sq240p
+        or plan.lab_58k_50p
     )
 
     if plan.pal and not spec.pal_only:
@@ -711,6 +790,8 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         argv.append("--lab-6k30p-scope")
     if plan.lab_sq240p:
         argv.append("--lab-sq240p")
+    if plan.lab_58k_50p:
+        argv.append("--lab-58k-50p")
     if plan.lab_pal50_ff:
         argv.append("--lab-pal50-ff")
     if plan.lab_ff60p:
@@ -727,7 +808,7 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             if mod.open_gate_only and not spec.open_gate:
                 if not (
                     (standalone_lab and mod.key in ("play2560", "play_cinema"))
-                    or (plan.lab_6k30p_scope and mod.key == "play57proxy")
+                    or ((plan.lab_6k30p_scope or plan.lab_58k_50p) and mod.key == "play57proxy")
                 ):
                     continue
             if mod.key in plan.disabled_modules:
@@ -738,6 +819,24 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--tune-grain")
         if plan.bt_mic:
             argv.append("--bt-mic")
+        if plan.bt_a2dp:
+            argv.append("--bt-a2dp")
+        if plan.bt_earbud_mic:
+            argv.append("--bt-earbud-mic")
+        if plan.field_triggers:
+            argv.append("--field-triggers")
+        if plan.vintage_lens:
+            argv.append("--vintage-lens")
+        if plan.wifi_gallery:
+            argv.append("--wifi-gallery")
+        if plan.apple_live_photo:
+            argv.append("--apple-live-photo")
+        if plan.face_af_burst:
+            argv.append("--face-af-burst")
+        if plan.melanin_lab:
+            argv.append("--melanin-lab")
+        if plan.af_pro:
+            argv.append("--af-pro")
         if plan.af_spot:
             argv.append("--af-spot")
         if plan.force_english:
@@ -783,6 +882,15 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "imola_master",
         "tune_grain",
         "bt_mic",
+        "bt_a2dp",
+        "bt_earbud_mic",
+        "field_triggers",
+        "vintage_lens",
+        "wifi_gallery",
+        "apple_live_photo",
+        "face_af_burst",
+        "melanin_lab",
+        "af_pro",
         "af_spot",
         "no_ff60p",
         "highfps_scope",
@@ -800,6 +908,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_scope30p_12b",
         "lab_6k30p_scope",
         "lab_sq240p",
+        "lab_58k_50p",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -837,6 +946,15 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "imola_master": False,
         "tune_grain": False,
         "bt_mic": False,
+        "bt_a2dp": False,
+        "bt_earbud_mic": False,
+        "field_triggers": False,
+        "vintage_lens": False,
+        "wifi_gallery": False,
+        "apple_live_photo": False,
+        "face_af_burst": False,
+        "melanin_lab": False,
+        "af_pro": False,
         "af_spot": False,
         "no_ff60p": False,
         "highfps_scope": False,
@@ -854,6 +972,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "lab_scope30p_12b": False,
         "lab_6k30p_scope": False,
         "lab_sq240p": False,
+        "lab_58k_50p": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -896,6 +1015,15 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         imola_master=bool_vals["imola_master"],
         tune_grain=bool_vals["tune_grain"],
         bt_mic=bool_vals["bt_mic"],
+        bt_a2dp=bool_vals["bt_a2dp"],
+        bt_earbud_mic=bool_vals["bt_earbud_mic"],
+        field_triggers=bool_vals["field_triggers"],
+        vintage_lens=bool_vals["vintage_lens"],
+        wifi_gallery=bool_vals["wifi_gallery"],
+        apple_live_photo=bool_vals["apple_live_photo"],
+        face_af_burst=bool_vals["face_af_burst"],
+        melanin_lab=bool_vals["melanin_lab"],
+        af_pro=bool_vals["af_pro"],
         af_spot=bool_vals["af_spot"],
         no_ff60p=bool_vals["no_ff60p"],
         highfps_scope=bool_vals["highfps_scope"],
@@ -913,6 +1041,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         lab_scope30p_12b=bool_vals["lab_scope30p_12b"],
         lab_6k30p_scope=bool_vals["lab_6k30p_scope"],
         lab_sq240p=bool_vals["lab_sq240p"],
+        lab_58k_50p=bool_vals["lab_58k_50p"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

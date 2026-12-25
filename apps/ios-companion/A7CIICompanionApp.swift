@@ -6,7 +6,7 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v32.0) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v38.0) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
@@ -16,7 +16,7 @@ import AVFoundation
 //     to apps/bridge/bridge_server.py v3.2.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
 
-private let companionAppVersion = "32.0"
+private let companionAppVersion = "38.0"
 
 @main
 struct A7CIICompanionApp: App {
@@ -93,7 +93,7 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "Cinema Lab v32.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v38.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
             summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Pro Audio + LTC, Cinema Vitals + 48°C Shield, 4-Point Cine FIZ, Session Snapshot, Hardware Cinema Control (G01 #15), Native Vertical Display + NTSC Popup Skip, 2-Group 33-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
             playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."
@@ -269,11 +269,21 @@ struct JobCreatePayload: Codable {
     let imolaMaster: Bool
     let tuneGrain: Bool
     let btMic: Bool
+    let btA2dp: Bool
+    let btEarbudMic: Bool
+    let fieldTriggers: Bool
+    let vintageLens: Bool
+    let wifiGallery: Bool
+    let appleLivePhoto: Bool
+    let faceAfBurst: Bool
+    let melaninLab: Bool
+    let afPro: Bool
     let afSpot: Bool
     let labFf60p2f: Bool
     let labAllfps: Bool
     let lab6k30pScope: Bool
     let labSq240p: Bool
+    let lab58k50p: Bool
     let labOg30p4k: Bool
     let labScope30p12b: Bool
     let labOg1080Hfr: Bool
@@ -294,11 +304,21 @@ struct JobCreatePayload: Codable {
         case imolaMaster = "imola_master"
         case tuneGrain = "tune_grain"
         case btMic = "bt_mic"
+        case btA2dp = "bt_a2dp"
+        case btEarbudMic = "bt_earbud_mic"
+        case fieldTriggers = "field_triggers"
+        case vintageLens = "vintage_lens"
+        case wifiGallery = "wifi_gallery"
+        case appleLivePhoto = "apple_live_photo"
+        case faceAfBurst = "face_af_burst"
+        case melaninLab = "melanin_lab"
+        case afPro = "af_pro"
         case afSpot = "af_spot"
         case labFf60p2f = "lab_ff60p_2f"
         case labAllfps = "lab_allfps"
         case lab6k30pScope = "lab_6k30p_scope"
         case labSq240p = "lab_sq240p"
+        case lab58k50p = "lab_58k_50p"
         case labOg30p4k = "lab_og30p_4k"
         case labScope30p12b = "lab_scope30p_12b"
         case labOg1080Hfr = "lab_og1080_hfr"
@@ -348,10 +368,20 @@ final class BridgeClient: ObservableObject {
     @Published var useImolaMaster: Bool = false
     @Published var useTuneGrain: Bool = false
     @Published var useBtMic: Bool = false
+    @Published var useBtA2dp: Bool = false
+    @Published var useBtEarbudMic: Bool = false
+    @Published var useFieldTriggers: Bool = false
+    @Published var useVintageLens: Bool = false
+    @Published var useWifiGallery: Bool = false
+    @Published var useAppleLivePhoto: Bool = false
+    @Published var useFaceAfBurst: Bool = false
+    @Published var useMelaninLab: Bool = false
+    @Published var useAfPro: Bool = false
     @Published var useAfSpot: Bool = false
     @Published var useLabAllfps: Bool = false
     @Published var useLab6k30pScope: Bool = false
     @Published var useLabSq240p: Bool = false
+    @Published var useLab58k50p: Bool = false
     @Published var useLabOg30p4k: Bool = false
     @Published var useLabScope30p12b: Bool = false
     @Published var useLabOg1080Hfr: Bool = false
@@ -446,11 +476,30 @@ final class BridgeClient: ObservableObject {
     }
 
     var hasStandaloneLab: Bool {
-        selectedModeId == "menus-only" && (useLabAllfps || useLab6k30pScope || useLabSq240p || useLabOg30p4k || useLabScope30p12b || useLabOg1080Hfr || useLabOg1080120p || useLabGate3Pal50 || useLabScope120p)
+        selectedModeId == "menus-only" && (useLabAllfps || useLab6k30pScope || useLabSq240p || useLab58k50p || useLabOg30p4k || useLabScope30p12b || useLabOg1080Hfr || useLabOg1080120p || useLabGate3Pal50 || useLabScope120p)
     }
 
     var hasSiliconLabProxyWarning: Bool {
-        selectedModeId == "menus-only" && (useLabAllfps || useLab6k30pScope || useLabSq240p || useLabScope30p12b || useLabOg1080Hfr || useLabOg1080120p || useLabGate3Pal50 || useLabScope120p)
+        selectedModeId == "menus-only" && (useLabAllfps || useLab6k30pScope || useLabSq240p || useLab58k50p || useLabScope30p12b || useLabOg1080Hfr || useLabOg1080120p || useLabGate3Pal50 || useLabScope120p)
+    }
+
+    enum LabModeFlag {
+        case ff60p2f, allfps, scope6k30p, sq240p, og58k50p, og30p4k, scope30p12b, og1080Hfr, og1080120p, gate3Pal50, scope120p
+    }
+
+    /// Symmetrically clears every mutually exclusive `--lab-*` flag except `active`.
+    func clearOtherLabModes(keeping active: LabModeFlag) {
+        if active != .ff60p2f { useLabFf60p2f = false }
+        if active != .allfps { useLabAllfps = false }
+        if active != .scope6k30p { useLab6k30pScope = false }
+        if active != .sq240p { useLabSq240p = false }
+        if active != .og58k50p { useLab58k50p = false }
+        if active != .og30p4k { useLabOg30p4k = false }
+        if active != .scope30p12b { useLabScope30p12b = false }
+        if active != .og1080Hfr { useLabOg1080Hfr = false }
+        if active != .og1080120p { useLabOg1080120p = false }
+        if active != .gate3Pal50 { useLabGate3Pal50 = false }
+        if active != .scope120p { useLabScope120p = false }
     }
 
     func startJob(action: String) async {
@@ -473,11 +522,21 @@ final class BridgeClient: ObservableObject {
             imolaMaster: selectedModeId != "shutter-only" ? useImolaMaster : false,
             tuneGrain: (selectedModeId != "shutter-only" && !useImolaMaster) ? useTuneGrain : false,
             btMic: selectedModeId != "shutter-only" ? useBtMic : false,
+            btA2dp: selectedModeId != "shutter-only" ? useBtA2dp : false,
+            btEarbudMic: selectedModeId != "shutter-only" ? useBtEarbudMic : false,
+            fieldTriggers: selectedModeId != "shutter-only" ? useFieldTriggers : false,
+            vintageLens: selectedModeId != "shutter-only" ? useVintageLens : false,
+            wifiGallery: selectedModeId != "shutter-only" ? useWifiGallery : false,
+            appleLivePhoto: selectedModeId != "shutter-only" ? useAppleLivePhoto : false,
+            faceAfBurst: selectedModeId != "shutter-only" ? useFaceAfBurst : false,
+            melaninLab: selectedModeId != "shutter-only" ? useMelaninLab : false,
+            afPro: selectedModeId != "shutter-only" ? useAfPro : false,
             afSpot: selectedModeId != "shutter-only" ? useAfSpot : false,
             labFf60p2f: allow2f && !hasStandaloneLab ? useLabFf60p2f : false,
             labAllfps: isMenus ? useLabAllfps : false,
             lab6k30pScope: (isMenus && !effectivePal) ? useLab6k30pScope : false,
             labSq240p: isMenus ? useLabSq240p : false,
+            lab58k50p: isMenus ? useLab58k50p : false,
             labOg30p4k: (isMenus && !effectivePal) ? useLabOg30p4k : false,
             labScope30p12b: (isMenus && !effectivePal) ? useLabScope30p12b : false,
             labOg1080Hfr: isMenus ? useLabOg1080Hfr : false,
@@ -676,6 +735,15 @@ struct CompanionRootView: View {
                     client.useImolaMaster = false
                     client.useTuneGrain = false
                     client.useBtMic = false
+                    client.useBtA2dp = false
+                    client.useBtEarbudMic = false
+                    client.useFieldTriggers = false
+                    client.useVintageLens = false
+                    client.useWifiGallery = false
+                    client.useAppleLivePhoto = false
+                    client.useFaceAfBurst = false
+                    client.useMelaninLab = false
+                    client.useAfPro = false
                     client.useAfSpot = false
                     client.useUnlockLang = false
                     client.useForceEnglish = false
@@ -686,6 +754,8 @@ struct CompanionRootView: View {
                 if client.selectedModeId != "menus-only" {
                     client.useLabAllfps = false
                     client.useLab6k30pScope = false
+                    client.useLabSq240p = false
+                    client.useLab58k50p = false
                     client.useLabOg30p4k = false
                     client.useLabScope30p12b = false
                     client.useLabOg1080Hfr = false
@@ -818,14 +888,7 @@ struct CompanionRootView: View {
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabFf60p2f) { on in
-                            if on {
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080Hfr = false
-                                client.useLabOg1080120p = false
-                                client.useLabGate3Pal50 = false
-                                client.useLabScope120p = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .ff60p2f) }
                         }
                 }
 
@@ -844,6 +907,42 @@ struct CompanionRootView: View {
                     }
 
                 Toggle("--bt-mic (Camera-Side BT Wireless Mic, Slot #24; Wake-Heal safe)", isOn: $client.useBtMic)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--bt-a2dp (Wireless Bluetooth A2DP Headphone Monitor, 48 kHz SBC; Wake-Heal safe)", isOn: $client.useBtA2dp)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--bt-earbud-mic (Direct BT Earbuds Mic, HFP/mSBC 16->48 kHz; Wake-Heal safe)", isOn: $client.useBtEarbudMic)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--field-triggers (Optical Motion & Acoustic Clap/Snap Field Triggers)", isOn: $client.useFieldTriggers)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--vintage-lens (Vintage Manual Lens Profiles: SD LENSES.CFG + IBIS + Focus Assist)", isOn: $client.useVintageLens)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--wifi-gallery (In-Camera Wi-Fi Instant Photo Gallery & Web Server, Read-Only SD)", isOn: $client.useWifiGallery)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--apple-live-photo (Native Apple Live Photos: 3 s MJPEG .MOV + UUID JPEG)", isOn: $client.useAppleLivePhoto)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--face-af-burst (Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge)", isOn: $client.useFaceAfBurst)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--melanin-lab (Real-Tone Melanin Cinema Lab: MST 1–10 False Color + 4 Spectral MLUTs)", isOn: $client.useMelaninLab)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--af-pro (AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry)", isOn: $client.useAfPro)
                     .font(.caption)
                     .tint(CinemaTheme.accent)
 
@@ -872,127 +971,65 @@ struct CompanionRootView: View {
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabAllfps) { on in
-                            if on {
-                                client.useLabFf60p2f = false
-                                client.useLabSq240p = false
-                                client.useLab6k30pScope = false
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080Hfr = false
-                                client.useLabOg1080120p = false
-                                client.useLabGate3Pal50 = false
-                                client.useLabScope120p = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .allfps) }
                         }
                     Toggle("--lab-sq240p (True 239.76p 10x / 200p 8x V-ROI S&Q + Lab WH; Proxy=Off)", isOn: $client.useLabSq240p)
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabSq240p) { on in
-                            if on {
-                                client.useLabFf60p2f = false
-                                client.useLabAllfps = false
-                                client.useLab6k30pScope = false
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080Hfr = false
-                                client.useLabOg1080120p = false
-                                client.useLabGate3Pal50 = false
-                                client.useLabScope120p = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .sq240p) }
+                        }
+                    Toggle("--lab-58k-50p (5760x2400 12-bit PAL 50p + FF 3.5K 1080p 50/59.94p + Lab WH)", isOn: $client.useLab58k50p)
+                        .font(.caption)
+                        .tint(CinemaTheme.accent)
+                        .onChange(of: client.useLab58k50p) { on in
+                            if on { client.clearOtherLabModes(keeping: .og58k50p) }
                         }
                     if !client.effectivePal {
                         Toggle("--lab-6k30p-scope (12-bit 6K 5760x2400 2.40:1 @ 29.97p + Lab WH; Proxy=Off)", isOn: $client.useLab6k30pScope)
                             .font(.caption)
                             .tint(CinemaTheme.accent)
                             .onChange(of: client.useLab6k30pScope) { on in
-                                if on {
-                                    client.useLabFf60p2f = false
-                                    client.useLabAllfps = false
-                                    client.useLabSq240p = false
-                                    client.useLabOg30p4k = false
-                                    client.useLabScope30p12b = false
-                                    client.useLabOg1080Hfr = false
-                                    client.useLabOg1080120p = false
-                                    client.useLabGate3Pal50 = false
-                                    client.useLabScope120p = false
-                                }
+                                if on { client.clearOtherLabModes(keeping: .scope6k30p) }
                             }
                         Toggle("--lab-og30p-4k (FF 4K 3:2 Open Gate @ 29.97p, +20.96 ms, 0 V-ROI)", isOn: $client.useLabOg30p4k)
                             .font(.caption)
                             .tint(CinemaTheme.accent)
                             .onChange(of: client.useLabOg30p4k) { on in
-                                if on {
-                                    client.useLabFf60p2f = false
-                                    client.useLabScope30p12b = false
-                                    client.useLabOg1080Hfr = false
-                                    client.useLabGate3Pal50 = false
-                                    client.useLabScope120p = false
-                                }
+                                if on { client.clearOtherLabModes(keeping: .og30p4k) }
                             }
                         Toggle("--lab-scope30p-12b (12-bit 4K 2.40:1 @ 29.97p, +12.23 ms; Proxy=Off)", isOn: $client.useLabScope30p12b)
                             .font(.caption)
                             .tint(CinemaTheme.accent)
                             .onChange(of: client.useLabScope30p12b) { on in
-                                if on {
-                                    client.useLabFf60p2f = false
-                                    client.useLabOg30p4k = false
-                                    client.useLabOg1080Hfr = false
-                                    client.useLabGate3Pal50 = false
-                                    client.useLabScope120p = false
-                                }
+                                if on { client.clearOtherLabModes(keeping: .scope30p12b) }
                             }
                     }
                     Toggle("--lab-og1080-hfr (1080p 3:2 OG 50/60/100p; Proxy=Off)", isOn: $client.useLabOg1080Hfr)
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabOg1080Hfr) { on in
-                            if on {
-                                client.useLabFf60p2f = false
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080120p = false
-                                client.useLabGate3Pal50 = false
-                                client.useLabScope120p = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .og1080Hfr) }
                         }
                     Toggle("--lab-og1080-120p (Winner A4 91.4%-FF 1080p 3:2 @ 119.88p/100p; Proxy=Off)", isOn: $client.useLabOg1080120p)
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabOg1080120p) { on in
-                            if on {
-                                client.useLabFf60p2f = false
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080Hfr = false
-                                client.useLabGate3Pal50 = false
-                                client.useLabScope120p = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .og1080120p) }
                         }
                     if client.effectivePal {
                         Toggle("--lab-gate3-pal50 (PAL 50p 12-bit 2.40:1; Proxy=Off)", isOn: $client.useLabGate3Pal50)
                             .font(.caption)
                             .tint(CinemaTheme.accent)
                             .onChange(of: client.useLabGate3Pal50) { on in
-                                if on {
-                                    client.useLabFf60p2f = false
-                                    client.useLabOg30p4k = false
-                                    client.useLabScope30p12b = false
-                                    client.useLabOg1080Hfr = false
-                                    client.useLabScope120p = false
-                                }
+                                if on { client.clearOtherLabModes(keeping: .gate3Pal50) }
                             }
                     }
                     Toggle("--lab-scope120p (FF 2.40:1 @ 120p/100p; Proxy=Off)", isOn: $client.useLabScope120p)
                         .font(.caption)
                         .tint(CinemaTheme.accent)
                         .onChange(of: client.useLabScope120p) { on in
-                            if on {
-                                client.useLabFf60p2f = false
-                                client.useLabOg30p4k = false
-                                client.useLabScope30p12b = false
-                                client.useLabOg1080Hfr = false
-                                client.useLabGate3Pal50 = false
-                            }
+                            if on { client.clearOtherLabModes(keeping: .scope120p) }
                         }
                 }
             }
@@ -1065,7 +1102,7 @@ struct CompanionRootView: View {
                 !$0.openGateOnly ||
                     client.selectedMode.openGate ||
                     (client.hasStandaloneLab && ($0.key == "play2560" || $0.key == "play_cinema")) ||
-                    (client.useLab6k30pScope && $0.key == "play57proxy")
+                    ((client.useLab6k30pScope || client.useLab58k50p) && $0.key == "play57proxy")
             }) { mod in
                 let binding = Binding<Bool>(
                     get: { !client.disabledModules.contains(mod.key) },

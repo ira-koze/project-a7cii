@@ -464,10 +464,24 @@ int main(int argc, char **argv) {
     g_cp_ram = (u8 *)malloc(CP_RAM_SIZE); CHECK(g_cp_ram != NULL);
     g_av_win = (u8 *)malloc(OG_AV_WIN_LEN); CHECK(g_av_win != NULL);
 
-    /* TEST 1: Cold boot Mode 1 recognition, labels, and Stills-only guard */
+    /* TEST 1: Cold boot Mode 1 recognition, labels, and Wave 35 Movie-only visibility (hidden in Stills!) */
     setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    /* Wave 35: In Stills mode (sm == 2), Open Gate toggle is HIDDEN via native Sony leaf+0x28=0/+0x29=1
+     * (0x01b7662c & 0x01b6f650) + rows+0x1c=0/+0x1d=1 + Movie-only Fn/CK, and og_avail()==1 (unavailable);
+     * og_cond() returns 1 matching 67/115 stock Sony Movie-only leaves + 0x01b753d0 boot metadata cache! */
+    g_sysmode = 2u;
     CHECK(og_cond() == 1u && g_label_calls == 1u);
-    CHECK(og_avail() == 0u && g_label_calls == 1u); /* Stills (2) -> enabled, labels idempotent! */
+    CHECK(og_avail() == 1u && g_label_calls == 1u);
+    /* In Movie idle mode (sm == 3, rec == 0, Normal Movie), Open Gate is 100% VISIBLE & ENABLED! */
+    g_sysmode = 3u; g_rec_status = 0u; g_shoot_mode = 12u;
+    CHECK(og_cond() == 1u && og_avail() == 0u);
+    g_rec_status = 2u;
+    CHECK(og_cond() == 1u && og_avail() == 1u); /* Greyed during active Movie REC */
+    g_rec_status = 0u;
+    g_sysmode = 0u;
+    CHECK(og_cond() == 1u && og_avail() == 1u); /* Offline QEMU harness sees visible labels */
+    g_sysmode = 2u;
+
     CHECK(og_get() == 1u); /* Cold-boot 0x00000000 -> Mode 1 (4K 3:2) */
     CHECK(g_dmm_alloc_calls == 0u && g_dma_read_calls == 0u && g_dma_write_calls == 0u); /* Wave 9: 0 DMM / 0 DMA! */
     CHECK(g_host_data.last == 1u && g_host_data.lm_raw == 0u && g_host_data.busy == 0u);
@@ -487,8 +501,9 @@ int main(int argc, char **argv) {
         CHECK(g_host_data.last_sm == sm && g_host_data.last_alias == OG_ALIASES[2] && g_host_data.last_target == 2u);
         CHECK(g_host_data.busy == 0u && g_dma_write_calls == w0 && g_dmm_alloc_calls == da0);
     }
-    g_sysmode = 2u;
+    g_sysmode = 3u;
     CHECK(og_avail() == 0u);
+    g_sysmode = 2u;
 
     /* TEST 2: Exhaustive 6x6 = 36 mode transitions (including self-transitions & row 1538 Mode 5 4K 2.4:1!) */
     u32 cur = 1u;

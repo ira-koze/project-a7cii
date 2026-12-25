@@ -78,7 +78,16 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     return g_uxmb_enabled ? &g_ux_bus : NULL;
 }
 static u32 g_sysmode      = 2u; /* Stills */
-static u32 g_rec_stat     = 0u;
+static u32 g_rec_stat     = 0u; /* Standby */
+static u32 g_exp_mode     = 3u; /* Manual (0=P, 1=A, 2=S, 3=M) */
+static u32 g_shut_type    = 1u; /* Electronic Shutter (0=Mech, 1=Elec, 2=Auto) */
+static u32 g_silent_mode  = 1u; /* Silent Off (0=On, 1=Off) */
+static u32 g_file_fmt     = 0u; /* RAW (0=RAW, 1=RAW+JPG, 2=RAW+HEIF, 3=JPG, 4=HEIF) */
+static u32 g_drive_mode   = 0u; /* Single Shooting */
+static u32 g_flash_mode   = 0u; /* Flash Off */
+static u32 g_ps_int4      = 0u; /* 4-Shot interval 0..8 */
+static u32 g_ps_int16     = 0u; /* 16-Shot interval 0..8 */
+static u32 g_ps_f76       = 0u; /* SID 0xf76 0..1 */
 static int g_cave_active  = 1;  /* 0x02e90554 -> 0x01655bc0 RX cave active */
 static u32 g_native_avail = 0u;
 static u32 g_native_sets  = 0u;
@@ -137,6 +146,20 @@ static void init_mock_structures(void) {
 
 u32  host_read_sysmode(void)       { return g_sysmode; }
 u32  host_read_rec_status(void)    { return g_rec_stat; }
+u32  host_read_exp_mode(void)      { return g_exp_mode; }
+u32  host_read_shut_type(void)     { return g_shut_type; }
+u32  host_read_silent_mode(void)   { return g_silent_mode; }
+u32  host_read_file_fmt(void)      { return g_file_fmt; }
+u32  host_read_drive_mode(void)    { return g_drive_mode; }
+u32  host_read_flash_mode(void)    { return g_flash_mode; }
+u32  host_sanitize_trinity_regs(void) {
+    u32 c = 0u;
+    if (g_ps_int4  > 8u) { g_ps_int4  = 0u; c++; }
+    if (g_ps_int16 > 8u) { g_ps_int16 = 0u; c++; }
+    if (g_ps_f76   > 1u) { g_ps_f76   = 0u; c++; }
+    g_ps_host_data.sanitized_cnt += c;
+    return c;
+}
 int  host_verify_enqueue_cave_active(void) { return g_cave_active; }
 u64  host_get_map_addr(u32 idx)    { return (u64)(uintptr_t)&g_maps[idx]; }
 u64  host_get_tree_addr(u32 idx)   { return (u64)(uintptr_t)&g_trees[idx]; }
@@ -215,13 +238,19 @@ int main(void) {
     g_cave_active = 1;
     assert(ps_cond() == 1u && g_ps_host_data.neuter_ok == 1u && g_ps_host_data.neuter_err == PS_ERR_OK);
 
-    /* 2. Availability: enabled in Stills (sm=2, rec=0), greyed out in Movie (sm=3), Playback (sm=4), or REC! */
+    /* 2. Availability (Wave 35 Un-Grey Fix): enabled (0) in Stills (sm=2, rec=0) EVEN WHEN Sony's
+     *    stock ILCE-7CM2 inhibit byte returns 1, while strictly greyed out in Movie (sm=3), Playback (sm=4), or REC! */
     g_sysmode = 2u; g_rec_stat = 0u; g_native_avail = 0u;
     assert(ps_avail() == 0u);
-    g_native_avail = 1u;
-    assert(ps_avail() == 1u && g_ps_host_data.orig_avail_leaf == 1u);
+    g_native_avail = 1u; /* Simulate real-silicon Sony ILCE-7CM2 false inhibit lockout */
+    assert(ps_avail() == 0u && g_ps_host_data.orig_avail_leaf == 1u);
     g_native_avail = 0u;
-    g_sysmode = 3u; assert(ps_avail() == 1u);
+    g_sysmode = 3u;
+    assert(ps_avail() == 1u);
+    /* Movie mode commit refuses cleanly and hints USE STILLS MODE */
+    u32 comms_mv = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == comms_mv);
+    assert(strstr(g_last_toast, "USE STILLS MODE") != NULL);
     g_sysmode = 4u; assert(ps_avail() == 1u);
     g_sysmode = 2u; g_rec_stat = 1u; assert(ps_avail() == 1u);
     g_rec_stat = 0u;
@@ -310,7 +339,75 @@ int main(void) {
     assert(direct_bus.magic == UXMB_MAGIC && direct_bus.write_seq == 1u);
     assert(strcmp(direct_bus.slots[0].text, "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 0);
 
-    printf("ALL PIXEL_SHIFT v1 UNIT TESTS PASSED (ok=%u, map=%u, tree=%u, legacy_toasts=%u, uxmb_seq=%u)!\n",
-           g_ps_host_data.ok_cnt, g_ps_host_data.map_zeroed, g_ps_host_data.tree_zeroed, g_toast_cnt, g_ux_bus.write_seq);
+    /* 8. Wave 38 Real-Silicon Semi-Crash Prerequisite Guards (CP CaptureManager.cpp:2082 & appFw 0x3538160!) */
+    g_uxmb_enabled = 0;
+    g_sysmode = 2u; g_rec_stat = 0u; g_exp_mode = 3u; g_shut_type = 1u; g_silent_mode = 1u;
+    g_file_fmt = 0u; g_drive_mode = 0u; g_flash_mode = 0u; g_ps_int4 = 0u; g_ps_int16 = 0u; g_ps_f76 = 0u;
+
+    /* 8a. Mechanical shutter + Silent Mode OFF -> BLOCKED with actionable E-SHUTTER / SILENT toast! */
+    g_shut_type = 0u; g_silent_mode = 1u;
+    u32 c0 = g_native_comms, s0 = g_native_sets;
+    ps_set(1u);
+    assert(g_native_sets == s0 && (g_ps_host_data.prereq_mask & PS_PREQ_ESHUTTER));
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0);
+    assert(strstr(g_last_toast, "SET E-SHUTTER / SILENT") != NULL);
+    /* Turning OFF (992 / 0) MUST STILL SUCCEED even with Mechanical shutter! */
+    ps_set(0u);
+    assert(g_native_sets == s0 + 1u);
+    assert(ps_commit(PS_ALIAS_OFF) == 1u && g_native_comms == c0 + 1u);
+    /* Silent Mode ON (0) satisfies E-Shutter requirement even when Shutter Type == Mech (0) or Auto (2)! */
+    g_silent_mode = 0u;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 2u && g_ps_host_data.cur_val == 1u);
+    g_shut_type = 1u; g_silent_mode = 1u;
+
+    /* 8b. JPEG-only (3) / HEIF-only (4) -> BLOCKED with SET RAW / RAW+JPG toast; RAW+HEIF (2) ALLOWED! */
+    g_file_fmt = 3u; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_16SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_RAW));
+    assert(strstr(g_last_toast, "SET RAW / RAW+JPG") != NULL);
+    g_file_fmt = 2u; /* RAW+HEIF */
+    assert(ps_commit(PS_ALIAS_16SHOT) == 1u && g_native_comms == c0 + 1u && g_ps_host_data.cur_val == 2u);
+    g_file_fmt = 0u;
+
+    /* 8c. Continuous / Bracket Drive Mode (1..12) -> BLOCKED with SET SINGLE DRIVE toast! */
+    g_drive_mode = 1u; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_SINGLE_DRIVE));
+    assert(strstr(g_last_toast, "SET SINGLE DRIVE") != NULL);
+    g_drive_mode = 0u;
+
+    /* 8d. Auto / SCN / Movie ExposureMode (>= 4) -> BLOCKED with SET P/A/S/M MODE toast! */
+    g_exp_mode = 4u; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_PASM));
+    assert(strstr(g_last_toast, "SET P/A/S/M MODE") != NULL);
+    g_exp_mode = 0u; /* Program Auto allowed */
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 1u);
+
+    /* 8e. Flash On (!= 0) -> BLOCKED with TURN FLASH OFF toast! */
+    g_flash_mode = 2u; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_FLASH_OFF));
+    assert(strstr(g_last_toast, "TURN FLASH OFF") != NULL);
+    g_flash_mode = 0u;
+
+    /* 8f. Prologue mismatch fail-closed (PS_READ_FAIL -> PS_PREQ_PROLOGUE_FAIL)! */
+    g_exp_mode = PS_READ_FAIL; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_PROLOGUE_FAIL));
+    assert(strstr(g_last_toast, "FW GUARD BLOCKED") != NULL);
+    g_exp_mode = 3u;
+
+    /* 8g. Invalid alias (!= 992/993/994) & invalid val (> 2) -> REFUSED (prevents 0x1b6eb2c == -1 assert abort!) */
+    c0 = g_native_comms; s0 = g_native_sets;
+    ps_set(3u);
+    assert(g_native_sets == s0);
+    assert(ps_commit(999u) == 0u && g_native_comms == c0);
+
+    /* 8h. Out-of-range SID 0x8a8 (>8), 0x8a9 (>8), 0xf76 (>1) -> SANITIZED to 0 before native commit! */
+    g_ps_int4 = 0xFFu; g_ps_int16 = 99u; g_ps_f76 = 7u;
+    u32 san0 = g_ps_host_data.sanitized_cnt;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u);
+    assert(g_ps_int4 == 0u && g_ps_int16 == 0u && g_ps_f76 == 0u);
+    assert(g_ps_host_data.sanitized_cnt == san0 + 3u);
+
+    printf("ALL PIXEL_SHIFT v1 UNIT TESTS PASSED (ok=%u, map=%u, tree=%u, legacy_toasts=%u, uxmb_seq=%u, san=%u)!\n",
+           g_ps_host_data.ok_cnt, g_ps_host_data.map_zeroed, g_ps_host_data.tree_zeroed,
+           g_toast_cnt, g_ux_bus.write_seq, g_ps_host_data.sanitized_cnt);
     return 0;
 }

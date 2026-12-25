@@ -1,4 +1,4 @@
-/* Project a7C II — Progressive-Disclosure Interactive Runtime (v32.2)
+/* Project a7C II — Interactive Site Runtime (v38.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -88,7 +88,7 @@
 
   /* Fine-pointer top-edge architectural specular sheen (isolated to active card) */
   if (isFinePointer && !prefersReduced) {
-    const sheenSel = ".cap-card, .gallery-card, .compare-card, .install-strip__step, .hub-preset-pill, .safety-strip";
+    const sheenSel = ".onboard-card, .cap-card, .gallery-card, .compare-card, .install-strip__step, .hub-preset-pill, .safety-strip";
     let sheenRaf = 0;
     let sheenCard = null;
     let sheenClientX = 0;
@@ -115,7 +115,7 @@
   }
 
   /* ------------------------------------------------------------------
-   * 1. Global Filmmaker | Engineer View Switcher (Progressive Disclosure)
+   * 1. Global Filmmaker | Engineer View Switcher
    * ------------------------------------------------------------------ */
   const viewSwitchGroup = document.getElementById("view-switch-group");
   const viewGlide = attachGlidingIndicator(
@@ -128,7 +128,7 @@
   );
   const viewBtns = Array.prototype.slice.call(document.querySelectorAll("[data-view-mode]"));
   const switchBackBtn = document.getElementById("switch-back-filmmaker");
-  const allDrawers = Array.prototype.slice.call(document.querySelectorAll("details.hood, details.deep-dive"));
+  const allDrawers = Array.prototype.slice.call(document.querySelectorAll("details.hood:not(.faq-item):not(.howto-item), details.deep-dive"));
 
   function applyViewMode(mode, shouldToggleDrawers) {
     const next = mode === "engineer" ? "engineer" : "filmmaker";
@@ -347,6 +347,75 @@
       if (heroTag) heroTag.textContent = item.tag;
     });
   });
+
+
+  /* ------------------------------------------------------------------
+   * 4A. Interactive 3-Path Onboarding Chooser
+   * ------------------------------------------------------------------ */
+  const ONBOARD_PATHS = {
+    flagship: {
+      title: "Full Cinema Lab Flagship — Everything Ready, Nothing Forced On",
+      body: "Loads Movie-only 6-Mode Open Gate, Uncropped 4K 50p/60p, Smart Proxy Auto-Gate, 42 Cinema Lab tools across 3 clean groups (plus 60 fps zero-division NEON Pro-Mist Glow & Halation, fail-closed Pixel Shift Prerequisite Guard, true 2-stage Clean Swipe, Custom Crop + Leica M11 Automatic Upright XMP, and In-Camera RAW HDR & 4-Shot Pixel Shift Merge), and 911 ms Wake-Heal in one USB-C session — with optional Waves 35–38 modules for Real-Tone Melanin Cinema Lab, AF Pro & Melanin-Safe Face-AE, 1993 DOOM E1M1, AirPods/WF-1000XM5 BT mic, A2DP headphones, Apple Live Photo, Wi-Fi gallery, Field Triggers, Vintage Lens Bank & Face-AF Hold.",
+      steps: "In Studio Hub: Quick Install → Cinema Flagship (Default) → Click Apply (~55 s · 0 NAND writes)",
+      hubTab: "quick",
+      hubPreset: "flagship"
+    },
+    film_stills: {
+      title: "Fuji-Style Film & Stills — Tactile SOOC Stills, Stock 16:9 Video",
+      body: "Loads 12 Photo==Movie Film Rolls, Beat-Fuji Optical Black/White Mist (HDF) & Color Chrome, Custom Crop (65:24 XPAN, 2.35:1, 4:5, 9:16, 5:4, 7:6) + Leica M11 Automatic Upright RAW XMP sidecars, 33 MP Double Exposure, 35mm grain, Live E-Shutter Capture Sounds, Pre-Capture, and In-Camera RAW NR/HDR/Pixel Shift Merge — paired with Studio Hub's Clean Photos/Videos SD Organizer and 12-preset SOOC Recipe Studio (8 classic + 4 Real-Tone Melanin).",
+      steps: "In Studio Hub: Quick Install → Film & Stills (Quick Mode) → Click Apply (~22 s · 0 NAND writes)",
+      hubTab: "quick",
+      hubPreset: "film_stills"
+    },
+    custom_pick: {
+      title: "Custom Pick — Toggle Only the Exact Features You Want (Zero Terminal)",
+      body: "Want just Uncropped Full-Frame 4K 50p/60p + automatic Proxy safety + Wake-Heal, or just Scopes + Shutter Angle? Open Studio Hub's Custom Modules view and toggle only what you care about in 2 clicks — every other camera menu stays untouched.",
+      steps: "In Studio Hub: Custom Modules tab → Keep only your desired toggles checked → Click Apply (0 NAND writes)",
+      hubTab: "modules",
+      hubPreset: null
+    }
+  };
+
+  const onboardBtns = Array.prototype.slice.call(document.querySelectorAll("[data-onboard-path]"));
+  const onboardDetailTitle = document.getElementById("onboard-detail-title");
+  const onboardDetailBody = document.getElementById("onboard-detail-body");
+  const onboardDetailSteps = document.getElementById("onboard-detail-steps");
+  const onboardPreviewBtn = document.getElementById("onboard-preview-btn");
+  let activeOnboardPath = "flagship";
+
+  function selectOnboardPath(key) {
+    const spec = ONBOARD_PATHS[key] || ONBOARD_PATHS.flagship;
+    activeOnboardPath = ONBOARD_PATHS[key] ? key : "flagship";
+    onboardBtns.forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-onboard-path") === activeOnboardPath ? "true" : "false");
+    });
+    if (onboardDetailTitle) onboardDetailTitle.textContent = spec.title;
+    if (onboardDetailBody) onboardDetailBody.textContent = spec.body;
+    if (onboardDetailSteps) onboardDetailSteps.textContent = spec.steps;
+  }
+
+  onboardBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      selectOnboardPath(btn.getAttribute("data-onboard-path"));
+    });
+  });
+
+  if (onboardPreviewBtn) {
+    onboardPreviewBtn.addEventListener("click", function () {
+      const spec = ONBOARD_PATHS[activeOnboardPath] || ONBOARD_PATHS.flagship;
+      if (typeof selectHubPrevTab === "function") {
+        selectHubPrevTab(spec.hubTab, false);
+      }
+      if (spec.hubPreset) {
+        const targetPresetBtn = document.querySelector('[data-hub-prev-preset="' + spec.hubPreset + '"]');
+        if (targetPresetBtn) targetPresetBtn.click();
+      }
+      const hubSec = document.getElementById("studio-hub");
+      if (hubSec && typeof hubSec.scrollIntoView === "function") {
+        hubSec.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+      }
+    });
+  }
 
   /* ------------------------------------------------------------------
    * 4B. At a Glance — Accessible Category Tabs (Gliding Underline + Keys)
@@ -1007,12 +1076,12 @@
   // Preview View 1: Quick Install interactive presets, Setup strip, Wake-Heal, Auto-Restore & Language Unlock
   const HUB_PREV_PRESETS = {
     flagship: {
-      steps: 60,
-      eta: "~55 s",
+      steps: 67,
+      eta: "~58 s",
       wakeDefault: true,
       wakeAllowed: true,
       wakeOnDesc: "Survives sleep and power switches in volatile RAM.",
-      label: "NTSC 24p/60p · 60 steps · ~55 s"
+      label: "NTSC 24p/60p · 67 steps · ~58 s"
     },
     film_stills: {
       steps: 26,
@@ -1053,7 +1122,7 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Verified · 295 modules";
+        if (hubSetupPill) hubSetupPill.textContent = "Verified · 361 pinned modules";
         return;
       }
       hubSetupSimBtn.disabled = true;
@@ -1062,7 +1131,7 @@
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Verified · 295 modules";
+          if (hubSetupPill) hubSetupPill.textContent = "Verified · 361 pinned modules";
           hubSetupTimer = null;
         }, 480);
       }, 380);
@@ -1207,7 +1276,7 @@
   const hubPrevStepCount = document.getElementById("hub-prev-step-count");
 
   function updateHubPrevSteps() {
-    let steps = 52;
+    let steps = 59;
     hubModInputs.forEach(function (inp) {
       if (inp.checked) steps += Number(inp.getAttribute("data-hub-mod-step")) || 1;
     });
@@ -2022,7 +2091,14 @@
     cdng:
       "PASS  /DCIM/104CDNG/C0016/ (24 frames) · DNG 1.4.0.0 · 14-bit Linear RGGB · Sorted IFD\nPASS  TimeCodes incrementing 01:26:41:02 -> 01:26:42:01 · FrameRate 24000/1001 · Reel A001_C0016",
     vfx:
-      "# Blender 4.x / Nuke .chan VFX Rig · IMX710 35.9x23.9mm 3:2 Open Gate · PAR 1.50x\n# Frame  tx  ty  tz  rx(pitch)  ry(yaw)  rz(roll)  vfov_deg\n1  0.0000  0.0000  0.0000  -1.4000  0.0000  0.3000  37.7568"
+      "# Blender 4.x / Nuke .chan VFX Rig · IMX710 35.9x23.9mm 3:2 Open Gate · PAR 1.50x\n# Frame  tx  ty  tz  rx(pitch)  ry(yaw)  rz(roll)  vfov_deg\n1  0.0000  0.0000  0.0000  -1.4000  0.0000  0.3000  37.7568",
+    organizer:
+      "READ-ONLY SOURCE SD VERIFIED · 0 bytes written to SD card (AVINDEX / MEDIAPRO.XML intact)\n" +
+      "  DCIM/100MSDCF/*.JPG      -> Photos/JPEG/        (SHA-256 verified)\n" +
+      "  DCIM/100MSDCF/*.ARW      -> Photos/RAW/         (SHA-256 verified)\n" +
+      "  DCIM/105UHDR/*.JPG       -> Photos/UltraHDR/    (ISO 21496-1 Gain Map)\n" +
+      "  PRIVATE/M4ROOT/CLIP/*    -> Videos/             (.MP4 + M01.XML paired)\n" +
+      "  PRIVATE/M4ROOT/SUB/*     -> Videos/Proxies/     (kept clutter-free)"
   };
 
   const hubPbBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hub-pb-fmt]"));
@@ -2172,6 +2248,18 @@
       label: "Gate 3 PAL 50p",
       regionLock: "pal",
       note: "Auto-configured --mode menus-only --pal · 12-bit unbinned PAL 50p 2.40:1 · Set Proxy Recording = Off · Universal Lab Wake-Heal supported."
+    },
+    raw_video: {
+      flag: "--lab-raw-video",
+      label: "24p Internal RAW (.MLV)",
+      regionLock: null,
+      note: "Opt-In Path A (--lab-raw-video) · Safe 1-frame Silicon Probe + 2.3K 3:2 Open Gate / 2.3K 16:9 / 3.5K NEON LJ92 lossless .MLV v2.0 strictly to removable SD (0 NAND) → convert to CinemaDNG 1.4 with tools/mlv_to_cinemadng.py."
+    },
+    og58k_50p: {
+      flag: "--lab-58k-50p",
+      label: "Wave 35 · 5760×2400 12-Bit PAL 50p / FF 3.5K HD",
+      regionLock: "pal",
+      note: "Auto-configured --mode menus-only --pal --lab-58k-50p · Exact IMX710 5760×2400 12-bit unbinned PAL 50p (T_ro = 18.942 ms < 20.0 ms, +1.058 ms / +156L, 0E/0W Oracle) + Full-Frame 3.5K oversampled 1080p 50/59.94p (10-bit 4:2:2) · Universal Lab Wake-Heal supported (0 NAND)."
     }
   };
 
@@ -2203,6 +2291,16 @@
   const optW25 = document.getElementById("opt-w25");
   const optTuneGrain = document.getElementById("opt-tune-grain");
   const optBtMic = document.getElementById("opt-bt-mic");
+  const optBtA2dp = document.getElementById("opt-bt-a2dp");
+  const optBtEarbudMic = document.getElementById("opt-bt-earbud-mic");
+  const optFieldTriggers = document.getElementById("opt-field-triggers");
+  const optVintageLens = document.getElementById("opt-vintage-lens");
+  const optWifiGallery = document.getElementById("opt-wifi-gallery");
+  const optAppleLivePhoto = document.getElementById("opt-apple-live-photo");
+  const optFaceAfBurst = document.getElementById("opt-face-af-burst");
+  const optMelaninLab = document.getElementById("opt-melanin-lab");
+  const optAfPro = document.getElementById("opt-af-pro");
+  const optArcadeOptin = document.getElementById("opt-arcade-optin");
   const wakeHealNote = document.getElementById("wake-heal-note");
   const labModeNote = document.getElementById("lab-mode-note");
 
@@ -2239,7 +2337,17 @@
     optStills,
     optW25,
     optTuneGrain,
-    optBtMic
+    optBtMic,
+    optBtA2dp,
+    optBtEarbudMic,
+    optFieldTriggers,
+    optVintageLens,
+    optWifiGallery,
+    optAppleLivePhoto,
+    optFaceAfBurst,
+    optMelaninLab,
+    optAfPro,
+    optArcadeOptin
   ];
 
   function syncConfiguratorButtons() {
@@ -2269,24 +2377,27 @@
       [optWakeHeal, optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      if (optTuneGrain) optTuneGrain.checked = false;
-      if (optBtMic) optBtMic.checked = false;
+      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+        if (el) el.checked = false;
+      });
     } else if (preset === "multi") {
       if (optFf60p) optFf60p.checked = hubState.region === "pal";
       if (optWakeHeal) optWakeHeal.checked = hubState.region === "pal";
       [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      if (optTuneGrain) optTuneGrain.checked = false;
-      if (optBtMic) optBtMic.checked = false;
+      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+        if (el) el.checked = false;
+      });
     } else {
       if (optFf60p) optFf60p.checked = false;
       if (optWakeHeal) optWakeHeal.checked = false;
       [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      if (optTuneGrain) optTuneGrain.checked = false;
-      if (optBtMic) optBtMic.checked = false;
+      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+        if (el) el.checked = false;
+      });
     }
     syncConfiguratorButtons();
     renderHubConfig();
@@ -2412,13 +2523,23 @@
     if (optW25 && !optW25.checked) flags.push("--no-cinema-textures", "--no-astro-macro", "--no-film-fx-live", "--no-motion-lab");
     if (optTuneGrain && optTuneGrain.checked) flags.push("--imola-master");
     if (optBtMic && optBtMic.checked) flags.push("--bt-mic");
+    if (optBtA2dp && optBtA2dp.checked) flags.push("--bt-a2dp");
+    if (optBtEarbudMic && optBtEarbudMic.checked) flags.push("--bt-earbud-mic");
+    if (optFieldTriggers && optFieldTriggers.checked) flags.push("--field-triggers");
+    if (optVintageLens && optVintageLens.checked) flags.push("--vintage-lens");
+    if (optWifiGallery && optWifiGallery.checked) flags.push("--wifi-gallery");
+    if (optAppleLivePhoto && optAppleLivePhoto.checked) flags.push("--apple-live-photo");
+    if (optFaceAfBurst && optFaceAfBurst.checked) flags.push("--face-af-burst");
+    if (optMelaninLab && optMelaninLab.checked) flags.push("--melanin-lab");
+    if (optAfPro && optAfPro.checked) flags.push("--af-pro");
+    if (optArcadeOptin && optArcadeOptin.checked) flags.push("--arcade-optin");
     if (optForceEnglish && optForceEnglish.checked) flags.push("--force-english");
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v32.2 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v38.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v32.2 (zero external dependencies, 1-Click Setup, Film & Stills Mode & Still LUT Cloner)\n" +
+        "# Launch Project a7C II Studio Hub v38.0 (zero external dependencies, 1-Click Setup, Clean Media Organizer & 12-Preset SOOC Recipe Studio)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -2468,7 +2589,7 @@
       hubState.region = btn.getAttribute("data-region");
       if (hubState.region === "pal" && (hubState.labMode === "og30p_4k" || hubState.labMode === "scope30p_12b" || hubState.labMode === "og6k30p_scope")) {
         hubState.labMode = "gate3_pal50";
-      } else if (hubState.region === "ntsc" && hubState.labMode === "gate3_pal50") {
+      } else if (hubState.region === "ntsc" && (hubState.labMode === "gate3_pal50" || hubState.labMode === "og58k_50p")) {
         hubState.labMode = "og30p_4k";
       }
       syncConfiguratorButtons();
@@ -2592,11 +2713,11 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–32 anonymous RWX mmap Level 37 PIC modules. Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–38.0 anonymous RWX mmap Level 37 PIC modules (361 SHA-256 pinned .so modules, 42 GCC -Werror C suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab 2-Group Hub (Wave 32 · 33 Tools):</strong> Overflow-safe 2-group Cinema Lab (G01 Video 15 + G02 Tools 18 = 33 tools, &lt;= 18 limit) uniting Hardware Cinema Control (G01 #15), SD Session Snapshot (G01 #14), RAW NR v3 NEON (G02 #14), Continuity Ghost (G02 #15), Pro Audio + LTC (G02 #16), Cinema Vitals (G02 #17), and 4-Point Cine FIZ (G02 #18) plus Setup Tab 7 Vertical Display (7→8) with 0 live-menu leaks across all 1,425 leaves.",
+        "<strong>Cinema Lab 3-Group Hub + Waves 35–38 Opt-In Leaves (42 Core Tools + 10 Opt-In Leaves):</strong> Overflow-proof 3-group Cinema Lab (G01=16 / G02=18 / G03=8) plus dedicated Ver. 2.01 leaves for Real-Tone Melanin Cinema Lab (--melanin-lab), AF Pro &amp; Melanin-Safe Face-AE (--af-pro), BT A2DP Headphones, AirPods/WF-1000XM5 HFP/eSCO Mic (Approach B bsa_server hook), Field Auto-Triggers, Vintage Lens Bank, PIN-Gated 5 GHz Wi-Fi Gallery, Full-Frame Apple Live Photo, Face-Only Video AF Hold &amp; Burst Throttle, and 24p RAW Video — 0 live-menu leaks across all 1,425 leaves.",
         "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
-        "<strong>Proven Wake-Heal + Universal Lab Wake-Heal:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Wave 30 cp_wake_heal_lab_c2_v1 for --lab-allfps &amp; opt-in Lab modes), Smart V30+ SD Unlock, and fail-closed Zero-NVRAM Pixel Shift guard."
+        "<strong>Proven Wake-Heal + Wave 38 Reliability:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Universal Lab Wake-Heal), Smart V30+ SD Unlock, Wave 38 fail-closed Pixel Shift Prerequisite Guard (fixing CaptureManager.cpp:2082), primary 60 fps LC PRC Zero-Division NEON Live Film FX (20->0 udiv/sdiv), and Leica M11 Automatic Upright XMP."
       ]
     },
     cp: {
@@ -2632,7 +2753,7 @@
       bullets: [
         "<strong>Dual Base ISO Architecture:</strong> Factory BK4 confirms LCG↔HCG Mconv switch at +2.0 EV (ISO 800 / ISO 3200 in S-Log3) with 0 dB PGA &amp; digital gain at both bases.",
         "<strong>Gate 2G v2 8-Lane Readout:</strong> MODE_SEL=0x08 (3504×2328) clears 59.94p in T_ro = 12.41 ms (+4.27 ms blanking margin), proven zero-drop across 2,250 frames (C4208.MP4).",
-        "<strong>Honest Physical Floors &amp; Wave 27–32 Silicon Modes:</strong> True 239.76p 10× NTSC / 200p 8× PAL V-ROI S&amp;Q (--lab-sq240p, 0 overclock), Dual-Geometry 95.54%-FF NTSC / 100%-FF PAL 1080p 3:2 @ 120p/100p (--lab-og1080-120p), Unified All-FPS Open Gate (--lab-allfps), 6K 30p 12-bit CinemaScope (--lab-6k30p-scope), and 4K 3:2 @ 29.97p (+20.96 ms)."
+        "<strong>Honest Physical Floors &amp; Wave 27–37 Silicon Modes:</strong> 5760×2400 12-bit unbinned PAL 50p (T_ro = 18.942 ms &lt; 20.0 ms, +1.058 ms / +156L, 0E/0W Oracle) &amp; Full-Frame 3.5K oversampled 1080p 50/59.94p (--lab-58k-50p), True 239.76p 10× NTSC / 200p 8× PAL V-ROI S&amp;Q (--lab-sq240p, 0 overclock), Dual-Geometry 95.54%-FF NTSC / 100%-FF PAL 1080p 3:2 @ 120p/100p (--lab-og1080-120p), Unified All-FPS Open Gate (--lab-allfps), 6K 30p 12-bit CinemaScope (--lab-6k30p-scope), and 4K 3:2 @ 29.97p (+20.96 ms)."
       ]
     }
   };
@@ -2730,7 +2851,7 @@
         if (match) shown += 1;
       });
       if (waveCount) {
-        waveCount.textContent = shown + " of " + waveCards.length + " phases";
+        waveCount.textContent = shown + " of " + waveCards.length + " entries";
       }
       revealVisibleNow();
     });

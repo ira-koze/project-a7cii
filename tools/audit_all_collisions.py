@@ -345,6 +345,105 @@ PROFILES = {
         W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + ["bt_mic_c2_v1", "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1"] + W15_PB_TAIL,
     ),
+    "lab_raw_video": (
+        COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "raw_video_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"] + ["raw_video_c2_v1"],
+    ),
+    # Waves 35-37 Unified Frontier Profiles (BT A2DP, 5.8K 50p PAL + 3.5K HD, BT Earbud Mic, Field Triggers, Vintage Lens, Wi-Fi Gallery, Apple Live Photo, Face-AF & Burst)
+    "menus-only-lab-58k-50p-bt-a2dp": (
+        ["og58k_50p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og58k_50p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "bt_a2dp_mon_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-58k-50p-af-spot-bt-a2dp": (
+        ["og58k_50p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "af_spot_custom_reticle_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og58k_50p_cp_c2_v1", "af_spot_custom_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["af_spot_custom_c2_v1", "bt_a2dp_mon_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "multi-all-frontier-v37": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "pal-all-frontier-v37": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        [
+            "og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "menus-only-lab-58k-50p-all-frontier-v37": (
+        ["og58k_50p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og58k_50p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [
+            "cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "lab-raw-video-all-frontier-v37": (
+        ["avcam_bt_audio_c2_v1"] + COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "raw_video_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"] + [
+            "raw_video_c2_v1", "bt_a2dp_mon_c2_v1", "bt_earbud_mic_c2_v1",
+            "field_triggers_c2_v1", "vintage_lens_c2_v1", "wifi_gallery_c2_v1",
+            "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+        ],
+    ),
+    # Wave 38 Unified Frontier Profiles (+ melanin_tone_c2_v1 0x002A & af_pro_tune_c2_v1 0x00A1)
+    "multi-all-frontier-v38": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "pal-all-frontier-v38": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        [
+            "og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "menus-only-lab-58k-50p-all-frontier-v38": (
+        ["og58k_50p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og58k_50p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [
+            "cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "lab-raw-video-all-frontier-v38": (
+        ["avcam_bt_audio_c2_v1"] + COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "raw_video_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"] + [
+            "raw_video_c2_v1", "bt_a2dp_mon_c2_v1", "bt_earbud_mic_c2_v1",
+            "field_triggers_c2_v1", "vintage_lens_c2_v1", "wifi_gallery_c2_v1",
+            "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+        ],
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
@@ -380,6 +479,8 @@ RUNTIME_CP_DMA = {
     "lens_burst_unfilter_c2_v1": [
         (0x01211300, 64), (0x01B1AD00, 64), (0x01AC56C0, 64),
     ],
+    # Wave 34.0 Path A: Continuous 24p RAW Video 128 B Strongly-Ordered CP mailbox
+    "raw_video_c2_v1": [(0x00116900, 128)],
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.

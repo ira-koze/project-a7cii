@@ -433,6 +433,7 @@ def write_scalar_ref_tu(dst: Path):
         "#define lh_composite_under_hud_rgba4444               ref_lh_composite_under_hud_rgba4444\n"
         "#define lh_composite_under_hud_abgr8888_from_rgba4444 ref_lh_composite_under_hud_abgr8888_from_rgba4444\n"
         "#define lh_composite_row_rgba4444_n                   ref_lh_composite_row_rgba4444_n\n"
+        "#define lh_composite_row_abgr8888_from_rgba4444_n     ref_lh_composite_row_abgr8888_from_rgba4444_n\n"
         "#define lh_config_for_preset                          ref_lh_config_for_preset\n"
         "#define lh_init                                       ref_lh_init\n"
         "#define lh_extract_highlights                         ref_lh_extract_highlights\n"
@@ -501,7 +502,7 @@ def compile_and_test(td: Path, pool_h: Path):
     )
     cflags = [
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
-        "-Os", "-mcmodel=tiny", "-fno-tree-vectorize", "-fno-unroll-loops",
+        "-O2", "-g0", "-mcmodel=tiny", "-fno-unroll-loops",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
         "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
@@ -512,6 +513,22 @@ def compile_and_test(td: Path, pool_h: Path):
     elf = td / "ffx.elf"
     raw = td / "ffx.bin"
     run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "film_fx_live_block.c"), "-o", str(obj)])
+    # Zero R_AARCH64_ABS64 / R_AARCH64_ABS32 reloc audit on object file (prevents Section 1B unrelocated ptrs!)
+    ob = obj.read_bytes()
+    o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+    for i in range(o_shnum):
+        sh = o_shoff + i * o_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz = struct.unpack_from("<IIQQQQ", ob, sh)
+        if sh_type == 4:
+            snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+            for roff in range(sh_off, sh_off + sh_sz, 24):
+                r_off, r_info, _ = struct.unpack_from("<QQq", ob, roff)
+                rtype = r_info & 0xFFFFFFFF
+                assert rtype not in (257, 258, 1025, 1027), (
+                    f"FORBIDDEN absolute reloc type {rtype} in {snm} @ 0x{r_off:x}!"
+                )
     run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,ffx_avail", "-Wl,-u,ffx_cond", "-Wl,-u,ffx_get",
@@ -526,7 +543,11 @@ def compile_and_test(td: Path, pool_h: Path):
     shstr_off, = struct.unpack_from("<Q", eb, e_shoff + e_shstr * e_shent + 24)
     want = ("ffx_avail", "ffx_cond", "ffx_get", "ffx_set", "ffx_commit",
             "ffx_worker_main", "ffx_render_offbitmap",
-            "ffx_cp_read_ro", "ffx_prc_read_chunk_ro", "__rodata_start")
+            "ffx_cp_read_ro", "ffx_prc_read_chunk_ro", "__rodata_start",
+            "lh_composite_under_hud_rgba4444", "lh_composite_under_hud_abgr8888_from_rgba4444",
+            "lh_composite_row_rgba4444_n", "lh_composite_row_abgr8888_from_rgba4444_n",
+            "lh_extract_highlights", "lh_extract_highlights_flex", "lh_box_blur_sep_2pass",
+            "lh_render_surface_ex", "lh_blit_surface_under_hud", "lh_init")
     syms, sym_sizes = {}, {}
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
@@ -584,6 +605,21 @@ def compile_and_test(td: Path, pool_h: Path):
             neon_hits += 1
     assert n_ins == len(text_slice) // 4, f"Undecoded insns in PIC .text: {n_ins} vs {len(text_slice)//4}"
     assert neon_hits >= 6, f"Expected real ARM64 NEON integer SIMD insns in PIC block, saw {neon_hits}"
+
+    # Wave 38 60fps Zero-Div Audit: 0 udiv / 0 sdiv in ALL live_halation_neon hot render & composite functions!
+    lh_audit_fns = (
+        "lh_composite_under_hud_rgba4444", "lh_composite_under_hud_abgr8888_from_rgba4444",
+        "lh_composite_row_rgba4444_n", "lh_composite_row_abgr8888_from_rgba4444_n",
+        "lh_extract_highlights", "lh_extract_highlights_flex", "lh_box_blur_sep_2pass",
+        "lh_render_surface_ex", "lh_blit_surface_under_hud", "lh_init",
+    )
+    for fn_name in lh_audit_fns:
+        if fn_name in syms and sym_sizes.get(fn_name, 0) > 0:
+            a0 = syms[fn_name]
+            bad_div = [f"{i.mnemonic} {i.op_str} @ 0x{i.address:x}"
+                       for i in md.disasm(code_bytes[a0 : a0 + sym_sizes[fn_name]], a0)
+                       if i.mnemonic in ("udiv", "sdiv")]
+            assert not bad_div, f"FORBIDDEN division in {fn_name}: {bad_div}"
 
     for fn_name in ("ffx_cp_read_ro", "ffx_prc_read_chunk_ro"):
         assert fn_name in syms and sym_sizes.get(fn_name, 0) > 0, f"Missing noinline DMA helper {fn_name}"

@@ -83,7 +83,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("32.0", SuitePlan.APP_VERSION)
+        assertEquals("38.0", SuitePlan.APP_VERSION)
         assertEquals(44, ModuleToggle.entries.size)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
         assertEquals("--no-motion-lab", ModuleToggle.MOTION_LAB.cliFlag)
@@ -179,6 +179,7 @@ class SonyUsbAndSuitePlanTest {
 
         val labPlans = listOf(
             Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labSq240p = true), "--lab-sq240p", 53),
+            Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, lab58k50p = true), "--lab-58k-50p", 55),
             Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080120p = true), "--lab-og1080-120p", 53),
             Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, labOg1080Hfr = true), "--lab-og1080-hfr", 53),
             Triple(SuitePlan(mode = SuiteMode.MENUS_ONLY, family = TvFamily.PAL, labGate3Pal50 = true), "--lab-gate3-pal50", 53),
@@ -199,6 +200,31 @@ class SonyUsbAndSuitePlanTest {
         assertEquals(49, baseMenus.copy(imolaMaster = true).buildSteps().size)
         assertEquals(49, baseMenus.copy(tuneGrain = true).buildSteps().size)
         assertEquals(50, baseMenus.copy(btMic = true).buildSteps().size)
+        val a2dpPlan = baseMenus.copy(btA2dp = true)
+        assertTrue(a2dpPlan.validate().isEmpty())
+        assertEquals(50, a2dpPlan.buildSteps().size)
+        assertEquals(1, a2dpPlan.buildSteps().count { it.design == "avcam_bt_audio_c2_v1" })
+        assertTrue(a2dpPlan.buildSteps().any { it.design == "bt_a2dp_mon_c2_v1" })
+        assertTrue(a2dpPlan.toCliArgs().contains("--bt-a2dp"))
+
+        // Wave 36-38 frontier opt-ins + shared avcam_bt_audio_c2_v1 deduplication
+        val frontierPlan = baseMenus.copy(
+            btA2dp = true,
+            btEarbudMic = true,
+            fieldTriggers = true,
+            vintageLens = true,
+            wifiGallery = true,
+            appleLivePhoto = true,
+            faceAfBurst = true,
+            melaninLab = true,
+            afPro = true,
+        )
+        assertTrue(frontierPlan.validate().isEmpty())
+        assertEquals(58, frontierPlan.buildSteps().size)
+        assertEquals(1, frontierPlan.buildSteps().count { it.design == "avcam_bt_audio_c2_v1" })
+        for (fl in listOf("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro")) {
+            assertTrue(fl, frontierPlan.toCliArgs().contains(fl))
+        }
 
         // Single-res Open Gate: 49 steps
         for (singleMode in listOf(
@@ -229,6 +255,15 @@ class SonyUsbAndSuitePlanTest {
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, imolaMaster = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, tuneGrain = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, btMic = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, btA2dp = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, btEarbudMic = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, fieldTriggers = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, vintageLens = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, wifiGallery = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, appleLivePhoto = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, faceAfBurst = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, lab58k50p = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, lab58k50p = true, labSq240p = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, afSpot = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, imolaMaster = true, tuneGrain = true).validate().isNotEmpty())
         // Silicon Lab mode constraints

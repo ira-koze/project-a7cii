@@ -208,6 +208,96 @@ class TestSoocRecipeStudio(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(srs.validate_recipe_bundle(out_dir / "havana_sunset_custom.json")["ok"])
 
+    def test_wave38_melanin_real_tone_recipes_and_cube_export(self) -> None:
+        melanin_ids = (
+            "melanin_luminous_500t",
+            "deep_umber_portra",
+            "mixed_tone_balanced",
+            "studio_velvet_no_ash",
+        )
+        expected_cl = {
+            "melanin_luminous_500t": ("FL", "lv2"),
+            "deep_umber_portra": ("PT", "lv3"),
+            "mixed_tone_balanced": ("VV2", "lv4"),
+            "studio_velvet_no_ash": ("IN", "lv1"),
+        }
+        items = {it["recipe_id"]: it for it in srs.list_builtin_recipes()}
+        for rid in melanin_ids:
+            self.assertIn(rid, srs.BUILTIN_RECIPES)
+            self.assertIn(rid, items)
+            spec = srs.BUILTIN_RECIPES[rid]
+            cl, dro = expected_cl[rid]
+            self.assertEqual(spec.category, "melanin_real_tone")
+            self.assertEqual(spec.creative_look_code, cl)
+            self.assertEqual(spec.dro_level, dro)
+            self.assertEqual(items[rid]["dro_level"], dro)
+            self.assertEqual(spec.fade, 0, f"{rid} must have fade=0 (no ashy black lift)")
+            self.assertEqual(spec.grading.shadow_lift, 0.0, f"{rid} must have shadow_lift=0.0")
+            self.assertGreaterEqual(spec.wb_shift_ab, 1)
+            self.assertGreaterEqual(spec.wb_shift_gm, 1)
+            # Zero ashy black-point lift on pure black input
+            self.assertEqual(srs.evaluate_grading_rgb(0.0, 0.0, 0.0, spec.grading), (0.0, 0.0, 0.0))
+
+        # Green-cast suppression proof on MST 7-10 dark-skin olive swatches
+        olive_swatches = (
+            (0.32, 0.30, 0.19),
+            (0.25, 0.23, 0.14),
+            (0.18, 0.17, 0.10),
+        )
+        for rid in melanin_ids:
+            gp = srs.BUILTIN_RECIPES[rid].grading
+            gp_no_ag = srs.GradingParams(**{**srs.asdict(gp), "anti_green_shadow": 0.0})
+            for r_in, g_in, b_in in olive_swatches:
+                r0, g0, b0 = srs.evaluate_grading_rgb(r_in, g_in, b_in, gp_no_ag)
+                r1, g1, b1 = srs.evaluate_grading_rgb(r_in, g_in, b_in, gp)
+                exc0 = g0 - (0.54 * r0 + 0.46 * b0)
+                exc1 = g1 - (0.54 * r1 + 0.46 * b1)
+                self.assertLess(exc1, exc0 - 0.008, f"{rid} must suppress LED olive green cast")
+                self.assertTrue(r1 > g1 > b1, f"{rid} must keep warm mahogany/umber R > G > B ordering")
+
+        # Golden-amber specular sheen roll-off on cheekbone highlights without red clipping
+        gp_500t = srs.BUILTIN_RECIPES["melanin_luminous_500t"].grading
+        r_sh, g_sh, b_sh = srs.evaluate_grading_rgb(0.76, 0.62, 0.48, gp_500t)
+        self.assertTrue(r_sh > g_sh > b_sh and r_sh < 0.995)
+
+        # Mixed-Tone Balanced simultaneous dynamic range: MST 9 dark shadow breathing room + MST 2 fair highlight safety
+        gp_mix = srs.BUILTIN_RECIPES["mixed_tone_balanced"].grading
+        gp_vel = srs.BUILTIN_RECIPES["studio_velvet_no_ash"].grading
+        md = srs.evaluate_grading_rgb(0.24, 0.17, 0.12, gp_mix)
+        vd = srs.evaluate_grading_rgb(0.24, 0.17, 0.12, gp_vel)
+        mf = srs.evaluate_grading_rgb(0.84, 0.74, 0.65, gp_mix)
+        vf = srs.evaluate_grading_rgb(0.84, 0.74, 0.65, gp_vel)
+        luma = lambda rgb: 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        self.assertGreater(luma(md), luma(vd) + 0.02)
+        self.assertLess(luma(mf), luma(vf))
+        self.assertLess(mf[0], 0.94)
+
+        # Reject invalid dro_level in custom spec
+        with self.assertRaises(ValueError):
+            srs.spec_from_dict({"base_recipe": "melanin_luminous_500t", "recipe_id": "bad_dro", "dro_level": "lv9"})
+
+        # Full 33^3 .cube + 48,128 B IPSX .bin + manifest SD export & strict validation for all 4 Melanin recipes!
+        with tempfile.TemporaryDirectory() as td_s:
+            sd = Path(td_s)
+            res = srs.export_pack_to_sd(sd, recipe_ids=list(melanin_ids), lut_size=33, emit_ipsx=True)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["recipe_count"], 4)
+            rec_dir = sd / "PRIVATE" / "CINEMALAB" / "RECIPES"
+            pro_dir = sd / "PRIVATE" / "SONY" / "PRO" / "LUT"
+            for rid in melanin_ids:
+                jp = rec_dir / f"{rid}.json"
+                cp = rec_dir / f"{rid.upper()}.cube"
+                bp = rec_dir / f"{rid.upper()}.bin"
+                pp = pro_dir / f"{rid.upper()}.cube"
+                self.assertTrue(jp.is_file() and cp.is_file() and bp.is_file() and pp.is_file())
+                self.assertEqual(bp.stat().st_size, ipsx.IPSX_BIN_SIZE)
+                doc = json.loads(jp.read_text(encoding="utf-8"))
+                self.assertEqual(doc["tone_controls"]["dro"], expected_cl[rid][1])
+                self.assertEqual(doc["nvram_writes"], 0)
+                self.assertEqual(doc["nand_writes"], 0)
+                val = srs.validate_recipe_bundle(jp)
+                self.assertTrue(val["ok"], val)
+
 
 if __name__ == "__main__":
     unittest.main()

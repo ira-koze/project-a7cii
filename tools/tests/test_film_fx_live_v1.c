@@ -183,7 +183,7 @@ u64  ffx_host_monotonic_ms(void)  { return g_now_ms; }
 void ffx_host_request_redraw(void){ g_redraw_count++; }
 u32  ffx_host_label_make(void)    { return 1u; }
 void ffx_host_emit_toast(const char *msg, u32 accent) {
-    snprintf(g_last_toast, sizeof(g_last_toast), "%s", msg ? msg : "");
+    snprintf(g_last_toast, sizeof(g_last_toast), "%.63s", msg ? msg : "");
     g_last_toast_accent = accent;
     g_toast_count++;
 }
@@ -392,8 +392,64 @@ static void test_neon_vs_scalar_parity(void) {
         ref8888[240u * 640u + 319u] = 0x80FFFFFFu;
         lh_blit_surface_under_hud(dst8888, 640u, 480u, 640u, 2u, fb_neon, 0u, 480u);
         ref_lh_blit_surface_under_hud(ref8888, 640u, 480u, 640u, 2u, fb_neon, 0u, 480u);
-        CHECK(memcmp(dst8888, ref8888, sizeof(dst8888)) == 0, "ABGR8888 blit matches scalar ref");
+        CHECK(memcmp(dst8888, ref8888, sizeof(dst8888)) == 0, "ABGR8888 NEON 640x480 blit matches scalar ref");
         CHECK(dst8888[240u * 640u + 320u] == 0xFFFFFFFFu, "ABGR8888 opaque HUD untouched");
+
+        /* Scaled 720x540 RGBA4444 & ABGR8888 zero-div DDA parity! */
+        static u16 sc16_n[720u * 540u], sc16_r[720u * 540u];
+        static u32 sc32_n[720u * 540u], sc32_r[720u * 540u];
+        memset(sc16_n, 0, sizeof(sc16_n)); memset(sc16_r, 0, sizeof(sc16_r));
+        memset(sc32_n, 0, sizeof(sc32_n)); memset(sc32_r, 0, sizeof(sc32_r));
+        sc16_n[270u * 720u + 360u] = 0xFFFFu; sc16_r[270u * 720u + 360u] = 0xFFFFu;
+        sc16_n[270u * 720u + 359u] = 0xFFF7u; sc16_r[270u * 720u + 359u] = 0xFFF7u;
+        sc32_n[270u * 720u + 360u] = 0xFFFFFFFFu; sc32_r[270u * 720u + 360u] = 0xFFFFFFFFu;
+        sc32_n[270u * 720u + 359u] = 0x77FFFFFFu; sc32_r[270u * 720u + 359u] = 0x77FFFFFFu;
+        lh_blit_surface_under_hud(sc16_n, 720u, 540u, 720u, 1u, fb_neon, 0u, 480u);
+        ref_lh_blit_surface_under_hud(sc16_r, 720u, 540u, 720u, 1u, fb_neon, 0u, 480u);
+        CHECK(memcmp(sc16_n, sc16_r, sizeof(sc16_n)) == 0, "Scaled 720x540 RGBA4444 zero-div DDA matches ref");
+        lh_blit_surface_under_hud(sc32_n, 720u, 540u, 720u, 2u, fb_neon, 0u, 480u);
+        ref_lh_blit_surface_under_hud(sc32_r, 720u, 540u, 720u, 2u, fb_neon, 0u, 480u);
+        CHECK(memcmp(sc32_n, sc32_r, sizeof(sc32_n)) == 0, "Scaled 720x540 ABGR8888 zero-div DDA matches ref");
+    }
+
+    /* 1D: Exhaustive Wave 38 Zero-Div Exactness Proof vs True Integer Division! */
+    {
+        u32 bad4 = 0u;
+        for (u32 da = 1u; da < 15u; da++) {
+            for (u32 sa = 1u; sa < 16u; sa++) {
+                u32 inv_da = 15u - da;
+                u32 wd = da * 15u, ws = sa * inv_da, den = wd + ws, h = den >> 1;
+                u32 exp_a = (den + 7u) / 15u; if (exp_a > 15u) exp_a = 15u;
+                for (u32 c = 0u; c < 16u; c += 3u) {
+                    u16 d_px = lh_pack_rgba4444(c, (15u - c), (c * 5u) & 15u, da);
+                    u16 s_px = lh_pack_rgba4444(15u, c, 0u, sa);
+                    u16 got  = lh_composite_under_hud_rgba4444(d_px, s_px);
+                    u32 er = (c * wd + 15u * ws + h) / den; if (er > 15u) er = 15u;
+                    u32 eg = ((15u - c) * wd + c * ws + h) / den; if (eg > 15u) eg = 15u;
+                    u32 eb = (((c * 5u) & 15u) * wd + 0u * ws + h) / den; if (eb > 15u) eb = 15u;
+                    if (got != lh_pack_rgba4444(er, eg, eb, exp_a)) bad4++;
+                }
+            }
+        }
+        CHECK(bad4 == 0u, "Zero-div RGBA4444 AA composite 100% bit-exact vs true integer division");
+
+        u32 bad8 = 0u;
+        for (u32 da = 1u; da < 255u; da += 3u) {
+            for (u32 sa4 = 1u; sa4 < 16u; sa4++) {
+                u32 sa = sa4 * 17u, wd = da * 255u, ws = sa * (255u - da), den = wd + ws, h = den >> 1;
+                u32 dr = (da * 3u) & 255u, dg = (255u - da), db = (da ^ 0x5Au) & 255u;
+                u32 sr = 255u, sg = 51u, sb = 0u;
+                u32 d_px = (da << 24) | (db << 16) | (dg << 8) | dr;
+                u16 s_px = lh_pack_rgba4444(15u, 3u, 0u, sa4);
+                u32 got  = lh_composite_under_hud_abgr8888_from_rgba4444(d_px, s_px);
+                u32 er = (dr * wd + sr * ws + h) / den; if (er > 255u) er = 255u;
+                u32 eg = (dg * wd + sg * ws + h) / den; if (eg > 255u) eg = 255u;
+                u32 eb = (db * wd + sb * ws + h) / den; if (eb > 255u) eb = 255u;
+                u32 ea = (den + 127u) / 255u; if (ea > 255u) ea = 255u;
+                if (got != ((ea << 24) | (eb << 16) | (eg << 8) | er)) bad8++;
+            }
+        }
+        CHECK(bad8 == 0u, "Zero-div ABGR8888 AA composite 100% bit-exact vs true integer division");
     }
 }
 
@@ -507,7 +563,7 @@ static void test_runtime_engine_and_coexistence(void) {
     struct ffx_worker_io io;
     memset(&io, 0, sizeof(io));
 
-    /* Step 1: 16:9 320x180 steady STANDBY (rst==0) -> 61,440 B DMM, 2 pixel DMAs, front swap + wakeup! */
+    /* Step 1: 16:9 320x180 steady STANDBY (rst==0, scope_mode==0) -> persistent 61,440 B DMM, 2 pixel DMAs, front swap + wakeup! */
     g_src_h = 180u;
     g_rec_status = 0u;
     g_pixel_dmas = 0u;
@@ -515,7 +571,8 @@ static void test_runtime_engine_and_coexistence(void) {
     CHECK(ffx_worker_step(&io, sc) == 1, "worker step 1 ok");
     CHECK(g_ffx_host_data.dmm_fast_used == 1u, "used 61,440 B bulk DMM");
     CHECK(g_pixel_dmas == 2u, "16:9 320x180 captured in exactly 2 bulk DMAs!");
-    CHECK(g_dmm_acquires == g_dmm_releases && g_dmm_acquires == 1u, "ephemeral DMM released immediately after frame!");
+    CHECK(g_dmm_acquires == 1u && g_dmm_releases == 0u && io.dmm_held == 1,
+          "persistent 61,440 B DMM stays held across LiveView frames when scope_osd==OFF!");
     CHECK(g_ffx_host_data.ready_seq == 1u && g_ffx_host_data.active_y0 == 60u && g_ffx_host_data.active_h == 360u,
           "16:9 front buffer published [60..420)");
     CHECK(g_redraw_count >= 1u, "DRAW_STATE_B urgent wakeup fired on front swap!");
@@ -529,18 +586,19 @@ static void test_runtime_engine_and_coexistence(void) {
     CHECK(g_ffx_host_data.frames_blitted == 1u, "frames_blitted incremented");
     CHECK(bmp[240u * LH_OUT_W + 320u] == lh_pack_rgba4444(15u, 15u, 15u, 15u), "HUD preserved in live blit");
 
-    /* Step 2: AdamSequencer duplicate frame -> 0 pixel DMAs, dup_skips++! */
+    /* Step 2: AdamSequencer duplicate frame -> 0 pixel DMAs, 0 DMM re-acquires, dup_skips++! */
     u32 prev_cap = g_ffx_host_data.frames_captured;
     g_pixel_dmas = 0u;
     CHECK(ffx_worker_step(&io, sc) == 1, "dup frame step ok");
     CHECK(g_pixel_dmas == 0u, "AdamSequencer dedup skipped pixel DMAs completely!");
     CHECK(g_ffx_host_data.dup_skips == 1u && g_ffx_host_data.frames_captured == prev_cap, "dup_skips++ & no redundant render");
-    CHECK(g_dmm_acquires == g_dmm_releases, "DMM balanced on dup skip");
+    CHECK(g_dmm_acquires == 1u && g_dmm_releases == 0u, "persistent DMM reused with 0 churn on dup skip!");
 
     /* Step 3: Switch to Cinema Full 250D (grain + halation), advance 50ms -> 24fps grain re-renders from cache! */
     g_ffx_host_data.preset = LH_PRESET_CINEMA_250D;
     g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
     CHECK(ffx_worker_step(&io, sc) == 1, "Cinema 250D initial frame ok");
+    CHECK(g_dmm_acquires == 1u && g_dmm_releases == 0u, "persistent DMM reused across frames with 0 alloc/free stalls!");
     u32 gidx0 = g_ffx_host_data.grain_frame_idx;
     g_now_ms += 50ULL; /* > 41 ms 24fps cadence; keep Adam token UNCHANGED! */
     g_pixel_dmas = 0u;
@@ -557,24 +615,28 @@ static void test_runtime_engine_and_coexistence(void) {
     CHECK(g_pixel_dmas == 3u, "3:2 OG 320x213 captured in exactly 3 bulk DMAs!");
     CHECK(g_ffx_host_data.active_y0 == 0u && g_ffx_host_data.active_h == 480u, "3:2 OG maps to full [0..480)");
 
-    /* Step 5: REC transitions (rst in {1, 3, 4}) -> pause with 0 DMM acquires! */
+    /* Step 5: REC transitions (rst in {1, 3, 4}) -> IMMEDIATELY releases persistent DMM & pauses with 0 DMM acquires! */
     u32 acq_before = g_dmm_acquires;
     u32 rec_trans[3] = { 1u, 3u, 4u };
     for (u32 k = 0u; k < 3u; k++) {
         g_rec_status = rec_trans[k];
         CHECK(ffx_worker_step(&io, sc) == 1, "REC transition step pauses cleanly");
     }
-    CHECK(g_ffx_host_data.rec_pauses == 3u && g_dmm_acquires == acq_before, "Paused on rst={1,3,4} with 0 DMM acquires");
+    CHECK(g_ffx_host_data.rec_pauses == 3u && g_dmm_acquires == acq_before && g_dmm_acquires == g_dmm_releases && io.dmm_held == 0,
+          "Paused on rst={1,3,4} & immediately released persistent DMM!");
     g_rec_status = 0u;
 
-    /* Step 6: Optional 'DMYL' yield pauses without acquiring DMM */
+    /* Step 6: Re-acquire persistent DMM on next frame, then verify 'DMYL' yield IMMEDIATELY releases it! */
+    g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && io.dmm_held == 1, "re-acquired persistent DMM after REC transition");
     g_dmm_yield = 1u;
     acq_before = g_dmm_acquires;
     CHECK(ffx_worker_step(&io, sc) == 1, "DMYL yield step returns 1");
-    CHECK(g_ffx_host_data.dmm_yield_skips == 1u && g_dmm_acquires == acq_before, "DMYL yield skipped DMM cleanly");
+    CHECK(g_ffx_host_data.dmm_yield_skips == 1u && g_dmm_acquires == acq_before && g_dmm_acquires == g_dmm_releases && io.dmm_held == 0,
+          "DMYL yield immediately released persistent DMM cleanly!");
     g_dmm_yield = 0u;
 
-    /* Step 7: Mutual exclusion vs scope_osd full-field modes {4, 5, 9, 10}, stacking under {1, 2, 3, 6, 7, 8}! */
+    /* Step 7: Mutual exclusion vs scope_osd full-field modes {4, 5, 9, 10}, ephemeral sharing under {1, 2, 3, 6, 7, 8}! */
     u32 excl_modes[4] = { 4u, 5u, 9u, 10u };
     for (u32 k = 0u; k < 4u; k++) {
         g_scope_mode = excl_modes[k];
@@ -588,6 +650,8 @@ static void test_runtime_engine_and_coexistence(void) {
         g_scope_mode = stack_modes[k];
         g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
         CHECK(ffx_worker_step(&io, sc) == 1, "worker runs underneath non-fullfield scope_osd");
+        CHECK(g_dmm_acquires == g_dmm_releases && io.dmm_held == 0,
+              "ephemeral DMM released every frame while sharing with compact scope_osd!");
         CHECK(ffx_render_offbitmap((void *)0, 0u, 0u, 0u, 0u, 3u) == 1u, "OffBitmap stacks underneath Waveform/Vec/Parade/Hist");
     }
     g_scope_mode = 0u;
@@ -621,6 +685,23 @@ static void test_runtime_engine_and_coexistence(void) {
     CHECK(g_ffx_host_data.dmm_fallback_used == 1u, "auto-fallback to 4,096 B DMM recorded");
     CHECK(g_ffx_host_data.src_kind == 2u && g_devmem_reads > 0u, "LC PRC + Linux DRAM read succeeded");
     CHECK(g_dmm_acquires == g_dmm_releases, "DMM balanced after 4096 B fallback");
+
+    /* Step 10 (Wave 38 60fps LC PRC Priority & Dedup): when BOTH LC PRC and AdamSequencer are live,
+     * LC PRC (192 B DMA, unconditional 60fps) is preferred and deduplicates identical frames with 0 pixel DMAs! */
+    g_dmm_fail_60k = 0u;
+    g_use_adam = 1u;
+    g_use_lc = 1u;
+    g_linux_bank = 0u;
+    g_frame_seq++;
+    g_pixel_dmas = 0u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.src_kind == 2u && g_pixel_dmas == 2u,
+          "Wave 38 prefers unconditional 60fps LC PRC (192 B DMA) when both LC & Adam are live");
+    u32 dup_before = g_ffx_host_data.dup_skips;
+    g_pixel_dmas = 0u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_pixel_dmas == 0u && g_ffx_host_data.dup_skips == dup_before + 1u,
+          "LC PRC duplicate frame fast-skips with 0 pixel DMAs");
+    ffx_dmm_release(&io);
+    CHECK(g_dmm_acquires == g_dmm_releases, "DMM balanced after Step 10");
 
     free_scratch_anon(sc);
     g_ffx_host_data.scratch_ptr = 0ULL;

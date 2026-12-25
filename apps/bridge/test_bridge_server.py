@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "33.2")
+        self.assertEqual(body_health["suite_version"], "38.0")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "33.2")
+        self.assertEqual(data["suite_version"], "38.0")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -288,6 +288,43 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
         self.assertEqual(st_og30, 200)
         self.assertEqual(b_og30["total_steps"], 61)
+
+        # Wave 35-37 opt-in --bt-a2dp, --lab-58k-50p & frontier flags over Bridge /api/plan
+        st_a2dp, b_a2dp = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "bt_a2dp": True, "action": "go"})
+        self.assertEqual(st_a2dp, 200)
+        self.assertTrue(b_a2dp["wake_heal_active"])
+        self.assertEqual(b_a2dp["total_steps"], body["total_steps"] + 2)
+        self.assertIn("--bt-a2dp", b_a2dp["cli_args"])
+
+        st_max, b_max = self._req(
+            "POST",
+            "/api/plan",
+            body={
+                "mode": "multi",
+                "lab_ff60p_2f": True,
+                "bt_a2dp": True,
+                "bt_earbud_mic": True,
+                "field_triggers": True,
+                "vintage_lens": True,
+                "wifi_gallery": True,
+                "apple_live_photo": True,
+                "face_af_burst": True,
+                "melanin_lab": True,
+                "af_pro": True,
+                "arcade": True,
+                "action": "go",
+            },
+        )
+        self.assertEqual(st_max, 200)
+        self.assertEqual(b_max["total_steps"], 79)
+        for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--arcade"):
+            self.assertIn(fl, b_max["cli_args"])
+
+        st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_58k_50p": True, "action": "go"})
+        self.assertEqual(st_58k, 200)
+        self.assertTrue(b_58k["wake_heal_active"])
+        self.assertEqual(b_58k["total_steps"], 63)
+        self.assertIn("--lab-58k-50p", b_58k["cli_args"])
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 
         st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})

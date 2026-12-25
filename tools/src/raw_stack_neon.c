@@ -1926,6 +1926,8 @@ int rs_is_excluded_dcim_dir(const char *name) {
     if (rs_str_eq_ci(name, RS_OUT_DIR_NAME) ||
         rs_str_eq_ci(name, RS_CDNG_DIR_NAME) ||
         rs_str_eq_ci(name, "105UHDR") ||
+        rs_str_eq_ci(name, "108UHDR") ||
+        rs_str_eq_ci(name, RS_PXSH_DIR_NAME) ||
         rs_str_eq_ci(name, "102MOTN") ||
         rs_str_eq_ci(name, "101CLEAN")) {
         return 1;
@@ -2260,10 +2262,16 @@ u32 rs_render_hud_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
     const char *tag = "RAW NR";
     if (hud->phase == RS_PHASE_WAIT_MENU) {
         accent16 = 0xFA2Fu; /* Leica Amber-Gold */
-        tag = (hud->mode == RS_MODE_CINEMADNG_SEQ) ? "CDNG WAIT" : "RAW WAIT";
+        if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG WAIT";
+        else if (hud->mode == RS_MODE_HDR_3F)   tag = "HDR WAIT";
+        else if (hud->mode == RS_MODE_PS4_RGB)  tag = "PS4 WAIT";
+        else                                    tag = "RAW WAIT";
     } else if (hud->phase == RS_PHASE_CAPTURING) {
         accent16 = (hud->mode == RS_MODE_CINEMADNG_SEQ) ? 0xF44Fu : 0x3CEFu;
-        tag = (hud->mode == RS_MODE_CINEMADNG_SEQ) ? "CDNG CAP" : "RAW CAP";
+        if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG CAP";
+        else if (hud->mode == RS_MODE_HDR_3F)   tag = "HDR CAP";
+        else if (hud->mode == RS_MODE_PS4_RGB)  tag = "PS4 CAP";
+        else                                    tag = "RAW CAP";
     } else if (hud->phase == RS_PHASE_FLUSHING_SD) {
         accent16 = 0xFA2Fu; /* Warm Amber SD Flush */
         tag = "FLUSH SD";
@@ -2276,6 +2284,12 @@ u32 rs_render_hud_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
     } else if (hud->phase == RS_PHASE_CINEMADNG) {
         accent16 = 0xF45Fu; /* Cinema Crimson-Coral 14b Packed */
         tag = "CDNG 14B";
+    } else if (hud->phase == RS_PHASE_HDR_MERGE) {
+        accent16 = 0x1ECFu; /* Emerald Teal 3-Shot HDR Merge */
+        tag = "HDR DNG";
+    } else if (hud->phase == RS_PHASE_PS4_RGB) {
+        accent16 = 0xFA2Fu; /* Gold 4-Shot Pixel Shift True-RGB */
+        tag = "PXSH RGB";
     }
 
     char label[28];

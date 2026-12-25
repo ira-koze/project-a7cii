@@ -69,6 +69,16 @@ CHROME_MODES: dict[str, int] = {
 }
 CHROME_ID_TO_NAME: dict[int, str] = {v: k for k, v in CHROME_MODES.items()}
 
+DRO_MODES: dict[str, int] = {
+    "off": 0,
+    "auto": 1,
+    "lv1": 2,
+    "lv2": 3,
+    "lv3": 4,
+    "lv4": 5,
+    "lv5": 6,
+}
+
 SFX_MODES: dict[str, int] = {
     "off": 0,
     "35mm_fine": 1,
@@ -121,6 +131,9 @@ class GradingParams:
     )
     monochrome: bool = False
     mono_weights: tuple[float, float, float] = (0.299, 0.587, 0.114)
+    anti_green_shadow: float = 0.0     # [0.0 .. 1.0] LED/fluorescent green-olive shadow cast neutralizer (Y < 0.54)
+    specular_amber_sheen: float = 0.0  # [0.0 .. 1.0] golden-amber specular skin highlight roll-off (headroom-safe)
+    mixed_tone_balance: float = 0.0    # [0.0 .. 1.0] MST 8-10 shadow breathing room + MST 1-3 highlight shoulder
 
 
 @dataclass(frozen=True)
@@ -149,6 +162,7 @@ class SoocRecipeSpec:
     color_chrome: str     # off | weak | strong
     clean_copy_backup: bool
     grading: GradingParams
+    dro_level: str = "auto"  # off | auto | lv1 .. lv5
 
 
 BUILTIN_RECIPES: dict[str, SoocRecipeSpec] = {
@@ -526,6 +540,220 @@ BUILTIN_RECIPES: dict[str, SoocRecipeSpec] = {
             mono_weights=(0.34, 0.52, 0.14),
         ),
     ),
+    "melanin_luminous_500t": SoocRecipeSpec(
+        recipe_id="melanin_luminous_500t",
+        name="Melanin Luminous 500T",
+        category="melanin_real_tone",
+        description=(
+            "Vision3 500T-inspired inclusive cinema look for MST 6-10: anchors deep mahogany/umber "
+            "undertones, strips LED green-olive shadow cast with zero ashy black lift, and rolls "
+            "specular cheekbone sheen into warm golden-amber."
+        ),
+        roll_index=2,
+        creative_look_code="FL",
+        wb_mode="kelvin",
+        wb_kelvin=5600,
+        wb_shift_ab=2,
+        wb_shift_gm=1,
+        contrast=1,
+        highlights=-2,
+        shadows=2,
+        fade=0,
+        saturation=1,
+        sharpness=3,
+        clarity=-1,
+        sfx_mode="off",
+        stock_grain_level=3,
+        grain_halation=False,
+        optical_mist="black_1_8",
+        color_chrome="weak",
+        clean_copy_backup=True,
+        dro_level="lv2",
+        grading=GradingParams(
+            exposure_ev=0.04,
+            contrast=0.10,
+            shadow_lift=0.0,
+            highlight_rolloff=0.34,
+            warmth=0.06,
+            tint_gm=0.03,
+            saturation=1.04,
+            color_chrome_strength=0.30,
+            shadow_tint_r=0.0,
+            shadow_tint_g=0.0,
+            shadow_tint_b=0.0,
+            hi_tint_r=0.014,
+            hi_tint_g=0.008,
+            hi_tint_b=-0.012,
+            channel_mix=(
+                (1.03, -0.01, -0.02),
+                (-0.01, 0.99, 0.02),
+                (-0.02, 0.02, 1.00),
+            ),
+            anti_green_shadow=0.85,
+            specular_amber_sheen=0.70,
+            mixed_tone_balance=0.20,
+        ),
+    ),
+    "deep_umber_portra": SoocRecipeSpec(
+        recipe_id="deep_umber_portra",
+        name="Deep Umber Portra",
+        category="melanin_real_tone",
+        description=(
+            "Warm sunlit portrait stock calibrated for MST 6-10 skin tones: rich golden-red undertone "
+            "separation, clean mid-shadow contrast with DRO Lv3, zero chalky fade, and subtle Black Mist 1/8 glow."
+        ),
+        roll_index=0,
+        creative_look_code="PT",
+        wb_mode="kelvin",
+        wb_kelvin=5800,
+        wb_shift_ab=3,
+        wb_shift_gm=1,
+        contrast=0,
+        highlights=-3,
+        shadows=3,
+        fade=0,
+        saturation=1,
+        sharpness=2,
+        clarity=-1,
+        sfx_mode="off",
+        stock_grain_level=2,
+        grain_halation=False,
+        optical_mist="black_1_8",
+        color_chrome="weak",
+        clean_copy_backup=True,
+        dro_level="lv3",
+        grading=GradingParams(
+            exposure_ev=0.10,
+            contrast=0.06,
+            shadow_lift=0.0,
+            highlight_rolloff=0.38,
+            warmth=0.09,
+            tint_gm=0.025,
+            saturation=1.03,
+            color_chrome_strength=0.25,
+            shadow_tint_r=0.0,
+            shadow_tint_g=0.0,
+            shadow_tint_b=0.0,
+            hi_tint_r=0.016,
+            hi_tint_g=0.010,
+            hi_tint_b=-0.012,
+            channel_mix=(
+                (1.04, -0.01, -0.03),
+                (-0.01, 1.00, 0.01),
+                (-0.02, 0.02, 1.00),
+            ),
+            anti_green_shadow=0.70,
+            specular_amber_sheen=0.50,
+            mixed_tone_balance=0.35,
+        ),
+    ),
+    "mixed_tone_balanced": SoocRecipeSpec(
+        recipe_id="mixed_tone_balanced",
+        name="Mixed-Tone Balanced",
+        category="melanin_real_tone",
+        description=(
+            "Dual-slope dynamic range portrait recipe for mixed-complexion frames (MST 1-3 and MST 8-10 "
+            "together): opens deep melanin shadow detail without washing blacks while holding fair-skin "
+            "highlights comfortably below clip."
+        ),
+        roll_index=0,
+        creative_look_code="VV2",
+        wb_mode="awb_ambiance",
+        wb_kelvin=5500,
+        wb_shift_ab=1,
+        wb_shift_gm=1,
+        contrast=-1,
+        highlights=-4,
+        shadows=4,
+        fade=0,
+        saturation=0,
+        sharpness=3,
+        clarity=-1,
+        sfx_mode="off",
+        stock_grain_level=1,
+        grain_halation=False,
+        optical_mist="off",
+        color_chrome="weak",
+        clean_copy_backup=True,
+        dro_level="lv4",
+        grading=GradingParams(
+            exposure_ev=0.0,
+            contrast=-0.04,
+            shadow_lift=0.0,
+            highlight_rolloff=0.52,
+            warmth=0.04,
+            tint_gm=0.02,
+            saturation=0.99,
+            color_chrome_strength=0.20,
+            shadow_tint_r=0.0,
+            shadow_tint_g=0.0,
+            shadow_tint_b=0.0,
+            hi_tint_r=0.008,
+            hi_tint_g=0.004,
+            hi_tint_b=-0.006,
+            channel_mix=(
+                (1.02, -0.01, -0.01),
+                (-0.01, 0.995, 0.015),
+                (-0.01, 0.01, 1.00),
+            ),
+            anti_green_shadow=0.65,
+            specular_amber_sheen=0.40,
+            mixed_tone_balance=0.90,
+        ),
+    ),
+    "studio_velvet_no_ash": SoocRecipeSpec(
+        recipe_id="studio_velvet_no_ash",
+        name="Studio Velvet (No-Ash)",
+        category="melanin_real_tone",
+        description=(
+            "Deep, sculptural studio portrait look for MST 7-10: clean velvet shadows with zero green or "
+            "gray chalkiness, neutral-rich blacks (fade=0, DRO Lv1), and luminous golden specular roll-off."
+        ),
+        roll_index=0,
+        creative_look_code="IN",
+        wb_mode="kelvin",
+        wb_kelvin=5400,
+        wb_shift_ab=1,
+        wb_shift_gm=2,
+        contrast=2,
+        highlights=-2,
+        shadows=-1,
+        fade=0,
+        saturation=1,
+        sharpness=4,
+        clarity=1,
+        sfx_mode="off",
+        stock_grain_level=0,
+        grain_halation=False,
+        optical_mist="off",
+        color_chrome="strong",
+        clean_copy_backup=True,
+        dro_level="lv1",
+        grading=GradingParams(
+            exposure_ev=0.02,
+            contrast=0.16,
+            shadow_lift=0.0,
+            highlight_rolloff=0.30,
+            warmth=0.04,
+            tint_gm=0.04,
+            saturation=1.05,
+            color_chrome_strength=0.55,
+            shadow_tint_r=0.0,
+            shadow_tint_g=0.0,
+            shadow_tint_b=0.0,
+            hi_tint_r=0.012,
+            hi_tint_g=0.006,
+            hi_tint_b=-0.010,
+            channel_mix=(
+                (1.03, -0.02, -0.01),
+                (-0.01, 0.98, 0.03),
+                (-0.01, 0.01, 1.00),
+            ),
+            anti_green_shadow=0.95,
+            specular_amber_sheen=0.60,
+            mixed_tone_balance=0.0,
+        ),
+    ),
 }
 
 
@@ -648,6 +876,58 @@ def evaluate_grading_rgb(r: float, g: float, b: float, gp: GradingParams) -> tup
     pg = _clamp01(pg + sh_w * gp.shadow_tint_g + hi_w * gp.hi_tint_g)
     pb = _clamp01(pb + sh_w * gp.shadow_tint_b + hi_w * gp.hi_tint_b)
 
+    # 6. Optional Melanin / Real-Tone Cinema Science (zero effect when all three params == 0.0!)
+    if gp.mixed_tone_balance > 0.0 or gp.anti_green_shadow > 0.0 or gp.specular_amber_sheen > 0.0:
+        y_cur = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+
+        # 6a. Dual-slope mixed-tone balance: opens deep melanin shadows (zero black-point lift!)
+        #     while compressing bright fair-skin highlights softly below clip (strictly monotonic).
+        if gp.mixed_tone_balance > 0.0 and 0.0 < y_cur < 1.0:
+            mb = gp.mixed_tone_balance
+            y_new = y_cur + 0.22 * mb * y_cur * ((1.0 - y_cur) ** 2)
+            if y_cur > 0.54:
+                hi_u = (y_cur - 0.54) / 0.46
+                y_new -= 0.14 * mb * hi_u * (1.0 - hi_u)
+            y_new = _clamp01(y_new)
+            scale = max(0.70, min(1.35, y_new / max(y_cur, 1e-4)))
+            pr = _clamp01(pr * scale)
+            pg = _clamp01(pg * scale)
+            pb = _clamp01(pb * scale)
+            y_cur = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+
+        # 6b. Anti-green/olive shadow cast neutralizer (MST 7-10 under LED/fluorescent, zero black shift!)
+        if gp.anti_green_shadow > 0.0 and 0.01 < y_cur < 0.54:
+            sh_env = 1.0 if y_cur <= 0.35 else _clamp01((0.54 - y_cur) / 0.19)
+            blk_fade = _clamp01((y_cur - 0.01) / 0.03)
+            g_ref = 0.54 * pr + 0.46 * pb
+            g_exc = pg - g_ref
+            if g_exc > 0.0 and pr >= 0.85 * pb:
+                w_warm = _clamp01((pr - pb + 0.10) / 0.25)
+                dg = g_exc * gp.anti_green_shadow * sh_env * blk_fade * w_warm * 0.62
+                pg = _clamp01(pg - dg)
+                pr = _clamp01(pr + 0.55 * dg)
+                pb = _clamp01(pb - 0.10 * dg)
+
+        # 6c. Headroom-safe golden-amber specular cheekbone sheen roll-off (never hard-clips red!)
+        if gp.specular_amber_sheen > 0.0 and 0.48 < y_cur < 1.0 and pr > pb + 0.005 and pg >= pb:
+            rb = pr - pb
+            ratio_rg = (pr - pg) / (rb + 0.01)
+            if -0.05 <= ratio_rg <= 0.85:
+                if ratio_rg < 0.25:
+                    w_hue = _clamp01((ratio_rg + 0.05) / 0.30)
+                elif ratio_rg <= 0.60:
+                    w_hue = 1.0
+                else:
+                    w_hue = _clamp01((0.85 - ratio_rg) / 0.25)
+                chroma = rb / (pr + 0.04)
+                w_chr = _clamp01((chroma - 0.05) / 0.20)
+                t_hi = (y_cur - 0.48) / 0.52
+                bell = t_hi * (1.0 - t_hi)
+                warm_k = 0.16 * gp.specular_amber_sheen * w_hue * w_chr * bell
+                pr = _clamp01(pr + warm_k * (1.0 - pr))
+                pg = _clamp01(pg + 0.40 * warm_k * (1.0 - pg))
+                pb = _clamp01(pb - 0.60 * warm_k)
+
     return (pr, pg, pb)
 
 
@@ -720,6 +1000,8 @@ def _validate_spec_bounds(spec: SoocRecipeSpec) -> None:
         raise ValueError(f"Unsupported optical_mist {spec.optical_mist!r}")
     if spec.color_chrome not in CHROME_MODES:
         raise ValueError(f"Unsupported color_chrome {spec.color_chrome!r}")
+    if spec.dro_level not in DRO_MODES:
+        raise ValueError(f"Unsupported dro_level {spec.dro_level!r}")
     gp = spec.grading
     if not (-1.5 <= gp.exposure_ev <= 1.5):
         raise ValueError(f"grading.exposure_ev out of range: {gp.exposure_ev}")
@@ -727,6 +1009,10 @@ def _validate_spec_bounds(spec: SoocRecipeSpec) -> None:
         raise ValueError(f"grading.saturation out of range: {gp.saturation}")
     if not (0.0 <= gp.color_chrome_strength <= 1.0):
         raise ValueError(f"grading.color_chrome_strength out of range: {gp.color_chrome_strength}")
+    for fld in ("anti_green_shadow", "specular_amber_sheen", "mixed_tone_balance"):
+        v = getattr(gp, fld)
+        if not (0.0 <= v <= 1.0):
+            raise ValueError(f"grading.{fld} out of range [0..1]: {v}")
 
 
 def spec_from_dict(data: Mapping[str, Any]) -> SoocRecipeSpec:
@@ -823,6 +1109,8 @@ def build_recipe_manifest(
             "saturation": spec.saturation,
             "sharpness": spec.sharpness,
             "clarity": spec.clarity,
+            "dro": spec.dro_level,
+            "dro_id": DRO_MODES[spec.dro_level],
         },
         "stills_fx": {
             "mode": spec.sfx_mode,
@@ -1103,6 +1391,7 @@ def list_builtin_recipes() -> list[dict[str, Any]]:
             "wb_kelvin": spec.wb_kelvin,
             "wb_shift_ab": spec.wb_shift_ab,
             "wb_shift_gm": spec.wb_shift_gm,
+            "dro_level": spec.dro_level,
             "optical_mist": spec.optical_mist,
             "optical_mist_id": MIST_MODES[spec.optical_mist],
             "color_chrome": spec.color_chrome,

@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 32 (v32.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 38 (v38.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 43 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v32.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v38.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -199,6 +199,15 @@ data class SuitePlan(
     val imolaMaster: Boolean = false,
     val tuneGrain: Boolean = false,
     val btMic: Boolean = false,
+    val btA2dp: Boolean = false,
+    val btEarbudMic: Boolean = false,
+    val fieldTriggers: Boolean = false,
+    val vintageLens: Boolean = false,
+    val wifiGallery: Boolean = false,
+    val appleLivePhoto: Boolean = false,
+    val faceAfBurst: Boolean = false,
+    val melaninLab: Boolean = false,
+    val afPro: Boolean = false,
     val afSpot: Boolean = false,
     val noFf60p: Boolean = false,
     val highfpsScope: Boolean = false,
@@ -207,6 +216,7 @@ data class SuitePlan(
     val labAllfps: Boolean = false,
     val lab6k30pScope: Boolean = false,
     val labSq240p: Boolean = false,
+    val lab58k50p: Boolean = false,
     val labOg30p4k: Boolean = false,
     val labScope30p12b: Boolean = false,
     val labOg1080Hfr: Boolean = false,
@@ -221,12 +231,12 @@ data class SuitePlan(
         if (mode.palOnly || family == TvFamily.PAL) TvFamily.PAL else TvFamily.NTSC
 
     fun hasStandaloneLab(): Boolean =
-        highfpsScope || labAllfps || lab6k30pScope || labSq240p || labScope120p || labOg1080Hfr || labOg1080120p || labGate3Pal50 || labOg30p4k || labScope30p12b
+        highfpsScope || labAllfps || lab6k30pScope || labSq240p || lab58k50p || labScope120p || labOg1080Hfr || labOg1080120p || labGate3Pal50 || labOg30p4k || labScope30p12b
 
     fun labWakeHealActive(): Boolean {
         if (!wakeHeal || mode != SuiteMode.MENUS_ONLY || ModuleToggle.XPAN in disabledModules) return false
         val eff = effectiveFamily()
-        return labAllfps || labScope120p || labSq240p || labOg1080Hfr || labOg1080120p ||
+        return labAllfps || labScope120p || labSq240p || lab58k50p || labOg1080Hfr || labOg1080120p ||
             (labOg30p4k && eff == TvFamily.NTSC) ||
             (labScope30p12b && eff == TvFamily.NTSC) ||
             (lab6k30pScope && eff == TvFamily.NTSC) ||
@@ -314,6 +324,33 @@ data class SuitePlan(
         if (btMic && mode == SuiteMode.SHUTTER_ONLY) {
             errors += "--bt-mic is not valid with Shutter Only mode."
         }
+        if (btA2dp && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--bt-a2dp is not valid with Shutter Only mode."
+        }
+        if (btEarbudMic && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--bt-earbud-mic is not valid with Shutter Only mode."
+        }
+        if (fieldTriggers && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--field-triggers is not valid with Shutter Only mode."
+        }
+        if (vintageLens && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--vintage-lens is not valid with Shutter Only mode."
+        }
+        if (wifiGallery && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--wifi-gallery is not valid with Shutter Only mode."
+        }
+        if (appleLivePhoto && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--apple-live-photo is not valid with Shutter Only mode."
+        }
+        if (faceAfBurst && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--face-af-burst is not valid with Shutter Only mode."
+        }
+        if (melaninLab && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--melanin-lab is not valid with Shutter Only mode."
+        }
+        if (afPro && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--af-pro is not valid with Shutter Only mode."
+        }
         if (unlockLang && forceEnglish) {
             errors += "Choose either --unlock-lang or --force-english, not both."
         }
@@ -346,6 +383,9 @@ data class SuitePlan(
         }
         if (labSq240p && mode != SuiteMode.MENUS_ONLY) {
             errors += "--lab-sq240p requires Menus-Only mode."
+        }
+        if (lab58k50p && mode != SuiteMode.MENUS_ONLY) {
+            errors += "--lab-58k-50p requires Menus-Only mode."
         }
         if (labScope120p && mode != SuiteMode.MENUS_ONLY) {
             errors += "--lab-scope120p requires Menus-Only mode."
@@ -390,9 +430,9 @@ data class SuitePlan(
         if (labFf60p2f && mode != SuiteMode.OG_MULTI && mode != SuiteMode.MENUS_ONLY) {
             errors += "--lab-ff60p-2f requires Multi or Menus-Only mode."
         }
-        val activeLabCount = listOf(highfpsScope, labAllfps, lab6k30pScope, labSq240p, labScope120p, labOg1080Hfr, labOg1080120p, labGate3Pal50, labOg30p4k, labScope30p12b, labPal50Ff, labFf60p2f).count { it }
+        val activeLabCount = listOf(highfpsScope, labAllfps, lab6k30pScope, labSq240p, lab58k50p, labScope120p, labOg1080Hfr, labOg1080120p, labGate3Pal50, labOg30p4k, labScope30p12b, labPal50Ff, labFf60p2f).count { it }
         if (activeLabCount > 1) {
-            errors += "Lab flags (--highfps-scope, --lab-allfps, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p-2f) are mutually exclusive."
+            errors += "Lab flags (--highfps-scope, --lab-allfps, --lab-sq240p, --lab-58k-50p, --lab-scope120p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-pal50-ff, --lab-ff60p-2f) are mutually exclusive."
         }
         if (noFf60p && (labFf60p2f || labPal50Ff)) {
             errors += "--no-ff60p cannot be combined with --lab-ff60p-2f or --lab-pal50-ff."
@@ -425,11 +465,12 @@ data class SuitePlan(
         if (labAllfps) out += "${pLead}Wave 30 Unified All-FPS 3:2 Open Gate (24p/30p/60p/120p)."
         if (lab6k30pScope) out += "${pLead}Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p."
         if (labSq240p) out += "${pLead}Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo."
+        if (lab58k50p) out += "${pLead}Wave 35 5760x2400 12-bit unbinned PAL 50p (18.942 ms) + FF 3.5K Oversampled 1080p 50/59.94p."
         if (labScope30p12b) out += "${pLead}--lab-scope30p-12b Gate 3 30-block V-ROI."
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v31.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v38.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -445,6 +486,7 @@ data class SuitePlan(
         if (labAllfps) argv += "--lab-allfps"
         if (lab6k30pScope) argv += "--lab-6k30p-scope"
         if (labSq240p) argv += "--lab-sq240p"
+        if (lab58k50p) argv += "--lab-58k-50p"
         if (labScope120p) argv += "--lab-scope120p"
         if (labOg1080Hfr) argv += "--lab-og1080-hfr"
         if (labOg1080120p) argv += "--lab-og1080-120p"
@@ -458,7 +500,7 @@ data class SuitePlan(
             val standalone = hasStandaloneLab()
             for (mod in ModuleToggle.entries) {
                 if (mod.openGateOnly && !mode.openGate) {
-                    if (!((standalone && (mod == ModuleToggle.PLAY2560 || mod == ModuleToggle.PLAY_CINEMA)) || (lab6k30pScope && mod == ModuleToggle.PLAY57PROXY))) {
+                    if (!((standalone && (mod == ModuleToggle.PLAY2560 || mod == ModuleToggle.PLAY_CINEMA)) || ((lab6k30pScope || lab58k50p) && mod == ModuleToggle.PLAY57PROXY))) {
                         continue
                     }
                 }
@@ -469,6 +511,15 @@ data class SuitePlan(
             if (imolaMaster) argv += "--imola-master"
             else if (tuneGrain) argv += "--tune-grain"
             if (btMic) argv += "--bt-mic"
+            if (btA2dp) argv += "--bt-a2dp"
+            if (btEarbudMic) argv += "--bt-earbud-mic"
+            if (fieldTriggers) argv += "--field-triggers"
+            if (vintageLens) argv += "--vintage-lens"
+            if (wifiGallery) argv += "--wifi-gallery"
+            if (appleLivePhoto) argv += "--apple-live-photo"
+            if (faceAfBurst) argv += "--face-af-burst"
+            if (melaninLab) argv += "--melanin-lab"
+            if (afPro) argv += "--af-pro"
             if (afSpot) argv += "--af-spot"
             if (forceEnglish) argv += "--force-english"
             else if (unlockLang) argv += "--unlock-lang"
@@ -700,6 +751,11 @@ data class SuitePlan(
                     steps += StepDescriptor(16, "sq240p_cp_c2_v1", "level1617", "Wave 32 True 239.76p 10x / 200p 8x V-ROI S&Q cpapp (0 overclock)")
                     steps += StepDescriptor(19, "sq240p_file_c2_v1", "level1920", "Wave 32 True 239.76p / 200p S&Q 10-bit 4:2:2 Encoder")
                 }
+                lab58k50p -> {
+                    steps += DMM_STEP
+                    steps += StepDescriptor(16, "og58k_50p_cp_c2_v1", "level1617", "Wave 35 5760x2400 12-Bit Unbinned PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p cpapp")
+                    steps += StepDescriptor(19, "og58k_50p_file_c2_v1", "level1920", "Wave 35 5760x2400 PAL 50p + FF 3.5K 1080p 50/59.94p 10-Bit 4:2:2 Encoder")
+                }
                 labScope120p -> {
                     steps += StepDescriptor(16, "scope120p_cp_c2_v1", "level1617", "Lab R&D Non-Licensed FF 2.40:1 @ 120p/100p cpapp")
                     steps += StepDescriptor(19, "scope120p_file_c2_v1", "level1920", "Lab R&D Non-Licensed 2.40:1 @ 120p/100p Encoder")
@@ -735,7 +791,7 @@ data class SuitePlan(
                     steps += PLAY_CINEMA_COMPAT_STEP
                 }
             }
-            if (lab6k30pScope && ModuleToggle.PLAY57PROXY !in disabledModules) {
+            if ((lab6k30pScope || lab58k50p) && ModuleToggle.PLAY57PROXY !in disabledModules) {
                 steps += PLAY57PROXY_STEP
             }
             if (ModuleToggle.MARKERS_OG !in disabledModules) {
@@ -874,9 +930,38 @@ data class SuitePlan(
         } else if (tuneGrain) {
             steps += StepDescriptor(19, "imola_tune_grain_c2_v1", "level1920", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6)")
         }
+        if (btMic || btEarbudMic || btA2dp) {
+            steps += StepDescriptor(19, "avcam_bt_audio_c2_v1", "level1920", "Shared av-cam 48 kHz LPCM BTAB Audio Ring Bridge (0 B cave)")
+        }
         if (btMic) {
-            steps += StepDescriptor(19, "avcam_bt_audio_c2_v1", "level1920", "Opt-In Camera-Side BT Wireless Mic av-cam LPCM Bridge (0 B cave)")
             steps += StepDescriptor(37, "bt_mic_c2_v1", "level3638", "Opt-In Camera-Side BT Wireless Mic Menu & BSA SPP Daemon (Slot #24)")
+        }
+        if (btA2dp) {
+            steps += StepDescriptor(37, "bt_a2dp_mon_c2_v1", "level3638", "Opt-In Wave 35 Wireless Bluetooth A2DP Headphone Monitoring (48 kHz Stereo SBC)")
+        }
+        if (btEarbudMic) {
+            steps += StepDescriptor(37, "bt_earbud_mic_c2_v1", "level3638", "Opt-In Wave 36 Direct Bluetooth Earbuds Mic (HFP/mSBC 16->48 kHz BTAB)")
+        }
+        if (fieldTriggers) {
+            steps += StepDescriptor(37, "field_triggers_c2_v1", "level3638", "Opt-In Wave 36 Optical Motion & Acoustic Clap/Snap Field Triggers")
+        }
+        if (vintageLens) {
+            steps += StepDescriptor(37, "vintage_lens_c2_v1", "level3638", "Opt-In Wave 36 Vintage Manual Lens Profiles (SD LENSES.CFG + IBIS)")
+        }
+        if (wifiGallery) {
+            steps += StepDescriptor(37, "wifi_gallery_c2_v1", "level3638", "Opt-In Wave 36 In-Camera Wi-Fi Instant Photo Gallery & Web Server")
+        }
+        if (appleLivePhoto) {
+            steps += StepDescriptor(37, "apple_live_photo_c2_v1", "level3638", "Opt-In Wave 37 Native Apple Live Photos (3 s MJPEG .MOV + UUID JPEG)")
+        }
+        if (faceAfBurst) {
+            steps += StepDescriptor(37, "face_af_burst_c2_v1", "level3638", "Opt-In Wave 37 Face-Only Video AF Hold + Smart Burst Buffer Throttle")
+        }
+        if (melaninLab) {
+            steps += StepDescriptor(37, "melanin_tone_c2_v1", "level3638", "Opt-In Wave 38 Real-Tone Melanin Cinema Lab (MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter)")
+        }
+        if (afPro) {
+            steps += StepDescriptor(37, "af_pro_tune_c2_v1", "level3638", "Opt-In Wave 38 AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry")
         }
         if (ModuleToggle.CINEMA_LAB !in disabledModules) {
             steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 2-Group 'Cinema Lab' Hub Static Tables (33 Tools)")
@@ -890,7 +975,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "32.0"
+        const val APP_VERSION = "38.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

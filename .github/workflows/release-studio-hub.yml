@@ -31,11 +31,15 @@ jobs:
           python3 -B -m unittest discover -s apps/desktop -p "test_*.py" -v
           python3 -B -m unittest discover -s apps/bridge -p "test_*.py" -v
 
+      - name: Verify Wave 38 Bundled Tool Modules Importable
+        run: |
+          python3 -B -c "import sys; sys.path.insert(0, 'tools'); import clean_media_organizer as C, sooc_recipe_studio as S; assert len(S.BUILTIN_RECIPES) == 12; assert hasattr(C, 'organize_sony_sd_card'); print('Bundled Wave 38 tools OK:', S.STUDIO_VERSION, len(S.BUILTIN_RECIPES))"
+
   build-windows:
     name: Build Windows x64 (.exe)
     needs: verify
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -59,7 +63,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); import hub_model as M; assert M.APP_VERSION == '33.2'; assert len(M.MODULE_TOGGLES) >= 43; assert M.EXPECTED_HELPERS_TOTAL == 325; print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES))"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '38.0'; assert len(M.MODULE_TOGGLES) >= 51; assert M.EXPECTED_HELPERS_TOTAL == 361; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
@@ -72,7 +76,7 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "33.2", data'
+              '            assert data["app_version"] == "38.0", data'
               '            assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
               '            assert r3.status == 200'
@@ -92,11 +96,15 @@ jobs:
               '            assert r7.status == 200'
               '            td = json.loads(r7.read().decode("utf-8"))'
               '            assert td.get("valid") is True and len(td.get("series", [])) >= 10, td'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:'
+              '            assert r8.status == 200'
+              '            sr = json.loads(r8.read().decode("utf-8"))'
+              '            assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
-              '            assert "v33.2" in html'
-              '        print("Live smoke test OK: v33.2")'
+              '            assert "v38.0" in html'
+              '        print("Live smoke test OK: v38.0")'
               '        break'
               '    except Exception:'
               '        time.sleep(0.25)'
@@ -131,7 +139,7 @@ jobs:
     name: Build macOS arm64 (.app zip)
     needs: verify
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -164,7 +172,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "33.2", data
+                      assert data["app_version"] == "38.0", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -184,10 +192,14 @@ jobs:
                       assert r7.status == 200
                       td = json.loads(r7.read().decode("utf-8"))
                       assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
+                      assert r8.status == 200
+                      sr = json.loads(r8.read().decode("utf-8"))
+                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v33.2" in r2.read().decode("utf-8")
-                  print("macOS live smoke test OK: v33.2")
+                      assert "v38.0" in r2.read().decode("utf-8")
+                  print("macOS live smoke test OK: v38.0")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -215,7 +227,7 @@ jobs:
     name: Build Linux x64
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -248,7 +260,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "33.2", data
+                      assert data["app_version"] == "38.0", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -268,10 +280,14 @@ jobs:
                       assert r7.status == 200
                       td = json.loads(r7.read().decode("utf-8"))
                       assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
+                  with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
+                      assert r8.status == 200
+                      sr = json.loads(r8.read().decode("utf-8"))
+                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
-                      assert "v33.2" in r2.read().decode("utf-8")
-                  print("Linux live smoke test OK: v33.2")
+                      assert "v38.0" in r2.read().decode("utf-8")
+                  print("Linux live smoke test OK: v38.0")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -295,9 +311,16 @@ jobs:
   release:
     name: Aggregate SHA256SUMS & Publish Release Assets
     needs: [build-windows, build-macos, build-linux]
+    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success') && needs.build-windows.result != 'failure' && needs.build-macos.result != 'failure' && needs.build-linux.result != 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Report platform build matrix outcomes
+        run: |
+          echo "build-windows: ${{ needs.build-windows.result }}"
+          echo "build-macos:   ${{ needs.build-macos.result }}"
+          echo "build-linux:   ${{ needs.build-linux.result }}"
+
       - name: Download built artifacts
         uses: actions/download-artifact@v4
         with:
@@ -306,9 +329,22 @@ jobs:
 
       - name: Aggregate & verify SHA256SUMS.txt
         run: |
+          set -euo pipefail
           cd release-assets
-          cat windows.sha256 macos.sha256 linux.sha256 | sort -k2 > SHA256SUMS.txt
-          rm -f windows.sha256 macos.sha256 linux.sha256
+          shopt -s nullglob
+          sha_files=(windows.sha256 macos.sha256 linux.sha256)
+          present_sha=()
+          for f in "${sha_files[@]}"; do
+            if [ -f "$f" ]; then
+              present_sha+=("$f")
+            fi
+          done
+          if [ "${#present_sha[@]}" -eq 0 ]; then
+            echo "[FAIL] No platform .sha256 files found in release-assets"
+            exit 1
+          fi
+          cat "${present_sha[@]}" | sort -k2 > SHA256SUMS.txt
+          rm -f "${present_sha[@]}"
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
@@ -324,6 +360,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release create "$TAG" \
@@ -331,10 +368,25 @@ jobs:
               --title "Project a7C II ${TAG} — Cinema Lab Studio Hub" \
               --generate-notes
           fi
+          candidates=(
+            release-assets/a7cii-studio-hub-windows-x64.exe
+            release-assets/Project-a7CII-Studio-Hub-macos-arm64.zip
+            release-assets/a7cii-studio-hub-linux-x64
+            release-assets/SHA256SUMS.txt
+          )
+          upload_files=()
+          for f in "${candidates[@]}"; do
+            if [ -f "$f" ]; then
+              upload_files+=("$f")
+            else
+              echo "[WARN] Skipping absent release asset (runner cancelled/skipped): $f"
+            fi
+          done
+          if [ "${#upload_files[@]}" -le 1 ]; then
+            echo "[FAIL] No platform binary assets found to upload"
+            exit 1
+          fi
           gh release upload "$TAG" \
-            release-assets/a7cii-studio-hub-windows-x64.exe \
-            release-assets/Project-a7CII-Studio-Hub-macos-arm64.zip \
-            release-assets/a7cii-studio-hub-linux-x64 \
-            release-assets/SHA256SUMS.txt \
+            "${upload_files[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --clobber

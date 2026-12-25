@@ -6,12 +6,56 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-24T20:30:00Z</updated>
+  <updated>2026-12-25T10:00:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v38.0</id>
+    <title>Project a7C II v38.0 (Wave 38): 361 SHA-256 Pins, Real-Tone Melanin Cinema Lab (--melanin-lab), AF Pro &amp; Melanin-Safe Face-AE (--af-pro), Leica M11 Automatic Upright XMP, Pixel Shift Prerequisite Guard, 60 fps Zero-Division NEON Glow/Halation &amp; Authentic 1993 DOOM E1M1</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v38.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-25T10:00:00Z</updated>
+    <published>2026-12-25T10:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-38"/>
+    <summary type="text">Wave 38 flagship release (v38.0, 361 SHA-256 pinned .so modules, 42 GCC -Werror C test suites, 59 tracked capabilities: 22 Proven on Real Silicon, 27 Verified on Firmware/QEMU, 10 Lab/R&amp;D, 0 NAND writes in default tier): introduces the world-first in-camera Real-Tone Melanin Cinema Lab (--melanin-lab: MST 1-10 Melanin-Calibrated False Color at 0 ms HW IPSX for Rec.709 &amp; S-Log3 with Embed-LUT recording guard, 4 integer spectral 33-cubed Melanin MLUTs plus 4 matching SOOC Recipe Studio presets bringing recipes to 12, and a live Sheen + Shadow Spot Meter); upgrades xpan_stills with Leica M11 Automatic Upright XMP writing live Ver. 2.01 IMU pitch, roll, and 35mm-eq focal length as Lightroom crs:PerspectiveVertical / crs:PerspectiveRotate / crs:UprightVersion tags; adds AF Pro &amp; Melanin-Safe Face-AE Tuning (--af-pro: 6 Ver. 2.01 volatile AF/AE presets decoupling Face Priority in Multi Metering from Eye-AF, frame_info_holder dual-read lock telemetry, 180-degree overhead compensation, bit-exact rollback) paired with the 5-scenario Quantitative AF Evaluation Harness (tools/af_bench/af_eval_harness.py) and honest cross-camera R&amp;D (cjryrx/a7c2-precapture, Gothenburg-R-D-Team/x2dii-afc-extension, CXD90057 vs Hasselblad X2D II XFCE/ARM64 runner); eliminates Pixel Shift semi-crashes (CaptureManager.cpp:2082) via a fail-closed Ver. 2.01 prerequisite guard (Stills P/A/S/M + Electronic/Silent Shutter + RAW/RAW+JPG/HEIF + Single Drive + Flash Off) with actionable toasts; upgrades Live Film FX to primary 60 fps LC PRC + 20-to-0 udiv/sdiv elimination (872 NEON ops, up to 2.64x faster blits fixing Pro-Mist Glow &amp; Halation lag); and upgrades opt-in Camera Arcade (--arcade-optin) with an authentic 1993 DOOM E1M1 engine (5 procedural E1M1 textures, distance fog, animated z-buffered Imps/Zombiemen + fireballs, classic metallic STBAR + Doomguy face, Shotgun with muzzle flash, sliding hazard doors, automap, and gated speaker SFX).</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v37.0</id>
+    <title>Project a7C II v37.0 (Waves 35–37 Unified): 355 SHA-256 Pins, Direct AirPods/WF-1000XM5 BT Earbuds Mic, Field Triggers, Vintage Lens Bank, PIN-Gated 5 GHz Wi-Fi Gallery, WebUSB Loader, Full-Frame Apple Live Photo &amp; Face-AF Hold / Burst Throttle</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v37.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-25T06:30:00Z</updated>
+    <published>2026-12-25T06:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-37"/>
+    <summary type="text">Unified Waves 34–37 flagship release (v37.0, 355 SHA-256 pinned .so modules, 40 GCC -Werror C test suites, 57 tracked capabilities: 22 Proven on Real Silicon, 25 Verified on Firmware/QEMU, 10 Lab/R&amp;D, 0 NAND writes in default tier): integrates all 6 Wave 35 real-silicon UX fixes, 9-ratio Custom Crop + RAW XMP, in-camera 3-Shot RAW HDR &amp; 4-Shot Pixel Shift Merge, Wireless BT A2DP Headphone Monitoring (--bt-a2dp), and exact IMX710 5760x2400 12-bit unbinned PAL 50p (18.942 ms &lt; 20.0 ms) + Full-Frame 3.5K oversampled 1080p 50/59.94p (--lab-58k-50p); adds Wave 36 Direct AirPods/WF-1000XM5 BT Earbuds Wireless Mic (--bt-earbud-mic, Approach B bsa_server H4/eSCO sidecar hook -> BTAB with zero-patch 5 s SCO Probe), Trap/Motion/Lightning/Audio Clap Field Auto-Triggers (--field-triggers), 8-Slot Vintage Manual Lens Sharpness &amp; Auto-IBIS Bank (--vintage-lens), PIN-Gated 5 GHz On-Camera Wi-Fi Browser Gallery &amp; Volatile .cube Uploader (--wifi-gallery), and Zero-Install WebUSB Browser RAM Loader (tools/webusb_loader/); ships Wave 37 Full-Frame Apple Live Photo (--apple-live-photo, DCIM/100LIVE_ lossless-EXIF JPEG + 15 fps QuickTime .MOV) and Face-Only Video AF Hold &amp; Smart Burst Buffer Throttle (--face-af-burst); introduces the 4-Session Real-Silicon Verification &amp; Proof Playbook (docs/FEATURE_TEST_PIPELINE.md); and previews the Wave 38+ Roadmap across 4 newly discovered dormant Ver. 2.01 silicon stacks.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v35.0</id>
+    <title>Project a7C II v35.0 (Wave 35): 6 Real-Silicon UX Fixes, Custom Crop XMP, In-Camera RAW HDR &amp; 4-Shot Pixel Shift Merge, Wireless BT A2DP Headphones &amp; 5760x2400 12-Bit PAL 50p / FF 3.5K HD</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v35.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-25T05:00:00Z</updated>
+    <published>2026-12-25T05:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-35"/>
+    <summary type="text">Wave 35 release (v35.0, 50 tracked capabilities: 22 Proven on Physical Silicon, 19 Firmware/QEMU Verified, 9 Opt-In Lab R&amp;D, 0 NAND writes in default tier): fixes all 6 field-reported real-silicon bugs (low-lag 60 fps persistent-DMM NEON halation in film_fx_live, full hideCpWidget CP-widget clearing and restore in swipe_clean_ui, un-greyed EVF Auto &amp; Debounce and Pixel Shift menus, Movie-only Open Gate menu hiding the greyed Stills toggle, and live Electronic Shutter S2 capture triggers in shutter_sound); upgrades xpan_stills with full Custom Crop (Aspect6 + 4:5/9:16 + non-destructive Adobe crs: RAW XMP sidecars + strict 0-NAND libInfraFsys.so) and raw_stack with strict 0-NAND libInfraFsys.so + in-camera 3-Shot RAW HDR Merge (+9.06 dB 16-bit DNG) and 4-Shot Pixel Shift True-RGB Bayer Merge (/DCIM/109PXSH/); introduces opt-in Wireless Bluetooth A2DP Headphone Monitoring (--bt-a2dp) and exact IMX710 5760x2400 12-bit unbinned PAL 50p (T_ro = 18.942 ms &lt; 20.0 ms, 0E/0W Oracle) + Full-Frame 3.5K oversampled 1080p 50/59.94p (--lab-58k-50p); promotes 7 user-confirmed capabilities to Proven on Silicon; declutters Studio Hub v35.0 Director's Monitor with collapsible drawers; and refreshes README and GitHub Pages copy.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v34.0</id>
+    <title>Project a7C II v34.0 (Wave 34): Guided 3-Path Onboarding, Opt-In Continuous 24p Internal Bayer RAW Video (.MLV to CinemaDNG 1.4), Studio Hub Clean Media Organizer &amp; SOOC Recipe Studio, and Real-Silicon Arcade/Main1/Menu-Icons/Pre-Capture Polish</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v34.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-25T02:30:00Z</updated>
+    <published>2026-12-25T02:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-34"/>
+    <summary type="text">Wave 34 release (v34.0, 48 tracked capabilities, 42 Cinema Lab tools across 3 overflow-proof groups, 100% volatile RAM-only default tier with 0 NAND writes and 10-second battery-pull return to stock): adds 3-path onboarding (Flagship, Film &amp; Stills, Custom Pick), everyday field tips for Pre-Capture, Ultra HDR, and Swipe Clean UI, plus 5 FAQs covering regional Ver. 2.01 compatibility, recovery, safe offline testing, optional pilot-ap/ risks and rollback, and contributing; wires the read-only Clean Photos/ and Videos/ SD Organizer and 8-preset Beat-Fuji SOOC Recipe Studio directly into Studio Hub; lands real-silicon polish for Camera Arcade (hideCpWidget full-screen clarity), Main1/Big6 battery corner clearance, default-ON 43-icon Menu UX, and live Pre-Capture S1/E-Shutter buffering guidance; and introduces opt-in Wave 34 Path A Continuous 24p Internal Bayer RAW Video (--lab-raw-video: safe 1-frame Silicon Probe, 2.3K 3:2 Open Gate, 2.3K 16:9 Low-RS, and 3.5K ARM64 NEON LJ92 lossless .MLV v2.0 to DaVinci Resolve CinemaDNG 1.4).</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v33.2</id>
@@ -21,7 +65,7 @@
     <published>2026-12-24T20:30:00Z</published>
     <category term="release"/>
     <category term="wave-33"/>
-    <summary type="text">Major GPL-3.0 release (325 SHA-256 pins, 42 Cinema Lab tools across 3 overflow-proof groups G01=16/G02=18/G03=8, 73-step MAX Opt-In / 68-step Flagship hardened Layer-1 QEMU smoke PASS, 47/47 zero-unrelocated-PIC-pointer Section 1B gate, 0 NAND writes in default tier): ships true in-movie seamless Open Gate/FF60p switching, 4K 3:2 OG 2CORE fix, universal Cinema playback ABI, custom RAM-only electronic shutter sounds, Smart Progressive Swipe Clean UI with Stage-1/2 DISP hiding and Default-ON overlays, Bad-Pixel DDX, Auto Subject AI live PRM 0x68C/0x7C4 switcher, Focus-Hold Pro, ISO 21496-1 Ultra HDR, IBIS Stability Assist, 43-icon Menu UX, opt-in 3rd-party Lens/Burst &amp; Camera Arcade with upstream onKeyEvent key-swallow guard, real-silicon libInfraFsys.so strict removable-SD-only writes across 6 modules, real upm.ko Cinema Vitals sensors, Tally master REC &amp; Bokeh 1-based PRM fixes, Pre-Capture 5-row unlock, Beat-Fuji Optical Black/White Mist HDF + Color Chrome SOOC + 8-preset SOOC Recipe Studio, Clean Photos/Videos SD Organizer, Ver. 2.01 BT HFP/A2DP binary audit, optional strictly AP-only pilot-ap/ tier, and Wave 34 Continuous 24p RAW Video silicon blueprint.</summary>
+    <summary type="text">Major GPL-3.0 release (325 SHA-256 pins, 42 Cinema Lab tools across 3 overflow-proof groups G01=16/G02=18/G03=8, 73-step MAX Opt-In / 68-step Flagship hardened Layer-1 QEMU smoke PASS, 47/47 zero-unrelocated-PIC-pointer Section 1B gate, 0 NAND writes in default tier): ships true in-movie seamless Open Gate/FF60p switching, 4K 3:2 OG 2CORE fix, universal Cinema playback ABI, custom RAM-only electronic shutter sounds, Two-Stage Swipe Clean UI with Stage-1/2 DISP hiding and Default-ON overlays, Bad-Pixel DDX, Auto Subject AI live PRM 0x68C/0x7C4 switcher, Focus-Hold Pro, ISO 21496-1 Ultra HDR, IBIS Stability Assist, 43-icon Menu UX, opt-in 3rd-party Lens/Burst &amp; Camera Arcade with upstream onKeyEvent key-swallow guard, real-silicon libInfraFsys.so strict removable-SD-only writes across 6 modules, real upm.ko Cinema Vitals sensors, Tally master REC &amp; Bokeh 1-based PRM fixes, Pre-Capture 5-row unlock, Beat-Fuji Optical Black/White Mist HDF + Color Chrome SOOC + 8-preset SOOC Recipe Studio, Clean Photos/Videos SD Organizer, Ver. 2.01 BT HFP/A2DP binary audit, optional strictly AP-only pilot-ap/ tier, and Wave 34 Continuous 24p RAW Video silicon blueprint.</summary>
   </entry>
 
   <entry>

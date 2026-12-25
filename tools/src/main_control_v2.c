@@ -15,7 +15,7 @@
  *   - Descriptor [65] (idx_x8 == 65*8, repurposed dead desc -> Cinema Scopes on Main 2 slot (2,17)):
  *       Returns appfw_cond_gamma_assist() != 0 (1 when Log Shooting == Off, 0 when Log Shooting != Off —
  *       strictly mutually exclusive with [30] so mid=0x415 NEVER duplicates across Main 1 & Main 2!).
- *   - All other 69 descriptors: tail-call orig_cond() directly (including [67] Open Gate on Stills Main 1 (1,19)).
+ *   - All other 69 descriptors: tail-call orig_cond() directly (Stills Main 1 stays stock max_slot=18 for battery corner clearance).
  *
  * Hook 2 (0x1b6c944: bl 0x1b5edc0 -> bl main_ev_to_mid_hook inside 0x1b6c920 ev->mid lookup):
  *   - Donor press/release event pair (0x021600c7 / 0x021600c8, stolen from hidden ND Filter 0x1bc which

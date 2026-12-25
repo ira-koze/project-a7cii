@@ -154,10 +154,10 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_proxy_autogate", "no_swipe_clean_ui", "no_hw_ctrl", "no_shutter_sound", "no_vertical_ntsc", "no_ddx", "no_auto_recog", "no_focus_hold", "no_ultra_hdr", "no_ibis_assist", "no_menu_icons", "unfilter_lens", "arcade", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "no_wake_heal", "lab_wake_heal", "af_spot",
-        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_proxy_autogate", "no_swipe_clean_ui", "no_hw_ctrl", "no_shutter_sound", "no_vertical_ntsc", "no_ddx", "no_auto_recog", "no_focus_hold", "no_ultra_hdr", "no_ibis_assist", "no_menu_icons", "unfilter_lens", "arcade", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "bt_a2dp", "bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
-        "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline",
+        "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline", "lab_raw_video",
     ):
         setattr(ca, attr, getattr(args, attr))
     ca.clear_result = None
@@ -431,12 +431,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-ibis-assist", action="store_true")
     ap.add_argument("--no-menu-icons", action="store_true")
     ap.add_argument("--unfilter-lens", action="store_true", help="Wave 33.0 Opt-In 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab")
-    ap.add_argument("--arcade", action="store_true", help="Wave 33.0 Opt-In Camera Arcade Suite")
+    ap.add_argument("--arcade", "--arcade-optin", dest="arcade", action="store_true", help="Wave 34.0 Opt-In Camera Arcade Suite")
     ap.add_argument("--unlock-lang", action="store_true")
     ap.add_argument("--force-english", action="store_true")
     ap.add_argument("--imola-master", action="store_true", help="Wave 27 Opt-In Imola2 Hardware Cinema Mastering (SM_NONE + SAO=0 + DBF=-6)")
     ap.add_argument("--tune-grain", action="store_true", help="Legacy Wave 25 Opt-In Imola2 --tune-grain (prefer --imola-master)")
     ap.add_argument("--bt-mic", action="store_true", help="Wave 28 Opt-In Relocated Camera-Side Bluetooth Wireless Mic (avcam_bt_audio + bt_mic)")
+    ap.add_argument("--bt-a2dp", action="store_true", help="Wave 35 Opt-In Wireless Bluetooth A2DP Headphone Monitoring (bt_a2dp_mon_c2_v1)")
+    ap.add_argument("--bt-earbud-mic", action="store_true", help="Wave 36 Opt-In Direct AirPods / WF-1000XM5 BT Earbuds Wireless Mic (bt_earbud_mic_c2_v1 + avcam_bt_audio)")
+    ap.add_argument("--field-triggers", action="store_true", help="Wave 36 Opt-In Trap/Motion/Lightning/Clap Field Triggers (field_triggers_c2_v1)")
+    ap.add_argument("--vintage-lens", action="store_true", help="Wave 36 Opt-In Vintage Manual Lens Sharpness Bar & 8-Slot Auto-IBIS Bank (vintage_lens_c2_v1)")
+    ap.add_argument("--wifi-gallery", action="store_true", help="Wave 36 Opt-In PIN-Gated 5 GHz On-Camera Wi-Fi Browser Gallery & .cube Uploader (wifi_gallery_c2_v1)")
+    ap.add_argument("--apple-live-photo", action="store_true", help="Wave 37 Opt-In Full-Frame Apple Live Photo Paired JPEG + .MOV (apple_live_photo_c2_v1)")
+    ap.add_argument("--face-af-burst", action="store_true", help="Wave 37 Opt-In Face-Only Video AF Hold & Smart Burst Buffer Throttle (face_af_burst_c2_v1)")
+    ap.add_argument("--melanin-lab", action="store_true", help="Wave 38 Opt-In Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter (melanin_tone_c2_v1)")
+    ap.add_argument("--af-pro", action="store_true", help="Wave 38 Opt-In AF Pro & Melanin-Safe Face AE Tuning (af_pro_tune_c2_v1)")
     ap.add_argument("--no-wake-heal", action="store_true")
     ap.add_argument("--lab-wake-heal", action="store_true")
     ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")
@@ -444,12 +453,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lab-allfps", action="store_true", help="Wave 30 Opt-In Lab R&D: Unified All-FPS 3:2 Open Gate (--mode menus-only)")
     ap.add_argument("--lab-6k30p-scope", action="store_true", help="Wave 31 Opt-In Lab R&D: 12-Bit 6K 5760x2400 2.40:1 CinemaScope @ 29.97p (--mode menus-only)")
     ap.add_argument("--lab-sq240p", action="store_true", help="Wave 32 Opt-In Lab R&D: True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q (--mode menus-only)")
+    ap.add_argument("--lab-58k-50p", action="store_true", help="Wave 35 Opt-In Lab R&D: 5.8K (5760x2400) 12-Bit Unbinned PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p (--mode menus-only)")
     ap.add_argument("--lab-scope120p", action="store_true", help="Wave 22 Opt-In Lab R&D: Non-Licensed 100%% FF 2.40:1 CinemaScope @ 119.88p/100p (--mode menus-only)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Wave 24 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 50/59.94/100p PAL (--mode menus-only)")
     ap.add_argument("--lab-og1080-120p", action="store_true", help="Wave 28 Opt-In Lab R&D: 1080p 3:2 Open Gate @ 119.88p NTSC / 100p PAL (Winner A4, --mode menus-only)")
     ap.add_argument("--lab-gate3-pal50", action="store_true", help="Wave 24 Opt-In Lab R&D: Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 (--mode menus-only --pal)")
     ap.add_argument("--lab-og30p-4k", action="store_true", help="Wave 27 Opt-In Lab R&D: Full-Frame 4K 3:2 Open Gate @29.97p (+20.96ms, 0 V-ROI, --mode menus-only)")
     ap.add_argument("--lab-scope30p-12b", action="store_true", help="Wave 27 Opt-In Lab R&D: 12-bit Unbinned 4K 2.40:1 CinemaScope @29.97p (+12.23ms, --mode menus-only)")
+    ap.add_argument("--lab-raw-video", action="store_true", help="Wave 34 Path A Opt-In Lab R&D: Continuous 24p Internal Bayer RAW Video (raw_video_cp_c2_v1 + raw_video_c2_v1)")
     ap.add_argument("--lab-pal50-ff", action="store_true", help="Lab R&D Mode B: PAL 50p 95%%-FF 2.4:1 (requires --pal)")
     ap.add_argument("--lab-ff60p-2f", action="store_true", help="Wave 19e Native-0x0821 8-Lane Dual-Core Gate 2F FF 4K 60p (ff60p_2f_8lane_c2_v1, 8-lane MODE_SEL=0x08 r0111=0/r0652=3/r07d9=0 + live same-mode 0x0821->0x0821 SPI+SLVS-EC toggle, default-OFF)")
     ap.add_argument("--lab-ff60p-2e", action="store_true", help="Wave 19d Native-0x0821 Dual-Core Gate 2E v2 FF 4K 60p (ff60p_2e_v2_c2_v1, 6-lane 0x5002 SPI; superseded by --lab-ff60p-2f)")

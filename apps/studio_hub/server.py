@@ -11,7 +11,9 @@ Security & safety boundaries:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import base64
 import csv
+import hashlib
 import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +59,7 @@ STATIC_DIR = (_FROZEN_ROOT / "static") if (_FROZEN_ROOT / "static").is_dir() els
 THERMAL_SHIELD_THRESHOLD_C = 48.0
 MAX_THERMAL_CSV_ROWS = 10000
 MAX_THERMAL_SERIES_POINTS = 240
+MAX_ORGANIZER_PREVIEW_ACTIONS = 200
 _PII_PATH_RE = re.compile(
     r"(?:[A-Za-z]:\\[Uu]sers\\[^\\/\s\"']+|[A-Za-z]:/[Uu]sers/[^\\/\s\"']+|/[Uu]sers/[^/\s\"']+|/home/[^/\s\"']+)",
 )
@@ -66,7 +69,7 @@ def _redact_error_paths(msg: str) -> str:
     return _PII_PATH_RE.sub("<redacted-path>", str(msg or ""))
 
 
-def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None) -> None:
+def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None, context_label: str = "thermal telemetry path") -> None:
     cur = target
     seen: set[Path] = set()
     while cur not in seen:
@@ -77,12 +80,99 @@ def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None) -> None
             except OSError:
                 res = ""
             if not res.startswith("/private/"):
-                raise ValueError(f"Symlink rejected in thermal telemetry path: {cur.name or 'path'}")
+                raise ValueError(f"Symlink rejected in {context_label}: {cur.name or 'path'}")
         if stop_at is not None and cur == stop_at:
             break
         if cur.parent == cur:
             break
         cur = cur.parent
+
+
+def _resolve_safe_organizer_dir(raw_path: Any, *, must_exist: bool, field_name: str) -> Path:
+    """Strictly validate a directory path for Clean Media Organizer (no traversal, NULs, or symlinks)."""
+    if not isinstance(raw_path, str):
+        raise ValueError(f"Field '{field_name}' must be a directory path string.")
+    cleaned = raw_path.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned or any(ord(ch) < 0x20 for ch in cleaned):
+        raise ValueError(f"Field '{field_name}' is empty or contains invalid control characters.")
+    # Reject UNC network shares (\\host\share, //host/share) and Windows device prefixes (\\?\, \\.\)
+    # BEFORE any filesystem call so Windows never issues outbound SMB/NTLM requests.
+    if cleaned.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError(f"UNC network shares and Windows device paths are forbidden in '{field_name}'.")
+    segments = re.split(r"[\\/]+", cleaned)
+    if ".." in segments:
+        raise ValueError(f"Path traversal ('..') is forbidden in '{field_name}'.")
+
+    p = Path(cleaned).expanduser()
+    if p.is_symlink():
+        raise ValueError(f"Symlink rejected in '{field_name}': {p.name or 'path'}")
+
+    if must_exist:
+        if not p.exists():
+            raise FileNotFoundError(f"Directory not found for '{field_name}': {p.name or 'folder'}")
+        _reject_symlink_ancestors(p, context_label=f"media organizer {field_name}")
+        if not p.is_dir():
+            raise ValueError(f"Field '{field_name}' must point to an existing directory.")
+        return p.resolve(strict=True)
+
+    # Destination may not exist yet: walk up to deepest existing ancestor and reject any symlink.
+    pending_parts: list[str] = []
+    cur = p
+    while not cur.exists() and not cur.is_symlink():
+        if cur.parent == cur:
+            break
+        pending_parts.append(cur.name)
+        cur = cur.parent
+    if cur.is_symlink():
+        raise ValueError(f"Symlink rejected in '{field_name}': {cur.name or 'path'}")
+    if not cur.exists():
+        raise FileNotFoundError(f"Parent location not found for '{field_name}'.")
+    _reject_symlink_ancestors(cur, context_label=f"media organizer {field_name}")
+    if p.exists() and not p.is_dir():
+        raise ValueError(f"Destination '{field_name}' points to an existing file, not a directory.")
+    base_resolved = cur.resolve(strict=True)
+    return base_resolved.joinpath(*reversed(pending_parts)) if pending_parts else base_resolved
+
+
+def _assert_no_symlinks_under_subtrees(root: Path, subtree_names: tuple[str, ...], role_label: str) -> None:
+    """Reject symlinked directories or files under specified top-level subtrees (no symlink escape)."""
+    if not root.exists():
+        return
+    if root.is_symlink():
+        raise ValueError(f"Symlink rejected for {role_label}: {root.name or 'folder'}")
+    wanted = {n.upper() for n in subtree_names}
+    for child in root.iterdir():
+        if child.name.upper() not in wanted:
+            continue
+        if child.is_symlink():
+            raise ValueError(f"Symlink rejected inside {role_label}: {child.name}")
+        if child.is_dir():
+            for root_dir, dirnames, filenames in os.walk(child, followlinks=False):
+                rp = Path(root_dir)
+                for dn in dirnames:
+                    dp = rp / dn
+                    if dp.is_symlink():
+                        raise ValueError(f"Symlinked subdirectory rejected inside {role_label}: {dn}")
+                for fn in filenames:
+                    fp = rp / fn
+                    if fp.is_symlink():
+                        raise ValueError(f"Symlinked file rejected inside {role_label}: {fn}")
+
+
+def _assert_no_symlinks_under_sony_source(src_root: Path) -> None:
+    """Reject symlinked media folders or files inside a Sony SD root so organizer cannot escape source."""
+    _assert_no_symlinks_under_subtrees(src_root, ("DCIM", "PRIVATE", "MP_ROOT"), "source SD directory")
+
+
+def _assert_no_symlinks_under_organizer_dest(dst_root: Path) -> None:
+    """Reject symlinked output folders or files inside an existing destination directory (prevents write-through escape)."""
+    _assert_no_symlinks_under_subtrees(
+        dst_root,
+        ("PHOTOS", "VIDEOS", "CINEMADNG", "SLATE_LOGS"),
+        "destination output directory",
+    )
 
 
 def _resolve_safe_thermal_csv_path(raw_path: str) -> Path:
@@ -402,6 +492,52 @@ def _load_profile_sync_module() -> Any | None:
             except Exception:
                 return None
     return None
+
+
+def _load_clean_media_organizer_module() -> Any | None:
+    """Import tools/clean_media_organizer.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if (cand / "clean_media_organizer.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import clean_media_organizer as CMO  # type: ignore[import-not-found]
+                return CMO
+            except Exception:
+                return None
+    return None
+
+
+def _load_sooc_recipe_studio_module() -> Any | None:
+    """Import tools/sooc_recipe_studio.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if (cand / "sooc_recipe_studio.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import sooc_recipe_studio as SRS  # type: ignore[import-not-found]
+                return SRS
+            except Exception:
+                return None
+    return None
+
+
+def _sooc_recipe_swatches(SRS: Any, spec: Any) -> list[str]:
+    """Compute 4 deterministic RGB hex preview swatches for a Beat-Fuji SOOC recipe."""
+    probes = (
+        (0.14, 0.16, 0.21),
+        (0.24, 0.44, 0.48),
+        (0.76, 0.54, 0.36),
+        (0.92, 0.88, 0.82),
+    )
+    out: list[str] = []
+    for r, g, b in probes:
+        ro, go, bo = SRS.evaluate_grading_rgb(r, g, b, spec.grading)
+        ri = max(0, min(255, int(round(ro * 255.0))))
+        gi = max(0, min(255, int(round(go * 255.0))))
+        bi = max(0, min(255, int(round(bo * 255.0))))
+        out.append(f"#{ri:02x}{gi:02x}{bi:02x}")
+    return out
 
 
 class TooManySubscribersError(Exception):
@@ -1000,7 +1136,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=39,
+                total_steps=47,
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(job, argv, cfg),
             )
@@ -1248,6 +1384,259 @@ class StudioHubRuntime:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
         return PBA.vfx_export_payload(body)
 
+    # ── Wave 34 Clean Photos/ & Videos/ SD Organizer (Strictly Read-Only Source) ─
+
+    def _run_media_organizer(self, body: dict[str, Any], *, force_dry_run: bool) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "JSON object expected."}
+
+        CMO = _load_clean_media_organizer_module()
+        if CMO is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "ok": False, "error": "Clean Media Organizer module not installed."}
+
+        raw_src = body.get("source_path") if body.get("source_path") is not None else body.get("sd_path")
+        raw_dst = body.get("dest_path") if body.get("dest_path") is not None else body.get("out_path")
+
+        mode = str(body.get("mode") or "copy").strip().lower()
+        if mode not in ("copy", "hardlink"):
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "ok": False,
+                "error": "Field 'mode' must be 'copy' or 'hardlink' (source SD stays strictly read-only).",
+            }
+
+        for bkey in ("group_by_date", "verify_sha256", "include_proxies", "include_logs", "dry_run"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": f"Field '{bkey}' must be a boolean."}
+
+        group_by_date = bool(body.get("group_by_date", False))
+        verify_sha256 = bool(body.get("verify_sha256", True))
+        include_proxies = bool(body.get("include_proxies", True))
+        include_logs = bool(body.get("include_logs", True))
+        dry_run = True if force_dry_run else bool(body.get("dry_run", False))
+
+        try:
+            src_dir = _resolve_safe_organizer_dir(raw_src, must_exist=True, field_name="source_path")
+            _assert_no_symlinks_under_sony_source(src_dir)
+            if raw_dst is None or (isinstance(raw_dst, str) and not raw_dst.strip()):
+                if not dry_run:
+                    return HTTPStatus.BAD_REQUEST, {
+                        "valid": False,
+                        "ok": False,
+                        "error": "Field 'dest_path' is required to copy organized Photos/ & Videos/.",
+                    }
+                # Virtual sibling destination strictly for dry-run preview (never created on disk)
+                dst_dir = src_dir.parent / f"{src_dir.name}_Organized_Preview"
+                dest_label = "Photos/ & Videos/ (Preview)"
+            else:
+                dst_dir = _resolve_safe_organizer_dir(raw_dst, must_exist=False, field_name="dest_path")
+                if dst_dir.exists():
+                    _assert_no_symlinks_under_organizer_dest(dst_dir)
+                dest_label = dst_dir.name or "Organized"
+
+            if dst_dir == src_dir or src_dir in dst_dir.parents or dst_dir in src_dir.parents:
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "ok": False,
+                    "error": "Destination folder must be completely separate from the source SD card (source stays strictly read-only).",
+                }
+
+            res = CMO.organize_sony_sd_card(
+                src_dir,
+                dst_dir,
+                mode=mode,
+                group_by_date=group_by_date,
+                dry_run=dry_run,
+                verify_sha256=verify_sha256,
+                include_proxies=include_proxies,
+                include_logs=include_logs,
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            err_msg = _redact_error_paths(str(exc))
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": err_msg}
+
+        total_bytes = sum(int(a.get("bytes", 0)) for a in res.actions)
+        sanitized_actions: list[dict[str, Any]] = []
+        for a in res.actions[:MAX_ORGANIZER_PREVIEW_ACTIONS]:
+            sanitized_actions.append({
+                "status": str(a.get("status", "")),
+                "category": str(a.get("category", "")),
+                "source": str(a.get("source", "")),
+                "dest": str(a.get("dest", "")),
+                "bytes": int(a.get("bytes", 0)),
+            })
+
+        safe_errors = [_redact_error_paths(e) for e in res.errors]
+        return HTTPStatus.OK, {
+            "valid": True,
+            "ok": len(safe_errors) == 0,
+            "organizer_version": CMO.ORGANIZER_VERSION,
+            "app_version": M.APP_VERSION,
+            "source_read_only": True,
+            "dry_run": res.dry_run,
+            "mode": res.mode,
+            "group_by_date": res.group_by_date,
+            "verify_sha256": res.verify_sha256,
+            "include_proxies": include_proxies,
+            "include_logs": include_logs,
+            "source_label": src_dir.name or "SD_CARD",
+            "dest_label": dest_label,
+            "scanned_files": res.scanned_files,
+            "copied_files": res.copied_files,
+            "linked_files": res.linked_files,
+            "skipped_duplicates": res.skipped_duplicates,
+            "renamed_collisions": res.renamed_collisions,
+            "ignored_system_files": res.ignored_system_files,
+            "paired_xml_sidecars": res.paired_xml_sidecars,
+            "bytes_planned": total_bytes,
+            "bytes_transferred": res.bytes_transferred,
+            "category_counts": dict(res.category_counts),
+            "actions_total": len(res.actions),
+            "actions_truncated": len(res.actions) > MAX_ORGANIZER_PREVIEW_ACTIONS,
+            "actions": sanitized_actions,
+            "errors": safe_errors,
+        }
+
+    def media_organizer_preview_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return self._run_media_organizer(body, force_dry_run=True)
+
+    def media_organizer_run_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return self._run_media_organizer(body, force_dry_run=False)
+
+    # ── Wave 34 Beat-Fuji SOOC Recipe Studio (8 Presets -> .cube + 48 KB IPSX) ─
+
+    def sooc_recipes_list_payload(self) -> tuple[int, dict[str, Any]]:
+        SRS = _load_sooc_recipe_studio_module()
+        if SRS is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Beat-Fuji SOOC Recipe Studio module not installed."}
+        items = SRS.list_builtin_recipes()
+        enriched: list[dict[str, Any]] = []
+        for item in items:
+            spec = SRS.BUILTIN_RECIPES[item["recipe_id"]]
+            enriched.append({
+                **item,
+                "swatches": _sooc_recipe_swatches(SRS, spec),
+            })
+        return HTTPStatus.OK, {
+            "valid": True,
+            "studio_version": SRS.STUDIO_VERSION,
+            "schema_version": SRS.SCHEMA_VERSION,
+            "app_version": M.APP_VERSION,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+            "recipe_count": len(enriched),
+            "recipes": enriched,
+        }
+
+    def _resolve_sooc_spec(self, SRS: Any, body: dict[str, Any]) -> Any:
+        raw_id = body.get("recipe_id")
+        if raw_id is None:
+            raw_id = body.get("recipe")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raise ValueError("Field 'recipe_id' must be a non-empty built-in Beat-Fuji recipe ID.")
+        rid = raw_id.strip()
+        if rid not in SRS.BUILTIN_RECIPES:
+            raise ValueError(f"Unknown Beat-Fuji SOOC recipe '{rid}'.")
+        overrides = body.get("overrides")
+        if overrides is not None:
+            if not isinstance(overrides, dict):
+                raise ValueError("Field 'overrides' must be a JSON object.")
+            merged = dict(overrides)
+            merged["base_recipe"] = rid
+            merged.setdefault("recipe_id", rid)
+            return SRS.spec_from_dict(merged)
+        return SRS.BUILTIN_RECIPES[rid]
+
+    def sooc_recipe_compile_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        SRS = _load_sooc_recipe_studio_module()
+        if SRS is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Beat-Fuji SOOC Recipe Studio module not installed."}
+
+        raw_size = body.get("size", body.get("lut_size", 33))
+        if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size not in (17, 33):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'size' must be 17 or 33."}
+
+        emit_ipsx = body.get("emit_ipsx", True)
+        if not isinstance(emit_ipsx, bool):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'emit_ipsx' must be a boolean."}
+
+        try:
+            spec = self._resolve_sooc_spec(SRS, body)
+            cube_text = SRS.generate_cube_text(spec, lut_size=raw_size)
+            cube_bytes = cube_text.encode("ascii")
+            ipsx_bytes = SRS.compile_cube_to_ipsx_bytes(cube_text) if emit_ipsx else None
+            manifest = SRS.build_recipe_manifest(spec, raw_size, cube_bytes, ipsx_bytes)
+        except (ValueError, KeyError, TypeError) as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
+
+        stem = spec.recipe_id.upper()
+        filename = f"{stem}.cube"
+        ipsx_filename = f"{stem}.bin" if ipsx_bytes is not None else None
+        insp = M.inspect_cube_text(cube_text, filename=filename)
+        return HTTPStatus.OK, {
+            "valid": True,
+            "studio_version": SRS.STUDIO_VERSION,
+            "app_version": M.APP_VERSION,
+            "recipe_id": spec.recipe_id,
+            "name": spec.name,
+            "category": spec.category,
+            "description": spec.description,
+            "size": raw_size,
+            "filename": filename,
+            "suggested_name": spec.name[:32],
+            "cube_text": cube_text,
+            "cube_bytes": len(cube_bytes),
+            "cube_sha256": hashlib.sha256(cube_bytes).hexdigest(),
+            "ipsx_filename": ipsx_filename,
+            "ipsx_bytes": len(ipsx_bytes) if ipsx_bytes is not None else 0,
+            "ipsx_sha256": hashlib.sha256(ipsx_bytes).hexdigest() if ipsx_bytes is not None else None,
+            "ipsx_b64": base64.b64encode(ipsx_bytes).decode("ascii") if ipsx_bytes is not None else None,
+            "swatches": _sooc_recipe_swatches(SRS, spec),
+            "manifest": manifest,
+            "inspection": insp,
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
+
+    def start_sooc_recipe_push_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        slot = body.get("slot", 1)
+        if isinstance(slot, bool) or not isinstance(slot, int) or not (1 <= slot <= 16):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Slot must be an integer between 1 and 16."}
+
+        compile_req = {
+            "recipe_id": body.get("recipe_id", body.get("recipe")),
+            "overrides": body.get("overrides"),
+            "size": 33,
+            "emit_ipsx": True,
+        }
+        st, compiled = self.sooc_recipe_compile_payload(compile_req)
+        if st != int(HTTPStatus.OK) or not compiled.get("valid"):
+            return st, compiled
+
+        push_req = {
+            "cube_text": compiled["cube_text"],
+            "filename": compiled["filename"],
+            "slot": slot,
+            "name": str(body.get("name") or compiled.get("suggested_name") or "SOOC_RECIPE")[:32],
+            "go": bool(body.get("go", True)),
+            "disp_lut": bool(body.get("disp_lut", True)),
+            "usb_send": bool(body.get("usb_send", False)),
+        }
+        job_st, job_data = self.start_mlut_push_job(push_req)
+        if isinstance(job_data, dict):
+            job_data["recipe_id"] = compiled.get("recipe_id")
+            job_data["cube_sha256"] = compiled.get("cube_sha256")
+            job_data["ipsx_bytes"] = compiled.get("ipsx_bytes", 48128)
+            job_data["ipsx_sha256"] = compiled.get("ipsx_sha256")
+            job_data["slot"] = slot
+            job_data["nand_writes"] = 0
+            job_data["nvram_writes"] = 0
+        return job_st, job_data
+
     # ── Wave 30 First-Run Visual 1-Click BODYDATA.DAT Setup Wizard ──────────
 
     def setup_check_bodydata_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -1296,7 +1685,7 @@ class StudioHubRuntime:
             mode=profile,
             family="SETUP",
             cli_preview=cli_preview,
-            total_steps=81 if profile == "all" else 62,
+            total_steps=101 if profile == "all" else 62,
             warnings=[],
             worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
         )
@@ -2075,6 +2464,11 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path in ("/api/lut-lab/sooc-recipes", "/api/luts/sooc-recipes"):
+                status, data = runtime.sooc_recipes_list_payload()
+                self._send_json(status, data)
+                return
+
             if path == "/api/post-bridge/demo":
                 qs = parse_qs(urlparse(self.path).query)
                 fmt = qs.get("format", [None])[0]
@@ -2279,6 +2673,50 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.still_to_lut_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/lut-lab/sooc-recipes/compile", "/api/luts/sooc-recipes/compile"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.sooc_recipe_compile_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/lut-lab/sooc-recipes/push", "/api/luts/sooc-recipes/push"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.start_sooc_recipe_push_job(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/post-bridge/media-organizer/preview", "/api/post/media-organizer/preview"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "ok": False, "error": err})
+                    return
+                status, data = runtime.media_organizer_preview_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/post-bridge/media-organizer/organize", "/api/post/media-organizer/organize"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "ok": False, "error": err})
+                    return
+                status, data = runtime.media_organizer_run_payload(body)
                 self._send_json(status, data)
                 return
 

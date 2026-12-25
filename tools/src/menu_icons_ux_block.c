@@ -64,8 +64,8 @@ static const u32 UXER_ALIASES[UXER_NROWS] = {
 
 #define UXER_XPAN_SWIPE_OFF   0x0FE4ULL   /* xpan_stills data.swipe_clean_mute */
 
-#define UXER_TOAST_STD_MS     1600u
-#define UXER_TOAST_ISO_MS     1400u
+#define UXER_TOAST_STD_MS     2200u
+#define UXER_TOAST_ISO_MS     1600u
 
 /* Linux AArch64 syscalls */
 #define UXER_AT_FDCWD         (-100L)
@@ -135,13 +135,15 @@ struct uxer_data {
     u32 last_sid;
     u32 iso_busy;           /* ARMv8.0 LL/SC re-entrancy guard for ISO IPC */
     u32 synth_ms_lo;
-    u32 pad_align0;
+    u32 defaults_applied;   /* +0x64: 1 once default-ON Cinema Lab Icons (Row 2) initialized */
     u64 libobj_base;
     uxer_iso_dtap_fsm_t iso_fsm;
     u64 rec[2u * UXER_NLABELS];
 };
 
+_Static_assert(__builtin_offsetof(struct uxer_data, last)             == 0x0Cu, "dw[3] last");
 _Static_assert(__builtin_offsetof(struct uxer_data, shutdown)         == 0x1Cu, "dw[7] shutdown");
+_Static_assert(__builtin_offsetof(struct uxer_data, defaults_applied) == 0x64u, "defaults_applied");
 _Static_assert(__builtin_offsetof(struct uxer_data, feature_mask)     == 0x20u, "dw[8] feature_mask");
 _Static_assert(__builtin_offsetof(struct uxer_data, dual_mode)        == 0x24u, "dw[9] dual_mode");
 _Static_assert(__builtin_offsetof(struct uxer_data, icon_hits)        == 0x28u, "dw[10] icon_hits");
@@ -414,7 +416,8 @@ static void request_appfw_redraw(void) {
 }
 
 static void post_ux_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
-    (void)ux_post_toast(H.base, UX_SRC_UX_ERGO, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+    (void)ux_post_toast(H.base, UX_SRC_UX_ERGO, prio, accent, dur_ms,
+                        UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
 }
 
 __attribute__((noinline))
@@ -516,14 +519,31 @@ static void request_appfw_redraw(void) { host_request_redraw(); }
 static void ensure_labels(void) { host_ensure_labels(); }
 #endif
 
+/* Activate 43-icon Cinema Lab catalog by default (Row 2) on first open/lookup,
+ * while strictly respecting an explicit Row 0 "Off" commit! */
+static void uxer_ensure_defaults(volatile struct uxer_data *d) {
+    if (__atomic_load_n(&d->defaults_applied, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 zero = 0u;
+    if (__atomic_compare_exchange_n(&d->defaults_applied, &zero, 1u, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&d->commits, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&d->feature_mask, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+            __atomic_store_n(&d->feature_mask, UXER_F_ICONS, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->last, 2u, __ATOMIC_RELEASE);
+        }
+    }
+}
+
 /* =========================================================================
- * Runtime Hook 1: MenuDataMgr::getItemIconId(didx) (from cave 0x01655C08)
+ * Runtime Hook 1: MenuDataMgr::getItemIconId(mid) (from cave 0x01655C08)
  * ========================================================================= */
-u32 uxer_hook_get_item_icon(u32 didx) {
+u32 uxer_hook_get_item_icon(u32 mid) {
     volatile struct uxer_data *d = DATA();
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    uxer_ensure_defaults(d);
     u32 mask = __atomic_load_n(&d->feature_mask, __ATOMIC_ACQUIRE);
-    u32 icon = uxer_lookup_menu_icon(didx, (mask & UXER_F_ICONS) != 0u);
+    u32 icon = uxer_lookup_menu_icon(mid, (mask & UXER_F_ICONS) != 0u);
     if (icon != 0u) d->icon_hits++;
     else            d->icon_misses++;
     return icon;
@@ -673,11 +693,13 @@ u32 uxer_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h,
 __attribute__((section(".text.1avail"), used))
 #endif
 u32 uxer_avail(void) {
+    uxer_ensure_defaults(DATA());
     ensure_labels();
     return 0u; /* Always available in Stills & Movie */
 }
 
 u32 uxer_cond(void) {
+    uxer_ensure_defaults(DATA());
     ensure_labels();
     return 1u;
 }
@@ -693,6 +715,7 @@ u32 uxer_get(void) {
 }
 
 void uxer_set(u32 raw) {
+    uxer_ensure_defaults(DATA());
     ensure_labels();
     if (raw < UXER_NROWS) {
         __atomic_store_n(&DATA()->staged, raw + 1u, __ATOMIC_RELEASE);
@@ -735,17 +758,17 @@ u32 uxer_commit(u32 alias) {
         m   = UXER_F_ALL;
         dm  = UXER_DUAL_AUTO_PAIR;
         acc = UX_ACCENT_TEAL;
-        msg = "UX PRO * ALL 4 ACTIVE";
+        msg = "UX PRO * ICONS+ROLL+2xISO+DUAL";
     } else if (row == 2u) {
         m   = UXER_F_ICONS;
         dm  = UXER_DUAL_OFF;
         acc = UX_ACCENT_TEAL;
-        msg = "CINEMA MENU ICONS * ON";
+        msg = "CINEMA MENU ICONS * 43 ON";
     } else if (row == 3u) {
         m   = UXER_F_PB_BADGE;
         dm  = UXER_DUAL_OFF;
         acc = UX_ACCENT_GOLD;
-        msg = "PLAYBACK FILM BADGE * ON";
+        msg = "PLAYBACK ROLL ID BADGE * ON";
     } else if (row == 4u) {
         m   = UXER_F_ISO_DTAP;
         dm  = UXER_DUAL_OFF;
@@ -755,19 +778,20 @@ u32 uxer_commit(u32 alias) {
         m   = UXER_F_DUAL_DISP;
         dm  = UXER_DUAL_AUTO_PAIR;
         acc = UX_ACCENT_CYAN;
-        msg = "HIST + LEVEL * AUTO PAIR";
+        msg = "DUAL-DISP HIST+LEVEL * AUTO";
     } else if (row == 6u) {
         m   = UXER_F_ICONS | UXER_F_PB_BADGE | UXER_F_DUAL_DISP;
         dm  = UXER_DUAL_AUTO_PAIR;
         acc = UX_ACCENT_GOLD;
-        msg = "UX * ICONS + BADGE + H+L";
+        msg = "UX * ICONS + ROLL ID + DUAL";
     } else {
         m   = UXER_F_ALL;
         dm  = UXER_DUAL_ALWAYS_BOTH;
         acc = UX_ACCENT_TEAL;
-        msg = "UX PRO * ALWAYS HIST+LVL";
+        msg = "UX PRO * ALWAYS HIST+LEVEL";
     }
 
+    __atomic_store_n(&d->defaults_applied, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->dual_mode,    dm,  __ATOMIC_RELEASE);
     __atomic_store_n(&d->feature_mask, m,   __ATOMIC_RELEASE);
     __atomic_store_n(&d->last,         row, __ATOMIC_RELEASE);

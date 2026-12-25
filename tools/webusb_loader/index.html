@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+<title>Sony a7C II WebUSB RAM Loader</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --panel: #171c22;
+    --border: #2a323d;
+    --text: #e6ebf1;
+    --muted: #97a3b2;
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #eab308;
+    --err: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.45;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 14px;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; font-weight: 600; }
+  .badge {
+    font-size: 0.78rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card h2 {
+    margin: 0 0 8px 0;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .note { color: var(--muted); font-size: 0.88rem; margin: 0 0 12px 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  label.btn, button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 14px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #202730;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  input[type="file"] { display: none; }
+  textarea {
+    width: 100%;
+    min-height: 82px;
+    margin-top: 10px;
+    padding: 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #0c0f13;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    resize: vertical;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+    font-size: 0.84rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-weight: 500; }
+  td.mono { font-family: var(--mono); font-size: 0.76rem; word-break: break-all; }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .pill.pass { background: rgba(34, 197, 94, 0.16); color: var(--ok); }
+  .pill.fail { background: rgba(239, 68, 68, 0.18); color: var(--err); }
+  .pill.wait { background: rgba(234, 179, 8, 0.16); color: var(--warn); }
+  .progress-wrap {
+    width: 100%;
+    height: 8px;
+    background: #0c0f13;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 12px 0 8px 0;
+  }
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    transition: width 160ms linear;
+  }
+  pre#log {
+    margin: 0;
+    padding: 12px;
+    max-height: 240px;
+    overflow: auto;
+    background: #0c0f13;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+    color: #cfd8e3;
+  }
+  .banner {
+    padding: 10px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #12171d;
+    font-size: 0.86rem;
+    margin-bottom: 16px;
+  }
+  .banner.warn { border-color: #7c6216; color: #f6d57a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Sony a7C II (Ver. 2.01) WebUSB RAM Loader</h1>
+    <span class="badge">Volatile RAM Only &middot; 0 NAND &middot; 0 NVRAM &middot; Offline</span>
+  </header>
+
+  <div id="envBanner" class="banner">
+    Checking browser WebUSB and WebCrypto support...
+  </div>
+
+  <section class="card">
+    <h2>1. Preflight: Select Local Modules &amp; SHA-256 Manifest</h2>
+    <p class="note">
+      Choose your locally built <code>helper_c2/</code> folder and a SHA-256 manifest file (JSON or <code>sha256sum</code> text).
+      Every <code>.so</code> binary is hashed locally in your browser via <code>crypto.subtle.digest('SHA-256')</code> and verified
+      against the manifest before any USB command is allowed.
+    </p>
+    <div class="row">
+      <label class="btn" for="folderInput">Select helper_c2/ Folder</label>
+      <input id="folderInput" type="file" webkitdirectory multiple>
+      <label class="btn" for="manifestInput">Load SHA-256 Manifest</label>
+      <input id="manifestInput" type="file" accept=".json,.txt,.sha256">
+      <button id="verifyBtn" type="button">Verify SHA-256 Now</button>
+    </div>
+    <textarea id="manifestText" placeholder='Paste JSON manifest {"firmware":"2.01","files":{"libJit_...so":"<64-hex>"}} or sha256sum lines here...'></textarea>
+
+    <div id="verifySummary" class="note" style="margin-top:10px;">No modules verified yet.</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Module File</th>
+          <th>Size</th>
+          <th>Computed SHA-256</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="verifyBody">
+        <tr><td colspan="4" class="note">Select a local folder and manifest above.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>2. Hardware-Free Dry-Run Self-Test</h2>
+    <p class="note">
+      Validates MSC CBW/CSW framing, SCSI Inquiry parsing, Sony Service-Mode authentication,
+      SHA-256 tamper refusal, NVRAM/NOR packet blocking, and simulated cleanup without connecting a camera.
+    </p>
+    <div class="row">
+      <button id="dryRunBtn" type="button">Run Dry-Run Self-Test</button>
+      <span id="dryRunStatus" class="note" style="margin:0;">Not run yet.</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Connect Camera &amp; Load Verified Modules to Volatile RAM</h2>
+    <p class="note">
+      Set the camera to <strong>USB Connection Mode = Mass Storage</strong> and connect via USB-C
+      (desktop Chrome/Edge or Android USB-C OTG). Every module is removed from <code>/tmp/jiritsu/libJit.so</code>
+      immediately after loading, and <code>StopSenser</code> is always sent when finished.
+      A cold boot (battery removal) restores stock firmware state.
+    </p>
+    <div class="row">
+      <button id="connectBtn" type="button">Connect Camera (WebUSB)</button>
+      <button id="switchBtn" type="button" disabled>Switch MSC to Service Mode</button>
+      <button id="deployBtn" type="button" class="primary" disabled>Load Verified Modules to RAM</button>
+      <button id="disconnectBtn" type="button" disabled>Disconnect</button>
+    </div>
+    <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+    <div id="deviceStatus" class="note" style="margin:0;">No USB camera connected.</div>
+  </section>
+
+  <section class="card">
+    <h2>Activity Log</h2>
+    <pre id="log">Ready. Nothing is sent over USB until all selected .so files pass SHA-256 verification.</pre>
+  </section>
+</div>
+
+<script src="./webusb_pmca.js"></script>
+<script>
+(function () {
+  "use strict";
+  const P = window.SonyWebUsbPmca;
+
+  const envBanner = document.getElementById("envBanner");
+  const folderInput = document.getElementById("folderInput");
+  const manifestInput = document.getElementById("manifestInput");
+  const manifestText = document.getElementById("manifestText");
+  const verifyBtn = document.getElementById("verifyBtn");
+  const verifySummary = document.getElementById("verifySummary");
+  const verifyBody = document.getElementById("verifyBody");
+  const dryRunBtn = document.getElementById("dryRunBtn");
+  const dryRunStatus = document.getElementById("dryRunStatus");
+  const connectBtn = document.getElementById("connectBtn");
+  const switchBtn = document.getElementById("switchBtn");
+  const deployBtn = document.getElementById("deployBtn");
+  const disconnectBtn = document.getElementById("disconnectBtn");
+  const deviceStatus = document.getElementById("deviceStatus");
+  const progressBar = document.getElementById("progressBar");
+  const logEl = document.getElementById("log");
+
+  let selectedFiles = [];
+  let verifiedReport = null;
+  let activeTransport = null;
+
+  function appendLog(line) {
+    const ts = new Date().toISOString().slice(11, 19);
+    logEl.textContent += "\n[" + ts + "] " + line;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function setProgress(pct) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    progressBar.style.width = clamped + "%";
+  }
+
+  function updateButtons() {
+    const hasDev = activeTransport !== null;
+    const isMsc = hasDev && activeTransport.productId === P.SONY_PID_A7CII_MSC;
+    const isSenser = hasDev && P.SONY_SENSER_PIDS.includes(activeTransport.productId);
+    const allVerified = verifiedReport !== null && verifiedReport.ok && verifiedReport.verifiedCount > 0;
+    switchBtn.disabled = !isMsc;
+    deployBtn.disabled = !(isSenser && allVerified);
+    disconnectBtn.disabled = !hasDev;
+  }
+
+  function renderVerifyTable(report) {
+    verifyBody.textContent = "";
+    if (!report || !report.items || report.items.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.className = "note";
+      td.textContent = "No .so files loaded.";
+      tr.appendChild(td);
+      verifyBody.appendChild(tr);
+      return;
+    }
+    for (const item of report.items) {
+      const tr = document.createElement("tr");
+
+      const tdName = document.createElement("td");
+      tdName.className = "mono";
+      tdName.textContent = item.name;
+
+      const tdSize = document.createElement("td");
+      tdSize.className = "mono";
+      tdSize.textContent = item.size > 0 ? (item.size + " B") : "-";
+
+      const tdHash = document.createElement("td");
+      tdHash.className = "mono";
+      tdHash.textContent = item.actualSha256 || "-";
+
+      const tdStatus = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "pill " + (item.status === "PASS" ? "pass" : "fail");
+      pill.textContent = item.status;
+      tdStatus.appendChild(pill);
+      if (item.reason && item.status !== "PASS") {
+        const msg = document.createElement("div");
+        msg.className = "note";
+        msg.style.margin = "4px 0 0 0";
+        msg.textContent = item.reason;
+        tdStatus.appendChild(msg);
+      }
+
+      tr.appendChild(tdName);
+      tr.appendChild(tdSize);
+      tr.appendChild(tdHash);
+      tr.appendChild(tdStatus);
+      verifyBody.appendChild(tr);
+    }
+  }
+
+  async function runVerification() {
+    verifiedReport = null;
+    updateButtons();
+    if (selectedFiles.length === 0) {
+      verifySummary.textContent = "Select a local helper_c2/ folder containing .so files first.";
+      return;
+    }
+    if (!manifestText.value.trim()) {
+      verifySummary.textContent = "Load or paste a SHA-256 manifest before verifying.";
+      return;
+    }
+    try {
+      const manifest = P.parseManifest(manifestText.value);
+      const loaded = [];
+      for (const f of selectedFiles) {
+        if (!f.name.endsWith(".so")) continue;
+        const buf = new Uint8Array(await f.arrayBuffer());
+        loaded.push({ name: f.name, bytes: buf });
+      }
+      const rep = await P.verifyPayloadManifest(loaded, manifest);
+      verifiedReport = rep;
+      renderVerifyTable(rep);
+      if (rep.ok) {
+        verifySummary.textContent =
+          "Verified " + rep.verifiedCount + " module(s) for " + manifest.model +
+          " Ver. " + manifest.firmware + ". All SHA-256 pins matched.";
+        appendLog("SHA-256 preflight PASSED (" + rep.verifiedCount + " verified, 0 failed).");
+      } else {
+        verifySummary.textContent =
+          "Verification FAILED (" + rep.failedCount + " refused, " + rep.verifiedCount +
+          " passed). USB transfer remains locked.";
+        appendLog("SHA-256 preflight REFUSED: " + rep.failedCount + " file(s) failed verification.");
+      }
+    } catch (err) {
+      verifySummary.textContent = "Verification error: " + err.message;
+      appendLog("Manifest/verification error: " + err.message);
+    }
+    updateButtons();
+  }
+
+  // Environment check
+  const hasWebUsb = typeof navigator !== "undefined" && "usb" in navigator;
+  const hasWebCrypto = typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function";
+  if (hasWebUsb && hasWebCrypto) {
+    envBanner.textContent = "Browser ready: WebUSB and WebCrypto SHA-256 are available.";
+  } else {
+    envBanner.classList.add("warn");
+    envBanner.textContent =
+      "Limited environment: WebUSB=" + (hasWebUsb ? "available" : "unavailable (requires Chrome/Edge desktop or Android Chrome over HTTPS/localhost)") +
+      ", WebCrypto=" + (hasWebCrypto ? "available" : "unavailable") +
+      ". Hardware-free dry-run self-test can still be run if WebCrypto is available.";
+    connectBtn.disabled = !hasWebUsb;
+  }
+
+  folderInput.addEventListener("change", async function () {
+    selectedFiles = Array.from(folderInput.files || []).filter((f) => f.name.endsWith(".so"));
+    appendLog("Selected " + selectedFiles.length + " .so file(s) from local folder.");
+    if (manifestText.value.trim()) {
+      await runVerification();
+    } else {
+      verifySummary.textContent = "Loaded " + selectedFiles.length + " .so file(s). Load a SHA-256 manifest to verify.";
+    }
+  });
+
+  manifestInput.addEventListener("change", async function () {
+    const file = manifestInput.files && manifestInput.files[0];
+    if (!file) return;
+    manifestText.value = await file.text();
+    appendLog("Loaded manifest file: " + file.name);
+    if (selectedFiles.length > 0) {
+      await runVerification();
+    }
+  });
+
+  verifyBtn.addEventListener("click", runVerification);
+
+  dryRunBtn.addEventListener("click", async function () {
+    dryRunStatus.textContent = "Running self-test...";
+    appendLog("Starting hardware-free dry-run self-test...");
+    try {
+      const res = await P.runDryRunSelfTest();
+      for (const c of res.checks) {
+        appendLog("  [" + (c.ok ? "PASS" : "FAIL") + "] " + c.name + (c.detail ? " (" + c.detail + ")" : ""));
+      }
+      dryRunStatus.textContent = (res.ok ? "PASS: " : "FAIL: ") + res.passed + "/" + res.total + " checks passed.";
+      appendLog("Dry-run self-test complete: " + res.passed + "/" + res.total + " PASS.");
+    } catch (err) {
+      dryRunStatus.textContent = "FAIL: " + err.message;
+      appendLog("Dry-run self-test error: " + err.message);
+    }
+  });
+
+  connectBtn.addEventListener("click", async function () {
+    if (!hasWebUsb) return;
+    try {
+      const usbDev = await navigator.usb.requestDevice({
+        filters: [
+          { vendorId: P.SONY_VID, productId: P.SONY_PID_A7CII_MSC },
+          { vendorId: P.SONY_VID, productId: P.SONY_PID_SENSER },
+          { vendorId: P.SONY_VID, productId: P.SONY_PID_SENSER_LEGACY },
+          { vendorId: P.SONY_VID },
+        ],
+      });
+      if (activeTransport) {
+        await activeTransport.close();
+        activeTransport = null;
+      }
+      const tr = new P.WebUsbTransport(usbDev);
+      await tr.open();
+      activeTransport = tr;
+      const vidHex = "0x" + tr.vendorId.toString(16).padStart(4, "0");
+      const pidHex = "0x" + tr.productId.toString(16).padStart(4, "0");
+      const modeName = tr.productId === P.SONY_PID_A7CII_MSC
+        ? "Mass Storage (ready to switch to Service Mode)"
+        : P.SONY_SENSER_PIDS.includes(tr.productId)
+          ? "Service Mode (ready for verified RAM load)"
+          : "Other Sony USB Mode";
+      deviceStatus.textContent = "Connected: VID " + vidHex + " / PID " + pidHex + " — " + modeName;
+      appendLog("Connected USB device " + vidHex + ":" + pidHex + " (" + modeName + ").");
+    } catch (err) {
+      appendLog("USB connect cancelled or failed: " + err.message);
+    }
+    updateButtons();
+  });
+
+  switchBtn.addEventListener("click", async function () {
+    if (!activeTransport) return;
+    try {
+      const sess = new P.SonyRamLoaderSession(activeTransport, appendLog);
+      await sess.switchMscToServiceMode();
+      await activeTransport.close();
+      activeTransport = null;
+      deviceStatus.textContent = "Switch sent. Wait for camera to re-enumerate as PID 0x0336, then click Connect Camera again.";
+    } catch (err) {
+      appendLog("Service mode switch error: " + err.message);
+    }
+    updateButtons();
+  });
+
+  deployBtn.addEventListener("click", async function () {
+    if (!activeTransport || !verifiedReport || !verifiedReport.ok) {
+      appendLog("Refused: connect camera in Service Mode (0x0336) and pass SHA-256 verification first.");
+      return;
+    }
+    const items = verifiedReport.items.filter((i) => i.status === "PASS" && i.bytes);
+    if (items.length === 0) return;
+
+    deployBtn.disabled = true;
+    setProgress(0);
+    const sess = new P.SonyRamLoaderSession(activeTransport, appendLog);
+    try {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        appendLog("Step " + (i + 1) + "/" + items.length + ": " + item.name);
+        const res = await sess.runVerifiedLibrary({
+          name: item.name,
+          bytes: item.bytes,
+          expectedSha256: item.expectedSha256,
+        });
+        appendLog("Result (" + item.name + "): " + (res.resultText.trim() || "status 0x" + res.uploadStatus.toString(16)));
+        setProgress(((i + 1) / items.length) * 100);
+      }
+      deviceStatus.textContent = "Finished loading " + items.length + " verified module(s) into volatile RAM.";
+    } catch (err) {
+      appendLog("Deployment stopped safely: " + err.message);
+      deviceStatus.textContent = "Stopped: " + err.message;
+    } finally {
+      updateButtons();
+    }
+  });
+
+  disconnectBtn.addEventListener("click", async function () {
+    if (activeTransport) {
+      await activeTransport.close();
+      activeTransport = null;
+      deviceStatus.textContent = "Disconnected.";
+      appendLog("Disconnected USB device.");
+      setProgress(0);
+    }
+    updateButtons();
+  });
+
+  updateButtons();
+})();
+</script>
+</body>
+</html>

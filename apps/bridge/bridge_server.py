@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "33.2"
+SUITE_VERSION = "38.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -154,6 +154,16 @@ V31_SUPPORTED_FLAGS: tuple[str, ...] = (
     "--no-menu-icons",
     "--unfilter-lens",
     "--arcade",
+    "--bt-a2dp",
+    "--lab-58k-50p",
+    "--bt-earbud-mic",
+    "--field-triggers",
+    "--vintage-lens",
+    "--wifi-gallery",
+    "--apple-live-photo",
+    "--face-af-burst",
+    "--melanin-lab",
+    "--af-pro",
 )
 
 REMOTE_PRESETS: tuple[dict[str, Any], ...] = (

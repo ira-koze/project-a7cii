@@ -1,11 +1,19 @@
 /*
- * swipe_clean_ui_cave.S — Wave 32.3 / v33.2 Round 3B: Smart Progressive Horizontal Touch-Swipe Clean UI
+ * swipe_clean_ui_cave.S — Wave 35: Smart Progressive Horizontal Touch-Swipe Clean UI
  *                         (`swipe_clean_ui_c2_v1`, Levels 18/19/20, appFw.so)
  *
  * Strictly inside appFw.so free dead .rela.dyn gap 0x01655500..0x016559FF (<= 1280 B max).
- * Strictly Volatile RAM-Only: 0 NAND, 0 NVRAM (0x02E06CC0/0x02E068CC/0x02506FF0/0x02506218 +
- * 0x017937FC/0x01793BB4 osd_transfer_sender::hideCpWidget async IPC 0x8280074D: 0 NVRAM!),
- * 0 paid licenses, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 SVC, 0 BL.
+ * Strictly Volatile RAM-Only: 0 NAND, 0 NVRAM!
+ *   - Updates Sony's ACTUAL LiveView Runtime DISP PRMs read by all 220 LiveView UI callers
+ *     (`scr0132`, `scr0077`, `scr7173`, `is_on_histogram_detection_mode_repeat`):
+ *       * PRM 0x0F3B (Unified Monitor DISP @ 0x07E81B50; 187 UI callers)
+ *       * PRM 0x3552 (Stills Monitor DISP  @ 0x0802B428; 22 UI callers)
+ *       * PRM 0x3553 (Movie Monitor DISP   @ 0x0802B450; 11 UI callers)
+ *     writing value [+0x00], shadow *[+0x10], staging [+0x18] + PRM_FF0 + PRM_218 (0 NVRAM!)
+ *   - Invokes `osd_transfer_sender::getInstance @ 0x017937FC` + `hideCpWidget @ 0x01793BB4`
+ *     (async IPC 0x8280074D, 0 NVRAM) to hide Sony CP hardware widgets on Stage-1/Stage-2
+ *     and UNCONDITIONALLY restore `hideCpWidget(0)` on Swipe Left restore!
+ *   - 0 paid licenses, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 SVC, 0 BL.
  */
 .text
 .balign 4
@@ -20,18 +28,17 @@
 .equ APPFW_DSB_OFF,          0x05C1EFE0
 .equ APPFW_SYSMODE_OFF,      0x07E5D428  /* +0x000: system_mode, +0x228: guard_0x183 */
 .equ APPFW_SW_RIGHT_OFF,     0x07E72E48  /* +0x000: sw_right_cfg, +0x020: sw_left_cfg */
-.equ APPFW_DISP_MON_OFF,     0x07E76C90  /* +0x000: Unified (PRM 0x930), +0x0E0: Stills (0x937), +0x1C0: Movie (0x93E) */
+.equ APPFW_DISP_LV_UNIF_OFF, 0x07E81B50  /* PRM 0x0F3B: LiveView Unified Monitor DISP (+0x10 shadow*, +0x18 stage) */
+.equ APPFW_DISP_LV_ST_OFF,   0x0802B428  /* PRM 0x3552: Stills LV DISP; +0x28 = PRM 0x3553: Movie LV DISP */
 .equ APPFW_ICON_LEFT_OFF,    0x07EF5E28  /* +0x000: left_vis, +0x020: right_vis */
 
 .equ APPFW_PRM_LOCK_OFF,     0x02E06CC0  /* unlock = lock - 0x3F4 (0x02E068CC) */
 .equ APPFW_PRM_NOTIFY_FF0,   0x02506FF0  /* notify_218 = ff0 - 0xDD8 (0x02506218) */
 .equ APPFW_CPW_INST_OFF,     0x017937FC  /* osd_transfer_sender::getInstance(), hideCpWidget = +0x3B8 (0x01793BB4) */
 
-.equ PRM_ID_DISP_MON,        0x0930
-.equ PRM_ID_DISP_STILL_MON,  0x0937
-.equ PRM_ID_DISP_MOVIE_MON,  0x093E
+.equ PRM_ID_DISP_LV_UNIF,    0x0F3B
+.equ PRM_ID_DISP_LV_STILL,   0x3552      /* +1 = 0x3553 (Movie) */
 .equ DISP_NO_INFO,           1
-.equ DISP_MON_OFF,           6
 
 .equ XPAN_SAVED_DISP_OFF,    0x0114
 .equ XPAN_SWIPE_MUTE_OFF,    0x0FE4
@@ -79,21 +86,20 @@ swipe_common:
     add     x13, x12, x11
     ldr     w9, [x13]
     sub     w10, w9, #2
-    cmp     w10, #1
-    b.hi    .Lpass_stock
     ldr     w9, [x13, #0x228]
     cmp     w9, #1
-    b.eq    .Lpass_stock
+    ccmp    w10, #1, #2, ne
+    b.hi    .Lpass_stock
     orr     w17, w17, w10, lsl #10
 
     /* 3. Lock-free xpan_stills_c2_v1 peer discovery + UXMB v1 validation */
     ldr     w11, lit_xpan_avail_off
     ldr     x13, [x12, x11]
-    cmp     x13, #0x10, lsl #12
-    b.lo    .Lpass_stock
     sub     x14, x13, x12
     lsr     x14, x14, #26
-    cbz     x14, .Lpass_stock
+    cmp     x13, #0x10, lsl #12
+    ccmp    x14, #0, #4, hs
+    b.eq    .Lpass_stock
     and     x14, x13, #~0xfff
     ldp     w9, w10, [x14, #0x00]
     ldr     w11, lit_xpan_magic
@@ -102,10 +108,9 @@ swipe_common:
     b.ne    .Lpass_stock
     ldp     x9, x15, [x14, #0x08]
     cmp     x9, x12
-    b.ne    .Lpass_stock
     ldr     w9, [x14, #0x18]
     add     x9, x14, x9
-    cmp     x9, x13
+    ccmp    x9, x13, #0, eq
     b.ne    .Lpass_stock
     cmp     x15, #0x10, lsl #12
     b.lo    .Lpass_stock
@@ -119,43 +124,47 @@ swipe_common:
     b.hi    .Lpass_stock
     add     x14, x15, x10           /* x14 = struct ux_toast_bus * */
 
-    /* Compute ONCE: x13 = &PRM 0x0930, x10 = &PRM 0x0937/0x093E, w11 = nibble shift (0=Stills, 4=Movie) */
-    ldr     w9, lit_disp_mon_off
+    /* Compute ONCE: x13 = &PRM 0x0F3B (Unified LV DISP), x10 = &PRM 0x3552 (Stills) / 0x3553 (Movie),
+     * w11 = saved-nibble shift (0=Stills, 4=Movie) */
+    ldr     w9, lit_disp_unif_off
     add     x13, x12, x9
+    ldr     w9, lit_disp_st_off
+    add     x10, x12, x9
     lsr     w11, w17, #8
-    add     x10, x13, #0xe0
     cbz     w11, .Ldisp_ok
-    add     x10, x10, #0xe0
+    add     x10, x10, #0x28
 .Ldisp_ok:
     tbnz    w17, #1, .Lhandle_show
 
 /* ==================== HIDE PATH (0=HIDE_RIGHT, 1=HIDE_LEFT) ==================== */
-    /* Check BOTH unified PRM 0x0930 AND mode-specific PRM 0x0937/0x093E! */
+    /* Check BOTH LiveView Runtime DISP PRMs: 0x0F3B AND mode-specific 0x3552 (Stills) / 0x3553 (Movie)!
+     * Stills MON_OFF = 6 (5 is FOR_VF which should be hidden!); Movie MON_OFF = 5! */
+    mov     w16, #6
+    sub     w16, w16, w17, lsr #10
     ldr     w9, [x13]
     cmp     w9, #DISP_NO_INFO
-    ccmp    w9, #DISP_MON_OFF, #4, ne
+    ccmp    w9, w16, #4, ne
     b.ne    .Lh_disp_vis
     ldr     w9, [x10]
     cmp     w9, #DISP_NO_INFO
-    ccmp    w9, #DISP_MON_OFF, #4, ne
+    ccmp    w9, w16, #4, ne
     b.eq    .Lh_chk_touch
 
 .Lh_disp_vis:
-    /* Sony DISP shooting icons visible -> save (cur_disp+1) & switch BOTH 0x0930 + 0x0937/0x093E to NO_INFO + hideCpWidget(1)! */
+    /* Sony LiveView DISP (histogram/bars/icons) visible -> save (cur_disp+1) & switch 0x0F3B + 0x3552/0x3553 -> NO_INFO + hideCpWidget(1)! */
     and     w9, w9, #7
     add     w9, w9, #1
     lsl     w9, w9, w11
     mov     w16, #0x0f
     lsl     w16, w16, w11
-    add     x10, x15, #XPAN_SAVED_DISP_OFF
-    ldr     w11, [x10]
+    ldr     w11, [x15, #XPAN_SAVED_DISP_OFF]
     bic     w11, w11, w16
     orr     w11, w11, w9
-    stlr    w11, [x10]
+    add     x16, x15, #XPAN_SAVED_DISP_OFF
+    stlr    w11, [x16]
 
     mov     w9, #DISP_NO_INFO
-    adr     x16, .Lh_nat_vis_set
-    b       volatile_set_disp_mode
+    b       .Lh_call_vis
 
 .Lh_chk_touch:
     ldr     w11, lit_icon_left_off
@@ -170,33 +179,38 @@ swipe_common:
     csel    w13, w10, w9,  ne
     csel    w10, w9,  w10, ne
     csel    w11, w16, w11, ne
-    cmp     w13, #1
-    b.eq    .Lh_nat_vis_set
     cmp     w11, #1
     ccmp    w10, #1, #0, eq
-    cset    w16, eq
-    b       .Lh_common
-.Lh_nat_vis_set:
-    mov     w16, #1
-.Lh_common:
+    ccmp    w13, #1, #4, ne
+    b.ne    .Lh_stage2
+.Lh_touch_cpw:
+    /* DISP already NO_INFO, touch icons visible -> ensure CP widgets are hidden too! */
+    mov     w9, #0x101              /* bit8=CPW-only, bit0=hide(1) */
+.Lh_call_vis:
+    adr     x16, .Lh_vis_fin
+    b       volatile_set_disp_mode
+.Lh_vis_fin:
     add     x13, x15, #XPAN_SWIPE_MUTE_OFF
     ldar    w9, [x13]
-    ldr     w10, [x15, #XPAN_SWIPE_OV_OFF]
-    mov     w11, #UX_ACCENT_SLATE
-    cbnz    w16, .Lh_vis_fin
-    cbnz    w9, .Lconsume
-    cbz     w10, .Lconsume
-    mov     w9, #1
-    stlr    w9, [x13]
-    adr     x10, str_clean
-    adr     x16, .Lconsume
-    b       ux_publish_and_wake
-.Lh_vis_fin:
     cbnz    w9, .Lpass_stock
+    ldr     w10, [x15, #XPAN_SWIPE_OV_OFF]
     cbz     w10, .Lpass_stock
     adr     x10, str_again
     adr     x16, .Lpass_stock
-    b       ux_publish_and_wake
+    b       .Lu_slate
+.Lh_stage2:
+    add     x13, x15, #XPAN_SWIPE_MUTE_OFF
+    ldar    w9, [x13]
+    cbnz    w9, .Lconsume
+    ldr     w10, [x15, #XPAN_SWIPE_OV_OFF]
+    cbz     w10, .Lconsume
+    mov     w9, #1
+    stlr    w9, [x13]
+    /* Also guarantee CP widgets hidden on Smart Single-Swipe into Full Clean View! */
+    mov     w9, #0x101              /* bit8=CPW-only, bit0=hide(1) */
+    adr     x16, .Lh_clean_toast
+    b       volatile_set_disp_mode
+
 
 /* ==================== SHOW PATH (2=SHOW_RIGHT, 3=SHOW_LEFT) ==================== */
 .Lhandle_show:
@@ -216,19 +230,127 @@ swipe_common:
     ldar    w9, [x16]
     lsr     w15, w9, w11
     and     w15, w15, #0x0f
-    cbz     w15, .Lpass_stock
+    cbz     w15, .Lshow_cpw_only
     mov     w14, #0x0f
     lsl     w14, w14, w11
     bic     w9, w9, w14
     stlr    w9, [x16]
     ldr     w9, [x13]
-    ldr     w10, [x10]
+    ldr     w14, [x10]
     cmp     w9, #DISP_NO_INFO
-    ccmp    w10, #DISP_NO_INFO, #4, ne
-    b.ne    .Lpass_stock
+    ccmp    w14, #DISP_NO_INFO, #4, ne
+    b.ne    .Lshow_cpw_only
     sub     w9, w15, #1
+    b       .Lshow_go
+.Lshow_cpw_only:
+    /* Unconditionally restore CP widgets (hideCpWidget(0)) even if user pressed physical DISP button! */
+    mov     w9, #0x100              /* bit8=CPW-only, bit0=show(0) */
+.Lshow_go:
     adr     x16, .Lpass_stock
-    b       volatile_set_disp_mode
+    /* fall through into volatile_set_disp_mode */
+
+/*
+ * Helper volatile_set_disp_mode (0 ADRP, 0 BL, 0 LSE, 0 FP/SIMD, 0 NVRAM, AAPCS64-safe):
+ *   - If w9[8] == 0: Updates BOTH LiveView Runtime DISP PRMs:
+ *       PRM 0x0F3B (0x07E81B50) AND mode-specific PRM 0x3552 (0x0802B428) / 0x3553 (+0x28)
+ *       writing value [+0x00], shadow *[+0x10], and staging [+0x18] + 0x02506FF0 + 0x02506218,
+ *       then invokes osd_transfer_sender::hideCpWidget(new_val == NO_INFO ? 1 : 0)!
+ *   - If w9[8] == 1: CPW-only fast path -> skips PRM update and invokes hideCpWidget(w9 & 1)!
+ *   In:  x12 = appFw_base, w9 = new_disp_val (or 0x100|hide for CPW-only), w17[10] = (sm==3), x16 = ret_addr
+ *   Preserves: x0..x7, x12, x14, x15, x16, x17, x18..x30, sp
+ */
+volatile_set_disp_mode:
+    stp     x29, x30, [sp, #-0xb0]!
+    stp     x0,  x1,  [sp, #0x10]
+    stp     x2,  x3,  [sp, #0x20]
+    stp     x4,  x5,  [sp, #0x30]
+    stp     x6,  x7,  [sp, #0x40]
+    stp     x12, x14, [sp, #0x50]
+    stp     x15, x16, [sp, #0x60]
+    stp     x17, x19, [sp, #0x70]
+    stp     x20, x21, [sp, #0x80]
+    stp     x13, x10, [sp, #0x90]   /* &PRM 0x0F3B and &PRM 0x3552/0x3553 */
+
+    mov     w10, #PRM_ID_DISP_LV_STILL
+    add     w10, w10, w17, lsr #10  /* 0x3552 (Stills) or 0x3553 (Movie) */
+    orr     w19, w9, w10, lsl #16   /* w19[7:0]=val, w19[8]=cpw_only, w19[31:16]=mode_prm_id */
+    tbnz    w19, #8, .Lvdisp_cpw
+
+    ldr     w10, lit_prm_lock_off
+    add     x20, x12, x10           /* PRM_LOCK (0x02E06CC0) */
+    ldr     w10, lit_prm_ff0_off
+    add     x21, x12, x10           /* PRM_FF0  (0x02506FF0) */
+
+    ldr     w13, lit_prol_lock      /* 0xA9B97BFD */
+    ldr     w11, [x20]
+    ldr     w10, [x21]
+    sub     w10, w10, #0x30, lsl #12
+    cmp     w11, w13
+    ccmp    w10, w13, #0, eq
+    b.ne    .Lvdisp_cpw
+
+    stp     xzr, xzr, [sp, #0xa0]
+    add     x0, sp, #0xa0
+    blr     x20                     /* PRM_LOCK */
+
+    /* Write LiveView Runtime PRM 0x0F3B AND 0x3552/0x3553 ([+0x00], *[+0x10], [+0x18]) */
+    ldp     x13, x14, [sp, #0x90]
+    and     w9, w19, #0xff
+.Lv_wr:
+    str     w9, [x13]
+    str     w9, [x13, #0x18]
+    ldr     x10, [x13, #0x10]
+    cbz     x10, .Lv_ns
+    str     w9, [x10]
+.Lv_ns:
+    mov     x13, x14
+    mov     x14, #0
+    cbnz    x13, .Lv_wr
+
+    mov     w0, #PRM_ID_DISP_LV_UNIF
+    blr     x21                     /* PRM_FF0(0x0F3B) */
+    lsr     w0, w19, #16
+    blr     x21                     /* PRM_FF0(0x3552/0x3553) */
+
+    add     x0, sp, #0xa0
+    sub     x9, x20, #0x3f4
+    blr     x9                      /* PRM_UNLOCK before 0x02506218! */
+
+    sub     x21, x21, #0xdd8        /* PRM_218 (0x02506218) */
+    mov     w0, #PRM_ID_DISP_LV_UNIF
+    blr     x21
+    lsr     w0, w19, #16
+    blr     x21
+
+.Lvdisp_cpw:
+    /* Hide (1) / Show (0) CP hardware widgets (Shutter/F-stop/ISO/Battery bar) via async osd_transfer_sender! */
+    ldr     x12, [sp, #0x50]
+    ldr     w10, lit_cpw_inst_off
+    add     x20, x12, x10           /* 0x017937FC getInstance (0xA9BD7BFD) */
+    add     x21, x20, #0x3b8        /* 0x01793BB4 hideCpWidget (0xA9BE7BFD) */
+    ldr     w13, lit_prol_lock
+    add     w13, w13, #0x40, lsl #12
+    ldr     w11, [x20]
+    cmp     w11, w13
+    b.ne    .Lvdisp_out
+    blr     x20                     /* x0 = osd_transfer_sender* */
+    cbz     x0, .Lvdisp_out
+    and     w1, w19, #0xff
+    cmp     w1, #DISP_NO_INFO
+    cset    w1, eq                  /* w9==1 (NO_INFO or 0x101) -> HIDE(1), else SHOW(0)! */
+    blr     x21
+
+.Lvdisp_out:
+    ldp     x20, x21, [sp, #0x80]
+    ldp     x17, x19, [sp, #0x70]
+    ldp     x15, x16, [sp, #0x60]
+    ldp     x12, x14, [sp, #0x50]
+    ldp     x6,  x7,  [sp, #0x40]
+    ldp     x4,  x5,  [sp, #0x30]
+    ldp     x2,  x3,  [sp, #0x20]
+    ldp     x0,  x1,  [sp, #0x10]
+    ldp     x29, x30, [sp], #0xb0
+    ret     x16
 
 .Lconsume:
     mov     w0, #1
@@ -246,112 +368,12 @@ swipe_common:
     b       target_show_right_cont
     b       target_show_left_cont
 
-/*
- * Helper volatile_set_disp_mode (0 ADRP, 0 BL, 0 LSE, 0 FP/SIMD, 0 NVRAM, AAPCS64-safe):
- *   Updates BOTH unified PRM 0x0930 (0x07E76C90) AND mode-specific PRM 0x0937/0x093E (+0xE0/+0x1C0)
- *   + shadows + 0x02506FF0 + 0x02506218 notifications, AND calls osd_transfer_sender::hideCpWidget
- *   (0x017937FC / 0x01793BB4, async non-blocking OSAL IPC 0x8280074D) with 1 (NO_INFO) or 0 (restore)!
- *   In:  x12 = appFw_base, x13 = &PRM 0x0930, w9 = new_disp_val, w17[10] = (sm==3), x16 = ret_addr
- *   Preserves: x0..x7, x12, x14, x15, x16, x17, x18..x30, sp
- */
-volatile_set_disp_mode:
-    stp     x29, x30, [sp, #-0xa0]!
-    mov     x29, sp
-    stp     x0,  x1,  [sp, #0x10]
-    stp     x2,  x3,  [sp, #0x20]
-    stp     x4,  x5,  [sp, #0x30]
-    stp     x6,  x7,  [sp, #0x40]
-    stp     x12, x14, [sp, #0x50]
-    stp     x15, x16, [sp, #0x60]
-    stp     x17, x19, [sp, #0x70]
-    stp     x20, x21, [sp, #0x80]
-
-    mov     w10, #PRM_ID_DISP_STILL_MON
-    tbz     w17, #10, .Lvdisp_idok
-    add     w10, w10, #7            /* 0x093E (even; 0x0937 is odd!) */
-.Lvdisp_idok:
-    orr     w19, w9, w10, lsl #16   /* w19[7:0]=new_disp_val, w19[31:16]=mode_prm_id */
-
-    ldr     w10, lit_prm_lock_off
-    add     x20, x12, x10           /* PRM_LOCK (0x02E06CC0) */
-    ldr     w10, lit_prm_ff0_off
-    add     x21, x12, x10           /* PRM_FF0  (0x02506FF0) */
-
-    ldr     w13, lit_prol_lock      /* 0xA9B97BFD */
-    ldr     w11, [x20]
-    ldr     w10, [x21]
-    sub     w10, w10, #0x30, lsl #12
-    cmp     w11, w13
-    ccmp    w10, w13, #0, eq
-    b.ne    .Lvdisp_cpw
-
-    stp     xzr, xzr, [sp, #0x90]
-    add     x0, sp, #0x90
-    blr     x20                     /* PRM_LOCK */
-
-    /* Write BOTH unified PRM 0x0930 + shadow AND mode PRM 0x0937/0x093E + shadow */
-    ldr     x14, [sp, #0x50]
-    ldr     w10, lit_disp_mon_off
-    add     x14, x14, x10           /* &PRM 0x0930 */
-    and     w9, w19, #0xff
-    str     w9, [x14]
-    ldr     x10, [x14, #0x10]
-    cbz     x10, .Lvdisp_ns0
-    str     w9, [x10]
-.Lvdisp_ns0:
-    add     x14, x14, #0xe0
-    tbnz    w19, #16, .Lvdisp_m1    /* bit 16 == 1 for 0x0937 (Stills), 0 for 0x093E (Movie) */
-    add     x14, x14, #0xe0
-.Lvdisp_m1:
-    str     w9, [x14]
-    ldr     x10, [x14, #0x10]
-    cbz     x10, .Lvdisp_ns1
-    str     w9, [x10]
-.Lvdisp_ns1:
-    mov     w0, #PRM_ID_DISP_MON
-    blr     x21                     /* PRM_FF0(0x930) */
-    lsr     w0, w19, #16
-    blr     x21                     /* PRM_FF0(0x937/0x93E) */
-
-    add     x0, sp, #0x90
-    sub     x9, x20, #0x3f4
-    blr     x9                      /* PRM_UNLOCK before 0x02506218! */
-
-    sub     x21, x21, #0xdd8        /* PRM_218 (0x02506218) */
-    mov     w0, #PRM_ID_DISP_MON
-    blr     x21
-    lsr     w0, w19, #16
-    blr     x21
-
-.Lvdisp_cpw:
-    /* Hide (1) / Show (0) CP hardware widgets (Shutter/F-stop/ISO bar) via async osd_transfer_sender! */
-    ldr     x12, [sp, #0x50]
-    ldr     w10, lit_cpw_inst_off
-    add     x20, x12, x10           /* 0x017937FC getInstance (0xA9BD7BFD) */
-    add     x21, x20, #0x3b8        /* 0x01793BB4 hideCpWidget (0xA9BE7BFD) */
-    ldr     w13, lit_prol_lock
-    add     w13, w13, #0x40, lsl #12
-    ldr     w11, [x20]
-    cmp     w11, w13
-    b.ne    .Lvdisp_out
-    blr     x20                     /* x0 = osd_transfer_sender* */
-    cbz     x0, .Lvdisp_out
-    and     w1, w19, #0xff
-    cmp     w1, #DISP_NO_INFO
-    cset    w1, eq                  /* 1 = HIDE CP widgets on Stage-1 NO_INFO, 0 = SHOW on restore! */
-    blr     x21
-
-.Lvdisp_out:
-    ldp     x20, x21, [sp, #0x80]
-    ldp     x17, x19, [sp, #0x70]
-    ldp     x15, x16, [sp, #0x60]
-    ldp     x12, x14, [sp, #0x50]
-    ldp     x6,  x7,  [sp, #0x40]
-    ldp     x4,  x5,  [sp, #0x30]
-    ldp     x2,  x3,  [sp, #0x20]
-    ldp     x0,  x1,  [sp, #0x10]
-    ldp     x29, x30, [sp], #0xa0
-    ret     x16
+.Lh_clean_toast:
+    adr     x10, str_clean
+    adr     x16, .Lconsume
+.Lu_slate:
+    mov     w11, #UX_ACCENT_SLATE
+    /* fall through into ux_publish_and_wake */
 
 /*
  * Helper ux_publish_and_wake (0 stack, 0 ADRP, 0 LSE, bumps swipe_events @ x15+0xFEC):
@@ -420,7 +442,6 @@ ux_publish_and_wake:
     mov     w10, #1
     stlxr   w15, w10, [x13]
     cbnz    w15, .Lu_cas
-    ret     x16
 .Lu_clrex:
     clrex
 .Lu_ret:
@@ -436,7 +457,8 @@ lit_dsb_got_off:     .word APPFW_DSB_GOT_OFF
 lit_dsb_off:         .word APPFW_DSB_OFF
 lit_sysmode_off:     .word APPFW_SYSMODE_OFF
 lit_sw_right_off:    .word APPFW_SW_RIGHT_OFF
-lit_disp_mon_off:    .word APPFW_DISP_MON_OFF
+lit_disp_unif_off:   .word APPFW_DISP_LV_UNIF_OFF
+lit_disp_st_off:     .word APPFW_DISP_LV_ST_OFF
 lit_icon_left_off:   .word APPFW_ICON_LEFT_OFF
 lit_prm_lock_off:    .word APPFW_PRM_LOCK_OFF
 lit_prm_ff0_off:     .word APPFW_PRM_NOTIFY_FF0

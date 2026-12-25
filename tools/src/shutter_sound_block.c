@@ -243,6 +243,10 @@ struct shutter_data {
     u32 mmap_live;
     u32 cp_audio_override;  /* 1 when volatile CP-only 0x034C73D8 shutter channel is active */
     u32 saved_asig;         /* original Sony audio_sig to restore on Off / Silent ON / L38 */
+    u32 capture_calls;      /* Wave 35: real Electronic Shutter STILL_STAT rising-edge plays */
+    u32 last_still_stat;    /* previous PRM 0x0180 (0x07E5D5F0) byte for 0 -> 1 edge detection */
+    u32 last_sysmode;       /* last sampled system_mode (2=Stills, 3=Movie) */
+    u32 last_interval_rec;  /* last sampled PRM 0x0145 interval_rec_state (0x07E5C280) */
     u64 libobj_base;
     shutter_fsm_t fsm;
     u64 rec[2u * SHUTTER_NLABELS];
@@ -750,6 +754,37 @@ static void hw_restore_stock_slots(volatile struct shutter_data *d) {
     hw_free_cp_dmm(d);
 }
 
+static void hw_read_capture_state(volatile struct shutter_data *d,
+                                  u32 *out_sysmode, u32 *out_rec_active,
+                                  u32 *out_interval_rec, u32 *out_still_stat) {
+    *out_sysmode      = 0u;
+    *out_rec_active   = 1u;
+    *out_interval_rec = 1u;
+    *out_still_stat   = 0u;
+    if (!camera_runtime_ready()) return;
+    if (!prologue_ok(H.base, APPFW_GETTER_STILL_STAT, G_STILL_STAT, 5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_SYSMODE,    G_SYSMODE,    5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT0,  G_REC_STAT0,  5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT1,  G_REC_STAT1,  5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT2,  G_REC_STAT2,  5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_INTVL_REC,  G_INTVL_REC,  5u)) {
+        return;
+    }
+    u32 sysm = *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
+    u32 r0   = *(const volatile u32 *)(H.base + APPFW_REC_STAT0_OFF);
+    u32 r1   = *(const volatile u32 *)(H.base + APPFW_REC_STAT1_OFF);
+    u32 r2   = *(const volatile u32 *)(H.base + APPFW_REC_STAT2_OFF);
+    u32 rec  = ((r0 >= 1u && r0 <= 3u) || (r1 >= 1u && r1 <= 3u) || (r2 >= 1u && r2 <= 3u)) ? 1u : 0u;
+    u32 intv = *(const volatile u32 *)(H.base + APPFW_INTVL_REC_OFF);
+    u32 sst  = (u32)(*(const volatile u8 *)(H.base + APPFW_STILL_STAT_OFF));
+    d->last_sysmode      = sysm;
+    d->last_interval_rec = intv;
+    *out_sysmode      = sysm;
+    *out_rec_active   = rec;
+    *out_interval_rec = intv;
+    *out_still_stat   = sst;
+}
+
 __attribute__((noinline))
 static int hw_play_preview(volatile struct shutter_data *d) {
     if (!camera_runtime_ready()) return 0;
@@ -762,6 +797,21 @@ static int hw_play_preview(volatile struct shutter_data *d) {
     req.sync    = 1u;
     APPFW_FN(adf_request_t, APPFW_ADF_REQUEST)(&req, &err);
     d->preview_calls++;
+    return (err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int hw_play_capture(volatile struct shutter_data *d) {
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_ADF_REQUEST, G_ADF_REQUEST, 6u)) return 0;
+    struct adf_req_in req;
+    u32 err = 0u;
+    shutter_zero_bytes(&req, (u32)sizeof(req));
+    req.kind_id = SHUTTER_PREVIEW_KIND_ID;
+    req.arg1    = 1u;
+    req.sync    = 1u;
+    APPFW_FN(adf_request_t, APPFW_ADF_REQUEST)(&req, &err);
+    d->capture_calls++;
     return (err == 0u) ? 1 : 0;
 }
 
@@ -864,7 +914,11 @@ extern int  shutter_host_prepare_and_upload(volatile struct shutter_data *d, u32
 extern int  shutter_host_register_lpcm(volatile struct shutter_data *d);
 extern void shutter_host_unregister_slots(volatile struct shutter_data *d);
 extern void shutter_host_restore_stock(volatile struct shutter_data *d);
+extern void shutter_host_read_capture_state(volatile struct shutter_data *d,
+                                            u32 *out_sysmode, u32 *out_rec_active,
+                                            u32 *out_interval_rec, u32 *out_still_stat);
 extern int  shutter_host_play_preview(volatile struct shutter_data *d);
+extern int  shutter_host_play_capture(volatile struct shutter_data *d);
 extern void shutter_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  shutter_host_spawn_worker(void);
 extern u32  shutter_host_label_make(void);
@@ -884,7 +938,13 @@ static int  hw_prepare_and_upload_mode(volatile struct shutter_data *d, u32 mode
 static int  hw_register_lpcm_slots(volatile struct shutter_data *d) { return shutter_host_register_lpcm(d); }
 static void hw_unregister_slots(volatile struct shutter_data *d) { shutter_host_unregister_slots(d); }
 static void hw_restore_stock_slots(volatile struct shutter_data *d) { shutter_host_restore_stock(d); }
+static void hw_read_capture_state(volatile struct shutter_data *d,
+                                  u32 *out_sysmode, u32 *out_rec_active,
+                                  u32 *out_interval_rec, u32 *out_still_stat) {
+    shutter_host_read_capture_state(d, out_sysmode, out_rec_active, out_interval_rec, out_still_stat);
+}
 static int  hw_play_preview(volatile struct shutter_data *d) { return shutter_host_play_preview(d); }
+static int  hw_play_capture(volatile struct shutter_data *d) { return shutter_host_play_capture(d); }
 static void shutter_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(0ULL, UX_SRC_SHUTTER_SOUND, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     shutter_host_emit_toast(msg, prio, accent, dur_ms);
@@ -1021,7 +1081,46 @@ void shutter_teardown_sync(void) {
     __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
 }
 
-/* Detached 10 Hz worker (0% CPU when mode == Off!) */
+/* Wave 35 Fast 5 ms (200 Hz) Real Capture Edge Monitor:
+ * Detects PRM 0x0180 STILL_STAT (0x07E5D5F0) 0 -> 1 rising edge in Stills mode and immediately
+ * fires the exact proven speaker IPC (adf_sys_request kind_id=2) used by Preview Sound —
+ * re-asserting CP audio_sig override if Sony's capture sequence muted it, while strictly
+ * auto-muting in Movie mode, Video REC, Timelapse/Intervalometer, and Silent Mode ON!
+ * Returns 1 if fast 5 ms polling should stay active, 0 for 100 ms idle cadence. */
+static int shutter_capture_poll_step(volatile struct shutter_data *d) {
+    u32 shut = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
+    u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    u32 cpr  = __atomic_load_n(&d->cp_registered, __ATOMIC_ACQUIRE);
+    u32 sysm = 0u, rec = 1u, intv = 1u, cur_still = 0u;
+    hw_read_capture_state(d, &sysm, &rec, &intv, &cur_still);
+
+    u32 prev_still = d->last_still_stat;
+    d->last_still_stat = cur_still;
+
+    if (shut != 0u || mode < SHUTTER_ROW_LEICA || mode > SHUTTER_ROW_SD_WAV || cpr == 0u) {
+        return 0;
+    }
+
+    u32 sm = SHUTTER_SILENT_ON, sig = SHUTTER_ASIG_OFF, vol = 0u, vol_en = 0u;
+    hw_read_audio_state(d, &sm, &sig, &vol, &vol_en);
+    u32 native_aok = shutter_audio_allowed_ex(sm, sig, vol, vol_en);
+    u32 can_ovr    = shutter_can_cp_override_asig(sm, sig, vol, vol_en);
+    u32 aok_eff    = (native_aok || (can_ovr && d->cp_audio_override)) ? 1u : 0u;
+
+    if (shutter_capture_should_play(mode, aok_eff, cpr, sysm, rec, intv, prev_still, cur_still)) {
+        /* Re-assert volatile CP-only shutter channel before firing in case Sony capture prep
+         * pushed Audio Signals=Off to CP via 0x033909b0 / 0x03399d6c / 0x0305e478! */
+        if (!native_aok && can_ovr) {
+            (void)hw_enable_cp_shutter_audio(d, sig);
+        }
+        (void)hw_play_capture(d);
+    }
+
+    return (aok_eff != 0u && sysm == 2u && rec == 0u && intv == 0u) ? 1 : 0;
+}
+
+/* Detached worker: 200 Hz (5 ms) low-latency capture edge monitor in Stills LiveView,
+ * 10 Hz (100 ms) housekeeping sync, and 0% CPU (exits cleanly) when mode == Off! */
 __attribute__((used))
 void *shutter_worker_main(void *arg) {
     (void)arg;
@@ -1029,44 +1128,67 @@ void *shutter_worker_main(void *arg) {
     __atomic_store_n(&d->worker_state, SHUTTER_WORKER_RUNNING, __ATOMIC_RELEASE);
 
     u32 resume_settle = 0u;
+    u32 subtick = 0u;
 #ifndef HOST_TEST
     long prev_susp = -1L;
 #endif
 
     for (;;) {
-#ifndef HOST_TEST
-        {
-            /* Suspend-to-RAM wake-settle guard: after Linux suspend resume, CP reboots and
-               clears DMM/AdfSystemSoundTable, so settle 1.5 s then force clean re-upload! */
-            struct { long sec; long nsec; } tb, tm;
-            if (sc2(SH_NR_CLOCK_GETTIME, 7L /* CLOCK_BOOTTIME */, (long)&tb) == 0L &&
-                sc2(SH_NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)&tm) == 0L) {
-                long susp = ((tb.sec - tm.sec) << 10) + ((tb.nsec - tm.nsec) >> 20);
-                if (prev_susp >= 0L && susp > prev_susp + 512L) {
-                    resume_settle = 15u; /* 15 x 100 ms = 1.5 s */
-                    d->dmm_cp_handle      = 0u;
-                    d->dmm_cp_id2         = 0u;
-                    d->dmm_cp_size        = 0u;
-                    d->dmm_cp_phys        = 0ULL;
-                    d->pcm_bytes          = 0u;
-                    d->fsm.uploaded_mode  = 0u;
-                    d->fsm.cp_registered  = 0u;
-                    __atomic_store_n(&d->cp_registered, 0u, __ATOMIC_RELEASE);
-                    (void)__atomic_add_fetch(&d->reload_gen, 1u, __ATOMIC_ACQ_REL);
-                }
-                prev_susp = susp;
+        u32 need_full = (subtick == 0u) ? 1u : 0u;
+        if (!need_full) {
+            if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+                __atomic_load_n(&d->preview_req, __ATOMIC_ACQUIRE) != 0u ||
+                __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != d->fsm.active_mode ||
+                __atomic_load_n(&d->reload_gen, __ATOMIC_ACQUIRE) != d->fsm.uploaded_gen) {
+                need_full = 1u;
             }
         }
+
+        if (need_full) {
+#ifndef HOST_TEST
+            {
+                /* Suspend-to-RAM wake-settle guard: after Linux suspend resume, CP reboots and
+                   clears DMM/AdfSystemSoundTable, so settle 1.5 s then force clean re-upload! */
+                struct { long sec; long nsec; } tb, tm;
+                if (sc2(SH_NR_CLOCK_GETTIME, 7L /* CLOCK_BOOTTIME */, (long)&tb) == 0L &&
+                    sc2(SH_NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)&tm) == 0L) {
+                    long susp = ((tb.sec - tm.sec) << 10) + ((tb.nsec - tm.nsec) >> 20);
+                    if (prev_susp >= 0L && susp > prev_susp + 512L) {
+                        resume_settle = 15u; /* 15 x 100 ms = 1.5 s */
+                        d->dmm_cp_handle      = 0u;
+                        d->dmm_cp_id2         = 0u;
+                        d->dmm_cp_size        = 0u;
+                        d->dmm_cp_phys        = 0ULL;
+                        d->pcm_bytes          = 0u;
+                        d->fsm.uploaded_mode  = 0u;
+                        d->fsm.cp_registered  = 0u;
+                        d->last_still_stat    = 0u;
+                        __atomic_store_n(&d->cp_registered, 0u, __ATOMIC_RELEASE);
+                        (void)__atomic_add_fetch(&d->reload_gen, 1u, __ATOMIC_ACQ_REL);
+                    }
+                    prev_susp = susp;
+                }
+            }
 #endif
-        if (resume_settle > 0u && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
-            resume_settle--;
-            sleep_ms(100u);
-            continue;
+            if (resume_settle > 0u && __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u) {
+                resume_settle--;
+                subtick = 0u;
+                sleep_ms(100u);
+                continue;
+            }
+
+            int keep_going = shutter_worker_tick(d);
+            if (!keep_going) break;
         }
 
-        int keep_going = shutter_worker_tick(d);
-        if (!keep_going) break;
-        sleep_ms(100u);
+        int fast = shutter_capture_poll_step(d);
+        if (fast) {
+            subtick = (subtick + 1u >= 20u) ? 0u : (subtick + 1u);
+            sleep_ms(5u);
+        } else {
+            subtick = 0u;
+            sleep_ms(100u);
+        }
     }
 
     __atomic_store_n(&d->worker_state, SHUTTER_WORKER_STOPPED, __ATOMIC_RELEASE);

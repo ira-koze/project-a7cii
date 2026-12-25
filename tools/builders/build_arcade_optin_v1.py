@@ -61,6 +61,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 import capstone as C
@@ -150,6 +151,13 @@ APPFW_SCRMGR_TOPID       = 0x01E4BD4C
 APPFW_DRAW_STATE_B_FN    = 0x01E4C4DC
 APPFW_DRAW_STATE_B_GOT   = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF   = 0x05C1EFE0
+APPFW_CPW_INST           = 0x017937FC  # Verified Ver. 2.01 osd_transfer_sender::getInstance()
+APPFW_CPW_HIDE           = 0x01793BB4  # Verified Ver. 2.01 osd_transfer_sender::hideCpWidget(mgr, 1/0)
+APPFW_ADF_REQUEST        = 0x034C7D98  # Verified Ver. 2.01 adf_sys_request speaker SFX IPC (0 NVRAM!)
+APPFW_GETTER_SILENT_MODE = 0x028680BC  # Verified Ver. 2.01 Silent Mode getter
+APPFW_SILENT_MODE_OFF    = 0x07E6F140  # 0=SILENT_ON (muted), 1=SILENT_OFF (audible)
+APPFW_GETTER_AUDIO_SIG   = 0x0286CDE8  # Verified Ver. 2.01 Audio Signals getter
+APPFW_AUDIO_SIG_OFF      = 0x07E735B8  # 0=ON, 1=SHUTTER_ONLY, 2=OTHER_ONLY, 3=OFF
 
 LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
@@ -1020,6 +1028,11 @@ def build_pool_header(pool_h: Path):
     g_scrmgr        = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top    = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_draw_state_b  = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
+    g_cpw_inst      = struct.unpack("<4I", appfw.at(APPFW_CPW_INST, 16))
+    g_cpw_hide      = struct.unpack("<4I", appfw.at(APPFW_CPW_HIDE, 16))
+    g_adf_req       = struct.unpack("<6I", appfw.at(APPFW_ADF_REQUEST, 24))
+    g_silent_mode   = struct.unpack("<5I", appfw.at(APPFW_GETTER_SILENT_MODE, 20))
+    g_audio_sig     = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUDIO_SIG, 20))
     g_inst          = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext        = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_infra_getinst = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETINST, 32))
@@ -1030,6 +1043,11 @@ def build_pool_header(pool_h: Path):
     assert g_sysmode[4] == 0xD65F03C0
     assert g_rec_status[4] == 0xD65F03C0
     assert g_draw_state_b[6] == 0xD65F03C0
+    assert g_cpw_inst == (0xA9BD7BFD, 0x910003FD, 0xA90153F3, 0xB0023E93), f"Bad CPW_INST: {[hex(w) for w in g_cpw_inst]}"
+    assert g_cpw_hide == (0xA9BE7BFD, 0x910003FD, 0xF9000BF3, 0xAA0003F3), f"Bad CPW_HIDE: {[hex(w) for w in g_cpw_hide]}"
+    assert g_adf_req[0] == 0xA9BE7BFD, f"Bad ADF_REQUEST prologue[0]: 0x{g_adf_req[0]:08x}"
+    assert g_silent_mode[4] == 0xD65F03C0, f"Bad SILENT_MODE getter ret: 0x{g_silent_mode[4]:08x}"
+    assert g_audio_sig[4] == 0xD65F03C0, f"Bad AUDIO_SIG getter ret: 0x{g_audio_sig[4]:08x}"
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
     assert appfw.relative[APPFW_DRAW_STATE_B_GOT] == APPFW_DRAW_STATE_B_OFF
     # Verify libObj InfraInput singleton pointer lives inside PT_LOAD[1] BSS!
@@ -1192,6 +1210,13 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DRAW_STATE_B_FN     0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT    0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF    0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_CPW_INST            0x{APPFW_CPW_INST:x}UL",
+        f"#define APPFW_CPW_HIDE            0x{APPFW_CPW_HIDE:x}UL",
+        f"#define APPFW_ADF_REQUEST         0x{APPFW_ADF_REQUEST:x}UL",
+        f"#define APPFW_GETTER_SILENT_MODE  0x{APPFW_GETTER_SILENT_MODE:x}UL",
+        f"#define APPFW_SILENT_MODE_OFF     0x{APPFW_SILENT_MODE_OFF:x}UL",
+        f"#define APPFW_GETTER_AUDIO_SIG    0x{APPFW_GETTER_AUDIO_SIG:x}UL",
+        f"#define APPFW_AUDIO_SIG_OFF       0x{APPFW_AUDIO_SIG_OFF:x}UL",
         f"#define LIBOBJ_INST               0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT             0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL               0x{LIBOBJ_IMPL:x}UL",
@@ -1207,6 +1232,11 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_SCRMGR[8]         = {{ {fmt_u32(g_scrmgr)} }};",
         f"static const u32 G_SCRMGR_TOP[8]     = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_DRAW_STATE_B[7]   = {{ {fmt_u32(g_draw_state_b)} }};",
+        f"static const u32 G_CPW_INST[4]       = {{ {fmt_u32(g_cpw_inst)} }};",
+        f"static const u32 G_CPW_HIDE[4]       = {{ {fmt_u32(g_cpw_hide)} }};",
+        f"static const u32 G_ADF_REQUEST[6]    = {{ {fmt_u32(g_adf_req)} }};",
+        f"static const u32 G_SILENT_MODE[5]    = {{ {fmt_u32(g_silent_mode)} }};",
+        f"static const u32 G_AUDIO_SIG[5]      = {{ {fmt_u32(g_audio_sig)} }};",
         f"static const u32 G_INFRA_GETINST[8]  = {{ {fmt_u32(g_infra_getinst)} }};",
         f"static const u32 G_INFRA_FINDIDX[8]  = {{ {fmt_u32(g_infra_findidx)} }};",
         f"static const u32 G_INFRA_GETCACHE[8] = {{ {fmt_u32(g_infra_getcache)} }};",
@@ -1358,9 +1388,29 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
         host_exe = _paths.host_exe(td / "test_arcade_optin_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              "-I", str(td), str(td / "test_arcade_optin_v1.c"), "-o", str(host_exe)])
-        host_out = run([str(host_exe)])
+        preview_ppm = STAGE_PARENT / "doom_preview.ppm"
+        host_out = run([str(host_exe), "--preview", str(preview_ppm)])
         print("  [HOST x86_64]", host_out.strip().replace("\n", "\n  [HOST x86_64] "))
         assert "ALL " in host_out and "UNIT ASSERTIONS PASSED" in host_out
+        if preview_ppm.is_file():
+            ppm_raw = preview_ppm.read_bytes()
+            hdr_end = ppm_raw.index(b"\n255\n") + 5
+            hdr_toks = ppm_raw[:hdr_end].decode("ascii").split()
+            pw, ph = int(hdr_toks[1]), int(hdr_toks[2])
+            rgb = ppm_raw[hdr_end:]
+            assert len(rgb) == pw * ph * 3, f"Bad PPM payload {len(rgb)} vs {pw*ph*3}"
+            scan = b"".join(b"\x00" + rgb[y * pw * 3 : (y + 1) * pw * 3] for y in range(ph))
+            def _png_chunk(tag: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            png_bytes = (
+                b"\x89PNG\r\n\x1a\n"
+                + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", pw, ph, 8, 2, 0, 0, 0))
+                + _png_chunk(b"IDAT", zlib.compress(scan, 6))
+                + _png_chunk(b"IEND", b"")
+            )
+            preview_png = STAGE_PARENT / "doom_preview.png"
+            preview_png.write_bytes(png_bytes)
+            print(f"  [VISUAL PROOF] Wrote {preview_ppm.name} ({len(ppm_raw):,} B) & {preview_png.name} ({len(png_bytes):,} B, {pw}x{ph})")
     else:
         host_out = "SKIPPED (A7CII_SKIP_HOST_TESTS=1)"
         print("  [SKIP] Host C unit test skipped.")

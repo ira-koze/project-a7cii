@@ -1,6 +1,6 @@
 """Build, host-test, cross-compile, dual-deploy, and exhaustively audit main_control_c2_v2 for Sony ILCE-7CM2 (a7C II Ver. 2.01).
 
-Wave 6 Cinema UX Upgrade (eliminates duplicate LUT icons, puts 1-tap Cinema Scopes right next to Display LUT, puts Open Gate on Stills Main 1):
+Wave 6 Cinema UX Upgrade (eliminates duplicate LUT icons, puts 1-tap Cinema Scopes right next to Display LUT, preserves Stills Main 1 battery corner clearance):
   1. Movie Main 1 Dashboard (scr7001_1003, 5x4 grid, 20/20 slots filled — ZERO empty box, ZERO duplicate LUT icons!):
      - Row 1 (1,3): Shutter Mode (Speed <-> Angle, mid=0x19f) in Movie M/S/A/P/S&Q (dynamic Speed/Angle 70x60 icons!)
      - Row 1 (1,4): Compact Shutter Speed / Native FX2 Shutter Angle (mid=0x5d1) / Var. Shutter (w=2->1)
@@ -22,8 +22,11 @@ Wave 6 Cinema UX Upgrade (eliminates duplicate LUT icons, puts 1-tap Cinema Scop
      - (2,17): Cinema Scopes (mid=0x415, repurposed truly-dead [65] 0x5a54fd0 — gated by `appfw_cond_gamma_assist() != 0`,
                auto-appears on Main 2 when Log Shooting == Off so Cinema Scopes is ALWAYS 1-tap on Main 1 or Main 2!)
   3. Stills Main 1 Dashboard (scr7001_1003 Stills col9 +0x54):
-     - (1,19): Open Gate (mid=0x09a, repurposed truly-dead [67] 0x5a1c328 — native 70x60 4K AoV icon 0x02004b57!)
-       Placed in Stills mode where og_avail() is active & clickable (auto-hides cleanly without og_menu_c2_v1)!
+     - Kept 100% stock (slots 1..18 only; descriptor [67] 0x5a1c328 untouched at (0,0))!
+       Ver. 2.01 view_list_shooting_setting (0x01806f1c / 0x0180b1c4..0x0180b29c) renders Sony's
+       embedded view_battery ([99%] + USB plug) directly over Row 4 bottom-right (slots 19..20);
+       keeping Stills Main 1 at stock max_slot=18 guarantees zero tile/battery overlap!
+       Open Gate stays #1 in Cinema Lab -> G01 -> Open Gate (and customizable via Fn/Custom Key).
   4. Crisp Verified 70x60 Native Sony Icons (ALL 16 verified 70x60 flg=0xc0000000 in image_00/01/02_32_IPSX.uxc, ZERO duplicate LUT icons!):
      - Embed LUT File (0x5a04c60, Log Shooting Setting & Movie Fn): Write/Embed File leaf=0x020047de,
        On=(0x020047e9, 0x02004812), Off=(0x020047f3, 0x02004887) — 100% distinct from Display LUT!
@@ -232,12 +235,13 @@ def fw_ld(va, n):
     return appfw[foff : foff + n]
 
 
-# Verify ALL 9 repurposed descriptors are (0,0) on BOTH a7C II Stills (+0x54) AND a7C II Movie (+0xec)!
+# Verify ALL 8 repurposed Movie descriptors are (0,0) on BOTH a7C II Stills (+0x54) AND a7C II Movie (+0xec)!
+# Note: Descriptor [67] (0x5a1c328) is deliberately left untouched stock (0,0) so Stills Main 1 stays at
+# stock max_slot=18 and NEVER collides with Sony's embedded view_battery widget in Row 4 bottom-right!
 REPURPOSED_DESCS = [
     (13, 0x5998238, "Shutter Mode M1 (1,3)"),
     (30, 0x59fb7d8, "Cinema Scopes M1 (1,16)"),
     (65, 0x5a54fd0, "Cinema Scopes M2 (2,17)"),
-    (67, 0x5a1c328, "Open Gate Stills M1 (1,19)"),
     (69, 0x5a25820, "Shutter Mode M2 (2,12)"),
     (41, 0x5a3d968, "Marker Display M2 (2,13)"),
     (29, 0x5a55118, "De-Squeeze Display M2 (2,14)"),
@@ -249,7 +253,15 @@ for idx, dva, lbl in REPURPOSED_DESCS:
     mp, ms = struct.unpack_from("<II", fw_ld(dva + 0xec, 8))
     assert (sp, ss) == (0, 0), f"Descriptor [{idx}] {lbl} is NOT dead in a7C II Stills: ({sp},{ss})!"
     assert (mp, ms) == (0, 0), f"Descriptor [{idx}] {lbl} is NOT dead in a7C II Movie: ({mp},{ms})!"
-print(f"Verified all {len(REPURPOSED_DESCS)} repurposed descriptors are 100% (0,0) in BOTH a7C II Stills & Movie!")
+# Build-time Stills Main 1 battery corner clearance proof (0x05c1ed98: all 73 descriptors, col 9 +0x54):
+stills_m1_max_slot = 0
+for _di in range(73):
+    _dptr = struct.unpack_from("<Q", fw_ld(0x5c1ed98 + _di * 8, 8))[0]
+    _sp, _ss = struct.unpack_from("<II", fw_ld(_dptr + 0x54, 8))
+    if _sp == 1 and _ss > stills_m1_max_slot:
+        stills_m1_max_slot = _ss
+assert stills_m1_max_slot == 18, f"Expected stock a7C II Stills Main 1 max_slot==18, got {stills_m1_max_slot}!"
+print(f"Verified all {len(REPURPOSED_DESCS)} repurposed Movie descriptors are 100% (0,0) and Stills Main 1 stays stock max_slot={stills_m1_max_slot} (slots 19..20 clear for view_battery)!")
 
 # 4. Build ordered MP_LM list: guards -> cave chunks -> 3 hooks -> Fn/CK/Dial item data -> group counts
 lm_guards = [
@@ -387,10 +399,9 @@ ld_writes = [
     (0x59fb7dc, struct.pack("<I", 0x0bc), struct.pack("<I", 0x415)),
     (0x59fb8c4, struct.pack("<II", 0, 0), struct.pack("<II", 1, 16)),
 
-    # --- Stills Main 1 Dashboard (col9 +0x54): 1-tap Open Gate where og_avail() is active! ---
-    # [67] Repurposed dead desc (0x5a1c328): mid 0x0be->0x09a (Open Gate, native 70x60 4K icon 0x02004b57!), Stills (0,0)->(1,19)
-    (0x5a1c32c, struct.pack("<I", 0x0be), struct.pack("<I", 0x09a)),
-    (0x5a1c37c, struct.pack("<II", 0, 0), struct.pack("<II", 1, 19)),
+    # --- Stills Main 1 Dashboard (col9 +0x54): 100% stock (slots 1..18) ---
+    # Descriptor [67] (0x5a1c328) deliberately untouched so Row 4 slots 19..20 remain clear
+    # for Sony's embedded view_battery ([99%] + USB plug) in view_list_shooting_setting!
 
     # --- Main 2 Dashboard (0x5c1ed98): ZERO duplicate Log Shooting, ZERO blank icons, 5 Cinema Monitoring tiles! ---
     # [69] Repurposed dead Mic Directivity (0x5a25820): mid 0x155->0x19f (Shutter Mode), M28 (0,0)->(2,12) [Flex via hook]
@@ -416,6 +427,12 @@ ld_writes = [
 for va, old_b, new_b in ld_writes:
     actual = fw_ld(va, len(old_b))
     assert actual == old_b, f"MP_LD mismatch at 0x{va:x}: expected {old_b.hex()}, got {actual.hex()}"
+    # Regression guard: NEVER write Stills Main 1 col 9 (+0x54) on any Main12 descriptor (protects battery corner)!
+    for _di in range(73):
+        _dptr = struct.unpack_from("<Q", fw_ld(0x5c1ed98 + _di * 8, 8))[0]
+        assert not (va < _dptr + 0x5c and _dptr + 0x54 < va + len(old_b)), (
+            f"FATAL: ld_write @ 0x{va:x} modifies Stills Main 1 col 9 (+0x54) on desc [{_di}]!"
+        )
 
 # 6. Strict self-check: ZERO .rela.dyn/.rela.plt 8-byte overlaps & zero self-overlaps!
 def check_rela(sec_name, guards, writes):
@@ -457,7 +474,7 @@ print(f"\nHeader counts: mp_lm={total_lm} ({len(lm_guards)} guards + {len(lm_wri
 
 out_h = STAGE_DIR / "expected_mp_main_control_c2_v2.h"
 lines = [
-    '/* Generated by build_main_control_v2.py (Wave 23B staged) for A7C II 2.01: Main 1 (1,16) & Main 2 (2,17) Cinema Scopes (distinct 0x02001d05 Metering Mode reticle, NOT Pixel Shift 0x02002f7b!) + Stills Main 1 (1,19) Open Gate + Main 2 Marker/De-Squeeze/Zebra/Peaking + all 11 Cinema Lab leaf fallback 70x60 icons + Fn/CK/Dial. Cave 0x1657300..0x16573df (224 B, strictly before markers_og @ 0x16573e0), 0B .data/.bss. */',
+    '/* Generated by build_main_control_v2.py (Wave 23B staged) for A7C II 2.01: Main 1 (1,16) & Main 2 (2,17) Cinema Scopes (distinct 0x02001d05 Metering Mode reticle, NOT Pixel Shift 0x02002f7b!) + stock Stills Main 1 (max_slot=18, unobstructed view_battery corner!) + Main 2 Marker/De-Squeeze/Zebra/Peaking + all 11 Cinema Lab leaf fallback 70x60 icons + Fn/CK/Dial. Cave 0x1657300..0x16573df (224 B, strictly before markers_og @ 0x16573e0), 0B .data/.bss. */',
     '#define MP_DESIGN "main_control_c2_v2"',
     '#define MP_LIB "appFw.so"',
     '#define MP_LM_ORDERED 1',
@@ -490,7 +507,7 @@ print(f"Wrote {out_h}")
 
 # 8. Compile Level 19 & Level 20 shared objects strictly inside STAGE_DIR!
 cc_base = [
-    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-implicit-float", "-mno-outline-atomics", "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize", "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",

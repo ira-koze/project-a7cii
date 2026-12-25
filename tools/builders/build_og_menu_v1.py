@@ -82,16 +82,18 @@ ROW_VAS        = {577: 0x5a1c5b8, 578: 0x5a1c670, 579: 0x5a1c728, 1538: 0x599e1a
 #    fixing the misleading stock 0x0584 caution "Rec Frame Rate 24p"!
 CAUTION_ORIG  = 0x00004946
 CAUTION_NEW   = 0x00003975
-# 2. Stills Fn Menu (Tab 0 Grp 0 Image Quality/Rec, entry [21] is ALREADY didx=0x09a!):
+# 2. Movie-Only Fn Menu (Tab 0 Grp 0 Image Quality/Rec, entry [21] is ALREADY didx=0x09a!):
+#    Wave 35: Stills Fn (+0x00 = 0x3e1a73b) stays stock 0 (HIDDEN in Stills!); Movie Fn (+0x01 = 0x3e1a73c) = 1!
 FN_ENTRY_VA   = 0x3e1a71c
-FN_COL9_S_VA  = 0x3e1a73b   # FN_ENTRY_VA + 4 + 9*3 (Stills Fn 0x1b ONLY; Movie/PB stay 0)
-# 3. Stills Custom Key (Tab 0 Grp 0 Image Quality/Rec, slot [15] 100%-dead donor didx=0x055, 0 nonzero bytes across all cols!):
+FN_COL9_S_VA  = 0x3e1a73b   # FN_ENTRY_VA + 4 + 9*3 (Stills Fn stays 0; +1 = 0x3e1a73c Movie Fn!)
+FN_COL9_M_VA  = 0x3e1a73c   # Movie Fn = 1 (0 collisions!)
+# 3. Movie-Only Custom Key (Tab 0 Grp 0 Image Quality/Rec, slot [15] 100%-dead donor didx=0x055):
 CK_TABLE_VA   = 0x3e3a0b8   # header u32 == 6
 CK_GRP0_VA    = 0x3e3a0c8   # mgrp=0, title=0x0200606e (Image Quality/Rec), cnt=28
 CK_SLOT15_VA  = 0x3e3b0c4   # CK_GRP0_VA + 0x0c + 15 * 0x110 (stock didx=0x055, all 268 trailing bytes zero)
 CK_SLOT15_OLD = 0x55        # stock dead didx=0x055 (85) in CK slot 15
 CK_COL9_VA    = 0x3e3b146   # CK_SLOT15_VA + 4 + 9 * 14 (14 key-type bytes)
-CK_STILLS_KT  = bytes([1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])  # Stills key types {8, 9, 0xd} ONLY!
+CK_MOVIE_KT   = bytes([0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0])  # Exact Ver. 2.01 Movie-only key types (matches CK[8..27])!
 # 4. Donor press/release events from a7C II-dead mid=0x04a (74, leaf 0x5a288a8, col9=0):
 #    CRUCIAL: (0x021600d9, 0x021600da) ARE registered across all 33 shooting-screen handler tables
 #    (0x50df004 -> 0x524, 0x50df69c -> 0x525, ..., right next to stock Stills RAW File Type 0x021600d7)!
@@ -759,27 +761,28 @@ def build_menu_sites(labels):
     assert bytes(rows[1545][0x1c:0x1e]) == b"\x01\x01"
 
     # Row site patches (in appFw RELRO AND mirrored into the 6 contiguous rows appended to pb_block!)
-    # Wave 7 Stills visibility fix: row +0x1c is Stills mode visibility (+0x1d is Movie, read at 0x1b5def0 & 0x1b61ffc -> 0x1b5e250).
-    # Note: row +0x20..+0x47 is u16 model_enable[20] (0x1b76940/0x1b76980 -> col 9 = +0x32), so +0x20/+0x24 are other models!
+    # Wave 35 Movie-Only Visibility Fix:
+    #   - Native rows 577/578/579 keep stock +0x1c/+0x1d == (0x00, 0x01) [Stills HIDDEN, Movie VISIBLE]!
+    #   - Donor rows 1538/1541/1545 flip +0x1c: 0x01 -> 0x00 so ALL 6 rows are strictly Movie-only (0x00, 0x01)!
     row_plan = [
-        (577,  0x1c, b"\x01"),                      # Wave 7: Stills visible (row +0x1c: 0 -> 1; +0x1d already 1)
         (577,  0x32, struct.pack("<H", 1)),
         (577,  0x48, b"\xff" * 8),                  # clear stock 4K-angle Off icon -> clean text-only
         (577,  0xa8, struct.pack("<I", CAUTION_NEW)),  # direct caution 0x3975 (Shoot Mode Movie/S&Q/TL)
-        (578,  0x1c, b"\x01"),                      # Wave 7: Stills visible (row +0x1c: 0 -> 1; +0x1d already 1)
         (578,  0x32, struct.pack("<H", 1)),
         (578,  0x48, b"\xff" * 8),                  # clear stock 4K-angle On icon -> clean text-only
         (578,  0xa8, struct.pack("<I", CAUTION_NEW)),
-        (579,  0x1c, b"\x01"),                      # Wave 7: Stills visible (row +0x1c: 0 -> 1; +0x1d already 1)
         (579,  0x32, struct.pack("<H", 1)),
         (579,  0xa8, struct.pack("<I", CAUTION_NEW)),
-        (1538, 0x32, struct.pack("<H", 1)),         # row 1538 +0x1c/+0x1d already (1, 1); Mode 5 (4K 2.4:1 = 3840x1600)
+        (1538, 0x1c, b"\x00"),                      # Wave 35: Movie-only (0x00 Stills hidden, 0x01 Movie visible)
+        (1538, 0x32, struct.pack("<H", 1)),         # Mode 5 (4K 2.4:1 = 3840x1600)
         (1538, 0x60, struct.pack("<II", 5, LEAF_SID)),
         (1538, 0xa8, struct.pack("<I", CAUTION_NEW)),
-        (1541, 0x32, struct.pack("<H", 1)),         # row 1541 +0x1c/+0x1d already (1, 1); Mode 4 (5.7K 2.4:1 = 5760x2400)
+        (1541, 0x1c, b"\x00"),                      # Wave 35: Movie-only (0x00 Stills hidden, 0x01 Movie visible)
+        (1541, 0x32, struct.pack("<H", 1)),         # Mode 4 (5.7K 2.4:1 = 5760x2400)
         (1541, 0x60, struct.pack("<II", 4, LEAF_SID)),
         (1541, 0xa8, struct.pack("<I", CAUTION_NEW)),
-        (1545, 0x32, struct.pack("<H", 1)),         # row 1545 +0x1c/+0x1d already (1, 1); Mode 3 (6.9K 2.4:1 = 6912x2880)
+        (1545, 0x1c, b"\x00"),                      # Wave 35: Movie-only (0x00 Stills hidden, 0x01 Movie visible)
+        (1545, 0x32, struct.pack("<H", 1)),         # Mode 3 (6.9K 2.4:1 = 6912x2880)
         (1545, 0x60, struct.pack("<II", 3, LEAF_SID)),
         (1545, 0xa8, struct.pack("<I", CAUTION_NEW)),
     ]
@@ -807,10 +810,10 @@ def build_menu_sites(labels):
     # Stills Fn, Stills Custom Key, and My Menu (readers: 0x1b5a10c, 0x1b5ddfc, 0x1b5ebac, 0x1b62038, 0x1b63acc, 0x1b76630).
     # Wave 9 Main Menu screen fix: LEAF_VA + 0x20 (0x5a43be8: 0x00d4 -> 0x02e1 scr7001_1006_controller, matching dsqmenu,
     # scope_osd, and 57 stock Sony Stills leaves with scr=(0x02e1, 0x00d4) so Main Menu commits ONLY on ENTER!).
+    # Wave 35: LEAF_VA + 0x28..+0x29 stays stock (0x00 Stills hidden, 0x01 Movie visible) — guarded read-only below!
     leaf_sites = [
         (LEAF_VA + 0x18, 1, appfw.at(LEAF_VA + 0x18, 8), struct.pack("<II", EV_ON, EV_OFF), LEAF_VA + 0x18 - RW_DELTA),
         (LEAF_VA + 0x20, 1, appfw.at(LEAF_VA + 0x20, 4), struct.pack("<I", 0x000002e1),     LEAF_VA + 0x20 - RW_DELTA),
-        (LEAF_VA + 0x28, 1, appfw.at(LEAF_VA + 0x28, 1), b"\x01",                           LEAF_VA + 0x28 - RW_DELTA),
         (LEAF_VA + 0x3e, 1, appfw.at(LEAF_VA + 0x3e, 2), struct.pack("<H", 1),              LEAF_VA + 0x3e - RW_DELTA),
         (LEAF_VA + 0xb8, 1, appfw.at(LEAF_VA + 0xb8, 4), struct.pack("<I", CAUTION_NEW),    LEAF_VA + 0xb8 - RW_DELTA),
         (LEAF_VA + 0x54, 1, appfw.at(LEAF_VA + 0x54, 4), struct.pack("<I", 6),              LEAF_VA + 0x54 - RW_DELTA),
@@ -828,6 +831,7 @@ def build_menu_sites(labels):
         (ROW_VAS[1545],   0, appfw.at(ROW_VAS[1545], 8),    b"", ROW_VAS[1545]   - RW_DELTA),
         (LEAF_VA + 0x10,  0, appfw.at(LEAF_VA + 0x10, 8),   b"", LEAF_VA + 0x10  - RW_DELTA),
         (LEAF_VA + 0x24,  0, appfw.at(LEAF_VA + 0x24, 4),   b"", LEAF_VA + 0x24  - RW_DELTA),
+        (LEAF_VA + 0x28,  0, appfw.at(LEAF_VA + 0x28, 2),   b"", LEAF_VA + 0x28  - RW_DELTA),
         (LEAF_VA + 0x60,  0, appfw.at(LEAF_VA + 0x60, 16),  b"", LEAF_VA + 0x60  - RW_DELTA),
     ]
     guards_d.sort(key=lambda x: x[0])
@@ -835,15 +839,17 @@ def build_menu_sites(labels):
     # Order: guards -> row sites -> label slots -> leaf sites (count +0x54 LAST!)
     pb_ds = guards_d + row_sites + label_sites + leaf_sites
 
-    # seg0 (.rodata): ELF guard + Stills Fn Menu (0x3e1a73b) + Stills Custom Key (slot 15 in Image Quality/Rec, didx BEFORE col9!)
+    # seg0 (.rodata): ELF guard + Movie-Only Fn Menu (0x3e1a73c; Stills 0x3e1a73b guarded 0x00!)
+    # + Movie-Only Custom Key (slot 15 in Image Quality/Rec, didx BEFORE col9!)
     pb_s0 = [
         (0x000000,     0, appfw.buf[:16],                               b""),
         (FN_ENTRY_VA,  0, appfw.buf[FN_ENTRY_VA : FN_ENTRY_VA + 4],     b""),
-        (FN_COL9_S_VA, 1, b"\x00",                                      b"\x01"),
+        (FN_COL9_S_VA, 0, b"\x00",                                      b""),
+        (FN_COL9_M_VA, 1, b"\x00",                                      b"\x01"),
         (CK_TABLE_VA,  0, appfw.buf[CK_TABLE_VA : CK_TABLE_VA + 4],     b""),
         (CK_GRP0_VA,   0, appfw.buf[CK_GRP0_VA : CK_GRP0_VA + 12],      b""),
         (CK_SLOT15_VA, 1, struct.pack("<I", CK_SLOT15_OLD),             struct.pack("<I", LEAF_GRP)),
-        (CK_COL9_VA,   1, b"\x00" * 14,                                 CK_STILLS_KT),
+        (CK_COL9_VA,   1, b"\x00" * 14,                                 CK_MOVIE_KT),
     ]
     s0_spans = sorted((a, len(ob)) for a, _, ob, _ in pb_s0)
     for (a, la), (b, _) in zip(s0_spans, s0_spans[1:]):
@@ -854,7 +860,7 @@ def build_menu_sites(labels):
         if k == 1:
             assert len(ob) == len(nb) and ob != nb
 
-    # Pointers (16 R_AARCH64_RELATIVE slots)
+    # Pointers (18 R_AARCH64_RELATIVE slots: leaf + ALL 6 rows' cond + avail!)
     ptr_specs = [
         (LEAF_VA + 0x58,       "rows"),
         (LEAF_VA + 0x70,       "cond"),
@@ -862,6 +868,8 @@ def build_menu_sites(labels):
         (LEAF_VA + 0x80,       "set"),
         (LEAF_VA + 0x88,       "commit"),
         (LEAF_VA + 0xa8,       "avail"),
+        (ROW_VAS[577]  + 0x58, "cond"),
+        (ROW_VAS[578]  + 0x58, "cond"),
         (ROW_VAS[579]  + 0x58, "cond"),
         (ROW_VAS[1538] + 0x58, "cond"),
         (ROW_VAS[1541] + 0x58, "cond"),
@@ -989,6 +997,22 @@ def compile_pic_block(pool_h: Path, magic: int, block_rows):
             "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-Wall", "-Wextra", "-Werror"
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "og_menu_block.c"), "-o", str(obj)])
+        # Zero R_AARCH64_ABS64 / R_AARCH64_ABS32 reloc audit on object file (prevents Section 1B ptrs!)
+        ob = obj.read_bytes()
+        o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+        o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+        o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+        for i in range(o_shnum):
+            sh = o_shoff + i * o_shent
+            sh_name, sh_type, _, _, sh_off, sh_sz = struct.unpack_from("<IIQQQQ", ob, sh)
+            if sh_type == 4:
+                snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+                for roff in range(sh_off, sh_off + sh_sz, 24):
+                    r_off, r_info, _ = struct.unpack_from("<QQq", ob, roff)
+                    rtype = r_info & 0xFFFFFFFF
+                    assert rtype not in (257, 258, 1025, 1027), (
+                        f"FORBIDDEN absolute reloc type {rtype} in {snm} @ 0x{r_off:x}!"
+                    )
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
              f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none",
              str(obj), "-o", str(elf)])

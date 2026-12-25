@@ -157,6 +157,12 @@ int main(void) {
     CHK(evf_mode_from_alias(214u) == 4u && evf_w25_for_mode(4u) == 7u && evf_debounce_for_mode(4u) == 0u, "mode 4 LCD-Only");
     CHK(evf_mode_from_alias(999u) == 99u, "invalid alias rejected");
 
+    /* 1a. Wave 35 Un-Grey availability rule: enabled in Stills & Movie idle; greyed ONLY during REC 1..3! */
+    CHK(evf_avail_for_rec(0u, 0u, 0u) == 0u, "evf_avail enabled in idle Stills/Movie (0,0,0)");
+    CHK(evf_avail_for_rec(4u, 0u, 0u) == 0u, "evf_avail enabled outside REC 1..3");
+    CHK(evf_avail_for_rec(1u, 0u, 0u) == 1u && evf_avail_for_rec(0u, 2u, 0u) == 1u && evf_avail_for_rec(0u, 0u, 3u) == 1u,
+        "evf_avail greyed out ONLY during active Movie REC (1..3)");
+
     /* 1b. Display decider truth table across Auto:1, Auto:2, LCD-Only */
     CHK(sony_display_decider(1u, 1, 1) == 1 && sony_display_decider(1u, 1, 0) == 0, "Auto:1 LCD-open lock truth");
     CHK(sony_display_decider(2u, 1, 1) == 0 && sony_display_decider(2u, 0, 1) == 1, "Auto:2 Always-Ready EVF truth");

@@ -102,6 +102,9 @@ uint32_t lh_composite_under_hud_abgr8888_from_rgba4444(uint32_t dst_hud, uint16_
 /* Vectorized row composite: dst_hud OVER src_fx for `width` RGBA4444 pixels (NEON 8px fast-path). */
 void lh_composite_row_rgba4444_n(uint16_t *dst_row, const uint16_t *src_row, uint32_t width);
 
+/* Vectorized row composite: dst_hud OVER src_fx for `width` ABGR8888 pixels from RGBA4444 fx (NEON 8px fast-path). */
+void lh_composite_row_abgr8888_from_rgba4444_n(uint32_t *dst_row, const uint16_t *src_row, uint32_t width);
+
 /* Return calibrated configuration parameters for a named preset. */
 lh_config_t lh_config_for_preset(lh_preset_t preset);
 

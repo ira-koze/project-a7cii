@@ -18,6 +18,7 @@ build_xpan_stills_v1.py — Build, Host-Test, Capstone-Audit, Collision-Check, D
 """
 
 import sys as _sys_p
+_sys_p.dont_write_bytecode = True
 import os as _os_p
 from pathlib import Path as _Path_p
 _HERE = _Path_p(__file__).resolve().parent
@@ -117,6 +118,9 @@ APPFW_PLT_DRAW_FB  = 0x165F6D0
 APPFW_DRAW_FB_GOT  = 0x5BC2370
 
 APPFW_DLSYM          = 0x165E810
+APPFW_DLSYM_GOT      = 0x5BC1C10
+APPFW_GETTER_STILL_STAT = 0x285F25C
+APPFW_STILL_STAT_OFF    = 0x7E5D5F8
 APPFW_SYSTEM_MODE    = 0x285F040
 APPFW_SYSMODE_OFF    = 0x7E5D428
 APPFW_SCRMGR_PTR     = 0x75B1BB0
@@ -166,6 +170,14 @@ APPFW_FPS_FMT5_OFF        = 0x7E6CC28
 # Wave 31: Ver. 2.01 Live Movie Recording State getter (0=STANDBY, 1=START_PROC, 2=RECORDING)
 APPFW_REC_STATUS_FN       = 0x285C1E0
 APPFW_REC_STATUS_OFF      = 0x7E54C38
+# Wave 38: Ver. 2.01 2-Axis IMU Roll (PRM 0x0F92, [0..359] whole deg), Pitch (PRM 0x0F93, signed whole deg),
+# and IMU Invalid Flag (PRM 0x02D1, 0 = valid, non-zero = invalid) — verified via appFw.so 0x02668d70..0x02668e50!
+APPFW_GETTER_ROLL         = 0x287A598
+APPFW_ROLL_OFF            = 0x7E82758
+APPFW_GETTER_PITCH        = 0x287A5C0
+APPFW_PITCH_OFF           = 0x7E82778
+APPFW_GETTER_IMU_INV      = 0x2861BFC
+APPFW_IMU_INV_OFF         = 0x7E66A50
 
 PEER_OG_LEAF_VA      = 0x5A43BC8
 PEER_OG_MAGIC_NTSC   = 0x4E474F4D
@@ -192,7 +204,7 @@ LIBOBJ_DRAW_FB    = 0x0174DBC
 STATES = [
     (0, 1531, 0x599DCA0, "Off",        0x00000000),
     (1, 1532, 0x599DD58, "65:24 XPAN", 0x58500001),
-    (2, 1533, 0x599DE10, "2.35:1",     0x58500002),
+    (2, 1533, 0x599DE10, "2.35 / Crop", 0x58500002),
 ]
 ALIASES    = [s[1] for s in STATES]
 ROW_VAS    = {s[1]: s[2] for s in STATES}
@@ -615,9 +627,31 @@ def make_pool_header_text():
     g_mov_fmt    = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
     g_fps_fmt5   = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
     g_rec_status = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
+    g_still_stat = struct.unpack("<5I", appfw.at(APPFW_GETTER_STILL_STAT, 20))
+    g_roll       = struct.unpack("<5I", appfw.at(APPFW_GETTER_ROLL, 20))
+    g_pitch      = struct.unpack("<5I", appfw.at(APPFW_GETTER_PITCH, 20))
+    g_imu_inv    = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMU_INV, 20))
+    g_dlsym      = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
+    assert g_dlsym[3] == 0xD61F0220, f"Unexpected dlsym PLT stub: {[hex(x) for x in g_dlsym]}"
     for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_batt, g_chp_disp,
-                    g_proxy_rec, g_mov_fmt, g_fps_fmt5, g_rec_status):
+                    g_proxy_rec, g_mov_fmt, g_fps_fmt5, g_rec_status, g_still_stat, g_roll, g_pitch, g_imu_inv):
         assert _getter[4] == 0xD65F03C0, f"Cinema telemetry getter must end in ret: {[hex(x) for x in _getter]}"
+    # Decode exact ADRP+ADD target VAs for Roll/Pitch/IMU_INV getters to prove 0 address drift!
+    def _dec_getter_va(fn_va, words):
+        w0, w1, w2, w3 = words[:4]
+        assert (w0 & 0x9F000000) == 0x90000000
+        imm = (((w0 >> 5) & 0x7FFFF) << 2) | ((w0 >> 29) & 3)
+        if imm & (1 << 20):
+            imm -= (1 << 21)
+        va = (fn_va & ~0xFFF) + (imm << 12)
+        for wi in (w1, w2, w3):
+            assert (wi & 0x7F800000) == 0x11000000
+            sh = 12 if ((wi >> 22) & 1) else 0
+            va += ((wi >> 10) & 0xFFF) << sh
+        return va
+    assert _dec_getter_va(APPFW_GETTER_ROLL,    g_roll)    == APPFW_ROLL_OFF
+    assert _dec_getter_va(APPFW_GETTER_PITCH,   g_pitch)   == APPFW_PITCH_OFF
+    assert _dec_getter_va(APPFW_GETTER_IMU_INV, g_imu_inv) == APPFW_IMU_INV_OFF
     g_sc_al      = struct.unpack("<8I", libsc.at(sc_alloc, 32))
     g_sc_fr      = struct.unpack("<8I", libsc.at(sc_free, 32))
     g_sc_xf      = struct.unpack("<8I", libsc.at(sc_xfer, 32))
@@ -663,7 +697,11 @@ def make_pool_header_text():
         f"#define HUD_NLABELS             {len(hud_labels)}u",
         f"#define XPAN_CAVE_BYTES         {CP_CAVE_BYTES}u",
         f"#define XPAN_NPREV_SLOTS        {len(PREV_SLOTS)}u",
+        f"#define XPAN_LEAF_VA            0x{LEAF_VA:x}UL",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_GETTER_STILL_STAT 0x{APPFW_GETTER_STILL_STAT:x}UL",
+        f"#define APPFW_STILL_STAT_OFF    0x{APPFW_STILL_STAT_OFF:x}UL",
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
         f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
@@ -708,6 +746,12 @@ def make_pool_header_text():
         f"#define APPFW_FPS_FMT5_OFF       0x{APPFW_FPS_FMT5_OFF:x}UL",
         f"#define APPFW_REC_STATUS_FN      0x{APPFW_REC_STATUS_FN:x}UL",
         f"#define APPFW_REC_STATUS_OFF     0x{APPFW_REC_STATUS_OFF:x}UL",
+        f"#define APPFW_GETTER_ROLL        0x{APPFW_GETTER_ROLL:x}UL",
+        f"#define APPFW_ROLL_OFF           0x{APPFW_ROLL_OFF:x}UL",
+        f"#define APPFW_GETTER_PITCH       0x{APPFW_GETTER_PITCH:x}UL",
+        f"#define APPFW_PITCH_OFF          0x{APPFW_PITCH_OFF:x}UL",
+        f"#define APPFW_GETTER_IMU_INV     0x{APPFW_GETTER_IMU_INV:x}UL",
+        f"#define APPFW_IMU_INV_OFF        0x{APPFW_IMU_INV_OFF:x}UL",
         f"#define APPFW_PLT_DRAW_FB       0x{APPFW_PLT_DRAW_FB:x}UL",
         f"#define APPFW_DRAW_FB_GOT       0x{APPFW_DRAW_FB_GOT:x}UL",
         f"#define PEER_OG_LEAF_VA         0x{PEER_OG_LEAF_VA:x}UL",
@@ -772,6 +816,11 @@ def make_pool_header_text():
         f"static const u32 G_MOV_FMT_FN[5]   = {{ {fmt_u32(g_mov_fmt)} }};",
         f"static const u32 G_FPS_FMT5_FN[5]  = {{ {fmt_u32(g_fps_fmt5)} }};",
         f"static const u32 G_REC_STATUS[5]   = {{ {fmt_u32(g_rec_status)} }};",
+        f"static const u32 G_STILL_STAT[5]   = {{ {fmt_u32(g_still_stat)} }};",
+        f"static const u32 G_ROLL[5]         = {{ {fmt_u32(g_roll)} }};",
+        f"static const u32 G_PITCH[5]        = {{ {fmt_u32(g_pitch)} }};",
+        f"static const u32 G_IMU_INV[5]      = {{ {fmt_u32(g_imu_inv)} }};",
+        f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(g_dlsym)} }};",
         f"static const u32 G_SC_ALLOC[8]     = {{ {fmt_u32(g_sc_al)} }};",
         f"static const u32 G_SC_FREE[8]      = {{ {fmt_u32(g_sc_fr)} }};",
         f"static const u32 G_SC_XFER[8]      = {{ {fmt_u32(g_sc_xf)} }};",
@@ -816,6 +865,7 @@ def run_host_unit_tests():
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
         peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        (td / "xpan_custom_crop.h").write_text(_src_file("xpan_custom_crop.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "test_xpan_stills_v1.c").write_text(test_src, encoding="utf8", newline="\n")
@@ -869,10 +919,12 @@ cc_so = [
 cc_so_pb = [
     str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
     "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-outline-atomics",
-    "-fno-vectorize", "-fno-slp-vectorize", "-shared", "-fPIC", "-Os", "-nostdlib",
-    "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-    "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
-    "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
+    "-fno-vectorize", "-fno-slp-vectorize", "-shared", "-fPIC", "-Oz", "-g0", "-s", "-nostdlib",
+    "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fmerge-all-constants",
+    "-ffunction-sections", "-fdata-sections",
+    "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-Wall", "-Wextra", "-Werror",
+    "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,norelro",
+    "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
 ]
 
 def build_and_deploy_xpan_cp():
@@ -914,7 +966,7 @@ def build_and_deploy_xpan_cp():
     OUT_PP.mkdir(parents=True, exist_ok=True)
     HELPER_C2.mkdir(parents=True, exist_ok=True)
     TEST_DESIGNS.mkdir(parents=True, exist_ok=True)
-    for hdir in (HELPER, KIT_HELPER, OUT_DIR / "helper", OUT_PP):
+    for hdir in (OUT_DIR / "helper", OUT_PP):
         hdir.mkdir(parents=True, exist_ok=True)
         (hdir / f"expected_words_{CP_DESIGN}.h").write_text(h_txt, encoding="utf8", newline="\n")
 
@@ -932,14 +984,14 @@ def build_and_deploy_xpan_cp():
         "guards": [{"ram_address": f"0x{ga:x}", "bytes": gb.hex()} for ga, gb in guards],
     }
     j_txt = json.dumps(doc, indent=2) + "\n"
-    for ddir in (TEST_DESIGNS, KIT_DESIGNS, _paths.DESIGNS_DIR):
+    for ddir in (TEST_DESIGNS,):
         ddir.mkdir(parents=True, exist_ok=True)
         (ddir / f"{CP_DESIGN}.json").write_text(j_txt, encoding="utf8", newline="\n")
 
     shas = {}
     for lv in (16, 17):
         out_so = HELPER_C2 / f"libJit_c2_level{lv}_{CP_DESIGN}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DWORDS_H="expected_words_{CP_DESIGN}.h"',
+        run(cc_so + [f"-DLEVEL={lv}", f"-I{OUT_DIR / 'helper'}", f'-DWORDS_H="expected_words_{CP_DESIGN}.h"',
                      "readcheck.c", str(LIBSC_P), "-o", str(out_so)], cwd=KIT_HELPER)
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
@@ -1123,6 +1175,51 @@ def build_xpan_stills_sites():
     return pb_s0, pb_ds, ptrs, pb_trees, block_rows
 
 
+
+FORBIDDEN_OBJ_RELOC_TYPES = {
+    257: "R_AARCH64_ABS64",
+    258: "R_AARCH64_ABS32",
+    259: "R_AARCH64_ABS16",
+    1025: "R_AARCH64_GLOB_DAT",
+    1026: "R_AARCH64_JUMP_SLOT",
+    1027: "R_AARCH64_RELATIVE",
+}
+
+def audit_obj_zero_abs_relocs(obj_path: Path):
+    ob = obj_path.read_bytes()
+    assert ob[:5] == b"\x7fELF\x02" and ob[5] == 1
+    e_shoff, = struct.unpack_from("<Q", ob, 0x28)
+    e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+    shstr_off, = struct.unpack_from("<Q", ob, e_shoff + e_shstr * e_shent + 24)
+    bad = []
+    total = 0
+    for i in range(e_shnum):
+        sh = e_shoff + i * e_shent
+        sh_name, sh_type, _, _, sh_off, sh_sz, _, _, _, sh_entsz = struct.unpack_from("<IIQQQQIIQQ", ob, sh)
+        if sh_type not in (4, 9):
+            continue
+        sec_nm = ob[shstr_off + sh_name : ob.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+        step = sh_entsz or (24 if sh_type == 4 else 16)
+        for off in range(sh_off, sh_off + sh_sz, step):
+            r_off, r_info = struct.unpack_from("<QQ", ob, off)
+            rtype = r_info & 0xFFFFFFFF
+            total += 1
+            if rtype in FORBIDDEN_OBJ_RELOC_TYPES:
+                bad.append((sec_nm, hex(r_off), FORBIDDEN_OBJ_RELOC_TYPES[rtype]))
+    assert not bad, f"FORBIDDEN unrelocated PIC relocs in {obj_path.name}: {bad[:12]}"
+    print(f"  PIC .o relocation audit PASS ({obj_path.name}): 0 R_AARCH64_ABS64/RELATIVE across {total} relocs!")
+
+def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
+    hits = []
+    n = len(code_bytes)
+    for off in range(0x40, n - 7, 8):
+        q, = struct.unpack_from("<Q", code_bytes, off)
+        if 0x40 <= q < n:
+            end = code_bytes.find(b"\x00", q, min(n, q + 256))
+            if end != -1 and (end - q) >= 3 and all(0x20 <= b <= 0x7E for b in code_bytes[q:end]):
+                hits.append((hex(off), hex(q), code_bytes[q:end].decode("ascii")))
+    assert not hits, f"FORBIDDEN internal ASCII string pointers in {label}: {hits[:10]}"
+
 def compile_and_audit_pic_block(block_rows):
     src_txt = _src_file("xpan_stills_block.c").read_text(encoding="utf8")
     ux_hdr  = _src_file("ux_toast_bus.h").read_text(encoding="utf8")
@@ -1131,6 +1228,7 @@ def compile_and_audit_pic_block(block_rows):
         (td / "ux_toast_bus.h").write_text(ux_hdr, encoding="utf8", newline="\n")
         peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        (td / "xpan_custom_crop.h").write_text(_src_file("xpan_custom_crop.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(
@@ -1144,11 +1242,18 @@ def compile_and_audit_pic_block(block_rows):
             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Oz", "-mcmodel=tiny",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fPIE", "-fno-plt",
             "-ffixed-x18", "-mgeneral-regs-only", "-fno-asynchronous-unwind-tables",
-            "-ffunction-sections", "-Wall", "-Wextra", "-Werror",
+            "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants", "-Wall", "-Wextra", "-Werror",
         ]
         run([str(PY), "-B", "-m", "ziglang", "cc"] + cflags + ["-c", str(td / "xpan_stills_block.c"), "-o", str(obj)])
+        audit_obj_zero_abs_relocs(obj)
+        gc_keep = [
+            "-Wl,--gc-sections", 
+            "-Wl,-u,xpan_avail", "-Wl,-u,xpan_get", "-Wl,-u,xpan_set", "-Wl,-u,xpan_commit",
+            "-Wl,-u,xpan_cond", "-Wl,-u,xpan_hook_draw_fb",
+            "-Wl,-u,hud_avail", "-Wl,-u,hud_get", "-Wl,-u,hud_set", "-Wl,-u,hud_commit", "-Wl,-u,hud_cond",
+        ]
         run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-nostdlib", "-static",
-             f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", str(obj), "-o", str(elf)])
+             f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none"] + gc_keep + [str(obj), "-o", str(elf)])
         run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf), str(raw_bin)])
 
         eb = elf.read_bytes()
@@ -1220,7 +1325,10 @@ def compile_and_audit_pic_block(block_rows):
                 if fn_name in ("xpan_get", "hud_get") and mn == "svc":
                     get_svcs += 1
         assert get_svcs == 0, f"xpan_get/hud_get must have 0 svc instructions, found {get_svcs}"
+        audit_pb_block_zero_internal_str_ptrs(bytes(raw), "xpan_stills_block.bin")
         audit_zero_nvram_bytes(bytes(raw), "xpan_stills_block.bin")
+        topf = ", ".join(f"{n}:{s}" for n, _, s in sorted(funcs, key=lambda x: -x[2])[:8])
+        print(f"  Top funcs: {topf}")
         print(f"  PIC block audited: {len(raw)} B ({len(funcs)} funcs, {total_insns} insns, "
               f"0 ADRP, 0 LSE, 0 svc in xpan_get/hud_get, 0 NVRAM, UXMB@+0x38 OK)")
         return bytes(raw), entry_offs

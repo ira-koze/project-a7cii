@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v33.0 Client (Calm 5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v38.0 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -14,6 +14,7 @@
     "allfps",
     "og6k30p_scope",
     "sq240p",
+    "og58k_50p",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -94,32 +95,27 @@
       label: "Cinema Flagship",
       recommended: true,
       badgeText: "Recommended",
-      desc: "6-Mode Open Gate, FF 4K 60p, Proxy Auto-Gate, Tally LED, RAW NR v3 & Session Snapshot.",
-      pill: "44 modules",
+      desc: "Everything unlocked: uncropped 4K 50p/60p, 6-mode Open Gate, 12 Film Rolls, Mist HDF, Scopes, Tally LED & Wake-Heal.",
+      pill: "All cinema & stills tools · ~60s",
+      techPill: "52 modules · 68 steps",
     },
     {
       id: "film_stills",
       label: "Film & Stills",
       recommended: false,
       badgeText: "Quick Mode",
-      desc: "12 Film Rolls, Bokeh Hybrid Shutter, 120Hz EVF, Vertical UI & Look Forge.",
-      pill: "26 steps · ~24s",
+      desc: "12 Film Rolls, Optical Black/White Mist & Color Chrome, XPAN 65:24 panoramas, Double Exposure & Grain. Stock 16:9 video.",
+      pill: "Stills & looks focus · ~24s",
+      techPill: "26 steps · ~24s",
     },
     {
-      id: "menus_only",
-      label: "Menus & Film Tools",
+      id: "custom",
+      label: "Custom Pick",
       recommended: false,
-      badgeText: "",
-      desc: "Stock 16:9 with Shutter Angle, Cine EI, HW Control, Scopes & Pro Audio.",
-      pill: "39 modules",
-    },
-    {
-      id: "lab_silicon",
-      label: "All-FPS Open Gate",
-      recommended: false,
-      badgeText: "",
-      desc: "Unified 24p/30p/60p/120p 3:2 Open Gate + Lab Wake-Heal.",
-      pill: "54 steps",
+      badgeText: "2-Click Modular",
+      desc: "Start minimal or cherry-pick — toggle No-Crop 4K 50p/60p + safety, All-FPS Open Gate, or any individual feature in 2 clicks.",
+      pill: "Pick only what you need",
+      techPill: "Modular toggles · Custom",
     },
   ];
 
@@ -136,8 +132,12 @@
     moduleQuery: "",
     cliShell: "powershell",
     customizeOpen: false,
+    techDetails: false,
+    activeQuickPick: null,
     activityExpanded: false,
     autoRestore: false,
+    soocRecipes: [],
+    selectedSoocId: "classic_cuban_neg",
     config: {
       mode: "multi",
       pal: false,
@@ -154,6 +154,15 @@
       tune_grain: false,
       imola_master: false,
       bt_mic: false,
+      bt_a2dp: false,
+      bt_earbud_mic: false,
+      field_triggers: false,
+      vintage_lens: false,
+      wifi_gallery: false,
+      apple_live_photo: false,
+      face_af_burst: false,
+      melanin_lab: false,
+      af_pro: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -385,6 +394,15 @@
       tune_grain: Boolean(state.config.tune_grain),
       imola_master: Boolean(state.config.imola_master),
       bt_mic: Boolean(state.config.bt_mic),
+      bt_a2dp: Boolean(state.config.bt_a2dp),
+      bt_earbud_mic: Boolean(state.config.bt_earbud_mic),
+      field_triggers: Boolean(state.config.field_triggers),
+      vintage_lens: Boolean(state.config.vintage_lens),
+      wifi_gallery: Boolean(state.config.wifi_gallery),
+      apple_live_photo: Boolean(state.config.apple_live_photo),
+      face_af_burst: Boolean(state.config.face_af_burst),
+      melanin_lab: Boolean(state.config.melanin_lab),
+      af_pro: Boolean(state.config.af_pro),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -508,7 +526,13 @@
         : watching
         ? "Waiting for 054C:0E8A USB plug-in"
         : "Daemon idle · Anti-loop debounce + 054C:096F guard";
-      meta.textContent = `${lastTs} · ${restores} restore${restores === 1 ? "" : "s"} · Saved: ${profLabel}`;
+      if (state.techDetails) {
+        meta.textContent = `${lastTs} · ${restores} restore${restores === 1 ? "" : "s"} · Saved: ${profLabel}`;
+      } else {
+        meta.textContent = watching
+          ? `Watching · ${restores} automatic restore${restores === 1 ? "" : "s"} this session`
+          : "Ready · Automatically reloads after battery swaps";
+      }
     }
   }
 
@@ -587,6 +611,15 @@
         tune_grain: false,
         imola_master: false,
         bt_mic: false,
+        bt_a2dp: false,
+        bt_earbud_mic: false,
+        field_triggers: false,
+        vintage_lens: false,
+        wifi_gallery: false,
+        apple_live_photo: false,
+        face_af_burst: false,
+        melanin_lab: false,
+        af_pro: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -614,6 +647,15 @@
         tune_grain: false,
         imola_master: keepImola,
         bt_mic: false,
+        bt_a2dp: false,
+        bt_earbud_mic: false,
+        field_triggers: false,
+        vintage_lens: false,
+        wifi_gallery: false,
+        apple_live_photo: false,
+        face_af_burst: false,
+        melanin_lab: false,
+        af_pro: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -624,6 +666,11 @@
       return;
     }
 
+    if (presetId === "custom") {
+      syncAll();
+      return;
+    }
+    state.activeQuickPick = null;
     const preset = (state.catalog?.presets || []).find((p) => p.id === presetId);
     if (!preset) return;
     if (presetId !== "custom" && preset.config) {
@@ -644,6 +691,15 @@
         tune_grain: Boolean(c.tune_grain),
         imola_master: keepImola || Boolean(c.imola_master),
         bt_mic: Boolean(c.bt_mic),
+        bt_a2dp: Boolean(c.bt_a2dp),
+        bt_earbud_mic: Boolean(c.bt_earbud_mic),
+        field_triggers: Boolean(c.field_triggers),
+        vintage_lens: Boolean(c.vintage_lens),
+        wifi_gallery: Boolean(c.wifi_gallery),
+        apple_live_photo: Boolean(c.apple_live_photo),
+        face_af_burst: Boolean(c.face_af_burst),
+        melanin_lab: Boolean(c.melanin_lab),
+        af_pro: Boolean(c.af_pro),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -777,6 +833,15 @@
       state.config.tune_grain = false;
       state.config.imola_master = false;
       state.config.bt_mic = false;
+      state.config.bt_a2dp = false;
+      state.config.bt_earbud_mic = false;
+      state.config.field_triggers = false;
+      state.config.vintage_lens = false;
+      state.config.wifi_gallery = false;
+      state.config.apple_live_photo = false;
+      state.config.face_af_burst = false;
+      state.config.melanin_lab = false;
+      state.config.af_pro = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -799,7 +864,7 @@
   function selectFf60Engine(engineId) {
     state.config.ff60_engine = engineId;
     state.activePreset =
-      ["allfps", "og6k30p_scope", "sq240p", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
+      ["allfps", "og6k30p_scope", "sq240p", "og58k_50p", "og30p_4k", "scope30p_12b", "og1080_120p", "og1080_hfr", "gate3_pal50", "scope120p"].includes(engineId) &&
       state.config.mode === "menus-only"
         ? "lab_silicon"
         : "custom";
@@ -818,13 +883,112 @@
 
   /* ── RENDERING ──────────────────────────────────────────────────────── */
 
+  function setTechDetails(enabled) {
+    state.techDetails = Boolean(enabled);
+    const shell = $("hub-shell");
+    if (shell) shell.dataset.techDetails = String(state.techDetails);
+    for (const tid of ["tech-details-toggle", "custom-tech-toggle"]) {
+      const btn = $(tid);
+      if (btn) {
+        btn.setAttribute("aria-pressed", String(state.techDetails));
+        btn.classList.toggle("active", state.techDetails);
+      }
+    }
+    try {
+      localStorage.setItem("a7cii-hub-tech-details", state.techDetails ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    renderPresets();
+    renderModules();
+    renderWatchStatus(state.watchStatus);
+    if (state.lastPlan) {
+      updateInstallSubtitle(state.lastPlan);
+    }
+    requestAnimationFrame(() => shellGlide.sync());
+  }
+
+  function applyQuickPick(qp) {
+    if (!qp || !qp.config) return;
+    const keepPal = Boolean(state.config.pal);
+    const c = qp.config;
+    state.activePreset = "custom";
+    state.activeQuickPick = qp.id;
+    let engine = c.ff60_engine || "gate2g";
+    if (keepPal && c.mode === "multi" && c.wake_heal) {
+      engine = "gate1";
+    }
+    state.config = {
+      mode: c.mode || "menus-only",
+      pal: keepPal,
+      ff60_engine: engine,
+      wake_heal: Boolean(c.wake_heal),
+      pro_bitrate: Boolean(c.pro_bitrate),
+      hevc25: false,
+      hevc30: false,
+      si: false,
+      si_hevc: false,
+      legacy_4k: false,
+      precap: false,
+      af_spot: false,
+      tune_grain: false,
+      imola_master: false,
+      bt_mic: false,
+      bt_a2dp: false,
+      bt_earbud_mic: false,
+      field_triggers: false,
+      vintage_lens: false,
+      wifi_gallery: false,
+      apple_live_photo: false,
+      face_af_burst: false,
+      melanin_lab: false,
+      af_pro: false,
+      unlock_lang: Boolean(state.config.unlock_lang),
+      force_english: Boolean(state.config.force_english),
+      unfilter_lens: false,
+      arcade: false,
+      disabled_modules: [...(c.disabled_modules || [])],
+    };
+    showToast(`Selected ${qp.label}.`);
+    syncAll();
+  }
+
+  function renderCustomQuickPicks() {
+    const bar = $("custom-pick-bar");
+    const grid = $("custom-pick-grid");
+    if (!bar || !grid) return;
+    const show = state.activePreset === "custom" || state.activePreset === "lab_silicon" || state.activePreset === "menus_only";
+    setSmoothDrawerVisible(bar, show);
+    const picks = state.catalog?.custom_quick_picks || [];
+    grid.innerHTML = "";
+    for (const qp of picks) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCur = state.activeQuickPick === qp.id;
+      btn.className = "quick-pick-card" + (isCur ? " active" : "");
+      btn.dataset.quickPick = qp.id;
+      btn.setAttribute("aria-pressed", String(isCur));
+      btn.innerHTML = `
+        <div class="quick-pick-head">
+          <span class="quick-pick-title">${escapeHtml(qp.label)}</span>
+          <span class="preset-tag">${escapeHtml(qp.badge)}</span>
+        </div>
+        <span class="quick-pick-desc">${escapeHtml(qp.summary)}</span>
+      `;
+      btn.addEventListener("click", () => applyQuickPick(qp));
+      grid.appendChild(btn);
+    }
+  }
+
   function renderPresets() {
     const grid = $("preset-grid");
     grid.innerHTML = "";
-    const totalMods = (state.catalog?.modules || []).length || 43;
+    const totalMods = (state.catalog?.modules || []).length || 52;
 
     for (const p of CURATED_PRESETS) {
-      const active = state.activePreset === p.id;
+      const active =
+        state.activePreset === p.id ||
+        (p.id === "custom" && (state.activePreset === "lab_silicon" || state.activePreset === "menus_only"));
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "preset-card" + (active ? " active" : "");
@@ -832,7 +996,9 @@
       btn.setAttribute("aria-checked", String(active));
       btn.dataset.preset = p.id;
       const rec = p.badgeText ? `<span class="preset-tag">${escapeHtml(p.badgeText)}</span>` : "";
-      const pillText = p.id === "flagship" ? `${totalMods} modules` : p.pill;
+      const pillText = state.techDetails
+        ? (p.id === "flagship" ? `${totalMods} modules` : p.techPill || p.pill)
+        : p.pill;
       btn.innerHTML = `
         <div class="preset-top">
           <div class="preset-head-line">
@@ -848,6 +1014,11 @@
     }
 
     $("custom-indicator").classList.toggle("hidden", state.activePreset !== "custom");
+    const gains = $("camera-gains-strip");
+    if (gains) {
+      gains.classList.toggle("hidden", state.activePreset === "film_stills");
+    }
+    renderCustomQuickPicks();
     renderFilmStillsWorkbench();
   }
 
@@ -1060,6 +1231,33 @@
     $("opt-bt-mic").disabled = state.config.mode === "shutter-only";
     $("opt-bt-mic").checked = Boolean(state.config.bt_mic);
 
+    $("opt-bt-a2dp").disabled = state.config.mode === "shutter-only";
+    $("opt-bt-a2dp").checked = Boolean(state.config.bt_a2dp);
+
+    $("opt-bt-earbud-mic").disabled = state.config.mode === "shutter-only";
+    $("opt-bt-earbud-mic").checked = Boolean(state.config.bt_earbud_mic);
+
+    $("opt-field-triggers").disabled = state.config.mode === "shutter-only";
+    $("opt-field-triggers").checked = Boolean(state.config.field_triggers);
+
+    $("opt-vintage-lens").disabled = state.config.mode === "shutter-only";
+    $("opt-vintage-lens").checked = Boolean(state.config.vintage_lens);
+
+    $("opt-wifi-gallery").disabled = state.config.mode === "shutter-only";
+    $("opt-wifi-gallery").checked = Boolean(state.config.wifi_gallery);
+
+    $("opt-apple-live-photo").disabled = state.config.mode === "shutter-only";
+    $("opt-apple-live-photo").checked = Boolean(state.config.apple_live_photo);
+
+    $("opt-face-af-burst").disabled = state.config.mode === "shutter-only";
+    $("opt-face-af-burst").checked = Boolean(state.config.face_af_burst);
+
+    $("opt-melanin-lab").disabled = state.config.mode === "shutter-only";
+    $("opt-melanin-lab").checked = Boolean(state.config.melanin_lab);
+
+    $("opt-af-pro").disabled = state.config.mode === "shutter-only";
+    $("opt-af-pro").checked = Boolean(state.config.af_pro);
+
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
 
@@ -1134,10 +1332,10 @@
         : mod.open_gate_only &&
           !curMode?.open_gate &&
           !(
-            (["allfps", "og6k30p_scope", "sq240p", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
+            (["allfps", "og6k30p_scope", "sq240p", "og58k_50p", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
               state.config.ff60_engine
             ) && (mod.key === "play2560" || mod.key === "play_cinema")) ||
-            (state.config.ff60_engine === "og6k30p_scope" && mod.key === "play57proxy")
+            ((state.config.ff60_engine === "og6k30p_scope" || state.config.ff60_engine === "og58k_50p") && mod.key === "play57proxy")
           );
       const enabled = !disabled.has(mod.key) && !na;
 
@@ -1200,15 +1398,24 @@
         badges.push(`<span class="mod-badge">Open Gate</span>`);
       }
 
+      const visibleBadges = state.techDetails
+        ? [
+            ...badges,
+            mod.hw_tag ? `<span class="mod-badge">${escapeHtml(mod.hw_tag)}</span>` : "",
+            mod.ram_impact ? `<span class="mod-badge">${escapeHtml(mod.ram_impact)}</span>` : "",
+          ].filter(Boolean)
+        : badges.filter((b) => !b.includes("G01 #") && !b.includes("G02 #") && !b.includes("G03 #") && !b.includes("Tab 7"));
+      const descText = state.techDetails ? mod.description : (mod.plain_summary || mod.description);
+
       const row = document.createElement("div");
       row.className = "mod-row" + (enabled ? "" : " disabled-card") + (na ? " na-card" : "");
       row.innerHTML = `
         <div class="mod-info">
           <div class="mod-title-line">
             <span class="mod-title">${escapeHtml(mod.short_label || mod.label)}</span>
-            ${badges.join("")}
+            ${visibleBadges.join("")}
           </div>
-          <p class="mod-desc">${escapeHtml(mod.description)}</p>
+          <p class="mod-desc">${escapeHtml(descText)}</p>
         </div>
         <button type="button" class="mod-switch" role="switch" aria-checked="${enabled}" aria-label="Toggle ${escapeHtml(mod.label)}"></button>
       `;
@@ -1267,9 +1474,7 @@
     state.lastPlan = plan;
     errBox.classList.add("hidden");
 
-    const regionText = plan.family === "PAL" ? "PAL 25p/50p" : "NTSC 24p/60p";
-    const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
-    $("install-subtitle").textContent = `${regionText} · ${plan.total_steps} volatile RAM steps · ~${plan.estimated_seconds}s · ${wakeText}`;
+    updateInstallSubtitle(plan);
 
     $("step-accordion-count").textContent = `${plan.total_steps} steps`;
     if (!state.activeJobId) {
@@ -1300,6 +1505,15 @@
     }
 
     renderCliBox();
+  }
+
+  function updateInstallSubtitle(plan) {
+    if (!plan) return;
+    const regionText = plan.family === "PAL" ? "PAL 25p/50p" : "NTSC 24p/60p";
+    const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
+    $("install-subtitle").textContent = state.techDetails
+      ? `${regionText} · ${plan.total_steps} volatile RAM steps · ~${plan.estimated_seconds}s · ${wakeText}`
+      : `${regionText} · Ready in ~${plan.estimated_seconds}s · ${wakeText} · 0 flash writes`;
   }
 
   function renderCliBox() {
@@ -1390,7 +1604,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 301);
+        const expected = Number(ws.helpers_expected || 361);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -1707,6 +1921,7 @@
 
     $("mlut-dryrun-btn").disabled = false;
     $("mlut-push-btn").disabled = false;
+    $("drawer-mlut-tools").open = true;
     showToast(`Loaded ${res.data.title} (${res.data.grid_size}³).`);
   }
 
@@ -1959,6 +2174,8 @@
     $("fs-open-look-forge").addEventListener("click", (e) => {
       e.stopPropagation();
       switchView("luts");
+      const deck = document.getElementById("lab-forge-deck");
+      if (deck) deck.open = true;
     });
     fsCubeDrop.addEventListener("click", () => fsCubeInput.click());
     fsCubeDrop.addEventListener("keydown", (e) => {
@@ -2005,6 +2222,7 @@
     $("overflow-screen-grab").addEventListener("click", () => {
       closeOverflowMenu();
       switchView("luts");
+      $("drawer-mlut-tools").open = true;
       void launchJob("screen_grab", { expandDrawer: false });
     });
 
@@ -2071,6 +2289,27 @@
       state.activePreset = "custom";
       syncAll();
     });
+    $("opt-bt-a2dp").addEventListener("change", (ev) => {
+      state.config.bt_a2dp = ev.target.checked;
+      state.activePreset = "custom";
+      syncAll();
+    });
+    for (const [elId, cfgKey] of [
+      ["opt-bt-earbud-mic", "bt_earbud_mic"],
+      ["opt-field-triggers", "field_triggers"],
+      ["opt-vintage-lens", "vintage_lens"],
+      ["opt-wifi-gallery", "wifi_gallery"],
+      ["opt-apple-live-photo", "apple_live_photo"],
+      ["opt-face-af-burst", "face_af_burst"],
+      ["opt-melanin-lab", "melanin_lab"],
+      ["opt-af-pro", "af_pro"],
+    ]) {
+      $(elId).addEventListener("change", (ev) => {
+        state.config[cfgKey] = ev.target.checked;
+        state.activePreset = "custom";
+        syncAll();
+      });
+    }
     $("opt-force-english").addEventListener("change", (ev) => {
       state.config.force_english = ev.target.checked;
       if (ev.target.checked && state.config.unlock_lang) {
@@ -2641,6 +2880,230 @@
       showToast("Copied command.");
     });
 
+    // Technical Details Toggle & Custom Pick Quick-Jumps
+    $("tech-details-toggle").addEventListener("click", () => setTechDetails(!state.techDetails));
+    $("custom-tech-toggle").addEventListener("click", () => setTechDetails(!state.techDetails));
+    $("custom-pick-open-all").addEventListener("click", () => switchView("custom"));
+
+    // Wave 34 Beat-Fuji SOOC Recipe Studio (LUT Lab / Director's Monitor)
+    const downloadBlob = (content, filename, mime) => {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const renderSoocInspector = () => {
+      const rec = state.soocRecipes.find((r) => r.recipe_id === state.selectedSoocId) || state.soocRecipes[0];
+      if (!rec) return;
+      state.selectedSoocId = rec.recipe_id;
+      $("sooc-detail-title").textContent = rec.name;
+      $("sooc-detail-cat").textContent = rec.category || "SOOC";
+      $("sooc-detail-desc").textContent = rec.description || "";
+      const chips = [
+        `Roll #${rec.roll_index} · ${rec.creative_look_code}`,
+        `WB ${rec.wb_kelvin}K`,
+        `Mist: ${rec.optical_mist}`,
+        `Chrome: ${rec.color_chrome}`,
+        `Grain: ${rec.stock_grain_level}`,
+      ];
+      $("sooc-detail-chips").innerHTML = chips.map((c) => `<span class="sooc-chip">${escapeHtml(c)}</span>`).join("");
+    };
+
+    const renderSoocGrid = () => {
+      const grid = $("sooc-recipe-grid");
+      if (!grid) return;
+      grid.innerHTML = "";
+      for (const rec of state.soocRecipes) {
+        const active = rec.recipe_id === state.selectedSoocId;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sooc-card" + (active ? " active" : "");
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", String(active));
+        btn.dataset.recipeId = rec.recipe_id;
+        const sw = Array.isArray(rec.swatches) && rec.swatches.length >= 4
+          ? rec.swatches
+          : ["#1d222a", "#3f6368", "#c88d5c", "#ece2d4"];
+        btn.innerHTML = `
+          <div class="sooc-swatch-bar" aria-hidden="true">
+            <span style="background:${escapeHtml(sw[0])}"></span>
+            <span style="background:${escapeHtml(sw[1])}"></span>
+            <span style="background:${escapeHtml(sw[2])}"></span>
+            <span style="background:${escapeHtml(sw[3])}"></span>
+          </div>
+          <div class="sooc-card-head">
+            <span class="sooc-card-name">${escapeHtml(rec.name)}</span>
+            <span class="sooc-card-cat">${escapeHtml(rec.category || "")}</span>
+          </div>
+          <span class="sooc-card-meta">${escapeHtml(rec.creative_look_code)} · ${escapeHtml(String(rec.wb_kelvin))}K · Mist ${escapeHtml(rec.optical_mist)}</span>
+        `;
+        btn.addEventListener("click", () => {
+          state.selectedSoocId = rec.recipe_id;
+          renderSoocGrid();
+          renderSoocInspector();
+        });
+        grid.appendChild(btn);
+      }
+      renderSoocInspector();
+    };
+
+    const loadSoocRecipes = async () => {
+      try {
+        const data = await apiGet("/api/lut-lab/sooc-recipes");
+        if (data?.valid && Array.isArray(data.recipes)) {
+          state.soocRecipes = data.recipes;
+          if (!state.soocRecipes.some((r) => r.recipe_id === state.selectedSoocId) && state.soocRecipes[0]) {
+            state.selectedSoocId = state.soocRecipes[0].recipe_id;
+          }
+          $("sooc-status-chip").textContent = `${data.recipe_count || data.recipes.length} Recipes · 0 NAND`;
+          renderSoocGrid();
+        }
+      } catch {
+        $("sooc-status-chip").textContent = "Unavailable";
+      }
+    };
+
+    const compileSelectedSooc = async () => {
+      const rid = state.selectedSoocId;
+      if (!rid) {
+        showToast("Select a Beat-Fuji SOOC recipe first.");
+        return null;
+      }
+      const res = await apiPost("/api/lut-lab/sooc-recipes/compile", { recipe_id: rid, size: 33, emit_ipsx: true }, true);
+      if (!res.ok || !res.data?.valid) {
+        showToast(res.data?.error || "Could not compile SOOC recipe.");
+        return null;
+      }
+      return res.data;
+    };
+
+    $("sooc-load-pusher-btn").addEventListener("click", async () => {
+      const compiled = await compileSelectedSooc();
+      if (!compiled) return;
+      await loadCubeText(compiled.cube_text, compiled.filename);
+      showToast(`Loaded ${compiled.name} into 3D MLUT Pusher (48 KB IPSX ready).`);
+    });
+
+    $("sooc-dl-cube-btn").addEventListener("click", async () => {
+      const compiled = await compileSelectedSooc();
+      if (!compiled) return;
+      downloadBlob(compiled.cube_text, compiled.filename, "text/plain;charset=utf-8");
+      showToast(`Downloaded ${compiled.filename} (33³ .cube).`);
+    });
+
+    $("sooc-dl-ipsx-btn").addEventListener("click", async () => {
+      const compiled = await compileSelectedSooc();
+      if (!compiled || !compiled.ipsx_b64) return;
+      const binStr = atob(compiled.ipsx_b64);
+      const arr = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) arr[i] = binStr.charCodeAt(i);
+      downloadBlob(arr, compiled.ipsx_filename || "SOOC_RECIPE.bin", "application/octet-stream");
+      showToast(`Downloaded ${compiled.ipsx_filename} (${compiled.ipsx_bytes.toLocaleString()} B IPSX).`);
+    });
+
+    $("sooc-push-btn").addEventListener("click", async () => {
+      const rid = state.selectedSoocId;
+      const slot = Number($("sooc-slot-select").value || 1);
+      const isLive = Boolean(state.status?.camera_ready);
+      const res = await apiPost(
+        "/api/lut-lab/sooc-recipes/push",
+        { recipe_id: rid, slot, go: true, disp_lut: true, usb_send: isLive },
+        true
+      );
+      if (!res.ok) {
+        showToast(res.data?.error || "Failed to push SOOC recipe.");
+        return;
+      }
+      attachJobStream(res.data, false);
+      showToast(isLive ? `Pushing SOOC recipe to RAM Slot ${slot}…` : `Dry-run check started for RAM Slot ${slot}.`);
+    });
+
+    // Wave 34 Clean Photos/ & Videos/ SD Organizer (Post Bridge)
+    const fmtBytes = (n) => {
+      const v = Number(n || 0);
+      if (v >= 1024 * 1024 * 1024) return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+      if (v >= 1024) return `${(v / 1024).toFixed(1)} KB`;
+      return `${v} B`;
+    };
+
+    const runMediaOrganizer = async (isPreview) => {
+      const src = ($("org-source-path").value || "").trim();
+      const dst = ($("org-dest-path").value || "").trim();
+      if (!src) {
+        showToast("Enter your Sony SD card folder path first.");
+        return;
+      }
+      if (!isPreview && !dst) {
+        showToast("Enter a separate destination folder to organize Photos/ & Videos/.");
+        return;
+      }
+      const chip = $("org-status-chip");
+      chip.textContent = isPreview ? "Scanning…" : "Organizing…";
+      chip.className = "status-tag running";
+
+      const endpoint = isPreview
+        ? "/api/post-bridge/media-organizer/preview"
+        : "/api/post-bridge/media-organizer/organize";
+      const payload = {
+        source_path: src,
+        dest_path: dst || null,
+        group_by_date: Boolean($("org-group-date").checked),
+        verify_sha256: Boolean($("org-verify-sha").checked),
+        include_proxies: Boolean($("org-include-proxies").checked),
+        include_logs: Boolean($("org-include-logs").checked),
+      };
+      const res = await apiPost(endpoint, payload, true);
+      if (!res.ok || !res.data?.valid) {
+        chip.textContent = "Error";
+        chip.className = "status-tag failed";
+        showToast(res.data?.error || "SD Organizer request failed.");
+        return;
+      }
+      const d = res.data;
+      chip.textContent = d.dry_run ? "Preview Ready" : "Organized · Verified";
+      chip.className = "status-tag passed";
+
+      const bytesDisp = fmtBytes(d.dry_run ? d.bytes_planned : d.bytes_transferred || d.bytes_planned);
+      $("org-summary-text").textContent = d.dry_run
+        ? `${d.scanned_files} files planned from ${d.source_label} (${bytesDisp}) — 0 source writes`
+        : `${d.copied_files} files copied to ${d.dest_label} (${bytesDisp}), ${d.skipped_duplicates} duplicates skipped`;
+      $("org-meta-pill").textContent = `${d.paired_xml_sidecars} XML paired · ${d.ignored_system_files} Sony system files skipped`;
+
+      const cats = Object.entries(d.category_counts || {});
+      $("org-category-pills").innerHTML = cats.length
+        ? cats.map(([k, v]) => `<span class="sooc-chip">${escapeHtml(k)}: ${escapeHtml(String(v))}</span>`).join("")
+        : `<span class="sooc-chip">No Sony DCIM or M4ROOT media found</span>`;
+
+      const list = $("org-actions-list");
+      const actions = d.actions || [];
+      if (!actions.length) {
+        list.innerHTML = `<p class="empty-hint">No media files matched in ${escapeHtml(d.source_label)}.</p>`;
+      } else {
+        list.innerHTML = actions
+          .slice(0, 60)
+          .map(
+            (a) => `
+          <div class="org-action-row-item">
+            <span class="org-cat-tag">${escapeHtml(a.category)}</span>
+            <span class="org-path-flow">${escapeHtml(a.source)} → <strong>${escapeHtml(a.dest)}</strong></span>
+            <span class="mono-quiet">${escapeHtml(fmtBytes(a.bytes))}</span>
+          </div>`
+          )
+          .join("");
+      }
+      $("org-results").classList.remove("hidden");
+      showToast(d.dry_run ? `Previewed ${d.scanned_files} media files.` : `Organized ${d.copied_files} files cleanly.`);
+    };
+
+    $("org-preview-btn").addEventListener("click", () => void runMediaOrganizer(true));
+    $("org-run-btn").addEventListener("click", () => void runMediaOrganizer(false));
+    void loadSoocRecipes();
+
     // Modal Controls
     $("confirm-close").addEventListener("click", closeConfirmModal);
     $("confirm-cancel").addEventListener("click", closeConfirmModal);
@@ -2670,7 +3133,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "32.3",
+    version: "38.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -2795,6 +3258,17 @@
     try {
       const savedAuto = localStorage.getItem("a7cii-hub-auto-restore");
       setAutoRestore(savedAuto === "1", false);
+      const savedTech = localStorage.getItem("a7cii-hub-tech-details");
+      state.techDetails = savedTech === "1";
+      const shell = $("hub-shell");
+      if (shell) shell.dataset.techDetails = String(state.techDetails);
+      for (const tid of ["tech-details-toggle", "custom-tech-toggle"]) {
+        const btn = $(tid);
+        if (btn) {
+          btn.setAttribute("aria-pressed", String(state.techDetails));
+          btn.classList.toggle("active", state.techDetails);
+        }
+      }
     } catch {
       setAutoRestore(false, false);
     }

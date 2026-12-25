@@ -6,7 +6,7 @@
  * Strictly 100% pure integer: 0 floating-point, 0 NEON/SIMD, 0 libc, 0 NVRAM, 0 NAND!
  * All 5 interactive modes + 2-frame clean wipe + 640x480 LCD & 1024x768 EVF bounds safety:
  *   Row 0: "Off"                (0 CPU, 0 drawing)
- *   Row 1: "Mini-DOOM 3D"       (320x200 fixed-point textured DDA raycaster doubled 2x)
+ *   Row 1: "Mini-DOOM 3D"       (Authentic 1993 E1M1 textured raycaster + STBAR + sprites)
  *   Row 2: "Digital Rain"       (Matrix/Fenestra phosphor-green cascade on solid black)
  *   Row 3: "Rain Over LiveView" (Phosphor-green cascade on alpha=0 transparent overlay)
  *   Row 4: "Cinema Snake"       (Neon cinema-clapper Snake on 32x20 bordered grid)
@@ -57,15 +57,66 @@ typedef long long          ar_i64;
 #define ARCADE_EXIT_SCREEN_LEFT  5u
 #define ARCADE_EXIT_L38_SHUTDOWN 6u
 
-/* Normalized Controller Bitmask (Strictly Read-Only from Ver. 2.01 InfraInput) */
+/* Normalized Controller Bitmask (Strictly Read-Only from Ver. 2.01 InfraInput + Key-Guard) */
 #define AR_BTN_UP                (1u << 0)
 #define AR_BTN_DOWN              (1u << 1)
 #define AR_BTN_LEFT              (1u << 2)
 #define AR_BTN_RIGHT             (1u << 3)
-#define AR_BTN_ACTION            (1u << 4) /* Center/ENTER or C1/C2/Trash */
+#define AR_BTN_ACTION            (1u << 4) /* Center/ENTER or C1/C2/Trash (Fire Shotgun) */
 #define AR_BTN_MENU              (1u << 5) /* Instant Auto-Exit */
 #define AR_BTN_PLAY              (1u << 6) /* Instant Auto-Exit */
 #define AR_BTN_REC               (1u << 7) /* Instant Auto-Exit */
+#define AR_BTN_USE               (1u << 8) /* C1 / AF-ON / AEL: Open Blast Doors & Exit Switch */
+#define AR_BTN_MAP               (1u << 9) /* DISP: Toggle Translucent Green Automap */
+#define AR_BTN_MUTE              (1u << 10) /* Fn / ISO: Toggle Speaker SFX Mute */
+#define AR_BTN_STRAFE_L          (1u << 11) /* Drive: Strafe Left (Dodge Fireballs!) */
+#define AR_BTN_STRAFE_R          (1u << 12) /* WB: Strafe Right (Dodge Fireballs!) */
+
+/* Authentic Ver. 2.01 Speaker SFX Cues (adf_sys_request @ 0x034C7D98, beeplist.txt KindIDs) */
+#define AR_SFX_NONE              0u
+#define AR_SFX_SHOT              1u /* KindID 2 = BEEP_ID_SHA (punchy gunshot crack) */
+#define AR_SFX_DOOR              2u /* KindID 3 = BEEP_ID_KASHA (heavy blast-door clack) */
+#define AR_SFX_PICKUP            3u /* KindID 4 = BEEP_ID_FORCUSLOCK (item pickup chirp) */
+#define AR_SFX_KILL              4u /* KindID 5 = BEEP_ID_RECSTART (enemy kill / exit clear) */
+#define AR_SFX_HURT              5u /* KindID 6 = BEEP_ID_RECSTOP (damage / warning tone) */
+
+/* Ver. 2.01 Camera Audio Gate Constants (Silent Mode @ 0x07E6F140, Audio Signals @ 0x07E735B8) */
+#define AR_SILENT_ON             0u /* Silent Mode = ON  (strictly muted!) */
+#define AR_SILENT_OFF            1u /* Silent Mode = OFF (audible) */
+#define AR_ASIG_ON               0u /* Audio Signals = On (all cues audible) */
+#define AR_ASIG_SHUTTER_ONLY     1u /* Audio Signals = On: Shutter Only (KindIDs 2, 3) */
+#define AR_ASIG_OTHER_ONLY       2u /* Audio Signals = On: Other Only (KindIDs 4, 5, 6) */
+#define AR_ASIG_OFF              3u /* Audio Signals = Off (strictly muted!) */
+
+static inline ar_u32 arcade_sfx_cue_to_kind(ar_u32 cue) {
+    switch (cue) {
+        case AR_SFX_SHOT:   return 2u; /* BEEP_ID_SHA */
+        case AR_SFX_DOOR:   return 3u; /* BEEP_ID_KASHA */
+        case AR_SFX_PICKUP: return 4u; /* BEEP_ID_FORCUSLOCK */
+        case AR_SFX_KILL:   return 5u; /* BEEP_ID_RECSTART */
+        case AR_SFX_HURT:   return 6u; /* BEEP_ID_RECSTOP */
+        default:            return 0u;
+    }
+}
+
+/* Pure shared audio safety gate (strictly respects Silent Mode, Audio Signals, & User Mute!) */
+static inline ar_u32 arcade_sfx_kind_allowed(ar_u32 silent_mode, ar_u32 audio_sig,
+                                             ar_u32 user_muted, ar_u32 kind_id) {
+    if (user_muted != 0u || kind_id == 0u) return 0u;
+    if (silent_mode != AR_SILENT_OFF) return 0u;
+    if (audio_sig == AR_ASIG_OFF) return 0u;
+    if (audio_sig == AR_ASIG_SHUTTER_ONLY) {
+        return (kind_id == 2u || kind_id == 3u) ? 1u : 0u;
+    }
+    if (audio_sig == AR_ASIG_OTHER_ONLY) {
+        return (kind_id >= 4u && kind_id <= 6u) ? 1u : 0u;
+    }
+    return (audio_sig == AR_ASIG_ON) ? 1u : 0u;
+}
+
+#ifndef AR_NOINLINE
+#define AR_NOINLINE __attribute__((noinline))
+#endif
 
 typedef struct arcade_input {
     ar_u32 held;       /* AR_BTN_* currently held */
@@ -244,14 +295,44 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
         case LOG_KEY_TACT_ENTER_BI:
         case LOG_KEY_TACT_MULTI_5WAY_ENT:
         case LOG_KEY_VG_ENTER:
-        case LOG_KEY_TACT_CUSTOM:
         case LOG_KEY_TACT_CUSTOM2:
         case LOG_KEY_TACT_CUSTOM3:
         case LOG_KEY_TACT_DELETE:
-        case LOG_KEY_VG_CUSTOM1:
         case LOG_KEY_VG_CUSTOM2:
         case LOG_KEY_VG_CUSTOM3:
             if (out_btn_bit) *out_btn_bit = AR_BTN_ACTION;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_CUSTOM:
+        case LOG_KEY_VG_CUSTOM1:
+            /* C1: Fire Shotgun OR Open Blast Door / Flip Exit Switch when facing one */
+            if (out_btn_bit) *out_btn_bit = AR_BTN_ACTION | AR_BTN_USE;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_AEL:
+        case LOG_KEY_RELEASE_AEL:
+        case LOG_KEY_TACT_FOCUS_HOLD:
+        case LOG_KEY_RELEASE_AFON:
+            if (out_btn_bit) *out_btn_bit = AR_BTN_USE;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_DISP:
+        case LOG_KEY_TACT_DISP_SEL:
+            if (out_btn_bit) *out_btn_bit = AR_BTN_MAP;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_FN:
+        case LOG_KEY_TACT_ISO:
+            if (out_btn_bit) *out_btn_bit = AR_BTN_MUTE;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_DRIVE:
+        case LOG_KEY_TACT_CONTSHOT:
+            if (out_btn_bit) *out_btn_bit = AR_BTN_STRAFE_L;
+            return ARCADE_KEY_SWALLOW;
+
+        case LOG_KEY_TACT_WB:
+            if (out_btn_bit) *out_btn_bit = AR_BTN_STRAFE_R;
             return ARCADE_KEY_SWALLOW;
 
         case LOG_KEY_TACT_ENTER_OFF:
@@ -259,18 +340,7 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
         case LOG_KEY_VG_MULTI_SEL:
         case LOG_KEY_TACT_MULTI_5WAY:
         case LOG_KEY_VG_MULTI_5WAY:
-        case LOG_KEY_TACT_DISP:
-        case LOG_KEY_TACT_DISP_SEL:
-        case LOG_KEY_TACT_CONTSHOT:
-        case LOG_KEY_TACT_ISO:
-        case LOG_KEY_TACT_AEL:
-        case LOG_KEY_RELEASE_AEL:
-        case LOG_KEY_TACT_DRIVE:
         case LOG_KEY_TACT_EXP:
-        case LOG_KEY_TACT_FN:
-        case LOG_KEY_TACT_WB:
-        case LOG_KEY_TACT_FOCUS_HOLD:
-        case LOG_KEY_RELEASE_AFON:
             return ARCADE_KEY_SWALLOW;
 
         default:
@@ -279,15 +349,67 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
     }
 }
 
-/* Fixed-point constants for 3D raycaster (Q12: 1.0 = 4096) */
+/* Fixed-point constants for Authentic 1993 DOOM E1M1 Raycaster (Q12: 1.0 = 4096) */
 #define AR_Q12                   4096
-#define AR_DOOM_W                320u
-#define AR_DOOM_H                200u
+#define AR_DOOM_W                320u   /* 320x208 3D viewport -> crisp 2x 640x416 + 640x64 STBAR */
+#define AR_DOOM_H                208u
+#define AR_DOOM_STBAR_H          64u
+#define AR_DOOM_ZCOLS            160u   /* 160-column z-buffer (pairs of 320 columns -> 640 B) */
 #define AR_MAP_W                 16u
 #define AR_MAP_H                 16u
-#define AR_DOOM_MAX_BEACONS      6u
+#define AR_DOOM_MAX_DOORS        6u
+#define AR_DOOM_MAX_ENEMIES      8u
+#define AR_DOOM_MAX_PROJS        6u
+#define AR_DOOM_MAX_PICKUPS      8u
 #define AR_DOOM_MAX_DDA_STEPS    48u
-#define AR_DOOM_MARGIN_Q12       900 /* ~0.22 tile wall collision buffer */
+#define AR_DOOM_MARGIN_Q12       920    /* ~0.225 tile wall collision buffer */
+
+/* Wall & Sector IDs */
+#define AR_WALL_OPEN             0u
+#define AR_WALL_STARTAN          1u /* E1M1 green-gray riveted techbase panels */
+#define AR_WALL_STONE            2u /* Classic brown/gray weathered stone castle bricks */
+#define AR_WALL_COMPUTER         3u /* Blue-floor / CRT glowing green computer terminal */
+#define AR_WALL_DOOR             4u /* Sliding ribbed blast door + hazard caution stripes */
+#define AR_WALL_EXIT             5u /* Glowing red/orange exit switch wall */
+
+#define AR_SEC_HANGAR            0u /* Dark gray tech floor + recessed light-panel ceiling */
+#define AR_SEC_COURTYARD         1u /* Brown stone patio + overcast Phobos mountain skybox */
+#define AR_SEC_COMPUTER          2u /* Iconic E1M1 royal blue carpet + dark tech ceiling */
+#define AR_SEC_ARMOR             3u /* Grating + glowing green nukage seam */
+#define AR_SEC_EXIT              4u /* Armored steel floor with red hazard trim */
+
+/* Entity Kinds & States */
+#define AR_ENEMY_IMP             0u
+#define AR_ENEMY_ZOMBIE          1u
+
+#define AR_PICKUP_MEDKIT         0u /* +25 HP */
+#define AR_PICKUP_SHELLS         1u /* +4 AMMO */
+#define AR_PICKUP_ARMOR          2u /* +50 ARMOR */
+
+#define AR_DOOR_CLOSED           0u
+#define AR_DOOR_OPENING          1u
+#define AR_DOOR_OPEN             2u
+#define AR_DOOR_CLOSING          3u
+
+/* Doomguy STBAR Mugshot States */
+#define AR_FACE_CENTER           0u
+#define AR_FACE_LEFT             1u
+#define AR_FACE_RIGHT            2u
+#define AR_FACE_GRIN             3u
+#define AR_FACE_PAIN             4u
+#define AR_FACE_BRUISED          5u
+#define AR_FACE_DEAD             6u
+
+/* Classic 1993 DOOM Top-Left Status Messages */
+#define AR_MSG_NONE              0u
+#define AR_MSG_MEDKIT            1u
+#define AR_MSG_SHELLS            2u
+#define AR_MSG_ARMOR             3u
+#define AR_MSG_DOOR              4u
+#define AR_MSG_WAVE_CLEAR        5u
+#define AR_MSG_SFX_MUTE          6u
+#define AR_MSG_SFX_ON            7u
+#define AR_MSG_DEAD              8u
 
 /* Digital Rain constants (supports 640x480 LCD -> 80 cols & 1024x768 EVF -> 128 cols) */
 #define AR_RAIN_MAX_COLS         128u
@@ -317,29 +439,84 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
 /* =========================================================================
  * 2. Pure Integer State Structs (Total <= 8 KB in Lazy Scratch!)
  * ========================================================================= */
-typedef struct ar_beacon {
+typedef struct ar_doom_door {
+    ar_u8 mx;
+    ar_u8 my;
+    ar_u8 state;    /* AR_DOOR_* */
+    ar_u8 open_q8;  /* 0=closed .. 255=fully parted */
+    ar_u8 timer;    /* ticks remaining before auto-close */
+    ar_u8 pad[3];
+} ar_doom_door_t;
+
+typedef struct ar_doom_enemy {
     ar_i32 x_q12;
     ar_i32 y_q12;
-    ar_u8  alive;
-    ar_u8  kind;   /* 0=emerald, 1=amber, 2=magenta */
-    ar_u8  flash;
+    ar_u8  alive;       /* 1=active, 0=corpse */
+    ar_u8  kind;        /* AR_ENEMY_IMP or AR_ENEMY_ZOMBIE */
+    ar_u8  hp;
+    ar_u8  anim_frame;  /* 0/1 walk cycle */
+    ar_u8  atk_ticks;   /* >0 = attack stance windup/release */
+    ar_u8  hurt_ticks;  /* >0 = red hit-flash */
+    ar_u8  cooldown;    /* ticks before next attack */
+    ar_u8  dead_ticks;  /* death collapse counter */
+} ar_doom_enemy_t;
+
+typedef struct ar_doom_proj {
+    ar_i32 x_q12;
+    ar_i32 y_q12;
+    ar_i32 dx_q12;
+    ar_i32 dy_q12;
+    ar_u8  active;
+    ar_u8  kind;   /* 0=Imp orange plasma fireball, 1=Zombie tracer bolt */
+    ar_u8  ttl;
     ar_u8  pad;
-} ar_beacon_t;
+} ar_doom_proj_t;
+
+typedef struct ar_doom_pickup {
+    ar_i32 x_q12;
+    ar_i32 y_q12;
+    ar_u8  active;
+    ar_u8  kind;   /* AR_PICKUP_MEDKIT / SHELLS / ARMOR */
+    ar_u8  pad[2];
+} ar_doom_pickup_t;
 
 typedef struct ar_doom_state {
     ar_i32 px_q12;
     ar_i32 py_q12;
-    ar_u32 ang10;        /* 0..1023 (full 360 deg, ~0.35 deg/step) */
+    ar_u32 ang10;          /* 0..1023 (full 360 deg, ~0.35 deg/step) */
     ar_u32 score;
-    ar_u32 wave;
-    ar_u32 targets_left;
-    ar_u32 flash_ticks;  /* pulse flash timer on Center/C2 */
-    ar_u32 bob_phase;    /* subtle walk bob counter */
-    ar_u32 tick;
-    ar_u32 fps_est;
+    ar_u32 wave;           /* E1M1 wave 1..N */
+    ar_u32 kills;
+    ar_u32 enemies_left;
+    ar_u32 hp;             /* 0..100 */
+    ar_u32 armor;          /* 0..100 */
+    ar_u32 ammo;           /* 0..50 shotgun shells (0 = backup pistol) */
+    ar_u32 fire_ticks;     /* 14..1: muzzle flash (14..11) + pump recoil (10..1) */
+    ar_u32 flash_ticks;    /* muzzle flash dynamic sector light timer (4..0) */
+    ar_u32 pain_ticks;     /* red screen damage flash + wince face */
+    ar_u32 bonus_ticks;    /* golden pickup flash */
+    ar_u32 grin_ticks;     /* Doomguy evil grin duration */
     ar_u32 hit_confirm_ticks;
-    ar_beacon_t beacons[AR_DOOM_MAX_BEACONS];
-    ar_u32 zbuf[AR_DOOM_W]; /* 1,280 B depth buffer (Q12 perp dist per column) */
+    ar_u32 bob_phase;      /* smooth walking weapon sway */
+    ar_u32 bob_amp;        /* smooth amplitude decay when standing still (0..16) */
+    ar_u32 tick;
+    ar_u32 rng;
+    ar_u32 face_state;     /* AR_FACE_* current Doomguy mugshot expression */
+    ar_u32 automap_on;     /* 1 = translucent green wireframe automap overlay */
+    ar_u32 sfx_muted;      /* 1 = user-toggled mute */
+    ar_u32 sfx_pending;    /* AR_SFX_* cue drained by worker thread */
+    ar_u32 exit_activated; /* 1 = exit switch flipped emerald glow */
+    ar_u32 msg_code;       /* AR_MSG_* status banner */
+    ar_u32 msg_ticks;
+    ar_u32 dead_lock;      /* respawn cooldown after player death */
+    ar_u16 explored[AR_MAP_H]; /* 16x16 bitmask of discovered cells for automap */
+    ar_doom_door_t   doors[AR_DOOM_MAX_DOORS];
+    ar_doom_enemy_t  enemies[AR_DOOM_MAX_ENEMIES];
+    ar_doom_proj_t   projs[AR_DOOM_MAX_PROJS];
+    ar_doom_pickup_t pickups[AR_DOOM_MAX_PICKUPS];
+    ar_u32 zbuf[AR_DOOM_ZCOLS]; /* 160-column z-buffer (Q12 perp dist per 2-col pair) */
+    ar_u8  col_top[AR_DOOM_W];  /* Per-column wall top Y (avoids stack bloat on GFX thread) */
+    ar_u8  col_bot[AR_DOOM_W];  /* Per-column wall bottom Y */
 } ar_doom_state_t;
 
 typedef struct ar_rain_col {
@@ -577,7 +754,8 @@ static inline void ar_put_px_under_hud(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 r
     }
 }
 
-static inline void ar_fill_rect(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+AR_NOINLINE
+static void ar_fill_rect(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
                                 ar_i32 x0, ar_i32 y0, ar_i32 w, ar_i32 h, ar_u16 px16) {
     if (!dst || w <= 0 || h <= 0 || bw == 0u || bh == 0u) return;
     ar_i32 x1 = x0 + w;
@@ -607,7 +785,8 @@ static inline void ar_wipe_offbitmap(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 row
     ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x0000u);
 }
 
-static inline void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+AR_NOINLINE
+static void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
                                      ar_i32 x, ar_i32 y, ar_u32 gidx, ar_u16 fg,
                                      ar_u32 scale, ar_u32 under_hud) {
     if (gidx >= 56u || scale == 0u) return;
@@ -634,7 +813,8 @@ static inline void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 row
     }
 }
 
-static inline void ar_draw_text(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+AR_NOINLINE
+static void ar_draw_text(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
                                 ar_i32 x, ar_i32 y, const char *s, ar_u16 fg, ar_u32 scale) {
     if (!s || scale == 0u) return;
     ar_i32 cx = x;
@@ -669,89 +849,573 @@ static inline ar_u32 ar_fmt_str(char *dst, ar_u32 pos, ar_u32 cap, const char *s
 }
 
 /* =========================================================================
- * 5. Mode 1: "Mini-DOOM 3D" — Fixed-Point Textured 3D Corridor Raycaster
+ * 5. Mode 1: "Mini-DOOM 3D" — Authentic 1993 DOOM E1M1 Textured Engine
+ *    320x208 3D Viewport (2x crisp -> 640x416) + 640x64 Metallic STBAR HUD
+ *    100% Pure Fixed-Point Integer Math (0 FP, 0 SIMD, 0 ABS64 pointers!)
  * ========================================================================= */
-/* 16x16 corridor & atrium map: 0=open, 1=stone brick, 2=amber tech, 3=cyber steel, 4=energy gate */
+
+/* Authentic 16x16 E1M1 Hangar-inspired Multi-Room Map:
+ *   0 = Open floor, 1 = STARTAN riveted panels, 2 = Stone castle bricks,
+ *   3 = Glowing green CRT computer terminal, 4 = Sliding ribbed hazard blast door,
+ *   5 = Glowing red/orange Exit Switch wall!
+ * Layout:
+ *   - Start Hangar (1..7, 6..8): spawns at (2.5, 7.5) looking East (+X) with
+ *     STARTAN left, open Phobos Courtyard & mountain sky upper-left, glowing CRT
+ *     terminals on royal blue carpet right, and sliding Blast Door ahead!
+ *   - Open Courtyard (5..9, 1..5): stone bricks + F_SKY1 overcast mountain vista
+ *   - NE Armor/Nukage Alcove (11..14, 1..4): green security armor + nukage seam
+ *   - SW Computer Lab (1..7, 10..14): blue carpet + shells + medkit
+ *   - East Blast Corridor (9..14, 6..9) & SE Exit Chamber (13..14, 11..14) w/ Exit Switch! */
 static const ar_u8 k_ar_doom_map[AR_MAP_H][AR_MAP_W] = {
-    { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 },
-    { 1,0,0,0,0,0,2,0,0,0,0,0,0,0,4,1 },
-    { 1,0,0,0,0,0,2,0,3,3,0,0,0,0,0,1 },
-    { 1,0,0,2,0,0,0,0,0,3,0,0,2,2,0,1 },
-    { 1,0,0,2,0,0,0,0,0,0,0,0,0,2,0,1 },
-    { 1,0,0,0,0,3,0,0,0,0,3,0,0,0,0,1 },
-    { 1,2,0,0,0,3,0,0,0,0,3,0,0,0,3,1 },
-    { 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
-    { 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
-    { 1,3,0,0,0,3,0,0,0,0,3,0,0,0,2,1 },
-    { 1,0,0,0,0,3,0,0,0,0,3,0,0,0,0,1 },
-    { 1,0,2,0,0,0,0,0,0,0,0,0,0,2,0,1 },
-    { 1,0,2,2,0,0,1,0,0,1,0,0,2,2,0,1 },
-    { 1,0,0,0,0,0,1,0,0,1,0,0,0,0,0,1 },
-    { 1,4,0,0,0,0,0,0,0,0,0,0,0,0,4,1 },
+    { 1,1,1,1,2,2,2,2,2,2,2,1,1,1,1,1 },
+    { 1,0,0,0,2,0,0,0,0,0,2,0,0,0,0,1 },
+    { 1,0,0,0,2,0,0,0,0,0,2,0,0,0,0,1 },
+    { 1,0,0,0,2,0,0,0,0,0,4,0,0,0,0,1 },
+    { 1,0,0,0,2,0,0,0,0,0,2,0,0,0,0,1 },
+    { 1,0,1,1,1,0,0,0,0,2,1,1,4,1,1,1 },
+    { 1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1 },
+    { 1,0,0,0,0,0,0,0,4,0,0,0,0,0,0,1 },
+    { 1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1 },
+    { 1,3,3,4,3,3,3,0,1,0,0,0,0,0,0,1 },
+    { 1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1 },
+    { 1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,1 },
+    { 1,0,2,0,0,3,0,0,4,0,0,0,4,0,5,1 },
+    { 1,0,2,0,0,3,0,0,1,0,0,0,1,0,0,1 },
+    { 1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,1 },
     { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 },
 };
 
-static const ar_u8 k_ar_beacon_spawns[AR_DOOM_MAX_BEACONS][3] = {
-    {  7u,  7u, 0u }, /* Central atrium emerald beacon */
-    { 11u,  3u, 1u }, /* North-east corridor amber beacon */
-    {  3u, 11u, 2u }, /* South-west hallway magenta beacon */
-    { 13u, 10u, 0u }, /* East flank emerald beacon */
-    {  2u,  5u, 1u }, /* West flank amber beacon */
-    {  8u, 14u, 2u }, /* South gate magenta beacon */
+/* Sector floor/ceiling theme map:
+ *   0=Hangar steel tile, 1=Courtyard (F_SKY1 sky + stone patio),
+ *   2=E1M1 Blue Carpet Computer Room, 3=Armor/Nukage Alcove, 4=Exit Chamber */
+static const ar_u8 k_ar_doom_sector[AR_MAP_H][AR_MAP_W] = {
+    { 0,0,0,0,1,1,1,1,1,1,1,3,3,3,3,0 },
+    { 0,0,0,0,1,1,1,1,1,1,1,3,3,3,3,0 },
+    { 0,0,0,0,1,1,1,1,1,1,1,3,3,3,3,0 },
+    { 0,0,0,0,1,1,1,1,1,1,1,3,3,3,3,0 },
+    { 0,0,0,0,1,1,1,1,1,1,1,3,3,3,3,0 },
+    { 0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0 },
+    { 0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0 },
+    { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
+    { 0,0,2,2,2,2,2,2,0,0,0,0,0,0,0,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,0,4,4,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,0,4,4,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,4,4,4,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,0,4,4,0 },
+    { 0,2,2,2,2,2,2,2,0,0,0,0,0,4,4,0 },
+    { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
 };
 
-static inline ar_u8 ar_doom_map_at(ar_i32 mx, ar_i32 my) {
-    if (mx < 0 || my < 0 || mx >= (ar_i32)AR_MAP_W || my >= (ar_i32)AR_MAP_H) return 1u;
-    return k_ar_doom_map[my][mx];
+/* 6 sliding ribbed blast doors (mx, my) */
+static const ar_u8 k_ar_door_locs[AR_DOOM_MAX_DOORS][2] = {
+    {  8u,  7u }, /* Main Hangar -> East Blast Corridor */
+    { 10u,  3u }, /* Courtyard -> NE Armor/Nukage Alcove */
+    { 12u,  5u }, /* NE Armor Alcove -> East Blast Corridor */
+    {  3u,  9u }, /* Hangar -> SW Blue-Carpet Computer Lab */
+    {  8u, 12u }, /* SW Computer Lab -> SE Approach Hall */
+    { 12u, 12u }, /* SE Approach Hall -> Exit Switch Chamber */
+};
+
+/* 8 Enemy spawns (x_q4, y_q4 [quarter-tiles], kind: 0=Imp, 1=Zombieman) */
+static const ar_u8 k_ar_enemy_spawns[AR_DOOM_MAX_ENEMIES][3] = {
+    { 25u, 27u, AR_ENEMY_IMP    }, /* (6.25, 6.75) Hangar archway Imp */
+    { 28u, 33u, AR_ENEMY_ZOMBIE }, /* (7.00, 8.25) Hangar blue-carpet Zombieman */
+    { 30u, 11u, AR_ENEMY_IMP    }, /* (7.50, 2.75) Phobos Courtyard Imp */
+    { 52u, 10u, AR_ENEMY_IMP    }, /* (13.0, 2.50) NE Armor Alcove guardian Imp */
+    { 46u, 30u, AR_ENEMY_ZOMBIE }, /* (11.5, 7.50) East Blast Corridor Zombieman */
+    { 18u, 46u, AR_ENEMY_ZOMBIE }, /* (4.50, 11.5) SW Computer Lab Zombieman */
+    { 42u, 52u, AR_ENEMY_IMP    }, /* (10.5, 13.0) SE Approach Hall Imp */
+    { 54u, 54u, AR_ENEMY_IMP    }, /* (13.5, 13.5) Exit Chamber guardian Imp */
+};
+
+/* 8 Collectible Pickups (x_q4, y_q4 [quarter-tiles], kind) */
+static const ar_u8 k_ar_pickup_spawns[AR_DOOM_MAX_PICKUPS][3] = {
+    { 18u, 26u, AR_PICKUP_MEDKIT }, /* (4.50, 6.50) Hangar left Medkit (+25 HP) */
+    { 20u, 34u, AR_PICKUP_SHELLS }, /* (5.00, 8.50) Hangar blue-carpet Shells (+4 AMMO) */
+    { 52u,  6u, AR_PICKUP_ARMOR  }, /* (13.0, 1.50) NE Alcove Green Armor (+50 ARMOR) */
+    { 26u,  7u, AR_PICKUP_SHELLS }, /* (6.50, 1.75) Courtyard Shells (+4 AMMO) */
+    {  9u,  9u, AR_PICKUP_MEDKIT }, /* (2.25, 2.25) NW Storage Medkit (+25 HP) */
+    { 10u, 54u, AR_PICKUP_SHELLS }, /* (2.50, 13.5) SW Computer Lab Shells (+4 AMMO) */
+    { 46u, 34u, AR_PICKUP_MEDKIT }, /* (11.5, 8.50) East Hall Medkit (+25 HP) */
+    { 40u, 46u, AR_PICKUP_SHELLS }, /* (10.0, 11.5) SE Hub Shells (+4 AMMO) */
+};
+
+/* Authentic 1993 DOOM RGBA4444 Palettes (0 ABS64 pointers — flat 2D arrays!) */
+static const ar_u16 k_ar_wall_pal[5][16] = {
+    /* 0: STARTAN green-gray riveted techbase */
+    { 0x222Fu, 0x443Fu, 0x665Fu, 0x775Fu, 0x886Fu, 0x997Fu, 0xBB9Fu, 0x554Fu,
+       0x343Fu, 0x564Fu, 0x963Fu, 0x232Fu, 0x776Fu, 0x887Fu, 0xAA8Fu, 0xCCBFu },
+    /* 1: Weathered Stone Castle Bricks */
+    { 0x222Fu, 0x333Fu, 0x544Fu, 0x654Fu, 0x765Fu, 0x876Fu, 0x987Fu, 0x555Fu,
+       0x666Fu, 0x453Fu, 0x754Fu, 0x444Fu, 0x887Fu, 0x777Fu, 0x998Fu, 0xAA9Fu },
+    /* 2: E1M1 Computer Terminal (indices >= 7 are emissive CRT / LEDs!) */
+    { 0x112Fu, 0x334Fu, 0x456Fu, 0x678Fu, 0x89AFu, 0x131Fu, 0x162Fu, 0x2A4Fu,
+       0x4F7Fu, 0xAFFFu, 0xF32Fu, 0xFB2Fu, 0x2CEFu, 0x234Fu, 0x567Fu, 0xFFFFu },
+    /* 3: Sliding Ribbed Blast Door + Black/Yellow Hazard Caution Stripes */
+    { 0x111Fu, 0x223Fu, 0x445Fu, 0x667Fu, 0x889Fu, 0xAABFu, 0xEB1Fu, 0xC81Fu,
+       0x333Fu, 0xF41Fu, 0x3F5Fu, 0x556Fu, 0x778Fu, 0x99AFu, 0xCCDFu, 0xFFFFu },
+    /* 4: Glowing Red/Orange Exit Switch Wall */
+    { 0x111Fu, 0x333Fu, 0x555Fu, 0x777Fu, 0x999Fu, 0xDB1Fu, 0x711Fu, 0xC21Fu,
+       0xF51Fu, 0xFA2Fu, 0xFFBFu, 0x2F5Fu, 0x444Fu, 0x666Fu, 0x888Fu, 0xFFFFu },
+};
+
+static const ar_u16 k_ar_spr_pal[2][16] = {
+    /* 0: Enemies (Imp + Zombieman) */
+    { 0x0000u, 0x211Fu, 0x532Fu, 0x853Fu, 0xB74Fu, 0xDC9Fu, 0xF21Fu, 0xA11Fu,
+       0x252Fu, 0x483Fu, 0x6B5Fu, 0x543Fu, 0x445Fu, 0x889Fu, 0xF81Fu, 0xFF7Fu },
+    /* 1: Pickups (Medkit, Shotgun Shells, Green Security Armor) */
+    { 0x0000u, 0x112Fu, 0x556Fu, 0x99AFu, 0xCCDFu, 0xEEFFu, 0xB11Fu, 0xF22Fu,
+       0x431Fu, 0x753Fu, 0xD92Fu, 0xFE5Fu, 0x051Fu, 0x193Fu, 0x3D5Fu, 0x8F9Fu },
+};
+
+static const ar_u16 k_ar_shotgun_pal[16] = {
+    0x0000u, 0x111Fu, 0x223Fu, 0x445Fu, 0x667Fu, 0x99AFu, 0xCCDFu, 0xF92Fu,
+    0x421Fu, 0x742Fu, 0xA63Fu, 0x342Fu, 0x754Fu, 0xB86Fu, 0xE42Fu, 0xFF7Fu
+};
+
+static const ar_u16 k_ar_face_pal[16] = {
+    0x222Fu, 0x111Fu, 0x421Fu, 0x642Fu, 0x863Fu, 0x743Fu, 0xA64Fu, 0xD96Fu,
+    0xFB8Fu, 0xEEEFu, 0x26AFu, 0x353Fu, 0x575Fu, 0x911Fu, 0xE22Fu, 0x523Fu
+};
+
+static const ar_u8 k_ar_wall_tex[5][128] = {
+    { /* 0 */
+        0x56u, 0x66u, 0x66u, 0x66u, 0x66u, 0x66u, 0x66u, 0x65u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u,
+        0x55u, 0x55u, 0x55u, 0x50u, 0x55u, 0x55u, 0x55u, 0x50u, 0x56u, 0x33u, 0x43u, 0x60u, 0x56u, 0x34u, 0x33u, 0x60u,
+        0x53u, 0x44u, 0x37u, 0x30u, 0x53u, 0x37u, 0x44u, 0x30u, 0x53u, 0x3Au, 0x43u, 0x30u, 0x54u, 0x43u, 0x33u, 0x20u,
+        0x56u, 0x23u, 0x32u, 0x60u, 0x56u, 0x23u, 0xA2u, 0x60u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x55u, 0x50u, 0x55u, 0x55u, 0x55u, 0x50u, 0x55u, 0x55u, 0x34u, 0x60u, 0x56u, 0x33u, 0x46u, 0x50u, 0x63u, 0x43u,
+        0x43u, 0x30u, 0x53u, 0x74u, 0x33u, 0x30u, 0x33u, 0x74u, 0x32u, 0x60u, 0x56u, 0x23u, 0x32u, 0x60u, 0x62u, 0x33u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u,
+        0x88u, 0xB8u, 0x8Bu, 0x88u, 0x88u, 0xB8u, 0x8Bu, 0x88u, 0x18u, 0x88u, 0x88u, 0x81u, 0x18u, 0x88u, 0x88u, 0x81u,
+    },
+    { /* 1 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x06u, 0x65u, 0x65u, 0x65u, 0x06u, 0x66u, 0x56u, 0x56u,
+        0x04u, 0x34u, 0xA3u, 0x42u, 0x08u, 0x78u, 0x79u, 0x72u, 0x03u, 0x23u, 0x43u, 0x21u, 0x07u, 0x28u, 0x77u, 0x21u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x56u, 0x55u, 0x06u, 0x65u, 0x65u, 0x65u, 0x06u, 0x65u,
+        0x78u, 0x72u, 0x03u, 0x43u, 0xA4u, 0x32u, 0x04u, 0x34u, 0x72u, 0x81u, 0x02u, 0x39u, 0x32u, 0x31u, 0x03u, 0x23u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x65u, 0x06u, 0x65u, 0x65u, 0x66u, 0x06u, 0x65u, 0x65u,
+        0x42u, 0x08u, 0x79u, 0x78u, 0x72u, 0x03u, 0xA4u, 0x34u, 0x31u, 0x07u, 0x27u, 0x82u, 0x71u, 0x02u, 0x32u, 0x32u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x56u, 0x56u, 0x55u, 0x06u, 0x65u, 0x66u, 0x55u, 0x06u,
+        0x34u, 0xA3u, 0x42u, 0x04u, 0x34u, 0x93u, 0x42u, 0x08u, 0x23u, 0x23u, 0x21u, 0x03u, 0x23u, 0x23u, 0x21u, 0x07u,
+    },
+    { /* 2 */
+        0x44u, 0x44u, 0x44u, 0x44u, 0x44u, 0x44u, 0x44u, 0x44u, 0x31u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x13u,
+        0x31u, 0x00u, 0x00u, 0x00u, 0x10u, 0x00u, 0x00u, 0x03u, 0x31u, 0x05u, 0x58u, 0x50u, 0x10u, 0x5Cu, 0x5Cu, 0x03u,
+        0x31u, 0x05u, 0x89u, 0x80u, 0x10u, 0xCCu, 0x7Cu, 0x03u, 0x31u, 0x07u, 0x85u, 0x80u, 0x10u, 0x5Cu, 0x9Cu, 0x03u,
+        0x31u, 0x05u, 0x67u, 0x50u, 0x10u, 0x7Cu, 0xC7u, 0x03u, 0x31u, 0x06u, 0x65u, 0x60u, 0x10u, 0x5Cu, 0x5Cu, 0x03u,
+        0x31u, 0x00u, 0x00u, 0x00u, 0x10u, 0x00u, 0x00u, 0x03u, 0x32u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x23u,
+        0x31u, 0xA1u, 0xB1u, 0x81u, 0x1Du, 0x2Du, 0x2Du, 0x13u, 0x31u, 0x11u, 0x11u, 0x11u, 0x12u, 0xD2u, 0xD2u, 0x13u,
+        0x31u, 0xD2u, 0xD2u, 0xD2u, 0x1Du, 0x2Du, 0x2Du, 0x13u, 0x31u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x13u,
+        0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 3 */
+        0x66u, 0x00u, 0x66u, 0x00u, 0x66u, 0x00u, 0x66u, 0x00u, 0x06u, 0x60u, 0x06u, 0x60u, 0x06u, 0x60u, 0x06u, 0x60u,
+        0x00u, 0x77u, 0x00u, 0x77u, 0x00u, 0x77u, 0x00u, 0x77u, 0x11u, 0x11u, 0x11u, 0x10u, 0x01u, 0x11u, 0x11u, 0x11u,
+        0x55u, 0x55u, 0x55u, 0x40u, 0x04u, 0x55u, 0x55u, 0x55u, 0x38u, 0x33u, 0x33u, 0x20u, 0x02u, 0x33u, 0x33u, 0x83u,
+        0x11u, 0x11u, 0x11u, 0x10u, 0x01u, 0x11u, 0x11u, 0x11u, 0x55u, 0x55u, 0x54u, 0x90u, 0x09u, 0x45u, 0x55u, 0x55u,
+        0x33u, 0x33u, 0x32u, 0x90u, 0x09u, 0x23u, 0x33u, 0x33u, 0x11u, 0x11u, 0x11u, 0x10u, 0x01u, 0x11u, 0x11u, 0x11u,
+        0x55u, 0x55u, 0x55u, 0x40u, 0x04u, 0x55u, 0x55u, 0x55u, 0x38u, 0x33u, 0x33u, 0x20u, 0x02u, 0x33u, 0x33u, 0x83u,
+        0x11u, 0x11u, 0x11u, 0x10u, 0x01u, 0x11u, 0x11u, 0x11u, 0x77u, 0x00u, 0x77u, 0x00u, 0x77u, 0x00u, 0x77u, 0x00u,
+        0x06u, 0x60u, 0x06u, 0x60u, 0x06u, 0x60u, 0x06u, 0x60u, 0x00u, 0x66u, 0x00u, 0x66u, 0x00u, 0x66u, 0x00u, 0x66u,
+    },
+    { /* 4 */
+        0x55u, 0x00u, 0x55u, 0x00u, 0x55u, 0x00u, 0x55u, 0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u,
+        0x43u, 0x20u, 0x78u, 0x70u, 0x07u, 0x87u, 0x02u, 0x34u, 0x42u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x24u,
+        0x42u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x24u, 0x42u, 0x10u, 0x67u, 0x88u, 0x88u, 0x76u, 0x01u, 0x24u,
+        0x42u, 0x10u, 0x78u, 0x9Au, 0xA9u, 0x87u, 0x01u, 0x24u, 0x42u, 0x10u, 0x89u, 0xAAu, 0xAAu, 0x98u, 0x01u, 0x24u,
+        0x42u, 0x10u, 0x89u, 0xAAu, 0xAAu, 0x98u, 0x01u, 0x24u, 0x42u, 0x10u, 0x78u, 0x9Au, 0xA9u, 0x87u, 0x01u, 0x24u,
+        0x42u, 0x10u, 0x67u, 0x88u, 0x88u, 0x76u, 0x01u, 0x24u, 0x42u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x24u,
+        0x42u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x24u, 0x43u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x34u,
+        0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x55u, 0x00u, 0x55u, 0x00u, 0x55u, 0x00u, 0x55u,
+    },
+};
+
+static const ar_u8 k_ar_spr_tex[11][128] = {
+    { /* 0 */
+        0x00u, 0x00u, 0x05u, 0x00u, 0x00u, 0x50u, 0x00u, 0x00u, 0x00u, 0x00u, 0x13u, 0x11u, 0x11u, 0x31u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x13u, 0x43u, 0x34u, 0x31u, 0x00u, 0x00u, 0x00u, 0x00u, 0x16u, 0x32u, 0x23u, 0x61u, 0x00u, 0x00u,
+        0x00u, 0x05u, 0x13u, 0x37u, 0x73u, 0x31u, 0x50u, 0x00u, 0x00u, 0x13u, 0x14u, 0x43u, 0x34u, 0x41u, 0x31u, 0x00u,
+        0x00u, 0x14u, 0x33u, 0x44u, 0x44u, 0x33u, 0x41u, 0x00u, 0x01u, 0x52u, 0x33u, 0x32u, 0x23u, 0x33u, 0x25u, 0x10u,
+        0x01u, 0x20u, 0x13u, 0x43u, 0x34u, 0x31u, 0x02u, 0x10u, 0x00u, 0x00u, 0x12u, 0x33u, 0x33u, 0x21u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0x34u, 0x10u, 0x01u, 0x34u, 0x10u, 0x00u, 0x00u, 0x01u, 0x32u, 0x10u, 0x01u, 0x23u, 0x10u, 0x00u,
+        0x00u, 0x13u, 0x21u, 0x00u, 0x00u, 0x12u, 0x31u, 0x00u, 0x00u, 0x12u, 0x10u, 0x00u, 0x00u, 0x01u, 0x32u, 0x10u,
+        0x01u, 0x51u, 0x00u, 0x00u, 0x00u, 0x00u, 0x15u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 1 */
+        0x00u, 0x00u, 0x05u, 0x00u, 0x00u, 0x50u, 0x00u, 0x00u, 0x00u, 0x00u, 0x13u, 0x11u, 0x11u, 0x31u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x13u, 0x43u, 0x34u, 0x31u, 0x00u, 0x00u, 0x00u, 0x00u, 0x16u, 0x32u, 0x23u, 0x61u, 0x00u, 0x00u,
+        0x00u, 0x05u, 0x13u, 0x37u, 0x73u, 0x31u, 0x50u, 0x00u, 0x00u, 0x13u, 0x14u, 0x43u, 0x34u, 0x41u, 0x31u, 0x00u,
+        0x01u, 0x43u, 0x33u, 0x44u, 0x44u, 0x33u, 0x34u, 0x10u, 0x01u, 0x52u, 0x01u, 0x32u, 0x23u, 0x10u, 0x25u, 0x10u,
+        0x00u, 0x00u, 0x01u, 0x43u, 0x34u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x12u, 0x33u, 0x33u, 0x21u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x13u, 0x41u, 0x13u, 0x41u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x10u, 0x01u, 0x32u, 0x10u, 0x00u,
+        0x00u, 0x01u, 0x32u, 0x10u, 0x00u, 0x12u, 0x31u, 0x00u, 0x00u, 0x01u, 0x21u, 0x00u, 0x00u, 0x01u, 0x21u, 0x00u,
+        0x00u, 0x15u, 0x10u, 0x00u, 0x00u, 0x01u, 0x51u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 2 */
+        0x0Eu, 0xF0u, 0x05u, 0x00u, 0x00u, 0x50u, 0x0Fu, 0xE0u, 0xEFu, 0xF1u, 0x13u, 0x11u, 0x11u, 0x31u, 0x1Fu, 0xFEu,
+        0x0Eu, 0xE1u, 0x34u, 0x33u, 0x43u, 0x34u, 0x1Eu, 0xE0u, 0x00u, 0x13u, 0x16u, 0x32u, 0x23u, 0x61u, 0x31u, 0x00u,
+        0x00u, 0x14u, 0x13u, 0x37u, 0x73u, 0x31u, 0x41u, 0x00u, 0x00u, 0x01u, 0x34u, 0x43u, 0x34u, 0x43u, 0x10u, 0x00u,
+        0x00u, 0x00u, 0x13u, 0x44u, 0x44u, 0x31u, 0x00u, 0x00u, 0x00u, 0x00u, 0x12u, 0x32u, 0x23u, 0x21u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x13u, 0x43u, 0x34u, 0x31u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x32u, 0x23u, 0x32u, 0x10u, 0x00u,
+        0x00u, 0x01u, 0x34u, 0x10u, 0x01u, 0x43u, 0x10u, 0x00u, 0x00u, 0x13u, 0x21u, 0x00u, 0x00u, 0x12u, 0x31u, 0x00u,
+        0x00u, 0x12u, 0x10u, 0x00u, 0x00u, 0x01u, 0x21u, 0x00u, 0x01u, 0x32u, 0x10u, 0x00u, 0x00u, 0x01u, 0x23u, 0x10u,
+        0x01u, 0x51u, 0x00u, 0x00u, 0x00u, 0x00u, 0x15u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 3 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x07u, 0x70u, 0x07u, 0x70u, 0x00u, 0x00u,
+        0x00u, 0x07u, 0x12u, 0x31u, 0x13u, 0x21u, 0x70u, 0x00u, 0x00u, 0x71u, 0x34u, 0x37u, 0x73u, 0x43u, 0x17u, 0x00u,
+        0x07u, 0x12u, 0x33u, 0x76u, 0x67u, 0x33u, 0x21u, 0x70u, 0x07u, 0x71u, 0x12u, 0x27u, 0x72u, 0x21u, 0x17u, 0x70u,
+        0x00u, 0x77u, 0x77u, 0x77u, 0x77u, 0x77u, 0x77u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 4 */
+        0x00u, 0x00u, 0x01u, 0x88u, 0x88u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x9Au, 0xA9u, 0x81u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x11u, 0x55u, 0x55u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x15u, 0x15u, 0x51u, 0x51u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0x89u, 0x57u, 0x75u, 0x98u, 0x10u, 0x00u, 0x00u, 0x18u, 0x9Au, 0x99u, 0x99u, 0xA9u, 0x81u, 0x00u,
+        0x00u, 0x19u, 0x98u, 0x99u, 0x99u, 0x89u, 0x91u, 0x00u, 0x00u, 0x15u, 0x18u, 0x99u, 0x99u, 0x1Du, 0xD1u, 0x00u,
+        0x00u, 0x11u, 0x01u, 0xCCu, 0xCCu, 0xDDu, 0xDDu, 0x10u, 0x00u, 0x00u, 0x1Bu, 0xB1u, 0x1Bu, 0xB1u, 0x10u, 0x00u,
+        0x00u, 0x01u, 0xBBu, 0xB1u, 0x1Bu, 0xBBu, 0x10u, 0x00u, 0x00u, 0x01u, 0xBBu, 0x10u, 0x01u, 0xBBu, 0x10u, 0x00u,
+        0x00u, 0x1Bu, 0xB1u, 0x00u, 0x00u, 0x1Bu, 0xB1u, 0x00u, 0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x01u, 0xBBu, 0x10u,
+        0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x01u, 0x11u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 5 */
+        0x00u, 0x00u, 0x01u, 0x88u, 0x88u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x9Au, 0xA9u, 0x81u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x11u, 0x55u, 0x55u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x15u, 0x15u, 0x51u, 0x51u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0x89u, 0x57u, 0x75u, 0x98u, 0x10u, 0x00u, 0x00u, 0x18u, 0x9Au, 0x99u, 0x99u, 0xA9u, 0x81u, 0x00u,
+        0x00u, 0x19u, 0x98u, 0x99u, 0x99u, 0x89u, 0x91u, 0x00u, 0x00u, 0x15u, 0x18u, 0x99u, 0x99u, 0x1Du, 0xD1u, 0x00u,
+        0x00u, 0x00u, 0x01u, 0xCCu, 0xCCu, 0xDDu, 0xDDu, 0x10u, 0x00u, 0x00u, 0x1Bu, 0xB1u, 0x1Bu, 0xB1u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x1Bu, 0xB1u, 0x1Bu, 0xB1u, 0x00u, 0x00u, 0x00u, 0x01u, 0xBBu, 0x10u, 0x01u, 0xBBu, 0x10u, 0x00u,
+        0x00u, 0x01u, 0xBBu, 0x10u, 0x01u, 0xBBu, 0x10u, 0x00u, 0x00u, 0x01u, 0x11u, 0x00u, 0x00u, 0x11u, 0x10u, 0x00u,
+        0x00u, 0x01u, 0x11u, 0x00u, 0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 6 */
+        0x00u, 0x00u, 0x01u, 0x88u, 0x88u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x9Au, 0xA9u, 0x81u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x11u, 0x55u, 0x55u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x15u, 0x15u, 0x51u, 0x51u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0x89u, 0x57u, 0x75u, 0x98u, 0x10u, 0xE0u, 0x00u, 0x18u, 0x9Au, 0x99u, 0x99u, 0xA9u, 0x1Eu, 0xFEu,
+        0x00u, 0x19u, 0x98u, 0x99u, 0x99u, 0xCCu, 0xFFu, 0xFEu, 0x00u, 0x15u, 0x18u, 0x99u, 0x99u, 0xCCu, 0xDEu, 0xFEu,
+        0x00u, 0x00u, 0x18u, 0x99u, 0x99u, 0x11u, 0x00u, 0xE0u, 0x00u, 0x00u, 0x1Bu, 0xB1u, 0x1Bu, 0xB1u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0xBBu, 0x10u, 0x01u, 0xBBu, 0x10u, 0x00u, 0x00u, 0x01u, 0xBBu, 0x10u, 0x01u, 0xBBu, 0x10u, 0x00u,
+        0x00u, 0x1Bu, 0xB1u, 0x00u, 0x00u, 0x1Bu, 0xB1u, 0x00u, 0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x01u, 0x11u, 0x00u,
+        0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x01u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 7 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x77u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x71u, 0x89u, 0x91u, 0x15u, 0x51u, 0x70u, 0x00u, 0x07u, 0x18u, 0x9Au, 0x97u, 0x75u, 0x65u, 0x17u, 0x00u,
+        0x07u, 0x1Bu, 0xBBu, 0x76u, 0x67u, 0x89u, 0x1Cu, 0x70u, 0x07u, 0x71u, 0x11u, 0x77u, 0x77u, 0x11u, 0x1Du, 0xD0u,
+        0x00u, 0x77u, 0x77u, 0x77u, 0x77u, 0x77u, 0x77u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 8 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x11u, 0x11u, 0x10u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x12u, 0x33u, 0x33u, 0x21u, 0x00u, 0x00u, 0x00u, 0x11u, 0x15u, 0x55u, 0x55u, 0x51u, 0x11u, 0x00u,
+        0x01u, 0x55u, 0x54u, 0x47u, 0x74u, 0x45u, 0x55u, 0x10u, 0x01u, 0x54u, 0x44u, 0x47u, 0x74u, 0x44u, 0x43u, 0x10u,
+        0x01u, 0x54u, 0x47u, 0x77u, 0x77u, 0x74u, 0x43u, 0x10u, 0x01u, 0x54u, 0x47u, 0x76u, 0x67u, 0x74u, 0x43u, 0x10u,
+        0x01u, 0x44u, 0x44u, 0x47u, 0x74u, 0x44u, 0x33u, 0x10u, 0x01u, 0x43u, 0x34u, 0x47u, 0x74u, 0x43u, 0x32u, 0x10u,
+        0x01u, 0x33u, 0x33u, 0x33u, 0x33u, 0x33u, 0x22u, 0x10u, 0x01u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x22u, 0x10u,
+        0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 9 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x10u, 0x11u, 0x01u, 0x10u, 0x11u, 0x00u,
+        0x00u, 0x1Bu, 0xA1u, 0xBAu, 0x1Bu, 0xA1u, 0xBAu, 0x10u, 0x00u, 0x17u, 0x61u, 0x76u, 0x17u, 0x61u, 0x76u, 0x10u,
+        0x01u, 0x17u, 0x61u, 0x76u, 0x17u, 0x61u, 0x76u, 0x11u, 0x01u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u, 0x99u, 0x81u,
+        0x01u, 0x99u, 0x89u, 0x99u, 0x99u, 0x98u, 0x99u, 0x81u, 0x01u, 0x99u, 0x99u, 0x88u, 0x88u, 0x99u, 0x99u, 0x81u,
+        0x01u, 0x89u, 0x99u, 0x99u, 0x99u, 0x99u, 0x98u, 0x81u, 0x01u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x81u,
+        0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x11u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+    { /* 10 */
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+        0x00u, 0x01u, 0x11u, 0x00u, 0x00u, 0x11u, 0x10u, 0x00u, 0x00u, 0x1Eu, 0xDEu, 0x10u, 0x01u, 0xEDu, 0xE1u, 0x00u,
+        0x00u, 0x1Du, 0xCDu, 0x11u, 0x11u, 0xDCu, 0xD1u, 0x00u, 0x00u, 0x1Du, 0xEFu, 0xFDu, 0xDFu, 0xFEu, 0xD1u, 0x00u,
+        0x01u, 0x1Du, 0xEEu, 0xEFu, 0xFEu, 0xEEu, 0x11u, 0x00u, 0x01u, 0xCDu, 0xEDu, 0xDDu, 0xDDu, 0xEDu, 0xC1u, 0x00u,
+        0x01u, 0xCDu, 0xDDu, 0xDEu, 0xEDu, 0xDDu, 0xDCu, 0x10u, 0x01u, 0xCCu, 0xDDu, 0xDEu, 0xEDu, 0xDDu, 0xCCu, 0x10u,
+        0x00u, 0x1Cu, 0xDDu, 0xDDu, 0xDDu, 0xDDu, 0xC1u, 0x00u, 0x00u, 0x1Cu, 0xCDu, 0xEEu, 0xEEu, 0xDCu, 0xC1u, 0x00u,
+        0x00u, 0x01u, 0xCCu, 0xDDu, 0xDDu, 0xCCu, 0x10u, 0x00u, 0x00u, 0x01u, 0xCCu, 0xCCu, 0xCCu, 0xCCu, 0x10u, 0x00u,
+        0x00u, 0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    },
+};
+
+static const ar_u8 k_ar_shotgun_tex[416] = {
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x07u, 0x70u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x16u, 0x51u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x16u, 0x51u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x36u, 0x52u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x36u, 0x52u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x46u, 0x53u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x13u, 0x46u, 0x53u, 0x21u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x13u, 0x46u, 0x53u, 0x21u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x14u, 0x56u, 0x54u, 0x31u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x34u, 0x56u, 0x54u, 0x32u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x34u, 0x56u, 0x54u, 0x32u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x45u, 0x54u, 0x32u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x12u, 0x34u, 0x56u, 0x54u, 0x32u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x12u, 0x34u, 0x45u, 0x44u, 0x32u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x89u, 0xAAu, 0x99u, 0x9Au, 0xA9u, 0x81u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x89u, 0xAAu, 0x99u, 0x9Au, 0xA9u, 0x81u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x01u, 0x88u, 0x99u, 0x88u, 0x89u, 0x98u, 0x81u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x9Au, 0xAAu, 0x99u, 0x9Au, 0xAAu, 0x98u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x99u, 0x99u, 0x88u, 0x89u, 0x99u, 0x98u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x89u, 0xAAu, 0x99u, 0x9Au, 0xA9u, 0x88u, 0x11u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x01u, 0xCDu, 0x18u, 0x99u, 0x88u, 0x89u, 0x98u, 0x1Du, 0xC1u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x1Cu, 0xDDu, 0x18u, 0x9Au, 0x99u, 0x9Au, 0x98u, 0x1Du, 0xDCu, 0x10u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x1Cu, 0xDDu, 0x18u, 0x89u, 0x99u, 0x99u, 0x88u, 0x1Du, 0xDCu, 0x10u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x01u, 0xBCu, 0xCDu, 0x12u, 0x34u, 0x55u, 0x43u, 0x21u, 0xDCu, 0xCBu, 0x10u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x01u, 0xBBu, 0xCCu, 0x12u, 0x34u, 0x44u, 0x43u, 0x21u, 0xCCu, 0xBBu, 0x10u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x1Bu, 0xBBu, 0xCCu, 0x11u, 0x23u, 0x33u, 0x32u, 0x11u, 0xCCu, 0xBBu, 0xB1u, 0x00u, 0x00u, 0x00u,
+};
+
+static const ar_u8 k_ar_face_tex[3][144] = {
+    { /* 0 */
+        0x00u, 0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x43u, 0x34u, 0x32u, 0x10u, 0x00u,
+        0x00u, 0x12u, 0x33u, 0x44u, 0x44u, 0x33u, 0x21u, 0x00u, 0x00u, 0x12u, 0x23u, 0x33u, 0x33u, 0x32u, 0x21u, 0x00u,
+        0x00u, 0x12u, 0x16u, 0x78u, 0x87u, 0x61u, 0x21u, 0x00u, 0x00u, 0x16u, 0x78u, 0x88u, 0x88u, 0x87u, 0x61u, 0x00u,
+        0x01u, 0x67u, 0x55u, 0x67u, 0x76u, 0x55u, 0x76u, 0x10u, 0x01u, 0x67u, 0x9Au, 0x17u, 0x71u, 0xA9u, 0x76u, 0x10u,
+        0x01u, 0x67u, 0x66u, 0x78u, 0x87u, 0x66u, 0x76u, 0x10u, 0x00u, 0x16u, 0x77u, 0x88u, 0x88u, 0x77u, 0x61u, 0x00u,
+        0x00u, 0x16u, 0x77u, 0x57u, 0x75u, 0x77u, 0x61u, 0x00u, 0x00u, 0x15u, 0x67u, 0x77u, 0x77u, 0x76u, 0x51u, 0x00u,
+        0x00u, 0x01u, 0x56u, 0x11u, 0x11u, 0x65u, 0x10u, 0x00u, 0x00u, 0x01u, 0x56u, 0x77u, 0x77u, 0x65u, 0x10u, 0x00u,
+        0x00u, 0x00u, 0x15u, 0x66u, 0x66u, 0x51u, 0x00u, 0x00u, 0x00u, 0x01u, 0xB1u, 0x55u, 0x55u, 0x1Bu, 0x10u, 0x00u,
+        0x00u, 0x1Bu, 0xCBu, 0xB1u, 0x1Bu, 0xBCu, 0xB1u, 0x00u, 0x01u, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0x10u,
+    },
+    { /* 1 */
+        0x00u, 0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x43u, 0x34u, 0x32u, 0x10u, 0x00u,
+        0x00u, 0x12u, 0x33u, 0x44u, 0x44u, 0x33u, 0x21u, 0x00u, 0x00u, 0x12u, 0x23u, 0x33u, 0x33u, 0x32u, 0x21u, 0x00u,
+        0x00u, 0x12u, 0x16u, 0x78u, 0x87u, 0x61u, 0x21u, 0x00u, 0x00u, 0x16u, 0x78u, 0x88u, 0x88u, 0x87u, 0x61u, 0x00u,
+        0x01u, 0x67u, 0x55u, 0x67u, 0x76u, 0x55u, 0x76u, 0x10u, 0x01u, 0x67u, 0x9Au, 0x17u, 0x71u, 0xA9u, 0x76u, 0x10u,
+        0x01u, 0x67u, 0x66u, 0x78u, 0x87u, 0x66u, 0x76u, 0x10u, 0x00u, 0x16u, 0x77u, 0x88u, 0x88u, 0x77u, 0x61u, 0x00u,
+        0x00u, 0x16u, 0x77u, 0x57u, 0x75u, 0x77u, 0x61u, 0x00u, 0x00u, 0x15u, 0x19u, 0x99u, 0x99u, 0x91u, 0x51u, 0x00u,
+        0x00u, 0x01u, 0x51u, 0x99u, 0x99u, 0x15u, 0x10u, 0x00u, 0x00u, 0x01u, 0x56u, 0x77u, 0x77u, 0x65u, 0x10u, 0x00u,
+        0x00u, 0x00u, 0x15u, 0x66u, 0x66u, 0x51u, 0x00u, 0x00u, 0x00u, 0x01u, 0xB1u, 0x55u, 0x55u, 0x1Bu, 0x10u, 0x00u,
+        0x00u, 0x1Bu, 0xCBu, 0xB1u, 0x1Bu, 0xBCu, 0xB1u, 0x00u, 0x01u, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0x10u,
+    },
+    { /* 2 */
+        0x00u, 0x00u, 0x11u, 0x11u, 0x11u, 0x11u, 0x00u, 0x00u, 0x00u, 0x01u, 0x23u, 0x43u, 0x34u, 0x32u, 0x10u, 0x00u,
+        0x00u, 0x12u, 0x33u, 0x44u, 0x44u, 0x33u, 0x21u, 0x00u, 0x00u, 0x12u, 0x23u, 0x33u, 0x33u, 0x32u, 0x21u, 0x00u,
+        0x00u, 0x12u, 0x16u, 0x78u, 0x87u, 0x61u, 0x21u, 0x00u, 0x00u, 0x16u, 0x55u, 0x78u, 0x87u, 0x55u, 0x61u, 0x00u,
+        0x01u, 0x67u, 0x11u, 0x17u, 0x71u, 0x11u, 0x76u, 0x10u, 0x01u, 0x67u, 0x55u, 0x78u, 0x87u, 0x55u, 0x76u, 0x10u,
+        0x01u, 0x67u, 0x67u, 0x88u, 0x88u, 0x76u, 0x76u, 0x10u, 0x00u, 0x16u, 0x77u, 0x57u, 0x75u, 0x77u, 0x61u, 0x00u,
+        0x00u, 0x15u, 0x61u, 0xEEu, 0xEEu, 0x16u, 0x51u, 0x00u, 0x00u, 0x15u, 0x1Eu, 0x99u, 0x99u, 0xE1u, 0x51u, 0x00u,
+        0x00u, 0x01u, 0x51u, 0xEEu, 0xEEu, 0x15u, 0x10u, 0x00u, 0x00u, 0x01u, 0x56u, 0x77u, 0x77u, 0x65u, 0x10u, 0x00u,
+        0x00u, 0x00u, 0x15u, 0x66u, 0x66u, 0x51u, 0x00u, 0x00u, 0x00u, 0x01u, 0xB1u, 0x55u, 0x55u, 0x1Bu, 0x10u, 0x00u,
+        0x00u, 0x1Bu, 0xCBu, 0xB1u, 0x1Bu, 0xBCu, 0xB1u, 0x00u, 0x01u, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0xBBu, 0x10u,
+    },
+};
+
+static const ar_u8 k_ar_doom_digits[11][11] = {
+    { /* 0 */
+        0x7Eu, 0xFFu, 0xE7u, 0xE7u, 0xE7u, 0xE7u, 0xE7u, 0xE7u, 0xE7u, 0xFFu, 0x7Eu,
+    },
+    { /* 1 */
+        0x1Cu, 0x3Cu, 0x7Cu, 0x1Cu, 0x1Cu, 0x1Cu, 0x1Cu, 0x1Cu, 0x1Cu, 0x7Fu, 0x7Fu,
+    },
+    { /* 2 */
+        0x7Eu, 0xFFu, 0xC7u, 0x07u, 0x1Eu, 0x7Cu, 0xF0u, 0xE0u, 0xE0u, 0xFFu, 0xFFu,
+    },
+    { /* 3 */
+        0x7Eu, 0xFFu, 0xC7u, 0x07u, 0x3Eu, 0x3Eu, 0x07u, 0x07u, 0xC7u, 0xFFu, 0x7Eu,
+    },
+    { /* 4 */
+        0x0Eu, 0x1Eu, 0x3Eu, 0x76u, 0xE6u, 0xFFu, 0xFFu, 0x06u, 0x06u, 0x06u, 0x06u,
+    },
+    { /* 5 */
+        0xFFu, 0xFFu, 0xE0u, 0xE0u, 0xFEu, 0xFFu, 0x07u, 0x07u, 0xC7u, 0xFFu, 0x7Eu,
+    },
+    { /* 6 */
+        0x7Eu, 0xFFu, 0xE0u, 0xE0u, 0xFEu, 0xFFu, 0xE7u, 0xE7u, 0xE7u, 0xFFu, 0x7Eu,
+    },
+    { /* 7 */
+        0xFFu, 0xFFu, 0x07u, 0x0Eu, 0x1Cu, 0x1Cu, 0x38u, 0x38u, 0x38u, 0x38u, 0x38u,
+    },
+    { /* 8 */
+        0x7Eu, 0xFFu, 0xE7u, 0xE7u, 0x7Eu, 0x7Eu, 0xE7u, 0xE7u, 0xE7u, 0xFFu, 0x7Eu,
+    },
+    { /* 9 */
+        0x7Eu, 0xFFu, 0xE7u, 0xE7u, 0xE7u, 0xFFu, 0x7Fu, 0x07u, 0x07u, 0xFFu, 0x7Eu,
+    },
+    { /* 10 */
+        0xE1u, 0xE3u, 0xE6u, 0x0Cu, 0x18u, 0x30u, 0x60u, 0xC7u, 0x87u, 0x07u, 0x00u,
+    },
+};
+
+
+static inline ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
+    if (shade >= 16u) return px16;
+    ar_u32 r = (((ar_u32)((px16 >> 12u) & 0xFu)) * shade) >> 4u;
+    ar_u32 g = (((ar_u32)((px16 >>  8u) & 0xFu)) * shade) >> 4u;
+    ar_u32 b = (((ar_u32)((px16 >>  4u) & 0xFu)) * shade) >> 4u;
+    return (ar_u16)((r << 12u) | (g << 8u) | (b << 4u) | (px16 & 0xFu));
 }
 
-static inline void ar_doom_spawn_wave(ar_doom_state_t *ds) {
-    ds->targets_left = AR_DOOM_MAX_BEACONS;
-    for (ar_u32 i = 0u; i < AR_DOOM_MAX_BEACONS; i++) {
-        ds->beacons[i].x_q12 = ((ar_i32)k_ar_beacon_spawns[i][0] * AR_Q12) + (AR_Q12 >> 1);
-        ds->beacons[i].y_q12 = ((ar_i32)k_ar_beacon_spawns[i][1] * AR_Q12) + (AR_Q12 >> 1);
-        ds->beacons[i].alive = 1u;
-        ds->beacons[i].kind  = k_ar_beacon_spawns[i][2];
-        ds->beacons[i].flash = 0u;
+static inline ar_u32 ar_doom_dist_shade(ar_u32 perp_q12, ar_u32 side, ar_u32 flash_ticks) {
+    /* Smooth exponential-like integer distance lighting (16=bright near -> 3=deep corridor fog) */
+    ar_u32 atten = perp_q12 >> 11u; /* 0.5-tile steps */
+    ar_u32 shade = (atten < 13u) ? (16u - atten) : 3u;
+    if (flash_ticks > 0u) {
+        shade += (flash_ticks > 2u) ? 4u : 2u;
+        if (shade > 16u) shade = 16u;
+    }
+    if (side != 0u) {
+        shade = (shade * 3u) >> 2u;
+        if (shade < 2u) shade = 2u;
+    }
+    return shade;
+}
+
+static inline void ar_put2x2(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                             ar_i32 sx, ar_i32 sy, ar_u16 px16) {
+    if (!dst || sx < 0 || sy < 0 || (ar_u32)(sx + 1) >= bw || (ar_u32)(sy + 1) >= bh) return;
+    if (fmt == 1u) {
+        ar_u16 *r0 = (ar_u16 *)dst + (ar_u32)sy * rowpx + (ar_u32)sx;
+        ar_u16 *r1 = r0 + rowpx;
+        r0[0] = px16; r0[1] = px16;
+        r1[0] = px16; r1[1] = px16;
+    } else if (fmt == 2u) {
+        ar_u32 px32 = ar_rgba4444_to_abgr8888(px16);
+        ar_u32 *r0 = (ar_u32 *)dst + (ar_u32)sy * rowpx + (ar_u32)sx;
+        ar_u32 *r1 = r0 + rowpx;
+        r0[0] = px32; r0[1] = px32;
+        r1[0] = px32; r1[1] = px32;
     }
 }
 
-static inline void ar_doom_init(ar_doom_state_t *ds) {
-    ar_u8 *p = (ar_u8 *)ds;
-    for (ar_u32 i = 0u; i < (ar_u32)sizeof(*ds); i++) p[i] = 0u;
-    /* Start in open north-west foyer looking toward the central atrium */
-    ds->px_q12  = (2 * AR_Q12) + (AR_Q12 >> 1);
-    ds->py_q12  = (2 * AR_Q12) + (AR_Q12 >> 1);
-    ds->ang10   = 112u; /* ~39 deg diagonal into corridor & central atrium */
-    ds->wave    = 1u;
-    ds->fps_est = 30u;
-    ar_doom_spawn_wave(ds);
+static inline ar_u8 ar_doom_map_at(ar_i32 mx, ar_i32 my) {
+    if (mx < 0 || my < 0 || mx >= (ar_i32)AR_MAP_W || my >= (ar_i32)AR_MAP_H) return AR_WALL_STARTAN;
+    return k_ar_doom_map[my][mx];
 }
 
-static inline ar_u32 ar_doom_can_stand(ar_i32 x_q12, ar_i32 y_q12) {
+static inline ar_u8 ar_doom_sector_at(ar_i32 mx, ar_i32 my) {
+    if (mx < 0 || my < 0 || mx >= (ar_i32)AR_MAP_W || my >= (ar_i32)AR_MAP_H) return AR_SEC_HANGAR;
+    return k_ar_doom_sector[my][mx];
+}
+
+static inline ar_i32 ar_doom_find_door(const ar_doom_state_t *ds, ar_i32 mx, ar_i32 my) {
+    if (!ds) return -1;
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_DOORS; i++) {
+        if ((ar_i32)ds->doors[i].mx == mx && (ar_i32)ds->doors[i].my == my) return (ar_i32)i;
+    }
+    return -1;
+}
+
+static inline ar_u32 ar_doom_cell_solid(const ar_doom_state_t *ds, ar_i32 mx, ar_i32 my) {
+    ar_u8 c = ar_doom_map_at(mx, my);
+    if (c == AR_WALL_OPEN) return 0u;
+    if (c == AR_WALL_DOOR && ds != (const ar_doom_state_t *)0) {
+        ar_i32 di = ar_doom_find_door(ds, mx, my);
+        if (di >= 0 && ds->doors[di].open_q8 >= 192u) return 0u;
+    }
+    return 1u;
+}
+
+static inline ar_u32 ar_doom_can_stand_ex(const ar_doom_state_t *ds, ar_i32 x_q12, ar_i32 y_q12) {
     ar_i32 m = AR_DOOM_MARGIN_Q12;
     if (x_q12 < AR_Q12 + m || y_q12 < AR_Q12 + m) return 0u;
     if (x_q12 >= ((ar_i32)(AR_MAP_W - 1u) * AR_Q12) - m) return 0u;
     if (y_q12 >= ((ar_i32)(AR_MAP_H - 1u) * AR_Q12) - m) return 0u;
-    if (ar_doom_map_at((x_q12 - m) >> 12, (y_q12 - m) >> 12) != 0u) return 0u;
-    if (ar_doom_map_at((x_q12 + m) >> 12, (y_q12 - m) >> 12) != 0u) return 0u;
-    if (ar_doom_map_at((x_q12 - m) >> 12, (y_q12 + m) >> 12) != 0u) return 0u;
-    if (ar_doom_map_at((x_q12 + m) >> 12, (y_q12 + m) >> 12) != 0u) return 0u;
+    if (ar_doom_cell_solid(ds, (x_q12 - m) >> 12, (y_q12 - m) >> 12) != 0u) return 0u;
+    if (ar_doom_cell_solid(ds, (x_q12 + m) >> 12, (y_q12 - m) >> 12) != 0u) return 0u;
+    if (ar_doom_cell_solid(ds, (x_q12 - m) >> 12, (y_q12 + m) >> 12) != 0u) return 0u;
+    if (ar_doom_cell_solid(ds, (x_q12 + m) >> 12, (y_q12 + m) >> 12) != 0u) return 0u;
     return 1u;
 }
 
-/* Single fixed-point DDA ray cast: 100% zero divide-by-zero across all 1024 angles & map cells! */
+static inline ar_u32 ar_doom_can_stand(ar_i32 x_q12, ar_i32 y_q12) {
+    return ar_doom_can_stand_ex((const ar_doom_state_t *)0, x_q12, y_q12);
+}
+
+static inline void ar_doom_queue_sfx(ar_doom_state_t *ds, ar_u32 cue) {
+    if (!ds || cue == AR_SFX_NONE) return;
+    /* Priority order: HURT/KILL > PICKUP > SHOT > DOOR */
+    if (ds->sfx_pending == AR_SFX_NONE || cue >= ds->sfx_pending) {
+        ds->sfx_pending = cue;
+    }
+}
+
+static inline void ar_doom_set_msg(ar_doom_state_t *ds, ar_u32 code, ar_u32 ticks) {
+    ds->msg_code  = code;
+    ds->msg_ticks = ticks;
+}
+
+static inline void ar_doom_spawn_wave(ar_doom_state_t *ds) {
+    ds->enemies_left   = AR_DOOM_MAX_ENEMIES;
+    ds->exit_activated = 0u;
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_DOORS; i++) {
+        ds->doors[i].mx      = k_ar_door_locs[i][0];
+        ds->doors[i].my      = k_ar_door_locs[i][1];
+        ds->doors[i].state   = AR_DOOR_CLOSED;
+        ds->doors[i].open_q8 = 0u;
+        ds->doors[i].timer   = 0u;
+    }
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+        ar_u8 kind = k_ar_enemy_spawns[i][2];
+        ds->enemies[i].x_q12      = (ar_i32)k_ar_enemy_spawns[i][0] * (AR_Q12 >> 2);
+        ds->enemies[i].y_q12      = (ar_i32)k_ar_enemy_spawns[i][1] * (AR_Q12 >> 2);
+        ds->enemies[i].alive      = 1u;
+        ds->enemies[i].kind       = kind;
+        ds->enemies[i].hp         = (kind == AR_ENEMY_IMP) ? 3u : 2u;
+        ds->enemies[i].anim_frame = (ar_u8)(i & 1u);
+        ds->enemies[i].atk_ticks  = 0u;
+        ds->enemies[i].hurt_ticks = 0u;
+        ds->enemies[i].cooldown   = (ar_u8)(24u + (i * 9u));
+        ds->enemies[i].dead_ticks = 0u;
+    }
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_PROJS; i++) {
+        ds->projs[i].active = 0u;
+    }
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS; i++) {
+        ds->pickups[i].x_q12  = (ar_i32)k_ar_pickup_spawns[i][0] * (AR_Q12 >> 2);
+        ds->pickups[i].y_q12  = (ar_i32)k_ar_pickup_spawns[i][1] * (AR_Q12 >> 2);
+        ds->pickups[i].kind   = k_ar_pickup_spawns[i][2];
+        ds->pickups[i].active = 1u;
+    }
+}
+
+static inline void ar_doom_init(ar_doom_state_t *ds) {
+    ar_u32 keep_mute = ds->sfx_muted;
+    ar_u8 *p = (ar_u8 *)ds;
+    for (ar_u32 i = 0u; i < (ar_u32)sizeof(*ds); i++) p[i] = 0u;
+    /* Spawn in E1M1 Start Hangar looking East (+X) across STARTAN, Courtyard sky, CRT blue carpet & Blast Door! */
+    ds->px_q12    = (2 * AR_Q12) + (AR_Q12 >> 1);
+    ds->py_q12    = (7 * AR_Q12) + (AR_Q12 >> 1);
+    ds->ang10     = 0u;
+    ds->wave      = 1u;
+    ds->hp        = 100u;
+    ds->armor     = 25u;
+    ds->ammo      = 16u;
+    ds->rng       = 0x1993E1A1u;
+    ds->sfx_muted = keep_mute;
+    ds->explored[7] |= (ar_u16)(1u << 2u);
+    ar_doom_spawn_wave(ds);
+}
+
+/* Single fixed-point DDA ray cast with real recessed parting blast doors!
+ * Strictly 0 divide-by-zero across all 1024 angles & map cells! */
 typedef struct ar_ray_hit {
     ar_u32 perp_q12;
     ar_u8  wall_type;
-    ar_u8  side;     /* 0=X-side, 1=Y-side (darker) */
-    ar_u8  tex_u;    /* 0..15 horizontal texel */
+    ar_u8  side;      /* 0=X-side (E/W), 1=Y-side (N/S darker) */
+    ar_u8  tex_u;     /* 0..15 horizontal texel */
     ar_u8  hit;
+    ar_u8  door_open; /* 1 if blast door is currently sliding/unlocked */
+    ar_u8  mx;
+    ar_u8  my;
+    ar_u8  pad;
 } ar_ray_hit_t;
 
-static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
-                                    ar_i32 rdx_q12, ar_i32 rdy_q12,
-                                    ar_ray_hit_t *out) {
+AR_NOINLINE
+static void ar_doom_cast_ray_ex(ar_doom_state_t *ds,
+                                ar_i32 px_q12, ar_i32 py_q12,
+                                ar_i32 rdx_q12, ar_i32 rdy_q12,
+                                ar_u32 mark_explored,
+                                ar_ray_hit_t *out) {
     ar_i32 mx = px_q12 >> 12;
     ar_i32 my = py_q12 >> 12;
     if (mx < 0) mx = 0;
@@ -761,7 +1425,6 @@ static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
 
     ar_i32 adx = ar_abs_i32(rdx_q12);
     ar_i32 ady = ar_abs_i32(rdy_q12);
-    /* Safe reciprocal: Q12 * Q12 = 16777216; guard zero denominator strictly! */
     ar_u32 delta_x = (adx <= 1) ? 0x20000000u : (16777216u / (ar_u32)adx);
     ar_u32 delta_y = (ady <= 1) ? 0x20000000u : (16777216u / (ar_u32)ady);
 
@@ -785,7 +1448,10 @@ static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
         side_y = (ar_u32)(((ar_u64)(4096u - frac_y) * (ar_u64)delta_y) >> 12u);
     }
 
-    ar_u8 hit = 0u, side = 0u, wt = 1u;
+    ar_u8 hit = 0u, side = 0u, wt = AR_WALL_STARTAN, d_open = 0u, tex_u = 0u;
+    ar_u32 perp = 4096u;
+    ar_u32 custom_hit = 0u;
+
     for (ar_u32 s = 0u; s < AR_DOOM_MAX_DDA_STEPS; s++) {
         if (side_x < side_y) {
             side_x += delta_x;
@@ -797,146 +1463,391 @@ static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
             side = 1u;
         }
         if (mx < 0 || my < 0 || mx >= (ar_i32)AR_MAP_W || my >= (ar_i32)AR_MAP_H) {
-            wt = 1u; hit = 1u; break;
+            wt = AR_WALL_STARTAN; hit = 1u; break;
+        }
+        if (mark_explored && ds) {
+            ds->explored[my] |= (ar_u16)(1u << (ar_u32)mx);
         }
         ar_u8 cell = k_ar_doom_map[my][mx];
-        if (cell != 0u) {
-            wt = cell; hit = 1u; break;
+        if (cell == AR_WALL_OPEN) continue;
+
+        if (cell == AR_WALL_DOOR) {
+            ar_u32 open_q8 = 0u;
+            if (ds) {
+                ar_i32 di = ar_doom_find_door(ds, mx, my);
+                if (di >= 0) open_q8 = (ar_u32)ds->doors[di].open_q8;
+            }
+            if (open_q8 >= 244u) continue; /* Fully open blast door! */
+
+            ar_u32 dperp = (side == 0u) ? (side_x - (delta_x >> 1u)) : (side_y - (delta_y >> 1u));
+            /* If ray clips out the perpendicular face before mid-plane, continue to hit doorframe */
+            if (side == 0u && dperp >= side_y) continue;
+            if (side == 1u && dperp >= side_x) continue;
+            if (dperp < 64u) dperp = 64u;
+
+            ar_i32 dhit = (side == 0u)
+                ? (py_q12 + (ar_i32)(((ar_i64)dperp * (ar_i64)rdy_q12) >> 12))
+                : (px_q12 + (ar_i32)(((ar_i64)dperp * (ar_i64)rdx_q12) >> 12));
+            ar_u32 u_q8 = ((ar_u32)dhit >> 4u) & 255u;
+            ar_u32 hg   = open_q8 >> 1u;
+            if (u_q8 < (128u - hg)) {
+                tex_u = (ar_u8)(((u_q8 + hg) >> 4u) & 15u);
+                perp = dperp; wt = AR_WALL_DOOR; d_open = (open_q8 > 8u) ? 1u : 0u;
+                hit = 1u; custom_hit = 1u; break;
+            } else if (u_q8 >= (128u + hg)) {
+                tex_u = (ar_u8)(((u_q8 - hg) >> 4u) & 15u);
+                perp = dperp; wt = AR_WALL_DOOR; d_open = (open_q8 > 8u) ? 1u : 0u;
+                hit = 1u; custom_hit = 1u; break;
+            }
+            continue; /* Ray sails right through the parting blast door opening! */
         }
+
+        wt = cell; hit = 1u; break;
     }
 
-    ar_u32 perp = 4096u;
-    if (side == 0u) {
-        perp = (side_x > delta_x) ? (side_x - delta_x) : 64u;
-    } else {
-        perp = (side_y > delta_y) ? (side_y - delta_y) : 64u;
-    }
-    if (perp < 64u) perp = 64u;
-    if (perp > 0x00400000u) perp = 0x00400000u;
+    if (!custom_hit) {
+        if (side == 0u) {
+            perp = (side_x > delta_x) ? (side_x - delta_x) : 64u;
+        } else {
+            perp = (side_y > delta_y) ? (side_y - delta_y) : 64u;
+        }
+        if (perp < 64u) perp = 64u;
+        if (perp > 0x00400000u) perp = 0x00400000u;
 
-    /* Compute horizontal wall hit coordinate (0..15 texel) */
-    ar_i32 wall_hit_q12;
-    if (side == 0u) {
-        wall_hit_q12 = py_q12 + (ar_i32)(((ar_i64)perp * (ar_i64)rdy_q12) >> 12);
-    } else {
-        wall_hit_q12 = px_q12 + (ar_i32)(((ar_i64)perp * (ar_i64)rdx_q12) >> 12);
+        ar_i32 wall_hit_q12 = (side == 0u)
+            ? (py_q12 + (ar_i32)(((ar_i64)perp * (ar_i64)rdy_q12) >> 12))
+            : (px_q12 + (ar_i32)(((ar_i64)perp * (ar_i64)rdx_q12) >> 12));
+        tex_u = (ar_u8)(((ar_u32)wall_hit_q12 >> 8u) & 15u);
+    } else if (perp > 0x00400000u) {
+        perp = 0x00400000u;
     }
+
     out->perp_q12  = perp;
     out->wall_type = wt;
     out->side      = side;
-    out->tex_u     = (ar_u8)(((ar_u32)wall_hit_q12 >> 8u) & 15u);
+    out->tex_u     = tex_u;
     out->hit       = hit;
+    out->door_open = d_open;
+    out->mx        = (ar_u8)((mx >= 0 && mx < (ar_i32)AR_MAP_W) ? mx : 0);
+    out->my        = (ar_u8)((my >= 0 && my < (ar_i32)AR_MAP_H) ? my : 0);
+    out->pad       = 0u;
 }
 
-/* Procedural 16x16 textured wall shader (stone brick, amber tech, cyber steel, energy gate) */
-static inline ar_u16 ar_doom_wall_texel(ar_u8 wt, ar_u8 u, ar_u8 v, ar_u8 side, ar_u32 dist_tile) {
-    ar_u32 r = 8u, g = 8u, b = 8u;
-    if (wt == 1u) {
-        /* Weathered Stone Bricks with staggered mortar joints */
-        ar_u32 brick_row = (v >> 2u) & 3u;
-        ar_u32 su = (u + ((brick_row & 1u) ? 4u : 0u)) & 15u;
-        if ((v & 3u) == 0u || (su & 7u) == 0u) {
-            r = 4u; g = 4u; b = 5u; /* mortar groove */
-        } else {
-            ar_u32 grain = ((u * 5u + v * 3u) ^ (brick_row * 7u)) & 3u;
-            r = 8u + (grain >> 1u);
-            g = 8u + (grain >> 1u);
-            b = 9u + (grain & 1u);
-            if ((v & 3u) == 1u) { r += 2u; g += 2u; b += 2u; } /* top bevel */
+static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
+                                    ar_i32 rdx_q12, ar_i32 rdy_q12,
+                                    ar_ray_hit_t *out) {
+    ar_doom_cast_ray_ex((ar_doom_state_t *)0, px_q12, py_q12, rdx_q12, rdy_q12, 0u, out);
+}
+
+/* Sample 16x16 palette-indexed DOOM texture with emissive CRT/Exit glow + multiplicative fog */
+static inline ar_u16 ar_doom_wall_texel_ex(ar_u8 wt, ar_u8 u, ar_u8 v, ar_u32 shade,
+                                           ar_u8 door_open, ar_u32 exit_act, ar_u32 tick) {
+    ar_u32 tidx = (wt >= 1u && wt <= 5u) ? (ar_u32)(wt - 1u) : 0u;
+    ar_u32 row_off = ((ar_u32)(v & 15u) << 3u) + ((ar_u32)(u & 15u) >> 1u);
+    ar_u8  packed  = k_ar_wall_tex[tidx][row_off];
+    ar_u32 pidx    = ((u & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
+
+    ar_u32 eff_shade = shade;
+    if (wt == AR_WALL_COMPUTER) {
+        /* Animated CRT waveform shimmer + blinking status LEDs stay luminous in dark rooms */
+        if (pidx >= 7u && pidx <= 12u) {
+            if (pidx == 10u && ((tick >> 3u) & 1u) != 0u) pidx = 11u;
+            else if (pidx == 11u && ((tick >> 4u) & 1u) != 0u) pidx = 8u;
+            if (eff_shade < 13u) eff_shade = 13u;
         }
-    } else if (wt == 2u) {
-        /* Crimson/Amber Tech Wall with rivets and glowing stripe */
-        if (v == 0u || v == 15u || u == 0u || u == 15u) {
-            r = 5u; g = 3u; b = 3u;
-        } else if (v == 7u || v == 8u) {
-            r = 15u; g = 9u; b = 2u; /* glowing amber conduit */
-        } else if ((u == 2u || u == 13u) && (v == 2u || v == 13u)) {
-            r = 13u; g = 13u; b = 13u; /* metal rivets */
-        } else {
-            r = 10u; g = 4u; b = 4u;
+    } else if (wt == AR_WALL_DOOR) {
+        if (pidx == 9u) {
+            if (door_open != 0u) pidx = 10u; /* Turns emerald green while sliding open! */
+            if (eff_shade < 14u) eff_shade = 14u;
         }
-    } else if (wt == 3u) {
-        /* Cyber Steel Bulkhead with cyan conduit */
-        if (u == 7u || u == 8u) {
-            r = 2u; g = 13u; b = 15u; /* vertical cyan glow */
-        } else if ((u & 3u) == 0u) {
-            r = 4u; g = 5u; b = 7u;   /* steel rib */
-        } else if (v == 1u || v == 14u) {
-            r = 10u; g = 11u; b = 13u;
+    } else if (wt == AR_WALL_EXIT) {
+        if (pidx >= 7u && pidx <= 10u) {
+            if (exit_act != 0u) pidx = 11u; /* Activated glowing emerald switch! */
+            else if (pidx == 9u && ((tick >> 2u) & 1u) != 0u) pidx = 10u;
+            if (eff_shade < 14u) eff_shade = 14u;
+        }
+    }
+
+    return ar_shade_px16(k_ar_wall_pal[tidx][pidx], eff_shade);
+}
+
+/* Overcast Phobos Mountain & Cloud Skybox (classic DOOM E1M1 SKY1!) */
+static inline ar_u16 ar_doom_sky_px(ar_u32 sky_u, ar_i32 ry) {
+    ar_i32 m1 = (ar_sin256_q12(sky_u * 4u + 18u) * 9) >> 12;
+    ar_i32 m2 = (ar_sin256_q12(sky_u * 11u + 60u) * 5) >> 12;
+    ar_i32 m3 = (ar_sin256_q12(sky_u * 23u + 15u) * 3) >> 12;
+    ar_i32 mtn_y = 75 + m1 + m2 + m3; /* Jagged Phobos peaks right above courtyard walls (ry 58..92) */
+    ar_i32 far_y = 66 + ((ar_sin256_q12(sky_u * 6u + 140u) * 7) >> 12)
+                      + ((ar_sin256_q12(sky_u * 15u + 33u) * 3) >> 12);
+
+    if (ry >= mtn_y) {
+        ar_u32 crag = ((sky_u * 5u + (ar_u32)ry * 3u) ^ (sky_u >> 1u)) & 3u;
+        if (ry <= mtn_y + 1) return 0x889Fu; /* Sunlit pale rocky ridge edge */
+        return (crag == 0u) ? 0x223Fu : ((crag == 3u) ? 0x544Fu : 0x334Fu);
+    }
+    if (ry >= far_y) {
+        ar_u32 mist = ((sky_u * 3u + (ar_u32)ry * 2u) & 3u);
+        if (ry <= far_y + 1) return 0x9ABFu;
+        return (mist == 0u) ? 0x456Fu : 0x567Fu;
+    }
+    /* Dramatic E1M1 billowing overcast clouds */
+    ar_i32 cld = (ar_sin256_q12(sky_u * 5u + (ar_u32)ry * 7u)
+                + ar_sin256_q12(sky_u * 11u - (ar_u32)ry * 5u)) >> 10;
+    ar_u32 base = (ry < 28) ? 7u : ((ry < 52) ? 9u : 11u);
+    ar_i32 v = (ar_i32)base + cld;
+    if (v < 5)  v = 5;
+    if (v > 14) v = 14;
+    return ar_pack_rgba4444((ar_u32)(v - 1), (ar_u32)v, (ar_u32)((v < 14) ? (v + 1) : 15), 15u);
+}
+
+/* Perspective Sector Floor & Tech Ceiling Texels */
+static inline ar_u16 ar_doom_floor_px(ar_u8 sec, ar_u32 tu, ar_u32 tv, ar_u32 shade, ar_u32 tick) {
+    ar_u16 px;
+    if (sec == AR_SEC_COMPUTER) {
+        /* Iconic DOOM E1M1 Royal Blue Carpet (FLAT14)! */
+        if (tu == 0u || tv == 0u)                  px = 0x125Fu;
+        else if (tu == 1u || tv == 1u)             px = 0x24BFu;
+        else if (((tu + tv) & 3u) == 0u)           px = 0x138Fu;
+        else                                       px = 0x249Fu;
+    } else if (sec == AR_SEC_COURTYARD) {
+        /* Outdoor weathered brown stone flagstones */
+        ar_u32 su = (tu + ((tv & 8u) ? 4u : 0u)) & 15u;
+        if ((tv & 7u) == 0u || (su & 7u) == 0u)    px = 0x332Fu;
+        else if (((tu * 3u + tv * 5u) & 3u) == 0u) px = 0x765Fu;
+        else                                       px = 0x654Fu;
+    } else if (sec == AR_SEC_ARMOR) {
+        /* Grating over animated glowing green nukage channel! */
+        if (tu >= 5u && tu <= 10u && tv >= 5u && tv <= 10u) {
+            ar_u32 wave = ((tu + tv + (tick >> 2u)) & 3u);
+            px = (wave == 0u) ? 0x5F6Fu : ((wave == 1u) ? 0x3D4Fu : 0x2A3Fu);
+            if (shade < 12u) shade = 12u;
+        } else if ((tu & 3u) == 0u || (tv & 3u) == 0u) {
+            px = 0x223Fu;
         } else {
-            r = 6u; g = 8u; b = 10u;
+            px = 0x556Fu;
+        }
+    } else if (sec == AR_SEC_EXIT) {
+        /* Exit chamber dark steel with crimson hazard border */
+        if (tu <= 1u || tu >= 14u || tv <= 1u || tv >= 14u) {
+            px = (((tu + tv) & 3u) < 2u) ? 0xE32Fu : 0x222Fu;
+            if (shade < 11u) shade = 11u;
+        } else {
+            px = ((tu & 3u) == 0u || (tv & 3u) == 0u) ? 0x223Fu : 0x445Fu;
         }
     } else {
-        /* Energy Gate (wt == 4): diagonal hazard stripes + emerald core */
-        if (u >= 5u && u <= 10u && v >= 4u && v <= 11u) {
-            r = 2u; g = 15u; b = 7u; /* glowing portal core */
-        } else if (((u + v) & 3u) < 2u) {
-            r = 14u; g = 11u; b = 1u; /* caution gold */
-        } else {
-            r = 2u; g = 2u; b = 2u;   /* caution dark */
-        }
+        /* Standard E1M1 Hangar beveled dark steel floor plates */
+        if (tu == 0u || tv == 0u)                  px = 0x222Fu;
+        else if (tu == 1u || tv == 1u)             px = 0x666Fu;
+        else if (tu == 8u || tv == 8u)             px = 0x333Fu;
+        else if (((tu ^ tv) & 3u) == 0u)           px = 0x555Fu;
+        else                                       px = 0x444Fu;
     }
-
-    /* Side shadow for Y-axis faces (authentic 3D contrast) */
-    if (side != 0u) {
-        r = (r * 3u) >> 2u;
-        g = (g * 3u) >> 2u;
-        b = (b * 3u) >> 2u;
-    }
-    /* Atmospheric distance attenuation */
-    ar_u32 fog = (dist_tile > 2u) ? (dist_tile - 2u) : 0u;
-    if (fog > 9u) fog = 9u;
-    r = (r > fog) ? (r - fog) : 1u;
-    g = (g > fog) ? (g - fog) : 1u;
-    b = (b > fog) ? (b - fog) : 1u;
-    return ar_pack_rgba4444(r, g, b, 15u);
+    return ar_shade_px16(px, shade);
 }
 
-static inline void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
+static inline ar_u16 ar_doom_ceil_px(ar_u32 tu, ar_u32 tv, ar_u32 shade) {
+    /* Recessed glowing ceiling light fixture inside E1M1 hangar panels */
+    if (tu >= 6u && tu <= 9u && tv >= 5u && tv <= 10u) {
+        ar_u32 ls = (shade < 11u) ? 11u : shade;
+        ar_u16 lpx = (tu == 6u || tu == 9u || tv == 5u || tv == 10u) ? 0x99AFu : 0xDDEFu;
+        return ar_shade_px16(lpx, ls);
+    }
+    ar_u16 cpx = (tu == 0u || tv == 0u) ? 0x112Fu :
+                 ((tu == 1u || tv == 1u) ? 0x445Fu : 0x334Fu);
+    return ar_shade_px16(cpx, shade);
+}
+
+/* Open blast door or flip Exit Switch directly in front of player (returns 1 if triggered) */
+static inline ar_u32 ar_doom_try_use(ar_doom_state_t *ds) {
+    ar_i32 dx = ar_cos1024_q12(ds->ang10);
+    ar_i32 dy = ar_sin1024_q12(ds->ang10);
+    ar_i32 tx = (ds->px_q12 + ((dx * 5600) >> 12)) >> 12;
+    ar_i32 ty = (ds->py_q12 + ((dy * 5600) >> 12)) >> 12;
+    ar_u8 cell = ar_doom_map_at(tx, ty);
+    if (cell == AR_WALL_DOOR) {
+        ar_i32 di = ar_doom_find_door(ds, tx, ty);
+        if (di >= 0 && (ds->doors[di].state == AR_DOOR_CLOSED || ds->doors[di].state == AR_DOOR_CLOSING)) {
+            ds->doors[di].state = AR_DOOR_OPENING;
+            ar_doom_set_msg(ds, AR_MSG_DOOR, 45u);
+            ar_doom_queue_sfx(ds, AR_SFX_DOOR);
+            return 1u;
+        }
+    } else if (cell == AR_WALL_EXIT) {
+        ds->exit_activated = 1u;
+        ds->wave++;
+        ds->score += 500u;
+        ds->hp     = (ds->hp < 75u) ? 75u : ds->hp;
+        ds->ammo   = (ds->ammo < 12u) ? 12u : ds->ammo;
+        ds->px_q12 = (2 * AR_Q12) + (AR_Q12 >> 1);
+        ds->py_q12 = (7 * AR_Q12) + (AR_Q12 >> 1);
+        ds->ang10  = 0u;
+        ar_doom_spawn_wave(ds);
+        ar_doom_set_msg(ds, AR_MSG_WAVE_CLEAR, 75u);
+        ar_doom_queue_sfx(ds, AR_SFX_KILL);
+        return 1u;
+    }
+    return 0u;
+}
+
+/* Apply damage to player with authentic 50% Green Armor absorption */
+static inline void ar_doom_hurt_player(ar_doom_state_t *ds, ar_u32 dmg) {
+    if (ds->hp == 0u || dmg == 0u) return;
+    ar_u32 absorbed = dmg >> 1u;
+    if (absorbed > ds->armor) absorbed = ds->armor;
+    ds->armor -= absorbed;
+    ar_u32 hp_dmg = dmg - absorbed;
+    if (hp_dmg >= ds->hp) {
+        ds->hp        = 0u;
+        ds->dead_lock = 24u;
+        ar_doom_set_msg(ds, AR_MSG_DEAD, 120u);
+    } else {
+        ds->hp -= hp_dmg;
+    }
+    ds->pain_ticks = 10u;
+    ar_doom_queue_sfx(ds, AR_SFX_HURT);
+}
+
+AR_NOINLINE
+static void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
     ds->tick++;
-    if (ds->flash_ticks > 0u) ds->flash_ticks--;
+    ds->sfx_pending = AR_SFX_NONE;
+
+    if (ds->fire_ticks > 0u)        ds->fire_ticks--;
+    if (ds->flash_ticks > 0u)       ds->flash_ticks--;
+    if (ds->pain_ticks > 0u)        ds->pain_ticks--;
+    if (ds->bonus_ticks > 0u)       ds->bonus_ticks--;
+    if (ds->grin_ticks > 0u)        ds->grin_ticks--;
     if (ds->hit_confirm_ticks > 0u) ds->hit_confirm_ticks--;
-    for (ar_u32 i = 0u; i < AR_DOOM_MAX_BEACONS; i++) {
-        if (ds->beacons[i].flash > 0u) ds->beacons[i].flash--;
+    if (ds->msg_ticks > 0u)         ds->msg_ticks--;
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+        if (ds->enemies[i].hurt_ticks > 0u) ds->enemies[i].hurt_ticks--;
     }
 
-    /* Turning: D-pad Left/Right + Wheel CCW/CW */
+    /* Toggle Automap (DISP) & Speaker SFX Mute (Fn / ISO) even while dead */
+    if (inp->pressed & AR_BTN_MAP) {
+        ds->automap_on ^= 1u;
+    }
+    if (inp->pressed & AR_BTN_MUTE) {
+        ds->sfx_muted ^= 1u;
+        ar_doom_set_msg(ds, ds->sfx_muted ? AR_MSG_SFX_MUTE : AR_MSG_SFX_ON, 55u);
+    }
+
+    /* Player Death & Clean Respawn */
+    if (ds->hp == 0u) {
+        ds->face_state = AR_FACE_DEAD;
+        if (ds->dead_lock > 0u) {
+            ds->dead_lock--;
+            return;
+        }
+        if ((inp->pressed & AR_BTN_ACTION) != 0u) {
+            ar_doom_init(ds);
+        }
+        return;
+    }
+
+    /* 1. Turning: D-pad Left/Right + Control Wheel / Dials */
     ar_i32 turn = 0;
     if (inp->held & AR_BTN_LEFT)  turn -= 14;
     if (inp->held & AR_BTN_RIGHT) turn += 14;
     if (inp->wheel_step != 0)     turn += inp->wheel_step * 18;
     ds->ang10 = (ds->ang10 + (ar_u32)(turn + 1024)) & 1023u;
 
-    /* Forward/Back movement with axis-separated wall-slide safety */
-    ar_i32 move = 0;
-    if (inp->held & AR_BTN_UP)   move += 320;
-    if (inp->held & AR_BTN_DOWN) move -= 260;
-    if (move != 0) {
-        ar_i32 dx = (ar_cos1024_q12(ds->ang10) * move) >> 12;
-        ar_i32 dy = (ar_sin1024_q12(ds->ang10) * move) >> 12;
-        if (ar_doom_can_stand(ds->px_q12 + dx, ds->py_q12)) ds->px_q12 += dx;
-        if (ar_doom_can_stand(ds->px_q12, ds->py_q12 + dy)) ds->py_q12 += dy;
-        ds->bob_phase += 2u;
+    /* 2. Forward/Back + Strafe Left/Right (axis-separated wall-slide + walk bob) */
+    ar_i32 cos_a = ar_cos1024_q12(ds->ang10);
+    ar_i32 sin_a = ar_sin1024_q12(ds->ang10);
+    ar_i32 fwd_m = 0, str_m = 0;
+    if (inp->held & AR_BTN_UP)       fwd_m += 320;
+    if (inp->held & AR_BTN_DOWN)     fwd_m -= 260;
+    if (inp->held & AR_BTN_STRAFE_L) str_m -= 260;
+    if (inp->held & AR_BTN_STRAFE_R) str_m += 260;
+    if (fwd_m != 0 || str_m != 0) {
+        ar_i32 dx = ((cos_a * fwd_m) + (-sin_a * str_m)) >> 12;
+        ar_i32 dy = ((sin_a * fwd_m) + ( cos_a * str_m)) >> 12;
+        if (ar_doom_can_stand_ex(ds, ds->px_q12 + dx, ds->py_q12)) ds->px_q12 += dx;
+        if (ar_doom_can_stand_ex(ds, ds->px_q12, ds->py_q12 + dy)) ds->py_q12 += dy;
+        ds->bob_phase += 3u;
+        if (ds->bob_amp < 16u) ds->bob_amp += 2u;
+    } else if (ds->bob_amp > 0u) {
+        ds->bob_amp--;
     }
 
-    /* Pulse scanner / target tag on Center / C2 press */
-    if (inp->pressed & AR_BTN_ACTION) {
-        ds->flash_ticks = 4u;
-        ar_i32 dir_x = ar_cos1024_q12(ds->ang10);
-        ar_i32 dir_y = ar_sin1024_q12(ds->ang10);
+    /* Mark player's cell explored for Automap */
+    ar_i32 pmx = ds->px_q12 >> 12;
+    ar_i32 pmy = ds->py_q12 >> 12;
+    if (pmx >= 0 && pmx < (ar_i32)AR_MAP_W && pmy >= 0 && pmy < (ar_i32)AR_MAP_H) {
+        ds->explored[pmy] |= (ar_u16)(1u << (ar_u32)pmx);
+    }
+
+    /* 3. Blast Door Auto-Proximity & Smooth Slide Animation */
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_DOORS; i++) {
+        ar_doom_door_t *dr = &ds->doors[i];
+        ar_i32 dcx = ((ar_i32)dr->mx << 12) + 2048;
+        ar_i32 dcy = ((ar_i32)dr->my << 12) + 2048;
+        ar_i32 dist = ar_abs_i32(ds->px_q12 - dcx) + ar_abs_i32(ds->py_q12 - dcy);
+
+        if (dist < 5600 && (dr->state == AR_DOOR_CLOSED || dr->state == AR_DOOR_CLOSING)) {
+            dr->state = AR_DOOR_OPENING;
+            ar_doom_queue_sfx(ds, AR_SFX_DOOR);
+        }
+
+        if (dr->state == AR_DOOR_OPENING) {
+            if (dr->open_q8 + 18u >= 255u) {
+                dr->open_q8 = 255u;
+                dr->state   = AR_DOOR_OPEN;
+                dr->timer   = 90u;
+            } else {
+                dr->open_q8 = (ar_u8)(dr->open_q8 + 18u);
+            }
+        } else if (dr->state == AR_DOOR_OPEN) {
+            if (dist < 4800) {
+                dr->timer = 70u; /* Hold open while player stands in doorway */
+            } else if (dr->timer > 0u) {
+                dr->timer--;
+            } else {
+                dr->state = AR_DOOR_CLOSING;
+            }
+        } else if (dr->state == AR_DOOR_CLOSING) {
+            if (dist < 4800) {
+                dr->state = AR_DOOR_OPENING;
+            } else if (dr->open_q8 <= 14u) {
+                dr->open_q8 = 0u;
+                dr->state   = AR_DOOR_CLOSED;
+            } else {
+                dr->open_q8 = (ar_u8)(dr->open_q8 - 14u);
+            }
+        }
+    }
+
+    /* 4. Manual Use (AF-ON / AEL / C1) & Shotgun / Backup Pistol Firing */
+    ar_u32 used_door = 0u;
+    if (inp->pressed & AR_BTN_USE) {
+        used_door = ar_doom_try_use(ds);
+    }
+    if (!used_door && (inp->pressed & AR_BTN_ACTION) != 0u && ds->fire_ticks == 0u) {
+        ar_u32 is_shotgun = (ds->ammo > 0u) ? 1u : 0u;
+        if (is_shotgun) {
+            ds->ammo--;
+            ds->fire_ticks  = 14u;
+            ds->flash_ticks = 4u;
+        } else {
+            ds->fire_ticks  = 9u;
+            ds->flash_ticks = 3u;
+        }
+        ar_doom_queue_sfx(ds, AR_SFX_SHOT);
+
         ar_ray_hit_t center_ray;
-        ar_doom_cast_ray(ds->px_q12, ds->py_q12, dir_x, dir_y, &center_ray);
+        ar_doom_cast_ray_ex(ds, ds->px_q12, ds->py_q12, cos_a, sin_a, 0u, &center_ray);
 
         ar_i32 best_idx  = -1;
         ar_i32 best_dist = 0x7FFFFFFF;
-        for (ar_u32 i = 0u; i < AR_DOOM_MAX_BEACONS; i++) {
-            if (!ds->beacons[i].alive) continue;
-            ar_i32 vx = ds->beacons[i].x_q12 - ds->px_q12;
-            ar_i32 vy = ds->beacons[i].y_q12 - ds->py_q12;
-            ar_i32 fwd = (ar_i32)(((ar_i64)vx * (ar_i64)dir_x + (ar_i64)vy * (ar_i64)dir_y) >> 12);
-            ar_i32 lat = (ar_i32)(((ar_i64)vx * (ar_i64)(-dir_y) + (ar_i64)vy * (ar_i64)dir_x) >> 12);
-            if (fwd > 128 && (ar_u32)fwd < center_ray.perp_q12 + 256u) {
-                ar_i32 cone = 1000 + (fwd >> 3);
+        for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+            if (!ds->enemies[i].alive) continue;
+            ar_i32 vx  = ds->enemies[i].x_q12 - ds->px_q12;
+            ar_i32 vy  = ds->enemies[i].y_q12 - ds->py_q12;
+            ar_i32 fwd = (ar_i32)(((ar_i64)vx * (ar_i64)cos_a + (ar_i64)vy * (ar_i64)sin_a) >> 12);
+            ar_i32 lat = (ar_i32)(((ar_i64)vx * (ar_i64)(-sin_a) + (ar_i64)vy * (ar_i64)cos_a) >> 12);
+            if (fwd > 128 && (ar_u32)fwd < center_ray.perp_q12 + 320u) {
+                ar_i32 cone = (is_shotgun ? 1200 : 850) + (fwd >> 3);
                 if (ar_abs_i32(lat) <= cone && fwd < best_dist) {
                     best_dist = fwd;
                     best_idx  = (ar_i32)i;
@@ -944,211 +1855,755 @@ static inline void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) 
             }
         }
         if (best_idx >= 0) {
-            ds->beacons[best_idx].alive = 0u;
-            ds->score += 100u * ds->wave;
+            ar_doom_enemy_t *en = &ds->enemies[best_idx];
+            /* Close-range shotgun blast deals 2 dmg (1-shots Zombieman, 2-shots Imp!) */
+            ar_u32 dmg = (is_shotgun && best_dist < 18000) ? 2u : 1u;
+            en->hurt_ticks        = 5u;
             ds->hit_confirm_ticks = 8u;
-            if (ds->targets_left > 0u) ds->targets_left--;
-            if (ds->targets_left == 0u) {
-                ds->wave++;
-                ds->score += 250u;
-                ar_doom_spawn_wave(ds);
+            if (dmg >= en->hp) {
+                en->hp         = 0u;
+                en->alive      = 0u;
+                en->dead_ticks = 1u;
+                en->atk_ticks  = 0u;
+                ds->kills++;
+                ds->score += ((en->kind == AR_ENEMY_IMP) ? 150u : 100u) * ds->wave;
+                if (ds->enemies_left > 0u) ds->enemies_left--;
+                ar_doom_queue_sfx(ds, AR_SFX_KILL);
+                if (ds->enemies_left == 0u) {
+                    ds->wave++;
+                    ds->score += 400u;
+                    ar_doom_spawn_wave(ds);
+                    ar_doom_set_msg(ds, AR_MSG_WAVE_CLEAR, 75u);
+                }
+            } else {
+                en->hp = (ar_u8)(en->hp - dmg);
+            }
+        }
+    }
+
+    /* 5. Collectible Pickups: Medkit (+25 HP), Shotgun Shells (+4 AMMO), Green Armor (+50 ARMOR) */
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS; i++) {
+        ar_doom_pickup_t *pk = &ds->pickups[i];
+        if (!pk->active) continue;
+        ar_i32 dist = ar_abs_i32(ds->px_q12 - pk->x_q12) + ar_abs_i32(ds->py_q12 - pk->y_q12);
+        if (dist < 2800) {
+            ar_u32 took = 0u;
+            if (pk->kind == AR_PICKUP_MEDKIT && ds->hp < 100u) {
+                ds->hp = (ds->hp + 25u > 100u) ? 100u : (ds->hp + 25u);
+                ar_doom_set_msg(ds, AR_MSG_MEDKIT, 60u);
+                took = 1u;
+            } else if (pk->kind == AR_PICKUP_SHELLS && ds->ammo < 50u) {
+                ds->ammo = (ds->ammo + 4u > 50u) ? 50u : (ds->ammo + 4u);
+                ar_doom_set_msg(ds, AR_MSG_SHELLS, 60u);
+                took = 1u;
+            } else if (pk->kind == AR_PICKUP_ARMOR && ds->armor < 100u) {
+                ds->armor = (ds->armor + 50u > 100u) ? 100u : (ds->armor + 50u);
+                ar_doom_set_msg(ds, AR_MSG_ARMOR, 60u);
+                took = 1u;
+            }
+            if (took) {
+                pk->active      = 0u;
+                ds->score      += 25u;
+                ds->grin_ticks  = 26u;
+                ds->bonus_ticks = 6u;
+                ar_doom_queue_sfx(ds, AR_SFX_PICKUP);
+            }
+        }
+    }
+
+    /* 6. Enemy AI: Walk Cycle, LOS Awareness, Imp Plasma Fireball & Zombieman Tracer Attacks */
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+        ar_doom_enemy_t *en = &ds->enemies[i];
+        if (!en->alive) {
+            if (en->dead_ticks > 0u && en->dead_ticks < 20u) en->dead_ticks++;
+            continue;
+        }
+        if (en->cooldown > 0u) en->cooldown--;
+
+        ar_i32 vx = ds->px_q12 - en->x_q12;
+        ar_i32 vy = ds->py_q12 - en->y_q12;
+        ar_i32 adist = ar_abs_i32(vx) + ar_abs_i32(vy);
+        if (adist > 36000 || adist < 64) continue; /* Sleep until player is within ~9 tiles */
+
+        /* Normalize vector roughly using Manhattan scale (zero sqrt, zero FP!) */
+        ar_i32 rdx = (ar_i32)(((ar_i64)vx * AR_Q12) / (ar_i64)adist);
+        ar_i32 rdy = (ar_i32)(((ar_i64)vy * AR_Q12) / (ar_i64)adist);
+        ar_ray_hit_t los;
+        ar_doom_cast_ray_ex(ds, en->x_q12, en->y_q12, rdx, rdy, 0u, &los);
+        ar_u32 has_los = (los.perp_q12 + 800u >= (ar_u32)adist) ? 1u : 0u;
+
+        if (en->atk_ticks > 0u) {
+            en->atk_ticks--;
+            if (en->atk_ticks == 4u && has_los) {
+                /* Spawn dodgeable Imp fireball or Zombieman bolt */
+                for (ar_u32 p = 0u; p < AR_DOOM_MAX_PROJS; p++) {
+                    if (!ds->projs[p].active) {
+                        ar_i32 spd = (en->kind == AR_ENEMY_IMP) ? 380 : 480;
+                        ds->projs[p].x_q12  = en->x_q12;
+                        ds->projs[p].y_q12  = en->y_q12;
+                        ds->projs[p].dx_q12 = (rdx * spd) >> 12;
+                        ds->projs[p].dy_q12 = (rdy * spd) >> 12;
+                        ds->projs[p].kind   = en->kind;
+                        ds->projs[p].ttl    = 90u;
+                        ds->projs[p].active = 1u;
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (has_los) {
+            if (en->cooldown == 0u && adist < 28000) {
+                en->atk_ticks = 14u;
+                en->cooldown  = (ar_u8)(58u + (ar_xorshift32(&ds->rng) & 31u));
+            } else if (adist > 7800) {
+                /* Advance steadily with 2-frame walk cycle */
+                ar_i32 spd = (en->kind == AR_ENEMY_IMP) ? 84 : 72;
+                ar_i32 nx = en->x_q12 + ((rdx * spd) >> 12);
+                ar_i32 ny = en->y_q12 + ((rdy * spd) >> 12);
+                if (ar_doom_can_stand_ex(ds, nx, en->y_q12)) en->x_q12 = nx;
+                if (ar_doom_can_stand_ex(ds, en->x_q12, ny)) en->y_q12 = ny;
+                if (((ds->tick + i * 3u) & 7u) == 0u) en->anim_frame ^= 1u;
+            }
+        }
+    }
+
+    /* 7. Enemy Projectiles (Imp Plasma Fireballs — Strafe/Dodgeable!) */
+    for (ar_u32 p = 0u; p < AR_DOOM_MAX_PROJS; p++) {
+        ar_doom_proj_t *pr = &ds->projs[p];
+        if (!pr->active) continue;
+        if (pr->ttl == 0u) { pr->active = 0u; continue; }
+        pr->ttl--;
+        pr->x_q12 += pr->dx_q12;
+        pr->y_q12 += pr->dy_q12;
+        if (ar_doom_cell_solid(ds, pr->x_q12 >> 12, pr->y_q12 >> 12) != 0u) {
+            pr->active = 0u;
+            continue;
+        }
+        ar_i32 pdist = ar_abs_i32(pr->x_q12 - ds->px_q12) + ar_abs_i32(pr->y_q12 - ds->py_q12);
+        if (pdist < 1750) {
+            pr->active = 0u;
+            ar_doom_hurt_player(ds, (pr->kind == AR_ENEMY_IMP) ? 12u : 8u);
+        }
+    }
+
+    /* 8. Update Doomguy STBAR Mugshot State */
+    if (ds->hp == 0u)             ds->face_state = AR_FACE_DEAD;
+    else if (ds->pain_ticks > 0u) ds->face_state = AR_FACE_PAIN;
+    else if (ds->grin_ticks > 0u) ds->face_state = AR_FACE_GRIN;
+    else if (ds->hp <= 40u)       ds->face_state = AR_FACE_BRUISED;
+    else {
+        ar_u32 g = (ds->tick >> 5u) & 3u;
+        ds->face_state = (g == 1u) ? AR_FACE_LEFT : ((g == 3u) ? AR_FACE_RIGHT : AR_FACE_CENTER);
+    }
+}
+
+/* Draw chunky classic DOOM red beveled STBAR numeral (8x11 scaled 2x -> 16x22 px) */
+AR_NOINLINE
+static void ar_doom_draw_stnum(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                               ar_i32 right_x, ar_i32 y, ar_u32 val, ar_u32 show_pct, ar_u32 low_warn) {
+    ar_u8 glyphs[6];
+    ar_u32 ng = 0u;
+    if (show_pct) glyphs[ng++] = 10u; /* '%' */
+    if (val == 0u) {
+        glyphs[ng++] = 0u;
+    } else {
+        ar_u32 v = val;
+        while (v > 0u && ng < 5u) {
+            glyphs[ng++] = (ar_u8)(v % 10u);
+            v /= 10u;
+        }
+    }
+    ar_i32 cx = right_x;
+    for (ar_u32 g = 0u; g < ng; g++) {
+        cx -= 18;
+        ar_u8 gi = glyphs[g];
+        for (ar_u32 ry = 0u; ry < 11u; ry++) {
+            ar_u8 bits = k_ar_doom_digits[gi][ry];
+            if (!bits) continue;
+            ar_u16 col = low_warn ? ((ry < 4u) ? 0xFE4Fu : 0xF32Fu)
+                                  : ((ry < 3u) ? 0xF43Fu : ((ry < 8u) ? 0xC11Fu : 0x911Fu));
+            for (ar_u32 rx = 0u; rx < 8u; rx++) {
+                if ((bits & (1u << (7u - rx))) != 0u) {
+                    ar_i32 px = cx + (ar_i32)(rx * 2u);
+                    ar_i32 py = y  + (ar_i32)(ry * 2u);
+                    /* Subtle drop shadow + bright beveled DOOM numeral */
+                    ar_put2x2(dst, bw, bh, rowpx, fmt, px + 2, py + 2, 0x200Fu);
+                    ar_put2x2(dst, bw, bh, rowpx, fmt, px,     py,     col);
+                }
             }
         }
     }
 }
 
-/* Render 320x200 raycaster doubled 2x onto centered 640x480 frame inside bmp_w x bmp_h */
-static inline void ar_doom_render(ar_doom_state_t *ds, void *dst,
-                                  ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
+/* Render animated Doomguy STBAR mugshot (16x18 @ 3x = 48x54 px inside 80x64 recessed bay) */
+AR_NOINLINE
+static void ar_doom_draw_face(const ar_doom_state_t *ds, void *dst,
+                              ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                              ar_i32 bx, ar_i32 by) {
+    /* Recessed metallic portrait frame */
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx,     by,     80, 64, 0x334Fu);
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx + 2, by + 2, 76, 60, 0x112Fu);
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx + 4, by + 4, 72, 56, 0x222Fu);
+
+    ar_u32 fidx = 0u;
+    if (ds->face_state == AR_FACE_GRIN)      fidx = 1u;
+    else if (ds->face_state == AR_FACE_PAIN || ds->face_state == AR_FACE_DEAD) fidx = 2u;
+
+    ar_u32 bruised = (ds->hp <= 40u) ? 1u : 0u;
+    ar_u32 glance  = ds->face_state;
+    ar_i32 ox = bx + 16;
+    ar_i32 oy = by + 5;
+
+    for (ar_u32 ry = 0u; ry < 18u; ry++) {
+        for (ar_u32 rx = 0u; rx < 16u; rx++) {
+            ar_u8 packed = k_ar_face_tex[fidx][(ry << 3u) + (rx >> 1u)];
+            ar_u32 pidx  = ((rx & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
+
+            /* Dynamic eye glance left/right on normal face! */
+            if (fidx == 0u && ry == 7u) {
+                if (glance == AR_FACE_LEFT) {
+                    if (rx == 4u || rx == 9u)       pidx = 10u; /* iris shifted left */
+                    else if (rx == 5u || rx == 10u) pidx = 9u;
+                    else if (rx == 6u || rx == 11u) pidx = 9u;
+                } else if (glance == AR_FACE_RIGHT) {
+                    if (rx == 4u || rx == 9u)       pidx = 9u;
+                    else if (rx == 5u || rx == 10u) pidx = 9u;
+                    else if (rx == 6u || rx == 11u) pidx = 10u; /* iris shifted right */
+                }
+            }
+            /* Bruised / bloodied overlays when low HP or dead */
+            if (bruised && pidx >= 6u && pidx <= 8u) {
+                if ((rx == 4u && ry == 9u) || (rx == 5u && ry == 10u) || (rx == 11u && ry == 8u)) {
+                    pidx = 14u; /* Crimson blood trickle */
+                } else if ((rx == 10u && ry == 9u) || (rx == 11u && ry == 9u) || (rx == 5u && ry == 5u)) {
+                    pidx = 15u; /* Cheek / brow bruise */
+                }
+            }
+            if (ds->face_state == AR_FACE_DEAD && (ry == 6u || ry == 7u) &&
+                (rx == 4u || rx == 6u || rx == 9u || rx == 11u)) {
+                pidx = 14u; /* Red KO eyes */
+            }
+            ar_fill_rect(dst, bw, bh, rowpx, fmt,
+                         ox + (ar_i32)(rx * 3u), oy + (ar_i32)(ry * 3u), 3, 3,
+                         k_ar_face_pal[pidx]);
+        }
+    }
+}
+
+/* Render authentic 1993 DOOM metallic beveled STBAR (640x64 at bottom of viewport) */
+AR_NOINLINE
+static void ar_doom_draw_stbar(const ar_doom_state_t *ds, void *dst,
+                               ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                               ar_i32 fx, ar_i32 sy) {
+    /* Textured metallic gray beveled status bar backdrop */
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy,      640, 64, 0x556Fu);
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy,      640,  2, 0x99AFu); /* Top steel bevel */
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy + 62, 640,  2, 0x223Fu); /* Bottom shadow */
+    /* Subtle riveted steel vertical stripes & panel dividers */
+    for (ar_i32 rx = 8; rx < 632; rx += 16) {
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + rx, sy + 4,  2, 56, 0x445Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + rx + 2, sy + 4, 1, 56, 0x667Fu);
+    }
+    /* 4 recessed dark steel inset wells: AMMO, HEALTH, ARMOR, KILLS/WAVE */
+    static const ar_i32 k_wells[4][2] = {
+        {   8, 118 }, /* AMMO */
+        { 136, 136 }, /* HEALTH */
+        { 368, 136 }, /* ARMOR */
+        { 514, 118 }, /* WAVE / KILLS */
+    };
+    for (ar_u32 i = 0u; i < 4u; i++) {
+        ar_i32 wx = fx + k_wells[i][0];
+        ar_i32 ww = k_wells[i][1];
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx,     sy + 6, ww,     52, 0x223Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + 2, sy + 8, ww - 4, 48, 0x334Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + 2, sy + 54, ww - 4, 2, 0x778Fu);
+    }
+
+    /* 1. AMMO panel (left) */
+    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 104, sy + 12, ds->ammo, 0u, (ds->ammo == 0u) ? 1u : 0u);
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 40, sy + 40,
+                 (ds->ammo > 0u) ? "AMMO" : "PISTOL", 0xDC8Fu, 2u);
+
+    /* 2. HEALTH panel */
+    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 258, sy + 12, ds->hp, 1u, (ds->hp <= 25u) ? 1u : 0u);
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 168, sy + 40, "HEALTH", 0xDC8Fu, 2u);
+
+    /* 3. Center Animated Doomguy Mugshot (80x64 @ fx + 280) */
+    ar_doom_draw_face(ds, dst, bw, bh, rowpx, fmt, fx + 280, sy);
+
+    /* 4. ARMOR panel */
+    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 490, sy + 12, ds->armor, 1u, 0u);
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 406, sy + 40, "ARMOR", 0xDC8Fu, 2u);
+
+    /* 5. KILLS / WAVE / SFX panel (right) */
+    char buf[24];
+    ar_u32 p = 0u;
+    p = ar_fmt_str(buf, p, sizeof(buf), "E1M");
+    p = ar_fmt_u32(buf, p, sizeof(buf), ds->wave);
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 10, buf, 0xFE4Fu, 2u);
+
+    p = 0u;
+    p = ar_fmt_str(buf, p, sizeof(buf), "K:");
+    p = ar_fmt_u32(buf, p, sizeof(buf), ds->kills);
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 24, buf, 0xF43Fu, 2u);
+
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 38,
+                 ds->sfx_muted ? "SFX:OFF" : (ds->automap_on ? "MAP:ON" : "SFX:ON"),
+                 ds->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
+}
+
+/* Render Centered Animated First-Person DOOM Shotgun / Pistol + Muzzle Flash! */
+AR_NOINLINE
+static void ar_doom_draw_weapon(const ar_doom_state_t *ds, void *dst,
+                                ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                                ar_i32 fx, ar_i32 vp_bot) {
+    ar_i32 amp   = (ar_i32)ds->bob_amp;
+    ar_i32 bob_x = (ar_i32)(((ar_sin256_q12(ds->bob_phase * 4u) * amp) >> 12));
+    ar_i32 bob_y = ar_abs_i32((ar_i32)(((ar_sin256_q12(ds->bob_phase * 8u) * amp) >> 13)));
+
+    ar_i32 recoil_y = 0;
+    ar_i32 pump_x   = 0;
+    if (ds->fire_ticks >= 11u) {
+        recoil_y = 8; /* Crisp kickback while keeping hands & wooden pump visible */
+    } else if (ds->fire_ticks >= 5u) {
+        /* Pump-action cocking tilt */
+        ar_i32 ph = (ar_i32)(ds->fire_ticks - 5u);
+        recoil_y = 4 + (ph * 2);
+        pump_x   = (ph & 1) ? 4 : -4;
+    }
+
+    /* Jagged fiery 1993 DOOM shotgun muzzle flash starburst directly above barrel! */
+    if (ds->flash_ticks > 0u) {
+        ar_i32 mx = fx + 320 + bob_x;
+        ar_i32 my = vp_bot - 104 + bob_y + recoil_y;
+        /* Jagged outer crimson-orange flame spikes */
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 4,  my - 52,  8, 18, 0xE41Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 38, my - 30, 14,  8, 0xF51Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx + 24, my - 30, 14,  8, 0xF51Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 46, my - 12, 92, 10, 0xE31Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 28, my - 36, 56, 30, 0xF61Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 14, my - 44, 28, 38, 0xF81Fu);
+        /* Mid blazing gold flame crown */
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 22, my - 26, 44, 22, 0xFD3Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 10, my - 38, 20, 34, 0xFE5Fu);
+        /* White-hot muzzle core + flying sparks */
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 10, my - 20, 20, 16, 0xFFDFu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 30, my - 42,  6,  6, 0xFD3Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx + 26, my - 40,  6,  6, 0xFD3Fu);
+    }
+
+    /* Ejecting red/brass spent shotgun shell during pump cycle */
+    if (ds->fire_ticks >= 6u && ds->fire_ticks <= 10u) {
+        ar_i32 t  = (ar_i32)(10u - ds->fire_ticks);
+        ar_i32 ex = fx + 344 + bob_x + t * 14;
+        ar_i32 ey = vp_bot - 56 - t * 6 + t * t * 3;
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, ex,     ey, 10, 6, 0xE22Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, ex + 8, ey,  4, 6, 0xFE5Fu);
+    }
+
+    /* 32x26 Pixel-Art DOOM Pump-Action Shotgun upscaled crisp 4x (128x104 px) */
+    ar_i32 wx = fx + 320 - 64 + bob_x + pump_x;
+    ar_i32 wy = vp_bot - 108 + bob_y + recoil_y;
+    ar_u32 shade = (ds->flash_ticks > 0u) ? 16u : 15u;
+
+    for (ar_u32 ry = 0u; ry < 26u; ry++) {
+        ar_i32 py = wy + (ar_i32)(ry * 4u);
+        if (py >= vp_bot) break; /* Clip cleanly at STBAR top seam! */
+        ar_i32 rh = ((py + 4) > vp_bot) ? (vp_bot - py) : 4;
+        for (ar_u32 rx = 0u; rx < 32u; rx++) {
+            ar_u8 packed = k_ar_shotgun_tex[(ry << 4u) + (rx >> 1u)];
+            ar_u32 pidx  = ((rx & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
+            if (pidx == 0u) continue;
+            /* If out of shells (backup pistol), slim upper barrel silhouette cleanly */
+            if (ds->ammo == 0u && ry < 14u && (rx < 13u || rx > 18u)) continue;
+            ar_u16 px = ar_shade_px16(k_ar_shotgun_pal[pidx], shade);
+            ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + (ar_i32)(rx * 4u), py, 4, rh, px);
+        }
+    }
+}
+
+/* Render Toggleable Translucent Green Wireframe Automap Overlay (Classic 1993 DOOM TAB Map!) */
+AR_NOINLINE
+static void ar_doom_draw_automap(const ar_doom_state_t *ds, void *dst,
+                                 ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
+                                 ar_i32 fx, ar_i32 fy) {
+    /* Subtle dark scanline tint across viewport so green wireframe pops cleanly over 3D world */
+    for (ar_i32 y = fy; y < fy + 416; y += 2) {
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, y, 640, 1, 0x010Fu);
+    }
+
+    ar_i32 cell_px = 22;
+    ar_i32 ox = fx + 320 - (ar_i32)(AR_MAP_W * 11u);
+    ar_i32 oy = fy + 208 - (ar_i32)(AR_MAP_H * 11u);
+
+    for (ar_u32 my = 0u; my < AR_MAP_H; my++) {
+        for (ar_u32 mx = 0u; mx < AR_MAP_W; mx++) {
+            if ((ds->explored[my] & (1u << mx)) == 0u) continue;
+            ar_u8 c = k_ar_doom_map[my][mx];
+            ar_i32 cx = ox + (ar_i32)(mx * (ar_u32)cell_px);
+            ar_i32 cy = oy + (ar_i32)(my * (ar_u32)cell_px);
+            if (c != AR_WALL_OPEN) {
+                ar_u16 wcol = (c == AR_WALL_DOOR) ? 0xFE2Fu :
+                              (c == AR_WALL_EXIT) ? 0xF42Fu :
+                              (c == AR_WALL_COMPUTER) ? 0x3DFFu : 0x2E4Fu;
+                /* Crisp green wireframe outline */
+                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy, cell_px, 2, wcol);
+                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy + cell_px - 2, cell_px, 2, wcol);
+                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy, 2, cell_px, wcol);
+                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx + cell_px - 2, cy, 2, cell_px, wcol);
+            }
+        }
+    }
+
+    /* Pickups (cyan) & living enemies (red) inside explored cells */
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS; i++) {
+        if (!ds->pickups[i].active) continue;
+        ar_u32 pmx = (ar_u32)(ds->pickups[i].x_q12 >> 12);
+        ar_u32 pmy = (ar_u32)(ds->pickups[i].y_q12 >> 12);
+        if (pmy < AR_MAP_H && (ds->explored[pmy] & (1u << pmx)) != 0u) {
+            ar_i32 px = ox + ((ds->pickups[i].x_q12 * cell_px) >> 12);
+            ar_i32 py = oy + ((ds->pickups[i].y_q12 * cell_px) >> 12);
+            ar_fill_rect(dst, bw, bh, rowpx, fmt, px - 2, py - 2, 5, 5, 0x3EFFu);
+        }
+    }
+    for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
+        if (!ds->enemies[i].alive) continue;
+        ar_u32 emx = (ar_u32)(ds->enemies[i].x_q12 >> 12);
+        ar_u32 emy = (ar_u32)(ds->enemies[i].y_q12 >> 12);
+        if (emy < AR_MAP_H && (ds->explored[emy] & (1u << emx)) != 0u) {
+            ar_i32 ex = ox + ((ds->enemies[i].x_q12 * cell_px) >> 12);
+            ar_i32 ey = oy + ((ds->enemies[i].y_q12 * cell_px) >> 12);
+            ar_fill_rect(dst, bw, bh, rowpx, fmt, ex - 3, ey - 3, 6, 6, 0xF32Fu);
+        }
+    }
+
+    /* Player bright white directional arrow */
+    ar_i32 px = ox + ((ds->px_q12 * cell_px) >> 12);
+    ar_i32 py = oy + ((ds->py_q12 * cell_px) >> 12);
+    ar_i32 dx = ar_cos1024_q12(ds->ang10);
+    ar_i32 dy = ar_sin1024_q12(ds->ang10);
+    ar_fill_rect(dst, bw, bh, rowpx, fmt, px - 3, py - 3, 7, 7, 0xFFFFu);
+    for (ar_i32 s = 2; s <= 12; s += 2) {
+        ar_fill_rect(dst, bw, bh, rowpx, fmt,
+                     px + ((dx * s) >> 12) - 1, py + ((dy * s) >> 12) - 1, 3, 3, 0xAFFFu);
+    }
+    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 14, fy + 10, "E1M1 HANGAR * AUTOMAP (DISP TOGGLE)", 0x4F6Fu, 2u);
+}
+
+/* Z-Buffered Billboard Entry for Back-to-Front Sorting */
+typedef struct ar_billboard {
+    ar_i32 ty_q12;
+    ar_i32 scr_x;
+    ar_u8  cat;   /* 0=enemy, 1=pickup, 2=fireball */
+    ar_u8  sidx;  /* sprite index 0..10 */
+    ar_u8  pidx;  /* palette 0/1 */
+    ar_u8  flags; /* bit0=hurt_flash, bit1=corpse, bit2=fullbright */
+} ar_billboard_t;
+
+/* Render Full 640x480 Authentic 1993 DOOM E1M1 Frame (centered inside bw x bh) */
+AR_NOINLINE
+static void ar_doom_render(ar_doom_state_t *ds, void *dst,
+                           ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
     ar_i32 fx = (bw >= 640u) ? (ar_i32)((bw - 640u) >> 1u) : 0;
     ar_i32 fy = (bh >= 480u) ? (ar_i32)((bh - 480u) >> 1u) : 0;
-    ar_i32 vp_x = fx;
-    ar_i32 vp_y = fy + 40;
+    ar_i32 vp_bot = fy + (ar_i32)(AR_DOOM_H * 2u); /* fy + 416 */
 
     if (bw > 640u || bh > 480u) {
         ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x000Fu);
     }
-
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, fy, 640, 40, 0x112Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, fy + 38, 640, 2, 0xE32Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, fy + 440, 640, 40, 0x112Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, fy + 440, 640, 2, 0xE32Fu);
 
     ar_i32 dir_x   = ar_cos1024_q12(ds->ang10);
     ar_i32 dir_y   = ar_sin1024_q12(ds->ang10);
     ar_i32 plane_x = (-dir_y * 2) / 3;
     ar_i32 plane_y = ( dir_x * 2) / 3;
 
-    /* 1. Cast 320 rays & draw doubled 2x2 textured columns + ceiling/floor gradients */
+    /* ---------------------------------------------------------------------
+     * PASS 1: 320-Column Textured Wall & Parting Blast-Door Raycaster
+     *         Maintains 160-column zbuf[] (min depth per 2-col pair -> 0 bleed!)
+     * --------------------------------------------------------------------- */
     for (ar_u32 cx = 0u; cx < AR_DOOM_W; cx++) {
         ar_i32 cam_x = (((ar_i32)cx * 2 - 319) * AR_Q12) / (ar_i32)AR_DOOM_W;
         ar_i32 rdx   = dir_x + (ar_i32)(((ar_i64)plane_x * (ar_i64)cam_x) >> 12);
         ar_i32 rdy   = dir_y + (ar_i32)(((ar_i64)plane_y * (ar_i64)cam_x) >> 12);
 
         ar_ray_hit_t rh;
-        ar_doom_cast_ray(ds->px_q12, ds->py_q12, rdx, rdy, &rh);
-        ds->zbuf[cx] = rh.perp_q12;
+        ar_doom_cast_ray_ex(ds, ds->px_q12, ds->py_q12, rdx, rdy, 1u, &rh);
 
-        ar_i32 line_h = (ar_i32)((200ULL * (ar_u64)AR_Q12) / (ar_u64)rh.perp_q12);
+        ar_u32 zc = cx >> 1u;
+        if ((cx & 1u) == 0u || rh.perp_q12 < ds->zbuf[zc]) {
+            ds->zbuf[zc] = rh.perp_q12;
+        }
+
+        ar_i32 line_h = (ar_i32)(((ar_u64)AR_DOOM_H * (ar_u64)AR_Q12) / (ar_u64)rh.perp_q12);
         if (line_h < 1) line_h = 1;
-        ar_i32 draw_start = 100 - (line_h >> 1);
-        ar_i32 draw_end   = 100 + (line_h >> 1);
+        ar_i32 draw_start = (ar_i32)(AR_DOOM_H >> 1u) - (line_h >> 1);
+        ar_i32 draw_end   = (ar_i32)(AR_DOOM_H >> 1u) + (line_h >> 1);
         ar_i32 clip_start = (draw_start < 0) ? 0 : draw_start;
         ar_i32 clip_end   = (draw_end >= (ar_i32)AR_DOOM_H) ? ((ar_i32)AR_DOOM_H - 1) : draw_end;
 
-        ar_u32 dist_tile = rh.perp_q12 >> 12u;
-        ar_i32 sx = vp_x + (ar_i32)(cx * 2u);
+        ds->col_top[cx] = (ar_u8)clip_start;
+        ds->col_bot[cx] = (ar_u8)clip_end;
+
+        ar_u32 shade = ar_doom_dist_shade(rh.perp_q12, rh.side, ds->flash_ticks);
+        ar_i32 sx = fx + (ar_i32)(cx * 2u);
         if (sx < 0 || (ar_u32)(sx + 1) >= bw) continue;
 
-        /* Ceiling gradient */
-        for (ar_i32 ry = 0; ry < clip_start; ry++) {
-            ar_u32 cval = (ar_u32)(100 - ry) >> 4u;
-            if (cval > 4u) cval = 4u;
-            ar_u16 cpx = ar_pack_rgba4444(cval >> 1u, cval >> 1u, cval + 1u, 15u);
-            ar_i32 sy = vp_y + ry * 2;
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy,     cpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy,     cpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy + 1, cpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy + 1, cpx);
-        }
-
-        /* Textured wall slice */
         ar_u32 step_v_q12 = (16u * (ar_u32)AR_Q12) / (ar_u32)line_h;
         ar_u32 tex_v_q12  = (ar_u32)(clip_start - draw_start) * step_v_q12;
         for (ar_i32 ry = clip_start; ry <= clip_end; ry++) {
             ar_u8 tv = (ar_u8)((tex_v_q12 >> 12u) & 15u);
             tex_v_q12 += step_v_q12;
-            ar_u16 wpx = ar_doom_wall_texel(rh.wall_type, rh.tex_u, tv, rh.side, dist_tile);
-            ar_i32 sy = vp_y + ry * 2;
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy,     wpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy,     wpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy + 1, wpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy + 1, wpx);
-        }
-
-        /* Floor gradient */
-        for (ar_i32 ry = clip_end + 1; ry < (ar_i32)AR_DOOM_H; ry++) {
-            ar_u32 fval = (ar_u32)(ry - 100) >> 4u;
-            if (fval > 6u) fval = 6u;
-            ar_u16 fpx = ar_pack_rgba4444(fval + 1u, (fval * 3u) >> 2u, fval >> 1u, 15u);
-            ar_i32 sy = vp_y + ry * 2;
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy,     fpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy,     fpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx,     sy + 1, fpx);
-            ar_put_px(dst, bw, bh, rowpx, fmt, sx + 1, sy + 1, fpx);
+            ar_u16 wpx = ar_doom_wall_texel_ex(rh.wall_type, rh.tex_u, tv, shade,
+                                               rh.door_open, ds->exit_activated, ds->tick);
+            ar_put2x2(dst, bw, bh, rowpx, fmt, sx, fy + ry * 2, wpx);
         }
     }
 
-    /* 2. Glowing Target Beacon Sprites (Z-buffered against zbuf[320]) */
+    /* ---------------------------------------------------------------------
+     * PASS 2: Perspective Sector Floor, Recessed-Light Tech Ceiling & Phobos Skybox!
+     *         (1 integer division per scanline; skips occluded wall spans!)
+     * --------------------------------------------------------------------- */
+    ar_i32 rdx0 = dir_x - plane_x;
+    ar_i32 rdy0 = dir_y - plane_y;
+    ar_i32 rdx1 = dir_x + plane_x;
+    ar_i32 rdy1 = dir_y + plane_y;
+    ar_i32 half_h = (ar_i32)(AR_DOOM_H >> 1u); /* 104 */
+    ar_u32 sky_base = ds->ang10 >> 2u;
+
+    for (ar_i32 ry = 0; ry < (ar_i32)AR_DOOM_H; ry++) {
+        ar_i32 is_floor = (ry >= half_h) ? 1 : 0;
+        ar_i32 p = is_floor ? (ry - half_h + 1) : (half_h - ry);
+        ar_u32 row_dist_q12 = ((ar_u32)half_h * (ar_u32)AR_Q12) / (ar_u32)p;
+        ar_u32 row_shade    = ar_doom_dist_shade(row_dist_q12, 0u, ds->flash_ticks);
+
+        ar_i64 step_x_q16 = (((ar_i64)row_dist_q12 * (ar_i64)(rdx1 - rdx0)) >> 8) / (ar_i64)AR_DOOM_W;
+        ar_i64 step_y_q16 = (((ar_i64)row_dist_q12 * (ar_i64)(rdy1 - rdy0)) >> 8) / (ar_i64)AR_DOOM_W;
+        ar_i64 cur_x_q16  = ((ar_i64)ds->px_q12 << 4) + (((ar_i64)row_dist_q12 * (ar_i64)rdx0) >> 8);
+        ar_i64 cur_y_q16  = ((ar_i64)ds->py_q12 << 4) + (((ar_i64)row_dist_q12 * (ar_i64)rdy0) >> 8);
+        ar_i32 sy = fy + ry * 2;
+
+        for (ar_u32 cx = 0u; cx < AR_DOOM_W; cx++) {
+            ar_i32 draw_here = is_floor ? (ry > (ar_i32)ds->col_bot[cx])
+                                        : (ry < (ar_i32)ds->col_top[cx]);
+            if (draw_here) {
+                ar_i32 mx = (ar_i32)(cur_x_q16 >> 16);
+                ar_i32 my = (ar_i32)(cur_y_q16 >> 16);
+                ar_u8 sec = ar_doom_sector_at(mx, my);
+                ar_u32 tu = (ar_u32)(cur_x_q16 >> 12) & 15u;
+                ar_u32 tv = (ar_u32)(cur_y_q16 >> 12) & 15u;
+                ar_u16 px;
+                if (is_floor) {
+                    px = ar_doom_floor_px(sec, tu, tv, row_shade, ds->tick);
+                } else if (sec == AR_SEC_COURTYARD) {
+                    ar_u32 sky_u = (sky_base + ((cx * 96u) >> 8u)) & 255u;
+                    px = ar_doom_sky_px(sky_u, ry);
+                } else {
+                    px = ar_doom_ceil_px(tu, tv, row_shade);
+                }
+                ar_put2x2(dst, bw, bh, rowpx, fmt, fx + (ar_i32)(cx * 2u), sy, px);
+            }
+            cur_x_q16 += step_x_q16;
+            cur_y_q16 += step_y_q16;
+        }
+    }
+
+    /* ---------------------------------------------------------------------
+     * PASS 3: Z-Buffered Sorted Billboards (Imps, Zombiemen, Fireballs, Pickups)
+     * --------------------------------------------------------------------- */
     ar_i64 det_q24 = (ar_i64)plane_x * (ar_i64)dir_y - (ar_i64)dir_x * (ar_i64)plane_y;
     if (det_q24 != 0) {
-        ar_u32 pulse = (ds->tick >> 2u) & 3u;
-        for (ar_u32 i = 0u; i < AR_DOOM_MAX_BEACONS; i++) {
-            if (!ds->beacons[i].alive) continue;
-            ar_i64 sx_q12 = (ar_i64)(ds->beacons[i].x_q12 - ds->px_q12);
-            ar_i64 sy_q12 = (ar_i64)(ds->beacons[i].y_q12 - ds->py_q12);
-            ar_i64 tx_num = ((ar_i64)dir_y * sx_q12 - (ar_i64)dir_x * sy_q12) << 12;
-            ar_i64 ty_num = ((ar_i64)(-plane_y) * sx_q12 + (ar_i64)plane_x * sy_q12) << 12;
-            ar_i32 tx = (ar_i32)(tx_num / det_q24);
-            ar_i32 ty = (ar_i32)(ty_num / det_q24);
-            if (ty <= 384) continue;
+        ar_billboard_t bbs[24];
+        ar_u32 nbb = 0u;
 
-            ar_i32 scr_x = 160 + (ar_i32)(((ar_i64)tx * 160) / (ar_i64)ty);
-            ar_i32 spr_h = (ar_i32)((140ULL * (ar_u64)AR_Q12) / (ar_u64)ty);
-            if (spr_h < 4) spr_h = 4;
-            if (spr_h > 140) spr_h = 140;
+        /* 3a. Enemies & Corpses */
+        for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES && nbb < 24u; i++) {
+            const ar_doom_enemy_t *en = &ds->enemies[i];
+            ar_i64 sx_q = (ar_i64)(en->x_q12 - ds->px_q12);
+            ar_i64 sy_q = (ar_i64)(en->y_q12 - ds->py_q12);
+            ar_i32 tx = (ar_i32)((((ar_i64)dir_y * sx_q - (ar_i64)dir_x * sy_q) << 12) / det_q24);
+            ar_i32 ty = (ar_i32)((((ar_i64)(-plane_y) * sx_q + (ar_i64)plane_x * sy_q) << 12) / det_q24);
+            if (ty <= 420) continue;
+            ar_u8 base = (en->kind == AR_ENEMY_IMP) ? 0u : 4u;
+            ar_u8 frm  = (!en->alive) ? 3u : ((en->atk_ticks > 0u) ? 2u : (en->anim_frame & 1u));
+            bbs[nbb].ty_q12 = ty;
+            bbs[nbb].scr_x  = 160 + (ar_i32)(((ar_i64)tx * 160) / (ar_i64)ty);
+            bbs[nbb].cat    = 0u;
+            bbs[nbb].sidx   = (ar_u8)(base + frm);
+            bbs[nbb].pidx   = 0u;
+            bbs[nbb].flags  = (ar_u8)((en->hurt_ticks > 0u ? 1u : 0u) | (!en->alive ? 2u : 0u));
+            nbb++;
+        }
+
+        /* 3b. Collectible Pickups (Medkits, Shotgun Shells, Green Armor) */
+        for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS && nbb < 24u; i++) {
+            const ar_doom_pickup_t *pk = &ds->pickups[i];
+            if (!pk->active) continue;
+            ar_i64 sx_q = (ar_i64)(pk->x_q12 - ds->px_q12);
+            ar_i64 sy_q = (ar_i64)(pk->y_q12 - ds->py_q12);
+            ar_i32 tx = (ar_i32)((((ar_i64)dir_y * sx_q - (ar_i64)dir_x * sy_q) << 12) / det_q24);
+            ar_i32 ty = (ar_i32)((((ar_i64)(-plane_y) * sx_q + (ar_i64)plane_x * sy_q) << 12) / det_q24);
+            if (ty <= 420) continue;
+            bbs[nbb].ty_q12 = ty;
+            bbs[nbb].scr_x  = 160 + (ar_i32)(((ar_i64)tx * 160) / (ar_i64)ty);
+            bbs[nbb].cat    = 1u;
+            bbs[nbb].sidx   = (ar_u8)(8u + pk->kind);
+            bbs[nbb].pidx   = 1u;
+            bbs[nbb].flags  = 0u;
+            nbb++;
+        }
+
+        /* 3c. Glowing Imp Plasma Fireballs & Zombie Bolts */
+        for (ar_u32 i = 0u; i < AR_DOOM_MAX_PROJS && nbb < 24u; i++) {
+            const ar_doom_proj_t *pr = &ds->projs[i];
+            if (!pr->active) continue;
+            ar_i64 sx_q = (ar_i64)(pr->x_q12 - ds->px_q12);
+            ar_i64 sy_q = (ar_i64)(pr->y_q12 - ds->py_q12);
+            ar_i32 tx = (ar_i32)((((ar_i64)dir_y * sx_q - (ar_i64)dir_x * sy_q) << 12) / det_q24);
+            ar_i32 ty = (ar_i32)((((ar_i64)(-plane_y) * sx_q + (ar_i64)plane_x * sy_q) << 12) / det_q24);
+            if (ty <= 360) continue;
+            bbs[nbb].ty_q12 = ty;
+            bbs[nbb].scr_x  = 160 + (ar_i32)(((ar_i64)tx * 160) / (ar_i64)ty);
+            bbs[nbb].cat    = 2u;
+            bbs[nbb].sidx   = pr->kind;
+            bbs[nbb].pidx   = 0u;
+            bbs[nbb].flags  = 4u; /* Fullbright glowing plasma! */
+            nbb++;
+        }
+
+        /* Insertion sort back-to-front (largest ty_q12 drawn first) */
+        for (ar_u32 i = 1u; i < nbb; i++) {
+            ar_billboard_t key = bbs[i];
+            ar_i32 j = (ar_i32)i - 1;
+            while (j >= 0 && bbs[j].ty_q12 < key.ty_q12) {
+                bbs[j + 1] = bbs[j];
+                j--;
+            }
+            bbs[j + 1] = key;
+        }
+
+        /* Draw sorted billboards strictly clipped against zbuf[160] */
+        for (ar_u32 i = 0u; i < nbb; i++) {
+            const ar_billboard_t *bb = &bbs[i];
+            ar_i32 wall_h = (ar_i32)(((ar_u64)AR_DOOM_H * (ar_u64)AR_Q12) / (ar_u64)bb->ty_q12);
+            if (wall_h < 4) wall_h = 4;
+            ar_i32 spr_h = (bb->cat == 0u) ? ((wall_h * 15) >> 4) :
+                           (bb->cat == 1u) ? ((wall_h * 9)  >> 4) :
+                                             ((wall_h * 6)  >> 4);
+            if (spr_h < 4)   spr_h = 4;
+            if (spr_h > 200) spr_h = 200;
             ar_i32 spr_w = spr_h;
-            ar_i32 x0 = scr_x - (spr_w >> 1);
-            ar_i32 x1 = scr_x + (spr_w >> 1);
-            ar_i32 y0 = 100 - (spr_h >> 1);
-            ar_i32 y1 = 100 + (spr_h >> 1);
 
-            ar_u16 core_col = (ds->beacons[i].kind == 0u) ? 0x2FFFu :
-                              (ds->beacons[i].kind == 1u) ? 0xFC2Fu : 0xF3DFu;
-            ar_u16 rim_col  = (pulse < 2u) ? 0xFFFFu : core_col;
-            ar_i32 half = spr_w >> 1;
-            if (half < 1) half = 1;
+            ar_i32 x0 = bb->scr_x - (spr_w >> 1);
+            ar_i32 x1 = x0 + spr_w;
+            ar_i32 y1 = (bb->cat == 2u) ? (half_h + (spr_h >> 1)) : (half_h + (wall_h >> 1));
+            ar_i32 y0 = y1 - spr_h;
+            ar_u32 shade = (bb->flags & 4u) ? 16u : ar_doom_dist_shade((ar_u32)bb->ty_q12, 0u, ds->flash_ticks);
 
-            for (ar_i32 cx = x0; cx <= x1; cx++) {
+            if (bb->cat == 2u) {
+                /* Glowing crackling Imp Plasma Fireball orb with jagged flame edge */
+                ar_i32 r_rad = spr_w >> 1;
+                if (r_rad < 2) r_rad = 2;
+                ar_i32 r2_max = r_rad * r_rad;
+                ar_i32 cy_mid = (y0 + y1) >> 1;
+                for (ar_i32 cx = x0; cx < x1; cx++) {
+                    if (cx < 0 || cx >= (ar_i32)AR_DOOM_W) continue;
+                    if ((ar_u32)bb->ty_q12 >= ds->zbuf[(ar_u32)cx >> 1u]) continue;
+                    ar_i32 dx = cx - bb->scr_x;
+                    for (ar_i32 ry = y0; ry < y1; ry++) {
+                        if (ry < 0 || ry >= (ar_i32)AR_DOOM_H) continue;
+                        ar_i32 dy = ry - cy_mid;
+                        ar_i32 d2 = dx * dx + dy * dy;
+                        /* Organic flickering flame silhouette around outer rim */
+                        ar_i32 flicker = (((ar_u32)(dx * 5 + dy * 7 + (ar_i32)ds->tick * 3)) & 3u) ? 0 : (r2_max >> 3);
+                        if (d2 > r2_max - flicker) continue;
+                        ar_u16 fcol = (d2 * 6 < r2_max) ? 0xFFDFu :
+                                      (d2 * 3 < r2_max) ? 0xFD3Fu :
+                                      (d2 * 3 < r2_max * 2) ? 0xF61Fu : 0xB11Fu;
+                        if (bb->sidx != 0u && d2 * 2 >= r2_max) fcol = 0xFD4Fu;
+                        ar_put2x2(dst, bw, bh, rowpx, fmt, fx + cx * 2, fy + ry * 2, fcol);
+                    }
+                }
+                continue;
+            }
+
+            /* 16x16 Palette-Indexed Enemy / Pickup Sprite (strict < x1, < y1 -> 0 row wrap!) */
+            for (ar_i32 cx = x0; cx < x1; cx++) {
                 if (cx < 0 || cx >= (ar_i32)AR_DOOM_W) continue;
-                if ((ar_u32)ty >= ds->zbuf[cx]) continue;
-                ar_i32 dx = ar_abs_i32(cx - scr_x);
-                for (ar_i32 ry = y0; ry <= y1; ry++) {
+                if ((ar_u32)bb->ty_q12 >= ds->zbuf[(ar_u32)cx >> 1u]) continue;
+                ar_u32 su = (ar_u32)(((cx - x0) * 16) / spr_w);
+                if (su > 15u) su = 15u;
+                for (ar_i32 ry = y0; ry < y1; ry++) {
                     if (ry < 0 || ry >= (ar_i32)AR_DOOM_H) continue;
-                    ar_i32 dy = ar_abs_i32(ry - 100);
-                    ar_i32 manh = dx + dy;
-                    if (manh > half) continue;
-                    ar_u16 px = (manh <= (half >> 1)) ? 0xFFFFu :
-                                (manh >= half - 2)    ? rim_col  : core_col;
-                    ar_fill_rect(dst, bw, bh, rowpx, fmt,
-                                 vp_x + cx * 2, vp_y + ry * 2, 2, 2, px);
+                    ar_u32 sv = (ar_u32)(((ry - y0) * 16) / spr_h);
+                    if (sv > 15u) sv = 15u;
+                    ar_u8 packed = k_ar_spr_tex[bb->sidx][(sv << 3u) + (su >> 1u)];
+                    ar_u32 pidx  = ((su & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
+                    if (pidx == 0u) continue;
+                    ar_u16 px;
+                    if (bb->flags & 1u) {
+                        /* Red-white damage hit flash! */
+                        px = (pidx >= 12u) ? 0xFFFFu : 0xF54Fu;
+                    } else {
+                        ar_u32 s = (bb->pidx == 0u && (pidx == 6u || pidx >= 14u)) ? 16u : shade;
+                        px = ar_shade_px16(k_ar_spr_pal[bb->pidx][pidx], s);
+                    }
+                    ar_put2x2(dst, bw, bh, rowpx, fmt, fx + cx * 2, fy + ry * 2, px);
                 }
             }
         }
     }
 
-    /* 3. Center Reticle + Retro Scanner Emitter Viewmodel + Pulse Flash */
-    ar_i32 rcx = vp_x + 320;
-    ar_i32 rcy = vp_y + 200;
-    ar_u16 ret_col = (ds->hit_confirm_ticks > 0u) ? 0x2FFFu : 0xF53Fu;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 12, rcy - 1, 8, 2, ret_col);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx + 4,  rcy - 1, 8, 2, ret_col);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy - 12, 2, 8, ret_col);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy + 4,  2, 8, ret_col);
-
-    ar_i32 bob_y = (ar_i32)((ar_sin256_q12(ds->bob_phase * 8u) * 6) >> 12);
-    ar_i32 gx = vp_x + 286;
-    ar_i32 gy = vp_y + 344 + bob_y;
-    if (ds->flash_ticks > 0u) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, gx + 14, gy - 26, 40, 24, 0xFE4Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, gx + 22, gy - 34, 24, 28, 0xFFFFu);
+    /* ---------------------------------------------------------------------
+     * PASS 4: Subtle Crosshair, First-Person Animated Shotgun, Pain/Bonus Flash,
+     *         Toggleable Automap, Classic Top-Left Message & Metallic STBAR HUD!
+     * --------------------------------------------------------------------- */
+    if (!ds->automap_on) {
+        ar_i32 rcx = fx + 320;
+        ar_i32 rcy = fy + 208;
+        ar_u16 rcol = (ds->hit_confirm_ticks > 0u) ? 0xF32Fu : 0xDC9Fu;
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 8, rcy - 1, 5, 2, rcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx + 3, rcy - 1, 5, 2, rcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy - 8, 2, 5, rcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy + 3, 2, 5, rcol);
     }
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx,      gy + 12, 68, 44, 0x445Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx + 8,  gy,      18, 26, 0x778Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx + 42, gy,      18, 26, 0x778Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx + 26, gy + 16, 16, 10, 0x2EFFu);
 
-    /* 4. Top-Right Minimap (64x64 px inside viewport, 4x4 px/cell) */
-    ar_i32 mm_x = vp_x + 640 - 76;
-    ar_i32 mm_y = vp_y + 10;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, mm_x - 2, mm_y - 2, 68, 68, 0x223Fu);
-    for (ar_u32 my = 0u; my < AR_MAP_H; my++) {
-        for (ar_u32 mx = 0u; mx < AR_MAP_W; mx++) {
-            ar_u8 c = k_ar_doom_map[my][mx];
-            ar_u16 mcol = (c == 0u) ? 0x000Fu :
-                          (c == 1u) ? 0x667Fu :
-                          (c == 2u) ? 0xA43Fu :
-                          (c == 3u) ? 0x48AFu : 0x2C6Fu;
-            ar_fill_rect(dst, bw, bh, rowpx, fmt,
-                         mm_x + (ar_i32)(mx * 4u), mm_y + (ar_i32)(my * 4u), 4, 4, mcol);
-        }
+    ar_doom_draw_weapon(ds, dst, bw, bh, rowpx, fmt, fx, vp_bot);
+
+    if (ds->automap_on) {
+        ar_doom_draw_automap(ds, dst, bw, bh, rowpx, fmt, fx, fy);
     }
-    for (ar_u32 i = 0u; i < AR_DOOM_MAX_BEACONS; i++) {
-        if (!ds->beacons[i].alive) continue;
-        ar_i32 bx = mm_x + ((ds->beacons[i].x_q12 * 4) >> 12);
-        ar_i32 by = mm_y + ((ds->beacons[i].y_q12 * 4) >> 12);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, bx - 1, by - 1, 3, 3, 0xFC2Fu);
+
+    /* Red Damage Vignette / Golden Pickup Edge Flash (Classic DOOM PLAYPAL feedback!) */
+    if (ds->pain_ticks > 0u) {
+        ar_u16 pcol = (ds->pain_ticks > 5u) ? 0xE21Fu : 0x911Fu;
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       640, 8, pcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       vp_bot-8, 640, 8, pcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       8, 416, pcol);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 632, fy,       8, 416, pcol);
+    } else if (ds->bonus_ticks > 0u) {
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       640, 5, 0xFE5Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       5, 416, 0xFE5Fu);
+        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 635, fy,       5, 416, 0xFE5Fu);
     }
-    ar_i32 pmx = mm_x + ((ds->px_q12 * 4) >> 12);
-    ar_i32 pmy = mm_y + ((ds->py_q12 * 4) >> 12);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, pmx - 1, pmy - 1, 3, 3, 0xFFFFu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, pmx + ((dir_x * 4) >> 12), pmy + ((dir_y * 4) >> 12), 2, 2, 0xF32Fu);
 
-    /* 5. Top & Bottom HUD Text */
-    char hdr[64];
-    ar_u32 p = 0u;
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "MINI-DOOM 3D  SCORE:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), ds->score);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "  W");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), ds->wave);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "  TGT:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), ds->targets_left);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "/6  FPS:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), ds->fps_est);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 16, fy + 12, hdr, 0xFFFFu, 2u);
+    /* Classic DOOM Top-Left Status Message Banner (only when active) */
+    if (ds->msg_ticks > 0u && ds->msg_code != AR_MSG_NONE) {
+        const char *mtxt = "";
+        if      (ds->msg_code == AR_MSG_MEDKIT)     mtxt = "PICKED UP A MEDIKIT.";
+        else if (ds->msg_code == AR_MSG_SHELLS)     mtxt = "PICKED UP 4 SHOTGUN SHELLS.";
+        else if (ds->msg_code == AR_MSG_ARMOR)      mtxt = "PICKED UP THE ARMOR.";
+        else if (ds->msg_code == AR_MSG_DOOR)       mtxt = "BLAST DOOR OPENED.";
+        else if (ds->msg_code == AR_MSG_WAVE_CLEAR) mtxt = "E1M1 HANGAR CLEARED!";
+        else if (ds->msg_code == AR_MSG_SFX_MUTE)   mtxt = "SPEAKER SFX MUTED.";
+        else if (ds->msg_code == AR_MSG_SFX_ON)     mtxt = "SPEAKER SFX ENABLED.";
+        else if (ds->msg_code == AR_MSG_DEAD)       mtxt = "YOU DIED * PRESS CENTER TO RESTART";
+        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 14, fy + 10, mtxt, 0xF43Fu, 2u);
+    }
 
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 24, fy + 454,
-                 "DPAD MOVE/TURN * WHEEL TURN * CTR PULSE * MENU EXIT", 0x9BCFu, 2u);
+    /* Classic 640x64 Metallic DOOM STBAR HUD */
+    ar_doom_draw_stbar(ds, dst, bw, bh, rowpx, fmt, fx, vp_bot);
 }
 
 /* =========================================================================
@@ -1196,7 +2651,8 @@ static inline void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) 
     }
 }
 
-static inline void ar_rain_render(const ar_rain_state_t *rs, void *dst,
+AR_NOINLINE
+static void ar_rain_render(const ar_rain_state_t *rs, void *dst,
                                   ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
                                   ar_u32 transparent_liveview) {
     if (!transparent_liveview) {
@@ -1365,7 +2821,8 @@ static inline void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp
     if (ate) ar_snake_place_food(sk);
 }
 
-static inline void ar_snake_render(const ar_snake_state_t *sk, void *dst,
+AR_NOINLINE
+static void ar_snake_render(const ar_snake_state_t *sk, void *dst,
                                    ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
     ar_i32 fx = (bw >= 640u) ? (ar_i32)((bw - 640u) >> 1u) : 0;
     ar_i32 fy = (bh >= 480u) ? (ar_i32)((bh - 480u) >> 1u) : 0;
@@ -1580,7 +3037,8 @@ brk_hit_done:
     }
 }
 
-static inline void ar_brk_render(const ar_breakout_state_t *bk, void *dst,
+AR_NOINLINE
+static void ar_brk_render(const ar_breakout_state_t *bk, void *dst,
                                  ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
     static const ar_u16 k_row_col[AR_BRK_ROWS] = {
         0xF34Fu, 0xFA2Fu, 0xFD3Fu, 0x2E8Fu, 0x3BFFu, 0x57FFu,

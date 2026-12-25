@@ -6,7 +6,7 @@
  * Strictly 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD, 0 SVC, 0 NVRAM, 100% ASLR-safe:
  *   1. tramp_get_item_icon (hooked from appFw+0x01B638FC `MenuDataMgr::getItemIconId`):
  *        Validates LEAF_VA+0xA8 (0x05A980C0) -> pb_block magic=='UXER' & e_icon_hook!=0,
- *        calls uxer_hook_get_item_icon(didx=w1). Non-zero return -> crisp 70x60 Cinema Lab
+ *        calls uxer_hook_get_item_icon(mid=w1). Non-zero return -> crisp 70x60 Cinema Lab
  *        icon ID returned directly! Zero return -> executes stock prologue & jumps to 0x01B63900.
  *   2. tramp_iso_event (hooked from appFw+0x01E79E88 `bl #0x01791c38`):
  *        4-insn fast-path check for EVENT_FUNC_ISO_SENSITIVITY_ON (0x0216003E); non-ISO
@@ -29,7 +29,7 @@ cave_start:
 cave_code_start:
 
 /* =========================================================================
- * Trampoline 1: MenuDataMgr::getItemIconId(this=x0, didx=w1) @ 0x01B638FC
+ * Trampoline 1: MenuDataMgr::getItemIconId(this=x0, mid=w1) @ 0x01B638FC
  * ========================================================================= */
 tramp_get_item_icon:
     cbz     w1, .Licon_stock
@@ -68,7 +68,7 @@ tramp_get_item_icon:
     cmp     x12, x9
     b.ne    .Licon_restore
 
-    /* Load hdr.e_icon_hook (+0x30) and invoke uxer_hook_get_item_icon(w0 = didx) */
+    /* Load hdr.e_icon_hook (+0x30) and invoke uxer_hook_get_item_icon(w0 = mid) */
     ldr     w12, [x11, #0x30]
     cbz     w12, .Licon_restore
     add     x12, x11, w12, uxtw

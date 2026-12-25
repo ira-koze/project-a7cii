@@ -97,7 +97,7 @@ ROW_LABELS   = [
 # Exclusive AP RX Cave & Hook Sites in appFw.so (.rela.dyn tail gap)
 CAVE_VA             = 0x01655C00
 CAVE_MAX            = 512  # 0x01655C00..0x01655DFF (strictly above proxy_autogate @ 0x01655A00..0x01655B80)
-HOOK_GET_ICON       = 0x01B638FC  # MenuDataMgr::getItemIconId(this=x0, didx=w1)
+HOOK_GET_ICON       = 0x01B638FC  # MenuDataMgr::getItemIconId(this=x0, mid=w1)
 HOOK_GET_ICON_STOCK = 0xA9BD7BFD  # stp x29, x30, [sp, #-0x30]!
 HOOK_ISO_EV         = 0x01E79E88  # EventDispatcher bl #0x01791c38 (12 B after focus_rack @ 0x01E79E7C)
 HOOK_ISO_EV_STOCK   = 0x97E45F6C  # bl #0x01791c38
@@ -167,51 +167,52 @@ LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
 LIBOBJ_IMPL              = 0x002EC9B8
 
-# All 43 Curated Ver. 2.01 70x60 UXC Icons (Container 0x008 + 16 G01 + 18 G02 + 8 Wave 33 G03; matches menu_icons_ux_core.h!)
+# All 43 Curated Ver. 2.01 70x60 UXC Icons: (didx, exact Ver. 2.01 MID from 0x03DF5D38, icon_id, name)
+# Matches k_uxer_cinema_icons in menu_icons_ux_core.h 1-to-1 (verified at build time!)
 CURATED_ICONS = [
-    (0x008, 0x0200275A, "Cinema Lab Container"),
-    (0x09A, 0x02003C34, "Open Gate"),
-    (0x441, 0x02003B52, "FF 4K 60p"),
-    (0x1A8, 0x02002737, "Shutter Mode"),
-    (0x421, 0x02000DE8, "De-Squeeze Display"),
-    (0x422, 0x02000F8D, "Cinema Scopes"),
-    (0x42C, 0x02004879, "Cinema Frame Guides"),
-    (0x42E, 0x02002F73, "Frame Guide Matte"),
-    (0x166, 0x020023A6, "Composition Grid"),
-    (0x263, 0x02003C3D, "Monitor LUT"),
-    (0x25E, 0x02002396, "Focus Rack A-B"),
-    (0x281, 0x02002CEE, "Cinema HUD"),
-    (0x02B, 0x0200485B, "EVF Debounce"),
-    (0x43F, 0x02000DDE, "Spot AF Size"),
-    (0x170, 0x02004AA3, "Session Snapshot"),
-    (0x174, 0x02002F74, "Cinema HW Control"),
-    (0x3B5, 0x02001C78, "Cine FIZ Cue"),
-    (0x42F, 0x02002F6E, "Film Recipes"),
-    (0x18C, 0x02002290, "Film Roll"),
-    (0x0D4, 0x0200483F, "Pano Crop (XPAN)"),
-    (0x144, 0x02000DB0, "Stills FX"),
-    (0x110, 0x02002F76, "Live Film FX"),
-    (0x454, 0x02000DE6, "Cinema Textures"),
-    (0x130, 0x020020A3, "Pixel Shift"),
-    (0x29A, 0x02000DAF, "Pre-Capture"),
-    (0x0A7, 0x0200486B, "Digital Slate"),
-    (0x138, 0x02000DEC, "LCD D65 Cal"),
-    (0x057, 0x02004838, "Astro & Macro Lab"),
-    (0x44B, 0x02002F7D, "Motion Lab"),
-    (0x011, 0x02004594, "BT Wireless Mic"),
-    (0x43E, 0x02004B01, "RAW NR Stack"),
-    (0x2A5, 0x02001D05, "Ghost & Spot IRE"),
-    (0x3B4, 0x02000F65, "Pro Audio Lab"),
-    (0x3B7, 0x0200241F, "Cinema Vitals"),
-    (0x16F, 0x020048EB, "Shutter Sound"),
-    (0x2A3, 0x02002F80, "Bad-Pixel DDX"),
-    (0x171, 0x02002607, "Menu Icons & UX"),
-    (0x0A8, 0x02002732, "Auto Subject Recog"),
-    (0x268, 0x02001D02, "Focus-Hold Pro"),
-    (0x3B8, 0x0200162B, "Lens Unfilter / Burst"),
-    (0x175, 0x02002546, "Ultra HDR Gain Map"),
-    (0x2A6, 0x02000DE7, "IBIS Stability Assist"),
-    (0x172, 0x0200483A, "Camera Arcade"),
+    (0x008, 0x008, 0x0200275A, "Cinema Lab Container"),
+    (0x09A, 0x09A, 0x02003C34, "Open Gate"),
+    (0x441, 0x434, 0x02003B52, "FF 4K 60p"),
+    (0x1A8, 0x19F, 0x02002737, "Shutter Mode"),
+    (0x421, 0x414, 0x02000DE8, "De-Squeeze Display"),
+    (0x422, 0x415, 0x02000F8D, "Cinema Scopes"),
+    (0x42C, 0x41F, 0x02004879, "Cinema Frame Guides"),
+    (0x42E, 0x421, 0x02002F73, "Frame Guide Matte"),
+    (0x166, 0x165, 0x020023A6, "Composition Grid"),
+    (0x263, 0x25A, 0x02003C3D, "Monitor LUT"),
+    (0x25E, 0x255, 0x02002396, "Focus Rack A-B"),
+    (0x281, 0x278, 0x02002CEE, "Cinema HUD"),
+    (0x02B, 0x02B, 0x0200485B, "EVF Debounce"),
+    (0x43F, 0x432, 0x02000DDE, "Spot AF Size"),
+    (0x170, 0x16D, 0x02004AA3, "Session Snapshot"),
+    (0x174, 0x171, 0x02002F74, "Cinema HW Control"),
+    (0x3B5, 0x3A8, 0x02001C78, "Cine FIZ Cue"),
+    (0x42F, 0x422, 0x02002F6E, "Film Recipes"),
+    (0x18C, 0x183, 0x02002290, "Film Roll"),
+    (0x0D4, 0x0D3, 0x0200483F, "Pano Crop (XPAN)"),
+    (0x144, 0x143, 0x02000DB0, "Stills FX"),
+    (0x110, 0x10F, 0x02002F76, "Live Film FX"),
+    (0x454, 0x447, 0x02000DE6, "Cinema Textures"),
+    (0x130, 0x12F, 0x020020A3, "Pixel Shift"),
+    (0x29A, 0x290, 0x02000DAF, "Pre-Capture"),
+    (0x0A7, 0x0A6, 0x0200486B, "Digital Slate"),
+    (0x138, 0x137, 0x02000DEC, "LCD D65 Cal"),
+    (0x057, 0x057, 0x02004838, "Astro & Macro Lab"),
+    (0x44B, 0x43E, 0x02002F7D, "Motion Lab"),
+    (0x011, 0x011, 0x02004594, "BT Wireless Mic"),
+    (0x43E, 0x431, 0x02004B01, "RAW NR Stack"),
+    (0x2A5, 0x299, 0x02001D05, "Ghost & Spot IRE"),
+    (0x3B4, 0x3A7, 0x02000F65, "Pro Audio Lab"),
+    (0x3B7, 0x3AA, 0x0200241F, "Cinema Vitals"),
+    (0x16F, 0x16C, 0x020048EB, "Shutter Sound"),
+    (0x2A3, 0x297, 0x02002F80, "Bad-Pixel DDX"),
+    (0x171, 0x16E, 0x02002607, "Menu Icons & UX"),
+    (0x0A8, 0x0A7, 0x02002732, "Auto Subject Recog"),
+    (0x268, 0x25F, 0x02001D02, "Focus-Hold Pro"),
+    (0x3B8, 0x3AB, 0x0200162B, "Lens Unfilter / Burst"),
+    (0x175, 0x172, 0x02002546, "Ultra HDR Gain Map"),
+    (0x2A6, 0x29A, 0x02000DE7, "IBIS Stability Assist"),
+    (0x172, 0x16F, 0x0200483A, "Camera Arcade"),
 ]
 
 # Reserved sibling Wave 31/32/33 leaves (strictly disjoint!)
@@ -599,6 +600,10 @@ static int pb_make_block(void) {
         puts_("  !! mmap code_mem failed\n");
         return 0;
     }
+    /* Default-ON: activate 43-icon Cinema Lab catalog immediately upon L37 apply (Row 2)! */
+    *(volatile u32 *)((u8 *)data_p + 0x0CULL) = 2u; /* last = Row 2 (Cinema Menu Icons) */
+    *(volatile u32 *)((u8 *)data_p + 0x20ULL) = 1u; /* feature_mask = UXER_F_ICONS */
+    *(volatile u32 *)((u8 *)data_p + 0x64ULL) = 1u; /* defaults_applied = 1 */
     u8 *dst = (u8 *)code_p;
     for (u64 i = 0; i < PB_BLOCK_BYTES; i++) dst[i] = pb_block[i];
     *(u64 *)(dst + 8ULL)  = pb_lo;
@@ -987,15 +992,43 @@ def verify_uxc_icons_and_tab0_g03():
                 if 4 <= w <= 1920 and 4 <= h <= 1280 and 8 <= sz <= len(b) and doff + sz <= len(b):
                     img_ids[rid - 0x18000000] = (fn, w, h, flg, sz, doff)
     assert len(img_ids) >= 10000, f"Unexpected UXC catalog size: {len(img_ids)}"
-    seen_didx = set()
-    for didx, ic, nm in CURATED_ICONS:
+    # Build-time DIDX -> MID proof directly from Ver. 2.01 appFw.so 0x03DF5D38 (col0=didx, col1=mid)
+    # + 0-collision proof against all stock en9=1 Sony leaves + 1-to-1 sync with menu_icons_ux_core.h!
+    didx_to_mid = {}
+    for _k in range(1500):
+        _d, _m = struct.unpack_from("<ii", appfw.buf, 0x03DF5D38 + _k * 8)
+        if _d == 0 and _m == 0 and _k > 10:
+            break
+        didx_to_mid[_d] = _m
+    leaf_en9_by_didx = {}
+    for _li in range(1425):
+        _lo = 0x51C1858 + _li * 16
+        _ld = appfw.u32(_lo)
+        _lv = appfw.relative.get(_lo + 8, 0)
+        if _lv:
+            leaf_en9_by_didx[_ld] = appfw.u16(_lv + 0x3E)
+    seen_didx, seen_mid = set(), set()
+    for idx_i, (didx, mid, ic, nm) in enumerate(CURATED_ICONS):
         assert didx not in seen_didx, f"Duplicate didx 0x{didx:x}"
+        assert mid not in seen_mid, f"Duplicate mid 0x{mid:x}"
+        assert 0 < mid < 0x500, f"MID 0x{mid:x} outside cave fast-path < 0x500"
         seen_didx.add(didx)
+        seen_mid.add(mid)
+        if idx_i == 0:
+            assert didx == 0x008 and mid == 0x008 and didx not in leaf_en9_by_didx
+        else:
+            assert didx_to_mid.get(didx) == mid, f"DIDX 0x{didx:x} ({nm}) maps to MID 0x{didx_to_mid.get(didx, -1):x}, not 0x{mid:x}!"
+            assert leaf_en9_by_didx.get(didx) == 0, f"MID 0x{mid:x} (didx=0x{didx:x} {nm}) hits LIVE stock en9!=0 leaf!"
         info = img_ids.get(ic)
         assert info and info[1] == 70 and info[2] == 60 and info[3] == 0xC0000000, (
             f"Curated icon 0x{ic:08x} ({nm}) failed 70x60 flg=0xC0000000 check: {info}"
         )
-    print(f"  UXC Icon Catalog Proof PASSED: {len(CURATED_ICONS)}/43 curated icons verified 70x60 flg=0xC0000000 (out of {len(img_ids):,} UXC assets)!")
+    core_txt = _find_src("menu_icons_ux_core.h").read_text(encoding="utf-8")
+    tbl_m = re.search(r"k_uxer_cinema_icons\[UXER_N_ICON_ENTRIES\]\s*=\s*\{(.*?)\};", core_txt, re.S)
+    assert tbl_m, "Could not parse k_uxer_cinema_icons in menu_icons_ux_core.h"
+    core_pairs = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{\s*(0x[0-9a-fA-F]+)u,\s*0u,\s*(0x[0-9a-fA-F]+)u\s*\}", tbl_m.group(1))]
+    assert core_pairs == [(m, ic) for _, m, ic, _ in CURATED_ICONS], "k_uxer_cinema_icons out of sync with CURATED_ICONS!"
+    print(f"  UXC Icon Catalog + Ver. 2.01 MID Proof PASSED: {len(CURATED_ICONS)}/43 verified 70x60 flg=0xC0000000 & 0x03DF5D38 MIDs (0 stock en9=1 collisions, out of {len(img_ids):,} UXC assets)!")
 
     # 2. Verify Tab 0 G03 @ 0x051E0180 (for integrator-v33): all-zero, in PT_GNU_RELRO, 0 .rela.dyn, gid=66 unused!
     assert appfw.u32(TAB0_NGROUPS_VA) == 1, "Stock Tab 0 ngroups != 1"

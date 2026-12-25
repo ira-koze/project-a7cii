@@ -68,6 +68,16 @@ TELEMETRY_DESIGNS = [
     "menu_icons_ux_c2_v1",
     "lens_burst_unfilter_c2_v1",
     "arcade_optin_c2_v1",
+    "raw_video_c2_v1",
+    "bt_a2dp_mon_c2_v1",
+    "bt_earbud_mic_c2_v1",
+    "field_triggers_c2_v1",
+    "vintage_lens_c2_v1",
+    "wifi_gallery_c2_v1",
+    "apple_live_photo_c2_v1",
+    "face_af_burst_c2_v1",
+    "melanin_tone_c2_v1",
+    "af_pro_tune_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -822,6 +832,121 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"phase={dw.get(10, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, mmap_live={dw.get(12, 0)}, "
             f"frames={dw.get(14, 0)}, score={dw.get(16, 0)} (hi={dw.get(17, 0)}), teardown_ok={dw.get(19, 0)}"
         )
+    if design == "raw_video_c2_v1" and 9 in dw:
+        rawv_modes = {0: "Off", 1: "Silicon Probe (1f)", 2: "2.3K OG 12b 24p", 3: "2.3K 16:9 12b 24p", 4: "3.5K LJ92 24p"}
+        notes.append(
+            f"decoded raw_video: mode={dw.get(9, 0)} ({rawv_modes.get(dw.get(9, 0), '?')}), "
+            f"req={dw.get(10, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, mmap_live={dw.get(11, 0)}, "
+            f"frames={dw.get(12, 0)}, drops={dw.get(13, 0)}, clips={dw.get(14, 0)}, pcidma={dw.get(15, 0)}, "
+            f"lj92={dw.get(16, 0)}, probe_ok={dw.get(17, 0)} ({dw.get(18, 0)}x{dw.get(19, 0)})"
+        )
+    if design == "bt_a2dp_mon_c2_v1" and 9 in dw:
+        a2dp_modes = {0: "Off", 1: "Scan & Pair Earbuds", 2: "Monitor Live (48kHz)", 3: "Monitor + Low-Lat", 4: "Reconnect Last BT", 5: "Test 1kHz Tone -> BT"}
+        notes.append(
+            f"decoded bt_a2dp_mon: mode={dw.get(10, 0)} ({a2dp_modes.get(dw.get(10, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, link={dw.get(11, 0)}, bsa={dw.get(12, 0)}, "
+            f"av_open={dw.get(13, 0)}, av_started={dw.get(14, 0)}, uipc={dw.get(15, 0)}, "
+            f"slots={dw.get(16, 0)}, tones={dw.get(17, 0)}, btab_tap={dw.get(18, 0)}"
+        )
+    if design == "bt_earbud_mic_c2_v1" and 9 in dw:
+        emic_modes = {0: "Off", 1: "BCM4339 SCO Probe (5s)", 2: "Pair/Connect Earbuds", 3: "Live Mic (16kHz mSBC)", 4: "Live Mic (8kHz CVSD)", 5: "Loopback Self-Test"}
+        notes.append(
+            f"decoded bt_earbud_mic: mode={dw.get(10, 0)} ({emic_modes.get(dw.get(10, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, link={dw.get(11, 0)}, bsa={dw.get(12, 0)}, "
+            f"ag={dw.get(13, 0)}, slc={dw.get(14, 0)}, hooked={dw.get(15, 0)}, probe=0x{dw.get(16, 0):x}, "
+            f"sco_rx={dw.get(17, 0)}, pushed={dw.get(18, 0)}"
+        )
+    if design == "field_triggers_c2_v1" and 9 in dw:
+        ft_modes = {0: "Off", 1: "Trap Focus", 2: "Motion Trigger", 3: "Lightning Capture", 4: "Audio Clap Stills", 5: "Audio Clap Movie REC"}
+        notes.append(
+            f"decoded field_triggers: mode={dw.get(9, 0)} ({ft_modes.get(dw.get(9, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, armed={dw.get(12, 0)}, shots={dw.get(13, 0)}, "
+            f"rec_toggles={dw.get(14, 0)}, trap={dw.get(15, 0)}, motion={dw.get(16, 0)}, lightning={dw.get(17, 0)}, "
+            f"clap={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
+        )
+    if design == "vintage_lens_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded vintage_lens: row={dw.get(9, 0)}, slot={dw.get(11, 0)}, err={dw.get(6, 0)}, "
+            f"worker={dw.get(8, 0)}, ibis_mm={dw.get(13, 0)}, ibis_enum={dw.get(14, 0)}, "
+            f"sd_slots={dw.get(15, 0)}, fsys_drv={dw.get(17, 0)}"
+        )
+    if design == "wifi_gallery_c2_v1" and 9 in dw:
+        wg_modes = {0: "Off", 1: "Browse + Download", 2: "Browse + .cube Upload"}
+        notes.append(
+            f"decoded wifi_gallery: mode={dw.get(10, 0)} ({wg_modes.get(dw.get(10, 0), '?')}), "
+            f"err={dw.get(6, 0)}, worker={dw.get(8, 0)}, mmap_live={dw.get(11, 0)}, "
+            f"fds={dw.get(12, 0)} (peak={dw.get(13, 0)}), reqs={dw.get(14, 0)} (ok={dw.get(15, 0)}, denied={dw.get(16, 0)}), "
+            f"luts={dw.get(17, 0)}, kb={dw.get(18, 0)}, selftest={dw.get(19, 0)}"
+        )
+    if design == "apple_live_photo_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded apple_live_photo: mode={dw.get(9, 0)}, phase={dw.get(10, 0)}, err={dw.get(6, 0)}, "
+            f"worker={dw.get(8, 0)}, mmap_live={dw.get(11, 0)}, ring={dw.get(12, 0)}, saved={dw.get(14, 0)}, "
+            f"pb_yields={dw.get(15, 0)}, fds={dw.get(16, 0)} (peak={dw.get(17, 0)}), previews={dw.get(19, 0)}"
+        )
+    if design == "face_af_burst_c2_v1" and 9 in dw:
+        notes.append(
+            f"decoded face_af_burst: mode={dw.get(9, 0)}, err={dw.get(6, 0)}, worker={dw.get(8, 0)}, "
+            f"af_state={dw.get(10, 0)}, holding={dw.get(11, 0)} (engaged={dw.get(12, 0)}, released={dw.get(13, 0)}), "
+            f"burst_pct={dw.get(15, 0)}%, rem={dw.get(16, 0)}, throttled={dw.get(17, 0)} (evts={dw.get(18, 0)}), ipc={dw.get(19, 0)}"
+        )
+    if design == "melanin_tone_c2_v1" and 9 in dw:
+        mltn_modes = {
+            0: "Off",
+            1: "MST 1-10 False Color (Rec.709)",
+            2: "MST 1-10 False Color (S-Log3)",
+            3: "Melanin Luminous 500T",
+            4: "Deep Umber Portra",
+            5: "Mixed-Tone Balanced",
+            6: "Studio Velvet (No-Ash)",
+            7: "Sheen + Shadow Spot Meter",
+        }
+        mltn_errs = {
+            0: "MLTN_ERR_OK",
+            1: "MLTN_ERR_BADARG",
+            2: "MLTN_ERR_BADMODE",
+            3: "MLTN_ERR_EMBED_GUARD",
+            4: "MLTN_ERR_MMAP",
+            5: "MLTN_ERR_DMM_ALLOC",
+            6: "MLTN_ERR_DMM_COPY",
+            7: "MLTN_ERR_IPC",
+            8: "MLTN_ERR_PTHREAD",
+            9: "MLTN_ERR_DMA",
+        }
+        mm = dw.get(9, 0)
+        me = dw.get(6, 0)
+        notes.append(
+            f"decoded melanin_tone: mode={mm} ({mltn_modes.get(mm, '?')}), "
+            f"err={me} ({mltn_errs.get(me, '?')}), worker={dw.get(8, 0)}, "
+            f"ok={dw.get(11, 0)}, fail={dw.get(12, 0)}, uploads={dw.get(13, 0)}, "
+            f"embed_blk={dw.get(14, 0)}, mmap_live={dw.get(15, 0)}, "
+            f"spot_reads={dw.get(16, 0)}, band={dw.get(17, 0)}, ire={dw.get(18, 0)}, ipc_err={dw.get(19, 0)}"
+        )
+    if design == "af_pro_tune_c2_v1" and 9 in dw:
+        afpr_modes = {
+            0: "Off",
+            1: "AF-C Sports Lock",
+            2: "Melanin-Safe AE+AF",
+            3: "Low-Light Dim-Face",
+            4: "Cinema Rack Smooth",
+            5: "Anti-Hunt + HUD",
+        }
+        afpr_errs = {
+            0: "AFPR_OK",
+            1: "AFPR_ERR_NO_DLSYM",
+            2: "AFPR_ERR_PTHREAD",
+            3: "AFPR_ERR_IPC",
+            4: "AFPR_ERR_FAULT_DISARM",
+        }
+        am = dw.get(9, 0)
+        ae = dw.get(6, 0)
+        notes.append(
+            f"decoded af_pro_tune: mode={am} ({afpr_modes.get(am, '?')}), "
+            f"err={ae} ({afpr_errs.get(ae, '?')}), worker={dw.get(8, 0)}, "
+            f"subj={dw.get(10, 0)}, conf={dw.get(11, 0)}%, holding={dw.get(12, 0)} (evts={dw.get(13, 0)}), "
+            f"dist_guard={dw.get(14, 0)}, osc_blk={dw.get(15, 0)}, mask=0x{dw.get(16, 0):x}, "
+            f"ipc_wr={dw.get(17, 0)}, restores={dw.get(18, 0)}, dist_mm={dw.get(19, 0)}"
+        )
     return notes
 
 
@@ -1093,6 +1218,28 @@ def main() -> None:
         assert lb_n and "mode=3" in lb_n[0] and "snap_valid=1" in lb_n[0] and "dma_wr=3" in lb_n[0], f"lb_n={lb_n}"
         ac_n = decode_telemetry_text("arcade_optin_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000107 0x0 0x0 0x2 0x1 0x2 0x5 0x0 0x0 0x3c 0x3c 0x64 0xc8 0x8 0x1")
         assert ac_n and "Mini-DOOM 3D" in ac_n[0] and "score=100 (hi=200)" in ac_n[0] and "mmap_live=0" in ac_n[0], f"ac_n={ac_n}"
+        rv_n = decode_telemetry_text("raw_video_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000108 0x0 0x0 0x2 0x2 0x2 0x0 0x30 0x0 0x1 0x30 0x0 0x1 0x091e 0x0616")
+        assert rv_n and "2.3K OG 12b 24p" in rv_n[0] and "frames=48" in rv_n[0] and "probe_ok=1 (2334x1558)" in rv_n[0] and "mmap_live=0" in rv_n[0], f"rv_n={rv_n}"
+        # Verify Wave 35-37 Frontier decoders (all 7 new PB modules)
+        a2_n = decode_telemetry_text("bt_a2dp_mon_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000109 0x0 0x0 0x2 0x2 0x2 0x3 0x1 0x1 0x1 0x1 0x40 0x1 0x1 0x0")
+        assert a2_n and "Monitor Live (48kHz)" in a2_n[0] and "slots=64" in a2_n[0] and "btab_tap=1" in a2_n[0], f"a2_n={a2_n}"
+        em_n = decode_telemetry_text("bt_earbud_mic_c2_v1", "data words: 0x0 0x5 0x2 0x3 0x1 0x0100010a 0x0 0x0 0x2 0x3 0x3 0x4 0x1 0x1 0x1 0x1 0x7 0x64 0x10 0x0")
+        assert em_n and "Live Mic (16kHz mSBC)" in em_n[0] and "hooked=1" in em_n[0] and "sco_rx=100" in em_n[0], f"em_n={em_n}"
+        ft_n = decode_telemetry_text("field_triggers_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x0100010b 0x0 0x0 0x2 0x1 0x1 0x1 0x1 0x3 0x0 0x3 0x0 0x0 0x0 0x0")
+        assert ft_n and "Trap Focus" in ft_n[0] and "shots=3" in ft_n[0] and "mmap_live=0" in ft_n[0], f"ft_n={ft_n}"
+        vl_n = decode_telemetry_text("vintage_lens_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x0100010c 0x0 0x0 0x2 0x2 0x2 0x2 0x0 0x32 0x11 0x4 0x0 0x41 0x0 0x0")
+        assert vl_n and "slot=2" in vl_n[0] and "ibis_mm=50" in vl_n[0] and "sd_slots=4" in vl_n[0], f"vl_n={vl_n}"
+        wg_n = decode_telemetry_text("wifi_gallery_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x0100010d 0x0 0x0 0x2 0x2 0x2 0x0 0x0 0x2 0xa 0x9 0x1 0x2 0x100 0x1")
+        assert wg_n and "Browse + .cube Upload" in wg_n[0] and "luts=2" in wg_n[0] and "selftest=1" in wg_n[0], f"wg_n={wg_n}"
+        lp_n = decode_telemetry_text("apple_live_photo_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x0100010e 0x0 0x0 0x2 0x1 0x2 0x0 0x1e 0x3 0x3 0x1 0x0 0x2 0x0 0x1")
+        assert lp_n and "ring=30" in lp_n[0] and "saved=3" in lp_n[0] and "peak=2" in lp_n[0], f"lp_n={lp_n}"
+        fa_n = decode_telemetry_text("face_af_burst_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x0100010f 0x0 0x0 0x2 0x3 0x2 0x1 0x4 0x3 0x1 0x4b 0x14 0x1 0x2 0x8")
+        assert fa_n and "holding=1" in fa_n[0] and "burst_pct=75%" in fa_n[0] and "ipc=8" in fa_n[0], f"fa_n={fa_n}"
+        # Verify Wave 38 decoders (melanin_tone_c2_v1 + af_pro_tune_c2_v1)
+        mt_n = decode_telemetry_text("melanin_tone_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000110 0x0 0x0 0x0 0x2 0x1 0x2 0x0 0x2 0x0 0x1 0x0 0x3 0x2a 0x0")
+        assert mt_n and "MST 1-10 False Color (S-Log3)" in mt_n[0] and "MLTN_ERR_OK" in mt_n[0] and "uploads=2" in mt_n[0] and "ire=42" in mt_n[0], f"mt_n={mt_n}"
+        ap_n = decode_telemetry_text("af_pro_tune_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000111 0x0 0x0 0x2 0x2 0x4 0x5c 0x0 0x3 0x1 0x2 0x160 0x6 0x1 0x0708")
+        assert ap_n and "Melanin-Safe AE+AF" in ap_n[0] and "AFPR_OK" in ap_n[0] and "conf=92%" in ap_n[0] and "dist_mm=1800" in ap_n[0], f"ap_n={ap_n}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):
