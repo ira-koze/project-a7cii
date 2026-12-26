@@ -434,8 +434,8 @@ static void pb_run(void) {
 
     if (pb_block_at) {
         u64 data_at = 0;
-        u32 dw[20];
-        for (u32 i = 0; i < 20u; i++) dw[i] = 0u;
+        u32 dw[32];
+        for (u32 i = 0; i < 32u; i++) dw[i] = 0u;
         puts_("block in place at "); pb_x(pb_block_at);
         if (pb_rd(pb_block_at + 16ULL, &data_at, 8) && pb_rd(data_at, dw, sizeof(dw))) {
             puts_(" data="); pb_x(data_at);
@@ -446,7 +446,7 @@ static void pb_run(void) {
             puts_(" shield="); putnum(dw[12]); puts_(" trig="); putnum(dw[13]);
             puts_(" dmyl="); putnum(dw[14]); puts_(" mmap_live="); putnum(dw[15]);
             puts_(" samp="); putnum(dw[16]); puts_(" blit="); putnum(dw[17]);
-            puts_(" csv="); putnum(dw[18]); puts_(" json="); putnum(dw[19]);
+            puts_(" csv="); putnum(dw[18]); puts_(" json="); putnum(dw[19]); puts_(" sd_mb="); putnum(dw[24]); puts_(" io_err="); putnum(dw[31]);
         }
         puts_("\n");
     } else {

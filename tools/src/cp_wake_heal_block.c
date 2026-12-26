@@ -85,6 +85,7 @@ struct wh_small_site {
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
 
 /* ---- Magic & Constants ---- */
@@ -917,6 +918,20 @@ static void wh_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     post_film_toast(msg, accent, dur_ms);
 }
 
+static void wh_publish_pill(u32 accent, const char *text) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (bus) {
+        (void)natv_publish_pill(bus, UX_SRC_WAKEHEAL, accent, NATV_PF_SHOW_REC, 0u, 0u, text);
+    }
+}
+
+static void wh_clear_pill(void) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (bus) {
+        (void)natv_clear_pill(bus, UX_SRC_WAKEHEAL);
+    }
+}
+
 /* Wave 32.2: Yield `scope_osd` persistent 61 KB DMM Unit 0x192 cleanly before
  * allocating our 4 KB DMM buffer, and release strictly after `dmm_free`. */
 static u32 wh_open_io(struct wh_io *io, u32 max_tries) {
@@ -1106,18 +1121,22 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         d->probe_budget = 0u;
         d->heal_pending = 0u;
         d->toast_pending_sent = 0u;
+        wh_clear_pill();
         return WH_ERR_OK;
     }
 
     /* CP definitively cold-reloaded stock cpapp-b.bin! */
     d->heal_pending = 1u;
 
-    /* 2. Safe Stills Gate: NEVER patch Movie DMM / Sensor tables while Movie or Playback active */
+    /* 2. Safe Stills Gate (Ver. 2.01 hardware wall: wake_heal_tick runs inside OSD draw thread
+     *    xpan_hook_draw_fb — cannot suspend ModelLock/run Movie teardown IPC — AND patches L16
+     *    CP .text hooks + UIPC I-cache flush, strictly requiring quiescent Stills sm == 2!). */
     if (sm != 2u) {
         if (!d->toast_pending_sent) {
             d->toast_pending_sent = 1u;
-            wh_post_toast("CP WOKE * SWITCH STILLS TO HEAL", UX_PRIO_WARN, WH_ACCENT_AMBER, 3000u);
+            wh_post_toast("WAKE-HEAL * FLIP STILLS 1S", UX_PRIO_WARN, WH_ACCENT_AMBER, 3000u);
         }
+        wh_publish_pill(NATV_ACCENT_GOLD, "WAKE * FLIP STILLS");
         /* Keep heal_pending=1, drop probe_budget=0 so 0 DMA runs while waiting for sm == 2 */
         d->probe_budget = 0u;
         return WH_ERR_OK;
@@ -1126,6 +1145,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
     if (read_rec_status() != 0u) {
         return WH_ERR_REC_ACTIVE;
     }
+    wh_publish_pill(NATV_ACCENT_CYAN, "WAKE-HEAL * HEALING");
 
     /* 3. Allocate 20 KB temporary scratch:
      *    [0..16383]: decompressed L16 stream (<= 16 KB)
@@ -1685,6 +1705,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         d->last_heal_ms = (t1_ns >= t0_ns) ? (u32)((t1_ns - t0_ns) / 1000000ULL) : 0u;
     }
     free_scratch(scratch, 20480UL);
+    wh_clear_pill();
     wh_post_toast("WAKE-HEAL * CP RESTORED (OK)", UX_PRIO_ACTION, WH_ACCENT_GREEN, 2000u);
     return WH_ERR_OK;
 
@@ -1703,6 +1724,7 @@ fail:
     d->heal_pending = 0u;
     d->probe_budget = 0u;
     d->toast_pending_sent = 0u;
+    wh_clear_pill();
     wh_post_toast("WAKE-HEAL * SKIPPED (RE-APPLY USB)", UX_PRIO_WARN, WH_ACCENT_RED, 3000u);
     return err;
 }
@@ -1815,6 +1837,7 @@ u32 wake_heal_tick(u32 sm) {
             d->last_err = oerr;
             d->heal_fail_cnt++;
             d->heal_pending = 0u;
+            wh_clear_pill();
         }
     }
 

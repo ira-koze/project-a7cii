@@ -275,6 +275,7 @@ u32 uhdr_collect_sd_drives(fsys_get_drive_letter_t fn_gdl, fsys_get_mount_drives
     u32 mask = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
     if (mask == 0u) return 0u;
     static const char k_sd_devs[] =
+        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
         "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
         "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
         "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
@@ -998,6 +999,20 @@ static int uhdr_find_newest_pair_fsys(volatile struct uhdr_data *d, u32 mode, in
     fsys_get_mount_drives_t p_gmd = (d->fn_fsys_get_mount_drives >= 0x10000ULL)
         ? (fsys_get_mount_drives_t)d->fn_fsys_get_mount_drives : (fsys_get_mount_drives_t)0;
     u32 n_cand = uhdr_collect_sd_drives((fsys_get_drive_letter_t)d->fn_fsys_get_drive_letter, p_gmd, cand_drvs);
+#ifndef HOST_TEST
+    if (n_cand == 0u && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        u32 smsk = p_gmd ? p_gmd() : 0x03FFFFFFu;
+        if (smsk == 0u) smsk = 0x03FFFFFFu;
+        for (u32 s = 0u; s < 3u && n_cand < 8u; ++s) {
+            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+            if (sl[0x04u] == '/' && sl[0x05u] == 'd' && sl[0x09u] == 'n' && sl[0x0au] == 'f') continue;
+            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+            if (mtype != 3u && mtype != 9u) continue;
+            char ch = uh_upper((char)sl[0x19u]);
+            if (ch >= 'A' && ch <= 'Z' && ((smsk >> (u32)(ch - 'A')) & 1u) != 0u) cand_drvs[n_cand++] = ch;
+        }
+    }
+#endif
     /* Strict 0-NAND fail-closed: NEVER scan arbitrary Fsys_GetMountDrives() bits (may include /dev/nflasha*)! */
     if (n_cand == 0u) return 0;
 

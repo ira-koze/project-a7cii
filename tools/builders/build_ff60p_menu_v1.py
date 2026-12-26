@@ -106,6 +106,12 @@ APPFW_MPR_ENTER_REC_FN         = 0x357CDE0
 APPFW_MOV_FMT_FN       = 0x286608C
 APPFW_MOV_FMT_BAK_FN   = 0x28660A0
 APPFW_FPS_FMT5_FN      = 0x28660DC
+APPFW_APSC_FN          = 0x285F180
+APPFW_APSC_OFF         = 0x7E5D550
+APPFW_APSC_BAK_OFF     = 0x7E5D558
+APPFW_PROXY_FN         = 0x2860DC8
+APPFW_PROXY_OFF        = 0x7E65C38
+APPFW_PROXY_BAK_OFF    = 0x7E65C40
 APPFW_PROP_NOTIFY1     = 0x2506FF0
 APPFW_PROP_OBSMAP      = 0x5BA9ED0
 APPFW_PROP_READY1      = 0x7E4E608
@@ -304,9 +310,15 @@ def build_avcam_3mode_table():
             # PF+0xcc=0x00. Clear both in Mode 1 (3:2 OG) so Imola2 never receives M=3 with pyramid flag 0x80!
             assert avcam[poff + 0xC8] == 0x80, f"Unexpected HEVC GopStrFlags 0x{avcam[poff + 0xC8]:02x} @ 0x{poff:x}"
             assert avcam[poff + 0xCC] == 0x01, f"Unexpected HEVC poff+0xcc 0x{avcam[poff + 0xCC]:02x} @ 0x{poff:x}"
-            runs.append((base + 0x85, b"\x04", b"\x03", b"\x04"))
-            runs.append((poff + 0x91, b"\x04", b"\x03", b"\x04"))
-            runs.append((poff + 0x97, b"\x04", b"\x03", b"\x04"))
+            # Wave 42 CRITICAL IMOLA2 VCD MultiBuf FIX (User Reports #39 & #50: 3:2 OG XAVC HS 4K Movie-REC freeze!):
+            # Proven from vcd_firmware_imola2.bin (0x800663f4 + 0x800671d8) + DmmCfg.bin (0x0477 = 0x00d90000 = 13.56 MiB):
+            # PredMode=3 (n_mb=n_mv=11) at 3840x2560 HEVC requires MultiBuf = 0x00e98000 (10b, +1.02 MiB OVERFLOW!) /
+            # 0x01038000 (8b, +2.66 MiB OVERFLOW!) -> dyn_pool_mng err 0x3000 -> iml_ch=0xFF -> Movie-REC freeze!
+            # Downgrading to PredMode=1 / poff+0x91=1 / M=1 (matching stock Sony 4K 60p PredMode=1 HEVC 0x3cf01c..0x3cf51c
+            # bit-for-bit; n_mb=n_mv=7) drops MultiBuf to 0x00950000 (10b, +4.25 MiB headroom!) / 0x00a58000 (8b, +3.22 MiB)!
+            runs.append((base + 0x85, b"\x04", b"\x01", b"\x04"))
+            runs.append((poff + 0x91, b"\x04", b"\x01", b"\x04"))
+            runs.append((poff + 0x97, b"\x04", b"\x01", b"\x04"))
             runs.append((poff + 0xC8, b"\x80", b"\x00", b"\x80"))
             runs.append((poff + 0xCC, b"\x01", b"\x00", b"\x01"))
             # Wave 21.2 HEVC Level 6.0 (0xB4): 3840x2560 (9.83M px, 589.23 MP/s) exceeds HEVC L5.2 (MaxLumaPS=8.91M, MaxLumaSR=534.77M).
@@ -354,8 +366,25 @@ def build_avcam_3mode_table():
         c_ld = y_ld if chroma == 1 else (((mb_area >> 2) + 0x1ff) & ~0x1ff)
         return 2 * fp * (y_ld + c_ld) + 0x8000 + (0x2000 if use_core == 2 else 0)
 
+    def _vcd_multibuf_bytes(w: int, h: int, is_hevc: int, is_intra: int, pred: int, is_8bit: int) -> int:
+        # Exact bit-for-bit port of vcd_firmware_imola2.bin 0x800663f4 + 0x800671d8 (DMM 0x0477 cap = 0x00d90000 = 13.56 MiB):
+        mb_w, mb_h = (w + 15) >> 4, (h + 15) >> 4
+        nt = ((mb_w + 3) >> 2) * ((mb_h + 3) >> 2)
+        if is_intra:
+            n_mb, fp = 2, 1
+        elif pred == 1:
+            n_mb, fp = 7, 2
+        else:
+            n_mb, fp = 11, 2
+        s3 = (nt << 9) if is_hevc else (nt << 8)
+        s1 = (nt << 7) if is_8bit else (nt << 6)
+        return ((s3 * n_mb + s1 * n_mb + (mb_h << 8) * fp) + 0x7fff) & ~0x7fff
+
     assert _vcd_ld_bytes(3840, 2560, 1, 4, 0) == 0x03848000 > 0x03070000, "Regression proof failed: PredMode=4 3840x2560 4:2:2 MUST be 0x03848000!"
-    assert _vcd_ld_bytes(3840, 2560, 1, 3, 2) == 0x0258A000 <= 0x03070000, "Fix proof failed: 2CORE PredMode=3 3840x2560 4:2:2 MUST be 0x0258a000!"
+    assert _vcd_ld_bytes(3840, 2560, 1, 1, 2) == 0x0258A000 <= 0x03070000, "Fix proof failed: 2CORE PredMode=1 3840x2560 4:2:2 MUST be 0x0258a000!"
+    assert _vcd_multibuf_bytes(3840, 2560, 1, 0, 3, 0) == 0x00E98000 > 0x00D90000, "Regression proof failed: HEVC PredMode=3 10b MultiBuf MUST overflow 0x00d90000!"
+    assert _vcd_multibuf_bytes(3840, 2560, 1, 0, 1, 0) == 0x00950000 <= 0x00D90000, "Fix proof failed: HEVC PredMode=1 10b MultiBuf MUST be 0x00950000!"
+    assert _vcd_multibuf_bytes(3840, 2560, 1, 0, 1, 1) == 0x00A58000 <= 0x00D90000, "Fix proof failed: HEVC PredMode=1 8b MultiBuf MUST be 0x00a58000!"
     for base, f0, f8, key in target_descs:
         poff = prof_by_key[key]
         chr_f = avcam[base + 0x82]
@@ -363,8 +392,8 @@ def build_avcam_3mode_table():
         fps_m = 60 if f8 == 0 else 50
         for mi, h_m in ((0, 2160), (1, 2560), (2, 1600)):
             core_m = 2 if mi == 1 else stock_core
-            pred_m = (3 if (f0 == 0x0E and mi == 1) else avcam[base + 0x85])
-            m_cfg  = (3 if (f0 == 0x0E and mi == 1) else avcam[poff + 0x97])
+            pred_m = (1 if (f0 == 0x0E and mi == 1) else avcam[base + 0x85])
+            m_cfg  = (1 if (f0 == 0x0E and mi == 1) else avcam[poff + 0x97])
             # Single-core CORE0 silicon ceiling check (av-cam.bin:0x21ac4c): <= 8,847,360 px & <= 530,841,600 px/s!
             if core_m == 0:
                 assert 3840 * h_m <= 8_847_360 and 3840 * h_m * fps_m <= 530_841_600, (
@@ -397,6 +426,9 @@ def build_avcam_3mode_table():
                 )
             ld_est = _vcd_ld_bytes(3840, h_m, chr_f, pred_m, core_m)
             assert ld_est <= 0x03070000, f"VCD LD overflow: row 0x{base:x} mode {mi} H={h_m} pred={pred_m} core={core_m} LD=0x{ld_est:x} > 0x03070000!"
+            mb_est = _vcd_multibuf_bytes(3840, h_m, 1 if f0 == 0x0E else 0, 1 if f0 == 0x18 else 0, pred_m, 1)
+            if mi == 1:
+                assert mb_est <= 0x00D90000, f"VCD MultiBuf overflow: row 0x{base:x} mode {mi} H={h_m} pred={pred_m} MB=0x{mb_est:x} > 0x00d90000!"
 
     runs.sort(key=lambda x: x[0])
     ours_bytes = set()
@@ -515,6 +547,12 @@ def build_pool_header(path: Path):
         f"#define APPFW_MOV_FMT_FN       0x{APPFW_MOV_FMT_FN:x}UL",
         f"#define APPFW_MOV_FMT_BAK_FN   0x{APPFW_MOV_FMT_BAK_FN:x}UL",
         f"#define APPFW_FPS_FMT5_FN      0x{APPFW_FPS_FMT5_FN:x}UL",
+        f"#define APPFW_APSC_FN          0x{APPFW_APSC_FN:x}UL",
+        f"#define APPFW_APSC_OFF         0x{APPFW_APSC_OFF:x}UL",
+        f"#define APPFW_APSC_BAK_OFF     0x{APPFW_APSC_BAK_OFF:x}UL",
+        f"#define APPFW_PROXY_FN         0x{APPFW_PROXY_FN:x}UL",
+        f"#define APPFW_PROXY_OFF        0x{APPFW_PROXY_OFF:x}UL",
+        f"#define APPFW_PROXY_BAK_OFF    0x{APPFW_PROXY_BAK_OFF:x}UL",
         f"#define APPFW_PROP_NOTIFY1     0x{APPFW_PROP_NOTIFY1:x}UL",
         f"#define APPFW_PROP_OBSMAP      0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1      0x{APPFW_PROP_READY1:x}UL",
@@ -547,6 +585,8 @@ def build_pool_header(path: Path):
         f"static const u32 G_MOV_FMT[5]       = {{ {fmt_u32(appfw.words(APPFW_MOV_FMT_FN, 5))} }};",
         f"static const u32 G_MOV_FMT_BAK[5]   = {{ {fmt_u32(appfw.words(APPFW_MOV_FMT_BAK_FN, 5))} }};",
         f"static const u32 G_FPS_FMT5[5]      = {{ {fmt_u32(appfw.words(APPFW_FPS_FMT5_FN, 5))} }};",
+        f"static const u32 G_APSC[5]          = {{ {fmt_u32(appfw.words(APPFW_APSC_FN, 5))} }};",
+        f"static const u32 G_PROXY[5]         = {{ {fmt_u32(appfw.words(APPFW_PROXY_FN, 5))} }};",
         f"static const u32 G_PROP1[4]         = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4]  = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]          = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
@@ -1095,15 +1135,51 @@ def main():
     readcheck_c = (KIT_HELPER / "readcheck.c") if (KIT_HELPER / "readcheck.c").is_file() else (HELPER / "readcheck.c")
     pb_h_arg = f'-DPB_H="{hdr_path.as_posix()}"'
     pins = {}
-    for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(readcheck_c), "-o", str(out_so)])
-        audit_built_so(out_so, lv)
-        data = out_so.read_bytes()
-        sha = hashlib.sha256(data).hexdigest()
-        print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B), SHA256={sha}")
-        pins[lv] = (sha, len(data))
+    with tempfile.TemporaryDirectory() as td_l38_s:
+        td_l38 = Path(td_l38_s)
+        rc_txt = readcheck_c.read_text(encoding="utf-8")
+        natv_hook = (
+            '#if LEVEL == 38\n'
+            '#include "natv_card_bus.h"\n'
+            'static void l38_clear_natv_ff60(void) {\n'
+            '    u64 fn_va = 0;\n'
+            '    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;\n'
+            '    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x09900000ULL)) return;\n'
+            '    u64 blk = fn_va & ~0xFFFULL;\n'
+            '    u32 h32[8];\n'
+            '    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;\n'
+            '    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);\n'
+            '    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);\n'
+            '    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;\n'
+            '    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;\n'
+            '    u32 nmag = 0u, nver = 0u;\n'
+            '    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;\n'
+            '    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;\n'
+            '    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);\n'
+            '    (void)natv_clear_pill(nb, 2u);\n'
+            '}\n'
+            '#endif\n'
+            'static void pb_level(void)'
+        )
+        assert "static void pb_level(void)" in rc_txt
+        assert "    pb_run();\n    sys_close((int)pb_pm);" in rc_txt
+        rc_l38_txt = rc_txt.replace("static void pb_level(void)", natv_hook, 1).replace(
+            "    pb_run();\n    sys_close((int)pb_pm);",
+            "    pb_run();\n#if LEVEL == 38\n    l38_clear_natv_ff60();\n#endif\n    sys_close((int)pb_pm);",
+            1,
+        )
+        rc_l38 = td_l38 / "readcheck_l38.c"
+        rc_l38.write_text(rc_l38_txt, encoding="utf-8", newline="\n")
+        for lv in (36, 37, 38):
+            out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
+            extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else (["-I", str(_paths.SRC_DIR)] if lv == 38 else [])
+            src_c = rc_l38 if lv == 38 else readcheck_c
+            run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(src_c), "-o", str(out_so)])
+            audit_built_so(out_so, lv)
+            data = out_so.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B), SHA256={sha}")
+            pins[lv] = (sha, len(data))
 
     # c2_level_run --selftest on all 3 levels (108/108 PASS!)
     _test_c2_dir = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check"

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Packages Project a7C II — Cinema Lab Studio Hub v40.0 into a standalone Windows .exe via PyInstaller.
+    Packages Project a7C II — Cinema Lab Studio Hub v43.0 into a standalone Windows .exe via PyInstaller.
 
 .DESCRIPTION
     Bundles launcher.py, server.py, hub_model.py, and static/ (HTML/CSS/JS) into

@@ -1261,8 +1261,8 @@ static __attribute__((used, noinline)) char sfx_probe_sd_drive(
     u32 mnt_mask = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
     if (mnt_mask == 0u) return 0;
     static const char k_devs[] =
-        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
-        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
+        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
+        "/dev/mmcaa\0/dev/mmca\0/dev/mmcba\0/dev/mmcb\0"
         "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
     for (const char *p = k_devs; *p; ) {
         int r = fn_gdl(p);

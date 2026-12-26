@@ -23,6 +23,7 @@
 #include "raw_stack_core.h"
 #include "raw_stack_ps_merge.h"
 #include "raw_hdr_merge_core.c"
+#include "natv_card_bus.h"
 
 /* Pure-scalar reference wrappers compiled in rs_scalar_ref.c */
 extern void ref_rs_neon_zero(void *dst, u32 n_bytes);
@@ -1245,6 +1246,24 @@ int main(int argc, char **argv) {
             p += strlen(p) + 1;
         }
         CHK(resolved_nand == 0, "W40 NAND-only boot fails CLOSED (drv==0, 0 NAND writes)");
+
+        /* W41-1: NATV corner progress pill contract ("RAW STACK 4F", NATV_PF_SHOW_PROG) + Off/L38 clear */
+        {
+            static const char k_lbl[7][16] = {
+                "RAW STACK 4F", "RAW STACK 8F", "RAW STACK 16F",
+                "RAW ALIGN 8F", "CINEMADNG 14B", "RAW HDR 3F", "PSHIFT 4F RGB"
+            };
+            struct natv_bus nb;
+            memset(&nb, 0, sizeof(nb));
+            CHK(natv_publish_pill(&nb, NATV_SRC_RAWNR, NATV_ACCENT_CYAN, NATV_PF_SHOW_PROG,
+                                  2u, 4u, k_lbl[RS_MODE_STACK_4F - 1u]) == 1u, "W41 publish RAW STACK 4F pill");
+            CHK(nb.pills[0].src_id == NATV_SRC_RAWNR && (nb.pills[0].flags & NATV_PF_SHOW_PROG) != 0u,
+                "W41 pill carries NATV_SRC_RAWNR & SHOW_PROG");
+            CHK(strcmp(nb.pills[0].text, "RAW STACK 4F") == 0 && nb.pills[0].prog_cur == 2u && nb.pills[0].prog_max == 4u,
+                "W41 pill text RAW STACK 4F & progress 2/4 exact");
+            CHK(natv_clear_pill(&nb, NATV_SRC_RAWNR) == 1 && nb.pills[0].seq == 0u,
+                "W41 clear_pill clears RAW STACK pill cleanly");
+        }
     }
 
 

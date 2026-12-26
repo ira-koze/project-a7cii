@@ -30,6 +30,9 @@ struct pb_site { u32 off; u8 len, kind; u8 stock[16], changed[16]; };
 struct pb_ptr  { u32 va, foff, old_target, new_off; };
 
 #include PB_H
+#if LEVEL == 38
+#include "natv_card_bus.h"
+#endif
 
 #ifndef PB_MAX
 #define PB_MAX 128
@@ -244,12 +247,20 @@ static int pb_maps_lib(const char *lib_suf, int want_base, u64 at, u64 len,
     return found;
 }
 
+#if LEVEL == 37
+#define PB_BLK_HEAD pb_block
+#define PB_BLK_TAIL (pb_block + PB_BLOCK_BYTES - 16ULL)
+#else
+#define PB_BLK_HEAD pb_block_head
+#define PB_BLK_TAIL pb_block_tail
+#endif
+
 static int pb_is_our_block(u64 at) {
     u8 head[64], tail[16];
     if ((at & 0xFFFULL) != 0 || at < 0x10000ULL) return 0;
     if (!pb_rd(at, head, 64)) return 0;
-    if (!pb_eq(head, pb_block, 8)) return 0;
-    if (!pb_eq(head + 24, pb_block + 24, 40)) return 0;
+    if (!pb_eq(head, PB_BLK_HEAD, 8)) return 0;
+    if (!pb_eq(head + 24, PB_BLK_HEAD + 24, 40)) return 0;
     u64 base = 0, data = 0;
     for (int i = 0; i < 8; i++) {
         base |= ((u64)head[8 + i]) << (8 * i);
@@ -257,7 +268,7 @@ static int pb_is_our_block(u64 at) {
     }
     if (base != pb_lo || data < 0x10000ULL || (data & 0xFFFULL) != 0) return 0;
     if (!pb_rd(at + PB_BLOCK_BYTES - 16ULL, tail, 16)) return 0;
-    return pb_eq(tail, pb_block + PB_BLOCK_BYTES - 16ULL, 16);
+    return pb_eq(tail, PB_BLK_TAIL, 16);
 }
 
 #if LEVEL != 36
@@ -305,7 +316,27 @@ static int pb_make_block(void) {
 #endif
 
 #if LEVEL == 38
+static void clear_natv_on_l38(u32 src_id) {
+    u64 fn_va = 0;
+    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;
+    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x08000000ULL)) return;
+    u64 blk = fn_va & ~0xFFFULL;
+    u32 h32[8];
+    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;
+    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);
+    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);
+    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;
+    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;
+    u32 nmag = 0u, nver = 0u;
+    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;
+    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;
+    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);
+    (void)natv_clear_card(nb, src_id);
+    (void)natv_clear_pill(nb, src_id);
+}
+
 static void stop_rawnr_worker_cleanly(void) {
+    clear_natv_on_l38(NATV_SRC_RAWNR);
     if (!pb_block_at) return;
     u64 data_at = 0;
     if (!pb_rd(pb_block_at + 16ULL, &data_at, 8) || data_at < 0x10000ULL) return;
@@ -420,10 +451,11 @@ static void pb_run(void) {
     }
 
     if (pb_block_at) {
-        u64 data_at = 0;
-        u32 dw[36];
-        for (u32 i = 0; i < 36u; i++) dw[i] = 0u;
         puts_("block in place at "); pb_x(pb_block_at);
+#if LEVEL == 36
+        u64 data_at = 0;
+        u32 dw[40];
+        for (u32 i = 0; i < 40u; i++) dw[i] = 0u;
         if (pb_rd(pb_block_at + 16ULL, &data_at, 8) && pb_rd(data_at, dw, sizeof(dw))) {
             puts_(" data="); pb_x(data_at);
             puts_(" staged="); putnum(dw[0]); puts_(" gets="); putnum(dw[1]);
@@ -436,8 +468,9 @@ static void pb_run(void) {
             puts_(" cdng_clips="); putnum(dw[22]); puts_(" cdng_frames="); putnum(dw[23]);
             puts_(" pack14="); putnum(dw[29]); puts_(" sr2_wb="); putnum(dw[27]);
             puts_(" slate="); putnum(dw[28]); puts_(" ipc4038="); putnum(dw[34]);
-            puts_(" v3_flags="); pb_x(dw[24]); puts_(" mmap_live="); putnum(dw[19]);
+            puts_(" v3_flags="); pb_x(dw[24]); puts_(" mmap_live="); putnum(dw[19]); puts_(" sd_drv="); putnum(dw[38]);
         }
+#endif
         puts_("\n");
     } else {
         puts_("no block in place\n");

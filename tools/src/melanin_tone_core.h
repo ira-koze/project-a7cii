@@ -942,4 +942,74 @@ typedef struct mltn_peer_telem {
     mltn_u32 spot_seq;
 } mltn_peer_telem_t;
 
+#include "natv_card_bus.h"
+
+/* =========================================================================
+ * 6. Wave 41 NATV Passive Corner Pill Helpers (<= 19 pure 7-bit ASCII chars)
+ * ========================================================================= */
+static inline void mltn_format_natv_pill(char out[NATV_PILL_TEXT_CAP],
+                                         mltn_u32 mode,
+                                         mltn_u32 has_spot,
+                                         mltn_u32 mst_band,
+                                         mltn_u32 spot_ire) {
+    if (!out) return;
+    out[0] = '\0';
+    if (has_spot) {
+        static const char spot_bands_z[] =
+            "CRUSH\0"
+            "FLOOR\0"
+            "8-10\0"
+            "5-7\0"
+            "SHEEN\0"
+            "1-4\0"
+            "MID\0"
+            "CLIP\0";
+        mltn_u32 b = (mst_band <= MLTN_BAND_CLIP) ? mst_band : MLTN_BAND_CONTEXT;
+        mltn_u32 ire = (spot_ire <= 100u) ? spot_ire : 100u;
+        mltn_u32 p = 0u;
+        p = mltn_append_str(out, p, NATV_PILL_TEXT_CAP, "MST ");
+        p = mltn_append_str(out, p, NATV_PILL_TEXT_CAP, mltn_zstr_nth(spot_bands_z, b));
+        p = mltn_append_str(out, p, NATV_PILL_TEXT_CAP, " * ");
+        p = mltn_append_u32(out, p, NATV_PILL_TEXT_CAP, ire);
+        (void)mltn_append_str(out, p, NATV_PILL_TEXT_CAP, " IRE");
+        return;
+    }
+    if (mode < MLTN_ROW_FC_709 || mode > MLTN_ROW_SPOT_METER) return;
+    static const char mode_pills_z[] =
+        "MST 1-10 * FC 709\0"
+        "MST 1-10 * FC LOG3\0"
+        "MST 5-10 * 500T\0"
+        "MST 6-10 * PORTRA\0"
+        "MST 1-10 * MIXED\0"
+        "MST 6-10 * VELVET\0"
+        "MST 1-10 * SPOT\0";
+    (void)mltn_append_str(out, 0u, NATV_PILL_TEXT_CAP, mltn_zstr_nth(mode_pills_z, mode - 1u));
+}
+
+static inline natv_u32 mltn_natv_publish_pill(mltn_u64 appfw_base,
+                                              mltn_u32 mode,
+                                              mltn_u32 has_spot,
+                                              mltn_u32 mst_band,
+                                              mltn_u32 spot_ire) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    if (mode == MLTN_ROW_OFF || mode >= MLTN_NROWS) {
+        (void)natv_clear_pill(bus, NATV_SRC_MELANIN);
+        (void)natv_clear_card(bus, NATV_SRC_MELANIN);
+        return 0u;
+    }
+    char text[NATV_PILL_TEXT_CAP];
+    mltn_format_natv_pill(text, mode, has_spot, mst_band, spot_ire);
+    if (text[0] == '\0') return 0u;
+    return natv_publish_pill(bus, NATV_SRC_MELANIN, NATV_ACCENT_GOLD,
+                             NATV_PF_SHOW_REC, 0u, 0u, text);
+}
+
+static inline void mltn_natv_clear_all(mltn_u64 appfw_base) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_MELANIN);
+    (void)natv_clear_card(bus, NATV_SRC_MELANIN);
+}
+
 #endif /* MELANIN_TONE_CORE_H */

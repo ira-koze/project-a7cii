@@ -583,7 +583,7 @@ SECTIONS {
              "-mgeneral-regs-only", "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
-             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(STAGE_DIR.parent),
+             "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(_paths.SRC_DIR), "-I", str(STAGE_DIR.parent),
              "-c", str(_paths.find_file("pixel_shift_block.c")), "-o", str(obj_p)])
         # Zero R_AARCH64_ABS64 / R_AARCH64_ABS32 reloc audit on object file (prevents Section 1B ptrs!)
         ob = obj_p.read_bytes()
@@ -890,15 +890,44 @@ int main(void) {
     readcheck_c = KIT_HELPER / "readcheck.c"
     pb_h_arg = f'-DPB_H="{hdr_path.as_posix()}"'
     pins = {}
-    for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(readcheck_c), "-o", str(out_so)])
-        audit_built_so(out_so, lv)
-        raw = out_so.read_bytes()
-        sha = hashlib.sha256(raw).hexdigest()
-        print(f"BUILT STAGED {out_so.name}: {len(raw)} B (<= 65520 B), SHA256={sha}")
-        pins[lv] = (sha, len(raw))
+    with tempfile.TemporaryDirectory() as td_l38_s:
+        rc_l38 = Path(td_l38_s) / "readcheck_l38.c"
+        rc_txt = readcheck_c.read_text(encoding="utf-8")
+        l38_helper = (
+            '#include "natv_card_bus.h"\n'
+            'static void l38_clear_natv_pshift(void) {\n'
+            '    u64 fn_va = 0;\n'
+            '    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;\n'
+            '    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x08000000ULL)) return;\n'
+            '    u64 blk = fn_va & ~0xFFFULL;\n'
+            '    u32 h32[8];\n'
+            '    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;\n'
+            '    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);\n'
+            '    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);\n'
+            '    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;\n'
+            '    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;\n'
+            '    u32 nmag = 0u, nver = 0u;\n'
+            '    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;\n'
+            '    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;\n'
+            '    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);\n'
+            '    (void)natv_clear_card(nb, NATV_SRC_PSHIFT);\n'
+            '    (void)natv_clear_pill(nb, NATV_SRC_PSHIFT);\n'
+            '}\n\n'
+        )
+        assert "static void pb_level(void)" in rc_txt and "pb_run();\n    sys_close((int)pb_pm);" in rc_txt
+        rc_txt = rc_txt.replace("static void pb_level(void)", l38_helper + "static void pb_level(void)", 1)
+        rc_txt = rc_txt.replace("pb_run();\n    sys_close((int)pb_pm);", "pb_run();\n    l38_clear_natv_pshift();\n    sys_close((int)pb_pm);", 1)
+        rc_l38.write_text(rc_txt, encoding="utf-8", newline="\n")
+        for lv in (36, 37, 38):
+            out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
+            extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else ([] if lv == 37 else ["-I", str(_paths.SRC_DIR)])
+            src_c = rc_l38 if lv == 38 else readcheck_c
+            run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(src_c), "-o", str(out_so)])
+            audit_built_so(out_so, lv)
+            raw = out_so.read_bytes()
+            sha = hashlib.sha256(raw).hexdigest()
+            print(f"BUILT STAGED {out_so.name}: {len(raw)} B (<= 65520 B), SHA256={sha}")
+            pins[lv] = (sha, len(raw))
 
     # c2_level_run --selftest on all 3 levels (108/108 PASS!)
     c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"

@@ -100,6 +100,8 @@ PEER_RESERVED_LEAVES = (
 APPFW_DLSYM               = 0x0165E810
 APPFW_DLSYM_GOT           = 0x05BC1C10
 APPFW_SCRMGR_PTR          = 0x075B1BB0
+APPFW_SCRMGR_GETID        = 0x01E4BA34  # ScreenManager::getActiveScreenId (verified Ver. 2.01)
+APPFW_SCRMGR_TOPID        = 0x01E4BD4C  # ScreenManager::topScreenId (verified Ver. 2.01)
 APPFW_PID_406F            = 0x034CC508  # mutex-wrapped PID_SET_FOCUS_HOLD_MODE (0x406F)
 APPFW_PID_414D            = 0x034CF548  # GET_LENS_FOCUS_POS (verified Ver. 2.01)
 APPFW_PID_4023            = 0x034CC548  # volatile SET_FOCUS_MODE (0 NVRAM, verified Ver. 2.01)
@@ -323,6 +325,8 @@ def build_pool_header(pool_h: Path):
     assert struct.unpack("<II", appfw.at(0x03708538, 8)) == (0x02D7, 0x0F000004), "AF-ON key table mismatch"
 
     g_dlsym        = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
+    g_scrmgr_get   = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
+    g_scrmgr_top   = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_inst         = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext       = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_infra_inst   = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETINST, 32))
@@ -427,6 +431,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DLSYM               0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT           0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SCRMGR_PTR          0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID        0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID        0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define APPFW_PID_406F            0x{APPFW_PID_406F:x}UL",
         f"#define APPFW_PID_414D            0x{APPFW_PID_414D:x}UL",
         f"#define APPFW_PID_4023            0x{APPFW_PID_4023:x}UL",
@@ -470,6 +476,8 @@ def build_pool_header(pool_h: Path):
         f"#define LIBOBJ_INFRA_INST_PTR     0x{LIBOBJ_INFRA_INST_PTR:x}UL",
         f"static const u32 FH_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_DLSYM[4]          = {{ {fmt_u32(g_dlsym)} }};",
+        f"static const u32 G_SCRMGR_GET[8]     = {{ {fmt_u32(g_scrmgr_get)} }};",
+        f"static const u32 G_SCRMGR_TOP[8]     = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_INST[7]           = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]         = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_INFRA_GETINST[8]  = {{ {fmt_u32(g_infra_inst)} }};",
@@ -643,7 +651,7 @@ def audit_obj_zero_abs_relocs(obj_path: Path):
 
 
 def compile_and_test(td: Path, pool_h: Path):
-    for fn in ("focus_hold_core.h", "focus_hold_block.c", "ux_toast_bus.h", "test_focus_hold_v1.c"):
+    for fn in ("focus_hold_core.h", "focus_hold_block.c", "ux_toast_bus.h", "natv_card_bus.h", "test_focus_hold_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
@@ -699,7 +707,7 @@ def compile_and_test(td: Path, pool_h: Path):
         "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize", "-fno-unroll-loops",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
         "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
-        "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-jump-tables",
         "-ffunction-sections", "-fdata-sections",
         "-Wall", "-Wextra", "-Werror", "-I", str(td),
     ]

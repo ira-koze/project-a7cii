@@ -259,15 +259,16 @@ static int rv_mock_gdl(const char *dev) {
 }
 
 static void test_fsys_0nand_guards(void) {
+    CHECK(rawv_fsys_is_removable_dev("/nondev/rm2") == 1 && rawv_fsys_is_removable_dev("/nondev/rm1") == 1, "Ver. 2.01 /nondev/rm1..3 allowed");
     CHECK(rawv_fsys_is_removable_dev("/dev/mmcaa") == 1 && rawv_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
     CHECK(rawv_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
     CHECK(rawv_fsys_is_removable_dev("/dev/nflasha15") == 0 && rawv_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash blocked");
     g_rv_mock_mmcaa = 'A'; g_rv_mock_calls = 0; g_rv_mock_bad = 0;
-    CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0x01u, 1) == 'A' && g_rv_mock_calls == 1 && g_rv_mock_bad == 0, "MBR /dev/mmcaa resolved A on 1st probe");
+    CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0x01u, 1) == 'A' && g_rv_mock_calls == 4 && g_rv_mock_bad == 0, "MBR /dev/mmcaa resolved A cleanly");
     CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0x02u, 1) == 0, "Unmounted /dev/mmcaa bit fails closed");
     CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0x00u, 0) == 'A', "Optional GetMountDrives (have_mask=0) works");
     g_rv_mock_mmcaa = 0; g_rv_mock_calls = 0;
-    CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0xFFFFFFFFu, 1) == 0 && g_rv_mock_calls == 14 && g_rv_mock_bad == 0, "No SD fails closed after 14 removable probes (0 NAND)");
+    CHECK(rawv_fsys_probe_removable(rv_mock_gdl, 0xFFFFFFFFu, 1) == 0 && g_rv_mock_calls == 17 && g_rv_mock_bad == 0, "No SD fails closed after 17 removable probes (0 NAND)");
     CHECK(rawv_fsys_validate_sd_drive('A', 0x00000001u, 1) == 'A', "Fsys drive A mounted OK");
     CHECK(rawv_fsys_validate_sd_drive('b', 0x00000002u, 1) == 'B', "Fsys lowercase b -> B mounted OK");
     CHECK(rawv_fsys_validate_sd_drive('A', 0x00000002u, 1) == 0, "Fsys drive A unmounted -> fail closed");

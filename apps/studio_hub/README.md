@@ -1,4 +1,4 @@
-# Project a7C II — Cinema Lab Studio Hub (`v40.0`)
+# Project a7C II — Cinema Lab Studio Hub (`v43.0`)
 
 A zero-external-dependency local desktop Production Command Center & Mod Manager for the **Sony a7C II (`ILCE-7CM2`, Ver. 2.01)** open-source volatile RAM Cinema Lab research suite.
 
@@ -30,11 +30,12 @@ Optional flags:
 - `--browser` — Open directly in your system browser instead of an optional `pywebview` native window.
 - `--no-open` / `--no-browser` — Start the server headlessly without opening a window.
 - `A7CII_MOD_ROOT=/path/to/project-a7cii` — Point Studio Hub at your local `tools/apply_a7cii_suite.py` checkout if launched from another directory.
+- **macOS USB access (least-privilege):** Always start Studio Hub as your regular user (never run `launcher.py` with `sudo`). When you confirm a live USB action (`Apply`, `Put-Back`, `Telemetry`, `MLUT Push`, `Screen Grab`), macOS prompts once via its native Administrator dialog to detach Apple's mass-storage driver from `054C:0E8A` for that single command only — the Studio Hub web server remains unprivileged.
 
-## Key Capabilities (`v40.0`)
+## Key Capabilities (`v43.0`)
 
 1. **First-Run Visual 1-Click `BODYDATA.DAT` Setup Wizard (Zero-Terminal Onboarding):**
-   - Automatically detects workspace readiness (`needs_setup`, `helpers_built`, `helpers_expected: 373`, `expected_bodydata_sha256`) on launch.
+   - Automatically detects workspace readiness (`needs_setup`, `helpers_built`, `helpers_expected: 385`, `expected_bodydata_sha256`) on launch.
    - Pre-checks Sony Ver. 2.01 `BODYDATA.DAT` (`1,139,929,560 B` / SHA-256) and streams `tools/setup_workspace.py --profile all` live via SSE straight into the Setup Card + Activity Drawer — collapses into a green `"Workspace Ready"` pill once complete.
 2. **3-Path Quick Install (`Cinema Flagship` · `Film & Stills` · `Custom Pick`) + Live Auto-Restore Watch Daemon:**
    - Everyday view hides hex addresses, cave budgets, and raw CLI commands behind a `"Technical details & CLI"` toggle while letting users pick **Cinema Flagship**, **Film & Stills**, or **Custom Pick** (with 2-click modular quick-picks including **No-Crop 4K 50p/60p Minimal** and **No-Crop 4K 50p/60p + Wake-Heal**).
@@ -48,9 +49,9 @@ Optional flags:
    - **Clean `Photos/` & `Videos/` SD Organizer:** Copies Sony SD cards (`DCIM/` + `M4ROOT/CLIP/`) into tidy `Photos/` and `Videos/` folders with automatic Gyroflow XML pairing and SHA-256 verification while keeping the source SD card 100% read-only (with dry-run preview & symlink/traversal guards).
    - Generates self-contained zero-CDN dark/light print-ready HTML Camera Reports, Avid/Resolve `.ALE`, Shot-Log `.CSV`, Nuke/Houdini `.chan` tracks, and 1-click Blender 4.x `.py` camera importers pre-configured with exact Sony IMX710 gates (`35.6 × 23.8 mm`).
    - Validates any `/DCIM/104CDNG/C0001` CinemaDNG 1.4 sequence (31 tags, SMPTE ST 12-1 BCD TC, 14-bit pixels) and packages uncompressed `.ARW` bursts + `SLATE.JSON` with zero PII.
-5. **Modular Configurator (`v40.0`, 52 Default Modules + 14 Wave 35–40 Opt-In Frontier Flags, 373 Pins):**
-   - Includes default-ON **`proxy_autogate`**, **`hw_ctrl`**, **`vertical_ntsc`**, **`raw_stack`** v3 NEON, **`ddx_badpixel`**, **`auto_recog`**, **`focus_hold`**, **`ultra_hdr`**, **`ibis_assist`**, **`menu_icons_ux`**, plus Wave 35–39 opt-in **`--bt-a2dp`** (Wireless Bluetooth A2DP Headphone Monitoring via `libbsa.so` + shared `BTAB` audio tap), **`--lab-58k-50p`** (`5760×2400` 12-bit unbinned PAL 50p + Full-Frame `3.5K` oversampled 1080p 50/59.94p), **`--bt-earbud-mic`** (Direct BT Earbuds HFP/mSBC Mic), **`--field-triggers`** (Motion & Clap/Snap Triggers), **`--vintage-lens`** (Vintage Manual Lens Profiles), **`--wifi-gallery`** (In-Camera Wi-Fi Instant Gallery), **`--apple-live-photo`** (Native Apple Live Photos), **`--face-af-burst`** (Face-Only Video AF Hold + Smart Burst Throttle), **`--melanin-lab`** (Real-Tone Melanin Cinema Lab: MST 1–10 False Color + 4 Spectral MLUTs + Spot Meter), **`--af-pro`** (AF Pro & Melanin-Safe Face AE Tuning), **`--usb-mic`** (Direct USB-C UAC2 Microphone Input), **`--qr-labs`** (Optical QR Labs Config, Sub-Frame Timecode Sync & Crew QR), **`--srt-monitor`** (Wi-Fi Director Monitor: AES-128 SRT + PIN-Locked HTTP MJPEG), and **`--anamorphic-ibis`** (True Anamorphic IBIS Axis Scaling + 90° Vertiscope Auto-Swap).
-   - Flagship NTSC/PAL: `68` steps Wake-Heal ON / `67` with `--no-wake-heal` / `71` with `--imola-master --bt-mic` / `83` MAX Frontier Opt-In (`--bt-a2dp --bt-earbud-mic --field-triggers --vintage-lens --wifi-gallery --apple-live-photo --face-af-burst --melanin-lab --af-pro --usb-mic --qr-labs --srt-monitor --anamorphic-ibis --arcade`; `82` without Wake-Heal); Film & Stills: `28` steps; `--mode menus-only --lab-58k-50p`: `63` steps with Lab Wake-Heal (`62` with `--no-wake-heal`).
+5. **Modular Configurator (`v43.0`, 53 Default Modules incl. Wave 43 Movie-REC Focus Magnifier, 6-Tile Command Deck & `1/12800 s` E-Shutter + 17 Opt-In Frontier Flags, 385 Pins):**
+   - Includes default-ON **`rec_mag`** (Wave 43 Live Focus Magnifier During Movie REC, `G01 #17`, opt-out `--no-rec-mag`), **`proxy_autogate`**, **`hw_ctrl`**, **`vertical_ntsc`**, **`raw_stack`** v3 NEON, **`ddx_badpixel`**, **`auto_recog`**, **`focus_hold`**, **`ultra_hdr`**, **`ibis_assist`**, **`menu_icons_ux`**, plus Wave 35–43 opt-in **`--tc-jamsync`** (Dual-Mode Studio Timecode Jam-Sync: 3.5 mm SMPTE 12M LTC + LAN UDP `:9042` beacon + TOD RTC, `G04 #15`), **`--freed-vp`** (Native `FreeD` D1 60 Hz Virtual Production UDP + REC-stop `SMPTE RIS camdkit` JSON, `G04 #16`), **`--midi-fiz`** (Zero-Motor USB-C MIDI / HID Cinema FIZ via signed `snd-usbmidi-lib.ko` + `usbhid.ko`, `G04 #17`), **`--bt-a2dp`**, **`--lab-58k-50p`**, **`--bt-earbud-mic`**, **`--field-triggers`**, **`--vintage-lens`**, **`--wifi-gallery`**, **`--apple-live-photo`**, **`--face-af-burst`**, **`--melanin-lab`**, **`--af-pro`**, **`--usb-mic`**, **`--qr-labs`**, **`--srt-monitor`**, and **`--anamorphic-ibis`**.
+   - Flagship NTSC (`--mode multi`): `68` steps baseline (`69` with Gate 2G + Wake-Heal ON; PAL Flagship `69` Wake-Heal ON / `68` `--no-wake-heal`; `72` with `--imola-master --bt-mic`; `87` Studio Hub Frontier Opt-In / `90` full CLI MAX Frontier); Film & Stills: `28` steps; `--mode menus-only --lab-58k-50p`: `64` steps with Lab Wake-Heal (`63` with `--no-wake-heal`).
 
 ## REST & SSE API
 
@@ -61,7 +62,7 @@ Optional flags:
 | `/api/setup/run` | `POST` | Launches `setup_workspace.py --bodydata ... --profile all` via `shell=False` into the SSE live job runner (`X-Hub-Token`) |
 | `/api/profile/watch/status`, `/start`, `/stop` | `GET` / `POST` | Live Battery-Swap Auto-Restore Watch daemon (`X-Hub-Token` on POST) |
 | `/api/profile/status`, `/api/auto-restore`, `/api/profile/sync-sd` | `GET` / `POST` | 100% volatile `PROFILE.JSON` status & bidirectional SD `/PRIVATE/CINEMALAB/PROFILE.JSON` sync (`X-Hub-Token` on POST) |
-| `/api/presets`, `/api/safety` | `GET` | Presets, capture modes, FF 60p / All-FPS / S&Q 240p engines, 44-module catalog & safety manifest |
+| `/api/presets`, `/api/safety` | `GET` | Presets, capture modes, FF 60p / All-FPS / S&Q 240p engines, 53-module catalog & safety manifest |
 | `/api/plan`, `/api/command` | `GET` / `POST` | Validates config and returns ordered steps, Wake-Heal / Lab Wake-Heal state, warnings & CLI commands |
 | `/api/luts/recipes`, `/generate`, `/preview-grid`, `/forge-compile`, `/forge-push` | `GET` / `POST` | Spectral LUT Lab 17-recipe catalog (11 cinema + 6 Wratten B&W / Zone I–X / RAW Headroom), Look Forge & 1-click HW push |
 | `/api/still-to-lut` | `POST` | Pure-stdlib Movie-Still → 33³ `.cube` + 48,128 B Sony IPSX + 6-swatch OKLab palette (`X-Hub-Token`) |

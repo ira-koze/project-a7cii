@@ -357,6 +357,7 @@ def main() -> int:
         "pilot_module_dir.c",
         "pilot_module_files.c",
         "pilot_elf_preflight.c",
+        "pilot_safemode.c",
         "pilot_modules.c",
     ]
     dso_objs = []
@@ -436,7 +437,7 @@ def main() -> int:
         max_bytes=MAX_STAGE_BYTES,
         require_init=True,
         forbid_needed=True,
-        required_exports=("pilot_ap_generic_v1", "pilot_ap_hardened_v2", "pilot_ap_wbi_host_v1"),
+        required_exports=("pilot_ap_generic_v1", "pilot_ap_hardened_v2", "pilot_ap_wbi_host_v1", "pilot_ap_aerospace_v3"),
         check_glibc_225=False,
     )
     print(f"Built pilot_ap_flash_a7c2.so: {flash_audit['size_bytes']} B (<= {MAX_STAGE_BYTES} B), sha256={flash_audit['sha256'][:16]}..., needed={flash_audit['needed']}")
@@ -485,7 +486,7 @@ def main() -> int:
     shutil.copy2(bridge_so, sd_mod_dir / "project_a7cii_bridge.so")
 
     # Encode binary AP plan (PILOTAP1) via upstream prepare_ap.py
-    ap_plan = prepare_ap.plan_from_config(cfg)
+    ap_plan = prepare_ap.plan_from_config(cfg, pilot_sha256_hex=dso_audit["sha256"])
     (out_dir / "ap_plan.bin").write_bytes(ap_plan)
 
     # Emit resolved AP-only patch map referencing the concrete offline builds (NO CP block!)
@@ -499,9 +500,18 @@ def main() -> int:
 
     # Emit SD-card modules.json (disabled-safe empty starter profile until user stages Project a7C II steps)
     modules_json = {
+        "schema": "pilot.modules.v2",
+        "model": "a7c2",
+        "firmware": "2.01",
+        "require_sha256": True,
         "modules": [
-            {"name": "project_a7cii_bridge.so", "enabled": True}
-        ]
+            {
+                "name": "project_a7cii_bridge.so",
+                "enabled": True,
+                "model": "a7c2",
+                "sha256": bridge_audit["sha256"],
+            }
+        ],
     }
     (out_dir / "sd_card_root" / "pilot" / "modules.json").write_text(
         json.dumps(modules_json, indent=2) + "\n", encoding="utf-8", newline="\n"
@@ -547,7 +557,7 @@ def main() -> int:
             "device": "/dev/nflasha5",
             "on_camera_backup_path": "/usr/lib/pilot_wbi_hdr.bak",
             "expected_magic": "WBI2",
-            "valid_sizes_bytes": [4096, 65536],
+            "valid_sizes_bytes": [512, 4096, 65536],
             "verify_command": "python tools/verify_rollback_backup.py --appfw-backup <backup_appFw.so> --wbi-backup <pilot_wbi_hdr.bak>",
         },
         "on_camera_artifacts_to_purge_after_restore": [

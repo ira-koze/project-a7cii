@@ -19,9 +19,13 @@
 #include <string.h>
 
 #define UXMB_HOST_HOOK 1
+struct natv_bus;
+static struct natv_bus *g_fr_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_fr_natv_bus_ptr)
 #include "focus_rack_block.c"
 
 static struct ux_toast_bus g_uxmb_bus;
+static struct natv_bus g_fr_natv_bus;
 static int g_uxmb_enabled = 1;
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
@@ -121,6 +125,8 @@ static void reset_sim(void) {
     g_init_mag_ram = 0u;
     memset(&g_uxmb_bus, 0, sizeof(g_uxmb_bus));
     g_uxmb_enabled = 1;
+    memset(&g_fr_natv_bus, 0, sizeof(g_fr_natv_bus));
+    g_fr_natv_bus_ptr = &g_fr_natv_bus;
     g_sid = 0u;
     g_now_ms = 1000ULL;
     g_redraw_cnt = 0;
@@ -1357,6 +1363,37 @@ int main(void) {
     test_13_wave24_hyperfocal_servo_and_dof();
     test_14_wave25_af_focus_range_limiter();
     test_15_off_standby_and_instant_1to1_exit();
+
+    /* Wave 41: Optical Focus Ruler Strip (NATV_KIND_STRIP_BOTTOM | NATV_F_RULER_MODE) + Off/Clear/L38 cleanup */
+    {
+        reset_sim();
+        g_lens_pos = 1200u; g_focus_dist_mm = 1200u;
+        CHK(focus_commit(FOCUS_ALIASES[1u]) == 1u, "W41 Set A 1.2M");
+        g_lens_pos = 3800u; g_focus_dist_mm = 3800u;
+        CHK(focus_commit(FOCUS_ALIASES[2u]) == 1u, "W41 Set B 3.8M");
+        CHK(g_fr_natv_bus.card.seq > 0u && g_fr_natv_bus.card.src_id == NATV_SRC_RACK, "W41 armed ruler published");
+        CHK(g_fr_natv_bus.card.kind == NATV_KIND_STRIP_BOTTOM, "W41 ruler kind == STRIP_BOTTOM");
+        CHK(g_fr_natv_bus.card.flags == (NATV_F_RULER_MODE | NATV_F_DISMISS_MENU), "W41 ruler flags exact");
+        CHK(g_fr_natv_bus.card.meter_l == 0u && g_fr_natv_bus.card.meter_r == 100u && g_fr_natv_bus.card.meter_aux == 100u,
+            "W41 armed at B -> meter_l=0, meter_r=100, meter_aux=100");
+        CHK(strcmp(g_fr_natv_bus.card.line1, "A 1.2M ----------* B 3.8M") == 0, "W41 armed line1 exact");
+
+        /* Active A->B pull midpoint (50%) */
+        focus_set_hud_rack_progress(&g_host_data, 2u, 50u);
+        CHK(g_fr_natv_bus.card.meter_l == 0u && g_fr_natv_bus.card.meter_r == 50u && g_fr_natv_bus.card.meter_aux == 100u,
+            "W41 active pull 50% -> meter_r=50");
+        CHK(strcmp(g_fr_natv_bus.card.line1, "A 1.2M -----*----- B 3.8M") == 0, "W41 midpoint ruler line1 exact");
+
+        /* Row 0 Off -> clears ruler cleanly! */
+        CHK(focus_commit(FOCUS_ALIASES[0u]) == 1u, "W41 Row 0 Off");
+        CHK(g_fr_natv_bus.card.seq == 0u, "W41 Row 0 Off clears NATV ruler");
+
+        /* Re-arm and Clear A & B -> clears ruler cleanly! */
+        focus_refresh_hud(&g_host_data);
+        CHK(g_fr_natv_bus.card.seq > 0u, "W41 re-armed ruler active");
+        CHK(focus_commit(FOCUS_ALIASES[11u]) == 1u, "W41 Clear A & B");
+        CHK(g_fr_natv_bus.card.seq == 0u, "W41 Clear A & B clears NATV ruler");
+    }
 
     printf("\n=== HOST TEST SUMMARY: %d checks, %d failures ===\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

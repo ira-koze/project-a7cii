@@ -563,12 +563,16 @@ def collect_av_highfps_4k_writes(f8_allowed, target_h: int, bump_hevc_l52: bool 
             assert av[poff + 0x8c : poff + 0x8e] == struct.pack("<H", 2160)
             writes.append((poff + 0x8c, struct.pack("<H", 2160), struct.pack("<H", target_h)))
             if target_h == 2560:
-                # Wave 20.3 + 21.2 IMOLA2 VCD fix: PredMode 4->3 + GopStrFlags 0x80->0x00, +0xcc 0x01->0x00 + HEVC L6.0 (0xB4)
+                # Wave 42 CRITICAL IMOLA2 VCD MultiBuf fix (User Reports #39 & #50):
+                # At 3840x2560 HEVC (n_tiles=2400), PredMode=3 (n=11) overflows DMM 0x0477 (0x00d90000):
+                #   10b=0x00e98000 (+1.02 MiB OVERFLOW), 8b=0x01038000 (+2.66 MiB OVERFLOW) -> dyn_pool_mng err 0x3000!
+                # PredMode=1 / poff+0x91=1 / M=1 (matching stock 60p PredMode=1 HEVC 0x3cf01c..0x3cf51c & ff60p_menu)
+                # + GopStrFlags 0x80->0x00, +0xcc 0x01->0x00 + HEVC L6.0 (0xB4) drops MultiBuf to 0x00950000/0x00a58000!
                 assert av[base + 0x85] == 4 and av[poff + 0x91] == 4 and av[poff + 0x97] == 4
                 assert av[poff + 0xc8] == 0x80 and av[poff + 0xcc] == 0x01
-                writes.append((base + 0x85, b"\x04", b"\x03"))
-                writes.append((poff + 0x91, b"\x04", b"\x03"))
-                writes.append((poff + 0x97, b"\x04", b"\x03"))
+                writes.append((base + 0x85, b"\x04", b"\x01"))
+                writes.append((poff + 0x91, b"\x04", b"\x01"))
+                writes.append((poff + 0x97, b"\x04", b"\x01"))
                 writes.append((poff + 0xc8, b"\x80", b"\x00"))
                 writes.append((poff + 0xcc, b"\x01", b"\x00"))
                 lv = av[poff + 0x9e]
@@ -632,7 +636,7 @@ def collect_av_w14_og_multi():
     #   AND AVC L5.1 MaxFS (36,864) / HEVC L5.0-L5.2 MaxLumaPS (8,912,896)!
     #   Upgrade all 29 Long-GOP 24p/25p descriptors to 2CORE_ESRAM_SPEED (+0x38=(2,6), +0x78=2, prof+0x56=1280),
     #   all 21 AVC/S-I profiles to Level 6.0 (0x3c), and all 12 HEVC profiles to Level 6.0 (0xb4).
-    #   LD in 2CORE PredMode=3 = 0x0258a000 (39.36 MB <= 50.79 MB 0x474 limit, +11.43 MB headroom).
+    #   Wave 42: HEVC PredMode 3->1 / M 3->1 keeps BOTH LD (0x0258a000 <= 0x03070000) AND MultiBuf (0x00950000/0x00a58000 <= 0x00d90000) safe!
     n_lg, n_si, n_hevc, n_avc = 0, 0, 0, 0
     for base in sorted(touched_4k_descs):
         f0, f4, f8 = struct.unpack_from("<III", av, base)
@@ -653,6 +657,13 @@ def collect_av_w14_og_multi():
             n_si += 1
         if f0 == 0x0e:
             assert av[poff + 0x9e] == 0x96 and av[base + 0x85] == 3 and av[poff + 0x97] == 3
+            assert av[poff + 0xc8] == 0 and av[poff + 0xcc] == 0
+            # Wave 42 CRITICAL IMOLA2 VCD MultiBuf fix (User Reports #39 & #50; cold-boot L19 apply t=0):
+            # At 3840x2560 HEVC (n_tiles=2400), PredMode=3 overflows DMM 0x0477 (0x00d90000): 0x00e98000 (10b) /
+            # 0x01038000 (8b) -> err 0x3000 freeze on first Movie REC! PredMode=1 / M=1 (matching live-silicon-proven
+            # 5.7K Mode 2 & og_menu) -> 0x00950000 (10b, +4.25 MiB) / 0x00a58000 (8b, +3.22 MiB) <= 0x00d90000!
+            writes.append((base + 0x85, b"\x03", b"\x01"))
+            writes.append((poff + 0x97, b"\x03", b"\x01"))
             writes.append((poff + 0x9e, b"\x96", b"\xb4"))
             n_hevc += 1
         else:
@@ -707,7 +718,20 @@ def collect_av_w14_og_multi():
     for poff in (0x3a9f1c, 0x3aa01c, 0x3aa11c):
         writes.append((poff + 0xb0, av[poff + 0xb0 : poff + 0xc0], REF_AVC_150M[:16]))
         writes.append((poff + 0xc0, av[poff + 0xc0 : poff + 0xc8], REF_AVC_150M[16:24]))
-    assert len(writes) == 251 + 29 * 3 + 33 + 4 - 4, f"Unexpected write count: {len(writes)}"
+    assert len(writes) == 251 + 29 * 3 + 33 + 12 * 2 + 4 - 4, f"Unexpected write count: {len(writes)}"
+    # Build-time Imola2 VCD MultiBuf proof (vcd_firmware_imola2.bin:0x800663f4 + DmmCfg 0x0477=0x00d90000):
+    def _vcd_multibuf(w: int, h: int, pred_mode: int, is_8bit: int) -> int:
+        n_tiles = (w // 64) * (h // 64)
+        mb_h = h // 16
+        s3 = n_tiles << 9
+        s1 = n_tiles << (7 if is_8bit else 6)
+        n_buf = 11 if pred_mode == 3 else (7 if pred_mode == 1 else 15)
+        raw = s3 * n_buf + s1 * n_buf + (mb_h << 8) * 2
+        return (raw + 0x7FFF) & ~0x7FFF
+    assert _vcd_multibuf(3840, 2560, 3, 0) == 0x00E98000 > 0x00D90000
+    assert _vcd_multibuf(3840, 2560, 3, 1) == 0x01038000 > 0x00D90000
+    assert _vcd_multibuf(3840, 2560, 1, 0) == 0x00950000 <= 0x00D90000
+    assert _vcd_multibuf(3840, 2560, 1, 1) == 0x00A58000 <= 0x00D90000
     return writes
 
 

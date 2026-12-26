@@ -119,10 +119,21 @@ LIBSC_XFER           = 0x00013D90
 # Verified Ver. 2.01 CP (cpapp-b.bin, base 0x00108000) addresses & exact stock bytes
 CP_BASE             = 0x00108000
 CP_MAILBOX_VA       = 0x001158C0
-CP_HOOK_CAVE_VA     = 0x00115900
+CP_HOOK_CAVE_VA     = 0x00C2FF40  # verified executable SOLID .text slack (0x00C2F3E0..0x00C2FFFF, 0 Frontier cols!)
+CP_EXEC_CAVE_LO     = 0x00C2F3E0
+CP_EXEC_CAVE_HI     = 0x00C30000
+CP_COLD_FLUSH_VA    = 0x00C2FF00
 CP_SITE_VA          = 0x00AB7AFA
 CP_SITE_STOCK_10B   = bytes([0x41, 0xF6, 0x35, 0x30, 0x10, 0x80, 0x01, 0x20, 0x70, 0x47])
-CP_PATCH_BW_4B      = bytes([0x5D, 0xF6, 0x01, 0x9F])  # b.w #0x00115900
+CP_PATCH_BW_4B      = bytes([0x78, 0xF1, 0x21, 0xBA])  # b.w #0x00c2ff40 (Capstone-verified!)
+# Optional / superseded standalone CP headers NOT in any of the 4 Unified Frontier profiles
+# (also guarded at runtime by Pre-flight Guard 1 requiring 64 zero bytes at 0x00C2FF40!):
+LEGACY_EXCL_CP_CAVE_HEADERS = {
+    "expected_words_af_spot_custom_cp_c2_v1.h",
+    "expected_words_highfps_scope_cp_c2_v1.h",
+    "expected_words_og_multi_cp_c2_v1.h",
+    "expected_words_og_multi_cp_pal_c2_v1.h",
+}
 CP_THUMB_HOOK_52B   = bytes.fromhex(
     "012812d845f6c003c0f21103d3f800c044f24121c5f249318c4506d1043333f8101011b111800120704741f63530108001207047"
 )
@@ -242,7 +253,9 @@ def verify_source_invariants():
     assert "anib_cp_write_allowed" in blk, "Missing CP address fence!"
     assert "an_read_rec_status" in blk, "Missing REC guard!"
     assert "an_rollback_from_snap" in blk, "Missing snapshot rollback!"
-    print("  [SOURCE AUDIT] 0 /tmp/ paths, 0 CDNs, strict CP fence + REC guard + rollback verified!")
+    assert "an_cp_poke_raw32" in blk and "an_cp_peek_raw32" in blk, "Missing raw-poke I-cache flush!"
+    assert "natv_card_bus.h" in blk and "natv_publish_pill" in blk and "natv_clear_pill" in blk, "Missing NATV pill wiring!"
+    print("  [SOURCE AUDIT] 0 /tmp/ paths, 0 CDNs, strict CP fence + raw-poke I-cache + NATV pill + REC guard verified!")
 
 
 def verify_ver201_cpapp_and_thumb2():
@@ -250,9 +263,15 @@ def verify_ver201_cpapp_and_thumb2():
     sha = hashlib.sha256(cp).hexdigest()
     assert sha == EXP_SHA_CPAPP, f"cpapp-b.bin SHA mismatch: {sha}"
 
-    # 1. Verify 0x001158C0..0x0011593F (128 B: mailbox + Thumb-2 hook cave) is 100% all-zero stock!
+    # 1. Verify pure-data mailbox (0x001158C0..+64) AND executable SOLID .text cave (0x00C2FD00..+64)
+    #    are 100% all-zero stock, 64 B aligned, and cave lies strictly inside 0x00C2F3E0..0x00C2FF00!
+    assert (CP_MAILBOX_VA & 63) == 0 and (CP_HOOK_CAVE_VA & 63) == 0
+    assert CP_EXEC_CAVE_LO <= CP_HOOK_CAVE_VA and CP_HOOK_CAVE_VA + 64 <= CP_EXEC_CAVE_HI
+    assert CP_HOOK_CAVE_VA + 64 <= CP_COLD_FLUSH_VA or CP_HOOK_CAVE_VA >= CP_COLD_FLUSH_VA + 64
     mb_off = CP_MAILBOX_VA - CP_BASE
-    assert cp[mb_off : mb_off + 128] == b"\x00" * 128, "CP 0x001158C0..0x0011593F is NOT all-zero!"
+    cv_off = CP_HOOK_CAVE_VA - CP_BASE
+    assert cp[mb_off : mb_off + 64] == b"\x00" * 64, "CP mailbox 0x001158C0..+64 is NOT all-zero!"
+    assert cp[cv_off : cv_off + 64] == b"\x00" * 64, f"CP exec cave 0x{CP_HOOK_CAVE_VA:08x}..+64 is NOT all-zero!"
 
     # 2. Verify exact 10 B stock get_gyro_sensitivity @ 0x00ab7afa..0x00ab7b03
     s_off = CP_SITE_VA - CP_BASE
@@ -272,29 +291,47 @@ def verify_ver201_cpapp_and_thumb2():
     hdr_s = cp[hdr_off : hdr_off + 2048]
     assert b"GyroPIDOUT_Gain_0" in hdr_s and b"GyroPIDOUT_Gain_1" in hdr_s
 
-    # 5. Disassemble & verify our 52 B Thumb-2 hook @ 0x00115900 and 4 B B.W @ 0x00ab7afa!
+    # 5. Disassemble & verify our 52 B Thumb-2 hook @ 0x00c2fd00 and 4 B B.W @ 0x00ab7afa!
     bw_ins = list(md_t.disasm(CP_PATCH_BW_4B, CP_SITE_VA))
     assert len(bw_ins) == 1 and bw_ins[0].mnemonic == "b.w" and int(bw_ins[0].op_str.lstrip("#"), 0) == CP_HOOK_CAVE_VA
     hk_ins = list(md_t.disasm(CP_THUMB_HOOK_52B, CP_HOOK_CAVE_VA))
     assert sum(i.size for i in hk_ins) == len(CP_THUMB_HOOK_52B)
     assert hk_ins[0].mnemonic == "cmp" and hk_ins[-1].mnemonic == "bx" and hk_ins[-4].op_str == "r0, #0x1b35"
+    # Verify every internal branch inside the 52 B Thumb-2 hook lands on the fallback movw r0, #0x1b35!
+    fb_va = CP_HOOK_CAVE_VA + 0x2A
+    for ins in hk_ins:
+        if ins.mnemonic in ("bhi", "bne", "cbz"):
+            tgt_tok = ins.op_str.split(",")[-1].strip().lstrip("#")
+            assert int(tgt_tok, 0) == fb_va, f"Unexpected branch target {ins.mnemonic} {ins.op_str}"
 
-    # 6. Verify 0 collisions with ALL existing CP expected_words_*.h headers!
-    our_cp_bytes = set(range(CP_MAILBOX_VA, CP_MAILBOX_VA + 128)) | set(range(CP_SITE_VA, CP_SITE_VA + 4))
+    # 6. Verify 0 collisions across ALL CP expected_words_*.h headers (mailbox+site across ALL;
+    #    executable cave 0x00C2FD00..+64 across ALL active Wave 15-41 headers!)
+    always_cp_bytes = set(range(CP_MAILBOX_VA, CP_MAILBOX_VA + 64)) | set(range(CP_SITE_VA, CP_SITE_VA + 4))
+    cave_cp_bytes   = set(range(CP_HOOK_CAVE_VA, CP_HOOK_CAVE_VA + 64))
     test_ct6 = MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
-    cp_checked = 0
-    for d in (_paths.HELPER_DIR, test_ct6 / "helper"):
+    cp_checked, active_checked = 0, 0
+    seen_cp = set()
+    for d in (_paths.HELPER_DIR, test_ct6 / "helper", REPO_ROOT / ".build_work"):
         if not d.exists():
             continue
-        for hp in sorted(d.glob("expected_words_*.h")):
+        for hp in sorted(d.rglob("expected_words_*.h")):
+            if hp.name in seen_cp:
+                continue
+            seen_cp.add(hp.name)
             cp_checked += 1
+            is_legacy = hp.name in LEGACY_EXCL_CP_CAVE_HEADERS
+            if not is_legacy:
+                active_checked += 1
             txt = hp.read_text(encoding="utf-8", errors="replace")
             for m in re.finditer(r"\{\s*0x([0-9a-fA-F]+)\s*,", txt):
                 a = int(m.group(1), 16)
                 for b in range(a, a + 4):
-                    assert b not in our_cp_bytes, f"CP COLLISION with {hp.name} @ 0x{b:08x}!"
-    print(f"  [VER 2.01 CPAPP] Verified cpapp-b.bin (0x00ab7afa stock + 4/4 BIS/SPI callers + 0x001158C0..593F all-zero + "
-          f"52B Thumb-2 hook + 0 collisions across {cp_checked} CP headers)!")
+                    assert b not in always_cp_bytes, f"CP MAILBOX/SITE COLLISION with {hp.name} @ 0x{b:08x}!"
+                    if not is_legacy:
+                        assert b not in cave_cp_bytes, f"CP EXEC CAVE COLLISION with {hp.name} @ 0x{b:08x}!"
+    print(f"  [VER 2.01 CPAPP] Verified cpapp-b.bin (0x00ab7afa stock + 4/4 BIS/SPI callers + "
+          f"mailbox 0x{CP_MAILBOX_VA:08x} + exec cave 0x{CP_HOOK_CAVE_VA:08x} all-zero + "
+          f"52B Thumb-2 hook + 0 collisions across {active_checked}/{cp_checked} active CP headers)!")
 
 
 def audit_dead_donor_leaf(appfw: Elf64Img):
@@ -752,7 +789,7 @@ def run_c_unit_tests(skip_qemu: bool):
         if not skip_qemu:
             wsl_test_c = _to_wsl(test_c)
             wsl_inc    = _to_wsl(COMMON_DIR)
-            wsl_gcc_bin = "/tmp/test_anamorphic_ibis_gcc"
+            wsl_gcc_bin = "/tmp/w41_test_anamorphic_ibis_gcc"
             out_g = run(["wsl", "-d", "Ubuntu", "--", "bash", "-ec",
                          f"trap 'rm -f {wsl_gcc_bin}' EXIT; "
                          f"gcc -O2 -Wall -Wextra -Werror -DHOST_TEST=1 -std=gnu11 -I'{wsl_inc}' '{wsl_test_c}' -o {wsl_gcc_bin}; "
@@ -933,10 +970,11 @@ def main():
         print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {65520 - len(raw):5d} B) SHA256={sha}")
         pins[lv] = {"sha256": sha, "bytes": len(raw), "path": str(out_so)}
 
-    run_c_unit_tests(skip_qemu=args.skip_qemu)
+    skip_qemu = args.skip_qemu or _paths.skip_qemu()
+    run_c_unit_tests(skip_qemu=skip_qemu)
     run_c2_selftests(pins)
     l1_rep = None
-    if not args.skip_qemu:
+    if not skip_qemu:
         l1_rep = run_layer1_coexistence_smoke(pins)
 
     des_doc = {

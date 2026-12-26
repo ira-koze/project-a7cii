@@ -13,7 +13,13 @@ typedef unsigned int       u32;
 typedef unsigned short     u16;
 typedef unsigned char      u8;
 
+struct natv_bus;
+static struct natv_bus *g_ps_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_ps_natv_bus_ptr)
+
 #include "pixel_shift_block.c"
+
+static struct natv_bus g_ps_natv_bus;
 
 /* Synthetic Sony libstdc++ std::unordered_map & std::_Rb_tree nodes matching exact appFw.so offsets */
 struct mock_map_node {
@@ -445,6 +451,27 @@ int main(void) {
     assert(ps_commit(PS_ALIAS_4SHOT) == 1u);
     assert(g_ps_int4 == 0u && g_ps_int16 == 0u && g_ps_f76 == 0u);
     assert(g_ps_host_data.sanitized_cnt == san0 + 3u);
+
+    /* 9. Wave 41: NATV corner pill ("PSHIFT 4-SHOT" / "PSHIFT 16-SHOT") on parent & sub-interval commits + Off clear! */
+    memset(&g_ps_natv_bus, 0, sizeof(g_ps_natv_bus));
+    g_ps_natv_bus_ptr = &g_ps_natv_bus;
+    g_sysmode = 2u; g_rec_stat = 0u; g_exp_mode = 4u; g_shut_type = 1u; g_silent_mode = 1u;
+    g_file_fmt = 0u; g_drive_mode = 0u; g_flash_mode = 2u; g_flash_stat = 0u;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u);
+    assert(g_ps_natv_bus.pills[0].seq > 0u && g_ps_natv_bus.pills[0].src_id == NATV_SRC_PSHIFT);
+    assert(strcmp(g_ps_natv_bus.pills[0].text, "PSHIFT 4-SHOT") == 0);
+    /* Sub-interval commit while already 4-shot re-publishes PSHIFT 4-SHOT cleanly */
+    assert(ps_sub4_commit(PS_SUB4_ALIAS_MIN + 2u) == 1u);
+    assert(strcmp(g_ps_natv_bus.pills[0].text, "PSHIFT 4-SHOT") == 0);
+    /* Sub-interval 16-shot arms 16-shot and publishes PSHIFT 16-SHOT */
+    assert(ps_sub16_commit(PS_SUB16_ALIAS_MIN + 1u) == 1u);
+    assert(strcmp(g_ps_natv_bus.pills[0].text, "PSHIFT 16-SHOT") == 0);
+    /* Sub-interval 16-shot while already 16-shot retains PSHIFT 16-SHOT */
+    assert(ps_sub16_commit(PS_SUB16_ALIAS_MIN + 3u) == 1u);
+    assert(strcmp(g_ps_natv_bus.pills[0].text, "PSHIFT 16-SHOT") == 0);
+    /* Row 0 Off (alias 992) clears corner pill cleanly */
+    assert(ps_commit(PS_ALIAS_OFF) == 1u);
+    assert(g_ps_natv_bus.pills[0].seq == 0u && g_ps_natv_bus.card.seq == 0u);
 
     printf("ALL PIXEL_SHIFT v1 UNIT TESTS PASSED (ok=%u, map=%u, tree=%u, legacy_toasts=%u, uxmb_seq=%u, san=%u)!\n",
            g_ps_host_data.ok_cnt, g_ps_host_data.map_zeroed, g_ps_host_data.tree_zeroed,

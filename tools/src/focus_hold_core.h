@@ -85,6 +85,14 @@ typedef unsigned long long fh_u64;
 #define FH_SNAP_MAX_STEP       48u
 #define FH_SNAP_TIMEOUT_MS     2500u
 #define FH_SNAP_STALL_LIMIT    14u
+#define FH_SNAP_DIST_WAIT_LIM  16u   /* 800 ms wait for AF-C -> MF NID_FOCUS_POS_DISP */
+#define FH_SNAP_WAKE_START     2u    /* start zero-net MF wake nudges after 100 ms */
+#define FH_SNAP_LV_SETTLE_TICKS 2u   /* 100 ms LiveView settle after exiting Sony Menu */
+
+/* Verified Ver. 2.01 LiveView + Focus Magnifier screen masks (matches focus_rack_block.c) */
+#define FH_LCD_SID_MASK        0x00805A2Du /* sids {0,2,3,5,9,11,12,14,23} */
+#define FH_EVF_SID_MASK        0x01002412u /* sids {1,4,10,13,24} */
+#define FH_MAG_SID_MASK        0x001F8000u /* sids {15,16,17,18,19,20} */
 
 #define FH_SNAP_CMD_NONE       0u
 #define FH_SNAP_CMD_MF_STEP    1u    /* PID 0x4020 bounded step */
@@ -123,6 +131,8 @@ typedef struct fh_snap_ctrl {
     fh_u32 stall_ticks;
     fh_u32 opp_ticks;
     fh_u32 settle_ticks;
+    fh_u32 dist_wait_ticks;    /* ticks waiting for valid encoder distance after AF-C -> MF */
+    fh_u32 wake_nudges;        /* zero-net alternating +/-2 MF steps to wake NID_FOCUS_POS_DISP */
     fh_u32 status;             /* FH_SNAP_ST_* */
     fh_u32 abort_reason;       /* FH_SNAP_ERR_* */
 } fh_snap_ctrl_t;
@@ -500,7 +510,9 @@ static inline void fh_step(fh_state_t *st,
 
     fh_u32 watch_only = (eff_mode == FH_ROW_WATCH_ONLY) ? 1u : 0u;
     fh_u32 cap_ms     = fh_hold_cap_ms(eff_mode);
-    fh_u32 dist_valid = (s->dist_mm > 0u && s->dist_mm < 0x7FFFFFFFu) ? 1u : 0u;
+    fh_u32 clean_dist = (s->dist_mm == FH_SNAP_DIST_INF_MM) ? FH_SNAP_DIST_INF_MM
+                      : (((fh_i32)s->dist_mm <= 0) ? 0u : s->dist_mm);
+    fh_u32 dist_valid = (clean_dist > 0u && clean_dist < FH_SNAP_DIST_INF_MM) ? 1u : 0u;
 
     /* First valid sample initializes baseline */
     if (st->session_valid == 0u) {
@@ -511,7 +523,7 @@ static inline void fh_step(fh_state_t *st,
         st->good_side     = (s->primary.side > 0u) ? s->primary.side : 64u;
         st->prev_moved    = 0u;
         st->usual_score   = s->primary.score * 8u + 1u;
-        st->good_dist_mm  = dist_valid ? s->dist_mm : 0u;
+        st->good_dist_mm  = dist_valid ? clean_dist : 0u;
         st->had_face      = s->face_detected;
         st->good_ms       = s->now_ms;
         st->last_ms       = s->now_ms;
@@ -533,8 +545,8 @@ static inline void fh_step(fh_state_t *st,
     /* Signal 2: Physical foreground occlusion depth-snap (e.g. passer-by walks closer while face drops) */
     fh_u32 dist_occ = 0u;
     if (dist_valid && st->good_dist_mm > FH_DIST_JUMP_MIN_MM &&
-        s->dist_mm + FH_DIST_JUMP_MIN_MM < st->good_dist_mm &&
-        (s->dist_mm * 4u < st->good_dist_mm * 3u) &&
+        clean_dist + FH_DIST_JUMP_MIN_MM < st->good_dist_mm &&
+        (clean_dist * 4u < st->good_dist_mm * 3u) &&
         (st->had_face != 0u && s->face_detected == 0u)) {
         dist_occ = 1u;
     }
@@ -576,7 +588,7 @@ static inline void fh_step(fh_state_t *st,
     if (s->primary.side > 0u) st->good_side = s->primary.side;
     st->usual_score = st->usual_score - (st->usual_score >> 3) + s->primary.score;
     if (st->usual_score == 0u) st->usual_score = 1u;
-    if (dist_valid) st->good_dist_mm = s->dist_mm;
+    if (dist_valid) st->good_dist_mm = clean_dist;
     if (s->face_detected != 0u) st->had_face = 1u;
     st->good_ms = s->now_ms;
     st->last_ms = s->now_ms;
@@ -650,7 +662,17 @@ static inline fh_u32 fh_snap_next_preset(fh_u32 cur) {
     return FH_SNAP_2_5M;
 }
 
+/* Sanitize Ver. 2.01 APPFW_FOCUS_DIST_OFF (0x07E829D8):
+ *   - 0x7FFFFFFF = Infinity (valid optical INF from Event 0x1D5 @ 0x02DE4E24)
+ *   - 0xFFFFFFFF (-1) or <= 0 = distance scale hidden/unavailable (e.g. AF-C Event 0x104 @ 0x02DDF7F8)! */
+static inline fh_u32 fh_sanitize_dist_mm(fh_u32 raw) {
+    if (raw == FH_SNAP_DIST_INF_MM) return FH_SNAP_DIST_INF_MM;
+    if ((fh_i32)raw <= 0) return 0u;
+    return raw;
+}
+
 static inline fh_u32 fh_dist_to_udiopter(fh_u32 dist_mm) {
+    dist_mm = fh_sanitize_dist_mm(dist_mm);
     if (dist_mm == 0u || dist_mm >= FH_SNAP_DIST_INF_MM) return 0u;
     if (dist_mm < 50u) dist_mm = 50u;
     return (fh_u32)(1000000000ULL / (fh_u64)dist_mm);
@@ -691,6 +713,8 @@ static inline void fh_snap_ctrl_init(fh_snap_ctrl_t *c, fh_u32 preset, fh_u32 ta
     c->stall_ticks      = 0u;
     c->opp_ticks        = 0u;
     c->settle_ticks     = 0u;
+    c->dist_wait_ticks  = 0u;
+    c->wake_nudges      = 0u;
     c->status           = FH_SNAP_ST_SEEKING;
     c->abort_reason     = FH_SNAP_ERR_OK;
 }
@@ -721,16 +745,36 @@ static inline fh_u32 fh_snap_ctrl_step(fh_snap_ctrl_t *c, fh_u32 meas_pos, fh_u3
         c->abort_reason = FH_SNAP_ERR_LENS_SWAP;
         return FH_SNAP_ST_ABORT;
     }
-    if (meas_dist_mm == 0u) {
-        out_cmd->kind = FH_SNAP_CMD_STOP;
-        c->status = FH_SNAP_ST_ABORT;
-        c->abort_reason = FH_SNAP_ERR_UNENCODED;
-        return FH_SNAP_ST_ABORT;
-    }
-
     if (dt_ms == 0u) dt_ms = FH_TICK_MS;
     if (dt_ms > 250u) dt_ms = 250u;
     c->elapsed_ms += dt_ms;
+
+    /* Sanitize raw 0xFFFFFFFF (-1 in AF-C) -> 0u and wait / gently wake NID_FOCUS_POS_DISP! */
+    meas_dist_mm = fh_sanitize_dist_mm(meas_dist_mm);
+    if (meas_dist_mm == 0u) {
+        c->dist_wait_ticks++;
+        c->prev_pos = meas_pos;
+        c->has_prev = 1u;
+        c->last_cmd_dir = 0;
+        c->last_cmd_step = 0u;
+        if (c->dist_wait_ticks > FH_SNAP_DIST_WAIT_LIM || c->elapsed_ms >= FH_SNAP_TIMEOUT_MS) {
+            out_cmd->kind = FH_SNAP_CMD_STOP;
+            c->status = FH_SNAP_ST_ABORT;
+            c->abort_reason = FH_SNAP_ERR_UNENCODED;
+            return FH_SNAP_ST_ABORT;
+        }
+        /* Emit bounded zero-net alternating +/-2 MF steps to wake CP distance telemetry on E-mount lenses */
+        if (c->dist_wait_ticks >= FH_SNAP_WAKE_START &&
+            (c->dist_wait_ticks & 1u) == 0u &&
+            c->wake_nudges < 4u) {
+            out_cmd->kind = FH_SNAP_CMD_MF_STEP;
+            out_cmd->dir  = (c->wake_nudges & 1u) ? -1 : 1;
+            out_cmd->step = 2u;
+            c->wake_nudges++;
+        }
+        return FH_SNAP_ST_SEEKING;
+    }
+    c->dist_wait_ticks = 0u;
     c->tick_count++;
 
     /* Manual focus ring touch guard: never fight the photographer's hand! */
@@ -819,6 +863,178 @@ static inline fh_u32 fh_snap_ctrl_step(fh_snap_ctrl_t *c, fh_u32 meas_pos, fh_u3
     c->last_cmd_dir  = dir;
     c->last_cmd_step = out_cmd->step;
     return FH_SNAP_ST_SEEKING;
+}
+
+/* Spatial 5-slot Snap/Lock ring for interactive [L/R] NATV bottom strip:
+ *   slot 1 = 1.5M, slot 2 = 2.5M, slot 3 = 5.0M, slot 4 = HYP, slot 5 = AF-LOCK. */
+static inline fh_u32 fh_snap_to_slot(fh_u32 snap_preset, fh_u32 latch) {
+    if (latch != 0u) return 5u;
+    if (snap_preset >= FH_SNAP_1_5M && snap_preset <= FH_SNAP_HYP) return snap_preset;
+    return 0u;
+}
+
+static inline void fh_snap_step_slot(fh_u32 cur_snap, fh_u32 cur_latch, fh_i32 delta,
+                                     fh_u32 *out_snap, fh_u32 *out_latch) {
+    fh_u32 sl = fh_snap_to_slot(cur_snap, cur_latch);
+    if (sl == 0u) sl = 2u; /* default 2.5M */
+    if (delta > 0)      sl = (sl >= 5u) ? 1u : (sl + 1u);
+    else if (delta < 0) sl = (sl <= 1u) ? 5u : (sl - 1u);
+    if (sl == 5u) {
+        *out_snap  = FH_SNAP_OFF;
+        *out_latch = 1u;
+    } else {
+        *out_snap  = sl;
+        *out_latch = 0u;
+    }
+}
+
+static inline fh_u32 fh_app_ch(char *dst, fh_u32 pos, fh_u32 cap, char c) {
+    if (pos + 1u < cap) dst[pos++] = c;
+    if (cap > 0u) dst[pos] = '\0';
+    return pos;
+}
+
+static inline fh_u32 fh_app_str(char *dst, fh_u32 pos, fh_u32 cap, const char *s) {
+    if (!s) return pos;
+    for (fh_u32 i = 0u; s[i] != '\0' && pos + 1u < cap; i++) dst[pos++] = s[i];
+    if (cap > 0u) dst[pos] = '\0';
+    return pos;
+}
+
+static inline fh_u32 fh_app_u32(char *dst, fh_u32 pos, fh_u32 cap, fh_u32 v) {
+    char tmp[12];
+    fh_u32 n = 0u;
+    do { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; } while (v != 0u && n < 12u);
+    while (n > 0u) pos = fh_app_ch(dst, pos, cap, tmp[--n]);
+    return pos;
+}
+
+/* Pure-integer distance formatter (0 FP/SIMD): "1.5M", "2.5M", "12M", "INF", "--". */
+static inline fh_u32 fh_app_dist_short(char *dst, fh_u32 pos, fh_u32 cap, fh_u32 mm) {
+    mm = fh_sanitize_dist_mm(mm);
+    if (mm == 0u) return fh_app_str(dst, pos, cap, "--");
+    if (mm >= FH_SNAP_DIST_INF_MM || mm >= 99000u) return fh_app_str(dst, pos, cap, "INF");
+    fh_u32 tenths = (mm + 50u) / 100u; /* decimeters, rounded */
+    fh_u32 whole  = tenths / 10u;
+    fh_u32 frac   = tenths % 10u;
+    pos = fh_app_u32(dst, pos, cap, whole);
+    if (whole < 10u) {
+        pos = fh_app_ch(dst, pos, cap, '.');
+        pos = fh_app_ch(dst, pos, cap, (char)('0' + frac));
+    }
+    return fh_app_ch(dst, pos, cap, 'M');
+}
+
+/* Format pure 7-bit ASCII NATV corner pill (<= 19 chars, 2D pure-.rodata tables -> 0 .data.rel.ro!). */
+static inline int fh_fmt_pill(char *out, fh_u32 cap, fh_u32 mode, fh_u32 latch,
+                              fh_u32 snap_preset, fh_u32 holding, fh_u32 snap_seeking,
+                              fh_u32 *out_accent) {
+    static const char k_snap[5][20] = {
+        "",
+        "SNAP 1.5M",
+        "SNAP 2.5M",
+        "SNAP 5.0M",
+        "SNAP HYPERFOCAL",
+    };
+    static const char k_snap_seek[5][20] = {
+        "",
+        "SNAP 1.5M SEEKING",
+        "SNAP 2.5M SEEKING",
+        "SNAP 5.0M SEEKING",
+        "SNAP HYP SEEKING",
+    };
+    static const char k_mode[5][20] = {
+        "",
+        "FOCUS HOLD",
+        "FOCUS HOLD SPORT",
+        "FOCUS HOLD TIGHT",
+        "FH WATCH LOG",
+    };
+    if (!out || cap < 2u) return 0;
+    const char *s = (const char *)0;
+    fh_u32 acc = 1u; /* NATV_ACCENT_TEAL */
+    if (latch != 0u) {
+        s = "AF-LOCK";
+        acc = 0u; /* NATV_ACCENT_GOLD */
+    } else if (snap_preset >= FH_SNAP_1_5M && snap_preset <= FH_SNAP_HYP) {
+        s = snap_seeking ? k_snap_seek[snap_preset] : k_snap[snap_preset];
+        acc = snap_seeking ? 0u : ((snap_preset == FH_SNAP_HYP) ? 1u : 2u);
+    } else if (mode >= FH_ROW_STANDARD && mode <= FH_ROW_WATCH_ONLY) {
+        if (holding != 0u) {
+            s = "HOLD ACTIVE";
+            acc = 0u; /* NATV_ACCENT_GOLD */
+        } else {
+            s = k_mode[mode];
+            acc = (mode == FH_ROW_WATCH_ONLY) ? 2u : 1u;
+        }
+    }
+    if (!s) {
+        out[0] = '\0';
+        if (out_accent) *out_accent = 4u;
+        return 0;
+    }
+    fh_u32 i = 0u;
+    while (s[i] != '\0' && i + 1u < cap) { out[i] = s[i]; i++; }
+    out[i] = '\0';
+    if (out_accent) *out_accent = acc;
+    return 1;
+}
+
+/* Format pure 7-bit ASCII interactive NATV bottom strip title & status line (0 FP/SIMD, 0 relocs). */
+static inline void fh_fmt_snap_strip(char *title, fh_u32 tcap,
+                                     char *line1, fh_u32 lcap,
+                                     char *hints, fh_u32 hcap,
+                                     fh_u32 snap_preset, fh_u32 latch,
+                                     fh_u32 snap_status, fh_u32 abort_reason,
+                                     fh_u32 cur_dist_mm, fh_u32 tgt_dist_mm,
+                                     fh_u32 *out_accent, fh_u32 *out_prog_cur) {
+    static const char k_tname[5][12] = {
+        "SNAP", "SNAP 1.5M", "SNAP 2.5M", "SNAP 5.0M", "SNAP HYP"
+    };
+    if (title && tcap > 0u) title[0] = '\0';
+    if (line1 && lcap > 0u) line1[0] = '\0';
+    if (hints && hcap > 0u) hints[0] = '\0';
+
+    if (latch != 0u) {
+        (void)fh_app_str(title, 0u, tcap, "AF-LOCK LATCH");
+        fh_u32 lp = fh_app_str(line1, 0u, lcap, "CUR ");
+        lp = fh_app_dist_short(line1, lp, lcap, cur_dist_mm);
+        (void)fh_app_str(line1, lp, lcap, "  HOLD ON");
+        (void)fh_app_str(hints, 0u, hcap, "[L/R] SNAP  [CTR] 2.5M  [MENU] HIDE");
+        if (out_accent)   *out_accent   = 0u; /* NATV_ACCENT_GOLD */
+        if (out_prog_cur) *out_prog_cur = 5u;
+        return;
+    }
+
+    fh_u32 pr = (snap_preset >= FH_SNAP_1_5M && snap_preset <= FH_SNAP_HYP) ? snap_preset : FH_SNAP_2_5M;
+    fh_u32 tp = fh_app_str(title, 0u, tcap, k_tname[pr]);
+    fh_u32 acc = (pr == FH_SNAP_HYP) ? 1u : 2u;
+    if (snap_status == FH_SNAP_ST_SEEKING) {
+        (void)fh_app_str(title, tp, tcap, " [SEEK]");
+        acc = 0u; /* GOLD while driving motor */
+    } else if (snap_status == FH_SNAP_ST_LOCKED) {
+        (void)fh_app_str(title, tp, tcap, " [OK]");
+        acc = 1u; /* TEAL on lock */
+    } else if (snap_status == FH_SNAP_ST_ABORT) {
+        if (abort_reason == FH_SNAP_ERR_RING_TOUCH) {
+            (void)fh_app_str(title, tp, tcap, " [MF]");
+            acc = 4u;
+        } else {
+            (void)fh_app_str(title, tp, tcap, " [LIMIT]");
+            acc = 3u; /* WARN */
+        }
+    } else {
+        (void)fh_app_str(title, tp, tcap, " [ARM]");
+    }
+
+    fh_u32 lp = fh_app_str(line1, 0u, lcap, "CUR ");
+    lp = fh_app_dist_short(line1, lp, lcap, cur_dist_mm);
+    lp = fh_app_str(line1, lp, lcap, "  TGT ");
+    (void)fh_app_dist_short(line1, lp, lcap, tgt_dist_mm);
+
+    (void)fh_app_str(hints, 0u, hcap, "[L/R] PRESET  [CTR] SNAP  [MENU] HIDE");
+    if (out_accent)   *out_accent   = acc;
+    if (out_prog_cur) *out_prog_cur = pr;
 }
 
 #endif /* FOCUS_HOLD_CORE_H */

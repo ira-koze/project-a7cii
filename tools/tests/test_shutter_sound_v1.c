@@ -713,6 +713,9 @@ static void test_real_capture_edge_trigger(void) {
     CHECK(g_mock_captures == 3u, "standalone Dial Switch SFX produces 0 capture plays when shutter mode is Off");
 
     /* Wave 40 Fsys /dev/mmcaa MBR SD detection (for SD Custom WAV, 0 NAND!) */
+    g_sh_nflash_hits = 0; g_sh_mock_dev = "/nondev/rm2"; g_sh_mock_drv = 'C'; g_sh_mock_msk = (1u << 2u);
+    CHECK(sh_fsys_probe_sd_drive(sh_mock_get_drv, sh_mock_get_msk, NULL) == 'C' && g_sh_nflash_hits == 0,
+          "Ver. 2.01 Shutter SD WAV probe resolves /nondev/rm2 -> 'C' with 0 NAND probes");
     g_sh_nflash_hits = 0; g_sh_mock_dev = "/dev/mmcaa"; g_sh_mock_drv = 'A'; g_sh_mock_msk = 1u;
     CHECK(sh_fsys_probe_sd_drive(sh_mock_get_drv, sh_mock_get_msk, NULL) == 'A' && g_sh_nflash_hits == 0,
           "W40 Shutter SD WAV probe resolves /dev/mmcaa -> 'A' with 0 NAND probes");

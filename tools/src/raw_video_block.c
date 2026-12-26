@@ -370,16 +370,17 @@ static char rawv_fsys_sd_drive(const struct rawv_fsys_api *api) {
     char d = rawv_fsys_probe_removable(api->get_drive_letter, mask, have_mask);
     if (d != '\0') return d;
     if (dlsym_ready()) {
+        int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
         for (u32 s = 0u; s < 3u; ++s) {
             const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
             char sdev[22];
             for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
             sdev[21] = '\0';
-            if (!rawv_fsys_is_removable_dev(sdev)) continue;
-            char sdrv = rawv_fsys_validate_sd_drive((int)sl[0x19u], mask, have_mask);
-            if (sdrv != '\0' && rawv_fsys_validate_sd_drive(api->get_drive_letter(sdev), mask, have_mask) == sdrv) {
-                return sdrv;
-            }
+            if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
+            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+            if (mtype != 3u && mtype != 9u && !rawv_fsys_is_removable_dev(sdev)) continue;
+            char sdrv = rawv_fsys_validate_sd_drive((int)sl[0x19u], mask, slot_chk);
+            if (sdrv != '\0') return sdrv;
         }
     }
     return '\0';

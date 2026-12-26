@@ -66,6 +66,7 @@ static const u32 FTRIG_ALIASES[FTRIG_NROWS] = { 1474u, 1475u, 1476u, 1477u, 1478
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
 
 #define FT_WORKER_STOPPED     0u
@@ -166,6 +167,15 @@ struct ftrig_data {
     struct ftrig_lightning_sm lightning;
     struct ftrig_audio_sm     audio;
     char toast_buf[48];
+
+    /* Wave 41 NATV interactive reticle card & background pill state */
+    u32 sens_level;         /* 1..10 live sensitivity (default FTRIG_SENS_DEFAULT = 5) */
+    u32 natv_minimized;     /* 0 = reticle card active, 1 = corner pill background */
+    u32 natv_action_seq;    /* last consumed natv_bus.action_seq */
+    u32 natv_last_sig;      /* last published signal meter (0..100) */
+    u32 natv_last_thr;      /* last published threshold tick (0..100) */
+    u32 natv_last_shots;    /* last published shot count */
+    u32 natv_last_armed;    /* last published armed flag */
 };
 
 _Static_assert(__builtin_offsetof(struct ftrig_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -175,7 +185,9 @@ _Static_assert(__builtin_offsetof(struct ftrig_data, hud)          == FTRIG_HUD_
 _Static_assert(sizeof(struct ftrig_data) <= 4096u, "ftrig_data must fit in 4 KB mapping");
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct ftrig_hdr H = {
     FTRIG_MAGIC, FTRIG_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, FTRIG_NROWS, 0u, 0u,
@@ -184,6 +196,7 @@ static const volatile struct ftrig_hdr H = {
 
 #define APPFW_FN(type, addr) ((type)(H.base + (addr)))
 #define D()                  ((volatile struct ftrig_data *)H.data)
+static inline natv_u64 ft_appfw_base(void) { return (natv_u64)H.base; }
 
 static inline i64 ft_sc6(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     register i64 x8 __asm__("x8") = nr;
@@ -569,6 +582,8 @@ static void ft_post_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
     ftrig_host_toast(prio, accent, dur_ms, msg);
 }
 static void ft_sleep_ms(u32 ms) { ftrig_host_sleep_ms(ms); }
+static inline natv_u64 ft_appfw_base(void) { return 0ULL; }
+static inline void ft_request_appfw_redraw(void) {}
 #endif
 
 static u32 ft_alias_to_mode(int alias) {
@@ -603,19 +618,188 @@ static void ft_reset_mode_sms(volatile struct ftrig_data *d, u32 mode) {
     ftrig_audio_init((struct ftrig_audio_sm *)&d->audio);
 }
 
+/* =========================================================================
+ * Wave 41 NATV Unified Interactive Reticle Card & Corner Pill Integration
+ * ========================================================================= */
+__attribute__((noinline))
+static volatile struct natv_bus *ft_natv_bus(void) {
+    return natv_discover_bus(ft_appfw_base());
+}
+
+__attribute__((noinline))
+static void ft_compute_meters(u32 mode, u32 sens, u32 metric, u32 focus_mode,
+                              u32 *sig_pct, u32 *thr_pct) {
+    ftrig_compute_meters(mode, sens, metric, focus_mode, sig_pct, thr_pct);
+}
+
+__attribute__((noinline))
+static void ft_natv_clear_all(volatile struct ftrig_data *d) {
+    if (d) __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+    volatile struct natv_bus *bus = ft_natv_bus();
+    if (!bus) return;
+    int c1 = natv_clear_card(bus, NATV_SRC_FIELD_TRIG);
+    int c2 = natv_clear_pill(bus, NATV_SRC_FIELD_TRIG);
+    if (c1 || c2) ft_request_appfw_redraw();
+}
+
+__attribute__((noinline))
+static void ft_natv_publish_pill(volatile struct ftrig_data *d, int force) {
+    if (!d) return;
+    volatile struct natv_bus *bus = ft_natv_bus();
+    if (!bus) return;
+    u32 shots = d->shots_fired + d->rec_toggles;
+    if (!force && shots == d->natv_last_shots) {
+        int has_pill = 0;
+        for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+            if (bus->pills[i].seq != 0u && bus->pills[i].src_id == NATV_SRC_FIELD_TRIG) {
+                has_pill = 1;
+                break;
+            }
+        }
+        if (has_pill) return;
+    }
+    (void)natv_publish_pill(bus, NATV_SRC_FIELD_TRIG, NATV_ACCENT_GOLD,
+                            NATV_PF_SHOW_REC, shots, 0u, "TRIG ARMED");
+    d->natv_last_shots = shots;
+    ft_request_appfw_redraw();
+}
+
+__attribute__((noinline))
+static void ft_natv_publish_card(volatile struct ftrig_data *d, u32 mode,
+                                 u32 sig_pct, u32 thr_pct, int force) {
+    if (!d || mode == FTRIG_MODE_OFF || mode >= FTRIG_NROWS) return;
+    if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) != 0u) return;
+    volatile struct natv_bus *bus = ft_natv_bus();
+    if (!bus) return;
+    if (!force && bus->card.seq != 0u && bus->card.src_id != NATV_SRC_FIELD_TRIG) return;
+
+    u32 sens  = ftrig_clamp_sens(__atomic_load_n(&d->sens_level, __ATOMIC_ACQUIRE));
+    u32 shots = (mode == FTRIG_MODE_AUDIO_CLAP) ? (d->shots_fired + d->rec_toggles) : d->shots_fired;
+    u32 armed = d->armed_state ? 1u : 0u;
+    if (sig_pct > 100u) sig_pct = 100u;
+    if (thr_pct > 100u) thr_pct = 100u;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_FIELD_TRIG;
+    c.kind      = NATV_KIND_RETICLE_METER;
+    c.accent    = NATV_ACCENT_GOLD;
+    c.flags     = NATV_F_DISMISS_MENU | NATV_F_CAPTURE_LR | NATV_F_AUTO_HIDE_REC;
+    c.ttl_ms    = 0u;
+    c.meter_l   = sig_pct;
+    c.meter_r   = 0u;
+    c.meter_aux = thr_pct;
+    c.prog_cur  = shots;
+    c.prog_max  = (mode == FTRIG_MODE_TRAP_BURST) ? FTRIG_TRAP_BURST_MAX : 0u;
+
+    const char *m_tag = (const char *)0;
+    const char *m_sub = (const char *)0;
+    switch (mode) {
+        case FTRIG_MODE_TRAP_SINGLE: m_tag = "TRAP";      m_sub = "TRAP SINGLE"; break;
+        case FTRIG_MODE_TRAP_BURST:  m_tag = "TRAP";      m_sub = "TRAP BURST";  break;
+        case FTRIG_MODE_MOTION:      m_tag = "MOTION";    m_sub = "MOTION";      break;
+        case FTRIG_MODE_LIGHTNING:   m_tag = "LIGHTNING"; m_sub = "LIGHTNING";   break;
+        case FTRIG_MODE_AUDIO_CLAP:  m_tag = "CLAP";      m_sub = "CLAP";        break;
+        default: return;
+    }
+    u32 pt = ftrig_append_str(c.title, 0u, NATV_TITLE_CAP, "FIELD TRIG * ");
+    (void)ftrig_append_str(c.title, pt, NATV_TITLE_CAP, m_tag);
+    u32 p1 = ftrig_append_str(c.line1, 0u, NATV_LINE_CAP, m_sub);
+    (void)ftrig_append_str(c.line1, p1, NATV_LINE_CAP, armed ? " * ARMED" : " * STANDBY");
+
+    u32 p2 = 0u;
+    p2 = ftrig_append_str(c.line2, p2, NATV_LINE_CAP, "SENS ");
+    p2 = ftrig_append_u32(c.line2, p2, NATV_LINE_CAP, sens);
+    p2 = ftrig_append_str(c.line2, p2, NATV_LINE_CAP, "/10 * THR ");
+    p2 = ftrig_append_u32(c.line2, p2, NATV_LINE_CAP, thr_pct);
+    p2 = ftrig_append_str(c.line2, p2, NATV_LINE_CAP, " * SIG ");
+    (void)ftrig_append_u32(c.line2, p2, NATV_LINE_CAP, sig_pct);
+
+    u32 p3 = 0u;
+    p3 = ftrig_append_str(c.line3, p3, NATV_LINE_CAP, "SHOTS: ");
+    p3 = ftrig_append_u32(c.line3, p3, NATV_LINE_CAP, d->shots_fired);
+    if (mode == FTRIG_MODE_TRAP_BURST) {
+        p3 = ftrig_append_str(c.line3, p3, NATV_LINE_CAP, " * BURST ");
+        p3 = ftrig_append_u32(c.line3, p3, NATV_LINE_CAP, d->last_burst_shots);
+        (void)ftrig_append_str(c.line3, p3, NATV_LINE_CAP, "/20");
+    } else if (mode == FTRIG_MODE_AUDIO_CLAP) {
+        p3 = ftrig_append_str(c.line3, p3, NATV_LINE_CAP, " * REC: ");
+        (void)ftrig_append_u32(c.line3, p3, NATV_LINE_CAP, d->rec_toggles);
+    }
+
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[L/R] SENS  [MENU] BG");
+
+    int changed = force ||
+                  (sig_pct != d->natv_last_sig) ||
+                  (thr_pct != d->natv_last_thr) ||
+                  (shots   != d->natv_last_shots) ||
+                  (armed   != d->natv_last_armed) ||
+                  (bus->card.seq == 0u);
+    (void)natv_publish_card(bus, &c);
+    d->natv_last_sig   = sig_pct;
+    d->natv_last_thr   = thr_pct;
+    d->natv_last_shots = shots;
+    d->natv_last_armed = armed;
+    if (changed) ft_request_appfw_redraw();
+}
+
+__attribute__((noinline))
+static int ft_natv_poll_keys(volatile struct ftrig_data *d, u32 mode, u32 focus_mode) {
+    if (!d || mode == FTRIG_MODE_OFF || mode >= FTRIG_NROWS) return 0;
+    volatile struct natv_bus *bus = ft_natv_bus();
+    if (!bus) return 0;
+
+    int sens_changed = 0;
+    natv_u32 seq = (natv_u32)__atomic_load_n(&d->natv_action_seq, __ATOMIC_ACQUIRE);
+    for (u32 iter = 0u; iter < 4u; iter++) {
+        natv_u32 key = natv_poll_action(bus, NATV_SRC_FIELD_TRIG, &seq);
+        if (key == NATV_KEY_NONE) break;
+        if (key == NATV_KEY_LEFT || key == NATV_KEY_RIGHT) {
+            u32 cur = ftrig_clamp_sens(__atomic_load_n(&d->sens_level, __ATOMIC_ACQUIRE));
+            if (key == NATV_KEY_LEFT && cur > FTRIG_SENS_MIN) cur--;
+            if (key == NATV_KEY_RIGHT && cur < FTRIG_SENS_MAX) cur++;
+            __atomic_store_n(&d->sens_level, cur, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+            (void)natv_clear_pill(bus, NATV_SRC_FIELD_TRIG);
+            u32 sp = 0u, tp = 50u;
+            ft_compute_meters(mode, cur, d->last_metric, focus_mode, &sp, &tp);
+            ft_natv_publish_card(d, mode, sp, tp, 1);
+            sens_changed = 1;
+        } else if (key == NATV_KEY_MENU) {
+            __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
+            (void)natv_clear_card(bus, NATV_SRC_FIELD_TRIG);
+            ft_natv_publish_pill(d, 1);
+        }
+    }
+    __atomic_store_n(&d->natv_action_seq, (u32)seq, __ATOMIC_RELEASE);
+    return sens_changed;
+}
+
 /* Single worker step (shared verbatim by target SCHED_OTHER worker and HOST_TEST!) */
 static u32 ft_worker_step_once(volatile struct ftrig_data *d, struct ft_roi_scratch *sc, u32 dt_ms) {
     u32 req = __atomic_load_n(&d->req_mode, __ATOMIC_ACQUIRE);
     if (req >= FTRIG_NROWS) req = FTRIG_MODE_OFF;
+    int mode_changed = 0;
     if (req != d->active_mode) {
         d->active_mode = req;
         ft_reset_mode_sms(d, req);
+        mode_changed = 1;
     }
     if (req == FTRIG_MODE_OFF) {
         d->armed_state = 0u;
+        ft_natv_clear_all(d);
         ft_sync_hud(d);
         return 0u;
     }
+
+    if (__atomic_load_n(&d->sens_level, __ATOMIC_ACQUIRE) == 0u) {
+        __atomic_store_n(&d->sens_level, FTRIG_SENS_DEFAULT, __ATOMIC_RELEASE);
+    }
+
+    u32 fmode_now = (req == FTRIG_MODE_TRAP_SINGLE || req == FTRIG_MODE_TRAP_BURST)
+                    ? ft_read_focus_mode() : 0u;
+    int key_nudged = ft_natv_poll_keys(d, req, fmode_now);
+    u32 sens = ftrig_clamp_sens(__atomic_load_n(&d->sens_level, __ATOMIC_ACQUIRE));
 
     u32 sid = ft_read_active_sid();
     u32 sm  = ft_read_sysmode();
@@ -626,12 +810,12 @@ static u32 ft_worker_step_once(volatile struct ftrig_data *d, struct ft_roi_scra
     d->armed_state  = armed;
 
     u32 act = FTRIG_ACT_NONE;
+    u32 meter_metric = 0u;
     if (req == FTRIG_MODE_TRAP_SINGLE || req == FTRIG_MODE_TRAP_BURST) {
         u32 af_st = ft_read_af_lock_state();
-        u32 fmode = ft_read_focus_mode();
         u32 busy  = ft_read_still_busy();
         u32 sharp = 0u;
-        if (armed && fmode == FTRIG_FMODE_MF && sc) {
+        if (armed && fmode_now == FTRIG_FMODE_MF && sc) {
             if (ft_hw_capture_center_half_roi(sc, sc->cur_roi)) {
                 d->roi_reads_ok++;
                 sharp = ftrig_roi_sharpness(sc->cur_roi, FTRIG_ROI_W, FTRIG_ROI_H);
@@ -639,55 +823,76 @@ static u32 ft_worker_step_once(volatile struct ftrig_data *d, struct ft_roi_scra
                 d->roi_reads_fail++;
             }
         }
-        act = ftrig_trap_step((struct ftrig_trap_sm *)&d->trap, af_st, fmode, sharp, busy, armed, dt_ms);
-        d->last_metric      = (fmode == FTRIG_FMODE_MF) ? sharp : af_st;
-        d->last_baseline    = (fmode == FTRIG_FMODE_MF) ? FTRIG_SHARP_PEAK_THR : FTRIG_AF_LOCKED_CMP;
+        act = ftrig_trap_step_sens((struct ftrig_trap_sm *)&d->trap, af_st, fmode_now,
+                                   sharp, busy, armed, dt_ms, sens);
+        d->last_metric      = (fmode_now == FTRIG_FMODE_MF) ? sharp : af_st;
+        d->last_baseline    = (fmode_now == FTRIG_FMODE_MF) ? ftrig_trap_sharp_thr(sens) : FTRIG_AF_LOCKED_CMP;
         d->last_cooldown_ms = d->trap.defocus_ms;
         d->last_burst_shots = d->trap.burst_count;
+        meter_metric        = d->last_metric;
     } else if (req == FTRIG_MODE_MOTION) {
+        int do_step = 1;
+        const u8 *p_prev = (const u8 *)0, *p_cur = (const u8 *)0;
+        u32 step_armed = 0u;
         if (armed && sc) {
             if (ft_hw_capture_center_half_roi(sc, sc->cur_roi)) {
                 d->roi_reads_ok++;
-                act = ftrig_motion_step((struct ftrig_motion_sm *)&d->motion,
-                                        sc->prev_roi, sc->cur_roi, FTRIG_ROI_W, FTRIG_ROI_H, armed, dt_ms);
-                ft_copy_bytes(sc->prev_roi, sc->cur_roi, FTRIG_ROI_PIXELS);
+                p_prev = sc->prev_roi;
+                p_cur  = sc->cur_roi;
+                step_armed = armed;
             } else {
                 d->roi_reads_fail++;
+                do_step = 0;
             }
-        } else {
-            (void)ftrig_motion_step((struct ftrig_motion_sm *)&d->motion,
-                                    (const u8 *)0, (const u8 *)0, FTRIG_ROI_W, FTRIG_ROI_H, 0u, dt_ms);
+        }
+        if (do_step) {
+            act = ftrig_motion_step_sens((struct ftrig_motion_sm *)&d->motion,
+                                         p_prev, p_cur, FTRIG_ROI_W, FTRIG_ROI_H,
+                                         step_armed, dt_ms, sens);
+            if (step_armed) ft_copy_bytes(sc->prev_roi, sc->cur_roi, FTRIG_ROI_PIXELS);
         }
         d->last_metric      = d->motion.last_sad;
         d->last_baseline    = d->motion.last_edge_sad;
         d->last_cooldown_ms = d->motion.cooldown_ms;
         d->last_burst_shots = 0u;
+        meter_metric        = (d->motion.last_sad >= d->motion.last_edge_sad)
+                              ? d->motion.last_sad : d->motion.last_edge_sad;
     } else if (req == FTRIG_MODE_LIGHTNING) {
+        int do_step = 1;
+        const u8 *p_cur = (const u8 *)0;
+        u32 step_armed = 0u;
         if (armed && sc) {
             if (ft_hw_capture_center_half_roi(sc, sc->cur_roi)) {
                 d->roi_reads_ok++;
-                act = ftrig_lightning_step((struct ftrig_lightning_sm *)&d->lightning,
-                                           sc->cur_roi, FTRIG_ROI_W, FTRIG_ROI_H, armed, dt_ms);
+                p_cur = sc->cur_roi;
+                step_armed = armed;
             } else {
                 d->roi_reads_fail++;
+                do_step = 0;
             }
-        } else {
-            (void)ftrig_lightning_step((struct ftrig_lightning_sm *)&d->lightning,
-                                       (const u8 *)0, FTRIG_ROI_W, FTRIG_ROI_H, 0u, dt_ms);
+        }
+        if (do_step) {
+            act = ftrig_lightning_step_sens((struct ftrig_lightning_sm *)&d->lightning,
+                                            p_cur, FTRIG_ROI_W, FTRIG_ROI_H,
+                                            step_armed, dt_ms, sens);
         }
         d->last_metric      = (d->lightning.last_delta > 0) ? (u32)d->lightning.last_delta : 0u;
         d->last_baseline    = d->lightning.base_q8 >> 8u;
         d->last_cooldown_ms = d->lightning.cooldown_ms;
         d->last_burst_shots = 0u;
+        meter_metric        = d->last_metric;
     } else if (req == FTRIG_MODE_AUDIO_CLAP) {
         u32 c1l = 0u, c2l = 0u, c1p = 0u, c2p = 0u;
         ft_read_mic_meters(&c1l, &c2l, &c1p, &c2p);
-        act = ftrig_audio_step((struct ftrig_audio_sm *)&d->audio,
-                               c1l, c2l, c1p, c2p, sm, armed, dt_ms);
-        d->last_metric      = (c1p >= c2p) ? c1p : c2p;
+        act = ftrig_audio_step_sens((struct ftrig_audio_sm *)&d->audio,
+                                    c1l, c2l, c1p, c2p, sm, armed, dt_ms, sens);
+        u32 lvl = (c1l >= c2l) ? c1l : c2l;
+        u32 pk  = (c1p >= c2p) ? c1p : c2p;
+        d->last_metric      = pk;
         d->last_baseline    = d->audio.floor_q4 >> 4u;
         d->last_cooldown_ms = d->audio.debounce_ms;
         d->last_burst_shots = 0u;
+        meter_metric        = (lvl >= pk) ? lvl : pk;
     }
 
     if (act == FTRIG_ACT_FIRE_S2) {
@@ -709,11 +914,20 @@ static u32 ft_worker_step_once(volatile struct ftrig_data *d, struct ft_roi_scra
         }
     }
 
+    if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) != 0u) {
+        ft_natv_publish_pill(d, (act != FTRIG_ACT_NONE) ? 1 : 0);
+    } else {
+        u32 sig_pct = 0u, thr_pct = 50u;
+        ft_compute_meters(req, sens, meter_metric, fmode_now, &sig_pct, &thr_pct);
+        ft_natv_publish_card(d, req, sig_pct, thr_pct,
+                             (mode_changed || key_nudged || act != FTRIG_ACT_NONE) ? 1 : 0);
+    }
+
     ft_sync_hud(d);
     return act;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), used, noinline))
 #endif
 void *ftrig_worker_main(void *arg) {
@@ -742,6 +956,7 @@ restart_worker:
 #endif
     d->active_mode = FTRIG_MODE_OFF;
     d->armed_state = 0u;
+    ft_natv_clear_all(d);
     ft_sync_hud(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, FT_WORKER_STOPPED, __ATOMIC_SEQ_CST);
@@ -804,7 +1019,7 @@ static void ft_ensure_worker(volatile struct ftrig_data *d) {
 /* =========================================================================
  * Sony AppFW Menu Callbacks (avail / lock-free get / set / commit / cond / putback)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
 #endif
 u32 ftrig_avail(void) {
@@ -818,7 +1033,7 @@ u32 ftrig_avail(void) {
 }
 
 /* 100% Lock-Free get(): 0 svc, 0 bl, 0 blr! Maps mode 0..5 -> stock idx60 {0,1,2,3,4,6}! */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), used, noinline))
 #endif
 u32 ftrig_get(void) {
@@ -830,7 +1045,7 @@ u32 ftrig_get(void) {
     return (m == 5u) ? 6u : ((m < 5u) ? m : 0u);
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), used, noinline))
 #endif
 u32 ftrig_set(u32 raw_val) {
@@ -843,7 +1058,7 @@ u32 ftrig_set(u32 raw_val) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), used, noinline))
 #endif
 u32 ftrig_commit(u32 alias) {
@@ -868,9 +1083,25 @@ u32 ftrig_commit(u32 alias) {
     if (mode == FTRIG_MODE_OFF) {
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
         d->armed_state = 0u;
+        ft_natv_clear_all(d);
         ft_post_toast(UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u, (const char *)d->toast_buf);
     } else {
         __atomic_store_n(&d->shutdown, 0u, __ATOMIC_RELEASE);
+        u32 sens = ftrig_clamp_sens(__atomic_load_n(&d->sens_level, __ATOMIC_ACQUIRE));
+        __atomic_store_n(&d->sens_level, sens, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+        volatile struct natv_bus *bus = ft_natv_bus();
+        if (bus) {
+            (void)natv_clear_pill(bus, NATV_SRC_FIELD_TRIG);
+            u32 sp = 0u, tp = 50u;
+            ft_compute_meters(mode, sens, 0u, 0u, &sp, &tp);
+            ft_natv_publish_card(d, mode, sp, tp, 1);
+            if (__atomic_load_n(&bus->magic, __ATOMIC_ACQUIRE) == NATV_MAGIC) {
+                __atomic_store_n(&d->natv_action_seq,
+                                 (u32)__atomic_load_n(&bus->action_seq, __ATOMIC_ACQUIRE),
+                                 __ATOMIC_RELEASE);
+            }
+        }
         ft_post_toast(UX_PRIO_ACTION, UX_ACCENT_GOLD, 1800u, (const char *)d->toast_buf);
 #ifndef HOST_TEST
         ft_ensure_worker(d);
@@ -880,7 +1111,7 @@ u32 ftrig_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), used, noinline))
 #endif
 u32 ftrig_cond(void) {
@@ -894,7 +1125,7 @@ u32 ftrig_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), used, noinline))
 #endif
 void ftrig_putback(void) {
@@ -909,5 +1140,6 @@ void ftrig_putback(void) {
     }
     d->active_mode = FTRIG_MODE_OFF;
     d->armed_state = 0u;
+    ft_natv_clear_all(d);
     ft_sync_hud(d);
 }

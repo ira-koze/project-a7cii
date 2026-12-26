@@ -581,6 +581,14 @@ char xpan_fsys_probe_sd_drive(int (*fn_gdl)(const char *), u32 (*fn_gmd)(void)) 
         'c','a', 'c',0
     };
     char dev[16];
+    static const char p_rm[] = "/nondev/rm2";
+    static const char k_rm[3] = { '2', '1', '3' };
+    for (u32 i = 0u; i < 12u; i++) dev[i] = p_rm[i];
+    for (u32 i = 0u; i < 3u; i++) {
+        dev[10] = k_rm[i];
+        char drv = xpan_fsys_validate_drive(fn_gdl(dev), 0, msk);
+        if (drv != 0) return drv;
+    }
     static const char p_ms[] = "/dev/mssdadp0";
     for (u32 i = 0u; i < 14u; i++) dev[i] = p_ms[i];
     dev[5] = 'm'; dev[6] = 'm'; dev[7] = 'c'; dev[10] = '\0';
@@ -865,6 +873,23 @@ __attribute__((noinline)) void xpan_paint_pillarbox_on_offbitmap(void *dst_virt,
     if (!dst_virt || bar_w == 0u || bar_w * 2u >= bmp_w || rowpx < bmp_w || (fmt != 1u && fmt != 2u)) return;
     xpan_paint_black_rect(dst_virt, rowpx, fmt, 0u, bar_w, 0u, bmp_h, bar_w - 1u, 0xFFFFFFFFu);
     xpan_paint_black_rect(dst_virt, rowpx, fmt, bmp_w - bar_w, bmp_w, 0u, bmp_h, bmp_w - bar_w, 0xFFFFFFFFu);
+}
+
+/* Wave 41 True 100% Zero-Icon Clean Glass Wipe: zeroes full OffBitmap immediately after GRM_gpermFinish()! */
+#define XPAN_CLEAN_WIPE_BIT 0x80000000u
+
+__attribute__((noinline)) void xpan_wipe_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt) {
+    if (!dst_virt || rowpx < bmp_w || (fmt != 1u && fmt != 2u)) return;
+    u32 bpp_shift = (fmt == 2u) ? 2u : 1u;
+    u32 row_bytes = bmp_w << bpp_shift;
+    u32 stride_b  = rowpx << bpp_shift;
+    u8 *row = (u8 *)dst_virt;
+    for (u32 y = 0u; y < bmp_h; y++, row += stride_b) {
+        u32 *p = (u32 *)(void *)row;
+        u32 n4 = row_bytes >> 2u;
+        for (u32 i = 0u; i < n4; i++) p[i] = 0u;
+        if ((row_bytes & 2u) != 0u) ((u16 *)(void *)row)[(row_bytes >> 1u) - 1u] = 0u;
+    }
 }
 
 /* =========================================================================
@@ -1797,9 +1822,27 @@ __attribute__((noinline)) static int read_peer_state(u32 peer_id, u32 *out_ok, u
     return 1;
 }
 
-/* Lock-free Wave 15.1 Frame Guides & Composition Grid discovery: reads *(appFw + 0x05a59068 + 0xa8) & ~0xfffULL
- * (same mapped RX page -> 0 page-fault risk!), verifies magic=='FMGD' + version in {1,2} + base==H.base,
- * and returns state + direct fg_render_offbitmap function pointer (0 B new appFw.so RX cave!). */
+/* Unified lock-free L37 peer block validator (deduplicates 7 leaf+0xA8 peer readers -> ~500 B saved!). */
+__attribute__((noinline))
+static u64 resolve_peer_blk_avail(u64 leaf_va, u32 mag_a, u32 mag_b, u32 max_ver, u32 avail_u32_idx, u64 *out_dp) {
+    if (out_dp) *out_dp = 0ULL;
+    if (H.base < 0x10000ULL) return 0ULL;
+    u64 fn_va = *(const volatile u64 *)(H.base + leaf_va + 0xa8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0ULL;
+    u64 blk = fn_va & ~0xfffULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    u32 mag = h32[0], ver = h32[1];
+    if ((mag != mag_a && mag != mag_b) || ver == 0u || ver > max_ver || h64[1] != H.base) return 0ULL;
+    if (blk + (u64)h32[avail_u32_idx] != fn_va) return 0ULL;
+    if (out_dp) {
+        u64 dp = h64[2];
+        if (dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0ULL;
+        *out_dp = dp;
+    }
+    return blk;
+}
+
 __attribute__((noinline)) static int probe_peer_frame_guides(u32 *out_guide_mode, u32 *out_matte_mode, u32 *out_grid_mode,
                                    u32 *out_change_seq, u32 *out_change_kind,
                                    fg_render_fn_t *out_fn)
@@ -1810,18 +1853,12 @@ __attribute__((noinline)) static int probe_peer_frame_guides(u32 *out_guide_mode
     if (out_change_seq)  *out_change_seq  = 0u;
     if (out_change_kind) *out_change_kind = 0u;
     if (out_fn)          *out_fn          = 0;
-    if (H.base < 0x10000ULL) return 0;
-
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_FG_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL) return 0;
-    if (fn_va >= H.base && fn_va < H.base + 0x08000000ULL) return 0; /* stock appFw.so */
-    u64 blk = fn_va & ~0xfffULL;
+    u64 dp = 0ULL;
+    u64 blk = resolve_peer_blk_avail(PEER_FG_LEAF_VA, PEER_FG_MAGIC, PEER_FG_MAGIC, 2u, 6u, &dp);
+    if (!blk) return 0;
     const volatile struct hdr *ph = (const volatile struct hdr *)blk;
-    if (ph->magic != PEER_FG_MAGIC || (ph->version != 1u && ph->version != 2u) || ph->base != H.base) return 0;
-    if (blk + (u64)ph->e_avail != fn_va) return 0;
-    u32 e_render = ph->e_hook; /* fg_hdr +0x34 */
-    u64 dp = ph->data;
-    if (e_render < 0x40u || e_render >= 0x10000u || dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0;
+    u32 e_render = ph->e_hook;
+    if (e_render < 0x40u || e_render >= 0x10000u) return 0;
 
     const volatile u32 *dw = (const volatile u32 *)dp;
     u32 gm  = dw[3];
@@ -1836,46 +1873,23 @@ __attribute__((noinline)) static int probe_peer_frame_guides(u32 *out_guide_mode
     return 1;
 }
 
-/* Lock-free Wave 21 Wake-Heal discovery through dead donor leaf 0x05a053e0.
- * The standalone Level 37 module pins wake_heal_tick at block+0x40 and its
- * loader redirects leaf+0xa8 there.  Reject the stock appFw target and every
- * incomplete header before calling into the mmap block. */
 static wake_heal_tick_fn_t probe_wake_heal(void) {
-    if (H.base < 0x10000ULL) return 0;
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_WH_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL) return 0;
-    if (fn_va >= H.base && fn_va < H.base + 0x08000000ULL) return 0;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile struct wake_heal_hdr *ph = (const volatile struct wake_heal_hdr *)blk;
-    if (ph->magic != PEER_WH_MAGIC_NTSC && ph->magic != PEER_WH_MAGIC_PAL) return 0;
-    if (ph->version != 1u || ph->base != H.base) return 0;
-    u64 dp = ph->data;
-    u32 tick_off = ph->tick_off;
-    if (dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0;
-    if (tick_off < 0x40u || tick_off >= 0x10000u || blk + (u64)tick_off != fn_va) return 0;
-    return (wake_heal_tick_fn_t)fn_va;
+    u64 dp = 0ULL;
+    u64 blk = resolve_peer_blk_avail(PEER_WH_LEAF_VA, PEER_WH_MAGIC_NTSC, PEER_WH_MAGIC_PAL, 1u, 6u, &dp);
+    if (!blk) return 0;
+    u32 tick_off = ((const volatile struct wake_heal_hdr *)blk)->tick_off;
+    if (tick_off < 0x40u || tick_off >= 0x10000u) return 0;
+    return (wake_heal_tick_fn_t)(blk + (u64)tick_off);
 }
 
-/* Lock-free scope_osd state reader (mode 0..10 + commits dw[2]) & False Color / EL Zone / Astro Red matte guard */
 __attribute__((noinline)) static int read_peer_scope_state(u32 *out_mode, u32 *out_commits) {
     if (out_mode)    *out_mode    = 0u;
     if (out_commits) *out_commits = 0u;
-    if (H.base < 0x10000ULL) return 0;
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_SCOPE_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL) return 0;
-    if (fn_va >= H.base && fn_va < H.base + 0x08000000ULL) return 0;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile u32 *h32 = (const volatile u32 *)blk;
-    const volatile u64 *h64 = (const volatile u64 *)blk;
-    if (h32[0] != PEER_SCOPE_MAGIC) return 0;
-    if (h32[1] != 1u && h32[1] != 2u) return 0;
-    if (h64[1] != H.base) return 0;
-    u32 e_avail = h32[10]; /* scope_hdr +0x28 */
-    u64 dp = h64[2];       /* scope_hdr +0x10 */
-    if (blk + (u64)e_avail != fn_va || dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0;
+    u64 dp = 0ULL;
+    if (!resolve_peer_blk_avail(PEER_SCOPE_LEAF_VA, PEER_SCOPE_MAGIC, PEER_SCOPE_MAGIC, 2u, 10u, &dp)) return 0;
     const volatile u32 *dw = (const volatile u32 *)dp;
-    if (out_mode)    *out_mode    = dw[6]; /* state->mode @ +0x18 */
-    if (out_commits) *out_commits = dw[2]; /* state->commits @ +0x08 */
+    if (out_mode)    *out_mode    = dw[6];
+    if (out_commits) *out_commits = dw[2];
     return 1;
 }
 
@@ -1887,48 +1901,32 @@ static u32 read_scope_fc_active(u32 sm) {
     return 0u;
 }
 
-/* Wave 23A UX-01 fix: Lock-free ff60p_menu_c2_v1 v1/v2 active mode reader
- * (0=Off, 1=FF60 16:9, 2=FF60 3:2, 3=FF60 2.4:1). Accepts version 1 (dw[3]) AND version 2 (dw[9]=cur_mode)! */
 static u32 read_peer_ff60p_mode(void) {
-    if (H.base < 0x10000ULL) return 0u;
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_FF60_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0u;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile struct hdr *ph = (const volatile struct hdr *)blk;
-    if (ph->magic != PEER_FF60_MAGIC || (ph->version != 1u && ph->version != 2u) || ph->base != H.base) return 0u;
-    if (blk + (u64)ph->e_avail != fn_va || ph->data < 0x10000ULL || (ph->data & 0xfffULL) != 0ULL) return 0u;
-    const volatile u32 *dw = (const volatile u32 *)ph->data;
-    u32 m = (ph->version >= 2u) ? dw[9] : dw[3];
+    u64 dp = 0ULL;
+    u64 blk = resolve_peer_blk_avail(PEER_FF60_LEAF_VA, PEER_FF60_MAGIC, PEER_FF60_MAGIC, 2u, 6u, &dp);
+    if (!blk) return 0u;
+    const volatile u32 *dw = (const volatile u32 *)dp;
+    u32 m = (((const volatile struct hdr *)blk)->version >= 2u) ? dw[9] : dw[3];
     return (m <= 3u) ? m : 0u;
 }
 
-/* Wave 23A UX-06: Lock-free mlut_ram_c2_v1 active_mode reader (dw[8]: 0=Off, 1=S709, 2..6=Builtins, 7..22=RAM #1..16) */
 static u32 read_peer_mlut_mode(void) {
     const volatile u32 *dw = resolve_peer_dw(PEER_MLTR_LEAF_VA, PEER_MLTR_MAGIC, PEER_MLTR_MAGIC);
     if (!dw) return 0u;
-    u32 m = dw[8]; /* mlut_data::active_mode @ +0x20 */
+    u32 m = dw[8];
     return (m <= 22u) ? m : 0u;
 }
 
-/* Wave 23A UX-06: Lock-free pixel_shift_c2_v1 cur_val reader (dw[17]: 0=Off, 1=4-Shot, 2=16-Shot) */
 static u32 read_peer_pixel_shift_mode(void) {
     const volatile u32 *dw = resolve_peer_dw(PEER_PS_LEAF_VA, PEER_PS_MAGIC, PEER_PS_MAGIC);
     if (!dw) return 0u;
-    u32 m = dw[17]; /* pixel_shift data::cur_val @ +0x44 */
+    u32 m = dw[17];
     return (m <= 2u) ? m : 0u;
 }
 
-/* Wave 23A UX-03: Lock-free cp_wake_heal heal_pending reader (dw[8]: 1=CP woke in Movie/PB, waiting for Stills!) */
 static u32 read_peer_wake_heal_pending(void) {
-    if (H.base < 0x10000ULL) return 0u;
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_WH_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0u;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile struct wake_heal_hdr *ph = (const volatile struct wake_heal_hdr *)blk;
-    if (ph->magic != PEER_WH_MAGIC_NTSC && ph->magic != PEER_WH_MAGIC_PAL) return 0u;
-    if (ph->version != 1u || ph->base != H.base) return 0u;
-    u64 dp = ph->data;
-    if (dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0u;
+    u64 dp = 0ULL;
+    if (!resolve_peer_blk_avail(PEER_WH_LEAF_VA, PEER_WH_MAGIC_NTSC, PEER_WH_MAGIC_PAL, 1u, 6u, &dp)) return 0u;
     return (((const volatile u32 *)dp)[8] != 0u) ? 1u : 0u;
 }
 
@@ -2050,18 +2048,9 @@ __attribute__((noinline)) static int probe_peer_hyp(struct w24_hyp_peer *out) {
     return 1;
 }
 
-/* Wave 24 Feature 2: Lock-free scope_osd Live Auto-ETTR peer reader (state_mem + 0x17F000) */
 __attribute__((noinline)) static int probe_peer_ettr(struct w24_ettr_peer *out) {
-    if (!out || H.base < 0x10000ULL) return 0;
-    u64 fn_va = *(const volatile u64 *)(H.base + PEER_SCOPE_LEAF_VA + 0xa8ULL);
-    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile u32 *h32 = (const volatile u32 *)blk;
-    const volatile u64 *h64 = (const volatile u64 *)blk;
-    if (h32[0] != PEER_SCOPE_MAGIC || (h32[1] != 1u && h32[1] != 2u) || h64[1] != H.base) return 0;
-    if (blk + (u64)h32[10] != fn_va) return 0;
-    u64 dp = h64[2];
-    if (dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0;
+    u64 dp = 0ULL;
+    if (!out || !resolve_peer_blk_avail(PEER_SCOPE_LEAF_VA, PEER_SCOPE_MAGIC, PEER_SCOPE_MAGIC, 2u, 10u, &dp)) return 0;
     const volatile struct w24_ettr_peer *p = (const volatile struct w24_ettr_peer *)(dp + W24_ETTR_PEER_OFF);
     if (__atomic_load_n(&p->magic, __ATOMIC_ACQUIRE) != W24_ETTR_MAGIC ||
         p->version != W24_ETTR_VERSION || p->active == 0u) return 0;
@@ -2109,16 +2098,12 @@ static const struct peer_offbmp_desc XPAN_OB_PEERS[XPAN_OB_COUNT] = {
 
 __attribute__((noinline))
 static peer_offbmp_render_fn_t probe_peer_offbmp_idx(u32 idx) {
-    if (idx >= XPAN_OB_COUNT || H.base < 0x10000ULL) return 0;
-    u64 leaf_va = (u64)XPAN_OB_PEERS[idx].leaf_va;
-    u32 magic   = XPAN_OB_PEERS[idx].magic;
-    u64 fn_va = *(const volatile u64 *)(H.base + leaf_va + 0xa8ULL);
-    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0;
-    u64 blk = fn_va & ~0xfffULL;
-    const volatile struct hdr *ph = (const volatile struct hdr *)blk;
-    if (ph->magic != magic || ph->version != 1u || ph->base != H.base) return 0;
-    if (blk + (u64)ph->e_avail != fn_va || ph->e_hook == 0u) return 0;
-    return (peer_offbmp_render_fn_t)(blk + (u64)ph->e_hook);
+    if (idx >= XPAN_OB_COUNT) return 0;
+    u64 blk = resolve_peer_blk_avail((u64)XPAN_OB_PEERS[idx].leaf_va,
+                                     XPAN_OB_PEERS[idx].magic, XPAN_OB_PEERS[idx].magic, 1u, 6u, 0);
+    if (!blk) return 0;
+    u32 e_hook = ((const volatile struct hdr *)blk)->e_hook;
+    return e_hook ? (peer_offbmp_render_fn_t)(blk + (u64)e_hook) : 0;
 }
 
 /* Lock-free Wave 15/15.1 Peer Toast Mailbox poller:
@@ -4372,7 +4357,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
     u32 peer_allow_mask =
         ((lv_vis)                                                  ? ((1u << XPAN_OB_ASTRO) | (1u << XPAN_OB_GHOST) | (1u << XPAN_OB_FFX)) : 0u) |
         ((hud_peer_ok)                                             ? ((1u << XPAN_OB_AUDIO) | (1u << XPAN_OB_VITALS) | (1u << XPAN_OB_FIZ) | (1u << XPAN_OB_IBIS)) : 0u) |
-        ((is_playback || hud_peer_ok)                              ? (1u << XPAN_OB_UXER) : 0u) |
+        ((is_playback || (is_liveview && !is_clean_disp))          ? (1u << XPAN_OB_UXER) : 0u) |
         ((is_playback || (lv_vis && sm == 2u && scope_mode != 10u))? (1u << XPAN_OB_UHDR) : 0u) |
         ((is_liveview)                                             ? (1u << XPAN_OB_SLATE) : 0u) |
         ((is_liveview && rec_active == 0u)                         ? (1u << XPAN_OB_ARCADE) : 0u);
@@ -4446,9 +4431,18 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         }
     }
 
+    /* Wave 41 True 100% Zero-Icon Clean Glass Wipe (strictly LiveView ONLY — NEVER wipes Menu/Fn/Playback/Caution!) */
+    int clean_glass = (is_liveview && swipe_mute != 0u && !arcade_active && !is_clean_disp);
+    if (!clean_glass && (d->last_bar_h & XPAN_CLEAN_WIPE_BIT) != 0u) {
+        d->last_bar_h &= ~XPAN_CLEAN_WIPE_BIT;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    } else if (clean_glass && (d->last_bar_h & XPAN_CLEAN_WIPE_BIT) == 0u) {
+        if (d->dirty_boost < 2u) d->dirty_boost = 2u;
+    }
+
     int active = bars_active || fg_active || toast_draw_now || fcrk_hud_active ||
                  status_pill_active || sfx_prev_active || telem_pro_active ||
-                 (any_peer_act != 0u) || rec_tally_active;
+                 (any_peer_act != 0u) || rec_tally_active || clean_glass;
 
     if (!active) {
         int had_any = xpan_clear_all_peer_had(d);
@@ -4528,8 +4522,8 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->clear_ticks--;
         force_full_rect = 1;
     }
-    if (toast_draw_now || (any_peer_act & ~(1u << XPAN_OB_ASTRO)) != 0u) {
-        /* Force clean full-screen OffBitmap repaint on animating toast/peers/arcade -> ZERO ghost trails! */
+    if (toast_draw_now || clean_glass || (any_peer_act & ~(1u << XPAN_OB_ASTRO)) != 0u) {
+        /* Force clean full-screen OffBitmap repaint on animating toast/peers/arcade/Clean Glass -> ZERO ghosts! */
         force_full_rect = 1;
     }
 
@@ -4586,8 +4580,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
             u32 bar_h = 0u, bar_w = 0u;
             if (bars_active) xpan_calc_crop_bars(bmp_w, bmp_h, disp_num, disp_den, cur_crop, &bar_h, &bar_w);
             if (bar_h > 0u || bar_w > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active ||
-                sfx_prev_active || telem_pro_active || (any_peer_act != 0u) || rec_tally_active) {
+                sfx_prev_active || telem_pro_active || (any_peer_act != 0u) || rec_tally_active || clean_glass) {
                 (void)LIBOBJ_FN(lb, gperm_finish_t, LIBOBJ_GPERM)();
+                if (clean_glass) {
+                    xpan_wipe_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt);
+                    d->last_bar_h |= XPAN_CLEAN_WIPE_BIT;
+                }
                 if (sfx_prev_active) {
                     xpan_paint_sfx_live_preview((void *)virt, bmp_w, bmp_h, rowpx, fmt,
                                                 disp_num, disp_den,
@@ -4599,7 +4597,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
                 if (bar_h > 0u || bar_w > 0u) {
                     if (bar_h > 0u) xpan_paint_bars_on_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt, bar_h);
                     else            xpan_paint_pillarbox_on_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt, bar_w);
-                    d->last_bar_h      = bar_h ? bar_h : bar_w;
+                    d->last_bar_h      = (d->last_bar_h & XPAN_CLEAN_WIPE_BIT) | (bar_h ? bar_h : bar_w);
                     d->had_bars_drawn  = 1u;
                     d->last_drawn_mode = cur_crop;
                     d->osd_draws++;
@@ -4692,7 +4690,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
     if (d->dirty_boost > 0u) { d->dirty_boost--; force_full_rect = 1; }
     if (d->clear_ticks > 0u) { d->clear_ticks--; force_full_rect = 1; }
     if (toast_draw_now || fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active ||
-        telem_pro_active || (any_peer_act != 0u) || rec_tally_active) { force_full_rect = 1; }
+        telem_pro_active || (any_peer_act != 0u) || rec_tally_active || clean_glass) { force_full_rect = 1; }
     if (force_full_rect) {
         host_force_full_dirty(gfxeng);
         *((volatile u8 *)gfxeng + 0x32au) = 1u;
@@ -4708,8 +4706,12 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         u32 bar_h = 0u, bar_w = 0u;
         if (bars_active) xpan_calc_crop_bars(ob.w, ob.h, disp_num, disp_den, cur_crop, &bar_h, &bar_w);
         if (bar_h > 0u || bar_w > 0u || fg_active || toast_draw_now || fcrk_hud_active || status_pill_active ||
-            sfx_prev_active || telem_pro_active || (any_peer_act != 0u) || rec_tally_active) {
+            sfx_prev_active || telem_pro_active || (any_peer_act != 0u) || rec_tally_active || clean_glass) {
             host_gperm_finish();
+            if (clean_glass) {
+                xpan_wipe_offbitmap(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt);
+                d->last_bar_h |= XPAN_CLEAN_WIPE_BIT;
+            }
             if (sfx_prev_active) {
                 xpan_paint_sfx_live_preview(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt,
                                             disp_num, disp_den,
@@ -4721,7 +4723,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
             if (bar_h > 0u || bar_w > 0u) {
                 if (bar_h > 0u) xpan_paint_bars_on_offbitmap(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, bar_h);
                 else            xpan_paint_pillarbox_on_offbitmap(ob.virt, ob.w, ob.h, ob.rowpx, ob.fmt, bar_w);
-                d->last_bar_h      = bar_h ? bar_h : bar_w;
+                d->last_bar_h      = (d->last_bar_h & XPAN_CLEAN_WIPE_BIT) | (bar_h ? bar_h : bar_w);
                 d->had_bars_drawn  = 1u;
                 d->last_drawn_mode = cur_crop;
                 d->osd_draws++;

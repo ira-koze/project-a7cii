@@ -22,6 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+struct natv_bus;
+static struct natv_bus *g_gh_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_gh_natv_bus_ptr)
+
 #include "ghost_overlay_block.c"
 
 /* Scalar reference symbols compiled in separate translation unit with -DGHOST_FORCE_SCALAR */
@@ -59,6 +63,7 @@ static int g_fail = 0;
  * ========================================================================= */
 struct ghost_data g_ghost_host_data;
 static struct ux_toast_bus g_mock_bus;
+static struct natv_bus g_gh_natv_bus;
 
 static u32 g_sysmode        = 3u;
 static u32 g_rec_status     = 0u;
@@ -176,6 +181,8 @@ static void build_flat_uyvy(u8 *buf, u32 src_h, u32 stride, u8 yv, u8 uv, u8 vv)
 static void reset_mock_env(void) {
     memset(&g_ghost_host_data, 0, sizeof(g_ghost_host_data));
     memset(&g_mock_bus, 0, sizeof(g_mock_bus));
+    memset(&g_gh_natv_bus, 0, sizeof(g_gh_natv_bus));
+    g_gh_natv_bus_ptr = &g_gh_natv_bus;
     memset(g_last_toast, 0, sizeof(g_last_toast));
     g_sysmode        = 3u;
     g_rec_status     = 0u;
@@ -882,8 +889,8 @@ static void test_wave40_fsys_and_singlemode_og(void) {
     g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
     CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
-          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
-          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+          g_w40_fsys_probes == 4u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly (0 NAND probes)");
     CHECK(ghost_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
           "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
     g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
@@ -898,7 +905,7 @@ static void test_wave40_fsys_and_singlemode_og(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
           "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
 
     /* Single-mode cold-boot Open Gate (OG_MODE_REG_CP==0 + CP LINE_A==0, src_h==180) -> full 0..480 flush! */
@@ -927,6 +934,57 @@ int main(int argc, char **argv) {
     test_spot_ire_slog3_calibration();
     test_runtime_safety_and_menu();
     test_wave40_fsys_and_singlemode_og();
+
+    /* Wave 41: NATV live corner pills (SPOT 58 IRE * Z6 / GHOST 35%) + [U/D] opacity nudge (20/35/50/65%) + Off/L38 */
+    {
+        reset_mock_env();
+        ghost_scratch_t *sc = alloc_scratch_anon(&g_ghost_host_data);
+        g_ghost_host_data.scratch_ptr = (u64)(uintptr_t)sc;
+        struct ghost_worker_io io; io.dmm_size = 0u; io.dmm_held = 0;
+
+        /* 1. Ghost Onion mode -> publishes GHOST 35% pill + [U/D] strip */
+        CHECK(ghost_commit(GHOST_ALIASES[GHOST_MODE_ONION_30]) == 1u, "W41 commit Onion");
+        CHECK(g_gh_natv_bus.pills[0].seq > 0u && g_gh_natv_bus.pills[0].src_id == NATV_SRC_GHOST,
+              "W41 Ghost corner pill active");
+        CHECK((g_gh_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u, "W41 Ghost pill SHOW_REC");
+        CHECK(strcmp(g_gh_natv_bus.pills[0].text, "GHOST 35%") == 0, "W41 Ghost pill text GHOST 35%");
+        CHECK(g_gh_natv_bus.card.seq > 0u && (g_gh_natv_bus.card.flags & NATV_F_CAPTURE_UD) != 0u,
+              "W41 Ghost strip captures UP/DOWN");
+        CHECK(ghost_worker_step(&io, sc) == 1, "W41 render initial 35% onion");
+        CHECK(g_ghost_host_data.rendered_alpha_pct == 35u, "W41 rendered_alpha_pct == 35");
+
+        /* 2. [UP] -> 50% -> [UP] -> 65% -> [DOWN] -> 50% -> [DOWN] -> 35% -> [DOWN] -> 20% */
+        CHECK(natv_push_action(&g_gh_natv_bus, NATV_SRC_GHOST, NATV_KEY_UP) > 0u, "W41 push UP 1");
+        CHECK(ghost_render_offbitmap(0, 0u, 0u, 0u, 0u, 3u) == 1u, "W41 poll UP -> 50%");
+        CHECK(g_ghost_host_data.ghost_alpha_pct == 50u && strcmp(g_gh_natv_bus.pills[0].text, "GHOST 50%") == 0, "W41 -> 50%");
+        CHECK(natv_push_action(&g_gh_natv_bus, NATV_SRC_GHOST, NATV_KEY_UP) > 0u, "W41 push UP 2");
+        CHECK(ghost_render_offbitmap(0, 0u, 0u, 0u, 0u, 3u) == 1u, "W41 poll UP -> 65%");
+        CHECK(g_ghost_host_data.ghost_alpha_pct == 65u && strcmp(g_gh_natv_bus.pills[0].text, "GHOST 65%") == 0, "W41 -> 65%");
+        CHECK(ghost_worker_step(&io, sc) == 1 && g_ghost_host_data.rendered_alpha_pct == 65u, "W41 re-rendered at 65%");
+        CHECK(natv_push_action(&g_gh_natv_bus, NATV_SRC_GHOST, NATV_KEY_DOWN) > 0u, "W41 push DOWN 1");
+        CHECK(ghost_render_offbitmap(0, 0u, 0u, 0u, 0u, 3u) == 1u && g_ghost_host_data.ghost_alpha_pct == 50u, "W41 -> 50%");
+        CHECK(natv_push_action(&g_gh_natv_bus, NATV_SRC_GHOST, NATV_KEY_DOWN) > 0u, "W41 push DOWN 2");
+        CHECK(ghost_render_offbitmap(0, 0u, 0u, 0u, 0u, 3u) == 1u && g_ghost_host_data.ghost_alpha_pct == 35u, "W41 -> 35%");
+        CHECK(natv_push_action(&g_gh_natv_bus, NATV_SRC_GHOST, NATV_KEY_DOWN) > 0u, "W41 push DOWN 3");
+        CHECK(ghost_render_offbitmap(0, 0u, 0u, 0u, 0u, 3u) == 1u && g_ghost_host_data.ghost_alpha_pct == 20u, "W41 -> 20%");
+        CHECK(strcmp(g_gh_natv_bus.pills[0].text, "GHOST 20%") == 0, "W41 pill text GHOST 20%");
+
+        /* 3. Spot IRE mode -> publishes SPOT 58 IRE * Z6 (Y=143 -> 58% IRE -> Z6!) */
+        CHECK(ghost_commit(GHOST_ALIASES[GHOST_MODE_SPOT_IRE_STOP]) == 1u, "W41 commit Spot IRE");
+        build_flat_uyvy(g_mock_uyvy, 180u, 640u, 143u, 128u, 128u);
+        g_ring_count++; g_frame_seq++;
+        CHECK(ghost_worker_step(&io, sc) == 1, "W41 Spot IRE sample");
+        CHECK(g_ghost_host_data.spot.ire == 58u, "W41 Y=143 -> 58 IRE");
+        CHECK(strcmp(g_gh_natv_bus.pills[0].text, "SPOT 58 IRE * Z6") == 0, "W41 pill SPOT 58 IRE * Z6");
+        CHECK(g_gh_natv_bus.card.seq == 0u, "W41 Spot mode clears Ghost opacity strip");
+
+        /* 4. Row 0 Off -> clears NATV card & pill cleanly! */
+        CHECK(ghost_commit(GHOST_ALIASES[GHOST_MODE_OFF]) == 1u, "W41 commit Off");
+        CHECK(g_gh_natv_bus.card.seq == 0u && g_gh_natv_bus.pills[0].seq == 0u, "W41 Off clears NATV card & pill");
+
+        free_scratch_anon(&g_ghost_host_data, sc);
+        g_ghost_host_data.scratch_ptr = 0ULL;
+    }
 
     if (g_fail != 0) {
         fprintf(stderr, "FAILED: %d passed, %d failed\n", g_pass, g_fail);

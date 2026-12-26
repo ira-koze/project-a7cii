@@ -1239,4 +1239,149 @@ static inline sr_u32 srtm_http_build_auth_ok_redirect(char *out, sr_u32 cap, con
     return srtm_http_build_simple_resp(out, cap, "303 See Other", "text/plain; charset=utf-8", hdr, "OK");
 }
 
+/* =========================================================================
+ * Compact Freestanding ISO/IEC 18004 QR V1..V3 Byte-Mode EC-L Encoder
+ * Packs row-major 1-bit dark modules directly into natv_card.qr_bits[144].
+ * Returns dim (21, 25, or 29) on success, or 0 on error. (0 libc, 0 FP)
+ * ========================================================================= */
+static inline sr_u8 srtm_qr_gf_mul(sr_u8 a, sr_u8 b) {
+    sr_u8 r = 0u;
+    for (sr_u32 i = 0u; i < 8u; ++i) {
+        if (b & 1u) r ^= a;
+        sr_u8 hi = (sr_u8)(a & 0x80u);
+        a = (sr_u8)(a << 1u);
+        if (hi) a ^= 0x1Du;
+        b >>= 1u;
+    }
+    return r;
+}
+
+static inline void srtm_qr_set_bit(sr_u8 bits[144], sr_u32 dim, sr_u32 x, sr_u32 y) {
+    sr_u32 idx = y * dim + x;
+    sr_u32 bi  = idx >> 3u;
+    if (bi < 144u) bits[bi] = (sr_u8)(bits[bi] | (sr_u8)(1u << (idx & 7u)));
+}
+
+static inline int srtm_qr_is_func(sr_u32 ver, sr_u32 dim, sr_u32 r, sr_u32 c) {
+    if ((r <= 8u && c <= 8u) || (r <= 8u && c >= dim - 8u) || (r >= dim - 8u && c <= 8u)) return 1;
+    if (r == 6u || c == 6u) return 1;
+    if (ver >= 2u) {
+        sr_u32 ac = (ver == 2u) ? 18u : 22u;
+        if (r + 2u >= ac && r <= ac + 2u && c + 2u >= ac && c <= ac + 2u) return 1;
+    }
+    return 0;
+}
+
+static inline sr_u32 srtm_encode_natv_qr(const char *text, sr_u32 len, sr_u8 bits_out[144]) {
+    if (!bits_out) return 0u;
+    for (sr_u32 i = 0u; i < 144u; ++i) bits_out[i] = 0u;
+    if (!text || len == 0u || len > 53u) return 0u;
+
+    sr_u32 ver, dim, data_cw, ec_len;
+    if (len <= 17u)      { ver = 1u; dim = 21u; data_cw = 19u; ec_len =  7u; }
+    else if (len <= 32u) { ver = 2u; dim = 25u; data_cw = 34u; ec_len = 10u; }
+    else                 { ver = 3u; dim = 29u; data_cw = 55u; ec_len = 15u; }
+
+    sr_u8 cw[70];
+    for (sr_u32 i = 0u; i < 70u; ++i) cw[i] = 0u;
+    cw[0] = (sr_u8)(0x40u | ((len >> 4u) & 0x0Fu));
+    sr_u8 prev_lo = (sr_u8)(len & 0x0Fu);
+    for (sr_u32 i = 0u; i < len; ++i) {
+        sr_u8 b = (sr_u8)text[i];
+        cw[i + 1u] = (sr_u8)((prev_lo << 4u) | (b >> 4u));
+        prev_lo    = (sr_u8)(b & 0x0Fu);
+    }
+    cw[len + 1u] = (sr_u8)(prev_lo << 4u);
+    sr_u32 pos = len + 2u, flip = 0u;
+    while (pos < data_cw) {
+        cw[pos++] = (flip == 0u) ? 0xECu : 0x11u;
+        flip ^= 1u;
+    }
+
+    sr_u8 gen[16];
+    for (sr_u32 i = 0u; i < 16u; ++i) gen[i] = 0u;
+    gen[0] = 1u;
+    sr_u8 root = 1u;
+    for (sr_u32 i = 0u; i < ec_len; ++i) {
+        for (sr_u32 j = i + 1u; j > 0u; --j) {
+            gen[j] = (sr_u8)(gen[j - 1u] ^ srtm_qr_gf_mul(gen[j], root));
+        }
+        gen[0] = srtm_qr_gf_mul(gen[0], root);
+        root = srtm_qr_gf_mul(root, 2u);
+    }
+    sr_u8 *ecc = cw + data_cw;
+    for (sr_u32 i = 0u; i < data_cw; ++i) {
+        sr_u8 fac = (sr_u8)(cw[i] ^ ecc[0]);
+        for (sr_u32 j = 0u; j + 1u < ec_len; ++j) {
+            ecc[j] = (sr_u8)(ecc[j + 1u] ^ srtm_qr_gf_mul(gen[ec_len - 1u - j], fac));
+        }
+        ecc[ec_len - 1u] = srtm_qr_gf_mul(gen[0], fac);
+    }
+
+    sr_u32 fpos[3][2] = { { 0u, 0u }, { 0u, dim - 7u }, { dim - 7u, 0u } };
+    for (sr_u32 k = 0u; k < 3u; ++k) {
+        for (sr_u32 dr = 0u; dr < 7u; ++dr) {
+            for (sr_u32 dc = 0u; dc < 7u; ++dc) {
+                if (dr == 0u || dr == 6u || dc == 0u || dc == 6u ||
+                    (dr >= 2u && dr <= 4u && dc >= 2u && dc <= 4u)) {
+                    srtm_qr_set_bit(bits_out, dim, fpos[k][1] + dc, fpos[k][0] + dr);
+                }
+            }
+        }
+    }
+    for (sr_u32 i = 8u; i < dim - 8u; ++i) {
+        if ((i & 1u) == 0u) {
+            srtm_qr_set_bit(bits_out, dim, i, 6u);
+            srtm_qr_set_bit(bits_out, dim, 6u, i);
+        }
+    }
+    if (ver >= 2u) {
+        sr_u32 ac = (ver == 2u) ? 18u : 22u;
+        for (sr_i32 dr = -2; dr <= 2; ++dr) {
+            for (sr_i32 dc = -2; dc <= 2; ++dc) {
+                if (dr == -2 || dr == 2 || dc == -2 || dc == 2 || (dr == 0 && dc == 0)) {
+                    srtm_qr_set_bit(bits_out, dim, (sr_u32)((sr_i32)ac + dc), (sr_u32)((sr_i32)ac + dr));
+                }
+            }
+        }
+    }
+    srtm_qr_set_bit(bits_out, dim, 8u, dim - 8u);
+
+    static const sr_u8 r1[15] = { 8u,8u,8u,8u,8u,8u,8u,8u, 7u,5u,4u,3u,2u,1u,0u };
+    static const sr_u8 c1[15] = { 0u,1u,2u,3u,4u,5u,7u,8u, 8u,8u,8u,8u,8u,8u,8u };
+    const sr_u32 fmt15 = 0x77C4u;
+    for (sr_u32 i = 0u; i < 15u; ++i) {
+        if ((fmt15 >> (14u - i)) & 1u) srtm_qr_set_bit(bits_out, dim, (sr_u32)c1[i], (sr_u32)r1[i]);
+    }
+    for (sr_u32 i = 0u; i < 7u; ++i) {
+        if ((fmt15 >> (14u - i)) & 1u) srtm_qr_set_bit(bits_out, dim, 8u, dim - 1u - i);
+    }
+    for (sr_u32 i = 0u; i < 8u; ++i) {
+        if ((fmt15 >> (7u - i)) & 1u) srtm_qr_set_bit(bits_out, dim, dim - 8u + i, 8u);
+    }
+
+    sr_u32 total_bits = (data_cw + ec_len) * 8u;
+    sr_u32 bi = 0u;
+    int upward = 1;
+    for (sr_i32 col = (sr_i32)dim - 1; col >= 0; col -= 2) {
+        if (col == 6) col--;
+        for (sr_u32 step = 0u; step < dim; ++step) {
+            sr_u32 r = upward ? (dim - 1u - step) : step;
+            for (sr_u32 dc = 0u; dc < 2u; ++dc) {
+                sr_u32 c = (sr_u32)col - dc;
+                if (srtm_qr_is_func(ver, dim, r, c)) continue;
+                sr_u8 bit = 0u;
+                if (bi < total_bits) {
+                    bit = (sr_u8)((cw[bi >> 3u] >> (7u - (bi & 7u))) & 1u);
+                    bi++;
+                }
+                if (((r + c) & 1u) == 0u) bit ^= 1u;
+                if (bit) srtm_qr_set_bit(bits_out, dim, c, r);
+            }
+        }
+        upward ^= 1;
+    }
+    return dim;
+}
+
 #endif /* WAVE39_SRT_STREAM_CORE_H */

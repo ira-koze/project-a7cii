@@ -40,9 +40,14 @@ static unsigned int g_checks = 0u;
     } \
 } while (0)
 
+struct natv_bus;
+static struct natv_bus *g_slate_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_slate_natv_bus_ptr)
+
 #include "digital_slate_block.c"
 
 struct slate_data g_slate_host_data;
+static struct natv_bus g_slate_natv_bus;
 
 static u32  g_mock_menu_open = 0u;
 static u32  g_mock_rec_status = 0u;
@@ -209,6 +214,8 @@ u32 slate_host_label_make(void) {
 
 static void reset_env(void) {
     memset(&g_slate_host_data, 0, sizeof(g_slate_host_data));
+    memset(&g_slate_natv_bus, 0, sizeof(g_slate_natv_bus));
+    g_slate_natv_bus_ptr = &g_slate_natv_bus;
     g_mock_menu_open = 0u;
     g_mock_rec_status = 0u;
     g_mock_tc[0] = 1u; g_mock_tc[1] = 12u; g_mock_tc[2] = 34u; g_mock_tc[3] = 8u;
@@ -674,7 +681,7 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
     CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A');
-    CHECK(g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u);
+    CHECK(g_w40_fsys_probes == 4u && g_w40_fsys_nand_probes == 0u);
     CHECK(slate_probe_sd_drive(w40_mock_gdl, NULL) == 'A');
 
     g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
@@ -687,7 +694,21 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0);
-    CHECK(g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u);
+    CHECK(g_w40_fsys_probes == 30u && g_w40_fsys_nand_probes == 0u);
+
+    u8 slots[3 * 0x70];
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/nondev/rm2", 11);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_w40_fsys_mount_mask = (1u << ('C' - 'A'));
+    CHECK(slate_probe_sd_drive_slots(NULL, w40_mock_gmd, slots) == 'C');
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha15", 14);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(slate_probe_sd_drive_slots(NULL, w40_mock_gmd, slots) == 0);
 }
 
 int main(int argc, char **argv) {
@@ -705,6 +726,66 @@ int main(int argc, char **argv) {
     test_roll_scene_take_and_rec_autolog();
     test_wave25_sd_bench();
     test_wave40_fsys_mmcaa_and_zero_nand();
+    /* Wave 41: Native Interactive Clapper Card + Key Routing + Pill + Off/L38 Cleanup */
+    {
+        reset_env();
+        slate_avail();
+        /* Enable Auto-Log -> publishes NATV_KIND_CARD_CENTER + corner pill SLATE R01 S01 T01 */
+        CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
+        CHECK(g_slate_natv_bus.card.seq > 0u && g_slate_natv_bus.card.src_id == NATV_SRC_SLATE);
+        CHECK(g_slate_natv_bus.card.kind == NATV_KIND_CARD_CENTER && g_slate_natv_bus.card.accent == NATV_ACCENT_GOLD);
+        CHECK(g_slate_natv_bus.card.flags == (NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN));
+        CHECK(strcmp(g_slate_natv_bus.card.line1, "ROLL R01 * SC 01 * TK 01") == 0);
+        CHECK(strstr(g_slate_natv_bus.card.line2, "TC 01:12:34:08") != NULL && strstr(g_slate_natv_bus.card.line2, "AUTO-LOG ON") != NULL);
+        CHECK(strcmp(g_slate_natv_bus.card.hints, "[CTR] CLAP  [R] TK+1  [L] SC+1  [MENU] HIDE") == 0);
+        CHECK(g_slate_natv_bus.pills[0].seq > 0u && g_slate_natv_bus.pills[0].src_id == NATV_SRC_SLATE);
+        CHECK((g_slate_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u);
+        CHECK(strcmp(g_slate_natv_bus.pills[0].text, "SLATE R01 S01 T01") == 0);
+
+        /* [RIGHT] -> increments Take (+1) & updates card + pill live! */
+        CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_RIGHT) > 0u);
+        CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+        CHECK(g_slate_host_data.take == 2u);
+        CHECK(strcmp(g_slate_natv_bus.card.line1, "ROLL R01 * SC 01 * TK 02") == 0);
+        CHECK(strcmp(g_slate_natv_bus.pills[0].text, "SLATE R01 S01 T02") == 0);
+
+        /* [LEFT] -> increments Scene (+1, resets Take=1) & updates card + pill live! */
+        CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_LEFT) > 0u);
+        CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+        CHECK(g_slate_host_data.scene == 2u && g_slate_host_data.take == 1u);
+        CHECK(strcmp(g_slate_natv_bus.card.line1, "ROLL R01 * SC 02 * TK 01") == 0);
+        CHECK(strcmp(g_slate_natv_bus.pills[0].text, "SLATE R01 S02 T01") == 0);
+
+        /* [CENTER] -> immediately triggers full-screen 2.0s optical clapboard + speaker beep! */
+        CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_CENTER) > 0u);
+        CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 1u);
+        CHECK(g_beep_calls == 1u && g_slate_host_data.card_frames == SLATE_CARD_HOLD_FRAMES);
+        CHECK(g_slate_host_data.take == 2u && g_slate_natv_bus.card.seq == 0u);
+        /* Complete clap -> re-publishes live interactive card with TK 02! */
+        g_slate_host_data.card_frames = 1u;
+        u16 *fb_one = (u16 *)calloc(320u * 240u, sizeof(u16));
+        CHECK(fb_one != NULL);
+        CHECK(slate_render_offbitmap(fb_one, 320u, 240u, 320u, 1u, 3u) == 1u);
+        free(fb_one);
+        CHECK(g_slate_natv_bus.card.seq > 0u && strcmp(g_slate_natv_bus.card.line1, "ROLL R01 * SC 02 * TK 02") == 0);
+
+        /* [MENU] -> hides interactive card while RETAINING Auto-Log corner pill! */
+        CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_MENU) > 0u);
+        CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+        CHECK(g_slate_natv_bus.card.seq == 0u && g_slate_host_data.natv_card_open == 0u);
+        CHECK(g_slate_natv_bus.pills[0].seq > 0u && strcmp(g_slate_natv_bus.pills[0].text, "SLATE R01 S02 T02") == 0);
+
+        /* Row 0 Off -> clears BOTH card and pill cleanly! */
+        CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_OFF]) == 1u);
+        CHECK(g_slate_natv_bus.card.seq == 0u && g_slate_natv_bus.pills[0].seq == 0u);
+
+        /* L38 shutdown -> clears BOTH card and pill cleanly! */
+        CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
+        CHECK(g_slate_natv_bus.card.seq > 0u && g_slate_natv_bus.pills[0].seq > 0u);
+        g_slate_host_data.shutdown = 1u;
+        CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+        CHECK(g_slate_natv_bus.card.seq == 0u && g_slate_natv_bus.pills[0].seq == 0u);
+    }
     printf("ALL %u HOST ASSERTIONS PASSED (test_digital_slate_v1)\n", g_checks);
     return 0;
 }

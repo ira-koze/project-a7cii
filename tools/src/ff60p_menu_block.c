@@ -68,6 +68,7 @@ struct ff60_av_guard {
 #include "ff60p_menu_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
 
 #define FF60_MAGIC          0x50303646u /* 'F60P' */
@@ -106,8 +107,18 @@ struct ff60_av_guard {
 #define FF60_ERR_AVCAM_WR    14u
 #define FF60_ERR_NOT_STILLS  15u
 #define FF60_ERR_UVC_ACTIVE  16u
-#define FF60_ERR_QUIESCE     17u
-#define FF60_ERR_RESTART     18u
+#define FF60_ERR_QUIESCE      17u
+#define FF60_ERR_RESTART      18u
+#define FF60_ERR_APSC_ON      19u /* FF 4K 60p refused while APS-C S35 == ON */
+#define FF60_ERR_FMT_CONFLICT 20u /* 3:2 OG + XAVC S-I 4K refused while og_menu holds A0_57K (0x0477 CD overflow!) */
+
+#define FF60_MOV_FMT_XAVC_SI_4K 9u
+#define FF60_MOV_FMT_INVALID    12u
+#define FF60_APSC_OFF           0u
+#define FF60_APSC_AUTO          1u
+#define FF60_APSC_ON            2u
+#define FF60_PROXY_ON           0u
+#define FF60_PROXY_OFF          1u
 
 /* Exact Ver. 2.01 appFw.so is_movie_mode (0x02d464e4): bits 12..16, 27 = Normal Movie only (excludes S&Q & Time-lapse) */
 #define FF60_NORMAL_MOVIE_MASK 0x0801f000u
@@ -190,6 +201,7 @@ _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page")
 
 static const u32 A0_STOCK[4] = { 0x0000u, 0x0473u, 0x0476u, 0x0479u };
 static const u32 A0_VALID[4] = { 0x0486u, 0x0474u, 0x0477u, 0x047au };
+static const u32 A0_57K[4]   = { 0x0477u, 0x0486u, 0x0474u, 0x047au };
 
 /* ------------------------------------------------------------------ Pure av-cam.bin 3-mode helpers (host + target) */
 
@@ -570,27 +582,53 @@ static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
     FN(ipc2_t_, APPFW_MPR_ENTER_REC_FN)(in, out_err);
 }
 
-/* Live Ver. 2.01 Movie Rec Frame Rate enum: 0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p; 0xff=unknown */
-static u32 read_movie_fps(void) {
+/* Live Ver. 2.01 Movie File Format enum: 6=XAVC HS 4K, 7=XAVC S 4K, 8=XAVC S HD, 9=XAVC S-I 4K; 0xff=unknown */
+static u32 read_movie_fmt(void) {
     if (H.base < 0x10000UL) return 0xffu;
     if (!prologue_ok(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT, 5u) ||
-        !prologue_ok(H.base, APPFW_MOV_FMT_BAK_FN, G_MOV_FMT_BAK, 5u) ||
-        !prologue_ok(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5, 5u)) return 0xffu;
+        !prologue_ok(H.base, APPFW_MOV_FMT_BAK_FN, G_MOV_FMT_BAK, 5u)) return 0xffu;
     u32 *pfmt = FN(mode_t_, APPFW_MOV_FMT_FN)();
     u32 *pbak = FN(mode_t_, APPFW_MOV_FMT_BAK_FN)();
-    u32 *pfps = FN(mode_t_, APPFW_FPS_FMT5_FN)();
-    if (!pfmt || !pfps) return 0xffu;
+    if (!pfmt) return 0xffu;
     u32 fmt = *pfmt;
-    if (fmt == 12u) {
+    if (fmt == FF60_MOV_FMT_INVALID) {
         if (!pbak) return 0xffu;
         fmt = *pbak;
     }
-    u32 idx = fmt - 5u;
-    if (idx >= 7u) return 0xffu;
-    u32 *slot = pfps + idx * 10u;
+    return (fmt < FF60_MOV_FMT_INVALID) ? fmt : 0xffu;
+}
+
+/* Live Ver. 2.01 Movie Rec Frame Rate enum: 0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p; 0xff=unknown */
+static u32 read_movie_fps(void) {
+    u32 fmt = read_movie_fmt();
+    if (fmt == 0xffu || fmt < 5u || fmt > 11u) return 0xffu;
+    if (!prologue_ok(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5, 5u)) return 0xffu;
+    u32 *pfps = FN(mode_t_, APPFW_FPS_FMT5_FN)();
+    if (!pfps) return 0xffu;
+    u32 *slot = pfps + (fmt - 5u) * 10u;
     u32 fps = slot[0];
     if (fps == 8u) fps = slot[2];
     return (fps <= 7u) ? fps : 0xffu;
+}
+
+/* Live Ver. 2.01 APS-C S35 Shooting enum (0x0285f180 -> 0x07e5d550): 0=OFF, 1=AUTO, 2=ON; 0xff=unknown */
+static u32 read_apsc_mode(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok(H.base, APPFW_APSC_FN, G_APSC, 5u)) return 0xffu;
+    u64 bak_va = H.base + APPFW_APSC_BAK_OFF;
+    if (*(const volatile u64 *)(bak_va + 8UL) != bak_va) return 0xffu;
+    u32 v = *(const volatile u32 *)(H.base + APPFW_APSC_OFF);
+    return (v <= 2u) ? v : 0xffu;
+}
+
+/* Live Ver. 2.01 Proxy Recording enum (0x02860dc8 -> 0x07e65c38): 0=ON, 1=OFF, 2=INVALID; 0xff=unknown */
+static u32 read_proxy_rec(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok(H.base, APPFW_PROXY_FN, G_PROXY, 5u)) return 0xffu;
+    u64 bak_va = H.base + APPFW_PROXY_BAK_OFF;
+    if (*(const volatile u64 *)(bak_va + 8UL) != bak_va) return 0xffu;
+    u32 v = *(const volatile u32 *)(H.base + APPFW_PROXY_OFF);
+    return (v <= 2u) ? v : 0xffu;
 }
 
 static void sleep_retry(void) {
@@ -848,7 +886,10 @@ extern void          host_img_set_still_ee(u32 req_id, u32 *out_err);
 extern void          host_img_set_movie_ee(u32 req_id, u32 *out_err);
 extern void          host_mpr_exit_rec(u32 *out_err);
 extern void          host_mpr_enter_rec(u32 shoot_mode, u32 *out_err);
+extern u32           host_read_movie_fmt(void);
 extern u32           host_read_movie_fps(void);
+extern u32           host_read_apsc_mode(void);
+extern u32           host_read_proxy_rec(void);
 extern u32           host_cp_rw_reg(u32 write_val, u32 do_write, u32 *out_kind, u32 *out_nprof, u32 *out_reg);
 extern volatile u32 *host_lm_reg_ptr(void);
 extern volatile u8  *host_av_map(void);
@@ -858,7 +899,10 @@ extern void          host_notify_sid(void);
 extern void          host_ensure_labels(void);
 #define read_sysmode()                   host_read_sysmode()
 #define read_rec_status()                host_read_rec_status()
+#define read_movie_fmt()                 host_read_movie_fmt()
 #define read_movie_fps()                 host_read_movie_fps()
+#define read_apsc_mode()                 host_read_apsc_mode()
+#define read_proxy_rec()                 host_read_proxy_rec()
 static int read_normal_movie_mode(u32 *out_shoot_mode) {
     u32 v = host_read_shoot_mode();
     if (out_shoot_mode) *out_shoot_mode = v;
@@ -1104,6 +1148,14 @@ static u32 do_commit_inner(u32 alias) {
         ff60_post_toast("FF 4K 60P * UVC ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         return 0u;
     }
+    if (target != 0u && read_apsc_mode() == FF60_APSC_ON) {
+        d->err = FF60_ERR_APSC_ON;
+        d->fail_cnt++;
+        ff60_post_toast("FF 4K60 * TURN APS-C S35 OFF", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        volatile struct natv_bus *nbus = natv_discover_bus((natv_u64)ff60_appfw_base());
+        if (nbus) (void)natv_publish_pill(nbus, UX_SRC_FF60, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "FF 4K60 * S35 ON");
+        return 0u;
+    }
 
     u32 zero = 0u;
     if (!__atomic_compare_exchange_n(&d->busy, &zero, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -1185,6 +1237,12 @@ static u32 do_commit_inner(u32 alias) {
         cur_av = detect_av_mode(win);
         if (cur_av < 0) {
             err = FF60_ERR_AVCAM_GUARD;
+            goto cleanup;
+        }
+        /* Wave 42 Peer Conflict Guard: 3:2 OG + XAVC S-I 4K requires CD=0x05468000 (84.4 MiB), which overflows
+         * A0_57K[0]=0x0477 (13.56 MiB, err 0x6000) if og_menu is currently in 5.7K/6.9K! Fail closed cleanly! */
+        if (tgt_av == 1u && read_movie_fmt() == FF60_MOV_FMT_XAVC_SI_4K && a0_matches(win, A0_57K)) {
+            err = FF60_ERR_FMT_CONFLICT;
             goto cleanup;
         }
         if ((u32)cur_av != tgt_av) {
@@ -1315,24 +1373,33 @@ done:
     d->err = err;
     if (err == FF60_ERR_OK) {
         notify_leaf_sid();
+        volatile struct natv_bus *nbus = natv_discover_bus((natv_u64)ff60_appfw_base());
         if (target == 0u) {
+            if (nbus) (void)natv_clear_pill(nbus, UX_SRC_FF60);
             ff60_post_toast("FF 4K 60P * OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
         } else {
             u32 fps = read_movie_fps();
             int need_60p_hint = (fps != 0xffu && fps > 1u);
+            const char *pill_txt = (target == 1u) ? "FF 4K60 16:9" : ((target == 2u) ? "FF 4K60 3:2" : "FF 4K60 2.4");
             if (need_60p_hint) {
-                if (target == 1u)      ff60_post_toast("FF 60P 16:9 * SET REC FPS TO 60P",   UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
-                else if (target == 2u) ff60_post_toast("FF 60P 3:2 OG * SET REC FPS TO 60P", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
-                else                   ff60_post_toast("FF 60P 2.4:1 * SET REC FPS TO 60P",  UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
+                /* Wave 42 Explicit UX Fix: immediately guide user to switch Movie Frame Rate to 60p + publish NATV pill! */
+                ff60_post_toast("FF 4K60 ARMED * SET 60P FPS", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u);
+                if (nbus) (void)natv_publish_pill(nbus, UX_SRC_FF60, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, pill_txt);
             } else {
                 if (target == 1u)      ff60_post_toast("FF 4K 60P * 16:9 FULL-FRAME",           UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
                 else if (target == 2u) ff60_post_toast("FF 4K 60P * 3:2 OPEN GATE (3840x2560)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
                 else                   ff60_post_toast("FF 4K 60P * 2.4:1 SCOPE (3840x1600)",   UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+                if (nbus) (void)natv_publish_pill(nbus, UX_SRC_FF60, NATV_ACCENT_CYAN, NATV_PF_SHOW_REC, 0u, 0u, pill_txt);
             }
+            (void)read_proxy_rec(); /* keep getter linked/exercised cleanly */
         }
     } else {
         d->fail_cnt++;
-        if (err == FF60_ERR_UNSUP_PROF) {
+        if (err == FF60_ERR_FMT_CONFLICT) {
+            volatile struct natv_bus *nbus = natv_discover_bus((natv_u64)ff60_appfw_base());
+            if (nbus) (void)natv_publish_pill(nbus, UX_SRC_FF60, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "FF 4K60 * OG/S-I");
+            ff60_post_toast("FF 4K60 * SET OG 4K/OFF FOR S-I", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        } else if (err == FF60_ERR_UNSUP_PROF) {
             ff60_post_toast("FF 4K 60P * 16:9 ONLY (LOAD 3-PROF)", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         } else if (err == FF60_ERR_NO_DRV) {
             ff60_post_toast("FF 4K 60P * DRIVER NOT LOADED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);

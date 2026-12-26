@@ -9,7 +9,9 @@
  * into an executable RWX page and directly executes `btemic_cave_sco_rx`, `btemic_cave_evt_tap`,
  * and `btemic_cave_doorbell` on Cortex-A53 under QEMU!
  */
+#ifndef HOST_TEST
 #define HOST_TEST 1
+#endif
 
 #include <math.h>
 #include <stdint.h>
@@ -22,7 +24,32 @@
 #include "bt_earbud_mic_cave_test.h"
 #endif
 
+struct natv_bus;
+extern volatile struct natv_bus g_mock_natv;
+#define NATV_HOST_BUS_PTR (&g_mock_natv)
+
 #include "../src/bt_earbud_mic_block.c"
+
+volatile struct natv_bus g_mock_natv;
+
+static int check_pure_ascii_v(const volatile char *s, size_t max_len) {
+    size_t i = 0;
+    while (i < max_len && s[i] != '\0') {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+        i++;
+    }
+    return i < max_len;
+}
+
+static const volatile struct natv_pill *find_natv_pill(natv_u32 src_id) {
+    for (natv_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_mock_natv.pills[i].seq != 0u && g_mock_natv.pills[i].src_id == src_id) {
+            return &g_mock_natv.pills[i];
+        }
+    }
+    return NULL;
+}
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -77,6 +104,7 @@ struct mock_env {
     int  stop_after_slots;
     int  stop_after_sleeps;
     int  sleep_calls;
+    void (*on_sleep)(int sleep_num);
 };
 
 static struct mock_env M;
@@ -86,6 +114,9 @@ static __attribute__((unused)) u64  be_read_cntfrq(void) { return 24000000ULL; }
 static void be_sleep_ms(u32 ms) {
     (void)ms;
     M.sleep_calls++;
+    if (M.on_sleep) {
+        M.on_sleep(M.sleep_calls);
+    }
     if (M.stop_after_slots > 0 && g_host_d && (int)g_host_d->slots_pushed >= M.stop_after_slots) {
         __atomic_store_n(&g_host_d->shutdown, 1u, __ATOMIC_RELEASE);
     }
@@ -581,6 +612,121 @@ static void test_worker_and_menu(void) {
 
     btemic_putback();
     CHK(d.ui_mode == BTEMIC_MODE_OFF && d.shutdown == 1u && d.hud.magic == BTEMIC_MAGIC, "L38 putback clean");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL, "L38 putback cleared NATV");
+}
+
+static u8  g_natv_pre_msbc[6][60];
+static int g_natv_be_saw_live = 0;
+static int g_natv_be_saw_pill = 0;
+static u32 g_natv_be_ml = 0u, g_natv_be_mr = 0u, g_natv_be_aux = 0u;
+
+static void natv_be_on_sleep(int sleep_num) {
+    if (sleep_num == 1 && M.shm.active) {
+        /* Feed 6 live 16 kHz mSBC eSCO packets into simulated SHM ring */
+        for (u32 f = 0u; f < 6u; ++f) {
+            struct btemic_sco_slot *sl = &M.shm.ring[f];
+            sl->handle_flags = 0x0042u;
+            sl->data_len     = 60u;
+            memcpy(sl->payload, g_natv_pre_msbc[f], 60u);
+        }
+        __atomic_store_n(&M.shm.rx_wp, 6u, __ATOMIC_RELEASE);
+    } else if (sleep_num == 2) {
+        if (g_mock_natv.card.seq > 0u &&
+            g_mock_natv.card.src_id == NATV_SRC_BT_EARBUD &&
+            g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+            g_mock_natv.card.accent == NATV_ACCENT_CYAN &&
+            g_mock_natv.card.flags == (NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU) &&
+            strstr((const char *)g_mock_natv.card.line1, "BT SCO mSBC 16KHZ") != NULL &&
+            strcmp((const char *)g_mock_natv.card.hints, "[MENU] MINIMIZE") == 0 &&
+            check_pure_ascii_v(g_mock_natv.card.title, NATV_TITLE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line1, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line2, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.hints, NATV_HINTS_CAP)) {
+            g_natv_be_saw_live = 1;
+            g_natv_be_ml  = g_mock_natv.card.meter_l;
+            g_natv_be_mr  = g_mock_natv.card.meter_r;
+            g_natv_be_aux = g_mock_natv.card.meter_aux;
+        }
+        (void)natv_clear_card(&g_mock_natv, NATV_SRC_BT_EARBUD);
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_EARBUD, NATV_KEY_MENU);
+    } else if (sleep_num == 4) {
+        const volatile struct natv_pill *p = find_natv_pill(NATV_SRC_BT_EARBUD);
+        if (g_mock_natv.card.seq == 0u && p != NULL &&
+            p->accent == NATV_ACCENT_CYAN && p->flags == NATV_PF_SHOW_REC &&
+            strcmp((const char *)p->text, "BT MIC SCO") == 0 &&
+            check_pure_ascii_v(p->text, NATV_PILL_TEXT_CAP)) {
+            g_natv_be_saw_pill = 1;
+        }
+        __atomic_store_n(&g_host_d->shutdown, 1u, __ATOMIC_RELEASE);
+    }
+}
+
+static void test_natv_card_pill_and_teardown(void) {
+    struct btemic_data d;
+    memset(&d, 0, sizeof(d));
+    memset(&M, 0, sizeof(M));
+    memset((void *)&g_mock_natv, 0, sizeof(g_mock_natv));
+    g_host_d = &d;
+
+    /* Prepare 6 encoded 1 kHz mSBC frames */
+    struct btemic_msbc_enc enc;
+    btemic_msbc_enc_init(&enc);
+    for (u32 f = 0u; f < 6u; ++f) {
+        i16 s120[120];
+        for (u32 i = 0u; i < 120u; ++i) {
+            s120[i] = (i16)(12000.0 * sin(2.0 * 3.14159265 * 1000.0 * (f * 120u + i) / 16000.0));
+        }
+        btemic_msbc_fill_silence_60(g_natv_pre_msbc[f], (u8)(f & 3u));
+        btemic_msbc_encode_frame(&enc, s120, g_natv_pre_msbc[f] + 2);
+    }
+
+    /* 1. Row 3 Live mSBC -> live STRIP_BOTTOM card + meters -> [MENU] minimize to "BT MIC SCO" pill -> exit clear */
+    g_natv_be_saw_live = g_natv_be_saw_pill = 0;
+    g_natv_be_ml = g_natv_be_mr = g_natv_be_aux = 0u;
+    M.mgt_open_rc       = BTEMIC_BSA_ALREADY_CONNECTED;
+    M.peer_supports_wbs = 1;
+    M.on_sleep          = natv_be_on_sleep;
+    M.stop_after_sleeps = 12;
+    CHK(btemic_commit(BTEMIC_ALIASES[3]) == 1u, "NATV commit Row 3 Live mSBC");
+    CHK(g_mock_natv.card.seq > 0u && g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+        strstr((const char *)g_mock_natv.card.line1, "BT SCO mSBC 16KHZ") != NULL,
+        "Row 3 commit immediately publishes mSBC 16KHZ strip card");
+    (void)btemic_worker_main(NULL);
+
+    CHK(g_natv_be_saw_live == 1, "Worker updated live BT SCO mSBC 16KHZ strip card");
+    CHK(g_natv_be_ml > 50u && g_natv_be_ml == g_natv_be_mr && g_natv_be_aux == 90u,
+        "Live dual meters (>50) & -6 dB headroom tick (90) verified");
+    CHK(g_natv_be_saw_pill == 1, "NATV_KEY_MENU minimized to corner pill 'BT MIC SCO' (NATV_PF_SHOW_REC)");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL,
+        "Worker exit cleared both card & pill");
+
+    /* 2. Row 4 Live CVSD route/rate/codec line & Row 0 Off / L38 putback clear of BOTH card & pill */
+    M.on_sleep = NULL;
+    CHK(btemic_commit(BTEMIC_ALIASES[4]) == 1u, "NATV commit Row 4 Live CVSD");
+    CHK(g_mock_natv.card.seq > 0u && strstr((const char *)g_mock_natv.card.line1, "CVSD 8KHZ") != NULL &&
+        check_pure_ascii_v(g_mock_natv.card.line1, NATV_LINE_CAP),
+        "Row 4 publishes CVSD 8KHZ pure ASCII strip card");
+    CHK(btemic_commit(BTEMIC_ALIASES[0]) == 1u, "Row 0 Off clears card");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL, "Row 0 Off cleared card");
+
+    CHK(btemic_commit(BTEMIC_ALIASES[4]) == 1u, "re-open Row 4 for pill clear test");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_EARBUD, NATV_KEY_MENU);
+    be_natv_poll_keys(&d);
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) != NULL, "minimized to BT MIC SCO pill");
+    CHK(btemic_commit(BTEMIC_ALIASES[0]) == 1u, "Row 0 Off from pill");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL, "Row 0 Off cleared pill");
+
+    /* L38 putback clears active card AND active pill */
+    CHK(btemic_commit(BTEMIC_ALIASES[3]) == 1u, "open Row 3 before L38 putback");
+    btemic_putback();
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL, "L38 putback cleared card");
+
+    CHK(btemic_commit(BTEMIC_ALIASES[3]) == 1u, "open Row 3 for L38 pill test");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_EARBUD, NATV_KEY_MENU);
+    be_natv_poll_keys(&d);
+    CHK(find_natv_pill(NATV_SRC_BT_EARBUD) != NULL, "pill active before L38 putback");
+    btemic_putback();
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_EARBUD) == NULL, "L38 putback cleared pill");
 }
 
 /* =========================================================================
@@ -769,6 +915,7 @@ int main(void) {
     (void)H;
     test_msbc_and_cvsd_dsp();
     test_worker_and_menu();
+    test_natv_card_pill_and_teardown();
 #if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_cave_exec();
     printf("TARGET=AArch64 ");

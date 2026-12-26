@@ -506,8 +506,12 @@ static inline int wgal_valid_lut_name(const char *name) {
 /* Strict 0-NAND Ver. 2.01 removable-SD-only drive validation (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!) */
 static inline int wgal_fsys_is_removable_dev(const char *dev) {
     if (!dev) return 0;
+    static const char p_rm[]  = "/nondev/rm";
     static const char p_mmc[] = "/dev/mmc";
     static const char p_msd[] = "/dev/mssdadp";
+    int ok_rm = 1;
+    for (wg_u32 i = 0u; i < 10u; ++i) { if (dev[i] != p_rm[i]) { ok_rm = 0; break; } }
+    if (ok_rm && dev[10] >= '0' && dev[10] <= '3' && dev[11] == '\0') return 1;
     int ok_mmc = 1;
     for (wg_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
     if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
@@ -1029,6 +1033,159 @@ static inline int wgal_run_core_selftest(void) {
 
     wgal_auth_wipe(&st);
     return 1;
+}
+
+/* =========================================================================
+ * Compact Freestanding ISO/IEC 18004 QR V1..V3 Byte-Mode EC-L Encoder
+ * Packs row-major 1-bit dark modules directly into natv_card.qr_bits[144].
+ * Returns dim (21, 25, or 29) on success, or 0 on error. (0 libc, 0 FP)
+ * ========================================================================= */
+static inline wg_u8 wgal_qr_gf_mul(wg_u8 a, wg_u8 b) {
+    wg_u8 r = 0u;
+    for (wg_u32 i = 0u; i < 8u; ++i) {
+        if (b & 1u) r ^= a;
+        wg_u8 hi = (wg_u8)(a & 0x80u);
+        a = (wg_u8)(a << 1u);
+        if (hi) a ^= 0x1Du;
+        b >>= 1u;
+    }
+    return r;
+}
+
+static inline void wgal_qr_set_bit(wg_u8 bits[144], wg_u32 dim, wg_u32 x, wg_u32 y) {
+    wg_u32 idx = y * dim + x;
+    wg_u32 bi  = idx >> 3u;
+    if (bi < 144u) bits[bi] = (wg_u8)(bits[bi] | (wg_u8)(1u << (idx & 7u)));
+}
+
+static inline int wgal_qr_is_func(wg_u32 ver, wg_u32 dim, wg_u32 r, wg_u32 c) {
+    if ((r <= 8u && c <= 8u) || (r <= 8u && c >= dim - 8u) || (r >= dim - 8u && c <= 8u)) return 1;
+    if (r == 6u || c == 6u) return 1;
+    if (ver >= 2u) {
+        wg_u32 ac = (ver == 2u) ? 18u : 22u;
+        if (r + 2u >= ac && r <= ac + 2u && c + 2u >= ac && c <= ac + 2u) return 1;
+    }
+    return 0;
+}
+
+static inline wg_u32 wgal_encode_natv_qr(const char *text, wg_u32 len, wg_u8 bits_out[144]) {
+    if (!bits_out) return 0u;
+    wgal_zero(bits_out, 144u);
+    if (!text || len == 0u || len > 53u) return 0u;
+
+    wg_u32 ver, dim, data_cw, ec_len;
+    if (len <= 17u)      { ver = 1u; dim = 21u; data_cw = 19u; ec_len =  7u; }
+    else if (len <= 32u) { ver = 2u; dim = 25u; data_cw = 34u; ec_len = 10u; }
+    else                 { ver = 3u; dim = 29u; data_cw = 55u; ec_len = 15u; }
+
+    /* Byte-mode (0100) + 8b length + payload + 4b terminator (0000) + 0xEC/0x11 pad */
+    wg_u8 cw[70];
+    wgal_zero(cw, (wg_u32)sizeof(cw));
+    cw[0] = (wg_u8)(0x40u | ((len >> 4u) & 0x0Fu));
+    wg_u8 prev_lo = (wg_u8)(len & 0x0Fu);
+    for (wg_u32 i = 0u; i < len; ++i) {
+        wg_u8 b = (wg_u8)text[i];
+        cw[i + 1u] = (wg_u8)((prev_lo << 4u) | (b >> 4u));
+        prev_lo    = (wg_u8)(b & 0x0Fu);
+    }
+    cw[len + 1u] = (wg_u8)(prev_lo << 4u);
+    wg_u32 pos = len + 2u, flip = 0u;
+    while (pos < data_cw) {
+        cw[pos++] = (flip == 0u) ? 0xECu : 0x11u;
+        flip ^= 1u;
+    }
+
+    /* GF(256) Reed-Solomon ECC (poly 0x11D, single block for V1-L/V2-L/V3-L) */
+    wg_u8 gen[16];
+    wgal_zero(gen, (wg_u32)sizeof(gen));
+    gen[0] = 1u;
+    wg_u8 root = 1u;
+    for (wg_u32 i = 0u; i < ec_len; ++i) {
+        for (wg_u32 j = i + 1u; j > 0u; --j) {
+            gen[j] = (wg_u8)(gen[j - 1u] ^ wgal_qr_gf_mul(gen[j], root));
+        }
+        gen[0] = wgal_qr_gf_mul(gen[0], root);
+        root = wgal_qr_gf_mul(root, 2u);
+    }
+    wg_u8 *ecc = cw + data_cw;
+    for (wg_u32 i = 0u; i < data_cw; ++i) {
+        wg_u8 fac = (wg_u8)(cw[i] ^ ecc[0]);
+        for (wg_u32 j = 0u; j + 1u < ec_len; ++j) {
+            ecc[j] = (wg_u8)(ecc[j + 1u] ^ wgal_qr_gf_mul(gen[ec_len - 1u - j], fac));
+        }
+        ecc[ec_len - 1u] = wgal_qr_gf_mul(gen[0], fac);
+    }
+
+    /* 3 Finder patterns: (0,0), (0,dim-7), (dim-7,0) */
+    wg_u32 fpos[3][2] = { { 0u, 0u }, { 0u, dim - 7u }, { dim - 7u, 0u } };
+    for (wg_u32 k = 0u; k < 3u; ++k) {
+        for (wg_u32 dr = 0u; dr < 7u; ++dr) {
+            for (wg_u32 dc = 0u; dc < 7u; ++dc) {
+                if (dr == 0u || dr == 6u || dc == 0u || dc == 6u ||
+                    (dr >= 2u && dr <= 4u && dc >= 2u && dc <= 4u)) {
+                    wgal_qr_set_bit(bits_out, dim, fpos[k][1] + dc, fpos[k][0] + dr);
+                }
+            }
+        }
+    }
+    /* Timing patterns */
+    for (wg_u32 i = 8u; i < dim - 8u; ++i) {
+        if ((i & 1u) == 0u) {
+            wgal_qr_set_bit(bits_out, dim, i, 6u);
+            wgal_qr_set_bit(bits_out, dim, 6u, i);
+        }
+    }
+    /* Alignment pattern for V2 (18,18) & V3 (22,22) */
+    if (ver >= 2u) {
+        wg_u32 ac = (ver == 2u) ? 18u : 22u;
+        for (wg_i32 dr = -2; dr <= 2; ++dr) {
+            for (wg_i32 dc = -2; dc <= 2; ++dc) {
+                if (dr == -2 || dr == 2 || dc == -2 || dc == 2 || (dr == 0 && dc == 0)) {
+                    wgal_qr_set_bit(bits_out, dim, (wg_u32)((wg_i32)ac + dc), (wg_u32)((wg_i32)ac + dr));
+                }
+            }
+        }
+    }
+    /* Fixed dark module at (row=dim-8, col=8) */
+    wgal_qr_set_bit(bits_out, dim, 8u, dim - 8u);
+
+    /* BCH(15,5) format bits for EC-L (01) + Mask 0 (000) -> 0x77C4 */
+    static const wg_u8 r1[15] = { 8u,8u,8u,8u,8u,8u,8u,8u, 7u,5u,4u,3u,2u,1u,0u };
+    static const wg_u8 c1[15] = { 0u,1u,2u,3u,4u,5u,7u,8u, 8u,8u,8u,8u,8u,8u,8u };
+    const wg_u32 fmt15 = 0x77C4u;
+    for (wg_u32 i = 0u; i < 15u; ++i) {
+        if ((fmt15 >> (14u - i)) & 1u) wgal_qr_set_bit(bits_out, dim, (wg_u32)c1[i], (wg_u32)r1[i]);
+    }
+    for (wg_u32 i = 0u; i < 7u; ++i) {
+        if ((fmt15 >> (14u - i)) & 1u) wgal_qr_set_bit(bits_out, dim, 8u, dim - 1u - i);
+    }
+    for (wg_u32 i = 0u; i < 8u; ++i) {
+        if ((fmt15 >> (7u - i)) & 1u) wgal_qr_set_bit(bits_out, dim, dim - 8u + i, 8u);
+    }
+
+    /* Data + ECC placement in ISO zig-zag order with Mask 0 ((r + c) % 2 == 0) */
+    wg_u32 total_bits = (data_cw + ec_len) * 8u;
+    wg_u32 bi = 0u;
+    int upward = 1;
+    for (wg_i32 col = (wg_i32)dim - 1; col >= 0; col -= 2) {
+        if (col == 6) col--;
+        for (wg_u32 step = 0u; step < dim; ++step) {
+            wg_u32 r = upward ? (dim - 1u - step) : step;
+            for (wg_u32 dc = 0u; dc < 2u; ++dc) {
+                wg_u32 c = (wg_u32)col - dc;
+                if (wgal_qr_is_func(ver, dim, r, c)) continue;
+                wg_u8 bit = 0u;
+                if (bi < total_bits) {
+                    bit = (wg_u8)((cw[bi >> 3u] >> (7u - (bi & 7u))) & 1u);
+                    bi++;
+                }
+                if (((r + c) & 1u) == 0u) bit ^= 1u;
+                if (bit) wgal_qr_set_bit(bits_out, dim, c, r);
+            }
+        }
+        upward ^= 1;
+    }
+    return dim;
 }
 
 #endif /* WAVE36_WIFI_GALLERY_CORE_H */

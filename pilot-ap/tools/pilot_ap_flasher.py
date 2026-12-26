@@ -1,0 +1,1053 @@
+#!/usr/bin/env python3
+"""
+SPDX-FileCopyrightText: 2026 project-a7cii-pilot-ap contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+pilot_ap_flasher.py — Aerospace Zero-Brick AP-Only Flash & Rollback Engine
+Target: Sony ILCE-7CM2 (a7C II), Official Firmware Ver. 2.01 ONLY.
+
+STRICTLY AP-ONLY:
+  - 0 CP NAND writes (cpapp-b.bin / nflasha8 completely excluded)
+  - 0 kernel writes (nflasha3 / vmlinux untouched)
+  - 0 bootloader writes (NOR / boot partitions untouched)
+
+Modes:
+  --preflight-only : 100% READ-ONLY (0 bytes written to camera NAND!).
+                     Passes --writer <pilot_ap_flash_a7c2.so> and --strategy,
+                     verifies exact model/fw (ILCE-7CM2 Ver. 2.01), runs a
+                     100-read USB MSC link stability probe (0 retries), checks
+                     battery >= 60% (fail-closed), checks nflasha15 (/usr) free
+                     space (>= 120 MiB required for atomic-swap, >= 2 MiB for
+                     stock 58.50 MiB Ver. 2.01 2stage-barrier), verifies
+                     appFw.so size + SHA-256 + 4 stock windows + WBI2 magic,
+                     AND saves + SHA-256-verifies full host-PC backups of stock
+                     appFw.so (`appFw.stock.so`), 512 B WBI2 header
+                     (`pilot_wbi_hdr.stock.bak`), and `backup_manifest.json`
+                     BEFORE unlocking any write.
+  --install        : Requires a verified host backup manifest + passing
+                     preflight + explicit --yes. Passes --writer and --strategy
+                     to perform atomic write-verify-swap (`atomic-swap`) or
+                     non-truncating 2-stage fsync barrier (`2stage-barrier`).
+  --rollback       : 1-click verified stock rollback from host-PC backup
+                     (requires --yes): restores verified stock appFw.so,
+                     purges /usr/lib/pilot.so + on-camera WBI backup, restores
+                     the 512 B stock WBI2 header on /dev/nflasha5, and confirms
+                     bit-exact stock SHA-256 (2ea02f7e...).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "patch"))
+import prepare_ap  # noqa: E402, F401
+
+EXPECTED_MODEL = "ILCE-7CM2"
+EXPECTED_FIRMWARE = "2.01"
+STOCK_APPFW_SIZE = 99_960_744
+STOCK_APPFW_SHA256 = "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
+PATCHED_APPFW_SHA256 = "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b"
+MIN_BATTERY_PCT = 60
+MIN_ATOMIC_FREE_BYTES = 120 * 1024 * 1024  # 120 MiB guarantees ENOSPC impossible for 95.33 MiB copy
+MIN_2STAGE_FREE_BYTES = 2 * 1024 * 1024    # 2 MiB headroom for 64 KiB pilot.so + 512 B WBI backup
+USB_PROBE_READS = 100
+WBI2_MAGIC = b"WBI2"
+WBI_VALID_SIZES = (512, 4096, 65536)
+MAX_STAGE_DSO_BYTES = 65_520
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fsync_file_path(path: Path) -> None:
+    with path.open("rb+") as f:
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def validate_aarch64_elf64_file(path: Path, label: str, max_bytes: int = MAX_STAGE_DSO_BYTES) -> bytes:
+    if not path.is_file():
+        raise RuntimeError(f"{label} not found: {path}")
+    raw = path.read_bytes()
+    if len(raw) < 64 or len(raw) > max_bytes:
+        raise RuntimeError(f"Invalid {label} size ({len(raw)} B; expected 64..{max_bytes} B): {path}")
+    if raw[:6] != b"\x7fELF\x02\x01":
+        raise RuntimeError(f"Invalid {label} ELF64-LE header: {path}")
+    e_type, e_machine = struct.unpack_from("<HH", raw, 16)
+    if e_type != 3 or e_machine != 183:
+        raise RuntimeError(f"Invalid {label} ELF type/machine ({e_type}/{e_machine}; expected ET_DYN/AArch64): {path}")
+    return raw
+
+
+def load_and_audit_ap_map(map_path: Path) -> dict:
+    cfg = json.loads(map_path.read_text(encoding="utf-8"))
+    if "cp" in cfg:
+        raise ValueError("POLICY VIOLATION: patch map contains forbidden 'cp' section")
+    if cfg.get("cp_patching_allowed") is not False:
+        raise ValueError("POLICY VIOLATION: patch map must set cp_patching_allowed=false")
+    if cfg.get("schema") != "pilot.patch-map.v1":
+        raise ValueError("Unsupported patch map schema")
+    if cfg.get("runtime", {}).get("model_id") != "a7c2":
+        raise ValueError("Patch map runtime.model_id must be 'a7c2'")
+    return cfg
+
+
+def parse_cli_payload(stdout: str, subcmd: str) -> dict:
+    text = stdout.strip()
+    if not text:
+        raise RuntimeError(f"pilot-cli `flash {subcmd}` returned empty output (fail-closed)")
+    try:
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            if obj.get("ok") is False or obj.get("result") == "FAIL":
+                raise RuntimeError(f"pilot-cli `flash {subcmd}` reported failure: {obj.get('error') or obj.get('reason') or obj}")
+            return obj
+    except json.JSONDecodeError:
+        pass
+
+    # Fallback: parse structured KEY=VALUE output (e.g. pilot_ap_flash.c format)
+    kv: dict[str, object] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if v.lower() == "true":
+            kv[k] = True
+        elif v.lower() == "false":
+            kv[k] = False
+        elif v.startswith(("0x", "0X")):
+            try:
+                kv[k] = int(v, 16)
+            except ValueError:
+                kv[k] = v
+        else:
+            try:
+                kv[k] = int(v, 10)
+            except ValueError:
+                kv[k] = v
+    if not kv or kv.get("RESULT") == "FAIL":
+        raise RuntimeError(f"pilot-cli `flash {subcmd}` failed or returned unparseable output: {text[:240]!r}")
+    return kv
+
+
+class CameraTransport:
+    """Abstract camera transport (MockCameraTransport for offline tests; PilotCliTransport for USB)."""
+
+    nand_writes: int = 0
+
+    def query_identity(self) -> dict:
+        raise NotImplementedError
+
+    def usb_stability_probe_read(self, index: int) -> tuple[bytes, int]:
+        """Return (probe_bytes, retries_used) for read #index of 100."""
+        raise NotImplementedError
+
+    def run_usb_stability_probe(self, count: int = USB_PROBE_READS) -> dict:
+        baseline: bytes | None = None
+        for i in range(count):
+            data, retries = self.usb_stability_probe_read(i)
+            if retries != 0:
+                raise RuntimeError(
+                    f"USB MSC link stability probe FAILED at read {i + 1}/{count}: "
+                    f"retries={retries} (0 retries required — replace USB-C cable/port!)"
+                )
+            if not data:
+                raise RuntimeError(f"USB MSC link stability probe FAILED at read {i + 1}/{count}: empty read")
+            if baseline is None:
+                baseline = data
+            elif data != baseline:
+                raise RuntimeError(
+                    f"USB MSC link stability probe FAILED at read {i + 1}/{count}: inconsistent data!"
+                )
+        return {"reads": count, "retries": 0, "status": "PASS"}
+
+    def read_battery_pct(self) -> int:
+        raise NotImplementedError
+
+    def read_usr_free_bytes(self) -> int:
+        raise NotImplementedError
+
+    def read_appfw_bytes(self) -> bytes:
+        raise NotImplementedError
+
+    def read_wbi_header(self) -> bytes:
+        raise NotImplementedError
+
+    def verify_on_device_stock_snapshot(
+        self, expected_size: int, expected_stock_sha: str, cfg: dict
+    ) -> dict | None:
+        """Optional fast on-device cryptographic verification for save_backup=False re-preflight."""
+        return None
+
+    def execute_atomic_install(
+        self,
+        pilot_bytes: bytes,
+        patched_appfw: bytes,
+        expected_pilot_sha: str,
+        expected_appfw_sha: str,
+        strategy: str,
+    ) -> dict:
+        raise NotImplementedError
+
+    def execute_atomic_rollback(
+        self,
+        stock_appfw: bytes,
+        stock_wbi: bytes,
+        expected_stock_sha: str,
+        strategy: str,
+    ) -> dict:
+        raise NotImplementedError
+
+
+class MockCameraTransport(CameraTransport):
+    """Deterministic offline camera transport backed by a local fixture directory.
+    NEVER touches USB or real camera hardware. Tracks exact NAND write counts so
+    tests mathematically prove 0 bytes written during --preflight-only or any abort!"""
+
+    def __init__(
+        self,
+        camera_dir: Path,
+        *,
+        sim_usb_retry_at: int = -1,
+        sim_corrupt_readback: bool = False,
+        sim_mid_write_power_loss: bool = False,
+    ) -> None:
+        self.camera_dir = camera_dir
+        self.meta_path = camera_dir / "camera_meta.json"
+        self.appfw_path = camera_dir / "appFw.so"
+        self.pilot_path = camera_dir / "pilot.so"
+        self.wbi_path = camera_dir / "nflasha5"
+        self.sim_usb_retry_at = sim_usb_retry_at
+        self.sim_corrupt_readback = sim_corrupt_readback
+        self.sim_mid_write_power_loss = sim_mid_write_power_loss
+        self.nand_writes = 0
+
+    def _meta(self) -> dict:
+        return json.loads(self.meta_path.read_text(encoding="utf-8"))
+
+    def query_identity(self) -> dict:
+        m = self._meta()
+        return {"model": m["model"], "firmware": m["firmware"]}
+
+    def usb_stability_probe_read(self, index: int) -> tuple[bytes, int]:
+        if self.sim_usb_retry_at == index:
+            return b"", 1
+        with self.appfw_path.open("rb") as f:
+            hdr = f.read(64)
+        return hdr, 0
+
+    def read_battery_pct(self) -> int:
+        m = self._meta()
+        if "battery_pct" not in m or m["battery_pct"] is None:
+            raise RuntimeError("Battery telemetry missing from camera (fail-closed; 0 NAND bytes written)")
+        return int(m["battery_pct"])
+
+    def read_usr_free_bytes(self) -> int:
+        return int(self._meta()["usr_free_bytes"])
+
+    def read_appfw_bytes(self) -> bytes:
+        return self.appfw_path.read_bytes()
+
+    def read_wbi_header(self) -> bytes:
+        return self.wbi_path.read_bytes()
+
+    def execute_atomic_install(
+        self,
+        pilot_bytes: bytes,
+        patched_appfw: bytes,
+        expected_pilot_sha: str,
+        expected_appfw_sha: str,
+        strategy: str,
+    ) -> dict:
+        # Stage .new files without ever touching original appFw.so or pilot.so!
+        pilot_new = self.camera_dir / "pilot.so.new"
+        appfw_new = self.camera_dir / "appFw.so.pilot.new"
+        wbi_bak = self.camera_dir / "pilot_wbi_hdr.bak"
+
+        # 1. Back up WBI2 header before any swap
+        wbi_cur = self.wbi_path.read_bytes()
+        if wbi_cur[:4] == WBI2_MAGIC and not wbi_bak.exists():
+            wbi_bak.write_bytes(wbi_cur)
+            fsync_file_path(wbi_bak)
+
+        # 2. Stage pilot.so.new + fsync + SHA-256 readback
+        pilot_new.write_bytes(pilot_bytes)
+        fsync_file_path(pilot_new)
+        if sha256_file(pilot_new) != expected_pilot_sha:
+            pilot_new.unlink(missing_ok=True)
+            raise RuntimeError("Staged pilot.so.new SHA-256 verification failed")
+
+        # 3. Stage appFw.so.pilot.new (simulate mid-write power loss if requested)
+        if self.sim_mid_write_power_loss:
+            appfw_new.write_bytes(patched_appfw[: max(1, len(patched_appfw) // 2)])
+            appfw_new.unlink(missing_ok=True)
+            pilot_new.unlink(missing_ok=True)
+            raise RuntimeError("Simulated mid-write power loss during appFw.so.pilot.new staging")
+
+        appfw_new.write_bytes(patched_appfw)
+        fsync_file_path(appfw_new)
+        rb_bytes = bytearray(appfw_new.read_bytes())
+        if self.sim_corrupt_readback:
+            rb_bytes[-1] ^= 0x01
+        if sha256_bytes(bytes(rb_bytes)) != expected_appfw_sha:
+            appfw_new.unlink(missing_ok=True)
+            pilot_new.unlink(missing_ok=True)
+            raise RuntimeError("Corrupt readback SHA-256 on appFw.so.pilot.new; atomic rename blocked")
+
+        # 4. Atomic rename both + count NAND commit
+        os.replace(pilot_new, self.pilot_path)
+        os.replace(appfw_new, self.appfw_path)
+        self.nand_writes += 2
+
+        # 5. Final NAND SHA-256 verify BEFORE zeroing WBI2
+        final_appfw_sha = sha256_file(self.appfw_path)
+        final_pilot_sha = sha256_file(self.pilot_path)
+        if final_appfw_sha != expected_appfw_sha or final_pilot_sha != expected_pilot_sha:
+            raise RuntimeError("Final NAND SHA-256 verification failed; WBI2 untouched")
+
+        # 6. Zero WBI2 header on nflasha5
+        self.wbi_path.write_bytes(b"\x00" * len(wbi_cur))
+        fsync_file_path(self.wbi_path)
+        self.nand_writes += 1
+
+        return {
+            "strategy": strategy,
+            "final_appfw_sha256": final_appfw_sha,
+            "final_pilot_sha256": final_pilot_sha,
+            "wbi_cleared": True,
+            "cp_nand_writes": 0,
+            "kernel_writes": 0,
+            "bootloader_writes": 0,
+        }
+
+    def execute_atomic_rollback(
+        self,
+        stock_appfw: bytes,
+        stock_wbi: bytes,
+        expected_stock_sha: str,
+        strategy: str,
+    ) -> dict:
+        appfw_new = self.camera_dir / "appFw.so.pilot.new"
+        appfw_new.write_bytes(stock_appfw)
+        fsync_file_path(appfw_new)
+        if sha256_file(appfw_new) != expected_stock_sha:
+            appfw_new.unlink(missing_ok=True)
+            raise RuntimeError("Staged rollback appFw.so.pilot.new SHA-256 mismatch")
+
+        os.replace(appfw_new, self.appfw_path)
+        self.nand_writes += 1
+        final_sha = sha256_file(self.appfw_path)
+        if final_sha != expected_stock_sha:
+            raise RuntimeError("Final rollback appFw.so SHA-256 verification failed")
+
+        # Purge pilot.so while WBI2 is clear, then restore stock WBI2 header
+        self.pilot_path.unlink(missing_ok=True)
+        (self.camera_dir / "pilot_wbi_hdr.bak").unlink(missing_ok=True)
+        self.wbi_path.write_bytes(stock_wbi)
+        fsync_file_path(self.wbi_path)
+        self.nand_writes += 1
+
+        return {
+            "strategy": strategy,
+            "restored_appfw_sha256": final_sha,
+            "wbi_restored_magic": self.wbi_path.read_bytes()[:4].decode("ascii", errors="replace"),
+            "pilot_purged": not self.pilot_path.exists(),
+            "cp_nand_writes": 0,
+            "rollback_steps": ["restore", "purge", "restore-wbi"],
+        }
+
+
+class PilotCliTransport(CameraTransport):
+    """Real-hardware USB transport backed by --pilot-cli.
+    Enforces the EXACT SAME aerospace preflight, 100-read 0-retry USB stability
+    probe, fail-closed >= 60% battery gate, --writer <pilot_ap_flash_a7c2.so>,
+    --strategy forwarding, verified host backup pull, and complete 3-step
+    rollback (restore -> purge -> restore-wbi) as MockCameraTransport."""
+
+    def __init__(
+        self,
+        *,
+        pilot_cli: Path,
+        map_path: Path,
+        writer_path: Path,
+        pilot_dso_path: Path,
+        backup_dir: Path,
+        strategy: str,
+        transport_root: Path | None = None,
+    ) -> None:
+        if not pilot_cli.is_file():
+            raise RuntimeError(f"--pilot-cli not found: {pilot_cli}")
+        validate_aarch64_elf64_file(writer_path, "aerospace writer DSO (--writer)")
+        self.pilot_cli = pilot_cli
+        self.map_path = map_path
+        self.writer_path = writer_path
+        self.pilot_dso_path = pilot_dso_path
+        self.backup_dir = backup_dir
+        self.strategy = strategy
+        if transport_root is not None:
+            self.transport_root: Path | None = transport_root
+        else:
+            cand = pilot_cli.resolve().parent.parent / "patch"
+            self.transport_root = cand if cand.is_dir() else None
+        self.nand_writes = 0
+        self._preflight_info: dict | None = None
+        self._pulled_backup: tuple[bytes, bytes] | None = None
+
+    def _base_flash_args(self, *, include_pilot: bool = False) -> list[str]:
+        args = [
+            "--map", str(self.map_path),
+            "--writer", str(self.writer_path),
+            "--strategy", self.strategy,
+            "--state-dir", str(self.backup_dir),
+        ]
+        if include_pilot:
+            args += ["--pilot", str(self.pilot_dso_path)]
+        if self.transport_root is not None:
+            args += ["--transport-root", str(self.transport_root)]
+        return args
+
+    def _run_cli_json(self, subcmd: str, extra: list[str], *, include_pilot: bool = False) -> dict:
+        cmd = [
+            sys.executable, "-B", str(self.pilot_cli),
+            "flash", subcmd,
+            *self._base_flash_args(include_pilot=include_pilot),
+            *extra,
+        ]
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout or "").strip()
+            raise RuntimeError(
+                f"pilot-cli `flash {subcmd}` failed (rc={r.returncode}): {detail or 'no output'}"
+            )
+        return parse_cli_payload(r.stdout, subcmd)
+
+    def _ensure_preflight_info(self, *, refresh: bool = False) -> dict:
+        if self._preflight_info is None or refresh:
+            info = self._run_cli_json("preflight", ["--json"])
+            nw = int(info.get("nand_writes", 0))
+            if nw != 0:
+                raise RuntimeError(
+                    f"SAFETY VIOLATION: `flash preflight` reported nand_writes={nw} (must be 0)!"
+                )
+            self._preflight_info = info
+        return self._preflight_info
+
+    def query_identity(self) -> dict:
+        info = self._ensure_preflight_info()
+        return {"model": info.get("model"), "firmware": info.get("firmware")}
+
+    def run_usb_stability_probe(self, count: int = USB_PROBE_READS) -> dict:
+        rep = self._run_cli_json("probe", ["--reads", str(count), "--max-retries", "0", "--json"])
+        if int(rep.get("nand_writes", 0)) != 0:
+            raise RuntimeError("SAFETY VIOLATION: USB probe reported non-zero NAND writes!")
+        reads = int(rep.get("reads", 0))
+        retries = int(rep.get("retries", -1))
+        mismatches = int(rep.get("mismatches", 0))
+        status = str(rep.get("status", ""))
+        if reads != count or retries != 0 or mismatches != 0 or status != "PASS":
+            raise RuntimeError(
+                f"USB MSC link stability probe FAILED: reads={reads}/{count}, retries={retries}, "
+                f"mismatches={mismatches}, status={status!r} (0 retries & 0 mismatches required!)"
+            )
+        return {"reads": reads, "retries": 0, "status": "PASS"}
+
+    def read_battery_pct(self) -> int:
+        info = self._ensure_preflight_info()
+        raw = info.get("battery_pct")
+        if raw is None or isinstance(raw, bool):
+            raise RuntimeError("Battery telemetry missing from `flash preflight` (fail-closed; 0 NAND bytes written)")
+        pct = int(raw)
+        if pct < 0 or pct > 100:
+            raise RuntimeError(
+                f"Battery telemetry invalid/unknown ({pct}) from `flash preflight` (fail-closed; 0 NAND bytes written)"
+            )
+        return pct
+
+    def read_usr_free_bytes(self) -> int:
+        info = self._ensure_preflight_info()
+        raw = info.get("usr_free_bytes", info.get("usr_free"))
+        if raw is None or isinstance(raw, bool):
+            raise RuntimeError("nflasha15 free-space telemetry missing from `flash preflight` (fail-closed)")
+        val = int(raw, 0) if isinstance(raw, str) else int(raw)
+        if val < 0:
+            raise RuntimeError(f"Invalid nflasha15 free-space telemetry: {val}")
+        return val
+
+    def _ensure_backup_pull(self) -> tuple[bytes, bytes]:
+        if self._pulled_backup is not None:
+            return self._pulled_backup
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        appfw_tmp = self.backup_dir / ".appFw.stock.pull.tmp"
+        wbi_tmp = self.backup_dir / ".pilot_wbi_hdr.pull.tmp"
+        appfw_tmp.unlink(missing_ok=True)
+        wbi_tmp.unlink(missing_ok=True)
+        try:
+            rep = self._run_cli_json(
+                "backup-pull",
+                [
+                    "--appfw-out", str(appfw_tmp),
+                    "--wbi-out", str(wbi_tmp),
+                    "--wbi-bytes", "512",
+                    "--json",
+                ],
+            )
+            if int(rep.get("nand_writes", 0)) != 0:
+                raise RuntimeError("SAFETY VIOLATION: `flash backup-pull` reported non-zero NAND writes!")
+            if not appfw_tmp.is_file() or not wbi_tmp.is_file():
+                raise RuntimeError("`flash backup-pull` failed to emit stock appFw.so and 512 B WBI2 files")
+            appfw_bytes = appfw_tmp.read_bytes()
+            wbi_bytes = wbi_tmp.read_bytes()
+            self._pulled_backup = (appfw_bytes, wbi_bytes)
+            return self._pulled_backup
+        finally:
+            appfw_tmp.unlink(missing_ok=True)
+            wbi_tmp.unlink(missing_ok=True)
+
+    def read_wbi_header(self) -> bytes:
+        return self._ensure_backup_pull()[1]
+
+    def read_appfw_bytes(self) -> bytes:
+        return self._ensure_backup_pull()[0]
+
+    def verify_on_device_stock_snapshot(
+        self, expected_size: int, expected_stock_sha: str, cfg: dict
+    ) -> dict | None:
+        info = self._ensure_preflight_info(refresh=True)
+        wbi_status = str(info.get("wbi_status", ""))
+        if wbi_status != "wbi2":
+            raise RuntimeError(f"nflasha5 WBI2 status check FAILED: got {wbi_status!r} (expected 'wbi2')")
+        state = str(info.get("state", ""))
+        if state != "baseline":
+            raise RuntimeError(f"On-device appFw.so state is {state!r}, expected stock 'baseline'")
+        dev_size = int(info.get("appfw_size_bytes", expected_size))
+        if dev_size != expected_size:
+            raise RuntimeError(f"On-device appFw.so size mismatch: {dev_size} != {expected_size}")
+        dev_sha = str(info.get("appfw_sha256", info.get("sha256", ""))).lower()
+        if dev_sha != expected_stock_sha.lower():
+            raise RuntimeError(
+                f"On-device appFw.so SHA-256 mismatch: got {dev_sha!r}, expected stock {expected_stock_sha}"
+            )
+        win_reports = [
+            {
+                "id": p["id"],
+                "file_offset": hex(int(p["file_offset"], 0) if isinstance(p["file_offset"], str) else int(p["file_offset"])),
+                "length": int(p["length"]),
+                "state": "stock",
+            }
+            for p in cfg["patches"]
+        ]
+        return {
+            "appfw_size_bytes": dev_size,
+            "appfw_sha256": dev_sha,
+            "windows_state": "stock",
+            "windows": win_reports,
+        }
+
+    def execute_atomic_install(
+        self,
+        pilot_bytes: bytes,
+        patched_appfw: bytes,
+        expected_pilot_sha: str,
+        expected_appfw_sha: str,
+        strategy: str,
+    ) -> dict:
+        rep = self._run_cli_json(
+            "install",
+            [
+                "--expected-appfw-sha256", expected_appfw_sha,
+                "--expected-pilot-sha256", expected_pilot_sha,
+                "--yes",
+                "--json",
+            ],
+            include_pilot=True,
+        )
+        self.nand_writes += 3
+        final_appfw_sha = str(rep.get("final_appfw_sha256", "")).lower()
+        final_pilot_sha = str(rep.get("final_pilot_sha256", "")).lower()
+        if final_appfw_sha != expected_appfw_sha.lower():
+            raise RuntimeError(
+                f"Install verification FAILED: final_appfw_sha256={final_appfw_sha!r} != {expected_appfw_sha}"
+            )
+        if final_pilot_sha != expected_pilot_sha.lower():
+            raise RuntimeError(
+                f"Install verification FAILED: final_pilot_sha256={final_pilot_sha!r} != {expected_pilot_sha}"
+            )
+        if rep.get("wbi_cleared") is not True:
+            raise RuntimeError("Install verification FAILED: WBI2 header was not confirmed cleared")
+        if int(rep.get("cp_nand_writes", -1)) != 0:
+            raise RuntimeError("POLICY VIOLATION: install reported non-zero cp_nand_writes!")
+        if int(rep.get("kernel_writes", 0)) != 0 or int(rep.get("bootloader_writes", 0)) != 0:
+            raise RuntimeError("POLICY VIOLATION: install reported non-zero kernel/bootloader writes!")
+        return {
+            "strategy": strategy,
+            "writer": str(self.writer_path),
+            "final_appfw_sha256": final_appfw_sha,
+            "final_pilot_sha256": final_pilot_sha,
+            "wbi_cleared": True,
+            "cp_nand_writes": 0,
+            "kernel_writes": 0,
+            "bootloader_writes": 0,
+        }
+
+    def execute_atomic_rollback(
+        self,
+        stock_appfw: bytes,
+        stock_wbi: bytes,
+        expected_stock_sha: str,
+        strategy: str,
+    ) -> dict:
+        wbi_bak_path = self.backup_dir / "pilot_wbi_hdr.stock.bak"
+        if not wbi_bak_path.is_file():
+            raise RuntimeError(f"Missing verified host WBI2 backup for restore-wbi: {wbi_bak_path}")
+
+        # Step 1: Restore bit-exact stock appFw.so (and ensure WBI2 is cleared before purge)
+        restore_rep = self._run_cli_json(
+            "restore",
+            [
+                "--expected-appfw-sha256", expected_stock_sha,
+                "--yes",
+                "--json",
+            ],
+        )
+        self.nand_writes += 1
+        restored_sha = str(restore_rep.get("restored_appfw_sha256", "")).lower()
+        if restored_sha != expected_stock_sha.lower():
+            raise RuntimeError(
+                f"Rollback Step 1 (restore) SHA-256 mismatch: got {restored_sha!r}, expected {expected_stock_sha}"
+            )
+        if int(restore_rep.get("cp_nand_writes", 0)) != 0:
+            raise RuntimeError("POLICY VIOLATION: rollback restore reported non-zero cp_nand_writes!")
+
+        # Step 2: Purge /usr/lib/pilot.so + on-camera WBI backup while WBI2 is zeroed
+        purge_rep = self._run_cli_json("purge", ["--yes", "--json"])
+        self.nand_writes += 1
+        if purge_rep.get("pilot_purged") is not True:
+            raise RuntimeError(f"Rollback Step 2 (purge) did not confirm pilot_purged=true: {purge_rep}")
+        if int(purge_rep.get("cp_nand_writes", 0)) != 0:
+            raise RuntimeError("POLICY VIOLATION: rollback purge reported non-zero cp_nand_writes!")
+
+        # Step 3: Restore verified 512 B host WBI2 header onto /dev/nflasha5
+        wbi_rep = self._run_cli_json(
+            "restore-wbi",
+            [
+                "--wbi-backup", str(wbi_bak_path),
+                "--yes",
+                "--json",
+            ],
+        )
+        self.nand_writes += 1
+        wbi_magic = str(wbi_rep.get("wbi_restored_magic", ""))
+        if wbi_magic != "WBI2":
+            raise RuntimeError(f"Rollback Step 3 (restore-wbi) failed magic check: got {wbi_magic!r}")
+        if int(wbi_rep.get("cp_nand_writes", 0)) != 0:
+            raise RuntimeError("POLICY VIOLATION: rollback restore-wbi reported non-zero cp_nand_writes!")
+
+        return {
+            "strategy": strategy,
+            "writer": str(self.writer_path),
+            "restored_appfw_sha256": restored_sha,
+            "wbi_restored_magic": wbi_magic,
+            "pilot_purged": True,
+            "cp_nand_writes": 0,
+            "rollback_steps": ["restore", "purge", "restore-wbi"],
+        }
+
+
+def run_usb_stability_probe(transport: CameraTransport) -> dict:
+    return transport.run_usb_stability_probe(USB_PROBE_READS)
+
+
+def verify_patch_windows_stock(appfw: bytes, cfg: dict, allow_already_patched: bool = False) -> tuple[str, list[dict]]:
+    win_reports = []
+    all_stock = True
+    all_patched = True
+    for p in cfg["patches"]:
+        off = int(p["file_offset"], 0) if isinstance(p["file_offset"], str) else int(p["file_offset"])
+        length = int(p["length"])
+        orig = bytes.fromhex(p["original_bytes"])
+        targ = bytes.fromhex(p["target_bytes"])
+        cur = appfw[off : off + length]
+        if cur == orig:
+            state = "stock"
+            all_patched = False
+        elif cur == targ:
+            state = "patched"
+            all_stock = False
+        else:
+            state = "unexpected"
+            all_stock = False
+            all_patched = False
+        win_reports.append({"id": p["id"], "file_offset": hex(off), "length": length, "state": state})
+    if all_stock:
+        return "stock", win_reports
+    if all_patched and allow_already_patched:
+        return "patched", win_reports
+    raise RuntimeError(f"appFw.so 4 patch windows failed verification: {win_reports}")
+
+
+def save_and_verify_host_backup(
+    backup_dir: Path,
+    appfw_bytes: bytes,
+    wbi_bytes: bytes,
+    expected_stock_sha: str,
+) -> dict:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    appfw_bak = backup_dir / "appFw.stock.so"
+    wbi_bak = backup_dir / "pilot_wbi_hdr.stock.bak"
+    manifest_path = backup_dir / "backup_manifest.json"
+
+    appfw_bak.write_bytes(appfw_bytes)
+    fsync_file_path(appfw_bak)
+    disk_appfw_sha = sha256_file(appfw_bak)
+    if disk_appfw_sha != expected_stock_sha or appfw_bak.stat().st_size != len(appfw_bytes):
+        raise RuntimeError(
+            f"Host backup verification FAILED on {appfw_bak}: disk SHA-256 {disk_appfw_sha} != {expected_stock_sha}"
+        )
+
+    wbi_bak.write_bytes(wbi_bytes)
+    fsync_file_path(wbi_bak)
+    disk_wbi = wbi_bak.read_bytes()
+    disk_wbi_sha = sha256_bytes(disk_wbi)
+    if len(disk_wbi) not in WBI_VALID_SIZES or disk_wbi[:4] != WBI2_MAGIC:
+        raise RuntimeError(
+            f"Host WBI2 backup verification FAILED: size={len(disk_wbi)}, magic={disk_wbi[:4].hex()} != WBI2"
+        )
+
+    manifest = {
+        "schema": "project-a7cii-pilot-ap.host-backup.v1",
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "model": EXPECTED_MODEL,
+        "firmware": EXPECTED_FIRMWARE,
+        "backup_verified": True,
+        "cp_nand_writes": 0,
+        "appfw_backup": {
+            "file": appfw_bak.name,
+            "size_bytes": len(appfw_bytes),
+            "sha256": disk_appfw_sha,
+        },
+        "wbi2_backup": {
+            "file": wbi_bak.name,
+            "size_bytes": len(disk_wbi),
+            "magic": "WBI2",
+            "sha256": disk_wbi_sha,
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    fsync_file_path(manifest_path)
+    return manifest
+
+
+def verify_existing_host_backup(backup_dir: Path, expected_stock_size: int, expected_stock_sha: str) -> tuple[bytes, bytes, dict]:
+    manifest_path = backup_dir / "backup_manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError(
+            f"Write phase LOCKED: missing verified host backup manifest ({manifest_path}). "
+            "Run --preflight-only --backup-dir <dir> first!"
+        )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("backup_verified") is not True:
+        raise RuntimeError("Write phase LOCKED: backup_manifest.json is not verified")
+
+    appfw_bak = backup_dir / manifest["appfw_backup"]["file"]
+    wbi_bak = backup_dir / manifest["wbi2_backup"]["file"]
+    if not appfw_bak.is_file() or not wbi_bak.is_file():
+        raise RuntimeError("Write phase LOCKED: backup files missing from backup_dir")
+
+    stock_appfw = appfw_bak.read_bytes()
+    actual_appfw_sha = sha256_bytes(stock_appfw)
+    if len(stock_appfw) != expected_stock_size or actual_appfw_sha != expected_stock_sha:
+        raise RuntimeError(
+            f"Host backup appFw.so corrupted on disk! got={actual_appfw_sha}, expected={expected_stock_sha}"
+        )
+    if actual_appfw_sha != manifest["appfw_backup"]["sha256"]:
+        raise RuntimeError("Host backup appFw.so disagrees with backup_manifest.json")
+
+    stock_wbi = wbi_bak.read_bytes()
+    actual_wbi_sha = sha256_bytes(stock_wbi)
+    if len(stock_wbi) not in WBI_VALID_SIZES or stock_wbi[:4] != WBI2_MAGIC or actual_wbi_sha != manifest["wbi2_backup"]["sha256"]:
+        raise RuntimeError("Host backup WBI2 header corrupted, invalid size, or magic invalid")
+
+    return stock_appfw, stock_wbi, manifest
+
+
+def run_preflight_gate(
+    transport: CameraTransport,
+    cfg: dict,
+    *,
+    strategy: str,
+    expected_size: int,
+    expected_stock_sha: str,
+    backup_dir: Path | None,
+    save_backup: bool,
+) -> dict:
+    ident = transport.query_identity()
+    if ident.get("model") != EXPECTED_MODEL or ident.get("firmware") != EXPECTED_FIRMWARE:
+        raise RuntimeError(
+            f"Model/firmware mismatch: camera reports {ident.get('model')} Ver. {ident.get('firmware')}; "
+            f"ONLY {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} is allowed!"
+        )
+
+    usb_probe = run_usb_stability_probe(transport)
+
+    battery_pct = transport.read_battery_pct()
+    if battery_pct < MIN_BATTERY_PCT:
+        raise RuntimeError(
+            f"Battery too low: {battery_pct}% < {MIN_BATTERY_PCT}% required! "
+            "Charge NP-FZ100 battery to >= 60% before flashing. (0 NAND bytes written.)"
+        )
+
+    usr_free = transport.read_usr_free_bytes()
+    min_free = MIN_ATOMIC_FREE_BYTES if strategy == "atomic-swap" else MIN_2STAGE_FREE_BYTES
+    if usr_free < min_free:
+        raise RuntimeError(
+            f"ENOSPC preflight abort: nflasha15 (/usr) has {usr_free / (1024 * 1024):.2f} MiB free < "
+            f"{min_free / (1024 * 1024):.2f} MiB required for strategy='{strategy}'. "
+            "(Note: Stock Sony ILCE-7CM2 Ver. 2.01 nflasha15 has 58.50 MiB free vs 95.33 MiB appFw.so; "
+            "use --strategy 2stage-barrier on stock 58.50 MiB partitions.) 0 NAND bytes written."
+        )
+
+    backup_manifest = None
+    on_dev = None if save_backup else transport.verify_on_device_stock_snapshot(expected_size, expected_stock_sha, cfg)
+    if on_dev is not None:
+        appfw_len = on_dev["appfw_size_bytes"]
+        appfw_sha = on_dev["appfw_sha256"]
+        win_state = on_dev["windows_state"]
+        win_reports = on_dev["windows"]
+    else:
+        wbi_hdr = transport.read_wbi_header()
+        if len(wbi_hdr) not in WBI_VALID_SIZES or wbi_hdr[:4] != WBI2_MAGIC:
+            raise RuntimeError(
+                f"nflasha5 WBI2 magic/size check FAILED: size={len(wbi_hdr)}, magic={wbi_hdr[:4].hex()!r} (expected 'WBI2'). 0 NAND bytes written."
+            )
+
+        appfw_bytes = transport.read_appfw_bytes()
+        if len(appfw_bytes) != expected_size:
+            raise RuntimeError(
+                f"appFw.so size mismatch: got {len(appfw_bytes):,} B, expected {expected_size:,} B. 0 NAND bytes written."
+            )
+        appfw_len = len(appfw_bytes)
+        appfw_sha = sha256_bytes(appfw_bytes)
+        if appfw_sha != expected_stock_sha:
+            raise RuntimeError(
+                f"appFw.so SHA-256 mismatch: got {appfw_sha}, expected stock {expected_stock_sha}. 0 NAND bytes written."
+            )
+
+        win_state, win_reports = verify_patch_windows_stock(appfw_bytes, cfg, allow_already_patched=False)
+
+        if save_backup:
+            if backup_dir is None:
+                raise RuntimeError("--backup-dir is required to save verified stock backup")
+            backup_manifest = save_and_verify_host_backup(backup_dir, appfw_bytes, wbi_hdr, expected_stock_sha)
+
+    return {
+        "preflight_ok": True,
+        "nand_writes": 0,
+        "cp_nand_writes": 0,
+        "model": ident["model"],
+        "firmware": ident["firmware"],
+        "usb_probe": usb_probe,
+        "battery_pct": battery_pct,
+        "usr_free_bytes": usr_free,
+        "strategy": strategy,
+        "appfw_size_bytes": appfw_len,
+        "appfw_sha256": appfw_sha,
+        "windows_state": win_state,
+        "windows": win_reports,
+        "wbi2_magic": "WBI2",
+        "backup_saved_and_verified": backup_manifest is not None,
+    }
+
+
+def apply_patch_windows_in_memory(stock_appfw: bytes, cfg: dict) -> bytes:
+    buf = bytearray(stock_appfw)
+    for p in cfg["patches"]:
+        off = int(p["file_offset"], 0) if isinstance(p["file_offset"], str) else int(p["file_offset"])
+        length = int(p["length"])
+        orig = bytes.fromhex(p["original_bytes"])
+        targ = bytes.fromhex(p["target_bytes"])
+        if bytes(buf[off : off + length]) != orig:
+            raise RuntimeError(f"Window {p['id']} stock bytes mismatch during patch generation")
+        buf[off : off + length] = targ
+    return bytes(buf)
+
+
+def resolve_writer_path(explicit_writer: Path | None, pilot_dso: Path) -> Path:
+    if explicit_writer is not None:
+        return explicit_writer
+    sibling = pilot_dso.parent / "pilot_ap_flash_a7c2.so"
+    if sibling.is_file():
+        return sibling
+    return ROOT / "dist" / "a7c2-pilot-ap-pkg" / "pilot_ap_flash_a7c2.so"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Aerospace Zero-Brick AP-Only Pilot Flasher & Stock Rollback CLI (0 CP NAND writes)."
+    )
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preflight-only", action="store_true", help="100% read-only preflight + verified host backup (0 NAND writes)")
+    mode.add_argument("--install", action="store_true", help="One-time AP-only install (requires verified host backup + --yes)")
+    mode.add_argument("--rollback", action="store_true", help="1-click verified stock rollback from host backup (requires --yes)")
+
+    ap.add_argument("--map", type=Path, default=ROOT / "targets" / "a7c2" / "patch.ap-only.json", help="Strict AP-only patch map")
+    ap.add_argument("--writer", type=Path, default=None, help="Built aerospace pilot_ap_flash_a7c2.so writer DSO")
+    ap.add_argument("--pilot-dso", type=Path, default=ROOT / "dist" / "a7c2-pilot-ap-pkg" / "pilot_a7c2.so", help="Built pilot_a7c2.so")
+    ap.add_argument("--backup-dir", type=Path, required=True, help="Host PC backup directory for stock appFw.so & WBI2 header")
+    ap.add_argument(
+        "--strategy",
+        choices=("atomic-swap", "2stage-barrier"),
+        default="atomic-swap",
+        help="atomic-swap requires >= 120 MiB free on nflasha15; 2stage-barrier works on stock 58.50 MiB Ver. 2.01 nflasha15",
+    )
+    ap.add_argument("--mock-camera-dir", type=Path, default=None, help="Offline mock camera directory (0 USB access)")
+    ap.add_argument("--pilot-cli", type=Path, default=None, help="Path to aerospace-compatible Pilot USB CLI (tools/pilot.py)")
+    ap.add_argument("--transport-root", type=Path, default=None, help="Optional upstream Pilot patch/ transport root")
+    ap.add_argument("--yes", action="store_true", help="Explicit confirmation required for --install or --rollback")
+    ap.add_argument("--json", action="store_true", help="Print machine-readable JSON summary")
+
+    # Fault-injection options strictly for offline --mock-camera-dir testing
+    ap.add_argument("--sim-usb-retry-at", type=int, default=-1, help=argparse.SUPPRESS)
+    ap.add_argument("--sim-corrupt-readback", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--sim-mid-write-power-loss", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--allow-synthetic-fixture", action="store_true", help=argparse.SUPPRESS)
+
+    args = ap.parse_args(argv)
+    cfg = load_and_audit_ap_map(args.map)
+
+    if args.mock_camera_dir is None and args.pilot_cli is None:
+        print(
+            "FAIL: No transport selected. For real Sony ILCE-7CM2 Ver. 2.01 hardware, pass "
+            "--pilot-cli <path/to/pilot.py> --writer <path/to/pilot_ap_flash_a7c2.so> "
+            "(WinUSB bound to 054C:0336), or pass --mock-camera-dir <dir> for offline simulation.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if (args.install or args.rollback) and not args.yes:
+        print("FAIL: --yes is required before unlocking any NAND write phase.", file=sys.stderr)
+        return 2
+
+    expected_size = int(cfg["target"]["binary_size"])
+    expected_stock_sha = str(cfg["target"]["binary_sha256"])
+    expected_patched_sha = str(cfg["target"]["patched_binary_sha256"])
+    if not args.allow_synthetic_fixture:
+        if expected_size != STOCK_APPFW_SIZE or expected_stock_sha != STOCK_APPFW_SHA256:
+            print("FAIL: Refusing non-canonical Ver. 2.01 patch map without --allow-synthetic-fixture", file=sys.stderr)
+            return 1
+
+    transport: CameraTransport | None = None
+    try:
+        if args.mock_camera_dir is not None:
+            transport = MockCameraTransport(
+                args.mock_camera_dir,
+                sim_usb_retry_at=args.sim_usb_retry_at,
+                sim_corrupt_readback=args.sim_corrupt_readback,
+                sim_mid_write_power_loss=args.sim_mid_write_power_loss,
+            )
+        else:
+            assert args.pilot_cli is not None
+            writer_path = resolve_writer_path(args.writer, args.pilot_dso)
+            transport = PilotCliTransport(
+                pilot_cli=args.pilot_cli,
+                map_path=args.map,
+                writer_path=writer_path,
+                pilot_dso_path=args.pilot_dso,
+                backup_dir=args.backup_dir,
+                strategy=args.strategy,
+                transport_root=args.transport_root,
+            )
+
+        if args.preflight_only:
+            report = run_preflight_gate(
+                transport,
+                cfg,
+                strategy=args.strategy,
+                expected_size=expected_size,
+                expected_stock_sha=expected_stock_sha,
+                backup_dir=args.backup_dir,
+                save_backup=True,
+            )
+            assert transport.nand_writes == 0, "BUG: preflight_only must perform 0 NAND writes!"
+        elif args.install:
+            # 1. Verify host backup exists & matches stock SHA-256 BEFORE unlocking any write!
+            stock_appfw, _stock_wbi, _bm = verify_existing_host_backup(
+                args.backup_dir, expected_size, expected_stock_sha
+            )
+            # 2. Re-run full read-only preflight gate (identity, 100-read USB probe, battery >= 60%, ENOSPC, stock state)
+            pre = run_preflight_gate(
+                transport,
+                cfg,
+                strategy=args.strategy,
+                expected_size=expected_size,
+                expected_stock_sha=expected_stock_sha,
+                backup_dir=args.backup_dir,
+                save_backup=False,
+            )
+            # 3. Verify pilot_a7c2.so ELF64 AArch64 + compute target patched appFw.so SHA-256
+            pilot_bytes = validate_aarch64_elf64_file(args.pilot_dso, "pilot DSO (--pilot-dso)")
+            pilot_sha = sha256_bytes(pilot_bytes)
+            patched_appfw = apply_patch_windows_in_memory(stock_appfw, cfg)
+            if sha256_bytes(patched_appfw) != expected_patched_sha:
+                raise RuntimeError("Computed patched appFw.so SHA-256 disagrees with pinned map!")
+            res = transport.execute_atomic_install(
+                pilot_bytes, patched_appfw, pilot_sha, expected_patched_sha, args.strategy
+            )
+            report = {"install_ok": True, "preflight": pre, "result": res}
+        else:
+            # --rollback: 1-click verified stock restore (appFw.so + purge pilot.so + restore 512 B WBI2)
+            stock_appfw, stock_wbi, _bm = verify_existing_host_backup(
+                args.backup_dir, expected_size, expected_stock_sha
+            )
+            ident = transport.query_identity()
+            if ident.get("model") != EXPECTED_MODEL or ident.get("firmware") != EXPECTED_FIRMWARE:
+                raise RuntimeError("Rollback aborted: model/firmware mismatch")
+            usb_probe = run_usb_stability_probe(transport)
+            battery_pct = transport.read_battery_pct()
+            if battery_pct < MIN_BATTERY_PCT:
+                raise RuntimeError(f"Rollback aborted: battery {battery_pct}% < {MIN_BATTERY_PCT}%")
+            res = transport.execute_atomic_rollback(
+                stock_appfw, stock_wbi, expected_stock_sha, args.strategy
+            )
+            report = {"rollback_ok": True, "usb_probe": usb_probe, "battery_pct": battery_pct, "result": res}
+
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            mode_lbl = "PREFLIGHT-ONLY (0 NAND WRITES)" if args.preflight_only else ("INSTALL" if args.install else "ROLLBACK")
+            print(f"PASS: pilot_ap_flasher [{mode_lbl}]")
+        return 0
+    except Exception as exc:
+        nw = transport.nand_writes if transport is not None else 0
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc), "nand_writes": nw}, indent=2))
+        else:
+            print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

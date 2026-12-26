@@ -94,6 +94,7 @@ static const u32 BTEMIC_ALIASES[BTEMIC_NROWS] = { 1468u, 1469u, 1470u, 1471u, 14
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define BE_WORKER_STOPPED   0u
 #define BE_WORKER_STARTING  1u
@@ -209,6 +210,11 @@ struct btemic_data {
 
     /* +0x0240+: libObj mktext label record backing store */
     u64 rec_labels[2u * BTEMIC_NLABELS];
+
+    /* Wave 41 NATV interactive bottom audio strip & corner pill state */
+    u32 natv_minimized;
+    u32 natv_action_seq;
+    u32 natv_has_audio;
 };
 
 _Static_assert(__builtin_offsetof(struct btemic_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -288,7 +294,9 @@ struct btemic_io {
 };
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used, visibility("hidden")))
+#endif
 const volatile struct btemic_hdr H = {
     BTEMIC_MAGIC, BTEMIC_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, BTEMIC_NROWS, 0u, 0u,
@@ -380,6 +388,144 @@ static void be_copy_str(char *dst, u32 cap, const char *src) {
         while (i + 1u < cap && src[i] != '\0') { dst[i] = src[i]; i++; }
     }
     dst[i] = '\0';
+}
+
+static u32 be_app_str(char *dst, u32 pos, u32 cap, const char *s) {
+    if (!dst || !s || cap == 0u) return pos;
+    while (*s != '\0' && pos + 1u < cap) dst[pos++] = *s++;
+    dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+static u32 be_app_u32(char *dst, u32 pos, u32 cap, u32 v) {
+    char tmp[12];
+    u32 n = 0u;
+    do { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; } while (v != 0u && n < 11u);
+    while (n > 0u && pos + 1u < cap) dst[pos++] = tmp[--n];
+    if (cap > 0u) dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+static u32 be_app_ascii_v(char *dst, u32 pos, u32 cap, const volatile char *s, u32 max_in) {
+    if (!dst || !s || cap == 0u) return pos;
+    for (u32 i = 0u; i < max_in && s[i] != '\0' && pos + 1u < cap; i++) {
+        u8 ch = (u8)s[i];
+        dst[pos++] = (ch >= 0x20u && ch <= 0x7Eu) ? (char)ch : ' ';
+    }
+    dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+/* =========================================================================
+ * Wave 41 NATV Unified Bottom Audio Strip & Corner Pill Integration
+ * ========================================================================= */
+__attribute__((noinline))
+static void be_natv_clear_all(volatile struct btemic_data *d) {
+    if (d) __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    (void)natv_clear_card(bus, NATV_SRC_BT_EARBUD);
+    (void)natv_clear_pill(bus, NATV_SRC_BT_EARBUD);
+}
+
+__attribute__((noinline))
+static void be_natv_publish_pill(void) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    (void)natv_publish_pill(bus, NATV_SRC_BT_EARBUD, NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, 0u, 0u, "BT MIC SCO");
+}
+
+__attribute__((noinline))
+static void be_natv_publish_card(volatile struct btemic_data *d, u32 mode, int force) {
+    if (!d || mode == BTEMIC_MODE_OFF || mode >= BTEMIC_NROWS) return;
+    if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) != 0u) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    if (!force && bus->card.seq != 0u && bus->card.src_id != NATV_SRC_BT_EARBUD) return;
+
+    u32 has_aud = d->natv_has_audio ? 1u : 0u;
+    u32 dbfs    = has_aud ? d->peak_dbfs_abs : 96u;
+    if (dbfs > 96u) dbfs = 96u;
+    u32 ml      = has_aud ? btemic_dbfs_to_meter(dbfs) : 0u;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_BT_EARBUD;
+    c.kind      = NATV_KIND_STRIP_BOTTOM;
+    c.accent    = NATV_ACCENT_CYAN;
+    c.flags     = NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU;
+    c.ttl_ms    = 0u;
+    c.meter_l   = ml;
+    c.meter_r   = ml;
+    c.meter_aux = BTEMIC_METER_HEADROOM_6DB;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, "BT EARBUD MIC");
+
+    u32 p1 = 0u;
+    if (mode == BTEMIC_MODE_LIVE_CVSD || d->active_codec == 1u) {
+        p1 = be_app_str(c.line1, p1, NATV_LINE_CAP, "BT SCO CVSD 8KHZ");
+        if (d->link_state == BTEMIC_STATE_STREAM_CVSD) {
+            (void)be_app_str(c.line1, p1, NATV_LINE_CAP, " * LIVE");
+        }
+    } else if (mode == BTEMIC_MODE_LIVE_MSBC || d->active_codec == 2u) {
+        p1 = be_app_str(c.line1, p1, NATV_LINE_CAP, "BT SCO mSBC 16KHZ");
+        if (d->link_state == BTEMIC_STATE_STREAM_MSBC) {
+            (void)be_app_str(c.line1, p1, NATV_LINE_CAP, " * LIVE");
+        }
+    } else if (mode == BTEMIC_MODE_PROBE) {
+        (void)be_app_str(c.line1, p1, NATV_LINE_CAP, "BT SCO PROBE * BCM4339");
+    } else if (mode == BTEMIC_MODE_PAIR) {
+        (void)be_app_str(c.line1, p1, NATV_LINE_CAP, "BT SCO mSBC 16KHZ * PAIR");
+    } else {
+        (void)be_app_str(c.line1, p1, NATV_LINE_CAP, "BT SCO mSBC 16KHZ * TEST");
+    }
+
+    u32 p2 = 0u;
+    if (has_aud) {
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "L -");
+        p2 = be_app_u32(c.line2, p2, NATV_LINE_CAP, dbfs);
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "DB  R -");
+        p2 = be_app_u32(c.line2, p2, NATV_LINE_CAP, dbfs);
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "DB");
+    } else if (d->link_state == BTEMIC_STATE_SCANNING) {
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "SCANNING EARBUDS");
+    } else if (d->link_state == BTEMIC_STATE_SLC_OPEN) {
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "HFP SLC READY");
+    } else {
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, "SCO LINK STANDBY");
+    }
+    if (d->cached_valid && d->cached_name[0] != '\0') {
+        p2 = be_app_str(c.line2, p2, NATV_LINE_CAP, " * ");
+        (void)be_app_ascii_v(c.line2, p2, NATV_LINE_CAP, d->cached_name, 24u);
+    }
+
+    if (d->sco_pkts_rx > 0u) {
+        u32 p3 = 0u;
+        p3 = be_app_str(c.line3, p3, NATV_LINE_CAP, "SCO PKTS: ");
+        (void)be_app_u32(c.line3, p3, NATV_LINE_CAP, d->sco_pkts_rx);
+    }
+
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[MENU] MINIMIZE");
+    (void)natv_publish_card(bus, &c);
+}
+
+__attribute__((noinline))
+static void be_natv_poll_keys(volatile struct btemic_data *d) {
+    if (!d) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    natv_u32 seq = (natv_u32)__atomic_load_n(&d->natv_action_seq, __ATOMIC_ACQUIRE);
+    for (u32 i = 0u; i < 4u; i++) {
+        natv_u32 key = natv_poll_action(bus, NATV_SRC_BT_EARBUD, &seq);
+        if (key == NATV_KEY_NONE) break;
+        if (key == NATV_KEY_MENU) {
+            __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
+            (void)natv_clear_card(bus, NATV_SRC_BT_EARBUD);
+            be_natv_publish_pill();
+        }
+    }
+    __atomic_store_n(&d->natv_action_seq, (u32)seq, __ATOMIC_RELEASE);
 }
 
 static void be_fmt_hex2(char *dst, u32 val) {
@@ -1254,7 +1400,8 @@ static void be_push_48k_to_btab(struct btemic_io *io, struct btemic_scratch *sc,
         sc->slot_fill_frames += take;
         idx += take;
         if (sc->slot_fill_frames >= BTAB_SLOT_FRAMES) {
-            d->peak_dbfs_abs = btemic_pcm_peak_dbfs_abs(sc->slot_accum, BTAB_SLOT_FRAMES);
+            d->peak_dbfs_abs  = btemic_pcm_peak_dbfs_abs(sc->slot_accum, BTAB_SLOT_FRAMES);
+            d->natv_has_audio = 1u;
             if (io->mbox && io->ring_va) {
                 u32 wp_off = io->avcam_wp % BTAB_RING_BYTES;
                 const u8 *src = (const u8 *)sc->slot_accum;
@@ -1517,6 +1664,7 @@ static int be_start_esco_stream(const struct btemic_bsa_api *api, struct btemic_
     d->link_state   = want_msbc ? BTEMIC_STATE_STREAM_MSBC : BTEMIC_STATE_STREAM_CVSD;
     be_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL,
                   want_msbc ? "BT MIC \xc2\xb7 LIVE 16KHZ MSBC" : "BT MIC \xc2\xb7 LIVE 8KHZ CVSD");
+    be_natv_publish_card(d, want_msbc ? BTEMIC_MODE_LIVE_MSBC : BTEMIC_MODE_LIVE_CVSD, 0);
     be_sync_hud(d);
     return 1;
 }
@@ -1524,7 +1672,7 @@ static int be_start_esco_stream(const struct btemic_bsa_api *api, struct btemic_
 /* =========================================================================
  * Worker Main Loop (SCHED_OTHER Detached Thread — 0 Static Mutable Globals!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), used, noinline))
 #endif
 void *btemic_worker_main(void *arg) {
@@ -1563,8 +1711,15 @@ void *btemic_worker_main(void *arg) {
 
         u32 rseq = __atomic_load_n(&d->req_seq, __ATOMIC_ACQUIRE);
         int new_cmd = (rseq != d->req_seen);
-        if (new_cmd) d->req_seen = rseq;
+        if (new_cmd) {
+            d->req_seen = rseq;
+            __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+            volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+            if (nb) (void)natv_clear_pill(nb, NATV_SRC_BT_EARBUD);
+            be_natv_publish_card(d, mode, 1);
+        }
         d->active_mode = mode;
+        be_natv_poll_keys(d);
 
         /* Row 5: Loopback Self-Test runs cleanly offline without needing BSA! */
         if (mode == BTEMIC_MODE_SELFTEST) {
@@ -1655,6 +1810,8 @@ void *btemic_worker_main(void *arg) {
                                                           BTEMIC_CVSD_PCM_SAMPLES, sc->stereo_pkt);
                 }
                 if (n_out > 0u) {
+                    d->peak_dbfs_abs  = btemic_pcm_peak_dbfs_abs(sc->stereo_pkt, n_out);
+                    d->natv_has_audio = 1u;
                     be_push_48k_to_btab(&io, sc, d, sc->stereo_pkt, n_out);
                 }
                 d->sco_pkts_rx++;
@@ -1663,9 +1820,12 @@ void *btemic_worker_main(void *arg) {
             }
             if (drained > 0u) {
                 __atomic_store_n(&io.shm->rx_rp, rp, __ATOMIC_RELEASE);
+                be_natv_poll_keys(d);
+                be_natv_publish_card(d, mode, 0);
                 be_sync_hud(d);
             }
         }
+        be_natv_poll_keys(d);
         be_sleep_ms(drained > 0u ? 4u : 8u);
     }
 
@@ -1683,7 +1843,9 @@ exit_worker:
     d->active_mode   = BTEMIC_MODE_OFF;
     d->active_codec  = 0u;
     if (d->link_state != BTEMIC_STATE_ERROR) d->link_state = BTEMIC_STATE_OFF;
-    d->peak_dbfs_abs = 96u;
+    d->peak_dbfs_abs  = 96u;
+    d->natv_has_audio = 0u;
+    be_natv_clear_all(d);
     be_sync_hud(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, BE_WORKER_STOPPED, __ATOMIC_RELEASE);
@@ -1737,7 +1899,7 @@ static void be_ensure_worker(volatile struct btemic_data *d) {
 /* =========================================================================
  * Sony Ver. 2.01 Menu Callbacks (.text.1avail .. .text.5cond + .text.7putback)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
 #endif
 u32 btemic_avail(void) {
@@ -1751,7 +1913,7 @@ u32 btemic_avail(void) {
 }
 
 /* 100% LOCK-FREE get(): 0 svc, 0 bl, 0 blr! Loads runtime H.data and returns 0..5. */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), used, noinline))
 #endif
 u32 btemic_get(void) {
@@ -1764,7 +1926,7 @@ u32 btemic_get(void) {
     return (m < BTEMIC_NROWS) ? m : 0u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), used, noinline))
 #endif
 u32 btemic_set(u32 raw_val) {
@@ -1776,7 +1938,7 @@ u32 btemic_set(u32 raw_val) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), used, noinline))
 #endif
 u32 btemic_commit(u32 alias) {
@@ -1799,9 +1961,23 @@ u32 btemic_commit(u32 alias) {
 
     if (row == BTEMIC_MODE_OFF) {
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
+        be_natv_clear_all(d);
         be_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, "BT EARBUD MIC \xc2\xb7 OFF");
     } else {
         __atomic_store_n(&d->shutdown, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+        d->natv_has_audio = 0u;
+        d->peak_dbfs_abs  = 96u;
+        volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+        if (nb) {
+            (void)natv_clear_pill(nb, NATV_SRC_BT_EARBUD);
+            be_natv_publish_card(d, row, 1);
+            if (__atomic_load_n(&nb->magic, __ATOMIC_ACQUIRE) == NATV_MAGIC) {
+                __atomic_store_n(&d->natv_action_seq,
+                                 (u32)__atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE),
+                                 __ATOMIC_RELEASE);
+            }
+        }
 #ifndef HOST_TEST
         be_ensure_worker(d);
 #endif
@@ -1810,7 +1986,7 @@ u32 btemic_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), used, noinline))
 #endif
 u32 btemic_cond(void) {
@@ -1824,7 +2000,7 @@ u32 btemic_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), used, noinline))
 #endif
 void btemic_putback(void) {
@@ -1838,5 +2014,6 @@ void btemic_putback(void) {
         be_sleep_ms(20u);
     }
     d->link_state = BTEMIC_STATE_OFF;
+    be_natv_clear_all(d);
     be_sync_hud(d);
 }

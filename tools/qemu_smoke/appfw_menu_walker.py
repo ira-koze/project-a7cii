@@ -30,6 +30,7 @@ LOAD1_END = 0x5F63FB8
 LEAF_INDEX_VA = 0x51C1858
 LEAF_COUNT = 1425
 GRP_TO_DIDX_VA = 0x3DF8D40
+GRP_TO_DIDX_COUNT = 1537  # appFw.so @ 0x0167db24: mov x20, #0x3008 (1537 * 8 B) -> _M_insert_range(0x03DF8D40, 0x03DFBD48)
 OPT_INDEX_VA = 0x51C7168
 OPT_COUNT = 5424
 CONT_INDEX_VA = 0x51DF1C8
@@ -150,7 +151,7 @@ def audit_post_apply_appfw(
     stock_bytes = stock_path.read_bytes()
     rel_map = load_stock_reloc_map(stock_bytes)
     grp_to_didx: dict[int, int] = {}
-    for k in range(LEAF_COUNT):
+    for k in range(GRP_TO_DIDX_COUNT):
         g_id, d_id = struct.unpack_from("<ii", stock_bytes, GRP_TO_DIDX_VA + 8 * k)
         grp_to_didx[g_id] = d_id
     stock = PostPatchAppFw(stock_bytes, base_va=0, is_relocated=False)

@@ -40,13 +40,22 @@ extern void og_set(u32 raw);
 extern u32  og_commit(u32 alias);
 
 #define UXMB_HOST_HOOK 1
+struct natv_bus;
+extern struct natv_bus g_og_natv_bus;
+#define NATV_HOST_BUS_PTR (&g_og_natv_bus)
 #define SCOPE_DMM_YIELD_HOST_HOOK 1
+#include "natv_card_bus.h"
+struct natv_bus g_og_natv_bus;
 #include "og_menu_block.c"
 
 /* ------------------------------------------------------------------ Mock Hardware State */
 struct data g_host_data;
 static struct ux_toast_bus g_og_ux_bus;
 static u32 g_uvc_mode = 0u;
+static u32 g_movie_fmt = OG_MOV_FMT_XAVC_HS_4K;
+static u32 g_movie_fps = OG_IS_PAL ? 3u : 4u;
+static u32 g_apsc_mode = OG_APSC_OFF;
+static u32 g_proxy_rec = OG_PROXY_OFF;
 static struct scope_dmm_yield_ctrl g_og_sdy;
 static u32 g_og_sdy_sleeps = 0u;
 
@@ -131,6 +140,28 @@ u32 host_sysmode(void) { return g_sysmode; }
 u32 host_rec_status(void) { return g_rec_status; }
 u32 host_shoot_mode(void) { return g_shoot_mode; }
 u32 host_uvc_mode(void) { return g_uvc_mode; }
+u32 host_movie_fmt(void) { return g_movie_fmt; }
+u32 host_movie_fps(void) { return g_movie_fps; }
+u32 host_apsc_mode(void) { return g_apsc_mode; }
+u32 host_proxy_rec(void) { return g_proxy_rec; }
+
+static const struct natv_pill *find_og_natv_pill(void) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_og_natv_bus.pills[i].seq != 0u && g_og_natv_bus.pills[i].src_id == UX_SRC_OG) {
+            return &g_og_natv_bus.pills[i];
+        }
+    }
+    return NULL;
+}
+
+static const struct ux_toast_slot *find_latest_og_toast(void) {
+    const struct ux_toast_slot *best = NULL;
+    for (u32 k = 0u; k < UXMB_NSLOTS; k++) {
+        if (g_og_ux_bus.slots[k].seq > 0u && (!best || g_og_ux_bus.slots[k].seq > best->seq))
+            best = &g_og_ux_bus.slots[k];
+    }
+    return best;
+}
 int host_model_lock_owned(void) { return g_model_lock_owned && !g_model_lock_released; }
 void host_release_model_mutex(void) {
     CHECK(g_model_lock_owned && !g_model_lock_released);
@@ -273,7 +304,12 @@ int host_cp_cache_inv(u64 cp_addr, u32 len) {
 static void setup_mode1_boot(const u8 *stock_cp, size_t cp_sz, const u8 *stock_av) {
     memset(&g_host_data, 0, sizeof(g_host_data));
     memset(&g_og_ux_bus, 0, sizeof(g_og_ux_bus));
+    memset(&g_og_natv_bus, 0, sizeof(g_og_natv_bus));
     g_uvc_mode = 0u;
+    g_movie_fmt = OG_MOV_FMT_XAVC_HS_4K;
+    g_movie_fps = OG_IS_PAL ? 3u : 4u;
+    g_apsc_mode = OG_APSC_OFF;
+    g_proxy_rec = OG_PROXY_OFF;
     memset(g_cp_ram, 0, CP_RAM_SIZE);
     memcpy(g_cp_ram, stock_cp, cp_sz < CP_RAM_SIZE ? cp_sz : CP_RAM_SIZE);
 
@@ -399,6 +435,10 @@ static void assert_hardware_matches_mode(u32 mode) {
             CHECK(g_av_win[0x3c331cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
             CHECK(g_av_win[0x3c341cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
             CHECK(g_av_win[0x3c351cu + 0x9eu - OG_AV_WIN_BASE] == 0xb4u);
+            /* Wave 42 Imola2 MultiBuf fix: all 12 4K 3:2 HEVC profiles use PredMode=1 / M=1 (MultiBuf 0x00950000 <= 0x00d90000)! */
+            for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) {
+                CHECK(g_av_win[OG_M1_LEGACY_HEVC_RELS[k]] == 1u);
+            }
             CHECK(le32(g_av_win + (0x3a8a1cu + 0x50u - OG_AV_WIN_BASE)) == 6u);
             CHECK(le32(g_av_win + (0x3a90dcu + 0x50u - OG_AV_WIN_BASE)) == 6u);
         } else {
@@ -1075,8 +1115,101 @@ int main(int argc, char **argv) {
     assert_hardware_matches_mode(2u);
     g_fail_mpr_enter_err = 0u;
 
+    /* TEST 11 (Wave 42): 4K 3:2 HEVC MultiBuf PredMode=1 fix, Legacy Boot Auto-Heal, S-I/APS-C/FPS/Proxy Guards & NATV Pills! */
+    /* 11a. Legacy cold-boot Mode 1 (PredMode=3 written by og_multi_file_w15) -> auto-healed silently in Stills og_cond() with 0 DMA! */
+    setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) g_av_win[OG_M1_LEGACY_HEVC_RELS[k]] = 3u;
+    g_sysmode = 2u; g_rec_status = 0u;
+    CHECK(og_cond() == 1u);
+    CHECK(g_host_data.m1_hevc_healed == 2u);
+    CHECK(g_dmm_alloc_calls == 0u && g_dma_read_calls == 0u && g_dma_write_calls == 0u);
+    for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) CHECK(g_av_win[OG_M1_LEGACY_HEVC_RELS[k]] == 1u);
+
+    /* 11b. Legacy cold-boot Mode 1 in Movie mode -> og_commit(578) self-commit quiesces, heals 3->1, and restarts cleanly! */
+    setup_mode1_boot(stock_cp, cp_sz, stock_av);
+    for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) g_av_win[OG_M1_LEGACY_HEVC_RELS[k]] = 3u;
+    g_sysmode = 3u; g_rec_status = 0u; g_shoot_mode = 12u; g_mpr_enc_open = 1; g_cp_in_movie_ee = 1;
+    CHECK(og_cond() == 1u && g_host_data.m1_hevc_healed == 0u); /* NEVER writes av-cam unquiesced in Movie! */
+    CHECK(g_av_win[OG_M1_LEGACY_HEVC_RELS[0]] == 3u);
+    g_seq_log_n = 0u; g_seq_log[0] = '\0';
+    CHECK(og_commit(578u) == 1u && g_host_data.err == OG_ERR_OK && g_host_data.m1_hevc_healed == 2u);
+    CHECK(strcmp(g_seq_log, "UXSMEL") == 0); /* Quiesced av-cam heal with 0 CP DMA writes! */
+    for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) CHECK(g_av_win[OG_M1_LEGACY_HEVC_RELS[k]] == 1u);
+    {
+        const struct natv_pill *p = find_og_natv_pill();
+        CHECK(p != NULL && strcmp((const char *)p->text, "OG 4K 3:2 * READY") == 0 &&
+              p->accent == NATV_ACCENT_CYAN && p->flags == NATV_PF_SHOW_REC);
+    }
+
+    /* 11c. XAVC S-I 4K guard: refuses 5.7K/6.9K (CD overflow err 0x6000) with 0 writes, allows 4K 3:2 / 4K 2.4:1 / Off! */
+    g_movie_fmt = OG_MOV_FMT_XAVC_SI_4K;
+    for (u32 m = 2u; m <= 4u; m++) {
+        g_seq_log_n = 0u; g_seq_log[0] = '\0';
+        CHECK(og_commit(OG_ALIASES[m]) == 0u && g_host_data.err == OG_ERR_FMT_SI && g_seq_log_n == 0u);
+        const struct ux_toast_slot *t = find_latest_og_toast();
+        const struct natv_pill *p = find_og_natv_pill();
+        CHECK(t != NULL && strcmp(t->text, "OPEN GATE * USE HS/S FOR >4K") == 0 && t->accent == UX_ACCENT_WARN);
+        CHECK(p != NULL && strcmp((const char *)p->text, "OG >4K * USE HS/S") == 0 && p->accent == NATV_ACCENT_WARN);
+    }
+    CHECK(og_commit(OG_ALIASES[5]) == 1u && g_host_data.err == OG_ERR_OK); /* 4K 2.4:1 allowed in XAVC S-I 4K */
+    CHECK(og_commit(OG_ALIASES[1]) == 1u && g_host_data.err == OG_ERR_OK); /* 4K 3:2 allowed in XAVC S-I 4K */
+    g_movie_fmt = OG_MOV_FMT_XAVC_HS_4K;
+
+    /* 11d. APS-C S35 == ON guard: refuses OG modes 1..5 with 0 writes, allows Off (0) and clears NATV pill! */
+    g_apsc_mode = OG_APSC_ON;
+    for (u32 m = 1u; m <= 5u; m++) {
+        g_seq_log_n = 0u; g_seq_log[0] = '\0';
+        CHECK(og_commit(OG_ALIASES[m]) == 0u && g_host_data.err == OG_ERR_APSC_ON && g_seq_log_n == 0u);
+        const struct ux_toast_slot *t = find_latest_og_toast();
+        const struct natv_pill *p = find_og_natv_pill();
+        CHECK(t != NULL && strcmp(t->text, "OPEN GATE * TURN APS-C S35 OFF") == 0);
+        CHECK(p != NULL && strcmp((const char *)p->text, "OG * APS-C S35 ON") == 0);
+    }
+    CHECK(og_commit(OG_ALIASES[0]) == 1u && g_host_data.err == OG_ERR_OK); /* Off 16:9 always allowed! */
+    CHECK(find_og_natv_pill() == NULL); /* Off clears NATV pill cleanly! */
+    g_apsc_mode = OG_APSC_OFF;
+
+    /* 11e. Non-matching Movie FPS (e.g., 60p) -> commits cleanly + GOLD toast & NATV pill guiding 24P/25P! */
+    g_movie_fps = 0u; /* 60p */
+    CHECK(og_commit(OG_ALIASES[2]) == 1u && g_host_data.err == OG_ERR_OK);
+    {
+        const struct ux_toast_slot *t = find_latest_og_toast();
+        const struct natv_pill *p = find_og_natv_pill();
+        CHECK(t != NULL && t->accent == UX_ACCENT_GOLD &&
+              strcmp(t->text, OG_IS_PAL ? "OG ARMED * SET 25P FPS" : "OG ARMED * SET 24P FPS") == 0);
+        CHECK(p != NULL && p->accent == NATV_ACCENT_GOLD && p->flags == NATV_PF_SHOW_REC &&
+              strcmp((const char *)p->text, OG_IS_PAL ? "OG ARMED * SET 25P" : "OG ARMED * SET 24P") == 0);
+    }
+    g_movie_fps = OG_IS_PAL ? 3u : 4u;
+
+    /* 11f. Proxy == ON on 5.7K/6.9K -> commits cleanly + GOLD advisory toast & NATV pill! */
+    g_proxy_rec = OG_PROXY_ON;
+    CHECK(og_commit(OG_ALIASES[3]) == 1u && g_host_data.err == OG_ERR_OK);
+    {
+        const struct ux_toast_slot *t = find_latest_og_toast();
+        const struct natv_pill *p = find_og_natv_pill();
+        CHECK(t != NULL && t->accent == UX_ACCENT_GOLD && strcmp(t->text, "OG >4K * TURN PROXY OFF") == 0);
+        CHECK(p != NULL && p->accent == NATV_ACCENT_GOLD && strcmp((const char *)p->text, "OG >4K * PROXY ON") == 0);
+    }
+    g_proxy_rec = OG_PROXY_OFF;
+
+    /* 11g. NATV pill verification for all active modes + clean clear on Off & og_clear_pill() teardown! */
+    {
+        const char *exp_pills[6] = {
+            NULL, "OG 4K 3:2 * READY", "OG 5.7K * READY", "OG 6.9K * READY", "OG 5.7K 2.4 * RDY", "OG 4K 2.4 * READY"
+        };
+        for (u32 m = 1u; m <= 5u; m++) {
+            CHECK(og_commit(OG_ALIASES[m]) == 1u);
+            const struct natv_pill *p = find_og_natv_pill();
+            CHECK(p != NULL && p->accent == NATV_ACCENT_CYAN && p->flags == NATV_PF_SHOW_REC);
+            CHECK(strlen((const char *)p->text) <= 19u && strcmp((const char *)p->text, exp_pills[m]) == 0);
+        }
+        og_clear_pill();
+        CHECK(find_og_natv_pill() == NULL);
+    }
+
     free(snap_cp); free(snap_av); free(g_cp_ram); free(g_av_win); free(stock_cp); free(stock_av);
-    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 10 TEST SUITES (STILLS + WAVE33 IN-MOVIE LIVE-SWITCH + REC/S&Q/UVC GUARDS + QUIESCE/ROLLBACK/RESTART ORDERING) PASSED!\n",
+    printf("test_og_menu_v1 (MODE_ID=0x%x): ALL 11 TEST SUITES (STILLS + WAVE33 IN-MOVIE + WAVE42 MULTIBUF/GUARDS/NATV) PASSED!\n",
            OG_MODE_ID);
     return 0;
 }

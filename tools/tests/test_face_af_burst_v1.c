@@ -23,9 +23,22 @@
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
+#ifndef HOST_TEST
+#define HOST_TEST 1
+#endif
 #include <stdio.h>
 #include <string.h>
-#include "face_af_burst_core.h"
+
+struct natv_bus;
+static volatile struct natv_bus *g_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_natv_bus_ptr)
+
+#include "face_af_burst_block.c"
+
+struct fafb_data g_fafb_host_data;
+static struct natv_bus g_mock_natv;
+static u32 g_fafb_mock_sysmode = 3u;
+u32 fafb_host_sysmode(void) { return g_fafb_mock_sysmode; }
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -431,12 +444,132 @@ static void test_both_mode_switch(void) {
     CHECK(ba.set_drive_ipc == 1u && ba.drive_mode == FAFB_DRIVE_MODE_CONT && ba.cont_shooting == FAFB_CONT_HI && bs.drive_throttled == 0u, "Off restores saved Hi(1)");
 }
 
+static int fafb_find_pill(const struct natv_bus *bus, fafb_u32 src_id) {
+    for (fafb_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (bus->pills[i].seq != 0u && bus->pills[i].src_id == src_id) return (int)i;
+    }
+    return -1;
+}
+
+static int fafb_is_pure_ascii_pill(const char *s) {
+    if (!s || s[0] == '\0') return 0;
+    size_t n = strlen(s);
+    if (n == 0u || n >= NATV_PILL_TEXT_CAP) return 0;
+    for (size_t i = 0u; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+    }
+    return 1;
+}
+
+static void test_natv_face_af_burst_pills(void) {
+    memset(&g_fafb_host_data, 0, sizeof(g_fafb_host_data));
+    memset(&g_mock_natv, 0, sizeof(g_mock_natv));
+    g_natv_bus_ptr = &g_mock_natv;
+    g_fafb_mock_sysmode = 3u; /* Movie */
+
+    CHECK(natv_discover_bus(0ULL) == &g_mock_natv, "NATV_HOST_BUS_PTR resolves mock bus");
+    CHECK(fafb_avail() == 0u && fafb_cond() == 1u && fafb_get() == FAFB_ROW_OFF, "initial callbacks");
+
+    /* 1. Burst formatter bounds & pure 7-bit ASCII <= 19 chars */
+    char pbuf[NATV_PILL_TEXT_CAP];
+    fafb_format_burst_pill(pbuf, 0u);   CHECK(fafb_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "BURST 0%") == 0,   "BURST 0%");
+    fafb_format_burst_pill(pbuf, 9u);   CHECK(fafb_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "BURST 9%") == 0,   "BURST 9%");
+    fafb_format_burst_pill(pbuf, 78u);  CHECK(fafb_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "BURST 78%") == 0,  "BURST 78%");
+    fafb_format_burst_pill(pbuf, 100u); CHECK(fafb_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "BURST 100%") == 0, "BURST 100%");
+    fafb_format_burst_pill(pbuf, 150u); CHECK(fafb_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "BURST 100%") == 0, "BURST clamp 100%");
+
+    /* 2. Face-Only AF commit (Row 1 / Row 2) -> 'FACE HOLD' CYAN SHOW_REC, 0 modal cards */
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_FACE_05]) == 1u, "commit Row 1 Face-Only AF");
+    int sl = fafb_find_pill(&g_mock_natv, NATV_SRC_FACE_AF);
+    CHECK(sl >= 0 && g_mock_natv.card.seq == 0u, "Row 1 publishes passive pill only (no modal card)");
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "FACE HOLD") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_CYAN &&
+          g_mock_natv.pills[sl].flags == NATV_PF_SHOW_REC &&
+          g_mock_natv.pills[sl].prog_cur == 0u && g_mock_natv.pills[sl].prog_max == 0u,
+          "Row 1 pill exact CYAN + SHOW_REC + 'FACE HOLD'");
+
+    /* 3. Burst Throttle commit (Row 3) -> 'BURST 100%' GOLD SHOW_REC|SHOW_PROG, then live buffer % */
+    g_fafb_mock_sysmode = 2u; /* Stills */
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_BURST_SOFT]) == 1u, "commit Row 3 Burst Soft");
+    sl = fafb_find_pill(&g_mock_natv, NATV_SRC_FACE_AF);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "BURST 100%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].flags == (NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG) &&
+          g_mock_natv.pills[sl].prog_cur == 100u && g_mock_natv.pills[sl].prog_max == 100u,
+          "Row 3 initial burst pill GOLD 100/100");
+
+    /* Live burst drain: 78% FULL (GOLD) -> 25% PACED (WARN) -> 10% GUARD (WARN) -> 65% recovery (GOLD) */
+    fafb_u32 q1 = fafb_natv_sync_pill(0ULL, FAFB_ROW_BURST_SOFT, 2u, FAFB_BURST_FULL, 78u);
+    CHECK(q1 > 0u && strcmp(g_mock_natv.pills[sl].text, "BURST 78%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].prog_cur == 78u && g_mock_natv.pills[sl].prog_max == 100u,
+          "78% active burst pill GOLD + 78/100");
+    fafb_u32 q2 = fafb_natv_sync_pill(0ULL, FAFB_ROW_BURST_SOFT, 2u, FAFB_BURST_PACED, 25u);
+    CHECK(q2 > q1 && strcmp(g_mock_natv.pills[sl].text, "BURST 25%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_WARN &&
+          g_mock_natv.pills[sl].prog_cur == 25u && g_mock_natv.pills[sl].prog_max == 100u,
+          "25% PACED burst pill switches to WARN + 25/100");
+    fafb_u32 q3 = fafb_natv_sync_pill(0ULL, FAFB_ROW_BURST_SOFT, 2u, FAFB_BURST_GUARD, 10u);
+    CHECK(q3 > q2 && strcmp(g_mock_natv.pills[sl].text, "BURST 10%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_WARN &&
+          g_mock_natv.pills[sl].prog_cur == 10u, "10% GUARD burst pill WARN + 10/100");
+    fafb_u32 q4 = fafb_natv_sync_pill(0ULL, FAFB_ROW_BURST_SOFT, 2u, FAFB_BURST_FULL, 65u);
+    CHECK(q4 > q3 && strcmp(g_mock_natv.pills[sl].text, "BURST 65%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].prog_cur == 65u, "65% recovered burst pill returns to GOLD");
+
+    /* 4. Combined BOTH mode (Row 5) switches cleanly between Movie 'FACE HOLD' and Stills 'BURST <pct>%' */
+    g_fafb_mock_sysmode = 3u;
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_BOTH]) == 1u, "commit Row 5 BOTH in Movie");
+    CHECK(strcmp(g_mock_natv.pills[sl].text, "FACE HOLD") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_CYAN &&
+          g_mock_natv.pills[sl].flags == NATV_PF_SHOW_REC, "BOTH in Movie shows 'FACE HOLD'");
+    CHECK(fafb_natv_sync_pill(0ULL, FAFB_ROW_BOTH, 2u, FAFB_BURST_FULL, 78u) > 0u, "BOTH switches to Stills burst");
+    CHECK(strcmp(g_mock_natv.pills[sl].text, "BURST 78%") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].flags == (NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG),
+          "BOTH in Stills shows 'BURST 78%' with progress bar");
+
+    /* 5. Row 0 Off immediately clears pill & defensive card without harming peer pills */
+    CHECK(natv_publish_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO, NATV_ACCENT_TEAL,
+                            NATV_PF_SHOW_REC, 0u, 0u, "LIVE 3S") > 0u, "plant peer pill");
+    struct natv_card syn_card;
+    natv_zero_card(&syn_card);
+    syn_card.src_id = NATV_SRC_FACE_AF;
+    syn_card.kind   = NATV_KIND_CARD_CENTER;
+    natv_copy_str(syn_card.title, NATV_TITLE_CAP, "TEST");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card");
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_OFF]) == 1u, "commit Row 0 Off");
+    CHECK(fafb_find_pill(&g_mock_natv, NATV_SRC_FACE_AF) == -1 && g_mock_natv.card.seq == 0u,
+          "Row 0 Off clears Face-AF/Burst pill & defensive card");
+    CHECK(fafb_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO) >= 0, "Row 0 Off preserves peer pill");
+
+    /* 6. L38 Put-Back teardown clears pill & defensive card immediately */
+    g_fafb_mock_sysmode = 3u;
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_FACE_15]) == 1u, "re-arm Row 2 before L38");
+    CHECK(fafb_find_pill(&g_mock_natv, NATV_SRC_FACE_AF) >= 0, "Row 2 pill active before L38");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card before L38");
+    g_fafb_host_data.worker_state = FAFB_WORKER_STOPPED;
+    CHECK(fafb_putback() == 0u, "L38 fafb_putback succeeds");
+    CHECK(fafb_find_pill(&g_mock_natv, NATV_SRC_FACE_AF) == -1 && g_mock_natv.card.seq == 0u &&
+          g_fafb_host_data.mode == FAFB_ROW_OFF && g_fafb_host_data.shutdown == 1u,
+          "L38 putback clears Face-AF/Burst pill & defensive card");
+    CHECK(fafb_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO) >= 0, "L38 putback preserves peer pill");
+
+    /* 7. Absent NATV bus (NULL) handled gracefully with 0 crashes */
+    g_natv_bus_ptr = NULL;
+    CHECK(fafb_commit(FAFB_ALIASES[FAFB_ROW_BURST_SAFE]) == 1u, "commit with NULL NATV bus safe");
+    CHECK(fafb_putback() == 0u, "putback with NULL NATV bus safe");
+}
+
 int main(void) {
     test_face_af_grace_05s_and_reentry();
     test_face_af_15s_guards_and_rec_quiet();
     test_frame_info_holder_rings();
     test_burst_buffer_soft_safe_and_gauge();
     test_both_mode_switch();
+    test_natv_face_af_burst_pills();
 
 #if defined(__aarch64__)
     const char *tgt = "AArch64";

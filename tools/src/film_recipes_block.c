@@ -97,6 +97,7 @@ struct film_recipe_spec {
 #include "film_recipes_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 /* ------------------------------------------------------------------ 64-Byte Level 37 PIC Header */
 
@@ -291,9 +292,25 @@ static const struct film_recipe_spec REC_TABLE[REC_NCHOICES] = {
 static const u32 PEER_FR_ALIASES[3]   = { 1534u, 1535u, 1536u };
 static const u32 PEER_SFX_ALIASES[7]  = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u };
 static const u32 PEER_XPAN_ALIASES[3] = { 1531u, 1532u, 1533u };
+static const char REC_SHORT_NAMES[REC_NCHOICES][18] = {
+    "",
+    "LEICA CHROME",
+    "KODAK PORTRA",
+    "CINESTILL 800T",
+    "XPAN CLASSIC",
+    "KODACHROME 64",
+    "VELVIA 50",
+    "AEROCOLOR 2460",
+    "RICOH POSITIVE",
+    "KODAK GOLD 200",
+};
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct hdr H = {
     REC_MAGIC, 1u, 0UL, 0UL, 0x40u, 0u, 0u, 0u, 0u, REC_NCHOICES, 0u, { 0u, 0u, 0u }
 };
@@ -897,6 +914,17 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
     /* Idempotent no-op if Off selected when already Off & no snapshot to restore */
     if (target == 0u && d->snap_valid == 0u) {
         d->active_recipe = 0u;
+        {
+#ifndef HOST_TEST
+            volatile struct natv_bus *nb = (H.base >= 0x10000UL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
+#else
+            volatile struct natv_bus *nb = natv_discover_bus(0ULL);
+#endif
+            if (nb) {
+                (void)natv_clear_card(nb, NATV_SRC_RECIPE);
+                (void)natv_clear_pill(nb, NATV_SRC_RECIPE);
+            }
+        }
         return 1u;
     }
 
@@ -1125,6 +1153,47 @@ __attribute__((noinline)) static u32 apply_recipe_inner(u32 target, u32 sm, u32 
         }
     }
 #endif
+
+    /* Step 7 (Wave 41 Option A — strictly 0-thread, non-capturing 3s confirmation strip + persistent corner pill):
+     * rec_commit() calls UI-thread-only peer e_commit() / libObj / APPFW_PROP_NOTIFY* / DMM DMA, so film_recipes
+     * intentionally stays 0-thread and does NOT set NATV_F_CAPTURE_LR (zero swallowed LiveView keys, zero delayed
+     * Menu triggers!). Users see a crisp 3s bottom confirmation bar (row/9) + persistent corner pill until Off/L38. */
+    {
+#ifndef HOST_TEST
+        volatile struct natv_bus *nb = (H.base >= 0x10000UL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
+#else
+        volatile struct natv_bus *nb = natv_discover_bus(0ULL);
+#endif
+        if (nb) {
+            if (target == 0u) {
+                (void)natv_clear_card(nb, NATV_SRC_RECIPE);
+                (void)natv_clear_pill(nb, NATV_SRC_RECIPE);
+            } else {
+                struct natv_card c;
+                natv_zero_card(&c);
+                c.src_id   = NATV_SRC_RECIPE;
+                c.kind     = NATV_KIND_STRIP_BOTTOM;
+                c.accent   = NATV_ACCENT_GOLD;
+                c.flags    = NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC;
+                c.ttl_ms   = 3000u;
+                c.prog_cur = target;
+                c.prog_max = REC_NCHOICES - 1u;
+                {
+                    static const char pfx[] = "FILM RECIPE * ";
+                    u32 p = 0u;
+                    for (u32 i = 0u; pfx[i] != '\0' && p + 1u < sizeof(c.title); i++) c.title[p++] = pfx[i];
+                    const char *nm = REC_SHORT_NAMES[target];
+                    for (u32 i = 0u; nm[i] != '\0' && p + 1u < sizeof(c.title); i++) c.title[p++] = nm[i];
+                    c.title[p] = '\0';
+                }
+                natv_copy_str(c.line1, sizeof(c.line1), toast_msg);
+                natv_copy_str(c.hints, sizeof(c.hints), "ACTIVE * 9 FILM LOOKS  [MENU] OK");
+                (void)natv_publish_card(nb, &c);
+                (void)natv_publish_pill(nb, NATV_SRC_RECIPE, sp->accent, NATV_PF_SHOW_REC,
+                                        target, REC_NCHOICES - 1u, REC_SHORT_NAMES[target]);
+            }
+        }
+    }
 
     if (peer_failures != 0u) {
         *out_err = REC_ERR_PEER_FAIL;

@@ -6,7 +6,7 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v40.0) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v43.0) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
@@ -16,7 +16,7 @@ import AVFoundation
 //     to apps/bridge/bridge_server.py v3.2.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
 
-private let companionAppVersion = "40.0"
+private let companionAppVersion = "43.0"
 
 @main
 struct A7CIICompanionApp: App {
@@ -93,9 +93,9 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "Cinema Lab v40.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v43.0 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
-            summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Pro Audio + LTC, Cinema Vitals + 48°C Shield, 4-Point Cine FIZ, Session Snapshot, Hardware Cinema Control (G01 #15), Native Vertical Display + NTSC Popup Skip, 2-Group 33-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
+            summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Pro Audio + LTC, Cinema Vitals + 48°C Shield, 4-Point Cine FIZ, Session Snapshot, Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 60-Tool Cinema Lab, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & Proven 911 ms Wake-Heal.",
             playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."
         ),
         SuiteModeInfo(
@@ -181,7 +181,7 @@ struct ModuleToggleInfo: Identifiable, Codable, Hashable {
         ModuleToggleInfo(key: "frame_guides", cliFlag: "--no-frame-guides", label: "12 Dual-Aspect Frame Guides + 23 Grids", description: "Dual cinema aspect guides, 6 HUD-preserving NEON mattes & 23-Grid Composition Atlas.", openGateOnly: false),
         ModuleToggleInfo(key: "mlut_ram", cliFlag: "--no-mlut-ram", label: "11-Stock Spectral 3D MLUTs v4 + 16-Slot Pool", description: "11 instant spectral IPSX 3D LUTs (Kodak 2383, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X 400 + 5 classic stocks) + 16-slot volatile pool.", openGateOnly: false),
         ModuleToggleInfo(key: "focus_rack", cliFlag: "--no-focus-rack", label: "Focus Rack A↔B + Hyperfocal + AF Limiter", description: "Closed-loop E-mount A↔B pulls, Hyperfocal Lock, AF Focus Range Limiter A–B & 1:1 punch-in.", openGateOnly: false),
-        ModuleToggleInfo(key: "cinema_lab", cliFlag: "--no-cinema-lab", label: "Dedicated 2-Group 'Cinema Lab' Hub (33 Tools)", description: "Overflow-safe 2-group Tab 0 Cinema Lab hub (G01 Video 15 + G02 Tools 18 <= 18, zero menu truncation).", openGateOnly: false),
+        ModuleToggleInfo(key: "cinema_lab", cliFlag: "--no-cinema-lab", label: "Dedicated 4-Group 'Cinema Lab' Hub (60 Tools)", description: "Overflow-safe 4-group Tab 0 Cinema Lab hub (G01=17 / G02=18 / G03=8 / G04=17, every group <= 18, zero menu truncation).", openGateOnly: false),
         ModuleToggleInfo(key: "film_recipes", cliFlag: "--no-film-recipes", label: "9 Atomic Film Recipes", description: "One-tap Fuji/Leica/Kodak recipes combining Film Roll + WB Shift + Stills FX + XPAN.", openGateOnly: false),
         ModuleToggleInfo(key: "film_rolls", cliFlag: "--no-film-rolls", label: "Photochemical Film Rolls (>3× Faster Bulk)", description: "12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh & Photo==Movie parity.", openGateOnly: false),
         ModuleToggleInfo(key: "xpan", cliFlag: "--no-xpan", label: "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", description: "True panoramic stills crop + 60 fps Cinema Telemetry HUD compositor.", openGateOnly: false),
@@ -205,6 +205,7 @@ struct ModuleToggleInfo: Identifiable, Codable, Hashable {
         ModuleToggleInfo(key: "session_snap", cliFlag: "--no-session-snap", label: "SD-Card Session Snapshot (Quick Save / Restore)", description: "1-tap SD-card snapshot/restore of Cinema Lab settings to /PRIVATE/CINEMALAB/SESSION_STATE.BIN (G01 #14, 0 NAND, 0 NVRAM).", openGateOnly: false),
         ModuleToggleInfo(key: "hw_ctrl", cliFlag: "--no-hw-ctrl", label: "Hardware Cinema Control (Tally LED, Hybrid Shutter, 120 Hz EVF)", description: "Front physical REC tally LED, bokeh-safe hybrid shutter, thermal LCD auto-dim & 120 Hz EVF lock (G01 #15, 0 B cave, 0 NAND).", openGateOnly: false),
         ModuleToggleInfo(key: "vertical_ntsc", cliFlag: "--no-vertical-ntsc", label: "Native Vertical Display (0 NVRAM) & NTSC/PAL Popup Skip", description: "Native Setup Tab 7 Vertical Display in volatile RAM + suppresses Running on NTSC/PAL wake popup (0 B cave, 0 NVRAM).", openGateOnly: false),
+        ModuleToggleInfo(key: "rec_mag", cliFlag: "--no-rec-mag", label: "Live Focus Magnifier During Movie REC (G01 #17)", description: "Lifts AP HAITA gate strictly during normal Movie REC (hard S&Q refusal, Imager/Encoder locked untouched, 0 NAND/NVRAM).", openGateOnly: false),
         ModuleToggleInfo(key: "play2560", cliFlag: "--no-play2560", label: "All-OG 4K/5.7K/6.9K + 1080p Playback + Underflow Fix", description: "Native 4K 3:2 / 2.40:1 / 1080p 3:2 playback + 90-vsync underflow grace + av-cam aspect compat.", openGateOnly: true),
         ModuleToggleInfo(key: "play57proxy", cliFlag: "--no-play57proxy", label: ">4K Proxy Redirect & Cross-Codec Playback v2", description: "Instant proxy redirect, cross-codec reopen state machine & per-clip 2.40:1 aspect bridge.", openGateOnly: true),
         ModuleToggleInfo(key: "play_cinema", cliFlag: "--no-play-cinema", label: "Cinema Playback Compat Pack (24.000p & Pro-BR)", description: "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam.", openGateOnly: true),
@@ -282,6 +283,9 @@ struct JobCreatePayload: Codable {
     let qrLabs: Bool
     let srtMonitor: Bool
     let anamorphicIbis: Bool
+    let tcJamsync: Bool
+    let freedVp: Bool
+    let midiFiz: Bool
     let afSpot: Bool
     let labFf60p2f: Bool
     let labAllfps: Bool
@@ -321,6 +325,9 @@ struct JobCreatePayload: Codable {
         case qrLabs = "qr_labs"
         case srtMonitor = "srt_monitor"
         case anamorphicIbis = "anamorphic_ibis"
+        case tcJamsync = "tc_jamsync"
+        case freedVp = "freed_vp"
+        case midiFiz = "midi_fiz"
         case afSpot = "af_spot"
         case labFf60p2f = "lab_ff60p_2f"
         case labAllfps = "lab_allfps"
@@ -389,6 +396,9 @@ final class BridgeClient: ObservableObject {
     @Published var useQrLabs: Bool = false
     @Published var useSrtMonitor: Bool = false
     @Published var useAnamorphicIbis: Bool = false
+    @Published var useTcJamsync: Bool = false
+    @Published var useFreedVp: Bool = false
+    @Published var useMidiFiz: Bool = false
     @Published var useAfSpot: Bool = false
     @Published var useLabAllfps: Bool = false
     @Published var useLab6k30pScope: Bool = false
@@ -547,6 +557,9 @@ final class BridgeClient: ObservableObject {
             qrLabs: selectedModeId != "shutter-only" ? useQrLabs : false,
             srtMonitor: selectedModeId != "shutter-only" ? useSrtMonitor : false,
             anamorphicIbis: selectedModeId != "shutter-only" ? useAnamorphicIbis : false,
+            tcJamsync: selectedModeId != "shutter-only" ? useTcJamsync : false,
+            freedVp: selectedModeId != "shutter-only" ? useFreedVp : false,
+            midiFiz: selectedModeId != "shutter-only" ? useMidiFiz : false,
             afSpot: selectedModeId != "shutter-only" ? useAfSpot : false,
             labFf60p2f: allow2f && !hasStandaloneLab ? useLabFf60p2f : false,
             labAllfps: isMenus ? useLabAllfps : false,
@@ -764,6 +777,9 @@ struct CompanionRootView: View {
                     client.useQrLabs = false
                     client.useSrtMonitor = false
                     client.useAnamorphicIbis = false
+                    client.useTcJamsync = false
+                    client.useFreedVp = false
+                    client.useMidiFiz = false
                     client.useAfSpot = false
                     client.useUnlockLang = false
                     client.useForceEnglish = false
@@ -979,6 +995,18 @@ struct CompanionRootView: View {
                     .tint(CinemaTheme.accent)
 
                 Toggle("--anamorphic-ibis (True Anamorphic IBIS Axis Scaling 1.33x–2.0x + Vertiscope)", isOn: $client.useAnamorphicIbis)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--tc-jamsync (Dual-Mode Timecode Jam-Sync: 3.5 mm LTC + LAN UDP :9042 + TOD RTC)", isOn: $client.useTcJamsync)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--freed-vp (Native FreeD D1 60 Hz Virtual Production UDP + SMPTE RIS camdkit JSON)", isOn: $client.useFreedVp)
+                    .font(.caption)
+                    .tint(CinemaTheme.accent)
+
+                Toggle("--midi-fiz (Zero-Motor USB-C MIDI / HID Cinema FIZ: Focus, Iris, ISO, Shutter, A-B & REC)", isOn: $client.useMidiFiz)
                     .font(.caption)
                     .tint(CinemaTheme.accent)
 

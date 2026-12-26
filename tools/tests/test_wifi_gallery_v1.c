@@ -27,7 +27,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+struct natv_bus;
+static struct natv_bus *g_test_natv_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_test_natv_ptr)
 #include "wifi_gallery_block.c"
+#include "qr_labs_core.h"
+static struct natv_bus g_test_natv_bus;
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -472,6 +477,7 @@ static void test_mock_fsys_zero_nand_and_menu(void) {
     strcpy(d.test_sd_root, "/should/never/use/posix/when/fsys/avail");
 
     /* Case 0: Removable device allowlist strictly blocks NAND /dev/nflasha* */
+    CHK(wgal_fsys_is_removable_dev("/nondev/rm2") == 1 && wgal_fsys_is_removable_dev("/nondev/rm1") == 1, "Ver. 2.01 /nondev/rm1..3 allowed");
     CHK(wgal_fsys_is_removable_dev("/dev/mmcaa") == 1 && wgal_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
     CHK(wgal_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
     CHK(wgal_fsys_is_removable_dev("/dev/nflasha15") == 0 && wgal_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash strictly blocked");
@@ -481,12 +487,12 @@ static void test_mock_fsys_zero_nand_and_menu(void) {
     g_mock_gdl_calls = 0; g_mock_bad_dev_seen = 0;
     char drv = 0, proot[96];
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 0 && drv == 0 && proot[0] == '\0', "Fsys drv==0 fails closed (0 POSIX fallback!)");
-    CHK(g_mock_gdl_calls == 14 && g_mock_bad_dev_seen == 0, "Fsys queried ONLY 14 removable MMC/MS paths (0 NAND)");
+    CHK(g_mock_gdl_calls == 17 && g_mock_bad_dev_seen == 0, "Fsys queried ONLY 17 removable SD/MMC/MS paths (0 NAND)");
 
-    /* Case A2: Real-silicon MBR SDHC/SDXC (/dev/mmca==0, /dev/mmcaa=='A') resolves immediately! */
+    /* Case A2: Real-silicon MBR SDHC/SDXC (/dev/mmca==0, /dev/mmcaa=='A') resolves cleanly! */
     g_mock_mmcaa_drv = 'A'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u);
     g_mock_gdl_calls = 0;
-    CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'A' && g_mock_gdl_calls == 1, "MBR /dev/mmcaa resolved 'A' on 1st probe");
+    CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'A' && g_mock_gdl_calls == 4, "MBR /dev/mmcaa resolved 'A' cleanly");
     /* Also works cleanly when Fsys_GetMountDrives (fsys_fn[0]) is NULL (optional) */
     d.fsys_fn[0] = (void *)0;
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'A', "optional Fsys_GetMountDrives NULL works for /dev/mmcaa");
@@ -829,12 +835,97 @@ static void test_live_loopback_http(void) {
     snprintf(req, sizeof(req), "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nCookie: wgal_sid=%s\r\n\r\n", port, cookie_val);
     CHK(http_exchange(port, req, strlen(req), resp, 32768u, &rlen) == 0 && strstr(resp, "HTTP/1.1 401") != NULL, "old cookie rejected after PIN rotation");
 
-    /* L13: Instant clean shutdown on wgal_putback() -> mmap_live == 0, open_sd_fds == 0, PIN wiped */
+    /* L12b: Wave 41 NATV CARD_QR verification + [CENTER] PIN/QR rotation + [MENU] corner pill! */
+    {
+        CHK(g_test_natv_bus.card.seq != 0u && g_test_natv_bus.card.src_id == NATV_SRC_WIFI_GALLERY &&
+            g_test_natv_bus.card.kind == NATV_KIND_CARD_QR && g_test_natv_bus.card.accent == NATV_ACCENT_TEAL,
+            "NATV publishes CARD_QR with TEAL accent on enable");
+        CHK((g_test_natv_bus.card.flags & (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN)) ==
+            (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN),
+            "NATV card flags include DISMISS_MENU|CAPTURE_CENTER|AUTO_HIDE_REC|HOLD_IN_CLEAN");
+        CHK(strstr(g_test_natv_bus.card.line1, "http://127.0.0.1:") != NULL &&
+            strstr(g_test_natv_bus.card.line2, d.auth.pin) != NULL &&
+            strstr(g_test_natv_bus.card.hints, "[CTR] NEW PIN") != NULL &&
+            strstr(g_test_natv_bus.card.hints, "[MENU] BG") != NULL,
+            "NATV card displays exact URL, live 6-digit PIN, and hints");
+        /* Decode packed qr_bits with independent ISO/IEC 18004 RS decoder! */
+        u32 qdim = g_test_natv_bus.card.qr_dim;
+        CHK(qdim == 21u || qdim == 25u || qdim == 29u, "NATV QR dim is valid V1..V3");
+        struct qrlb_matrix qm;
+        memset(&qm, 0, sizeof(qm));
+        if (qdim >= 21u && qdim <= QRLB_MAX_DIM) {
+            qm.dim = (qr_u8)qdim;
+            for (u32 y = 0u; y < qdim; ++y)
+                for (u32 x = 0u; x < qdim; ++x)
+                    qm.mod[y * qdim + x] = (qr_u8)natv_qr_get_bit(g_test_natv_bus.card.qr_bits, qdim, x, y);
+        }
+        struct qrlb_decode_result qdec;
+        char exp_url[64];
+        snprintf(exp_url, sizeof(exp_url), "http://127.0.0.1:%u/?pin=%s", port, d.auth.pin);
+        CHK(qrlb_decode_matrix(&qm, &qdec) == 1 && strcmp(qdec.payload, exp_url) == 0,
+            "NATV QR matrix decodes via ISO/IEC 18004 RS decoder to exact URL+PIN");
+
+        /* [CENTER] rotates PIN + republishes card + updated QR */
+        char old_pin[8];
+        memcpy(old_pin, d.auth.pin, 8u);
+        u32 prev_pub = d.natv_publishes;
+        u32 prev_crot = d.auth.pin_rotations;
+        CHK(natv_push_action(&g_test_natv_bus, NATV_SRC_WIFI_GALLERY, NATV_KEY_CENTER) != 0u,
+            "push NATV_KEY_CENTER action");
+        for (int w = 0; w < 60 && d.auth.pin_rotations == prev_crot; ++w) wg_sleep_ms(15u);
+        CHK(d.auth.pin_rotations > prev_crot && d.natv_publishes > prev_pub &&
+            strstr(g_test_natv_bus.card.line2, d.auth.pin) != NULL,
+            "[CENTER] rotated PIN and republished NATV card");
+        qdim = g_test_natv_bus.card.qr_dim;
+        memset(&qm, 0, sizeof(qm));
+        if (qdim >= 21u && qdim <= QRLB_MAX_DIM) {
+            qm.dim = (qr_u8)qdim;
+            for (u32 y = 0u; y < qdim; ++y)
+                for (u32 x = 0u; x < qdim; ++x)
+                    qm.mod[y * qdim + x] = (qr_u8)natv_qr_get_bit(g_test_natv_bus.card.qr_bits, qdim, x, y);
+        }
+        snprintf(exp_url, sizeof(exp_url), "http://127.0.0.1:%u/?pin=%s", port, d.auth.pin);
+        CHK(qrlb_decode_matrix(&qm, &qdec) == 1 && strcmp(qdec.payload, exp_url) == 0,
+            "[CENTER] updated QR matrix decodes to new PIN URL");
+        (void)old_pin;
+
+        /* [MENU] hides card and publishes background corner pill while server keeps serving! */
+        CHK(natv_push_action(&g_test_natv_bus, NATV_SRC_WIFI_GALLERY, NATV_KEY_MENU) != 0u,
+            "push NATV_KEY_MENU action");
+        for (int w = 0; w < 60 && d.natv_minimized == 0u; ++w) wg_sleep_ms(15u);
+        CHK(d.natv_minimized == 1u && g_test_natv_bus.card.seq == 0u,
+            "[MENU] hid NATV card cleanly");
+        int found_pill = 0;
+        char exp_pill[24];
+        snprintf(exp_pill, sizeof(exp_pill), "WIFI :%u", port);
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u &&
+                g_test_natv_bus.pills[pi].src_id == NATV_SRC_WIFI_GALLERY &&
+                (g_test_natv_bus.pills[pi].flags & NATV_PF_SHOW_REC) != 0u &&
+                strcmp(g_test_natv_bus.pills[pi].text, exp_pill) == 0) {
+                found_pill = 1;
+            }
+        }
+        CHK(found_pill == 1, "[MENU] published background WIFI corner pill with NATV_PF_SHOW_REC");
+        /* Confirm server still serves GET / while minimized to corner pill! */
+        snprintf(req, sizeof(req), "GET / HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n\r\n", port);
+        CHK(http_exchange(port, req, strlen(req), resp, 32768u, &rlen) == 0 &&
+            strstr(resp, "HTTP/1.1 200 OK") != NULL, "HTTP server keeps serving while minimized to pill");
+    }
+
+    /* L13: Instant clean shutdown on wgal_putback() -> mmap_live == 0, open_sd_fds == 0, PIN wiped, NATV cleared! */
     wgal_putback();
     pthread_join(th, NULL);
     CHK(d.worker_state == WG_WORKER_STOPPED && d.server_ready == 0u, "worker stopped cleanly on putback");
     CHK(d.mmap_live == 0u && d.open_sd_fds == 0u && d.peak_sd_fds <= WGAL_MAX_SD_FDS, "mmap_live==0 & open_sd_fds==0 & peak<=3");
     CHK(d.auth.pin_valid == 0u && d.auth.pin[0] == '\0' && d.staged_lut_magic == 0u, "PIN & RAM LUT wiped on shutdown");
+    {
+        int any_pill = 0;
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u && g_test_natv_bus.pills[pi].src_id == NATV_SRC_WIFI_GALLERY) any_pill = 1;
+        }
+        CHK(g_test_natv_bus.card.seq == 0u && any_pill == 0, "L38 wgal_putback clears both NATV card and corner pill");
+    }
 
     free(resp);
     /* Cleanup temp directory */
@@ -851,8 +942,46 @@ static void test_live_loopback_http(void) {
 
 int main(void) {
     (void)H;
+    memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    g_test_natv_ptr = &g_test_natv_bus;
     test_pure_core_security();
     test_mock_fsys_zero_nand_and_menu();
+    /* Portable (all-OS incl. Windows/macOS) NATV QR + Off clear verification */
+    {
+        struct wgal_data nd;
+        memset(&nd, 0, sizeof(nd));
+        memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+        g_host_wgal_d = &nd;
+        nd.actual_port = 8088u;
+        memcpy(nd.ip_str, "192.168.122.1", 14u);
+        memcpy(nd.iface_str, "wlan0", 6u);
+        memcpy(nd.auth.pin, "482910", 7u);
+        nd.auth.pin_valid = 1u;
+        wg_natv_publish_qr_card(&nd);
+        CHK(g_test_natv_bus.card.seq != 0u && g_test_natv_bus.card.kind == NATV_KIND_CARD_QR &&
+            g_test_natv_bus.card.qr_dim == 29u, "portable NATV QR publish produces V3 29x29 matrix");
+        struct qrlb_matrix qm;
+        memset(&qm, 0, sizeof(qm));
+        u32 pdim = g_test_natv_bus.card.qr_dim;
+        if (pdim >= 21u && pdim <= QRLB_MAX_DIM) {
+            qm.dim = (qr_u8)pdim;
+            for (u32 y = 0u; y < pdim; ++y)
+                for (u32 x = 0u; x < pdim; ++x)
+                    qm.mod[y * pdim + x] = (qr_u8)natv_qr_get_bit(g_test_natv_bus.card.qr_bits, pdim, x, y);
+        }
+        struct qrlb_decode_result qdec;
+        CHK(qrlb_decode_matrix(&qm, &qdec) == 1 &&
+            strcmp(qdec.payload, "http://192.168.122.1:8088/?pin=482910") == 0,
+            "portable NATV QR decodes cleanly via ISO/IEC 18004 RS decoder");
+        wg_natv_publish_bg_pill(&nd);
+        CHK(wgal_commit(WGAL_ALIASES[WGAL_MODE_OFF]) == 1u, "Row 0 Off commits cleanly");
+        int any_p = 0;
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u && g_test_natv_bus.pills[pi].src_id == NATV_SRC_WIFI_GALLERY) any_p = 1;
+        }
+        CHK(g_test_natv_bus.card.seq == 0u && any_p == 0, "Row 0 Off clears both NATV card and corner pill");
+        memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    }
 #ifdef __linux__
     test_live_loopback_http();
 #endif

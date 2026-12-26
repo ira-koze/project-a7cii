@@ -483,6 +483,13 @@ static inline um_i16 umic_soft_limit_s16(um_i32 x) {
     return neg ? (um_i16)(-(um_i32)mag) : (um_i16)mag;
 }
 
+#define UMIC_METER_HEADROOM_6DB 90u /* Exact -6 dBFS mark on -60..0 dBFS meter bar */
+
+static inline um_u32 umic_dbfs_to_meter(um_u32 dbfs_abs) {
+    if (dbfs_abs >= 60u) return 0u;
+    return ((60u - dbfs_abs) * 100u) / 60u;
+}
+
 static inline um_u32 umic_peak_to_dbfs_abs(um_u32 peak_q15) {
     if (peak_q15 == 0u) return 96u;
     if (peak_q15 >= 32767u) return 0u;

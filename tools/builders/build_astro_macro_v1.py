@@ -467,7 +467,7 @@ def build_sites(labels):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("astro_macro_core.h", "astro_macro_block.c", "astro_macro_loader.c",
-               "ux_toast_bus.h", "test_astro_macro_v1.c"):
+               "ux_toast_bus.h", "natv_card_bus.h", "test_astro_macro_v1.c"):
         txt = _paths.find_file(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
@@ -818,7 +818,7 @@ def main():
     pins = {}
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
+        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"', "-I", str(_paths.find_file("natv_card_bus.h").parent),
                      str(_paths.find_file("astro_macro_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()

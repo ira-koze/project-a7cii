@@ -53,6 +53,15 @@ APPFW_UVC_MODE_FN              = 0x288badc
 APPFW_UVC_MODE_OFF             = 0x7eddbb8
 APPFW_REC_STAT_FN              = 0x0285c1e0
 APPFW_SHOOT_MODE_FN            = 0x0287a4d0
+APPFW_MOV_FMT_FN               = 0x0286608c
+APPFW_MOV_FMT_BAK_FN           = 0x028660a0
+APPFW_FPS_FMT5_FN              = 0x028660dc
+APPFW_APSC_FN                  = 0x0285f180
+APPFW_APSC_OFF                 = 0x07e5d550
+APPFW_APSC_BAK_OFF             = 0x07e5d558
+APPFW_PROXY_FN                 = 0x02860dc8
+APPFW_PROXY_OFF                = 0x07e65c38
+APPFW_PROXY_BAK_OFF            = 0x07e65c40
 APPFW_MODEL_LOCK_OWNER         = 0x088385f0
 APPFW_MODEL_GET_TID_FN         = 0x02e063c0
 APPFW_RELEASE_MODEL_MUTEX_FN   = 0x02e06a24
@@ -268,7 +277,7 @@ def build_av_table():
     for i, b in enumerate(a0_valid_b):
         if avcam[0x39181c + i] != b:
             av0[0x39181c + i] = b
-    # Mode 1 (4K 3:2 2CORE+L6.0 + HEVC secondary compat + 1080p 3:2 + Unified 4K Pro Bitrate — bit-exact og_multi_file_w15!)
+    # Mode 1 (4K 3:2 2CORE+L6.0 + HEVC secondary compat + 1080p 3:2 + Unified 4K Pro Bitrate)
     av1 = sites_to_bmap(sites_m1)
     # Assert Wave 32 4K 3:2 2CORE + L6.0 + HEVC secondary compat parity directly from freshly built og_multi_file_w15!
     assert av1[0x391bec + 0x38] == 2 and av1[0x391bec + 0x3c] == 6 and av1[0x391bec + 0x78] == 2
@@ -278,6 +287,46 @@ def build_av_table():
     assert av1[0x3b0d1c + 0xa7] == 0x3c
     for pidx in (657, 659, 667, 669):
         assert av1[0x39188c + pidx * 0x90 + 0x50] == 6
+
+    # Wave 42 CRITICAL IMOLA2 VCD MultiBuf FIX (User Reports #39 & #50: 4K 3:2 XAVC HS 4K Movie-REC freeze!):
+    # Proven from vcd_firmware_imola2.bin (0x800663f4 + 0x800671d8) + DmmCfg.bin (0x0477 = 0x00d90000 = 13.56 MiB):
+    # At 3840x2560 (n_tiles=60*40=2,400), HEVC (s3=2400<<9=1,228,800 B) with PredMode=3 (n_mb=n_mv=11, fp=2) requires:
+    #   10-bit MultiBuf = 0x00e98000 (14.58 MiB) > 0x00d90000 (13.56 MiB) -> OVERFLOW (+1.02 MiB) -> dyn_pool_mng err 0x3000!
+    #    8-bit MultiBuf = 0x01038000 (16.22 MiB) > 0x00d90000 (13.56 MiB) -> OVERFLOW (+2.66 MiB) -> dyn_pool_mng err 0x3000!
+    # Switching all 12 24p/25p 4K HEVC profiles in Mode 1 (4K 3:2) to PredMode=1 / EncConfig.M=1 (matching live-silicon-proven
+    # Mode 2 5.7K 3:2: base+0x85=1, poff+0x97=1, poff+0xc8=0, poff+0xcc=0; n_mb=n_mv=7) drops MultiBuf to:
+    #   10-bit = 0x00950000 (9.31 MiB <= 13.56 MiB, +4.25 MiB headroom!)
+    #    8-bit = 0x00a58000 (10.34 MiB <= 13.56 MiB, +3.22 MiB headroom!)
+    # while keeping A0_VALID = {0x486, 0x474, 0x477, 0x47a} so XAVC HS, XAVC S, AND XAVC S-I ALL fit simultaneously!
+    m1_hevc_legacy_offs = []
+    prof_by_key_og = {}
+    for _poff in range(0x3a901c, 0x3d501c, 0x100):
+        if _poff + 0x100 > len(avcam):
+            break
+        _k = struct.unpack_from("<I", avcam, _poff + 0x20)[0]
+        _w, _ = struct.unpack_from("<HH", avcam, _poff + 0x04)
+        if _k and _w in (1280, 1920, 3840, 4096):
+            prof_by_key_og[_k] = _poff
+    _m1_hevc_pairs = []
+    for _idx in range(700):
+        _base = 0x39188c + _idx * 0x90
+        if _base + 0x90 > len(avcam):
+            break
+        _f0 = avcam[_base]
+        _w, _h = struct.unpack_from("<HH", avcam, _base + 0x7e)
+        _key = struct.unpack_from("<I", avcam, _base + 0x28)[0]
+        if _f0 == 0x0e and _w == 3840 and _h == 2160 and _key in prof_by_key_og:
+            _poff = prof_by_key_og[_key]
+            if av1.get(_poff + 0x06) == 0x00 and av1.get(_poff + 0x07) == 0x0a:
+                assert avcam[_base + 0x85] == 3, f"Unexpected 24/25p HEVC PredMode {avcam[_base+0x85]} @ 0x{_base:x}"
+                assert avcam[_poff + 0x97] == 3, f"Unexpected 24/25p HEVC M {avcam[_poff+0x97]} @ 0x{_poff:x}"
+                assert avcam[_poff + 0xc8] == 0 and avcam[_poff + 0xcc] == 0
+                av1[_base + 0x85] = 1
+                av1[_poff + 0x97] = 1
+                m1_hevc_legacy_offs.extend([_base + 0x85, _poff + 0x97])
+                _m1_hevc_pairs.append((_base, _poff))
+    assert len(_m1_hevc_pairs) == 12, f"Expected 12 24p/25p 4K HEVC profiles in Mode 1, got {len(_m1_hevc_pairs)}"
+    m1_hevc_legacy_offs.sort()
 
     # Build Mode 5 (4K 2.4:1 = 3840x1600 Spherical CinemaScope + stock 1080p + 4K Pro Bitrate + native Imola2 playback!)
     d_hs = json.loads((DESIGNS / "ogfile2560_hs_s_c2_v2.json").read_text(encoding="utf8"))
@@ -410,8 +459,27 @@ def build_av_table():
         else:
             runs.append([o, 1])
 
+    # Build-time Imola2 VCD MultiBuf assertion across ALL 6 modes (guarantees ZERO dyn_pool_mng err 0x3000!)
+    _DMM_CAP = {0x46f: 0x004c0000, 0x474: 0x03070000, 0x477: 0x00d90000, 0x486: 0x06020000, 0x47a: 0x08449c00}
+    for _mi, _md in enumerate((av0, av1, av2, av3, av4, av5)):
+        _a0 = [struct.unpack_from("<I", bytes(_md.get(0x39181c + 4*j + k, avcam[0x39181c + 4*j + k]) for k in range(4)))[0] for j in range(4)]
+        _mb_cap = _DMM_CAP[_a0[2]]
+        for _base, _poff in _m1_hevc_pairs:
+            _w = struct.unpack_from("<H", bytes(_md.get(_poff + 4 + k, avcam[_poff + 4 + k]) for k in range(2)))[0]
+            _h = struct.unpack_from("<H", bytes(_md.get(_poff + 6 + k, avcam[_poff + 6 + k]) for k in range(2)))[0]
+            _pm = _md.get(_base + 0x85, avcam[_base + 0x85])
+            _m  = _md.get(_poff + 0x97, avcam[_poff + 0x97])
+            if _w * _h >= 8847361:
+                assert _pm == _m == 1, f"Mode {_mi} HEVC 0x{_poff:x} ({_w}x{_h}): PredMode={_pm} M={_m} must be 1!"
+                _mb_w, _mb_h = (_w + 15) >> 4, (_h + 15) >> 4
+                _nt = ((_mb_w + 3) >> 2) * ((_mb_h + 3) >> 2)
+                _mb8 = (((_nt << 9) * 7 + (_nt << 7) * 7 + (_mb_h << 8) * 2) + 0x7fff) & ~0x7fff
+                assert _mb8 <= _mb_cap, f"Mode {_mi} HEVC 0x{_poff:x}: MultiBuf 0x{_mb8:x} > cap 0x{_mb_cap:x}!"
+
     AV_WIN_BASE = 0x38f000
     AV_WIN_LEN  = 0x042000
+    m1_hevc_legacy_rels = [o - AV_WIN_BASE for o in m1_hevc_legacy_offs]
+    assert len(m1_hevc_legacy_rels) == 24 and all(0 <= r < AV_WIN_LEN for r in m1_hevc_legacy_rels)
     out = bytearray()
     prev = AV_WIN_BASE
     for o, l in runs:
@@ -440,7 +508,7 @@ def build_av_table():
     for go, gb in guards:
         assert AV_WIN_BASE <= go and go + len(gb) <= AV_WIN_BASE + AV_WIN_LEN
         assert not (off_set & set(range(go, go + len(gb)))), f"av guard 0x{go:x} overlaps delta table!"
-    return bytes(out), guards, len(runs)
+    return bytes(out), guards, len(runs), m1_hevc_legacy_rels
 
 def build_cp_tables(is_pal: bool):
     names = (["ogsq880_c2_v1", "og57n880_c2_v1", "ogan7008_880_c2_v1"] if is_pal else
@@ -539,7 +607,7 @@ def build_lcd_tables():
         descs.append((nm, line, base, len(g_offs), nw, g_idx))
     return gpool, descs
 
-av_tbl, av_guards, av_nruns = build_av_table()
+av_tbl, av_guards, av_nruns, av_m1_legacy_rels = build_av_table()
 lcd_gpool, lcd_descs = build_lcd_tables()
 
 def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_stock, drv_og, hook_stock, hook_patch):
@@ -551,9 +619,14 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
     g_uvc_mode = struct.unpack("<5I", appfw.at(APPFW_UVC_MODE_FN, 20))
     assert g_uvc_mode == (0xb002ae20, 0x91136000, 0x91423400, 0x911bc000, 0xd65f03c0), [hex(w) for w in g_uvc_mode]
 
-    # Wave 33: Ver. 2.01 Movie-mode seamless live-switch prologue guards (exact verified appFw.so words!)
+    # Wave 33 + Wave 42: Ver. 2.01 Movie-mode live-switch + Movie File Format / FPS / APS-C S35 / Proxy guards!
     g_recstat       = struct.unpack("<2I", appfw.at(APPFW_REC_STAT_FN, 8))
     g_shootmode     = struct.unpack("<2I", appfw.at(APPFW_SHOOT_MODE_FN, 8))
+    g_mov_fmt       = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
+    g_mov_fmt_bak   = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_BAK_FN, 20))
+    g_fps_fmt5      = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
+    g_apsc          = struct.unpack("<5I", appfw.at(APPFW_APSC_FN, 20))
+    g_proxy         = struct.unpack("<5I", appfw.at(APPFW_PROXY_FN, 20))
     g_get_tid       = struct.unpack("<2I", appfw.at(APPFW_MODEL_GET_TID_FN, 8))
     g_rel_mmutex    = struct.unpack("<2I", appfw.at(APPFW_RELEASE_MODEL_MUTEX_FN, 8))
     g_res_mmutex    = struct.unpack("<2I", appfw.at(APPFW_RESTRAINT_MODEL_MUTEX_FN, 8))
@@ -564,6 +637,11 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
     g_mpr_enter_rec = struct.unpack("<2I", appfw.at(APPFW_MPR_ENTER_REC_FN, 8))
     assert g_recstat       == (0x9002afa0, 0xd288ec01), [hex(w) for w in g_recstat]
     assert g_shootmode     == (0xd002aea0, 0x91136000), [hex(w) for w in g_shootmode]
+    assert g_mov_fmt       == (0xd002af40, 0x91136000, 0x91407000, 0x911c0000, 0xd65f03c0), [hex(w) for w in g_mov_fmt]
+    assert g_mov_fmt_bak   == (0xd002af40, 0x91136000, 0x91407000, 0x911c2000, 0xd65f03c0), [hex(w) for w in g_mov_fmt_bak]
+    assert g_fps_fmt5      == (0xd002af40, 0x91136000, 0x91407000, 0x911d4000, 0xd65f03c0), [hex(w) for w in g_fps_fmt5]
+    assert g_apsc          == (0xb002af80, 0xd29a0f01, 0x91136000, 0x8b010000, 0xd65f03c0), [hex(w) for w in g_apsc]
+    assert g_proxy         == (0x9002af80, 0x91136000, 0x91405400, 0x911d8000, 0xd65f03c0), [hex(w) for w in g_proxy]
     assert g_get_tid       == (0xd0016ce0, 0xf9417800), [hex(w) for w in g_get_tid]
     assert g_rel_mmutex    == (0xa9ba7bfd, 0xd002d181), [hex(w) for w in g_rel_mmutex]
     assert g_res_mmutex    == (0xa9b87bfd, 0xb002d181), [hex(w) for w in g_res_mmutex]
@@ -613,6 +691,7 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
         f"/* Auto-generated by build_og_menu_v1.py ({'PAL 0x880' if is_pal else 'NTSC 0x8c0'}). Do not edit. */",
         f"#define OG_MAGIC          0x{magic:08x}u",
         f"#define OG_MODE_ID        0x{mode_id:x}u",
+        f"#define OG_IS_PAL         {1 if is_pal else 0}u",
         "#define APPFW_DLSYM        0x165e810UL",
         "#define APPFW_SYSTEM_MODE  0x285f040UL",
         "#define APPFW_VDF_LAYOUT   0x34c5f18UL",
@@ -620,6 +699,15 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
         f"#define APPFW_UVC_MODE_OFF             0x{APPFW_UVC_MODE_OFF:x}UL",
         f"#define APPFW_REC_STAT_FN              0x{APPFW_REC_STAT_FN:x}UL",
         f"#define APPFW_SHOOT_MODE_FN            0x{APPFW_SHOOT_MODE_FN:x}UL",
+        f"#define APPFW_MOV_FMT_FN               0x{APPFW_MOV_FMT_FN:x}UL",
+        f"#define APPFW_MOV_FMT_BAK_FN           0x{APPFW_MOV_FMT_BAK_FN:x}UL",
+        f"#define APPFW_FPS_FMT5_FN              0x{APPFW_FPS_FMT5_FN:x}UL",
+        f"#define APPFW_APSC_FN                  0x{APPFW_APSC_FN:x}UL",
+        f"#define APPFW_APSC_OFF                 0x{APPFW_APSC_OFF:x}UL",
+        f"#define APPFW_APSC_BAK_OFF             0x{APPFW_APSC_BAK_OFF:x}UL",
+        f"#define APPFW_PROXY_FN                 0x{APPFW_PROXY_FN:x}UL",
+        f"#define APPFW_PROXY_OFF                0x{APPFW_PROXY_OFF:x}UL",
+        f"#define APPFW_PROXY_BAK_OFF            0x{APPFW_PROXY_BAK_OFF:x}UL",
         f"#define APPFW_MODEL_LOCK_OWNER         0x{APPFW_MODEL_LOCK_OWNER:x}UL",
         f"#define APPFW_MODEL_GET_TID_FN         0x{APPFW_MODEL_GET_TID_FN:x}UL",
         f"#define APPFW_RELEASE_MODEL_MUTEX_FN   0x{APPFW_RELEASE_MODEL_MUTEX_FN:x}UL",
@@ -653,6 +741,13 @@ def write_pool_header(path: Path, is_pal: bool, sp0, sp1, small, drv_offs, drv_s
         f"static const u32 G_UVC_MODE[5] = {{ {fmt_u32(g_uvc_mode)} }};",
         f"static const u32 G_RECSTAT[2] = {{ {fmt_u32(g_recstat)} }};",
         f"static const u32 G_SHOOTMODE[2] = {{ {fmt_u32(g_shootmode)} }};",
+        f"static const u32 G_MOV_FMT[5] = {{ {fmt_u32(g_mov_fmt)} }};",
+        f"static const u32 G_MOV_FMT_BAK[5] = {{ {fmt_u32(g_mov_fmt_bak)} }};",
+        f"static const u32 G_FPS_FMT5[5] = {{ {fmt_u32(g_fps_fmt5)} }};",
+        f"static const u32 G_APSC[5] = {{ {fmt_u32(g_apsc)} }};",
+        f"static const u32 G_PROXY[5] = {{ {fmt_u32(g_proxy)} }};",
+        f"#define OG_M1_LEGACY_HEVC_CNT {len(av_m1_legacy_rels)}u",
+        f"static const u32 OG_M1_LEGACY_HEVC_RELS[{len(av_m1_legacy_rels)}] = {{ {', '.join(f'0x{r:x}u' for r in av_m1_legacy_rels)} }};",
         f"static const u32 G_GET_TID[2] = {{ {fmt_u32(g_get_tid)} }};",
         f"static const u32 G_REL_MMUTEX[2] = {{ {fmt_u32(g_rel_mmutex)} }};",
         f"static const u32 G_RES_MMUTEX[2] = {{ {fmt_u32(g_res_mmutex)} }};",
@@ -982,6 +1077,7 @@ def compile_pic_block(pool_h: Path, magic: int, block_rows):
         (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "natv_card_bus.h").write_bytes((_paths.find_file("natv_card_bus.h")).read_bytes())
         (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(og_get)\nSECTIONS {\n  . = 0;\n"
@@ -1120,6 +1216,7 @@ def build_variant(design: str, is_pal: bool):
         td = Path(td)
         (td / "og_menu_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "natv_card_bus.h").write_bytes((_paths.find_file("natv_card_bus.h")).read_bytes())
         (td / "scope_dmm_yield.h").write_bytes((_paths.find_file("scope_dmm_yield.h")).read_bytes())
         (td / "og_menu_block.c").write_bytes((_paths.find_file("og_menu_block.c")).read_bytes())
         (td / "test_og_menu_v1.c").write_bytes((_paths.find_file("test_og_menu_v1.c")).read_bytes())
@@ -1285,17 +1382,53 @@ def build_variant(design: str, is_pal: bool):
     # 4. Cross-compile Levels 36 (check + 18-word telemetry!), 37 (apply), 38 (put back) STAGED ONLY!
     shas = {}
     pb_h_arg = f'-DPB_H="{staged_h.resolve().as_posix()}"'
-    for lv in (36, 37, 38):
-        out_so = OUT_C2 / f"libJit_c2_level{lv}_{design}.so"
-        extra = ["-DPB_DATA_WORDS=18"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra +
-                     ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
-        data = out_so.read_bytes()
-        audit_zero_nvram_bytes(data, out_so.name)
-        sha = hashlib.sha256(data).hexdigest()
-        assert len(data) <= 65520, f"{out_so.name} exceeded 65520 B: {len(data)} B!"
-        print(f"BUILT STAGED {out_so.name}: {len(data)} B (headroom={65520 - len(data)} B, block={len(block)} B, 0 NVRAM), SHA256={sha}")
-        shas[lv] = (sha, len(data))
+    with tempfile.TemporaryDirectory() as td_l38_s:
+        td_l38 = Path(td_l38_s)
+        rc_txt = (KIT_HELPER / "readcheck.c").read_text(encoding="utf-8")
+        natv_hook = (
+            '#if LEVEL == 38\n'
+            '#include "natv_card_bus.h"\n'
+            'static void l38_clear_natv_og(void) {\n'
+            '    u64 fn_va = 0;\n'
+            '    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;\n'
+            '    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x09900000ULL)) return;\n'
+            '    u64 blk = fn_va & ~0xFFFULL;\n'
+            '    u32 h32[8];\n'
+            '    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;\n'
+            '    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);\n'
+            '    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);\n'
+            '    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;\n'
+            '    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;\n'
+            '    u32 nmag = 0u, nver = 0u;\n'
+            '    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;\n'
+            '    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;\n'
+            '    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);\n'
+            '    (void)natv_clear_pill(nb, 1u);\n'
+            '}\n'
+            '#endif\n'
+            'static void pb_level(void)'
+        )
+        assert "static void pb_level(void)" in rc_txt
+        assert "    pb_run();\n    sys_close((int)pb_pm);" in rc_txt
+        rc_l38_txt = rc_txt.replace("static void pb_level(void)", natv_hook, 1).replace(
+            "    pb_run();\n    sys_close((int)pb_pm);",
+            "    pb_run();\n#if LEVEL == 38\n    l38_clear_natv_og();\n#endif\n    sys_close((int)pb_pm);",
+            1,
+        )
+        rc_l38 = td_l38 / "readcheck_l38.c"
+        rc_l38.write_text(rc_l38_txt, encoding="utf-8", newline="\n")
+        for lv in (36, 37, 38):
+            out_so = OUT_C2 / f"libJit_c2_level{lv}_{design}.so"
+            extra = ["-DPB_DATA_WORDS=18"] if lv == 36 else (["-I", str(_paths.SRC_DIR)] if lv == 38 else [])
+            src_c = str(rc_l38) if lv == 38 else "readcheck.c"
+            run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra +
+                         [src_c, "-o", str(out_so)], cwd=KIT_HELPER)
+            data = out_so.read_bytes()
+            audit_zero_nvram_bytes(data, out_so.name)
+            sha = hashlib.sha256(data).hexdigest()
+            assert len(data) <= 65520, f"{out_so.name} exceeded 65520 B: {len(data)} B!"
+            print(f"BUILT STAGED {out_so.name}: {len(data)} B (headroom={65520 - len(data)} B, block={len(block)} B, 0 NVRAM), SHA256={sha}")
+            shas[lv] = (sha, len(data))
     return shas
 
 if __name__ == "__main__":

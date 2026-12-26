@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v40.0 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v43.0 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -95,9 +95,9 @@
       label: "Cinema Flagship",
       recommended: true,
       badgeText: "Recommended",
-      desc: "Everything unlocked: uncropped 4K 50p/60p, 6-mode Open Gate, 12 Film Rolls, Mist HDF, Scopes, Tally LED & Wake-Heal.",
+      desc: "Everything unlocked: Movie-REC Focus Mag, uncropped 4K 50p/60p, 6-mode Open Gate, 12 Film Rolls, Mist HDF, Scopes, Tally LED & Wake-Heal.",
       pill: "All cinema & stills tools · ~60s",
-      techPill: "52 modules · 68 steps",
+      techPill: "53 modules · 69 steps",
     },
     {
       id: "film_stills",
@@ -167,6 +167,9 @@
       qr_labs: false,
       srt_monitor: false,
       anamorphic_ibis: false,
+      tc_jamsync: false,
+      freed_vp: false,
+      midi_fiz: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -418,6 +421,9 @@
       qr_labs: Boolean(state.config.qr_labs),
       srt_monitor: Boolean(state.config.srt_monitor),
       anamorphic_ibis: Boolean(state.config.anamorphic_ibis),
+      tc_jamsync: Boolean(state.config.tc_jamsync),
+      freed_vp: Boolean(state.config.freed_vp),
+      midi_fiz: Boolean(state.config.midi_fiz),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -639,6 +645,9 @@
         qr_labs: false,
         srt_monitor: false,
         anamorphic_ibis: false,
+        tc_jamsync: false,
+        freed_vp: false,
+        midi_fiz: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -679,6 +688,9 @@
         qr_labs: false,
         srt_monitor: false,
         anamorphic_ibis: false,
+        tc_jamsync: false,
+        freed_vp: false,
+        midi_fiz: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -727,6 +739,9 @@
         qr_labs: Boolean(c.qr_labs),
         srt_monitor: Boolean(c.srt_monitor),
         anamorphic_ibis: Boolean(c.anamorphic_ibis),
+        tc_jamsync: Boolean(c.tc_jamsync),
+        freed_vp: Boolean(c.freed_vp),
+        midi_fiz: Boolean(c.midi_fiz),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -873,6 +888,9 @@
       state.config.qr_labs = false;
       state.config.srt_monitor = false;
       state.config.anamorphic_ibis = false;
+      state.config.tc_jamsync = false;
+      state.config.freed_vp = false;
+      state.config.midi_fiz = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -978,6 +996,9 @@
       qr_labs: false,
       srt_monitor: false,
       anamorphic_ibis: false,
+      tc_jamsync: false,
+      freed_vp: false,
+      midi_fiz: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1304,6 +1325,15 @@
 
     $("opt-anamorphic-ibis").disabled = state.config.mode === "shutter-only";
     $("opt-anamorphic-ibis").checked = Boolean(state.config.anamorphic_ibis);
+
+    $("opt-tc-jamsync").disabled = state.config.mode === "shutter-only";
+    $("opt-tc-jamsync").checked = Boolean(state.config.tc_jamsync);
+
+    $("opt-freed-vp").disabled = state.config.mode === "shutter-only";
+    $("opt-freed-vp").checked = Boolean(state.config.freed_vp);
+
+    $("opt-midi-fiz").disabled = state.config.mode === "shutter-only";
+    $("opt-midi-fiz").checked = Boolean(state.config.midi_fiz);
 
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
@@ -1733,6 +1763,27 @@
         text: "Select squeeze ratio in Standby (REC-guarded CP axis scale)",
       });
     }
+    if (!isShutterOnly && cfg.tc_jamsync) {
+      hints.push({
+        badge: "TC Jam-Sync",
+        tone: "info",
+        text: "2 s 3.5 mm LTC jam-and-unplug (native tmcd) or LAN UDP :9042 via tools/tc_beacon_sender.py",
+      });
+    }
+    if (!isShutterOnly && cfg.freed_vp) {
+      hints.push({
+        badge: "FreeD VP",
+        tone: "info",
+        text: "RFC1918 LAN UDP @ 60 Hz (2-axis 1-deg IMU + lens telemetry) + REC-stop camdkit JSON",
+      });
+    }
+    if (!isShutterOnly && cfg.midi_fiz) {
+      hints.push({
+        badge: "USB-C MIDI FIZ",
+        tone: "info",
+        text: "Run Probe USB-C MIDI first; customize CCs via /PRIVATE/CINEMALAB/MIDI.CFG",
+      });
+    }
     return hints;
   }
 
@@ -1778,6 +1829,7 @@
     try {
       const st = await apiGet("/api/status");
       state.status = st;
+      state.macosUsbNeedsAdmin = Boolean(st.macos_usb_needs_admin);
       const conn = st.connection || {};
       const pill = $("conn-pill");
       pill.dataset.led = conn.led || "amber";
@@ -1807,7 +1859,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 373);
+        const expected = Number(ws.helpers_expected || 385);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -1823,7 +1875,8 @@
           $("ws-status-badge").textContent = `${built} / ${expected} built`;
           $("ws-chk-upstream").textContent = `${ws.upstream_present && ws.runtime_patches_ok ? "✓" : "○"} Upstream USB transport (a7cii-open-gate-test)`;
           $("ws-chk-fw").textContent = `${ws.firmware_unpacked ? "✓" : "○"} Official Sony Ver. 2.01 firmware unpacked locally`;
-          $("ws-chk-helpers").textContent = `${built >= 169 ? "✓" : "○"} Compiled local helper_c2/*.so modules (${built} / ${expected})`;
+          const minFlagship = Number(ws.helpers_min_flagship || 243);
+          $("ws-chk-helpers").textContent = `${built >= minFlagship ? "✓" : "○"} Compiled local helper_c2/*.so modules (${built} / ${expected})`;
           $("ws-cli-snippet").textContent = `${ws.cli_install_deps}\n${ws.cli_bootstrap}`;
           if (ws.expected_bodydata_sha256) {
             const h = String(ws.expected_bodydata_sha256);
@@ -2036,7 +2089,11 @@
           setJobStateUi("neutral", "Cancelled");
         } else {
           setJobStateUi("failed", "Failed");
-          showToast(d.error || "Operation reported an error.");
+          if (d.needs_macos_admin) {
+            showToast("macOS held USB Mass Storage — enable 'Authorize macOS USB driver detach' and retry (server stays unprivileged).");
+          } else {
+            showToast(d.error || "Operation reported an error.");
+          }
         }
         if (d.telemetry_rows && d.telemetry_rows.length) {
           renderTelemetryTable(d.telemetry_rows);
@@ -2062,9 +2119,17 @@
       showToast("An operation is already running.");
       return false;
     }
+    const isLiveUsbKind = kind === "apply" || kind === "telemetry" || kind === "putback" || kind === "screen_grab";
+    const elevateMacosUsb = isLiveUsbKind
+      ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
+      : false;
     const res = await apiPost(
       "/api/jobs",
-      { kind, config: cloneConfigForApi(kind === "apply" ? "go" : "selftest") },
+      {
+        kind,
+        config: cloneConfigForApi(kind === "apply" ? "go" : "selftest"),
+        elevate_macos_usb: elevateMacosUsb,
+      },
       true
     );
     if (!res.ok) {
@@ -2128,8 +2193,11 @@
     showToast(`Loaded ${res.data.title} (${res.data.grid_size}³).`);
   }
 
-  async function pushMlut(liveUsb) {
+  async function pushMlut(liveUsb, options = {}) {
     if (!state.mlut.cubeText) return false;
+    const elevateMacosUsb = liveUsb
+      ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
+      : false;
     const payload = {
       cube_text: state.mlut.cubeText,
       filename: state.mlut.filename || "custom.cube",
@@ -2138,6 +2206,7 @@
       go: $("mlut-go-check").checked,
       disp_lut: $("mlut-disp-check").checked,
       usb_send: liveUsb,
+      elevate_macos_usb: elevateMacosUsb,
     };
     const res = await apiPost("/api/mlut/push", payload, true);
     if (!res.ok) {
@@ -2166,6 +2235,14 @@
 
     const hints = opts.hints || state.lastPlan?.preflight_hints || [];
     renderPreflightHints(hints, $("modal-preflight-list"));
+
+    const macWrap = $("confirm-macos-admin-wrap");
+    const macBox = $("confirm-macos-admin");
+    if (macWrap && macBox) {
+      const showMac = Boolean(state.macosUsbNeedsAdmin && opts.isLiveUsb !== false);
+      macWrap.classList.toggle("hidden", !showMac);
+      macBox.checked = showMac;
+    }
 
     $("modal-confirm-body").classList.remove("hidden");
     $("modal-progress-body").classList.add("hidden");
@@ -2211,17 +2288,22 @@
   }
 
   function openApplyModal() {
-    const cli = state.lastPlan?.command?.powershell || "";
+    const cmdObj = state.lastPlan?.command || {};
+    const cli = state.macosUsbNeedsAdmin
+      ? (cmdObj.posix_sudo || cmdObj.posix || "")
+      : (state.cliShell === "posix" ? (cmdObj.posix || "") : (cmdObj.powershell || ""));
     const steps = state.lastPlan?.total_steps || 0;
     openConfirmModal({
       eyebrow: "USB Pre-Flight",
       title: "Apply to Camera (USB)",
       summary: `Loads ${steps} volatile RAM modules in one USB session. Zero bytes touch NAND or NVRAM.`,
       cliText: cli,
+      isLiveUsb: true,
       goLabel: "I Accept Risk — Apply Over USB",
       onConfirm: async () => {
+        const elevateMacosUsb = Boolean($("confirm-macos-admin")?.checked);
         transitionModalToProgress("Applying to Camera");
-        const ok = await launchJob("apply", { expandDrawer: true });
+        const ok = await launchJob("apply", { expandDrawer: true, elevateMacosUsb });
         if (!ok) closeConfirmModal();
       },
       onSimulate: async () => {
@@ -2517,6 +2599,9 @@
       ["opt-qr-labs", "qr_labs"],
       ["opt-srt-monitor", "srt_monitor"],
       ["opt-anamorphic-ibis", "anamorphic_ibis"],
+      ["opt-tc-jamsync", "tc_jamsync"],
+      ["opt-freed-vp", "freed_vp"],
+      ["opt-midi-fiz", "midi_fiz"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;
@@ -2663,10 +2748,12 @@
             detail: "If Cine EI was enabled, switch Log Shooting to Off or Flexible ISO first.",
           },
         ],
+        isLiveUsb: true,
         goLabel: "I Accept Risk — Run Put-Back",
         onConfirm: async () => {
+          const elevateMacosUsb = Boolean($("confirm-macos-admin")?.checked);
           transitionModalToProgress("Restoring Stock RAM");
-          const ok = await launchJob("putback", { expandDrawer: true });
+          const ok = await launchJob("putback", { expandDrawer: true, elevateMacosUsb });
           if (!ok) closeConfirmModal();
         },
         onSimulate: async () => {
@@ -2752,10 +2839,12 @@
             detail: "Writes 0 bytes to /usr/data/lut — clears cleanly on battery pull.",
           },
         ],
+        isLiveUsb: true,
         goLabel: "I Accept Risk — Push to Camera",
         onConfirm: async () => {
+          const elevateMacosUsb = Boolean($("confirm-macos-admin")?.checked);
           transitionModalToProgress(`Pushing '${nm}' to Slot ${String(state.mlut.slot).padStart(2, "0")}`);
-          const ok = await pushMlut(true);
+          const ok = await pushMlut(true, { elevateMacosUsb });
           if (!ok) closeConfirmModal();
         },
         onSimulate: async () => {
@@ -3596,7 +3685,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "40.0",
+    version: "43.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

@@ -683,6 +683,13 @@ void   btemic_cvsd_decode_60(struct btemic_cvsd_state *st, const be_u8 in60[60],
 void   btemic_upsampler_init(struct btemic_upsampler *up, be_u32 factor_3_or_6);
 be_u32 btemic_upsample_to_48k_stereo(struct btemic_upsampler *up, const be_i16 *in_mono,
                                      be_u32 n_in, be_i16 *out_lr);
+#define BTEMIC_METER_HEADROOM_6DB  90u /* Exact -6 dBFS mark on -60..0 dBFS meter bar */
+
+static inline be_u32 btemic_dbfs_to_meter(be_u32 dbfs_abs) {
+    if (dbfs_abs >= 60u) return 0u;
+    return ((60u - dbfs_abs) * 100u) / 60u;
+}
+
 be_u32 btemic_pcm_peak_dbfs_abs(const be_i16 *lr, be_u32 nframes);
 
 #endif /* WAVE36_BT_EARBUD_MIC_CORE_H */

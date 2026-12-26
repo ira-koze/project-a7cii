@@ -35,6 +35,10 @@
 #include <string.h>
 #include <math.h> /* Test-harness ONLY for generating synthetic Gaussian star PSFs (0 float in core!) */
 
+struct natv_bus;
+static struct natv_bus *g_am_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_am_natv_bus_ptr)
+
 #include "astro_macro_block.c"
 
 static int g_pass = 0;
@@ -50,6 +54,8 @@ static int g_fail = 0;
  * ========================================================================= */
 struct astro_data g_astro_host_data;
 static struct ux_toast_bus g_mock_bus;
+static struct natv_bus g_am_natv_bus;
+static u32 g_scope_mode = 0u;
 
 static u32 g_sysmode      = 2u;
 static u32 g_rec_status   = 0u;
@@ -92,6 +98,9 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 static void reset_mock_env(void) {
     memset(&g_astro_host_data, 0, sizeof(g_astro_host_data));
     memset(&g_mock_bus, 0, sizeof(g_mock_bus));
+    memset(&g_am_natv_bus, 0, sizeof(g_am_natv_bus));
+    g_am_natv_bus_ptr = &g_am_natv_bus;
+    g_scope_mode = 0u;
     memset(g_last_toast, 0, sizeof(g_last_toast));
     g_sysmode         = 2u;
     g_rec_status      = 0u;
@@ -216,6 +225,7 @@ int astro_host_spawn_worker(void) {
     return 1;
 }
 u32 astro_host_label_make(void) { return 1u; }
+u32 astro_host_scope_mode(void) { return g_scope_mode; }
 
 /* =========================================================================
  * Synthetic Gaussian Star Field Generator (Test Harness Only)
@@ -771,6 +781,40 @@ int main(void) {
     test_star_hfr_and_650nm_hud();
     test_menu_callbacks_and_uxmb();
     test_menu_exit_and_reentry_guard();
+
+    /* Wave 41: NATV corner pills ("ASTRO NPF" / "MACRO STACK") + STRICT Astro Night Red 650nm suppression + Off clear! */
+    {
+        reset_mock_env();
+        /* 1. MACRO STACK pill when A & B set */
+        g_lens_pos = 1000u; g_focus_dist = 300u;
+        CHECK(astro_commit(366u) == 1u, "W41 Set A");
+        g_lens_pos = 1400u; g_focus_dist = 320u;
+        CHECK(astro_commit(367u) == 1u, "W41 Set B -> publishes MACRO STACK pill");
+        CHECK(g_am_natv_bus.pills[0].seq > 0u && g_am_natv_bus.pills[0].src_id == NATV_SRC_ASTRO, "W41 Astro pill active");
+        CHECK(strcmp(g_am_natv_bus.pills[0].text, "MACRO STACK") == 0, "W41 pill text MACRO STACK");
+
+        /* 2. ASTRO NPF pill when active in HFR/Bulb mode (day/normal scope_mode == 0) */
+        astro_sync_natv_pill(ASTRO_MODE_HFR, 0u, 0u);
+        CHECK(g_am_natv_bus.pills[0].seq > 0u && strcmp(g_am_natv_bus.pills[0].text, "ASTRO NPF") == 0,
+              "W41 pill text ASTRO NPF");
+
+        /* 3. STRICT Astro Night Red 650nm (scope_mode == 10u) suppression -> 0 non-red glare! */
+        g_scope_mode = ASTRO_SCOPE_MODE_RED;
+        astro_sync_natv_pill(ASTRO_MODE_HFR, 0u, 0u);
+        CHECK(g_am_natv_bus.pills[0].seq == 0u && g_am_natv_bus.card.seq == 0u,
+              "W41 Astro Night Red 650nm strictly suppresses & clears pill");
+        astro_sync_natv_pill(ASTRO_MODE_STACK, 5u, 20u);
+        CHECK(g_am_natv_bus.pills[0].seq == 0u, "W41 Astro Night Red suppresses MACRO STACK too");
+
+        /* 4. Normal mode restores pill, Row 0 Off/Abort clears cleanly */
+        g_scope_mode = 0u;
+        astro_sync_natv_pill(ASTRO_MODE_BULB, 3u, 25u);
+        CHECK(g_am_natv_bus.pills[0].seq > 0u && strcmp(g_am_natv_bus.pills[0].text, "ASTRO NPF") == 0 &&
+              (g_am_natv_bus.pills[0].flags & NATV_PF_SHOW_PROG) != 0u && g_am_natv_bus.pills[0].prog_cur == 3u,
+              "W41 Bulb progress pill active");
+        CHECK(astro_commit(362u) == 1u, "W41 Row 0 Off/Abort");
+        CHECK(g_am_natv_bus.pills[0].seq == 0u && g_am_natv_bus.card.seq == 0u, "W41 Off clears NATV pill & card");
+    }
 
     if (g_fail == 0) {
         printf("ALL %d ASTRO/MACRO UNIT ASSERTIONS PASSED!\n", g_pass);

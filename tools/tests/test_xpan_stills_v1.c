@@ -207,8 +207,9 @@ static u32 g_mock_uhdr_paints  = 0u;
 static int g_mock_ibis_armed   = 0;
 static u32 g_mock_ibis_paints  = 0u;
 static int g_mock_uxer_pb      = 0;
-static int g_mock_uxer_shoot   = 0;
-static u32 g_mock_uxer_paints  = 0u;
+static int g_mock_uxer_shoot     = 0;
+static int g_mock_uxer_natv_card = 0;
+static u32 g_mock_uxer_paints    = 0u;
 static int g_mock_arcade_armed = 0;
 static u32 g_mock_arcade_paints = 0u;
 
@@ -373,10 +374,12 @@ static unsigned int mock_ibis_render_cb(void *dst_virt, unsigned int bmp_w, unsi
 
 static unsigned int mock_uxer_render_cb(void *dst_virt, unsigned int bmp_w, unsigned int bmp_h,
                                         unsigned int rowpx, unsigned int fmt, unsigned int sm) {
-    int want = (sm == 4u && g_mock_uxer_pb) || ((sm == 2u || sm == 3u) && g_mock_uxer_shoot);
+    int clean_ui = (g_host_data.swipe_clean_mute != 0u || g_host_data.hud_mode == XPAN_HUD_OFF);
+    int want_shoot = (sm == 2u || sm == 3u) && ((g_mock_uxer_shoot && !clean_ui) || g_mock_uxer_natv_card);
+    int want = (sm == 4u && g_mock_uxer_pb) || want_shoot;
     if (!dst_virt) return want ? 1u : 0u;
     if (!want || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
-    if (fmt == 1u) ((u16 *)dst_virt)[360u * rowpx + 500u] = 0x4CEFu; /* UXER cyan badge/hist pixel */
+    if (fmt == 1u) ((u16 *)dst_virt)[360u * rowpx + 500u] = 0x4CEFu; /* UXER cyan badge/NATV card pixel */
     else           ((u32 *)dst_virt)[360u * rowpx + 500u] = 0xFFEECC44u;
     g_mock_uxer_paints++;
     return 1u;
@@ -2990,13 +2993,75 @@ int main(int argc, char **argv) {
                       g_fb16[0][60u * 640u + 540u] == 0xFD4Fu,
                       "W33 Shooting: IBIS + UXER + UHDR draw cleanly and publish swipe_has_overlays==1!");
                 g_host_data.swipe_clean_mute = 1u;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                /* paint_mock_hud_widgets paints 0xFFFF at (50,16) — True Clean Glass Wipe MUST zero it to 0x0000! */
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_ibis_hud == 0u && g_host_data.had_uxer_hud == 0u &&
+                      g_host_data.had_uhdr_hud == 0u &&
+                      g_fb16[0][16u * 640u + 50u] == 0x0000u &&
+                      g_fb16[0][120u * 640u + 560u] == 0x0000u &&
+                      g_fb16[0][360u * 640u + 500u] == 0x0000u &&
+                      (g_host_data.last_bar_h & XPAN_CLEAN_WIPE_BIT) != 0u,
+                      "W41 True Clean Glass Wipe: swipe_clean_mute==1 mutes IBIS+UXER+UHDR AND zeroes 100% of Sony LiveView OffBitmap!");
+
+                /* W41b: Explicit NATV modal card + 1.4s swipe toast + Slate + P0 warning paint cleanly ON TOP of wiped glass! */
+                g_mock_uxer_natv_card = 1;
+                g_mock_slate_armed = 1;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_host_data.had_uxer_hud == 1u && g_host_data.had_slate_card == 1u &&
+                      g_fb16[0][16u * 640u + 50u] == 0x0000u &&
+                      g_fb16[0][360u * 640u + 500u] == 0x4CEFu &&
+                      g_fb16[0][100u * 640u + 100u] == 0xFFFFu,
+                      "W41 Clean Glass: explicit NATV modal card + Slate paint crisply ON TOP of zeroed Sony HUD!");
+                g_mock_uxer_natv_card = 0;
+
+                /* W41c: EVF ABGR8888 (fmt==2) 100% Clean Glass Wipe! */
+                g_fb_fmt = 2u; g_fb_w = 1024u; g_fb_h = 768u; g_fb_rowpx = 1024u;
+                g_active_sid = 1u; /* EVF LiveView */
+                g_fb32[0][16u * 1024u + 50u] = 0xFFFFFFFFu;
+                g_fb32[0][700u * 1024u + 900u] = 0xFF112233u;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_fb32[0][16u * 1024u + 50u] == 0x00000000u &&
+                      g_fb32[0][700u * 1024u + 900u] == 0x00000000u,
+                      "W41 Clean Glass EVF (fmt==2 ABGR8888): 100% of OffBitmap zeroed!");
+                g_fb_fmt = 1u; g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u;
+
+                /* W41d: Menu (0x2e1) / Fn (0xc5) / Caution (0x31a) / Playback (sm==4) NEVER wipe! */
+                g_active_sid = 0x2e1u;
+                g_fb16[0][16u * 640u + 50u] = 0x0000u;
                 (void)xpan_hook_draw_fb(fake_gfxeng);
-                CHECK(g_host_data.had_ibis_hud == 0u && g_host_data.had_uxer_hud == 0u &&
-                      g_host_data.had_uhdr_hud == 0u && g_host_data.clear_ticks == 1u,
-                      "W33 Stage-2 Swipe: swipe_clean_mute==1 mutes IBIS + UXER + UHDR shooting overlays!");
+                CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu &&
+                      (g_host_data.last_bar_h & XPAN_CLEAN_WIPE_BIT) == 0u &&
+                      g_host_data.clear_ticks == 1u,
+                      "W41 Safety: Menu (0x2e1) NEVER wipes OffBitmap & arms clear_ticks=2 restore!");
                 (void)xpan_hook_draw_fb(fake_gfxeng);
-                CHECK(g_host_data.clear_ticks == 0u, "W33 Shooting swipe wipe finishes cleanly");
+                CHECK(g_host_data.clear_ticks == 0u, "W41 Menu restore finishes cleanly");
+
+                /* W41e: Return to LiveView clean wipe, then restore swipe_clean_mute -> 0 arms clear_ticks=2! */
+                g_active_sid = 0u;
+                g_mock_ibis_armed = 0; g_mock_uxer_shoot = 0; g_mock_uhdr_shoot = 0;
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u &&
+                      g_fb16[0][16u * 640u + 50u] == 0x0000u &&
+                      (g_host_data.last_bar_h & XPAN_CLEAN_WIPE_BIT) != 0u,
+                      "W41 Pure-stock Clean Glass Wipe (0 overlays!) still zeroes 100% of Sony LiveView HUD!");
                 g_host_data.swipe_clean_mute = 0u;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu && g_host_data.clear_ticks == 1u,
+                      "W41 Clean Glass Restore (swipe_mute -> 0): sets clear_ticks=2 & restores Sony HUD!");
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                CHECK(g_host_data.clear_ticks == 0u, "W41 Clean Glass Restore 2-FB repaint complete!");
+
+                /* W41f: HUD=Off still probes XPAN_OB_UXER so explicit NATV modal card works! */
+                g_host_data.hud_mode = XPAN_HUD_OFF;
+                g_mock_uxer_natv_card = 1;
+                memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+                CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u && g_host_data.had_uxer_hud == 1u &&
+                      g_fb16[0][360u * 640u + 500u] == 0x4CEFu,
+                      "W41 HUD=Off: explicit NATV modal card renders cleanly via XPAN_OB_UXER!");
+                g_mock_uxer_natv_card = 0;
+                g_host_data.hud_mode = XPAN_HUD_ACTIVE_MODS;
+                (void)xpan_hook_draw_fb(fake_gfxeng);
+                (void)xpan_hook_draw_fb(fake_gfxeng);
 
                 /* 21c. Opt-in Camera Arcade ('ARCD'): yields floating Cinema HUD tags cleanly & wipes 2-FB on exit! */
                 g_sysmode = 3u; g_active_sid = 0u;
@@ -3359,8 +3424,8 @@ int main(int argc, char **argv) {
         g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
         g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
         CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
-              g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
-              "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+              g_w40_fsys_probes == 4u && g_w40_fsys_nand_probes == 0u,
+              "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly (0 NAND probes)");
         CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
               "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
         g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
@@ -3375,8 +3440,8 @@ int main(int argc, char **argv) {
         g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
         g_w40_fsys_mount_mask = 0xFFFFFFFFu;
         CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-              g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
-              "W40 NAND-only (/dev/nflasha15 mounted) probes all 14 SD devs and fails closed (drv==0, 0 NAND!)");
+              g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
+              "W40 NAND-only (/dev/nflasha15 mounted) probes all 17 SD devs and fails closed (drv==0, 0 NAND!)");
     }
 
     printf("ALL %u HOST ASSERTIONS PASSED (test_xpan_stills_v1)\n", g_asserts_passed);

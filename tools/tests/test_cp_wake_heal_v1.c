@@ -33,10 +33,23 @@
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+struct natv_bus;
+extern struct natv_bus g_wh_natv_bus;
+#define NATV_HOST_BUS_PTR (&g_wh_natv_bus)
 #define SCOPE_DMM_YIELD_HOST_HOOK 1
 #define WH_INLINE_HOST_POOL 1
+#include "natv_card_bus.h"
+struct natv_bus g_wh_natv_bus;
 #include "cp_wake_heal_pool.h"
 #include "cp_wake_heal_block.c"
+
+static const struct natv_pill *find_wh_natv_pill(void) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_wh_natv_bus.pills[i].seq != 0u && g_wh_natv_bus.pills[i].src_id == UX_SRC_WAKEHEAL)
+            return &g_wh_natv_bus.pills[i];
+    }
+    return NULL;
+}
 
 /* Simulated 48 MB CP DRAM window [0x00108000 .. 0x03108000) */
 #define SIM_CP_BASE 0x00108000UL
@@ -238,6 +251,7 @@ static void reset_sim(void) {
     g_last_toast_acc = 99u;
     g_toast_cnt = 0u;
     memset(&g_uxmb_bus, 0, sizeof(g_uxmb_bus));
+    memset(&g_wh_natv_bus, 0, sizeof(g_wh_natv_bus));
     g_uxmb_enabled = 1;
 }
 
@@ -671,10 +685,15 @@ int main(void) {
     CHECK(host_data.heal_pending == 1u && host_data.heal_ok_cnt == 0u, "heal_pending armed in Movie");
     {
         const struct ux_toast_slot *ts_m = find_latest_uxmb_slot();
-        CHECK(ts_m != NULL && strcmp(ts_m->text, "CP WOKE * SWITCH STILLS TO HEAL") == 0 &&
+        const struct natv_pill *np_m = find_wh_natv_pill();
+        CHECK(ts_m != NULL && strcmp(ts_m->text, "WAKE-HEAL * FLIP STILLS 1S") == 0 &&
               ts_m->accent == WH_ACCENT_AMBER && ts_m->accent == 0u &&
               ts_m->prio == UX_PRIO_WARN && ts_m->source_id == UX_SRC_WAKEHEAL,
               "UXMB v1 amber toast in Movie (GOLD=0u, P0 WARN)");
+        CHECK(np_m != NULL && strcmp((const char *)np_m->text, "WAKE * FLIP STILLS") == 0 &&
+              np_m->accent == NATV_ACCENT_GOLD && np_m->flags == NATV_PF_SHOW_REC &&
+              strlen((const char *)np_m->text) <= 19u,
+              "NATV v1 guided amber pill published in Movie wake");
     }
     u32 rd_before = g_dma_read_cnt;
     for (int i = 0; i < 20; i++) { advance_awake(16666666ULL); wake_heal_tick(3u); }
@@ -694,6 +713,7 @@ int main(void) {
               ts_h->accent == WH_ACCENT_GREEN && ts_h->accent == 1u &&
               ts_h->prio == UX_PRIO_ACTION && ts_h->source_id == UX_SRC_WAKEHEAL,
               "UXMB v1 green toast after Stills heal (TEAL=1u, P1)");
+        CHECK(find_wh_natv_pill() == NULL, "NATV Wake-Heal pill auto-cleared immediately after Stills heal");
     }
 
     /* Test 6: All Fail-Closed Guards -> 0 bytes written to CP! */
@@ -850,6 +870,33 @@ int main(void) {
     g_clk[7] += 33000000ULL;
     CHECK(wake_heal_tick(2u) == 1u && (host_data.trig_mask & 4u) != 0u &&
           host_data.heal_ok_cnt == 1u, "backward CLOCK_REALTIME triggers Wake-Heal");
+
+    /* Test 9E (Wave 42): NATV pill cleared on intact false-alarm wake, fail-closed guard err, & explicit teardown */
+    reset_sim();
+    wake_heal_tick(3u);
+    simulate_suspend_resume(0, 2000000000ULL);
+    wake_heal_tick(3u);
+    CHECK(find_wh_natv_pill() != NULL, "NATV pill armed on Movie wake");
+    /* If CP becomes intact before Stills entry, next probe clears pill cleanly */
+    cp_put32(g_cp_ram, WH_CP_FF60_CFG, 0x03000004u);
+    advance_awake(200000000ULL);
+    CHECK(wake_heal_tick(2u) == 1u && find_wh_natv_pill() == NULL,
+          "NATV pill auto-cleared on intact CP probe");
+    /* Fail-closed guard in Stills clears pill cleanly */
+    reset_sim();
+    wake_heal_tick(3u);
+    simulate_suspend_resume(0, 2000000000ULL);
+    wake_heal_tick(3u);
+    CHECK(find_wh_natv_pill() != NULL, "NATV pill armed before guard failure");
+    cp_put32(g_cp_ram, WH_CP_UIPC_HDL_VA, 0xdeadbeefu);
+    advance_awake(200000000ULL);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.last_err == WH_ERR_UIPC_NODE && find_wh_natv_pill() == NULL,
+          "NATV pill cleared cleanly on fail-closed guard abort");
+    /* Direct teardown helper clears any lingering pill */
+    wh_publish_pill(NATV_ACCENT_GOLD, "WAKE * FLIP STILLS");
+    CHECK(find_wh_natv_pill() != NULL, "NATV pill set before teardown check");
+    wh_clear_pill();
+    CHECK(find_wh_natv_pill() == NULL, "NATV pill cleared by wh_clear_pill()");
 
     free(g_cp_ram);
     free(g_cp_stock);

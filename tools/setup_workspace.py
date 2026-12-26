@@ -66,11 +66,12 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 107-builder DAG covering all 155 unique CUSTOM_PINS designs (373/373 pins).
+# Authoritative 111-builder DAG covering all 159 unique CUSTOM_PINS designs (385/385 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
-# Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
+# Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
 # Stage 3: consumers of Stage 1+2 headers & pools (ff60p_menu, cp_wake_heal, cp_wake_heal_lab)
+# Stage 4: consumers of Stage 2+3 union hook spans & Lab Wake-Heal (og58k_50p)
 BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Stage 0
     (0, "build_cp_safe_v3.py", [
@@ -100,7 +101,6 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_main_control_v2.py", ["main_control_c2_v2"]),
     (1, "build_sleeper_pack_v1.py", ["sleeper_pack_c2_v1"]),
     (1, "build_battery_ui_v1.py", ["battery_ui_c2_v1"]),
-    (1, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (1, "build_cinema_pro_pack_v1.py", ["cinema_pro_pack_c2_v1"]),
     (1, "build_frontier_cinema_v1.py", ["frontier_cinema_c2_v1"]),
     (1, "build_bitrate_4k_pro_v1.py", ["bitrate_4k_pro_c2_v1"]),
@@ -188,7 +188,6 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_raw_video_v1.py", ["raw_video_cp_c2_v1", "raw_video_c2_v1"]),
     # Wave 35.0 — Opt-In Wireless BT A2DP Headphone Monitoring & 5.8K (5760x2400) 12-Bit PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p
     (1, "build_bt_a2dp_mon_v1.py", ["bt_a2dp_mon_c2_v1"]),
-    (1, "build_og58k_50p_v1.py", ["og58k_50p_cp_c2_v1", "og58k_50p_file_c2_v1"]),
     # Waves 36-37 Frontier Pack — Opt-In BT Earbud Mic, Field Triggers, Vintage Lens, Wi-Fi Gallery, Apple Live Photo, Face-AF & Burst Throttle
     (1, "build_bt_earbud_mic_v1.py", ["bt_earbud_mic_c2_v1"]),
     (1, "build_field_triggers_v1.py", ["field_triggers_c2_v1"]),
@@ -204,7 +203,13 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_qr_labs_v1.py", ["qr_labs_c2_v1"]),
     (1, "build_srt_stream_v1.py", ["srt_stream_c2_v1"]),
     (1, "build_anamorphic_ibis_v1.py", ["anamorphic_ibis_c2_v1"]),
+    # Wave 43 — Default-ON Live REC Focus Magnifier + Opt-In Frontier TC Jam-Sync, FreeD VP & USB-C MIDI FIZ
+    (1, "build_rec_mag_v1.py", ["rec_mag_c2_v1"]),
+    (1, "build_tc_jamsync_v1.py", ["tc_jamsync_c2_v1"]),
+    (1, "build_freed_vp_v1.py", ["freed_vp_c2_v1"]),
+    (1, "build_midi_fiz_v1.py", ["midi_fiz_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
+    (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
         "ogfile69_safe_c2_v2", "ogfile69_safe_pal_c2_v2",
@@ -216,6 +221,8 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (3, "build_ff60p_menu_v1.py", ["ff60p_menu_c2_v1"]),
     (3, "build_cp_wake_heal_v1.py", ["cp_wake_heal_c2_v1", "cp_wake_heal_pal_c2_v1"]),
     (3, "build_cp_wake_heal_lab_v1.py", ["cp_wake_heal_lab_c2_v1"]),
+    # Stage 4 — Consumers of Stage 2+3 union hook spans & Lab Wake-Heal
+    (4, "build_og58k_50p_v1.py", ["og58k_50p_cp_c2_v1", "og58k_50p_file_c2_v1"]),
 ]
 
 # Profile -> exact set of builders required (including transitive DAG dependencies)
@@ -271,6 +278,7 @@ MENUS_ONLY_BUILDERS = [
     "build_ultra_hdr_v1.py",
     "build_ibis_assist_v1.py",
     "build_menu_icons_ux_v1.py",
+    "build_rec_mag_v1.py",
     # Transitive prereqs for build_og_menu_v1.py & build_ff60p_menu_v1.py
     "build_cp_safe_v3.py",
     "build_ogfile57_69_proxy_v5.py",
@@ -310,10 +318,27 @@ def _hr(char: str = "=", width: int = 78) -> str:
     return char * width
 
 
+def _norm_exe_path(p: Path | str) -> Path:
+    """Normalize an executable path WITHOUT dereferencing symlinks.
+
+    Critical on macOS/Linux: .venv/bin/python is a symlink to Homebrew/system python3.
+    Calling .resolve() dereferences that symlink and breaks pyvenv.cfg discovery!
+    """
+    return Path(os.path.abspath(os.path.expanduser(str(p))))
+
+
+def _same_exe_path(a: Path | str, b: Path | str) -> bool:
+    sa = str(_norm_exe_path(a))
+    sb = str(_norm_exe_path(b))
+    return sa.lower() == sb.lower() if os.name == "nt" else sa == sb
+
+
 def _py_cmd_hint(py_exe: Path | None = None) -> str:
     if py_exe is not None:
+        norm = _norm_exe_path(py_exe)
+        repo_norm = _norm_exe_path(REPO_ROOT)
         try:
-            rel = py_exe.resolve().relative_to(REPO_ROOT.resolve())
+            rel = norm.relative_to(repo_norm)
             return str(rel)
         except ValueError:
             pass
@@ -370,34 +395,64 @@ def _resolve_unpacked_dir(explicit: str | None = None) -> Path:
     return (REPO_ROOT / "unpacked_201").resolve()
 
 
-def _venv_python() -> Path:
-    venv = REPO_ROOT / ".venv"
+def _venv_python(venv_dir: Path | None = None) -> Path:
+    venv = venv_dir if venv_dir is not None else (REPO_ROOT / ".venv")
     if os.name == "nt":
-        return venv / "Scripts" / "python.exe"
-    return venv / "bin" / "python"
+        return _norm_exe_path(venv / "Scripts" / "python.exe")
+    cand = venv / "bin" / "python"
+    if cand.is_file():
+        return _norm_exe_path(cand)
+    cand3 = venv / "bin" / "python3"
+    if cand3.is_file():
+        return _norm_exe_path(cand3)
+    return _norm_exe_path(cand)
+
+
+def _candidate_pythons() -> list[Path]:
+    raw: list[Path] = [_norm_exe_path(sys.executable)]
+    active_venv = os.environ.get("VIRTUAL_ENV")
+    if active_venv:
+        raw.append(_venv_python(Path(active_venv)))
+    raw.append(_venv_python(REPO_ROOT / ".venv"))
+    raw.append(_venv_python(Path.cwd() / ".venv"))
+    if os.name == "nt":
+        raw.append(_norm_exe_path(REPO_ROOT.parent / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"))
+    seen: list[Path] = []
+    for cand in raw:
+        if not cand.is_file():
+            continue
+        if any(_same_exe_path(cand, prev) for prev in seen):
+            continue
+        seen.append(cand)
+    return seen
 
 
 def _resolve_build_python(explicit: str | None = None) -> Path:
     if explicit:
-        return Path(explicit).expanduser().resolve()
+        return _norm_exe_path(explicit)
     env = os.environ.get("A7CII_PYTHON")
     if env:
-        return Path(env).expanduser().resolve()
-    # Prefer current interpreter if it already has ziglang + capstone
-    cur_mods = _check_py_mods(Path(sys.executable))
-    if cur_mods.get("ziglang") and cur_mods.get("capstone"):
-        return Path(sys.executable)
-    vp = _venv_python()
-    if vp.is_file():
-        return vp
-    return Path(sys.executable)
+        return _norm_exe_path(env)
+    best_py = _norm_exe_path(sys.executable)
+    best_score: tuple[int, int, int, int] = (-1, -1, -1, -1)
+    for cand in _candidate_pythons():
+        mods = _check_py_mods(cand)
+        all_ok = int(all(mods.values()))
+        build_ok = int(bool(mods.get("ziglang") and mods.get("capstone")))
+        count_ok = sum(1 for v in mods.values() if v)
+        is_venv = int((cand.parent.parent / "pyvenv.cfg").is_file())
+        score = (all_ok, build_ok, count_ok, is_venv)
+        if score > best_score:
+            best_score = score
+            best_py = cand
+    return best_py
 
 
 def _check_py_mods(py_exe: Path) -> dict[str, bool]:
     mods = ["ziglang", "capstone", "usb", "Cryptodome", "yaml"]
     if sys.platform == "darwin":
         mods.append("libusb_package")
-    if py_exe.resolve() == Path(sys.executable).resolve():
+    if _same_exe_path(py_exe, sys.executable):
         return {m: importlib.util.find_spec(m) is not None for m in mods}
     probe = (
         "import importlib.util, json; "
@@ -905,7 +960,7 @@ def build_profile(
     verbose: bool = False,
 ) -> dict[str, Any]:
     selected_set = set(PROFILES[profile])
-    stage_buckets: dict[int, list[tuple[str, list[str]]]] = {0: [], 1: [], 2: [], 3: []}
+    stage_buckets: dict[int, list[tuple[str, list[str]]]] = {0: [], 1: [], 2: [], 3: [], 4: []}
     expected_designs: set[str] = set()
     for stage, bname, designs in BUILDER_SPECS:
         if bname in selected_set:
@@ -960,7 +1015,7 @@ def build_profile(
     failures: list[tuple[str, str]] = []
     t_all = time.monotonic()
 
-    for stage in (0, 1, 2, 3):
+    for stage in (0, 1, 2, 3, 4):
         items = stage_buckets[stage]
         if not items:
             continue
@@ -1132,6 +1187,28 @@ def run_check(profile: str, upstream_dir: Path, unpacked_dir: Path, py_exe: Path
     print(f"  [{'OK' if fw_ok else 'MISS'}] Ver. 2.01 FW   : {unpacked_dir} ({len(REQUIRED_FIRMWARE_FILES) - len(missing_fw)}/{len(REQUIRED_FIRMWARE_FILES)} binaries)")
     if not fw_ok:
         all_ok = False
+
+    # 3b. Optional Linux/AArch64 QEMU test environment status (informational — never blocks offline builds)
+    if os.name == "nt":
+        has_wsl = shutil.which("wsl") is not None
+        qbench = REPO_ROOT.parent / "qemu-bench"
+        has_l1 = (qbench / "layer1_qemu_harness.py").is_file() and (qbench / "wsl-tools" / "qemu-aarch64-static").is_file()
+        q_status = "OK" if (has_wsl and has_l1) else "INFO"
+        q_msg = (
+            "WSL2 + qemu-aarch64-static detected (full Layer-1 QEMU tests available)"
+            if (has_wsl and has_l1)
+            else "optional WSL2/QEMU bench not installed (builders run native host C tests + Capstone/ELF audits)"
+        )
+    elif sys.platform == "darwin":
+        runtimes = [rt for rt in ("orbstack", "colima", "docker", "lima") if shutil.which(rt)]
+        rt_note = f"optional Linux container runtime found: {', '.join(runtimes)}" if runtimes else "no Linux container runtime needed"
+        q_status = "INFO"
+        q_msg = f"macOS host — native host C tests + Capstone/ELF audits run locally; WSL2-only QEMU steps auto-skip ({rt_note})"
+    else:
+        has_q = shutil.which("qemu-aarch64-static") or shutil.which("qemu-aarch64")
+        q_status = "OK" if has_q else "INFO"
+        q_msg = f"Linux host — qemu-aarch64={'found (' + str(has_q) + ')' if has_q else 'not installed (optional; native host C tests + Capstone/ELF audits run locally)'}"
+    print(f"  [{q_status}] QEMU/Linux env : {q_msg}")
 
     # 4. Compiled .so helpers for selected profile
     custom_pins = _load_custom_pins()

@@ -31,6 +31,8 @@ typedef int (*pilot_fsys_seek_fn)(void *handle,
                                   int64_t *position_out);
 typedef int (*pilot_fsys_flush_fn)(void *handle);
 typedef int (*pilot_fsys_close_fn)(void *handle);
+typedef int (*pilot_fsys_remove_fn)(const char *path);
+typedef int (*pilot_fsys_flush_volume_fn)(unsigned char drive_letter);
 typedef int (*pilot_pf2_error_fn)(void);
 
 struct pilot_fsys_api {
@@ -43,6 +45,9 @@ struct pilot_fsys_api {
     pilot_fsys_close_fn close_file;
     pilot_pf2_error_fn pf2_errnum;
     pilot_pf2_error_fn pf2_inerrnum;
+    /* Optional Ver. 2.01 symbols resolved opportunistically (never fail resolve). */
+    pilot_fsys_remove_fn remove_file;
+    pilot_fsys_flush_volume_fn flush_volume;
 };
 
 struct pilot_fsys_check_diagnostic {
@@ -99,6 +104,10 @@ PilotStatus pilot_fsys_read_all(const struct pilot_fsys_api *api,
 PilotStatus pilot_fsys_write_new_file(const char *path,
                                       const void *data,
                                       size_t length);
+PilotStatus pilot_fsys_overwrite_file(const char *path,
+                                      const void *data,
+                                      size_t length);
+PilotStatus pilot_fsys_remove_file(const char *path);
 PilotStatus pilot_log_append(const char *line,
                              size_t length,
                              int optional_api_call);
@@ -106,6 +115,38 @@ PilotStatus pilot_fuse_read_state(enum pilot_fuse_state *state_out,
                                   uint64_t *package_out);
 PilotStatus pilot_fuse_append_state(enum pilot_fuse_state state,
                                     uint64_t package);
+
+/* Triple-Fail-Safe Bootloader: .boot_guard crash counter + physical key escape */
+#define PILOT_BOOT_GUARD_SETTLE_MS 10000u
+
+struct pilot_boot_guard_info {
+    int active;
+    uint32_t crash_count;
+    char offending_module[65];
+    uint64_t package_hash;
+};
+
+int pilot_boot_guard_parse(const char *text,
+                           size_t length,
+                           struct pilot_boot_guard_info *out);
+PilotStatus pilot_boot_guard_check(struct pilot_boot_guard_info *out);
+PilotStatus pilot_boot_guard_arm(const char *module_name,
+                                 uint64_t package_hash,
+                                 uint32_t crash_count);
+PilotStatus pilot_boot_guard_clear(void);
+void pilot_boot_guard_start_settle(uint32_t settle_ms);
+void pilot_boot_guard_request_shutdown(void);
+int pilot_boot_guard_is_settle_pending(void);
+PilotStatus pilot_safe_mode_write_log(const char *reason,
+                                      const char *offending_module,
+                                      uint32_t crash_count,
+                                      uint64_t package_hash);
+int pilot_safemode_eval_infra_tables(uintptr_t cfg_tbl,
+                                     uint32_t n_keys,
+                                     uintptr_t cache_tbl,
+                                     char *key_name_out,
+                                     size_t key_name_cap);
+int pilot_safemode_check_hw_keys(char *key_name_out, size_t key_name_cap);
 
 PilotStatus pilot_time_utc_impl(char *buffer, size_t capacity);
 PilotStatus pilot_memory_read_impl(uintptr_t address,

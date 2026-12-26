@@ -93,6 +93,7 @@ struct focus_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "focus_rack_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "wave24_frontier_peer.h"
 
 #define FR_DIST_INF_MM   0x7FFFFFFFu
@@ -277,7 +278,11 @@ _Static_assert(__builtin_offsetof(struct focus_data, hyp)             == W24_HYP
 _Static_assert(sizeof(struct focus_data) <= 4096u, "focus_data must fit in 4KB page");
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct focus_hdr H = {
     FOCUS_MAGIC, 1u, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, 0u, 0u, FOCUS_NROWS, { FOCUS_HUD_CAP_MAGIC, 0u }
@@ -889,6 +894,60 @@ static const char *fr_speed_tag(u32 spd) {
     return spd_tags[(spd < FR_SPEED_COUNT) ? spd : FR_SPEED_MED];
 }
 
+/* Wave 41: Native Optical Focus Ruler Strip (NATV_KIND_STRIP_BOTTOM | NATV_F_RULER_MODE) */
+static void focus_clear_natv(void) {
+    volatile struct natv_bus *nb = natv_discover_bus(focus_appfw_base());
+    if (nb) {
+        (void)natv_clear_card(nb, NATV_SRC_RACK);
+        (void)natv_clear_pill(nb, NATV_SRC_RACK);
+    }
+}
+
+__attribute__((noinline))
+static void focus_publish_natv_ruler(volatile struct focus_data *d, u32 tgt_mark, u32 ruler_pos, u32 pulling) {
+    volatile struct natv_bus *nb = natv_discover_bus(focus_appfw_base());
+    if (!nb) return;
+    if (ruler_pos > 100u) ruler_pos = 100u;
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_RACK;
+    c.kind      = NATV_KIND_STRIP_BOTTOM;
+    c.accent    = pulling ? NATV_ACCENT_TEAL : NATV_ACCENT_CYAN;
+    c.flags     = NATV_F_RULER_MODE | NATV_F_DISMISS_MENU;
+    c.ttl_ms    = 0u;
+    c.meter_l   = 0u;
+    c.meter_r   = ruler_pos;
+    c.meter_aux = 100u;
+    c.prog_cur  = ruler_pos;
+    c.prog_max  = 100u;
+    {
+        u32 spd = (d->speed_idx < FR_SPEED_COUNT) ? d->speed_idx : FR_SPEED_MED;
+        u32 p = 0u;
+        p = fr_append_str(c.title, p, sizeof(c.title),
+                          pulling ? ((tgt_mark == 2u) ? "FOCUS RACK A->B * " : "FOCUS RACK B->A * ")
+                                  : "FOCUS RACK A-B * ");
+        p = fr_append_str(c.title, p, sizeof(c.title), fr_speed_tag(spd));
+        c.title[p] = '\0';
+    }
+    {
+        u32 p = 0u;
+        u32 dot = (ruler_pos * 10u + 50u) / 100u;
+        if (dot > 10u) dot = 10u;
+        p = fr_append_str(c.line1, p, sizeof(c.line1), "A ");
+        p = fr_append_mark_dist(c.line1, p, sizeof(c.line1), d->dist_a_mm, d->pos_a);
+        p = fr_append_str(c.line1, p, sizeof(c.line1), " ");
+        for (u32 k = 0u; k < 11u && p + 1u < sizeof(c.line1); k++) {
+            c.line1[p++] = (k == dot) ? '*' : '-';
+        }
+        p = fr_append_str(c.line1, p, sizeof(c.line1), " B ");
+        p = fr_append_mark_dist(c.line1, p, sizeof(c.line1), d->dist_b_mm, d->pos_b);
+        c.line1[p] = '\0';
+    }
+    natv_copy_str(c.hints, sizeof(c.hints),
+                  pulling ? "[CK] STOP PULL  [MENU] HIDE" : "[CK] PULL A<->B  [MENU] HIDE");
+    (void)natv_publish_card(nb, &c);
+}
+
 /* Format active pull HUD pill: "A:1.2M|B:3.8M|2.5S" (A->B) / "B:3.8M|A:1.2M|2.5S" (B->A)
    with live hud_prog_pct 0..100 for xpan_stills visual A 1.2M ━━━●━━ 3.8M B bar rendering! */
 static void focus_set_hud_rack_progress(volatile struct focus_data *d, u32 tgt_mark, u32 pct) {
@@ -912,6 +971,7 @@ static void focus_set_hud_rack_progress(volatile struct focus_data *d, u32 tgt_m
     p = fr_append_str(buf, p, 36u, fr_speed_tag(spd));
     buf[p] = '\0';
     focus_set_hud(d, 1u, FR_ACCENT_TEAL, pct, buf);
+    focus_publish_natv_ruler(d, tgt_mark, (tgt_mark == 2u) ? pct : (100u - pct), 1u);
 }
 
 /* Pre-flight focus-mode check (F-08 FIX):
@@ -937,6 +997,10 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
     }
     if (def == FR_DEF_RACK_AB) {
         focus_set_hud(d, 1u, FR_ACCENT_GOLD, FR_HUD_NO_PROG, "[ARMED] EXIT MENU -> RACK");
+        if (d->has_a && d->has_b) {
+            focus_publish_natv_ruler(d, (d->target_mark == 2u) ? 1u : 2u,
+                                     (d->target_mark == 2u) ? 100u : 0u, 0u);
+        }
         return;
     }
     if (def == FR_DEF_SET_A) {
@@ -998,6 +1062,8 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         p = fr_append_str(buf, p, 36u, ")");
         buf[p] = '\0';
         focus_set_hud(d, 1u, FR_ACCENT_CYAN, FR_HUD_NO_PROG, buf);
+        focus_publish_natv_ruler(d, (d->target_mark == 2u) ? 1u : 2u,
+                                 (d->target_mark == 2u) ? 100u : 0u, 0u);
         return;
     }
     if (d->has_a) {
@@ -1025,6 +1091,7 @@ static void focus_refresh_hud(volatile struct focus_data *d) {
         return;
     }
     focus_set_hud(d, 0u, FR_ACCENT_CYAN, FR_HUD_NO_PROG, "");
+    focus_clear_natv();
 }
 
 static int is_shooting_or_mag_screen(u32 sid) {
@@ -1668,6 +1735,9 @@ worker_post_task:
         goto worker_loop;
     }
 
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        focus_clear_natv();
+    }
     d->exits++;
     /* F-06 FIX (Dekker SEQ_CST barrier): publish WORKER_STOPPED, then re-check pending work!
        If arm_deferred_action / limiter / rack raced right before WORKER_STOPPED and saw CAS failure,
@@ -2198,6 +2268,7 @@ static void action_off_standby(void) {
     d->err      = FR_ERR_OK;
     d->ok_cnt++;
     focus_refresh_hud(d);
+    focus_clear_natv();
     focus_post_toast(d, "FOCUS RACK \xC2\xB7 OFF",
                      UX_PRIO_ACTION, UX_ACCENT_SLATE, FR_TOAST_SHORT_MS);
 }

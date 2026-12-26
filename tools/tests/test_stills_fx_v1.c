@@ -2681,8 +2681,8 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
     CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
-          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
-          "W40 /dev/mmca==0 & /dev/mmcaa=='A' must resolve 'A' on first probe!");
+          g_w40_fsys_probes == 4u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' must resolve 'A' cleanly (0 NAND probes)!");
     CHECK(sfx_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
           "W40 optional Fsys_GetMountDrives==NULL must still resolve /dev/mmcaa -> 'A'!");
     g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
@@ -2697,7 +2697,7 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          g_w40_fsys_probes == 11u && g_w40_fsys_nand_probes == 0u,
           "W40 NAND-only (/dev/nflasha15 mounted) must fail closed (drv==0, 0 NAND probes!)");
     printf("      14. [Wave 40 #339] Ver. 2.01 /dev/mmcaa MBR-SDHC/SDXC probe + 0-NAND fail-closed: PASS!\n");
 }

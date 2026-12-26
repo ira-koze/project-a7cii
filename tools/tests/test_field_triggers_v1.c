@@ -2,17 +2,24 @@
  * test_field_triggers_v1.c — Host x86_64 & WSL2 QEMU AArch64 Unit Tests
  *                            for Wave 36 Module 1 (`field_triggers_c2_v1`)
  */
+#ifndef HOST_TEST
 #define HOST_TEST 1
+#endif
 #define UXMB_HOST_HOOK 1
 
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 
+struct natv_bus;
+extern volatile struct natv_bus g_mock_natv;
+#define NATV_HOST_BUS_PTR (&g_mock_natv)
+
 #include "field_triggers_block.c"
 
 /* Host mock state */
 struct ftrig_data g_ftrig_host_data;
+volatile struct natv_bus g_mock_natv;
 static volatile struct ux_toast_bus g_mock_uxmb;
 static struct ft_roi_scratch g_mock_scratch;
 
@@ -93,8 +100,28 @@ static int g_pass = 0, g_fail = 0;
     else { g_fail++; fprintf(stderr, "FAIL [%d]: %s\n", __LINE__, (msg)); } \
 } while (0)
 
+static int check_pure_ascii_v(const volatile char *s, size_t max_len) {
+    size_t i = 0;
+    while (i < max_len && s[i] != '\0') {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+        i++;
+    }
+    return i < max_len;
+}
+
+static const volatile struct natv_pill *find_natv_pill(natv_u32 src_id) {
+    for (natv_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_mock_natv.pills[i].seq != 0u && g_mock_natv.pills[i].src_id == src_id) {
+            return &g_mock_natv.pills[i];
+        }
+    }
+    return NULL;
+}
+
 static void reset_env(void) {
     memset(&g_ftrig_host_data, 0, sizeof(g_ftrig_host_data));
+    memset((void *)&g_mock_natv, 0, sizeof(g_mock_natv));
     memset((void *)&g_mock_uxmb, 0, sizeof(g_mock_uxmb));
     memset(&g_mock_scratch, 0, sizeof(g_mock_scratch));
     memset(g_next_roi, 64, sizeof(g_next_roi));
@@ -278,6 +305,127 @@ int main(void) {
     ftrig_putback();
     CHECK(g_ftrig_host_data.shutdown == 1u && g_ftrig_host_data.ui_mode == FTRIG_MODE_OFF, "putback cleanly disarms");
     CHECK(g_ftrig_host_data.hud.magic == FTRIG_MAGIC && g_ftrig_host_data.hud.armed == 0u, "HUD synced off");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL, "putback cleared NATV card & pill");
+
+    /* 11. Wave 41 NATV Unified Reticle Card, Live Meter/Threshold, [L/R] Sens, [MENU] BG Pill & Teardown */
+    reset_env();
+    static const char *const k_mode_tags[5] = { "TRAP", "TRAP", "MOTION", "LIGHTNING", "CLAP" };
+    for (u32 m = 1u; m < FTRIG_NROWS; m++) {
+        CHECK(ftrig_commit(FTRIG_ALIASES[m]) == 1u, "NATV commit armed mode");
+        CHECK(g_mock_natv.magic == NATV_MAGIC && g_mock_natv.card.seq > 0u, "NATV reticle card published");
+        CHECK(g_mock_natv.card.src_id == NATV_SRC_FIELD_TRIG, "NATV src_id == NATV_SRC_FIELD_TRIG");
+        CHECK(g_mock_natv.card.kind == NATV_KIND_RETICLE_METER, "NATV kind == NATV_KIND_RETICLE_METER");
+        CHECK(g_mock_natv.card.accent == NATV_ACCENT_GOLD, "NATV accent == GOLD");
+        CHECK(g_mock_natv.card.flags == (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_LR | NATV_F_AUTO_HIDE_REC),
+              "NATV flags match reticle contract");
+        CHECK(strstr((const char *)g_mock_natv.card.title, k_mode_tags[m - 1u]) != NULL, "NATV title has active mode");
+        CHECK(strcmp((const char *)g_mock_natv.card.hints, "[L/R] SENS  [MENU] BG") == 0, "NATV hints exact");
+        CHECK(check_pure_ascii_v(g_mock_natv.card.title, NATV_TITLE_CAP) &&
+              check_pure_ascii_v(g_mock_natv.card.line1, NATV_LINE_CAP) &&
+              check_pure_ascii_v(g_mock_natv.card.line2, NATV_LINE_CAP) &&
+              check_pure_ascii_v(g_mock_natv.card.line3, NATV_LINE_CAP) &&
+              check_pure_ascii_v(g_mock_natv.card.hints, NATV_HINTS_CAP), "NATV card strings pure 7-bit ASCII");
+    }
+
+    /* Live Motion signal meter, threshold tick, [LEFT]/[RIGHT] sensitivity clamp & shot counter */
+    reset_env();
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_MOTION]) == 1u, "NATV arm Motion");
+    memset(g_next_roi, 80, sizeof(g_next_roi));
+    for (int k = 0; k < 10; k++) (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 25u);
+    u32 thr_def = g_mock_natv.card.meter_aux;
+    CHECK(g_ftrig_host_data.sens_level == FTRIG_SENS_DEFAULT && thr_def == 43u, "Motion default sens=5 -> thr=43");
+    CHECK(g_mock_natv.card.meter_l == 0u && g_mock_natv.card.prog_cur == 0u, "Static motion meter_l=0, shots=0");
+
+    /* [RIGHT] increases sensitivity (lowers threshold tick meter_aux immediately) */
+    CHECK(natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_RIGHT) > 0u, "push RIGHT");
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 25u);
+    CHECK(g_ftrig_host_data.sens_level == 6u && g_mock_natv.card.meter_aux < thr_def,
+          "RIGHT increases sens & lowers meter_aux threshold");
+    CHECK(strstr((const char *)g_mock_natv.card.line2, "SENS 6/10") != NULL, "line2 shows SENS 6/10");
+
+    /* Repeated [RIGHT] clamps cleanly at FTRIG_SENS_MAX (10) */
+    for (int k = 0; k < 8; k++) {
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_RIGHT);
+        (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 25u);
+    }
+    CHECK(g_ftrig_host_data.sens_level == FTRIG_SENS_MAX && g_mock_natv.card.meter_aux == 12u,
+          "RIGHT clamped at sens=10 (thr=12)");
+
+    /* Repeated [LEFT] clamps cleanly at FTRIG_SENS_MIN (1) */
+    for (int k = 0; k < 12; k++) {
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_LEFT);
+        (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 25u);
+    }
+    CHECK(g_ftrig_host_data.sens_level == FTRIG_SENS_MIN && g_mock_natv.card.meter_aux == 68u,
+          "LEFT clamped at sens=1 (thr=68)");
+    CHECK(strstr((const char *)g_mock_natv.card.line2, "SENS 1/10") != NULL, "line2 shows SENS 1/10");
+
+    /* High-sensitivity Lightning test: +25 spike fires at sens=10 (thr=18) */
+    reset_env();
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_LIGHTNING]) == 1u, "NATV arm Lightning");
+    memset(g_next_roi, 30, sizeof(g_next_roi));
+    for (int k = 0; k < 6; k++) (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    for (int k = 0; k < 5; k++) {
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_RIGHT);
+        (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    }
+    CHECK(g_ftrig_host_data.sens_level == 10u && g_mock_natv.card.meter_aux == 18u, "Lightning sens=10 -> thr=18");
+    memset(g_next_roi, 55, sizeof(g_next_roi)); /* +25 delta >= 18 at sens=10 */
+    CHECK(ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u) == FTRIG_ACT_FIRE_S2,
+          "Lightning +25 fires S2 at live high sensitivity");
+    CHECK(g_mock_natv.card.prog_cur == 1u && g_mock_natv.card.meter_l >= g_mock_natv.card.meter_aux &&
+          strstr((const char *)g_mock_natv.card.line3, "SHOTS: 1") != NULL,
+          "NATV card updated live meter_l & shot counter");
+
+    /* [MENU] minimizes reticle card to corner pill "TRIG ARMED" (NATV_PF_SHOW_REC) */
+    (void)natv_clear_card(&g_mock_natv, NATV_SRC_FIELD_TRIG); /* menu_icons_ux NATV_F_DISMISS_MENU contract */
+    CHECK(natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_MENU) > 0u, "push MENU");
+    memset(g_next_roi, 30, sizeof(g_next_roi));
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    CHECK(g_mock_natv.card.seq == 0u, "MENU leaves reticle card closed");
+    const volatile struct natv_pill *fp = find_natv_pill(NATV_SRC_FIELD_TRIG);
+    CHECK(fp != NULL && fp->accent == NATV_ACCENT_GOLD && fp->flags == NATV_PF_SHOW_REC &&
+          strcmp((const char *)fp->text, "TRIG ARMED") == 0 && check_pure_ascii_v(fp->text, NATV_PILL_TEXT_CAP),
+          "MENU published GOLD corner pill 'TRIG ARMED' with NATV_PF_SHOW_REC");
+
+    /* Subsequent background ticks keep card hidden and pill active */
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) != NULL,
+          "BG armed tick preserves pill and does not re-open card");
+
+    /* Re-selecting a non-Off row re-opens reticle card and clears corner pill (no stale MENU replay!) */
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_AUDIO_CLAP]) == 1u, "re-select Audio Clap");
+    CHECK(g_mock_natv.card.seq > 0u && g_mock_natv.card.kind == NATV_KIND_RETICLE_METER &&
+          strstr((const char *)g_mock_natv.card.title, "CLAP") != NULL &&
+          find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL,
+          "re-selecting non-Off row re-opens reticle card & clears pill");
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    CHECK(g_mock_natv.card.seq > 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL,
+          "stale MENU action is NOT replayed after re-open");
+
+    /* Row 0 Off clears BOTH active card AND active pill */
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_OFF]) == 1u, "Row 0 Off from card");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL, "Row 0 Off cleared card");
+
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_TRAP_SINGLE]) == 1u, "re-arm Trap Single for pill clear test");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_MENU);
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 10u);
+    CHECK(find_natv_pill(NATV_SRC_FIELD_TRIG) != NULL && g_mock_natv.card.seq == 0u, "minimized to pill");
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_OFF]) == 1u, "Row 0 Off from pill");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL, "Row 0 Off cleared pill");
+
+    /* L38 ftrig_putback() clears BOTH active card AND active pill */
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_TRAP_BURST]) == 1u, "re-arm Trap Burst for L38 card clear");
+    CHECK(g_mock_natv.card.seq > 0u, "card open before putback");
+    ftrig_putback();
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL, "L38 putback cleared card");
+
+    CHECK(ftrig_commit(FTRIG_ALIASES[FTRIG_MODE_MOTION]) == 1u, "re-arm Motion for L38 pill clear");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_FIELD_TRIG, NATV_KEY_MENU);
+    (void)ft_worker_step_once(&g_ftrig_host_data, &g_mock_scratch, 25u);
+    CHECK(find_natv_pill(NATV_SRC_FIELD_TRIG) != NULL, "pill active before putback");
+    ftrig_putback();
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_FIELD_TRIG) == NULL, "L38 putback cleared pill");
 
 #if defined(__aarch64__)
     printf("TARGET=AArch64 field_triggers_v1: %d passed, %d failed\n", g_pass, g_fail);

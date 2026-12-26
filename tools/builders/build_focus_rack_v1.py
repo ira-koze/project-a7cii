@@ -39,6 +39,7 @@ import capstone as C
 MOD_ROOT    = _paths.MOD_ROOT
 STAGE_DIR   = _paths.work_dir("build_focus_rack_v1")
 UX_HDR      = _paths.find_file("ux_toast_bus.h")
+NATV_HDR    = _paths.find_file("natv_card_bus.h")
 W24_PEER_H  = _paths.find_file("wave24_frontier_peer.h")
 OUT_DIR     = STAGE_DIR / "out"
 OUT_PP      = OUT_DIR / "helper_pp"
@@ -705,6 +706,7 @@ def compile_pic_block(pool_h: Path):
             (td / fn).write_text(src_txt, encoding="utf-8")
         (td / "focus_rack_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes(UX_HDR.read_bytes())
+        (td / "natv_card_bus.h").write_bytes(NATV_HDR.read_bytes())
         (td / "wave24_frontier_peer.h").write_bytes(W24_PEER_H.read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(focus_avail)\nSECTIONS {\n  . = 0;\n"
@@ -944,6 +946,7 @@ def build_loader_sos(hdr_p: Path):
             "-Wall", "-Wextra", "-Werror",
             f"-DLEVEL={lvl}", f'-DPB_H="{hdr_p.as_posix()}"',
             f"-I{hdr_p.parent.as_posix()}",
+            f"-I{NATV_HDR.parent.as_posix()}",
             str(_paths.find_file("focus_rack_loader.c")),
             "-o", str(so_p),
         ])
@@ -1035,6 +1038,18 @@ def main():
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
              f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{STAGE_DIR.parent}", str(_paths.find_file("test_focus_rack_v1.c")), "-o", str(exe)])
         print(run([str(exe)]).strip())
+        if not _paths.skip_qemu():
+            import sys as _sys_q
+            if str(MOD_ROOT / "qemu-bench") not in _sys_q.path:
+                _sys_q.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+            import layer1_qemu_harness as L1  # type: ignore
+            qemu_bin, _ = L1.ensure_guest_binaries(PY)
+            a64_exe = Path(td) / "test_focus_rack_v1_a64"
+            run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-mcpu=cortex_a53",
+                 "-mno-outline-atomics", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+                 f"-I{STAGE_DIR}", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}", f"-I{STAGE_DIR.parent}",
+                 str(_paths.find_file("test_focus_rack_v1.c")), "-o", str(a64_exe)])
+            print("[QEMU AARCH64]", run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(a64_exe)]).strip().splitlines()[-1])
 
     cave_bytes, hook_bl = build_rx_cave()
     pb_s0, pb_ds, ptrs, pb_trees = build_sites(labels, cave_bytes, hook_bl)

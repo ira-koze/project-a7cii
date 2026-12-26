@@ -32,7 +32,7 @@ typedef mltn_i32 i32;
 typedef mltn_u64 u64;
 typedef mltn_i64 i64;
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 #define MLTN_SEC(s) __attribute__((section(s), noinline, used))
 #else
 #define MLTN_SEC(s) __attribute__((noinline))
@@ -260,7 +260,9 @@ _Static_assert(sizeof(struct mltn_data) <= 4096u, "mltn_data fits in 4 KB page")
 void *mltn_worker_main(void *arg);
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct mltn_hdr H = {
     MLTN_MAGIC, MLTN_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, MLTN_NROWS, 0u, 0u,
@@ -849,6 +851,9 @@ static int mltn_spawn_worker(void) {
     }
     return (rc == 0) ? 1 : 0;
 }
+
+static u64  mltn_appfw_base(void) { return H.base; }
+static void mltn_redraw_safe(volatile struct mltn_data *d) { mltn_request_redraw(d); }
 #else
 /* Host unit-test harness mocks (implemented in test_melanin_tone_v1.c) */
 extern struct mltn_data g_host_data;
@@ -930,7 +935,21 @@ static void mltn_emit_toast(volatile struct mltn_data *d, const char *m, u32 p, 
 static int  mltn_sample_spot_hw(volatile struct mltn_data *d, mltn_spot_reading_t *out) { (void)d; return host_sample_spot(out); }
 static u32  mltn_label_make(volatile struct mltn_data *d) { (void)d; return host_label_make(); }
 static int  mltn_spawn_worker(void) { return host_spawn_worker(); }
+static u64  mltn_appfw_base(void) { return 0ULL; }
+static void mltn_redraw_safe(volatile struct mltn_data *d) { (void)d; }
 #endif
+
+static void mltn_update_natv_pill(volatile struct mltn_data *d, u32 mode,
+                                  u32 has_spot, u32 band, u32 ire) {
+    if (mltn_natv_publish_pill(mltn_appfw_base(), mode, has_spot, band, ire) != 0u) {
+        mltn_redraw_safe(d);
+    }
+}
+
+static void mltn_clear_natv(volatile struct mltn_data *d) {
+    mltn_natv_clear_all(mltn_appfw_base());
+    mltn_redraw_safe(d);
+}
 
 static void mltn_sync_peer(volatile struct mltn_data *d) {
     d->peer.magic       = MLTN_MAGIC;
@@ -1158,6 +1177,8 @@ void *mltn_worker_main(void *arg) {
                 mltn_spot_reading_t rd;
                 mltn_zero(&rd, (u32)sizeof(rd));
                 if (mltn_sample_spot_hw(d, &rd)) {
+                    u32 prev_band = d->spot_band;
+                    u32 prev_ire  = d->spot_ire;
                     d->spot_reads++;
                     d->spot_band = rd.mst_band;
                     d->spot_ire  = rd.spot_ire;
@@ -1167,6 +1188,11 @@ void *mltn_worker_main(void *arg) {
                     d->peer.mst_band         = rd.mst_band;
                     d->peer.contrast_dev_x10 = rd.contrast_dev_x10;
                     d->peer.spot_seq++;
+                    if ((d->spot_reads == 1u || rd.mst_band != prev_band || rd.spot_ire != prev_ire) &&
+                        __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u &&
+                        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == MLTN_ROW_SPOT_METER) {
+                        mltn_update_natv_pill(d, MLTN_ROW_SPOT_METER, 1u, rd.mst_band, rd.spot_ire);
+                    }
                     if ((tick & 3u) == 0u || rd.mst_band != d->last_band_toasted) {
                         char msg[48];
                         mltn_format_spot_toast(msg, &rd);
@@ -1194,6 +1220,10 @@ void *mltn_worker_main(void *arg) {
             }
         }
         break;
+    }
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == MLTN_ROW_OFF) {
+        mltn_clear_natv(d);
     }
     return (void *)0;
 }
@@ -1275,6 +1305,7 @@ u32 mltn_commit(u32 alias) {
         d->err  = MLTN_ERR_OK;
         d->ok_cnt++;
         mltn_sync_peer(d);
+        mltn_clear_natv(d);
         mltn_emit_toast(d, "MELANIN LAB \xc2\xb7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
         ok = 1u;
     } else if (idx >= MLTN_ROW_FC_709 && idx <= MLTN_ROW_LUT_VELVET) {
@@ -1285,6 +1316,7 @@ u32 mltn_commit(u32 alias) {
             __atomic_add_fetch(&d->mode_seq, 1u, __ATOMIC_RELEASE);
             d->last = MLTN_ALIASES[idx];
             mltn_sync_peer(d);
+            mltn_update_natv_pill(d, idx, 0u, 0u, 0u);
             static const char toasts_z[] =
                 "MELANIN \xc2\xb7 MST 1-10 FC (REC.709)\0"
                 "MELANIN \xc2\xb7 MST 1-10 FC (S-LOG3)\0"
@@ -1294,6 +1326,8 @@ u32 mltn_commit(u32 alias) {
                 "MELANIN \xc2\xb7 STUDIO VELVET NO-ASH\0";
             u32 acc = (idx <= MLTN_ROW_FC_SLOG3) ? UX_ACCENT_TEAL : UX_ACCENT_GOLD;
             mltn_emit_toast(d, mltn_zstr_nth(toasts_z, idx - 1u), UX_PRIO_ACTION, acc, 1500u);
+        } else {
+            mltn_clear_natv(d);
         }
     } else {
         mltn_restore_stock_mlut(d);
@@ -1303,9 +1337,11 @@ u32 mltn_commit(u32 alias) {
         __atomic_add_fetch(&d->mode_seq, 1u, __ATOMIC_RELEASE);
         d->last = MLTN_ALIASES[MLTN_ROW_SPOT_METER];
         d->last_band_toasted = 0xFFu;
+        d->spot_reads = 0u;
         d->err = MLTN_ERR_OK;
         d->ok_cnt++;
         mltn_sync_peer(d);
+        mltn_update_natv_pill(d, MLTN_ROW_SPOT_METER, 0u, 0u, 0u);
         u32 ws = MLTN_WORKER_STOPPED;
         if (__atomic_compare_exchange_n(&d->worker_state, &ws, MLTN_WORKER_STARTING,
                                         0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -1352,6 +1388,7 @@ u32 mltn_putback(void) {
     mltn_restore_stock_mlut(d);
     mltn_free_ipsx_buf(d);
     mltn_sync_peer(d);
+    mltn_clear_natv(d);
     if (locked) __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
     return 0u;
 }

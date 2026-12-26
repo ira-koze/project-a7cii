@@ -190,8 +190,7 @@ swipe_common:
     add     x13, x15, #XPAN_SWIPE_MUTE_OFF
     ldar    w9, [x13]
     cbnz    w9, .Lpass_stock
-    ldr     w10, [x15, #XPAN_SWIPE_OV_OFF]
-    cbz     w10, .Lpass_stock
+    /* Wave 41: Always offer Stage-2 Clean Glass Wipe even when XPAN_SWIPE_OV_OFF == 0! */
     adr     x10, str_again
     adr     x16, .Lpass_stock
     b       .Lu_slate
@@ -199,8 +198,7 @@ swipe_common:
     add     x13, x15, #XPAN_SWIPE_MUTE_OFF
     ldar    w9, [x13]
     cbnz    w9, .Lconsume
-    ldr     w10, [x15, #XPAN_SWIPE_OV_OFF]
-    cbz     w10, .Lconsume
+    /* Wave 41: Allow Stage-2 Clean Glass (swipe_mute = 1) even with 0 Cinema Lab overlays! */
     mov     w9, #1
     stlr    w9, [x13]               /* w9=1: CPW-only hideCpWidget(1), mask=0 */
     adr     x16, .Lh_clean_toast

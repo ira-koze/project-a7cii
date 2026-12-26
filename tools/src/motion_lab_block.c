@@ -1,6 +1,7 @@
 /*
- * motion_lab_block.c — Wave 28 Level 37 Freestanding PIC Block (`motion_lab_c2_v1`)
- *                      Zero-ND Smooth Reflection (8/16/32f ARM64 NEON Stacker) +
+ * motion_lab_block.c — Wave 28/42 Level 37 Freestanding PIC Block (`motion_lab_c2_v1`)
+ *                      Zero-ND Smooth Reflection (8/16f ARM64 NEON Stacker) +
+ *                      Ultra-Fast 1/12800 s IMX710 Silicon-Safe E-Shutter (14-bit & 12-bit) +
  *                      Holy-Grail Day-to-Night Exposure-Ramping Timelapse +
  *                      Focus-Bracketed Hypertimelapse + Abort & Restore Stock
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
@@ -8,9 +9,9 @@
  * Non-Overlapping Ver. 2.01 Resource Allocation:
  *   - Donor Leaf : 0x05AF3EA8 (didx=0x044b >= 0x200, grp=1086, sid=0x0808, en9=0, fn88=0, fn90=1->0)
  *   - Native Rows: 7 exclusive iconless rows 3377..3383 @ 0x05A91BE0 (0 RB-tree rebinds!)
- *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave!
+ *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave (pure volatile CP data RAM RMW!)
  *   - OffBitmap  : Peer HUD render hook at hdr.e_hook (+0x34), magic 0x4E544F4D ('MOTN')
- *   - Toast Bus  : UXMB v1 (UX_SRC_MOTION = 24u, Cinema Lab Slot #25)
+ *   - Toast+NATV : UXMB v1 + NATV v1 corner pill (UX_SRC_MOTION = 24u, Cinema Lab Slot #25)
  *   - Safety     : 100% RAM-Only, 0 NVRAM, 0 float, 0 libc heap (anonymous mmap unmapped on finish!),
  *                  0 ADRP, 0 ARMv8.1 LSE, <= 65,520 B, DT_SONAME=libJit.so
  */
@@ -22,6 +23,10 @@ typedef int   (*pt_attr_init_t)(void *attr);
 typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
+typedef u64   (*sc_alloc_t)(u32 size, u32 *handle);
+typedef u64   (*sc_free_t)(u32 handle);
+typedef u32   (*sc_xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
+typedef int   (*sc_ccache_t)(int dir, u64 addr, u32 size);
 
 /* Verified Ver. 2.01 Cetus IPC structs (0 NVRAM!) */
 struct ipc_40ce_in { u32 seq_hdr, shutter_type, silent_mode, silent_sub; };
@@ -52,6 +57,8 @@ struct ml_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
 #include "motion_lab_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
+#include "scope_dmm_yield.h"
 
 /* Include pure-integer NEON & JPEG & Holy-Grail core directly into PIC TU */
 #include "motion_lab_neon.c"
@@ -128,6 +135,13 @@ struct ml_data {
     struct ml_hud_snap hud;
 
     u64 libobj_base;
+    u64 libsencore_base;
+    u32 eshut_armed;
+    u32 eshut_restore_req;
+    u32 eshut_applies;
+    u32 eshut_restores;
+    u32 eshut_guard_fails;
+    u32 eshut_fence_rejects;
     u64 rec[2u * ML_NLABELS];
 
     /* Read-only DCIM directory scan buffer + path scratch (kept off pthread stack!) */
@@ -394,7 +408,10 @@ static int ml_ipc_mf_step(volatile struct ml_data *d, u32 dir, u32 step) {
 
 static void ml_save_stock_hw(volatile struct ml_data *d) {
     if (d->saved.valid) return;
-    d->saved.orig_shutter_type = ml_read_u32_getter(APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, APPFW_SHUT_TYPE_OFF, 0u);
+    {
+        u32 prm = ml_read_u32_getter(APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, APPFW_SHUT_TYPE_OFF, 1u);
+        d->saved.orig_shutter_type = (prm == 3u) ? 2u : ((prm == 2u) ? 1u : 0u);
+    }
     d->saved.orig_focus_mode   = ml_read_u32_getter(APPFW_GETTER_FOCUS_MODE, G_FOCUS_MODE, APPFW_FOCUS_MODE_OFF, 0u);
     d->saved.orig_ev_idx       = ml_read_u32_getter(APPFW_EXP_COMP_FN, G_EXP_COMP, APPFW_EXP_COMP_OFF, 20u);
     d->saved.orig_iso_idx      = ml_read_u32_getter(APPFW_ISO_FN, G_ISO, APPFW_ISO_OFF, 4u);
@@ -419,6 +436,323 @@ static void ml_toast(const char *msg, u32 accent, u32 dur_ms) {
     if (H.base >= 0x10000ULL) {
         (void)ux_post_toast(H.base, UX_SRC_MOTION, UX_PRIO_ACTION, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     }
+}
+
+static void ml_natv_pill_set(const char *txt, u32 accent) {
+    if (H.base < 0x10000ULL) return;
+    volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+    if (nb) (void)natv_publish_pill(nb, UX_SRC_MOTION, accent, 0u, 0u, 0u, txt);
+}
+
+static void ml_natv_pill_clear(void) {
+    if (H.base < 0x10000ULL) return;
+    volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+    if (nb) (void)natv_clear_pill(nb, UX_SRC_MOTION);
+}
+
+/* =========================================================================
+ * Wave 42 Target B: Ephemeral 4096 B libsencore.so CP DMA for 1/12800 s E-Shutter
+ *   - 0 B CP code cave, 0 I-cache flush, 0 NVRAM, DMYL yield-aware!
+ *   - Strictly fenced by ml_eshut_write_allowed() to 4 volatile u16 slots ONLY.
+ *   - Mechanical Shutter 1/4000 s (0x1C00 @ 0x01AA4BEA & 0x01AA4C02) is RO-guarded!
+ * ========================================================================= */
+#define ML_CP_RAM_LO        0x00108000u
+#define ML_CP_RAM_HI        0x04000000u
+#define ML_AP_RAM_LO        0x80000000ULL
+#define ML_AP_RAM_HI        0x200000000ULL
+#define ML_DSB_SY()         __asm__ volatile("dsb sy" ::: "memory")
+
+struct ml_cp_io {
+    sc_alloc_t   alloc;
+    sc_free_t    dfree;
+    sc_ccache_t  ccache;
+    sc_xfer_t    xfer;
+    u32          dmm_handle;
+    u64          dma_phys;
+    i64          fd_mem;
+    i64          dma_map;
+    u64          dma_maplen;
+    volatile u8 *dma_buf;
+    int          dmm_yielded;
+};
+
+static u32 ml_read_rec_status(void) {
+    int ok = (H.base >= 0x10000ULL &&
+              ml_prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) ? 1 : 0;
+    u32 raw = ok ? *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF) : 1u;
+    return ml_rec_status_or_fail_closed(ok, raw);
+}
+
+static int ml_parse_hex(const char **pp, u64 *out) {
+    const char *p = *pp; u64 v = 0ULL; int n = 0;
+    for (;; p++, n++) {
+        char c = *p; u32 d;
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else break;
+        v = (v << 4u) | d;
+    }
+    *pp = p; *out = v;
+    return n;
+}
+
+static int ml_contains_cstr(const char *hay, u32 hlen, const char *ndl) {
+    u32 nl = 0u; while (ndl[nl]) nl++;
+    if (nl == 0u || nl > hlen) return 0;
+    for (u32 i = 0u; i + nl <= hlen; i++) {
+        u32 j = 0u;
+        while (j < nl && hay[i + j] == ndl[j]) j++;
+        if (j == nl) return 1;
+    }
+    return 0;
+}
+
+static u64 ml_find_sencore_base(void) {
+    static const char s_maps[] = "/proc/self/maps";
+    static const char s_sc[]   = "libsencore.so";
+    i64 fd = ml_sc(56 /* openat */, -100, (i64)(u64)s_maps, 0, 0, 0, 0);
+    if (fd < 0) return 0ULL;
+    char buf[512], line[256];
+    u32 lpos = 0u; u64 found = 0ULL;
+    for (;;) {
+        i64 n = ml_sc(63 /* read */, fd, (i64)(u64)buf, (i64)sizeof(buf), 0, 0, 0);
+        if (n <= 0) break;
+        for (i64 i = 0; i < n; i++) {
+            char c = buf[i];
+            if (c == '\n') {
+                line[lpos] = '\0';
+                if (ml_contains_cstr(line, lpos, s_sc)) {
+                    const char *p = line;
+                    u64 lo = 0ULL, hi = 0ULL, foff = 0ULL;
+                    if (ml_parse_hex(&p, &lo) && *p == '-') {
+                        p++;
+                        if (ml_parse_hex(&p, &hi)) {
+                            while (*p == ' ') p++;
+                            while (*p && *p != ' ') p++;
+                            while (*p == ' ') p++;
+                            if (ml_parse_hex(&p, &foff) && foff == 0ULL && lo >= 0x10000ULL) {
+                                found = lo; break;
+                            }
+                        }
+                    }
+                }
+                lpos = 0u;
+            } else if (lpos + 1u < sizeof(line)) {
+                line[lpos++] = c;
+            }
+        }
+        if (found != 0ULL) break;
+    }
+    (void)ml_sc(57 /* close */, fd, 0, 0, 0, 0, 0);
+    return found;
+}
+
+static u32 ml_cp_open(volatile struct ml_data *d, struct ml_cp_io *io) {
+    static const char s_mem[] = "/dev/mem";
+    ml_zero(io, (u32)sizeof(*io));
+    io->fd_mem = -1;
+
+    u64 sb = d->libsencore_base;
+    if (sb < 0x10000ULL) {
+        sb = ml_find_sencore_base();
+        if (sb >= 0x10000ULL) d->libsencore_base = sb;
+    }
+    if (sb < 0x10000ULL ||
+        !ml_prologue_ok(sb, LIBSC_ALLOC,  G_SC_ALLOC,  4u) ||
+        !ml_prologue_ok(sb, LIBSC_FREE,   G_SC_FREE,   4u) ||
+        !ml_prologue_ok(sb, LIBSC_CCACHE, G_SC_CCACHE, 4u) ||
+        !ml_prologue_ok(sb, LIBSC_XFER,   G_SC_XFER,   4u)) {
+        return ML_ERR_NO_SENCORE;
+    }
+    io->alloc  = (sc_alloc_t)(sb + LIBSC_ALLOC);
+    io->dfree  = (sc_free_t)(sb + LIBSC_FREE);
+    io->ccache = (sc_ccache_t)(sb + LIBSC_CCACHE);
+    io->xfer   = (sc_xfer_t)(sb + LIBSC_XFER);
+
+    io->dmm_yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
+    u32 handle = 0u;
+    u64 phys = 0ULL;
+    for (u32 r = 0u; r < 4u; r++) {
+        phys = io->alloc(4096u, &handle);
+        if (phys) break;
+        ml_sleep_ms(10u);
+    }
+    if (!phys || (phys & 0x3FULL) || phys < ML_AP_RAM_LO || phys + 4096ULL > ML_AP_RAM_HI) {
+        if (phys) (void)io->dfree(handle);
+        if (io->dmm_yielded) { scope_dmm_yield_release((sdy_u64)H.base); io->dmm_yielded = 0; }
+        return ML_ERR_DMA_FAIL;
+    }
+
+    i64 fd = ml_sc(56 /* openat */, -100, (i64)(u64)s_mem, 2L | 0x101000L /* O_RDWR|O_SYNC */, 0, 0, 0);
+    if (fd < 0) {
+        (void)io->dfree(handle);
+        if (io->dmm_yielded) { scope_dmm_yield_release((sdy_u64)H.base); io->dmm_yielded = 0; }
+        return ML_ERR_DMA_FAIL;
+    }
+    u64 lead   = phys & 0xFFFULL;
+    u64 maplen = (lead + 4096ULL + 0xFFFULL) & ~0xFFFULL;
+    i64 m = ml_sc(222 /* mmap */, 0, (i64)maplen, 3L /* PROT_RW */, 1L /* MAP_SHARED */, fd, (i64)(phys - lead));
+    if ((m & 0xFFFL) != 0 || (u64)m >= 0xFFFFFFFFFFFFF000ULL) {
+        (void)ml_sc(57 /* close */, fd, 0, 0, 0, 0, 0);
+        (void)io->dfree(handle);
+        if (io->dmm_yielded) { scope_dmm_yield_release((sdy_u64)H.base); io->dmm_yielded = 0; }
+        return ML_ERR_DMA_FAIL;
+    }
+    io->dmm_handle = handle;
+    io->dma_phys   = phys;
+    io->fd_mem     = fd;
+    io->dma_map    = m;
+    io->dma_maplen = maplen;
+    io->dma_buf    = (volatile u8 *)((u64)m + lead);
+    return ML_OK;
+}
+
+static void ml_cp_close(struct ml_cp_io *io) {
+    if (io->dma_map) {
+        (void)ml_sc(215 /* munmap */, io->dma_map, (i64)io->dma_maplen, 0, 0, 0, 0);
+        io->dma_map = 0;
+    }
+    if (io->fd_mem >= 0) {
+        (void)ml_sc(57 /* close */, io->fd_mem, 0, 0, 0, 0, 0);
+        io->fd_mem = -1;
+    }
+    if (io->dmm_handle && io->dfree) {
+        (void)io->dfree(io->dmm_handle);
+        io->dmm_handle = 0u;
+    }
+    if (io->dmm_yielded) {
+        scope_dmm_yield_release((sdy_u64)H.base);
+        io->dmm_yielded = 0;
+    }
+}
+
+static int ml_cp_read_u16(struct ml_cp_io *io, u32 addr, u16 *out) {
+    if ((addr & 1u) != 0u || addr < ML_CP_RAM_LO || addr + 2u > ML_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    u64 hi = ((u64)addr + 2ULL + 63ULL) & ~63ULL;
+    u32 n  = (u32)(hi - lo);
+    if (n > 128u) return 0;
+    if (io->ccache(0, lo, n) != 0) return 0;
+    if (io->xfer(0u, lo, io->dma_phys, n) != 0u) return 0;
+    ML_DSB_SY();
+    u32 off = (u32)((u64)addr - lo);
+    *out = (u16)((u32)io->dma_buf[off] | ((u32)io->dma_buf[off + 1u] << 8u));
+    return 1;
+}
+
+static int ml_cp_write_u16_fenced(volatile struct ml_data *d, struct ml_cp_io *io, u32 addr, u16 val) {
+    if (!ml_eshut_write_allowed(addr, 2u)) {
+        d->eshut_fence_rejects++;
+        return 0;
+    }
+    u64 lo = (u64)addr & ~63ULL;
+    u64 hi = ((u64)addr + 2ULL + 63ULL) & ~63ULL;
+    u32 n  = (u32)(hi - lo);
+    if (n != 64u) return 0;
+    if (io->ccache(0, lo, 64u) != 0) return 0;
+    if (io->xfer(0u, lo, io->dma_phys, 64u) != 0u) return 0;
+    ML_DSB_SY();
+    u32 off = (u32)((u64)addr - lo);
+    io->dma_buf[off]      = (u8)(val & 0xFFu);
+    io->dma_buf[off + 1u] = (u8)((val >> 8u) & 0xFFu);
+    ML_DSB_SY();
+    if (io->xfer(1u, io->dma_phys, lo, 64u) != 0u) return 0;
+    if (io->ccache(1, lo, 64u) != 0) return 0;
+    return 1;
+}
+
+static int ml_cp_read_eshut_snap(struct ml_cp_io *io, struct ml_eshut_snap *s) {
+    return ml_cp_read_u16(io, ML_CP_ESHUT_BASE_VA,       &s->s_base)     &&
+           ml_cp_read_u16(io, ML_CP_ESHUT_TVMAX_VA,      &s->s_tvmax)    &&
+           ml_cp_read_u16(io, ML_CP_MECH_VAR_GUARD_VA,   &s->s_mech_var) &&
+           ml_cp_read_u16(io, ML_CP_ESHUT_VAR_VA,        &s->s_var)      &&
+           ml_cp_read_u16(io, ML_CP_MECH_TVMAX_GUARD_VA, &s->s_mech_max) &&
+           ml_cp_read_u16(io, ML_CP_AE_FLOOR_GUARD_VA,   &s->s_ae_floor) &&
+           ml_cp_read_u16(io, ML_CP_ESHUT_AE_VA,         &s->s_ae_max);
+}
+
+static u32 ml_eshut_apply(volatile struct ml_data *d) {
+    if (!ml_eshut_exp_ns_safe_14b(ML_IMX710_12800_EXP_NS)) return ML_ERR_CP_GUARD;
+    if (ml_read_rec_status() != 0u) {
+        d->err = ML_ERR_REC_ACTIVE;
+        ml_toast("E-SHUT BLOCKED: REC ACTIVE", UX_ACCENT_WARN, 2200u);
+        return ML_ERR_REC_ACTIVE;
+    }
+    struct ml_cp_io io;
+    u32 rc = ml_cp_open(d, &io);
+    if (rc != ML_OK) {
+        d->err = rc;
+        ml_toast("E-SHUT: CP DMA UNAVAILABLE", UX_ACCENT_WARN, 2200u);
+        return rc;
+    }
+    struct ml_eshut_snap before;
+    if (!ml_cp_read_eshut_snap(&io, &before) || !ml_eshut_guards_ok(&before)) {
+        d->eshut_guard_fails++;
+        d->err = ML_ERR_CP_GUARD;
+        ml_cp_close(&io);
+        ml_toast("E-SHUT: CP GUARD MISMATCH", UX_ACCENT_WARN, 2200u);
+        return ML_ERR_CP_GUARD;
+    }
+    if (!ml_eshut_is_armed(&before)) {
+        int wok = ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_BASE_VA,  ML_TV_ESHUT_12800)     &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_TVMAX_VA, ML_TV_ESHUT_12800)     &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_VAR_VA,   ML_TV_ESHUT_VAR_12800) &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_AE_VA,    ML_TV_ESHUT_12800);
+        struct ml_eshut_snap after;
+        if (!wok || !ml_cp_read_eshut_snap(&io, &after) || !ml_eshut_is_armed(&after)) {
+            (void)ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_BASE_VA,  ML_TV_ESHUT_STOCK);
+            (void)ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_TVMAX_VA, ML_TV_ESHUT_STOCK);
+            (void)ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_VAR_VA,   ML_TV_ESHUT_VAR_STOCK);
+            (void)ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_AE_VA,    ML_TV_ESHUT_STOCK);
+            d->err = ML_ERR_CP_VERIFY;
+            ml_cp_close(&io);
+            ml_toast("E-SHUT: VERIFY FAILED", UX_ACCENT_WARN, 2200u);
+            return ML_ERR_CP_VERIFY;
+        }
+    }
+    ml_cp_close(&io);
+    d->eshut_armed = 1u;
+    d->eshut_applies++;
+    d->err = ML_OK;
+    ml_natv_pill_set("E-SHUT 1/12800", NATV_ACCENT_CYAN);
+    ml_toast("E-SHUT 1/12800 * 14B SAFE", UX_ACCENT_CYAN, 2200u);
+    return ML_OK;
+}
+
+static u32 ml_eshut_restore(volatile struct ml_data *d, u32 show_toast) {
+    ml_natv_pill_clear();
+    if (d->eshut_armed == 0u) return ML_OK;
+    struct ml_cp_io io;
+    u32 rc = ml_cp_open(d, &io);
+    if (rc != ML_OK) {
+        d->err = rc;
+        return rc;
+    }
+    struct ml_eshut_snap cur;
+    if (!ml_cp_read_eshut_snap(&io, &cur) || !ml_eshut_guards_ok(&cur)) {
+        d->eshut_guard_fails++;
+        d->err = ML_ERR_CP_GUARD;
+        ml_cp_close(&io);
+        return ML_ERR_CP_GUARD;
+    }
+    if (!ml_eshut_is_stock(&cur)) {
+        int wok = ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_BASE_VA,  ML_TV_ESHUT_STOCK)     &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_TVMAX_VA, ML_TV_ESHUT_STOCK)     &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_VAR_VA,   ML_TV_ESHUT_VAR_STOCK) &&
+                  ml_cp_write_u16_fenced(d, &io, ML_CP_ESHUT_AE_VA,    ML_TV_ESHUT_STOCK);
+        struct ml_eshut_snap after;
+        if (!wok || !ml_cp_read_eshut_snap(&io, &after) || !ml_eshut_is_stock(&after)) {
+            d->err = ML_ERR_CP_VERIFY;
+            ml_cp_close(&io);
+            return ML_ERR_CP_VERIFY;
+        }
+    }
+    ml_cp_close(&io);
+    d->eshut_armed = 0u;
+    d->eshut_restores++;
+    d->err = ML_OK;
+    if (show_toast) ml_toast("E-SHUT STOCK (1/8000)", UX_ACCENT_SLATE, 1800u);
+    return ML_OK;
 }
 
 /* =========================================================================
@@ -791,6 +1125,12 @@ void *motion_worker_main(void *arg) {
     volatile struct ml_data *d = DATA();
     __atomic_store_n(&d->worker_state, ML_WORKER_RUNNING, __ATOMIC_RELEASE);
     while (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE)) {
+        if (__atomic_exchange_n(&d->eshut_restore_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            (void)ml_eshut_restore(d, 1u);
+            if (d->active_mode == ML_MODE_ESHUT_12800 && d->eshut_armed == 0u) {
+                d->active_mode = ML_MODE_OFF_RESTORE;
+            }
+        }
         u32 req = __atomic_exchange_n(&d->pending_mode, 0u, __ATOMIC_ACQ_REL);
         if (req == 0u) {
             ml_sleep_ms(ML_TICK_MS);
@@ -800,13 +1140,19 @@ void *motion_worker_main(void *arg) {
         d->active_mode = req;
         if (req == ML_MODE_SMOOTH_8F)          ml_run_smooth_reflection(d, 8u);
         else if (req == ML_MODE_SMOOTH_16F)    ml_run_smooth_reflection(d, 16u);
-        else if (req == ML_MODE_SMOOTH_32F)    ml_run_smooth_reflection(d, 32u);
+        else if (req == ML_MODE_ESHUT_12800) {
+            if (ml_eshut_apply(d) == ML_OK) continue;
+            d->last = ML_MODE_OFF_RESTORE;
+        }
         else if (req == ML_MODE_HG_SUNSET)     ml_run_holygrail(d, 0u);
         else if (req == ML_MODE_HG_SUNRISE)    ml_run_holygrail(d, 1u);
         else if (req == ML_MODE_FOCUS_HYPERTL) ml_run_focus_hypertl(d);
-        d->active_mode = ML_MODE_OFF_RESTORE;
+        d->active_mode = d->eshut_armed ? ML_MODE_ESHUT_12800 : ML_MODE_OFF_RESTORE;
     }
     ml_restore_stock_hw(d);
+    (void)ml_eshut_restore(d, 0u);
+    ml_natv_pill_clear();
+    d->active_mode = ML_MODE_OFF_RESTORE;
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, ML_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
@@ -969,7 +1315,17 @@ u32 motion_commit(u32 alias) {
     if (idx == ML_MODE_OFF_RESTORE) {
         __atomic_store_n(&d->pending_mode, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
-        ml_toast("Motion Lab: Aborted & Stock Restored", UX_ACCENT_SLATE, 1800u);
+        ml_natv_pill_clear();
+        if (d->eshut_armed != 0u) {
+            __atomic_store_n(&d->eshut_restore_req, 1u, __ATOMIC_RELEASE);
+            ml_ensure_worker(d);
+        } else {
+            ml_toast("Motion Lab: Aborted & Stock Restored", UX_ACCENT_SLATE, 1800u);
+        }
+    } else if (idx == ML_MODE_ESHUT_12800) {
+        __atomic_store_n(&d->eshut_restore_req, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->pending_mode, idx, __ATOMIC_RELEASE);
+        if (ml_cetus_ready()) ml_ensure_worker(d);
     } else if (ml_cetus_ready()) {
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_mode, idx, __ATOMIC_RELEASE);

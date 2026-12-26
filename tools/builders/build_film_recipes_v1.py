@@ -552,6 +552,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         (td / "film_recipes_block.c").write_bytes((_paths.find_file("film_recipes_block.c")).read_bytes())
         (td / "film_recipes_pool.h").write_bytes(pool_h.read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
+        (td / "natv_card_bus.h").write_bytes((_paths.find_file("natv_card_bus.h")).read_bytes())
         (td / "link.ld").write_text(
             "ENTRY(rec_avail)\nSECTIONS {\n  . = 0;\n"
             "  .text : {\n"
@@ -568,15 +569,15 @@ def compile_pic_block(pool_h: Path, block_rows):
             encoding="ascii",
         )
         cflags = [
-            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-Os",
+            "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-Os",
             "-mcmodel=tiny",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
             "-fno-strict-aliasing",
             "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
-            "-fno-asynchronous-unwind-tables", "-mno-outline-atomics",
+            "-fno-asynchronous-unwind-tables", "-mno-outline-atomics", "-fno-vectorize", "-fno-slp-vectorize",
             "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
-            "-I", str(COMMON_DIR),
+            "-I", str(td), "-I", str(COMMON_DIR),
         ]
         obj_blk = td / "blk.o"
         elf     = td / "blk.elf"
@@ -953,7 +954,8 @@ def main():
     # 6. Cross-compile Levels 36, 37, 38 .so strictly inside OUT_DIR!
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only",
+        "-mno-outline-atomics", "-fno-vectorize", "-fno-slp-vectorize", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
@@ -964,17 +966,54 @@ def main():
     pb_h_arg = f'-DPB_H="{hdr_path.resolve().as_posix()}"'
 
     pins = {}
-    for lv in (36, 37, 38):
-        out_so = OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(readcheck_c), "-o", str(out_so)])
-        audit_built_so(out_so, lv)
-        data = out_so.read_bytes()
-        if lv == 37:
-            assert block in data, f"{out_so.name}: embedded pb_block bytes mismatch!"
-        sha = hashlib.sha256(data).hexdigest()
-        print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B), SHA256={sha}")
-        pins[lv] = (sha, len(data))
+    with tempfile.TemporaryDirectory() as td_l38_s:
+        td_l38 = Path(td_l38_s)
+        rc_txt = readcheck_c.read_text(encoding="utf-8")
+        natv_hook = (
+            '#if LEVEL == 38\n'
+            '#include "natv_card_bus.h"\n'
+            'static void l38_clear_natv_recipe(void) {\n'
+            '    u64 fn_va = 0;\n'
+            '    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;\n'
+            '    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x08000000ULL)) return;\n'
+            '    u64 blk = fn_va & ~0xFFFULL;\n'
+            '    u32 h32[8];\n'
+            '    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;\n'
+            '    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);\n'
+            '    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);\n'
+            '    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;\n'
+            '    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;\n'
+            '    u32 nmag = 0u, nver = 0u;\n'
+            '    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;\n'
+            '    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;\n'
+            '    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);\n'
+            '    (void)natv_clear_card(nb, NATV_SRC_RECIPE);\n'
+            '    (void)natv_clear_pill(nb, NATV_SRC_RECIPE);\n'
+            '}\n'
+            '#endif\n'
+            'static void pb_level(void)'
+        )
+        assert "static void pb_level(void)" in rc_txt
+        assert "    pb_run();\n    sys_close((int)pb_pm);" in rc_txt
+        rc_l38_txt = rc_txt.replace("static void pb_level(void)", natv_hook, 1).replace(
+            "    pb_run();\n    sys_close((int)pb_pm);",
+            "    pb_run();\n#if LEVEL == 38\n    l38_clear_natv_recipe();\n#endif\n    sys_close((int)pb_pm);",
+            1,
+        )
+        rc_l38 = td_l38 / "readcheck_l38.c"
+        rc_l38.write_text(rc_l38_txt, encoding="utf-8", newline="\n")
+        for lv in (36, 37, 38):
+            out_so = OUT_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
+            extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else (["-I", str(COMMON_DIR)] if lv == 38 else [])
+            src_c = rc_l38 if lv == 38 else readcheck_c
+            run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(src_c), "-o", str(out_so)])
+            audit_built_so(out_so, lv)
+            data = out_so.read_bytes()
+            if lv == 37:
+                assert block in data, f"{out_so.name}: embedded pb_block bytes mismatch!"
+            sha = hashlib.sha256(data).hexdigest()
+            print(f"BUILT STAGED {out_so.name}: {len(data)} B (<= 65520 B), SHA256={sha}")
+            pins[lv] = (sha, len(data))
 
     # 7. Run c2_level_run --selftest (36/36 per level = 108/108 PASS!)
     run_c2_selftests(pins, OUT_DIR)

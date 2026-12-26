@@ -611,7 +611,7 @@ def write_scalar_ref_tu(dst: Path):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("ghost_overlay_core.h", "ghost_overlay_neon.c", "ghost_overlay_block.c",
-               "ghost_overlay_loader.c", "ux_toast_bus.h", "scope_dmm_yield.h", "test_ghost_overlay_v1.c"):
+               "ghost_overlay_loader.c", "ux_toast_bus.h", "natv_card_bus.h", "scope_dmm_yield.h", "test_ghost_overlay_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
@@ -1089,7 +1089,7 @@ def main():
     pins = {}
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
+        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"', "-I", str(_find_src("natv_card_bus.h").parent),
                      str(_find_src("ghost_overlay_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()

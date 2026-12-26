@@ -146,9 +146,27 @@ def main() -> int:
         shutil.rmtree(out_pilot)
     out_data.mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(bridge_so, out_mods / "project_a7cii_bridge.so")
+    dst_bridge = out_mods / "project_a7cii_bridge.so"
+    shutil.copy2(bridge_so, dst_bridge)
+    bridge_sha = sha256_file(dst_bridge)
     (out_pilot / "modules.json").write_text(
-        json.dumps({"modules": [{"name": "project_a7cii_bridge.so", "enabled": True}]}, indent=2) + "\n",
+        json.dumps(
+            {
+                "schema": "pilot.modules.v2",
+                "model": "a7c2",
+                "firmware": "2.01",
+                "require_sha256": True,
+                "modules": [
+                    {
+                        "name": "project_a7cii_bridge.so",
+                        "enabled": True,
+                        "model": "a7c2",
+                        "sha256": bridge_sha,
+                    }
+                ],
+            },
+            indent=2,
+        ) + "\n",
         encoding="utf-8",
         newline="\n",
     )

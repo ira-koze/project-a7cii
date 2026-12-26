@@ -84,6 +84,12 @@ jobs:
       - name: Verify Wave 39 Optical QR Sync Generator (V1-V4 RS + SVG/PNG + Cross-Codec)
         run: python3 -B tools/tests/test_qr_labs_gen.py
 
+      - name: Verify Wave 43 Dual-Mode Timecode Jam-Sync Beacon & SMPTE 12M LTC .WAV Suite
+        run: python3 -B tools/tests/test_tc_beacon_sender.py
+
+      - name: Verify Wave 43 FreeD D1 60Hz VP Receiver & camdkit Blender/UE5 Suite
+        run: python3 -B tools/tests/test_freed_vp_receiver.py
+
       - name: Verify Wave 40 macOS Apple Silicon (aarch64-macos Mach-O) HOST_TEST guard
         run: python3 -B tools/tests/test_macos_macho_compile.py
 
@@ -618,6 +624,23 @@ jobs:
           compile_and_run test_anamorphic_ibis_v1 \
             "${REPO_ROOT}/tools/tests/test_anamorphic_ibis_v1.c"
 
+          # Wave 42 Native Clean-Room C Test Suites (+1 -> 47/47 total incl. 2 pilot-ap C suites)
+          compile_and_run test_menu_icons_ux_v1 \
+            "${REPO_ROOT}/tools/tests/test_menu_icons_ux_v1.c"
+
+          # Wave 43 Native Clean-Room C Test Suites (+4 -> 51/51 total incl. 2 pilot-ap C suites)
+          compile_and_run test_rec_mag_v1 \
+            "${REPO_ROOT}/tools/tests/test_rec_mag_v1.c"
+
+          compile_and_run test_tc_jamsync_v1 \
+            "${REPO_ROOT}/tools/tests/test_tc_jamsync_v1.c"
+
+          compile_and_run test_freed_vp_v1 \
+            "${REPO_ROOT}/tools/tests/test_freed_vp_v1.c"
+
+          compile_and_run test_midi_fiz_v1 \
+            "${REPO_ROOT}/tools/tests/test_midi_fiz_v1.c"
+
           # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
           gcc -std=c11 -O2 -Wall -Wextra -Werror \
             "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
@@ -651,7 +674,7 @@ jobs:
 
           python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
 
-          echo "ALL 46/46 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 51/51 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

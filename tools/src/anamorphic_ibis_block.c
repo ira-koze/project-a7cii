@@ -20,14 +20,15 @@
  *                    Row 6 (5233): "Auto-Sync De-Sq + 90deg"
  *   - CP RAM     : Ephemeral 4096 B DMM via sen_dma_transfer + _Z20sen_control_cache_cpimj
  *                  (DMYL yield-aware!) + strict whitelist fence on:
- *                    0x001158C0..0x001158FF (64 B volatile per-axis mailbox)
- *                    0x00115900..0x0011593F (52 B fail-closed Thumb-2 hook)
+ *                    0x001158C0..0x001158FF (64 B pure-data volatile per-axis mailbox)
+ *                    0x00C2FF40..0x00C2FF7F (52 B executable SOLID .text Thumb-2 hook)
  *                    0x00AB7AC0..0x00AB7AFF (4 B b.w @ 0x00ab7afa via 64 B RMW)
  *                  Strict rec_status == 0 guard, volatile RAM snapshot before first write,
  *                  readback verification + automatic rollback on fault, and 100% bit-exact
  *                  stock CP RAM restore on Off AND L38 Put-Back (H+0x34)!
  */
 #include "anamorphic_ibis_core.h"
+#include "natv_card_bus.h"
 
 typedef ai_u8  u8;
 typedef ai_u16 u16;
@@ -155,8 +156,9 @@ struct anib_data {
     /* +0x0240+: label records + exact stock 64 B CP RAM snapshots for bit-exact restore! */
     u64 rec_labels[2u * ANIBIS_NLABELS];
     u8  snap_mailbox[64];   /* stock 0x001158C0..0x001158FF */
-    u8  snap_cave[64];      /* stock 0x00115900..0x0011593F */
+    u8  snap_cave[64];      /* stock 0x00C2FF40..0x00C2FF7F */
     u8  snap_site_line[64]; /* stock 0x00AB7AC0..0x00AB7AFF */
+    u32 natv_pill_sig;      /* cached NATV pill signature to avoid redundant bus churn */
 };
 _Static_assert(__builtin_offsetof(struct anib_data, hud) == ANIBIS_HUD_DATA_OFF, "hud @ +0x0200");
 _Static_assert(sizeof(struct anib_data) <= 4096u, "anib_data must fit in 4 KB page");
@@ -204,7 +206,11 @@ static inline void an_wr32(u8 *p, u32 v) {
 }
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used, visibility("hidden")))
+#else
+__attribute__((used, visibility("hidden")))
+#endif
 const volatile struct anib_hdr H = {
     ANIBIS_MAGIC, ANIBIS_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, ANIBIS_NROWS, 0u, 0u,
@@ -213,6 +219,10 @@ const volatile struct anib_hdr H = {
 
 static inline volatile struct anib_data *D(void) {
     return (volatile struct anib_data *)(u64)H.data;
+}
+
+static inline natv_u64 an_appfw_base(void) {
+    return (natv_u64)H.base;
 }
 
 #define AN_DSB_SY() __asm__ volatile("dsb sy" ::: "memory")
@@ -558,6 +568,54 @@ static int an_cp_trigger_clean(struct anib_cp_io *io, u32 addr, u32 len) {
     return (io->ccache(0, (u64)addr, len) == 0) ? 1 : 0;
 }
 
+/* Raw DMA 32-bit peek: deliberately performs NO CP cache maintenance before transfer. */
+static int an_cp_peek_raw32(struct anib_cp_io *io, u32 addr, u32 *out) {
+    if ((addr & 3u) != 0u || addr < ANIBIS_CP_RAM_LO || (u64)addr + 4ULL > ANIBIS_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    u64 hi = ((u64)addr + 4ULL + 63ULL) & ~63ULL;
+    if (hi - lo != 64ULL) return 0;
+    if (io->xfer(0u, lo, io->dma_phys, 64u) != 0u) return 0;
+    AN_DSB_SY();
+    u32 off = (u32)((u64)addr - lo);
+    u8 b[4];
+    for (u32 i = 0u; i < 4u; i++) b[i] = io->dma_buf[off + i];
+    *out = an_rd32(b);
+    return 1;
+}
+
+/* Fence-enforced raw 64-byte DMA RMW 32-bit poke with ZERO ccache calls (cp_wake_heal proven!). */
+static int an_cp_poke_raw32(volatile struct anib_data *d, struct anib_cp_io *io, u32 addr, u32 val) {
+    if (!anib_cp_write_allowed(addr, 4u, io->verified_uipc_slot)) {
+        if (d) d->fence_rejects++;
+        return 0;
+    }
+    if ((addr & 3u) != 0u || addr < ANIBIS_CP_RAM_LO || (u64)addr + 4ULL > ANIBIS_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    u64 hi = ((u64)addr + 4ULL + 63ULL) & ~63ULL;
+    if (hi - lo != 64ULL) return 0;
+    if (io->xfer(0u, lo, io->dma_phys, 64u) != 0u) return 0;
+    AN_DSB_SY();
+    u32 off = (u32)((u64)addr - lo);
+    u8 b[4];
+    an_wr32(b, val);
+    for (u32 i = 0u; i < 4u; i++) io->dma_buf[off + i] = b[i];
+    AN_DSB_SY();
+    if (io->xfer(1u, io->dma_phys, lo, 64u) != 0u) return 0;
+    AN_DSB_SY();
+    if (d) d->dma_writes++;
+    return 1;
+}
+
+/* Invalidate-only CP data-cache line (sen_control_cache_cp direction 1). */
+static int an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len) {
+    if (len == 0u || len > 4096u || addr < ANIBIS_CP_RAM_LO || (u64)addr + len > ANIBIS_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    u64 hi = ((u64)addr + (u64)len + 63ULL) & ~63ULL;
+    u32 n  = (u32)(hi - lo);
+    if (n > 4096u) return 0;
+    return (io->ccache(1, lo, n) == 0) ? 1 : 0;
+}
+
 static int an_spawn_worker(volatile struct anib_data *d) {
     dlsym_t sym = an_get_dlsym();
     if (!sym) { d->err = ANIBIS_ERR_PTHREAD; return 0; }
@@ -596,6 +654,7 @@ static int an_spawn_worker(volatile struct anib_data *d) {
 /* ---- Host / QEMU unit-test hooks injected by test_anamorphic_ibis_v1.c ---- */
 static struct anib_data *g_host_d;
 static inline volatile struct anib_data *D(void) { return g_host_d; }
+static inline natv_u64 an_appfw_base(void) { return 0ULL; }
 static void an_sleep_ms(u32 ms);
 static void an_post_toast(volatile struct anib_data *d, u32 prio, u32 accent, const char *msg);
 static void an_ensure_labels(volatile struct anib_data *d);
@@ -608,12 +667,45 @@ static int  an_cp_read(struct anib_cp_io *io, u32 addr, u32 len, u8 *out);
 static int  an_cp_write_fenced(volatile struct anib_data *d, struct anib_cp_io *io,
                                u32 addr, const u8 *in, u32 len);
 static int  an_cp_trigger_clean(struct anib_cp_io *io, u32 addr, u32 len);
+static int  an_cp_peek_raw32(struct anib_cp_io *io, u32 addr, u32 *out);
+static int  an_cp_poke_raw32(volatile struct anib_data *d, struct anib_cp_io *io, u32 addr, u32 val);
+static int  an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len);
 static int  an_spawn_worker(volatile struct anib_data *d);
 #endif
 
 /* =========================================================================
  * Core CP Hook Install / Mailbox Update / I-Cache Flush / Bit-Exact Restore
  * ========================================================================= */
+
+static void an_clear_natv_pill(volatile struct anib_data *d) {
+    if (d) d->natv_pill_sig = 0u;
+    volatile struct natv_bus *bus = natv_discover_bus(an_appfw_base());
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_ANAM_IBIS);
+    (void)natv_clear_card(bus, NATV_SRC_ANAM_IBIS);
+}
+
+static void an_sync_natv_pill(volatile struct anib_data *d) {
+    if (!d) return;
+    u32 active = (d->hook_installed != 0u && d->cur_ratio_pct != 100u && d->shutdown == 0u) ? 1u : 0u;
+    u32 sig = active ? (0x80000000u | ((d->vert_swapped ? 1u : 0u) << 16u) | (d->cur_ratio_pct & 0xFFFFu)) : 0u;
+    if (sig == d->natv_pill_sig) return;
+    volatile struct natv_bus *bus = natv_discover_bus(an_appfw_base());
+    if (!bus) return;
+    if (!active) {
+        (void)natv_clear_pill(bus, NATV_SRC_ANAM_IBIS);
+        (void)natv_clear_card(bus, NATV_SRC_ANAM_IBIS);
+        d->natv_pill_sig = 0u;
+        return;
+    }
+    char ptxt[NATV_PILL_TEXT_CAP];
+    if (anib_fmt_pill(ptxt, (u32)sizeof(ptxt), active, d->cur_ratio_pct, d->vert_swapped)) {
+        u32 acc = d->vert_swapped ? NATV_ACCENT_GOLD : NATV_ACCENT_TEAL;
+        if (natv_publish_pill(bus, NATV_SRC_ANAM_IBIS, acc, NATV_PF_SHOW_REC, 0u, 0u, ptxt) != 0u) {
+            d->natv_pill_sig = sig;
+        }
+    }
+}
 
 static void an_sync_hud(volatile struct anib_data *d) {
     if (!d) return;
@@ -634,40 +726,7 @@ static void an_sync_hud(volatile struct anib_data *d) {
     h->rollbacks    = d->rollbacks;
     h->seq          = d->mb_seq;
     __atomic_store_n(&h->magic, ANIBIS_MAGIC, __ATOMIC_RELEASE);
-}
-
-/* Best-effort proven Wake-Heal CP L1 I-Cache + Branch Predictor Flush (ICIALLUIS+BPIALLIS).
- * Strictly verifies UIPC chain + zero cold cave, executes once, and immediately restores BOTH! */
-static void an_try_cp_icache_flush(volatile struct anib_data *d, struct anib_cp_io *io) {
-    u8 b4[4], cold[64], zeros[64];
-    an_zero(zeros, 64u);
-    if (!an_cp_read(io, ANIBIS_CP_UIPC_HDL_VA, 4u, b4)) return;
-    u32 uipc_node = an_rd32(b4);
-    if ((uipc_node & 3u) || uipc_node < ANIBIS_CP_RAM_LO || uipc_node + 0x20u >= ANIBIS_CP_RAM_HI) return;
-
-    u32 fn_slot = uipc_node + ANIBIS_CP_UIPC_FN_OFF;
-    if (!an_cp_read(io, fn_slot, 4u, b4)) return;
-    if (an_rd32(b4) != ANIBIS_CP_UIPC_STOCK_FN) return;
-
-    if (!an_cp_read(io, ANIBIS_CP_COLD_CAVE_VA, 64u, cold)) return;
-    if (!an_eq(cold, zeros, 64u)) return;
-
-    u8 stub64[64];
-    an_zero(stub64, 64u);
-    for (u32 i = 0u; i < 14u; i++) an_wr32(stub64 + i * 4u, ANIBIS_ICACHE_STUB[i]);
-    if (!an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, stub64, 64u)) return;
-
-    io->verified_uipc_slot = fn_slot;
-    u8 tgt_b[4], stock_b[4];
-    an_wr32(tgt_b, ANIBIS_CP_COLD_CAVE_VA);
-    an_wr32(stock_b, ANIBIS_CP_UIPC_STOCK_FN);
-    if (an_cp_write_fenced(d, io, fn_slot, tgt_b, 4u)) {
-        (void)an_cp_trigger_clean(io, ANIBIS_CP_RECEIPT_VA, 64u);
-        (void)an_cp_write_fenced(d, io, fn_slot, stock_b, 4u);
-        d->icache_flushes++;
-    }
-    io->verified_uipc_slot = 0u;
-    (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+    an_sync_natv_pill(d);
 }
 
 /* Readback-verified fenced write of a full 64-byte cache line */
@@ -679,6 +738,102 @@ static int an_cp_write_verify_64(volatile struct anib_data *d, struct anib_cp_io
     return an_eq(rb, want64, 64u);
 }
 
+/* Hardware-verified Wake-Heal CP L1 I-Cache + Branch Predictor Flush (ICIALLUIS+BPIALLIS).
+ * Uses cp_wake_heal_block.c's exact proven raw-poke flow (ZERO ccache(0) mid-swap!):
+ *   1. Verify uipc_node+0x14 == 0x00BEF5C3 and cold cave 0x00C2FF00 == 64 zero bytes.
+ *   2. Write & readback-verify 56 B ICIALLUIS+BPIALLIS+receipt stub at 0x00C2FF00.
+ *   3. Read r_before from 0x00117380.
+ *   4. Raw-poke fn_slot = 0x00C2FF00 (NO ccache!), raw-peek verify, invalidate fn_slot,
+ *      trigger ccache(0, 0x00117380, 64), poll/verify receipt r_after > r_before.
+ *   5. Raw-poke restore fn_slot = 0x00BEF5C3, invalidate fn_slot, dual readback verify
+ *      (raw peek + cached read, with fenced fallback if needed).
+ *   6. ONLY zero 0x00C2FF00 after final_rb == 0x00BEF5C3 is verified! */
+static int an_try_cp_icache_flush(volatile struct anib_data *d, struct anib_cp_io *io) {
+    u8 b4[4], cold[64], zeros[64], stub64[64];
+    an_zero(zeros, 64u);
+    if (!an_cp_read(io, ANIBIS_CP_UIPC_HDL_VA, 4u, b4)) return 0;
+    u32 uipc_node = an_rd32(b4);
+    if ((uipc_node & 3u) || uipc_node < ANIBIS_CP_RAM_LO || uipc_node + 0x20u >= ANIBIS_CP_RAM_HI) return 0;
+
+    u32 fn_slot = uipc_node + ANIBIS_CP_UIPC_FN_OFF;
+    if (!an_cp_read(io, fn_slot, 4u, b4)) return 0;
+    if (an_rd32(b4) != ANIBIS_CP_UIPC_STOCK_FN) return 0;
+
+    if (!an_cp_read(io, ANIBIS_CP_COLD_CAVE_VA, 64u, cold)) return 0;
+    if (!an_eq(cold, zeros, 64u)) return 0;
+
+    an_zero(stub64, 64u);
+    for (u32 i = 0u; i < 14u; i++) an_wr32(stub64 + i * 4u, ANIBIS_ICACHE_STUB[i]);
+    if (!an_cp_write_verify_64(d, io, ANIBIS_CP_COLD_CAVE_VA, stub64)) {
+        (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+        return 0;
+    }
+
+    if (!an_cp_read(io, ANIBIS_CP_RECEIPT_VA, 4u, b4)) {
+        (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+        return 0;
+    }
+    u32 r_before = an_rd32(b4);
+
+    io->verified_uipc_slot = fn_slot;
+
+    /* Raw-poke fn_slot -> 0x00C2FF00 WITHOUT calling ccache(0) mid-swap! */
+    int flushed = 0;
+    int rp_ok = an_cp_poke_raw32(d, io, fn_slot, ANIBIS_CP_COLD_CAVE_VA);
+    u32 rp_rb = 0u;
+    int rp_rb_ok = rp_ok ? an_cp_peek_raw32(io, fn_slot, &rp_rb) : 0;
+    if (rp_ok && rp_rb_ok && rp_rb == ANIBIS_CP_COLD_CAVE_VA) {
+        int inv_ok = an_cp_cache_invalidate(io, fn_slot, 4u);
+        u32 inv_rb = 0u;
+        int inv_rb_ok = inv_ok ? an_cp_peek_raw32(io, fn_slot, &inv_rb) : 0;
+        if (inv_ok && inv_rb_ok && inv_rb == ANIBIS_CP_COLD_CAVE_VA) {
+            if (an_cp_trigger_clean(io, ANIBIS_CP_RECEIPT_VA, 64u)) {
+                for (u32 poll = 0u; poll < 4u; poll++) {
+                    if (an_cp_read(io, ANIBIS_CP_RECEIPT_VA, 4u, b4) && an_rd32(b4) > r_before) {
+                        flushed = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Immediate raw-poke restore fn_slot -> 0x00BEF5C3 + invalidate + dual readback verify! */
+    int rest_ok = an_cp_poke_raw32(d, io, fn_slot, ANIBIS_CP_UIPC_STOCK_FN);
+    u32 rest_rb = 0u, final_rb = 0u;
+    int rest_rb_ok  = rest_ok ? an_cp_peek_raw32(io, fn_slot, &rest_rb) : 0;
+    int rest_inv_ok = an_cp_cache_invalidate(io, fn_slot, 4u);
+    int final_rb_ok = an_cp_peek_raw32(io, fn_slot, &final_rb);
+    int rest_verified = (rest_ok && rest_rb_ok && rest_rb == ANIBIS_CP_UIPC_STOCK_FN &&
+                         rest_inv_ok && final_rb_ok && final_rb == ANIBIS_CP_UIPC_STOCK_FN) ? 1 : 0;
+    if (!rest_verified) {
+        u8 stock_b[4];
+        an_wr32(stock_b, ANIBIS_CP_UIPC_STOCK_FN);
+        int wr_ok = an_cp_write_fenced(d, io, fn_slot, stock_b, 4u);
+        final_rb = 0u;
+        final_rb_ok = an_cp_peek_raw32(io, fn_slot, &final_rb);
+        rest_verified = (wr_ok && final_rb_ok && final_rb == ANIBIS_CP_UIPC_STOCK_FN) ? 1 : 0;
+    }
+    if (rest_verified) {
+        if (!an_cp_read(io, fn_slot, 4u, b4) || an_rd32(b4) != ANIBIS_CP_UIPC_STOCK_FN) {
+            rest_verified = 0;
+        }
+    }
+
+    io->verified_uipc_slot = 0u;
+
+    /* CRITICAL FAIL-SAFE: ONLY zero 0x00C2FF00 once fn_slot == 0x00BEF5C3 is verified!
+     * Leaving the valid tail-call stub intact is safe; zeroing live code crashes CP! */
+    if (rest_verified) {
+        (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+    }
+    if (flushed && rest_verified) {
+        d->icache_flushes++;
+        return 1;
+    }
+    return 0;
+}
+
 /* Roll back any partially written CP cache lines from exact volatile RAM snapshots */
 static void an_rollback_from_snap(volatile struct anib_data *d, struct anib_cp_io *io, int restore_site) {
     if (!d->snap_valid) return;
@@ -688,12 +843,17 @@ static void an_rollback_from_snap(volatile struct anib_data *d, struct anib_cp_i
         s_cave[i] = d->snap_cave[i];
         s_mb[i]   = d->snap_mailbox[i];
     }
+    int cave_safe_to_clear = 1;
     if (restore_site) {
         (void)an_cp_write_fenced(d, io, ANIBIS_CP_SITE_LINE_VA, s_site, 64u);
-        an_try_cp_icache_flush(d, io);
+        cave_safe_to_clear = an_try_cp_icache_flush(d, io);
     }
-    (void)an_cp_write_fenced(d, io, ANIBIS_CP_HOOK_CAVE_VA, s_cave, 64u);
+    /* Always clear mailbox first (magic!=ABIS makes hook fail-closed to exact stock 0x1B35).
+     * Only zero executable hook cave if I-cache flush succeeded or site was never patched! */
     (void)an_cp_write_fenced(d, io, ANIBIS_CP_MAILBOX_VA, s_mb, 64u);
+    if (cave_safe_to_clear) {
+        (void)an_cp_write_fenced(d, io, ANIBIS_CP_HOOK_CAVE_VA, s_cave, 64u);
+    }
     d->hook_installed = 0u;
     d->snap_valid     = 0u;
     d->rollbacks++;
@@ -725,9 +885,12 @@ static u32 an_restore_stock_cp(volatile struct anib_data *d) {
     if (!an_cp_write_verify_64(d, &io, ANIBIS_CP_SITE_LINE_VA, s_site)) {
         err = ANIBIS_ERR_VERIFY;
     } else {
-        an_try_cp_icache_flush(d, &io);
-        if (!an_cp_write_verify_64(d, &io, ANIBIS_CP_HOOK_CAVE_VA, s_cave) ||
-            !an_cp_write_verify_64(d, &io, ANIBIS_CP_MAILBOX_VA, s_mb)) {
+        int flushed = an_try_cp_icache_flush(d, &io);
+        if (!an_cp_write_verify_64(d, &io, ANIBIS_CP_MAILBOX_VA, s_mb)) {
+            err = ANIBIS_ERR_VERIFY;
+        } else if (!flushed) {
+            err = ANIBIS_ERR_ICACHE;
+        } else if (!an_cp_write_verify_64(d, &io, ANIBIS_CP_HOOK_CAVE_VA, s_cave)) {
             err = ANIBIS_ERR_VERIFY;
         }
     }
@@ -803,7 +966,7 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
         return ANIBIS_ERR_DMA_RD;
     }
 
-    /* Pre-flight Guard 1: 0x001158C0..0x0011593F MUST be 100% zero stock */
+    /* Pre-flight Guard 1: mailbox 0x001158C0 (+64B) & executable cave 0x00C2FF40 (+64B) MUST be 100% zero stock */
     if (!an_eq(cur_mb, zeros, 64u) || !an_eq(cur_cave, zeros, 64u)) {
         an_cp_close(&io);
         return ANIBIS_ERR_GUARD_CAVE;
@@ -824,10 +987,10 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
     d->snap_valid = 1u;
 
     /* Ordered install:
-     *   Step 1: Write & verify 64 B mailbox (0x001158C0)
-     *   Step 2: Write & verify 52 B Thumb-2 hook (0x00115900)
-     *   Step 3: Write & verify 4 B b.w #0x00115900 at 0x00ab7afa (via 64 B line RMW)
-     *   Step 4: Flush CP L1 I-cache + branch predictor!
+     *   Step 1: Write & verify 64 B pure-data mailbox (0x001158C0)
+     *   Step 2: Write & verify 52 B executable Thumb-2 hook (0x00C2FF40)
+     *   Step 3: Write & verify 4 B b.w #0x00C2FF40 at 0x00ab7afa (via 64 B line RMW)
+     *   Step 4: Hardware receipt-verified CP L1 I-cache + branch predictor flush!
      * Any failure rolls back ALL cache lines cleanly from snapshot! */
     u8 mb64[64], cave64[64], patched_site[64];
     u32 next_seq = d->mb_seq + 1u;
@@ -849,7 +1012,11 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
         return ANIBIS_ERR_VERIFY;
     }
 
-    an_try_cp_icache_flush(d, &io);
+    if (!an_try_cp_icache_flush(d, &io)) {
+        an_rollback_from_snap(d, &io, 1);
+        an_cp_close(&io);
+        return ANIBIS_ERR_ICACHE;
+    }
     an_cp_close(&io);
 
     d->hook_installed = 1u;
@@ -866,7 +1033,7 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
  * Level 37 Menu Callbacks (Ordered .text.1avail .. .text.7putback)
  * ========================================================================= */
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 #define ANIB_SEC(s) __attribute__((section(s), used, noinline))
 #else
 #define ANIB_SEC(s) __attribute__((noinline))
@@ -1059,5 +1226,6 @@ void anib_putback(void) {
     if (d->hook_installed || d->snap_valid) {
         d->err = an_restore_stock_cp(d);
     }
+    an_clear_natv_pill(d);
     an_sync_hud(d);
 }

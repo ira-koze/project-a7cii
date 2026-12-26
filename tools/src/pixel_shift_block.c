@@ -46,6 +46,7 @@ typedef u32  (*native_commit_t)(u32 alias);
 #include "pixel_shift_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define PS_MAGIC             0x54464853u /* 'SHFT' */
 #define PS_ALIAS_OFF         992u
@@ -509,6 +510,27 @@ extern void host_post_toast(const char *msg, u32 accent, u32 dur_ms);
 static void ps_wakeup_osd(void) {}
 #endif
 
+/* Wave 41: Crisp corner pill ("PSHIFT 4-SHOT" / "PSHIFT 16-SHOT"), cleared on Off (992) & L38 */
+__attribute__((noinline))
+static void ps_sync_natv_pill(u32 live_val) {
+#ifndef HOST_TEST
+    u64 base = H.base;
+#else
+    u64 base = 0ULL;
+#endif
+    volatile struct natv_bus *nb = natv_discover_bus(base);
+    if (!nb) return;
+    if (live_val == 1u) {
+        (void)natv_publish_pill(nb, NATV_SRC_PSHIFT, NATV_ACCENT_CYAN, 0u, 0u, 0u, "PSHIFT 4-SHOT");
+    } else if (live_val == 2u) {
+        (void)natv_publish_pill(nb, NATV_SRC_PSHIFT, NATV_ACCENT_CYAN, 0u, 0u, 0u, "PSHIFT 16-SHOT");
+    } else {
+        (void)natv_clear_card(nb, NATV_SRC_PSHIFT);
+        (void)natv_clear_pill(nb, NATV_SRC_PSHIFT);
+    }
+    ps_wakeup_osd();
+}
+
 static void ps_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
 #ifndef HOST_TEST
     ux_u64 ux_base = H.base;
@@ -746,6 +768,7 @@ u32 ps_commit(u32 alias) {
     u32 live_val = read_ps_cur_val();
     d->cur_val = live_val;
     d->ok_cnt++;
+    ps_sync_natv_pill((alias == PS_ALIAS_OFF) ? 0u : live_val);
     if (alias == PS_ALIAS_4SHOT) {
         if (live_val == 1u) {
             ps_post_toast("PIXEL SHIFT * 4-SHOT (0 NVRAM SAFE)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
@@ -788,6 +811,8 @@ u32 ps_sub4_commit(u32 sub_alias) {
     }
     if (read_ps_cur_val() != 1u) {
         (void)ps_commit(PS_ALIAS_4SHOT);
+    } else {
+        ps_sync_natv_pill(1u);
     }
     return ret;
 }
@@ -814,6 +839,8 @@ u32 ps_sub16_commit(u32 sub_alias) {
     }
     if (read_ps_cur_val() != 2u) {
         (void)ps_commit(PS_ALIAS_16SHOT);
+    } else {
+        ps_sync_natv_pill(2u);
     }
     return ret;
 }

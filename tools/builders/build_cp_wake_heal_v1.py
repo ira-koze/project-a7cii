@@ -33,6 +33,7 @@ from pathlib import Path
 WAVE_DIR = _paths.work_dir("build_cp_wake_heal_v1")
 MOD_ROOT = _paths.MOD_ROOT
 UX_HDR = _paths.find_file("ux_toast_bus.h")
+NATV_HDR = _paths.find_file("natv_card_bus.h")
 SDY_HDR = _paths.find_file("scope_dmm_yield.h")
 HELPER = (
     _paths.UPSTREAM_DIR
@@ -531,6 +532,7 @@ def compile_wake_block(region: Region) -> tuple[bytes, dict[str, int]]:
         ):
             shutil.copyfile((WAVE_DIR / name) if (WAVE_DIR / name).is_file() else _paths.find_file(name), td / name)
         shutil.copyfile(UX_HDR, td / "ux_toast_bus.h")
+        shutil.copyfile(NATV_HDR, td / "natv_card_bus.h")
         shutil.copyfile(SDY_HDR, td / "scope_dmm_yield.h")
         ld = td / "link.ld"
         ld.write_text(
@@ -736,98 +738,140 @@ def build_modules(region: Region) -> dict[int, tuple[str, int]]:
     ]
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
     pins: dict[int, tuple[str, int]] = {}
-    for level in (36, 37, 38):
-        out_so = WAVE_DIR / f"libJit_c2_level{level}_{design}.so"
-        telemetry = ["-DPB_DATA_WORDS=104"] if level == 36 else []
-        run(cc_so + [f"-DLEVEL={level}", *telemetry, f'-DPB_H="{pb_h.as_posix()}"', LOADER, "-o", out_so])
-        data = out_so.read_bytes()
-        audit_zero_nvram(data, out_so.name)
-        if len(data) > 65520:
-            raise ValueError(f"{out_so.name} exceeds 65,520 B ({len(data)} B)")
-        builders = _paths.REPO_ROOT / "tools" / "builders"
-        os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
-        sys.path.insert(0, str(builders))
-        import build_ff60p_menu_v1 as ff  # type: ignore
+    td_l38 = Path(tempfile.mkdtemp(prefix="wh_l38_"))
+    try:
+        rc_txt = LOADER.read_text(encoding="utf-8")
+        natv_hook = (
+            '#if LEVEL == 38\n'
+            '#include "natv_card_bus.h"\n'
+            'static void l38_clear_natv_wh(void) {\n'
+            '    u64 fn_va = 0;\n'
+            '    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;\n'
+            '    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x09900000ULL)) return;\n'
+            '    u64 blk = fn_va & ~0xFFFULL;\n'
+            '    u32 h32[8];\n'
+            '    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;\n'
+            '    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);\n'
+            '    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);\n'
+            '    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;\n'
+            '    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;\n'
+            '    u32 nmag = 0u, nver = 0u;\n'
+            '    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;\n'
+            '    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;\n'
+            '    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);\n'
+            '    (void)natv_clear_pill(nb, 8u);\n'
+            '}\n'
+            '#endif\n'
+            'static void pb_level(void)'
+        )
+        assert "static void pb_level(void)" in rc_txt
+        assert "    pb_run();\n    sys_close((int)pb_pm);" in rc_txt
+        rc_l38_txt = rc_txt.replace("static void pb_level(void)", natv_hook, 1).replace(
+            "    pb_run();\n    sys_close((int)pb_pm);",
+            "    pb_run();\n#if LEVEL == 38\n    l38_clear_natv_wh();\n#endif\n    sys_close((int)pb_pm);",
+            1,
+        )
+        rc_l38 = td_l38 / "readcheck_l38.c"
+        rc_l38.write_text(rc_l38_txt, encoding="utf-8", newline="\n")
+    except Exception:
+        shutil.rmtree(td_l38, ignore_errors=True)
+        raise
+    try:
+        for level in (36, 37, 38):
+            out_so = WAVE_DIR / f"libJit_c2_level{level}_{design}.so"
+            extra = ["-DPB_DATA_WORDS=104"] if level == 36 else (["-I", str(_paths.SRC_DIR)] if level == 38 else [])
+            src_c = rc_l38 if level == 38 else LOADER
+            run(cc_so + [f"-DLEVEL={level}", *extra, f'-DPB_H="{pb_h.as_posix()}"', src_c, "-o", out_so])
+            data = out_so.read_bytes()
+            audit_zero_nvram(data, out_so.name)
+            if len(data) > 65520:
+                raise ValueError(f"{out_so.name} exceeds 65,520 B ({len(data)} B)")
+            builders = _paths.REPO_ROOT / "tools" / "builders"
+            os.environ["A7CII_MOD_ROOT"] = str(MOD_ROOT)
+            sys.path.insert(0, str(builders))
+            import build_ff60p_menu_v1 as ff  # type: ignore
 
-        so_elf = ff.Elf64(out_so)
-        soname = elf_soname(data)
-        if soname != "libJit.so":
-            raise ValueError(f"wrong DT_SONAME on {out_so.name}: {soname!r}")
-        pwrite_cnt = 0
-        for _, flags, off, va, _, fsz, _, _ in so_elf.loads:
-            if not (flags & 1):
-                continue
-            prev_x8_imm = None
-            for ins in md.disasm(data[off : off + (fsz & ~3)], va):
-                mn = ins.mnemonic.lower()
-                if any(mn.startswith(prefix) for prefix in FORBIDDEN_LSE_PREFIXES):
-                    raise ValueError(f"LSE {mn} in {out_so.name} at {ins.address:#x}")
-                if FP_SIMD_RE.search(ins.op_str):
-                    raise ValueError(f"FP/SIMD {mn} {ins.op_str} in {out_so.name} at {ins.address:#x}")
-                if mn == "mov" and ins.op_str.startswith("x8, #"):
-                    try:
-                        prev_x8_imm = int(ins.op_str.split("#")[1], 0)
-                    except Exception:
-                        prev_x8_imm = None
-                elif mn == "svc" and prev_x8_imm == 68:
-                    pwrite_cnt += 1
-                elif mn in ("b", "bl", "ret", "br", "blr"):
-                    prev_x8_imm = None
-        if level == 36 and pwrite_cnt != 0:
-            raise ValueError(f"L36 {out_so.name} must have 0 pwrite64 syscalls, found {pwrite_cnt}")
-        digest = hashlib.sha256(data).hexdigest()
-        pins[level] = (digest, len(data))
-        print(f"{region.name}: L{level} {out_so.name}: {len(data)} B pwrite64={pwrite_cnt} SHA256={digest}")
-    doc = {
-        "design": design,
-        "version": 1,
-        "build": "a7c2_201",
-        "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
-        "title": "Wave 32.2 RAM-only CP Wake-Heal (DMYL Yield + Early-Resume Retry + DMM I-Cache Fix)",
-        "kind": "pb_block",
-        "artifact": "appFw.so, RAM only (0 NAND, 0 NVRAM)",
-        "region": region.name,
-        "magic": f"0x{region.magic:08x}",
-        "leaf_va": f"0x{WH_LEAF_VA:x}",
-        "tick_off": "0x40",
-        "block_bytes": len(block_blob),
-        "cp_modules": list(region.modules),
-        "pins": {str(k): {"sha256": v[0], "bytes": v[1]} for k, v in pins.items()},
-    }
-    doc_text = json.dumps(doc, indent=2) + "\n"
-    (WAVE_DIR / f"{design}.json").write_text(doc_text, encoding="utf8", newline="\n")
-
-    # Read-only cross-module collision audit against deployed appFw headers (excluding self)
-    ours_write = {b for va, _, _, _ in pb_ptrs for b in range(va, va + 8)}
-    ours_guard = {b for va, _, ob, _, _ in pb_ds for b in range(va, va + len(ob))}
-    scanned = 0
-    for pdir in (TEST_CT6 / "helper", TEST_CT6 / "helper_pp", KIT_CT6 / "helper", KIT_CT6 / "helper_pp"):
-        if not pdir.is_dir():
-            continue
-        for hp in sorted(pdir.rglob("expected_*.h")):
-            if "cp_wake_heal" in hp.name:
-                continue
-            txt = hp.read_text(encoding="utf-8", errors="replace")
-            if '"appFw.so"' not in txt:
-                continue
-            scanned += 1
-            for arr in ("mp_lm", "mp_ld", "pb_s0", "pb_ds"):
-                am = re.search(rf"\b{arr}\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
-                if not am:
+            so_elf = ff.Elf64(out_so)
+            soname = elf_soname(data)
+            if soname != "libJit.so":
+                raise ValueError(f"wrong DT_SONAME on {out_so.name}: {soname!r}")
+            pwrite_cnt = 0
+            for _, flags, off, va, _, fsz, _, _ in so_elf.loads:
+                if not (flags & 1):
                     continue
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\{", am.group(1)):
-                    va, ln, kd = int(m.group(1), 0), int(m.group(2)), int(m.group(3))
-                    for b in range(va, va + ln):
-                        if b in ours_write or (kd != 0 and b in ours_guard):
-                            raise ValueError(f"COLLISION with {hp.name} {arr} 0x{va:x}+{ln}")
-            pm = re.search(r"\bpb_ptr\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
-            if pm:
-                for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,", pm.group(1)):
-                    va = int(m.group(1), 16)
-                    for b in range(va, va + 8):
-                        if b in ours_write or b in ours_guard:
-                            raise ValueError(f"COLLISION with {hp.name} pb_ptr 0x{va:x}")
-    print(f"{region.name}: collision audit PASS (0 collisions across {scanned} peer appFw headers)")
+                prev_x8_imm = None
+                for ins in md.disasm(data[off : off + (fsz & ~3)], va):
+                    mn = ins.mnemonic.lower()
+                    if any(mn.startswith(prefix) for prefix in FORBIDDEN_LSE_PREFIXES):
+                        raise ValueError(f"LSE {mn} in {out_so.name} at {ins.address:#x}")
+                    if FP_SIMD_RE.search(ins.op_str):
+                        raise ValueError(f"FP/SIMD {mn} {ins.op_str} in {out_so.name} at {ins.address:#x}")
+                    if mn == "mov" and ins.op_str.startswith("x8, #"):
+                        try:
+                            prev_x8_imm = int(ins.op_str.split("#")[1], 0)
+                        except Exception:
+                            prev_x8_imm = None
+                    elif mn == "svc" and prev_x8_imm == 68:
+                        pwrite_cnt += 1
+                    elif mn in ("b", "bl", "ret", "br", "blr"):
+                        prev_x8_imm = None
+            if level == 36 and pwrite_cnt != 0:
+                raise ValueError(f"L36 {out_so.name} must have 0 pwrite64 syscalls, found {pwrite_cnt}")
+            digest = hashlib.sha256(data).hexdigest()
+            pins[level] = (digest, len(data))
+            print(f"{region.name}: L{level} {out_so.name}: {len(data)} B pwrite64={pwrite_cnt} SHA256={digest}")
+        doc = {
+            "design": design,
+            "version": 1,
+            "build": "a7c2_201",
+            "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
+            "title": "Wave 32.2 RAM-only CP Wake-Heal (DMYL Yield + Early-Resume Retry + DMM I-Cache Fix)",
+            "kind": "pb_block",
+            "artifact": "appFw.so, RAM only (0 NAND, 0 NVRAM)",
+            "region": region.name,
+            "magic": f"0x{region.magic:08x}",
+            "leaf_va": f"0x{WH_LEAF_VA:x}",
+            "tick_off": "0x40",
+            "block_bytes": len(block_blob),
+            "cp_modules": list(region.modules),
+            "pins": {str(k): {"sha256": v[0], "bytes": v[1]} for k, v in pins.items()},
+        }
+        doc_text = json.dumps(doc, indent=2) + "\n"
+        (WAVE_DIR / f"{design}.json").write_text(doc_text, encoding="utf8", newline="\n")
+
+        # Read-only cross-module collision audit against deployed appFw headers (excluding self)
+        ours_write = {b for va, _, _, _ in pb_ptrs for b in range(va, va + 8)}
+        ours_guard = {b for va, _, ob, _, _ in pb_ds for b in range(va, va + len(ob))}
+        scanned = 0
+        for pdir in (TEST_CT6 / "helper", TEST_CT6 / "helper_pp", KIT_CT6 / "helper", KIT_CT6 / "helper_pp"):
+            if not pdir.is_dir():
+                continue
+            for hp in sorted(pdir.rglob("expected_*.h")):
+                if "cp_wake_heal" in hp.name:
+                    continue
+                txt = hp.read_text(encoding="utf-8", errors="replace")
+                if '"appFw.so"' not in txt:
+                    continue
+                scanned += 1
+                for arr in ("mp_lm", "mp_ld", "pb_s0", "pb_ds"):
+                    am = re.search(rf"\b{arr}\[[A-Z_0-9]*\]\s*=\s*\{{(.*?)\}};", txt, re.S)
+                    if not am:
+                        continue
+                    for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\{", am.group(1)):
+                        va, ln, kd = int(m.group(1), 0), int(m.group(2)), int(m.group(3))
+                        for b in range(va, va + ln):
+                            if b in ours_write or (kd != 0 and b in ours_guard):
+                                raise ValueError(f"COLLISION with {hp.name} {arr} 0x{va:x}+{ln}")
+                pm = re.search(r"\bpb_ptr\[[A-Z_0-9]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+                if pm:
+                    for m in re.finditer(r"\{\s*(0x[0-9a-fA-F]+)\s*,", pm.group(1)):
+                        va = int(m.group(1), 16)
+                        for b in range(va, va + 8):
+                            if b in ours_write or b in ours_guard:
+                                raise ValueError(f"COLLISION with {hp.name} pb_ptr 0x{va:x}")
+        print(f"{region.name}: collision audit PASS (0 collisions across {scanned} peer appFw headers)")
+    finally:
+        shutil.rmtree(td_l38, ignore_errors=True)
     return pins
 
 

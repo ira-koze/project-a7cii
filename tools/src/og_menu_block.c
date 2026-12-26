@@ -59,6 +59,7 @@ struct og_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[12]; };
 
 #include "og_menu_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
 
 struct hdr {
@@ -84,7 +85,7 @@ struct data {
     u64 libmpr_base;
     u64 libsencore_base;
     u32 pending_alias;
-    u32 pending_pad;
+    u32 m1_hevc_healed; /* 0=unchecked, 1=already PredMode=1, 2=auto-upgraded legacy Mode 1 PredMode=3->1 */
     u64 rec[2 * OG_NLABELS];
 };
 
@@ -154,6 +155,24 @@ _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB data p
 #define OG_ERR_REC_ACTIVE  21u
 #define OG_ERR_QUIESCE     22u
 #define OG_ERR_RESTART     23u
+#define OG_ERR_FMT_SI      24u /* 5.7K/6.9K refused under XAVC S-I 4K (CD 0x0bde0000 > A0_57K 0x0477 0x00d90000) */
+#define OG_ERR_APSC_ON     25u /* Open Gate refused while APS-C S35 Shooting == ON (stride wrap / crop conflict) */
+
+/* Exact Ver. 2.01 VAL_setting_file_format enum (0x0286608c -> 0x07e6cbd8) */
+#define OG_MOV_FMT_XAVC_HS_4K 6u
+#define OG_MOV_FMT_XAVC_S_4K  7u
+#define OG_MOV_FMT_XAVC_S_HD  8u
+#define OG_MOV_FMT_XAVC_SI_4K 9u
+#define OG_MOV_FMT_INVALID    12u
+
+/* Exact Ver. 2.01 setting_super_35mm_t enum (0x0285f180 -> 0x07e5d550): 0=OFF, 1=AUTO, 2=ON */
+#define OG_APSC_OFF           0u
+#define OG_APSC_AUTO          1u
+#define OG_APSC_ON            2u
+
+/* Exact Ver. 2.01 Proxy Rec enum (0x02860dc8 -> 0x07e65c38): 0=ON, 1=OFF, 2=INVALID */
+#define OG_PROXY_ON           0u
+#define OG_PROXY_OFF          1u
 
 /* Exact Ver. 2.01 appFw.so is_movie_mode (0x02d464e4): bits 12..16, 27 = Normal Movie only (excludes S&Q & Time-lapse) */
 #define OG_NORMAL_MOVIE_MASK 0x0801f000u
@@ -172,7 +191,11 @@ static inline int mpr_enter_err_ok(u32 e) {
 #define OG_HOOKS_STOCK     2u
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct hdr H = { OG_MAGIC, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0, 0, 0 } };
 #define FN(type, addr) ((type)(H.base + (addr)))
 #define DATA() ((volatile struct data *)H.data)
@@ -213,6 +236,10 @@ extern u32  host_sysmode(void);
 extern u32  host_rec_status(void);
 extern u32  host_shoot_mode(void);
 extern u32  host_uvc_mode(void);
+extern u32  host_movie_fmt(void);
+extern u32  host_movie_fps(void);
+extern u32  host_apsc_mode(void);
+extern u32  host_proxy_rec(void);
 extern int  host_model_lock_owned(void);
 extern void host_release_model_mutex(void);
 extern void host_restraint_model_mutex(void);
@@ -370,6 +397,56 @@ static int uvc_streaming_active(void) {
         if (fn[k] != G_UVC_MODE[k]) return 0;
     }
     return (*(const volatile u32 *)(H.base + APPFW_UVC_MODE_OFF) != 0u) ? 1 : 0;
+}
+
+/* Wave 42 Ver. 2.01 Live Movie Settings Getters (100% prologue + boot-guard verified, fail-safe unknown=0xffu):
+ *   - Movie File Format: 6=XAVC HS 4K, 7=XAVC S 4K, 8=XAVC S HD, 9=XAVC S-I 4K, 10=XAVC S-I HD, 11=DCI 4K
+ *   - Movie Rec FPS:     0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p
+ *   - APS-C S35 Mode:    0=OFF, 1=AUTO, 2=ON
+ *   - Proxy Recording:   0=ON,  1=OFF,  2=INVALID */
+static u32 read_movie_fmt(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok_n(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT, 5u) ||
+        !prologue_ok_n(H.base, APPFW_MOV_FMT_BAK_FN, G_MOV_FMT_BAK, 5u)) return 0xffu;
+    u32 *pfmt = FN(mode_t_, APPFW_MOV_FMT_FN)();
+    u32 *pbak = FN(mode_t_, APPFW_MOV_FMT_BAK_FN)();
+    if (!pfmt) return 0xffu;
+    u32 fmt = *pfmt;
+    if (fmt == OG_MOV_FMT_INVALID) {
+        if (!pbak) return 0xffu;
+        fmt = *pbak;
+    }
+    return (fmt < OG_MOV_FMT_INVALID) ? fmt : 0xffu;
+}
+
+static u32 read_movie_fps(void) {
+    u32 fmt = read_movie_fmt();
+    if (fmt == 0xffu || fmt < 5u || fmt > 11u) return 0xffu;
+    if (!prologue_ok_n(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5, 5u)) return 0xffu;
+    u32 *pfps = FN(mode_t_, APPFW_FPS_FMT5_FN)();
+    if (!pfps) return 0xffu;
+    u32 *slot = pfps + (fmt - 5u) * 10u;
+    u32 fps = slot[0];
+    if (fps == 8u) fps = slot[2];
+    return (fps <= 7u) ? fps : 0xffu;
+}
+
+static u32 read_apsc_mode(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok_n(H.base, APPFW_APSC_FN, G_APSC, 5u)) return 0xffu;
+    u64 bak_va = H.base + APPFW_APSC_BAK_OFF;
+    if (*(const volatile u64 *)(bak_va + 8UL) != bak_va) return 0xffu;
+    u32 v = *(const volatile u32 *)(H.base + APPFW_APSC_OFF);
+    return (v <= 2u) ? v : 0xffu;
+}
+
+static u32 read_proxy_rec(void) {
+    if (H.base < 0x10000UL) return 0xffu;
+    if (!prologue_ok_n(H.base, APPFW_PROXY_FN, G_PROXY, 5u)) return 0xffu;
+    u64 bak_va = H.base + APPFW_PROXY_BAK_OFF;
+    if (*(const volatile u64 *)(bak_va + 8UL) != bak_va) return 0xffu;
+    u32 v = *(const volatile u32 *)(H.base + APPFW_PROXY_OFF);
+    return (v <= 2u) ? v : 0xffu;
 }
 
 static int parse_hex(const char *s, u64 *out, const char **endp) {
@@ -562,6 +639,10 @@ static void call_img_set_movie_ee(u32 req_id, u32 *out_err) { host_img_set_movie
 static void call_mpr_exit_rec(u32 *out_err) { host_mpr_exit_rec(out_err); }
 static void call_mpr_enter_rec(u32 shoot_mode, u32 *out_err) { host_mpr_enter_rec(shoot_mode, out_err); }
 static int uvc_streaming_active(void) { return (host_uvc_mode() != 0u) ? 1 : 0; }
+static u32 read_movie_fmt(void)       { return host_movie_fmt(); }
+static u32 read_movie_fps(void)       { return host_movie_fps(); }
+static u32 read_apsc_mode(void)       { return host_apsc_mode(); }
+static u32 read_proxy_rec(void)       { return host_proxy_rec(); }
 static int cp_read_lines(struct og_io *io, u64 addr, u32 len, u8 **out_at) {
     u64 base = addr & ~63UL;
     u32 n = (u32)(((addr + len + 63UL) & ~63UL) - base);
@@ -600,8 +681,73 @@ __attribute__((noinline)) static void og_emit_toast(u32 prio, u32 accent, u32 du
     (void)ux_post_toast(base, UX_SRC_OG, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
 }
 
+__attribute__((noinline)) static void og_publish_pill(u32 accent, const char *text) {
+#ifndef HOST_TEST
+    natv_u64 base = (natv_u64)H.base;
+#else
+    natv_u64 base = 0ULL;
+#endif
+    volatile struct natv_bus *bus = natv_discover_bus(base);
+    if (bus) {
+        (void)natv_publish_pill(bus, UX_SRC_OG, accent, NATV_PF_SHOW_REC, 0u, 0u, text);
+    }
+}
+
+__attribute__((noinline)) static void og_clear_pill(void) {
+#ifndef HOST_TEST
+    natv_u64 base = (natv_u64)H.base;
+#else
+    natv_u64 base = 0ULL;
+#endif
+    volatile struct natv_bus *bus = natv_discover_bus(base);
+    if (bus) {
+        (void)natv_clear_pill(bus, UX_SRC_OG);
+    }
+}
+
 __attribute__((noinline)) static void og_emit_uvc_toast(void) {
     og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "UVC ACTIVE * 16:9 SAFE (FILM LIVE)");
+}
+
+__attribute__((noinline)) static void og_emit_mode_ux(u32 mode) {
+    if (mode == 0u) {
+        og_clear_pill();
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u, "OPEN GATE * OFF (16:9)");
+        return;
+    }
+    u32 fps = read_movie_fps();
+    u32 want_fps = OG_IS_PAL ? 3u : 4u; /* PAL 25p (3) / NTSC 24p (4) */
+    if (fps != 0xffu && fps != want_fps) {
+        if (OG_IS_PAL) {
+            og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u, "OG ARMED * SET 25P FPS");
+            og_publish_pill(NATV_ACCENT_GOLD, "OG ARMED * SET 25P");
+        } else {
+            og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u, "OG ARMED * SET 24P FPS");
+            og_publish_pill(NATV_ACCENT_GOLD, "OG ARMED * SET 24P");
+        }
+        return;
+    }
+    if (mode >= 2u && mode <= 4u && read_proxy_rec() == OG_PROXY_ON) {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_GOLD, 2600u, "OG >4K * TURN PROXY OFF");
+        og_publish_pill(NATV_ACCENT_GOLD, "OG >4K * PROXY ON");
+        return;
+    }
+    if (mode == 1u) {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u, "OPEN GATE * 4K 3:2 READY");
+        og_publish_pill(NATV_ACCENT_CYAN, "OG 4K 3:2 * READY");
+    } else if (mode == 2u) {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u, "OPEN GATE * 5.7K 3:2 READY");
+        og_publish_pill(NATV_ACCENT_CYAN, "OG 5.7K * READY");
+    } else if (mode == 3u) {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u, "OPEN GATE * 6.9K 2.4:1 READY");
+        og_publish_pill(NATV_ACCENT_CYAN, "OG 6.9K * READY");
+    } else if (mode == 4u) {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u, "OPEN GATE * 5.7K 2.4:1 READY");
+        og_publish_pill(NATV_ACCENT_CYAN, "OG 5.7K 2.4 * RDY");
+    } else {
+        og_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u, "OPEN GATE * 4K 2.4:1 READY");
+        og_publish_pill(NATV_ACCENT_CYAN, "OG 4K 2.4 * READY");
+    }
 }
 
 /* Wave 33: Ver. 2.01-proven In-Movie Quiesce & Restart (Zero Stills-Dial Dance!):
@@ -808,7 +954,18 @@ static int check_av_guards(const volatile u8 *win) {
     return 1;
 }
 
-static int check_av_mode(const volatile u8 *win, u32 mode) {
+/* Wave 42 boot-compat helper: check if rel_off is one of the 24 Mode 1 4K 3:2 HEVC PredMode/M
+ * bytes that unowned cold-boot og_multi_file_w15_c2_v1 writes as 3 (fixed to 1 here to prevent
+ * Imola2 VCD MultiBuf 0x00e98000 > DMM 0x0477 0x00d90000 overflow err 0x3000!). */
+static int is_m1_legacy_hevc_rel(u32 rel_off) {
+    for (u32 k = 0u; k < OG_M1_LEGACY_HEVC_CNT; k++) {
+        if (OG_M1_LEGACY_HEVC_RELS[k] == rel_off) return 1;
+    }
+    return 0;
+}
+
+static int check_av_mode_ex(const volatile u8 *win, u32 mode, int *out_legacy_m1) {
+    if (out_legacy_m1) *out_legacy_m1 = 0;
     const u8 *p = OG_AV_TBL;
     u32 cur_off = 0;
     for (;;) {
@@ -818,10 +975,22 @@ static int check_av_mode(const volatile u8 *win, u32 mode) {
         if (len == 0u) return 1;
         cur_off += delta;
         const u8 *exp = p + mode * len;
-        for (u32 i = 0; i < len; i++)
-            if (win[cur_off + i] != exp[i]) return 0;
+        for (u32 i = 0; i < len; i++) {
+            u8 got = win[cur_off + i];
+            if (got != exp[i]) {
+                if (mode == 1u && exp[i] == 1u && got == 3u && is_m1_legacy_hevc_rel(cur_off + i)) {
+                    if (out_legacy_m1) *out_legacy_m1 = 1;
+                    continue;
+                }
+                return 0;
+            }
+        }
         p += 6u * len;
     }
+}
+
+static int check_av_mode(const volatile u8 *win, u32 mode) {
+    return check_av_mode_ex(win, mode, 0);
 }
 
 static int write_av_mode(volatile u8 *win, u32 target) {
@@ -839,7 +1008,60 @@ static int write_av_mode(volatile u8 *win, u32 target) {
         p += 6u * len;
     }
     DMB_ISH();
-    return check_av_mode(win, target);
+    int leg = 0;
+    return check_av_mode_ex(win, target, &leg) && (leg == 0);
+}
+
+/* Wave 42 Silent Boot-Heal for Legacy Mode 1 (PredMode=3 -> 1):
+ * Runs ONCE while quiescent in Stills (sm == 2, rec == 0, 0 DMM, 0 CP DMA) so even if cold-boot
+ * og_multi_file_w15 left 3840x2560 HEVC at PredMode=3, av-cam.bin is upgraded to PredMode=1 BEFORE
+ * the user ever switches to Movie mode and hits REC! */
+__attribute__((noinline)) static void maybe_heal_legacy_m1_in_stills(void) {
+    volatile struct data *d = DATA();
+    if (__atomic_load_n(&d->m1_hevc_healed, __ATOMIC_ACQUIRE) != 0u) return;
+    if (sysmode() != 2u || read_rec_status() != 0u || uvc_streaming_active()) return;
+    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&d->m1_hevc_healed, __ATOMIC_ACQUIRE) == 0u) {
+        u32 status = 0u;
+#ifndef HOST_TEST
+        static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+        long fd_wb = sc3(56, -100, (long)s_mem, 2); /* O_RDWR, Normal WB DRAM */
+        if (fd_wb >= 0) {
+            long m_av = sc6(222, 0, (long)OG_AV_WIN_LEN, 3, 1, fd_wb,
+                            (long)(OG_AV_PHYS + OG_AV_WIN_BASE));
+            if ((m_av & 0xfffL) == 0 && (u64)m_av < 0xfffffffffffff000UL) {
+                volatile u8 *win = (volatile u8 *)m_av;
+                if (check_av_guards(win)) {
+                    int leg = 0;
+                    if (check_av_mode_ex(win, 1u, &leg)) {
+                        if (leg) status = write_av_mode(win, 1u) ? 2u : 0u;
+                        else     status = 1u;
+                    } else {
+                        status = 1u;
+                    }
+                }
+                sc2(215, m_av, (long)OG_AV_WIN_LEN);
+            }
+            sc1(57, fd_wb);
+        }
+#else
+        u8 *win = host_av_map();
+        if (win) {
+            if (check_av_guards(win)) {
+                int leg = 0;
+                if (check_av_mode_ex(win, 1u, &leg)) {
+                    if (leg) status = write_av_mode(win, 1u) ? 2u : 0u;
+                    else     status = 1u;
+                } else {
+                    status = 1u;
+                }
+            }
+            host_av_unmap(win);
+        }
+#endif
+        if (status != 0u) __atomic_store_n(&d->m1_hevc_healed, status, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
 }
 
 /* LCD / dsqmenu line helpers (ONLY touched when crossing Off <-> OG!) */
@@ -1004,6 +1226,7 @@ __attribute__((noinline)) static u32 do_switch_inner(struct og_io *io, u32 targe
 #endif
         d->lm_raw = *lm_ptr;
         d->last   = 0u;
+        og_clear_pill();
         *out_err  = OG_ERR_CP_RELOADED;
         return 0u;
     }
@@ -1044,8 +1267,18 @@ __attribute__((noinline)) static u32 do_switch_inner(struct og_io *io, u32 targe
         resync_regs = 1;
     }
 
-    /* Already in target mode -> idempotent no-op (or re-sync registers cleanly if Case 2 desynced)! */
+    /* Already in target mode -> idempotent no-op (or heal legacy Mode 1 HEVC PredMode=3->1 / re-sync registers)! */
     if (cur == target) {
+        if (cur == 1u && check_av_guards(io->av_win)) {
+            int leg_m1 = 0;
+            if (check_av_mode_ex(io->av_win, 1u, &leg_m1) && leg_m1) {
+                if (!write_av_mode(io->av_win, 1u)) {
+                    *out_err = OG_ERR_WRITE;
+                    return 0u;
+                }
+                __atomic_store_n(&d->m1_hevc_healed, 2u, __ATOMIC_RELEASE);
+            }
+        }
         if (resync_regs) {
             u32 sync_reg = OG_MAGIC_PREFIX | cur;
             if (!write_cp_mode_reg(io, sync_reg)) {
@@ -1404,6 +1637,7 @@ static void notify_ddx_peer_sync(u32 og_reg_hint, u32 ff60_reg_hint) {
  * all 6 rows +0x1c=0/+0x1d=1, and Movie-only Fn 0x3e1a73c / Custom Key col9 mask!). */
 u32 og_cond(void) {
     ensure_labels();
+    maybe_heal_legacy_m1_in_stills();
     return 1u;
 }
 
@@ -1411,6 +1645,7 @@ u32 og_cond(void) {
  * Wave 35: Active & enabled in idle Normal Movie (sm == 3, rec == 0, non-S&Q/TL); hidden/unavailable in Stills! */
 u32 og_avail(void) {
     ensure_labels();
+    maybe_heal_legacy_m1_in_stills();
     u32 sm = sysmode();
     if (sm == 3u && read_rec_status() == 0u && read_normal_movie_mode(0)) return 0u;
     return 1u;
@@ -1477,6 +1712,16 @@ u32 og_commit(u32 alias) {
         } else if (uvc_streaming_active()) {
             err = OG_ERR_UVC_ACTIVE;
             og_emit_uvc_toast();
+        } else if (target >= 2u && target <= 4u && read_movie_fmt() == OG_MOV_FMT_XAVC_SI_4K) {
+            /* Wave 42 Fail-Closed Guard: 5.7K/6.9K + XAVC S-I 4K requires CD=0x0bde0000 (189.9 MiB) > A0_57K 0x0477 (13.56 MiB) -> err 0x6000! */
+            err = OG_ERR_FMT_SI;
+            og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "OPEN GATE * USE HS/S FOR >4K");
+            og_publish_pill(NATV_ACCENT_WARN, "OG >4K * USE HS/S");
+        } else if (target != 0u && read_apsc_mode() == OG_APSC_ON) {
+            /* Wave 42 Fail-Closed Guard: APS-C S35 == ON forces S35 0x08c1 sensor readout while OG sets 3:2 / >4K stride -> tearing/freeze! */
+            err = OG_ERR_APSC_ON;
+            og_emit_toast(UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, "OPEN GATE * TURN APS-C S35 OFF");
+            og_publish_pill(NATV_ACCENT_WARN, "OG * APS-C S35 ON");
         } else if (sm == 3u) {
             struct og_movie_ctx mq;
             if (!og_movie_quiesce(shoot_mode, &mq)) {
@@ -1501,6 +1746,7 @@ u32 og_commit(u32 alias) {
         if (ok) {
             d->last = target;
             d->ok_cnt++;
+            og_emit_mode_ux(target);
         } else {
             d->fail_cnt++;
         }

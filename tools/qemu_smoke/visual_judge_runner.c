@@ -577,9 +577,24 @@ uint32_t guest_sen_dma_transfer(uint32_t dir, uint64_t src, uint64_t dst, uint32
 }
 
 int guest_hal_mktext(void *table, const char *text, uint64_t *rec_ptr) {
-    (void)table;
+    if (table != (void *)g_fake_libobj_table) {
+        fprintf(stderr,
+                "FATAL: guest_hal_mktext (0x12459C) rejected invalid table pointer %p "
+                "(expected %p = *(LIBOBJ_IMPL + 0x20); ResourceManagerImpl*=%p)!\n",
+                table, (void *)g_fake_libobj_table, (void *)g_fake_libobj_impl);
+        fflush(stderr);
+        exit(3);
+    }
+    uintptr_t text_addr = (uintptr_t)text;
+    if (text_addr < 0x10000ULL) {
+        fprintf(stderr,
+                "FATAL: guest_hal_mktext (0x12459C) rejected unrelocated/low text pointer 0x%lx (< 0x10000)!\n",
+                (unsigned long)text_addr);
+        fflush(stderr);
+        exit(3);
+    }
     uint32_t id = 0x01000000U | (++g_mktext_seq & 0x00ffffffU);
-    if (rec_ptr) { rec_ptr[0] = (uint64_t)(uintptr_t)text; rec_ptr[1] = id; }
+    if (rec_ptr) { rec_ptr[0] = (uint64_t)text_addr; rec_ptr[1] = id; }
     return (int)id;
 }
 

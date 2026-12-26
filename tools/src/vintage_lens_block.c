@@ -186,8 +186,16 @@ _Static_assert(__builtin_offsetof(struct vlens_data, mmap_live)    == 0x4cu, "dw
 _Static_assert(__builtin_offsetof(struct vlens_data, hud)          == VLENS_HUD_DATA_OFF, "hud @ +0x0200");
 _Static_assert(sizeof(struct vlens_data) <= 4096u, "vlens_data must fit in 4 KB mapping");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+#define VLENS_SEC(s) __attribute__((section(s), used, noinline))
+#else
+#define VLENS_SEC(s) __attribute__((noinline))
+#endif
+
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct vlens_hdr H = {
     VLENS_MAGIC, VLENS_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, VLENS_NROWS, 0u, 0u,
@@ -401,16 +409,17 @@ static u32 vl_hw_read_lenses_cfg(volatile struct vlens_data *d, char *out_buf, u
         int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
         char drv = vlens_fsys_probe_removable(gdl, mask, have_mask);
         if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
             for (u32 s = 0u; s < 3u; ++s) {
                 const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
                 char sdev[22];
                 for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
                 sdev[21] = '\0';
-                if (!vlens_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = vlens_fsys_validate_one((int)sl[0x19u], mask, have_mask);
-                if (sdrv != 0 && vlens_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
-                    drv = sdrv; break;
-                }
+                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
+                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+                if (mtype != 3u && mtype != 9u && !vlens_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = vlens_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
+                if (sdrv != 0) { drv = sdrv; break; }
             }
         }
         d->fsys_drv = (u32)(u8)drv;
@@ -597,6 +606,9 @@ static void vl_ensure_labels(volatile struct vlens_data *d) {
     __atomic_store_n(&d->label, res, __ATOMIC_RELEASE);
 }
 
+static u64  vl_appfw_base(void) { return H.base; }
+static void vl_redraw_safe(void) { vl_request_appfw_redraw(); }
+
 #else /* HOST_TEST stubs */
 extern struct vlens_data g_vlens_host_data;
 #define D() ((volatile struct vlens_data *)&g_vlens_host_data)
@@ -634,7 +646,20 @@ static void vl_post_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
     vlens_host_toast(prio, accent, dur_ms, msg);
 }
 static void vl_sleep_ms(u32 ms) { vlens_host_sleep_ms(ms); }
+static u64  vl_appfw_base(void) { return 0ULL; }
+static void vl_redraw_safe(void) {}
 #endif
+
+static void vl_publish_natv_slot(const struct vlens_profile *p) {
+    if (vlens_natv_publish_pill(vl_appfw_base(), p) != 0u) {
+        vl_redraw_safe();
+    }
+}
+
+static void vl_clear_natv(void) {
+    vlens_natv_clear_all(vl_appfw_base());
+    vl_redraw_safe();
+}
 
 static void vl_ensure_bank(volatile struct vlens_data *d) {
     if (!__atomic_load_n(&d->bank_inited, __ATOMIC_ACQUIRE)) {
@@ -709,6 +734,7 @@ static void vl_worker_step_once(volatile struct vlens_data *d, struct vl_roi_scr
         vlens_gauge_reset((struct vlens_sharp_gauge *)&d->gauge);
         d->sharp_pct = 0u;
         vl_sync_hud(d);
+        vl_clear_natv();
         return;
     }
 
@@ -725,6 +751,7 @@ static void vl_worker_step_once(volatile struct vlens_data *d, struct vl_roi_scr
         d->ibis_applied_mm   = p->ibis_mm;
         d->ibis_applied_enum = p->ibis_enum;
         vlens_gauge_reset((struct vlens_sharp_gauge *)&d->gauge);
+        vl_publish_natv_slot(p);
         vlens_format_lens_toast((char *)d->toast_buf, p);
         vl_post_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, 2000u, (const char *)d->toast_buf);
         d->toast_cooldown = 16u; /* Hold lens toast before live sharpness updates */
@@ -765,11 +792,7 @@ static void vl_worker_step_once(volatile struct vlens_data *d, struct vl_roi_scr
     vl_sync_hud(d);
 }
 
-#ifndef HOST_TEST
-__attribute__((section(".text.6worker"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.6worker")
 void *vlens_worker_main(void *arg) {
     (void)arg;
     volatile struct vlens_data *d = D();
@@ -797,6 +820,10 @@ restart_worker:
     d->sharp_pct   = 0u;
     vlens_gauge_reset((struct vlens_sharp_gauge *)&d->gauge);
     vl_sync_hud(d);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->req_slot, __ATOMIC_ACQUIRE) == 0u) {
+        vl_clear_natv();
+    }
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, VL_WORKER_STOPPED, __ATOMIC_SEQ_CST);
     /* Dekker race guard: re-enter if a new lens slot was committed during teardown! */
@@ -858,11 +885,7 @@ static void vl_ensure_worker(volatile struct vlens_data *d) {
 /* =========================================================================
  * Sony AppFW Menu Callbacks (avail / lock-free get / set / commit / cond / putback)
  * ========================================================================= */
-#ifndef HOST_TEST
-__attribute__((section(".text.1avail"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.1avail")
 u32 vlens_avail(void) {
     volatile struct vlens_data *d = D();
 #ifndef HOST_TEST
@@ -874,11 +897,7 @@ u32 vlens_avail(void) {
 }
 
 /* 100% Lock-Free get(): 0 svc, 0 bl, 0 blr! Exact 0..7 match to stock idx60! */
-#ifndef HOST_TEST
-__attribute__((section(".text.2get"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.2get")
 u32 vlens_get(void) {
     volatile struct vlens_data *d = D();
     if (!d) return 0u;
@@ -889,11 +908,7 @@ u32 vlens_get(void) {
     return (r < VLENS_NROWS) ? r : 0u;
 }
 
-#ifndef HOST_TEST
-__attribute__((section(".text.3set"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.3set")
 u32 vlens_set(u32 raw_val) {
     volatile struct vlens_data *d = D();
     if (!d) return 1u;
@@ -903,11 +918,7 @@ u32 vlens_set(u32 raw_val) {
     return 1u;
 }
 
-#ifndef HOST_TEST
-__attribute__((section(".text.4commit"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.4commit")
 u32 vlens_commit(u32 alias) {
     volatile struct vlens_data *d = D();
     if (!d) return 0u;
@@ -929,6 +940,7 @@ u32 vlens_commit(u32 alias) {
     if (row == 0u) {
         __atomic_store_n(&d->req_slot, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
+        vl_clear_natv();
         vlens_format_lens_toast((char *)d->toast_buf, (const struct vlens_profile *)0);
         vl_post_toast(UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u, (const char *)d->toast_buf);
     } else {
@@ -945,6 +957,7 @@ u32 vlens_commit(u32 alias) {
         __atomic_store_n(&d->req_slot, slot, __ATOMIC_RELEASE);
         __atomic_add_fetch(&d->req_seq, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->shutdown, 0u, __ATOMIC_RELEASE);
+        vl_publish_natv_slot((const struct vlens_profile *)&d->bank[slot - 1u]);
 #ifndef HOST_TEST
         vl_ensure_worker(d);
 #endif
@@ -953,11 +966,7 @@ u32 vlens_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
-__attribute__((section(".text.5cond"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.5cond")
 u32 vlens_cond(void) {
     volatile struct vlens_data *d = D();
 #ifndef HOST_TEST
@@ -969,11 +978,7 @@ u32 vlens_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-#ifndef HOST_TEST
-__attribute__((section(".text.7putback"), used, noinline))
-#else
-__attribute__((noinline))
-#endif
+VLENS_SEC(".text.7putback")
 void vlens_putback(void) {
     volatile struct vlens_data *d = D();
     if (!d) return;
@@ -988,4 +993,5 @@ void vlens_putback(void) {
     d->active_slot = 0u;
     d->sharp_pct   = 0u;
     vl_sync_hud(d);
+    vl_clear_natv();
 }

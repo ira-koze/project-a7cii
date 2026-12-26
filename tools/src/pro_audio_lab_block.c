@@ -62,6 +62,7 @@ static const u32 AUDIO_ALIASES[6] = { 2943u, 2944u, 2945u, 2946u, 2947u, 2948u }
 #endif
 #endif
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define AUDIO_WORKER_STOPPED     0u
 #define AUDIO_WORKER_STARTING    1u
@@ -159,6 +160,9 @@ struct audio_data {
     char pending_toast_msg[48];
     char last_export_path[96];
     u64  rec[2u * AUDIO_NLABELS];
+    /* Wave 41: NATV dual-meter bottom strip & "AUDIO LTC" corner pill */
+    u32  natv_strip_hidden;
+    u32  natv_last_seq;
 };
 
 _Static_assert(__builtin_offsetof(struct audio_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -189,16 +193,45 @@ static inline char aud_fsys_validate_sd_drive(int raw_letter, u32 mount_mask, in
     return c;
 }
 
-static inline int aud_is_removable_sd_dev(const char *s) {
+static inline int aud_is_forbidden_nand_dev(const char *s) {
     if (!s) return 0;
-    /* Strictly removable SD/MS media only -- NEVER /dev/nflash* NAND! */
-    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
-    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
-        (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) {
+    /* Strictly block internal NAND /dev/nflash*; Ver. 2.01 a7C II SD mounts at /nondev/rm2! */
+    if (s[0] == '/' && s[1] == 'd' && s[2] == 'e' && s[3] == 'v' && s[4] == '/' &&
+        s[5] == 'n' && s[6] == 'f' && s[7] == 'l' && s[8] == 'a' && s[9] == 's' && s[10] == 'h') {
         return 1;
     }
-    if (s[5] == 'm' && s[6] == 's' && s[7] == 's' && s[8] == 'd' &&
-        s[9] == 'a' && s[10] == 'd' && s[11] == 'p') {
+    return 0;
+}
+
+static inline int aud_is_removable_sd_dev(const char *s) {
+    if (!s || aud_is_forbidden_nand_dev(s)) return 0;
+    /* Strictly removable SD/MS/CFexpress/USB media only -- NEVER /dev/nflash* NAND! */
+    if (s[0] == '/' && s[1] == 'n' && s[2] == 'o' && s[3] == 'n' && s[4] == 'd' &&
+        s[5] == 'e' && s[6] == 'v' && s[7] == '/' && s[8] == 'r' && s[9] == 'm' &&
+        s[10] >= '0' && s[10] <= '3' && s[11] == '\0') {
+        return 1;
+    }
+    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
+    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
+        (s[8] >= 'a' && s[8] <= 'e')) {
+        return 1;
+    }
+    if (s[5] == 'u' && s[6] == 's' && s[7] == 'b' && s[8] == '_' &&
+        s[9] == 'e' && s[10] == 'x' && s[11] == 't') {
+        return 1;
+    }
+    if (s[5] == 'm' && s[6] == 's' &&
+        (s[7] == '\0' || (s[7] == 's' && s[8] == 'd' && s[9] == 'a' && s[10] == 'd' && s[11] == 'p'))) {
+        return 1;
+    }
+    if (s[5] == 's' && s[6] == 'd' && (s[7] >= 'a' && s[7] <= 'd') && s[8] == '\0') {
+        return 1;
+    }
+    if (s[5] == 's' && s[6] == 'x' && s[7] == 's' && s[8] == '_' &&
+        s[9] == 'b' && s[10] == 'l' && s[11] == 'k') {
+        return 1;
+    }
+    if (s[5] == 'n' && s[6] == 'v' && s[7] == 'm' && s[8] == 'e') {
         return 1;
     }
     return 0;
@@ -209,24 +242,66 @@ static inline const char *aud_zstr_nth(const char *tbl, u32 idx) {
     return tbl;
 }
 
-/* Ver. 2.01 libInfraFsys.so m_deviceFileInfo[11..25, 32..33] removable-only SD probe:
- * Standard MBR-partitioned SDHC/SDXC cards mount on /dev/mmcaa (Partition 1), NOT /dev/mmca!
- * Shared between target PIC block & Host/QEMU unit tests (0 R_AARCH64_ABS64 relocs, 0 NAND!). */
+/* Ver. 2.01 Sony-native media_slots (appFw.so 0x07E5D0F8, 3 x 0x70 B, matching 0x02762dd8 &
+ * 0x02e31518: media_type == 3 SD/MS or 9 CFexpress, drive letter @ +0x19) + full 27-entry
+ * non-NAND libInfraFsys.so m_deviceFileInfo fallback (0 R_AARCH64_ABS64 relocs, 0 NAND!). */
 static inline char aud_fsys_probe_sd_drive(fsys_get_drive_letter_t get_drv,
                                            fsys_get_mount_drives_t get_mask,
                                            const volatile u8 *media_slots_3x70) {
     static const char sd_devs_z[] =
+        "/nondev/rm2\0"   "/nondev/rm1\0"   "/nondev/rm3\0"
         "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
         "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
-        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
-    if (!get_drv) return '\0';
+        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mmccb\0"    "/dev/mmccc\0"    "/dev/mmccd\0"
+        "/dev/ms\0"       "/dev/mssdadp0\0" "/dev/mssdadp1\0"
+        "/dev/sda\0"      "/dev/sdb\0"      "/dev/sdc\0"      "/dev/sdd\0"
+        "/dev/sxs_blk0\0" "/dev/sxs_blk1\0"
+        "/dev/nvme0n1\0"  "/dev/nvme1n1\0"  "/dev/nvme2n1\0";
     int have_mask = get_mask ? 1 : 0;
     u32 mask = have_mask ? get_mask() : 0u;
-    for (u32 i = 0u; i < 14u; ++i) {
+
+    /* Tier 1: Sony-native live exec_mount table (0x07E5D0F8, 3 x 0x70 B, 0 NAND!).
+     * Pass 1A prefers explicit SD/MS/CFx (mtype==3/9) or removable /dev/mmc* name;
+     * Pass 1B accepts any non-NAND slot with valid ent[0x19] & (mtype!=0 || stat28!=0 || dev[0]!=0)
+     * matching Sony appFw.so:0x02762dd8 & 0x01885478. */
+    if (media_slots_3x70) {
+        int slot_chk_mask = (have_mask && mask != 0u) ? 1 : 0;
+        char fallback_drv = '\0';
+        for (u32 s = 0u; s < 3u; ++s) {
+            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
+            char sdev[24];
+            for (u32 j = 0u; j < 21u; ++j) {
+                sdev[j] = (char)ent[4u + j];
+                if (sdev[j] == '\0') break;
+            }
+            sdev[21] = '\0';
+            if (aud_is_forbidden_nand_dev(sdev)) continue;
+            char sdrv = aud_fsys_validate_sd_drive((int)ent[0x19u], mask, slot_chk_mask);
+            if (sdrv == '\0') continue;
+            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
+                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
+            u32 st28  = (u32)ent[0x28u] | ((u32)ent[0x29u] << 8u) |
+                        ((u32)ent[0x2au] << 16u) | ((u32)ent[0x2bu] << 24u);
+            if (mtype == 3u || mtype == 9u || aud_is_removable_sd_dev(sdev)) {
+                return sdrv;
+            }
+            if (fallback_drv == '\0' && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
+                fallback_drv = sdrv;
+            }
+        }
+        if (fallback_drv != '\0') return fallback_drv;
+    }
+
+    /* Tier 2: Full 27-entry non-NAND libInfraFsys.so m_deviceFileInfo probe */
+    if (!get_drv) return '\0';
+    for (u32 i = 0u; i < 30u; ++i) {
         char drv = aud_fsys_validate_sd_drive(get_drv(aud_zstr_nth(sd_devs_z, i)), mask, have_mask);
         if (drv != '\0') return drv;
     }
+
+    /* Tier 3: Custom removable partition name present in media_slots even if mtype==0 */
     if (media_slots_3x70) {
+        int slot_chk_mask = (have_mask && mask != 0u) ? 1 : 0;
         for (u32 s = 0u; s < 3u; ++s) {
             const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
             char sdev[24];
@@ -236,9 +311,9 @@ static inline char aud_fsys_probe_sd_drive(fsys_get_drive_letter_t get_drv,
             }
             sdev[21] = '\0';
             if (!aud_is_removable_sd_dev(sdev)) continue;
-            char sdrv = aud_fsys_validate_sd_drive((int)ent[0x19u], mask, have_mask);
+            char sdrv = aud_fsys_validate_sd_drive((int)ent[0x19u], mask, slot_chk_mask);
             if (sdrv == '\0') continue;
-            char chk = aud_fsys_validate_sd_drive(get_drv(sdev), mask, have_mask);
+            char chk = aud_fsys_validate_sd_drive(get_drv(sdev), mask, slot_chk_mask);
             if (chk == sdrv) return chk;
         }
     }
@@ -430,6 +505,9 @@ static void audio_emit_toast(const char *msg, u32 accent) {
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
         request_appfw_redraw();
     }
+}
+static volatile struct natv_bus *audio_natv_bus(void) {
+    return (H.base >= 0x10000ULL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
 }
 
 /* Real ILCE-7CM2 Ver. 2.01 has NO /dev/snd/pcm* ALSA capture nodes; skipping /dev/snd opens
@@ -957,6 +1035,9 @@ static void audio_emit_toast(const char *msg, u32 accent) {
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     audio_host_emit_toast(msg, accent);
 }
+static volatile struct natv_bus *audio_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
 #endif
 
 static void ensure_labels(void) {
@@ -988,6 +1069,95 @@ static void queue_menusafe_toast(volatile struct audio_data *d, const char *msg,
     d->pending_toast_msg[i] = '\0';
     d->pending_accent = accent;
     __atomic_store_n(&d->pending_toast, 1u, __ATOMIC_RELEASE);
+}
+
+/* Wave 41: NATV Dual-Meters Bottom Strip + "AUDIO LTC" Corner Pill (0 FP, pure integer!) */
+static u32 audio_dbx10_to_pct(i32 db_x10) {
+    if (db_x10 <= AUD_DB_MIN_X10) return 0u;
+    if (db_x10 >= 0) return 100u;
+    u32 num = (u32)(db_x10 - AUD_DB_MIN_X10) * 100u + 240u;
+    u32 pct = num / 480u;
+    return (pct > 100u) ? 100u : pct;
+}
+static u32 audio_app_u32(char *dst, u32 pos, u32 cap, u32 v) {
+    char tmp[12]; u32 n = 0u;
+    if (v == 0u) return aud_app_ch(dst, pos, cap, '0');
+    while (v > 0u && n < 10u) { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (n > 0u) pos = aud_app_ch(dst, pos, cap, tmp[--n]);
+    return pos;
+}
+static u32 audio_app_db(char *dst, u32 pos, u32 cap, i32 db_x10) {
+    i32 w = (db_x10 >= 0) ? 0 : ((-db_x10 + 5) / 10);
+    if (w > 0) pos = aud_app_ch(dst, pos, cap, '-');
+    pos = audio_app_u32(dst, pos, cap, (u32)w);
+    return aud_app_str(dst, pos, cap, "DB");
+}
+static void audio_clear_natv(void) {
+    volatile struct natv_bus *nb = audio_natv_bus();
+    if (nb) {
+        (void)natv_clear_card(nb, NATV_SRC_AUDIO);
+        (void)natv_clear_pill(nb, NATV_SRC_AUDIO);
+    }
+}
+__attribute__((noinline))
+static void audio_publish_natv_live(volatile struct audio_data *d, u32 mode, const aud_meter_state_t *m) {
+    volatile struct natv_bus *nb = audio_natv_bus();
+    if (!nb) return;
+    if (mode == (u32)AUD_MODE_OFF || mode >= (u32)AUD_MODE_COUNT) {
+        audio_clear_natv();
+        return;
+    }
+    if (mode == (u32)AUD_MODE_CAL_TONE || mode == (u32)AUD_MODE_SMPTE_LTC) {
+        (void)natv_clear_card(nb, NATV_SRC_AUDIO);
+        (void)natv_publish_pill(nb, NATV_SRC_AUDIO, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC,
+                                0u, 0u, (mode == (u32)AUD_MODE_CAL_TONE) ? "AUDIO 1KHZ" : "AUDIO LTC");
+        return;
+    }
+    u32 warn = (m && (m->clip_latch[0] || m->clip_latch[1] || m->phase_alert)) ? 1u : 0u;
+    u32 acc  = warn ? NATV_ACCENT_WARN : NATV_ACCENT_TEAL;
+    if (mode == (u32)AUD_MODE_AUDIO_SCOPE) {
+        /* Mode 3 (Live Audio Scope): clear NATV bottom strip so the real-time OffBitmap
+         * waveform renders exclusively with ZERO duplicate bottom overlay! */
+        (void)natv_clear_card(nb, NATV_SRC_AUDIO);
+        (void)natv_publish_pill(nb, NATV_SRC_AUDIO, acc, NATV_PF_SHOW_REC, 0u, 0u, "AUDIO SCP");
+        return;
+    }
+    u32 seq = d->natv_last_seq;
+    u32 act = natv_poll_action(nb, NATV_SRC_AUDIO, &seq);
+    d->natv_last_seq = seq;
+    if (act == NATV_KEY_MENU) {
+        d->natv_strip_hidden = 1u;
+        (void)natv_clear_card(nb, NATV_SRC_AUDIO);
+    }
+    (void)natv_publish_pill(nb, NATV_SRC_AUDIO, acc, NATV_PF_SHOW_REC, 0u, 0u,
+                            (mode == (u32)AUD_MODE_VU_PHASE) ? "AUDIO PHS" : "AUDIO VU");
+    if (d->natv_strip_hidden) return;
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id = NATV_SRC_AUDIO;
+    c.kind   = NATV_KIND_STRIP_BOTTOM;
+    c.accent = acc;
+    c.flags  = NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU;
+    c.ttl_ms = 0u;
+    i32 dbl = m ? m->rms_db_x10[0] : AUD_DB_MIN_X10;
+    i32 dbr = m ? m->rms_db_x10[1] : AUD_DB_MIN_X10;
+    i32 phq = m ? m->phase_corr_q10 : 0;
+    if (phq < -1000) phq = -1000;
+    if (phq > 1000)  phq = 1000;
+    c.meter_l   = audio_dbx10_to_pct(dbl);
+    c.meter_r   = audio_dbx10_to_pct(dbr);
+    c.meter_aux = (u32)(phq + 1000) / 20u;
+    natv_copy_str(c.title, sizeof(c.title),
+                  (mode == (u32)AUD_MODE_VU_PHASE) ? "PRO AUDIO * PHASE" : "PRO AUDIO * VU");
+    u32 p = 0u;
+    p = aud_app_str(c.line1, p, sizeof(c.line1), "L ");
+    p = audio_app_db(c.line1, p, sizeof(c.line1), dbl);
+    p = aud_app_str(c.line1, p, sizeof(c.line1), "  R ");
+    p = audio_app_db(c.line1, p, sizeof(c.line1), dbr);
+    if (m && (m->clip_latch[0] || m->clip_latch[1])) p = aud_app_str(c.line1, p, sizeof(c.line1), "  CLIP!");
+    else if (m && m->phase_alert) p = aud_app_str(c.line1, p, sizeof(c.line1), "  PHASE!");
+    natv_copy_str(c.hints, sizeof(c.hints), "[MENU] HIDE");
+    (void)natv_publish_card(nb, &c);
 }
 
 static void publish_meter_seqlock(volatile struct audio_data *d, const aud_meter_state_t *local_m) {
@@ -1104,6 +1274,7 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
     }
 
     publish_meter_seqlock(d, local_m);
+    audio_publish_natv_live(d, mode, local_m);
     d->frames_analyzed++;
     u32 next_seq = __atomic_load_n(&d->ready_seq, __ATOMIC_RELAXED) + 1u;
     if (next_seq == 0u) next_seq = 1u;
@@ -1162,6 +1333,7 @@ void *audio_worker_main(void *arg) {
         }
 
         free_scratch_anon(d, sc);
+        audio_clear_natv();
         request_appfw_redraw();
 
         /* Dekker exit check: publish STOPPED then re-check mode so rapid Off->On never orphans mode! */
@@ -1193,11 +1365,21 @@ __attribute__((used, noinline))
 u32 audio_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
     (void)sm;
     volatile struct audio_data *d = DATA();
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        audio_clear_natv();
+        return 0u;
+    }
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     if (mode != (u32)AUD_MODE_VU_PEAK &&
         mode != (u32)AUD_MODE_VU_PHASE &&
         mode != (u32)AUD_MODE_AUDIO_SCOPE) {
+        return 0u;
+    }
+    /* Single-overlay guarantee: Modes 1 & 2 (VU / Phase) render exclusively via the
+     * unified Sony-native NATV bottom strip whenever the NATV bus is active, preventing
+     * any conflicting double HUD! Mode 3 (Audio Scope) owns the OffBitmap oscilloscope. */
+    if ((mode == (u32)AUD_MODE_VU_PEAK || mode == (u32)AUD_MODE_VU_PHASE) &&
+        audio_natv_bus() != (volatile struct natv_bus *)0) {
         return 0u;
     }
 
@@ -1316,6 +1498,7 @@ u32 audio_commit(u32 alias) {
     if (idx >= AUDL_NROWS) return 0u;
 
     d->last = idx;
+    d->natv_strip_hidden = 0u;
     __atomic_store_n(&d->clip_clear_req, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
 
@@ -1324,6 +1507,7 @@ u32 audio_commit(u32 alias) {
         __atomic_store_n(&d->ltc_req, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_toast, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
+        audio_clear_natv();
         audio_emit_toast(toast_msgs[0], toast_acc[0]);
         request_appfw_redraw();
         return 1u;
@@ -1335,6 +1519,7 @@ u32 audio_commit(u32 alias) {
         __atomic_store_n(&d->ltc_req, 1u, __ATOMIC_RELEASE);
     }
 
+    audio_publish_natv_live(d, idx, (const aud_meter_state_t *)0);
     ensure_worker_started(d);
     audio_emit_toast(toast_msgs[idx], toast_acc[idx]);
     request_appfw_redraw();

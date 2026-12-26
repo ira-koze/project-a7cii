@@ -354,3 +354,9 @@ static void pilot_constructor(void)
 
     pilot_runtime_log("pilot_worker create failed\n");
 }
+
+__attribute__((destructor))
+static void pilot_destructor(void)
+{
+    pilot_boot_guard_request_shutdown();
+}

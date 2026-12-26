@@ -2060,9 +2060,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v40.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v43.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v40.0 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
+        "# Launch Project a7C II Studio Hub v43.0 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -2294,7 +2294,7 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (373 SHA-256 pinned .so modules, 46 GCC -Werror C suites + aarch64-macos Mach-O CI). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (385 SHA-256 pinned .so modules, 46 GCC -Werror C suites + aarch64-macos Mach-O CI). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
       bullets: [
         "<strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01=16 / G02=18 / G03=8) plus Wave 40 Tab 0 G04 (0x051E0460, gid=67, Cinema Lab: Frontier) surfacing all 14 Frontier opt-ins on verified scr=(0x02E1, 0x04B7) dead-parent leaves — auto-hiding with 0 blank rows when uninstalled and 0/962 live-leaf leaks.",
         "<strong>Wave 40 Real-Silicon Fixes (/dev/mmcaa, Open-Gate Live FX, PROP_FLUSH Swipe &amp; Shutter SFX):</strong> 14-path /dev/mmcaa MBR SDHC/SDXC probe + guarded Ver. 2.01 PLT fallbacks across all 12 SD modules; Open-Gate 0..480 AdamSequencer primary + half-res NEON Live Film FX; Movie Clean Double-Swipe PROP_FLUSH (0x024CB494) clearing all 5 DISP &amp; 2 touch-icon PRMs; real e-shutter trigger (0x07E5BB38) + Row 6 Dial Switch SFX; restored Cinema Scopes icon (0x020023A3); and instant menu Snap Focus / Lock.",

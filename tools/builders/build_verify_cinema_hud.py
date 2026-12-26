@@ -264,7 +264,10 @@ int main(void) {{
         "-O2", "-static", "-Wall", "-Wextra", "-Werror",
         str(OUT_DIR / "cinema_hud_pro.c"), str(c_path), "-o", str(bin_path),
     ])
-    print("  WSL2 QEMU:", run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{bin_path.name}"]).strip())
+    if _paths.skip_qemu():
+        print("  WSL2 QEMU: skipped (non-WSL host or A7CII_SKIP_QEMU=1)")
+    else:
+        print("  WSL2 QEMU:", run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{bin_path.name}"]).strip())
 
 def audit_pic_build():
     print("\n========================================================================")
@@ -324,7 +327,10 @@ def run_unit_tests():
         str(OUT_DIR / "cinema_hud_pro.c"), str(OUT_DIR / "test_cinema_hud_pro.c"),
         "-o", str(a64_bin),
     ])
-    print("  WSL2 QEMU AArch64:", run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{a64_bin.name}"]).strip())
+    if _paths.skip_qemu():
+        print("  WSL2 QEMU AArch64: skipped (non-WSL host or A7CII_SKIP_QEMU=1)")
+    else:
+        print("  WSL2 QEMU AArch64:", run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{a64_bin.name}"]).strip())
     print("\nALL MISSION 2 AUDITS & VERIFICATIONS PASSED!")
 
 if __name__ == "__main__":

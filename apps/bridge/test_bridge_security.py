@@ -350,7 +350,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "40.0")
+        self.assertEqual(data["suite_version"], "43.0")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (
@@ -385,6 +385,10 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             "--qr-labs",
             "--srt-monitor",
             "--anamorphic-ibis",
+            "--no-rec-mag",
+            "--tc-jamsync",
+            "--freed-vp",
+            "--midi-fiz",
         ):
             self.assertIn(flag, data["supported_flags"])
 
@@ -400,7 +404,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         p6k = json.loads(raw_6k.decode("utf-8"))
         self.assertTrue(p6k["valid"])
         self.assertTrue(p6k["wake_heal_active"])
-        self.assertEqual(p6k["total_steps"], 63)
+        self.assertEqual(p6k["total_steps"], 64)
         self.assertIn("--lab-6k30p-scope", p6k["cli_args"])
 
         # Wave 31 --lab-6k30p-scope with wake_heal=False emits --no-wake-heal (51 steps)
@@ -414,7 +418,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st_6k_off, 200)
         p6k_off = json.loads(raw_6k_off.decode("utf-8"))
         self.assertFalse(p6k_off["wake_heal_active"])
-        self.assertEqual(p6k_off["total_steps"], 62)
+        self.assertEqual(p6k_off["total_steps"], 63)
         self.assertIn("--no-wake-heal", p6k_off["cli_args"])
 
         # Wave 31 language unlock + Wave 31 modular disables

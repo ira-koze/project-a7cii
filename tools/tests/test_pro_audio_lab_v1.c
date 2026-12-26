@@ -24,6 +24,10 @@
 #include <unistd.h>
 #endif
 
+struct natv_bus;
+static struct natv_bus *g_aud_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_aud_natv_bus_ptr)
+
 #include "pro_audio_lab_block.c"
 
 /* =========================================================================
@@ -31,6 +35,7 @@
  * ========================================================================= */
 struct audio_data g_audio_host_data;
 static struct ux_toast_bus g_host_ux_bus;
+static struct natv_bus g_aud_natv_bus;
 
 static u32 g_stub_sysmode    = 3u;     /* Movie shooting */
 static u32 g_stub_rec_status = 0u;
@@ -422,6 +427,8 @@ static void test_smpte_ltc_80bit_and_modulation(void) {
 static void test_worker_lifecycle_menusafe_and_osd(void) {
     memset(&g_audio_host_data, 0, sizeof(g_audio_host_data));
     memset(&g_host_ux_bus, 0, sizeof(g_host_ux_bus));
+    memset(&g_aud_natv_bus, 0, sizeof(g_aud_natv_bus));
+    g_aud_natv_bus_ptr = &g_aud_natv_bus;
     g_stub_sysmode = 3u;
     g_stub_rec_status = 0u;
     g_stub_sid = 0u;
@@ -503,14 +510,28 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 1 live PCM");
     CHECK(g_audio_host_data.alsa_reads >= 1u && g_audio_host_data.meter.clip_latch[0] == 1u, "Live PCM clip latch set");
 
-    /* Render Mode 1 RGBA4444 + check opaque Sony HUD preservation & 0 px overlap y >= 432! */
+    /* Single-overlay proof (NATV active): Mode 1 renders ONLY via NATV bottom strip (0 duplicate OffBitmap!) */
+    CHECK(g_aud_natv_bus.card.seq > 0u && g_aud_natv_bus.card.src_id == NATV_SRC_AUDIO, "W41 Mode 1 audio strip active");
+    CHECK(g_aud_natv_bus.card.kind == NATV_KIND_STRIP_BOTTOM, "W41 audio kind == STRIP_BOTTOM");
+    CHECK(g_aud_natv_bus.card.flags == (NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU), "W41 audio DUAL_METERS|DISMISS_MENU");
+    CHECK(g_aud_natv_bus.card.meter_l > 50u && g_aud_natv_bus.card.meter_r > 50u, "W41 live meter_l/meter_r populated");
+    CHECK(g_aud_natv_bus.pills[0].seq > 0u && strcmp(g_aud_natv_bus.pills[0].text, "AUDIO VU") == 0, "Mode 1 pill AUDIO VU");
+    CHECK((g_aud_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u, "W41 audio pill SHOW_REC");
+    CHECK(audio_render_offbitmap(fb16, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 0u,
+          "Mode 1 yields OffBitmap when NATV strip is active (0 conflicting double overlay!)");
+    /* [MENU] hides bottom strip while keeping AUDIO VU corner pill alive! */
+    CHECK(natv_push_action(&g_aud_natv_bus, NATV_SRC_AUDIO, NATV_KEY_MENU) > 0u, "W41 push MENU");
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "W41 worker polls MENU dismiss");
+    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq > 0u, "W41 MENU hides strip, keeps corner pill");
+
+    /* Fallback OffBitmap proof (when NATV bus absent, e.g. --no-menu-icons): RGBA4444 + Porter-Duff UNDER */
+    g_aud_natv_bus_ptr = NULL;
     memset(fb16, 0, sizeof(fb16));
     const au_u16 sony_hud_px = 0xFF0Fu; /* Opaque yellow Sony icon inside panel bounds */
     fb16[395u * AUD_OUT_W + 100u] = sony_hud_px;
-    CHECK(audio_render_offbitmap(NULL, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "Probe dst==NULL returns 1 when active");
-    CHECK(audio_render_offbitmap(fb16, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "Render Mode 1 RGBA4444 succeeds");
+    CHECK(audio_render_offbitmap(NULL, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "Probe dst==NULL returns 1 when fallback active");
+    CHECK(audio_render_offbitmap(fb16, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "Render Mode 1 RGBA4444 fallback succeeds");
     CHECK(fb16[395u * AUD_OUT_W + 100u] == sony_hud_px, "Porter-Duff UNDER preserves opaque Sony HUD pixel");
-
     u32 bot_ov = 0u, top_ov = 0u, drawn_px = 0u;
     for (u32 y = 0u; y < AUD_OUT_H; ++y) {
         for (u32 x = 0u; x < AUD_OUT_W; ++x) {
@@ -521,17 +542,22 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
             }
         }
     }
-    CHECK(bot_ov == 0u && top_ov == 0u && drawn_px > 10000u, "Mode 1 VU HUD: >10k px drawn, 0 px Sony bar overlap");
+    CHECK(bot_ov == 0u && top_ov == 0u && drawn_px > 10000u, "Mode 1 VU HUD fallback: >10k px drawn, 0 px Sony bar overlap");
 
-    /* Switch to Mode 2 (clears CLIP! latch cleanly) + ABGR8888 format test */
+    /* Switch to Mode 2 (clears CLIP! latch cleanly) + ABGR8888 fallback + NATV single-overlay proof */
+    g_aud_natv_bus_ptr = &g_aud_natv_bus;
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_VU_PHASE]) == 1u, "audio_commit Mode 2 succeeds");
     g_stub_pcm_mode = 2u; /* Inverted lavs -> PHASE! */
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 2");
     CHECK(g_audio_host_data.meter.clip_latch[0] == 0u, "Mode toggle clears persistent CLIP! latch cleanly");
     CHECK(g_audio_host_data.meter.phase_alert == 1u, "Mode 2 flags inverted lavs PHASE! alert");
+    CHECK(g_aud_natv_bus.card.seq > 0u && strcmp(g_aud_natv_bus.pills[0].text, "AUDIO PHS") == 0, "Mode 2 NATV strip + AUDIO PHS pill");
+    CHECK(audio_render_offbitmap(fb32, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 2u, 3u) == 0u,
+          "Mode 2 yields OffBitmap when NATV strip is active (0 conflicting double overlay!)");
 
+    g_aud_natv_bus_ptr = NULL;
     memset(fb32, 0, sizeof(fb32));
-    CHECK(audio_render_offbitmap(fb32, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 2u, 3u) == 1u, "Render Mode 2 ABGR8888 succeeds");
+    CHECK(audio_render_offbitmap(fb32, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 2u, 3u) == 1u, "Render Mode 2 ABGR8888 fallback succeeds");
     u32 bot_ov32 = 0u, drawn32 = 0u;
     for (u32 y = 0u; y < AUD_OUT_H; ++y) {
         for (u32 x = 0u; x < AUD_OUT_W; ++x) {
@@ -541,14 +567,18 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
             }
         }
     }
-    CHECK(bot_ov32 == 0u && drawn32 > 15000u, "Mode 2 ABGR8888 VU+Phase HUD: 0 px Sony bar overlap");
+    CHECK(bot_ov32 == 0u && drawn32 > 15000u, "Mode 2 ABGR8888 VU+Phase HUD fallback: 0 px Sony bar overlap");
 
-    /* Mode 3: Live Audio Scope */
+    /* Mode 3: Live Audio Scope (clears NATV bottom strip so waveform renders exclusively!) */
+    g_aud_natv_bus_ptr = &g_aud_natv_bus;
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_AUDIO_SCOPE]) == 1u, "audio_commit Mode 3 succeeds");
     g_stub_pcm_mode = 1u;
     for (u32 t = 0u; t < 20u; ++t) {
         (void)audio_worker_step(sc, &local_m, &pcm_fd);
     }
+    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq > 0u &&
+          strcmp(g_aud_natv_bus.pills[0].text, "AUDIO SCP") == 0,
+          "Mode 3 clears NATV bottom strip & keeps AUDIO SCP corner pill (0 duplicate overlay!)");
     memset(fb16, 0, sizeof(fb16));
     CHECK(audio_render_offbitmap(fb16, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "Render Mode 3 Audio Scope succeeds");
     bot_ov = 0u; drawn_px = 0u;
@@ -578,8 +608,9 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     }
     CHECK(evf_px > 15000u && evf_mid == evf_px && evf_bot == 0u, "EVF 1024x768 Audio Scope docks cleanly at y=600..691 (0 px EVF bottom bar overlap)");
 
-    /* Mode 0 (Off): worker exits & scratch unmapped -> mmap_live == 0! */
+    /* Mode 0 (Off): worker exits & scratch unmapped -> mmap_live == 0 & NATV cleared! */
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_OFF]) == 1u, "audio_commit Mode 0 (Off) succeeds");
+    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq == 0u, "W41 Off clears NATV card & pill");
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 0, "Worker step returns 0 (exit) on OFF");
     g_audio_host_data.scratch_ptr = 0ULL;
     free_scratch_anon(&g_audio_host_data, sc);
@@ -771,10 +802,68 @@ static void test_w40_fsys_mbr_sd_detection(void) {
     slots[0x70 + 0x19] = 'E';
     CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'E',
           "W40 live slot table cross-check accepts removable /dev/mmcae");
+    CHECK(aud_is_removable_sd_dev("/nondev/rm2") == 1 && aud_is_removable_sd_dev("/nondev/rm1") == 1,
+          "Ver. 2.01 a7C II /nondev/rm1..3 removable SD matcher accepted");
     CHECK(aud_is_removable_sd_dev("/dev/mmcaa") == 1 && aud_is_removable_sd_dev("/dev/mssdadp0") == 1,
           "W40 removable SD/MS prefix matcher accepts mmc & mssdadp");
+    /* Live a7C II Ver. 2.01 silicon: media_slots[0] dev="/nondev/rm2", ent[0x19]='C', mtype=3, mask=0x04 */
+    g_mock_fsys_sd_dev = "/nondev/rm2";
+    g_mock_fsys_sd_drv = 'C';
+    g_mock_fsys_mask   = (1u << ('C' - 'A'));
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'C',
+          "Ver. 2.01 live /nondev/rm2 resolves 'C' via Fsys_GetDriveLetter");
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/nondev/rm2", 11);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_mock_fsys_sd_dev = NULL; g_mock_fsys_sd_drv = 0;
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'C',
+          "Ver. 2.01 live media_slots[0] /nondev/rm2 resolves 'C'");
     CHECK(aud_is_removable_sd_dev("/dev/nflasha15") == 0 && aud_is_removable_sd_dev("/dev/nflasha29") == 0,
           "W40 removable SD prefix matcher rejects all /dev/nflash* NAND");
+
+    /* 7. Sony-native media_slots (0x07E5D0F8, mtype==3 SD or 9 CFexpress, ent[0x19]) works even when Fsys_GetDriveLetter returns 0! */
+    g_mock_fsys_sd_dev = NULL;
+    g_mock_fsys_sd_drv = 0;
+    g_mock_fsys_mask   = (1u << ('A' - 'A'));
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/mmca1", 10);
+    slots[0x19] = 'A';
+    slots[0x1c] = 3u; /* Sony media_type 3 = SD/MS */
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'A',
+          "W43 Sony-native media_slots (mtype=3, ent[0x19]='A') resolves even if Fsys_GetDriveLetter==0");
+    /* Strict 0-NAND even if media_type==3 was spoofed on /dev/nflash* */
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha15", 14);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_mock_fsys_mask = 0xFFFFFFFFu;
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
+          "W43 Sony-native media_slots strictly rejects /dev/nflash* even when mtype==3");
+
+    /* 8. Broadened Tier 1: non-3/9 mtype (e.g. SDXC mtype==1 or mtype==0+stat28==1) & mask==0 with live slot */
+    g_mock_fsys_sd_dev = NULL;
+    g_mock_fsys_sd_drv = 0;
+    g_mock_fsys_mask   = 0u; /* Fsys_GetMountDrives()==0 must not mask out a live Sony media_slots SD! */
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/mmca1", 10);
+    slots[0x19] = 'A';
+    slots[0x1c] = 1u; /* non-3/9 mtype */
+    slots[0x28] = 1u; /* mounted/ready */
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'A',
+          "W43 broadened media_slots resolves SDXC mtype=1 even when mask==0 & GetDriveLetter==0");
+    memset(slots, 0, sizeof(slots));
+    slots[0x19] = 'B';
+    slots[0x28] = 1u; /* mounted/ready with blank dev string */
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'B',
+          "W43 broadened media_slots Pass 1B resolves active non-NAND slot (stat28=1)");
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha23", 14);
+    slots[0x19] = 'C';
+    slots[0x28] = 1u;
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
+          "W43 broadened media_slots STILL strictly rejects /dev/nflash* with stat28=1");
+    CHECK(g_mock_fsys_nflash_probed == 0, "W43 broadened probe STILL calls 0 /dev/nflash* probes");
 }
 
 int main(int argc, char **argv) {

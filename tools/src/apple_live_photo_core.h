@@ -205,8 +205,12 @@ static inline void alp_put_4cc(alp_u8 *p, char a, char b, char c, char d) {
 /* Strict 0-NAND Ver. 2.01 removable SD drive validator (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!) */
 static inline int alp_fsys_is_removable_dev(const char *dev) {
     if (!dev) return 0;
+    static const char p_rm[]  = "/nondev/rm";
     static const char p_mmc[] = "/dev/mmc";
     static const char p_msd[] = "/dev/mssdadp";
+    int ok_rm = 1;
+    for (alp_u32 i = 0u; i < 10u; ++i) { if (dev[i] != p_rm[i]) { ok_rm = 0; break; } }
+    if (ok_rm && dev[10] >= '0' && dev[10] <= '3' && dev[11] == '\0') return 1;
     int ok_mmc = 1;
     for (alp_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
     if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
@@ -230,12 +234,13 @@ static inline char alp_fsys_validate_one(int raw_d, alp_u32 mount_mask, int have
 
 static inline char alp_fsys_probe_removable(int (*gdl)(const char *), alp_u32 mount_mask, int have_mask) {
     if (!gdl) return 0;
-    static const char devs[14][16] = {
+    static const char devs[17][16] = {
+        "/nondev/rm2", "/nondev/rm1", "/nondev/rm3",
         "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
         "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
         "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
     };
-    for (alp_u32 i = 0u; i < 14u; ++i) {
+    for (alp_u32 i = 0u; i < 17u; ++i) {
         char c = alp_fsys_validate_one(gdl(devs[i]), mount_mask, have_mask);
         if (c != 0) return c;
     }
@@ -1478,6 +1483,102 @@ static inline int alp_infra_key_held_ro(alp_u64 cfg_tbl, alp_u32 n_keys, alp_u64
         else               hi = mid - 1;
     }
     return 0;
+}
+
+#include "natv_card_bus.h"
+
+/* =========================================================================
+ * 7. Wave 41 NATV Passive Corner Pill Helpers (<= 19 pure 7-bit ASCII chars)
+ * ========================================================================= */
+static inline int alp_mode_is_armed(alp_u32 mode) {
+    return (mode == ALP_ROW_15S_STD || mode == ALP_ROW_10S_COMPACT || mode == ALP_ROW_15S_HQ) ? 1 : 0;
+}
+
+static inline void alp_format_natv_pill(char out[NATV_PILL_TEXT_CAP],
+                                        alp_u32 mode,
+                                        alp_u32 phase) {
+    if (!out) return;
+    out[0] = '\0';
+    static const char s_pills_z[] =
+        "LIVE 3S\0"
+        "LIVE 2S\0"
+        "LIVE 3S HQ\0"
+        "LIVE 3S SAVE\0"
+        "LIVE 2S SAVE\0"
+        "LIVE 3S HQ SAVE\0"
+        "LIVE PLAY\0";
+    alp_u32 idx = 99u;
+    if (phase == ALP_PHASE_SAVING) {
+        if (mode == ALP_ROW_10S_COMPACT)      idx = 4u;
+        else if (mode == ALP_ROW_15S_HQ)      idx = 5u;
+        else                                  idx = 3u;
+    } else if (phase == ALP_PHASE_PREVIEW) {
+        idx = 6u;
+    } else if (mode == ALP_ROW_15S_STD) {
+        idx = 0u;
+    } else if (mode == ALP_ROW_10S_COMPACT) {
+        idx = 1u;
+    } else if (mode == ALP_ROW_15S_HQ) {
+        idx = 2u;
+    }
+    if (idx < 7u) {
+        natv_copy_str(out, NATV_PILL_TEXT_CAP, alp_zstr_nth(s_pills_z, idx));
+    }
+}
+
+static inline natv_u32 alp_natv_publish_armed(alp_u64 appfw_base, alp_u32 mode) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    if (!alp_mode_is_armed(mode)) {
+        (void)natv_clear_pill(bus, NATV_SRC_LIVE_PHOTO);
+        (void)natv_clear_card(bus, NATV_SRC_LIVE_PHOTO);
+        return 0u;
+    }
+    char text[NATV_PILL_TEXT_CAP];
+    alp_format_natv_pill(text, mode, ALP_PHASE_BUFFERING);
+    return natv_publish_pill(bus, NATV_SRC_LIVE_PHOTO, NATV_ACCENT_TEAL,
+                             NATV_PF_SHOW_REC, 0u, 0u, text);
+}
+
+static inline natv_u32 alp_natv_publish_saving(alp_u64 appfw_base, alp_u32 mode,
+                                               alp_u32 prog_cur, alp_u32 prog_max) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    char text[NATV_PILL_TEXT_CAP];
+    alp_format_natv_pill(text, mode, ALP_PHASE_SAVING);
+    if (prog_max == 0u) prog_max = 100u;
+    if (prog_cur > prog_max) prog_cur = prog_max;
+    return natv_publish_pill(bus, NATV_SRC_LIVE_PHOTO, NATV_ACCENT_GOLD,
+                             NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG,
+                             prog_cur, prog_max, text);
+}
+
+static inline natv_u32 alp_natv_publish_preview(alp_u64 appfw_base,
+                                                alp_u32 frame_cur, alp_u32 frame_total) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    char text[NATV_PILL_TEXT_CAP];
+    alp_format_natv_pill(text, ALP_ROW_PLAY_LAST, ALP_PHASE_PREVIEW);
+    if (frame_total == 0u) frame_total = 1u;
+    if (frame_cur > frame_total) frame_cur = frame_total;
+    return natv_publish_pill(bus, NATV_SRC_LIVE_PHOTO, NATV_ACCENT_CYAN,
+                             NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG,
+                             frame_cur, frame_total, text);
+}
+
+static inline void alp_natv_clear_all(alp_u64 appfw_base) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_LIVE_PHOTO);
+    (void)natv_clear_card(bus, NATV_SRC_LIVE_PHOTO);
+}
+
+static inline void alp_natv_restore_or_clear(alp_u64 appfw_base, alp_u32 mode, alp_u32 shutdown) {
+    if (shutdown == 0u && alp_mode_is_armed(mode)) {
+        (void)alp_natv_publish_armed(appfw_base, mode);
+    } else {
+        alp_natv_clear_all(appfw_base);
+    }
 }
 
 #endif /* APPLE_LIVE_PHOTO_CORE_H */

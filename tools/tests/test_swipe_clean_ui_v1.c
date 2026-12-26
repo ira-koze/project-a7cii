@@ -150,7 +150,7 @@ static void ref_swipe(struct ref_cam *c, int act) {
             *pdisp = DISP_NO_INFO;
         }
         if (touch_vis || disp_vis) {
-            if (!c->swipe_mute && c->swipe_ov) {
+            if (!c->swipe_mute) {
                 c->swipe_cnt++;
                 strcpy(c->last_hint, act == ACT_HIDE_R ? "SONY OFF \xC2\xB7 SWIPE 2X"
                                                        : "SONY OFF \xC2\xB7 SWIPE 2X");
@@ -160,7 +160,7 @@ static void ref_swipe(struct ref_cam *c, int act) {
             ref_apply_stock(c, act);
             return;
         }
-        if (c->swipe_mute || !c->swipe_ov) return;
+        if (c->swipe_mute) return;
         c->swipe_mute = 1u;
         c->swipe_cnt++;
         strcpy(c->last_hint, act == ACT_HIDE_R ? "CLEAN VIEW \xC2\xB7 SWIPE SHOW"
@@ -242,6 +242,23 @@ static void test_reference_model(void) {
         "Ref: Touch Icons already hidden + DISP=ALL_INFO -> Swipe #1 switches Sony DISP to NO_INFO");
     ref_swipe(&c, ACT_HIDE_R);
     CHK(c.swipe_mute == 1u, "Ref: Swipe #2 then hides Cinema Lab overlays");
+
+    /* 5. Wave 41: Movie/Stills with ZERO Cinema Lab overlays (swipe_ov == 0) STILL enters Stage 2 Clean Glass! */
+    memset(&c, 0, sizeof(c));
+    c.sm = 3u; c.sw_right = 1u; c.icon_right = 1u; c.disp_movie = DISP_ALL_INFO;
+    c.has_xpan = 1u; c.swipe_ov = 0u; c.dsb_val = 2u;
+    ref_swipe(&c, ACT_HIDE_R);
+    CHK(c.disp_movie == DISP_NO_INFO && c.swipe_mute == 0u &&
+        strcmp(c.last_hint, "SONY OFF \xC2\xB7 SWIPE 2X") == 0,
+        "Ref W41 (ov==0): 1st Swipe Right hides Sony DISP & posts SWIPE 2X hint");
+    ref_swipe(&c, ACT_HIDE_R);
+    CHK(c.swipe_mute == 1u && strcmp(c.last_hint, "CLEAN VIEW \xC2\xB7 SWIPE SHOW") == 0,
+        "Ref W41 (ov==0): 2nd Swipe Right enters Stage 2 True Clean Glass even with 0 overlays!");
+    ref_swipe(&c, ACT_SHOW_R);
+    CHK(c.swipe_mute == 0u, "Ref W41 (ov==0): 1st Swipe Left exits Clean Glass");
+    ref_swipe(&c, ACT_SHOW_R);
+    CHK(c.disp_movie == DISP_ALL_INFO && c.icon_right == 1u,
+        "Ref W41 (ov==0): 2nd Swipe Left restores Sony DISP + Touch Icons");
 }
 
 #if defined(__aarch64__) && defined(__linux__)
@@ -626,6 +643,31 @@ static void test_real_aarch64_cave(void) {
         st_flush[9] == flush_before_f + 2u && st_cpwh[10] == 0u,
         "A64: Show #2 restores opposite-side Left touch icon (PRM 0x22F4=1) + PROP_FLUSH + hideCpWidget(0)!");
     (void)p_vis_r8;
+
+    /* ---- Case G (Wave 41): 0-Overlay Movie User (XPAN_SWIPE_OV_OFF == 0) Double-Swipe -> Clean Glass! ---- */
+    *p_sm = 3u; *p_g183 = 0u; *p_sw_r = 1u; *p_sw_l = 1u; *p_vis_l = 1u; *p_vis_r = 1u;
+    *p_disp_mon = DISP_ALL_INFO; *p_disp_mv = DISP_ALL_INFO; *p_m_unif = DISP_ALL_INFO; *p_m_mv = DISP_ALL_INFO;
+    *p_saved = 0u; *p_mute = 0u; *p_ov = 0u; *p_dsb = 2u;
+    r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
+    sl = find_latest_uxmb(bus);
+    CHK(r == 0x1001u && rok && sok && *p_disp_mv == DISP_NO_INFO && *p_mute == 0u &&
+        sl != NULL && strcmp(sl->text, "SONY OFF \xC2\xB7 SWIPE 2X") == 0,
+        "A64 W41 (ov==0): 1st Swipe Right hides Sony DISP & posts SWIPE 2X hint even with 0 overlays!");
+    consume_uxmb(bus);
+    *p_vis_l = 0u; *p_vis_r = 0u; *p_dsb = 3u;
+    r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
+    sl = find_latest_uxmb(bus);
+    CHK(r == 1u && rok && sok && *p_mute == 1u && *p_dsb == 1u &&
+        sl != NULL && strcmp(sl->text, "CLEAN VIEW \xC2\xB7 SWIPE SHOW") == 0,
+        "A64 W41 (ov==0): 2nd Swipe Right activates Stage 2 Clean Glass (swipe_mute==1) with 0 overlays!");
+    consume_uxmb(bus);
+    r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
+    CHK(r == 1u && rok && sok && *p_mute == 0u,
+        "A64 W41 (ov==0): 1st Swipe Left clears swipe_mute==0");
+    consume_uxmb(bus);
+    r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
+    CHK(r == 0x1003u && rok && sok && *p_disp_mv == DISP_ALL_INFO && *p_vis_r == 1u && *p_saved == 0u,
+        "A64 W41 (ov==0): 2nd Swipe Left restores Sony Movie DISP + Touch Icons cleanly!");
 
     /* ---- Case E: Non-LiveView & xpan unloaded passthrough safety ---- */
     *p_sm = 4u; *p_mute = 1u;

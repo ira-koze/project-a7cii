@@ -25,7 +25,12 @@
 #include <stdint.h>
 
 #define HOST_TEST 1
+struct natv_bus;
+extern struct natv_bus g_fh_host_natv;
+#define NATV_HOST_BUS_PTR (&g_fh_host_natv)
 #include "focus_hold_block.c"
+
+struct natv_bus g_fh_host_natv;
 
 struct fh_data g_fh_host_data;
 
@@ -43,7 +48,21 @@ static u32 g_host_stops     = 0u;
 static u32 g_host_focal_mm  = 28u;
 static u16 g_host_fno_x10   = 80u; /* f/8.0 */
 static u32 g_host_apsc      = 0u;
+static int g_host_in_menu   = 0;
+static int g_host_wake_en   = 0; /* when 1, first MF step wakes 0xFFFFFFFF -> g_host_wake_dist */
+static u32 g_host_wake_dist = 900u;
+static u32 g_host_fmode_set_calls = 0u;
 
+static const volatile struct natv_pill *fh_find_natv_pill(u32 src_id) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_fh_host_natv.pills[i].seq != 0u && g_fh_host_natv.pills[i].src_id == src_id) {
+            return &g_fh_host_natv.pills[i];
+        }
+    }
+    return NULL;
+}
+
+int  fh_host_is_liveview(void) { return g_host_in_menu ? 0 : 1; }
 void fh_host_sleep_ms(u32 ms) { (void)ms; }
 void fh_host_read_sample(fh_sample_t *s) { *s = g_host_sample; s->focus_mode = g_host_fmode; }
 int  fh_host_set_focus_hold(u32 on) { g_host_pid_state = on ? 1u : 0u; g_host_pid_calls++; return 1; }
@@ -57,9 +76,17 @@ int  fh_host_snap_get_pos(u32 *p, u32 *lid, u32 *e) {
     *p = g_host_lens_pos; *lid = g_host_lens_id; *e = (g_host_lens_id != 0u) ? 0u : 1u;
     return (*e == 0u) ? 1 : 0;
 }
-int  fh_host_snap_set_focus_mode(u32 fm) { g_host_fmode = fm; return 1; }
+int  fh_host_snap_set_focus_mode(u32 fm) { g_host_fmode = fm; g_host_fmode_set_calls++; return 1; }
 int  fh_host_snap_mf_step(i32 dir, u32 step) {
     g_host_mf_steps++;
+    if (g_host_sample.dist_mm == 0xFFFFFFFFu || g_host_sample.dist_mm == 0u) {
+        g_host_lens_pos = (u32)((i32)g_host_lens_pos + dir * (i32)step * 2);
+        if (g_host_wake_en) {
+            g_host_wake_en = 0;
+            g_host_sample.dist_mm = g_host_wake_dist;
+        }
+        return 1;
+    }
     /* Simulate real optical lens motor moving physical distance in diopter space */
     u32 cur_ud = fh_dist_to_udiopter(g_host_sample.dist_mm);
     i32 delta_ud = (i32)step * 6000 * (-dir); /* dir=+1 Far decreases diopters */
@@ -431,11 +458,159 @@ int main(void) {
               rsc.abort_reason == FH_SNAP_ERR_RING_TOUCH && rcmd.kind == FH_SNAP_CMD_STOP,
               "Opposite manual ring twist aborts Snap Focus immediately!");
 
-        /* L38 teardown stops motor AND restores original AF-C focus mode (0 NVRAM!) */
+            /* L38 teardown stops motor, clears NATV pill, AND restores original AF-C focus mode! */
         fh_teardown_sync();
         CHECK(g_host_pid_state == 0u && g_host_fmode == 2u, "L38 teardown releases PID 0x406F & restores AF-C focus mode!");
         CHECK(g_fh_host_data.teardown_done == 1u && g_fh_host_data.mode == FH_ROW_OFF && g_fh_host_data.snap_preset == FH_SNAP_OFF,
               "teardown state 100% clean");
+        CHECK(fh_find_natv_pill(NATV_SRC_FOCUS_HOLD) == NULL, "NATV pill cleared on L38 teardown!");
+    }
+
+    /* 10. Wave 41 Session-1 Regression: AF-C dist_mm=0xFFFFFFFF + Menu-open deferral + wake nudge +
+     *     full 2.5m -> 5.0m -> Hyperfocal -> 1.5m -> AF-Lock cycle + NATV pill verification! */
+    {
+        CHECK(fh_sanitize_dist_mm(0xFFFFFFFFu) == 0u, "sanitize 0xFFFFFFFF (-1 in AF-C) -> 0u");
+        CHECK(fh_sanitize_dist_mm(0x80000000u) == 0u, "sanitize negative sentinel -> 0u");
+        CHECK(fh_sanitize_dist_mm(FH_SNAP_DIST_INF_MM) == FH_SNAP_DIST_INF_MM, "preserve INF 0x7FFFFFFF");
+        CHECK(fh_sanitize_dist_mm(2500u) == 2500u, "preserve valid 2500mm");
+
+        memset(&g_fh_host_data, 0, sizeof(g_fh_host_data));
+        memset(&g_fh_host_natv, 0, sizeof(g_fh_host_natv));
+        g_host_pid_state = 0u; g_host_pid_calls = 0u;
+        g_host_fmode = 2u; /* AF-C */
+        g_host_fmode_set_calls = 0u;
+        g_host_mf_steps = 0u; g_host_stops = 0u;
+        g_host_lens_id = 0x802Au; /* FE 24mm F1.4 GM */
+        g_host_focal_mm = 24u; g_host_fno_x10 = 40u; g_host_apsc = 0u;
+        g_host_sample = make_sample(20000ULL, 300, 300, 64u, 15u, 0u, 0u, 0xFFFFFFFFu, 1u);
+        g_host_in_menu = 1; /* User commits Row 5 while Sony Menu is STILL open! */
+        g_host_wake_en = 1;
+        g_host_wake_dist = 900u;
+
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M, "Row 5 Snap 2.5m armed in Menu");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "SNAP 2.5M") == 0 &&
+                (np->flags & NATV_PF_SHOW_REC) != 0u, "NATV pill SNAP 2.5M published immediately!"); }
+
+        /* Run 10 ticks while Menu is open -> MUST issue 0 MF switches, 0 motor steps, 0 aborts! */
+        for (u32 t = 0u; t < 10u; t++) (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_host_fmode == 2u && g_host_fmode_set_calls == 0u && g_host_mf_steps == 0u &&
+              g_fh_host_data.snap_aborts == 0u,
+              "Menu-open deferral: 0 PID 0x4023/0x4020 calls & 0 aborts while Menu open!");
+
+        /* Exit Sony Menu -> 2-tick LiveView settle -> MF=6 -> wake nudge wakes 0xFFFFFFFF -> 2.5m lock! */
+        g_host_in_menu = 0;
+        for (u32 t = 0u; t < 60u; t++) {
+            (void)fh_worker_tick(&g_fh_host_data);
+            if (g_fh_host_data.snap_snaps_ok >= 1u) break;
+        }
+        CHECK(g_host_fmode == 6u && g_fh_host_data.snap_snaps_ok == 1u && g_fh_host_data.snap_aborts == 0u &&
+              g_host_sample.dist_mm >= 2400u && g_host_sample.dist_mm <= 2600u,
+              "AF-C 0xFFFFFFFF woke via MF nudge & converged cleanly to 2.5m!");
+
+        /* Cycle 5.0m -> Hyperfocal -> 1.5m -> AF-Lock verifying every NATV pill! */
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_5_0M, "cycle -> 5.0m");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "SNAP 5.0M") == 0, "NATV pill SNAP 5.0M"); }
+        for (u32 t = 0u; t < 60u && g_fh_host_data.snap_snaps_ok < 2u; t++) (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_snaps_ok == 2u && g_host_sample.dist_mm >= 4800u && g_host_sample.dist_mm <= 5200u,
+              "converged cleanly to 5.0m!");
+
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_HYP, "cycle -> Hyperfocal");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "SNAP HYPERFOCAL") == 0, "NATV pill SNAP HYPERFOCAL"); }
+        for (u32 t = 0u; t < 60u && g_fh_host_data.snap_snaps_ok < 3u; t++) (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_snaps_ok == 3u, "converged cleanly to Hyperfocal!");
+
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_1_5M, "cycle -> 1.5m");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "SNAP 1.5M") == 0, "NATV pill SNAP 1.5M"); }
+        for (u32 t = 0u; t < 60u && g_fh_host_data.snap_snaps_ok < 4u; t++) (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_snaps_ok == 4u && g_host_sample.dist_mm >= 1440u && g_host_sample.dist_mm <= 1560u,
+              "converged cleanly to 1.5m!");
+
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.latch == 1u, "cycle -> AF-Lock");
+        (void)fh_worker_tick(&g_fh_host_data);
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "AF-LOCK") == 0 && np->accent == NATV_ACCENT_GOLD,
+                "NATV pill AF-LOCK (GOLD)!"); }
+        CHECK(g_host_fmode == 2u && g_host_pid_state == 1u, "AF-Lock restored AF-C & asserted PID 0x406F");
+
+        /* Row 1..4 Focus Hold pills & Row 0 Off clear */
+        CHECK(fh_commit(2633u) == 1u, "commit Hold Standard");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "FOCUS HOLD") == 0, "NATV pill FOCUS HOLD"); }
+        CHECK(fh_commit(2634u) == 1u, "commit Hold Sports");
+        { const volatile struct natv_pill *np = fh_find_natv_pill(NATV_SRC_FOCUS_HOLD);
+          CHECK(np != NULL && strcmp((const char *)np->text, "FOCUS HOLD SPORT") == 0, "NATV pill FOCUS HOLD SPORT"); }
+        CHECK(fh_commit(2632u) == 1u, "commit Row 0 Off");
+        CHECK(fh_find_natv_pill(NATV_SRC_FOCUS_HOLD) == NULL, "NATV pill cleared on Row 0 Off!");
+
+        /* 11. Permanently unencoded lens (dist_mm stays 0xFFFFFFFF) -> clean abort + restores AF-C + clears pill! */
+        g_host_fmode = 2u; g_host_wake_en = 0;
+        g_host_sample.dist_mm = 0xFFFFFFFFu;
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M, "arm Snap on unencoded lens");
+        for (u32 t = 0u; t < 25u; t++) {
+            (void)fh_worker_tick(&g_fh_host_data);
+            if (g_fh_host_data.snap_aborts > 0u) break;
+        }
+        CHECK(g_fh_host_data.snap_aborts == 1u && g_fh_host_data.snap_ctrl.abort_reason == FH_SNAP_ERR_UNENCODED,
+              "permanently unencoded lens aborts with UNENCODED after wake window");
+        CHECK(g_host_fmode == 2u && g_fh_host_data.snap_preset == FH_SNAP_OFF,
+              "unencoded abort restores AF-C (never stranded in MF!) & clears snap_preset");
+        CHECK(fh_find_natv_pill(NATV_SRC_FOCUS_HOLD) == NULL, "unencoded abort clears NATV pill cleanly!");
+
+        /* 12. Interactive NATV Snap Focus bottom strip: [L/R] cycles 1.5M..AF-LOCK, [CTR] re-snaps, [MENU] hides strip! */
+        memset(&g_fh_host_data, 0, sizeof(g_fh_host_data));
+        memset(&g_fh_host_natv, 0, sizeof(g_fh_host_natv));
+        g_host_fmode = 2u; g_host_in_menu = 0; g_host_wake_en = 0;
+        g_host_lens_id = 0x802Au; g_host_focal_mm = 28u; g_host_fno_x10 = 80u; g_host_apsc = 0u;
+        g_host_sample = make_sample(30000ULL, 300, 300, 64u, 15u, 0u, 0u, 1000u, 1u);
+
+        CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M, "Row 5 arms Snap 2.5M");
+        CHECK(g_fh_host_natv.card.seq != 0u && g_fh_host_natv.card.src_id == NATV_SRC_FOCUS_HOLD &&
+              g_fh_host_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+              g_fh_host_natv.card.prog_cur == 2u && g_fh_host_natv.card.prog_max == 5u &&
+              (g_fh_host_natv.card.flags & (NATV_F_CAPTURE_LR | NATV_F_CAPTURE_CENTER | NATV_F_DISMISS_MENU)) ==
+                  (NATV_F_CAPTURE_LR | NATV_F_CAPTURE_CENTER | NATV_F_DISMISS_MENU),
+              "NATV interactive Snap bottom strip published at slot 2/5 (2.5M)!");
+
+        /* [RIGHT] -> 5.0M (slot 3/5) and converges! */
+        CHECK(natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_RIGHT) != 0u, "push RIGHT");
+        for (u32 t = 0u; t < 50u; t++) {
+            (void)fh_worker_tick(&g_fh_host_data);
+            if (g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_LOCKED) break;
+        }
+        CHECK(g_fh_host_data.snap_preset == FH_SNAP_5_0M && g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_LOCKED &&
+              g_fh_host_natv.card.prog_cur == 3u && strstr((const char *)g_fh_host_natv.card.title, "5.0M [OK]") != NULL,
+              "[RIGHT] cycled to 5.0M, converged & updated strip to 5.0M [OK]!");
+
+        /* [RIGHT] -> HYPERFOCAL (slot 4/5) -> [RIGHT] -> AF-LOCK (slot 5/5) -> [RIGHT] -> 1.5M (slot 1/5) */
+        (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_RIGHT);
+        (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_preset == FH_SNAP_HYP && g_fh_host_natv.card.prog_cur == 4u, "[RIGHT] -> HYP (4/5)");
+
+        (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_RIGHT);
+        (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.latch == 1u && g_fh_host_data.snap_preset == FH_SNAP_OFF &&
+              g_fh_host_natv.card.prog_cur == 5u && strstr((const char *)g_fh_host_natv.card.title, "AF-LOCK") != NULL,
+              "[RIGHT] -> AF-LOCK (5/5)!");
+
+        /* [LEFT] from AF-LOCK -> HYP (4/5), then [CTR] re-snaps */
+        (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_LEFT);
+        (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_preset == FH_SNAP_HYP && g_fh_host_data.latch == 0u, "[LEFT] -> HYP (4/5)");
+        u32 prev_req = g_fh_host_data.snap_req_seq;
+        (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_CENTER);
+        (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.snap_req_seq == prev_req + 1u, "[CTR] re-fired active Snap preset!");
+
+        /* [MENU] hides bottom strip cleanly while keeping corner pill & Snap Focus alive! */
+        (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_MENU);
+        (void)fh_worker_tick(&g_fh_host_data);
+        CHECK(g_fh_host_data.natv_card_hidden == 1u && g_fh_host_natv.card.seq == 0u &&
+              fh_find_natv_pill(NATV_SRC_FOCUS_HOLD) != NULL,
+              "[MENU] hid Snap bottom strip while keeping corner pill alive!");
     }
 
     printf("test_focus_hold_v1: %d passed, %d failed\n", g_pass, g_fail);

@@ -32,7 +32,11 @@
 #include <string.h>
 
 #define HOST_TEST 1
+struct natv_bus;
+static struct natv_bus *g_test_natv_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_test_natv_ptr)
 #include "qr_labs_block.c"
+static struct natv_bus g_test_natv_bus;
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -58,6 +62,9 @@ static int  g_mock_redraws     = 0;
 static int  g_mock_osd_calls   = 0;
 static int  g_mock_luma_ready  = 0;
 static int  g_mock_ticks_left  = 0;
+typedef void (*tick_hook_t)(int tick_idx);
+static tick_hook_t g_mock_tick_hook = NULL;
+static int  g_mock_tick_idx = 0;
 static u8   g_mock_luma[QRLB_LUMA_BYTES];
 static char g_mock_last_toast[48];
 static char g_mock_last_cap[40];
@@ -83,6 +90,8 @@ static void reset_mocks(void) {
     g_mock_osd_calls   = 0;
     g_mock_luma_ready  = 0;
     g_mock_ticks_left  = 0;
+    g_mock_tick_hook   = NULL;
+    g_mock_tick_idx    = 0;
     memset(g_mock_luma, 230, sizeof(g_mock_luma));
     memset(g_mock_last_toast, 0, sizeof(g_mock_last_toast));
     memset(g_mock_last_cap,   0, sizeof(g_mock_last_cap));
@@ -91,6 +100,10 @@ static void reset_mocks(void) {
 
 void qrlb_host_sleep_ms(u32 ms) {
     g_mock_mono_ms += ms;
+    if (g_mock_tick_hook) {
+        g_mock_tick_hook(g_mock_tick_idx);
+    }
+    g_mock_tick_idx++;
     if (g_mock_ticks_left > 0) {
         g_mock_ticks_left--;
         if (g_mock_ticks_left == 0) {
@@ -592,6 +605,148 @@ static void test_block_state_machine(void) {
           "L38 qrlb_putback cleanly stops worker, clears qr_visible, and triggers redraw");
 }
 
+/* =========================================================================
+ * Test 8: Wave 41 NATV Interactive QR Card Cycler & Scanner Reticle Suite
+ * ========================================================================= */
+static struct natv_card g_cap_cards[6];
+static int g_cap_count = 0;
+
+static void natv_cycle_tick_hook(int tick_idx) {
+    if (tick_idx < 5) {
+        g_cap_cards[tick_idx] = g_test_natv_bus.card;
+        g_cap_count = tick_idx + 1;
+    }
+    if (tick_idx == 0) {
+        /* Wi-Fi (2) -> RIGHT -> Recipe (3) */
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_RIGHT);
+    } else if (tick_idx == 1) {
+        /* Recipe (3) -> RIGHT -> Timecode (0) */
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_RIGHT);
+    } else if (tick_idx == 2) {
+        /* Timecode (0) -> RIGHT -> Slate (1) */
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_RIGHT);
+    } else if (tick_idx == 3) {
+        /* Slate (1) -> LEFT -> Timecode (0) */
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_LEFT);
+    } else if (tick_idx == 4) {
+        /* [MENU] hides card and exits cleanly */
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_MENU);
+    }
+}
+
+static struct natv_card g_scan_snap[2];
+static void natv_scan_tick_hook(int tick_idx) {
+    if (tick_idx < 2) g_scan_snap[tick_idx] = g_test_natv_bus.card;
+    if (tick_idx == 1) {
+        (void)natv_push_action(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_KEY_MENU);
+    }
+}
+
+static int decode_natv_card_qr(const struct natv_card *c, struct qrlb_decode_result *out) {
+    if (!c || c->qr_dim < 21u || c->qr_dim > 29u) return 0;
+    struct qrlb_matrix m;
+    memset(&m, 0, sizeof(m));
+    m.dim = (qr_u8)c->qr_dim;
+    for (u32 y = 0u; y < c->qr_dim; y++) {
+        for (u32 x = 0u; x < c->qr_dim; x++) {
+            m.mod[y * c->qr_dim + x] = (qr_u8)natv_qr_get_bit(c->qr_bits, c->qr_dim, x, y);
+        }
+    }
+    return qrlb_decode_matrix(&m, out);
+}
+
+static void test_natv_cards_and_scanner(void) {
+    /* 8a. Card/Display mode: NATV_KIND_CARD_QR + [L/R] live cycle across Wi-Fi / Recipe / Timecode / Slate + [MENU] hide */
+    reset_mocks();
+    memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    memset(g_cap_cards, 0, sizeof(g_cap_cards));
+    g_cap_count = 0;
+    g_test_natv_ptr = &g_test_natv_bus;
+    g_mock_ticks_left = 10;
+    g_mock_tick_hook  = natv_cycle_tick_hook;
+
+    CHECK(qrlb_commit(QRLB_ALIASES[QRLB_MODE_SHOW_WIFI]) == 1u, "NATV Row 2 Wi-Fi card commits");
+    CHECK(g_cap_count == 5, "NATV cycle hook captured 5 card states before MENU exit");
+
+    struct qrlb_decode_result dec;
+    /* Tick 0: Wi-Fi (card 3/4) */
+    CHECK(g_cap_cards[0].kind == NATV_KIND_CARD_QR && g_cap_cards[0].src_id == NATV_SRC_QR_LABS &&
+          (g_cap_cards[0].flags & (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_LR | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN)) ==
+          (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_LR | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN) &&
+          strstr(g_cap_cards[0].hints, "[L/R] CYCLE CARD") != NULL &&
+          g_cap_cards[0].prog_cur == 3u && g_cap_cards[0].prog_max == 4u &&
+          decode_natv_card_qr(&g_cap_cards[0], &dec) == 1 &&
+          strcmp(dec.payload, "http://192.168.122.1:8088/?pin=482910") == 0,
+          "NATV Wi-Fi QR card packs real RS QR matrix & decodes cleanly");
+
+    /* Tick 1: RIGHT -> Recipe / Rig (card 4/4) */
+    CHECK(g_cap_cards[1].prog_cur == 4u && strstr(g_cap_cards[1].title, "RECIPE") != NULL &&
+          decode_natv_card_qr(&g_cap_cards[1], &dec) == 1 &&
+          strcmp(dec.payload, "A7CII V2.01 35MM F1.4 1/48 ISO800 LOG") == 0,
+          "[RIGHT] cycled live to Recipe/Rig QR card with valid RS matrix");
+
+    /* Tick 2: RIGHT -> Timecode (card 1/4) */
+    CHECK(g_cap_cards[2].prog_cur == 1u && strstr(g_cap_cards[2].title, "TIMECODE") != NULL &&
+          decode_natv_card_qr(&g_cap_cards[2], &dec) == 1 &&
+          strncmp(dec.payload, "!T", 2) == 0,
+          "[RIGHT] cycled live to Timecode QR card with valid RS matrix");
+
+    /* Tick 3: RIGHT -> Slate (card 2/4) */
+    CHECK(g_cap_cards[3].prog_cur == 2u && strstr(g_cap_cards[3].title, "SLATE") != NULL &&
+          decode_natv_card_qr(&g_cap_cards[3], &dec) == 1 &&
+          strcmp(dec.payload, "!S02/04/09 TC01:23:45:12") == 0,
+          "[RIGHT] cycled live to Slate QR card with valid RS matrix");
+
+    /* Tick 4: LEFT -> back to Timecode (card 1/4) */
+    CHECK(g_cap_cards[4].prog_cur == 1u && strstr(g_cap_cards[4].title, "TIMECODE") != NULL,
+          "[LEFT] cycled back to Timecode QR card");
+
+    /* [MENU] hid card and exited cleanly */
+    CHECK(g_test_natv_bus.card.seq == 0u && g_qrlb_data.ui_mode == QRLB_MODE_OFF &&
+          g_qrlb_data.mmap_live == 0u && g_qrlb_data.worker_state == QRLB_WORKER_STOPPED,
+          "[MENU] hid QR card and exited cleanly");
+
+    /* 8b. Scanner mode: NATV_KIND_RETICLE_METER + live confidence meter_l + [MENU] exit */
+    reset_mocks();
+    memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    memset(g_scan_snap, 0, sizeof(g_scan_snap));
+    g_test_natv_ptr = &g_test_natv_bus;
+    struct qrlb_matrix sm;
+    const char *scmd = "!T1735123456789!S03/08/02";
+    CHECK(qrlb_encode_text(scmd, (u32)strlen(scmd), &sm) == 1, "encode scanner NATV QR");
+    qrlb_render_matrix_to_luma(&sm, g_mock_luma, QRLB_LUMA_W, QRLB_LUMA_H, 5u, 20u, 235u);
+    g_mock_luma_ready = 1;
+    g_mock_ticks_left = 6;
+    g_mock_tick_hook  = natv_scan_tick_hook;
+
+    CHECK(qrlb_commit(QRLB_ALIASES[QRLB_MODE_SCAN]) == 1u, "NATV Row 1 Scanner commits");
+    CHECK(g_scan_snap[0].kind == NATV_KIND_RETICLE_METER &&
+          g_scan_snap[0].src_id == NATV_SRC_QR_LABS &&
+          strcmp(g_scan_snap[0].title, "QR SCANNER * CENTER CODE") == 0 &&
+          g_scan_snap[0].meter_l == 100u &&
+          strcmp(g_scan_snap[0].hints, "[MENU] EXIT SCAN") == 0,
+          "Scanner mode publishes NATV_KIND_RETICLE_METER with 100% lock meter & exit hint");
+    CHECK(g_test_natv_bus.card.seq == 0u && g_qrlb_data.ui_mode == QRLB_MODE_OFF &&
+          g_qrlb_data.mmap_live == 0u,
+          "[MENU] exits scanner cleanly & clears NATV reticle");
+
+    /* 8c. Row 0 Off & L38 Put-Back clear both card & pill defensively */
+    reset_mocks();
+    memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    g_test_natv_ptr = &g_test_natv_bus;
+    (void)qrlb_natv_publish_scanner(&g_qrlb_data, 50u, 0);
+    (void)natv_publish_pill(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_ACCENT_CYAN, NATV_PF_SHOW_REC, 0u, 0u, "QR TEST");
+    CHECK(qrlb_commit(QRLB_ALIASES[QRLB_MODE_OFF]) == 1u && g_test_natv_bus.card.seq == 0u &&
+          g_test_natv_bus.pills[0].seq == 0u, "Row 0 Off clears NATV card & pill");
+    (void)qrlb_natv_publish_scanner(&g_qrlb_data, 50u, 0);
+    (void)natv_publish_pill(&g_test_natv_bus, NATV_SRC_QR_LABS, NATV_ACCENT_CYAN, NATV_PF_SHOW_REC, 0u, 0u, "QR TEST");
+    qrlb_putback();
+    CHECK(g_test_natv_bus.card.seq == 0u && g_test_natv_bus.pills[0].seq == 0u,
+          "L38 qrlb_putback clears NATV card & pill");
+
+    g_test_natv_ptr = NULL;
+}
+
 int main(void) {
     test_gf256_and_rs();
     test_bch_format();
@@ -600,6 +755,7 @@ int main(void) {
     test_command_parser();
     test_osd_renderer();
     test_block_state_machine();
+    test_natv_cards_and_scanner();
 
 #if defined(__aarch64__)
     const char *target = "AArch64";

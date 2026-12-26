@@ -40,6 +40,7 @@ OUT_DIR     = _paths.work_dir("build_motion_lab_v1")
 PY          = _paths.PY
 APPFW_P     = _paths.APPFW
 LIBOBJ_P    = _paths.LIBOBJ
+LIBSEN_P    = _paths.APPFW.parent / "libsencore.so"
 BENCH_DIR   = MOD_ROOT / "qemu-bench"
 
 HELPER      = _paths.HELPER_DIR
@@ -63,7 +64,7 @@ ROW_LABELS  = [
     "Off",
     "Smooth Refl 8f (3EV)",
     "Smooth Refl 16f (4EV)",
-    "Smooth Refl 32f (5EV)",
+    "E-Shut 1/12800 (14b)",
     "Holy-Grail Sunset",
     "Holy-Grail Sunrise",
     "Focus HyperTL",
@@ -104,10 +105,17 @@ APPFW_GETTER_FOCUS_MODE = 0x02869764
 APPFW_FOCUS_MODE_OFF    = 0x07E706C0
 APPFW_GETTER_TEMP       = 0x0287AE30
 APPFW_TEMP_OFF          = 0x07E82E90
+APPFW_REC_STATUS_FN     = 0x0285C1E0
+APPFW_REC_STATUS_OFF    = 0x07E54C38
 
 LIBOBJ_INST             = 0x00174F78
 LIBOBJ_MKTEXT           = 0x0012459C
 LIBOBJ_IMPL             = 0x002EC9B8
+
+LIBSC_ALLOC             = 0x0000EDA0
+LIBSC_FREE              = 0x0000EFA4
+LIBSC_CCACHE            = 0x00013B9C
+LIBSC_XFER              = 0x00013D90
 
 FORBIDDEN_NVRAM_U32 = (
     0x036830A8, 0x01C032CC, 0x02CF195C, 0x02CF01FC,
@@ -197,8 +205,10 @@ class Elf64:
 
 appfw  = Elf64(APPFW_P)
 libobj = Elf64(LIBOBJ_P)
+libsc  = Elf64(LIBSEN_P)
 assert hashlib.sha256(appfw.buf).hexdigest()  == "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
 assert hashlib.sha256(libobj.buf).hexdigest() == "c0897d72a40bf0a161fa7f89e9a34eef4d19e0506c7817a5c11a6f53897cdbbc"
+assert hashlib.sha256(libsc.buf).hexdigest()  == "3362d4b6e03dc517b04f1eb04d4199ff16d33f6e8f1bfddce657a375778d79e7"
 
 
 def run(cmd, cwd=None):
@@ -284,6 +294,10 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
 def build_pool_header(pool_h: Path):
     g_inst       = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext     = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
+    g_sc_alloc   = struct.unpack("<4I", libsc.at(LIBSC_ALLOC, 16))
+    g_sc_free    = struct.unpack("<4I", libsc.at(LIBSC_FREE, 16))
+    g_sc_ccache  = struct.unpack("<4I", libsc.at(LIBSC_CCACHE, 16))
+    g_sc_xfer    = struct.unpack("<4I", libsc.at(LIBSC_XFER, 16))
     g_scrmgr_get = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
@@ -317,6 +331,7 @@ def build_pool_header(pool_h: Path):
         "G_SHUT_TYPE":  APPFW_GETTER_SHUT_TYPE,
         "G_FOCUS_MODE": APPFW_GETTER_FOCUS_MODE,
         "G_TEMP":       APPFW_GETTER_TEMP,
+        "G_REC_STATUS": APPFW_REC_STATUS_FN,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
@@ -394,12 +409,22 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_FOCUS_MODE_OFF    0x{APPFW_FOCUS_MODE_OFF:x}UL",
         f"#define APPFW_GETTER_TEMP       0x{APPFW_GETTER_TEMP:x}UL",
         f"#define APPFW_TEMP_OFF          0x{APPFW_TEMP_OFF:x}UL",
+        f"#define APPFW_REC_STATUS_FN     0x{APPFW_REC_STATUS_FN:x}UL",
+        f"#define APPFW_REC_STATUS_OFF    0x{APPFW_REC_STATUS_OFF:x}UL",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBSC_ALLOC             0x{LIBSC_ALLOC:x}UL",
+        f"#define LIBSC_FREE              0x{LIBSC_FREE:x}UL",
+        f"#define LIBSC_CCACHE            0x{LIBSC_CCACHE:x}UL",
+        f"#define LIBSC_XFER              0x{LIBSC_XFER:x}UL",
         f"static const u32 ML_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
+        f"static const u32 G_SC_ALLOC[4]  = {{ {fmt_u32(g_sc_alloc)} }};",
+        f"static const u32 G_SC_FREE[4]   = {{ {fmt_u32(g_sc_free)} }};",
+        f"static const u32 G_SC_CCACHE[4] = {{ {fmt_u32(g_sc_ccache)} }};",
+        f"static const u32 G_SC_XFER[4]   = {{ {fmt_u32(g_sc_xfer)} }};",
         f"static const u32 G_SCRMGR_GET[8]= {{ {fmt_u32(g_scrmgr_get)} }};",
         f"static const u32 G_SCRMGR_TOP[8]= {{ {fmt_u32(g_scrmgr_top)} }};",
     ]
@@ -498,7 +523,8 @@ def build_sites(labels):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("motion_lab_core.h", "motion_lab_neon.c", "motion_lab_block.c",
-               "motion_lab_loader.c", "ux_toast_bus.h", "test_motion_lab_v1.c"):
+               "motion_lab_loader.c", "ux_toast_bus.h", "natv_card_bus.h",
+               "scope_dmm_yield.h", "test_motion_lab_v1.c"):
         txt = _paths.find_file(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")

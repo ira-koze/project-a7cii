@@ -134,6 +134,8 @@ APPFW_MOV_FMT_OFF        = 0x07E6CBD8
 APPFW_MOV_FMT_BAK_OFF    = 0x07E6CBE0
 APPFW_FPS_FMT5_FN        = 0x028660DC
 APPFW_FPS_FMT5_OFF       = 0x07E6CC28
+APPFW_GETTER_MEDIA_SLOTS = 0x0285EF78
+APPFW_MEDIA_SLOTS_OFF    = 0x07E5D0F8
 
 # Verified Ver. 2.01 appFw.so OSAL (upm.ko qid=0x8092026F) & libInfraFsys.so PrFILE2 PLTs
 APPFW_OSAL_VALLOC        = 0x01660060
@@ -296,6 +298,7 @@ def build_pool_header(pool_h: Path):
     g_pitch        = struct.unpack("<5I", appfw.at(APPFW_GETTER_PITCH, 20))
     g_mov_fmt      = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
     g_fps_fmt5     = struct.unpack("<5I", appfw.at(APPFW_FPS_FMT5_FN, 20))
+    g_media_slots  = struct.unpack("<5I", appfw.at(APPFW_GETTER_MEDIA_SLOTS, 20))
     g_osal_valloc  = struct.unpack("<4I", appfw.at(APPFW_OSAL_VALLOC, 16))
     g_osal_set_src = struct.unpack("<4I", appfw.at(APPFW_OSAL_SET_SRC, 16))
     g_osal_sndsync = struct.unpack("<4I", appfw.at(APPFW_OSAL_SND_SYNC, 16))
@@ -320,7 +323,7 @@ def build_pool_header(pool_h: Path):
         ("SYSMODE", g_sysmode), ("REC_STATUS", g_rec_status),
         ("IMAGER_TEMP", g_imager_temp), ("BOARD_TEMP", g_board_temp),
         ("BATT_VOLT", g_batt_volt), ("IMU_INV", g_imu_inv), ("ROLL", g_roll), ("PITCH", g_pitch),
-        ("MOV_FMT", g_mov_fmt), ("FPS_FMT5", g_fps_fmt5),
+        ("MOV_FMT", g_mov_fmt), ("FPS_FMT5", g_fps_fmt5), ("MEDIA_SLOTS", g_media_slots),
     ):
         assert w[4] == 0xD65F03C0, f"Getter {name} prologue[4] != RET (0x{w[4]:08x})"
     # Disassembly-decode build-time proof: exact Ver. 2.01 ADRP+3xADD targets for IMU_INV/ROLL/PITCH!
@@ -476,6 +479,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_MOV_FMT_BAK_OFF     0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
         f"#define APPFW_FPS_FMT5_FN         0x{APPFW_FPS_FMT5_FN:x}UL",
         f"#define APPFW_FPS_FMT5_OFF        0x{APPFW_FPS_FMT5_OFF:x}UL",
+        f"#define APPFW_GETTER_MEDIA_SLOTS  0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
+        f"#define APPFW_MEDIA_SLOTS_OFF     0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
         f"#define APPFW_OSAL_VALLOC         0x{APPFW_OSAL_VALLOC:x}UL",
         f"#define APPFW_OSAL_SET_SRC        0x{APPFW_OSAL_SET_SRC:x}UL",
         f"#define APPFW_OSAL_SND_SYNC       0x{APPFW_OSAL_SND_SYNC:x}UL",
@@ -505,6 +510,7 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_PITCH[5]         = {{ {fmt_u32(g_pitch)} }};",
         f"static const u32 G_MOV_FMT[5]       = {{ {fmt_u32(g_mov_fmt)} }};",
         f"static const u32 G_FPS_FMT5[5]      = {{ {fmt_u32(g_fps_fmt5)} }};",
+        f"static const u32 G_MEDIA_SLOTS[5]   = {{ {fmt_u32(g_media_slots)} }};",
         f"static const u32 G_OSAL_VALLOC[4]   = {{ {fmt_u32(g_osal_valloc)} }};",
         f"static const u32 G_OSAL_SET_SRC[4]  = {{ {fmt_u32(g_osal_set_src)} }};",
         f"static const u32 G_OSAL_SND_SYNC[4] = {{ {fmt_u32(g_osal_sndsync)} }};",

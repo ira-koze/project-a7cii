@@ -194,8 +194,12 @@ static inline void vlens_init_default_bank(struct vlens_profile bank[VLENS_NSLOT
  * ========================================================================= */
 static inline int vlens_fsys_is_removable_dev(const char *dev) {
     if (!dev) return 0;
+    static const char p_rm[]  = "/nondev/rm";
     static const char p_mmc[] = "/dev/mmc";
     static const char p_msd[] = "/dev/mssdadp";
+    int ok_rm = 1;
+    for (vl_u32 i = 0u; i < 10u; ++i) { if (dev[i] != p_rm[i]) { ok_rm = 0; break; } }
+    if (ok_rm && dev[10] >= '0' && dev[10] <= '3' && dev[11] == '\0') return 1;
     int ok_mmc = 1;
     for (vl_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
     if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
@@ -219,12 +223,13 @@ static inline char vlens_fsys_validate_one(int raw_ch, vl_u32 mount_mask, int ha
 
 static inline char vlens_fsys_probe_removable(int (*gdl)(const char *), vl_u32 mount_mask, int have_mask) {
     if (!gdl) return 0;
-    static const char devs[14][16] = {
+    static const char devs[17][16] = {
+        "/nondev/rm2", "/nondev/rm1", "/nondev/rm3",
         "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
         "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
         "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
     };
-    for (vl_u32 i = 0u; i < 14u; ++i) {
+    for (vl_u32 i = 0u; i < 17u; ++i) {
         char c = vlens_fsys_validate_one(gdl(devs[i]), mount_mask, have_mask);
         if (c != 0) return c;
     }
@@ -587,6 +592,50 @@ static inline void vlens_format_sharp_toast(char out[48], const struct vlens_pro
         pos = vlens_append_aperture(out, pos, 48u, (vl_u32)p->aperture_x10);
     }
     (void)pos;
+}
+
+#include "natv_card_bus.h"
+
+/* =========================================================================
+ * Wave 41 NATV Passive Corner Pill Helpers (<= 19 pure 7-bit ASCII chars)
+ *   Formats e.g. "50MM F1.4 IBIS", "35MM F1.4 IBIS", "85MM F1.8 IBIS",
+ *   "28MM F2.0 IBIS", "135MM F2.8 IBIS", "1000MM F64.0 IBIS" (<= 17 chars).
+ * ========================================================================= */
+static inline void vlens_format_natv_pill(char out[NATV_PILL_TEXT_CAP],
+                                          const struct vlens_profile *p) {
+    if (!out) return;
+    out[0] = '\0';
+    if (!p) return;
+    vl_u32 pos = 0u;
+    pos = vlens_append_u32(out, pos, NATV_PILL_TEXT_CAP, (vl_u32)p->focal_mm);
+    pos = vlens_append_str(out, pos, NATV_PILL_TEXT_CAP, "MM F");
+    pos = vlens_append_u32(out, pos, NATV_PILL_TEXT_CAP, (vl_u32)p->aperture_x10 / 10u);
+    pos = vlens_append_str(out, pos, NATV_PILL_TEXT_CAP, ".");
+    pos = vlens_append_u32(out, pos, NATV_PILL_TEXT_CAP, (vl_u32)p->aperture_x10 % 10u);
+    (void)vlens_append_str(out, pos, NATV_PILL_TEXT_CAP, " IBIS");
+}
+
+static inline natv_u32 vlens_natv_publish_pill(vl_u64 appfw_base,
+                                               const struct vlens_profile *p) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    if (!p) {
+        (void)natv_clear_pill(bus, NATV_SRC_VINTAGE_LENS);
+        (void)natv_clear_card(bus, NATV_SRC_VINTAGE_LENS);
+        return 0u;
+    }
+    char text[NATV_PILL_TEXT_CAP];
+    vlens_format_natv_pill(text, p);
+    if (text[0] == '\0') return 0u;
+    return natv_publish_pill(bus, NATV_SRC_VINTAGE_LENS, NATV_ACCENT_CYAN,
+                             NATV_PF_SHOW_REC, 0u, 0u, text);
+}
+
+static inline void vlens_natv_clear_all(vl_u64 appfw_base) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_VINTAGE_LENS);
+    (void)natv_clear_card(bus, NATV_SRC_VINTAGE_LENS);
 }
 
 #endif /* WAVE36_VINTAGE_LENS_CORE_H */

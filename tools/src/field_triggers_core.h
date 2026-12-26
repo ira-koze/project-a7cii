@@ -74,6 +74,97 @@ typedef __UINT64_TYPE__  ft_u64;
 #define FTRIG_AUDIO_CLAP_SPIKE_DELTA  5u    /* >= +15 dB transient over ambient floor */
 #define FTRIG_AUDIO_DEBOUNCE_MS       1500u /* 1.5 s clap debounce */
 
+/* Live Trigger Sensitivity Scale (1 = least sensitive / high thr .. 10 = most sensitive / low thr) */
+#define FTRIG_SENS_MIN                1u
+#define FTRIG_SENS_DEFAULT            5u
+#define FTRIG_SENS_MAX                10u
+
+static inline ft_u32 ftrig_clamp_sens(ft_u32 s) {
+    if (s == 0u) return FTRIG_SENS_DEFAULT;
+    if (s < FTRIG_SENS_MIN) return FTRIG_SENS_MIN;
+    if (s > FTRIG_SENS_MAX) return FTRIG_SENS_MAX;
+    return s;
+}
+
+static inline ft_u32 ftrig_trap_sharp_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 v = (ft_i32)FTRIG_SHARP_PEAK_THR + ((ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s) * 160;
+    return (v < 400) ? 400u : (ft_u32)v;
+}
+
+static inline ft_u32 ftrig_trap_rearm_thr(ft_u32 sens) {
+    return (ftrig_trap_sharp_thr(sens) * 9u) / 14u;
+}
+
+static inline ft_u32 ftrig_motion_sad_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 v = (ft_i32)FTRIG_MOTION_SAD_THR + ((ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s) * 2;
+    return (v < 4) ? 4u : (ft_u32)v;
+}
+
+static inline ft_u32 ftrig_motion_edge_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 v = (ft_i32)FTRIG_MOTION_EDGE_THR + ((ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s) * 2;
+    return (v < 2) ? 2u : (ft_u32)v;
+}
+
+static inline ft_i32 ftrig_lightning_delta_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 v = (ft_i32)FTRIG_LIGHTNING_DELTA + ((ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s) * 6;
+    return (v < 16) ? 16 : v;
+}
+
+static inline ft_u32 ftrig_audio_abs_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 v = (ft_i32)FTRIG_AUDIO_CLAP_ABS_THR + ((ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s);
+    if (v < 6)  v = 6;
+    if (v > 15) v = 15;
+    return (ft_u32)v;
+}
+
+static inline ft_u32 ftrig_audio_spike_thr(ft_u32 sens) {
+    ft_u32 s = ftrig_clamp_sens(sens);
+    ft_i32 diff = (ft_i32)FTRIG_SENS_DEFAULT - (ft_i32)s;
+    ft_i32 adj = (diff >= 0) ? (diff / 2) : -((-diff) / 2);
+    ft_i32 v = (ft_i32)FTRIG_AUDIO_CLAP_SPIKE_DELTA + adj;
+    if (v < 2) v = 2;
+    if (v > 8) v = 8;
+    return (ft_u32)v;
+}
+
+static inline void ftrig_compute_meters(ft_u32 mode, ft_u32 sens, ft_u32 metric, ft_u32 focus_mode,
+                                        ft_u32 *out_sig_pct, ft_u32 *out_thr_pct) {
+    ft_u32 sig = 0u, thr = 50u;
+    if (mode == FTRIG_MODE_TRAP_SINGLE || mode == FTRIG_MODE_TRAP_BURST) {
+        ft_u32 t = ftrig_trap_sharp_thr(sens);
+        thr = (t * 100u) / 2200u;
+        if (focus_mode == FTRIG_FMODE_MF) {
+            sig = (metric * 100u) / 2200u;
+        } else {
+            if (metric == FTRIG_AF_LOCKED_CMP)    sig = 100u;
+            else if (metric == FTRIG_AF_FOCUSING) sig = 45u;
+            else if (metric == FTRIG_AF_ALERT)    sig = 15u;
+            else                                  sig = 0u;
+        }
+    } else if (mode == FTRIG_MODE_MOTION) {
+        ft_u32 t = ftrig_motion_sad_thr(sens);
+        thr = (t * 100u) / 32u;
+        sig = (metric * 100u) / 32u;
+    } else if (mode == FTRIG_MODE_LIGHTNING) {
+        ft_u32 t = (ft_u32)ftrig_lightning_delta_thr(sens);
+        thr = (t * 100u) / 96u;
+        sig = (metric * 100u) / 96u;
+    } else if (mode == FTRIG_MODE_AUDIO_CLAP) {
+        ft_u32 t = ftrig_audio_abs_thr(sens);
+        thr = (t * 100u) / 16u;
+        sig = (metric * 100u) / 16u;
+    }
+    if (sig > 100u) sig = 100u;
+    if (thr > 100u) thr = 100u;
+    if (out_sig_pct) *out_sig_pct = sig;
+    if (out_thr_pct) *out_thr_pct = thr;
+}
+
 /* Trigger Actions Returned by Pure State Machines */
 #define FTRIG_ACT_NONE                0u
 #define FTRIG_ACT_FIRE_S2             1u
@@ -286,13 +377,14 @@ static inline void ftrig_trap_init(struct ftrig_trap_sm *sm, ft_u32 burst_mode) 
     sm->last_sharpness  = 0u;
 }
 
-static inline ft_u32 ftrig_trap_step(struct ftrig_trap_sm *sm,
-                                     ft_u32 af_lock_state,
-                                     ft_u32 focus_mode,
-                                     ft_u32 mf_sharpness,
-                                     ft_u32 still_busy,
-                                     ft_u32 armed,
-                                     ft_u32 dt_ms) {
+static inline ft_u32 ftrig_trap_step_sens(struct ftrig_trap_sm *sm,
+                                          ft_u32 af_lock_state,
+                                          ft_u32 focus_mode,
+                                          ft_u32 mf_sharpness,
+                                          ft_u32 still_busy,
+                                          ft_u32 armed,
+                                          ft_u32 dt_ms,
+                                          ft_u32 sens) {
     sm->last_af_state  = af_lock_state;
     sm->last_sharpness = mf_sharpness;
     if (!armed) {
@@ -303,13 +395,15 @@ static inline ft_u32 ftrig_trap_step(struct ftrig_trap_sm *sm,
         return FTRIG_ACT_NONE;
     }
 
+    ft_u32 peak_thr  = ftrig_trap_sharp_thr(sens);
+    ft_u32 rearm_thr = ftrig_trap_rearm_thr(sens);
     int locked = 0;
     int defocused = 0;
     if (focus_mode == FTRIG_FMODE_MF) {
         /* Manual Focus optional sharpness peak trap (with hysteresis against noise chatter) */
-        if (af_lock_state == FTRIG_AF_LOCKED_CMP || mf_sharpness >= FTRIG_SHARP_PEAK_THR) {
+        if (af_lock_state == FTRIG_AF_LOCKED_CMP || mf_sharpness >= peak_thr) {
             locked = 1;
-        } else if (mf_sharpness < FTRIG_SHARP_REARM_THR) {
+        } else if (mf_sharpness < rearm_thr) {
             defocused = 1;
         }
     } else {
@@ -355,6 +449,17 @@ static inline ft_u32 ftrig_trap_step(struct ftrig_trap_sm *sm,
         return FTRIG_ACT_FIRE_S2;
     }
     return FTRIG_ACT_NONE;
+}
+
+static inline ft_u32 ftrig_trap_step(struct ftrig_trap_sm *sm,
+                                     ft_u32 af_lock_state,
+                                     ft_u32 focus_mode,
+                                     ft_u32 mf_sharpness,
+                                     ft_u32 still_busy,
+                                     ft_u32 armed,
+                                     ft_u32 dt_ms) {
+    return ftrig_trap_step_sens(sm, af_lock_state, focus_mode, mf_sharpness,
+                                still_busy, armed, dt_ms, FTRIG_SENS_DEFAULT);
 }
 
 /* =========================================================================
@@ -437,12 +542,13 @@ static inline void ftrig_motion_init(struct ftrig_motion_sm *sm) {
     sm->last_mean_y   = 0u;
 }
 
-static inline ft_u32 ftrig_motion_step(struct ftrig_motion_sm *sm,
-                                       const ft_u8 *prev_roi,
-                                       const ft_u8 *cur_roi,
-                                       ft_u32 w, ft_u32 h,
-                                       ft_u32 armed,
-                                       ft_u32 dt_ms) {
+static inline ft_u32 ftrig_motion_step_sens(struct ftrig_motion_sm *sm,
+                                            const ft_u8 *prev_roi,
+                                            const ft_u8 *cur_roi,
+                                            ft_u32 w, ft_u32 h,
+                                            ft_u32 armed,
+                                            ft_u32 dt_ms,
+                                            ft_u32 sens) {
     if (!armed || !cur_roi) {
         sm->primed      = 0u;
         sm->settle_ms   = 0u;
@@ -466,11 +572,20 @@ static inline ft_u32 ftrig_motion_step(struct ftrig_motion_sm *sm,
     }
 
     if (sm->cooldown_ms == 0u &&
-        (sad >= FTRIG_MOTION_SAD_THR || esad >= FTRIG_MOTION_EDGE_THR)) {
+        (sad >= ftrig_motion_sad_thr(sens) || esad >= ftrig_motion_edge_thr(sens))) {
         sm->cooldown_ms = FTRIG_MOTION_COOLDOWN_MS;
         return FTRIG_ACT_FIRE_S2;
     }
     return FTRIG_ACT_NONE;
+}
+
+static inline ft_u32 ftrig_motion_step(struct ftrig_motion_sm *sm,
+                                       const ft_u8 *prev_roi,
+                                       const ft_u8 *cur_roi,
+                                       ft_u32 w, ft_u32 h,
+                                       ft_u32 armed,
+                                       ft_u32 dt_ms) {
+    return ftrig_motion_step_sens(sm, prev_roi, cur_roi, w, h, armed, dt_ms, FTRIG_SENS_DEFAULT);
 }
 
 /* =========================================================================
@@ -484,11 +599,12 @@ static inline void ftrig_lightning_init(struct ftrig_lightning_sm *sm) {
     sm->last_delta  = 0;
 }
 
-static inline ft_u32 ftrig_lightning_step(struct ftrig_lightning_sm *sm,
-                                          const ft_u8 *cur_roi,
-                                          ft_u32 w, ft_u32 h,
-                                          ft_u32 armed,
-                                          ft_u32 dt_ms) {
+static inline ft_u32 ftrig_lightning_step_sens(struct ftrig_lightning_sm *sm,
+                                               const ft_u8 *cur_roi,
+                                               ft_u32 w, ft_u32 h,
+                                               ft_u32 armed,
+                                               ft_u32 dt_ms,
+                                               ft_u32 sens) {
     if (!armed || !cur_roi) {
         sm->frames_seen = 0u;
         sm->base_q8     = 0u;
@@ -520,7 +636,7 @@ static inline ft_u32 ftrig_lightning_step(struct ftrig_lightning_sm *sm,
         return FTRIG_ACT_NONE;
     }
 
-    if (delta >= FTRIG_LIGHTNING_DELTA) {
+    if (delta >= ftrig_lightning_delta_thr(sens)) {
         /* Do NOT contaminate adaptive baseline with the flash frame! */
         if (sm->cooldown_ms == 0u) {
             sm->cooldown_ms = FTRIG_LIGHTNING_COOLDOWN_MS;
@@ -534,6 +650,14 @@ static inline ft_u32 ftrig_lightning_step(struct ftrig_lightning_sm *sm,
     return FTRIG_ACT_NONE;
 }
 
+static inline ft_u32 ftrig_lightning_step(struct ftrig_lightning_sm *sm,
+                                          const ft_u8 *cur_roi,
+                                          ft_u32 w, ft_u32 h,
+                                          ft_u32 armed,
+                                          ft_u32 dt_ms) {
+    return ftrig_lightning_step_sens(sm, cur_roi, w, h, armed, dt_ms, FTRIG_SENS_DEFAULT);
+}
+
 /* =========================================================================
  * 5. Live RAM Audio Clap Trigger (0 CP IPC, 1.5 s Debounce, Stills S2 / Movie REC)
  * ========================================================================= */
@@ -545,12 +669,13 @@ static inline void ftrig_audio_init(struct ftrig_audio_sm *sm) {
     sm->last_peak   = 0u;
 }
 
-static inline ft_u32 ftrig_audio_step(struct ftrig_audio_sm *sm,
-                                      ft_u32 ch1_lvl, ft_u32 ch2_lvl,
-                                      ft_u32 ch1_pk,  ft_u32 ch2_pk,
-                                      ft_u32 sysmode,
-                                      ft_u32 armed,
-                                      ft_u32 dt_ms) {
+static inline ft_u32 ftrig_audio_step_sens(struct ftrig_audio_sm *sm,
+                                           ft_u32 ch1_lvl, ft_u32 ch2_lvl,
+                                           ft_u32 ch1_pk,  ft_u32 ch2_pk,
+                                           ft_u32 sysmode,
+                                           ft_u32 armed,
+                                           ft_u32 dt_ms,
+                                           ft_u32 sens) {
     if (ch1_lvl > FTRIG_AUDIO_STEP_MAX) ch1_lvl = 0u;
     if (ch2_lvl > FTRIG_AUDIO_STEP_MAX) ch2_lvl = 0u;
     if (ch1_pk  > FTRIG_AUDIO_STEP_MAX) ch1_pk  = 0u;
@@ -579,8 +704,10 @@ static inline ft_u32 ftrig_audio_step(struct ftrig_audio_sm *sm,
     }
 
     ft_u32 floor_step = sm->floor_q4 >> 4u;
-    int is_clap = (sig >= FTRIG_AUDIO_CLAP_ABS_THR) &&
-                  ((sig >= floor_step + FTRIG_AUDIO_CLAP_SPIKE_DELTA) || (sig >= 15u));
+    ft_u32 abs_thr    = ftrig_audio_abs_thr(sens);
+    ft_u32 spk_thr    = ftrig_audio_spike_thr(sens);
+    int is_clap = (sig >= abs_thr) &&
+                  ((sig >= floor_step + spk_thr) || (sig >= 15u));
 
     if (is_clap) {
         if (sm->debounce_ms == 0u) {
@@ -594,6 +721,16 @@ static inline ft_u32 ftrig_audio_step(struct ftrig_audio_sm *sm,
     /* Update slow ambient floor (alpha = 1/16) when idle */
     sm->floor_q4 = (sm->floor_q4 * 15u + (lvl << 4u)) >> 4u;
     return FTRIG_ACT_NONE;
+}
+
+static inline ft_u32 ftrig_audio_step(struct ftrig_audio_sm *sm,
+                                      ft_u32 ch1_lvl, ft_u32 ch2_lvl,
+                                      ft_u32 ch1_pk,  ft_u32 ch2_pk,
+                                      ft_u32 sysmode,
+                                      ft_u32 armed,
+                                      ft_u32 dt_ms) {
+    return ftrig_audio_step_sens(sm, ch1_lvl, ch2_lvl, ch1_pk, ch2_pk,
+                                 sysmode, armed, dt_ms, FTRIG_SENS_DEFAULT);
 }
 
 /* =========================================================================

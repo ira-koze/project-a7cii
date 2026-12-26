@@ -34,12 +34,18 @@ static int g_fail = 0;
     else { g_fail++; fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); } \
 } while (0)
 
+struct natv_bus;
+extern struct natv_bus g_host_natv_bus;
+#define NATV_HOST_BUS_PTR (&g_host_natv_bus)
+
 #include "anamorphic_ibis_block.c"
+
+struct natv_bus g_host_natv_bus;
 
 /* ---- Simulated Ver. 2.01 CP RAM Cache Lines ---- */
 static struct {
     u8  line_mb[64];     /* 0x001158C0 */
-    u8  line_cave[64];   /* 0x00115900 */
+    u8  line_cave[64];   /* 0x00C2FF40 */
     u8  line_site[64];   /* 0x00AB7AC0 (+0x3A..+0x3F = first 6 B of 0x00ab7afa) */
     u8  site_tail[4];    /* 0x00AB7B00..0x00AB7B03 (next 4 B of 0x00ab7afa) */
     u8  line_cold[64];   /* 0x00C2FF00 */
@@ -51,9 +57,23 @@ static struct {
     u32 imu_valid;
     u32 dsq_state;
     int inject_corrupt_next_write;
+    int inject_restore_fail;
+    u32 ccache_during_swap;
+    u32 raw_pokes;
+    u32 raw_peeks;
+    u32 cache_invs;
     u32 total_writes;
     char last_toast[64];
 } g_sim;
+
+static const volatile struct natv_pill *find_natv_pill(u32 src_id) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_host_natv_bus.pills[i].seq != 0u && g_host_natv_bus.pills[i].src_id == src_id) {
+            return &g_host_natv_bus.pills[i];
+        }
+    }
+    return NULL;
+}
 
 static void sim_reset_stock(void) {
     memset(&g_sim, 0, sizeof(g_sim));
@@ -63,6 +83,7 @@ static void sim_reset_stock(void) {
     memcpy(g_sim.site_tail, ANIBIS_STOCK_SITE_10B + 6u, 4u);
     g_sim.uipc_hdl = 0x01500100u;
     g_sim.uipc_fn  = ANIBIS_CP_UIPC_STOCK_FN;
+    memset(&g_host_natv_bus, 0, sizeof(g_host_natv_bus));
 }
 
 static void an_sleep_ms(u32 ms) { (void)ms; }
@@ -92,6 +113,7 @@ static int an_cp_read(struct anib_cp_io *io, u32 addr, u32 len, u8 *out) {
     if (addr == ANIBIS_CP_COLD_CAVE_VA && len == 64u) { memcpy(out, g_sim.line_cold, 64u); return 1; }
     if (addr == ANIBIS_CP_UIPC_HDL_VA && len == 4u)   { an_wr32(out, g_sim.uipc_hdl); return 1; }
     if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 4u) { an_wr32(out, g_sim.uipc_fn); return 1; }
+    if (addr == ANIBIS_CP_RECEIPT_VA && len == 4u)    { an_wr32(out, g_sim.icache_receipt); return 1; }
     return 0;
 }
 
@@ -113,7 +135,11 @@ static int an_cp_write_fenced(volatile struct anib_data *d, struct anib_cp_io *i
     else if (addr == ANIBIS_CP_HOOK_CAVE_VA && len == 64u) memcpy(g_sim.line_cave, tmp, 64u);
     else if (addr == ANIBIS_CP_SITE_LINE_VA && len == 64u) memcpy(g_sim.line_site, tmp, 64u);
     else if (addr == ANIBIS_CP_COLD_CAVE_VA && len == 64u) memcpy(g_sim.line_cold, tmp, 64u);
-    else if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 4u) g_sim.uipc_fn = an_rd32(tmp);
+    else if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 4u) {
+        if (g_sim.uipc_fn != ANIBIS_CP_UIPC_STOCK_FN) g_sim.ccache_during_swap++;
+        if (g_sim.inject_restore_fail && an_rd32(tmp) == ANIBIS_CP_UIPC_STOCK_FN) return 0;
+        g_sim.uipc_fn = an_rd32(tmp);
+    }
     else return 0;
     if (d) d->dma_writes++;
     g_sim.total_writes++;
@@ -125,6 +151,36 @@ static int an_cp_trigger_clean(struct anib_cp_io *io, u32 addr, u32 len) {
     if (addr == ANIBIS_CP_RECEIPT_VA && g_sim.uipc_fn == ANIBIS_CP_COLD_CAVE_VA) {
         g_sim.icache_receipt++;
     }
+    return 1;
+}
+
+static int an_cp_peek_raw32(struct anib_cp_io *io, u32 addr, u32 *out) {
+    if (!io->open_ok) return 0;
+    g_sim.raw_peeks++;
+    if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF) { *out = g_sim.uipc_fn; return 1; }
+    if (addr == ANIBIS_CP_RECEIPT_VA) { *out = g_sim.icache_receipt; return 1; }
+    return 0;
+}
+
+static int an_cp_poke_raw32(volatile struct anib_data *d, struct anib_cp_io *io, u32 addr, u32 val) {
+    if (!io->open_ok) return 0;
+    if (!anib_cp_write_allowed(addr, 4u, io->verified_uipc_slot)) {
+        if (d) d->fence_rejects++;
+        return 0;
+    }
+    if (addr != g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF) return 0;
+    if (g_sim.inject_restore_fail && val == ANIBIS_CP_UIPC_STOCK_FN) return 0;
+    g_sim.uipc_fn = val;
+    g_sim.raw_pokes++;
+    if (d) d->dma_writes++;
+    g_sim.total_writes++;
+    return 1;
+}
+
+static int an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len) {
+    (void)addr; (void)len;
+    if (!io->open_ok) return 0;
+    g_sim.cache_invs++;
     return 1;
 }
 
@@ -194,7 +250,11 @@ static void test_scaling_math_and_hysteresis(void) {
 
 static void test_strict_address_fence(void) {
     CHECK(anib_cp_write_allowed(ANIBIS_CP_MAILBOX_VA, 64u, 0u) == 1, "allow mailbox 0x001158C0");
-    CHECK(anib_cp_write_allowed(ANIBIS_CP_HOOK_CAVE_VA, 64u, 0u) == 1, "allow cave 0x00115900");
+    CHECK(ANIBIS_CP_HOOK_CAVE_VA == 0x00C2FF40u, "hook cave relocated to executable SOLID .text 0x00C2FF40");
+    CHECK(anib_cp_write_allowed(ANIBIS_CP_HOOK_CAVE_VA, 64u, 0u) == 1, "allow exec cave 0x00C2FF40");
+    CHECK(anib_cp_write_allowed(0x00115900u, 64u, 0u) == 0, "REJECT old XN=1 data-only 0x00115900!");
+    CHECK(anib_cp_write_allowed(0x00C2FD00u, 64u, 0u) == 0, "reject non-cave 0x00C2FD00");
+    CHECK(anib_cp_write_allowed(0x00C2FF80u, 64u, 0u) == 0, "reject adjacent 0x00C2FF80");
     CHECK(anib_cp_write_allowed(ANIBIS_CP_SITE_LINE_VA, 64u, 0u) == 1, "allow site line 0x00AB7AC0");
     CHECK(anib_cp_write_allowed(ANIBIS_CP_COLD_CAVE_VA, 64u, 0u) == 1, "allow cold cave 0x00C2FF00");
     CHECK(anib_cp_write_allowed(0x01500114u, 4u, 0x01500114u) == 1, "allow verified UIPC slot");
@@ -247,7 +307,15 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
     CHECK(d.err == ANIBIS_ERR_OK && d.hook_installed == 1u && d.active_mode == ANIBIS_MODE_150X,
           "1.5x hook installed cleanly");
     CHECK(g_sim.icache_receipt == 2u /* 1 rollback + 1 install */ && g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN,
-          "CP I-cache flushed & UIPC fn restored to stock 0x00bef5c3");
+          "CP I-cache flushed via receipt-verified raw-poke & UIPC fn restored to stock 0x00bef5c3");
+    CHECK(g_sim.ccache_during_swap == 0u && g_sim.raw_pokes >= 4u && g_sim.raw_peeks >= 6u && g_sim.cache_invs >= 4u,
+          "ZERO ccache(0) mid-swap; raw-poke + peek + invalidate used exclusively!");
+    { u8 z64[64]; memset(z64, 0, sizeof(z64));
+      CHECK(memcmp(g_sim.line_cold, z64, 64u) == 0, "0x00C2FF00 cleanly zeroed after verified fn_slot restore!"); }
+    { const volatile struct natv_pill *np = find_natv_pill(NATV_SRC_ANAM_IBIS);
+      CHECK(np != NULL && strcmp((const char *)np->text, "ANAM IBIS 1.5X") == 0 &&
+            (np->flags & NATV_PF_SHOW_REC) != 0u && np->accent == NATV_ACCENT_TEAL,
+            "NATV pill published: ANAM IBIS 1.5X (REC-safe, TEAL)!"); }
     /* Verify neighbor bytes in 0x00ab7ac0..0x00ab7af9 are 100% untouched by RMW! */
     CHECK(memcmp(g_sim.line_site, stock_site_copy, ANIBIS_CP_SITE_LINE_OFF) == 0,
           "64B RMW preserved all 58 neighbor bytes in 0x00ab7ac0 line!");
@@ -270,6 +338,11 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
     CHECK(an_apply_plan_cp(&d, ANIBIS_MODE_AUTO_SYNC, &vp, 1) == ANIBIS_ERR_OK, "apply 1.8x Vertiscope");
     CHECK(sim_cp_get_gyro_sens(0u) == 12537u && sim_cp_get_gyro_sens(1u) == 6965u,
           "CP hook Vertiscope 90-deg swapped: Pitch=12537 (1.80x), Yaw=6965 (1.00x)!");
+    an_sync_hud(&d);
+    { const volatile struct natv_pill *np = find_natv_pill(NATV_SRC_ANAM_IBIS);
+      CHECK(np != NULL && strcmp((const char *)np->text, "VERT 90 IBIS 1.8X") == 0 &&
+            np->accent == NATV_ACCENT_GOLD,
+            "NATV pill updated: VERT 90 IBIS 1.8X (GOLD)!"); }
 
     /* 5B. Auto-Sync when peer DSQ turns Off -> restores stock CP while preserving active_mode == AUTO_SYNC! */
     anib_compute_plan(ANIBIS_MODE_AUTO_SYNC, 0u /* Off */, 10u, 1u, vh, &vh, &vp);
@@ -292,6 +365,7 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
           "Row 0 Off left CP RAM 100% bit-exact stock!");
     CHECK(sim_cp_get_gyro_sens(0u) == 6965u && sim_cp_get_gyro_sens(1u) == 6965u,
           "stock CP behavior restored (6965/6965)");
+    CHECK(find_natv_pill(NATV_SRC_ANAM_IBIS) == NULL, "NATV pill cleared on Row 0 Off!");
 
     /* 7. Re-enable 1.33x then test L38 Put-Back (`anib_putback()`) -> 100% bit-exact stock restore! */
     CHECK(anib_commit(5228u /* 1.33x */) == 1u && d.hook_installed == 1u, "re-enable 1.33x");
@@ -304,6 +378,18 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
           memcmp(g_sim.line_mb,   stock_mb_copy,   64u) == 0 &&
           g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN,
           "L38 putback left ALL CP RAM lines 100% bit-exact stock!");
+    CHECK(find_natv_pill(NATV_SRC_ANAM_IBIS) == NULL, "NATV pill cleared on L38 putback!");
+
+    /* 8. Fail-safe test: if fn_slot restore fails during I-cache flush, NEVER zero 0x00C2FF00! */
+    memset(&d, 0, sizeof(d));
+    sim_reset_stock();
+    g_sim.inject_restore_fail = 1;
+    struct anib_cp_io io;
+    CHECK(an_cp_open(&d, &io) == ANIBIS_ERR_OK, "open io for restore-fail safety test");
+    CHECK(an_try_cp_icache_flush(&d, &io) == 0, "icache flush reports failure when fn_slot restore fails");
+    CHECK(an_rd32(g_sim.line_cold) == ANIBIS_ICACHE_STUB[0],
+          "FAIL-SAFE: 0x00C2FF00 NOT zeroed when fn_slot restore could not be verified!");
+    an_cp_close(&io);
 }
 
 int main(void) {

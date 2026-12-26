@@ -19,11 +19,17 @@
  *      - EPIPE XRUN recovery + ENODEV unplug fallback -> `bt_enable == 0` + toast
  *      - Row 0 Off & L38 `umic_putback()` clean drain (`worker_state == 0`, `alsa_fd_open == 0`, `mmap_live == 0`)!
  */
+#ifndef HOST_TEST
 #define HOST_TEST 1
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+
+struct natv_bus;
+extern volatile struct natv_bus g_mock_natv;
+#define NATV_HOST_BUS_PTR (&g_mock_natv)
 
 #include "usb_audio_mic_block.c"
 
@@ -40,6 +46,9 @@ static int g_fail = 0;
  * ========================================================================= */
 struct umic_hdr  g_umic_hdr;
 struct umic_data g_umic_data;
+volatile struct natv_bus g_mock_natv;
+static void (*g_mock_on_read_iter)(int iter) = NULL;
+static int g_mock_skip_worker_spawn = 0;
 
 static u8                  g_mock_mbox_page[4096] __attribute__((aligned(4096)));
 #define g_mock_mbox        (*(struct btab_mailbox *)(g_mock_mbox_page + BTAB_MBOX_PAGE_REL))
@@ -83,9 +92,31 @@ static int                 g_toast_count = 0;
 #define FD_TAG_DEVMEM 400
 static u32 g_fd_read_off[4];
 
+static int check_pure_ascii_v(const volatile char *s, size_t max_len) {
+    size_t i = 0;
+    while (i < max_len && s[i] != '\0') {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+        i++;
+    }
+    return i < max_len;
+}
+
+static const volatile struct natv_pill *find_natv_pill(natv_u32 src_id) {
+    for (natv_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_mock_natv.pills[i].seq != 0u && g_mock_natv.pills[i].src_id == src_id) {
+            return &g_mock_natv.pills[i];
+        }
+    }
+    return NULL;
+}
+
 static void mock_reset(void) {
     memset(&g_umic_hdr,      0, sizeof(g_umic_hdr));
     memset(&g_umic_data,     0, sizeof(g_umic_data));
+    memset((void *)&g_mock_natv, 0, sizeof(g_mock_natv));
+    g_mock_on_read_iter = NULL;
+    g_mock_skip_worker_spawn = 0;
     memset(g_mock_mbox_page, 0, sizeof(g_mock_mbox_page));
     memset(g_mock_ring,      0, sizeof(g_mock_ring));
     memset(g_last_toasts,    0, sizeof(g_last_toasts));
@@ -243,6 +274,9 @@ i64 umic_host_ioctl(int fd, u64 req, void *arg) {
             g_umic_data.shutdown = 1u; /* stop worker cleanly after unplug handling */
             return -UMIC_ERRNO_ENODEV;
         }
+        if (g_mock_on_read_iter) {
+            g_mock_on_read_iter(g_mock_read_iter);
+        }
         g_mock_read_iter++;
         if (g_mock_read_iter >= g_mock_read_limit) {
             g_umic_data.shutdown = 1u;
@@ -316,6 +350,7 @@ void umic_host_devmem_munmap(u64 addr, u64 len) {
     g_mock_munmap_cnt++;
 }
 int umic_host_spawn_worker(void) {
+    if (g_mock_skip_worker_spawn) return 1;
     /* Run worker synchronously inside host test harness */
     (void)umic_worker_main(NULL);
     return 1;
@@ -589,11 +624,103 @@ static void test_avcam_acquire_failure_cleanup(void) {
           "clean release balances every open/close, mmap/munmap, and dmm_alloc/dmm_free");
 }
 
+static int g_natv_saw_live_strip = 0;
+static int g_natv_saw_minimized_pill = 0;
+static u32 g_natv_live_ml = 0u, g_natv_live_mr = 0u, g_natv_live_aux = 0u;
+
+static void natv_stream_probe_cb(int iter) {
+    if (iter == 2) {
+        /* After iter 1 decoded S16_LE 48kHz stereo L=16384 (-6dB -> 90), R=8192 (-12dB -> 80) */
+        if (g_mock_natv.card.seq > 0u &&
+            g_mock_natv.card.src_id == NATV_SRC_USB_MIC &&
+            g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+            g_mock_natv.card.flags == (NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU) &&
+            g_mock_natv.card.accent == NATV_ACCENT_TEAL &&
+            strstr((const char *)g_mock_natv.card.line1, "USB-C 48KHZ 16B * LIVE") != NULL &&
+            strcmp((const char *)g_mock_natv.card.hints, "[MENU] MINIMIZE") == 0 &&
+            check_pure_ascii_v(g_mock_natv.card.title, NATV_TITLE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line1, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line2, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.hints, NATV_HINTS_CAP)) {
+            g_natv_saw_live_strip = 1;
+            g_natv_live_ml  = g_mock_natv.card.meter_l;
+            g_natv_live_mr  = g_mock_natv.card.meter_r;
+            g_natv_live_aux = g_mock_natv.card.meter_aux;
+        }
+        /* Simulate [MENU] press via menu_icons_ux key router */
+        (void)natv_clear_card(&g_mock_natv, NATV_SRC_USB_MIC);
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_USB_MIC, NATV_KEY_MENU);
+    } else if (iter == 5) {
+        /* Card must stay cleared, corner pill "USB-C 48K" (NATV_PF_SHOW_REC) active while streaming! */
+        const volatile struct natv_pill *p = find_natv_pill(NATV_SRC_USB_MIC);
+        if (g_mock_natv.card.seq == 0u && p != NULL &&
+            p->flags == NATV_PF_SHOW_REC &&
+            strcmp((const char *)p->text, "USB-C 48K") == 0 &&
+            check_pure_ascii_v(p->text, NATV_PILL_TEXT_CAP)) {
+            g_natv_saw_minimized_pill = 1;
+        }
+    }
+}
+
+static void test_natv_card_pill_and_teardown(void) {
+    /* 1. Live streaming STRIP_BOTTOM card -> [MENU] minimize to "USB-C 48K" pill -> clean worker exit */
+    mock_reset();
+    g_natv_saw_live_strip = 0;
+    g_natv_saw_minimized_pill = 0;
+    g_natv_live_ml = g_natv_live_mr = g_natv_live_aux = 0u;
+    g_mock_hw_accept_fmt  = (int)UMIC_PCM_FORMAT_S16_LE;
+    g_mock_hw_accept_ch   = 2u;
+    g_mock_hw_accept_rate = 48000u;
+    g_mock_sample_l       = 16384; /* -6 dBFS -> meter 90 */
+    g_mock_sample_r       = 8192;  /* -12 dBFS -> meter 80 */
+    g_mock_read_limit     = 14;    /* 14 * 256 = 3584 -> 2 BTAB slots! */
+    g_mock_on_read_iter   = natv_stream_probe_cb;
+    (void)umic_commit(5203u);
+
+    CHECK(g_natv_saw_live_strip == 1, "NATV STRIP_BOTTOM published live with USB-C 48KHZ 16B * LIVE & [MENU] MINIMIZE");
+    CHECK(g_natv_live_ml == 90u && g_natv_live_mr == 80u && g_natv_live_aux == 90u,
+          "NATV live L/R dB meters (90/80) & -6 dB safety tick (90) exact");
+    CHECK(g_natv_saw_minimized_pill == 1, "NATV_KEY_MENU minimized strip to corner pill 'USB-C 48K' (NATV_PF_SHOW_REC)");
+    CHECK(g_umic_data.slots_pushed == 2u, "Live BTAB streaming continued uninterrupted while minimized to pill");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) == NULL,
+          "Worker shutdown cleared both NATV card & pill");
+
+    /* 2. Row 0 Off clears BOTH active card AND active pill */
+    mock_reset();
+    g_mock_skip_worker_spawn = 1;
+    CHECK(umic_commit(5203u) == 1u, "commit Row 2 opens NATV card");
+    CHECK(g_mock_natv.card.seq > 0u && g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM, "card active on enable");
+    CHECK(umic_commit(5201u) == 1u, "Row 0 Off");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) == NULL, "Row 0 Off cleared card");
+
+    CHECK(umic_commit(5204u) == 1u, "commit Row 3 opens card");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_USB_MIC, NATV_KEY_MENU);
+    umic_natv_poll_keys(&g_umic_data, 48000u);
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) != NULL, "MENU published pill");
+    CHECK(umic_commit(5201u) == 1u, "Row 0 Off from minimized pill");
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) == NULL, "Row 0 Off cleared pill");
+
+    /* 3. L38 umic_putback() clears BOTH active card AND active pill */
+    CHECK(umic_commit(5205u) == 1u, "commit Row 4 opens card");
+    CHECK(g_mock_natv.card.seq > 0u, "card active before L38 putback");
+    umic_putback();
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) == NULL, "L38 putback cleared card");
+
+    g_umic_data.shutdown = 0u;
+    CHECK(umic_commit(5206u) == 1u, "commit Row 5 opens card");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_USB_MIC, NATV_KEY_MENU);
+    umic_natv_poll_keys(&g_umic_data, 48000u);
+    CHECK(find_natv_pill(NATV_SRC_USB_MIC) != NULL, "pill active before L38 putback");
+    umic_putback();
+    CHECK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_USB_MIC) == NULL, "L38 putback cleared pill");
+}
+
 int main(void) {
     test_alsa_abi_and_parsers();
     test_uac2_decode_limiter_and_meter();
     test_avcam_acquire_failure_cleanup();
     test_state_machine_and_btab();
+    test_natv_card_pill_and_teardown();
 #if defined(__aarch64__)
     const char *tgt = "AArch64";
 #else

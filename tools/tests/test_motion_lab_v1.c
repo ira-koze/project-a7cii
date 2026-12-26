@@ -32,6 +32,7 @@
 #endif
 
 #include "motion_lab_core.h"
+#include "natv_card_bus.h"
 
 /* Scalar reference declarations from ml_scalar_ref.c (compiled with -DML_FORCE_SCALAR) */
 extern void ref_ml_neon_accum_u8_to_u16(u16 *acc, const u8 *src, u32 n);
@@ -521,12 +522,98 @@ static void test_screen_id_menu_guard(void) {
     CHECK(ml_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 0x4b7u, "Layer-2 Modal -> 0x4b7 (blocked)");
 }
 
+/* =========================================================================
+ * Suite 6: Wave 42 Target B — IMX710 Silicon-Safe 1/12800 s E-Shutter Fence,
+ *          Guard, Rollback & NATV Corner Pill Verification
+ * ========================================================================= */
+static void test_eshut_12800_silicon_fence_and_natv(void) {
+    /* 6a. Fail-closed RecStatus guard + IMX710 SHR0 hardware floor proof (14-bit 68.944 us, 12-bit 34.306 us) */
+    CHECK(ml_rec_status_or_fail_closed(0, 0u) == 1u, "unverified base/prologue MUST fail closed (block CP DMA)");
+    CHECK(ml_rec_status_or_fail_closed(0, 2u) == 1u, "unverified base/prologue returns non-zero fail-closed");
+    CHECK(ml_rec_status_or_fail_closed(1, 0u) == 0u, "verified idle RecStatus == 0 passes");
+    CHECK(ml_rec_status_or_fail_closed(1, 1u) == 1u, "verified active RecStatus == 1 blocks");
+    CHECK(ml_rec_status_or_fail_closed(1, 2u) == 2u, "verified transitioning RecStatus == 2 blocks");
+    CHECK(ML_IMX710_12800_EXP_NS > ML_IMX710_14B_FLOOR_NS, "1/12800 s (77.01 us) exceeds 14-bit floor (68.944 us)");
+    CHECK(ml_eshut_exp_ns_safe_14b(ML_IMX710_12800_EXP_NS) == 1, "1/12800 s passes 14-bit silicon predicate");
+    CHECK(ml_eshut_exp_ns_safe_14b(ML_IMX710_16000_EXP_NS) == 0, "1/16000 s (61.04 us) rejected for 14-bit Single");
+    CHECK(ml_eshut_exp_ns_safe_14b(ML_IMX710_32000_EXP_NS) == 0, "1/32000 s (30.52 us) rejected below ALL Still floors");
+    CHECK(ML_IMX710_32000_EXP_NS < ML_IMX710_12B_FLOOR_NS, "1/32000 s proven below even 12-bit Cont floor (34.306 us)");
+
+    /* 6b. Strict 4-slot CP write fence (Mechanical guards, AE floor, code caves & wrong lengths rejected!) */
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_BASE_VA,  2u) == 1, "allow 0x01AA4B4A (u16)");
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_TVMAX_VA, 2u) == 1, "allow 0x01AA4BE2 (u16)");
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_VAR_VA,   2u) == 1, "allow 0x01AA4BEC (u16)");
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_AE_VA,    2u) == 1, "allow 0x01AA4E00 (u16)");
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_BASE_VA,  4u) == 0, "reject u32 write on u16 slot");
+    CHECK(ml_eshut_write_allowed(ML_CP_ESHUT_BASE_VA,  1u) == 0, "reject u8 write");
+    CHECK(ml_eshut_write_allowed(ML_CP_MECH_VAR_GUARD_VA,   2u) == 0, "NEVER allow Mechanical Var 0x01AA4BEA");
+    CHECK(ml_eshut_write_allowed(ML_CP_MECH_TVMAX_GUARD_VA, 2u) == 0, "NEVER allow Mechanical Max 0x01AA4C02");
+    CHECK(ml_eshut_write_allowed(ML_CP_AE_FLOOR_GUARD_VA,   2u) == 0, "NEVER allow AE Floor 0x01AA4DFE");
+    CHECK(ml_eshut_write_allowed(0x00C2FF00u, 2u) == 0, "NEVER allow CP cold flush cave");
+    CHECK(ml_eshut_write_allowed(0x00C2FF40u, 2u) == 0, "NEVER allow anamorphic_ibis CP cave");
+    CHECK(ml_eshut_write_allowed(0x01A05E40u, 2u) == 0, "NEVER allow IBIS servo target struct");
+
+    /* 6c. Guard, Armed, and Stock-Rollback snapshot transitions */
+    struct ml_eshut_snap s;
+    s.s_base     = ML_TV_ESHUT_STOCK;
+    s.s_tvmax    = ML_TV_ESHUT_STOCK;
+    s.s_mech_var = ML_TV_MECH_STOCK;
+    s.s_var      = ML_TV_ESHUT_VAR_STOCK;
+    s.s_mech_max = ML_TV_MECH_STOCK;
+    s.s_ae_floor = ML_TV_AE_FLOOR_STOCK;
+    s.s_ae_max   = ML_TV_ESHUT_STOCK;
+    CHECK(ml_eshut_guards_ok(&s) == 1, "stock BK4 snapshot passes guards");
+    CHECK(ml_eshut_is_stock(&s)  == 1, "stock snapshot recognized as stock");
+    CHECK(ml_eshut_is_armed(&s)  == 0, "stock snapshot is not armed");
+
+    /* Apply 1/12800 s (0x1DAA / 0x1DA2), Mechanical 0x1C00 untouched */
+    s.s_base   = ML_TV_ESHUT_12800;
+    s.s_tvmax  = ML_TV_ESHUT_12800;
+    s.s_var    = ML_TV_ESHUT_VAR_12800;
+    s.s_ae_max = ML_TV_ESHUT_12800;
+    CHECK(ml_eshut_guards_ok(&s) == 1, "armed snapshot passes guards (idempotent re-apply safe)");
+    CHECK(ml_eshut_is_armed(&s)  == 1, "armed snapshot verified");
+    CHECK(ml_eshut_is_stock(&s)  == 0, "armed snapshot is not stock");
+    CHECK(s.s_mech_var == 0x1C00u && s.s_mech_max == 0x1C00u, "Mechanical 1/4000 s untouched");
+
+    /* Tampered Mechanical guard MUST fail closed */
+    s.s_mech_max = 0x1D00u;
+    CHECK(ml_eshut_guards_ok(&s) == 0 && ml_eshut_is_armed(&s) == 0, "tampered Mechanical guard rejected");
+    s.s_mech_max = ML_TV_MECH_STOCK;
+    s.s_ae_floor = 0x0900u;
+    CHECK(ml_eshut_guards_ok(&s) == 0, "tampered AE floor guard rejected");
+    s.s_ae_floor = ML_TV_AE_FLOOR_STOCK;
+
+    /* Partial write MUST fail is_armed AND is_stock (triggers rollback!) */
+    s.s_ae_max = ML_TV_ESHUT_STOCK;
+    CHECK(ml_eshut_guards_ok(&s) == 1 && ml_eshut_is_armed(&s) == 0 && ml_eshut_is_stock(&s) == 0,
+          "partial write detected as neither fully armed nor stock");
+
+    /* Full rollback to stock */
+    s.s_base   = ML_TV_ESHUT_STOCK;
+    s.s_tvmax  = ML_TV_ESHUT_STOCK;
+    s.s_var    = ML_TV_ESHUT_VAR_STOCK;
+    s.s_ae_max = ML_TV_ESHUT_STOCK;
+    CHECK(ml_eshut_is_stock(&s) == 1 && ml_eshut_is_armed(&s) == 0, "exact stock rollback verified");
+
+    /* 6d. NATV v1 corner pill publish & clear on synthetic bus */
+    struct natv_bus bus;
+    memset(&bus, 0, sizeof(bus));
+    natv_u32 seq1 = natv_publish_pill(&bus, 24u /* UX_SRC_MOTION */, NATV_ACCENT_CYAN, 0u, 0u, 0u, "E-SHUT 1/12800");
+    CHECK(seq1 == 1u && bus.magic == NATV_MAGIC, "NATV pill published");
+    CHECK(bus.pills[0].seq == 1u && bus.pills[0].src_id == 24u &&
+          strcmp(bus.pills[0].text, "E-SHUT 1/12800") == 0, "NATV pill text & src verified");
+    int clr = natv_clear_pill(&bus, 24u);
+    CHECK(clr == 1 && bus.pills[0].seq == 0u, "NATV pill cleared cleanly on Off/L38");
+}
+
 int main(void) {
     test_neon_vs_scalar_parity();
     test_smooth_reflection_pipeline();
     test_holygrail_state_machine();
     test_focus_hypertl_and_restore();
     test_screen_id_menu_guard();
+    test_eshut_12800_silicon_fence_and_natv();
     CHECK(g_live_scratch == 0, "global zero scratch leak invariant");
 #if defined(__aarch64__) && !defined(ML_FORCE_SCALAR)
     printf("TARGET=AArch64-NEON-SIMD ");

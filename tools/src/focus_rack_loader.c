@@ -33,6 +33,9 @@ struct pb_ptr   { u32 va, foff, old_target, new_off; };
 struct pb_treev { u32 va; int key, old, new; };
 
 #include PB_H
+#if LEVEL == 38
+#include "natv_card_bus.h"
+#endif
 
 #ifndef PB_MAX
 #define PB_MAX 128
@@ -398,7 +401,27 @@ static int pb_make_block(void) {
 #endif
 
 #if LEVEL == 38
+static void clear_natv_on_l38(u32 src_id) {
+    u64 fn_va = 0;
+    if (!pb_rd(pb_lo + NATV_UXER_LEAF_VA + 0xA8ULL, &fn_va, 8)) return;
+    if (fn_va < 0x10000ULL || (fn_va >= pb_lo && fn_va < pb_lo + 0x08000000ULL)) return;
+    u64 blk = fn_va & ~0xFFFULL;
+    u32 h32[8];
+    if (!pb_rd(blk, h32, 32) || h32[0] != NATV_UXER_MAGIC || h32[1] != 1u) return;
+    u64 hbase = (u64)h32[2] | ((u64)h32[3] << 32);
+    u64 dp    = (u64)h32[4] | ((u64)h32[5] << 32);
+    if (hbase != pb_lo || blk + (u64)h32[6] != fn_va) return;
+    if (dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return;
+    u32 nmag = 0u, nver = 0u;
+    if (!pb_rd(dp + NATV_BUS_DATA_OFF, &nmag, 4) || !pb_rd(dp + NATV_BUS_DATA_OFF + 4ULL, &nver, 4)) return;
+    if (nmag != NATV_MAGIC || nver != NATV_VERSION) return;
+    volatile struct natv_bus *nb = (volatile struct natv_bus *)(dp + (u64)NATV_BUS_DATA_OFF);
+    (void)natv_clear_card(nb, src_id);
+    (void)natv_clear_pill(nb, src_id);
+}
+
 static void stop_focus_worker_cleanly(void) {
+    clear_natv_on_l38(NATV_SRC_RACK);
     if (!pb_block_at) return;
     u64 data_at = 0;
     if (!pb_rd(pb_block_at + 16ULL, &data_at, 8) || data_at < 0x10000ULL) return;

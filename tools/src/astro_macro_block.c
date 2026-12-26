@@ -95,8 +95,12 @@ struct astro_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
 #include "astro_macro_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
-#define ASTRO_MAGIC           0x52545341u /* 'ASTR' */
+#define ASTRO_MAGIC              0x52545341u /* 'ASTR' */
+#define ASTRO_PEER_SCOPE_LEAF_VA 0x05A196D0ULL
+#define ASTRO_PEER_SCOPE_MAGIC   0x504F4353u /* 'SCOP' */
+#define ASTRO_SCOPE_MODE_RED     10u         /* Astro Night Red 650nm */
 #define ASTRO_VERSION         1u
 
 #define ASTRO_WORKER_STOPPED  0u
@@ -265,7 +269,11 @@ _Static_assert(__builtin_offsetof(struct astro_data, worker_state) == 0x20u, "dw
 _Static_assert(sizeof(struct astro_data) <= 32768u, "astro_data must fit in 32 KB mapping");
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct astro_hdr H = {
     ASTRO_MAGIC, ASTRO_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, ASTRO_NROWS, 0u, 0u, { 0u, 0u }
@@ -359,7 +367,9 @@ static u32 read_still_lock(void) {
 static u32 read_shutter_type(void) {
     if (!prologue_ok(H.base, APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, 5u)) return 0u;
     u32 v = *(const volatile u32 *)(H.base + APPFW_SHUT_TYPE_OFF);
-    return (v <= 2u) ? v : 0u;
+    if (v == 3u) return 2u;
+    if (v == 2u) return 1u;
+    return 0u;
 }
 static i32 read_cmos_temp(void) {
     if (!prologue_ok(H.base, APPFW_GETTER_CMOS_TEMP, G_CMOS_TEMP, 5u)) return 0;
@@ -445,7 +455,7 @@ static int hw_ipc_40ce_shutter_type(u32 shutter_type) {
     APPFW_FN(ipc_40ce_fn_t, APPFW_PID_40CE)(&in, &err);
     d->ipc_40ce_calls++;
     if (err == 0u && prologue_ok(H.base, APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, 5u)) {
-        *(volatile u32 *)(H.base + APPFW_SHUT_TYPE_OFF) = shutter_type;
+        *(volatile u32 *)(H.base + APPFW_SHUT_TYPE_OFF) = shutter_type + 1u;
     }
     return (err == 0u) ? 1 : 0;
 }
@@ -605,6 +615,24 @@ static void astro_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) 
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     }
 }
+static volatile struct natv_bus *astro_natv_bus(void) {
+    return (H.base >= 0x10000ULL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
+}
+static int astro_is_night_red_active(void) {
+    if (H.base < 0x10000ULL) return 0;
+    u64 fn_va = *(const volatile u64 *)(H.base + ASTRO_PEER_SCOPE_LEAF_VA + 0xA8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0;
+    u64 blk = fn_va & ~0xFFFULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    if (h32[0] != ASTRO_PEER_SCOPE_MAGIC || (h32[1] != 1u && h32[1] != 2u)) return 0;
+    if (h64[1] != H.base) return 0;
+    u32 e_avail = h32[10];
+    u64 dp = h64[2];
+    if (blk + (u64)e_avail != fn_va || dp < 0x10000ULL || (dp & 0xFFFULL) != 0ULL) return 0;
+    const volatile u32 *dw = (const volatile u32 *)dp;
+    return (__atomic_load_n(&dw[6], __ATOMIC_ACQUIRE) == ASTRO_SCOPE_MODE_RED) ? 1 : 0;
+}
 
 void *astro_worker_main(void *arg);
 
@@ -714,6 +742,7 @@ extern void astro_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur
 extern void astro_host_sleep_ms(u32 ms);
 extern int  astro_host_spawn_worker(void);
 extern u32  astro_host_label_make(void);
+extern u32  astro_host_scope_mode(void);
 
 static u32  read_sysmode(void)       { return astro_host_sysmode(); }
 static u32  read_rec_status(void)    { return astro_host_rec_status(); }
@@ -772,10 +801,42 @@ static void astro_emit_toast(const char *m, u32 pr, u32 ac, u32 dm) {
     (void)ux_post_toast(0ULL, UX_SRC_ASTRO, pr, ac, dm, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, m);
     astro_host_emit_toast(m, pr, ac, dm);
 }
+static volatile struct natv_bus *astro_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
+static int astro_is_night_red_active(void) {
+    return (astro_host_scope_mode() == ASTRO_SCOPE_MODE_RED) ? 1 : 0;
+}
 static void sleep_ms(u32 ms) { astro_host_sleep_ms(ms); }
 static int  spawn_astro_worker(void) { return astro_host_spawn_worker(); }
 static u32  label_make(void) { return astro_host_label_make(); }
 #endif
+
+/* Wave 41: Crisp corner pill ("ASTRO NPF" / "MACRO STACK"), STRICTLY suppressed in Astro Night Red! */
+static void astro_clear_natv(void) {
+    volatile struct natv_bus *nb = astro_natv_bus();
+    if (nb) {
+        (void)natv_clear_card(nb, NATV_SRC_ASTRO);
+        (void)natv_clear_pill(nb, NATV_SRC_ASTRO);
+    }
+}
+__attribute__((noinline))
+static void astro_sync_natv_pill(u32 active_mode, u32 prog_cur, u32 prog_max) {
+    volatile struct natv_bus *nb = astro_natv_bus();
+    if (!nb) return;
+    /* Strict 0 non-red glare rule: suppress & clear pill whenever Astro Night Red 650nm is active! */
+    if (astro_is_night_red_active() || active_mode == ASTRO_MODE_IDLE) {
+        (void)natv_clear_card(nb, NATV_SRC_ASTRO);
+        (void)natv_clear_pill(nb, NATV_SRC_ASTRO);
+        return;
+    }
+    u32 pf = (prog_max > 0u) ? NATV_PF_SHOW_PROG : 0u;
+    if (active_mode == ASTRO_MODE_STACK) {
+        (void)natv_publish_pill(nb, NATV_SRC_ASTRO, NATV_ACCENT_CYAN, pf, prog_cur, prog_max, "MACRO STACK");
+    } else {
+        (void)natv_publish_pill(nb, NATV_SRC_ASTRO, NATV_ACCENT_GOLD, pf, prog_cur, prog_max, "ASTRO NPF");
+    }
+}
 
 static void ensure_defaults(volatile struct astro_data *d) {
     if (!__atomic_load_n(&d->inited, __ATOMIC_ACQUIRE)) {
@@ -922,6 +983,7 @@ static void run_bulb_loop(volatile struct astro_data *d) {
         snap.bulb_prog_pct = (phase_total_s > 0u) ? ((el_s * 100u) / phase_total_s) : 100u;
         if (snap.bulb_prog_pct > 100u) snap.bulb_prog_pct = 100u;
         copy_hud_to_vol(&d->hud, &snap);
+        astro_sync_natv_pill(ASTRO_MODE_BULB, b.frames_done, b.total_frames);
 
         if (st == ASTRO_BULB_ST_DONE) {
             d->bulb_done_cnt++;
@@ -958,6 +1020,7 @@ static void run_bulb_loop(volatile struct astro_data *d) {
     __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
     snap.active_mode = ASTRO_MODE_IDLE;
     copy_hud_to_vol(&d->hud, &snap);
+    astro_clear_natv();
 }
 
 /* Execute one automated Optical-DoF A->B focus stack until DONE or ABORTED */
@@ -1036,6 +1099,7 @@ static void run_stack_loop(volatile struct astro_data *d) {
 
         snap.stack_shot = (st.shots_taken < plan.shot_count) ? (st.shots_taken + 1u) : plan.shot_count;
         copy_hud_to_vol(&d->hud, &snap);
+        astro_sync_natv_pill(ASTRO_MODE_STACK, st.shots_taken, plan.shot_count);
 
         if (sstate == ASTRO_STACK_ST_DONE) {
             d->stack_done_cnt++;
@@ -1072,6 +1136,7 @@ static void run_stack_loop(volatile struct astro_data *d) {
     __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
     snap.active_mode = ASTRO_MODE_IDLE;
     copy_hud_to_vol(&d->hud, &snap);
+    astro_clear_natv();
 }
 
 /* Real-time Star HFR/FWHM focus-peak meter loop (~8 Hz read-only PRC ROI capture) */
@@ -1090,6 +1155,7 @@ static void run_hfr_loop(volatile struct astro_data *d) {
             break;
         }
         u8 *roi = (u8 *)d->roi_y;
+        astro_sync_natv_pill(ASTRO_MODE_HFR, 0u, 0u);
         if (hw_capture_luma_roi_128(roi)) {
             struct astro_hfr_result res;
             if (astro_calc_star_hfr(roi, ASTRO_ROI_W, ASTRO_ROI_H, ASTRO_ROI_W, &res)) {
@@ -1114,6 +1180,7 @@ static void run_hfr_loop(volatile struct astro_data *d) {
     __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
     snap.active_mode = ASTRO_MODE_IDLE;
     copy_hud_to_vol(&d->hud, &snap);
+    astro_clear_natv();
 }
 
 /* Detached background worker with clean Dekker exit & L38 teardown safety */
@@ -1158,6 +1225,7 @@ void *astro_worker_main(void *arg) {
     }
 
     hardware_safe_restore(d);
+    astro_clear_natv();
     __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
     __atomic_store_n(&d->worker_state, ASTRO_WORKER_STOPPED, __ATOMIC_RELEASE);
     d->worker_exits++;
@@ -1177,6 +1245,7 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
         hardware_safe_restore(d);
         __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
         d->hud.active_mode = ASTRO_MODE_IDLE;
+        astro_clear_natv();
         astro_emit_toast("ASTRO/MACRO * OFF / ABORTED", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
         return;
     }
@@ -1205,6 +1274,7 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
         p = astro_append_str(tb, p, sizeof(tb), " ARMED");
         astro_emit_toast(tb, UX_PRIO_ACTION, UX_ACCENT_GOLD, ASTRO_TOAST_STD_MS);
 
+        astro_sync_natv_pill(ASTRO_MODE_BULB, 0u, pr.total_frames);
         __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_mode, ASTRO_MODE_BULB, __ATOMIC_SEQ_CST);
         ensure_worker_running(d);
@@ -1268,6 +1338,7 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
                 p = astro_append_u32(tb, p, sizeof(tb), plan.shot_count);
                 p = astro_append_str(tb, p, sizeof(tb), " SHOTS EST");
                 if (alpha == 50u) p = astro_append_str(tb, p, sizeof(tb), " 50%");
+                astro_sync_natv_pill(ASTRO_MODE_STACK, 0u, plan.shot_count);
                 astro_emit_toast(tb, UX_PRIO_ACTION, UX_ACCENT_GOLD, ASTRO_TOAST_STD_MS);
                 return;
             }
@@ -1296,6 +1367,7 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
         p = astro_append_str(tb, p, sizeof(tb), "% DOF");
         astro_emit_toast(tb, UX_PRIO_ACTION, UX_ACCENT_GOLD, ASTRO_TOAST_STD_MS);
 
+        astro_sync_natv_pill(ASTRO_MODE_STACK, 0u, d->last_est_shots);
         __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_mode, ASTRO_MODE_STACK, __ATOMIC_SEQ_CST);
         ensure_worker_running(d);
@@ -1309,8 +1381,10 @@ static void execute_menu_row(volatile struct astro_data *d, u32 row) {
             __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
             __atomic_store_n(&d->active_mode, ASTRO_MODE_IDLE, __ATOMIC_RELEASE);
             d->hud.active_mode = ASTRO_MODE_IDLE;
+            astro_clear_natv();
             astro_emit_toast("STAR HFR METER * OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, ASTRO_TOAST_STD_MS);
         } else {
+            astro_sync_natv_pill(ASTRO_MODE_HFR, 0u, 0u);
             __atomic_store_n(&d->cancel_req, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&d->pending_mode, ASTRO_MODE_HFR, __ATOMIC_SEQ_CST);
             ensure_worker_running(d);
@@ -1328,7 +1402,11 @@ u32 astro_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     (void)sm;
     volatile struct astro_data *d = DATA();
     ensure_defaults(d);
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        astro_clear_natv();
+        return 0u;
+    }
+    if (astro_is_night_red_active()) astro_clear_natv();
     u32 am = __atomic_load_n(&d->active_mode, __ATOMIC_ACQUIRE);
     if (am == ASTRO_MODE_IDLE) return 0u;
     if (!dst_virt) return 1u;

@@ -63,6 +63,7 @@ static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u,
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define UX_SRC_WGAL           44u
 
@@ -211,12 +212,22 @@ struct wgal_data {
     void *fsys_fn[8]; /* 0:GetMountDrives 1:GetDriveLetter 2:FindFirst 3:FindNext 4:Open 5:Close 6:Read 7:Seek */
     u64   libobj_base;
     u64   rec_labels[2u * WGAL_NLABELS];
+
+    /* Wave 41 NATV interactive card/pill state (strictly appended after peer offsets!) */
+    u32   natv_action_seq;
+    u32   natv_minimized;
+    u32   clients_active;
+    u32   natv_publishes;
+    char  iface_str[16];
 };
 
 _Static_assert(__builtin_offsetof(struct wgal_data, shutdown)     == 0x1cu, "dw[7] shutdown");
 _Static_assert(__builtin_offsetof(struct wgal_data, worker_state) == 0x20u, "dw[8] worker_state");
 _Static_assert(__builtin_offsetof(struct wgal_data, mmap_live)    == 0x2cu, "dw[11] mmap_live");
 _Static_assert(__builtin_offsetof(struct wgal_data, open_sd_fds)  == 0x30u, "dw[12] open_sd_fds");
+_Static_assert(__builtin_offsetof(struct wgal_data, actual_port)  == 0x6cu, "peer actual_port");
+_Static_assert(__builtin_offsetof(struct wgal_data, auth)         == 0xa8u, "peer auth");
+_Static_assert(__builtin_offsetof(struct wgal_data, ip_str)       == 0xf8u, "peer ip_str");
 _Static_assert(sizeof(struct wgal_data) <= 4096u, "wgal_data must fit in 4 KB control page");
 
 /* Directory entry record (used during safe bounded folder listing) */
@@ -485,11 +496,19 @@ static void wg_post_toast(volatile struct wgal_data *d, u32 prio, u32 accent, u3
     }
 }
 
+static inline volatile struct natv_bus *wg_natv_bus(void) {
+    return natv_discover_bus((natv_u64)H.base);
+}
+
 #else
 /* Host / QEMU unit & loopback test shims provided by test_wifi_gallery_v1.c */
 static struct wgal_data *g_host_wgal_d;
 static struct wgal_hdr   H;
 static inline volatile struct wgal_data *D(void) { return g_host_wgal_d; }
+static inline void wg_request_redraw(void) {}
+static inline volatile struct natv_bus *wg_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
 static void  wg_sleep_ms(u32 ms);
 static u64   wg_now_ms(void);
 static void *wg_anon_mmap(volatile struct wgal_data *d, u64 bytes);
@@ -683,7 +702,8 @@ static int wg_resolve_sd_root(volatile struct wgal_data *d, char *out_drv, char 
     wg_fsys_init(d);
     if (d->fsys_avail) {
         /* Verified Ver. 2.01 libInfraFsys.so: MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT /dev/mmca! */
-        static const char devs[14][16] = {
+        static const char devs[17][16] = {
+            "/nondev/rm2", "/nondev/rm1", "/nondev/rm3",
             "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
             "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
             "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
@@ -692,22 +712,23 @@ static int wg_resolve_sd_root(volatile struct wgal_data *d, char *out_drv, char 
         u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
         int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
         char drv = '\0';
-        for (u32 i = 0u; i < 14u; ++i) {
+        for (u32 i = 0u; i < 17u; ++i) {
             char cand = wgal_fsys_validate_one(gdl(devs[i]), mask, have_mask);
             if (cand != '\0') { drv = cand; break; }
         }
 #ifndef HOST_TEST
         if (drv == '\0' && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
             for (u32 s = 0u; s < 3u; ++s) {
                 const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
                 char sdev[22];
                 for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
                 sdev[21] = '\0';
-                if (!wgal_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = wgal_fsys_validate_one((int)sl[0x19u], mask, have_mask);
-                if (sdrv != '\0' && wgal_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
-                    drv = sdrv; break;
-                }
+                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
+                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+                if (mtype != 3u && mtype != 9u && !wgal_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = wgal_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
+                if (sdrv != '\0') { drv = sdrv; break; }
             }
         }
 #endif
@@ -992,6 +1013,7 @@ static void wg_detect_wifi_ip(volatile struct wgal_data *d) {
         char tmp[16];
         wgal_format_ipv4(d->bind_ipv4_be, tmp);
         (void)wgal_app_str((char *)d->ip_str, 0u, 16u, tmp);
+        (void)wgal_app_str((char *)d->iface_str, 0u, 16u, "lo");
         return;
     }
     int s = wg_sys_socket(WG_AF_INET, WG_SOCK_DGRAM | WG_SOCK_CLOEXEC, 0);
@@ -1007,6 +1029,7 @@ static void wg_detect_wifi_ip(volatile struct wgal_data *d) {
                     char tmp[16];
                     wgal_format_ipv4(ip_be, tmp);
                     (void)wgal_app_str((char *)d->ip_str, 0u, 16u, tmp);
+                    (void)wgal_app_str((char *)d->iface_str, 0u, 16u, ifaces[i]);
                     (void)wg_sys_close(s);
                     return;
                 }
@@ -1015,6 +1038,107 @@ static void wg_detect_wifi_ip(volatile struct wgal_data *d) {
         (void)wg_sys_close(s);
     }
     (void)wgal_app_str((char *)d->ip_str, 0u, 16u, "192.168.122.1");
+    (void)wgal_app_str((char *)d->iface_str, 0u, 16u, "wlan0");
+}
+
+/* =========================================================================
+ * Wave 41 NATV Interactive Pairing QR Card & Background Corner Pill Helpers
+ * ========================================================================= */
+__attribute__((noinline))
+static void wg_natv_clear_all(volatile struct wgal_data *d) {
+    volatile struct natv_bus *bus = wg_natv_bus();
+    if (bus) {
+        (void)natv_clear_card(bus, NATV_SRC_WIFI_GALLERY);
+        (void)natv_clear_pill(bus, NATV_SRC_WIFI_GALLERY);
+    }
+    if (d) d->natv_minimized = 0u;
+    wg_request_redraw();
+}
+
+__attribute__((noinline))
+static void wg_natv_publish_bg_pill(volatile struct wgal_data *d) {
+    volatile struct natv_bus *bus = wg_natv_bus();
+    if (!bus || !d) return;
+    u32 port = (d->actual_port != 0u) ? d->actual_port : WGAL_DEFAULT_PORT;
+    char pill[NATV_PILL_TEXT_CAP];
+    u32 p = wgal_app_str(pill, 0u, sizeof(pill), "WIFI :");
+    (void)wgal_app_u32(pill, p, sizeof(pill), port);
+    (void)natv_publish_pill(bus, NATV_SRC_WIFI_GALLERY, NATV_ACCENT_TEAL,
+                            NATV_PF_SHOW_REC, d->clients_active, 0u, pill);
+    wg_request_redraw();
+}
+
+__attribute__((noinline))
+static void wg_natv_publish_qr_card(volatile struct wgal_data *d) {
+    volatile struct natv_bus *bus = wg_natv_bus();
+    if (!bus || !d) return;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    u32 port = (d->actual_port != 0u) ? d->actual_port : WGAL_DEFAULT_PORT;
+
+    char ip[16], pin[8], iface[16];
+    wgal_zero(ip, sizeof(ip));
+    wgal_zero(pin, sizeof(pin));
+    wgal_zero(iface, sizeof(iface));
+    for (u32 i = 0u; i < 15u && d->ip_str[i] != '\0'; ++i) ip[i] = d->ip_str[i];
+    if (ip[0] == '\0') (void)wgal_app_str(ip, 0u, sizeof(ip), "192.168.122.1");
+    if (d->auth.pin_valid) {
+        for (u32 i = 0u; i < 6u && d->auth.pin[i] != '\0'; ++i) pin[i] = d->auth.pin[i];
+    }
+    for (u32 i = 0u; i < 15u && d->iface_str[i] != '\0'; ++i) iface[i] = d->iface_str[i];
+    if (iface[0] == '\0') (void)wgal_app_str(iface, 0u, sizeof(iface), "wlan0");
+
+    c.src_id   = NATV_SRC_WIFI_GALLERY;
+    c.kind     = NATV_KIND_CARD_QR;
+    c.accent   = NATV_ACCENT_TEAL;
+    c.flags    = NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER |
+                 NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
+    c.ttl_ms   = 0u;
+    c.prog_cur = d->clients_active;
+    c.prog_max = 0u;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, d->lut_enabled ? "WIFI GALLERY + LUT" : "WIFI GALLERY");
+
+    /* line1: exact URL http://<ip>:<port> */
+    u32 p1 = 0u;
+    p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, "http://");
+    p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, ip);
+    p1 = wgal_app_ch(c.line1, p1, NATV_LINE_CAP, ':');
+    (void)wgal_app_u32(c.line1, p1, NATV_LINE_CAP, port);
+
+    /* line2: 6-digit PIN + active iface */
+    u32 p2 = 0u;
+    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, "PIN ");
+    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, (pin[0] != '\0') ? pin : "------");
+    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, " * ");
+    (void)wgal_app_str(c.line2, p2, NATV_LINE_CAP, iface);
+
+    /* line3: live client count + mode */
+    u32 p3 = 0u;
+    p3 = wgal_app_str(c.line3, p3, NATV_LINE_CAP, "CLIENTS ");
+    p3 = wgal_app_u32(c.line3, p3, NATV_LINE_CAP, d->clients_active);
+    (void)wgal_app_str(c.line3, p3, NATV_LINE_CAP, d->lut_enabled ? " * LUT RAM" : " * READY");
+
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[CTR] NEW PIN  [MENU] BG");
+
+    /* Encode scannable V1..V3 QR URL (includes ?pin= so PIN rotation updates QR matrix!) */
+    char qr_url[56];
+    u32 qp = 0u;
+    qp = wgal_app_str(qr_url, qp, sizeof(qr_url), c.line1);
+    qp = wgal_app_ch(qr_url, qp, sizeof(qr_url), '/');
+    if (pin[0] != '\0') {
+        qp = wgal_app_str(qr_url, qp, sizeof(qr_url), "?pin=");
+        qp = wgal_app_str(qr_url, qp, sizeof(qr_url), pin);
+    }
+    c.qr_dim = wgal_encode_natv_qr(qr_url, qp, c.qr_bits);
+
+    (void)natv_clear_pill(bus, NATV_SRC_WIFI_GALLERY);
+    if (natv_publish_card(bus, &c) != 0u) {
+        d->natv_minimized = 0u;
+        d->natv_publishes++;
+    }
+    wg_request_redraw();
 }
 
 /* =========================================================================
@@ -1266,6 +1390,9 @@ static void wg_handle_client(volatile struct wgal_data *d, struct wgal_workspace
             (void)wgal_app_str(ck_hdr, cp, sizeof(ck_hdr), "; HttpOnly; SameSite=Strict; Path=/\r\n");
             static const char ok_body[] = "{\"ok\":true,\"authenticated\":true}";
             d->http_reqs_ok++;
+            d->clients_active++;
+            if (!d->natv_minimized) wg_natv_publish_qr_card(d);
+            else wg_natv_publish_bg_pill(d);
             wg_send_simple(d, cfd, "200 OK", "application/json; charset=utf-8", ck_hdr,
                            ok_body, (u32)(sizeof(ok_body) - 1u), 0, 0);
         } else if (ar == WGAL_AUTH_LOCKED) {
@@ -1283,6 +1410,9 @@ static void wg_handle_client(volatile struct wgal_data *d, struct wgal_workspace
         if (!wg_require_auth(d, cfd, &req, now_ms)) return;
         wgal_secure_zero((void *)d->auth.sid, (u32)sizeof(d->auth.sid));
         d->auth.sid_valid = 0u;
+        d->clients_active = 0u;
+        if (!d->natv_minimized) wg_natv_publish_qr_card(d);
+        else wg_natv_publish_bg_pill(d);
         static const char clr[] = "Set-Cookie: wgal_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0\r\n";
         static const char ob[]  = "{\"ok\":true,\"authenticated\":false}";
         d->http_reqs_ok++;
@@ -1590,10 +1720,10 @@ static void wg_handle_client(volatile struct wgal_data *d, struct wgal_workspace
 /* =========================================================================
  * Background SCHED_OTHER HTTP/1.1 Server Worker (Non-Blocking poll() Loop)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 void *wgal_worker_main(void *arg) {
     (void)arg;
@@ -1675,10 +1805,42 @@ void *wgal_worker_main(void *arg) {
         (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
                                     (const char *)d->auth.pin, 0, tmsg);
         wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 4000u, tmsg);
+
+        volatile struct natv_bus *nb = wg_natv_bus();
+        d->natv_action_seq = nb ? __atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE) : 0u;
+        d->clients_active  = 0u;
+        wg_natv_publish_qr_card(d);
     }
 
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
+
+        /* Poll NATV hardware key mailbox: [CENTER] rotates PIN + QR, [MENU] minimizes to corner pill */
+        {
+            volatile struct natv_bus *nb = wg_natv_bus();
+            if (nb) {
+                natv_u32 aseq = d->natv_action_seq;
+                natv_u32 akey = natv_poll_action(nb, NATV_SRC_WIFI_GALLERY, &aseq);
+                d->natv_action_seq = aseq;
+                if (akey == NATV_KEY_CENTER) {
+                    u8 ent[24];
+                    if (wg_get_entropy(ent, (u32)sizeof(ent)) &&
+                        wgal_auth_rotate_pin((struct wgal_auth_state *)&d->auth, ent, (u32)sizeof(ent))) {
+                        d->clients_active = 0u;
+                        char tmsg[48];
+                        (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                                    (const char *)d->auth.pin, 0, tmsg);
+                        wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, 3500u, tmsg);
+                        wg_natv_publish_qr_card(d);
+                    }
+                    wgal_secure_zero(ent, sizeof(ent));
+                } else if (akey == NATV_KEY_MENU) {
+                    d->natv_minimized = 1u;
+                    (void)natv_clear_card(nb, NATV_SRC_WIFI_GALLERY);
+                    wg_natv_publish_bg_pill(d);
+                }
+            }
+        }
 
         /* Process control actions sent from menu commit (Rotate PIN, Show PIN/IP, toggle LUT mode) */
         u32 rseq = __atomic_load_n(&d->req_seq, __ATOMIC_ACQUIRE);
@@ -1693,6 +1855,7 @@ void *wgal_worker_main(void *arg) {
                 (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
                                             (const char *)d->auth.pin, 0, tmsg);
                 wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 3500u, tmsg);
+                wg_natv_publish_qr_card(d);
             } else if (rm == WGAL_MODE_GALLERY_LUT) {
                 d->lut_enabled = 1u;
                 d->active_mode = WGAL_MODE_GALLERY_LUT;
@@ -1700,14 +1863,17 @@ void *wgal_worker_main(void *arg) {
                 (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
                                             (const char *)d->auth.pin, 0, tmsg);
                 wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_CYAN, 3500u, tmsg);
+                wg_natv_publish_qr_card(d);
             } else if (rm == WGAL_MODE_ROTATE_PIN) {
                 u8 ent[24];
                 if (wg_get_entropy(ent, (u32)sizeof(ent)) &&
                     wgal_auth_rotate_pin((struct wgal_auth_state *)&d->auth, ent, (u32)sizeof(ent))) {
+                    d->clients_active = 0u;
                     char tmsg[48];
                     (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
                                                 (const char *)d->auth.pin, 0, tmsg);
                     wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, 4000u, tmsg);
+                    wg_natv_publish_qr_card(d);
                 }
                 wgal_secure_zero(ent, sizeof(ent));
             } else if (rm == WGAL_MODE_SHOW_PIN_IP) {
@@ -1716,6 +1882,7 @@ void *wgal_worker_main(void *arg) {
                 (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
                                             (const char *)d->auth.pin, 1, tmsg);
                 wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_CYAN, 4000u, tmsg);
+                wg_natv_publish_qr_card(d);
             }
         }
 
@@ -1743,9 +1910,11 @@ out_unmap:
     wg_anon_munmap(d, ws, WG_WORKSPACE_MMAP_BYTES);
 
 out_exit:
-    d->active_mode = WGAL_MODE_OFF;
-    d->lut_enabled = 0u;
-    d->actual_port = 0u;
+    d->active_mode    = WGAL_MODE_OFF;
+    d->lut_enabled    = 0u;
+    d->actual_port    = 0u;
+    d->clients_active = 0u;
+    wg_natv_clear_all(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, WG_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
@@ -1798,10 +1967,10 @@ static void wg_ensure_worker(volatile struct wgal_data *d) {
 /* =========================================================================
  * Sony Ver. 2.01 Menu Callbacks (.text.1avail .. .text.5cond + .text.7putback)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 u32 wgal_avail(void) {
     volatile struct wgal_data *d = D();
@@ -1814,10 +1983,10 @@ u32 wgal_avail(void) {
 }
 
 /* 100% LOCK-FREE wgal_get(): 0 svc, 0 bl, 0 blr! Returns 0-based row index (0..5). */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 u32 wgal_get(void) {
     volatile struct wgal_data *d = D();
@@ -1829,10 +1998,10 @@ u32 wgal_get(void) {
     return (m < WGAL_NROWS) ? m : 0u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 u32 wgal_set(u32 raw_val) {
     volatile struct wgal_data *d = D();
@@ -1843,10 +2012,10 @@ u32 wgal_set(u32 raw_val) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 u32 wgal_commit(u32 alias) {
     volatile struct wgal_data *d = D();
@@ -1868,6 +2037,7 @@ u32 wgal_commit(u32 alias) {
         __atomic_store_n(&d->req_mode, WGAL_MODE_OFF, __ATOMIC_RELEASE);
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
         __atomic_add_fetch(&d->req_seq, 1u, __ATOMIC_RELEASE);
+        wg_natv_clear_all(d);
         wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, 1800u, "WIFI GALLERY \xc2\xb7 OFF");
         return 1u;
     }
@@ -1900,10 +2070,10 @@ u32 wgal_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 u32 wgal_cond(void) {
     volatile struct wgal_data *d = D();
@@ -1916,10 +2086,10 @@ u32 wgal_cond(void) {
 }
 
 /* Instant clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), used, noinline))
 #else
-__attribute__((noinline))
+__attribute__((used, noinline))
 #endif
 void wgal_putback(void) {
     volatile struct wgal_data *d = D();
@@ -1932,5 +2102,6 @@ void wgal_putback(void) {
         if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == WG_WORKER_STOPPED) break;
         wg_sleep_ms(20u);
     }
+    wg_natv_clear_all(d);
     wgal_auth_wipe((struct wgal_auth_state *)&d->auth);
 }

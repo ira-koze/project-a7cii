@@ -45,6 +45,7 @@ struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "digital_slate_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "wave24_frontier_peer.h"
 
 #define SLATE_WORKER_STOPPED   0u
@@ -143,6 +144,10 @@ struct slate_data {
     u64 rec[2u * SLATE_NLABELS];
     char last_path[SLATE_PATH_MAX];
     char json_buf[SLATE_JSON_MAX];
+    /* Wave 41: Native Interactive Clapper Card & Corner Pill state */
+    u32  natv_card_open;
+    u32  natv_last_seq;
+    u32  natv_tc_div;
 };
 
 _Static_assert(__builtin_offsetof(struct slate_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -154,17 +159,68 @@ _Static_assert(__builtin_offsetof(struct slate_data, take)         == 0x30u, "pe
 _Static_assert(__builtin_offsetof(struct slate_data, auto_log)     == 0x34u, "peer ABI auto_log");
 _Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB page");
 
-/* Wave 40 (#339): Strict 0-NAND removable-SD-only probe via Ver. 2.01 libInfraFsys.so.
- * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11). */
+/* Strict 0-NAND Sony-native media_slots (0x07E5D0F8, mtype 3=SD/MS or 9=CFexpress) +
+ * full 27-entry removable non-NAND libInfraFsys.so m_deviceFileInfo probe. */
+static inline int slate_is_forbidden_nand_dev(const char *s) {
+    if (!s) return 0;
+    if (s[0] == '/' && s[1] == 'd' && s[2] == 'e' && s[3] == 'v' && s[4] == '/' &&
+        s[5] == 'n' && s[6] == 'f' && s[7] == 'l' && s[8] == 'a' && s[9] == 's' && s[10] == 'h') {
+        return 1;
+    }
+    return 0;
+}
+
 static __attribute__((used, noinline))
-char slate_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
-    if (!fn_gdl) return 0;
-    u32 msk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
-    if (msk == 0u) return 0;
+char slate_probe_sd_drive_slots(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd,
+                                const volatile u8 *media_slots_3x70) {
+    int have_mask = fn_gmd ? 1 : 0;
+    u32 msk = have_mask ? fn_gmd() : 0x03FFFFFFu;
+
+    /* Tier 1: Sony-native live exec_mount table (appFw.so 0x07E5D0F8, 3 x 0x70 B, 0 NAND!) */
+    if (media_slots_3x70) {
+        u32 slot_msk = (have_mask && msk != 0u) ? msk : 0x03FFFFFFu;
+        char cand = 0;
+        for (u32 s = 0u; s < 3u; ++s) {
+            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
+            char sdev[24];
+            for (u32 j = 0u; j < 21u; ++j) {
+                sdev[j] = (char)ent[4u + j];
+                if (sdev[j] == '\0') break;
+            }
+            sdev[21] = '\0';
+            if (slate_is_forbidden_nand_dev(sdev)) continue;
+            int drv = (int)ent[0x19u];
+            if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+            if (drv < 'A' || drv > 'Z' || ((slot_msk >> (u32)(drv - 'A')) & 1u) == 0u) continue;
+            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
+                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
+            u32 st28  = (u32)ent[0x28u] | ((u32)ent[0x29u] << 8u) |
+                        ((u32)ent[0x2au] << 16u) | ((u32)ent[0x2bu] << 24u);
+            int is_rm = (sdev[0] == '/' && sdev[1] == 'n' && sdev[2] == 'o' && sdev[3] == 'n' &&
+                         sdev[4] == 'd' && sdev[5] == 'e' && sdev[6] == 'v' && sdev[7] == '/' &&
+                         sdev[8] == 'r' && sdev[9] == 'm');
+            int is_mmc = (sdev[0] == '/' && sdev[1] == 'd' && sdev[2] == 'e' && sdev[3] == 'v' &&
+                          sdev[4] == '/' && sdev[5] == 'm' && sdev[6] == 'm' && sdev[7] == 'c');
+            if (mtype == 3u || mtype == 9u || is_rm || is_mmc) {
+                return (char)drv;
+            }
+            if (cand == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
+                cand = (char)drv;
+            }
+        }
+        if (cand != 0) return cand;
+    }
+
+    if (!fn_gdl || msk == 0u) return 0;
     static const char k_devs[] =
+        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
         "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
         "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
-        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
+        "/dev/mmcca\0/dev/mmcc\0/dev/mmccb\0/dev/mmccc\0/dev/mmccd\0"
+        "/dev/ms\0/dev/mssdadp0\0/dev/mssdadp1\0"
+        "/dev/sda\0/dev/sdb\0/dev/sdc\0/dev/sdd\0"
+        "/dev/sxs_blk0\0/dev/sxs_blk1\0"
+        "/dev/nvme0n1\0/dev/nvme1n1\0/dev/nvme2n1\0";
     for (const char *p = k_devs; *p; ) {
         int drv = fn_gdl(p);
         if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
@@ -174,8 +230,17 @@ char slate_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
     return 0;
 }
 
+static __attribute__((used, noinline))
+char slate_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
+    return slate_probe_sd_drive_slots(fn_gdl, fn_gmd, (const volatile u8 *)0);
+}
+
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct slate_hdr H = {
     PEER_SLATE_MAGIC, PEER_SLATE_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, SLATE_NROWS, 0u, 0u, { 0u, 0u }
@@ -249,7 +314,10 @@ static int resolve_sd_drive_letter(void) {
     if (!fn_gd && plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) {
         fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
     }
-    return (int)(u8)slate_probe_sd_drive(fn_gd, fn_gmd);
+    const volatile u8 *slots = prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
+                             ? (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF)
+                             : (const volatile u8 *)0;
+    return (int)(u8)slate_probe_sd_drive_slots(fn_gd, fn_gmd, slots);
 }
 
 static int cetus_runtime_ready(void) {
@@ -478,6 +546,9 @@ static void slate_emit_toast(const char *msg, u32 accent, u32 dur_ms) {
         (void)ux_post_toast(H.base, UX_SRC_SLATE, UX_PRIO_ACTION, accent, dur_ms,
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     }
+}
+static volatile struct natv_bus *slate_natv_bus(void) {
+    return (H.base >= 0x10000ULL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
 }
 
 /* Isolated sidecar write: A:/PRIVATE/CINEMALAB/<CLIP>_SLATE.JSON via Ver. 2.01 libInfraFsys.so
@@ -817,6 +888,7 @@ static void hw_set_cp_widget_hidden(volatile struct slate_data *d, u32 hide) {
     }
 }
 static void slate_emit_toast(const char *m, u32 a, u32 dm) { slate_host_emit_toast(m, UX_PRIO_ACTION, a, dm); }
+static volatile struct natv_bus *slate_natv_bus(void) { return natv_discover_bus(0ULL); }
 static int  posix_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *s) {
     return slate_host_write_sidecar(d, s);
 }
@@ -938,6 +1010,13 @@ void *slate_io_worker_main(void *arg) {
         return (void *)0;
     }
 
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        volatile struct natv_bus *nb = slate_natv_bus();
+        if (nb) {
+            (void)natv_clear_card(nb, NATV_SRC_SLATE);
+            (void)natv_clear_pill(nb, NATV_SRC_SLATE);
+        }
+    }
     __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_RELEASE);
     d->io_exits++;
     return (void *)0;
@@ -1269,6 +1348,82 @@ static u32 slate_render_fullbleed_v39(void *dst, u32 bw, u32 bh, u32 rowpx, u32 
     return 1u;
 }
 
+/* Wave 41: Native Interactive Clapper Card + Auto-Log Corner Pill helpers */
+static void slate_sync_natv_pill(volatile struct slate_data *d) {
+    volatile struct natv_bus *nb = slate_natv_bus();
+    if (!nb) return;
+    if (d->auto_log != 0u) {
+        char pbuf[NATV_PILL_TEXT_CAP];
+        u32 p = 0u;
+        p = sl_append_str(pbuf, p, sizeof(pbuf), "SLATE R");
+        p = sl_append_u2(pbuf, p, sizeof(pbuf), d->roll);
+        p = sl_append_str(pbuf, p, sizeof(pbuf), " S");
+        p = sl_append_u2(pbuf, p, sizeof(pbuf), d->scene);
+        p = sl_append_str(pbuf, p, sizeof(pbuf), " T");
+        p = sl_append_u2(pbuf, p, sizeof(pbuf), d->take);
+        pbuf[p] = '\0';
+        (void)natv_publish_pill(nb, NATV_SRC_SLATE, NATV_ACCENT_GOLD,
+                                NATV_PF_SHOW_REC, 0u, 0u, pbuf);
+    } else {
+        (void)natv_clear_pill(nb, NATV_SRC_SLATE);
+    }
+}
+
+__attribute__((noinline))
+static void slate_publish_natv_card(volatile struct slate_data *d) {
+    volatile struct natv_bus *nb = slate_natv_bus();
+    if (!nb) return;
+    struct slate_snapshot snap;
+    capture_live_telemetry(&snap, d->roll, d->scene, d->take, d->slate_seq, 0u, d->auto_log);
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id = NATV_SRC_SLATE;
+    c.kind   = NATV_KIND_CARD_CENTER;
+    c.accent = NATV_ACCENT_GOLD;
+    c.flags  = NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_DISMISS_MENU |
+               NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
+    c.ttl_ms = 0u;
+    natv_copy_str(c.title, sizeof(c.title), "DIGITAL SLATE");
+    {
+        u32 p = 0u;
+        p = sl_append_str(c.line1, p, sizeof(c.line1), "ROLL R");
+        p = sl_append_u2(c.line1, p, sizeof(c.line1), d->roll);
+        p = sl_append_str(c.line1, p, sizeof(c.line1), " * SC ");
+        p = sl_append_u2(c.line1, p, sizeof(c.line1), d->scene);
+        p = sl_append_str(c.line1, p, sizeof(c.line1), " * TK ");
+        p = sl_append_u2(c.line1, p, sizeof(c.line1), d->take);
+        c.line1[p] = '\0';
+    }
+    {
+        u32 p = 0u;
+        p = sl_append_str(c.line2, p, sizeof(c.line2), "TC ");
+        p = sl_format_tc(c.line2, p, sizeof(c.line2), &snap);
+        p = sl_append_str(c.line2, p, sizeof(c.line2),
+                          d->auto_log ? " * AUTO-LOG ON" : " * AUTO-LOG OFF");
+        c.line2[p] = '\0';
+    }
+    {
+        u32 p = 0u;
+        p = sl_append_str(c.line3, p, sizeof(c.line3), "CLIP ");
+        p = sl_append_str(c.line3, p, sizeof(c.line3), snap.clip_stem);
+        p = sl_append_str(c.line3, p, sizeof(c.line3), " * CLAP #");
+        p = sl_append_u32(c.line3, p, sizeof(c.line3), d->slate_seq);
+        c.line3[p] = '\0';
+    }
+    natv_copy_str(c.hints, sizeof(c.hints), "[CTR] CLAP  [R] TK+1  [L] SC+1  [MENU] HIDE");
+    (void)natv_publish_card(nb, &c);
+    slate_sync_natv_pill(d);
+}
+
+static void slate_clear_natv_all(volatile struct slate_data *d) {
+    d->natv_card_open = 0u;
+    volatile struct natv_bus *nb = slate_natv_bus();
+    if (nb) {
+        (void)natv_clear_card(nb, NATV_SRC_SLATE);
+        (void)natv_clear_pill(nb, NATV_SRC_SLATE);
+    }
+}
+
 static void format_rst_toast(char out[48], const char *prefix, u32 roll, u32 scene, u32 take, const char *suffix) {
     u32 p = 0u;
     out[0] = '\0';
@@ -1291,6 +1446,7 @@ static void trigger_clap_now(volatile struct slate_data *d) {
     struct slate_snapshot snap;
     capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, (u32)b_ok, 0u);
     copy_snap_to_vol(&d->card_snap, &snap);
+    { volatile struct natv_bus *nb = slate_natv_bus(); if (nb) (void)natv_clear_card(nb, NATV_SRC_SLATE); }
     hw_set_cp_widget_hidden(d, 1u); /* Hide Sony CP Shutter/F-stop/ISO widgets cleanly behind board! */
     d->card_flash_frames = SLATE_CARD_FLASH_FRAMES; /* 6 frames (~100 ms) bright white optical flash */
     __atomic_store_n(&d->card_frames, SLATE_CARD_HOLD_FRAMES, __ATOMIC_RELEASE); /* 120 frames (2.0 s @ 60 fps) */
@@ -1302,6 +1458,7 @@ static void trigger_clap_now(volatile struct slate_data *d) {
     slate_emit_toast(tbuf, UX_ACCENT_GOLD, SLATE_TOAST_STD_MS);
 
     d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+    slate_sync_natv_pill(d);
 }
 
 static void execute_menu_row(volatile struct slate_data *d, u32 row) {
@@ -1315,11 +1472,13 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         hw_set_cp_widget_hidden(d, 0u);
         d->auto_log = 0u;
         d->last = SLATE_ROW_OFF;
+        slate_clear_natv_all(d);
         slate_emit_toast("SLATE \xC2\xB7 OFF", UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
         return;
     }
 
     if (row == SLATE_ROW_CLAP_BEEP) {
+        d->natv_card_open = 1u;
         if (is_menu_open() != 0u) {
             /* Wave 31 UX Fix: Defer optical clapboard + sync beep until Sony's opaque Menu closes! */
             struct slate_snapshot prev_snap;
@@ -1327,6 +1486,7 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
             copy_snap_to_vol(&d->card_snap, &prev_snap);
             __atomic_store_n(&d->card_armed, 1u, __ATOMIC_RELEASE);
             d->card_armed_cnt++;
+            slate_publish_natv_card(d);
             slate_emit_toast("SLATE ARMED \xE2\x80\x94 EXIT MENU TO CLAP", UX_ACCENT_GOLD, 2400u);
             return;
         }
@@ -1340,8 +1500,11 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
             __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE) == 0u &&
             __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE) == 0u) {
             d->last = SLATE_ROW_OFF;
+            slate_clear_natv_all(d);
         } else {
             d->last = SLATE_ROW_AUTOLOG;
+            d->natv_card_open = 1u;
+            slate_publish_natv_card(d);
         }
         slate_emit_toast(d->auto_log ? "SLATE AUTO-LOG: ON" : "SLATE AUTO-LOG: OFF",
                          d->auto_log ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, SLATE_TOAST_SHORT_MS);
@@ -1350,6 +1513,8 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
 
     if (row == SLATE_ROW_NEXT_TAKE) {
         d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+        d->natv_card_open = 1u;
+        slate_publish_natv_card(d);
         format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
@@ -1358,6 +1523,8 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
     if (row == SLATE_ROW_NEXT_SCENE) {
         d->scene = (d->scene < SLATE_MAX_SCENE) ? (d->scene + 1u) : 1u;
         d->take  = 1u;
+        d->natv_card_open = 1u;
+        slate_publish_natv_card(d);
         format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
@@ -1367,6 +1534,8 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         d->roll  = (d->roll < SLATE_MAX_ROLL) ? (d->roll + 1u) : 1u;
         d->scene = 1u;
         d->take  = 1u;
+        d->natv_card_open = 1u;
+        slate_publish_natv_card(d);
         format_rst_toast(tbuf, "", d->roll, d->scene, d->take, "");
         slate_emit_toast(tbuf, UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         return;
@@ -1378,12 +1547,16 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         struct slate_snapshot snap;
         capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, 0u, 0u);
         queue_sidecar_dump(d, &snap);
+        d->natv_card_open = 1u;
+        slate_publish_natv_card(d);
         format_rst_toast(tbuf, "SLATE JSON: ", snap.roll, snap.scene, snap.take, "");
         slate_emit_toast(tbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
         return;
     }
 
     if (row == SLATE_ROW_SD_BENCH) {
+        d->natv_card_open = 1u;
+        slate_publish_natv_card(d);
         slate_emit_toast("SD BENCH \xC2\xB7 TESTING 8MB...", UX_ACCENT_CYAN, SLATE_TOAST_SHORT_MS);
         queue_sd_bench(d);
         return;
@@ -1404,6 +1577,7 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
     ensure_defaults(d);
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
         hw_set_cp_widget_hidden(d, 0u);
+        slate_clear_natv_all(d);
         return 0u;
     }
 
@@ -1437,6 +1611,8 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
                 format_rst_toast(lbuf, "LOGGED: ", s_out.roll, s_out.scene, s_out.take, "");
                 slate_emit_toast(lbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
                 d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+                slate_sync_natv_pill(d);
+                if (d->natv_card_open != 0u) slate_publish_natv_card(d);
             }
         }
     }
@@ -1447,9 +1623,45 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
         return 0u;
     }
 
+    /* Wave 41: Poll NATV key mailbox for live [CTR] clap / [R] TK+1 / [L] SC+1 / [MENU] hide */
+    {
+        volatile struct natv_bus *nb = slate_natv_bus();
+        if (nb) {
+            u32 last_seq = d->natv_last_seq;
+            u32 act = natv_poll_action(nb, NATV_SRC_SLATE, &last_seq);
+            d->natv_last_seq = last_seq;
+            if (act == NATV_KEY_CENTER) {
+                __atomic_store_n(&d->card_armed, 0u, __ATOMIC_RELEASE);
+                trigger_clap_now(d);
+            } else if (act == NATV_KEY_RIGHT) {
+                d->take = (d->take < SLATE_MAX_TAKE) ? (d->take + 1u) : 1u;
+                d->natv_card_open = 1u;
+                slate_publish_natv_card(d);
+            } else if (act == NATV_KEY_LEFT) {
+                d->scene = (d->scene < SLATE_MAX_SCENE) ? (d->scene + 1u) : 1u;
+                d->take  = 1u;
+                d->natv_card_open = 1u;
+                slate_publish_natv_card(d);
+            } else if (act == NATV_KEY_MENU) {
+                d->natv_card_open = 0u;
+                (void)natv_clear_card(nb, NATV_SRC_SLATE);
+                slate_sync_natv_pill(d);
+            }
+        }
+    }
+
     u32 armed = __atomic_load_n(&d->card_armed, __ATOMIC_ACQUIRE);
     u32 rem   = __atomic_load_n(&d->card_frames, __ATOMIC_ACQUIRE);
     if (!dst_virt) {
+        if (d->natv_card_open != 0u && armed == 0u && rem == 0u) {
+            if (++d->natv_tc_div >= 10u) {
+                d->natv_tc_div = 0u;
+                volatile struct natv_bus *nb = slate_natv_bus();
+                if (nb && nb->card.seq != 0u && nb->card.src_id == NATV_SRC_SLATE) {
+                    slate_publish_natv_card(d);
+                }
+            }
+        }
         return (armed != 0u || rem > 0u) ? 1u : 0u;
     }
 
@@ -1472,6 +1684,9 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
         __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
         if (rem == 1u) {
             hw_set_cp_widget_hidden(d, 0u); /* Clap complete -> restore Sony CP exposure bar! */
+            if (d->natv_card_open != 0u) {
+                slate_publish_natv_card(d);
+            }
         }
     }
     if (painted) d->card_renders++;

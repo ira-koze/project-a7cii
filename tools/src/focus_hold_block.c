@@ -85,6 +85,7 @@ struct fh_label_slot {
 
 #include "focus_hold_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define UX_SRC_FOCUS_HOLD   36u
 #define FH_TOAST_STD_MS     1500u
@@ -173,6 +174,13 @@ struct fh_data {
     u32 snap_ipc_steps;      /* total bounded PID 0x4020/0x40DD motor steps */
     u32 snap_last_target_mm; /* last physical snap target (mm) */
     fh_snap_ctrl_t snap_ctrl;
+    u32 snap_lv_settle;      /* consecutive LiveView ticks after exiting Sony Menu */
+    u32 snap_saw_non_lv;     /* 1 = Snap requested while Menu/non-LV was open */
+    u32 last_dist_raw;       /* raw APPFW_FOCUS_DIST_OFF value for forensics */
+    u32 natv_pill_sig;       /* cached NATV pill signature to avoid 20 Hz bus churn */
+    u32 natv_card_hidden;    /* 1 once user dismisses Snap strip with MENU (pill stays live) */
+    u32 natv_last_seq;       /* last NATV action_seq consumed from menu_icons_ux */
+    u32 natv_card_sig;       /* cached NATV bottom strip signature to avoid 20 Hz bus churn */
     u64 rec[FH_NLABELS * 2u];
 };
 _Static_assert(sizeof(struct fh_data) <= 4096u, "fh_data fits in 4096 B page");
@@ -245,8 +253,64 @@ static int camera_runtime_ready(void) {
     return 1;
 }
 
+static inline natv_u64 fh_appfw_base(void) {
+    return (natv_u64)H.base;
+}
+
 static void fh_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(H.base, UX_SRC_FOCUS_HOLD, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
+}
+
+static int fh_is_liveview_sid(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (FH_LCD_SID_MASK | FH_EVF_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u) ? 1 : 0;
+}
+
+static int fh_is_shooting_or_mag_screen(u32 sid) {
+    if (sid < 32u) {
+        return (((1u << sid) & (FH_LCD_SID_MASK | FH_EVF_SID_MASK | FH_MAG_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    return (sid == 225u || sid == 226u || sid == 0x343u) ? 1 : 0;
+}
+
+/* Lock-free ScreenManager z-order reader matching appFw 0x1e4bd4c / focus_rack_block.c */
+static u32 fh_resolve_scrmgr_top_sid(const volatile u64 *view9,
+                                     const volatile u64 *ctrl3,
+                                     const volatile u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4b7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        u32 s2 = sid3[2];
+        return (s2 < 0x4b7u && !fh_is_liveview_sid(s2)) ? s2 : 0x4b7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        u32 s1 = sid3[1];
+        return (s1 < 0x4b7u && !fh_is_liveview_sid(s1)) ? s1 : 0x31au;
+    }
+    if (view9[2] != 0ULL || view9[1] != 0ULL) {
+        u32 s0 = sid3[0];
+        return (s0 < 0x4b7u && !fh_is_liveview_sid(s0)) ? s0 : 0x2e1u;
+    }
+    if (ctrl3[0] != 0ULL) {
+        return sid3[0];
+    }
+    return 0x4b7u;
+}
+
+static int hw_is_liveview_active(void) {
+    if (H.base < 0x10000ULL) return 0;
+    if (!prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR_GET, 8u) ||
+        !prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0;
+    u32 sid = fh_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
+    return fh_is_shooting_or_mag_screen(sid);
 }
 
 static int parse_hex(const char **pp, u64 *out) {
@@ -409,7 +473,9 @@ static int hw_read_sample(fh_sample_t *s) {
         s->focus_mode = *(const volatile u32 *)(H.base + APPFW_FOCUS_MODE_OFF);
     }
     if (prologue_ok(H.base, APPFW_GETTER_FOCUS_DIST, G_FOCUS_DIST, 5u)) {
-        s->dist_mm = *(const volatile u32 *)(H.base + APPFW_FOCUS_DIST_OFF);
+        u32 raw_dist = *(const volatile u32 *)(H.base + APPFW_FOCUS_DIST_OFF);
+        d->last_dist_raw = raw_dist;
+        s->dist_mm = fh_sanitize_dist_mm(raw_dist);
     }
     if (prologue_ok(H.base, APPFW_GETTER_FOCUS_HOLD, G_FOCUS_HOLD, 5u)) {
         s->hw_fh_state = (*(const volatile u32 *)(H.base + APPFW_FOCUS_HOLD_OFF) != 0u) ? 1u : 0u;
@@ -671,6 +737,7 @@ extern int  fh_host_snap_set_focus_mode(u32 fmode);
 extern int  fh_host_snap_mf_step(i32 dir, u32 step);
 extern int  fh_host_snap_cetus_micro_or_stop(u32 is_stop, i32 dir);
 extern void fh_host_snap_read_optics(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc);
+extern int  fh_host_is_liveview(void);
 
 static void sleep_ms(u32 ms) { fh_host_sleep_ms(ms); }
 static int  hw_read_sample(fh_sample_t *s) { fh_host_read_sample(s); return 1; }
@@ -684,9 +751,168 @@ static void fh_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(0ULL, UX_SRC_FOCUS_HOLD, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     fh_host_emit_toast(msg, prio, accent, dur_ms);
 }
+static inline natv_u64 fh_appfw_base(void) { return 0ULL; }
+static int  hw_is_liveview_active(void) { return fh_host_is_liveview(); }
 static int  spawn_fh_worker(void) { return fh_host_spawn_worker(); }
 static u32  label_make(void) { return fh_host_label_make(); }
 #endif
+
+static void fh_snap_restore_if_saved(volatile struct fh_data *d);
+
+static void fh_clear_natv_pill(volatile struct fh_data *d) {
+    if (d) {
+        d->natv_pill_sig = 0u;
+        d->natv_card_sig = 0u;
+    }
+    volatile struct natv_bus *bus = natv_discover_bus(fh_appfw_base());
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_FOCUS_HOLD);
+    (void)natv_clear_card(bus, NATV_SRC_FOCUS_HOLD);
+}
+
+static void fh_sync_natv_pill(volatile struct fh_data *d) {
+    if (!d) return;
+    u32 shut    = __atomic_load_n(&d->shutdown,    __ATOMIC_ACQUIRE);
+    u32 mode    = __atomic_load_n(&d->mode,        __ATOMIC_ACQUIRE);
+    u32 latch   = __atomic_load_n(&d->latch,       __ATOMIC_ACQUIRE);
+    u32 snap    = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
+    u32 holding = d->st.holding ? 1u : 0u;
+    u32 sstat   = d->snap_ctrl.status;
+    u32 sabort  = d->snap_ctrl.abort_reason;
+    u32 seeking = (sstat == FH_SNAP_ST_SEEKING) ? 1u : 0u;
+    u32 sig = 0u;
+    if (shut == 0u && (mode != FH_ROW_OFF || latch != 0u || snap != FH_SNAP_OFF)) {
+        sig = 0x80000000u | ((mode & 0xFu) << 16u) | ((latch ? 1u : 0u) << 12u) |
+              ((snap & 0xFu) << 8u) | ((holding & 1u) << 4u) | (seeking & 1u);
+    }
+
+    u32 want_card = (shut == 0u && d->natv_card_hidden == 0u &&
+                     (snap != FH_SNAP_OFF || latch != 0u)) ? 1u : 0u;
+    u32 cur_dm = (d->last_dist_mm == FH_SNAP_DIST_INF_MM) ? 0x3FFu : ((d->last_dist_mm + 50u) / 100u);
+    if (cur_dm > 0x3FFu) cur_dm = 0x3FFu;
+    u32 tgt_mm = d->snap_last_target_mm;
+    if (tgt_mm == 0u && snap >= FH_SNAP_1_5M && snap <= FH_SNAP_5_0M) {
+        tgt_mm = fh_snap_preset_target_mm(snap, 28u, 80u, 0u);
+    }
+    u32 tgt_dm = (tgt_mm + 50u) / 100u;
+    if (tgt_dm > 0x3FFu) tgt_dm = 0x3FFu;
+    u32 csig = 0u;
+    if (want_card) {
+        csig = 0x40000000u | ((snap & 0x7u) << 25u) | ((latch ? 1u : 0u) << 24u) |
+               ((sstat & 0x3u) << 22u) | ((sabort & 0x3u) << 20u) |
+               ((cur_dm & 0x3FFu) << 10u) | (tgt_dm & 0x3FFu);
+    }
+
+    if (sig == d->natv_pill_sig && csig == d->natv_card_sig) return;
+    volatile struct natv_bus *bus = natv_discover_bus(fh_appfw_base());
+    if (!bus) return;
+
+    if (sig == 0u) {
+        (void)natv_clear_pill(bus, NATV_SRC_FOCUS_HOLD);
+        (void)natv_clear_card(bus, NATV_SRC_FOCUS_HOLD);
+        d->natv_pill_sig = 0u;
+        d->natv_card_sig = 0u;
+        return;
+    }
+
+    if (sig != d->natv_pill_sig) {
+        char ptxt[NATV_PILL_TEXT_CAP];
+        u32 acc = NATV_ACCENT_TEAL;
+        if (fh_fmt_pill(ptxt, (u32)sizeof(ptxt), mode, latch, snap, holding, seeking, &acc)) {
+            if (natv_publish_pill(bus, NATV_SRC_FOCUS_HOLD, acc, NATV_PF_SHOW_REC, 0u, 0u, ptxt) != 0u) {
+                d->natv_pill_sig = sig;
+            }
+        }
+    }
+
+    if (csig != d->natv_card_sig) {
+        if (csig == 0u) {
+            (void)natv_clear_card(bus, NATV_SRC_FOCUS_HOLD);
+            d->natv_card_sig = 0u;
+        } else {
+            struct natv_card card;
+            natv_zero_card(&card);
+            u32 c_acc = NATV_ACCENT_CYAN;
+            u32 c_cur = 2u;
+            fh_fmt_snap_strip(card.title, NATV_TITLE_CAP,
+                              card.line1, NATV_LINE_CAP,
+                              card.hints, NATV_HINTS_CAP,
+                              snap, latch, sstat, sabort,
+                              d->last_dist_mm, tgt_mm,
+                              &c_acc, &c_cur);
+            card.src_id   = NATV_SRC_FOCUS_HOLD;
+            card.kind     = NATV_KIND_STRIP_BOTTOM;
+            card.accent   = c_acc;
+            card.flags    = NATV_F_CAPTURE_LR | NATV_F_CAPTURE_CENTER |
+                            NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC;
+            card.prog_cur = c_cur;
+            card.prog_max = 5u;
+            if (natv_publish_card(bus, &card) != 0u) {
+                d->natv_card_sig = csig;
+            }
+        }
+    }
+}
+
+/* Poll interactive [L/R] / [CTR] / [MENU] keys routed by menu_icons_ux to our Snap Focus bottom strip! */
+static void fh_poll_natv_strip_keys(volatile struct fh_data *d, u32 shut) {
+    if (!d || shut != 0u) return;
+    u32 snap  = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
+    u32 latch = __atomic_load_n(&d->latch,       __ATOMIC_ACQUIRE);
+    if (snap == FH_SNAP_OFF && latch == 0u) return;
+
+    volatile struct natv_bus *bus = natv_discover_bus(fh_appfw_base());
+    if (!bus) return;
+    u32 lseq = d->natv_last_seq;
+    u32 key  = natv_poll_action(bus, NATV_SRC_FOCUS_HOLD, &lseq);
+    d->natv_last_seq = lseq;
+    if (key == NATV_KEY_NONE) return;
+
+    if (key == NATV_KEY_MENU) {
+        d->natv_card_hidden = 1u;
+        d->natv_card_sig    = 0u;
+        (void)natv_clear_card(bus, NATV_SRC_FOCUS_HOLD);
+        return;
+    }
+
+    if (key == NATV_KEY_LEFT || key == NATV_KEY_RIGHT) {
+        u32 next_snap = FH_SNAP_OFF, next_latch = 0u;
+        fh_snap_step_slot(snap, latch, (key == NATV_KEY_RIGHT) ? 1 : -1, &next_snap, &next_latch);
+        __atomic_store_n(&d->latch,       next_latch, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->snap_preset, next_snap,  __ATOMIC_RELEASE);
+        d->natv_card_hidden = 0u;
+        if (next_latch != 0u) {
+            fh_snap_restore_if_saved(d);
+            d->snap_last_target_mm = 0u;
+            fh_emit_toast("AF-LOCK LATCHED Â· [L/R] SNAP", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
+        } else {
+            u32 fmm = 0u, apsc = 0u;
+            u16 fno = 0u;
+            hw_snap_read_optics(&fmm, &fno, &apsc);
+            d->snap_last_target_mm = fh_snap_preset_target_mm(next_snap, fmm, fno, apsc);
+            __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            fh_emit_toast(fh_snap_preset_toast(next_snap), UX_PRIO_ACTION,
+                          (next_snap == FH_SNAP_HYP) ? UX_ACCENT_TEAL : UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        }
+        return;
+    }
+
+    if (key == NATV_KEY_CENTER) {
+        if (latch != 0u) {
+            /* Center from AF-Lock snaps straight to classic 2.5m */
+            __atomic_store_n(&d->latch,       0u,           __ATOMIC_RELEASE);
+            __atomic_store_n(&d->snap_preset, FH_SNAP_2_5M, __ATOMIC_RELEASE);
+            d->snap_last_target_mm = 2500u;
+            __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            fh_emit_toast(fh_snap_preset_toast(FH_SNAP_2_5M), UX_PRIO_ACTION, UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        } else {
+            /* Re-fire active Snap preset right now */
+            __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            fh_emit_toast(fh_snap_preset_toast(snap), UX_PRIO_ACTION,
+                          (snap == FH_SNAP_HYP) ? UX_ACCENT_TEAL : UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        }
+    }
+}
 
 static void fh_snap_restore_if_saved(volatile struct fh_data *d) {
     if (d->snap_ctrl.status == FH_SNAP_ST_SEEKING) {
@@ -728,6 +954,28 @@ static void fh_snap_service_tick(volatile struct fh_data *d, u32 shut, const fh_
     }
     d->snap_prev_lens_fh = lens_fh_now;
 
+    /* Defer focus-motor IPC while Sony Menu is open! Sony ignores PID 0x4023/0x4020 in Menu. */
+    if (!hw_is_liveview_active()) {
+        d->snap_lv_settle  = 0u;
+        d->snap_saw_non_lv = 1u;
+        if (d->snap_ctrl.status == FH_SNAP_ST_SEEKING) {
+            (void)hw_snap_cetus_micro_or_stop(1u, 0);
+            d->snap_ctrl.status = FH_SNAP_ST_IDLE;
+            /* Re-arm request so Snap fires automatically once user exits Menu! */
+            if (d->snap_done_seq == __atomic_load_n(&d->snap_req_seq, __ATOMIC_ACQUIRE)) {
+                __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            }
+        }
+        return;
+    }
+    if (d->snap_saw_non_lv != 0u) {
+        if (d->snap_lv_settle < FH_SNAP_LV_SETTLE_TICKS) {
+            d->snap_lv_settle++;
+            return;
+        }
+        d->snap_saw_non_lv = 0u;
+    }
+
     u32 rseq = __atomic_load_n(&d->snap_req_seq, __ATOMIC_ACQUIRE);
     if (rseq != d->snap_done_seq) {
         /* Switch volatile focus mode to MF=6 once (saving original mode for clean restore, 0 NVRAM!) */
@@ -756,6 +1004,11 @@ static void fh_snap_service_tick(volatile struct fh_data *d, u32 shut, const fh_
 
     if (d->snap_ctrl.status != FH_SNAP_ST_SEEKING) return;
 
+    /* Retry volatile MF=6 switch if camera still reports AF mode while seeking */
+    if (sample->focus_mode != 6u) {
+        (void)hw_snap_set_focus_mode(6u);
+    }
+
     fh_snap_ctrl_t sc;
     {
         const volatile u8 *sp = (const volatile u8 *)&d->snap_ctrl;
@@ -774,20 +1027,28 @@ static void fh_snap_service_tick(volatile struct fh_data *d, u32 shut, const fh_
         (void)hw_snap_cetus_micro_or_stop(1u, 0);
     }
 
+    {
+        const u8 *sp = (const u8 *)&sc;
+        volatile u8 *dp = (volatile u8 *)&d->snap_ctrl;
+        for (u32 i = 0u; i < (u32)sizeof(sc); i++) dp[i] = sp[i];
+    }
+
     if (st == FH_SNAP_ST_LOCKED) {
         d->snap_snaps_ok++;
     } else if (st == FH_SNAP_ST_ABORT) {
         d->snap_aborts++;
         if (sc.abort_reason == FH_SNAP_ERR_RING_TOUCH) {
             fh_emit_toast("SNAP FOCUS \xC2\xB7 MANUAL OVERRIDE", UX_PRIO_INFO, UX_ACCENT_SLATE, FH_TOAST_HOLD_MS);
-        } else if (sc.abort_reason == FH_SNAP_ERR_NO_LENS || sc.abort_reason == FH_SNAP_ERR_UNENCODED) {
-            fh_emit_toast("SNAP FOCUS \xC2\xB7 NO ENCODED LENS", UX_PRIO_WARN, UX_ACCENT_WARN, FH_TOAST_HOLD_MS);
+        } else {
+            /* Restore original AF mode cleanly so user is never stranded in MF on abort! */
+            fh_snap_restore_if_saved(d);
+            if (sc.abort_reason == FH_SNAP_ERR_NO_LENS || sc.abort_reason == FH_SNAP_ERR_UNENCODED) {
+                __atomic_store_n(&d->snap_preset, FH_SNAP_OFF, __ATOMIC_RELEASE);
+                fh_emit_toast("SNAP FOCUS \xC2\xB7 NO ENCODED LENS", UX_PRIO_WARN, UX_ACCENT_WARN, FH_TOAST_HOLD_MS);
+            } else if (sc.abort_reason == FH_SNAP_ERR_STALL || sc.abort_reason == FH_SNAP_ERR_TIMEOUT) {
+                fh_emit_toast("SNAP FOCUS \xC2\xB7 MOTOR LIMIT", UX_PRIO_WARN, UX_ACCENT_WARN, FH_TOAST_HOLD_MS);
+            }
         }
-    }
-    {
-        const u8 *sp = (const u8 *)&sc;
-        volatile u8 *dp = (volatile u8 *)&d->snap_ctrl;
-        for (u32 i = 0u; i < (u32)sizeof(sc); i++) dp[i] = sp[i];
     }
 }
 
@@ -802,10 +1063,18 @@ static int fh_worker_tick(volatile struct fh_data *d) {
     if (!got_sample && shut == 0u && want != FH_ROW_OFF && latch == 0u && snap == FH_SNAP_OFF) {
         return 1; /* trylock busy: skip one 50ms tick cleanly */
     }
-    d->last_dist_mm = sample.dist_mm;
 #ifdef HOST_TEST
-    d->last_s1_afon = (sample.s1_held ? 1u : 0u) | (sample.af_on_held ? 2u : 0u) | (d->last_s1_afon & 4u);
+    d->last_dist_raw = sample.dist_mm;
+    sample.dist_mm   = fh_sanitize_dist_mm(sample.dist_mm);
+    d->last_s1_afon  = (sample.s1_held ? 1u : 0u) | (sample.af_on_held ? 2u : 0u) | (d->last_s1_afon & 4u);
 #endif
+    d->last_dist_mm = sample.dist_mm;
+
+    /* Poll interactive [L/R]/[CTR]/[MENU] NATV bottom strip before Snap servo tick! */
+    fh_poll_natv_strip_keys(d, shut);
+    want  = __atomic_load_n(&d->mode,        __ATOMIC_ACQUIRE);
+    latch = __atomic_load_n(&d->latch,       __ATOMIC_ACQUIRE);
+    snap  = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
 
     /* Wave 39: Service Ricoh GR Instant Snap Focus closed-loop servo (when armed) */
     fh_snap_service_tick(d, shut, &sample);
@@ -840,8 +1109,10 @@ static int fh_worker_tick(volatile struct fh_data *d) {
         for (u32 i = 0u; i < (u32)sizeof(local_st); i++) dp[i] = sp[i];
     }
 
+    fh_sync_natv_pill(d);
     d->ticks++;
     if (shut != 0u) {
+        fh_clear_natv_pill(d);
         __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
         return 0;
     }
@@ -872,6 +1143,7 @@ void fh_teardown_sync(void) {
         (void)hw_set_focus_hold(0u);
         d->st.pid_hold_asserted = 0u;
     }
+    fh_clear_natv_pill(d);
     __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
 }
 
@@ -1006,6 +1278,7 @@ u32 fh_commit(u32 alias) {
         fh_emit_toast("FOCUS HOLD PRO \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, FH_TOAST_STD_MS);
     } else if (idx == FH_ROW_AFLOCK_TOGGLE) {
         __atomic_store_n(&d->mode, FH_ROW_OFF, __ATOMIC_RELEASE);
+        d->natv_card_hidden = 0u;
         /* Wave 40 Row 5 ("Snap Focus / Lock"): 1st commit IMMEDIATELY executes classic Ricoh GR 2.5m Snap Focus!
          * Subsequent commits cycle 2.5m -> 5.0m -> Hyperfocal -> 1.5m -> AF-Lock Latch -> 2.5m cleanly with
          * crystal-clear UXMB toasts so any lens (even without Custom Key mapped to Focus Hold!) works instantly! */
@@ -1046,6 +1319,7 @@ u32 fh_commit(u32 alias) {
         need_worker = 1u;
     }
 
+    fh_sync_natv_pill(d);
     if (need_worker) {
         if (!ensure_worker_started(d)) {
             (void)fh_worker_tick(d);

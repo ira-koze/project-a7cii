@@ -22,6 +22,7 @@
  *                  clean worker/socket/mmap teardown on Off & L38 Put-Back (H+0x34)!
  */
 #include "srt_stream_core.h"
+#include "natv_card_bus.h"
 
 typedef sr_u8  u8;
 typedef sr_u16 u16;
@@ -219,6 +220,13 @@ struct srtm_data {
     /* +0x0240+: label backing records & volatile auth state */
     u64 rec_labels[2u * SRTM_NLABELS];
     struct srtm_auth_state auth;
+
+    /* Wave 41 NATV interactive card/pill state (strictly appended after hud/auth!) */
+    u32 natv_action_seq;
+    u32 natv_minimized;
+    u32 natv_last_clients;
+    u32 natv_publishes;
+    u32 natv_test_state; /* 0=none, 1=OK, 2=FAIL */
 };
 _Static_assert(__builtin_offsetof(struct srtm_data, hud) == SRTM_HUD_DATA_OFF, "hud @ +0x0200");
 _Static_assert(sizeof(struct srtm_data) <= 4096u, "srtm_data must fit in 4 KB page");
@@ -339,6 +347,10 @@ static int sr_get_entropy(u8 out[40]) {
 static void sr_post_toast(volatile struct srtm_data *d, u32 prio, u32 accent, const char *msg) {
     if (d) d->toasts_posted++;
     (void)ux_post_toast(H.base, UX_SRC_SRTMON, prio, accent, 2400u, UX_TF_REPLACE_SRC, msg);
+}
+
+static inline volatile struct natv_bus *sr_natv_bus(void) {
+    return natv_discover_bus((natv_u64)H.base);
 }
 
 static int sr_check_words(u64 addr, const u32 *exp, u32 n) {
@@ -783,6 +795,9 @@ static int  sr_tcp_accept_nb(int lfd);
 static int  sr_tcp_send_all(int fd, const void *buf, u32 len);
 static int  sr_tcp_recv_req(int fd, char *buf, u32 cap);
 static int  sr_spawn_worker(volatile struct srtm_data *d);
+static inline volatile struct natv_bus *sr_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
 #endif
 
 /* =========================================================================
@@ -804,6 +819,120 @@ static void sr_sync_hud(volatile struct srtm_data *d) {
     for (u32 i = 0u; i < 8u; i++)  h->pin[i]  = d->auth.pin[i];
     for (u32 i = 0u; i < 16u; i++) h->pass[i] = d->auth.passphrase[i];
     __atomic_store_n(&h->magic, SRTM_MAGIC, __ATOMIC_RELEASE);
+}
+
+/* =========================================================================
+ * Wave 41 NATV Interactive Director's Monitor Card & Corner Pill Helpers
+ * ========================================================================= */
+static void sr_fmt_ipv4(u32 ip_be32, char out[16]) {
+    u32 p = 0u;
+    if (ip_be32 == 0u) {
+        (void)srtm_append_cstr(out, 16u, 0u, "192.168.122.1");
+        return;
+    }
+    for (u32 b = 0u; b < 4u; b++) {
+        if (b > 0u && p + 1u < 16u) out[p++] = '.';
+        p += srtm_fmt_u32_dec(out + p, (p < 16u) ? (16u - p) : 0u, (ip_be32 >> (b * 8u)) & 0xFFu);
+    }
+    if (p < 16u) out[p] = '\0';
+}
+
+__attribute__((noinline))
+static void sr_natv_clear_all(volatile struct srtm_data *d) {
+    volatile struct natv_bus *bus = sr_natv_bus();
+    if (bus) {
+        (void)natv_clear_card(bus, NATV_SRC_SRT_STREAM);
+        (void)natv_clear_pill(bus, NATV_SRC_SRT_STREAM);
+    }
+    if (d) d->natv_minimized = 0u;
+}
+
+__attribute__((noinline))
+static void sr_natv_publish_bg_pill(volatile struct srtm_data *d) {
+    volatile struct natv_bus *bus = sr_natv_bus();
+    if (!bus || !d) return;
+    u32 clients = d->srt_clients + d->http_clients;
+    const char *txt = (d->srt_listening || d->active_mode != SRTM_MODE_WEB_ONLY)
+                          ? "SRT LIVE :9000"
+                          : "SRT WEB :8089";
+    (void)natv_publish_pill(bus, NATV_SRC_SRT_STREAM, NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, clients, 0u, txt);
+}
+
+__attribute__((noinline))
+static void sr_natv_publish_qr_card(volatile struct srtm_data *d) {
+    volatile struct natv_bus *bus = sr_natv_bus();
+    if (!bus || !d) return;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+
+    char ip[16], pin[8];
+    sr_fmt_ipv4(d->ip_be32, ip);
+    for (u32 i = 0u; i < 6u; i++) pin[i] = d->auth.active ? d->auth.pin[i] : '-';
+    pin[6] = '\0';
+
+    u32 clients = d->srt_clients + d->http_clients;
+    c.src_id   = NATV_SRC_SRT_STREAM;
+    c.kind     = NATV_KIND_CARD_QR;
+    c.accent   = NATV_ACCENT_CYAN;
+    c.flags    = NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER |
+                 NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
+    c.ttl_ms   = 0u;
+    c.prog_cur = clients;
+    c.prog_max = d->srt_listening + d->http_listening;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, "SRT DIRECTOR MONITOR");
+
+    /* line1: SRT URI srt://<ip>:9000 */
+    u32 p1 = 0u;
+    p1 = srtm_append_cstr(c.line1, NATV_LINE_CAP, p1, "srt://");
+    p1 = srtm_append_cstr(c.line1, NATV_LINE_CAP, p1, ip);
+    p1 = srtm_append_cstr(c.line1, NATV_LINE_CAP, p1, ":9000");
+
+    /* line2: HTTP preview URL + 6-digit PIN */
+    u32 p2 = 0u;
+    p2 = srtm_append_cstr(c.line2, NATV_LINE_CAP, p2, "http://");
+    p2 = srtm_append_cstr(c.line2, NATV_LINE_CAP, p2, ip);
+    p2 = srtm_append_cstr(c.line2, NATV_LINE_CAP, p2, ":8089 * PIN ");
+    (void)srtm_append_cstr(c.line2, NATV_LINE_CAP, p2, pin);
+
+    /* line3: bitrate/latency/test status + connected clients */
+    u32 p3 = 0u;
+    u32 kbps = (d->last_jpeg_len > 0u) ? ((d->last_jpeg_len * 30u * 8u) / 1000u) : 0u;
+    if (d->natv_test_state == 1u) {
+        p3 = srtm_append_cstr(c.line3, NATV_LINE_CAP, p3, "TEST OK * 120MS * ");
+    } else if (d->natv_test_state == 2u) {
+        p3 = srtm_append_cstr(c.line3, NATV_LINE_CAP, p3, "TEST FAIL * 120MS * ");
+    } else if (kbps > 0u) {
+        p3 += srtm_fmt_u32_dec(c.line3 + p3, NATV_LINE_CAP - p3, kbps);
+        p3 = srtm_append_cstr(c.line3, NATV_LINE_CAP, p3, "KBPS * 120MS * ");
+    } else {
+        p3 = srtm_append_cstr(c.line3, NATV_LINE_CAP, p3, "120MS * AES128 * ");
+    }
+    p3 += srtm_fmt_u32_dec(c.line3 + p3, (p3 < NATV_LINE_CAP) ? (NATV_LINE_CAP - p3) : 0u, clients);
+    (void)srtm_append_cstr(c.line3, NATV_LINE_CAP, p3, " CLI");
+
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[CTR] TEST  [MENU] BG");
+
+    /* Encode scannable V2 QR URI: srt://<ip>:9000 (or http://<ip>:8089/ in Web-only mode) */
+    char qr_uri[44];
+    u32 qp = 0u;
+    if (d->active_mode == SRTM_MODE_WEB_ONLY) {
+        qp = srtm_append_cstr(qr_uri, (u32)sizeof(qr_uri), qp, "http://");
+        qp = srtm_append_cstr(qr_uri, (u32)sizeof(qr_uri), qp, ip);
+        qp = srtm_append_cstr(qr_uri, (u32)sizeof(qr_uri), qp, ":8089/");
+    } else {
+        qp = srtm_append_cstr(qr_uri, (u32)sizeof(qr_uri), qp, c.line1);
+    }
+    c.qr_dim = srtm_encode_natv_qr(qr_uri, qp, c.qr_bits);
+
+    (void)natv_clear_pill(bus, NATV_SRC_SRT_STREAM);
+    if (natv_publish_card(bus, &c) != 0u) {
+        d->natv_minimized    = 0u;
+        d->natv_last_clients = clients;
+        d->natv_publishes++;
+    }
 }
 
 static int sr_ensure_auth(volatile struct srtm_data *d) {
@@ -1059,7 +1188,7 @@ static void sr_send_jpeg_to_http(volatile struct srtm_data *d, int *io_stream_fd
 
 /* Row 5: End-to-End Self-Test Loopback (pure-integer JPEG encode + MPEG-TS + HTTP/SRT loopback) */
 static int sr_run_self_test_loopback(volatile struct srtm_data *d, struct srtm_scratch *sc,
-                                     const struct srtm_srt_api *api, int has_srt) {
+                                     const struct srtm_srt_api *api, int has_srt, int skip_srt_lifecycle) {
     srtm_gen_test_bars_uyvy(sc->uyvy, 1u);
     u32 jlen = srtm_encode_uyvy_jpeg(sc->uyvy, SRTM_FRAME_W, SRTM_FRAME_H, sc->jpeg, SRTM_JPEG_CAP);
     if (jlen < 512u || sc->jpeg[0] != 0xFFu || sc->jpeg[1] != 0xD8u ||
@@ -1083,8 +1212,9 @@ static int sr_run_self_test_loopback(volatile struct srtm_data *d, struct srtm_s
     u32 pl = srtm_http_build_frame_part_hdr(part, (u32)sizeof(part), jlen);
     if (pl == 0u) { d->err = SRTM_ERR_LOOPBACK; return 0; }
 
-    /* If libsrt resolved, verify socket create + SRTO_PASSPHRASE + close cleanly */
-    if (has_srt && api->startup && api->create_socket && api->setsockflag && api->close_fn && api->cleanup) {
+    /* If libsrt resolved & no live listener holds startup/cleanup, verify SRTO_PASSPHRASE cleanly */
+    if (!skip_srt_lifecycle && has_srt && api->startup && api->create_socket &&
+        api->setsockflag && api->close_fn && api->cleanup) {
         if (api->startup() >= 0) {
             int s = api->create_socket();
             if (s != SRTM_SRT_INVALID_SOCK) {
@@ -1183,6 +1313,7 @@ u32 srtm_commit(u32 alias) {
     __atomic_add_fetch(&d->req_seq, 1u, __ATOMIC_RELEASE);
 
     if (idx == SRTM_MODE_OFF) {
+        sr_natv_clear_all(d);
         sr_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, "SRT STREAM: OFF");
         return 1u;
     }
@@ -1302,7 +1433,7 @@ void *srtm_worker_main(void *arg) {
 
             if (want == SRTM_MODE_LOOPBACK) {
                 if (!has_srt) has_srt = sr_resolve_libsrt(&srt_api, d);
-                int ok = sr_run_self_test_loopback(d, sc, &srt_api, has_srt);
+                int ok = sr_run_self_test_loopback(d, sc, &srt_api, has_srt, 0);
                 sr_post_toast(d, ok ? UX_PRIO_ACTION : UX_PRIO_WARN,
                               ok ? UX_ACCENT_TEAL : UX_ACCENT_WARN,
                               ok ? "SRT MONITOR \xc2\xb7 LOOPBACK OK" : "SRT MONITOR \xc2\xb7 LOOPBACK FAIL");
@@ -1352,9 +1483,38 @@ void *srtm_worker_main(void *arg) {
             }
             sr_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, msg);
             sr_sync_hud(d);
+
+            volatile struct natv_bus *nb = sr_natv_bus();
+            d->natv_action_seq   = nb ? __atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE) : 0u;
+            d->natv_test_state   = 0u;
+            d->natv_last_clients = 0u;
+            sr_natv_publish_qr_card(d);
         }
 
         if (cur_mode == SRTM_MODE_OFF) break;
+
+        /* Poll NATV hardware key mailbox: [CENTER] loopback test/refresh, [MENU] minimize to pill */
+        {
+            volatile struct natv_bus *nb = sr_natv_bus();
+            if (nb) {
+                natv_u32 aseq = d->natv_action_seq;
+                natv_u32 akey = natv_poll_action(nb, NATV_SRC_SRT_STREAM, &aseq);
+                d->natv_action_seq = aseq;
+                if (akey == NATV_KEY_CENTER && sc) {
+                    d->ip_be32 = sr_query_wifi_ip();
+                    int ok = sr_run_self_test_loopback(d, sc, &srt_api, has_srt, srt_started);
+                    d->natv_test_state = ok ? 1u : 2u;
+                    sr_post_toast(d, ok ? UX_PRIO_ACTION : UX_PRIO_WARN,
+                                  ok ? UX_ACCENT_TEAL : UX_ACCENT_WARN,
+                                  ok ? "SRT MONITOR * TEST OK" : "SRT MONITOR * TEST FAIL");
+                    sr_natv_publish_qr_card(d);
+                } else if (akey == NATV_KEY_MENU) {
+                    d->natv_minimized = 1u;
+                    (void)natv_clear_card(nb, NATV_SRC_SRT_STREAM);
+                    sr_natv_publish_bg_pill(d);
+                }
+            }
+        }
 
         /* Poll incoming SRT & HTTP connections (non-blocking) */
         if (srt_lfd != SRTM_SRT_INVALID_SOCK && srt_cfd == SRTM_SRT_INVALID_SOCK && has_srt) {
@@ -1398,9 +1558,19 @@ void *srtm_worker_main(void *arg) {
                 }
             }
             frame_idx++;
+            if ((d->srt_clients + d->http_clients) != d->natv_last_clients) {
+                d->natv_last_clients = d->srt_clients + d->http_clients;
+                if (!d->natv_minimized) sr_natv_publish_qr_card(d);
+                else sr_natv_publish_bg_pill(d);
+            }
             sr_sync_hud(d);
             sr_sleep_ms(33u); /* ~30 fps director's feed */
         } else {
+            if ((d->srt_clients + d->http_clients) != d->natv_last_clients) {
+                d->natv_last_clients = d->srt_clients + d->http_clients;
+                if (!d->natv_minimized) sr_natv_publish_qr_card(d);
+                else sr_natv_publish_bg_pill(d);
+            }
             sr_sync_hud(d);
             sr_sleep_ms(25u);
         }
@@ -1427,7 +1597,8 @@ void *srtm_worker_main(void *arg) {
     d->srt_clients    = 0u;
     d->http_clients   = 0u;
     d->active_mode    = SRTM_MODE_OFF;
-    /* Wipe volatile auth secrets on full teardown */
+    /* Wipe volatile auth secrets & clear NATV card/pill on full teardown */
+    sr_natv_clear_all(d);
     sr_zero((void *)&d->auth, (u32)sizeof(d->auth));
     sr_sync_hud(d);
     d->worker_exits++;
@@ -1452,6 +1623,7 @@ void srtm_putback(void) {
         if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == SRTM_WORKER_STOPPED) break;
         sr_sleep_ms(10u);
     }
+    sr_natv_clear_all(d);
     sr_zero((void *)&d->auth, (u32)sizeof(d->auth));
     sr_sync_hud(d);
 }

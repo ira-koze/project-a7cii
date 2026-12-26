@@ -4,8 +4,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 40 (v40.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
- * 43 default-ON modular toggles, conflict guards, and exact step ordering for
+ * Wave 43 (v43.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * 45 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
  * Zero proprietary Sony binaries or compiled .so payloads are bundled here;
@@ -29,7 +29,7 @@ enum class SuiteMode(
         aspect = "Live Menu",
         palOnly = false,
         openGate = true,
-        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48°C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), Hardware Cinema Control (G01 #15), Native Vertical Display + NTSC Popup Skip, 2-Group 33-Tool Cinema Lab & Proven 911 ms Wake-Heal.",
+        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48°C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 60-Tool Cinema Lab, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & Proven 911 ms Wake-Heal.",
         playbackNote = "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K.",
     ),
     OG_4K(
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v40.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v43.0 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -143,7 +143,7 @@ enum class ModuleToggle(
     FRAME_GUIDES("frame_guides", "--no-frame-guides", "12 Dual-Aspect Frame Guides + 23 Composition Grids"),
     MLUT_RAM("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Volatile Pool"),
     FOCUS_RACK("focus_rack", "--no-focus-rack", "Focus Rack A<->B + Hyperfocal Lock + AF Limiter A-B"),
-    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (33 Tools)", stepWeight = 2),
+    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 4-Group 'Cinema Lab' Hub (60 Tools)", stepWeight = 2),
     FILM_RECIPES("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes"),
     FILM_ROLLS("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3x Faster 61 KB Bulk)"),
     XPAN("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", stepWeight = 2),
@@ -167,6 +167,7 @@ enum class ModuleToggle(
     SESSION_SNAP("session_snap", "--no-session-snap", "SD-Card Session Snapshot (Quick Save / Restore)"),
     HW_CTRL("hw_ctrl", "--no-hw-ctrl", "Hardware Cinema Control (Tally LED, Hybrid Shutter, 120 Hz EVF)"),
     VERTICAL_NTSC("vertical_ntsc", "--no-vertical-ntsc", "Native Vertical Display (0 NVRAM) & NTSC/PAL Popup Skip"),
+    REC_MAG("rec_mag", "--no-rec-mag", "Live Focus Magnifier During Movie REC (G01 #17)"),
     PLAY2560("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", openGateOnly = true, stepWeight = 3),
     PLAY57PROXY("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", openGateOnly = true, stepWeight = 2),
     PLAY_CINEMA("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", openGateOnly = true, stepWeight = 0),
@@ -212,6 +213,9 @@ data class SuitePlan(
     val qrLabs: Boolean = false,
     val srtMonitor: Boolean = false,
     val anamorphicIbis: Boolean = false,
+    val tcJamsync: Boolean = false,
+    val freedVp: Boolean = false,
+    val midiFiz: Boolean = false,
     val afSpot: Boolean = false,
     val noFf60p: Boolean = false,
     val highfpsScope: Boolean = false,
@@ -367,6 +371,15 @@ data class SuitePlan(
         if (anamorphicIbis && mode == SuiteMode.SHUTTER_ONLY) {
             errors += "--anamorphic-ibis is not valid with Shutter Only mode."
         }
+        if (tcJamsync && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--tc-jamsync is not valid with Shutter Only mode."
+        }
+        if (freedVp && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--freed-vp is not valid with Shutter Only mode."
+        }
+        if (midiFiz && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--midi-fiz is not valid with Shutter Only mode."
+        }
         if (unlockLang && forceEnglish) {
             errors += "Choose either --unlock-lang or --force-english, not both."
         }
@@ -486,7 +499,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v40.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v43.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -540,6 +553,9 @@ data class SuitePlan(
             if (qrLabs) argv += "--qr-labs"
             if (srtMonitor) argv += "--srt-monitor"
             if (anamorphicIbis) argv += "--anamorphic-ibis"
+            if (tcJamsync) argv += "--tc-jamsync"
+            if (freedVp) argv += "--freed-vp"
+            if (midiFiz) argv += "--midi-fiz"
             if (afSpot) argv += "--af-spot"
             if (forceEnglish) argv += "--force-english"
             else if (unlockLang) argv += "--unlock-lang"
@@ -550,7 +566,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v29.0 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v43.0 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -940,6 +956,9 @@ data class SuitePlan(
         if (ModuleToggle.VERTICAL_NTSC !in disabledModules) {
             steps += StepDescriptor(37, "vertical_ntsc_c2_v1", "level3638", "Wave 32 Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup")
         }
+        if (ModuleToggle.REC_MAG !in disabledModules) {
+            steps += StepDescriptor(19, "rec_mag_c2_v1", "level1920", "Wave 43 Live Focus Magnifier During Movie REC (avail_697 cave, G01 #17)")
+        }
         if (forceEnglish) {
             steps += StepDescriptor(37, "lang_force_en_c2_v1", "level3638", "Wave 31 All-34 Language Unlock + Force-English (JP/KR/CN -> EN, RAM only)")
         } else if (unlockLang) {
@@ -950,7 +969,7 @@ data class SuitePlan(
         } else if (tuneGrain) {
             steps += StepDescriptor(19, "imola_tune_grain_c2_v1", "level1920", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6)")
         }
-        if (btMic || btEarbudMic || btA2dp || usbMic) {
+        if (btMic || btEarbudMic || btA2dp || usbMic || tcJamsync) {
             steps += StepDescriptor(19, "avcam_bt_audio_c2_v1", "level1920", "Shared av-cam 48 kHz LPCM BTAB Audio Ring Bridge (0 B cave)")
         }
         if (btMic) {
@@ -995,8 +1014,17 @@ data class SuitePlan(
         if (anamorphicIbis) {
             steps += StepDescriptor(37, "anamorphic_ibis_c2_v1", "level3638", "Opt-In Wave 39 True Anamorphic IBIS Axis Scaling (1.33x-2.0x + Vertiscope)")
         }
+        if (tcJamsync) {
+            steps += StepDescriptor(37, "tc_jamsync_c2_v1", "level3638", "Opt-In Wave 43 Dual-Mode Studio Timecode Jam-Sync (3.5 mm LTC + LAN UDP :9042 + TOD RTC, G04 #15)")
+        }
+        if (freedVp) {
+            steps += StepDescriptor(37, "freed_vp_c2_v1", "level3638", "Opt-In Wave 43 Native FreeD D1 60 Hz Virtual Production + SMPTE RIS camdkit JSON (G04 #16)")
+        }
+        if (midiFiz) {
+            steps += StepDescriptor(37, "midi_fiz_c2_v1", "level3638", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ (G04 #17)")
+        }
         if (ModuleToggle.CINEMA_LAB !in disabledModules) {
-            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 2-Group 'Cinema Lab' Hub Static Tables (33 Tools)")
+            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 4-Group 'Cinema Lab' Hub Static Tables (60 Tools)")
             steps += StepDescriptor(37, "cinema_lab_label_c2_v1", "level3638", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels")
         }
         if (ModuleToggle.FILM_RECIPES !in disabledModules) {
@@ -1007,7 +1035,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "40.0"
+        const val APP_VERSION = "43.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

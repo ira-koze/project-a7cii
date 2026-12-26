@@ -3,16 +3,19 @@
 SPDX-FileCopyrightText: 2026 project-a7cii-pilot-ap contributors
 SPDX-License-Identifier: GPL-3.0-only
 
-run_all_tests.py — Master Offline Verification Suite for project-a7cii-pilot-ap
+run_all_tests.py — Master Offline Aerospace Verification Suite for project-a7cii-pilot-ap
 
-Executes 7 independent verification gates with ZERO USB/camera access:
-  Gate 1: Strict AP-Only & Clean-Room Static Audit (0 CP flash code, 0 proprietary blobs)
-  Gate 2: Offline AP Package Build + Stock/Patched/Rollback SHA-256 Round-Trip + ELF/GLIBC/LSE Audit
-  Gate 3: Pre-dlopen Foreign-Model Rejection Suite (Host + WSL2 QEMU AArch64)
-  Gate 4: Project a7C II Bridge Module SHA-256, Profile, Disable & Live DT_INIT_ARRAY Suite (Host + WSL2 QEMU AArch64)
-  Gate 5: Hardened AP Flasher Power-Loss & WBI2 Rollback Fault-Injection Suite (WSL2 QEMU AArch64)
-  Gate 6: Offline Rollback Backup Verifier (Stock appFw.so + Valid/Cleared/Corrupt WBI2)
-  Gate 7: Offline SD-Card Stager (both `ap-only` and `flagship-ntsc` SHA-256 parity)
+Executes 10 independent verification gates with ZERO USB/camera access:
+  Gate 1 : Strict AP-Only, 0-LICENSE_TYPE & Clean-Room Static Audit
+  Gate 2 : Offline AP Package Build + Stock/Patched/Rollback SHA-256 Round-Trip + ELF/GLIBC/LSE Audit
+  Gate 3 : Pre-dlopen Foreign-Model ELF Rejection Suite (Windows zig cc + WSL2 QEMU AArch64)
+  Gate 4 : Bridge + Triple-Fail-Safe Bootloader Suite (Windows zig cc + Ubuntu WSL gcc -Werror + QEMU AArch64)
+  Gate 5 : Aerospace AP Flasher 27-Test Fault-Injection Suite (Ubuntu WSL gcc -Werror + QEMU AArch64 cortex-a53)
+  Gate 6 : Offline Rollback Backup Verifier (Stock appFw.so + 512 B / 64 KiB Valid/Cleared/Truncated/Corrupt WBI2)
+  Gate 7 : Offline Cinema Lab SD-Card Stagers (`stage_sd_card.py` + `stage_sd_cinemalab.py` + tamper rejection)
+  Gate 8 : `pilot_ap_flasher.py` End-to-End Torture Suite (mock + real-99.96MB `--pilot-cli` stub argv/backup/install/rollback)
+  Gate 9 : macOS Apple Silicon (`aarch64-macos` Mach-O `-DHOST_TEST=1`) Compilation Sweep (`cf fa ed fe`)
+  Gate 10: Zero `.pyc` / Zero stray binary hygiene check across `pilot-ap/`
 """
 from __future__ import annotations
 
@@ -23,7 +26,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -38,9 +40,18 @@ def to_wsl_path(p: Path) -> str:
     return s.replace("\\", "/")
 
 
-def run(cmd: list[str], cwd: Path | None = None, expect_rc: int | None = 0) -> subprocess.CompletedProcess:
+def run(cmd: list[str], cwd: Path | None = None, expect_rc: int | None = 0, input_text: str | None = None) -> subprocess.CompletedProcess:
     print("+", " ".join(str(x) for x in cmd))
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    raw_in = input_text.encode("utf-8") if input_text is not None else None
+    r_bin = subprocess.run(cmd, cwd=cwd, input=raw_in, capture_output=True, env=env)
+    r = subprocess.CompletedProcess(
+        r_bin.args,
+        r_bin.returncode,
+        r_bin.stdout.decode("utf-8", errors="replace"),
+        r_bin.stderr.decode("utf-8", errors="replace"),
+    )
     if expect_rc is not None and r.returncode != expect_rc:
         if r.stdout:
             print("STDOUT:\n" + r.stdout)
@@ -54,18 +65,18 @@ def run(cmd: list[str], cwd: Path | None = None, expect_rc: int | None = 0) -> s
 
 
 def gate1_static_ap_only_and_cleanroom() -> None:
-    print("\n=== GATE 1: Strict AP-Only & Clean-Room Audit ===")
+    print("\n=== GATE 1: Strict AP-Only, 0-LICENSE_TYPE & Clean-Room Audit ===")
     cfg = json.loads((ROOT / "targets" / "a7c2" / "patch.ap-only.json").read_text(encoding="utf-8"))
     assert "cp" not in cfg, "Forbidden 'cp' section in patch.ap-only.json!"
     assert cfg.get("cp_patching_allowed") is False, "cp_patching_allowed must be false!"
     assert len(cfg["target"]["accepted_sources"]) == 1
     assert cfg["target"]["accepted_sources"][0]["profile"] == "stock"
 
-    # Confirm zero CP flasher C/Python files exist in source tree
     for forbidden in ("patch/pilot_cp_flash_hardened.c", "patch/pilot_cp_mem.c", "patch/cp_flash.py", "patch/pilot_cp_flash.so"):
         assert not (ROOT / forbidden).exists(), f"Forbidden CP artifact present: {forbidden}"
 
-    # Confirm zero proprietary/leaked tokens in tracked source files (excluding build/ and dist/)
+    tok_lic = "LICENSE_" + "TYPE_"
+    leaks = ("C:\\" + "Users\\", "D:/" + "Code/", "hr" + "nt", "chro" + "nos", "power" + "grade", tok_lic)
     for p in ROOT.rglob("*"):
         if not p.is_file():
             continue
@@ -73,11 +84,13 @@ def gate1_static_ap_only_and_cleanroom() -> None:
         if rel.startswith(("build/", "dist/", ".git/")):
             continue
         assert not rel.endswith((".so", ".o", ".exe", ".bin", ".pyc")), f"Stray binary in source tree: {rel}"
+        if p.name == "run_all_tests.py":
+            continue
         if p.suffix.lower() in (".c", ".h", ".py", ".json", ".md", ".txt"):
             txt = p.read_text(encoding="utf-8", errors="ignore")
-            for leak in ("C:\\" + "Users\\", "D:/" + "Code/", "hr" + "nt", "chro" + "nos", "power" + "grade"):
-                assert leak.lower() not in txt.lower(), f"Leak token {leak!r} found in {rel}"
-    print("  GATE 1 PASS: 0 CP flash files, 0 stray binaries, 0 leaks.")
+            for leak in leaks:
+                assert leak.lower() not in txt.lower(), f"Leak/policy token {leak!r} found in {rel}"
+    print("  GATE 1 PASS: 0 CP flash files, 0 LICENSE_TYPE touches, 0 stray binaries, 0 leaks.")
 
 
 def gate3_elf_preflight(py: str, qemu_wsl: str | None) -> None:
@@ -87,38 +100,37 @@ def gate3_elf_preflight(py: str, qemu_wsl: str | None) -> None:
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True, exist_ok=True)
 
-    # Synthesize 6 real AArch64 ELF64 shared objects covering every model-isolation case
     fixture_defs = {
         "mod_a7c2.c": (
-            '-DPILOT_MODEL_A7C2',
+            "-DPILOT_MODEL_A7C2",
             '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n'
-            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n'
+            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n',
         ),
         "mod_a6700.c": (
-            '-DPILOT_MODEL_A6700',
+            "-DPILOT_MODEL_A6700",
             '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n'
             '__attribute__((constructor)) static void evil_ctor(void){ *(volatile int*)0 = 1; }\n'
-            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n'
+            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n',
         ),
         "mod_fx30.c": (
-            '-DPILOT_MODEL_FX30',
+            "-DPILOT_MODEL_FX30",
             '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n'
-            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n'
+            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n',
         ),
         "mod_dual.c": (
-            '-DPILOT_MODEL_A7C2',
+            "-DPILOT_MODEL_A7C2",
             '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n'
             '__attribute__((visibility("default"), used)) const char pilot_module_model_a6700[] = "a6700";\n'
-            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n'
+            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n',
         ),
         "mod_untagged.c": (
-            '-DPILOT_MODEL_A7C2',
+            "-DPILOT_MODEL_A7C2",
             '#include "pilot.h"\n'
-            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n'
+            '__attribute__((visibility("default"))) PilotStatus pilot_module_init(const PilotApi *a){(void)a;return 0;}\n',
         ),
         "mod_noinit.c": (
-            '-DPILOT_MODEL_A7C2',
-            '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n'
+            "-DPILOT_MODEL_A7C2",
+            '#include "pilot.h"\nPILOT_DECLARE_MODULE_MODEL();\n',
         ),
     }
 
@@ -137,7 +149,6 @@ def gate3_elf_preflight(py: str, qemu_wsl: str | None) -> None:
         ])
         built[fname] = so_path
 
-    # 3a. Host native test
     host_exe = tmp / ("test_elf_preflight_host.exe" if os.name == "nt" else "test_elf_preflight_host")
     run([
         py, "-B", "-m", "ziglang", "cc",
@@ -151,11 +162,9 @@ def gate3_elf_preflight(py: str, qemu_wsl: str | None) -> None:
         str(built["mod_dual.c"]), str(built["mod_untagged.c"]), str(built["mod_noinit.c"]),
     ]
     run([str(host_exe), *fixture_args])
-    # Also verify our real compiled project_a7cii_bridge.so passes preflight!
     real_bridge = ROOT / "dist" / "a7c2-pilot-ap-pkg" / "sd_card_root" / "pilot" / "modules" / "project_a7cii_bridge.so"
     run([str(host_exe), str(real_bridge), *fixture_args[1:]])
 
-    # 3b. WSL2 QEMU AArch64 static execution test
     if qemu_wsl:
         aarch64_bin = tmp / "test_elf_preflight_aarch64"
         run([
@@ -171,14 +180,14 @@ def gate3_elf_preflight(py: str, qemu_wsl: str | None) -> None:
     print("  GATE 3 PASS: Pre-dlopen ELF guard verified on Host + AArch64 QEMU.")
 
 
-def gate4_bridge_loader(py: str, qemu_wsl: str | None) -> None:
-    print("\n=== GATE 4: Project a7C II Bridge Loader (Host + Live AArch64 QEMU DT_INIT_ARRAY) ===")
+def gate4_bridge_and_safemode(py: str, qemu_wsl: str | None) -> None:
+    print("\n=== GATE 4: Bridge + Triple-Fail-Safe Bootloader (Windows zig cc + Ubuntu WSL gcc + QEMU AArch64) ===")
     tmp = ROOT / "build" / "test_bridge"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True, exist_ok=True)
 
-    # Host SHA-256 + profile parser tests
+    # 4a. Windows zig cc native build & execute
     host_exe = tmp / ("test_bridge_host.exe" if os.name == "nt" else "test_bridge_host")
     run([
         py, "-B", "-m", "ziglang", "cc",
@@ -188,7 +197,20 @@ def gate4_bridge_loader(py: str, qemu_wsl: str | None) -> None:
     ])
     run([str(host_exe)])
 
-    # Live AArch64 DT_INIT_ARRAY step execution tests under QEMU AArch64
+    # 4b. Ubuntu WSL gcc -O2 -Wall -Wextra -Werror (exact CI command!)
+    wsl_src = to_wsl_path(ROOT / "tests" / "test_bridge_loader_host.c")
+    run(
+        ["wsl", "-d", "Ubuntu", "--", "bash", "-s"],
+        input_text=(
+            "set -euo pipefail\n"
+            "rm -rf /tmp/pilot_bridge_ci_test && mkdir -p /tmp/pilot_bridge_ci_test\n"
+            f'gcc -std=c11 -O2 -Wall -Wextra -Werror "{wsl_src}" -o /tmp/pilot_bridge_ci_test/test_pilot_ap_bridge -ldl -lpthread\n'
+            "/tmp/pilot_bridge_ci_test/test_pilot_ap_bridge\n"
+            "rm -rf /tmp/pilot_bridge_ci_test /tmp/pilot_bridge_test_stage\n"
+        ),
+    )
+
+    # 4c. Live AArch64 DT_INIT_ARRAY + Triple-Fail-Safe tests under QEMU AArch64 (cortex-a53)
     if qemu_wsl:
         ok_step_c = tmp / "step_ok.c"
         ok_step_c.write_text(
@@ -224,101 +246,453 @@ def gate4_bridge_loader(py: str, qemu_wsl: str | None) -> None:
             "-o", str(aarch64_bin),
         ])
         run(["wsl", "-e", qemu_wsl, to_wsl_path(aarch64_bin), to_wsl_path(ok_so), to_wsl_path(fail_so)])
-    print("  GATE 4 PASS: Bridge SHA-256, profile parser, tamper guard, disable gate & live DT_INIT_ARRAY verified.")
+    print("  GATE 4 PASS: Bridge + Triple-Fail-Safe bootloader verified on Windows, Ubuntu GCC, and AArch64 QEMU.")
 
 
 def gate5_ap_flash_fault_injection(py: str, qemu_wsl: str | None) -> None:
-    print("\n=== GATE 5: Hardened AP Flasher Power-Loss & WBI2 Rollback Fault-Injection ===")
-    if not qemu_wsl:
-        print("  SKIPPED: qemu-aarch64-static not found")
-        return
+    print("\n=== GATE 5: Aerospace AP Flasher 27-Test Fault-Injection (Ubuntu WSL gcc -Werror + QEMU AArch64) ===")
     tmp = ROOT / "build" / "test_ap_flash_fi"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True, exist_ok=True)
 
-    fixture = "/tmp/pilot_ap_flash_fi_fixture"
-    fi_bin = tmp / "test_ap_flash_fi_aarch64"
-    run([
-        py, "-B", "-m", "ziglang", "cc",
-        "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static",
-        "-std=c11", "-O1", "-Wall", "-Wextra",
-        "-DPILOT_FLASH_HOST_TEST", "-DPILOT_FLASH_TEST",
-        f'-DPILOT_USR_LIB_DIR="{fixture}"',
-        f'-DPILOT_BOOTSTRAP_PATH="{fixture}/pilot.so"',
-        f'-DPILOT_BOOTSTRAP_TMP_PATH="{fixture}/.pilot.so.tmp"',
-        f'-DPILOT_WBI_DEV_PATH="{fixture}/nflasha5"',
-        f'-DPILOT_WBI_BACKUP_PATH="{fixture}/pilot_wbi_hdr.bak"',
-        f'-DPILOT_WBI_BACKUP_TMP_PATH="{fixture}/.pilot_wbi_hdr.bak.tmp"',
-        f'-DPILOT_WBI_TMP_BACKUP_PATH="{fixture}/pilotflash.wbi.bak"',
-        f'-DPILOT_WBI_HOST_PATH="{fixture}/pilotflash.wbi.host"',
-        f'-DPILOT_WBI_TMP_BACKUP_TMP_PATH="{fixture}/.pilotflash.wbi.bak.tmp"',
-        f'-DPILOT_FLASH_TEST_APPFW_PATH="{fixture}/appFw.so"',
-        f'-DPILOT_FLASH_MODE_PATH="{fixture}/pilotflash.mode"',
-        f'-DPILOT_FLASH_RESULT_PATH="{fixture}/pilotflash.result"',
-        f'-DPILOT_FLASH_RESULT_TMP_PATH="{fixture}/.pilotflash.result.tmp"',
-        f'-DPILOT_FLASH_PLAN_PATH="{fixture}/pilotflash-plan.bin"',
-        f'-DPILOT_FLASH_PILOT_PATH="{fixture}/pilotflash-pilot.so"',
-        f"-I{ROOT / 'patch'}",
-        str(ROOT / "tests" / "test_pilot_ap_flash_fault_injection.c"),
-        str(ROOT / "patch" / "pilot_ap_flash.c"),
-        "-o", str(fi_bin),
-    ])
-    run(["wsl", "-e", "bash", "-lc", f"rm -rf {fixture} && mkdir -p {fixture} && {qemu_wsl} {to_wsl_path(fi_bin)} && rm -rf {fixture}"])
-    print("  GATE 5 PASS: All AP flasher fault-injection & WBI2 rollback tests passed on AArch64 QEMU.")
+    # 5a. Exact CI Ubuntu WSL gcc -O1 -Wall -Wextra -Werror build & execute
+    wsl_root = to_wsl_path(ROOT)
+    run(
+        ["wsl", "-d", "Ubuntu", "--", "bash", "-s"],
+        input_text=(
+            "set -euo pipefail\n"
+            "PILOT_FI_DIR=/tmp/pilot_fi_wsl_gcc\n"
+            "rm -rf \"$PILOT_FI_DIR\" && mkdir -p \"$PILOT_FI_DIR\"\n"
+            "gcc -std=c11 -O1 -Wall -Wextra -Werror \\\n"
+            "  -DPILOT_FLASH_HOST_TEST -DPILOT_FLASH_TEST \\\n"
+            "  -DPILOT_USR_LIB_DIR='\"/tmp/pilot_fi_wsl_gcc\"' \\\n"
+            "  -DPILOT_BOOTSTRAP_PATH='\"/tmp/pilot_fi_wsl_gcc/pilot.so\"' \\\n"
+            "  -DPILOT_BOOTSTRAP_TMP_PATH='\"/tmp/pilot_fi_wsl_gcc/.pilot.so.tmp\"' \\\n"
+            "  -DPILOT_WBI_DEV_PATH='\"/tmp/pilot_fi_wsl_gcc/nflasha5\"' \\\n"
+            "  -DPILOT_WBI_BACKUP_PATH='\"/tmp/pilot_fi_wsl_gcc/pilot_wbi_hdr.bak\"' \\\n"
+            "  -DPILOT_WBI_BACKUP_TMP_PATH='\"/tmp/pilot_fi_wsl_gcc/.pilot_wbi_hdr.bak.tmp\"' \\\n"
+            "  -DPILOT_WBI_TMP_BACKUP_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash.wbi.bak\"' \\\n"
+            "  -DPILOT_WBI_HOST_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash.wbi.host\"' \\\n"
+            "  -DPILOT_WBI_TMP_BACKUP_TMP_PATH='\"/tmp/pilot_fi_wsl_gcc/.pilotflash.wbi.bak.tmp\"' \\\n"
+            "  -DPILOT_FLASH_TEST_APPFW_PATH='\"/tmp/pilot_fi_wsl_gcc/appFw.so\"' \\\n"
+            "  -DPILOT_FLASH_MODE_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash.mode\"' \\\n"
+            "  -DPILOT_FLASH_RESULT_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash.result\"' \\\n"
+            "  -DPILOT_FLASH_RESULT_TMP_PATH='\"/tmp/pilot_fi_wsl_gcc/.pilotflash.result.tmp\"' \\\n"
+            "  -DPILOT_FLASH_PLAN_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash-plan.bin\"' \\\n"
+            "  -DPILOT_FLASH_PILOT_PATH='\"/tmp/pilot_fi_wsl_gcc/pilotflash-pilot.so\"' \\\n"
+            f'  -I"{wsl_root}/patch" \\\n'
+            f'  "{wsl_root}/tests/test_pilot_ap_flash_fault_injection.c" \\\n'
+            f'  "{wsl_root}/patch/pilot_ap_flash.c" \\\n'
+            "  -o /tmp/pilot_fi_wsl_gcc/test_pilot_ap_flash_fi\n"
+            "/tmp/pilot_fi_wsl_gcc/test_pilot_ap_flash_fi\n"
+            "rm -rf \"$PILOT_FI_DIR\"\n"
+        ),
+    )
+
+    # 5b. WSL2 QEMU AArch64 (cortex-a53) execution
+    if qemu_wsl:
+        fixture = "/tmp/pilot_ap_flash_fi_fixture"
+        fi_bin = tmp / "test_ap_flash_fi_aarch64"
+        run([
+            py, "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-static",
+            "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+            "-DPILOT_FLASH_HOST_TEST", "-DPILOT_FLASH_TEST",
+            f'-DPILOT_USR_LIB_DIR="{fixture}"',
+            f'-DPILOT_BOOTSTRAP_PATH="{fixture}/pilot.so"',
+            f'-DPILOT_BOOTSTRAP_TMP_PATH="{fixture}/.pilot.so.tmp"',
+            f'-DPILOT_WBI_DEV_PATH="{fixture}/nflasha5"',
+            f'-DPILOT_WBI_BACKUP_PATH="{fixture}/pilot_wbi_hdr.bak"',
+            f'-DPILOT_WBI_BACKUP_TMP_PATH="{fixture}/.pilot_wbi_hdr.bak.tmp"',
+            f'-DPILOT_WBI_TMP_BACKUP_PATH="{fixture}/pilotflash.wbi.bak"',
+            f'-DPILOT_WBI_HOST_PATH="{fixture}/pilotflash.wbi.host"',
+            f'-DPILOT_WBI_TMP_BACKUP_TMP_PATH="{fixture}/.pilotflash.wbi.bak.tmp"',
+            f'-DPILOT_FLASH_TEST_APPFW_PATH="{fixture}/appFw.so"',
+            f'-DPILOT_FLASH_MODE_PATH="{fixture}/pilotflash.mode"',
+            f'-DPILOT_FLASH_RESULT_PATH="{fixture}/pilotflash.result"',
+            f'-DPILOT_FLASH_RESULT_TMP_PATH="{fixture}/.pilotflash.result.tmp"',
+            f'-DPILOT_FLASH_PLAN_PATH="{fixture}/pilotflash-plan.bin"',
+            f'-DPILOT_FLASH_PILOT_PATH="{fixture}/pilotflash-pilot.so"',
+            f"-I{ROOT / 'patch'}",
+            str(ROOT / "tests" / "test_pilot_ap_flash_fault_injection.c"),
+            str(ROOT / "patch" / "pilot_ap_flash.c"),
+            "-o", str(fi_bin),
+        ])
+        run(["wsl", "-e", "bash", "-lc", f"rm -rf {fixture} && mkdir -p {fixture} && {qemu_wsl} {to_wsl_path(fi_bin)} && rm -rf {fixture}"])
+    print("  GATE 5 PASS: All 27 aerospace AP flasher fault-injection tests passed on Ubuntu GCC + AArch64 QEMU.")
 
 
 def gate6_rollback_backup_verifier(py: str, appfw: Path) -> None:
-    print("\n=== GATE 6: Offline Rollback Backup Verifier ===")
+    print("\n=== GATE 6: Offline Rollback Backup Verifier (512 B + 64 KiB WBI2) ===")
     tmp = ROOT / "build" / "test_rollback"
     tmp.mkdir(parents=True, exist_ok=True)
 
-    wbi_good = tmp / "wbi_good.bak"
-    wbi_good.write_bytes(b"WBI2" + b"\x11\x22\x33\x44" + b"\x00" * (65536 - 8))
-    wbi_zero = tmp / "wbi_zero.bak"
-    wbi_zero.write_bytes(b"\x00" * 65536)
-    wbi_bad = tmp / "wbi_corrupt.bak"
-    wbi_bad.write_bytes(b"XXXX" + b"\x00" * 65532)
+    wbi_512_good = tmp / "wbi_512_good.bak"
+    wbi_512_good.write_bytes(b"WBI2" + b"\x11\x22\x33\x44" + b"\x00" * (512 - 8))
+    wbi_512_zero = tmp / "wbi_512_zero.bak"
+    wbi_512_zero.write_bytes(b"\x00" * 512)
+    wbi_512_bad = tmp / "wbi_512_corrupt.bak"
+    wbi_512_bad.write_bytes(b"XXXX" + b"\x00" * 508)
+    wbi_256_trunc = tmp / "wbi_256_trunc.bak"
+    wbi_256_trunc.write_bytes(b"WBI2" + b"\x00" * 252)
+    wbi_64k_good = tmp / "wbi_64k_good.bak"
+    wbi_64k_good.write_bytes(b"WBI2" + b"\x11\x22\x33\x44" + b"\x00" * (65536 - 8))
 
     verifier = str(ROOT / "tools" / "verify_rollback_backup.py")
-    run([py, "-B", verifier, "--appfw-backup", str(appfw), "--wbi-backup", str(wbi_good)], expect_rc=0)
-    run([py, "-B", verifier, "--wbi-backup", str(wbi_zero)], expect_rc=0)
-    run([py, "-B", verifier, "--wbi-backup", str(wbi_bad)], expect_rc=1)
-    print("  GATE 6 PASS: Stock appFw.so + WBI2 backup verification (positive & negative) passed.")
+    run([py, "-B", verifier, "--appfw-backup", str(appfw), "--wbi-backup", str(wbi_512_good)], expect_rc=0)
+    run([py, "-B", verifier, "--wbi-backup", str(wbi_512_zero)], expect_rc=0)
+    run([py, "-B", verifier, "--appfw-backup", str(appfw), "--wbi-backup", str(wbi_64k_good)], expect_rc=0)
+    run([py, "-B", verifier, "--wbi-backup", str(wbi_512_bad)], expect_rc=1)
+    run([py, "-B", verifier, "--wbi-backup", str(wbi_256_trunc)], expect_rc=1)
+    print("  GATE 6 PASS: Stock appFw.so + 512 B / 64 KiB WBI2 backup verification (positive & negative) passed.")
 
 
-def gate7_sd_stager(py: str, a7cii_repo: Path | None, helper_c2: Path | None) -> None:
-    print("\n=== GATE 7: Offline SD-Card Stager (ap-only + flagship-ntsc) ===")
+def gate7_sd_stagers(py: str, a7cii_repo: Path | None, helper_c2: Path | None) -> None:
+    print("\n=== GATE 7: Offline Cinema Lab SD-Card Stagers & SHA-256 Tamper Audit ===")
     if not a7cii_repo or not helper_c2:
         print("  SKIPPED: --a7cii-repo / --helper-c2 not provided")
         return
-    stager = str(ROOT / "tools" / "stage_sd_card.py")
+    stager_legacy = str(ROOT / "tools" / "stage_sd_card.py")
+    stager_clab = str(ROOT / "tools" / "stage_sd_cinemalab.py")
+
     for prof in ("ap-only", "flagship-ntsc"):
         out_sd = ROOT / "build" / f"sd_test_{prof}"
         run([
-            py, "-B", stager,
+            py, "-B", stager_legacy,
             "--profile", prof,
             "--a7cii-repo", str(a7cii_repo),
             "--helper-c2", str(helper_c2),
             "--out-sd", str(out_sd),
         ])
-        summary = json.loads((out_sd / "pilot" / "staging_summary.json").read_text(encoding="utf-8"))
-        assert summary["cp_nand_writes"] == 0
-        assert summary["step_count"] > 0
-        if prof == "ap-only":
-            assert all(s["kind"] != "cp" for s in summary["steps"]), "ap-only profile must have 0 CP steps!"
-        # Verify every SHA-256 in profile.txt matches file on disk
-        data_dir = out_sd / "pilot" / "modules" / "project_a7cii_bridge"
-        for s in summary["steps"]:
-            fp = data_dir / s["file"]
-            actual = hashlib.sha256(fp.read_bytes()).hexdigest()
-            assert actual == s["sha256"], f"SHA mismatch on {fp}"
-        print(f"  Profile {prof}: {summary['step_count']} steps staged & SHA-256 verified (0 CP NAND writes).")
-    print("  GATE 7 PASS.")
+        run([py, "-B", stager_clab, "--verify-sd", str(out_sd)], expect_rc=0)
+
+    out_clab = ROOT / "build" / "sd_cinemalab_core"
+    run([
+        py, "-B", stager_clab,
+        "--profile", "cinema-lab-core",
+        "--a7cii-repo", str(a7cii_repo),
+        "--helper-c2", str(helper_c2),
+        "--out-sd", str(out_clab),
+    ])
+    run([py, "-B", stager_clab, "--verify-sd", str(out_clab)], expect_rc=0)
+
+    # Inject 1-bit tamper on staged Cinema Lab step -> --verify-sd MUST reject!
+    step_files = sorted((out_clab / "pilot" / "modules" / "project_a7cii_bridge").glob("s01_*.so"))
+    assert step_files, "Expected staged s01_*.so"
+    raw = bytearray(step_files[0].read_bytes())
+    raw[-1] ^= 0x01
+    step_files[0].write_bytes(bytes(raw))
+    run([py, "-B", stager_clab, "--verify-sd", str(out_clab)], expect_rc=1)
+    print("  GATE 7 PASS: Cinema Lab SD staging + pilot.modules.v2 SHA-256 verification + tamper rejection passed.")
+
+
+def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
+    print("\n=== GATE 8: pilot_ap_flasher.py End-to-End Aerospace Torture Suite (Mock + Real-Size --pilot-cli Stub) ===")
+    tmp = ROOT / "build" / "test_host_flasher"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    cam = tmp / "mock_cam"
+    bak = tmp / "host_backup"
+    cam.mkdir(parents=True, exist_ok=True)
+
+    # Synthesize deterministic 8 KiB mock appFw + matching strict AP-only map
+    orig = bytearray((i * 37 + 11) & 0xFF for i in range(8192))
+    offs = (32, 256, 512, 1024)
+    lens = (4, 32, 8, 8)
+    patched = bytearray(orig)
+    patches = []
+    wids = ("post_fsys_mount_branch", "post_fsys_mount_dlopen_island", "pt_load0_p_filesz", "pt_load0_p_memsz")
+    for wid, off, ln in zip(wids, offs, lens):
+        before = bytes(orig[off : off + ln])
+        after = bytes(b ^ 0xA5 for b in before)
+        patched[off : off + ln] = after
+        patches.append({"id": wid, "file_offset": hex(off), "length": ln, "original_bytes": before.hex(), "target_bytes": after.hex()})
+
+    stock_sha = hashlib.sha256(bytes(orig)).hexdigest()
+    patched_sha = hashlib.sha256(bytes(patched)).hexdigest()
+    syn_map = tmp / "patch.ap-only.syn.json"
+    syn_map.write_text(json.dumps({
+        "schema": "pilot.patch-map.v1",
+        "cp_patching_allowed": False,
+        "runtime": {"model_id": "a7c2", "flash_header": "A7C2PILOTFLASH\n"},
+        "target": {"model": "Sony ILCE-7CM2 (A7C II)", "firmware": "2.01", "binary_size": len(orig), "binary_sha256": stock_sha, "patched_binary_sha256": patched_sha},
+        "patches": patches,
+    }, indent=2), encoding="utf-8", newline="\n")
+
+    wbi_stock = b"WBI2" + b"\x44" * 508
+    (cam / "appFw.so").write_bytes(bytes(orig))
+    (cam / "nflasha5").write_bytes(wbi_stock)
+    meta = cam / "camera_meta.json"
+    pkg_dir = ROOT / "dist" / "a7c2-pilot-ap-pkg"
+    pilot_so = pkg_dir / "pilot_a7c2.so"
+    writer_so = pkg_dir / "pilot_ap_flash_a7c2.so"
+    real_map = pkg_dir / "patch.ap-only.json"
+    flasher = str(ROOT / "tools" / "pilot_ap_flasher.py")
+    verifier = str(ROOT / "tools" / "verify_rollback_backup.py")
+
+    def set_meta(batt: int, free_mb: float, model: str = "ILCE-7CM2", fw: str = "2.01") -> None:
+        meta.write_text(json.dumps({"model": model, "firmware": fw, "battery_pct": batt, "usr_free_bytes": int(free_mb * 1024 * 1024)}), encoding="utf-8")
+
+    # 8a. Battery < 60% -> preflight aborts before writing backup/NAND
+    set_meta(55, 160)
+    run([py, "-B", flasher, "--preflight-only", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+    assert not (bak / "backup_manifest.json").exists()
+
+    # 8b. Simulated ENOSPC (< 120 MiB) -> atomic-swap preflight aborts!
+    set_meta(90, 58.5)
+    run([py, "-B", flasher, "--preflight-only", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+
+    # 8c. USB link instability (1 retry at read #42 of 100) -> aborts!
+    set_meta(90, 160)
+    run([py, "-B", flasher, "--preflight-only", "--allow-synthetic-fixture", "--sim-usb-retry-at", "42", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+
+    # 8d. --install BEFORE verified host backup exists -> LOCKED / refused!
+    run([py, "-B", flasher, "--install", "--yes", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+
+    # 8e. Clean --preflight-only -> 0 NAND writes + saves & verifies full host backup!
+    r_pre = run([py, "-B", flasher, "--preflight-only", "--json", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=0)
+    rep_pre = json.loads(r_pre.stdout)
+    assert rep_pre["preflight_ok"] is True and rep_pre["nand_writes"] == 0 and rep_pre["usb_probe"]["reads"] == 100 and rep_pre["backup_saved_and_verified"] is True
+
+    # 8f. Mid-write power loss -> original appFw.so 100% untouched!
+    run([py, "-B", flasher, "--install", "--yes", "--allow-synthetic-fixture", "--sim-mid-write-power-loss", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+    assert hashlib.sha256((cam / "appFw.so").read_bytes()).hexdigest() == stock_sha
+
+    # 8g. Corrupt readback SHA-256 -> atomic rename blocked, original appFw.so 100% untouched!
+    run([py, "-B", flasher, "--install", "--yes", "--allow-synthetic-fixture", "--sim-corrupt-readback", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=1)
+    assert hashlib.sha256((cam / "appFw.so").read_bytes()).hexdigest() == stock_sha
+
+    # 8h. Happy --install -> bit-exact patched SHA-256 + WBI2 zeroed!
+    r_ins = run([py, "-B", flasher, "--install", "--yes", "--json", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=0)
+    rep_ins = json.loads(r_ins.stdout)
+    assert rep_ins["install_ok"] is True and rep_ins["result"]["final_appfw_sha256"] == patched_sha and rep_ins["result"]["cp_nand_writes"] == 0
+    assert (cam / "nflasha5").read_bytes() == b"\x00" * 512
+
+    # 8i. 1-Click --rollback -> bit-exact stock appFw.so + stock WBI2 + pilot.so purged!
+    r_rb = run([py, "-B", flasher, "--rollback", "--yes", "--json", "--allow-synthetic-fixture", "--map", str(syn_map), "--pilot-dso", str(pilot_so), "--backup-dir", str(bak), "--mock-camera-dir", str(cam)], expect_rc=0)
+    rep_rb = json.loads(r_rb.stdout)
+    assert rep_rb["rollback_ok"] is True and rep_rb["result"]["restored_appfw_sha256"] == stock_sha and rep_rb["result"]["pilot_purged"] is True
+    assert hashlib.sha256((cam / "appFw.so").read_bytes()).hexdigest() == stock_sha
+    assert (cam / "nflasha5").read_bytes() == wbi_stock
+
+    # 8j. REAL-SIZE (99.96 MB Ver. 2.01) --pilot-cli Stub-Subprocess End-to-End Verification
+    stub_dir = tmp / "pilot_cli_stub"
+    stub_bak = tmp / "pilot_cli_backup"
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    stub_state_path = stub_dir / "stub_state.json"
+    argv_log_path = stub_dir / "argv_log.jsonl"
+    stub_cli = stub_dir / "pilot_stub.py"
+
+    stub_cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, shutil, sys\n"
+        "from pathlib import Path\n"
+        "sys.dont_write_bytecode = True\n"
+        "HERE = Path(__file__).resolve().parent\n"
+        "state = json.loads((HERE / 'stub_state.json').read_text(encoding='utf-8'))\n"
+        "with (HERE / 'argv_log.jsonl').open('a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "args = sys.argv[1:]\n"
+        "assert len(args) >= 2 and args[0] == 'flash', f'bad argv: {args}'\n"
+        "sub = args[1]\n"
+        "def opt(flag):\n"
+        "    return args[args.index(flag) + 1] if flag in args else None\n"
+        "if sub == 'preflight':\n"
+        "    print(json.dumps({\n"
+        "        'ok': True, 'nand_writes': 0,\n"
+        "        'model': state['model'], 'firmware': state['firmware'],\n"
+        "        'battery_pct': state['battery_pct'],\n"
+        "        'usr_free_bytes': state['usr_free_bytes'],\n"
+        "        'wbi_status': state['wbi_status'],\n"
+        "        'state': state['appfw_state'],\n"
+        "        'appfw_size_bytes': state['appfw_size_bytes'],\n"
+        "        'appfw_sha256': state['appfw_sha256'],\n"
+        "    }))\n"
+        "elif sub == 'probe':\n"
+        "    reads = int(opt('--reads') or 0)\n"
+        "    retries = int(state['probe_retries'])\n"
+        "    print(json.dumps({\n"
+        "        'ok': retries == 0, 'nand_writes': 0,\n"
+        "        'reads': reads, 'retries': retries, 'mismatches': 0,\n"
+        "        'status': 'PASS' if retries == 0 else 'FAIL',\n"
+        "    }))\n"
+        "elif sub == 'backup-pull':\n"
+        "    appfw_out = Path(opt('--appfw-out'))\n"
+        "    wbi_out = Path(opt('--wbi-out'))\n"
+        "    wbi_len = int(opt('--wbi-bytes') or 512)\n"
+        "    shutil.copyfile(state['appfw_src'], appfw_out)\n"
+        "    wbi_out.write_bytes(b'WBI2' + b'\\x55' * (wbi_len - 4))\n"
+        "    print(json.dumps({'ok': True, 'nand_writes': 0, 'wbi_bytes': wbi_len}))\n"
+        "elif sub == 'install':\n"
+        "    exp_a = opt('--expected-appfw-sha256')\n"
+        "    exp_p = opt('--expected-pilot-sha256')\n"
+        "    state['appfw_state'] = 'patched'\n"
+        "    state['wbi_status'] = 'zero'\n"
+        "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
+        "    print(json.dumps({\n"
+        "        'ok': True, 'final_appfw_sha256': exp_a, 'final_pilot_sha256': exp_p,\n"
+        "        'wbi_cleared': True, 'cp_nand_writes': 0, 'kernel_writes': 0, 'bootloader_writes': 0,\n"
+        "    }))\n"
+        "elif sub == 'restore':\n"
+        "    exp_a = opt('--expected-appfw-sha256')\n"
+        "    state['appfw_state'] = 'baseline'\n"
+        "    state['wbi_status'] = 'zero'\n"
+        "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
+        "    print(json.dumps({'ok': True, 'restored_appfw_sha256': exp_a, 'cp_nand_writes': 0}))\n"
+        "elif sub == 'purge':\n"
+        "    print(json.dumps({'ok': True, 'pilot_purged': True, 'cp_nand_writes': 0}))\n"
+        "elif sub == 'restore-wbi':\n"
+        "    wbi_bak = Path(opt('--wbi-backup')).read_bytes()\n"
+        "    assert len(wbi_bak) == 512 and wbi_bak[:4] == b'WBI2'\n"
+        "    state['wbi_status'] = 'wbi2'\n"
+        "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
+        "    print(json.dumps({'ok': True, 'wbi_restored_magic': 'WBI2', 'cp_nand_writes': 0}))\n"
+        "else:\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    real_stock_sha = "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
+    real_patched_sha = "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b"
+    real_pilot_sha = hashlib.sha256(pilot_so.read_bytes()).hexdigest()
+
+    def set_stub_state(batt, free_bytes=61_339_648, retries=0):
+        stub_state_path.write_text(json.dumps({
+            "model": "ILCE-7CM2",
+            "firmware": "2.01",
+            "battery_pct": batt,
+            "usr_free_bytes": free_bytes,
+            "wbi_status": "wbi2",
+            "appfw_state": "baseline",
+            "appfw_size_bytes": 99_960_744,
+            "appfw_sha256": real_stock_sha,
+            "probe_retries": retries,
+            "appfw_src": str(appfw),
+        }), encoding="utf-8")
+
+    # 8j.1: Fail-closed aborts via --pilot-cli (low battery, unknown battery, ENOSPC, USB retry, missing --yes, backup lock)
+    set_stub_state(55)
+    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    set_stub_state(-1)
+    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    set_stub_state(90, free_bytes=61_339_648)
+    run([py, "-B", flasher, "--preflight-only", "--strategy", "atomic-swap", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    set_stub_state(90, retries=1)
+    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    set_stub_state(90)
+    run([py, "-B", flasher, "--install", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=2)
+    run([py, "-B", flasher, "--install", "--yes", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    assert not (stub_bak / "backup_manifest.json").exists()
+
+    # 8j.2: Clean --preflight-only via --pilot-cli -> 0 NAND writes + verified 99.96 MB appFw.stock.so & 512 B WBI2!
+    argv_log_path.unlink(missing_ok=True)
+    r_p_pre = run([py, "-B", flasher, "--preflight-only", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    j_pre = json.loads(r_p_pre.stdout)
+    assert j_pre["preflight_ok"] is True and j_pre["nand_writes"] == 0 and j_pre["backup_saved_and_verified"] is True
+    assert (stub_bak / "appFw.stock.so").stat().st_size == 99_960_744
+    assert (stub_bak / "pilot_wbi_hdr.stock.bak").stat().st_size == 512
+    assert (stub_bak / "backup_manifest.json").is_file()
+
+    # 8j.3: Step 3b — verify_rollback_backup.py MUST PASS on exact 99.96 MB + 512 B files created by --preflight-only!
+    r_vb = run([
+        py, "-B", verifier, "--json",
+        "--appfw-backup", str(stub_bak / "appFw.stock.so"),
+        "--wbi-backup", str(stub_bak / "pilot_wbi_hdr.stock.bak"),
+    ], expect_rc=0)
+    j_vb = json.loads(r_vb.stdout)
+    assert j_vb["ok"] is True and j_vb["appfw"]["state"] == "stock_canonical_2.01"
+    assert j_vb["wbi"]["verdict"] == "VALID_WBI2_HEADER" and j_vb["wbi"]["size_bytes"] == 512
+
+    # 8j.4: Step 4 — --install --yes via --pilot-cli
+    r_p_ins = run([py, "-B", flasher, "--install", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    j_ins = json.loads(r_p_ins.stdout)
+    assert j_ins["install_ok"] is True and j_ins["result"]["final_appfw_sha256"] == real_patched_sha
+    assert j_ins["result"]["final_pilot_sha256"] == real_pilot_sha and j_ins["result"]["wbi_cleared"] is True and j_ins["result"]["cp_nand_writes"] == 0
+
+    # 8j.5: Step 6 — --rollback --yes via --pilot-cli (full restore -> purge -> restore-wbi!)
+    r_p_rb = run([py, "-B", flasher, "--rollback", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    j_rb = json.loads(r_p_rb.stdout)
+    assert j_rb["rollback_ok"] is True and j_rb["result"]["restored_appfw_sha256"] == real_stock_sha
+    assert j_rb["result"]["pilot_purged"] is True and j_rb["result"]["wbi_restored_magic"] == "WBI2"
+    assert j_rb["result"]["rollback_steps"] == ["restore", "purge", "restore-wbi"]
+
+    # Audit every recorded subprocess argv!
+    logged = [json.loads(line) for line in argv_log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    subcmds = [a[1] for a in logged]
+    assert subcmds == [
+        "preflight", "probe", "backup-pull",              # --preflight-only
+        "preflight", "probe", "preflight", "install",     # --install --yes
+        "preflight", "probe", "restore", "purge", "restore-wbi",  # --rollback --yes
+    ], f"Unexpected --pilot-cli call sequence: {subcmds}"
+    for call_argv in logged:
+        assert "--writer" in call_argv and call_argv[call_argv.index("--writer") + 1] == str(writer_so), f"Missing --writer in {call_argv}"
+        assert "--strategy" in call_argv and call_argv[call_argv.index("--strategy") + 1] == "2stage-barrier", f"Missing --strategy in {call_argv}"
+    probe_call = next(a for a in logged if a[1] == "probe")
+    assert probe_call[probe_call.index("--reads") + 1] == "100"
+    assert probe_call[probe_call.index("--max-retries") + 1] == "0"
+    install_call = next(a for a in logged if a[1] == "install")
+    assert install_call[install_call.index("--pilot") + 1] == str(pilot_so)
+    assert install_call[install_call.index("--expected-appfw-sha256") + 1] == real_patched_sha
+    assert "--yes" in install_call
+    wbi_call = next(a for a in logged if a[1] == "restore-wbi")
+    assert wbi_call[wbi_call.index("--wbi-backup") + 1] == str(stub_bak / "pilot_wbi_hdr.stock.bak")
+    assert "--yes" in wbi_call
+
+    print("  GATE 8 PASS: Mock torture (8a-8i) + real-99.96MB --pilot-cli stub argv/backup/verify/install/rollback (8j) ALL passed.")
+
+
+def gate9_macos_macho_compile_sweep(py: str) -> None:
+    print("\n=== GATE 9: macOS Apple Silicon (aarch64-macos Mach-O -DHOST_TEST=1) Compilation Sweep ===")
+    tmp = ROOT / "build" / "test_macos_macho"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    targets = [
+        ("pilot_elf_preflight.c", ROOT / "patch" / "pilot_elf_preflight.c", ["-DPILOT_MODEL_A7C2"]),
+        ("pilot_safemode.c", ROOT / "patch" / "pilot_safemode.c", ["-DPILOT_MODEL_A7C2"]),
+        ("pilot_ap_flash.c", ROOT / "patch" / "pilot_ap_flash.c", []),
+        ("project_a7cii_bridge.c", ROOT / "modules" / "project_a7cii_bridge" / "project_a7cii_bridge.c", ["-DPILOT_MODEL_A7C2"]),
+        ("test_elf_preflight_host.c", ROOT / "tests" / "test_elf_preflight_host.c", []),
+        ("test_bridge_loader_host.c", ROOT / "tests" / "test_bridge_loader_host.c", []),
+        ("test_pilot_ap_flash_fault_injection.c", ROOT / "tests" / "test_pilot_ap_flash_fault_injection.c", [
+            "-DPILOT_FLASH_HOST_TEST", "-DPILOT_FLASH_TEST",
+            '-DPILOT_USR_LIB_DIR="/tmp/m"', '-DPILOT_BOOTSTRAP_PATH="/tmp/m/pilot.so"',
+            '-DPILOT_BOOTSTRAP_TMP_PATH="/tmp/m/.pilot.so.tmp"', '-DPILOT_WBI_DEV_PATH="/tmp/m/nflasha5"',
+            '-DPILOT_WBI_BACKUP_PATH="/tmp/m/pilot_wbi_hdr.bak"', '-DPILOT_WBI_BACKUP_TMP_PATH="/tmp/m/.pilot_wbi_hdr.bak.tmp"',
+            '-DPILOT_WBI_TMP_BACKUP_PATH="/tmp/m/pilotflash.wbi.bak"', '-DPILOT_WBI_HOST_PATH="/tmp/m/pilotflash.wbi.host"',
+            '-DPILOT_WBI_TMP_BACKUP_TMP_PATH="/tmp/m/.pilotflash.wbi.bak.tmp"', '-DPILOT_FLASH_TEST_APPFW_PATH="/tmp/m/appFw.so"',
+            '-DPILOT_FLASH_MODE_PATH="/tmp/m/pilotflash.mode"', '-DPILOT_FLASH_RESULT_PATH="/tmp/m/pilotflash.result"',
+            '-DPILOT_FLASH_RESULT_TMP_PATH="/tmp/m/.pilotflash.result.tmp"', '-DPILOT_FLASH_PLAN_PATH="/tmp/m/pilotflash-plan.bin"',
+            '-DPILOT_FLASH_PILOT_PATH="/tmp/m/pilotflash-pilot.so"',
+        ]),
+    ]
+    for label, src, extra in targets:
+        out_o = tmp / (label + ".o")
+        run([
+            py, "-B", "-m", "ziglang", "cc",
+            "-target", "aarch64-macos", "-std=c11", "-O2",
+            "-Wall", "-Wextra", "-Werror", "-DHOST_TEST=1",
+            f"-I{ROOT / 'patch'}",
+            *extra,
+            "-c", str(src), "-o", str(out_o),
+        ])
+        magic = out_o.read_bytes()[:4]
+        assert magic == b"\xcf\xfa\xed\xfe", f"{label}: expected Mach-O magic cffaedfe, got {magic.hex()}"
+    print(f"  GATE 9 PASS: All {len(targets)} pilot-ap C files compiled cleanly to 64-bit aarch64-macos Mach-O (cf fa ed fe).")
+
+
+def gate10_hygiene_zero_pyc() -> None:
+    print("\n=== GATE 10: Zero .pyc & Zero Stray Binary Hygiene Audit ===")
+    pycs = list(ROOT.rglob("*.pyc")) + list(ROOT.rglob("__pycache__"))
+    assert not pycs, f"Found .pyc/__pycache__ in pilot-ap/: {pycs}"
+    print("  GATE 10 PASS: 0 .pyc files, 0 __pycache__ dirs in pilot-ap/.")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run all offline verification gates for project-a7cii-pilot-ap.")
+    ap = argparse.ArgumentParser(description="Run all 10 offline aerospace verification gates for project-a7cii-pilot-ap.")
     ap.add_argument("--appfw", type=Path, required=True, help="Path to official Sony Ver. 2.01 appFw.so")
     ap.add_argument("--qemu", type=Path, default=None, help="Path to qemu-aarch64-static")
     ap.add_argument("--a7cii-repo", type=Path, default=None, help="Path to sony-a7cii-feature-research")
@@ -334,13 +708,16 @@ def main() -> int:
     run([py, "-B", str(ROOT / "tools" / "build_ap_package.py"), "--appfw", str(args.appfw)])
 
     gate3_elf_preflight(py, qemu_wsl)
-    gate4_bridge_loader(py, qemu_wsl)
+    gate4_bridge_and_safemode(py, qemu_wsl)
     gate5_ap_flash_fault_injection(py, qemu_wsl)
     gate6_rollback_backup_verifier(py, args.appfw)
-    gate7_sd_stager(py, args.a7cii_repo, args.helper_c2)
+    gate7_sd_stagers(py, args.a7cii_repo, args.helper_c2)
+    gate8_host_flasher_cli_torture(py, args.appfw)
+    gate9_macos_macho_compile_sweep(py)
+    gate10_hygiene_zero_pyc()
 
     print("\n======================================================================")
-    print("ALL 7 OFFLINE VERIFICATION GATES PASSED (0 USB, 0 CP NAND PATCHES)")
+    print("ALL 10 AEROSPACE OFFLINE VERIFICATION GATES PASSED (0 USB, 0 CP NAND)")
     print("======================================================================")
     return 0
 

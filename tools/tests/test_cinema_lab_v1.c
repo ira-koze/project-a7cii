@@ -125,6 +125,7 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x170u, 0x05a9ea48u, 0u, 1, 1, "Session Snapshot" },    /* 13 */
     { 0x174u, 0x05a19c10u, 0u, 1, 1, "Cinema HW Control" },   /* 14 */
     { 0x3b5u, 0x05aa76f0u, 0u, 1, 1, "Cine FIZ Cue" },        /* 15 */
+    { 0x59fu, 0x05ab4bc8u, 0u, 1, 1, "REC Focus Mag" },       /* 16 */
     /* Tab 0 G02: "Cinema Lab: Tools" (18 items <= 18) */
     { 0x42fu, 0x05a534f0u, 0u, 1, 1, "Film Recipes" },        /* 16 */
     { 0x18cu, 0x05a22440u, 0u, 1, 1, "Film Roll" },           /* 17 */
@@ -167,12 +168,15 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x26au, 0x05ae0b18u, 0u, 1, 1, "QR Slate & Share" },    /* 52 */
     { 0x40bu, 0x05ae4950u, 0u, 1, 1, "SRT Live Stream" },     /* 53 */
     { 0x40du, 0x05ade0d8u, 0u, 1, 1, "Anamorphic IBIS" },     /* 54 */
-    { 0x296u, 0x05a9e208u, 0u, 1, 1, "RAW Video Lab" },       /* 55 */
+    { 0x296u, 0x05a9e208u, 0u, 1, 1, "RAW Video Lab" },       /* 56 */
+    { 0x26cu, 0x05ae6c58u, 0u, 1, 1, "TC Jam-Sync" },         /* 57 */
+    { 0x3f9u, 0x05ada248u, 0u, 1, 1, "FreeD VP Track" },      /* 58 */
+    { 0x319u, 0x05a3c4b8u, 0u, 1, 1, "USB-C MIDI FIZ" },      /* 59 */
 };
 
 /* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
 static const u32 CONT_LEAF_IDX[CLAB_N_CONT_CHILDREN] = {
-    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 16u, 17u, 18u, 19u, 20u, 21u, 24u
+    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 17u, 18u, 19u, 20u, 21u, 22u, 25u
 };
 
 static const u32 STOCK_CONT_LEAVES[CLAB_N_CONT_CHILDREN] = {
@@ -368,12 +372,12 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 
     /* Hard Sony x24 20-element list-view safety invariants (strictly <= 18 everywhere!) */
     CHECK(tab0_n_groups == 5u);
-    CHECK(g01.n_items == 16u && g01.n_items <= 18u);
+    CHECK(g01.n_items == 17u && g01.n_items <= 18u);
     CHECK(g02.n_items == 18u && g02.n_items <= 18u);
     CHECK(g03.n_items == 8u  && g03.n_items <= 18u);
-    CHECK(g04.n_items == 14u && g04.n_items <= 18u);
+    CHECK(g04.n_items == 17u && g04.n_items <= 18u);
     CHECK(c008.nk == 18u && c008.nk <= 18u);
-    CHECK(g01.n_items + g02.n_items + g03.n_items + g04.n_items == 56u);
+    CHECK(g01.n_items + g02.n_items + g03.n_items + g04.n_items == 60u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
@@ -427,20 +431,20 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
         c_st += (u32)leaf_visible(c008.children[i].leaf_va, 2u);
         c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(g1_st == 13u && g1_mv == 15u); /* G01: 16 total */
+    CHECK(g1_st == 14u && g1_mv == 16u); /* G01: 17 total */
     CHECK(g2_st == 18u && g2_mv == 14u); /* G02: 18 total */
     for (u32 i = 0u; i < g04.n_items; i++) {
         g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);
         g4_mv += (u32)leaf_visible(g04.items[i].leaf_va, 3u);
     }
     CHECK(g3_st == 8u  && g3_mv == 8u);  /* G03: 8 Wave 33 leaves */
-    CHECK(g4_st == 14u && g4_mv == 14u); /* G04: 14 Wave 40 Frontier leaves */
+    CHECK(g4_st == 17u && g4_mv == 17u); /* G04: 17 Wave 40-43 Frontier leaves */
     CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total */
-    CHECK(g1_st + g2_st + g3_st + g4_st == 53u && g1_mv + g2_mv + g3_mv + g4_mv == 51u);
+    CHECK(g1_st + g2_st + g3_st + g4_st == 57u && g1_mv + g2_mv + g3_mv + g4_mv == 55u);
     CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && g3_st <= 18u && g3_mv <= 18u && g4_st <= 18u && g4_mv <= 18u && c_st <= 18u && c_mv <= 18u);
 
-    /* Subtest B1: Frontier OFF (default Flagship: all 14 G04 leaves en9==0) -> G04 auto-hidden (0 visible items!) */
-    for (u32 i = 42u; i < 56u; i++) g_leaves[i].en9 = 0u;
+    /* Subtest B1: Frontier OFF (default Flagship: all 17 G04 leaves en9==0) -> G04 auto-hidden (0 visible items!) */
+    for (u32 i = 43u; i < 60u; i++) g_leaves[i].en9 = 0u;
     g4_st = g4_mv = 0u;
     for (u32 i = 0u; i < g04.n_items; i++) {
         g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);
@@ -449,8 +453,8 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     CHECK(g4_st == 0u && g4_mv == 0u);
 
     /* Subtest B2: Default Flagship (opt-in Lens & Burst 0x3b8 + Camera Arcade 0x172 unloaded -> en9==0!) */
-    g_leaves[40].en9 = 0u;
     g_leaves[41].en9 = 0u;
+    g_leaves[42].en9 = 0u;
     g3_st = g3_mv = 0u;
     for (u32 i = 0u; i < g03.n_items; i++) {
         g3_st += (u32)leaf_visible(g03.items[i].leaf_va, 2u);
@@ -459,13 +463,13 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     CHECK(g3_st == 6u && g3_mv == 6u);
 
     /* Subtest C: Opt-out compaction when optional Wave 25-32.3 leaves are disabled (en9==0) */
-    g_leaves[27].en9 = 0u; /* Motion Lab off */
-    g_leaves[28].en9 = 0u; /* BT Wireless Mic off */
-    g_leaves[29].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
-    g_leaves[30].en9 = 0u; /* Ghost & Spot IRE off (--no-ghost-overlay) */
-    g_leaves[31].en9 = 0u; /* Pro Audio Lab off (--no-pro-audio) */
-    g_leaves[32].en9 = 0u; /* Cinema Vitals off (--no-cinema-vitals) */
-    g_leaves[33].en9 = 0u; /* Shutter Sound off (--no-shutter-sound) */
+    g_leaves[28].en9 = 0u; /* Motion Lab off */
+    g_leaves[29].en9 = 0u; /* BT Wireless Mic off */
+    g_leaves[30].en9 = 0u; /* RAW NR Stack off (--no-raw-stack) */
+    g_leaves[31].en9 = 0u; /* Ghost & Spot IRE off (--no-ghost-overlay) */
+    g_leaves[32].en9 = 0u; /* Pro Audio Lab off (--no-pro-audio) */
+    g_leaves[33].en9 = 0u; /* Cinema Vitals off (--no-cinema-vitals) */
+    g_leaves[34].en9 = 0u; /* Shutter Sound off (--no-shutter-sound) */
     g2_st = g2_mv = 0u;
     for (u32 i = 0u; i < g02.n_items; i++) {
         g2_st += (u32)leaf_visible(g02.items[i].leaf_va, 2u);
@@ -523,6 +527,6 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_two_group_hub_apply_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=16 [gid=63] + G02=18 [gid=65] + G03=8 [gid=66] + G04=14 [gid=67] + Cont008=18 [<=18 hard cap], 6-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=17 [gid=63] + G02=18 [gid=65] + G03=8 [gid=66] + G04=17 [gid=67] + Cont008=18 [<=18 hard cap], 6-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

@@ -543,7 +543,7 @@ int main(void) {
         g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
         g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
         u32 n1 = uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs);
-        CHECK(n1 == 1u && drvs[0] == 'A' && g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+        CHECK(n1 == 1u && drvs[0] == 'A' && g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
               "W40 /dev/mmca==0 & /dev/mmcaa=='A' collects 'A' cleanly (0 NAND probes)");
         u32 n1b = uhdr_collect_sd_drives(w40_mock_gdl, NULL, drvs);
         CHECK(n1b == 1u && drvs[0] == 'A',
@@ -561,7 +561,7 @@ int main(void) {
         g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
         g_w40_fsys_mount_mask = 0xFFFFFFFFu;
         CHECK(uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs) == 0u &&
-              g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+              g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
               "W40 NAND-only (/dev/nflasha15 mounted) fails closed (0 drives, 0 NAND probes!)");
     }
 

@@ -93,6 +93,7 @@ static const u32 BTA2DP_ALIASES[BTA2DP_NROWS] = { 1456u, 1457u, 1458u, 1459u, 14
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define UX_SRC_BTA2DP         35u
 
@@ -203,6 +204,13 @@ struct bta2dp_data {
 
     /* +0x0240+: libObj mktext label record backing store */
     u64 rec_labels[2u * BTA2DP_NLABELS];
+
+    /* Wave 41 NATV interactive bottom audio strip & corner pill state */
+    u32 natv_minimized;
+    u32 natv_action_seq;
+    u32 peak_l_dbfs_abs;
+    u32 peak_r_dbfs_abs;
+    u32 natv_has_audio;
 };
 
 _Static_assert(__builtin_offsetof(struct bta2dp_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -253,7 +261,9 @@ struct bta2dp_bsa_api {
 };
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used, visibility("hidden")))
+#endif
 const volatile struct bta2dp_hdr H = {
     BTA2DP_MAGIC, BTA2DP_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, BTA2DP_NROWS, 0u, 0u,
@@ -346,6 +356,137 @@ static void a2_copy_str(char *dst, u32 cap, const char *src) {
         }
     }
     dst[i] = '\0';
+}
+
+static u32 a2_app_str(char *dst, u32 pos, u32 cap, const char *s) {
+    if (!dst || !s || cap == 0u) return pos;
+    while (*s != '\0' && pos + 1u < cap) dst[pos++] = *s++;
+    dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+static u32 a2_app_u32(char *dst, u32 pos, u32 cap, u32 v) {
+    char tmp[12];
+    u32 n = 0u;
+    do { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; } while (v != 0u && n < 11u);
+    while (n > 0u && pos + 1u < cap) dst[pos++] = tmp[--n];
+    if (cap > 0u) dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+static u32 a2_app_ascii_v(char *dst, u32 pos, u32 cap, const volatile char *s, u32 max_in) {
+    if (!dst || !s || cap == 0u) return pos;
+    for (u32 i = 0u; i < max_in && s[i] != '\0' && pos + 1u < cap; i++) {
+        u8 ch = (u8)s[i];
+        dst[pos++] = (ch >= 0x20u && ch <= 0x7Eu) ? (char)ch : ' ';
+    }
+    dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    return pos;
+}
+
+/* =========================================================================
+ * Wave 41 NATV Unified Bottom Audio Strip & Corner Pill Integration
+ * ========================================================================= */
+__attribute__((noinline))
+static void a2_natv_clear_all(volatile struct bta2dp_data *d) {
+    if (d) __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    (void)natv_clear_card(bus, NATV_SRC_BT_A2DP);
+    (void)natv_clear_pill(bus, NATV_SRC_BT_A2DP);
+}
+
+__attribute__((noinline))
+static void a2_natv_publish_pill(void) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    (void)natv_publish_pill(bus, NATV_SRC_BT_A2DP, NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, 0u, 0u, "BT A2DP");
+}
+
+__attribute__((noinline))
+static void a2_natv_publish_card(volatile struct bta2dp_data *d, u32 mode, int force) {
+    if (!d || mode == BTA2DP_MODE_OFF || mode >= BTA2DP_NROWS) return;
+    if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) != 0u) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    if (!force && bus->card.seq != 0u && bus->card.src_id != NATV_SRC_BT_A2DP) return;
+
+    u32 has_aud = d->natv_has_audio ? 1u : 0u;
+    u32 dbl     = has_aud ? d->peak_l_dbfs_abs : 96u;
+    u32 dbr     = has_aud ? d->peak_r_dbfs_abs : 96u;
+    if (dbl > 96u) dbl = 96u;
+    if (dbr > 96u) dbr = 96u;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_BT_A2DP;
+    c.kind      = NATV_KIND_STRIP_BOTTOM;
+    c.accent    = NATV_ACCENT_CYAN;
+    c.flags     = NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU;
+    c.ttl_ms    = 0u;
+    c.meter_l   = has_aud ? bta2dp_dbfs_to_meter(dbl) : 0u;
+    c.meter_r   = has_aud ? bta2dp_dbfs_to_meter(dbr) : 0u;
+    c.meter_aux = BTA2DP_METER_HEADROOM_6DB;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, "BT A2DP MONITOR");
+
+    u32 p1 = 0u;
+    p1 = a2_app_str(c.line1, p1, NATV_LINE_CAP, "BT A2DP SBC 48KHZ");
+    if (mode == BTA2DP_MODE_MONITOR_LOLAT) {
+        (void)a2_app_str(c.line1, p1, NATV_LINE_CAP, " * 20MS");
+    } else if (mode == BTA2DP_MODE_TEST_TONE) {
+        (void)a2_app_str(c.line1, p1, NATV_LINE_CAP, " * 1KHZ");
+    } else if (mode == BTA2DP_MODE_SCAN_PAIR) {
+        (void)a2_app_str(c.line1, p1, NATV_LINE_CAP, " * SCAN");
+    } else if (mode == BTA2DP_MODE_RECONNECT) {
+        (void)a2_app_str(c.line1, p1, NATV_LINE_CAP, " * CONN");
+    } else {
+        (void)a2_app_str(c.line1, p1, NATV_LINE_CAP, " * LIVE");
+    }
+
+    u32 p2 = 0u;
+    if (has_aud) {
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "L -");
+        p2 = a2_app_u32(c.line2, p2, NATV_LINE_CAP, dbl);
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "DB  R -");
+        p2 = a2_app_u32(c.line2, p2, NATV_LINE_CAP, dbr);
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "DB");
+    } else if (d->link_state == BTA2DP_STATE_SCANNING) {
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "SCANNING EARBUDS");
+    } else if (d->link_state == BTA2DP_STATE_OPENING || d->link_state == BTA2DP_STATE_BONDING) {
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "CONNECTING A2DP");
+    } else {
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, "A2DP STANDBY");
+    }
+    if (d->cached_valid && d->cached_name[0] != '\0') {
+        p2 = a2_app_str(c.line2, p2, NATV_LINE_CAP, " * ");
+        (void)a2_app_ascii_v(c.line2, p2, NATV_LINE_CAP, d->cached_name, 24u);
+    }
+
+    if (d->btab_tapped) {
+        natv_copy_str(c.line3, NATV_LINE_CAP, "BTAB AUDIO TAP LIVE");
+    }
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[MENU] MINIMIZE");
+    (void)natv_publish_card(bus, &c);
+}
+
+__attribute__((noinline))
+static void a2_natv_poll_keys(volatile struct bta2dp_data *d) {
+    if (!d) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    natv_u32 seq = (natv_u32)__atomic_load_n(&d->natv_action_seq, __ATOMIC_ACQUIRE);
+    for (u32 i = 0u; i < 4u; i++) {
+        natv_u32 key = natv_poll_action(bus, NATV_SRC_BT_A2DP, &seq);
+        if (key == NATV_KEY_NONE) break;
+        if (key == NATV_KEY_MENU) {
+            __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
+            (void)natv_clear_card(bus, NATV_SRC_BT_A2DP);
+            a2_natv_publish_pill();
+        }
+    }
+    __atomic_store_n(&d->natv_action_seq, (u32)seq, __ATOMIC_RELEASE);
 }
 
 static u32 a2_alias_to_row(int alias) {
@@ -871,7 +1012,7 @@ static int a2_btab_read_slot(struct a2_btab_tap *t, i16 *out_lr, u32 *io_last_ti
 }
 #endif
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), used, noinline))
 #endif
 void *bta2dp_worker_main(void *arg) {
@@ -912,8 +1053,15 @@ void *bta2dp_worker_main(void *arg) {
 
         u32 rseq = __atomic_load_n(&d->req_seq, __ATOMIC_ACQUIRE);
         int new_cmd = (rseq != d->req_seen);
-        if (new_cmd) d->req_seen = rseq;
+        if (new_cmd) {
+            d->req_seen = rseq;
+            __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+            volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+            if (nb) (void)natv_clear_pill(nb, NATV_SRC_BT_A2DP);
+            a2_natv_publish_card(d, mode, 1);
+        }
         d->active_mode = mode;
+        a2_natv_poll_keys(d);
 
         if (mode == BTA2DP_MODE_SCAN_PAIR) {
             a2_close_link(&api, d);
@@ -975,7 +1123,14 @@ void *bta2dp_worker_main(void *arg) {
                 }
                 d->slots_sent++;
                 pushed++;
-                d->peak_dbfs_abs = bta2dp_pcm_peak_dbfs_abs(sc->pcm_slot, BTA2DP_SLOT_FRAMES);
+                u32 t_dbl = 96u, t_dbr = 96u;
+                bta2dp_pcm_peak_lr_dbfs_abs(sc->pcm_slot, BTA2DP_SLOT_FRAMES, &t_dbl, &t_dbr);
+                d->peak_l_dbfs_abs = t_dbl;
+                d->peak_r_dbfs_abs = t_dbr;
+                d->peak_dbfs_abs   = (t_dbl <= t_dbr) ? t_dbl : t_dbr;
+                d->natv_has_audio  = 1u;
+                a2_natv_poll_keys(d);
+                a2_natv_publish_card(d, BTA2DP_MODE_TEST_TONE, 0);
                 a2_sync_hud(d);
                 a2_sleep_ms(32u);
             }
@@ -1022,7 +1177,14 @@ void *bta2dp_worker_main(void *arg) {
             continue;
         }
         d->slots_sent++;
-        d->peak_dbfs_abs = bta2dp_pcm_peak_dbfs_abs(sc->pcm_slot, BTA2DP_SLOT_FRAMES);
+        u32 m_dbl = 96u, m_dbr = 96u;
+        bta2dp_pcm_peak_lr_dbfs_abs(sc->pcm_slot, BTA2DP_SLOT_FRAMES, &m_dbl, &m_dbr);
+        d->peak_l_dbfs_abs = m_dbl;
+        d->peak_r_dbfs_abs = m_dbr;
+        d->peak_dbfs_abs   = (m_dbl <= m_dbr) ? m_dbl : m_dbr;
+        d->natv_has_audio  = 1u;
+        a2_natv_poll_keys(d);
+        a2_natv_publish_card(d, mode, 0);
         a2_sync_hud(d);
         a2_sleep_ms(want_lowlat ? BTA2DP_LOWLAT_MS : 32u);
     }
@@ -1037,7 +1199,11 @@ exit_worker:
     d->btab_tapped   = 0u;
     d->active_mode   = BTA2DP_MODE_OFF;
     if (d->link_state != BTA2DP_STATE_ERROR) d->link_state = BTA2DP_STATE_OFF;
-    d->peak_dbfs_abs = 96u;
+    d->peak_dbfs_abs   = 96u;
+    d->peak_l_dbfs_abs = 96u;
+    d->peak_r_dbfs_abs = 96u;
+    d->natv_has_audio  = 0u;
+    a2_natv_clear_all(d);
     a2_sync_hud(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, A2_WORKER_STOPPED, __ATOMIC_RELEASE);
@@ -1088,7 +1254,7 @@ static void a2_ensure_worker(volatile struct bta2dp_data *d) {
 }
 #endif
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
 #endif
 u32 bta2dp_avail(void) {
@@ -1102,7 +1268,7 @@ u32 bta2dp_avail(void) {
 }
 
 /* 100% lock-free get(): 0 svc, 0 bl, 0 blr! Returns 0-based row index (0..5). */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), used, noinline))
 #endif
 u32 bta2dp_get(void) {
@@ -1115,7 +1281,7 @@ u32 bta2dp_get(void) {
     return (m < BTA2DP_NROWS) ? m : 0u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), used, noinline))
 #endif
 u32 bta2dp_set(u32 raw_val) {
@@ -1127,7 +1293,7 @@ u32 bta2dp_set(u32 raw_val) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), used, noinline))
 #endif
 u32 bta2dp_commit(u32 alias) {
@@ -1150,9 +1316,24 @@ u32 bta2dp_commit(u32 alias) {
 
     if (row == BTA2DP_MODE_OFF) {
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
+        a2_natv_clear_all(d);
         a2_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, "A2DP \xc2\xb7 OFF");
     } else {
         __atomic_store_n(&d->shutdown, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+        d->natv_has_audio  = 0u;
+        d->peak_l_dbfs_abs = 96u;
+        d->peak_r_dbfs_abs = 96u;
+        volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+        if (nb) {
+            (void)natv_clear_pill(nb, NATV_SRC_BT_A2DP);
+            a2_natv_publish_card(d, row, 1);
+            if (__atomic_load_n(&nb->magic, __ATOMIC_ACQUIRE) == NATV_MAGIC) {
+                __atomic_store_n(&d->natv_action_seq,
+                                 (u32)__atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE),
+                                 __ATOMIC_RELEASE);
+            }
+        }
 #ifndef HOST_TEST
         a2_ensure_worker(d);
 #endif
@@ -1161,7 +1342,7 @@ u32 bta2dp_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), used, noinline))
 #endif
 u32 bta2dp_cond(void) {
@@ -1175,7 +1356,7 @@ u32 bta2dp_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), used, noinline))
 #endif
 void bta2dp_putback(void) {
@@ -1189,5 +1370,6 @@ void bta2dp_putback(void) {
         a2_sleep_ms(20u);
     }
     d->link_state = BTA2DP_STATE_OFF;
+    a2_natv_clear_all(d);
     a2_sync_hud(d);
 }

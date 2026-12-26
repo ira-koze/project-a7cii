@@ -1,16 +1,27 @@
 /* Deterministic host fault-injection test suite for patch/pilot_ap_flash.c.
  *
- * Tests all 5 hardening guarantees:
- *   1. Two-stage fsync barrier order on install ({1,2,3} -> fsync -> {0} -> fsync)
- *      and reverse order on restore ({0} -> fsync -> {1,2,3} -> fsync).
- *   2. Atomic pilot.so install/update via temp file + fsync + renameat + dir fsync;
- *      injected write failure leaves existing pilot.so untouched.
- *   3. WBI2 preflight failure leaves appFw.so untouched;
- *      WBI2 zero failure AFTER appFw.so write triggers automatic rollback of appFw.so.
- *   4. emit_mount_failure() strictly bounds output to <= 512 bytes (zero overflow).
- *   5. purge mode refuses while appFw.so is patched, succeeds when baseline.
+ * Tests ALL 24 aerospace hardening guarantees:
+ *   Tests 1-12 (16 checks):
+ *     - WBI2 preflight bad-magic rejection & clear-before-appFw ordering
+ *     - Two-stage fsync barrier order on install ({1,2,3}->fsync->{0}->fsync)
+ *       and reverse order on restore ({0}->fsync->{1,2,3}->fsync)
+ *     - Idempotent write on already-patched appFw.so (0 writes)
+ *     - Atomic pilot.so update failure leaves existing pilot.so untouched
+ *     - Purge guards (refuses while patched or WBI2 non-zero; verifies -ENOENT)
+ *     - Mid-write I/O rollback, non-ELF rejection, partial-zero WBI2 resume,
+ *       backup write failure preservation, and mixed-window convergence
+ *   Tests 13-20 (8 NEW aerospace torture suites):
+ *     - Test 13: Read-only `preflight` mode (0 NAND writes, SHA-256 pinned, atomic_capable)
+ *     - Test 14: Battery < 60% -> preflight, write, and write-atomic abort BEFORE 1 byte written
+ *     - Test 15: Simulated ENOSPC (< 120 MiB free on nflasha15) -> write-atomic aborts BEFORE 1 byte written
+ *     - Test 16: Mid-write power loss during appFw.so.pilot.new staging -> original appFw.so 100% untouched
+ *     - Test 17: Corrupt readback SHA-256 on appFw.so.pilot.new -> rename BLOCKED, temp cleaned, original untouched
+ *     - Test 18: Corrupt readback SHA-256 on pilot.so.new -> rename BLOCKED, temp cleaned, original untouched
+ *     - Test 19: Full atomic write-verify-swap (`write-atomic`) exact order & final NAND SHA-256 before WBI2 zero
+ *     - Test 20: Full atomic stock rollback (`restore-atomic` + `restore-wbi-host`) -> bit-exact stock SHA-256 + WBI2
  */
 #define _GNU_SOURCE
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -21,7 +32,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "pilot_sha256.h"
+
 extern void pilot_flash_run_once(void);
+extern void pilot_flash_test_set_usr_free(unsigned long long free_bytes);
 
 static int g_fail_wbi_open_count = 0;
 static int g_fail_wbi_pwrite = 0;
@@ -30,12 +44,24 @@ static int g_fail_pilot_tmp_pwrite = 0;
 static int g_fail_appfw_pwrite_after_n = -1;
 static int g_appfw_pwrite_calls = 0;
 
-/* Track write/fsync order on appFw.so to verify 2-stage barrier */
+/* New aerospace atomic staging fault-injection controls */
+static int g_fail_appfw_new_pwrite_after_n = -1;
+static int g_appfw_new_pwrite_calls = 0;
+static int g_corrupt_appfw_new_readback = 0;
+static int g_corrupt_pilot_new_readback = 0;
+static int g_corrupt_pilot_tmp_readback = 0;
+static int g_rename_appfw_calls = 0;
+static int g_rename_pilot_calls = 0;
+static int g_rename_other_calls = 0;
+
+/* Track file descriptors & exact write/fsync/rename/WBI order */
 static int g_appfw_fd = -1;
+static int g_appfw_new_fd = -1;
+static int g_pilot_new_fd = -1;
 static int g_wbi_fd = -1;
 static int g_wbi_tmp_bak_fd = -1;
 static int g_pilot_tmp_fd = -1;
-static char g_event_log[4096];
+static char g_event_log[8192];
 static size_t g_event_len = 0;
 
 static void log_event(const char *ev)
@@ -57,7 +83,17 @@ static void reset_hooks(void)
     g_fail_pilot_tmp_pwrite = 0;
     g_fail_appfw_pwrite_after_n = -1;
     g_appfw_pwrite_calls = 0;
+    g_fail_appfw_new_pwrite_after_n = -1;
+    g_appfw_new_pwrite_calls = 0;
+    g_corrupt_appfw_new_readback = 0;
+    g_corrupt_pilot_new_readback = 0;
+    g_corrupt_pilot_tmp_readback = 0;
+    g_rename_appfw_calls = 0;
+    g_rename_pilot_calls = 0;
+    g_rename_other_calls = 0;
     g_appfw_fd = -1;
+    g_appfw_new_fd = -1;
+    g_pilot_new_fd = -1;
     g_wbi_fd = -1;
     g_wbi_tmp_bak_fd = -1;
     g_pilot_tmp_fd = -1;
@@ -74,11 +110,20 @@ long host_test_hook_open(const char *path, long flags, long mode)
     int fd = open(path, (int)flags, (mode_t)mode);
     if (fd < 0) return -errno;
     if (fd == g_appfw_fd) g_appfw_fd = -1;
+    if (fd == g_appfw_new_fd) g_appfw_new_fd = -1;
+    if (fd == g_pilot_new_fd) g_pilot_new_fd = -1;
     if (fd == g_wbi_fd) g_wbi_fd = -1;
     if (fd == g_wbi_tmp_bak_fd) g_wbi_tmp_bak_fd = -1;
     if (fd == g_pilot_tmp_fd) g_pilot_tmp_fd = -1;
-    if (strstr(path, "/appFw.so") != NULL && (flags & O_RDWR))
+
+    if (strstr(path, "/appFw.so.pilot.new") != NULL) {
+        g_appfw_new_fd = fd;
+    } else if (strstr(path, "/appFw.so") != NULL && (flags & O_RDWR)) {
         g_appfw_fd = fd;
+    }
+    if (strstr(path, "/pilot.so.new") != NULL) {
+        g_pilot_new_fd = fd;
+    }
     if (strstr(path, "/nflasha5") != NULL)
         g_wbi_fd = fd;
     if (strstr(path, "pilotflash.wbi.bak") != NULL)
@@ -86,6 +131,26 @@ long host_test_hook_open(const char *path, long flags, long mode)
     if (strstr(path, "/.pilot.so.tmp") != NULL)
         g_pilot_tmp_fd = fd;
     return fd;
+}
+
+long host_test_hook_pread(long fd, void *buf, unsigned long size, unsigned long long off)
+{
+    ssize_t r = pread((int)fd, buf, size, (off_t)off);
+    if (r > 0) {
+        if ((int)fd == g_appfw_new_fd && g_corrupt_appfw_new_readback) {
+            ((unsigned char *)buf)[0] ^= 0x01u;
+            g_corrupt_appfw_new_readback = 0;
+        }
+        if ((int)fd == g_pilot_new_fd && g_corrupt_pilot_new_readback) {
+            ((unsigned char *)buf)[0] ^= 0x01u;
+            g_corrupt_pilot_new_readback = 0;
+        }
+        if ((int)fd == g_pilot_tmp_fd && g_corrupt_pilot_tmp_readback) {
+            ((unsigned char *)buf)[0] ^= 0x01u;
+            g_corrupt_pilot_tmp_readback = 0;
+        }
+    }
+    return r < 0 ? -errno : (long)r;
 }
 
 long host_test_hook_pwrite(long fd, const void *buf, unsigned long size, unsigned long long off)
@@ -101,6 +166,13 @@ long host_test_hook_pwrite(long fd, const void *buf, unsigned long size, unsigne
     }
     if ((int)fd == g_pilot_tmp_fd && g_fail_pilot_tmp_pwrite) {
         return -EIO;
+    }
+    if ((int)fd == g_appfw_new_fd) {
+        g_appfw_new_pwrite_calls++;
+        if (g_fail_appfw_new_pwrite_after_n > 0 &&
+            g_appfw_new_pwrite_calls == g_fail_appfw_new_pwrite_after_n) {
+            return -EIO;
+        }
     }
     if ((int)fd == g_appfw_fd) {
         g_appfw_pwrite_calls++;
@@ -119,6 +191,10 @@ long host_test_hook_fsync(long fd)
 {
     if ((int)fd == g_appfw_fd) {
         log_event("FSYNC");
+    } else if ((int)fd == g_appfw_new_fd) {
+        log_event("APPFW_NEW_FSYNC");
+    } else if ((int)fd == g_pilot_new_fd) {
+        log_event("PILOT_NEW_FSYNC");
     }
     int r = fsync((int)fd);
     return r < 0 ? -errno : 0;
@@ -126,7 +202,17 @@ long host_test_hook_fsync(long fd)
 
 long host_test_hook_rename(const char *oldpath, const char *newpath)
 {
-    log_event("RENAME");
+    if (strstr(oldpath, "/appFw.so.pilot.new") != NULL) {
+        g_rename_appfw_calls++;
+        log_event("RENAME_APPFW");
+    } else if (strstr(oldpath, "/pilot.so.new") != NULL) {
+        g_rename_pilot_calls++;
+        log_event("RENAME_PILOT");
+    } else {
+        if (strstr(oldpath, "/.pilot.so.tmp") != NULL)
+            g_rename_other_calls++;
+        log_event("RENAME");
+    }
     int r = rename(oldpath, newpath);
     return r < 0 ? -errno : 0;
 }
@@ -155,9 +241,18 @@ static size_t read_file_bytes(const char *path, void *buf, size_t cap)
     return (size_t)n;
 }
 
-static void build_plan(const char *path, const unsigned char *orig, size_t img_size,
-                       const uint64_t offs[4], const uint32_t lens[4],
-                       unsigned char *expected_patched)
+static void compute_sha256(const void *data, size_t len, unsigned char out[32])
+{
+    pilot_sha256_ctx ctx;
+    pilot_sha256_init(&ctx);
+    pilot_sha256_update(&ctx, data, (unsigned long)len);
+    pilot_sha256_final(&ctx, out);
+}
+
+static void build_plan_ex(const char *path, const unsigned char *orig, size_t img_size,
+                          const uint64_t offs[4], const uint32_t lens[4],
+                          unsigned char *expected_patched,
+                          const unsigned char *pilot_data, size_t pilot_len)
 {
     memcpy(expected_patched, orig, img_size);
     unsigned char plan[4096];
@@ -183,13 +278,40 @@ static void build_plan(const char *path, const unsigned char *orig, size_t img_s
         }
         pos += lens[i];
     }
+    if (pilot_data && pilot_len > 0) {
+        unsigned char s_sha[32], p_sha[32], d_sha[32];
+        compute_sha256(orig, img_size, s_sha);
+        compute_sha256(expected_patched, img_size, p_sha);
+        compute_sha256(pilot_data, pilot_len, d_sha);
+        memcpy(plan + pos, "SHA2", 4); pos += 4;
+        memcpy(plan + pos, s_sha, 32); pos += 32;
+        memcpy(plan + pos, p_sha, 32); pos += 32;
+        memcpy(plan + pos, d_sha, 32); pos += 32;
+    }
     write_file_bytes(path, plan, pos);
+}
+
+static void build_plan(const char *path, const unsigned char *orig, size_t img_size,
+                       const uint64_t offs[4], const uint32_t lens[4],
+                       unsigned char *expected_patched)
+{
+    build_plan_ex(path, orig, img_size, offs, lens, expected_patched, NULL, 0);
 }
 
 int main(void)
 {
     const char *dir = PILOT_USR_LIB_DIR;
     mkdir(dir, 0755);
+
+    char battery_path[512];
+    char appfw_new_path[512];
+    char pilot_new_path[512];
+    snprintf(battery_path, sizeof(battery_path), "%s/pilotflash.battery", dir);
+    snprintf(appfw_new_path, sizeof(appfw_new_path), "%s/appFw.so.pilot.new", dir);
+    snprintf(pilot_new_path, sizeof(pilot_new_path), "%s/pilot.so.new", dir);
+    write_file_bytes(battery_path, "85\n", 3); /* fail-closed battery gate requires >= 60% */
+    unlink(appfw_new_path);
+    unlink(pilot_new_path);
 
     unsigned char orig[4096], patched[4096], cur[4096];
     for (size_t i = 0; i < sizeof(orig); ++i) orig[i] = (unsigned char)((i * 19 + 3) & 0xff);
@@ -231,9 +353,7 @@ int main(void)
     assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
     printf("PASS Test 1: WBI2 preflight rejects bad magic before touching appFw.so\n");
 
-    /* TEST 2: WBI2 clear happens BEFORE modifying appFw.so (Suggestion 1):
-     * failure leaves appFw.so completely untouched (0 writes!), cleans newly created
-     * pilot.so, AND PRESERVES WBI2 backups ! */
+    /* TEST 2: WBI2 clear happens BEFORE modifying appFw.so */
     write_file_bytes(PILOT_WBI_DEV_PATH, wbi_hdr, sizeof(wbi_hdr));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "write\n", 6);
     reset_hooks();
@@ -260,7 +380,6 @@ int main(void)
     assert(strstr(res, "RESULT=OK") != NULL);
     assert(strstr(res, "barrier=2stage") != NULL);
     assert(strstr(res, "wbi=cleared") != NULL);
-    /* Verify WBI2 was zeroed BEFORE appFw.so writes, and {1,2,3} fsync'd BEFORE window 0! */
     const char *expected_seq = "W@256:32,W@512:8,W@1024:8,FSYNC,W@32:4,FSYNC,";
     const char *wbi_pos = strstr(g_event_log, "WBI_ZERO,");
     const char *app_pos = strstr(g_event_log, expected_seq);
@@ -328,7 +447,7 @@ int main(void)
     for (int i = 0; i < 512; ++i) assert(wbi_cur[i] == 0);
     printf("PASS Test 6: Restore clears Pilot-era WBI2 BEFORE reverse 2-stage barrier\n");
 
-    /* TEST 6b: Restore WBI2 clear failure leaves appFw.so untouched (never leaves baseline+Pilot-WBI!) & preserves backup */
+    /* TEST 6b: Restore WBI2 clear failure leaves appFw.so untouched & preserves backup */
     write_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, patched, sizeof(patched));
     write_file_bytes(PILOT_WBI_DEV_PATH, pilot_era_wbi, sizeof(pilot_era_wbi));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "restore\n", 8);
@@ -342,7 +461,6 @@ int main(void)
     assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(patched));
     assert(memcmp(cur, patched, sizeof(patched)) == 0);
     assert(access(PILOT_WBI_BACKUP_PATH, F_OK) == 0);
-    /* Restore back to baseline cleanly for Test 6c/7 */
     write_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, orig, sizeof(orig));
     printf("PASS Test 6b: Restore WBI clear failure aborts before touching appFw.so & preserves WBI backup\n");
 
@@ -365,7 +483,7 @@ int main(void)
     assert(strstr(res, "RESULT=OK") != NULL && strstr(res, "wbi=restored") != NULL);
     printf("PASS Test 6c: restore-wbi refuses non-zero device header and succeeds when zero\n");
 
-    /* Host backup is explicit and uses the same zero-header guard. */
+    /* TEST 6d: host WBI restore applies zero-header guard */
     write_file_bytes(PILOT_WBI_HOST_PATH, pilot_era_wbi, sizeof(pilot_era_wbi));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "restore-wbi-host\n", 17);
     reset_hooks();
@@ -383,7 +501,7 @@ int main(void)
     assert(memcmp(cur, pilot_era_wbi, 512) == 0);
     printf("PASS Test 6d: host WBI restore applies the zero-header guard and writes the staged backup\n");
 
-    /* TEST 7a: Purge MUST refuse while /dev/nflasha5 WBI2 header is non-zero (Suggestion 3) */
+    /* TEST 7a: Purge refuses while WBI2 is non-zero */
     write_file_bytes(PILOT_FLASH_MODE_PATH, "purge\n", 6);
     reset_hooks();
     pilot_flash_run_once();
@@ -394,7 +512,7 @@ int main(void)
     assert(access(PILOT_WBI_BACKUP_PATH, F_OK) == 0);
     printf("PASS Test 7a: Purge refuses to remove pilot.so/backup while WBI2 header is non-zero\n");
 
-    /* TEST 7b: Once /dev/nflasha5 is zeroed, purge succeeds and reports verify=enoent */
+    /* TEST 7b: Purge succeeds once WBI2 is zeroed */
     write_file_bytes(PILOT_WBI_DEV_PATH, all_zero, sizeof(all_zero));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "purge\n", 6);
     reset_hooks();
@@ -437,8 +555,7 @@ int main(void)
     assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
     printf("PASS Test 9: Non-AArch64 ELF pilot.so rejected (-1006)\n");
 
-    /* TEST 10: Partially zeroed WBI2 header (interrupted clear) can be resumed & zeroed,
-     * while an untouched camera (no backup) with zeroed magic + garbage tail is STILL rejected (-2001). */
+    /* TEST 10: Partially zeroed WBI2 recovery */
     unlink(PILOT_WBI_BACKUP_PATH);
     unlink(PILOT_WBI_TMP_BACKUP_PATH);
     unsigned char partial_no_bak[512];
@@ -452,10 +569,9 @@ int main(void)
     res[rlen] = '\0';
     assert(strstr(res, "operation_rc=-2001") != NULL);
 
-    /* Now with valid backup present, simulate partial zero of bytes 0..127 (magic wiped!) */
     write_file_bytes(PILOT_WBI_BACKUP_PATH, wbi_hdr, sizeof(wbi_hdr));
     unsigned char partial_wbi[512];
-    memcpy(partial_wbi, wbi_hdr, sizeof(partial_wbi));
+    memcpy(partial_wbi, wbi_hdr, sizeof(wbi_hdr));
     memset(partial_wbi, 0, 128);
     write_file_bytes(PILOT_WBI_DEV_PATH, partial_wbi, sizeof(partial_wbi));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "clear-wbi\n", 10);
@@ -466,14 +582,11 @@ int main(void)
     assert(strstr(res, "RESULT=OK") != NULL && strstr(res, "wbi=cleared") != NULL);
     assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
     for (int i = 0; i < 512; ++i) assert(wbi_cur[i] == 0);
-    /* Verify intact backup in PILOT_WBI_BACKUP_PATH was NOT clobbered */
     assert(read_file_bytes(PILOT_WBI_BACKUP_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
     assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
     printf("PASS Test 10: Partially zeroed WBI2 resumes clearing when backup exists; rejects without backup\n");
 
-    /* TEST 11: When old backup already exists in /usr/lib/pilot_wbi_hdr.bak and writing the
-     * new header's staging backup (pilotflash.wbi.bak) fails, tool MUST fail and MUST NOT
-     * zero /dev/nflasha5 or report RESULT=OK! */
+    /* TEST 11: Backup write failure with existing old backup aborts cleanly */
     unsigned char new_wbi[512];
     memset(new_wbi, 0x88, sizeof(new_wbi));
     memcpy(new_wbi, "WBI2", 4);
@@ -488,23 +601,16 @@ int main(void)
     res[rlen] = '\0';
     assert(strstr(res, "RESULT=FAIL") != NULL);
     assert(strstr(res, "RESULT=OK") == NULL);
-    /* /dev/nflasha5 MUST still hold untouched new_wbi! */
     assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
     assert(memcmp(wbi_cur, new_wbi, 512) == 0);
-    /* Old /usr/lib/pilot_wbi_hdr.bak MUST still hold untouched wbi_hdr! */
     assert(read_file_bytes(PILOT_WBI_BACKUP_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
     assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
     printf("PASS Test 11: Backup write failure with existing old backup aborts cleanly without zeroing WBI2\n");
 
-    /* TEST 12: Interrupted 2-stage mixed window state (window 0 baseline, windows 1..3 patched):
-     *   - check reports state=mixed, window_mask=0xe, plus read-only statfs & WBI2 header telemetry
-     *   - purge refuses (appfw_not_baseline)
-     *   - mid-write I/O error on restore rolls back to EXACT pre-run mixed window bytes
-     *   - restore converges cleanly to baseline (recovered_mixed=1)
-     *   - write converges cleanly from mixed to patched (recovered_mixed=1) */
+    /* TEST 12: Mixed-window check/telemetry, rollback, and convergence */
     unsigned char mixed[4096];
     memcpy(mixed, patched, sizeof(mixed));
-    memcpy(mixed + offs[0], orig + offs[0], lens[0]); /* window 0 = baseline, windows 1..3 = patched */
+    memcpy(mixed + offs[0], orig + offs[0], lens[0]);
     write_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, mixed, sizeof(mixed));
     write_file_bytes(PILOT_WBI_DEV_PATH, wbi_hdr, sizeof(wbi_hdr));
     write_file_bytes(PILOT_FLASH_PILOT_PATH, pilot_v1, sizeof(pilot_v1));
@@ -528,7 +634,6 @@ int main(void)
     res[rlen] = '\0';
     assert(strstr(res, "reason=appfw_not_baseline") != NULL);
 
-    /* Mid-write failure from mixed state must roll back to exact pre-run mixed bytes! */
     write_file_bytes(PILOT_WBI_DEV_PATH, all_zero, sizeof(all_zero));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "restore\n", 8);
     reset_hooks();
@@ -541,7 +646,6 @@ int main(void)
     assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(mixed));
     assert(memcmp(cur, mixed, sizeof(mixed)) == 0);
 
-    /* Normal restore from mixed state converges to exact baseline */
     write_file_bytes(PILOT_WBI_DEV_PATH, wbi_hdr, sizeof(wbi_hdr));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "restore\n", 8);
     reset_hooks();
@@ -555,7 +659,6 @@ int main(void)
     assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
     assert(memcmp(cur, orig, sizeof(orig)) == 0);
 
-    /* Normal write from mixed state converges to exact patched */
     write_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, mixed, sizeof(mixed));
     write_file_bytes(PILOT_WBI_DEV_PATH, wbi_hdr, sizeof(wbi_hdr));
     write_file_bytes(PILOT_FLASH_MODE_PATH, "write\n", 6);
@@ -570,6 +673,250 @@ int main(void)
     assert(memcmp(cur, patched, sizeof(patched)) == 0);
     printf("PASS Test 12: Mixed-window check/telemetry, exact per-window rollback, and restore/write convergence\n");
 
-    printf("ALL 16 FAULT-INJECTION TESTS PASSED\n");
+    /* ========================================================================
+     * WAVE 42 AEROSPACE TORTURE TESTS (Tests 13..20)
+     * ======================================================================== */
+
+    /* Upgrade plan to include SHA2 100-byte full-image trailer */
+    build_plan_ex(PILOT_FLASH_PLAN_PATH, orig, sizeof(orig), offs, lens, patched,
+                  pilot_v1, sizeof(pilot_v1));
+    write_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, orig, sizeof(orig));
+    write_file_bytes(PILOT_FLASH_PILOT_PATH, pilot_v1, sizeof(pilot_v1));
+    write_file_bytes(PILOT_WBI_DEV_PATH, wbi_hdr, sizeof(wbi_hdr));
+    unlink(PILOT_BOOTSTRAP_PATH);
+    unlink(PILOT_WBI_BACKUP_PATH);
+
+    /* TEST 13: Read-Only `preflight` mode (0 bytes written to NAND, SHA-256 verified) */
+    write_file_bytes(battery_path, "88\n", 3);
+    pilot_flash_test_set_usr_free(61339648ULL); /* real Sony Ver. 2.01 nflasha15 58.50 MiB */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "preflight\n", 10);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=OK") != NULL);
+    assert(strstr(res, "mode=preflight") != NULL);
+    assert(strstr(res, "nand_writes=0") != NULL);
+    assert(strstr(res, "sha256_pinned=1") != NULL);
+    assert(strstr(res, "battery_pct=88") != NULL);
+    assert(strstr(res, "atomic_capable=0") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_appfw_new_pwrite_calls == 0);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    printf("PASS Test 13: Read-only preflight verifies SHA-256 & reports 58.50 MiB atomic_capable=0 (0 NAND writes)\n");
+
+    /* TEST 14: Battery < 60% -> preflight & write-atomic abort BEFORE 1 byte written */
+    write_file_bytes(battery_path, "59\n", 3);
+    pilot_flash_test_set_usr_free(160ULL * 1024ULL * 1024ULL);
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "reason=battery_low") != NULL);
+    assert(strstr(res, "battery_pct=59") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_appfw_new_pwrite_calls == 0);
+    assert(g_rename_appfw_calls == 0 && g_rename_pilot_calls == 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    printf("PASS Test 14: Battery 59%% (< 60%%) aborts write-atomic BEFORE 1 byte written\n");
+
+    /* TEST 14b: Missing battery telemetry fails CLOSED across preflight, write, write-atomic & pilot */
+    unlink(battery_path);
+    {
+        const char *gated_modes[4] = {"preflight\n", "write\n", "write-atomic\n", "pilot\n"};
+        for (int mi = 0; mi < 4; ++mi) {
+            write_file_bytes(PILOT_FLASH_MODE_PATH, gated_modes[mi], strlen(gated_modes[mi]));
+            reset_hooks();
+            pilot_flash_run_once();
+            rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+            res[rlen] = '\0';
+            assert(strstr(res, "RESULT=FAIL") != NULL);
+            assert(strstr(res, "reason=battery_unknown") != NULL);
+            assert(strstr(res, "battery_pct=-1") != NULL);
+            assert(g_appfw_pwrite_calls == 0 && g_appfw_new_pwrite_calls == 0);
+            assert(g_rename_appfw_calls == 0 && g_rename_pilot_calls == 0 && g_rename_other_calls == 0);
+        }
+        assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+        assert(memcmp(cur, orig, sizeof(orig)) == 0);
+        assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    }
+    printf("PASS Test 14b: Missing battery telemetry fails CLOSED on preflight/write/write-atomic/pilot (0 writes)\n");
+
+    /* TEST 15: Simulated ENOSPC (< 120 MiB free on nflasha15) -> aborts BEFORE 1 byte written */
+    write_file_bytes(battery_path, "92\n", 3);
+    pilot_flash_test_set_usr_free(61339648ULL); /* 58.50 MiB < 120 MiB required for atomic staging */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "reason=statfs_preflight") != NULL);
+    assert(strstr(res, "operation_rc=-28") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_appfw_new_pwrite_calls == 0);
+    assert(access(appfw_new_path, F_OK) != 0);
+    assert(access(pilot_new_path, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    printf("PASS Test 15: Simulated ENOSPC (58.50 MiB < 120 MiB) aborts write-atomic with -28 BEFORE 1 byte written\n");
+
+    /* TEST 16: Mid-write power loss during appFw.so.pilot.new staging -> original appFw.so 100% untouched */
+    pilot_flash_test_set_usr_free(160ULL * 1024ULL * 1024ULL);
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    g_fail_appfw_new_pwrite_after_n = 1;
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "operation_rc=-3002") != NULL);
+    assert(g_appfw_pwrite_calls == 0);
+    assert(g_rename_appfw_calls == 0 && g_rename_pilot_calls == 0);
+    assert(access(appfw_new_path, F_OK) != 0);
+    assert(access(pilot_new_path, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
+    printf("PASS Test 16: Mid-write power loss during .new staging leaves original appFw.so & WBI2 100%% untouched\n");
+
+    /* TEST 17: Corrupt readback SHA-256 on appFw.so.pilot.new -> rename BLOCKED, temps cleaned */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    g_corrupt_appfw_new_readback = 1;
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "operation_rc=-3005") != NULL);
+    assert(g_appfw_pwrite_calls == 0);
+    assert(g_rename_appfw_calls == 0 && g_rename_pilot_calls == 0);
+    assert(access(appfw_new_path, F_OK) != 0);
+    assert(access(pilot_new_path, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
+    printf("PASS Test 17: Corrupt appFw.so.pilot.new readback SHA-256 blocks rename, cleans temps, original untouched\n");
+
+    /* TEST 18: Corrupt readback SHA-256 on pilot.so.new -> rename BLOCKED, temps cleaned */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    g_corrupt_pilot_new_readback = 1;
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "operation_rc=-1004") != NULL);
+    assert(g_rename_appfw_calls == 0 && g_rename_pilot_calls == 0);
+    assert(access(pilot_new_path, F_OK) != 0);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    printf("PASS Test 18: Corrupt pilot.so.new readback SHA-256 blocks rename, cleans temps, original untouched\n");
+
+    /* TEST 18b: 2-stage `write` with SHA2 plan rejects tampered source pilot.so (-1009) before rename/WBI/appFw */
+    write_file_bytes(PILOT_FLASH_PILOT_PATH, pilot_v2, sizeof(pilot_v2)); /* mismatches pinned pilot_v1 SHA-256 */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write\n", 6);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "operation_rc=-1009") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_rename_other_calls == 0);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
+    printf("PASS Test 18b: 2-stage write rejects tampered source pilot.so via pinned SHA-256 (-1009)\n");
+
+    /* TEST 18c: 2-stage `write` rejects corrupt .pilot.so.tmp readback SHA-256 (-1004) BEFORE rename */
+    write_file_bytes(PILOT_FLASH_PILOT_PATH, pilot_v1, sizeof(pilot_v1));
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write\n", 6);
+    reset_hooks();
+    g_corrupt_pilot_tmp_readback = 1;
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=FAIL") != NULL);
+    assert(strstr(res, "operation_rc=-1004") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_rename_other_calls == 0);
+    assert(access(PILOT_BOOTSTRAP_TMP_PATH, F_OK) != 0);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
+    printf("PASS Test 18c: 2-stage write rejects corrupt .pilot.so.tmp readback SHA-256 (-1004) before rename\n");
+
+    /* TEST 19: Full aerospace atomic write-verify-swap (`write-atomic`) exact ordering */
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "write-atomic\n", 13);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=OK") != NULL);
+    assert(strstr(res, "mode=write-atomic") != NULL);
+    assert(strstr(res, "atomic=1") != NULL);
+    assert(strstr(res, "sha256=VERIFIED") != NULL);
+    assert(strstr(res, "wbi=cleared") != NULL);
+    assert(g_appfw_pwrite_calls == 0); /* NEVER modified appFw.so in-place! */
+    assert(g_rename_pilot_calls == 1 && g_rename_appfw_calls == 1);
+    {
+        const char *p_fsync = strstr(g_event_log, "PILOT_NEW_FSYNC,");
+        const char *a_fsync = strstr(g_event_log, "APPFW_NEW_FSYNC,");
+        const char *rn_p    = strstr(g_event_log, "RENAME_PILOT,");
+        const char *rn_a    = strstr(g_event_log, "RENAME_APPFW,");
+        const char *wbi_z   = strstr(g_event_log, "WBI_ZERO,");
+        assert(p_fsync && a_fsync && rn_p && rn_a && wbi_z);
+        assert(p_fsync < a_fsync && a_fsync < rn_p && rn_p < rn_a && rn_a < wbi_z);
+    }
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(patched));
+    assert(memcmp(cur, patched, sizeof(patched)) == 0);
+    assert(read_file_bytes(PILOT_BOOTSTRAP_PATH, pilot_read, sizeof(pilot_read)) == sizeof(pilot_v1));
+    assert(memcmp(pilot_read, pilot_v1, sizeof(pilot_v1)) == 0);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    for (int i = 0; i < 512; ++i) assert(wbi_cur[i] == 0);
+    printf("PASS Test 19: Full atomic write-verify-swap orders .new fsync -> SHA-256 -> rename -> final SHA-256 -> WBI2 zero\n");
+
+    /* TEST 20: Full atomic stock rollback (`restore-atomic` + `purge` + `restore-wbi-host`) */
+    write_file_bytes(PILOT_WBI_HOST_PATH, wbi_hdr, sizeof(wbi_hdr));
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "restore-atomic\n", 15);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=OK") != NULL);
+    assert(strstr(res, "mode=restore-atomic") != NULL);
+    assert(strstr(res, "state=baseline") != NULL);
+    assert(strstr(res, "sha256=VERIFIED") != NULL);
+    assert(g_appfw_pwrite_calls == 0 && g_rename_appfw_calls == 1);
+    assert(read_file_bytes(PILOT_FLASH_TEST_APPFW_PATH, cur, sizeof(cur)) == sizeof(orig));
+    assert(memcmp(cur, orig, sizeof(orig)) == 0);
+
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "purge\n", 6);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=OK") != NULL && strstr(res, "mode=purge") != NULL);
+    assert(access(PILOT_BOOTSTRAP_PATH, F_OK) != 0);
+
+    write_file_bytes(PILOT_FLASH_MODE_PATH, "restore-wbi-host\n", 17);
+    reset_hooks();
+    pilot_flash_run_once();
+    rlen = read_file_bytes(PILOT_FLASH_RESULT_PATH, res, sizeof(res) - 1);
+    res[rlen] = '\0';
+    assert(strstr(res, "RESULT=OK") != NULL && strstr(res, "wbi=restored") != NULL);
+    assert(read_file_bytes(PILOT_WBI_DEV_PATH, wbi_cur, sizeof(wbi_cur)) == 512);
+    assert(memcmp(wbi_cur, wbi_hdr, 512) == 0);
+    printf("PASS Test 20: Full atomic stock rollback + purge + WBI2 restore verified bit-exact\n");
+
+    unlink(battery_path);
+    printf("ALL 27 AEROSPACE FAULT-INJECTION TESTS PASSED\n");
     return 0;
 }

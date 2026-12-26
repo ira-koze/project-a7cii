@@ -944,7 +944,8 @@ def main():
         build_pool_header(pool_h, appfw, libobj, libsencore, label_slots, cave_bin, cave_stock4, hook_patches)
         blk_img, blk_raw_len, rows_off, syms = compile_pic_block(pool_h, block_rows)
         write_cave_test_header(td / "bt_earbud_mic_cave_test.h", cave_bin, cave_syms)
-        host_out, qemu_out = run_c_unit_tests(td, skip_qemu=args.skip_qemu)
+        skip_qemu = args.skip_qemu or _paths.skip_qemu()
+        host_out, qemu_out = run_c_unit_tests(td, skip_qemu=skip_qemu)
 
     role_off = {
         "rows": rows_off,
@@ -1018,7 +1019,7 @@ def main():
 
     run_c2_selftests(pins)
     l1_rep = None
-    if not args.skip_qemu:
+    if not (args.skip_qemu or _paths.skip_qemu()):
         l1_rep = run_layer1_coexistence_smoke(pins)
 
     des_doc = {

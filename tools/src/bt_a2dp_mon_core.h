@@ -434,15 +434,14 @@ static inline void bta2dp_fill_tone_1khz_stereo(a2_i16 *out_lr, a2_u32 nframes,
     if (io_phase) *io_phase = ph;
 }
 
-static inline a2_u32 bta2dp_pcm_peak_dbfs_abs(const a2_i16 *lr, a2_u32 nframes) {
-    if (!lr || nframes == 0u) return 96u;
-    a2_u32 pk = 0u;
-    a2_u32 nsamp = nframes * 2u;
-    for (a2_u32 i = 0u; i < nsamp; ++i) {
-        a2_i32 v = (a2_i32)lr[i];
-        a2_u32 a = (v < 0) ? (a2_u32)(-v) : (a2_u32)v;
-        if (a > pk) pk = a;
-    }
+#define BTA2DP_METER_HEADROOM_6DB 90u /* Exact -6 dBFS mark on -60..0 dBFS meter bar */
+
+static inline a2_u32 bta2dp_dbfs_to_meter(a2_u32 dbfs_abs) {
+    if (dbfs_abs >= 60u) return 0u;
+    return ((60u - dbfs_abs) * 100u) / 60u;
+}
+
+static inline a2_u32 bta2dp_peak_to_dbfs_abs(a2_u32 pk) {
     if (pk == 0u) return 96u;
     if (pk >= 32767u) return 0u;
     /* Normalize pk into [16384..32767] by 6.02 dB octaves, then 1 dB LUT refinement */
@@ -457,6 +456,32 @@ static inline a2_u32 bta2dp_pcm_peak_dbfs_abs(const a2_i16 *lr, a2_u32 nframes) 
         if (pk < (a2_u32)SUB[j]) db++;
     }
     return (db > 96u) ? 96u : db;
+}
+
+static inline void bta2dp_pcm_peak_lr_dbfs_abs(const a2_i16 *lr, a2_u32 nframes,
+                                               a2_u32 *out_l_db, a2_u32 *out_r_db) {
+    if (!lr || nframes == 0u) {
+        if (out_l_db) *out_l_db = 96u;
+        if (out_r_db) *out_r_db = 96u;
+        return;
+    }
+    a2_u32 pkl = 0u, pkr = 0u;
+    for (a2_u32 i = 0u; i < nframes; ++i) {
+        a2_i32 vl = (a2_i32)lr[2u * i + 0u];
+        a2_i32 vr = (a2_i32)lr[2u * i + 1u];
+        a2_u32 al = (vl < 0) ? (a2_u32)(-vl) : (a2_u32)vl;
+        a2_u32 ar = (vr < 0) ? (a2_u32)(-vr) : (a2_u32)vr;
+        if (al > pkl) pkl = al;
+        if (ar > pkr) pkr = ar;
+    }
+    if (out_l_db) *out_l_db = bta2dp_peak_to_dbfs_abs(pkl);
+    if (out_r_db) *out_r_db = bta2dp_peak_to_dbfs_abs(pkr);
+}
+
+static inline a2_u32 bta2dp_pcm_peak_dbfs_abs(const a2_i16 *lr, a2_u32 nframes) {
+    a2_u32 dbl = 96u, dbr = 96u;
+    bta2dp_pcm_peak_lr_dbfs_abs(lr, nframes, &dbl, &dbr);
+    return (dbl <= dbr) ? dbl : dbr;
 }
 
 #endif /* BT_A2DP_MON_CORE_H */

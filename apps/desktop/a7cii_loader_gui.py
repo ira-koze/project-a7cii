@@ -86,6 +86,9 @@ class A7CIILoaderApp:
         self.qr_labs_var = tk.BooleanVar(value=False)
         self.srt_monitor_var = tk.BooleanVar(value=False)
         self.anamorphic_ibis_var = tk.BooleanVar(value=False)
+        self.tc_jamsync_var = tk.BooleanVar(value=False)
+        self.freed_vp_var = tk.BooleanVar(value=False)
+        self.midi_fiz_var = tk.BooleanVar(value=False)
         self.af_spot_var = tk.BooleanVar(value=False)
         self.lab_allfps_var = tk.BooleanVar(value=False)
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
@@ -514,6 +517,33 @@ class A7CIILoaderApp:
         )
         self.anamorphic_ibis_cb.pack(anchor="w", pady=1)
 
+        self.tc_jamsync_cb = ttk.Checkbutton(
+            tv_card,
+            text="--tc-jamsync  (Dual-Mode Studio Timecode Jam-Sync: 3.5 mm SMPTE LTC + LAN UDP :9042 + TOD RTC)",
+            variable=self.tc_jamsync_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.tc_jamsync_cb.pack(anchor="w", pady=1)
+
+        self.freed_vp_cb = ttk.Checkbutton(
+            tv_card,
+            text="--freed-vp  (Native FreeD D1 60 Hz Virtual Production UDP + REC-Stop SMPTE RIS camdkit JSON)",
+            variable=self.freed_vp_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.freed_vp_cb.pack(anchor="w", pady=1)
+
+        self.midi_fiz_cb = ttk.Checkbutton(
+            tv_card,
+            text="--midi-fiz  (Zero-Motor USB-C MIDI / HID Cinema FIZ: E-Mount Focus, Iris, ISO, Shutter, A-B & REC)",
+            variable=self.midi_fiz_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.midi_fiz_cb.pack(anchor="w", pady=1)
+
         self.af_spot_cb = ttk.Checkbutton(
             tv_card,
             text="--af-spot  (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
@@ -722,7 +752,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 52 v40.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 53 v43.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -896,6 +926,9 @@ class A7CIILoaderApp:
             qr_labs=bool(self.qr_labs_var.get()),
             srt_monitor=bool(self.srt_monitor_var.get()),
             anamorphic_ibis=bool(self.anamorphic_ibis_var.get()),
+            tc_jamsync=bool(self.tc_jamsync_var.get()),
+            freed_vp=bool(self.freed_vp_var.get()),
+            midi_fiz=bool(self.midi_fiz_var.get()),
             af_spot=bool(self.af_spot_var.get()),
             lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
             lab_allfps=bool(self.lab_allfps_var.get()),
@@ -1059,6 +1092,9 @@ class A7CIILoaderApp:
             self.qr_labs_var.set(False)
             self.srt_monitor_var.set(False)
             self.anamorphic_ibis_var.set(False)
+            self.tc_jamsync_var.set(False)
+            self.freed_vp_var.set(False)
+            self.midi_fiz_var.set(False)
             self.af_spot_var.set(False)
             self.unlock_lang_var.set(False)
             self.force_english_var.set(False)
@@ -1109,6 +1145,9 @@ class A7CIILoaderApp:
         self.qr_labs_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.srt_monitor_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.anamorphic_ibis_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.tc_jamsync_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.freed_vp_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.midi_fiz_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")

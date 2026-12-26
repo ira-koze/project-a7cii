@@ -1,11 +1,13 @@
 /*
- * motion_lab_core.h — Wave 28 Computational Photography & Time-Motion Engine (`motion_lab_c2_v1`)
+ * motion_lab_core.h — Wave 28/42 Computational Photography, Time-Motion & Ultra-Fast E-Shutter Engine
+ *                     (`motion_lab_c2_v1`):
  *                     In-Camera Zero-ND Smooth Reflection ARM64 NEON Long-Exposure Stacker +
+ *                     1/12800 s IMX710 Silicon-Safe Electronic Shutter (14-bit & 12-bit) +
  *                     Holy-Grail Day-to-Night Exposure-Ramping Timelapse + Focus-Bracketed Hypertimelapse
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
  * Strictly 100% volatile RAM-only, 0 NVRAM, 0 floating-point, 0 libc heap (anonymous mmap scratch
- * unmapped on finish!), 0 ADRP, 0 ARMv8.1 LSE, 0 B RX cave, exclusive donor didx=0x044b!
+ * unmapped on finish!), 0 ADRP, 0 ARMv8.1 LSE, 0 B AP/CP RX cave, exclusive donor didx=0x044b!
  */
 #ifndef MOTION_LAB_CORE_H
 #define MOTION_LAB_CORE_H
@@ -21,10 +23,10 @@ typedef signed long long   i64;
 
 /* 7 Native Menu Modes on exclusive Ver. 2.01 donor leaf 0x05AF3EA8 (didx=0x044b, grp=1086, rows 3377..3383) */
 enum ml_mode {
-    ML_MODE_OFF_RESTORE  = 0u, /* Row 0 (3377): Abort active session & restore saved stock shutter/AF/EV/ISO/Bulb */
+    ML_MODE_OFF_RESTORE  = 0u, /* Row 0 (3377): Abort session, restore stock HW & stock 1/8000s E-Shutter CP RAM */
     ML_MODE_SMOOTH_8F    = 1u, /* Row 1 (3378): Zero-ND Smooth Reflection 8-frame  (3-stop ND equiv, NEON >>3)    */
     ML_MODE_SMOOTH_16F   = 2u, /* Row 2 (3379): Zero-ND Smooth Reflection 16-frame (4-stop ND equiv, NEON >>4)    */
-    ML_MODE_SMOOTH_32F   = 3u, /* Row 3 (3380): Zero-ND Smooth Reflection 32-frame (5-stop ND equiv, NEON >>5)    */
+    ML_MODE_ESHUT_12800  = 3u, /* Row 3 (3380): Ultra-Fast E-Shutter 1/12800s (0x1DAA, 77.01us >= 68.94us 14-bit) */
     ML_MODE_HG_SUNSET    = 4u, /* Row 4 (3381): Holy-Grail Sunset Day-to-Night 1/3-EV Ramp + Auto-Bulb >30s       */
     ML_MODE_HG_SUNRISE   = 5u, /* Row 5 (3382): Holy-Grail Sunrise Night-to-Day 1/3-EV Ramp + Auto-Bulb exit      */
     ML_MODE_FOCUS_HYPERTL= 6u, /* Row 6 (3383): Focus-Bracketed Hypertimelapse (interval + smooth focus sweep)    */
@@ -48,7 +50,12 @@ enum ml_err {
     ML_ERR_NO_FRAMES       = 12u,
     ML_ERR_THERMAL_ABORT   = 13u,
     ML_ERR_LENS_CHANGED    = 14u,
-    ML_ERR_CANCELLED       = 15u
+    ML_ERR_CANCELLED       = 15u,
+    ML_ERR_REC_ACTIVE      = 16u,
+    ML_ERR_NO_SENCORE      = 17u,
+    ML_ERR_DMA_FAIL        = 18u,
+    ML_ERR_CP_GUARD        = 19u,
+    ML_ERR_CP_VERIFY       = 20u
 };
 
 /* NEON JPEG stacker limits: supports up to 33 MP (7008x4672) strip-by-strip OR full-frame mmap scratch */
@@ -305,6 +312,93 @@ static inline u32 ml_resolve_scrmgr_top_sid(const volatile u64 *view9,
         return sid3[0];
     }
     return 0x4b7u;
+}
+
+/* =========================================================================
+ * Wave 42 Target B: IMX710 Silicon-Safe Ultra-Fast E-Shutter (1/12800 s)
+ *   - 0 B CP code cave, 0 I-cache flush, 0 NVRAM, pure volatile CP RAM!
+ *   - IMX710 14-bit Still (0x00a000, HMAX=1042) hardware floor = 68.944 us (1/14,504 s)
+ *   - IMX710 12-bit Cont  (0x00a100, HMAX=488)  hardware floor = 34.306 us (1/29,150 s)
+ *   - APEX Tv 0x1DAA (1/12800 s nominal) = 77.010 us -> +11.7% headroom in BOTH 14b & 12b!
+ *   - Mechanical Shutter 1/4000 s (0x1C00 @ 0x01AA4BEA & 0x01AA4C02) is strictly READ-ONLY!
+ * ========================================================================= */
+#define ML_CP_ESHUT_BASE_VA         0x01AA4B4Au /* BKID 0x02a6000c +0x00: E-Shutter TvMax (0x1D00 -> 0x1DAA) */
+#define ML_CP_ESHUT_TVMAX_VA        0x01AA4BE2u /* BKID 0x02a6000c +0x98: 0x008cbbbe(1) E-Shut Max (0x1D00 -> 0x1DAA) */
+#define ML_CP_MECH_VAR_GUARD_VA     0x01AA4BEAu /* BKID 0x02a6000c +0xA0: READ-ONLY Mech Var Guard (0x1C00) */
+#define ML_CP_ESHUT_VAR_VA          0x01AA4BECu /* BKID 0x02a6000c +0xA2: Var-Shutter E-Shut Max (0x1CF8 -> 0x1DA2) */
+#define ML_CP_MECH_TVMAX_GUARD_VA   0x01AA4C02u /* BKID 0x02a6000c +0xB8: READ-ONLY Mech TvMax Guard (0x1C00) */
+#define ML_CP_AE_FLOOR_GUARD_VA     0x01AA4DFEu /* BKID 0x02a60010 +0x14: READ-ONLY AE 30s Floor Guard (0x0800) */
+#define ML_CP_ESHUT_AE_VA           0x01AA4E00u /* BKID 0x02a60010 +0x16: AE Exposure Ceiling (0x1D00 -> 0x1DAA) */
+
+#define ML_TV_MECH_STOCK            0x1C00u     /* 1/4000 s nominal (244.14 us) — NEVER WRITTEN! */
+#define ML_TV_ESHUT_STOCK           0x1D00u     /* 1/8000 s nominal (122.07 us) */
+#define ML_TV_ESHUT_VAR_STOCK       0x1CF8u     /* 0x1D00 - 8 (stock anti-flicker var margin) */
+#define ML_TV_ESHUT_12800           0x1DAAu     /* 1/12800 s nominal (77.01 us, universal 14-bit & 12-bit safe) */
+#define ML_TV_ESHUT_VAR_12800       0x1DA2u     /* 0x1DAA - 8 (preserves exact stock -8 var margin) */
+#define ML_TV_AE_FLOOR_STOCK        0x0800u     /* 30 s slow-end floor guard */
+
+#define ML_IMX710_14B_FLOOR_NS      68944u      /* 68.944 us (14-bit Still mode 0x00a000) */
+#define ML_IMX710_12B_FLOOR_NS      34306u      /* 34.306 us (12-bit Cont mode 0x00a100) */
+#define ML_IMX710_12800_EXP_NS      77010u      /* 77.010 us (Tv = 0x1DAA, SAFE in 14b & 12b!) */
+#define ML_IMX710_16000_EXP_NS      61035u      /* 61.035 us (Tv = 0x1E00, UNSAFE in 14b Single!) */
+#define ML_IMX710_32000_EXP_NS      30518u      /* 30.518 us (Tv = 0x1F00, UNSAFE in ALL Still modes!) */
+
+struct ml_eshut_snap {
+    u16 s_base;      /* 0x01AA4B4A */
+    u16 s_tvmax;     /* 0x01AA4BE2 */
+    u16 s_mech_var;  /* 0x01AA4BEA (RO guard == 0x1C00) */
+    u16 s_var;       /* 0x01AA4BEC */
+    u16 s_mech_max;  /* 0x01AA4C02 (RO guard == 0x1C00) */
+    u16 s_ae_floor;  /* 0x01AA4DFE (RO guard == 0x0800) */
+    u16 s_ae_max;    /* 0x01AA4E00 */
+};
+
+/* Strict 4-slot CP write fence: permits ONLY the 4 volatile u16 E-Shutter ceiling addresses! */
+static inline int ml_eshut_write_allowed(u32 cp_va, u32 len) {
+    if (len != 2u) return 0;
+    return (cp_va == ML_CP_ESHUT_BASE_VA  ||
+            cp_va == ML_CP_ESHUT_TVMAX_VA ||
+            cp_va == ML_CP_ESHUT_VAR_VA   ||
+            cp_va == ML_CP_ESHUT_AE_VA) ? 1 : 0;
+}
+
+/* Fail-closed RecStatus decoder: returns 1u (active/blocked) if appFw base or getter prologue is unverified. */
+static inline u32 ml_rec_status_or_fail_closed(int base_and_prologue_ok, u32 raw_rec_status) {
+    return base_and_prologue_ok ? raw_rec_status : 1u;
+}
+
+/* Silicon safety predicate: exposure time must satisfy IMX710 14-bit SHR0 hardware floor. */
+static inline int ml_eshut_exp_ns_safe_14b(u32 exp_ns) {
+    return (exp_ns >= ML_IMX710_14B_FLOOR_NS) ? 1 : 0;
+}
+
+/* Verify all 3 read-only guards AND confirm all 4 writable slots are exact stock or target. */
+static inline int ml_eshut_guards_ok(const struct ml_eshut_snap *s) {
+    if (!s) return 0;
+    if (s->s_mech_var != ML_TV_MECH_STOCK)     return 0;
+    if (s->s_mech_max != ML_TV_MECH_STOCK)     return 0;
+    if (s->s_ae_floor != ML_TV_AE_FLOOR_STOCK) return 0;
+    if (s->s_base  != ML_TV_ESHUT_STOCK     && s->s_base  != ML_TV_ESHUT_12800)     return 0;
+    if (s->s_tvmax != ML_TV_ESHUT_STOCK     && s->s_tvmax != ML_TV_ESHUT_12800)     return 0;
+    if (s->s_var   != ML_TV_ESHUT_VAR_STOCK && s->s_var   != ML_TV_ESHUT_VAR_12800) return 0;
+    if (s->s_ae_max!= ML_TV_ESHUT_STOCK     && s->s_ae_max!= ML_TV_ESHUT_12800)     return 0;
+    return 1;
+}
+
+static inline int ml_eshut_is_armed(const struct ml_eshut_snap *s) {
+    if (!ml_eshut_guards_ok(s)) return 0;
+    return (s->s_base   == ML_TV_ESHUT_12800     &&
+            s->s_tvmax  == ML_TV_ESHUT_12800     &&
+            s->s_var    == ML_TV_ESHUT_VAR_12800 &&
+            s->s_ae_max == ML_TV_ESHUT_12800) ? 1 : 0;
+}
+
+static inline int ml_eshut_is_stock(const struct ml_eshut_snap *s) {
+    if (!ml_eshut_guards_ok(s)) return 0;
+    return (s->s_base   == ML_TV_ESHUT_STOCK     &&
+            s->s_tvmax  == ML_TV_ESHUT_STOCK     &&
+            s->s_var    == ML_TV_ESHUT_VAR_STOCK &&
+            s->s_ae_max == ML_TV_ESHUT_STOCK) ? 1 : 0;
 }
 
 #endif

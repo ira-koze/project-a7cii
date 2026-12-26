@@ -277,6 +277,9 @@ _Static_assert(sizeof(struct shutter_data) <= 4096u, "shutter_data must fit insi
 
 static inline int sh_is_removable_sd_dev(const char *s) {
     if (!s) return 0;
+    if (s[0] == '/' && s[1] == 'n' && s[2] == 'o' && s[3] == 'n' && s[4] == 'd' &&
+        s[5] == 'e' && s[6] == 'v' && s[7] == '/' && s[8] == 'r' && s[9] == 'm' &&
+        s[10] >= '0' && s[10] <= '3' && s[11] == '\0') return 1;
     if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
     if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
         (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) return 1;
@@ -303,17 +306,19 @@ static inline char sh_fsys_probe_sd_drive(sh_fsys_get_drive_letter_t get_drv,
                                           sh_fsys_get_mount_drives_t get_mask,
                                           const volatile u8 *media_slots_3x70) {
     static const char sd_devs_z[] =
+        "/nondev/rm2\0"   "/nondev/rm1\0"   "/nondev/rm3\0"
         "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
         "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
         "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
     if (!get_drv) return '\0';
     int have_mask = get_mask ? 1 : 0;
     u32 mask = have_mask ? get_mask() : 0u;
-    for (u32 i = 0u; i < 14u; i++) {
+    for (u32 i = 0u; i < 17u; i++) {
         char drv = sh_norm_sd_drive(get_drv(sh_zstr_nth(sd_devs_z, i)), mask, have_mask);
         if (drv != '\0') return drv;
     }
     if (media_slots_3x70) {
+        int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
         for (u32 s = 0u; s < 3u; s++) {
             const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
             char sdev[24];
@@ -322,11 +327,12 @@ static inline char sh_fsys_probe_sd_drive(sh_fsys_get_drive_letter_t get_drv,
                 if (sdev[j] == '\0') break;
             }
             sdev[21] = '\0';
-            if (!sh_is_removable_sd_dev(sdev)) continue;
-            char sdrv = sh_norm_sd_drive((int)ent[0x19u], mask, have_mask);
-            if (sdrv == '\0') continue;
-            char chk = sh_norm_sd_drive(get_drv(sdev), mask, have_mask);
-            if (chk == sdrv) return chk;
+            if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
+            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
+                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
+            if (mtype != 3u && mtype != 9u && !sh_is_removable_sd_dev(sdev)) continue;
+            char sdrv = sh_norm_sd_drive((int)ent[0x19u], mask, slot_chk);
+            if (sdrv != '\0') return sdrv;
         }
     }
     return '\0';

@@ -529,7 +529,7 @@ def build_sites(labels):
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("raw_stack_core.h", "raw_stack_ps_merge.h", "raw_stack_neon.c", "raw_stack_block.c",
                "raw_hdr_merge_core.h", "raw_hdr_merge_core.c",
-               "raw_stack_loader.c", "ux_toast_bus.h", "test_raw_stack_v1.c"):
+               "raw_stack_loader.c", "ux_toast_bus.h", "natv_card_bus.h", "test_raw_stack_v1.c"):
         txt = _paths.find_file(fn, extra_dirs=LOCAL_EXTRA_DIRS).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
@@ -654,7 +654,7 @@ def compile_and_test(td: Path, pool_h: Path):
     )
     cflags = [
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
-        "-Os", "-mcmodel=tiny", "-ffreestanding", "-fno-builtin",
+        "-Oz", "-mcmodel=tiny", "-ffreestanding", "-fno-builtin",
         "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
         "-fno-stack-protector", "-fno-strict-aliasing",
         "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
@@ -1036,10 +1036,15 @@ def main():
             out.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{ot:x}, 0x{role_off[role]:x} }},")
         out.append("};")
         out.append(f"#define PB_BLOCK_BYTES {len(code_bytes)}UL")
+        out.append("#if LEVEL == 37")
         out.append(f"static const u8 pb_block[{len(code_bytes)}] = {{ /* sha256 {blk_sha[:16]} */")
         for i in range(0, len(code_bytes), 16):
             out.append("    " + hx(code_bytes[i : i + 16]) + ",")
         out.append("};")
+        out.append("#else")
+        out.append(f"static const u8 pb_block_head[64] = {{ {hx(code_bytes[:64])} }};")
+        out.append(f"static const u8 pb_block_tail[16] = {{ {hx(code_bytes[-16:])} }};")
+        out.append("#endif")
         pb_txt = "\n".join(out) + "\n"
         pb_h_pp.write_text(pb_txt, encoding="ascii", newline="\n")
         pb_h_hp.write_text(pb_txt, encoding="ascii", newline="\n")
@@ -1054,12 +1059,13 @@ def main():
             "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
             "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
             "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
-            "-Wl,-z,max-page-size=4096",
+            "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-Wl,-z,max-page-size=4096",
         ]
         pins = {}
+        natv_inc = str(_paths.find_file("natv_card_bus.h", extra_dirs=LOCAL_EXTRA_DIRS).parent)
         for lv in (36, 37, 38):
             out_so = helper_c2_dir / f"libJit_c2_level{lv}_{DESIGN}.so"
-            run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h_pp.as_posix()}"', str(loader_p), "-o", str(out_so)])
+            run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h_pp.as_posix()}"', "-I", natv_inc, str(loader_p), "-o", str(out_so)])
             audit_built_so(out_so, lv)
             raw = out_so.read_bytes()
             sha = hashlib.sha256(raw).hexdigest()

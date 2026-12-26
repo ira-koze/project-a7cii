@@ -67,6 +67,12 @@ int pilot_fsys_resolve(struct pilot_fsys_api *api,
                          sizeof(api->pf2_errnum), missing_symbol_out);
     ok &= resolve_symbol("pf2_inerrnum", &api->pf2_inerrnum,
                          sizeof(api->pf2_inerrnum), missing_symbol_out);
+    /* Opportunistically resolve verified Ver. 2.01 Fsys_Remove & Fsys_FlushVolume
+     * for .boot_guard removal and FAT/exFAT metadata flushing (optional). */
+    (void)resolve_symbol("Fsys_Remove", &api->remove_file,
+                         sizeof(api->remove_file), 0);
+    (void)resolve_symbol("Fsys_FlushVolume", &api->flush_volume,
+                         sizeof(api->flush_volume), 0);
     return ok;
 }
 
@@ -253,6 +259,73 @@ PilotStatus pilot_fsys_write_new_file(const char *path,
     if (api->close_file(handle) != 0 && result == PILOT_STATUS_OK)
         result = PILOT_STATUS_IO;
     return result;
+}
+
+PilotStatus pilot_fsys_overwrite_file(const char *path,
+                                      const void *data,
+                                      size_t length)
+{
+    if (!path || (!data && length)) return PILOT_STATUS_INVALID_ARGUMENT;
+
+    struct pilot_fsys_api *api = &g_pilot.fsys;
+    if (!api->open_file || !api->write_file || !api->flush_file ||
+        !api->close_file) {
+        if (g_pilot.write_file) {
+            return g_pilot.write_file(path, data, length) == 0
+                ? PILOT_STATUS_OK : PILOT_STATUS_IO;
+        }
+        return PILOT_STATUS_IO;
+    }
+
+    if (api->remove_file)
+        (void)api->remove_file(path);
+
+    void *handle = 0;
+    int status = api->open_file(path, &handle, PILOT_FSYS_OPEN_CREATE);
+    if (status != 0 || !handle) {
+        if (g_pilot.write_file && g_pilot.write_file(path, data, length) == 0) {
+            if (api->flush_volume && g_pilot.drive_letter)
+                (void)api->flush_volume((unsigned char)g_pilot.drive_letter);
+            return PILOT_STATUS_OK;
+        }
+        return PILOT_STATUS_IO;
+    }
+
+    PilotStatus result = PILOT_STATUS_OK;
+    if (length) {
+        size_t written_total = 0;
+        const char *cursor = (const char *)data;
+        while (written_total < length) {
+            int written = api->write_file(handle, cursor + written_total,
+                                          length - written_total);
+            if (written <= 0 || (size_t)written > length - written_total) {
+                result = PILOT_STATUS_IO;
+                break;
+            }
+            written_total += (size_t)written;
+        }
+    }
+    if (result == PILOT_STATUS_OK && api->flush_file(handle) != 0)
+        result = PILOT_STATUS_IO;
+    if (api->close_file(handle) != 0 && result == PILOT_STATUS_OK)
+        result = PILOT_STATUS_IO;
+    if (result == PILOT_STATUS_OK && api->flush_volume && g_pilot.drive_letter)
+        (void)api->flush_volume((unsigned char)g_pilot.drive_letter);
+    return result;
+}
+
+PilotStatus pilot_fsys_remove_file(const char *path)
+{
+    if (!path || !*path) return PILOT_STATUS_INVALID_ARGUMENT;
+    struct pilot_fsys_api *api = &g_pilot.fsys;
+    if (!api->remove_file) return PILOT_STATUS_UNSUPPORTED;
+    int status = api->remove_file(path);
+    if (status == 0 || pilot_fsys_is_not_found(api, status)) {
+        if (api->flush_volume && g_pilot.drive_letter)
+            (void)api->flush_volume((unsigned char)g_pilot.drive_letter);
+        return PILOT_STATUS_OK;
+    }
+    return PILOT_STATUS_IO;
 }
 
 static PilotStatus append_path_locked(const char *path,

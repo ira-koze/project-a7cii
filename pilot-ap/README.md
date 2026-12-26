@@ -46,3 +46,10 @@ python -B tests/run_all_tests.py
 ## Windows USB Driver Note
 
 If you later choose to run upstream `Himpq/Pilot`'s `tools/pilot.py flash` against your camera, note that Pilot uses `libusb-1.0` and requires **WinUSB** bound to `054C:0336` in service mode (not `libusb-win32`).
+
+## Aerospace First-User Guide & Hardened Tools
+
+- **Step-by-Step First-User Guide (No UART Jig Required):** [FIRST_USER_PREFLIGHT_GUIDE.md](FIRST_USER_PREFLIGHT_GUIDE.md)
+- **Triple-Fail-Safe Bootloader (`patch/pilot_safemode.c`):** No SD card -> stock boot; `/pilot/disable` -> stock boot; automatic `/pilot/.boot_guard` crash-counter Safe Mode + 10s clean-survival settle thread + `/pilot/safe_mode.log`; read-only Ver. `2.01` `InfraInput` physical `TRASH/C2` / `PLAY` Safe-Mode hold; mandatory pre-`dlopen` SHA-256 verification on `pilot.modules.v2`.
+- **Zero-Brick Host Flasher & Rollback CLI:** `tools/pilot_ap_flasher.py` (`--preflight-only`, `--install`, `--rollback`).
+- **Verified Cinema Lab SD Stager & Auditor:** `tools/stage_sd_cinemalab.py` (`--profile`, `--verify-sd`).

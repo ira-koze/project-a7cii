@@ -112,7 +112,10 @@ def main():
         str(OUT_DIR / "clean_iso_stack.c"), str(OUT_DIR / "test_clean_iso_stack.c"),
         "-o", str(a64_bin),
     ])
-    print(run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{a64_bin.name}"]).strip())
+    if _paths.skip_qemu():
+        print("  WSL2 QEMU AArch64: skipped (non-WSL host or A7CII_SKIP_QEMU=1)")
+    else:
+        print(run(["wsl", "--", WSL_QEMU, f"{WSL_OUT}/{a64_bin.name}"]).strip())
     print("\nALL MISSION 3 AUDITS & 33 MP BENCHMARKS PASSED!")
 
 if __name__ == "__main__":

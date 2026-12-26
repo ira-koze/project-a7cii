@@ -163,10 +163,18 @@ struct fafb_data {
 _Static_assert(__builtin_offsetof(struct fafb_data, peer) == FAFB_PEER_TELEM_OFF, "fafb_data.peer @ +0x0200");
 _Static_assert(sizeof(struct fafb_data) <= 4096u, "fafb_data fits in 4 KB page");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+#define FAFB_SEC(s) __attribute__((section(s), noinline, used))
+#else
+#define FAFB_SEC(s) __attribute__((noinline))
+#endif
+
 void *fafb_worker_main(void *arg);
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct fafb_hdr H = {
     FAFB_MAGIC, FAFB_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, FAFB_NROWS, 0u, 0u,
@@ -209,7 +217,7 @@ static void fafb_copy_cstr(volatile char *dst, u32 cap, const char *src) {
     dst[i] = '\0';
 }
 
-static const char *fafb_zstr_nth(const char *pool, u32 idx) {
+static const char *fafb_zstr_nth_tgt(const char *pool, u32 idx) {
     const char *p = pool;
     while (idx > 0u) {
         while (*p != '\0') p++;
@@ -403,8 +411,8 @@ static u64 fafb_ensure_libobj(volatile struct fafb_data *d) {
 static void fafb_ensure_mtx_fns(volatile struct fafb_data *d) {
     if (d->fn_mtx_trylock >= 0x10000ULL && d->fn_mtx_unlock >= 0x10000ULL) return;
     static const char s_mtx[] = "pthread_mutex_trylock\0" "pthread_mutex_unlock\0";
-    u64 tl = (u64)fafb_safe_dlsym(fafb_zstr_nth(s_mtx, 0u));
-    u64 ul = (u64)fafb_safe_dlsym(fafb_zstr_nth(s_mtx, 1u));
+    u64 tl = (u64)fafb_safe_dlsym(fafb_zstr_nth_tgt(s_mtx, 0u));
+    u64 ul = (u64)fafb_safe_dlsym(fafb_zstr_nth_tgt(s_mtx, 1u));
     if (tl >= 0x10000ULL && ul >= 0x10000ULL) {
         d->fn_mtx_trylock = tl;
         d->fn_mtx_unlock  = ul;
@@ -516,7 +524,7 @@ static void fafb_sync_telem(volatile struct fafb_data *d) {
     d->peer.throttle_events = d->burst.throttle_events;
 }
 
-__attribute__((section(".text.6worker"), noinline, used))
+FAFB_SEC(".text.6worker")
 void *fafb_worker_main(void *arg) {
     (void)arg;
     volatile struct fafb_data *d = DATA();
@@ -528,6 +536,9 @@ void *fafb_worker_main(void *arg) {
     fafb_face_init(&face);
     fafb_burst_init(&burst);
     d->applied_seq = 0u;
+    u32 pill_kind = FAFB_PILL_KIND_NONE;
+    u32 pill_pct  = 0xFFFFu;
+    u32 pill_acc  = 0xFFFFu;
 
     for (;;) {
         u32 shut = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
@@ -543,10 +554,17 @@ void *fafb_worker_main(void *arg) {
             if (fa.set_focus_hold) (void)fafb_hw_set_focus_hold(d, fa.focus_hold_val);
             if (ba.set_drive_ipc)  (void)fafb_hw_set_drive_mode(d, ba.drive_mode, ba.cont_shooting);
             d->applied_seq = mseq;
+            pill_kind = FAFB_PILL_KIND_NONE;
+            pill_pct  = 0xFFFFu;
+            pill_acc  = 0xFFFFu;
             fafb_copy_to_vol(&d->face, &face, (u32)sizeof(face));
             fafb_copy_to_vol(&d->burst, &burst, (u32)sizeof(burst));
             fafb_sync_telem(d);
-            if (shut != 0u || eff == FAFB_ROW_OFF) break;
+            if (shut != 0u || eff == FAFB_ROW_OFF) {
+                fafb_natv_clear_all(H.base);
+                fafb_request_appfw_redraw(d);
+                break;
+            }
         }
 
         u64 now_ms  = fafb_mono_ms();
@@ -618,6 +636,23 @@ void *fafb_worker_main(void *arg) {
             }
         }
 
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != FAFB_ROW_OFF) {
+            u32 want_kind = fafb_natv_select_kind(mode, sm, burst.state);
+            u32 want_pct  = (want_kind == FAFB_PILL_KIND_BURST) ? burst.last_pct : 0u;
+            u32 want_acc  = (want_kind == FAFB_PILL_KIND_BURST)
+                                ? fafb_natv_burst_accent(burst.state, want_pct)
+                                : NATV_ACCENT_CYAN;
+            if (want_kind != pill_kind || want_pct != pill_pct || want_acc != pill_acc) {
+                if (fafb_natv_sync_pill(H.base, mode, sm, burst.state, want_pct) != 0u) {
+                    fafb_request_appfw_redraw(d);
+                }
+                pill_kind = want_kind;
+                pill_pct  = want_pct;
+                pill_acc  = want_acc;
+            }
+        }
+
         fafb_copy_to_vol(&d->face, &face, (u32)sizeof(face));
         fafb_copy_to_vol(&d->burst, &burst, (u32)sizeof(burst));
         fafb_sync_telem(d);
@@ -634,6 +669,11 @@ void *fafb_worker_main(void *arg) {
                                      burst.saved_speed_valid ? burst.saved_cont_speed : FAFB_CONT_MID);
         burst.drive_throttled = 0u;
     }
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == FAFB_ROW_OFF) {
+        fafb_natv_clear_all(H.base);
+        fafb_request_appfw_redraw(d);
+    }
     fafb_copy_to_vol(&d->face, &face, (u32)sizeof(face));
     fafb_copy_to_vol(&d->burst, &burst, (u32)sizeof(burst));
     fafb_sync_telem(d);
@@ -649,12 +689,12 @@ static int fafb_spawn_worker(void) {
         "pthread_attr_init\0" "pthread_attr_setdetachstate\0"
         "pthread_attr_setstacksize\0" "pthread_attr_destroy\0"
         "pthread_create\0" "pthread_detach\0";
-    pt_attr_init_t    p_ai = (pt_attr_init_t   )fafb_safe_dlsym(fafb_zstr_nth(s_pt, 0u));
-    pt_attr_setint_t  p_ad = (pt_attr_setint_t )fafb_safe_dlsym(fafb_zstr_nth(s_pt, 1u));
-    pt_attr_setint_t  p_as = (pt_attr_setint_t )fafb_safe_dlsym(fafb_zstr_nth(s_pt, 2u));
-    pt_attr_destroy_t p_ax = (pt_attr_destroy_t)fafb_safe_dlsym(fafb_zstr_nth(s_pt, 3u));
-    pt_create_t       p_pc = (pt_create_t      )fafb_safe_dlsym(fafb_zstr_nth(s_pt, 4u));
-    pt_detach_tid_t   p_pd = (pt_detach_tid_t  )fafb_safe_dlsym(fafb_zstr_nth(s_pt, 5u));
+    pt_attr_init_t    p_ai = (pt_attr_init_t   )fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 0u));
+    pt_attr_setint_t  p_ad = (pt_attr_setint_t )fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 1u));
+    pt_attr_setint_t  p_as = (pt_attr_setint_t )fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 2u));
+    pt_attr_destroy_t p_ax = (pt_attr_destroy_t)fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 3u));
+    pt_create_t       p_pc = (pt_create_t      )fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 4u));
+    pt_detach_tid_t   p_pd = (pt_detach_tid_t  )fafb_safe_dlsym(fafb_zstr_nth_tgt(s_pt, 5u));
     if (!p_pc) return 0;
 
     u64 tid = 0ULL, attr_buf[16];
@@ -716,7 +756,50 @@ static u32 fafb_label_make(volatile struct fafb_data *d) {
     return rc;
 }
 
-__attribute__((section(".text.1avail"), noinline, used))
+static u64  fafb_appfw_base(void) { return H.base; }
+static void fafb_redraw_safe(volatile struct fafb_data *d) { fafb_request_appfw_redraw(d); }
+static u32  fafb_read_sysmode_safe(void) {
+    return fafb_read_u32_getter(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, 3u);
+}
+#else
+/* Host unit-test stubs for callback & NATV pill lifecycle verification */
+extern struct fafb_data g_fafb_host_data;
+extern u32 fafb_host_sysmode(void);
+#define DATA() ((volatile struct fafb_data *)&g_fafb_host_data)
+static u32  fafb_label_make(volatile struct fafb_data *d) { (void)d; return 1u; }
+static void fafb_emit_toast(volatile struct fafb_data *d, const char *m, u32 p, u32 a, u32 dur) {
+    (void)d; (void)m; (void)p; (void)a; (void)dur;
+}
+static int  fafb_spawn_worker(void) { return 1; }
+static void fafb_sleep_ms(u32 ms) { (void)ms; }
+static int  fafb_hw_set_focus_hold(volatile struct fafb_data *d, u32 on) { (void)d; (void)on; return 1; }
+static int  fafb_hw_set_drive_mode(volatile struct fafb_data *d, u32 dm, u32 cs) { (void)d; (void)dm; (void)cs; return 1; }
+static void fafb_sync_telem(volatile struct fafb_data *d) {
+    d->af_state        = d->face.state;
+    d->af_holding      = d->face.pid_hold_asserted;
+    d->burst_state     = d->burst.state;
+    d->burst_pct       = d->burst.last_pct;
+    d->burst_throttled = d->burst.drive_throttled;
+    d->peer.magic      = FAFB_MAGIC;
+    d->peer.version    = FAFB_VERSION;
+    d->peer.mode       = d->mode;
+}
+static u64  fafb_appfw_base(void) { return 0ULL; }
+static void fafb_redraw_safe(volatile struct fafb_data *d) { (void)d; }
+static u32  fafb_read_sysmode_safe(void) { return fafb_host_sysmode(); }
+#endif /* !HOST_TEST */
+
+static const char *fafb_zstr_nth(const char *pool, u32 idx) {
+    const char *p = pool;
+    while (idx > 0u) {
+        while (*p != '\0') p++;
+        p++;
+        idx--;
+    }
+    return p;
+}
+
+FAFB_SEC(".text.1avail")
 u32 fafb_avail(void) {
     volatile struct fafb_data *d = DATA();
     if (d->label != 1u) d->label = fafb_label_make(d);
@@ -724,7 +807,7 @@ u32 fafb_avail(void) {
 }
 
 /* 100% LOCK-FREE fafb_get(): 0 svc, 0 bl, 0 blr! Returns 0-based row idx (0..5). */
-__attribute__((section(".text.2get"), noinline, used))
+FAFB_SEC(".text.2get")
 u32 fafb_get(void) {
     volatile struct fafb_data *d = DATA();
     if (!d) return 0u;
@@ -735,7 +818,7 @@ u32 fafb_get(void) {
     return (m < FAFB_NROWS) ? m : 0u;
 }
 
-__attribute__((section(".text.3set"), noinline, used))
+FAFB_SEC(".text.3set")
 u32 fafb_set(u32 raw_val) {
     volatile struct fafb_data *d = DATA();
     if (!d) return 1u;
@@ -745,7 +828,7 @@ u32 fafb_set(u32 raw_val) {
     return 1u;
 }
 
-__attribute__((section(".text.4commit"), noinline, used))
+FAFB_SEC(".text.4commit")
 u32 fafb_commit(u32 alias) {
     volatile struct fafb_data *d = DATA();
     if (!d) return 0u;
@@ -775,8 +858,15 @@ u32 fafb_commit(u32 alias) {
 
     if (idx == FAFB_ROW_OFF) {
         __atomic_store_n(&d->shutdown, 1u, __ATOMIC_RELEASE);
+        fafb_natv_clear_all(fafb_appfw_base());
+        fafb_redraw_safe(d);
     } else {
         __atomic_store_n(&d->shutdown, 0u, __ATOMIC_RELEASE);
+        u32 cur_sm   = fafb_read_sysmode_safe();
+        u32 init_pct = (d->burst.peak_shots > 0u) ? d->burst.last_pct : 100u;
+        if (fafb_natv_sync_pill(fafb_appfw_base(), idx, cur_sm, d->burst.state, init_pct) != 0u) {
+            fafb_redraw_safe(d);
+        }
         u32 ws = FAFB_WORKER_STOPPED;
         if (__atomic_compare_exchange_n(&d->worker_state, &ws, FAFB_WORKER_STARTING,
                                         0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -789,7 +879,7 @@ u32 fafb_commit(u32 alias) {
     return 1u;
 }
 
-__attribute__((section(".text.5cond"), noinline, used))
+FAFB_SEC(".text.5cond")
 u32 fafb_cond(void) {
     volatile struct fafb_data *d = DATA();
     if (d->label != 1u) d->label = fafb_label_make(d);
@@ -797,7 +887,7 @@ u32 fafb_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
-__attribute__((section(".text.7putback"), noinline, used))
+FAFB_SEC(".text.7putback")
 u32 fafb_putback(void) {
     volatile struct fafb_data *d = DATA();
     if (!d) return 0u;
@@ -819,6 +909,7 @@ u32 fafb_putback(void) {
         d->burst.drive_throttled = 0u;
     }
     fafb_sync_telem(d);
+    fafb_natv_clear_all(fafb_appfw_base());
+    fafb_redraw_safe(d);
     return 0u;
 }
-#endif /* !HOST_TEST */

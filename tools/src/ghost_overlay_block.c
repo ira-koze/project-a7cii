@@ -59,6 +59,7 @@ static const u32 GHOST_ALIASES[7] = { 2751u, 2748u, 2749u, 2740u, 2741u, 2742u, 
 #endif
 #endif
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
 
 #define GHOST_WORKER_STOPPED     0u
@@ -227,6 +228,10 @@ struct ghost_data {
     ghost_edge_stats_t    edge_stats;
     ghost_spot_meter_t    spot;
     u64                   rec[2u * GHOST_NLABELS];
+    /* Wave 41: NATV live corner pill & [UP]/[DOWN] Ghost opacity (20/35/50/65%) */
+    u32                   ghost_alpha_pct;
+    u32                   rendered_alpha_pct;
+    u32                   natv_last_seq;
 };
 
 _Static_assert(__builtin_offsetof(struct ghost_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -396,6 +401,7 @@ char ghost_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
     u32 msk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
     if (msk == 0u) return 0;
     static const char k_devs[] =
+        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
         "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
         "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
         "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
@@ -409,7 +415,11 @@ char ghost_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
 }
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct ghost_hdr H = {
     GHOST_MAGIC, GHOST_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, GHOST_NROWS, 0u, 0u, { 0u, 0u }
@@ -489,7 +499,21 @@ static int resolve_sd_drive_letter(void) {
     if (!fn_gd && plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) {
         fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
     }
-    return (int)(u8)ghost_probe_sd_drive(fn_gd, fn_gmd);
+    char drv = ghost_probe_sd_drive(fn_gd, fn_gmd);
+    if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        u32 smsk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
+        if (smsk == 0u) smsk = 0x03FFFFFFu;
+        for (u32 s = 0u; s < 3u; ++s) {
+            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+            if (sl[0x04u] == '/' && sl[0x05u] == 'd' && sl[0x09u] == 'n' && sl[0x0au] == 'f') continue;
+            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+            if (mtype != 3u && mtype != 9u) continue;
+            int c = (int)sl[0x19u];
+            if (c >= 'a' && c <= 'z') c -= ('a' - 'A');
+            if (c >= 'A' && c <= 'Z' && ((smsk >> (u32)(c - 'A')) & 1u) != 0u) { drv = (char)c; break; }
+        }
+    }
+    return (int)(u8)drv;
 }
 
 static u32 read_sysmode(void) {
@@ -622,6 +646,9 @@ static void ghost_emit_toast(const char *msg, u32 accent) {
         (void)ux_post_toast(H.base, UX_SRC_GHOST, UX_PRIO_ACTION, accent, GHOST_TOAST_DUR_MS,
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     }
+}
+static volatile struct natv_bus *ghost_natv_bus(void) {
+    return (H.base >= 0x10000ULL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
 }
 
 /* Optional clean reference .PPM snapshot to A:/DCIM/105REF/REF_NNNN.PPM via Sony libInfraFsys.so
@@ -1111,6 +1138,9 @@ static void ghost_emit_toast(const char *msg, u32 accent) {
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     ghost_host_emit_toast(msg, accent);
 }
+static volatile struct natv_bus *ghost_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
 static int ghost_dmm_acquire(struct ghost_worker_io *io) {
     volatile struct ghost_data *d = DATA();
     u32 try_sizes[2] = { GHOST_DMM_FAST_SIZE, GHOST_DMM_SAFE_SIZE };
@@ -1181,6 +1211,113 @@ static void ensure_worker_started(volatile struct ghost_data *d) {
 static u32 is_rec_transition(void) {
     u32 rst = read_rec_status();
     return (rst == 1u || rst == 3u || rst == 4u) ? 1u : 0u;
+}
+
+/* Wave 41: NATV live corner pill ("SPOT 58 IRE * Z6" / "GHOST 35%") & [U/D] opacity strip */
+static u32 gh_append_str(char *dst, u32 pos, u32 cap, const char *s) {
+    while (s && *s && pos + 1u < cap) dst[pos++] = *s++;
+    dst[pos] = '\0';
+    return pos;
+}
+static u32 gh_append_u32(char *dst, u32 pos, u32 cap, u32 v) {
+    char tmp[12]; u32 n = 0u;
+    if (v == 0u) { if (pos + 1u < cap) dst[pos++] = '0'; dst[pos] = '\0'; return pos; }
+    while (v > 0u && n < 10u) { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (n > 0u && pos + 1u < cap) dst[pos++] = tmp[--n];
+    dst[pos] = '\0';
+    return pos;
+}
+static u32 ghost_effective_alpha(volatile struct ghost_data *d, u32 mode) {
+    u32 ap = __atomic_load_n(&d->ghost_alpha_pct, __ATOMIC_ACQUIRE);
+    if (ap == 20u || ap == 35u || ap == 50u || ap == 65u) return ap;
+    return (mode == (u32)GHOST_MODE_ONION_50) ? 50u : 35u;
+}
+static u32 ghost_nudge_alpha(u32 cur, int up) {
+    static const u8 steps[4] = { 20u, 35u, 50u, 65u };
+    u32 idx = 1u;
+    for (u32 i = 0u; i < 4u; i++) { if (steps[i] == cur) { idx = i; break; } }
+    if (up) { if (idx < 3u) idx++; } else { if (idx > 0u) idx--; }
+    return (u32)steps[idx];
+}
+static void ghost_clear_natv(void) {
+    volatile struct natv_bus *nb = ghost_natv_bus();
+    if (nb) {
+        (void)natv_clear_card(nb, NATV_SRC_GHOST);
+        (void)natv_clear_pill(nb, NATV_SRC_GHOST);
+    }
+}
+__attribute__((noinline))
+static void ghost_publish_natv_spot_pill(u32 ire, u32 clip) {
+    volatile struct natv_bus *nb = ghost_natv_bus();
+    if (!nb) return;
+    u32 zone = (ire + 5u) / 10u;
+    if (zone > 10u) zone = 10u;
+    char pbuf[NATV_PILL_TEXT_CAP];
+    u32 p = 0u;
+    p = gh_append_str(pbuf, p, sizeof(pbuf), "SPOT ");
+    p = gh_append_u32(pbuf, p, sizeof(pbuf), ire);
+    p = gh_append_str(pbuf, p, sizeof(pbuf), " IRE * Z");
+    (void)gh_append_u32(pbuf, p, sizeof(pbuf), zone);
+    (void)natv_publish_pill(nb, NATV_SRC_GHOST, clip ? NATV_ACCENT_WARN : NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, 0u, 0u, pbuf);
+}
+__attribute__((noinline))
+static void ghost_publish_natv_overlay(volatile struct ghost_data *d, u32 mode, int publish_strip) {
+    volatile struct natv_bus *nb = ghost_natv_bus();
+    if (!nb) return;
+    if (mode == (u32)GHOST_MODE_OFF || mode >= (u32)GHOST_MODE_COUNT) {
+        ghost_clear_natv();
+        return;
+    }
+    if (mode == (u32)GHOST_MODE_SPOT_IRE_STOP) {
+        (void)natv_clear_card(nb, NATV_SRC_GHOST);
+        if (d->spot.valid) {
+            ghost_publish_natv_spot_pill(d->spot.ire, d->spot.clip);
+        } else {
+            (void)natv_publish_pill(nb, NATV_SRC_GHOST, NATV_ACCENT_CYAN,
+                                    NATV_PF_SHOW_REC, 0u, 0u, "SPOT IRE * LIVE");
+        }
+        return;
+    }
+    if (mode == (u32)GHOST_MODE_SPLIT_WIPE_50) {
+        (void)natv_clear_card(nb, NATV_SRC_GHOST);
+        (void)natv_publish_pill(nb, NATV_SRC_GHOST, NATV_ACCENT_GOLD,
+                                NATV_PF_SHOW_REC, 0u, 0u, "GHOST SPLIT 50/50");
+        return;
+    }
+    if (mode == (u32)GHOST_MODE_EDGE_DIFF) {
+        (void)natv_clear_card(nb, NATV_SRC_GHOST);
+        (void)natv_publish_pill(nb, NATV_SRC_GHOST, NATV_ACCENT_TEAL,
+                                NATV_PF_SHOW_REC, 0u, 0u, "GHOST EDGE DIFF");
+        return;
+    }
+    u32 ap = ghost_effective_alpha(d, mode);
+    char pbuf[NATV_PILL_TEXT_CAP];
+    u32 p = 0u;
+    p = gh_append_str(pbuf, p, sizeof(pbuf), "GHOST ");
+    p = gh_append_u32(pbuf, p, sizeof(pbuf), ap);
+    (void)gh_append_str(pbuf, p, sizeof(pbuf), "%");
+    (void)natv_publish_pill(nb, NATV_SRC_GHOST, NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, ap, 65u, pbuf);
+    if (publish_strip) {
+        struct natv_card c;
+        natv_zero_card(&c);
+        c.src_id   = NATV_SRC_GHOST;
+        c.kind     = NATV_KIND_STRIP_BOTTOM;
+        c.accent   = NATV_ACCENT_CYAN;
+        c.flags    = NATV_F_CAPTURE_UD | NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC;
+        c.ttl_ms   = 0u;
+        c.meter_l  = ap;
+        c.prog_cur = ap;
+        c.prog_max = 65u;
+        u32 tp = 0u;
+        tp = gh_append_str(c.title, tp, sizeof(c.title), "GHOST OVERLAY * ");
+        tp = gh_append_u32(c.title, tp, sizeof(c.title), ap);
+        (void)gh_append_str(c.title, tp, sizeof(c.title), "%");
+        natv_copy_str(c.line1, sizeof(c.line1), "OPACITY STEPS: 20 / 35 / 50 / 65%");
+        natv_copy_str(c.hints, sizeof(c.hints), "[U/D] OPACITY  [MENU] HIDE");
+        (void)natv_publish_card(nb, &c);
+    }
 }
 
 static void clear_front_ready(volatile struct ghost_data *d, u32 wake_ui) {
@@ -1415,6 +1552,7 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
 
         d->rendered_mode = mode;
         d->frames_captured++;
+        ghost_publish_natv_spot_pill(local_spot.ire, local_spot.clip);
         u32 next_seq = __atomic_load_n(&d->ready_seq, __ATOMIC_RELAXED) + 1u;
         if (next_seq == 0u) next_seq = 1u;
         __atomic_store_n(&d->ready_seq, next_seq, __ATOMIC_RELEASE);
@@ -1437,7 +1575,9 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
         u32 out_y0 = 0u, out_h = GHOST_HALF_OUT_H;
         ghost_resolve_active_band(sm, og_eff, sid, d->ref_h, &out_y0, &out_h);
 
+        u32 want_alpha = (mode == (u32)GHOST_MODE_SPLIT_WIPE_50) ? 100u : ghost_effective_alpha(d, mode);
         if (d->rendered_mode == mode && d->rendered_ref_seq == d->ref_seq &&
+            d->rendered_alpha_pct == want_alpha &&
             d->active_y0_240 == out_y0 && d->active_h_240 == out_h &&
             __atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) != 0u) {
             sleep_ms(25u);
@@ -1455,8 +1595,7 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
             ghost_render_split_wipe_240(sc->ref_r, sc->ref_g, sc->ref_b, d->ref_h,
                                         sc->fb[back], out_y0, out_h);
         } else {
-            u32 alpha_pct = (mode == (u32)GHOST_MODE_ONION_50) ? 50u : 30u;
-            ghost_render_onion_240(sc->ref_r, sc->ref_g, sc->ref_b, d->ref_h, alpha_pct,
+            ghost_render_onion_240(sc->ref_r, sc->ref_g, sc->ref_b, d->ref_h, want_alpha,
                                    sc->fb[back], out_y0, out_h);
         }
 
@@ -1467,8 +1606,9 @@ static int ghost_worker_step(struct ghost_worker_io *io, ghost_scratch_t *sc) {
 
         d->active_y0_240    = out_y0;
         d->active_h_240     = out_h;
-        d->rendered_mode    = mode;
-        d->rendered_ref_seq = d->ref_seq;
+        d->rendered_mode      = mode;
+        d->rendered_ref_seq   = d->ref_seq;
+        d->rendered_alpha_pct = want_alpha;
         __atomic_store_n(&d->front_idx, back, __ATOMIC_RELEASE);
         u32 next_seq = __atomic_load_n(&d->ready_seq, __ATOMIC_RELAXED) + 1u;
         if (next_seq == 0u) next_seq = 1u;
@@ -1622,9 +1762,11 @@ void *ghost_worker_main(void *arg) {
     }
 
     free_scratch_anon(d, sc);
-    d->has_adam_tok     = 0u;
-    d->rendered_mode    = 0u;
-    d->rendered_ref_seq = 0u;
+    d->has_adam_tok       = 0u;
+    d->rendered_mode      = 0u;
+    d->rendered_ref_seq   = 0u;
+    d->rendered_alpha_pct = 0u;
+    ghost_clear_natv();
 
     request_appfw_redraw();
     d->worker_exits++;
@@ -1643,9 +1785,31 @@ __attribute__((used, noinline))
 u32 ghost_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt, u32 sm) {
     (void)sm;
     volatile struct ghost_data *d = DATA();
-    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
+        ghost_clear_natv();
+        return 0u;
+    }
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     if (mode == (u32)GHOST_MODE_OFF || mode >= (u32)GHOST_MODE_COUNT) return 0u;
+
+    /* Wave 41: Live [UP]/[DOWN] Ghost opacity nudge (20% / 35% / 50% / 65%) */
+    if (mode >= (u32)GHOST_MODE_GRAB_REF && mode <= (u32)GHOST_MODE_ONION_50) {
+        volatile struct natv_bus *nb = ghost_natv_bus();
+        if (nb) {
+            u32 seq = d->natv_last_seq;
+            u32 act = natv_poll_action(nb, NATV_SRC_GHOST, &seq);
+            d->natv_last_seq = seq;
+            if (act == NATV_KEY_UP || act == NATV_KEY_DOWN) {
+                u32 cur_ap = ghost_effective_alpha(d, mode);
+                u32 new_ap = ghost_nudge_alpha(cur_ap, (act == NATV_KEY_UP) ? 1 : 0);
+                __atomic_store_n(&d->ghost_alpha_pct, new_ap, __ATOMIC_RELEASE);
+                ghost_publish_natv_overlay(d, mode, 1);
+            } else if (act == NATV_KEY_MENU) {
+                (void)natv_clear_card(nb, NATV_SRC_GHOST);
+                ghost_publish_natv_overlay(d, mode, 0);
+            }
+        }
+    }
 
     if (mode != (u32)GHOST_MODE_SPOT_IRE_STOP) {
         u32 scope_mode = probe_peer_scope_info(0);
@@ -1792,11 +1956,18 @@ u32 ghost_commit(u32 alias) {
         __atomic_store_n(&d->grab_req, 0u, __ATOMIC_RELEASE);
         d->spot.valid = 0u;
         clear_front_ready(d, 1u);
+        ghost_clear_natv();
     } else {
         if (idx == (u32)GHOST_MODE_GRAB_REF) {
             __atomic_store_n(&d->grab_req, 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->ghost_alpha_pct, 35u, __ATOMIC_RELEASE);
+        } else if (idx == (u32)GHOST_MODE_ONION_30) {
+            __atomic_store_n(&d->ghost_alpha_pct, 35u, __ATOMIC_RELEASE);
+        } else if (idx == (u32)GHOST_MODE_ONION_50) {
+            __atomic_store_n(&d->ghost_alpha_pct, 50u, __ATOMIC_RELEASE);
         }
         d->has_adam_tok = 0u;
+        ghost_publish_natv_overlay(d, idx, 1);
         ensure_worker_started(d);
     }
 

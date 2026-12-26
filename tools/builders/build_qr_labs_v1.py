@@ -945,10 +945,11 @@ def main():
         print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {65520 - len(raw):5d} B) SHA256={sha}")
         pins[lv] = {"sha256": sha, "bytes": len(raw), "path": str(out_so)}
 
-    run_c_unit_tests(skip_qemu=args.skip_qemu)
+    skip_qemu = args.skip_qemu or _paths.skip_qemu()
+    run_c_unit_tests(skip_qemu=skip_qemu)
     run_c2_selftests(pins)
     l1_rep = None
-    if not args.skip_qemu:
+    if not skip_qemu:
         l1_rep = run_layer1_coexistence_smoke(pins)
 
     des_doc = {

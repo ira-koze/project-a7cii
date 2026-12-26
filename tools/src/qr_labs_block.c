@@ -73,6 +73,7 @@ static const u32 QRLB_ALIASES[QRLB_NROWS] = { 5207u, 5208u, 5209u, 5210u, 5211u,
 
 #include "ux_toast_bus.h"
 #include "scope_dmm_yield.h"
+#include "natv_card_bus.h"
 
 #define QRLB_WORKER_STOPPED     0u
 #define QRLB_WORKER_STARTING    1u
@@ -195,6 +196,12 @@ struct qrlb_data {
 
     /* +0x0200..+0x023F: Lock-free peer telemetry ('QRLB' v1, 64 B) */
     struct qrlb_peer_telem peer;
+
+    /* Wave 41 NATV interactive QR card & scanner reticle state */
+    u32 natv_action_seq;
+    u32 natv_card_idx;    /* 0=Timecode, 1=Slate, 2=Wi-Fi, 3=Recipe/Rig */
+    u32 natv_publishes;
+    u32 scan_confidence;  /* 0..100 live optical reticle meter */
 };
 _Static_assert(__builtin_offsetof(struct qrlb_data, shutdown)     == 0x1cu, "dw[7] shutdown");
 _Static_assert(__builtin_offsetof(struct qrlb_data, worker_state) == 0x20u, "dw[8] worker_state");
@@ -365,6 +372,10 @@ static void qrlb_post_toast(volatile struct qrlb_data *d, u32 prio, u32 accent, 
         (void)ux_post_toast(H.base, UX_SRC_QRLABS, prio, accent, 2200u, UX_TF_REPLACE_SRC, msg);
         qrlb_request_redraw(d);
     }
+}
+
+static inline volatile struct natv_bus *qrlb_natv_bus(void) {
+    return natv_discover_bus((natv_u64)H.base);
 }
 
 static struct qrlb_scratch *qrlb_alloc_scratch(volatile struct qrlb_data *d) {
@@ -936,6 +947,9 @@ static inline void qrlb_request_redraw(volatile struct qrlb_data *d) { qrlb_host
 static inline int  qrlb_spawn_worker(void) { return qrlb_host_spawn_worker(); }
 static inline void qrlb_post_toast(volatile struct qrlb_data *d, u32 p, u32 a, const char *m) { qrlb_host_post_toast(d, p, a, m); }
 static inline void qrlb_ensure_labels(volatile struct qrlb_data *d) { d->label = 1u; }
+static inline volatile struct natv_bus *qrlb_natv_bus(void) {
+    return natv_discover_bus(0ULL);
+}
 #endif /* HOST_TEST */
 
 /* =========================================================================
@@ -1115,6 +1129,208 @@ static int qrlb_build_show_payload(volatile struct qrlb_data *d, u32 mode,
     return (qr_txt[0] != '\0') ? 1 : 0;
 }
 
+/* =========================================================================
+ * Wave 41 NATV Interactive QR Card Cycler & Scanner Reticle Helpers
+ * ========================================================================= */
+static u32 qrlb_app_u64(char *dst, u32 pos, u32 cap, u64 v) {
+    char tmp[24];
+    u32 n = 0u;
+    do { tmp[n++] = (char)('0' + (v % 10ULL)); v /= 10ULL; } while (v != 0ULL && n < 24u);
+    while (n > 0u) pos = qrlb_app_ch(dst, pos, cap, tmp[--n]);
+    return pos;
+}
+
+__attribute__((noinline))
+static void qrlb_natv_clear_all(volatile struct qrlb_data *d) {
+    volatile struct natv_bus *bus = qrlb_natv_bus();
+    if (bus) {
+        (void)natv_clear_card(bus, NATV_SRC_QR_LABS);
+        (void)natv_clear_pill(bus, NATV_SRC_QR_LABS);
+    }
+    if (d) {
+        d->qr_visible = 0u;
+        d->scan_confidence = 0u;
+        qrlb_request_redraw(d);
+    }
+}
+
+static u32 qrlb_mode_to_card_idx(u32 mode) {
+    if (mode == QRLB_MODE_SHOW_SLATE) return 1u;
+    if (mode == QRLB_MODE_SHOW_WIFI)  return 2u;
+    if (mode == QRLB_MODE_SHOW_RIG)   return 3u;
+    return 0u;
+}
+
+static int qrlb_build_cycle_card(volatile struct qrlb_data *d, u32 card_idx,
+                                 char qr_txt[64], char title[NATV_TITLE_CAP],
+                                 char line1[NATV_LINE_CAP], char line2[NATV_LINE_CAP],
+                                 char line3[NATV_LINE_CAP]) {
+    qr_txt[0] = '\0'; title[0] = '\0'; line1[0] = '\0'; line2[0] = '\0'; line3[0] = '\0';
+    char cap[40];
+    cap[0] = '\0';
+    u32 cidx = card_idx & 3u;
+
+    if (cidx == 0u) {
+        /* Card 1/4: Timecode Sync QR */
+        struct qrlb_rig_info ri;
+        qrlb_read_rig_info(&ri);
+        u64 now_ms = qrlb_realtime_ms();
+        u32 qp = qrlb_app_str(qr_txt, 0u, 64u, "!T");
+        (void)qrlb_app_u64(qr_txt, qp, 64u, (now_ms > 0ULL) ? now_ms : 1735123456789ULL);
+        natv_copy_str(title, NATV_TITLE_CAP, "QR CARD * TIMECODE");
+        u32 p1 = qrlb_app_str(line1, 0u, NATV_LINE_CAP, "TC ");
+        p1 = qrlb_app_u2(line1, p1, NATV_LINE_CAP, ri.tc_hh);
+        p1 = qrlb_app_ch(line1, p1, NATV_LINE_CAP, ':');
+        p1 = qrlb_app_u2(line1, p1, NATV_LINE_CAP, ri.tc_mm);
+        p1 = qrlb_app_ch(line1, p1, NATV_LINE_CAP, ':');
+        p1 = qrlb_app_u2(line1, p1, NATV_LINE_CAP, ri.tc_ss);
+        p1 = qrlb_app_ch(line1, p1, NATV_LINE_CAP, ':');
+        (void)qrlb_app_u2(line1, p1, NATV_LINE_CAP, ri.tc_ff);
+        natv_copy_str(line2, NATV_LINE_CAP, qr_txt);
+        natv_copy_str(line3, NATV_LINE_CAP, "CARD 1/4 * SUB-FRAME SYNC");
+        return 1;
+    }
+    if (cidx == 1u) {
+        /* Card 2/4: Slate QR */
+        if (!qrlb_build_show_payload(d, QRLB_MODE_SHOW_SLATE, qr_txt, cap)) return 0;
+        natv_copy_str(title, NATV_TITLE_CAP, "QR CARD * SLATE");
+        natv_copy_str(line1, NATV_LINE_CAP, cap);
+        natv_copy_str(line2, NATV_LINE_CAP, qr_txt);
+        natv_copy_str(line3, NATV_LINE_CAP, "CARD 2/4 * CREW SLATE");
+        return 1;
+    }
+    if (cidx == 2u) {
+        /* Card 3/4: Wi-Fi Gallery QR */
+        if (!qrlb_build_show_payload(d, QRLB_MODE_SHOW_WIFI, qr_txt, cap)) return 0;
+        natv_copy_str(title, NATV_TITLE_CAP, "QR CARD * WIFI");
+        natv_copy_str(line1, NATV_LINE_CAP, cap);
+        natv_copy_str(line2, NATV_LINE_CAP, qr_txt);
+        natv_copy_str(line3, NATV_LINE_CAP, "CARD 3/4 * WIFI GALLERY");
+        return 1;
+    }
+    /* Card 4/4: Recipe / Rig Card QR */
+    if (!qrlb_build_show_payload(d, QRLB_MODE_SHOW_RIG, qr_txt, cap)) return 0;
+    natv_copy_str(title, NATV_TITLE_CAP, "QR CARD * RECIPE");
+    natv_copy_str(line1, NATV_LINE_CAP, qr_txt);
+    if (d->preset[0] != '\0') {
+        char pbuf[16];
+        for (u32 i = 0u; i < 15u && d->preset[i] != '\0'; i++) pbuf[i] = d->preset[i];
+        pbuf[15] = '\0';
+        u32 plen = 0u; while (plen < 15u && d->preset[plen] != '\0') plen++;
+        pbuf[plen] = '\0';
+        u32 p2 = qrlb_app_str(line2, 0u, NATV_LINE_CAP, "RECIPE * ");
+        (void)qrlb_app_str(line2, p2, NATV_LINE_CAP, pbuf);
+    } else {
+        natv_copy_str(line2, NATV_LINE_CAP, cap);
+    }
+    natv_copy_str(line3, NATV_LINE_CAP, "CARD 4/4 * CAMERA RECIPE");
+    return 1;
+}
+
+__attribute__((noinline))
+static int qrlb_natv_publish_qr_card(volatile struct qrlb_data *d, u32 card_idx,
+                                     const struct qrlb_matrix *m,
+                                     const char *title, const char *l1,
+                                     const char *l2, const char *l3) {
+    volatile struct natv_bus *bus = qrlb_natv_bus();
+    if (!bus || !m || m->dim == 0u || m->dim > NATV_QR_MAX_DIM) return 0;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id   = NATV_SRC_QR_LABS;
+    c.kind     = NATV_KIND_CARD_QR;
+    c.accent   = NATV_ACCENT_CYAN;
+    c.flags    = NATV_F_DISMISS_MENU | NATV_F_CAPTURE_LR |
+                 NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
+    c.ttl_ms   = 0u;
+    c.prog_cur = (card_idx & 3u) + 1u;
+    c.prog_max = 4u;
+    c.qr_dim   = m->dim;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, title);
+    natv_copy_str(c.line1, NATV_LINE_CAP,  l1);
+    natv_copy_str(c.line2, NATV_LINE_CAP,  l2);
+    natv_copy_str(c.line3, NATV_LINE_CAP,  l3);
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[L/R] CYCLE CARD  [MENU] HIDE");
+
+    for (u32 y = 0u; y < (u32)m->dim; y++) {
+        for (u32 x = 0u; x < (u32)m->dim; x++) {
+            natv_qr_set_bit(c.qr_bits, m->dim, x, y, (m->mod[y * m->dim + x] != 0u) ? 1 : 0);
+        }
+    }
+    if (natv_publish_card(bus, &c) != 0u) {
+        if (d) d->natv_publishes++;
+        qrlb_request_redraw(d);
+        return 1;
+    }
+    return 0;
+}
+
+static u32 qrlb_luma_center_confidence(const u8 luma[QRLB_LUMA_BYTES]) {
+    u32 lo = 255u, hi = 0u, edges = 0u, samples = 0u;
+    for (u32 y = 26u; y < 154u; y += 4u) {
+        const u8 *row = luma + y * QRLB_LUMA_W;
+        for (u32 x = 96u; x < 224u; x += 4u) {
+            u32 v = row[x];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            if (x > 96u) {
+                i32 dv = (i32)v - (i32)row[x - 4u];
+                if (dv < 0) dv = -dv;
+                if (dv >= 48) edges++;
+            }
+            samples++;
+        }
+    }
+    u32 span = (hi > lo) ? (hi - lo) : 0u;
+    u32 c_span = (span * 45u) / 255u;
+    u32 c_edge = (samples > 0u) ? ((edges * 160u) / samples) : 0u;
+    if (c_edge > 40u) c_edge = 40u;
+    u32 total = c_span + c_edge;
+    return (total > 85u) ? 85u : total;
+}
+
+__attribute__((noinline))
+static int qrlb_natv_publish_scanner(volatile struct qrlb_data *d, u32 confidence, int locked) {
+    volatile struct natv_bus *bus = qrlb_natv_bus();
+    if (!bus || !d) return 0;
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_QR_LABS;
+    c.kind      = NATV_KIND_RETICLE_METER;
+    c.accent    = locked ? NATV_ACCENT_TEAL : NATV_ACCENT_CYAN;
+    c.flags     = NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC;
+    c.ttl_ms    = 0u;
+    c.meter_l   = (confidence <= 100u) ? confidence : 100u;
+    c.meter_aux = 60u;
+    c.prog_cur  = d->scans_ok;
+    c.prog_max  = 0u;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, "QR SCANNER * CENTER CODE");
+    if (d->last_qr[0] != '\0') {
+        char lq[NATV_LINE_CAP];
+        u32 k = 0u;
+        while (k + 1u < NATV_LINE_CAP && d->last_qr[k] != '\0') { lq[k] = d->last_qr[k]; k++; }
+        lq[k] = '\0';
+        natv_copy_str(c.line1, NATV_LINE_CAP, lq);
+    } else {
+        natv_copy_str(c.line1, NATV_LINE_CAP, "AIM AT TIMECODE OR SLATE QR");
+    }
+    u32 p2 = qrlb_app_str(c.line2, 0u, NATV_LINE_CAP, "SCANS ");
+    p2 = qrlb_app_u32(c.line2, p2, NATV_LINE_CAP, d->scans_ok);
+    p2 = qrlb_app_str(c.line2, p2, NATV_LINE_CAP, " * RS FIX ");
+    (void)qrlb_app_u32(c.line2, p2, NATV_LINE_CAP, d->rs_fixed_total);
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[MENU] EXIT SCAN");
+
+    if (natv_publish_card(bus, &c) != 0u) {
+        d->natv_publishes++;
+        qrlb_request_redraw(d);
+        return 1;
+    }
+    return 0;
+}
+
 static int qrlb_run_loopback_selftest(volatile struct qrlb_data *d, struct qrlb_scratch *sc) {
     static const char s_test[] = "!T1735123456789!S02/07/03!CCINE";
     u32 tlen = qrlb_strlen(s_test);
@@ -1154,8 +1370,10 @@ static int qrlb_run_loopback_selftest(volatile struct qrlb_data *d, struct qrlb_
 /* =========================================================================
  * Worker Main Loop (Pinned in .text.6worker, clean teardown on Off / L38!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 void *qrlb_worker_main(void *arg) {
     (void)arg;
@@ -1176,6 +1394,13 @@ void *qrlb_worker_main(void *arg) {
 
     u32 qr_encoded_mode = QRLB_MODE_OFF;
     u32 show_tick       = 0u;
+    u32 card_idx        = 0u;
+    int force_card      = 0;
+
+    {
+        volatile struct natv_bus *nb = qrlb_natv_bus();
+        d->natv_action_seq = nb ? __atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE) : 0u;
+    }
 
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
@@ -1190,9 +1415,12 @@ void *qrlb_worker_main(void *arg) {
             d->err          = QRLB_ERR_NONE;
             qr_encoded_mode = QRLB_MODE_OFF;
             show_tick       = 0u;
+            card_idx        = qrlb_mode_to_card_idx(mode);
+            d->natv_card_idx = card_idx;
+            force_card      = 1;
 
             if (mode == QRLB_MODE_SELFTEST) {
-                d->qr_visible = 0u;
+                qrlb_natv_clear_all(d);
                 if (!qrlb_run_loopback_selftest(d, sc)) {
                     d->err = QRLB_ERR_SELFTEST;
                     qrlb_post_toast(d, UX_PRIO_WARN, UX_ACCENT_WARN, "QR LABS | LOOPBACK FAIL");
@@ -1202,34 +1430,89 @@ void *qrlb_worker_main(void *arg) {
                 __atomic_store_n(&d->ui_mode,  QRLB_MODE_OFF, __ATOMIC_RELEASE);
                 break;
             }
+            if (mode == QRLB_MODE_SCAN) {
+                (void)qrlb_natv_publish_scanner(d, 0u, 0);
+            }
+        }
+
+        /* Poll NATV hardware key mailbox */
+        {
+            volatile struct natv_bus *nb = qrlb_natv_bus();
+            if (nb) {
+                natv_u32 aseq = d->natv_action_seq;
+                natv_u32 akey = natv_poll_action(nb, NATV_SRC_QR_LABS, &aseq);
+                d->natv_action_seq = aseq;
+                if (akey == NATV_KEY_MENU) {
+                    qrlb_natv_clear_all(d);
+                    __atomic_store_n(&d->req_mode, QRLB_MODE_OFF, __ATOMIC_RELEASE);
+                    __atomic_store_n(&d->ui_mode,  QRLB_MODE_OFF, __ATOMIC_RELEASE);
+                    break;
+                }
+                if (mode != QRLB_MODE_SCAN) {
+                    if (akey == NATV_KEY_RIGHT) {
+                        card_idx = (card_idx + 1u) & 3u;
+                        d->natv_card_idx = card_idx;
+                        force_card = 1;
+                    } else if (akey == NATV_KEY_LEFT) {
+                        card_idx = (card_idx + 3u) & 3u;
+                        d->natv_card_idx = card_idx;
+                        force_card = 1;
+                    }
+                }
+            }
         }
 
         if (mode == QRLB_MODE_SCAN) {
             d->qr_visible = 0u;
+            u32 conf = 0u;
+            int locked = 0;
             if (qrlb_capture_luma_hw(d, sc->luma)) {
                 d->frames_scanned++;
+                conf = qrlb_luma_center_confidence(sc->luma);
                 if (qrlb_scan_luma_frame(sc->luma, QRLB_LUMA_W, QRLB_LUMA_H, sc->bin, &sc->dec)) {
                     qrlb_apply_decoded_payload(d, &sc->dec);
+                    conf = 100u;
+                    locked = 1;
                 }
             }
+            d->scan_confidence = conf;
+            (void)qrlb_natv_publish_scanner(d, conf, locked);
             qrlb_publish_peer(d, mode);
             qrlb_sleep_ms(120u);
         } else if (mode == QRLB_MODE_SHOW_WIFI || mode == QRLB_MODE_SHOW_SLATE || mode == QRLB_MODE_SHOW_RIG) {
-            /* Rebuild QR matrix on mode entry and every ~1.2s (10 ticks) to keep TC/PIN live */
-            if (qr_encoded_mode != mode || (show_tick % 10u) == 0u) {
-                if (qrlb_build_show_payload(d, mode, sc->qr_text, sc->caption)) {
-                    if (qrlb_encode_text(sc->qr_text, qrlb_strlen(sc->qr_text), &sc->active_qr)) {
-                        qr_encoded_mode = mode;
+            volatile struct natv_bus *nb = qrlb_natv_bus();
+            if (nb) {
+                /* Native NATV CARD_QR mode with [L/R] live card cycler (Timecode/Slate/Wi-Fi/Recipe)! */
+                if (force_card || qr_encoded_mode != mode || (show_tick % 10u) == 0u) {
+                    char title[NATV_TITLE_CAP], l1[NATV_LINE_CAP], l2[NATV_LINE_CAP], l3[NATV_LINE_CAP];
+                    if (qrlb_build_cycle_card(d, card_idx, sc->qr_text, title, l1, l2, l3)) {
+                        if (qrlb_encode_text(sc->qr_text, qrlb_strlen(sc->qr_text), &sc->active_qr)) {
+                            qr_encoded_mode = mode;
+                            if (qrlb_natv_publish_qr_card(d, card_idx, &sc->active_qr, title, l1, l2, l3)) {
+                                d->osd_draws++;
+                                d->qr_visible = 1u;
+                            }
+                        }
                     }
-                }
-            }
-            if (qr_encoded_mode == mode && qrlb_is_liveview_visible()) {
-                if (qrlb_present_osd_qr_hw(d, &sc->active_qr, sc->caption)) {
-                    d->osd_draws++;
-                    d->qr_visible = 1u;
+                    force_card = 0;
                 }
             } else {
-                d->qr_visible = 0u;
+                /* Direct-OSD fallback when menu_icons_ux NATV bus is not loaded */
+                if (qr_encoded_mode != mode || (show_tick % 10u) == 0u) {
+                    if (qrlb_build_show_payload(d, mode, sc->qr_text, sc->caption)) {
+                        if (qrlb_encode_text(sc->qr_text, qrlb_strlen(sc->qr_text), &sc->active_qr)) {
+                            qr_encoded_mode = mode;
+                        }
+                    }
+                }
+                if (qr_encoded_mode == mode && qrlb_is_liveview_visible()) {
+                    if (qrlb_present_osd_qr_hw(d, &sc->active_qr, sc->caption)) {
+                        d->osd_draws++;
+                        d->qr_visible = 1u;
+                    }
+                } else {
+                    d->qr_visible = 0u;
+                }
             }
             show_tick++;
             qrlb_publish_peer(d, mode);
@@ -1240,7 +1523,7 @@ void *qrlb_worker_main(void *arg) {
     }
 
     u32 was_vis = d->qr_visible;
-    d->qr_visible  = 0u;
+    qrlb_natv_clear_all(d);
     d->active_mode = QRLB_MODE_OFF;
     qrlb_publish_peer(d, QRLB_MODE_OFF);
     if (was_vis) qrlb_request_redraw(d);
@@ -1253,8 +1536,10 @@ void *qrlb_worker_main(void *arg) {
 /* =========================================================================
  * Level 37 Menu Callbacks (Exact Ver. 2.01 ABI + Lock-Free qrlb_get()!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 u32 qrlb_avail(void) {
     volatile struct qrlb_data *d = D();
@@ -1265,8 +1550,10 @@ u32 qrlb_avail(void) {
 }
 
 /* 100% Lock-Free: 0 svc, 0 bl, 0 blr! */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 u32 qrlb_get(void) {
     volatile struct qrlb_data *d = D();
@@ -1278,8 +1565,10 @@ u32 qrlb_get(void) {
     return (m < QRLB_NROWS) ? m : 0u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 u32 qrlb_set(u32 idx) {
     volatile struct qrlb_data *d = D();
@@ -1289,8 +1578,10 @@ u32 qrlb_set(u32 idx) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 u32 qrlb_commit(u32 alias) {
     volatile struct qrlb_data *d = D();
@@ -1315,7 +1606,7 @@ u32 qrlb_commit(u32 alias) {
     __atomic_store_n(&d->req_seq,  d->req_seq + 1u, __ATOMIC_RELEASE);
 
     if (row == QRLB_MODE_OFF) {
-        d->qr_visible = 0u;
+        qrlb_natv_clear_all(d);
         qrlb_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, "QR LABS | OFF");
         return 1u;
     }
@@ -1337,8 +1628,10 @@ u32 qrlb_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 u32 qrlb_cond(void) {
     volatile struct qrlb_data *d = D();
@@ -1349,8 +1642,10 @@ u32 qrlb_cond(void) {
 }
 
 /* Clean L38 Put-Back hook invoked by reclaim_pb_loader at H+0x34 BEFORE unmapping pb_block! */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), noinline, used))
+#else
+__attribute__((used, noinline))
 #endif
 void qrlb_putback(void) {
     volatile struct qrlb_data *d = D();
@@ -1364,6 +1659,5 @@ void qrlb_putback(void) {
         }
         qrlb_sleep_ms(10u);
     }
-    d->qr_visible = 0u;
-    qrlb_request_redraw(d);
+    qrlb_natv_clear_all(d);
 }

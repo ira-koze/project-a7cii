@@ -353,9 +353,12 @@ void ghost_render_onion_240(
         for (gh_u32 x = 0u; x < GHOST_OUT_W; ++x) row[x] = 0u;
     }
 
-    /* Exact RGBA4444 Bayer alpha: 30% -> 4.5/15 (half 4, half 5 -> exact 30.0%);
-     *                             50% -> 7.5/15 (half 7, half 8 -> exact 50.0%)! */
-    gh_u32 a_lo = (alpha_pct >= 45u) ? 7u : 4u;
+    /* Exact RGBA4444 4x4 Bayer alpha dithering (15*16 = 240 levels; bit-exact for 30%/50% AND 20%/35%/50%/65%!) */
+    gh_u32 ap       = (alpha_pct <= 100u) ? alpha_pct : 100u;
+    gh_u32 a_scaled = (ap * 240u + 50u) / 100u;
+    gh_u32 a_lo     = a_scaled >> 4u;
+    gh_u32 a_frac   = a_scaled & 15u;
+    gh_u32 a_thr    = 16u - a_frac;
 
     for (gh_u32 vy = 0u; vy < out_h; ++vy) {
         gh_u32 sy = (vy * ref_h) / out_h;
@@ -374,8 +377,8 @@ void ghost_render_onion_240(
             gh_u32 ox1 = ox0 + 1u;
             gh_u32 b0  = k_ghost_bayer4x4[by4 | (ox0 & 3u)];
             gh_u32 b1  = k_ghost_bayer4x4[by4 | (ox1 & 3u)];
-            gh_u32 a0  = a_lo + ((b0 >= 8u) ? 1u : 0u);
-            gh_u32 a1  = a_lo + ((b1 >= 8u) ? 1u : 0u);
+            gh_u32 a0  = a_lo + ((a_frac != 0u && b0 >= a_thr) ? 1u : 0u);
+            gh_u32 a1  = a_lo + ((a_frac != 0u && b1 >= a_thr) ? 1u : 0u);
 
             drow[ox0] = ghost_pack_rgba4444(
                 ghost_q4_dither(r8, b0), ghost_q4_dither(g8, b0), ghost_q4_dither(b8, b0), a0);

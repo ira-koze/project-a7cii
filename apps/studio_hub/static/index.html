@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v40.0</span>
+          <span class="brand-ver">v43.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,7 +68,7 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (373 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (385 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 373 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 385 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -439,7 +439,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v40.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v43.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -618,6 +618,27 @@
                     <span class="check-sub">1.33×–2.0× CP-calibrated IBIS axis ratio + 90° Vertiscope auto-swap</span>
                   </span>
                 </label>
+                <label class="check-row" for="opt-tc-jamsync">
+                  <input type="checkbox" id="opt-tc-jamsync" />
+                  <span>
+                    <strong class="check-label">Dual-Mode Studio Timecode Jam-Sync (--tc-jamsync)</strong>
+                    <span class="check-sub">2 s 3.5 mm SMPTE 12M LTC jam-and-unplug (native tmcd) + LAN UDP :9042 beacon &amp; TOD RTC</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-freed-vp">
+                  <input type="checkbox" id="opt-freed-vp" />
+                  <span>
+                    <strong class="check-label">Native FreeD D1 60 Hz VP &amp; camdkit (--freed-vp)</strong>
+                    <span class="check-sub">29 B FreeD D1 UDP @ 60 Hz (RFC1918 LAN) into UE5 / Blender + REC-stop camdkit JSON</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-midi-fiz">
+                  <input type="checkbox" id="opt-midi-fiz" />
+                  <span>
+                    <strong class="check-label">Zero-Motor USB-C MIDI / HID Cinema FIZ (--midi-fiz)</strong>
+                    <span class="check-sub">Motorless E-mount Focus, Iris, ISO, Shutter, A–B stops &amp; REC via USB-C MIDI + MIDI.CFG</span>
+                  </span>
+                </label>
                 <label class="check-row" for="opt-pro-bitrate">
                   <input type="checkbox" id="opt-pro-bitrate" />
                   <span>
@@ -693,7 +714,7 @@
             <div class="card-head">
               <div>
                 <h3 class="card-title">Ready to Apply</h3>
-                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet tech-only-inline">68 steps</span><span class="plain-only-inline">100% volatile RAM · 0 flash writes</span></p>
+                <p class="card-sub">Synced live with your selection · <span id="step-accordion-count" class="mono-quiet tech-only-inline">69 steps</span><span class="plain-only-inline">100% volatile RAM · 0 flash writes</span></p>
               </div>
               <div class="head-actions">
                 <div class="segmented tech-only-flex" id="shell-seg-group" role="group" aria-label="Shell syntax">
@@ -1227,7 +1248,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v40.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v43.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -1317,6 +1338,14 @@
         <div class="modal-disclaimer" role="note">
           <strong>Use At Your Own Risk:</strong> Using this software is entirely your own choice and at your own risk. Authors are not responsible or liable for anything that happens to your camera, lens, media, footage, or warranty.
         </div>
+
+        <label id="confirm-macos-admin-wrap" class="modal-admin-opt hidden">
+          <input type="checkbox" id="confirm-macos-admin" checked />
+          <span>
+            <strong>Authorize macOS USB driver detach</strong>
+            <span class="modal-admin-sub">Prompts once via macOS Admin dialog for this USB command only. Studio Hub stays unprivileged.</span>
+          </span>
+        </label>
 
         <details class="modal-cli-details">
           <summary>Inspect command</summary>

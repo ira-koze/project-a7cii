@@ -1,10 +1,10 @@
 # Sony a7C II Wireless Director's Remote & USB Bridge (`v3.2.0` · `apps/bridge/`)
 
-Zero-install, zero-CDN, pure Python 3.10+ stdlib HTTP+JSON + SSE USB Bridge & Mobile-First **Wireless Director's Remote Web UI** (`BRIDGE_VERSION = "3.2.0"`, Suite `v32.0` parity) for the Sony **ILCE-7CM2 (a7C II, Ver. 2.01)**.
+Zero-install, zero-CDN, pure Python 3.10+ stdlib HTTP+JSON + SSE USB Bridge & Mobile-First **Wireless Director's Remote Web UI** (`BRIDGE_VERSION = "3.2.0"`, Suite `v43.0` parity) for the Sony **ILCE-7CM2 (a7C II, Ver. 2.01)**.
 
 Control your camera over Wi-Fi from **any iPhone, iPad, or Android browser** — no App Store install, no native app build, and zero external CDNs — or pair with the native SwiftUI companion app ([`apps/ios-companion/`](../ios-companion/)).
 
-- **Tab 1 · `Apply`:** Live USB status (`ILCE-7CM2 · Ver. 2.01`), 1-tap `v32.0` presets (`Cinema Flagship`, `Menus & Film Tools`, `All-FPS Open Gate`, `6K 30p CinemaScope`, `JP/KR/CN → English`), live **Auto-Restore Watch** toggle (`--watch-auto-restore`), `Offline Check`, `Apply`, `Read Telemetry`, and collapsible live SSE log drawer.
+- **Tab 1 · `Apply`:** Live USB status (`ILCE-7CM2 · Ver. 2.01`), 1-tap `v43.0` presets (`Cinema Flagship`, `Menus & Film Tools`, `All-FPS Open Gate`, `6K 30p CinemaScope`, `JP/KR/CN → English`), live **Auto-Restore Watch** toggle (`--watch-auto-restore`), `Offline Check`, `Apply`, `Read Telemetry`, and collapsible live SSE log drawer.
 - **Tab 2 · `Live`:** Wireless `640×480` read-only camera viewfinder grabber (`Grab Frame`, `Auto-Poll 1s / 2s`, `Save PNG`, and `1.0× / 1.33× / 1.6×` anamorphic preview aspect).
 - **Tab 3 · `LUTs`:** 1-tap wireless push for all **11 Spectral Cinema LUTs** or any uploaded `17³`/`33³` `.cube` file (`<= 2 MB`) from iPhone/iPad Files into volatile camera RAM slots `1..16` (`0` flash writes).
 - **Tab 4 · `Slate & Vitals`:** Compact Digital Slate (`Roll`, `Scene`, `Take`, `Lens`), sanitized `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` telemetry readout (Sensor `°C`, Battery `V`, SD remaining min, Thermal Shield state, `0` PII), and 1-tap `Safe Put-Back`.
@@ -47,7 +47,7 @@ Pass `--sd-root <mounted-sd>` or `--vitals-dir <path>` to read live `VITALS_REPO
 1. **Loopback by Default (`127.0.0.1`):** Network access requires explicit `--bind 0.0.0.0` or `--lan` (use ONLY on a private hotspot or trusted local Wi-Fi — never expose to the public internet).
 2. **256-Bit Per-Session Token + Zero URL Token Leakage:** Every `/api/*` endpoint requires `Authorization: Bearer <token>` or `X-Bridge-Token: <token>`, verified with constant-time `hmac.compare_digest`. On LAN binds, the token is NEVER embedded in HTML and NEVER passed in query strings; the browser Pairing Gate stores it strictly in `sessionStorage` and streams SSE via authenticated `fetch()`. Failed LAN auth attempts trigger per-IP rate limiting (`429 Too Many Requests` + `Retry-After`).
 3. **Strict Static Isolation & Security Headers:** `/static/*` rejects `..`, encoded traversal (`%2e%2e`, `%2f`, `%5c`), disallowed extensions, and symlinks (`403 Forbidden`). All responses enforce strict zero-CDN `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
-4. **Strict Flag Allowlist & Single-Job Mutex:** Subprocesses always run with `shell=False` and strictly validated allowlisted flags (`v32.0` synced: `--lab-allfps`, `--lab-6k30p-scope`, `--unlock-lang`, `--force-english`, `--no-pro-audio`, `--no-cinema-vitals`, `--no-cine-fiz`, `--no-session-snap`). Standard API requests are capped at `16 KiB`, `.cube` uploads at `2 MiB` (`413 Payload Too Large`), and overlapping USB jobs return `409 Conflict`.
+4. **Strict Flag Allowlist & Single-Job Mutex:** Subprocesses always run with `shell=False` and strictly validated allowlisted flags (`v43.0` synced: `--no-rec-mag`, `--tc-jamsync`, `--freed-vp`, `--midi-fiz`, `--lab-allfps`, `--lab-6k30p-scope`, `--unlock-lang`, `--force-english`, `--no-pro-audio`, `--no-cinema-vitals`, `--no-cine-fiz`, `--no-session-snap`). Standard API requests are capped at `16 KiB`, `.cube` uploads at `2 MiB` (`413 Payload Too Large`), and overlapping USB jobs return `409 Conflict`.
 
 ---
 
@@ -60,7 +60,7 @@ Pass `--sd-root <mounted-sd>` or `--vitals-dir <path>` to read live `VITALS_REPO
 | `GET /health` | None | Minimal liveness check (`ok`, `bridge_version`, `suite_version`) |
 | `GET /api/status` | Token | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
 | `GET /api/modes` | Token | Mode & modular toggle catalog from `loader_model.py` |
-| `GET /api/remote/presets` | Token | Synced `v32.0` curated presets + Wave 31 flag & module catalog |
+| `GET /api/remote/presets` | Token | Synced `v43.0` curated presets + full allowlisted flag & module catalog |
 | `GET /api/remote/luts` | Token | 11 Spectral Cinema LUTs + HW slot `1..16` metadata |
 | `POST /api/remote/lut-push` | Token | Push stock LUT or uploaded `.cube` (`<= 2 MB`) to RAM slot `1..16` (`shell=False`) |
 | `GET /api/remote/vitals` | Token | Sanitized `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` summary or standby state (`0` PII) |
@@ -73,7 +73,7 @@ Pass `--sd-root <mounted-sd>` or `--vitals-dir <path>` to read live `VITALS_REPO
 | `POST /api/remote/putback` | Token | Verify or run Safe Put-Back (`202 Accepted`) |
 | `GET / POST /api/auto-restore` | Token | Legacy iOS Companion auto-restore status / toggle |
 | `GET / POST /api/profile` | Token | Load or save SHA-256-verified volatile RAM `PROFILE.JSON` |
-| `POST /api/plan` | Token | Validate-only dry plan (`v32.0` + `v32.0` flags) |
+| `POST /api/plan` | Token | Validate-only dry plan (`v43.0` modes, modules & Frontier flags) |
 | `POST /api/jobs` | Token | Validate & launch `selftest` / `go` / `dry-run` (`202` / `400` / `409`) |
 | `GET /api/jobs/<id>` | Token | Job snapshot (status, step, total_steps, exit_code, lines, warnings) |
 | `GET /api/jobs/<id>/events` | Token | Real-time SSE stream (`event: log`, `event: progress`, `event: done`) |

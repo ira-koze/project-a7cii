@@ -37,6 +37,7 @@ struct rs_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
 #include "raw_stack_pool.h"
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 /* Include pure-integer ARM64 NEON v3 core + Wave 35 Pixel Shift True-RGB + read-only HDR core */
 #include "raw_stack_neon.c"
@@ -367,9 +368,18 @@ static void rs_sync_from_csnp_peer(volatile struct rs_data *d) {
     if (!rs_is_outside_appfw(fn_avail) || (fn_avail & 0xFFFULL) != 0x40ULL) return;
 }
 
+/* Decode Ver. 2.01 EXTERN_VAL_SHUTTER_TYPE (0x07E6F220: 1=AUTO, 2=MECHA, 3=ELEC)
+ * -> Cetus PID 0x40CE wire enum (appFw:0x03527E78 strictly asserts 0=Auto, 1=Mech, 2=Elec when silent_mode=0!). */
+static u32 rs_decode_prm_shutter_type(u32 prm_val) {
+    if (prm_val == 3u) return 2u;
+    if (prm_val == 2u) return 1u;
+    return 0u;
+}
+
 static int rs_ipc_shutter_type(volatile struct rs_data *d, u32 stype) {
+    if (stype > 2u) return 0;
     if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_40CE, G_PID_40CE, 3u)) return 0;
-    struct rs_ipc_40ce_in in = { 0u, stype, (stype == 2u) ? 1u : 0u, 0u };
+    struct rs_ipc_40ce_in in = { 0u, stype, 0u, 0u };
     u32 err = 0u;
     APPFW_FN(rs_ipc_40ce_fn_t, APPFW_PID_40CE)(&in, &err);
     d->ipc_40ce_calls++;
@@ -393,6 +403,8 @@ static int rs_ipc_s2_release(volatile struct rs_data *d) {
     d->ipc_4039_calls++;
     return (err == 0u) ? 1 : 0;
 }
+
+static void rs_natv_pill(u32 mode, u32 done, u32 total);
 
 static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *menu_cancelled_out) {
     *menu_cancelled_out = 0;
@@ -423,7 +435,7 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
                 if (!rs_is_shooting_screen(sid)) { *menu_cancelled_out = 1; d->menu_aborts++; d->hud.last_err = RS_ERR_MENU_ABORT; break; }
                 if (tc >= RS_TEMP_ABORT_C) { d->hud.last_err = RS_ERR_THERMAL_ABORT; break; }
                 u32 st = rs_read_u32_getter(APPFW_GETTER_STILL_STAT, G_STILL_STAT, APPFW_STILL_STAT_OFF, 0u);
-                if (st != 0u && prev_st == 0u) { captured++; d->hud.done_frames = captured; idle_ticks = 0u; }
+                if (st != 0u && prev_st == 0u) { captured++; d->hud.done_frames = captured; rs_natv_pill(d->active_mode, captured, n_frames); idle_ticks = 0u; }
                 else if (st == 0u) { idle_ticks++; if (idle_ticks >= 12u) break; }
                 else { idle_ticks = 0u; }
                 prev_st = st;
@@ -449,6 +461,7 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
         (void)rs_ipc_s2_release(d);
         captured++;
         d->hud.done_frames = captured;
+        rs_natv_pill(d->active_mode, captured, n_frames);
 
         for (u32 w = 0u; w < 60u; w++) {
             if (rs_should_preempt(d)) break;
@@ -467,7 +480,8 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
 
 static void rs_save_stock_hw(volatile struct rs_data *d) {
     if (d->saved.valid) return;
-    d->saved.orig_shutter_type = rs_read_u32_getter(APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, APPFW_SHUT_TYPE_OFF, 0u);
+    u32 prm = rs_read_u32_getter(APPFW_GETTER_SHUT_TYPE, G_SHUT_TYPE, APPFW_SHUT_TYPE_OFF, 1u);
+    d->saved.orig_shutter_type = rs_decode_prm_shutter_type(prm);
     d->saved.valid = 1u;
 }
 
@@ -481,6 +495,25 @@ static void rs_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     if (H.base < 0x10000ULL) return;
     (void)ux_post_toast(H.base, UX_SRC_RAWNR, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     rs_request_appfw_redraw();
+}
+
+/* Wave 41: Ultra-compact NATV progress/armed corner pill ("RAW STACK 4F" etc., NATV_PF_SHOW_PROG) */
+__attribute__((noinline))
+static void rs_natv_pill(u32 mode, u32 done, u32 total) {
+    static const char k_lbl[7][16] = {
+        "RAW STACK 4F", "RAW STACK 8F", "RAW STACK 16F",
+        "RAW ALIGN 8F", "CINEMADNG 14B", "RAW HDR 3F", "PSHIFT 4F RGB"
+    };
+    if (H.base < 0x10000ULL) return;
+    volatile struct natv_bus *nb = natv_discover_bus(H.base);
+    if (!nb) return;
+    if (mode == RS_MODE_OFF_RESTORE || mode > RS_MODE_PS4_RGB) {
+        (void)natv_clear_card(nb, NATV_SRC_RAWNR);
+        (void)natv_clear_pill(nb, NATV_SRC_RAWNR);
+        return;
+    }
+    (void)natv_publish_pill(nb, NATV_SRC_RAWNR, NATV_ACCENT_CYAN, NATV_PF_SHOW_PROG,
+                            done, total, k_lbl[mode - 1u]);
 }
 
 /* =========================================================================
@@ -535,19 +568,24 @@ struct rs_sd_file {
     u8    is_open;
 };
 
+static int rs_pfx(const char *s, const char *p) {
+    while (*p) { if (*s++ != *p++) return 0; }
+    return 1;
+}
+
+static int rs_is_forbidden_nand_dev_name(const char *s) {
+    return (s && rs_pfx(s, "/dev/nflash")) ? 1 : 0;
+}
+
 static int rs_is_removable_sd_dev_name(const char *s) {
-    if (!s) return 0;
-    /* Strictly removable SD/MS media only -- NEVER /dev/nflash* NAND! */
-    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
-    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
-        (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) {
-        return 1;
-    }
-    if (s[5] == 'm' && s[6] == 's' && s[7] == 's' && s[8] == 'd' &&
-        s[9] == 'a' && s[10] == 'd' && s[11] == 'p') {
-        return 1;
-    }
-    return 0;
+    if (!s || rs_is_forbidden_nand_dev_name(s)) return 0;
+    if (rs_pfx(s, "/nondev/rm") && s[10] >= '0' && s[10] <= '3' && s[11] == '\0') return 1;
+    if (!rs_pfx(s, "/dev/")) return 0;
+    s += 5;
+    if (rs_pfx(s, "mmc") && s[3] >= 'a' && s[3] <= 'e') return 1;
+    if (rs_pfx(s, "ms") && (s[2] == '\0' || rs_pfx(s + 2, "sdadp"))) return 1;
+    if (rs_pfx(s, "sd") && s[2] >= 'a' && s[2] <= 'd' && s[3] == '\0') return 1;
+    return (rs_pfx(s, "sxs_blk") || rs_pfx(s, "nvme") || rs_pfx(s, "usb_ext")) ? 1 : 0;
 }
 
 static char rs_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
@@ -605,26 +643,26 @@ static void rs_fsys_init(volatile struct rs_data *d) {
 
 __attribute__((noinline))
 static const char *rs_find_dcim_root(volatile struct rs_data *d) {
-    /* Verified Ver. 2.01 libInfraFsys.so m_deviceFileInfo[11..25, 32..33] (0 /dev/nflash* NAND!):
-     * Standard MBR-partitioned SDHC/SDXC cards mount on /dev/mmcaa (Partition 1), NOT /dev/mmca! */
-    static const char sd_devs_z[] =
-        "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
-        "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
-        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
+    /* Verified Ver. 2.01 Sony-native media_slots (0x07E5D0F8, mtype 3=SD/MS or 9=CFexpress)
+     * + full 27-entry non-NAND libInfraFsys.so m_deviceFileInfo fallback (0 /dev/nflash* NAND!). */
+    static const char sd_sufs_z[] =
+        "mmcaa\0" "mmca\0" "mmcab\0" "mmcac\0" "mmcad\0"
+        "mmcba\0" "mmcb\0" "mmcbb\0" "mmcbc\0" "mmcbd\0"
+        "mmcca\0" "mmcc\0" "mmccb\0" "mmccc\0" "mmccd\0"
+        "ms\0"    "mssdadp0\0" "mssdadp1\0"
+        "sda\0"   "sdb\0"  "sdc\0"   "sdd\0"
+        "sxs_blk0\0" "sxs_blk1\0" "nvme0n1\0" "nvme1n1\0" "nvme2n1\0";
     rs_fsys_init(d);
     if (d->fsys_avail) {
         int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
         u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
         int (*get_drv)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-        char drv = 0;
-        for (u32 i = 0u; i < 14u; i++) {
-            int r = get_drv(rs_zstr_nth(sd_devs_z, i));
-            drv = rs_norm_sd_drive(r, mask, have_mask);
-            if (drv != 0) break;
-        }
-        /* Secondary live-mount slot table cross-check (appFw.so exec_mount 0x07E5D0F8, 3 x 0x70 B) */
-        if (drv == 0 && rs_prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)) {
+        char drv = 0, cand_drv = 0;
+
+        /* Tier 1 + Tier 3 candidate in one compact 3-slot pass over Sony media_slots (0x07E5D0F8) */
+        if (rs_prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)) {
             const volatile u8 *slots = (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF);
+            int slot_chk_mask = (have_mask && mask != 0u) ? 1 : 0;
             for (u32 s = 0u; s < 3u; s++) {
                 const volatile u8 *ent = slots + s * 0x70u;
                 char sdev[24];
@@ -633,42 +671,68 @@ static const char *rs_find_dcim_root(volatile struct rs_data *d) {
                     if (sdev[j] == '\0') break;
                 }
                 sdev[21] = '\0';
-                if (!rs_is_removable_sd_dev_name(sdev)) continue;
-                char slot_drv = rs_norm_sd_drive((int)ent[0x19u], mask, have_mask);
-                if (slot_drv == 0) continue;
-                char chk_drv = rs_norm_sd_drive(get_drv(sdev), mask, have_mask);
-                if (chk_drv == slot_drv) { drv = chk_drv; break; }
+                if (rs_is_forbidden_nand_dev_name(sdev)) continue;
+                char sd = rs_norm_sd_drive((int)ent[0x19u], mask, slot_chk_mask);
+                if (sd == 0) continue;
+                u32 mtype = *(const volatile u32 *)(ent + 0x1cu);
+                u32 st28  = *(const volatile u32 *)(ent + 0x28u);
+                if (mtype == 3u || mtype == 9u || rs_is_removable_sd_dev_name(sdev)) {
+                    drv = sd;
+                    break;
+                } else if (cand_drv == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
+                    cand_drv = sd;
+                }
             }
         }
+        /* Tier 2: Ver. 2.01 /nondev/rm2..3 + 27-entry /dev/ non-NAND m_deviceFileInfo probe */
+        if (drv == 0 && get_drv) {
+            static const char rm_devs_z[] = "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0";
+            for (u32 i = 0u; i < 3u && drv == 0; i++) {
+                drv = rs_norm_sd_drive(get_drv(rs_zstr_nth(rm_devs_z, i)), mask, have_mask);
+            }
+            char devp[20];
+            devp[0] = '/'; devp[1] = 'd'; devp[2] = 'e'; devp[3] = 'v'; devp[4] = '/';
+            for (u32 i = 0u; i < 27u && drv == 0; i++) {
+                const char *suf = rs_zstr_nth(sd_sufs_z, i);
+                u32 k = 0u;
+                while (suf[k] && k < 14u) { devp[5u + k] = suf[k]; k++; }
+                devp[5u + k] = '\0';
+                drv = rs_norm_sd_drive(get_drv(devp), mask, have_mask);
+                if (drv != 0) break;
+            }
+        }
+        if (drv == 0) drv = cand_drv;
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) return (const char *)0; /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd*! */
-        d->dcim_root_buf[0] = drv; d->dcim_root_buf[1] = ':'; d->dcim_root_buf[2] = '/';
-        d->dcim_root_buf[3] = 'D'; d->dcim_root_buf[4] = 'C'; d->dcim_root_buf[5] = 'I';
-        d->dcim_root_buf[6] = 'M'; d->dcim_root_buf[7] = '\0';
+        rs_copy((void *)d->dcim_root_buf, "A:/DCIM", 8u);
+        d->dcim_root_buf[0] = drv;
         return (const char *)d->dcim_root_buf;
     }
     /* POSIX fallback strictly ONLY when libInfraFsys.so absent (host/QEMU)! */
-    static const char cands[3][16] = { "/mnt/sd/DCIM", "/mnt/sd0/DCIM", "/mnt/sd1/DCIM" };
+    static const char cands_z[] = "/mnt/sd/DCIM\0/mnt/sd0/DCIM\0/mnt/sd1/DCIM\0";
     for (u32 i = 0u; i < 3u; i++) {
-        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)cands[i], RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
+        const char *c = rs_zstr_nth(cands_z, i);
+        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)c, RS_O_RDONLY | RS_O_DIRECTORY, 0, 0, 0);
         if (fd >= 0) {
             (void)rs_sc(RS_NR_CLOSE, fd, 0, 0, 0, 0, 0);
-            rs_copy((void *)d->dcim_root_buf, cands[i], rs_strlen(cands[i]) + 1u);
+            rs_copy((void *)d->dcim_root_buf, c, rs_strlen(c) + 1u);
             return (const char *)d->dcim_root_buf;
         }
     }
     return (const char *)0;
 }
 
-static int rs_sd_open_ro(volatile struct rs_data *d, const char *path, struct rs_sd_file *out) {
+__attribute__((noinline))
+static int rs_sd_open_ex(volatile struct rs_data *d, const char *path, struct rs_sd_file *out,
+                         u32 fsys_fl, i64 posix_fl, i64 posix_mode) {
     out->fh = (void *)0; out->fd = -1; out->is_fsys = 0u; out->is_open = 0u;
     if (d->open_fds >= RS_MAX_OPEN_FDS) { d->err = RS_ERR_FD_LIMIT; return 0; }
     if (d->fsys_avail) {
         void *h = (void *)0;
-        if (((int (*)(const char *, void **, u32))d->fsys_fn[4])(path, &h, RS_FSYS_O_RDONLY) != 0 || !h) return 0;
+        if (((int (*)(const char *, void **, u32))d->fsys_fn[4])(path, &h, fsys_fl) != 0 || !h) return 0;
         out->fh = h; out->is_fsys = 1u; out->is_open = 1u;
     } else {
-        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)path, RS_O_RDONLY, 0, 0, 0);
+        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)path, posix_fl, posix_mode, 0, 0);
         if (fd < 0) return 0;
         out->fd = (int)fd; out->is_open = 1u;
     }
@@ -677,21 +741,12 @@ static int rs_sd_open_ro(volatile struct rs_data *d, const char *path, struct rs
     return 1;
 }
 
+static int rs_sd_open_ro(volatile struct rs_data *d, const char *path, struct rs_sd_file *out) {
+    return rs_sd_open_ex(d, path, out, RS_FSYS_O_RDONLY, RS_O_RDONLY, 0);
+}
+
 static int rs_sd_open_wr_new(volatile struct rs_data *d, const char *path, struct rs_sd_file *out) {
-    out->fh = (void *)0; out->fd = -1; out->is_fsys = 0u; out->is_open = 0u;
-    if (d->open_fds >= RS_MAX_OPEN_FDS) { d->err = RS_ERR_FD_LIMIT; return 0; }
-    if (d->fsys_avail) {
-        void *h = (void *)0;
-        if (((int (*)(const char *, void **, u32))d->fsys_fn[4])(path, &h, RS_FSYS_O_WR_NEW) != 0 || !h) return 0;
-        out->fh = h; out->is_fsys = 1u; out->is_open = 1u;
-    } else {
-        i64 fd = rs_sc(RS_NR_OPENAT, RS_AT_FDCWD, (i64)path, RS_O_WR_NEW, 0644, 0, 0);
-        if (fd < 0) return 0;
-        out->fd = (int)fd; out->is_open = 1u;
-    }
-    u32 cur = __atomic_add_fetch(&d->open_fds, 1u, __ATOMIC_RELAXED);
-    if (cur > d->peak_open_fds) d->peak_open_fds = cur;
-    return 1;
+    return rs_sd_open_ex(d, path, out, RS_FSYS_O_WR_NEW, RS_O_WR_NEW, 0644);
 }
 
 static void rs_sd_close(volatile struct rs_data *d, struct rs_sd_file *f) {
@@ -1598,6 +1653,7 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
                 rs_copy((void *)d->last_out_path, fpath, 128u);
                 d->last_out_bytes = hdr_len + (pack14 ? rs_pack14_image_bytes(ref_w, ref_h) : (ref_w * ref_h * 2u));
                 written++; d->cdng_frames_ok++; if (pack14) d->pack14_frames++; d->hud.done_frames = written;
+                rs_natv_pill(RS_MODE_CINEMADNG_SEQ, written, found);
             } else { rs_sd_remove(d, tpath); rc = RS_ERR_IO_FAIL; break; }
         } else {
             rs_sd_close(d, &of); rs_sd_remove(d, tpath);
@@ -1648,15 +1704,15 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     d->hud.active = 1u; d->hud.mode = mode; d->hud.phase = RS_PHASE_WAIT_MENU;
     d->hud.done_frames = 0u; d->hud.total_frames = n_frames;
     d->err = RS_OK; d->hud.last_err = RS_OK;
+    rs_natv_pill(mode, 0u, n_frames);
 
-    static const char k_wait[4][36] = {
-        "RAW LAB \xC2\xB7 EXIT MENU TO START",
-        "RAW HDR 3F \xC2\xB7 EXIT MENU TO START",
-        "PIXEL SHIFT 4F \xC2\xB7 EXIT MENU",
-        "CDNG 14B \xC2\xB7 EXIT MENU TO ROLL"
-    };
+    static const char k_wait_z[] =
+        "RAW LAB \xC2\xB7 EXIT MENU TO START\0"
+        "RAW HDR 3F \xC2\xB7 EXIT MENU TO START\0"
+        "PIXEL SHIFT 4F \xC2\xB7 EXIT MENU\0"
+        "CDNG 14B \xC2\xB7 EXIT MENU TO ROLL\0";
     u32 widx = (mode == RS_MODE_HDR_3F) ? 1u : ((mode == RS_MODE_PS4_RGB) ? 2u : ((mode == RS_MODE_CINEMADNG_SEQ) ? 3u : 0u));
-    rs_toast(k_wait[widx], UX_PRIO_ACTION, UX_ACCENT_GOLD, 2500u);
+    rs_toast(rs_zstr_nth(k_wait_z, widx), UX_PRIO_ACTION, UX_ACCENT_GOLD, 2500u);
 
     u32 gst = RS_GUARD_WAIT_EXIT;
     while (gst == RS_GUARD_WAIT_EXIT || gst == RS_GUARD_SETTLING) {
@@ -1672,13 +1728,13 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
             d->menu_aborts++; d->err = RS_ERR_MENU_ABORT; d->hud.last_err = RS_ERR_MENU_ABORT;
             rs_toast("RAW LAB \xC2\xB7 CANCELLED (MENU)", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
         } else { d->err = RS_ERR_CANCELLED; d->hud.last_err = RS_ERR_CANCELLED; }
-        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; return;
+        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; rs_natv_pill(0u, 0u, 0u); return;
     }
 
     if (rs_read_sysmode() != RS_SYSMODE_STILLS) {
         d->stacks_abort++; d->err = RS_ERR_NOT_STILLS; d->hud.last_err = RS_ERR_NOT_STILLS;
         rs_toast("RAW LAB \xC2\xB7 SWITCH TO STILLS", UX_PRIO_ACTION, UX_ACCENT_WARN, 3500u);
-        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; return;
+        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; rs_natv_pill(0u, 0u, 0u); return;
     }
 
     /* Fail closed immediately if SD card is absent (0 NAND risk + unmistakable guidance!) */
@@ -1686,7 +1742,7 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     if (!dcim) {
         d->stacks_abort++; d->err = RS_ERR_NO_SD; d->hud.last_err = RS_ERR_NO_SD;
         rs_toast("RAW LAB \xC2\xB7 INSERT SD CARD", UX_PRIO_ACTION, UX_ACCENT_WARN, 3500u);
-        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; return;
+        d->hud.active = 0u; d->hud.phase = RS_PHASE_IDLE; rs_natv_pill(0u, 0u, 0u); return;
     }
     rs_init_seq_from_sd(d, dcim);
     d->baseline_arw[0] = '\0';
@@ -1697,15 +1753,14 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     rs_save_stock_hw(d);
     (void)rs_ipc_shutter_type(d, 2u /* Silent E-Shutter */);
     d->hud.phase = RS_PHASE_CAPTURING;
-    static const char k_cap[5][36] = {
-        "RAW LAB \xC2\xB7 CAPTURING RAW BURST",
-        "RAW LAB \xC2\xB7 HANDHELD 8F BURST",
-        "RAW HDR \xC2\xB7 CAPTURING 3F BRACKET",
-        "PIXEL SHIFT \xC2\xB7 CAPTURING 4F RGB",
-        "CDNG 14B \xC2\xB7 HI+ BURST ROLL"
-    };
+    static const char k_cap_z[] =
+        "RAW LAB \xC2\xB7 CAPTURING RAW BURST\0"
+        "RAW LAB \xC2\xB7 HANDHELD 8F BURST\0"
+        "RAW HDR \xC2\xB7 CAPTURING 3F BRACKET\0"
+        "PIXEL SHIFT \xC2\xB7 CAPTURING 4F RGB\0"
+        "CDNG 14B \xC2\xB7 HI+ BURST ROLL\0";
     u32 cidx = (mode == RS_MODE_HDR_3F) ? 2u : ((mode == RS_MODE_PS4_RGB) ? 3u : ((mode == RS_MODE_CINEMADNG_SEQ) ? 4u : (do_align ? 1u : 0u)));
-    rs_toast(k_cap[cidx], UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
+    rs_toast(rs_zstr_nth(k_cap_z, cidx), UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
 
     int menu_cancelled = 0;
     u32 cap_ok = rs_capture_burst_v3(d, n_frames, &menu_cancelled);
@@ -1756,6 +1811,7 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
 
     d->hud.active = 0u;
     d->hud.phase = RS_PHASE_IDLE;
+    rs_natv_pill(0u, 0u, 0u);
 }
 
 __attribute__((noinline))
@@ -1772,6 +1828,7 @@ void *rawnr_worker_main(void *arg) {
         d->active_mode = RS_MODE_OFF_RESTORE;
     }
     rs_restore_stock_hw(d);
+    rs_natv_pill(0u, 0u, 0u);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, RS_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
@@ -1941,13 +1998,16 @@ u32 rawnr_commit(u32 alias) {
     if (job_mode == RS_MODE_OFF_RESTORE) {
         __atomic_store_n(&d->pending_mode, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
+        rs_natv_pill(0u, 0u, 0u);
         rs_toast("RAW LAB \xC2\xB7 OFF & STOCK RESTORED", UX_PRIO_INFO, UX_ACCENT_SLATE, 1800u);
     } else if (rs_cetus_ready()) {
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->pending_mode, job_mode, __ATOMIC_RELEASE);
+        rs_natv_pill(job_mode, 0u, 1u);
         rs_ensure_worker(d);
     } else {
         __atomic_store_n(&d->pending_mode, job_mode, __ATOMIC_RELEASE);
+        rs_natv_pill(job_mode, 0u, 1u);
     }
     return 1u;
 }

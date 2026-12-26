@@ -35,7 +35,8 @@ def flash_header_for(config: dict) -> bytes | None:
 
 
 def encode_plan(windows: list[tuple[str, int, bytes, bytes]], image_size: int,
-                flash_header: bytes | None = None) -> bytes:
+                flash_header: bytes | None = None,
+                sha256_pins: tuple[bytes, bytes, bytes] | None = None) -> bytes:
     if len(windows) != len(WINDOW_IDS) or not isinstance(image_size, int) or image_size <= 0:
         raise ValueError("four AP patch windows and an image size are required")
     seen = []
@@ -51,10 +52,15 @@ def encode_plan(windows: list[tuple[str, int, bytes, bytes]], image_size: int,
     payload = header + table + b"".join(before + after for _, _, before, after in windows)
     if flash_header is not None:
         payload += struct.pack("<I", len(flash_header)) + flash_header
+    if sha256_pins is not None:
+        stock_sha, patched_sha, pilot_sha = sha256_pins
+        if len(stock_sha) != 32 or len(patched_sha) != 32 or len(pilot_sha) != 32:
+            raise ValueError("sha256_pins must contain three 32-byte digests")
+        payload += b"SHA2" + stock_sha + patched_sha + pilot_sha
     return payload
 
 
-def plan_from_config(config: dict) -> bytes:
+def plan_from_config(config: dict, pilot_sha256_hex: str | None = None) -> bytes:
     entries = {entry["id"]: entry for entry in config["patches"]}
     if len(entries) != len(config["patches"]) or any(name not in entries for name in WINDOW_IDS):
         raise ValueError("AP patch map is missing required windows")
@@ -66,7 +72,14 @@ def plan_from_config(config: dict) -> bytes:
         if entry["length"] != len(before):
             raise ValueError(f"invalid patch length: {name}")
         windows.append((name, offset, before, after))
-    return encode_plan(windows, config["target"]["binary_size"], flash_header_for(config))
+    pins = None
+    if pilot_sha256_hex is not None:
+        pins = (
+            bytes.fromhex(config["target"]["binary_sha256"]),
+            bytes.fromhex(config["target"]["patched_binary_sha256"]),
+            bytes.fromhex(pilot_sha256_hex),
+        )
+    return encode_plan(windows, config["target"]["binary_size"], flash_header_for(config), pins)
 
 
 def prepare(config: dict, image: bytes, pilot: bytes, output: Path, writer_data: bytes) -> dict:

@@ -755,4 +755,75 @@ static inline void fafb_format_gauge_toast(char out[40], fafb_u32 pct, fafb_u32 
     out[p] = '\0';
 }
 
+#include "natv_card_bus.h"
+
+/* =========================================================================
+ * Wave 41 NATV Passive Corner Pill Helpers (<= 19 pure 7-bit ASCII chars)
+ * ========================================================================= */
+#define FAFB_PILL_KIND_NONE   0u
+#define FAFB_PILL_KIND_FACE   1u
+#define FAFB_PILL_KIND_BURST  2u
+
+static inline void fafb_format_burst_pill(char out[NATV_PILL_TEXT_CAP], fafb_u32 pct) {
+    if (!out) return;
+    if (pct > 100u) pct = 100u;
+    fafb_u32 p = 0u;
+    out[p++] = 'B'; out[p++] = 'U'; out[p++] = 'R'; out[p++] = 'S'; out[p++] = 'T'; out[p++] = ' ';
+    if (pct >= 100u) {
+        out[p++] = '1'; out[p++] = '0'; out[p++] = '0';
+    } else if (pct >= 10u) {
+        out[p++] = (char)('0' + (pct / 10u));
+        out[p++] = (char)('0' + (pct % 10u));
+    } else {
+        out[p++] = (char)('0' + pct);
+    }
+    out[p++] = '%';
+    out[p]   = '\0';
+}
+
+static inline fafb_u32 fafb_natv_select_kind(fafb_u32 mode, fafb_u32 sysmode, fafb_u32 burst_state) {
+    if (mode == FAFB_ROW_OFF || mode >= FAFB_NROWS) return FAFB_PILL_KIND_NONE;
+    if (mode == FAFB_ROW_FACE_05 || mode == FAFB_ROW_FACE_15) return FAFB_PILL_KIND_FACE;
+    if (mode == FAFB_ROW_BURST_SOFT || mode == FAFB_ROW_BURST_SAFE) return FAFB_PILL_KIND_BURST;
+    return (sysmode == 2u || burst_state != FAFB_BURST_IDLE) ? FAFB_PILL_KIND_BURST : FAFB_PILL_KIND_FACE;
+}
+
+static inline fafb_u32 fafb_natv_burst_accent(fafb_u32 burst_state, fafb_u32 burst_pct) {
+    return (burst_state >= FAFB_BURST_PACED || burst_pct <= 30u) ? NATV_ACCENT_WARN : NATV_ACCENT_GOLD;
+}
+
+static inline natv_u32 fafb_natv_sync_pill(fafb_u64 appfw_base,
+                                           fafb_u32 mode,
+                                           fafb_u32 sysmode,
+                                           fafb_u32 burst_state,
+                                           fafb_u32 burst_pct) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    fafb_u32 kind = fafb_natv_select_kind(mode, sysmode, burst_state);
+    if (kind == FAFB_PILL_KIND_NONE) {
+        (void)natv_clear_pill(bus, NATV_SRC_FACE_AF);
+        (void)natv_clear_card(bus, NATV_SRC_FACE_AF);
+        return 0u;
+    }
+    if (kind == FAFB_PILL_KIND_FACE) {
+        static const char s_fh[] = "FACE HOLD";
+        return natv_publish_pill(bus, NATV_SRC_FACE_AF, NATV_ACCENT_CYAN,
+                                 NATV_PF_SHOW_REC, 0u, 0u, s_fh);
+    }
+    if (burst_pct > 100u) burst_pct = 100u;
+    char text[NATV_PILL_TEXT_CAP];
+    fafb_format_burst_pill(text, burst_pct);
+    return natv_publish_pill(bus, NATV_SRC_FACE_AF,
+                             fafb_natv_burst_accent(burst_state, burst_pct),
+                             NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG,
+                             burst_pct, 100u, text);
+}
+
+static inline void fafb_natv_clear_all(fafb_u64 appfw_base) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return;
+    (void)natv_clear_pill(bus, NATV_SRC_FACE_AF);
+    (void)natv_clear_card(bus, NATV_SRC_FACE_AF);
+}
+
 #endif /* FACE_AF_BURST_CORE_H */

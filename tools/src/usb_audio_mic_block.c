@@ -55,6 +55,7 @@ static const u32 UMIC_ALIASES[UMIC_NROWS] = { 5201u, 5202u, 5203u, 5204u, 5205u,
 #endif
 
 #include "ux_toast_bus.h"
+#include "natv_card_bus.h"
 
 #define UMIC_WORKER_STOPPED     0u
 #define UMIC_WORKER_STARTING    1u
@@ -160,6 +161,10 @@ struct umic_data {
 
     /* +0x0200..+0x023F: Lock-free HUD peer telemetry ('UMIC' v1, 64 B) */
     struct umic_hud_telemetry hud;
+
+    /* Wave 41 NATV interactive strip & corner pill state */
+    u32 natv_minimized;
+    u32 natv_action_seq;
 };
 _Static_assert(__builtin_offsetof(struct umic_data, shutdown)     == 0x1cu, "dw[7] shutdown");
 _Static_assert(__builtin_offsetof(struct umic_data, worker_state) == 0x20u, "dw[8] worker_state");
@@ -237,7 +242,9 @@ static const char UMIC_KMOD_PROC_NAMES[UMIC_N_KMODS][20] = {
 };
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used, visibility("hidden")))
+#endif
 static const volatile struct umic_hdr H = {
     UMIC_MAGIC, UMIC_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, UMIC_NROWS, 0u, 0u,
@@ -621,7 +628,123 @@ static inline int  umic_resolve_sencore_dmm(volatile struct umic_data *d, dmm_al
 static inline int  umic_spawn_worker(void) { return umic_host_spawn_worker(); }
 static inline void umic_post_toast(volatile struct umic_data *d, u32 p, u32 a, const char *m) { umic_host_post_toast(d, p, a, m); }
 static inline void umic_ensure_labels(volatile struct umic_data *d) { d->label = 1u; }
+static inline void umic_request_redraw(volatile struct umic_data *d) { (void)d; }
 #endif /* HOST_TEST */
+
+/* =========================================================================
+ * Wave 41 NATV Unified Bottom Audio Strip & Corner Pill Integration
+ * ========================================================================= */
+__attribute__((noinline))
+static void umic_natv_clear_all(volatile struct umic_data *d) {
+    if (d) __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    int c1 = natv_clear_card(bus, NATV_SRC_USB_MIC);
+    int c2 = natv_clear_pill(bus, NATV_SRC_USB_MIC);
+    if (c1 || c2) umic_request_redraw(d);
+}
+
+__attribute__((noinline))
+static void umic_natv_publish_pill(volatile struct umic_data *d, u32 rate_hz) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    const char *txt = (rate_hz == UMIC_PCM_ALT_RATE) ? "USB-C 44K" : "USB-C 48K";
+    (void)natv_publish_pill(bus, NATV_SRC_USB_MIC, NATV_ACCENT_TEAL,
+                            NATV_PF_SHOW_REC, 0u, 0u, txt);
+    umic_request_redraw(d);
+}
+
+__attribute__((noinline))
+static void umic_natv_publish_card(volatile struct umic_data *d,
+                                   u32 mode, u32 rate_hz, u32 alsa_fmt,
+                                   u32 peak_l, u32 peak_r, u32 is_clip, int force) {
+    if (!d || mode == UMIC_MODE_OFF || mode >= UMIC_NROWS) return;
+    if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) != 0u) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    if (!force && bus->card.seq != 0u && bus->card.src_id != NATV_SRC_USB_MIC) return;
+
+    u32 dbl = umic_peak_to_dbfs_abs(peak_l);
+    u32 dbr = umic_peak_to_dbfs_abs(peak_r);
+    u32 ml  = umic_dbfs_to_meter(dbl);
+    u32 mr  = umic_dbfs_to_meter(dbr);
+
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id    = NATV_SRC_USB_MIC;
+    c.kind      = NATV_KIND_STRIP_BOTTOM;
+    c.accent    = is_clip ? NATV_ACCENT_WARN : NATV_ACCENT_TEAL;
+    c.flags     = NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU;
+    c.ttl_ms    = 0u;
+    c.meter_l   = ml;
+    c.meter_r   = mr;
+    c.meter_aux = UMIC_METER_HEADROOM_6DB;
+
+    natv_copy_str(c.title, NATV_TITLE_CAP, "USB-C DIGITAL MIC");
+
+    /* Route / rate / bit-depth / live status (pure 7-bit ASCII) */
+    u32 p1 = 0u;
+    p1 = umic_app_str(c.line1, p1, NATV_LINE_CAP, "USB-C ");
+    p1 = umic_app_str(c.line1, p1, NATV_LINE_CAP, (rate_hz == UMIC_PCM_ALT_RATE) ? "44KHZ " : "48KHZ ");
+    if (alsa_fmt == UMIC_PCM_FORMAT_S24_3LE || alsa_fmt == UMIC_PCM_FORMAT_S24_LE) {
+        p1 = umic_app_str(c.line1, p1, NATV_LINE_CAP, "24B * ");
+    } else if (alsa_fmt == UMIC_PCM_FORMAT_S32_LE) {
+        p1 = umic_app_str(c.line1, p1, NATV_LINE_CAP, "32B * ");
+    } else {
+        p1 = umic_app_str(c.line1, p1, NATV_LINE_CAP, "16B * ");
+    }
+    if (mode == UMIC_MODE_PROBE) {
+        (void)umic_app_str(c.line1, p1, NATV_LINE_CAP, "PROBE");
+    } else if (d->link_state == UMIC_STATE_STREAMING || d->link_state == UMIC_STATE_METERING) {
+        (void)umic_app_str(c.line1, p1, NATV_LINE_CAP, "LIVE");
+    } else {
+        (void)umic_app_str(c.line1, p1, NATV_LINE_CAP, "WAIT MIC");
+    }
+
+    u32 p2 = 0u;
+    p2 = umic_app_str(c.line2, p2, NATV_LINE_CAP, "L -");
+    p2 = umic_app_u32(c.line2, p2, NATV_LINE_CAP, dbl);
+    p2 = umic_app_str(c.line2, p2, NATV_LINE_CAP, "DB  R -");
+    p2 = umic_app_u32(c.line2, p2, NATV_LINE_CAP, dbr);
+    p2 = umic_app_str(c.line2, p2, NATV_LINE_CAP, "DB");
+    if (is_clip) {
+        (void)umic_app_str(c.line2, p2, NATV_LINE_CAP, " * CLIP!");
+    } else if (mode == UMIC_MODE_DUAL_SAFETY) {
+        (void)umic_app_str(c.line2, p2, NATV_LINE_CAP, " * SAFE -6DB");
+    } else if (mode == UMIC_MODE_GAIN_6DB) {
+        (void)umic_app_str(c.line2, p2, NATV_LINE_CAP, " * +6DB LIM");
+    } else if (mode == UMIC_MODE_TEST_METER) {
+        (void)umic_app_str(c.line2, p2, NATV_LINE_CAP, " * METER");
+    } else {
+        (void)umic_app_str(c.line2, p2, NATV_LINE_CAP, " * STEREO");
+    }
+
+    if (d->avcam_linked) {
+        natv_copy_str(c.line3, NATV_LINE_CAP, "BTAB AUDIO BRIDGE LIVE");
+    }
+    natv_copy_str(c.hints, NATV_HINTS_CAP, "[MENU] MINIMIZE");
+
+    (void)natv_publish_card(bus, &c);
+    if (force) umic_request_redraw(d);
+}
+
+__attribute__((noinline))
+static void umic_natv_poll_keys(volatile struct umic_data *d, u32 rate_hz) {
+    if (!d) return;
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)H.base);
+    if (!bus) return;
+    natv_u32 seq = (natv_u32)__atomic_load_n(&d->natv_action_seq, __ATOMIC_ACQUIRE);
+    for (u32 i = 0u; i < 4u; i++) {
+        natv_u32 key = natv_poll_action(bus, NATV_SRC_USB_MIC, &seq);
+        if (key == NATV_KEY_NONE) break;
+        if (key == NATV_KEY_MENU) {
+            __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
+            (void)natv_clear_card(bus, NATV_SRC_USB_MIC);
+            umic_natv_publish_pill(d, rate_hz);
+        }
+    }
+    __atomic_store_n(&d->natv_action_seq, (u32)seq, __ATOMIC_RELEASE);
+}
 
 /* =========================================================================
  * Transactional BTAB Mailbox + DMM Ring Acquire / Release (Zero Partial Leaks!)
@@ -1028,7 +1151,7 @@ static void umic_publish_hud(volatile struct umic_data *d,
 /* =========================================================================
  * Worker Main Loop (Pinned in .text.6worker, clean teardown on Off / L38!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), noinline, used))
 #endif
 void *umic_worker_main(void *arg) {
@@ -1075,6 +1198,10 @@ void *umic_worker_main(void *arg) {
             peak_l_hold    = 0u;
             peak_r_hold    = 0u;
             clip_hold      = 0u;
+            __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+            volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+            if (nb) (void)natv_clear_pill(nb, NATV_SRC_USB_MIC);
+            umic_natv_publish_card(d, mode, io.rate_hz, io.alsa_fmt, 0u, 0u, 0u, 1);
 
             if (mode == UMIC_MODE_PROBE) {
                 umic_alsa_close(d, &io);
@@ -1086,6 +1213,8 @@ void *umic_worker_main(void *arg) {
                 break;
             }
         }
+
+        umic_natv_poll_keys(d, io.rate_hz);
 
         int need_btab = (mode == UMIC_MODE_STEREO_48K ||
                          mode == UMIC_MODE_DUAL_SAFETY ||
@@ -1114,6 +1243,8 @@ void *umic_worker_main(void *arg) {
             d->link_state = UMIC_STATE_WAITING_MIC;
             if (!umic_alsa_open_and_configure(d, &io, sc)) {
                 umic_publish_hud(d, &io, mode, 0u, 0u, 0u);
+                umic_natv_poll_keys(d, io.rate_hz);
+                umic_natv_publish_card(d, mode, io.rate_hz, io.alsa_fmt, 0u, 0u, 0u, 0);
                 umic_sleep_ms(200u);
                 continue;
             }
@@ -1197,6 +1328,11 @@ void *umic_worker_main(void *arg) {
         }
 
         umic_publish_hud(d, &io, mode, dst.peak_l, dst.peak_r, (dst.clip_samples > 0u) ? 1u : 0u);
+        umic_natv_poll_keys(d, io.rate_hz);
+        if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) == 0u) {
+            umic_natv_publish_card(d, mode, io.rate_hz, io.alsa_fmt,
+                                   dst.peak_l, dst.peak_r, (dst.clip_samples > 0u) ? 1u : 0u, 0);
+        }
 
         u32 now = umic_now_ms();
         if (mode == UMIC_MODE_TEST_METER && (last_meter_ms == 0u || (now - last_meter_ms) >= 350u)) {
@@ -1217,6 +1353,7 @@ void *umic_worker_main(void *arg) {
     d->avcam_linked = 0u;
     d->active_mode  = UMIC_MODE_OFF;
     d->link_state   = UMIC_STATE_OFF;
+    umic_natv_clear_all(d);
     umic_publish_hud(d, &io, UMIC_MODE_OFF, 0u, 0u, 0u);
     umic_free_scratch(d, sc);
     __atomic_store_n(&d->worker_state, UMIC_WORKER_STOPPED, __ATOMIC_RELEASE);
@@ -1227,7 +1364,7 @@ void *umic_worker_main(void *arg) {
 /* =========================================================================
  * Level 37 Menu Callbacks (Exact Ver. 2.01 ABI + Lock-Free umic_get()!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), noinline, used))
 #endif
 u32 umic_avail(void) {
@@ -1239,7 +1376,7 @@ u32 umic_avail(void) {
 }
 
 /* 100% Lock-Free: 0 svc, 0 bl, 0 blr! */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), noinline, used))
 #endif
 u32 umic_get(void) {
@@ -1252,7 +1389,7 @@ u32 umic_get(void) {
     return (m < UMIC_NROWS) ? m : 0u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), noinline, used))
 #endif
 u32 umic_set(u32 idx) {
@@ -1263,7 +1400,7 @@ u32 umic_set(u32 idx) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), noinline, used))
 #endif
 u32 umic_commit(u32 alias) {
@@ -1289,8 +1426,21 @@ u32 umic_commit(u32 alias) {
     __atomic_store_n(&d->req_seq,  d->req_seq + 1u, __ATOMIC_RELEASE);
 
     if (row == UMIC_MODE_OFF) {
+        umic_natv_clear_all(d);
         umic_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_SLATE, "USB-C MIC OFF | STOCK MIC");
         return 1u;
+    }
+
+    __atomic_store_n(&d->natv_minimized, 0u, __ATOMIC_RELEASE);
+    volatile struct natv_bus *nb = natv_discover_bus((natv_u64)H.base);
+    if (nb) {
+        (void)natv_clear_pill(nb, NATV_SRC_USB_MIC);
+        umic_natv_publish_card(d, row, d->sample_rate, d->alsa_fmt, 0u, 0u, 0u, 1);
+        if (__atomic_load_n(&nb->magic, __ATOMIC_ACQUIRE) == NATV_MAGIC) {
+            __atomic_store_n(&d->natv_action_seq,
+                             (u32)__atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE),
+                             __ATOMIC_RELEASE);
+        }
     }
 
     u32 ws = __atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE);
@@ -1307,7 +1457,7 @@ u32 umic_commit(u32 alias) {
     return 1u;
 }
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), noinline, used))
 #endif
 u32 umic_cond(void) {
@@ -1319,7 +1469,7 @@ u32 umic_cond(void) {
 }
 
 /* Clean L38 Put-Back hook invoked by reclaim_pb_loader at H+0x34 BEFORE unmapping pb_block! */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.7putback"), noinline, used))
 #endif
 void umic_putback(void) {
@@ -1334,4 +1484,5 @@ void umic_putback(void) {
         }
         umic_sleep_ms(10u);
     }
+    umic_natv_clear_all(d);
 }

@@ -277,8 +277,12 @@ static inline rv_u32 rawv_app_u32(char *dst, rv_u32 pos, rv_u32 cap, rv_u32 v) {
 /* Strict 0-NAND removable-SD-only drive validation (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!) */
 static inline int rawv_fsys_is_removable_dev(const char *dev) {
     if (!dev) return 0;
+    static const char p_rm[]  = "/nondev/rm";
     static const char p_mmc[] = "/dev/mmc";
     static const char p_msd[] = "/dev/mssdadp";
+    int ok_rm = 1;
+    for (rv_u32 i = 0u; i < 10u; ++i) { if (dev[i] != p_rm[i]) { ok_rm = 0; break; } }
+    if (ok_rm && dev[10] >= '0' && dev[10] <= '3' && dev[11] == '\0') return 1;
     int ok_mmc = 1;
     for (rv_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
     if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
@@ -301,12 +305,13 @@ static inline char rawv_fsys_validate_sd_drive(int raw_letter, rv_u32 mount_mask
 
 static inline char rawv_fsys_probe_removable(int (*gdl)(const char *), rv_u32 mount_mask, int have_mask) {
     if (!gdl) return '\0';
-    static const char devs[14][16] = {
+    static const char devs[17][16] = {
+        "/nondev/rm2", "/nondev/rm1", "/nondev/rm3",
         "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
         "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
         "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
     };
-    for (rv_u32 i = 0u; i < 14u; ++i) {
+    for (rv_u32 i = 0u; i < 17u; ++i) {
         char c = rawv_fsys_validate_sd_drive(gdl(devs[i]), mount_mask, have_mask);
         if (c != '\0') return c;
     }

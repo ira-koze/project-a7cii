@@ -772,8 +772,8 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
     CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
-          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
-          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+          g_w40_fsys_probes == 4u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly with 0 NAND probes");
     CHECK(vitals_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
           "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
     g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
@@ -788,8 +788,25 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          g_w40_fsys_probes == 30u && g_w40_fsys_nand_probes == 0u,
           "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
+
+    /* W43: Sony-native media_slots (0x07E5D0F8, /nondev/rm2 mtype==3) resolves SD even when Fsys_GetDriveLetter==0, rejects /dev/nflash*! */
+    u8 slots[3 * 0x70];
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/nondev/rm2", 11);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_w40_fsys_mount_mask = (1u << ('C' - 'A'));
+    CHECK(vitals_probe_sd_drive_slots(NULL, w40_mock_gmd, slots) == 'C',
+          "W43 Sony-native media_slots /nondev/rm2 resolves 'C' via mtype==3 + ent[0x19]");
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha15", 14);
+    slots[0x19] = 'C';
+    slots[0x1c] = 3u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(vitals_probe_sd_drive_slots(NULL, w40_mock_gmd, slots) == 0,
+          "W43 Sony-native media_slots strictly rejects /dev/nflash*");
 }
 
 int main(int argc, char **argv) {

@@ -65,6 +65,7 @@ def _src_file(name: str) -> Path:
     return _paths.find_file(name)
 
 UX_HDR      = _src_file("ux_toast_bus.h")
+NATV_HDR    = _src_file("natv_card_bus.h")
 W24_PEER_H  = _src_file("wave24_frontier_peer.h")
 
 PY       = _paths.PY
@@ -160,6 +161,8 @@ APPFW_MOV_FMT_OFF          = 0x07E6CBD8
 APPFW_MOV_FMT_BAK_OFF      = 0x07E6CBE0
 APPFW_FPS_FMT5_FN          = 0x028660DC
 APPFW_FPS_FMT5_OFF         = 0x07E6CC28
+APPFW_GETTER_MEDIA_SLOTS   = 0x0285EF78
+APPFW_MEDIA_SLOTS_OFF      = 0x07E5D0F8
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -319,6 +322,7 @@ def build_pool_header(pool_h: Path):
         "G_ROLL":          APPFW_GETTER_ROLL,
         "G_MOV_FMT":       APPFW_MOV_FMT_FN,
         "G_FPS_FMT5":      APPFW_FPS_FMT5_FN,
+        "G_MEDIA_SLOTS":   APPFW_GETTER_MEDIA_SLOTS,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
@@ -422,6 +426,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_MOV_FMT_BAK_OFF      0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
         f"#define APPFW_FPS_FMT5_FN          0x{APPFW_FPS_FMT5_FN:x}UL",
         f"#define APPFW_FPS_FMT5_OFF         0x{APPFW_FPS_FMT5_OFF:x}UL",
+        f"#define APPFW_GETTER_MEDIA_SLOTS   0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
+        f"#define APPFW_MEDIA_SLOTS_OFF      0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -584,14 +590,17 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     src_core = _src_file("digital_slate_core.h").read_text(encoding="utf-8")
     src_blk  = _src_file("digital_slate_block.c").read_text(encoding="utf-8")
     src_ux   = UX_HDR.read_text(encoding="utf-8")
+    src_natv = NATV_HDR.read_text(encoding="utf-8")
     src_peer = W24_PEER_H.read_text(encoding="utf-8")
     audit_zero_nvram_text(src_core, "digital_slate_core.h")
     audit_zero_nvram_text(src_blk,  "digital_slate_block.c")
     audit_zero_nvram_text(src_ux,   "ux_toast_bus.h")
+    audit_zero_nvram_text(src_natv, "natv_card_bus.h")
 
     (td / "digital_slate_core.h").write_text(src_core, encoding="utf-8", newline="\n")
     (td / "digital_slate_block.c").write_text(src_blk, encoding="utf-8", newline="\n")
     (td / "ux_toast_bus.h").write_text(src_ux, encoding="utf-8", newline="\n")
+    (td / "natv_card_bus.h").write_text(src_natv, encoding="utf-8", newline="\n")
     (td / "wave24_frontier_peer.h").write_text(src_peer, encoding="utf-8", newline="\n")
     (td / "digital_slate_pool.h").write_text(pool_h.read_text(encoding="ascii"), encoding="ascii", newline="\n")
 
@@ -927,7 +936,7 @@ def main():
     pins = {}
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"',
+        run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"', "-I", str(NATV_HDR.parent),
                      str(_src_file("digital_slate_loader.c")), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         raw = out_so.read_bytes()

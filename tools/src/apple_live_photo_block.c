@@ -211,10 +211,18 @@ struct alp_linux_dirent64 {
 
 /* alp_prc_desc_t is defined in apple_live_photo_core.h */
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+#define ALP_SEC(s) __attribute__((section(s), noinline, used))
+#else
+#define ALP_SEC(s) __attribute__((noinline))
+#endif
+
 void *alp_worker_main(void *arg);
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct alp_hdr H = {
     ALP_MAGIC, ALP_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, ALP_NROWS, 0u, 0u,
@@ -500,16 +508,17 @@ static const char *alp_find_dcim_root(volatile struct alp_data *d) {
         int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
         char drv = alp_fsys_probe_removable(gdl, mask, have_mask);
         if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
             for (u32 s = 0u; s < 3u; ++s) {
                 const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
                 char sdev[22];
                 for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
                 sdev[21] = '\0';
-                if (!alp_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = alp_fsys_validate_one((int)sl[0x19u], mask, have_mask);
-                if (sdrv != 0 && alp_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
-                    drv = sdrv; break;
-                }
+                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
+                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
+                if (mtype != 3u && mtype != 9u && !alp_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = alp_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
+                if (sdrv != 0) { drv = sdrv; break; }
             }
         }
         d->fsys_drv = (u32)(u8)drv;
@@ -947,9 +956,19 @@ static int alp_write_mov_asset(volatile struct alp_data *d, alp_scratch_t *sc,
     alp_mov_write_still_meta_sample(meta9);
 
     int ok = alp_sd_write_exact(d, &wf, hdr28, 28u);
+    u32 save_mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    if (ok) {
+        (void)alp_natv_publish_saving(H.base, save_mode, 10u, 100u);
+        alp_request_appfw_redraw(d);
+    }
     for (u32 i = 0u; ok && i < n; i++) {
         u32 si = sc->snap_order[i];
         ok = alp_sd_write_exact(d, &wf, sc->ring[si].jpeg, sc->ring[si].len);
+        if (ok && (i == 0u || ((i + 1u) & 3u) == 0u || (i + 1u) == n)) {
+            u32 pct = 10u + (((i + 1u) * 60u) / n);
+            (void)alp_natv_publish_saving(H.base, save_mode, pct, 100u);
+            alp_request_appfw_redraw(d);
+        }
     }
     if (ok) ok = alp_sd_write_exact(d, &wf, meta9, 9u);
     if (ok) ok = alp_sd_write_exact(d, &wf, sc->moov_buf, moov_len);
@@ -1115,72 +1134,86 @@ __attribute__((noinline))
 static int alp_save_live_photo_pair(volatile struct alp_data *d, alp_scratch_t *sc, int synthetic_mode) {
     d->phase = ALP_PHASE_SAVING;
     d->err   = ALP_OK;
+    u32 save_mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    (void)alp_natv_publish_saving(H.base, save_mode, 5u, 100u);
+    alp_request_appfw_redraw(d);
 
+    int saved = 0;
     const char *dcim = alp_find_dcim_root(d);
     if (!dcim) {
         d->err = ALP_ERR_NO_SD;
         static const char s_nosd[] = "LIVE PHOTO \xc2\xb7 INSERT SD CARD";
         alp_emit_toast(d, s_nosd, UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
-        return 0;
-    }
-    static const char s_sub[] = "100LIVE_";
-    alp_join_path((char *)d->live_dir_buf, (u32)sizeof(d->live_dir_buf), dcim, s_sub);
-    alp_sd_mkdir(d, dcim);
-    alp_sd_mkdir(d, (const char *)d->live_dir_buf);
+    } else {
+        static const char s_sub[] = "100LIVE_";
+        alp_join_path((char *)d->live_dir_buf, (u32)sizeof(d->live_dir_buf), dcim, s_sub);
+        alp_sd_mkdir(d, dcim);
+        alp_sd_mkdir(d, (const char *)d->live_dir_buf);
 
-    /* Next LIVE#### sequence number */
-    u32 max_seq = d->saved_seq;
-    alp_sd_foreach_dir(d, sc, (const char *)d->live_dir_buf, alp_cb_max_live_seq, &max_seq);
-    u32 next_seq = (max_seq < 9999u) ? (max_seq + 1u) : 1u;
+        /* Next LIVE#### sequence number */
+        u32 max_seq = d->saved_seq;
+        alp_sd_foreach_dir(d, sc, (const char *)d->live_dir_buf, alp_cb_max_live_seq, &max_seq);
+        u32 next_seq = (max_seq < 9999u) ? (max_seq + 1u) : 1u;
 
-    /* Locate newest full-frame DCIM JPEG if capturing real Stills */
-    d->latest_dir_buf[0]  = '\0';
-    d->latest_jpg_name[0] = '\0';
-    d->latest_jpg_path[0] = '\0';
-    if (!synthetic_mode) {
-        alp_sd_foreach_dir(d, sc, dcim, alp_cb_latest_dcim_dir, (void *)0);
-        if (d->latest_dir_buf[0] != '\0') {
-            char cam_dir[80];
-            alp_join_path(cam_dir, (u32)sizeof(cam_dir), dcim, (const char *)d->latest_dir_buf);
-            alp_sd_foreach_dir(d, sc, cam_dir, alp_cb_latest_jpg, (void *)0);
-            if (d->latest_jpg_name[0] != '\0') {
-                alp_join_path((char *)d->latest_jpg_path, (u32)sizeof(d->latest_jpg_path),
-                              cam_dir, (const char *)d->latest_jpg_name);
+        /* Locate newest full-frame DCIM JPEG if capturing real Stills */
+        d->latest_dir_buf[0]  = '\0';
+        d->latest_jpg_name[0] = '\0';
+        d->latest_jpg_path[0] = '\0';
+        if (!synthetic_mode) {
+            alp_sd_foreach_dir(d, sc, dcim, alp_cb_latest_dcim_dir, (void *)0);
+            if (d->latest_dir_buf[0] != '\0') {
+                char cam_dir[80];
+                alp_join_path(cam_dir, (u32)sizeof(cam_dir), dcim, (const char *)d->latest_dir_buf);
+                alp_sd_foreach_dir(d, sc, cam_dir, alp_cb_latest_jpg, (void *)0);
+                if (d->latest_jpg_name[0] != '\0') {
+                    alp_join_path((char *)d->latest_jpg_path, (u32)sizeof(d->latest_jpg_path),
+                                  cam_dir, (const char *)d->latest_jpg_name);
+                }
+            }
+        }
+
+        char uuid36[37];
+        alp_gen_uuid(d, uuid36);
+
+        if (alp_write_mov_asset(d, sc, (const char *)d->live_dir_buf, next_seq, uuid36)) {
+            (void)alp_natv_publish_saving(H.base, save_mode, 80u, 100u);
+            alp_request_appfw_redraw(d);
+
+            u32 still_slot = sc->snap_order[sc->snap_still_idx];
+            if (!alp_clone_jpg_with_apple_uuid(d, sc,
+                    synthetic_mode ? (const char *)0 : (const char *)d->latest_jpg_path,
+                    sc->ring[still_slot].jpeg, sc->ring[still_slot].len,
+                    (const char *)d->live_dir_buf, next_seq, uuid36)) {
+                /* Never leave an orphan .MOV if .JPG clone fails or is preempted */
+                char nm_mov[16], p_mov[96];
+                static const char e_mov[3] = { 'M','O','V' };
+                alp_format_live_name(nm_mov, next_seq, e_mov);
+                alp_join_path(p_mov, (u32)sizeof(p_mov), (const char *)d->live_dir_buf, nm_mov);
+                alp_sd_remove(d, p_mov);
+            } else {
+                (void)alp_natv_publish_saving(H.base, save_mode, 100u, 100u);
+                alp_request_appfw_redraw(d);
+                d->saved_seq      = next_seq;
+                d->saved_count++;
+                d->last_still_idx = sc->snap_still_idx;
+                alp_copy((void *)d->last_uuid, uuid36, ALP_UUID_LEN + 1u);
+                alp_copy((void *)d->peer.last_uuid, uuid36, ALP_UUID_LEN + 1u);
+                d->peer.saved_seq   = next_seq;
+                d->peer.saved_count = d->saved_count;
+
+                char toast[48];
+                alp_format_saved_toast(toast, next_seq);
+                alp_emit_toast(d, toast, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2000u);
+                saved = 1;
             }
         }
     }
 
-    char uuid36[37];
-    alp_gen_uuid(d, uuid36);
-
-    if (!alp_write_mov_asset(d, sc, (const char *)d->live_dir_buf, next_seq, uuid36)) return 0;
-
-    u32 still_slot = sc->snap_order[sc->snap_still_idx];
-    if (!alp_clone_jpg_with_apple_uuid(d, sc,
-            synthetic_mode ? (const char *)0 : (const char *)d->latest_jpg_path,
-            sc->ring[still_slot].jpeg, sc->ring[still_slot].len,
-            (const char *)d->live_dir_buf, next_seq, uuid36)) {
-        /* Never leave an orphan .MOV if .JPG clone fails or is preempted */
-        char nm_mov[16], p_mov[96];
-        static const char e_mov[3] = { 'M','O','V' };
-        alp_format_live_name(nm_mov, next_seq, e_mov);
-        alp_join_path(p_mov, (u32)sizeof(p_mov), (const char *)d->live_dir_buf, nm_mov);
-        alp_sd_remove(d, p_mov);
-        return 0;
-    }
-
-    d->saved_seq      = next_seq;
-    d->saved_count++;
-    d->last_still_idx = sc->snap_still_idx;
-    alp_copy((void *)d->last_uuid, uuid36, ALP_UUID_LEN + 1u);
-    alp_copy((void *)d->peer.last_uuid, uuid36, ALP_UUID_LEN + 1u);
-    d->peer.saved_seq   = next_seq;
-    d->peer.saved_count = d->saved_count;
-
-    char toast[48];
-    alp_format_saved_toast(toast, next_seq);
-    alp_emit_toast(d, toast, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2000u);
-    return 1;
+    alp_natv_restore_or_clear(H.base,
+                              __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE),
+                              __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE));
+    alp_request_appfw_redraw(d);
+    return saved;
 }
 
 static int alp_read_rec_key_held(volatile struct alp_data *d) {
@@ -1204,7 +1237,7 @@ static int alp_read_rec_key_held(volatile struct alp_data *d) {
 /* =========================================================================
  * Background SCHED_OTHER Worker + Runtime Labels + Standard L37 Callbacks
  * ========================================================================= */
-__attribute__((section(".text.6worker"), noinline, used))
+ALP_SEC(".text.6worker")
 void *alp_worker_main(void *arg) {
     (void)arg;
     volatile struct alp_data *d = DATA();
@@ -1224,6 +1257,8 @@ void *alp_worker_main(void *arg) {
             d->phase = ALP_PHASE_IDLE;
             d->peer.phase = ALP_PHASE_IDLE;
             d->peer.ring_count = 0u;
+            alp_natv_clear_all(H.base);
+            alp_request_appfw_redraw(d);
             break;
         }
 
@@ -1263,11 +1298,19 @@ void *alp_worker_main(void *arg) {
                 for (u32 fi = 0u; fi < total; fi++) {
                     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
                     d->peer.preview_frame = fi;
+                    if (fi == 0u || ((fi + 1u) & 3u) == 0u || (fi + 1u) == total) {
+                        (void)alp_natv_publish_preview(H.base, fi + 1u, total);
+                        alp_request_appfw_redraw(d);
+                    }
                     alp_sleep_ms(ALP_TICK_MS);
                 }
                 d->preview_active = 0u;
                 d->peer.preview_active = 0u;
                 d->phase = (mode == ALP_ROW_OFF) ? ALP_PHASE_IDLE : ALP_PHASE_BUFFERING;
+                alp_natv_restore_or_clear(H.base,
+                                          __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE),
+                                          __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE));
+                alp_request_appfw_redraw(d);
             }
             __atomic_store_n(&d->display_row, mode, __ATOMIC_RELEASE);
             if (mode == ALP_ROW_OFF) { alp_free_scratch(d); break; }
@@ -1340,6 +1383,11 @@ void *alp_worker_main(void *arg) {
     }
 
     alp_free_scratch(d);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) == ALP_ROW_OFF) {
+        alp_natv_clear_all(H.base);
+        alp_request_appfw_redraw(d);
+    }
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, ALP_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
@@ -1419,7 +1467,27 @@ static u32 alp_label_make(volatile struct alp_data *d) {
     return rc;
 }
 
-__attribute__((section(".text.1avail"), noinline, used))
+static u64  alp_appfw_base(void) { return H.base; }
+static void alp_redraw_safe(volatile struct alp_data *d) { alp_request_appfw_redraw(d); }
+#else
+/* Host unit-test stubs for callback & NATV pill lifecycle verification */
+extern struct alp_data g_alp_host_data;
+#define DATA() ((volatile struct alp_data *)&g_alp_host_data)
+static u32  alp_label_make(volatile struct alp_data *d) { (void)d; return 1u; }
+static void alp_emit_toast(volatile struct alp_data *d, const char *m, u32 p, u32 a, u32 dur) {
+    (void)d; (void)m; (void)p; (void)a; (void)dur;
+}
+static int  alp_spawn_worker(void) { return 1; }
+static void alp_sleep_ms(u32 ms) { (void)ms; }
+static void alp_free_scratch(volatile struct alp_data *d) {
+    __atomic_store_n(&d->mmap_live, 0u, __ATOMIC_RELEASE);
+    d->ring_count = 0u;
+}
+static u64  alp_appfw_base(void) { return 0ULL; }
+static void alp_redraw_safe(volatile struct alp_data *d) { (void)d; }
+#endif /* !HOST_TEST */
+
+ALP_SEC(".text.1avail")
 u32 alp_avail(void) {
     volatile struct alp_data *d = DATA();
     if (d->label != 1u) d->label = alp_label_make(d);
@@ -1427,7 +1495,7 @@ u32 alp_avail(void) {
 }
 
 /* 100% LOCK-FREE alp_get(): 0 svc, 0 bl, 0 blr! Returns 0-based row idx (0..5). */
-__attribute__((section(".text.2get"), noinline, used))
+ALP_SEC(".text.2get")
 u32 alp_get(void) {
     volatile struct alp_data *d = DATA();
     if (!d) return 0u;
@@ -1438,7 +1506,7 @@ u32 alp_get(void) {
     return (r < ALP_NROWS) ? r : 0u;
 }
 
-__attribute__((section(".text.3set"), noinline, used))
+ALP_SEC(".text.3set")
 u32 alp_set(u32 raw_val) {
     volatile struct alp_data *d = DATA();
     if (!d) return 1u;
@@ -1448,7 +1516,7 @@ u32 alp_set(u32 raw_val) {
     return 1u;
 }
 
-__attribute__((section(".text.4commit"), noinline, used))
+ALP_SEC(".text.4commit")
 u32 alp_commit(u32 alias) {
     volatile struct alp_data *d = DATA();
     if (!d) return 0u;
@@ -1467,14 +1535,21 @@ u32 alp_commit(u32 alias) {
 
     if (idx == ALP_ROW_OFF) {
         __atomic_store_n(&d->mode, ALP_ROW_OFF, __ATOMIC_RELEASE);
+        alp_natv_clear_all(alp_appfw_base());
+        alp_redraw_safe(d);
         static const char s_off[] = "LIVE PHOTO \xc2\xb7 OFF";
         alp_emit_toast(d, s_off, UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
     } else if (idx == ALP_ROW_PLAY_LAST) {
         __atomic_store_n(&d->play_req, 1u, __ATOMIC_RELEASE);
     } else if (idx == ALP_ROW_SELFTEST_SAVE) {
         __atomic_store_n(&d->selftest_req, 1u, __ATOMIC_RELEASE);
+        (void)alp_natv_publish_saving(alp_appfw_base(),
+                                      __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE), 5u, 100u);
+        alp_redraw_safe(d);
     } else {
         __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
+        (void)alp_natv_publish_armed(alp_appfw_base(), idx);
+        alp_redraw_safe(d);
         static const char s_on_pool[] =
             "LIVE PHOTO \xc2\xb7 1.5s+1.5s ON\0"
             "LIVE PHOTO \xc2\xb7 1.0s+1.0s ON\0"
@@ -1495,14 +1570,14 @@ u32 alp_commit(u32 alias) {
     return 1u;
 }
 
-__attribute__((section(".text.5cond"), noinline, used))
+ALP_SEC(".text.5cond")
 u32 alp_cond(void) {
     volatile struct alp_data *d = DATA();
     if (d->label != 1u) d->label = alp_label_make(d);
     return 1u; /* Sony Ver. 2.01 ABI: 1 = VISIBLE */
 }
 
-__attribute__((section(".text.7putback"), noinline, used))
+ALP_SEC(".text.7putback")
 u32 alp_putback(void) {
     volatile struct alp_data *d = DATA();
     if (!d) return 0u;
@@ -1514,6 +1589,7 @@ u32 alp_putback(void) {
         alp_sleep_ms(10u);
     }
     alp_free_scratch(d);
+    alp_natv_clear_all(alp_appfw_base());
+    alp_redraw_safe(d);
     return 0u;
 }
-#endif /* !HOST_TEST */

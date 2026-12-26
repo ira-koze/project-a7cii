@@ -5,13 +5,40 @@
  * Compiles with `-O2 -Wall -Wextra -Werror -std=gnu11` on both x86_64 host and
  * `aarch64-linux-musl -mcpu=cortex_a53 -static` under WSL2 QEMU!
  */
+#ifndef HOST_TEST
 #define HOST_TEST 1
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+struct natv_bus;
+extern volatile struct natv_bus g_mock_natv;
+#define NATV_HOST_BUS_PTR (&g_mock_natv)
+
 #include "../src/bt_a2dp_mon_block.c"
+
+volatile struct natv_bus g_mock_natv;
+
+static int check_pure_ascii_v(const volatile char *s, size_t max_len) {
+    size_t i = 0;
+    while (i < max_len && s[i] != '\0') {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+        i++;
+    }
+    return i < max_len;
+}
+
+static const volatile struct natv_pill *find_natv_pill(natv_u32 src_id) {
+    for (natv_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_mock_natv.pills[i].seq != 0u && g_mock_natv.pills[i].src_id == src_id) {
+            return &g_mock_natv.pills[i];
+        }
+    }
+    return NULL;
+}
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -61,8 +88,10 @@ struct mock_state {
     int  btab_live;
     u32  btab_ticks;
     i16  btab_pattern_amp;
+    i16  btab_pattern_amp_r;
     int  stop_after_sends;
     int  inject_no_earbuds;
+    void (*on_sleep)(int sends_so_far);
 
     u32  toast_cnt;
     char toasts[16][48];
@@ -70,7 +99,12 @@ struct mock_state {
 
 static struct mock_state M;
 
-static void a2_sleep_ms(u32 ms) { (void)ms; }
+static void a2_sleep_ms(u32 ms) {
+    (void)ms;
+    if (M.on_sleep) {
+        M.on_sleep(M.uipc_send_calls);
+    }
+}
 
 static void a2_post_toast(volatile struct bta2dp_data *d, u32 prio, u32 accent, const char *msg) {
     (void)prio; (void)accent;
@@ -300,9 +334,10 @@ static int a2_host_tap_btab_pcm(i16 *out_lr, u32 *io_last_ticks) {
     if (!M.btab_live) return 0;
     M.btab_ticks++;
     *io_last_ticks = M.btab_ticks;
+    i16 amp_r = (M.btab_pattern_amp_r != 0) ? M.btab_pattern_amp_r : M.btab_pattern_amp;
     for (u32 i = 0u; i < BTA2DP_SLOT_FRAMES; ++i) {
         out_lr[2u * i + 0u] = (i & 1u) ? M.btab_pattern_amp : (i16)(-M.btab_pattern_amp);
-        out_lr[2u * i + 1u] = (i & 1u) ? M.btab_pattern_amp : (i16)(-M.btab_pattern_amp);
+        out_lr[2u * i + 1u] = (i & 1u) ? amp_r : (i16)(-amp_r);
     }
     return 1;
 }
@@ -367,6 +402,7 @@ static void test_abi_and_tone(void) {
 static void reset_env(struct bta2dp_data *d, int mgt_rc) {
     memset(d, 0, sizeof(*d));
     memset(&M, 0, sizeof(M));
+    memset((void *)&g_mock_natv, 0, sizeof(g_mock_natv));
     M.mgt_open_rc = mgt_rc;
     g_host_d = d;
 }
@@ -449,12 +485,107 @@ static void test_lifecycle_all_6_rows(void) {
     CHK(bta2dp_get() == 0u && d.shutdown == 1u && mock_has_toast("A2DP \xc2\xb7 OFF"), "Row 0 Off clean");
     bta2dp_putback();
     CHK(d.link_state == BTA2DP_STATE_OFF && d.worker_state == A2_WORKER_STOPPED, "L38 Put-Back clean");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL, "L38 Put-Back cleared NATV");
+}
+
+static int g_natv_a2_saw_live = 0;
+static int g_natv_a2_saw_pill = 0;
+static u32 g_natv_a2_ml = 0u, g_natv_a2_mr = 0u, g_natv_a2_aux = 0u;
+
+static void natv_a2_on_sleep(int sends) {
+    if (sends == 1 && !g_natv_a2_saw_live) {
+        if (g_mock_natv.card.seq > 0u &&
+            g_mock_natv.card.src_id == NATV_SRC_BT_A2DP &&
+            g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+            g_mock_natv.card.accent == NATV_ACCENT_CYAN &&
+            g_mock_natv.card.flags == (NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU) &&
+            strstr((const char *)g_mock_natv.card.line1, "BT A2DP SBC 48KHZ") != NULL &&
+            strcmp((const char *)g_mock_natv.card.hints, "[MENU] MINIMIZE") == 0 &&
+            check_pure_ascii_v(g_mock_natv.card.title, NATV_TITLE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line1, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.line2, NATV_LINE_CAP) &&
+            check_pure_ascii_v(g_mock_natv.card.hints, NATV_HINTS_CAP)) {
+            g_natv_a2_saw_live = 1;
+            g_natv_a2_ml  = g_mock_natv.card.meter_l;
+            g_natv_a2_mr  = g_mock_natv.card.meter_r;
+            g_natv_a2_aux = g_mock_natv.card.meter_aux;
+        }
+        (void)natv_clear_card(&g_mock_natv, NATV_SRC_BT_A2DP);
+        (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_A2DP, NATV_KEY_MENU);
+    } else if (sends == 3) {
+        const volatile struct natv_pill *p = find_natv_pill(NATV_SRC_BT_A2DP);
+        if (g_mock_natv.card.seq == 0u && p != NULL &&
+            p->accent == NATV_ACCENT_CYAN && p->flags == NATV_PF_SHOW_REC &&
+            strcmp((const char *)p->text, "BT A2DP") == 0 &&
+            check_pure_ascii_v(p->text, NATV_PILL_TEXT_CAP)) {
+            g_natv_a2_saw_pill = 1;
+        }
+    }
+}
+
+static void test_natv_card_pill_and_teardown(void) {
+    struct bta2dp_data d;
+    reset_env(&d, BTA2DP_BSA_ALREADY_CONNECTED);
+    const u8 exp_xm5[6] = { 0xDE, 0xAD, 0xBE, 0xEF, 0x10, 0x05 };
+    memcpy(d.cached_bd, exp_xm5, 6u);
+    strcpy(d.cached_name, "WF-1000XM5");
+    d.cached_valid = 1u;
+
+    /* 1. Live streaming stereo L=-6dBFS (90), R=-12dBFS (80) -> [MENU] minimize to "BT A2DP" pill -> exit clear */
+    g_natv_a2_saw_live = g_natv_a2_saw_pill = 0;
+    g_natv_a2_ml = g_natv_a2_mr = g_natv_a2_aux = 0u;
+    M.btab_live          = 1;
+    M.btab_pattern_amp   = 16384; /* -6 dBFS -> 90 */
+    M.btab_pattern_amp_r = 8192;  /* -12 dBFS -> 80 */
+    M.stop_after_sends   = 4;
+    M.on_sleep           = natv_a2_on_sleep;
+
+    CHK(bta2dp_commit(BTA2DP_ALIASES[2]) == 1u, "NATV commit Row 2 Monitor Live");
+    CHK(g_mock_natv.card.seq > 0u && g_mock_natv.card.kind == NATV_KIND_STRIP_BOTTOM &&
+        strstr((const char *)g_mock_natv.card.line1, "BT A2DP SBC 48KHZ") != NULL,
+        "Row 2 commit immediately publishes BT A2DP SBC 48KHZ strip card");
+    bta2dp_worker_main(NULL);
+
+    CHK(g_natv_a2_saw_live == 1, "Worker updated live BT A2DP SBC 48KHZ strip card");
+    CHK(g_natv_a2_ml == 90u && g_natv_a2_mr == 80u && g_natv_a2_aux == 90u,
+        "Live independent stereo L/R meters (90/80) & -6 dB headroom tick (90) verified");
+    CHK(g_natv_a2_saw_pill == 1, "NATV_KEY_MENU minimized to corner pill 'BT A2DP' (NATV_PF_SHOW_REC)");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL,
+        "Worker exit cleared both card & pill");
+
+    /* 2. Row 0 Off clears BOTH active card AND active pill */
+    M.on_sleep = NULL;
+    CHK(bta2dp_commit(BTA2DP_ALIASES[3]) == 1u, "commit Row 3 opens card");
+    CHK(g_mock_natv.card.seq > 0u && strstr((const char *)g_mock_natv.card.line1, "BT A2DP SBC 48KHZ") != NULL,
+        "Row 3 Low-Lat publishes BT A2DP SBC 48KHZ card");
+    CHK(bta2dp_commit(BTA2DP_ALIASES[0]) == 1u, "Row 0 Off clears card");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL, "Row 0 Off cleared card");
+
+    CHK(bta2dp_commit(BTA2DP_ALIASES[2]) == 1u, "re-open Row 2 for pill clear test");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_A2DP, NATV_KEY_MENU);
+    a2_natv_poll_keys(&d);
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) != NULL, "minimized to BT A2DP pill");
+    CHK(bta2dp_commit(BTA2DP_ALIASES[0]) == 1u, "Row 0 Off from pill");
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL, "Row 0 Off cleared pill");
+
+    /* 3. L38 bta2dp_putback() clears BOTH active card AND active pill */
+    CHK(bta2dp_commit(BTA2DP_ALIASES[5]) == 1u, "open Row 5 Test Tone before L38 putback");
+    bta2dp_putback();
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL, "L38 putback cleared card");
+
+    CHK(bta2dp_commit(BTA2DP_ALIASES[2]) == 1u, "open Row 2 for L38 pill test");
+    (void)natv_push_action(&g_mock_natv, NATV_SRC_BT_A2DP, NATV_KEY_MENU);
+    a2_natv_poll_keys(&d);
+    CHK(find_natv_pill(NATV_SRC_BT_A2DP) != NULL, "pill active before L38 putback");
+    bta2dp_putback();
+    CHK(g_mock_natv.card.seq == 0u && find_natv_pill(NATV_SRC_BT_A2DP) == NULL, "L38 putback cleared pill");
 }
 
 int main(void) {
     (void)H;
     test_abi_and_tone();
     test_lifecycle_all_6_rows();
+    test_natv_card_pill_and_teardown();
 #if defined(__aarch64__)
     printf("TARGET=AArch64 ");
 #else

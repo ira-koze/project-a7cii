@@ -18,8 +18,9 @@
  *         0x00ab7b00: 01 20         movs  r0, #1
  *         0x00ab7b02: 70 47         bx    lr
  *   - Therefore, genuine Yaw != Pitch anamorphic IBIS requires intercepting 0x00ab7afa with
- *     a minimal 52-byte (< 64 B) fail-closed Thumb-2 hook in 100%-free CP RAM (0x00115900)
- *     reading a 64-byte volatile per-axis mailbox (0x001158C0) via ephemeral 4096 B AP->CP DMA!
+ *     a minimal 52-byte (< 64 B) fail-closed Thumb-2 hook in verified executable SOLID .text
+ *     slack (0x00C2FF40, inside 0x00C2F3E0..0x00C2FFFF) reading a 64-byte pure-data volatile
+ *     per-axis mailbox (0x001158C0) via ephemeral 4096 B AP->CP DMA!
  */
 #ifndef WAVE39_ANAMORPHIC_IBIS_CORE_H
 #define WAVE39_ANAMORPHIC_IBIS_CORE_H
@@ -49,9 +50,12 @@ typedef unsigned long long ai_u64;
 #define ANIBIS_MIN_GAIN         3483u   /* 0.50x hard lower fence (round(6965 * 0.50)) */
 #define ANIBIS_MAX_GAIN         13930u  /* 2.00x hard upper fence */
 
-/* Verified Ver. 2.01 CP RAM Addresses (0 Collisions Across All 23 L16 + 12 DMA Peers!) */
-#define ANIBIS_CP_MAILBOX_VA    0x001158C0u /* 64 B all-zero stock cache line */
-#define ANIBIS_CP_HOOK_CAVE_VA  0x00115900u /* 64 B all-zero stock cache line (52 B stub) */
+/* Verified Ver. 2.01 CP RAM Addresses (0 Collisions Across All Active L16 + DMA Peers!)
+ *   - 0x001158C0..0x001158FF: 64 B pure-data RW mailbox (NEVER executed; SOLID BOOT XN=1).
+ *   - 0x00C2FF40..0x00C2FF7F: 64 B verified executable SOLID .text slack (0x00C2F3E0..0x00C2FFFF,
+ *     isolated cache line disjoint from 0x00C2FF00..0x00C2FF3F flush stub, 0 collisions across ALL 4 Frontier profiles!). */
+#define ANIBIS_CP_MAILBOX_VA    0x001158C0u /* 64 B all-zero stock RW data cache line */
+#define ANIBIS_CP_HOOK_CAVE_VA  0x00C2FF40u /* 64 B all-zero executable .text cave (52 B stub) */
 #define ANIBIS_CP_SITE_LINE_VA  0x00AB7AC0u /* 64 B cache line containing 0x00ab7afa (+0x3A) */
 #define ANIBIS_CP_SITE_VA       0x00AB7AFAu /* get_gyro_sensitivity entry */
 #define ANIBIS_CP_SITE_LINE_OFF 0x3Au       /* 0x00ab7afa - 0x00ab7ac0 == 58 (4 B fits in line!) */
@@ -122,30 +126,30 @@ static const ai_u8 ANIBIS_STOCK_SITE_10B[10] = {
     0x41u, 0xF6u, 0x35u, 0x30u, 0x10u, 0x80u, 0x01u, 0x20u, 0x70u, 0x47u
 };
 
-/* Verified 4-byte Thumb-2 Branch at 0x00ab7afa -> b.w #0x00115900 (Capstone-verified!) */
+/* Verified 4-byte Thumb-2 Branch at 0x00ab7afa -> b.w #0x00c2ff40 (Capstone-verified!) */
 static const ai_u8 ANIBIS_PATCH_BW_4B[4] = {
-    0x5Du, 0xF6u, 0x01u, 0x9Fu
+    0x78u, 0xF1u, 0x21u, 0xBAu
 };
 
-/* Verified 52-byte (< 64 B) Fail-Closed Thumb-2 Per-Axis Hook @ 0x00115900..0x00115933:
+/* Verified 52-byte (< 64 B) Fail-Closed Thumb-2 Per-Axis Hook @ 0x00c2ff40..0x00c2ff73:
  *   Inputs: r0 = axis (0=Pitch, 1=Yaw), r1 = temp, r2 = uint16_t *out
- *   Reads mailbox @ 0x001158C0: +0x00 magic ('ABIS'), +0x04 u16 gain_ax0, +0x06 u16 gain_ax1.
- *   Falls back to exact stock 0x1B35 if axis > 1, magic != 'ABIS', or gain[axis] == 0.
- *   Clobbers ONLY AAPCS caller-saved {r0, r1, r3, ip}. */
+ *   Reads pure-data mailbox @ 0x001158C0: +0x00 magic ('ABIS'), +0x04 gain_ax0, +0x06 gain_ax1.
+ *   Position-independent internal PC-relative branches; falls back to exact stock 0x1B35
+ *   if axis > 1, magic != 'ABIS', or gain[axis] == 0. Clobbers ONLY {r0, r1, r3, ip}. */
 #define ANIBIS_THUMB_HOOK_LEN 52u
 static const ai_u8 ANIBIS_THUMB_HOOK_52B[ANIBIS_THUMB_HOOK_LEN] = {
     0x01u, 0x28u,                         /* 0x00: cmp    r0, #1                    */
-    0x12u, 0xD8u,                         /* 0x02: bhi.n  #0x11592a (fallback)      */
+    0x12u, 0xD8u,                         /* 0x02: bhi.n  #0xc2ff6a (fallback)      */
     0x45u, 0xF6u, 0xC0u, 0x03u,           /* 0x04: movw   r3, #0x58c0               */
     0xC0u, 0xF2u, 0x11u, 0x03u,           /* 0x08: movt   r3, #0x0011               */
     0xD3u, 0xF8u, 0x00u, 0xC0u,           /* 0x0c: ldr.w  ip, [r3]                  */
     0x44u, 0xF2u, 0x41u, 0x21u,           /* 0x10: movw   r1, #0x4241               */
     0xC5u, 0xF2u, 0x49u, 0x31u,           /* 0x14: movt   r1, #0x5349               */
     0x8Cu, 0x45u,                         /* 0x18: cmp    ip, r1                    */
-    0x06u, 0xD1u,                         /* 0x1a: bne.n  #0x11592a (fallback)      */
+    0x06u, 0xD1u,                         /* 0x1a: bne.n  #0xc2ff6a (fallback)      */
     0x04u, 0x33u,                         /* 0x1c: adds   r3, #4                    */
     0x33u, 0xF8u, 0x10u, 0x10u,           /* 0x1e: ldrh.w r1, [r3, r0, lsl #1]      */
-    0x11u, 0xB1u,                         /* 0x22: cbz    r1, #0x11592a (fallback)  */
+    0x11u, 0xB1u,                         /* 0x22: cbz    r1, #0xc2ff6a (fallback)  */
     0x11u, 0x80u,                         /* 0x24: strh   r1, [r2]                  */
     0x01u, 0x20u,                         /* 0x26: movs   r0, #1                    */
     0x70u, 0x47u,                         /* 0x28: bx     lr                        */
@@ -315,7 +319,7 @@ static inline int anib_cp_write_allowed(ai_u32 addr, ai_u32 len, ai_u32 verified
     /* Window 0: 64 B volatile IBIS mailbox (0x001158C0..0x001158FF) */
     if (addr >= ANIBIS_CP_MAILBOX_VA && end <= (ai_u64)ANIBIS_CP_MAILBOX_VA + 64ULL) return 1;
 
-    /* Window 1: 64 B Thumb-2 per-axis hook cave (0x00115900..0x0011593F) */
+    /* Window 1: 64 B executable SOLID .text Thumb-2 per-axis hook cave (0x00C2FF40..0x00C2FF7F) */
     if (addr >= ANIBIS_CP_HOOK_CAVE_VA && end <= (ai_u64)ANIBIS_CP_HOOK_CAVE_VA + 64ULL) return 1;
 
     /* Window 2: 64 B cache line containing 0x00ab7afa..0x00ab7afd (0x00ab7ac0..0x00ab7aff) */
@@ -368,6 +372,40 @@ static inline void anib_fmt_toast(char *out, ai_u32 cap, ai_u32 mode, const stru
     ai_u32 i = 0u;
     while (s[i] != '\0' && i + 1u < cap) { out[i] = s[i]; i++; }
     out[i] = '\0';
+}
+
+/* Format pure 7-bit ASCII NATV corner pill (<= 19 chars). Returns 1 if active, 0 to clear. */
+static inline int anib_fmt_pill(char *out, ai_u32 cap, ai_u32 hook_active,
+                                ai_u32 ratio_pct, ai_u32 swapped) {
+    if (!out || cap < 2u) return 0;
+    if (!hook_active || ratio_pct == 100u) {
+        out[0] = '\0';
+        return 0;
+    }
+    const char *s = "ANAM IBIS";
+    if (swapped) {
+        switch (ratio_pct) {
+        case 133u: s = "VERT 90 IBIS 1.33X"; break;
+        case 150u: s = "VERT 90 IBIS 1.5X";  break;
+        case 160u: s = "VERT 90 IBIS 1.6X";  break;
+        case 180u: s = "VERT 90 IBIS 1.8X";  break;
+        case 200u: s = "VERT 90 IBIS 2.0X";  break;
+        default:   s = "VERT 90 IBIS";       break;
+        }
+    } else {
+        switch (ratio_pct) {
+        case 133u: s = "ANAM IBIS 1.33X"; break;
+        case 150u: s = "ANAM IBIS 1.5X";  break;
+        case 160u: s = "ANAM IBIS 1.6X";  break;
+        case 180u: s = "ANAM IBIS 1.8X";  break;
+        case 200u: s = "ANAM IBIS 2.0X";  break;
+        default:   s = "ANAM IBIS";       break;
+        }
+    }
+    ai_u32 i = 0u;
+    while (s[i] != '\0' && i + 1u < cap) { out[i] = s[i]; i++; }
+    out[i] = '\0';
+    return 1;
 }
 
 #endif /* WAVE39_ANAMORPHIC_IBIS_CORE_H */

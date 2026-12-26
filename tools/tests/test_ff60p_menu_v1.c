@@ -6,6 +6,9 @@
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
+struct natv_bus;
+extern struct natv_bus g_ff60_natv_bus;
+#define NATV_HOST_BUS_PTR (&g_ff60_natv_bus)
 #define SCOPE_DMM_YIELD_HOST_HOOK 1
 
 typedef unsigned long long u64;
@@ -13,7 +16,17 @@ typedef unsigned int       u32;
 typedef unsigned short     u16;
 typedef unsigned char      u8;
 
+#include "natv_card_bus.h"
+struct natv_bus g_ff60_natv_bus;
 #include "ff60p_menu_block.c"
+
+static const struct natv_pill *find_ff60_natv_pill(void) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (g_ff60_natv_bus.pills[i].seq != 0u && g_ff60_natv_bus.pills[i].src_id == UX_SRC_FF60)
+            return &g_ff60_natv_bus.pills[i];
+    }
+    return NULL;
+}
 
 static struct ux_toast_bus g_uxmb_bus;
 static int g_uxmb_enabled = 1;
@@ -67,7 +80,10 @@ static u32 g_fail_mpr_enter_err = 0u;
 static char g_seq_log[64];
 static u32 g_seq_log_n = 0u;
 static void seq_push(char c) { if (g_seq_log_n + 1u < sizeof(g_seq_log)) { g_seq_log[g_seq_log_n++] = c; g_seq_log[g_seq_log_n] = '\0'; } }
+static u32 g_movie_fmt  = 6u; /* 6=XAVC HS 4K, 7=XAVC S 4K, 9=XAVC S-I 4K */
 static u32 g_movie_fps  = 0u; /* 0=60p, 1=50p, 2=30p, 3=25p, 4=24p, 5=120p, 6=100p, 0xff=unknown */
+static u32 g_apsc_mode  = 0u; /* 0=OFF, 1=AUTO, 2=ON */
+static u32 g_proxy_rec  = 1u; /* 0=ON, 1=OFF */
 static u32 g_cp_kind    = 4u;
 static u32 g_cp_nprof   = 1u;
 static u32 g_cp_reg     = 0x46460000u; /* Gate 2F Default-OFF */
@@ -150,7 +166,10 @@ void host_mpr_enter_rec(u32 shoot_mode, u32 *out_err) {
     g_mpr_enc_open = 1;
     *out_err = 0u;
 }
+u32 host_read_movie_fmt(void)  { return g_movie_fmt; }
 u32 host_read_movie_fps(void)  { return g_movie_fps; }
+u32 host_read_apsc_mode(void)  { return g_apsc_mode; }
+u32 host_read_proxy_rec(void)  { return g_proxy_rec; }
 void host_notify_sid(void)     { g_notify_cnt++; }
 void host_ensure_labels(void)  { g_ff60_host_data.label = 1u; }
 void host_post_toast(const char *msg, u32 accent, u32 dur_ms) {
@@ -305,15 +324,16 @@ int main(int argc, char **argv) {
     assert(rd16(g_av_live, 0x3c311cu + 0x56u) == 1280u);
     assert(rd16(g_av_live, 0x3c311cu + 0x06u) == 2560u && rd32(g_av_live, 0x3c311cu + 0x38u) == 2560u);
     assert(rd16(g_av_live, 0x3c311cu + 0x8cu) == 2560u && g_av_live[0x3c311cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
-    assert(g_av_live[0x39fbccu + 0x85u - (u32)FF60_AV_WIN_BASE] == 3u);
-    assert(g_av_live[0x3c311cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 3u && g_av_live[0x3c311cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 3u);
+    /* Wave 42 Imola2 MultiBuf fix: 3:2 OG 50p/60p HEVC uses PredMode=1 / poff+0x91=1 / M=1 (MultiBuf 0x00950000 <= 0x00d90000)! */
+    assert(g_av_live[0x39fbccu + 0x85u - (u32)FF60_AV_WIN_BASE] == 1u);
+    assert(g_av_live[0x3c311cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 1u && g_av_live[0x3c311cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 1u);
     assert(g_av_live[0x3c311cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x00u && g_av_live[0x3c311cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x00u);
-    /* Pro-BR HEVC 60p/50p (0x3c581c / 0x3c591c): conditionally upgraded 0x9c -> 0xB4 + 2CORE + GopStrFlags 0x00! */
+    /* Pro-BR HEVC 60p/50p (0x3c581c / 0x3c591c): conditionally upgraded 0x9c -> 0xB4 + 2CORE + PredMode=1 + GopStrFlags 0x00! */
     assert(rd32(g_av_live, 0x3a11bcu + 0x38u) == 2u && rd32(g_av_live, 0x3a11bcu + 0x3cu) == 6u && rd16(g_av_live, 0x3a11bcu + 0x78u) == 2u);
     assert(rd16(g_av_live, 0x3c581cu + 0x56u) == 1280u && rd16(g_av_live, 0x3c581cu + 0x8cu) == 2560u);
     assert(g_av_live[0x3c581cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u && g_av_live[0x3c591cu + 0x9eu - (u32)FF60_AV_WIN_BASE] == 0xb4u);
-    assert(g_av_live[0x3a11bcu + 0x85u - (u32)FF60_AV_WIN_BASE] == 3u);
-    assert(g_av_live[0x3c581cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 3u && g_av_live[0x3c581cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 3u);
+    assert(g_av_live[0x3a11bcu + 0x85u - (u32)FF60_AV_WIN_BASE] == 1u);
+    assert(g_av_live[0x3c581cu + 0x91u - (u32)FF60_AV_WIN_BASE] == 1u && g_av_live[0x3c581cu + 0x97u - (u32)FF60_AV_WIN_BASE] == 1u);
     assert(g_av_live[0x3c581cu + 0xc8u - (u32)FF60_AV_WIN_BASE] == 0x00u && g_av_live[0x3c581cu + 0xccu - (u32)FF60_AV_WIN_BASE] == 0x00u);
     /* AVC Long-GOP 2CORE + L6.0 (0x3c), S-I 1CORE idx=160 -> 2CORE uc=7, S-I 2CORE p56=1280, HEVC Proxy idx=661 compat[4]=6! */
     assert(rd32(g_av_live, 0x391a3cu + 0x38u) == 2u && rd32(g_av_live, 0x391a3cu + 0x3cu) == 6u && rd16(g_av_live, 0x391a3cu + 0x78u) == 2u);
@@ -362,7 +382,6 @@ int main(int argc, char **argv) {
     assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
 
     /* 5. When 24p Open Gate is ALREADY active (0x39181c = 5.7K/6.9K {0x477,0x486,0x474,0x47a}), 3:2 OG MUST NOT touch 0x39181c! */
-    static const u32 A0_57K[4] = { 0x0477u, 0x0486u, 0x0474u, 0x047au };
     assert(a0_write_verify(g_av_live, A0_57K));
     assert(ff60_commit(4740u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
     assert(ff60_commit(4738u) == 1u && g_ff60_host_data.a0_owned == 0u && a0_matches(g_av_live, A0_57K));
@@ -420,24 +439,34 @@ int main(int argc, char **argv) {
 
             assert(ff60_commit(4739u) == 1u);
             const struct ux_toast_slot *s1 = find_latest_uxmb_slot();
+            const struct natv_pill *p1 = find_ff60_natv_pill();
             assert(s1 != NULL && s1->accent == exp_acc && s1->dur_ms == exp_dur && s1->prio == UX_PRIO_ACTION);
-            assert(strcmp(s1->text, expect_hint ? "FF 60P 16:9 * SET REC FPS TO 60P" : "FF 4K 60P * 16:9 FULL-FRAME") == 0);
+            assert(strcmp(s1->text, expect_hint ? "FF 4K60 ARMED * SET 60P FPS" : "FF 4K 60P * 16:9 FULL-FRAME") == 0);
+            assert(p1 != NULL && strcmp((const char *)p1->text, "FF 4K60 16:9") == 0 && p1->flags == NATV_PF_SHOW_REC &&
+                   p1->accent == (expect_hint ? NATV_ACCENT_GOLD : NATV_ACCENT_CYAN));
 
             assert(ff60_commit(4740u) == 1u);
             const struct ux_toast_slot *s2 = find_latest_uxmb_slot();
+            const struct natv_pill *p2 = find_ff60_natv_pill();
             assert(s2 != NULL && s2->accent == exp_acc && s2->dur_ms == exp_dur && s2->prio == UX_PRIO_ACTION);
-            assert(strcmp(s2->text, expect_hint ? "FF 60P 3:2 OG * SET REC FPS TO 60P" : "FF 4K 60P * 3:2 OPEN GATE (3840x2560)") == 0);
+            assert(strcmp(s2->text, expect_hint ? "FF 4K60 ARMED * SET 60P FPS" : "FF 4K 60P * 3:2 OPEN GATE (3840x2560)") == 0);
+            assert(p2 != NULL && strcmp((const char *)p2->text, "FF 4K60 3:2") == 0 && p2->flags == NATV_PF_SHOW_REC &&
+                   p2->accent == (expect_hint ? NATV_ACCENT_GOLD : NATV_ACCENT_CYAN));
 
             assert(ff60_commit(4741u) == 1u);
             const struct ux_toast_slot *s3 = find_latest_uxmb_slot();
+            const struct natv_pill *p3 = find_ff60_natv_pill();
             assert(s3 != NULL && s3->accent == exp_acc && s3->dur_ms == exp_dur && s3->prio == UX_PRIO_ACTION);
-            assert(strcmp(s3->text, expect_hint ? "FF 60P 2.4:1 * SET REC FPS TO 60P" : "FF 4K 60P * 2.4:1 SCOPE (3840x1600)") == 0);
+            assert(strcmp(s3->text, expect_hint ? "FF 4K60 ARMED * SET 60P FPS" : "FF 4K 60P * 2.4:1 SCOPE (3840x1600)") == 0);
+            assert(p3 != NULL && strcmp((const char *)p3->text, "FF 4K60 2.4") == 0 && p3->flags == NATV_PF_SHOW_REC &&
+                   p3->accent == (expect_hint ? NATV_ACCENT_GOLD : NATV_ACCENT_CYAN));
 
-            /* Off (4738) ALWAYS posts SLATE 1500ms regardless of current Movie FPS! */
+            /* Off (4738) ALWAYS posts SLATE 1500ms AND clears NATV corner pill! */
             assert(ff60_commit(4738u) == 1u);
             const struct ux_toast_slot *s0 = find_latest_uxmb_slot();
             assert(s0 != NULL && s0->accent == UX_ACCENT_SLATE && s0->dur_ms == 1500u && s0->prio == UX_PRIO_ACTION);
             assert(strcmp(s0->text, "FF 4K 60P * OFF") == 0);
+            assert(find_ff60_natv_pill() == NULL);
         }
         g_movie_fps = 0u;
         assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
@@ -526,7 +555,39 @@ int main(int argc, char **argv) {
     assert(g_cp_reg == FF60_REG_16X9);
     g_fail_mpr_enter_err = 0u;
 
-    printf("ALL FF60P_MENU v2 + WAVE33 IN-MOVIE LIVE-SWITCH + UXMB v1 UNIT TESTS PASSED (ok=%u, fail=%u, av_sync=%u, lm_sync=%u, uxmb_seq=%u, legacy_toasts=%u)!\n",
+    /* 11. Wave 42 Fail-Closed Guards: APS-C S35 == ON & A0_57K + XAVC S-I 4K Peer Conflict! */
+    g_apsc_mode = FF60_APSC_ON;
+    for (u32 a = 4739u; a <= 4741u; a++) {
+        g_seq_log_n = 0u; g_seq_log[0] = '\0';
+        assert(ff60_commit(a) == 0u && g_ff60_host_data.err == FF60_ERR_APSC_ON && g_seq_log_n == 0u);
+        const struct ux_toast_slot *ts = find_latest_uxmb_slot();
+        const struct natv_pill *np = find_ff60_natv_pill();
+        assert(ts != NULL && strcmp(ts->text, "FF 4K60 * TURN APS-C S35 OFF") == 0 && ts->accent == UX_ACCENT_WARN);
+        assert(np != NULL && strcmp((const char *)np->text, "FF 4K60 * S35 ON") == 0 && np->accent == NATV_ACCENT_WARN);
+    }
+    assert(ff60_commit(4738u) == 1u && find_ff60_natv_pill() == NULL); /* Off always succeeds and clears pill! */
+    g_apsc_mode = FF60_APSC_OFF;
+
+    /* A0_57K active (og_menu in 5.7K/6.9K) + XAVC S-I 4K -> 3:2 OG (4740) MUST fail closed with FF60_ERR_FMT_CONFLICT & 0 writes! */
+    g_sysmode = 2u; g_mpr_enc_open = 0; g_cp_in_movie_ee = 0;
+    assert(a0_write_verify(g_av_live, A0_57K));
+    g_movie_fmt = FF60_MOV_FMT_XAVC_SI_4K;
+    assert(ff60_commit(4740u) == 0u && g_ff60_host_data.err == FF60_ERR_FMT_CONFLICT);
+    assert(g_cp_reg == FF60_REG_OFF && g_ff60_host_data.avcam_mode == 0u);
+    {
+        const struct ux_toast_slot *ts = find_latest_uxmb_slot();
+        const struct natv_pill *np = find_ff60_natv_pill();
+        assert(ts != NULL && strcmp(ts->text, "FF 4K60 * SET OG 4K/OFF FOR S-I") == 0);
+        assert(np != NULL && strcmp((const char *)np->text, "FF 4K60 * OG/S-I") == 0);
+    }
+    /* Switching File Format back to XAVC HS 4K allows 3:2 OG cleanly even with A0_57K! */
+    g_movie_fmt = 6u;
+    assert(ff60_commit(4740u) == 1u && g_ff60_host_data.err == FF60_ERR_OK);
+    assert(ff60_commit(4738u) == 1u && find_ff60_natv_pill() == NULL);
+    assert(a0_write_verify(g_av_live, A0_STOCK));
+    assert(memcmp(g_av_live, av_ref_baseline, sizeof(g_av_live)) == 0);
+
+    printf("ALL FF60P_MENU v2 + WAVE33 IN-MOVIE + WAVE42 MULTIBUF/GUARDS/NATV UNIT TESTS PASSED (ok=%u, fail=%u, av_sync=%u, lm_sync=%u, uxmb_seq=%u, legacy_toasts=%u)!\n",
            g_ff60_host_data.ok_cnt, g_ff60_host_data.fail_cnt,
            g_ff60_host_data.avcam_sync_ok, g_ff60_host_data.lm_sync_ok,
            g_uxmb_bus.write_seq, g_toast_cnt);

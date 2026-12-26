@@ -56,12 +56,12 @@ PILOT_DECLARE_MODULE_MODEL();
 #define BRIDGE_SCHEMA           "a7cii-pilot-bridge.v1"
 #define BRIDGE_EXPECTED_MODEL   "a7c2"
 #define BRIDGE_EXPECTED_FW      "2.01"
-#define BRIDGE_MAX_STEPS        80u
+#define BRIDGE_MAX_STEPS        128u
 #define BRIDGE_MAX_NAME         96u
 #define BRIDGE_MAX_KIND         16u
 #define BRIDGE_MAX_STEP_BYTES   65536u
 #define BRIDGE_MAX_MAP_BYTES    (2u * 1024u * 1024u)
-#define BRIDGE_PROFILE_CAP      (32u * 1024u)
+#define BRIDGE_PROFILE_CAP      (64u * 1024u)
 #define BRIDGE_DEFAULT_WAIT_MS  12000u
 #define BRIDGE_DEFAULT_SETTLE_MS 1500u
 

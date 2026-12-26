@@ -25,11 +25,21 @@
  *   6. Strict 0-NAND `libInfraFsys.so` validator (`/dev/mmca`/`/dev/mmcb` ONLY, fail closed when drv==0,
  *      basename-only `Fsys_Rename`, `100LIVE_` exclusion in DCIM folder scan, toast formatting)
  */
+#ifndef HOST_TEST
 #define HOST_TEST 1
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "apple_live_photo_core.h"
+
+struct natv_bus;
+static volatile struct natv_bus *g_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_natv_bus_ptr)
+
+#include "apple_live_photo_block.c"
+
+struct alp_data g_alp_host_data;
+static struct natv_bus g_mock_natv;
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -88,15 +98,16 @@ static int alp_mock_gdl(const char *dev) {
 }
 
 static void test_fsys_0nand_validators(void) {
+    CHECK(alp_fsys_is_removable_dev("/nondev/rm2") == 1 && alp_fsys_is_removable_dev("/nondev/rm1") == 1, "Ver. 2.01 /nondev/rm1..3 allowed");
     CHECK(alp_fsys_is_removable_dev("/dev/mmcaa") == 1 && alp_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
     CHECK(alp_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
     CHECK(alp_fsys_is_removable_dev("/dev/nflasha15") == 0 && alp_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash blocked");
     g_alp_mock_mmcaa = 'A'; g_alp_mock_calls = 0; g_alp_mock_bad = 0;
-    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x01u, 1) == 'A' && g_alp_mock_calls == 1 && g_alp_mock_bad == 0, "MBR /dev/mmcaa resolved A on 1st probe");
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x01u, 1) == 'A' && g_alp_mock_calls == 4 && g_alp_mock_bad == 0, "MBR /dev/mmcaa resolved A cleanly");
     CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x02u, 1) == 0, "Unmounted /dev/mmcaa bit fails closed");
     CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x00u, 0) == 'A', "Optional GetMountDrives (have_mask=0) works");
     g_alp_mock_mmcaa = 0; g_alp_mock_calls = 0;
-    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0xFFu, 1) == 0 && g_alp_mock_calls == 14 && g_alp_mock_bad == 0, "No SD fails closed after 14 removable probes (0 NAND)");
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0xFFu, 1) == 0 && g_alp_mock_calls == 17 && g_alp_mock_bad == 0, "No SD fails closed after 17 removable probes (0 NAND)");
     CHECK(alp_fsys_validate_drive('A', 0, 0x01u) == 'A', "mmca mounted A accepted");
     CHECK(alp_fsys_validate_drive(0, 'b', 0x02u) == 'B', "mmcb lowercase normalized to B");
     CHECK(alp_fsys_validate_drive('A', 0, 0x04u) == 0,   "Unmounted drive bit fails closed");
@@ -439,11 +450,144 @@ static void test_prc_bank_1_2_3_parser(void) {
     CHECK(alp_parse_prc_lvl(lvl, &d) == 0, "Unknown PRC bank rejected");
 }
 
+static int alp_find_pill(const struct natv_bus *bus, alp_u32 src_id) {
+    for (alp_u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (bus->pills[i].seq != 0u && bus->pills[i].src_id == src_id) return (int)i;
+    }
+    return -1;
+}
+
+static int alp_is_pure_ascii_pill(const char *s) {
+    if (!s || s[0] == '\0') return 0;
+    size_t n = strlen(s);
+    if (n == 0u || n >= NATV_PILL_TEXT_CAP) return 0;
+    for (size_t i = 0u; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+    }
+    return 1;
+}
+
+static void test_natv_live_photo_pills(void) {
+    memset(&g_alp_host_data, 0, sizeof(g_alp_host_data));
+    memset(&g_mock_natv, 0, sizeof(g_mock_natv));
+    g_natv_bus_ptr = &g_mock_natv;
+
+    CHECK(natv_discover_bus(0ULL) == &g_mock_natv, "NATV_HOST_BUS_PTR resolves mock bus");
+    CHECK(alp_avail() == 0u && alp_cond() == 1u && alp_get() == ALP_ROW_OFF, "initial menu callbacks");
+
+    /* 1. Format purity across all modes & phases (pure 7-bit ASCII <= 19 chars) */
+    char pbuf[NATV_PILL_TEXT_CAP];
+    alp_format_natv_pill(pbuf, ALP_ROW_15S_STD, ALP_PHASE_BUFFERING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 3S") == 0, "Row 1 armed format 'LIVE 3S'");
+    alp_format_natv_pill(pbuf, ALP_ROW_10S_COMPACT, ALP_PHASE_BUFFERING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 2S") == 0, "Row 2 armed format 'LIVE 2S'");
+    alp_format_natv_pill(pbuf, ALP_ROW_15S_HQ, ALP_PHASE_BUFFERING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 3S HQ") == 0, "Row 3 armed format 'LIVE 3S HQ'");
+    alp_format_natv_pill(pbuf, ALP_ROW_15S_STD, ALP_PHASE_SAVING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 3S SAVE") == 0, "Row 1 save format 'LIVE 3S SAVE'");
+    alp_format_natv_pill(pbuf, ALP_ROW_10S_COMPACT, ALP_PHASE_SAVING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 2S SAVE") == 0, "Row 2 save format 'LIVE 2S SAVE'");
+    alp_format_natv_pill(pbuf, ALP_ROW_15S_HQ, ALP_PHASE_SAVING);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE 3S HQ SAVE") == 0, "Row 3 save format 'LIVE 3S HQ SAVE'");
+    alp_format_natv_pill(pbuf, ALP_ROW_PLAY_LAST, ALP_PHASE_PREVIEW);
+    CHECK(alp_is_pure_ascii_pill(pbuf) && strcmp(pbuf, "LIVE PLAY") == 0, "Row 4 preview format 'LIVE PLAY'");
+
+    /* 2. Armed commits publish passive corner pills ONLY (0 modal cards!) */
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_15S_STD]) == 1u, "commit Row 1 (1.5s+1.5s)");
+    int sl = alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO);
+    CHECK(sl >= 0 && g_mock_natv.card.seq == 0u, "Row 1 publishes passive pill only (no modal card)");
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "LIVE 3S") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_TEAL &&
+          g_mock_natv.pills[sl].flags == NATV_PF_SHOW_REC &&
+          g_mock_natv.pills[sl].prog_cur == 0u && g_mock_natv.pills[sl].prog_max == 0u,
+          "Row 1 pill exact TEAL + SHOW_REC + 'LIVE 3S'");
+
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_10S_COMPACT]) == 1u, "commit Row 2 (1.0s+1.0s)");
+    sl = alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "LIVE 2S") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_TEAL, "Row 2 updates pill to 'LIVE 2S'");
+
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_15S_HQ]) == 1u, "commit Row 3 (HQ)");
+    sl = alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "LIVE 3S HQ") == 0, "Row 3 updates pill to 'LIVE 3S HQ'");
+
+    /* 3. Saving progress updates LIVE 3S SAVE with NATV_PF_SHOW_PROG + GOLD, then returns to armed! */
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_15S_STD]) == 1u, "re-arm Row 1 (LIVE 3S)");
+    alp_u32 s1 = alp_natv_publish_saving(0ULL, ALP_ROW_15S_STD, 5u, 100u);
+    sl = alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO);
+    CHECK(s1 > 0u && sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "LIVE 3S SAVE") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].flags == (NATV_PF_SHOW_REC | NATV_PF_SHOW_PROG) &&
+          g_mock_natv.pills[sl].prog_cur == 5u && g_mock_natv.pills[sl].prog_max == 100u,
+          "saving start: GOLD + SHOW_REC|SHOW_PROG + 5/100");
+    alp_u32 s2 = alp_natv_publish_saving(0ULL, ALP_ROW_15S_STD, 65u, 100u);
+    CHECK(s2 > s1 && g_mock_natv.pills[sl].prog_cur == 65u && g_mock_natv.pills[sl].prog_max == 100u,
+          "saving mid: live progress 65/100 coalesced in same slot");
+    alp_u32 s3 = alp_natv_publish_saving(0ULL, ALP_ROW_15S_STD, 100u, 100u);
+    CHECK(s3 > s2 && g_mock_natv.pills[sl].prog_cur == 100u, "saving complete: 100/100");
+    alp_natv_restore_or_clear(0ULL, ALP_ROW_15S_STD, 0u);
+    CHECK(strcmp(g_mock_natv.pills[sl].text, "LIVE 3S") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_TEAL &&
+          g_mock_natv.pills[sl].flags == NATV_PF_SHOW_REC &&
+          g_mock_natv.pills[sl].prog_cur == 0u && g_mock_natv.pills[sl].prog_max == 0u,
+          "save completion returns cleanly to armed 'LIVE 3S'");
+
+    /* Self-test row publishes saving pill immediately */
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_SELFTEST_SAVE]) == 1u, "commit Row 5 Save Self-Test");
+    sl = alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "LIVE 3S SAVE") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          (g_mock_natv.pills[sl].flags & NATV_PF_SHOW_PROG) != 0u,
+          "Row 5 commit publishes saving progress pill");
+
+    /* Preview helper updates progress cleanly & restores armed pill */
+    CHECK(alp_natv_publish_preview(0ULL, 12u, 45u) > 0u, "preview pill publish");
+    CHECK(strcmp(g_mock_natv.pills[sl].text, "LIVE PLAY") == 0 &&
+          g_mock_natv.pills[sl].accent == NATV_ACCENT_CYAN &&
+          g_mock_natv.pills[sl].prog_cur == 12u && g_mock_natv.pills[sl].prog_max == 45u,
+          "preview pill shows LIVE PLAY 12/45");
+    alp_natv_restore_or_clear(0ULL, ALP_ROW_15S_STD, 0u);
+    CHECK(strcmp(g_mock_natv.pills[sl].text, "LIVE 3S") == 0, "preview end returns to armed 'LIVE 3S'");
+
+    /* 4. Row 0 Off immediately clears pill & defensive card without touching peer pills */
+    CHECK(natv_publish_pill(&g_mock_natv, NATV_SRC_MELANIN, NATV_ACCENT_GOLD,
+                            NATV_PF_SHOW_REC, 0u, 0u, "MST 5-7 * 52 IRE") > 0u, "plant peer pill");
+    struct natv_card syn_card;
+    natv_zero_card(&syn_card);
+    syn_card.src_id = NATV_SRC_LIVE_PHOTO;
+    syn_card.kind   = NATV_KIND_CARD_CENTER;
+    natv_copy_str(syn_card.title, NATV_TITLE_CAP, "TEST");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card");
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_OFF]) == 1u, "commit Row 0 Off");
+    CHECK(alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO) == -1 && g_mock_natv.card.seq == 0u,
+          "Row 0 Off clears Live Photo pill & defensive card");
+    CHECK(alp_find_pill(&g_mock_natv, NATV_SRC_MELANIN) >= 0, "Row 0 Off preserves peer pill");
+
+    /* 5. L38 Put-Back teardown clears pill & defensive card immediately */
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_15S_HQ]) == 1u, "re-arm Row 3 before L38");
+    CHECK(alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO) >= 0, "Row 3 pill active before L38");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card before L38");
+    g_alp_host_data.worker_state = ALP_WORKER_STOPPED;
+    CHECK(alp_putback() == 0u, "L38 alp_putback succeeds");
+    CHECK(alp_find_pill(&g_mock_natv, NATV_SRC_LIVE_PHOTO) == -1 && g_mock_natv.card.seq == 0u &&
+          g_alp_host_data.mode == ALP_ROW_OFF && g_alp_host_data.shutdown == 1u &&
+          g_alp_host_data.mmap_live == 0u,
+          "L38 putback clears Live Photo pill, defensive card, & scratch state");
+    CHECK(alp_find_pill(&g_mock_natv, NATV_SRC_MELANIN) >= 0, "L38 putback preserves peer pill");
+
+    /* 6. Absent NATV bus (NULL) handled gracefully with 0 crashes */
+    g_natv_bus_ptr = NULL;
+    CHECK(alp_commit(ALP_ALIASES[ALP_ROW_15S_STD]) == 1u, "commit with NULL NATV bus safe");
+    CHECK(alp_putback() == 0u, "putback with NULL NATV bus safe");
+}
+
 int main(void) {
     test_uuid_v4();
     test_fsys_0nand_validators();
     test_mjpeg_and_ring_and_mov_and_jpg_compliance();
     test_prc_bank_1_2_3_parser();
+    test_natv_live_photo_pills();
 
 #if defined(__aarch64__)
     const char *tgt = "AArch64";

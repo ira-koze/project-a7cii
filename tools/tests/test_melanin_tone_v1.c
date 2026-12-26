@@ -23,9 +23,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+struct natv_bus;
+static volatile struct natv_bus *g_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_natv_bus_ptr)
+
 #include "melanin_tone_block.c"
 
 struct mltn_data g_host_data;
+static struct natv_bus g_mock_natv;
 
 static u32 g_pass = 0u, g_fail = 0u;
 #define CHECK(cond, msg) do { \
@@ -69,6 +74,12 @@ static u32  g_toast_cnt         = 0u;
 static u32  g_worker_spawns     = 0u;
 static mltn_spot_reading_t g_mock_spot;
 static u32  g_mock_spot_calls   = 0u;
+static mltn_spot_reading_t g_mock_spot_seq[4];
+static u32  g_mock_spot_seq_len = 0u;
+static char g_cap_pill_after_1[NATV_PILL_TEXT_CAP];
+static char g_cap_pill_after_2[NATV_PILL_TEXT_CAP];
+static u32  g_cap_seq_after_1   = 0u;
+static u32  g_cap_seq_after_2   = 0u;
 
 u32  host_sysmode(void)       { return g_sysmode; }
 u32  host_rec_active(void)    { return g_rec_active; }
@@ -137,7 +148,45 @@ void host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     g_last_toast_accent = accent;
     g_toast_cnt++;
 }
+static int find_pill_slot(const struct natv_bus *bus, u32 src_id) {
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (bus->pills[i].seq != 0u && bus->pills[i].src_id == src_id) return (int)i;
+    }
+    return -1;
+}
+
+static int is_pure_ascii_pill(const char *s) {
+    if (!s || s[0] == '\0') return 0;
+    size_t n = strlen(s);
+    if (n == 0u || n >= NATV_PILL_TEXT_CAP) return 0;
+    for (size_t i = 0u; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+    }
+    return 1;
+}
+
 int  host_sample_spot(mltn_spot_reading_t *out) {
+    if (g_mock_spot_seq_len > 0u) {
+        if (g_mock_spot_calls == 1u) {
+            int s = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+            if (s >= 0) {
+                memcpy(g_cap_pill_after_1, g_mock_natv.pills[s].text, NATV_PILL_TEXT_CAP);
+                g_cap_seq_after_1 = g_mock_natv.pills[s].seq;
+            }
+        } else if (g_mock_spot_calls == 2u) {
+            int s = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+            if (s >= 0) {
+                memcpy(g_cap_pill_after_2, g_mock_natv.pills[s].text, NATV_PILL_TEXT_CAP);
+                g_cap_seq_after_2 = g_mock_natv.pills[s].seq;
+            }
+            g_host_data.shutdown = 1u;
+            return 0;
+        }
+        *out = g_mock_spot_seq[g_mock_spot_calls % g_mock_spot_seq_len];
+        g_mock_spot_calls++;
+        return 1;
+    }
     *out = g_mock_spot;
     g_mock_spot_calls++;
     if (g_mock_spot_calls >= 2u) g_host_data.shutdown = 1u;
@@ -155,6 +204,13 @@ static i64 luma_q28(const i64 rgb[3]) {
 
 static void reset_mocks(void) {
     memset(&g_host_data, 0, sizeof(g_host_data));
+    memset(&g_mock_natv, 0, sizeof(g_mock_natv));
+    g_natv_bus_ptr = &g_mock_natv;
+    g_mock_spot_seq_len = 0u;
+    g_cap_pill_after_1[0] = '\0';
+    g_cap_pill_after_2[0] = '\0';
+    g_cap_seq_after_1 = 0u;
+    g_cap_seq_after_2 = 0u;
     memset(g_user_exist, 0, sizeof(g_user_exist));
     memset(g_user_insig, 0, sizeof(g_user_insig));
     memset(&g_last_user_in, 0, sizeof(g_last_user_in));
@@ -488,11 +544,106 @@ static void test_prc_banks_and_spot_meter(void) {
           "L38 putback after Spot Meter leaves 0 leaks");
 }
 
+/* Test 5: Wave 41 NATV Passive Corner Pills (MST/IRE Live Updates, Row 0 Off & L38 Clear) */
+static void test_natv_passive_pills(void) {
+    reset_mocks();
+    CHECK(natv_discover_bus(0ULL) == &g_mock_natv, "NATV_HOST_BUS_PTR resolves mock bus");
+
+    /* 1. Format purity & <= 19 pure 7-bit ASCII chars across all 8 bands (incl. 100 IRE) & 7 rows */
+    char pbuf[NATV_PILL_TEXT_CAP];
+    for (u32 b = MLTN_BAND_CRUSH; b <= MLTN_BAND_CLIP; b++) {
+        mltn_format_natv_pill(pbuf, MLTN_ROW_SPOT_METER, 1u, b, 52u);
+        CHECK(is_pure_ascii_pill(pbuf) && strncmp(pbuf, "MST ", 4u) == 0 &&
+              strstr(pbuf, " * 52 IRE") != NULL, "spot pill pure ASCII <= 19 chars at 52 IRE");
+        mltn_format_natv_pill(pbuf, MLTN_ROW_SPOT_METER, 1u, b, 100u);
+        CHECK(is_pure_ascii_pill(pbuf) && strstr(pbuf, " * 100 IRE") != NULL,
+              "spot pill pure ASCII <= 19 chars at 100 IRE");
+    }
+    for (u32 row = MLTN_ROW_FC_709; row <= MLTN_ROW_SPOT_METER; row++) {
+        mltn_format_natv_pill(pbuf, row, 0u, 0u, 0u);
+        CHECK(is_pure_ascii_pill(pbuf) && strncmp(pbuf, "MST ", 4u) == 0 &&
+              strchr(pbuf, '*') != NULL, "mode pill pure ASCII <= 19 chars with '*' dot");
+    }
+
+    /* 2. Active MLUT commit publishes passive corner pill ONLY (0 modal cards!) */
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_LUT_500T]) == 1u, "commit Row 3 Luminous 500T");
+    int sl = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+    CHECK(sl >= 0 && g_mock_natv.magic == NATV_MAGIC && g_mock_natv.card.seq == 0u,
+          "Row 3 publishes passive pill only (no modal card)");
+    CHECK(sl >= 0 && g_mock_natv.pills[sl].accent == NATV_ACCENT_GOLD &&
+          g_mock_natv.pills[sl].flags == NATV_PF_SHOW_REC &&
+          g_mock_natv.pills[sl].prog_cur == 0u && g_mock_natv.pills[sl].prog_max == 0u &&
+          strcmp(g_mock_natv.pills[sl].text, "MST 5-10 * 500T") == 0,
+          "Row 3 pill exact GOLD + SHOW_REC + 'MST 5-10 * 500T'");
+
+    /* 3. Blocked False Color upload (Embed LUT == ON) clears stale pill cleanly */
+    g_embed_lut = MLTN_EMBED_LUT_ON;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_FC_709]) == 0u, "Embed LUT blocks FC");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN) == -1, "failed FC commit clears stale pill");
+    g_embed_lut = MLTN_EMBED_LUT_OFF;
+
+    /* 4. Row 7 Spot Meter: initial pill + live dynamic MST/IRE updates across worker samples + exit clear */
+    g_mock_spot_seq[0].spot_ire = 32u; g_mock_spot_seq[0].mst_band = MLTN_BAND_MST8_10;
+    g_mock_spot_seq[0].sheen_ire = 58u; g_mock_spot_seq[0].contrast_dev_x10 = 18u;
+    g_mock_spot_seq[1].spot_ire = 52u; g_mock_spot_seq[1].mst_band = MLTN_BAND_MST5_7;
+    g_mock_spot_seq[1].sheen_ire = 64u; g_mock_spot_seq[1].contrast_dev_x10 = 12u;
+    g_mock_spot_seq_len = 2u;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_SPOT_METER]) == 1u, "commit Row 7 Spot Meter");
+    sl = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "MST 1-10 * SPOT") == 0,
+          "Row 7 initial pill shows 'MST 1-10 * SPOT'");
+    (void)mltn_worker_main(NULL);
+    CHECK(strcmp(g_cap_pill_after_1, "MST 8-10 * 32 IRE") == 0 && g_cap_seq_after_1 > 0u,
+          "worker sample 1 dynamically updated pill to 'MST 8-10 * 32 IRE'");
+    CHECK(strcmp(g_cap_pill_after_2, "MST 5-7 * 52 IRE") == 0 && g_cap_seq_after_2 > g_cap_seq_after_1,
+          "worker sample 2 dynamically updated pill to 'MST 5-7 * 52 IRE'");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN) == -1,
+          "worker shutdown exit cleared NATV pill");
+
+    /* 5. Row 0 Off immediately clears pill & defensive card without harming peer pills */
+    reset_mocks();
+    CHECK(natv_publish_pill(&g_mock_natv, NATV_SRC_VINTAGE_LENS, NATV_ACCENT_CYAN,
+                            NATV_PF_SHOW_REC, 0u, 0u, "50MM F1.4 IBIS") > 0u, "plant peer pill");
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_LUT_PORTRA]) == 1u, "commit Row 4 Deep Umber Portra");
+    sl = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "MST 6-10 * PORTRA") == 0, "Row 4 pill active");
+    struct natv_card syn_card;
+    natv_zero_card(&syn_card);
+    syn_card.src_id = NATV_SRC_MELANIN;
+    syn_card.kind   = NATV_KIND_CARD_CENTER;
+    natv_copy_str(syn_card.title, NATV_TITLE_CAP, "TEST");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card");
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_OFF]) == 1u, "commit Row 0 Off");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN) == -1 && g_mock_natv.card.seq == 0u,
+          "Row 0 Off clears melanin pill & defensive card immediately");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_VINTAGE_LENS) >= 0,
+          "Row 0 Off preserves peer module pill");
+
+    /* 6. L38 Put-Back teardown clears pill & defensive card immediately */
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_LUT_MIXED]) == 1u, "commit Row 5 Mixed-Tone");
+    sl = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+    CHECK(sl >= 0 && strcmp(g_mock_natv.pills[sl].text, "MST 1-10 * MIXED") == 0, "Row 5 pill active");
+    CHECK(natv_publish_card(&g_mock_natv, &syn_card) > 0u, "plant defensive card before L38");
+    CHECK(mltn_putback() == 0u, "L38 mltn_putback succeeds");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN) == -1 && g_mock_natv.card.seq == 0u,
+          "L38 putback clears melanin pill & defensive card");
+    CHECK(find_pill_slot(&g_mock_natv, NATV_SRC_VINTAGE_LENS) >= 0,
+          "L38 putback preserves peer module pill");
+
+    /* 7. Absent NATV bus (NULL) handled gracefully with 0 crashes */
+    reset_mocks();
+    g_natv_bus_ptr = NULL;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_LUT_VELVET]) == 1u, "commit with NULL NATV bus safe");
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_OFF]) == 1u, "Off with NULL NATV bus safe");
+    CHECK(mltn_putback() == 0u, "putback with NULL NATV bus safe");
+}
+
 int main(void) {
     test_false_color_mst_boundaries();
     test_all_six_33cube_luts_and_ipsx();
     test_hw_mlut_lifecycle_and_safety();
     test_prc_banks_and_spot_meter();
+    test_natv_passive_pills();
 
 #if defined(__aarch64__)
     const char *tgt = "AArch64";

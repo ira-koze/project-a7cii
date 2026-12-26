@@ -64,7 +64,12 @@ static int g_fail = 0;
     else { g_fail++; fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); } \
 } while (0)
 
+struct natv_bus;
+static struct natv_bus *g_test_natv_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_test_natv_ptr)
 #include "srt_stream_block.c"
+#include "qr_labs_core.h"
+static struct natv_bus g_test_natv_bus;
 
 /* ---- Mock Ver. 2.01 libsrt.so.1.4 state ---- */
 static struct {
@@ -612,21 +617,126 @@ static void test_live_loopback_and_srt_mock(void) {
           g_mock_srt.first_pkt_sync == 0x47u,
           "Dual mode streamed valid MPEG-TS <= 1316B chunks to native libsrt mock!");
 
-    /* 3E. Clean L38 Put-Back teardown: drains worker, closes sockets, unmaps scratch, wipes secrets! */
+    /* 3D2. Wave 41 NATV CARD_QR + [CENTER] loopback test + [MENU] corner pill! */
+    {
+        CHECK(g_test_natv_bus.card.seq != 0u && g_test_natv_bus.card.src_id == NATV_SRC_SRT_STREAM &&
+              g_test_natv_bus.card.kind == NATV_KIND_CARD_QR && g_test_natv_bus.card.accent == NATV_ACCENT_CYAN,
+              "SRT Dual mode publishes NATV CARD_QR with CYAN accent");
+        CHECK((g_test_natv_bus.card.flags & (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN)) ==
+              (NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN),
+              "SRT NATV card flags match spec");
+        CHECK(strcmp(g_test_natv_bus.card.line1, "srt://192.168.122.1:9000") == 0 &&
+              strstr(g_test_natv_bus.card.line2, "http://192.168.122.1:8089") != NULL &&
+              strstr(g_test_natv_bus.card.hints, "[CTR] TEST") != NULL &&
+              strstr(g_test_natv_bus.card.hints, "[MENU] BG") != NULL,
+              "SRT NATV card displays SRT URI, HTTP preview URL, and hints");
+        /* Decode packed qr_bits with independent ISO/IEC 18004 RS decoder! */
+        u32 qdim = g_test_natv_bus.card.qr_dim;
+        CHECK(qdim == 25u, "SRT URI QR encodes cleanly into V2 25x25 matrix");
+        struct qrlb_matrix qm;
+        memset(&qm, 0, sizeof(qm));
+        if (qdim >= 21u && qdim <= QRLB_MAX_DIM) {
+            qm.dim = (qr_u8)qdim;
+            for (u32 y = 0u; y < qdim; ++y)
+                for (u32 x = 0u; x < qdim; ++x)
+                    qm.mod[y * qdim + x] = (qr_u8)natv_qr_get_bit(g_test_natv_bus.card.qr_bits, qdim, x, y);
+        }
+        struct qrlb_decode_result qdec;
+        CHECK(qrlb_decode_matrix(&qm, &qdec) == 1 &&
+              strcmp(qdec.payload, "srt://192.168.122.1:9000") == 0,
+              "SRT NATV QR decodes cleanly to srt://192.168.122.1:9000");
+
+        /* [CENTER] triggers live loopback test & card refresh without disrupting listener! */
+        u32 prev_pub = d.natv_publishes;
+        d.natv_test_state = 0u;
+        CHECK(natv_push_action(&g_test_natv_bus, NATV_SRC_SRT_STREAM, NATV_KEY_CENTER) != 0u,
+              "push NATV_KEY_CENTER to SRT");
+        for (int i = 0; i < 80 && d.natv_test_state == 0u; i++) sr_sleep_ms(15u);
+        CHECK(d.natv_test_state == 1u && d.natv_publishes > prev_pub &&
+              strstr(g_test_natv_bus.card.line3, "TEST OK") != NULL &&
+              d.srt_listening == 1u,
+              "[CENTER] ran live loopback test, updated card with TEST OK, kept listener up");
+
+        /* [MENU] minimizes to corner pill "SRT LIVE :9000" with NATV_PF_SHOW_REC */
+        CHECK(natv_push_action(&g_test_natv_bus, NATV_SRC_SRT_STREAM, NATV_KEY_MENU) != 0u,
+              "push NATV_KEY_MENU to SRT");
+        for (int i = 0; i < 80 && d.natv_minimized == 0u; i++) sr_sleep_ms(15u);
+        CHECK(d.natv_minimized == 1u && g_test_natv_bus.card.seq == 0u,
+              "[MENU] cleared SRT NATV card");
+        int found_pill = 0;
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u &&
+                g_test_natv_bus.pills[pi].src_id == NATV_SRC_SRT_STREAM &&
+                (g_test_natv_bus.pills[pi].flags & NATV_PF_SHOW_REC) != 0u &&
+                strcmp(g_test_natv_bus.pills[pi].text, "SRT LIVE :9000") == 0) {
+                found_pill = 1;
+            }
+        }
+        CHECK(found_pill == 1, "[MENU] published SRT LIVE :9000 corner pill with NATV_PF_SHOW_REC");
+    }
+
+    /* 3E. Clean L38 Put-Back teardown: drains worker, closes sockets, unmaps scratch, wipes secrets & NATV! */
     srtm_putback();
     CHECK(d.worker_state == SRTM_WORKER_STOPPED && d.mmap_live == 0u &&
           d.srt_listening == 0u && d.http_listening == 0u &&
           d.auth.active == 0u && d.auth.pin[0] == '\0' && d.auth.passphrase[0] == '\0',
           "L38 putback cleanly drained worker, unmapped scratch, closed sockets, wiped secrets!");
+    {
+        int any_pill = 0;
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u && g_test_natv_bus.pills[pi].src_id == NATV_SRC_SRT_STREAM) any_pill = 1;
+        }
+        CHECK(g_test_natv_bus.card.seq == 0u && any_pill == 0,
+              "L38 srtm_putback clears both NATV card and corner pill");
+    }
     CHECK(g_mock_srt.cleanup_cnt >= 2 && g_mock_srt.closed_cnt >= 2,
           "libsrt sockets closed & srt_cleanup() balanced");
 }
 #endif
 
 int main(void) {
+    memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    g_test_natv_ptr = &g_test_natv_bus;
     test_jpeg_encoder();
     test_mpegts_mux();
     test_security_and_http_parser();
+    /* Portable (all-OS incl. Windows/macOS) NATV QR + Off clear test */
+    {
+        struct srtm_data nd;
+        memset(&nd, 0, sizeof(nd));
+        memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+        g_host_d = &nd;
+        nd.ip_be32 = 0x017AA8C0u; /* 192.168.122.1 */
+        nd.active_mode = SRTM_MODE_DUAL;
+        nd.srt_listening = 1u;
+        nd.http_listening = 1u;
+        memcpy(nd.auth.pin, "654321", 7u);
+        nd.auth.active = 1u;
+        sr_natv_publish_qr_card(&nd);
+        CHECK(g_test_natv_bus.card.seq != 0u && g_test_natv_bus.card.kind == NATV_KIND_CARD_QR &&
+              g_test_natv_bus.card.qr_dim == 25u, "portable SRT NATV QR card publishes V2 25x25");
+        struct qrlb_matrix qm;
+        memset(&qm, 0, sizeof(qm));
+        u32 pdim = g_test_natv_bus.card.qr_dim;
+        if (pdim >= 21u && pdim <= QRLB_MAX_DIM) {
+            qm.dim = (qr_u8)pdim;
+            for (u32 y = 0u; y < pdim; ++y)
+                for (u32 x = 0u; x < pdim; ++x)
+                    qm.mod[y * pdim + x] = (qr_u8)natv_qr_get_bit(g_test_natv_bus.card.qr_bits, pdim, x, y);
+        }
+        struct qrlb_decode_result qdec;
+        CHECK(qrlb_decode_matrix(&qm, &qdec) == 1 &&
+              strcmp(qdec.payload, "srt://192.168.122.1:9000") == 0,
+              "portable SRT NATV QR decodes cleanly via ISO/IEC 18004 RS decoder");
+        sr_natv_publish_bg_pill(&nd);
+        CHECK(srtm_commit(5221u) == 1u, "Row 0 Off commits cleanly");
+        int any_p = 0;
+        for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+            if (g_test_natv_bus.pills[pi].seq != 0u && g_test_natv_bus.pills[pi].src_id == NATV_SRC_SRT_STREAM) any_p = 1;
+        }
+        CHECK(g_test_natv_bus.card.seq == 0u && any_p == 0, "Row 0 Off clears SRT NATV card & pill");
+        memset(&g_test_natv_bus, 0, sizeof(g_test_natv_bus));
+    }
 #if HAVE_POSIX_NET
     test_live_loopback_and_srt_mock();
 #endif

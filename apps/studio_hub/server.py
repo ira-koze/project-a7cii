@@ -17,6 +17,7 @@ import datetime
 import getpass
 import hashlib
 import hmac
+import importlib.util
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -28,6 +29,8 @@ import platform
 import queue
 import re
 import secrets
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -72,6 +75,180 @@ _PII_PATH_RE = re.compile(
 
 def _redact_error_paths(msg: str) -> str:
     return _PII_PATH_RE.sub("<redacted-path>", str(msg or ""))
+
+
+ALLOWED_MACOS_USB_SCRIPT_NAMES: frozenset[str] = frozenset({
+    "apply_a7cii_suite.py",
+    "push_mlut_cube.py",
+    "grab_camera_screen.py",
+})
+
+MACOS_USB_PERMISSION_MARKERS: tuple[str, ...] = (
+    "mass-storage driver",
+    "taking it over needs admin",
+    "needs admin rights",
+    "run the launchers in the macos folder",
+    "insufficient permissions",
+)
+
+
+def _norm_exe_path(p: Path | str) -> Path:
+    """Normalize executable path without dereferencing .venv symlinks (critical on macOS/Linux)."""
+    return Path(os.path.abspath(os.path.expanduser(str(p))))
+
+
+def _same_exe_path(a: Path | str, b: Path | str) -> bool:
+    sa = str(_norm_exe_path(a))
+    sb = str(_norm_exe_path(b))
+    return sa.lower() == sb.lower() if os.name == "nt" else sa == sb
+
+
+def _venv_site_dep_score(py_exe: Path) -> int:
+    """Fast, zero-subprocess dependency presence score for candidate Python interpreters."""
+    want = ("usb", "ziglang", "capstone", "Cryptodome")
+    if not getattr(sys, "frozen", False) and _same_exe_path(py_exe, sys.executable):
+        return sum(1 for m in want if importlib.util.find_spec(m) is not None)
+    venv_root = py_exe.parent.parent
+    site_dirs: list[Path] = []
+    if os.name == "nt":
+        sp = venv_root / "Lib" / "site-packages"
+        if sp.is_dir():
+            site_dirs.append(sp)
+    else:
+        lib_dir = venv_root / "lib"
+        if lib_dir.is_dir():
+            for child in sorted(lib_dir.glob("python*")):
+                sp = child / "site-packages"
+                if sp.is_dir():
+                    site_dirs.append(sp)
+    score = 0
+    for sp in site_dirs:
+        cur = sum(1 for m in want if (sp / m).exists() or (sp / f"{m}.py").is_file())
+        if cur > score:
+            score = cur
+    return score
+
+
+def resolve_tool_python(tools: dict[str, Any] | None = None) -> str:
+    """Resolve the best Python interpreter for child tool scripts (symlink-safe for .venv on macOS/Linux)."""
+    env_py = os.environ.get("A7CII_PYTHON", "").strip()
+    if env_py:
+        cand = _norm_exe_path(env_py)
+        if cand.is_file():
+            return str(cand)
+
+    repo_roots: list[Path] = []
+    if tools:
+        for key in ("suite_script", "setup_script", "mlut_pusher", "screen_grabber"):
+            sp = tools.get(key)
+            if isinstance(sp, Path):
+                repo_roots.append(sp.parent.parent)
+    repo_roots.extend([HERE.parent.parent, Path.cwd()])
+
+    raw_cands: list[Path] = []
+    if not getattr(sys, "frozen", False):
+        raw_cands.append(_norm_exe_path(sys.executable))
+    active_venv = os.environ.get("VIRTUAL_ENV", "").strip()
+    if active_venv:
+        vp = Path(active_venv) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        raw_cands.append(_norm_exe_path(vp))
+    for root in repo_roots:
+        if os.name == "nt":
+            raw_cands.append(_norm_exe_path(root / ".venv" / "Scripts" / "python.exe"))
+        else:
+            raw_cands.append(_norm_exe_path(root / ".venv" / "bin" / "python"))
+            raw_cands.append(_norm_exe_path(root / ".venv" / "bin" / "python3"))
+    which_py = shutil.which("python3") or shutil.which("python")
+    if which_py:
+        raw_cands.append(_norm_exe_path(which_py))
+
+    best: Path | None = None
+    best_key: tuple[int, int] = (-1, -1)
+    seen: list[Path] = []
+    for cand in raw_cands:
+        if not cand.is_file():
+            continue
+        if any(_same_exe_path(cand, prev) for prev in seen):
+            continue
+        seen.append(cand)
+        dep_score = _venv_site_dep_score(cand)
+        is_venv = int((cand.parent.parent / "pyvenv.cfg").is_file())
+        key = (dep_score, is_venv)
+        if key > best_key:
+            best_key = key
+            best = cand
+    return str(best) if best is not None else sys.executable
+
+
+def macos_usb_needs_admin(platform_name: str | None = None, euid: int | None = None) -> bool:
+    """True on macOS when running as a regular unprivileged user (server stays non-root)."""
+    plat = platform_name if platform_name is not None else sys.platform
+    if plat != "darwin":
+        return False
+    if euid is not None:
+        return int(euid) != 0
+    if hasattr(os, "geteuid"):
+        return int(os.geteuid()) != 0
+    return False
+
+
+def is_macos_usb_permission_error(lines: Sequence[str]) -> bool:
+    for line in lines:
+        low = str(line or "").lower()
+        if any(marker in low for marker in MACOS_USB_PERMISSION_MARKERS):
+            return True
+    return False
+
+
+def build_macos_privileged_usb_command(
+    py_exe: Path | str,
+    script_path: Path,
+    argv: Sequence[str],
+    cwd: Path,
+    log_file: Path,
+    allowed_scripts: Sequence[Path],
+) -> list[str]:
+    """Construct a strictly allowlisted osascript admin-prompt command for a single live USB session.
+
+    Security invariants:
+      - Script must match an exact allowlisted local camera USB tool (never arbitrary scripts).
+      - Args must include an explicit live USB flag (--go or --usb-send); offline jobs are rejected.
+      - Zero AppleScript string interpolation: the shell command is passed as argv[1] to `on run argv`.
+      - Every POSIX shell token is strictly shlex.quote()'d with zero NUL/CR/LF bytes.
+    """
+    resolved = script_path.resolve()
+    allowed_resolved = {p.resolve() for p in allowed_scripts if isinstance(p, Path) and p.is_file()}
+    if not resolved.is_file() or resolved not in allowed_resolved or resolved.name not in ALLOWED_MACOS_USB_SCRIPT_NAMES:
+        raise ValueError("Refused macOS elevation: target script is not an allowlisted live USB tool.")
+    arg_list = [str(a) for a in argv]
+    if "--go" not in arg_list and "--usb-send" not in arg_list:
+        raise ValueError("Refused macOS elevation: only live USB commands (--go / --usb-send) may request admin access.")
+
+    py_str = str(_norm_exe_path(py_exe))
+    cwd_str = str(cwd.resolve())
+    log_str = str(log_file.resolve())
+    for tok in (py_str, str(resolved), cwd_str, log_str, *arg_list):
+        if any(bad in tok for bad in ("\x00", "\r", "\n")):
+            raise ValueError("Refused macOS elevation: control character in command token.")
+
+    quoted_tokens = " ".join(shlex.quote(tok) for tok in (py_str, "-B", str(resolved), *arg_list))
+    shell_cmd = (
+        f"cd {shlex.quote(cwd_str)} && "
+        f"PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 "
+        f"{quoted_tokens} > {shlex.quote(log_str)} 2>&1"
+    )
+    prompt = (
+        "Project a7C II needs one-time administrator permission to detach macOS USB Mass Storage "
+        "from your Sony a7C II (054C:0E8A). The Studio Hub web server stays unprivileged."
+    )
+    return [
+        "/usr/bin/osascript",
+        "-e", "on run argv",
+        "-e", f'do shell script (item 1 of argv) with administrator privileges with prompt "{prompt}"',
+        "-e", "end run",
+        "--",
+        shell_cmd,
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1330,6 +1507,7 @@ class JobState:
     warnings: list[str] = field(default_factory=list)
     telemetry_rows: list[dict[str, str]] = field(default_factory=list)
     artifact_url: str | None = None
+    needs_macos_admin: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1359,6 +1537,7 @@ class JobState:
                 "warnings": list(self.warnings),
                 "telemetry_rows": list(self.telemetry_rows),
                 "artifact_url": self.artifact_url,
+                "needs_macos_admin": self.needs_macos_admin,
             }
 
     def subscribe(
@@ -1384,6 +1563,7 @@ class JobState:
                         "error": self.error,
                         "artifact_url": self.artifact_url,
                         "telemetry_rows": list(self.telemetry_rows),
+                        "needs_macos_admin": self.needs_macos_admin,
                     },
                 ))
                 return backlog, None
@@ -1460,7 +1640,15 @@ class JobState:
                 self.error = None
             else:
                 self.status = "failed"
-                self.error = error or f"Process exited with code {exit_code}."
+                if is_macos_usb_permission_error(self.lines):
+                    self.needs_macos_admin = True
+                    self.error = error or (
+                        "macOS held the camera with its mass-storage driver. "
+                        "Retry with 'Authorize macOS USB driver detach' checked (or run the single sudo command in Terminal); "
+                        "do not run Studio Hub itself as root."
+                    )
+                else:
+                    self.error = error or f"Process exited with code {exit_code}."
                 self.current_label = self.error
             self._fanout_locked([
                 (
@@ -1480,6 +1668,7 @@ class JobState:
                         "error": self.error,
                         "artifact_url": self.artifact_url,
                         "telemetry_rows": list(self.telemetry_rows),
+                        "needs_macos_admin": self.needs_macos_admin,
                     },
                 ),
             ])
@@ -1624,6 +1813,8 @@ class StudioHubRuntime:
             "target_model": M.TARGET_MODEL,
             "target_firmware": M.TARGET_FIRMWARE,
             "platform": sys.platform,
+            "macos_usb_needs_admin": macos_usb_needs_admin(),
+            "running_as_root": bool(hasattr(os, "geteuid") and os.geteuid() == 0),
             "connection": conn,
             "cameras": [c.to_dict() for c in cams],
             "usb_error": usb_err,
@@ -1756,7 +1947,114 @@ class StudioHubRuntime:
         threading.Thread(target=run_thread, daemon=True).start()
         return HTTPStatus.ACCEPTED, job.snapshot()
 
-    def _run_subprocess(self, cmd: list[str], cwd: Path, job: JobState) -> int:
+    def _allowed_macos_usb_scripts(self) -> list[Path]:
+        out: list[Path] = []
+        for key in ("suite_script", "mlut_pusher", "screen_grabber"):
+            p = self.tools.get(key)
+            if isinstance(p, Path) and p.is_file():
+                out.append(p)
+        return out
+
+    def _run_macos_privileged_subprocess(
+        self,
+        *,
+        py_exe: str,
+        script_path: Path,
+        argv: Sequence[str],
+        cwd: Path,
+        job: JobState,
+    ) -> int:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="a7cii_mac_usb_"))
+        try:
+            os.chmod(tmp_dir, 0o700)
+            log_path = tmp_dir / "usb_session.log"
+            log_path.write_text("", encoding="utf-8")
+            os.chmod(log_path, 0o600)
+            osa_cmd = build_macos_privileged_usb_command(
+                py_exe=py_exe,
+                script_path=script_path,
+                argv=argv,
+                cwd=cwd,
+                log_file=log_path,
+                allowed_scripts=self._allowed_macos_usb_scripts(),
+            )
+            job.emit_line(
+                "INFO  Requesting one-time macOS administrator authorization to detach USB Mass Storage "
+                "(Studio Hub stays unprivileged)..."
+            )
+            proc = subprocess.Popen(
+                osa_cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(cwd),
+                shell=False,
+            )
+            job.set_handle(SubprocessJobHandle(proc))
+            pos = 0
+            partial = ""
+
+            def _drain_log() -> None:
+                nonlocal pos, partial
+                try:
+                    with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+                        fh.seek(pos)
+                        chunk = fh.read()
+                        pos = fh.tell()
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                buf = partial + chunk
+                parts = buf.splitlines(keepends=True)
+                partial = ""
+                for piece in parts:
+                    if piece.endswith(("\n", "\r")):
+                        job.emit_line(piece.rstrip("\r\n"))
+                    else:
+                        partial = piece
+
+            try:
+                while proc.poll() is None:
+                    _drain_log()
+                    time.sleep(0.12)
+                rc = proc.wait()
+                _drain_log()
+                if partial.strip():
+                    job.emit_line(partial.rstrip("\r\n"))
+                err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+                if rc != 0 and err_txt:
+                    low = err_txt.lower()
+                    if "user canceled" in low or "(-128)" in low:
+                        job.emit_line("INFO  macOS administrator authorization was cancelled — zero USB changes were made.")
+                    else:
+                        job.emit_line(f"FAIL  macOS authorization error: {_redact_error_paths(err_txt)}")
+                return rc
+            finally:
+                job.set_handle(None)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _run_subprocess(
+        self,
+        cmd: list[str],
+        cwd: Path,
+        job: JobState,
+        *,
+        elevate_macos_usb: bool = False,
+        script_path: Path | None = None,
+        script_argv: Sequence[str] | None = None,
+    ) -> int:
+        if elevate_macos_usb and macos_usb_needs_admin() and script_path is not None and script_argv is not None:
+            return self._run_macos_privileged_subprocess(
+                py_exe=cmd[0],
+                script_path=script_path,
+                argv=script_argv,
+                cwd=cwd,
+                job=job,
+            )
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1832,6 +2130,7 @@ class StudioHubRuntime:
         family = cfg.effective_family()
         steps = M.build_plan_steps(cfg)
         warnings = M.plan_warnings(cfg)
+        want_macos_admin = bool(body.get("elevate_macos_usb", False)) and macos_usb_needs_admin()
 
         if kind in ("screen_grab", "screen_grab_selftest"):
             live = kind == "screen_grab"
@@ -1844,7 +2143,7 @@ class StudioHubRuntime:
                 cli_preview=cli_preview,
                 total_steps=3,
                 warnings=[],
-                worker_fn=lambda job: self._exec_screen_grab(job, live=live),
+                worker_fn=lambda job: self._exec_screen_grab(job, live=live, elevate_macos_usb=live and want_macos_admin),
             )
 
         if kind in ("putback", "putback_selftest"):
@@ -1858,7 +2157,7 @@ class StudioHubRuntime:
                 cli_preview=cli_preview,
                 total_steps=len(steps),
                 warnings=warnings,
-                worker_fn=lambda job: self._exec_putback(job, cfg, steps, live=live),
+                worker_fn=lambda job: self._exec_putback(job, cfg, steps, live=live, elevate_macos_usb=live and want_macos_admin),
             )
 
         if kind in ("telemetry", "telemetry_selftest"):
@@ -1872,7 +2171,7 @@ class StudioHubRuntime:
                 cli_preview=argv,
                 total_steps=47,
                 warnings=[],
-                worker_fn=lambda job: self._exec_suite(job, argv, cfg),
+                worker_fn=lambda job: self._exec_suite(job, argv, cfg, elevate_macos_usb=live and want_macos_admin),
             )
 
         action_map = {"selftest": "selftest", "apply": "go", "dry_run": "dry-run"}
@@ -1891,7 +2190,7 @@ class StudioHubRuntime:
             cli_preview=cli_preview,
             total_steps=len(steps),
             warnings=warnings,
-            worker_fn=lambda job: self._exec_suite(job, cli_preview, cfg),
+            worker_fn=lambda job: self._exec_suite(job, cli_preview, cfg, elevate_macos_usb=(kind == "apply") and want_macos_admin),
         )
 
     def _exec_workspace_setup(self, job: JobState, setup_args: list[str]) -> tuple[int, str | None]:
@@ -1901,7 +2200,8 @@ class StudioHubRuntime:
         if setup_script is None or not setup_script.is_file():
             job.emit_line("FAIL  tools/setup_workspace.py not found next to Studio Hub. Set A7CII_MOD_ROOT to your local clone.")
             return 1, None
-        cmd = [sys.executable, "-B", str(setup_script), *setup_args]
+        py_exe = resolve_tool_python(self.tools)
+        cmd = [py_exe, "-B", str(setup_script), *setup_args]
         rc = self._run_subprocess(cmd, cwd=setup_script.parent.parent, job=job)
         return rc, None
 
@@ -3126,7 +3426,9 @@ class StudioHubRuntime:
             "profile": res["profile"],
         }
 
-    def _exec_suite(self, job: JobState, argv: list[str], cfg: M.SuiteConfig) -> tuple[int, str | None]:
+    def _exec_suite(
+        self, job: JobState, argv: list[str], cfg: M.SuiteConfig, *, elevate_macos_usb: bool = False
+    ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             return self.custom_runner("suite", argv, job), None
 
@@ -3157,12 +3459,26 @@ class StudioHubRuntime:
                 "INFO  Target apply_a7cii_suite.py predates --lab-wake-heal; continuing without Lab Wake-Heal."
             )
 
-        cmd = [sys.executable, "-B", str(suite_script), *exec_argv]
-        rc = self._run_subprocess(cmd, cwd=suite_script.parent, job=job)
+        py_exe = resolve_tool_python(self.tools)
+        cmd = [py_exe, "-B", str(suite_script), *exec_argv]
+        rc = self._run_subprocess(
+            cmd,
+            cwd=suite_script.parent,
+            job=job,
+            elevate_macos_usb=elevate_macos_usb and ("--go" in exec_argv),
+            script_path=suite_script,
+            script_argv=exec_argv,
+        )
         return rc, None
 
     def _exec_putback(
-        self, job: JobState, cfg: M.SuiteConfig, steps: list[M.PlanStep], live: bool
+        self,
+        job: JobState,
+        cfg: M.SuiteConfig,
+        steps: list[M.PlanStep],
+        live: bool,
+        *,
+        elevate_macos_usb: bool = False,
     ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             return self.custom_runner("putback", M.format_cli_commands(cfg, action="putback")["argv"], job), None
@@ -3187,8 +3503,16 @@ class StudioHubRuntime:
 
         suite_script = self.tools.get("suite_script")
         if suite_script is not None and M.script_supports_flag(suite_script, "--putback"):
+            py_exe = resolve_tool_python(self.tools)
             argv = M.format_cli_commands(cfg, action="putback")["argv"] + ["--go"]
-            rc = self._run_subprocess([sys.executable, "-B", str(suite_script), *argv], cwd=suite_script.parent, job=job)
+            rc = self._run_subprocess(
+                [py_exe, "-B", str(suite_script), *argv],
+                cwd=suite_script.parent,
+                job=job,
+                elevate_macos_usb=elevate_macos_usb,
+                script_path=suite_script,
+                script_argv=argv,
+            )
             return rc, None
 
         job.emit_line(
@@ -3203,7 +3527,9 @@ class StudioHubRuntime:
         job.emit_line(f"PLAN  ... ({len(rev_steps)} total reverse levels queued; use battery-pull 10-15s for fastest 100% stock reset).")
         return 0, None
 
-    def _exec_screen_grab(self, job: JobState, live: bool) -> tuple[int, str | None]:
+    def _exec_screen_grab(
+        self, job: JobState, live: bool, *, elevate_macos_usb: bool = False
+    ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             rc = self.custom_runner("screen_grab", ["--go" if live else "--selftest"], job)
             return rc, "/api/screen-grab/latest" if rc == 0 else None
@@ -3212,7 +3538,8 @@ class StudioHubRuntime:
         if not live:
             job.set_progress(1, 3, "Running read-only Screen Grabber verification (0 USB)...")
             if grabber is not None and grabber.is_file():
-                rc = self._run_subprocess([sys.executable, "-B", str(grabber), "--selftest"], cwd=grabber.parent, job=job)
+                py_exe = resolve_tool_python(self.tools)
+                rc = self._run_subprocess([py_exe, "-B", str(grabber), "--selftest"], cwd=grabber.parent, job=job)
                 if rc != 0:
                     return rc, None
             else:
@@ -3237,7 +3564,15 @@ class StudioHubRuntime:
             return 1, None
 
         job.set_progress(1, 3, "Capturing live 640x480 camera OSD + LiveView (read-only)...")
-        rc = self._run_subprocess([sys.executable, "-B", str(grabber), "--go"], cwd=grabber.parent, job=job)
+        py_exe = resolve_tool_python(self.tools)
+        rc = self._run_subprocess(
+            [py_exe, "-B", str(grabber), "--go"],
+            cwd=grabber.parent,
+            job=job,
+            elevate_macos_usb=elevate_macos_usb,
+            script_path=grabber,
+            script_argv=["--go"],
+        )
         if rc != 0:
             return rc, None
 
@@ -3280,6 +3615,7 @@ class StudioHubRuntime:
         go_activate = bool(body.get("go", True))
         disp_lut = bool(body.get("disp_lut", True))
         live_usb = bool(body.get("usb_send", False))
+        elevate_macos_usb = bool(body.get("elevate_macos_usb", False)) and live_usb and macos_usb_needs_admin()
 
         if not isinstance(cube_text, str) or not cube_text.strip():
             return HTTPStatus.BAD_REQUEST, {"error": "Provide a valid .cube file body in 'cube_text'."}
@@ -3327,10 +3663,8 @@ class StudioHubRuntime:
             with tempfile.TemporaryDirectory(prefix="a7cii_hub_lut_") as td:
                 cube_path = Path(td) / "upload.cube"
                 cube_path.write_text(cube_text, encoding="utf-8")
-                cmd = [
-                    sys.executable,
-                    "-B",
-                    str(pusher),
+                py_exe = resolve_tool_python(self.tools)
+                mlut_argv = [
                     "--cube",
                     str(cube_path),
                     "--slot",
@@ -3339,15 +3673,23 @@ class StudioHubRuntime:
                     safe_name,
                 ]
                 if go_activate:
-                    cmd.append("--go")
+                    mlut_argv.append("--go")
                 if not disp_lut:
-                    cmd.append("--no-disp-lut")
+                    mlut_argv.append("--no-disp-lut")
                 if live_usb:
-                    cmd.extend(["--usb-send", "--firmware-shown", M.TARGET_FIRMWARE])
+                    mlut_argv.extend(["--usb-send", "--firmware-shown", M.TARGET_FIRMWARE])
                 else:
-                    cmd.append("--dry-run")
+                    mlut_argv.append("--dry-run")
+                cmd = [py_exe, "-B", str(pusher), *mlut_argv]
                 job.set_progress(1, 2, f"Compiling {insp['grid_size']}³ LUT -> 20³ IPSX hardware binary...")
-                rc = self._run_subprocess(cmd, cwd=pusher.parent, job=job)
+                rc = self._run_subprocess(
+                    cmd,
+                    cwd=pusher.parent,
+                    job=job,
+                    elevate_macos_usb=elevate_macos_usb,
+                    script_path=pusher,
+                    script_argv=mlut_argv,
+                )
                 return rc, None
 
         return self._spawn_job(

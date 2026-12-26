@@ -322,7 +322,14 @@ uint32_t guest_sen_dma_transfer(uint32_t dir, uint64_t src, uint64_t dst, uint32
 static volatile size_t g_mktext_last_len = 0U;
 
 int guest_hal_mktext(void *table, const char *text, uint64_t *rec_ptr) {
-    (void)table;
+    if (table != (void *)g_fake_libobj_table) {
+        fprintf(stderr,
+                "FATAL: guest_hal_mktext (0x12459C) rejected invalid table pointer %p "
+                "(expected %p = *(LIBOBJ_IMPL + 0x20); ResourceManagerImpl*=%p)!\n",
+                table, (void *)g_fake_libobj_table, (void *)g_fake_libobj_impl);
+        fflush(stderr);
+        exit(3);
+    }
     uintptr_t text_addr = (uintptr_t)text;
     if (text_addr < 0x10000ULL) {
         fprintf(stderr,

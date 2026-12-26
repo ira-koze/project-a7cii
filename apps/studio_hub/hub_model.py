@@ -29,14 +29,14 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "40.0"
+APP_VERSION = "43.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 373  # Wave 40.0 unified pin set (373 SHA-256 verified .so helpers)
-MIN_FLAGSHIP_HELPERS = 228
+EXPECTED_HELPERS_TOTAL = 385  # Wave 43.0 unified pin set (385 SHA-256 verified .so helpers)
+MIN_FLAGSHIP_HELPERS = 243
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
     "og6k30p_scope",
@@ -650,9 +650,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="3-Group 'Cinema Lab' Top-Level Hub (42 Tools)",
+        label="4-Group 'Cinema Lab' Top-Level Hub (60 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into G01 Cinema Lab: Video (16 items), G02 Cinema Lab: Tools (18 items), and G03 Cinema Lab: Pro Lab (8 Wave 33 items: Bad-Pixel DDX, Auto Subject AI, Focus-Hold Pro, Ultra HDR, IBIS Assist, Menu Icons & UX + opt-in Lens & Burst Lab & Camera Arcade).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into 4 groups (every group <= 18): G01 Video (17 incl. REC Focus Mag), G02 Tools (18), G03 Pro Lab (8), and auto-hiding G04 Frontier (up to 17 opt-ins incl. Timecode Jam-Sync, FreeD VP & USB-C MIDI FIZ).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~29 KB",
         step_weight=2,
@@ -716,8 +716,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         label="2-Stage Touch-Swipe Clean UI",
         short_label="Swipe Clean UI",
         description=(
-            "Horizontal touch-swipe cleanly hides/restores Shooting Info, Sony CP widgets & Custom HUD overlays "
-            "in LiveView without toggling DISP cycles (swipe_clean_ui_c2_v1, 1,220 B cave, 0 NVRAM)."
+            "Wave 41 True 100% Zero-Icon Clean Glass Double-Swipe cleanly hides/restores ALL Shooting Info, "
+            "stubborn Sony Movie/Stills bars & Custom HUD overlays even with 0 overlays while protecting Menus/Fn/Playback "
+            "(swipe_clean_ui_c2_v1 + xpan_stills_c2_v1, 0 NVRAM)."
         ),
         hw_tag="AP / L19",
         ram_impact="+1 step · 1.2 KB cave",
@@ -731,8 +732,8 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         label="Custom Electronic Shutter Sounds (5 Presets + SD WAV)",
         short_label="Shutter Sound",
         description=(
-            "5 clean-room integer-DSP mechanical shutter presets (Leica M, Film SLR, Hasselblad, Contax G2, Soft Tick), "
-            "read-only SD WAV loader (/PRIVATE/CINEMALAB/SHUTTER.WAV) & 1-click Preview (shutter_sound_c2_v1, G02 #18, 0 B cave, 0 NVRAM)."
+            "Silicon-proven in v41.0: 5 clean-room integer-DSP e-shutter presets (Leica M, Film SLR, Hasselblad, Contax G2, Soft Tick), "
+            "read-only SD WAV loader (/PRIVATE/CINEMALAB/SHUTTER.WAV) & Row 6 Dial Switch SFX (shutter_sound_c2_v1, G02 #18, 0 B cave, 0 NVRAM)."
         ),
         hw_tag="CP + L37",
         ram_impact="+1 step · ~26 KB",
@@ -954,7 +955,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="color_stills",
         label="Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot)",
         short_label="Pixel Shift 4/16",
-        description="100% volatile RAM-only 4-shot & 16-shot Pixel Shift with 18 interval sub-rows & fail-closed NVRAM guard.",
+        description="100% volatile RAM-only 4/16-shot 14-bit ARW sequencer with Sony MakerNote GroupID tags (zero-motion RAW NR burst; Wave 42 Bonobo DSP forensics proved factory 3-coil Hall gains are zeroed on a7C II).",
         hw_tag="AP / L37",
         ram_impact="+1 step · ~16 KB",
         step_weight=1,
@@ -1011,11 +1012,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="motion_lab",
         cli_flag="--no-motion-lab",
         category="color_stills",
-        label="Motion & Time Lab (Smooth Refl + Holy-Grail)",
+        label="Motion & Time Lab (1/12800 s E-Shutter + Smooth Refl + Holy-Grail)",
         short_label="Motion & Time Lab",
         description=(
-            "In-camera ARM64 NEON Zero-ND Smooth Reflection stacker (8/16/32f = 3–5 EV), "
-            "Holy-Grail Sunset/Sunrise 1/3-EV exposure ramping & Focus HyperTL (0 B cave, menu-safe capture guard)."
+            "Wave 42 universal 14-bit/12-bit silicon-safe 1/12800 s E-Shutter (Row 3, 0 CP caves, Mechanical 1/4000 s protected), "
+            "plus ARM64 NEON Smooth Reflection stacker, Holy-Grail exposure ramping & Focus HyperTL (0 B cave, menu-safe)."
         ),
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~31 KB",
@@ -1117,14 +1118,31 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="menu_icons_ux",
         cli_flag="--no-menu-icons",
         category="ergonomics",
-        label="Curated 43-Icon Cinema Lab Catalog + Playback Roll ID + Dual-DISP + 2×ISO",
-        short_label="Menu Icons & UX",
+        label="Wave 42 6-Tile Cinema Command Deck (2× C2) + NATV Controls + 43 Icons",
+        short_label="Command Deck & UX",
         description=(
-            "43 curated 70x60 Cinema Lab icons, Playback Film-Roll ID badge, simultaneous Histogram+Level assist & double-tap Auto-ISO toggle "
-            "(menu_icons_ux_c2_v1, G03 #6, 0x0171, 324 B cave 0x01655C00, 0 NVRAM)."
+            "Wave 42 Native 6-Tile LiveView Cinema Command Deck (2x C2/Trash on Main UI Thread cycling Scopes, Guides, De-Squeeze, all 9 Film Recipes LIVE, Digital Slate & Clean Glass), "
+            "plus NATV interactive controls across 19+ modules, 43 Cinema Lab icons, Playback Roll ID, Dual-DISP & 2xISO (menu_icons_ux_c2_v1, 0 NVRAM)."
         ),
         hw_tag="AP / L37",
         ram_impact="+1 step · ~27 KB",
+        open_gate_only=False,
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="rec_mag",
+        cli_flag="--no-rec-mag",
+        category="ergonomics",
+        label="Live Focus Magnifier During Movie REC (G01 #17)",
+        short_label="REC Focus Mag",
+        description=(
+            "Wave 43 Live Focus Magnifier During Movie REC: lifts Sony's Movie-REC punch-in lockout strictly during "
+            "normal Movie recording while keeping the sensor and video encoder untouched, hard-refuses S&Q mode, exits "
+            "cleanly on Movie Stop, and displays a live REC pill plus read-only Probe row "
+            "(rec_mag_c2_v1, G01 #17, 200 B cave 0x01654800, 0 NVRAM)."
+        ),
+        hw_tag="AP / L37",
+        ram_impact="+1 step · 200 B cave",
         open_gate_only=False,
         step_weight=1,
     ),
@@ -1142,7 +1160,7 @@ PRESETS: tuple[PresetSpec, ...] = (
         id="flagship",
         label="Cinema Flagship",
         badge="Recommended",
-        tagline="6-Mode Open Gate, FF 4K 60p, Spectral MLUT v4, Motion Lab, Scopes v4.1 & Pixel Shift.",
+        tagline="REC Focus Mag, 6-Mode Open Gate, FF 4K 60p, 6-Tile Command Deck, 1/12800 s E-Shutter & Scopes v4.1.",
         config={
             "mode": "multi",
             "ff60_engine": "gate2g",
@@ -1171,6 +1189,9 @@ PRESETS: tuple[PresetSpec, ...] = (
             "qr_labs": False,
             "srt_monitor": False,
             "anamorphic_ibis": False,
+            "tc_jamsync": False,
+            "freed_vp": False,
+            "midi_fiz": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1211,6 +1232,9 @@ PRESETS: tuple[PresetSpec, ...] = (
             "qr_labs": False,
             "srt_monitor": False,
             "anamorphic_ibis": False,
+            "tc_jamsync": False,
+            "freed_vp": False,
+            "midi_fiz": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1251,6 +1275,9 @@ PRESETS: tuple[PresetSpec, ...] = (
             "qr_labs": False,
             "srt_monitor": False,
             "anamorphic_ibis": False,
+            "tc_jamsync": False,
+            "freed_vp": False,
+            "midi_fiz": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1370,6 +1397,9 @@ class SuiteConfig:
     qr_labs: bool = False
     srt_monitor: bool = False
     anamorphic_ibis: bool = False
+    tc_jamsync: bool = False
+    freed_vp: bool = False
+    midi_fiz: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1570,6 +1600,12 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--srt-monitor is not valid with mode 'shutter-only'.")
     if cfg.anamorphic_ibis and cfg.mode == "shutter-only":
         errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
+    if cfg.tc_jamsync and cfg.mode == "shutter-only":
+        errors.append("--tc-jamsync is not valid with mode 'shutter-only'.")
+    if cfg.freed_vp and cfg.mode == "shutter-only":
+        errors.append("--freed-vp is not valid with mode 'shutter-only'.")
+    if cfg.midi_fiz and cfg.mode == "shutter-only":
+        errors.append("--midi-fiz is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1738,6 +1774,18 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.anamorphic_ibis:
         warnings.append(
             "Opt-in Wave 39 --anamorphic-ibis enables True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope auto-swap, REC-guarded 52 B CP cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.tc_jamsync:
+        warnings.append(
+            "Opt-in Wave 43 --tc-jamsync enables Dual-Mode Studio Timecode Jam-Sync (2 s 3.5 mm SMPTE 12M LTC jam-and-unplug -> native tmcd track + LAN UDP :9042 TCJ1 beacon + TOD RTC jam, G04 #15, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.freed_vp:
+        warnings.append(
+            "Opt-in Wave 43 --freed-vp enables Native FreeD D1 60 Hz Virtual Production UDP (RFC1918 LAN, honestly 2-axis 1-deg integer IMU + E-mount/Vintage lens telemetry) & REC-stop SMPTE RIS camdkit JSON sidecars (G04 #16, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.midi_fiz:
+        warnings.append(
+            "Opt-in Wave 43 --midi-fiz enables Zero-Motor USB-C MIDI / HID Cinema FIZ via signed Ver. 2.01 snd-usbmidi-lib.ko + usbhid.ko (Focus Pull, Iris, ISO, Shutter, A-B stops, REC + MIDI.CFG + RO Probe, G04 #17, 0 NAND / 0 NVRAM)."
         )
     if cfg.force_english:
         warnings.append(
@@ -2094,7 +2142,7 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
     if "dsq" not in cfg.disabled_modules:
         add(37, "dsqmenu_c2_v2", "AP", "monitoring_optics", "De-Squeeze Display v2 Menu + Per-Clip Aspect Bridge")
     if cfg.mode == "multi":
-        add(37, "og_menu_pal_c2_v1" if pal else "og_menu_c2_v1", "AP", "sensor_video", f"Live 6-Mode Open Gate Menu Switcher ({family})")
+        add(37, "og_menu_pal_c2_v1" if pal else "og_menu_c2_v1", "AP", "sensor_video", f"Wave 42 Live 6-Mode Open Gate Switcher ({family}, 4K 3:2 PredMode 1 REC Fix + Direct In-Movie Reload)")
 
     _append_core_ergonomics(raw, cfg)
     if cfg.precap:
@@ -2178,7 +2226,7 @@ def _append_cinema_lab_tail(
     if "pixel_shift" not in d:
         raw.append((37, "pixel_shift_c2_v1", "AP", "color_stills", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot, MID 0x130)"))
     if cfg.ff60_engine in ("gate2g", "gate1", "pal50_ff") and cfg.mode in ("multi", "menus-only"):
-        raw.append((37, "ff60p_menu_c2_v1", "AP", "sensor_video", "Live In-Camera FF 4K 60p Switcher (Off S35 / 16:9 / 3:2 / 2.4:1)"))
+        raw.append((37, "ff60p_menu_c2_v1", "AP", "sensor_video", "Wave 42 Live FF 4K 60p Switcher (3:2 OG PredMode 1 REC Fix + Direct In-Movie Reload + NATV FPS Pills)"))
     if "sd_speed_unlock" not in d:
         raw.append((19, "sd_speed_unlock_c2_v1", "AP", "sensor_video", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock (C4/V10/FAT32 blocked)"))
     if "digital_slate" not in d:
@@ -2205,7 +2253,7 @@ def _append_cinema_lab_tail(
     if "film_fx_live" not in d:
         raw.append((37, "film_fx_live_c2_v1", "NEON", "color_stills", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)"))
     if "motion_lab" not in d:
-        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 28 Motion & Time Lab (Smooth Refl NEON + Holy-Grail + HyperTL, Menu-Safe)"))
+        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 42 Motion & Time Lab (1/12800 s 14-Bit E-Shutter + Smooth Refl NEON + Holy-Grail + HyperTL)"))
     if "raw_stack" not in d:
         raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 32 14-Bit RAW NR Stack v3 NEON (+41.62 dB ghost suppression) + CinemaDNG 1.4 Seq"))
     if "ghost_overlay" not in d:
@@ -2232,12 +2280,12 @@ def _append_cinema_lab_tail(
         raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
     elif cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
-    if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp or cfg.usb_mic:
+    if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp or cfg.usb_mic or cfg.tc_jamsync:
         raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Shared av-cam.bin 48 kHz LPCM BTAB Audio Ring Bridge (Fail-Safe Pass-Through)"))
     if cfg.bt_mic:
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "3-Group 'Cinema Lab' Hub Static Menu Tables (G01 16 Video + G02 18 Tools + G03 8 Pro Lab = 42)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub Static Menu Tables (G01=17 Video + G02=18 Tools + G03=8 Pro Lab + G04=17 Frontier = 60)"))
     if "ddx_badpixel" not in d:
         raw.append((37, "ddx_badpixel_c2_v1", "CP+AP", "sensor_video", "Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (G03 #1, 0x02A3, 0 B cave)"))
     if "auto_recog" not in d:
@@ -2249,7 +2297,9 @@ def _append_cinema_lab_tail(
     if "ibis_assist" not in d:
         raw.append((37, "ibis_assist_c2_v1", "CP+AP", "monitoring_optics", "Wave 33.0 IBIS Stability Box (<=1/15s) & Zoom Focal Pill (G03 #5, 0x02A6, 0 B cave)"))
     if "menu_icons_ux" not in d:
-        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 33.0 43-Icon Cinema Lab Catalog + Roll ID + Dual-DISP + 2xISO (G03 #6, 0x0171, 324 B cave)"))
+        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 42 Native 6-Tile Cinema Command Deck (2x C2) + Unified NATV Engine + 43 Cinema Lab Icons (G03 #6, 384 B cave)"))
+    if "rec_mag" not in d:
+        raw.append((37, "rec_mag_c2_v1", "AP", "ergonomics", "Wave 43 Live Focus Magnifier During Movie REC (G01 #17, avail_697 200 B cave, S&Q hard-refused)"))
     if cfg.unfilter_lens:
         raw.append((37, "lens_burst_unfilter_c2_v1", "CP+AP", "monitoring_optics", "Opt-In Wave 33.0 3rd-Party Lens Unfilter & 12-Bit E-Shutter Burst Lab (G03 #7, 0x03B8)"))
     if cfg.arcade:
@@ -2279,9 +2329,15 @@ def _append_cinema_lab_tail(
     if cfg.srt_monitor:
         raw.append((37, "srt_stream_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 39 Wi-Fi Director Monitor (AES-128 SRT + PIN-Locked HTTP MJPEG Liveview)"))
     if cfg.anamorphic_ibis:
-        raw.append((37, "anamorphic_ibis_c2_v1", "CP+AP", "monitoring_optics", "Opt-In Wave 39 True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope Auto-Swap)"))
+        raw.append((37, "anamorphic_ibis_c2_v1", "CP+AP", "monitoring_optics", "Opt-In Wave 41 True Anamorphic IBIS Axis Scaling (P0 SOLID .text CP Fix + 1.33x-2.0x + 90-deg Vertiscope + NATV Pill)"))
+    if cfg.tc_jamsync:
+        raw.append((37, "tc_jamsync_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 43 Dual-Mode Studio Timecode Jam-Sync (3.5 mm LTC + LAN UDP :9042 + TOD RTC, G04 #15)"))
+    if cfg.freed_vp:
+        raw.append((37, "freed_vp_c2_v1", "AP", "sensor_video", "Opt-In Wave 43 Native FreeD D1 60 Hz Virtual Production & SMPTE RIS camdkit JSON (G04 #16)"))
+    if cfg.midi_fiz:
+        raw.append((37, "midi_fiz_c2_v1", "AP", "ergonomics", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ Deck (snd-usbmidi-lib + usbhid, G04 #17)"))
     if "cinema_lab" not in d:
-        raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "3-Group 'Cinema Lab' Hub 62 ASLR Child Pointers & 5-Slot Runtime Labels (n_groups 1->4 LAST)"))
+        raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
         raw.append((37, "film_recipes_c2_v1", "AP", "color_stills", "9 Atomic Fuji/Leica/Kodak Film Recipes"))
 
@@ -2370,6 +2426,12 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--srt-monitor")
         if cfg.anamorphic_ibis:
             argv.append("--anamorphic-ibis")
+        if cfg.tc_jamsync:
+            argv.append("--tc-jamsync")
+        if cfg.freed_vp:
+            argv.append("--freed-vp")
+        if cfg.midi_fiz:
+            argv.append("--midi-fiz")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2423,11 +2485,14 @@ def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
     wake_flag: str | None = None
     if (_wake_heal_pool_matches(cfg) or _lab_wake_heal_eligible(cfg)) and not cfg.wake_heal:
         wake_flag = "--no-wake-heal"
+    posix_cmd = f"python3 -B tools/apply_a7cii_suite.py {sh_joined}"
+    posix_sudo = f"sudo {posix_cmd}" if action in ("go", "telemetry", "putback") else None
     return {
         "action": action,
         "argv": argv,
         "powershell": f"python -B tools/apply_a7cii_suite.py {ps_joined}",
-        "posix": f"python3 -B tools/apply_a7cii_suite.py {sh_joined}",
+        "posix": posix_cmd,
+        "posix_sudo": posix_sudo,
         "wake_heal_flag": wake_flag,
     }
 
@@ -2466,6 +2531,9 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "qr_labs",
         "srt_monitor",
         "anamorphic_ibis",
+        "tc_jamsync",
+        "freed_vp",
+        "midi_fiz",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2518,6 +2586,9 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "qr_labs": False,
         "srt_monitor": False,
         "anamorphic_ibis": False,
+        "tc_jamsync": False,
+        "freed_vp": False,
+        "midi_fiz": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2575,6 +2646,9 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         qr_labs=bool_vals["qr_labs"],
         srt_monitor=bool_vals["srt_monitor"],
         anamorphic_ibis=bool_vals["anamorphic_ibis"],
+        tc_jamsync=bool_vals["tc_jamsync"],
+        freed_vp=bool_vals["freed_vp"],
+        midi_fiz=bool_vals["midi_fiz"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],
@@ -3381,11 +3455,12 @@ def platform_driver_notice(platform_name: str | None = None) -> dict[str, Any]:
     if plat == "darwin":
         return {
             "platform": "macOS",
-            "title": "macOS Native USB — Zero Zadig Needed",
+            "title": "macOS Native USB — Least-Privilege Admin Prompt (Zero Zadig)",
             "steps": [
-                "Install libusb once: brew install libusb (or pip install libusb-package).",
+                "Install libusb once: brew install libusb (or pip install libusb-package inside .venv).",
                 "Close Photos and Image Capture before applying.",
-                "Live USB apply unmounts the camera SD volume cleanly via libusb.",
+                "Keep Studio Hub running as your regular user (never start the web server with sudo). Live USB actions prompt once via macOS Administrator authorization to detach Apple's mass-storage driver from 054C:0E8A for that single command only.",
+                "Prefer Terminal? Copy the sudo command from Inspect command to run only the single USB session elevated.",
             ],
         }
     if plat == "win32":
@@ -3521,8 +3596,8 @@ QUICK_EXPERIENCE_HIGHLIGHTS: tuple[dict[str, str], ...] = (
     },
     {
         "id": "cinema_tools",
-        "title": "Cinema Tools & 911 ms Wake-Heal",
-        "detail": "180-degree Shutter Angle, Dual Base ISO Cine EI, 60 fps scopes, front REC tally LED, and instant Wake-Heal across power switches.",
+        "title": "Movie-REC Focus Mag, Command Deck, 1/12800 s E-Shutter & Wake-Heal",
+        "detail": "Live Focus Magnifier during Movie REC, 2x C2 Cinema Command Deck (Scopes, Guides, De-Squeeze, 9 Film Recipes & Slate), 14-bit 1/12800 s E-Shutter, 180-degree Shutter Angle, Cine EI, and 911 ms Wake-Heal.",
     },
 )
 

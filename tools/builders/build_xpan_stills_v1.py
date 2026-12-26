@@ -887,7 +887,7 @@ def run_host_unit_tests():
         print("  [HOST x86_64]", out.strip())
         assert "ALL " in out and "HOST ASSERTIONS PASSED" in out
         qemu_bin = MOD_ROOT / "qemu-bench" / "wsl-tools" / "qemu-aarch64-static"
-        if qemu_bin.is_file():
+        if not _paths.skip_qemu() and qemu_bin.is_file():
             def _wsl(p_):
                 rp = str(Path(p_).resolve()).replace("\\", "/")
                 return f"/mnt/{rp[0].lower()}{rp[2:]}" if (len(rp) >= 2 and rp[1] == ":") else rp

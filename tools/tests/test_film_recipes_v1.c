@@ -34,9 +34,14 @@ static unsigned int g_checks = 0u;
 #endif
 #define assert(cond) CHECK(cond)
 
+struct natv_bus;
+static struct natv_bus *g_rec_natv_bus_ptr = NULL;
+#define NATV_HOST_BUS_PTR (g_rec_natv_bus_ptr)
+
 #include "film_recipes_block.c"
 
 struct data g_host_data;
+static struct natv_bus g_rec_natv_bus;
 
 /* Wave 23 UXMB v1 test bus (enabled selectively in Wave 23 tests; disabled keeps legacy fallback tests 100% intact) */
 static struct ux_toast_bus g_ux_bus;
@@ -117,6 +122,8 @@ static void reset_env(void) {
     g_toast_count = 0u;
     memset(&g_ux_bus, 0, sizeof(g_ux_bus));
     g_uxmb_enabled = 0;
+    memset(&g_rec_natv_bus, 0, sizeof(g_rec_natv_bus));
+    g_rec_natv_bus_ptr = &g_rec_natv_bus;
     g_sim_appfw_cl = NULL;
     g_seq = g_seq_roll = g_seq_cl = g_seq_wb = g_seq_sfx = g_seq_xpan = g_seq_toast = 0;
 }
@@ -613,6 +620,42 @@ int main(void) {
     test_guards_inhibit_custom_wb_and_clamping();
     test_w23_p1_and_uxmb_toasts();
     test_w24_cinestill_800t_3200k_wb();
+    /* Wave 41 (Option A — 0-thread non-capturing 3s confirmation strip + persistent corner pill + Off clear) */
+    {
+        reset_env();
+        g_uxmb_enabled = 1;
+        assert(rec_commit(REC_ALIASES[2]) == 1u); /* Kodak Portra 400 (row 2/9) */
+        assert(g_rec_natv_bus.card.seq > 0u && g_rec_natv_bus.card.src_id == NATV_SRC_RECIPE);
+        assert(g_rec_natv_bus.card.kind == NATV_KIND_STRIP_BOTTOM && g_rec_natv_bus.card.accent == NATV_ACCENT_GOLD);
+        assert(g_rec_natv_bus.card.ttl_ms == 3000u);
+        /* BLOCKER-2 regression: MUST NOT set NATV_F_CAPTURE_LR (0-thread module must never swallow LiveView L/R!) */
+        assert((g_rec_natv_bus.card.flags & NATV_F_CAPTURE_LR) == 0u);
+        assert(g_rec_natv_bus.card.flags == (NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC));
+        assert(g_rec_natv_bus.card.prog_cur == 2u && g_rec_natv_bus.card.prog_max == 9u);
+        assert(strcmp(g_rec_natv_bus.card.title, "FILM RECIPE * KODAK PORTRA") == 0);
+        assert(strcmp(g_rec_natv_bus.card.hints, "ACTIVE * 9 FILM LOOKS  [MENU] OK") == 0);
+        assert(g_rec_natv_bus.pills[0].seq > 0u && g_rec_natv_bus.pills[0].src_id == NATV_SRC_RECIPE);
+        assert((g_rec_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u);
+        assert(strcmp(g_rec_natv_bus.pills[0].text, "KODAK PORTRA") == 0);
+
+        /* BLOCKER-2 regression: rec_avail()/rec_cond() MUST NEVER trigger delayed surprise commits in Menu! */
+        u32 commits_before = g_host_data.commits;
+        assert(natv_push_action(&g_rec_natv_bus, NATV_SRC_RECIPE, NATV_KEY_RIGHT) > 0u);
+        assert(rec_avail() == 0u);
+        assert(rec_cond() == 1u);
+        assert(g_host_data.active_recipe == 2u && g_host_data.commits == commits_before);
+
+        /* Menu switching to CineStill 800T (row 3/9) updates strip + persistent corner pill cleanly */
+        assert(rec_commit(REC_ALIASES[3]) == 1u);
+        assert(g_host_data.active_recipe == 3u && g_rec_natv_bus.card.prog_cur == 3u && g_rec_natv_bus.card.prog_max == 9u);
+        assert((g_rec_natv_bus.card.flags & NATV_F_CAPTURE_LR) == 0u);
+        assert(strcmp(g_rec_natv_bus.card.title, "FILM RECIPE * CINESTILL 800T") == 0);
+        assert(strcmp(g_rec_natv_bus.pills[0].text, "CINESTILL 800T") == 0);
+
+        /* Row 0 Off -> clears BOTH confirmation strip and persistent corner pill cleanly! */
+        assert(rec_commit(REC_ALIASES[0]) == 1u);
+        assert(g_rec_natv_bus.card.seq == 0u && g_rec_natv_bus.pills[0].seq == 0u);
+    }
     printf("PASS: test_film_recipes_v1 (%u/%u assertions: all 10 recipes, CineStill 800T 3200K Tungsten WB auto-set/restore, W23-P1 4-word CL guard, UXMB v1 bus = 100%%)\n", g_checks, g_checks);
     return 0;
 }

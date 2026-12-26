@@ -163,9 +163,16 @@ APPFW_CL_VAL_FN          = 0x0286964C
 APPFW_CL_VAL_OFF         = 0x07E70598
 APPFW_CL_INH_OFF         = 0x07E705B4
 
+APPFW_REC_STATUS_FN      = 0x0285C1E0
+APPFW_REC_STATUS_OFF     = 0x07E54C38
+
 LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
 LIBOBJ_IMPL              = 0x002EC9B8
+LIBOBJ_INFRA_GETINST     = 0x000CD77C
+LIBOBJ_INFRA_INST_PTR    = 0x002EB6F8
+LIBOBJ_INFRA_FINDIDX     = 0x000CE77C
+LIBOBJ_INFRA_GETCACHE    = 0x000CE7D0
 
 # All 43 Curated Ver. 2.01 70x60 UXC Icons: (didx, exact Ver. 2.01 MID from 0x03DF5D38, icon_id, name)
 # Matches k_uxer_cinema_icons in menu_icons_ux_core.h 1-to-1 (verified at build time!)
@@ -304,6 +311,7 @@ _Static_assert(PB_BLOCK_BYTES >= 0x40, "menu_icons_ux block header");
 #define STATE_OFF_SHUTDOWN     0x1CULL
 #define STATE_OFF_FEAT_MASK    0x20ULL
 #define STATE_OFF_DUAL_MODE    0x24ULL
+#define STATE_OFF_DECK_OPEN    0x0B20ULL
 
 #define AT_FDCWD_    (-100)
 #define F_RDONLY     0
@@ -603,7 +611,9 @@ static int pb_make_block(void) {
     /* Default-ON: activate 43-icon Cinema Lab catalog immediately upon L37 apply (Row 2)! */
     *(volatile u32 *)((u8 *)data_p + 0x0CULL) = 2u; /* last = Row 2 (Cinema Menu Icons) */
     *(volatile u32 *)((u8 *)data_p + 0x20ULL) = 1u; /* feature_mask = UXER_F_ICONS */
-    *(volatile u32 *)((u8 *)data_p + 0x64ULL) = 1u; /* defaults_applied = 1 */
+    *(volatile u32 *)((u8 *)data_p + 0x64ULL)  = 1u;          /* defaults_applied = 1 */
+    *(volatile u32 *)((u8 *)data_p + 0x804ULL) = 1u;          /* natv.version = 1 */
+    *(volatile u32 *)((u8 *)data_p + 0x800ULL) = 0x5654414Eu; /* natv.magic = 'NATV' */
     u8 *dst = (u8 *)code_p;
     for (u64 i = 0; i < PB_BLOCK_BYTES; i++) dst[i] = pb_block[i];
     *(u64 *)(dst + 8ULL)  = pb_lo;
@@ -625,6 +635,7 @@ static void stop_uxer_cleanly(void) {
     (void)pb_wr(data_at + STATE_OFF_SHUTDOWN,  &one,  4u);
     (void)pb_wr(data_at + STATE_OFF_FEAT_MASK, &zero, 4u);
     (void)pb_wr(data_at + STATE_OFF_DUAL_MODE, &zero, 4u);
+    (void)pb_wr(data_at + STATE_OFF_DECK_OPEN, &zero, 4u);
 }
 #endif
 
@@ -1146,7 +1157,13 @@ def build_pool_header(pool_h: Path):
     g_roll       = struct.unpack("<5I", appfw.at(APPFW_GETTER_ROLL, 20))
     g_pitch      = struct.unpack("<5I", appfw.at(APPFW_GETTER_PITCH, 20))
     g_hwhist     = struct.unpack("<5I", appfw.at(APPFW_HWHIST_FN, 20))
-    g_cl_val     = struct.unpack("<5I", appfw.at(APPFW_CL_VAL_FN, 20))
+    g_cl_val         = struct.unpack("<5I", appfw.at(APPFW_CL_VAL_FN, 20))
+    g_rec_status     = struct.unpack("<5I", appfw.at(APPFW_REC_STATUS_FN, 20))
+    g_infra_getinst  = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETINST, 32))
+    g_infra_findidx  = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_FINDIDX, 32))
+    g_infra_getcache = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETCACHE, 32))
+    assert g_rec_status[4] == 0xD65F03C0
+    assert any(p[3] <= LIBOBJ_INFRA_INST_PTR < p[3] + p[6] for p in libobj.loads)
 
     assert g_dlsym[3]    == 0xD61F0220
     assert g_sysmode[4]  == 0xD65F03C0
@@ -1331,7 +1348,13 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_CL_INH_OFF         0x{APPFW_CL_INH_OFF:x}UL",
         f"#define LIBOBJ_INST              0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT            0x{LIBOBJ_MKTEXT:x}UL",
+        f"#define APPFW_REC_STATUS_FN      0x{APPFW_REC_STATUS_FN:x}UL",
+        f"#define APPFW_REC_STATUS_OFF     0x{APPFW_REC_STATUS_OFF:x}UL",
         f"#define LIBOBJ_IMPL              0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBOBJ_INFRA_GETINST     0x{LIBOBJ_INFRA_GETINST:x}UL",
+        f"#define LIBOBJ_INFRA_INST_PTR    0x{LIBOBJ_INFRA_INST_PTR:x}UL",
+        f"#define LIBOBJ_INFRA_FINDIDX     0x{LIBOBJ_INFRA_FINDIDX:x}UL",
+        f"#define LIBOBJ_INFRA_GETCACHE    0x{LIBOBJ_INFRA_GETCACHE:x}UL",
         f"static const u32 UXER_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_DLSYM[4]         = {{ {fmt_u32(g_dlsym)} }};",
         f"static const u32 G_INST[7]          = {{ {fmt_u32(g_inst)} }};",
@@ -1353,6 +1376,10 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_PITCH[5]         = {{ {fmt_u32(g_pitch)} }};",
         f"static const u32 G_HWHIST[5]        = {{ {fmt_u32(g_hwhist)} }};",
         f"static const u32 G_CL_VAL[5]        = {{ {fmt_u32(g_cl_val)} }};",
+        f"static const u32 G_REC_STATUS[5]    = {{ {fmt_u32(g_rec_status)} }};",
+        f"static const u32 G_INFRA_GETINST[8] = {{ {fmt_u32(g_infra_getinst)} }};",
+        f"static const u32 G_INFRA_FINDIDX[8] = {{ {fmt_u32(g_infra_findidx)} }};",
+        f"static const u32 G_INFRA_GETCACHE[8]= {{ {fmt_u32(g_infra_getcache)} }};",
         f"static const struct uxer_label_slot UXER_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -1525,7 +1552,7 @@ def audit_built_so(so_path: Path, level: int):
 
 
 def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict):
-    for fn in ("menu_icons_ux_core.h", "menu_icons_ux_block.c",
+    for fn in ("natv_card_bus.h", "menu_icons_ux_core.h", "menu_icons_ux_block.c",
                "ux_toast_bus.h", "test_menu_icons_ux_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
@@ -1616,6 +1643,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
     want = ("uxer_avail", "uxer_cond", "uxer_get", "uxer_set", "uxer_commit",
             "uxer_hook_get_item_icon", "uxer_render_offbitmap", "uxer_hook_iso_event", "__rodata_start")
     syms = {}
+    deck_funcs = {}
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
         sh_name, sh_type = struct.unpack_from("<II", eb, sh)
@@ -1626,10 +1654,12 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
         if sh_type == 2:
             str_off, = struct.unpack_from("<Q", eb, e_shoff + sh_link * e_shent + 24)
             for off in range(sh_off, sh_off + sh_sz, 24):
-                st_name, _, _, _, st_val, _ = struct.unpack_from("<IBBHQQ", eb, off)
+                st_name, _, _, _, st_val, st_size = struct.unpack_from("<IBBHQQ", eb, off)
                 snm = eb[str_off + st_name : eb.index(b"\x00", str_off + st_name)].decode("ascii", "ignore")
                 if snm in want:
                     syms[snm] = st_val
+                if snm in ("uxer_render_command_deck", "uxer_deck_fill_solid", "uxer_deck_draw_box", "uxer_deck_fill_glass", "uxer_deck_draw_text") and st_size > 0:
+                    deck_funcs[snm] = (st_val, st_size)
 
     assert set(want) <= set(syms), f"Missing PIC syms: {set(want) - set(syms)}"
     assert syms["uxer_avail"] == 0x40
@@ -1647,7 +1677,15 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
     while len(code) % 16:
         code.append(0)
     ins_cnt = audit_pic_and_so_isa(bytes(code[0x40:]), syms["__rodata_start"] - 0x40, "uxer_pic_block", allow_adrp=False)
-    print(f"  PIC Block Capstone ISA Audit PASSED: {len(code):,} B ({ins_cnt} insns, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 .rela/.got/.data/.bss)")
+    assert "uxer_render_command_deck" in deck_funcs, "Missing uxer_render_command_deck symbol for 0-udiv proof!"
+    md_deck = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_ARM)
+    deck_ins_cnt = 0
+    for fnm, (fva, fsz) in sorted(deck_funcs.items()):
+        for ins in md_deck.disasm(bytes(code[fva : fva + fsz]), fva):
+            deck_ins_cnt += 1
+            mn = ins.mnemonic.lower()
+            assert mn not in ("udiv", "sdiv"), f"{fnm}: forbidden {mn} @ 0x{ins.address:x}"
+    print(f"  PIC Block Capstone ISA Audit PASSED: {len(code):,} B ({ins_cnt} insns, 0 ADRP, 0 LSE, 0 FP/SIMD, 0 .rela/.got/.data/.bss; Deck {deck_ins_cnt} insns 0 udiv/sdiv)")
     return bytes(code), syms, host_out, qemu_out
 
 

@@ -94,6 +94,7 @@ TAB0_G01_CHILDREN = [
     ("Session Snapshot",    0x170, 0x05A9EA48),
     ("Cinema HW Control",   0x174, 0x05A19C10),
     ("Cine FIZ Cue",        0x3B5, 0x05AA76F0),
+    ("REC Focus Mag",       0x59F, 0x05AB4BC8),
 ]
 
 TAB0_G02_CHILDREN = [
@@ -146,6 +147,9 @@ TAB0_G04_CHILDREN = [
     ("SRT Live Stream",     0x40B, 0x05AE4950),
     ("Anamorphic IBIS",     0x40D, 0x05ADE0D8),
     ("RAW Video Lab",       0x296, 0x05A9E208),
+    ("TC Jam-Sync",         0x26C, 0x05AE6C58),
+    ("FreeD VP Track",      0x3F9, 0x05ADA248),
+    ("USB-C MIDI FIZ",      0x319, 0x05A3C4B8),
 ]
 
 CINEMA_LAB_CHILDREN = TAB0_G01_CHILDREN + TAB0_G02_CHILDREN + TAB0_G03_CHILDREN + TAB0_G04_CHILDREN
@@ -379,10 +383,10 @@ def verify_ver201_truth():
     g03_didxs = [d for _, d, _ in TAB0_G03_CHILDREN]
     g04_didxs = [d for _, d, _ in TAB0_G04_CHILDREN]
     cont_didxs = [d for _, d, _ in CONT_CHILDREN]
-    assert len(TAB0_G01_CHILDREN) == 16 and len(TAB0_G01_CHILDREN) <= MAX_GROUP_ITEMS_HARD
+    assert len(TAB0_G01_CHILDREN) == 17 and len(TAB0_G01_CHILDREN) <= MAX_GROUP_ITEMS_HARD
     assert len(TAB0_G02_CHILDREN) == 18 and len(TAB0_G02_CHILDREN) <= MAX_GROUP_ITEMS_HARD
     assert len(TAB0_G03_CHILDREN) == 8  and len(TAB0_G03_CHILDREN) <= MAX_GROUP_ITEMS_HARD
-    assert len(TAB0_G04_CHILDREN) == 14 and len(TAB0_G04_CHILDREN) <= MAX_GROUP_ITEMS_HARD
+    assert len(TAB0_G04_CHILDREN) == 17 and len(TAB0_G04_CHILDREN) <= MAX_GROUP_ITEMS_HARD
     assert len(CONT_CHILDREN) == 18 and len(CONT_CHILDREN) <= MAX_CONT_CHILDREN_HARD
     all_tab_didxs = g01_didxs + g02_didxs + g03_didxs + g04_didxs
     assert len(set(all_tab_didxs)) == len(all_tab_didxs), "Duplicate/overlapping didx across Tab 0 G01..G04"
@@ -408,7 +412,7 @@ def verify_ver201_truth():
         assert got_lva == lva and got_rel == lva, f"Leaf mismatch for {nm}: expected 0x{lva:x}, got 0x{got_lva:x}"
         assert appfw.in_relro(lva, 0xC0)
     grp_to_didx = {}
-    for k in range(1425):
+    for k in range(1537):
         g_id, d_id = struct.unpack_from("<ii", appfw.buf, 0x03DF8D40 + 8 * k)
         grp_to_didx[g_id] = d_id
     assert grp_to_didx.get(357) == 0x166, f"0x3df8d40[357] mismatch: {grp_to_didx.get(357)}"
@@ -421,6 +425,7 @@ def verify_ver201_truth():
         (651, 0x294), (664, 0x2A4), (1005, 0x3FA), (1075, 0x440), (610, 0x26B),
         (631, 0x280), (648, 0x291), (646, 0x28F), (160, 0x0A1), (608, 0x269),
         (609, 0x26A), (1022, 0x40B), (1024, 0x40D), (653, 0x296),
+        (1425, 0x59F), (611, 0x26C), (612, 0x26D), (780, 0x319),
     ):
         assert grp_to_didx.get(g_id) == d_want, f"0x3df8d40[{g_id}] mismatch: {grp_to_didx.get(g_id)} vs 0x{d_want:x}"
     for nm, didx, lva in TAB0_G04_CHILDREN:
@@ -1047,7 +1052,7 @@ def main():
     meta = {
         "mp_design": MP_DESIGN,
         "pb_design": PB_DESIGN,
-        "wave": "40.0",
+        "wave": "43.0",
         "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
         "nvram_writes": 0,
         "rx_cave_bytes": 0,

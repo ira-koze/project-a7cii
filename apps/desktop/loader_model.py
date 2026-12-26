@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "40.0"
+APP_VERSION = "43.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v40.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v43.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -70,7 +70,7 @@ MODES: tuple[ModeSpec, ...] = (
             "300M & 190M, stock 16M 10-bit HEVC L4.1 Proxy, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, "
             "Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC "
             "(G02 #16), Cinema Vitals + 48°C Thermal Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), "
-            "Hardware Cinema Control (G01 #15), Native Vertical Display + NTSC Popup Skip, 2-Group 33-Tool Cinema Lab (0 live-menu leaks), opt-in All-34 Language Unlock / Force-English, Imola2 Master & BT Mic, and Proven 911 ms Wake-Heal."
+            "Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 60-Tool Cinema Lab (G01=17/G02=18/G03=8/G04=17, 0 live-menu leaks), opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ, All-34 Language Unlock / Force-English, Imola2 Master & BT Mic, and Proven 911 ms Wake-Heal."
         ),
         playback_note="Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (incl. XAVC S-I + 90-vsync 1.5s underflow grace) + automatic Proxy Playback Redirect v2 (Cave 2 cross-codec reopen + 720p 24p fix + zero-wedge No-Proxy recovery) & per-clip 2.4:1/3:2/16:9 aspect ratio for 5.7K & 6.9K.",
     ),
@@ -184,7 +184,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("frame_guides", "--no-frame-guides", "Dual-Aspect Cinema Frame Guides, NEON Matte & 23-Grid Composition Atlas", "frame_guides_c2_v1 (L37): 12 Dual-Aspect guides + 6 HUD-preserving NEON matte levels + Leaf 3 Master 23-Grid Composition Atlas 0x166."),
     ModuleToggleSpec("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Pool", "mlut_ram_c2_v1 v4 (L37): 11 instant spectral 20³ IPSX hardware 3D LUTs (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal, CineStill 800T, Tri-X 400 + 5 classic stocks) + 16-slot volatile mmap pool (0 NAND writes) + USB loader."),
     ModuleToggleSpec("focus_rack", "--no-focus-rack", "Focus Rack A↔B + Hyperfocal Lock + AF Limiter A–B", "focus_rack_c2_v1 (L37): Closed-loop E-mount A↔B pulls, Hyperfocal Servo Lock, universal AF Focus Range Limiter A–B, 1:1 punch-in & live distance HUD."),
-    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 2-Group 'Cinema Lab' Hub (33 Tools)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): overflow-safe 2-group Tab 0 Cinema Lab hub (G01 Cinema Lab: Video 15 items + G02 Cinema Lab: Tools 18 items <= 18, zero menu truncation/SEGV).", step_weight=2),
+    ModuleToggleSpec("cinema_lab", "--no-cinema-lab", "Dedicated 4-Group 'Cinema Lab' Hub (60 Tools)", "cinema_lab_c2_v1 (L19) + cinema_lab_label_c2_v1 (L37): overflow-safe 4-group Tab 0 Cinema Lab hub (G01=17 / G02=18 / G03=8 / G04=17, every group <= 18, zero menu truncation/SEGV).", step_weight=2),
     ModuleToggleSpec("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes", "film_recipes_c2_v1 (L37): 9 one-tap film recipes (atomic Film Roll + pure-RAM WB Shift + Stills FX + XPAN + exact restore on Off)."),
     ModuleToggleSpec("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3× Faster Bulk)", "film_rolls_c2_v1 (L37): 12 calibrated Fuji/Kodak/Ricoh looks with >3× faster 61 KB bulk Film Rolls switching, live Cetus ISP refresh, 6-slot CL auto-restore & Photo==Movie parity."),
     ModuleToggleSpec("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", "xpan_cp_c2_v1 (L16) + xpan_stills_c2_v1 (L37): panoramic stills crop + 60 fps Cinema Telemetry Pro HUD compositor (optics, DoF, thermal, toasts).", step_weight=2),
@@ -216,6 +216,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("ultra_hdr", "--no-ultra-hdr", "ISO 21496-1 Ultra HDR Gain Map & Playback Badge", "ultra_hdr_c2_v1 (L37, G03 #4): ISO 21496-1 Ultra HDR JPEG gain-map encoder & Playback UHDR badge (<=3 open FDs, 0 B cave, 0 NVRAM)."),
     ModuleToggleSpec("ibis_assist", "--no-ibis-assist", "IBIS Stability Box (<=1/15s) & Zoom Focal Pill", "ibis_assist_c2_v1 (L37, G03 #5): 3-axis Hall stability reticle & zoom focal-length pill (read-only CP DMA, 0 B cave, 0 NVRAM)."),
     ModuleToggleSpec("menu_icons_ux", "--no-menu-icons", "43-Icon Cinema Lab Catalog + Roll ID + Dual-DISP + 2xISO", "menu_icons_ux_c2_v1 (L37, G03 #6): 43 curated 70x60 icons, Playback Roll ID badge, Dual-DISP Hist+Level & double-tap Auto-ISO (324 B cave, 0 NVRAM)."),
+    ModuleToggleSpec("rec_mag", "--no-rec-mag", "Live Focus Magnifier During Movie REC (G01 #17)", "rec_mag_c2_v1 (L19, 200 B cave 0x01654800): lifts AP HAITA gate (avail_697 @ 0x01BB60A0) strictly during normal Movie REC (CP 0x09->0x65, hard S&Q refusal, Imager/Encoder locked untouched, clean MOVIE STOP exit)."),
     ModuleToggleSpec("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", "play2560_c2_v2 + avdec_og_c2_v2 (90-vsync 1.5s underflow grace) + avcam_aspect_compat_c2_v1 for native 4K 3:2 / 2.40:1 / 1080p 3:2 playback.", open_gate_only=True, step_weight=3),
     ModuleToggleSpec("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", "play57proxy_c2_v2 + play_cinema_compat_c2_v1: Cave 2 cross-codec reopen + >256 KB moov + per-clip 2.40:1/3:2/16:9 playback aspect bridge.", open_gate_only=True, step_weight=2),
     ModuleToggleSpec("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam (included with OG playback).", open_gate_only=True, step_weight=0),
@@ -230,7 +231,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v40.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v43.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -258,6 +259,9 @@ class SuitePlan:
     qr_labs: bool = False
     srt_monitor: bool = False
     anamorphic_ibis: bool = False
+    tc_jamsync: bool = False
+    freed_vp: bool = False
+    midi_fiz: bool = False
     af_spot: bool = False
     no_ff60p: bool = False
     highfps_scope: bool = False
@@ -441,6 +445,12 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         errors.append("--srt-monitor is not valid with mode 'shutter-only'.")
     if plan.anamorphic_ibis and plan.mode == "shutter-only":
         errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
+    if plan.tc_jamsync and plan.mode == "shutter-only":
+        errors.append("--tc-jamsync is not valid with mode 'shutter-only'.")
+    if plan.freed_vp and plan.mode == "shutter-only":
+        errors.append("--freed-vp is not valid with mode 'shutter-only'.")
+    if plan.midi_fiz and plan.mode == "shutter-only":
+        errors.append("--midi-fiz is not valid with mode 'shutter-only'.")
     if plan.unlock_lang and plan.force_english:
         errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
     if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
@@ -553,7 +563,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v40.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v43.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -631,7 +641,7 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     elif plan.tune_grain:
         count += 1
-    if plan.bt_mic or plan.bt_earbud_mic or plan.bt_a2dp or plan.usb_mic:
+    if plan.bt_mic or plan.bt_earbud_mic or plan.bt_a2dp or plan.usb_mic or plan.tc_jamsync:
         count += 1  # shared avcam_bt_audio_c2_v1 (BTAB audio capture ring) deduplicated once
     if plan.bt_mic:
         count += 1
@@ -660,6 +670,12 @@ def estimate_step_count(plan: SuitePlan) -> int:
     if plan.srt_monitor:
         count += 1
     if plan.anamorphic_ibis:
+        count += 1
+    if plan.tc_jamsync:
+        count += 1
+    if plan.freed_vp:
+        count += 1
+    if plan.midi_fiz:
         count += 1
     if plan.unlock_lang or plan.force_english:
         count += 1
@@ -741,6 +757,12 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append("INFO: --srt-monitor enables Wi-Fi Director Monitor (AES-128 SRT + PIN-locked HTTP MJPEG, 0 NAND/NVRAM).")
     if plan.anamorphic_ibis:
         warnings.append("INFO: --anamorphic-ibis enables True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope auto-swap, 0 NAND/NVRAM).")
+    if plan.tc_jamsync:
+        warnings.append("INFO: --tc-jamsync enables Dual-Mode Studio Timecode Jam-Sync (2s 3.5 mm SMPTE 12M LTC jam-and-unplug -> native tmcd track + LAN UDP :9042 TCJ1 beacon + TOD RTC, 0 NAND/NVRAM).")
+    if plan.freed_vp:
+        warnings.append("INFO: --freed-vp enables Native FreeD D1 60 Hz Virtual Production UDP stream (RFC1918 LAN; 2-axis 1-deg integer IMU + E-mount/vintage lens telemetry) + REC-stop SMPTE RIS camdkit JSON sidecars (0 NAND/NVRAM).")
+    if plan.midi_fiz:
+        warnings.append("INFO: --midi-fiz enables Zero-Motor USB-C MIDI / HID Cinema FIZ (on-demand signed Ver. 2.01 snd-usbmidi-lib.ko + usbhid.ko -> motorless E-mount Focus Pull, Iris, ISO, Shutter, A-B stops & REC, 0 NAND/NVRAM).")
     if plan.force_english:
         warnings.append(
             "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
@@ -873,6 +895,12 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--srt-monitor")
         if plan.anamorphic_ibis:
             argv.append("--anamorphic-ibis")
+        if plan.tc_jamsync:
+            argv.append("--tc-jamsync")
+        if plan.freed_vp:
+            argv.append("--freed-vp")
+        if plan.midi_fiz:
+            argv.append("--midi-fiz")
         if plan.af_spot:
             argv.append("--af-spot")
         if plan.force_english:
@@ -931,6 +959,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "qr_labs",
         "srt_monitor",
         "anamorphic_ibis",
+        "tc_jamsync",
+        "freed_vp",
+        "midi_fiz",
         "af_spot",
         "no_ff60p",
         "highfps_scope",
@@ -999,6 +1030,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "qr_labs": False,
         "srt_monitor": False,
         "anamorphic_ibis": False,
+        "tc_jamsync": False,
+        "freed_vp": False,
+        "midi_fiz": False,
         "af_spot": False,
         "no_ff60p": False,
         "highfps_scope": False,
@@ -1072,6 +1106,9 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         qr_labs=bool_vals["qr_labs"],
         srt_monitor=bool_vals["srt_monitor"],
         anamorphic_ibis=bool_vals["anamorphic_ibis"],
+        tc_jamsync=bool_vals["tc_jamsync"],
+        freed_vp=bool_vals["freed_vp"],
+        midi_fiz=bool_vals["midi_fiz"],
         af_spot=bool_vals["af_spot"],
         no_ff60p=bool_vals["no_ff60p"],
         highfps_scope=bool_vals["highfps_scope"],

@@ -33,6 +33,7 @@ typedef u32   (*ipc_seq_fn_t)(void);
 typedef void  (*iso_ipc_fn_t)(const void *in, u32 *out_err);
 typedef void  (*prop_notify_t)(u32 prm_id);
 typedef void  (*prop_flush_t)(void);
+typedef u32   (*peer_commit_fn_t)(u32 alias);
 
 struct uxer_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
@@ -62,6 +63,28 @@ static const u32 UXER_ALIASES[UXER_NROWS] = {
 #define UXER_SCOPE_MAGIC      0x504F4353u /* 'SCOP' */
 #define UXER_SCOPE_MODE_OFF   0x18ULL     /* scope_state.mode @ +0x18 (dw[6]) */
 
+#define UXER_FG_LEAF_VA       0x05A59068UL
+#define UXER_FG_MAGIC         0x44474D46u /* 'FMGD' */
+#define UXER_FG_LAST_OFF      0x0CULL     /* fg_data.last (guide_mode 0..11) */
+
+#define UXER_DSQ_LEAF_VA      0x05A10C08UL
+#define UXER_DSQ_MAGIC        0x32515344u /* 'DSQ2' */
+#define UXER_DSQ_STATE_OFF    0x3CULL     /* dsq data.cached_state (0..10) */
+
+#define UXER_FRCP_LEAF_VA     0x05A534F0UL
+#define UXER_FRCP_MAGIC       0x50435246u /* 'FRCP' */
+#define UXER_FRCP_ACTIVE_OFF  0x30ULL     /* film_recipes data.active_recipe (0..9) */
+
+#define UXER_SLATE_LEAF_VA    0x05AE6598UL
+#define UXER_SLATE_MAGIC      0x54414C53u /* 'SLAT' */
+#define UXER_SLATE_INITED_OFF 0x24ULL     /* slate_data.inited */
+#define UXER_SLATE_ROLL_OFF   0x28ULL     /* slate_data.roll */
+#define UXER_SLATE_SCENE_OFF  0x2CULL     /* slate_data.scene */
+#define UXER_SLATE_TAKE_OFF   0x30ULL     /* slate_data.take */
+#define UXER_SLATE_AUTO_OFF   0x34ULL     /* slate_data.auto_log */
+
+#define UXER_XPAN_CLEAR_OFF   0x0058ULL   /* xpan_stills data.clear_ticks */
+#define UXER_XPAN_HUD_OFF     0x0D98ULL   /* xpan_stills data.hud_mode (4 == Off) */
 #define UXER_XPAN_SWIPE_OFF   0x0FE4ULL   /* xpan_stills data.swipe_clean_mute */
 
 #define UXER_TOAST_STD_MS     2200u
@@ -139,6 +162,25 @@ struct uxer_data {
     u64 libobj_base;
     uxer_iso_dtap_fsm_t iso_fsm;
     u64 rec[2u * UXER_NLABELS];
+
+    /* Pad strictly to NATV_BUS_DATA_OFF (0x0800) so peer L37 modules discover struct natv_bus at H.data + 0x0800 */
+    u8  pad_to_natv[NATV_BUS_DATA_OFF - 0x120u];
+    struct natv_bus natv;               /* +0x0800..+0x0AFF (768 B, magic 'NATV' v1) */
+
+    /* Wave 41 NATV key router & legend telemetry (+0x0B00..+0x0B1F) */
+    uxer_natv_key_state_t natv_ks;
+    u32 legend_draws;
+    u32 natv_ev_neutralized;
+
+    /* Wave 42 LiveView Cinema Command Deck state (+0x0B20+, 0 shift to 0x0000..0x0B1F!) */
+    u32 deck_open;                      /* +0x0B20: read by menu_icons_ux_cave.S! */
+    u32 deck_sel;                       /* +0x0B24: 0..5 cursor index in 3x2 grid */
+    u32 deck_opens;                     /* +0x0B28: telemetry */
+    u32 deck_actions;                   /* +0x0B2C: telemetry */
+    u32 deck_draws;                     /* +0x0B30: telemetry */
+    u32 deck_ev_neutralized;            /* +0x0B34: telemetry */
+    u64 deck_last_key_ms;               /* +0x0B38: 110 ms debounce timestamp */
+    uxer_c2_dtap_fsm_t c2_fsm;          /* +0x0B40: 350 ms 2x C2/Trash FSM */
 };
 
 _Static_assert(__builtin_offsetof(struct uxer_data, last)             == 0x0Cu, "dw[3] last");
@@ -149,6 +191,9 @@ _Static_assert(__builtin_offsetof(struct uxer_data, dual_mode)        == 0x24u, 
 _Static_assert(__builtin_offsetof(struct uxer_data, icon_hits)        == 0x28u, "dw[10] icon_hits");
 _Static_assert(__builtin_offsetof(struct uxer_data, pb_badge_draws)   == 0x30u, "dw[12] pb_badge_draws");
 _Static_assert(__builtin_offsetof(struct uxer_data, iso_dtap_toggles) == 0x3Cu, "dw[15] iso_dtap_toggles");
+_Static_assert(__builtin_offsetof(struct uxer_data, natv)             == NATV_BUS_DATA_OFF, "natv_bus ABI offset 0x0800");
+_Static_assert(__builtin_offsetof(struct uxer_data, natv) + __builtin_offsetof(struct natv_bus, card) == 0x0840u, "cave natv.card.seq offset 0x0840");
+_Static_assert(__builtin_offsetof(struct uxer_data, deck_open)        == 0x0B20u, "cave deck_open offset 0x0B20");
 _Static_assert(sizeof(struct uxer_data) <= 4096u, "uxer_data must fit in 4096 B page");
 
 static u32 uxer_resolve_scrmgr_top_sid(const volatile u64 *view9,
@@ -172,7 +217,9 @@ static u32 uxer_resolve_scrmgr_top_sid(const volatile u64 *view9,
 }
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct uxer_hdr H = {
     UXER_MAGIC, UXER_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, UXER_NROWS, 0u, 0u, 0u, 0u
@@ -389,17 +436,190 @@ static u32 read_peer_vitals_level_active(void) {
     return (m == 2u || m == 3u) ? 1u : 0u;
 }
 
-static u32 read_peer_scope_active(void) {
+static u32 read_rec_active(void) {
+    if (!prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) return 0u;
+    u32 st = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    return (st == 1u || st == 2u) ? 1u : 0u;
+}
+
+static u32 read_peer_scope_mode(void) {
     u64 dp = discover_peer_data_page(UXER_SCOPE_LEAF_VA, UXER_SCOPE_MAGIC);
     if (!dp) return 0u;
-    u32 m = __atomic_load_n((const volatile u32 *)(dp + UXER_SCOPE_MODE_OFF), __ATOMIC_ACQUIRE);
-    return (m != 0u) ? 1u : 0u;
+    return __atomic_load_n((const volatile u32 *)(dp + UXER_SCOPE_MODE_OFF), __ATOMIC_ACQUIRE);
 }
 
 static u32 read_peer_swipe_mute(void) {
     u64 dp = discover_peer_data_page(UXMB_XPAN_LEAF_VA, UXMB_XPAN_MAGIC);
     if (!dp) return 0u;
     return __atomic_load_n((const volatile u32 *)(dp + UXER_XPAN_SWIPE_OFF), __ATOMIC_ACQUIRE) ? 1u : 0u;
+}
+
+static u32 read_peer_hud_off(void) {
+    u64 dp = discover_peer_data_page(UXMB_XPAN_LEAF_VA, UXMB_XPAN_MAGIC);
+    if (!dp) return 0u;
+    return (__atomic_load_n((const volatile u32 *)(dp + UXER_XPAN_HUD_OFF), __ATOMIC_ACQUIRE) == 4u) ? 1u : 0u;
+}
+
+/* Wave 42 Fail-Closed L37 Peer Discovery (magic, version, base, e_avail, e_commit bounds) */
+__attribute__((noinline))
+static int discover_peer_block(u64 leaf_va, u32 magic, u32 max_ver,
+                               u32 avail_idx, u32 commit_idx, uxer_peer_info_t *out) {
+    if (H.base < 0x10000ULL) return 0;
+    u64 fn_va = *(const volatile u64 *)(H.base + leaf_va + 0xA8ULL);
+    return uxer_validate_peer_block(fn_va, H.base, magic, max_ver, avail_idx, commit_idx, out);
+}
+
+static int deck_read_scope(u32 *out_mode) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_SCOPE_LEAF_VA, UXER_SCOPE_MAGIC, 2u, 10u, 13u, &pi)) return 0;
+    *out_mode = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SCOPE_MODE_OFF), __ATOMIC_ACQUIRE);
+    return 1;
+}
+static int deck_commit_scope(u32 alias) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_SCOPE_LEAF_VA, UXER_SCOPE_MAGIC, 2u, 10u, 13u, &pi)) return 0;
+    peer_commit_fn_t fn = (peer_commit_fn_t)(uxer_uintptr)(pi.blk + (u64)pi.e_commit);
+    return fn(alias) ? 1 : 0;
+}
+
+static int deck_read_guide(u32 *out_mode) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_FG_LEAF_VA, UXER_FG_MAGIC, 2u, 6u, 9u, &pi)) return 0;
+    *out_mode = __atomic_load_n((const volatile u32 *)(pi.data + UXER_FG_LAST_OFF), __ATOMIC_ACQUIRE);
+    return 1;
+}
+static int deck_commit_guide(u32 alias) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_FG_LEAF_VA, UXER_FG_MAGIC, 2u, 6u, 9u, &pi)) return 0;
+    peer_commit_fn_t fn = (peer_commit_fn_t)(uxer_uintptr)(pi.blk + (u64)pi.e_commit);
+    return fn(alias) ? 1 : 0;
+}
+
+static int deck_read_dsq(u32 *out_ratio) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_DSQ_LEAF_VA, UXER_DSQ_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    *out_ratio = __atomic_load_n((const volatile u32 *)(pi.data + UXER_DSQ_STATE_OFF), __ATOMIC_ACQUIRE);
+    return 1;
+}
+static int deck_commit_dsq(u32 alias) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_DSQ_LEAF_VA, UXER_DSQ_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    peer_commit_fn_t fn = (peer_commit_fn_t)(uxer_uintptr)(pi.blk + (u64)pi.e_commit);
+    return fn(alias) ? 1 : 0;
+}
+
+static int deck_read_film(u32 *out_row) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_FRCP_LEAF_VA, UXER_FRCP_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    *out_row = __atomic_load_n((const volatile u32 *)(pi.data + UXER_FRCP_ACTIVE_OFF), __ATOMIC_ACQUIRE);
+    return 1;
+}
+static int deck_commit_film(u32 alias) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_FRCP_LEAF_VA, UXER_FRCP_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    peer_commit_fn_t fn = (peer_commit_fn_t)(uxer_uintptr)(pi.blk + (u64)pi.e_commit);
+    return fn(alias) ? 1 : 0;
+}
+
+static int deck_read_slate(u32 *out_roll, u32 *out_scene, u32 *out_take, u32 *out_auto) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXER_SLATE_LEAF_VA, UXER_SLATE_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    u32 inited = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SLATE_INITED_OFF), __ATOMIC_ACQUIRE);
+    if (!inited) {
+        *out_roll  = 1u;
+        *out_scene = 1u;
+        *out_take  = 1u;
+        *out_auto  = 0u;
+    } else {
+        *out_roll  = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SLATE_ROLL_OFF),  __ATOMIC_ACQUIRE);
+        *out_scene = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SLATE_SCENE_OFF), __ATOMIC_ACQUIRE);
+        *out_take  = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SLATE_TAKE_OFF),  __ATOMIC_ACQUIRE);
+        *out_auto  = __atomic_load_n((const volatile u32 *)(pi.data + UXER_SLATE_AUTO_OFF),  __ATOMIC_ACQUIRE);
+    }
+    return 1;
+}
+
+static int deck_read_clean(u32 *out_mute) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXMB_XPAN_LEAF_VA, UXMB_XPAN_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    *out_mute = __atomic_load_n((const volatile u32 *)(pi.data + UXER_XPAN_SWIPE_OFF), __ATOMIC_ACQUIRE) ? 1u : 0u;
+    return 1;
+}
+static int deck_set_clean(u32 mute, u32 clear_ticks) {
+    uxer_peer_info_t pi;
+    if (!discover_peer_block(UXMB_XPAN_LEAF_VA, UXMB_XPAN_MAGIC, 1u, 6u, 9u, &pi)) return 0;
+    __atomic_store_n((volatile u32 *)(pi.data + UXER_XPAN_SWIPE_OFF), mute ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n((volatile u32 *)(pi.data + UXER_XPAN_CLEAR_OFF), clear_ticks, __ATOMIC_RELEASE);
+    return 1;
+}
+
+static u64 resolve_libobj_base_cached(volatile struct uxer_data *d) {
+    u64 lb = d->libobj_base;
+    if (lb >= 0x10000ULL) return lb;
+    static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    if (H.base < 0x10000ULL) return 0ULL;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0ULL;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0ULL;
+    u64 a = (u64)APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, s_inst);
+    if (!a || a <= LIBOBJ_INST) return 0ULL;
+    lb = a - LIBOBJ_INST;
+    if ((lb & 0xFFFULL) != 0ULL) return 0ULL;
+    if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u)) return 0ULL;
+    d->libobj_base = lb;
+    return lb;
+}
+
+static int uxer_infra_lookup_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl, u32 key_code, u32 *out_status) {
+    i32 lo = 0, hi = (i32)n_keys - 1;
+    while (lo <= hi) {
+        i32 mid = lo + ((hi - lo) >> 1);
+        u32 kc = *(const volatile u32 *)(cfg_tbl + (u64)(u32)mid * 0x30ULL + 0x08ULL);
+        if (kc == key_code) {
+            u64 ent = cache_tbl + (u64)(u32)mid * 0x2CULL;
+            if (out_status) *out_status = *(const volatile u32 *)(ent + 0x08ULL);
+            return 1;
+        }
+        if (kc < key_code) lo = mid + 1;
+        else               hi = mid - 1;
+    }
+    return 0;
+}
+
+/* 100% Read-Only Ver. 2.01 InfraInput key poller (libObj + 0x002EB6F8, 0 writes!) */
+__attribute__((noinline))
+static u32 read_natv_hw_keys(volatile struct uxer_data *d) {
+    u64 lb = resolve_libobj_base_cached(d);
+    if (lb < 0x10000ULL) return 0u;
+    if (!prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
+        return 0u;
+    }
+    u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+    if (inst < 0x10000ULL) return 0u;
+    u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
+    u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
+    u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
+    if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return 0u;
+
+    static const u32 k_codes[7] = {
+        UXER_PHY_KEY_CENTER, UXER_PHY_KEY_LEFT, UXER_PHY_KEY_RIGHT,
+        UXER_PHY_KEY_UP, UXER_PHY_KEY_DOWN, UXER_PHY_KEY_MENU, UXER_PHY_KEY_TRASH
+    };
+    static const u32 k_bits[7] = {
+        UXER_KM_CENTER, UXER_KM_LEFT, UXER_KM_RIGHT,
+        UXER_KM_UP, UXER_KM_DOWN, UXER_KM_MENU, UXER_KM_TRASH
+    };
+    u32 held = 0u;
+    for (u32 i = 0u; i < 7u; i++) {
+        u32 st = 0u;
+        if (uxer_infra_lookup_ro(cfg_tbl, n_keys, cache_tbl, k_codes[i], &st)) {
+            if (((st + 0x80000004u) > 3u) && st == 1u) {
+                held |= k_bits[i];
+            }
+        }
+    }
+    return held;
 }
 
 static void request_appfw_redraw(void) {
@@ -495,8 +715,11 @@ extern int  host_hw_hist128(u16 out[128]);
 extern u32  host_creative_look(u32 *out_inh);
 extern u32  host_peer_film_roll(void);
 extern u32  host_peer_vitals_level(void);
-extern u32  host_peer_scope_active(void);
+extern u32  host_rec_active(void);
+extern u32  host_peer_scope_mode(void);
 extern u32  host_peer_swipe_mute(void);
+extern u32  host_peer_hud_off(void);
+extern u32  host_natv_hw_keys(void);
 extern void host_post_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg);
 extern void host_request_redraw(void);
 extern void host_ensure_labels(void);
@@ -504,6 +727,7 @@ extern void host_ensure_labels(void);
 static u64  read_monotonic_ms(void) { return host_monotonic_ms(); }
 static u32  read_sysmode(void) { return host_sysmode(); }
 static u32  read_active_sid(void) { return host_active_sid(); }
+static u32  read_rec_active(void) { return host_rec_active(); }
 static u32  read_iso_idx_direct(void) { return host_iso_idx(); }
 static int  send_volatile_iso_ipc(u32 idx) { return host_send_iso_ipc(idx); }
 static u32  read_disp_mode_direct(u32 sm, u32 is_evf) { return host_disp_mode(sm, is_evf); }
@@ -512,16 +736,49 @@ static int  read_hw_hist128(u16 out[128]) { return host_hw_hist128(out); }
 static u32  read_creative_look_direct(u32 *inh) { return host_creative_look(inh); }
 static u32  read_peer_film_roll(void) { return host_peer_film_roll(); }
 static u32  read_peer_vitals_level_active(void) { return host_peer_vitals_level(); }
-static u32  read_peer_scope_active(void) { return host_peer_scope_active(); }
+static u32  read_peer_scope_mode(void) { return host_peer_scope_mode(); }
 static u32  read_peer_swipe_mute(void) { return host_peer_swipe_mute(); }
+static u32  read_peer_hud_off(void) { return host_peer_hud_off(); }
+static u32  read_natv_hw_keys(volatile struct uxer_data *d) { (void)d; return host_natv_hw_keys(); }
 static void post_ux_toast(u32 p, u32 a, u32 d, const char *m) { host_post_toast(p, a, d, m); }
+extern int host_deck_read_scope(u32 *out_mode);
+extern int host_deck_commit_scope(u32 alias);
+extern int host_deck_read_guide(u32 *out_mode);
+extern int host_deck_commit_guide(u32 alias);
+extern int host_deck_read_dsq(u32 *out_ratio);
+extern int host_deck_commit_dsq(u32 alias);
+extern int host_deck_read_film(u32 *out_row);
+extern int host_deck_commit_film(u32 alias);
+extern int host_deck_read_slate(u32 *out_roll, u32 *out_scene, u32 *out_take, u32 *out_auto);
+extern int host_deck_read_clean(u32 *out_mute);
+extern int host_deck_set_clean(u32 mute, u32 clear_ticks);
+
 static void request_appfw_redraw(void) { host_request_redraw(); }
 static void ensure_labels(void) { host_ensure_labels(); }
+static int  deck_read_scope(u32 *m) { return host_deck_read_scope(m); }
+static int  deck_commit_scope(u32 a) { return host_deck_commit_scope(a); }
+static int  deck_read_guide(u32 *m) { return host_deck_read_guide(m); }
+static int  deck_commit_guide(u32 a) { return host_deck_commit_guide(a); }
+static int  deck_read_dsq(u32 *r) { return host_deck_read_dsq(r); }
+static int  deck_commit_dsq(u32 a) { return host_deck_commit_dsq(a); }
+static int  deck_read_film(u32 *r) { return host_deck_read_film(r); }
+static int  deck_commit_film(u32 a) { return host_deck_commit_film(a); }
+static int  deck_read_slate(u32 *ro, u32 *sc, u32 *tk, u32 *au) { return host_deck_read_slate(ro, sc, tk, au); }
+static int  deck_read_clean(u32 *m) { return host_deck_read_clean(m); }
+static int  deck_set_clean(u32 m, u32 ct) { return host_deck_set_clean(m, ct); }
 #endif
 
 /* Activate 43-icon Cinema Lab catalog by default (Row 2) on first open/lookup,
  * while strictly respecting an explicit Row 0 "Off" commit! */
+static void uxer_ensure_natv_magic(volatile struct uxer_data *d) {
+    if (__atomic_load_n(&d->natv.magic, __ATOMIC_ACQUIRE) == 0u) {
+        d->natv.version = NATV_VERSION;
+        __atomic_store_n(&d->natv.magic, NATV_MAGIC, __ATOMIC_RELEASE);
+    }
+}
+
 static void uxer_ensure_defaults(volatile struct uxer_data *d) {
+    uxer_ensure_natv_magic(d);
     if (__atomic_load_n(&d->defaults_applied, __ATOMIC_ACQUIRE) != 0u) return;
     u32 zero = 0u;
     if (__atomic_compare_exchange_n(&d->defaults_applied, &zero, 1u, 0,
@@ -549,18 +806,287 @@ u32 uxer_hook_get_item_icon(u32 mid) {
     return icon;
 }
 
+static u32 uxer_is_clean_sid(u32 sid) {
+    return (sid == 2u || sid == 4u || sid == 9u || sid == 10u || sid == 11u) ? 1u : 0u;
+}
+
+static void uxer_expire_natv_card_locked(volatile struct natv_bus *bus, u64 now_ms) {
+    if (bus->card.seq == 0u || bus->card.kind == NATV_KIND_NONE || bus->card.ttl_ms == 0u) return;
+    u32 now32 = (u32)now_ms;
+    if (now32 == 0u) now32 = 1u;
+    if (bus->card.stamp_ms == 0u) {
+        bus->card.stamp_ms = now32;
+    } else if ((now32 - bus->card.stamp_ms) >= bus->card.ttl_ms) {
+        bus->card.seq  = 0u;
+        bus->card.kind = NATV_KIND_NONE;
+        u32 nseq = bus->card_seq + 1u;
+        if (nseq == 0u) nseq = 1u;
+        __atomic_store_n(&bus->card_seq, nseq, __ATOMIC_RELEASE);
+    }
+}
+
+static void uxer_tick_natv_ttl(volatile struct natv_bus *bus, u64 now_ms) {
+    if (__atomic_load_n(&bus->card.seq, __ATOMIC_ACQUIRE) == 0u ||
+        __atomic_load_n(&bus->card.ttl_ms, __ATOMIC_ACQUIRE) == 0u) return;
+    if (!natv_bus_lock(bus)) return;
+    uxer_expire_natv_card_locked(bus, now_ms);
+    natv_bus_unlock(bus);
+}
+
 /* =========================================================================
- * Runtime Hook 2: 350 ms Double-Tap ISO Button -> Auto-ISO (cave 0x01655C90+)
+ * Wave 42 LiveView Cinema Command Deck: Live Peer Snapshot & Main-UI Dispatch
+ * ========================================================================= */
+__attribute__((noinline))
+static void uxer_deck_build_view(volatile struct uxer_data *d, u32 sm, uxer_deck_view_t *v) {
+    v->sysmode = sm;
+    u32 sel = __atomic_load_n(&d->deck_sel, __ATOMIC_ACQUIRE);
+    v->sel = (sel < UXER_DECK_NTILES) ? sel : 0u;
+
+    u32 val = 0u;
+    int ok = deck_read_scope(&val);
+    uxer_deck_fill_tile_scope(&v->tiles[UXER_DECK_TILE_SCOPES], ok, val);
+
+    val = 0u;
+    ok = deck_read_guide(&val);
+    uxer_deck_fill_tile_guide(&v->tiles[UXER_DECK_TILE_GUIDES], ok, val);
+
+    val = 0u;
+    ok = deck_read_dsq(&val);
+    uxer_deck_fill_tile_dsq(&v->tiles[UXER_DECK_TILE_DSQ], ok, val);
+
+    val = 0u;
+    ok = deck_read_film(&val);
+    uxer_deck_fill_tile_film(&v->tiles[UXER_DECK_TILE_FILM], ok, val);
+
+    u32 roll = 1u, scene = 1u, take = 1u, auto_log = 0u;
+    ok = deck_read_slate(&roll, &scene, &take, &auto_log);
+    uxer_deck_fill_tile_slate(&v->tiles[UXER_DECK_TILE_SLATE], ok, roll, scene, take, auto_log);
+
+    val = 0u;
+    ok = deck_read_clean(&val);
+    uxer_deck_fill_tile_clean(&v->tiles[UXER_DECK_TILE_CLEAN], ok, val);
+}
+
+__attribute__((noinline))
+static int uxer_deck_execute_tile(volatile struct uxer_data *d, u32 tile, u64 now_ms) {
+    if (tile == UXER_DECK_TILE_SCOPES) {
+        u32 cur = 0u;
+        if (!deck_read_scope(&cur)) return 0;
+        return deck_commit_scope(uxer_deck_next_scope_alias(cur));
+    }
+    if (tile == UXER_DECK_TILE_GUIDES) {
+        u32 cur = 0u;
+        if (!deck_read_guide(&cur)) return 0;
+        return deck_commit_guide(uxer_deck_next_guide_alias(cur));
+    }
+    if (tile == UXER_DECK_TILE_DSQ) {
+        u32 cur = 0u;
+        if (!deck_read_dsq(&cur)) return 0;
+        return deck_commit_dsq(uxer_deck_next_dsq_alias(cur));
+    }
+    if (tile == UXER_DECK_TILE_FILM) {
+        u32 cur = 0u;
+        if (!deck_read_film(&cur)) return 0;
+        int ok = deck_commit_film(uxer_deck_next_film_alias(cur));
+        /* Dismiss film_recipes' 3s bottom confirmation strip while Deck stays open (keep corner pill!) */
+        if (__atomic_load_n(&d->natv.card.src_id, __ATOMIC_ACQUIRE) == NATV_SRC_RECIPE) {
+            (void)natv_clear_card(&d->natv, NATV_SRC_RECIPE);
+        }
+        return ok;
+    }
+    if (tile == UXER_DECK_TILE_SLATE) {
+        u32 roll = 1u, scene = 1u, take = 1u, auto_log = 0u;
+        if (!deck_read_slate(&roll, &scene, &take, &auto_log)) return 0;
+        if (roll == 0u)  roll  = 1u;
+        if (scene == 0u) scene = 1u;
+        if (take == 0u)  take  = 1u;
+        __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+        struct natv_card c;
+        natv_zero_card(&c);
+        c.src_id = NATV_SRC_SLATE;
+        c.kind   = NATV_KIND_CARD_CENTER;
+        c.accent = NATV_ACCENT_GOLD;
+        c.flags  = NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_DISMISS_MENU |
+                   NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
+        c.ttl_ms = 0u;
+        natv_copy_str(c.title, sizeof(c.title), "DIGITAL SLATE");
+        {
+            u32 p = 0u;
+            c.line1[0] = '\0';
+            p = uxer_append_str(c.line1, p, sizeof(c.line1), "ROLL R");
+            p = uxer_deck_append_u2(c.line1, p, sizeof(c.line1), roll);
+            p = uxer_append_str(c.line1, p, sizeof(c.line1), " * SC ");
+            p = uxer_deck_append_u2(c.line1, p, sizeof(c.line1), scene);
+            p = uxer_append_str(c.line1, p, sizeof(c.line1), " * TK ");
+            (void)uxer_deck_append_u2(c.line1, p, sizeof(c.line1), take);
+        }
+        natv_copy_str(c.line2, sizeof(c.line2), auto_log ? "AUTO-LOG ON * READY" : "AUTO-LOG OFF * READY");
+        natv_copy_str(c.line3, sizeof(c.line3), "OPTICAL CLAP * SYNC BEEP * JSON");
+        natv_copy_str(c.hints, sizeof(c.hints), "[CTR] CLAP  [R] TK+1  [L] SC+1  [MENU] HIDE");
+        (void)natv_publish_card(&d->natv, &c);
+        /* Seed key router so the opening [CTR] press cannot misfire as an instant Clap */
+        d->natv_ks.card_was_active = 1u;
+        d->natv_ks.last_card_src   = NATV_SRC_SLATE;
+        d->natv_ks.prev_held      |= UXER_KM_CENTER;
+        d->natv_ks.last_key_ms     = now_ms;
+        return 1;
+    }
+    if (tile == UXER_DECK_TILE_CLEAN) {
+        u32 cur_mute = 0u;
+        if (!deck_read_clean(&cur_mute)) return 0;
+        u32 next_mute = cur_mute ? 0u : 1u;
+        if (!deck_set_clean(next_mute, 2u)) return 0;
+        if (next_mute != 0u) {
+            /* Close Deck cleanly so the user sees 100% uninterrupted zero-icon Clean Glass */
+            __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* =========================================================================
+ * Runtime Hook 2: Main UI Thread Event Dispatcher (cave 0x01655C90+)
+ *   - Wave 42 Cinema Command Deck (2x C2/Trash -> 3x2 Deck + D-pad/Center/Menu)
+ *   - Wave 41 NATV Logical Event Neutralizer (clean_ui + ttl_ms guarded)
+ *   - Wave 33 350 ms Double-Tap ISO Button -> Auto-ISO Toggle
  * ========================================================================= */
 void uxer_hook_iso_event(void *ev_ptr) {
     if (!ev_ptr) return;
     volatile struct uxer_data *d = DATA();
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
-    u32 mask = __atomic_load_n(&d->feature_mask, __ATOMIC_ACQUIRE);
-    if ((mask & UXER_F_ISO_DTAP) == 0u) return;
+    uxer_ensure_defaults(d);
 
     volatile u32 *ev_words = (volatile u32 *)ev_ptr;
-    if (ev_words[2] != UXER_EV_ISO_ON) return;
+    u32 ev_id = ev_words[2];
+    u32 mask  = __atomic_load_n(&d->feature_mask, __ATOMIC_ACQUIRE);
+
+    /* Wave 42 Block A: Active LiveView Cinema Command Deck key router & neutralizer */
+    if (__atomic_load_n(&d->deck_open, __ATOMIC_ACQUIRE) != 0u) {
+        u32 sm_d  = read_sysmode();
+        u32 sid_d = read_active_sid();
+        if (mask == 0u || (sm_d != 2u && sm_d != 3u) || !uxer_is_liveview_sid(sid_d) ||
+            uxer_is_clean_sid(sid_d) != 0u || read_rec_active() != 0u) {
+            __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+            request_appfw_redraw();
+        } else {
+            u32 is_rep = 0u;
+            u32 dkey   = uxer_deck_match_ev_key(ev_id, &is_rep);
+            if (dkey != NATV_KEY_NONE) {
+                ev_words[2] = UXER_EV_NOOP_SENTINEL;
+                d->deck_ev_neutralized++;
+                u64 now_d = read_monotonic_ms();
+                if (dkey == NATV_KEY_MENU) {
+                    __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+                    d->deck_last_key_ms = now_d;
+                    request_appfw_redraw();
+                    return;
+                }
+                if (dkey == NATV_KEY_TRASH) {
+                    if (ev_id == UXER_EV_TACT_DELETE_ON) {
+                        uxer_c2_dtap_fsm_t c2_loc = d->c2_fsm;
+                        if (uxer_c2_dtap_step(&c2_loc, now_d) != 0u) {
+                            __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+                            request_appfw_redraw();
+                        }
+                        d->c2_fsm = c2_loc;
+                    }
+                    return;
+                }
+                if (!is_rep) {
+                    u64 last_k = d->deck_last_key_ms;
+                    if (last_k == 0ULL || now_d < last_k || (now_d - last_k) >= (u64)UXER_DECK_KEY_DEBOUNCE_MS) {
+                        d->deck_last_key_ms = now_d;
+                        if (dkey == NATV_KEY_CENTER) {
+                            if (uxer_deck_execute_tile(d, __atomic_load_n(&d->deck_sel, __ATOMIC_ACQUIRE), now_d)) {
+                                d->deck_actions++;
+                            }
+                        } else {
+                            u32 nsel = uxer_deck_nav_step(__atomic_load_n(&d->deck_sel, __ATOMIC_ACQUIRE), dkey);
+                            __atomic_store_n(&d->deck_sel, nsel, __ATOMIC_RELEASE);
+                        }
+                        request_appfw_redraw();
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    /* Wave 41 NATV Logical Event Neutralizer: while an interactive NATV card is VISIBLE and captures
+     * keys on LiveView (!rec_active), neutralize matching Sony logical events (0x20000001) so Menu/
+     * ISO/Drive/ExpComp/Delete never fire underneath our active card!
+     * Strictly honors clean_ui (swipe_mute / hud_off / DISP=No Info) and ticks ttl_ms expiry even
+     * while hidden so invisible or expired cards NEVER swallow physical camera buttons! */
+    if (__atomic_load_n(&d->natv.card.seq, __ATOMIC_ACQUIRE) != 0u) {
+        if (__atomic_load_n(&d->natv.card.ttl_ms, __ATOMIC_ACQUIRE) != 0u) {
+            uxer_tick_natv_ttl(&d->natv, read_monotonic_ms());
+        }
+        if (__atomic_load_n(&d->natv.card.seq, __ATOMIC_ACQUIRE) != 0u) {
+            u32 sm_n = read_sysmode();
+            if (sm_n == 2u || sm_n == 3u) {
+                u32 sid_n = read_active_sid();
+                if (uxer_is_liveview_sid(sid_n) != 0u && read_rec_active() == 0u) {
+                    u32 is_clean_sid = uxer_is_clean_sid(sid_n);
+                    u32 clean_ui     = (is_clean_sid != 0u ||
+                                        read_peer_swipe_mute() != 0u ||
+                                        read_peer_hud_off() != 0u) ? 1u : 0u;
+                    u32 cflags = __atomic_load_n(&d->natv.card.flags, __ATOMIC_ACQUIRE);
+                    u32 csrc   = __atomic_load_n(&d->natv.card.src_id, __ATOMIC_ACQUIRE);
+                    if (!is_clean_sid && (!clean_ui || (cflags & NATV_F_HOLD_IN_CLEAN) != 0u)) {
+                        u32 mkey = uxer_natv_match_ev_key(ev_id, cflags);
+                        if (mkey != NATV_KEY_NONE) {
+                            ev_words[2] = UXER_EV_NOOP_SENTINEL;
+                            d->natv_ev_neutralized++;
+                            if (mkey == NATV_KEY_MENU && csrc != 0u) {
+                                /* Instant MENU dismissal even for ultra-short taps between display frames */
+                                u64 now_m = read_monotonic_ms();
+                                (void)natv_clear_card(&d->natv, csrc);
+                                (void)natv_push_action(&d->natv, csrc, NATV_KEY_MENU);
+                                d->natv_ks.last_key_ms     = now_m;
+                                d->natv_ks.card_was_active = 0u;
+                                d->natv_ks.last_card_src   = 0u;
+                                d->natv_ks.prev_held      |= UXER_KM_MENU;
+                                request_appfw_redraw();
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Wave 42 Block C: 350 ms Double-Tap C2/Trash (0x02030001) -> Open Cinema Command Deck!
+     * Single-tap stays 100% stock Sony! Requires LiveView (sm in {2,3}), !rec, !is_clean_sid,
+     * no active NATV modal card, and non-Off menu_icons_ux state. */
+    if (ev_id == UXER_EV_TACT_DELETE_ON) {
+        if (mask == 0u || __atomic_load_n(&d->natv.card.seq, __ATOMIC_ACQUIRE) != 0u) return;
+        u32 sm_c = read_sysmode();
+        if (sm_c != 2u && sm_c != 3u) return;
+        u32 sid_c = read_active_sid();
+        d->last_sid = sid_c;
+        if (!uxer_is_liveview_sid(sid_c) || uxer_is_clean_sid(sid_c) != 0u || read_rec_active() != 0u) return;
+        u64 now_c = read_monotonic_ms();
+        uxer_c2_dtap_fsm_t c2_loc = d->c2_fsm;
+        u32 trig = uxer_c2_dtap_step(&c2_loc, now_c);
+        d->c2_fsm = c2_loc;
+        if (trig != 0u) {
+            ev_words[2] = UXER_EV_NOOP_SENTINEL;
+            d->deck_ev_neutralized++;
+            if (__atomic_load_n(&d->deck_sel, __ATOMIC_ACQUIRE) >= UXER_DECK_NTILES) {
+                __atomic_store_n(&d->deck_sel, 0u, __ATOMIC_RELEASE);
+            }
+            d->deck_last_key_ms = now_c;
+            d->deck_opens++;
+            __atomic_store_n(&d->deck_open, 1u, __ATOMIC_RELEASE);
+            request_appfw_redraw();
+        }
+        return;
+    }
+
+    if ((mask & UXER_F_ISO_DTAP) == 0u) return;
+    if (ev_id != UXER_EV_ISO_ON) return;
 
     u32 sm = read_sysmode();
     if (sm != 2u && sm != 3u) return;
@@ -613,15 +1139,49 @@ void uxer_hook_iso_event(void *ev_ptr) {
  *   - LiveView (sm in {2, 3}): Simultaneous Histogram + 2-Axis Roll/Pitch Level
  *   - Probe convention: dst_virt == NULL returns 1 if active for this sm, 0 if idle!
  * ========================================================================= */
+static void uxer_snapshot_natv(volatile struct natv_bus *bus,
+                               struct natv_card *out_card,
+                               struct natv_pill out_pills[NATV_MAX_PILLS],
+                               u64 now_ms, int do_expiry) {
+    natv_zero_card(out_card);
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        out_pills[i].seq = 0u;
+        out_pills[i].text[0] = '\0';
+    }
+    if (!natv_bus_lock(bus)) return;
+
+    if (bus->card.seq != 0u && bus->card.kind != NATV_KIND_NONE) {
+        if (do_expiry) uxer_expire_natv_card_locked(bus, now_ms);
+        if (bus->card.seq != 0u && bus->card.kind != NATV_KIND_NONE) {
+            const volatile u8 *src = (const volatile u8 *)&bus->card;
+            u8 *dst = (u8 *)out_card;
+            for (u32 i = 0u; i < (u32)sizeof(*out_card); i++) dst[i] = src[i];
+        }
+    }
+    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+        if (bus->pills[i].seq != 0u && bus->pills[i].text[0] != '\0') {
+            const volatile u8 *src = (const volatile u8 *)&bus->pills[i];
+            u8 *dst = (u8 *)&out_pills[i];
+            for (u32 b = 0u; b < (u32)sizeof(out_pills[i]); b++) dst[b] = src[b];
+        }
+    }
+    natv_bus_unlock(bus);
+}
+
 u32 uxer_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h,
                           u32 rowpx, u32 fmt, u32 sm) {
     volatile struct uxer_data *d = DATA();
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
+    uxer_ensure_natv_magic(d);
     u32 mask = __atomic_load_n(&d->feature_mask, __ATOMIC_ACQUIRE);
-    if (mask == 0u) return 0u;
 
     u32 sid = read_active_sid();
     d->last_sid = sid;
+
+    /* Auto-close Cinema Command Deck immediately if camera leaves LiveView Shooting */
+    if (sm != 2u && sm != 3u && __atomic_load_n(&d->deck_open, __ATOMIC_ACQUIRE) != 0u) {
+        __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+    }
 
     /* Mode A: Playback (sm == 4) -> Custom Film-Roll ID Badge */
     if (sm == 4u) {
@@ -645,24 +1205,117 @@ u32 uxer_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h,
         return 0u;
     }
 
-    /* Mode B: LiveView (sm in {2, 3}) -> Simultaneous Histogram + 2-Axis Level */
+    /* Mode B: LiveView (sm in {2, 3}) -> Wave 42 Cinema Command Deck + Unified NATV + Legend + Dual-DISP */
     if (sm == 2u || sm == 3u) {
-        if ((mask & UXER_F_DUAL_DISP) == 0u) return 0u;
-        u32 dmode = __atomic_load_n(&d->dual_mode, __ATOMIC_ACQUIRE);
-        if (dmode == UXER_DUAL_OFF) return 0u;
-        if (!uxer_is_liveview_sid(sid)) return 0u;
-        u32 is_clean_sid = (sid == 2u || sid == 4u || sid == 9u || sid == 10u || sid == 11u) ? 1u : 0u;
-        u32 is_evf       = uxer_is_evf_sid(sid);
-        u32 disp_m       = read_disp_mode_direct(sm, is_evf);
-        d->last_disp_mode = disp_m;
-        uxer_dual_plan_t plan = uxer_plan_dual_disp(
-            dmode, disp_m, is_clean_sid,
-            read_peer_swipe_mute(),
-            read_peer_vitals_level_active(),
-            read_peer_scope_active());
-        if (!plan.draw_level && !plan.draw_hist) return 0u;
+        if (!uxer_is_liveview_sid(sid)) {
+            if (__atomic_load_n(&d->deck_open, __ATOMIC_ACQUIRE) != 0u) {
+                __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+            }
+            return 0u;
+        }
+        u32 is_clean_sid = uxer_is_clean_sid(sid);
+        u32 swipe_mute   = read_peer_swipe_mute();
+        u32 hud_off      = read_peer_hud_off();
+        u32 clean_ui     = (swipe_mute != 0u || hud_off != 0u || is_clean_sid != 0u) ? 1u : 0u;
+        u32 rec_active   = read_rec_active();
+        u32 scope_mode   = read_peer_scope_mode();
+        u32 scope_active = (scope_mode != 0u) ? 1u : 0u;
+        u32 astro_red    = (scope_mode == 10u) ? 1u : 0u;
+
+        /* Wave 42: Active LiveView Cinema Command Deck (auto-closes on REC, DISP=No Info, or Row 0 Off) */
+        u32 deck_vis = __atomic_load_n(&d->deck_open, __ATOMIC_ACQUIRE) ? 1u : 0u;
+        if (deck_vis && (rec_active != 0u || is_clean_sid != 0u || mask == 0u)) {
+            __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
+            deck_vis = 0u;
+        }
+        if (deck_vis) {
+            d->natv_ks.card_was_active = 0u;
+            d->natv_ks.last_card_src   = 0u;
+            if (!dst_virt) return 1u; /* Probe query: Deck active! */
+            uxer_deck_view_t dview;
+            uxer_deck_build_view(d, sm, &dview);
+            if (uxer_render_command_deck(dst_virt, bmp_w, bmp_h, rowpx, fmt, &dview)) {
+                d->deck_draws++;
+                return 1u;
+            }
+            return 0u;
+        }
+
+        /* 1. Snapshot NATV card & corner pills (runs EVEN when feature_mask == 0!).
+         *    Always tick ttl_ms expiry even on probe (dst_virt == NULL) and even while hidden by
+         *    clean_ui / rec_active so timed cards never linger in the background! */
+        int need_ttl = (__atomic_load_n(&d->natv.card.seq, __ATOMIC_ACQUIRE) != 0u &&
+                        __atomic_load_n(&d->natv.card.ttl_ms, __ATOMIC_ACQUIRE) != 0u);
+        u64 now_ms = (dst_virt || need_ttl) ? read_monotonic_ms() : 0ULL;
+        struct natv_card card;
+        struct natv_pill pills[NATV_MAX_PILLS];
+        uxer_snapshot_natv(&d->natv, &card, pills, now_ms, (dst_virt || need_ttl) ? 1 : 0);
+
+        u32 card_vis = (card.seq != 0u && card.kind != NATV_KIND_NONE) ? 1u : 0u;
+        if (card_vis && rec_active && (card.flags & NATV_F_AUTO_HIDE_REC) != 0u) card_vis = 0u;
+        if (card_vis && is_clean_sid) card_vis = 0u;
+        if (card_vis && clean_ui && (card.flags & NATV_F_HOLD_IN_CLEAN) == 0u) card_vis = 0u;
+
+        /* Count visible passive corner pills (yield automatically to Swipe Clean View, HUD=Off, Astro Red) */
+        u32 pills_vis = 0u;
+        if (!clean_ui && !astro_red) {
+            for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+                if (pills[i].seq != 0u && pills[i].text[0] != '\0') {
+                    if (!rec_active || (pills[i].flags & NATV_PF_SHOW_REC) != 0u) {
+                        pills_vis++;
+                    }
+                }
+            }
+        }
+
+        /* Vertical EL Zone (mode 9) / False Color (mode 4) / IRE Spectrum (mode 5) right-edge legend */
+        u32 legend_vis = (!clean_ui && (scope_mode == 4u || scope_mode == 5u || scope_mode == 9u)) ? 1u : 0u;
+
+        /* Existing Dual-DISP plan (gated by UXER_F_DUAL_DISP & yields cleanly to centered NATV cards) */
+        uxer_dual_plan_t plan;
+        plan.draw_level = 0u;
+        plan.draw_hist  = 0u;
+        if ((mask & UXER_F_DUAL_DISP) != 0u && !hud_off && !astro_red) {
+            u32 dmode = __atomic_load_n(&d->dual_mode, __ATOMIC_ACQUIRE);
+            if (dmode != UXER_DUAL_OFF) {
+                u32 is_evf = uxer_is_evf_sid(sid);
+                u32 disp_m = read_disp_mode_direct(sm, is_evf);
+                d->last_disp_mode = disp_m;
+                plan = uxer_plan_dual_disp(
+                    dmode, disp_m, is_clean_sid, swipe_mute,
+                    read_peer_vitals_level_active(), scope_active);
+                if (card_vis && card.kind != NATV_KIND_STRIP_BOTTOM) plan.draw_level = 0u;
+                if (card_vis && card.kind == NATV_KIND_STRIP_BOTTOM) plan.draw_hist  = 0u;
+            }
+        }
+
+        if (!card_vis && pills_vis == 0u && !legend_vis && !plan.draw_level && !plan.draw_hist) {
+            d->natv_ks.card_was_active = 0u;
+            d->natv_ks.last_card_src   = 0u;
+            if (dst_virt) {
+                d->natv.active_kind  = 0u;
+                d->natv.active_pills = 0u;
+            }
+            return 0u;
+        }
         if (!dst_virt) return 1u; /* Probe query: active in LiveView! */
 
+        /* 2. Hardware Key Router via read-only InfraInput singleton (LiveView & !rec_active) */
+        if (card_vis && !rec_active) {
+            u32 held = read_natv_hw_keys(d);
+            uxer_natv_key_state_t ks_local = d->natv_ks;
+            u32 routed = uxer_natv_key_step(&d->natv, &ks_local, held, now_ms, 1u, card.src_id, card.flags);
+            d->natv_ks = ks_local;
+            if (routed == NATV_KEY_MENU) {
+                card_vis = 0u;
+                request_appfw_redraw();
+            }
+        } else {
+            d->natv_ks.card_was_active = 0u;
+            d->natv_ks.last_card_src   = 0u;
+        }
+
+        /* 3. Composite in clean z-order: Dual-DISP -> Scale Legend -> Corner Pills -> Primary NATV Card */
         u32 drawn = 0u;
         if (plan.draw_level) {
             i32 roll_d10 = 0, pitch_d10 = 0;
@@ -680,6 +1333,28 @@ u32 uxer_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h,
                 drawn = 1u;
             }
         }
+        if (legend_vis) {
+            if (uxer_render_scope_scale_legend(dst_virt, bmp_w, bmp_h, rowpx, fmt, scope_mode)) {
+                d->legend_draws++;
+                drawn = 1u;
+            }
+        }
+        u32 drawn_pills = 0u;
+        if (pills_vis > 0u) {
+            drawn_pills = uxer_render_natv_pills(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                                 pills, rec_active, legend_vis ? 38u : 0u);
+            if (drawn_pills > 0u) drawn = 1u;
+        }
+        u32 natv_drew = (drawn_pills > 0u) ? 1u : 0u;
+        if (card_vis) {
+            if (uxer_render_natv_card(dst_virt, bmp_w, bmp_h, rowpx, fmt, &card)) {
+                drawn = 1u;
+                natv_drew = 1u;
+            }
+        }
+        d->natv.active_kind  = card_vis ? card.kind : 0u;
+        d->natv.active_pills = drawn_pills;
+        if (natv_drew) d->natv.render_draws++;
         return drawn;
     }
 
@@ -689,7 +1364,7 @@ u32 uxer_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h,
 /* =========================================================================
  * Menu Callbacks (Pinned uxer_avail @ +0x40; Lock-Free 0-Syscall uxer_get!)
  * ========================================================================= */
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
 #endif
 u32 uxer_avail(void) {
@@ -754,6 +1429,7 @@ u32 uxer_commit(u32 alias) {
         dm  = UXER_DUAL_OFF;
         acc = UX_ACCENT_SLATE;
         msg = "MENU ICONS & UX * OFF";
+        __atomic_store_n(&d->deck_open, 0u, __ATOMIC_RELEASE);
     } else if (row == 1u) {
         m   = UXER_F_ALL;
         dm  = UXER_DUAL_AUTO_PAIR;
