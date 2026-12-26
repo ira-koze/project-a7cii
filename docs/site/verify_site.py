@@ -23,8 +23,10 @@ import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 
@@ -44,6 +46,7 @@ class SiteHTMLAuditor(HTMLParser):
         self.hrefs: list[tuple[str, int]] = []
         self.srcs: list[tuple[str, int]] = []
         self.lightbox_srcs: list[tuple[str, int]] = []
+        self.share_image: str | None = None
         self.ext_missing_rel: list[tuple[str, int]] = []
         self.tag_counts: dict[str, int] = {}
         self.html_lang: str | None = None
@@ -78,6 +81,8 @@ class SiteHTMLAuditor(HTMLParser):
             self.html_view = attr_map.get("data-view")
         if t == "meta" and attr_map.get("name", "").lower() == "viewport":
             self.has_viewport = True
+        if t == "meta" and attr_map.get("property") == "og:image":
+            self.share_image = attr_map.get("content")
         if t == "title":
             self.has_title = True
         if t == "img" and "alt" not in attr_map:
@@ -104,6 +109,11 @@ class SiteHTMLAuditor(HTMLParser):
 
         if "src" in attr_map and attr_map["src"]:
             self.srcs.append((attr_map["src"], line))
+
+        if t in ("img", "source") and attr_map.get("srcset"):
+            for candidate in attr_map["srcset"].split(","):
+                if candidate.strip():
+                    self.srcs.append((candidate.split()[0], line))
 
         if "data-lightbox-src" in attr_map and attr_map["data-lightbox-src"]:
             self.lightbox_srcs.append((attr_map["data-lightbox-src"], line))
@@ -238,16 +248,23 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
     if parser.ext_missing_rel:
         errors.append(f"External target=_blank links missing rel='noopener noreferrer': {parser.ext_missing_rel}")
 
-    # Verify all internal #anchors and local files
+    # Filtered links also include a query before the section anchor.
     for href, line in parser.hrefs:
-        if href.startswith("#"):
-            target_id = href[1:]
-            if target_id not in parser.ids:
-                errors.append(f"Broken internal anchor '{href}' at line {line}")
-        elif not href.startswith(("http://", "https://", "mailto:")):
-            target = (ROOT / href.split("?", 1)[0]).resolve()
-            if not target.exists():
-                errors.append(f"Broken local href '{href}' at line {line}")
+        link = urlsplit(href)
+        if link.scheme in ("http", "https", "mailto"):
+            continue
+        if link.scheme or link.netloc:
+            errors.append(f"Unexpected href '{href}' at line {line}")
+        elif link.path in ("", "index.html") and "#" in href and link.fragment not in parser.ids:
+            errors.append(f"Broken internal anchor '{href}' at line {line}")
+        elif link.path and not (ROOT / link.path).exists():
+            errors.append(f"Broken local href '{href}' at line {line}")
+
+    site_url = "https://ira-koze.github.io/project-a7cii/"
+    if not parser.share_image or not parser.share_image.startswith(site_url):
+        errors.append("Expected an absolute og:image URL on the project site")
+    elif not (ROOT / parser.share_image[len(site_url):]).is_file():
+        errors.append(f"Missing link preview image: {parser.share_image}")
 
     for src, line in parser.srcs + parser.lightbox_srcs:
         if not src.startswith(("http://", "https://", "data:")):
@@ -256,6 +273,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                 errors.append(f"Broken local asset '{src}' at line {line}")
 
     required_ids = [
+        "site-nav", "menu-toggle", "framing-demo", "category-select", "status-select",
+        "cap-pages", "cap-prev", "cap-next", "cap-reset-btn", "lightbox", "lightbox-close",
         "read-progress", "site-topbar", "view-switch-group", "overview", "choose-path",
         "onboard-detail", "plain-install-flow", "everyday-howto", "at-a-glance",
         "capabilities", "cap-cat-group", "cap-ver-group", "cap-search", "gallery",
@@ -426,6 +445,18 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                         ux_errors.append(
                             f"Card #{idx_c} ({h_cat}/{h_ver}) != capabilities.json ({j_entry.get('category')}/{j_entry.get('verification')})"
                         )
+            # Public feature links, names and summaries should agree with the machine-readable catalog.
+            cards = re.findall(
+                r'<h3\s+class="cap-card__title"\s+id="feature-([^"]+)"[^>]*>([^<]+)</h3>\s*'
+                r'<p class="cap-card__desc">([^<]+)</p>',
+                text,
+            )
+            if len(cards) != len(json_caps):
+                ux_errors.append("Each feature needs a linkable heading and a plain-language summary")
+            for (slug, title, summary), entry in zip(cards, json_caps):
+                if (slug, unescape(title), unescape(summary)) != (entry["id"], entry["title"], entry["summary"]):
+                    ux_errors.append(f"Feature '{slug}' differs from capabilities.json")
+
             # Wave 40: verify capabilities.json verification_counts == actual counts == HTML filter pills
             vc = caps_data.get("verification_counts", {})
             actual_vc = {

@@ -37,7 +37,7 @@
   "capabilities": [
     {
       "id": "unified-allfps-open-gate",
-      "name": "Unified All-FPS Open Gate (24p / 30p / 60p / 120p) + Universal Lab Wake-Heal",
+      "name": "Open Gate across frame rates",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -49,13 +49,13 @@
         "tools/src/cp_wake_heal_lab_block.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md",
-      "badge": "Wave 30 · Unified Lab",
-      "title": "Unified All-FPS Open Gate (24p / 30p / 60p / 120p) + Lab Wake-Heal",
-      "summary": "Switch Sony's native frame rate across 24p/25p 12-bit 4K 3:2, 30p 11-bit 4K 3:2, 50p/60p 11-bit 4K 3:2, and 100p/120p 1080p 3:2 in one live session with zero reboots — paired with Universal Lab Wake-Heal to survive sleep and power switches without NAND writes."
+      "badge": "Experimental",
+      "title": "Open Gate across frame rates",
+      "summary": "Switch between 3:2 video at 24–60p in 4K or 100–120p in HD without restarting the camera."
     },
     {
       "id": "full-frame-4k-50p-60p",
-      "name": "Full-Frame 4K 50p/60p (Gate 2G v2)",
+      "name": "Full-frame 4K 50p and 60p",
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -66,13 +66,13 @@
         "tools/src/ff60p_menu_block.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md",
-      "badge": "16:9 Proven · v32.2 Fix",
-      "title": "Full-Frame 4K 50p/60p (Gate 2G v2)",
-      "summary": "100% full-frame 4K 50p/60p without the 1.5× crop: 16:9 is proven on real silicon, 3:2 Open Gate gains a v32.2 HEVC recording fix plus a live frame-rate hint banner (recorded MP4 is undistorted 3:2; pair LiveView with De-Squeeze), and 2.40:1 Scope records clean 1:1 1-Core widescreen (pair with 2.39:1 Frame Guides)."
+      "badge": "Camera tested",
+      "title": "Full-frame 4K 50p and 60p",
+      "summary": "Keep the full width of your lens at higher frame rates. Camera testing covers 16:9 recording."
     },
     {
       "id": "live-6-mode-open-gate-playback",
-      "name": "Live 6-Mode Open Gate (Movie-Only Menu) & Universal Playback",
+      "name": "Six Open Gate modes",
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -85,13 +85,13 @@
         "tools/src/play_cinema_compat.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/OPEN_GATE_ARCHITECTURE.md",
-      "badge": "Proven · Wave 35",
-      "title": "Live 6-Mode Open Gate (Movie-Only Menu) & Universal Playback",
-      "summary": "Switch live in Movie mode between 4K 3:2, 4K 2.40:1, 5.7K 3:2, 5.7K 2.40:1, 6.9K 2.40:1, and 1080p 3:2 (plus Beyond-5.7K PAL) with native in-camera playback, cross-codec reopen, per-clip auto de-squeeze, and Wave 35 Movie-only menu visibility (hidden cleanly in Stills)."
+      "badge": "Camera tested",
+      "title": "Six Open Gate modes",
+      "summary": "Switch between taller 3:2 and widescreen 2.40:1 formats in Movie mode. Review clips on the camera."
     },
     {
       "id": "pro-4k-bitrates-hevc-webcam",
-      "name": "4K Pro Bitrates (200M/280M), 10-Bit 30p/25p HEVC & USB-C Webcam Guard",
+      "name": "10-bit 4K and USB webcam",
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -102,13 +102,13 @@
         "tools/src/w15_syncrc_stubs_uvc.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Proven on Silicon",
-      "title": "4K Pro Bitrates (200M/280M), 10-Bit 30p HEVC & USB-C Webcam",
-      "summary": "Raise 4K recording bitrates to 200M/280M, capture NTSC 4K 30p and PAL 25p in 10-bit 4:2:2 HEVC, and stream over USB-C Webcam with live Film Looks protected by an automatic 16:9 webcam guard."
+      "badge": "Camera tested",
+      "title": "10-bit 4K and USB webcam",
+      "summary": "Record 10-bit 4:2:2 HEVC at 25p or 30p, raise the bitrate, or use film looks over USB-C."
     },
     {
       "id": "sd-v60-v90-speed-unlock",
-      "name": "SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)",
+      "name": "SD card speed checks",
       "category": "video",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -118,13 +118,13 @@
         "tools/src/sd_speed_unlock_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Wave 24 · Verified",
-      "title": "SD V60/V90 Speed-Class Unlock (Smart V30+ Floor)",
-      "summary": "Clears pre-record V60 and V90 card lockout warnings for high-throughput V30+ SDXC and CFexpress cards, while keeping slow V10/FAT32 cards safely blocked and runtime write protection intact."
+      "badge": "Software tested",
+      "title": "SD card speed checks",
+      "summary": "Some recording modes can use V30 cards. Check sustained write speed before relying on one."
     },
     {
       "id": "silicon-lab-120p-hfr-pal50",
-      "name": "Silicon Lab Modes: 95.5%-FF 1080p 3:2 @ 120p v2, HFR, PAL 50p 12-Bit & 120p Scope",
+      "name": "High-speed Open Gate",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -138,13 +138,13 @@
         "tools/src/scope120p_cp_drv.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md",
-      "badge": "Wave 32 · Dual-Geometry",
-      "title": "Silicon Lab Modes: 95.5%-FF 1080p 3:2 @ 120p v2, HFR, PAL 50p 12-Bit & 120p Scope",
-      "summary": "Opt-in zero-overclock positive-margin silicon modes upgraded in Wave 32: Dual-Geometry 95.54%-FF NTSC / 100.00%-FF PAL 1080p 3:2 at 119.88p/100p, full-height 1080p 3:2 HFR, unbinned 12-bit PAL 50p 2.40:1 CinemaScope, and non-licensed FF 2.40:1 at 120p/100p."
+      "badge": "Experimental",
+      "title": "High-speed Open Gate",
+      "summary": "Try 3:2 slow motion at 100p or 120p in HD, or shoot widescreen at 50p in PAL."
     },
     {
       "id": "imola2-cinema-mastering",
-      "name": "Imola2 Hardware Cinema Mastering",
+      "name": "HEVC texture controls",
       "category": "video",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -154,13 +154,13 @@
         "tools/src/readcheck_imola_master_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_IMOLA2_MASTERING.md",
-      "badge": "Wave 27 · Verified",
-      "title": "Imola2 Hardware Cinema Mastering",
-      "summary": "Opt-in hardware HEVC mastering mode replacing factory high-frequency quantization roll-off with a flat 16×16 cinema matrix, disabled SAO smoothing, and softened deblocking to retain fine filmic texture without touching the coprocessor."
+      "badge": "Software tested",
+      "title": "HEVC texture controls",
+      "summary": "Adjust how the camera compresses fine detail to keep more grain in the image."
     },
     {
       "id": "ff-4k-30p-og-and-12b-scope",
-      "name": "Full-Frame 4K 3:2 Open Gate & 12-Bit Scope at 29.97p",
+      "name": "4K Open Gate at 30p",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -171,13 +171,13 @@
         "tools/src/ntsc30p_file_resolver.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_SILICON_30P_120P_FIXES.md",
-      "badge": "Wave 29 · Lab Silicon",
-      "title": "Full-Frame 4K 3:2 Open Gate & 12-Bit Scope at 29.97p",
-      "summary": "Two positive-margin NTSC 29.97p silicon modes with Wave 29 3:2 Open Gate LiveView and recording forensic fixes: full-frame 4K 3:2 Open Gate with over 20 ms of sensor headroom, plus unbinned 12-bit 4K 2.40:1 CinemaScope with over 12 ms of headroom."
+      "badge": "Experimental",
+      "title": "4K Open Gate at 30p",
+      "summary": "Record 29.97p at 3:2 using the full sensor width, or try 12-bit readout in 2.40:1."
     },
     {
       "id": "shutter-angle-v22-true-cine-ei",
-      "name": "Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI",
+      "name": "Shutter angle and Cine EI",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -189,13 +189,13 @@
         "tools/src/cineei_stubs_v4.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CINEMA_FEATURES.md",
-      "badge": "Proven on Silicon",
-      "title": "Shutter Angle v22 & Dual-ISO 800/3200 True Cine EI",
-      "summary": "Lock exposure cadence by shutter angle (180° ↔ 1/50, 172.8°, 90°) across frame rates, paired with true Dual Native ISO 800 and 3200 Cine EI for clean S-Log3 latitude without LUT banding."
+      "badge": "Camera tested",
+      "title": "Shutter angle and Cine EI",
+      "summary": "Keep motion blur consistent as frame rates change. Use Cine EI with base ISO 800 or 3200 for S-Log3."
     },
     {
       "id": "cinema-lab-big6-main-ctrl-battery",
-      "name": "4-Group Cinema Lab (42 Core + Auto-Hiding G04 Frontier), Big6, Main Control v2 & Battery %",
+      "name": "Cinema Lab menu",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -207,13 +207,13 @@
         "tools/src/main_control_v2.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Proven · W40 Frontier G04",
-      "title": "4-Group Cinema Lab (42 Core + G04 Frontier), Big6, Main Control v2 & Battery %",
-      "summary": "All 42 core cinema tools organized cleanly into three overflow-proof Cinema Lab groups (Video 16 + Tools 18 + Pro Lab 8) plus Wave 40's dedicated Cinema Lab: Frontier group (G04) that surfaces every installed Frontier opt-in on Gold Radio-List menus and auto-hides with 0 blank rows when uninstalled — alongside native Setup Vertical Display, FX3-style Big6, Main Control tiles, 14 unlocked sleepers, and real third-party battery percentage."
+      "badge": "Camera tested",
+      "title": "Cinema Lab menu",
+      "summary": "Find video, photo and monitoring tools in three menu groups. A fourth appears when you add optional tools."
     },
     {
       "id": "focus-rack-hyperfocal-af-limiter-focusmap",
-      "name": "A-B Focus Rack, Hyperfocal Lock, AF Limiter & 45/45 Focus Map",
+      "name": "Focus pulls and limits",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -225,13 +225,13 @@
         "tools/src/focus_rack_core.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
-      "badge": "Proven + v32.2 Fix",
-      "title": "A↔B Focus Rack, Hyperfocal Lock, AF Limiter & Focus Map",
-      "summary": "Automated A↔B electronic focus pulls in physical meters with a v32.2 Off (Standby) default and single-tap 1:1 punch-in exit, one-click Hyperfocal Servo Lock, universal software AF Focus Range Limiter A–B for any E-mount lens, and edge-to-edge 45/45 Focus Map."
+      "badge": "Camera tested",
+      "title": "Focus pulls and limits",
+      "summary": "Move focus between two distances, limit autofocus to a range, or see which areas are sharp."
     },
     {
       "id": "evf-auto-debounce",
-      "name": "EVF Auto:1 / Auto:2 & 500 ms Anti-Chest Debounce",
+      "name": "Viewfinder switching",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -242,13 +242,13 @@
         "tools/src/evf_cave.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Proven on Silicon · W40",
-      "title": "EVF Auto:1 / Auto:2 & 500 ms Anti-Chest Debounce",
-      "summary": "Confirmed on physical Sony a7C II silicon: eliminates accidental viewfinder blackouts during waist-level and gimbal shooting — Auto:1 locks the EVF off whenever the rear LCD is open, and Auto:2 adds a 500 ms proximity debounce, selectable cleanly in Stills and Movie standby."
+      "badge": "Camera tested",
+      "title": "Viewfinder switching",
+      "summary": "Keep the LCD active when it’s open or add a short delay to prevent accidental viewfinder switching."
     },
     {
       "id": "real-spot-xs-xl-custom-af",
-      "name": "Real Spot XS / XL & Custom Cinema AF",
+      "name": "Extra autofocus spots",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -260,13 +260,13 @@
         "tools/src/af_reticle_cave.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Wave 24 · Verified",
-      "title": "Real Spot XS / XL & Custom Cinema AF",
-      "summary": "Reclaimed true precision Spot XS, expanded Spot XL, and custom cinema focus windows that drive both the live autofocus engine and viewfinder reticle in lockstep."
+      "badge": "Software tested",
+      "title": "Extra autofocus spots",
+      "summary": "Use a smaller spot for precise focus or a larger one to follow a moving subject."
     },
     {
       "id": "continuity-ghost-spot-ire",
-      "name": "In-Camera Continuity Ghost / Onion-Skin & Live Spot IRE / Stop Meter",
+      "name": "Frame matching and spot meter",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -278,13 +278,13 @@
         "tools/src/ghost_overlay_neon.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_GHOST_OVERLAY_AND_SPOT_IRE.md",
-      "badge": "Proven · W40 SD + OG Fix",
-      "title": "In-Camera Continuity Ghost / Onion-Skin & Live Spot IRE / Stop Meter",
-      "summary": "Confirmed on physical Sony a7C II silicon: lock a live reference frame in volatile RAM (or export to SD with Wave 40's /dev/mmcaa MBR SDHC/SDXC fix) for 30%/50% Onion-Skin match cuts, 50/50 Split Wipe framing compare, and Edge-Diff tripod alignment heatmaps with full 0..480 Open-Gate coverage — plus a real-time center Spot IRE and S-Log3 Stop readout."
+      "badge": "Camera tested",
+      "title": "Frame matching and spot meter",
+      "summary": "Overlay a saved frame to line up a new take. Measure brightness at a specific point with Spot IRE."
     },
     {
       "id": "zero-lag-60fps-scopes-auto-ettr",
-      "name": "Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR",
+      "name": "Waveforms and false color",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -297,13 +297,13 @@
         "tools/src/scope_dmm_yield.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_LIVEFX_SWIPE_AND_ICONS.md",
-      "badge": "Proven · W40 Scope Icon",
-      "title": "Zero-Lag 60 fps Scopes v4.1 & Live Auto-ETTR",
-      "summary": "13 scope modes including zero-latency 60 fps hardware False Color, 15-stop EL Zone, IRE Spectrum, and 650 nm Astro Red (with automatic direct-NEON fallback so overlays never drop to legend-only in non-Log or Stills), alongside Waveform, Vectorscope, RGB Parade, Auto-ETTR, zero stock-menu leaks, and Wave 40's restored native Gamma/Waveform Scope Curve menu icon."
+      "badge": "Camera tested",
+      "title": "Waveforms and false color",
+      "summary": "Check exposure in real time with a waveform, EL Zone and false color. Use a vectorscope to check color."
     },
     {
       "id": "spectral-3d-mluts-16-slot-pool",
-      "name": "11-Stock Spectral 3D MLUTs v4, Real-Time LUT Canvas & 16-Slot Pool",
+      "name": "Monitor LUTs",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -315,13 +315,13 @@
         "tools/lut_lab_generator.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_COLOR_SCIENCE.md",
-      "badge": "Proven + v32.2 Fix",
-      "title": "11-Stock Spectral 3D MLUTs v4, Real-Time LUT Canvas & 16-Slot Pool",
-      "summary": "Eleven instant zero-USB hardware 3D monitor LUTs built from colorimetric print curves (Kodak 2383 D65/D55, Fuji 3513DI, ARRI Reveal 709, CineStill 800T, Tri-X 400 + 5 classic stocks) with v32.2 pure-volatile Movie Display LUT activation, paired with Studio Hub's 17-recipe LUT Canvas and a 16-slot volatile RAM USB pool."
+      "badge": "Camera tested",
+      "title": "Monitor LUTs",
+      "summary": "Preview 11 film and display looks while shooting, or bring in custom LUTs from Studio Hub."
     },
     {
       "id": "rear-lcd-d65-calibration",
-      "name": "Rear LCD D65 Color Calibration (EVF Stock)",
+      "name": "LCD color calibration",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -332,13 +332,13 @@
         "tools/src/lcd_d65_cal_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Wave 24 · Verified",
-      "title": "Rear LCD D65 Color Calibration (EVF Stock)",
-      "summary": "Corrects the rear monitor's factory lifted shadows and cool gray tint with balanced D65 Studio and Warm Cinema gamma curves while leaving the OLED EVF 100% factory calibrated."
+      "badge": "Software tested",
+      "title": "LCD color calibration",
+      "summary": "Choose a neutral D65 or warm preview on the rear screen without changing the viewfinder."
     },
     {
       "id": "frame-guides-mattes-grids-desqueeze",
-      "name": "Frame Guides, 6 Mattes, 23 Grids & Anamorphic De-Squeeze",
+      "name": "Frame guides and de-squeeze",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -351,13 +351,13 @@
         "tools/src/markers_og_cave.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE15_CINEMA_LAB_AND_FF60P.md",
-      "badge": "Proven · Wave 39 Ticks",
-      "title": "Frame Guides, 6 Mattes, 23 Grids & Anamorphic De-Squeeze",
-      "summary": "12 dual-aspect framing guides upgraded in Wave 39 with inner corner ticks, 3 px inward edge-midpoint ticks, refined 4 px hairline center cross, and dual-delivery REC Timer / 3 px Crimson Tally safe-band guards — alongside 6 blackout mattes, 23 composition grids, full-gate Sony markers & free grids 1–4, plus 11 anamorphic de-squeeze choices across EVF, LCD, and HDMI."
+      "badge": "Camera tested",
+      "title": "Frame guides and de-squeeze",
+      "summary": "Compose for multiple aspect ratios, add grids and see anamorphic footage at the right proportions."
     },
     {
       "id": "digital-tc-slate-sd-bench-shutter-guard",
-      "name": "Digital TC Slate, SD Write Benchmark & Shutter-Close Guard",
+      "name": "Timecode slate and SD test",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -368,13 +368,13 @@
         "tools/src/digital_slate_core.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_FEEL_AND_SLATE.md",
-      "badge": "Proven on Silicon · W40",
-      "title": "Full-Bleed Open-Gate Digital TC Slate, SD Write Benchmark & Shutter-Close Guard",
-      "summary": "Confirmed on physical Sony a7C II silicon: full-bleed edge-to-edge 640×480 LCD and 1024×768 EVF Open-Gate cinema clapboard (zero wasted margins, live movie FPS + SMPTE TC + corner ticks + hideCpWidget), hardware sync beep, sensor hours and thermal JSON sidecars upgraded in Wave 40 with /dev/mmcaa MBR SD detection, in-camera SD sustained write benchmark, 1-tap Shutter-Close guard, and live Proxy-OFF warning."
+      "badge": "Camera tested",
+      "title": "Timecode slate and SD test",
+      "summary": "Show a full-screen slate with timecode, play a sync beep or check the card’s write speed."
     },
     {
       "id": "optical-cinema-textures",
-      "name": "ARRI-Style Optical Cinema Textures & Grain-Preserving HEVC",
+      "name": "Image texture profiles",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -385,13 +385,13 @@
         "tools/src/cinema_textures_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
-      "badge": "Proven on Silicon · W25",
-      "title": "ARRI-Style Optical Cinema Textures & Grain-Preserving HEVC",
-      "summary": "Six decoupled optical texture profiles—Stock (Off) default, Organic 500T, Soft Pro-Mist, Deep Contrast, and S16 Fine Grain with one-tap Restore Stock Now—retaining filmic luminance micro-texture while keeping factory chroma noise reduction and EVF color untouched."
+      "badge": "Camera tested",
+      "title": "Image texture profiles",
+      "summary": "Choose a softer image, more contrast or finer grain. Switch back to the standard look from the menu."
     },
     {
       "id": "live-neon-film-fx",
-      "name": "Live Film FX: Open-Gate Full-Frame (0..480) & Zero-Lag NEON Halation / Grain",
+      "name": "Live grain and halation",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -403,13 +403,13 @@
         "tools/src/live_halation_neon.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_LIVEFX_SWIPE_AND_ICONS.md",
-      "badge": "Proven · W40 Open-Gate 0..480",
-      "title": "Live Film FX: Open-Gate Full-Frame (0..480) & Zero-Lag NEON Halation / Grain",
-      "summary": "Upgraded in Wave 40 for full-frame 0..480 Open-Gate and Stills viewport coverage (eliminating 16:9 top/bottom cutoff) and zero trailing lag via fast 4-slot AdamSequencer primary capture + half-res 320×240 NEON halation with empty-row skipping (1.85×–2.59× faster) alongside crisp 1:1 640×480 24 fps 35mm grain."
+      "badge": "Camera tested",
+      "title": "Live grain and halation",
+      "summary": "Preview 35mm grain and a soft glow around highlights across the whole Open Gate frame."
     },
     {
       "id": "camera-to-timeline-post-bridge",
-      "name": "Camera-to-Timeline Post Bridge (DaVinci CSV, ALE, EDL & Gyroflow)",
+      "name": "Post Bridge exports",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -420,13 +420,13 @@
         "apps/studio_hub/post_bridge_api.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_CINEMA_ECOSYSTEM.md",
-      "badge": "Wave 28 · Verified",
-      "title": "Camera-to-Timeline Post Bridge (DaVinci CSV, ALE, EDL & Gyroflow)",
-      "summary": "Scan your camera SD card directly inside Studio Hub to merge Digital TC Slate sidecars with Sony clip XML metadata, exporting DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL markers, and Gyroflow Open Gate / anamorphic readiness reports."
+      "badge": "Software tested",
+      "title": "Post Bridge exports",
+      "summary": "Bring slate and clip metadata into Resolve, Avid or Gyroflow from your SD card."
     },
     {
       "id": "film-rolls-fl23-atomic-recipes",
-      "name": "12 Photochemical Film Rolls (incl. Native FL2/FL3) & 9 Atomic Recipes (800T 3200K)",
+      "name": "Film looks for photos and video",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -437,13 +437,13 @@
         "tools/src/film_recipes_block.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE10_FEATURES_AND_QEMU.md",
-      "badge": "Proven + Wave 24",
-      "title": "12 Photochemical Film Rolls & 9 Atomic Recipes (800T 3200K)",
-      "summary": "Twelve calibrated Fuji, Kodak, and Ricoh color profiles matching identically across Photo and Movie, plus nine one-tap atomic recipes including CineStill 800T with automatic 3200K Tungsten white balance."
+      "badge": "Camera tested",
+      "title": "Film looks for photos and video",
+      "summary": "Choose from 12 color profiles and nine recipes to keep stills and video consistent."
     },
     {
       "id": "xpan-stills-double-exposure-dct-grain",
-      "name": "Custom Crop (9 Ratios + Leica M11 Automatic Upright XMP), 33 MP Double Exposure & 35mm Grain",
+      "name": "Custom crops and double exposure",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -455,13 +455,13 @@
         "tools/src/stills_fx_core.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_MELANIN_CINEMA_AND_UPRIGHT.md",
-      "badge": "Proven · W40 /dev/mmcaa SD",
-      "title": "Custom Crop (9 Ratios + Leica M11 Automatic Upright XMP), 33 MP Double Exposure & 35mm Grain",
-      "summary": "Full 9-ratio Custom Crop (65:24 XPAN, 2.35:1, 2.40:1, 16:9, 1:1, 4:5, 9:16, 5:4, 7:6) saving cropped JPEGs plus non-destructive Adobe crs: XMP sidecars with Leica M11 Automatic Upright tags (live IMU pitch, roll, and 35mm-eq focal length) — upgraded in Wave 40 with /dev/mmcaa MBR SDHC/SDXC support alongside untouched 33 MP RAWs, double exposure, and Direct-DCT 35mm grain."
+      "badge": "Camera tested",
+      "title": "Custom crops and double exposure",
+      "summary": "Frame panoramas or vertical photos, combine two exposures and save crop settings alongside the original."
     },
     {
       "id": "native-precapture-timeshift",
-      "name": "Native CP Pre-Capture Time-Shift (0.3 s / 0.5 s / 1.0 s)",
+      "name": "Pre-capture",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -472,13 +472,13 @@
         "tools/builders/build_precap_timeshift_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Proven on Silicon · W40",
-      "title": "Native CP Pre-Capture Time-Shift (0.3 s / 0.5 s / 1.0 s)",
-      "summary": "Confirmed on physical Sony a7C II silicon: reclaimed native coprocessor TimeshiftQueueController buffering 0.3 s, 0.5 s, or 1.0 s of stills before full shutter release (S2) on half-press (S1) or AF-ON with live PRE-CAP BUFFERING cues and zero flash or NVRAM writes."
+      "badge": "Camera tested",
+      "title": "Pre-capture",
+      "summary": "Half-press to buffer up to one second of stills before you take the shot."
     },
     {
       "id": "zero-nvram-pixel-shift",
-      "name": "Zero-NVRAM Native Pixel Shift (Wave 40 M-Mode, FlashStatus & Interval Sub-Row Fix)",
+      "name": "Pixel Shift",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -489,13 +489,13 @@
         "tools/builders/build_pixel_shift_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
-      "badge": "Wave 40 · M-Mode & Sub-Row Fix",
-      "title": "Zero-NVRAM Native Pixel Shift (Wave 40 M-Mode & Sub-Row Fix)",
-      "summary": "Native tripod 4-shot and 16-shot Pixel Shift with permanent-storage isolation — fixed in Wave 40 so Manual mode (M == 4) is accepted alongside P/A/S, pop-up-less stock FlashMode no longer triggers false lockouts when no external flash is attached, and interval sub-rows arm Pixel Shift cleanly before capture."
+      "badge": "Software tested",
+      "title": "Pixel Shift",
+      "summary": "Combine the detail of 4 or 16 tripod shots. Works in P, A, S and Manual exposure modes."
     },
     {
       "id": "raw-nr-stack-and-cinemadng-14b",
-      "name": "In-Camera 14-Bit RAW NR, 3-Shot RAW HDR Merge, 4-Shot Pixel Shift Merge & CinemaDNG 1.4",
+      "name": "RAW stacking and CinemaDNG",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -508,13 +508,13 @@
         "tools/cinema_dng_packager.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
-      "badge": "Wave 40 · /dev/mmcaa SD Fix",
-      "title": "In-Camera 14-Bit RAW NR, 3-Shot RAW HDR Merge, 4-Shot Pixel Shift Merge & CinemaDNG 1.4",
-      "summary": "Fixed in Wave 40 for real-silicon MBR SDHC/SDXC cards (/dev/mmcaa partition detection + guarded Ver. 2.01 PLT fallbacks + verified capture-active flag): in-camera 3-Shot Exposure-Bracketed RAW HDR Merge (+9.06 dB 16-bit Linear DNG in /DCIM/103RAWN/), 4-Shot Pixel Shift True-RGB Bayer Merge (33 MP 16-bit DNG in /DCIM/109PXSH/), 4/8/16f RAW NR (+41.62 dB ghost guard), and 14-bit CinemaDNG 1.4."
+      "badge": "Software tested",
+      "title": "RAW stacking and CinemaDNG",
+      "summary": "Merge shots for lower noise, HDR or a Pixel Shift image. Save the results as DNG files."
     },
     {
       "id": "suspend-to-ram-wake-heal-auto-restore",
-      "name": "Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore",
+      "name": "Session recovery",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -525,13 +525,13 @@
         "tools/sd_profile_sync.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_WAKE_HEAL_PROVEN.md",
-      "badge": "Proven · 911 ms + W40",
-      "title": "Suspend-to-RAM Wake-Heal (911 ms) & SD Profile Auto-Restore",
-      "summary": "Hardware-proven volatile RAM recovery keeps active modules alive across sleep and power switches in under a second with zero flash writes — hardened in v32.2 with DMM yield coordination, early-resume CP boot retries, expanded 16-module Lab coverage, and the twin resume-crash guard, paired with optional SD profile sync and USB Auto-Restore."
+      "badge": "Camera tested",
+      "title": "Session recovery",
+      "summary": "Keep your tools active through sleep with Wake-Heal. Save a profile to the SD card for reloading after a battery change."
     },
     {
       "id": "astro-and-macro-lab",
-      "name": "Astro & Macro Lab: In-Camera Focus Stack, >30s Bulb & Star HFR",
+      "name": "Macro and night photography",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -542,13 +542,13 @@
         "tools/src/astro_macro_core.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE25_TEXTURES_ASTRO_AND_POLISH.md",
-      "badge": "Wave 25 · Verified",
-      "title": "Astro & Macro Lab: In-Camera Focus Stack, >30s Bulb & Star HFR",
-      "summary": "In-camera automated A→B macro focus stacking calculated from true optical depth of field, hardware-timed Bulb exposures beyond 30 seconds with automatic thermal cooling gaps, and a 650 nm night-vision star sharpness meter."
+      "badge": "Software tested",
+      "title": "Macro and night photography",
+      "summary": "Stack focus for close-ups, take exposures longer than 30 seconds and check star focus in red light."
     },
     {
       "id": "motion-and-time-lab",
-      "name": "Motion & Time Lab: Smooth Reflection, Holy-Grail & HyperTL",
+      "name": "Time-lapse and long exposures",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -560,13 +560,13 @@
         "tools/src/motion_lab_neon.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md",
-      "badge": "Wave 27 · Verified",
-      "title": "Motion & Time Lab: Smooth Reflection, Holy-Grail & HyperTL",
-      "summary": "Zero-ND multi-frame water and cloud smoothing rendered on-camera, automated Holy-Grail day-to-night exposure ramping timelapse, and focus-ramping HyperTL grouped cleanly inside Cinema Lab."
+      "badge": "Software tested",
+      "title": "Time-lapse and long exposures",
+      "summary": "Smooth moving water, adjust exposure from day to night or shift focus over a time-lapse."
     },
     {
       "id": "camera-bt-wireless-mic",
-      "name": "Camera-Side Bluetooth Wireless Mic & Android Companion",
+      "name": "Android wireless microphone",
       "category": "stills",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -578,13 +578,13 @@
         "tools/src/avcam_bt_audio_cave.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_BT_MIC.md",
-      "badge": "Wave 27 · Opt-In Module",
-      "title": "Camera-Side Bluetooth Wireless Mic & Android Companion",
-      "summary": "Turn an Android phone into a low-latency 48 kHz wireless microphone over Bluetooth Classic SPP with opt-in camera-side audio bridging, soft-knee peak limiting, live VU metering, IMA-ADPCM long-range streaming, and automatic stale-bond recovery."
+      "badge": "Experimental",
+      "title": "Android wireless microphone",
+      "summary": "Use an Android phone as a Bluetooth microphone and watch the input level on the camera."
     },
     {
       "id": "forensics-doctor-fresh-setup-ci",
-      "name": "Forensics Doctor, macOS Apple Silicon Build Support, Best-Effort --putback & 46-Suite + Mach-O CI",
+      "name": "Studio Hub diagnostics",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -596,13 +596,13 @@
         "tools/tests/test_macos_macho_compile.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_MACOS_AND_PUTBACK_FIX.md",
-      "badge": "Wave 40 · macOS + Put-Back",
-      "title": "Forensics Doctor, macOS Apple Silicon Support, Best-Effort --putback & 46-Suite + Mach-O CI",
-      "summary": "First-class macOS Apple Silicon offline build support (Mach-O HOST_TEST fixes across 229 C sources, isolated Zig cache, and test_macos_macho_compile.py CI), best-effort --putback recovery with last_applied_suite.json mismatch warnings, 1-Click Privacy-Scrubbed Diagnostics ZIP export, 373 SHA-256 pinned modules, and 46 GCC -Werror C test suites."
+      "badge": "Software tested",
+      "title": "Studio Hub diagnostics",
+      "summary": "Check your setup offline, review errors and export a diagnostics report with personal information removed."
     },
     {
       "id": "directors-monitor-visual-setup-auto-restore",
-      "name": "60fps Browser Director's Monitor, 1-Click BODYDATA.DAT Setup & Zero-Click Auto-Restore",
+      "name": "Director’s Monitor",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -613,13 +613,13 @@
         "apps/studio_hub/server.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_MACOS_AND_PUTBACK_FIX.md",
-      "badge": "Wave 40 · macOS Hardened",
-      "title": "60fps Director's Monitor, Hardened macOS Studio Hub, MST 1–10 Canvas & Auto-Restore",
-      "summary": "Zero-terminal visual setup inside Studio Hub v40.0 with hardened macOS launch reliability (native /usr/bin/open, loopback readiness poll, Homebrew PATH bootstrap, and ad-hoc .app codesigning), ~4-second Battery-Swap Auto-Restore Watch, 60fps pure-browser Director's Monitor with MST 1–10 Melanin canvas, live Optical QR Sync SVG generator, and 1-click CinemaDNG 1.4 packaging."
+      "badge": "Software tested",
+      "title": "Director’s Monitor",
+      "summary": "Preview color, compare framing and check exposure on your computer. Reload a saved profile after a battery swap."
     },
     {
       "id": "studio-hub-6-app-ecosystem",
-      "name": "Studio Hub v40.0 (First-Class macOS Apple Silicon) & 6-App Remote Control Ecosystem",
+      "name": "Studio Hub and remote control",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -631,13 +631,13 @@
         "apps/desktop/loader_model.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/CROSS_PLATFORM_APPS.md",
-      "badge": "Proven · v40.0",
-      "title": "Studio Hub v40.0 (First-Class macOS Apple Silicon) & 6-App Remote Control Ecosystem",
-      "summary": "Focused 5-view Studio Hub v40.0 across Windows, macOS Apple Silicon (hardened launcher, ad-hoc codesigned .app, Gatekeeper quarantine one-liner), and Linux: Quick Install with Cinema Flagship, Film & Stills, Custom Pick & Frontier Toggles across 373 pinned modules, best-effort --putback recovery, 1-Click Setup & Auto-Restore Watch, Director's Monitor, Post Bridge with Clean Photos/Videos SD Organizer, and Doctor with 1-Click Diagnostics ZIP — alongside WebUSB loader, Android OTG, BT Mic, Pi Zero Wi-Fi Bridge, and iOS companion."
+      "badge": "Camera tested",
+      "title": "Studio Hub and remote control",
+      "summary": "Manage presets on Windows, Apple silicon Macs or Linux. Use companion tools to control a session remotely."
     },
     {
       "id": "6k-30p-12bit-cinemascope",
-      "name": "6K 30p 12-Bit CinemaScope (5760x2400)",
+      "name": "6K widescreen at 30p",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -648,13 +648,13 @@
         "tools/src/og6k30p_scope_file_resolver.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_6K30P_SILICON_REPORT.md",
-      "badge": "Wave 31 · Silicon Lab",
-      "title": "6K 30p 12-Bit CinemaScope (5760×2400)",
-      "summary": "Full-width unbinned 12-bit widescreen capture at NTSC 29.97p delivering crisp 2.40:1 cinema framing with +12.23 ms sensor readout headroom and Universal Lab Wake-Heal support in volatile RAM."
+      "badge": "Experimental",
+      "title": "6K widescreen at 30p",
+      "summary": "Try full-width 5760 × 2400 capture at 29.97p with 12-bit sensor readout."
     },
     {
       "id": "pro-audio-lab-smpte-ltc",
-      "name": "Pro Audio Lab & SMPTE LTC Timecode Generator",
+      "name": "Audio meters and timecode",
       "category": "monitoring",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -666,13 +666,13 @@
         "tools/src/pro_audio_lab_core.h"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
-      "badge": "Proven · W40 SD Tone Fix",
-      "title": "Pro Audio Lab & SMPTE LTC Timecode Generator",
-      "summary": "Confirmed on physical Sony a7C II silicon and upgraded in Wave 40 with /dev/mmcaa MBR SDHC/SDXC support for 1 kHz -20 dB calibration tone (/DCIM/106AUD/CAL_1KHZ.WAV) and broadcast SMPTE ST 12-1 80-bit LTC WAV generation, alongside stereo VU peak-hold meters, L/R phase correlation, and live audio scope."
+      "badge": "Camera tested",
+      "title": "Audio meters and timecode",
+      "summary": "Check stereo levels and phase, record a calibration tone or generate an LTC timecode file."
     },
     {
       "id": "cinema-vitals-thermal-shield-look-forge-fcpxml",
-      "name": "Cinema Vitals (±1 deg Emerald Horizon Snap & REC Auto-Quiet), 48 C Thermal Shield, Look Forge & Apple FCPXML",
+      "name": "Camera status and level",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -684,13 +684,13 @@
         "tools/cinema_post_bridge.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINEMA_VITALS_AND_THERMAL_SHIELD.md",
-      "badge": "Proven · W40 /dev/mmcaa SD",
-      "title": "Cinema Vitals (±1° Emerald Horizon Snap & REC Auto-Quiet), 48 °C Thermal Shield & Look Forge",
-      "summary": "Real kernel temperature/battery/SD vitals pill with ARRI/Leica ±1° Emerald True-Level Horizon Snap, REC-time auto-quiet HUD dimming (<15% battery / >=48 °C alert override), automatic 48 °C Thermal Shield, Wave 40 /dev/mmcaa MBR SD fix for black-box CSV telemetry & free-space readout, Look Forge, and Final Cut Pro .fcpxml v1.10 export."
+      "badge": "Camera tested",
+      "title": "Camera status and level",
+      "summary": "Check the horizon, battery, temperature and card space. The display quiets down while recording."
     },
     {
       "id": "all-34-language-unlock-force-english",
-      "name": "All-34 Language Unlock & 1-Click Force-English (JP / KR / CN)",
+      "name": "Menu languages",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -702,13 +702,13 @@
         "tools/src/lang_unlock_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_LANGUAGE_UNLOCK.md",
-      "badge": "Wave 31 · Global",
-      "title": "All-34 Language Unlock & 1-Click Force-English (JP / KR / CN)",
-      "summary": "Unlock all 34 built-in Ver. 2.01 UI languages on Japanese, South Korean, and Asian a7C II bodies — or switch straight to English in one click from macOS, Windows, or Linux with zero flash writes."
+      "badge": "Software tested",
+      "title": "Menu languages",
+      "summary": "Choose from 34 built-in menu languages on supported regional bodies, including English."
     },
     {
       "id": "cine-fiz-4-point-focus-sequencer",
-      "name": "4-Point Programmable Cinema FIZ Focus Cue Sequencer",
+      "name": "Four-point focus pulls",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -720,13 +720,13 @@
         "tools/src/cine_fiz_cue_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINE_FIZ_SEQUENCER.md",
-      "badge": "Wave 31 · Default-ON",
-      "title": "4-Point Programmable Cinema FIZ Focus Cue Sequencer",
-      "summary": "Store up to four repeatable focus marks (A, B, C, D) on any native E-mount lens and execute smooth cosine-eased multi-beat pulls with adjustable duration, automatic dwell timing, and instant manual ring abort."
+      "badge": "Software tested",
+      "title": "Four-point focus pulls",
+      "summary": "Save up to four focus distances and set the travel and hold time for each mark."
     },
     {
       "id": "sd-session-snapshot-2s-slate-mobile-remote",
-      "name": "Remote Control (Mobile Wi-Fi & Pi Zero), SD Session Snapshot & 2.0 s Slate",
+      "name": "Remote control and snapshots",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -738,13 +738,13 @@
         "apps/bridge/static/remote.html"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md",
-      "badge": "Wave 31 · Default-ON",
-      "title": "Remote Control (Mobile Wi-Fi & Pi Zero), SD Session Snapshot & 2.0 s Slate",
-      "summary": "Control and reload your camera over Wi-Fi with the Mobile Director's Remote, $15 Pi Zero 2 W pocket bridge, Studio Hub, Android OTG, or iOS companion — paired with atomic CRC-32 SD Session Snapshots (SESSION_STATE.BIN + Slots A/B, 0 camera NVRAM) and a 2.0 s Digital Slate."
+      "badge": "Software tested",
+      "title": "Remote control and snapshots",
+      "summary": "Control the camera over Wi-Fi and store two session profiles on an SD card."
     },
     {
       "id": "hardware-cinema-control",
-      "name": "Hardware Cinema Control (Dual Front+Rear REC Tally LEDs, Hybrid Shutter, Stealth Dim & 120 Hz EVF)",
+      "name": "Recording lights and display",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -756,13 +756,13 @@
         "tools/builders/build_hw_cinema_ctrl_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_HW_CINEMA_CTRL.md",
-      "badge": "Proven on Silicon · W40",
-      "title": "Hardware Cinema Control (Dual Front+Rear REC Tally LEDs, Hybrid Shutter, Stealth Dim & 120 Hz EVF)",
-      "summary": "Drives both the physical front lamp and rear access LED as cinema REC tally lights while recording, automatically switches EFCS↔E-Shutter at 1/1000 s to preserve round fast-prime bokeh, adds Stealth & 48 °C Thermal LCD Auto-Dim, and locks the OLED EVF to smooth 120 Hz."
+      "badge": "Camera tested",
+      "title": "Recording lights and display",
+      "summary": "Use front and rear tally lights, dim the screen, run the viewfinder at 120 Hz or switch shutter types automatically."
     },
     {
       "id": "sq-240p-200p-vroi-slowmo",
-      "name": "True 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo (Zero Overclock)",
+      "name": "Slow motion up to 240p",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -775,13 +775,13 @@
         "tools/builders/build_sq240p_file_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md",
-      "badge": "Lab · v32.2 REC Fix",
-      "title": "True 239.76p 10× / 200p 8× V-ROI S&Q Slow-Mo (Zero Overclock)",
-      "summary": "Unlocks genuine 239.76 fps (10× slow motion at 1280×544 Scope) in NTSC and 200.00 fps (8× slow motion at 1280×720) in PAL at zero sensor overclock, paired with S&Q 10-bit 4:2:2 recording, v32.2 S&Q recording fixes across all XAVC formats, and 100% Universal Lab Wake-Heal coverage in volatile RAM."
+      "badge": "Experimental",
+      "title": "Slow motion up to 240p",
+      "summary": "Capture 10× slow motion at 239.76p in NTSC or 8× at 200p in PAL using a cropped sensor area."
     },
     {
       "id": "vertical-display-and-ntsc-skip",
-      "name": "Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup",
+      "name": "Vertical display",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -793,13 +793,13 @@
         "tools/builders/build_vertical_ntsc_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_VERTICAL_NTSC.md",
-      "badge": "Proven on Silicon · W32",
-      "title": "Native Vertical Display (0 NVRAM) & Skip NTSC/PAL Wake Popup",
-      "summary": "Unlocks Sony's native Setup → Vertical Display orientation setting directly in volatile RAM with zero NVRAM writes, and eliminates the repetitive \"Running on NTSC.\" / \"Running on PAL.\" nag dialog every time the camera wakes."
+      "badge": "Camera tested",
+      "title": "Vertical display",
+      "summary": "Rotate camera information for portrait shooting and skip the NTSC or PAL reminder on wake."
     },
     {
       "id": "still-to-lut-wratten-bw-vfx-bridge",
-      "name": "Movie-Still -> 48 KB IPSX LUT Cloner, Wratten B&W / Zone I-X & Blender/Nuke VFX Bridge",
+      "name": "Reference looks and VFX exports",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -812,13 +812,13 @@
         "tools/prep_storyboard_ref.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_STILL_TO_LUT_AND_VFX_BRIDGE.md",
-      "badge": "Wave 32 · Studio Hub",
-      "title": "Movie-Still → 48 KB IPSX LUT Cloner, Wratten B&W / Zone I–X & Blender/Nuke VFX Bridge",
-      "summary": "Drop any reference movie still into Studio Hub to synthesize a matched 33³ .cube and 48 KB in-camera IPSX LUT in pure stdlib Python, monitor with 6 optical Wratten B&W (#25A/#21/#8/#11) and Ansel Adams Zone I–X LUTs, and export printable Production Camera Reports plus Blender 4.x / Nuke .chan VFX camera rigs in one click."
+      "badge": "Software tested",
+      "title": "Reference looks and VFX exports",
+      "summary": "Create a LUT from a reference still, try black-and-white filters or export camera settings to Blender and Nuke."
     },
     {
       "id": "smart-proxy-autogate-and-resume-guard",
-      "name": "Smart Proxy Auto-Gate & Wake-Resume Crash Guard",
+      "name": "Automatic proxy control",
       "category": "video",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -830,13 +830,13 @@
         "tools/tests/test_proxy_autogate_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE23_PROXY_UX_SAFETY.md",
-      "badge": "Proven · W32.1 + v32.2",
-      "title": "Smart Proxy Auto-Gate & Wake-Resume Crash Guard",
-      "summary": "Automatically mutes Proxy Recording upstream on 100p/120p/240p, Full-Frame 4K 60p, and 2-Core Lab modes while keeping 24p/25p 5.7K/6.9K Proxy playback intact — paired with dual Suspend-to-RAM resume crash guards (v32.2 Hook 3) so sleep and power switches recover cleanly without toggling Proxy manually."
+      "badge": "Camera tested",
+      "title": "Automatic proxy control",
+      "summary": "Pause proxy recording for incompatible high-speed modes and keep proxies available in supported modes."
     },
     {
       "id": "beat-fuji-sooc-mist-chrome",
-      "name": "Beat-Fuji SOOC: Optical Black/White Mist (HDF), Color Chrome & 12-Preset Recipe Studio",
+      "name": "Mist and color recipes",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -848,13 +848,13 @@
         "tools/sooc_recipe_studio.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_MELANIN_CINEMA_AND_UPRIGHT.md",
-      "badge": "Wave 40 · /dev/mmcaa SD",
-      "title": "Beat-Fuji SOOC: Optical Mist (HDF), Color Chrome & 12-Preset Recipe Studio",
-      "summary": "In-camera Optical Black Mist (1/8 and 1/4), White Mist HDF highlight bloom, and Fuji-style Color Chrome (Weak / Strong) baked directly into JPEGs alongside a clean original copy — upgraded in Wave 40 with /dev/mmcaa MBR SDHC/SDXC support — paired with Studio Hub's 12-preset SOOC Recipe Studio (8 classic + 4 Real-Tone Melanin presets)."
+      "badge": "Software tested",
+      "title": "Mist and color recipes",
+      "summary": "Add soft highlights or richer colors to JPEGs while saving a clean copy. Build recipes in Studio Hub."
     },
     {
       "id": "clean-photos-videos-organizer",
-      "name": "Clean Photos/ & Videos/ SD Card Organizer (Read-Only Source)",
+      "name": "SD card organizer",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -865,13 +865,13 @@
         "apps/studio_hub/server.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURE_TEST_PIPELINE.md",
-      "badge": "Wave 33.2 · Studio Hub",
-      "title": "Clean Photos/ & Videos/ SD Card Organizer (Read-Only Source)",
-      "summary": "Replaces Sony's cryptic DCIM and PRIVATE/M4ROOT/CLIP maze with clean Photos/ and Videos/ folders on your drive — pairing Gyroflow XML sidecars, separating Proxies and CinemaDNG/Ultra HDR cleanly, SHA-256 verifying every copy, and never modifying a single byte on your SD card."
+      "badge": "Software tested",
+      "title": "SD card organizer",
+      "summary": "Copy media into Photos and Videos folders, keep metadata with each clip and verify the copies."
     },
     {
       "id": "cinema-lab-pro-ai-uhdr-swipe",
-      "name": "Cinema Lab Pro: Movie Clean Swipe, Real E-Shutter + Dial Switch SFX, Instant Snap Focus, Auto AI & Ultra HDR",
+      "name": "Clean display and snap focus",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -888,13 +888,13 @@
         "tools/src/swipe_clean_ui_cave.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_LIVEFX_SWIPE_AND_ICONS.md",
-      "badge": "Proven · W40 Swipe/SFX/Snap",
-      "title": "Cinema Lab Pro: Movie Clean Swipe, Real E-Shutter + Dial Switch SFX, Instant Snap Focus & Ultra HDR",
-      "summary": "Third overflow-proof Cinema Lab group upgraded in Wave 40: Movie Clean Double-Swipe (synchronous PROP_FLUSH hiding ALL native Sony & opposite-side touch icons with unconditional Swipe-Left restore), real Electronic Shutter capture sound trigger + new Row 6 Dial Switch SFX (Movie ↔ Stills chime), instant menu Snap Focus / Lock (2.5m immediate drive + cycle, plus 24mm GM Custom Key tip), restored Cinema Scopes curve icon, Auto Subject AI, Bad-Pixel DDX, IBIS Assist, and Ultra HDR (/dev/mmcaa SD fix)."
+      "badge": "Camera tested",
+      "title": "Clean display and snap focus",
+      "summary": "Hide overlays with two swipes, jump to a preset focus distance and customize shutter and dial sounds."
     },
     {
       "id": "camera-arcade-suite",
-      "name": "Camera Arcade Suite: 1993 DOOM E1M1 + DOOM-Grade Digital Rain, Cinema Snake & Lens Breakout + Speaker SFX (--arcade-optin)",
+      "name": "Camera Arcade",
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -907,13 +907,13 @@
         "tools/builders/build_arcade_optin_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_ARCADE_SUITE_POLISH.md",
-      "badge": "Proven · W40 Arcade Suite",
-      "title": "Camera Arcade Suite: DOOM E1M1 + Upgraded Rain, Snake & Breakout + Speaker SFX (--arcade-optin)",
-      "summary": "Confirmed on physical Sony a7C II silicon and elevated across every mode in Wave 40: Authentic 1993 DOOM E1M1 Hangar plus DOOM-grade Digital Rain (Dual-Trace CRT Oscilloscope + 3 phosphor modes), Cinema Snake (Emerald Viper mascot + Golden Film Reel), and Lens Breakout (2-Hit Titanium Bricks + G-Master Aperture Iris), all sharing riveted metallic 640×64 cabinet STBARs, key-swallow protection, full-screen hideCpWidget clarity, and unified gated speaker SFX."
+      "badge": "Camera tested",
+      "title": "Camera Arcade",
+      "summary": "Play optional games with sound on the camera’s rear screen."
     },
     {
       "id": "continuous-24p-internal-raw-video-lab",
-      "name": "Wave 34 Path A: Opt-In Continuous 24p Internal Bayer RAW Video (.MLV -> CinemaDNG 1.4)",
+      "name": "Internal RAW video",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -926,13 +926,13 @@
         "tools/mlv_to_cinemadng.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE34_CONTINUOUS_RAW_VIDEO_SILICON_RESEARCH.md",
-      "badge": "Wave 40 · G04 + /dev/mmcaa",
-      "title": "Opt-In Continuous 24p Internal Bayer RAW Video (.MLV → CinemaDNG 1.4)",
-      "summary": "Experimental opt-in lab mode (--lab-raw-video, surfaced in Cinema Lab: Frontier G04 on a Gold Radio-List leaf with Wave 40's /dev/mmcaa MBR SD fix) tapping pre-ISP Bayer video frames via zero-CP-load PCIe DMA with ARM64 NEON lossless LJ92 compression (safe 1-frame Silicon Probe, 2.3K 3:2 Open Gate, 2.3K 16:9 Low-RS, and 3.5K LJ92) writing .MLV v2.0 for DaVinci Resolve CinemaDNG 1.4."
+      "badge": "Experimental",
+      "title": "Internal RAW video",
+      "summary": "Test 24p Bayer RAW capture and convert the resulting MLV files to CinemaDNG."
     },
     {
       "id": "wireless-bt-a2dp-headphone-monitor",
-      "name": "Wireless Bluetooth A2DP Headphone Monitoring (--bt-a2dp)",
+      "name": "Bluetooth headphone monitoring",
       "category": "monitoring",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -945,13 +945,13 @@
         "tools/tests/test_bt_a2dp_mon_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE35_BT_A2DP_HEADPHONE_MONITOR.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "Wireless Bluetooth A2DP Headphone Monitoring (--bt-a2dp)",
-      "summary": "Opt-in wireless monitoring module surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf: pairs Bluetooth earbuds or headphones directly with the camera's live A2DP stack for 48 kHz stereo monitoring, low-latency mode, automatic reconnect, and a 1 kHz headphone test tone."
+      "badge": "Experimental",
+      "title": "Bluetooth headphone monitoring",
+      "summary": "Listen to stereo camera audio on Bluetooth headphones and play a test tone to check the connection."
     },
     {
       "id": "oversampled-58k-4k50p-and-35k-hd",
-      "name": "5.8K (5760x2400) 12-Bit Unbinned PAL 50p & Full-Frame 3.5K HD 50/59.94p (--lab-58k-50p)",
+      "name": "5.8K widescreen at 50p",
       "category": "video",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -963,13 +963,13 @@
         "tools/tests/test_og58k_50p_file_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE35_58K_50P_AND_35K_HD_SILICON.md",
-      "badge": "Wave 35 · Silicon Lab",
-      "title": "5.8K (5760×2400) 12-Bit PAL 50p & Full-Frame 3.5K HD 50/59.94p (--lab-58k-50p)",
-      "summary": "Opt-in Wave 35 silicon lab mode unlocking exact IMX710 5760×2400 12-bit unbinned PAL 50p (18.942 ms readout < 20.0 ms, +1.058 ms margin, 0E/0W Oracle) plus full-frame 3.5K oversampled 1080p 50p/59.94p in 10-bit 4:2:2 — strictly in volatile RAM with Universal Lab Wake-Heal."
+      "badge": "Experimental",
+      "title": "5.8K widescreen at 50p",
+      "summary": "Try 12-bit 5760 × 2400 readout in PAL or full-frame oversampled HD at 50p or 59.94p."
     },
     {
       "id": "bt-earbud-mic-airpods-xm5",
-      "name": "Direct AirPods / WF-1000XM5 BT Earbuds Wireless Mic (--bt-earbud-mic)",
+      "name": "Bluetooth earbud microphones",
       "category": "monitoring",
       "verification": "lab_rd",
       "brick_risk": "none_ram_only",
@@ -982,13 +982,13 @@
         "tools/src/bt_earbud_mic_msbc.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE36_BT_EARBUD_MIC_IMPLEMENTATION.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "Direct AirPods / WF-1000XM5 BT Earbuds Wireless Mic (--bt-earbud-mic)",
-      "summary": "Opt-in Approach B live in-RAM Bluetooth H4/eSCO sidecar hook surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf with zero custom kernel modules: pairs standard HFP 1.6 earbuds with pure-integer 16 kHz mSBC (69.22 dB) and 8 kHz CVSD decoders, plus a zero-patch 5-second hardware probe."
+      "badge": "Experimental",
+      "title": "Bluetooth earbud microphones",
+      "summary": "Use a compatible headset microphone as an audio input without a separate receiver."
     },
     {
       "id": "field-auto-triggers",
-      "name": "Field Auto-Triggers: Trap Focus, Motion, Lightning & Audio Clap (--field-triggers)",
+      "name": "Automatic photo triggers",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1000,13 +1000,13 @@
         "tools/builders/build_field_triggers_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE36_FIELD_TRIGGERS_AND_VINTAGE_LENS.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "Field Auto-Triggers: Trap Focus, Motion, Lightning & Audio Clap (--field-triggers)",
-      "summary": "Hands-free wildlife, street, and studio triggers surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf strictly in volatile RAM: Trap Focus (Single and <=20-shot Burst), tripod Motion Auto-Capture on read-only LiveView, 10 ms Lightning flash-spike detection, and Audio Clap."
+      "badge": "Software tested",
+      "title": "Automatic photo triggers",
+      "summary": "Take a photo when a subject comes into focus, something moves, lightning strikes or you clap."
     },
     {
       "id": "vintage-manual-lens-bank",
-      "name": "Vintage Manual Lens Bank & Live Sharpness Bar (--vintage-lens)",
+      "name": "Manual lens presets",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1018,13 +1018,13 @@
         "tools/builders/build_vintage_lens_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE36_FIELD_TRIGGERS_AND_VINTAGE_LENS.md",
-      "badge": "Wave 40 · G04 + /dev/mmcaa",
-      "title": "Vintage Manual Lens Bank & Live Sharpness Bar (--vintage-lens)",
-      "summary": "Eight-slot adapted manual lens bank (28mm–200mm plus SD LENSES.CFG with Wave 40's /dev/mmcaa MBR SD fix) surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf, switching Sony SteadyShot manual IBIS focal length instantaneously across all 47 steps with a 20 Hz sharpness bar."
+      "badge": "Software tested",
+      "title": "Manual lens presets",
+      "summary": "Save the focal lengths of eight adapted lenses for stabilization and use a live sharpness meter to focus."
     },
     {
       "id": "wifi-browser-gallery-lut-uploader",
-      "name": "PIN-Gated 5 GHz On-Camera Wi-Fi Browser Gallery & Volatile .cube Uploader (--wifi-gallery)",
+      "name": "Wi-Fi gallery",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1036,13 +1036,13 @@
         "tools/builders/build_wifi_gallery_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Wave 40 · G04 + /dev/mmcaa",
-      "title": "PIN-Gated 5 GHz On-Camera Wi-Fi Browser Gallery & .cube Uploader (--wifi-gallery)",
-      "summary": "Direct on-camera HTTP/1.1 media gallery on port 8088 over 5 GHz Wi-Fi surfaced in Cinema Lab: Frontier (G04) — fixed in Wave 40 on a Gold Radio-List leaf (eliminating the Voice Memo numeric stepper) with /dev/mmcaa MBR SDHC/SDXC support, CSPRNG 6-digit PIN + 5-strike lockout, HTTP 206 streaming downloads, and volatile RAM .cube LUT staging."
+      "badge": "Software tested",
+      "title": "Wi-Fi gallery",
+      "summary": "Browse and download media or upload a LUT from a browser using the camera’s PIN-protected gallery."
     },
     {
       "id": "webusb-browser-ram-loader",
-      "name": "Zero-Install WebUSB Browser RAM Loader (tools/webusb_loader/)",
+      "name": "WebUSB loader",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1054,13 +1054,13 @@
         "tools/tests/test_webusb_loader.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE36_WIFI_GALLERY_AND_WEBUSB.md",
-      "badge": "Wave 36 · WebUSB",
-      "title": "Zero-Install WebUSB Browser RAM Loader (Chrome / Edge / Android OTG)",
-      "summary": "Standalone zero-CDN offline browser loader for desktop Chrome/Edge and unrooted Android Chrome over USB-C OTG: mandatory WebCrypto SHA-256 pre-flight refusal gate, wire-level 4-path safety guard blocking NVRAM/NOR commands, and built-in hardware-free Dry-Run Self-Test."
+      "badge": "Software tested",
+      "title": "WebUSB loader",
+      "summary": "Prepare a session in a compatible desktop browser or Android Chrome. A dry run works without a camera."
     },
     {
       "id": "full-frame-apple-live-photo",
-      "name": "Full-Frame Apple Live Photo (--apple-live-photo)",
+      "name": "Apple Live Photos",
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1072,13 +1072,13 @@
         "tools/builders/build_apple_live_photo_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Wave 40 · G04 + /dev/mmcaa",
-      "title": "Full-Frame Apple Live Photo (--apple-live-photo)",
-      "summary": "Surfaced in Cinema Lab: Frontier (G04) and fixed in Wave 40 on a Gold Radio-List leaf (eliminating Sony's Rec Frame Rate FPS hijack) with /dev/mmcaa MBR SDHC/SDXC support: captures paired full-frame 33 MP JPEGs (lossless Sony EXIF + Apple Content Identifier UUID) and 15 fps QuickTime .MOV clips into DCIM/100LIVE_ for native Apple Photos playback."
+      "badge": "Software tested",
+      "title": "Apple Live Photos",
+      "summary": "Pair a full-resolution photo with a short video for playback in Apple Photos."
     },
     {
       "id": "face-only-video-af-and-burst-throttle",
-      "name": "Face-Only Video AF Hold & Smart Burst Buffer Throttle (--face-af-burst)",
+      "name": "Face tracking and burst buffer",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1090,13 +1090,13 @@
         "tools/builders/build_face_af_burst_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE37_LIVE_PHOTO_AND_FACE_AF_BURST.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "Face-Only Video AF Hold & Smart Burst Buffer Throttle (--face-af-burst)",
-      "summary": "Surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf: prevents background focus hunting in video by holding focus when a tracked face or eye leaves frame (0.5 s / 1.5 s / 1.0 s grace) and releasing on re-entry; adds a live Stills remaining-buffer gauge and soft cadence throttle."
+      "badge": "Software tested",
+      "title": "Face tracking and burst buffer",
+      "summary": "Hold focus when a face leaves the frame. Check the remaining buffer during a burst of stills."
     },
     {
       "id": "real-tone-melanin-cinema-lab",
-      "name": "Real-Tone Melanin Cinema Lab: MST 1-10 False Color, 4 Spectral MLUTs & Sheen Spot Meter (--melanin-lab)",
+      "name": "Skin tone monitoring",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1110,13 +1110,13 @@
         "tools/sooc_recipe_studio.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "Real-Tone Melanin Cinema Lab: MST 1–10 False Color, 4 Spectral MLUTs & Spot Meter (--melanin-lab)",
-      "summary": "Surfaced in Cinema Lab: Frontier (G04) and fixed in Wave 40 on a Gold Radio-List leaf (eliminating Rec Frame Rate FPS hijack/crash + commit acknowledgement fix): world-first in-camera Monk Skin Tone (MST 1–10) False Color at 0 ms HW IPSX for Rec.709 and S-Log3 (with Embed-LUT guard), 4 spectral 33³ Melanin MLUTs paired with SOOC Recipes, and live Sheen + Shadow Spot Meter."
+      "badge": "Software tested",
+      "title": "Skin tone monitoring",
+      "summary": "Check skin exposure against the Monk Skin Tone scale with false color, a spot meter and four LUTs."
     },
     {
       "id": "af-pro-melanin-safe-ae",
-      "name": "AF Pro & Melanin-Safe Face-AE Tuning (--af-pro) + Quantitative AF Evaluation Harness",
+      "name": "Autofocus presets",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1130,13 +1130,13 @@
         "tools/af_bench/af_eval_harness.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_AF_SILICON_AND_ECOSYSTEM_RD.md",
-      "badge": "Wave 40 · G04 Frontier",
-      "title": "AF Pro & Melanin-Safe Face-AE Tuning (--af-pro) + Quantitative AF Eval Harness",
-      "summary": "Six live volatile AF/AE presets (AF-C Sports Lock, Melanin-Safe AE+AF decoupling Face-Priority Multi Metering from Eye-AF, Low-Light Dim-Face, Cinema Rack Smooth, Anti-Hunt + HUD) with dual-read lock telemetry, 180-degree overhead compensation, and bit-exact rollback — paired with a 5-scenario offline Quantitative AF Evaluation Harness and honest cross-camera R&D."
+      "badge": "Software tested",
+      "title": "Autofocus presets",
+      "summary": "Tune autofocus response for sports, dim light or a smooth focus pull. Adjust face exposure separately."
     },
     {
       "id": "usb-c-uac2-digital-mic",
-      "name": "USB-C UAC2 Digital Wireless Mic Input (--usb-mic)",
+      "name": "USB-C microphone input",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1149,13 +1149,13 @@
         "tools/tests/test_usb_audio_mic_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE39_USB_MIC_AND_QR_LABS.md",
-      "badge": "Wave 40 · G04 Frontier",
-      "title": "USB-C UAC2 Digital Wireless Mic Input (--usb-mic)",
-      "summary": "Direct 48 kHz digital stereo and -6 dB dual-mono safety track capture from USB-C wireless mic receivers (DJI Mic 2, Rode Wireless Pro, Zoom F3) via Ver. 2.01's compiled snd-usb-audio.ko into the proven audio ring — zero 3.5 mm analog preamp hiss, pure-integer +6 dB gain & soft peak limiter, and a read-only Row 1 hardware probe."
+      "badge": "Software tested",
+      "title": "USB-C microphone input",
+      "summary": "Record digital audio from a compatible USB-C receiver with an optional quieter safety track."
     },
     {
       "id": "optical-qr-sync-and-crew-qr",
-      "name": "Optical QR Sync & On-Screen Crew QR Renderer (--qr-labs)",
+      "name": "QR timecode and slate sync",
       "category": "ergonomics",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1169,13 +1169,13 @@
         "tools/qr_labs_gen.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE39_USB_MIC_AND_QR_LABS.md",
-      "badge": "Wave 40 · G04 Frontier",
-      "title": "Optical QR Sync & On-Screen Crew QR Renderer (--qr-labs)",
-      "summary": "Pure-integer GF(256) Reed-Solomon optical QR scanner sampling read-only LiveView luma to jam sub-frame timecode (!T), Roll/Scene/Take (!S into Digital Slate), and preset cues (!C) directly through the lens — plus a high-contrast 640×480 on-screen QR card renderer for Wi-Fi Gallery PIN/URL, Active Slate + TC, and Camera Rig Cards paired with Studio Hub and tools/qr_labs_gen.py."
+      "badge": "Software tested",
+      "title": "QR timecode and slate sync",
+      "summary": "Scan a QR code to sync timecode and slate details, or display a code for the crew."
     },
     {
       "id": "native-hw-srt-and-browser-monitor",
-      "name": "Zero-Cable Native Hardware SRT & PIN-Gated Browser Monitor (--srt-monitor)",
+      "name": "Wireless video monitoring",
       "category": "monitoring",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1188,13 +1188,13 @@
         "tools/tests/test_srt_stream_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE39_SRT_AND_ANAMORPHIC_IBIS.md",
-      "badge": "Wave 40 · G04 Frontier",
-      "title": "Zero-Cable Native Hardware SRT & PIN-Gated Browser Monitor (--srt-monitor)",
-      "summary": "Zero-cable wireless monitoring built on Ver. 2.01's compiled Haivision libsrt v1.4.4 (UDP port 9000 AES-128 encrypted MPEG-TS listener) paired with a zero-script PIN-gated HTTP MJPEG live preview on port 8089 (constant-time 6-digit PIN + 5-strike 300 s lockout + Dual SRT & Web fan-out) powered by a zero-allocation pure-integer JPEG encoder."
+      "badge": "Software tested",
+      "title": "Wireless video monitoring",
+      "summary": "Send video to OBS or VLC over SRT, or watch a PIN-protected live view in a browser."
     },
     {
       "id": "true-anamorphic-ibis-scaling",
-      "name": "True Anamorphic IBIS Directional Scaling & 90° Vertiscope (--anamorphic-ibis)",
+      "name": "Anamorphic stabilization",
       "category": "video",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
@@ -1207,9 +1207,9 @@
         "tools/tests/test_anamorphic_ibis_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Wave 40 · G04 Radio-List",
-      "title": "True Anamorphic IBIS Directional Scaling & 90° Vertiscope (--anamorphic-ibis)",
-      "summary": "Surfaced in Cinema Lab: Frontier (G04) on a relocated Gold Radio-List leaf: eliminates horizontal anamorphic IBIS wobble via a verified 52-byte volatile coprocessor directional gain hook delivering 1.33×–2.0× Yaw/Pitch scaling, automatic 90° Vertiscope axis inversion with 15° hysteresis, live Anamorphic De-Squeeze sync, active-recording interlock guard, and bit-exact factory restore on Off."
+      "badge": "Software tested",
+      "title": "Anamorphic stabilization",
+      "summary": "Adjust horizontal and vertical stabilization separately for anamorphic lenses from 1.33× to 2×."
     }
   ],
   "wave32_parity_blueprints": [

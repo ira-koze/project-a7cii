@@ -1,717 +1,294 @@
-/* Project a7C II — Interactive Site Runtime (v40.0)
- * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
- */
-
+/* Project a7C II — site navigation, feature finder and interactive previews. */
 (function () {
   "use strict";
 
   const root = document.documentElement;
-  root.classList.add("js-ready");
+  const byId = (id) => document.getElementById(id);
+  const all = (selector) => Array.from(document.querySelectorAll(selector));
+  const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const defaultTitle = document.title;
+  const main = byId("main-content");
+  const header = byId("site-topbar");
+  const nav = byId("site-nav");
+  const menuButton = byId("menu-toggle");
+  const pages = all("main > [data-page]");
+  const themeButton = byId("theme-toggle");
+  const smallScreen = window.matchMedia("(max-width: 930px)");
+  const progress = byId("read-progress-bar");
 
-  const prefersReduced =
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const isFinePointer =
-    window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-
-  /* ------------------------------------------------------------------
-   * 0. Shared Design-Engineering Craft Primitives (Gliding Pill + Sheen)
-   * ------------------------------------------------------------------ */
-  const glideControllers = [];
-
-  function attachGlidingIndicator(container, itemSelector, isActiveFn, mode) {
-    if (!container) return { sync: function () {} };
-    const kind = mode === "underline" ? "underline" : "pill";
-    const indicator = document.createElement("span");
-    indicator.className = kind === "underline" ? "glide-underline" : "glide-pill";
-    indicator.setAttribute("aria-hidden", "true");
-    container.classList.add("has-glide");
-    container.insertBefore(indicator, container.firstChild);
-
-    let initialized = false;
-    function sync() {
-      const items = Array.prototype.slice.call(container.querySelectorAll(itemSelector));
-      const active = items.find(isActiveFn);
-      if (!active || active.offsetWidth <= 0) {
-        indicator.style.opacity = "0";
-        return;
-      }
-      const x = active.offsetLeft;
-      const y = active.offsetTop;
-      const w = active.offsetWidth;
-      const h = active.offsetHeight;
-      if (kind === "underline") {
-        const inset = Math.min(10, Math.round(w * 0.12));
-        indicator.style.width = Math.max(12, w - inset * 2) + "px";
-        indicator.style.transform = "translate3d(" + (x + inset) + "px, 0, 0)";
-      } else {
-        indicator.style.width = w + "px";
-        indicator.style.height = h + "px";
-        indicator.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
-      }
-      indicator.style.opacity = "";
-      if (!initialized) {
-        initialized = true;
-        if (!prefersReduced) {
-          window.requestAnimationFrame(function () {
-            window.requestAnimationFrame(function () {
-              container.classList.add("glide-ready");
-            });
-          });
-        } else {
-          container.classList.add("glide-ready");
-        }
-      }
-    }
-
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(function () {
-        sync();
-      });
-      ro.observe(container);
-    }
-
-    const ctrl = { sync: sync };
-    glideControllers.push(ctrl);
-    window.requestAnimationFrame(sync);
-    return ctrl;
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    const dark = theme === "dark";
+    themeButton.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#0c0d0f" : "#f8f7f4";
   }
-
-  window.addEventListener(
-    "resize",
-    function () {
-      glideControllers.forEach(function (c) {
-        c.sync();
-      });
-    },
-    { passive: true }
-  );
-
-  /* Fine-pointer top-edge architectural specular sheen (isolated to active card) */
-  if (isFinePointer && !prefersReduced) {
-    const sheenSel = ".onboard-card, .cap-card, .gallery-card, .compare-card, .install-strip__step, .hub-preset-pill, .safety-strip";
-    let sheenRaf = 0;
-    let sheenCard = null;
-    let sheenClientX = 0;
-    document.addEventListener(
-      "pointermove",
-      function (e) {
-        if (e.pointerType && e.pointerType !== "mouse" && e.pointerType !== "pen") return;
-        const card = e.target && typeof e.target.closest === "function" ? e.target.closest(sheenSel) : null;
-        if (!card) return;
-        sheenCard = card;
-        sheenClientX = e.clientX;
-        if (!sheenRaf) {
-          sheenRaf = window.requestAnimationFrame(function () {
-            sheenRaf = 0;
-            if (!sheenCard) return;
-            const rect = sheenCard.getBoundingClientRect();
-            const relX = Math.max(0, Math.min(rect.width, sheenClientX - rect.left));
-            sheenCard.style.setProperty("--sheen-x", relX.toFixed(1) + "px");
-          });
-        }
-      },
-      { passive: true }
-    );
-  }
-
-  /* ------------------------------------------------------------------
-   * 1. Global Filmmaker | Engineer View Switcher
-   * ------------------------------------------------------------------ */
-  const viewSwitchGroup = document.getElementById("view-switch-group");
-  const viewGlide = attachGlidingIndicator(
-    viewSwitchGroup,
-    "[data-view-mode]",
-    function (el) {
-      return el.getAttribute("aria-pressed") === "true";
-    },
-    "pill"
-  );
-  const viewBtns = Array.prototype.slice.call(document.querySelectorAll("[data-view-mode]"));
-  const switchBackBtn = document.getElementById("switch-back-filmmaker");
-  const allDrawers = Array.prototype.slice.call(document.querySelectorAll("details.hood:not(.faq-item):not(.howto-item), details.deep-dive"));
-
-  function applyViewMode(mode, shouldToggleDrawers) {
-    const next = mode === "engineer" ? "engineer" : "filmmaker";
-    root.setAttribute("data-view", next);
-
-    viewBtns.forEach(function (btn) {
-      btn.setAttribute("aria-pressed", btn.getAttribute("data-view-mode") === next ? "true" : "false");
-    });
-    viewGlide.sync();
-
-    if (shouldToggleDrawers) {
-      allDrawers.forEach(function (det) {
-        det.open = next === "engineer";
-      });
-    }
-
-    try {
-      localStorage.setItem("a7cii-site-view", next);
-    } catch (_) {
-      /* Storage unavailable */
-    }
-  }
-
-  (function initViewMode() {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("view") === "engineer") {
-        applyViewMode("engineer", true);
-        return;
-      }
-    } catch (_) {
-      /* Ignore */
-    }
-    applyViewMode("filmmaker", false);
-  })();
-
-  viewBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      applyViewMode(btn.getAttribute("data-view-mode"), true);
-    });
+  applyTheme(root.dataset.theme);
+  themeButton.addEventListener("click", () => {
+    applyTheme(root.dataset.theme === "light" ? "dark" : "light");
+    try { localStorage.setItem("a7cii-site-theme", root.dataset.theme); } catch (_) {}
   });
 
-  if (switchBackBtn) {
-    switchBackBtn.addEventListener("click", function () {
-      applyViewMode("filmmaker", true);
-    });
+  function setMenu(open) {
+    menuButton.setAttribute("aria-expanded", String(open));
+    menuButton.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    header.classList.toggle("menu-open", open);
   }
-
-  /* ------------------------------------------------------------------
-   * 2. Appearance Toggle (Obsidian Dark default, optional Paper Light)
-   * ------------------------------------------------------------------ */
-  const themeBtn = document.getElementById("theme-toggle");
-  const themeLabel = document.getElementById("theme-toggle-label");
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-
-  function applyTheme(mode) {
-    const next = mode === "light" ? "light" : "dark";
-    root.setAttribute("data-theme", next);
-    if (themeLabel) {
-      themeLabel.textContent = next === "dark" ? "Light" : "Dark";
+  menuButton.addEventListener("click", () => setMenu(!header.classList.contains("menu-open")));
+  smallScreen.addEventListener("change", () => setMenu(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && header.classList.contains("menu-open")) {
+      setMenu(false);
+      menuButton.focus();
     }
-    if (themeMeta) {
-      themeMeta.setAttribute("content", next === "dark" ? "#0c0d10" : "#f3f2ee");
-    }
-    try {
-      localStorage.setItem("a7cii-site-theme", next);
-    } catch (_) {
-      /* Storage unavailable */
-    }
+  });
+  function dismissMenu(event) {
+    if (header.classList.contains("menu-open") && !nav.contains(event.target) && !menuButton.contains(event.target)) setMenu(false);
   }
+  document.addEventListener("pointerdown", dismissMenu);
+  document.addEventListener("focusin", dismissMenu);
 
-  try {
-    const savedTheme = localStorage.getItem("a7cii-site-theme");
-    if (savedTheme === "light" || savedTheme === "dark") {
-      applyTheme(savedTheme);
-    }
-  } catch (_) {
-    /* Ignore */
+  function updateProgress() {
+    const range = document.documentElement.scrollHeight - window.innerHeight;
+    progress.style.transform = "scaleX(" + (range > 0 ? Math.min(1, Math.max(0, window.scrollY / range)) : 0) + ")";
   }
+  window.addEventListener("scroll", updateProgress, { passive: true });
+  window.addEventListener("resize", updateProgress);
+  if (window.ResizeObserver) new ResizeObserver(updateProgress).observe(main);
 
-  if (themeBtn) {
-    themeBtn.addEventListener("click", function () {
-      const current = root.getAttribute("data-theme") === "light" ? "light" : "dark";
-      applyTheme(current === "dark" ? "light" : "dark");
-    });
-  }
-
-  /* ------------------------------------------------------------------
-   * 3. Scroll-Activated Header Hairline, Reading Progress & Calm Reveals
-   * ------------------------------------------------------------------ */
-  const progressBar = document.getElementById("read-progress-bar");
-  const siteTopbar = document.getElementById("site-topbar");
-  if (progressBar || siteTopbar) {
-    let ticking = false;
-    function updateScrollChrome() {
-      const y = window.scrollY || 0;
-      if (siteTopbar) {
-        siteTopbar.classList.toggle("is-scrolled", y > 12);
-      }
-      if (progressBar) {
-        const doc = document.documentElement;
-        const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
-        const ratio = Math.min(1, Math.max(0, y / maxScroll));
-        progressBar.style.transform = "scaleX(" + ratio.toFixed(4) + ")";
-      }
-      ticking = false;
-    }
-    window.addEventListener(
-      "scroll",
-      function () {
-        if (!ticking) {
-          ticking = true;
-          window.requestAnimationFrame(updateScrollChrome);
-        }
-      },
-      { passive: true }
-    );
-    updateScrollChrome();
-  }
-
-  const revealNodes = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
-  function revealVisibleNow() {
-    const vh = window.innerHeight || 900;
-    const hashId = window.location.hash ? window.location.hash.slice(1) : "";
-    const hashTarget = hashId ? document.getElementById(hashId) : null;
-    revealNodes.forEach(function (el) {
-      if (el.classList.contains("is-visible")) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.top < vh * 1.15 && rect.bottom > -200) {
-        el.classList.add("is-visible");
-      } else if (hashTarget && (el === hashTarget || el.contains(hashTarget))) {
-        el.classList.add("is-visible");
-      }
-    });
-  }
-
-  if (prefersReduced || typeof IntersectionObserver === "undefined") {
-    revealNodes.forEach(function (el) {
-      el.classList.add("is-visible");
-    });
-  } else {
-    const revealIO = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (entry) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            revealIO.unobserve(entry.target);
-          }
-        });
-      },
-      { rootMargin: "160px 0px 80px 0px", threshold: 0.01 }
-    );
-    revealNodes.forEach(function (el) {
-      revealIO.observe(el);
-    });
-    revealVisibleNow();
-    window.requestAnimationFrame(revealVisibleNow);
-    window.addEventListener("load", revealVisibleNow);
-    window.addEventListener("scroll", revealVisibleNow, { passive: true });
-    window.addEventListener("hashchange", function () {
-      revealVisibleNow();
-      window.setTimeout(revealVisibleNow, 80);
-    });
-  }
-
-  /* ------------------------------------------------------------------
-   * 4. Hero Live Camera Monitor Preview Switcher
-   * ------------------------------------------------------------------ */
-  const HERO_PREVIEWS = {
-    ff60p: {
-      src: "assets/renders/ff60p_open_gate_toast.png",
-      alt: "Rendered Sony a7C II camera screen displaying Full-Frame 4K 60p 3:2 Open Gate confirmation toast cleanly below the recording timer",
-      tag: "640×480 OSD",
-      caption: "Full-Frame 4K 60p and Open Gate confirmation banner positioned below the recording timer."
-    },
-    waveform: {
-      src: "assets/renders/focus_rack_waveform.png",
-      alt: "Rendered camera screen showing live A to B focus pull track in meters beside a compact live exposure waveform",
-      tag: "FOCUS + SCOPE",
-      caption: "A↔B focus distance scale in meters paired beside a compact exposure waveform."
-    },
-    elzone: {
-      src: "assets/renders/el_zone_exposure.png",
-      alt: "Rendered camera screen displaying 15-stop EL Zone color scale legend with focus pull track",
-      tag: "60 FPS EL ZONE",
-      caption: "15-stop EL Zone exposure map with bottom stop legend, hardware-accelerated at 60 fps."
-    },
-    wakeheal: {
-      src: "assets/renders/wake_heal_restored.png",
-      alt: "Rendered Sony a7C II camera screen displaying Proven Suspend-to-RAM Wake-Heal CP Restored OK confirmation banner",
-      tag: "PROVEN · 911 MS",
-      caption: "Silicon-proven Wake-Heal restores all 92 active coprocessor spans in 911 ms after sleep with zero flash writes."
-    }
+  // Keep the width fixed so changing aspect ratio only crops the top and bottom.
+  const aspectRatios = {
+    open: ["3:2  OPEN GATE", "Open Gate uses the full height of the 3:2 frame."],
+    wide: ["16:9  STANDARD", "Standard video trims the top and bottom of the 3:2 frame."],
+    scope: ["2.40:1  SCOPE", "Scope keeps a narrower horizontal strip for a widescreen composition."]
   };
-
-  const heroTabs = Array.prototype.slice.call(document.querySelectorAll("[data-hero-preview]"));
-  const heroImg = document.getElementById("hero-preview-img");
-  const heroCaption = document.getElementById("hero-preview-caption");
-  const heroTag = document.getElementById("hero-preview-tag");
-
-  heroTabs.forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      const key = tab.getAttribute("data-hero-preview");
-      const item = HERO_PREVIEWS[key];
-      if (!item) return;
-
-      heroTabs.forEach(function (t) {
-        t.setAttribute("aria-selected", t === tab ? "true" : "false");
-      });
-
-      if (heroImg) {
-        heroImg.src = item.src;
-        heroImg.alt = item.alt;
-      }
-      if (heroCaption) heroCaption.textContent = item.caption;
-      if (heroTag) heroTag.textContent = item.tag;
+  const frameButtons = all("[data-ratio]");
+  frameButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.ratio;
+      byId("framing-demo").dataset.frame = key;
+      byId("frame-label").textContent = aspectRatios[key][0];
+      byId("frame-description").textContent = aspectRatios[key][1];
+      frameButtons.forEach((other) => other.setAttribute("aria-pressed", String(button === other)));
     });
   });
 
-
-  /* ------------------------------------------------------------------
-   * 4A. Interactive 3-Path Onboarding Chooser
-   * ------------------------------------------------------------------ */
-  const ONBOARD_PATHS = {
+  // Setup guide. Only parameters for the local preview change here.
+  const onboardPaths = {
     flagship: {
-      title: "Full Cinema Lab Flagship — Everything Ready, Nothing Forced On",
-      body: "Loads Movie-only 6-Mode Open Gate, Uncropped 4K 50p/60p, Smart Proxy Auto-Gate, 42 core Cinema Lab tools across 3 clean groups plus Wave 40's auto-hiding Cinema Lab: Frontier (G04) group for all 14 Frontier opt-ins — upgraded with /dev/mmcaa MBR SD detection across all 12 SD modules, Open-Gate full-frame 0..480 zero-lag Live Film FX, Movie Clean Double-Swipe, Pixel Shift M-mode & sub-row arming, real E-Shutter + Dial Switch SFX, instant menu Snap Focus, restored Cinema Scopes curve icon, and 911 ms Wake-Heal in one USB-C session (with best-effort --putback recovery and first-class macOS Apple Silicon support).",
-      steps: "In Studio Hub: Quick Install → Cinema Flagship (Default) → Click Apply (~55 s · 0 NAND writes)",
-      hubTab: "quick",
-      hubPreset: "flagship"
+      title: "Cinema Flagship",
+      description: "Shoot full-frame 4K 60p or Open Gate with exposure scopes, focus tools and film looks.",
+      steps: "Quick Install → Cinema Flagship"
     },
     film_stills: {
-      title: "Fuji-Style Film & Stills — Tactile SOOC Stills, Stock 16:9 Video",
-      body: "Loads 12 Photo==Movie Film Rolls, Beat-Fuji Optical Black/White Mist (HDF) & Color Chrome, Custom Crop (65:24 XPAN, 2.35:1, 4:5, 9:16, 5:4, 7:6) + Leica M11 Automatic Upright RAW XMP sidecars (/dev/mmcaa MBR SD fix), 33 MP Double Exposure, 35mm grain, Real E-Shutter Capture Sounds + Dial Switch SFX, Silicon-Proven Pre-Capture, and In-Camera RAW NR/HDR/Pixel Shift Merge — paired with Studio Hub's Clean Photos/Videos SD Organizer and 12-preset SOOC Recipe Studio (8 classic + 4 Real-Tone Melanin).",
-      steps: "In Studio Hub: Quick Install → Film & Stills (Quick Mode) → Click Apply (~22 s · 0 NAND writes)",
-      hubTab: "quick",
-      hubPreset: "film_stills"
+      title: "Film & Stills",
+      description: "Add film profiles, grain, mist and panoramic crops. Keep the standard 16:9 video modes.",
+      steps: "Quick Install → Film & Stills"
     },
     custom_pick: {
-      title: "Custom Pick — Toggle Only the Exact Features You Want (Zero Terminal)",
-      body: "Want just Uncropped Full-Frame 4K 50p/60p + automatic Proxy safety + Wake-Heal, or just Scopes + Shutter Angle? Open Studio Hub's Custom Modules view and toggle only what you care about in 2 clicks — every other camera menu stays untouched.",
-      steps: "In Studio Hub: Custom Modules tab → Keep only your desired toggles checked → Click Apply (0 NAND writes)",
-      hubTab: "modules",
-      hubPreset: null
+      title: "Custom Modules",
+      description: "Select individual tools, such as uncropped 4K 60p or an exposure waveform.",
+      steps: "Custom Modules → Choose tools"
     }
   };
-
-  const onboardBtns = Array.prototype.slice.call(document.querySelectorAll("[data-onboard-path]"));
-  const onboardDetailTitle = document.getElementById("onboard-detail-title");
-  const onboardDetailBody = document.getElementById("onboard-detail-body");
-  const onboardDetailSteps = document.getElementById("onboard-detail-steps");
-  const onboardPreviewBtn = document.getElementById("onboard-preview-btn");
-  let activeOnboardPath = "flagship";
-
-  function selectOnboardPath(key) {
-    const spec = ONBOARD_PATHS[key] || ONBOARD_PATHS.flagship;
-    activeOnboardPath = ONBOARD_PATHS[key] ? key : "flagship";
-    onboardBtns.forEach(function (btn) {
-      btn.setAttribute("aria-pressed", btn.getAttribute("data-onboard-path") === activeOnboardPath ? "true" : "false");
-    });
-    if (onboardDetailTitle) onboardDetailTitle.textContent = spec.title;
-    if (onboardDetailBody) onboardDetailBody.textContent = spec.body;
-    if (onboardDetailSteps) onboardDetailSteps.textContent = spec.steps;
-  }
-
-  onboardBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      selectOnboardPath(btn.getAttribute("data-onboard-path"));
+  const onboardButtons = all("[data-onboard-path]");
+  let chosenPath = "flagship";
+  onboardButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      chosenPath = button.dataset.onboardPath;
+      const item = onboardPaths[chosenPath];
+      byId("onboard-detail-title").textContent = item.title;
+      byId("onboard-detail-body").textContent = item.description;
+      byId("onboard-detail-steps").textContent = item.steps;
+      onboardButtons.forEach((other) => other.setAttribute("aria-pressed", String(button === other)));
     });
   });
-
-  if (onboardPreviewBtn) {
-    onboardPreviewBtn.addEventListener("click", function () {
-      const spec = ONBOARD_PATHS[activeOnboardPath] || ONBOARD_PATHS.flagship;
-      if (typeof selectHubPrevTab === "function") {
-        selectHubPrevTab(spec.hubTab, false);
-      }
-      if (spec.hubPreset) {
-        const targetPresetBtn = document.querySelector('[data-hub-prev-preset="' + spec.hubPreset + '"]');
-        if (targetPresetBtn) targetPresetBtn.click();
-      }
-      const hubSec = document.getElementById("studio-hub");
-      if (hubSec && typeof hubSec.scrollIntoView === "function") {
-        hubSec.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
-      }
-    });
-  }
-
-  /* ------------------------------------------------------------------
-   * 4B. At a Glance — Accessible Category Tabs (Gliding Underline + Keys)
-   * ------------------------------------------------------------------ */
-  const glanceTablist = document.getElementById("glance-tablist");
-  const glanceGlide = attachGlidingIndicator(
-    glanceTablist,
-    "[data-glance]",
-    function (el) {
-      return el.getAttribute("aria-selected") === "true";
-    },
-    "underline"
-  );
-  const glanceTabs = Array.prototype.slice.call(document.querySelectorAll("#glance-tablist [data-glance]"));
-  const glancePanels = {
-    video: document.getElementById("gpanel-video"),
-    color: document.getElementById("gpanel-color"),
-    monitoring: document.getElementById("gpanel-monitoring"),
-    focus: document.getElementById("gpanel-focus"),
-    ecosystem: document.getElementById("gpanel-ecosystem")
-  };
-
-  function selectGlanceTab(key, shouldFocus) {
-    glanceTabs.forEach(function (tab) {
-      const active = tab.getAttribute("data-glance") === key;
-      tab.setAttribute("aria-selected", active ? "true" : "false");
-      tab.tabIndex = active ? 0 : -1;
-      if (active && shouldFocus) {
-        tab.focus();
-      }
-      if (active && typeof tab.scrollIntoView === "function") {
-        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    });
-    Object.keys(glancePanels).forEach(function (k) {
-      const panel = glancePanels[k];
-      if (panel) panel.hidden = k !== key;
-    });
-    glanceGlide.sync();
-  }
-
-  glanceTabs.forEach(function (tab, idx) {
-    tab.tabIndex = idx === 0 ? 0 : -1;
-    tab.addEventListener("click", function () {
-      selectGlanceTab(tab.getAttribute("data-glance"), false);
-    });
-    tab.addEventListener("keydown", function (e) {
-      let nextIdx = -1;
-      if (e.key === "ArrowRight") nextIdx = (idx + 1) % glanceTabs.length;
-      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + glanceTabs.length) % glanceTabs.length;
-      else if (e.key === "Home") nextIdx = 0;
-      else if (e.key === "End") nextIdx = glanceTabs.length - 1;
-      if (nextIdx >= 0) {
-        e.preventDefault();
-        selectGlanceTab(glanceTabs[nextIdx].getAttribute("data-glance"), true);
-      }
-    });
+  byId("onboard-preview-btn").addEventListener("click", () => {
+    const custom = chosenPath === "custom_pick";
+    selectHubPrevTab(custom ? "modules" : "quick", false);
+    if (!custom) document.querySelector('[data-hub-prev-preset="' + chosenPath + '"]').click();
+    navigate(new URL("#hub-preview", location.href));
   });
 
-  /* ------------------------------------------------------------------
-   * 5. Capabilities Category + Verification Filter + Instant Live Search
-   * ------------------------------------------------------------------ */
-  const capCatGroup = document.getElementById("cap-cat-group");
-  const capVerGroup = document.getElementById("cap-ver-group");
-  const capCatGlide = attachGlidingIndicator(
-    capCatGroup,
-    "[data-cap-cat]",
-    function (el) {
-      return el.getAttribute("aria-pressed") === "true";
-    },
-    "pill"
-  );
-  const capVerGlide = attachGlidingIndicator(
-    capVerGroup,
-    "[data-cap-ver]",
-    function (el) {
-      return el.getAttribute("aria-pressed") === "true";
-    },
-    "pill"
-  );
-  const capBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-cat]"));
-  const capVerBtns = Array.prototype.slice.call(document.querySelectorAll("[data-cap-ver]"));
-  const capCards = Array.prototype.slice.call(document.querySelectorAll("#cap-grid .cap-card"));
-  const capCount = document.getElementById("cap-count");
-  const capSearch = document.getElementById("cap-search");
-  const capSearchClear = document.getElementById("cap-search-clear");
-  const capEmpty = document.getElementById("cap-empty");
-  const capResetBtn = document.getElementById("cap-reset-btn");
-
-  let activeCapCat = "all";
-  let activeCapVer = "all";
-  let activeCapQuery = "";
-
-  const capIndex = capCards.map(function (card) {
+  // Titles, former names and proof text are all searchable. Rank plain-language
+  // matches ahead of incidental mentions inside the technical notes.
+  const searchInput = byId("cap-search");
+  const clearSearch = byId("cap-search-clear");
+  const resetFilters = byId("cap-reset-btn");
+  const categories = all("[data-cap-cat]");
+  const statuses = all("[data-cap-ver]");
+  const viewButtons = all("[data-view-mode]");
+  const featureGrid = byId("cap-grid");
+  const pageSize = 6;
+  const categorySelect = byId("category-select");
+  const statusSelect = byId("status-select");
+  for (const button of categories) {
+    const key = button.dataset.capCat;
+    categorySelect.add(new Option(key === "all" ? "All categories" : button.textContent, key));
+  }
+  for (const button of statuses) {
+    statusSelect.add(new Option(button.textContent.replace(/ \(\d+\)$/, ""), button.dataset.capVer));
+  }
+  categorySelect.addEventListener("change", () => applyFilters({ cat: categorySelect.value }));
+  statusSelect.addEventListener("change", () => applyFilters({ ver: statusSelect.value }));
+  const normalize = (value) => value.toLowerCase().replace(/[‑–—-]/g, " ").replace(/(\d)k\s*(\d{2,3})p?/g, "$1k $2").replace(/\s+/g, " ").trim();
+  const features = all("#cap-grid .cap-card").map((card) => {
+    const heading = card.querySelector("h3");
+    const summary = card.querySelector(".cap-card__desc").textContent;
     return {
-      el: card,
-      cat: card.getAttribute("data-cat") || "",
-      ver: card.getAttribute("data-ver") || "",
-      haystack: (card.textContent || "").toLowerCase()
+      card, heading, drawer: card.querySelector("details"),
+      cat: card.dataset.cat, ver: card.dataset.ver,
+      title: normalize(heading.textContent),
+      text: normalize([heading.textContent, heading.dataset.alias, summary].join(" ")),
+      proof: normalize(card.querySelector(".hood__body").textContent)
     };
   });
+  const priorities = [
+    "feature-full-frame-4k-50p-60p", "feature-film-rolls-fl23-atomic-recipes",
+    "feature-zero-lag-60fps-scopes-auto-ettr", "feature-live-6-mode-open-gate-playback",
+    "feature-native-precapture-timeshift", "feature-focus-rack-hyperfocal-af-limiter-focusmap"
+  ];
+  const filters = { cat: "all", ver: "all", q: "", page: 1, view: "filmmaker" };
+  const filterKeys = Object.keys(filters);
+  let lastPage = 1;
 
-  function syncCapUrlState() {
-    try {
-      if (!window.history || typeof window.history.replaceState !== "function") return;
-      const params = new URLSearchParams(window.location.search);
-      if (activeCapCat && activeCapCat !== "all") params.set("cat", activeCapCat);
-      else params.delete("cat");
-      if (activeCapVer && activeCapVer !== "all") params.set("ver", activeCapVer);
-      else params.delete("ver");
-      const trimmed = activeCapQuery.trim();
-      if (trimmed) params.set("q", trimmed);
-      else params.delete("q");
-      const qs = params.toString();
-      const nextUrl = window.location.pathname + (qs ? "?" + qs : "") + (window.location.hash || "");
-      window.history.replaceState(null, "", nextUrl);
-    } catch (_) {
-      /* History API unavailable */
-    }
+  function readFilters(params) {
+    filters.cat = categories.some(b => b.dataset.capCat === params.get("cat")) ? params.get("cat") : "all";
+    filters.ver = statuses.some(b => b.dataset.capVer === params.get("ver")) ? params.get("ver") : "all";
+    filters.view = params.get("view") === "engineer" ? "engineer" : "filmmaker";
+    filters.q = params.get("q") || "";
+    filters.page = Math.max(1, parseInt(params.get("page"), 10) || 1);
+    searchInput.value = filters.q;
   }
 
-  function applyCapabilityFilter(shouldSyncUrl) {
-    const q = activeCapQuery.trim().toLowerCase();
-    const terms = q ? q.split(/\s+/).filter(Boolean) : [];
-    let shown = 0;
-
-    capBtns.forEach(function (b) {
-      b.setAttribute("aria-pressed", b.getAttribute("data-cap-cat") === activeCapCat ? "true" : "false");
-    });
-    capVerBtns.forEach(function (b) {
-      b.setAttribute("aria-pressed", b.getAttribute("data-cap-ver") === activeCapVer ? "true" : "false");
-    });
-
-    capIndex.forEach(function (item) {
-      const catOk = activeCapCat === "all" || item.cat === activeCapCat;
-      const verOk = activeCapVer === "all" || item.ver === activeCapVer;
-      const queryOk =
-        terms.length === 0 ||
-        terms.every(function (t) {
-          return item.haystack.indexOf(t) !== -1;
-        });
-      const match = catOk && verOk && queryOk;
-      item.el.hidden = !match;
-      if (match) shown += 1;
-    });
-
-    if (capCount) {
-      capCount.textContent =
-        q.length > 0
-          ? shown + " of " + capCards.length + ' matching "' + activeCapQuery.trim() + '"'
-          : shown + " of " + capCards.length + " capabilities";
+  function writeFilters() {
+    const url = new URL(location.href);
+    url.hash = "capabilities";
+    for (const key of filterKeys) {
+      const value = String(filters[key]).trim();
+      if (value && value !== "all" && value !== "filmmaker" && !(key === "page" && value === "1")) {
+        url.searchParams.set(key, value);
+      } else {
+        url.searchParams.delete(key);
+      }
     }
-    if (capSearchClear) {
-      capSearchClear.hidden = activeCapQuery.length === 0;
-    }
-    if (capEmpty) {
-      capEmpty.hidden = shown > 0;
-    }
-    if (shouldSyncUrl) {
-      syncCapUrlState();
-    }
-    capCatGlide.sync();
-    capVerGlide.sync();
-    revealVisibleNow();
+    history.replaceState(history.state, "", url);
   }
 
-  capBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      activeCapCat = btn.getAttribute("data-cap-cat") || "all";
-      applyCapabilityFilter(true);
+  function renderFeatures(syncUrl = true, target = null) {
+    const query = normalize(filters.q);
+    const terms = query.split(" ").filter(Boolean);
+    const matches = [];
+    const engineering = filters.view === "engineer";
+    const viewChanged = filters.view !== root.dataset.view;
+    root.dataset.view = filters.view;
+    categorySelect.value = filters.cat;
+    statusSelect.value = filters.ver;
+    categories.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.capCat === filters.cat)));
+    statuses.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.capVer === filters.ver)));
+    viewButtons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.viewMode === filters.view)));
+
+    features.forEach((feature, index) => {
+      feature.card.hidden = true;
+      if (viewChanged) feature.drawer.open = engineering;
+      if (filters.cat !== "all" && feature.cat !== filters.cat) return;
+      if (filters.ver !== "all" && feature.ver !== filters.ver) return;
+      if (!terms.every(t => feature.text.includes(t) || feature.proof.includes(t))) return;
+      const rank = terms.reduce((score, t) => score + (feature.title.includes(t) ? 3 : feature.text.includes(t) ? 1 : 0), 0);
+      const priority = priorities.indexOf(feature.heading.id);
+      matches.push({ feature, rank, order: priority < 0 ? index + priorities.length : priority });
     });
+    matches.sort((a, b) => b.rank - a.rank || a.order - b.order);
+    lastPage = Math.max(1, Math.ceil(matches.length / pageSize));
+    const at = target ? matches.findIndex(m => m.feature.heading === target) : -1;
+    filters.page = at >= 0 ? Math.floor(at / pageSize) + 1 : Math.min(lastPage, filters.page);
+    const first = (filters.page - 1) * pageSize;
+    const visible = matches.slice(first, first + pageSize);
+    visible.forEach(({ feature }) => {
+      feature.card.hidden = false;
+      featureGrid.appendChild(feature.card);
+    });
+    const count = matches.length;
+    byId("cap-count").textContent = count
+      ? (first + 1) + "–" + (first + visible.length) + " of " + count + (count === 1 ? " feature" : " features")
+      : "0 features";
+    byId("cap-empty").hidden = count !== 0;
+    byId("cap-pages").hidden = lastPage === 1;
+    byId("page-position").textContent = "Page " + filters.page + " of " + lastPage;
+    byId("cap-prev").disabled = filters.page <= 1;
+    byId("cap-next").disabled = filters.page >= lastPage;
+    resetFilters.hidden = !filters.q && filters.cat === "all" && filters.ver === "all";
+    clearSearch.hidden = !filters.q;
+    if (syncUrl) writeFilters();
+  }
+
+  function applyFilters(changes) {
+    Object.assign(filters, { page: 1 }, changes);
+    renderFeatures();
+  }
+  categories.forEach(b => b.addEventListener("click", () => applyFilters({ cat: b.dataset.capCat })));
+  statuses.forEach(b => b.addEventListener("click", () => applyFilters({ ver: b.dataset.capVer })));
+  viewButtons.forEach(b => b.addEventListener("click", () => applyFilters({ view: b.dataset.viewMode, page: filters.page })));
+  searchInput.addEventListener("input", () => applyFilters({ q: searchInput.value }));
+  clearSearch.addEventListener("click", () => {
+    searchInput.value = "";
+    applyFilters({ q: "" });
+    searchInput.focus();
   });
-
-  capVerBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      activeCapVer = btn.getAttribute("data-cap-ver") || "all";
-      applyCapabilityFilter(true);
-    });
+  resetFilters.addEventListener("click", () => {
+    searchInput.value = "";
+    applyFilters({ cat: "all", ver: "all", q: "" });
+    searchInput.focus();
   });
-
-  if (capSearch) {
-    capSearch.addEventListener("input", function () {
-      activeCapQuery = capSearch.value || "";
-      applyCapabilityFilter(true);
-    });
+  function changePage(delta) {
+    applyFilters({ page: filters.page + delta });
+    focusTarget(byId("cap-count"));
   }
-
-  if (capSearchClear) {
-    capSearchClear.addEventListener("click", function () {
-      activeCapQuery = "";
-      if (capSearch) {
-        capSearch.value = "";
-        capSearch.focus();
-      }
-      applyCapabilityFilter(true);
-    });
-  }
-
-  if (capResetBtn) {
-    capResetBtn.addEventListener("click", function () {
-      activeCapCat = "all";
-      activeCapVer = "all";
-      activeCapQuery = "";
-      if (capSearch) capSearch.value = "";
-      applyCapabilityFilter(true);
-    });
-  }
-
-  const capAllBtn = document.querySelector('[data-cap-cat="all"]');
-  if (capAllBtn) {
-    capAllBtn.textContent = "All (" + capCards.length + ")";
-  }
-  const capVerAllBtn = document.querySelector('[data-cap-ver="all"]');
-  if (capVerAllBtn) {
-    capVerAllBtn.textContent = "All (" + capCards.length + ")";
-  }
-  (function initCapDeepLink() {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const qVer = params.get("ver");
-      if (qVer === "camera_tested" || qVer === "emulator_verified" || qVer === "lab_rd") {
-        activeCapVer = qVer;
-      }
-      const qCat = params.get("cat");
-      if (qCat === "video" || qCat === "ergonomics" || qCat === "monitoring" || qCat === "stills") {
-        activeCapCat = qCat;
-      }
-      const qSearch = params.get("q");
-      if (qSearch && qSearch.trim()) {
-        activeCapQuery = qSearch.trim();
-        if (capSearch) capSearch.value = activeCapQuery;
-      }
-    } catch (_) {
-      /* Ignore */
-    }
-  })();
-  applyCapabilityFilter(false);
-
-  const jumpBtns = Array.prototype.slice.call(document.querySelectorAll("[data-jump-cat]"));
-  const capSection = document.getElementById("capabilities");
-  jumpBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      activeCapCat = btn.getAttribute("data-jump-cat") || "all";
-      activeCapVer = "all";
-      activeCapQuery = "";
-      if (capSearch) capSearch.value = "";
-      applyCapabilityFilter(true);
-      if (capSection && typeof capSection.scrollIntoView === "function") {
-        capSection.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
-      }
-    });
-  });
+  byId("cap-prev").addEventListener("click", () => changePage(-1));
+  byId("cap-next").addEventListener("click", () => changePage(1));
 
   /* ------------------------------------------------------------------
    * 6. Interactive Before/After Wipe Comparison + Gallery & Lightbox
    * ------------------------------------------------------------------ */
   const COMPARE_PAIRS = {
     halation: {
-      title: "Clean Night Skyline vs. Live 800T Halation",
-      caption: "Drag the divider or use arrow keys across the exact same 640×480 night skyline to inspect real-time red-orange 800T halation and 35mm grain beneath Sony's HUD.",
-      leftLabel: "Clean Night Skyline",
-      rightLabel: "Live 800T Halation",
+      title: "Film grain and halation",
+      caption: "Watch the bright lights pick up a warm glow and the shadows gain texture.",
+      leftLabel: "Clean image",
+      rightLabel: "800T film look",
       beforeSrc: "assets/renders/live_halation_clean_hud.png",
-      beforeAlt: "Pixel-matched 640x480 clean night skyline render with Sony HUD and zero halation or grain",
+      beforeAlt: "City lights at night with a clean image and no film grain.",
       afterSrc: "assets/renders/live_halation_800t_hud.png",
-      afterAlt: "Pixel-matched 640x480 night skyline render displaying real-time red-orange 800T highlight halation and 35mm grain beneath Sony HUD overlays"
+      afterAlt: "The same lights with a warm glow and fine film grain."
     },
     ghost: {
-      title: "Live Frame vs. Continuity Ghost + Spot IRE",
-      caption: "Drag across the exact same 640×480 night skyline to inspect the shifted Cyan Sobel continuity edge-contour, 25% onion-skin ghost, and live Spot IRE / EV meter cleanly inside Sony's HUD.",
-      leftLabel: "Live Frame Only",
-      rightLabel: "Ghost Edge-Diff + Spot IRE",
+      title: "Frame matching",
+      caption: "Use a translucent reference and edge outlines to match a previous shot.",
+      leftLabel: "Live frame",
+      rightLabel: "Reference overlay",
       beforeSrc: "assets/renders/live_halation_clean_hud.png",
-      beforeAlt: "Pixel-matched 640x480 clean live night skyline frame with Sony HUD",
+      beforeAlt: "A live view of the nighttime skyline.",
       afterSrc: "assets/renders/compare_ghost_spot_ire.png",
-      afterAlt: "Pixel-matched 640x480 night skyline displaying shifted Cyan Sobel continuity edge-contours, subtle 25% onion-skin ghost, center spot reticle, and Spot IRE / EV pill inside Sony's HUD"
+      afterAlt: "A translucent reference and blue outlines show how far the framing has shifted."
     },
     scopes: {
-      title: "Live Waveform + Focus Rack vs. 15-Stop EL Zone",
-      caption: "Drag across the exact same 640×480 night skyline to compare the real pixel-computed luma waveform and A↔B focus rack against 60 fps 15-stop S-Log3 EL Zone false color with zero HUD bleed.",
-      leftLabel: "Waveform + Focus",
-      rightLabel: "15-Stop EL Zone",
+      title: "Exposure tools",
+      caption: "A waveform shows brightness across the frame. EL Zone maps exposure to colors.",
+      leftLabel: "Waveform",
+      rightLabel: "EL Zone",
       beforeSrc: "assets/renders/compare_skyline_waveform.png",
-      beforeAlt: "Pixel-matched 640x480 night skyline with live pixel-computed luma waveform trace and A to B focus rack scale inside Sony's HUD",
+      beforeAlt: "A waveform traces the brightness of the city lights beside the focus scale.",
       afterSrc: "assets/renders/compare_skyline_elzone.png",
-      afterAlt: "Pixel-matched 640x480 night skyline mapped through the 15-stop S-Log3 EL Zone false color LUT with bottom stop legend and pure black Sony HUD bars"
+      afterAlt: "The skyline is color coded by exposure, with a scale below it."
     },
     hud: {
-      title: "Pure Stock View vs. Cinema HUD + REC Tally",
-      caption: "Drag across the exact same 640×480 night skyline to compare pure stock (0 px mods) against the ARRI 3 px crimson REC tally border, dual 16:9 and 9:16 guides, Pro DoF focus tape, and Open Gate banner.",
-      leftLabel: "Pure Stock (0 px Mods)",
-      rightLabel: "Cinema HUD + REC Tally",
+      title: "Recording indicators",
+      caption: "Check where the tally light and shooting information appear during recording.",
+      leftLabel: "Camera display",
+      rightLabel: "Cinema display",
       beforeSrc: "assets/renders/live_halation_clean_hud.png",
-      beforeAlt: "Pixel-matched 640x480 pure stock night skyline viewfinder with zero extra HUD overlays",
+      beforeAlt: "The skyline with the camera’s standard display.",
       afterSrc: "assets/renders/compare_cinema_hud_tally.png",
-      afterAlt: "Pixel-matched 640x480 night skyline with ARRI 3 px crimson REC tally border, dual 16:9 and 9:16 guides, Pro DoF focus tape, and Full-Frame 4K 60p Open Gate confirmation pill inside Sony's HUD"
+      afterAlt: "A red recording border, horizontal and vertical crop guides, and a focus scale around the skyline."
     }
   };
 
@@ -726,15 +303,7 @@
   const compareLeftLabel = document.getElementById("compare-left-label");
   const compareRightLabel = document.getElementById("compare-right-label");
   const comparePctPill = document.getElementById("compare-pct-pill");
-  const comparePairGroup = document.getElementById("compare-pair-group");
-  const comparePairGlide = attachGlidingIndicator(
-    comparePairGroup,
-    "[data-compare-pair]",
-    function (el) {
-      return el.getAttribute("aria-pressed") === "true";
-    },
-    "pill"
-  );
+
   const comparePairBtns = Array.prototype.slice.call(document.querySelectorAll("[data-compare-pair]"));
 
   const comparePreloadCache = Object.create(null);
@@ -765,11 +334,6 @@
     }
     return entry.ready;
   }
-
-  Object.keys(COMPARE_PAIRS).forEach(function (key) {
-    preloadCompareAsset(COMPARE_PAIRS[key].beforeSrc);
-    preloadCompareAsset(COMPARE_PAIRS[key].afterSrc);
-  });
 
   function setComparePercent(pct) {
     const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
@@ -803,13 +367,14 @@
       const isMatch = activeBtn ? b === activeBtn : b.getAttribute("data-compare-pair") === key;
       b.setAttribute("aria-pressed", isMatch ? "true" : "false");
     });
-    comparePairGlide.sync();
 
     if (compareTitle) compareTitle.textContent = pair.title;
     if (compareCaption) compareCaption.textContent = pair.caption;
     if (compareLeftLabel) compareLeftLabel.textContent = pair.leftLabel;
     if (compareRightLabel) compareRightLabel.textContent = pair.rightLabel;
 
+    // Reset immediately so an image finishing its download cannot undo a drag.
+    setComparePercent(50);
     const token = ++compareSwapToken;
     function commitImages() {
       if (token !== compareSwapToken) return;
@@ -825,7 +390,6 @@
         }
         compareAfterImg.alt = pair.afterAlt;
       }
-      setComparePercent(50);
     }
 
     const bEntry = comparePreloadCache[pair.beforeSrc];
@@ -852,7 +416,7 @@
     compareRange.addEventListener("keydown", function (e) {
       if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault();
-        const cur = Number(compareRange.value) || 50;
+        const cur = compareRange.valueAsNumber;
         setComparePercent(cur + (e.key === "ArrowRight" ? 10 : -10));
       }
     });
@@ -928,7 +492,10 @@
       grainToggleBtns.forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
-      if (grainCardImg) grainCardImg.src = src;
+      if (grainCardImg) {
+        grainCardImg.src = src;
+        grainCardImg.alt = isFull ? "Full screen grain preview" : "Four film grain settings side by side";
+      }
       if (grainCardTrigger) grainCardTrigger.setAttribute("data-lightbox-src", src);
     });
   });
@@ -942,9 +509,8 @@
   const lightboxPrev = document.getElementById("lightbox-prev");
   const lightboxNext = document.getElementById("lightbox-next");
   const lightboxTriggers = Array.prototype.slice.call(document.querySelectorAll("[data-lightbox-src]"));
-  let lastFocusedTrigger = null;
+
   let activeLightboxIdx = 0;
-  let lightboxCloseTimer = null;
 
   function renderLightboxItem(idx) {
     if (!lightboxTriggers.length) return;
@@ -956,7 +522,7 @@
 
     if (lightboxImg && src) {
       lightboxImg.src = src;
-      lightboxImg.alt = title;
+      lightboxImg.alt = trigger.querySelector("img").alt || title;
     }
     if (lightboxTitle) lightboxTitle.textContent = title;
     if (lightboxCaption) lightboxCaption.textContent = caption;
@@ -965,95 +531,30 @@
     }
   }
 
-  function closeLightbox() {
-    if (!lightbox || lightbox.hidden) return;
-    if (lightboxCloseTimer) {
-      window.clearTimeout(lightboxCloseTimer);
-      lightboxCloseTimer = null;
-    }
-    lightbox.setAttribute("data-open", "false");
-    document.body.style.overflow = "";
-    const finish = function () {
-      lightbox.hidden = true;
-      lightboxCloseTimer = null;
-      if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function") {
-        lastFocusedTrigger.focus();
-      }
-    };
-    if (prefersReduced) {
-      finish();
-    } else {
-      lightboxCloseTimer = window.setTimeout(finish, 180);
-    }
-  }
-
-  lightboxTriggers.forEach(function (trigger, idx) {
-    trigger.addEventListener("click", function () {
-      if (!lightbox) return;
-      if (lightboxCloseTimer) {
-        window.clearTimeout(lightboxCloseTimer);
-        lightboxCloseTimer = null;
-      }
-      lastFocusedTrigger = trigger;
-      renderLightboxItem(idx);
-
-      lightbox.hidden = false;
-      document.body.style.overflow = "hidden";
-      if (prefersReduced) {
-        lightbox.setAttribute("data-open", "true");
-      } else {
-        lightbox.setAttribute("data-open", "false");
-        window.requestAnimationFrame(function () {
-          lightbox.setAttribute("data-open", "true");
-        });
-      }
-      if (lightboxClose) lightboxClose.focus();
+  lightboxTriggers.forEach((trigger, index) => {
+    trigger.addEventListener("click", () => {
+      renderLightboxItem(index);
+      // WebKit does not focus a button on pointer activation. Give the dialog
+      // a reliable return target before the browser moves focus inside.
+      trigger.focus({ preventScroll: true });
+      lightbox.showModal();
     });
   });
-
-  if (lightboxPrev) {
-    lightboxPrev.addEventListener("click", function () {
-      renderLightboxItem(activeLightboxIdx - 1);
-    });
-  }
-  if (lightboxNext) {
-    lightboxNext.addEventListener("click", function () {
-      renderLightboxItem(activeLightboxIdx + 1);
-    });
-  }
-  if (lightboxClose) {
-    lightboxClose.addEventListener("click", closeLightbox);
-  }
-  if (lightbox) {
-    lightbox.addEventListener("click", function (e) {
-      if (e.target === lightbox) closeLightbox();
-    });
-  }
-  document.addEventListener("keydown", function (e) {
-    if (!lightbox || lightbox.hidden) return;
-    if (e.key === "Escape") {
-      closeLightbox();
-    } else if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      renderLightboxItem(activeLightboxIdx - 1);
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      renderLightboxItem(activeLightboxIdx + 1);
-    }
+  lightboxClose.addEventListener("click", () => lightbox.close());
+  lightboxPrev.addEventListener("click", () => renderLightboxItem(activeLightboxIdx - 1));
+  lightboxNext.addEventListener("click", () => renderLightboxItem(activeLightboxIdx + 1));
+  lightbox.addEventListener("click", (event) => {
+    if (event.target === lightbox) lightbox.close();
+  });
+  lightbox.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") renderLightboxItem(activeLightboxIdx - 1);
+    if (event.key === "ArrowRight") renderLightboxItem(activeLightboxIdx + 1);
   });
 
   /* ------------------------------------------------------------------
    * 6B. Flagship #studio-hub 5-View Live App Preview + Real-Time 3D LUT Canvas
    * ------------------------------------------------------------------ */
-  const hubPrevTablist = document.getElementById("hub-prev-tablist");
-  const hubPrevGlide = attachGlidingIndicator(
-    hubPrevTablist,
-    "[data-hub-tab]",
-    function (el) {
-      return el.getAttribute("aria-selected") === "true";
-    },
-    "underline"
-  );
+
   const hubPrevTabs = Array.prototype.slice.call(document.querySelectorAll("#hub-prev-tablist [data-hub-tab]"));
   const hubPrevPanels = {
     quick: document.getElementById("hub-panel-quick"),
@@ -1076,7 +577,6 @@
       const panel = hubPrevPanels[k];
       if (panel) panel.hidden = k !== key;
     });
-    hubPrevGlide.sync();
     if (key === "lutlab" && !lutLabInitialized) {
       initHubLutPreview();
     }
@@ -1107,7 +607,7 @@
       eta: "~58 s",
       wakeDefault: true,
       wakeAllowed: true,
-      wakeOnDesc: "Survives sleep and power switches in volatile RAM.",
+      wakeOnDesc: "Restore tools when the camera wakes.",
       label: "NTSC 24p/60p · 67 steps · ~58 s"
     },
     film_stills: {
@@ -1115,7 +615,7 @@
       eta: "~24 s",
       wakeDefault: false,
       wakeAllowed: false,
-      wakeOnDesc: "Fast 26-step stills & color session · 0 flash writes · SD Session Snapshot + 4 s USB Auto-Restore ready.",
+      wakeOnDesc: "Unavailable with the Film & Stills preset.",
       label: "Film & Stills · 26 steps · ~24 s"
     },
     menus_only: {
@@ -1123,7 +623,7 @@
       eta: "~43 s",
       wakeDefault: false,
       wakeAllowed: false,
-      wakeOnDesc: "Cold-boot reset active (switch to Cinema Flagship or All-FPS for Wake-Heal).",
+      wakeOnDesc: "Available with Cinema Flagship or All-FPS Open Gate.",
       label: "Stock 16:9 · 47 steps · ~43 s"
     },
     lab_silicon: {
@@ -1131,7 +631,7 @@
       eta: "~49 s",
       wakeDefault: true,
       wakeAllowed: true,
-      wakeOnDesc: "Universal Lab Wake-Heal preserves All-FPS Open Gate across sleep.",
+      wakeOnDesc: "Restore Open Gate when the camera wakes.",
       label: "All-FPS Open Gate · 54 steps · ~49 s"
     }
   };
@@ -1149,7 +649,7 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Verified · 373 pinned modules";
+        if (hubSetupPill) hubSetupPill.textContent = "Sample setup complete";
         return;
       }
       hubSetupSimBtn.disabled = true;
@@ -1158,7 +658,7 @@
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Verified · 373 pinned modules";
+          if (hubSetupPill) hubSetupPill.textContent = "Sample setup complete";
           hubSetupTimer = null;
         }, 480);
       }, 380);
@@ -1183,8 +683,8 @@
     const watchOn = Boolean(hubQuickWatchToggle && hubQuickWatchToggle.checked);
     if (hubQuickWatchDesc) {
       hubQuickWatchDesc.textContent = watchOn
-        ? "Reloads active profile over USB-C after battery swaps (pairs with SD Session Snapshot)."
-        : "Watch paused — click Apply manually after battery swaps.";
+        ? "Reload your saved profile over USB-C after a battery change."
+        : "Reload manually after a battery change.";
     }
   }
 
@@ -1208,13 +708,13 @@
       hubQuickWakeDesc.textContent = wakeOn
         ? spec.wakeOnDesc
         : spec.wakeAllowed
-          ? "Cold-boot reset active: battery pull returns factory Ver. 2.01."
+          ? "Removing the battery clears the session."
           : spec.wakeOnDesc;
     }
     if (hubQuickLangDesc) {
       hubQuickLangDesc.textContent = langOn
-        ? "Active: --force-english unlocks all 34 languages & sets UI to English in RAM."
-        : "Unlock all 34 built-in languages & switch camera menus to English.";
+        ? "Menus switch to English for the session."
+        : "Switch the camera menus to English.";
     }
     if (hubPrevActCount && !hubPrevSimTimer) {
       hubPrevActCount.textContent = "0 / " + steps;
@@ -1256,8 +756,8 @@
     }
     const doneMsg =
       kind === "selftest"
-        ? "Offline selftest passed · " + total + "/" + total + " checks · 0 USB traffic"
-        : "Simulated USB session complete · " + total + " RAM steps · 0 NAND writes";
+        ? "Demo complete · " + total + " offline checks passed"
+        : "Demo complete · " + total + " steps";
 
     if (prefersReduced) {
       if (hubPrevActDot) hubPrevActDot.className = "hub-activity-dot is-pass";
@@ -1270,7 +770,7 @@
     if (hubPrevActDot) hubPrevActDot.className = "hub-activity-dot is-running";
     if (hubPrevActMsg) {
       hubPrevActMsg.textContent =
-        kind === "selftest" ? "Running offline integrity checks (0 USB)…" : "Loading volatile RAM modules over USB-C…";
+        kind === "selftest" ? "Simulating offline checks…" : "Simulating a USB session…";
     }
     hubPrevSimTimer = window.setInterval(function () {
       step = Math.min(total, step + Math.max(4, Math.ceil(total / 8)));
@@ -2173,41 +1673,13 @@
     });
   }
 
-  /* ------------------------------------------------------------------
-   * 6C. OS-Aware Direct Download Strip Auto-Detection
-   * ------------------------------------------------------------------ */
-  function detectVisitorOs() {
-    const plat =
-      (navigator.userAgentData && navigator.userAgentData.platform) ||
-      navigator.platform ||
-      navigator.userAgent ||
-      "";
-    const s = String(plat).toLowerCase();
-    if (s.indexOf("win") !== -1) return "windows";
-    if (s.indexOf("mac") !== -1 || s.indexOf("darwin") !== -1) return "macos";
-    if (s.indexOf("linux") !== -1 || s.indexOf("x11") !== -1) return "linux";
-    return null;
-  }
-
-  const detectedOs = detectVisitorOs();
-  const dlCards = Array.prototype.slice.call(document.querySelectorAll("#hub-downloads [data-dl-os]"));
-  const hubOsDetected = document.getElementById("hub-os-detected");
-  const OS_LABELS = {
-    windows: "Detected: Windows x64",
-    macos: "Detected: macOS Apple Silicon",
-    linux: "Detected: Linux x64"
-  };
-
-  if (detectedOs) {
-    dlCards.forEach(function (card) {
-      const match = card.getAttribute("data-dl-os") === detectedOs;
-      card.classList.toggle("is-recommended", match);
-      const badge = card.querySelector("[data-dl-badge]");
-      if (badge && match) badge.textContent = "Detected for your OS";
-    });
-    if (hubOsDetected && OS_LABELS[detectedOs]) {
-      hubOsDetected.textContent = OS_LABELS[detectedOs];
-    }
+  // Only suggest a platform. Browser platform strings do not confirm CPU type.
+  const platform = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
+  const mobile = /android|iphone|ipad/i.test(navigator.userAgent) || (platform.includes("mac") && navigator.maxTouchPoints > 1);
+  const detectedOs = mobile ? null : platform.startsWith("win") ? "windows"
+    : platform.startsWith("mac") ? "macos" : platform.includes("linux") ? "linux" : null;
+  for (const link of all("[data-dl-os]")) {
+    link.classList.toggle("is-recommended", link.dataset.dlOs === detectedOs);
   }
 
   /* ------------------------------------------------------------------
@@ -2517,6 +1989,11 @@
       }
     }
 
+    for (const group of all(".tool-group")) {
+      const total = group.querySelectorAll("input").length;
+      const selected = group.querySelectorAll("input:checked").length;
+      group.querySelector(".group-count").textContent = selected + " of " + total + " selected";
+    }
     const enabledCount = allToggles.filter(function (el) {
       return el && el.checked;
     }).length;
@@ -2722,10 +2199,15 @@
         btn.textContent = defaultLabel;
       }, 1800);
     }
+    function copyFailed() {
+      const message = "Couldn’t copy. Select the text and copy it manually.";
+      if (cmdCopyStatus) cmdCopyStatus.textContent = message;
+      showCopyToast(message);
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(done);
+      navigator.clipboard.writeText(text).then(done).catch(copyFailed);
     } else {
-      done();
+      copyFailed();
     }
   }
 
@@ -2929,7 +2411,6 @@
       if (envCount) {
         envCount.textContent = shown + " of " + envRows.length + " modes";
       }
-      revealVisibleNow();
     });
   });
 
@@ -2952,77 +2433,99 @@
       if (waveCount) {
         waveCount.textContent = shown + " of " + waveCards.length + " entries";
       }
-      revealVisibleNow();
     });
   });
 
-  /* ------------------------------------------------------------------
-   * 11. Interruptible <details> Disclosure Fallback (Non-interpolate-size)
-   * ------------------------------------------------------------------ */
-  const hasNativeDetailsSizing =
-    typeof CSS !== "undefined" &&
-    typeof CSS.supports === "function" &&
-    CSS.supports("interpolate-size", "allow-keywords");
-
-  if (!prefersReduced && !hasNativeDetailsSizing && typeof Element !== "undefined" && Element.prototype.animate) {
-    const smoothDetails = Array.prototype.slice.call(
-      document.querySelectorAll("details.hood, details.deep-dive, details.hub-config-drawer")
-    );
-    smoothDetails.forEach(function (det) {
-      const summary = det.querySelector(":scope > summary");
-      if (!summary) return;
-      let anim = null;
-      let isClosing = false;
-      let isExpanding = false;
-
-      summary.addEventListener("click", function (e) {
-        e.preventDefault();
-        det.style.overflow = "hidden";
-        if (isClosing || !det.open) {
-          det.style.height = det.offsetHeight + "px";
-          det.open = true;
-          window.requestAnimationFrame(function () {
-            isExpanding = true;
-            isClosing = false;
-            const startH = det.offsetHeight + "px";
-            const endH = det.scrollHeight + "px";
-            if (anim) anim.cancel();
-            anim = det.animate(
-              { height: [startH, endH] },
-              { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }
-            );
-            anim.onfinish = function () {
-              det.style.height = "";
-              det.style.overflow = "";
-              anim = null;
-              isExpanding = false;
-            };
-            anim.oncancel = function () {
-              isExpanding = false;
-            };
-          });
-        } else if (isExpanding || det.open) {
-          isClosing = true;
-          isExpanding = false;
-          const startH = det.offsetHeight + "px";
-          const endH = summary.offsetHeight + "px";
-          if (anim) anim.cancel();
-          anim = det.animate(
-            { height: [startH, endH] },
-            { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
-          );
-          anim.onfinish = function () {
-            det.open = false;
-            det.style.height = "";
-            det.style.overflow = "";
-            anim = null;
-            isClosing = false;
-          };
-          anim.oncancel = function () {
-            isClosing = false;
-          };
-        }
-      });
-    });
+  // Existing anchors still work without JavaScript. With JavaScript, a topic is
+  // one short page and a nested link opens the relevant disclosure or demo tab.
+  function focusTarget(element, scroll = true) {
+    const focus = element.matches("details") ? element.querySelector("summary") : element;
+    if (!focus.matches("button, a, input, select, summary, [tabindex]")) focus.tabIndex = -1;
+    focus.focus({ preventScroll: true });
+    if (scroll) element.scrollIntoView({ block: "start", behavior: "instant" });
   }
+
+  // Bookmarks to the former overview tabs now open the matching feature or topic.
+  const formerTabs = {
+    video: "feature-full-frame-4k-50p-60p",
+    focus: "feature-focus-rack-hyperfocal-af-limiter-focusmap",
+    color: "feature-film-rolls-fl23-atomic-recipes",
+    monitoring: "feature-zero-lag-60fps-scopes-auto-ettr",
+    ecosystem: "studio-hub"
+  };
+
+  function renderLocation(initial = false) {
+    setMenu(false);
+    if (lightbox.open) lightbox.close();
+    const params = new URLSearchParams(location.search);
+    const id = location.hash.slice(1);
+    const oldTab = /^g(?:tab|panel)-(video|focus|color|monitoring|ecosystem)$/.exec(id);
+    const fallback = !id && filterKeys.some(k => params.has(k)) ? "capabilities" : "overview";
+    const anchor = byId(oldTab ? formerTabs[oldTab[1]] : id);
+    const target = anchor && anchor.closest("[data-page]") ? anchor : byId(fallback);
+    const section = target.closest("[data-page]");
+    const page = section.dataset.page;
+    for (const item of pages) item.hidden = item.dataset.page !== page;
+    for (const link of nav.querySelectorAll("a")) {
+      if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    document.title = page === "overview" ? defaultTitle : section.querySelector("h2").textContent + " — Project a7C II";
+    if (page === "capabilities") {
+      if (target.closest(".cap-card")) filterKeys.forEach(k => params.delete(k));
+      readFilters(params);
+      renderFeatures(false, target);
+    }
+    if (target !== section) {
+      for (let el = target; el && el !== section; el = el.parentElement) {
+        if (el.tagName === "DETAILS") el.open = true;
+      }
+      const panel = target.closest(".hub-wpanel");
+      const tab = target.closest("[data-hub-tab]");
+      if (panel || tab) selectHubPrevTab(tab ? tab.dataset.hubTab : panel.id.slice(10), false);
+    }
+
+    const atTop = target === byId(page);
+    if (!initial) focusTarget(atTop ? section.querySelector("h1,h2") : target, false);
+    if (!initial && history.state && typeof history.state.scroll === "number") {
+      window.scrollTo({ top: history.state.scroll, behavior: "instant" });
+    } else if (atTop) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    } else {
+      target.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    updateProgress();
+  }
+
+  function navigate(url) {
+    history.replaceState({ scroll: window.scrollY }, "", location.href);
+    if (url.hash !== "#capabilities") filterKeys.forEach(k => url.searchParams.delete(k));
+    if (url.href === location.href) history.replaceState(null, "", url);
+    else history.pushState(null, "", url);
+    renderLocation();
+  }
+
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#"], a[data-feature]');
+    if (!link || link.target || link.hasAttribute("download")) return;
+    event.preventDefault();
+    if (link.hash === "#main-content") {
+      focusTarget(main);
+      return;
+    }
+    const url = new URL(link.href);
+    if (link.dataset.feature) url.searchParams.set("cat", link.dataset.feature);
+    navigate(url);
+  });
+  window.addEventListener("popstate", () => renderLocation());
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  // The unenhanced document has one top-level heading. Each routed topic
+  // has its own heading hierarchy when displayed independently.
+  for (const title of all(".page :is(h2, h3, h4, h5)")) {
+    title.setAttribute("role", "heading");
+    title.setAttribute("aria-level", String(Number(title.tagName[1]) - 1));
+  }
+  root.classList.add("js-ready");
+  renderLocation(true);
 })();
