@@ -1,39 +1,45 @@
-# Security & Clean-Room Policy
+# Safety and security
 
-## Disclaimer — Use At Your Own Risk
+**Project a7C II is independent of Sony.** Sony does not sponsor, endorse or support it. The software is experimental and provided as is. Using it is your choice and at your own risk. The author and contributors are not responsible for damage to cameras, lenses, cards or accessories, lost recordings, overheating, data loss or warranty problems.
 
-**Project a7C II** (`ira-koze/project-a7cii`) is an independent, unofficial open-source research project and is **not affiliated with, endorsed by, or supported by Sony Corporation**. Using any tool, script, application, or runtime modification in this repository is **entirely your own choice and strictly at your own risk**. The author and contributors are **not responsible or liable for anything that happens to your camera, lens, SD card, footage, accessories, data, or warranty**.
+[Setup checklist](docs/SETUP.md) · [Recovery](docs/TROUBLESHOOTING_AND_PERSISTENCE.md) · [Report an issue privately](#report-a-security-or-safety-issue)
 
----
+## Before connecting
 
-## Supported Hardware & Target Boundary
+- Confirm **Sony a7C II (ILCE-7CM2)** and **official firmware 2.01**. Other models and versions are outside the supported scope.
+- Supply your own [original Sony update file](docs/SETUP.md#what-you-need). Keep it local. Stop if a size or checksum check fails.
+- Back up the card, charge the battery and **verify offline** before connecting. A successful simulation cannot confirm actual camera performance.
+- Test the exact mode and card you intend to use before relying on the footage. Do not interrupt a write or record after a partial installation.
 
-| Parameter | Scope |
+## What changes on the camera
+
+| Action | What persists |
 | --- | --- |
-| **Target Camera** | Sony ILCE-7CM2 (a7C II) |
-| **Target Firmware** | Official Sony Ver. `2.01` (`BODYDATA.DAT` SHA-256 `eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31`) |
-| **Execution Boundary** | 100% volatile LPDDR4 RAM via USB Service Mode (`0` NAND flash writes, `0` `/usr/data` writes, `0` NVRAM writes) |
-| **Desktop / Bridge Network Boundary** | Loopback-only (`127.0.0.1`) by default with per-session CSRF tokens and strict `Origin` validation |
+| Standard USB session | Studio Hub loads code into volatile memory. The default workflow leaves the installed firmware in place. Sleep or a power switch can retain or restore tools. |
+| Removing the battery for 10–15 seconds | Clears the temporary code once the camera has powered down. It does **not** reset saved menu choices, delete card files or undo an optional startup modification. |
+| Saving settings or a profile | Sony can save preferences such as Log Shooting. Files, recordings and exported profiles on the card remain. Auto-Restore can load a profile on reconnect. |
+| Optional Pilot startup method | **Changes internal storage.** A failed write can prevent startup or USB recovery and require hardware repair. It is separate from Studio Hub setup. |
 
----
+If the camera responds, stop recording and wait for card activity to finish before powering off. If you used Cine EI, select **Log Shooting → Off** or **Flexible ISO** before shooting without the tools. Follow the [recovery guide](docs/TROUBLESHOOTING_AND_PERSISTENCE.md) if anything looks wrong.
 
-## Clean-Room & Legal Boundaries (Zero-Tolerance Rules)
+## Local apps and privacy
 
-1. **Zero Proprietary Sony Assets:** This repository must never contain Sony firmware images (`BODYDATA.DAT`), decrypted binaries, decryption keys, compiled `.so`/`.bin`/`.exe`/`.dll`/`.o` blobs, firmware-derived lookup tables (`expected_*.h`, `*_pool.h`), camera backups, or personal serial numbers.
-2. **Zero Paid Sony Commercial License Bypasses (`0` `LICENSE_TYPE_*`):** All commercial paid Sony upgrade licenses — including Custom Grid Line (`LICENSE_TYPE_GRIDLINE`), paid 4K 120p (`LICENSE_TYPE_4K120P`), Authenticity/C2PA (`LICENSE_TYPE_AUTHENTICITY`), Volume Photography B2B/B2C, and MPEG HD — are strictly out of scope and prohibited across all code, docs, issues, and pull requests.
-3. **Zero Persistent Flash / NVRAM Mutations:** All runtime payloads must execute strictly in volatile RAM so that removing the battery for 10–15 seconds restores stock executable camera memory.
+Studio Hub and the bridge listen on the local computer by default. Studio Hub checks the session token and origin for sensitive requests. Enabling the bridge’s LAN mode makes it reachable from other devices. Use a trusted private network. Keep pairing codes, tokens, QR links and logs private. Never forward the bridge port to the internet.
 
----
+## Report a security or safety issue
 
-## Reporting a Vulnerability or Safety Issue
+If a bug could change persistent storage, expose private information, run an unintended command or cause unsafe camera behavior, **stop testing**. Do not post the details in a public issue.
 
-If you discover:
-- a safety bug that could risk persistent NVRAM/flash mutation or unintended camera behavior,
-- a local privilege-escalation, CSRF, command-injection, or network exposure bug in `apps/studio_hub/`, `apps/bridge/`, or any companion app, or
-- an accidental leak of proprietary assets, credentials, or personal data in the repository,
+1. Contact the maintainer [@ira-koze](https://github.com/ira-koze) privately. If you have no private channel, ask for a contact method without including the issue details.
+2. Include the affected component, version, expected behavior and what you observed. Describe a safe offline reproduction if one exists. Do not repeat a dangerous action to collect evidence.
+3. Remove names, serial numbers, paths, passwords, pairing links and tokens. Never attach Sony files, keys, dumps or camera backups.
 
-please **do not** open a public issue containing exploit payloads, proprietary binaries, or sensitive dumps. Instead:
+For ordinary setup or usability questions, see [Support](SUPPORT.md).
 
-1. Open a private **GitHub Security Advisory** under **Security -> Advisories -> Report a vulnerability** on `https://github.com/ira-koze/project-a7cii`, or contact `@ira-koze` privately with reproduction steps and affected file paths.
-2. Include the affected component, exact steps to reproduce (offline/simulated where possible), and proposed mitigation.
-3. Maintainer triage aims to acknowledge reports promptly and publish verified fixes cleanly on `main`.
+## Contribution boundaries
+
+Keep runtime contributions to the temporary workflow in RAM. Do not add writes to internal flash, firmware partitions, `/usr/data` or NVRAM. Never include proprietary firmware, derived headers or tables, compiled payloads, decryption keys, personal data or device backups.
+
+Paid Sony features and license checks (`LICENSE_TYPE_*`) are outside the project’s scope. This includes custom grid lines, licensed recording modes, authenticity features, volume photography and MPEG HD. Do not add code or instructions to bypass these checks.
+
+[Contribution rules and tests](CONTRIBUTING.md) · [License](LICENSE) · [Third-party notices](NOTICE.md)

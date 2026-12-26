@@ -1,59 +1,52 @@
-# Project a7C II — Cinema Lab Studio Hub (`v43.0`)
+[Project a7C II](../../README.md) / [Apps](../README.md)
 
-A zero-external-dependency local desktop Production Command Center & Mod Manager for the **Sony a7C II (`ILCE-7CM2`, Ver. 2.01)** open-source volatile RAM Cinema Lab research suite.
+# Studio Hub
 
-## Safety & Clean-Room Architecture
+Prepare a session on your computer, choose the tools you need and check the selection before connecting your camera. Studio Hub runs locally on Windows, macOS and Linux.
 
-- **0 Bytes Written to NAND / Flash:** Never writes to `/usr/data`, camera firmware partitions, or persistent flash.
-- **0 Bytes Written to NVRAM:** All modules — including **Hardware Cinema Control**, **Native Vertical Display + NTSC Popup Skip**, **Continuity Ghost / Spot IRE**, **14-Bit RAW NR v3 + CinemaDNG 1.4**, **4/16-Shot Pixel Shift**, **Live Film FX**, and **16-Slot 3D MLUTs** — execute purely in volatile LPDDR4 RAM.
-- **0 Paid Sony Commercial License Bypasses:** Strictly excludes Sony commercial licenses.
-- **Instant Factory Restore:** Pulling the battery for 10–15 seconds returns the camera to 100% stock.
-- **Loopback-Only Security:** Binds strictly to `127.0.0.1`, protects all mutating and local-path endpoints with a per-session random `X-Hub-Token` + loopback `Origin` check, rejects path traversal (`..`) & symlinks, builds strictly allowlisted CLI arguments, and invokes subprocesses with `shell=False`.
+**[Download the app](../../docs/SETUP.md#1-get-the-app)** · **[First session](../../docs/SETUP.md#3-check-the-preset-offline)** · [Troubleshooting](../../docs/TROUBLESHOOTING_AND_PERSISTENCE.md)
 
-## Quick Start (Zero External Packages)
+![Studio Hub showing the three Quick Install presets](../../docs/images/studio-hub.png)
 
-Requires Python 3.10+ (standard library only):
+## Find your way around
 
-```bash
-python3 -B launcher.py
+| View | What to do here |
+| --- | --- |
+| **Quick Install** | Prepare the workspace with your original Sony 2.01 update, choose a preset and run **Verify Offline**. |
+| **Custom Modules** | Filter the available tools, review conflicts and check the planned configuration. Expand technical details for the command preview. |
+| **Director’s Monitor** | Start with a demo frame or a still. Compare looks, preview crop guides and inspect exposure before choosing a live input. |
+| **Post Bridge** | Preview a card copy, organize clips or prepare timeline exports. Check the destination and verify your copies before reusing a card. |
+| **Doctor** | Review the active job, warnings and diagnostic results. Remove private information before sharing any excerpts. |
+
+> [!IMPORTANT]
+> Only use the standard camera workflow with the Sony a7C II (ILCE-7CM2) on firmware 2.01. Check the result of the offline test first. Applying, restoring or pushing settings to a camera is a separate live action. [What persists](../../SECURITY.md#what-changes-on-the-camera)
+
+## Run from source
+
+From the repository root with Python 3.10 or later, run
+
+```sh
+python3 -B apps/studio_hub/launcher.py --browser
 ```
 
-On Windows PowerShell:
+Use `python` on Windows. Keep the terminal open while working. The app listens on `127.0.0.1`. Opening the local interface requires only the Python standard library. [Preparing a workspace](../../docs/BUILD.md) may need additional tools.
 
-```powershell
-python -B launcher.py
-```
+<details>
+<summary>Launcher options and USB permissions</summary>
 
-Optional flags:
+- `--port 8765` sets the local port. A value of `0` picks a free one.
+- `--browser` opens the system browser. Without it, the launcher can use an installed `pywebview` window.
+- `--no-open` or `--no-browser` starts the server without opening a window.
+- `A7CII_MOD_ROOT` selects the local project workspace.
 
-- `--port 8765` — Bind a custom loopback port (`0` selects a free ephemeral port).
-- `--browser` — Open directly in your system browser instead of an optional `pywebview` native window.
-- `--no-open` / `--no-browser` — Start the server headlessly without opening a window.
-- `A7CII_MOD_ROOT=/path/to/project-a7cii` — Point Studio Hub at your local `tools/apply_a7cii_suite.py` checkout if launched from another directory.
-- **macOS USB access (least-privilege):** Always start Studio Hub as your regular user (never run `launcher.py` with `sudo`). When you confirm a live USB action (`Apply`, `Put-Back`, `Telemetry`, `MLUT Push`, `Screen Grab`), macOS prompts once via its native Administrator dialog to detach Apple's mass-storage driver from `054C:0E8A` for that single command only — the Studio Hub web server remains unprivileged.
+On macOS, launch as your regular user. Selected live operations can request separate authorization. Keep the entire interface unprivileged.
 
-## Key Capabilities (`v43.0`)
+The server checks the session token and loopback origin for sensitive requests. Never share tokens, USB identifiers or paths from session logs.
 
-1. **First-Run Visual 1-Click `BODYDATA.DAT` Setup Wizard (Zero-Terminal Onboarding):**
-   - Automatically detects workspace readiness (`needs_setup`, `helpers_built`, `helpers_expected: 385`, `expected_bodydata_sha256`) on launch.
-   - Pre-checks Sony Ver. 2.01 `BODYDATA.DAT` (`1,139,929,560 B` / SHA-256) and streams `tools/setup_workspace.py --profile all` live via SSE straight into the Setup Card + Activity Drawer — collapses into a green `"Workspace Ready"` pill once complete.
-2. **3-Path Quick Install (`Cinema Flagship` · `Film & Stills` · `Custom Pick`) + Live Auto-Restore Watch Daemon:**
-   - Everyday view hides hex addresses, cave budgets, and raw CLI commands behind a `"Technical details & CLI"` toggle while letting users pick **Cinema Flagship**, **Film & Stills**, or **Custom Pick** (with 2-click modular quick-picks including **No-Crop 4K 50p/60p Minimal** and **No-Crop 4K 50p/60p + Wake-Heal**).
-   - Dedicated `26`-step (`~24 s`) stills-first Quick Mode with live 6-slot Creative Look Shelf (Stock / Fuji-Ricoh / Kodak-Cine), Aspect6 Stills Crop preview, Smart Proxy Auto-Gate, Hardware Cinema Control (Bokeh-Safe Hybrid Shutter + 120 Hz EVF), Native Vertical Display, and drag-and-drop `.cube` RAM push.
-   - Background USB watch daemon powered by `tools/sd_profile_sync.py` (pairing with in-camera `SESSION_STATE.BIN` SD Session Snapshot) with anti-loop session locking, disconnect debounce, offline `--selftest` preflight, `054C:096F` stuck-PID protection, active-job mutex compliance, and clean server-exit shutdown (`0 NAND writes · 0% brick risk`).
-3. **Distraction-Free 60fps Director's Monitor, Cinema Look Forge & Movie-Still → 48 KB IPSX LUT Cloner:**
-   - Opens straight to a full-width live monitor canvas with one compact control bar (`Demo` / `Still` / `Connect Camera`, `Scope`, `Look`, and 4 drawer toggles: `Overlays`, `Look Forge`, `Clone Still`, `SOOC Recipes`).
-   - All secondary panels — Anamorphic De-Squeeze (`1.0×`..`2.0×`), Continuity Ghost (`Onion 40%` / `Split Wipe` / `Edge Diff`), Cinema Look Forge grading + Wratten B&W / Zone I–X gallery, Movie-Still → 48 KB IPSX LUT Cloner, Beat-Fuji & Melanin SOOC Recipe Studio (`12` recipes), Manual `.cube` RAM Pusher, and Camera Screen Grabber — stay cleanly collapsed in drawers until opened.
-   - WebRTC `getUserMedia` USB-C UVC / HDMI live capture with clean `track.stop()` release on source/tab switch, real-time scopes (`Luma Waveform`, `RGB Parade`, `Vectorscope`, `EL Zone False Color`), and Center Spot IRE / S-Log3 Stop HUD.
-4. **Post Bridge: Clean `Photos/` & `Videos/` SD Organizer, Production Reports, Blender/Nuke VFX & CinemaDNG 1.4:**
-   - **Clean `Photos/` & `Videos/` SD Organizer:** Copies Sony SD cards (`DCIM/` + `M4ROOT/CLIP/`) into tidy `Photos/` and `Videos/` folders with automatic Gyroflow XML pairing and SHA-256 verification while keeping the source SD card 100% read-only (with dry-run preview & symlink/traversal guards).
-   - Generates self-contained zero-CDN dark/light print-ready HTML Camera Reports, Avid/Resolve `.ALE`, Shot-Log `.CSV`, Nuke/Houdini `.chan` tracks, and 1-click Blender 4.x `.py` camera importers pre-configured with exact Sony IMX710 gates (`35.6 × 23.8 mm`).
-   - Validates any `/DCIM/104CDNG/C0001` CinemaDNG 1.4 sequence (31 tags, SMPTE ST 12-1 BCD TC, 14-bit pixels) and packages uncompressed `.ARW` bursts + `SLATE.JSON` with zero PII.
-5. **Modular Configurator (`v43.0`, 53 Default Modules incl. Wave 43 Movie-REC Focus Magnifier, 6-Tile Command Deck & `1/12800 s` E-Shutter + 17 Opt-In Frontier Flags, 385 Pins):**
-   - Includes default-ON **`rec_mag`** (Wave 43 Live Focus Magnifier During Movie REC, `G01 #17`, opt-out `--no-rec-mag`), **`proxy_autogate`**, **`hw_ctrl`**, **`vertical_ntsc`**, **`raw_stack`** v3 NEON, **`ddx_badpixel`**, **`auto_recog`**, **`focus_hold`**, **`ultra_hdr`**, **`ibis_assist`**, **`menu_icons_ux`**, plus Wave 35–43 opt-in **`--tc-jamsync`** (Dual-Mode Studio Timecode Jam-Sync: 3.5 mm SMPTE 12M LTC + LAN UDP `:9042` beacon + TOD RTC, `G04 #15`), **`--freed-vp`** (Native `FreeD` D1 60 Hz Virtual Production UDP + REC-stop `SMPTE RIS camdkit` JSON, `G04 #16`), **`--midi-fiz`** (Zero-Motor USB-C MIDI / HID Cinema FIZ via signed `snd-usbmidi-lib.ko` + `usbhid.ko`, `G04 #17`), **`--bt-a2dp`**, **`--lab-58k-50p`**, **`--bt-earbud-mic`**, **`--field-triggers`**, **`--vintage-lens`**, **`--wifi-gallery`**, **`--apple-live-photo`**, **`--face-af-burst`**, **`--melanin-lab`**, **`--af-pro`**, **`--usb-mic`**, **`--qr-labs`**, **`--srt-monitor`**, and **`--anamorphic-ibis`**.
-   - Flagship NTSC (`--mode multi`): `68` steps baseline (`69` with Gate 2G + Wake-Heal ON; PAL Flagship `69` Wake-Heal ON / `68` `--no-wake-heal`; `72` with `--imola-master --bt-mic`; `87` Studio Hub Frontier Opt-In / `90` full CLI MAX Frontier); Film & Stills: `28` steps; `--mode menus-only --lab-58k-50p`: `64` steps with Lab Wake-Heal (`63` with `--no-wake-heal`).
+</details>
 
-## REST & SSE API
+<details>
+<summary>Local API and event streams</summary>
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
@@ -61,7 +54,7 @@ Optional flags:
 | `/api/setup/check-bodydata` | `POST` | Validates local `BODYDATA.DAT` size (`1,139,929,560 B`) and optional SHA-256 (rejects traversal/symlinks; requires `X-Hub-Token`) |
 | `/api/setup/run` | `POST` | Launches `setup_workspace.py --bodydata ... --profile all` via `shell=False` into the SSE live job runner (`X-Hub-Token`) |
 | `/api/profile/watch/status`, `/start`, `/stop` | `GET` / `POST` | Live Battery-Swap Auto-Restore Watch daemon (`X-Hub-Token` on POST) |
-| `/api/profile/status`, `/api/auto-restore`, `/api/profile/sync-sd` | `GET` / `POST` | 100% volatile `PROFILE.JSON` status & bidirectional SD `/PRIVATE/CINEMALAB/PROFILE.JSON` sync (`X-Hub-Token` on POST) |
+| `/api/profile/status`, `/api/auto-restore`, `/api/profile/sync-sd` | `GET` / `POST` | Local profile status and bidirectional SD `/PRIVATE/CINEMALAB/PROFILE.JSON` sync (`X-Hub-Token` on POST) |
 | `/api/presets`, `/api/safety` | `GET` | Presets, capture modes, FF 60p / All-FPS / S&Q 240p engines, 53-module catalog & safety manifest |
 | `/api/plan`, `/api/command` | `GET` / `POST` | Validates config and returns ordered steps, Wake-Heal / Lab Wake-Heal state, warnings & CLI commands |
 | `/api/luts/recipes`, `/generate`, `/preview-grid`, `/forge-compile`, `/forge-push` | `GET` / `POST` | Spectral LUT Lab 17-recipe catalog (11 cinema + 6 Wratten B&W / Zone I–X / RAW Headroom), Look Forge & 1-click HW push |
@@ -76,18 +69,17 @@ Optional flags:
 | `/api/jobs`, `/api/jobs/<id>`, `/api/jobs/<id>/stream` | `POST` / `GET` | Starts jobs (`X-Hub-Token`), inspects snapshots, and streams live SSE (`log`, `progress`, `done`) |
 | `/api/screen-grab/latest`, `/api/screen-grab/meta` | `GET` | Latest captured `640x480` PNG frame & metadata |
 
-## One-Click Standalone Packaging
+</details>
 
-Pre-built standalone binaries are published automatically via GitHub Releases (`release-studio-hub.yml`) with verified `SHA256SUMS.txt`. Zero proprietary Sony binaries are ever bundled into packaged executables.
+<details>
+<summary>Package and test the desktop app</summary>
 
-Build locally (pass `-OutDir` / `OUT_DIR` to keep the source tree completely clean):
+From `apps/studio_hub/`, choose an output directory outside the source tree.
 
-- **Windows:** `.\build_windows.ps1 -OutDir <out_dir>` → `<out_dir>\dist\a7cii-studio-hub-windows-x64.exe`
-- **macOS:** `OUT_DIR=<out_dir> ./build_macos.sh` → `<out_dir>/dist/Project-a7CII-Studio-Hub.app`
-- **Linux:** `OUT_DIR=<out_dir> ./build_linux.sh` → `<out_dir>/dist/a7cii-studio-hub-linux-x64`
+- Windows PowerShell · `.\build_windows.ps1 -OutDir <out_dir>`
+- macOS · `OUT_DIR=<out_dir> ./build_macos.sh`
+- Linux · `OUT_DIR=<out_dir> ./build_linux.sh`
 
-## Automated Verification
+Run `python3 -B test_studio_hub.py` in this directory to check the server, interface and session planning. The [release workflow](../../.github/workflows/release-studio-hub.yml) packages the desktop downloads and their SHA-256 checksums. Sony firmware is never bundled.
 
-```bash
-python -B test_studio_hub.py
-```
+</details>

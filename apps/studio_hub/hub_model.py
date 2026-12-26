@@ -3563,6 +3563,64 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
     }
 
 
+# Shown in the module browser. Technical mode keeps each original description.
+_MODULE_SUMMARIES = {
+    "play2560": "Play 3:2 and 2.40:1 clips on the camera.",
+    "play57proxy": "Use smaller proxy clips to review 5.7K and 6.9K footage.",
+    "play_cinema": "Keep the wide crop when playing high-bitrate clips.",
+    "sd_speed_unlock": "Allow some V30 cards in faster modes. Test sustained write speed before recording.",
+    "proxy_autogate": "Pause proxy recording in demanding modes such as full-frame 4K 60p.",
+    "shutter": "Set motion blur by angle and keep it consistent as frame rates change.",
+    "cineei": "Monitor exposure while keeping the sensor at base ISO 800 or 3200.",
+    "fx3": "Add film looks, embedded LUTs and camera or reel names for clips.",
+    "big6": "Swipe down for six common cinema settings.",
+    "big6_pro": "Open Big6 with a custom key and recall focus or zoom positions.",
+    "main_ctrl": "Put scopes and Open Gate controls on the camera’s main screens.",
+    "sleepers": "Add controls for frame markers, face memory, audio volume and playback.",
+    "battery": "Show the battery percentage without changing charging or temperature controls.",
+    "cinema_pro": "Add shortcuts for the function menu, dials and monitor.",
+    "frontier": "Use focus magnification in Bright Monitoring and add recall shortcuts.",
+    "cinema_lab": "Group video settings, monitoring and optional tools in the camera menu.",
+    "digital_slate": "Record a slate with timecode or test how fast your card writes.",
+    "evf_auto_debounce": "Delay the viewfinder sensor by half a second to avoid accidental switching.",
+    "session_snap": "Save and restore Cinema Lab settings on your SD card.",
+    "hw_ctrl": "Control the recording light, viewfinder refresh rate and screen dimming.",
+    "swipe_clean_ui": "Swipe twice to hide shooting overlays. Repeat to bring them back.",
+    "shutter_sound": "Choose a shutter sound or load a WAV file from your card.",
+    "vertical_ntsc": "Rotate the display for portrait shooting and skip the region reminder.",
+    "scopes": "Check brightness and color with a waveform, vectorscope or false color.",
+    "mlut_ram": "Preview up to 16 monitoring LUTs in temporary memory.",
+    "frame_guides": "Compare crops and place subjects with frame lines, masks and grids.",
+    "dsq": "Preview anamorphic footage at the correct proportions on screen and over HDMI.",
+    "focus_rack": "Move focus between two marks or restrict autofocus to a distance range.",
+    "lcd_d65_cal": "Adjust the rear screen’s white point independently of the viewfinder.",
+    "focusmap_og": "See focus across the full height of a 3:2 frame.",
+    "markers_og": "Show safety zones, grids and a recording border in open-gate modes.",
+    "ghost_overlay": "Line up a take against a reference frame and measure brightness at the center.",
+    "pro_audio_lab": "Check stereo levels and phase, generate a test tone or create timecode audio.",
+    "cinema_vitals": "Monitor temperature, battery and card status. Save a thermal log to the card.",
+    "cine_fiz": "Program up to four focus positions with separate timing for each move.",
+    "film_rolls": "Choose from 12 film looks for photos and video.",
+    "film_recipes": "Apply a film look, white balance and stills effects together.",
+    "xpan": "Frame a wide panoramic photo and see lens and exposure information.",
+    "stills_fx": "Add grain, a glow around highlights or a double exposure to stills.",
+    "pixel_shift": "Capture 4 or 16 RAW frames for noise reduction. Sensor movement is unconfirmed.",
+    "precap_timeshift": "Buffer up to one second of frames before pressing the shutter fully.",
+    "cinema_textures": "Adjust fine detail and noise reduction while keeping color smoothing unchanged.",
+    "astro_macro_lab": "Plan long exposures, stack focus or check star focus in the dark.",
+    "film_fx_live": "Preview grain and highlight glow on the screen or in the viewfinder.",
+    "motion_lab": "Explore fast electronic exposures, reflection stacking and time-lapse tools.",
+    "raw_stack": "Combine RAW frames to reduce noise or save a CinemaDNG sequence.",
+    "ddx_badpixel": "Keep defective-pixel correction aligned when the framing changes.",
+    "auto_recog": "Switch recognition between people, animals, birds and vehicles.",
+    "focus_hold": "Lock focus with a lens button and check the focus distance.",
+    "ultra_hdr": "Save extra highlight detail in a JPEG for compatible HDR displays.",
+    "ibis_assist": "Watch camera shake at slow shutter speeds and see the current focal length.",
+    "menu_icons_ux": "Access common tools and film recipes directly from live view.",
+    "rec_mag": "Magnify the preview to check focus while recording a movie. Unavailable in S&Q.",
+}
+
+
 _TECH_PAREN_RE = re.compile(
     r"\s*\((?:[^)]*(?:0x[0-9a-fA-F]+|_c2_v\d+|cave|G0[1-3]\s*#|NVRAM|MID\s+0x|Slot\s*#|IPC|DMA|FDs|Hook\s+\d)[^)]*)\)"
 )
@@ -3571,6 +3629,10 @@ _TECH_PREFIX_RE = re.compile(r"^(?:Wave\s+\d+(?:\.\d+)?\s+|Opt-In\s+Wave\s+\d+(?
 
 def plain_summary_for_module(mod: ModuleToggleSpec) -> str:
     """Return a jargon-free plain-English summary for everyday shooters (strips hex VAs, caves & slot IDs)."""
+    if mod.key in _MODULE_SUMMARIES:
+        return _MODULE_SUMMARIES[mod.key]
+
+    # Fall back to the catalog text for newly added modules.
     text = _TECH_PAREN_RE.sub("", mod.description)
     text = _TECH_PREFIX_RE.sub("", text)
     text = re.sub(r"\s{2,}", " ", text).strip()

@@ -19,7 +19,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/aperture.svg">
   <link rel="alternate" type="application/atom+xml" title="Project a7C II releases" href="feed.atom">
   <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=40.0.1">
+  <link rel="stylesheet" href="styles.css?v=43.0.1">
   <script>
     // Reserve the compact header during loading. A failed script leaves the full document usable.
     document.documentElement.classList.add("js-loading");
@@ -123,7 +123,7 @@
     <section id="at-a-glance" class="wrap home-section" data-page="overview" aria-labelledby="h-glance">
       <div class="section-row">
         <h2 id="h-glance">Feature highlights</h2>
-        <a class="text-link" href="#capabilities">All 65 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
+        <a class="text-link" href="#capabilities">All 69 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
       </div>
       <div class="highlights">
         <a class="highlight" href="?cat=video#capabilities" data-feature="video">
@@ -187,7 +187,7 @@
       <div class="cap-controls">
         <div class="filter-line">
           <div class="segmented" id="cap-cat-group" role="group" aria-label="Filter by category">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (65)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (69)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Video</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="ergonomics">Focus &amp; controls</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; audio</button>
@@ -212,16 +212,16 @@
             </label>
           </div>
           <div class="segmented" role="group" aria-label="Filter by testing status" id="cap-ver-group">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (65)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (69)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (26)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (29)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (33)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (10)</button>
           </div>
           <a href="#faq-testing" class="test-link"><svg aria-hidden="true" class="icon icon--info"><use href="#info"></use></svg> Testing levels</a>
         </div>
       </div>
       <div class="result-line">
-        <span class="tabular" id="cap-count" role="status" aria-live="polite">65 of 65 capabilities</span>
+        <span class="tabular" id="cap-count" role="status" aria-live="polite">69 of 69 capabilities</span>
         <button type="button" class="text-link" id="cap-reset-btn" hidden>Reset filters <svg aria-hidden="true" class="icon icon--close"><use href="#close"></use></svg></button>
       </div>
       <div class="cap-empty" id="cap-empty" hidden>
@@ -634,10 +634,11 @@
             <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-zero-nvram-pixel-shift" data-alias="Zero-NVRAM Native Pixel Shift (Wave 40 M-Mode &amp; Sub-Row Fix)">Pixel Shift</h3>
-          <p class="cap-card__desc">Combine the detail of 4 or 16 tripod shots. Works in P, A, S and Manual exposure modes.</p>
+          <p class="cap-card__desc">Capture 4 or 16 RAW files. The sequence was tested on camera. Precise sensor movement remains unconfirmed.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
+              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md">Camera test results</a> confirm the RAW sequence. File tags alone do not prove that the sensor moved one pixel between shots.</p>
               <p><strong>Wave 40 Ver. 2.01 Disassembly Proofs &amp; Fixes (<code>pixel_shift_c2_v1</code>):</strong> (1) Corrected <code>ExposureMode</code> (<code>SID 0xf8a</code>, <code>0x0287a4d0 → 0x07E825F0</code>: <code>0=AUTO, 1=P, 2=A, 3=S, 4=M</code>) from <code>em &gt; 3u</code> to <code>(em &lt; 1u || em &gt; 4u)</code> so Manual (<code>M == 4</code>) is accepted and AUTO is rejected; (2) gated flash check on <code>FlashStatus</code> (<code>0x0285e234 → 0x07E5BCD8</code>) so ILCE-7CM2's pop-up-less stock <code>FlashMode=2</code> never false-locks with no external flash attached; (3) hooked <code>Row 993 +0x80</code> (<code>0x059F0948 → 0x01C2BA6C</code>) &amp; <code>Row 994 +0x80</code> (<code>0x059F0A00 → 0x01C2BAAC</code>) so selecting any interval inside 4/16 Shots arms <code>SID 0x5db</code> (<code>0x07E6F070</code>) + <code>PID 0x40ee</code> with live RAM readback while preserving 10/10 Backup hash maps + 20/20 neutered RB-trees (0 NVRAM).</p>
             </div>
           </details>
@@ -1245,6 +1246,70 @@
             <div class="hood__body">
               <p><strong>Wave 40 (<code>anamorphic_ibis_c2_v1</code>, <code>--anamorphic-ibis</code>, relocated from special-cased <code>0x040C</code> to Gold Radio-List leaf <code>0x040D / 0x05ADE0D8</code> inside <code>Cinema Lab: Frontier</code> G04 + 7 orphan rows from <code>0x05F7</code>, <code>0</code> NAND/NVRAM):</strong> Installs a verified <code>52 B</code> fail-closed volatile Thumb-2 CP hook at <code>0x00115900</code> targeting Ver. 2.01's <code>0x00AB7AFA</code> BIS/SPI gain leaf (shared mailbox <code>0x001158C0</code> magic <code>'ABIS'</code>), replacing the hardcoded <code>0x1B35</code> gain scalar with independent per-axis <code>1.33×–2.0×</code> Yaw/Pitch directional scaling.</p>
               <p>Automatically detects 90° vertical orientation (<code>PRM 0x0F92</code> Roll with 15° hysteresis) to swap stabilized axes for Vertiscope shooting, syncs live with <code>dsqmenu_c2_v2</code> De-Squeeze ratios, enforces a strict <code>rec_status == 0</code> safety guard, and restores bit-exact stock CP bytes on <code>Off</code> or L38 Put-Back.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Focus &amp; controls</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-rec-focus-magnifier" data-alias="REC Focus Mag rec_mag G01 punch-in zoom">Recording focus magnifier</h3>
+          <p class="cap-card__desc">Enlarge the viewfinder image to check focus while recording in Movie mode.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p>The magnifier targets the preview while a normal movie is recording. It is excluded from S&amp;Q. A physical recording still needs verification.</p>
+              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_REC_FOCUS_MAGNIFIER.md">Read the v43 engineering notes</a></p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="monitoring" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Monitoring &amp; audio</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-timecode-jam-sync" data-alias="TC Jam-Sync tc_jamsync LTC SMPTE TCJ1 G04">Timecode jam sync</h3>
+          <p class="cap-card__desc">Match camera timecode to an external audio reference or a local network clock.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p>This optional tool reads a timecode signal and tracks drift. Check synchronization against a reference recording before a multi-camera shoot.</p>
+              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_TIMECODE_JAMSYNC.md">Read the v43 engineering notes</a></p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="video" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Video</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-freed-virtual-production" data-alias="FreeD VP freed_vp virtual production camdkit Unreal Engine tracking">FreeD camera tracking</h3>
+          <p class="cap-card__desc">Send live camera data to a virtual production scene using the FreeD D1 format.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p>FreeD D1 sends tracking data to a receiver. It does not carry video. Receiver tests cover the packet format. Camera and lens behavior still needs field testing.</p>
+              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_FREED_VP_AND_CAMDKIT.md">Read the v43 engineering notes</a></p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Focus &amp; controls</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-midi-lens-control" data-alias="USB-C MIDI FIZ HID midi_fiz follow focus G04">USB MIDI lens control</h3>
+          <p class="cap-card__desc">Use a compatible controller to adjust focus, iris and zoom on supported lenses.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p>Available controls depend on the lens and controller. Software checks do not confirm compatibility with a particular hardware combination.</p>
+              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_MIDI_FIZ_AND_BONOBO_PROBE.md">Read the v43 engineering notes</a></p>
             </div>
           </details>
         </article>
@@ -2926,14 +2991,32 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
                 <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p18">39</button>
                 <button type="button" class="pill-btn" aria-pressed="false" data-phase-filter="p19">40 and later</button>
               </div>
-              <span class="cap-count" id="wave-count" aria-live="polite">23 of 23 entries</span>
+              <span class="cap-count" id="wave-count" aria-live="polite">26 of 26 entries</span>
             </div>
 
             <div class="wave-list" id="wave-list">
               <article class="wave-card" data-phase="p19">
                 <details>
-                  <summary><span class="wave-card__tag">Roadmap</span> Timecode sync, cloud transfers and USB accessories</summary>
-                  <p class="wave-card__desc"><strong>Wave 41+ R&amp;D Preview (<a href="https://github.com/ira-koze/project-a7cii/blob/main/ROADMAP.md" target="_blank" rel="noopener noreferrer">ROADMAP.md ↗</a>):</strong> Following Wave 40's full real-silicon &amp; macOS stabilization pass, the next dormant Ver. 2.01 stacks in queue include: BLE Timecode Sync via <code>163</code> <code>BTA_GATTC*</code> symbols in <code>bsa_server</code>; Camera-to-Cloud SFTP/WebDAV via <code>libcurl.so.4.8.0</code> / <code>libssh2.so.1.0.1</code>; USB-C MIDI/HID controllers &amp; 5G phone tethering via <code>snd-usbmidi-lib.ko</code>, <code>usbhid.ko</code>, <code>ipheth.ko</code>, <code>rndis_host.ko</code>, and <code>r8152.ko</code>; direct RTMP/WebRTC broadcast via <code>librtmp.so.0</code> / <code>libkvsWebrtcClient.so</code>; Sigma-style Step-Printing; and custom subject graphs for the unsigned <code>Adam VIP9000</code> NPU (<code>default.nab</code>, <code>hw_target=0xd4</code>).</p>
+                  <summary><span class="wave-card__tag">Roadmap</span> Upcoming research</summary>
+                  <p class="wave-card__desc">Direct camera uploads, depth-assisted focus and further Pixel Shift testing are research topics. <a href="https://github.com/ira-koze/project-a7cii/blob/main/ROADMAP.md">Read the roadmap</a>.</p>
+                </details>
+              </article>
+              <article class="wave-card" data-phase="p19">
+                <details>
+                  <summary><span class="wave-card__tag">Wave 43</span> Recording magnifier, timecode, tracking and MIDI</summary>
+                  <p class="wave-card__desc">The new controls include focus magnification during Movie recording, timecode jam sync, FreeD data and USB MIDI lens control. All four have software tests. <a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md">Check the feature list</a>.</p>
+                </details>
+              </article>
+              <article class="wave-card" data-phase="p19">
+                <details>
+                  <summary><span class="wave-card__tag">Wave 42</span> Command Deck and Open Gate</summary>
+                  <p class="wave-card__desc">Double-tap C2 in live view to reach six controls. This update also addresses 3:2 recording and adds faster electronic shutter options. <a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/FIELD_GUIDE.md">Open the camera guide</a>.</p>
+                </details>
+              </article>
+              <article class="wave-card" data-phase="p19">
+                <details>
+                  <summary><span class="wave-card__tag">Wave 41</span> Live view and camera controls</summary>
+                  <p class="wave-card__desc">Updated touch gestures, focus controls and viewfinder feedback. Tests confirmed shutter and dial sounds on the camera. <a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md">See the results</a>.</p>
                 </details>
               </article>
               <article class="wave-card" data-phase="p19">
@@ -3317,6 +3400,6 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
   </footer>
 
   <div id="site-copy-toast" class="copy-toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=40.0.1" defer></script>
+  <script src="app.js?v=43.0.1" defer></script>
 </body>
 </html>

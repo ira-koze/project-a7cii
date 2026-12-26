@@ -89,33 +89,25 @@
     "7:6": { label: "7:6 Medium Format", w: 42, h: 36 },
   };
 
+  const MODULE_PAGE_SIZE = 8;
   const CURATED_PRESETS = [
     {
       id: "flagship",
       label: "Cinema Flagship",
-      recommended: true,
-      badgeText: "Recommended",
-      desc: "Everything unlocked: Movie-REC Focus Mag, uncropped 4K 50p/60p, 6-mode Open Gate, 12 Film Rolls, Mist HDF, Scopes, Tally LED & Wake-Heal.",
-      pill: "All cinema & stills tools · ~60s",
-      techPill: "53 modules · 69 steps",
+      icon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M10 5l-3 5m9-5-3 5"/>',
+      desc: "Full-frame 4K, Open Gate, film looks and exposure tools.",
     },
     {
       id: "film_stills",
       label: "Film & Stills",
-      recommended: false,
-      badgeText: "Quick Mode",
-      desc: "12 Film Rolls, Optical Black/White Mist & Color Chrome, XPAN 65:24 panoramas, Double Exposure & Grain. Stock 16:9 video.",
-      pill: "Stills & looks focus · ~24s",
-      techPill: "26 steps · ~24s",
+      icon: '<path d="M7 7l2-3h6l2 3h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
+      desc: "Film looks, grain and panoramas. Keep standard 16:9 video.",
     },
     {
       id: "custom",
       label: "Custom Pick",
-      recommended: false,
-      badgeText: "2-Click Modular",
-      desc: "Start minimal or cherry-pick — toggle No-Crop 4K 50p/60p + safety, All-FPS Open Gate, or any individual feature in 2 clicks.",
-      pill: "Pick only what you need",
-      techPill: "Modular toggles · Custom",
+      icon: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+      desc: "Adjust your current setup or start with a smaller set of tools.",
     },
   ];
 
@@ -130,6 +122,7 @@
     activePreset: "flagship",
     activeCategory: "all",
     moduleQuery: "",
+    moduleLimit: MODULE_PAGE_SIZE,
     cliShell: /win/i.test(navigator.platform || navigator.userAgent || "") ? "powershell" : "posix",
     customizeOpen: false,
     techDetails: false,
@@ -437,6 +430,7 @@
 
   function switchView(viewId, shouldFocusTab = false) {
     if (!ALL_VIEWS.includes(viewId)) return;
+    const changingView = viewId !== state.activeView;
     state.activeView = viewId;
     closeOverflowMenu();
 
@@ -455,8 +449,18 @@
       if (nav) {
         nav.classList.toggle("active", active);
         nav.setAttribute("aria-selected", String(active));
-        nav.tabIndex = active ? 0 : -1;
-        if (active && shouldFocusTab) nav.focus();
+        nav.tabIndex = active || (viewId === "safety" && id === "install") ? 0 : -1;
+        if (active && shouldFocusTab) nav.focus({ preventScroll: true });
+      }
+    }
+    if (changingView) {
+      window.scrollTo(0, 0);
+      if (!shouldFocusTab && !document.activeElement?.closest(".top-tabs")) {
+        const heading = document.querySelector("#view-" + viewId + " .view-title");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({ preventScroll: true });
+        }
       }
     }
     topNavPillGlide.sync();
@@ -481,6 +485,7 @@
   function closeOverflowMenu() {
     const menu = $("more-actions-menu");
     const btn = $("more-actions-btn");
+    if (menu?.contains(document.activeElement)) btn?.focus({ preventScroll: true });
     if (menu) menu.hidden = true;
     if (btn) btn.setAttribute("aria-expanded", "false");
   }
@@ -492,6 +497,7 @@
     const willOpen = menu.hidden;
     menu.hidden = !willOpen;
     btn.setAttribute("aria-expanded", String(willOpen));
+    if (willOpen) menu.querySelector("button:enabled")?.focus();
   }
 
   function setActivityExpanded(expanded) {
@@ -516,11 +522,14 @@
     const meta = $("watch-meta-line");
 
     if (cb) cb.checked = watching;
-    if (badge) badge.dataset.active = String(watching);
+    if (badge) {
+      badge.dataset.active = String(watching);
+      badge.setAttribute("aria-pressed", String(watching));
+    }
 
     if (pill) {
       if (!watching) {
-        pill.textContent = "Standby";
+        pill.textContent = "Off";
         pill.className = "status-tag neutral";
       } else if (w.state === "restored_session") {
         pill.textContent = "Watching · Restored";
@@ -535,6 +544,7 @@
     }
 
     if (meta) {
+      meta.hidden = !watching && !state.techDetails;
       const restores = Number(w.restores_count || 0);
       const prof = w.saved_profile_summary || {};
       const profLabel = prof.present
@@ -552,7 +562,7 @@
       } else {
         meta.textContent = watching
           ? `Watching · ${restores} automatic restore${restores === 1 ? "" : "s"} this session`
-          : "Ready · Automatically reloads after battery swaps";
+          : "";
       }
     }
   }
@@ -572,7 +582,10 @@
     const cb = $("quick-autorestore-toggle");
     const badge = $("auto-restore-badge");
     if (cb) cb.checked = want;
-    if (badge) badge.dataset.active = String(want);
+    if (badge) {
+      badge.dataset.active = String(want);
+      badge.setAttribute("aria-pressed", String(want));
+    }
 
     if (!persist) return;
 
@@ -597,12 +610,14 @@
       const res = await apiPost(endpoint, body, true);
       if (res.ok) {
         renderWatchStatus(res.data);
+        showToast(state.autoRestore ? "Auto-Restore is on." : "Auto-Restore is off.");
       } else {
-        showToast(res.data.error || "Could not update Auto-Restore watch daemon.");
+        showToast(res.data.error || "Could not update Auto-Restore.");
         await refreshWatchStatus();
       }
     } catch {
-      showToast("Watch daemon request failed.");
+      showToast("Could not confirm Auto-Restore. Check the connection.");
+      await refreshWatchStatus();
     }
   }
 
@@ -950,9 +965,11 @@
     }
     renderPresets();
     renderModules();
+    renderContextualPreflightHints();
     renderWatchStatus(state.watchStatus);
     if (state.lastPlan) {
       updateInstallSubtitle(state.lastPlan);
+      renderPreflightHints(state.lastPlan.preflight_hints, $("preflight-hints"), true);
     }
     requestAnimationFrame(() => shellGlide.sync());
   }
@@ -1016,6 +1033,7 @@
     const show = state.activePreset === "custom" || state.activePreset === "lab_silicon" || state.activePreset === "menus_only";
     setSmoothDrawerVisible(bar, show);
     const picks = state.catalog?.custom_quick_picks || [];
+    const focused = grid.contains(document.activeElement) ? document.activeElement.dataset.quickPick : null;
     grid.innerHTML = "";
     for (const qp of picks) {
       const btn = document.createElement("button");
@@ -1033,13 +1051,14 @@
       `;
       btn.addEventListener("click", () => applyQuickPick(qp));
       grid.appendChild(btn);
+      if (qp.id === focused) btn.focus({ preventScroll: true });
     }
   }
 
   function renderPresets() {
     const grid = $("preset-grid");
-    grid.innerHTML = "";
-    const totalMods = (state.catalog?.modules || []).length || 52;
+    const hadFocus = grid.contains(document.activeElement);
+    grid.replaceChildren();
 
     for (const p of CURATED_PRESETS) {
       const active =
@@ -1051,28 +1070,23 @@
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", String(active));
       btn.dataset.preset = p.id;
-      const rec = p.badgeText ? `<span class="preset-tag">${escapeHtml(p.badgeText)}</span>` : "";
-      const pillText = state.techDetails
-        ? (p.id === "flagship" ? `${totalMods} modules` : p.techPill || p.pill)
-        : p.pill;
+      btn.tabIndex = active ? 0 : -1;
       btn.innerHTML = `
-        <div class="preset-top">
-          <div class="preset-head-line">
-            <span class="preset-name">${escapeHtml(p.label)}</span>
-            ${rec}
-          </div>
-          <span class="preset-desc">${escapeHtml(p.desc)}</span>
-        </div>
-        <span class="preset-pill">${escapeHtml(pillText)}</span>
+        <span class="preset-head-line">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg>
+          <span class="preset-name">${escapeHtml(p.label)}</span>
+          <span class="preset-radio" aria-hidden="true"></span>
+        </span>
+        <span class="preset-desc">${escapeHtml(p.desc)}</span>
       `;
       btn.addEventListener("click", () => applyPreset(p.id));
       grid.appendChild(btn);
     }
-
+    if (hadFocus) grid.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
     $("custom-indicator").classList.toggle("hidden", state.activePreset !== "custom");
     const gains = $("camera-gains-strip");
     if (gains) {
-      gains.classList.toggle("hidden", state.activePreset === "film_stills");
+      gains.classList.toggle("hidden", state.activePreset !== "flagship");
     }
     renderCustomQuickPicks();
     renderFilmStillsWorkbench();
@@ -1095,11 +1109,12 @@
     }
 
     const grid = $("fs-look-grid");
+    const focusSlot = grid.contains(document.activeElement);
     grid.innerHTML = "";
     for (const item of bank) {
       const card = document.createElement("button");
       card.type = "button";
-      card.setAttribute("role", "listitem");
+      card.setAttribute("aria-pressed", String(state.filmStills.selectedSlot === item.slot));
       card.className = "fs-look-card" + (state.filmStills.selectedSlot === item.slot ? " active" : "");
       card.title = `${item.slot} · ${item.name}`;
 
@@ -1139,6 +1154,7 @@
         showToast(`Previewing ${item.slot} · ${item.name} (0 NAND writes).`);
       });
       grid.appendChild(card);
+      if (focusSlot && state.filmStills.selectedSlot === item.slot) card.focus({ preventScroll: true });
     }
 
     const aspectKey = state.filmStills.aspect;
@@ -1219,6 +1235,7 @@
     if (!state.catalog) return;
     const fam = effectiveFamily();
     const modePills = $("mode-pills");
+    const focusMode = modePills.contains(document.activeElement);
     modePills.innerHTML = "";
     for (const m of state.catalog.modes) {
       const btn = document.createElement("button");
@@ -1227,13 +1244,17 @@
       btn.textContent = m.short_title;
       btn.title = `${m.title} (${m.raster})`;
       btn.addEventListener("click", () => selectMode(m.id));
+      btn.setAttribute("aria-pressed", String(state.config.mode === m.id));
       modePills.appendChild(btn);
+      if (focusMode && state.config.mode === m.id) btn.focus({ preventScroll: true });
     }
     const curMode = state.catalog.modes.find((m) => m.id === state.config.mode);
     $("mode-raster-badge").textContent = curMode ? curMode.aspect : "";
     $("mode-playback-note").textContent = curMode ? curMode.playback_note : "";
 
     const ffGrid = $("ff60-grid");
+    const focusEngine = ffGrid.contains(document.activeElement);
+    $("engine-summary").textContent = "None selected";
     ffGrid.innerHTML = "";
     for (const eng of state.catalog.ff60_engines) {
       const allowed =
@@ -1251,7 +1272,12 @@
       `;
       btn.title = eng.summary;
       btn.addEventListener("click", () => selectFf60Engine(eng.id));
+      btn.setAttribute("aria-pressed", String(state.config.ff60_engine === eng.id));
       ffGrid.appendChild(btn);
+      if (state.config.ff60_engine === eng.id) {
+        $("engine-summary").textContent = allowed ? eng.label : "Unavailable for this mode";
+        if (focusEngine) btn.focus({ preventScroll: true });
+      }
     }
 
     const proCb = $("opt-pro-bitrate");
@@ -1260,7 +1286,7 @@
     proCb.checked = state.config.mode === "multi" ? true : Boolean(state.config.pro_bitrate);
     $("opt-pro-bitrate-note").textContent =
       state.config.mode === "multi"
-        ? "Included natively in 6-Mode Live Open Gate"
+        ? "Included with 6-Mode Live Open Gate"
         : proAllowed
         ? "Unlocks 200M / 280M 10-bit 4K bitrates"
         : "Available in 4K 3:2 or Menus Only";
@@ -1349,6 +1375,20 @@
 
     $("opt-arcade").disabled = state.config.mode === "shutter-only";
     $("opt-arcade").checked = Boolean(state.config.arcade);
+    const checked = $("optional-tools").querySelectorAll('input[type="checkbox"]:checked');
+    $("options-summary").textContent = checked.length + " selected";
+    filterOptions();
+  }
+
+  function filterOptions() {
+    const query = $("option-search").value.trim().toLowerCase();
+    const rows = $("optional-tools").querySelectorAll(".check-row");
+    let matches = 0;
+    for (const row of rows) {
+      row.hidden = !row.textContent.toLowerCase().includes(query);
+      if (!row.hidden) matches++;
+    }
+    $("option-empty").hidden = matches > 0;
   }
 
   function renderModules() {
@@ -1356,37 +1396,53 @@
     const disabled = new Set(state.config.disabled_modules);
     const curMode = state.catalog.modes.find((m) => m.id === state.config.mode);
     const isShutterOnly = state.config.mode === "shutter-only";
+    const unavailable = (mod) => isShutterOnly
+      ? mod.key !== "shutter"
+      : mod.open_gate_only &&
+        !curMode?.open_gate &&
+        !(
+          (["allfps", "og6k30p_scope", "sq240p", "og58k_50p", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
+            state.config.ff60_engine
+          ) && (mod.key === "play2560" || mod.key === "play_cinema")) ||
+          ((state.config.ff60_engine === "og6k30p_scope" || state.config.ff60_engine === "og58k_50p") && mod.key === "play57proxy")
+        );
+    const isEnabled = (mod) => !disabled.has(mod.key) && !unavailable(mod);
     const totalCount = state.catalog.modules.length;
-    const enabledCount = state.catalog.modules.filter((m) => !disabled.has(m.key)).length;
+    const enabledCount = state.catalog.modules.filter(isEnabled).length;
 
     $("customize-count").textContent =
       enabledCount === totalCount ? String(totalCount) : `${enabledCount}/${totalCount}`;
 
     const catTabs = $("category-tabs");
+    const focusCategory = catTabs.contains(document.activeElement);
     const existingCatGlide = catTabs.querySelector(":scope > .glide-pill");
     catTabs.innerHTML = "";
     if (existingCatGlide) catTabs.appendChild(existingCatGlide);
     const tabs = [{ id: "all", label: "All", enabled: enabledCount, total: totalCount }];
     for (const cat of state.catalog.categories) {
       const items = state.catalog.modules.filter((m) => m.category === cat.id);
-      const en = items.filter((m) => !disabled.has(m.key)).length;
+      const en = items.filter(isEnabled).length;
       tabs.push({ id: cat.id, label: cat.label, enabled: en, total: items.length });
     }
     for (const t of tabs) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "cat-tab" + (state.activeCategory === t.id ? " active" : "");
+      btn.setAttribute("aria-pressed", String(state.activeCategory === t.id));
       btn.innerHTML = `<span>${escapeHtml(t.label)}</span><span class="cat-count">${t.enabled}/${t.total}</span>`;
       btn.addEventListener("click", () => {
         state.activeCategory = t.id;
+        state.moduleLimit = MODULE_PAGE_SIZE;
         renderModules();
       });
       catTabs.appendChild(btn);
+      if (focusCategory && state.activeCategory === t.id) btn.focus({ preventScroll: true });
     }
     catGlide.sync();
 
     const q = state.moduleQuery.trim().toLowerCase();
     const grid = $("module-grid");
+    const focusKey = grid.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     grid.innerHTML = "";
     const byCat =
       state.activeCategory === "all"
@@ -1394,26 +1450,21 @@
         : state.catalog.modules.filter((m) => m.category === state.activeCategory);
     const shown = q
       ? byCat.filter((m) =>
-          `${m.label} ${m.short_label || ""} ${m.description} ${m.hw_tag || ""}`.toLowerCase().includes(q)
+          `${m.label} ${m.short_label || ""} ${m.description} ${m.plain_summary || ""} ${m.key} ${m.hw_tag || ""}`.toLowerCase().includes(q)
         )
       : byCat;
 
-    if (shown.length === 0) {
-      grid.innerHTML = `<p class="empty-hint">No modules matched "${escapeHtml(state.moduleQuery.trim())}".</p>`;
-      return;
-    }
+    const visible = shown.slice(0, state.moduleLimit);
+    const remaining = shown.length - visible.length;
+    $("clear-filters").hidden = !q && state.activeCategory === "all";
+    $("more-modules").hidden = remaining <= 0;
+    $("more-modules").textContent = `Show ${Math.min(remaining, MODULE_PAGE_SIZE)} more`;
+    $("module-count").textContent = shown.length
+      ? `Showing ${visible.length} of ${shown.length} ${shown.length === 1 ? "module" : "modules"}`
+      : "No matches. Try another name or clear the filters.";
 
-    for (const mod of shown) {
-      const na = isShutterOnly
-        ? mod.key !== "shutter"
-        : mod.open_gate_only &&
-          !curMode?.open_gate &&
-          !(
-            (["allfps", "og6k30p_scope", "sq240p", "og58k_50p", "highfps_scope", "scope120p", "og1080_120p", "og1080_hfr", "gate3_pal50", "og30p_4k", "scope30p_12b"].includes(
-              state.config.ff60_engine
-            ) && (mod.key === "play2560" || mod.key === "play_cinema")) ||
-            ((state.config.ff60_engine === "og6k30p_scope" || state.config.ff60_engine === "og58k_50p") && mod.key === "play57proxy")
-          );
+    for (const mod of visible) {
+      const na = unavailable(mod);
       const enabled = !disabled.has(mod.key) && !na;
 
       const badges = [];
@@ -1481,7 +1532,7 @@
             mod.hw_tag ? `<span class="mod-badge">${escapeHtml(mod.hw_tag)}</span>` : "",
             mod.ram_impact ? `<span class="mod-badge">${escapeHtml(mod.ram_impact)}</span>` : "",
           ].filter(Boolean)
-        : badges.filter((b) => !b.includes("G01 #") && !b.includes("G02 #") && !b.includes("G03 #") && !b.includes("Tab 7"));
+        : badges.filter((b) => b.includes("mod-badge dep") || b.includes(">Open Gate<"));
       const descText = state.techDetails ? mod.description : (mod.plain_summary || mod.description);
 
       const row = document.createElement("div");
@@ -1490,14 +1541,18 @@
         <div class="mod-info">
           <div class="mod-title-line">
             <span class="mod-title">${escapeHtml(mod.short_label || mod.label)}</span>
-            ${visibleBadges.join("")}
+            ${na ? '<span class="mod-badge">Unavailable in this mode</span>' : visibleBadges.join("")}
           </div>
           <p class="mod-desc">${escapeHtml(descText)}</p>
         </div>
         <button type="button" class="mod-switch" role="switch" aria-checked="${enabled}" aria-label="Toggle ${escapeHtml(mod.label)}"></button>
       `;
-      row.querySelector(".mod-switch").addEventListener("click", () => toggleModule(mod.key));
+      const control = row.querySelector(".mod-switch");
+      control.dataset.key = mod.key;
+      control.disabled = Boolean(na);
+      control.addEventListener("click", () => toggleModule(mod.key));
       grid.appendChild(row);
+      if (focusKey === mod.key) control.focus({ preventScroll: true });
     }
   }
 
@@ -1506,16 +1561,21 @@
     const list = hints || [];
     const warnings = list.filter((h) => h.severity === "warning");
 
-    if (compactCalm && warnings.length === 0 && list.length > 0) {
-      const parts = list.slice(0, 2).map((h) => h.title);
-      const div = document.createElement("div");
-      div.className = "hint-item";
-      const hasProxyAuto = Boolean(list.find((h) => h.id === "proxy_autogate_active"));
-      const extra = !hasProxyAuto && list.find((h) => h.id === "ff60p_32_reminder")
-        ? " · Set Movie → Proxy Recording = Off for FF 4K 60p 3:2."
-        : "";
-      div.innerHTML = `<span class="hint-dot" aria-hidden="true"></span><div><strong>Pre-flight:</strong> ${escapeHtml(parts.join(" · "))}${escapeHtml(extra)}</div>`;
-      containerEl.appendChild(div);
+    // The numbered steps already cover USB setup. Keep warnings in full.
+    if (compactCalm && !warnings.length && !state.techDetails) {
+      const auto = list.some((h) => h.id === "proxy_autogate_active");
+      for (const h of list) {
+        if (["usb_setup", "proxy_autogate_active", "wake_heal_active"].includes(h.id)) continue;
+        const div = document.createElement("div");
+        div.className = "hint-item";
+        if (h.id === "ff60p_32_reminder") {
+          div.textContent = "Enable full-frame 4K 60p in Cinema Lab after applying." +
+            (auto ? "" : " Set Movie → Proxy Recording = Off for 3:2.");
+        } else {
+          div.textContent = h.title;
+        }
+        containerEl.appendChild(div);
+      }
       return;
     }
 
@@ -1530,26 +1590,48 @@
     }
   }
 
+  let planSequence = 0;
   async function refreshPlanFromServer() {
-    const res = await apiPost("/api/plan", cloneConfigForApi("go"));
+    // A late response from an earlier choice must not replace the current preview.
+    const request = ++planSequence;
+    state.lastPlan = null;
+    for (const id of ["btn-apply", "btn-custom-apply", "btn-selftest", "btn-copy-cli", "btn-copy-quick-cli", "btn-copy-exact-cmd"]) {
+      $(id).disabled = true;
+    }
+    $("cli-command-code").textContent = "";
+    $("quick-cli-preview").textContent = "";
+    let res;
+    try {
+      res = await apiPost("/api/plan", cloneConfigForApi("go"));
+    } catch {
+      res = { ok: false, data: { error: "Could not check this selection. Check the local connection and try again." } };
+    }
+    if (request !== planSequence) return;
     const errBox = $("preflight-errors");
     const hintsWrap = $("preflight-hints");
-
+    const customError = $("custom-plan-error");
     if (!res.ok) {
-      state.lastPlan = null;
-      $("install-subtitle").textContent = "Resolve configuration conflict below";
+      $("step-list").replaceChildren();
+      $("step-accordion-count").textContent = "";
+      $("install-subtitle").textContent = "Review the settings below to resolve the conflict.";
       $("btn-apply").disabled = true;
       $("btn-selftest").disabled = true;
       $("btn-custom-apply").disabled = true;
-      errBox.textContent = (res.data.errors || [res.data.error]).join(" ");
+      errBox.textContent = res.data.errors?.join(" ") || res.data.error || "Review your selection.";
       errBox.classList.remove("hidden");
+      customError.textContent = errBox.textContent;
+      customError.classList.remove("hidden");
       hintsWrap.innerHTML = "";
       return;
     }
 
     const plan = res.data;
     state.lastPlan = plan;
+    for (const id of ["btn-copy-cli", "btn-copy-quick-cli", "btn-copy-exact-cmd"]) {
+      $(id).disabled = !plan.command;
+    }
     errBox.classList.add("hidden");
+    customError.classList.add("hidden");
 
     updateInstallSubtitle(plan);
 
@@ -1590,7 +1672,7 @@
     const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
     $("install-subtitle").textContent = state.techDetails
       ? `${regionText} · ${plan.total_steps} volatile RAM steps · ~${plan.estimated_seconds}s · ${wakeText}`
-      : `${regionText} · Ready in ~${plan.estimated_seconds}s · ${wakeText} · 0 flash writes`;
+      : `Check your setup before connecting your camera. Applying takes about ${plan.estimated_seconds} seconds.`;
   }
 
   function renderCliBox() {
@@ -1667,19 +1749,25 @@
       ok = false;
     }
     if (!ok) {
+      const ta = document.createElement("textarea");
       try {
-        const ta = document.createElement("textarea");
         ta.value = text;
         ta.setAttribute("readonly", "");
         ta.style.position = "fixed";
         ta.style.opacity = "0";
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
+        ok = document.execCommand("copy");
       } catch {
-        /* clipboard fallback unavailable */
+        ok = false;
+      } finally {
+        ta.remove();
+        btn?.focus({ preventScroll: true });
       }
+    }
+    if (!ok) {
+      showToast("Clipboard unavailable. Select the text and copy it manually.");
+      return;
     }
     if (btn) flashCopiedButton(btn);
     if (toastMsg) showToast(toastMsg);
@@ -1708,16 +1796,18 @@
       hints.push({
         badge: "Pixel Shift",
         tone: "info",
-        text: "Pixel Shift requires Stills P/A/S/M · E-Shutter/Silent · RAW · Single · Flash Off",
+        text: state.techDetails
+          ? "Pixel Shift requires Stills P/A/S/M · E-Shutter/Silent · RAW · Single · Flash Off"
+          : "Stills P/A/S/M, silent shutter, RAW, single shot, flash off.",
       });
     }
     if (!isShutterOnly && TWO_CORE_OR_120P_ENGINES.has(cfg.ff60_engine)) {
       const autoGateOn = !disabled.has("proxy_autogate");
       hints.push({
-        badge: "120p / 2-Core",
+        badge: state.techDetails ? "120p / 2-Core" : "Movie",
         tone: autoGateOn ? "info" : "warn",
         text: autoGateOn
-          ? "Set Proxy Recording = Off (Smart Proxy Auto-Gate assists automatically)"
+          ? "Set Proxy Recording = Off. Auto-Gate is active."
           : "Set Proxy Recording = Off",
       });
     }
@@ -1837,9 +1927,9 @@
         mass_storage: "Camera Connected",
         service_mode: "Service Mode",
         stuck_service: "Replug USB",
-        offline_sim: "Offline Sim",
+        offline_sim: "Offline",
       };
-      $("conn-pill-text").textContent = labelMap[conn.mode] || conn.pill || "Offline Sim";
+      $("conn-pill-text").textContent = labelMap[conn.mode] || conn.pill || "Offline";
       pill.title = conn.detail || "Click to rescan USB devices";
 
       // Notify when camera connects while Auto-Restore toggle is ON
@@ -1864,10 +1954,9 @@
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
             wsReadyPill.classList.remove("hidden");
-            $("workspace-ready-text").textContent =
-              built >= expected
-                ? `Workspace Ready (${expected} verified modules)`
-                : `Workspace Ready (${built} verified modules)`;
+            $("workspace-ready-text").textContent = state.techDetails
+              ? `Workspace ready · ${built} of ${expected} built`
+              : "Workspace ready";
           }
         } else {
           wsCard.classList.remove("hidden");
@@ -2221,6 +2310,25 @@
   /* ── PRE-FLIGHT + LIVE PROGRESS MODAL ───────────────────────────────── */
 
   let modalCloseTimer = null;
+  let modalTrigger = null;
+
+  function showConfirmModal() {
+    const modal = $("confirm-modal");
+    modalTrigger = document.activeElement;
+    modal.classList.remove("hidden");
+    modal.inert = false;
+    $("hub-shell").inert = true;
+    modal.querySelector(".modal-card").scrollTop = 0;
+    $("confirm-close").focus({ preventScroll: true });
+    if (prefersReduced) {
+      modal.setAttribute("data-open", "true");
+    } else {
+      modal.setAttribute("data-open", "false");
+      requestAnimationFrame(() => {
+        if (!modal.inert) modal.setAttribute("data-open", "true");
+      });
+    }
+  }
 
   function openConfirmModal(opts) {
     clearTimeout(modalCloseTimer);
@@ -2246,14 +2354,7 @@
 
     $("modal-confirm-body").classList.remove("hidden");
     $("modal-progress-body").classList.add("hidden");
-    const modal = $("confirm-modal");
-    modal.classList.remove("hidden");
-    if (prefersReduced) {
-      modal.setAttribute("data-open", "true");
-    } else {
-      modal.setAttribute("data-open", "false");
-      requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
-    }
+    showConfirmModal();
   }
 
   function transitionModalToProgress(title) {
@@ -2266,12 +2367,17 @@
     $("modal-prog-label").textContent = "Starting session…";
     $("modal-confirm-body").classList.add("hidden");
     $("modal-progress-body").classList.remove("hidden");
+    if (!$("confirm-modal").classList.contains("hidden")) $("confirm-close").focus();
   }
 
   function closeConfirmModal() {
     clearTimeout(modalCloseTimer);
     const modal = $("confirm-modal");
     modal.setAttribute("data-open", "false");
+    modal.inert = true;
+    $("hub-shell").inert = false;
+    if (modalTrigger?.isConnected && !modalTrigger.disabled) modalTrigger.focus({ preventScroll: true });
+    modalTrigger = null;
     state.modalJobMode = false;
     state.pendingConfirm = null;
     if (prefersReduced) {
@@ -2296,7 +2402,7 @@
     openConfirmModal({
       eyebrow: "USB Pre-Flight",
       title: "Apply to Camera (USB)",
-      summary: `Loads ${steps} volatile RAM modules in one USB session. Zero bytes touch NAND or NVRAM.`,
+      summary: `This session runs ${steps} steps in temporary memory. Leave power and USB connected until it finishes.`,
       cliText: cli,
       isLiveUsb: true,
       goLabel: "I Accept Risk — Apply Over USB",
@@ -2338,6 +2444,25 @@
     $("footer-safety-btn").addEventListener("click", () => switchView("safety"));
     $("safety-back-btn").addEventListener("click", () => switchView("install"));
     $("jump-custom-modules").addEventListener("click", () => switchView("custom"));
+    $("review-install").addEventListener("click", () => switchView("install"));
+    $("preset-grid").addEventListener("keydown", (event) => {
+      const index = CURATED_PRESETS.findIndex((item) => item.id === event.target.dataset.preset);
+      if (index < 0 || event.altKey || event.metaKey || event.ctrlKey) return;
+      const length = CURATED_PRESETS.length;
+      let next;
+      switch (event.key) {
+        case "Home": next = 0; break;
+        case "End": next = length - 1; break;
+        case "ArrowRight":
+        case "ArrowDown": next = (index + 1) % length; break;
+        case "ArrowLeft":
+        case "ArrowUp": next = (index + length - 1) % length; break;
+        default: return;
+      }
+      event.preventDefault();
+      if (next !== index) applyPreset(CURATED_PRESETS[next].id);
+      event.currentTarget.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
+    });
 
     $("conn-pill").addEventListener("click", () => {
       void pollStatus();
@@ -2346,9 +2471,7 @@
 
     $("auto-restore-badge").addEventListener("click", () => {
       const next = !state.autoRestore;
-      void setAutoRestore(next, true).then(() => {
-        showToast(next ? "Zero-Click Auto-Restore watch armed." : "Auto-Restore watch stopped.");
-      });
+      void setAutoRestore(next, true);
     });
 
     // Quick Switches (Landing)
@@ -2387,9 +2510,7 @@
 
     $("quick-autorestore-toggle").addEventListener("change", (ev) => {
       const next = Boolean(ev.target.checked);
-      void setAutoRestore(next, true).then(() => {
-        showToast(next ? "Zero-Click Auto-Restore watch armed." : "Auto-Restore watch stopped.");
-      });
+      void setAutoRestore(next, true);
     });
 
     $("region-ntsc").addEventListener("click", () => {
@@ -2463,12 +2584,6 @@
       if (deck) deck.open = true;
     });
     fsCubeDrop.addEventListener("click", () => fsCubeInput.click());
-    fsCubeDrop.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        fsCubeInput.click();
-      }
-    });
     fsCubeInput.addEventListener("change", () => handleFsCubeFile(fsCubeInput.files?.[0]));
     fsCubeDrop.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -2499,6 +2614,32 @@
       e.stopPropagation();
       toggleOverflowMenu();
     });
+    $("more-actions-menu").addEventListener("keydown", (event) => {
+      const items = [...event.currentTarget.querySelectorAll("button:enabled")];
+      const at = items.indexOf(event.target);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeOverflowMenu();
+        return;
+      }
+      if (at < 0) return;
+      let index;
+      switch (event.key) {
+        case "ArrowDown": index = (at + 1) % items.length; break;
+        case "ArrowUp": index = (at + items.length - 1) % items.length; break;
+        case "Home": index = 0; break;
+        case "End": index = items.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      items[index].focus();
+    });
+    $("more-actions-menu").addEventListener("focusout", (event) => {
+      if (event.relatedTarget && !event.currentTarget.parentElement.contains(event.relatedTarget)) {
+        closeOverflowMenu();
+      }
+    });
     document.addEventListener("click", (e) => {
       const menu = $("more-actions-menu");
       const btn = $("more-actions-btn");
@@ -2523,14 +2664,34 @@
     });
     $("activity-copy-log").addEventListener("click", async () => {
       const txt = $("activity-log").innerText;
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied activity log.");
+      await copyTextWithFeedback(txt, $("activity-copy-log"), "Copied activity log.");
     });
 
     // Custom Modules Controls
+    $("option-search").addEventListener("input", filterOptions);
     $("mod-search").addEventListener("input", (ev) => {
       state.moduleQuery = ev.target.value || "";
+      state.moduleLimit = MODULE_PAGE_SIZE;
       renderModules();
+    });
+    $("clear-filters").addEventListener("click", () => {
+      state.moduleQuery = "";
+      state.activeCategory = "all";
+      state.moduleLimit = MODULE_PAGE_SIZE;
+      $("mod-search").value = "";
+      renderModules();
+      $("mod-search").focus();
+    });
+    $("more-modules").addEventListener("click", () => {
+      const previousCount = state.moduleLimit;
+      state.moduleLimit += MODULE_PAGE_SIZE;
+      renderModules();
+      const next = $("module-grid").children[previousCount];
+      if (next) {
+        next.tabIndex = -1;
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+      }
     });
 
     $("opt-pro-bitrate").addEventListener("change", (ev) => {
@@ -2739,13 +2900,13 @@
       openConfirmModal({
         eyebrow: "Stock Recovery",
         title: "Put-Back to Stock",
-        summary: "Verifies reverse Put-Back levels or guides an instant 10-second battery-pull reset to factory Ver. 2.01.",
+        summary: "Review the steps to clear this session from temporary memory. Saved settings and card files can remain.",
         cliText: `python -B tools/apply_a7cii_suite.py --mode ${state.config.mode} --putback`,
         hints: [
           {
             severity: "info",
-            title: "Fastest reset: pull battery for 10 seconds",
-            detail: "If Cine EI was enabled, switch Log Shooting to Off or Flexible ISO first.",
+            title: "Before clearing the session",
+            detail: "Stop recording and wait for card activity to finish. If you used Cine EI, switch Log Shooting to Off or Flexible ISO.",
           },
         ],
         isLiveUsb: true,
@@ -2788,12 +2949,6 @@
       fileIn.click();
     });
     dz.addEventListener("click", () => fileIn.click());
-    dz.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        fileIn.click();
-      }
-    });
     fileIn.addEventListener("change", () => handleFile(fileIn.files?.[0]));
     dz.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -2813,14 +2968,7 @@
     $("mlut-dryrun-btn").addEventListener("click", () => {
       clearTimeout(modalCloseTimer);
       transitionModalToProgress("Dry-Run 3D MLUT");
-      const modal = $("confirm-modal");
-      modal.classList.remove("hidden");
-      if (prefersReduced) {
-        modal.setAttribute("data-open", "true");
-      } else {
-        modal.setAttribute("data-open", "false");
-        requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
-      }
+      showConfirmModal();
       void pushMlut(false).then((ok) => {
         if (!ok) closeConfirmModal();
       });
@@ -2941,12 +3089,6 @@
       docIn.click();
     });
     docDz.addEventListener("click", () => docIn.click());
-    docDz.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        docIn.click();
-      }
-    });
     docIn.addEventListener("change", () => void readDoctorFiles(docIn.files));
     docDz.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -3430,6 +3572,20 @@
     void loadSoocRecipes();
 
     // Modal Controls
+    $("confirm-modal").addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const items = [...event.currentTarget.querySelectorAll("button:enabled, input:enabled, summary")]
+        .filter((el) => el.getClientRects().length);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && event.target === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && event.target === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
     $("confirm-close").addEventListener("click", closeConfirmModal);
     $("confirm-cancel").addEventListener("click", closeConfirmModal);
     $("confirm-go").addEventListener("click", () => {
@@ -3652,7 +3808,7 @@
         }
         const activePanel = document.getElementById(`view-${state.activeView}`);
         if (activePanel) {
-          const openDrawers = activePanel.querySelectorAll("details.monitor-drawer[open]");
+          const openDrawers = activePanel.querySelectorAll("details.monitor-drawer[open], details.setup-disclosure[open], details.preset-info[open]");
           if (openDrawers.length > 0) {
             for (const d of openDrawers) d.open = false;
           }

@@ -1,0 +1,26 @@
+name: Ask a question or improve a guide
+description: Get help with a step, flag outdated instructions or suggest clearer wording.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See [Get help](https://github.com/ira-koze/project-a7cii/blob/main/SUPPORT.md) for common questions.
+        Issues are public. Leave out firmware, logs, serial numbers, tokens and pairing codes.
+        [Report safety and security concerns privately](https://github.com/ira-koze/project-a7cii/blob/main/SECURITY.md#report-a-security-or-safety-issue).
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Tell us where you got stuck or what needs correcting. Include a page link or section name if you have one.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which app and version are you using?
+      placeholder: Director’s Remote v43.0 in Safari
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would have helped?
+      description: Suggest wording, a picture or a missing step.

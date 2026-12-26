@@ -1,62 +1,48 @@
 # Contributing to Project a7C II
 
-Thank you for your interest in **Project a7C II** (`ira-koze/project-a7cii`). Because this repository publishes low-level camera research and RAM-only tooling, all contributions must pass strict clean-room, safety, and owner-review gates.
+A clearer setup step, a reproducible bug report or a small test can all help. For a support question, start with [Get help](SUPPORT.md). Send [safety or security concerns](SECURITY.md#report-a-security-or-safety-issue) privately.
 
-> **Branch Protection Notice:** The `main` branch is protected against direct external pushes, unauthorized merges, force-pushes, and branch deletion. All external contributions must arrive via Pull Request and receive explicit approval from the repository owner (`@ira-koze` via `.github/CODEOWNERS`) with all review conversations resolved.
+## Where to work
 
----
+| Area | Start with |
+| --- | --- |
+| Guides and examples | [Documentation index](docs/README.md) |
+| Project website | [Static site](docs/site/) and [site checks](docs/site/verify_site.py) |
+| Desktop and mobile apps | [App directory](apps/README.md) |
+| Research and verification | [Tool index](tools/README.md), [roadmap](ROADMAP.md) and [test records](docs/FEATURE_TEST_PIPELINE.md) |
 
-## Mandatory Clean-Room & Safety Rules
+## Before opening a pull request
 
-Every Pull Request is audited against the following hard gates. PRs violating any rule below will be closed without merging:
+1. Fork the repo and create a focused branch from `main`. Keep formatting changes separate from behavior changes.
+2. Explain the problem, the change and how you verified it. For interface changes, include a screenshot with private details removed. For docs, test the links and read the rendered page on a narrow screen.
+3. Run the relevant checks below. Identify anything you could not run. A simulated test and a physical camera test establish different things.
+4. Open a pull request against `main`. External changes need approval from [@ira-koze](https://github.com/ira-koze) under [CODEOWNERS](.github/CODEOWNERS). Address feedback and resolve review conversations before merging.
 
-1. **Zero Proprietary Sony Binaries or Blobs:**
-   - Never commit Sony firmware (`BODYDATA.DAT`), decrypted ELF/ROM dumps, decryption keys, compiled binaries (`.so`, `.bin`, `.exe`, `.dll`, `.o`, `.pyc`), firmware-derived headers (`expected_*.h`, `*_pool.h`), or camera NVRAM/partition backups.
-   - Users must always supply their own official Sony Ver. `2.01` update file offline to generate local runtime artifacts.
-2. **100% Volatile RAM-Only (`0` NAND Flash Writes, `0` NVRAM Writes):**
-   - Never introduce writes to NAND flash, `/usr/data`, persistent firmware partitions, or camera NVRAM.
-   - Any runtime feature must cleanly recover to 100% stock executable memory after pulling the NP-FZ100 battery for 10–15 seconds.
-3. **Strict Zero Paid Sony Commercial License Exclusion (`0` `LICENSE_TYPE_*`):**
-   - Never touch, bypass, or document workarounds for Sony commercial paid upgrade licenses (`LICENSE_TYPE_GRIDLINE`, `LICENSE_TYPE_4K120P`, `LICENSE_TYPE_AUTHENTICITY`, Volume Photography B2B/B2C, MPEG HD, or any other `LICENSE_TYPE_*` gate).
-4. **Zero Personal Data or Secrets:**
-   - Never commit local absolute home directory paths, machine identifiers, camera serial numbers, API tokens, or private scratch paths.
-5. **Honest Technical Rigor:**
-   - Clearly distinguish hardware-proven capabilities, software/QEMU-verified prototypes, and binary No-Gos / silicon ceilings. Never fabricate benchmark numbers or claim hardware proof without reproducible verification.
+## Rules for every change
 
----
+- **Keep Sony assets out of Git.** Never commit `BODYDATA.DAT`, decrypted files, keys, camera backups, firmware-derived headers (`expected_*.h`, `*_pool.h`), extracted tables or compiled artifacts such as `.so`, `.bin`, `.exe`, `.dll`, `.o` and `.pyc`. Each user supplies their own original update locally.
+- **Keep runtime work temporary.** No new writes to NAND, `/usr/data`, persistent firmware partitions or camera NVRAM. Removing the battery for 10–15 seconds must clear temporary code. [What persists](SECURITY.md#what-changes-on-the-camera)
+- **Leave commercial licenses alone.** Never modify, bypass or publish workarounds for Sony’s `LICENSE_TYPE_*` gates, including paid recording modes, grid lines, authenticity, volume photography and MPEG HD.
+- **Protect private data.** Remove personal paths, machine identifiers, serial numbers, tokens, QR codes and sensitive log output.
+- **Match claims to evidence.** Record the exact model, firmware, mode and test method. Separate camera tests, software tests and experiments. Preserve negative results and limits.
 
-## Local Verification Checklist Before Opening a PR
+## Local checks
 
-Run all applicable in-repo checks before submitting your Pull Request:
+From the repository root, run the commands for the parts you changed. On Windows, use `python` in place of `python3`.
 
-```bash
-# Studio Hub unit, HTTP/SSE API, conflict-guard & 0-leak audit
-python3 -B apps/studio_hub/test_studio_hub.py
-
-# GitHub Pages static site structural & 0-leak verification
+```sh
+# Documentation and the public website
+python3 -B scripts/check_docs.py
 python3 -B docs/site/verify_site.py
 
-# Desktop & Bridge test suites (when touching apps/desktop or apps/bridge)
+# Studio Hub
+python3 -B apps/studio_hub/test_studio_hub.py
+
+# Classic desktop and network bridge
 python3 -B -m unittest discover -s apps/desktop -p "test_*.py"
 python3 -B -m unittest discover -s apps/bridge -p "test_*.py"
 ```
 
-When modifying freestanding C code under `tools/src/` or host tests under `tools/tests/`, compile with strict warnings (`-O2 -Wall -Wextra -Werror`) and verify all host unit tests pass with zero warnings.
+For C changes under `tools/src/` or `tools/tests/`, compile the relevant host tests with `-O2 -Wall -Wextra -Werror` and run them with no warnings. See [the CI workflow](.github/workflows/ci-verify.yml) for the full test matrix.
 
----
-
-## Pull Request Process
-
-1. Fork `ira-koze/project-a7cii` and create a focused feature or fix branch.
-2. Keep commits clean, atomic, and free of unrelated formatting churn.
-3. In your PR description, state:
-   - What changed and why,
-   - Verification performed (offline unit tests, QEMU/CI checks, or silicon validation), and
-   - Confirmation that the PR contains **0 Sony binaries**, **0 NAND/NVRAM writes**, and **0 `LICENSE_TYPE_*` touches**.
-4. Wait for `@ira-koze` CODEOWNER review and address all review comments.
-
----
-
-## License & Disclaimer
-
-By submitting a Pull Request, you confirm that your contribution is your original clean-room work and agree to license it under the repository's [GPL-3.0 License](LICENSE). All tools and research are provided **"AS IS"**; using any tool in this repository is entirely the user's own choice and risk, and neither the author nor contributors are responsible for what happens to any camera, lens, SD card, footage, or warranty.
+By submitting a pull request, you confirm the work is your own clean-room contribution and agree to license it under [GPL-3.0](LICENSE). The software is provided as is and used at your own risk. [Safety policy](SECURITY.md) · [Third-party notices](NOTICE.md)

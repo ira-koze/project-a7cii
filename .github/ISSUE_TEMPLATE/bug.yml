@@ -1,0 +1,56 @@
+name: Report a problem
+description: Tell us where a setup, recording or app workflow went wrong.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Check common fixes](https://github.com/ira-koze/project-a7cii/blob/main/docs/TROUBLESHOOTING_AND_PERSISTENCE.md) before posting.
+        For a vulnerability, private data leak or risk of lasting damage, [contact the maintainer privately](https://github.com/ira-koze/project-a7cii/blob/main/SECURITY.md#report-a-security-or-safety-issue).
+
+        This report is public. Leave out firmware, keys, tokens, QR codes, backups, serial numbers, personal paths and full logs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Download or setup
+        - Studio Hub
+        - Camera or recording
+        - Remote or bridge
+        - Mobile app
+        - Classic desktop app
+        - Website
+        - Command line or other
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Version and platform
+      description: Include the app version and operating system or browser. If you used a camera, add the model and firmware.
+      placeholder: Studio Hub v43.0 on Windows 11, a7C II on 2.01
+    validations:
+      required: true
+  - type: dropdown
+    id: camera
+    attributes:
+      label: Was a camera connected?
+      options:
+        - No camera or offline check
+        - Connected over USB
+        - Using the camera after disconnecting
+        - Another connection or unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: List the shortest steps. Include the preset, mode and frame rate where relevant. Avoid repeating anything risky.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened? What did you expect?
+      description: Add a short redacted error message if one appeared.
+    validations:
+      required: true

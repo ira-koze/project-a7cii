@@ -100,19 +100,19 @@
         <div class="surface-card padded-card pbridge-shell">
           <div class="card-head">
             <div>
-              <h3 class="card-title">Camera-to-Timeline Post-Production Bridge</h3>
-              <p class="card-sub">Scan read-only SD card metadata (<code>_SLATE.JSON</code> + Sony <code>M01.XML</code>) → export DaVinci Resolve CSV, Avid ALE, CMX 3600 EDL, Apple Final Cut Pro <code>.fcpxml</code> v1.10 &amp; Gyroflow Report</p>
+              <h3 class="card-title">Prepare a timeline</h3>
+              <p class="card-sub">Match slate and clip metadata, then export to Resolve, Avid, Final Cut Pro or Gyroflow.</p>
             </div>
-            <span class="mono-quiet">Read-Only · 0 SD Writes</span>
+            <span class="mono-quiet">Read-only scan</span>
           </div>
 
-          <div id="pb-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
+          <div id="pb-dropzone" class="dropzone" role="group" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
             <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON" hidden />
             <p class="dropzone-title">Drop <code>*_SLATE.JSON</code> &amp; Sony <code>*M01.XML</code> sidecars</p>
-            <p class="dropzone-sub">Matches Digital Slate TC, optics, sensor temp &amp; beep sync with Sony NonRealTimeMeta XML</p>
+            <p class="dropzone-sub">Add sidecar files, scan a mounted card or try a sample shoot.</p>
             <div class="dropzone-actions">
               <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse Sidecars</button>
-              <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Load Demo Open Gate Shoot</button>
+              <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Try demo files</button>
             </div>
           </div>
 
@@ -183,10 +183,9 @@
         <div class="surface-card padded-card pbridge-shell" id="w32-prod-vfx-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">Production Camera Report &amp; VFX Camera-Track Exporter</h3>
-              <p class="card-sub">1-click print-ready dark/light HTML Camera Report, Production <code>.ALE</code>/<code>.CSV</code>, Nuke/Houdini <code>.chan</code> &amp; Blender 4.x <code>.py</code> with exact Sony IMX710 gates (<code>35.6 × 23.8 mm</code>)</p>
+              <h3 class="card-title">Camera report and VFX tracks</h3>
+              <p class="card-sub">Save a shot list or export camera movement for Nuke, Houdini or Blender.</p>
             </div>
-            <span class="mono-quiet">Wave 32 · 0 PII · 0 CDNs</span>
           </div>
 
           <div class="pbridge-metrics" id="w32-pv-metrics">
@@ -210,8 +209,8 @@
         <div class="surface-card padded-card pbridge-shell" id="cdng-studio-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">14-Bit CinemaDNG 1.4 Packager &amp; Verifier</h3>
-              <p class="card-sub">Validate in-camera <code>/DCIM/104CDNG/C0001</code> sequences or package uncompressed 14-bit <code>.ARW</code> bursts + optional <code>SLATE.JSON</code> into Resolve-ready CinemaDNG 1.4 + <code>.edl</code> + <code>.csv</code></p>
+              <h3 class="card-title">CinemaDNG 1.4</h3>
+              <p class="card-sub">Verify a sequence or convert an uncompressed 14-bit <code>.ARW</code> burst for Resolve.</p>
             </div>
             <div class="segmented" role="tablist" aria-label="CinemaDNG workflow mode">
               <button type="button" class="seg-btn active" id="cdng-tab-validate" data-cdng-tab="validate" role="tab" aria-selected="true">Verify Sequence</button>
@@ -316,7 +315,7 @@
           </div>
 
           <div class="pbridge-exports">
-            <span class="mono-quiet">14-Bit Linear Bayer IMX710 · 31 DNG 1.4 Tags · Zero PII / Serial Redacted</span>
+            <span class="mono-quiet">14-bit RAW · Serial number redacted</span>
             <span class="pbridge-status" id="cdng-status">Ready</span>
           </div>
         </div>
@@ -416,7 +415,6 @@
     const fin = mount.querySelector("#pb-file-input");
     mount.querySelector("#pb-browse-btn").addEventListener("click", (e) => { e.stopPropagation(); fin.click(); });
     dz.addEventListener("click", () => fin.click());
-    dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fin.click(); } });
     fin.addEventListener("change", () => void readDroppedFiles(fin.files));
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag-over"); });
     dz.addEventListener("dragleave", () => dz.classList.remove("drag-over"));

@@ -64,6 +64,7 @@
     const gate = $("pairing-gate");
     const err = $("gate-error");
     if (gate) gate.classList.remove("hidden");
+    $("remote-app").inert = true;
     if (err) {
       if (message) {
         err.textContent = message;
@@ -74,13 +75,17 @@
       }
     }
     const inp = $("pairing-token-input");
-    if (inp) inp.focus();
+    if (inp) {
+      inp.setAttribute("aria-invalid", String(Boolean(message)));
+      inp.focus();
+    }
   }
 
   function hidePairingGate() {
     const gate = $("pairing-gate");
     const err = $("gate-error");
     if (gate) gate.classList.add("hidden");
+    $("remote-app").inert = false;
     if (err) {
       err.textContent = "";
       err.classList.add("hidden");
@@ -105,7 +110,7 @@
     if (resp.status === 401) {
       sessionStorage.removeItem(SESSION_KEY);
       state.token = "";
-      showPairingGate("Session token invalid or expired. Enter Pairing Token.");
+      showPairingGate("This token is invalid or expired. Check the bridge terminal for the current token.");
       throw new Error(data.error || "Unauthorized");
     }
     if (resp.status === 429) {
@@ -122,11 +127,13 @@
   // ── Tabs ─────────────────────────────────────────────────────────────────
 
   function switchTab(tabId) {
+    if (state.activeTab !== tabId) window.scrollTo(0, 0);
     state.activeTab = tabId;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === tabId;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.tabIndex = active ? 0 : -1;
     });
     document.querySelectorAll(".tab-panel").forEach((panel) => {
       const active = panel.id === `panel-${tabId}`;
@@ -154,12 +161,12 @@
       state.usbConnected = cams.length > 0;
       if (cams.length > 0) {
         const first = cams[0];
-        const tag = first.state === "service_mode" ? "Service" : "Ver. 2.01";
-        pill.dataset.led = "emerald";
-        text.textContent = `${st.target_model || "ILCE-7CM2"} · ${tag}`;
+        const service = first.state === "service_mode";
+        pill.dataset.led = service ? "amber" : "emerald";
+        text.textContent = service ? "Service mode" : "USB connected";
       } else {
         pill.dataset.led = "amber";
-        text.textContent = `${st.target_model || "ILCE-7CM2"} · Standby`;
+        text.textContent = "No camera";
       }
       if (st.active_job_id && st.active_job_id !== state.activeJobId) {
         attachJobStream(st.active_job_id);
@@ -200,7 +207,7 @@
       chip.textContent = w.state ? String(w.state).toUpperCase() : "ARMED";
     } else {
       chip.dataset.state = "idle";
-      chip.textContent = "Standby";
+      chip.textContent = "Off";
     }
   }
 
@@ -245,9 +252,18 @@
     return base;
   }
 
+  const presetDescriptions = {
+    flagship: "Full-frame 4K, Open Gate and cinema tools.",
+    menus_only: "Keep 16:9 video. Add scopes and film looks.",
+    allfps: "Record 3:2 at 24p, 30p, 60p or 120p.",
+    scope_6k30p: "Shoot a wide 2.40:1 frame at 29.97p.",
+    lang_english: "Use Cinema Flagship with English menus.",
+  };
+
   function renderPresets() {
     const host = $("preset-list");
     if (!host) return;
+    const focused = host.contains(document.activeElement);
     host.textContent = "";
     for (const preset of state.presets) {
       const btn = document.createElement("button");
@@ -256,20 +272,22 @@
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", preset.id === state.selectedPresetId ? "true" : "false");
       btn.dataset.presetId = preset.id;
+      btn.tabIndex = preset.id === state.selectedPresetId ? 0 : -1;
 
       const top = document.createElement("div");
       top.className = "preset-card-top";
       const name = document.createElement("span");
       name.className = "preset-name";
       name.textContent = preset.label;
-      const badge = document.createElement("span");
-      badge.className = "preset-badge";
-      badge.textContent = preset.badge;
-      top.append(name, badge);
+      const mark = document.createElement("span");
+      mark.className = "preset-mark";
+      mark.setAttribute("aria-hidden", "true");
+      top.append(name, mark);
 
       const desc = document.createElement("span");
       desc.className = "preset-desc";
-      desc.textContent = preset.summary;
+      desc.textContent = presetDescriptions[preset.id] || preset.summary;
+      btn.title = preset.badge || "";
 
       btn.append(top, desc);
       btn.addEventListener("click", () => {
@@ -286,21 +304,33 @@
         updateApplySummary();
       });
       host.appendChild(btn);
+      if (focused && btn.tabIndex === 0) btn.focus({ preventScroll: true });
     }
   }
+
+  let summaryRequest = 0;
 
   async function updateApplySummary() {
     const el = $("apply-summary");
     if (!el) return;
+    const current = ++summaryRequest;
+    const error = $("apply-error");
     try {
       const preview = await apiJson("/api/plan", {
         method: "POST",
         body: buildCurrentPlan("selftest"),
       });
-      const wh = preview.wake_heal_active ? "Wake-Heal on" : "Wake-Heal off";
-      el.textContent = `${preview.family} · ${preview.total_steps} steps · ${wh}`;
+      if (current !== summaryRequest) return;
+      if (preview.valid === false) {
+        throw new Error(preview.errors?.join(" ") || "Check the preset and region.");
+      }
+      el.textContent = `${preview.family} · ${preview.total_steps} steps`;
+      error.classList.add("hidden");
     } catch (err) {
-      el.textContent = err.message;
+      if (current !== summaryRequest) return;
+      el.textContent = "Check settings";
+      error.textContent = err.message;
+      error.classList.remove("hidden");
     }
   }
 
@@ -483,6 +513,7 @@
       state.vfObjectUrl = URL.createObjectURL(blob);
       const img = $("vf-img");
       if (img) img.src = state.vfObjectUrl;
+      $("btn-save-png").disabled = false;
       const metaEl = $("vf-meta");
       if (metaEl) {
         const w = meta.width || 640;
@@ -528,6 +559,7 @@
       const active = btn.dataset.aspect === ratio;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.tabIndex = active ? 0 : -1;
     });
   }
 
@@ -541,6 +573,7 @@
       const active = Number(btn.dataset.poll) === ms;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.tabIndex = active ? 0 : -1;
     });
     if (ms > 0) {
       state.pollTimer = setInterval(() => {
@@ -577,6 +610,7 @@
   function renderLuts() {
     const grid = $("lut-grid");
     if (!grid) return;
+    const focused = grid.contains(document.activeElement);
     grid.textContent = "";
     for (const lut of state.luts) {
       const btn = document.createElement("button");
@@ -585,6 +619,7 @@
       btn.setAttribute("role", "radio");
       const checked = !state.uploadedCube && state.selectedLutId === lut.id;
       btn.setAttribute("aria-checked", checked ? "true" : "false");
+      btn.tabIndex = checked || (state.uploadedCube && lut === state.luts[0]) ? 0 : -1;
 
       const head = document.createElement("div");
       head.className = "lut-card-head";
@@ -610,12 +645,14 @@
         updatePushButton();
       });
       grid.appendChild(btn);
+      if (focused && checked) btn.focus({ preventScroll: true });
     }
   }
 
   function renderSlots() {
     const grid = $("slot-grid");
     if (!grid) return;
+    const focused = grid.contains(document.activeElement);
     grid.textContent = "";
     for (let slot = 1; slot <= 16; slot += 1) {
       const btn = document.createElement("button");
@@ -623,6 +660,7 @@
       btn.className = "slot-btn tabular";
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", slot === state.selectedSlot ? "true" : "false");
+      btn.tabIndex = slot === state.selectedSlot ? 0 : -1;
       btn.textContent = String(slot).padStart(2, "0");
       btn.addEventListener("click", () => {
         state.selectedSlot = slot;
@@ -630,6 +668,7 @@
         updatePushButton();
       });
       grid.appendChild(btn);
+      if (focused && btn.tabIndex === 0) btn.focus({ preventScroll: true });
     }
   }
 
@@ -642,7 +681,9 @@
     const srcName = state.uploadedCube
       ? state.uploadedCube.filename
       : (state.luts.find((l) => l.id === state.selectedLutId)?.label || "LUT");
-    btn.textContent = `Push ${srcName} → Slot ${padded}`;
+    btn.textContent = $("toggle-lut-usb").checked
+      ? `Push ${srcName} to slot ${padded} over USB`
+      : `Check ${srcName} offline`;
   }
 
   function setLutFeedback(text, kind) {
@@ -686,15 +727,17 @@
     } else {
       body.lut_id = state.selectedLutId;
     }
-    setLutFeedback("Pushing 3D LUT to volatile camera RAM...", "info");
+    const slot = String(body.slot).padStart(2, "0");
+    const action = body.usb_send ? `Sending to camera slot ${slot}` : "Checking the LUT offline";
+    setLutFeedback(action + "…", "info");
     try {
       const job = await apiJson("/api/remote/lut-push", { method: "POST", body });
-      resetLog(`> MLUT push to Slot ${String(state.selectedSlot).padStart(2, "0")}...`);
+      resetLog(`> ${action}…`);
       await attachJobStream(job.job_id, (done) => {
         if (done.status === "succeeded") {
-          setLutFeedback(`Loaded into RAM Slot ${String(state.selectedSlot).padStart(2, "0")} (0 flash writes).`, "ok");
+          setLutFeedback(body.usb_send ? `Loaded into camera slot ${slot}.` : "LUT check passed. Nothing sent to the camera.", "ok");
         } else {
-          setLutFeedback(done.error || "LUT push failed.", "error");
+          setLutFeedback(done.error || (body.usb_send ? "LUT push failed." : "LUT check failed."), "error");
         }
       });
     } catch (err) {
@@ -849,7 +892,7 @@
     const inp = $("pairing-token-input");
     const token = extractToken(inp ? inp.value : "");
     if (!token) {
-      showPairingGate("Enter the Bearer token printed by bridge_server.py.");
+      showPairingGate("Enter the pairing token from the bridge terminal.");
       return;
     }
     const btn = $("btn-unlock");
@@ -860,6 +903,7 @@
       sessionStorage.setItem(SESSION_KEY, token);
       if (inp) inp.value = "";
       hidePairingGate();
+      $("usb-pill").focus();
       await bootstrapRemote();
     } catch (err) {
       state.token = "";
@@ -870,10 +914,44 @@
     }
   }
 
+  // Arrow keys move within a single group. Re-read it after a selection
+  // because preset, LUT and slot controls are rendered again on change.
+  function wireChoiceKeys(group, selector) {
+    const choices = () => Array.from(group.querySelectorAll(selector));
+    const sync = () => {
+      const items = choices();
+      const active = items.find((item) => item.matches('[aria-selected="true"], [aria-checked="true"]')) || items[0];
+      items.forEach((item) => { item.tabIndex = item === active ? 0 : -1; });
+      return active;
+    };
+    sync();
+    group.addEventListener("keydown", (event) => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      const items = choices();
+      const index = items.indexOf(event.target);
+      if (index < 0) return;
+      let next;
+      switch (event.key) {
+        case "Home": next = 0; break;
+        case "End": next = items.length - 1; break;
+        case "ArrowRight":
+        case "ArrowDown": next = (index + 1) % items.length; break;
+        case "ArrowLeft":
+        case "ArrowUp": next = (index + items.length - 1) % items.length; break;
+        default: return;
+      }
+      event.preventDefault();
+      items[next].click();
+      sync()?.focus();
+    });
+  }
+
   function wireEvents() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+    document.querySelectorAll('[role="radiogroup"]').forEach((group) => wireChoiceKeys(group, '[role="radio"]'));
+    wireChoiceKeys(document.querySelector(".bottom-tabs"), ".tab-btn");
 
     $("pairing-form")?.addEventListener("submit", handleUnlockSubmit);
     $("usb-pill")?.addEventListener("click", () => refreshStatus());
@@ -906,6 +984,7 @@
       const f = ev.target.files && ev.target.files[0];
       if (f) handleCubeFileSelect(f);
     });
+    $("toggle-lut-usb").addEventListener("change", updatePushButton);
     $("btn-push-lut")?.addEventListener("click", () => pushSelectedLut());
 
     $("slate-form")?.addEventListener("submit", saveSlate);

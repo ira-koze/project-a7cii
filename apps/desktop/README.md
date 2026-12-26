@@ -1,41 +1,31 @@
-# Sony a7C II Desktop Loader (`v32.0` · Windows, macOS & Linux)
+[Project a7C II](../../README.md) / [Apps](../README.md)
 
-A dark-themed, zero-extra-UI-dependency desktop GUI wrapping [`tools/apply_a7cii_suite.py`](../../tools/apply_a7cii_suite.py) using Python's standard-library `tkinter`/`ttk`.
+# Classic desktop loader
 
-## Features (`v32.0` Parity)
+A small Python interface for selecting camera tools and checking a session on Windows, macOS or Linux. If you want a packaged app, the setup wizard, monitoring or timeline exports, [use Studio Hub](../studio_hub/).
 
-- **All 9 Verified Suite Modes:** `multi` (Cinema Lab v32.0 Flagship 6-Mode Switcher with Gate 2G v2 `--lab-ff60p-2f`, native 4K Pro Bitrate + 5.7K/6.9K 300M/190M + stock 16M HEVC Proxy, 11-Stock Spectral 3D-MLUT v4, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost / Spot IRE `G02 #15`, 2-Group 33-Tool Cinema Lab, and Proven `911 ms` Wake-Heal — `53` steps ON / `52` with `--no-wake-heal` or `--no-ghost-overlay` / `54` with `--imola-master` / `56` with `--imola-master --bt-mic` / `55` with `--af-spot --no-wake-heal`), `4k`, `5.7k`, `6.9k`, `6.1k` (PAL), `6.5k` (PAL), `5.7k-4x3` (PAL), `menus-only` (`41` steps; `47` steps with Wave 30 `--lab-allfps` + Lab Wake-Heal; `46` steps with `--lab-og1080-120p`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--lab-og1080-hfr`, `--lab-gate3-pal50` + Lab Wake-Heal; `45` steps with `--lab-scope120p` / `--highfps-scope`), and `shutter-only` (`1` step).
-- **TV Standard, Wake-Heal & Lab/Codec Options:** `NTSC (24p/60p)` / `PAL (25p/50p)`, RAM-only CP Wake-Heal & Universal Lab Wake-Heal (`--no-wake-heal` opt-out), `--lab-allfps`, `--lab-6k30p-scope`, `--lab-sq240p`, `--lab-ff60p-2f`, `--imola-master`, legacy `--tune-grain`, `--bt-mic`, `--af-spot`, `--lab-og1080-120p`, `--lab-og30p-4k`, `--lab-scope30p-12b`, `--lab-og1080-hfr`, `--lab-gate3-pal50`, `--lab-scope120p`, `--hevc25`, `--hevc30`, `--pro-bitrate`, `--si-hevc`, `--legacy-4k`, plus strict 64-hex `--clear-result` support.
-- **All 43 Default-ON Per-Module Toggles:** Including Wave 21–30 modules (`--no-pixel-shift`, `--no-sd-unlock`, `--no-digital-slate`, `--no-lcd-cal`, `--no-precap-timeshift`, `--no-evf-debounce`, `--no-cinema-textures`, `--no-astro-macro`, `--no-film-fx-live`, `--no-motion-lab`, `--no-raw-stack`, `--no-ghost-overlay`, `--no-pro-audio`, `--no-cinema-vitals`, `--no-cine-fiz`, `--no-session-snap`, `--no-hw-ctrl`, `--no-vertical-ntsc`, `--no-play-cinema`), **11-Stock Spectral 3D-MLUT v4**, **Scopes v4.1** (3-IPC persistent DMM `scope_dmm_yield`), and **>3× faster 61 KB bulk Film Rolls switching**.
-- **Live USB Camera Detector:** Background-threaded detection distinguishing **`054C:0E8A` Mass Storage** vs **`054C:0336` Service Mode** across Windows PnP (`Win32_PnPEntity`), macOS `ioreg`, Linux sysfs, and `pyusb` fallback — with automatic serial number masking.
-- **Offline Selftest & Live Apply:** Run simulated dry-run verification (`--selftest`, zero USB touched) or live one-session apply (`--go`) with a non-blocking step progress bar, streaming monospace console, and Stop button.
+## Run locally
 
----
+Use Python 3.10 or later with Tk support. From the repository root, run
 
-## Quick Run (No Build Needed)
-
-### Windows
-```powershell
-python -B apps/desktop/a7cii_loader_gui.py
-```
-> **Windows Driver Note:** One-time install `libusb-win32` (`libusb0`) via **Zadig** for `054C:0E8A` (Mass Storage) and `054C:0336` (Service Mode after first switch). While `libusb0` is bound, Windows Explorer shows no drive letter — this is expected.
-
-### macOS
-```bash
-# Install libusb once (zero Zadig needed!)
-brew install libusb
-
-# Offline dry-run selftest (no sudo needed)
+```sh
 python3 -B apps/desktop/a7cii_loader_gui.py
-
-# Live USB apply (needs root so libusb can unmount via diskutil unmountDisk and detach IOUSBMassStorageDriver)
-sudo python3 -B apps/desktop/a7cii_loader_gui.py
 ```
-> **macOS Tip:** Close **Photos** and **Image Capture** before plugging in the camera so macOS can cleanly `diskutil unmountDisk /dev/diskX`.
 
----
+On Windows, use `python` instead of `python3`. The loader expects a [local workspace](../../docs/BUILD.md). Keep USB disconnected until the simulated check passes.
 
-## Packaging Standalone Bundles (PyInstaller)
+- Match the video region to the camera and review the selected mode.
+- Confirm the body and firmware before connecting. The loader targets **ILCE-7CM2, Ver. 2.01**.
+- For USB detection or permissions issues, see [connection checks](../../docs/TROUBLESHOOTING_AND_PERSISTENCE.md#the-camera-is-missing). Close other camera software before trying again.
+
+## Check the desktop model
+
+```sh
+python3 -B -m unittest discover -s apps/desktop -p "test_*.py"
+```
+
+<details>
+<summary>Packaging with PyInstaller</summary>
 
 - **Windows `.exe`:**
   ```powershell
@@ -50,10 +40,7 @@ sudo python3 -B apps/desktop/a7cii_loader_gui.py
   ./apps/desktop/build_macos.sh
   ```
 
----
 
-## Running Unit Tests
+</details>
 
-```bash
-python -B -m unittest discover -s apps/desktop -p "test_*.py" -v
-```
+[Session checklist](../../docs/SETUP.md) · [Safety](../../SECURITY.md)

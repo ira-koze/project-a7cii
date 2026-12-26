@@ -1,12 +1,25 @@
-# Project a7C II `v43.0` — 4-Session Real-Silicon Verification & Proof Playbook
+[Project a7C II](../README.md) / [Research](RESEARCH.md)
 
-Practical, step-by-step physical hardware test guide for **Sony ILCE-7CM2 (a7C II, Official Firmware Ver. `2.01`, `385` SHA-256 pinned `.so` modules [`243` flagship / `385` all; `KIT == TEST` bit-exact], `51` GCC `-Werror` C suites, `77/77` collision audit PASS, `60` Cinema Lab tools across 4 groups `G01=17 / G02=18 / G03=8 / G04=17`, Waves 1–43)**. Verified tier counts stay strictly honest at **`27` Proven on Real Silicon / `32` Verified on Firmware & QEMU / `10` Lab = `69`** (none of Wave 42 or Wave 43's new features are marked Proven until confirmed on physical camera hardware!). Session 1 prioritizes **Wave 43's Default-ON Live Movie-REC Focus Magnifier (`rec_mag_c2_v1`, `G01 #17`, `--no-rec-mag`)** plus **Wave 42's Cinema Command Deck, `1/12800 s` E-Shutter, and 4K 3:2 Open Gate REC fix**; Session 2 tests the **`90`-step MAX Frontier** stack including Wave 43's **Dual-Mode Studio Timecode Jam-Sync (`--tc-jamsync`, `G04 #15`)**, **Native `FreeD` D1 60 Hz VP + `camdkit` (`--freed-vp`, `G04 #16`)**, and **Zero-Motor USB-C MIDI / HID Cinema FIZ (`--midi-fiz`, `G04 #17`)** — plus the 100% read-only **`--bonobo-probe`** (`6,512 B`, `0` writes) for live Bonobo BIS / Pixel Shift inspection!
+# Camera verification guide
 
-Every session in Sessions 1–3 and 4A runs **100% in volatile LPDDR4 RAM (`0` NAND writes, `0` mod NVRAM writes)** — pulling the NP-FZ100 battery for **10–15 seconds** restores 100% factory Sony Ver. `2.01` at any time.
+Use this v43 test plan to distinguish observations on a physical **Sony a7C II, firmware 2.01**, from software checks. If you want to set up a normal session, follow [Studio Hub setup](SETUP.md).
 
----
+> [!WARNING]
+> Back up the card and read the [safety policy](../SECURITY.md) before testing. Stop on any failed check. Removing the battery clears temporary code, while native camera settings and card files can remain. The optional Pilot workflow changes internal storage and carries additional risks.
 
-## Already Proven on Real Silicon (Recently Promoted in `v40.0`–`v41.0` — Skip Core Behavior)
+## Choose the relevant session
+
+- **[Camera controls](#1--camera-controls-and-recording)** covers the recording magnifier, Command Deck, Open Gate and shutter behavior.
+- **[Optional tools](#2--optional-tools-and-accessories)** covers timecode, virtual production, MIDI lens control and other accessories.
+- **[Experimental video](#3--experimental-video-modes)** separates format and frame-rate tests.
+- **[WebUSB and Pilot](#4--webusb-and-pilot-dry-runs)** covers browser and startup tests in dry-run mode.
+
+Record the mode and actual result, including failures. Remove identifiers, paths, pairing codes and sensitive material before sharing. [Troubleshooting](TROUBLESHOOTING_AND_PERSISTENCE.md) · [Feature guide](FEATURES.md)
+
+## Existing camera evidence
+
+<details>
+<summary>See previously verified functions</summary>
 
 The following **9 recently promoted modules** (out of **`27` total Proven on Real Silicon**) were physically confirmed on Sony ILCE-7CM2 Ver. `2.01` hardware:
 
@@ -22,9 +35,12 @@ The following **9 recently promoted modules** (out of **`27` total Proven on Rea
 | `pro_audio_lab_c2_v1` | **Pro Audio Lab & SMPTE LTC** (VU, Phase, Audio Scope) | **PROVEN** | **Wave 41 UI:** Live stereo L/R bottom strip + `[MENU]` minimize to `AUDIO LTC` corner pill (Session 1 #6). |
 | `arcade_optin_c2_v1` | **Camera Arcade Opt-In** (DOOM E1M1 + Rain/Snake/Breakout + Speaker SFX) | **PROVEN** | *Done — no re-test needed.* |
 
----
+</details>
 
-## Copy-Paste Shell Setup (Run Once Per Terminal — Eliminates `Errno 2`)
+## Local tools and terminal setup
+
+<details>
+<summary>Show setup for this test plan</summary>
 
 **Windows PowerShell** (paste these 4 lines so `$PY`, `$REPO`, and `$SRC` resolve automatically and zero `.pyc` bytecode is written):
 
@@ -37,31 +53,47 @@ $PY   = @("$SRC\a7cii-open-gate-test\windows\.venv\Scripts\python.exe", "$REPO\.
 
 **macOS Apple Silicon / Linux:** If launching a downloaded `.app` release bundle on macOS, clear Gatekeeper once with `xattr -dr com.apple.quarantine Project-a7CII-Studio-Hub.app`; from source, run with `PYTHONDONTWRITEBYTECODE=1 python3 -B tools/apply_a7cii_suite.py ...`.
 
----
+</details>
 
-## Pre-Flight Rules (30 Seconds Before Starting)
+## Before any test
 
-1. **Top Dial & USB Mode:** Set the top Still/Movie/S&Q lever to **Stills**, set `Setup → USB → USB Connection Mode = Mass Storage (MSC)`, and insert a camera-formatted **MBR SDHC/SDXC card** with free space (UHS-II V90 recommended for Session 3 RAW Video).
-2. **Stills & Audio Prerequisites:**
-   - `Shooting → Image Quality → File Format = RAW & JPEG` *(needed by Ultra HDR, Custom Crop + Leica M11 Upright `.XMP`, Pixel Shift, and Apple Live Photo)*
-   - `Shooting → Image Quality → RAW File Type = Uncompressed` *(mandatory for RAW NR, 3-Shot RAW HDR, 4-Shot Pixel Shift Merge, and CinemaDNG 1.4)*
-   - `Setup → Sound Option → Audio Signals = On` (`Volume >= 3`) and `Shooting → Shutter/Silent → Silent Mode = Off` *(needed by Custom Shutter Sounds, `Dial Switch SFX`, Digital Slate beep, and Arcade SFX)*
-   - `Setup → Touch Operation → Touch Operation = On` *(needed by Movie & Stills 2-Stage Clean Swipe)*
-3. **One-Time Sony Lens Focus-Hold Button Tip (24mm GM / G-Master Lenses):** To cycle `Snap Focus / Lock` straight from the barrel button on lenses like the FE 24mm f/1.4 GM, ensure it is bound once under:
-   - `Setup (Yellow Suitcase) → Operation Customize → Custom Key/Dial Set. → Focus Hold Button → Focus Hold`
-4. **Always Exit `MENU` to Live View:** Overlays, triggers, sound hooks, and capture workers pause intentionally while `MENU` is open.
-5. **Before Pulling the Battery After Any Soft Crash or Freeze (Critical!):**
-   If a test ever hangs, soft-crashes, or reboots unexpectedly, **do NOT pull the battery immediately** if USB Service Mode still responds! Plug USB-C in first and capture `/log` + `AVCAM_ULOG` + `klog` strictly read-only (`0` RAM writes):
-   ```powershell
-   & $PY -B "$SRC\run_rec_crash_diag.py" --go
-   & $PY -B "$REPO\tools\parse_camera_logs.py"
-   & $PY -B "$REPO\tools\apply_a7cii_suite.py" --telemetry all --go
-   ```
-6. **Clean Recovery Between Sessions (`--putback` or 10 s Battery Pull):** Wave 40's `--putback --go` performs best-effort reverse unwind (comparing flags against `camera_private/last_applied_suite.json` and continuing past soft RAM guard refusals). Before `--putback`, return to **Stills** with `Open Gate = 4K 3:2`, `FF 4K 60p = Off`, `De-Squeeze = Off`, `Film Roll = Stock` — or simply pull the NP-FZ100 battery for **10 seconds** between sessions.
+1. **Prepare the camera.** Use Stills, set USB Connection Mode to Mass Storage and insert a backed-up, camera-formatted MBR SDHC or SDXC card with free space. A UHS-II V90 card is recommended for the RAW video test in session 3.
+2. **Check the settings for your test.** Exit the menu before testing. Overlays, triggers, sound effects and capture tools pause while the menu is open.
 
----
+<details>
+<summary>Stills, audio, touch and lens settings</summary>
 
-## Session 1 — Wave 43 & 42 Priority Tests: Live Movie-REC Focus Magnifier, Cinema Command Deck, `1/12800 s` E-Shutter & 4K 3:2 Open Gate REC Fix (`68` Steps NTSC / `69` Steps PAL)
+| Test | Required setting |
+| --- | --- |
+| Ultra HDR, custom crop, upright XMP, Pixel Shift or Live Photos | Shooting → Image Quality → File Format → RAW & JPEG |
+| RAW noise reduction, three-shot RAW HDR, four-shot Pixel Shift merge or CinemaDNG | Shooting → Image Quality → RAW File Type → Uncompressed |
+| Shutter sounds, control dial sounds, slate beep or arcade sounds | Setup → Sound Option → Audio Signals → On and volume ≥ 3. Set Shooting → Shutter/Silent → Silent Mode to Off. |
+| Clean display swipe | Setup → Touch Operation → Touch Operation → On |
+| Snap Focus or Lock on a compatible lens such as the FE 24mm f/1.4 GM | Setup → Operation Customize → Custom Key/Dial Set. → Focus Hold Button → Focus Hold |
+
+</details>
+
+**If the camera hangs**, stop the test. Do not interrupt a card write. If USB Service Mode still responds, collect read-only diagnostics before a power reset. [Follow the recovery steps](TROUBLESHOOTING_AND_PERSISTENCE.md#the-camera-froze-or-apply-stopped) before another test.
+
+<details>
+<summary>Read-only crash logs and recovery between sessions</summary>
+
+Use the terminal setup above. Keep `/log`, `AVCAM_ULOG` and `klog` private.
+
+```powershell
+& $PY -B "$SRC\run_rec_crash_diag.py" --go
+& $PY -B "$REPO\tools\parse_camera_logs.py"
+& $PY -B "$REPO\tools\apply_a7cii_suite.py" --telemetry all --go
+```
+
+For a normal temporary session, [end the session](SETUP.md#5-end-the-session) before switching tests. The separate `--putback --go` path makes a best-effort reversal using `camera_private/last_applied_suite.json`. It can continue after a soft RAM guard refusal. Before using it, return to Stills with Open Gate at 4K 3:2, FF 4K 60p and De-Squeeze off, and Film Roll set to Stock.
+
+</details>
+
+## 1 · Camera controls and recording
+
+<details>
+<summary>Show the camera control checklist</summary>
 
 Start from a clean cold boot in **Stills** mode (`USB Connection Mode = Mass Storage`) and apply the Flagship suite in one command:
 
@@ -199,9 +231,12 @@ Start from a clean cold boot in **Stills** mode (`USB Connection Mode = Mass Sto
     ```
     Confirm `last_applied_suite.json` matches cleanly and every module unwinds in reverse order without aborting early on soft RAM guard checks!
 
----
+</details>
 
-## Session 2 — `MENU → Cinema Lab: Frontier` (`G04`) Wave 43 Timecode Jam-Sync, `FreeD` 60 Hz VP, USB-C MIDI FIZ & MAX Frontier (`90` Steps)
+## 2 · Optional tools and accessories
+
+<details>
+<summary>Show the accessory checklist</summary>
 
 Pull the battery for **10 seconds** for a clean cold boot, return dial to **Stills** (`Mass Storage`), and load the full **`90`-step MAX Frontier** stack (`57` L36 telemetry checks — all AP/CP Frontier opt-ins including Wave 43 `--tc-jamsync --freed-vp --midi-fiz`, `--imola-master`, `--bt-mic`, `--unfilter-lens`, `--arcade-optin`, `--unlock-lang`) together in ONE USB session:
 
@@ -319,9 +354,12 @@ No more hunting through buried Sony submenus or pinning items manually to My Men
 - [ ] **13. `--bt-a2dp` (`Cinema Lab: Frontier → BT A2DP Monitor`):** (`Bluetooth Function = On`) verify Wave 41 **stereo L/R bottom audio strip (`-6 dB` tick)** + `[MENU]` minimize to **`BT A2DP`** pill during `1kHz Tone` / `Monitor Live (48kHz)` → return to **`Off`**.
 - [ ] **14. `--bt-earbud-mic` (`Cinema Lab: Frontier → BT Earbud Mic`):** **CRITICAL SAFETY ORDER:** Run **Row 1: `BCM4339 SCO Probe (5s)`** FIRST (0 `bsa_server` patches) and record exact toast; verify Wave 41 **stereo audio strip** + `[MENU]` minimize to **`BT MIC SCO`** pill on Loopback/Pair/mSBC → return to **Row 0: `Off`**.
 
----
+</details>
 
-## Session 3 — Lab Silicon Video Modes (Isolated 1-Mode-at-a-Time Tests)
+## 3 · Experimental video modes
+
+<details>
+<summary>Show individual mode checks</summary>
 
 > **Isolation Rule:** Test **ONE** `--lab-*` CP video mode per cold boot! Pull the battery for **10 seconds** between modes, confirm `Proxy Recording = Off`, and record a **10-second test clip** for each mode (plus verify Playback and `STOP`). If any mode freezes or refuses to roll REC, plug USB-C in and run `& $PY -B "$SRC\run_rec_crash_diag.py" --go` BEFORE pulling the battery.
 
@@ -363,9 +401,12 @@ No more hunting through buried Sony submenus or pinning items manually to My Men
 ```
 - [ ] Top lever **S&Q**, XAVC S HD (`120p` NTSC → `239.76p` 10× `1280×544`; or `100p` PAL → `200p` 8× `1280×720`), `Proxy = Off` → 5 s clip → verify smooth 10×/8× slow motion.
 
----
+</details>
 
-## Session 4 — Zero-Install WebUSB & Optional Advanced `pilot-ap/` Dry-Run
+## 4 · WebUSB and Pilot dry runs
+
+<details>
+<summary>Show the dry-run checklists</summary>
 
 ### 4A — Zero-Install WebUSB Browser Loader (`0` NAND Writes)
 1. Start the local loopback server:
@@ -397,9 +438,12 @@ Read [`pilot-ap/FIRST_USER_PREFLIGHT_GUIDE.md`](../pilot-ap/FIRST_USER_PREFLIGHT
 ```
 - [ ] Confirm offline `run_all_tests.py` prints **10/10 gates GREEN**, `--verify-sd` passes with `(0 CP NAND writes)`, and `--preflight-only` passes `100/100` 0-retry USB stability reads, battery `>= 60%`, `58.50 MiB` `nflasha15` superblock check, stock `appFw.so` SHA-256 (`2ea02f7e...df539b`), and verified PC disk backup with **`0` bytes written to NAND** (`cp_patching_allowed: false`).
 
----
+</details>
 
-## Evidence Return Template (`v43.0` Wave 43 Verification)
+## Evidence template
+
+<details>
+<summary>Show the results format</summary>
 
 ```markdown
 ### Real-Silicon Test Report — Sony ILCE-7CM2 Ver. 2.01 (`v43.0`)
@@ -437,14 +481,19 @@ Read [`pilot-ap/FIRST_USER_PREFLIGHT_GUIDE.md`](../pilot-ap/FIRST_USER_PREFLIGHT
 - **Attachments:** `--telemetry all --go` (or Studio Hub `v43.0` Privacy-Scrubbed Diagnostics ZIP), phone clips/photos, sample SD files.
 ```
 
----
+</details>
 
-## Troubleshooting Quick Reference
+## Troubleshooting reference
+
+[Start with common fixes](TROUBLESHOOTING_AND_PERSISTENCE.md) for USB, setup and recovery.
+
+<details>
+<summary>Show test-specific symptoms and checks</summary>
 
 | Symptom | Root Cause | Fix |
 | --- | --- | --- |
 | `Errno 2: No such file or directory` in PowerShell | Terminal working directory is outside repo root | Run the 4-line `$PY` / `$REPO` / `$SRC` setup block at the top of this playbook once per terminal |
-| macOS Gatekeeper blocks downloaded `Project-a7CII-Studio-Hub.app` | Quarantine extended attribute on downloaded `.zip` | Run `xattr -dr com.apple.quarantine Project-a7CII-Studio-Hub.app` once before opening |
+| macOS blocks the downloaded app | The app has not passed macOS verification | Confirm the release source and checksum. Follow the [Mac setup guidance](TROUBLESHOOTING_AND_PERSISTENCE.md) or run from source. |
 | `--putback` warns about flag mismatch | Active session flags differ from `--putback` CLI flags | Wave 40 reads `camera_private/last_applied_suite.json` and warns; pass matching flags (with `FF 4K 60p = Off` in Stills) or pull battery 10 s |
 | 24mm GM / G-Master lens button doesn't trigger `Snap Focus / Lock` | Barrel button not mapped to Sony's Focus Hold function | Map once: `Setup (Yellow Suitcase) → Operation Customize → Custom Key/Dial Set. → Focus Hold Button → Focus Hold` (or cycle right from `Focus-Hold Pro` Row 5!) |
 | Pixel Shift toast says `SET E-SHUTTER / SILENT`, `SET RAW / RAW+JPG`, `SET SINGLE DRIVE`, or `USE STILLS MODE` | Fail-closed prerequisite guard blocked an illegal CP state | Set **Stills P/A/S/M (Manual `M` works in Wave 40!) + Electronic/Silent Shutter + RAW/RAW+JPG/HEIF + Single Drive**, then pick `4/16 Shots → Shortest` |
@@ -458,3 +507,5 @@ Read [`pilot-ap/FIRST_USER_PREFLIGHT_GUIDE.md`](../pilot-ap/FIRST_USER_PREFLIGHT
 | `--usb-mic` Row 1 Probe shows 0 ALSA USB audio cards | `dwc3` stayed in Gadget/Idle or mic acts as DRP power source | Set `USB Connection Mode = Select When Connected` and use a **passive USB-C OTG host adapter (`5.1 kΩ Rd`) + USB-A-to-C cable** |
 | `--anamorphic-ibis` refuses ratio switch | Camera is actively recording (`rec_status != 0`) | Stop recording before changing Anamorphic IBIS squeeze presets |
 | WebUSB shows no camera on Windows | Windows MSC/Service driver mismatch | On desktop Windows use Studio Hub (`libusb-win32`); on Android OTG / macOS / Linux Chrome WebUSB works natively |
+
+</details>

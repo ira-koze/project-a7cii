@@ -19,20 +19,23 @@
     <div class="gate-card">
       <div class="gate-brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-            <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="1.5" opacity="0.45" />
-            <circle cx="12" cy="12" r="4.8" stroke="currentColor" stroke-width="1.7" class="svg-accent" />
-            <circle cx="12" cy="12" r="1.4" fill="currentColor" class="svg-accent" />
+          <svg viewBox="0 0 40 40" width="28" height="28" fill="currentColor" aria-hidden="true">
+            <path transform="rotate(0 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+            <path transform="rotate(60 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+            <path transform="rotate(120 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+            <path transform="rotate(180 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+            <path transform="rotate(240 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+            <path transform="rotate(300 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
           </svg>
         </span>
         <div>
           <h2 id="gate-title" class="gate-title">Director's Remote</h2>
-          <p class="gate-sub">ILCE-7CM2 · Suite v__SUITE_VERSION__ · Bridge v__BRIDGE_VERSION__</p>
+          <p class="gate-sub">Sony a7C II · v__SUITE_VERSION__</p>
         </div>
       </div>
-
+      <p class="gate-help" id="pair-help">Use the token shown in the terminal on the computer running the bridge.</p>
       <form id="pairing-form" class="gate-form" novalidate>
-        <label for="pairing-token-input" class="field-label">Session Pairing Token</label>
+        <label for="pairing-token-input" class="field-label">Pairing token</label>
         <input
           id="pairing-token-input"
           class="text-input"
@@ -42,14 +45,16 @@
           autocorrect="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="Paste Bearer token or a7cii-bridge:// URI"
+          aria-describedby="pair-help pair-privacy"
+          placeholder="Paste token or pairing link"
           required
         />
         <p id="gate-error" class="gate-error hidden" role="alert" aria-live="assertive"></p>
-        <button id="btn-unlock" type="submit" class="btn btn-primary btn-full">Unlock Remote</button>
+        <button id="btn-unlock" type="submit" class="btn btn-primary btn-full">Connect to bridge</button>
       </form>
 
-      <p class="gate-footnote">Stored in sessionStorage only · Never passed in URL</p>
+      <p class="gate-footnote" id="pair-privacy">Use a trusted private network. Keep your token secret. It stays in this browser tab for the session.</p>
+      <span class="gate-version">Bridge v__BRIDGE_VERSION__</span>
     </div>
   </section>
 
@@ -59,10 +64,13 @@
       <div class="topbar-inner">
         <div class="topbar-brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-              <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="1.5" opacity="0.45" />
-              <circle cx="12" cy="12" r="4.8" stroke="currentColor" stroke-width="1.7" class="svg-accent" />
-              <circle cx="12" cy="12" r="1.4" fill="currentColor" class="svg-accent" />
+            <svg viewBox="0 0 40 40" width="28" height="28" fill="currentColor" aria-hidden="true">
+              <path transform="rotate(0 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+              <path transform="rotate(60 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+              <path transform="rotate(120 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+              <path transform="rotate(180 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+              <path transform="rotate(240 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
+              <path transform="rotate(300 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
             </svg>
           </span>
           <h1 class="brand-title">a7C II</h1>
@@ -70,10 +78,11 @@
         </div>
 
         <div class="topbar-actions">
-          <button id="usb-pill" type="button" class="usb-pill" data-led="amber" aria-label="Refresh USB camera status">
+          <button id="usb-pill" type="button" class="usb-pill" data-led="amber" title="Refresh USB camera status" aria-describedby="usb-hint">
             <span class="led" aria-hidden="true"></span>
-            <span id="usb-pill-text">ILCE-7CM2 · Standby</span>
+            <span id="usb-pill-text" aria-live="polite">Checking USB</span>
           </button>
+          <span class="sr-only" id="usb-hint">Refresh USB camera status</span>
           <button id="btn-lock" type="button" class="icon-btn hidden" aria-label="Lock remote session" title="Lock session">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
               <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.7" />
@@ -88,17 +97,17 @@
       <!-- TAB 1: APPLY (Wireless Session Control) -->
       <section id="panel-apply" class="tab-panel active" role="tabpanel" aria-labelledby="tab-apply">
         <div class="section-head">
-          <span class="section-kicker">01 · Session</span>
-          <span id="apply-summary" class="mono-meta tabular">NTSC · Wake-Heal on</span>
+          <h2 class="section-kicker">Choose a preset</h2>
+          <span id="apply-summary" class="mono-meta tabular" role="status">NTSC</span>
         </div>
-
+        <p id="apply-error" class="gate-error hidden" role="alert"></p>
         <div id="preset-list" class="preset-list" role="radiogroup" aria-label="Suite presets"></div>
 
         <div class="surface-card">
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-title">Wake-Heal (911 ms)</span>
-              <span class="setting-meta">Volatile RAM recovery across sleep</span>
+              <span class="setting-meta">Restore tools after sleep.</span>
             </div>
             <label class="switch" for="toggle-wake-heal">
               <input id="toggle-wake-heal" type="checkbox" class="switch-input" checked />
@@ -110,7 +119,7 @@
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-title">PAL 25p / 50p</span>
-              <span class="setting-meta">Switch timing tables from NTSC</span>
+              <span class="setting-meta">Use in 50 Hz regions.</span>
             </div>
             <label class="switch" for="toggle-pal">
               <input id="toggle-pal" type="checkbox" class="switch-input" />
@@ -122,10 +131,10 @@
           <div class="setting-row">
             <div class="setting-copy">
               <div class="title-inline">
-                <span class="setting-title">Auto-Restore Watch</span>
+                <span class="setting-title">Auto-Restore</span>
                 <span id="watch-state-pill" class="state-chip" data-state="idle">Standby</span>
               </div>
-              <span class="setting-meta">Re-apply on USB plug-in · 0 NAND</span>
+              <span class="setting-meta">Reload when USB reconnects.</span>
             </div>
             <label class="switch" for="toggle-watch">
               <input id="toggle-watch" type="checkbox" class="switch-input" />
@@ -134,10 +143,10 @@
             </label>
           </div>
         </div>
-
+        <p class="remote-preflight">Firmware 2.01 only. Run <strong>Offline Check</strong> before connecting. Use Stills and Mass Storage for USB.</p>
         <div class="action-grid">
           <button id="btn-offline-check" type="button" class="btn btn-secondary">Offline Check</button>
-          <button id="btn-apply-live" type="button" class="btn btn-primary">Apply</button>
+          <button id="btn-apply-live" type="button" class="btn btn-primary">Apply to camera</button>
           <button id="btn-telemetry" type="button" class="btn btn-ghost">Read Telemetry</button>
         </div>
 
@@ -152,7 +161,7 @@
 
           <div class="drawer-body">
             <div class="drawer-progress-row">
-              <progress id="job-progress" class="job-progress" max="100" value="0"></progress>
+              <progress aria-label="Session progress" id="job-progress" class="job-progress" max="100" value="0"></progress>
               <button id="btn-job-cancel" type="button" class="btn btn-danger btn-compact hidden">Cancel</button>
             </div>
             <pre id="job-log" class="log-console" aria-live="polite">Ready. Select a preset and tap Offline Check or Apply.</pre>
@@ -163,19 +172,20 @@
       <!-- TAB 2: LIVE (Wireless Viewfinder Grabber) -->
       <section id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live" hidden>
         <div class="section-head">
-          <span class="section-kicker">02 · Viewfinder</span>
+          <h2 class="section-kicker">Viewfinder</h2>
           <span id="vf-meta" class="mono-meta tabular">640×480 · Standby</span>
         </div>
 
         <div class="vf-bezel">
           <div id="vf-frame-box" class="vf-frame-box" data-aspect="1.0">
+            <span class="vf-placeholder">Grab a frame to see the preview.</span>
             <img id="vf-img" class="vf-img" alt="Sony a7C II 640x480 wireless viewfinder frame" />
           </div>
         </div>
 
         <div class="surface-card">
           <div class="control-block">
-            <span class="field-label">Anamorphic Preview Aspect</span>
+            <span class="field-label">Anamorphic preview</span>
             <div id="aspect-group" class="segmented" role="radiogroup" aria-label="Anamorphic aspect ratio">
               <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-aspect="1.0">1.0×</button>
               <button type="button" class="seg-btn" role="radio" aria-checked="false" data-aspect="1.33">1.33×</button>
@@ -184,7 +194,7 @@
           </div>
 
           <div class="control-block">
-            <span class="field-label">Auto-Poll Interval</span>
+            <span class="field-label">Refresh interval</span>
             <div id="poll-group" class="segmented" role="radiogroup" aria-label="Auto-poll interval">
               <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-poll="0">Off</button>
               <button type="button" class="seg-btn" role="radio" aria-checked="false" data-poll="1000">1s</button>
@@ -195,7 +205,7 @@
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-title">Live USB Readout</span>
-              <span class="setting-meta">Off runs read-only offline preview</span>
+              <span class="setting-meta">Leave off for an offline preview.</span>
             </div>
             <label class="switch" for="toggle-grab-live">
               <input id="toggle-grab-live" type="checkbox" class="switch-input" />
@@ -207,18 +217,18 @@
 
         <div class="action-duo">
           <button id="btn-grab-frame" type="button" class="btn btn-primary">Grab Frame</button>
-          <button id="btn-save-png" type="button" class="btn btn-secondary">Save PNG</button>
+          <button id="btn-save-png" type="button" disabled class="btn btn-secondary">Save PNG</button>
         </div>
       </section>
 
       <!-- TAB 3: LUTS (Wireless 3D MLUT Pusher) -->
       <section id="panel-luts" class="tab-panel" role="tabpanel" aria-labelledby="tab-luts" hidden>
         <div class="section-head">
-          <span class="section-kicker">03 · 3D MLUT Pool</span>
-          <span class="mono-meta">Volatile RAM · 0 Flash</span>
+          <h2 class="section-kicker">Monitor LUTs</h2>
+          <span class="mono-meta">Temporary slots</span>
         </div>
 
-        <div id="lut-grid" class="lut-grid" role="radiogroup" aria-label="11 Spectral Cinema LUTs"></div>
+        <div id="lut-grid" class="lut-grid" role="radiogroup" aria-label="Monitoring LUTs"></div>
 
         <div class="surface-card">
           <div class="upload-row">
@@ -231,7 +241,7 @@
         <div class="surface-card">
           <div class="control-block">
             <div class="title-inline-between">
-              <span class="field-label">Camera HW Slot</span>
+              <span class="field-label">Camera slot</span>
               <span id="slot-selected-label" class="mono-meta tabular">Slot 01</span>
             </div>
             <div id="slot-grid" class="slot-grid" role="radiogroup" aria-label="Camera hardware MLUT slot 1 to 16"></div>
@@ -240,7 +250,7 @@
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-title">Live USB Push</span>
-              <span class="setting-meta">Off validates IPSX compile via dry-run</span>
+              <span class="setting-meta">Leave off to check the LUT offline.</span>
             </div>
             <label class="switch" for="toggle-lut-usb">
               <input id="toggle-lut-usb" type="checkbox" class="switch-input" />
@@ -250,14 +260,14 @@
           </div>
         </div>
 
-        <button id="btn-push-lut" type="button" class="btn btn-primary btn-full">Push to RAM Slot 01</button>
+        <button id="btn-push-lut" type="button" class="btn btn-primary btn-full">Check LUT offline</button>
         <p id="lut-feedback" class="inline-feedback hidden" aria-live="polite"></p>
       </section>
 
       <!-- TAB 4: SLATE & VITALS -->
       <section id="panel-slate" class="tab-panel" role="tabpanel" aria-labelledby="tab-slate" hidden>
         <div class="section-head">
-          <span class="section-kicker">04 · Digital Slate</span>
+          <h2 class="section-kicker">Digital slate</h2>
           <span id="slate-status" class="mono-meta">Ready</span>
         </div>
 
@@ -275,7 +285,7 @@
               <label for="slate-take" class="field-label">Take</label>
               <div class="take-stepper">
                 <input id="slate-take" class="text-input tabular" type="text" maxlength="16" value="01" autocomplete="off" />
-                <button id="btn-take-inc" type="button" class="btn btn-secondary btn-stepper" aria-label="Increment take">+1</button>
+                <button id="btn-take-inc" type="button" class="btn btn-secondary btn-stepper" aria-label="Increment take +1">+1</button>
               </div>
             </div>
             <div class="field-group">
@@ -287,7 +297,7 @@
         </form>
 
         <div class="section-head section-head-spaced">
-          <span class="section-kicker">Camera Vitals</span>
+          <h2 class="section-kicker">Camera vitals</h2>
           <div class="title-inline">
             <span id="vitals-badge" class="state-chip" data-state="idle">Standby</span>
             <button id="btn-refresh-vitals" type="button" class="link-btn">Refresh</button>
@@ -321,7 +331,7 @@
         <div class="surface-card putback-card">
           <div class="setting-copy">
             <span class="setting-title">Safe Put-Back</span>
-            <span class="setting-meta">Restore stock volatile RAM · 0 NAND · 10 s battery reset</span>
+            <span class="setting-meta">Verify the plan before restoring camera memory over USB.</span>
           </div>
           <div class="action-duo">
             <button id="btn-putback-check" type="button" class="btn btn-secondary">Verify</button>

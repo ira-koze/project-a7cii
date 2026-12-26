@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v40.0",
+  "generated_for_release": "v43.0",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 65,
+    "total": 69,
     "camera_tested": 26,
-    "emulator_verified": 29,
+    "emulator_verified": 33,
     "lab_rd": 10
   },
   "capabilities": [
@@ -488,10 +488,10 @@
         "tools/src/pixel_shift_block.c",
         "tools/builders/build_pixel_shift_v1.py"
       ],
-      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md",
       "badge": "Software tested",
       "title": "Pixel Shift",
-      "summary": "Combine the detail of 4 or 16 tripod shots. Works in P, A, S and Manual exposure modes."
+      "summary": "Capture 4 or 16 RAW files. The sequence was tested on camera. Precise sensor movement remains unconfirmed."
     },
     {
       "id": "raw-nr-stack-and-cinemadng-14b",
@@ -1210,6 +1210,75 @@
       "badge": "Software tested",
       "title": "Anamorphic stabilization",
       "summary": "Adjust horizontal and vertical stabilization separately for anamorphic lenses from 1.33× to 2×."
+    },
+    {
+      "id": "rec-focus-magnifier",
+      "name": "Recording focus magnifier",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 43",
+      "source_files": [
+        "tools/src/rec_mag_block.c",
+        "tools/src/rec_mag_core.h",
+        "tools/src/rec_mag_cave.S"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_REC_FOCUS_MAGNIFIER.md",
+      "badge": "Software tested",
+      "title": "Recording focus magnifier",
+      "summary": "Enlarge the viewfinder image to check focus while recording in Movie mode."
+    },
+    {
+      "id": "timecode-jam-sync",
+      "name": "Timecode jam sync",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 43",
+      "source_files": [
+        "tools/src/tc_jamsync_block.c",
+        "tools/src/tc_jamsync_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_TIMECODE_JAMSYNC.md",
+      "badge": "Software tested",
+      "title": "Timecode jam sync",
+      "summary": "Match camera timecode to an external audio reference or a local network clock."
+    },
+    {
+      "id": "freed-virtual-production",
+      "name": "FreeD camera tracking",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 43",
+      "source_files": [
+        "tools/src/freed_vp_block.c",
+        "tools/src/freed_vp_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_FREED_VP_AND_CAMDKIT.md",
+      "badge": "Software tested",
+      "title": "FreeD camera tracking",
+      "summary": "Send live camera data to a virtual production scene using the FreeD D1 format."
+    },
+    {
+      "id": "midi-lens-control",
+      "name": "USB MIDI lens control",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 43",
+      "source_files": [
+        "tools/src/midi_fiz_block.c",
+        "tools/src/midi_fiz_core.h"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_MIDI_FIZ_AND_BONOBO_PROBE.md",
+      "badge": "Software tested",
+      "title": "USB MIDI lens control",
+      "summary": "Use a compatible controller to adjust focus, iris and zoom on supported lenses."
     }
   ],
   "wave32_parity_blueprints": [

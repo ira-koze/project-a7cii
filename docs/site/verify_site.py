@@ -388,8 +388,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Found disallowed --mode ff60p-only reference in index.html (use Studio Hub modular toggles)")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 65:
-        ux_errors.append(f"Expected 65 Wave 1-40.0 .cap-card entries, found {actual_caps}")
+    if actual_caps != 69:
+        ux_errors.append(f"Expected 69 Wave 1-43.0 .cap-card entries, found {actual_caps}")
 
     # Copy hygiene: zero meta UX buzzwords and at most 1 quiet footer Ko-fi link
     buzz_re = re.compile(

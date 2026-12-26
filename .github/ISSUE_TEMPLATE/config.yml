@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and troubleshooting
+    url: https://github.com/ira-koze/project-a7cii/blob/main/SUPPORT.md
+    about: Find a download, check a USB connection or recover a session.
+  - name: Private safety and security reports
+    url: https://github.com/ira-koze/project-a7cii/blob/main/SECURITY.md#report-a-security-or-safety-issue
+    about: Contact the maintainer privately before sharing sensitive details.
