@@ -34,15 +34,49 @@ static u32 g_host_pid_state = 0u;
 static u32 g_host_pid_calls = 0u;
 static u32 g_host_toasts    = 0u;
 static u32 g_host_spawns    = 0u;
+static char g_host_last_toast[64];
+static u32 g_host_lens_pos  = 1000u;
+static u32 g_host_lens_id   = 0x802Au;
+static u32 g_host_fmode     = 2u; /* AF-C */
+static u32 g_host_mf_steps  = 0u;
+static u32 g_host_stops     = 0u;
+static u32 g_host_focal_mm  = 28u;
+static u16 g_host_fno_x10   = 80u; /* f/8.0 */
+static u32 g_host_apsc      = 0u;
 
 void fh_host_sleep_ms(u32 ms) { (void)ms; }
-void fh_host_read_sample(fh_sample_t *s) { *s = g_host_sample; }
+void fh_host_read_sample(fh_sample_t *s) { *s = g_host_sample; s->focus_mode = g_host_fmode; }
 int  fh_host_set_focus_hold(u32 on) { g_host_pid_state = on ? 1u : 0u; g_host_pid_calls++; return 1; }
 void fh_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
-    (void)msg; (void)prio; (void)accent; (void)dur_ms; g_host_toasts++;
+    (void)prio; (void)accent; (void)dur_ms; g_host_toasts++;
+    if (msg) { strncpy(g_host_last_toast, msg, sizeof(g_host_last_toast) - 1u); g_host_last_toast[63] = '\0'; }
 }
 int  fh_host_spawn_worker(void) { g_host_spawns++; return 1; }
 u32  fh_host_label_make(void)   { return 1u; }
+int  fh_host_snap_get_pos(u32 *p, u32 *lid, u32 *e) {
+    *p = g_host_lens_pos; *lid = g_host_lens_id; *e = (g_host_lens_id != 0u) ? 0u : 1u;
+    return (*e == 0u) ? 1 : 0;
+}
+int  fh_host_snap_set_focus_mode(u32 fm) { g_host_fmode = fm; return 1; }
+int  fh_host_snap_mf_step(i32 dir, u32 step) {
+    g_host_mf_steps++;
+    /* Simulate real optical lens motor moving physical distance in diopter space */
+    u32 cur_ud = fh_dist_to_udiopter(g_host_sample.dist_mm);
+    i32 delta_ud = (i32)step * 6000 * (-dir); /* dir=+1 Far decreases diopters */
+    i32 next_ud  = (i32)cur_ud + delta_ud;
+    if (next_ud < 20000) next_ud = 20000;
+    if (next_ud > 3000000) next_ud = 3000000;
+    g_host_sample.dist_mm = (u32)(1000000000ULL / (u64)(u32)next_ud);
+    g_host_lens_pos = (u32)((i32)g_host_lens_pos + dir * (i32)step * 2);
+    return 1;
+}
+int  fh_host_snap_cetus_micro_or_stop(u32 is_stop, i32 dir) {
+    if (is_stop) { g_host_stops++; return 1; }
+    return fh_host_snap_mf_step(dir, 1u);
+}
+void fh_host_snap_read_optics(u32 *f, u16 *a, u32 *c) {
+    *f = g_host_focal_mm; *a = g_host_fno_x10; *c = g_host_apsc;
+}
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -289,34 +323,120 @@ int main(void) {
         CHECK(st.fault_disarmed == 1u && st.overlap_disarms == 1u, "overlap re-entrancy disarms cleanly");
     }
 
-    /* 8. Full focus_hold_block.c menu callbacks, AF-Lock Latch (Row 5), Playback yield & L38 teardown */
+    /* 8 & 9. Wave 40: Immediate Snap Focus 2.5m on 1st Row 5 commit, cycling 2.5m -> 5.0m -> Hyperfocal ->
+     *        1.5m -> AF-Lock Latch -> 2.5m, plus physical Lens-FH cycling, Playback yield & L38 teardown! */
     memset(&g_fh_host_data, 0, sizeof(g_fh_host_data));
     g_host_pid_state = 0u; g_host_pid_calls = 0u; g_host_toasts = 0u; g_host_spawns = 0u;
-    g_host_sample = make_sample(7000ULL, 250, 250, 64u, 15u, 0u, 0u, 3000u, 1u);
+    g_host_fmode = 2u; /* AF-C */
+    g_host_sample = make_sample(7000ULL, 250, 250, 64u, 15u, 0u, 0u, 800u, 1u);
+    g_host_lens_pos = 1000u;
+    g_host_mf_steps = 0u;
 
     CHECK(fh_avail() == 0u && fh_cond() == 1u && fh_get() == FH_ROW_OFF, "initial menu callbacks clean");
 
-    /* Commit AF-Lock Latch (Row 5, alias 2637) */
+    /* Hyperfocal math check: 28mm f/8 FF (CoC 30um) => 28^2*10000 / (80*30) + 28 = 3267 + 28 = 3295 mm */
+    u32 h28 = fh_calc_hyperfocal_mm(28u, 80u, 0u);
+    CHECK(h28 >= 3285u && h28 <= 3305u, "28mm f/8 FF hyperfocal == ~3.295m exact");
+    u32 h28_apsc = fh_calc_hyperfocal_mm(28u, 80u, 1u);
+    CHECK(h28_apsc >= 5180u && h28_apsc <= 5210u, "28mm f/8 APS-C hyperfocal == ~5.19m exact");
+
+    /* Commit Row 5 (alias 2637) #1 -> IMMEDIATELY executes Snap Focus 2.5m! */
     fh_set(FH_ROW_AFLOCK_TOGGLE);
     CHECK(fh_get() == FH_ROW_AFLOCK_TOGGLE, "staged get == Row 5");
-    CHECK(fh_commit(2637u) == 1u, "commit AF-Lock Latch succeeds");
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M && g_fh_host_data.latch == 0u,
+          "Row 5 commit #1 IMMEDIATELY engages Snap Focus 2.5m!");
     CHECK(fh_get() == FH_ROW_AFLOCK_TOGGLE, "committed get == Row 5");
+    CHECK(strcmp(g_host_last_toast, "SNAP 2.5M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
+          "Toast == SNAP 2.5M · PRESS AGAIN TO CYCLE");
+
+    /* Drive servo to 2.5m (2500 mm) */
+    for (u32 t = 0u; t < 40u && (t == 0u || g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_SEEKING); t++) {
+        (void)fh_worker_tick(&g_fh_host_data);
+    }
+    CHECK(g_host_fmode == 6u && g_fh_host_data.snap_fmode_saved == 1u && g_fh_host_data.snap_saved_fmode == 2u,
+          "Snap Focus switched volatile MF=6 and saved original AF-C");
+    CHECK(g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_LOCKED &&
+          g_host_sample.dist_mm >= 2400u && g_host_sample.dist_mm <= 2600u,
+          "1st Row 5 commit converged cleanly to 2.5m band!");
+
+    /* Cycle #2 -> 5.0m */
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_5_0M, "Row 5 cycle #2 -> Snap 5.0m");
+    CHECK(strcmp(g_host_last_toast, "SNAP 5.0M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
+          "Toast == SNAP 5.0M · PRESS AGAIN TO CYCLE");
+
+    /* Cycle #3 -> Hyperfocal (28mm f/8 -> ~3.3m) */
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_HYP, "Row 5 cycle #3 -> Snap Hyperfocal");
+    CHECK(strcmp(g_host_last_toast, "SNAP HYPERFOCAL \xC2\xB7 PRESS AGAIN") == 0,
+          "Toast == SNAP HYPERFOCAL · PRESS AGAIN");
+    for (u32 t = 0u; t < 40u && (t == 0u || g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_SEEKING); t++) {
+        (void)fh_worker_tick(&g_fh_host_data);
+    }
+    CHECK(g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_LOCKED &&
+          g_host_sample.dist_mm >= h28 && g_host_sample.dist_mm <= h28 + (h28 / 8u) + 10u,
+          "Snap Focus converged cleanly to Hyperfocal band!");
+
+    /* Cycle #4 -> 1.5m */
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_1_5M, "Row 5 cycle #4 -> Snap 1.5m");
+    CHECK(strcmp(g_host_last_toast, "SNAP 1.5M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
+          "Toast == SNAP 1.5M · PRESS AGAIN TO CYCLE");
+    for (u32 t = 0u; t < 40u && (t == 0u || g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_SEEKING); t++) {
+        (void)fh_worker_tick(&g_fh_host_data);
+    }
+    CHECK(g_fh_host_data.snap_ctrl.status == FH_SNAP_ST_LOCKED &&
+          g_host_sample.dist_mm >= 1440u && g_host_sample.dist_mm <= 1560u,
+          "Snap Focus converged cleanly to 1.5m band!");
+
+    /* Physical Lens-FH tap (e.g. 24mm GM button via InfraInput 0x000070F4) cycles 1.5m -> 2.5m without opening menu! */
+    g_fh_host_data.last_s1_afon |= 4u;
     (void)fh_worker_tick(&g_fh_host_data);
-    CHECK(g_host_pid_state == 1u, "AF-Lock Latch asserted PID 0x406F ON");
+    CHECK(g_fh_host_data.snap_preset == FH_SNAP_2_5M &&
+          strcmp(g_host_last_toast, "SNAP 2.5M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
+          "Physical Lens-FH rising edge quick-cycles Snap Focus 1.5m -> 2.5m!");
+    g_fh_host_data.last_s1_afon &= ~4u;
+    (void)fh_worker_tick(&g_fh_host_data);
+
+    /* Cycle back around to 1.5m, then #5 -> AF-Lock Latch (restores AF-C + asserts PID 0x406F!) */
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_5_0M, "cycle -> 5.0m");
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_HYP,  "cycle -> Hyperfocal");
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_1_5M, "cycle -> 1.5m");
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_OFF && g_fh_host_data.latch == 1u,
+          "Row 5 cycle #5 -> AF-Lock Latch!");
+    CHECK(strcmp(g_host_last_toast, "AF-LOCK LATCHED \xC2\xB7 PRESS TO SNAP") == 0,
+          "Toast == AF-LOCK LATCHED · PRESS TO SNAP");
+    (void)fh_worker_tick(&g_fh_host_data);
+    CHECK(g_host_fmode == 2u && g_host_pid_state == 1u, "AF-Lock restored AF-C & asserted PID 0x406F ON");
 
     /* Playback releases AF-Lock automatically */
     g_host_sample.sysmode = 4u;
     (void)fh_worker_tick(&g_fh_host_data);
     CHECK(g_host_pid_state == 0u, "Playback releases AF-Lock immediately");
 
-    /* Back to Stills -> re-asserts AF-Lock, then L38 teardown releases cleanly! */
+    /* Back to Stills -> re-asserts AF-Lock, then Row 5 commit wraps cleanly back to Snap 2.5m! */
     g_host_sample.sysmode = 2u;
     (void)fh_worker_tick(&g_fh_host_data);
     CHECK(g_host_pid_state == 1u, "Stills re-asserts AF-Lock");
+    CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M && g_fh_host_data.latch == 0u,
+          "Row 5 from AF-Lock wraps cleanly back to Snap 2.5m!");
+    (void)fh_worker_tick(&g_fh_host_data);
+    CHECK(g_host_fmode == 6u && g_host_pid_state == 0u, "Wrapped Snap 2.5m released AF-Lock & engaged MF=6");
 
-    fh_teardown_sync();
-    CHECK(g_host_pid_state == 0u, "L38 teardown releases PID 0x406F cleanly");
-    CHECK(g_fh_host_data.teardown_done == 1u && g_fh_host_data.mode == FH_ROW_OFF, "teardown state clean");
+    /* Manual focus ring-touch abort guard (opposite encoder jump >= 25 counts -> immediate abort!) */
+    {
+        fh_snap_ctrl_t rsc;
+        fh_snap_cmd_t rcmd;
+        fh_snap_ctrl_init(&rsc, FH_SNAP_5_0M, 5000u, 2000u, 0x802Au);
+        CHECK(fh_snap_ctrl_step(&rsc, 2000u, 1000u, 0x802Au, 0u, 0u, 50u, &rcmd) == FH_SNAP_ST_SEEKING && rcmd.dir == 1,
+              "Snap seek commands Far (+1) from 1.0m -> 5.0m");
+        CHECK(fh_snap_ctrl_step(&rsc, 1950u, 1000u, 0x802Au, 0u, 0u, 50u, &rcmd) == FH_SNAP_ST_ABORT &&
+              rsc.abort_reason == FH_SNAP_ERR_RING_TOUCH && rcmd.kind == FH_SNAP_CMD_STOP,
+              "Opposite manual ring twist aborts Snap Focus immediately!");
+
+        /* L38 teardown stops motor AND restores original AF-C focus mode (0 NVRAM!) */
+        fh_teardown_sync();
+        CHECK(g_host_pid_state == 0u && g_host_fmode == 2u, "L38 teardown releases PID 0x406F & restores AF-C focus mode!");
+        CHECK(g_fh_host_data.teardown_done == 1u && g_fh_host_data.mode == FH_ROW_OFF && g_fh_host_data.snap_preset == FH_SNAP_OFF,
+              "teardown state 100% clean");
+    }
 
     printf("test_focus_hold_v1: %d passed, %d failed\n", g_pass, g_fail);
     if (g_fail == 0) {

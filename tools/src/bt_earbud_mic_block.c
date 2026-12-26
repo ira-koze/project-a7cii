@@ -88,8 +88,8 @@ struct btemic_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef BTEMIC_NLABELS
 #define BTEMIC_NLABELS  7u
-#define BTEMIC_LEAF_SID 0x0635u
-static const u32 BTEMIC_ALIASES[BTEMIC_NROWS] = { 1442u, 1443u, 1444u, 1445u, 1446u, 1447u };
+#define BTEMIC_LEAF_SID 0x06FEu
+static const u32 BTEMIC_ALIASES[BTEMIC_NROWS] = { 1468u, 1469u, 1470u, 1471u, 1472u, 1473u };
 #endif
 #endif
 
@@ -1524,7 +1524,9 @@ static int be_start_esco_stream(const struct btemic_bsa_api *api, struct btemic_
 /* =========================================================================
  * Worker Main Loop (SCHED_OTHER Detached Thread — 0 Static Mutable Globals!)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.6worker"), used, noinline))
+#endif
 void *btemic_worker_main(void *arg) {
     (void)arg;
     volatile struct btemic_data *d = D();
@@ -1735,7 +1737,9 @@ static void be_ensure_worker(volatile struct btemic_data *d) {
 /* =========================================================================
  * Sony Ver. 2.01 Menu Callbacks (.text.1avail .. .text.5cond + .text.7putback)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#endif
 u32 btemic_avail(void) {
     volatile struct btemic_data *d = D();
 #ifndef HOST_TEST
@@ -1747,7 +1751,9 @@ u32 btemic_avail(void) {
 }
 
 /* 100% LOCK-FREE get(): 0 svc, 0 bl, 0 blr! Loads runtime H.data and returns 0..5. */
+#ifndef HOST_TEST
 __attribute__((section(".text.2get"), used, noinline))
+#endif
 u32 btemic_get(void) {
     volatile struct btemic_data *d = D();
     if (!d) return 0u;
@@ -1758,7 +1764,9 @@ u32 btemic_get(void) {
     return (m < BTEMIC_NROWS) ? m : 0u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.3set"), used, noinline))
+#endif
 u32 btemic_set(u32 raw_val) {
     volatile struct btemic_data *d = D();
     if (!d) return 1u;
@@ -1768,7 +1776,9 @@ u32 btemic_set(u32 raw_val) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.4commit"), used, noinline))
+#endif
 u32 btemic_commit(u32 alias) {
     volatile struct btemic_data *d = D();
     if (!d) return 0u;
@@ -1800,7 +1810,9 @@ u32 btemic_commit(u32 alias) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.5cond"), used, noinline))
+#endif
 u32 btemic_cond(void) {
     volatile struct btemic_data *d = D();
 #ifndef HOST_TEST
@@ -1812,7 +1824,9 @@ u32 btemic_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
+#ifndef HOST_TEST
 __attribute__((section(".text.7putback"), used, noinline))
+#endif
 void btemic_putback(void) {
     volatile struct btemic_data *d = D();
     if (!d) return;

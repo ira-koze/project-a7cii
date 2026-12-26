@@ -55,10 +55,15 @@ typedef long long          cv_i64;
 #define VITALS_TEMP_INVALID_DC      (-32768)
 #define VITALS_ETA_NONE             0xFFFFu
 
-/* 2-Axis Cinema Level accuracy bands (tenths of a degree) */
-#define VITALS_LVL_LOCK_D10         5    /* +/- 0.5 deg -> Emerald-Green lock */
-#define VITALS_LVL_AMBER_D10        20   /* 0.6..2.0 deg -> Warm Amber */
+/* 2-Axis Cinema Level accuracy bands (tenths of a degree, ARRI/Leica True-Level Snap) */
+#define VITALS_LVL_LOCK_D10         10   /* |roll| <= 1.0 deg AND |pitch| <= 1.0 deg -> Emerald Green + end-cap ticks */
+#define VITALS_LVL_WHITE_D10        50   /* 1.1..5.0 deg -> Crisp Neutral White */
+#define VITALS_LVL_AMBER_D10        50   /* legacy alias: > 5.0 deg -> Warm Amber */
 #define VITALS_LVL_MAX_D10          450  /* +/- 45.0 deg clamp */
+
+/* Smart Low-Battery threshold for REC subtle pulse priority */
+#define VITALS_LOW_BATT_PCT         15u
+#define VITALS_LOW_BATT_MV          7050u
 
 /* Level lock classification */
 #define VITALS_LVL_TILTED           0u
@@ -109,8 +114,8 @@ typedef struct {
     cv_u32 sd_free_mb;       /* free space on /mnt/sd in MiB (1024*1024 B) */
     cv_u32 bitrate_mbps;     /* active movie bitrate Mbps (e.g. 200) */
     cv_u32 est_rec_min;      /* estimated remaining recording minutes on SD */
-    cv_i32 roll_deg10;       /* Ver. 2.01 IMU roll in 0.1 deg (appFw+0x7E82720) */
-    cv_i32 pitch_deg10;      /* Ver. 2.01 IMU pitch in 0.1 deg (appFw+0x7E82758) */
+    cv_i32 roll_deg10;       /* Ver. 2.01 IMU roll in 0.1 deg (PRM 0x0F92 @ 0x7E82758, normalized) */
+    cv_i32 pitch_deg10;      /* Ver. 2.01 IMU pitch in 0.1 deg (PRM 0x0F93 @ 0x7E82778, normalized) */
     cv_u32 shield_active;    /* 1 while Proactive Thermal Shield 48C is engaged */
     cv_u32 rec_active;       /* 1 while movie recording active */
     cv_u32 seq;              /* monotonic sample counter */
@@ -532,12 +537,51 @@ static inline void vitals_sincos_deg10(cv_i32 deg10, cv_i32 *out_sin_q14, cv_i32
     if (out_cos_q14) *out_cos_q14 = cv;
 }
 
+/* Exact Ver. 2.01 Sony IMU PRM normalization (0 FP!):
+ *   - imu_inv   (0x02861BFC -> 0x07E66A50, PRM 0x02D1): 0 = valid, non-zero = invalid
+ *   - raw_roll  (0x0287A598 -> 0x07E82758, PRM 0x0F92): [0..359] whole deg -> [-179..+180] * 10
+ *   - raw_pitch (0x0287A5C0 -> 0x07E82778, PRM 0x0F93): signed whole deg   -> [-90..+90] * 10 */
+static inline int vitals_normalize_imu_201(cv_u32 imu_inv, cv_u32 raw_roll_u32, cv_i32 raw_pitch_i32,
+                                           cv_i32 *out_roll_d10, cv_i32 *out_pitch_d10) {
+    if (!out_roll_d10 || !out_pitch_d10) return 0;
+    if (imu_inv != 0u || raw_roll_u32 >= 360u) return 0;
+    if (raw_pitch_i32 < -180 || raw_pitch_i32 > 180) return 0;
+    cv_i32 rdeg = (raw_roll_u32 > 180u) ? ((cv_i32)raw_roll_u32 - 360) : (cv_i32)raw_roll_u32;
+    cv_i32 pdeg = raw_pitch_i32;
+    if (pdeg > 90)  pdeg = 90;
+    if (pdeg < -90) pdeg = -90;
+    *out_roll_d10  = rdeg * 10;
+    *out_pitch_d10 = pdeg * 10;
+    return 1;
+}
+
 static inline cv_u32 vitals_level_classify(cv_i32 roll_deg10, cv_i32 pitch_deg10) {
     cv_i32 ar = (roll_deg10  < 0) ? -roll_deg10  : roll_deg10;
     cv_i32 ap = (pitch_deg10 < 0) ? -pitch_deg10 : pitch_deg10;
     if (ar <= VITALS_LVL_LOCK_D10  && ap <= VITALS_LVL_LOCK_D10)  return VITALS_LVL_LOCKED;
-    if (ar <= VITALS_LVL_AMBER_D10 && ap <= VITALS_LVL_AMBER_D10) return VITALS_LVL_NEAR;
+    if (ar <= VITALS_LVL_WHITE_D10 && ap <= VITALS_LVL_WHITE_D10) return VITALS_LVL_NEAR;
     return VITALS_LVL_TILTED;
+}
+
+static inline int vitals_is_low_batt(const vitals_sample_t *s) {
+    if (!s) return 0;
+    if (s->batt_pct > 0u && s->batt_pct < VITALS_LOW_BATT_PCT) return 1;
+    if (s->batt_pct == 0u && s->batt_mv >= 3000u && s->batt_mv < VITALS_LOW_BATT_MV) return 1;
+    return 0;
+}
+
+static inline int vitals_is_thermal_alert(const vitals_sample_t *s) {
+    if (!s) return 0;
+    if (s->sony_temp_warn != 0u || s->shield_active != 0u) return 1;
+    if (s->temp_dc != VITALS_TEMP_INVALID_DC && s->temp_dc >= VITALS_SHIELD_ON_DC) return 1;
+    return 0;
+}
+
+/* Non-critical REC telemetry gently dims/tucks while rolling unless batt < 15% or temp >= 48C! */
+static inline int vitals_should_rec_dim(const vitals_sample_t *s) {
+    if (!s || s->rec_active == 0u) return 0;
+    if (vitals_is_low_batt(s) || vitals_is_thermal_alert(s)) return 0;
+    return 1;
 }
 
 /* =========================================================================
@@ -634,15 +678,47 @@ static inline cv_u32 vitals_format_report_json(char *out, cv_u32 cap,
 /* =========================================================================
  * 6. Compact Vitals HUD Pill & 2-Axis Level Text Formatters
  * ========================================================================= */
-/* Example: "39.4C > * 7.84V * 74M * SD 412M @ 200M" or "SHIELD * 48.6C ^ 9M * 7.80V * 68M * SD 410M" */
+/* Example: "39.4C > \xC2\xB7 7.84V \xC2\xB7 74M \xC2\xB7 SD 412M @ 200M" */
 static inline cv_u32 vitals_format_hud_pill(char *out, cv_u32 cap, const vitals_sample_t *s, cv_u32 is_blackbox) {
     if (!out || !s || cap < 48u) return 0u;
     cv_u32 p = 0u;
     out[0] = '\0';
+    int low_b   = vitals_is_low_batt(s);
+    int dim_rec = vitals_should_rec_dim(s);
+
+    /* Subtle REC-tucked format when rolling nominally (zero distraction!) */
+    if (dim_rec) {
+        if (is_blackbox) {
+            p = cv_append_str(out, p, cap, "LOG \xC2\xB7 ");
+        }
+        if (s->temp_dc != VITALS_TEMP_INVALID_DC) {
+            p = cv_append_fixed1(out, p, cap, s->temp_dc, 0);
+            p = cv_append_ch(out, p, cap, 'C');
+        } else {
+            p = cv_append_str(out, p, cap, "--.-C");
+        }
+        p = cv_append_str(out, p, cap, " \xC2\xB7 ");
+        if (s->batt_pct > 0u) {
+            p = cv_append_u32(out, p, cap, s->batt_pct);
+            p = cv_append_ch(out, p, cap, '%');
+        } else if (s->batt_mv >= 3000u && s->batt_mv <= 25000u) {
+            p = cv_append_volts2(out, p, cap, s->batt_mv);
+            p = cv_append_ch(out, p, cap, 'V');
+        } else {
+            p = cv_append_str(out, p, cap, "--%");
+        }
+        p = cv_append_str(out, p, cap, " \xC2\xB7 SD ");
+        p = cv_append_u32(out, p, cap, s->est_rec_min);
+        p = cv_append_ch(out, p, cap, 'M');
+        return p;
+    }
+
     if (s->shield_active) {
-        p = cv_append_str(out, p, cap, "SHIELD * ");
+        p = cv_append_str(out, p, cap, "SHIELD \xC2\xB7 ");
+    } else if (low_b) {
+        p = cv_append_str(out, p, cap, "LOW BATT \xC2\xB7 ");
     } else if (is_blackbox) {
-        p = cv_append_str(out, p, cap, "LOG * ");
+        p = cv_append_str(out, p, cap, "LOG \xC2\xB7 ");
     }
     if (s->temp_dc != VITALS_TEMP_INVALID_DC) {
         p = cv_append_fixed1(out, p, cap, s->temp_dc, 0);
@@ -660,25 +736,25 @@ static inline cv_u32 vitals_format_hud_pill(char *out, cv_u32 cap, const vitals_
         p = cv_append_str(out, p, cap, "--.-C >");
     }
 
-    p = cv_append_str(out, p, cap, " * ");
+    p = cv_append_str(out, p, cap, " \xC2\xB7 ");
     if (s->batt_mv >= 3000u && s->batt_mv <= 25000u) {
         p = cv_append_volts2(out, p, cap, s->batt_mv);
-        p = cv_append_str(out, p, cap, "V * ");
+        p = cv_append_str(out, p, cap, "V \xC2\xB7 ");
         p = cv_append_u32(out, p, cap, s->batt_est_min);
         p = cv_append_ch(out, p, cap, 'M');
     } else if (s->batt_pct > 0u || s->batt_est_min > 0u) {
         p = cv_append_u32(out, p, cap, s->batt_pct);
-        p = cv_append_str(out, p, cap, "% * ");
+        p = cv_append_str(out, p, cap, "% \xC2\xB7 ");
         p = cv_append_u32(out, p, cap, s->batt_est_min);
         p = cv_append_ch(out, p, cap, 'M');
     } else {
-        p = cv_append_str(out, p, cap, "--V * --M");
+        p = cv_append_str(out, p, cap, "--V \xC2\xB7 --M");
     }
 
-    p = cv_append_str(out, p, cap, " * SD ");
+    p = cv_append_str(out, p, cap, " \xC2\xB7 SD ");
     p = cv_append_u32(out, p, cap, s->est_rec_min);
     p = cv_append_str(out, p, cap, "M");
-    if (!s->shield_active) {
+    if (!s->shield_active && !low_b) {
         p = cv_append_str(out, p, cap, " @ ");
         p = cv_append_u32(out, p, cap, s->bitrate_mbps ? s->bitrate_mbps : 200u);
         p = cv_append_ch(out, p, cap, 'M');
@@ -686,7 +762,7 @@ static inline cv_u32 vitals_format_hud_pill(char *out, cv_u32 cap, const vitals_
     return p;
 }
 
-/* Example: "R+0.2` P-0.4` * LOCK" (where '`' renders crisp degree glyph) */
+/* Example: "R+0.2` P-0.4` \xC2\xB7 LOCK" (where '`' renders degree glyph, '\xC2\xB7' renders middot) */
 static inline cv_u32 vitals_format_level_text(char *out, cv_u32 cap, cv_i32 roll_d10, cv_i32 pitch_d10) {
     if (!out || cap < 24u) return 0u;
     cv_u32 p = 0u;
@@ -698,7 +774,7 @@ static inline cv_u32 vitals_format_level_text(char *out, cv_u32 cap, cv_i32 roll
     p = cv_append_fixed1(out, p, cap, pitch_d10, 1);
     p = cv_append_ch(out, p, cap, '`');
     if (vitals_level_classify(roll_d10, pitch_d10) == VITALS_LVL_LOCKED) {
-        p = cv_append_str(out, p, cap, " * LOCK");
+        p = cv_append_str(out, p, cap, " \xC2\xB7 LOCK");
     }
     return p;
 }
@@ -783,6 +859,20 @@ static inline cv_u32 vitals_glyph_idx(char ch) {
     return 0u;
 }
 
+static inline cv_u32 vitals_next_glyph(const char *s, cv_u32 *pos) {
+    cv_u8 c = (cv_u8)s[*pos];
+    if (c == 0u) return 0xFFFFFFFFu;
+    (*pos)++;
+    if (c == 0xC2u) {
+        cv_u8 n = (cv_u8)s[*pos];
+        if (n == 0xB7u) { (*pos)++; return 42u; } /* UTF-8 middot */
+        if (n == 0xB0u) { (*pos)++; return 46u; } /* UTF-8 degree */
+        if (n != 0u) (*pos)++;
+        return 0u;
+    }
+    return vitals_glyph_idx((char)c);
+}
+
 static inline cv_u16 vitals_under_rgba4444(cv_u16 dst_hud, cv_u16 src_px) {
     cv_u32 sa = (cv_u32)(src_px & 0xFu);
     if (sa == 0u) return dst_hud;
@@ -845,10 +935,14 @@ static inline cv_u32 vitals_under_abgr8888(cv_u32 dst_hud, cv_u16 src_px) {
 static inline void vitals_put_px(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowpx, cv_u32 fmt,
                                  cv_i32 x, cv_i32 y, cv_u16 px16) {
     if (x < 0 || y < 0 || (cv_u32)x >= bw || (cv_u32)y >= bh) return;
-    /* Hard safe-band clamp: NEVER paint inside Sony bottom status bar (y >= 432 on 480p)! */
-    cv_u32 bot_lim = (bh >= 460u) ? (bh - 48u) : (bh - 24u);
-    cv_u32 top_lim = (bh >= 460u) ? 48u : 24u;
+    /* Hard safe-band clamp: NEVER paint inside Sony top/bottom bars OR 3 px Crimson REC Tally!
+     *   640x480 LCD : y in [51..428], x in [6..633] (3 px tally + 3 px corner arm clear)
+     *   1024x768 EVF: y in [82..685], x in [12..1011] */
+    cv_u32 top_lim  = (bh >= 700u) ? 82u : ((bh >= 460u) ? 51u : 24u);
+    cv_u32 bot_lim  = (bh >= 700u) ? (bh - 82u) : ((bh >= 460u) ? (bh - 51u) : (bh - 24u));
+    cv_u32 side_lim = (bw >= 960u) ? 12u : ((bw >= 600u) ? 6u : 3u);
     if ((cv_u32)y < top_lim || (cv_u32)y >= bot_lim) return;
+    if ((cv_u32)x < side_lim || (cv_u32)x >= bw - side_lim) return;
     if (fmt == 1u) {
         cv_u16 *p = (cv_u16 *)dst + (cv_u32)y * rowpx + (cv_u32)x;
         *p = vitals_under_rgba4444(*p, px16);
@@ -864,10 +958,11 @@ static inline void vitals_draw_pill(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowp
                                     cv_u16 accent16, cv_u16 glass16, cv_u16 text16) {
     if (!dst || !text || text[0] == '\0') return;
     cv_u8 g_idx[80];
-    cv_u32 ng = 0u;
-    while (text[ng] != '\0' && ng < 80u) {
-        g_idx[ng] = (cv_u8)vitals_glyph_idx(text[ng]);
-        ng++;
+    cv_u32 ng = 0u, pos = 0u;
+    while (ng < 80u) {
+        cv_u32 gi = vitals_next_glyph(text, &pos);
+        if (gi == 0xFFFFFFFFu) break;
+        g_idx[ng++] = (cv_u8)(gi < 51u ? gi : 0u);
     }
     if (ng == 0u) return;
 
@@ -903,45 +998,66 @@ static inline void vitals_draw_pill(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowp
     }
 }
 
-/* Render compact Vitals HUD pill (y = 396..419 on 640x480 -> 0 px overlap with Sony bottom bar y >= 432!) */
+/* Render Zero-Overlap Vitals HUD strip:
+ *   - 640x480 LCD : y = 330..351 (strictly ABOVE pro_audio_lab y=356, cine_fiz_cue y=374,
+ *                   ibis_assist y=374, ghost_overlay spot pill y=396, focus_rack Zone C y=364,
+ *                   REC Tally y=429..431 & Sony bottom bar y >= 432; clear of 16:9 & 2.39:1 bars!)
+ *   - 1024x768 EVF: y = 548..569 (strictly above EVF peer compositors & bottom bar!)
+ *   - Smart REC Dim/Tuck: gently dims/tucks non-critical telemetry while REC == 1,
+ *     and surfaces full-contrast subtle-pulse alert if batt < 15% or temp >= 48C! */
 static inline void vitals_draw_hud_pill_offbmp(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowpx, cv_u32 fmt,
                                                const vitals_sample_t *s, cv_u32 is_blackbox) {
     if (!dst || !s || !s->valid || bw < 320u || bh < 240u || rowpx < bw) return;
     char txt[84];
     (void)vitals_format_hud_pill(txt, sizeof(txt), s, is_blackbox);
 
-    /* Accent color: Crimson >= 52C, Amber when Thermal Shield active or >= 48C, Teal/Cyan nominal */
+    int low_b    = vitals_is_low_batt(s);
+    int crit_b   = (low_b && ((s->batt_pct > 0u && s->batt_pct < 10u) || (s->batt_pct == 0u && s->batt_mv < 6850u)));
+    int crit_t   = (s->temp_dc >= VITALS_CRIT_DC || s->sony_temp_warn != 0u);
+    int warn_t   = (s->shield_active != 0u || (s->temp_dc != VITALS_TEMP_INVALID_DC && s->temp_dc >= VITALS_SHIELD_ON_DC));
+    int dim_rec  = vitals_should_rec_dim(s);
+    int pulse_hi = ((s->seq & 1u) == 0u) ? 1 : 0;
+
     cv_u16 accent16 = 0x3CEFu; /* Crisp Cinema Cyan (#38BDF8) */
     cv_u16 glass16  = 0x111Cu; /* Translucent dark Leica glass */
     cv_u16 text16   = 0xFFFFu; /* Crisp white */
-    if (s->temp_dc >= VITALS_CRIT_DC || s->sony_temp_warn != 0u) {
-        accent16 = 0xF35Fu; /* Crimson alert */
-        glass16  = 0x201Du; /* Subtle crimson-tinted dark glass */
+
+    if (crit_t || crit_b) {
+        accent16 = pulse_hi ? 0xF35Fu : 0xC24Fu; /* Subtle Crimson alert pulse */
+        glass16  = pulse_hi ? 0x201Du : 0x101Cu;
         text16   = 0xFFDFu;
-    } else if (s->shield_active != 0u || s->temp_dc >= VITALS_SHIELD_ON_DC) {
-        accent16 = 0xFA2Fu; /* Calm Amber Thermal Shield */
-        glass16  = 0x210Du; /* Subtle amber-tinted dark glass */
+    } else if (warn_t || low_b) {
+        accent16 = pulse_hi ? 0xFA2Fu : 0xC81Fu; /* Subtle Warm Amber alert pulse */
+        glass16  = pulse_hi ? 0x210Du : 0x110Cu;
+    } else if (dim_rec) {
+        accent16 = is_blackbox ? 0x2989u : 0x5679u; /* Gently dimmed slate/teal while rolling */
+        glass16  = 0x1117u;                         /* Low-distraction translucent glass (A=7/15) */
+        text16   = 0xCCCDu;                         /* Soft neutral light gray */
     } else if (is_blackbox) {
         accent16 = 0x1ECFu; /* Emerald Teal Black-Box active */
     }
 
-    cv_u32 py0 = (bh >= 460u) ? (bh - 84u) : (bh - 48u); /* y=396..419 on 640x480 */
-    vitals_draw_pill(dst, bw, bh, rowpx, fmt, py0, 24u, txt, accent16, glass16, text16);
+    cv_u32 py0 = (bh >= 700u) ? (bh - 220u) : ((bh >= 460u) ? (bh - 150u) : (bh - 48u));
+    cv_u32 ph  = dim_rec ? 20u : 22u;
+    vitals_draw_pill(dst, bw, bh, rowpx, fmt, py0, ph, txt, accent16, glass16, text16);
 }
 
 static inline cv_i32 vitals_rshr14(cv_i32 v) {
     return (v >= 0) ? ((v + 8192) >> 14) : -(((-v) + 8192) >> 14);
 }
 
-/* Render Precision 2-Axis Roll/Pitch Artificial Horizon + Numeric Readout (pure integer fixed-point!) */
+/* Render Precision 2-Axis Roll/Pitch Artificial Horizon + ARRI/Leica True-Level Snap Glow (0 FP!):
+ *   - |roll| <= 1.0 deg AND |pitch| <= 1.0 deg: Crisp Emerald Green (0x1ECF) + subtle end-cap ticks!
+ *   - 1.1..5.0 deg: Crisp Neutral White (0xFFFF)
+ *   - > 5.0 deg:    Warm Amber (0xFA2F) */
 static inline void vitals_draw_cine_level_offbmp(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowpx, cv_u32 fmt,
                                                  cv_i32 roll_deg10, cv_i32 pitch_deg10) {
     if (!dst || bw < 320u || bh < 240u || rowpx < bw) return;
 
     cv_u32 cls = vitals_level_classify(roll_deg10, pitch_deg10);
-    cv_u16 col16    = (cls == VITALS_LVL_LOCKED) ? 0x1ECFu /* Emerald-Green Lock */
-                    : ((cls == VITALS_LVL_NEAR)  ? 0xFA2Fu /* Warm Amber 0.6..2.0 deg */
-                                                 : 0x5EEFu); /* Crisp Cyan > 2.0 deg */
+    cv_u16 col16    = (cls == VITALS_LVL_LOCKED) ? 0x1ECFu /* Crisp Emerald True-Level Snap */
+                    : ((cls == VITALS_LVL_NEAR)  ? 0xFFFFu /* Crisp Neutral White 1.1..5.0 deg */
+                                                 : 0xFA2Fu); /* Warm Amber > 5.0 deg */
     cv_u16 wing16   = (cls == VITALS_LVL_LOCKED) ? 0x1ECFu : 0xCCCDu;
     cv_u16 shadow16 = 0x000Bu;
     cv_u16 glass16  = 0x111Cu;
@@ -965,6 +1081,15 @@ static inline void vitals_draw_cine_level_offbmp(void *dst, cv_u32 bw, cv_u32 bh
     for (cv_i32 dy = -5; dy <= 5; dy++) {
         vitals_put_px(dst, bw, bh, rowpx, fmt, cx - 68, cy + dy, wing16);
         vitals_put_px(dst, bw, bh, rowpx, fmt, cx + 68, cy + dy, wing16);
+    }
+    /* Subtle emerald end-cap ticks on outer wing tips when dead level (ARRI/Leica snap glow!) */
+    if (cls == VITALS_LVL_LOCKED) {
+        for (cv_i32 dy = -4; dy <= 5; dy++) {
+            vitals_put_px(dst, bw, bh, rowpx, fmt, cx - 95, cy + dy, shadow16);
+            vitals_put_px(dst, bw, bh, rowpx, fmt, cx - 94, cy + dy, 0x1ECFu);
+            vitals_put_px(dst, bw, bh, rowpx, fmt, cx + 94, cy + dy, 0x1ECFu);
+            vitals_put_px(dst, bw, bh, rowpx, fmt, cx + 95, cy + dy, shadow16);
+        }
     }
 
     /* 2. Vertical pitch reference ticks at +/-5 deg (+/-10 px) & +/-10 deg (+/-20 px) */
@@ -998,6 +1123,18 @@ static inline void vitals_draw_cine_level_offbmp(void *dst, cv_u32 bw, cv_u32 bh
         vitals_put_px(dst, bw, bh, rowpx, fmt, rx, ry + 2, shadow16);
     }
 
+    /* Subtle rotating bar end-cap ticks at r = +/-62 when dead level (|roll| <= 1 deg & |pitch| <= 1 deg) */
+    if (cls == VITALS_LVL_LOCKED) {
+        for (cv_i32 sgn = -1; sgn <= 1; sgn += 2) {
+            cv_i32 ex = cx  + vitals_rshr14((sgn * 62) * cos_q14);
+            cv_i32 ey = hcy + vitals_rshr14((sgn * 62) * sin_q14);
+            for (cv_i32 d = -4; d <= 5; d++) {
+                vitals_put_px(dst, bw, bh, rowpx, fmt, ex, ey + d, 0x1ECFu);
+                vitals_put_px(dst, bw, bh, rowpx, fmt, ex + sgn, ey + d, shadow16);
+            }
+        }
+    }
+
     /* Static center target pip at (cx, cy) drawn first so Porter-Duff UNDER keeps bullseye white */
     vitals_put_px(dst, bw, bh, rowpx, fmt, cx, cy, 0xFFFFu);
     /* Crisp center pitch/roll alignment pip (7x7 cross at (cx, hcy)) */
@@ -1006,11 +1143,11 @@ static inline void vitals_draw_cine_level_offbmp(void *dst, cv_u32 bw, cv_u32 bh
         vitals_put_px(dst, bw, bh, rowpx, fmt, cx, hcy + k, col16);
     }
 
-    /* 4. Numeric readout pill well above Vitals HUD pill (y = 358..379 on 640x480) */
+    /* 4. Numeric readout pill well above Vitals HUD strip (y = 302..321 LCD / 520..539 EVF) */
     char ltxt[40];
     (void)vitals_format_level_text(ltxt, sizeof(ltxt), roll_deg10, pitch_deg10);
-    cv_u32 lpy = (bh >= 460u) ? (bh - 122u) : (bh - 76u); /* y=358..379 on 640x480 */
-    vitals_draw_pill(dst, bw, bh, rowpx, fmt, lpy, 22u, ltxt, col16, glass16, 0xFFFFu);
+    cv_u32 lpy = (bh >= 700u) ? (bh - 248u) : ((bh >= 460u) ? (bh - 178u) : (bh - 76u));
+    vitals_draw_pill(dst, bw, bh, rowpx, fmt, lpy, 20u, ltxt, col16, glass16, 0xFFFFu);
 }
 
 #ifdef __cplusplus

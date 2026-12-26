@@ -34,7 +34,11 @@ typedef void (*mpr_set_vfx_t)(const struct appfw_set_vfx_mlut_in *in, u32 *out_e
 typedef u32  (*activate_slot_t)(u32 slot_idx, u32 ensure_disp_on);
 
 /* Patchable 48,256 B payload materialized in .rodata (byte 0 != 0 prevents .bss placement!) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".rodata.mlut_payload"), aligned(64), used))
+#else
+__attribute__((aligned(64), used))
+#endif
 static const volatile struct mlut_usb_payload PAYLOAD = {
     MLUT_USB_MAGIC,
     MLUT_ABI_VERSION,

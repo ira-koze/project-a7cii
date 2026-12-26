@@ -29,13 +29,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "38.0"
+APP_VERSION = "40.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 361  # Wave 38.0 unified pin set (361 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 373  # Wave 40.0 unified pin set (373 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 228
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -1167,6 +1167,10 @@ PRESETS: tuple[PresetSpec, ...] = (
             "face_af_burst": False,
             "melanin_lab": False,
             "af_pro": False,
+            "usb_mic": False,
+            "qr_labs": False,
+            "srt_monitor": False,
+            "anamorphic_ibis": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1203,6 +1207,10 @@ PRESETS: tuple[PresetSpec, ...] = (
             "face_af_burst": False,
             "melanin_lab": False,
             "af_pro": False,
+            "usb_mic": False,
+            "qr_labs": False,
+            "srt_monitor": False,
+            "anamorphic_ibis": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1239,6 +1247,10 @@ PRESETS: tuple[PresetSpec, ...] = (
             "face_af_burst": False,
             "melanin_lab": False,
             "af_pro": False,
+            "usb_mic": False,
+            "qr_labs": False,
+            "srt_monitor": False,
+            "anamorphic_ibis": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1354,6 +1366,10 @@ class SuiteConfig:
     face_af_burst: bool = False
     melanin_lab: bool = False
     af_pro: bool = False
+    usb_mic: bool = False
+    qr_labs: bool = False
+    srt_monitor: bool = False
+    anamorphic_ibis: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1546,6 +1562,14 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--melanin-lab is not valid with mode 'shutter-only'.")
     if cfg.af_pro and cfg.mode == "shutter-only":
         errors.append("--af-pro is not valid with mode 'shutter-only'.")
+    if cfg.usb_mic and cfg.mode == "shutter-only":
+        errors.append("--usb-mic is not valid with mode 'shutter-only'.")
+    if cfg.qr_labs and cfg.mode == "shutter-only":
+        errors.append("--qr-labs is not valid with mode 'shutter-only'.")
+    if cfg.srt_monitor and cfg.mode == "shutter-only":
+        errors.append("--srt-monitor is not valid with mode 'shutter-only'.")
+    if cfg.anamorphic_ibis and cfg.mode == "shutter-only":
+        errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1698,6 +1722,22 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.af_pro:
         warnings.append(
             "Opt-in Wave 38 --af-pro enables AF Pro & Melanin-Safe Face AE Tuning: 11 Ver. 2.01 volatile AF/AE presets + frame_info_holder dual-read lock telemetry (0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.usb_mic:
+        warnings.append(
+            "Opt-in Wave 39 --usb-mic enables Direct USB-C UAC2 Microphone Input (ALSA S24/S32/S16 -> 48 kHz BTAB ring, Dual-Mono -6 dB safety + soft limiter, 0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.qr_labs:
+        warnings.append(
+            "Opt-in Wave 39 --qr-labs enables Optical QR Labs Config, Sub-Frame Timecode Sync (!T/!S/!C) & On-Screen Crew QR Renderer (0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.srt_monitor:
+        warnings.append(
+            "Opt-in Wave 39 --srt-monitor enables Wi-Fi Director Monitor (AES-128 libsrt :9000 + PIN-locked HTTP MJPEG :8089 liveview, 0 B cave, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.anamorphic_ibis:
+        warnings.append(
+            "Opt-in Wave 39 --anamorphic-ibis enables True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope auto-swap, REC-guarded 52 B CP cave, 0 NAND / 0 NVRAM)."
         )
     if cfg.force_english:
         warnings.append(
@@ -2192,7 +2232,7 @@ def _append_cinema_lab_tail(
         raw.append((19, "imola_cinema_master_c2_v1", "DSP", "sensor_video", "Opt-In Wave 27 Imola2 --imola-master (SM_NONE Flat 16x16 + HevcSaoMode=0 + DBF -6/-6)"))
     elif cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
-    if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp:
+    if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp or cfg.usb_mic:
         raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Shared av-cam.bin 48 kHz LPCM BTAB Audio Ring Bridge (Fail-Safe Pass-Through)"))
     if cfg.bt_mic:
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
@@ -2232,6 +2272,14 @@ def _append_cinema_lab_tail(
         raw.append((37, "melanin_tone_c2_v1", "AP", "color_stills", "Opt-In Wave 38 Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter"))
     if cfg.af_pro:
         raw.append((37, "af_pro_tune_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 38 AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry"))
+    if cfg.usb_mic:
+        raw.append((37, "usb_audio_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 39 Direct USB-C UAC2 Microphone Input (ALSA 24/32-bit -> 48 kHz BTAB)"))
+    if cfg.qr_labs:
+        raw.append((37, "qr_labs_c2_v1", "AP", "ergonomics", "Opt-In Wave 39 Optical QR Labs Config, Sub-Frame Timecode Sync & On-Screen Crew QR"))
+    if cfg.srt_monitor:
+        raw.append((37, "srt_stream_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 39 Wi-Fi Director Monitor (AES-128 SRT + PIN-Locked HTTP MJPEG Liveview)"))
+    if cfg.anamorphic_ibis:
+        raw.append((37, "anamorphic_ibis_c2_v1", "CP+AP", "monitoring_optics", "Opt-In Wave 39 True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope Auto-Swap)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "3-Group 'Cinema Lab' Hub 62 ASLR Child Pointers & 5-Slot Runtime Labels (n_groups 1->4 LAST)"))
     if "film_recipes" not in d:
@@ -2314,6 +2362,14 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--melanin-lab")
         if cfg.af_pro:
             argv.append("--af-pro")
+        if cfg.usb_mic:
+            argv.append("--usb-mic")
+        if cfg.qr_labs:
+            argv.append("--qr-labs")
+        if cfg.srt_monitor:
+            argv.append("--srt-monitor")
+        if cfg.anamorphic_ibis:
+            argv.append("--anamorphic-ibis")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2406,6 +2462,10 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "face_af_burst",
         "melanin_lab",
         "af_pro",
+        "usb_mic",
+        "qr_labs",
+        "srt_monitor",
+        "anamorphic_ibis",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2454,6 +2514,10 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "face_af_burst": False,
         "melanin_lab": False,
         "af_pro": False,
+        "usb_mic": False,
+        "qr_labs": False,
+        "srt_monitor": False,
+        "anamorphic_ibis": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2507,6 +2571,10 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         face_af_burst=bool_vals["face_af_burst"],
         melanin_lab=bool_vals["melanin_lab"],
         af_pro=bool_vals["af_pro"],
+        usb_mic=bool_vals["usb_mic"],
+        qr_labs=bool_vals["qr_labs"],
+        srt_monitor=bool_vals["srt_monitor"],
+        anamorphic_ibis=bool_vals["anamorphic_ibis"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

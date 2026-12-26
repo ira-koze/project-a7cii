@@ -65,6 +65,8 @@ static u32 g_rec_status     = 0u;
 static u32 g_active_sid     = 0u;
 static u32 g_scope_mode     = 0u;
 static u32 g_og_mode        = 0u;
+static u32 g_cp_og_reg_mock = 0xFFFFFFFFu;
+static u32 g_cp_line_a_mock = 1u;
 static u32 g_dmm_yield      = 0u;
 static u32 g_redraw_count   = 0u;
 static u32 g_scratch_allocs = 0u;
@@ -180,6 +182,8 @@ static void reset_mock_env(void) {
     g_active_sid     = 0u;
     g_scope_mode     = 0u;
     g_og_mode        = 0u;
+    g_cp_og_reg_mock = 0xFFFFFFFFu;
+    g_cp_line_a_mock = 1u;
     g_dmm_yield      = 0u;
     g_redraw_count   = 0u;
     g_scratch_allocs = 0u;
@@ -278,6 +282,16 @@ int ghost_host_cp_read_ro(u32 cp_addr, u8 *dst, u32 len) {
         memset(dst, 0, len);
         if (!g_use_lc) return 0;
         fill_prc_slot(dst + GHOST_CP_PRC_LC_OFF);
+        return 0;
+    }
+    if (cp_addr == GHOST_CP_OG_REG_BASE && len == 64u && g_cp_og_reg_mock != 0xFFFFFFFFu) {
+        memset(dst, 0, len);
+        wr32_le(dst, g_cp_og_reg_mock);
+        return 0;
+    }
+    if (cp_addr == GHOST_CP_LINE_A_BASE && len == 64u && g_cp_og_reg_mock == 0u) {
+        memset(dst, 0, len);
+        wr32_le(dst + GHOST_CP_LINE_A_OFF, g_cp_line_a_mock);
         return 0;
     }
     if (cp_addr >= MOCK_CP_Y_ADDR && cp_addr + len <= MOCK_CP_Y_ADDR + GHOST_UYVY_BUF_BYTES) {
@@ -838,10 +852,81 @@ static int dump_visual_renders(const char *out_dir) {
     return 1;
 }
 
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'b';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
+static void test_wave40_fsys_and_singlemode_og(void) {
+    g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+    CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
+          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+    CHECK(ghost_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
+          "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0,
+          "W40 cross-check rejects 'A' when Fsys_GetMountDrives bit 'A' is 0");
+
+    g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'B' && g_w40_fsys_nand_probes == 0u,
+          "W40 Slot 2 /dev/mmcba lowercase 'b' resolves 'B'");
+
+    g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
+          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
+
+    /* Single-mode cold-boot Open Gate (OG_MODE_REG_CP==0 + CP LINE_A==0, src_h==180) -> full 0..480 flush! */
+    reset_mock_env();
+    g_sysmode = 3u;
+    g_og_mode = 0u; /* No AP og_menu peer */
+    g_src_h   = 180u;
+    g_cp_og_reg_mock = 0u;
+    g_cp_line_a_mock = 0u;
+    ghost_scratch_t *sc = alloc_scratch_anon(&g_ghost_host_data);
+    g_ghost_host_data.scratch_ptr = (u64)(uintptr_t)sc;
+    struct ghost_worker_io io;
+    io.dmm_size = 0u; io.dmm_held = 0;
+    ghost_set(GHOST_MODE_SPLIT_WIPE_50);
+    CHECK(ghost_commit(GHOST_ALIASES[GHOST_MODE_SPLIT_WIPE_50]) == 1u, "W40 commit Split Wipe for single-mode OG");
+    CHECK(ghost_worker_step(&io, sc) == 1, "W40 single-mode OG capture+render step");
+    CHECK(g_ghost_host_data.cp_og_mode == 1u &&
+          g_ghost_host_data.active_y0_240 == 0u && g_ghost_host_data.active_h_240 == GHOST_HALF_OUT_H,
+          "W40 single-mode CP LINE_A==0 Open Gate resolves full 0..480 flush even with src_h==180!");
+    free_scratch_anon(&g_ghost_host_data, sc);
+    g_ghost_host_data.scratch_ptr = 0ULL;
+}
+
 int main(int argc, char **argv) {
     test_neon_scalar_parity();
     test_spot_ire_slog3_calibration();
     test_runtime_safety_and_menu();
+    test_wave40_fsys_and_singlemode_og();
 
     if (g_fail != 0) {
         fprintf(stderr, "FAILED: %d passed, %d failed\n", g_pass, g_fail);

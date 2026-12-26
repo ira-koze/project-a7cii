@@ -57,8 +57,8 @@ struct wgal_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef WGAL_NLABELS
 #define WGAL_NLABELS 7u
-#define WGAL_LEAF_SID 0x06B5u
-static const u32 WGAL_ALIASES[WGAL_NROWS] = { 2372u, 2373u, 2374u, 2375u, 2376u, 2377u };
+#define WGAL_LEAF_SID 0x06DAu
+static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u, 1501u };
 #endif
 #endif
 
@@ -627,14 +627,25 @@ static void wg_fsys_init(volatile struct wgal_data *d) {
         "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0" "Fsys_FindFirst\0"
         "Fsys_FindNext\0"       "Fsys_Open\0"           "Fsys_Close\0"
         "Fsys_Read\0"           "Fsys_Seek\0";
+    static const u32 plt_offs[8] = {
+        0u, 0x0165d660u, 0x0165d610u, 0x0165f550u,
+        0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u, 0x0165e460u
+    };
     dlsym_t dl = wg_get_dlsym();
     if (dl) {
         for (u32 i = 0u; i < 8u; ++i) {
             d->fsys_fn[i] = dl((void *)0, wg_zstr_nth(syms_z, i));
         }
+        /* Verified Ver. 2.01 appFw.so PLT fallbacks (guarded by br x17 == 0xD61F0220) */
+        for (u32 i = 1u; i < 8u; ++i) {
+            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
+                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
+                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+            }
+        }
     }
-    /* Strict 0-NAND contract: require Fsys_GetDriveLetter + full Fsys_* read core */
-    d->fsys_avail = (d->fsys_fn[0] && d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
+    /* Strict 0-NAND contract: Fsys_GetMountDrives optional; require Fsys_GetDriveLetter + read core */
+    d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
                      d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7]) ? 1u : 0u;
 #else
     /* In HOST_TEST, fsys_fn/fsys_avail may be injected by mock tests; leave untouched if pre-set */
@@ -671,11 +682,35 @@ static int wg_resolve_sd_root(volatile struct wgal_data *d, char *out_drv, char 
     posix_root[0] = '\0';
     wg_fsys_init(d);
     if (d->fsys_avail) {
-        static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
-        u32 mask = ((u32 (*)(void))d->fsys_fn[0])();
-        int ra   = ((int (*)(const char *))d->fsys_fn[1])(devs[0]);
-        int rb   = ((int (*)(const char *))d->fsys_fn[1])(devs[1]);
-        char drv = wgal_fsys_validate_drive(ra, rb, mask, 1);
+        /* Verified Ver. 2.01 libInfraFsys.so: MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT /dev/mmca! */
+        static const char devs[14][16] = {
+            "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
+            "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
+            "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
+        };
+        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
+        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
+        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
+        char drv = '\0';
+        for (u32 i = 0u; i < 14u; ++i) {
+            char cand = wgal_fsys_validate_one(gdl(devs[i]), mask, have_mask);
+            if (cand != '\0') { drv = cand; break; }
+        }
+#ifndef HOST_TEST
+        if (drv == '\0' && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            for (u32 s = 0u; s < 3u; ++s) {
+                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+                char sdev[22];
+                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
+                sdev[21] = '\0';
+                if (!wgal_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = wgal_fsys_validate_one((int)sl[0x19u], mask, have_mask);
+                if (sdrv != '\0' && wgal_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
+                    drv = sdrv; break;
+                }
+            }
+        }
+#endif
         d->fsys_drv = (u32)(u8)drv;
         if (drv == '\0') {
             d->err = WGAL_ERR_NO_SD;
@@ -1555,7 +1590,11 @@ static void wg_handle_client(volatile struct wgal_data *d, struct wgal_workspace
 /* =========================================================================
  * Background SCHED_OTHER HTTP/1.1 Server Worker (Non-Blocking poll() Loop)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.6worker"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 void *wgal_worker_main(void *arg) {
     (void)arg;
     volatile struct wgal_data *d = D();
@@ -1759,7 +1798,11 @@ static void wg_ensure_worker(volatile struct wgal_data *d) {
 /* =========================================================================
  * Sony Ver. 2.01 Menu Callbacks (.text.1avail .. .text.5cond + .text.7putback)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 wgal_avail(void) {
     volatile struct wgal_data *d = D();
 #ifndef HOST_TEST
@@ -1771,7 +1814,11 @@ u32 wgal_avail(void) {
 }
 
 /* 100% LOCK-FREE wgal_get(): 0 svc, 0 bl, 0 blr! Returns 0-based row index (0..5). */
+#ifndef HOST_TEST
 __attribute__((section(".text.2get"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 wgal_get(void) {
     volatile struct wgal_data *d = D();
     if (!d) return 0u;
@@ -1782,7 +1829,11 @@ u32 wgal_get(void) {
     return (m < WGAL_NROWS) ? m : 0u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.3set"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 wgal_set(u32 raw_val) {
     volatile struct wgal_data *d = D();
     if (!d) return 1u;
@@ -1792,7 +1843,11 @@ u32 wgal_set(u32 raw_val) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.4commit"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 wgal_commit(u32 alias) {
     volatile struct wgal_data *d = D();
     if (!d) return 0u;
@@ -1845,7 +1900,11 @@ u32 wgal_commit(u32 alias) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.5cond"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 wgal_cond(void) {
     volatile struct wgal_data *d = D();
 #ifndef HOST_TEST
@@ -1857,7 +1916,11 @@ u32 wgal_cond(void) {
 }
 
 /* Instant clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
+#ifndef HOST_TEST
 __attribute__((section(".text.7putback"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 void wgal_putback(void) {
     volatile struct wgal_data *d = D();
     if (!d) return;

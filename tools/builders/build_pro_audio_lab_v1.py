@@ -120,6 +120,15 @@ APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
 APPFW_GETTER_SMPTE_TC  = 0x0288E5F8
 APPFW_SMPTE_TC_OFF     = 0x07EEC278
+APPFW_GETTER_MEDIA_SLOTS = 0x0285EF78  # Ver. 2.01 exec_mount live media slots (3 x 0x70 B, +0x04=dev, +0x19=drv)
+APPFW_MEDIA_SLOTS_OFF  = 0x07E5D0F8
+
+# Verified Ver. 2.01 appFw.so PLT stubs for libInfraFsys.so (direct fallback if dlsym(0, ...) misses)
+APPFW_PLT_FSYS_GET_DRV = 0x0165D660
+APPFW_PLT_FSYS_MKDIR   = 0x0165E080
+APPFW_PLT_FSYS_OPEN    = 0x0165E3F0
+APPFW_PLT_FSYS_WRITE   = 0x0165DB20
+APPFW_PLT_FSYS_CLOSE   = 0x0165FA20
 
 # Verified Ver. 2.01 read-only CP Audio Peak Detect IPC (UIPC 0x200d/0x033e, 0 NVRAM!)
 # and companion appFw RAM PRM getters (0x0F97..0x0F9C -> 0..16 steps: -48..0 dBFS!)
@@ -330,6 +339,7 @@ def build_pool_header(pool_h: Path):
     g_scrmgr_top   = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_draw_state_b = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
     g_smpte_tc     = struct.unpack("<5I", appfw.at(APPFW_GETTER_SMPTE_TC, 20))
+    g_media_slots  = struct.unpack("<5I", appfw.at(APPFW_GETTER_MEDIA_SLOTS, 20))
     g_aud_lvl_ipc  = struct.unpack("<6I", appfw.at(APPFW_GET_AUDIO_LEVEL_IPC, 24))
     g_aud_ch1_lvl  = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH1_LVL, 20))
     g_aud_ch2_lvl  = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUD_CH2_LVL, 20))
@@ -343,6 +353,16 @@ def build_pool_header(pool_h: Path):
     assert g_rec_slot1[4] == 0xD65F03C0
     assert g_draw_state_b[6] == 0xD65F03C0
     assert g_smpte_tc[4] == 0xD65F03C0
+    assert g_media_slots[4] == 0xD65F03C0
+    for pnm, pva in (
+        ("Fsys_GetDriveLetter", APPFW_PLT_FSYS_GET_DRV),
+        ("Fsys_Mkdir",          APPFW_PLT_FSYS_MKDIR),
+        ("Fsys_Open",           APPFW_PLT_FSYS_OPEN),
+        ("Fsys_Write",          APPFW_PLT_FSYS_WRITE),
+        ("Fsys_Close",          APPFW_PLT_FSYS_CLOSE),
+    ):
+        pw = struct.unpack("<4I", appfw.at(pva, 16))
+        assert pw[3] == 0xD61F0220, f"PLT {pnm} @ 0x{pva:x} must end in br x17!"
     assert g_aud_lvl_ipc == (0xA9BE7BFD, 0x910003FD, 0xA90153F3, 0xAA0003F3, 0xAA0103F4, 0x52800000)
     assert appfw.u32(APPFW_GET_AUDIO_LEVEL_IPC + 0x28) == 0x94008FF4  # bl #0x34eb350
     for nm, gw in (("CH1_LVL", g_aud_ch1_lvl), ("CH2_LVL", g_aud_ch2_lvl),
@@ -462,6 +482,13 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
         f"#define APPFW_GETTER_SMPTE_TC     0x{APPFW_GETTER_SMPTE_TC:x}UL",
         f"#define APPFW_SMPTE_TC_OFF        0x{APPFW_SMPTE_TC_OFF:x}UL",
+        f"#define APPFW_GETTER_MEDIA_SLOTS  0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
+        f"#define APPFW_MEDIA_SLOTS_OFF     0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
+        f"#define APPFW_PLT_FSYS_GET_DRV    0x{APPFW_PLT_FSYS_GET_DRV:x}UL",
+        f"#define APPFW_PLT_FSYS_MKDIR      0x{APPFW_PLT_FSYS_MKDIR:x}UL",
+        f"#define APPFW_PLT_FSYS_OPEN       0x{APPFW_PLT_FSYS_OPEN:x}UL",
+        f"#define APPFW_PLT_FSYS_WRITE      0x{APPFW_PLT_FSYS_WRITE:x}UL",
+        f"#define APPFW_PLT_FSYS_CLOSE      0x{APPFW_PLT_FSYS_CLOSE:x}UL",
         f"#define APPFW_GET_AUDIO_LEVEL_IPC 0x{APPFW_GET_AUDIO_LEVEL_IPC:x}UL",
         f"#define APPFW_GETTER_AUD_CH1_LVL  0x{APPFW_GETTER_AUD_CH1_LVL:x}UL",
         f"#define APPFW_AUD_CH1_LVL_OFF     0x{APPFW_AUD_CH1_LVL_OFF:x}UL",
@@ -486,6 +513,7 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_SCRMGR_TOP[8]    = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(g_draw_state_b)} }};",
         f"static const u32 G_SMPTE_TC[5]      = {{ {fmt_u32(g_smpte_tc)} }};",
+        f"static const u32 G_MEDIA_SLOTS[5]   = {{ {fmt_u32(g_media_slots)} }};",
         f"static const u32 G_AUD_LVL_IPC[6]   = {{ {fmt_u32(g_aud_lvl_ipc)} }};",
         f"static const u32 G_AUD_CH1_LVL[5]   = {{ {fmt_u32(g_aud_ch1_lvl)} }};",
         f"static const u32 G_AUD_CH2_LVL[5]   = {{ {fmt_u32(g_aud_ch2_lvl)} }};",

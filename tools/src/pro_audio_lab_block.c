@@ -189,6 +189,62 @@ static inline char aud_fsys_validate_sd_drive(int raw_letter, u32 mount_mask, in
     return c;
 }
 
+static inline int aud_is_removable_sd_dev(const char *s) {
+    if (!s) return 0;
+    /* Strictly removable SD/MS media only -- NEVER /dev/nflash* NAND! */
+    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
+    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
+        (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) {
+        return 1;
+    }
+    if (s[5] == 'm' && s[6] == 's' && s[7] == 's' && s[8] == 'd' &&
+        s[9] == 'a' && s[10] == 'd' && s[11] == 'p') {
+        return 1;
+    }
+    return 0;
+}
+
+static inline const char *aud_zstr_nth(const char *tbl, u32 idx) {
+    while (idx > 0u) { while (*tbl != '\0') tbl++; tbl++; idx--; }
+    return tbl;
+}
+
+/* Ver. 2.01 libInfraFsys.so m_deviceFileInfo[11..25, 32..33] removable-only SD probe:
+ * Standard MBR-partitioned SDHC/SDXC cards mount on /dev/mmcaa (Partition 1), NOT /dev/mmca!
+ * Shared between target PIC block & Host/QEMU unit tests (0 R_AARCH64_ABS64 relocs, 0 NAND!). */
+static inline char aud_fsys_probe_sd_drive(fsys_get_drive_letter_t get_drv,
+                                           fsys_get_mount_drives_t get_mask,
+                                           const volatile u8 *media_slots_3x70) {
+    static const char sd_devs_z[] =
+        "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
+        "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
+        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
+    if (!get_drv) return '\0';
+    int have_mask = get_mask ? 1 : 0;
+    u32 mask = have_mask ? get_mask() : 0u;
+    for (u32 i = 0u; i < 14u; ++i) {
+        char drv = aud_fsys_validate_sd_drive(get_drv(aud_zstr_nth(sd_devs_z, i)), mask, have_mask);
+        if (drv != '\0') return drv;
+    }
+    if (media_slots_3x70) {
+        for (u32 s = 0u; s < 3u; ++s) {
+            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
+            char sdev[24];
+            for (u32 j = 0u; j < 21u; ++j) {
+                sdev[j] = (char)ent[4u + j];
+                if (sdev[j] == '\0') break;
+            }
+            sdev[21] = '\0';
+            if (!aud_is_removable_sd_dev(sdev)) continue;
+            char sdrv = aud_fsys_validate_sd_drive((int)ent[0x19u], mask, have_mask);
+            if (sdrv == '\0') continue;
+            char chk = aud_fsys_validate_sd_drive(get_drv(sdev), mask, have_mask);
+            if (chk == sdrv) return chk;
+        }
+    }
+    return '\0';
+}
+
 static inline u32 aud_fsys_build_path(char *dst, u32 cap, char drv, const char *sub, const char *leaf) {
     u32 p = 0u;
     if (cap < 4u || drv < 'A' || drv > 'Z') { if (cap > 0u) dst[0] = '\0'; return 0u; }
@@ -231,7 +287,11 @@ static u32 aud_resolve_scrmgr_top_sid(const volatile u64 *view9,
 }
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct audio_hdr H = {
     AUDL_MAGIC, AUDL_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, AUDL_NROWS, 0u, 0u, { 0u, 0u }
@@ -485,6 +545,13 @@ struct audio_fsys_api {
     fsys_close_t            close_fn;
 };
 
+static void *audio_plt_fallback(u64 plt_off) {
+    if (!camera_runtime_ready() || plt_off == 0ULL) return 0;
+    const volatile u32 *p = (const volatile u32 *)(H.base + plt_off);
+    if (p[3] != 0xD61F0220u) return 0;
+    return (void *)(H.base + plt_off);
+}
+
 __attribute__((noinline))
 static int audio_fsys_resolve(struct audio_fsys_api *api) {
     static const char s_gdl[]   = "Fsys_GetDriveLetter";
@@ -494,27 +561,33 @@ static int audio_fsys_resolve(struct audio_fsys_api *api) {
     static const char s_write[] = "Fsys_Write";
     static const char s_flush[] = "Fsys_Flush";
     static const char s_close[] = "Fsys_Close";
-    if (!dlsym_ready()) return 0;
-    dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
-    api->get_drive_letter = (fsys_get_drive_letter_t)dl(0, s_gdl);
-    api->get_mount_drives = (fsys_get_mount_drives_t)dl(0, s_gmd);
-    api->mkdir_fn         = (fsys_mkdir_t)dl(0, s_mkdir);
-    api->open_fn          = (fsys_open_t)dl(0, s_open);
-    api->write_fn         = (fsys_write_t)dl(0, s_write);
-    api->flush_fn         = (fsys_flush_t)dl(0, s_flush);
-    api->close_fn         = (fsys_close_t)dl(0, s_close);
+    if (dlsym_ready()) {
+        dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+        api->get_drive_letter = (fsys_get_drive_letter_t)dl(0, s_gdl);
+        api->get_mount_drives = (fsys_get_mount_drives_t)dl(0, s_gmd);
+        api->mkdir_fn         = (fsys_mkdir_t)dl(0, s_mkdir);
+        api->open_fn          = (fsys_open_t)dl(0, s_open);
+        api->write_fn         = (fsys_write_t)dl(0, s_write);
+        api->flush_fn         = (fsys_flush_t)dl(0, s_flush);
+        api->close_fn         = (fsys_close_t)dl(0, s_close);
+    } else {
+        volatile u64 *z = (volatile u64 *)api;
+        for (u32 i = 0u; i < (u32)(sizeof(*api) / sizeof(u64)); ++i) z[i] = 0ULL;
+    }
+    if (!api->get_drive_letter) api->get_drive_letter = (fsys_get_drive_letter_t)audio_plt_fallback(APPFW_PLT_FSYS_GET_DRV);
+    if (!api->mkdir_fn)         api->mkdir_fn         = (fsys_mkdir_t)audio_plt_fallback(APPFW_PLT_FSYS_MKDIR);
+    if (!api->open_fn)          api->open_fn          = (fsys_open_t)audio_plt_fallback(APPFW_PLT_FSYS_OPEN);
+    if (!api->write_fn)         api->write_fn         = (fsys_write_t)audio_plt_fallback(APPFW_PLT_FSYS_WRITE);
+    if (!api->close_fn)         api->close_fn         = (fsys_close_t)audio_plt_fallback(APPFW_PLT_FSYS_CLOSE);
     return (api->get_drive_letter && api->mkdir_fn && api->open_fn && api->write_fn && api->close_fn) ? 1 : 0;
 }
 
-/* Strictly resolves ONLY removable SD slots (/dev/mmca, /dev/mmcb) -- NEVER touches /dev/nflasha* NAND! */
+/* Strictly resolves ONLY removable SD slots (/dev/mmcaa..mssdadp1 + 0x07E5D0F8) -- 0 NAND! */
 static char audio_fsys_sd_drive(const struct audio_fsys_api *api) {
-    static const char s_mmca[] = "/dev/mmca";
-    static const char s_mmcb[] = "/dev/mmcb";
-    u32 mask = api->get_mount_drives ? api->get_mount_drives() : 0u;
-    int have_mask = api->get_mount_drives ? 1 : 0;
-    char d = aud_fsys_validate_sd_drive(api->get_drive_letter(s_mmca), mask, have_mask);
-    if (d != '\0') return d;
-    return aud_fsys_validate_sd_drive(api->get_drive_letter(s_mmcb), mask, have_mask);
+    const volatile u8 *slots = prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
+                             ? (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF)
+                             : (const volatile u8 *)0;
+    return aud_fsys_probe_sd_drive(api->get_drive_letter, api->get_mount_drives, slots);
 }
 
 static int audio_write_all_fsys(fsys_write_t wfn, void *hdl, const void *buf, u32 len) {
@@ -1170,7 +1243,11 @@ u32 audio_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (audio_avail pinned @ +0x40 for leaf+0xa8!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 audio_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

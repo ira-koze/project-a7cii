@@ -29,7 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #endif
 
@@ -166,7 +166,7 @@ int host_kview(int fd, u64 phys, u8 *out, u32 len) {
 }
 void host_sleep_ms(u32 ms) { (void)ms; g_sleep_calls++; }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 /* ---- REAL WSL2 QEMU AArch64 Machine-Code Execution Proof of the av-cam.bin Hooks! ---- */
 static u64 read_cntvct_test(void) {
     u64 v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v;
@@ -560,7 +560,7 @@ int main(int argc, char **argv) {
           "L20 re-putback idempotent NOTHING TO DO");
 #endif
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
     /* Part 2: Execute REAL compiled AArch64 cave machine code under QEMU AArch64! */
     test_real_aarch64_avcam_hook_execution();
 #endif

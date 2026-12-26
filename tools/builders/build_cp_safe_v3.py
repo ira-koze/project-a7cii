@@ -40,12 +40,12 @@ MOD_ROOT     = _paths.MOD_ROOT
 PY           = _paths.PY
 CPAPP        = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha8_unpacked" / "cpapp-b.bin"
 SENCORE      = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
-HELPER       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER   = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_C2    = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_C2       = _paths.UPSTREAM_DIR / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
-KIT_DESIGNS  = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
-TEST_DESIGNS = _paths.UPSTREAM_DIR / "windows" / "tools" / "modding" / "designs"
+HELPER       = _paths.HELPER_DIR
+KIT_HELPER   = _paths.HELPER_DIR
+HELPER_C2    = _paths.HELPER_C2_DIR
+KIT_C2       = _paths.HELPER_C2_DIR
+KIT_DESIGNS  = _paths.DESIGNS_DIR
+TEST_DESIGNS = _paths.DESIGNS_DIR
 
 BASE            = 0x108000
 CAVE_RC4K_VA    = 0x00c2f400
@@ -108,11 +108,15 @@ def fmt16(b: bytes) -> str: return hx(b + b"\x00" * (16 - len(b)))
 
 # ------------------------------------------------------------------ 1. Host-test & compile 0x880 LZSS stub
 assert (_paths.ensure_cp_stock880_lzss()).is_file(), "cp_stock880_lzss.h missing!"
-run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST", f"-I{_paths.WORK_ROOT}", f"-I{_paths.SRC_DIR}",
-     str(_paths.find_file("test_cp_safe_v3.c")),
-     str(_paths.find_file("cp_split880_stub.c")),
-     "-o", str(_paths.host_exe((_paths.work_dir("build_cp_safe_v3") / "test_cp_safe_v3.exe")))])
-print(run([str(_paths.host_exe((_paths.work_dir("build_cp_safe_v3") / "test_cp_safe_v3.exe"))), str(CPAPP)]).strip())
+if not _paths.skip_host_tests():
+    _test_exe = _paths.host_exe(_paths.work_dir("build_cp_safe_v3") / "test_cp_safe_v3.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST", f"-I{_paths.WORK_ROOT}", f"-I{_paths.SRC_DIR}",
+         str(_paths.find_file("test_cp_safe_v3.c")),
+         str(_paths.find_file("cp_split880_stub.c")),
+         "-o", str(_test_exe)])
+    print(run([str(_test_exe), str(CPAPP)]).strip())
+else:
+    print("  [SKIP] Host test_cp_safe_v3 skipped (A7CII_SKIP_HOST_TESTS=1)")
 
 # Re-verify freestanding Thumb-2 0x880 cave binary @ 0x00c2f490
 bin_880 = _paths.ensure_cp_split880_stub_bin()
@@ -214,7 +218,7 @@ def build_yc_pool_stub(base_va: int, target_fr: int) -> bytes:
     return code
 
 cc_so = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",

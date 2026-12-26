@@ -40,10 +40,14 @@ static u32  g_mock_unreg        = 0u;
 static u32  g_mock_restore      = 0u;
 static u32  g_mock_previews     = 0u;
 static u32  g_mock_captures     = 0u;
+static u32  g_mock_dial_chimes  = 0u;
 static u32  g_mock_sysmode      = 2u; /* Stills */
 static u32  g_mock_rec_active   = 0u;
 static u32  g_mock_interval_rec = 0u;
-static u32  g_mock_still_stat   = 0u;
+static u32  g_mock_shutter_type = SHUTTER_TYPE_ELEC;
+static u32  g_mock_cap_active   = 0u;
+static u32  g_mock_burst_rem    = 0u;
+static u32  g_mock_dial_stat    = 1u; /* 1=Stills standby, 0=Movie standby */
 static u32  g_mock_toasts       = 0u;
 static char g_mock_last_toast[64];
 
@@ -63,10 +67,14 @@ static void reset_mock(void) {
     g_mock_restore      = 0u;
     g_mock_previews     = 0u;
     g_mock_captures     = 0u;
+    g_mock_dial_chimes  = 0u;
     g_mock_sysmode      = 2u;
     g_mock_rec_active   = 0u;
     g_mock_interval_rec = 0u;
-    g_mock_still_stat   = 0u;
+    g_mock_shutter_type = SHUTTER_TYPE_ELEC;
+    g_mock_cap_active   = 0u;
+    g_mock_burst_rem    = 0u;
+    g_mock_dial_stat    = 1u;
     g_mock_toasts       = 0u;
     memset(g_mock_last_toast, 0, sizeof(g_mock_last_toast));
 }
@@ -140,15 +148,25 @@ void shutter_host_restore_stock(volatile struct shutter_data *d) {
     g_mock_restore++;
 }
 
+u32 shutter_host_read_shutter_type(volatile struct shutter_data *d) {
+    d->last_shutter_type = g_mock_shutter_type;
+    return g_mock_shutter_type;
+}
+
 void shutter_host_read_capture_state(volatile struct shutter_data *d,
                                      u32 *out_sysmode, u32 *out_rec_active,
-                                     u32 *out_interval_rec, u32 *out_still_stat) {
-    d->last_sysmode      = g_mock_sysmode;
+                                     u32 *out_interval_rec, u32 *out_shutter_type,
+                                     u32 *out_cap_active, u32 *out_burst_rem,
+                                     u32 *out_dial_stat) {
     d->last_interval_rec = g_mock_interval_rec;
+    d->last_shutter_type = g_mock_shutter_type;
     *out_sysmode      = g_mock_sysmode;
     *out_rec_active   = g_mock_rec_active;
     *out_interval_rec = g_mock_interval_rec;
-    *out_still_stat   = g_mock_still_stat;
+    *out_shutter_type = g_mock_shutter_type;
+    *out_cap_active   = g_mock_cap_active;
+    *out_burst_rem    = g_mock_burst_rem;
+    *out_dial_stat    = g_mock_dial_stat;
 }
 
 int shutter_host_play_preview(volatile struct shutter_data *d) {
@@ -160,6 +178,12 @@ int shutter_host_play_preview(volatile struct shutter_data *d) {
 int shutter_host_play_capture(volatile struct shutter_data *d) {
     d->capture_calls++;
     g_mock_captures++;
+    return 1;
+}
+
+int shutter_host_play_dial_chime(volatile struct shutter_data *d) {
+    d->dial_calls++;
+    g_mock_dial_chimes++;
     return 1;
 }
 
@@ -254,15 +278,20 @@ static void test_synthesizer(void) {
     static i16 pcm_b[SHUTTER_BUF_CAP_SAMPLES];
 
     CHECK(shutter_synth_preset(0u, pcm_a, SHUTTER_BUF_CAP_SAMPLES) == 0u, "synth rejects preset 0 (Off)");
-    CHECK(shutter_synth_preset(6u, pcm_a, SHUTTER_BUF_CAP_SAMPLES) == 0u, "synth rejects preset 6 (SD WAV)");
+    CHECK(shutter_synth_preset(SHUTTER_ROW_SD_WAV, pcm_a, SHUTTER_BUF_CAP_SAMPLES) == 0u, "synth rejects SD WAV row");
     CHECK(shutter_synth_preset(1u, NULL,  SHUTTER_BUF_CAP_SAMPLES) == 0u, "synth rejects NULL out_pcm");
     CHECK(shutter_synth_preset(1u, pcm_a, 64u) == 0u,                     "synth rejects undersized cap");
 
-    i32 peaks[6] = { 0 };
-    u32 zcrs[6]  = { 0 };
-    u32 lens[6]  = { 0 };
+    i32 peaks[7] = { 0 };
+    u32 zcrs[7]  = { 0 };
+    u32 lens[7]  = { 0 };
+    const u32 synth_ids[5] = {
+        SHUTTER_ROW_LEICA, SHUTTER_ROW_SLR, SHUTTER_ROW_HASSELBLAD,
+        SHUTTER_ROW_CONTAX, SHUTTER_SYNTH_DIAL_CHIME
+    };
 
-    for (u32 p = SHUTTER_ROW_LEICA; p <= SHUTTER_ROW_SOFT; p++) {
+    for (u32 si = 0u; si < 5u; si++) {
+        u32 p = synth_ids[si];
         memset(pcm_a, 0x55, sizeof(pcm_a));
         u32 n = shutter_synth_preset(p, pcm_a, SHUTTER_BUF_CAP_SAMPLES);
         CHECK(n >= 512u && n <= SHUTTER_MAX_PCM_SAMPLES, "synth length in safe range");
@@ -315,14 +344,14 @@ static void test_synthesizer(void) {
     }
 
     /* Verify distinct loudness & spectral hierarchy across presets */
-    CHECK(peaks[SHUTTER_ROW_SOFT] < peaks[SHUTTER_ROW_LEICA],       "Soft Studio quieter than Leica M");
-    CHECK(peaks[SHUTTER_ROW_LEICA] < peaks[SHUTTER_ROW_CONTAX],     "Leica M quieter than Contax G2");
-    CHECK(peaks[SHUTTER_ROW_CONTAX] < peaks[SHUTTER_ROW_HASSELBLAD],"Contax G2 quieter than Hasselblad");
-    CHECK(peaks[SHUTTER_ROW_HASSELBLAD] < peaks[SHUTTER_ROW_SLR],   "Hasselblad quieter than Film SLR");
-    CHECK(zcrs[SHUTTER_ROW_HASSELBLAD] < zcrs[SHUTTER_ROW_CONTAX],  "Hasselblad deeper (lower ZCR) than Contax G2");
-    CHECK(lens[SHUTTER_ROW_SOFT] < lens[SHUTTER_ROW_LEICA] &&
+    CHECK(peaks[SHUTTER_SYNTH_DIAL_CHIME] < peaks[SHUTTER_ROW_LEICA], "Dial Chime subtler than Leica M");
+    CHECK(peaks[SHUTTER_ROW_LEICA] < peaks[SHUTTER_ROW_CONTAX],       "Leica M quieter than Contax G2");
+    CHECK(peaks[SHUTTER_ROW_CONTAX] < peaks[SHUTTER_ROW_HASSELBLAD],  "Contax G2 quieter than Hasselblad");
+    CHECK(peaks[SHUTTER_ROW_HASSELBLAD] < peaks[SHUTTER_ROW_SLR],     "Hasselblad quieter than Film SLR");
+    CHECK(zcrs[SHUTTER_ROW_HASSELBLAD] < zcrs[SHUTTER_ROW_CONTAX],    "Hasselblad deeper (lower ZCR) than Contax G2");
+    CHECK(lens[SHUTTER_SYNTH_DIAL_CHIME] < lens[SHUTTER_ROW_LEICA] &&
           lens[SHUTTER_ROW_LEICA] < lens[SHUTTER_ROW_HASSELBLAD] &&
-          lens[SHUTTER_ROW_HASSELBLAD] < lens[SHUTTER_ROW_SLR],     "Distinct physical click durations across presets");
+          lens[SHUTTER_ROW_HASSELBLAD] < lens[SHUTTER_ROW_SLR],       "Distinct physical click durations across presets");
 }
 
 /* =========================================================================
@@ -547,76 +576,149 @@ static void test_gate_and_block_fsm(void) {
     CHECK(g_mock_restore == restores_after_first, "L38 shutter_teardown_sync is cleanly idempotent");
 }
 
+static const char *g_sh_mock_dev = NULL;
+static int         g_sh_mock_drv = 0;
+static u32         g_sh_mock_msk = 0u;
+static int         g_sh_nflash_hits = 0;
+
+static int sh_mock_get_drv(const char *dev) {
+    if (!dev) return 0;
+    if (strncmp(dev, "/dev/nflash", 11) == 0) { g_sh_nflash_hits++; return 'C'; }
+    if (g_sh_mock_dev && strcmp(dev, g_sh_mock_dev) == 0) return g_sh_mock_drv;
+    return 0;
+}
+static u32 sh_mock_get_msk(void) { return g_sh_mock_msk; }
+
 /* =========================================================================
- * Test Group 4: Wave 35 Real Electronic Shutter Capture Edge Trigger & Auto-Mute
+ * Test Group 4: Wave 40 Real E-Shutter Trigger (SID 0x10c/0x344/0xf27),
+ *               Dedicated Dial Switch SFX (Movie <-> Stills), & Fsys /dev/mmcaa
  * ========================================================================= */
 static void test_real_capture_edge_trigger(void) {
     reset_mock();
 
     /* Activate Contax G2 Snick with Silent Mode OFF + Audio Signals OFF (real-silicon default!) */
-    g_mock_silent_mode = SHUTTER_SILENT_OFF;
-    g_mock_audio_sig   = SHUTTER_ASIG_OFF;
+    g_mock_silent_mode  = SHUTTER_SILENT_OFF;
+    g_mock_audio_sig    = SHUTTER_ASIG_OFF;
+    g_mock_shutter_type = SHUTTER_TYPE_ELEC;
     shutter_set(SHUTTER_ROW_CONTAX);
     CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_CONTAX]) == 1u, "commit Contax G2 succeeds");
     CHECK(g_shutter_host_data.cp_registered == 1u && g_shutter_host_data.cp_audio_override == 1u,
           "Contax G2 registered with CP shutter override");
 
-    /* Idle STILL_STAT == 0 -> fast poll enabled (returns 1), 0 capture plays */
-    g_mock_sysmode = 2u; g_mock_rec_active = 0u; g_mock_interval_rec = 0u; g_mock_still_stat = 0u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 0u,
+    /* Idle cap_active == 0 -> fast poll enabled (returns 1), 0 capture plays */
+    g_mock_sysmode = 2u; g_mock_rec_active = 0u; g_mock_interval_rec = 0u;
+    g_mock_cap_active = 0u; g_mock_burst_rem = 50u; g_mock_dial_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 0u && g_mock_dial_chimes == 0u,
           "idle Stills LiveView enables fast 5ms poll with 0 spurious plays");
 
-    /* Real Electronic Shutter Capture #1: STILL_STAT 0 -> 1 rising edge fires speaker IPC immediately! */
+    /* Real Electronic Shutter Capture #1: SID 0x10c/0x344 0 -> 1 rising edge fires immediately! */
     u32 ovr_before = g_mock_cp_ovr_calls;
-    g_mock_still_stat = 1u;
+    g_mock_cap_active = 1u;
     CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u &&
           g_shutter_host_data.capture_calls == 1u && g_mock_cp_ovr_calls == ovr_before + 1u,
-          "STILL_STAT 0->1 re-asserts CP audio gate & fires proven speaker IPC once!");
+          "Real capture start (SID 0x10c/0x344 0->1) fires speaker IPC once!");
 
-    /* Holding STILL_STAT == 1 does NOT double-fire */
+    /* Holding cap_active == 1 with unchanged burst_rem does NOT double-fire */
     CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u,
-          "sustained STILL_STAT==1 does not double-fire");
+          "sustained cap_active==1 does not double-fire");
 
-    /* Releasing STILL_STAT 1 -> 0 re-arms cleanly, and Shot #2 (0 -> 1) fires again! */
-    g_mock_still_stat = 0u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 1u, "STILL_STAT 1->0 re-arms");
-    g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 2u, "Shot #2 STILL_STAT 0->1 fires!");
-    g_mock_still_stat = 0u;
+    /* Continuous burst Frame #2: after 60 ms cooldown, SID 0xf27 burst_rem decrements 50 -> 49 -> fires! */
+    g_shutter_host_data.burst_cooldown = 0u;
+    g_mock_burst_rem = 49u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 2u,
+          "Burst frame #2 (SID 0xf27 50->49) fires shutter click cleanly!");
+
+    /* Capture finishes (1 -> 0) and Shot #3 (0 -> 1) fires again! */
+    g_mock_cap_active = 0u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 2u, "cap 1->0 re-arms");
+    g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 3u, "Shot #3 cap 0->1 fires!");
+    g_mock_cap_active = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+
+    /* Flipping Movie <-> Stills dial while Dial Switch SFX is OFF produces ZERO sound! */
+    g_mock_sysmode = 3u; g_mock_dial_stat = 0u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 3u && g_mock_dial_chimes == 0u,
+          "Mode-Dial switch stays silent when Dial Switch SFX is OFF");
+    g_mock_sysmode = 2u; g_mock_dial_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 3u && g_mock_dial_chimes == 0u,
+          "Movie->Stills dial switch produces 0 spurious shutter captures!");
+
+    /* Mechanical Shutter (SID 0x5e7 == 0) does NOT double-sound over physical curtain! */
+    g_mock_shutter_type = SHUTTER_TYPE_MECH; g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_captures == 3u,
+          "Mechanical Shutter does not double-clack");
+    g_mock_shutter_type = SHUTTER_TYPE_ELEC; g_mock_cap_active = 0u;
     (void)shutter_capture_poll_step(&g_shutter_host_data);
 
     /* Auto-mute #1: Movie mode (sysmode == 3) */
-    g_mock_sysmode = 3u; g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
-          "Movie mode strictly auto-mutes capture sound & drops to 100ms idle poll");
-    g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+    g_mock_sysmode = 3u; g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 3u,
+          "Movie mode strictly auto-mutes shutter sound");
+    g_mock_cap_active = 0u; g_mock_sysmode = 2u; (void)shutter_capture_poll_step(&g_shutter_host_data);
 
     /* Auto-mute #2: Active Video REC (rec_active == 1) */
-    g_mock_sysmode = 2u; g_mock_rec_active = 1u; g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
-          "Active Video REC strictly auto-mutes capture sound");
-    g_mock_rec_active = 0u; g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+    g_mock_rec_active = 1u; g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 3u,
+          "Active Video REC strictly auto-mutes shutter sound");
+    g_mock_rec_active = 0u; g_mock_cap_active = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
 
-    /* Auto-mute #3: Timelapse / Intervalometer (PRM 0x0145 interval_rec != 0) */
-    g_mock_interval_rec = 1u; g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
-          "Timelapse / Intervalometer strictly auto-mutes capture sound");
-    g_mock_interval_rec = 0u; g_mock_still_stat = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
+    /* Auto-mute #3: Timelapse / Intervalometer (PRM 0x0145 != 0) */
+    g_mock_interval_rec = 1u; g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 3u,
+          "Timelapse strictly auto-mutes shutter sound");
+    g_mock_interval_rec = 0u; g_mock_cap_active = 0u; (void)shutter_capture_poll_step(&g_shutter_host_data);
 
-    /* Auto-mute #4: Silent Mode ON strictly mutes capture sound */
-    g_mock_silent_mode = SHUTTER_SILENT_ON;
-    g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
-          "Silent Mode ON strictly mutes capture sound");
-    g_mock_silent_mode = SHUTTER_SILENT_OFF; g_mock_still_stat = 0u;
+    /* Auto-mute #4: Silent Mode ON */
+    g_mock_silent_mode = SHUTTER_SILENT_ON; g_mock_cap_active = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 3u,
+          "Silent Mode ON strictly mutes shutter sound");
+    g_mock_silent_mode = SHUTTER_SILENT_OFF; g_mock_cap_active = 0u;
     (void)shutter_capture_poll_step(&g_shutter_host_data);
 
-    /* Auto-mute #5: Mode == OFF produces 0 capture plays */
+    /* NEW FEATURE: Toggle Row 6 ("Dial Switch SFX") ON while Contax G2 stays active! */
+    shutter_set(SHUTTER_ROW_DIAL_SFX);
+    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_DIAL_SFX]) == 1u, "toggle Dial Switch SFX ON");
+    CHECK(g_shutter_host_data.dial_sfx_en == 1u && g_shutter_host_data.mode == SHUTTER_ROW_CONTAX,
+          "Dial Switch SFX ON preserves active Contax G2 shutter preset!");
+    /* Latch initial baseline (Stills=2), then flip to Movie (3) -> plays Dial Switch Chime ONCE! */
+    g_mock_sysmode = 2u; g_mock_dial_stat = 1u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+    CHECK(g_mock_dial_chimes == 0u, "initial dial baseline latch produces 0 chime");
+    g_mock_sysmode = 3u; g_mock_dial_stat = 0u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_dial_chimes == 1u && g_mock_captures == 3u,
+          "Stills -> Movie dial switch plays Dial Switch SFX once!");
+    /* Debounce prevents double-chime on immediate next tick */
+    g_mock_sysmode = 2u; g_mock_dial_stat = 1u;
+    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 1 && g_mock_dial_chimes == 1u,
+          "250 ms debounce prevents double dial chime");
+    /* After debounce expires, Movie -> Stills plays Dial Switch SFX cleanly! */
+    g_shutter_host_data.dial_debounce = 0u;
+    g_mock_sysmode = 3u; g_mock_dial_stat = 0u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+    CHECK(g_mock_dial_chimes == 2u, "second dial switch after debounce plays Dial Switch SFX!");
+    /* Standalone Dial Switch SFX (with shutter mode == Off!) uploads Dial Detent Chime & plays on dial flip */
     shutter_set(SHUTTER_ROW_OFF);
-    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_OFF]) == 1u, "commit Off");
-    g_mock_still_stat = 1u;
-    CHECK(shutter_capture_poll_step(&g_shutter_host_data) == 0 && g_mock_captures == 2u,
-          "Mode OFF strictly produces 0 capture plays");
+    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_OFF]) == 1u, "Off turns both off");
+    CHECK(g_shutter_host_data.mode == SHUTTER_ROW_OFF && g_shutter_host_data.dial_sfx_en == 0u, "Off clears both");
+    shutter_set(SHUTTER_ROW_DIAL_SFX);
+    CHECK(shutter_commit(SHUTTER_ALIASES[SHUTTER_ROW_DIAL_SFX]) == 1u, "standalone Dial Switch SFX ON");
+    CHECK(g_shutter_host_data.mode == SHUTTER_ROW_OFF && g_shutter_host_data.dial_sfx_en == 1u &&
+          g_shutter_host_data.cp_registered == 1u && g_mock_last_up_mode == SHUTTER_SYNTH_DIAL_CHIME,
+          "standalone Dial Switch SFX uploads dedicated Dial Detent Chime!");
+    /* Capture in standalone Dial-SFX-only mode does NOT fire shutter sound */
+    g_mock_sysmode = 2u; g_mock_dial_stat = 1u; g_mock_cap_active = 0u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+    g_mock_cap_active = 1u;
+    (void)shutter_capture_poll_step(&g_shutter_host_data);
+    CHECK(g_mock_captures == 3u, "standalone Dial Switch SFX produces 0 capture plays when shutter mode is Off");
+
+    /* Wave 40 Fsys /dev/mmcaa MBR SD detection (for SD Custom WAV, 0 NAND!) */
+    g_sh_nflash_hits = 0; g_sh_mock_dev = "/dev/mmcaa"; g_sh_mock_drv = 'A'; g_sh_mock_msk = 1u;
+    CHECK(sh_fsys_probe_sd_drive(sh_mock_get_drv, sh_mock_get_msk, NULL) == 'A' && g_sh_nflash_hits == 0,
+          "W40 Shutter SD WAV probe resolves /dev/mmcaa -> 'A' with 0 NAND probes");
+    g_sh_mock_dev = "/dev/nflasha15"; g_sh_mock_drv = 'C'; g_sh_mock_msk = 0xFFFFFFFFu;
+    CHECK(sh_fsys_probe_sd_drive(sh_mock_get_drv, sh_mock_get_msk, NULL) == '\0' && g_sh_nflash_hits == 0,
+          "W40 Shutter SD WAV probe fails CLOSED on NAND-only boot");
 }
 
 int main(void) {

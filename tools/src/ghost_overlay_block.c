@@ -42,6 +42,7 @@ typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
 typedef int   (*fsys_getdrv_t)(const char *dev);
+typedef u32   (*fsys_getmnt_t)(void);
 typedef int   (*fsys_mkdir_t)(const char *path);
 typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
 typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
@@ -106,6 +107,8 @@ static const u32 GHOST_ALIASES[7] = { 2751u, 2748u, 2749u, 2740u, 2741u, 2742u, 
 #define GHOST_PEER_FF60_LEAF_VA  0x05AA80B0UL
 #define GHOST_PEER_FF60_MAGIC    0x50303646u /* 'F60P' */
 #define GHOST_CP_OG_REG_BASE     0x00115780u /* 64B-aligned RO CP OG_MODE_REG_CP */
+#define GHOST_CP_LINE_A_BASE     0x001f8f40u /* 64B-aligned RO CP LINE_A (single-mode OG fallback) */
+#define GHOST_CP_LINE_A_OFF      0x0cu       /* 0x001f8f4c == 0 -> 3:2 Open Gate active! */
 #define GHOST_TOAST_DUR_MS       1600u
 
 /*
@@ -385,6 +388,26 @@ static u32 gh_is_scope_fullfield_mode(u32 scope_mode) {
     return (scope_mode == 4u || scope_mode == 5u || scope_mode == 9u || scope_mode == 10u) ? 1u : 0u;
 }
 
+/* Wave 40 (#339): Strict 0-NAND removable-SD-only probe via Ver. 2.01 libInfraFsys.so.
+ * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11). */
+static __attribute__((used, noinline))
+char ghost_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
+    if (!fn_gdl) return 0;
+    u32 msk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
+    if (msk == 0u) return 0;
+    static const char k_devs[] =
+        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
+        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
+        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
+    for (const char *p = k_devs; *p; ) {
+        int drv = fn_gdl(p);
+        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+        if (drv >= 'A' && drv <= 'Z' && ((msk >> (u32)(drv - 'A')) & 1u) != 0u) return (char)drv;
+        while (*p++) {}
+    }
+    return 0;
+}
+
 #ifndef HOST_TEST
 __attribute__((section(".text.0hdr"), used))
 static const volatile struct ghost_hdr H = {
@@ -451,18 +474,22 @@ static int plt_ready(u64 plt_off, u64 got_off, const u32 *exp) {
     return (*(const volatile u64 *)(H.base + got_off) >= 0x10000ULL) ? 1 : 0;
 }
 
-/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 Fsys_GetDriveLetter@0x0321b0:
- * Queries ONLY /dev/mmca and /dev/mmcb (returns 0 if unmounted — NEVER falls back to 'A'!). */
+/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 libInfraFsys.so (#339):
+ * Probes ONLY removable SDHC/SDXC devices (/dev/mmcaa..mssdadp1) + optional Fsys_GetMountDrives cross-check! */
 static int resolve_sd_drive_letter(void) {
-    if (!plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) return 0;
-    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
-    fsys_getdrv_t fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
-    for (u32 i = 0u; i < 2u; i++) {
-        int drv = fn_gd(devs[i]);
-        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
-        if (drv >= 'A' && drv <= 'Z') return drv;
+    fsys_getdrv_t fn_gd  = (fsys_getdrv_t)0;
+    fsys_getmnt_t fn_gmd = (fsys_getmnt_t)0;
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        static const char s_gdl[] = "Fsys_GetDriveLetter";
+        static const char s_gmd[] = "Fsys_GetMountDrives";
+        dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+        fn_gd  = (fsys_getdrv_t)dl((void *)0, s_gdl);
+        fn_gmd = (fsys_getmnt_t)dl((void *)0, s_gmd);
     }
-    return 0;
+    if (!fn_gd && plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) {
+        fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
+    }
+    return (int)(u8)ghost_probe_sd_drive(fn_gd, fn_gmd);
 }
 
 static u32 read_sysmode(void) {
@@ -605,7 +632,7 @@ static int ghost_export_ref_ppm(const ghost_scratch_t *sc, u32 ref_h, u32 seq) {
     u8 row_rgb[GHOST_SRC_W * 3u];
     u32 n = seq % 10000u;
 
-    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmcaa..mssdadp1 only!) */
     if (H.base >= 0x10000ULL &&
         plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
         plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
@@ -1241,7 +1268,8 @@ static int ghost_capture_live_uyvy(
         }
     }
 
-    /* Also sample RO CP OG_MODE_REG_CP (0x00115780) while DMM is already held (cold-boot OG fallback!) */
+    /* Also sample RO CP OG_MODE_REG_CP (0x00115780) + single-mode CP LINE_A (0x001f8f4c) fallback
+     * while DMM is already held (handles both og_menu_c2_v1 AND single-mode cold-boot Open Gate -> full 0..480!) */
     {
         u8 og_raw[64];
         if (ghost_cp_read_ro(io, GHOST_CP_OG_REG_BASE, og_raw, 64u)) {
@@ -1249,6 +1277,14 @@ static int ghost_capture_live_uyvy(
             if ((ogw & 0xFFFF0000u) == 0x4F470000u) {
                 u32 oi = ogw & 0xFFFFu;
                 d->cp_og_mode = (oi <= 6u) ? oi : 0u;
+            } else if (ogw == 0u) {
+                u8 la_raw[64];
+                if (ghost_cp_read_ro(io, GHOST_CP_LINE_A_BASE, la_raw, 64u) &&
+                    gh_rd32(la_raw + GHOST_CP_LINE_A_OFF) == 0u) {
+                    d->cp_og_mode = 1u;
+                } else {
+                    d->cp_og_mode = 0u;
+                }
             } else {
                 d->cp_og_mode = 0u;
             }
@@ -1675,7 +1711,11 @@ u32 ghost_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (ghost_avail pinned @ +0x40 for leaf+0xa8 discovery!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ghost_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

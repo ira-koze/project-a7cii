@@ -34,12 +34,14 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 #define CLAB_N_G01_ITEMS     16u
 #define CLAB_N_G02_ITEMS     18u
 #define CLAB_N_G03_ITEMS     8u
+#define CLAB_N_G04_ITEMS     14u
 #define CLAB_N_CONT_CHILDREN 18u
-#define CLAB_N_CHILDREN      (CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + CLAB_N_G03_ITEMS)
+#define CLAB_N_CHILDREN      (CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + CLAB_N_G03_ITEMS + CLAB_N_G04_ITEMS)
 
 _Static_assert(CLAB_N_G01_ITEMS <= 18u,     "Tab 0 G01 must stay <= 18 items (Sony x24 20-item array cap)");
 _Static_assert(CLAB_N_G02_ITEMS <= 18u,     "Tab 0 G02 must stay <= 18 items (Sony x24 20-item array cap)");
 _Static_assert(CLAB_N_G03_ITEMS <= 18u,     "Tab 0 G03 must stay <= 18 items (Sony x24 20-item array cap)");
+_Static_assert(CLAB_N_G04_ITEMS <= 18u,     "Tab 0 G04 must stay <= 18 items (Sony x24 20-item array cap)");
 _Static_assert(CLAB_N_CONT_CHILDREN <= 18u, "Container cid=0x008 must stay <= 18 children (stock cap)");
 
 /* 64-byte Level 37 PIC block header at offset 0x00 of pb_block (matches readcheck.c & scope_osd ABI) */
@@ -68,12 +70,14 @@ struct clab_data {
     volatile u32 help_id;      /* dw[6] +0x18: synthesized 0x01xxxxxx help text ID */
     volatile u32 g01_id;       /* dw[7] +0x1c: synthesized 0x01xxxxxx "Cinema Lab: Video" text ID */
     volatile u32 g02_id;       /* dw[8] +0x20: synthesized 0x01xxxxxx "Cinema Lab: Tools" text ID */
-    volatile u32 g03_id;       /* dw[9] +0x24: synthesized 0x01xxxxxx "Cinema Lab: Pro Lab" text ID */
+    volatile u32 g03_id;       /* dw[9]  +0x24: synthesized 0x01xxxxxx "Cinema Lab: Pro Lab" text ID */
+    volatile u32 g04_id;       /* dw[10] +0x28: synthesized 0x01xxxxxx "Cinema Lab: Frontier" text ID */
     u64 rec_title[2];          /* libObj mktext RecordPtr (16 B) */
     u64 rec_help[2];           /* libObj mktext RecordPtr (16 B) */
     u64 rec_g01[2];            /* libObj mktext RecordPtr (16 B) */
     u64 rec_g02[2];            /* libObj mktext RecordPtr (16 B) */
     u64 rec_g03[2];            /* libObj mktext RecordPtr (16 B) */
+    u64 rec_g04[2];            /* libObj mktext RecordPtr (16 B) */
 };
 
 _Static_assert(sizeof(struct clab_data) <= 4096u, "clab_data fits in 4 KB page");
@@ -118,6 +122,7 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     static const char s_g01[]   = "Cinema Lab: Video";
     static const char s_g02[]   = "Cinema Lab: Tools";
     static const char s_g03[]   = "Cinema Lab: Pro Lab";
+    static const char s_g04[]   = "Cinema Lab: Frontier";
 
     volatile struct clab_data *d = DATA();
     if (H.base < 0x10000UL) return 2u;
@@ -145,11 +150,13 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     u32 cur_g01   = *(const volatile u32 *)(H.base + CLAB_TAB0_G01_TITLE_VA);
     u32 cur_g02   = *(const volatile u32 *)(H.base + CLAB_TAB0_G02_TITLE_VA);
     u32 cur_g03   = *(const volatile u32 *)(H.base + CLAB_TAB0_G03_TITLE_VA);
+    u32 cur_g04   = *(const volatile u32 *)(H.base + CLAB_TAB0_G04_TITLE_VA);
     u32 cur_ctit  = *(const volatile u32 *)(H.base + CLAB_CONT_TITLE_VA);
     u32 cur_chelp = *(const volatile u32 *)(H.base + CLAB_CONT_HELP_VA);
     if (!(cur_g01   == 0u || cur_g01 == CLAB_CONT_TITLE_STOCK || (cur_g01   >> 24u) == 1u)) return 4u;
     if (!(cur_g02   == 0u || cur_g02 == CLAB_CONT_TITLE_STOCK || (cur_g02   >> 24u) == 1u)) return 4u;
     if (!(cur_g03   == 0u || cur_g03 == CLAB_CONT_TITLE_STOCK || (cur_g03   >> 24u) == 1u)) return 4u;
+    if (!(cur_g04   == 0u || cur_g04 == CLAB_CONT_TITLE_STOCK || (cur_g04   >> 24u) == 1u)) return 4u;
     if (!(cur_ctit  == CLAB_CONT_TITLE_STOCK                  || (cur_ctit  >> 24u) == 1u)) return 4u;
     if (!(cur_chelp == CLAB_CONT_HELP_STOCK                   || (cur_chelp >> 24u) == 1u)) return 4u;
 
@@ -159,11 +166,13 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     int id_g01   = mk((void *)table, s_g01,   (void *)&d->rec_g01[0]);
     int id_g02   = mk((void *)table, s_g02,   (void *)&d->rec_g02[0]);
     int id_g03   = mk((void *)table, s_g03,   (void *)&d->rec_g03[0]);
+    int id_g04   = mk((void *)table, s_g04,   (void *)&d->rec_g04[0]);
     if (id_title == -1 || ((u32)id_title >> 24u) != 1u ||
         id_help  == -1 || ((u32)id_help  >> 24u) != 1u ||
         id_g01   == -1 || ((u32)id_g01   >> 24u) != 1u ||
         id_g02   == -1 || ((u32)id_g02   >> 24u) != 1u ||
-        id_g03   == -1 || ((u32)id_g03   >> 24u) != 1u) {
+        id_g03   == -1 || ((u32)id_g03   >> 24u) != 1u ||
+        id_g04   == -1 || ((u32)id_g04   >> 24u) != 1u) {
         return 3u;
     }
 
@@ -175,10 +184,12 @@ __attribute__((noinline)) static u32 label_init_once(void) {
     volatile u32 v1 = (u32)id_g01;
     volatile u32 v2 = (u32)id_g02;
     volatile u32 v3 = (u32)id_g03;
+    volatile u32 v4 = (u32)id_g04;
     u32 code = 1u;
     if (sc4(68, fd, (long)&v1, 4, (long)(H.base + CLAB_TAB0_G01_TITLE_VA)) != 4 ||
         sc4(68, fd, (long)&v2, 4, (long)(H.base + CLAB_TAB0_G02_TITLE_VA)) != 4 ||
         sc4(68, fd, (long)&v3, 4, (long)(H.base + CLAB_TAB0_G03_TITLE_VA)) != 4 ||
+        sc4(68, fd, (long)&v4, 4, (long)(H.base + CLAB_TAB0_G04_TITLE_VA)) != 4 ||
         sc4(68, fd, (long)&vt, 4, (long)(H.base + CLAB_CONT_TITLE_VA))     != 4 ||
         sc4(68, fd, (long)&vh, 4, (long)(H.base + CLAB_CONT_HELP_VA))      != 4) {
         code = 5u;
@@ -190,6 +201,7 @@ __attribute__((noinline)) static u32 label_init_once(void) {
         d->g01_id   = (u32)id_g01;
         d->g02_id   = (u32)id_g02;
         d->g03_id   = (u32)id_g03;
+        d->g04_id   = (u32)id_g04;
         d->ok_labels++;
     }
     return code;
@@ -202,7 +214,9 @@ static u32 label_init_once(void) { return clab_host_label_init(); }
 #endif
 
 /* Pinned at pb_block + 0x40 (.text.1cond): Container 0x008 +0x20 cond() -> always returns 1 (visible). */
+#ifndef HOST_TEST
 __attribute__((section(".text.1cond"), used))
+#endif
 u32 clab_cond(void) {
     volatile struct clab_data *d = DATA();
     d->calls++;

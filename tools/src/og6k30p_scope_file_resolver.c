@@ -26,7 +26,9 @@ static inline uint32_t k6f_stock_wh(uint32_t comb) {
     return 0u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.k6f_res_enc")))
+#endif
 uint32_t k6f_resolve_enc_packed(uint32_t comb, uint32_t fr, uint32_t is_sub, uint32_t sq_mode) {
     uint32_t wh = k6f_stock_wh(comb);
     if (wh == 0u) return 0u;
@@ -38,7 +40,9 @@ uint32_t k6f_resolve_enc_packed(uint32_t comb, uint32_t fr, uint32_t is_sub, uin
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.k6f_apply_enc")))
+#endif
 void k6f_apply_enc_open_param(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                               uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode) {
     uint32_t fr = *(const uint32_t *)(in_param + fr_offset);
@@ -49,7 +53,9 @@ void k6f_apply_enc_open_param(uint8_t *enc_out, const uint8_t *in_param, uint32_
     }
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.k6f_res_track")))
+#endif
 uint32_t k6f_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t sq_mode) {
     if (sq_mode != 0u || fr != K6F_TARGET_FR) return 0u;
     if (case_id == 0u || case_id == 2u || case_id == 5u || case_id == 7u || case_id == 9u) {
@@ -59,7 +65,9 @@ uint32_t k6f_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t sq_mod
 }
 
 /* M = 1 HEVC streams have no B-frame composition offset; zero edit-list start strictly for 6K 29.97p HEVC! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.k6f_res_elst")))
+#endif
 uint32_t k6f_resolve_elst(uint32_t stock_val, uint32_t comb, uint32_t fr, uint32_t sq_mode) {
     if (sq_mode == 0u && fr == K6F_TARGET_FR && (comb == 5u || comb == 7u)) {
         return 0u;

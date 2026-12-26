@@ -38,7 +38,11 @@ static inline uint32_t n30_stock_wh(uint32_t comb) {
     return 0u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.n30_res_track")))
+#else
+__attribute__((noinline))
+#endif
 uint32_t n30_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t sq_mode) {
     if (sq_mode != 0u || !n30_fr_ok(fr) || !n30_is_4k_comb(case_id)) return 0u;
     return (((uint32_t)NTSC30P_TARGET_H) << 16) | 3840u;
@@ -57,7 +61,9 @@ uint32_t n30_resolve_enc_packed(uint32_t comb, uint32_t fr, uint32_t is_sub, uin
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.n30_apply_enc")))
+#endif
 void n30_apply_enc_open_param(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                               uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode) {
     uint32_t fr = *(const uint32_t *)(in_param + fr_offset);

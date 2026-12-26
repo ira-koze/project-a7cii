@@ -86,7 +86,7 @@ ROW_LABELS   = [
     "Hold Sports",
     "Hold Tight",
     "Watch-Only Log",
-    "AF-Lock Latch",
+    "Snap Focus / Lock",
 ]
 
 PEER_RESERVED_LEAVES = (
@@ -101,7 +101,19 @@ APPFW_DLSYM               = 0x0165E810
 APPFW_DLSYM_GOT           = 0x05BC1C10
 APPFW_SCRMGR_PTR          = 0x075B1BB0
 APPFW_PID_406F            = 0x034CC508  # mutex-wrapped PID_SET_FOCUS_HOLD_MODE (0x406F)
+APPFW_PID_414D            = 0x034CF548  # GET_LENS_FOCUS_POS (verified Ver. 2.01)
+APPFW_PID_4023            = 0x034CC548  # volatile SET_FOCUS_MODE (0 NVRAM, verified Ver. 2.01)
+APPFW_PID_4020            = 0x034CF348  # bounded SET_MF_STEP (verified Ver. 2.01)
+APPFW_CETUS_TX            = 0x035358B8  # direct Cetus IPC TX (PID 0x40DD micro / 0x4069 stop)
 APPFW_CETUS_SUB_ID        = 0x0352D794  # monotonic Cetus req_id (called by PID 0x406F ctor 0x03109E34)
+APPFW_GETTER_FOCAL_MM     = 0x028805A8  # focal_mm (0.1 mm units) -> 0x07EAF728
+APPFW_FOCAL_MM_OFF        = 0x07EAF728
+APPFW_GETTER_APERTURE     = 0x0286432C  # aperture (f-num * 100) -> 0x07E69DB8
+APPFW_APERTURE_OFF        = 0x07E69DB8
+APPFW_CINE_IRIS_OFF       = 0x07F03288
+APPFW_CINE_IRIS_DEN_OFF   = 0x07F032A0
+APPFW_GETTER_APSC         = 0x02867874  # APS-C crop flag -> 0x07E6E9A8
+APPFW_APSC_OFF            = 0x07E6E9A8
 APPFW_GETTER_SYSMODE      = 0x0285F040
 APPFW_SYSMODE_OFF         = 0x07E5D428
 APPFW_GETTER_FOCUS_MODE   = 0x02869764  # focus_mode (6=MF, proven @ 0x02DD7D74..0x02DD7D80)
@@ -294,6 +306,9 @@ def build_pool_header(pool_h: Path):
     assert_getter_bss_va(appfw, APPFW_GETTER_EYE_LOCK,     APPFW_EYE_LOCK_OFF,     "eye_lock")
     assert_getter_bss_va(appfw, APPFW_GETTER_TRACK_STAT,   APPFW_TRACK_STAT_OFF,   "track_stat")
     assert_getter_bss_va(appfw, APPFW_GETTER_TRACK_ACTIVE, APPFW_TRACK_ACTIVE_OFF, "track_active")
+    assert_getter_bss_va(appfw, APPFW_GETTER_FOCAL_MM,     APPFW_FOCAL_MM_OFF,     "focal_mm")
+    assert_getter_bss_va(appfw, APPFW_GETTER_APERTURE,     APPFW_APERTURE_OFF,     "aperture")
+    assert_getter_bss_va(appfw, APPFW_GETTER_APSC,         APPFW_APSC_OFF,         "apsc")
 
     # Executable proofs: PID 0x406F ctor calls 0x0352D794 (sub_id) & 0x0285C460 (focus_hold)
     assert_bl_target(appfw, 0x03109E34, APPFW_CETUS_SUB_ID,      "PID 0x406F ctor -> cetus_sub_id")
@@ -314,7 +329,14 @@ def build_pool_header(pool_h: Path):
     g_infra_find   = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_FINDIDX, 32))
     g_infra_cache  = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETCACHE, 32))
     g_pid406f      = struct.unpack("<6I", appfw.at(APPFW_PID_406F, 24))
+    g_pid414d      = struct.unpack("<6I", appfw.at(APPFW_PID_414D, 24))
+    g_pid4023      = struct.unpack("<8I", appfw.at(APPFW_PID_4023, 32))
+    g_pid4020      = struct.unpack("<6I", appfw.at(APPFW_PID_4020, 24))
+    g_cetus_tx     = struct.unpack("<6I", appfw.at(APPFW_CETUS_TX, 24))
     g_cetus_subid  = struct.unpack("<6I", appfw.at(APPFW_CETUS_SUB_ID, 24))
+    g_focal_mm     = struct.unpack("<5I", appfw.at(APPFW_GETTER_FOCAL_MM, 20))
+    g_aperture     = struct.unpack("<5I", appfw.at(APPFW_GETTER_APERTURE, 20))
+    g_apsc         = struct.unpack("<5I", appfw.at(APPFW_GETTER_APSC, 20))
     g_sysmode      = struct.unpack("<5I", appfw.at(APPFW_GETTER_SYSMODE, 20))
     g_fmode        = struct.unpack("<5I", appfw.at(APPFW_GETTER_FOCUS_MODE, 20))
     g_fdist        = struct.unpack("<5I", appfw.at(APPFW_GETTER_FOCUS_DIST, 20))
@@ -406,7 +428,19 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_DLSYM_GOT           0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SCRMGR_PTR          0x{APPFW_SCRMGR_PTR:x}UL",
         f"#define APPFW_PID_406F            0x{APPFW_PID_406F:x}UL",
+        f"#define APPFW_PID_414D            0x{APPFW_PID_414D:x}UL",
+        f"#define APPFW_PID_4023            0x{APPFW_PID_4023:x}UL",
+        f"#define APPFW_PID_4020            0x{APPFW_PID_4020:x}UL",
+        f"#define APPFW_CETUS_TX            0x{APPFW_CETUS_TX:x}UL",
         f"#define APPFW_CETUS_SUB_ID        0x{APPFW_CETUS_SUB_ID:x}UL",
+        f"#define APPFW_GETTER_FOCAL_MM     0x{APPFW_GETTER_FOCAL_MM:x}UL",
+        f"#define APPFW_FOCAL_MM_OFF        0x{APPFW_FOCAL_MM_OFF:x}UL",
+        f"#define APPFW_GETTER_APERTURE     0x{APPFW_GETTER_APERTURE:x}UL",
+        f"#define APPFW_APERTURE_OFF        0x{APPFW_APERTURE_OFF:x}UL",
+        f"#define APPFW_CINE_IRIS_OFF       0x{APPFW_CINE_IRIS_OFF:x}UL",
+        f"#define APPFW_CINE_IRIS_DEN_OFF   0x{APPFW_CINE_IRIS_DEN_OFF:x}UL",
+        f"#define APPFW_GETTER_APSC         0x{APPFW_GETTER_APSC:x}UL",
+        f"#define APPFW_APSC_OFF            0x{APPFW_APSC_OFF:x}UL",
         f"#define APPFW_GETTER_SYSMODE      0x{APPFW_GETTER_SYSMODE:x}UL",
         f"#define APPFW_SYSMODE_OFF         0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_GETTER_FOCUS_MODE   0x{APPFW_GETTER_FOCUS_MODE:x}UL",
@@ -442,7 +476,14 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_INFRA_FINDIDX[8]  = {{ {fmt_u32(g_infra_find)} }};",
         f"static const u32 G_INFRA_GETCACHE[8] = {{ {fmt_u32(g_infra_cache)} }};",
         f"static const u32 G_PID_406F[6]       = {{ {fmt_u32(g_pid406f)} }};",
+        f"static const u32 G_PID_414D[6]       = {{ {fmt_u32(g_pid414d)} }};",
+        f"static const u32 G_PID_4023[8]       = {{ {fmt_u32(g_pid4023)} }};",
+        f"static const u32 G_PID_4020[6]       = {{ {fmt_u32(g_pid4020)} }};",
+        f"static const u32 G_CETUS_TX[6]       = {{ {fmt_u32(g_cetus_tx)} }};",
         f"static const u32 G_CETUS_SUB_ID[6]   = {{ {fmt_u32(g_cetus_subid)} }};",
+        f"static const u32 G_FOCAL_MM[5]       = {{ {fmt_u32(g_focal_mm)} }};",
+        f"static const u32 G_APERTURE[5]       = {{ {fmt_u32(g_aperture)} }};",
+        f"static const u32 G_APSC[5]           = {{ {fmt_u32(g_apsc)} }};",
         f"static const u32 G_SYSMODE[5]        = {{ {fmt_u32(g_sysmode)} }};",
         f"static const u32 G_FOCUS_MODE[5]     = {{ {fmt_u32(g_fmode)} }};",
         f"static const u32 G_FOCUS_DIST[5]     = {{ {fmt_u32(g_fdist)} }};",

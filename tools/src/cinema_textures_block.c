@@ -979,7 +979,11 @@ static u32 run_with_io(u32 target, u32 *out_err) {
 
 /* ------------------------------------------------------------------ Sony appFw Menu & Put-Back Entrypoints */
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 tex_avail(void) {
     ensure_labels();
     u32 sm  = read_sysmode();

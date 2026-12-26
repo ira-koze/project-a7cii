@@ -77,7 +77,11 @@ struct lbu_hdr {
 };
 _Static_assert(sizeof(struct lbu_hdr) == 64u, "lbu_hdr must be 64 B");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct lbu_hdr H = {
     LBU_MAGIC, 1u, 0ULL, 0ULL,
     0u, 0u, 0u, 0u, LBU_NCHOICES, LBU_NCHOICES, 0u, 0u, { 0u, 0u }

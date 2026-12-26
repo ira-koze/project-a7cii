@@ -25,6 +25,7 @@ typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), vo
 typedef void *(*cpw_inst_t)(void);
 typedef void  (*cpw_hide_t)(void *mgr, u32 mode);
 typedef int   (*fsys_getdrv_t)(const char *dev);
+typedef u32   (*fsys_getmnt_t)(void);
 typedef int   (*fsys_mkdir_t)(const char *path);
 typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
 typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
@@ -130,7 +131,7 @@ struct slate_data {
     u32 bench_mbps;
     u32 cp_widget_hidden;/* +0x8c: Wave 33.2: 1 while we hid Sony CP hardware exposure widgets during 2.0s clap */
     u32 cp_widget_orig;  /* +0x90: Wave 33.2: saved [osd_transfer_sender+0x50] prior hide state */
-    u32 reserved_r2;     /* +0x94: ABI-preserved */
+    u32 live_fps;        /* +0x94: Wave 39: active movie FPS (24/25/30/50/60/120, 0=default 24P) */
     u32 card_armed;      /* +0x98: Wave 31: 1 = armed from Menu, deferred until !menu_open */
     u32 card_armed_cnt;  /* +0x9c: Wave 31: telemetry count of deferred Menu-exit claps */
 
@@ -152,6 +153,26 @@ _Static_assert(__builtin_offsetof(struct slate_data, scene)        == 0x2cu, "pe
 _Static_assert(__builtin_offsetof(struct slate_data, take)         == 0x30u, "peer ABI take");
 _Static_assert(__builtin_offsetof(struct slate_data, auto_log)     == 0x34u, "peer ABI auto_log");
 _Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB page");
+
+/* Wave 40 (#339): Strict 0-NAND removable-SD-only probe via Ver. 2.01 libInfraFsys.so.
+ * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11). */
+static __attribute__((used, noinline))
+char slate_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
+    if (!fn_gdl) return 0;
+    u32 msk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
+    if (msk == 0u) return 0;
+    static const char k_devs[] =
+        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
+        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
+        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
+    for (const char *p = k_devs; *p; ) {
+        int drv = fn_gdl(p);
+        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
+        if (drv >= 'A' && drv <= 'Z' && ((msk >> (u32)(drv - 'A')) & 1u) != 0u) return (char)drv;
+        while (*p++) {}
+    }
+    return 0;
+}
 
 #ifndef HOST_TEST
 __attribute__((section(".text.0hdr"), used))
@@ -213,18 +234,22 @@ static int plt_ready(u64 plt_off, u64 got_off, const u32 *exp) {
     return (*(const volatile u64 *)(H.base + got_off) >= 0x10000ULL) ? 1 : 0;
 }
 
-/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 Fsys_GetDriveLetter@0x0321b0:
- * Queries ONLY /dev/mmca and /dev/mmcb (returns 0 if unmounted — NEVER falls back to 'A'!). */
+/* Strict 0-NAND removable-SD-only resolver via Ver. 2.01 libInfraFsys.so (#339):
+ * Probes ONLY removable SDHC/SDXC devices (/dev/mmcaa..mssdadp1) + optional Fsys_GetMountDrives cross-check! */
 static int resolve_sd_drive_letter(void) {
-    if (!plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) return 0;
-    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
-    fsys_getdrv_t fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
-    for (u32 i = 0u; i < 2u; i++) {
-        int drv = fn_gd(devs[i]);
-        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
-        if (drv >= 'A' && drv <= 'Z') return drv;
+    fsys_getdrv_t fn_gd  = (fsys_getdrv_t)0;
+    fsys_getmnt_t fn_gmd = (fsys_getmnt_t)0;
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        static const char s_gdl[] = "Fsys_GetDriveLetter";
+        static const char s_gmd[] = "Fsys_GetMountDrives";
+        dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+        fn_gd  = (fsys_getdrv_t)dl((void *)0, s_gdl);
+        fn_gmd = (fsys_getmnt_t)dl((void *)0, s_gmd);
     }
-    return 0;
+    if (!fn_gd && plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) {
+        fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
+    }
+    return (int)(u8)slate_probe_sd_drive(fn_gd, fn_gmd);
 }
 
 static int cetus_runtime_ready(void) {
@@ -340,13 +365,35 @@ static void capture_live_telemetry(struct slate_snapshot *out,
             u32 hm = *(const volatile u32 *)(H.base + APPFW_HOURS_M_OFF);
             if (hm <= 1000000u) out->hours_m = hm;
         }
-        if (prologue_ok(H.base, APPFW_GETTER_PITCH, G_PITCH, 5u)) {
-            i32 pv = *(const volatile i32 *)(H.base + APPFW_PITCH_OFF);
-            if (pv >= -1800 && pv <= 1800) out->pitch_x10 = pv;
+        /* Wave 39: Exact Ver. 2.01 IMU PRMs:
+         *   IMU_INV (0x02861BFC -> 0x07E66A50, PRM 0x02D1, 0 = valid)
+         *   ROLL    (0x0287A598 -> 0x07E82758, PRM 0x0F92, [0..359] whole deg -> [-179..+180]*10)
+         *   PITCH   (0x0287A5C0 -> 0x07E82778, PRM 0x0F93, signed whole deg * 10) */
+        if (prologue_ok(H.base, APPFW_GETTER_IMU_INV, G_IMU_INV, 5u) &&
+            prologue_ok(H.base, APPFW_GETTER_ROLL,    G_ROLL,    5u) &&
+            prologue_ok(H.base, APPFW_GETTER_PITCH,   G_PITCH,   5u)) {
+            u32 imu_inv   = *(const volatile u32 *)(H.base + APPFW_IMU_INV_OFF);
+            u32 raw_roll  = *(const volatile u32 *)(H.base + APPFW_ROLL_OFF);
+            i32 raw_pitch = *(const volatile i32 *)(H.base + APPFW_PITCH_OFF);
+            if (imu_inv == 0u && raw_roll < 360u && raw_pitch >= -180 && raw_pitch <= 180) {
+                i32 rdeg = (raw_roll > 180u) ? ((i32)raw_roll - 360) : (i32)raw_roll;
+                i32 pdeg = (raw_pitch > 90) ? 90 : ((raw_pitch < -90) ? -90 : raw_pitch);
+                out->roll_x10  = rdeg * 10;
+                out->pitch_x10 = pdeg * 10;
+            }
         }
-        if (prologue_ok(H.base, APPFW_GETTER_ROLL, G_ROLL, 5u)) {
-            i32 rv = *(const volatile i32 *)(H.base + APPFW_ROLL_OFF);
-            if (rv >= -1800 && rv <= 1800) out->roll_x10 = rv;
+        /* Wave 39: Live Movie FPS readback (appFw+0x07E6CBD8 / 0x07E6CC28) */
+        if (prologue_ok(H.base, APPFW_MOV_FMT_FN, G_MOV_FMT, 5u) &&
+            prologue_ok(H.base, APPFW_FPS_FMT5_FN, G_FPS_FMT5, 5u)) {
+            u32 mf = *(const volatile u32 *)(H.base + APPFW_MOV_FMT_OFF);
+            if (mf == 12u) mf = *(const volatile u32 *)(H.base + APPFW_MOV_FMT_BAK_OFF);
+            if (mf >= 5u && mf < 12u) {
+                const volatile u32 *slot = (const volatile u32 *)(H.base + APPFW_FPS_FMT5_OFF + (u64)(mf - 5u) * 40ULL);
+                u32 fc = slot[0];
+                if (fc == 8u) fc = slot[2];
+                static const u8 k_fps_tbl[8] = { 24u, 24u, 30u, 60u, 50u, 120u, 100u, 25u };
+                DATA()->live_fps = (fc < 8u) ? (u32)k_fps_tbl[fc] : 24u;
+            }
         }
         if (prologue_ok(H.base, APPFW_GETTER_CLIP_NAME, G_CLIP_NAME, 5u)) {
             char raw_clip[64];
@@ -445,7 +492,7 @@ static int posix_write_sidecar(volatile struct slate_data *d, const struct slate
     u32 jlen = sl_format_json(jbuf, snap);
     if (jlen == 0u) return 0;
 
-    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmcaa..mssdadp1 only!) */
     if (H.base >= 0x10000ULL &&
         plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
         plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
@@ -545,7 +592,7 @@ static int slate_run_sd_bench(volatile struct slate_data *d) {
     u64 written = 0ULL;
     int ok = 0;
 
-    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmca & /dev/mmcb only!) */
+    /* Primary Ver. 2.01 SD path: libInfraFsys.so PrFILE2 (strict 0-NAND /dev/mmcaa..mssdadp1 only!) */
     int fsys_live = 0;
     if (H.base >= 0x10000ULL &&
         plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
@@ -644,9 +691,19 @@ static int slate_run_sd_bench(volatile struct slate_data *d) {
     d->bench_mbps = mbps;
     d->last_io_errno = 0u;
 
-    char tbuf[48];
+    char tbuf[48], clean_buf[52];
     (void)sl_format_bench_toast(tbuf, mb_s, mbps, &accent);
-    slate_emit_toast(tbuf, accent, 3200u);
+    u32 cp = 0u;
+    for (u32 i = 0u; tbuf[i] != '\0' && cp + 2u < sizeof(clean_buf); i++) {
+        if (tbuf[i] == '*') {
+            clean_buf[cp++] = (char)0xC2u;
+            clean_buf[cp++] = (char)0xB7u;
+        } else {
+            clean_buf[cp++] = tbuf[i];
+        }
+    }
+    clean_buf[cp] = '\0';
+    slate_emit_toast(clean_buf, accent, 3200u);
     return 1;
 }
 
@@ -862,7 +919,7 @@ void *slate_io_worker_main(void *arg) {
                 d->bench_ok++;
             } else {
                 d->bench_fail++;
-                slate_emit_toast("SD BENCH * NO SD CARD", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
+                slate_emit_toast("SD BENCH \xC2\xB7 NO SD CARD", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
             }
             continue;
         }
@@ -884,6 +941,332 @@ void *slate_io_worker_main(void *arg) {
     __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_RELEASE);
     d->io_exits++;
     return (void *)0;
+}
+
+/* Wave 39: Full-Bleed Open-Gate-Aware Digital Clapboard Renderer (640x480 LCD & 1024x768 EVF):
+ *   - 100% flush edge-to-edge top-to-bottom (ZERO wasted letterbox bottom margin!)
+ *   - Crisp Cinema Clapboard Chevron Top Bar (turns solid optical flash bar for first 6 frames)
+ *   - Subtle Corner Alignment Ticks inside all 4 board corners
+ *   - High-contrast bold ROLL / SCENE / TAKE, giant live SMPTE TC, live FPS, LENS, COLOR profile
+ *   - Flush bottom-edge 2.0 s countdown progress rail (CP exposure widgets hidden during clap!) */
+static u32 slate_resolve_color_tag(const struct slate_snapshot *s, char out[16]) {
+    u32 p = 0u;
+    if (s->log_shoot != 0u) {
+        p = sl_append_str(out, p, 16u, "S-LOG3");
+    } else if (s->pp == 11u) {
+        p = sl_append_str(out, p, 16u, "S-CINE");
+    } else if (s->pp == 8u || s->pp == 9u) {
+        p = sl_append_str(out, p, 16u, "S-LOG3");
+    } else if (s->pp == 10u) {
+        p = sl_append_str(out, p, 16u, "HLG3");
+    } else if (s->pp > 0u) {
+        p = sl_append_str(out, p, 16u, "PP");
+        p = sl_append_u32(out, p, 16u, s->pp);
+    } else {
+        p = sl_append_str(out, p, 16u, "REC709");
+    }
+    out[p] = '\0';
+    return p;
+}
+
+static u32 slate_text_width_utf8(const char *s, u32 scale) {
+    if (!s || scale == 0u) return 0u;
+    u32 n = 0u;
+    for (u32 i = 0u; s[i] != '\0'; i++) {
+        if ((u8)s[i] == 0xC2u && (u8)s[i + 1u] == 0xB7u) { i++; }
+        n++;
+    }
+    return (n > 0u) ? ((n * 6u - 1u) * scale) : 0u;
+}
+
+static u32 slate_center_x_utf8(u32 x0, u32 w, const char *s, u32 scale) {
+    u32 tw = slate_text_width_utf8(s, scale);
+    return (tw >= w) ? x0 : (x0 + ((w - tw) >> 1u));
+}
+
+static void slate_draw_text_utf8(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
+                                 u32 x0, u32 y0, u32 scale, const char *s,
+                                 u16 px4444, u32 px8888) {
+    if (!s || scale == 0u) return;
+    u32 cx = x0;
+    for (u32 i = 0u; s[i] != '\0'; i++) {
+        char ch = s[i];
+        if ((u8)ch == 0xC2u && (u8)s[i + 1u] == 0xB7u) {
+            ch = '*'; /* crisp centered cinema middot glyph in sl_glyph_5x7 */
+            i++;
+        }
+        u8 g[7];
+        sl_glyph_5x7(ch, g);
+        for (u32 ry = 0u; ry < 7u; ry++) {
+            u8 bits = g[ry];
+            for (u32 rx = 0u; rx < 5u; rx++) {
+                if ((bits & (1u << (4u - rx))) != 0u) {
+                    sl_fill_rect(dst, bw, bh, rowpx, fmt,
+                                 cx + rx * scale, y0 + ry * scale, scale, scale,
+                                 px4444, px8888);
+                }
+            }
+        }
+        cx += 6u * scale;
+        if (cx >= bw) break;
+    }
+}
+
+__attribute__((noinline))
+static u32 slate_render_fullbleed_v39(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
+                                      const struct slate_snapshot *s, u32 live_fps,
+                                      u32 flash_inv, u32 rem_frames, u32 total_frames) {
+    if (!dst || !s || bw < 160u || bh < 120u || rowpx < bw) return 0u;
+    if (total_frames == 0u) total_frames = SLATE_CARD_HOLD_FRAMES;
+    if (rem_frames > total_frames) rem_frames = total_frames;
+
+    const u16 C4_BG    = 0x111Fu;  const u32 C8_BG    = 0xFF121010u;
+    const u16 C4_PANEL = 0x223Fu;  const u32 C8_PANEL = 0xFF26201Eu;
+    const u16 C4_WHITE = 0xFFFFu;  const u32 C8_WHITE = 0xFFFFFFFFu;
+    const u16 C4_BLACK = 0x000Fu;  const u32 C8_BLACK = 0xFF000000u;
+    const u16 C4_GOLD  = 0xFA2Fu;  const u32 C8_GOLD  = 0xFF23A6F5u;
+    const u16 C4_CYAN  = 0x3BFFu;  const u32 C8_CYAN  = 0xFFF8BD38u;
+    const u16 C4_TEAL  = 0x1C9Fu;  const u32 C8_TEAL  = 0xFF90C810u;
+    const u16 C4_DIM   = 0x99AFu;  const u32 C8_DIM   = 0xFFA8A098u;
+    const u16 C4_RULE  = 0x556Fu;  const u32 C8_RULE  = 0xFF645E5Au;
+
+    /* 100% Full-Bleed Flush: x = 0..bw-1, y = 0..bh-1 (ZERO letterbox waste!) */
+    u32 rim  = flash_inv ? 4u : 3u;
+    u32 ix   = rim, iy = rim;
+    u32 iw   = (bw > 2u * rim) ? (bw - 2u * rim) : bw;
+    u32 ih   = (bh > 2u * rim) ? (bh - 2u * rim) : bh;
+    u32 rule = (bh >= 640u) ? 3u : 2u;
+
+    sl_fill_rect(dst, bw, bh, rowpx, fmt, 0u, 0u, bw, bh,
+                 flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
+    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy, iw, ih, C4_BG, C8_BG);
+
+    u32 sc_sm = (bw >= 900u && bh >= 640u) ? 2u : 1u;
+    u32 sc_md = (bw >= 900u && bh >= 640u) ? 3u : ((bw >= 560u) ? 2u : 1u);
+    u32 sc_lg = (bw >= 900u && bh >= 640u) ? 7u : ((bw >= 560u) ? 5u : 2u);
+    u32 sc_tc = (bw >= 900u && bh >= 640u) ? 7u : ((bw >= 560u) ? 5u : 3u);
+
+    /* ZONE 1: Top Cinema Clapboard Chevron Bar (flush to top rim!) */
+    u32 bar_h = (ih * 14u) / 100u;
+    if (bar_h < 36u) bar_h = 36u;
+    if (bar_h > 112u) bar_h = 112u;
+    u32 stripe = bw / 18u;
+    if (stripe < 18u) stripe = 18u;
+
+    if (flash_inv) {
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy, iw, bar_h, C4_WHITE, C8_WHITE);
+        const char *fl_txt = "SYNC CLAP FLASH \xC2\xB7 OPTICAL MARK";
+        u32 sc_fl = (bw >= 900u && bh >= 640u) ? 3u : ((bw >= 560u) ? 2u : 1u);
+        u32 fx = slate_center_x_utf8(ix, iw, fl_txt, sc_fl);
+        u32 fy = iy + ((bar_h > 7u * sc_fl) ? ((bar_h - 7u * sc_fl) >> 1u) : 2u);
+        slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, fx, fy, sc_fl, fl_txt, C4_BLACK, C8_BLACK);
+    } else {
+        /* Crisp symmetric cinema chevron bars meeting cleanly at frame center */
+        u32 half_w = iw >> 1u;
+        for (u32 y = 0u; y < bar_h; y++) {
+            u32 py = iy + y;
+            for (u32 x = 0u; x < iw; x++) {
+                u32 dx = (x < half_w) ? (half_w - 1u - x) : (x - half_w);
+                u32 phase = ((dx + y) / stripe) & 1u;
+                sl_put_px(dst, rowpx, fmt, ix + x, py,
+                          phase ? C4_WHITE : C4_BLACK,
+                          phase ? C8_WHITE : C8_BLACK);
+            }
+        }
+    }
+    u32 div_h = rule + 1u;
+    sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, iy + bar_h, iw, div_h,
+                 flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
+
+    /* Full-bleed vertical budget from top hinge down to exact bottom rim (0 wasted letterbox margin!) */
+    u32 body_y = iy + bar_h + div_h;
+    u32 body_h = (iy + ih > body_y) ? (iy + ih - body_y) : 0u;
+    if (body_h < 80u) return 1u;
+
+    u32 h_hdr  = (body_h * 12u) / 100u; /* Zone 2: PROD | CLIP + FPS + COLOR */
+    u32 h_tc   = (body_h * 28u) / 100u; /* Zone 3: Giant SMPTE TC LED Band */
+    u32 h_rst  = (body_h * 34u) / 100u; /* Zone 4: Maximized ROLL | SCENE | TAKE Grid */
+    u32 h_meta = (body_h * 14u) / 100u; /* Zone 5: Live FPS / LENS / EXP / COLOR strip */
+    u32 y_hdr  = body_y;
+    u32 y_tc   = y_hdr + h_hdr;
+    u32 y_rst  = y_tc + h_tc;
+    u32 y_meta = y_rst + h_rst;
+    u32 y_foot = y_meta + h_meta;
+    u32 foot_end = body_y + body_h;
+    u32 h_foot = (foot_end > y_foot) ? (foot_end - y_foot) : 0u;
+    u32 pad_x  = (bw >= 900u) ? 24u : 14u;
+
+    /* ZONE 2: Production Header + Clip Stem */
+    {
+        const char *prod_txt = flash_inv ? "A7CII SLATE \xC2\xB7 SYNC CLAP" : "A7CII DIGITAL SLATE";
+        char clp[40];
+        u32 p = 0u;
+        p = sl_append_str(clp, p, sizeof(clp), "CLIP ");
+        p = sl_append_str(clp, p, sizeof(clp), s->clip_stem);
+        clp[p] = '\0';
+
+        u32 ty = y_hdr + ((h_hdr > 7u * sc_md) ? ((h_hdr - 7u * sc_md) >> 1u) : 2u);
+        u32 tw_l = slate_text_width_utf8(prod_txt, sc_md);
+        u32 tw_r = slate_text_width_utf8(clp, sc_md);
+        if (tw_l + tw_r + 3u * pad_x <= iw) {
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, ix + pad_x, ty, sc_md, prod_txt,
+                                 flash_inv ? C4_GOLD : C4_WHITE, flash_inv ? C8_GOLD : C8_WHITE);
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, ix + iw - pad_x - tw_r, ty, sc_md, clp,
+                                 C4_CYAN, C8_CYAN);
+        } else {
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(ix, iw, prod_txt, sc_md),
+                                 ty, sc_md, prod_txt,
+                                 flash_inv ? C4_GOLD : C4_CYAN, flash_inv ? C8_GOLD : C8_CYAN);
+        }
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_tc - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ZONE 3: Giant Centered SMPTE TC LED Display */
+    {
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_tc, iw, h_tc, C4_PANEL, C8_PANEL);
+        char tcb[32];
+        u32 p = 0u;
+        p = sl_append_str(tcb, p, sizeof(tcb), "TC ");
+        p = sl_format_tc(tcb, p, sizeof(tcb), s);
+        tcb[p] = '\0';
+        u32 sc_use = sc_tc;
+        while (sc_use > 1u && (slate_text_width_utf8(tcb, sc_use) + 16u > iw || 7u * sc_use + 8u > h_tc)) {
+            sc_use--;
+        }
+        u32 ty = y_tc + ((h_tc > 7u * sc_use) ? ((h_tc - 7u * sc_use) >> 1u) : 2u);
+        slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(ix, iw, tcb, sc_use), ty,
+                             sc_use, tcb, C4_GOLD, C8_GOLD);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_rst - rule, iw, rule, C4_WHITE, C8_WHITE);
+    }
+
+    /* ZONE 4: High-Contrast Bold 3-Column ROLL | SCENE | TAKE Grid */
+    {
+        u32 c1 = iw / 3u;
+        u32 c2 = (iw * 2u) / 3u;
+        u32 cell_x[3] = { ix, ix + c1, ix + c2 };
+        u32 cell_w[3] = { c1, c2 - c1, iw - c2 };
+        static const char hdrs[3][8] = { "ROLL", "SCENE", "TAKE" };
+
+        char v_roll[12], v_scn[12], v_tk[12];
+        u32 p = 0u;
+        p = sl_append_roll_code(v_roll, p, sizeof(v_roll), s->roll); v_roll[p] = '\0';
+        p = 0u; p = sl_append_u2(v_scn, p, sizeof(v_scn), s->scene); v_scn[p]  = '\0';
+        p = 0u; p = sl_append_u2(v_tk,  p, sizeof(v_tk),  s->take);  v_tk[p]   = '\0';
+        const char *vals[3] = { v_roll, v_scn, v_tk };
+
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + c1, y_rst, rule, h_rst, C4_RULE, C8_RULE);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix + c2, y_rst, rule, h_rst, C4_RULE, C8_RULE);
+
+        u32 lbl_y = y_rst + ((h_rst > 7u * sc_sm + 7u * sc_lg + 20u) ? 12u : 5u);
+        u32 val_area_y = lbl_y + 7u * sc_sm + 6u;
+        u32 val_area_h = (y_meta > val_area_y + rule) ? (y_meta - rule - val_area_y) : 1u;
+        u32 sc_v = sc_lg;
+        while (sc_v > 1u && 7u * sc_v + 4u > val_area_h) sc_v--;
+        u32 val_y = val_area_y + ((val_area_h > 7u * sc_v) ? ((val_area_h - 7u * sc_v) >> 1u) : 0u);
+
+        for (u32 k = 0u; k < 3u; k++) {
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(cell_x[k], cell_w[k], hdrs[k], sc_sm),
+                                 lbl_y, sc_sm, hdrs[k], C4_DIM, C8_DIM);
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(cell_x[k], cell_w[k], vals[k], sc_v),
+                                 val_y, sc_v, vals[k], C4_WHITE, C8_WHITE);
+        }
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_meta - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ZONE 5: Live FPS · LENS · SHUTTER · ISO · COLOR · SENSOR Metadata Strip */
+    {
+        char meta[88], col_tag[16];
+        (void)slate_resolve_color_tag(s, col_tag);
+        u32 fps_use = (live_fps >= 12u && live_fps <= 240u) ? live_fps : 24u;
+        u32 p = 0u;
+        p = sl_append_u32(meta, p, sizeof(meta), fps_use);
+        p = sl_append_str(meta, p, sizeof(meta), "P \xC2\xB7 ");
+        if (s->focal_mm > 0u) {
+            p = sl_append_u32(meta, p, sizeof(meta), s->focal_mm);
+            p = sl_append_str(meta, p, sizeof(meta), "MM");
+        } else {
+            p = sl_append_str(meta, p, sizeof(meta), "LENS");
+        }
+        if (s->aperture_x10 > 0u) {
+            p = sl_append_str(meta, p, sizeof(meta), " F");
+            p = sl_append_u32(meta, p, sizeof(meta), s->aperture_x10 / 10u);
+            p = sl_append_ch(meta, p, sizeof(meta), '.');
+            p = sl_append_ch(meta, p, sizeof(meta), (char)('0' + (s->aperture_x10 % 10u)));
+        }
+        if (s->shutter_num > 0u && s->shutter_den > 0u) {
+            p = sl_append_str(meta, p, sizeof(meta), " \xC2\xB7 ");
+            p = sl_append_u32(meta, p, sizeof(meta), s->shutter_num);
+            if (s->shutter_den > 1u) {
+                p = sl_append_ch(meta, p, sizeof(meta), '/');
+                p = sl_append_u32(meta, p, sizeof(meta), s->shutter_den);
+            }
+        }
+        if (s->iso > 0u) {
+            p = sl_append_str(meta, p, sizeof(meta), " \xC2\xB7 ISO");
+            p = sl_append_u32(meta, p, sizeof(meta), s->iso);
+        }
+        p = sl_append_str(meta, p, sizeof(meta), " \xC2\xB7 ");
+        p = sl_append_str(meta, p, sizeof(meta), col_tag);
+        p = sl_append_str(meta, p, sizeof(meta), s->apsc ? " \xC2\xB7 S35" : " \xC2\xB7 FF");
+        meta[p] = '\0';
+
+        u32 sc_m = sc_md;
+        while (sc_m > 1u && (slate_text_width_utf8(meta, sc_m) + 2u * pad_x > iw || 7u * sc_m + 6u > h_meta)) {
+            sc_m--;
+        }
+        u32 ty = y_meta + ((h_meta > 7u * sc_m) ? ((h_meta - 7u * sc_m) >> 1u) : 2u);
+        slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(ix, iw, meta, sc_m), ty,
+                             sc_m, meta, C4_TEAL, C8_TEAL);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, y_foot - rule, iw, rule, C4_RULE, C8_RULE);
+    }
+
+    /* ZONE 6: Flush Bottom-Edge Status Line + Full-Bleed 2.0 s Countdown Rail (0 wasted margin!) */
+    if (h_foot >= 12u) {
+        u32 prog_h = (bh >= 640u) ? 10u : 6u;
+        u32 txt_h  = (h_foot > prog_h + 2u) ? (h_foot - prog_h - 2u) : 0u;
+        if (txt_h >= 7u * sc_sm) {
+            char ft[48];
+            u32 p = 0u;
+            p = sl_append_str(ft, p, sizeof(ft), "ILCE-7CM2 \xC2\xB7 CLAP #");
+            p = sl_append_u32(ft, p, sizeof(ft), s->slate_seq);
+            if (s->wb_k >= 2000u && s->wb_k <= 15000u) {
+                p = sl_append_str(ft, p, sizeof(ft), " \xC2\xB7 ");
+                p = sl_append_u32(ft, p, sizeof(ft), s->wb_k);
+                p = sl_append_ch(ft, p, sizeof(ft), 'K');
+            }
+            ft[p] = '\0';
+            u32 ty = y_foot + ((txt_h - 7u * sc_sm) >> 1u);
+            slate_draw_text_utf8(dst, bw, bh, rowpx, fmt, slate_center_x_utf8(ix, iw, ft, sc_sm), ty,
+                                 sc_sm, ft, C4_DIM, C8_DIM);
+        }
+        u32 py = foot_end - prog_h;
+        u32 fill_w = (iw * rem_frames) / total_frames;
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, py, iw, prog_h, C4_PANEL, C8_PANEL);
+        if (fill_w > 0u) {
+            sl_fill_rect(dst, bw, bh, rowpx, fmt, ix, py, fill_w, prog_h, C4_GOLD, C8_GOLD);
+        }
+    }
+
+    /* Subtle Cinema Corner Alignment Ticks inset cleanly inside all 4 corners */
+    {
+        u32 tk_len = (bw >= 900u) ? 20u : 12u;
+        u32 tk_t   = (bw >= 900u) ? 2u : 1u;
+        u32 ins    = rim + 4u;
+        u16 tc4    = flash_inv ? C4_BLACK : C4_GOLD;
+        u32 tc8    = flash_inv ? C8_BLACK : C8_GOLD;
+        /* Top-left & Top-right */
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ins, ins, tk_len, tk_t, tc4, tc8);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ins, ins, tk_t, tk_len, tc4, tc8);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, bw - ins - tk_len, ins, tk_len, tk_t, tc4, tc8);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, bw - ins - tk_t,   ins, tk_t, tk_len, tc4, tc8);
+        /* Bottom-left & Bottom-right (above bottom progress rail) */
+        u32 by = bh - ins;
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ins, by - tk_t, tk_len, tk_t, C4_GOLD, C8_GOLD);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, ins, by - tk_len, tk_t, tk_len, C4_GOLD, C8_GOLD);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, bw - ins - tk_len, by - tk_t, tk_len, tk_t, C4_GOLD, C8_GOLD);
+        sl_fill_rect(dst, bw, bh, rowpx, fmt, bw - ins - tk_t,   by - tk_len, tk_t, tk_len, C4_GOLD, C8_GOLD);
+    }
+    return 1u;
 }
 
 static void format_rst_toast(char out[48], const char *prefix, u32 roll, u32 scene, u32 take, const char *suffix) {
@@ -1083,8 +1466,8 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
         flash = 1u;
         d->card_flash_frames--;
     }
-    u32 painted = sl_render_card_bitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap, flash,
-                                           rem, SLATE_CARD_HOLD_FRAMES);
+    u32 painted = slate_render_fullbleed_v39(dst_virt, bmp_w, bmp_h, rowpx, fmt, &snap,
+                                             d->live_fps, flash, rem, SLATE_CARD_HOLD_FRAMES);
     if (rem > 0u) {
         __atomic_store_n(&d->card_frames, rem - 1u, __ATOMIC_RELEASE);
         if (rem == 1u) {
@@ -1104,7 +1487,11 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
  *   - set(raw) : stages raw row value (0..7)
  *   - commit(alias): commits alias (603..610), stores last raw, returns 1
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 slate_avail(void) {
     ensure_labels();
     return 0u; /* 0 = AVAILABLE / ENABLED (Sony inhibit convention!) */

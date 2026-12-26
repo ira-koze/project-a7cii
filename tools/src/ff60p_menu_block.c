@@ -1355,7 +1355,11 @@ done:
  *   get()   : returns choice index 0..3 (100% lock-free, syscall-free!)
  *   set(r)  : stages browsed choice index 0..3
  *   commit(a): confirms dead-owner alias 4738..4741 -> transactional av-cam + libmpr + CP 0x00117000 sync */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 ff60_avail(void) {
     ensure_labels();
     u32 sm  = read_sysmode();
@@ -1369,7 +1373,11 @@ u32 ff60_avail(void) {
 }
 
 /* Lock-free, syscall-free getter (0 svc, 0 DMA, 0 DMM!) — defaults to 0 (Off Stock S35) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.2get"), used))
+#else
+__attribute__((used))
+#endif
 u32 ff60_get(void) {
     volatile struct data *d = DATA();
     u32 s = d->staged;
@@ -1380,19 +1388,31 @@ u32 ff60_get(void) {
     return m;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.3set"), used))
+#else
+__attribute__((used))
+#endif
 void ff60_set(u32 raw) {
     ensure_labels();
     if (raw < FF60_NCHOICES) DATA()->staged = raw + 1u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.4commit"), used))
+#else
+__attribute__((used))
+#endif
 u32 ff60_commit(u32 alias) {
     ensure_labels();
     return do_commit_inner(alias);
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.5cond"), used))
+#else
+__attribute__((used))
+#endif
 u32 ff60_cond(void) {
     ensure_labels();
     sync_mode_once();

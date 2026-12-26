@@ -6,12 +6,34 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-25T10:00:00Z</updated>
+  <updated>2026-12-26T03:30:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v40.0</id>
+    <title>Project a7C II v40.0 (Wave 40): 8 Newly Hardware-Proven Modules, First-Class macOS Apple Silicon Support, /dev/mmcaa MBR SD Fix Across 12 Modules, Cinema Lab: Frontier (G04) + 14/14 Radio-List Menus, Pixel Shift M-Mode, Real E-Shutter + Dial Switch SFX, Open-Gate Live FX, Movie Clean Swipe &amp; DOOM-Grade Arcade Suite</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v40.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-26T03:30:00Z</updated>
+    <published>2026-12-26T03:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-40"/>
+    <summary type="text">Wave 40 real-silicon and community stabilization release (v40.0, 373 SHA-256 pinned .so modules with 85 rebuilt across 27 modules, 46 GCC -Werror C test suites + Mach-O CI guard, 65 tracked capabilities: 26 Proven on Real Silicon, 29 Verified on Firmware/QEMU, 10 Lab/R&amp;D, 0 NAND writes in default tier): promotes 8 hardware-tested modules to Proven on Real Silicon (EVF Auto &amp; Debounce, Pre-Capture Time-Shift, Continuity Ghost &amp; Spot IRE, Hardware Cinema Control, Full-Bleed Digital Timecode Slate, Suspend-to-RAM CP Wake-Heal, Pro Audio Lab &amp; SMPTE LTC, and Camera Arcade Suite); ships first-class macOS Apple Silicon (aarch64-macos) build and launch support (fixing Mach-O HOST_TEST section specifiers across 229 C sources, isolating Zig caches, hardening Studio Hub launcher.py + ad-hoc .app codesigning, and adding Gatekeeper quarantine guidance); resolves real-silicon /dev/mmcaa MBR SDHC/SDXC detection across all 12 SD modules (RAW Lab, 1 kHz -20 dB Tone, Custom Crop/Upright XMP, Digital Slate, Continuity Ghost, Cinema Vitals, Stills FX, Ultra HDR, Wi-Fi Gallery, Apple Live Photo, RAW Video, and Vintage Lens); adds dedicated Tab 0 G04 Cinema Lab: Frontier auto-surfacing all 14 installed Frontier opt-ins on verified Gold Radio-List leaves (0 blank rows when uninstalled, fixing the Voice Memo stepper on Wi-Fi Gallery and FPS hijack/crash on Apple Live Photo and Melanin Lab); fixes Pixel Shift Manual mode (M==4), FlashStatus, and interval sub-row arming; adds real electronic shutter capture detection plus new Row 6 Dial Switch SFX (Movie-Stills chime); fixes Open-Gate full-frame 0..480 Live Film FX with zero-lag AdamSequencer primary and half-res NEON halation; fixes Movie Clean Double-Swipe with synchronous PROP_FLUSH clearing all native Sony and opposite-side touch icons; restores the native Cinema Scopes curve icon (0x020023A3) and instant menu Snap Focus / Lock; elevates Digital Rain, Cinema Snake, and Lens Breakout to DOOM-grade arcade cabinets with unified gated speaker SFX; and adds best-effort --putback recovery with last_applied_suite.json mismatch warnings.</summary>
+  </entry>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v39.0</id>
+    <title>Project a7C II v39.0 (Wave 39): 373 SHA-256 Pins, USB-C UAC2 Digital Wireless Mic (--usb-mic), Optical QR Sync &amp; Crew QR (--qr-labs), Native Hardware SRT + PIN Browser Monitor (--srt-monitor), True Anamorphic IBIS (--anamorphic-ibis), Everyday Flagship Cinema Craft &amp; Studio Hub v39.0</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v39.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-25T12:00:00Z</updated>
+    <published>2026-12-25T12:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-39"/>
+    <summary type="text">Wave 39 flagship release (v39.0, 373 SHA-256 pinned .so modules, 46 GCC -Werror C test suites, 63 tracked capabilities: 22 Proven on Real Silicon, 31 Verified on Firmware/QEMU, 10 Lab/R&amp;D, 0 NAND writes in default tier): adds USB-C UAC2 Digital Wireless Mic (--usb-mic: 48 kHz digital audio + -6 dB dual-mono safety track via Ver. 2.01 snd-usb-audio.ko into the proven BTAB ring, zero 3.5 mm preamp hiss, read-only Row 1 hardware probe); adds Optical QR Sync &amp; On-Screen Crew QR (--qr-labs + tools/qr_labs_gen.py: pure-integer GF(256) Reed-Solomon optical scanner syncing sub-frame timecode !T, Roll/Scene/Take !S into Digital Slate, and preset cues !C through the lens + high-contrast 640x480 on-screen QR cards for Wi-Fi Gallery, Active Slate + TC, and Camera Rig Cards); adds Zero-Cable Native Hardware SRT + PIN-Gated Live Browser Monitor (--srt-monitor: Haivision libsrt.so.1.4 v1.4.4 UDP :9000 AES-128 encrypted MPEG-TS listener + zero-script PIN-gated HTTP MJPEG live preview :8089 with constant-time 6-digit PIN, 5-strike 300 s lockout, and Dual SRT+Web fan-out); adds True Anamorphic IBIS Directional Scaling (--anamorphic-ibis: verified 52 B volatile Thumb-2 CP hook delivering 1.33x-2.0x Yaw/Pitch directional scaling + automatic 90-degree Vertiscope axis inversion + live De-Squeeze sync + bit-exact Off restore); refines 5 core flagship modules in-place with 0 step inflation (ARRI/Leica +-1 deg Emerald True-Level Horizon Snap, REC-time auto-quiet HUD dim/tuck, Ricoh GR Instant Snap Focus 1.5m/2.5m/5.0m/Hyperfocal, full-bleed Open-Gate Digital Slate with live FPS, precision Frame Guides inner corner/edge-midpoint ticks + 4 px center cross, unified UTF-8 middot toast typography shrinking xpan_stills L37 to 65,048 B, and the 640x480 Zero-Overlap HUD Grid Map); and upgrades Studio Hub v39.0 with 1-Click Privacy-Scrubbed Diagnostics ZIP export, interactive MST 1-10 Melanin canvas preview, live scannable Optical QR Sync SVG generator, contextual Pre-Flight hints, copy-exact-command, keyboard shortcuts (1-5, Esc), and tabular-nums polish.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v38.0</id>

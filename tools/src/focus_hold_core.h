@@ -71,6 +71,68 @@ typedef unsigned long long fh_u64;
 #define FH_WORKER_STARTING     1u
 #define FH_WORKER_RUNNING      2u
 
+/* Ricoh GR-Style Instant Snap Focus presets (cycled cleanly on Row 5 & Lens-FH tap!) */
+#define FH_SNAP_OFF            0u
+#define FH_SNAP_1_5M           1u    /* 1.5 m street close snap (1500 mm) */
+#define FH_SNAP_2_5M           2u    /* 2.5 m classic Ricoh GR street snap (2500 mm) */
+#define FH_SNAP_5_0M           3u    /* 5.0 m environmental street snap (5000 mm) */
+#define FH_SNAP_HYP            4u    /* Live thin-lens Hyperfocal H = f^2/(N*CoC)+f */
+#define FH_SNAP_COUNT          5u
+
+#define FH_SNAP_DIST_INF_MM    0x7FFFFFFFu
+#define FH_SNAP_COC_FF_UM      30u
+#define FH_SNAP_COC_APSC_UM    19u
+#define FH_SNAP_MAX_STEP       48u
+#define FH_SNAP_TIMEOUT_MS     2500u
+#define FH_SNAP_STALL_LIMIT    14u
+
+#define FH_SNAP_CMD_NONE       0u
+#define FH_SNAP_CMD_MF_STEP    1u    /* PID 0x4020 bounded step */
+#define FH_SNAP_CMD_MICRO      2u    /* PID 0x40DD fine micro-step */
+#define FH_SNAP_CMD_STOP       3u    /* PID 0x4069 wire_dir=0 stop */
+
+#define FH_SNAP_ST_IDLE        0u
+#define FH_SNAP_ST_SEEKING     1u
+#define FH_SNAP_ST_LOCKED      2u
+#define FH_SNAP_ST_ABORT       3u
+
+#define FH_SNAP_ERR_OK         0u
+#define FH_SNAP_ERR_NO_LENS    1u
+#define FH_SNAP_ERR_UNENCODED  2u
+#define FH_SNAP_ERR_LENS_SWAP  3u
+#define FH_SNAP_ERR_RING_TOUCH 4u
+#define FH_SNAP_ERR_STALL      5u
+#define FH_SNAP_ERR_TIMEOUT    6u
+#define FH_SNAP_ERR_CANCEL     7u
+
+typedef struct fh_snap_ctrl {
+    fh_u32 preset;             /* FH_SNAP_1_5M..FH_SNAP_HYP */
+    fh_u32 target_mm;          /* target physical distance in mm */
+    fh_u32 aim_mm;             /* exact aim distance (1.04*H for hyperfocal) */
+    fh_u32 lo_band_mm;         /* acceptance lower bound */
+    fh_u32 hi_band_mm;         /* acceptance upper bound */
+    fh_u32 aim_ud;             /* target micro-diopters = 1e9 / aim_mm */
+    fh_u32 expected_lens_id;
+    fh_u32 elapsed_ms;
+    fh_u32 tick_count;
+    fh_u32 prev_pos;
+    fh_u32 has_prev;
+    fh_i32 last_cmd_dir;       /* +1=Far, -1=Near, 0=Idle */
+    fh_u32 last_cmd_step;
+    fh_u32 best_err_ud;
+    fh_u32 stall_ticks;
+    fh_u32 opp_ticks;
+    fh_u32 settle_ticks;
+    fh_u32 status;             /* FH_SNAP_ST_* */
+    fh_u32 abort_reason;       /* FH_SNAP_ERR_* */
+} fh_snap_ctrl_t;
+
+typedef struct fh_snap_cmd {
+    fh_u32 kind;               /* FH_SNAP_CMD_* */
+    fh_i32 dir;                /* +1=Far, -1=Near, 0=none */
+    fh_u32 step;               /* 1..FH_SNAP_MAX_STEP */
+} fh_snap_cmd_t;
+
 /* Timing constants (ms) */
 #define FH_TICK_MS             50u   /* 20 Hz occlusion monitor */
 #define FH_GAP_MS              200u  /* session reset gap (matches z6ii-focus-hold) */
@@ -520,6 +582,243 @@ static inline void fh_step(fh_state_t *st,
     st->last_ms = s->now_ms;
 
     __atomic_store_n(&st->busy, 0u, __ATOMIC_RELEASE);
+}
+
+/* =========================================================================
+ * Wave 39: Ricoh GR-Style Pure Fixed-Point Instant Snap Focus Controller
+ *          (0 FP, 0 NVRAM, closed-loop diopter-space servo + ring-touch guard)
+ * ========================================================================= */
+static inline void fh_normalize_optics(fh_u32 raw_focal, fh_u16 raw_ap,
+                                       fh_u32 cine_num, fh_u32 cine_den,
+                                       fh_u32 *out_focal_mm, fh_u16 *out_fno_x10) {
+    fh_u32 fmm = 0u;
+    if (raw_focal >= 40u && raw_focal <= 20000u)      fmm = (raw_focal + 5u) / 10u;
+    else if (raw_focal >= 4u && raw_focal <= 2000u)   fmm = raw_focal;
+    fh_u32 fno = 0u;
+    if (raw_ap >= 50u && raw_ap <= 6400u)             fno = ((fh_u32)raw_ap + 5u) / 10u;
+    else if (raw_ap >= 5u && raw_ap <= 640u)          fno = (fh_u32)raw_ap;
+    else if (cine_num > 0u && cine_den > 0u)          fno = (cine_num * 10u + (cine_den >> 1u)) / cine_den;
+    if (fno < 5u || fno > 640u) fno = 0u;
+    if (out_focal_mm) *out_focal_mm = fmm;
+    if (out_fno_x10)  *out_fno_x10  = (fh_u16)fno;
+}
+
+/* Thin-lens hyperfocal distance H = f^2 / (N * CoC) + f in mm (0 FP!). */
+static inline fh_u32 fh_calc_hyperfocal_mm(fh_u32 focal_mm, fh_u16 fno_x10, fh_u32 apsc_mode) {
+    if (focal_mm < 4u || focal_mm > 2000u || fno_x10 < 5u || fno_x10 > 640u) {
+        return 3000u; /* Safe 3.0 m street fallback if manual/unreported optics */
+    }
+    fh_u32 coc_um = (apsc_mode != 0u) ? FH_SNAP_COC_APSC_UM : FH_SNAP_COC_FF_UM;
+    fh_u64 f   = (fh_u64)focal_mm;
+    fh_u64 num = f * f * 10000ULL;
+    fh_u64 den = (fh_u64)fno_x10 * (fh_u64)coc_um;
+    fh_u64 h   = (num + (den >> 1u)) / den + f;
+    if (h < 500ULL)   h = 500ULL;
+    if (h > 60000ULL) h = 60000ULL;
+    return (fh_u32)h;
+}
+
+static inline fh_u32 fh_snap_preset_target_mm(fh_u32 preset, fh_u32 focal_mm,
+                                              fh_u16 fno_x10, fh_u32 apsc_mode) {
+    if (preset == FH_SNAP_1_5M) return 1500u;
+    if (preset == FH_SNAP_2_5M) return 2500u;
+    if (preset == FH_SNAP_5_0M) return 5000u;
+    if (preset == FH_SNAP_HYP)  return fh_calc_hyperfocal_mm(focal_mm, fno_x10, apsc_mode);
+    return 0u;
+}
+
+/* Wave 40 intuitive Snap Focus UXMB toasts (fit <= 36 B inside 48 B slot).
+ * Note: To also map a physical GM lens Focus Hold button (e.g. FE 24mm F1.4 GM) in Sony UI:
+ *   Setup -> Operation Customize -> Custom Key -> Focus Hold Button -> Focus Hold
+ * (Hardware InfraInput key 0x000070F4 is also polled directly in RAM when Snap Focus is active!) */
+static inline const char *fh_snap_preset_toast(fh_u32 preset) {
+    static const char k_tbl[5][40] = {
+        "SNAP FOCUS \xC2\xB7 OFF",
+        "SNAP 1.5M \xC2\xB7 PRESS AGAIN TO CYCLE",
+        "SNAP 2.5M \xC2\xB7 PRESS AGAIN TO CYCLE",
+        "SNAP 5.0M \xC2\xB7 PRESS AGAIN TO CYCLE",
+        "SNAP HYPERFOCAL \xC2\xB7 PRESS AGAIN",
+    };
+    return k_tbl[(preset < 5u) ? preset : 0u];
+}
+
+/* Intuitive cycle order starting at classic Ricoh GR 2.5m: 2.5m -> 5.0m -> Hyperfocal -> 1.5m */
+static inline fh_u32 fh_snap_next_preset(fh_u32 cur) {
+    if (cur == FH_SNAP_2_5M) return FH_SNAP_5_0M;
+    if (cur == FH_SNAP_5_0M) return FH_SNAP_HYP;
+    if (cur == FH_SNAP_HYP)  return FH_SNAP_1_5M;
+    return FH_SNAP_2_5M;
+}
+
+static inline fh_u32 fh_dist_to_udiopter(fh_u32 dist_mm) {
+    if (dist_mm == 0u || dist_mm >= FH_SNAP_DIST_INF_MM) return 0u;
+    if (dist_mm < 50u) dist_mm = 50u;
+    return (fh_u32)(1000000000ULL / (fh_u64)dist_mm);
+}
+
+static inline void fh_snap_ctrl_init(fh_snap_ctrl_t *c, fh_u32 preset, fh_u32 target_mm,
+                                     fh_u32 start_pos, fh_u32 lens_id) {
+    if (!c) return;
+    fh_u32 aim = target_mm;
+    fh_u32 lo  = target_mm;
+    fh_u32 hi  = target_mm;
+    if (preset == FH_SNAP_HYP) {
+        /* Aim at 1.04*H, accept [H .. 1.125*H] so far DoF is guaranteed infinity */
+        aim = target_mm + (target_mm + 12u) / 25u;
+        lo  = target_mm;
+        hi  = target_mm + (target_mm + 4u) / 8u;
+    } else {
+        /* Exact street zone target: accept +/- 4% (e.g. 2.5m -> 2400..2600 mm) */
+        fh_u32 tol = (target_mm + 12u) / 25u;
+        if (tol < 40u) tol = 40u;
+        lo = (target_mm > tol) ? (target_mm - tol) : 50u;
+        hi = target_mm + tol;
+    }
+    c->preset           = preset;
+    c->target_mm        = target_mm;
+    c->aim_mm           = aim;
+    c->lo_band_mm       = lo;
+    c->hi_band_mm       = hi;
+    c->aim_ud           = fh_dist_to_udiopter(aim);
+    c->expected_lens_id = lens_id;
+    c->elapsed_ms       = 0u;
+    c->tick_count       = 0u;
+    c->prev_pos         = start_pos;
+    c->has_prev         = 1u;
+    c->last_cmd_dir     = 0;
+    c->last_cmd_step    = 0u;
+    c->best_err_ud      = 0xFFFFFFFFu;
+    c->stall_ticks      = 0u;
+    c->opp_ticks        = 0u;
+    c->settle_ticks     = 0u;
+    c->status           = FH_SNAP_ST_SEEKING;
+    c->abort_reason     = FH_SNAP_ERR_OK;
+}
+
+static inline fh_u32 fh_snap_ctrl_step(fh_snap_ctrl_t *c, fh_u32 meas_pos, fh_u32 meas_dist_mm,
+                                       fh_u32 meas_lens_id, fh_u32 read_err, fh_u32 cancel,
+                                       fh_u32 dt_ms, fh_snap_cmd_t *out_cmd) {
+    out_cmd->kind = FH_SNAP_CMD_NONE;
+    out_cmd->dir  = 0;
+    out_cmd->step = 0u;
+    if (!c || c->status != FH_SNAP_ST_SEEKING) return c ? c->status : FH_SNAP_ST_IDLE;
+
+    if (cancel != 0u) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_CANCEL;
+        return FH_SNAP_ST_ABORT;
+    }
+    if (read_err != 0u || meas_lens_id == 0u) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_NO_LENS;
+        return FH_SNAP_ST_ABORT;
+    }
+    if (c->expected_lens_id != 0u && meas_lens_id != c->expected_lens_id) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_LENS_SWAP;
+        return FH_SNAP_ST_ABORT;
+    }
+    if (meas_dist_mm == 0u) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_UNENCODED;
+        return FH_SNAP_ST_ABORT;
+    }
+
+    if (dt_ms == 0u) dt_ms = FH_TICK_MS;
+    if (dt_ms > 250u) dt_ms = 250u;
+    c->elapsed_ms += dt_ms;
+    c->tick_count++;
+
+    /* Manual focus ring touch guard: never fight the photographer's hand! */
+    if (c->tick_count > 1u && c->has_prev && c->last_cmd_dir != 0) {
+        fh_i32 dpos = (fh_i32)meas_pos - (fh_i32)c->prev_pos;
+        fh_i32 along = dpos * c->last_cmd_dir;
+        if (along < -24) {
+            out_cmd->kind = FH_SNAP_CMD_STOP;
+            c->status = FH_SNAP_ST_ABORT;
+            c->abort_reason = FH_SNAP_ERR_RING_TOUCH;
+            return FH_SNAP_ST_ABORT;
+        }
+        if (along < -6) {
+            c->opp_ticks++;
+            if (c->opp_ticks >= 2u) {
+                out_cmd->kind = FH_SNAP_CMD_STOP;
+                c->status = FH_SNAP_ST_ABORT;
+                c->abort_reason = FH_SNAP_ERR_RING_TOUCH;
+                return FH_SNAP_ST_ABORT;
+            }
+        } else {
+            c->opp_ticks = 0u;
+        }
+    }
+
+    /* Acceptance band check */
+    if (meas_dist_mm >= c->lo_band_mm && meas_dist_mm <= c->hi_band_mm &&
+        meas_dist_mm < FH_SNAP_DIST_INF_MM) {
+        c->settle_ticks++;
+        c->prev_pos = meas_pos;
+        if (c->settle_ticks >= 2u || c->tick_count == 1u) {
+            out_cmd->kind = FH_SNAP_CMD_STOP;
+            c->status = FH_SNAP_ST_LOCKED;
+            c->abort_reason = FH_SNAP_ERR_OK;
+            return FH_SNAP_ST_LOCKED;
+        }
+        c->last_cmd_dir  = 0;
+        c->last_cmd_step = 0u;
+        return FH_SNAP_ST_SEEKING;
+    }
+    c->settle_ticks = 0u;
+
+    /* Diopter-space closed-loop error: cur_ud > aim_ud => focused too close => drive Far (+1) */
+    fh_u32 cur_ud = fh_dist_to_udiopter(meas_dist_mm);
+    fh_i32 err_ud = (fh_i32)cur_ud - (fh_i32)c->aim_ud;
+    fh_u32 abs_ud = (err_ud >= 0) ? (fh_u32)err_ud : (fh_u32)(-err_ud);
+    fh_i32 dir    = (err_ud > 0) ? 1 : ((err_ud < 0) ? -1 : ((meas_dist_mm < c->aim_mm) ? 1 : -1));
+
+    fh_u32 dpos_abs = (meas_pos >= c->prev_pos) ? (meas_pos - c->prev_pos) : (c->prev_pos - meas_pos);
+    if (abs_ud + 500u < c->best_err_ud || dpos_abs >= 1u) {
+        if (abs_ud < c->best_err_ud) c->best_err_ud = abs_ud;
+        c->stall_ticks = 0u;
+    } else if (c->last_cmd_dir != 0) {
+        c->stall_ticks++;
+    }
+    c->prev_pos = meas_pos;
+    c->has_prev = 1u;
+
+    if (c->elapsed_ms >= FH_SNAP_TIMEOUT_MS) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_TIMEOUT;
+        return FH_SNAP_ST_ABORT;
+    }
+    if (c->stall_ticks >= FH_SNAP_STALL_LIMIT) {
+        out_cmd->kind = FH_SNAP_CMD_STOP;
+        c->status = FH_SNAP_ST_ABORT;
+        c->abort_reason = FH_SNAP_ERR_STALL;
+        return FH_SNAP_ST_ABORT;
+    }
+
+    if (abs_ud >= 250000u) {
+        out_cmd->kind = FH_SNAP_CMD_MF_STEP;
+        out_cmd->step = 32u;
+    } else if (abs_ud >= 80000u) {
+        out_cmd->kind = FH_SNAP_CMD_MF_STEP;
+        out_cmd->step = 14u;
+    } else if (abs_ud >= 25000u) {
+        out_cmd->kind = FH_SNAP_CMD_MF_STEP;
+        out_cmd->step = 5u;
+    } else {
+        out_cmd->kind = FH_SNAP_CMD_MICRO;
+        out_cmd->step = 1u;
+    }
+    out_cmd->dir     = dir;
+    c->last_cmd_dir  = dir;
+    c->last_cmd_step = out_cmd->step;
+    return FH_SNAP_ST_SEEKING;
 }
 
 #endif /* FOCUS_HOLD_CORE_H */

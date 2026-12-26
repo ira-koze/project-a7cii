@@ -186,12 +186,16 @@ for lv in (16, 17):
 # PART 2: CPU 1 (appFw.so — cineei_ui_c2_v1, L19/L20)
 # ==============================================================================
 # 2a. Host-test cineei_stubs_v1.c
-run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     str(_paths.find_file("test_cineei_stubs_v1.c")),
-     str(_paths.find_file("cineei_stubs_v1.c")),
-     str(_paths.find_file("cineei_logic.c")),
-     "-o", str(_paths.host_exe((_paths.work_dir("build_cineei_v1") / "test_cineei_stubs_v1.exe")))])
-print(run([str(_paths.host_exe((_paths.work_dir("build_cineei_v1") / "test_cineei_stubs_v1.exe")))]).strip())
+if not _paths.skip_host_tests():
+    _test_exe = _paths.host_exe(_paths.work_dir("build_cineei_v1") / "test_cineei_stubs_v1.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
+         str(_paths.find_file("test_cineei_stubs_v1.c")),
+         str(_paths.find_file("cineei_stubs_v1.c")),
+         str(_paths.find_file("cineei_logic.c")),
+         "-o", str(_test_exe)])
+    print(run([str(_test_exe)]).strip())
+else:
+    print("  [SKIP] Host test_cineei_stubs_v1 skipped (A7CII_SKIP_HOST_TESTS=1)")
 
 # 2b. Cross-compile cineei_stubs_v1.c -> 0x1656900
 c_file = _paths.find_file("cineei_stubs_v1.c")

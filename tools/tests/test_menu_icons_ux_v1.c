@@ -205,8 +205,10 @@ static int run_real_aarch64_cave_exec_test(void) {
     iso_tramp_fn  fn_iso  = (iso_tramp_fn)(uintptr_t)(arena + UXER_TRAMP_ISO_VA);
 
     reset_env();
-    /* 1. Default-ON on first open/lookup -> curated Open Gate / Menu Icons & UX / Camera Arcade MIDs active! */
+    /* 1. Default-ON on first open/lookup -> curated Open Gate / Cinema Scopes / Menu Icons & UX / Camera Arcade MIDs active! */
     CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x02003C34u); /* Open Gate (mid=0x009A) */
+    CHECK(fn_icon((void *)0x1234, 0x0415u) == 0x020023A3u); /* Cinema Scopes (mid=0x0415 -> Scope Curve, NOT Zebra 0x02000F8D!) */
+    CHECK(fn_icon((void *)0x1234, 0x0415u) != 0x02000F8Du);
     CHECK(fn_icon((void *)0x1234, 0x016Eu) == 0x02002607u); /* Menu Icons & UX (mid=0x016E) */
     CHECK(fn_icon((void *)0x1234, 0x016Fu) == 0x0200483Au); /* Camera Arcade (mid=0x016F) */
     /* 1b. Explicit Row 0 Off -> real cave falls straight through to stock stub (0x570C0001) */
@@ -265,6 +267,8 @@ int main(void) {
 
     /* 2. Bespoke Cinema Lab Icon Mapper (all 43 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
     CHECK(UXER_N_ICON_ENTRIES == 43u);
+    CHECK(uxer_hook_get_item_icon(0x0415u) == 0x020023A3u); /* Cinema Scopes (didx=0x0422 -> mid=0x0415: Scope Curve) */
+    CHECK(uxer_hook_get_item_icon(0x0415u) != 0x02000F8Du); /* Never Zebra 3-diagonal-lines box! */
     CHECK(uxer_hook_get_item_icon(0x0297u) == 0x02002F80u); /* Bad-Pixel DDX (didx=0x02A3 -> mid=0x0297) */
     CHECK(uxer_hook_get_item_icon(0x016Fu) == 0x0200483Au); /* Camera Arcade (didx=0x0172 -> mid=0x016F) */
     for (u32 i = 0u; i < UXER_N_ICON_ENTRIES; i++) {

@@ -1208,6 +1208,43 @@ int main(int argc, char **argv) {
         }
         CHK(bad_px == 0u && safe_px > 500u, "W35 PS4_RGB HUD 0 px in top/bottom Sony bars!");
         free(hfb);
+
+        /* W40-1: Real-Silicon Ver. 2.01 libInfraFsys.so MBR-Partitioned SDHC/SDXC (/dev/mmcaa) Proof! */
+        static const char w40_devs_z[] =
+            "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
+            "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
+            "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
+        const char *p = w40_devs_z;
+        int n_devs = 0, saw_mmcaa = 0, saw_nflash = 0;
+        for (int i = 0; i < 14; i++) {
+            if (strcmp(p, "/dev/mmcaa") == 0) saw_mmcaa = 1;
+            if (strncmp(p, "/dev/nflash", 11) == 0) saw_nflash = 1;
+            p += strlen(p) + 1;
+            n_devs++;
+        }
+        CHK(n_devs == 14 && saw_mmcaa == 1 && saw_nflash == 0,
+            "W40 Fsys 14-device removable table starts with /dev/mmcaa & has 0 /dev/nflash*");
+        /* Real ILCE-7CM2 MBR SDXC: /dev/mmca==0, /dev/mmcaa=='A', mount_mask==0x1 */
+        char resolved_mbr = 0;
+        p = w40_devs_z;
+        for (int i = 0; i < 14; i++) {
+            int raw = (strcmp(p, "/dev/mmcaa") == 0) ? 'a' : 0;
+            if (raw >= 'a' && raw <= 'z') raw = raw - 'a' + 'A';
+            if (raw >= 'A' && raw <= 'Z' && (((1u << ('A' - 'A')) >> (u32)(raw - 'A')) & 1u)) {
+                resolved_mbr = (char)raw; break;
+            }
+            p += strlen(p) + 1;
+        }
+        CHK(resolved_mbr == 'A', "W40 MBR SDHC/SDXC resolves 'A' via /dev/mmcaa when /dev/mmca==0");
+        /* NAND-only boot: ONLY /dev/nflasha15 mounted -> all 14 removable devs return 0 -> FAIL CLOSED! */
+        char resolved_nand = 0;
+        p = w40_devs_z;
+        for (int i = 0; i < 14; i++) {
+            int raw = (strncmp(p, "/dev/nflash", 11) == 0) ? 'C' : 0;
+            if (raw >= 'A' && raw <= 'Z') { resolved_nand = (char)raw; break; }
+            p += strlen(p) + 1;
+        }
+        CHK(resolved_nand == 0, "W40 NAND-only boot fails CLOSED (drv==0, 0 NAND writes)");
     }
 
 

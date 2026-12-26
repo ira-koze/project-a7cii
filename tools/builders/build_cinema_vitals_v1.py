@@ -123,10 +123,12 @@ APPFW_TEMP_STATE_BOX_OFF = 0x07E73728
 APPFW_TEMP_WARN_MAIN_OFF = 0x07E5DF90
 APPFW_GETTER_BATT_VOLT   = 0x02864EE4
 APPFW_BATT_VOLT_OFF      = 0x07E6B790
-APPFW_GETTER_ROLL        = 0x0287A570
-APPFW_ROLL_OFF           = 0x07E82720
-APPFW_GETTER_PITCH       = 0x0287A598
-APPFW_PITCH_OFF          = 0x07E82758
+APPFW_GETTER_IMU_INV     = 0x02861BFC  # Ver. 2.01 PRM 0x02D1 -> 0x07E66A50 (0 = IMU valid)
+APPFW_IMU_INV_OFF        = 0x07E66A50
+APPFW_GETTER_ROLL        = 0x0287A598  # Ver. 2.01 PRM 0x0F92 -> 0x07E82758 ([0..359] whole deg)
+APPFW_ROLL_OFF           = 0x07E82758
+APPFW_GETTER_PITCH       = 0x0287A5C0  # Ver. 2.01 PRM 0x0F93 -> 0x07E82778 (signed whole deg)
+APPFW_PITCH_OFF          = 0x07E82778
 APPFW_MOV_FMT_FN         = 0x0286608C
 APPFW_MOV_FMT_OFF        = 0x07E6CBD8
 APPFW_MOV_FMT_BAK_OFF    = 0x07E6CBE0
@@ -289,6 +291,7 @@ def build_pool_header(pool_h: Path):
     g_imager_temp  = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMAGER_TEMP, 20))
     g_board_temp   = struct.unpack("<5I", appfw.at(APPFW_GETTER_BOARD_TEMP, 20))
     g_batt_volt    = struct.unpack("<5I", appfw.at(APPFW_GETTER_BATT_VOLT, 20))
+    g_imu_inv      = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMU_INV, 20))
     g_roll         = struct.unpack("<5I", appfw.at(APPFW_GETTER_ROLL, 20))
     g_pitch        = struct.unpack("<5I", appfw.at(APPFW_GETTER_PITCH, 20))
     g_mov_fmt      = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
@@ -316,10 +319,27 @@ def build_pool_header(pool_h: Path):
     for name, w in (
         ("SYSMODE", g_sysmode), ("REC_STATUS", g_rec_status),
         ("IMAGER_TEMP", g_imager_temp), ("BOARD_TEMP", g_board_temp),
-        ("BATT_VOLT", g_batt_volt), ("ROLL", g_roll), ("PITCH", g_pitch),
+        ("BATT_VOLT", g_batt_volt), ("IMU_INV", g_imu_inv), ("ROLL", g_roll), ("PITCH", g_pitch),
         ("MOV_FMT", g_mov_fmt), ("FPS_FMT5", g_fps_fmt5),
     ):
         assert w[4] == 0xD65F03C0, f"Getter {name} prologue[4] != RET (0x{w[4]:08x})"
+    # Disassembly-decode build-time proof: exact Ver. 2.01 ADRP+3xADD targets for IMU_INV/ROLL/PITCH!
+    for _gnm, _gva, _goff in (
+        ("IMU_INV", APPFW_GETTER_IMU_INV, APPFW_IMU_INV_OFF),
+        ("ROLL",    APPFW_GETTER_ROLL,    APPFW_ROLL_OFF),
+        ("PITCH",   APPFW_GETTER_PITCH,   APPFW_PITCH_OFF),
+    ):
+        _w0, _w1, _w2, _w3 = struct.unpack("<4I", appfw.at(_gva, 16))
+        assert (_w0 & 0x9F000000) == 0x90000000, f"{_gnm} w0 not ADRP"
+        _imm = (((_w0 >> 5) & 0x7FFFF) << 2) | ((_w0 >> 29) & 0x3)
+        if _imm & (1 << 20):
+            _imm -= (1 << 21)
+        _addr = (_gva & ~0xFFF) + (_imm << 12)
+        for _wi in (_w1, _w2, _w3):
+            assert (_wi & 0xFF800000) == 0x91000000, f"{_gnm} insn 0x{_wi:08x} not ADD imm"
+            _sh = 12 if ((_wi >> 22) & 1) else 0
+            _addr += ((_wi >> 10) & 0xFFF) << _sh
+        assert _addr == _goff, f"{_gnm} getter 0x{_gva:x} decodes to 0x{_addr:x}, expected 0x{_goff:x}"
     assert g_draw_state_b[6] == 0xD65F03C0
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
     assert appfw.relative[APPFW_DRAW_STATE_B_GOT] == APPFW_DRAW_STATE_B_OFF
@@ -445,6 +465,8 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_TEMP_WARN_MAIN_OFF  0x{APPFW_TEMP_WARN_MAIN_OFF:x}UL",
         f"#define APPFW_GETTER_BATT_VOLT    0x{APPFW_GETTER_BATT_VOLT:x}UL",
         f"#define APPFW_BATT_VOLT_OFF       0x{APPFW_BATT_VOLT_OFF:x}UL",
+        f"#define APPFW_GETTER_IMU_INV      0x{APPFW_GETTER_IMU_INV:x}UL",
+        f"#define APPFW_IMU_INV_OFF         0x{APPFW_IMU_INV_OFF:x}UL",
         f"#define APPFW_GETTER_ROLL         0x{APPFW_GETTER_ROLL:x}UL",
         f"#define APPFW_ROLL_OFF            0x{APPFW_ROLL_OFF:x}UL",
         f"#define APPFW_GETTER_PITCH        0x{APPFW_GETTER_PITCH:x}UL",
@@ -478,6 +500,7 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_IMAGER_TEMP[5]   = {{ {fmt_u32(g_imager_temp)} }};",
         f"static const u32 G_BOARD_TEMP[5]    = {{ {fmt_u32(g_board_temp)} }};",
         f"static const u32 G_BATT_VOLT[5]     = {{ {fmt_u32(g_batt_volt)} }};",
+        f"static const u32 G_IMU_INV[5]       = {{ {fmt_u32(g_imu_inv)} }};",
         f"static const u32 G_ROLL[5]          = {{ {fmt_u32(g_roll)} }};",
         f"static const u32 G_PITCH[5]         = {{ {fmt_u32(g_pitch)} }};",
         f"static const u32 G_MOV_FMT[5]       = {{ {fmt_u32(g_mov_fmt)} }};",

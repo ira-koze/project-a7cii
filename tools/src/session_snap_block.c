@@ -1344,7 +1344,11 @@ void snap_boot_kick(void) {
  * 5 Native Sony Menu Callbacks (`snap_avail` pinned @ +0x40 for leaf+0xA8!)
  *   - snap_get() is 100% lock-free (0 svc, 0 bl, 0 blr — verified by Capstone!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 snap_avail(void) {
     ensure_labels();
     (void)ensure_worker_started(DATA());

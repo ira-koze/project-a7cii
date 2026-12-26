@@ -79,7 +79,24 @@ static void test_uuid_v4(void) {
     CHECK(strcmp(u1, u2) != 0, "Distinct entropy produces distinct UUIDs");
 }
 
+static int g_alp_mock_mmcaa = 0, g_alp_mock_calls = 0, g_alp_mock_bad = 0;
+static int alp_mock_gdl(const char *dev) {
+    g_alp_mock_calls++;
+    if (!alp_fsys_is_removable_dev(dev)) { g_alp_mock_bad++; return 'A'; }
+    if (strcmp(dev, "/dev/mmcaa") == 0) return g_alp_mock_mmcaa;
+    return 0;
+}
+
 static void test_fsys_0nand_validators(void) {
+    CHECK(alp_fsys_is_removable_dev("/dev/mmcaa") == 1 && alp_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
+    CHECK(alp_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
+    CHECK(alp_fsys_is_removable_dev("/dev/nflasha15") == 0 && alp_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash blocked");
+    g_alp_mock_mmcaa = 'A'; g_alp_mock_calls = 0; g_alp_mock_bad = 0;
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x01u, 1) == 'A' && g_alp_mock_calls == 1 && g_alp_mock_bad == 0, "MBR /dev/mmcaa resolved A on 1st probe");
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x02u, 1) == 0, "Unmounted /dev/mmcaa bit fails closed");
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0x00u, 0) == 'A', "Optional GetMountDrives (have_mask=0) works");
+    g_alp_mock_mmcaa = 0; g_alp_mock_calls = 0;
+    CHECK(alp_fsys_probe_removable(alp_mock_gdl, 0xFFu, 1) == 0 && g_alp_mock_calls == 14 && g_alp_mock_bad == 0, "No SD fails closed after 14 removable probes (0 NAND)");
     CHECK(alp_fsys_validate_drive('A', 0, 0x01u) == 'A', "mmca mounted A accepted");
     CHECK(alp_fsys_validate_drive(0, 'b', 0x02u) == 'B', "mmcb lowercase normalized to B");
     CHECK(alp_fsys_validate_drive('A', 0, 0x04u) == 0,   "Unmounted drive bit fails closed");

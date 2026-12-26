@@ -2043,7 +2043,11 @@ u8 *mlut_hook_isbin(u8 *stock_tbl) {
  * ========================================================================= */
 
 /* Pinned at pb_block + 0x40 (.text.1avail): RX cave computes pb_block = *(0x059eca18 + 0xa8) - 0x40! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 mlut_avail(void) {
     ensure_labels();
     u32 sm = read_sysmode();

@@ -345,7 +345,7 @@ def build_pool_header_text():
         f"static const fg_u32 G_INST[7]         = {{ {fmt_u32(g_inst)} }};",
         f"static const fg_u32 G_MKTEXT[8]       = {{ {fmt_u32(g_mktext)} }};",
         f"static const fg_u32 G_DRAW_STATE_B[7] = {{ {fmt_u32(g_dsb)} }};",
-        "static const struct fg_label_slot FG_LABELS[FG_NLABELS] = {",
+        "static const struct fg_label_slot FG_LABELS[FG_NLABELS] __attribute__((aligned(16))) = {",
     ]
     for va_a, va_b, ea, eb, txt in labels:
         lines.append(f'    {{ 0x{va_a:x}u, 0x{va_b:x}u, 0x{ea:08x}u, 0x{eb:08x}u, "{txt}" }},')

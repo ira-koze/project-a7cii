@@ -78,7 +78,11 @@ typedef u64 __attribute__((aligned(1))) ua_u64;
 /* ============================================================================
  * Compact shared noinline cores (eliminates duplicate clamp/StopEV code!)
  * ============================================================================ */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.c2_core_stopev")))
+#else
+__attribute__((noinline))
+#endif
 static u32 sync_stopev_val_core(u32 *p, u32 idx) {
     /* idx: 0 = StopEV_1e0e (Quick), 1 = StopEV_Low (1e0f), 2 = StopEV_High (1e10) */
     const u8 *b = (const u8 *)p;
@@ -100,7 +104,11 @@ static u32 sync_stopev_val_core(u32 *p, u32 idx) {
     return s;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.c2_core_stopev")))
+#else
+__attribute__((noinline))
+#endif
 static u32 *sync_stopev_ptr_core(u32 *p, u32 idx) {
     (void)sync_stopev_val_core(p, idx);
     return p;
@@ -109,19 +117,25 @@ static u32 *sync_stopev_ptr_core(u32 *p, u32 idx) {
 /* ============================================================================
  * CAVE 1 (0x1656900..0x1656aff, 512 B): Core pointer & inhibit getter stubs
  * ============================================================================ */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_highbase")))
+#endif
 u32 *cineei_set_highbase_3200(u32 *p) {
     *(volatile u32 *)p = 0x14u;
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_thresh")))
+#endif
 u32 *cineei_set_quick_thresh(u32 *p) {
     *(volatile u32 *)p = 0x0du;
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_logshoot")))
+#endif
 u8 *cineei_clr_log_shooting(u8 *st) {
     u8 flex_inh = *(volatile u8 *)(st + 0x16);
     *(volatile u8 *)(st + 0x17) = flex_inh;
@@ -129,7 +143,9 @@ u8 *cineei_clr_log_shooting(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_baseiso_val")))
+#endif
 u32 *cineei_get_base_iso(u32 *p) {
     u32 v = *(volatile u32 *)p;
     if (v >= 2u && *(const volatile u32 *)((const u8 *)p - OFF_BASEISO_VAL_TO_LOG_VAL) == 3u) {
@@ -138,7 +154,9 @@ u32 *cineei_get_base_iso(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_baseiso")))
+#endif
 u8 *cineei_clr_base_iso(u8 *st) {
     const u8 *lp = st - OFF_BASEISO_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -147,25 +165,33 @@ u8 *cineei_clr_base_iso(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eiquick_val")))
+#endif
 u32 *cineei_get_ei_quick(u32 *p) {
     if ((*(volatile u32 *)p - 1u) > 18u) *(volatile u32 *)p = 7u;
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eilow_val")))
+#endif
 u32 *cineei_get_exp_low(u32 *p) {
     if ((*(volatile u32 *)p - 1u) > 12u) *(volatile u32 *)p = 7u;
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eihigh_val")))
+#endif
 u32 *cineei_get_exp_high(u32 *p) {
     if ((*(volatile u32 *)p - 7u) > 12u) *(volatile u32 *)p = 13u;
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eiactive_val")))
+#endif
 u32 *cineei_get_ei_active(u32 *p) {
     if ((*(volatile u32 *)p - 1u) > 18u) {
         u32 bs = *(const volatile u32 *)((const u8 *)p + OFF_EIACTIVE_TO_BASESENS);
@@ -174,7 +200,9 @@ u32 *cineei_get_ei_active(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eiquick")))
+#endif
 u8 *cineei_mask_ei_quick(u8 *st) {
     const u8 *lp = st - OFF_EIQUICK_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -188,7 +216,9 @@ u8 *cineei_mask_ei_quick(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eilow")))
+#endif
 u8 *cineei_mask_exp_low(u8 *st) {
     const u8 *lp = st - OFF_EXPLOW_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -200,7 +230,9 @@ u8 *cineei_mask_exp_low(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c1_eihigh")))
+#endif
 u8 *cineei_mask_exp_high(u8 *st) {
     const u8 *lp = st - OFF_EXPHIGH_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -217,64 +249,92 @@ u8 *cineei_mask_exp_high(u8 *st) {
 /* ============================================================================
  * CAVE 2 (0x1657700..0x16579ff, 768 B): StopEV sync + Raw q[4] getters (+ tramp2)
  * ============================================================================ */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_stopevq_val")))
+#endif
 u32 *cineei_get_stopev_quick(u32 *p) { return sync_stopev_ptr_core(p, 0u); }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_stopevl_val")))
+#endif
 u32 *cineei_get_stopev_low(u32 *p)   { return sync_stopev_ptr_core(p, 1u); }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_stopevh_val")))
+#endif
 u32 *cineei_get_stopev_high(u32 *p)  { return sync_stopev_ptr_core(p, 2u); }
 
 /* Direct-ADRP property table 0x5584c10 q[4] hooks (x0 = page base from stock ADRP!) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_baseiso")))
+#endif
 u32 cineei_raw_base_iso(u8 *page) {
     return *(volatile u32 *)cineei_get_base_iso((u32 *)(page + PG_OFF_BASEISO_VAL));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_thresh")))
+#endif
 u32 cineei_raw_quick_thresh(u8 *page) {
     *(volatile u32 *)(page + PG_OFF_QUICKTHRESH_VAL) = 0x0du;
     return 0x0du;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_eiquick")))
+#endif
 u32 cineei_raw_ei_quick(u8 *page) {
     return *(volatile u32 *)cineei_get_ei_quick((u32 *)(page + PG_OFF_EIQUICK_VAL));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_explow")))
+#endif
 u32 cineei_raw_exp_low(u8 *page) {
     return *(volatile u32 *)cineei_get_exp_low((u32 *)(page + PG_OFF_EXPLOW_VAL));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_exphigh")))
+#endif
 u32 cineei_raw_exp_high(u8 *page) {
     return *(volatile u32 *)cineei_get_exp_high((u32 *)(page + PG_OFF_EXPHIGH_VAL));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_eiactive")))
+#endif
 u32 cineei_raw_ei_active(u8 *page) {
     return *(volatile u32 *)cineei_get_ei_active((u32 *)(page + PG_OFF_EIACTIVE_VAL));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_highbase")))
+#endif
 u32 cineei_raw_highbase(u8 *page) {
     *(volatile u32 *)(page + PG_OFF_HIGHBASE_VAL) = 0x14u;
     return 0x14u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_stopevq")))
+#endif
 u32 cineei_raw_stopev_quick(u8 *page) { return sync_stopev_val_core((u32 *)(page + PG_OFF_STOPEVQ_VAL), 0u); }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_stopevl")))
+#endif
 u32 cineei_raw_stopev_low(u8 *page)   { return sync_stopev_val_core((u32 *)(page + PG_OFF_STOPEVL_VAL), 1u); }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_raw_stopevh")))
+#endif
 u32 cineei_raw_stopev_high(u8 *page)  { return sync_stopev_val_core((u32 *)(page + PG_OFF_STOPEVH_VAL), 2u); }
 
 /* Direct-ADRP property table 0x5584c38 +0x20 (.set) hooks for Group A (page 0x7e6f000; HAITA 0x28bb0c8) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_set_baseiso")))
+#endif
 u32 cineei_set_raw_base_iso(u8 *page) {
     u32 *p = (u32 *)(page + PG_OFF_BASEISO_SET);
     u32 v = *(volatile u32 *)p;
@@ -288,23 +348,31 @@ u32 cineei_set_raw_base_iso(u8 *page) {
     return v;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_set_thresh")))
+#endif
 u32 cineei_set_raw_quick_thresh(u8 *page) {
     *(volatile u32 *)(page + PG_OFF_QUICKTHRESH_SET) = 0x0du;
     return 0x0du;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_set_eiquick")))
+#endif
 u32 cineei_set_raw_ei_quick(u8 *page) {
     return *(volatile u32 *)cineei_get_ei_quick((u32 *)(page + PG_OFF_EIQUICK_SET));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_set_explow")))
+#endif
 u32 cineei_set_raw_exp_low(u8 *page) {
     return *(volatile u32 *)cineei_get_exp_low((u32 *)(page + PG_OFF_EXPLOW_SET));
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.c2_set_exphigh")))
+#endif
 u32 cineei_set_raw_exp_high(u8 *page) {
     return *(volatile u32 *)cineei_get_exp_high((u32 *)(page + PG_OFF_EXPHIGH_SET));
 }

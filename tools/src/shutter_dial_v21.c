@@ -211,7 +211,9 @@ static void switch_shutter_mode(void *ctx, u32 new_mode) {
 }
 
 /* Entry 1 (0x1656b00): C2/Trash button toggle in Movie mode */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_toggle")))
+#endif
 int toggle_shutter_mode(void) {
     if (*appfw_system_mode() != 3u) return 0;
     u64 ctx[4];
@@ -222,7 +224,9 @@ int toggle_shutter_mode(void) {
 }
 
 /* Entry 2: Replaces 0x268448c (step_shutter_angle) -> dial, touch +/-, touch/Fn/Big6 picker (delta=0), remote */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_step")))
+#endif
 void angle_step_hook(void *ctx, int delta) {
     if (delta == 0) {
         if (*appfw_mode_shutter() == 1u && *appfw_shut_busy() == 0u) {
@@ -250,13 +254,17 @@ void angle_step_hook(void *ctx, int delta) {
 }
 
 /* Entry 3: Hooked at 0x1c25654 (native MENU -> Shutter Mode setter) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_mode")))
+#endif
 void menu_set_mode_hook(void *ctx, u32 new_mode) {
     switch_shutter_mode(ctx, new_mode);
 }
 
 /* Entry 4: Hooked at 0x1c25694 (native MENU -> Shutter Angle setter) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_angle")))
+#endif
 void menu_set_angle_hook(void *ctx, u32 new_ang) {
     u8 was_busy = *appfw_shut_busy();
     appfw_set_angle_tx(ctx, new_ang);
@@ -266,7 +274,9 @@ void menu_set_angle_hook(void *ctx, u32 new_ang) {
 }
 
 /* Entry 5: Closed-loop post-commit & post-cpapp auto-resync hook (0x2d9e568 & 0x2ded56c) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_fps")))
+#endif
 void auto_resync_hook(void) {
     if (*appfw_mode_shutter() == 1u) {
         sync_shutter(-1, -1, 1);
@@ -274,7 +284,9 @@ void auto_resync_hook(void) {
 }
 
 /* Entry 6: Hooked at 0x1bfe194 (MID 0x1b1 +0x80: Touch / Fn / Big6 Shutter Mode setter) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_ui_mode")))
+#endif
 void ui_set_mode_hook(u32 new_mode) {
     u64 ctx[4];
     appfw_ctx_init(ctx);

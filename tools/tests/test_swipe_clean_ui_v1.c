@@ -11,7 +11,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 typedef uint8_t  u8;
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "swipe_clean_ui_cave_bytes.h"
 #endif
@@ -38,7 +38,11 @@ static int g_pass = 0, g_fail = 0;
 #define APPFW_GUARD183_OFF    0x07E5D650UL
 #define APPFW_SW_RIGHT_OFF    0x07E72E48UL
 #define APPFW_SW_LEFT_OFF     0x07E72E68UL
+#define APPFW_DISP_MON_OFF     0x07E76C90UL /* PRM 0x0930 (disp_mode_shoot_monitor) */
+#define APPFW_DISP_ST_MON_OFF  0x07E76D70UL /* PRM 0x0937 (disp_mode_still_shoot_monitor) */
+#define APPFW_DISP_MV_MON_OFF  0x07E76E50UL /* PRM 0x093E (disp_mode_movie_shoot_monitor) */
 #define APPFW_DISP_LV_UNIF_OFF 0x07E81B50UL /* PRM 0x0F3B (LiveView Unified Monitor DISP) */
+#define APPFW_DISP_1A61_OFF    0x07EDA5C0UL /* PRM 0x1A61 (Synced LV Monitor DISP status) */
 #define APPFW_DISP_LV_ST_OFF   0x0802B428UL /* PRM 0x3552 (LiveView Stills Monitor DISP) */
 #define APPFW_DISP_LV_MV_OFF   0x0802B450UL /* PRM 0x3553 (LiveView Movie Monitor DISP) */
 #define APPFW_ICON_LEFT_OFF   0x07EF5E28UL
@@ -48,6 +52,7 @@ static int g_pass = 0, g_fail = 0;
 #define APPFW_PRM_UNLOCK_OFF  0x02E068CCUL
 #define APPFW_PRM_FF0_OFF     0x02506FF0UL
 #define APPFW_PRM_218_OFF     0x02506218UL
+#define APPFW_PROP_FLUSH_OFF  0x024CB494UL
 #define APPFW_CPW_INST_OFF    0x017937FCUL
 #define APPFW_CPW_HIDE_OFF    0x01793BB4UL
 
@@ -239,7 +244,7 @@ static void test_reference_model(void) {
     CHK(c.swipe_mute == 1u, "Ref: Swipe #2 then hides Cinema Lab overlays");
 }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 static u64 run_swipe_tramp(u8 *arena, u64 tramp_off, int *regs_ok, int *sp_ok) {
     u64 entry = (u64)(arena + tramp_off);
     u64 io[8] = {
@@ -315,8 +320,9 @@ static void emit_prm_stub(u32 *p, u32 prologue_w0, u32 is_218) {
         p[8] = 0u;                 /* call_count */
         p[9] = 0u;                 /* last_arg0 */
     } else {
-        /* prologue_w0 = stp x29, x30, [sp, #-0x70]! (0xA9B97BFD) or #-0x40! (0xA9BC7BFD) */
-        u32 epilogue = (prologue_w0 == 0xA9B97BFDu) ? 0xA8C77BFDu : 0xA8C47BFDu;
+        /* prologue_w0 = #-0x70! (0xA9B97BFD), #-0x40! (0xA9BC7BFD), or #-0x30! (0xA9BD7BFD) */
+        u32 epilogue = (prologue_w0 == 0xA9B97BFDu) ? 0xA8C77BFDu
+                     : (prologue_w0 == 0xA9BD7BFDu) ? 0xA8C37BFDu : 0xA8C47BFDu;
         p[0] = prologue_w0;
         p[1] = 0x10000109u;        /* adr x9, .+32 (points to p[9] counter) */
         p[2] = 0xB940012Au;        /* ldr w10, [x9] */
@@ -376,9 +382,10 @@ static void test_real_aarch64_cave(void) {
     CHK(arena != MAP_FAILED, "AArch64 129MB appFw arena mmap");
     if (arena == MAP_FAILED) return;
 
-    CHK(mprotect(arena + 0x01655000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "cave page RWX");
+    CHK(mprotect(arena + 0x01654000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "cave page RWX");
     CHK(mprotect(arena + 0x01793000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "cpwidget pages RWX");
     CHK(mprotect(arena + 0x020E0000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "hook pages RWX");
+    CHK(mprotect(arena + 0x024CB000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "prop_flush page RWX");
     CHK(mprotect(arena + 0x02506000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "prm notify pages RWX");
     CHK(mprotect(arena + 0x02E06000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "prm lock pages RWX");
     CHK(mprotect(arena + 0x05A31000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "xpan leaf page RW");
@@ -386,7 +393,9 @@ static void test_real_aarch64_cave(void) {
     CHK(mprotect(arena + 0x05C1E000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "dsb bss page RW");
     CHK(mprotect(arena + 0x07E5D000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "sysmode/guard page RW");
     CHK(mprotect(arena + 0x07E72000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "swipe settings page RW");
+    CHK(mprotect(arena + 0x07E76000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "disp_mon_0930_093E page RW");
     CHK(mprotect(arena + 0x07E81000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "disp_lv_0F3B page RW");
+    CHK(mprotect(arena + 0x07EDA000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "disp_1A61 page RW");
     CHK(mprotect(arena + 0x0802B000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "disp_lv_3552_3553 page RW");
     CHK(mprotect(arena + 0x07EF5000UL, 0x1000, PROT_READ | PROT_WRITE) == 0, "icon active page RW");
 
@@ -403,12 +412,14 @@ static void test_real_aarch64_cave(void) {
     u32 *st_unlock = (u32 *)(arena + APPFW_PRM_UNLOCK_OFF);
     u32 *st_ff0    = (u32 *)(arena + APPFW_PRM_FF0_OFF);
     u32 *st_218    = (u32 *)(arena + APPFW_PRM_218_OFF);
+    u32 *st_flush  = (u32 *)(arena + APPFW_PROP_FLUSH_OFF);
     u32 *st_cpwi   = (u32 *)(arena + APPFW_CPW_INST_OFF);
     u32 *st_cpwh   = (u32 *)(arena + APPFW_CPW_HIDE_OFF);
     emit_prm_stub(st_lock,   0xA9B97BFDu, 0u);
     emit_prm_stub(st_unlock, 0xA9B97BFDu, 0u);
     emit_prm_stub(st_ff0,    0xA9BC7BFDu, 0u);
     emit_prm_stub(st_218,    0x52800021u, 1u);
+    emit_prm_stub(st_flush,  0xA9BD7BFDu, 0u);
     emit_cpw_inst_stub(st_cpwi);
     emit_cpw_hide_stub(st_cpwh);
 
@@ -439,22 +450,40 @@ static void test_real_aarch64_cave(void) {
     volatile u32 *p_sw_r       = (volatile u32 *)(arena + APPFW_SW_RIGHT_OFF);
     volatile u32 *p_sw_l       = (volatile u32 *)(arena + APPFW_SW_LEFT_OFF);
     volatile u32 *p_disp_mon   = (volatile u32 *)(arena + APPFW_DISP_LV_UNIF_OFF);
+    volatile u32 *p_disp_mon8  = (volatile u32 *)(arena + APPFW_DISP_LV_UNIF_OFF + 0x08UL);
     volatile u32 *p_disp_st    = (volatile u32 *)(arena + APPFW_DISP_LV_ST_OFF);
+    volatile u32 *p_disp_st8   = (volatile u32 *)(arena + APPFW_DISP_LV_ST_OFF   + 0x08UL);
     volatile u32 *p_disp_mv    = (volatile u32 *)(arena + APPFW_DISP_LV_MV_OFF);
-    volatile u32 *p_stage_mon  = (volatile u32 *)(arena + APPFW_DISP_LV_UNIF_OFF + 0x18UL);
-    volatile u32 *p_stage_st   = (volatile u32 *)(arena + APPFW_DISP_LV_ST_OFF   + 0x18UL);
-    volatile u32 *p_stage_mv   = (volatile u32 *)(arena + APPFW_DISP_LV_MV_OFF   + 0x18UL);
+    volatile u32 *p_disp_mv8   = (volatile u32 *)(arena + APPFW_DISP_LV_MV_OFF   + 0x08UL);
+    volatile u32 *p_m_unif     = (volatile u32 *)(arena + APPFW_DISP_MON_OFF);
+    volatile u32 *p_m_st       = (volatile u32 *)(arena + APPFW_DISP_ST_MON_OFF);
+    volatile u32 *p_m_mv       = (volatile u32 *)(arena + APPFW_DISP_MV_MON_OFF);
+    volatile u32 *p_1a61       = (volatile u32 *)(arena + APPFW_DISP_1A61_OFF);
+    volatile u32 *p_1a61_8     = (volatile u32 *)(arena + APPFW_DISP_1A61_OFF    + 0x08UL);
+    volatile u32 *p_meta_mon   = (volatile u32 *)(arena + APPFW_DISP_LV_UNIF_OFF + 0x18UL);
+    volatile u32 *p_meta_st    = (volatile u32 *)(arena + APPFW_DISP_LV_ST_OFF   + 0x18UL);
+    volatile u32 *p_meta_mv    = (volatile u32 *)(arena + APPFW_DISP_LV_MV_OFF   + 0x18UL);
     volatile u32 *p_vis_l      = (volatile u32 *)(arena + APPFW_ICON_LEFT_OFF);
+    volatile u32 *p_vis_l8     = (volatile u32 *)(arena + APPFW_ICON_LEFT_OFF    + 0x08UL);
     volatile u32 *p_vis_r      = (volatile u32 *)(arena + APPFW_ICON_RIGHT_OFF);
+    volatile u32 *p_vis_r8     = (volatile u32 *)(arena + APPFW_ICON_RIGHT_OFF   + 0x08UL);
     volatile u32 *p_dsb        = (volatile u32 *)(arena + APPFW_DSB_OFF);
-    u32 shad_mon = 0u, shad_still = 0u, shad_movie = 0u;
+    u32 shad_mon = 0u, shad_still = 0u, shad_movie = 0u, shad_093e = 0u, shad_1a61 = 0u, shad_vl = 0u;
     *(u64 *)(arena + APPFW_DISP_LV_UNIF_OFF + 0x10UL) = (u64)&shad_mon;
     *(u64 *)(arena + APPFW_DISP_LV_ST_OFF   + 0x10UL) = (u64)&shad_still;
     *(u64 *)(arena + APPFW_DISP_LV_MV_OFF   + 0x10UL) = (u64)&shad_movie;
+    *(u64 *)(arena + APPFW_DISP_MV_MON_OFF  + 0x10UL) = (u64)&shad_093e;
+    *(u64 *)(arena + APPFW_DISP_1A61_OFF    + 0x10UL) = (u64)&shad_1a61;
+    *(u64 *)(arena + APPFW_ICON_LEFT_OFF    + 0x10UL) = (u64)&shad_vl;
+    /* Sentinel flags in [+0x18] (PrmMeta mode-enable flags): MUST NEVER be clobbered! */
+    *p_meta_mon = 0x01010101u;
+    *p_meta_st  = 0x01010101u;
+    *p_meta_mv  = 0x01010101u;
 
-    __builtin___clear_cache((char *)(arena + 0x01655000UL), (char *)(arena + 0x01657000UL));
+    __builtin___clear_cache((char *)(arena + 0x01654000UL), (char *)(arena + 0x01656000UL));
     __builtin___clear_cache((char *)(arena + 0x01793000UL), (char *)(arena + 0x01795000UL));
     __builtin___clear_cache((char *)(arena + 0x020E0000UL), (char *)(arena + 0x020E2000UL));
+    __builtin___clear_cache((char *)(arena + 0x024CB000UL), (char *)(arena + 0x024CD000UL));
     __builtin___clear_cache((char *)(arena + 0x02506000UL), (char *)(arena + 0x02508000UL));
     __builtin___clear_cache((char *)(arena + 0x02E06000UL), (char *)(arena + 0x02E08000UL));
 
@@ -462,22 +491,28 @@ static void test_real_aarch64_cave(void) {
     u64 r;
     struct ux_toast_slot *sl;
 
-    /* ---- Case A: Movie Double Swipe Right (DISP=HISTOGRAM + Touch Icons -> #1 hides ALL Sony + CP widgets; #2 hides Cinema HUD!) ---- */
+    /* ---- Case A: Movie Double Swipe Right (DISP=HISTOGRAM + Touch Icons -> #1 hides ALL 5 DISP PRMs + PROP_FLUSH + CP widgets; #2 hides Cinema HUD!) ---- */
     *p_sm = 3u; *p_g183 = 0u; *p_sw_r = 1u; *p_sw_l = 1u; *p_vis_l = 1u; *p_vis_r = 1u;
-    *p_disp_mon = DISP_HISTOGRAM; shad_mon = DISP_HISTOGRAM;
-    *p_disp_mv = DISP_HISTOGRAM; shad_movie = DISP_HISTOGRAM; *p_saved = 0u;
+    *p_disp_mon = DISP_ALL_INFO; *p_disp_mon8 = DISP_ALL_INFO; shad_mon = DISP_ALL_INFO; /* stale unified=0 while Movie=2! */
+    *p_disp_mv = DISP_HISTOGRAM; *p_disp_mv8 = DISP_HISTOGRAM; shad_movie = DISP_HISTOGRAM;
+    *p_m_unif = DISP_HISTOGRAM; *p_m_mv = DISP_HISTOGRAM; shad_093e = DISP_HISTOGRAM;
+    *p_1a61 = 5u; *p_1a61_8 = 5u; shad_1a61 = 5u; *p_saved = 0u;
     *p_mute = 0u; *p_ov = 1u; *p_cnt = 0u; *p_dsb = 2u;
 
     r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
     sl = find_latest_uxmb(bus);
     CHK(r == 0x1001u && rok && sok, "A64: 1st Swipe Right passes to stock HIDE_RIGHT with regs/sp intact");
-    CHK(*p_disp_mon == DISP_NO_INFO && shad_mon == DISP_NO_INFO && *p_stage_mon == DISP_NO_INFO &&
-        *p_disp_mv == DISP_NO_INFO && shad_movie == DISP_NO_INFO && *p_stage_mv == DISP_NO_INFO &&
+    CHK(*p_disp_mon == DISP_NO_INFO && *p_disp_mon8 == DISP_NO_INFO && shad_mon == DISP_NO_INFO &&
+        *p_disp_mv == DISP_NO_INFO && *p_disp_mv8 == DISP_NO_INFO && shad_movie == DISP_NO_INFO &&
+        *p_m_unif == DISP_NO_INFO && *p_m_mv == DISP_NO_INFO && shad_093e == DISP_NO_INFO &&
+        *p_1a61 == 3u && *p_1a61_8 == 3u && shad_1a61 == 3u &&
+        *p_meta_mon == 0x01010101u && *p_meta_mv == 0x01010101u &&
         ((*p_saved >> 4u) & 0xFu) == (DISP_HISTOGRAM + 1u),
-        "A64: 1st Swipe Right switches BOTH LiveView PRM 0x0F3B & Movie PRM 0x3553 (+shadows+staging) to NO_INFO (1)!");
-    CHK(st_lock[9] == 1u && st_unlock[9] == 1u && st_ff0[9] == 2u && st_ff0[10] == 0x3553u &&
-        st_218[8] == 2u && st_218[9] == 0x3553u && st_cpwh[9] == 1u && st_cpwh[10] == 1u,
-        "A64: 1st Swipe Right notifies BOTH 0x0F3B+0x3553 & invokes hideCpWidget(1)!");
+        "A64: 1st Swipe Right switches ALL 5 DISP PRMs (0x0F3B/0x3553/0x0930/0x093E->1, 0x1A61->3), preserves [+0x18], & saves true Movie DISP=2!");
+    CHK(st_lock[9] == 1u && st_unlock[9] == 1u && st_ff0[9] == 7u && st_ff0[10] == 0x22F5u &&
+        st_218[8] == 7u && st_218[9] == 0x22F5u && st_flush[9] == 1u && st_cpwh[9] == 1u && st_cpwh[10] == 1u &&
+        *p_vis_l == 0u && *p_vis_r == 0u && (*p_saved & 0x300u) == 0x300u,
+        "A64: 1st Swipe Right hides & notifies ALL 7 PRMs (5 DISP + 0x22F4/0x22F5) + PROP_FLUSH + hideCpWidget(1)!");
     CHK(*p_mute == 0u && *p_cnt == 1u && *p_dsb == 1u && sl != NULL &&
         strcmp(sl->text, "SONY OFF \xC2\xB7 SWIPE 2X") == 0,
         "A64: 1st Swipe Right posts 'SONY OFF · SWIPE 2X' & wakes GFX");
@@ -510,24 +545,28 @@ static void test_real_aarch64_cave(void) {
     consume_uxmb(bus);
 
     r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
-    CHK(r == 0x1003u && rok && sok && *p_disp_mon == DISP_HISTOGRAM && shad_mon == DISP_HISTOGRAM &&
-        *p_stage_mon == DISP_HISTOGRAM && *p_disp_mv == DISP_HISTOGRAM && shad_movie == DISP_HISTOGRAM &&
-        *p_stage_mv == DISP_HISTOGRAM && *p_saved == 0u && st_ff0[9] == 4u && st_218[8] == 4u &&
+    CHK(r == 0x1003u && rok && sok && *p_disp_mon == DISP_HISTOGRAM && *p_disp_mon8 == DISP_HISTOGRAM && shad_mon == DISP_HISTOGRAM &&
+        *p_disp_mv == DISP_HISTOGRAM && *p_disp_mv8 == DISP_HISTOGRAM && shad_movie == DISP_HISTOGRAM &&
+        *p_m_unif == DISP_HISTOGRAM && *p_m_mv == DISP_HISTOGRAM && shad_093e == DISP_HISTOGRAM &&
+        *p_1a61 == 5u && *p_1a61_8 == 5u && shad_1a61 == 5u && *p_meta_mv == 0x01010101u &&
+        *p_saved == 0u && *p_vis_l == 1u && *p_vis_r == 1u && st_ff0[9] == 14u && st_218[8] == 14u && st_flush[9] == 2u &&
         st_cpwh[9] == 3u && st_cpwh[10] == 0u,
-        "A64: 2nd Swipe Left restores BOTH 0x0F3B + Movie 0x3553 DISP=HISTOGRAM + hideCpWidget(0)!");
+        "A64: 2nd Swipe Left restores ALL 7 PRMs (DISP=HISTOGRAM, 0x1A61=5, 0x22F4/0x22F5=1) + PROP_FLUSH + hideCpWidget(0)!");
     *p_vis_r = 1u; *p_vis_l = 1u;
 
     /* ---- Case C: Stills Mode (sm==2) with Touch Icons ALREADY OFF (0) & 0x3552==NO_INFO but unified 0x0F3B==ALL_INFO! ---- */
     *p_sm = 2u; *p_vis_r = 0u; *p_vis_l = 0u;
-    *p_disp_mon = DISP_ALL_INFO; shad_mon = DISP_ALL_INFO; *p_stage_mon = DISP_ALL_INFO;
-    *p_disp_st = DISP_NO_INFO; shad_still = DISP_NO_INFO; *p_stage_st = DISP_NO_INFO;
+    *p_disp_mon = DISP_ALL_INFO; *p_disp_mon8 = DISP_ALL_INFO; shad_mon = DISP_ALL_INFO;
+    *p_disp_st = DISP_NO_INFO; *p_disp_st8 = DISP_NO_INFO; shad_still = DISP_NO_INFO;
+    *p_m_st = DISP_ALL_INFO; *p_1a61 = 1u;
     *p_mute = 0u; *p_ov = 1u; *p_dsb = 2u;
     r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
-    CHK(r == 0x1001u && rok && sok && *p_disp_mon == DISP_NO_INFO && shad_mon == DISP_NO_INFO &&
-        *p_disp_st == DISP_NO_INFO && shad_still == DISP_NO_INFO && *p_stage_st == DISP_NO_INFO &&
-        (*p_saved & 0xFu) == 1u && st_ff0[10] == 0x3552u && st_218[9] == 0x3552u &&
+    CHK(r == 0x1001u && rok && sok && *p_disp_mon == DISP_NO_INFO && *p_disp_mon8 == DISP_NO_INFO && shad_mon == DISP_NO_INFO &&
+        *p_disp_st == DISP_NO_INFO && *p_disp_st8 == DISP_NO_INFO && shad_still == DISP_NO_INFO &&
+        *p_m_st == DISP_NO_INFO && *p_1a61 == 3u && *p_meta_st == 0x01010101u &&
+        (*p_saved & 0xFu) == 1u && st_flush[9] == 3u &&
         st_cpwh[10] == 1u && *p_mute == 0u,
-        "A64: Stills Swipe #1 catches unified PRM 0x0F3B==ALL_INFO even when 0x3552 was NO_INFO & hides Sony DISP + CP!");
+        "A64: Stills Swipe #1 catches unified PRM 0x0F3B==ALL_INFO, updates 0x0937+0x1A61+PROP_FLUSH & hides CP!");
     consume_uxmb(bus);
 
     r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
@@ -541,9 +580,10 @@ static void test_real_aarch64_cave(void) {
     consume_uxmb(bus);
     r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
     CHK(r == 0x1003u && *p_disp_mon == DISP_ALL_INFO && shad_mon == DISP_ALL_INFO &&
-        *p_disp_st == DISP_ALL_INFO && shad_still == DISP_ALL_INFO && (*p_saved & 0xFu) == 0u &&
+        *p_disp_st == DISP_ALL_INFO && shad_still == DISP_ALL_INFO && *p_m_st == DISP_ALL_INFO &&
+        *p_1a61 == 1u && (*p_saved & 0xFu) == 0u && st_flush[9] == 4u &&
         st_cpwh[10] == 0u,
-        "A64: Stills Show #2 restores BOTH PRM 0x0F3B & 0x3552 DISP=ALL_INFO + hideCpWidget(0)!");
+        "A64: Stills Show #2 restores ALL 5 Stills DISP PRMs (ALL_INFO, 0x1A61=1) + PROP_FLUSH + hideCpWidget(0)!");
 
     /* ---- Case D: Smart Single-Swipe when BOTH Sony DISP PRMs ALREADY NO_INFO & Touch Icons ALREADY 0 ---- */
     *p_disp_mon = DISP_NO_INFO; *p_disp_st = DISP_NO_INFO; *p_vis_r = 0u; *p_vis_l = 0u; *p_mute = 0u; *p_ov = 1u;
@@ -560,6 +600,32 @@ static void test_real_aarch64_cave(void) {
     r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
     CHK(r == 0x1003u && st_cpwh[9] == cpw_before + 1u && st_cpwh[10] == 0u,
         "A64: Show #2 UNCONDITIONALLY calls hideCpWidget(0) even when saved_disp == 0!");
+
+    /* ---- Case F (Wave 40 Movie Asymmetric Touch-Swipe Fix): sw_left_cfg == 0 while left touch icons (0x22F4) == 1! ---- */
+    *p_sm = 3u; *p_sw_r = 1u; *p_sw_l = 0u; *p_vis_r = 0u; *p_vis_l = 1u; *p_vis_l8 = 1u; shad_vl = 1u;
+    *p_disp_mon = DISP_NO_INFO; *p_disp_mv = DISP_NO_INFO; *p_saved = 0u; *p_mute = 0u; *p_ov = 1u;
+    u32 flush_before_f = st_flush[9];
+    r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
+    CHK(r == 0x1001u && rok && sok && *p_vis_l == 0u && *p_vis_l8 == 0u && shad_vl == 0u &&
+        (*p_saved & 0x100u) == 0x100u && st_ff0[10] == 0x22F4u && st_218[9] == 0x22F4u &&
+        st_flush[9] == flush_before_f + 1u && st_cpwh[10] == 1u && *p_mute == 0u,
+        "A64: Movie Swipe Right hides opposite-side Left touch icon (PRM 0x22F4) even when sw_left_cfg==0 + PROP_FLUSH!");
+    consume_uxmb(bus);
+
+    r = run_swipe_tramp(arena, SWCU_TRAMP_HIDE_R, &rok, &sok);
+    CHK(r == 1u && *p_mute == 1u, "A64: 2nd Swipe Right then enters Full Clean View");
+    consume_uxmb(bus);
+
+    r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
+    CHK(r == 1u && *p_mute == 0u && *p_vis_l == 0u, "A64: Show #1 restores Cinema HUD while keeping 0x22F4 hidden");
+    consume_uxmb(bus);
+
+    r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
+    CHK(r == 0x1003u && *p_vis_l == 1u && *p_vis_l8 == 1u && shad_vl == 1u &&
+        (*p_saved & 0x300u) == 0u && st_ff0[10] == 0x22F4u && st_218[9] == 0x22F4u &&
+        st_flush[9] == flush_before_f + 2u && st_cpwh[10] == 0u,
+        "A64: Show #2 restores opposite-side Left touch icon (PRM 0x22F4=1) + PROP_FLUSH + hideCpWidget(0)!");
+    (void)p_vis_r8;
 
     /* ---- Case E: Non-LiveView & xpan unloaded passthrough safety ---- */
     *p_sm = 4u; *p_mute = 1u;
@@ -580,7 +646,7 @@ static void test_real_aarch64_cave(void) {
 
 int main(void) {
     test_reference_model();
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_cave();
 #endif
     if (g_fail) {
@@ -589,7 +655,7 @@ int main(void) {
     }
     printf("ALL %d ASSERTIONS PASSED (test_swipe_clean_ui_v1%s)\n",
            g_pass,
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
            " + REAL AArch64 cave"
 #else
            " host"

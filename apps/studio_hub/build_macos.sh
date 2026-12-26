@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v38.0 into a native macOS .app bundle via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v40.0 into a native macOS .app bundle via PyInstaller.
 #
 # Prerequisites (macOS 12+, Apple Silicon or Intel):
 #   brew install libusb
@@ -82,6 +82,13 @@ cd "$SCRIPT_DIR"
     --add-data "${TOOLS_DIR}/sooc_recipe_studio.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
 
+# Apple Silicon arm64 requires at least an ad-hoc Mach-O signature to launch without SIGKILL
+if command -v codesign >/dev/null 2>&1; then
+    echo "Ad-hoc signing ${DIST_DIR}/Project-a7CII-Studio-Hub.app ..."
+    codesign --force --deep --sign - "${DIST_DIR}/Project-a7CII-Studio-Hub.app"
+fi
+
 echo ""
 echo "Build succeeded: ${DIST_DIR}/Project-a7CII-Studio-Hub.app"
+echo "If downloaded from the web, clear quarantine before first open: xattr -cr Project-a7CII-Studio-Hub.app"
 echo "Set A7CII_MOD_ROOT or launch inside your local project-a7cii repository."

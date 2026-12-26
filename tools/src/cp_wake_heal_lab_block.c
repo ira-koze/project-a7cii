@@ -1520,7 +1520,11 @@ fail:
 }
 
 /* ---- Pinned Entrypoint @ pb_block + 0x40 (.text.1tick) ---- */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1tick"), used))
+#else
+__attribute__((used))
+#endif
 u32 wake_heal_tick(u32 sm) {
     volatile struct data *d = DATA();
     d->ticks++;

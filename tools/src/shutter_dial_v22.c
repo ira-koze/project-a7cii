@@ -167,7 +167,11 @@ static u64 query_live_eff(u64 target_100ns, int want_key) {
 
 /* Entry 5: Post-cpapp closed-loop auto-resync hook (0x2ded56c, 0x339703c, 0x2dbe9d4)
    STRICT INVARIANT: NEVER calls appfw_shut_drive while *appfw_shut_busy() != 0u! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_fps"), noinline))
+#else
+__attribute__((noinline))
+#endif
 void auto_resync_hook(void) {
     u8 *bp = appfw_shut_busy();
     volatile u32 *pp = (volatile u32 *)(void *)(bp + 4u);
@@ -260,7 +264,9 @@ static void switch_shutter_mode(void *ctx, u32 new_mode) {
 void ui_set_mode_hook(u32 new_mode);
 
 /* Entry 1 (0x1656b00): C2/Trash button toggle in Movie mode */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_toggle")))
+#endif
 int toggle_shutter_mode(void) {
     if (!check_angle_mode(1)) return 0;
     ui_set_mode_hook((*appfw_mode_shutter()) ^ 1u);
@@ -268,7 +274,9 @@ int toggle_shutter_mode(void) {
 }
 
 /* Entry 2: Hooked at 0x268448c (step_shutter_angle) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_step")))
+#endif
 void angle_step_hook(void *ctx, int delta) {
     if (!is_angle_controllable()) return;
     if (delta != 0) {
@@ -285,19 +293,25 @@ void angle_step_hook(void *ctx, int delta) {
 }
 
 /* Entry 3: Hooked at 0x1c25654 (native MENU -> Shutter Mode) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_mode")))
+#endif
 void menu_set_mode_hook(void *ctx, u32 new_mode) {
     switch_shutter_mode(ctx, new_mode);
 }
 
 /* Entry 4: Hooked at 0x1c25694 (native MENU -> Shutter Angle) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_angle")))
+#endif
 void menu_set_angle_hook(void *ctx, u32 new_ang) {
     if (is_angle_controllable()) appfw_set_angle_tx(ctx, new_ang);
 }
 
 /* Entry 6: Hooked at 0x1bfe194 (Touch / Fn / Big6 / Main1 Shutter Mode) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_ui_mode")))
+#endif
 void ui_set_mode_hook(u32 new_mode) {
     u64 ctx[4];
     appfw_ctx_init(ctx);
@@ -306,7 +320,9 @@ void ui_set_mode_hook(u32 new_mode) {
 }
 
 /* Entry 7: Hooked at 0x28a9fbc (angle_inhibit getter) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_ang_inh")))
+#endif
 const u8 *angle_inhibit_hook(void) {
     return is_angle_controllable() ? (const u8 *)&ZERO_U32 : &SQ_FPS[15];
 }
@@ -315,7 +331,9 @@ const u8 *angle_inhibit_hook(void) {
    Gates returning Angle (*mp) on is_angle_controllable() so switching Movie M/S -> P/A/iAuto/Flex-Auto
    cleanly returns Speed (&ZERO_U32) instead of leaving a frozen stale 180.0 deg readout & dead dial.
    Clears pending_exit_ang=0 immediately whenever manual Speed dial runs, so manual Speed turns always win! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_dial_mode")))
+#endif
 const u32 *dial_mode_shutter_hook(void) {
     if (is_angle_controllable()) {
         const u32 *mp = appfw_mode_shutter();
@@ -326,7 +344,9 @@ const u32 *dial_mode_shutter_hook(void) {
 }
 
 /* Entry 9: Hooked at 0x2868e28 (RET of mode_shutter meta getter 0x2868e18) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_clr_mode")))
+#endif
 u8 *clr_mode_hook(u8 *meta) {
     if (check_angle_mode(1)) {
         meta[0x14] = 0u;
@@ -337,7 +357,9 @@ u8 *clr_mode_hook(u8 *meta) {
 }
 
 /* Entry 10: Hooked at 0x2868e78 (RET of shutter_angle meta getter 0x2868e68) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_clr_ang")))
+#endif
 u8 *clr_ang_hook(u8 *meta) {
     if (is_angle_controllable()) {
 #pragma clang loop unroll(disable)

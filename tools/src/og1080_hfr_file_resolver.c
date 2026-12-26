@@ -47,7 +47,11 @@ static inline uint32_t og10_stock_wh(uint32_t comb) {
     return 0u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.og10_res_track")))
+#else
+__attribute__((noinline))
+#endif
 uint32_t og10_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t br_enum, uint32_t sq_mode) {
     if (sq_mode != 0u || !og10_fr_ok(fr) || !og10_is_hd_main_comb(case_id, br_enum)) return 0u;
     return (1280u << 16) | 1920u;
@@ -66,7 +70,9 @@ uint32_t og10_resolve_enc_packed(uint32_t comb, uint32_t fr, uint32_t is_sub, ui
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og10_apply_enc")))
+#endif
 void og10_apply_enc_open_param(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                                uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode) {
     uint32_t fr = *(const uint32_t *)(in_param + fr_offset);

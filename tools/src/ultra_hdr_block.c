@@ -6,7 +6,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  *
  * Real-Silicon Data-Integrity & Fsys Safety Guarantees:
- *   - Real-silicon SD I/O via Sony's eSOL PrFILE2 `libInfraFsys.so` (`Fsys_GetDriveLetter("/dev/mmca"|"b")`,
+ *   - Real-silicon SD I/O via Sony's eSOL PrFILE2 `libInfraFsys.so` (`Fsys_GetDriveLetter("/dev/mmcaa".."/dev/mssdadp1")`,
  *     `Fsys_GetMountDrives`, `Fsys_FindFirst` w/ 0xC30 B ctx in H.data, `Fsys_FindNext`, `Fsys_Open`
  *     `0x01u`/`0x0Eu`, `Fsys_Read`, `Fsys_Write`, `Fsys_Seek`, `Fsys_Flush`, `Fsys_FlushVolume`,
  *     `Fsys_Mkdir`, `Fsys_Rename`, `Fsys_Remove`), with POSIX `/mnt/sd*` fallback only when `libInfraFsys.so`
@@ -22,7 +22,14 @@
  *     instant `0 ms` Playback preemption (`sysmode == 4`), fused REC check (`0x07E54C20` + `0x07E54C38`),
  *     `< 1.7 MB` unioned anonymous mmap unmapped (`mmap_live == 0`) when idle / Off / L38!
  */
+#if defined(HOST_TEST) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#endif
 #include "ultra_hdr_core.h"
+#if defined(HOST_TEST) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 typedef uh_u8  u8;
 typedef uh_u16 u16;
@@ -259,6 +266,32 @@ static inline void uhdr_peer_publish(volatile struct uhdr_data *d, u32 mode, u32
     __atomic_store_n(&d->peer_seqlock, sq + 2u, __ATOMIC_RELEASE);
 }
 
+/* Wave 40 (#339): Strict 0-NAND removable-SD-only probe via Ver. 2.01 libInfraFsys.so.
+ * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11).
+ * Collects unique mounted removable SD drive letters into out_drvs[0..7] (strictly fail-closed, 0 NAND!). */
+static __attribute__((used, noinline))
+u32 uhdr_collect_sd_drives(fsys_get_drive_letter_t fn_gdl, fsys_get_mount_drives_t fn_gmd, char out_drvs[8]) {
+    if (!fn_gdl || !out_drvs) return 0u;
+    u32 mask = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
+    if (mask == 0u) return 0u;
+    static const char k_sd_devs[] =
+        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
+        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
+        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
+    u32 n_cand = 0u;
+    for (const char *p = k_sd_devs; *p && n_cand < 8u; ) {
+        int raw_d = fn_gdl(p);
+        char ch = uh_upper((char)(raw_d & 0xFF));
+        if (ch >= 'A' && ch <= 'Z' && ((mask >> (u32)(ch - 'A')) & 1u) != 0u) {
+            u32 dup = 0u;
+            for (u32 k = 0u; k < n_cand; k++) if (out_drvs[k] == ch) { dup = 1u; break; }
+            if (!dup) out_drvs[n_cand++] = ch;
+        }
+        while (*p++) {}
+    }
+    return n_cand;
+}
+
 #ifndef HOST_TEST
 __attribute__((section(".text.0hdr"), used))
 static const volatile struct uhdr_hdr H = {
@@ -345,17 +378,27 @@ static void uhdr_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     }
 }
 
-/* Resolve Sony Ver. 2.01 libInfraFsys.so symbols once via global dlsym(0, "Fsys_*") (0 ABS64 ptrs!) */
+static u64 uhdr_fsys_plt_fallback(u32 plt_off, u32 got_off) {
+    if (plt_off == 0u || H.base < 0x10000ULL) return 0ULL;
+    if (*(const volatile u32 *)(H.base + (u64)plt_off + 12ULL) != 0xD61F0220u) return 0ULL;
+    if (*(const volatile u64 *)(H.base + (u64)got_off) < 0x10000ULL) return 0ULL;
+    return H.base + (u64)plt_off;
+}
+
+/* Resolve Sony Ver. 2.01 libInfraFsys.so symbols once via dlsym(0, "Fsys_*") + verified appFw.so PLT fallbacks */
 __attribute__((noinline))
 static u32 uhdr_ensure_fsys(volatile struct uhdr_data *d) {
     if (d->fsys_resolved) return d->fsys_avail;
     d->fsys_resolved = 1u;
     d->fsys_avail    = 0u;
     if (H.base < 0x10000ULL) return 0u;
-    if (!uh_prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0u;
-    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return 0u;
 
-    dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    dlsym_t dl = (dlsym_t)0;
+    if (uh_prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u) &&
+        *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+    }
+
     static const char s_gmd[] = "Fsys_GetMountDrives";
     static const char s_gdl[] = "Fsys_GetDriveLetter";
     static const char s_ff[]  = "Fsys_FindFirst";
@@ -371,23 +414,35 @@ static u32 uhdr_ensure_fsys(volatile struct uhdr_data *d) {
     static const char s_rn[]  = "Fsys_Rename";
     static const char s_rm[]  = "Fsys_Remove";
 
-    d->fn_fsys_get_mount_drives = (u64)dl((void *)0, s_gmd);
-    d->fn_fsys_get_drive_letter = (u64)dl((void *)0, s_gdl);
-    d->fn_fsys_find_first       = (u64)dl((void *)0, s_ff);
-    d->fn_fsys_find_next        = (u64)dl((void *)0, s_fn);
-    d->fn_fsys_open             = (u64)dl((void *)0, s_op);
-    d->fn_fsys_close            = (u64)dl((void *)0, s_cl);
-    d->fn_fsys_read             = (u64)dl((void *)0, s_rd);
-    d->fn_fsys_write            = (u64)dl((void *)0, s_wr);
-    d->fn_fsys_seek             = (u64)dl((void *)0, s_sk);
-    d->fn_fsys_flush            = (u64)dl((void *)0, s_fl);
-    d->fn_fsys_flush_vol        = (u64)dl((void *)0, s_fv);
-    d->fn_fsys_mkdir            = (u64)dl((void *)0, s_mk);
-    d->fn_fsys_rename           = (u64)dl((void *)0, s_rn);
-    d->fn_fsys_remove           = (u64)dl((void *)0, s_rm);
+    d->fn_fsys_get_mount_drives = dl ? (u64)dl((void *)0, s_gmd) : 0ULL;
+    d->fn_fsys_get_drive_letter = dl ? (u64)dl((void *)0, s_gdl) : 0ULL;
+    d->fn_fsys_find_first       = dl ? (u64)dl((void *)0, s_ff)  : 0ULL;
+    d->fn_fsys_find_next        = dl ? (u64)dl((void *)0, s_fn)  : 0ULL;
+    d->fn_fsys_open             = dl ? (u64)dl((void *)0, s_op)  : 0ULL;
+    d->fn_fsys_close            = dl ? (u64)dl((void *)0, s_cl)  : 0ULL;
+    d->fn_fsys_read             = dl ? (u64)dl((void *)0, s_rd)  : 0ULL;
+    d->fn_fsys_write            = dl ? (u64)dl((void *)0, s_wr)  : 0ULL;
+    d->fn_fsys_seek             = dl ? (u64)dl((void *)0, s_sk)  : 0ULL;
+    d->fn_fsys_flush            = dl ? (u64)dl((void *)0, s_fl)  : 0ULL;
+    d->fn_fsys_flush_vol        = dl ? (u64)dl((void *)0, s_fv)  : 0ULL;
+    d->fn_fsys_mkdir            = dl ? (u64)dl((void *)0, s_mk)  : 0ULL;
+    d->fn_fsys_rename           = dl ? (u64)dl((void *)0, s_rn)  : 0ULL;
+    d->fn_fsys_remove           = dl ? (u64)dl((void *)0, s_rm)  : 0ULL;
 
-    if (d->fn_fsys_get_mount_drives >= 0x10000ULL &&
-        d->fn_fsys_get_drive_letter >= 0x10000ULL &&
+    if (d->fn_fsys_get_drive_letter < 0x10000ULL) d->fn_fsys_get_drive_letter = uhdr_fsys_plt_fallback(0x0165d660u, 0x05bc1338u);
+    if (d->fn_fsys_find_first       < 0x10000ULL) d->fn_fsys_find_first       = uhdr_fsys_plt_fallback(0x0165d610u, 0x05bc1310u);
+    if (d->fn_fsys_find_next        < 0x10000ULL) d->fn_fsys_find_next        = uhdr_fsys_plt_fallback(0x0165f550u, 0x05bc22b0u);
+    if (d->fn_fsys_open             < 0x10000ULL) d->fn_fsys_open             = uhdr_fsys_plt_fallback(0x0165e3f0u, 0x05bc1a00u);
+    if (d->fn_fsys_close            < 0x10000ULL) d->fn_fsys_close            = uhdr_fsys_plt_fallback(0x0165fa20u, 0x05bc2518u);
+    if (d->fn_fsys_read             < 0x10000ULL) d->fn_fsys_read             = uhdr_fsys_plt_fallback(0x0165dcc0u, 0x05bc1668u);
+    if (d->fn_fsys_write            < 0x10000ULL) d->fn_fsys_write            = uhdr_fsys_plt_fallback(0x0165db20u, 0x05bc1598u);
+    if (d->fn_fsys_seek             < 0x10000ULL) d->fn_fsys_seek             = uhdr_fsys_plt_fallback(0x0165e460u, 0x05bc1a38u);
+    if (d->fn_fsys_mkdir            < 0x10000ULL) d->fn_fsys_mkdir            = uhdr_fsys_plt_fallback(0x0165e080u, 0x05bc1848u);
+    if (d->fn_fsys_rename           < 0x10000ULL) d->fn_fsys_rename           = uhdr_fsys_plt_fallback(0x0165f880u, 0x05bc2448u);
+    if (d->fn_fsys_remove           < 0x10000ULL) d->fn_fsys_remove           = uhdr_fsys_plt_fallback(0x0165da00u, 0x05bc1508u);
+
+    /* Make Fsys_GetMountDrives / Fsys_Flush / Fsys_FlushVolume optional (#339) */
+    if (d->fn_fsys_get_drive_letter >= 0x10000ULL &&
         d->fn_fsys_find_first       >= 0x10000ULL &&
         d->fn_fsys_find_next        >= 0x10000ULL &&
         d->fn_fsys_open             >= 0x10000ULL &&
@@ -395,7 +450,6 @@ static u32 uhdr_ensure_fsys(volatile struct uhdr_data *d) {
         d->fn_fsys_read             >= 0x10000ULL &&
         d->fn_fsys_write            >= 0x10000ULL &&
         d->fn_fsys_seek             >= 0x10000ULL &&
-        d->fn_fsys_flush            >= 0x10000ULL &&
         d->fn_fsys_mkdir            >= 0x10000ULL &&
         d->fn_fsys_rename           >= 0x10000ULL &&
         d->fn_fsys_remove           >= 0x10000ULL) {
@@ -527,7 +581,7 @@ static i64 uhdr_file_pwrite_all(volatile struct uhdr_data *d, uhdr_file_t *f, co
 
 static int uhdr_file_flush(volatile struct uhdr_data *d, uhdr_file_t *f) {
     if (!f || !f->is_open) return 0;
-    if (f->is_fsys) return (((fsys_flush_t)d->fn_fsys_flush)(f->hdl) == 0) ? 1 : 0;
+    if (f->is_fsys) return (d->fn_fsys_flush >= 0x10000ULL) ? ((((fsys_flush_t)d->fn_fsys_flush)(f->hdl) == 0) ? 1 : 0) : 1;
     return (uh_sc(UH_NR_FSYNC, f->fd, 0, 0, 0, 0, 0) >= 0) ? 1 : 0;
 }
 
@@ -934,25 +988,16 @@ static int uhdr_finalize_pair_paths(volatile struct uhdr_data *d, u32 is_fsys, u
     return 1;
 }
 
-/* Scan mounted removable SD ONLY via Sony libInfraFsys.so (strictly /dev/mmca & /dev/mmcb -> 0 NAND!) */
+/* Scan mounted removable SD ONLY via Sony libInfraFsys.so (strictly /dev/mmcaa..mssdadp1 -> 0 NAND!) */
 __attribute__((noinline))
 static int uhdr_find_newest_pair_fsys(volatile struct uhdr_data *d, u32 mode, int *out_sd_found) {
     *out_sd_found = 0;
-    if (d->fn_fsys_get_drive_letter < 0x10000ULL || d->fn_fsys_get_mount_drives < 0x10000ULL) return 0;
-    u32 mask = ((fsys_get_mount_drives_t)d->fn_fsys_get_mount_drives)();
-    if (mask == 0u) return 0;
+    if (d->fn_fsys_get_drive_letter < 0x10000ULL) return 0;
 
-    static const char k_sd_devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
-    char cand_drvs[2];
-    u32 n_cand = 0u;
-    fsys_get_drive_letter_t p_gdl = (fsys_get_drive_letter_t)d->fn_fsys_get_drive_letter;
-    for (u32 di = 0u; di < 2u; di++) {
-        int raw_d = p_gdl(k_sd_devs[di]);
-        char ch = uh_upper((char)(raw_d & 0xFF));
-        if (ch >= 'A' && ch <= 'Z' && ((mask >> (u32)(ch - 'A')) & 1u) != 0u) {
-            if (n_cand == 0u || cand_drvs[0] != ch) cand_drvs[n_cand++] = ch;
-        }
-    }
+    char cand_drvs[8];
+    fsys_get_mount_drives_t p_gmd = (d->fn_fsys_get_mount_drives >= 0x10000ULL)
+        ? (fsys_get_mount_drives_t)d->fn_fsys_get_mount_drives : (fsys_get_mount_drives_t)0;
+    u32 n_cand = uhdr_collect_sd_drives((fsys_get_drive_letter_t)d->fn_fsys_get_drive_letter, p_gmd, cand_drvs);
     /* Strict 0-NAND fail-closed: NEVER scan arbitrary Fsys_GetMountDrives() bits (may include /dev/nflasha*)! */
     if (n_cand == 0u) return 0;
 
@@ -1503,7 +1548,11 @@ u32 uhdr_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 f
     return drawn;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 uhdr_avail(void) {
     ensure_labels();
     return 0u;

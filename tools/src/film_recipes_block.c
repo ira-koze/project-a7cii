@@ -1161,7 +1161,11 @@ static void kick_cinema_lab_labels(void) {}
 #endif
 
 /* Pinned at pb_block + 0x40 (.text.1avail): leaf +0xa8 & rows +0x98 (0 = enabled, 1 = greyed). */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 rec_avail(void) {
     ensure_labels();
     kick_cinema_lab_labels();

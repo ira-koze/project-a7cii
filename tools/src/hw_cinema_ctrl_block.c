@@ -974,7 +974,11 @@ static int ensure_worker_started(volatile struct hwctrl_data *d) {
  * 5 Native Sony Menu Callbacks (`hwctrl_avail` pinned @ +0x40 for leaf+0xA8!)
  *   - hwctrl_get() is 100% lock-free (0 svc, 0 bl, 0 blr — audited by Capstone!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 hwctrl_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in Stills, Movie, and Playback */

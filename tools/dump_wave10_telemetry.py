@@ -78,6 +78,10 @@ TELEMETRY_DESIGNS = [
     "face_af_burst_c2_v1",
     "melanin_tone_c2_v1",
     "af_pro_tune_c2_v1",
+    "usb_audio_mic_c2_v1",
+    "qr_labs_c2_v1",
+    "srt_stream_c2_v1",
+    "anamorphic_ibis_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -471,8 +475,8 @@ SHUTTER_SOUND_MODE_NAMES = {
     2: "Film SLR Mech",
     3: "Hasselblad Leaf",
     4: "Contax G2 Snick",
-    5: "Soft Studio Tick",
-    6: "SD Custom WAV",
+    5: "SD Custom WAV",
+    6: "Dial Switch SFX",
 }
 
 SHUTTER_SOUND_WAV_ERR_NAMES = {
@@ -947,6 +951,134 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"dist_guard={dw.get(14, 0)}, osc_blk={dw.get(15, 0)}, mask=0x{dw.get(16, 0):x}, "
             f"ipc_wr={dw.get(17, 0)}, restores={dw.get(18, 0)}, dist_mm={dw.get(19, 0)}"
         )
+    if design == "usb_audio_mic_c2_v1" and 9 in dw:
+        umic_modes = {
+            0: "Off",
+            1: "Probe USB-C Audio",
+            2: "USB Mic: 48kHz Stereo",
+            3: "USB Mic: Dual-Mono Safety (-6dB)",
+            4: "USB Mic Gain (+6 dB)",
+            5: "USB Mic Test Meter",
+        }
+        umic_errs = {
+            0: "UMIC_ERR_NONE",
+            1: "UMIC_ERR_NO_DLSYM",
+            2: "UMIC_ERR_PTHREAD",
+            3: "UMIC_ERR_MMAP",
+            4: "UMIC_ERR_KMOD_LOAD",
+            5: "UMIC_ERR_NO_CARD",
+            6: "UMIC_ERR_ALSA_OPEN",
+            7: "UMIC_ERR_ALSA_HW",
+            8: "UMIC_ERR_ALSA_SW",
+            9: "UMIC_ERR_ALSA_PREPARE",
+            10: "UMIC_ERR_ALSA_IO",
+            11: "UMIC_ERR_BTAB_MISSING",
+        }
+        um = dw.get(10, dw.get(9, 0))
+        ue = dw.get(6, 0)
+        notes.append(
+            f"decoded usb_audio_mic: mode={um} ({umic_modes.get(um, '?')}), "
+            f"err={ue} ({umic_errs.get(ue, '?')}), worker={dw.get(8, 0)}, link={dw.get(11, 0)}, "
+            f"probe=0x{dw.get(12, 0):x}, card={dw.get(13, 0)}, rate={dw.get(14, 0)}Hz, fmt={dw.get(15, 0)}, "
+            f"slots={dw.get(16, 0)}, frames={dw.get(17, 0)}, xruns={dw.get(18, 0)}, peak=-{dw.get(19, 0)}dBFS"
+        )
+    if design == "qr_labs_c2_v1" and 9 in dw:
+        qrlb_modes = {
+            0: "Off",
+            1: "Scan QR: Sync TC & Config",
+            2: "Show QR: Wi-Fi Gallery",
+            3: "Show QR: Active Slate + TC",
+            4: "Show QR: Camera Rig Card",
+            5: "QR Self-Test (Loopback)",
+        }
+        qrlb_errs = {
+            0: "QRLB_ERR_NONE",
+            1: "QRLB_ERR_NO_DLSYM",
+            2: "QRLB_ERR_PTHREAD",
+            3: "QRLB_ERR_MMAP",
+            4: "QRLB_ERR_DMA",
+            5: "QRLB_ERR_OSD",
+            6: "QRLB_ERR_SELFTEST",
+        }
+        qm = dw.get(10, dw.get(9, 0))
+        qe = dw.get(6, 0)
+        notes.append(
+            f"decoded qr_labs: mode={qm} ({qrlb_modes.get(qm, '?')}), "
+            f"err={qe} ({qrlb_errs.get(qe, '?')}), worker={dw.get(8, 0)}, vis={dw.get(11, 0)}, "
+            f"frames={dw.get(12, 0)}, scans_ok={dw.get(13, 0)}, rs_fixed={dw.get(14, 0)}, "
+            f"osd_draws={dw.get(15, 0)}, loopback={dw.get(16, 0)}, mmap_live={dw.get(17, 0)}, "
+            f"slate_pushed={dw.get(18, 0)}, beep_ok={dw.get(19, 0)}"
+        )
+    if design == "srt_stream_c2_v1" and 9 in dw:
+        srtm_modes = {
+            0: "Off",
+            1: "Probe SRT + Wi-Fi IP",
+            2: "Start SRT Monitor :9000",
+            3: "Start Browser Live :8089",
+            4: "Start Dual (SRT + Web)",
+            5: "Self-Test Loopback",
+        }
+        srtm_errs = {
+            0: "SRTM_ERR_OK",
+            1: "SRTM_ERR_NO_DLSYM",
+            2: "SRTM_ERR_NO_LIBSRT",
+            3: "SRTM_ERR_SRT_SYM",
+            4: "SRTM_ERR_SRT_SOCK",
+            5: "SRTM_ERR_SRT_OPT",
+            6: "SRTM_ERR_SRT_BIND",
+            7: "SRTM_ERR_SRT_LISTEN",
+            8: "SRTM_ERR_HTTP_SOCK",
+            9: "SRTM_ERR_HTTP_BIND",
+            10: "SRTM_ERR_SCRATCH",
+            11: "SRTM_ERR_PTHREAD",
+            12: "SRTM_ERR_RNG",
+            13: "SRTM_ERR_JPEG",
+            14: "SRTM_ERR_LOOPBACK",
+            15: "SRTM_ERR_NO_WIFI",
+        }
+        sm = dw.get(10, dw.get(9, 0))
+        se = dw.get(6, 0)
+        notes.append(
+            f"decoded srt_stream: mode={sm} ({srtm_modes.get(sm, '?')}), "
+            f"err={se} ({srtm_errs.get(se, '?')}), worker={dw.get(8, 0)}, "
+            f"srt_ready={dw.get(11, 0)}, srt_up={dw.get(12, 0)}, http_up={dw.get(13, 0)}, "
+            f"clients=({dw.get(14, 0)},{dw.get(15, 0)}), cap={dw.get(16, 0)}, enc={dw.get(17, 0)}, "
+            f"srt_pkts={dw.get(18, 0)}, loopback={dw.get(19, 0)}"
+        )
+    if design == "anamorphic_ibis_c2_v1" and 9 in dw:
+        anib_modes = {
+            0: "Off",
+            1: "1.33x Anamorphic IBIS",
+            2: "1.5x Anamorphic IBIS",
+            3: "1.6x Anamorphic IBIS",
+            4: "1.8x Anamorphic IBIS",
+            5: "2.0x Anamorphic IBIS",
+            6: "Auto-Sync De-Sq + 90deg",
+        }
+        anib_errs = {
+            0: "ANIBIS_ERR_OK",
+            1: "ANIBIS_ERR_REC_ACTIVE",
+            2: "ANIBIS_ERR_NO_SENCORE",
+            3: "ANIBIS_ERR_DMM_ALLOC",
+            4: "ANIBIS_ERR_DEVMEM",
+            5: "ANIBIS_ERR_DMA_RD",
+            6: "ANIBIS_ERR_DMA_WR",
+            7: "ANIBIS_ERR_FENCE",
+            8: "ANIBIS_ERR_GUARD_SITE",
+            9: "ANIBIS_ERR_GUARD_CAVE",
+            10: "ANIBIS_ERR_VERIFY",
+            11: "ANIBIS_ERR_ICACHE",
+            12: "ANIBIS_ERR_PTHREAD",
+        }
+        im = dw.get(10, dw.get(9, 0))
+        ie = dw.get(6, 0)
+        notes.append(
+            f"decoded anamorphic_ibis: mode={im} ({anib_modes.get(im, '?')}), "
+            f"err={ie} ({anib_errs.get(ie, '?')}), worker={dw.get(8, 0)}, "
+            f"hook={dw.get(11, 0)}, snap={dw.get(12, 0)}, ratio={dw.get(13, 100)}%, "
+            f"gain=({dw.get(14, 0)},{dw.get(15, 0)}), vert_swap={dw.get(16, 0)}, "
+            f"rec_refuse={dw.get(17, 0)}, dma_wr={dw.get(18, 0)}, restores={dw.get(19, 0)}"
+        )
     return notes
 
 
@@ -1240,6 +1372,15 @@ def main() -> None:
         assert mt_n and "MST 1-10 False Color (S-Log3)" in mt_n[0] and "MLTN_ERR_OK" in mt_n[0] and "uploads=2" in mt_n[0] and "ire=42" in mt_n[0], f"mt_n={mt_n}"
         ap_n = decode_telemetry_text("af_pro_tune_c2_v1", "data words: 0x0 0x5 0x2 0x2 0x1 0x01000111 0x0 0x0 0x2 0x2 0x4 0x5c 0x0 0x3 0x1 0x2 0x160 0x6 0x1 0x0708")
         assert ap_n and "Melanin-Safe AE+AF" in ap_n[0] and "AFPR_OK" in ap_n[0] and "conf=92%" in ap_n[0] and "dist_mm=1800" in ap_n[0], f"ap_n={ap_n}"
+        # Verify Wave 39 decoders (usb_audio_mic, qr_labs, srt_stream, anamorphic_ibis)
+        um_n = decode_telemetry_text("usb_audio_mic_c2_v1", "data words: 0x0 0x5 0x2 0x3 0x1 0x01000112 0x0 0x0 0x2 0x3 0x3 0x3 0x7f 0x1 0xbb80 0x2 0x40 0x1e00 0x0 0x6")
+        assert um_n and "Dual-Mono Safety (-6dB)" in um_n[0] and "UMIC_ERR_NONE" in um_n[0] and "rate=48000Hz" in um_n[0] and "peak=-6dBFS" in um_n[0], f"um_n={um_n}"
+        qr_n = decode_telemetry_text("qr_labs_c2_v1", "data words: 0x0 0x5 0x2 0x1 0x1 0x01000113 0x0 0x0 0x2 0x1 0x1 0x0 0x28 0x2 0x3 0x0 0x1 0x0 0x2 0x2")
+        assert qr_n and "Scan QR: Sync TC & Config" in qr_n[0] and "QRLB_ERR_NONE" in qr_n[0] and "scans_ok=2" in qr_n[0] and "rs_fixed=3" in qr_n[0], f"qr_n={qr_n}"
+        sr_n = decode_telemetry_text("srt_stream_c2_v1", "data words: 0x0 0x5 0x2 0x4 0x1 0x01000114 0x0 0x0 0x2 0x4 0x4 0x1 0x1 0x1 0x1 0x1 0x64 0x64 0x1f4 0x1")
+        assert sr_n and "Start Dual (SRT + Web)" in sr_n[0] and "SRTM_ERR_OK" in sr_n[0] and "srt_pkts=500" in sr_n[0] and "loopback=1" in sr_n[0], f"sr_n={sr_n}"
+        ai_n = decode_telemetry_text("anamorphic_ibis_c2_v1", "data words: 0x0 0x5 0x2 0x6 0x1 0x01000115 0x0 0x0 0x2 0x6 0x6 0x1 0x1 0xa0 0x1b35 0x2b88 0x1 0x0 0x4 0x1")
+        assert ai_n and "Auto-Sync De-Sq + 90deg" in ai_n[0] and "ANIBIS_ERR_OK" in ai_n[0] and "ratio=160%" in ai_n[0] and "vert_swap=1" in ai_n[0], f"ai_n={ai_n}"
 
         # 2. Verify Level 36 TelemetryAdapter accepts every valid verdict so all 11/11 steps run without stopping at Step 1!
         for v in ("APPLIED", "READY", "PARTLY APPLIED", "NOT READY"):

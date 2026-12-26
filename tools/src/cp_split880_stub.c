@@ -33,7 +33,11 @@ extern uint8_t host_dst_buf[6004];
 
 #include "cp_stock880_lzss.h"
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry"), used))
+#else
+__attribute__((used))
+#endif
 uint32_t cp_split880_entry(const uint8_t *req, uint32_t mode_id) {
     if (mode_id != 0x880u) {
         return 0u;

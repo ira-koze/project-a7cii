@@ -154,7 +154,7 @@ def build_suite_steps_for_args(args, pins: dict[tuple[int, str], str]) -> tuple[
         "no_battery", "no_big6_pro", "no_cinema_pro", "no_frontier", "no_scopes",
         "no_play2560", "no_play57proxy", "no_play_cinema", "no_film_rolls", "no_xpan", "no_stills_fx",
         "no_frame_guides", "no_film_recipes", "no_mlut_ram", "no_focus_rack", "no_cinema_lab", "no_pixel_shift", "no_ff60p",
-        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_proxy_autogate", "no_swipe_clean_ui", "no_hw_ctrl", "no_shutter_sound", "no_vertical_ntsc", "no_ddx", "no_auto_recog", "no_focus_hold", "no_ultra_hdr", "no_ibis_assist", "no_menu_icons", "unfilter_lens", "arcade", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "bt_a2dp", "bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "no_wake_heal", "lab_wake_heal", "af_spot",
+        "no_digital_slate", "no_lcd_cal", "no_sd_unlock", "no_precap_timeshift", "no_evf_debounce", "no_cinema_textures", "no_astro_macro", "no_film_fx_live", "no_motion_lab", "no_raw_stack", "no_ghost_overlay", "no_pro_audio", "no_cinema_vitals", "no_cine_fiz", "no_session_snap", "no_proxy_autogate", "no_swipe_clean_ui", "no_hw_ctrl", "no_shutter_sound", "no_vertical_ntsc", "no_ddx", "no_auto_recog", "no_focus_hold", "no_ultra_hdr", "no_ibis_assist", "no_menu_icons", "unfilter_lens", "arcade", "unlock_lang", "force_english", "imola_master", "tune_grain", "bt_mic", "bt_a2dp", "bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs", "srt_monitor", "anamorphic_ibis", "no_wake_heal", "lab_wake_heal", "af_spot",
         "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b",
         "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
         "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f", "lab_ff60p_og32", "lab_ff60p_baseline", "lab_raw_video",
@@ -446,6 +446,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--face-af-burst", action="store_true", help="Wave 37 Opt-In Face-Only Video AF Hold & Smart Burst Buffer Throttle (face_af_burst_c2_v1)")
     ap.add_argument("--melanin-lab", action="store_true", help="Wave 38 Opt-In Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter (melanin_tone_c2_v1)")
     ap.add_argument("--af-pro", action="store_true", help="Wave 38 Opt-In AF Pro & Melanin-Safe Face AE Tuning (af_pro_tune_c2_v1)")
+    ap.add_argument("--usb-mic", action="store_true", help="Wave 39 Opt-In USB-C UAC2 Digital Wireless Mic (usb_audio_mic_c2_v1 + avcam_bt_audio)")
+    ap.add_argument("--qr-labs", action="store_true", help="Wave 39 Opt-In Optical QR Sync & On-Screen Crew QR Renderer (qr_labs_c2_v1)")
+    ap.add_argument("--srt-monitor", action="store_true", help="Wave 39 Opt-In Native Hardware SRT (:9000) + PIN Browser Live Monitor (:8089, srt_stream_c2_v1)")
+    ap.add_argument("--anamorphic-ibis", action="store_true", help="Wave 39 Opt-In True Anamorphic IBIS Directional Scaling + 90deg Vertiscope Auto-Sync (anamorphic_ibis_c2_v1)")
     ap.add_argument("--no-wake-heal", action="store_true")
     ap.add_argument("--lab-wake-heal", action="store_true")
     ap.add_argument("--af-spot", action="store_true", help="Wave 24 Opt-In Custom Spot AF Box XS/XL & Cinema Bars (requires --no-wake-heal on Flagship 2F/PAL)")

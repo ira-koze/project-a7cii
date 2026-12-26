@@ -81,6 +81,12 @@ jobs:
       - name: Verify Wave 38 Quantitative AF Evaluation Harness
         run: python3 -B tools/tests/test_af_eval_harness.py
 
+      - name: Verify Wave 39 Optical QR Sync Generator (V1-V4 RS + SVG/PNG + Cross-Codec)
+        run: python3 -B tools/tests/test_qr_labs_gen.py
+
+      - name: Verify Wave 40 macOS Apple Silicon (aarch64-macos Mach-O) HOST_TEST guard
+        run: python3 -B tools/tests/test_macos_macho_compile.py
+
       - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
         run: |
           python3 -B tools/prep_storyboard_ref.py \
@@ -599,6 +605,19 @@ jobs:
           compile_and_run test_af_pro_tune_v1 \
             "${REPO_ROOT}/tools/tests/test_af_pro_tune_v1.c"
 
+          # Wave 39 Native Clean-Room C Test Suites (+4 -> 46/46 total)
+          compile_and_run test_usb_audio_mic_v1 \
+            "${REPO_ROOT}/tools/tests/test_usb_audio_mic_v1.c"
+
+          compile_and_run test_qr_labs_v1 \
+            "${REPO_ROOT}/tools/tests/test_qr_labs_v1.c"
+
+          compile_and_run test_srt_stream_v1 \
+            "${REPO_ROOT}/tools/tests/test_srt_stream_v1.c"
+
+          compile_and_run test_anamorphic_ibis_v1 \
+            "${REPO_ROOT}/tools/tests/test_anamorphic_ibis_v1.c"
+
           # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
           gcc -std=c11 -O2 -Wall -Wextra -Werror \
             "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
@@ -632,7 +651,7 @@ jobs:
 
           python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
 
-          echo "ALL 42/42 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 46/46 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

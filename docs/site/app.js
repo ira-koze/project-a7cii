@@ -1,4 +1,4 @@
-/* Project a7C II — Interactive Site Runtime (v38.0)
+/* Project a7C II — Interactive Site Runtime (v40.0)
  * Clean-room vanilla ES6+ · Zero external dependencies · Reduced-motion safe
  */
 
@@ -355,14 +355,14 @@
   const ONBOARD_PATHS = {
     flagship: {
       title: "Full Cinema Lab Flagship — Everything Ready, Nothing Forced On",
-      body: "Loads Movie-only 6-Mode Open Gate, Uncropped 4K 50p/60p, Smart Proxy Auto-Gate, 42 Cinema Lab tools across 3 clean groups (plus 60 fps zero-division NEON Pro-Mist Glow & Halation, fail-closed Pixel Shift Prerequisite Guard, true 2-stage Clean Swipe, Custom Crop + Leica M11 Automatic Upright XMP, and In-Camera RAW HDR & 4-Shot Pixel Shift Merge), and 911 ms Wake-Heal in one USB-C session — with optional Waves 35–38 modules for Real-Tone Melanin Cinema Lab, AF Pro & Melanin-Safe Face-AE, 1993 DOOM E1M1, AirPods/WF-1000XM5 BT mic, A2DP headphones, Apple Live Photo, Wi-Fi gallery, Field Triggers, Vintage Lens Bank & Face-AF Hold.",
+      body: "Loads Movie-only 6-Mode Open Gate, Uncropped 4K 50p/60p, Smart Proxy Auto-Gate, 42 core Cinema Lab tools across 3 clean groups plus Wave 40's auto-hiding Cinema Lab: Frontier (G04) group for all 14 Frontier opt-ins — upgraded with /dev/mmcaa MBR SD detection across all 12 SD modules, Open-Gate full-frame 0..480 zero-lag Live Film FX, Movie Clean Double-Swipe, Pixel Shift M-mode & sub-row arming, real E-Shutter + Dial Switch SFX, instant menu Snap Focus, restored Cinema Scopes curve icon, and 911 ms Wake-Heal in one USB-C session (with best-effort --putback recovery and first-class macOS Apple Silicon support).",
       steps: "In Studio Hub: Quick Install → Cinema Flagship (Default) → Click Apply (~55 s · 0 NAND writes)",
       hubTab: "quick",
       hubPreset: "flagship"
     },
     film_stills: {
       title: "Fuji-Style Film & Stills — Tactile SOOC Stills, Stock 16:9 Video",
-      body: "Loads 12 Photo==Movie Film Rolls, Beat-Fuji Optical Black/White Mist (HDF) & Color Chrome, Custom Crop (65:24 XPAN, 2.35:1, 4:5, 9:16, 5:4, 7:6) + Leica M11 Automatic Upright RAW XMP sidecars, 33 MP Double Exposure, 35mm grain, Live E-Shutter Capture Sounds, Pre-Capture, and In-Camera RAW NR/HDR/Pixel Shift Merge — paired with Studio Hub's Clean Photos/Videos SD Organizer and 12-preset SOOC Recipe Studio (8 classic + 4 Real-Tone Melanin).",
+      body: "Loads 12 Photo==Movie Film Rolls, Beat-Fuji Optical Black/White Mist (HDF) & Color Chrome, Custom Crop (65:24 XPAN, 2.35:1, 4:5, 9:16, 5:4, 7:6) + Leica M11 Automatic Upright RAW XMP sidecars (/dev/mmcaa MBR SD fix), 33 MP Double Exposure, 35mm grain, Real E-Shutter Capture Sounds + Dial Switch SFX, Silicon-Proven Pre-Capture, and In-Camera RAW NR/HDR/Pixel Shift Merge — paired with Studio Hub's Clean Photos/Videos SD Organizer and 12-preset SOOC Recipe Studio (8 classic + 4 Real-Tone Melanin).",
       steps: "In Studio Hub: Quick Install → Film & Stills (Quick Mode) → Click Apply (~22 s · 0 NAND writes)",
       hubTab: "quick",
       hubPreset: "film_stills"
@@ -518,7 +518,26 @@
     };
   });
 
-  function applyCapabilityFilter() {
+  function syncCapUrlState() {
+    try {
+      if (!window.history || typeof window.history.replaceState !== "function") return;
+      const params = new URLSearchParams(window.location.search);
+      if (activeCapCat && activeCapCat !== "all") params.set("cat", activeCapCat);
+      else params.delete("cat");
+      if (activeCapVer && activeCapVer !== "all") params.set("ver", activeCapVer);
+      else params.delete("ver");
+      const trimmed = activeCapQuery.trim();
+      if (trimmed) params.set("q", trimmed);
+      else params.delete("q");
+      const qs = params.toString();
+      const nextUrl = window.location.pathname + (qs ? "?" + qs : "") + (window.location.hash || "");
+      window.history.replaceState(null, "", nextUrl);
+    } catch (_) {
+      /* History API unavailable */
+    }
+  }
+
+  function applyCapabilityFilter(shouldSyncUrl) {
     const q = activeCapQuery.trim().toLowerCase();
     const terms = q ? q.split(/\s+/).filter(Boolean) : [];
     let shown = 0;
@@ -555,6 +574,9 @@
     if (capEmpty) {
       capEmpty.hidden = shown > 0;
     }
+    if (shouldSyncUrl) {
+      syncCapUrlState();
+    }
     capCatGlide.sync();
     capVerGlide.sync();
     revealVisibleNow();
@@ -563,21 +585,21 @@
   capBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       activeCapCat = btn.getAttribute("data-cap-cat") || "all";
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
     });
   });
 
   capVerBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       activeCapVer = btn.getAttribute("data-cap-ver") || "all";
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
     });
   });
 
   if (capSearch) {
     capSearch.addEventListener("input", function () {
       activeCapQuery = capSearch.value || "";
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
     });
   }
 
@@ -588,7 +610,7 @@
         capSearch.value = "";
         capSearch.focus();
       }
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
     });
   }
 
@@ -598,7 +620,7 @@
       activeCapVer = "all";
       activeCapQuery = "";
       if (capSearch) capSearch.value = "";
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
     });
   }
 
@@ -621,11 +643,16 @@
       if (qCat === "video" || qCat === "ergonomics" || qCat === "monitoring" || qCat === "stills") {
         activeCapCat = qCat;
       }
+      const qSearch = params.get("q");
+      if (qSearch && qSearch.trim()) {
+        activeCapQuery = qSearch.trim();
+        if (capSearch) capSearch.value = activeCapQuery;
+      }
     } catch (_) {
       /* Ignore */
     }
   })();
-  applyCapabilityFilter();
+  applyCapabilityFilter(false);
 
   const jumpBtns = Array.prototype.slice.call(document.querySelectorAll("[data-jump-cat]"));
   const capSection = document.getElementById("capabilities");
@@ -635,7 +662,7 @@
       activeCapVer = "all";
       activeCapQuery = "";
       if (capSearch) capSearch.value = "";
-      applyCapabilityFilter();
+      applyCapabilityFilter(true);
       if (capSection && typeof capSection.scrollIntoView === "function") {
         capSection.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
       }
@@ -1122,7 +1149,7 @@
         hubSetupTimer = null;
       }
       if (prefersReduced) {
-        if (hubSetupPill) hubSetupPill.textContent = "Verified · 361 pinned modules";
+        if (hubSetupPill) hubSetupPill.textContent = "Verified · 373 pinned modules";
         return;
       }
       hubSetupSimBtn.disabled = true;
@@ -1131,7 +1158,7 @@
         if (hubSetupPill) hubSetupPill.textContent = "Compiling offline…";
         hubSetupTimer = window.setTimeout(function () {
           hubSetupSimBtn.disabled = false;
-          if (hubSetupPill) hubSetupPill.textContent = "Verified · 361 pinned modules";
+          if (hubSetupPill) hubSetupPill.textContent = "Verified · 373 pinned modules";
           hubSetupTimer = null;
         }, 480);
       }, 380);
@@ -2301,6 +2328,10 @@
   const optMelaninLab = document.getElementById("opt-melanin-lab");
   const optAfPro = document.getElementById("opt-af-pro");
   const optArcadeOptin = document.getElementById("opt-arcade-optin");
+  const optUsbMic = document.getElementById("opt-usb-mic");
+  const optQrLabs = document.getElementById("opt-qr-labs");
+  const optSrtMonitor = document.getElementById("opt-srt-monitor");
+  const optAnamorphicIbis = document.getElementById("opt-anamorphic-ibis");
   const wakeHealNote = document.getElementById("wake-heal-note");
   const labModeNote = document.getElementById("lab-mode-note");
 
@@ -2314,6 +2345,8 @@
   const setupCmdBlock = document.getElementById("setup-cmd-block");
   const hubPyCopyBtn = document.getElementById("hub-py-copy-btn");
   const hubPyFallback = document.getElementById("hub-py-fallback");
+  const hubPbCopyBtn = document.getElementById("hub-pb-copy-btn");
+  const siteCopyToast = document.getElementById("site-copy-toast");
 
   const allToggles = [
     optWakeHeal,
@@ -2347,7 +2380,11 @@
     optFaceAfBurst,
     optMelaninLab,
     optAfPro,
-    optArcadeOptin
+    optArcadeOptin,
+    optUsbMic,
+    optQrLabs,
+    optSrtMonitor,
+    optAnamorphicIbis
   ];
 
   function syncConfiguratorButtons() {
@@ -2373,11 +2410,16 @@
     if (preset !== "menus") {
       hubState.labMode = "none";
     }
+    const optInDefaultsOff = [
+      optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens,
+      optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin,
+      optUsbMic, optQrLabs, optSrtMonitor, optAnamorphicIbis
+    ];
     if (preset === "flagship") {
       [optWakeHeal, optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optFf60p, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+      optInDefaultsOff.forEach(function (el) {
         if (el) el.checked = false;
       });
     } else if (preset === "multi") {
@@ -2386,7 +2428,7 @@
       [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+      optInDefaultsOff.forEach(function (el) {
         if (el) el.checked = false;
       });
     } else {
@@ -2395,7 +2437,7 @@
       [optHwCtrl, optVerticalNtsc, optGhostOverlay, optProAudio, optCinemaVitals, optCineFiz, optSessionSnap, optProxyAutogate, optRawStack, optScopes, optW24Tools, optW24Reclaim, optMlut, optDsq, optStills, optW25].forEach(function (el) {
         if (el) el.checked = true;
       });
-      [optTuneGrain, optBtMic, optBtA2dp, optBtEarbudMic, optFieldTriggers, optVintageLens, optWifiGallery, optAppleLivePhoto, optFaceAfBurst, optMelaninLab, optAfPro, optArcadeOptin].forEach(function (el) {
+      optInDefaultsOff.forEach(function (el) {
         if (el) el.checked = false;
       });
     }
@@ -2533,13 +2575,17 @@
     if (optMelaninLab && optMelaninLab.checked) flags.push("--melanin-lab");
     if (optAfPro && optAfPro.checked) flags.push("--af-pro");
     if (optArcadeOptin && optArcadeOptin.checked) flags.push("--arcade-optin");
+    if (optUsbMic && optUsbMic.checked) flags.push("--usb-mic");
+    if (optQrLabs && optQrLabs.checked) flags.push("--qr-labs");
+    if (optSrtMonitor && optSrtMonitor.checked) flags.push("--srt-monitor");
+    if (optAnamorphicIbis && optAnamorphicIbis.checked) flags.push("--anamorphic-ibis");
     if (optForceEnglish && optForceEnglish.checked) flags.push("--force-english");
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v38.0 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v40.0 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v38.0 (zero external dependencies, 1-Click Setup, Clean Media Organizer & 12-Preset SOOC Recipe Studio)\n" +
+        "# Launch Project a7C II Studio Hub v40.0 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -2628,11 +2674,50 @@
     });
   });
 
-  function copyWithFeedback(btn, text, defaultLabel) {
+  let copyToastHideTimer = null;
+  let copyToastFadeTimer = null;
+
+  function showCopyToast(message) {
+    if (!siteCopyToast) return;
+    if (copyToastHideTimer) {
+      window.clearTimeout(copyToastHideTimer);
+      copyToastHideTimer = null;
+    }
+    if (copyToastFadeTimer) {
+      window.clearTimeout(copyToastFadeTimer);
+      copyToastFadeTimer = null;
+    }
+    siteCopyToast.textContent = message || "Copied to clipboard";
+    siteCopyToast.hidden = false;
+    if (prefersReduced) {
+      siteCopyToast.classList.add("is-visible");
+    } else {
+      siteCopyToast.classList.remove("is-visible");
+      window.requestAnimationFrame(function () {
+        siteCopyToast.classList.add("is-visible");
+      });
+    }
+    copyToastHideTimer = window.setTimeout(function () {
+      siteCopyToast.classList.remove("is-visible");
+      if (prefersReduced) {
+        siteCopyToast.hidden = true;
+      } else {
+        copyToastFadeTimer = window.setTimeout(function () {
+          siteCopyToast.hidden = true;
+          copyToastFadeTimer = null;
+        }, 200);
+      }
+      copyToastHideTimer = null;
+    }, 2000);
+  }
+
+  function copyWithFeedback(btn, text, defaultLabel, toastMsg) {
     if (!text || !btn) return;
     function done() {
       btn.textContent = "Copied ✓";
-      if (cmdCopyStatus) cmdCopyStatus.textContent = "Command copied to clipboard.";
+      const notice = toastMsg || "Command copied to clipboard";
+      if (cmdCopyStatus) cmdCopyStatus.textContent = notice + ".";
+      showCopyToast(notice);
       window.setTimeout(function () {
         btn.textContent = defaultLabel;
       }, 1800);
@@ -2646,21 +2731,35 @@
 
   if (cmdCopyBtn) {
     cmdCopyBtn.addEventListener("click", function () {
-      copyWithFeedback(cmdCopyBtn, cmdOutput ? cmdOutput.textContent : "", "Copy Command");
+      copyWithFeedback(cmdCopyBtn, cmdOutput ? cmdOutput.textContent : "", "Copy Command", "CLI command copied");
     });
   }
 
   if (setupCopyBtn) {
     setupCopyBtn.addEventListener("click", function () {
-      copyWithFeedback(setupCopyBtn, setupCmdBlock ? setupCmdBlock.textContent : "", "Copy Setup Steps");
+      copyWithFeedback(setupCopyBtn, setupCmdBlock ? setupCmdBlock.textContent : "", "Copy Setup Steps", "3-step setup copied");
     });
   }
 
   if (hubPyCopyBtn) {
     hubPyCopyBtn.addEventListener("click", function () {
-      copyWithFeedback(hubPyCopyBtn, hubPyFallback ? hubPyFallback.textContent : "", "Copy");
+      copyWithFeedback(hubPyCopyBtn, hubPyFallback ? hubPyFallback.textContent : "", "Copy", "Studio Hub command copied");
     });
   }
+
+  if (hubPbCopyBtn) {
+    hubPbCopyBtn.addEventListener("click", function () {
+      copyWithFeedback(hubPbCopyBtn, hubPbPreview ? hubPbPreview.textContent : "", "Copy Snippet", "Export snippet copied");
+    });
+  }
+
+  const installCopyBtns = Array.prototype.slice.call(document.querySelectorAll("button[data-copy-cmd]"));
+  installCopyBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const cmdText = btn.getAttribute("data-copy-cmd") || "";
+      copyWithFeedback(btn, cmdText, "Copy", "Step command copied");
+    });
+  });
 
   syncConfiguratorButtons();
   renderHubConfig();
@@ -2713,11 +2812,11 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–38.0 anonymous RWX mmap Level 37 PIC modules (361 SHA-256 pinned .so modules, 42 GCC -Werror C suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (373 SHA-256 pinned .so modules, 46 GCC -Werror C suites + aarch64-macos Mach-O CI). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
       bullets: [
-        "<strong>Cinema Lab 3-Group Hub + Waves 35–38 Opt-In Leaves (42 Core Tools + 10 Opt-In Leaves):</strong> Overflow-proof 3-group Cinema Lab (G01=16 / G02=18 / G03=8) plus dedicated Ver. 2.01 leaves for Real-Tone Melanin Cinema Lab (--melanin-lab), AF Pro &amp; Melanin-Safe Face-AE (--af-pro), BT A2DP Headphones, AirPods/WF-1000XM5 HFP/eSCO Mic (Approach B bsa_server hook), Field Auto-Triggers, Vintage Lens Bank, PIN-Gated 5 GHz Wi-Fi Gallery, Full-Frame Apple Live Photo, Face-Only Video AF Hold &amp; Burst Throttle, and 24p RAW Video — 0 live-menu leaks across all 1,425 leaves.",
-        "<strong>Zero-Lag 60fps Scopes v4.1 + Auto-ETTR:</strong> Persistent 3-IPC DMM (scope_dmm_yield) + Tier A 0.0 ms hardware IPSX MLUT False Color / EL Zone / IRE Spectrum / Astro Red + Tier B direct-to-RGBA4444 NEON Waveform/Parade + Zero-DMA Auto-ETTR.",
-        "<strong>Proven Wake-Heal + Wave 38 Reliability:</strong> Coherent CP-side SenSlave WR Wake-Heal (911 ms Flagship + Universal Lab Wake-Heal), Smart V30+ SD Unlock, Wave 38 fail-closed Pixel Shift Prerequisite Guard (fixing CaptureManager.cpp:2082), primary 60 fps LC PRC Zero-Division NEON Live Film FX (20->0 udiv/sdiv), and Leica M11 Automatic Upright XMP."
+        "<strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01=16 / G02=18 / G03=8) plus Wave 40 Tab 0 G04 (0x051E0460, gid=67, Cinema Lab: Frontier) surfacing all 14 Frontier opt-ins on verified scr=(0x02E1, 0x04B7) dead-parent leaves — auto-hiding with 0 blank rows when uninstalled and 0/962 live-leaf leaks.",
+        "<strong>Wave 40 Real-Silicon Fixes (/dev/mmcaa, Open-Gate Live FX, PROP_FLUSH Swipe &amp; Shutter SFX):</strong> 14-path /dev/mmcaa MBR SDHC/SDXC probe + guarded Ver. 2.01 PLT fallbacks across all 12 SD modules; Open-Gate 0..480 AdamSequencer primary + half-res NEON Live Film FX; Movie Clean Double-Swipe PROP_FLUSH (0x024CB494) clearing all 5 DISP &amp; 2 touch-icon PRMs; real e-shutter trigger (0x07E5BB38) + Row 6 Dial Switch SFX; restored Cinema Scopes icon (0x020023A3); and instant menu Snap Focus / Lock.",
+        "<strong>Proven Wake-Heal, Pixel Shift M-Mode &amp; Best-Effort Put-Back:</strong> Coherent 911 ms Wake-Heal, Pixel Shift PASM M==4 + FlashStatus + interval sub-row arming (Row 993/994 +0x80), DOOM-grade Camera Arcade suite + unified Speaker SFX, first-class macOS Apple Silicon builds, and best-effort --putback with last_applied_suite.json mismatch warnings."
       ]
     },
     cp: {
@@ -2725,11 +2824,11 @@
       base: "cpapp-b.bin · Base 0x00108000",
       title: "CP — Cortex-R5 BIONZ XR Real-Time Coprocessor",
       summary:
-        "Controls IMX710 SPI timing, 8-lane SLVS-EC ingest, dual-core CamLrc scaling (4336×2438), CamNrv 3DNR, MBL ISP stripes, PDAF/CDAF focus engines, and Sony's native TRINITY Pixel Shift & TimeshiftQueueController state machines.",
+        "Controls IMX710 SPI timing, 8-lane SLVS-EC ingest, dual-core CamLrc scaling (4336×2438), CamNrv 3DNR, MBL ISP stripes, BIS/SPI IBIS gain loops, PDAF/CDAF focus engines, and Sony's native TRINITY Pixel Shift & TimeshiftQueueController state machines.",
       bullets: [
-        "<strong>Volatile BOOT RAM Registers:</strong> Shared cache-coherent control lines at 0x00115780 (Open Gate), 0x001157c0/d0 (De-Squeeze / Playback Aspect), 0x00115800 (XPAN), 0x00115840/80 (Spot AF / Pre-Capture), and 0x00117000 (Gate 2G FF 60p).",
+        "<strong>Volatile BOOT RAM Registers:</strong> Shared cache-coherent control lines at 0x00115780 (Open Gate), 0x001157c0/d0 (De-Squeeze / Playback Aspect), 0x00115800 (XPAN), 0x00115840/80 (Spot AF / Pre-Capture), 0x001158c0/900 (Wave 39 'ABIS' Anamorphic IBIS 52 B hook @ 0x00AB7AFA), and 0x00117000 (Gate 2G FF 60p).",
         "<strong>Concrete ARMv7-R Silicon Oracle:</strong> Every sensor/scaler change executes unmodified Ver. 2.01 cpapp-b.bin routines against Silicon Invariants A–P and live mode transitions before touching hardware.",
-        "<strong>Color, Reclaims &amp; Normal2Core:</strong> 14 Photo==Movie Film Roll color tables, Focus Map 45/45 fix, True Cine EI LCG/HCG split, TRINITY Pixel Shift, live TimeshiftQueueController Pre-Capture, 5-hook Spot XS/XL AF, and Normal2Core @ 0x004c79c1."
+        "<strong>Color, IBIS, Reclaims &amp; Normal2Core:</strong> 14 Photo==Movie Film Roll color tables, Wave 39 1.33×–2.0× Anamorphic IBIS + 90° Vertiscope axis swap, Focus Map 45/45 fix, True Cine EI LCG/HCG split, TRINITY Pixel Shift, live TimeshiftQueueController Pre-Capture, 5-hook Spot XS/XL AF, and Normal2Core @ 0x004c79c1."
       ]
     },
     imola2: {

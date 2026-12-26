@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Project a7C II — Editorial Stylesheet (v38.0)
+   Project a7C II — Editorial Stylesheet (v40.0)
    Clean-room static CSS · Zero external frameworks or CDNs · WCAG AA verified
    ========================================================================== */
 
@@ -5011,6 +5011,114 @@ input[type="range"].hub-forge-range::-moz-range-thumb {
 
 @media (prefers-reduced-motion: reduce) {
   .onboard-card:active {
+    transform: none !important;
+  }
+}
+/* ==========================================================================
+   Wave 39 Polish: Tabular Numerals, CLI Step Copy Buttons & Copy Toast
+   ========================================================================== */
+.cap-count,
+.step-card__num,
+.plain-step__num,
+.onboard-card__num,
+.lightbox__index,
+.hero__kicker,
+.hub-window__ver,
+.hub-lut-badge,
+.hub-preset-pill__tag,
+.install-strip__num,
+.compare-splitbar__pct,
+.progress-foot,
+#hub-prev-activity-count,
+#hub-prev-step-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.install-strip__cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.install-strip__cmd-row .install-strip__cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.install-strip__copy {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ring);
+  background: var(--surface-2);
+  color: var(--ink-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.install-strip__copy:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.hub-pb-code-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.hub-pb-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: #0d1016;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-bottom: 0;
+  font-size: 11px;
+  color: #9aa3b2;
+}
+
+.hub-pb-code-wrap .hub-prev-code {
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.copy-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 260;
+  padding: 10px 18px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-strong);
+  border: 1px solid var(--emerald);
+  box-shadow: var(--shadow-monitor);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, 8px, 0);
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+.copy-toast.is-visible {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copy-toast,
+  .copy-toast.is-visible,
+  .install-strip__copy {
+    transition: none !important;
+    transform: translate3d(-50%, 0, 0) !important;
+  }
+  .install-strip__copy {
     transform: none !important;
   }
 }

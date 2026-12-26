@@ -115,7 +115,11 @@ struct ar_hdr {
 };
 _Static_assert(sizeof(struct ar_hdr) == 64u, "ar_hdr must be 64 B");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct ar_hdr H = {
     0x47525241u, 1u, 0ULL, 0ULL,
     0u, 0u, 0u, 0u, AR_NROWS, AR_NROWS, 0u, 0u, 0u, 0u
@@ -812,7 +816,11 @@ static int ensure_worker_started(volatile struct ar_data *d) {
 }
 
 /* 5 Native Menu Callbacks (`ar_avail` pinned @ +0x40; `ar_get` 100% lock-free!) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ar_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED */

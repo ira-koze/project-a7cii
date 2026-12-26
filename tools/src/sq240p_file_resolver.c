@@ -45,7 +45,11 @@ static inline uint32_t sq24_stock_wh(uint32_t comb) {
 
 /* MP4TrackMerge width/height resolver (called from 0x21f2f8).
  * sq_cap_fps comes from unmodified stock [x1 + 0x28] (0 in Normal Movie / Time-Lapse; 100/120/200/240 in S&Q). */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.sq24_res_track")))
+#else
+__attribute__((noinline))
+#endif
 uint32_t sq24_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t br_enum, uint32_t sq_cap_fps) {
     if (!sq24_is_hd_main_comb(case_id, br_enum)) return 0u;
     if (sq_cap_fps == 0u) {
@@ -61,7 +65,11 @@ uint32_t sq24_resolve_track_packed(uint32_t case_id, uint32_t fr, uint32_t br_en
 /* MP4TrackMerge frame-rate upgrade resolver (called from 0x21f328).
  * Upgrades Normal Movie 100p (8) -> 200p (10) & 119.88p (9) -> 239.76p (11) for exact mdhd/mvhd timescale;
  * leaves S&Q playback rec_fps (23.976p/25p/29.97p/50p/59.94p) 100% untouched for instant 8x/10x slow-mo! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.sq24_res_fps")))
+#else
+__attribute__((noinline))
+#endif
 uint32_t sq24_resolve_track_fr(uint32_t case_id, uint32_t fr, uint32_t br_enum, uint32_t sq_cap_fps) {
     if (sq_cap_fps == 0u && sq24_is_hd_main_comb(case_id, br_enum)) {
         if (fr == 8u) return 10u; /* 100.000p -> 200.000p (0x00c80000, mdhd 200000) */
@@ -84,7 +92,9 @@ uint32_t sq24_resolve_enc_packed(uint32_t comb, uint32_t fr, uint32_t is_sub, ui
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.sq24_apply_enc")))
+#endif
 void sq24_apply_enc_open_param(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                                uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode) {
     uint32_t fr         = *(const uint32_t *)(in_param + fr_offset);

@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "bt_earbud_mic_cave_test.h"
 #endif
@@ -453,7 +453,7 @@ static void test_worker_and_menu(void) {
     M.mgt_open_rc = BTEMIC_BSA_ALREADY_CONNECTED;
     M.probe_has_043d = 1;
     CHK(btemic_set(BTEMIC_MODE_PROBE) == 1u && btemic_get() == BTEMIC_MODE_PROBE, "stage Row 1");
-    CHK(btemic_commit(1443u) == 1u, "commit Row 1 Probe");
+    CHK(btemic_commit(BTEMIC_ALIASES[1]) == 1u, "commit Row 1 Probe");
     (void)btemic_worker_main(NULL);
     CHK((d.probe_flags & (BTEMIC_PROBE_F_1002_OK | BTEMIC_PROBE_F_0428 | BTEMIC_PROBE_F_043D |
                           BTEMIC_PROBE_F_1005_OK | BTEMIC_PROBE_F_FC1C_OK)) ==
@@ -468,7 +468,7 @@ static void test_worker_and_menu(void) {
     /* Row 1: Probe failure hex status toast check (real Ver. 2.01 0x044D + data[0]=0x12) */
     M.probe_fail_fc1c = 1;
     M.toast_cnt = 0u;
-    CHK(btemic_commit(1443u) == 1u, "commit Row 1 Probe fail case");
+    CHK(btemic_commit(BTEMIC_ALIASES[1]) == 1u, "commit Row 1 Probe fail case");
     (void)btemic_worker_main(NULL);
     CHK(d.err == BTEMIC_ERR_PROBE_FC1C && d.probe_fc1c_st == 0x12u, "FC1C 0x044D unmasked real HCI 0x12");
     CHK(mock_has_toast("BT SCO PROBE \xc2\xb7 FC1C 0x12"), "Probe exact real HCI hex status toast emitted");
@@ -481,7 +481,7 @@ static void test_worker_and_menu(void) {
     M.stop_after_slots = 1;
     d.slots_pushed = 0u;
     d.sco_pkts_rx  = 0u;
-    CHK(btemic_commit(1445u) == 1u, "commit Row 3 Live mSBC");
+    CHK(btemic_commit(BTEMIC_ALIASES[3]) == 1u, "commit Row 3 Live mSBC");
 
     /* Pre-populate 6 real mSBC packets in simulated /tmp_bt/sco_rx.shm once hook installs! */
     struct btemic_msbc_enc enc;
@@ -563,7 +563,7 @@ static void test_worker_and_menu(void) {
     M.sleep_calls = 0;
     M.stop_after_slots = 0;
     M.stop_after_sleeps = 4;
-    CHK(btemic_commit(1444u) == 1u, "commit Row 2 Pair/Connect");
+    CHK(btemic_commit(BTEMIC_ALIASES[2]) == 1u, "commit Row 2 Pair/Connect");
     (void)btemic_worker_main(NULL);
     CHK(M.hook_installed_before_ag_reg == 1, "Row 2 Pair installed Hook 3 (0x004908F4) BEFORE BSA_AgRegister!");
     CHK(M.hook_install_calls == M.hook_remove_calls && d.bsa_hooked == 0u, "Row 2 exit restored bsa_server hook");
@@ -574,7 +574,7 @@ static void test_worker_and_menu(void) {
     /* Row 5: Loopback Self-Test & L38 Put-Back */
     M.toast_cnt = 0u;
     M.stop_after_slots = 0;
-    CHK(btemic_commit(1447u) == 1u, "commit Row 5 Loopback Self-Test");
+    CHK(btemic_commit(BTEMIC_ALIASES[5]) == 1u, "commit Row 5 Loopback Self-Test");
     (void)btemic_worker_main(NULL);
     CHK(d.selftest_passes == 1u && mock_has_toast("BT MIC TEST \xc2\xb7 PASS"), "Row 5 Self-Test PASS");
     CHK(d.mmap_live == 0u, "mmap_live == 0 after exit");
@@ -586,7 +586,7 @@ static void test_worker_and_menu(void) {
 /* =========================================================================
  * REAL AArch64 QEMU Execution of Assembled `bt_earbud_mic_bsa_cave.S`!
  * ========================================================================= */
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
 struct mock_bt_hdr {
     u16 event, len, offset, layer_specific;
     u8  data[256];
@@ -769,7 +769,7 @@ int main(void) {
     (void)H;
     test_msbc_and_cvsd_dsp();
     test_worker_and_menu();
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_cave_exec();
     printf("TARGET=AArch64 ");
 #else

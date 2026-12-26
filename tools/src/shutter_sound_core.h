@@ -27,17 +27,19 @@ typedef __UINT64_TYPE__  sh_u64;
 #define SHUTTER_VERSION            1u
 #define SHUTTER_NROWS              8u
 
-/* Menu row indices (0..7) */
-#define SHUTTER_ROW_OFF            0u /* "Off" (100% stock Sony shutter sound) */
+/* Menu row indices (0..7, all 8 native dead-owner rows 1249..1256, 0 new leaves/rows!) */
+#define SHUTTER_ROW_OFF            0u /* "Off" (restores stock shutter sound & disables Dial Switch SFX) */
 #define SHUTTER_ROW_LEICA          1u /* "Leica M Click" */
 #define SHUTTER_ROW_SLR            2u /* "Film SLR Mech" */
 #define SHUTTER_ROW_HASSELBLAD     3u /* "Hasselblad Leaf" */
 #define SHUTTER_ROW_CONTAX         4u /* "Contax G2 Snick" */
-#define SHUTTER_ROW_SOFT           5u /* "Soft Studio Tick" */
-#define SHUTTER_ROW_SD_WAV         6u /* "SD Custom WAV" */
+#define SHUTTER_ROW_SD_WAV         5u /* "SD Custom WAV" */
+#define SHUTTER_ROW_DIAL_SFX       6u /* "Dial Switch SFX" (independent Movie <-> Stills mode-dial chime toggle!) */
 #define SHUTTER_ROW_PREVIEW        7u /* "Preview Sound" */
 
-#define SHUTTER_MODE_COUNT         7u /* 0=Off, 1..5=Built-in Synth, 6=SD WAV */
+/* Internal synth ID for standalone Dial Switch Chime (when shutter mode == Off & Dial Switch SFX == On) */
+#define SHUTTER_SYNTH_DIAL_CHIME   6u
+#define SHUTTER_MODE_COUNT         7u /* 0=Off, 1..4=Shutter Synth, 5=SD WAV, 6=Dial Chime Synth */
 
 /* Ver. 2.01 CP ADF_SYS LPCM format & DMM pool 0x00070817 (768,000 B) bounds */
 #define SHUTTER_SAMPLE_RATE        24000u
@@ -162,26 +164,72 @@ static inline sh_u32 shutter_can_cp_override_asig(sh_u32 silent_mode, sh_u32 aud
     return (audio_sig == SHUTTER_ASIG_OTHER_ONLY || audio_sig == SHUTTER_ASIG_OFF) ? 1u : 0u;
 }
 
-/* Wave 35 Real-Capture Trigger Decision (100% shared between target & host/QEMU tests):
- * Fires our proven 24 kHz LPCM sound via adf_sys_request(kind_id=2) on PRM 0x0180 STILL_STAT
- * (0x07E5D5F0) rising edge (0 -> !0) in Stills mode (sysmode == 2) when custom shutter sound
- * is active, audible, & registered — strictly auto-muting during Movie, Video REC (1..3),
- * and Timelapse / Intervalometer (PRM 0x0145 @ 0x07E5C280 != 0)! */
+/* Verified Ver. 2.01 SID 0x5e7 (0x07E6F200) Shutter Type enum */
+#define SHUTTER_TYPE_MECH          0u /* Mechanical Shutter (physical curtain clack - do not double-sound!) */
+#define SHUTTER_TYPE_ELEC          1u /* Electronic Shutter (silent sensor readout -> fire custom shutter SFX!) */
+#define SHUTTER_TYPE_AUTO          2u /* '-' / Auto */
+
+/* Wave 40 Real Ver. 2.01 Electronic Shutter Capture Trigger Decision (Target + Host/QEMU identical!):
+ * Fires on REAL still capture start: SID 0x10c (0x07E5BB38 u32) / SID 0x344 (0x07E67ED8 u8)
+ * rising edge (0 -> !0) inside sequence_still_record::capture_start_proc (0x034a799c/0x034a7a04),
+ * OR per-frame burst decrement on SID 0xf27 (0x07E81890 u32, 0x034a2b64) while capturing!
+ * Strictly muted in Movie (sysmode!=2), Video REC, Timelapse (0x07E5C280!=0), Silent Mode ON,
+ * and Mechanical Shutter (shutter_type == 0)! */
 static inline sh_u32 shutter_capture_should_play(sh_u32 mode,
                                                  sh_u32 audio_ok,
                                                  sh_u32 cp_registered,
                                                  sh_u32 sysmode,
                                                  sh_u32 rec_active,
                                                  sh_u32 interval_rec,
-                                                 sh_u32 prev_still_stat,
-                                                 sh_u32 cur_still_stat) {
+                                                 sh_u32 shutter_type,
+                                                 sh_u32 prev_cap_active,
+                                                 sh_u32 cur_cap_active,
+                                                 sh_u32 prev_burst_rem,
+                                                 sh_u32 cur_burst_rem,
+                                                 sh_u32 burst_cooldown) {
     if (mode < SHUTTER_ROW_LEICA || mode > SHUTTER_ROW_SD_WAV) return 0u;
     if (audio_ok == 0u || cp_registered == 0u) return 0u;
     if (sysmode != 2u) return 0u;
     if (rec_active != 0u) return 0u;
     if (interval_rec != 0u) return 0u;
-    if (prev_still_stat != 0u || cur_still_stat == 0u) return 0u;
-    return 1u;
+    if (shutter_type == SHUTTER_TYPE_MECH) return 0u;
+    /* Single shot / Burst Frame 1: real capture start 0 -> 1 rising edge */
+    if (prev_cap_active == 0u && cur_cap_active != 0u) return 1u;
+    /* Continuous Burst Frame 2+: SID 0xf27 remaining count decrements once per frame */
+    if (prev_cap_active != 0u && cur_cap_active != 0u && burst_cooldown == 0u &&
+        prev_burst_rem > 0u && cur_burst_rem < prev_burst_rem &&
+        (prev_burst_rem - cur_burst_rem) <= 8u) {
+        return 1u;
+    }
+    return 0u;
+}
+
+/* Wave 40 Dedicated Mode-Dial Switch SFX Decision (Movie <-> Stills physical dial switch):
+ * Plays crisp tactile chime when user flips between Stills (sysmode==2) and Movie/S&Q (sysmode==3)
+ * or toggles PRM 0x0180 (0x07E5D5F0) across shooting modes (with debounce; muted during REC/Silent/Playback)! */
+static inline sh_u32 shutter_dial_should_play(sh_u32 dial_sfx_en,
+                                              sh_u32 audio_ok,
+                                              sh_u32 cp_registered,
+                                              sh_u32 rec_active,
+                                              sh_u32 interval_rec,
+                                              sh_u32 dial_inited,
+                                              sh_u32 dial_debounce,
+                                              sh_u32 prev_sysmode,
+                                              sh_u32 cur_sysmode,
+                                              sh_u32 prev_dial_stat,
+                                              sh_u32 cur_dial_stat) {
+    if (dial_sfx_en == 0u || audio_ok == 0u || cp_registered == 0u) return 0u;
+    if (rec_active != 0u || interval_rec != 0u) return 0u;
+    if (dial_inited == 0u || dial_debounce > 0u) return 0u;
+    if (cur_sysmode != 2u && cur_sysmode != 3u) return 0u;
+    if ((prev_sysmode == 2u && cur_sysmode == 3u) ||
+        (prev_sysmode == 3u && cur_sysmode == 2u)) {
+        return 1u;
+    }
+    if ((prev_sysmode == 2u || prev_sysmode == 3u) && (prev_dial_stat != cur_dial_stat)) {
+        return 1u;
+    }
+    return 0u;
 }
 
 /* =========================================================================
@@ -273,17 +321,18 @@ static inline void shutter_get_preset_desc(sh_u32 preset, shutter_preset_desc_t 
             out->modes[4] = (shutter_mode_spec_t){ 432u,  22892, 15585,  4800,  12u,   900 };
             break;
 
-        case SHUTTER_ROW_SOFT:
+        case SHUTTER_SYNTH_DIAL_CHIME:
         default:
-            /* Soft Studio Tick (36 ms = 864 samples):
-             * Ultra-quiet clean tactile studio confirmation tick (-13 dBFS peak) */
-            out->duration_samples = 864u;
-            out->target_peak      = 7200u;
-            out->fade_out_samples = 128u;
-            out->n_modes          = 2u;
-            out->prng_seed        = 0x534F4654u;
-            out->modes[0] = (shutter_mode_spec_t){   0u,  29555, 16046, 10000,   0u,     0 };
-            out->modes[1] = (shutter_mode_spec_t){   0u,  21286, 15809,  3400,   0u,     0 };
+            /* Tactile Mode-Dial Switch Detent Chime (40 ms = 960 samples):
+             * Crisp machined-brass mode-dial click + subtle harmonic confirmation chime */
+            out->duration_samples = 960u;
+            out->target_peak      = 12800u;
+            out->fade_out_samples = 144u;
+            out->n_modes          = 3u;
+            out->prng_seed        = 0x4449414Cu;
+            out->modes[0] = (shutter_mode_spec_t){   0u,  28100, 15980, 10500,  16u,  1400 };
+            out->modes[1] = (shutter_mode_spec_t){   0u,  17883, 15720,  5200,   0u,     0 };
+            out->modes[2] = (shutter_mode_spec_t){ 144u,  30240, 16120,  4600,   0u,     0 };
             break;
     }
 }
@@ -304,7 +353,10 @@ static inline sh_u32 shutter_xorshift32(sh_u32 *state) {
  * Returns `aligned_samples` (>0 and multiple of 32) on success, or 0 on invalid args.
  */
 static inline sh_u32 shutter_synth_preset(sh_u32 preset, sh_i16 *out_pcm, sh_u32 out_cap) {
-    if (!out_pcm || preset < SHUTTER_ROW_LEICA || preset > SHUTTER_ROW_SOFT) return 0u;
+    if (!out_pcm) return 0u;
+    if (!((preset >= SHUTTER_ROW_LEICA && preset <= SHUTTER_ROW_CONTAX) || preset == SHUTTER_SYNTH_DIAL_CHIME)) {
+        return 0u;
+    }
 
     shutter_preset_desc_t desc;
     shutter_get_preset_desc(preset, &desc);

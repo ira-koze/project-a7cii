@@ -69,8 +69,8 @@ struct vl_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef VLENS_NLABELS
 #define VLENS_NLABELS  9u
-#define VLENS_LEAF_SID 0x0649u
-static const u32 VLENS_ALIASES[VLENS_NROWS] = { 1807u, 1808u, 1809u, 1810u, 1811u, 1812u, 1813u, 1814u };
+#define VLENS_LEAF_SID 0x07FFu
+static const u32 VLENS_ALIASES[VLENS_NROWS] = { 1480u, 1481u, 1482u, 1483u, 1484u, 1485u, 1486u, 1487u };
 #endif
 #endif
 
@@ -365,13 +365,22 @@ static void vl_fsys_init(volatile struct vlens_data *d) {
         static const char syms_z[] =
             "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0"
             "Fsys_Open\0"           "Fsys_Close\0" "Fsys_Read\0";
+        static const u32 plt_offs[5] = {
+            0u, 0x0165d660u, 0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u
+        };
         for (u32 i = 0u; i < 5u; i++) {
             d->fsys_fn[i] = sym((void *)0, vl_zstr_nth(syms_z, i));
+        }
+        for (u32 i = 1u; i < 5u; i++) {
+            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
+                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
+                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+            }
         }
     }
     u32 any_fsys = (d->fsys_fn[0] || d->fsys_fn[1] || d->fsys_fn[2] ||
                     d->fsys_fn[3] || d->fsys_fn[4]) ? 1u : 0u;
-    u32 all_fsys = (d->fsys_fn[0] && d->fsys_fn[1] && d->fsys_fn[2] &&
+    u32 all_fsys = (d->fsys_fn[1] && d->fsys_fn[2] &&
                     d->fsys_fn[3] && d->fsys_fn[4]) ? 1u : 0u;
     d->fsys_avail = all_fsys ? 1u : (any_fsys ? 2u : 0u);
     d->fsys_inited = 1u;
@@ -387,10 +396,23 @@ static u32 vl_hw_read_lenses_cfg(volatile struct vlens_data *d, char *out_buf, u
         return 0u;
     }
     if (d->fsys_avail == 1u) {
-        u32 mask = ((u32 (*)(void))d->fsys_fn[0])();
-        int ra   = ((int (*)(const char *))d->fsys_fn[1])("/dev/mmca");
-        int rb   = ((int (*)(const char *))d->fsys_fn[1])("/dev/mmcb");
-        char drv = vlens_fsys_validate_drive(ra, rb, mask);
+        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
+        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
+        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
+        char drv = vlens_fsys_probe_removable(gdl, mask, have_mask);
+        if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            for (u32 s = 0u; s < 3u; ++s) {
+                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+                char sdev[22];
+                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
+                sdev[21] = '\0';
+                if (!vlens_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = vlens_fsys_validate_one((int)sl[0x19u], mask, have_mask);
+                if (sdrv != 0 && vlens_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
+                    drv = sdrv; break;
+                }
+            }
+        }
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) {
             /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd* when libInfraFsys.so present! */
@@ -743,7 +765,11 @@ static void vl_worker_step_once(volatile struct vlens_data *d, struct vl_roi_scr
     vl_sync_hud(d);
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.6worker"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 void *vlens_worker_main(void *arg) {
     (void)arg;
     volatile struct vlens_data *d = D();
@@ -832,7 +858,11 @@ static void vl_ensure_worker(volatile struct vlens_data *d) {
 /* =========================================================================
  * Sony AppFW Menu Callbacks (avail / lock-free get / set / commit / cond / putback)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 vlens_avail(void) {
     volatile struct vlens_data *d = D();
 #ifndef HOST_TEST
@@ -844,7 +874,11 @@ u32 vlens_avail(void) {
 }
 
 /* 100% Lock-Free get(): 0 svc, 0 bl, 0 blr! Exact 0..7 match to stock idx60! */
+#ifndef HOST_TEST
 __attribute__((section(".text.2get"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 vlens_get(void) {
     volatile struct vlens_data *d = D();
     if (!d) return 0u;
@@ -855,7 +889,11 @@ u32 vlens_get(void) {
     return (r < VLENS_NROWS) ? r : 0u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.3set"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 vlens_set(u32 raw_val) {
     volatile struct vlens_data *d = D();
     if (!d) return 1u;
@@ -865,7 +903,11 @@ u32 vlens_set(u32 raw_val) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.4commit"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 vlens_commit(u32 alias) {
     volatile struct vlens_data *d = D();
     if (!d) return 0u;
@@ -911,7 +953,11 @@ u32 vlens_commit(u32 alias) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.5cond"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 u32 vlens_cond(void) {
     volatile struct vlens_data *d = D();
 #ifndef HOST_TEST
@@ -923,7 +969,11 @@ u32 vlens_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
+#ifndef HOST_TEST
 __attribute__((section(".text.7putback"), used, noinline))
+#else
+__attribute__((noinline))
+#endif
 void vlens_putback(void) {
     volatile struct vlens_data *d = D();
     if (!d) return;

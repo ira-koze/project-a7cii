@@ -970,13 +970,19 @@ def audit_qemu_invariants():
     c1 = src.index("ensure_labels();", c0)
     assert "read_sysmode_direct() != 2u" in src[c0:c1], \
         "sfx_commit() must refuse non-Stills sysmode BEFORE touching d->mode!"
+    p0 = src.index("char sfx_probe_sd_drive(")
+    p1 = src.index("#ifndef HOST_TEST", p0)
+    pbody = src[p0:p1]
+    assert "/dev/mmcaa" in pbody and "/dev/mmca" in pbody and "/dev/mmcba" in pbody and "/dev/mssdadp0" in pbody and "/dev/mssdadp1" in pbody, \
+        "sfx_probe_sd_drive() must probe Ver. 2.01 #339 removable SD table (/dev/mmcaa..mssdadp1)!"
+    assert "nflash" not in pbody.lower(), "sfx_probe_sd_drive() must NEVER probe /dev/nflash* NAND!"
     f0 = src.index("static int sfx_write_clean_file_raw(")
     f1 = src.index("#else", f0)
     fbody = src[f0:f1]
-    assert '"/dev/mmca"' in fbody and '"/dev/mmcb"' in fbody and "if (!drv) return 0;" in fbody, \
-        "sfx_write_clean_file_raw() must strictly gate on /dev/mmca|/dev/mmcb and fail closed on drv==0!"
+    assert "sfx_probe_sd_drive(" in fbody and "if (!drv) return 0;" in fbody, \
+        "sfx_write_clean_file_raw() must strictly gate on sfx_probe_sd_drive and fail closed on drv==0!"
     assert "APPFW_DLSYM_GOT" in src, "sfx_get_dlsym() must guard unloaded APPFW_DLSYM_GOT!"
-    print("  QEMU invariants PASSED: 0 pb_block writes, Stills-only guard, strict 0-NAND /dev/mmca|b + DLSYM_GOT guards")
+    print("  QEMU invariants PASSED: 0 pb_block writes, Stills-only guard, strict 0-NAND /dev/mmcaa..mssdadp1 + DLSYM_GOT guards")
 
 
 def main():
@@ -1168,7 +1174,7 @@ def main():
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-ffunction-sections", "-fdata-sections",
         "-fno-stack-protector", "-fno-builtin", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
     loader_c = _paths.find_file("stills_fx_loader.c")

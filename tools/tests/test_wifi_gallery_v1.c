@@ -235,6 +235,7 @@ static int wg_sys_ioctl(int fd, u64 req, void *arg) { (void)fd; (void)req; (void
 /* =========================================================================
  * Mock Ver. 2.01 libInfraFsys.so Test Harness (Strict 0-NAND Fail-Closed Proof)
  * ========================================================================= */
+static int g_mock_mmcaa_drv = 0;
 static int g_mock_mmca_drv = 0;
 static int g_mock_mmcb_drv = 0;
 static u32 g_mock_mount_mask = 0u;
@@ -250,10 +251,14 @@ static u64 g_mock_seek_pos = 0ULL;
 static u32 mock_fsys_get_mount_drives(void) { return g_mock_mount_mask; }
 static int mock_fsys_get_drive_letter(const char *dev) {
     g_mock_gdl_calls++;
-    if (strcmp(dev, "/dev/mmca") == 0) return g_mock_mmca_drv;
-    if (strcmp(dev, "/dev/mmcb") == 0) return g_mock_mmcb_drv;
-    g_mock_bad_dev_seen++;
-    return 'A'; /* Traps any forbidden non-MMC query! */
+    if (!wgal_fsys_is_removable_dev(dev)) {
+        g_mock_bad_dev_seen++;
+        return 'A'; /* Traps any forbidden non-MMC / NAND query! */
+    }
+    if (strcmp(dev, "/dev/mmcaa") == 0) return g_mock_mmcaa_drv;
+    if (strcmp(dev, "/dev/mmca") == 0)  return g_mock_mmca_drv;
+    if (strcmp(dev, "/dev/mmcb") == 0)  return g_mock_mmcb_drv;
+    return 0;
 }
 static int mock_fsys_find_first(const char *pat, u8 attr, void *ctx) {
     (void)attr;
@@ -466,19 +471,33 @@ static void test_mock_fsys_zero_nand_and_menu(void) {
     d.fsys_fn[7]  = (void *)(uintptr_t)mock_fsys_seek;
     strcpy(d.test_sd_root, "/should/never/use/posix/when/fsys/avail");
 
+    /* Case 0: Removable device allowlist strictly blocks NAND /dev/nflasha* */
+    CHK(wgal_fsys_is_removable_dev("/dev/mmcaa") == 1 && wgal_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
+    CHK(wgal_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
+    CHK(wgal_fsys_is_removable_dev("/dev/nflasha15") == 0 && wgal_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash strictly blocked");
+
     /* Case A: drv == 0 (no SD inserted) -> MUST FAIL CLOSED, never touch POSIX! */
-    g_mock_mmca_drv = 0; g_mock_mmcb_drv = 0; g_mock_mount_mask = 0xFFFFFFFFu;
+    g_mock_mmcaa_drv = 0; g_mock_mmca_drv = 0; g_mock_mmcb_drv = 0; g_mock_mount_mask = 0xFFFFFFFFu;
     g_mock_gdl_calls = 0; g_mock_bad_dev_seen = 0;
     char drv = 0, proot[96];
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 0 && drv == 0 && proot[0] == '\0', "Fsys drv==0 fails closed (0 POSIX fallback!)");
-    CHK(g_mock_gdl_calls == 2 && g_mock_bad_dev_seen == 0, "Fsys queried ONLY /dev/mmca & /dev/mmcb");
+    CHK(g_mock_gdl_calls == 14 && g_mock_bad_dev_seen == 0, "Fsys queried ONLY 14 removable MMC/MS paths (0 NAND)");
+
+    /* Case A2: Real-silicon MBR SDHC/SDXC (/dev/mmca==0, /dev/mmcaa=='A') resolves immediately! */
+    g_mock_mmcaa_drv = 'A'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u);
+    g_mock_gdl_calls = 0;
+    CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'A' && g_mock_gdl_calls == 1, "MBR /dev/mmcaa resolved 'A' on 1st probe");
+    /* Also works cleanly when Fsys_GetMountDrives (fsys_fn[0]) is NULL (optional) */
+    d.fsys_fn[0] = (void *)0;
+    CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'A', "optional Fsys_GetMountDrives NULL works for /dev/mmcaa");
+    d.fsys_fn[0] = (void *)(uintptr_t)mock_fsys_get_mount_drives;
 
     /* Case B: drv == 'E' but mount_mask bit 4 is 0 -> MUST FAIL CLOSED! */
-    g_mock_mmca_drv = 'E'; g_mock_mount_mask = (1u << 0u);
+    g_mock_mmcaa_drv = 'E'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u);
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 0, "Fsys unmounted drive bit fails closed");
 
-    /* Case C: drv == 'E' with valid mount_mask bit 4 -> lists & reads strictly via Fsys_* (<= 1 FD!) */
-    g_mock_mmca_drv = 'E'; g_mock_mount_mask = (1u << 4u);
+    /* Case C: drv == 'E' on /dev/mmcaa with valid mount_mask bit 4 -> lists & reads strictly via Fsys_* (<= 1 FD!) */
+    g_mock_mmcaa_drv = 'E'; g_mock_mount_mask = (1u << 4u);
     g_mock_open_cnt = 0; g_mock_close_cnt = 0;
     u32 cnt = 0u;
     CHK(wg_sd_list_dir(&d, ws, WGAL_ROOT_DCIM, "", &cnt) == 0 && cnt == 1u && strcmp(ws->entries[0].name, "100MSDCF") == 0, "Fsys list /DCIM ok");
@@ -837,7 +856,7 @@ int main(void) {
 #ifdef __linux__
     test_live_loopback_http();
 #endif
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     printf("TARGET=AArch64 | LOOPBACK_HTTP=PASS | %d passed, %d failed\n", g_pass, g_fail);
 #elif defined(__linux__)
     printf("TARGET=x86_64-Linux | LOOPBACK_HTTP=PASS | %d passed, %d failed\n", g_pass, g_fail);

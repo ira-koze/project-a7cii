@@ -3,9 +3,12 @@
  *                         (`melanin_tone_c2_v1`, Levels 36/37/38 Freestanding PIC Block)
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01, ARMv8.0-A Cortex-A53)
  *
- * Exclusive Ver. 2.01 Resource Allocation (0 Live-Leaf Leaks, 0 Collisions):
- *   - Donor Leaf : 0x05AE2770 (didx=0x002A, sid=0x051B, en9=0->1, nrows=10->8,
- *                  rows 0x05ABE678..0x05ABEC37, aliases 200..207, rows 8..9 untouched en9=0!)
+ * Exclusive Ver. 2.01 Resource Allocation (0 Live-Leaf Leaks, 0 Collisions, 0 Hijacks):
+ *   - Donor Leaf : 0x05AB4688 (didx=0x028F, grp=646, sid=0x06EF, en9=0->1, nrows=2->8,
+ *                  0 Tab refs, dead parent 0x027F vis4c=0/vis4e=0, native scr=(0x02E1,0x04B7),
+ *                  native stmv=[1,1], +0x70=0x01BF20E0, +0xBC=0x0B81!)
+ *   - Orphan Rows: 8 sole-owned rows from dead leaf 0x059D (0x0598EFF0..0x0598F5AF,
+ *                  aliases 4726..4733, 0 parents, 0 Tab refs, RB-tree 1423 -> 646!)
  *   - RX Cave    : 0 B AP RX cave, 0 B CP footprint (100% Wake-Heal compatible!)
  *   - HW MLUT    : Verified Ver. 2.01 volatile RAM IPSX upload path (DMM pool 0x062A +
  *                  PID 0x4155 + SetVfxMlutParam 0x92840747 + PID 0x4157/0x4154/video_set_disp_lut)
@@ -132,8 +135,8 @@ struct mltn_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[32]; };
 #else
 #ifndef MLTN_NLABELS
 #define MLTN_NLABELS 9u
-#define MLTN_LEAF_SID 0x051Bu
-static const u32 MLTN_ALIASES[MLTN_NROWS] = { 200u, 201u, 202u, 203u, 204u, 205u, 206u, 207u };
+#define MLTN_LEAF_SID 0x06EFu
+static const u32 MLTN_ALIASES[MLTN_NROWS] = { 1488u, 1489u, 1490u, 1491u, 1492u, 1493u, 1494u, 1495u };
 #endif
 #endif
 
@@ -1196,7 +1199,7 @@ void *mltn_worker_main(void *arg) {
 }
 
 /* =========================================================================
- * Sony appFw Menu Entrypoints (Leaf 0x05AE2770 + 8 Exclusive Rows 200..207)
+ * Sony appFw Menu Entrypoints (Leaf 0x05AB4688 + 8 Orphan Rows 4726..4733)
  * ========================================================================= */
 
 MLTN_SEC(".text.1avail")
@@ -1220,7 +1223,7 @@ u32 mltn_get(void) {
 }
 
 MLTN_SEC(".text.3set")
-void mltn_set(u32 raw) {
+u32 mltn_set(u32 raw) {
     volatile struct mltn_data *d = DATA();
     mltn_ensure_labels(d);
     if (raw >= MLTN_ALIASES[0] && raw <= MLTN_ALIASES[MLTN_NROWS - 1u]) {
@@ -1229,6 +1232,7 @@ void mltn_set(u32 raw) {
     if (raw < MLTN_NROWS) {
         __atomic_store_n(&d->staged, raw + 1u, __ATOMIC_RELEASE);
     }
+    return 1u;
 }
 
 MLTN_SEC(".text.4commit")

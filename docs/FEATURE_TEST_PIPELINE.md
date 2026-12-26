@@ -1,14 +1,31 @@
-# Project a7C II `v38.0` — 4-Session Real-Silicon Verification & Proof Playbook
+# Project a7C II `v40.0` — 4-Session Real-Silicon Verification & Proof Playbook
 
-Practical, step-by-step physical hardware test guide for **Sony ILCE-7CM2 (a7C II, Official Firmware Ver. `2.01`, `361` SHA-256 pinned `.so` modules, Waves 1–38)**. Running these four short sessions verifies every remaining **Verified on Firmware / QEMU** and **Lab / R&D** capability on physical silicon so proven features can be promoted to **Proven on Real Silicon** and any hardware edge case can be diagnosed immediately.
+Practical, step-by-step physical hardware test guide for **Sony ILCE-7CM2 (a7C II, Official Firmware Ver. `2.01`, `373` SHA-256 pinned `.so` modules [`85` rebuilt across `27` modules], Waves 1–40)**. With **8 newly hardware-confirmed modules promoted to Proven on Real Silicon (`26` total)**, Sessions 1 and 2 are laser-focused on re-verifying ONLY the **Wave 40 real-silicon fixes** and the new **`MENU → Cinema Lab: Frontier` (`G04`)** Gold Radio-List menu group.
 
 Every session below runs **100% in volatile LPDDR4 RAM (`0` NAND writes, `0` mod NVRAM writes)** — pulling the NP-FZ100 battery for **10–15 seconds** restores 100% factory Sony Ver. `2.01` at any time.
 
 ---
 
-## Copy-Paste PowerShell Setup (Run Once Per Terminal — Eliminates `Errno 2`)
+## Already Proven on Real Silicon (Promoted in `v40.0` — Skip Unless Re-Checking a Wave 40 Sub-Fix)
 
-Paste these **4 lines** at the top of any PowerShell window (whether you opened it inside the repo root, `docs\`, or the parent workspace folder) so `$PY`, `$REPO`, and `$SRC` resolve automatically and zero `.pyc` bytecode is ever written:
+The following **8 modules** were physically confirmed on Sony ILCE-7CM2 Ver. `2.01` hardware and are now **PROVEN** (do not waste time re-testing their core behavior):
+
+| Module | Feature | `v40.0` Status | What (If Anything) to Spot-Check in Wave 40 |
+| --- | --- | :---: | --- |
+| `evf_auto_debounce_c2_v1` | **EVF Auto & Debounce** (`Auto:1/2` 500 ms) | **PROVEN** | *Done — no re-test needed.* |
+| `precap_timeshift_c2_v1` | **Pre-Capture Time-Shift** (`0.3s / 0.5s / 1.0s`) | **PROVEN** | *Done — no re-test needed.* |
+| `ghost_overlay_c2_v1` | **Continuity Ghost & Spot IRE** (Onion / Split / Edge-Diff / Spot) | **PROVEN** | *Core done (optional `/dev/mmcaa` Ref PPM spot-check).* |
+| `hw_cinema_ctrl_c2_v1` | **Hardware Cinema Control** (Dual Tally, Stealth Dim, Bokeh Shutter, 120 Hz EVF) | **PROVEN** | *Done — no re-test needed.* |
+| `digital_slate_c2_v1` | **Full-Bleed Open-Gate Digital Timecode Slate** (`640×480` LCD & `1024×768` EVF) | **PROVEN** | *Core done (optional `/dev/mmcaa` JSON sidecar spot-check).* |
+| `cp_wake_heal_c2_v1` | **Suspend-to-RAM CP Wake-Heal** (`911 ms`, `92/92` spans) | **PROVEN** | *Done — no re-test needed.* |
+| `pro_audio_lab_c2_v1` | **Pro Audio Lab & SMPTE LTC** (VU, Phase, Audio Scope) | **PROVEN** | **Re-verify ONLY:** `1 kHz -20 dB` Tone & LTC `/dev/mmcaa` SD write (`/DCIM/106AUD/`, Session 1 #2). |
+| `arcade_optin_c2_v1` | **Camera Arcade Opt-In** (DOOM E1M1 + Rain/Snake/Breakout) | **PROVEN** | **Re-verify ONLY:** Wave 40 upgraded Rain, Snake & Breakout + unified Speaker SFX (Session 2 #4). |
+
+---
+
+## Copy-Paste Shell Setup (Run Once Per Terminal — Eliminates `Errno 2`)
+
+**Windows PowerShell** (paste these 4 lines so `$PY`, `$REPO`, and `$SRC` resolve automatically and zero `.pyc` bytecode is written):
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE = "1"
@@ -17,21 +34,21 @@ $SRC  = Split-Path -Parent $REPO
 $PY   = @("$SRC\a7cii-open-gate-test\windows\.venv\Scripts\python.exe", "$REPO\.venv\Scripts\python.exe", (Get-Command python -ErrorAction SilentlyContinue).Source) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 ```
 
+**macOS Apple Silicon / Linux:** If launching a downloaded `.app` release bundle on macOS, clear Gatekeeper once with `xattr -dr com.apple.quarantine Project-a7CII-Studio-Hub.app`; from source, run with `PYTHONDONTWRITEBYTECODE=1 python3 -B tools/apply_a7cii_suite.py ...`.
+
 ---
 
 ## Pre-Flight Rules (30 Seconds Before Starting)
 
-Complete these six checks once on your a7C II before Session 1:
-
-1. **Top Dial & USB Mode:** Set the top Still/Movie/S&Q lever to **Stills**, set `Setup → USB → USB Connection Mode = Mass Storage (MSC)`, and insert a formatted **SDXC card** with free space (UHS-II V90 recommended for Session 3 RAW Video).
+1. **Top Dial & USB Mode:** Set the top Still/Movie/S&Q lever to **Stills**, set `Setup → USB → USB Connection Mode = Mass Storage (MSC)`, and insert a camera-formatted **MBR SDHC/SDXC card** with free space (UHS-II V90 recommended for Session 3 RAW Video).
 2. **Stills & Audio Prerequisites:**
    - `Shooting → Image Quality → File Format = RAW & JPEG` *(needed by Ultra HDR, Custom Crop + Leica M11 Upright `.XMP`, Pixel Shift, and Apple Live Photo)*
    - `Shooting → Image Quality → RAW File Type = Uncompressed` *(mandatory for RAW NR, 3-Shot RAW HDR, 4-Shot Pixel Shift Merge, and CinemaDNG 1.4)*
-   - `Setup → Sound Option → Audio Signals = On` (`Volume >= 3`) and `Shooting → Shutter/Silent → Silent Mode = Off` *(needed by Custom Shutter Sounds, Digital Slate beep, and DOOM E1M1 SFX)*
-   - `Setup → Touch Operation → Touch Operation = On` *(needed by 2-Stage Clean Swipe)*
-   - `Setup → Finder/Monitor → Select Finder/Monitor = Auto` and `Monitor Brightness = Manual (0)` or `Sunny Weather` *(makes Stealth LCD Dim unmistakable)*
-3. **Proxy Recording for High-FPS / 2-Core Lab Modes:** Default-ON `proxy_autogate_c2_v1` auto-mutes Proxy upstream on 120p / 240p / FF 60p / 2-Core Lab modes, **but for Session 3 isolated Lab tests explicitly verify `Shooting → Image Quality/Rec → Proxy Settings → Proxy Recording = Off`** so Sony's proxy encoder never contends with experimental sensor modes.
-4. **Always Exit `MENU` to Live View:** Overlays, triggers, sound hooks, and capture workers pause intentionally while `MENU` is open. After picking a menu row, press `MENU` (or half-press `S1`) back to Live View.
+   - `Setup → Sound Option → Audio Signals = On` (`Volume >= 3`) and `Shooting → Shutter/Silent → Silent Mode = Off` *(needed by Custom Shutter Sounds, `Dial Switch SFX`, Digital Slate beep, and Arcade SFX)*
+   - `Setup → Touch Operation → Touch Operation = On` *(needed by Movie & Stills 2-Stage Clean Swipe)*
+3. **One-Time Sony Lens Focus-Hold Button Tip (24mm GM / G-Master Lenses):** To cycle `Snap Focus / Lock` straight from the barrel button on lenses like the FE 24mm f/1.4 GM, ensure it is bound once under:
+   - `Setup (Yellow Suitcase) → Operation Customize → Custom Key/Dial Set. → Focus Hold Button → Focus Hold`
+4. **Always Exit `MENU` to Live View:** Overlays, triggers, sound hooks, and capture workers pause intentionally while `MENU` is open.
 5. **Before Pulling the Battery After Any Soft Crash or Freeze (Critical!):**
    If a test ever hangs, soft-crashes, or reboots unexpectedly, **do NOT pull the battery immediately** if USB Service Mode still responds! Plug USB-C in first and capture `/log` + `AVCAM_ULOG` + `klog` strictly read-only (`0` RAM writes):
    ```powershell
@@ -39,12 +56,11 @@ Complete these six checks once on your a7C II before Session 1:
    & $PY -B "$REPO\tools\parse_camera_logs.py"
    & $PY -B "$REPO\tools\apply_a7cii_suite.py" --telemetry all --go
    ```
-   *(If the camera is completely unresponsive, pull the NP-FZ100 battery for 10–15 seconds, reboot to stock, and then run `& $PY -B "$SRC\run_rec_crash_diag.py" --go` to inspect persisted `/log` crash entries.)*
-6. **Clean Cold Boot Between Sessions:** Pull the battery for **10 seconds** (or run `& $PY -B "$REPO\tools\apply_a7cii_suite.py" --putback --go` in Stills mode) between Session 1, Session 2, and each isolated Lab mode in Session 3 so every session starts from clean Ver. `2.01` RAM.
+6. **Clean Recovery Between Sessions (`--putback` or 10 s Battery Pull):** Wave 40's `--putback --go` performs best-effort reverse unwind (comparing flags against `camera_private/last_applied_suite.json` and continuing past soft RAM guard refusals). Before `--putback`, return to **Stills** with `Open Gate = 4K 3:2`, `FF 4K 60p = Off`, `De-Squeeze = Off`, `Film Roll = Stock` — or simply pull the NP-FZ100 battery for **10 seconds** between sessions.
 
 ---
 
-## Session 1 — Core Flagship (`67` Steps) + Wave 38 Fixes (Pixel Shift Guard, 60 fps NEON Glow/Halation & Leica M11 Upright `.XMP`)
+## Session 1 — Wave 40 Flagship Fix Re-Verification (`67` Steps)
 
 Start from a clean cold boot in **Stills** mode (`USB Connection Mode = Mass Storage`) and apply the Flagship suite in one command:
 
@@ -52,335 +68,252 @@ Start from a clean cold boot in **Stills** mode (`USB Connection Mode = Mass Sto
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode multi --go
 ```
 
-*(For PAL regions add `--pal`; to verify offline before plugging in USB, swap `--go` for `--strict-pins --selftest`. Cinema Lab lives in `MENU → Tab 0 (My Menu)` across `Cinema Lab: Video` [16 tools], `Cinema Lab: Tools` [18 tools], and `Cinema Lab: Pro Lab` [8 tools].)*
+*(For PAL regions add `--pal`; to verify offline before plugging in USB, swap `--go` for `--strict-pins --selftest`. Confirm `Cinema Lab: Frontier` (`G04`) auto-hides cleanly with `0` blank rows when no Frontier opt-ins are installed!)*
 
-### Part 1A — Wave 38 & Wave 35 Real-Silicon Fixes (Verify & Film/Photo Each)
+### Focused Wave 40 Flagship Checklist (Only Wave 40 Fixes)
 
-- [ ] **1. Wave 38 60 fps Zero-Division NEON Live Film FX (Pro-Mist Glow, Halation & 35mm Grain)**
-  - **Path:** `MENU → Cinema Lab: Tools → Live Film FX` → test **`Pro-Mist Glow`**, **`CineStill 800T Halation`**, and **`Kodak 500T Grain`** → exit `MENU`.
-  - **Action:** Point at a bright lamp/LED or window highlight and **pan fast left/right** on both the rear **LCD** and **OLED EVF** while filming the rear screen with your phone.
-  - **Pass Criteria:** Wave 38's primary 60 fps `LC PRC` (`0x0169d840`) frame tap and zero-division NEON pipeline (`20 → 0` `udiv/sdiv`, `872` NEON ops, up to `2.64×` faster blits) keep Pro-Mist Glow and 800T Halation locked tightly to fast pans on both LCD and EVF with zero trailing ghost lag; HUD/guides remain crisp on top; switching back to `Off` tears down cleanly with zero race or freeze.
-
-- [ ] **2. True 2-Stage Clean Swipe (Hides Histogram + Top/Bottom Bars + CP Widgets)**
-  - **Path:** Always active on LCD Live View (`Touch Operation = On`). Turn on a Cinema Lab overlay first (e.g., `Cinema Vitals → Vitals HUD Pill` or `Frame Guides`) and make sure Sony's Histogram (`DISP`) is visible.
-  - **Action:**
-    1. **Swipe Right once** across the rear LCD.
-    2. **Swipe Right a second time** across the rear LCD.
-    3. **Swipe Left once** (and also test pressing `MENU` or `Playback`).
-  - **Pass Criteria:**
-    - `1× Right`: hides Cinema Lab HUD overlays cleanly.
-    - `2× Right`: hides **Sony's Histogram, Top/Bottom DISP bars, AND remaining hardcoded CP exposure/battery widgets (`hideCpWidget`)** for a pure frameless monitor.
-    - `1× Left` (or `MENU`/`Playback`): restores every Sony widget and Cinema Lab overlay unconditionally with zero stuck hidden digits.
-
-- [ ] **3. Un-Greyed `EVF Auto & Debounce`**
-  - **Path:** `MENU → Cinema Lab: Video → #12 EVF Auto & Debounce` (test in both **Stills** and **Movie** standby; `Select Finder/Monitor = Auto`).
-  - **Action:** Confirm the menu is **no longer greyed out**; select **`Auto:2 + 500ms`** → exit `MENU` → wave hand briefly (`< 400 ms`) across EVF sensor → hold eye to EVF (`> 500 ms`). Also test **`LCD-Only Lock`**, then return to `Off`.
-  - **Pass Criteria:** Selectable immediately with no `"disabled"` popup; brief hand wave keeps LCD steady without flicker; `> 500 ms` switches cleanly to EVF.
-
-- [ ] **4. Wave 38 Pixel Shift Prerequisite Guard (`CaptureManager.cpp:2082` Semi-Crash Fix)**
-  - **Mandatory Sony Ver. `2.01` CP Prerequisites (All 5 Enforced Fail-Closed by Wave 38):**
-    1. **Stills Mode + `P` / `A` / `S` / `M` Exposure Dial** *(NOT Movie/S&Q, NOT Auto/Scene)*
-    2. **Electronic Shutter / Silent Mode = ON** *(NOT Mechanical / EFCS)*
-    3. **File Format = `RAW`, `RAW & JPEG`, or `RAW & HEIF`** *(NOT JPEG/HEIF-only)*
-    4. **Drive Mode = Single Shooting** *(NOT Continuous / Self-Timer / Bracket)*
-    5. **Flash Mode = Flash Off**
-  - **Path:** **Stills** mode → `MENU → Cinema Lab: Tools → #7 Pixel Shift`.
-  - **Action:**
-    1. **Fail-Closed Guard Check (First!):** Intentionally leave **Mechanical Shutter** (or **JPEG-only**, or **Continuous Drive**) active and pick **`On: 4 Shots`** → verify Wave 38 blocks the commit with `0` IPC sent, zero semi-crash, and displays the exact actionable toast (`SET E-SHUTTER / SILENT`, `SET RAW / RAW+JPG`, `SET SINGLE DRIVE`, `SET P/A/S/M MODE`, `TURN FLASH OFF`, or `USE STILLS MODE`).
-    2. **Live 4-Shot Capture:** Set all 5 prerequisites (`P/A/S/M` + **Electronic/Silent Shutter** + **RAW/RAW+JPG/HEIF** + **Single Drive** + **Flash Off**) → select **`On: 4 Shots`** (`Shortest` interval) → exit `MENU` → confirm Sony's native Pixel Shift `4` icon appears → press shutter once on a steady surface/tripod.
-  - **Pass Criteria:** Illegal states are refused safely with clear guidance and zero `CaptureManager.cpp:2082` stall; legal state captures 4 silent micro-IBIS shifted `.ARW` frames cleanly (`0` NVRAM writes). Set back to `Off` afterward.
-
-- [ ] **5. Movie-Only `Open Gate` Menu**
-  - **Path:** `MENU → Cinema Lab: Video`.
-  - **Action:** Open `Cinema Lab: Video` with the top lever in **Stills** mode, then exit `MENU`, flip the lever to **Movie** mode, and re-open `Cinema Lab: Video`.
-  - **Pass Criteria:** In **Stills** mode, the greyed-out `Open Gate` row is **cleanly hidden**; in **Movie** mode, `Open Gate` appears and switches modes live (`4K 3:2`, `5.7K 3:2`, etc.).
-
-- [ ] **6. Audible Live E-Shutter Capture Sounds**
-  - **Path:** **Stills** mode + **Electronic Shutter** + `Audio Signals = On` + `Silent Mode = Off` → `MENU → Cinema Lab: Tools → #18 Shutter Sound`.
-  - **Action:** Select **`Leica M Click`** (or **`Film SLR Mech`**) → test `Preview Sound` → exit `MENU` → press **full shutter (`S2`)** to take 2–3 real stills. Then flip to **Movie** mode and press **REC**.
-  - **Pass Criteria:** You hear a crisp audible mechanical click on every real e-shutter still capture, and **complete silence** during Movie REC.
-
-### Part 1B — Stills, Leica M11 Upright `.XMP`, Cinema & Hardware Tools (Same Session!)
-
-- [ ] **7. 9-Ratio Custom Crop + Wave 38 Leica M11 Automatic Upright `.XMP` Sidecar**
-  - **Path:** **Stills** mode (`RAW & JPEG`) → `MENU → Cinema Lab: Tools → #3 Pano Crop (XPAN)`.
-  - **Action:**
-    1. Pick **`65:24 XPAN`** (or **`4:5`** / **`9:16`**) → exit `MENU`.
-    2. Aim at a doorway, window frame, or bookshelf while intentionally tilting the camera upward ~`10°` (pitch) and rolling ~`3°` → take 2 stills.
-    3. Inspect the resulting `DSC0xxxx.xmp` beside your untouched 33 MP `.ARW` in `/DCIM/100MSDCF/` in Adobe Lightroom / ACR or a text editor on PC.
-  - **Pass Criteria:** Cropped JPEG appears cleanly on SD **and** `DSC0xxxx.xmp` contains both `crs:HasCrop="True"` and live Ver. `2.01` IMU Leica M11 Upright metadata (`crs:UprightVersion="151388160"`, `crs:UprightTransformCount="6"`, `crs:PerspectiveVertical`, `crs:PerspectiveRotate`, `crs:UprightFocalLength35mm`, `exif:CameraElevationAngle`, `aux:CameraPitchDeg`, `aux:CameraRollDeg`) written over strict 0-NAND `libInfraFsys.so`, straightening verticals automatically in Lightroom/ACR. Set back to `Off`.
-
-- [ ] **8. `Fsys` 3-Shot RAW HDR Merge & 4-Shot Pixel Shift True-RGB Merge**
+- [ ] **1. `raw_stack_c2_v1` — `/dev/mmcaa` MBR SDHC/SDXC Write (3-Shot RAW HDR & 4-Shot Pixel Shift Merge)**
   - **Path:** **Stills** mode + **`RAW File Type = Uncompressed`** → `MENU → Cinema Lab: Tools → #14 RAW NR Stack`.
   - **Action:**
-    1. Select **3-Shot RAW HDR Merge** → exit `MENU` → hold steady while burst fires and merges.
-    2. Select **4-Shot Pixel Shift True-RGB Merge** (tripod/table) → exit `MENU` → wait for completion toast.
-  - **Pass Criteria:** Unmistakable completion toasts (`RAW LAB · SAVED ...`), zero freezes, and merged 16-bit `.DNG` files appear on the SD card under **`/DCIM/103RAWN/`** (HDR) and **`/DCIM/109PXSH/`** (Pixel Shift True-RGB). *(Remember: Sony Playback hides `.DNG` — verify files on PC!)*
+    1. Trigger **3-Shot RAW HDR Merge** → exit `MENU` → hold steady while burst fires and merges.
+    2. Trigger **4-Shot Pixel Shift True-RGB Merge** (tripod/table) → exit `MENU` → wait for completion toast.
+  - **Pass Criteria:** Wave 40's `/dev/mmcaa` MBR partition 1 probe + guarded Ver. `2.01` `appFw.so` PLT fallbacks eliminate the `NO SD CARD` / `ERR` failure on camera-formatted SDHC/SDXC cards — unmistakable completion toast (`RAW LAB · SAVED ...`), zero freezes, and valid 16-bit `.DNG` files appear on SD under **`/DCIM/103RAWN/`** and **`/DCIM/109PXSH/`** *(verify on PC; Sony Playback hides `.DNG`)*.
 
-- [ ] **9. Pre-Capture Time-Shift (`0.3 s / 0.5 s / 1.0 s`)**
-  - **Path:** **Stills** + **Electronic Shutter** + **Continuous Drive (`Lo/Mid/Hi/Hi+`)** → `MENU → Cinema Lab: Tools → #8 Pre-Capture` → select **`0.5s (S1)`** (or `0.5s (AF-ON)`).
-  - **Action:** Exit `MENU`, point at a phone stopwatch, **half-press `S1` (or hold `AF-ON`) for 1.5 s** → verify live **`PRE-CAP BUFFERING`** cue → press **`S2`** right as the stopwatch crosses a whole second.
-  - **Pass Criteria:** Burst playback contains frames timestamped **before** your full press (`~0.5 s` earlier). Set back to `Off`.
-
-- [ ] **10. Continuity Ghost + Live Spot IRE / Stop Meter**
-  - **Path:** `MENU → Cinema Lab: Tools → #15 Ghost & Spot IRE`.
-  - **Action:** Select **`Grab Ref Frame`** → exit `MENU` → switch to **`Onion Skin 50%`**, **`Split Wipe 50/50`**, **`Edge Diff Match`**, and **`Spot IRE + Stop`**. Move camera slightly to verify alignment overlay and point at bright/dark areas to watch IRE & S-Log3 Stop update live. Set back to `Off`.
-
-- [ ] **11. Pro Audio Lab & SMPTE LTC**
+- [ ] **2. `pro_audio_lab_c2_v1` — `1 kHz -20 dB` Tone & SMPTE LTC `/dev/mmcaa` SD Write** *(Core Pro Audio already **PROVEN**)*
   - **Path:** **Movie** mode → `MENU → Cinema Lab: Tools → #16 Pro Audio Lab`.
-  - **Action:** Verify **`Pro VU + Peak Hold`**, **`VU + Stereo Phase`**, and **`Live Audio Scope`** respond to speech/taps; trigger **`1kHz -20dB Tone`** and **`SMPTE LTC Gen`** (check `/DCIM/106AUD/` on SD for generated `.WAV` files with zero UI freeze). Set back to `Off`.
+  - **Action:** Trigger **`1kHz -20dB Tone`** (and optionally **`SMPTE LTC Gen`**) → exit `MENU` → confirm completion toast with zero freeze → verify **`/DCIM/106AUD/CAL_1KHZ.WAV`** (and LTC `.WAV`) exist and play cleanly on PC. Return to **`Off`**.
 
-- [ ] **12. Cinema Vitals + 48 °C Thermal Shield**
-  - **Path:** `MENU → Cinema Lab: Tools → #17 Cinema Vitals`.
-  - **Action:** Test **`Vitals HUD Pill`** (live sensor temp °C, battery voltage/%, SD free space), **`2-Axis Cine Level`** (tilt roll/pitch), and **`Black Box Log`** for 10 seconds → confirm `/PRIVATE/CINEMALAB/THERMAL_LOG.CSV` (or `VITALS_*.CSV`) writes cleanly on SD. Set back to `Off`.
-
-- [ ] **13. Hardware Cinema Control (Front+Rear Tally, Stealth Dim, Bokeh Shutter > `1/1000 s`)**
-  - **Path:** `MENU → Cinema Lab: Video → #15 Cinema HW Control`.
+- [ ] **3. `pixel_shift_c2_v1` — Manual (`M == 4`) PASM Fix, Flashless `FlashStatus` & Interval Sub-Row Arming**
+  - **Path:** **Stills** mode → `MENU → Cinema Lab: Tools → #7 Pixel Shift`.
   - **Action:**
-    1. Run **`Tally Pulse Test`** (both front lamp + rear bottom-left access LED flash 300 ms).
-    2. Set **`Tally: Front+Rear`** (and optionally **`1Hz Pulse`**) → exit `MENU` in Movie → press **REC** → verify both LEDs light during REC and turn off on STOP.
-    3. Toggle **`Stealth LCD: Dim`** → exit `MENU` → verify immediate rear LCD dim (`MENU` restores brightness).
-    4. In **Stills** (`M`/`S`, flash Off), toggle **`Bokeh: Auto >1/1000`** → exit `MENU` → roll shutter from `1/640 s` up past `1/1250 s` and back to `1/640 s` → confirm live `E-SHUTTER` / `EFCS` switch toasts.
-    5. Select **`All Controls: Off`**.
+    1. **Fail-Closed Guard Spot-Check:** Intentionally leave **Mechanical Shutter** (or **JPEG-only** or **Continuous Drive**) active and pick **`On: 4 Shots`** → confirm refusal toast (`SET E-SHUTTER / SILENT`, `SET RAW / RAW+JPG`, `SET SINGLE DRIVE`) with `0` IPC sent and zero semi-crash.
+    2. **Manual (`M`) Mode + Interval Sub-Row Fix:** Switch mode dial to **Manual (`M`)** + **Electronic Shutter** + **RAW / RAW+JPEG** + **Single Drive** (do **not** need to touch stock `FlashMode` when no external flash is mounted!) → select **`On: 4 Shots`** → pick **`Shortest`** in the interval sub-row → exit `MENU` → confirm Sony's native Pixel Shift `4` icon appears → press shutter once on a steady surface.
+  - **Pass Criteria:** Manual `M` mode (`ExposureMode == 4`) is accepted immediately (no false `SET P/A/S/M MODE` or `TURN FLASH OFF`), interval sub-row (`Row 993/994 +0x80`) arms `SID 0x5db` + `PID 0x40ee` cleanly, and 4 silent micro-IBIS `.ARW` frames save with `0` NVRAM writes. Set back to **`Off`**.
 
-- [ ] **14. Auto Subject AI + Focus-Hold Pro + Bad-Pixel DDX + IBIS Assist**
-  - **Path:** `MENU → Cinema Lab: Pro Lab` (`G03 #1..#5`).
-  - **Action:** Open **`Auto Subject AI`** (point at a face/pet/object to verify subject auto-detection), **`Focus-Hold Pro`** (verify AF lock / smart trigger), **`Bad-Pixel DDX`** (check menu/status cleanly), and **`IBIS Assist`** (set shutter `<= 1/15 s` in Stills to verify live stability box & focal-length pill). Return all to `Off`.
+- [ ] **4. `shutter_sound_c2_v1` — Real Electronic Shutter Capture Sound Trigger + New Row 6 `Dial Switch SFX`**
+  - **Path:** **Stills** mode + **Electronic Shutter** + `Audio Signals = On` + `Silent Mode = Off` → `MENU → Cinema Lab: Tools → #18 Shutter Sound`.
+  - **Action:**
+    1. Select **`Leica M Click`** (or **`Film SLR Mech`**) → exit `MENU` → take 2–3 real stills with **Electronic Shutter** → confirm a crisp click fires on **every actual capture** (and does NOT falsely fire on focus/zoom or Mechanical shutter, and stays completely silent during Movie REC).
+    2. Re-open `#18 Shutter Sound` and select Row 6 **`Dial Switch SFX`** → exit `MENU` → flip the top **Still ↔ Movie / S&Q** dial back and forth.
+  - **Pass Criteria:** Real e-shutter stills trigger audio reliably via `0x07E5BB38` + `ShutterType != 0`; independent Row 6 **`Dial Switch SFX`** plays a tactile chime on every Still ↔ Movie/S&Q switch (`0x07E5D5F0`).
 
-- [ ] **15. Digital Timecode Slate (Clap + Beep + Off Toggle)**
-  - **Path:** **Movie** mode (`Audio Signals = On`) → `MENU → Cinema Lab: Tools → #9 Digital Slate`.
-  - **Action:** Trigger **`Show Slate Card`** → exit `MENU` → confirm full-screen 2.0 s optical clapboard hides Sony CP exposure digits cleanly (`hideCpWidget`), sounds the sync beep, and writes `/PRIVATE/CINEMALAB/*_SLATE.JSON` after a 3 s test clip (or `Dump JSON Now`). Confirm toggling `Off` restores stock exposure digits cleanly.
+- [ ] **5. `film_fx_live_c2_v1` — Open-Gate Full-Frame (`0..480`) Live Film FX + Fast `AdamSequencer` Primary**
+  - **Path:** **Movie** mode (`4K 3:2` Open Gate) AND **Stills** mode → `MENU → Cinema Lab: Tools → Live Film FX` → test **`Pro-Mist Glow`**, **`CineStill 800T Halation`**, and **`Kodak 500T Grain`** → exit `MENU`.
+  - **Action:** Point at a bright lamp/window highlight near both the **top/bottom edges** and center of the 3:2 Open-Gate frame, and **pan fast left/right** on both LCD and EVF.
+  - **Pass Criteria:** Glow, halation, and grain span the **entire `0..480` full-frame height** (zero 16:9 bottom cutoff!) and track fast pans smoothly with Wave 40's `AdamSequencer` primary + half-res `320×240` NEON `row_nz` fast-path (`1.85×–2.59×` faster). Return to **`Off`**.
 
-- [ ] **16. Suspend-to-RAM Wake-Heal (Power OFF 3 s → Power ON)**
-  - **Action:** Leave an active CP feature enabled (e.g., **Open Gate** in Movie mode), unplug USB, switch the physical **Power switch OFF for 3 seconds**, then switch **Power ON** (do NOT pull the battery).
-  - **Pass Criteria:** Within ~1–2 s of waking, **`WAKE-HEAL · CP RESTORED`** appears and Open Gate / Cinema Lab menus continue working with zero crash and zero USB reconnect.
+- [ ] **6. `swipe_clean_ui_c2_v1` — Movie & Stills Clean Double-Swipe (`PROP_FLUSH` Fix)**
+  - **Path:** LCD Live View (`Touch Operation = On`) in **Movie** mode (test **Stills** mode too!), with Sony's Histogram, Audio Meters, and opposite-side Touch Icons visible + any Cinema Lab overlay active.
+  - **Action:**
+    1. **Swipe Right once** (Stage 1) → hides Cinema Lab HUD overlays cleanly.
+    2. **Swipe Right twice** (Stage 2) → invokes Wave 40's synchronous `PROP_FLUSH` (`0x024CB494`) across all 5 DISP PRMs + both touch-icon PRMs (`0x22F4`/`0x22F5`) + `hideCpWidget(1)`.
+    3. **Swipe Left once** (and also test pressing `MENU` / `Playback`).
+  - **Pass Criteria:** Stage 2 clears **every** native Movie and Stills overlay — Histogram, Top/Bottom bars, Audio Meters, **opposite-side Touch Icons**, and CP exposure digits — leaving a 100% clean monitor; `1× Left` / `MENU` / `Playback` restores every widget unconditionally!
+
+- [ ] **7. `menu_icons_ux_c2_v1` — Restored Cinema Scopes Icon (`0x020023A3`)**
+  - **Path:** `MENU → Tab 0 (My Menu) → Cinema Lab: Video`.
+  - **Pass Criteria:** **`Cinema Scopes`** displays the clean Gamma/Waveform Curve icon (`0x020023A3`) alongside all other Cinema Lab rows (no broken/missing icon).
+
+- [ ] **8. `focus_hold_c2_v1` — Row 5 `Snap Focus / Lock` Instant `2.5 m` Menu Drive + Cycling**
+  - **Path:** `MENU → Cinema Lab: Pro Lab → Focus-Hold Pro` (encoded E-mount lens mounted, e.g., 24mm GM).
+  - **Action:**
+    1. Confirm Row 5 is labeled **`Snap Focus / Lock`** and select it → observe the lens **immediately drive to `2.5 m`** right on menu commit (no waiting for a barrel button press first!).
+    2. Exit `MENU` and press your mapped barrel Focus-Hold button (or re-tap Row 5 in menu) to cycle **`2.5m → 5.0m → Hyperfocal → 1.5m → AF-Lock`**; touch the manual focus ring slightly to verify immediate manual-ring abort. Return to **`Off`**.
+
+- [ ] **9. Optional `/dev/mmcaa` SD Spot-Checks & Wave 40 Best-Effort `--putback` Test**
+  - *(Optional 30 s SD check)* Verify `/dev/mmcaa` writes on `XPAN / Custom Crop` (Leica M11 Upright `.XMP`), `Cinema Vitals → Black Box Log` (`THERMAL_LOG.CSV`), `Stills FX`, or `Ultra HDR` (`/DCIM/105UHDR/`).
+  - **Best-Effort `--putback` Test:** Return dial to **Stills** (`Open Gate = 4K 3:2`, `FF 4K 60p = Off`, `De-Squeeze = Off`, `Film Roll = Stock`), connect USB-C, and run:
+    ```powershell
+    & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode multi --putback --go
+    ```
+    Confirm `last_applied_suite.json` matches cleanly and every module unwinds in reverse order without aborting early on soft RAM guard checks!
 
 ---
 
-## Session 2 — Waves 35–38 AP Frontier Pack (`78` Steps, 1 Combined USB Command, `0` CP Risk)
+## Session 2 — `MENU → Cinema Lab: Frontier` (`G04`) + 14/14 Gold Radio-List Menus + Wave 40 Upgraded Arcade Suite (`82` Steps)
 
-Pull the battery for **10 seconds** for a clean cold boot, return dial to **Stills** (`Mass Storage`), and load all **10** Waves 35–38 opt-in AP Frontier modules together in ONE safe USB session (`0` CP sensor changes):
+Pull the battery for **10 seconds** for a clean cold boot, return dial to **Stills** (`Mass Storage`), and load all **13** AP/CP Frontier opt-ins + **Camera Arcade** together in ONE USB session (`82` steps):
 
 ```powershell
-& $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode multi --bt-a2dp --bt-earbud-mic --field-triggers --vintage-lens --wifi-gallery --apple-live-photo --face-af-burst --melanin-lab --af-pro --arcade-optin --go
+& $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode multi --bt-a2dp --bt-earbud-mic --field-triggers --vintage-lens --wifi-gallery --apple-live-photo --face-af-burst --melanin-lab --af-pro --arcade-optin --usb-mic --qr-labs --srt-monitor --anamorphic-ibis --go
 ```
 
-*(Verify offline first anytime by replacing `--go` with `--strict-pins --selftest` — confirms all `78/78` steps and `361` SHA-256 pins with `0` USB traffic.)*
+*(Verify offline first anytime by replacing `--go` with `--strict-pins --selftest` — confirms all `82/82` steps and `373` SHA-256 pins with `0` USB traffic. Note: `--lab-raw-video` is also wired into `G04` as item #14 and tested cleanly in Session 3 Test 3B so its CP hook stays isolated!)*
 
-### Exact Ver. `2.01` Menu Locations for All 10 Frontier Modules
+### Unified Wave 40 Menu Locations — Every Frontier Module Inside `Cinema Lab: Frontier` (`G04`)!
 
-| # | Flag | Menu Title | Exact On-Camera Sony Menu Path |
-| :---: | --- | --- | --- |
-| 1 | `--bt-a2dp` | **`BT A2DP Monitor`** | `MENU → Shooting (Red) → Shooting Mode → BT A2DP Monitor` |
-| 2 | `--bt-earbud-mic` | **`BT Earbud Mic`** | `MENU → Shooting (Red) → Shooting Option → Selection/Memo Shot → BT Earbud Mic` |
-| 3 | `--field-triggers` | **`Field Auto-Triggers`** | `MENU → Shooting (Red) → Image Quality/Rec → Time-lapse Settings → Field Auto-Triggers` |
-| 4 | `--vintage-lens` | **`Vintage Lens Bank`** | `MENU → Exposure/Color (Pink) → Exposure → Vintage Lens Bank` |
-| 5 | `--wifi-gallery` | **`Wi-Fi Gallery`** | `MENU → Playback (Blue) → Selection/Memo → Wi-Fi Gallery` |
-| 6 | `--apple-live-photo` | **`Apple Live Photo`** | `MENU → Shooting (Red) → Image Quality/Rec → Movie Settings → Apple Live Photo` |
-| 7 | `--face-af-burst` | **`Face-AF & Burst Ctrl`** | `MENU → Shooting (Red) → Image Quality/Rec → S&Q Settings → Face-AF & Burst Ctrl` |
-| 8 | `--melanin-lab` | **`Melanin & Skin Lab`** | `MENU → Shooting (Red) → Image Quality/Rec → Movie Settings → Melanin & Skin Lab` |
-| 9 | `--af-pro` | **`AF Pro & Face-AE`** | `My Menu → Add Item` / `Fn` / `Custom Key` → **`AF Pro & Face-AE`** *(dead-parent leaf `0x00A1`, 0 stock-container leaks)* |
-| 10 | `--arcade-optin` | **`Camera Arcade`** (`Mini-DOOM 3D`) | `MENU → Tab 0 (My Menu) → Cinema Lab: Pro Lab → Camera Arcade → Mini-DOOM 3D` |
+No more hunting through buried Sony submenus or pinning items manually to My Menu! Every installed Frontier module is surfaced automatically inside **`MENU → Tab 0 (My Menu) → Cinema Lab: Frontier`** on a verified Gold Radio-List `scr=(0x02E1, 0x04B7)` leaf (`0/962` live-leaf leaks):
 
-### Step-by-Step Verification Checklist (Test in Order)
+| # | Flag | Menu Title | Wave 40 On-Camera Menu Path | Relocated Gold Leaf |
+| :---: | --- | --- | --- | :---: |
+| 1 | `--wifi-gallery` | **`Wi-Fi Gallery`** | `MENU → Cinema Lab: Frontier → Wi-Fi Gallery` | `0x026B` *(fixes Voice Memo stepper + `/dev/mmcaa`)* |
+| 2 | `--apple-live-photo` | **`Apple Live Photo`** | `MENU → Cinema Lab: Frontier → Apple Live Photo` | `0x0280` *(fixes FPS hijack + `/dev/mmcaa`)* |
+| 3 | `--melanin-lab` | **`Melanin & Skin Lab`** | `MENU → Cinema Lab: Frontier → Melanin & Skin Lab` | `0x028F` *(fixes FPS hijack/crash + `mltn_set()=1`)* |
+| 4 | `--af-pro` | **`AF Pro & Face-AE`** | `MENU → Cinema Lab: Frontier → AF Pro & Face-AE` | `0x00A1` *(Gold Radio-List)* |
+| 5 | `--usb-mic` | **`USB-C Digital Mic`** | `MENU → Cinema Lab: Frontier → USB-C Digital Mic` | `0x0269` *(Gold Radio-List)* |
+| 6 | `--qr-labs` | **`QR Labs & TC Sync`** | `MENU → Cinema Lab: Frontier → QR Labs & TC Sync` | `0x026A` *(Gold Radio-List, peer `0x05AE4AD0`)* |
+| 7 | `--srt-monitor` | **`SRT Director Stream`** | `MENU → Cinema Lab: Frontier → SRT Director Stream` | `0x040B` *(Gold Radio-List)* |
+| 8 | `--anamorphic-ibis` | **`Anamorphic IBIS`** | `MENU → Cinema Lab: Frontier → Anamorphic IBIS` | `0x040D` *(Gold Radio-List)* |
+| 9 | `--face-af-burst` | **`Face-AF & Burst Ctrl`** | `MENU → Cinema Lab: Frontier → Face-AF & Burst Ctrl` | `0x0291` *(Gold Radio-List)* |
+| 10 | `--bt-a2dp` | **`BT A2DP Monitor`** | `MENU → Cinema Lab: Frontier → BT A2DP Monitor` | `0x0294` *(Gold Radio-List)* |
+| 11 | `--bt-earbud-mic` | **`BT Earbud Mic`** | `MENU → Cinema Lab: Frontier → BT Earbud Mic` | `0x02A4` *(Gold Radio-List)* |
+| 12 | `--field-triggers` | **`Field Auto-Triggers`** | `MENU → Cinema Lab: Frontier → Field Auto-Triggers` | `0x03FA` *(Gold Radio-List)* |
+| 13 | `--vintage-lens` | **`Vintage Lens Bank`** | `MENU → Cinema Lab: Frontier → Vintage Lens Bank` | `0x0440` *(Gold Radio-List + `/dev/mmcaa`)* |
+| 14 | `--lab-raw-video` *(Session 3B)* | **`RAW Video Lab`** | `MENU → Cinema Lab: Frontier → RAW Video Lab` | `0x0296` *(Gold Radio-List + `/dev/mmcaa`)* |
+| — | `--arcade-optin` | **`Camera Arcade`** *(4 Modes)* | `MENU → Cinema Lab: Pro Lab → Camera Arcade` | Core `G03` *(DOOM E1M1 **PROVEN**)* |
 
-- [ ] **1. `--bt-a2dp` — Wireless Bluetooth `A2DP` Headphone Monitoring**
-  - **Menu:** `Shooting → Shooting Mode → BT A2DP Monitor` (ensure `Network → Bluetooth → Bluetooth Function = On`).
-  - **Steps:** Put Bluetooth earbuds/headphones into pairing mode → select **`Scan & Pair Earbuds`** → wait for **`A2DP · CONNECTED`** toast → select **`Test 1kHz Tone -> BT`** (confirm you hear the crisp 2 s 1 kHz stereo tone in your earbuds!) → switch to **`Monitor Live (48kHz)`** and **`Monitor + Low-Lat`** → select **`Off`** when finished (confirm clean disconnect).
+### Priority Wave 40 Verification Checklist (Test #1–#4 First!)
 
-- [ ] **2. `--bt-earbud-mic` — Direct AirPods / WF-1000XM5 BT Earbuds Wireless Mic**
-  - **Menu:** `Shooting → Shooting Option → Selection/Memo Shot → BT Earbud Mic` (`Bluetooth Function = On`).
-  - **CRITICAL SAFETY ORDER — RUN ROW 1 FIRST!**
-    1. **Step 1 (Zero-Patch Hardware Probe):** Select **Row 1: `BCM4339 SCO Probe (5s)`** FIRST! This installs **ZERO `bsa_server` RAM patches**, queries `0x1002`/`0x1005` + tests `0xFC1C` SCO-over-HCI routing and immediately restores `0xFC1C` back to stock. **Photograph or write down the exact toast** (e.g., `BT SCO PROBE · PASS (043D)`, `BT SCO PROBE · PASS (0428)`, or any hex code like `BT SCO PROBE · FC1C 0x12`) and run `--telemetry all --go` if it fails!
-    2. **Step 2 (Offline DSP Loopback):** Select **Row 5: `Loopback Self-Test`** → confirm `BT MIC TEST · PASS`.
-    3. **Step 3 (Live Earbuds — ONLY after Row 1 reports `PASS`):** Put AirPods / Sony WF-1000XM5 in pairing mode → select **Row 2: `Pair / Connect Earbuds`** → wait for pairing/SLC confirmation → switch to **Row 3: `Live Mic (16kHz mSBC)`** (and test **Row 4: `Live Mic (8kHz CVSD)`** as fallback) → record a 5-second Movie clip speaking into the earbuds → play back clip on PC to confirm recorded voice clarity!
-    4. Select **Row 0: `Off`** when done to restore `bsa_server` stock bytes cleanly.
-
-- [ ] **3. `--field-triggers` — Trap Focus, Motion, Lightning & Audio Clap Triggers**
-  - **Menu:** `Shooting → Image Quality/Rec → Time-lapse Settings → Field Auto-Triggers`.
+- [ ] **1. `--wifi-gallery` (`Cinema Lab: Frontier → Wi-Fi Gallery` — No Voice Memo Stepper + `/dev/mmcaa` Fix)**
   - **Steps:**
-    1. **Audio Clap Trigger:** Select **`Audio Clap Trigger`** → exit `MENU` in **Stills** → clap sharply near the camera → confirm shutter fires (`1.5 s` debounce). Flip to **Movie** → clap again → confirm Movie REC starts/stops.
-    2. **Motion Auto-Capture:** Place camera still on a table → select **`Motion Auto-Capture`** → exit `MENU` → wait 1 s to settle → wave hand across center of frame → confirm auto-capture triggers.
-    3. **Trap Focus (Single):** In **Stills** (AF-S or MF) → select **`Trap Focus (Single)`** → exit `MENU` → bring an object cleanly into the focus plane → confirm single S2 capture fires on focus lock.
-    4. *(Optional)* Test **`Lightning Trigger`** in a dim room by flashing a phone LED briefly. Return to **`Off`**.
+    1. Open `MENU → Cinema Lab: Frontier → Wi-Fi Gallery` → confirm it renders as a **clean standard radio-list menu** (NO Voice Memo slider/stepper!).
+    2. Select **`Self-Test Loopback`** → confirm pass toast.
+    3. Connect camera Wi-Fi (AP or 5 GHz client) → select **`Gallery + LUT Upload`** (`:8088`) → note the 6-digit PIN → open **`http://<camera-ip>:8088`** on phone/laptop → confirm `/DCIM/` & `/PRIVATE/M4ROOT/CLIP/` browse and download cleanly off your MBR `/dev/mmcaa` card, plus volatile `.cube` LUT upload and **`Rotate Session PIN`**. Return to **`Off`**.
 
-- [ ] **4. `--vintage-lens` — Vintage Manual Lens Sharpness Bar & 8-Slot Auto-IBIS Bank**
-  - **Menu:** `Exposure/Color → Exposure → Vintage Lens Bank`.
+- [ ] **2. `--apple-live-photo` (`Cinema Lab: Frontier → Apple Live Photo` — No FPS Hijack + `/dev/mmcaa` Fix)**
+  - **Steps:** (**Stills** mode, `RAW & JPEG` or `JPEG`)
+    1. Open `MENU → Cinema Lab: Frontier → Apple Live Photo` → confirm it renders as a **clean radio-list menu** and selecting rows NEVER hijacks Movie Rec Frame Rate!
+    2. Select **`Save Test Live Photo`** → confirm toast `LIVE PHOTO · SAVED 100LIVE_/LIVE0001` on your MBR `/dev/mmcaa` card.
+    3. Select **`On (1.5s + 1.5s)`** → exit `MENU` → wait 2 s → take a real still → confirm paired `LIVE####.JPG` + `LIVE####.MOV` appear in `/DCIM/100LIVE_/` and import cleanly into iPhone/iPad/Mac Photos with the **`LIVE`** badge & original Sony EXIF intact. Return to **`Off`**.
+
+- [ ] **3. `--melanin-lab` (`Cinema Lab: Frontier → Melanin & Skin Lab` — No FPS Hijack/Crash + `mltn_set()=1`)**
   - **Steps:**
-    1. Select **`2: 35mm f/1.4`** (or **`4: 58mm Helios`**) → confirm toast `LENS · 35mm f/1.4 · IBIS 35mm` → open Sony's `SteadyShot → SteadyShot Adjust / Manual Focal Length` and confirm IBIS switched immediately to `35mm` (`60mm` for 58mm) with zero NVRAM writes.
-    2. Exit `MENU` to Live View and rack manual focus across a high-contrast target → watch the **live sharpness percentage / peaking bar** climb to `100%` at critical focus.
-    3. *(Optional)* Place a custom `/PRIVATE/CINEMALAB/LENSES.CFG` on your SD card and test **`7/8: Custom + SD`**. Return to **`Off`** and confirm original SteadyShot setting restores cleanly.
+    1. Open `MENU → Cinema Lab: Frontier → Melanin & Skin Lab` → confirm it renders as a **clean radio-list menu** with zero crash and zero Rec Frame Rate hijack!
+    2. **Embed-LUT Guard Check:** Temporarily turn `Log Shooting → Embed LUT File = On` and pick **`MST 1-10 False Color (S-Log3)`** → confirm clean refusal toast (`MELANIN · TURN OFF EMBED LUT FOR FC`), then turn `Embed LUT File = Off`.
+    3. Test **`MST 1-10 False Color (Rec.709 / S-Log3)`**, the **4 Spectral 33³ Melanin MLUTs** (`Melanin Luminous 500T`, `Deep Umber Portra`, `Mixed-Tone Balanced`, `Studio Velvet (No-Ash)`), and **`Sheen + Shadow Meter (Spot)`**. Return to **`Off`**.
 
-- [ ] **5. `--wifi-gallery` — PIN-Gated 5 GHz On-Camera Wi-Fi Browser Gallery & Volatile `.cube` Uploader**
-  - **Menu:** `Playback → Selection/Memo → Wi-Fi Gallery`.
-  - **Prerequisites:** Enable the camera's Wi-Fi access point (or connect camera & phone to the same 5 GHz Wi-Fi network via Sony's `Network → Wi-Fi` settings).
-  - **Steps:**
-    1. Select **`Self-Test Loopback`** first → confirm pass toast.
-    2. Select **`Gallery + LUT Upload`** (or **`Start Gallery :8088`**) → note the 6-digit PIN in the toast (select **`Show PIN / IP`** anytime to display `<ip>:8088 · PIN <6-digit>`).
-    3. Connect your phone/laptop to the camera's Wi-Fi and open **`http://<camera-ip>:8088`** in Safari/Chrome.
-    4. Enter the **6-digit PIN** → browse `/DCIM/` and `/PRIVATE/M4ROOT/CLIP/`, download a full-resolution `.JPG`/`.ARW` or `.MP4` straight to your phone, and upload a small `.cube` file (e.g., from `luts/`) to test volatile RAM LUT staging.
-    5. Test **`Rotate Session PIN`** → confirm the previous phone browser session immediately requires the new PIN. Return to **`Off`**.
+- [ ] **4. `--arcade-optin` (`Cinema Lab: Pro Lab → Camera Arcade` — Wave 40 Upgraded Rain, Snake & Breakout + Unified Speaker SFX)** *(DOOM E1M1 already **PROVEN**!)*
+  - **Prerequisites:** `Audio Signals = On`, `Silent Mode = Off`.
+  - **Steps:** Open `MENU → Cinema Lab: Pro Lab → Camera Arcade` and test all **3 newly upgraded modes** (plus spot-check `Mini-DOOM 3D` stays 100% intact):
+    1. **Digital Rain:** Confirm beveled `640×64` metallic STBAR, live **Dual-Trace Oscilloscope**, `DISP` phosphor color cycling (**Green / Amber / Cyan**), and gated speaker SFX on keypress/pulse.
+    2. **Cinema Snake:** Confirm beveled `640×64` STBAR, reactive **Emerald Viper** mascot face, timed **Golden Film Reel** bonus spawns, combo chimes, and crisp speaker SFX on eat/turn/crash.
+    3. **Lens Breakout:** Confirm beveled `640×64` STBAR, **2-Hit Titanium Bricks**, live **G-Master Aperture Iris** indicator, multi-stage brick crack SFX, and clean `MENU` exit restoring all Sony widgets (`hideCpWidget(0)`).
 
-- [ ] **6. `--apple-live-photo` — Full-Frame Apple Live Photo**
-  - **Menu:** `Shooting → Image Quality/Rec → Movie Settings → Apple Live Photo` (**Stills** mode, `RAW & JPEG` or `JPEG`).
-  - **Steps:**
-    1. Select **`Save Test Live Photo`** first → confirm toast `LIVE PHOTO · SAVED 100LIVE_/LIVE0001`.
-    2. Select **`On (1.5s + 1.5s)`** → exit `MENU` to Stills Live View → wait 2 seconds while pointing at a moving hand/scene → press shutter (`S2`) and hold steady 2 seconds after capture → confirm toast `LIVE PHOTO · SAVED 100LIVE_/LIVE####`.
-    3. Select **`Play Last Live Photo`** (or enter Playback and press **`REC`**) to preview motion playback.
-    4. Copy the paired `LIVE####.JPG` + `LIVE####.MOV` from **`/DCIM/100LIVE_/`** on SD and AirDrop / import BOTH files together into **iPhone / iPad / Mac Photos** → verify the **`LIVE`** badge appears, long-press plays smooth motion, and original Sony EXIF (lens, ISO, shutter, date) is 100% intact! Set back to **`Off`**.
+### Wave 39 Frontier Opt-Ins (All Directly Inside `Cinema Lab: Frontier` G04)
 
-- [ ] **7. `--face-af-burst` — Face-Only Video AF Hold & Smart Burst Buffer Throttle**
-  - **Menu:** `Shooting → Image Quality/Rec → S&Q Settings → Face-AF & Burst Ctrl`.
-  - **Steps:**
-    1. **Face-Only Video AF Hold:** Flip to **Movie** mode (AF-C + Subject/Face Detect On) → select **`Face-Only AF (1.5s)`** → exit `MENU` → put your face in frame until Sony's face box locks → **step completely out of frame** for 4–5 seconds → confirm focus **holds cleanly on your foreground plane instead of hunting to the background** → step back into frame → confirm focus releases and resumes tracking instantly!
-    2. **Smart Burst Buffer Throttle:** Flip to **Stills** mode (`Continuous Shooting = Hi+`, `RAW & JPEG`) → select **`Burst Throttle: Soft`** (or **`Face-AF + Burst Both`**) → exit `MENU` → **hold down `S2`** through a long burst until the buffer drops below `25%` → watch the live buffer gauge & confirm cadence softly paces down before locking up, then release `S2` and confirm your drive speed automatically restores to `Hi+` once the buffer clears above `60%`! Set back to **`Off`**.
+- [ ] **5. `--usb-mic` (`Cinema Lab: Frontier → USB-C Digital Mic`)**
+  - Set `USB Connection Mode = Select When Connected`; plug DJI Mic 2 / Rode Wireless Pro / Zoom F3 via USB-C (use a passive `5.1 kΩ Rd` USB-C OTG host adapter if needed).
+  - Run **Row 1: `Probe USB-C Audio`** FIRST (100% read-only) → test **Row 5: `USB Mic Test Meter`** → record 5 s Movie clips in **Row 2 (`48kHz Stereo`)** & **Row 3 (`Dual-Mono Safety -6dB`)** → return to **Row 0: `Off`**.
 
-- [ ] **8. `--melanin-lab` — Wave 38 Real-Tone Melanin Cinema Lab (`MST 1–10` False Color, 4 Spectral MLUTs & Sheen/Shadow Spot Meter)**
-  - **Menu:** `Shooting → Image Quality/Rec → Movie Settings → Melanin & Skin Lab`.
-  - **Steps:**
-    1. **Embed-LUT Recording Safety Guard Check:** Temporarily turn `Log Shooting → Embed LUT File = On` and select **`MST 1-10 False Color (S-Log3)`** → confirm the safety guard refuses upload cleanly (`MELANIN · TURN OFF EMBED LUT FOR FC`) so false color can never bake into recorded footage. Switch `Embed LUT File = Off` afterward.
-    2. **`MST 1–10` Melanin-Calibrated False Color (0 ms Hardware IPSX):** Test **`MST 1-10 False Color (Rec.709)`** and **`MST 1-10 False Color (S-Log3)`** → exit `MENU` → verify 0 ms 60 fps IPSX false color distinguishes deep skin (`MST 8–10`), medium-deep (`MST 5–7`), light skin (`MST 1–4`), sheen warning (`75–88 IRE`), and highlight clip (`>= 94 IRE`).
-    3. **4 Spectral 33³ Melanin MLUTs:** Step through **`LUT: Melanin Luminous 500T`**, **`LUT: Deep Umber Portra`**, **`LUT: Mixed-Tone Balanced`**, and **`LUT: Studio Velvet (No-Ash)`** → verify warm, luminous deep-skin separation with zero grey/ashy shadow lift (`fade = 0`, `shadow_lift = 0.0`).
-    4. **Live Sheen + Shadow Spot Meter:** Select **`Sheen + Shadow Meter (Spot)`** → exit `MENU` → point center spot at a portrait or skin tone under key lighting → confirm live HUD updates center IRE, `MST` band (`1–10`), `p95` specular sheen warning, `p05` shadow floor, and `dEV` contrast spread. Return to **`Off`** (confirm clean Display LUT restore).
-    5. **Offline 12-Preset SOOC Recipe Studio Check (PC, 0 USB):**
-       ```powershell
-       & $PY -B "$REPO\tools\sooc_recipe_studio.py" list
-       ```
-       Confirm all **12** presets (8 classic + 4 `melanin_real_tone`) appear cleanly.
+- [ ] **6. `--qr-labs` (`Cinema Lab: Frontier → QR Labs & TC Sync`)**
+  - Run **Row 5: `QR Self-Test (Loopback)`** → generate a sync QR with Studio Hub `v40.0` or `& $PY -B "$REPO\tools\qr_labs_gen.py" --tc now --slate 05/11/03 --preset SLOG3 --format svg --out slate_sync.svg` → select **Row 1: `Scan QR: Sync TC & Config`** and aim lens at QR (confirm beep + `Digital Slate` updates to `R05 S11 T03`) → test **Rows 2–4** (`Show QR: Wi-Fi Gallery / Active Slate + TC / Camera Rig Card`) with a phone camera → return to **Row 0: `Off`**.
 
-- [ ] **9. `--af-pro` — Wave 38 AF Pro & Melanin-Safe Face-AE Tuning + Quantitative AF Eval Harness**
-  - **Menu:** Pin **`AF Pro & Face-AE`** via `My Menu → Add Item` / `Fn` / `Custom Key` (leaf `0x00A1`, zero stock-container leaks).
-  - **Steps:**
-    1. **`Melanin-Safe AE+AF` (Row 2):** Select **`Melanin-Safe AE+AF`** → exit `MENU` → open Sony's stock `Exposure → Metering → Face Priority in Multi Mtr.` and `Focus → Subject Recognition in AF` → confirm **`Face Priority in Multi = Off`** while **Eye-AF / Subject Recognition stays `On`** and **`DRO = Lv2`**, stopping `+0.7–+1.5 EV` exposure over-lift on darker skin (`MST 6–10`) while holding crisp Eye-AF lock!
-    2. **Preset Sweep:** Test **`AF-C Sports Lock`**, **`Low-Light Dim-Face`**, **`Cinema Rack Smooth`**, and **`Anti-Hunt + HUD`** → verify live AF lock-confidence / subject-state (`EYE`/`FACE`/`TRK`/`SEEK`) / focus-distance HUD telemetry and foreground-occlusion anti-hunt hold (verify pressing your lens's physical Focus-Hold button always takes priority).
-    3. **Bit-Exact `Off` Restore:** Select **`Off`** → confirm every modified AF/Face-AE/DRO parameter restores bit-exact to your pre-activation settings with `0` NVRAM writes.
-    4. **Offline Quantitative AF Evaluation Harness (PC, 0 USB):**
-       ```powershell
-       & $PY -B "$REPO\tools\af_bench\af_eval_harness.py" --suite default
-       ```
-       Confirm **`5/5` scenarios PASS** (`low_light_mst8_10_dark_skin_portrait`, `mixed_complexion_two_shot`, `fast_lateral_pan_occlusion_08s`, `foreground_walkthrough_distractor`, `inverted_180_overhead_framing`).
+- [ ] **7. `--srt-monitor` (`Cinema Lab: Frontier → SRT Director Stream`)**
+  - Connect camera & laptop/phone to 5 GHz Wi-Fi → run **Row 5 (`Self-Test Loopback`)** & **Row 1 (`Probe SRT + Wi-Fi IP`)** → test **Row 3 (`Start Browser Live :8089`)** with the 6-digit PIN → test **Row 2 (`Start SRT Monitor :9000`)** / **Row 4 (`Dual`)** in VLC/OBS (`srt://<ip>:9000?mode=caller&passphrase=<pass>&pbkeylen=16&latency=120000`) → return to **Row 0: `Off`**.
 
-- [ ] **10. `--arcade-optin` — Wave 38 Authentic 1993 DOOM E1M1 Engine (`Mini-DOOM 3D`)**
-  - **Menu:** `MENU → Tab 0 (My Menu) → Cinema Lab: Pro Lab → Camera Arcade → Mini-DOOM 3D` (`Audio Signals = On`, `Silent Mode = Off` to test SFX).
-  - **Controls:** D-Pad `UP/DOWN` move, `LEFT/RIGHT` turn, `AF-ON` / `CENTER` fire Shotgun (Pistol fallback at 0 shells), `C1`/`C2` open hazard blast doors, `DISP` toggle wireframe automap, `Fn`/`ISO` mute SFX, `MENU`/`REC`/`PLAY` instant clean exit.
-  - **Pass Criteria:** Full-screen `hideCpWidget(1)` E1M1 Hangar with 5 procedural textures (`STARTAN`, `STONE`, `COMPUTER`, sliding `DOOR`, `EXIT`), distance fog, `F_SKY1` Phobos skybox, z-buffered animated Imps & Zombiemen launching dodgeable fireballs, beveled `640×64` metallic `STBAR` + reactive Doomguy mugshot, centered Shotgun with muzzle flash & shell ejection, working green wireframe automap, gated speaker SFX, zero key leakage to underlying camera exposure, and instant unconditional `hideCpWidget(0)` widget restoration on `MENU` exit!
+- [ ] **8. `--anamorphic-ibis` (`Cinema Lab: Frontier → Anamorphic IBIS`)**
+  - In standby (`rec_status == 0`), test **`1.33x`–`2.0x Anamorphic IBIS`** directional pan/tilt feel + **Row 6: `Auto-Sync De-Sq + 90deg`** (verify live De-Squeeze tracking and 90° portrait Vertiscope axis swap) → confirm switching is safely refused during REC → return to **Row 0: `Off`** in standby.
+
+### Remaining Frontier Opt-Ins (All Directly Inside `Cinema Lab: Frontier` G04)
+
+- [ ] **9. `--af-pro` (`Cinema Lab: Frontier → AF Pro & Face-AE`):** Select **`Melanin-Safe AE+AF`** → confirm `Face Priority in Multi = Off` while Eye-AF stays `On` and `DRO = Lv2`; sweep **`AF-C Sports Lock`**, **`Low-Light Dim-Face`**, **`Cinema Rack Smooth`**, **`Anti-Hunt + HUD`**; confirm bit-exact **`Off`** restore. *(Offline PC check: `& $PY -B "$REPO\tools\af_bench\af_eval_harness.py" --suite default` → `5/5` PASS.)*
+- [ ] **10. `--vintage-lens` (`Cinema Lab: Frontier → Vintage Lens Bank`):** Pick **`2: 35mm f/1.4`** / **`4: 58mm Helios`** → confirm instant volatile IBIS focal-length update + 20 Hz live center sharpness bar + optional `/PRIVATE/CINEMALAB/LENSES.CFG` read on `/dev/mmcaa` → return to **`Off`**.
+- [ ] **11. `--face-af-burst` (`Cinema Lab: Frontier → Face-AF & Burst Ctrl`):** Movie **`Face-Only AF (1.5s)`** (step out of frame → holds foreground plane without background hunting, releases on re-entry) + Stills **`Burst Throttle: Soft`** (`Hi+` burst buffer gauge & soft cadence pacing) → return to **`Off`**.
+- [ ] **12. `--field-triggers` (`Cinema Lab: Frontier → Field Auto-Triggers`):** Verify **`Audio Clap Trigger`** (Stills S2 / Movie REC), **`Motion Auto-Capture`**, **`Trap Focus (Single)`**, and optional **`Lightning Trigger`** → return to **`Off`**.
+- [ ] **13. `--bt-a2dp` (`Cinema Lab: Frontier → BT A2DP Monitor`):** (`Bluetooth Function = On`) **`Scan & Pair Earbuds`** → **`Test 1kHz Tone -> BT`** → **`Monitor Live (48kHz)`** → return to **`Off`**.
+- [ ] **14. `--bt-earbud-mic` (`Cinema Lab: Frontier → BT Earbud Mic`):** **CRITICAL SAFETY ORDER:** Run **Row 1: `BCM4339 SCO Probe (5s)`** FIRST (0 `bsa_server` patches) and record the exact toast! Run **Row 5: `Loopback Self-Test`** → ONLY if Row 1 reports `PASS`, test **Row 2 (`Pair`)** + **Row 3 (`16kHz mSBC`)** / **Row 4 (`8kHz CVSD`)** → return to **Row 0: `Off`**.
 
 ---
 
 ## Session 3 — Lab Silicon Video Modes (Isolated 1-Mode-at-a-Time Tests)
 
-> **Isolation Rule:** Test **ONE** `--lab-*` CP video mode per cold boot! Pull the battery for **10 seconds** between modes, confirm `Proxy Recording = Off`, and record a **10-second test clip** for each mode (plus verify normal Playback and `STOP`). If any mode freezes or refuses to roll REC, plug USB-C in and run `& $PY -B "$SRC\run_rec_crash_diag.py" --go` BEFORE pulling the battery.
+> **Isolation Rule:** Test **ONE** `--lab-*` CP video mode per cold boot! Pull the battery for **10 seconds** between modes, confirm `Proxy Recording = Off`, and record a **10-second test clip** for each mode (plus verify Playback and `STOP`). If any mode freezes or refuses to roll REC, plug USB-C in and run `& $PY -B "$SRC\run_rec_crash_diag.py" --go` BEFORE pulling the battery.
 
 ### Test 3A — Wave 35 `5760×2400` 12-Bit Unbinned PAL 50p + Full-Frame 3.5K Oversampled 1080p (`--lab-58k-50p`)
 ```powershell
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode menus-only --pal --lab-58k-50p --go
 ```
-- [ ] **Mode 1 (`5760×2400` 12-Bit Unbinned PAL 50p · `T_ro = 18.942 ms < 20.0 ms`, `+1.058 ms / +156L`, `0E/0W` Oracle):** Set camera to **PAL**, **Movie**, **XAVC S 4K** (or **XAVC HS 4K**) at **`50p`** (`10-bit 4:2:2`) → record a 10-second panning clip → verify clean stop, zero drops, and `5760×2400 @ 50.00 fps` (`12:5` CinemaScope) in `ffprobe`/MediaInfo on PC.
-- [ ] **Mode 2 (Full-Frame 3.5K Oversampled 1080p 50p / 59.94p):** Switch to **XAVC S HD** (or **XAVC S-I HD**) at **`50p`** (and test NTSC **`59.94p`**) → record a 10-second clip of fine text/foliage → confirm full-frame field of view (zero APS-C crop) and noticeably sharper oversampled `1920×1080` detail!
+- [ ] **Mode 1 (`5760×2400` 12-Bit Unbinned PAL 50p · `T_ro = 18.942 ms < 20.0 ms`, `+1.058 ms / +156L`, `0E/0W` Oracle):** PAL, Movie, XAVC S/HS 4K @ `50p` (10-bit 4:2:2) → 10 s panning clip → confirm `5760×2400 @ 50.00 fps` (`12:5` CinemaScope) in `ffprobe`.
+- [ ] **Mode 2 (Full-Frame 3.5K Oversampled 1080p 50p / 59.94p):** XAVC S/S-I HD @ `50p` (and NTSC `59.94p`) → confirm zero APS-C crop and oversampled `1920×1080` sharpness.
 
-### Test 3B — Wave 34 Continuous 24p Internal Bayer RAW Video (`--lab-raw-video`)
+### Test 3B — Wave 34/40 Continuous 24p Internal Bayer RAW Video (`--lab-raw-video`, Now in `Cinema Lab: Frontier` G04 + `/dev/mmcaa`)
 ```powershell
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode menus-only --lab-raw-video --go
 ```
 - **Prerequisites:** Fast **UHS-II V90 SDXC** card inserted, **Movie** mode (`23.98p` / `24p`), Stills idle.
-- **Menu Path:** `MENU → Playback (Blue) → Playback Target → RAW Video Lab`.
-- [ ] **Step 1 — Safe 1-Frame Silicon Gate Probe (RUN THIS FIRST!):** Select **Row 1: `Silicon Probe (1f)`** → exit `MENU` to Movie Live View → select **Row 5: `Probe Report Toast`** if needed → confirm **`RAWV · PROBE OK`** toast (proves live `CAM0 L0 -> L1` + `aif_id=30` DMA tap cleanly on 1 frame!).
-- [ ] **Step 2 — Continuous 24p `.MLV` Clip (ONLY after Row 1 Probe OK):** Select **`2.3K OG 12b 24p`** (and optionally **`2.3K 16:9 12b 24p`** or **`3.5K LJ92 24p`**) → record a 5–10 second test clip → verify `/DCIM/107RAWV/RAWV0001.MLV` on SD.
+- **Wave 40 Menu Path:** **`MENU → Tab 0 (My Menu) → Cinema Lab: Frontier → RAW Video Lab`** *(relocated to Gold Radio-List leaf `0x0296` + `/dev/mmcaa` MBR SD fix!)*.
+- [ ] **Step 1 — Safe 1-Frame Silicon Gate Probe (RUN FIRST!):** Select **Row 1: `Silicon Probe (1f)`** → exit `MENU` to Movie Live View → confirm **`RAWV · PROBE OK`** toast.
+- [ ] **Step 2 — Continuous 24p `.MLV` Clip (ONLY after Row 1 Probe OK):** Select **`2.3K OG 12b 24p`** (or `2.3K 16:9 12b 24p` / `3.5K LJ92 24p`) → record 5–10 s → verify `/DCIM/107RAWV/RAWV0001.MLV` on SD.
 - [ ] **Step 3 — Convert to DaVinci Resolve CinemaDNG 1.4 on PC:**
   ```powershell
   & $PY -B "$REPO\tools\mlv_to_cinemadng.py" E:\DCIM\107RAWV\RAWV0001.MLV --out .\RAWV0001_CDNG
   ```
-  Open `RAWV0001_CDNG` in DaVinci Resolve and confirm clean 12-bit/14-bit Bayer color & frame cadence.
 
 ### Test 3C — 6K 30p 12-Bit CinemaScope (`--lab-6k30p-scope`, NTSC)
 ```powershell
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode menus-only --lab-6k30p-scope --go
 ```
-- [ ] Set **NTSC**, **Movie**, **XAVC S/HS 4K @ `29.97p`** (`Proxy = Off`) → record a 10-second clip → verify `5760×2400 @ 29.97 fps` (`2.40:1`) and in-camera playback.
+- [ ] NTSC, Movie, XAVC S/HS 4K @ `29.97p` (`Proxy = Off`) → 10 s clip → verify `5760×2400 @ 29.97 fps` (`2.40:1`) and in-camera playback.
 
 ### Test 3D — Dual-Geometry 1080p 3:2 Open Gate @ 120p NTSC / 100p PAL (`--lab-og1080-120p`)
 ```powershell
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode menus-only --lab-og1080-120p --go
 ```
-- [ ] Set **Movie**, **XAVC S HD @ `119.88p`** (NTSC `95.54%`-FF) or **`100p`** (PAL `100%`-FF, add `--pal`), `Proxy = Off` → record a 10-second clip → verify `1920×1280` 3:2 slow-motion playback.
+- [ ] Movie, XAVC S HD @ `119.88p` (NTSC `95.54%`-FF) or `100p` (PAL `100%`-FF, add `--pal`), `Proxy = Off` → 10 s clip → verify `1920×1280` 3:2 playback.
 
 ### Test 3E — True `239.76p` 10× NTSC / `200p` 8× PAL V-ROI S&Q (`--lab-sq240p`)
 ```powershell
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode menus-only --lab-sq240p --go
 ```
-- [ ] Switch top lever to **S&Q**, set **XAVC S HD** (`120p` NTSC slot → `239.76p` 10× `1280×544`; or `100p` PAL slot → `200p` 8× `1280×720`), `Proxy = Off` → record a 5-second clip of a fan/hand/water drop → verify crisp 10×/8× slow motion with zero frame drops.
+- [ ] Top lever **S&Q**, XAVC S HD (`120p` NTSC → `239.76p` 10× `1280×544`; or `100p` PAL → `200p` 8× `1280×720`), `Proxy = Off` → 5 s clip → verify smooth 10×/8× slow motion.
 
 ---
 
 ## Session 4 — Zero-Install WebUSB & Optional Advanced `pilot-ap/` Dry-Run
 
 ### 4A — Zero-Install WebUSB Browser Loader (`0` NAND Writes)
-1. Start the local loopback server (WebUSB requires `http://127.0.0.1` or `https://`):
+1. Start the local loopback server:
    ```powershell
    & $PY -B -m http.server 8000 --bind 127.0.0.1 --directory "$REPO\tools\webusb_loader"
    ```
-2. Open **`http://127.0.0.1:8000/`** in **Chrome / Edge** (or on an unrooted **Android phone with Chrome + USB-C OTG**).
-3. [ ] Click **Run Dry-Run Self-Test** (camera unplugged) → confirm **`10/10` checks PASS** (including tamper/oversize/NVRAM refusals).
-4. [ ] Plug in the a7C II in **Stills + Mass Storage**, select your local `helper_c2/` folder + SHA-256 manifest, and click **Probe Camera (Read-Only MSC/Inquiry)** → confirm WebUSB sees Sony `054C:0E8A` cleanly.
+2. Open **`http://127.0.0.1:8000/`** in Chrome / Edge (or unrooted Android Chrome + USB-C OTG).
+3. [ ] Click **Run Dry-Run Self-Test** → confirm **`10/10` PASS**.
+4. [ ] Plug in a7C II in **Stills + Mass Storage**, select local `helper_c2/` + manifest, and click **Probe Camera (Read-Only MSC/Inquiry)** → confirm `054C:0E8A` detected cleanly.
 
 ### 4B — Optional Advanced `pilot-ap/` Read-Only Offline Preflight (`0` Camera Touches!)
-> **Important Separation:** The commands below are **100% offline / read-only** and never flash your camera. Actual AP NAND flashing (`Himpq/Pilot`) is strictly optional, carries real boot-critical risk if interrupted, and should stay completely separate from Sessions 1–4.
-
 ```powershell
-# 1. Run complete offline AP-only Pilot build + fault-injection test suite (0 USB):
 & $PY -B "$REPO\pilot-ap\tests\run_all_tests.py"
-
-# 2. Build & verify AP-only offline package against your official Ver. 2.01 appFw.so (0 USB):
 & $PY -B "$REPO\pilot-ap\tools\build_ap_package.py" --appfw <path\to\official_2.01_appFw.so>
-
-# 3. Verify rollback backup hashes offline before ever considering hardware flash:
 & $PY -B "$REPO\pilot-ap\tools\verify_rollback_backup.py" --help
 ```
 - [ ] Confirm offline `run_all_tests.py` PASS, stock `appFw.so` SHA-256 matches `2ea02f7e...df539b`, and `cp_patching_allowed: false` (`0` CP NAND patches).
 
 ---
 
-## Evidence Return Template (Share Back to Promote to Proven on Real Silicon)
-
-Copy/fill this compact checklist after your testing sessions so we can fix any edge case immediately and promote every confirmed feature to **Proven on Real Silicon**:
+## Evidence Return Template (`v40.0` Wave 40 Verification)
 
 ```markdown
-### Real-Silicon Test Report — Sony ILCE-7CM2 Ver. 2.01 (`v38.0`)
+### Real-Silicon Test Report — Sony ILCE-7CM2 Ver. 2.01 (`v40.0`)
 
-- **Region / Lens / SD Card:** (e.g., NTSC/PAL, lens model, V60/V90 card)
-- **Session 1 (Core Flagship `67` Steps + Wave 38 Fixes):**
-  - Wave 38 60 fps Zero-Div NEON Pro-Mist Glow / 800T Halation / 500T Grain (LCD & EVF): PASS / FAIL (notes)
-  - 2-Stage Clean Swipe (Histogram + bars + CP widgets + restore): PASS / FAIL
-  - EVF Auto & Debounce un-greyed: PASS / FAIL
-  - Wave 38 Pixel Shift Prerequisite Guard (refusal toast on Mech/JPEG/Cont + clean 4-shot on P/A/S/M + E-Shutter + RAW + Single + Flash Off): PASS / FAIL
-  - Movie-only Open Gate menu: PASS / FAIL
-  - Live E-Shutter Shutter Sounds: PASS / FAIL
-  - Custom Crop + Wave 38 Leica M11 Automatic Upright `.XMP` sidecar (`crs:PerspectiveVertical/Rotate`): PASS / FAIL
-  - 3-Shot RAW HDR (`/DCIM/103RAWN/`) & 4-Shot Pixel Shift Merge (`/DCIM/109PXSH/`): PASS / FAIL
-  - Pre-Capture / Ghost+Spot IRE / Pro Audio+LTC / Vitals / HW Control / Auto AI / Slate / Wake-Heal: PASS / FAIL (list any issues)
-- **Session 2 (Waves 35–38 AP Frontier Pack `78` Steps):**
-  - `--bt-a2dp` (Pair + 1 kHz Tone + Live Monitor): PASS / FAIL (earbuds model)
-  - `--bt-earbud-mic` **Row 1 `BCM4339 SCO Probe (5s)` EXACT TOAST:** `<paste exact toast text>`
-  - `--bt-earbud-mic` Row 2/3/4 (AirPods/WF-1000XM5 recording): PASS / FAIL / SKIPPED
-  - `--field-triggers` (Clap / Motion / Trap): PASS / FAIL
-  - `--vintage-lens` (IBIS switch + Sharpness bar): PASS / FAIL
-  - `--wifi-gallery` (`:8088` PIN + download + `.cube` upload): PASS / FAIL
-  - `--apple-live-photo` (`DCIM/100LIVE_` + iPhone/Mac Photos `LIVE` badge + EXIF): PASS / FAIL
-  - `--face-af-burst` (Face-exit AF hold + Hi+ burst gauge/throttle): PASS / FAIL
-  - `--melanin-lab` (Embed-LUT guard + MST 1–10 False Color + 4 Melanin MLUTs + Spot Meter): PASS / FAIL
-  - `--af-pro` (`Melanin-Safe AE+AF` Face-AE decouple + Presets + bit-exact `Off` restore + `af_eval_harness.py` 5/5): PASS / FAIL
-  - `--arcade-optin` (Wave 38 Authentic 1993 DOOM E1M1: textures, Imps, STBAR, Shotgun, doors, automap, SFX, clean `MENU` exit): PASS / FAIL
+- **Region / Lens / SD Card:** (e.g., NTSC/PAL, FE 24mm f/1.4 GM, V60/V90 SDXC)
+- **Session 1 (Wave 40 Flagship Fix Re-Verification — `67` Steps; G04 auto-hidden = 0 blank rows):**
+  - `raw_stack` `/dev/mmcaa` SD write (`3-Shot RAW HDR` `/DCIM/103RAWN/` & `4-Shot Pixel Shift Merge` `/DCIM/109PXSH/`): PASS / FAIL
+  - `pro_audio_lab` `1 kHz -20 dB` Tone & LTC `/dev/mmcaa` SD write (`/DCIM/106AUD/`): PASS / FAIL
+  - `pixel_shift` in Manual `M` mode (`M == 4`, flashless `FlashStatus`, `4 Shots -> Shortest` interval sub-row arming): PASS / FAIL
+  - `shutter_sound` real e-shutter capture trigger + Row 6 `Dial Switch SFX` (Stills <-> Movie chime): PASS / FAIL
+  - `film_fx_live` Open-Gate full-frame `0..480` + fast `AdamSequencer` primary + half-res NEON (LCD & EVF): PASS / FAIL
+  - `swipe_clean_ui` Movie & Stills Clean Double-Swipe (`PROP_FLUSH` clears Histogram + Audio Meters + opposite-side Touch Icons + CP widgets; Swipe Left restores): PASS / FAIL
+  - `menu_icons_ux` restored Cinema Scopes curve icon (`0x020023A3`): PASS / FAIL
+  - `focus_hold` Row 5 `Snap Focus / Lock` instant `2.5 m` menu drive + cycling: PASS / FAIL
+  - Best-effort `--putback --go` (`last_applied_suite.json` clean unwind): PASS / FAIL
+- **Session 2 (`MENU → Cinema Lab: Frontier` G04 + Upgraded Arcade — `82` Steps):**
+  - `Cinema Lab: Frontier` (`G04`) shows all installed Frontier modules on clean Gold Radio-List leaves: PASS / FAIL
+  - `--wifi-gallery` (NO Voice Memo stepper + `/dev/mmcaa` `:8088` browse/download + `.cube` upload): PASS / FAIL
+  - `--apple-live-photo` (NO FPS hijack + `/dev/mmcaa` `DCIM/100LIVE_` + iPhone/Mac `LIVE` badge & EXIF): PASS / FAIL
+  - `--melanin-lab` (NO FPS hijack/crash + Embed-LUT guard + `MST 1–10` False Color + 4 MLUTs + Spot Meter): PASS / FAIL
+  - `--arcade-optin` (Wave 40 upgraded Digital Rain Oscilloscope + Cinema Snake Emerald Viper + Lens Breakout Titanium/G-Master Iris + unified Speaker SFX): PASS / FAIL
+  - `--usb-mic` **Row 1 `Probe USB-C Audio` EXACT TOAST:** `<paste>` · 48 kHz Stereo / `-6 dB` Safety: PASS / FAIL
+  - `--qr-labs` (Loopback + Optical `!T`/`!S`/`!C` Scan + Rows 2–4 On-Screen Crew QR): PASS / FAIL
+  - `--srt-monitor` (Probe + `:8089` PIN Browser MJPEG + `:9000` AES-128 SRT / Dual): PASS / FAIL
+  - `--anamorphic-ibis` (`1.33×–2.0×` Yaw/Pitch + Auto-Sync De-Sq & 90° Vertiscope + `Off` restore): PASS / FAIL
+  - `--af-pro` / `--vintage-lens` (`/dev/mmcaa`) / `--face-af-burst` / `--field-triggers` / `--bt-a2dp`: PASS / FAIL
+  - `--bt-earbud-mic` **Row 1 `BCM4339 SCO Probe (5s)` EXACT TOAST:** `<paste>` · Live Audio: PASS / FAIL / SKIPPED
 - **Session 3 (Isolated Lab Silicon Video Modes):**
-  - `--lab-58k-50p` (`5760×2400` 12-bit PAL 50p + FF 3.5K 1080p 50/59.94p): PASS / FAIL
-  - `--lab-raw-video` **Row 1 `Silicon Probe (1f)` EXACT TOAST:** `<paste>` · Continuous `.MLV` -> CinemaDNG: PASS / FAIL
+  - `--lab-58k-50p` (`5760×2400` 12-bit PAL 50p + FF 3.5K 1080p): PASS / FAIL
+  - `--lab-raw-video` (`Cinema Lab: Frontier → RAW Video Lab`, **Row 1 `Silicon Probe (1f)` TOAST:** `<paste>`, `.MLV` `/dev/mmcaa` -> CinemaDNG): PASS / FAIL
   - `--lab-6k30p-scope` / `--lab-og1080-120p` / `--lab-sq240p`: PASS / FAIL
-- **Session 4 (WebUSB + `pilot-ap` Offline):**
-  - WebUSB Dry-Run Self-Test + Live MSC Probe: PASS / FAIL
-  - `pilot-ap` offline verification: PASS / SKIPPED
-- **Attachments / Evidence:**
-  - Photos or short phone clips of OSD/LCD/LEDs
-  - Output of `& $PY -B "$REPO\tools\apply_a7cii_suite.py" --telemetry all --go`
-  - Sample SD outputs (`*.XMP`, `*.DNG` header/info, `LIVE####.JPG`+`.MOV`, `ffprobe` output of test clips, or `parse_camera_logs.py` output if anything errored)
+- **Session 4 (WebUSB + `pilot-ap` Offline):** PASS / SKIPPED
+- **Attachments:** `--telemetry all --go` (or Studio Hub `v40.0` Privacy-Scrubbed Diagnostics ZIP), phone clips/photos, sample SD files.
 ```
 
 ---
@@ -389,17 +322,18 @@ Copy/fill this compact checklist after your testing sessions so we can fix any e
 
 | Symptom | Root Cause | Fix |
 | --- | --- | --- |
-| `Errno 2: No such file or directory` in PowerShell | Terminal working directory is outside repo root | Run the 4-line `$PY` / `$REPO` / `$SRC` copy-paste block at the top of this playbook once per terminal |
-| Pixel Shift toast says `SET E-SHUTTER / SILENT`, `SET RAW / RAW+JPG`, `SET SINGLE DRIVE`, `SET P/A/S/M MODE`, `TURN FLASH OFF`, or `USE STILLS MODE` | Wave 38 fail-closed prerequisite guard blocked an illegal CP state that would hit `CaptureManager.cpp:2082` | Set all 5 prerequisites: **Stills P/A/S/M + Electronic/Silent Shutter + RAW/RAW+JPG/HEIF + Single Drive + Flash Off** |
+| `Errno 2: No such file or directory` in PowerShell | Terminal working directory is outside repo root | Run the 4-line `$PY` / `$REPO` / `$SRC` setup block at the top of this playbook once per terminal |
+| macOS Gatekeeper blocks downloaded `Project-a7CII-Studio-Hub.app` | Quarantine extended attribute on downloaded `.zip` | Run `xattr -dr com.apple.quarantine Project-a7CII-Studio-Hub.app` once before opening |
+| `--putback` warns about flag mismatch | Active session flags differ from `--putback` CLI flags | Wave 40 reads `camera_private/last_applied_suite.json` and warns; pass matching flags (with `FF 4K 60p = Off` in Stills) or pull battery 10 s |
+| 24mm GM / G-Master lens button doesn't trigger `Snap Focus / Lock` | Barrel button not mapped to Sony's Focus Hold function | Map once: `Setup (Yellow Suitcase) → Operation Customize → Custom Key/Dial Set. → Focus Hold Button → Focus Hold` (or cycle right from `Focus-Hold Pro` Row 5!) |
+| Pixel Shift toast says `SET E-SHUTTER / SILENT`, `SET RAW / RAW+JPG`, `SET SINGLE DRIVE`, or `USE STILLS MODE` | Fail-closed prerequisite guard blocked an illegal CP state | Set **Stills P/A/S/M (Manual `M` works in Wave 40!) + Electronic/Silent Shutter + RAW/RAW+JPG/HEIF + Single Drive**, then pick `4/16 Shots → Shortest` |
 | Melanin Lab toast says `MELANIN · TURN OFF EMBED LUT FOR FC` | `Embed LUT File` is ON, which would bake false color into recorded video | Set `Shooting → Image Quality/Rec → Log Shooting → Embed LUT File = Off` before engaging `MST 1–10` False Color |
-| RAW Lab toast says `RAW LAB: SWITCH TO STILLS!` | Top lever is on Movie or S&Q | Flip top lever to **Still** |
-| RAW Lab toast says `RAW LAB: SET UNCOMPRESSED RAW!` | Camera is in Compressed or Lossless RAW | Set `RAW File Type = Uncompressed` |
-| RAW Lab `.DNG` files not visible in camera Playback | Sony Playback hides `.DNG` files | Inspect `/DCIM/103RAWN/`, `/DCIM/109PXSH/` & `/DCIM/104CDNG/` on PC |
-| Bokeh Shutter warns in Movie mode | Hybrid EFCS/E-Shutter is Stills-only | Switch to **Stills** (`M`/`S`, flash Off) and cross `1/1000 s` |
-| Shutter Sound or DOOM SFX is silent | Mechanical shutter, Silent Mode On, or Audio Signals Off | Use **Electronic Shutter** + `Silent Mode = Off` + `Audio Signals = On` |
+| RAW Lab toast says `RAW LAB: SWITCH TO STILLS!` or `SET UNCOMPRESSED RAW!` | Top lever not on Still or compressed RAW selected | Flip top lever to **Still** and set `RAW File Type = Uncompressed` (inspect `.DNG` files on PC — Sony Playback hides `.DNG`) |
+| Shutter Sound / `Dial Switch SFX` / Arcade SFX is silent | Mechanical shutter, Silent Mode On, or Audio Signals Off | Use **Electronic Shutter** + `Silent Mode = Off` + `Audio Signals = On` (`Dial Switch SFX` is toggled independently on Row 6) |
 | Swipe Clean UI doesn't respond | Touch Operation disabled or Menu open | Enable `Touch Operation = On` and exit `MENU` to LCD Live View |
 | Ultra HDR says `SET RAW+JPEG` | Camera is in JPEG-only or RAW-only | Set `Shooting → Image Quality → File Format = RAW & JPEG` |
-| Pre-Capture doesn't buffer on half-press | Mechanical shutter or Single-shot drive | Set **Stills** + **Electronic Shutter** + **Continuous Drive (`Lo/Mid/Hi/Hi+`)** and hold `S1` |
 | `--bt-earbud-mic` Row 1 Probe reports non-zero hex error | `BCM4339` ROM rejected `0xFC1C` or `0x043D` | Record exact toast + run `--telemetry all --go`; do not run Row 3 until analyzed |
-| `--wifi-gallery` browser cannot reach `:8088` | Camera Wi-Fi not started or wrong subnet | Start camera Wi-Fi AP/client first, then run `Show PIN / IP` to read exact IPv4 |
+| `--wifi-gallery` `:8088` or `--srt-monitor` `:9000`/`:8089` unreachable | Camera Wi-Fi not started or wrong subnet/PIN | Start camera Wi-Fi AP/client first, then run `Show PIN / IP` or `Probe SRT + Wi-Fi IP` |
+| `--usb-mic` Row 1 Probe shows 0 ALSA USB audio cards | `dwc3` stayed in Gadget/Idle or mic acts as DRP power source | Set `USB Connection Mode = Select When Connected` and use a **passive USB-C OTG host adapter (`5.1 kΩ Rd`) + USB-A-to-C cable** |
+| `--anamorphic-ibis` refuses ratio switch | Camera is actively recording (`rec_status != 0`) | Stop recording before changing Anamorphic IBIS squeeze presets |
 | WebUSB shows no camera on Windows | Windows MSC/Service driver mismatch | On desktop Windows use Studio Hub (`libusb-win32`); on Android OTG / macOS / Linux Chrome WebUSB works natively |

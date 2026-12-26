@@ -57,19 +57,25 @@ typedef u64 __attribute__((aligned(1))) ua_u64;
 #define OFF_EXPHIGH_ST_TO_LOG_VAL   0x1b48u  /* 0x1fae8 - 0x1dfa0 */
 #define OFF_EXPHIGH_ST_TO_BASE_VAL  0x00d0u  /* 0x1fae8 - 0x1fa18 */
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_highbase")))
+#endif
 u32 *cineei_set_highbase_3200(u32 *p) {
     *(volatile u32 *)p = 0x14u; /* ISO 3200 step */
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_thresh")))
+#endif
 u32 *cineei_set_quick_thresh(u32 *p) {
     *(volatile u32 *)p = 0x0du; /* ei_enum 13 = ISO 3200 */
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_logshoot")))
+#endif
 u8 *cineei_clr_log_shooting(u8 *st) {
     /* Preserve Sony's native st[0x14] (Still / Recording global inhibit), st[0x15] (Off),
      * and st[0x16] (Flexible ISO); mirror Flexible ISO availability to Cine EI Quick & Cine EI. */
@@ -79,7 +85,9 @@ u8 *cineei_clr_log_shooting(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_baseiso_val")))
+#endif
 u32 *cineei_get_base_iso(u32 *p) {
     u32 v = *(volatile u32 *)p;
     if (v >= 2u) {
@@ -91,7 +99,9 @@ u32 *cineei_get_base_iso(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_baseiso")))
+#endif
 u8 *cineei_clr_base_iso(u8 *st) {
     const u8 *lp = st - OFF_BASEISO_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -102,7 +112,9 @@ u8 *cineei_clr_base_iso(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eiquick_val")))
+#endif
 u32 *cineei_get_ei_quick(u32 *p) {
     u32 v = *(volatile u32 *)p;
     if ((v - 1u) > 18u) { /* outside [1..19] (ISO 200..12800), e.g. factory NVRAM 0x19 (ISO 51200) */
@@ -111,7 +123,9 @@ u32 *cineei_get_ei_quick(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eilow_val")))
+#endif
 u32 *cineei_get_exp_low(u32 *p) {
     u32 v = *(volatile u32 *)p;
     if ((v - 1u) > 12u) { /* outside [1..13] (ISO 200..3200) */
@@ -120,7 +134,9 @@ u32 *cineei_get_exp_low(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eihigh_val")))
+#endif
 u32 *cineei_get_exp_high(u32 *p) {
     u32 v = *(volatile u32 *)p;
     if ((v - 7u) > 12u) { /* outside [7..19] (ISO 800..12800), e.g. factory NVRAM 0x19 (ISO 51200) */
@@ -129,7 +145,9 @@ u32 *cineei_get_exp_high(u32 *p) {
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eiquick")))
+#endif
 u8 *cineei_mask_ei_quick(u8 *st) {
     const u8 *lp = st - OFF_EIQUICK_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -145,7 +163,9 @@ u8 *cineei_mask_ei_quick(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eilow")))
+#endif
 u8 *cineei_mask_exp_low(u8 *st) {
     const u8 *lp = st - OFF_EXPLOW_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;
@@ -159,7 +179,9 @@ u8 *cineei_mask_exp_low(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eihigh")))
+#endif
 u8 *cineei_mask_exp_high(u8 *st) {
     const u8 *lp = st - OFF_EXPHIGH_ST_TO_LOG_VAL;
     u32 log_mode = *(const volatile u32 *)lp;

@@ -72,7 +72,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "38.0")
+        self.assertEqual(M.APP_VERSION, "40.0")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -661,7 +661,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v38.0", html)
+        self.assertIn("v40.0", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -821,7 +821,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "38.0")
+        self.assertEqual(presets["app_version"], "40.0")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1105,7 +1105,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "38.0")
+            self.assertEqual(data["app_version"], "40.0")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1114,7 +1114,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 361)
+            self.assertEqual(ws["helpers_expected"], 373)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -1515,7 +1515,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "38.0")
+            self.assertEqual(pdata["app_version"], "40.0")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1928,7 +1928,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "38.0")
+        self.assertEqual(presets["app_version"], "40.0")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2034,7 +2034,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         st_58k_bad, _ = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "og58k_50p", "wake_heal": False})
         self.assertEqual(st_58k_bad, 400)
 
-        # Wave 36-38 frontier opt-ins: MAX Frontier Opt-In = 79 steps (Wake-Heal ON) & all rejected in shutter-only
+        # Wave 36-39 frontier opt-ins: MAX Frontier Opt-In = 83 steps (Wake-Heal ON) & all rejected in shutter-only
         frontier_flags = [
             ("bt_earbud_mic", "--bt-earbud-mic", "bt_earbud_mic_c2_v1"),
             ("field_triggers", "--field-triggers", "field_triggers_c2_v1"),
@@ -2044,11 +2044,27 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             ("face_af_burst", "--face-af-burst", "face_af_burst_c2_v1"),
             ("melanin_lab", "--melanin-lab", "melanin_tone_c2_v1"),
             ("af_pro", "--af-pro", "af_pro_tune_c2_v1"),
+            ("usb_mic", "--usb-mic", "usb_audio_mic_c2_v1"),
+            ("qr_labs", "--qr-labs", "qr_labs_c2_v1"),
+            ("srt_monitor", "--srt-monitor", "srt_stream_c2_v1"),
+            ("anamorphic_ibis", "--anamorphic-ibis", "anamorphic_ibis_c2_v1"),
         ]
         for key, _flag, design in frontier_flags:
             self.assertNotIn(design, base_designs)
             st_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", key: True})
             self.assertEqual(st_sh, 400, msg=key)
+
+        # Opt-in --usb-mic alone queues shared avcam_bt_audio_c2_v1 once (+2 -> 70 steps w/ Wake-Heal)
+        st_umic, plan_umic = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "usb_mic": True},
+        )
+        self.assertEqual(st_umic, 200, msg=plan_umic)
+        self.assertEqual(plan_umic["total_steps"], 70)
+        umic_designs = [s["design"] for s in plan_umic["steps"]]
+        self.assertEqual(umic_designs.count("avcam_bt_audio_c2_v1"), 1)
+        self.assertIn("usb_audio_mic_c2_v1", umic_designs)
 
         st_max, plan_max = self._json(
             "POST",
@@ -2066,11 +2082,15 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "face_af_burst": True,
                 "melanin_lab": True,
                 "af_pro": True,
+                "usb_mic": True,
+                "qr_labs": True,
+                "srt_monitor": True,
+                "anamorphic_ibis": True,
                 "arcade": True,
             },
         )
         self.assertEqual(st_max, 200, msg=plan_max)
-        self.assertEqual(plan_max["total_steps"], 79)
+        self.assertEqual(plan_max["total_steps"], 83)
         max_designs = [s["design"] for s in plan_max["steps"]]
         self.assertEqual(max_designs.count("avcam_bt_audio_c2_v1"), 1)
         for _key, flag, design in frontier_flags:
@@ -2375,6 +2395,479 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(pjob["nvram_writes"], 0)
         snap = self._wait_job(pjob["job_id"])
         self.assertEqual(snap["status"], "succeeded")
+
+    def test_wave39_diagnostics_zip_exporter_and_privacy_scrubbing(self) -> None:
+        import io
+        import zipfile
+
+        # 1. Cross-origin Origin header rejected with 403
+        st_org, _, _ = self._request(
+            "GET",
+            "/api/doctor/export-zip",
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(st_org, 403)
+
+        # 2. Seed Forensics Doctor + Thermal Telemetry + fake detected camera with PII strings
+        fake_user1 = "alice" + "_shooter"
+        fake_user2 = "bob" + "_colorist"
+        fake_win = "C:\\" + "Users\\" + fake_user1 + "\\Documents\\dump.txt"
+        fake_mac_path = "/Users" + "/" + fake_user1 + "/Desktop/a7cii.log"
+        fake_linux_path = "/home/" + fake_user2 + "/camera.log"
+        fake_usb_ser = "000000DEADBEEF9988"
+        fake_kv_ser = "SN99887766"
+        fake_mac1 = "A4:83:E7:1B:2C:3D"
+        fake_mac2 = "00-11-22-33-44-55"
+        fake_ssid1 = "MyHomeWiFi_5G"
+        fake_ssid2 = "Studio Guest Net"
+        fake_direct = "DIRECT-Ab12:ILCE-7CM2"
+        fake_ip = "192.168.42.19"
+
+        pii_log = (
+            f"path={fake_win}\n"
+            f"mac_path={fake_mac_path}\n"
+            f"linux_path={fake_linux_path}\n"
+            f"USB\\VID_054C&PID_0E8A\\{fake_usb_ser}\n"
+            f"serial_number={fake_kv_ser}\n"
+            f"bt_mac={fake_mac1} wlan_mac={fake_mac2}\n"
+            f'ssid="{fake_ssid1}"\n'
+            f"SSID: {fake_ssid2}\n"
+            f"ap={fake_direct}\n"
+            f"username={fake_user2}\n"
+            f"lan_ip={fake_ip} loopback=127.0.0.1\n"
+            f"X-Hub-Token: {self.token}\n"
+            "XAVC_PROXY_AVC opened\nVIDEO_ENC_OPEN error\n"
+        )
+        st_an, _ = self._json(
+            "POST",
+            "/api/doctor/analyze",
+            {"pasted_text": pii_log},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_an, 200)
+
+        st_th, _ = self._json("GET", "/api/doctor/thermal-demo")
+        self.assertEqual(st_th, 200)
+
+        self.detected_cams = [
+            M.DetectedCamera(
+                vid=0x054C,
+                pid=0x0E8A,
+                state="mass_storage",
+                label="Sony a7C II · Mass Storage (054C:0E8A)",
+                driver="libusb0",
+                masked_id="USB\\VID_054C&PID_0E8A\\REDACTED",
+            )
+        ]
+
+        # 3. Export scrubbed diagnostics ZIP
+        st_zip, hdrs, raw_zip = self._request("GET", "/api/doctor/export-zip")
+        self.assertEqual(st_zip, 200)
+        self.assertIn("application/zip", hdrs.get("content-type", ""))
+        self.assertEqual(hdrs.get("content-disposition"), 'attachment; filename="a7cii-diagnostics.zip"')
+        self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+            self.assertIsNone(zf.testzip())
+            names = set(zf.namelist())
+            self.assertEqual(
+                names,
+                {
+                    "manifest.json",
+                    "environment_summary.json",
+                    "doctor_report.json",
+                    "thermal_summary.json",
+                    "README.txt",
+                },
+            )
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            env_sum = json.loads(zf.read("environment_summary.json").decode("utf-8"))
+            doc_rep = json.loads(zf.read("doctor_report.json").decode("utf-8"))
+            th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
+
+            self.assertTrue(manifest["privacy_scrubbed"])
+            self.assertEqual(manifest["app_version"], "40.0")
+            self.assertEqual(manifest["nand_writes"], 0)
+            self.assertEqual(manifest["nvram_writes"], 0)
+
+            self.assertEqual(env_sum["app_version"], "40.0")
+            self.assertTrue(env_sum["os"]["system"])
+            self.assertTrue(env_sum["python"]["version"])
+            self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
+            self.assertEqual(env_sum["usb_driver_summary"]["detected_cameras"][0]["driver"], "libusb0")
+
+            self.assertTrue(doc_rep["has_report"])
+            self.assertGreaterEqual(len(doc_rep["report"]["findings"]), 1)
+            self.assertTrue(th_sum["has_thermal"])
+            self.assertGreater(th_sum["summary"]["peak_temp_c"], 48.0)
+
+            # Assert ZERO personal data survives anywhere across all ZIP members
+            all_zip_text = "\n".join(zf.read(n).decode("utf-8", errors="ignore") for n in sorted(names))
+            for secret in (
+                fake_user1,
+                fake_user2,
+                fake_usb_ser,
+                fake_kv_ser,
+                fake_mac1,
+                fake_mac2,
+                fake_ssid1,
+                fake_ssid2,
+                fake_direct,
+                fake_ip,
+                self.token,
+                "C:\\" + "Users\\",
+                "/Users" + "/",
+                "/home/" + fake_user2,
+            ):
+                self.assertNotIn(secret, all_zip_text, f"PII leaked into diagnostics ZIP: {secret!r}")
+
+    def test_wave39_diagnostics_zip_quoted_json_integrity_and_auth_token_scrubbing(self) -> None:
+        import io
+        import zipfile
+
+        # Adversarial repro cases: quoted KVs inside JSON strings MUST stay valid JSON,
+        # and quoted/JSON auth tokens MUST be scrubbed with 0 leaks.
+        repro_cases = [
+            ({"log": 'psk="MySecretPass"'}, ["MySecretPass"]),
+            ({"log": 'ssid="HomeNet"'}, ["HomeNet"]),
+            ({"log": 'serial="SN123456"'}, ["SN123456"]),
+            ({"log": 'username="alice"'}, ["alice"]),
+            ({"session_token": "tok_supersecret_999999"}, ["tok_supersecret_999999"]),
+            ({"Authorization": "Bearer secret_bearer_token_12345"}, ["secret_bearer_token_12345"]),
+            ({"log": 'Authorization: "Bearer secret_quoted_token_12345"'}, ["secret_quoted_token_12345"]),
+            ({"log": 'X-Hub-Token="quoted_hub_token_999999"'}, ["quoted_hub_token_999999"]),
+        ]
+
+        for idx, (doc_obj, secrets_list) in enumerate(repro_cases):
+            with self.subTest(case=idx, payload=doc_obj):
+                with self.runtime._lock:
+                    self.runtime._latest_doctor_report = dict(doc_obj)
+                st, _, raw_zip = self._request("GET", "/api/doctor/export-zip")
+                self.assertEqual(st, 200)
+                with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+                    self.assertIsNone(zf.testzip())
+                    # Every JSON member MUST parse cleanly with json.loads()
+                    for jname in ("manifest.json", "environment_summary.json", "doctor_report.json", "thermal_summary.json"):
+                        parsed = json.loads(zf.read(jname).decode("utf-8"))
+                        self.assertIsInstance(parsed, dict, msg=jname)
+                    doc_raw = zf.read("doctor_report.json").decode("utf-8")
+                    for secret in secrets_list:
+                        self.assertNotIn(secret, doc_raw, f"Leaked {secret!r} in case {idx}: {doc_raw}")
+
+        # Also test all 8 cases combined in a single nested report + dict key scrubbing
+        combined = {
+            "log": (
+                'psk="MySecretPass" ssid="HomeNet" serial="SN123456" username="alice" '
+                'Authorization: "Bearer secret_quoted_token_12345" X-Hub-Token="quoted_hub_token_999999"'
+            ),
+            "session_token": "tok_supersecret_999999",
+            "Authorization": "Bearer secret_bearer_token_12345",
+            "nested": {
+                "psk": "NestedPskSecret88",
+                "serial_number": "NESTEDSN7766",
+                "username": "nested_operator",
+                "bt_mac": "DE:AD:BE:EF:01:02",
+            },
+        }
+        with self.runtime._lock:
+            self.runtime._latest_doctor_report = combined
+        st_c, _, raw_zip_c = self._request("GET", "/api/doctor/export-zip")
+        self.assertEqual(st_c, 200)
+        with zipfile.ZipFile(io.BytesIO(raw_zip_c), "r") as zf:
+            doc_text = zf.read("doctor_report.json").decode("utf-8")
+            parsed_doc = json.loads(doc_text)
+            self.assertTrue(parsed_doc["has_report"])
+            for secret in (
+                "MySecretPass",
+                "HomeNet",
+                "SN123456",
+                "alice",
+                "tok_supersecret_999999",
+                "secret_bearer_token_12345",
+                "secret_quoted_token_12345",
+                "quoted_hub_token_999999",
+                "NestedPskSecret88",
+                "NESTEDSN7766",
+                "nested_operator",
+                "DE:AD:BE:EF:01:02",
+            ):
+                self.assertNotIn(secret, doc_text, f"Leaked {secret!r} in combined report")
+
+    def test_wave39_optical_qr_sync_generator_rs_and_svg(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        # 1. Auth & cross-origin enforcement
+        st_u, _ = self._json("POST", "/api/qr/generate", {"mode": "timecode"})
+        self.assertEqual(st_u, 401)
+        st_o, _ = self._json(
+            "POST",
+            "/api/qr/generate",
+            {"mode": "timecode"},
+            headers={"X-Hub-Token": self.token, "Origin": "https://evil.example"},
+        )
+        self.assertEqual(st_o, 403)
+
+        # 2. Validation guards
+        for bad_body in (
+            {"mode": "unknown"},
+            {"mode": "timecode", "ecc": "Q"},
+            {"mode": "timecode", "unix_ms": True},
+            {"mode": "timecode", "unix_ms": -1},
+            {"mode": "slate", "roll": "../bad", "scene": "1A", "take": "01"},
+            {"mode": "custom", "tag": "<script>alert(1)</script>"},
+            {"mode": "custom", "tag": ""},
+            {"mode": "raw", "payload": "A" * 70, "ecc": "M"},
+        ):
+            st_b, d_b = self._json(
+                "POST",
+                "/api/qr/generate",
+                bad_body,
+                headers={"X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_b, 400, msg=str(bad_body))
+            self.assertFalse(d_b["valid"])
+
+        def verify_iso_qr_matrix(mat: list[list[int]], version: int, ecc: str, expected_payload: str) -> None:
+            size, total_data_cw, ec_per_block, num_blocks, data_per_block, align_center, _ = S._QR_VERSION_SPECS[(version, ecc)]
+            self.assertEqual(len(mat), size)
+            for row in mat:
+                self.assertEqual(len(row), size)
+
+            # Verify both format info copies match and pass BCH(15, 5) ^ 0x5412
+            fmt1 = 0
+            for c in (0, 1, 2, 3, 4, 5, 7, 8):
+                fmt1 = (fmt1 << 1) | mat[8][c]
+            for r in (7, 5, 4, 3, 2, 1, 0):
+                fmt1 = (fmt1 << 1) | mat[r][8]
+            fmt2 = 0
+            for idx in range(7):
+                fmt2 = (fmt2 << 1) | mat[size - 1 - idx][8]
+            for idx in range(8):
+                fmt2 = (fmt2 << 1) | mat[8][size - 8 + idx]
+            self.assertEqual(fmt1, fmt2)
+            unmasked = fmt1 ^ 0x5412
+            data5 = unmasked >> 10
+            mask_id = data5 & 7
+            self.assertEqual(data5 >> 3, S._QR_ECC_FORMAT_BITS[ecc])
+            rem = data5 << 10
+            for sh in range(14, 9, -1):
+                if rem & (1 << sh):
+                    rem ^= 0x537 << (sh - 10)
+            self.assertEqual(unmasked & 0x3FF, rem)
+
+            # Fixed dark module & alternating timing patterns
+            self.assertEqual(mat[4 * version + 9][8], 1)
+            for i in range(8, size - 8):
+                self.assertEqual(mat[6][i], 1 if i % 2 == 0 else 0)
+                self.assertEqual(mat[i][6], 1 if i % 2 == 0 else 0)
+
+            # Unmask and read zig-zag codewords, verify GF(256) RS syndromes == 0, decode exact payload
+            reserved = [[False] * size for _ in range(size)]
+            for r0, c0 in ((0, 0), (0, size - 7), (size - 7, 0)):
+                for dr in range(-1, 8):
+                    for dc in range(-1, 8):
+                        rr, cc = r0 + dr, c0 + dc
+                        if 0 <= rr < size and 0 <= cc < size:
+                            reserved[rr][cc] = True
+            if align_center is not None:
+                for dr in range(-2, 3):
+                    for dc in range(-2, 3):
+                        reserved[align_center + dr][align_center + dc] = True
+            for i in range(size):
+                reserved[6][i] = True
+                reserved[i][6] = True
+            reserved[4 * version + 9][8] = True
+            for c in (0, 1, 2, 3, 4, 5, 7, 8):
+                reserved[8][c] = True
+            for r in (0, 1, 2, 3, 4, 5, 7):
+                reserved[r][8] = True
+            for idx in range(7):
+                reserved[size - 1 - idx][8] = True
+            for idx in range(8):
+                reserved[8][size - 8 + idx] = True
+
+            bits: list[int] = []
+            col = size - 1
+            upward = True
+            while col > 0:
+                if col == 6:
+                    col -= 1
+                row_iter = range(size - 1, -1, -1) if upward else range(size)
+                for row in row_iter:
+                    for dc in (0, -1):
+                        cc = col + dc
+                        if not reserved[row][cc]:
+                            bits.append(mat[row][cc] ^ (1 if S._qr_mask_bit(mask_id, row, cc) else 0))
+                upward = not upward
+                col -= 2
+
+            total_cws = total_data_cw + ec_per_block * num_blocks
+            cws = []
+            for i in range(total_cws):
+                val = 0
+                for j in range(8):
+                    val = (val << 1) | bits[i * 8 + j]
+                cws.append(val)
+
+            d_blocks: list[list[int]] = [[] for _ in range(num_blocks)]
+            e_blocks: list[list[int]] = [[] for _ in range(num_blocks)]
+            idx = 0
+            for _ in range(data_per_block):
+                for b in range(num_blocks):
+                    d_blocks[b].append(cws[idx])
+                    idx += 1
+            for _ in range(ec_per_block):
+                for b in range(num_blocks):
+                    e_blocks[b].append(cws[idx])
+                    idx += 1
+
+            all_data: list[int] = []
+            for db, eb in zip(d_blocks, e_blocks):
+                self.assertEqual(S.qr_rs_syndromes(db + eb, ec_per_block), [0] * ec_per_block)
+                all_data.extend(db)
+
+            dbits = [(cw >> sh) & 1 for cw in all_data for sh in range(7, -1, -1)]
+            mode_nibble = (dbits[0] << 3) | (dbits[1] << 2) | (dbits[2] << 1) | dbits[3]
+            self.assertEqual(mode_nibble, 0b0100)
+            nbytes = 0
+            for b in dbits[4:12]:
+                nbytes = (nbytes << 1) | b
+            raw_out = bytes(
+                sum(dbits[12 + i * 8 + j] << (7 - j) for j in range(8))
+                for i in range(nbytes)
+            )
+            self.assertEqual(raw_out.decode("utf-8"), expected_payload)
+
+        # 3. Verify Timecode, Slate, and Custom V1..V4 QR codes + valid high-contrast SVG XML
+        test_cases = [
+            ({"mode": "slate", "roll": "A001", "scene": "12A", "take": "04"}, "!SA001/12A/04", 1, "M"),
+            ({"mode": "timecode", "unix_ms": 1735123456789}, "!T1735123456789", 2, "M"),
+            ({"mode": "custom", "tag": "MELANIN_500T_CINEMA_LAB_V39_SYNC"}, "!CMELANIN_500T_CINEMA_LAB_V39_SYNC", 3, "M"),
+            ({"mode": "custom", "tag": "P" * 52}, "!C" + "P" * 52, 4, "M"),
+        ]
+        for body, exp_payload, exp_ver, exp_ecc in test_cases:
+            st, res = self._json("POST", "/api/qr/generate", body, headers={"X-Hub-Token": self.token})
+            self.assertEqual(st, 200, msg=res)
+            self.assertTrue(res["valid"])
+            self.assertEqual(res["payload"], exp_payload)
+            self.assertEqual(res["version"], exp_ver)
+            self.assertEqual(res["ecc"], exp_ecc)
+            self.assertEqual(res["nand_writes"], 0)
+            self.assertEqual(len(res["svg_sha256"]), 64)
+
+            svg_str = res["svg"]
+            self.assertNotIn("<script", svg_str.lower())
+            self.assertNotIn("onload", svg_str.lower())
+            svg_root = ET.fromstring(svg_str)
+            self.assertTrue(svg_root.tag.endswith("svg"))
+            expected_vb = res["size"] + 8
+            self.assertEqual(svg_root.attrib.get("viewBox"), f"0 0 {expected_vb} {expected_vb}")
+            verify_iso_qr_matrix(res["modules"], exp_ver, exp_ecc, exp_payload)
+
+    def test_wave39_ui_hygiene_melanin_qr_context_hints_and_shortcuts(self) -> None:
+        html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+        css = (HERE / "static" / "styles.css").read_text(encoding="utf-8")
+        app_js = (HERE / "static" / "app.js").read_text(encoding="utf-8")
+        lut_js = (HERE / "static" / "lut_lab_panel.js").read_text(encoding="utf-8")
+        srv_py = (HERE / "server.py").read_text(encoding="utf-8")
+
+        # 1. Zero Ko-fi links, zero external CDNs, zero banned meta-UX buzzwords
+        banned_buzzwords = (
+            "progressive disclosure",
+            "progressive-disclosure",
+            "human-readable",
+            "read like a human",
+            "calm leica-grade",
+            "streamlined ux",
+        )
+        for fname, content in (
+            ("index.html", html),
+            ("styles.css", css),
+            ("app.js", app_js),
+            ("lut_lab_panel.js", lut_js),
+            ("server.py", srv_py),
+        ):
+            low = content.lower()
+            self.assertNotIn("ko-fi", low, msg=fname)
+            for bw in banned_buzzwords:
+                self.assertNotIn(bw, low, msg=f"{fname} contains banned buzzword {bw!r}")
+
+        # Zero external URLs / CDNs in static UI assets
+        for fname, content in (("index.html", html), ("styles.css", css), ("lut_lab_panel.js", lut_js)):
+            self.assertNotIn("https://", content, msg=fname)
+            self.assertNotIn("http://", content, msg=fname)
+        self.assertNotIn("https://", app_js)
+
+        # 2. All Director's Monitor & Post Bridge secondary <details> drawers MUST be collapsed (0 open attrs)
+        for drawer_id in (
+            "lab-overlays-drawer",
+            "lab-forge-deck",
+            "lab-still-cloner-deck",
+            "lab-melanin-drawer",
+            "drawer-sooc-recipes",
+            "drawer-mlut-tools",
+            "drawer-qr-sync",
+        ):
+            combined = html + "\n" + lut_js
+            self.assertIn(f'id="{drawer_id}"', combined, msg=drawer_id)
+            self.assertIsNone(
+                re.search(rf'<details\b[^>]*\bid="{re.escape(drawer_id)}"[^>]*\bopen\b', combined),
+                msg=f"Drawer {drawer_id} must start collapsed",
+            )
+            self.assertIsNone(
+                re.search(rf'<details\b[^>]*\bopen\b[^>]*\bid="{re.escape(drawer_id)}"', combined),
+                msg=f"Drawer {drawer_id} must start collapsed",
+            )
+
+        # 3. Verify all Wave 39 UI features, IDs, Melanin MST 1-10 looks, contextual hints & keyboard shortcuts
+        for html_id in (
+            "btn-copy-exact-cmd",
+            "context-preflight-strip",
+            "context-preflight-list",
+            "doctor-export-zip-btn",
+            "doctor-results-zip-btn",
+            "drawer-qr-sync",
+            "qr-mode-group",
+            "qr-svg-stage",
+            "qr-payload-code",
+            "qr-generate-btn",
+        ):
+            self.assertIn(f'id="{html_id}"', html, msg=html_id)
+
+        for tok in (
+            "Real-Tone Melanin (MST 1–10) Exposure &amp; Look Preview",
+            "MELANIN_MST_SCALE",
+            "Mixed Two-Shot",
+            "Melanin Luminous 500T",
+            "Deep Umber Portra",
+            "Mixed-Tone Balanced",
+            "Studio Velvet No-Ash",
+            "MST 1–10 False Color",
+            "lab-melanin-canvas",
+            "lab-melanin-kpi-target",
+            "lab-melanin-kpi-floor",
+            "lab-melanin-kpi-sheen",
+        ):
+            self.assertIn(tok, lut_js, msg=tok)
+
+        for tok in (
+            "/api/doctor/export-zip",
+            "/api/qr/generate",
+            "createElementNS",
+            "flashCopiedButton",
+            "Pixel Shift requires Stills P/A/S/M · E-Shutter/Silent · RAW · Single · Flash Off",
+            "Set Proxy Recording = Off",
+            "Run Row 1 Probe BCM4339 SCO (5s) first",
+            'e.key >= "1" && e.key <= "5"',
+            "isContentEditable",
+        ):
+            self.assertIn(tok, app_js, msg=tok)
+
+        self.assertIn("tabular-nums", css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+        self.assertNotIn("transition: all", css)
+        self.assertNotIn("scale(0)", css)
 
     def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
         deadline = time.time() + timeout

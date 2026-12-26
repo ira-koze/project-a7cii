@@ -70,9 +70,9 @@ APPFW_SYSTEM_MODE      = 0x285F040
 APPFW_SYSMODE_OFF      = 0x7E5D428
 APPFW_REC_STAT_FN      = 0x285C1E0
 APPFW_REC_STAT_OFF     = 0x7E54C38
-APPFW_EXP_MODE_FN      = 0x287A4D0  # Ver. 2.01 ExposureMode (0=P, 1=A, 2=S, 3=M, >=4 Auto/SCN/Movie/S&Q)
+APPFW_EXP_MODE_FN      = 0x287A4D0  # Ver. 2.01 SID 0xf8a ExposureMode (0=AUTO, 1=P, 2=A, 3=S, 4=M, 5+=SCN/Movie/S&Q)
 APPFW_EXP_MODE_OFF     = 0x7E825F0
-APPFW_SHUT_TYPE_FN     = 0x28681AC  # Ver. 2.01 SID 0x5e7 Shutter Type (0=Mech, 1=Elec, 2=Auto)
+APPFW_SHUT_TYPE_FN     = 0x28681AC  # Ver. 2.01 SID 0x5e7 Shutter Type (0=Mech, 1=Elec, 2='-')
 APPFW_SHUT_TYPE_OFF    = 0x7E6F200
 APPFW_SILENT_MODE_FN   = 0x28680BC  # Ver. 2.01 SID 0x5e1 Silent Mode (0=On, 1=Off)
 APPFW_SILENT_MODE_OFF  = 0x7E6F140
@@ -80,8 +80,10 @@ APPFW_FILE_FMT_FN      = 0x2865D94  # Ver. 2.01 SID 0x500 File Format (0=RAW, 1=
 APPFW_FILE_FMT_OFF     = 0x7E6C8F0
 APPFW_DRIVE_MODE_FN    = 0x2867BE4  # Ver. 2.01 SID 0x5c2 Drive Mode (0=Single Shooting)
 APPFW_DRIVE_MODE_OFF   = 0x7E6ECE8
-APPFW_FLASH_MODE_FN    = 0x286932C  # Ver. 2.01 SID 0x657 Flash Mode (0=Flash Off)
+APPFW_FLASH_MODE_FN    = 0x286932C  # Ver. 2.01 SID 0x657 Flash Mode (0=Flash Off, 2=Fill-flash)
 APPFW_FLASH_MODE_OFF   = 0x7E702D8
+APPFW_FLASH_STAT_FN    = 0x285E234  # Ver. 2.01 External Flash Attached Status (0=None, 1=Attached/Ready, 2=Charging)
+APPFW_FLASH_STAT_OFF   = 0x7E5BCD8
 APPFW_PS_INT4_FN       = 0x286E260  # Ver. 2.01 SID 0x8a8 4-Shot interval (0..8; >8 asserts in 0x3538160!)
 APPFW_PS_INT4_OFF      = 0x7E75390
 APPFW_PS_INT16_FN      = 0x286E288  # Ver. 2.01 SID 0x8a9 16-Shot interval (0..8; >8 asserts in 0x3538160!)
@@ -94,6 +96,8 @@ APPFW_DRAW_STATE_B_OFF = 0x5C1EFE0
 APPFW_PS_AVAIL_FN      = 0x1BCC028
 APPFW_PS_SET_FN        = 0x1BF905C
 APPFW_PS_COMMIT_FN     = 0x1C24B6C
+APPFW_PS_SUB4_COM_FN   = 0x1C2BA6C  # Row 993 +0x80: 4-Shot interval sub-menu commit (SID 0x8a8, evt 0x4140)
+APPFW_PS_SUB16_COM_FN  = 0x1C2BAAC  # Row 994 +0x80: 16-Shot interval sub-menu commit (SID 0x8a9, evt 0x4141)
 APPFW_PS_VAL_VA        = 0x7E6F070
 APPFW_PS_META_VA       = 0x7E6F078
 
@@ -343,6 +347,7 @@ def build_pool_header(path: Path, cave_words, branch_word: int):
     g_filefmt    = verify_getter_ram_addr(APPFW_FILE_FMT_FN,    APPFW_FILE_FMT_OFF,    "FILE_FMT")
     g_drivemode  = verify_getter_ram_addr(APPFW_DRIVE_MODE_FN,  APPFW_DRIVE_MODE_OFF,  "DRIVE_MODE")
     g_flashmode  = verify_getter_ram_addr(APPFW_FLASH_MODE_FN,  APPFW_FLASH_MODE_OFF,  "FLASH_MODE")
+    g_flashstat  = verify_getter_ram_addr(APPFW_FLASH_STAT_FN,  APPFW_FLASH_STAT_OFF,  "FLASH_STAT")
     g_ps_int4    = verify_getter_ram_addr(APPFW_PS_INT4_FN,     APPFW_PS_INT4_OFF,     "PS_INT4")
     g_ps_int16   = verify_getter_ram_addr(APPFW_PS_INT16_FN,    APPFW_PS_INT16_OFF,    "PS_INT16")
     g_ps_f76     = verify_getter_ram_addr(APPFW_PS_F76_FN,      APPFW_PS_F76_OFF,      "PS_F76")
@@ -364,6 +369,8 @@ def build_pool_header(path: Path, cave_words, branch_word: int):
         f"#define APPFW_DRIVE_MODE_OFF   0x{APPFW_DRIVE_MODE_OFF:x}UL",
         f"#define APPFW_FLASH_MODE_FN    0x{APPFW_FLASH_MODE_FN:x}UL",
         f"#define APPFW_FLASH_MODE_OFF   0x{APPFW_FLASH_MODE_OFF:x}UL",
+        f"#define APPFW_FLASH_STAT_FN    0x{APPFW_FLASH_STAT_FN:x}UL",
+        f"#define APPFW_FLASH_STAT_OFF   0x{APPFW_FLASH_STAT_OFF:x}UL",
         f"#define APPFW_PS_INT4_FN       0x{APPFW_PS_INT4_FN:x}UL",
         f"#define APPFW_PS_INT4_OFF      0x{APPFW_PS_INT4_OFF:x}UL",
         f"#define APPFW_PS_INT16_FN      0x{APPFW_PS_INT16_FN:x}UL",
@@ -376,6 +383,8 @@ def build_pool_header(path: Path, cave_words, branch_word: int):
         f"#define APPFW_PS_AVAIL_FN      0x{APPFW_PS_AVAIL_FN:x}UL",
         f"#define APPFW_PS_SET_FN        0x{APPFW_PS_SET_FN:x}UL",
         f"#define APPFW_PS_COMMIT_FN     0x{APPFW_PS_COMMIT_FN:x}UL",
+        f"#define APPFW_PS_SUB4_COM_FN   0x{APPFW_PS_SUB4_COM_FN:x}UL",
+        f"#define APPFW_PS_SUB16_COM_FN  0x{APPFW_PS_SUB16_COM_FN:x}UL",
         f"#define APPFW_PS_VAL_VA        0x{APPFW_PS_VAL_VA:x}UL",
         f"#define APPFW_PS_META_VA       0x{APPFW_PS_META_VA:x}UL",
         f"#define APPFW_BK_MAP_MAIN      0x{APPFW_BK_MAP_MAIN:x}UL",
@@ -396,6 +405,7 @@ def build_pool_header(path: Path, cave_words, branch_word: int):
         f"static const u32 G_FILEFMT[5]      = {{ {fmt_u32(g_filefmt)} }};",
         f"static const u32 G_DRIVEMODE[5]    = {{ {fmt_u32(g_drivemode)} }};",
         f"static const u32 G_FLASHMODE[5]    = {{ {fmt_u32(g_flashmode)} }};",
+        f"static const u32 G_FLASHSTAT[5]    = {{ {fmt_u32(g_flashstat)} }};",
         f"static const u32 G_PS_INT4[5]      = {{ {fmt_u32(g_ps_int4)} }};",
         f"static const u32 G_PS_INT16[5]     = {{ {fmt_u32(g_ps_int16)} }};",
         f"static const u32 G_PS_F76[5]       = {{ {fmt_u32(g_ps_f76)} }};",
@@ -403,6 +413,8 @@ def build_pool_header(path: Path, cave_words, branch_word: int):
         f"static const u32 G_PS_AVAIL[4]     = {{ {fmt_u32(appfw.words(APPFW_PS_AVAIL_FN, 4))} }};",
         f"static const u32 G_PS_SET[4]       = {{ {fmt_u32(appfw.words(APPFW_PS_SET_FN, 4))} }};",
         f"static const u32 G_PS_COMMIT[4]    = {{ {fmt_u32(appfw.words(APPFW_PS_COMMIT_FN, 4))} }};",
+        f"static const u32 G_PS_SUB4_COM[4]  = {{ {fmt_u32(appfw.words(APPFW_PS_SUB4_COM_FN, 4))} }};",
+        f"static const u32 G_PS_SUB16_COM[4] = {{ {fmt_u32(appfw.words(APPFW_PS_SUB16_COM_FN, 4))} }};",
     ]
     path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 
@@ -489,6 +501,10 @@ def build_sites(cave_bytes: bytes, branch_bytes: bytes):
         rva = ROW_BASE_VA + idx * ROW_BYTES
         ptr_specs.append((rva + 0x58, "cond",  None))
         ptr_specs.append((rva + 0x98, "avail", None))
+    # Wave 40: also hook Row 993 (+0x80) & Row 994 (+0x80) interval sub-menu commits so selecting
+    # an interval inside 4 Shots / 16 Shots arms SID 0x5db (1/2) & PID 0x40ee cleanly!
+    ptr_specs.append((ROW_BASE_VA + 1 * ROW_BYTES + 0x80, "sub4_commit",  APPFW_PS_SUB4_COM_FN))
+    ptr_specs.append((ROW_BASE_VA + 2 * ROW_BYTES + 0x80, "sub16_commit", APPFW_PS_SUB16_COM_FN))
     for sub_base in (SUB4_BASE_VA, SUB16_BASE_VA):
         for i in range(SUB_COUNT):
             sva = sub_base + i * SUB_BYTES
@@ -501,7 +517,7 @@ def build_sites(cave_bytes: bytes, branch_bytes: bytes):
         if exp_old is not None:
             assert actual == exp_old, f"Ptr 0x{va:x} expected 0x{exp_old:x}, got 0x{actual:x}"
         ptrs.append((va, va - RW_DELTA, actual, role))
-    assert len(ptrs) == 46, f"Expected 46 pixel_shift ptr hooks, got {len(ptrs)}"
+    assert len(ptrs) == 48, f"Expected 48 pixel_shift ptr hooks, got {len(ptrs)}"
 
     spans = sorted([(e[0], len(e[2])) for e in pb_ds] + [(p[0], 8) for p in ptrs])
     for (a, la), (b, _) in zip(spans, spans[1:]):
@@ -594,7 +610,8 @@ SECTIONS {
         e_shoff, = struct.unpack_from("<Q", eb, 40)
         e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", eb, 58)
         shstr_off, = struct.unpack_from("<Q", eb, e_shoff + e_shstr * e_shent + 24)
-        want = {"ps_avail", "ps_set", "ps_commit", "ps_cond", "__rodata_start"}
+        want = {"ps_avail", "ps_set", "ps_commit", "ps_cond",
+                "ps_sub4_commit", "ps_sub16_commit", "__rodata_start"}
         syms = {}
         for i in range(e_shnum):
             sh = e_shoff + i * e_shent
@@ -806,6 +823,7 @@ int main(void) {
     off_of = {
         "cond": syms["ps_cond"], "set": syms["ps_set"],
         "commit": syms["ps_commit"], "avail": syms["ps_avail"],
+        "sub4_commit": syms["ps_sub4_commit"], "sub16_commit": syms["ps_sub16_commit"],
     }
     pb_ptr = [(va, foff, old_t, off_of[role]) for va, foff, old_t, role in ptrs]
     audit_peer_collisions(pb_s0, pb_ds, pb_ptr)

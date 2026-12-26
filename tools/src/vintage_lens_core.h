@@ -190,8 +190,47 @@ static inline void vlens_init_default_bank(struct vlens_profile bank[VLENS_NSLOT
 }
 
 /* =========================================================================
- * Strict 0-NAND libInfraFsys.so Drive Validation (/dev/mmca & /dev/mmcb ONLY!)
+ * Strict 0-NAND libInfraFsys.so Drive Validation (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!)
  * ========================================================================= */
+static inline int vlens_fsys_is_removable_dev(const char *dev) {
+    if (!dev) return 0;
+    static const char p_mmc[] = "/dev/mmc";
+    static const char p_msd[] = "/dev/mssdadp";
+    int ok_mmc = 1;
+    for (vl_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
+    if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
+        if (dev[9] == '\0') return 1;
+        if (dev[9] >= 'a' && dev[9] <= 'd' && dev[10] == '\0') return 1;
+    }
+    int ok_msd = 1;
+    for (vl_u32 i = 0u; i < 12u; ++i) { if (dev[i] != p_msd[i]) { ok_msd = 0; break; } }
+    if (ok_msd && (dev[12] == '0' || dev[12] == '1') && dev[13] == '\0') return 1;
+    return 0;
+}
+
+static inline char vlens_fsys_validate_one(int raw_ch, vl_u32 mount_mask, int have_mask) {
+    int ch = raw_ch;
+    if (ch >= 'a' && ch <= 'z') ch -= ('a' - 'A');
+    if (ch >= 'A' && ch <= 'Z') {
+        if (!have_mask || (((mount_mask >> (vl_u32)(ch - 'A')) & 1u) != 0u)) return (char)ch;
+    }
+    return 0;
+}
+
+static inline char vlens_fsys_probe_removable(int (*gdl)(const char *), vl_u32 mount_mask, int have_mask) {
+    if (!gdl) return 0;
+    static const char devs[14][16] = {
+        "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
+        "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
+        "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
+    };
+    for (vl_u32 i = 0u; i < 14u; ++i) {
+        char c = vlens_fsys_validate_one(gdl(devs[i]), mount_mask, have_mask);
+        if (c != 0) return c;
+    }
+    return 0;
+}
+
 static inline char vlens_fsys_validate_drive(int mmca_ret, int mmcb_ret, vl_u32 mount_mask) {
     int cands[2];
     cands[0] = mmca_ret;

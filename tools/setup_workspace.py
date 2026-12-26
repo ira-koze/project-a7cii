@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True
+
 # ---------------------------------------------------------------------------
 # Constants & Pinned Upstream Provenance
 # ---------------------------------------------------------------------------
@@ -64,7 +66,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 103-builder DAG covering all 151 unique CUSTOM_PINS designs (361/361 pins).
+# Authoritative 107-builder DAG covering all 155 unique CUSTOM_PINS designs (373/373 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -197,6 +199,11 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Wave 38 — Opt-In Real-Tone Melanin Cinema Lab & AF Pro + Melanin-Safe Face AE Tuning
     (1, "build_melanin_tone_v1.py", ["melanin_tone_c2_v1"]),
     (1, "build_af_pro_tune_v1.py", ["af_pro_tune_c2_v1"]),
+    # Wave 39 — Opt-In USB-C UAC2 Digital Wireless Mic, Optical QR Labs, Native SRT Monitor & True Anamorphic IBIS
+    (1, "build_usb_audio_mic_v1.py", ["usb_audio_mic_c2_v1"]),
+    (1, "build_qr_labs_v1.py", ["qr_labs_c2_v1"]),
+    (1, "build_srt_stream_v1.py", ["srt_stream_c2_v1"]),
+    (1, "build_anamorphic_ibis_v1.py", ["anamorphic_ibis_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_ogfile57_69_safe_v2.py", [
         "ogfile57_safe_c2_v2", "ogfile57_safe_pal_c2_v2",
@@ -303,7 +310,13 @@ def _hr(char: str = "=", width: int = 78) -> str:
     return char * width
 
 
-def _py_cmd_hint() -> str:
+def _py_cmd_hint(py_exe: Path | None = None) -> str:
+    if py_exe is not None:
+        try:
+            rel = py_exe.resolve().relative_to(REPO_ROOT.resolve())
+            return str(rel)
+        except ValueError:
+            pass
     return "python" if os.name == "nt" else "python3"
 
 
@@ -371,7 +384,8 @@ def _resolve_build_python(explicit: str | None = None) -> Path:
     if env:
         return Path(env).expanduser().resolve()
     # Prefer current interpreter if it already has ziglang + capstone
-    if _check_py_mods(Path(sys.executable))["ziglang"] and _check_py_mods(Path(sys.executable))["capstone"]:
+    cur_mods = _check_py_mods(Path(sys.executable))
+    if cur_mods.get("ziglang") and cur_mods.get("capstone"):
         return Path(sys.executable)
     vp = _venv_python()
     if vp.is_file():
@@ -861,9 +875,13 @@ def _run_one_builder(
     if not bpath.is_file():
         return builder_name, False, 0.0, f"Missing builder script: {bpath}"
 
-    # Snapshot existing helper_c2 mtimes so we know what this builder produced even if it wrote directly to helper_c2
+    # Isolate per-builder Zig local cache so parallel --jobs > 1 builds never race on macOS/Windows
+    b_env = dict(env)
+    zig_local = work_root / "_zig_local_cache" / bpath.stem
+    zig_local.mkdir(parents=True, exist_ok=True)
+    b_env["ZIG_LOCAL_CACHE_DIR"] = str(zig_local)
     cmd = [str(py_exe), "-B", str(bpath)]
-    r = subprocess.run(cmd, cwd=str(BUILDERS_DIR), env=env, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=str(BUILDERS_DIR), env=b_env, capture_output=True, text=True)
     dt = time.monotonic() - t0
     if r.returncode != 0:
         msg = (r.stdout[-1500:] + "\n" + r.stderr[-1500:]).strip()
@@ -916,10 +934,15 @@ def build_profile(
         "A7CII_SKIP_BUILDER_SELFTEST": "1",
         "A7CII_SKIP_HOST_TESTS": "1" if skip_host_tests else "0",
     })
+    if not env.get("ZIG_GLOBAL_CACHE_DIR"):
+        zig_global = work_root / "_zig_global_cache"
+        zig_global.mkdir(parents=True, exist_ok=True)
+        env["ZIG_GLOBAL_CACHE_DIR"] = str(zig_global)
 
     total_builders = sum(len(v) for v in stage_buckets.values())
     print(_hr("="))
     print(f"Building profile '{profile}': {total_builders} builders ({len(expected_designs)} designs)")
+    print(f"  Host:     {platform.system()} {platform.machine()} · Python {platform.python_version()}")
     print(f"  Python:   {py_exe} (ziglang {_zig_version(py_exe)})")
     print(f"  Firmware: {unpacked_dir}")
     print(f"  Upstream: {upstream_dir}")
@@ -1054,7 +1077,7 @@ def build_profile(
     print(f"  Manifest written     : {local_pins_path}")
     print(_hr("="))
 
-    py_hint = _py_cmd_hint()
+    py_hint = _py_cmd_hint(py_exe)
     if profile == "shutter-only":
         next_cmd = f"{py_hint} -B tools/apply_a7cii_suite.py --mode shutter-only --selftest"
     elif profile == "menus-only":
@@ -1078,13 +1101,14 @@ def run_check(profile: str, upstream_dir: Path, unpacked_dir: Path, py_exe: Path
 
     # 1. Python version & packages
     py_ok = sys.version_info >= (3, 10)
-    print(f"  [{'OK' if py_ok else 'FAIL'}] Python version : {platform.python_version()} (requires >= 3.10)")
+    print(f"  [{'OK' if py_ok else 'FAIL'}] Python version : {platform.python_version()} on {platform.system()} {platform.machine()} (requires >= 3.10)")
     mods = _check_py_mods(py_exe)
     build_deps_ok = mods.get("ziglang", False) and mods.get("capstone", False)
     usb_deps_ok = mods.get("usb", False) and mods.get("Cryptodome", False)
     fw_deps_ok = mods.get("Cryptodome", False) and mods.get("yaml", False)
     mac_usb_ok = mods.get("libusb_package", True) if sys.platform == "darwin" else True
-    print(f"  [{'OK' if build_deps_ok else 'MISS'}] Build deps     : ziglang={mods.get('ziglang')} capstone={mods.get('capstone')} (in {py_exe})")
+    zig_ver = _zig_version(py_exe) if mods.get('ziglang') else 'missing'
+    print(f"  [{'OK' if build_deps_ok else 'MISS'}] Build deps     : ziglang={zig_ver} capstone={mods.get('capstone')} (in {py_exe})")
     print(f"  [{'OK' if (usb_deps_ok and mac_usb_ok) else 'MISS'}] USB/fw deps    : pyusb={mods.get('usb')} pycryptodomex={mods.get('Cryptodome')} pyyaml={mods.get('yaml')}"
           + (f" libusb_package={mods.get('libusb_package')}" if sys.platform == "darwin" else ""))
     if not (build_deps_ok and usb_deps_ok and fw_deps_ok and mac_usb_ok):
@@ -1136,8 +1160,12 @@ def run_check(profile: str, upstream_dir: Path, unpacked_dir: Path, py_exe: Path
     print(_hr("-"))
     if all_ok and rc_patched and avdec_present:
         print("STATUS: READY! Every prerequisite and compiled helper for this profile is in place.")
+        run_py = _py_cmd_hint(py_exe)
         flag = "--mode shutter-only" if profile == "shutter-only" else ("--mode menus-only" if profile == "menus-only" else "--mode multi --lab-ff60p-2f")
-        print(f"\nRun offline simulated-camera selftest next (zero USB traffic):\n  {py_hint} -B tools/apply_a7cii_suite.py {flag} --selftest")
+        print(f"\nRun offline simulated-camera selftest next (zero USB traffic):\n  {run_py} -B tools/apply_a7cii_suite.py {flag} --selftest")
+        if sys.platform == "darwin":
+            print(f"\nLaunch Studio Hub Web UI on macOS:\n  {run_py} -B apps/studio_hub/launcher.py --browser")
+            print("  (If using a downloaded .app bundle, clear Gatekeeper quarantine first: xattr -cr Project-a7CII-Studio-Hub.app)")
         return 0
 
     print("STATUS: SETUP REQUIRED (clean-room repo does not bundle Sony firmware or compiled .so blobs).")

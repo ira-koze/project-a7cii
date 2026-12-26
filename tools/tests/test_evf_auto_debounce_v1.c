@@ -23,7 +23,7 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 
 #include "evf_auto_debounce_block.c"
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "evf_cave_bytes.h"
 #endif
@@ -58,7 +58,7 @@ static int sony_display_decider(u32 w25_effective, int eye_near, int lcd_open) {
     return 0;
 }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 static u32 call_decider_a64(u8 *arena, u32 stock_w25) {
     u64 entry = (u64)(arena + EVF_CAVE_TRAMP_DECIDER);
     u32 out_w25 = 0;
@@ -216,7 +216,7 @@ int main(void) {
         "UXMB toast Auto:2 + 500ms");
     CHK(strstr(g_bus.slots[0].text, "AUTO:2 + 500MS") != NULL && g_bus.slots[0].accent == UX_ACCENT_CYAN, "toast text/accent");
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_cave();
 #endif
 

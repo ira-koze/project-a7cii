@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "38.0"
+APP_VERSION = "40.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v38.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v40.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -230,7 +230,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v38.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v40.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -254,6 +254,10 @@ class SuitePlan:
     face_af_burst: bool = False
     melanin_lab: bool = False
     af_pro: bool = False
+    usb_mic: bool = False
+    qr_labs: bool = False
+    srt_monitor: bool = False
+    anamorphic_ibis: bool = False
     af_spot: bool = False
     no_ff60p: bool = False
     highfps_scope: bool = False
@@ -429,6 +433,14 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         errors.append("--melanin-lab is not valid with mode 'shutter-only'.")
     if plan.af_pro and plan.mode == "shutter-only":
         errors.append("--af-pro is not valid with mode 'shutter-only'.")
+    if plan.usb_mic and plan.mode == "shutter-only":
+        errors.append("--usb-mic is not valid with mode 'shutter-only'.")
+    if plan.qr_labs and plan.mode == "shutter-only":
+        errors.append("--qr-labs is not valid with mode 'shutter-only'.")
+    if plan.srt_monitor and plan.mode == "shutter-only":
+        errors.append("--srt-monitor is not valid with mode 'shutter-only'.")
+    if plan.anamorphic_ibis and plan.mode == "shutter-only":
+        errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
     if plan.unlock_lang and plan.force_english:
         errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
     if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
@@ -541,7 +553,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v38.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v40.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -619,7 +631,7 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     elif plan.tune_grain:
         count += 1
-    if plan.bt_mic or plan.bt_earbud_mic or plan.bt_a2dp:
+    if plan.bt_mic or plan.bt_earbud_mic or plan.bt_a2dp or plan.usb_mic:
         count += 1  # shared avcam_bt_audio_c2_v1 (BTAB audio capture ring) deduplicated once
     if plan.bt_mic:
         count += 1
@@ -640,6 +652,14 @@ def estimate_step_count(plan: SuitePlan) -> int:
     if plan.melanin_lab:
         count += 1
     if plan.af_pro:
+        count += 1
+    if plan.usb_mic:
+        count += 1
+    if plan.qr_labs:
+        count += 1
+    if plan.srt_monitor:
+        count += 1
+    if plan.anamorphic_ibis:
         count += 1
     if plan.unlock_lang or plan.force_english:
         count += 1
@@ -713,6 +733,14 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append("INFO: --melanin-lab enables Real-Tone Melanin Cinema Lab: MST 1-10 False Color + 4 Spectral MLUTs + Spot Meter (0 NAND/NVRAM).")
     if plan.af_pro:
         warnings.append("INFO: --af-pro enables AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry (0 NAND/NVRAM).")
+    if plan.usb_mic:
+        warnings.append("INFO: --usb-mic enables Direct USB-C UAC2 Microphone Input into 48 kHz BTAB ring (0 NAND/NVRAM).")
+    if plan.qr_labs:
+        warnings.append("INFO: --qr-labs enables Optical QR Labs Config, Sub-Frame Timecode Sync & Crew QR Renderer (0 NAND/NVRAM).")
+    if plan.srt_monitor:
+        warnings.append("INFO: --srt-monitor enables Wi-Fi Director Monitor (AES-128 SRT + PIN-locked HTTP MJPEG, 0 NAND/NVRAM).")
+    if plan.anamorphic_ibis:
+        warnings.append("INFO: --anamorphic-ibis enables True Anamorphic IBIS Axis Scaling (1.33x-2.0x + 90-deg Vertiscope auto-swap, 0 NAND/NVRAM).")
     if plan.force_english:
         warnings.append(
             "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
@@ -837,6 +865,14 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--melanin-lab")
         if plan.af_pro:
             argv.append("--af-pro")
+        if plan.usb_mic:
+            argv.append("--usb-mic")
+        if plan.qr_labs:
+            argv.append("--qr-labs")
+        if plan.srt_monitor:
+            argv.append("--srt-monitor")
+        if plan.anamorphic_ibis:
+            argv.append("--anamorphic-ibis")
         if plan.af_spot:
             argv.append("--af-spot")
         if plan.force_english:
@@ -891,6 +927,10 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "face_af_burst",
         "melanin_lab",
         "af_pro",
+        "usb_mic",
+        "qr_labs",
+        "srt_monitor",
+        "anamorphic_ibis",
         "af_spot",
         "no_ff60p",
         "highfps_scope",
@@ -955,6 +995,10 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "face_af_burst": False,
         "melanin_lab": False,
         "af_pro": False,
+        "usb_mic": False,
+        "qr_labs": False,
+        "srt_monitor": False,
+        "anamorphic_ibis": False,
         "af_spot": False,
         "no_ff60p": False,
         "highfps_scope": False,
@@ -1024,6 +1068,10 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         face_af_burst=bool_vals["face_af_burst"],
         melanin_lab=bool_vals["melanin_lab"],
         af_pro=bool_vals["af_pro"],
+        usb_mic=bool_vals["usb_mic"],
+        qr_labs=bool_vals["qr_labs"],
+        srt_monitor=bool_vals["srt_monitor"],
+        anamorphic_ibis=bool_vals["anamorphic_ibis"],
         af_spot=bool_vals["af_spot"],
         no_ff60p=bool_vals["no_ff60p"],
         highfps_scope=bool_vals["highfps_scope"],

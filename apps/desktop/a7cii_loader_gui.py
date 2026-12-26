@@ -82,6 +82,10 @@ class A7CIILoaderApp:
         self.face_af_burst_var = tk.BooleanVar(value=False)
         self.melanin_lab_var = tk.BooleanVar(value=False)
         self.af_pro_var = tk.BooleanVar(value=False)
+        self.usb_mic_var = tk.BooleanVar(value=False)
+        self.qr_labs_var = tk.BooleanVar(value=False)
+        self.srt_monitor_var = tk.BooleanVar(value=False)
+        self.anamorphic_ibis_var = tk.BooleanVar(value=False)
         self.af_spot_var = tk.BooleanVar(value=False)
         self.lab_allfps_var = tk.BooleanVar(value=False)
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
@@ -474,6 +478,42 @@ class A7CIILoaderApp:
         )
         self.af_pro_cb.pack(anchor="w", pady=1)
 
+        self.usb_mic_cb = ttk.Checkbutton(
+            tv_card,
+            text="--usb-mic  (Direct USB-C UAC2 Microphone Input -> 48 kHz BTAB + Dual-Mono Safety)",
+            variable=self.usb_mic_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.usb_mic_cb.pack(anchor="w", pady=1)
+
+        self.qr_labs_cb = ttk.Checkbutton(
+            tv_card,
+            text="--qr-labs  (Optical QR Labs Config, Sub-Frame Timecode Sync & On-Screen Crew QR)",
+            variable=self.qr_labs_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.qr_labs_cb.pack(anchor="w", pady=1)
+
+        self.srt_monitor_cb = ttk.Checkbutton(
+            tv_card,
+            text="--srt-monitor  (Wi-Fi Director Monitor: AES-128 SRT :9000 + PIN HTTP MJPEG :8089)",
+            variable=self.srt_monitor_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.srt_monitor_cb.pack(anchor="w", pady=1)
+
+        self.anamorphic_ibis_cb = ttk.Checkbutton(
+            tv_card,
+            text="--anamorphic-ibis  (True Anamorphic IBIS Axis Scaling 1.33x-2.0x + 90-deg Vertiscope)",
+            variable=self.anamorphic_ibis_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.anamorphic_ibis_cb.pack(anchor="w", pady=1)
+
         self.af_spot_cb = ttk.Checkbutton(
             tv_card,
             text="--af-spot  (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
@@ -682,7 +722,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 52 v38.0 toggles)
+        # Feature Modules (scrollable 2-column grid for all 52 v40.0 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -852,6 +892,10 @@ class A7CIILoaderApp:
             face_af_burst=bool(self.face_af_burst_var.get()),
             melanin_lab=bool(self.melanin_lab_var.get()),
             af_pro=bool(self.af_pro_var.get()),
+            usb_mic=bool(self.usb_mic_var.get()),
+            qr_labs=bool(self.qr_labs_var.get()),
+            srt_monitor=bool(self.srt_monitor_var.get()),
+            anamorphic_ibis=bool(self.anamorphic_ibis_var.get()),
             af_spot=bool(self.af_spot_var.get()),
             lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
             lab_allfps=bool(self.lab_allfps_var.get()),
@@ -1011,6 +1055,10 @@ class A7CIILoaderApp:
             self.face_af_burst_var.set(False)
             self.melanin_lab_var.set(False)
             self.af_pro_var.set(False)
+            self.usb_mic_var.set(False)
+            self.qr_labs_var.set(False)
+            self.srt_monitor_var.set(False)
+            self.anamorphic_ibis_var.set(False)
             self.af_spot_var.set(False)
             self.unlock_lang_var.set(False)
             self.force_english_var.set(False)
@@ -1057,6 +1105,10 @@ class A7CIILoaderApp:
         self.face_af_burst_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.melanin_lab_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_pro_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.usb_mic_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.qr_labs_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.srt_monitor_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.anamorphic_ibis_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")

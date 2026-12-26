@@ -46,8 +46,8 @@ struct alp_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef ALP_NLABELS
 #define ALP_NLABELS 7u
-#define ALP_LEAF_SID 0x0515u
-static const u32 ALP_ALIASES[ALP_NROWS] = { 143u, 144u, 145u, 146u, 147u, 148u };
+#define ALP_LEAF_SID 0x06EAu
+static const u32 ALP_ALIASES[ALP_NROWS] = { 1502u, 1503u, 1504u, 1505u, 1506u, 1507u };
 #endif
 #endif
 
@@ -469,10 +469,23 @@ static void alp_fsys_init(volatile struct alp_data *d) {
         "Fsys_Read\0"           "Fsys_Write\0"          "Fsys_Seek\0"
         "Fsys_Flush\0"          "Fsys_FlushVolume\0"    "Fsys_Mkdir\0"
         "Fsys_Rename\0"         "Fsys_Remove\0";
+    static const u32 plt_offs[14] = {
+        0u, 0x0165d660u, 0x0165d610u, 0x0165f550u,
+        0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u, 0x0165db20u,
+        0x0165e460u, 0u, 0u, 0x0165e080u, 0x0165f880u, 0x0165da00u
+    };
     for (u32 i = 0u; i < 14u; i++) {
         d->fsys_fn[i] = alp_safe_dlsym(alp_zstr_nth(syms_z, i));
     }
-    d->fsys_avail = (d->fsys_fn[0] && d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        for (u32 i = 1u; i < 14u; i++) {
+            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
+                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
+                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+            }
+        }
+    }
+    d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
                      d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7] &&
                      d->fsys_fn[8] && d->fsys_fn[12]) ? 1u : 0u;
     d->fsys_inited = 1u;
@@ -482,12 +495,23 @@ __attribute__((noinline))
 static const char *alp_find_dcim_root(volatile struct alp_data *d) {
     alp_fsys_init(d);
     if (d->fsys_avail) {
-        static const char s_mmca[] = "/dev/mmca";
-        static const char s_mmcb[] = "/dev/mmcb";
-        u32 mask = ((u32 (*)(void))d->fsys_fn[0])();
-        int ra   = ((int (*)(const char *))d->fsys_fn[1])(s_mmca);
-        int rb   = ((int (*)(const char *))d->fsys_fn[1])(s_mmcb);
-        char drv = alp_fsys_validate_drive(ra, rb, mask);
+        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
+        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
+        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
+        char drv = alp_fsys_probe_removable(gdl, mask, have_mask);
+        if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            for (u32 s = 0u; s < 3u; ++s) {
+                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+                char sdev[22];
+                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
+                sdev[21] = '\0';
+                if (!alp_fsys_is_removable_dev(sdev)) continue;
+                char sdrv = alp_fsys_validate_one((int)sl[0x19u], mask, have_mask);
+                if (sdrv != 0 && alp_fsys_validate_one(gdl(sdev), mask, have_mask) == sdrv) {
+                    drv = sdrv; break;
+                }
+            }
+        }
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) return (const char *)0; /* FAIL CLOSED: 0 NAND! */
         d->dcim_root_buf[0] = drv; d->dcim_root_buf[1] = ':'; d->dcim_root_buf[2] = '/';

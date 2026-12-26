@@ -1512,11 +1512,40 @@ static void fg_draw_box(
             fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1,      y1 - k, corner16, corner32, m16, m32);
             fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - 1u, y1 - k, corner16, corner32, m16, m32);
         }
+        /* Wave 39: Subtle ARRI/Leica precision corner ticks + edge-midpoint fiducials
+         * (strictly inside [x0..x1, y0..y1], 0 px leak into matte, 5x bit-idempotent!) */
+        if (cl >= 10u && r->w >= 64u && r->h >= 48u) {
+            for (fg_u32 t = 2u; t <= 4u; t++) {
+                /* Inner perpendicular corner ticks at bracket endpoints (cl - 1) */
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0 + cl - 1u, y0 + t, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0 + t, y0 + cl - 1u, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - (cl - 1u), y0 + t, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - t, y0 + cl - 1u, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0 + cl - 1u, y1 - t, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0 + t, y1 - (cl - 1u), corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - (cl - 1u), y1 - t, corner16, corner32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - t, y1 - (cl - 1u), corner16, corner32, m16, m32);
+            }
+            /* Subtle 3 px inward edge-midpoint alignment ticks */
+            fg_u32 mx = x0 + (r->w >> 1u);
+            fg_u32 my = y0 + (r->h >> 1u);
+            for (fg_u32 t = 1u; t <= 3u; t++) {
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, mx, y0 + t, col16, col32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, mx, y1 - t, col16, col32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0 + t, my, col16, col32, m16, m32);
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - t, my, col16, col32, m16, m32);
+            }
+        }
     }
 
+    fg_u32 rec_top_lim = (bmp_h * 48u) / 480u;
     for (fg_u32 x = x0; x <= x1; x++) {
         if (dash_period == 0u || (((x - x0) % dash_period) < (dash_period >> 1u))) {
-            fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, y0, col16, col32, m16, m32);
+            /* Dual-social 9:16 dashed top edge yields cleanly across Sony's top REC timer (keeps corners!) */
+            int skip_top = (dash_period == 8u && y0 < rec_top_lim && x >= x0 + corner_len && x + corner_len <= x1);
+            if (!skip_top) {
+                fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, y0, col16, col32, m16, m32);
+            }
             fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, y1, col16, col32, m16, m32);
         }
     }
@@ -1718,6 +1747,18 @@ fg_u32 fg_render_offbitmap(
      *      - FG_MODE_240_AND_9_16 (3:2 + 2.39 + 9:16): adds simultaneous 33% alpha 3:2 Open Gate
      *        outer reference hairline when shooting taller Open Gate viewports! */
     if ((guide_mode == FG_MODE_16_9_AND_9_16 || guide_mode == FG_MODE_240_AND_9_16) && lay.has_secondary) {
+        /* Wave 39 REC Timer & 3 px Crimson REC Tally Safe-Band Discipline:
+         *   - Top Sony REC timer lives in y = [0..47], Top 3 px Tally in y = [48..50] -> clear y < 51 (82 EVF)
+         *   - Bot 3 px Tally lives in y = [429..431], Sony bottom bar in y >= 432 -> clear y >= bh - 51
+         *   - Guarantees 0 px obstruction of Sony's REC timer AND 0 px holes in the 3 px Crimson REC Tally! */
+        fg_u32 sc_t     = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
+        fg_u32 tally_y0 = (bmp_h * 48u) / 480u;
+        fg_u32 tally_y1 = bmp_h - tally_y0;
+        fg_u32 safe_y0  = tally_y0 + 3u * sc_t; /* 51 on 480p, 82 on 768p EVF */
+        fg_u32 safe_y1  = (tally_y1 > 3u * sc_t) ? (tally_y1 - 3u * sc_t - 1u) : (bmp_h - 1u); /* 428 on 480p */
+        fg_u32 rec_x0   = (bmp_w * 28u) / 100u; /* Sony top REC timer horizontal band [179..460] on 640p */
+        fg_u32 rec_x1   = (bmp_w * 72u) / 100u;
+
         fg_u32 sx0 = lay.secondary.x;
         fg_u32 sy0 = lay.secondary.y;
         fg_u32 sx1 = (lay.secondary.x + lay.secondary.w > 0u) ? (lay.secondary.x + lay.secondary.w - 1u) : 0u;
@@ -1725,13 +1766,15 @@ fg_u32 fg_render_offbitmap(
         if (sx1 >= bmp_w) sx1 = bmp_w - 1u;
         if (sy1 >= bmp_h) sy1 = bmp_h - 1u;
 
-        /* Subtle 33.3% alpha continuous vertical 9:16 rails (connects dashed cyan brackets calmly) */
-        for (fg_u32 y = sy0; y <= sy1; y++) {
+        /* Subtle 33.3% alpha continuous vertical 9:16 rails strictly inside [safe_y0..safe_y1] */
+        fg_u32 ry0 = (sy0 < safe_y0) ? safe_y0 : sy0;
+        fg_u32 ry1 = (sy1 > safe_y1) ? safe_y1 : sy1;
+        for (fg_u32 y = ry0; y <= ry1; y++) {
             fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx0, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
             fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx1, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
         }
 
-        /* Subtle 26.7% alpha 90% vertical Reels/TikTok UI-safe inner hairline guides */
+        /* Subtle 26.7% alpha 90% vertical Reels/TikTok UI-safe inner hairline guides (REC/Tally-clear!) */
         fg_rect_t vsafe;
         fg_inset_percent(&lay.secondary, 90u, &vsafe);
         if (vsafe.w >= 8u && vsafe.h >= 8u) {
@@ -1739,29 +1782,42 @@ fg_u32 fg_render_offbitmap(
             fg_u32 vx1 = vsafe.x + vsafe.w - 1u, vy1 = vsafe.y + vsafe.h - 1u;
             if (vx1 >= bmp_w) vx1 = bmp_w - 1u;
             if (vy1 >= bmp_h) vy1 = bmp_h - 1u;
-            for (fg_u32 y = vy0; y <= vy1; y++) {
+            fg_u32 svy0 = (vy0 < safe_y0) ? safe_y0 : vy0;
+            fg_u32 svy1 = (vy1 > safe_y1) ? safe_y1 : vy1;
+            for (fg_u32 y = svy0; y <= svy1; y++) {
                 fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, vx0, y, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
                 fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, vx1, y, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
             }
             for (fg_u32 x = vx0; x <= vx1; x++) {
                 if (((x - vx0) & 7u) < 4u) {
-                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, vy0, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
-                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, vy1, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                    if (svy0 >= safe_y0 && svy0 <= safe_y1) {
+                        fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, svy0, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                    }
+                    if (svy1 >= safe_y0 && svy1 <= safe_y1) {
+                        fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, svy1, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                    }
                 }
             }
         }
 
-        /* Triple-Delivery 3:2 OG + 2.39 + 9:16: subtle 33.3% alpha outer Open Gate reference frame */
+        /* Triple-Delivery 3:2 OG + 2.39 + 9:16: subtle 33.3% alpha outer Open Gate reference frame:
+         *   - Top edge yields across Sony's centered REC timer span [rec_x0..rec_x1]
+         *   - Left/right vertical edges yield across the 3 px Crimson REC Tally vertical rails [tally_y0..tally_y1) */
         if (guide_mode == FG_MODE_240_AND_9_16 && lay.has_primary && lay.vp.h > lay.primary.h + 4u) {
             fg_u32 ox0 = lay.vp.x, oy0 = lay.vp.y;
             fg_u32 ox1 = lay.vp.x + lay.vp.w - 1u, oy1 = lay.vp.y + lay.vp.h - 1u;
             if (ox1 >= bmp_w) ox1 = bmp_w - 1u;
             if (oy1 >= bmp_h) oy1 = bmp_h - 1u;
             for (fg_u32 x = ox0; x <= ox1; x++) {
-                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, oy0, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+                if (!(oy0 < tally_y0 && x >= rec_x0 && x <= rec_x1)) {
+                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, oy0, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
+                }
                 fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, oy1, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
             }
             for (fg_u32 y = oy0; y <= oy1; y++) {
+                if (y >= tally_y0 && y < tally_y1 && (ox0 < 3u * sc_t || ox1 >= bmp_w - 3u * sc_t)) {
+                    continue; /* Never block 3 px Crimson REC Tally vertical rails! */
+                }
                 fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, ox0, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
                 fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, ox1, y, FG_DUAL_HAIR16, FG_DUAL_HAIR32, m16, m32);
             }
@@ -1785,24 +1841,34 @@ fg_u32 fg_render_offbitmap(
         }
     }
 
-    /* 6. Center Crosshair (7x7 with 3px gap) or Center Dot (3x3) */
+    /* 6. Wave 39: Precision 4 px Center-Cross Hairline (k=2..5 = exact 4 px arms, 3 px center aperture)
+     *    - Single-aspect cinema guides: crisp 4 px white center cross with subtle 1 px contrast shadow
+     *    - Dual-delivery guides: crisp center pip + calm 4 px translucent center cross hairline */
     if (lay.has_primary) {
         fg_u32 cx = lay.primary.x + (lay.primary.w >> 1u);
         fg_u32 cy = lay.primary.y + (lay.primary.h >> 1u);
         if (lay.has_center_cross) {
-            for (fg_u32 k = 3u; k <= 7u; k++) {
-                if (cx >= k) fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - k, cy, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
+            for (fg_u32 k = 2u; k <= 5u; k++) {
+                if (cx >= k) {
+                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - k + 1u, cy + 1u, FG_GRID_SHD16, FG_GRID_SHD32, m16, m32);
+                    fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - k, cy, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
+                }
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx + k + 1u, cy + 1u, FG_GRID_SHD16, FG_GRID_SHD32, m16, m32);
                 fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx + k, cy, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
-                if (cy >= k) fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy - k, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
+                if (cy >= k) {
+                    fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx + 1u, cy - k + 1u, FG_GRID_SHD16, FG_GRID_SHD32, m16, m32);
+                    fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy - k, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
+                }
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx + 1u, cy + k + 1u, FG_GRID_SHD16, FG_GRID_SHD32, m16, m32);
                 fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy + k, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
             }
         } else if (lay.has_center_dot) {
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dx = -1; dx <= 1; dx++) {
-                    fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt,
-                                      (fg_u32)((int)cx + dx), (fg_u32)((int)cy + dy),
-                                      0xFFFFu, 0xFFFFFFFFu, m16, m32);
-                }
+            fg_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy, 0xFFFFu, 0xFFFFFFFFu, m16, m32);
+            for (fg_u32 k = 2u; k <= 5u; k++) {
+                if (cx >= k) fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - k, cy, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx + k, cy, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                if (cy >= k) fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy - k, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
+                fg_plot_dual_hairline(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy + k, FG_DUAL_SAFE16, FG_DUAL_SAFE32, m16, m32);
             }
         }
     }
@@ -1821,7 +1887,11 @@ fg_u32 fg_render_offbitmap(
  * ========================================================================= */
 
 /* Pinned at offset 0x40 (.text.1avail) for lock-free discovery from xpan_stills_c2_v1! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 fg_u32 fg_avail(void) {
     ensure_labels();
     fg_u32 sm = fg_sysmode();

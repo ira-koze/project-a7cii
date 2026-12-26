@@ -41,7 +41,9 @@ static inline uint32_t og_main_wh(uint32_t mode) {
     return 0u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_res_enc")))
+#endif
 uint32_t og_resolve_enc_packed_v2(uint32_t comb, uint32_t fr, uint32_t is_sub,
                                   uint32_t sq_mode, uint32_t family, uint32_t mode) {
     uint32_t wh = og_stock_wh(comb);
@@ -57,7 +59,9 @@ uint32_t og_resolve_enc_packed_v2(uint32_t comb, uint32_t fr, uint32_t is_sub,
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_apply_enc")))
+#endif
 void og_apply_enc_open_param_v2(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                                 uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode,
                                 uint32_t family, uint32_t mode) {
@@ -69,7 +73,9 @@ void og_apply_enc_open_param_v2(uint8_t *enc_out, const uint8_t *in_param, uint3
     }
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_res_track")))
+#endif
 uint32_t og_resolve_track_packed_v2(uint32_t case_id, uint32_t fr, uint32_t br_enum,
                                     uint32_t sq_mode, uint32_t family, uint32_t mode) {
     if (sq_mode != 0u || !og_fr_ok(fr, family)) return 0u;
@@ -87,7 +93,9 @@ uint32_t og_resolve_track_packed_v2(uint32_t case_id, uint32_t fr, uint32_t br_e
     return 0u;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_res_elst")))
+#endif
 uint32_t og_resolve_elst_v2(uint32_t stock_val, uint32_t comb, uint32_t fr,
                             uint32_t sq_mode, uint32_t family) {
     if (sq_mode == 0u && og_fr_ok(fr, family) && (comb == 5u || comb == 7u)) {

@@ -3,7 +3,8 @@
 
 Starts the loopback-only stdlib HTTP/SSE server and opens the obsidian Studio Hub UI:
   - Uses native PyWebView desktop window when `webview` is installed (unless `--browser` is set).
-  - Seamlessly falls back to the system default browser with zero extra dependencies.
+  - Seamlessly falls back to the system default browser with zero extra dependencies
+    (using `/usr/bin/open` on macOS to avoid AppleScript TCC / Python 3.14 `webbrowser` stalls).
   - Supports `--no-open` / `--port` for terminal, CI, or headless workflows.
 """
 from __future__ import annotations
@@ -11,11 +12,15 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
+
+sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -25,12 +30,33 @@ import hub_model as M  # noqa: E402
 import server as S  # noqa: E402
 
 
+def _bootstrap_macos_env() -> None:
+    """Ensure Finder-launched macOS .app bundles see Homebrew tools & libusb."""
+    if sys.platform != "darwin":
+        return
+    extra_bins = [d for d in ("/opt/homebrew/bin", "/usr/local/bin") if os.path.isdir(d)]
+    if extra_bins:
+        cur = os.environ.get("PATH", "")
+        parts = [p for p in cur.split(":") if p]
+        for b in reversed(extra_bins):
+            if b not in parts:
+                parts.insert(0, b)
+        os.environ["PATH"] = ":".join(parts)
+    extra_libs = [d for d in ("/opt/homebrew/lib", "/usr/local/lib") if os.path.isdir(d)]
+    if extra_libs:
+        cur_lib = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "")
+        parts = [p for p in cur_lib.split(":") if p]
+        for libd in extra_libs:
+            if libd not in parts:
+                parts.append(libd)
+        os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(parts)
+
+
 def _pick_port(host: str, preferred: int) -> int:
-    """Return `preferred` if bindable, otherwise ask the OS for a free loopback port."""
-    if preferred == 0:
+    """Return `preferred` if bindable without SO_REUSEADDR aliasing, otherwise 0."""
+    if preferred <= 0:
         return 0
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((host, preferred))
             return preferred
@@ -38,26 +64,81 @@ def _pick_port(host: str, preferred: int) -> int:
             return 0
 
 
+def _bind_server(host: str, preferred: int):
+    """Bind loopback HTTP server, falling back cleanly to an ephemeral port on EADDRINUSE."""
+    chosen = _pick_port(host, preferred)
+    try:
+        return S.create_server(host, chosen)
+    except OSError:
+        if chosen != 0:
+            return S.create_server(host, 0)
+        raise
+
+
+def _wait_for_server(host: str, port: int, timeout: float = 3.0) -> bool:
+    """Poll loopback TCP until the local HTTP server is actively accepting connections."""
+    deadline = time.monotonic() + max(0.2, timeout)
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def _open_in_browser(url: str) -> bool:
+    """Open URL in the user's browser reliably across macOS, Windows, and Linux."""
+    if sys.platform == "darwin":
+        # Prefer LaunchServices `/usr/bin/open` over Python stdlib `webbrowser`
+        # (MacOSXOSAScript uses `osascript`, which can fail silently under macOS TCC / .app bundles).
+        open_bin = "/usr/bin/open" if os.path.isfile("/usr/bin/open") else shutil.which("open")
+        if open_bin:
+            try:
+                proc = subprocess.Popen(
+                    [open_bin, url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                # Catch immediate launch failures without blocking GUI startup.
+                time.sleep(0.08)
+                rc = proc.poll()
+                if rc is None or rc == 0:
+                    return True
+            except OSError:
+                pass
+    try:
+        return bool(webbrowser.open(url, new=1))
+    except Exception:
+        return False
+
+
 def launch_app(
     port: int = S.DEFAULT_PORT,
     prefer_browser: bool = False,
     no_open: bool = False,
 ) -> int:
+    _bootstrap_macos_env()
     host = S.DEFAULT_HOST
-    chosen = _pick_port(host, port)
-    httpd, _ = S.create_server(host, chosen)
+    httpd, _ = _bind_server(host, port)
     actual_port = httpd.server_address[1]
     url = f"http://{host}:{actual_port}/"
 
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
+    _wait_for_server(host, actual_port, timeout=3.0)
 
     print(f"{M.APP_NAME} v{M.APP_VERSION}")
     print(f"  Target: Sony {M.TARGET_MODEL} (Ver. {M.TARGET_FIRMWARE}) · 0 NAND · 100% Volatile RAM")
     print(f"  URL:    {url}")
-    print("  Press Ctrl+C to quit.")
+    if sys.platform == "darwin":
+        print("  Tip:    If the browser does not open automatically, paste the URL above or run with --browser.")
+    print("  Press Ctrl+C to quit.", flush=True)
 
-    if not no_open and not prefer_browser:
+    env_browser = os.environ.get("STUDIO_HUB_BROWSER", "").strip().lower() in ("1", "true", "yes")
+    use_browser = prefer_browser or env_browser
+
+    if not no_open and not use_browser:
         try:
             import webview  # type: ignore[import-not-found]
         except Exception:
@@ -76,12 +157,16 @@ def launch_app(
                 httpd.shutdown()
                 httpd.server_close()
                 return 0
-            except Exception:
+            except Exception as exc:
                 # Fall back cleanly to system browser if native webview backend is unavailable
-                pass
+                # (e.g., macOS Python 3.14 without PyObjC Cocoa/WebKit wheels or headless shell).
+                print(f"  Notice: Native window unavailable ({type(exc).__name__}); opening in default browser...", flush=True)
 
     if not no_open:
-        threading.Timer(0.35, lambda: webbrowser.open(url)).start()
+        def _delayed_open() -> None:
+            if not _open_in_browser(url):
+                print(f"  Notice: Could not auto-open browser. Open {url} manually.", flush=True)
+        threading.Thread(target=_delayed_open, daemon=True).start()
 
     try:
         while server_thread.is_alive():
@@ -118,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _ensure_stdio() -> None:
-    """Prevent NoneType write crashes when packaged with PyInstaller --windowed on Windows."""
+    """Prevent NoneType write crashes when packaged with PyInstaller --windowed on Windows/macOS."""
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:

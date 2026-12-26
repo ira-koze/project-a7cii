@@ -23,12 +23,12 @@
 #include <string.h>
 #include <stdint.h>
 
-#if defined(__linux__)
+#if defined(_WIN32)
+#include <direct.h>
+#else
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#else
-#include <direct.h>
 #endif
 
 #include "motion_lab_core.h"
@@ -188,10 +188,10 @@ static void test_neon_vs_scalar_parity(void) {
  * Suite 2: End-to-End 8/16/32-Frame Smooth Reflection JPEG Pipeline + File I/O
  * ========================================================================= */
 static void make_dir_portable(const char *p) {
-#if defined(__linux__)
-    (void)mkdir(p, 0755);
-#else
+#if defined(_WIN32)
     (void)_mkdir(p);
+#else
+    (void)mkdir(p, 0755);
 #endif
 }
 
@@ -333,7 +333,7 @@ static void run_smooth_pipeline_case(const char *root_dir, u32 n_frames, u32 cas
 
 static void test_smooth_reflection_pipeline(void) {
     char root_dir[128];
-#if defined(__linux__)
+#if !defined(_WIN32)
     snprintf(root_dir, sizeof(root_dir), "/tmp/ml_test_%u", (u32)getpid());
 #else
     snprintf(root_dir, sizeof(root_dir), "_ml_test_tmp");

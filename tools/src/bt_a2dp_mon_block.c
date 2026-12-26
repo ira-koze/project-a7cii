@@ -87,8 +87,8 @@ struct bta2dp_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef BTA2DP_NLABELS
 #define BTA2DP_NLABELS 7u
-#define BTA2DP_LEAF_SID 0x05BAu
-static const u32 BTA2DP_ALIASES[BTA2DP_NROWS] = { 810u, 811u, 812u, 813u, 814u, 815u };
+#define BTA2DP_LEAF_SID 0x06F4u
+static const u32 BTA2DP_ALIASES[BTA2DP_NROWS] = { 1456u, 1457u, 1458u, 1459u, 1460u, 1461u };
 #endif
 #endif
 
@@ -871,7 +871,9 @@ static int a2_btab_read_slot(struct a2_btab_tap *t, i16 *out_lr, u32 *io_last_ti
 }
 #endif
 
+#ifndef HOST_TEST
 __attribute__((section(".text.6worker"), used, noinline))
+#endif
 void *bta2dp_worker_main(void *arg) {
     (void)arg;
     volatile struct bta2dp_data *d = D();
@@ -1086,7 +1088,9 @@ static void a2_ensure_worker(volatile struct bta2dp_data *d) {
 }
 #endif
 
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#endif
 u32 bta2dp_avail(void) {
     volatile struct bta2dp_data *d = D();
 #ifndef HOST_TEST
@@ -1098,7 +1102,9 @@ u32 bta2dp_avail(void) {
 }
 
 /* 100% lock-free get(): 0 svc, 0 bl, 0 blr! Returns 0-based row index (0..5). */
+#ifndef HOST_TEST
 __attribute__((section(".text.2get"), used, noinline))
+#endif
 u32 bta2dp_get(void) {
     volatile struct bta2dp_data *d = D();
     if (!d) return 0u;
@@ -1109,7 +1115,9 @@ u32 bta2dp_get(void) {
     return (m < BTA2DP_NROWS) ? m : 0u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.3set"), used, noinline))
+#endif
 u32 bta2dp_set(u32 raw_val) {
     volatile struct bta2dp_data *d = D();
     if (!d) return 1u;
@@ -1119,7 +1127,9 @@ u32 bta2dp_set(u32 raw_val) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.4commit"), used, noinline))
+#endif
 u32 bta2dp_commit(u32 alias) {
     volatile struct bta2dp_data *d = D();
     if (!d) return 0u;
@@ -1151,7 +1161,9 @@ u32 bta2dp_commit(u32 alias) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.5cond"), used, noinline))
+#endif
 u32 bta2dp_cond(void) {
     volatile struct bta2dp_data *d = D();
 #ifndef HOST_TEST
@@ -1163,7 +1175,9 @@ u32 bta2dp_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
+#ifndef HOST_TEST
 __attribute__((section(".text.7putback"), used, noinline))
+#endif
 void bta2dp_putback(void) {
     volatile struct bta2dp_data *d = D();
     if (!d) return;

@@ -1387,6 +1387,432 @@
     return meta ? (meta.getAttribute("content") || "") : "";
   }
 
+
+  /* ── REAL-TONE MELANIN (MST 1-10) EXPOSURE & LOOK SIMULATOR ENGINE ──── */
+
+  const MELANIN_MST_SCALE = [
+    { id: "mst1",  num: 1,  label: "MST 1",  name: "Light Ivory",     hex: "#f6ede4", rgb: [246, 237, 228], band: "MST 1–4", ire709: "64–74 IRE", slog3: "55–62%", keyGain: 1.00 },
+    { id: "mst2",  num: 2,  label: "MST 2",  name: "Fair Porcelain",  hex: "#f3e7db", rgb: [243, 231, 219], band: "MST 1–4", ire709: "64–74 IRE", slog3: "55–62%", keyGain: 0.96 },
+    { id: "mst3",  num: 3,  label: "MST 3",  name: "Warm Light",      hex: "#f7ead0", rgb: [247, 234, 208], band: "MST 1–4", ire709: "64–74 IRE", slog3: "55–62%", keyGain: 0.92 },
+    { id: "mst4",  num: 4,  label: "MST 4",  name: "Light Beige",     hex: "#eadaba", rgb: [234, 218, 186], band: "MST 1–4", ire709: "64–74 IRE", slog3: "55–62%", keyGain: 0.88 },
+    { id: "mst5",  num: 5,  label: "MST 5",  name: "Medium Warm",     hex: "#d7bd96", rgb: [215, 189, 150], band: "MST 5–7", ire709: "38–50 IRE", slog3: "40–48%", keyGain: 0.82 },
+    { id: "mst6",  num: 6,  label: "MST 6",  name: "Medium Tan",      hex: "#a07e56", rgb: [160, 126,  86], band: "MST 5–7", ire709: "38–50 IRE", slog3: "40–48%", keyGain: 0.78 },
+    { id: "mst7",  num: 7,  label: "MST 7",  name: "Warm Chestnut",   hex: "#825c43", rgb: [130,  92,  67], band: "MST 5–7", ire709: "38–50 IRE", slog3: "40–48%", keyGain: 0.76 },
+    { id: "mst8",  num: 8,  label: "MST 8",  name: "Deep Umber",      hex: "#604134", rgb: [ 96,  65,  52], band: "MST 8–10", ire709: "22–38 IRE", slog3: "28–40%", keyGain: 0.80 },
+    { id: "mst9",  num: 9,  label: "MST 9",  name: "Rich Mahogany",   hex: "#3a312a", rgb: [ 58,  49,  42], band: "MST 8–10", ire709: "22–38 IRE", slog3: "28–40%", keyGain: 0.92 },
+    { id: "mst10", num: 10, label: "MST 10", name: "Deep Espresso",   hex: "#292420", rgb: [ 41,  36,  32], band: "MST 8–10", ire709: "22–38 IRE", slog3: "28–40%", keyGain: 1.05 },
+  ];
+
+  // Exact MLTN_BAND_RGB8 & thresholds matching tools/src/melanin_tone_core.h
+  const MELANIN_FC_BANDS = [
+    { id: "crush",   label: "Shadow Crush",  r709: "< 18",   slog3: "< 24%",  rgb: [0x5B, 0x0A, 0x91], hex: "#5b0a91" },
+    { id: "floor",   label: "Floor Guard",   r709: "18–22",  slog3: "24–28%", rgb: [0x2D, 0x2A, 0xC8], hex: "#2d2ac8" },
+    { id: "mst8_10", label: "MST 8–10 Key",  r709: "22–38",  slog3: "28–40%", rgb: [0xC8, 0x78, 0x28], hex: "#c87828" },
+    { id: "mst5_7",  label: "MST 5–7 Key",   r709: "38–50",  slog3: "40–48%", rgb: [0xEA, 0xB8, 0x30], hex: "#eab830" },
+    { id: "sheen",   label: "Specular Sheen",r709: "50–64",  slog3: "48–55%", rgb: [0xF2, 0xA2, 0xB8], hex: "#f2a2b8" },
+    { id: "mst1_4",  label: "MST 1–4 Key",   r709: "64–74",  slog3: "55–62%", rgb: [0xFF, 0xD4, 0xA8], hex: "#ffd4a8" },
+    { id: "context", label: "Context Luma",  r709: "74–94",  slog3: "62–90%", rgb: [0x80, 0x80, 0x80], hex: "#808080" },
+    { id: "clip",    label: "Highlight Clip",r709: "> 94",   slog3: "> 90%",  rgb: [0xE8, 0x18, 0x28], hex: "#e81828" },
+  ];
+
+  // Exact grading specs matched to tools/sooc_recipe_studio.py & melanin_tone_core.h
+  const MELANIN_LOOK_SPECS = {
+    stock_neutral: { label: "Stock Neutral", note: "Unmodified reference signal (0 grade)" },
+    mst_false_color: { label: "MST 1–10 False Color", note: "Inclusive exposure zone map (Rec.709 / S-Log3)" },
+    melanin_luminous_500t: {
+      label: "Melanin Luminous 500T",
+      note: "Vision3 500T shadow richness · LED olive neutralizer · golden cheekbone roll-off",
+      exposure_ev: 0.04, contrast: 0.10, shadow_lift: 0.0, highlight_rolloff: 0.34,
+      warmth: 0.06, tint_gm: 0.03, saturation: 1.04, color_chrome_strength: 0.30,
+      hi_tint: [0.014, 0.008, -0.012],
+      cm: [[1.03, -0.01, -0.02], [-0.01, 0.99, 0.02], [-0.02, 0.02, 1.00]],
+      anti_green_shadow: 0.85, specular_amber_sheen: 0.70, mixed_tone_balance: 0.20,
+    },
+    deep_umber_portra: {
+      label: "Deep Umber Portra",
+      note: "Warm sunlit MST 6–10 undertone separation · clean mid-shadow contrast · zero ash",
+      exposure_ev: 0.10, contrast: 0.06, shadow_lift: 0.0, highlight_rolloff: 0.38,
+      warmth: 0.09, tint_gm: 0.025, saturation: 1.03, color_chrome_strength: 0.25,
+      hi_tint: [0.016, 0.010, -0.012],
+      cm: [[1.04, -0.01, -0.03], [-0.01, 1.00, 0.01], [-0.02, 0.02, 1.00]],
+      anti_green_shadow: 0.70, specular_amber_sheen: 0.50, mixed_tone_balance: 0.35,
+    },
+    mixed_tone_balanced: {
+      label: "Mixed-Tone Balanced",
+      note: "Dual-slope DR balance for MST 1–3 & MST 8–10 together · lifts deep skin without black wash",
+      exposure_ev: 0.0, contrast: -0.04, shadow_lift: 0.0, highlight_rolloff: 0.52,
+      warmth: 0.04, tint_gm: 0.02, saturation: 0.99, color_chrome_strength: 0.20,
+      hi_tint: [0.008, 0.004, -0.006],
+      cm: [[1.02, -0.01, -0.01], [-0.01, 0.995, 0.015], [-0.01, 0.01, 1.00]],
+      anti_green_shadow: 0.65, specular_amber_sheen: 0.40, mixed_tone_balance: 0.90,
+    },
+    studio_velvet_no_ash: {
+      label: "Studio Velvet No-Ash",
+      note: "Sculptural studio depth for MST 7–10 · zero green/gray chalk · luminous golden sheen",
+      exposure_ev: 0.02, contrast: 0.16, shadow_lift: 0.0, highlight_rolloff: 0.30,
+      warmth: 0.04, tint_gm: 0.04, saturation: 1.05, color_chrome_strength: 0.55,
+      hi_tint: [0.012, 0.006, -0.010],
+      cm: [[1.03, -0.02, -0.01], [-0.01, 0.98, 0.03], [-0.01, 0.01, 1.00]],
+      anti_green_shadow: 0.95, specular_amber_sheen: 0.60, mixed_tone_balance: 0.0,
+    },
+  };
+
+  function melaninLinToSrgb(c) {
+    const x = clamp01(c);
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1.0 / 2.4) - 0.055;
+  }
+
+  function melaninFilmicCurve(xIn, contrast, shadowLift, rolloff) {
+    const x = clamp01(xIn);
+    const pivot = 0.44;
+    const slope = Math.max(0.45, 1.0 + contrast * 1.15);
+    let y = x <= pivot
+      ? pivot * Math.pow(x / pivot, slope)
+      : 1.0 - (1.0 - pivot) * Math.pow((1.0 - x) / (1.0 - pivot), slope);
+    if (rolloff > 0 && y > 0.65) {
+      const ex = (y - 0.65) / 0.35;
+      const k = 1.0 + rolloff * 1.8;
+      const comp = (ex * k) / (1.0 + ex * (k - 1.0));
+      y = 0.65 + 0.35 * (0.35 * ex + 0.65 * comp);
+    }
+    if (shadowLift > 0) y = shadowLift + y * (1.0 - shadowLift);
+    return clamp01(y);
+  }
+
+  function classifyMstBandIdx(ire10, isSlog3) {
+    if (isSlog3) {
+      if (ire10 < 240) return 0;
+      if (ire10 < 280) return 1;
+      if (ire10 < 400) return 2;
+      if (ire10 < 480) return 3;
+      if (ire10 < 550) return 4;
+      if (ire10 < 620) return 5;
+      if (ire10 <= 900) return 6;
+      return 7;
+    }
+    if (ire10 < 180) return 0;
+    if (ire10 < 220) return 1;
+    if (ire10 < 380) return 2;
+    if (ire10 < 500) return 3;
+    if (ire10 < 640) return 4;
+    if (ire10 < 740) return 5;
+    if (ire10 <= 940) return 6;
+    return 7;
+  }
+
+  function evalMelaninLookRgb(rDisp, gDisp, bDisp, lookId, spaceMode) {
+    const isSlog3 = spaceMode === "slog3";
+    if (lookId === "stock_neutral") {
+      return [clamp01(rDisp), clamp01(gDisp), clamp01(bDisp)];
+    }
+    if (lookId === "mst_false_color") {
+      const y = 0.2126 * rDisp + 0.7152 * gDisp + 0.0722 * bDisp;
+      const bandIdx = classifyMstBandIdx(Math.round(clamp01(y) * 1000), isSlog3);
+      if (bandIdx === 6) {
+        const gMono = clamp01(y * 0.82);
+        return [gMono, gMono, gMono];
+      }
+      const c = MELANIN_FC_BANDS[bandIdx].rgb;
+      return [c[0] / 255, c[1] / 255, c[2] / 255];
+    }
+
+    // If input is S-Log3 encoded, decode to display Rec.709 first via filmic OETF before applying Melanin grade
+    let r = rDisp, g = gDisp, b = bDisp;
+    if (isSlog3) {
+      const rl = slog3ToLin(r);
+      const gl = slog3ToLin(g);
+      const bl = slog3ToLin(b);
+      const tone = (v) => bt709Oetf(v / Math.pow(1.0 + Math.pow(Math.max(0, v), 1.45), 1.0 / 1.45));
+      r = tone(rl * 1.15);
+      g = tone(gl * 1.15);
+      b = tone(bl * 1.15);
+    }
+
+    const gp = MELANIN_LOOK_SPECS[lookId];
+    if (!gp || !gp.cm) return [clamp01(r), clamp01(g), clamp01(b)];
+
+    const expGain = Math.pow(2.0, gp.exposure_ev);
+    const wR = 1.0 + gp.warmth * 0.42 + gp.tint_gm * 0.16;
+    const wG = 1.0 - gp.tint_gm * 0.24;
+    const wB = 1.0 - gp.warmth * 0.46 + gp.tint_gm * 0.16;
+    const lr = Math.max(0, srgbToLin(r) * expGain * wR);
+    const lg = Math.max(0, srgbToLin(g) * expGain * wG);
+    const lb = Math.max(0, srgbToLin(b) * expGain * wB);
+
+    const m = gp.cm;
+    const mr = Math.max(0, m[0][0] * lr + m[0][1] * lg + m[0][2] * lb);
+    const mg = Math.max(0, m[1][0] * lr + m[1][1] * lg + m[1][2] * lb);
+    const mb = Math.max(0, m[2][0] * lr + m[2][1] * lg + m[2][2] * lb);
+
+    let pr = melaninLinToSrgb(Math.min(1.0, mr));
+    let pg = melaninLinToSrgb(Math.min(1.0, mg));
+    let pb = melaninLinToSrgb(Math.min(1.0, mb));
+
+    let luma = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb;
+    const dr = pr - luma, dg = pg - luma, db = pb - luma;
+    if (gp.color_chrome_strength > 0) {
+      const sat = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (sat > 0.12) {
+        const satEx = Math.min(1.0, (sat - 0.12) / 0.55);
+        const midBell = Math.max(0.0, 1.0 - Math.pow((luma - 0.50) / 0.48, 2));
+        luma = Math.max(0.0, luma - 0.16 * gp.color_chrome_strength * satEx * satEx * midBell);
+      }
+    }
+    pr = clamp01(luma + dr * gp.saturation);
+    pg = clamp01(luma + dg * gp.saturation);
+    pb = clamp01(luma + db * gp.saturation);
+
+    pr = melaninFilmicCurve(pr, gp.contrast, gp.shadow_lift, gp.highlight_rolloff);
+    pg = melaninFilmicCurve(pg, gp.contrast, gp.shadow_lift, gp.highlight_rolloff);
+    pb = melaninFilmicCurve(pb, gp.contrast, gp.shadow_lift, gp.highlight_rolloff);
+
+    const lOut = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb;
+    const hiW = Math.pow(Math.max(0.0, (lOut - 0.45) / 0.55), 1.5);
+    pr = clamp01(pr + hiW * gp.hi_tint[0]);
+    pg = clamp01(pg + hiW * gp.hi_tint[1]);
+    pb = clamp01(pb + hiW * gp.hi_tint[2]);
+
+    let yCur = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb;
+    if (gp.mixed_tone_balance > 0 && yCur > 0 && yCur < 1) {
+      const mbv = gp.mixed_tone_balance;
+      let yNew = yCur + 0.22 * mbv * yCur * Math.pow(1.0 - yCur, 2);
+      if (yCur > 0.54) {
+        const hiU = (yCur - 0.54) / 0.46;
+        yNew -= 0.14 * mbv * hiU * (1.0 - hiU);
+      }
+      yNew = clamp01(yNew);
+      const sc = Math.max(0.70, Math.min(1.35, yNew / Math.max(yCur, 1e-4)));
+      pr = clamp01(pr * sc);
+      pg = clamp01(pg * sc);
+      pb = clamp01(pb * sc);
+      yCur = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb;
+    }
+
+    if (gp.anti_green_shadow > 0 && yCur > 0.01 && yCur < 0.54) {
+      const shEnv = yCur <= 0.35 ? 1.0 : clamp01((0.54 - yCur) / 0.19);
+      const blkFade = clamp01((yCur - 0.01) / 0.03);
+      const gRef = 0.54 * pr + 0.46 * pb;
+      const gExc = pg - gRef;
+      if (gExc > 0 && pr >= 0.85 * pb) {
+        const wWarm = clamp01((pr - pb + 0.10) / 0.25);
+        const dgAdj = gExc * gp.anti_green_shadow * shEnv * blkFade * wWarm * 0.62;
+        pg = clamp01(pg - dgAdj);
+        pr = clamp01(pr + 0.55 * dgAdj);
+        pb = clamp01(pb - 0.10 * dgAdj);
+      }
+    }
+
+    if (gp.specular_amber_sheen > 0 && yCur > 0.48 && yCur < 1.0 && pr > pb + 0.005 && pg >= pb) {
+      const rb = pr - pb;
+      const ratioRg = (pr - pg) / (rb + 0.01);
+      if (ratioRg >= -0.05 && ratioRg <= 0.85) {
+        const wHue = ratioRg < 0.25
+          ? clamp01((ratioRg + 0.05) / 0.30)
+          : ratioRg <= 0.60
+          ? 1.0
+          : clamp01((0.85 - ratioRg) / 0.25);
+        const chroma = rb / (pr + 0.04);
+        const wChr = clamp01((chroma - 0.05) / 0.20);
+        const tHi = (yCur - 0.48) / 0.52;
+        const bell = tHi * (1.0 - tHi);
+        const warmK = 0.16 * gp.specular_amber_sheen * wHue * wChr * bell;
+        pr = clamp01(pr + warmK * (1.0 - pr));
+        pg = clamp01(pg + 0.40 * warmK * (1.0 - pg));
+        pb = clamp01(pb - 0.60 * warmK);
+      }
+    }
+    return [pr, pg, pb];
+  }
+
+  function renderMelaninPreviewCanvas(canvas, mstId, spaceMode, lookId) {
+    const W = canvas.width;
+    const H = canvas.height;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(W, H);
+    const out = img.data;
+    const isSlog3 = spaceMode === "slog3";
+    const isMixed = mstId === "mixed";
+    const selTone = MELANIN_MST_SCALE.find((t) => t.id === mstId) || MELANIN_MST_SCALE[7];
+
+    const encodeLinearToSpace = (rl, gl, bl) => {
+      if (isSlog3) {
+        return [
+          clamp01(linToSlog3(Math.max(0, rl))),
+          clamp01(linToSlog3(Math.max(0, gl))),
+          clamp01(linToSlog3(Math.max(0, bl))),
+        ];
+      }
+      return [bt709Oetf(rl), bt709Oetf(gl), bt709Oetf(bl)];
+    };
+
+    const skinAlbedo = (tone) => [
+      srgbToLin(tone.rgb[0] / 255),
+      srgbToLin(tone.rgb[1] / 255),
+      srgbToLin(tone.rgb[2] / 255),
+    ];
+
+    const portraits = isMixed
+      ? [
+          { cx: 108, cy: 112, rx: 56, ry: 68, tone: MELANIN_MST_SCALE[1] },
+          { cx: 244, cy: 112, rx: 56, ry: 68, tone: MELANIN_MST_SCALE[8] },
+        ]
+      : [{ cx: 176, cy: 112, rx: 68, ry: 82, tone: selTone }];
+
+    const stageW = 352;
+    const keySamples = [];
+    const shadowSamples = [];
+    const sheenSamples = [];
+
+    const lightDir = [-0.52, -0.44, 0.73];
+    const fillDir = [0.68, 0.12, 0.72];
+    const halfSpec = [-0.28, -0.26, 0.92];
+    const hLen = Math.hypot(halfSpec[0], halfSpec[1], halfSpec[2]);
+    halfSpec[0] /= hLen; halfSpec[1] /= hLen; halfSpec[2] /= hLen;
+
+    for (let y = 0; y < H; y++) {
+      const fy = y / H;
+      for (let x = 0; x < W; x++) {
+        let rl = 0.025, gl = 0.028, bl = 0.036;
+        let isPortraitFace = false;
+
+        if (x < stageW) {
+          // Studio dark backdrop with soft key vignette
+          const fx = x / stageW;
+          const vig = Math.max(0.25, 1.0 - 0.55 * Math.hypot(fx - 0.42, fy - 0.44));
+          const bg = 0.018 + 0.042 * vig;
+          rl = bg * 0.95; gl = bg * 0.98; bl = bg * 1.08;
+
+          // Subtle 18% neutral gray reference card at bottom-left of portrait stage
+          if (x >= 12 && x < 54 && y >= H - 30 && y < H - 10) {
+            rl = 0.18; gl = 0.18; bl = 0.18;
+          }
+
+          for (let pIdx = 0; pIdx < portraits.length; pIdx++) {
+            const pt = portraits[pIdx];
+            const alb = skinAlbedo(pt.tone);
+            const ex = (x - pt.cx) / pt.rx;
+            const ey = (y - pt.cy) / pt.ry;
+            const r2 = ex * ex + ey * ey;
+
+            // Neck & shoulders silhouette beneath head
+            const shY = (y - (pt.cy + pt.ry * 0.78)) / (pt.ry * 0.85);
+            const shX = (x - pt.cx) / (pt.rx * 1.48);
+            const inShoulder = shY > 0 && (shX * shX + (shY - 0.55) * (shY - 0.55) * 0.65) <= 1.0;
+
+            if (r2 <= 1.0) {
+              const nz = Math.sqrt(Math.max(0.0, 1.0 - r2));
+              const nx = ex;
+              const ny = ey;
+              const ndl = Math.max(0, nx * lightDir[0] + ny * lightDir[1] + nz * lightDir[2]);
+              const ndf = Math.max(0, nx * fillDir[0] + ny * fillDir[1] + nz * fillDir[2]);
+              const rim = Math.pow(1.0 - nz, 3.0) * Math.max(0, nx * 0.8 + 0.25);
+              // Cheekbone & brow specular sheen (physical Fresnel reflection on melanin skin)
+              const ndh = Math.max(0, nx * halfSpec[0] + ny * halfSpec[1] + nz * halfSpec[2]);
+              const specPow = pt.tone.num >= 7 ? 20.0 : 28.0;
+              const specAmp = pt.tone.num >= 7 ? 0.34 : 0.20;
+              const spec = Math.pow(ndh, specPow) * specAmp;
+
+              // Shared studio exposure: subtle LED green tint in deep shadows so anti-green LUTs show real cleanup
+              const expMul = isMixed ? 0.86 : pt.tone.keyGain * 0.88;
+              const diff = (0.09 + 0.92 * ndl + 0.18 * ndf) * expMul;
+              const ledGreenCast = (1.0 - ndl) * 0.045;
+              rl = alb[0] * diff + spec * 1.02 + rim * 0.14;
+              gl = alb[1] * diff * (1.0 + ledGreenCast) + spec * 0.98 + rim * 0.13;
+              bl = alb[2] * diff * 0.97 + spec * 0.92 + rim * 0.12;
+              isPortraitFace = true;
+            } else if (inShoulder) {
+              const shDiff = 0.06 + 0.14 * Math.max(0, 0.5 - shX * 0.5);
+              rl = shDiff * 0.88; gl = shDiff * 0.90; bl = shDiff * 0.98;
+            }
+          }
+        } else {
+          // Right column: Top 10-step tonal ramp for active MST + Bottom 10 MST 1-10 swatches
+          const rx = x - stageW;
+          const rw = W - stageW;
+          if (rx < 6) {
+            rl = 0.01; gl = 0.012; bl = 0.016;
+          } else if (y >= 16 && y < 120) {
+            // Continuous 10-step exposure ramp (-3.2 EV .. +1.6 EV) in selected skin tone
+            const stepFrac = clamp01((rx - 10) / Math.max(1, rw - 20));
+            const stepIdx = Math.min(9, Math.floor(stepFrac * 10));
+            const ev = -3.0 + stepIdx * 0.52;
+            const gain = Math.pow(2.0, ev) * (isMixed ? 0.85 : selTone.keyGain * 0.85);
+            const alb = skinAlbedo(isMixed ? MELANIN_MST_SCALE[8] : selTone);
+            const specAdd = stepIdx >= 8 ? (stepIdx - 7) * 0.16 : 0;
+            rl = alb[0] * gain + specAdd;
+            gl = alb[1] * gain * (stepIdx <= 2 ? 1.04 : 1.0) + specAdd * 0.96;
+            bl = alb[2] * gain + specAdd * 0.90;
+          } else if (y >= 138 && y < 224) {
+            // All 10 Monk Skin Tone Scale (MST 1..10) live-processed swatch bars
+            const swFrac = clamp01((rx - 10) / Math.max(1, rw - 20));
+            const swIdx = Math.min(9, Math.floor(swFrac * 10));
+            const tSpec = MELANIN_MST_SCALE[swIdx];
+            const alb = skinAlbedo(tSpec);
+            const g = 0.86;
+            rl = alb[0] * g;
+            gl = alb[1] * g;
+            bl = alb[2] * g;
+          } else {
+            rl = 0.014; gl = 0.016; bl = 0.022;
+          }
+        }
+
+        const enc = encodeLinearToSpace(rl, gl, bl);
+        const graded = evalMelaninLookRgb(enc[0], enc[1], enc[2], lookId, spaceMode);
+
+        if (isPortraitFace && ((x + y) & 3) === 0) {
+          // Measure output luma on non-false-color modes, or input signal luma on False Color mode
+          const refRgb = lookId === "mst_false_color" ? enc : graded;
+          const ire = Math.round((0.2126 * refRgb[0] + 0.7152 * refRgb[1] + 0.0722 * refRgb[2]) * 100);
+          keySamples.push(ire);
+          if (ire < 26) shadowSamples.push(ire);
+          if (ire > 46) sheenSamples.push(ire);
+        }
+
+        const off = (y * W + x) * 4;
+        out[off]     = Math.max(0, Math.min(255, Math.round(graded[0] * 255)));
+        out[off + 1] = Math.max(0, Math.min(255, Math.round(graded[1] * 255)));
+        out[off + 2] = Math.max(0, Math.min(255, Math.round(graded[2] * 255)));
+        out[off + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+
+    // Crisp vector labels on canvas
+    ctx.save();
+    ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    ctx.fillStyle = "rgba(238,240,244,0.85)";
+    ctx.fillText(
+      isMixed ? "TWO-SHOT · MST 2 + MST 9" : `${selTone.label} · ${selTone.name.toUpperCase()}`,
+      12,
+      18
+    );
+    ctx.fillStyle = "rgba(154,162,178,0.85)";
+    ctx.fillText("18% GRAY", 12, H - 34);
+    ctx.fillText("EXPOSURE RAMP (-3.0 → +1.7 EV)", stageW + 10, 12);
+    ctx.fillText("MST 1 → 10 LIVE SWATCHES", stageW + 10, 134);
+
+    // Highlight active swatch(es) in the MST 1..10 live strip
+    const swW = (W - stageW - 20) / 10;
+    const activeNums = isMixed ? [2, 9] : [selTone.num];
+    ctx.strokeStyle = "#eab072";
+    ctx.lineWidth = 2;
+    for (const num of activeNums) {
+      const sx = stageW + 10 + (num - 1) * swW;
+      ctx.strokeRect(sx + 1, 139, Math.max(4, swW - 2), 84);
+    }
+    ctx.restore();
+
+    keySamples.sort((a, b) => a - b);
+    const pctAt = (arr, frac) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * frac))] : 0);
+    return {
+      p05: pctAt(keySamples, 0.05),
+      p50: pctAt(keySamples, 0.50),
+      p95: pctAt(keySamples, 0.95),
+    };
+  }
+
   async function initSpectralLutLab(hooks) {
     const h = hooks || {};
     const mount =
@@ -1548,6 +1974,7 @@
             <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-overlays-drawer" aria-expanded="false" aria-controls="lab-overlays-drawer">Overlays</button>
             <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-forge-deck" aria-expanded="false" aria-controls="lab-forge-deck">Look Forge</button>
             <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-still-cloner-deck" aria-expanded="false" aria-controls="lab-still-cloner-deck">Clone Still</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-melanin-drawer" aria-expanded="false" aria-controls="lab-melanin-drawer">Melanin MST</button>
             <button type="button" class="monitor-drawer-btn" data-drawer-toggle="drawer-sooc-recipes" aria-expanded="false" aria-controls="drawer-sooc-recipes">SOOC Recipes</button>
           </div>
         </div>
@@ -1722,6 +2149,82 @@
               <button type="button" id="lab-clone-dl-ipsx" class="btn-ghost btn-sm hidden">Download .ipsx</button>
               <span class="lutlab-forge-meta" id="lab-clone-meta">Local only · 0 cloud uploads</span>
             </div>
+          </div>
+        </details>
+
+        <!-- Drawer 4 (Collapsed): Real-Tone Melanin (MST 1-10) Exposure & Look Preview -->
+        <details class="monitor-drawer lutlab-melanin-drawer" id="lab-melanin-drawer">
+          <summary class="monitor-drawer-summary">
+            <span class="monitor-drawer-title">
+              <span>Real-Tone Melanin (MST 1–10) Exposure &amp; Look Preview</span>
+              <span class="monitor-drawer-sub">Monk Skin Tone Scale · Rec.709 / S-Log3 · False Color &amp; 4 Melanin LUTs</span>
+            </span>
+            <span class="monitor-drawer-right">
+              <span class="mono-quiet tabular" id="lab-melanin-summary-badge">MST 8 · 22–38 IRE</span>
+              <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+            </span>
+          </summary>
+          <div class="monitor-drawer-body">
+            <div class="melanin-controls-top">
+              <div class="melanin-mst-strip" id="lab-melanin-mst-strip" role="radiogroup" aria-label="Monk Skin Tone Scale MST 1 to 10 and Mixed-Tone Two-Shot"></div>
+            </div>
+
+            <div class="melanin-controls-bar">
+              <div class="lutlab-tool-group">
+                <span class="lutlab-tool-lbl">Signal</span>
+                <div class="lutlab-seg" role="radiogroup" aria-label="Melanin preview color space">
+                  <button type="button" class="lutlab-seg-btn active" data-melanin-space="rec709">Rec.709</button>
+                  <button type="button" class="lutlab-seg-btn" data-melanin-space="slog3">S-Log3</button>
+                </div>
+              </div>
+
+              <div class="lutlab-tool-group">
+                <span class="lutlab-tool-lbl">Look</span>
+                <div class="lutlab-seg melanin-look-seg" role="radiogroup" aria-label="Melanin look preset">
+                  <button type="button" class="lutlab-seg-btn" data-melanin-look="stock_neutral">Stock Neutral</button>
+                  <button type="button" class="lutlab-seg-btn" data-melanin-look="mst_false_color">MST 1–10 False Color</button>
+                  <button type="button" class="lutlab-seg-btn active" data-melanin-look="melanin_luminous_500t">Melanin Luminous 500T</button>
+                  <button type="button" class="lutlab-seg-btn" data-melanin-look="deep_umber_portra">Deep Umber Portra</button>
+                  <button type="button" class="lutlab-seg-btn" data-melanin-look="mixed_tone_balanced">Mixed-Tone Balanced</button>
+                  <button type="button" class="lutlab-seg-btn" data-melanin-look="studio_velvet_no_ash">Studio Velvet No-Ash</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="melanin-stage-grid">
+              <div class="melanin-canvas-wrap">
+                <canvas id="lab-melanin-canvas" class="melanin-canvas" width="560" height="240" aria-label="Procedural Monk Skin Tone portrait and exposure ramp simulator"></canvas>
+                <div class="melanin-canvas-foot">
+                  <span id="lab-melanin-look-note" class="melanin-look-note">Vision3 500T shadow richness · LED olive neutralizer · golden cheekbone roll-off</span>
+                  <span id="lab-melanin-space-pill" class="mono-quiet tabular">Rec.709 · 0 External Assets</span>
+                </div>
+              </div>
+
+              <div class="melanin-metrics-col" aria-live="polite">
+                <div class="melanin-kpi">
+                  <span class="melanin-kpi-lbl">Target Key Band</span>
+                  <span class="melanin-kpi-val tabular" id="lab-melanin-kpi-target">22–38 IRE</span>
+                  <span class="melanin-kpi-sub" id="lab-melanin-kpi-tone">MST 8 · Deep Umber</span>
+                </div>
+                <div class="melanin-kpi">
+                  <span class="melanin-kpi-lbl">Shadow-Crush Floor</span>
+                  <span class="melanin-kpi-val tabular" id="lab-melanin-kpi-floor">&lt; 18 IRE</span>
+                  <span class="melanin-kpi-sub tabular" id="lab-melanin-kpi-guard">Floor Guard: 18–22 IRE</span>
+                </div>
+                <div class="melanin-kpi">
+                  <span class="melanin-kpi-lbl">Specular Sheen Zone</span>
+                  <span class="melanin-kpi-val tabular" id="lab-melanin-kpi-sheen">50–64 IRE</span>
+                  <span class="melanin-kpi-sub tabular" id="lab-melanin-kpi-clip">Clip Alarm: &gt; 94 IRE</span>
+                </div>
+                <div class="melanin-kpi">
+                  <span class="melanin-kpi-lbl">Simulated Spot Readout</span>
+                  <span class="melanin-kpi-val tabular" id="lab-melanin-kpi-spot">p05 18 · p50 32 · p95 56</span>
+                  <span class="melanin-kpi-sub">Live canvas portrait telemetry</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="melanin-fc-legend" id="lab-melanin-fc-legend" aria-label="MST 1-10 False Color exposure bands"></div>
           </div>
         </details>
       </div>
@@ -2925,6 +3428,148 @@
       URL.revokeObjectURL(url);
     });
 
+
+    // ── Interactive Real-Tone Melanin (MST 1-10) Exposure & Look Preview Wiring ──
+    const melaninState = {
+      mstId: "mst8",
+      space: "rec709",
+      look: "melanin_luminous_500t",
+    };
+    const melaninStrip = mount.querySelector("#lab-melanin-mst-strip");
+    const melaninCanvas = mount.querySelector("#lab-melanin-canvas");
+    const melaninFcLegend = mount.querySelector("#lab-melanin-fc-legend");
+    const melaninSummaryBadge = mount.querySelector("#lab-melanin-summary-badge");
+    const melaninLookNote = mount.querySelector("#lab-melanin-look-note");
+    const melaninSpacePill = mount.querySelector("#lab-melanin-space-pill");
+    const melaninKpiTarget = mount.querySelector("#lab-melanin-kpi-target");
+    const melaninKpiTone = mount.querySelector("#lab-melanin-kpi-tone");
+    const melaninKpiFloor = mount.querySelector("#lab-melanin-kpi-floor");
+    const melaninKpiGuard = mount.querySelector("#lab-melanin-kpi-guard");
+    const melaninKpiSheen = mount.querySelector("#lab-melanin-kpi-sheen");
+    const melaninKpiClip = mount.querySelector("#lab-melanin-kpi-clip");
+    const melaninKpiSpot = mount.querySelector("#lab-melanin-kpi-spot");
+
+    function renderMelaninMstButtons() {
+      if (!melaninStrip) return;
+      melaninStrip.innerHTML = "";
+      for (const t of MELANIN_MST_SCALE) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const active = melaninState.mstId === t.id;
+        btn.className = "melanin-mst-btn" + (active ? " active" : "");
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", String(active));
+        btn.dataset.mstId = t.id;
+        btn.title = `${t.label} · ${t.name} (${t.hex})`;
+        const dot = document.createElement("span");
+        dot.className = "melanin-mst-swatch";
+        dot.style.background = t.hex;
+        const lbl = document.createElement("span");
+        lbl.className = "melanin-swatch-num tabular";
+        lbl.textContent = String(t.num);
+        btn.appendChild(dot);
+        btn.appendChild(lbl);
+        btn.addEventListener("click", () => {
+          melaninState.mstId = t.id;
+          renderMelaninSimulator();
+        });
+        melaninStrip.appendChild(btn);
+      }
+      const mixBtn = document.createElement("button");
+      mixBtn.type = "button";
+      const mixActive = melaninState.mstId === "mixed";
+      mixBtn.className = "melanin-mst-btn melanin-mst-mixed" + (mixActive ? " active" : "");
+      mixBtn.setAttribute("role", "radio");
+      mixBtn.setAttribute("aria-checked", String(mixActive));
+      mixBtn.dataset.mstId = "mixed";
+      const d1 = document.createElement("span");
+      d1.className = "melanin-mst-swatch";
+      d1.style.background = "linear-gradient(135deg, #f3e7db 50%, #3a312a 50%)";
+      const ml = document.createElement("span");
+      ml.className = "melanin-swatch-num";
+      ml.textContent = "Mixed Two-Shot";
+      mixBtn.appendChild(d1);
+      mixBtn.appendChild(ml);
+      mixBtn.addEventListener("click", () => {
+        melaninState.mstId = "mixed";
+        renderMelaninSimulator();
+      });
+      melaninStrip.appendChild(mixBtn);
+    }
+
+    function renderMelaninFcLegend() {
+      if (!melaninFcLegend) return;
+      const isSlog3 = melaninState.space === "slog3";
+      melaninFcLegend.innerHTML = "";
+      for (const b of MELANIN_FC_BANDS) {
+        const chip = document.createElement("span");
+        chip.className = "melanin-fc-chip";
+        const sw = document.createElement("span");
+        sw.className = "melanin-fc-dot";
+        sw.style.background = b.hex;
+        const txt = document.createElement("span");
+        txt.className = "tabular";
+        txt.textContent = `${b.label} ${isSlog3 ? b.slog3 : b.r709}`;
+        chip.appendChild(sw);
+        chip.appendChild(txt);
+        melaninFcLegend.appendChild(chip);
+      }
+    }
+
+    function renderMelaninSimulator() {
+      renderMelaninMstButtons();
+      renderMelaninFcLegend();
+      const isSlog3 = melaninState.space === "slog3";
+      const isMixed = melaninState.mstId === "mixed";
+      const tone = MELANIN_MST_SCALE.find((t) => t.id === melaninState.mstId) || MELANIN_MST_SCALE[7];
+      const lookSpec = MELANIN_LOOK_SPECS[melaninState.look] || MELANIN_LOOK_SPECS.melanin_luminous_500t;
+
+      for (const b of mount.querySelectorAll("[data-melanin-space]")) {
+        b.classList.toggle("active", b.dataset.melaninSpace === melaninState.space);
+      }
+      for (const b of mount.querySelectorAll("[data-melanin-look]")) {
+        b.classList.toggle("active", b.dataset.melaninLook === melaninState.look);
+      }
+
+      const unit = isSlog3 ? "%" : " IRE";
+      const targetBand = isMixed
+        ? (isSlog3 ? "28–40% / 55–62%" : "22–38 / 64–74 IRE")
+        : (isSlog3 ? tone.slog3 : tone.ire709);
+
+      if (melaninSummaryBadge) {
+        melaninSummaryBadge.textContent = `${isMixed ? "Mixed MST 2+9" : tone.label} · ${targetBand}`;
+      }
+      if (melaninKpiTarget) melaninKpiTarget.textContent = targetBand;
+      if (melaninKpiTone) melaninKpiTone.textContent = isMixed ? "MST 2 Porcelain + MST 9 Mahogany" : `${tone.label} · ${tone.name} (${tone.band})`;
+      if (melaninKpiFloor) melaninKpiFloor.textContent = isSlog3 ? "< 24%" : "< 18 IRE";
+      if (melaninKpiGuard) melaninKpiGuard.textContent = isSlog3 ? "Floor Guard: 24–28%" : "Floor Guard: 18–22 IRE";
+      if (melaninKpiSheen) melaninKpiSheen.textContent = isSlog3 ? "48–55%" : "50–64 IRE";
+      if (melaninKpiClip) melaninKpiClip.textContent = isSlog3 ? "Clip Alarm: > 90%" : "Clip Alarm: > 94 IRE";
+      if (melaninLookNote) melaninLookNote.textContent = lookSpec.note || lookSpec.label;
+      if (melaninSpacePill) melaninSpacePill.textContent = `${isSlog3 ? "S-Log3 (41% 18%G)" : "Rec.709 BT.1886"} · ${lookSpec.label}`;
+
+      if (melaninCanvas) {
+        const stats = renderMelaninPreviewCanvas(melaninCanvas, melaninState.mstId, melaninState.space, melaninState.look);
+        if (melaninKpiSpot) {
+          melaninKpiSpot.textContent = `p05 ${stats.p05}${unit} · p50 ${stats.p50}${unit} · p95 ${stats.p95}${unit}`;
+        }
+      }
+    }
+
+    for (const b of mount.querySelectorAll("[data-melanin-space]")) {
+      b.addEventListener("click", () => {
+        melaninState.space = b.dataset.melaninSpace || "rec709";
+        renderMelaninSimulator();
+      });
+    }
+    for (const b of mount.querySelectorAll("[data-melanin-look]")) {
+      b.addEventListener("click", () => {
+        melaninState.look = b.dataset.melaninLook || "stock_neutral";
+        renderMelaninSimulator();
+      });
+    }
+    renderMelaninSimulator();
+
     updateSourceButtons();
     updateDesqueezeLayout();
     syncWrattenChips();
@@ -2947,6 +3592,8 @@
     renderLumaWaveform,
     renderRgbParade,
     renderVectorscope,
+    MELANIN_MST_SCALE,
+    evalMelaninLookRgb,
     renderElZoneFalseColor,
   };
   root.initSpectralLutLab = initSpectralLutLab;

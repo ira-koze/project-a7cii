@@ -915,6 +915,36 @@ static void reset_cp_to_cold_boot_xpan_cp(const u8 *stock_cp) {
     memcpy(g_cp_baseline, g_cp_img, MOCK_CP_BYTES);
 }
 
+/* Wave 40 (#339): Ver. 2.01 libInfraFsys.so /dev/mmcaa MBR-SDHC/SDXC + 0-NAND fail-closed mocks */
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        /* Real Ver. 2.01 MBR SDHC/SDXC: /dev/mmca == 0, /dev/mmcaa == 'A' */
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        /* Slot 2 / lowercase MBR SD: /dev/mmcba == 'b' */
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'b';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        /* ONLY /dev/nflasha15 mounted: all 14 removable SD paths return 0! */
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "Usage: %s <cpapp-b.bin> <appFw.so>\n", argv[0]);
@@ -1266,7 +1296,7 @@ int main(int argc, char **argv) {
         CHECK(xpan_commit(1533u) == 1u, "commit 2.35:1 for EVF test");
         g_clock_ms += 100ULL;
         CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u, "draw EVF 1024x768 ABGR8888 2.35:1");
-        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: 2.35:1 * 7008x2976") == 0,
+        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: 2.35:1 \xC2\xB7 7008x2976") == 0,
               "2.35:1 EVF toast text exact match");
         CHECK(g_fb32[0][10u * 1024u + 10u]  == XPAN_ABGR8888_BLACK, "EVF top black bar");
         CHECK(g_fb32[0][165u * 1024u + 10u] == XPAN_ABGR8888_GUIDE, "EVF top 1px guide y=165");
@@ -1363,7 +1393,7 @@ int main(int argc, char **argv) {
         /* (a) First LiveView entry triggers 1.5s boot banner "A7C II UNLOCKED * RAM SUITE" (even with Pano Crop Off!) */
         CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u, "boot banner frame 0 (t=0 ms)");
         CHECK(g_host_data.toast_active == 1u && g_host_data.toast_dur_ms == 1500u &&
-              strcmp((const char *)g_host_data.toast_text, "A7C II UNLOCKED * RAM SUITE") == 0,
+              strcmp((const char *)g_host_data.toast_text, "A7C II UNLOCKED \xC2\xB7 RAM SUITE") == 0,
               "1.5s boot banner armed on first LiveView frame");
 
         g_clock_ms += 500ULL; /* hold phase (t=500 ms) */
@@ -1424,7 +1454,7 @@ int main(int argc, char **argv) {
         g_peers[XPAN_PEER_OG].ok++;
         (void)xpan_hook_draw_fb(fake_gfxeng);
         CHECK(g_host_data.toast_active == 1u &&
-              strcmp((const char *)g_host_data.toast_text, "5.7K 2.4:1 * FLIP TO MOVIE") == 0,
+              strcmp((const char *)g_host_data.toast_text, "5.7K 2.4:1 \xC2\xB7 FLIP TO MOVIE") == 0,
               "Movie mode 60 fps OSD toast renders 5.7K 2.4:1 * FLIP TO MOVIE");
 
         /* Attempt Stills-only Open Gate / Pano Crop switch while in Movie mode -> SWITCH IN STILLS MODE warning! */
@@ -1440,11 +1470,11 @@ int main(int argc, char **argv) {
         g_peers[XPAN_PEER_SFX].last  = 4u;
         g_peers[XPAN_PEER_SFX].extra = 1u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "DOUBLE EXP * FRAME 1 ARMED") == 0,
+        CHECK(strcmp((const char *)g_host_data.toast_text, "DOUBLE EXP \xC2\xB7 FRAME 1 ARMED") == 0,
               "Double Exposure Frame 1 armed toast");
         g_peers[XPAN_PEER_SFX].extra = 0u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "DOUBLE EXP * 33MP BLENDED") == 0,
+        CHECK(strcmp((const char *)g_host_data.toast_text, "DOUBLE EXP \xC2\xB7 33MP BLENDED") == 0,
               "Double Exposure Frame 2 blended toast");
 
         /* (d) Wave 14: og_menu OG_ERR_CP_RELOADED (19) -> immediate 3.0s RED/WARN OSD Toast! */
@@ -1467,7 +1497,7 @@ int main(int argc, char **argv) {
         CHECK(g_host_data.busy_skip == bs0 + 2u && xpan_get() == XPAN_MODE_65_24,
               "mid-DMA 2.35:1->65:24 coalesced cleanly onto 65:24 XPAN!");
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: 65:24 XPAN * 7008x2592") == 0,
+        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: 65:24 XPAN \xC2\xB7 7008x2592") == 0,
               "Pano Crop 65:24 confirmation toast exact match");
 
         /* Re-confirming active mode still surfaces confirmation toast (ok_cnt watcher) */
@@ -1477,7 +1507,7 @@ int main(int argc, char **argv) {
         CHECK(xpan_commit(1532u) == 1u, "re-confirm 65:24 succeeds");
         (void)xpan_hook_draw_fb(fake_gfxeng);
         CHECK(g_host_data.toast_active == 1u &&
-              strcmp((const char *)g_host_data.toast_text, "PANO: 65:24 XPAN * 7008x2592") == 0,
+              strcmp((const char *)g_host_data.toast_text, "PANO: 65:24 XPAN \xC2\xB7 7008x2592") == 0,
               "re-confirming Pano Crop fires immediate confirmation toast");
 
         /* (f) Wave 14: CP reloaded to stock while Pano Crop was 65:24 -> self-heals mode=Off, wipes bars,
@@ -1512,7 +1542,7 @@ int main(int argc, char **argv) {
         /* Clean PANO: OFF toast after returning to normal patched CP */
         CHECK(xpan_commit(1532u) == 1u && xpan_commit(1531u) == 1u, "restore 65:24 -> Off");
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: OFF * 3:2 FULL") == 0,
+        CHECK(strcmp((const char *)g_host_data.toast_text, "PANO: OFF \xC2\xB7 3:2 FULL") == 0,
               "Pano Crop Off confirmation toast exact match");
     }
 
@@ -1548,7 +1578,7 @@ int main(int argc, char **argv) {
         CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u, "Wave 15 live dispatch to real fg_render_offbitmap");
         CHECK(g_host_data.fg_draws == 1u && g_host_data.had_fg_drawn == 1u && g_fg_host_data.render_calls == 1u,
               "fg_render_offbitmap invoked via lock-free hook");
-        CHECK(strcmp((const char *)g_host_data.toast_text, "DUAL * 2.39 + 9:16") == 0 &&
+        CHECK(strcmp((const char *)g_host_data.toast_text, "DUAL \xC2\xB7 2.39 + 9:16") == 0 &&
               g_host_data.toast_accent == XPAN_ACCENT_CYAN,
               "Frame Guides toast fired on mode change");
         /* Verify 50% matte outside 2.39:1 (10,10)=0x0008, HUD (50,16)=0xFFFF preserved, 2.39:1 hairline (100,90)=0xEEEF,
@@ -1566,7 +1596,7 @@ int main(int argc, char **argv) {
         g_clock_ms += 100ULL;
         CHECK(fg_matte_commit(3237u) == 1u, "commit 75%% matte");
         CHECK(xpan_hook_draw_fb(fake_gfxeng) == 1u, "render 75%% matte");
-        CHECK(strcmp((const char *)g_host_data.toast_text, "MATTE * 75%") == 0 &&
+        CHECK(strcmp((const char *)g_host_data.toast_text, "MATTE \xC2\xB7 75%") == 0 &&
               g_host_data.toast_accent == XPAN_ACCENT_GOLD,
               "Matte toast fires with '%' glyph cleanly");
         CHECK(g_fb16[0][10u * 640u + 10u] == 0x000Cu, "75%% matte pixel == 0x000C");
@@ -1637,35 +1667,35 @@ int main(int argc, char **argv) {
         CHECK(g_host_data.fg_draws == prev_fg_draws + 1u && g_host_data.had_fg_drawn == 1u,
               "solo Golden Section rendered cleanly via xpan_hook_draw_fb");
         CHECK(g_host_data.toast_active == 1u && g_host_data.toast_accent == XPAN_ACCENT_GOLD &&
-              strcmp((const char *)g_host_data.toast_text, "GRID * GOLDEN SECTION") == 0,
+              strcmp((const char *)g_host_data.toast_text, "GRID \xC2\xB7 GOLDEN SECTION") == 0,
               "Golden Section 60 fps Cinema OSD toast exact match");
         /* Verify Golden Section vertical line at x=244 (0.381966*639) is warm ivory-gold 0xFEBC! */
         CHECK(g_fb16[0][200u * 640u + 244u] == 0xFEBCu, "Solo Golden Section pixel at (244,200) == 0xFEBC");
 
         /* (i) Switch through ALL 22 active Master Atlas Composition Grids (1..22, incl. 16..22 6-bit fg_key check)! */
         const struct { u32 alias; const char *toast; } grid_toasts[] = {
-            { 1189u, "GRID * RULE OF THIRDS" },
-            { 1190u, "GRID * GOLDEN SECTION" },
-            { 1191u, "GRID * SPIRAL SECTION R" },
-            { 1192u, "GRID * SPIRAL SECTION L" },
-            { 1193u, "GRID * FIBONACCI MATRIX" },
-            { 1194u, "GRID * DYNAMIC SYMMETRY" },
-            { 1195u, "GRID * DIAGONAL PHI" },
-            { 1196u, "GRID * GOLDEN TRI R" },
-            { 1197u, "GRID * GOLDEN TRI L" },
-            { 1198u, "GRID * HARMONIOUS TRI" },
-            { 1199u, "GRID * COMPOUND CURVE S" },
-            { 1200u, "GRID * PYRAMID" },
-            { 1201u, "GRID * CIRCULAR" },
-            { 1202u, "GRID * L-ARRANGEMENT" },
-            { 1203u, "GRID * RADIAL" },
-            { 1204u, "GRID * DIAGONAL" },
-            { 1205u, "GRID * V-ARRANGEMENT" },
-            { 1206u, "GRID * FOCAL MASS" },
-            { 1207u, "GRID * CROSS" },
-            { 1208u, "GRID * VANISHING POINT" },
-            { 1209u, "GRID * FRAMING DEPTH" },
-            { 1210u, "GRID * LEADING LINES" },
+            { 1189u, "GRID \xC2\xB7 RULE OF THIRDS" },
+            { 1190u, "GRID \xC2\xB7 GOLDEN SECTION" },
+            { 1191u, "GRID \xC2\xB7 SPIRAL SECTION R" },
+            { 1192u, "GRID \xC2\xB7 SPIRAL SECTION L" },
+            { 1193u, "GRID \xC2\xB7 FIBONACCI MATRIX" },
+            { 1194u, "GRID \xC2\xB7 DYNAMIC SYMMETRY" },
+            { 1195u, "GRID \xC2\xB7 DIAGONAL PHI" },
+            { 1196u, "GRID \xC2\xB7 GOLDEN TRI R" },
+            { 1197u, "GRID \xC2\xB7 GOLDEN TRI L" },
+            { 1198u, "GRID \xC2\xB7 HARMONIOUS TRI" },
+            { 1199u, "GRID \xC2\xB7 COMPOUND CURVE S" },
+            { 1200u, "GRID \xC2\xB7 PYRAMID" },
+            { 1201u, "GRID \xC2\xB7 CIRCULAR" },
+            { 1202u, "GRID \xC2\xB7 L-ARRANGEMENT" },
+            { 1203u, "GRID \xC2\xB7 RADIAL" },
+            { 1204u, "GRID \xC2\xB7 DIAGONAL" },
+            { 1205u, "GRID \xC2\xB7 V-ARRANGEMENT" },
+            { 1206u, "GRID \xC2\xB7 FOCAL MASS" },
+            { 1207u, "GRID \xC2\xB7 CROSS" },
+            { 1208u, "GRID \xC2\xB7 VANISHING POINT" },
+            { 1209u, "GRID \xC2\xB7 FRAMING DEPTH" },
+            { 1210u, "GRID \xC2\xB7 LEADING LINES" },
         };
         u32 seen_keys[22];
         for (size_t gi = 0; gi < sizeof(grid_toasts) / sizeof(grid_toasts[0]); gi++) {
@@ -1686,7 +1716,7 @@ int main(int argc, char **argv) {
         g_clock_ms += 100ULL;
         CHECK(fg_grid_commit(1188u) == 1u, "commit Composition Grid Off");
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "GRID * OFF") == 0, "GRID * OFF toast fires");
+        CHECK(strcmp((const char *)g_host_data.toast_text, "GRID \xC2\xB7 OFF") == 0, "GRID middot OFF toast fires");
         g_clock_ms += 2500ULL;
         g_fb_idx = 0u; (void)xpan_hook_draw_fb(fake_gfxeng);
         g_fb_idx = 1u; (void)xpan_hook_draw_fb(fake_gfxeng);
@@ -1752,7 +1782,7 @@ int main(int argc, char **argv) {
         g_fb_idx = 0u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
         CHECK(g_host_data.toast_active == 1u &&
-              strcmp((const char *)g_host_data.toast_text, "SCOPE * EL ZONE S-LOG3") == 0,
+              strcmp((const char *)g_host_data.toast_text, "SCOPE \xC2\xB7 EL ZONE S-LOG3") == 0,
               "Wave 17 EL Zone scope change fires instant toast!");
         /* While toast is active, Micro-Status Pill yields cleanly (0 overlap at y=35!) */
         CHECK(g_host_data.had_status_pill == 0u, "Micro-Status Pill yields while toast is animating");
@@ -1782,7 +1812,7 @@ int main(int argc, char **argv) {
         /* Astro Night Red (mode 10): fires WARN toast & hides Micro-Status Pill for 0 glare! */
         g_scope_mock_mode = 10u; g_scope_mock_commits = 2u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "SCOPE * ASTRO NIGHT RED") == 0 &&
+        CHECK(strcmp((const char *)g_host_data.toast_text, "SCOPE \xC2\xB7 ASTRO NIGHT RED") == 0 &&
               g_host_data.toast_accent == XPAN_ACCENT_WARN,
               "Wave 17 Astro Night Red fires crimson WARN toast");
         g_clock_ms += 2500ULL;
@@ -1795,12 +1825,12 @@ int main(int argc, char **argv) {
         g_sysmode = 2u; g_scope_mock_mode = 0u; g_scope_mock_commits = 3u;
         g_peers[XPAN_PEER_FILM].last = 0u; g_ff60p_mock_mode = 0u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "SCOPE * OFF") == 0, "SCOPE * OFF toast fires cleanly");
+        CHECK(strcmp((const char *)g_host_data.toast_text, "SCOPE \xC2\xB7 OFF") == 0, "SCOPE middot OFF toast fires cleanly");
         g_peers[XPAN_PEER_SFX].present = 1; g_peers[XPAN_PEER_SFX].last = 7u; g_peers[XPAN_PEER_SFX].extra = 3u;
         memset(g_sfx_ghost_y, 200, sizeof(g_sfx_ghost_y));
         g_sfx_ghost_ready = 1; g_sfx_ghost_seq = 1u;
         (void)xpan_hook_draw_fb(fake_gfxeng);
-        CHECK(strcmp((const char *)g_host_data.toast_text, "LIVE COMP * 3 FRAMES STACKED") == 0 &&
+        CHECK(strcmp((const char *)g_host_data.toast_text, "LIVE COMP \xC2\xB7 3 FRAMES STACKED") == 0 &&
               g_host_data.toast_accent == XPAN_ACCENT_GOLD,
               "Wave 17 Live Composite stack toast displays live frame count!");
         g_clock_ms += 2500ULL;
@@ -2106,7 +2136,7 @@ int main(int argc, char **argv) {
             tm.focal_mm = 35u; tm.aperture_x10 = 14u; tm.apsc_mode = 0u; tm.focus_dist_mm = 2000u;
             tm.imager_temp_c = 42; tm.board_temp_c = 39; tm.batt_mv = 7820u;
             CHECK(xpan_build_status_pill(3u, 0u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, &tm, pbuf, &pacc) != 0u &&
-                  strcmp(pbuf, "OG 5.7K * WF * 35MM F1.4 2.0M[1.9-2.1] * 42C 7.8V") == 0 &&
+                  strcmp(pbuf, "OG 5.7K \xC2\xB7 WF \xC2\xB7 35MM F1.4 2.0M[1.9-2.1] \xC2\xB7 42C 7.8V") == 0 &&
                   pacc == XPAN_ACCENT_CYAN,
                   "Cinema Pro Pill: exact combined OG 5.7K * WF * 35MM F1.4 2.0M[1.9-2.1] * 42C 7.8V");
 
@@ -2114,7 +2144,7 @@ int main(int argc, char **argv) {
             tm.focal_mm = 50u; tm.aperture_x10 = 28u; tm.focus_dist_mm = 0u;
             tm.imager_temp_c = 38; tm.board_temp_c = 0; tm.batt_mv = 8100u;
             CHECK(xpan_build_status_pill(2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, &tm, pbuf, &pacc) != 0u &&
-                  strcmp(pbuf, "50MM F2.8 * 38C 8.1V") == 0,
+                  strcmp(pbuf, "50MM F2.8 \xC2\xB7 38C 8.1V") == 0,
                   "Cinema Pro Pill: lens without focus distance shows clean 50MM F2.8 * 38C 8.1V");
 
             /* Infinity focus shows INF[H:29M] */
@@ -2336,7 +2366,7 @@ int main(int argc, char **argv) {
             CHECK(hud_get() == XPAN_HUD_FULL_PRO, "W23A Cinema HUD staged preview works");
             CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_FULL_PRO]) == 1u &&
                   g_host_data.hud_mode == XPAN_HUD_FULL_PRO && g_host_data.hud_staged == 0u &&
-                  strcmp((const char *)g_host_data.active_toast_text, "HUD * FULL PRO HUD") == 0,
+                  strcmp((const char *)g_host_data.active_toast_text, "HUD \xC2\xB7 FULL PRO HUD") == 0,
                   "W23A Cinema HUD commit updates hud_mode=2 and posts confirmation toast");
             /* Render Zone D3 Focus Tape via xpan_hook_draw_fb -> strictly inside [56..583, 82..117]! */
             g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
@@ -2774,7 +2804,7 @@ int main(int argc, char **argv) {
                  *         while ALWAYS preserving P0 warnings (PRX!/65C!), active Focus Rack pull, Slate, & swipe hints!
                  *     (e) Manual Menu Cinema HUD commit resets swipe_clean_mute == 0 cleanly! */
                 CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_OFF]) == 1u &&
-                      strcmp((const char *)g_host_data.active_toast_text, "HUD * OFF") == 0,
+                      strcmp((const char *)g_host_data.active_toast_text, "HUD \xC2\xB7 OFF") == 0,
                       "W32.3 HUD Off toast normalized to plain HUD * OFF");
                 CHECK(hud_commit(HUD_ALIASES[XPAN_HUD_ACTIVE_MODS]) == 1u,
                       "W32.3 restore HUD Active Mods");
@@ -3265,6 +3295,88 @@ int main(int argc, char **argv) {
                           "W35 return to Off restores CP bit-for-bit");
                 }
         }
+    }
+
+    /* 24. Wave 39: Leica-Clean UTF-8 Middot Typography & Prefix-Deduplicated Banner Verification */
+    {
+        u32 pos = 0u;
+        CHECK(xpan_next_glyph("\xC2\xB7", &pos) == 43u && pos == 2u,
+              "W39 UTF-8 middot C2 B7 decodes to XPAN_FONT_5X7[43] in 2 bytes");
+        CHECK(xpan_count_glyphs("LOOK \xC2\xB7 SONY FL FILM", 47u) == 19u,
+              "W39 xpan_count_glyphs counts UTF-8 middot as 1 display glyph");
+
+        u32 acc = 0u;
+        const char *pfx = 0, *rhs = 0;
+        const char *m_cl = xpan_cl_stock_banner(0u, 5u, &acc, &pfx);
+        CHECK(pfx != NULL && strcmp(pfx, "LOOK") == 0 && m_cl != NULL && strcmp(m_cl, "SONY FL FILM") == 0,
+              "W39 Sony Creative Look banner separates prefix LOOK cleanly");
+        xpan_qev_join(&g_host_data, pfx, m_cl, acc);
+        CHECK(strcmp((const char *)g_host_data.active_toast_text, "LOOK \xC2\xB7 SONY FL FILM") == 0 &&
+              strchr((const char *)g_host_data.active_toast_text, '*') == NULL,
+              "W39 LOOK toast uses UTF-8 middot and 0 ASCII asterisks");
+
+        const char *m_dq0 = xpan_dsq_banner(0u, &pfx);
+        CHECK(pfx != NULL && strcmp(pfx, "DE-SQUEEZE") == 0 && strcmp(m_dq0, "OFF") == 0,
+              "W39 De-Squeeze Off separates prefix cleanly");
+        const char *m_dq2 = xpan_dsq_banner(2u, &pfx);
+        CHECK(pfx != NULL && strcmp(pfx, "ANAMORPHIC") == 0 && strcmp(m_dq2, "1.5X") == 0,
+              "W39 Anamorphic 1.5X separates prefix cleanly");
+        xpan_qev_join(&g_host_data, pfx, m_dq2, XPAN_ACCENT_CYAN);
+        CHECK(strcmp((const char *)g_host_data.active_toast_text, "ANAMORPHIC \xC2\xB7 1.5X") == 0,
+              "W39 Anamorphic toast emits ANAMORPHIC middot 1.5X");
+
+        const char *m_og = xpan_og_banner(578u, 1u, &rhs);
+        xpan_qev_join(&g_host_data, m_og, rhs, XPAN_ACCENT_CYAN);
+        CHECK(strcmp((const char *)g_host_data.active_toast_text, "4K 3:2 \xC2\xB7 FLIP DIAL TO MOVIE") == 0,
+              "W39 Open Gate 4K 3:2 toast emits clean UTF-8 middot");
+
+        const char *m_sfx = xpan_sfx_banner(8u);
+        xpan_qev_join(&g_host_data, "STILLS FX", m_sfx, XPAN_ACCENT_CYAN);
+        CHECK(strcmp((const char *)g_host_data.active_toast_text, "STILLS FX \xC2\xB7 GALLERY FRAME") == 0,
+              "W39 Stills FX toast emits clean UTF-8 middot");
+
+        memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+        xpan_paint_toast_on_offbitmap(g_fb16[0], 640u, 480u, 640u, 1u,
+                                      "SNAP FOCUS \xC2\xB7 2.5M", XPAN_ACCENT_TEAL, 400u, 1800u);
+        u32 nz16 = 0u;
+        for (u32 y = 48u; y < 72u; y++)
+            for (u32 x = 112u; x < 528u; x++)
+                if (g_fb16[0][y * 640u + x] != 0u) nz16++;
+        CHECK(nz16 > 1000u, "W39 UTF-8 middot toast renders crisply on 640x480 RGBA4444 LCD");
+
+        memset(g_fb32[0], 0, 1024u * 768u * sizeof(u32));
+        xpan_paint_toast_on_offbitmap(g_fb32[0], 1024u, 768u, 1024u, 2u,
+                                      "SNAP FOCUS \xC2\xB7 2.5M", XPAN_ACCENT_TEAL, 400u, 1800u);
+        u32 nz32 = 0u;
+        for (u32 y = 78u; y < 126u; y++)
+            for (u32 x = 179u; x < 845u; x++)
+                if (g_fb32[0][y * 1024u + x] != 0u) nz32++;
+        CHECK(nz32 > 4000u, "W39 UTF-8 middot toast renders crisply on 1024x768 ABGR8888 EVF");
+    }
+
+    /* Wave 40 (#339): Ver. 2.01 libInfraFsys.so /dev/mmcaa MBR-SDHC/SDXC + 0-NAND fail-closed proofs */
+    {
+        g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+        CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
+              g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
+              "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+        CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
+              "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
+        g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+        CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0,
+              "W40 cross-check rejects 'A' when Fsys_GetMountDrives bit 'A' is 0");
+
+        g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+        CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'B' && g_w40_fsys_nand_probes == 0u,
+              "W40 Slot 2 /dev/mmcba lowercase 'b' resolves 'B'");
+
+        g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+        CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
+              g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+              "W40 NAND-only (/dev/nflasha15 mounted) probes all 14 SD devs and fails closed (drv==0, 0 NAND!)");
     }
 
     printf("ALL %u HOST ASSERTIONS PASSED (test_xpan_stills_v1)\n", g_asserts_passed);

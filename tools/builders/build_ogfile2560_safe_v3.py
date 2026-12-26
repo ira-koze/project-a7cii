@@ -83,11 +83,15 @@ def parse_elf64_syms_and_check_zero_data(elf_bytes: bytes, names):
     return syms
 
 # 1. Host unit-test FIRST (-O2 -Wall -Wextra -Werror)!
-run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
-     str(_paths.find_file("test_og_height_resolver_v3.c")),
-     str(_paths.find_file("og_height_resolver_v3.c")),
-     "-o", str(_paths.host_exe((_paths.work_dir("build_ogfile2560_safe_v3") / "test_og_height_resolver_v3.exe")))])
-print(run([str(_paths.host_exe((_paths.work_dir("build_ogfile2560_safe_v3") / "test_og_height_resolver_v3.exe")))]).strip())
+if not _paths.skip_host_tests():
+    _test_exe = _paths.host_exe(_paths.work_dir("build_ogfile2560_safe_v3") / "test_og_height_resolver_v3.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
+         str(_paths.find_file("test_og_height_resolver_v3.c")),
+         str(_paths.find_file("og_height_resolver_v3.c")),
+         "-o", str(_test_exe)])
+    print(run([str(_test_exe)]).strip())
+else:
+    print("  [SKIP] Host test_og_height_resolver_v3 skipped (A7CII_SKIP_HOST_TESTS=1)")
 
 # 2. Collect ALL 4K + 1080p av-cam.bin writes (including AVC prof+0x90 aux height & 1080p prof+0xa7 Level 5.1!)
 def collect_av_sites():

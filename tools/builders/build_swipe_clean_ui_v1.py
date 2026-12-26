@@ -43,8 +43,8 @@ HELPER_C2  = CT6_DIR / "helper_c2"
 HELPER_PP  = CT6_DIR / "helper_pp"
 
 DESIGN     = "swipe_clean_ui_c2_v1"
-CAVE_VA    = 0x01655500
-CAVE_MAX   = 1280  # Verified 100%-free .rela.dyn tail gap 0x01655500..0x016559FF (below proxy_autogate @ 0x01655A00)
+CAVE_VA    = 0x01654C00
+CAVE_MAX   = 2048  # Verified 100%-free .rela.dyn tail gap 0x01654C00..0x016553FF (strictly below arcade_optin @ 0x01655400)
 
 HOOK_HIDE_R = 0x020E1078  # scr0132_0001_controller HIDE_ICON_RIGHT (Event 0x020F010D)
 HOOK_HIDE_L = 0x020E0FFC  # scr0132_0001_controller HIDE_ICON_LEFT  (Event 0x020F010B)
@@ -188,11 +188,13 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
         ("PRM_UNLOCK",     0x02E068CC, 0xA9B97BFD),
         ("PRM_NOTIFY_FF0", 0x02506FF0, 0xA9BC7BFD),
         ("PRM_NOTIFY_218", 0x02506218, 0x52800021),
+        ("PROP_FLUSH",     0x024CB494, 0xA9BD7BFD),
         ("CPW_GET_INST",   0x017937FC, 0xA9BD7BFD),
         ("CPW_HIDE_WGT",   0x01793BB4, 0xA9BE7BFD),
         ("GET_DISP_0F3B",  0x0287987C, 0xF002AEA0),
         ("GET_DISP_3552",  0x028A176C, 0xF002AD60),
         ("GET_DISP_3553",  0x028A1794, 0xF002AD60),
+        ("SYNC_1A61_FN",   0x02D99664, 0xA9B87BFD),
     ):
         got = struct.unpack_from("<I", appfw, va)[0]
         assert got == exp, f"Unexpected {name} @ 0x{va:x}: 0x{got:08x} != 0x{exp:08x}"
@@ -230,7 +232,7 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
         for b in range(va, va + len(ob)):
             assert b not in seen, f"Internal mp_lm overlap @ 0x{b:x}"
             seen.add(b)
-    assert len(mp_lm) <= 96, f"mp_lm entries {len(mp_lm)} > 96!"
+    assert len(mp_lm) <= 144, f"mp_lm entries {len(mp_lm)} > 144!"
     return mp_av, mp_lm
 
 
@@ -316,7 +318,7 @@ def main():
         "#define MP_LM_ORDERED 1",
         "#define MP_AV_FIRST 0x38f000UL",
         "#define MP_AV_BYTES 0x3000UL",
-        "#define MP_MAX 96",
+        "#define MP_MAX 144",
         "struct mp_site { u32 off; u8 len; u8 kind; u8 stock[16]; u8 changed[16]; };",
         "static const struct mp_site mp_av[] = {",
     ]

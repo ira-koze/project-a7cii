@@ -703,8 +703,83 @@ static void test_aarch64_linux_fcntl_flags(void) {
 #endif
 }
 
+static const char *g_mock_fsys_sd_dev = NULL;
+static int         g_mock_fsys_sd_drv = 0;
+static u32         g_mock_fsys_mask   = 0u;
+static int         g_mock_fsys_nflash_probed = 0;
+
+static int mock_fsys_get_drv(const char *dev) {
+    if (!dev) return 0;
+    if (strncmp(dev, "/dev/nflash", 11) == 0) {
+        g_mock_fsys_nflash_probed++;
+        return 'C';
+    }
+    if (g_mock_fsys_sd_dev && strcmp(dev, g_mock_fsys_sd_dev) == 0) {
+        return g_mock_fsys_sd_drv;
+    }
+    return 0;
+}
+
+static u32 mock_fsys_get_mask(void) {
+    return g_mock_fsys_mask;
+}
+
+static void test_w40_fsys_mbr_sd_detection(void) {
+    /* 1. Real ILCE-7CM2 MBR SDHC/SDXC: /dev/mmca returns 0, /dev/mmcaa returns 'A' (or 'a')! */
+    g_mock_fsys_nflash_probed = 0;
+    g_mock_fsys_sd_dev = "/dev/mmcaa";
+    g_mock_fsys_sd_drv = 'a';
+    g_mock_fsys_mask   = (1u << ('A' - 'A'));
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'A',
+          "W40 MBR /dev/mmcaa resolves 'A' when /dev/mmca==0");
+    CHECK(g_mock_fsys_nflash_probed == 0, "W40 probe NEVER touches /dev/nflash*");
+
+    /* 2. Optional Fsys_GetMountDrives (NULL) still resolves MBR /dev/mmcaa cleanly */
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, NULL, NULL) == 'A',
+          "W40 /dev/mmcaa resolves cleanly when Fsys_GetMountDrives is NULL");
+
+    /* 3. Slot 2 /dev/mmcba resolves 'B' */
+    g_mock_fsys_sd_dev = "/dev/mmcba";
+    g_mock_fsys_sd_drv = 'B';
+    g_mock_fsys_mask   = (1u << ('B' - 'A'));
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'B',
+          "W40 Slot 2 /dev/mmcba resolves 'B'");
+
+    /* 4. Unmounted bitmask rejects stale drive letter */
+    g_mock_fsys_mask = 0u;
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == '\0',
+          "W40 cleared mount bitmask rejects drive");
+
+    /* 5. NAND-only boot (ONLY /dev/nflasha15 mounted) strictly fails CLOSED with 0 NAND probes! */
+    g_mock_fsys_sd_dev = "/dev/nflasha15";
+    g_mock_fsys_sd_drv = 'C';
+    g_mock_fsys_mask   = 0xFFFFFFFFu;
+    u8 slots[3 * 0x70];
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha15", 14);
+    slots[0x19] = 'C';
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
+          "W40 NAND-only slot table strictly fails CLOSED (0 NAND!)");
+    CHECK(g_mock_fsys_nflash_probed == 0, "W40 slot cross-check NEVER calls Fsys_GetDriveLetter on /dev/nflash*");
+
+    /* 6. Live slot table cross-check accepts removable /dev/mmcae if custom partition */
+    g_mock_fsys_sd_dev = "/dev/mmcae";
+    g_mock_fsys_sd_drv = 'E';
+    g_mock_fsys_mask   = (1u << ('E' - 'A'));
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x70 + 0x04, "/dev/mmcae", 10);
+    slots[0x70 + 0x19] = 'E';
+    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'E',
+          "W40 live slot table cross-check accepts removable /dev/mmcae");
+    CHECK(aud_is_removable_sd_dev("/dev/mmcaa") == 1 && aud_is_removable_sd_dev("/dev/mssdadp0") == 1,
+          "W40 removable SD/MS prefix matcher accepts mmc & mssdadp");
+    CHECK(aud_is_removable_sd_dev("/dev/nflasha15") == 0 && aud_is_removable_sd_dev("/dev/nflasha29") == 0,
+          "W40 removable SD prefix matcher rejects all /dev/nflash* NAND");
+}
+
 int main(int argc, char **argv) {
     test_aarch64_linux_fcntl_flags();
+    test_w40_fsys_mbr_sd_detection();
     {
         /* Verify Ver. 2.01 eSOL PrFILE2 Fsys drive validation, path formatting & 3-way REC fusion */
         CHECK(aud_fsys_validate_sd_drive('A', 0x1u, 1) == 'A', "Fsys drive A mounted valid");

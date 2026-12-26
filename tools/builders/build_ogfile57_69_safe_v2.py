@@ -84,11 +84,15 @@ def parse_elf64_syms_and_check_zero_data(elf_bytes: bytes, names):
     return syms
 
 # 1. Exhaustive host unit tests FIRST (-O2 -Wall -Wextra -Werror)!
-run([str(PY), "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
-     str(_paths.find_file("test_og_57_69_resolver_v2.c")),
-     str(_paths.find_file("og_57_69_resolver_v2.c")),
-     "-o", str(_paths.host_exe((_paths.work_dir("build_ogfile57_69_safe_v2") / "test_og_57_69_resolver_v2.exe")))])
-print(run([str(_paths.host_exe((_paths.work_dir("build_ogfile57_69_safe_v2") / "test_og_57_69_resolver_v2.exe")))]).strip())
+if not _paths.skip_host_tests():
+    _test_exe = _paths.host_exe(_paths.work_dir("build_ogfile57_69_safe_v2") / "test_og_57_69_resolver_v2.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2", f"-I{_paths.SRC_DIR}", f"-I{_paths.WORK_ROOT}",
+         str(_paths.find_file("test_og_57_69_resolver_v2.c")),
+         str(_paths.find_file("og_57_69_resolver_v2.c")),
+         "-o", str(_test_exe)])
+    print(run([str(_test_exe)]).strip())
+else:
+    print("  [SKIP] Host test_og_57_69_resolver_v2 skipped (A7CII_SKIP_HOST_TESTS=1)")
 
 # 2. Collect av-cam.bin writes + guards cleanly for mode 0 (5.7K) or mode 1 (6.9K)
 def parse_existing_mp_av(design: str):

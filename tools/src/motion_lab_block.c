@@ -142,7 +142,11 @@ _Static_assert(__builtin_offsetof(struct ml_data, worker_state) == 0x20u, "dw[8]
 _Static_assert(__builtin_offsetof(struct ml_data, cancel_req)   == 0x30u, "dw[12] cancel_req");
 _Static_assert(sizeof(struct ml_data) <= 32768u, "ml_data must fit in 32 KB mapping");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct ml_hdr H = {
     MOTION_MAGIC, MOTION_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, ML_NROWS, 0u, 0u, { 0u, 0u }
@@ -911,7 +915,11 @@ static void ml_ensure_labels(volatile struct ml_data *d) {
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (Ver. 2.01 ABI: avail @ +0x40 returns 0 = ON)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 motion_avail(void) {
     volatile struct ml_data *d = DATA();
     ml_ensure_labels(d);

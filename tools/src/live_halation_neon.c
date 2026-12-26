@@ -502,6 +502,19 @@ static void lh_box_blur_pass(uint8_t *buf, uint8_t *tmp, uint32_t r) {
     for (uint32_t y = 0u; y < LH_HALF_H; ++y) {
         const uint8_t *src = buf + y * LH_HALF_W;
         uint8_t *dst       = tmp + y * LH_HALF_W;
+#if LH_USE_NEON
+        {
+            uint8x16_t z_acc = vdupq_n_u8(0u);
+            for (uint32_t x = 0u; x < LH_HALF_W; x += 16u) {
+                z_acc = vorrq_u8(z_acc, vld1q_u8(src + x));
+            }
+            if (vmaxvq_u8(z_acc) == 0u) {
+                uint8x16_t vz = vdupq_n_u8(0u);
+                for (uint32_t x = 0u; x < LH_HALF_W; x += 16u) vst1q_u8(dst + x, vz);
+                continue;
+            }
+        }
+#endif
         uint32_t acc       = (uint32_t)src[0] * (r + 1u);
         for (uint32_t k = 1u; k <= r; ++k) {
             acc += (uint32_t)src[k < LH_HALF_W ? k : (LH_HALF_W - 1u)];
@@ -1518,6 +1531,445 @@ void lh_blit_surface_under_hud(
                 y_rem += LH_OUT_H;
                 while (y_rem >= bmp_h) { y_rem -= bmp_h; sy++; }
             }
+        }
+    }
+}
+
+
+/* =========================================================================
+ * Wave 40 Zero-Lag Half-Res 320x240 Optical Halation + Row-NonZero Bitmask
+ * + 1-Instruction NEON 2x Upscale Under-HUD Blit (0 udiv/sdiv, 0 FP, 100% NEON==Scalar!)
+ * ========================================================================= */
+#define LH_HRES_W 320u
+#define LH_HRES_H 240u
+
+static inline uint32_t lh_rowpair_halo_nonzero(const uint8_t *r0, const uint8_t *r1) {
+#if LH_USE_NEON
+    uint8x16_t acc = vdupq_n_u8(0u);
+    for (uint32_t x = 0u; x < LH_HALF_W; x += 16u) {
+        acc = vorrq_u8(acc, vorrq_u8(vld1q_u8(r0 + x), vld1q_u8(r1 + x)));
+    }
+    return (vmaxvq_u8(acc) != 0u) ? 1u : 0u;
+#else
+    uint32_t acc = 0u;
+    for (uint32_t x = 0u; x < LH_HALF_W; ++x) {
+        acc |= (uint32_t)r0[x] | (uint32_t)r1[x];
+    }
+    return (acc != 0u) ? 1u : 0u;
+#endif
+}
+
+/* Half-res 320x240 halation-only renderer (4x fewer pixels -> fits in Cortex-A53 L2 cache!)
+ * Marks active non-zero half-rows in row_nz_mask[4] (240 bits); empty rows perform ZERO writes! */
+void lh_render_halation_half_ex(
+    lh_state_t        *st,
+    const lh_config_t *cfg,
+    const uint8_t     *uyvy_src,
+    uint32_t           src_h,
+    uint32_t           uyvy_stride,
+    uint16_t          *out_320x240,
+    uint32_t           out_y0_half,
+    uint32_t           out_h_half,
+    uint64_t           row_nz_mask[4])
+{
+    if (row_nz_mask) {
+        row_nz_mask[0] = 0ULL;
+        row_nz_mask[1] = 0ULL;
+        row_nz_mask[2] = 0ULL;
+        row_nz_mask[3] = 0ULL;
+    }
+    if (!st || !cfg || !uyvy_src || !out_320x240 || out_h_half == 0u ||
+        out_y0_half + out_h_half > LH_HRES_H || !cfg->halation_enable) {
+        return;
+    }
+
+    lh_extract_highlights_flex(
+        uyvy_src, src_h, uyvy_stride,
+        st->scratch.work.luma_160x90, st->scratch.work.hi_160x90,
+        cfg->hi_thresh, cfg->hi_gain_q4);
+    lh_box_blur_sep_2pass(st->scratch.work.hi_160x90, st->scratch.work.tmp_160x90, cfg->blur_radius);
+
+    uint8_t core_keep_lut[256];
+    {
+        uint32_t lo = (uint32_t)cfg->core_atten_lo;
+        uint32_t span = (lo < 255u) ? (255u - lo) : 0u;
+        uint64_t r_span = (span > 0u) ? (uint64_t)k_recip_q24[span] : 0ULL;
+        for (uint32_t y = 0u; y < 256u; ++y) {
+            if (y > lo && span > 0u) {
+                uint32_t drop = (uint32_t)(((uint64_t)((y - lo) * 224u) * r_span) >> 24);
+                core_keep_lut[y] = (uint8_t)((drop < 255u) ? (255u - drop) : 0u);
+            } else {
+                core_keep_lut[y] = 255u;
+            }
+        }
+    }
+
+    const uint16_t halo_rgb_base = (uint16_t)(
+        (((uint32_t)cfg->halo_r4 & 0xFu) << 12) |
+        (((uint32_t)cfg->halo_g4 & 0xFu) <<  8) |
+        (((uint32_t)cfg->halo_b4 & 0xFu) <<  4));
+    const uint32_t h_str = (uint32_t)cfg->halo_strength;
+
+#if LH_USE_NEON
+    const uint32_t neon_core_ok = (cfg->core_atten_lo >= 192u) ? 1u : 0u;
+    uint8x16x4_t v_core_tbl;
+    if (neon_core_ok) {
+        uint8_t c64[64];
+        uint32_t lo = (uint32_t)cfg->core_atten_lo;
+        for (uint32_t d = 0u; d < 64u; ++d) {
+            uint32_t yi = lo + d;
+            c64[d] = core_keep_lut[(yi <= 255u) ? yi : 255u];
+        }
+        v_core_tbl.val[0] = vld1q_u8(c64 +  0u);
+        v_core_tbl.val[1] = vld1q_u8(c64 + 16u);
+        v_core_tbl.val[2] = vld1q_u8(c64 + 32u);
+        v_core_tbl.val[3] = vld1q_u8(c64 + 48u);
+    }
+    const uint16x8_t v_hstr   = vdupq_n_u16((uint16_t)h_str);
+    const uint16x8_t v_13     = vdupq_n_u16(13u);
+    const uint16x8_t v_255    = vdupq_n_u16(255u);
+    const uint16x8_t v_lo     = vdupq_n_u16((uint16_t)cfg->core_atten_lo);
+    const uint16x8_t v_rgb    = vdupq_n_u16(halo_rgb_base);
+    const uint16x8_t v_zero16 = vdupq_n_u16(0u);
+#endif
+
+    uint32_t dda_vq2 = 0u;
+    uint32_t dda_rem = 0u;
+    const uint32_t vq2_span = LH_HALF_H * 4u;
+
+    for (uint32_t vy = 0u; vy < out_h_half; ++vy) {
+        uint32_t oy = out_y0_half + vy;
+        uint32_t hy0, fy;
+        if (out_h_half == 180u) {
+            hy0 = vy >> 1;
+            fy  = (vy & 1u) << 1;
+        } else if (out_h_half == LH_HRES_H) {
+            uint32_t vq2 = (vy * 3u) >> 1;
+            hy0 = vq2 >> 2;
+            fy  = vq2 & 3u;
+        } else {
+            hy0 = dda_vq2 >> 2;
+            fy  = dda_vq2 & 3u;
+            if (hy0 >= LH_HALF_H) {
+                hy0 = LH_HALF_H - 1u;
+                fy  = 0u;
+            }
+            dda_rem += vq2_span;
+            while (dda_rem >= out_h_half) {
+                dda_rem -= out_h_half;
+                dda_vq2++;
+            }
+        }
+        uint32_t hy1 = (hy0 + 1u < LH_HALF_H) ? (hy0 + 1u) : (LH_HALF_H - 1u);
+        const uint8_t *halo_r0 = st->scratch.work.hi_160x90 + hy0 * LH_HALF_W;
+        const uint8_t *halo_r1 = st->scratch.work.hi_160x90 + hy1 * LH_HALF_W;
+
+        /* Zero-write empty-row fast skip! Leaves row_nz_mask bit = 0 so UI thread skips row completely! */
+        if (!lh_rowpair_halo_nonzero(halo_r0, halo_r1)) {
+            continue;
+        }
+
+        const uint8_t *luma_r0 = st->scratch.work.luma_160x90 + hy0 * LH_HALF_W;
+        const uint8_t *luma_r1 = st->scratch.work.luma_160x90 + hy1 * LH_HALF_W;
+        uint16_t *fx_row = out_320x240 + oy * LH_HRES_W;
+
+        uint32_t wy0 = 4u - fy;
+        uint32_t wy1 = fy;
+        uint32_t by4 = (vy & 3u) << 2;
+        const uint32_t b0 = (uint32_t)k_bayer4x4[by4 | 0u];
+        const uint32_t b2 = (uint32_t)k_bayer4x4[by4 | 2u];
+        uint32_t row_any = 0u;
+        uint32_t hx0 = 0u;
+
+#if LH_USE_NEON
+        const uint8x8_t  v_wy0   = vdup_n_u8((uint8_t)wy0);
+        const uint8x8_t  v_wy1   = vdup_n_u8((uint8_t)wy1);
+        const uint16x8_t v_b16_0 = vdupq_n_u16((uint16_t)(b0 << 4));
+        const uint16x8_t v_b16_2 = vdupq_n_u16((uint16_t)(b2 << 4));
+        uint16x8_t v_row_or = v_zero16;
+
+        for (; hx0 + 8u < LH_HALF_W; hx0 += 8u) {
+            uint8x8_t h00 = vld1_u8(halo_r0 + hx0);
+            uint8x8_t h01 = vld1_u8(halo_r0 + hx0 + 1u);
+            uint8x8_t h10 = vld1_u8(halo_r1 + hx0);
+            uint8x8_t h11 = vld1_u8(halo_r1 + hx0 + 1u);
+            uint8x8_t h_any = vorr_u8(vorr_u8(h00, h01), vorr_u8(h10, h11));
+            uint16_t *dst = fx_row + (hx0 << 1);
+            if (vmaxv_u8(h_any) == 0u) {
+                vst1q_u16(dst + 0u, v_zero16);
+                vst1q_u16(dst + 8u, v_zero16);
+                continue;
+            }
+
+            uint8x8_t l00 = vld1_u8(luma_r0 + hx0);
+            uint8x8_t l01 = vld1_u8(luma_r0 + hx0 + 1u);
+            uint8x8_t l10 = vld1_u8(luma_r1 + hx0);
+            uint8x8_t l11 = vld1_u8(luma_r1 + hx0 + 1u);
+            uint8x8_t l_max = vmax_u8(vmax_u8(l00, l01), vmax_u8(l10, l11));
+            uint32_t no_core = (vmaxv_u8(l_max) <= cfg->core_atten_lo) ? 1u : 0u;
+
+            if (no_core || neon_core_ok) {
+                uint16x8_t hl = vmlal_u8(vmull_u8(h00, v_wy0), h10, v_wy1);
+                uint16x8_t hr = vmlal_u8(vmull_u8(h01, v_wy0), h11, v_wy1);
+                uint16x8_t hb0 = vrshrq_n_u16(vshlq_n_u16(hl, 2), 4);
+                uint16x8_t hb2 = vrshrq_n_u16(vshlq_n_u16(vaddq_u16(hl, hr), 1), 4);
+
+                uint16x8_t e0 = vminq_u16(vshrq_n_u16(vmulq_u16(hb0, v_hstr), 6), v_255);
+                uint16x8_t e2 = vminq_u16(vshrq_n_u16(vmulq_u16(hb2, v_hstr), 6), v_255);
+
+                if (no_core) {
+                    e0 = vshrq_n_u16(vsubq_u16(vshlq_n_u16(e0, 8), e0), 8);
+                    e2 = vshrq_n_u16(vsubq_u16(vshlq_n_u16(e2, 8), e2), 8);
+                } else {
+                    uint16x8_t yl = vmlal_u8(vmull_u8(l00, v_wy0), l10, v_wy1);
+                    uint16x8_t yr = vmlal_u8(vmull_u8(l01, v_wy0), l11, v_wy1);
+                    uint16x8_t yb0 = vrshrq_n_u16(vshlq_n_u16(yl, 2), 4);
+                    uint16x8_t yb2 = vrshrq_n_u16(vshlq_n_u16(vaddq_u16(yl, yr), 1), 4);
+                    uint16x8_t ck0, ck2;
+                    lh_neon_core_keep_pair(v_core_tbl, v_lo, yb0, yb2, &ck0, &ck2);
+                    e0 = vshrq_n_u16(vmulq_u16(e0, ck0), 8);
+                    e2 = vshrq_n_u16(vmulq_u16(e2, ck2), 8);
+                }
+
+                uint16x8_t q0 = vbicq_u16(vminq_u16(vshrq_n_u16(vmlaq_u16(v_b16_0, e0, v_13), 8), v_13), vceqq_u16(hb0, v_zero16));
+                uint16x8_t q2 = vbicq_u16(vminq_u16(vshrq_n_u16(vmlaq_u16(v_b16_2, e2, v_13), 8), v_13), vceqq_u16(hb2, v_zero16));
+                v_row_or = vorrq_u16(v_row_or, vorrq_u16(q0, q2));
+
+                uint16x8x2_t px;
+                px.val[0] = vbicq_u16(vorrq_u16(v_rgb, q0), vceqq_u16(q0, v_zero16));
+                px.val[1] = vbicq_u16(vorrq_u16(v_rgb, q2), vceqq_u16(q2, v_zero16));
+                vst2q_u16(dst, px);
+                continue;
+            }
+
+            for (uint32_t k = 0u; k < 8u; ++k) {
+                uint32_t cx0 = hx0 + k;
+                uint32_t cx1 = cx0 + 1u;
+                uint32_t h00s = halo_r0[cx0], h01s = halo_r0[cx1];
+                uint32_t h10s = halo_r1[cx0], h11s = halo_r1[cx1];
+                uint16_t *p = fx_row + (cx0 << 1);
+                if ((h00s | h01s | h10s | h11s) == 0u) {
+                    p[0] = 0u; p[1] = 0u;
+                    continue;
+                }
+                uint32_t hl = h00s * wy0 + h10s * wy1;
+                uint32_t hr = h01s * wy0 + h11s * wy1;
+                uint32_t yl = (uint32_t)luma_r0[cx0] * wy0 + (uint32_t)luma_r1[cx0] * wy1;
+                uint32_t yr = (uint32_t)luma_r0[cx1] * wy0 + (uint32_t)luma_r1[cx1] * wy1;
+                uint32_t hbs[2] = { (hl * 4u + 8u) >> 4, (hl * 2u + hr * 2u + 8u) >> 4 };
+                uint32_t ybs[2] = { (yl * 4u + 8u) >> 4, (yl * 2u + yr * 2u + 8u) >> 4 };
+                uint32_t bs[2]  = { b0, b2 };
+                for (uint32_t fx = 0u; fx < 2u; ++fx) {
+                    uint32_t hb = hbs[fx];
+                    if (hb == 0u) {
+                        p[fx] = 0u;
+                    } else {
+                        uint32_t he = (hb * h_str) >> 6;
+                        if (he > 255u) he = 255u;
+                        he = (he * (uint32_t)core_keep_lut[ybs[fx]]) >> 8;
+                        uint32_t hq = (he * 13u + (bs[fx] << 4)) >> 8;
+                        if (hq > 13u) hq = 13u;
+                        p[fx] = hq ? (uint16_t)(halo_rgb_base | hq) : 0u;
+                        row_any |= hq;
+                    }
+                }
+            }
+        }
+        if (vmaxvq_u16(v_row_or) != 0u) row_any = 1u;
+#endif
+        for (; hx0 < LH_HALF_W; ++hx0) {
+            uint32_t hx1 = (hx0 + 1u < LH_HALF_W) ? (hx0 + 1u) : (LH_HALF_W - 1u);
+            uint32_t h00 = halo_r0[hx0], h01 = halo_r0[hx1];
+            uint32_t h10 = halo_r1[hx0], h11 = halo_r1[hx1];
+            uint16_t *p = fx_row + (hx0 << 1);
+            if ((h00 | h01 | h10 | h11) == 0u) {
+                p[0] = 0u; p[1] = 0u;
+                continue;
+            }
+            uint32_t hl = h00 * wy0 + h10 * wy1;
+            uint32_t hr = h01 * wy0 + h11 * wy1;
+            uint32_t yl = (uint32_t)luma_r0[hx0] * wy0 + (uint32_t)luma_r1[hx0] * wy1;
+            uint32_t yr = (uint32_t)luma_r0[hx1] * wy0 + (uint32_t)luma_r1[hx1] * wy1;
+            uint32_t hbs[2] = { (hl * 4u + 8u) >> 4, (hl * 2u + hr * 2u + 8u) >> 4 };
+            uint32_t ybs[2] = { (yl * 4u + 8u) >> 4, (yl * 2u + yr * 2u + 8u) >> 4 };
+            uint32_t bs[2]  = { b0, b2 };
+            for (uint32_t fx = 0u; fx < 2u; ++fx) {
+                uint32_t hb = hbs[fx];
+                if (hb == 0u) {
+                    p[fx] = 0u;
+                } else {
+                    uint32_t he = (hb * h_str) >> 6;
+                    if (he > 255u) he = 255u;
+                    he = (he * (uint32_t)core_keep_lut[ybs[fx]]) >> 8;
+                    uint32_t hq = (he * 13u + (bs[fx] << 4)) >> 8;
+                    if (hq > 13u) hq = 13u;
+                    p[fx] = hq ? (uint16_t)(halo_rgb_base | hq) : 0u;
+                    row_any |= hq;
+                }
+            }
+        }
+
+        if (row_any && row_nz_mask) {
+            row_nz_mask[oy >> 6] |= (1ULL << (oy & 63u));
+        }
+    }
+}
+
+/* 1-instruction NEON 2x horizontal pixel doubler (320 -> 640 RGBA4444 in hot L1 stack buffer) */
+static inline void lh_expand_320_to_640(const uint16_t *src320, uint16_t *dst640) {
+    uint32_t x = 0u;
+#if LH_USE_NEON
+    for (; x < LH_HRES_W; x += 8u) {
+        uint16x8_t v = vld1q_u16(src320 + x);
+        vst1q_u16(dst640 + (x << 1) + 0u, vzip1q_u16(v, v));
+        vst1q_u16(dst640 + (x << 1) + 8u, vzip2q_u16(v, v));
+    }
+#else
+    for (; x < LH_HRES_W; ++x) {
+        uint16_t px = src320[x];
+        dst640[(x << 1) + 0u] = px;
+        dst640[(x << 1) + 1u] = px;
+    }
+#endif
+}
+
+/* Ultra-fast Under-HUD blit for half-res 320x240 halation with row_nz bitmask skipping empty rows! */
+void lh_blit_half_surface_under_hud(
+    void           *dst_virt,
+    uint32_t        bmp_w,
+    uint32_t        bmp_h,
+    uint32_t        rowpx,
+    uint32_t        fmt,
+    const uint16_t *fx_320x240,
+    uint32_t        active_y0_half,
+    uint32_t        active_h_half,
+    const uint64_t  row_nz_mask[4])
+{
+    if (!dst_virt || !fx_320x240 || bmp_w == 0u || bmp_h == 0u || rowpx < bmp_w || active_h_half == 0u) {
+        return;
+    }
+    if (active_y0_half >= LH_HRES_H) return;
+    if (active_y0_half + active_h_half > LH_HRES_H) active_h_half = LH_HRES_H - active_y0_half;
+
+    uint16_t exp640[LH_OUT_W];
+
+    if (fmt == 1u) {
+        uint16_t *dst16 = (uint16_t *)dst_virt;
+        if (bmp_w == LH_OUT_W && bmp_h == LH_OUT_H) {
+            for (uint32_t vy = 0u; vy < active_h_half; ++vy) {
+                uint32_t hy = active_y0_half + vy;
+                if (row_nz_mask && (((row_nz_mask[hy >> 6] >> (hy & 63u)) & 1ULL) == 0ULL)) {
+                    continue;
+                }
+                lh_expand_320_to_640(fx_320x240 + hy * LH_HRES_W, exp640);
+                uint32_t oy = hy << 1;
+                lh_composite_row_rgba4444_n(dst16 + (oy + 0u) * rowpx, exp640, LH_OUT_W);
+                lh_composite_row_rgba4444_n(dst16 + (oy + 1u) * rowpx, exp640, LH_OUT_W);
+            }
+            return;
+        }
+        uint32_t dy0 = lh_div_exact_u32(active_y0_half * bmp_h, LH_HRES_H);
+        uint32_t dy1 = lh_div_exact_u32((active_y0_half + active_h_half) * bmp_h, LH_HRES_H);
+        if (dy1 > bmp_h) dy1 = bmp_h;
+        uint32_t sy_sh = 0u;
+        uint64_t sy_r  = lh_nr_recip_setup64(bmp_h, &sy_sh);
+        uint32_t sy    = lh_nr_div_apply64(dy0 * LH_HRES_H, bmp_h, sy_r, sy_sh);
+        uint32_t y_rem = dy0 * LH_HRES_H - sy * bmp_h;
+        uint64_t x_step = (bmp_w <= 2048u) ? lh_calc_x_step_q32(bmp_w) : 0ULL;
+        uint16_t chunk[64];
+        uint32_t last_hy = 0xFFFFFFFFu;
+        for (uint32_t dy = dy0; dy < dy1; ++dy) {
+            uint32_t sy_cl = (sy < LH_HRES_H) ? sy : (LH_HRES_H - 1u);
+            if (!row_nz_mask || (((row_nz_mask[sy_cl >> 6] >> (sy_cl & 63u)) & 1ULL) != 0ULL)) {
+                if (sy_cl != last_hy) {
+                    lh_expand_320_to_640(fx_320x240 + sy_cl * LH_HRES_W, exp640);
+                    last_hy = sy_cl;
+                }
+                uint16_t *drow = dst16 + dy * rowpx;
+                if (bmp_w == LH_OUT_W) {
+                    lh_composite_row_rgba4444_n(drow, exp640, LH_OUT_W);
+                } else if (x_step != 0ULL) {
+                    uint64_t acc = 0ULL;
+                    for (uint32_t dx = 0u; dx < bmp_w; dx += 64u) {
+                        uint32_t take = bmp_w - dx;
+                        if (take > 64u) take = 64u;
+                        for (uint32_t k = 0u; k < take; ++k) {
+                            chunk[k] = exp640[(uint32_t)(acc >> 32)];
+                            acc += x_step;
+                        }
+                        lh_composite_row_rgba4444_n(drow + dx, chunk, take);
+                    }
+                } else {
+                    uint32_t sx = 0u, x_rem = 0u;
+                    for (uint32_t dx = 0u; dx < bmp_w; ++dx) {
+                        uint16_t sp = exp640[sx];
+                        if ((sp & 0xFu) != 0u) drow[dx] = lh_composite_under_hud_rgba4444(drow[dx], sp);
+                        x_rem += LH_OUT_W;
+                        while (x_rem >= bmp_w) { x_rem -= bmp_w; sx++; }
+                    }
+                }
+            }
+            y_rem += LH_HRES_H;
+            while (y_rem >= bmp_h) { y_rem -= bmp_h; sy++; }
+        }
+    } else if (fmt == 2u) {
+        uint32_t *dst32 = (uint32_t *)dst_virt;
+        if (bmp_w == LH_OUT_W && bmp_h == LH_OUT_H) {
+            for (uint32_t vy = 0u; vy < active_h_half; ++vy) {
+                uint32_t hy = active_y0_half + vy;
+                if (row_nz_mask && (((row_nz_mask[hy >> 6] >> (hy & 63u)) & 1ULL) == 0ULL)) {
+                    continue;
+                }
+                lh_expand_320_to_640(fx_320x240 + hy * LH_HRES_W, exp640);
+                uint32_t oy = hy << 1;
+                lh_composite_row_abgr8888_from_rgba4444_n(dst32 + (oy + 0u) * rowpx, exp640, LH_OUT_W);
+                lh_composite_row_abgr8888_from_rgba4444_n(dst32 + (oy + 1u) * rowpx, exp640, LH_OUT_W);
+            }
+            return;
+        }
+        uint32_t dy0 = lh_div_exact_u32(active_y0_half * bmp_h, LH_HRES_H);
+        uint32_t dy1 = lh_div_exact_u32((active_y0_half + active_h_half) * bmp_h, LH_HRES_H);
+        if (dy1 > bmp_h) dy1 = bmp_h;
+        uint32_t sy_sh = 0u;
+        uint64_t sy_r  = lh_nr_recip_setup64(bmp_h, &sy_sh);
+        uint32_t sy    = lh_nr_div_apply64(dy0 * LH_HRES_H, bmp_h, sy_r, sy_sh);
+        uint32_t y_rem = dy0 * LH_HRES_H - sy * bmp_h;
+        uint64_t x_step = (bmp_w <= 2048u) ? lh_calc_x_step_q32(bmp_w) : 0ULL;
+        uint16_t chunk[64];
+        uint32_t last_hy = 0xFFFFFFFFu;
+        for (uint32_t dy = dy0; dy < dy1; ++dy) {
+            uint32_t sy_cl = (sy < LH_HRES_H) ? sy : (LH_HRES_H - 1u);
+            if (!row_nz_mask || (((row_nz_mask[sy_cl >> 6] >> (sy_cl & 63u)) & 1ULL) != 0ULL)) {
+                if (sy_cl != last_hy) {
+                    lh_expand_320_to_640(fx_320x240 + sy_cl * LH_HRES_W, exp640);
+                    last_hy = sy_cl;
+                }
+                uint32_t *drow = dst32 + dy * rowpx;
+                if (bmp_w == LH_OUT_W) {
+                    lh_composite_row_abgr8888_from_rgba4444_n(drow, exp640, LH_OUT_W);
+                } else if (x_step != 0ULL) {
+                    uint64_t acc = 0ULL;
+                    for (uint32_t dx = 0u; dx < bmp_w; dx += 64u) {
+                        uint32_t take = bmp_w - dx;
+                        if (take > 64u) take = 64u;
+                        for (uint32_t k = 0u; k < take; ++k) {
+                            chunk[k] = exp640[(uint32_t)(acc >> 32)];
+                            acc += x_step;
+                        }
+                        lh_composite_row_abgr8888_from_rgba4444_n(drow + dx, chunk, take);
+                    }
+                } else {
+                    uint32_t sx = 0u, x_rem = 0u;
+                    for (uint32_t dx = 0u; dx < bmp_w; ++dx) {
+                        uint16_t sp = exp640[sx];
+                        if ((sp & 0xFu) != 0u) drow[dx] = lh_composite_under_hud_abgr8888_from_rgba4444(drow[dx], sp);
+                        x_rem += LH_OUT_W;
+                        while (x_rem >= bmp_w) { x_rem -= bmp_w; sx++; }
+                    }
+                }
+            }
+            y_rem += LH_HRES_H;
+            while (y_rem >= bmp_h) { y_rem -= bmp_h; sy++; }
         }
     }
 }

@@ -42,9 +42,12 @@
 #define _GNU_SOURCE
 #endif
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
+#ifdef __linux__
 #include <sys/syscall.h>
 #include <linux/futex.h>
+#endif
 #endif
 #include <math.h>
 #include <stdint.h>
@@ -301,8 +304,11 @@ static void sfx_host_mt_wait(volatile u32 *addr, u32 expected, void *ctx) {
 #ifdef _WIN32
     (void)addr; (void)expected;
     SwitchToThread();
-#else
+#elif defined(__linux__)
     (void)syscall(SYS_futex, (void *)addr, FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
+#else
+    (void)addr; (void)expected;
+    sched_yield();
 #endif
 }
 
@@ -310,8 +316,10 @@ static void sfx_host_mt_wake(volatile u32 *addr, void *ctx) {
     (void)ctx;
 #ifdef _WIN32
     (void)addr;
-#else
+#elif defined(__linux__)
     (void)syscall(SYS_futex, (void *)addr, FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0);
+#else
+    (void)addr;
 #endif
 }
 
@@ -822,7 +830,7 @@ static struct test_img decode_verify_jpeg(const u8 *jpg, u32 len, u32 expected_s
                         CHECK(sym >= 0 && sym <= 11, "bad DC sym");
                         s32 dv = 0;
                         for (int b = 0; b < sym; b++) { s32 bit; NEXT_BIT(bit); dv = (dv << 1) | bit; }
-                        if (sym > 0 && dv < (1 << (sym - 1))) dv += (-1 << sym) + 1;
+                        if (sym > 0 && dv < (1 << (sym - 1))) dv += -(1 << sym) + 1;
                         dcp[c] += dv;
                         coef[0] = dcp[c];
 
@@ -845,7 +853,7 @@ static struct test_img decode_verify_jpeg(const u8 *jpg, u32 len, u32 expected_s
                             CHECK(k < 64u, "AC run overflow");
                             s32 av = 0;
                             for (u32 b = 0; b < s; b++) { s32 bit; NEXT_BIT(bit); av = (av << 1) | bit; }
-                            if (av < (1 << (s - 1u))) av += (-1 << s) + 1;
+                            if (av < (1 << (s - 1u))) av += -(1 << s) + 1;
                             coef[zz[k++]] = av;
                         }
 
@@ -2643,6 +2651,57 @@ static void test_wave33_2_optical_mist_hdf_and_color_chrome(struct sfx_workspace
     free(hi_jpg); free(out_jpg); img_free(&hi); img_free(&cc);
 }
 
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'b';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
+static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
+    g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+    CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
+          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' must resolve 'A' on first probe!");
+    CHECK(sfx_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
+          "W40 optional Fsys_GetMountDrives==NULL must still resolve /dev/mmcaa -> 'A'!");
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0,
+          "W40 cross-check must reject 'A' when mount bit 'A' is 0!");
+
+    g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'B' && g_w40_fsys_nand_probes == 0u,
+          "W40 Slot 2 /dev/mmcba lowercase 'b' must resolve 'B'!");
+
+    g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(sfx_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
+          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          "W40 NAND-only (/dev/nflasha15 mounted) must fail closed (drv==0, 0 NAND probes!)");
+    printf("      14. [Wave 40 #339] Ver. 2.01 /dev/mmcaa MBR-SDHC/SDXC probe + 0-NAND fail-closed: PASS!\n");
+}
+
 int main(int argc, char **argv) {
     const char *libmpr_path = (argc > 1) ? argv[1] : NULL;
     printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 25 [P2-03]) ===\n");
@@ -2667,12 +2726,13 @@ int main(int argc, char **argv) {
     test_wave24_per_stock_grain_and_clean_copy(ws);
     test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(ws);
     test_wave33_2_optical_mist_hdf_and_color_chrome(ws);
+    test_wave40_fsys_mmcaa_and_zero_nand();
 
     free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);
-    printf("=== ALL 13/13 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
+    printf("=== ALL 14/14 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
            (double)g_peak_mmap_bytes / (1024.0 * 1024.0));
     return 0;
 }

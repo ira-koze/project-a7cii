@@ -22,7 +22,9 @@ typedef unsigned int  u32;
 /* Entry 1 (0x1656880): Replaces ret @ 0x28a06d8 (PRM_home_screen_state st @ 0x8025640)
    Wave 25 [P3-02]: Gate inhibit clearing strictly on sm == 2u (Stills) || sm == 3u (Movie)
    so Playback (sm == 4) & USB Mass Storage / other modes keep 100% stock Sony inhibit guards! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.big6_home")))
+#endif
 u8 *big6_clr_home_state(u8 *st) {
     u32 sm = *(const volatile u32 *)(st - OFF_HOME_ST_TO_SYSMODE);
     if (sm == 2u || sm == 3u) {
@@ -35,7 +37,9 @@ u8 *big6_clr_home_state(u8 *st) {
 /* Entry 2: Replaces ret @ 0x286c5ec (MID 0x3eb Swipe Down st @ 0x7e72e90)
    Clears global inhibit (+0x14), row 0 Open Home Screen (+0x15), row 1 Off (+0x16), and +0x17 pad.
    HAITA[0x07c4] is already unconditional (0x28bbb68). */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.big6_swipe")))
+#endif
 u8 *big6_clr_swipe_down(u8 *st) {
     *(volatile u32 *)(st + 0x14) = 0u;
     return st;

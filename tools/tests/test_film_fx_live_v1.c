@@ -29,12 +29,16 @@
  *        - Clean teardown on preset == 0 AND Level 38 shutdown == 1 (0 scratch leaks, 0 DMM leaks!)
  *   5. All 7 Menu Callbacks (aliases 896..902) + UXMB v1 Toast Bus (UX_SRC_FILMFX == 22u)
  */
+#if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200112L
+#endif
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "film_fx_live_block.c"
 
@@ -50,6 +54,14 @@ extern void ref_lh_render_surface_ex(lh_state_t *st, const lh_config_t *cfg,
 extern void ref_lh_blit_surface_under_hud(void *dst_virt, uint32_t bmp_w, uint32_t bmp_h,
                                           uint32_t rowpx, uint32_t fmt, const uint16_t *fx_640x480,
                                           uint32_t active_y0, uint32_t active_h);
+extern void ref_lh_render_halation_half_ex(lh_state_t *st, const lh_config_t *cfg,
+                                           const uint8_t *uyvy_src, uint32_t src_h, uint32_t uyvy_stride,
+                                           uint16_t *out_320x240, uint32_t out_y0_half, uint32_t out_h_half,
+                                           uint64_t row_nz_mask[4]);
+extern void ref_lh_blit_half_surface_under_hud(void *dst_virt, uint32_t bmp_w, uint32_t bmp_h,
+                                               uint32_t rowpx, uint32_t fmt, const uint16_t *fx_320x240,
+                                               uint32_t active_y0_half, uint32_t active_h_half,
+                                               const uint64_t row_nz_mask[4]);
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -69,6 +81,8 @@ static u32 g_sysmode        = 3u;     /* Movie */
 static u32 g_rec_status     = 0u;     /* STANDBY */
 static u32 g_active_sid     = 0u;     /* LCD LiveView */
 static u32 g_scope_mode     = 0u;     /* scope_osd Off */
+static u32 g_og_mode        = 0u;     /* og_menu Off */
+static u32 g_ff60_mode      = 0u;     /* ff60p_menu Off */
 static u32 g_dmm_yield      = 0u;     /* optional 'DMYL' flag */
 static u64 g_now_ms         = 1000ULL;
 static u32 g_redraw_count   = 0u;
@@ -148,6 +162,8 @@ static void reset_mock_env(void) {
     g_rec_status     = 0u;
     g_active_sid     = 0u;
     g_scope_mode     = 0u;
+    g_og_mode        = 0u;
+    g_ff60_mode      = 0u;
     g_dmm_yield      = 0u;
     g_now_ms         = 1000ULL;
     g_redraw_count   = 0u;
@@ -179,6 +195,8 @@ u32  ffx_host_sysmode(void)       { return g_sysmode; }
 u32  ffx_host_rec_status(void)    { return g_rec_status; }
 u32  ffx_host_active_sid(void)    { return g_active_sid; }
 u32  ffx_host_peer_scope(u32 *y)  { if (y) *y = g_dmm_yield; return g_scope_mode; }
+u32  ffx_host_peer_og_mode(void)  { return g_og_mode; }
+u32  ffx_host_peer_ff60_mode(void){ return g_ff60_mode; }
 u64  ffx_host_monotonic_ms(void)  { return g_now_ms; }
 void ffx_host_request_redraw(void){ g_redraw_count++; }
 u32  ffx_host_label_make(void)    { return 1u; }
@@ -686,20 +704,54 @@ static void test_runtime_engine_and_coexistence(void) {
     CHECK(g_ffx_host_data.src_kind == 2u && g_devmem_reads > 0u, "LC PRC + Linux DRAM read succeeded");
     CHECK(g_dmm_acquires == g_dmm_releases, "DMM balanced after 4096 B fallback");
 
-    /* Step 10 (Wave 38 60fps LC PRC Priority & Dedup): when BOTH LC PRC and AdamSequencer are live,
-     * LC PRC (192 B DMA, unconditional 60fps) is preferred and deduplicates identical frames with 0 pixel DMAs! */
+    /* Step 10 (Wave 40 Zero-Lag AdamSequencer Priority + LC PRC Anti-Stall + Open-Gate/Stills Full-Frame):
+     *   10A: When BOTH AdamSequencer and LC PRC are live, AdamSequencer (4-slot completion ring) is PRIMARY!
+     *   10B: Stills (sm==2) with valid_h==180 ALWAYS renders full-frame [0..480) (fixes 16:9 cutoff)!
+     *   10C: Movie (sm==3) with valid_h==180 + Open Gate (og_mode in {1,2,6} or ff60_mode==2) -> FULL [0..480)!
+     *   10D: Movie (sm==3) with valid_h==180 + 2.4:1 CinemaScope (og_mode=3 / ff60_mode=3) -> [106..374)!
+     *   10E: LC PRC fallback anti-stall cap: max 2 consecutive dup skips, then forces fresh capture! */
     g_dmm_fail_60k = 0u;
     g_use_adam = 1u;
     g_use_lc = 1u;
     g_linux_bank = 0u;
-    g_frame_seq++;
+    g_src_h = 180u;
+    g_sysmode = 2u; /* Stills with valid_h==180 -> MUST map to FULL [0..480)! */
+    g_ffx_host_data.preset = LH_PRESET_HALATION_800T;
+    g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
     g_pixel_dmas = 0u;
-    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.src_kind == 2u && g_pixel_dmas == 2u,
-          "Wave 38 prefers unconditional 60fps LC PRC (192 B DMA) when both LC & Adam are live");
-    u32 dup_before = g_ffx_host_data.dup_skips;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.src_kind == 1u && g_pixel_dmas == 2u,
+          "Wave 40 prefers 4-slot AdamSequencer ring (zero AE-cadence stall) when both Adam & LC are live");
+    CHECK(g_ffx_host_data.active_y0 == 0u && g_ffx_host_data.active_h == 480u && sc->fb_is_half[g_ffx_host_data.front_idx] == 1u,
+          "Wave 40 Stills (sm==2, valid_h==180) renders FULL-FRAME [0..480) using fast half-res 320x240 halation!");
+
+    /* Movie 3:2 Open Gate (og_mode=1, valid_h==180) -> FULL-FRAME [0..480)! */
+    g_sysmode = 3u; g_og_mode = 1u; g_ff60_mode = 0u;
+    g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.active_y0 == 0u && g_ffx_host_data.active_h == 480u,
+          "Wave 40 Movie 4K 3:2 Open Gate (valid_h==180) renders FULL-FRAME [0..480)!");
+
+    /* Movie FF60P 3:2 Open Gate (ff60_mode=2, valid_h==180) -> FULL-FRAME [0..480)! */
+    g_og_mode = 0u; g_ff60_mode = 2u;
+    g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.active_y0 == 0u && g_ffx_host_data.active_h == 480u,
+          "Wave 40 Movie FF60P 3:2 Open Gate (valid_h==180) renders FULL-FRAME [0..480)!");
+
+    /* Movie 2.4:1 CinemaScope (og_mode=3, valid_h==180) -> exact [106..374)! */
+    g_og_mode = 3u; g_ff60_mode = 0u;
+    g_frame_seq++; g_ring_count++; g_ring_widx = (g_ring_widx + 1u) & 3u;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.active_y0 == 106u && g_ffx_host_data.active_h == 268u,
+          "Wave 40 Movie 2.4:1 CinemaScope maps to exact [106..374)!");
+    g_og_mode = 0u;
+
+    /* LC PRC fallback anti-stall cap: skips at most 2 consecutive identical tokens, then forces fresh capture! */
+    g_use_adam = 0u; g_use_lc = 1u; g_frame_seq++;
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_ffx_host_data.src_kind == 2u, "LC fallback capture ok");
+    u32 cap_lc0 = g_ffx_host_data.frames_captured;
     g_pixel_dmas = 0u;
-    CHECK(ffx_worker_step(&io, sc) == 1 && g_pixel_dmas == 0u && g_ffx_host_data.dup_skips == dup_before + 1u,
-          "LC PRC duplicate frame fast-skips with 0 pixel DMAs");
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_pixel_dmas == 0u, "LC skip #1 ok");
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_pixel_dmas == 0u, "LC skip #2 ok");
+    CHECK(ffx_worker_step(&io, sc) == 1 && g_pixel_dmas == 2u && g_ffx_host_data.frames_captured == cap_lc0 + 1u,
+          "Wave 40 LC fallback anti-stall cap forces fresh capture after 2 skips (0 freeze!)");
     ffx_dmm_release(&io);
     CHECK(g_dmm_acquires == g_dmm_releases, "DMM balanced after Step 10");
 
@@ -744,10 +796,159 @@ static void test_runtime_engine_and_coexistence(void) {
     }
 }
 
+/* =========================================================================
+ * Test Suite 4: Wave 40 Half-Res 320x240 + row_nz NEON==Scalar Parity & Latency Benchmark
+ * ========================================================================= */
+static u64 test_now_ns(void) {
+#if defined(_WIN32)
+    return (u64)clock() * (1000000000ULL / (u64)CLOCKS_PER_SEC);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (u64)ts.tv_sec * 1000000000ULL + (u64)ts.tv_nsec;
+#endif
+}
+
+static void test_wave40_halfres_and_bench(void) {
+    static lh_state_t st_neon, st_ref;
+    static u16 hfb_n[320u * 240u], hfb_r[320u * 240u];
+    static u16 ov_n[LH_OUT_W * LH_OUT_H], ov_r[LH_OUT_W * LH_OUT_H];
+    static u32 ov32_n[LH_OUT_W * LH_OUT_H], ov32_r[LH_OUT_W * LH_OUT_H];
+    static u16 sc16_n[720u * 540u], sc16_r[720u * 540u];
+    static u16 full_fb[LH_OUT_W * LH_OUT_H];
+
+    lh_init(&st_neon, 0x35A7C201u);
+    ref_lh_init(&st_ref, 0x35A7C201u);
+
+    /* Test all 3 active bands: Open Gate/Stills [0..240), 16:9 [30..210), 2.4:1 [53..187) */
+    const u32 bands[3][3] = { { 180u, 0u, 240u }, { 180u, 30u, 180u }, { 180u, 53u, 134u } };
+    const lh_preset_t presets[2] = { LH_PRESET_HALATION_250D, LH_PRESET_HALATION_800T };
+    for (u32 b = 0u; b < 3u; b++) {
+        build_test_scene_uyvy(g_mock_uyvy, bands[b][0], 640u);
+        for (u32 pi = 0u; pi < 2u; pi++) {
+            lh_config_t cfg = lh_config_for_preset(presets[pi]);
+            uint64_t nz_n[4], nz_r[4];
+            memset(hfb_n, 0, sizeof(hfb_n));
+            memset(hfb_r, 0, sizeof(hfb_r));
+            lh_render_halation_half_ex(&st_neon, &cfg, g_mock_uyvy, bands[b][0], 640u, hfb_n, bands[b][1], bands[b][2], nz_n);
+            ref_lh_render_halation_half_ex(&st_ref, &cfg, g_mock_uyvy, bands[b][0], 640u, hfb_r, bands[b][1], bands[b][2], nz_r);
+            CHECK(memcmp(nz_n, nz_r, sizeof(nz_n)) == 0, "Half-res row_nz bitmask NEON == Scalar");
+            CHECK(memcmp(hfb_n, hfb_r, sizeof(hfb_n)) == 0, "Half-res 320x240 halation surface NEON == Scalar");
+
+            /* Verify sparse row_nz actually skips dark rows & marks bulb rows active! */
+            u32 active_rows = 0u;
+            for (u32 y = 0u; y < 240u; y++) {
+                if ((nz_n[y >> 6] >> (y & 63u)) & 1ULL) active_rows++;
+            }
+            CHECK(active_rows > 10u && active_rows < bands[b][2],
+                  "row_nz skips dark empty rows while keeping bulb halation rows active!");
+
+            /* RGBA4444 640x480 blit parity + HUD preservation */
+            memset(ov_n, 0, sizeof(ov_n)); memset(ov_r, 0, sizeof(ov_r));
+            for (u32 x = 300u; x < 340u; x++) {
+                ov_n[240u * 640u + x] = 0xFFFFu; ov_r[240u * 640u + x] = 0xFFFFu;
+                ov_n[241u * 640u + x] = 0xFFF7u; ov_r[241u * 640u + x] = 0xFFF7u;
+            }
+            lh_blit_half_surface_under_hud(ov_n, 640u, 480u, 640u, 1u, hfb_n, bands[b][1], bands[b][2], nz_n);
+            ref_lh_blit_half_surface_under_hud(ov_r, 640u, 480u, 640u, 1u, hfb_r, bands[b][1], bands[b][2], nz_r);
+            CHECK(memcmp(ov_n, ov_r, sizeof(ov_n)) == 0, "Half-res RGBA4444 640x480 NEON blit == Scalar");
+            CHECK(ov_n[240u * 640u + 320u] == 0xFFFFu, "Half-res blit preserves opaque HUD (0 bit corruption)");
+
+            /* ABGR8888 640x480 + Scaled 720x540 RGBA4444 parity on Open Gate band */
+            if (b == 0u && pi == 1u) {
+                memset(ov32_n, 0, sizeof(ov32_n)); memset(ov32_r, 0, sizeof(ov32_r));
+                ov32_n[240u * 640u + 320u] = 0xFFFFFFFFu; ov32_r[240u * 640u + 320u] = 0xFFFFFFFFu;
+                ov32_n[240u * 640u + 319u] = 0x80FFFFFFu; ov32_r[240u * 640u + 319u] = 0x80FFFFFFu;
+                lh_blit_half_surface_under_hud(ov32_n, 640u, 480u, 640u, 2u, hfb_n, 0u, 240u, nz_n);
+                ref_lh_blit_half_surface_under_hud(ov32_r, 640u, 480u, 640u, 2u, hfb_r, 0u, 240u, nz_r);
+                CHECK(memcmp(ov32_n, ov32_r, sizeof(ov32_n)) == 0, "Half-res ABGR8888 640x480 NEON blit == Scalar");
+
+                memset(sc16_n, 0, sizeof(sc16_n)); memset(sc16_r, 0, sizeof(sc16_r));
+                sc16_n[270u * 720u + 360u] = 0xFFFFu; sc16_r[270u * 720u + 360u] = 0xFFFFu;
+                lh_blit_half_surface_under_hud(sc16_n, 720u, 540u, 720u, 1u, hfb_n, 0u, 240u, nz_n);
+                ref_lh_blit_half_surface_under_hud(sc16_r, 720u, 540u, 720u, 1u, hfb_r, 0u, 240u, nz_r);
+                CHECK(memcmp(sc16_n, sc16_r, sizeof(sc16_n)) == 0, "Half-res scaled 720x540 NEON blit == Scalar");
+            }
+        }
+    }
+
+    /* Full-Frame Open Gate (0..480) bright edge test: bulb at top y=12 MUST produce halation in rows 0..59! */
+    {
+        memset(g_mock_uyvy, 0x80, 180u * 640u);
+        for (u32 y = 0u; y < 180u; y++) {
+            for (u32 x = 0u; x < 320u; x++) {
+                g_mock_uyvy[y * 640u + x * 2u + 1u] = (y >= 6u && y <= 14u && x >= 150u && x <= 170u) ? 255u : 40u;
+            }
+        }
+        lh_config_t c800 = lh_config_for_preset(LH_PRESET_HALATION_800T);
+        uint64_t nz[4];
+        memset(ov_n, 0, sizeof(ov_n));
+        lh_render_halation_half_ex(&st_neon, &c800, g_mock_uyvy, 180u, 640u, hfb_n, 0u, 240u, nz);
+        lh_blit_half_surface_under_hud(ov_n, 640u, 480u, 640u, 1u, hfb_n, 0u, 240u, nz);
+        u32 top_band_px = 0u;
+        for (u32 y = 0u; y < 60u; y++) {
+            for (u32 x = 0u; x < 640u; x++) {
+                if ((ov_n[y * 640u + x] & 0xFu) != 0u) top_band_px++;
+            }
+        }
+        CHECK(top_band_px > 200u, "Open-Gate/Stills full-frame halation reaches top [0..59] band (0 16:9 cutoff!)");
+    }
+
+    /* Microsecond Render+Blit Latency Benchmark on realistic tungsten night scene (clean OffBitmap + HUD):
+     * Measures Worker Render + UI Thread Blit separately comparing Full-Res 640x480 vs Wave 40 Half-Res 320x240 + row_nz! */
+    {
+        /* Realistic single tungsten lamp night scene (midtone room + 1 bright practical bulb) */
+        memset(g_mock_uyvy, 0x80, 180u * 640u);
+        for (u32 y = 0u; y < 180u; y++) {
+            for (u32 x = 0u; x < 320u; x++) {
+                int dx = (int)x - 160, dy = (int)y - 90;
+                u8 luma = (dx * dx + dy * dy <= 64) ? 255u : (u8)(40u + (x >> 2));
+                g_mock_uyvy[y * 640u + x * 2u + 1u] = luma;
+            }
+        }
+        lh_config_t c800 = lh_config_for_preset(LH_PRESET_HALATION_800T);
+        const u32 N = 40u;
+        uint64_t nz[4];
+        u64 t0 = test_now_ns();
+        for (u32 i = 0u; i < N; i++) {
+            lh_render_surface_ex(&st_neon, &c800, g_mock_uyvy, 180u, 640u, full_fb, 0u, 480u, i, 1u);
+        }
+        u64 t1 = test_now_ns();
+        for (u32 i = 0u; i < N; i++) {
+            lh_render_halation_half_ex(&st_neon, &c800, g_mock_uyvy, 180u, 640u, hfb_n, 0u, 240u, nz);
+        }
+        u64 t2 = test_now_ns();
+        memset(ov_n, 0, sizeof(ov_n));
+        u64 t3 = test_now_ns();
+        for (u32 i = 0u; i < N; i++) {
+            ov_n[240u * 640u + 320u] = 0xFFFFu;
+            lh_blit_surface_under_hud(ov_n, 640u, 480u, 640u, 1u, full_fb, 0u, 480u);
+        }
+        u64 t4 = test_now_ns();
+        memset(ov_r, 0, sizeof(ov_r));
+        u64 t5 = test_now_ns();
+        for (u32 i = 0u; i < N; i++) {
+            ov_r[240u * 640u + 320u] = 0xFFFFu;
+            lh_blit_half_surface_under_hud(ov_r, 640u, 480u, 640u, 1u, hfb_n, 0u, 240u, nz);
+        }
+        u64 t6 = test_now_ns();
+        u64 f_ren = (t1 - t0) / (N * 1000ULL), h_ren = (t2 - t1) / (N * 1000ULL);
+        u64 f_blt = (t4 - t3) / (N * 1000ULL), h_blt = (t6 - t5) / (N * 1000ULL);
+        u64 f_tot = f_ren + f_blt, h_tot = h_ren + h_blt;
+        u32 sp_x10 = (h_tot > 0ULL) ? (u32)((f_tot * 10ULL) / h_tot) : 999u;
+        printf("BENCH (800T Open-Gate 0..480, %u iters): full640=%llu us (ren=%llu, blit=%llu) vs half320+row_nz=%llu us (ren=%llu, blit=%llu) -> %u.%ux faster!\n",
+               N, (unsigned long long)f_tot, (unsigned long long)f_ren, (unsigned long long)f_blt,
+               (unsigned long long)h_tot, (unsigned long long)h_ren, (unsigned long long)h_blt,
+               sp_x10 / 10u, sp_x10 % 10u);
+        CHECK(h_tot <= f_tot, "Wave 40 half-res + row_nz render+blit is faster than full-res 640x480!");
+    }
+}
+
 int main(void) {
     test_neon_vs_scalar_parity();
     test_physical_optics();
     test_runtime_engine_and_coexistence();
+    test_wave40_halfres_and_bench();
 
     if (g_fail == 0) {
         printf("ALL %d LIVE FILM FX UNIT ASSERTIONS PASSED!\n", g_pass);

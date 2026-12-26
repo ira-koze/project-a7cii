@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import base64
 import csv
+import datetime
+import getpass
 import hashlib
 import hmac
 from http import HTTPStatus
@@ -22,6 +24,7 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import queue
 import re
 import secrets
@@ -33,6 +36,8 @@ import threading
 import time
 from typing import Any, Callable, Sequence
 from urllib.parse import parse_qs, urlparse
+from xml.sax.saxutils import escape as _xml_escape
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -67,6 +72,732 @@ _PII_PATH_RE = re.compile(
 
 def _redact_error_paths(msg: str) -> str:
     return _PII_PATH_RE.sub("<redacted-path>", str(msg or ""))
+
+
+# ---------------------------------------------------------------------------
+# Zero-PII Diagnostics Scrubber (Usernames, Home Paths, Serials, MACs, SSIDs)
+# ---------------------------------------------------------------------------
+
+_SAFE_COMMON_USER_WORDS: frozenset[str] = frozenset({
+    "root", "user", "admin", "test", "sony", "camera", "python", "windows",
+    "linux", "darwin", "macos", "studio", "cinema", "local", "system", "guest",
+    "default", "public", "shared", "build", "runner", "worker",
+})
+
+_SENSITIVE_KEY_GROUPS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    (
+        "auth_token",
+        "<REDACTED_TOKEN>",
+        re.compile(
+            r"^(?:authorization|x[-_]hub[-_]token|hub[-_]?token|session[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|api[-_]?token|bearer[-_]?token|token)$",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "serial_kv",
+        "<REDACTED_SERIAL>",
+        re.compile(
+            r"^(?:serial(?:[-_]?number|[-_]?no|[-_]?id)?|iserial(?:number)?|kusbserialnumberstring|usb serial number|camera[-_]?serial|body[-_]?serial|device[-_]?serial|s/n)$",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "wifi_ssid",
+        "<REDACTED_SSID>",
+        re.compile(
+            r"^(?:wifi[-_]?ssid|ap[-_]?ssid|wlan[-_]?ssid|essid|ssid|bssid|wifi[-_]?name|network[-_]?name|wifi[-_]?pass(?:word)?|passphrase|psk|password)$",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "mac_address",
+        "<REDACTED_MAC>",
+        re.compile(r"^(?:mac|mac[-_]?address|bt[-_]?mac|wlan[-_]?mac|wifi[-_]?mac|eth[-_]?mac|hwaddr)$", re.IGNORECASE),
+    ),
+    (
+        "username_kv",
+        "<REDACTED_USER>",
+        re.compile(
+            r"^(?:user(?:[-_]?name)?|os[-_]?user|login|owner|home(?:[-_]?(?:dir|path))?|host(?:[-_]?name)?|computer(?:[-_]?name)?)$",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_ALREADY_REDACTED_RE = re.compile(r"^<REDACTED_[A-Z_]+>$")
+
+_DIAG_SCRUB_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    # Sony USB PnP / Device Instance IDs carrying serial numbers
+    (
+        "usb_serial",
+        re.compile(
+            r"(USB(?:\\+|/|#)VID_[0-9A-Fa-f]{4}(?:&|\\u0026)PID_[0-9A-Fa-f]{4}(?:(?:&|\\u0026)MI_[0-9A-Fa-f]{2})?(?:\\+|/|#))(?!<REDACTED_[A-Z_]+>)([A-Za-z0-9_&-]{6,})",
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_SERIAL>",
+    ),
+    # Explicit serial KV pairs (quoted & JSON-escaped quotes; never swallows backslash before closing quote)
+    (
+        "serial_kv",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:\\"|\\\'|["\'])?(?:serial(?:_?number|_?no|_?id)?|iSerial(?:Number)?|kUSBSerialNumberString|USB Serial Number|camera_serial|body_serial|device_serial|s/n)(?:\\"|\\\'|["\'])?\s*[:=]\s*(\\"|\\\'|["\']))(?!<REDACTED_[A-Z_]+>)([^"\'\\\r\n]{4,64})(\2)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_SERIAL>\4",
+    ),
+    # Explicit serial KV pairs (unquoted)
+    (
+        "serial_kv",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:serial(?:_?number|_?no|_?id)?|iSerial(?:Number)?|kUSBSerialNumberString|USB Serial Number|camera_serial|body_serial|device_serial|s/n)\s*[:=]\s*)(?!<REDACTED_[A-Z_]+>)([A-Za-z0-9_-]{4,64})',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_SERIAL>",
+    ),
+    # Sony zero-padded USB iSerial hex strings
+    (
+        "sony_usb_serial",
+        re.compile(r"\b000000[0-9A-Fa-f]{8,16}\b"),
+        "<REDACTED_SERIAL>",
+    ),
+    # Auth & session tokens (quoted & JSON-escaped quotes, with optional Bearer prefix)
+    (
+        "auth_token",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:\\"|\\\'|["\'])?(?:X-Hub-Token|Authorization|hub[_-]?token|session[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|api[_-]?token|bearer[_-]?token)(?:\\"|\\\'|["\'])?\s*[:=]\s*(\\"|\\\'|["\'])(?:Bearer\s+)?)(?!<REDACTED_[A-Z_]+>)([^"\'\\\r\n]{4,256})(\2)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_TOKEN>\4",
+    ),
+    # Auth & session tokens (unquoted, with optional Bearer prefix)
+    (
+        "auth_token",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:X-Hub-Token|Authorization|hub[_-]?token|session[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|api[_-]?token|bearer[_-]?token)\s*[:=]\s*(?:Bearer\s+)?)(?!<REDACTED_[A-Z_]+>)([A-Za-z0-9._~+/=-]{6,256})',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_TOKEN>",
+    ),
+    # Standalone Bearer token values
+    (
+        "auth_token",
+        re.compile(r"(?<![A-Za-z0-9_])(Bearer\s+)(?!<REDACTED_[A-Z_]+>)([A-Za-z0-9._~+/=-]{8,256})"),
+        r"\1<REDACTED_TOKEN>",
+    ),
+    # Wi-Fi SSID / BSSID / PSK KV pairs (quoted & JSON-escaped quotes; backslash-safe)
+    (
+        "wifi_ssid",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:\\"|\\\'|["\'])?(?:wifi_?ssid|ap_?ssid|wlan_?ssid|essid|ssid|bssid|wifi_?name|network_?name|wifi_?pass(?:word)?|passphrase|psk|password)(?:\\"|\\\'|["\'])?\s*[:=]\s*(\\"|\\\'|["\']))(?!<REDACTED_[A-Z_]+>)([^"\'\\\r\n]{1,128})(\2)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_SSID>\4",
+    ),
+    # Wi-Fi SSID / BSSID / PSK KV pairs (unquoted, including multi-word SSIDs; never touches escaped quotes)
+    (
+        "wifi_ssid",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:wifi_?ssid|ap_?ssid|wlan_?ssid|essid|ssid|bssid|wifi_?name|network_?name|wifi_?pass(?:word)?|passphrase|psk|password)\s*[:=]\s*)(?!<REDACTED_[A-Z_]+>)(?!\\["\'])((?:[^"\'\\\r\n,;}\]|]|\\(?!["\'])){1,128}?)(?=\s+[A-Za-z0-9_-]+\s*[:=]|[\r\n,;}\]|]|$)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_SSID>",
+    ),
+    # Sony Direct Wi-Fi AP default SSIDs
+    (
+        "sony_direct_ssid",
+        re.compile(r"\bDIRECT-[A-Za-z0-9]{4}:[A-Za-z0-9_-]{3,28}\b"),
+        "<REDACTED_SSID>",
+    ),
+    # MAC addresses (colon, hyphen, or Cisco dot notation)
+    (
+        "mac_address",
+        re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b|\b(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}\b"),
+        "<REDACTED_MAC>",
+    ),
+    # WSL Windows user paths
+    (
+        "wsl_user_path",
+        re.compile(r"\\?/mnt\\?/[a-zA-Z]\\?/[Uu]sers\\?/[^/\\\s\"'<>|,;]+"),
+        "<REDACTED_HOME>",
+    ),
+    # Windows drive user-home paths
+    (
+        "win_user_path",
+        re.compile(r"[A-Za-z]:(?:\\+|/)[Uu]sers(?:\\+|/)[^\\/\s\"'<>|,;]+"),
+        "<REDACTED_HOME>",
+    ),
+    # POSIX home paths
+    (
+        "posix_user_path",
+        re.compile(r"(?<![A-Za-z0-9_])\\?/(?:[Uu]sers|home)\\?/[^/\\\s\"'<>|,;]+"),
+        "<REDACTED_HOME>",
+    ),
+    # Explicit username / hostname KV pairs (quoted & JSON-escaped quotes; backslash-safe)
+    (
+        "username_kv",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:\\"|\\\'|["\'])?(?:user(?:_?name)?|os_?user|login|owner|home(?:_?(?:dir|path))?|host(?:_?name)?|computer(?:_?name)?)(?:\\"|\\\'|["\'])?\s*[:=]\s*(\\"|\\\'|["\']))(?!<REDACTED_[A-Z_]+>)([^"\'\\\r\n]{1,128})(\2)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_USER>\4",
+    ),
+    # Explicit username / hostname KV pairs (unquoted; never touches escaped quotes)
+    (
+        "username_kv",
+        re.compile(
+            r'(?<![A-Za-z0-9_])((?:user(?:_?name)?|os_?user|login|owner|home(?:_?(?:dir|path))?|host(?:_?name)?|computer(?:_?name)?)\s*[:=]\s*)(?!<REDACTED_[A-Z_]+>)(?!\\["\'])((?:[^"\'\\\s,;}\]\r\n]|\\(?!["\'])){1,128})',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_USER>",
+    ),
+    # UUIDs
+    (
+        "uuid",
+        re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+        "<REDACTED_UUID>",
+    ),
+    # Emails
+    (
+        "email",
+        re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        "<REDACTED_EMAIL>",
+    ),
+)
+
+_DIAG_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+
+
+def _active_host_home_variants() -> list[str]:
+    variants: list[str] = []
+    seen: set[str] = set()
+    raw_homes = [os.environ.get("USERPROFILE"), os.environ.get("HOME")]
+    try:
+        raw_homes.append(str(Path.home()))
+    except Exception:
+        pass
+    for raw in raw_homes:
+        if not raw or len(raw.strip()) < 4:
+            continue
+        clean = raw.strip().rstrip("\\/")
+        for cand in (clean, clean.replace("\\", "/"), clean.replace("\\", "\\\\")):
+            if cand and len(cand) >= 4 and cand not in seen:
+                seen.add(cand)
+                variants.append(cand)
+    variants.sort(key=len, reverse=True)
+    return variants
+
+
+def _active_host_usernames() -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    cands = [
+        os.environ.get("USERNAME"),
+        os.environ.get("USER"),
+        os.environ.get("LOGNAME"),
+        os.environ.get("COMPUTERNAME"),
+    ]
+    try:
+        cands.append(getpass.getuser())
+    except Exception:
+        pass
+    for raw in cands:
+        if not raw:
+            continue
+        s = raw.strip()
+        if len(s) >= 4 and s.lower() not in _SAFE_COMMON_USER_WORDS and s.lower() not in seen:
+            seen.add(s.lower())
+            names.append(s)
+    names.sort(key=len, reverse=True)
+    return names
+
+
+def scrub_diagnostics_text(
+    text: str,
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> tuple[str, dict[str, int]]:
+    """Strip usernames, home paths, serials, MACs, SSIDs, emails, UUIDs, tokens, and non-loopback IPs."""
+    out = str(text or "")
+    counts: dict[str, int] = {}
+
+    for secret in extra_secrets:
+        if secret and len(secret) >= 8 and secret in out:
+            n = out.count(secret)
+            out = out.replace(secret, "<REDACTED_TOKEN>")
+            counts["session_token"] = counts.get("session_token", 0) + n
+
+    for home_str in _active_host_home_variants():
+        pat = re.compile(re.escape(home_str), re.IGNORECASE)
+        out, n = pat.subn("<REDACTED_HOME>", out)
+        if n:
+            counts["host_home"] = counts.get("host_home", 0) + n
+
+    for rule_name, pattern, repl in _DIAG_SCRUB_RULES:
+        out, n = pattern.subn(repl, out)
+        if n:
+            counts[rule_name] = counts.get(rule_name, 0) + n
+
+    for uname in _active_host_usernames():
+        pat = re.compile(r"\b" + re.escape(uname) + r"\b", re.IGNORECASE)
+        out, n = pat.subn("<REDACTED_USER>", out)
+        if n:
+            counts["host_user"] = counts.get("host_user", 0) + n
+
+    ip_hits = 0
+
+    def _sub_ip(match: re.Match[str]) -> str:
+        nonlocal ip_hits
+        ip = match.group(1)
+        if ip in ("127.0.0.1", "0.0.0.0"):
+            return ip
+        parts = ip.split(".")
+        if all(0 <= int(p) <= 255 for p in parts):
+            ip_hits += 1
+            return "<REDACTED_IP>"
+        return ip
+
+    out = _DIAG_IPV4_RE.sub(_sub_ip, out)
+    if ip_hits:
+        counts["ipv4"] = counts.get("ipv4", 0) + ip_hits
+
+    return out, counts
+
+
+def _sensitive_key_replacement(key_name: str) -> tuple[str, str] | None:
+    stripped = key_name.strip()
+    for category, token, pat in _SENSITIVE_KEY_GROUPS:
+        if pat.fullmatch(stripped):
+            return category, token
+    return None
+
+
+def scrub_diagnostics_structure(
+    obj: Any,
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> tuple[Any, dict[str, int]]:
+    """Recursively privacy-scrub every dict key and string value inside a JSON-compatible structure."""
+    totals: dict[str, int] = {}
+
+    def _bump(counts: dict[str, int]) -> None:
+        for k, v in counts.items():
+            totals[k] = totals.get(k, 0) + v
+
+    def _walk(val: Any) -> Any:
+        if isinstance(val, str):
+            cleaned, c = scrub_diagnostics_text(val, extra_secrets=extra_secrets)
+            _bump(c)
+            return cleaned
+        if isinstance(val, list):
+            return [_walk(item) for item in val]
+        if isinstance(val, tuple):
+            return [_walk(item) for item in val]
+        if isinstance(val, dict):
+            out_dict: dict[str, Any] = {}
+            for raw_k, raw_v in val.items():
+                key_str, kc = scrub_diagnostics_text(str(raw_k), extra_secrets=extra_secrets)
+                _bump(kc)
+                sens = _sensitive_key_replacement(str(raw_k))
+                if sens is not None and isinstance(raw_v, str) and raw_v.strip():
+                    cat, repl_tok = sens
+                    if not _ALREADY_REDACTED_RE.fullmatch(raw_v.strip()):
+                        totals[cat] = totals.get(cat, 0) + 1
+                    out_dict[key_str] = repl_tok
+                else:
+                    out_dict[key_str] = _walk(raw_v)
+            return out_dict
+        return val
+
+    return _walk(obj), totals
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python Zero-Dependency ISO/IEC 18004 QR Version 1-4 Encoder & SVG Renderer
+# Clean-room GF(256) Reed-Solomon (primitive poly 0x11D), zero external libs
+# ---------------------------------------------------------------------------
+
+def _build_gf256_tables() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    exp_tbl = [0] * 512
+    log_tbl = [0] * 256
+    x = 1
+    for i in range(255):
+        exp_tbl[i] = x
+        log_tbl[x] = i
+        x <<= 1
+        if x & 0x100:
+            x ^= 0x11D
+    for i in range(255, 512):
+        exp_tbl[i] = exp_tbl[i - 255]
+    return tuple(exp_tbl), tuple(log_tbl)
+
+
+_QR_GF_EXP, _QR_GF_LOG = _build_gf256_tables()
+
+
+def _qr_gf_mul(a: int, b: int) -> int:
+    if a == 0 or b == 0:
+        return 0
+    return _QR_GF_EXP[_QR_GF_LOG[a] + _QR_GF_LOG[b]]
+
+
+def qr_rs_generator(ec_count: int) -> list[int]:
+    """Compute Reed-Solomon generator polynomial coefficients in GF(256) (descending powers)."""
+    poly = [1]
+    for i in range(ec_count):
+        alpha = _QR_GF_EXP[i]
+        nxt = [0] * (len(poly) + 1)
+        for j, coef in enumerate(poly):
+            nxt[j] ^= coef
+            nxt[j + 1] ^= _qr_gf_mul(coef, alpha)
+        poly = nxt
+    return poly
+
+
+def qr_rs_encode(data_codewords: Sequence[int], ec_count: int) -> list[int]:
+    """Return `ec_count` Reed-Solomon error correction bytes over GF(256) (0x11D)."""
+    gen = qr_rs_generator(ec_count)
+    rem = list(data_codewords) + [0] * ec_count
+    for i in range(len(data_codewords)):
+        factor = rem[i]
+        if factor != 0:
+            for j in range(1, len(gen)):
+                rem[i + j] ^= _qr_gf_mul(gen[j], factor)
+    return rem[len(data_codewords):]
+
+
+def qr_rs_syndromes(block_codewords: Sequence[int], ec_count: int) -> list[int]:
+    """Evaluate codeword polynomial at alpha^0 .. alpha^(ec_count-1); all 0 iff valid RS block."""
+    syndromes: list[int] = []
+    for i in range(ec_count):
+        alpha = _QR_GF_EXP[i]
+        acc = 0
+        for cw in block_codewords:
+            acc = _qr_gf_mul(acc, alpha) ^ cw
+        syndromes.append(acc)
+    return syndromes
+
+
+# (version, ecc): (size, total_data_cw, ec_per_block, num_blocks, data_per_block, align_center, rem_bits)
+_QR_VERSION_SPECS: dict[tuple[int, str], tuple[int, int, int, int, int, int | None, int]] = {
+    (1, "M"): (21, 16, 10, 1, 16, None, 0),
+    (2, "M"): (25, 28, 16, 1, 28, 18, 7),
+    (3, "M"): (29, 44, 26, 1, 44, 22, 7),
+    (4, "M"): (33, 64, 18, 2, 32, 26, 7),
+    (1, "L"): (21, 19, 7, 1, 19, None, 0),
+    (2, "L"): (25, 34, 10, 1, 34, 18, 7),
+    (3, "L"): (29, 55, 15, 1, 55, 22, 7),
+    (4, "L"): (33, 80, 20, 1, 80, 26, 7),
+}
+
+_QR_ECC_FORMAT_BITS: dict[str, int] = {
+    "L": 0b01,
+    "M": 0b00,
+    "Q": 0b11,
+    "H": 0b10,
+}
+
+
+def _qr_format_bits(ecc: str, mask_id: int) -> int:
+    data5 = (_QR_ECC_FORMAT_BITS[ecc] << 3) | (mask_id & 0x7)
+    rem = data5 << 10
+    for shift in range(14, 9, -1):
+        if rem & (1 << shift):
+            rem ^= 0x537 << (shift - 10)
+    return ((data5 << 10) | rem) ^ 0x5412
+
+
+def _qr_mask_bit(mask_id: int, r: int, c: int) -> bool:
+    if mask_id == 0:
+        return (r + c) % 2 == 0
+    if mask_id == 1:
+        return r % 2 == 0
+    if mask_id == 2:
+        return c % 3 == 0
+    if mask_id == 3:
+        return (r + c) % 3 == 0
+    if mask_id == 4:
+        return ((r // 2) + (c // 3)) % 2 == 0
+    if mask_id == 5:
+        return ((r * c) % 2) + ((r * c) % 3) == 0
+    if mask_id == 6:
+        return (((r * c) % 2) + ((r * c) % 3)) % 2 == 0
+    return (((r + c) % 2) + ((r * c) % 3)) % 2 == 0
+
+
+def _qr_penalty_score(mat: list[list[int]]) -> int:
+    n = len(mat)
+    score = 0
+
+    for r in range(n):
+        run = 1
+        for c in range(1, n):
+            if mat[r][c] == mat[r][c - 1]:
+                run += 1
+            else:
+                if run >= 5:
+                    score += 3 + (run - 5)
+                run = 1
+        if run >= 5:
+            score += 3 + (run - 5)
+    for c in range(n):
+        run = 1
+        for r in range(1, n):
+            if mat[r][c] == mat[r - 1][c]:
+                run += 1
+            else:
+                if run >= 5:
+                    score += 3 + (run - 5)
+                run = 1
+        if run >= 5:
+            score += 3 + (run - 5)
+
+    for r in range(n - 1):
+        row0 = mat[r]
+        row1 = mat[r + 1]
+        for c in range(n - 1):
+            v = row0[c]
+            if v == row0[c + 1] == row1[c] == row1[c + 1]:
+                score += 3
+
+    p1 = (1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0)
+    p2 = (0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1)
+    for r in range(n):
+        row = mat[r]
+        for c in range(n - 10):
+            seg = tuple(row[c:c + 11])
+            if seg == p1 or seg == p2:
+                score += 40
+    for c in range(n):
+        for r in range(n - 10):
+            seg = tuple(mat[r + k][c] for k in range(11))
+            if seg == p1 or seg == p2:
+                score += 40
+
+    dark = sum(sum(row) for row in mat)
+    pct = (dark * 100) / float(n * n)
+    steps = int(abs(pct - 50.0) // 5.0)
+    score += steps * 10
+    return score
+
+
+def _qr_place_format_info(mat: list[list[int]], fmt_bits: int) -> None:
+    n = len(mat)
+    bits = [(fmt_bits >> i) & 1 for i in range(15)]
+    tl_row_cols = (0, 1, 2, 3, 4, 5, 7, 8)
+    for idx, c in enumerate(tl_row_cols):
+        mat[8][c] = bits[14 - idx]
+    tl_col_rows = (7, 5, 4, 3, 2, 1, 0)
+    for idx, r in enumerate(tl_col_rows):
+        mat[r][8] = bits[6 - idx]
+
+    for idx in range(7):
+        mat[n - 1 - idx][8] = bits[14 - idx]
+    for idx in range(8):
+        mat[8][n - 8 + idx] = bits[7 - idx]
+
+
+def encode_qr_matrix(payload: str, ecc: str = "M") -> dict[str, Any]:
+    """Encode an ASCII/UTF-8 payload into a standards-compliant ISO/IEC 18004 QR Version 1-4 matrix."""
+    ecc_up = str(ecc or "M").strip().upper()
+    if ecc_up not in ("M", "L"):
+        raise ValueError("Field 'ecc' must be 'M' or 'L'.")
+    raw = payload.encode("utf-8")
+    if not raw:
+        raise ValueError("QR payload cannot be empty.")
+
+    chosen_ver: int | None = None
+    spec: tuple[int, int, int, int, int, int | None, int] | None = None
+    for ver in (1, 2, 3, 4):
+        cand = _QR_VERSION_SPECS[(ver, ecc_up)]
+        if len(raw) <= cand[1] - 2:
+            chosen_ver = ver
+            spec = cand
+            break
+    if chosen_ver is None or spec is None:
+        max_b = _QR_VERSION_SPECS[(4, ecc_up)][1] - 2
+        raise ValueError(f"QR payload exceeds Version 1-4 capacity ({max_b} bytes at ECC {ecc_up}).")
+
+    size, total_data_cw, ec_per_block, num_blocks, data_per_block, align_center, rem_bits = spec
+
+    bits: list[int] = [0, 1, 0, 0]
+    for sh in range(7, -1, -1):
+        bits.append((len(raw) >> sh) & 1)
+    for b in raw:
+        for sh in range(7, -1, -1):
+            bits.append((b >> sh) & 1)
+
+    total_data_bits = total_data_cw * 8
+    term_len = min(4, total_data_bits - len(bits))
+    bits.extend([0] * term_len)
+    while len(bits) % 8 != 0:
+        bits.append(0)
+
+    data_cws: list[int] = []
+    for i in range(0, len(bits), 8):
+        val = 0
+        for j in range(8):
+            val = (val << 1) | bits[i + j]
+        data_cws.append(val)
+
+    pad_cycle = (0xEC, 0x11)
+    pad_idx = 0
+    while len(data_cws) < total_data_cw:
+        data_cws.append(pad_cycle[pad_idx & 1])
+        pad_idx += 1
+
+    data_blocks: list[list[int]] = []
+    ec_blocks: list[list[int]] = []
+    off = 0
+    for _ in range(num_blocks):
+        blk = data_cws[off:off + data_per_block]
+        off += data_per_block
+        ec = qr_rs_encode(blk, ec_per_block)
+        data_blocks.append(blk)
+        ec_blocks.append(ec)
+
+    interleaved: list[int] = []
+    for i in range(data_per_block):
+        for blk in data_blocks:
+            interleaved.append(blk[i])
+    for i in range(ec_per_block):
+        for ec in ec_blocks:
+            interleaved.append(ec[i])
+
+    stream_bits: list[int] = []
+    for cw in interleaved:
+        for sh in range(7, -1, -1):
+            stream_bits.append((cw >> sh) & 1)
+    stream_bits.extend([0] * rem_bits)
+
+    base = [[0] * size for _ in range(size)]
+    reserved = [[False] * size for _ in range(size)]
+
+    def _set_func(r: int, c: int, val: int) -> None:
+        if 0 <= r < size and 0 <= c < size:
+            base[r][c] = val
+            reserved[r][c] = True
+
+    def _place_finder(r0: int, c0: int) -> None:
+        for dr in range(-1, 8):
+            for dc in range(-1, 8):
+                rr, cc = r0 + dr, c0 + dc
+                if not (0 <= rr < size and 0 <= cc < size):
+                    continue
+                if dr in (-1, 7) or dc in (-1, 7):
+                    _set_func(rr, cc, 0)
+                elif dr in (0, 6) or dc in (0, 6) or (2 <= dr <= 4 and 2 <= dc <= 4):
+                    _set_func(rr, cc, 1)
+                else:
+                    _set_func(rr, cc, 0)
+
+    _place_finder(0, 0)
+    _place_finder(0, size - 7)
+    _place_finder(size - 7, 0)
+
+    if align_center is not None:
+        for dr in range(-2, 3):
+            for dc in range(-2, 3):
+                val = 1 if (abs(dr) == 2 or abs(dc) == 2 or (dr == 0 and dc == 0)) else 0
+                _set_func(align_center + dr, align_center + dc, val)
+
+    for i in range(8, size - 8):
+        bit = 1 if (i % 2 == 0) else 0
+        if not reserved[6][i]:
+            _set_func(6, i, bit)
+        if not reserved[i][6]:
+            _set_func(i, 6, bit)
+
+    _set_func(4 * chosen_ver + 9, 8, 1)
+
+    for c in (0, 1, 2, 3, 4, 5, 7, 8):
+        reserved[8][c] = True
+    for r in (0, 1, 2, 3, 4, 5, 7):
+        reserved[r][8] = True
+    for idx in range(7):
+        reserved[size - 1 - idx][8] = True
+    for idx in range(8):
+        reserved[8][size - 8 + idx] = True
+
+    bit_idx = 0
+    col = size - 1
+    upward = True
+    while col > 0:
+        if col == 6:
+            col -= 1
+        row_iter = range(size - 1, -1, -1) if upward else range(size)
+        for row in row_iter:
+            for dc in (0, -1):
+                cc = col + dc
+                if not reserved[row][cc]:
+                    base[row][cc] = stream_bits[bit_idx] if bit_idx < len(stream_bits) else 0
+                    bit_idx += 1
+        upward = not upward
+        col -= 2
+
+    best_mask = 0
+    best_score = 10**9
+    best_mat: list[list[int]] = []
+    for mask_id in range(8):
+        cand = [row[:] for row in base]
+        for r in range(size):
+            for c in range(size):
+                if not reserved[r][c] and _qr_mask_bit(mask_id, r, c):
+                    cand[r][c] ^= 1
+        _qr_place_format_info(cand, _qr_format_bits(ecc_up, mask_id))
+        sc = _qr_penalty_score(cand)
+        if sc < best_score:
+            best_score = sc
+            best_mask = mask_id
+            best_mat = cand
+
+    return {
+        "version": chosen_ver,
+        "ecc": ecc_up,
+        "mask": best_mask,
+        "size": size,
+        "modules": best_mat,
+        "data_blocks": data_blocks,
+        "ec_blocks": ec_blocks,
+        "format_bits": _qr_format_bits(ecc_up, best_mask),
+    }
+
+
+def render_qr_svg(
+    modules: Sequence[Sequence[int]],
+    *,
+    quiet_zone: int = 4,
+    label: str = "Optical QR Sync",
+) -> str:
+    """Render a crisp, high-contrast offline SVG QR code with compact horizontal run paths."""
+    size = len(modules)
+    qz = max(4, int(quiet_zone))
+    total = size + 2 * qz
+    path_parts: list[str] = []
+    for r, row in enumerate(modules):
+        c = 0
+        while c < size:
+            if row[c]:
+                run = 1
+                while c + run < size and row[c + run]:
+                    run += 1
+                path_parts.append(f"M{c + qz} {r + qz}h{run}v1h-{run}z")
+                c += run
+            else:
+                c += 1
+    safe_label = _xml_escape(str(label or "Optical QR Sync")[:80], {'"': "&quot;"})
+    d_attr = "".join(path_parts)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" '
+        f'width="256" height="256" shape-rendering="crispEdges" role="img" '
+        f'aria-label="{safe_label}">'
+        f'<rect width="{total}" height="{total}" fill="#ffffff"/>'
+        f'<path fill="#000000" d="{d_attr}"/>'
+        f"</svg>"
+    )
+
+
+_QR_SLATE_PART_RE = re.compile(r"^[A-Za-z0-9_-]{1,8}$")
+_QR_CUSTOM_TAG_RE = re.compile(r"^[A-Za-z0-9_./:@ +\-]{1,56}$")
 
 
 def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None, context_label: str = "thermal telemetry path") -> None:
@@ -854,6 +1585,9 @@ class StudioHubRuntime:
             "captured_at": time.time(),
             "note": "Simulated 640x480 Cinema Lab monitor frame (run Screen Grab for live camera capture).",
         }
+        self._latest_doctor_report: dict[str, Any] | None = None
+        self._latest_doctor_bundle: dict[str, Any] | None = None
+        self._latest_thermal_report: dict[str, Any] | None = None
 
     def verify_token(self, supplied: str | None) -> bool:
         if not self.require_token:
@@ -1220,7 +1954,15 @@ class StudioHubRuntime:
             return code, {"error": err}
         report = FA.analyze_inputs(items, redact=True)
         report["human_report"] = FA.format_human_report(report)
-        return HTTPStatus.OK, report
+        scrubbed_rep, extra_counts = scrub_diagnostics_structure(report, extra_secrets=(self.token,))
+        if isinstance(scrubbed_rep, dict):
+            red = scrubbed_rep.get("redaction")
+            if isinstance(red, dict) and extra_counts:
+                red["extra_scrubbed"] = sum(extra_counts.values())
+                red["total_scrubbed"] = int(red.get("total_scrubbed", 0)) + sum(extra_counts.values())
+            with self._lock:
+                self._latest_doctor_report = dict(scrubbed_rep)
+        return HTTPStatus.OK, scrubbed_rep
 
     def doctor_export_bundle_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         FA = _load_forensics_module()
@@ -1230,15 +1972,313 @@ class StudioHubRuntime:
         if err or items is None:
             return code, {"error": err}
         bundle = FA.build_safe_issue_bundle(items, include_excerpts=True)
+        md_text = FA.format_markdown_issue_bundle(bundle)
+        scrubbed_bundle, b_counts = scrub_diagnostics_structure(bundle, extra_secrets=(self.token,))
+        scrubbed_md, _ = scrub_diagnostics_text(md_text, extra_secrets=(self.token,))
+        if isinstance(scrubbed_bundle, dict):
+            red = scrubbed_bundle.get("redaction")
+            if isinstance(red, dict) and b_counts:
+                red["extra_scrubbed"] = sum(b_counts.values())
+                red["total_scrubbed"] = int(red.get("total_scrubbed", 0)) + sum(b_counts.values())
+            with self._lock:
+                self._latest_doctor_bundle = dict(scrubbed_bundle)
         return HTTPStatus.OK, {
-            "bundle": bundle,
-            "markdown": FA.format_markdown_issue_bundle(bundle),
-            "redaction": bundle["redaction"],
+            "bundle": scrubbed_bundle,
+            "markdown": scrubbed_md,
+            "redaction": scrubbed_bundle["redaction"],
+        }
+
+    def build_diagnostics_zip_bytes(self) -> bytes:
+        """Build an in-memory, 100% privacy-scrubbed diagnostics ZIP bundle (0 temp files, 0 PII)."""
+        cams, usb_err = self.usb_detector()
+        conn = M.summarize_connection(cams)
+        ws = M.inspect_workspace_readiness(self.tools)
+        _, watch_data = self.watch_status_payload()
+        drv = M.platform_driver_notice()
+
+        with self._lock:
+            latest_doc = dict(self._latest_doctor_report) if self._latest_doctor_report else None
+            latest_bundle = dict(self._latest_doctor_bundle) if self._latest_doctor_bundle else None
+            latest_thermal = dict(self._latest_thermal_report) if self._latest_thermal_report else None
+            recent_job = None
+            if self._jobs:
+                last_jid = list(self._jobs.keys())[-1]
+                snap = self._jobs[last_jid].snapshot()
+                recent_job = {
+                    "job_id": snap["job_id"],
+                    "kind": snap["kind"],
+                    "title": snap["title"],
+                    "mode": snap["mode"],
+                    "family": snap["family"],
+                    "status": snap["status"],
+                    "step": snap["step"],
+                    "total_steps": snap["total_steps"],
+                    "exit_code": snap["exit_code"],
+                    "error": snap["error"],
+                    "tail_lines": snap["lines"][-80:],
+                }
+
+        env_summary_raw: dict[str, Any] = {
+            "schema": "a7cii.environment_summary.v1",
+            "app_name": M.APP_NAME,
+            "app_version": M.APP_VERSION,
+            "target_model": M.TARGET_MODEL,
+            "target_firmware": M.TARGET_FIRMWARE,
+            "os": {
+                "system": platform.system(),
+                "release": platform.release(),
+                "machine": platform.machine(),
+                "platform": sys.platform,
+            },
+            "python": {
+                "version": platform.python_version(),
+                "implementation": platform.python_implementation(),
+            },
+            "usb_driver_summary": {
+                "platform": drv.get("platform"),
+                "driver_guide_title": drv.get("title"),
+                "connection_mode": conn.get("mode"),
+                "ready_for_usb": bool(conn.get("ready_for_usb")),
+                "detected_cameras": [
+                    {
+                        "vid_pid": c.vid_pid,
+                        "state": c.state,
+                        "driver": c.driver,
+                        "masked_id": c.masked_id,
+                    }
+                    for c in cams
+                ],
+                "usb_error": usb_err,
+            },
+            "workspace_summary": {
+                "ready": bool(ws.get("ready")),
+                "needs_setup": bool(ws.get("needs_setup")),
+                "upstream_present": bool(ws.get("upstream_present")),
+                "runtime_patches_ok": bool(ws.get("runtime_patches_ok")),
+                "firmware_unpacked": bool(ws.get("firmware_unpacked")),
+                "helpers_built": int(ws.get("helpers_built", 0)),
+                "helpers_expected": int(ws.get("helpers_expected", M.EXPECTED_HELPERS_TOTAL)),
+            },
+            "watch_summary": {
+                "watching": bool(watch_data.get("watching")),
+                "state": watch_data.get("state"),
+                "restores_count": int(watch_data.get("restores_count", 0)),
+            },
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
+
+        if latest_doc is not None:
+            doctor_payload_raw: dict[str, Any] = {
+                "schema": "a7cii.doctor_report_export.v1",
+                "has_report": True,
+                "report": latest_doc,
+                "safe_issue_bundle": latest_bundle,
+                "recent_job": recent_job,
+            }
+        else:
+            doctor_payload_raw = {
+                "schema": "a7cii.doctor_report_export.v1",
+                "has_report": False,
+                "status": "no_doctor_report_yet",
+                "note": "No Forensics Doctor log analysis was run in this session yet.",
+                "findings": [],
+                "recent_job": recent_job,
+            }
+
+        if latest_thermal is not None:
+            thermal_payload_raw: dict[str, Any] = {
+                "schema": "a7cii.thermal_summary_export.v1",
+                "has_thermal": True,
+                "source": latest_thermal.get("source"),
+                "demo": bool(latest_thermal.get("demo", False)),
+                "summary": latest_thermal.get("summary"),
+                "axes": latest_thermal.get("axes"),
+            }
+        else:
+            thermal_payload_raw = {
+                "schema": "a7cii.thermal_summary_export.v1",
+                "has_thermal": False,
+                "status": "no_thermal_log_loaded",
+                "note": "Load THERMAL_LOG.CSV or Demo Telemetry in Doctor to attach thermal metrics.",
+            }
+
+        total_redactions: dict[str, int] = {}
+
+        def _merge_counts(c: dict[str, int]) -> None:
+            for k, v in c.items():
+                total_redactions[k] = total_redactions.get(k, 0) + v
+
+        env_clean, c_env = scrub_diagnostics_structure(env_summary_raw, extra_secrets=(self.token,))
+        doc_clean, c_doc = scrub_diagnostics_structure(doctor_payload_raw, extra_secrets=(self.token,))
+        th_clean, c_th = scrub_diagnostics_structure(thermal_payload_raw, extra_secrets=(self.token,))
+        _merge_counts(c_env)
+        _merge_counts(c_doc)
+        _merge_counts(c_th)
+
+        env_json, c_env2 = scrub_diagnostics_text(
+            json.dumps(env_clean, indent=2, sort_keys=True) + "\n",
+            extra_secrets=(self.token,),
+        )
+        doc_json, c_doc2 = scrub_diagnostics_text(
+            json.dumps(doc_clean, indent=2, sort_keys=True) + "\n",
+            extra_secrets=(self.token,),
+        )
+        th_json, c_th2 = scrub_diagnostics_text(
+            json.dumps(th_clean, indent=2, sort_keys=True) + "\n",
+            extra_secrets=(self.token,),
+        )
+        _merge_counts(c_env2)
+        _merge_counts(c_doc2)
+        _merge_counts(c_th2)
+
+        generated_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        manifest_obj = {
+            "schema": "a7cii.diagnostics_bundle.v1",
+            "generated_utc": generated_utc,
+            "app_version": M.APP_VERSION,
+            "target_model": M.TARGET_MODEL,
+            "target_firmware": M.TARGET_FIRMWARE,
+            "privacy_scrubbed": True,
+            "scrubbed_categories": [
+                "usernames",
+                "home_paths",
+                "serial_numbers",
+                "mac_addresses",
+                "wifi_ssids",
+                "session_tokens",
+                "emails",
+                "uuids",
+                "non_loopback_ips",
+            ],
+            "redaction_counts": total_redactions,
+            "included_files": [
+                "manifest.json",
+                "environment_summary.json",
+                "doctor_report.json",
+                "thermal_summary.json",
+                "README.txt",
+            ],
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
+        manifest_json = json.dumps(manifest_obj, indent=2, sort_keys=True) + "\n"
+        readme_txt = (
+            "Project a7C II — Scrubbed Diagnostics Bundle\n"
+            "============================================\n"
+            f"Studio Hub Version : {M.APP_VERSION}\n"
+            f"Target Hardware    : {M.TARGET_MODEL} (Ver. {M.TARGET_FIRMWARE})\n"
+            f"Generated (UTC)    : {generated_utc}\n\n"
+            "Privacy Notice:\n"
+            "  Usernames, home directory paths, camera/USB serial numbers, MAC addresses,\n"
+            "  Wi-Fi SSIDs, session tokens, emails, UUIDs, and non-loopback IP addresses\n"
+            "  have been scrubbed locally before packaging.\n\n"
+            "Included Files:\n"
+            "  - manifest.json            : Bundle schema & redaction summary\n"
+            "  - environment_summary.json : OS, Python, Studio Hub & USB driver summary\n"
+            "  - doctor_report.json       : Latest scrubbed Forensics Doctor report\n"
+            "  - thermal_summary.json     : Latest Cinema Vitals thermal & battery summary\n"
+        )
+
+        buf = io.BytesIO()
+        fixed_dt = (2026, 1, 1, 0, 0, 0)
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for arcname, content in (
+                ("manifest.json", manifest_json),
+                ("environment_summary.json", env_json),
+                ("doctor_report.json", doc_json),
+                ("thermal_summary.json", th_json),
+                ("README.txt", readme_txt),
+            ):
+                zi = zipfile.ZipInfo(filename=arcname, date_time=fixed_dt)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, content.encode("utf-8"))
+        return buf.getvalue()
+
+    def qr_generate_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+
+        mode = str(body.get("mode") or "timecode").strip().lower()
+        ecc = str(body.get("ecc") or "M").strip().upper()
+        if ecc not in ("M", "L"):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'ecc' must be 'M' or 'L'."}
+
+        payload = ""
+        if mode in ("timecode", "tc"):
+            mode = "timecode"
+            raw_ms = body.get("unix_ms")
+            if raw_ms is None:
+                unix_ms = int(time.time() * 1000)
+            else:
+                if isinstance(raw_ms, bool) or not isinstance(raw_ms, int) or not (0 <= raw_ms <= 99_999_999_999_999):
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'unix_ms' must be a non-negative integer."}
+                unix_ms = raw_ms
+            payload = f"!T{unix_ms}"
+        elif mode == "slate":
+            roll = str(body.get("roll") if body.get("roll") is not None else "A001").strip()
+            scene = str(body.get("scene") if body.get("scene") is not None else "1A").strip()
+            take = str(body.get("take") if body.get("take") is not None else "01").strip()
+            if not _QR_SLATE_PART_RE.fullmatch(roll):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'roll' must be 1-8 alphanumeric, underscore, or hyphen characters."}
+            if not _QR_SLATE_PART_RE.fullmatch(scene):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'scene' must be 1-8 alphanumeric, underscore, or hyphen characters."}
+            if not _QR_SLATE_PART_RE.fullmatch(take):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'take' must be 1-8 alphanumeric, underscore, or hyphen characters."}
+            payload = f"!S{roll}/{scene}/{take}"
+        elif mode in ("custom", "preset"):
+            mode = "custom"
+            tag = str(body.get("tag") if body.get("tag") is not None else "").strip()
+            if tag.startswith("!C"):
+                tag = tag[2:].strip()
+            if not tag or not _QR_CUSTOM_TAG_RE.fullmatch(tag):
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "error": "Field 'tag' must be 1-56 safe printable ASCII characters (A-Z, 0-9, _ . / : @ + -).",
+                }
+            payload = f"!C{tag}"
+        elif mode == "raw":
+            raw_p = body.get("payload")
+            if not isinstance(raw_p, str) or not raw_p.strip():
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'payload' must be a non-empty string."}
+            cleaned = raw_p.strip()
+            if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in cleaned):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'payload' must contain printable ASCII characters only."}
+            payload = cleaned
+        else:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": f"Unknown QR sync mode '{mode}'."}
+
+        try:
+            qr = encode_qr_matrix(payload, ecc=ecc)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+
+        svg = render_qr_svg(qr["modules"], quiet_zone=4, label=f"QR Sync {payload}")
+        return HTTPStatus.OK, {
+            "valid": True,
+            "mode": mode,
+            "payload": payload,
+            "version": qr["version"],
+            "ecc": qr["ecc"],
+            "mask": qr["mask"],
+            "size": qr["size"],
+            "quiet_zone": 4,
+            "modules": qr["modules"],
+            "svg": svg,
+            "svg_sha256": hashlib.sha256(svg.encode("utf-8")).hexdigest(),
+            "nand_writes": 0,
         }
 
     def doctor_thermal_demo_payload(self) -> tuple[int, dict[str, Any]]:
         data = parse_thermal_csv_text(build_demo_thermal_csv(), source_label="THERMAL_LOG_DEMO.CSV")
         data["demo"] = True
+        with self._lock:
+            self._latest_thermal_report = {
+                "source": data.get("source"),
+                "demo": True,
+                "summary": dict(data.get("summary") or {}),
+                "axes": dict(data.get("axes") or {}),
+            }
         return HTTPStatus.OK, data
 
     def doctor_thermal_chart_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -1257,6 +2297,13 @@ class StudioHubRuntime:
             try:
                 data = parse_thermal_csv_text(csv_text, source_label=src_name)
                 data["demo"] = False
+                with self._lock:
+                    self._latest_thermal_report = {
+                        "source": data.get("source"),
+                        "demo": False,
+                        "summary": dict(data.get("summary") or {}),
+                        "axes": dict(data.get("axes") or {}),
+                    }
                 return HTTPStatus.OK, data
             except ValueError as exc:
                 return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
@@ -1267,6 +2314,13 @@ class StudioHubRuntime:
                 text = resolved.read_text(encoding="utf-8", errors="replace")
                 data = parse_thermal_csv_text(text, source_label=resolved.name)
                 data["demo"] = False
+                with self._lock:
+                    self._latest_thermal_report = {
+                        "source": data.get("source"),
+                        "demo": False,
+                        "summary": dict(data.get("summary") or {}),
+                        "axes": dict(data.get("axes") or {}),
+                    }
                 return HTTPStatus.OK, data
             except (FileNotFoundError, ValueError, OSError) as exc:
                 return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
@@ -2481,6 +3535,18 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(status, data)
                 return
 
+            if path == "/api/doctor/export-zip":
+                if not _is_loopback_origin(self.headers.get("Origin")):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
+                    return
+                zip_bytes = runtime.build_diagnostics_zip_bytes()
+                self.send_response(int(HTTPStatus.OK))
+                self._send_common_headers("application/zip", len(zip_bytes), close_conn=False)
+                self.send_header("Content-Disposition", 'attachment; filename="a7cii-diagnostics.zip"')
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+                return
+
             if path in ("/api/auto-restore", "/api/profile/status"):
                 status, data = runtime.profile_status_payload()
                 self._send_json(status, data)
@@ -2879,6 +3945,17 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.doctor_thermal_chart_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/qr/generate":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.qr_generate_payload(body)
                 self._send_json(status, data)
                 return
 

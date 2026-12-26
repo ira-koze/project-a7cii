@@ -51,6 +51,10 @@ typedef u32  (*native_commit_t)(u32 alias);
 #define PS_ALIAS_OFF         992u
 #define PS_ALIAS_4SHOT       993u
 #define PS_ALIAS_16SHOT      994u
+#define PS_SUB4_ALIAS_MIN    0x1AEu
+#define PS_SUB4_ALIAS_MAX    0x1B6u
+#define PS_SUB16_ALIAS_MIN   0x1B7u
+#define PS_SUB16_ALIAS_MAX   0x1BFu
 
 #define PS_NSIDS             5u
 #define PS_EXPECT_MAPS       10u /* 5 sids x 2 hash maps (0x8838b08 + 0x8854a40) */
@@ -74,11 +78,11 @@ typedef u32  (*native_commit_t)(u32 alias);
 #define PS_PREQ_OK            0x00u
 #define PS_PREQ_STILLS        0x01u /* SystemMode != 2 (not Stills) */
 #define PS_PREQ_STANDBY       0x02u /* RecStatus != 0 (busy / recording) */
-#define PS_PREQ_PASM          0x04u /* ExposureMode > 3 (requires P=0, A=1, S=2, or M=3; rejects Auto/SCN/Movie/S&Q) */
+#define PS_PREQ_PASM          0x04u /* ExposureMode not in 1..4 (Ver. 2.01: 0=AUTO, 1=P, 2=A, 3=S, 4=M, 5+=SCN/Movie/S&Q) */
 #define PS_PREQ_ESHUTTER      0x08u /* Shutter Type != Electronic (1) AND Silent Mode != On (0) */
 #define PS_PREQ_RAW           0x10u /* Still File Format > 2 (requires RAW=0, RAW+JPG=1, or RAW+HEIF=2; rejects JPG/HEIF) */
 #define PS_PREQ_SINGLE_DRIVE  0x20u /* Drive Mode != 0 (requires Single Shooting; rejects Cont/Bracket/Self-Timer) */
-#define PS_PREQ_FLASH_OFF     0x40u /* Flash Mode != 0 (requires Flash Off) */
+#define PS_PREQ_FLASH_OFF     0x40u /* External Flash attached (0x7E5BCD8 != 0) AND Flash Mode != 0 (Flash Off) */
 #define PS_PREQ_PROLOGUE_FAIL 0x80u /* Any Ver. 2.01 getter prologue mismatch (fail-closed) */
 #define PS_READ_FAIL          0xFFFFFFFFu
 
@@ -132,12 +136,14 @@ struct data {
     volatile u32 cur_val;         /* dw[17] +0x44: last sampled [0x7e6f070] (0=Off, 1=4-shot, 2=16-shot) [PEER ABI!] */
     volatile u32 prereq_mask;     /* dw[18] +0x48: Wave 38 unmet prerequisite bitmask (0 = all Sony prereqs met) */
     volatile u32 sanitized_cnt;   /* dw[19] +0x4c: Wave 38 out-of-range 0x8a8/0x8a9/0xf76 RAM clamps to 0 */
-    volatile u32 last_exp_mode;   /* dw[20] +0x50: last sampled ExposureMode (0=P,1=A,2=S,3=M) */
-    volatile u32 last_shut_type;  /* dw[21] +0x54: last sampled SID 0x5e7 Shutter Type (0=Mech,1=Elec,2=Auto) */
+    volatile u32 last_exp_mode;   /* dw[20] +0x50: last sampled ExposureMode (0=AUTO,1=P,2=A,3=S,4=M) */
+    volatile u32 last_shut_type;  /* dw[21] +0x54: last sampled SID 0x5e7 Shutter Type (0=Mech,1=Elec,2='-') */
     volatile u32 last_silent_mode;/* dw[22] +0x58: last sampled SID 0x5e1 Silent Mode (0=On,1=Off) */
     volatile u32 last_file_fmt;   /* dw[23] +0x5c: last sampled SID 0x500 File Format (0=RAW,1=RAW+JPG,2=RAW+HEIF) */
     volatile u32 last_drive_mode; /* dw[24] +0x60: last sampled SID 0x5c2 Drive Mode (0=Single) */
-    volatile u32 last_flash_mode; /* dw[25] +0x64: last sampled SID 0x657 Flash Mode (0=Flash Off) */
+    volatile u32 last_flash_mode; /* dw[25] +0x64: last sampled SID 0x657 Flash Mode (0=Flash Off,2=Fill) */
+    volatile u32 last_flash_stat; /* dw[26] +0x68: last sampled 0x7E5BCD8 External Flash Attached (0=None) */
+    volatile u32 sub_commits;     /* dw[27] +0x6c: Wave 40 interval sub-row commit calls */
 };
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page");
 _Static_assert(__builtin_offsetof(struct data, cur_val) == 17u * 4u, "Peer ABI: dw[17] cur_val @ +0x44");
@@ -253,7 +259,11 @@ static u32 neuter_rb_tree(u64 tree_addr, u32 *out_cnt) {
 }
 
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct hdr H = {
     PS_MAGIC, 1u, 0UL, 0UL,
     0x40u, 0u, 0x80u, 0xc0u, 0u, 3u,
@@ -308,6 +318,15 @@ static u32 read_drive_mode(void) {
 
 static u32 read_flash_mode(void) {
     return read_guarded_u32(APPFW_FLASH_MODE_FN, G_FLASHMODE, APPFW_FLASH_MODE_OFF);
+}
+
+static u32 read_flash_stat(void) {
+    return read_guarded_u32(APPFW_FLASH_STAT_FN, G_FLASHSTAT, APPFW_FLASH_STAT_OFF);
+}
+
+static u32 read_ps_cur_val(void) {
+    if (H.base < 0x10000UL) return 0u;
+    return *(const volatile u32 *)(H.base + APPFW_PS_VAL_VA);
 }
 
 /*
@@ -428,6 +447,22 @@ static int call_native_commit(u32 alias, u32 *out_ret) {
     if (out_ret) *out_ret = r;
     return 1;
 }
+
+static int call_native_sub4_commit(u32 sub_alias, u32 *out_ret) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_PS_SUB4_COM_FN, G_PS_SUB4_COM, 4u)) return 0;
+    u32 r = FN(native_commit_t, APPFW_PS_SUB4_COM_FN)(sub_alias);
+    if (out_ret) *out_ret = r;
+    return 1;
+}
+
+static int call_native_sub16_commit(u32 sub_alias, u32 *out_ret) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_PS_SUB16_COM_FN, G_PS_SUB16_COM, 4u)) return 0;
+    u32 r = FN(native_commit_t, APPFW_PS_SUB16_COM_FN)(sub_alias);
+    if (out_ret) *out_ret = r;
+    return 1;
+}
 #else
 extern struct data g_ps_host_data;
 #define DATA() (&g_ps_host_data)
@@ -439,6 +474,8 @@ extern u32  host_read_silent_mode(void);
 extern u32  host_read_file_fmt(void);
 extern u32  host_read_drive_mode(void);
 extern u32  host_read_flash_mode(void);
+extern u32  host_read_flash_stat(void);
+extern u32  host_read_ps_cur_val(void);
 extern u32  host_sanitize_trinity_regs(void);
 extern int  host_verify_enqueue_cave_active(void);
 extern u64  host_get_map_addr(u32 idx);
@@ -446,6 +483,8 @@ extern u64  host_get_tree_addr(u32 idx);
 extern u32  host_call_native_avail(u32 *out_raw_bytes, u32 *out_cur_val);
 extern int  host_call_native_set(u32 val);
 extern int  host_call_native_commit(u32 alias, u32 *out_ret);
+extern int  host_call_native_sub4_commit(u32 sub_alias, u32 *out_ret);
+extern int  host_call_native_sub16_commit(u32 sub_alias, u32 *out_ret);
 extern void host_post_toast(const char *msg, u32 accent, u32 dur_ms);
 #define read_sysmode()                   host_read_sysmode()
 #define read_rec_status()                host_read_rec_status()
@@ -455,6 +494,8 @@ extern void host_post_toast(const char *msg, u32 accent, u32 dur_ms);
 #define read_file_fmt()                  host_read_file_fmt()
 #define read_drive_mode()                host_read_drive_mode()
 #define read_flash_mode()                host_read_flash_mode()
+#define read_flash_stat()                host_read_flash_stat()
+#define read_ps_cur_val()                host_read_ps_cur_val()
 #define sanitize_trinity_regs()          host_sanitize_trinity_regs()
 #define verify_enqueue_cave_active()     host_verify_enqueue_cave_active()
 #define get_map_addr(i)                  host_get_map_addr((i))
@@ -462,6 +503,8 @@ extern void host_post_toast(const char *msg, u32 accent, u32 dur_ms);
 #define call_native_avail(rb, cv)        host_call_native_avail((rb), (cv))
 #define call_native_set(v)               host_call_native_set((v))
 #define call_native_commit(a, r)         host_call_native_commit((a), (r))
+#define call_native_sub4_commit(a, r)    host_call_native_sub4_commit((a), (r))
+#define call_native_sub16_commit(a, r)   host_call_native_sub16_commit((a), (r))
 #define post_film_toast(m, a, d)         host_post_toast((m), (a), (d))
 static void ps_wakeup_osd(void) {}
 #endif
@@ -553,6 +596,7 @@ static u32 ps_eval_prereqs(volatile struct data *d) {
     u32 ff = read_file_fmt();
     u32 dm = read_drive_mode();
     u32 fl = read_flash_mode();
+    u32 fs = read_flash_stat();
 
     d->last_exp_mode    = em;
     d->last_shut_type   = st;
@@ -560,23 +604,26 @@ static u32 ps_eval_prereqs(volatile struct data *d) {
     d->last_file_fmt    = ff;
     d->last_drive_mode  = dm;
     d->last_flash_mode  = fl;
+    d->last_flash_stat  = fs;
 
     if (em == PS_READ_FAIL || st == PS_READ_FAIL || sl == PS_READ_FAIL ||
-        ff == PS_READ_FAIL || dm == PS_READ_FAIL || fl == PS_READ_FAIL) {
+        ff == PS_READ_FAIL || dm == PS_READ_FAIL || fl == PS_READ_FAIL || fs == PS_READ_FAIL) {
         mask |= PS_PREQ_PROLOGUE_FAIL;
     }
     if (sm != 2u) mask |= PS_PREQ_STILLS;
     if (rec != 0u) mask |= PS_PREQ_STANDBY;
-    /* P=0, A=1, S=2, M=3 only; rejects Auto/SCN/Movie/S&Q (matches CP 0x00476c4c!) */
-    if (em != PS_READ_FAIL && em > 3u) mask |= PS_PREQ_PASM;
+    /* Verified Ver. 2.01 SID 0xf8a (0x07E825F0): 0=STILL_AUTO, 1=P, 2=A, 3=S, 4=M, 5..11=SCN/MR, 12+=Movie/S&Q! */
+    if (em != PS_READ_FAIL && (em < 1u || em > 4u)) mask |= PS_PREQ_PASM;
     /* Electronic Shutter (SID 0x5e7 == 1) OR Silent Mode On (SID 0x5e1 == 0) required by CP 0x00b0e138! */
     if (st != PS_READ_FAIL && sl != PS_READ_FAIL && !(st == 1u || sl == 0u)) mask |= PS_PREQ_ESHUTTER;
     /* RAW (0), RAW+JPEG (1), or RAW+HEIF (2) required; rejects JPEG-only (3) and HEIF-only (4) */
     if (ff != PS_READ_FAIL && ff > 2u) mask |= PS_PREQ_RAW;
     /* Single Shooting (SID 0x5c2 == 0) required so CP promotes cap_mode 2 -> 0x17 TrinityShot! */
     if (dm != PS_READ_FAIL && dm != 0u) mask |= PS_PREQ_SINGLE_DRIVE;
-    /* Flash Off (SID 0x657 == 0) required; strobe/sync incompatible with E-Shutter Pixel Shift */
-    if (fl != PS_READ_FAIL && fl != 0u) mask |= PS_PREQ_FLASH_OFF;
+    /* Verified appFw 0x034a7724..0x034a773c: ILCE-7CM2 has no built-in pop-up flash and defaults
+     * SID 0x657 to 2 (Fill-flash) with Flash menu greyed out when no external flash is mounted
+     * (0x07E5BCD8 == 0)! Block ONLY when an external flash IS attached (fs != 0) AND fl != 0! */
+    if (fl != PS_READ_FAIL && fs != PS_READ_FAIL && fl != 0u && fs != 0u) mask |= PS_PREQ_FLASH_OFF;
 
     d->prereq_mask = mask;
     return mask;
@@ -600,7 +647,11 @@ static void ps_toast_prereq_hint(u32 mask) {
     }
 }
 
-__attribute__((section(".text.1avail"), used))
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+__attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ps_avail(void) {
     volatile struct data *d = DATA();
     d->avail_cnt++;
@@ -624,7 +675,11 @@ u32 ps_avail(void) {
     return 0u;
 }
 
-__attribute__((section(".text.2set"), used))
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+__attribute__((section(".text.2set"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 void ps_set(u32 val) {
     volatile struct data *d = DATA();
     d->sets++;
@@ -653,7 +708,11 @@ void ps_set(u32 val) {
     }
 }
 
-__attribute__((section(".text.3commit"), used))
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+__attribute__((section(".text.3commit"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ps_commit(u32 alias) {
     volatile struct data *d = DATA();
     d->commits++;
@@ -684,21 +743,86 @@ u32 ps_commit(u32 alias) {
         d->refused++;
         return 0u;
     }
+    u32 live_val = read_ps_cur_val();
+    d->cur_val = live_val;
     d->ok_cnt++;
     if (alias == PS_ALIAS_4SHOT) {
-        d->cur_val = 1u;
-        ps_post_toast("PIXEL SHIFT * 4-SHOT (0 NVRAM SAFE)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+        if (live_val == 1u) {
+            ps_post_toast("PIXEL SHIFT * 4-SHOT (0 NVRAM SAFE)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+        } else {
+            ps_post_toast("PIXEL SHIFT * CHECK SONY SETTINGS", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+        }
     } else if (alias == PS_ALIAS_16SHOT) {
-        d->cur_val = 2u;
-        ps_post_toast("PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+        if (live_val == 2u) {
+            ps_post_toast("PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1500u);
+        } else {
+            ps_post_toast("PIXEL SHIFT * CHECK SONY SETTINGS", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+        }
     } else {
-        d->cur_val = 0u;
         ps_post_toast("PIXEL SHIFT * OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
     }
     return ret;
 }
 
-__attribute__((section(".text.4cond"), used))
+/* Wave 40: Hook Row 993 (+0x80) & Row 994 (+0x80) interval sub-menu commits so selecting
+ * an interval inside On: 4 Shots / On: 16 Shots ALSO arms SID 0x5db (1/2) & PID 0x40ee! */
+__attribute__((used, noinline))
+u32 ps_sub4_commit(u32 sub_alias) {
+    volatile struct data *d = DATA();
+    d->sub_commits++;
+    if (sub_alias < PS_SUB4_ALIAS_MIN || sub_alias > PS_SUB4_ALIAS_MAX) {
+        d->refused++;
+        return 0u;
+    }
+    if (nvram_neuter_once() != 1u) {
+        d->refused++;
+        ps_post_toast("Pixel Shift Blocked (NVRAM Guard)", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        return 0u;
+    }
+    (void)sanitize_trinity_regs();
+    u32 ret = 0u;
+    if (!call_native_sub4_commit(sub_alias, &ret)) {
+        d->neuter_err = PS_ERR_PROLOGUE;
+        d->refused++;
+        return 0u;
+    }
+    if (read_ps_cur_val() != 1u) {
+        (void)ps_commit(PS_ALIAS_4SHOT);
+    }
+    return ret;
+}
+
+__attribute__((used, noinline))
+u32 ps_sub16_commit(u32 sub_alias) {
+    volatile struct data *d = DATA();
+    d->sub_commits++;
+    if (sub_alias < PS_SUB16_ALIAS_MIN || sub_alias > PS_SUB16_ALIAS_MAX) {
+        d->refused++;
+        return 0u;
+    }
+    if (nvram_neuter_once() != 1u) {
+        d->refused++;
+        ps_post_toast("Pixel Shift Blocked (NVRAM Guard)", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+        return 0u;
+    }
+    (void)sanitize_trinity_regs();
+    u32 ret = 0u;
+    if (!call_native_sub16_commit(sub_alias, &ret)) {
+        d->neuter_err = PS_ERR_PROLOGUE;
+        d->refused++;
+        return 0u;
+    }
+    if (read_ps_cur_val() != 2u) {
+        (void)ps_commit(PS_ALIAS_16SHOT);
+    }
+    return ret;
+}
+
+#if !defined(HOST_TEST) && !defined(__APPLE__)
+__attribute__((section(".text.4cond"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ps_cond(void) {
     volatile struct data *d = DATA();
     d->cond_cnt++;

@@ -195,7 +195,11 @@ _Static_assert(__builtin_offsetof(struct rs_data, cdng_frames_ok)  == 0x5cu, "dw
 _Static_assert(__builtin_offsetof(struct rs_data, v3_flags)        == RS_DATA_OFF_V3_FLAGS, "CSNP v3_flags @ +0x60");
 _Static_assert(sizeof(struct rs_data) <= 32768u, "rs_data must fit in 32 KB mapping");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct rs_hdr H = {
     RAWNR_MAGIC, RAWNR_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, RS_NROWS, 0u, 0u, { 0u, 0u }
@@ -531,6 +535,36 @@ struct rs_sd_file {
     u8    is_open;
 };
 
+static int rs_is_removable_sd_dev_name(const char *s) {
+    if (!s) return 0;
+    /* Strictly removable SD/MS media only -- NEVER /dev/nflash* NAND! */
+    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
+    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
+        (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) {
+        return 1;
+    }
+    if (s[5] == 'm' && s[6] == 's' && s[7] == 's' && s[8] == 'd' &&
+        s[9] == 'a' && s[10] == 'd' && s[11] == 'p') {
+        return 1;
+    }
+    return 0;
+}
+
+static char rs_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
+    char c = (char)(raw_letter & 0xFF);
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z') return 0;
+    if (have_mask && ((mount_mask >> (u32)(c - 'A')) & 1u) == 0u) return 0;
+    return c;
+}
+
+static void *rs_plt_fallback(u64 plt_off) {
+    if (!rs_cetus_ready() || plt_off == 0ULL) return (void *)0;
+    const volatile u32 *p = (const volatile u32 *)(H.base + plt_off);
+    if (p[3] != 0xD61F0220u) return (void *)0;
+    return (void *)(H.base + plt_off);
+}
+
 __attribute__((noinline))
 static void rs_fsys_init(volatile struct rs_data *d) {
     if (d->fsys_inited) return;
@@ -540,11 +574,30 @@ static void rs_fsys_init(volatile struct rs_data *d) {
         "Fsys_Read\0"           "Fsys_Write\0"          "Fsys_Seek\0"
         "Fsys_Flush\0"          "Fsys_FlushVolume\0"    "Fsys_Mkdir\0"
         "Fsys_Rename\0"         "Fsys_Remove\0";
+    static const u32 plt_offs[14] = {
+        0u,
+        (u32)APPFW_PLT_FSYS_GET_DRV,
+        (u32)APPFW_PLT_FSYS_FIND_FIRST,
+        (u32)APPFW_PLT_FSYS_FIND_NEXT,
+        (u32)APPFW_PLT_FSYS_OPEN,
+        (u32)APPFW_PLT_FSYS_CLOSE,
+        (u32)APPFW_PLT_FSYS_READ,
+        (u32)APPFW_PLT_FSYS_WRITE,
+        (u32)APPFW_PLT_FSYS_SEEK,
+        0u,
+        0u,
+        (u32)APPFW_PLT_FSYS_MKDIR,
+        (u32)APPFW_PLT_FSYS_RENAME,
+        (u32)APPFW_PLT_FSYS_REMOVE,
+    };
     for (u32 i = 0u; i < 14u; i++) {
-        d->fsys_fn[i] = rs_safe_dlsym(rs_zstr_nth(syms_z, i));
+        void *fn = rs_safe_dlsym(rs_zstr_nth(syms_z, i));
+        if (!fn && plt_offs[i] != 0u) fn = rs_plt_fallback((u64)plt_offs[i]);
+        d->fsys_fn[i] = fn;
     }
-    /* Strict 0-NAND rule: require Fsys_GetDriveLetter (fn[1]) + complete Fsys_* core */
-    d->fsys_avail = (d->fsys_fn[0] && d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
+    /* Strict 0-NAND rule: require Fsys_GetDriveLetter (fn[1]) + complete Fsys_* core
+     * (Fsys_GetMountDrives fn[0], Fsys_Flush fn[9], Fsys_FlushVolume fn[10] are optional!) */
+    d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
                      d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7] &&
                      d->fsys_fn[8] && d->fsys_fn[12]) ? 1u : 0u;
     d->fsys_inited = 1u;
@@ -552,12 +605,41 @@ static void rs_fsys_init(volatile struct rs_data *d) {
 
 __attribute__((noinline))
 static const char *rs_find_dcim_root(volatile struct rs_data *d) {
+    /* Verified Ver. 2.01 libInfraFsys.so m_deviceFileInfo[11..25, 32..33] (0 /dev/nflash* NAND!):
+     * Standard MBR-partitioned SDHC/SDXC cards mount on /dev/mmcaa (Partition 1), NOT /dev/mmca! */
+    static const char sd_devs_z[] =
+        "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
+        "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
+        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
     rs_fsys_init(d);
     if (d->fsys_avail) {
-        u32 mask = ((u32 (*)(void))d->fsys_fn[0])();
-        int ra   = ((int (*)(const char *))d->fsys_fn[1])("/dev/mmca");
-        int rb   = ((int (*)(const char *))d->fsys_fn[1])("/dev/mmcb");
-        char drv = rs_fsys_validate_drive(ra, rb, mask);
+        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
+        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
+        int (*get_drv)(const char *) = (int (*)(const char *))d->fsys_fn[1];
+        char drv = 0;
+        for (u32 i = 0u; i < 14u; i++) {
+            int r = get_drv(rs_zstr_nth(sd_devs_z, i));
+            drv = rs_norm_sd_drive(r, mask, have_mask);
+            if (drv != 0) break;
+        }
+        /* Secondary live-mount slot table cross-check (appFw.so exec_mount 0x07E5D0F8, 3 x 0x70 B) */
+        if (drv == 0 && rs_prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)) {
+            const volatile u8 *slots = (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF);
+            for (u32 s = 0u; s < 3u; s++) {
+                const volatile u8 *ent = slots + s * 0x70u;
+                char sdev[24];
+                for (u32 j = 0u; j < 21u; j++) {
+                    sdev[j] = (char)ent[4u + j];
+                    if (sdev[j] == '\0') break;
+                }
+                sdev[21] = '\0';
+                if (!rs_is_removable_sd_dev_name(sdev)) continue;
+                char slot_drv = rs_norm_sd_drive((int)ent[0x19u], mask, have_mask);
+                if (slot_drv == 0) continue;
+                char chk_drv = rs_norm_sd_drive(get_drv(sdev), mask, have_mask);
+                if (chk_drv == slot_drv) { drv = chk_drv; break; }
+            }
+        }
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) return (const char *)0; /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd*! */
         d->dcim_root_buf[0] = drv; d->dcim_root_buf[1] = ':'; d->dcim_root_buf[2] = '/';
@@ -1784,7 +1866,11 @@ static void rs_ensure_labels(volatile struct rs_data *d) {
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (Ver. 2.01 ABI: avail @ +0x40 returns 0 = ON)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 rawnr_avail(void) {
     volatile struct rs_data *d = DATA();
     rs_ensure_labels(d);

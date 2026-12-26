@@ -149,10 +149,17 @@ APPFW_GETTER_BOARD_TEMP    = 0x0287AE58
 APPFW_BOARD_TEMP_OFF       = 0x07E82EB0
 APPFW_GETTER_HOURS_M       = 0x028781B0
 APPFW_HOURS_M_OFF          = 0x07E80880
-APPFW_GETTER_PITCH         = 0x0287A598
-APPFW_PITCH_OFF            = 0x07E82758
-APPFW_GETTER_ROLL          = 0x0287A570
-APPFW_ROLL_OFF             = 0x07E82720
+APPFW_GETTER_IMU_INV       = 0x02861BFC  # Ver. 2.01 PRM 0x02D1 -> 0x07E66A50 (0 = valid)
+APPFW_IMU_INV_OFF          = 0x07E66A50
+APPFW_GETTER_ROLL          = 0x0287A598  # Ver. 2.01 PRM 0x0F92 -> 0x07E82758 ([0..359] deg)
+APPFW_ROLL_OFF             = 0x07E82758
+APPFW_GETTER_PITCH         = 0x0287A5C0  # Ver. 2.01 PRM 0x0F93 -> 0x07E82778 (signed deg)
+APPFW_PITCH_OFF            = 0x07E82778
+APPFW_MOV_FMT_FN           = 0x0286608C
+APPFW_MOV_FMT_OFF          = 0x07E6CBD8
+APPFW_MOV_FMT_BAK_OFF      = 0x07E6CBE0
+APPFW_FPS_FMT5_FN          = 0x028660DC
+APPFW_FPS_FMT5_OFF         = 0x07E6CC28
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -307,12 +314,30 @@ def build_pool_header(pool_h: Path):
         "G_TEMP":          APPFW_GETTER_TEMP,
         "G_BOARD_TEMP":    APPFW_GETTER_BOARD_TEMP,
         "G_HOURS_M":       APPFW_GETTER_HOURS_M,
+        "G_IMU_INV":       APPFW_GETTER_IMU_INV,
         "G_PITCH":         APPFW_GETTER_PITCH,
         "G_ROLL":          APPFW_GETTER_ROLL,
+        "G_MOV_FMT":       APPFW_MOV_FMT_FN,
+        "G_FPS_FMT5":      APPFW_FPS_FMT5_FN,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
         assert ws[4] == 0xD65F03C0, f"Getter {nm} does not end with RET: {[hex(w) for w in ws]}"
+    # Disassembly-decode build-time proof for Ver. 2.01 IMU_INV/ROLL/PITCH!
+    for _gnm, _gva, _goff in (
+        ("IMU_INV", APPFW_GETTER_IMU_INV, APPFW_IMU_INV_OFF),
+        ("ROLL",    APPFW_GETTER_ROLL,    APPFW_ROLL_OFF),
+        ("PITCH",   APPFW_GETTER_PITCH,   APPFW_PITCH_OFF),
+    ):
+        _w0, _w1, _w2, _w3 = struct.unpack("<4I", appfw.at(_gva, 16))
+        assert (_w0 & 0x9F000000) == 0x90000000
+        _imm = (((_w0 >> 5) & 0x7FFFF) << 2) | ((_w0 >> 29) & 0x3)
+        if _imm & (1 << 20): _imm -= (1 << 21)
+        _addr = (_gva & ~0xFFF) + (_imm << 12)
+        for _wi in (_w1, _w2, _w3):
+            assert (_wi & 0xFF800000) == 0x91000000
+            _addr += ((_wi >> 10) & 0xFFF) << (12 if ((_wi >> 22) & 1) else 0)
+        assert _addr == _goff, f"{_gnm} decoded 0x{_addr:x} != 0x{_goff:x}"
 
     # Verify master table & ENTER-commit mapping for didx=0x0A7 / grp=166
     found_master = False
@@ -386,10 +411,17 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_BOARD_TEMP_OFF       0x{APPFW_BOARD_TEMP_OFF:x}UL",
         f"#define APPFW_GETTER_HOURS_M       0x{APPFW_GETTER_HOURS_M:x}UL",
         f"#define APPFW_HOURS_M_OFF          0x{APPFW_HOURS_M_OFF:x}UL",
+        f"#define APPFW_GETTER_IMU_INV       0x{APPFW_GETTER_IMU_INV:x}UL",
+        f"#define APPFW_IMU_INV_OFF          0x{APPFW_IMU_INV_OFF:x}UL",
         f"#define APPFW_GETTER_PITCH         0x{APPFW_GETTER_PITCH:x}UL",
         f"#define APPFW_PITCH_OFF            0x{APPFW_PITCH_OFF:x}UL",
         f"#define APPFW_GETTER_ROLL          0x{APPFW_GETTER_ROLL:x}UL",
         f"#define APPFW_ROLL_OFF             0x{APPFW_ROLL_OFF:x}UL",
+        f"#define APPFW_MOV_FMT_FN           0x{APPFW_MOV_FMT_FN:x}UL",
+        f"#define APPFW_MOV_FMT_OFF          0x{APPFW_MOV_FMT_OFF:x}UL",
+        f"#define APPFW_MOV_FMT_BAK_OFF      0x{APPFW_MOV_FMT_BAK_OFF:x}UL",
+        f"#define APPFW_FPS_FMT5_FN          0x{APPFW_FPS_FMT5_FN:x}UL",
+        f"#define APPFW_FPS_FMT5_OFF         0x{APPFW_FPS_FMT5_OFF:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",

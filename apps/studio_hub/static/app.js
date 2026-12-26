@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v38.0 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v40.0 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -130,7 +130,7 @@
     activePreset: "flagship",
     activeCategory: "all",
     moduleQuery: "",
-    cliShell: "powershell",
+    cliShell: /win/i.test(navigator.platform || navigator.userAgent || "") ? "powershell" : "posix",
     customizeOpen: false,
     techDetails: false,
     activeQuickPick: null,
@@ -163,6 +163,10 @@
       face_af_burst: false,
       melanin_lab: false,
       af_pro: false,
+      usb_mic: false,
+      qr_labs: false,
+      srt_monitor: false,
+      anamorphic_ibis: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -187,6 +191,13 @@
       bank: "stock_sony",
       selectedSlot: "FL2",
       aspect: "3:2",
+    },
+    qrSync: {
+      mode: "timecode",
+      lastSvg: "",
+      lastPayload: "",
+      tickTimer: null,
+      enlarged: false,
     },
     pendingConfirm: null,
   };
@@ -403,6 +414,10 @@
       face_af_burst: Boolean(state.config.face_af_burst),
       melanin_lab: Boolean(state.config.melanin_lab),
       af_pro: Boolean(state.config.af_pro),
+      usb_mic: Boolean(state.config.usb_mic),
+      qr_labs: Boolean(state.config.qr_labs),
+      srt_monitor: Boolean(state.config.srt_monitor),
+      anamorphic_ibis: Boolean(state.config.anamorphic_ibis),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -620,6 +635,10 @@
         face_af_burst: false,
         melanin_lab: false,
         af_pro: false,
+        usb_mic: false,
+        qr_labs: false,
+        srt_monitor: false,
+        anamorphic_ibis: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -656,6 +675,10 @@
         face_af_burst: false,
         melanin_lab: false,
         af_pro: false,
+        usb_mic: false,
+        qr_labs: false,
+        srt_monitor: false,
+        anamorphic_ibis: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -700,6 +723,10 @@
         face_af_burst: Boolean(c.face_af_burst),
         melanin_lab: Boolean(c.melanin_lab),
         af_pro: Boolean(c.af_pro),
+        usb_mic: Boolean(c.usb_mic),
+        qr_labs: Boolean(c.qr_labs),
+        srt_monitor: Boolean(c.srt_monitor),
+        anamorphic_ibis: Boolean(c.anamorphic_ibis),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -842,6 +869,10 @@
       state.config.face_af_burst = false;
       state.config.melanin_lab = false;
       state.config.af_pro = false;
+      state.config.usb_mic = false;
+      state.config.qr_labs = false;
+      state.config.srt_monitor = false;
+      state.config.anamorphic_ibis = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -943,6 +974,10 @@
       face_af_burst: false,
       melanin_lab: false,
       af_pro: false,
+      usb_mic: false,
+      qr_labs: false,
+      srt_monitor: false,
+      anamorphic_ibis: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1258,6 +1293,18 @@
     $("opt-af-pro").disabled = state.config.mode === "shutter-only";
     $("opt-af-pro").checked = Boolean(state.config.af_pro);
 
+    $("opt-usb-mic").disabled = state.config.mode === "shutter-only";
+    $("opt-usb-mic").checked = Boolean(state.config.usb_mic);
+
+    $("opt-qr-labs").disabled = state.config.mode === "shutter-only";
+    $("opt-qr-labs").checked = Boolean(state.config.qr_labs);
+
+    $("opt-srt-monitor").disabled = state.config.mode === "shutter-only";
+    $("opt-srt-monitor").checked = Boolean(state.config.srt_monitor);
+
+    $("opt-anamorphic-ibis").disabled = state.config.mode === "shutter-only";
+    $("opt-anamorphic-ibis").checked = Boolean(state.config.anamorphic_ibis);
+
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
 
@@ -1560,12 +1607,168 @@
       .join("");
   }
 
+  const copyFlashTimers = new WeakMap();
+  function flashCopiedButton(btn, fallbackLabel = "Copy") {
+    if (!btn) return;
+    if (!btn.dataset.origLabel) {
+      btn.dataset.origLabel = (btn.textContent || fallbackLabel).trim() || fallbackLabel;
+    }
+    const prev = copyFlashTimers.get(btn);
+    if (prev) clearTimeout(prev);
+    btn.textContent = "Copied";
+    btn.classList.add("is-copied");
+    const timer = setTimeout(() => {
+      btn.textContent = btn.dataset.origLabel || fallbackLabel;
+      btn.classList.remove("is-copied");
+      copyFlashTimers.delete(btn);
+    }, 1800);
+    copyFlashTimers.set(btn, timer);
+  }
+
+  async function copyTextWithFeedback(text, btn, toastMsg) {
+    if (!text) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        /* clipboard fallback unavailable */
+      }
+    }
+    if (btn) flashCopiedButton(btn);
+    if (toastMsg) showToast(toastMsg);
+  }
+
+  const TWO_CORE_OR_120P_ENGINES = new Set([
+    "gate2g",
+    "allfps",
+    "scope120p",
+    "og1080_120p",
+    "og1080_hfr",
+    "sq240p",
+    "og6k30p_scope",
+    "og58k_50p",
+    "pal50_ff",
+    "gate3_pal50",
+  ]);
+
+  function buildContextualPreflightHints() {
+    const hints = [];
+    const cfg = state.config;
+    const disabled = new Set(cfg.disabled_modules || []);
+    const isShutterOnly = cfg.mode === "shutter-only";
+
+    if (!isShutterOnly && !disabled.has("pixel_shift")) {
+      hints.push({
+        badge: "Pixel Shift",
+        tone: "info",
+        text: "Pixel Shift requires Stills P/A/S/M · E-Shutter/Silent · RAW · Single · Flash Off",
+      });
+    }
+    if (!isShutterOnly && TWO_CORE_OR_120P_ENGINES.has(cfg.ff60_engine)) {
+      const autoGateOn = !disabled.has("proxy_autogate");
+      hints.push({
+        badge: "120p / 2-Core",
+        tone: autoGateOn ? "info" : "warn",
+        text: autoGateOn
+          ? "Set Proxy Recording = Off (Smart Proxy Auto-Gate assists automatically)"
+          : "Set Proxy Recording = Off",
+      });
+    }
+    if (!isShutterOnly && cfg.bt_earbud_mic) {
+      hints.push({
+        badge: "BT Earbuds Mic",
+        tone: "warn",
+        text: "Run Row 1 Probe BCM4339 SCO (5s) first",
+      });
+    }
+    if (!isShutterOnly && cfg.melanin_lab) {
+      hints.push({
+        badge: "Melanin Lab",
+        tone: "info",
+        text: "Set Embed LUT = Off before engaging MST 1–10 False Color",
+      });
+    }
+    if (!isShutterOnly && cfg.wifi_gallery) {
+      hints.push({
+        badge: "Wi-Fi Gallery",
+        tone: "info",
+        text: "Read-only SD HTTP gallery over camera Wi-Fi (0 NAND)",
+      });
+    }
+    if (!isShutterOnly && cfg.usb_mic) {
+      hints.push({
+        badge: "USB-C Mic",
+        tone: "info",
+        text: "Run Row 1 Probe UAC2 first; shares BTAB 48 kHz audio ring",
+      });
+    }
+    if (!isShutterOnly && cfg.srt_monitor) {
+      hints.push({
+        badge: "SRT Monitor",
+        tone: "info",
+        text: "Connect camera Wi-Fi; AES-128 SRT :9000 + PIN-locked MJPEG :8089",
+      });
+    }
+    if (!isShutterOnly && cfg.anamorphic_ibis) {
+      hints.push({
+        badge: "Anamorphic IBIS",
+        tone: "info",
+        text: "Select squeeze ratio in Standby (REC-guarded CP axis scale)",
+      });
+    }
+    return hints;
+  }
+
+  function renderContextualPreflightHints() {
+    const strip = $("context-preflight-strip");
+    const list = $("context-preflight-list");
+    if (!strip || !list) return;
+    const hints = buildContextualPreflightHints();
+    list.innerHTML = "";
+    if (hints.length === 0) {
+      strip.classList.add("hidden");
+      return;
+    }
+    for (const h of hints) {
+      const item = document.createElement("div");
+      item.className = "context-hint-item" + (h.tone === "warn" ? " is-warn" : "");
+      const badge = document.createElement("span");
+      badge.className = "context-hint-badge";
+      badge.textContent = h.badge;
+      const msg = document.createElement("span");
+      msg.className = "context-hint-text";
+      msg.textContent = h.text;
+      item.appendChild(badge);
+      item.appendChild(msg);
+      list.appendChild(item);
+    }
+    strip.classList.remove("hidden");
+  }
+
   function syncAll() {
     renderPresets();
     renderRegionAndQuickSwitches();
     renderWakeHeal();
     renderPipeline();
     renderModules();
+    renderContextualPreflightHints();
     void refreshPlanFromServer();
   }
 
@@ -1604,7 +1807,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 361);
+        const expected = Number(ws.helpers_expected || 373);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -2198,8 +2401,15 @@
 
     $("btn-copy-quick-cli").addEventListener("click", async () => {
       const txt = $("quick-cli-preview").textContent || "";
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied CLI command.");
+      await copyTextWithFeedback(txt, $("btn-copy-quick-cli"), "Copied CLI command.");
+    });
+    $("btn-copy-exact-cmd").addEventListener("click", async () => {
+      const cmdObj = state.lastPlan?.command;
+      const txt =
+        (cmdObj ? (state.cliShell === "posix" ? cmdObj.posix : cmdObj.powershell) : "") ||
+        $("quick-cli-preview").textContent ||
+        "";
+      await copyTextWithFeedback(txt, $("btn-copy-exact-cmd"), "Copied exact command.");
     });
 
     // Overflow Menu & Activity Drawer
@@ -2303,6 +2513,10 @@
       ["opt-face-af-burst", "face_af_burst"],
       ["opt-melanin-lab", "melanin_lab"],
       ["opt-af-pro", "af_pro"],
+      ["opt-usb-mic", "usb_mic"],
+      ["opt-qr-labs", "qr_labs"],
+      ["opt-srt-monitor", "srt_monitor"],
+      ["opt-anamorphic-ibis", "anamorphic_ibis"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;
@@ -2697,6 +2911,29 @@
       a.click();
       URL.revokeObjectURL(url);
     });
+    const downloadDiagnosticsZip = async (btnEl) => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch("/api/doctor/export-zip", { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(`Export failed (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "a7cii-diagnostics.zip";
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast("Downloaded scrubbed a7cii-diagnostics.zip (0 PII).");
+      } catch (err) {
+        showToast(err?.message || "Diagnostics ZIP export failed.");
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    };
+    $("doctor-export-zip-btn").addEventListener("click", () => void downloadDiagnosticsZip($("doctor-export-zip-btn")));
+    $("doctor-results-zip-btn").addEventListener("click", () => void downloadDiagnosticsZip($("doctor-results-zip-btn")));
     $("doctor-clear-btn").addEventListener("click", () => {
       state.doctorPayload = null;
       $("doctor-results").classList.add("hidden");
@@ -2876,8 +3113,7 @@
     }
     $("btn-copy-cli").addEventListener("click", async () => {
       const txt = $("cli-command-code").textContent || "";
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied command.");
+      await copyTextWithFeedback(txt, $("btn-copy-cli"), "Copied command.");
     });
 
     // Technical Details Toggle & Custom Pick Quick-Jumps
@@ -3120,11 +3356,238 @@
     });
     $("modal-prog-done").addEventListener("click", closeConfirmModal);
 
+
+    // Interactive Optical QR Sync Generator (Post Bridge collapsed drawer)
+    const renderQrModulesSafe = (modules, quietZone, label) => {
+      const stage = $("qr-svg-stage");
+      if (!stage) return;
+      stage.textContent = "";
+      if (!Array.isArray(modules) || !modules.length) return;
+      const n = modules.length;
+      const qz = Math.max(4, Number(quietZone) || 4);
+      const total = n + 2 * qz;
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", `0 0 ${total} ${total}`);
+      svg.setAttribute("width", "220");
+      svg.setAttribute("height", "220");
+      svg.setAttribute("shape-rendering", "crispEdges");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", String(label || "Optical QR Sync"));
+      svg.classList.add("qr-svg-el");
+
+      const bg = document.createElementNS(ns, "rect");
+      bg.setAttribute("width", String(total));
+      bg.setAttribute("height", String(total));
+      bg.setAttribute("fill", "#ffffff");
+      svg.appendChild(bg);
+
+      const dParts = [];
+      for (let r = 0; r < n; r++) {
+        const row = modules[r];
+        let c = 0;
+        while (c < n) {
+          if (row[c]) {
+            let run = 1;
+            while (c + run < n && row[c + run]) run++;
+            dParts.push(`M${c + qz} ${r + qz}h${run}v1h-${run}z`);
+            c += run;
+          } else {
+            c++;
+          }
+        }
+      }
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("fill", "#000000");
+      path.setAttribute("d", dParts.join(""));
+      svg.appendChild(path);
+      stage.appendChild(svg);
+    };
+
+    const stopQrAutoTick = () => {
+      if (state.qrSync.tickTimer) {
+        clearInterval(state.qrSync.tickTimer);
+        state.qrSync.tickTimer = null;
+      }
+    };
+
+    const buildQrRequestBody = () => {
+      const ecc = $("qr-ecc-select").value || "M";
+      if (state.qrSync.mode === "slate") {
+        return {
+          mode: "slate",
+          roll: ($("qr-slate-roll").value || "A001").trim(),
+          scene: ($("qr-slate-scene").value || "1A").trim(),
+          take: ($("qr-slate-take").value || "01").trim(),
+          ecc,
+        };
+      }
+      if (state.qrSync.mode === "custom") {
+        return {
+          mode: "custom",
+          tag: ($("qr-custom-tag").value || "CINE_24P").trim(),
+          ecc,
+        };
+      }
+      const nowMs = Date.now();
+      $("qr-tc-readout").textContent = `!T${nowMs}`;
+      return { mode: "timecode", unix_ms: nowMs, ecc };
+    };
+
+    const generateOpticalQr = async (silent = false) => {
+      const chip = $("qr-sync-status-chip");
+      const reqBody = buildQrRequestBody();
+      const res = await apiPost("/api/qr/generate", reqBody, true);
+      if (!res.ok || !res.data?.valid) {
+        chip.textContent = "Invalid";
+        chip.className = "status-tag failed";
+        if (!silent) showToast(res.data?.error || "Could not generate QR code.");
+        return;
+      }
+      const d = res.data;
+      state.qrSync.lastSvg = d.svg || "";
+      state.qrSync.lastPayload = d.payload || "";
+      renderQrModulesSafe(d.modules, d.quiet_zone, `Optical QR ${d.payload}`);
+      $("qr-payload-code").textContent = d.payload;
+      $("qr-meta-readout").textContent = `V${d.version} · ${d.size}×${d.size} · ECC ${d.ecc} · Mask ${d.mask}`;
+      $("qr-download-svg-btn").disabled = !state.qrSync.lastSvg;
+      chip.textContent = `V${d.version} · ECC ${d.ecc}`;
+      chip.className = "status-tag passed";
+    };
+
+    const setQrMode = (mode) => {
+      state.qrSync.mode = mode;
+      if (mode !== "timecode") {
+        $("qr-tc-autotick").checked = false;
+        stopQrAutoTick();
+      }
+      for (const b of document.querySelectorAll("#qr-mode-group [data-qr-mode]")) {
+        const cur = b.dataset.qrMode === mode;
+        b.classList.toggle("active", cur);
+        b.setAttribute("aria-pressed", String(cur));
+      }
+      $("qr-pane-timecode").classList.toggle("hidden", mode !== "timecode");
+      $("qr-pane-slate").classList.toggle("hidden", mode !== "slate");
+      $("qr-pane-custom").classList.toggle("hidden", mode !== "custom");
+      void generateOpticalQr(true);
+    };
+
+    for (const b of document.querySelectorAll("#qr-mode-group [data-qr-mode]")) {
+      b.addEventListener("click", () => setQrMode(b.dataset.qrMode || "timecode"));
+    }
+    $("qr-tc-refresh-btn").addEventListener("click", () => void generateOpticalQr(false));
+    $("qr-tc-autotick").addEventListener("change", (ev) => {
+      stopQrAutoTick();
+      if (ev.target.checked && state.qrSync.mode === "timecode") {
+        void generateOpticalQr(true);
+        state.qrSync.tickTimer = setInterval(() => {
+          if (!$("drawer-qr-sync").open || state.activeView !== "post-bridge") {
+            $("qr-tc-autotick").checked = false;
+            stopQrAutoTick();
+            return;
+          }
+          void generateOpticalQr(true);
+        }, 1000);
+      }
+    });
+    $("qr-slate-next-take").addEventListener("click", () => {
+      const inp = $("qr-slate-take");
+      const raw = (inp.value || "01").trim();
+      const num = parseInt(raw, 10);
+      const next = Number.isFinite(num) && num >= 0 ? String(num + 1).padStart(Math.max(2, raw.length), "0") : "01";
+      inp.value = next.slice(0, 6);
+      void generateOpticalQr(true);
+    });
+    for (const chip of document.querySelectorAll(".qr-tag-chip")) {
+      chip.addEventListener("click", () => {
+        $("qr-custom-tag").value = chip.dataset.qrTag || "CINE_24P";
+        void generateOpticalQr(true);
+      });
+    }
+    $("qr-ecc-select").addEventListener("change", () => void generateOpticalQr(true));
+    $("qr-generate-btn").addEventListener("click", () => void generateOpticalQr(false));
+    $("qr-copy-payload-btn").addEventListener("click", async () => {
+      const txt = state.qrSync.lastPayload || $("qr-payload-code").textContent || "";
+      if (!txt || txt === "—") return;
+      await copyTextWithFeedback(txt, $("qr-copy-payload-btn"), "Copied QR sync payload.");
+    });
+    $("qr-download-svg-btn").addEventListener("click", () => {
+      if (!state.qrSync.lastSvg) return;
+      const safeName = (state.qrSync.lastPayload || "qr_sync").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "qr_sync";
+      downloadBlob(state.qrSync.lastSvg, `a7cii_${safeName}.svg`, "image/svg+xml;charset=utf-8");
+      showToast("Downloaded optical QR SVG.");
+    });
+    $("qr-enlarge-btn").addEventListener("click", () => {
+      state.qrSync.enlarged = !state.qrSync.enlarged;
+      $("qr-stage-col").classList.toggle("is-enlarged", state.qrSync.enlarged);
+      $("qr-enlarge-btn").textContent = state.qrSync.enlarged ? "Standard Size" : "Enlarge";
+    });
+    $("drawer-qr-sync").addEventListener("toggle", () => {
+      if ($("drawer-qr-sync").open) {
+        if (!state.qrSync.lastSvg) void generateOpticalQr(true);
+      } else {
+        $("qr-tc-autotick").checked = false;
+        stopQrAutoTick();
+      }
+    });
+    window.addEventListener("hub:viewchange", (ev) => {
+      if (ev.detail?.viewId !== "post-bridge") {
+        $("qr-tc-autotick").checked = false;
+        stopQrAutoTick();
+      }
+    });
+
+    // Global Keyboard Shortcuts: 1-5 switch main tabs; Esc closes open modal/drawers
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeOverflowMenu();
         if (!$("confirm-modal").classList.contains("hidden")) {
           closeConfirmModal();
+          return;
+        }
+        if (state.qrSync.enlarged) {
+          state.qrSync.enlarged = false;
+          $("qr-stage-col").classList.remove("is-enlarged");
+          $("qr-enlarge-btn").textContent = "Enlarge";
+          return;
+        }
+        if (state.customizeOpen) {
+          state.customizeOpen = false;
+          $("customize-toggle").setAttribute("aria-expanded", "false");
+          setSmoothDrawerVisible($("customize-drawer"), false);
+          return;
+        }
+        if (state.activityExpanded) {
+          setActivityExpanded(false);
+          return;
+        }
+        const activePanel = document.getElementById(`view-${state.activeView}`);
+        if (activePanel) {
+          const openDrawers = activePanel.querySelectorAll("details.monitor-drawer[open]");
+          if (openDrawers.length > 0) {
+            for (const d of openDrawers) d.open = false;
+          }
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tgt = e.target;
+      if (
+        tgt &&
+        (tgt.tagName === "INPUT" ||
+          tgt.tagName === "TEXTAREA" ||
+          tgt.tagName === "SELECT" ||
+          tgt.isContentEditable)
+      ) {
+        return;
+      }
+      if (!$("confirm-modal").classList.contains("hidden")) return;
+      if (e.key >= "1" && e.key <= "5") {
+        const idx = Number(e.key) - 1;
+        if (TOP_TAB_VIEWS[idx]) {
+          e.preventDefault();
+          switchView(TOP_TAB_VIEWS[idx], false);
         }
       }
     });
@@ -3133,7 +3596,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "38.0",
+    version: "40.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -3171,6 +3634,9 @@
       (el) => el.classList.contains("active"),
       "pill"
     );
+    for (const t of document.querySelectorAll(".cli-tab")) {
+      t.classList.toggle("active", t.dataset.shell === state.cliShell);
+    }
     shellGlide = attachGlidingIndicator(
       $("shell-seg-group"),
       ".seg-btn",

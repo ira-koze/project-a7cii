@@ -61,7 +61,11 @@ static inline uint32_t og_main_wh(uint32_t mode) {
     return (1600u << 16) | 3840u;                 /* 4K 2.4:1 (caller guarantees mode in 1..5) */
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((noinline, section(".text.og_res_track")))
+#else
+__attribute__((noinline))
+#endif
 uint32_t og_resolve_track_packed_multi(uint32_t case_id, uint32_t fr, uint32_t br_enum,
                                        uint32_t sq_mode, uint32_t family, uint32_t mode_reg) {
     uint32_t mode = og_decode_mode(mode_reg);
@@ -88,7 +92,9 @@ uint32_t og_resolve_enc_packed_multi(uint32_t comb, uint32_t fr, uint32_t is_sub
     return wh;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_apply_enc")))
+#endif
 void og_apply_enc_open_param_multi(uint8_t *enc_out, const uint8_t *in_param, uint32_t comb,
                                    uint32_t fr_offset, uint32_t is_sub, uint32_t sq_mode,
                                    uint32_t family, uint32_t mode_reg) {
@@ -100,7 +106,9 @@ void og_apply_enc_open_param_multi(uint8_t *enc_out, const uint8_t *in_param, ui
     }
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.og_res_elst")))
+#endif
 uint32_t og_resolve_elst_multi(uint32_t stock_val, uint32_t comb, uint32_t fr,
                                uint32_t sq_mode, uint32_t family, uint32_t mode_reg) {
     uint32_t mode = og_decode_mode(mode_reg);

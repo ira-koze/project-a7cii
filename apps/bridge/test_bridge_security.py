@@ -350,7 +350,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "38.0")
+        self.assertEqual(data["suite_version"], "40.0")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (
@@ -381,6 +381,10 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             "--face-af-burst",
             "--melanin-lab",
             "--af-pro",
+            "--usb-mic",
+            "--qr-labs",
+            "--srt-monitor",
+            "--anamorphic-ibis",
         ):
             self.assertIn(flag, data["supported_flags"])
 

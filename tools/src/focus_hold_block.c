@@ -54,6 +54,30 @@ _Static_assert(sizeof(struct fh_pid406f_in) == 8u, "fh_pid406f_in size");
 
 typedef void (*pid406f_t)(const struct fh_pid406f_in *in, u32 *out_err);
 
+/* Verified Ver. 2.01 Cetus Focus-Drive IPC ABIs (identical to focus_rack_c2_v1, 0 NVRAM!) */
+struct fh_pid414d_out {
+    u32 err;
+    u32 zoom_pos;
+    u32 internal_focus_pos;
+    u32 lens_id;
+};
+struct fh_pid4023_in {
+    u32 seq_hdr;
+    u32 focus_mode; /* 0=AF-S, 1=AF-A, 2=AF-C, 4=DMF, 6=MF (volatile RAM ONLY!) */
+    u32 arg2, arg3, arg4;
+};
+struct fh_pid4020_in {
+    u32 seq_hdr;
+    u32 dir;  /* 0=Far (wire 2), 1=Near (wire 1) */
+    u32 step; /* 1..48 */
+};
+typedef void (*pid414d_t)(const u32 *seq_in, struct fh_pid414d_out *out);
+typedef void (*pid4023_t)(const struct fh_pid4023_in *in, u32 *out_err);
+typedef void (*pid4020_t)(const struct fh_pid4020_in *in, u32 *out_err);
+typedef void (*fh_cetus_tx_t)(u32 ch, const void *tx_pkt, u64 tx_len,
+                              u32 rx_pid, void *rx_buf, u64 rx_len);
+#define FH_CETUS_CH_MAIN 0x90030001u
+
 struct fh_label_slot {
     u32 va_a, va_b, exp_a, exp_b;
     char text[28];
@@ -96,7 +120,11 @@ struct fh_hdr {
 };
 _Static_assert(sizeof(struct fh_hdr) == 64u, "fh_hdr must be 64 B");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct fh_hdr H = {
     0x444C4846u, 1u, 0ULL, 0ULL,
     0u, 0u, 0u, 0u, FH_NROWS, FH_NROWS, 0u, 0u, 0u, 0u
@@ -133,6 +161,18 @@ struct fh_data {
     u64 prev_ring_ts;
     u64 fn_mtx_trylock;
     u64 fn_mtx_unlock;
+    /* Wave 39: Ricoh GR Instant Snap Focus state (volatile RAM ONLY, 0 NVRAM!) */
+    u32 snap_preset;         /* FH_SNAP_OFF..FH_SNAP_HYP */
+    u32 snap_req_seq;        /* bumped whenever user selects/cycles Snap preset */
+    u32 snap_done_seq;       /* last snap_req_seq executed */
+    u32 snap_saved_fmode;    /* original focus_mode saved before volatile MF=6 switch */
+    u32 snap_fmode_saved;    /* 1 = need to restore snap_saved_fmode on Off / L38 */
+    u32 snap_prev_lens_fh;   /* edge-detect physical Lens-FH button for quick-cycle */
+    u32 snap_snaps_ok;       /* total successful instant snaps */
+    u32 snap_aborts;         /* total snap aborts (ring/no-lens/timeout) */
+    u32 snap_ipc_steps;      /* total bounded PID 0x4020/0x40DD motor steps */
+    u32 snap_last_target_mm; /* last physical snap target (mm) */
+    fh_snap_ctrl_t snap_ctrl;
     u64 rec[FH_NLABELS * 2u];
 };
 _Static_assert(sizeof(struct fh_data) <= 4096u, "fh_data fits in 4096 B page");
@@ -450,6 +490,88 @@ static int hw_set_focus_hold(u32 on) {
     return (out_err == 0u) ? 1 : 0;
 }
 
+/* Wave 39: Verified Ver. 2.01 Snap Focus IPC wrappers (0 NVRAM, 0 RX cave!) */
+__attribute__((noinline))
+static int hw_snap_get_pos(u32 *out_pos, u32 *out_lens_id, u32 *out_err) {
+    *out_pos = 0u; *out_lens_id = 0u; *out_err = 1u;
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_414D, G_PID_414D, 6u)) return 0;
+    u32 seq = 0u;
+    struct fh_pid414d_out r;
+    r.err = 1u; r.zoom_pos = 0u; r.internal_focus_pos = 0u; r.lens_id = 0u;
+    APPFW_FN(pid414d_t, APPFW_PID_414D)(&seq, &r);
+    *out_pos     = r.internal_focus_pos;
+    *out_lens_id = r.lens_id & 0xFFFFu;
+    *out_err     = r.err;
+    return (r.err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int hw_snap_set_focus_mode(u32 fmode) {
+    if (fmode > 6u || fmode == 3u || fmode == 5u) return 0;
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_4023, G_PID_4023, 8u)) return 0;
+    struct fh_pid4023_in in;
+    in.seq_hdr = 0u; in.focus_mode = fmode; in.arg2 = 0u; in.arg3 = 0u; in.arg4 = 0u;
+    u32 err = 1u;
+    APPFW_FN(pid4023_t, APPFW_PID_4023)(&in, &err);
+    if (err == 0u && prologue_ok(H.base, APPFW_GETTER_FOCUS_MODE, G_FOCUS_MODE, 5u)) {
+        *(volatile u32 *)(H.base + APPFW_FOCUS_MODE_OFF) = fmode;
+    }
+    return (err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int hw_snap_mf_step(i32 dir, u32 step) {
+    if (dir == 0 || step == 0u) return 0;
+    if (step > FH_SNAP_MAX_STEP) step = FH_SNAP_MAX_STEP;
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_4020, G_PID_4020, 6u)) return 0;
+    struct fh_pid4020_in in;
+    in.seq_hdr = 0u;
+    in.dir     = (dir > 0) ? 0u : 1u;
+    in.step    = step;
+    u32 err = 1u;
+    APPFW_FN(pid4020_t, APPFW_PID_4020)(&in, &err);
+    return (err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int hw_snap_cetus_micro_or_stop(u32 is_stop, i32 dir) {
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_CETUS_TX, G_CETUS_TX, 6u)) return 0;
+    u8 pkt[12];
+    for (u32 i = 0u; i < 12u; i++) pkt[i] = 0u;
+    pkt[0] = 0x05u;
+    pkt[2] = is_stop ? 0x69u : 0xDDu;
+    pkt[3] = 0x40u;
+    pkt[8] = is_stop ? 0u : (u8)((dir > 0) ? 2u : 1u);
+    APPFW_FN(fh_cetus_tx_t, APPFW_CETUS_TX)(FH_CETUS_CH_MAIN, pkt, 12UL, 0u, (void *)0, 0UL);
+    return 1;
+}
+
+static void hw_snap_read_optics(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc) {
+    u32 raw_f = 0u, cnum = 0u, cden = 0u, apsc = 0u;
+    u16 raw_a = 0u;
+    if (H.base >= 0x10000ULL) {
+        if (prologue_ok(H.base, APPFW_GETTER_FOCAL_MM, G_FOCAL_MM, 5u)) {
+            raw_f = *(const volatile u32 *)(H.base + APPFW_FOCAL_MM_OFF);
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APERTURE, G_APERTURE, 5u)) {
+            raw_a = *(const volatile u16 *)(H.base + APPFW_APERTURE_OFF);
+            if (raw_a == 0u) {
+                cnum = *(const volatile u32 *)(H.base + APPFW_CINE_IRIS_OFF);
+                cden = *(const volatile u32 *)(H.base + APPFW_CINE_IRIS_DEN_OFF);
+            }
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_APSC, G_APSC, 5u)) {
+            apsc = (*(const volatile u32 *)(H.base + APPFW_APSC_OFF) != 0u) ? 1u : 0u;
+        }
+    }
+    fh_normalize_optics(raw_f, raw_a, cnum, cden, out_focal_mm, out_fno_x10);
+    if (out_apsc) *out_apsc = apsc;
+}
+
 __attribute__((noinline))
 static int spawn_fh_worker(void) {
     if (!camera_runtime_ready()) return 0;
@@ -544,10 +666,20 @@ extern int  fh_host_set_focus_hold(u32 on);
 extern void fh_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  fh_host_spawn_worker(void);
 extern u32  fh_host_label_make(void);
+extern int  fh_host_snap_get_pos(u32 *out_pos, u32 *out_lens_id, u32 *out_err);
+extern int  fh_host_snap_set_focus_mode(u32 fmode);
+extern int  fh_host_snap_mf_step(i32 dir, u32 step);
+extern int  fh_host_snap_cetus_micro_or_stop(u32 is_stop, i32 dir);
+extern void fh_host_snap_read_optics(u32 *out_focal_mm, u16 *out_fno_x10, u32 *out_apsc);
 
 static void sleep_ms(u32 ms) { fh_host_sleep_ms(ms); }
 static int  hw_read_sample(fh_sample_t *s) { fh_host_read_sample(s); return 1; }
 static int  hw_set_focus_hold(u32 on) { return fh_host_set_focus_hold(on); }
+static int  hw_snap_get_pos(u32 *p, u32 *lid, u32 *e) { return fh_host_snap_get_pos(p, lid, e); }
+static int  hw_snap_set_focus_mode(u32 fm) { return fh_host_snap_set_focus_mode(fm); }
+static int  hw_snap_mf_step(i32 dir, u32 step) { return fh_host_snap_mf_step(dir, step); }
+static int  hw_snap_cetus_micro_or_stop(u32 is_stop, i32 dir) { return fh_host_snap_cetus_micro_or_stop(is_stop, dir); }
+static void hw_snap_read_optics(u32 *f, u16 *a, u32 *c) { fh_host_snap_read_optics(f, a, c); }
 static void fh_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(0ULL, UX_SRC_FOCUS_HOLD, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     fh_host_emit_toast(msg, prio, accent, dur_ms);
@@ -556,20 +688,127 @@ static int  spawn_fh_worker(void) { return fh_host_spawn_worker(); }
 static u32  label_make(void) { return fh_host_label_make(); }
 #endif
 
+static void fh_snap_restore_if_saved(volatile struct fh_data *d) {
+    if (d->snap_ctrl.status == FH_SNAP_ST_SEEKING) {
+        (void)hw_snap_cetus_micro_or_stop(1u, 0);
+        d->snap_ctrl.status = FH_SNAP_ST_IDLE;
+    }
+    if (d->snap_fmode_saved != 0u) {
+        u32 orig = d->snap_saved_fmode;
+        d->snap_fmode_saved = 0u;
+        if (orig <= 6u && orig != 3u && orig != 5u && orig != 6u) {
+            (void)hw_snap_set_focus_mode(orig);
+        }
+    }
+}
+
+static void fh_snap_service_tick(volatile struct fh_data *d, u32 shut, const fh_sample_t *sample) {
+    u32 preset = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
+    if (shut != 0u || preset == FH_SNAP_OFF) {
+        fh_snap_restore_if_saved(d);
+        return;
+    }
+    /* Playback yields motor cleanly without losing armed preset */
+    if (sample->sysmode == 4u) {
+        if (d->snap_ctrl.status == FH_SNAP_ST_SEEKING) {
+            (void)hw_snap_cetus_micro_or_stop(1u, 0);
+            d->snap_ctrl.status = FH_SNAP_ST_IDLE;
+        }
+        return;
+    }
+    /* Eyes-on-viewfinder quick-cycle: rising edge of physical Lens-FH button (0x000070F4, e.g. 24mm GM)
+     * cycles 2.5m -> 5.0m -> Hyperfocal -> 1.5m -> 2.5m directly from hardware InfraInput! */
+    u32 lens_fh_now = (d->last_s1_afon & 4u) ? 1u : 0u;
+    if (lens_fh_now != 0u && d->snap_prev_lens_fh == 0u) {
+        preset = fh_snap_next_preset(preset);
+        __atomic_store_n(&d->snap_preset, preset, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+        fh_emit_toast(fh_snap_preset_toast(preset), UX_PRIO_ACTION,
+                      (preset == FH_SNAP_HYP) ? UX_ACCENT_TEAL : UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+    }
+    d->snap_prev_lens_fh = lens_fh_now;
+
+    u32 rseq = __atomic_load_n(&d->snap_req_seq, __ATOMIC_ACQUIRE);
+    if (rseq != d->snap_done_seq) {
+        /* Switch volatile focus mode to MF=6 once (saving original mode for clean restore, 0 NVRAM!) */
+        if (sample->focus_mode != 6u) {
+            if (d->snap_fmode_saved == 0u) {
+                d->snap_saved_fmode = sample->focus_mode;
+                d->snap_fmode_saved = 1u;
+            }
+            (void)hw_snap_set_focus_mode(6u);
+        }
+        u32 focal_mm = 0u, apsc = 0u;
+        u16 fno_x10 = 0u;
+        hw_snap_read_optics(&focal_mm, &fno_x10, &apsc);
+        u32 target_mm = fh_snap_preset_target_mm(preset, focal_mm, fno_x10, apsc);
+        d->snap_last_target_mm = target_mm;
+
+        u32 pos = 0u, lid = 0u, perr = 1u;
+        (void)hw_snap_get_pos(&pos, &lid, &perr);
+        fh_snap_ctrl_t local_sc;
+        fh_snap_ctrl_init(&local_sc, preset, target_mm, pos, lid);
+        const u8 *sp = (const u8 *)&local_sc;
+        volatile u8 *dp = (volatile u8 *)&d->snap_ctrl;
+        for (u32 i = 0u; i < (u32)sizeof(local_sc); i++) dp[i] = sp[i];
+        d->snap_done_seq = rseq;
+    }
+
+    if (d->snap_ctrl.status != FH_SNAP_ST_SEEKING) return;
+
+    fh_snap_ctrl_t sc;
+    {
+        const volatile u8 *sp = (const volatile u8 *)&d->snap_ctrl;
+        u8 *dp = (u8 *)&sc;
+        for (u32 i = 0u; i < (u32)sizeof(sc); i++) dp[i] = sp[i];
+    }
+    u32 pos = 0u, lid = 0u, perr = 1u;
+    (void)hw_snap_get_pos(&pos, &lid, &perr);
+    fh_snap_cmd_t cmd;
+    u32 st = fh_snap_ctrl_step(&sc, pos, sample->dist_mm, lid, perr, 0u, FH_TICK_MS, &cmd);
+    if (cmd.kind == FH_SNAP_CMD_MF_STEP) {
+        if (hw_snap_mf_step(cmd.dir, cmd.step)) d->snap_ipc_steps++;
+    } else if (cmd.kind == FH_SNAP_CMD_MICRO) {
+        if (hw_snap_cetus_micro_or_stop(0u, cmd.dir)) d->snap_ipc_steps++;
+    } else if (cmd.kind == FH_SNAP_CMD_STOP) {
+        (void)hw_snap_cetus_micro_or_stop(1u, 0);
+    }
+
+    if (st == FH_SNAP_ST_LOCKED) {
+        d->snap_snaps_ok++;
+    } else if (st == FH_SNAP_ST_ABORT) {
+        d->snap_aborts++;
+        if (sc.abort_reason == FH_SNAP_ERR_RING_TOUCH) {
+            fh_emit_toast("SNAP FOCUS \xC2\xB7 MANUAL OVERRIDE", UX_PRIO_INFO, UX_ACCENT_SLATE, FH_TOAST_HOLD_MS);
+        } else if (sc.abort_reason == FH_SNAP_ERR_NO_LENS || sc.abort_reason == FH_SNAP_ERR_UNENCODED) {
+            fh_emit_toast("SNAP FOCUS \xC2\xB7 NO ENCODED LENS", UX_PRIO_WARN, UX_ACCENT_WARN, FH_TOAST_HOLD_MS);
+        }
+    }
+    {
+        const u8 *sp = (const u8 *)&sc;
+        volatile u8 *dp = (volatile u8 *)&d->snap_ctrl;
+        for (u32 i = 0u; i < (u32)sizeof(sc); i++) dp[i] = sp[i];
+    }
+}
+
 static int fh_worker_tick(volatile struct fh_data *d) {
-    u32 shut  = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
-    u32 want  = __atomic_load_n(&d->mode,     __ATOMIC_ACQUIRE);
-    u32 latch = __atomic_load_n(&d->latch,    __ATOMIC_ACQUIRE);
+    u32 shut  = __atomic_load_n(&d->shutdown,    __ATOMIC_ACQUIRE);
+    u32 want  = __atomic_load_n(&d->mode,        __ATOMIC_ACQUIRE);
+    u32 latch = __atomic_load_n(&d->latch,       __ATOMIC_ACQUIRE);
+    u32 snap  = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
 
     fh_sample_t sample;
     int got_sample = hw_read_sample(&sample);
-    if (!got_sample && shut == 0u && want != FH_ROW_OFF && latch == 0u) {
+    if (!got_sample && shut == 0u && want != FH_ROW_OFF && latch == 0u && snap == FH_SNAP_OFF) {
         return 1; /* trylock busy: skip one 50ms tick cleanly */
     }
     d->last_dist_mm = sample.dist_mm;
 #ifdef HOST_TEST
-    d->last_s1_afon = (sample.s1_held ? 1u : 0u) | (sample.af_on_held ? 2u : 0u);
+    d->last_s1_afon = (sample.s1_held ? 1u : 0u) | (sample.af_on_held ? 2u : 0u) | (d->last_s1_afon & 4u);
 #endif
+
+    /* Wave 39: Service Ricoh GR Instant Snap Focus closed-loop servo (when armed) */
+    fh_snap_service_tick(d, shut, &sample);
 
     fh_state_t local_st;
     {
@@ -608,6 +847,7 @@ static int fh_worker_tick(volatile struct fh_data *d) {
     }
     return (__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != FH_ROW_OFF ||
             __atomic_load_n(&d->latch, __ATOMIC_ACQUIRE) != 0u ||
+            __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE) != FH_SNAP_OFF ||
             local_st.pid_hold_asserted != 0u) ? 1 : 0;
 }
 
@@ -615,9 +855,10 @@ static int fh_worker_tick(volatile struct fh_data *d) {
 __attribute__((used, noinline))
 void fh_teardown_sync(void) {
     volatile struct fh_data *d = DATA();
-    __atomic_store_n(&d->mode,     FH_ROW_OFF, __ATOMIC_RELEASE);
-    __atomic_store_n(&d->latch,    0u,         __ATOMIC_RELEASE);
-    __atomic_store_n(&d->shutdown, 1u,         __ATOMIC_RELEASE);
+    __atomic_store_n(&d->mode,        FH_ROW_OFF,  __ATOMIC_RELEASE);
+    __atomic_store_n(&d->latch,       0u,          __ATOMIC_RELEASE);
+    __atomic_store_n(&d->snap_preset, FH_SNAP_OFF, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->shutdown,    1u,          __ATOMIC_RELEASE);
 
     for (u32 i = 0u; i < 15u; i++) {
         if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == FH_WORKER_STOPPED) break;
@@ -626,6 +867,7 @@ void fh_teardown_sync(void) {
     if (__atomic_load_n(&d->teardown_done, __ATOMIC_ACQUIRE) == 0u) {
         (void)fh_worker_tick(d);
     }
+    fh_snap_restore_if_saved(d);
     if (d->st.pid_hold_asserted != 0u) {
         (void)hw_set_focus_hold(0u);
         d->st.pid_hold_asserted = 0u;
@@ -700,7 +942,11 @@ static int ensure_worker_started(volatile struct fh_data *d) {
 }
 
 /* 5 Native Menu Callbacks (`fh_avail` pinned @ +0x40; `fh_get` 100% lock-free!) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 fh_avail(void) {
     ensure_labels();
     return 0u;
@@ -750,20 +996,44 @@ u32 fh_commit(u32 alias) {
     }
     if (idx >= FH_NROWS) return 0u;
 
+    u32 prev_last = d->last;
     d->last = idx;
     u32 need_worker = 0u;
     if (idx == FH_ROW_OFF) {
-        __atomic_store_n(&d->mode,  FH_ROW_OFF, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->latch, 0u,         __ATOMIC_RELEASE);
+        __atomic_store_n(&d->mode,        FH_ROW_OFF,  __ATOMIC_RELEASE);
+        __atomic_store_n(&d->latch,       0u,          __ATOMIC_RELEASE);
+        __atomic_store_n(&d->snap_preset, FH_SNAP_OFF, __ATOMIC_RELEASE);
         fh_emit_toast("FOCUS HOLD PRO \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, FH_TOAST_STD_MS);
     } else if (idx == FH_ROW_AFLOCK_TOGGLE) {
-        __atomic_store_n(&d->mode,  FH_ROW_OFF, __ATOMIC_RELEASE);
-        __atomic_store_n(&d->latch, 1u,         __ATOMIC_RELEASE);
-        fh_emit_toast("FOCUS HOLD \xC2\xB7 AF-LOCK LATCHED", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
+        __atomic_store_n(&d->mode, FH_ROW_OFF, __ATOMIC_RELEASE);
+        /* Wave 40 Row 5 ("Snap Focus / Lock"): 1st commit IMMEDIATELY executes classic Ricoh GR 2.5m Snap Focus!
+         * Subsequent commits cycle 2.5m -> 5.0m -> Hyperfocal -> 1.5m -> AF-Lock Latch -> 2.5m cleanly with
+         * crystal-clear UXMB toasts so any lens (even without Custom Key mapped to Focus Hold!) works instantly! */
+        u32 cur_snap  = __atomic_load_n(&d->snap_preset, __ATOMIC_ACQUIRE);
+        u32 cur_latch = __atomic_load_n(&d->latch,       __ATOMIC_ACQUIRE);
+        if (prev_last != FH_ROW_AFLOCK_TOGGLE || (cur_latch == 0u && cur_snap == FH_SNAP_OFF) ||
+            cur_latch != 0u) {
+            __atomic_store_n(&d->latch,       0u,           __ATOMIC_RELEASE);
+            __atomic_store_n(&d->snap_preset, FH_SNAP_2_5M, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            fh_emit_toast(fh_snap_preset_toast(FH_SNAP_2_5M), UX_PRIO_ACTION, UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        } else if (cur_snap == FH_SNAP_1_5M) {
+            __atomic_store_n(&d->snap_preset, FH_SNAP_OFF, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->latch,       1u,          __ATOMIC_RELEASE);
+            fh_emit_toast("AF-LOCK LATCHED \xC2\xB7 PRESS TO SNAP", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
+        } else {
+            u32 next_snap = fh_snap_next_preset(cur_snap);
+            __atomic_store_n(&d->latch,       0u,        __ATOMIC_RELEASE);
+            __atomic_store_n(&d->snap_preset, next_snap, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&d->snap_req_seq, 1u, __ATOMIC_ACQ_REL);
+            fh_emit_toast(fh_snap_preset_toast(next_snap), UX_PRIO_ACTION,
+                          (next_snap == FH_SNAP_HYP) ? UX_ACCENT_TEAL : UX_ACCENT_CYAN, FH_TOAST_STD_MS);
+        }
         need_worker = 1u;
     } else {
-        __atomic_store_n(&d->latch, 0u,  __ATOMIC_RELEASE);
-        __atomic_store_n(&d->mode,  idx, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->latch,       0u,          __ATOMIC_RELEASE);
+        __atomic_store_n(&d->snap_preset, FH_SNAP_OFF, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->mode,        idx,         __ATOMIC_RELEASE);
         if (idx == FH_ROW_STANDARD) {
             fh_emit_toast("FOCUS HOLD \xC2\xB7 STANDARD (500MS)", UX_PRIO_ACTION, UX_ACCENT_TEAL, FH_TOAST_STD_MS);
         } else if (idx == FH_ROW_SPORTS) {

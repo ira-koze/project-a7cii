@@ -38,11 +38,14 @@ def run(cmd, cwd=None):
 
 
 # 0. Compile & run exhaustive 3-stage async host test suite!
-test_c   = _paths.find_file("test_shutter_dial_v22.c")
-test_exe = _paths.host_exe(HERE / "test_shutter_dial_v22.exe")
-run([str(PY), "-B", "-m", "ziglang", "cc", "-Wall", "-Wextra", "-Werror", "-O2",
-     "-I" + str(MOD_ROOT), "-I" + str(_paths.SRC_DIR), "-I" + str(_paths.WORK_ROOT), str(test_c), "-o", str(test_exe)])
-print(run([str(test_exe)]).strip())
+if not _paths.skip_host_tests():
+    test_c   = _paths.find_file("test_shutter_dial_v22.c")
+    test_exe = _paths.host_exe(HERE / "test_shutter_dial_v22.exe")
+    run([str(PY), "-B", "-m", "ziglang", "cc", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-O2",
+         "-I" + str(MOD_ROOT), "-I" + str(_paths.SRC_DIR), "-I" + str(_paths.WORK_ROOT), str(test_c), "-o", str(test_exe)])
+    print(run([str(test_exe)]).strip())
+else:
+    print("  [SKIP] Host test_shutter_dial_v22 skipped (A7CII_SKIP_HOST_TESTS=1)")
 
 # 1. Cross-compile shutter_dial_v22.c (-mcmodel=tiny -> 0 ADRP, -mcpu=cortex_a53 -> 0 LSE!) -> .o -> .elf -> .bin
 c_file   = _paths.find_file("shutter_dial_v22.c")

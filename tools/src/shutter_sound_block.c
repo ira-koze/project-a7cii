@@ -44,6 +44,11 @@ typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
 typedef int   (*pt_create_t)(u64 *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int   (*pt_detach_tid_t)(u64 tid);
+typedef u32   (*sh_fsys_get_mount_drives_t)(void);
+typedef int   (*sh_fsys_get_drive_letter_t)(const char *dev);
+typedef int   (*sh_fsys_open_t)(const char *path, void **out_hdl, u32 flags);
+typedef int   (*sh_fsys_read_t)(void *hdl, void *buf, int size);
+typedef int   (*sh_fsys_close_t)(void *hdl);
 
 /* Disassembly-verified Ver. 2.01 appFw.so Audio / DMM ABI structs */
 struct adf_set_table_in {
@@ -243,10 +248,18 @@ struct shutter_data {
     u32 mmap_live;
     u32 cp_audio_override;  /* 1 when volatile CP-only 0x034C73D8 shutter channel is active */
     u32 saved_asig;         /* original Sony audio_sig to restore on Off / Silent ON / L38 */
-    u32 capture_calls;      /* Wave 35: real Electronic Shutter STILL_STAT rising-edge plays */
-    u32 last_still_stat;    /* previous PRM 0x0180 (0x07E5D5F0) byte for 0 -> 1 edge detection */
+    u32 capture_calls;      /* Wave 40: real Electronic Shutter capture plays (SID 0x10c/0x344/0xf27) */
+    u32 last_still_stat;    /* previous PRM 0x0180 (0x07E5D5F0) byte for Dial Switch SFX edge detection */
     u32 last_sysmode;       /* last sampled system_mode (2=Stills, 3=Movie) */
     u32 last_interval_rec;  /* last sampled PRM 0x0145 interval_rec_state (0x07E5C280) */
+    u32 dial_sfx_en;        /* Wave 40: 1 = Mode-Dial Switch Chime ON (Movie <-> Stills) */
+    u32 dial_calls;         /* Wave 40: total Mode-Dial Switch SFX plays */
+    u32 last_cap_active;    /* previous real capture flag (SID 0x10c || SID 0x344) */
+    u32 last_burst_rem;     /* previous SID 0xf27 remaining shot count for continuous burst */
+    u32 last_shutter_type;  /* previous SID 0x5e7 (0=Mech, 1=Elec, 2=Auto) */
+    u32 dial_inited;        /* 1 once initial sysmode/still_stat baseline is latched */
+    u32 dial_debounce;      /* 5 ms ticks remaining before next Dial Switch SFX can fire */
+    u32 burst_cooldown;     /* 5 ms ticks remaining before next burst frame sound */
     u64 libobj_base;
     shutter_fsm_t fsm;
     u64 rec[2u * SHUTTER_NLABELS];
@@ -262,8 +275,69 @@ _Static_assert(__builtin_offsetof(struct shutter_data, cp_registered) == 0x34u, 
 _Static_assert(__builtin_offsetof(struct shutter_data, dmm_cp_handle) == 0x38u, "dw[14] dmm_cp_handle");
 _Static_assert(sizeof(struct shutter_data) <= 4096u, "shutter_data must fit inside 4096 B page");
 
+static inline int sh_is_removable_sd_dev(const char *s) {
+    if (!s) return 0;
+    if (s[0] != '/' || s[1] != 'd' || s[2] != 'e' || s[3] != 'v' || s[4] != '/') return 0;
+    if (s[5] == 'm' && s[6] == 'm' && s[7] == 'c' &&
+        (s[8] == 'a' || s[8] == 'b' || s[8] == 'c')) return 1;
+    if (s[5] == 'm' && s[6] == 's' && s[7] == 's' && s[8] == 'd' &&
+        s[9] == 'a' && s[10] == 'd' && s[11] == 'p') return 1;
+    return 0;
+}
+
+static inline char sh_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
+    char c = (char)(raw_letter & 0xFF);
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z') return '\0';
+    if (have_mask && ((mount_mask >> (u32)(c - 'A')) & 1u) == 0u) return '\0';
+    return c;
+}
+
+static inline const char *sh_zstr_nth(const char *tbl, u32 idx) {
+    while (idx > 0u) { while (*tbl != '\0') tbl++; tbl++; idx--; }
+    return tbl;
+}
+
+/* Ver. 2.01 libInfraFsys.so removable-only SD probe (/dev/mmcaa..mssdadp1 + 0x07E5D0F8, 0 NAND!) */
+static inline char sh_fsys_probe_sd_drive(sh_fsys_get_drive_letter_t get_drv,
+                                          sh_fsys_get_mount_drives_t get_mask,
+                                          const volatile u8 *media_slots_3x70) {
+    static const char sd_devs_z[] =
+        "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
+        "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
+        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
+    if (!get_drv) return '\0';
+    int have_mask = get_mask ? 1 : 0;
+    u32 mask = have_mask ? get_mask() : 0u;
+    for (u32 i = 0u; i < 14u; i++) {
+        char drv = sh_norm_sd_drive(get_drv(sh_zstr_nth(sd_devs_z, i)), mask, have_mask);
+        if (drv != '\0') return drv;
+    }
+    if (media_slots_3x70) {
+        for (u32 s = 0u; s < 3u; s++) {
+            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
+            char sdev[24];
+            for (u32 j = 0u; j < 21u; j++) {
+                sdev[j] = (char)ent[4u + j];
+                if (sdev[j] == '\0') break;
+            }
+            sdev[21] = '\0';
+            if (!sh_is_removable_sd_dev(sdev)) continue;
+            char sdrv = sh_norm_sd_drive((int)ent[0x19u], mask, have_mask);
+            if (sdrv == '\0') continue;
+            char chk = sh_norm_sd_drive(get_drv(sdev), mask, have_mask);
+            if (chk == sdrv) return chk;
+        }
+    }
+    return '\0';
+}
+
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct shutter_hdr H = {
     SHUTTER_MAGIC, SHUTTER_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, SHUTTER_NROWS, 0u, 0u, { 0u, 0u }
@@ -423,19 +497,91 @@ static void shutter_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms
     }
 }
 
-/* Read-only SD card WAV loader (/mnt/sd & /mnt/sd0 fallbacks, 0 writes!) */
+static void *sh_plt_fallback(u64 plt_off) {
+    if (!camera_runtime_ready() || plt_off == 0ULL) return (void *)0;
+    const volatile u32 *p = (const volatile u32 *)(H.base + plt_off);
+    if (p[3] != 0xD61F0220u) return (void *)0;
+    return (void *)(H.base + plt_off);
+}
+
+/* Read-only SD card WAV loader: Ver. 2.01 libInfraFsys.so (/dev/mmcaa..mssdadp1, 0 NAND,
+ * 0 R_AARCH64_ABS64 relocs!), with POSIX /mnt/sd fallback ONLY when Fsys is absent. */
 __attribute__((noinline))
 static u32 hw_read_sd_wav(u8 *dst, u32 cap, u32 *out_len) {
-    static const char p0[] = "/mnt/sd/PRIVATE/CINEMALAB/SHUTTER.WAV";
-    static const char p1[] = "/mnt/sd/PRIVATE/CINEMALAB/shutter.wav";
-    static const char p2[] = "/mnt/sd0/PRIVATE/CINEMALAB/SHUTTER.WAV";
-    static const char p3[] = "/mnt/sd0/PRIVATE/CINEMALAB/shutter.wav";
-    const char *paths[4] = { p0, p1, p2, p3 };
+    static const char s_gdl[]   = "Fsys_GetDriveLetter";
+    static const char s_gmd[]   = "Fsys_GetMountDrives";
+    static const char s_open[]  = "Fsys_Open";
+    static const char s_read[]  = "Fsys_Read";
+    static const char s_close[] = "Fsys_Close";
+    static const char rel_z[]   = ":/PRIVATE/CINEMALAB/SHUTTER.WAV\0:/PRIVATE/CINEMALAB/shutter.wav\0";
+    static const char pos_z[]   =
+        "/mnt/sd/PRIVATE/CINEMALAB/SHUTTER.WAV\0"
+        "/mnt/sd/PRIVATE/CINEMALAB/shutter.wav\0"
+        "/mnt/sd0/PRIVATE/CINEMALAB/SHUTTER.WAV\0"
+        "/mnt/sd0/PRIVATE/CINEMALAB/shutter.wav\0";
 
     *out_len = 0u;
+
+    sh_fsys_get_drive_letter_t fn_gdl = (sh_fsys_get_drive_letter_t)0;
+    sh_fsys_get_mount_drives_t fn_gmd = (sh_fsys_get_mount_drives_t)0;
+    sh_fsys_open_t             fn_opn = (sh_fsys_open_t)0;
+    sh_fsys_read_t             fn_rd  = (sh_fsys_read_t)0;
+    sh_fsys_close_t            fn_cls = (sh_fsys_close_t)0;
+    if (H.base >= 0x10000ULL && prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u) &&
+        *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
+        fn_gdl = (sh_fsys_get_drive_letter_t)dl((void *)0, s_gdl);
+        fn_gmd = (sh_fsys_get_mount_drives_t)dl((void *)0, s_gmd);
+        fn_opn = (sh_fsys_open_t)dl((void *)0, s_open);
+        fn_rd  = (sh_fsys_read_t)dl((void *)0, s_read);
+        fn_cls = (sh_fsys_close_t)dl((void *)0, s_close);
+    }
+    if (!fn_gdl) fn_gdl = (sh_fsys_get_drive_letter_t)sh_plt_fallback(APPFW_PLT_FSYS_GET_DRV);
+    if (!fn_opn) fn_opn = (sh_fsys_open_t)sh_plt_fallback(APPFW_PLT_FSYS_OPEN);
+    if (!fn_rd)  fn_rd  = (sh_fsys_read_t)sh_plt_fallback(APPFW_PLT_FSYS_READ);
+    if (!fn_cls) fn_cls = (sh_fsys_close_t)sh_plt_fallback(APPFW_PLT_FSYS_CLOSE);
+
+    if (fn_gdl && fn_opn && fn_rd && fn_cls) {
+        const volatile u8 *slots = prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
+                                 ? (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF)
+                                 : (const volatile u8 *)0;
+        char drv = sh_fsys_probe_sd_drive(fn_gdl, fn_gmd, slots);
+        if (drv == '\0') return SHUTTER_WAV_ERR_NOT_FOUND; /* FAIL CLOSED: 0 NAND! */
+        void *hdl = (void *)0;
+        for (u32 k = 0u; k < 2u; k++) {
+            char fpath[48];
+            const char *suf = sh_zstr_nth(rel_z, k);
+            fpath[0] = drv;
+            u32 pi = 1u;
+            while (suf[pi - 1u] != '\0' && pi + 1u < (u32)sizeof(fpath)) {
+                fpath[pi] = suf[pi - 1u];
+                pi++;
+            }
+            fpath[pi] = '\0';
+            if (fn_opn(fpath, &hdl, 0x01u /* RDONLY */) == 0 && hdl) break;
+            hdl = (void *)0;
+        }
+        if (!hdl) return SHUTTER_WAV_ERR_NOT_FOUND;
+        u32 total = 0u;
+        while (total < cap) {
+            u32 chunk = cap - total;
+            if (chunk > 32768u) chunk = 32768u;
+            int r = fn_rd(hdl, (void *)(dst + total), (int)chunk);
+            if (r <= 0) break;
+            total += (u32)r;
+        }
+        u8 extra = 0u;
+        int more = fn_rd(hdl, &extra, 1);
+        (void)fn_cls(hdl);
+        if (more > 0) return SHUTTER_WAV_ERR_TOO_LARGE;
+        *out_len = total;
+        return SHUTTER_WAV_OK;
+    }
+
+    /* POSIX fallback strictly ONLY when libInfraFsys.so is absent */
     long fd = -1L;
     for (u32 i = 0u; i < 4u; i++) {
-        fd = sc3(SH_NR_OPENAT, SH_AT_FDCWD, (long)paths[i], SH_O_RDONLY);
+        fd = sc3(SH_NR_OPENAT, SH_AT_FDCWD, (long)sh_zstr_nth(pos_z, i), SH_O_RDONLY);
         if (fd >= 0L) break;
     }
     if (fd < 0L) return SHUTTER_WAV_ERR_NOT_FOUND;
@@ -600,7 +746,7 @@ static int hw_prepare_and_upload_mode(volatile struct shutter_data *d, u32 mode)
     i16 *pcm_buf = (i16 *)((u8 *)mem + SHUTTER_SCRATCH_PCM_OFF);
     u32 n_samples = 0u;
 
-    if (mode >= SHUTTER_ROW_LEICA && mode <= SHUTTER_ROW_SOFT) {
+    if ((mode >= SHUTTER_ROW_LEICA && mode <= SHUTTER_ROW_CONTAX) || mode == SHUTTER_SYNTH_DIAL_CHIME) {
         d->wav_err = SHUTTER_WAV_OK;
         n_samples = shutter_synth_preset(mode, pcm_buf, SHUTTER_BUF_CAP_SAMPLES);
     } else if (mode == SHUTTER_ROW_SD_WAV) {
@@ -754,20 +900,37 @@ static void hw_restore_stock_slots(volatile struct shutter_data *d) {
     hw_free_cp_dmm(d);
 }
 
+static u32 hw_read_shutter_type(volatile struct shutter_data *d) {
+    if (!camera_runtime_ready()) return SHUTTER_TYPE_ELEC;
+    if (!prologue_ok(H.base, APPFW_GETTER_SHUTTER_FIELD, G_SHUTTER_FIELD, 5u)) return SHUTTER_TYPE_ELEC;
+    u32 st = *(const volatile u32 *)(H.base + APPFW_SHUTTER_FIELD_OFF);
+    d->last_shutter_type = st;
+    return st;
+}
+
 static void hw_read_capture_state(volatile struct shutter_data *d,
                                   u32 *out_sysmode, u32 *out_rec_active,
-                                  u32 *out_interval_rec, u32 *out_still_stat) {
+                                  u32 *out_interval_rec, u32 *out_shutter_type,
+                                  u32 *out_cap_active, u32 *out_burst_rem,
+                                  u32 *out_dial_stat) {
     *out_sysmode      = 0u;
     *out_rec_active   = 1u;
     *out_interval_rec = 1u;
-    *out_still_stat   = 0u;
+    *out_shutter_type = SHUTTER_TYPE_MECH;
+    *out_cap_active   = 0u;
+    *out_burst_rem    = 0u;
+    *out_dial_stat    = 0u;
     if (!camera_runtime_ready()) return;
-    if (!prologue_ok(H.base, APPFW_GETTER_STILL_STAT, G_STILL_STAT, 5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_SYSMODE,    G_SYSMODE,    5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_REC_STAT0,  G_REC_STAT0,  5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_REC_STAT1,  G_REC_STAT1,  5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_REC_STAT2,  G_REC_STAT2,  5u) ||
-        !prologue_ok(H.base, APPFW_GETTER_INTVL_REC,  G_INTVL_REC,  5u)) {
+    if (!prologue_ok(H.base, APPFW_GETTER_STILL_STAT,    G_STILL_STAT,    5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_CAP_ACTIVE,    G_CAP_ACTIVE,    5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_CAP_FLAG,      G_CAP_FLAG,      5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_BURST_REM,     G_BURST_REM,     5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_SHUTTER_FIELD, G_SHUTTER_FIELD, 5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_SYSMODE,       G_SYSMODE,       5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT0,     G_REC_STAT0,     5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT1,     G_REC_STAT1,     5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_REC_STAT2,     G_REC_STAT2,     5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_INTVL_REC,     G_INTVL_REC,     5u)) {
         return;
     }
     u32 sysm = *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
@@ -776,13 +939,20 @@ static void hw_read_capture_state(volatile struct shutter_data *d,
     u32 r2   = *(const volatile u32 *)(H.base + APPFW_REC_STAT2_OFF);
     u32 rec  = ((r0 >= 1u && r0 <= 3u) || (r1 >= 1u && r1 <= 3u) || (r2 >= 1u && r2 <= 3u)) ? 1u : 0u;
     u32 intv = *(const volatile u32 *)(H.base + APPFW_INTVL_REC_OFF);
-    u32 sst  = (u32)(*(const volatile u8 *)(H.base + APPFW_STILL_STAT_OFF));
-    d->last_sysmode      = sysm;
+    u32 styp = *(const volatile u32 *)(H.base + APPFW_SHUTTER_FIELD_OFF);
+    u32 c10c = *(const volatile u32 *)(H.base + APPFW_CAP_ACTIVE_OFF);
+    u32 c344 = (u32)(*(const volatile u8 *)(H.base + APPFW_CAP_FLAG_OFF));
+    u32 brem = *(const volatile u32 *)(H.base + APPFW_BURST_REM_OFF);
+    u32 dstat = (u32)(*(const volatile u8 *)(H.base + APPFW_STILL_STAT_OFF));
     d->last_interval_rec = intv;
+    d->last_shutter_type = styp;
     *out_sysmode      = sysm;
     *out_rec_active   = rec;
     *out_interval_rec = intv;
-    *out_still_stat   = sst;
+    *out_shutter_type = styp;
+    *out_cap_active   = (c10c != 0u || c344 != 0u) ? 1u : 0u;
+    *out_burst_rem    = brem;
+    *out_dial_stat    = dstat;
 }
 
 __attribute__((noinline))
@@ -812,6 +982,21 @@ static int hw_play_capture(volatile struct shutter_data *d) {
     req.sync    = 1u;
     APPFW_FN(adf_request_t, APPFW_ADF_REQUEST)(&req, &err);
     d->capture_calls++;
+    return (err == 0u) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static int hw_play_dial_chime(volatile struct shutter_data *d) {
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_ADF_REQUEST, G_ADF_REQUEST, 6u)) return 0;
+    struct adf_req_in req;
+    u32 err = 0u;
+    shutter_zero_bytes(&req, (u32)sizeof(req));
+    req.kind_id = SHUTTER_PREVIEW_KIND_ID;
+    req.arg1    = 1u;
+    req.sync    = 1u;
+    APPFW_FN(adf_request_t, APPFW_ADF_REQUEST)(&req, &err);
+    d->dial_calls++;
     return (err == 0u) ? 1 : 0;
 }
 
@@ -914,11 +1099,15 @@ extern int  shutter_host_prepare_and_upload(volatile struct shutter_data *d, u32
 extern int  shutter_host_register_lpcm(volatile struct shutter_data *d);
 extern void shutter_host_unregister_slots(volatile struct shutter_data *d);
 extern void shutter_host_restore_stock(volatile struct shutter_data *d);
+extern u32  shutter_host_read_shutter_type(volatile struct shutter_data *d);
 extern void shutter_host_read_capture_state(volatile struct shutter_data *d,
                                             u32 *out_sysmode, u32 *out_rec_active,
-                                            u32 *out_interval_rec, u32 *out_still_stat);
+                                            u32 *out_interval_rec, u32 *out_shutter_type,
+                                            u32 *out_cap_active, u32 *out_burst_rem,
+                                            u32 *out_dial_stat);
 extern int  shutter_host_play_preview(volatile struct shutter_data *d);
 extern int  shutter_host_play_capture(volatile struct shutter_data *d);
+extern int  shutter_host_play_dial_chime(volatile struct shutter_data *d);
 extern void shutter_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  shutter_host_spawn_worker(void);
 extern u32  shutter_host_label_make(void);
@@ -938,13 +1127,18 @@ static int  hw_prepare_and_upload_mode(volatile struct shutter_data *d, u32 mode
 static int  hw_register_lpcm_slots(volatile struct shutter_data *d) { return shutter_host_register_lpcm(d); }
 static void hw_unregister_slots(volatile struct shutter_data *d) { shutter_host_unregister_slots(d); }
 static void hw_restore_stock_slots(volatile struct shutter_data *d) { shutter_host_restore_stock(d); }
+static u32  hw_read_shutter_type(volatile struct shutter_data *d) { return shutter_host_read_shutter_type(d); }
 static void hw_read_capture_state(volatile struct shutter_data *d,
                                   u32 *out_sysmode, u32 *out_rec_active,
-                                  u32 *out_interval_rec, u32 *out_still_stat) {
-    shutter_host_read_capture_state(d, out_sysmode, out_rec_active, out_interval_rec, out_still_stat);
+                                  u32 *out_interval_rec, u32 *out_shutter_type,
+                                  u32 *out_cap_active, u32 *out_burst_rem,
+                                  u32 *out_dial_stat) {
+    shutter_host_read_capture_state(d, out_sysmode, out_rec_active, out_interval_rec,
+                                    out_shutter_type, out_cap_active, out_burst_rem, out_dial_stat);
 }
 static int  hw_play_preview(volatile struct shutter_data *d) { return shutter_host_play_preview(d); }
 static int  hw_play_capture(volatile struct shutter_data *d) { return shutter_host_play_capture(d); }
+static int  hw_play_dial_chime(volatile struct shutter_data *d) { return shutter_host_play_dial_chime(d); }
 static void shutter_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(0ULL, UX_SRC_SHUTTER_SOUND, prio, accent, dur_ms, UX_TF_REPLACE_SRC, msg);
     shutter_host_emit_toast(msg, prio, accent, dur_ms);
@@ -957,9 +1151,17 @@ static u32  label_make(void) { return shutter_host_label_make(); }
  * Core Worker Tick, Suspend-Wake Recovery & Guaranteed L38 Teardown
  * ========================================================================= */
 
+static u32 shutter_effective_pcm_mode(u32 mode, u32 dial_sfx_en) {
+    if (mode >= SHUTTER_ROW_LEICA && mode <= SHUTTER_ROW_SD_WAV) return mode;
+    if (dial_sfx_en != 0u) return SHUTTER_SYNTH_DIAL_CHIME;
+    return SHUTTER_ROW_OFF;
+}
+
 static int shutter_worker_tick(volatile struct shutter_data *d) {
     u32 shut = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
-    u32 want = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    u32 dial = __atomic_load_n(&d->dial_sfx_en, __ATOMIC_ACQUIRE);
+    u32 want = shutter_effective_pcm_mode(mode, dial);
     u32 rgen = __atomic_load_n(&d->reload_gen, __ATOMIC_ACQUIRE);
     u32 prev = __atomic_exchange_n(&d->preview_req, 0u, __ATOMIC_ACQ_REL);
     u32 sm = SHUTTER_SILENT_ON, sig = SHUTTER_ASIG_OFF, vol = 0u, vol_en = 0u;
@@ -973,7 +1175,7 @@ static int shutter_worker_tick(volatile struct shutter_data *d) {
         if (d->cp_audio_override) {
             hw_restore_cp_audio_sig(d, sm);
         }
-    } else if (want >= SHUTTER_ROW_LEICA && want <= SHUTTER_ROW_SD_WAV) {
+    } else if (want >= SHUTTER_ROW_LEICA && want <= SHUTTER_SYNTH_DIAL_CHIME) {
         if (!native_aok && can_ovr) {
             if (hw_enable_cp_shutter_audio(d, sig)) {
                 aok = 1u;
@@ -1062,6 +1264,7 @@ static int shutter_worker_tick(volatile struct shutter_data *d) {
         return 0;
     }
     return (__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != SHUTTER_ROW_OFF ||
+            __atomic_load_n(&d->dial_sfx_en, __ATOMIC_ACQUIRE) != 0u ||
             __atomic_load_n(&d->preview_req, __ATOMIC_ACQUIRE) != 0u ||
             local_fsm.cp_registered != 0u ||
             local_fsm.uploaded_mode != 0u) ? 1 : 0;
@@ -1072,6 +1275,7 @@ __attribute__((used, noinline))
 void shutter_teardown_sync(void) {
     volatile struct shutter_data *d = DATA();
     __atomic_store_n(&d->mode,        SHUTTER_ROW_OFF, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->dial_sfx_en, 0u,              __ATOMIC_RELEASE);
     __atomic_store_n(&d->preview_req, 0u,              __ATOMIC_RELEASE);
     __atomic_store_n(&d->shutdown,    1u,              __ATOMIC_RELEASE);
     (void)shutter_worker_tick(d);
@@ -1081,23 +1285,40 @@ void shutter_teardown_sync(void) {
     __atomic_store_n(&d->teardown_done, 1u, __ATOMIC_RELEASE);
 }
 
-/* Wave 35 Fast 5 ms (200 Hz) Real Capture Edge Monitor:
- * Detects PRM 0x0180 STILL_STAT (0x07E5D5F0) 0 -> 1 rising edge in Stills mode and immediately
- * fires the exact proven speaker IPC (adf_sys_request kind_id=2) used by Preview Sound —
- * re-asserting CP audio_sig override if Sony's capture sequence muted it, while strictly
- * auto-muting in Movie mode, Video REC, Timelapse/Intervalometer, and Silent Mode ON!
- * Returns 1 if fast 5 ms polling should stay active, 0 for 100 ms idle cadence. */
+/* Wave 40 Fast 5 ms (200 Hz) Real Electronic Shutter Capture + Mode-Dial Switch Monitor:
+ *   1. Electronic Shutter Capture: triggers on REAL Ver. 2.01 capture start flags SID 0x10c
+ *      (0x07E5BB38 u32) / SID 0x344 (0x07E67ED8 u8) 0 -> 1 rising edge (and SID 0xf27
+ *      0x07E81890 per-frame burst decrement!) when ShutterType != Mechanical (0), muted in
+ *      Movie, REC, Timelapse, and Silent Mode ON!
+ *   2. Mode-Dial Switch SFX (optional toggle): triggers crisp tactile chime when flipping
+ *      Movie <-> Stills Mode Dial (sysmode 2 <-> 3 / PRM 0x0180 0x07E5D5F0), with 250 ms debounce! */
 static int shutter_capture_poll_step(volatile struct shutter_data *d) {
     u32 shut = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    u32 dial = __atomic_load_n(&d->dial_sfx_en, __ATOMIC_ACQUIRE);
     u32 cpr  = __atomic_load_n(&d->cp_registered, __ATOMIC_ACQUIRE);
-    u32 sysm = 0u, rec = 1u, intv = 1u, cur_still = 0u;
-    hw_read_capture_state(d, &sysm, &rec, &intv, &cur_still);
+    u32 sysm = 0u, rec = 1u, intv = 1u, styp = SHUTTER_TYPE_MECH;
+    u32 cur_cap = 0u, cur_brem = 0u, cur_dial_stat = 0u;
+    hw_read_capture_state(d, &sysm, &rec, &intv, &styp, &cur_cap, &cur_brem, &cur_dial_stat);
 
-    u32 prev_still = d->last_still_stat;
-    d->last_still_stat = cur_still;
+    u32 prev_sysm = d->last_sysmode;
+    u32 prev_dial = d->last_still_stat;
+    u32 prev_cap  = d->last_cap_active;
+    u32 prev_brem = d->last_burst_rem;
+    u32 inited    = d->dial_inited;
 
-    if (shut != 0u || mode < SHUTTER_ROW_LEICA || mode > SHUTTER_ROW_SD_WAV || cpr == 0u) {
+    d->last_sysmode    = sysm;
+    d->last_still_stat = cur_dial_stat;
+    d->last_cap_active = cur_cap;
+    d->last_burst_rem  = cur_brem;
+    if (!inited && (sysm == 2u || sysm == 3u)) {
+        d->dial_inited = 1u;
+    }
+    if (d->dial_debounce > 0u) d->dial_debounce--;
+    if (d->burst_cooldown > 0u) d->burst_cooldown--;
+
+    u32 has_shutter = (mode >= SHUTTER_ROW_LEICA && mode <= SHUTTER_ROW_SD_WAV) ? 1u : 0u;
+    if (shut != 0u || (!has_shutter && dial == 0u) || cpr == 0u) {
         return 0;
     }
 
@@ -1107,16 +1328,28 @@ static int shutter_capture_poll_step(volatile struct shutter_data *d) {
     u32 can_ovr    = shutter_can_cp_override_asig(sm, sig, vol, vol_en);
     u32 aok_eff    = (native_aok || (can_ovr && d->cp_audio_override)) ? 1u : 0u;
 
-    if (shutter_capture_should_play(mode, aok_eff, cpr, sysm, rec, intv, prev_still, cur_still)) {
-        /* Re-assert volatile CP-only shutter channel before firing in case Sony capture prep
-         * pushed Audio Signals=Off to CP via 0x033909b0 / 0x03399d6c / 0x0305e478! */
+    /* 1. Real Electronic Shutter Capture Trigger (SID 0x10c / 0x344 rising edge & SID 0xf27 burst!) */
+    if (shutter_capture_should_play(mode, aok_eff, cpr, sysm, rec, intv, styp,
+                                    prev_cap, cur_cap, prev_brem, cur_brem, d->burst_cooldown)) {
         if (!native_aok && can_ovr) {
             (void)hw_enable_cp_shutter_audio(d, sig);
         }
         (void)hw_play_capture(d);
+        d->burst_cooldown = 12u; /* 12 x 5 ms = 60 ms min spacing between burst clicks */
+    }
+    /* 2. Intentional Mode-Dial Switch SFX (Movie <-> Stills dial flip, cleanly separated!) */
+    else if (shutter_dial_should_play(dial, aok_eff, cpr, rec, intv, inited, d->dial_debounce,
+                                      prev_sysm, sysm, prev_dial, cur_dial_stat)) {
+        if (!native_aok && can_ovr) {
+            (void)hw_enable_cp_shutter_audio(d, sig);
+        }
+        (void)hw_play_dial_chime(d);
+        d->dial_debounce = 50u; /* 50 x 5 ms = 250 ms single-flick debounce */
     }
 
-    return (aok_eff != 0u && sysm == 2u && rec == 0u && intv == 0u) ? 1 : 0;
+    u32 want_fast_cap  = (has_shutter && aok_eff && sysm == 2u && rec == 0u && intv == 0u) ? 1u : 0u;
+    u32 want_fast_dial = (dial != 0u && aok_eff && (sysm == 2u || sysm == 3u) && rec == 0u && intv == 0u) ? 1u : 0u;
+    return (want_fast_cap || want_fast_dial) ? 1 : 0;
 }
 
 /* Detached worker: 200 Hz (5 ms) low-latency capture edge monitor in Stills LiveView,
@@ -1136,9 +1369,12 @@ void *shutter_worker_main(void *arg) {
     for (;;) {
         u32 need_full = (subtick == 0u) ? 1u : 0u;
         if (!need_full) {
+            u32 eff_want = shutter_effective_pcm_mode(
+                __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE),
+                __atomic_load_n(&d->dial_sfx_en, __ATOMIC_ACQUIRE));
             if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
                 __atomic_load_n(&d->preview_req, __ATOMIC_ACQUIRE) != 0u ||
-                __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != d->fsm.active_mode ||
+                eff_want != d->fsm.active_mode ||
                 __atomic_load_n(&d->reload_gen, __ATOMIC_ACQUIRE) != d->fsm.uploaded_gen) {
                 need_full = 1u;
             }
@@ -1163,6 +1399,11 @@ void *shutter_worker_main(void *arg) {
                         d->fsm.uploaded_mode  = 0u;
                         d->fsm.cp_registered  = 0u;
                         d->last_still_stat    = 0u;
+                        d->last_cap_active    = 0u;
+                        d->last_burst_rem     = 0u;
+                        d->dial_inited        = 0u;
+                        d->dial_debounce      = 0u;
+                        d->burst_cooldown     = 0u;
                         __atomic_store_n(&d->cp_registered, 0u, __ATOMIC_RELEASE);
                         (void)__atomic_add_fetch(&d->reload_gen, 1u, __ATOMIC_ACQ_REL);
                     }
@@ -1226,7 +1467,11 @@ static int ensure_worker_started(volatile struct shutter_data *d) {
  * 5 Native Sony Menu Callbacks (`shutter_avail` pinned @ +0x40!)
  *   - shutter_get() is 100% lock-free (0 svc, 0 bl, 0 blr — Capstone audited!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 shutter_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in Stills, Movie, and Playback */
@@ -1282,13 +1527,15 @@ u32 shutter_commit(u32 alias) {
 
     if (idx == SHUTTER_ROW_OFF) {
         __atomic_store_n(&d->mode, SHUTTER_ROW_OFF, __ATOMIC_RELEASE);
+        __atomic_store_n(&d->dial_sfx_en, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->preview_req, 0u, __ATOMIC_RELEASE);
-        shutter_emit_toast("SHUTTER SOUND \xC2\xB7 STOCK", UX_PRIO_ACTION, UX_ACCENT_SLATE, SHUTTER_TOAST_STD_MS);
+        shutter_emit_toast("SHUTTER & DIAL SFX \xC2\xB7 STOCK", UX_PRIO_ACTION, UX_ACCENT_SLATE, SHUTTER_TOAST_STD_MS);
     } else if (idx >= SHUTTER_ROW_LEICA && idx <= SHUTTER_ROW_SD_WAV) {
         __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
         (void)__atomic_add_fetch(&d->reload_gen, 1u, __ATOMIC_ACQ_REL);
         u32 sm = SHUTTER_SILENT_ON, sig = SHUTTER_ASIG_OFF, vol = 0u, vol_en = 0u;
         hw_read_audio_state(d, &sm, &sig, &vol, &vol_en);
+        u32 styp = hw_read_shutter_type(d);
         u32 audible = shutter_audio_allowed_ex(sm, sig, vol, vol_en) ||
                       shutter_can_cp_override_asig(sm, sig, vol, vol_en);
         if (!audible) {
@@ -1296,31 +1543,43 @@ u32 shutter_commit(u32 alias) {
                                    ? "TURN SILENT MODE OFF"
                                    : "SHUTTER SOUND \xC2\xB7 MUTED BY CAMERA",
                                UX_PRIO_WARN, UX_ACCENT_GOLD, SHUTTER_TOAST_WARN_MS);
+        } else if (styp == SHUTTER_TYPE_MECH) {
+            shutter_emit_toast("E-SHUTTER SFX \xC2\xB7 SET E-SHUTTER",
+                               UX_PRIO_WARN, UX_ACCENT_GOLD, SHUTTER_TOAST_WARN_MS);
         } else {
             switch (idx) {
                 case SHUTTER_ROW_LEICA:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 LEICA M CLICK", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
+                    shutter_emit_toast("E-SHUTTER \xC2\xB7 LEICA M CLICK", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
                     break;
                 case SHUTTER_ROW_SLR:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 FILM SLR MECH", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
+                    shutter_emit_toast("E-SHUTTER \xC2\xB7 FILM SLR MECH", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
                     break;
                 case SHUTTER_ROW_HASSELBLAD:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 HASSELBLAD LEAF", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
+                    shutter_emit_toast("E-SHUTTER \xC2\xB7 HASSELBLAD LEAF", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
                     break;
                 case SHUTTER_ROW_CONTAX:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 CONTAX G2 SNICK", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
-                    break;
-                case SHUTTER_ROW_SOFT:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 SOFT STUDIO TICK", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
+                    shutter_emit_toast("E-SHUTTER \xC2\xB7 CONTAX G2 SNICK", UX_PRIO_ACTION, UX_ACCENT_TEAL, SHUTTER_TOAST_STD_MS);
                     break;
                 case SHUTTER_ROW_SD_WAV:
-                    shutter_emit_toast("SHUTTER \xC2\xB7 LOADING SD WAV...", UX_PRIO_ACTION, UX_ACCENT_CYAN, SHUTTER_TOAST_STD_MS);
+                    shutter_emit_toast("E-SHUTTER \xC2\xB7 LOADING SD WAV...", UX_PRIO_ACTION, UX_ACCENT_CYAN, SHUTTER_TOAST_STD_MS);
                     break;
                 default:
                     break;
             }
         }
         need_worker = 1u;
+    } else if (idx == SHUTTER_ROW_DIAL_SFX) {
+        u32 next_dial = (__atomic_load_n(&d->dial_sfx_en, __ATOMIC_ACQUIRE) == 0u) ? 1u : 0u;
+        __atomic_store_n(&d->dial_sfx_en, next_dial, __ATOMIC_RELEASE);
+        d->dial_inited = 0u;
+        d->dial_debounce = 0u;
+        if (next_dial) {
+            shutter_emit_toast("DIAL SWITCH SFX \xC2\xB7 ON", UX_PRIO_ACTION, UX_ACCENT_CYAN, SHUTTER_TOAST_STD_MS);
+            need_worker = 1u;
+        } else {
+            shutter_emit_toast("DIAL SWITCH SFX \xC2\xB7 OFF", UX_PRIO_ACTION, UX_ACCENT_SLATE, SHUTTER_TOAST_STD_MS);
+            if (__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE) != SHUTTER_ROW_OFF) need_worker = 1u;
+        }
     } else if (idx == SHUTTER_ROW_PREVIEW) {
         __atomic_store_n(&d->preview_req, 1u, __ATOMIC_RELEASE);
         need_worker = 1u;

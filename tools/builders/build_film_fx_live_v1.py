@@ -442,6 +442,8 @@ def write_scalar_ref_tu(dst: Path):
         "#define lh_render_frame                               ref_lh_render_frame\n"
         "#define lh_render_surface_ex                          ref_lh_render_surface_ex\n"
         "#define lh_blit_surface_under_hud                     ref_lh_blit_surface_under_hud\n"
+        "#define lh_render_halation_half_ex                    ref_lh_render_halation_half_ex\n"
+        "#define lh_blit_half_surface_under_hud                ref_lh_blit_half_surface_under_hud\n"
         '#include "live_halation_neon.c"\n',
         encoding="ascii",
         newline="\n",
@@ -547,7 +549,8 @@ def compile_and_test(td: Path, pool_h: Path):
             "lh_composite_under_hud_rgba4444", "lh_composite_under_hud_abgr8888_from_rgba4444",
             "lh_composite_row_rgba4444_n", "lh_composite_row_abgr8888_from_rgba4444_n",
             "lh_extract_highlights", "lh_extract_highlights_flex", "lh_box_blur_sep_2pass",
-            "lh_render_surface_ex", "lh_blit_surface_under_hud", "lh_init")
+            "lh_render_surface_ex", "lh_blit_surface_under_hud",
+            "lh_render_halation_half_ex", "lh_blit_half_surface_under_hud", "lh_init")
     syms, sym_sizes = {}, {}
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
@@ -611,7 +614,8 @@ def compile_and_test(td: Path, pool_h: Path):
         "lh_composite_under_hud_rgba4444", "lh_composite_under_hud_abgr8888_from_rgba4444",
         "lh_composite_row_rgba4444_n", "lh_composite_row_abgr8888_from_rgba4444_n",
         "lh_extract_highlights", "lh_extract_highlights_flex", "lh_box_blur_sep_2pass",
-        "lh_render_surface_ex", "lh_blit_surface_under_hud", "lh_init",
+        "lh_render_surface_ex", "lh_blit_surface_under_hud",
+        "lh_render_halation_half_ex", "lh_blit_half_surface_under_hud", "lh_init",
     )
     for fn_name in lh_audit_fns:
         if fn_name in syms and sym_sizes.get(fn_name, 0) > 0:

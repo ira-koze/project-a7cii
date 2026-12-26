@@ -676,7 +676,11 @@ u32 ibis_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 f
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (`ibis_avail` pinned @ +0x40!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 ibis_avail(void) {
     ensure_labels();
     return 0u;

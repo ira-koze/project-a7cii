@@ -1161,7 +1161,11 @@ u32 fiz_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fm
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (`fiz_avail` pinned @ +0x40 for LEAF_VA+0xA8!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 fiz_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

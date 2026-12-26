@@ -79,12 +79,14 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 }
 static u32 g_sysmode      = 2u; /* Stills */
 static u32 g_rec_stat     = 0u; /* Standby */
-static u32 g_exp_mode     = 3u; /* Manual (0=P, 1=A, 2=S, 3=M) */
-static u32 g_shut_type    = 1u; /* Electronic Shutter (0=Mech, 1=Elec, 2=Auto) */
+static u32 g_exp_mode     = 4u; /* Manual (Ver. 2.01 SID 0xf8a: 0=AUTO, 1=P, 2=A, 3=S, 4=M) */
+static u32 g_shut_type    = 1u; /* Electronic Shutter (0=Mech, 1=Elec, 2='-') */
 static u32 g_silent_mode  = 1u; /* Silent Off (0=On, 1=Off) */
 static u32 g_file_fmt     = 0u; /* RAW (0=RAW, 1=RAW+JPG, 2=RAW+HEIF, 3=JPG, 4=HEIF) */
 static u32 g_drive_mode   = 0u; /* Single Shooting */
-static u32 g_flash_mode   = 0u; /* Flash Off */
+static u32 g_flash_mode   = 2u; /* Factory default Fill-flash with NO external flash mounted! */
+static u32 g_flash_stat   = 0u; /* 0=No external flash mounted, 1=External flash attached/ready */
+static u32 g_ps_cur_val   = 0u; /* Live RAM [0x07E6F070] (SID 0x5db: 0=Off, 1=4-shot, 2=16-shot) */
 static u32 g_ps_int4      = 0u; /* 4-Shot interval 0..8 */
 static u32 g_ps_int16     = 0u; /* 16-Shot interval 0..8 */
 static u32 g_ps_f76       = 0u; /* SID 0xf76 0..1 */
@@ -92,6 +94,8 @@ static int g_cave_active  = 1;  /* 0x02e90554 -> 0x01655bc0 RX cave active */
 static u32 g_native_avail = 0u;
 static u32 g_native_sets  = 0u;
 static u32 g_native_comms = 0u;
+static u32 g_sub4_comms   = 0u;
+static u32 g_sub16_comms  = 0u;
 static u32 g_last_n_val   = 99u;
 static u32 g_last_n_alias = 0u;
 static u32 g_toast_cnt    = 0u;
@@ -152,6 +156,8 @@ u32  host_read_silent_mode(void)   { return g_silent_mode; }
 u32  host_read_file_fmt(void)      { return g_file_fmt; }
 u32  host_read_drive_mode(void)    { return g_drive_mode; }
 u32  host_read_flash_mode(void)    { return g_flash_mode; }
+u32  host_read_flash_stat(void)    { return g_flash_stat; }
+u32  host_read_ps_cur_val(void)    { return g_ps_cur_val; }
 u32  host_sanitize_trinity_regs(void) {
     u32 c = 0u;
     if (g_ps_int4  > 8u) { g_ps_int4  = 0u; c++; }
@@ -176,6 +182,21 @@ int host_call_native_set(u32 val) {
 int host_call_native_commit(u32 alias, u32 *out_ret) {
     g_native_comms++;
     g_last_n_alias = alias;
+    if (alias == PS_ALIAS_4SHOT)       g_ps_cur_val = 1u;
+    else if (alias == PS_ALIAS_16SHOT) g_ps_cur_val = 2u;
+    else if (alias == PS_ALIAS_OFF)    g_ps_cur_val = 0u;
+    if (out_ret) *out_ret = 1u;
+    return 1;
+}
+int host_call_native_sub4_commit(u32 sub_alias, u32 *out_ret) {
+    g_sub4_comms++;
+    g_ps_int4 = sub_alias - PS_SUB4_ALIAS_MIN;
+    if (out_ret) *out_ret = 1u;
+    return 1;
+}
+int host_call_native_sub16_commit(u32 sub_alias, u32 *out_ret) {
+    g_sub16_comms++;
+    g_ps_int16 = sub_alias - PS_SUB16_ALIAS_MIN;
     if (out_ret) *out_ret = 1u;
     return 1;
 }
@@ -339,10 +360,11 @@ int main(void) {
     assert(direct_bus.magic == UXMB_MAGIC && direct_bus.write_seq == 1u);
     assert(strcmp(direct_bus.slots[0].text, "PIXEL SHIFT * 16-SHOT (0 NVRAM SAFE)") == 0);
 
-    /* 8. Wave 38 Real-Silicon Semi-Crash Prerequisite Guards (CP CaptureManager.cpp:2082 & appFw 0x3538160!) */
+    /* 8. Wave 38 / Wave 40 Real-Silicon Ver. 2.01 Prerequisite Guards (CP CaptureManager.cpp:2082 & appFw 0x3538160!) */
     g_uxmb_enabled = 0;
-    g_sysmode = 2u; g_rec_stat = 0u; g_exp_mode = 3u; g_shut_type = 1u; g_silent_mode = 1u;
-    g_file_fmt = 0u; g_drive_mode = 0u; g_flash_mode = 0u; g_ps_int4 = 0u; g_ps_int16 = 0u; g_ps_f76 = 0u;
+    g_sysmode = 2u; g_rec_stat = 0u; g_exp_mode = 4u; g_shut_type = 1u; g_silent_mode = 1u;
+    g_file_fmt = 0u; g_drive_mode = 0u; g_flash_mode = 2u; g_flash_stat = 0u;
+    g_ps_int4 = 0u; g_ps_int16 = 0u; g_ps_f76 = 0u;
 
     /* 8a. Mechanical shutter + Silent Mode OFF -> BLOCKED with actionable E-SHUTTER / SILENT toast! */
     g_shut_type = 0u; g_silent_mode = 1u;
@@ -374,24 +396,42 @@ int main(void) {
     assert(strstr(g_last_toast, "SET SINGLE DRIVE") != NULL);
     g_drive_mode = 0u;
 
-    /* 8d. Auto / SCN / Movie ExposureMode (>= 4) -> BLOCKED with SET P/A/S/M MODE toast! */
-    g_exp_mode = 4u; c0 = g_native_comms;
-    assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_PASM));
-    assert(strstr(g_last_toast, "SET P/A/S/M MODE") != NULL);
-    g_exp_mode = 0u; /* Program Auto allowed */
-    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 1u);
+    /* 8d. Ver. 2.01 SID 0xf8a (0x07E825F0) ExposureMode: 0=AUTO, 1=P, 2=A, 3=S, 4=M, 5+=SCN/Movie/S&Q! */
+    /* Manual (4), P (1), A (2), S (3) ALL ALLOWED; AUTO (0), SCN (6), Movie (12) BLOCKED! */
+    for (u32 m_ok = 1u; m_ok <= 4u; m_ok++) {
+        g_exp_mode = m_ok; c0 = g_native_comms;
+        assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 1u && g_ps_cur_val == 1u);
+    }
+    const u32 bad_modes[3] = { 0u /* STILL_AUTO */, 6u /* SCN */, 12u /* MOVIE_AUTO */ };
+    for (u32 bi = 0u; bi < 3u; bi++) {
+        g_exp_mode = bad_modes[bi]; c0 = g_native_comms;
+        assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_PASM));
+        assert(strstr(g_last_toast, "SET P/A/S/M MODE") != NULL);
+    }
+    g_exp_mode = 4u; /* Manual (M) */
 
-    /* 8e. Flash On (!= 0) -> BLOCKED with TURN FLASH OFF toast! */
-    g_flash_mode = 2u; c0 = g_native_comms;
+    /* 8e. Flash: ILCE-7CM2 defaults Fill-flash (2) with NO hotshoe flash (flash_stat==0) -> ALLOWED!
+     * Only BLOCK when an external flash IS attached (flash_stat != 0) AND FlashMode != 0 (Flash Off)! */
+    g_flash_mode = 2u; g_flash_stat = 0u; c0 = g_native_comms;
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 1u);
+    g_flash_stat = 1u; c0 = g_native_comms;
     assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_FLASH_OFF));
     assert(strstr(g_last_toast, "TURN FLASH OFF") != NULL);
-    g_flash_mode = 0u;
+    g_flash_mode = 0u; /* Flash Off with hotshoe mounted -> ALLOWED! */
+    assert(ps_commit(PS_ALIAS_4SHOT) == 1u && g_native_comms == c0 + 1u);
+    g_flash_mode = 2u; g_flash_stat = 0u;
+
+    /* 8e2. Wave 40: Interval sub-row commit (4 Shots -> Shortest / 16 Shots -> 1s) ALSO arms SID 0x5db! */
+    g_ps_cur_val = 0u; c0 = g_native_comms;
+    assert(ps_sub4_commit(PS_SUB4_ALIAS_MIN + 1u) == 1u && g_ps_int4 == 1u && g_ps_cur_val == 1u && g_native_comms == c0 + 1u);
+    assert(ps_sub16_commit(PS_SUB16_ALIAS_MIN + 2u) == 1u && g_ps_int16 == 2u && g_ps_cur_val == 2u && g_native_comms == c0 + 2u);
+    assert(ps_sub4_commit(0x100u) == 0u && ps_sub16_commit(0x1AEu) == 0u);
 
     /* 8f. Prologue mismatch fail-closed (PS_READ_FAIL -> PS_PREQ_PROLOGUE_FAIL)! */
     g_exp_mode = PS_READ_FAIL; c0 = g_native_comms;
     assert(ps_commit(PS_ALIAS_4SHOT) == 0u && g_native_comms == c0 && (g_ps_host_data.prereq_mask & PS_PREQ_PROLOGUE_FAIL));
     assert(strstr(g_last_toast, "FW GUARD BLOCKED") != NULL);
-    g_exp_mode = 3u;
+    g_exp_mode = 4u;
 
     /* 8g. Invalid alias (!= 992/993/994) & invalid val (> 2) -> REFUSED (prevents 0x1b6eb2c == -1 assert abort!) */
     c0 = g_native_comms; s0 = g_native_sets;

@@ -400,7 +400,7 @@ PROFILES = {
             "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
         ],
     ),
-    # Wave 38 Unified Frontier Profiles (+ melanin_tone_c2_v1 0x002A & af_pro_tune_c2_v1 0x00A1)
+    # Wave 38/40 Unified Frontier Profiles (+ melanin_tone_c2_v1 0x028F & af_pro_tune_c2_v1 0x00A1)
     "multi-all-frontier-v38": og_profile(
         ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
         ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"],
@@ -444,6 +444,54 @@ PROFILES = {
             "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
         ],
     ),
+    # Wave 39/40 Unified Frontier Profiles (+ usb_audio_mic 0x0269, qr_labs 0x026A, srt_stream 0x040B, anamorphic_ibis 0x040D)
+    "multi-all-frontier-v39": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "pal-all-frontier-v39": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        [
+            "og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "menus-only-lab-58k-50p-all-frontier-v39": (
+        ["og58k_50p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
+        ["og58k_50p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [
+            "cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "lab-raw-video-all-frontier-v39": (
+        ["avcam_bt_audio_c2_v1"] + COMMON_UI,
+        W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "raw_video_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"] + [
+            "raw_video_c2_v1", "bt_a2dp_mon_c2_v1", "bt_earbud_mic_c2_v1",
+            "field_triggers_c2_v1", "vintage_lens_c2_v1", "wifi_gallery_c2_v1",
+            "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+        ],
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
@@ -481,6 +529,8 @@ RUNTIME_CP_DMA = {
     ],
     # Wave 34.0 Path A: Continuous 24p RAW Video 128 B Strongly-Ordered CP mailbox
     "raw_video_c2_v1": [(0x00116900, 128)],
+    # Wave 39.0: True Anamorphic IBIS Directional Scaling (64 B mailbox + 52 B Thumb-2 hook + 64 B RMW site line @ 0x00AB7AFA)
+    "anamorphic_ibis_c2_v1": [(0x001158C0, 64), (0x00115900, 64), (0x00AB7AC0, 64)],
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.

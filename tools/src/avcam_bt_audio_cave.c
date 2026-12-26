@@ -259,7 +259,11 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
  *   Replaces `0x083054: str w9, [x19, #0x50]` in CdLpcmPinSender::OpenLpcmMemUnit.
  *   Preserves EVERY GPR (x0..x18, x29, x30) + NZCV completely untouched!
  */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((naked, section(".text.0open"), used))
+#else
+__attribute__((naked, used))
+#endif
 void avcam_bt_open_hook(void) {
     __asm__ volatile(
         "str  w9, [x19, #0x50]\n"
@@ -303,7 +307,11 @@ void avcam_bt_open_hook(void) {
  *   Preserves EVERY GPR (x0..x18, x29, x30) + NZCV completely untouched!
  *   (Note: w8 == 1 is LIVE across 0x082e70 to 0x082ebc in stock SendLpcmPin!)
  */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((naked, section(".text.1send"), used))
+#else
+__attribute__((naked, used))
+#endif
 void avcam_bt_send_hook(void) {
     __asm__ volatile(
         "str  x9, [x22, #0x20]\n"

@@ -60,8 +60,8 @@ struct ft_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef FTRIG_NLABELS
 #define FTRIG_NLABELS 7u
-#define FTRIG_LEAF_SID 0x0569u
-static const u32 FTRIG_ALIASES[FTRIG_NROWS] = { 485u, 486u, 487u, 488u, 489u, 490u };
+#define FTRIG_LEAF_SID 0x07CBu
+static const u32 FTRIG_ALIASES[FTRIG_NROWS] = { 1474u, 1475u, 1476u, 1477u, 1478u, 1479u };
 #endif
 #endif
 
@@ -713,7 +713,9 @@ static u32 ft_worker_step_once(volatile struct ftrig_data *d, struct ft_roi_scra
     return act;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.6worker"), used, noinline))
+#endif
 void *ftrig_worker_main(void *arg) {
     (void)arg;
     volatile struct ftrig_data *d = D();
@@ -802,7 +804,9 @@ static void ft_ensure_worker(volatile struct ftrig_data *d) {
 /* =========================================================================
  * Sony AppFW Menu Callbacks (avail / lock-free get / set / commit / cond / putback)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#endif
 u32 ftrig_avail(void) {
     volatile struct ftrig_data *d = D();
 #ifndef HOST_TEST
@@ -814,7 +818,9 @@ u32 ftrig_avail(void) {
 }
 
 /* 100% Lock-Free get(): 0 svc, 0 bl, 0 blr! Maps mode 0..5 -> stock idx60 {0,1,2,3,4,6}! */
+#ifndef HOST_TEST
 __attribute__((section(".text.2get"), used, noinline))
+#endif
 u32 ftrig_get(void) {
     volatile struct ftrig_data *d = D();
     if (!d) return 0u;
@@ -824,7 +830,9 @@ u32 ftrig_get(void) {
     return (m == 5u) ? 6u : ((m < 5u) ? m : 0u);
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.3set"), used, noinline))
+#endif
 u32 ftrig_set(u32 raw_val) {
     volatile struct ftrig_data *d = D();
     if (!d) return 1u;
@@ -835,7 +843,9 @@ u32 ftrig_set(u32 raw_val) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.4commit"), used, noinline))
+#endif
 u32 ftrig_commit(u32 alias) {
     volatile struct ftrig_data *d = D();
     if (!d) return 0u;
@@ -870,7 +880,9 @@ u32 ftrig_commit(u32 alias) {
     return 1u;
 }
 
+#ifndef HOST_TEST
 __attribute__((section(".text.5cond"), used, noinline))
+#endif
 u32 ftrig_cond(void) {
     volatile struct ftrig_data *d = D();
 #ifndef HOST_TEST
@@ -882,7 +894,9 @@ u32 ftrig_cond(void) {
 }
 
 /* Clean Level 38 Put-Back hook (invoked by reclaim_pb_loader.c @ H+0x34 BEFORE unhooking!) */
+#ifndef HOST_TEST
 __attribute__((section(".text.7putback"), used, noinline))
+#endif
 void ftrig_putback(void) {
     volatile struct ftrig_data *d = D();
     if (!d) return;

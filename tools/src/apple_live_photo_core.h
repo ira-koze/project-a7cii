@@ -202,7 +202,46 @@ static inline void alp_put_4cc(alp_u8 *p, char a, char b, char c, char d) {
     p[0] = (alp_u8)a; p[1] = (alp_u8)b; p[2] = (alp_u8)c; p[3] = (alp_u8)d;
 }
 
-/* Strict 0-NAND Ver. 2.01 removable SD drive validator: ONLY /dev/mmca & /dev/mmcb! */
+/* Strict 0-NAND Ver. 2.01 removable SD drive validator (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!) */
+static inline int alp_fsys_is_removable_dev(const char *dev) {
+    if (!dev) return 0;
+    static const char p_mmc[] = "/dev/mmc";
+    static const char p_msd[] = "/dev/mssdadp";
+    int ok_mmc = 1;
+    for (alp_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
+    if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
+        if (dev[9] == '\0') return 1;
+        if (dev[9] >= 'a' && dev[9] <= 'd' && dev[10] == '\0') return 1;
+    }
+    int ok_msd = 1;
+    for (alp_u32 i = 0u; i < 12u; ++i) { if (dev[i] != p_msd[i]) { ok_msd = 0; break; } }
+    if (ok_msd && (dev[12] == '0' || dev[12] == '1') && dev[13] == '\0') return 1;
+    return 0;
+}
+
+static inline char alp_fsys_validate_one(int raw_d, alp_u32 mount_mask, int have_mask) {
+    int d = raw_d;
+    if (d >= 'a' && d <= 'z') d -= ('a' - 'A');
+    if (d < 'A' || d > 'Z') return 0;
+    alp_u32 bit = 1u << (alp_u32)(d - 'A');
+    if (!have_mask || mount_mask == 0u || (mount_mask & bit) != 0u) return (char)d;
+    return 0;
+}
+
+static inline char alp_fsys_probe_removable(int (*gdl)(const char *), alp_u32 mount_mask, int have_mask) {
+    if (!gdl) return 0;
+    static const char devs[14][16] = {
+        "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
+        "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
+        "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
+    };
+    for (alp_u32 i = 0u; i < 14u; ++i) {
+        char c = alp_fsys_validate_one(gdl(devs[i]), mount_mask, have_mask);
+        if (c != 0) return c;
+    }
+    return 0;
+}
+
 static inline char alp_fsys_validate_drive(int drv_mmca, int drv_mmcb, alp_u32 mount_mask) {
     int cands[2];
     cands[0] = drv_mmca;

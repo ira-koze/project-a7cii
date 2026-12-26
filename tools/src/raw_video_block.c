@@ -72,7 +72,7 @@ struct rawv_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #else
 #ifndef RAWV_NLABELS
 #define RAWV_NLABELS 7u
-static const u32 RAWV_ALIASES[RAWV_NROWS] = { 2299u, 2300u, 2301u, 2302u, 2303u, 2304u };
+static const u32 RAWV_ALIASES[RAWV_NROWS] = { 1462u, 1463u, 1464u, 1465u, 1466u, 1467u };
 #endif
 #endif
 #include "ux_toast_bus.h"
@@ -348,17 +348,39 @@ static int rawv_fsys_resolve(struct rawv_fsys_api *api) {
     api->write_fn         = (fsys_write_t)dl(0, s_write);
     api->flush_fn         = (fsys_flush_t)dl(0, s_flush);
     api->close_fn         = (fsys_close_t)dl(0, s_close);
+    /* Verified Ver. 2.01 appFw.so PLT fallbacks (guarded by br x17 == 0xD61F0220) */
+    if (!api->get_drive_letter && *(const volatile u32 *)(H.base + 0x0165d660ULL + 12ULL) == 0xD61F0220u)
+        api->get_drive_letter = (fsys_get_drive_letter_t)(H.base + 0x0165d660ULL);
+    if (!api->mkdir_fn && *(const volatile u32 *)(H.base + 0x0165e080ULL + 12ULL) == 0xD61F0220u)
+        api->mkdir_fn = (fsys_mkdir_t)(H.base + 0x0165e080ULL);
+    if (!api->open_fn && *(const volatile u32 *)(H.base + 0x0165e3f0ULL + 12ULL) == 0xD61F0220u)
+        api->open_fn = (fsys_open_t)(H.base + 0x0165e3f0ULL);
+    if (!api->write_fn && *(const volatile u32 *)(H.base + 0x0165db20ULL + 12ULL) == 0xD61F0220u)
+        api->write_fn = (fsys_write_t)(H.base + 0x0165db20ULL);
+    if (!api->close_fn && *(const volatile u32 *)(H.base + 0x0165fa20ULL + 12ULL) == 0xD61F0220u)
+        api->close_fn = (fsys_close_t)(H.base + 0x0165fa20ULL);
     return (api->get_drive_letter && api->mkdir_fn && api->open_fn &&
             api->write_fn && api->close_fn) ? 1 : 0;
 }
 
 static char rawv_fsys_sd_drive(const struct rawv_fsys_api *api) {
-    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
+    /* Verified Ver. 2.01: MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), also probe /dev/mmca, /dev/mmcb, etc. */
     u32 mask = api->get_mount_drives ? api->get_mount_drives() : 0u;
     int have_mask = api->get_mount_drives ? 1 : 0;
-    for (u32 i = 0u; i < 2u; ++i) {
-        char d = rawv_fsys_validate_sd_drive(api->get_drive_letter(devs[i]), mask, have_mask);
-        if (d != '\0') return d;
+    char d = rawv_fsys_probe_removable(api->get_drive_letter, mask, have_mask);
+    if (d != '\0') return d;
+    if (dlsym_ready()) {
+        for (u32 s = 0u; s < 3u; ++s) {
+            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
+            char sdev[22];
+            for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
+            sdev[21] = '\0';
+            if (!rawv_fsys_is_removable_dev(sdev)) continue;
+            char sdrv = rawv_fsys_validate_sd_drive((int)sl[0x19u], mask, have_mask);
+            if (sdrv != '\0' && rawv_fsys_validate_sd_drive(api->get_drive_letter(sdev), mask, have_mask) == sdrv) {
+                return sdrv;
+            }
+        }
     }
     return '\0';
 }

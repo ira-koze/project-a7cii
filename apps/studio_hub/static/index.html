@@ -22,7 +22,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v38.0</span>
+          <span class="brand-ver">v40.0</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -68,7 +68,7 @@
                 <h1 class="view-title">Quick Install</h1>
                 <span id="workspace-ready-pill" class="ws-ready-pill hidden" aria-live="polite">
                   <span class="mini-dot" aria-hidden="true"></span>
-                  <span id="workspace-ready-text">Workspace Ready (361 verified modules)</span>
+                  <span id="workspace-ready-text">Workspace Ready (373 verified modules)</span>
                 </span>
               </div>
               <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
@@ -89,7 +89,7 @@
                     Build all local modules offline — never touch a terminal. Zero firmware is bundled; SHA-256 verified locally.
                   </p>
                 </div>
-                <span class="status-tag neutral" id="ws-status-badge">0 / 361 built</span>
+                <span class="status-tag neutral" id="ws-status-badge">0 / 373 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -354,20 +354,30 @@
               <span class="mono-quiet">10 s battery reset · 0 NAND</span>
             </div>
 
+            <!-- Dynamic Contextual Pre-Flight Hints (only shown for active toggles) -->
+            <div class="surface-row context-preflight-row hidden" id="context-preflight-strip" role="note" aria-label="Active toggle pre-flight hints" aria-live="polite">
+              <div id="context-preflight-list" class="context-preflight-list"></div>
+            </div>
+
             <!-- Quiet Pre-Flight Summary Line -->
             <div class="surface-row preflight-row" id="preflight-card" aria-live="polite">
               <div id="preflight-errors" class="preflight-error hidden" role="alert"></div>
               <div id="preflight-hints" class="preflight-list"></div>
             </div>
 
-            <!-- Quiet Link to Tab 2 + Collapsed-by-Default Quick Plan Disclosure -->
+            <!-- Quiet Link to Tab 2 + Copy Exact Command + Collapsed Technical Drawer -->
             <div class="surface-row footer-link-row">
               <button type="button" id="jump-custom-modules" class="link-btn accent">
-                Customize all <span id="customize-count">52</span> features →
+                Customize all <span id="customize-count" class="tabular">52</span> features →
               </button>
-              <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
-                Technical details &amp; CLI
-              </button>
+              <div class="footer-link-actions">
+                <button type="button" id="btn-copy-exact-cmd" class="btn-secondary btn-sm copy-cmd-btn" title="Copy exact PowerShell / Terminal command for the active profile and toggles">
+                  Copy Exact Command
+                </button>
+                <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">
+                  Technical details &amp; CLI
+                </button>
+              </div>
             </div>
 
             <div id="customize-drawer" class="customize-drawer" hidden>
@@ -429,7 +439,7 @@
                 <div id="install-job-fill" class="progress-fill"></div>
               </div>
               <div id="activity-log" class="terminal terminal-compact">
-                <div class="log-line muted">Studio Hub v38.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                <div class="log-line muted">Studio Hub v40.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
               </div>
               <div class="activity-actions">
                 <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -578,6 +588,34 @@
                   <span>
                     <strong class="check-label">AF Pro &amp; Melanin-Safe Face AE Tuning (--af-pro)</strong>
                     <span class="check-sub">Ver. 2.01 volatile AF/AE presets + frame_info_holder dual-read lock telemetry</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-usb-mic">
+                  <input type="checkbox" id="opt-usb-mic" />
+                  <span>
+                    <strong class="check-label">Direct USB-C UAC2 Microphone Input (--usb-mic)</strong>
+                    <span class="check-sub">ALSA 24/32-bit USB-C mic into 48 kHz BTAB ring · Dual-Mono -6 dB safety + soft limiter</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-qr-labs">
+                  <input type="checkbox" id="opt-qr-labs" />
+                  <span>
+                    <strong class="check-label">Optical QR Labs &amp; Crew QR Sync (--qr-labs)</strong>
+                    <span class="check-sub">Sub-frame timecode (!T), digital slate (!S), preset cues (!C) &amp; on-screen crew QR</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-srt-monitor">
+                  <input type="checkbox" id="opt-srt-monitor" />
+                  <span>
+                    <strong class="check-label">Wi-Fi Director Monitor: SRT &amp; MJPEG (--srt-monitor)</strong>
+                    <span class="check-sub">AES-128 libsrt (:9000) + PIN-locked HTTP MJPEG (:8089) liveview stream</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-anamorphic-ibis">
+                  <input type="checkbox" id="opt-anamorphic-ibis" />
+                  <span>
+                    <strong class="check-label">True Anamorphic IBIS Axis Scaling (--anamorphic-ibis)</strong>
+                    <span class="check-sub">1.33×–2.0× CP-calibrated IBIS axis ratio + 90° Vertiscope auto-swap</span>
                   </span>
                 </label>
                 <label class="check-row" for="opt-pro-bitrate">
@@ -913,6 +951,105 @@
             </div>
           </section>
 
+          <!-- Collapsed Drawer: Interactive Scannable Optical QR Sync Generator (QR Labs) -->
+          <details class="monitor-drawer qr-sync-drawer" id="drawer-qr-sync">
+            <summary class="monitor-drawer-summary">
+              <span class="monitor-drawer-title">
+                <span>Optical QR Sync Generator (QR Labs)</span>
+                <span class="monitor-drawer-sub">Hold phone or laptop screen in front of a7C II lens · Timecode, Slate &amp; Custom Preset</span>
+              </span>
+              <span class="monitor-drawer-right">
+                <span id="qr-sync-status-chip" class="status-tag neutral">V1–V4 · Offline SVG</span>
+                <span class="monitor-drawer-chev" aria-hidden="true">›</span>
+              </span>
+            </summary>
+            <div class="monitor-drawer-body">
+              <div class="qr-sync-grid">
+                <div class="qr-sync-controls">
+                  <div class="qr-control-row">
+                    <span class="field-label">Sync Mode</span>
+                    <div class="segmented" id="qr-mode-group" role="group" aria-label="Optical QR sync mode">
+                      <button type="button" class="seg-btn active" data-qr-mode="timecode" aria-pressed="true">Timecode (!T)</button>
+                      <button type="button" class="seg-btn" data-qr-mode="slate" aria-pressed="false">Slate R/S/T (!S)</button>
+                      <button type="button" class="seg-btn" data-qr-mode="custom" aria-pressed="false">Custom Preset (!C)</button>
+                    </div>
+                  </div>
+
+                  <div id="qr-pane-timecode" class="qr-mode-pane">
+                    <div class="qr-tc-bar">
+                      <span class="field-label">Sub-Frame Unix Timestamp (ms)</span>
+                      <code id="qr-tc-readout" class="qr-tc-readout tabular">!T0</code>
+                    </div>
+                    <div class="qr-tc-actions">
+                      <button type="button" id="qr-tc-refresh-btn" class="btn-secondary btn-sm">Refresh Live TC</button>
+                      <label class="mini-check">
+                        <input type="checkbox" id="qr-tc-autotick" />
+                        <span>Auto-tick every 1 s</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div id="qr-pane-slate" class="qr-mode-pane hidden">
+                    <div class="qr-slate-inputs">
+                      <div class="field-group">
+                        <label class="field-label" for="qr-slate-roll">Roll</label>
+                        <input type="text" id="qr-slate-roll" class="text-input tabular" maxlength="8" value="A001" autocomplete="off" />
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="qr-slate-scene">Scene</label>
+                        <input type="text" id="qr-slate-scene" class="text-input tabular" maxlength="8" value="1A" autocomplete="off" />
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="qr-slate-take">Take</label>
+                        <input type="text" id="qr-slate-take" class="text-input tabular" maxlength="6" value="01" autocomplete="off" />
+                      </div>
+                    </div>
+                    <div class="qr-tc-actions">
+                      <button type="button" id="qr-slate-next-take" class="btn-secondary btn-sm">Take +1</button>
+                    </div>
+                  </div>
+
+                  <div id="qr-pane-custom" class="qr-mode-pane hidden">
+                    <div class="field-group">
+                      <label class="field-label" for="qr-custom-tag">Custom Preset Tag (encoded as <code>!C&lt;tag&gt;</code>)</label>
+                      <input type="text" id="qr-custom-tag" class="text-input" maxlength="56" value="CINE_24P" placeholder="e.g. CINE_24P or SLOG3_EI800" autocomplete="off" />
+                    </div>
+                    <div class="qr-preset-chips" role="group" aria-label="Quick custom QR tags">
+                      <button type="button" class="btn-ghost btn-sm qr-tag-chip" data-qr-tag="CINE_24P">CINE_24P</button>
+                      <button type="button" class="btn-ghost btn-sm qr-tag-chip" data-qr-tag="FF60P_OG">FF60P_OG</button>
+                      <button type="button" class="btn-ghost btn-sm qr-tag-chip" data-qr-tag="MELANIN_500T">MELANIN_500T</button>
+                      <button type="button" class="btn-ghost btn-sm qr-tag-chip" data-qr-tag="SLOG3_EI800">SLOG3_EI800</button>
+                    </div>
+                  </div>
+
+                  <div class="qr-bottom-bar">
+                    <label class="qr-ecc-label" for="qr-ecc-select">
+                      <span>Error Correction</span>
+                      <select id="qr-ecc-select" class="text-input qr-ecc-select">
+                        <option value="M" selected>ECC M (15%)</option>
+                        <option value="L">ECC L (7%)</option>
+                      </select>
+                    </label>
+                    <button type="button" id="qr-generate-btn" class="btn-primary btn-sm">Generate QR</button>
+                  </div>
+                </div>
+
+                <div class="qr-stage-col" id="qr-stage-col">
+                  <div id="qr-svg-stage" class="qr-svg-stage" aria-live="polite"></div>
+                  <div class="qr-stage-meta">
+                    <code id="qr-payload-code" class="qr-payload-code tabular">—</code>
+                    <span id="qr-meta-readout" class="mono-quiet qr-meta-val tabular">Ready · Zero external libs</span>
+                  </div>
+                  <div class="card-actions">
+                    <button type="button" id="qr-copy-payload-btn" class="btn-secondary btn-sm copy-cmd-btn">Copy Payload</button>
+                    <button type="button" id="qr-download-svg-btn" class="btn-ghost btn-sm" disabled>Download SVG</button>
+                    <button type="button" id="qr-enlarge-btn" class="btn-ghost btn-sm">Enlarge</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <div id="post-bridge-root">
             <div id="post-bridge-mount"></div>
             <div class="surface-card padded-card" id="post-bridge-default">
@@ -972,6 +1109,7 @@
               <div class="head-actions">
                 <span id="doctor-status-chip" class="status-tag neutral">Ready</span>
                 <button type="button" id="doctor-analyze-job-btn" class="btn-secondary btn-sm" disabled>Analyze Latest Session</button>
+                <button type="button" id="doctor-export-zip-btn" class="btn-primary btn-sm" title="Export privacy-scrubbed diagnostics ZIP bundle (0 PII)">Export Scrubbed ZIP</button>
               </div>
             </div>
 
@@ -1001,6 +1139,7 @@
               <div class="card-actions">
                 <button type="button" id="doctor-copy-md-btn" class="btn-secondary btn-sm">Copy Safe Issue Report</button>
                 <button type="button" id="doctor-download-json-btn" class="btn-ghost btn-sm">Download Redacted JSON</button>
+                <button type="button" id="doctor-results-zip-btn" class="btn-ghost btn-sm">Download Scrubbed ZIP</button>
                 <button type="button" id="doctor-clear-btn" class="btn-ghost btn-sm">Clear</button>
               </div>
             </div>
@@ -1088,7 +1227,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v38.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v40.0 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>

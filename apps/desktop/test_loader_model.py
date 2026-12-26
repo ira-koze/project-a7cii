@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "38.0")
+        self.assertEqual(M.APP_VERSION, "40.0")
         self.assertEqual(len(M.MODULE_TOGGLES), 52)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -576,7 +576,21 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_58k_50p=True)))
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", lab_58k_50p=True, lab_sq240p=True)))
 
-        # MAX Frontier Opt-In (Flagship + 9 Wave 35-38 frontier flags + arcade = 79 steps w/ Wake-Heal)
+        # Wave 39 --usb-mic standalone (+2 = avcam_bt_audio + usb_audio_mic -> 70 w/ Wake-Heal) & deduplication
+        plan_umic, _, errs_umic = M.plan_from_dict(
+            {"mode": "multi", "lab_ff60p_2f": True, "usb_mic": True, "wake_heal": True, "action": "go"}
+        )
+        self.assertEqual(errs_umic, [])
+        assert plan_umic is not None
+        self.assertEqual(M.estimate_step_count(plan_umic), 70)
+        plan_bt4, _, errs_bt4 = M.plan_from_dict(
+            {"mode": "multi", "lab_ff60p_2f": True, "bt_mic": True, "bt_earbud_mic": True, "bt_a2dp": True, "usb_mic": True, "wake_heal": True, "action": "go"}
+        )
+        self.assertEqual(errs_bt4, [])
+        assert plan_bt4 is not None
+        self.assertEqual(M.estimate_step_count(plan_bt4), 73)
+
+        # MAX Frontier Opt-In (Flagship + 13 Wave 35-39 frontier flags + arcade = 83 steps w/ Wake-Heal)
         plan_max, act_max, errs_max = M.plan_from_dict(
             {
                 "mode": "multi",
@@ -591,17 +605,21 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
                 "face_af_burst": True,
                 "melanin_lab": True,
                 "af_pro": True,
+                "usb_mic": True,
+                "qr_labs": True,
+                "srt_monitor": True,
+                "anamorphic_ibis": True,
                 "arcade": True,
                 "action": "go",
             }
         )
         self.assertEqual(errs_max, [])
         assert plan_max is not None
-        self.assertEqual(M.estimate_step_count(plan_max), 79)
+        self.assertEqual(M.estimate_step_count(plan_max), 83)
         max_argv = M.build_cli_args(plan_max, act_max or "go")
-        for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--arcade"):
+        for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--arcade"):
             self.assertIn(flag, max_argv)
-        for key in ("bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro"):
+        for key in ("bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs", "srt_monitor", "anamorphic_ibis"):
             self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", **{key: True})), msg=key)
 
     def test_pro_bitrate_error_mentions_multi_native(self) -> None:

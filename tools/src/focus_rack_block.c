@@ -2334,7 +2334,11 @@ void focus_hook_ck_event(void *ev_ptr) {
  * ========================================================================= */
 
 /* Pinned at pb_block + 0x40 (.text.1avail) for RX cave & xpan_stills toast discovery! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 focus_avail(void) {
     ensure_labels();
     (void)focus_publish_hyp_peer(DATA(), DATA()->hyp.locked, DATA()->hyp.last_err, 0, 0, 0);

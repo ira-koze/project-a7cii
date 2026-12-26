@@ -265,6 +265,7 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         "hub-lut-range", "hub-forge-contrast", "hub-forge-warmth", "hub-forge-density",
         "opt-ghost-overlay", "opt-pro-audio", "opt-cinema-vitals", "opt-cine-fiz", "opt-session-snap", "opt-force-english", "opt-unlock-lang", "opt-bt-a2dp",
         "opt-bt-earbud-mic", "opt-field-triggers", "opt-vintage-lens", "opt-wifi-gallery", "opt-apple-live-photo", "opt-face-af-burst", "opt-melanin-lab", "opt-af-pro", "opt-arcade-optin",
+        "opt-usb-mic", "opt-qr-labs", "opt-srt-monitor", "opt-anamorphic-ibis", "site-copy-toast", "hub-pb-copy-btn",
         "disclaimer", "safety-strip", "install", "architecture-compare", "faq",
         "faq-compatibility", "faq-recovery", "faq-testing", "faq-pilot-ap", "faq-contributing",
         "limits", "architecture", "silicon-limits",
@@ -343,6 +344,10 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Missing Waves 36-37 Phase XVI filter pill (data-phase-filter='p16')")
     if 'data-phase-filter="p17"' not in text:
         ux_errors.append("Missing Wave 38 Phase XVII filter pill (data-phase-filter='p17')")
+    if 'data-phase-filter="p18"' not in text:
+        ux_errors.append("Missing Wave 39 Phase XVIII filter pill (data-phase-filter='p18')")
+    if 'data-phase-filter="p19"' not in text:
+        ux_errors.append("Missing Wave 40 Phase XIX filter pill (data-phase-filter='p19')")
     for path_key in ("flagship", "film_stills", "custom_pick"):
         if f'data-onboard-path="{path_key}"' not in text:
             ux_errors.append(f"Missing 3-path onboarding chooser card (data-onboard-path='{path_key}')")
@@ -364,8 +369,8 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
         ux_errors.append("Found disallowed --mode ff60p-only reference in index.html (use Studio Hub modular toggles)")
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
-    if actual_caps != 59:
-        ux_errors.append(f"Expected 59 Wave 1-38.0 .cap-card entries, found {actual_caps}")
+    if actual_caps != 65:
+        ux_errors.append(f"Expected 65 Wave 1-40.0 .cap-card entries, found {actual_caps}")
 
     # Copy hygiene: zero meta UX buzzwords and at most 1 quiet footer Ko-fi link
     buzz_re = re.compile(
@@ -421,6 +426,27 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
                         ux_errors.append(
                             f"Card #{idx_c} ({h_cat}/{h_ver}) != capabilities.json ({j_entry.get('category')}/{j_entry.get('verification')})"
                         )
+            # Wave 40: verify capabilities.json verification_counts == actual counts == HTML filter pills
+            vc = caps_data.get("verification_counts", {})
+            actual_vc = {
+                "total": len(json_caps),
+                "camera_tested": sum(1 for c in json_caps if c.get("verification") == "camera_tested"),
+                "emulator_verified": sum(1 for c in json_caps if c.get("verification") == "emulator_verified"),
+                "lab_rd": sum(1 for c in json_caps if c.get("verification") == "lab_rd"),
+            }
+            if vc != actual_vc:
+                ux_errors.append(f"capabilities.json verification_counts {vc} != actual {actual_vc}")
+            for ver_key, count_val in (
+                ("all", actual_vc["total"]),
+                ("camera_tested", actual_vc["camera_tested"]),
+                ("emulator_verified", actual_vc["emulator_verified"]),
+                ("lab_rd", actual_vc["lab_rd"]),
+            ):
+                m_v = re.search(rf'data-cap-ver="{ver_key}"[^>]*>.*?\((\d+)\)\s*</button>', text, re.S)
+                if not m_v or int(m_v.group(1)) != count_val:
+                    ux_errors.append(
+                        f"HTML verification pill data-cap-ver={ver_key!r} does not match capabilities.json count ({count_val})"
+                    )
         except Exception as exc:
             ux_errors.append(f"Failed parsing capabilities.json: {exc}")
 

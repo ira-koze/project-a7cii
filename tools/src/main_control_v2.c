@@ -82,7 +82,11 @@ typedef struct {
 } leaf_icon_map_t;
 
 /* Compact 44 B read-only table inside RX cave (all Sony 70x60 icons share 0x0200xxxx prefix) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((used, section(".rodata.icon_tbl")))
+#else
+__attribute__((used))
+#endif
 static const leaf_icon_map_t CINEMA_LAB_ICONS[11] = {
     { MID_DESQUEEZE,    0x4879u }, /* De-Squeeze Display  -> Aspect Marker frame   (image_02) */
     { MID_CINEMA_SCOPES,0x1d05u }, /* Cinema Scopes       -> Metering Mode reticle (image_00) */
@@ -146,7 +150,9 @@ u8 main_desc_cond_hook(cond_fn_t orig_cond, u64 idx_x8) {
 }
 #endif
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_ev_to_mid")))
+#endif
 u32 main_ev_to_mid_hook(void *util, u32 ev) {
     if (ev == EV_SHUTTER_MODE_ON || ev == EV_SHUTTER_MODE_OFF) {
         return MID_SHUTTER_MODE;

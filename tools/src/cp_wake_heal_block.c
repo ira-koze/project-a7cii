@@ -1710,7 +1710,11 @@ fail:
 /* ---- Pinned Entrypoint @ pb_block + 0x40 (.text.1tick) ----
  * Invoked once per OSD/LiveView frame by xpan_stills_c2_v1's xpan_hook_draw_fb(sm).
  * Normal awake fast path: 3 clock reads + integer compares (~60 ns), ZERO DMA, ZERO allocs! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1tick"), used))
+#else
+__attribute__((used))
+#endif
 u32 wake_heal_tick(u32 sm) {
     volatile struct data *d = DATA();
     d->ticks++;

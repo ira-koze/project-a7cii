@@ -83,7 +83,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("38.0", SuitePlan.APP_VERSION)
+        assertEquals("40.0", SuitePlan.APP_VERSION)
         assertEquals(44, ModuleToggle.entries.size)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
         assertEquals("--no-motion-lab", ModuleToggle.MOTION_LAB.cliFlag)
@@ -207,7 +207,14 @@ class SonyUsbAndSuitePlanTest {
         assertTrue(a2dpPlan.buildSteps().any { it.design == "bt_a2dp_mon_c2_v1" })
         assertTrue(a2dpPlan.toCliArgs().contains("--bt-a2dp"))
 
-        // Wave 36-38 frontier opt-ins + shared avcam_bt_audio_c2_v1 deduplication
+        // Wave 39 --usb-mic standalone queues shared avcam_bt_audio_c2_v1 once (48 + 2 = 50)
+        val usbMicPlan = baseMenus.copy(usbMic = true)
+        assertTrue(usbMicPlan.validate().isEmpty())
+        assertEquals(50, usbMicPlan.buildSteps().size)
+        assertEquals(1, usbMicPlan.buildSteps().count { it.design == "avcam_bt_audio_c2_v1" })
+        assertTrue(usbMicPlan.buildSteps().any { it.design == "usb_audio_mic_c2_v1" })
+
+        // Wave 36-39 frontier opt-ins + shared avcam_bt_audio_c2_v1 deduplication
         val frontierPlan = baseMenus.copy(
             btA2dp = true,
             btEarbudMic = true,
@@ -218,11 +225,15 @@ class SonyUsbAndSuitePlanTest {
             faceAfBurst = true,
             melaninLab = true,
             afPro = true,
+            usbMic = true,
+            qrLabs = true,
+            srtMonitor = true,
+            anamorphicIbis = true,
         )
         assertTrue(frontierPlan.validate().isEmpty())
-        assertEquals(58, frontierPlan.buildSteps().size)
+        assertEquals(62, frontierPlan.buildSteps().size)
         assertEquals(1, frontierPlan.buildSteps().count { it.design == "avcam_bt_audio_c2_v1" })
-        for (fl in listOf("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro")) {
+        for (fl in listOf("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis")) {
             assertTrue(fl, frontierPlan.toCliArgs().contains(fl))
         }
 

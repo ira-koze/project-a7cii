@@ -1344,7 +1344,11 @@ u32 astro_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
 /* =========================================================================
  * Sony Menu Leaf Callbacks (astro_avail pinned @ +0x40 for leaf+0xa8 discovery!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 astro_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE (Sony inhibit convention!) */

@@ -3,9 +3,12 @@
  *                          Level 36/37/38 Freestanding PIC Block (`face_af_burst_c2_v1`)
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01, ARMv8.0-A Cortex-A53)
  *
- * Exclusive Ver. 2.01 Resource Allocation (0 Live-Leaf Leaks, 0 Collisions):
- *   - Donor Leaf : 0x05AEE810 (didx=0x0054, grp=81, sid=0x0542, en9=0->1, nrows=7->6,
- *                  rows 0x05ACA120..0x05ACA56F, aliases 338..343, row 6 alias=344 untouched en9=0)
+ * Exclusive Ver. 2.01 Resource Allocation (0 Live-Leaf Leaks, 0 Collisions, 0 Hijacks):
+ *   - Donor Leaf : 0x05AB8850 (didx=0x0291, grp=648, sid=0x06F1, en9=0->1, nrows=3->6,
+ *                  0 Tab refs, dead parent 0x027F vis4c=0/vis4e=0, native scr=(0x02E1,0x04B7),
+ *                  native stmv=[1,1], +0x70=0x01BF20E0, +0xBC=0x0B81!)
+ *   - Dead Rows  : 6 sole-owned rows from untouched en9=0 leaf 0x01A9 r[0..5] @ 0x0599EBB8
+ *                  (aliases 1450..1455, RB-tree 416 -> 648!)
  *   - RX Cave    : 0 B AP RX cave, 0 B CP footprint (100% Wake-Heal compatible!)
  *   - Volatile   : 0 NAND, 0 NVRAM! Uses ONLY Ver. 2.01 volatile Cetus IPCs:
  *                  - `PID_SET_FOCUS_HOLD_MODE` (`0x406F @ 0x034CC508 -> 0x03543E38`)
@@ -62,8 +65,8 @@ _Static_assert(sizeof(struct fafb_pid4008_in) == 28u, "pid4008_in must be 28 B")
 #else
 #ifndef FAFB_NLABELS
 #define FAFB_NLABELS 7u
-#define FAFB_LEAF_SID 0x0542u
-static const u32 FAFB_ALIASES[FAFB_NROWS] = { 338u, 339u, 340u, 341u, 342u, 343u };
+#define FAFB_LEAF_SID 0x06F1u
+static const u32 FAFB_ALIASES[FAFB_NROWS] = { 1450u, 1451u, 1452u, 1453u, 1454u, 1455u };
 #endif
 #endif
 

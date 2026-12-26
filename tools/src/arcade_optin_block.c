@@ -221,6 +221,9 @@ static u32 ar_is_liveview_sid(u32 sid) {
     return (sid == 225u || sid == 226u) ? 1u : 0u;
 }
 
+#ifdef HOST_TEST
+__attribute__((unused))
+#endif
 static u32 ar_resolve_scrmgr_top_sid(const volatile u64 *view9,
                                      const volatile u64 *ctrl3,
                                      const volatile u32 *sid3) {
@@ -272,7 +275,11 @@ static int ar_infra_lookup_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl,
  * dial click and does NOT auto-clear to 0 when spinning stops! Therefore we baseline both
  * prev_wheel_rep[9] and prev_wheel_status[9] on first_init and emit wstep strictly on an
  * actual edge/delta (rep != prev_rep || st != prev_st) while valid & non-zero. */
+#ifdef HOST_TEST
+__attribute__((noinline, unused))
+#else
 __attribute__((noinline))
+#endif
 static void ar_poll_infra_tables(volatile struct arcade_data *d,
                                  u64 cfg_tbl, u32 n_keys, u64 cache_tbl,
                                  arcade_input_t *out) {
@@ -1037,12 +1044,22 @@ static int arcade_worker_step(arcade_scratch_t *sc) {
         sfx_cue  = sc->doom.sfx_pending;
         sfx_mute = sc->doom.sfx_muted;
         sc->doom.sfx_pending = AR_SFX_NONE;
+    } else if (mode == ARCADE_MODE_RAIN_BLACK || mode == ARCADE_MODE_RAIN_LIVE) {
+        sfx_cue  = sc->rain.sfx_pending;
+        sfx_mute = sc->rain.sfx_muted;
+        sc->rain.sfx_pending = AR_SFX_NONE;
     } else if (mode == ARCADE_MODE_SNAKE) {
         sc_score = sc->snake.score;
         if (sc->snake.high_score > sc_hi) sc_hi = sc->snake.high_score;
+        sfx_cue  = sc->snake.sfx_pending;
+        sfx_mute = sc->snake.sfx_muted;
+        sc->snake.sfx_pending = AR_SFX_NONE;
     } else if (mode == ARCADE_MODE_BREAKOUT) {
         sc_score = sc->brk.score;
         if (sc->brk.high_score > sc_hi) sc_hi = sc->brk.high_score;
+        sfx_cue  = sc->brk.sfx_pending;
+        sfx_mute = sc->brk.sfx_muted;
+        sc->brk.sfx_pending = AR_SFX_NONE;
     }
     ar_lock_release(d);
 
@@ -1193,7 +1210,11 @@ u32 arcade_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (`arcade_avail` pinned @ +0x40 for leaf+0xA8!)
  * ========================================================================= */
+#ifndef HOST_TEST
 __attribute__((section(".text.1avail"), used, noinline))
+#else
+__attribute__((used, noinline))
+#endif
 u32 arcade_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

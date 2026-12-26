@@ -23,7 +23,7 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 
 #include "af_spot_custom_block.c"
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "af_reticle_cave_bytes.h"
 #endif
@@ -50,7 +50,7 @@ static int sim_wr(void *vctx, u64 addr, const u8 in64[64]) {
     return 1;
 }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 /* Real AArch64 execution of the compiled af_reticle_cave.S epilogue trampoline under QEMU! */
 static void call_reticle_epilogue_a64(u8 *arena, int *out_hw, int *out_hh, int *out_sz) {
     /* Emulate exact 0x251c34c stack frame right at 0x251c754 (`b 0x01655f00`):
@@ -182,7 +182,7 @@ int main(void) {
         "UXMB toast XS");
     CHK(strstr(g_bus.slots[0].text, "XS (14x16)") != NULL && g_bus.slots[0].accent == UX_ACCENT_CYAN, "toast text/accent");
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_reticle_cave();
 #endif
 

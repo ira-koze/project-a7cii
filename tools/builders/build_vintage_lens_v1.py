@@ -72,16 +72,24 @@ REQUIRED_FSYS_EXPORTS = (
     "Fsys_Open", "Fsys_Close", "Fsys_Read",
 )
 
-# Exclusive dead Ver. 2.01 donor leaf 0x01BD (0x05A3C0F8)
-LEAF_MID    = 0x01BD
-LEAF_VA     = 0x05A3C0F8
-LEAF_GRP    = 436
-LEAF_SID    = 0x0649
-STOCK_NROWS = 9
-ROW_BASE_VA = 0x059918E8
-ROW_BYTES   = 0xB8
-ALIASES     = [1807, 1808, 1809, 1810, 1811, 1812, 1813, 1814]
-DATA_WORDS  = 20
+# Wave 40 Verified Ver. 2.01 Radio-List Donor Leaf 0x0440 (0x05A87150, scr=0x02E1/0x04B7, +0x70=0x01BF20E0, +0xBC=0x0B81)
+# Borrowed 8 orphan rows from dead leaf 0x01A9 r[30..37] (0x059A0148, aliases 1480..1487, RB-tree 416->1075)
+LEAF_MID        = 0x0440
+LEAF_VA         = 0x05A87150
+LEAF_GRP        = 1075
+LEAF_SID        = 0x07FF
+STOCK_NROWS     = 2
+STOCK_ROWS_VA   = 0x05A41C18
+ROW_OWNER_MID   = 0x01A9
+ROW_OWNER_VA    = 0x05A5A608
+LEAF_RBTREE_OLD = 416
+ROW_BASE_VA     = 0x059A0148
+ROW_BYTES       = 0xB8
+ALIASES         = [1480, 1481, 1482, 1483, 1484, 1485, 1486, 1487]
+DATA_WORDS      = 20
+FORBIDDEN_HIJACK_DIDX = {
+    0x001E, 0x0024, 0x002A, 0x0054, 0x007F, 0x00FC, 0x01A7, 0x01BD, 0x0221, 0x0238, 0x040C,
+}
 
 LABELS_TXT = [
     "Vintage Lens Bank",     # Leaf title (+0x00 / +0x0C)
@@ -343,6 +351,57 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, label_slots
     path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 
 
+def audit_dead_donor_leaf(appfw: Elf64Img):
+    assert LEAF_MID not in FORBIDDEN_HIJACK_DIDX, f"Donor leaf 0x{LEAF_MID:04x} blacklisted!"
+    assert appfw.u16(LEAF_VA + 0x3E) == 0 and appfw.u16(ROW_OWNER_VA + 0x3E) == 0
+    assert appfw.u32(LEAF_VA + 0x20) == 0x000002E1 and appfw.u32(LEAF_VA + 0x24) == 0x000004B7
+    assert appfw.at(LEAF_VA + 0x28, 2) == b"\x01\x01" and appfw.u32(LEAF_VA + 0x60) == 0xFFFFFFFF
+    assert appfw.relative.get(LEAF_VA + 0x70) == 0x01BF20E0 and appfw.u32(LEAF_VA + 0xBC) == 0x00000B81
+    for t in range(8):
+        tva = 0x51DF8C8 + t * 0x2B30
+        for g in range(appfw.u32(tva + 0x10)):
+            gva = tva + 0x18 + g * 0x2E0
+            for it in range(appfw.u32(gva + 0x08)):
+                iva = gva + 0x10 + it * 24
+                assert appfw.relative.get(iva + 8, 0) != LEAF_VA and appfw.u64(iva) != LEAF_MID
+    leaf_parents, row_parents = [], []
+    for i in range(112):
+        ent = 0x51DF1C8 + i * 16
+        cid, cva = appfw.u32(ent), appfw.relative.get(ent + 8, 0)
+        if not cva or not appfw.in_relro(cva, 0x70):
+            continue
+        for k in range(appfw.u32(cva + 0x60)):
+            ce = cva + 0x70 + k * 16
+            clva, cdid = appfw.relative.get(ce + 8, 0), appfw.u64(ce)
+            if clva == LEAF_VA or cdid == LEAF_MID:
+                assert appfw.u16(cva + 0x4C) == 0 and appfw.u16(cva + 0x4E) == 0
+                leaf_parents.append((cid, cva))
+            if clva == ROW_OWNER_VA or cdid == ROW_OWNER_MID:
+                row_parents.append((cid, cva))
+    assert len(row_parents) == 0
+    our_rows = {ROW_BASE_VA + idx * ROW_BYTES for idx in range(len(ALIASES))}
+    for i in range(1425):
+        off = 0x51C1858 + i * 16
+        mid, lva = appfw.u64(off), appfw.relative.get(off + 8, 0)
+        if not lva or mid == ROW_OWNER_MID or not appfw.in_relro(lva, 0xC0):
+            continue
+        nr, rb = appfw.u32(lva + 0x54), appfw.relative.get(lva + 0x58, 0)
+        if rb and 0 < nr <= 64:
+            for r in range(nr):
+                assert (rb + r * ROW_BYTES) not in our_rows
+    assert struct.unpack_from("<ii", appfw.buf, appfw.v2o(0x3DF8D40 + LEAF_MID * 8, 8)) == (LEAF_GRP, LEAF_MID)
+    for k in range(5424):
+        ak, gk = struct.unpack_from("<ii", appfw.buf, appfw.v2o(0x3DD2960 + 8 * k, 8))
+        if ak in ALIASES:
+            assert gk == LEAF_RBTREE_OLD
+    for k in range(5424):
+        ak, = struct.unpack_from("<i", appfw.at(0x51C7168 + 16 * k, 4))
+        if ak in ALIASES:
+            assert appfw.relative[0x51C7168 + 16 * k + 8] == ROW_BASE_VA + ALIASES.index(ak) * ROW_BYTES
+    print(f"  [RADIO-LIST AUDIT] leaf 0x{LEAF_MID:04x} (0x{LEAF_VA:08x}, grp={LEAF_GRP}, scr=02e1/04b7, +70=1bf20e0, +bc=0b81, "
+          f"{len(leaf_parents)} dead parent) + 8 orphan rows 0x{ROW_OWNER_MID:04x} (RB {LEAF_RBTREE_OLD}->{LEAF_GRP}): 100% PASS!")
+
+
 def build_sites(appfw: Elf64Img, label_slots):
     rw_delta = appfw.rw_delta(LEAF_VA)
     m_off = 0x51C1858 + next(
@@ -351,52 +410,56 @@ def build_sites(appfw: Elf64Img, label_slots):
     ) * 16
     assert appfw.u64(m_off) == LEAF_MID and appfw.relative[m_off + 8] == LEAF_VA
     assert appfw.in_relro(LEAF_VA, 0xC0)
-    assert appfw.u16(LEAF_VA + 0x3E) == 0, "Donor leaf 0x01BD must be dead (en9 == 0)!"
+    assert appfw.u16(LEAF_VA + 0x3E) == 0, f"Donor leaf 0x{LEAF_MID:04x} must be dead (en9 == 0)!"
     assert appfw.u32(LEAF_VA + 0x54) == STOCK_NROWS
-    assert appfw.relative[LEAF_VA + 0x58] == ROW_BASE_VA
+    assert appfw.relative[LEAF_VA + 0x58] == STOCK_ROWS_VA
     assert appfw.u32(LEAF_VA + 0x64) == LEAF_SID
-    assert appfw.u32(LEAF_VA + 0x20) == 0x000000D4 and appfw.u32(LEAF_VA + 0x24) == 0x000000D4
-    assert appfw.at(LEAF_VA + 0x28, 2) == b"\x00\x01"
+    assert appfw.u32(LEAF_VA + 0x20) == 0x000002E1 and appfw.u32(LEAF_VA + 0x24) == 0x000004B7
+    assert appfw.at(LEAF_VA + 0x28, 2) == b"\x01\x01"
 
     guards_d = [
-        (LEAF_VA + 0x64, 0, appfw.at(LEAF_VA + 0x64, 4), b"", LEAF_VA + 0x64 - rw_delta),
+        (LEAF_VA + 0x20, 0, appfw.at(LEAF_VA + 0x20, 10), b"", LEAF_VA + 0x20 - rw_delta),
+        (LEAF_VA + 0x64, 0, appfw.at(LEAF_VA + 0x64, 4),  b"", LEAF_VA + 0x64 - rw_delta),
     ]
     labels_d, writes_d = [], []
-
-    # Clear donor icons (+0x18..+0x1F -> 0x20000001 x2), set Main Menu ENTER screen (+0x20..+0x27 -> 0x02E1, 0x04B7),
-    # unmask Stills+Movie (+0x28: 00 01 -> 01 01), trim nrows 9 -> 8!
-    writes_d.append((
-        LEAF_VA + 0x18, 1,
-        appfw.at(LEAF_VA + 0x18, 8), struct.pack("<II", 0x20000001, 0x20000001),
-        LEAF_VA + 0x18 - rw_delta,
-    ))
-    writes_d.append((
-        LEAF_VA + 0x20, 1,
-        struct.pack("<II", 0x000000D4, 0x000000D4), struct.pack("<II", 0x000002E1, 0x000004B7),
-        LEAF_VA + 0x20 - rw_delta,
-    ))
-    writes_d.append((LEAF_VA + 0x28, 1, b"\x00\x01", b"\x01\x01", LEAF_VA + 0x28 - rw_delta))
     writes_d.append((
         LEAF_VA + 0x54, 1,
         struct.pack("<I", STOCK_NROWS), struct.pack("<I", len(ALIASES)),
         LEAF_VA + 0x54 - rw_delta,
     ))
+    ic60_old = appfw.at(LEAF_VA + 0x60, 4)
+    ic60_new = struct.pack("<I", 0xFFFFFFFF)
+    if ic60_old != ic60_new:
+        writes_d.append((LEAF_VA + 0x60, 1, ic60_old, ic60_new, LEAF_VA + 0x60 - rw_delta))
 
     for va_a, va_b, exp_a, exp_b, _ in label_slots:
         labels_d.append((va_a, 2, struct.pack("<I", exp_a), b"", va_a - rw_delta))
         if va_b:
             labels_d.append((va_b, 2, struct.pack("<I", exp_b), b"", va_b - rw_delta))
 
+    block_rows = []
     for idx, alias in enumerate(ALIASES):
         rva = ROW_BASE_VA + idx * ROW_BYTES
         assert appfw.in_relro(rva, ROW_BYTES)
-        assert struct.unpack_from("<ii", appfw.at(rva, 8)) == (alias, alias)
-        assert struct.unpack_from("<i", appfw.at(rva + 0x60, 4))[0] == idx
-        assert appfw.at(rva + 0x1C, 2) == b"\x00\x01"
-        assert appfw.u16(rva + 0x32) == 0
-        guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - rw_delta))
-        writes_d.append((rva + 0x1C, 1, b"\x00\x01", b"\x01\x01", rva + 0x1C - rw_delta))
+        row_buf = bytearray(appfw.at(rva, ROW_BYTES))
+        assert struct.unpack_from("<ii", row_buf, 0) == (alias, alias)
+        assert struct.unpack_from("<I", row_buf, 0x18)[0] == 0x000004B7
+        assert row_buf[0x1C : 0x1E] == b"\x01\x01"
+        assert struct.unpack_from("<H", row_buf, 0x32)[0] == 0
+        guards_d.append((rva, 0, bytes(row_buf[:8]), b"", rva - rw_delta))
         writes_d.append((rva + 0x32, 1, struct.pack("<H", 0), struct.pack("<H", 1), rva + 0x32 - rw_delta))
+        row_buf[0x32 : 0x34] = struct.pack("<H", 1)
+        ic_old = bytes(row_buf[0x48 : 0x50])
+        ic_new = struct.pack("<II", 0xFFFFFFFF, 0xFFFFFFFF)
+        if ic_old != ic_new:
+            writes_d.append((rva + 0x48, 1, ic_old, ic_new, rva + 0x48 - rw_delta))
+            row_buf[0x48 : 0x50] = ic_new
+        idx_sid_old = bytes(row_buf[0x60 : 0x68])
+        idx_sid_new = struct.pack("<II", idx, LEAF_SID)
+        assert idx_sid_old != idx_sid_new
+        writes_d.append((rva + 0x60, 1, idx_sid_old, idx_sid_new, rva + 0x60 - rw_delta))
+        row_buf[0x60 : 0x68] = idx_sid_new
+        block_rows.append(bytes(row_buf))
 
     writes_d.append((LEAF_VA + 0x3E, 1, struct.pack("<H", 0), struct.pack("<H", 1), LEAF_VA + 0x3E - rw_delta))
 
@@ -411,6 +474,7 @@ def build_sites(appfw: Elf64Img, label_slots):
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
     ptr_specs = [
+        (LEAF_VA + 0x58, "rows"),
         (LEAF_VA + 0x70, "cond"),
         (LEAF_VA + 0x78, "get"),
         (LEAF_VA + 0x80, "set"),
@@ -431,7 +495,7 @@ def build_sites(appfw: Elf64Img, label_slots):
     for (a, la), (b, _) in zip(spans, spans[1:]):
         assert a + la <= b, f"Self overlap: 0x{a:x}+{la} vs 0x{b:x}"
 
-    return pb_s0, pb_ds, ptrs
+    return pb_s0, pb_ds, ptrs, block_rows
 
 
 def audit_obj_zero_abs_relocs(obj_path: Path):
@@ -497,7 +561,7 @@ def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
     assert not hits, f"{label} Section 1B internal ASCII ptrs: {hits[:8]}"
 
 
-def compile_pic_block(pool_h: Path):
+def compile_pic_block(pool_h: Path, block_rows: list[bytes]):
     with tempfile.TemporaryDirectory() as td_s:
         td = Path(td_s)
         ld_p = td / "blk.ld"
@@ -584,6 +648,10 @@ SECTIONS {
 
         img = bytearray(code)
         img += b"\x00" * ((-len(img)) % 16)
+        rows_off = len(img)
+        for rb in block_rows:
+            img += rb
+        img += b"\x00" * ((-len(img)) % 16)
         struct.pack_into(
             "<8I", img, 0x18,
             syms["vlens_avail"], syms["vlens_get"], syms["vlens_set"], syms["vlens_commit"],
@@ -592,7 +660,7 @@ SECTIONS {
         audit_pb_block_zero_internal_str_ptrs(bytes(img), DESIGN)
         print(f"  [CAPSTONE PIC] 0 ADRP, 0 LSE, 0 FP-arith, 0 NVRAM, Section 1B 0 ptrs, lock-free get(), "
               f"code=0x40..0x{ro_s:x}, total={len(img)} B")
-        return bytes(img), len(code), syms
+        return bytes(img), len(code), rows_off, syms
 
 
 def audit_built_so(so_path: Path, level: int, embedded_block: bytes):
@@ -753,9 +821,12 @@ def run_layer1_coexistence_smoke(pins: dict):
     assert rep.get("all_ok") is True, f"Layer-1 QEMU smoke FAILED:\n{json.dumps(rep, indent=2)[:2500]}"
     assert mw.get("ok") is True, f"Menu walker FAILED: {mw.get('errors')}"
     assert leaks.get("leaks_count", -1) == 0, f"Live leaf leaks: {leaks}"
-    cb_hits = [c for c in rep.get("pb_callbacks", []) if int(c.get("didx", "0"), 16) == LEAF_MID]
+    cb_hits = [c for c in rep.get("pb_callbacks", []) if int(str(c.get("didx", "0")), 16) == LEAF_MID]
+    assert len(cb_hits) == 1, f"Expected 1 callback for 0x{LEAF_MID:04x}, got {cb_hits}"
+    cb0 = cb_hits[0]
+    assert cb0.get("transitions_ok") == len(ALIASES) and cb0.get("row_runtime_labels") == len(ALIASES), f"Bad cb: {cb0}"
     print(f"  [LAYER-1 QEMU] PASS (all_ok=True, menu_walker ok, live_leaf_leaks=0/{leaks.get('live_leaves_checked',0)}, "
-          f"callbacks={len(cb_hits)}, clean L38 putback!)")
+          f"didx=0x{LEAF_MID:04x} transitions={cb0['transitions_ok']}/{len(ALIASES)} labels={cb0['row_runtime_labels']}/{len(ALIASES)}, clean L38 putback!)")
     return rep
 
 
@@ -772,9 +843,10 @@ def main():
         assert nm in libfsys.dynsyms, f"Missing Ver. 2.01 libInfraFsys.so export {nm}!"
     print(f"  [LIBFSYS ABI] Verified {len(REQUIRED_FSYS_EXPORTS)}/{len(REQUIRED_FSYS_EXPORTS)} Ver. 2.01 libInfraFsys.so exports (SHA={libfsys.sha[:16]}...)")
     verify_ver201_steadyshot_abi(appfw)
+    audit_dead_donor_leaf(appfw)
 
     label_slots = build_label_slots(appfw)
-    pb_s0, pb_ds, pb_ptr = build_sites(appfw, label_slots)
+    pb_s0, pb_ds, pb_ptr, block_rows = build_sites(appfw, label_slots)
     audit_peer_collisions(pb_ds, pb_ptr)
 
     for d in (STAGE_HLP, STAGE_PP, STAGE_C2, STAGE_DES):
@@ -783,9 +855,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=STAGE_ROOT, prefix="_pool_") as td_s:
         pool_h = Path(td_s) / "vintage_lens_pool.h"
         build_pool_header(pool_h, appfw, libobj, label_slots)
-        blk_img, blk_raw_len, syms = compile_pic_block(pool_h)
+        blk_img, blk_raw_len, rows_off, syms = compile_pic_block(pool_h, block_rows)
 
     role_off = {
+        "rows": rows_off,
         "avail": syms["vlens_avail"], "get": syms["vlens_get"],
         "set": syms["vlens_set"], "commit": syms["vlens_commit"],
         "cond": syms["vlens_cond"],
@@ -798,7 +871,7 @@ def main():
         f"#define PB_N_S0 {len(pb_s0)}",
         f"#define PB_N_DS {len(pb_ds)}",
         f"#define PB_N_PTR {len(pb_ptr)}",
-        "#define PB_N_TREE 0",
+        f"#define PB_N_TREE {len(ALIASES)}",
         f"#define PB_BLOCK_BYTES {len(blk_img)}UL",
         "static const struct pb_site pb_s0[PB_N_S0] = {",
     ]
@@ -816,7 +889,9 @@ def main():
         hdr_lines.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{old_t:x}, 0x{role_off[role]:x} }},")
     hdr_lines += [
         "};",
-        "static const volatile struct pb_treev pb_trees[1] = { { 0, 0, 0, 0 } };",
+        f"static const volatile struct pb_treev pb_trees[{len(ALIASES)}] = {{",
+    ] + [f"    {{ 0x07602f70u, {al}, {LEAF_RBTREE_OLD}, {LEAF_GRP} }}," for al in ALIASES] + [
+        "};",
         f"static const u8 pb_block[{len(blk_img)}] = {{",
     ]
     for i in range(0, len(blk_img), 16):

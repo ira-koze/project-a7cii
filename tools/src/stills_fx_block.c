@@ -185,6 +185,11 @@ _Static_assert(__builtin_offsetof(struct sfx_data, mist_mode)      == 0xda2u, "m
 _Static_assert(__builtin_offsetof(struct sfx_data, color_chrome)   == 0xda3u, "color_chrome ABI");
 _Static_assert(__builtin_offsetof(struct sfx_data, disarm_pending) == 0xdbcu, "disarm_pending ABI");
 
+_Static_assert(__builtin_offsetof(struct sfx_data, fn_pt_attr_destroy) ==
+               __builtin_offsetof(struct sfx_data, fn_pt_create) + 7u * sizeof(u64), "pt fn table contiguous");
+_Static_assert(__builtin_offsetof(struct sfx_data, fn_fsys_close) ==
+               __builtin_offsetof(struct sfx_data, fn_fsys_get_drv) + 6u * sizeof(u64), "fsys fn table contiguous");
+
 static inline struct sfx_data *DATA(void) {
     return (struct sfx_data *)(u64)H.data;
 }
@@ -686,7 +691,11 @@ __attribute__((noinline)) static void sfx_emit_mode_toast(struct sfx_data *d, u3
  * 5 Native Sony Menu Entrypoints (`sfx_avail` pinned at offset 0x40!)
  * ========================================================================= */
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 u32 __attribute__((section(".text.entry.0"), used)) sfx_avail(void) {
+#else
+u32 __attribute__((used)) sfx_avail(void) {
+#endif
     ensure_labels();
     return (read_sysmode_direct() == 2u) ? 0u : 1u;
 }
@@ -917,20 +926,22 @@ static int sfx_resolve_pthread(struct sfx_data *d) {
     sfx_dlsym_t dl = H.e_worker ? sfx_get_dlsym() : 0;
     if (!dl) { d->pt_resolved = 2u; return 0; }
 
-    static const char s_create[]  = "pthread_create";
-    static const char s_join[]    = "pthread_join";
-    static const char s_init[]    = "pthread_attr_init";
-    static const char s_inherit[] = "pthread_attr_setinheritsched";
-    static const char s_policy[]  = "pthread_attr_setschedpolicy";
-    static const char s_param[]   = "pthread_attr_setschedparam";
-    static const char s_stack[]   = "pthread_attr_setstacksize";
-    static const char s_destroy[] = "pthread_attr_destroy";
-    void *pc = dl(0, s_create), *pj = dl(0, s_join);
-    if (!pc || !pj) { d->pt_resolved = 2u; return 0; }
-    d->fn_pt_create = (u64)pc; d->fn_pt_join = (u64)pj;
-    d->fn_pt_attr_init = (u64)dl(0, s_init); d->fn_pt_attr_inherit = (u64)dl(0, s_inherit);
-    d->fn_pt_attr_policy = (u64)dl(0, s_policy); d->fn_pt_attr_param = (u64)dl(0, s_param);
-    d->fn_pt_attr_stack = (u64)dl(0, s_stack); d->fn_pt_attr_destroy = (u64)dl(0, s_destroy);
+    static const char k_pt_syms[] =
+        "pthread_create\0"
+        "pthread_join\0"
+        "pthread_attr_init\0"
+        "pthread_attr_setinheritsched\0"
+        "pthread_attr_setschedpolicy\0"
+        "pthread_attr_setschedparam\0"
+        "pthread_attr_setstacksize\0"
+        "pthread_attr_destroy\0";
+    u64 *fns = &d->fn_pt_create;
+    const char *p = k_pt_syms;
+    for (u32 i = 0u; i < 8u; i++) {
+        fns[i] = (u64)dl(0, p);
+        while (*p++) {}
+    }
+    if (!d->fn_pt_create || !d->fn_pt_join) { d->pt_resolved = 2u; return 0; }
     d->pt_resolved = 1u;
     return 1;
 }
@@ -1241,29 +1252,58 @@ __attribute__((noinline)) static void sfx_capture_clean_snap(
     sfx_unmap_area(&mm);
 }
 
+/* Wave 40 (#339): Strict 0-NAND removable-SD-only probe via Ver. 2.01 libInfraFsys.so.
+ * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11). */
+static __attribute__((used, noinline)) char sfx_probe_sd_drive(
+    sfx_fsys_get_drv_t fn_gdl, sfx_fsys_get_mnt_t fn_gmd)
+{
+    if (!fn_gdl) return 0;
+    u32 mnt_mask = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
+    if (mnt_mask == 0u) return 0;
+    static const char k_devs[] =
+        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
+        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
+        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
+    for (const char *p = k_devs; *p; ) {
+        int r = fn_gdl(p);
+        if (r >= 'a' && r <= 'z') r -= ('a' - 'A');
+        if (r >= 'A' && r <= 'Z' && ((mnt_mask >> (u32)(r - 'A')) & 1u) != 0u) return (char)r;
+        while (*p++) {}
+    }
+    return 0;
+}
+
 #ifndef HOST_TEST
-/* Wave 33.2 (#183/#190): Strict 0-NAND Removable-SD-Only Writer via libInfraFsys.so */
+/* Wave 33.2/40 (#183/#190/#339): Strict 0-NAND Removable-SD-Only Writer via libInfraFsys.so */
 __attribute__((noinline)) static int sfx_write_clean_file_raw(struct sfx_data *d, u32 seq, const u8 *buf, u32 len) {
     if (d->fsys_resolved == 0u) {
         sfx_dlsym_t dl = sfx_get_dlsym();
-        void *fo = dl ? dl(0, "Fsys_Open") : 0, *fw = dl ? dl(0, "Fsys_Write") : 0;
-        void *fc = dl ? dl(0, "Fsys_Close") : 0, *fg = dl ? dl(0, "Fsys_GetDriveLetter") : 0;
-        if (!fo || !fw || !fc || !fg) { d->fsys_resolved = 2u; return 0; }
-        d->fn_fsys_open = (u64)fo; d->fn_fsys_write = (u64)fw; d->fn_fsys_close = (u64)fc;
-        d->fn_fsys_get_drv = (u64)fg;
-        d->fn_fsys_mkdir = (u64)dl(0, "Fsys_Mkdir"); d->fn_fsys_flush = (u64)dl(0, "Fsys_Flush");
-        d->fn_fsys_get_mnt = (u64)dl(0, "Fsys_GetMountDrives");
+        static const char k_fsys_syms[] =
+            "Fsys_GetDriveLetter\0" "Fsys_GetMountDrives\0" "Fsys_Mkdir\0"
+            "Fsys_Open\0" "Fsys_Write\0" "Fsys_Flush\0" "Fsys_Close\0";
+        /* Verified Ver. 2.01 appFw.so PLT deltas from 0x0165d000 (GOT = 0x05bc1008 + delta/2) */
+        static const u16 k_pd[7] = { 0x0660u, 0u, 0x1080u, 0x13f0u, 0x0b20u, 0u, 0x2a20u };
+        u64 *fns = &d->fn_fsys_get_drv;
+        const char *p = k_fsys_syms;
+        for (u32 i = 0u; i < 7u; i++) {
+            u64 fp = dl ? (u64)dl(0, p) : 0ULL;
+            u64 dlt = (u64)k_pd[i];
+            if (!fp && dlt != 0ULL && H.appfw_base >= 0x10000ULL &&
+                *(const volatile u32 *)(H.appfw_base + 0x0165d000ULL + dlt + 12ULL) == 0xD61F0220u &&
+                *(const volatile u64 *)(H.appfw_base + 0x05bc1008ULL + (dlt >> 1u)) >= 0x10000ULL) {
+                fp = H.appfw_base + 0x0165d000ULL + dlt;
+            }
+            fns[i] = fp;
+            while (*p++) {}
+        }
+        if (!d->fn_fsys_open || !d->fn_fsys_write || !d->fn_fsys_close || !d->fn_fsys_get_drv) {
+            d->fsys_resolved = 2u; return 0;
+        }
         d->fsys_resolved = 1u;
     }
     if (d->fsys_resolved != 1u || !d->fn_fsys_get_drv) return 0;
-    u32 mnt_mask = d->fn_fsys_get_mnt ? ((sfx_fsys_get_mnt_t)d->fn_fsys_get_mnt)() : 0x03FFFFFFu;
-    static const char devs[2][10] = { "/dev/mmca", "/dev/mmcb" };
-    char drv = 0;
-    for (u32 slot = 0u; slot < 2u && !drv; slot++) {
-        int r = ((sfx_fsys_get_drv_t)d->fn_fsys_get_drv)(devs[slot]);
-        if (r >= 'a' && r <= 'z') r -= ('a' - 'A');
-        if (r >= 'A' && r <= 'Z' && ((mnt_mask >> (u32)(r - 'A')) & 1u) != 0u) drv = (char)r;
-    }
+    char drv = sfx_probe_sd_drive((sfx_fsys_get_drv_t)d->fn_fsys_get_drv,
+                                  (sfx_fsys_get_mnt_t)d->fn_fsys_get_mnt);
     if (!drv) return 0;
     char path[36];
     static const char tmpl[] = "X:/DCIM/101CLEAN/CLN00000.JPG";

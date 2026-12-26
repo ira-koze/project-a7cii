@@ -1826,7 +1826,11 @@ u32 film_cond(void) {
 }
 
 /* Pinned at pb_block + 0x40 (.text.1avail) so peer lock-free discovery (fn_va & ~0xfff) always hits page 0! */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 film_avail(void) {
     ensure_labels();
     u32 sm  = read_sysmode();

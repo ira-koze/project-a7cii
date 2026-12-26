@@ -292,8 +292,8 @@ static void test_sysfs_and_fusion(void) {
         sp_pct.est_rec_min = 240u; sp_pct.bitrate_mbps = 140u;
         char pbuf[84];
         (void)vitals_format_hud_pill(pbuf, sizeof(pbuf), &sp_pct, 0u);
-        CHECK(strstr(pbuf, "41.0C") != NULL && strstr(pbuf, "82% * 95M") != NULL && strstr(pbuf, "SD 240M") != NULL,
-              "W33.2 HUD pill displays live UPM temp, %/min fallback & Fsys SD minutes cleanly");
+        CHECK(strstr(pbuf, "41.0C") != NULL && strstr(pbuf, "82% \xC2\xB7 95M") != NULL && strstr(pbuf, "SD 240M") != NULL,
+              "W33.2/W39 HUD pill displays live UPM temp, %/min fallback & Fsys SD minutes cleanly with middot");
     }
 }
 
@@ -399,19 +399,30 @@ static void test_level_trig_and_geometry(void) {
     vitals_sincos_deg10(-450, &s, &c);
     CHECK(s <= -11580 && s >= -11590 && c >= 11580 && c <= 11590, "-45.0 deg exact Q14");
 
-    /* Classification boundaries */
-    CHECK(vitals_level_classify(0, 0)     == VITALS_LVL_LOCKED, "0.0/0.0 locked");
-    CHECK(vitals_level_classify(5, -5)    == VITALS_LVL_LOCKED, "+0.5/-0.5 locked");
-    CHECK(vitals_level_classify(6, 0)     == VITALS_LVL_NEAR,   "+0.6/0.0 amber near");
-    CHECK(vitals_level_classify(-20, 20)  == VITALS_LVL_NEAR,   "-2.0/+2.0 amber near");
-    CHECK(vitals_level_classify(21, 0)    == VITALS_LVL_TILTED, "+2.1/0.0 tilted");
-    CHECK(vitals_level_classify(0, -35)   == VITALS_LVL_TILTED, "0.0/-3.5 tilted");
+    /* Wave 39: Exact Ver. 2.01 IMU normalization (PRM 0x0F92 [0..359], PRM 0x0F93 signed, PRM 0x02D1 valid==0) */
+    {
+        i32 r10 = 999, p10 = 999;
+        CHECK(vitals_normalize_imu_201(0u, 0u, 0, &r10, &p10) == 1 && r10 == 0 && p10 == 0, "IMU 0/0 -> 0/0");
+        CHECK(vitals_normalize_imu_201(0u, 359u, -1, &r10, &p10) == 1 && r10 == -10 && p10 == -10, "IMU 359/-1 -> -1.0/-1.0");
+        CHECK(vitals_normalize_imu_201(0u, 180u, 12, &r10, &p10) == 1 && r10 == 1800 && p10 == 120, "IMU 180/+12 -> +180.0/+12.0");
+        CHECK(vitals_normalize_imu_201(0u, 181u, -45, &r10, &p10) == 1 && r10 == -1790 && p10 == -450, "IMU 181/-45 -> -179.0/-45.0");
+        CHECK(vitals_normalize_imu_201(1u, 10u, 5, &r10, &p10) == 0, "IMU invalid flag!=0 rejected fail-closed");
+        CHECK(vitals_normalize_imu_201(0u, 360u, 0, &r10, &p10) == 0, "IMU roll>=360 rejected");
+    }
+
+    /* Wave 39: ARRI/Leica True-Level Snap classification boundaries (<=1.0 Emerald, 1.1..5.0 White, >5.0 Amber) */
+    CHECK(vitals_level_classify(0, 0)     == VITALS_LVL_LOCKED, "0.0/0.0 emerald locked");
+    CHECK(vitals_level_classify(10, -10)  == VITALS_LVL_LOCKED, "+1.0/-1.0 emerald locked");
+    CHECK(vitals_level_classify(11, 0)    == VITALS_LVL_NEAR,   "+1.1/0.0 neutral white");
+    CHECK(vitals_level_classify(-50, 50)  == VITALS_LVL_NEAR,   "-5.0/+5.0 neutral white");
+    CHECK(vitals_level_classify(51, 0)    == VITALS_LVL_TILTED, "+5.1/0.0 warm amber");
+    CHECK(vitals_level_classify(0, -65)   == VITALS_LVL_TILTED, "0.0/-6.5 warm amber");
 
     /* Verify rendered 2-Axis Level pixels on 640x480 RGBA4444 */
     static u16 fb[VITALS_OSD_W * VITALS_OSD_H];
     memset(fb, 0, sizeof(fb));
-    vitals_draw_cine_level_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, 2, -4);
-    u32 green_px = 0u, bot_overlap = 0u, top_overlap = 0u, total_px = 0u;
+    vitals_draw_cine_level_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, 10, -10);
+    u32 green_px = 0u, bot_overlap = 0u, top_overlap = 0u, total_px = 0u, tally_overlap = 0u, lower_peer_overlap = 0u;
     for (u32 y = 0u; y < VITALS_OSD_H; y++) {
         for (u32 x = 0u; x < VITALS_OSD_W; x++) {
             u16 px = fb[y * VITALS_OSD_W + x];
@@ -419,24 +430,109 @@ static void test_level_trig_and_geometry(void) {
                 total_px++;
                 if (y >= VITALS_SONY_BOT_BAR_Y) bot_overlap++;
                 if (y < VITALS_SONY_TOP_SAFE_Y) top_overlap++;
+                if (y < 51u || y >= 429u || x < 6u || x >= 634u) tally_overlap++;
+                if (y >= 356u) lower_peer_overlap++;
                 if (px == 0x1ECFu) green_px++;
             }
         }
     }
-    CHECK(total_px > 2500u && green_px > 500u, "Level lock renders crisp emerald green horizon & pill");
-    CHECK(bot_overlap == 0u && top_overlap == 0u, "Level has 0 px overlap with Sony top/bottom bars");
+    CHECK(total_px > 2500u && green_px > 500u, "Level lock (<=1 deg) renders crisp emerald green horizon & pill");
+    CHECK(fb[(240u - 4u) * VITALS_OSD_W + (320u - 94u)] == 0x1ECFu &&
+          fb[(240u + 4u) * VITALS_OSD_W + (320u + 94u)] == 0x1ECFu,
+          "Dead-level outer wing emerald end-cap ticks rendered");
+    CHECK(bot_overlap == 0u && top_overlap == 0u && tally_overlap == 0u,
+          "Level has 0 px overlap with Sony bars and 3 px REC Tally");
+    CHECK(lower_peer_overlap == 0u, "Level readout sits cleanly above pro_audio_lab/cine_fiz_cue/ghost_overlay (y < 356)");
 
-    /* Porter-Duff UNDER protection: opaque Sony HUD pixels MUST stay 100% uncorrupted! */
+    /* Neutral White band (3.0 deg) & Warm Amber band (8.0 deg) */
     memset(fb, 0, sizeof(fb));
-    fb[405u * VITALS_OSD_W + 320u] = 0xABCFull; /* opaque Sony HUD pixel (alpha == 15) */
+    vitals_draw_cine_level_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, 30, 0);
+    u32 white_horizon = 0u, amber_horizon = 0u;
+    for (u32 y = 200u; y < 280u; y++) {
+        for (u32 x = 250u; x < 390u; x++) {
+            if (fb[y * VITALS_OSD_W + x] == 0xFFFFu) white_horizon++;
+        }
+    }
+    CHECK(white_horizon > 100u, "1.1..5.0 deg horizon renders crisp neutral white");
+    CHECK(fb[(240u - 4u) * VITALS_OSD_W + (320u - 94u)] == 0u, "Outer emerald end-cap ticks hidden when tilted");
+
+    memset(fb, 0, sizeof(fb));
+    vitals_draw_cine_level_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, 80, 0);
+    for (u32 y = 200u; y < 280u; y++) {
+        for (u32 x = 250u; x < 390u; x++) {
+            if (fb[y * VITALS_OSD_W + x] == 0xFA2Fu) amber_horizon++;
+        }
+    }
+    CHECK(amber_horizon > 100u, ">5.0 deg horizon renders warm amber");
+
+    /* Zero-Overlap HUD Strip (y=330..351) + Porter-Duff UNDER protection + REC Dim/Tuck vs Alert Pulse */
+    memset(fb, 0, sizeof(fb));
+    fb[340u * VITALS_OSD_W + 320u] = 0xABCFull; /* opaque Sony HUD pixel (alpha == 15) inside HUD strip */
     vitals_sample_t smp;
     memset(&smp, 0, sizeof(smp));
     smp.valid = 1u; smp.temp_dc = 394; smp.batt_mv = 7840u; smp.batt_pct = 74u;
     smp.batt_est_min = 74u; smp.est_rec_min = 412u; smp.bitrate_mbps = 200u;
     vitals_draw_hud_pill_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, &smp, 0u);
-    CHECK(fb[405u * VITALS_OSD_W + 320u] == 0xABCFull, "Porter-Duff UNDER preserves opaque Sony HUD pixel");
+    CHECK(fb[340u * VITALS_OSD_W + 320u] == 0xABCFull, "Porter-Duff UNDER preserves opaque Sony HUD pixel");
+    u32 hud_peer_clash = 0u, hud_px = 0u;
+    for (u32 y = 0u; y < VITALS_OSD_H; y++) {
+        for (u32 x = 0u; x < VITALS_OSD_W; x++) {
+            if (y == 340u && x == 320u) continue;
+            if (fb[y * VITALS_OSD_W + x] != 0u) {
+                hud_px++;
+                if (y < 328u || y >= 356u) hud_peer_clash++;
+            }
+        }
+    }
+    CHECK(hud_px > 2000u && hud_peer_clash == 0u,
+          "Vitals HUD strip sits exclusively in zero-overlap y=330..351 band (0 px clash with all peers!)");
 
-    /* Verify EVF 1024x768 safe-zone rendering (0 px overlap on top/bottom 48 px bars) */
+    /* Smart REC Dim/Tuck when rolling nominally vs Low-Battery (<15%) & Thermal (>=48C) Pulse Priority */
+    {
+        char t_dim[84], t_lowb[84], t_hot[84];
+        vitals_sample_t s_rec = smp;
+        s_rec.rec_active = 1u;
+        CHECK(vitals_should_rec_dim(&s_rec) == 1, "Nominal REC triggers smart dim/tuck");
+        (void)vitals_format_hud_pill(t_dim, sizeof(t_dim), &s_rec, 0u);
+        CHECK(strstr(t_dim, "39.4C \xC2\xB7 74% \xC2\xB7 SD 412M") != NULL && strstr(t_dim, "@ 200M") == NULL,
+              "REC tucked telemetry drops non-critical voltage/bitrate clutter");
+
+        memset(fb, 0, sizeof(fb));
+        vitals_draw_hud_pill_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, &s_rec, 0u);
+        u32 dim_glass_px = 0u;
+        for (u32 i = 0u; i < VITALS_OSD_W * VITALS_OSD_H; i++) {
+            if (fb[i] == 0x1117u) dim_glass_px++;
+        }
+        CHECK(dim_glass_px > 500u, "Nominal REC renders softly dimmed translucent glass (A=7/15)");
+
+        /* Low battery (< 15%) overrides REC dim with full-contrast subtle pulse! */
+        s_rec.batt_pct = 12u;
+        s_rec.batt_mv  = 7020u;
+        CHECK(vitals_should_rec_dim(&s_rec) == 0 && vitals_is_low_batt(&s_rec) == 1,
+              "REC + batt<15% surfaces priority alert");
+        (void)vitals_format_hud_pill(t_lowb, sizeof(t_lowb), &s_rec, 0u);
+        CHECK(strstr(t_lowb, "LOW BATT \xC2\xB7 ") != NULL, "Low-batt REC pill displays LOW BATT prefix");
+        s_rec.seq = 0u;
+        memset(fb, 0, sizeof(fb));
+        vitals_draw_hud_pill_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, &s_rec, 0u);
+        u32 pulse0_amber = 0u, pulse1_amber = 0u;
+        for (u32 i = 0u; i < VITALS_OSD_W * VITALS_OSD_H; i++) if (fb[i] == 0xFA2Fu) pulse0_amber++;
+        s_rec.seq = 1u;
+        memset(fb, 0, sizeof(fb));
+        vitals_draw_hud_pill_offbmp(fb, VITALS_OSD_W, VITALS_OSD_H, VITALS_OSD_W, 1u, &s_rec, 0u);
+        for (u32 i = 0u; i < VITALS_OSD_W * VITALS_OSD_H; i++) if (fb[i] == 0xC81Fu) pulse1_amber++;
+        CHECK(pulse0_amber > 100u && pulse1_amber > 100u, "Low-batt REC alternates calm subtle amber pulse");
+
+        /* Thermal (>= 48C) overrides REC dim with priority alert! */
+        s_rec.batt_pct = 80u; s_rec.batt_mv = 7900u; s_rec.temp_dc = 485;
+        CHECK(vitals_should_rec_dim(&s_rec) == 0 && vitals_is_thermal_alert(&s_rec) == 1,
+              "REC + temp>=48C surfaces thermal priority alert");
+        (void)vitals_format_hud_pill(t_hot, sizeof(t_hot), &s_rec, 0u);
+        CHECK(strstr(t_hot, "48.5C") != NULL && strstr(t_hot, "7.90V") != NULL,
+              "Thermal alert during REC restores full telemetry visibility");
+    }
+
+    /* Verify EVF 1024x768 safe-zone rendering (0 px overlap on top/bottom 82 px bars) */
     static u16 evf_fb[1024u * 768u];
     memset(evf_fb, 0, sizeof(evf_fb));
     vitals_draw_cine_level_offbmp(evf_fb, 1024u, 768u, 1024u, 1u, 14, -10);
@@ -446,8 +542,8 @@ static void test_level_trig_and_geometry(void) {
         for (u32 x = 0u; x < 1024u; x++) {
             if (evf_fb[y * 1024u + x] != 0u) {
                 evf_px++;
-                if (y < 48u) evf_top++;
-                if (y >= 720u) evf_bot++;
+                if (y < 82u) evf_top++;
+                if (y >= 686u) evf_bot++;
             }
         }
     }
@@ -646,12 +742,63 @@ static void dump_artifacts(const char *out_dir) {
     write_bin_file(out_dir, "thermal_shield_alert_640x480.rgba4444", fb, sizeof(fb));
 }
 
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'b';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
+static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
+    g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+    CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A' &&
+          g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u,
+          "W40 /dev/mmca==0 & /dev/mmcaa=='A' resolves 'A' cleanly on first probe");
+    CHECK(vitals_probe_sd_drive(w40_mock_gdl, NULL) == 'A',
+          "W40 optional Fsys_GetMountDrives==NULL still resolves /dev/mmcaa -> 'A'");
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0,
+          "W40 cross-check rejects 'A' when Fsys_GetMountDrives bit 'A' is 0");
+
+    g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'B' && g_w40_fsys_nand_probes == 0u,
+          "W40 Slot 2 /dev/mmcba lowercase 'b' resolves 'B'");
+
+    g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
+          g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+          "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
+}
+
 int main(int argc, char **argv) {
     test_sysfs_and_fusion();
     test_battery_and_sd_math();
     test_trend_eta_and_hysteresis();
     test_level_trig_and_geometry();
     test_worker_dmyl_blackbox_and_menu();
+    test_wave40_fsys_mmcaa_and_zero_nand();
 
     if (argc >= 3 && strcmp(argv[1], "--dump-artifacts") == 0) {
         dump_artifacts(argv[2]);

@@ -29,7 +29,11 @@ extern const uint8_t *host_lzss_src;
 #define STOCK880_TOT_LEN  6000u
 #define STOCK880_MAGIC    0x53544f4bu /* "STOK" */
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.cp_split880_c"), used))
+#else
+__attribute__((used))
+#endif
 uint32_t cp_split880_w15_entry(const uint8_t *req, uint32_t mode_id) {
     if (mode_id != 0x880u) {
         return 0u;

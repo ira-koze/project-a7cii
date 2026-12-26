@@ -1358,7 +1358,11 @@ static void ensure_worker_started(volatile struct bt_mic_data *d) {
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (bt_avail pinned @ +0x40 for leaf+0xa8 discovery!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 bt_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

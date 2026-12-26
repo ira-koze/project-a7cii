@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "38.0")
+        self.assertEqual(body_health["suite_version"], "40.0")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "38.0")
+        self.assertEqual(data["suite_version"], "40.0")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -311,13 +311,17 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                 "face_af_burst": True,
                 "melanin_lab": True,
                 "af_pro": True,
+                "usb_mic": True,
+                "qr_labs": True,
+                "srt_monitor": True,
+                "anamorphic_ibis": True,
                 "arcade": True,
                 "action": "go",
             },
         )
         self.assertEqual(st_max, 200)
-        self.assertEqual(b_max["total_steps"], 79)
-        for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--arcade"):
+        self.assertEqual(b_max["total_steps"], 83)
+        for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--arcade"):
             self.assertIn(fl, b_max["cli_args"])
 
         st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_58k_50p": True, "action": "go"})

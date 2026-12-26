@@ -24,33 +24,43 @@
 typedef unsigned char u8;
 typedef unsigned int  u32;
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_highbase")))
+#endif
 u32 *cineei_set_highbase_3200(u32 *p) {
     *(volatile u32 *)p = 0x14u; /* ISO 3200 step */
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_thresh")))
+#endif
 u32 *cineei_set_quick_thresh(u32 *p) {
     *(volatile u32 *)p = 0x0du; /* ei_enum 13 = ISO 3200 */
     return p;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_logshoot")))
+#endif
 u8 *cineei_clr_log_shooting(u8 *st) {
     *(volatile u32 *)(st + 0x14) = 0u; /* global + Off + Flex + Quick */
     *(volatile u8  *)(st + 0x18) = 0u; /* Cine EI (val = 3) */
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_baseiso")))
+#endif
 u8 *cineei_clr_base_iso(u8 *st) {
     /* +0x14=0 (global), +0x15=0 (val 0 = 800), +0x16=0 (val 1 = 3200), +0x17=1 (inhibit val 2 / hidden rows) */
     *(volatile u32 *)(st + 0x14) = 0x01000000u;
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eiquick")))
+#endif
 u8 *cineei_mask_ei_quick(u8 *st) {
     *(volatile u8 *)(st + 0x14) = 0u; /* global enabled */
     *(volatile u8 *)(st + 0x15) = 1u; /* ei_enum 0 (ISO 160) inhibited */
@@ -59,7 +69,9 @@ u8 *cineei_mask_ei_quick(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eilow")))
+#endif
 u8 *cineei_mask_exp_low(u8 *st) {
     *(volatile u8 *)(st + 0x14) = 0u; /* global enabled */
     *(volatile u8 *)(st + 0x15) = 1u; /* ei_enum 0 (ISO 160) inhibited */
@@ -67,7 +79,9 @@ u8 *cineei_mask_exp_low(u8 *st) {
     return st;
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.ce_eihigh")))
+#endif
 u8 *cineei_mask_exp_high(u8 *st) {
     *(volatile u8 *)(st + 0x14) = 0u; /* global enabled */
     *(volatile u8 *)(st + 0x1b) = 1u; /* ei_enum 6 (ISO 640) inhibited */

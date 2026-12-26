@@ -45,7 +45,9 @@ void main_desc_cond_tramp(void) {
 }
 #endif
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_cond_hook")))
+#endif
 u8 main_desc_cond_hook(cond_fn_t orig_cond, u64 idx_x8) {
     if (idx_x8 == MAIN_DESC_SHUTTER_MODE_M1_OFF) {
         return (u8)(appfw_cond_flex() == 0u);
@@ -56,7 +58,9 @@ u8 main_desc_cond_hook(cond_fn_t orig_cond, u64 idx_x8) {
     return orig_cond();
 }
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.entry_ev_to_mid")))
+#endif
 u32 main_ev_to_mid_hook(void *util, u32 ev) {
     if (ev == EV_SHUTTER_MODE_ON || ev == EV_SHUTTER_MODE_OFF) {
         return MID_SHUTTER_MODE;

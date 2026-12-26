@@ -184,12 +184,12 @@ def audit_so_readonly(so_path: Path):
 def main():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        host_exe = td / "test_scope_probe_v1.exe"
+        host_exe = _paths.host_exe(td / "test_scope_probe_v1.exe")
         scen1_txt = td / "scen1_readcheck_result.txt"
 
         # 1. Host C tests (-O2 -Wall -Wextra -Werror)
         print("=== Step 1: Host C Tests (-O2 -Wall -Wextra -Werror) ===")
-        run([str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
+        run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-DHOST_TEST",
              "scope_probe_c2_v1.c", "test_scope_probe_v1.c", "-o", str(host_exe)])
         run([str(host_exe), str(scen1_txt)])
 

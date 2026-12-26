@@ -51,6 +51,7 @@ u32 clab_host_label_init(void) {
     g_clab_host_data.g01_id   = 0x01000203u;
     g_clab_host_data.g02_id   = 0x01000204u;
     g_clab_host_data.g03_id   = 0x01000205u;
+    g_clab_host_data.g04_id   = 0x01000206u;
     g_clab_host_data.ok_labels++;
     return 1u;
 }
@@ -152,6 +153,21 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x171u, 0x05a98018u, 0u, 1, 1, "Menu Icons & UX" },     /* 39 */
     { 0x3b8u, 0x05aa7030u, 0u, 1, 1, "Lens & Burst Lab" },    /* 40 (Opt-In) */
     { 0x172u, 0x05a980d8u, 0u, 1, 1, "Camera Arcade" },       /* 41 (Opt-In) */
+    /* Tab 0 G04: "Cinema Lab: Frontier" (14 Wave 40 opt-in Frontier items <= 18) */
+    { 0x294u, 0x05acab68u, 0u, 1, 1, "BT A2DP Monitor" },     /* 42 */
+    { 0x2a4u, 0x05acaf28u, 0u, 1, 1, "BT Earbud Mic" },       /* 43 */
+    { 0x3fau, 0x05a87090u, 0u, 1, 1, "Field Auto-Triggers" }, /* 44 */
+    { 0x440u, 0x05a87150u, 0u, 1, 1, "Vintage Lens Bank" },   /* 45 */
+    { 0x26bu, 0x05ae4ad0u, 0u, 1, 1, "Wi-Fi Gallery" },       /* 46 */
+    { 0x280u, 0x05a8daf8u, 0u, 1, 1, "Apple Live Photo" },    /* 47 */
+    { 0x291u, 0x05ab8850u, 0u, 1, 1, "Face-AF Burst" },       /* 48 */
+    { 0x28fu, 0x05ab4688u, 0u, 1, 1, "Melanin & Skin Lab" },  /* 49 */
+    { 0x0a1u, 0x05a28368u, 0u, 1, 1, "AF-C Pro Tuning" },     /* 50 */
+    { 0x269u, 0x05ae9680u, 0u, 1, 1, "USB-C Audio & Mic" },   /* 51 */
+    { 0x26au, 0x05ae0b18u, 0u, 1, 1, "QR Slate & Share" },    /* 52 */
+    { 0x40bu, 0x05ae4950u, 0u, 1, 1, "SRT Live Stream" },     /* 53 */
+    { 0x40du, 0x05ade0d8u, 0u, 1, 1, "Anamorphic IBIS" },     /* 54 */
+    { 0x296u, 0x05a9e208u, 0u, 1, 1, "RAW Video Lab" },       /* 55 */
 };
 
 /* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
@@ -228,6 +244,7 @@ static void test_labelizer_lifecycle(void) {
     CHECK(g_clab_host_data.g01_id == 0x01000203u);
     CHECK(g_clab_host_data.g02_id == 0x01000204u);
     CHECK(g_clab_host_data.g03_id == 0x01000205u);
+    CHECK(g_clab_host_data.g04_id == 0x01000206u);
     CHECK(g_clab_host_data.ok_labels == 1u);
     CHECK(g_mktext_calls == 1u);
 
@@ -240,10 +257,11 @@ static void test_labelizer_lifecycle(void) {
 
 static void test_two_group_hub_apply_walker_and_putback(void) {
     u32 tab0_n_groups = 1u;
-    struct mock_tab0_group g01, g02, g03;
+    struct mock_tab0_group g01, g02, g03, g04;
     memset(&g01, 0, sizeof(g01));
     memset(&g02, 0, sizeof(g02));
     memset(&g03, 0, sizeof(g03));
+    memset(&g04, 0, sizeof(g04));
 
     struct mock_tab_item tab2_g00_item1 = { 0x008ULL, 0ULL, MOCK_ASLR_BASE + 0x05acd2c8ULL };
     u32 rodata_3dcc814_tile_type = 8u;
@@ -272,6 +290,7 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     struct mock_tab0_group stock_g01 = g01;
     struct mock_tab0_group stock_g02 = g02;
     struct mock_tab0_group stock_g03 = g03;
+    struct mock_tab0_group stock_g04 = g04;
     struct mock_tab_item stock_t2i1 = tab2_g00_item1;
     struct mock_container_008 stock_c008 = c008;
 
@@ -302,6 +321,11 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     for (u32 i = 0u; i < CLAB_N_G03_ITEMS; i++) {
         g03.items[i].didx = g_leaves[CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + i].didx;
     }
+    g04.gid     = 67u;
+    g04.n_items = CLAB_N_G04_ITEMS;
+    for (u32 i = 0u; i < CLAB_N_G04_ITEMS; i++) {
+        g04.items[i].didx = g_leaves[CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + CLAB_N_G03_ITEMS + i].didx;
+    }
     for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
         c008.children[i].didx = g_leaves[CONT_LEAF_IDX[i]].didx;
     }
@@ -310,7 +334,9 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     CHECK(tab0_n_groups == 1u);
     CHECK(c008.vis[9] == 0u);
     CHECK(g01.gid != 62u && g01.gid != 64u && g02.gid != 62u && g02.gid != 64u &&
-          g03.gid != 62u && g03.gid != 64u && g01.gid != g02.gid && g01.gid != g03.gid && g02.gid != g03.gid);
+          g03.gid != 62u && g03.gid != 64u && g04.gid != 62u && g04.gid != 64u &&
+          g01.gid != g02.gid && g01.gid != g03.gid && g01.gid != g04.gid &&
+          g02.gid != g03.gid && g02.gid != g04.gid && g03.gid != g04.gid);
 
     /* Step 2: L37 Labelizer Apply (62 ASLR pointers + cond() + 5 labels + activate n_groups=4 & vis9=1 LAST!) */
     for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) {
@@ -322,6 +348,9 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     for (u32 i = 0u; i < CLAB_N_G03_ITEMS; i++) {
         g03.items[i].leaf_va = MOCK_ASLR_BASE + g_leaves[CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + i].leaf_off;
     }
+    for (u32 i = 0u; i < CLAB_N_G04_ITEMS; i++) {
+        g04.items[i].leaf_va = MOCK_ASLR_BASE + g_leaves[CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + CLAB_N_G03_ITEMS + i].leaf_off;
+    }
     for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
         c008.children[i].leaf_va = MOCK_ASLR_BASE + g_leaves[CONT_LEAF_IDX[i]].leaf_off;
     }
@@ -331,18 +360,20 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     g01.title_sid          = 0x01000203u;
     g02.title_sid          = 0x01000204u;
     g03.title_sid          = 0x01000205u;
+    g04.title_sid          = 0x01000206u;
     c008.title_sid         = 0x01000201u;
     c008.help_sid          = 0x01000202u;
-    tab0_n_groups          = 4u;
+    tab0_n_groups          = 5u;
     c008.vis[9]            = 1u;
 
     /* Hard Sony x24 20-element list-view safety invariants (strictly <= 18 everywhere!) */
-    CHECK(tab0_n_groups == 4u);
+    CHECK(tab0_n_groups == 5u);
     CHECK(g01.n_items == 16u && g01.n_items <= 18u);
     CHECK(g02.n_items == 18u && g02.n_items <= 18u);
     CHECK(g03.n_items == 8u  && g03.n_items <= 18u);
+    CHECK(g04.n_items == 14u && g04.n_items <= 18u);
     CHECK(c008.nk == 18u && c008.nk <= 18u);
-    CHECK(g01.n_items + g02.n_items + g03.n_items == 42u);
+    CHECK(g01.n_items + g02.n_items + g03.n_items + g04.n_items == 56u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
@@ -354,7 +385,7 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 
     /* Subtest A: NO modules loaded (all en9==0) -> 0 items shown across G01, G02, G03, Cont008 */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 0u;
-    u32 g1_st = 0u, g1_mv = 0u, g2_st = 0u, g2_mv = 0u, g3_st = 0u, g3_mv = 0u, c_st = 0u, c_mv = 0u;
+    u32 g1_st = 0u, g1_mv = 0u, g2_st = 0u, g2_mv = 0u, g3_st = 0u, g3_mv = 0u, g4_st = 0u, g4_mv = 0u, c_st = 0u, c_mv = 0u;
     for (u32 i = 0u; i < g01.n_items; i++) {
         g1_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
         g1_mv += (u32)leaf_visible(g01.items[i].leaf_va, 3u);
@@ -371,11 +402,15 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
         c_st += (u32)leaf_visible(c008.children[i].leaf_va, 2u);
         c_mv += (u32)leaf_visible(c008.children[i].leaf_va, 3u);
     }
-    CHECK(g1_st == 0u && g1_mv == 0u && g2_st == 0u && g2_mv == 0u && g3_st == 0u && g3_mv == 0u && c_st == 0u && c_mv == 0u);
+    for (u32 i = 0u; i < g04.n_items; i++) {
+        g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);
+        g4_mv += (u32)leaf_visible(g04.items[i].leaf_va, 3u);
+    }
+    CHECK(g1_st == 0u && g1_mv == 0u && g2_st == 0u && g2_mv == 0u && g3_st == 0u && g3_mv == 0u && g4_st == 0u && g4_mv == 0u && c_st == 0u && c_mv == 0u);
 
     /* Subtest B: Full suite + Opt-Ins loaded (all 42 en9==1) -> EVERY list strictly <= 18 (ZERO x24 overflow!) */
     for (u32 i = 0u; i < CLAB_N_CHILDREN; i++) g_leaves[i].en9 = 1u;
-    g1_st = g1_mv = g2_st = g2_mv = g3_st = g3_mv = c_st = c_mv = 0u;
+    g1_st = g1_mv = g2_st = g2_mv = g3_st = g3_mv = g4_st = g4_mv = c_st = c_mv = 0u;
     for (u32 i = 0u; i < g01.n_items; i++) {
         g1_st += (u32)leaf_visible(g01.items[i].leaf_va, 2u);
         g1_mv += (u32)leaf_visible(g01.items[i].leaf_va, 3u);
@@ -394,10 +429,24 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     }
     CHECK(g1_st == 13u && g1_mv == 15u); /* G01: 16 total */
     CHECK(g2_st == 18u && g2_mv == 14u); /* G02: 18 total */
+    for (u32 i = 0u; i < g04.n_items; i++) {
+        g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);
+        g4_mv += (u32)leaf_visible(g04.items[i].leaf_va, 3u);
+    }
     CHECK(g3_st == 8u  && g3_mv == 8u);  /* G03: 8 Wave 33 leaves */
+    CHECK(g4_st == 14u && g4_mv == 14u); /* G04: 14 Wave 40 Frontier leaves */
     CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total */
-    CHECK(g1_st + g2_st + g3_st == 39u && g1_mv + g2_mv + g3_mv == 37u);
-    CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && g3_st <= 18u && g3_mv <= 18u && c_st <= 18u && c_mv <= 18u);
+    CHECK(g1_st + g2_st + g3_st + g4_st == 53u && g1_mv + g2_mv + g3_mv + g4_mv == 51u);
+    CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && g3_st <= 18u && g3_mv <= 18u && g4_st <= 18u && g4_mv <= 18u && c_st <= 18u && c_mv <= 18u);
+
+    /* Subtest B1: Frontier OFF (default Flagship: all 14 G04 leaves en9==0) -> G04 auto-hidden (0 visible items!) */
+    for (u32 i = 42u; i < 56u; i++) g_leaves[i].en9 = 0u;
+    g4_st = g4_mv = 0u;
+    for (u32 i = 0u; i < g04.n_items; i++) {
+        g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);
+        g4_mv += (u32)leaf_visible(g04.items[i].leaf_va, 3u);
+    }
+    CHECK(g4_st == 0u && g4_mv == 0u);
 
     /* Subtest B2: Default Flagship (opt-in Lens & Burst 0x3b8 + Camera Arcade 0x172 unloaded -> en9==0!) */
     g_leaves[40].en9 = 0u;
@@ -430,6 +479,7 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     g01.title_sid          = 0u;
     g02.title_sid          = 0u;
     g03.title_sid          = 0u;
+    g04.title_sid          = 0u;
     c008.title_sid         = 0x020089fau;
     c008.help_sid          = 0x020089f9u;
     c008.cond_ptr          = MOCK_ASLR_BASE + 0x01bf20e0ULL;
@@ -438,6 +488,7 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) g01.items[i].leaf_va = 0ULL;
     for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) g02.items[i].leaf_va = 0ULL;
     for (u32 i = 0u; i < CLAB_N_G03_ITEMS; i++) g03.items[i].leaf_va = 0ULL;
+    for (u32 i = 0u; i < CLAB_N_G04_ITEMS; i++) g04.items[i].leaf_va = 0ULL;
     for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) {
         c008.children[i].leaf_va = MOCK_ASLR_BASE + STOCK_CONT_LEAVES[i];
     }
@@ -450,9 +501,11 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     g01.gid = 0u; g01.n_items = 0u;
     g02.gid = 0u; g02.n_items = 0u;
     g03.gid = 0u; g03.n_items = 0u;
+    g04.gid = 0u; g04.n_items = 0u;
     for (u32 i = 0u; i < CLAB_N_G01_ITEMS; i++) g01.items[i].didx = 0ULL;
     for (u32 i = 0u; i < CLAB_N_G02_ITEMS; i++) g02.items[i].didx = 0ULL;
     for (u32 i = 0u; i < CLAB_N_G03_ITEMS; i++) g03.items[i].didx = 0ULL;
+    for (u32 i = 0u; i < CLAB_N_G04_ITEMS; i++) g04.items[i].didx = 0ULL;
     c008.movie_ok            = 0u;
     c008.nk                  = 18u;
     for (u32 i = 0u; i < CLAB_N_CONT_CHILDREN; i++) c008.children[i].didx = 9u + i;
@@ -460,6 +513,7 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     CHECK(memcmp(&g01, &stock_g01, sizeof(g01)) == 0);
     CHECK(memcmp(&g02, &stock_g02, sizeof(g02)) == 0);
     CHECK(memcmp(&g03, &stock_g03, sizeof(g03)) == 0);
+    CHECK(memcmp(&g04, &stock_g04, sizeof(g04)) == 0);
     CHECK(memcmp(&tab2_g00_item1, &stock_t2i1, sizeof(tab2_g00_item1)) == 0);
     CHECK(memcmp(&c008, &stock_c008, sizeof(c008)) == 0);
     CHECK(rodata_3dcc814_tile_type == 8u);
@@ -469,6 +523,6 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
 int main(void) {
     test_labelizer_lifecycle();
     test_two_group_hub_apply_walker_and_putback();
-    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=16 [gid=63] + G02=18 [gid=65] + G03=8 [gid=66] + Cont008=18 [<=18 hard cap], 5-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
+    printf("PASS: test_cinema_lab_v1 (%u/%u assertions: Tab0 G01=16 [gid=63] + G02=18 [gid=65] + G03=8 [gid=66] + G04=14 [gid=67] + Cont008=18 [<=18 hard cap], 6-slot labelizer, 0 J-FINE leak, 0 Image Quality/Rec leak, ASLR apply/put-back = 100%%)\n", g_checks, g_checks);
     return 0;
 }

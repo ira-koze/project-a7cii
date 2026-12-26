@@ -98,6 +98,14 @@ static void fill_pattern_roi(u8 *dst, u32 contrast, u32 cell) {
     }
 }
 
+static int g_vl_mock_mmcaa = 0, g_vl_mock_calls = 0, g_vl_mock_bad = 0;
+static int vl_mock_gdl(const char *dev) {
+    g_vl_mock_calls++;
+    if (!vlens_fsys_is_removable_dev(dev)) { g_vl_mock_bad++; return 'A'; }
+    if (strcmp(dev, "/dev/mmcaa") == 0) return g_vl_mock_mmcaa;
+    return 0;
+}
+
 int main(void) {
     /* 1. Exact Ver. 2.01 47-entry SteadyShot focal length enum snapping */
     vl_u16 snapped = 0u;
@@ -114,7 +122,16 @@ int main(void) {
     CHECK(vlens_mm_to_steady_enum(1u,   &snapped) == 0u  && snapped == 8u,    "underflow clamped 8mm");
     CHECK(vlens_mm_to_steady_enum(2500u,&snapped) == 46u && snapped == 1000u, "overflow clamped 1000mm");
 
-    /* 2. Strict 0-NAND libInfraFsys.so drive validation (/dev/mmca & /dev/mmcb ONLY, fail closed!) */
+    /* 2. Strict 0-NAND libInfraFsys.so drive validation (MBR /dev/mmcaa + 14 removable paths ONLY, fail closed!) */
+    CHECK(vlens_fsys_is_removable_dev("/dev/mmcaa") == 1 && vlens_fsys_is_removable_dev("/dev/mmca") == 1, "mmcaa/mmca allowed");
+    CHECK(vlens_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
+    CHECK(vlens_fsys_is_removable_dev("/dev/nflasha15") == 0 && vlens_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash blocked");
+    g_vl_mock_mmcaa = 'A'; g_vl_mock_calls = 0; g_vl_mock_bad = 0;
+    CHECK(vlens_fsys_probe_removable(vl_mock_gdl, (1u << 0u), 1) == 'A' && g_vl_mock_calls == 1 && g_vl_mock_bad == 0, "MBR /dev/mmcaa resolved A on 1st probe");
+    CHECK(vlens_fsys_probe_removable(vl_mock_gdl, (1u << 1u), 1) == 0, "Unmounted /dev/mmcaa bit fails closed");
+    CHECK(vlens_fsys_probe_removable(vl_mock_gdl, 0u, 0) == 'A', "Optional GetMountDrives (have_mask=0) works");
+    g_vl_mock_mmcaa = 0; g_vl_mock_calls = 0;
+    CHECK(vlens_fsys_probe_removable(vl_mock_gdl, 0xFFFFFFFFu, 1) == 0 && g_vl_mock_calls == 14 && g_vl_mock_bad == 0, "No SD fails closed after 14 removable probes (0 NAND)");
     CHECK(vlens_fsys_validate_drive('A', -1,  (1u << 0u)) == 'A', "mmca 'A' mounted bit 0 valid");
     CHECK(vlens_fsys_validate_drive(-1,  'b', (1u << 1u)) == 'B', "mmcb 'b' normalized 'B' valid");
     CHECK(vlens_fsys_validate_drive('A', -1,  0u)         == 0,   "unmounted bit fails closed (0 NAND!)");

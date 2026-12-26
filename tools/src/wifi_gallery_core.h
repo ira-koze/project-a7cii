@@ -503,7 +503,33 @@ static inline int wgal_valid_lut_name(const char *name) {
     return wgal_has_ext_ci(name, ".cube");
 }
 
-/* Strict 0-NAND Ver. 2.01 removable-SD-only drive validation (/dev/mmca & /dev/mmcb ONLY) */
+/* Strict 0-NAND Ver. 2.01 removable-SD-only drive validation (MBR /dev/mmcaa..mmccd + /dev/mmca..mmcc + /dev/mssdadp0..1; 0 NAND!) */
+static inline int wgal_fsys_is_removable_dev(const char *dev) {
+    if (!dev) return 0;
+    static const char p_mmc[] = "/dev/mmc";
+    static const char p_msd[] = "/dev/mssdadp";
+    int ok_mmc = 1;
+    for (wg_u32 i = 0u; i < 8u; ++i) { if (dev[i] != p_mmc[i]) { ok_mmc = 0; break; } }
+    if (ok_mmc && (dev[8] == 'a' || dev[8] == 'b' || dev[8] == 'c')) {
+        if (dev[9] == '\0') return 1;
+        if (dev[9] >= 'a' && dev[9] <= 'd' && dev[10] == '\0') return 1;
+    }
+    int ok_msd = 1;
+    for (wg_u32 i = 0u; i < 12u; ++i) { if (dev[i] != p_msd[i]) { ok_msd = 0; break; } }
+    if (ok_msd && (dev[12] == '0' || dev[12] == '1') && dev[13] == '\0') return 1;
+    return 0;
+}
+
+static inline char wgal_fsys_validate_one(int raw_r, wg_u32 mount_mask, int have_mask) {
+    int r = raw_r;
+    if (r >= 'a' && r <= 'z') r -= 32;
+    if (r >= 'A' && r <= 'Z') {
+        wg_u32 bit = 1u << (wg_u32)(r - 'A');
+        if (!have_mask || (mount_mask & bit) != 0u) return (char)r;
+    }
+    return '\0';
+}
+
 static inline char wgal_fsys_validate_drive(int ra, int rb, wg_u32 mount_mask, int have_mask) {
     int cands[2];
     cands[0] = ra;

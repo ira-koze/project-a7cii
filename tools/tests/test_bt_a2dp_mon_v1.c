@@ -382,7 +382,7 @@ static void test_lifecycle_all_6_rows(void) {
     CHK(bta2dp_avail() == 0u && bta2dp_cond() == 1u, "Sony ABI: avail==0 (enabled), cond==1 (visible)");
     CHK(bta2dp_get() == 0u, "Default lock-free get() == 0 (Row 0 Off)");
     CHK(bta2dp_set(1u) == 1u && bta2dp_get() == 1u, "set(1) stages Row 1");
-    CHK(bta2dp_commit(811u) == 1u && bta2dp_get() == 1u, "After commit Row 1 (alias 811), get() == 1");
+    CHK(bta2dp_commit(BTA2DP_ALIASES[1]) == 1u && bta2dp_get() == 1u, "After commit Row 1, get() == 1");
     bta2dp_worker_main(NULL);
 
     CHK(M.mgt_open_calls == 1 && M.mgt_close_calls == 0, "0x73 ALREADY_CONNECTED does NOT call BSA_MgtClose");
@@ -410,7 +410,7 @@ static void test_lifecycle_all_6_rows(void) {
     M.mgt_open_calls = M.mgt_close_calls = M.av_start_calls = M.uipc_send_calls = M.disc_start_calls = 0;
     M.toast_cnt = 0u;
     M.stop_after_sends = 2;
-    bta2dp_commit(813u); /* Row 3: Monitor + Low-Lat */
+    bta2dp_commit(BTA2DP_ALIASES[3]); /* Row 3: Monitor + Low-Lat */
     bta2dp_worker_main(NULL);
     CHK(M.mgt_open_calls == 1 && M.mgt_close_calls == 1, "Owned MGT calls BSA_MgtClose on teardown");
     CHK(M.disc_start_calls == 0, "Cached earbud skips re-scan on Row 3");
@@ -420,7 +420,7 @@ static void test_lifecycle_all_6_rows(void) {
 
     /* Test C: Row 4 (Reconnect Last BT) with empty cache fails gracefully, then succeeds with cache */
     reset_env(&d, 0);
-    bta2dp_commit(814u);
+    bta2dp_commit(BTA2DP_ALIASES[4]);
     bta2dp_worker_main(NULL);
     CHK(d.err == BTA2DP_ERR_NO_CACHED && mock_has_toast("A2DP \xc2\xb7 NO CACHED BT"),
         "Row 4 empty cache fails gracefully with toast");
@@ -429,7 +429,7 @@ static void test_lifecycle_all_6_rows(void) {
     d.cached_valid = 1u;
     M.toast_cnt = 0u;
     M.stop_after_sends = 2;
-    bta2dp_commit(814u);
+    bta2dp_commit(BTA2DP_ALIASES[4]);
     bta2dp_worker_main(NULL);
     CHK(M.disc_start_calls == 0 && M.av_open_calls == 1 && mock_has_toast("A2DP \xc2\xb7 CONNECTED"),
         "Row 4 fast reconnect connects cached earbud with 0 scan");
@@ -438,14 +438,14 @@ static void test_lifecycle_all_6_rows(void) {
     M.uipc_send_calls = M.av_stop_calls = 0;
     M.toast_cnt = 0u;
     M.stop_after_sends = (int)BTA2DP_TONE_SLOTS;
-    bta2dp_commit(815u);
+    bta2dp_commit(BTA2DP_ALIASES[5]);
     bta2dp_worker_main(NULL);
     CHK(M.uipc_send_calls == (int)BTA2DP_TONE_SLOTS, "Row 5 pushed all 64 1 kHz tone slots");
     CHK(d.tone_runs == 1u && mock_has_toast("A2DP \xc2\xb7 TONE SENT"), "Toast 'A2DP · TONE SENT' posted");
     CHK(bta2dp_pcm_peak_dbfs_abs(M.last_sent_pcm, BTA2DP_SLOT_FRAMES) == 18u, "Sent tone slot is -18 dBFS");
 
     /* Test E: Row 0 (Off) & Level 38 Put-Back */
-    bta2dp_commit(810u);
+    bta2dp_commit(BTA2DP_ALIASES[0]);
     CHK(bta2dp_get() == 0u && d.shutdown == 1u && mock_has_toast("A2DP \xc2\xb7 OFF"), "Row 0 Off clean");
     bta2dp_putback();
     CHK(d.link_state == BTA2DP_STATE_OFF && d.worker_state == A2_WORKER_STOPPED, "L38 Put-Back clean");

@@ -56,7 +56,11 @@ _Static_assert(sizeof(struct lang_hdr) == 0x40u, "lang_hdr must be 64 bytes");
 _Static_assert(__builtin_offsetof(struct lang_hdr, e_avail)        == 0x18u, "e_avail");
 _Static_assert(__builtin_offsetof(struct lang_hdr, e_switch_banks) == 0x34u, "e_switch_banks");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct lang_hdr H = {
     BLOCK_MAGIC, LANG_UNLOCK_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, LANG_COUNT, (u32)FORCE_ENGLISH, 0u, { 0u, 0u }
@@ -186,7 +190,11 @@ u32 lang_switch_banks(u32 idx) {
 }
 
 /* LEAF +0xA8: avail() — pinned at offset 0x40; returns 0 (enabled/selectable) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 lang_avail(void) {
     volatile struct lang_unlock_data *d = DATA();
     heal_language_meta_avail();

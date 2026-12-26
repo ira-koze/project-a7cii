@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 38 (v38.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 40 (v40.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 43 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v38.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v40.0 UX, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -208,6 +208,10 @@ data class SuitePlan(
     val faceAfBurst: Boolean = false,
     val melaninLab: Boolean = false,
     val afPro: Boolean = false,
+    val usbMic: Boolean = false,
+    val qrLabs: Boolean = false,
+    val srtMonitor: Boolean = false,
+    val anamorphicIbis: Boolean = false,
     val afSpot: Boolean = false,
     val noFf60p: Boolean = false,
     val highfpsScope: Boolean = false,
@@ -351,6 +355,18 @@ data class SuitePlan(
         if (afPro && mode == SuiteMode.SHUTTER_ONLY) {
             errors += "--af-pro is not valid with Shutter Only mode."
         }
+        if (usbMic && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--usb-mic is not valid with Shutter Only mode."
+        }
+        if (qrLabs && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--qr-labs is not valid with Shutter Only mode."
+        }
+        if (srtMonitor && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--srt-monitor is not valid with Shutter Only mode."
+        }
+        if (anamorphicIbis && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--anamorphic-ibis is not valid with Shutter Only mode."
+        }
         if (unlockLang && forceEnglish) {
             errors += "Choose either --unlock-lang or --force-english, not both."
         }
@@ -470,7 +486,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v38.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v40.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -520,6 +536,10 @@ data class SuitePlan(
             if (faceAfBurst) argv += "--face-af-burst"
             if (melaninLab) argv += "--melanin-lab"
             if (afPro) argv += "--af-pro"
+            if (usbMic) argv += "--usb-mic"
+            if (qrLabs) argv += "--qr-labs"
+            if (srtMonitor) argv += "--srt-monitor"
+            if (anamorphicIbis) argv += "--anamorphic-ibis"
             if (afSpot) argv += "--af-spot"
             if (forceEnglish) argv += "--force-english"
             else if (unlockLang) argv += "--unlock-lang"
@@ -930,7 +950,7 @@ data class SuitePlan(
         } else if (tuneGrain) {
             steps += StepDescriptor(19, "imola_tune_grain_c2_v1", "level1920", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6)")
         }
-        if (btMic || btEarbudMic || btA2dp) {
+        if (btMic || btEarbudMic || btA2dp || usbMic) {
             steps += StepDescriptor(19, "avcam_bt_audio_c2_v1", "level1920", "Shared av-cam 48 kHz LPCM BTAB Audio Ring Bridge (0 B cave)")
         }
         if (btMic) {
@@ -963,6 +983,18 @@ data class SuitePlan(
         if (afPro) {
             steps += StepDescriptor(37, "af_pro_tune_c2_v1", "level3638", "Opt-In Wave 38 AF Pro & Melanin-Safe Face AE Tuning + Dual-Read Lock Telemetry")
         }
+        if (usbMic) {
+            steps += StepDescriptor(37, "usb_audio_mic_c2_v1", "level3638", "Opt-In Wave 39 Direct USB-C UAC2 Microphone Input (ALSA -> 48 kHz BTAB)")
+        }
+        if (qrLabs) {
+            steps += StepDescriptor(37, "qr_labs_c2_v1", "level3638", "Opt-In Wave 39 Optical QR Labs Config, Sub-Frame Timecode Sync & Crew QR")
+        }
+        if (srtMonitor) {
+            steps += StepDescriptor(37, "srt_stream_c2_v1", "level3638", "Opt-In Wave 39 Wi-Fi Director Monitor (AES-128 SRT + PIN HTTP MJPEG)")
+        }
+        if (anamorphicIbis) {
+            steps += StepDescriptor(37, "anamorphic_ibis_c2_v1", "level3638", "Opt-In Wave 39 True Anamorphic IBIS Axis Scaling (1.33x-2.0x + Vertiscope)")
+        }
         if (ModuleToggle.CINEMA_LAB !in disabledModules) {
             steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 2-Group 'Cinema Lab' Hub Static Tables (33 Tools)")
             steps += StepDescriptor(37, "cinema_lab_label_c2_v1", "level3638", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels")
@@ -975,7 +1007,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "38.0"
+        const val APP_VERSION = "40.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

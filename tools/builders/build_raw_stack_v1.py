@@ -103,14 +103,29 @@ APPFW_PID_4039          = 0x034D15C8
 
 APPFW_GETTER_SYSMODE    = 0x0285F040  # Ver. 2.01 PRM_whole_system_mode (2=STILLS, 3=MOVIE, 4/5/6=PLAY)
 APPFW_SYSMODE_OFF       = 0x07E5D428
-APPFW_GETTER_STILL_STAT = 0x0285F25C
-APPFW_STILL_STAT_OFF    = 0x07E5D5F8
+APPFW_GETTER_STILL_STAT = 0x0285E02C  # Ver. 2.01 SID 0x10c real capture-in-progress flag (u32: 1=capturing, 0=idle)
+APPFW_STILL_STAT_OFF    = 0x07E5BB38
+APPFW_GETTER_MEDIA_SLOTS = 0x0285EF78 # Ver. 2.01 exec_mount live media slots (3 x 0x70 B, +0x04=dev, +0x19=drv)
+APPFW_MEDIA_SLOTS_OFF   = 0x07E5D0F8
 APPFW_GETTER_SHUT_TYPE  = 0x028681D4  # Ver. 2.01 PRM_setting_still_shutter_type_anti_distortion_shutter (0/1/2)
 APPFW_SHUT_TYPE_OFF     = 0x07E6F220
 APPFW_GETTER_TEMP       = 0x0287AE30
 APPFW_TEMP_OFF          = 0x07E82E90
 APPFW_GETTER_NTSC_PAL   = 0x0287ABD8  # Wave 32 Bug 6: PRM_setting_ntsc_pal_selector (0=NTSC, 1=PAL)
 APPFW_NTSC_PAL_OFF      = 0x07E82C90
+
+# Verified Ver. 2.01 appFw.so PLT stubs for libInfraFsys.so (direct fallback if dlsym(0, ...) misses)
+APPFW_PLT_FSYS_GET_DRV    = 0x0165D660
+APPFW_PLT_FSYS_FIND_FIRST = 0x0165D610
+APPFW_PLT_FSYS_FIND_NEXT  = 0x0165F550
+APPFW_PLT_FSYS_OPEN       = 0x0165E3F0
+APPFW_PLT_FSYS_CLOSE      = 0x0165FA20
+APPFW_PLT_FSYS_READ       = 0x0165DCC0
+APPFW_PLT_FSYS_WRITE      = 0x0165DB20
+APPFW_PLT_FSYS_SEEK       = 0x0165E460
+APPFW_PLT_FSYS_MKDIR      = 0x0165E080
+APPFW_PLT_FSYS_RENAME     = 0x0165F880
+APPFW_PLT_FSYS_REMOVE     = 0x0165DA00
 
 LIBOBJ_INST             = 0x00174F78
 LIBOBJ_MKTEXT           = 0x0012459C
@@ -310,15 +325,31 @@ def build_pool_header(pool_h: Path):
         ipc_words[nm] = ws
 
     getters = {
-        "G_SYSMODE":    APPFW_GETTER_SYSMODE,
-        "G_STILL_STAT": APPFW_GETTER_STILL_STAT,
-        "G_SHUT_TYPE":  APPFW_GETTER_SHUT_TYPE,
-        "G_TEMP":       APPFW_GETTER_TEMP,
-        "G_NTSC_PAL":   APPFW_GETTER_NTSC_PAL,
+        "G_SYSMODE":     APPFW_GETTER_SYSMODE,
+        "G_STILL_STAT":  APPFW_GETTER_STILL_STAT,
+        "G_MEDIA_SLOTS": APPFW_GETTER_MEDIA_SLOTS,
+        "G_SHUT_TYPE":   APPFW_GETTER_SHUT_TYPE,
+        "G_TEMP":        APPFW_GETTER_TEMP,
+        "G_NTSC_PAL":    APPFW_GETTER_NTSC_PAL,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
         assert ws[4] == 0xD65F03C0, f"Getter {nm} must end in ret!"
+    for pnm, pva in (
+        ("Fsys_GetDriveLetter", APPFW_PLT_FSYS_GET_DRV),
+        ("Fsys_FindFirst",      APPFW_PLT_FSYS_FIND_FIRST),
+        ("Fsys_FindNext",       APPFW_PLT_FSYS_FIND_NEXT),
+        ("Fsys_Open",           APPFW_PLT_FSYS_OPEN),
+        ("Fsys_Close",          APPFW_PLT_FSYS_CLOSE),
+        ("Fsys_Read",           APPFW_PLT_FSYS_READ),
+        ("Fsys_Write",          APPFW_PLT_FSYS_WRITE),
+        ("Fsys_Seek",           APPFW_PLT_FSYS_SEEK),
+        ("Fsys_Mkdir",          APPFW_PLT_FSYS_MKDIR),
+        ("Fsys_Rename",         APPFW_PLT_FSYS_RENAME),
+        ("Fsys_Remove",         APPFW_PLT_FSYS_REMOVE),
+    ):
+        pw = struct.unpack("<4I", appfw.at(pva, 16))
+        assert pw[3] == 0xD61F0220, f"PLT {pnm} @ 0x{pva:x} must end in br x17!"
     # Verify exact Ver. 2.01 ADRP+ADD target offsets for SHUT_TYPE (0x07E6F220)
     assert g_words["G_SHUT_TYPE"][2] == 0x91407800 and g_words["G_SHUT_TYPE"][3] == 0x91352000, (
         f"Unexpected G_SHUT_TYPE encoding: {[hex(w) for w in g_words['G_SHUT_TYPE']]}"
@@ -380,6 +411,19 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_GETTER_STILL_STAT 0x{APPFW_GETTER_STILL_STAT:x}UL",
         f"#define APPFW_STILL_STAT_OFF    0x{APPFW_STILL_STAT_OFF:x}UL",
+        f"#define APPFW_GETTER_MEDIA_SLOTS 0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
+        f"#define APPFW_MEDIA_SLOTS_OFF   0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
+        f"#define APPFW_PLT_FSYS_GET_DRV    0x{APPFW_PLT_FSYS_GET_DRV:x}UL",
+        f"#define APPFW_PLT_FSYS_FIND_FIRST 0x{APPFW_PLT_FSYS_FIND_FIRST:x}UL",
+        f"#define APPFW_PLT_FSYS_FIND_NEXT  0x{APPFW_PLT_FSYS_FIND_NEXT:x}UL",
+        f"#define APPFW_PLT_FSYS_OPEN       0x{APPFW_PLT_FSYS_OPEN:x}UL",
+        f"#define APPFW_PLT_FSYS_CLOSE      0x{APPFW_PLT_FSYS_CLOSE:x}UL",
+        f"#define APPFW_PLT_FSYS_READ       0x{APPFW_PLT_FSYS_READ:x}UL",
+        f"#define APPFW_PLT_FSYS_WRITE      0x{APPFW_PLT_FSYS_WRITE:x}UL",
+        f"#define APPFW_PLT_FSYS_SEEK       0x{APPFW_PLT_FSYS_SEEK:x}UL",
+        f"#define APPFW_PLT_FSYS_MKDIR      0x{APPFW_PLT_FSYS_MKDIR:x}UL",
+        f"#define APPFW_PLT_FSYS_RENAME     0x{APPFW_PLT_FSYS_RENAME:x}UL",
+        f"#define APPFW_PLT_FSYS_REMOVE     0x{APPFW_PLT_FSYS_REMOVE:x}UL",
         f"#define APPFW_GETTER_SHUT_TYPE  0x{APPFW_GETTER_SHUT_TYPE:x}UL",
         f"#define APPFW_SHUT_TYPE_OFF     0x{APPFW_SHUT_TYPE_OFF:x}UL",
         f"#define APPFW_GETTER_TEMP       0x{APPFW_GETTER_TEMP:x}UL",

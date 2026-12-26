@@ -1388,29 +1388,37 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
         host_exe = _paths.host_exe(td / "test_arcade_optin_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              "-I", str(td), str(td / "test_arcade_optin_v1.c"), "-o", str(host_exe)])
-        preview_ppm = STAGE_PARENT / "doom_preview.ppm"
-        host_out = run([str(host_exe), "--preview", str(preview_ppm)])
+        previews = [
+            ("--preview",          STAGE_PARENT / "doom_preview.ppm",     STAGE_PARENT / "doom_preview.png"),
+            ("--preview-rain",     STAGE_PARENT / "rain_preview.ppm",     STAGE_PARENT / "rain_preview.png"),
+            ("--preview-snake",    STAGE_PARENT / "snake_preview.ppm",    STAGE_PARENT / "snake_preview.png"),
+            ("--preview-breakout", STAGE_PARENT / "breakout_preview.ppm", STAGE_PARENT / "breakout_preview.png"),
+        ]
+        cli_args = [str(host_exe)]
+        for flag, ppm_p, _ in previews:
+            cli_args.extend([flag, str(ppm_p)])
+        host_out = run(cli_args)
         print("  [HOST x86_64]", host_out.strip().replace("\n", "\n  [HOST x86_64] "))
         assert "ALL " in host_out and "UNIT ASSERTIONS PASSED" in host_out
-        if preview_ppm.is_file():
-            ppm_raw = preview_ppm.read_bytes()
-            hdr_end = ppm_raw.index(b"\n255\n") + 5
-            hdr_toks = ppm_raw[:hdr_end].decode("ascii").split()
-            pw, ph = int(hdr_toks[1]), int(hdr_toks[2])
-            rgb = ppm_raw[hdr_end:]
-            assert len(rgb) == pw * ph * 3, f"Bad PPM payload {len(rgb)} vs {pw*ph*3}"
-            scan = b"".join(b"\x00" + rgb[y * pw * 3 : (y + 1) * pw * 3] for y in range(ph))
-            def _png_chunk(tag: bytes, data: bytes) -> bytes:
-                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-            png_bytes = (
-                b"\x89PNG\r\n\x1a\n"
-                + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", pw, ph, 8, 2, 0, 0, 0))
-                + _png_chunk(b"IDAT", zlib.compress(scan, 6))
-                + _png_chunk(b"IEND", b"")
-            )
-            preview_png = STAGE_PARENT / "doom_preview.png"
-            preview_png.write_bytes(png_bytes)
-            print(f"  [VISUAL PROOF] Wrote {preview_ppm.name} ({len(ppm_raw):,} B) & {preview_png.name} ({len(png_bytes):,} B, {pw}x{ph})")
+        def _png_chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        for _, ppm_p, png_p in previews:
+            if ppm_p.is_file():
+                ppm_raw = ppm_p.read_bytes()
+                hdr_end = ppm_raw.index(b"\n255\n") + 5
+                hdr_toks = ppm_raw[:hdr_end].decode("ascii").split()
+                pw, ph = int(hdr_toks[1]), int(hdr_toks[2])
+                rgb = ppm_raw[hdr_end:]
+                assert len(rgb) == pw * ph * 3, f"Bad PPM payload {len(rgb)} vs {pw*ph*3}"
+                scan = b"".join(b"\x00" + rgb[y * pw * 3 : (y + 1) * pw * 3] for y in range(ph))
+                png_bytes = (
+                    b"\x89PNG\r\n\x1a\n"
+                    + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", pw, ph, 8, 2, 0, 0, 0))
+                    + _png_chunk(b"IDAT", zlib.compress(scan, 6))
+                    + _png_chunk(b"IEND", b"")
+                )
+                png_p.write_bytes(png_bytes)
+                print(f"  [VISUAL PROOF] Wrote {ppm_p.name} ({len(ppm_raw):,} B) & {png_p.name} ({len(png_bytes):,} B, {pw}x{ph})")
     else:
         host_out = "SKIPPED (A7CII_SKIP_HOST_TESTS=1)"
         print("  [SKIP] Host C unit test skipped.")

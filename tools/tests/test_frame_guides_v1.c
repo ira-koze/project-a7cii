@@ -900,6 +900,39 @@ static void test_wave31_dual_delivery_creator_hairlines(void) {
     }
     CHK(memcmp(snap, fb, (size_t)(W * H) * sizeof(fg_u16)) == 0, "W31 Triple 3:2+2.39+9:16 5x BIT-IDENTICAL");
 
+    /* 3. Wave 39: Precision Corner Ticks + 4 px Center-Cross Hairline + Zero REC Timer / 3 px Tally Clash! */
+    /* (a) Triple 3:2 OG + 2.39 + 9:16 leaves Sony REC Timer (y=0, x=320) & 3 px REC Tally (x=0, y=60; y=48, x=212) CLEAR! */
+    CHK(fb[0   * W + 320] == 0x0008u, "W39 Triple 3:2 OG + 9:16 top border yields across Sony REC Timer (got 0x%04x)", fb[0 * W + 320]);
+    CHK(fb[60  * W + 0]   == 0x0008u && fb[60 * W + 639] == 0x0008u,
+        "W39 Triple 3:2 OG side hairline leaves 3px Crimson REC Tally vertical rails untouched");
+    CHK(fb[48  * W + 212] == 0x0008u && fb[431 * W + 212] == 0x0008u,
+        "W39 90%% safe hairline leaves top/bottom 3px Crimson REC Tally bands 100%% clear!");
+    CHK(fb[240 * W + 320] == 0xFFFFu && fb[240 * W + 325] == FG_DUAL_SAFE16 && fb[240 * W + 326] == 0u,
+        "W39 Dual-delivery renders crisp center pip + exact 4 px hairline cross (k=2..5)");
+
+    /* (b) Single-aspect 2.39:1 Scope (0%% matte): verify exact 4 px center cross (k=2..5) + precision inner corner ticks! */
+    reset_state();
+    CHK(fg_commit(FG_GUIDE_ALIASES[FG_MODE_239_SCOPE]) == 1u && fg_get() == FG_MODE_239_SCOPE, "W39 commit 2.39:1 Scope");
+    CHK(fg_matte_commit(FG_MATTE_ALIASES[FG_MATTE_0]) == 1u, "W39 commit 0%% matte");
+    memset(fb, 0, (size_t)(W * H) * sizeof(fg_u16));
+    CHK(fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u) == 1u, "W39 2.39:1 renders");
+    /* Precision inner corner ticks at (x0+11, y0+2..4) and (x1-11, y1-4..y1-2) */
+    CHK(fb[93 * W + 11] == 0xFFFFu && fb[386 * W + 628] == 0xFFFFu,
+        "W39 precision inner corner ticks rendered cleanly inside 2.39:1 box");
+    /* Midpoint edge ticks at (cx=320, y0+2=92) & (cx=320, y1-2=387) */
+    CHK(fb[92 * W + 320] == 0xEEEFu && fb[387 * W + 320] == 0xEEEFu,
+        "W39 edge-midpoint alignment ticks rendered cleanly");
+    /* Exact 4 px center cross (k=2..5: pixels at 315..318 & 322..325, gap at 319..321, clear at 314 & 326) */
+    CHK(fb[240 * W + 322] == 0xFFFFu && fb[240 * W + 325] == 0xFFFFu &&
+        fb[240 * W + 326] == 0x0000u && fb[240 * W + 320] == 0x0000u &&
+        fb[235 * W + 320] == 0xFFFFu && fb[245 * W + 320] == 0xFFFFu,
+        "W39 crisp 4 px center cross hairline (k=2..5) exact");
+    memcpy(snap, fb, (size_t)(W * H) * sizeof(fg_u16));
+    for (int rep = 0; rep < 5; rep++) {
+        fg_render_offbitmap(fb, W, H, W, 1u, 3u, 3u, 2u, FG_OG_MODE_4K_3_2, 0u, 0u, 0u);
+    }
+    CHK(memcmp(snap, fb, (size_t)(W * H) * sizeof(fg_u16)) == 0, "W39 2.39:1 ticks + 4px cross 5x BIT-IDENTICAL");
+
     free(snap);
     free(fb);
 }

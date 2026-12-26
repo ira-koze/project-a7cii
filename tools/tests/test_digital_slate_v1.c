@@ -401,9 +401,23 @@ static void test_menu_exit_deferral_and_2s_optical_clapboard(void) {
             }
         }
     }
-    /* Flash frame top band is predominantly solid white (>80%), hold frame has 50/50 B&W diagonal stripes! */
+    /* Flash frame top band is predominantly solid white (>80%), hold frame has 50/50 B&W symmetric chevrons! */
     CHECK(flash_top_bar_white > hold_top_bar_white + 10000u);
     CHECK(hold_top_bar_white > 15000u && hold_top_bar_black > 15000u);
+    /* Wave 39: Verify flush bottom-edge countdown bar & corner alignment ticks (ZERO wasted bottom letterbox!) */
+    CHECK(fb_hold[473u * 640u + 100u] == 0xFA2Fu); /* Gold countdown bar sits flush at bottom y=471..476! */
+    CHECK(fb_hold[7u   * 640u + 7u]   == 0xFA2Fu && fb_hold[7u * 640u + 632u] == 0xFA2Fu); /* Top corner ticks! */
+    CHECK(fb_hold[472u * 640u + 7u]   == 0xFA2Fu && fb_hold[472u * 640u + 632u] == 0xFA2Fu); /* Bottom corner ticks! */
+    /* Wave 39: Color profile resolver verifies S-LOG3, S-CINE (PP11), HLG3 (PP10), REC709 */
+    {
+        char ct[16];
+        struct slate_snapshot cs;
+        memset(&cs, 0, sizeof(cs));
+        cs.log_shoot = 1u; slate_resolve_color_tag(&cs, ct); CHECK(strcmp(ct, "S-LOG3") == 0);
+        cs.log_shoot = 0u; cs.pp = 11u; slate_resolve_color_tag(&cs, ct); CHECK(strcmp(ct, "S-CINE") == 0);
+        cs.pp = 10u; slate_resolve_color_tag(&cs, ct); CHECK(strcmp(ct, "HLG3") == 0);
+        cs.pp = 0u;  slate_resolve_color_tag(&cs, ct); CHECK(strcmp(ct, "REC709") == 0);
+    }
 
     /* Read back written JSON file from disk and verify structure + fields */
     FILE *fp = fopen(g_slate_host_data.last_path, "rb");
@@ -630,6 +644,52 @@ static void test_wave25_sd_bench(void) {
     CHECK(chk == NULL);
 }
 
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'b';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
+static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
+    g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+    CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'A');
+    CHECK(g_w40_fsys_probes == 1u && g_w40_fsys_nand_probes == 0u);
+    CHECK(slate_probe_sd_drive(w40_mock_gdl, NULL) == 'A');
+
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0);
+
+    g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+    CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 'B' && g_w40_fsys_nand_probes == 0u);
+
+    g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+    g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+    CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0);
+    CHECK(g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u);
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && argv[1][0] != '\0') {
         snprintf(g_out_dir, sizeof(g_out_dir), "%s", argv[1]);
@@ -644,6 +704,7 @@ int main(int argc, char **argv) {
     test_off_toggle_and_cancel();
     test_roll_scene_take_and_rec_autolog();
     test_wave25_sd_bench();
+    test_wave40_fsys_mmcaa_and_zero_nand();
     printf("ALL %u HOST ASSERTIONS PASSED (test_digital_slate_v1)\n", g_checks);
     return 0;
 }

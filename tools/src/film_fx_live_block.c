@@ -100,6 +100,13 @@ struct ffx_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #define FFX_PEER_SCOPE_MAGIC   0x504F4353u /* 'SCOP' */
 #define FFX_DMYL_MAGIC         0x4C594D44u /* 'DMYL' optional peer DMM yield tag */
 
+/* Wave 40 lock-free peer Open Gate & FF60P discovery (prevents 16:9 cutoff when PRC valid_h==180!) */
+#define FFX_PEER_OG_LEAF_VA    0x05A43BC8UL
+#define FFX_PEER_OG_MAGIC_NTSC 0x4E474F4Du /* 'MOGN' */
+#define FFX_PEER_OG_MAGIC_PAL  0x50474F4Du /* 'MOGP' */
+#define FFX_PEER_FF60_LEAF_VA  0x05AA80B0UL
+#define FFX_PEER_FF60_MAGIC    0x50303646u /* 'F60P' */
+
 /* 24 fps cinema grain cadence (1000 / 24 = 41.67 ms) */
 #define FFX_GRAIN_CADENCE_MS   41u
 #define FFX_TOAST_DUR_MS       1600u
@@ -168,6 +175,8 @@ struct ffx_scratch {
     lh_state_t lh;
     u8         uyvy_buf[FFX_UYVY_BUF_BYTES];
     u16        fb[2][LH_OUT_W * LH_OUT_H];
+    uint64_t   fb_row_nz[2][4]; /* 240-row active bitmask per half-res buffer (0=skip row!) */
+    u32        fb_is_half[2];   /* 1=320x240 half-res halation, 0=640x480 full-res grain/cinema */
 };
 
 #define FFX_SCRATCH_MMAP_BYTES (((sizeof(struct ffx_scratch)) + 4095ULL) & ~4095ULL)
@@ -218,7 +227,7 @@ struct ffx_data {
     u32 cached_src_h;
     u32 cached_stride;
     u32 last_rendered_preset;
-    u32 pad_align0;
+    u32 lc_dup_streak;
 
     u64 last_grain_ms;
     u64 scratch_ptr;        /* volatile pointer to lazy struct ffx_scratch (0 when unmapped) */
@@ -392,8 +401,30 @@ static u32 ffx_is_scope_fullfield_mode(u32 scope_mode) {
     return (scope_mode == 4u || scope_mode == 5u || scope_mode == 9u || scope_mode == 10u) ? 1u : 0u;
 }
 
+/* Wave 40 Full-Frame Open Gate & Stills Viewport Classifier:
+ *   - Stills (sm==2) OR PRC src_h >= 200 OR 3:2/4:3 Open Gate Movie (og_mode in {1,2,6} or ff60_mode==2)
+ *     -> FULL-FRAME [0..480) (fixes 60px top/bottom 16:9 cutoff & vertical misalignment when PRC reports valid_h==180!)
+ *   - 2.4:1 CinemaScope Movie (og_mode in {3..5} or ff60_mode==3) -> exact [106..374)
+ *   - Stock 16:9 Movie -> [60..420) */
+static void ffx_compute_active_band(u32 sm, u32 src_h, u32 og_mode, u32 ff60_mode,
+                                    u32 *out_y0, u32 *out_h) {
+    if (sm == 2u || src_h >= 200u ||
+        (sm == 3u && (og_mode == 1u || og_mode == 2u || og_mode == 6u || ff60_mode == 2u))) {
+        *out_y0 = 0u;
+        *out_h  = LH_OUT_H;
+    } else if (sm == 3u && ((og_mode >= 3u && og_mode <= 5u) || ff60_mode == 3u)) {
+        *out_y0 = 106u;
+        *out_h  = 268u;
+    } else {
+        *out_y0 = LH_ACTIVE_Y0;
+        *out_h  = LH_ACTIVE_H;
+    }
+}
+
 #ifndef HOST_TEST
+#if !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#endif
 static const volatile struct ffx_hdr H = {
     FFX_MAGIC, FFX_VERSION, 0UL, 0UL,
     0x40u, 0u, 0u, 0u, 0u, FFX_NROWS, 0u, 0u, { 0u, 0u }
@@ -502,6 +533,41 @@ static u32 probe_peer_scope_info(u32 *out_dmm_yield) {
         }
     }
     return __atomic_load_n(&dw[6], __ATOMIC_ACQUIRE); /* state->mode @ +0x18 */
+}
+
+/* Wave 40 lock-free peer og_menu_c2_v1 / og_menu_pal_c2_v1 probe (dw[3]=last: 1=4K 3:2, 2=5.7K 3:2, 3..5=2.4:1, 6=4:3 PAL) */
+static u32 probe_peer_og_mode(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    u64 fn_va = *(const volatile u64 *)(H.base + FFX_PEER_OG_LEAF_VA + 0xa8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0u;
+    u64 blk = fn_va & ~0xfffULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    if ((h32[0] != FFX_PEER_OG_MAGIC_NTSC && h32[0] != FFX_PEER_OG_MAGIC_PAL) ||
+        h32[1] != 1u || h64[1] != H.base) return 0u;
+    u32 e_avail = h32[6]; /* hdr.e_avail @ +0x18 */
+    u64 dp = h64[2];      /* hdr.data    @ +0x10 */
+    if (blk + (u64)e_avail != fn_va || dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0u;
+    u32 m = __atomic_load_n(&((const volatile u32 *)dp)[3], __ATOMIC_ACQUIRE);
+    return (m <= 6u) ? m : 0u;
+}
+
+/* Wave 40 lock-free peer ff60p_menu_c2_v1 probe (m: 1=FF60 16:9, 2=FF60 3:2 OG, 3=FF60 2.4:1) */
+static u32 probe_peer_ff60p_mode(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    u64 fn_va = *(const volatile u64 *)(H.base + FFX_PEER_FF60_LEAF_VA + 0xa8ULL);
+    if (fn_va < 0x10000ULL || (fn_va >= H.base && fn_va < H.base + 0x08000000ULL)) return 0u;
+    u64 blk = fn_va & ~0xfffULL;
+    const volatile u32 *h32 = (const volatile u32 *)blk;
+    const volatile u64 *h64 = (const volatile u64 *)blk;
+    u32 ver = h32[1];
+    if (h32[0] != FFX_PEER_FF60_MAGIC || (ver != 1u && ver != 2u) || h64[1] != H.base) return 0u;
+    u32 e_avail = h32[6];
+    u64 dp = h64[2];
+    if (blk + (u64)e_avail != fn_va || dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0u;
+    const volatile u32 *dw = (const volatile u32 *)dp;
+    u32 m = __atomic_load_n(&dw[(ver >= 2u) ? 9u : 3u], __ATOMIC_ACQUIRE);
+    return (m <= 3u) ? m : 0u;
 }
 
 /* Urgent zero-throttle appFw redraw wakeup (DRAW_STATE_B = 0, identical to scope_osd v4!) */
@@ -877,6 +943,8 @@ extern u32  ffx_host_sysmode(void);
 extern u32  ffx_host_rec_status(void);
 extern u32  ffx_host_active_sid(void);
 extern u32  ffx_host_peer_scope(u32 *out_dmm_yield);
+extern u32  ffx_host_peer_og_mode(void);
+extern u32  ffx_host_peer_ff60_mode(void);
 extern u64  ffx_host_monotonic_ms(void);
 extern void ffx_host_sleep_ms(u32 ms);
 extern void ffx_host_request_redraw(void);
@@ -894,6 +962,8 @@ static u32  read_sysmode(void)       { return ffx_host_sysmode(); }
 static u32  read_rec_status(void)    { return ffx_host_rec_status(); }
 static u32  read_active_sid(void)    { return ffx_host_active_sid(); }
 static u32  probe_peer_scope_info(u32 *y) { return ffx_host_peer_scope(y); }
+static u32  probe_peer_og_mode(void)      { return ffx_host_peer_og_mode(); }
+static u32  probe_peer_ff60p_mode(void)   { return ffx_host_peer_ff60_mode(); }
 static u64  read_monotonic_ms(void)  { return ffx_host_monotonic_ms(); }
 static void sleep_ms(u32 ms)         { ffx_host_sleep_ms(ms); }
 static void request_appfw_redraw(void) { ffx_host_request_redraw(); DATA()->wakeup_calls++; }
@@ -1076,21 +1146,18 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
     u32 src_kind = 0u;
     u32 dup_frame = 0u;
 
-    /* Wave 38 60fps Cadence Fix (verified cpapp-b.bin 0x00a46fa6 vs 0x0015e07c):
-     *   Step 1A: Prefer LC PRC (0x0169d840, 192 B RO DMA = 2.67x smaller!) updated UNCONDITIONALLY
-     *            on EVERY LiveView frame (60fps even when AI Subject Recognition / PowerSave throttles
-     *            AdamSequencer!). Dedup on (widx=0x4C, id@+0x54, seq@+0x50, id@+0x58, y_phys).
-     *   Step 1B: Seamless fallback to AdamSequencer 4-slot PRC L1 ring (0x01211c80, 512 B RO DMA). */
-    u8 lc_raw[FFX_CP_PRC_LC_LEN];
-    if (ffx_cp_read_ro(io, FFX_CP_PRC_LC_BASE, lc_raw, FFX_CP_PRC_LC_LEN) &&
-        ffx_parse_prc_slot_l1(lc_raw + FFX_CP_PRC_LC_OFF, FFX_PRC_LC_SPAN, &pd)) {
-        src_kind = 2u;
+    /* Wave 40 Zero-Lag Capture Fix (matching proven 60fps scope_osd_block.c:1636!):
+     *   Step 1A: Prefer AdamSequencer 4-slot completion-synchronized PRC L1 ring (0x01211c80, 512 B RO DMA)
+     *            which advances widx/ring_count/frame_seq on EVERY completed LiveView frame — eliminates the
+     *            ~0.5-1.0 s trailing lag caused by LC PRC AE-metering cadence stalls!
+     *   Step 1B: Seamless fallback to LC PRC (0x0169d840, 192 B RO DMA) with anti-stall cap (max 2 consecutive
+     *            dedup skips) so a static AE-metering descriptor word can NEVER freeze Live Film FX! */
+    u8 adam_raw[FFX_CP_PRC_ADAM_LEN];
+    if (ffx_cp_read_ro(io, FFX_CP_PRC_ADAM_BASE, adam_raw, FFX_CP_PRC_ADAM_LEN) &&
+        ffx_parse_adam_ring_l1(adam_raw + FFX_CP_PRC_ADAM_OFF, FFX_PRC_ADAM_SPAN, &pd, &tok)) {
+        src_kind = 1u;
         have_tok = 1u;
-        tok.widx       = 0x4Cu; /* 'L' distinguishes LC PRC token from AdamSequencer widx 0..3 */
-        tok.ring_count = ffx_rd32(lc_raw + FFX_CP_PRC_LC_OFF + 0x54u);
-        tok.frame_seq  = pd.frame_seq;
-        tok.frame_id   = pd.frame_id;
-        tok.y_phys     = pd.y_phys;
+        d->lc_dup_streak = 0u;
         u32 has_hw_seq = (tok.ring_count != 0u || tok.frame_seq != 0u || tok.frame_id != 0u) ? 1u : 0u;
         if (!preset_changed && has_hw_seq && d->has_adam_tok &&
             ffx_adam_tok_eq(&tok, &d->last_adam_tok) &&
@@ -1098,16 +1165,25 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
             dup_frame = 1u;
         }
     } else {
-        u8 adam_raw[FFX_CP_PRC_ADAM_LEN];
-        if (ffx_cp_read_ro(io, FFX_CP_PRC_ADAM_BASE, adam_raw, FFX_CP_PRC_ADAM_LEN) &&
-            ffx_parse_adam_ring_l1(adam_raw + FFX_CP_PRC_ADAM_OFF, FFX_PRC_ADAM_SPAN, &pd, &tok)) {
-            src_kind = 1u;
+        u8 lc_raw[FFX_CP_PRC_LC_LEN];
+        if (ffx_cp_read_ro(io, FFX_CP_PRC_LC_BASE, lc_raw, FFX_CP_PRC_LC_LEN) &&
+            ffx_parse_prc_slot_l1(lc_raw + FFX_CP_PRC_LC_OFF, FFX_PRC_LC_SPAN, &pd)) {
+            src_kind = 2u;
             have_tok = 1u;
+            tok.widx       = 0x4Cu;
+            tok.ring_count = ffx_rd32(lc_raw + FFX_CP_PRC_LC_OFF + 0x54u);
+            tok.frame_seq  = pd.frame_seq;
+            tok.frame_id   = pd.frame_id;
+            tok.y_phys     = pd.y_phys;
             u32 has_hw_seq = (tok.ring_count != 0u || tok.frame_seq != 0u || tok.frame_id != 0u) ? 1u : 0u;
             if (!preset_changed && has_hw_seq && d->has_adam_tok &&
                 ffx_adam_tok_eq(&tok, &d->last_adam_tok) &&
+                d->lc_dup_streak < 2u &&
                 __atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) != 0u) {
                 dup_frame = 1u;
+                d->lc_dup_streak++;
+            } else {
+                d->lc_dup_streak = 0u;
             }
         }
     }
@@ -1213,16 +1289,35 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
         d->last_grain_ms = now_ms ? now_ms : (d->last_grain_ms + FFX_GRAIN_CADENCE_MS);
     }
 
-    /* Aspect mapping: 320x180 (16:9) -> [60..420), 320x213 (3:2 OG / Stills) -> [0..480) */
-    u32 out_y0 = (src_h >= 200u) ? 0u : LH_ACTIVE_Y0;
-    u32 out_h  = (src_h >= 200u) ? LH_OUT_H : LH_ACTIVE_H;
+    /* Wave 40 Full-Frame Open Gate & Stills Viewport Mapping:
+     *   Stills (sm==2) OR Open Gate Movie (og_mode in {1,2,6} / ff60_mode==2) OR src_h>=200 -> FULL [0..480)!
+     *   2.4:1 CinemaScope Movie (og_mode in {3..5} / ff60_mode==3) -> [106..374)!
+     *   Stock 16:9 Movie -> [60..420)! */
+    u32 og_mode   = (sm == 3u) ? probe_peer_og_mode() : 0u;
+    u32 ff60_mode = (sm == 3u) ? probe_peer_ff60p_mode() : 0u;
+    u32 out_y0 = LH_ACTIVE_Y0;
+    u32 out_h  = LH_ACTIVE_H;
+    ffx_compute_active_band(sm, src_h, og_mode, ff60_mode, &out_y0, &out_h);
 
-    /* Step 4: ARM64 Cortex-A53 NEON optical halation + 35mm band-pass film grain synthesis! */
-    lh_render_surface_ex(
-        &sc->lh, &cfg,
-        sc->uyvy_buf, src_h, stride,
-        sc->fb[back], out_y0, out_h,
-        d->grain_frame_idx, 1u);
+    /* Step 4: ARM64 Cortex-A53 NEON optical halation + 35mm band-pass film grain synthesis!
+     *   - Halation-only presets (250D / 800T): Wave 40 half-res 320x240 + row_nz bitmask (4x fewer pixels,
+     *     fits in L2 cache, skips empty rows on BOTH worker & UI thread -> sub-2ms zero-lag tracking!)
+     *   - Grain / Combined Cinema presets: full native 640x480 for crisp 1:1 35mm grain texture! */
+    if (cfg.halation_enable && !cfg.grain_enable) {
+        sc->fb_is_half[back] = 1u;
+        lh_render_halation_half_ex(
+            &sc->lh, &cfg,
+            sc->uyvy_buf, src_h, stride,
+            sc->fb[back], out_y0 >> 1u, out_h >> 1u,
+            sc->fb_row_nz[back]);
+    } else {
+        sc->fb_is_half[back] = 0u;
+        lh_render_surface_ex(
+            &sc->lh, &cfg,
+            sc->uyvy_buf, src_h, stride,
+            sc->fb[back], out_y0, out_h,
+            d->grain_frame_idx, 1u);
+    }
 
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
         __atomic_load_n(&d->preset, __ATOMIC_ACQUIRE) != preset) {
@@ -1394,7 +1489,12 @@ u32 ffx_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fm
         ah  = LH_ACTIVE_H;
     }
 
-    lh_blit_surface_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, sc->fb[fidx], ay0, ah);
+    if (sc->fb_is_half[fidx]) {
+        lh_blit_half_surface_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                       sc->fb[fidx], ay0 >> 1u, ah >> 1u, sc->fb_row_nz[fidx]);
+    } else {
+        lh_blit_surface_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, sc->fb[fidx], ay0, ah);
+    }
 
     d->drawn_seq = rseq;
     d->frames_blitted++;
@@ -1405,7 +1505,9 @@ u32 ffx_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fm
 /* =========================================================================
  * 5 Native Sony Menu Callbacks (ffx_avail pinned @ +0x40 for leaf+0xa8 discovery!)
  * ========================================================================= */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#endif
 u32 ffx_avail(void) {
     ensure_labels();
     return 0u; /* 0 = ENABLED / AVAILABLE in both Stills & Movie */

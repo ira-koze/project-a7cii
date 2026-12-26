@@ -183,6 +183,33 @@ static const uint8_t *find_sub(const uint8_t *hay, uint32_t hlen, const char *ne
     return NULL;
 }
 
+static int g_w40_fsys_scenario = 0;
+static u32 g_w40_fsys_probes = 0u;
+static u32 g_w40_fsys_nand_probes = 0u;
+static u32 g_w40_fsys_mount_mask = 0u;
+
+static int w40_mock_gdl(const char *dev) {
+    g_w40_fsys_probes++;
+    if (dev && strstr(dev, "nflash") != NULL) g_w40_fsys_nand_probes++;
+    if (g_w40_fsys_scenario == 1) {
+        if (dev && strcmp(dev, "/dev/mmca") == 0)  return 0;
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'A';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 2) {
+        if (dev && strcmp(dev, "/dev/mmcaa") == 0) return 'a';
+        if (dev && strcmp(dev, "/dev/mmcba") == 0) return 'B';
+        return 0;
+    }
+    if (g_w40_fsys_scenario == 3) {
+        if (dev && strcmp(dev, "/dev/nflasha15") == 0) return 'Z';
+        return 0;
+    }
+    return 0;
+}
+
+static u32 w40_mock_gmd(void) { return g_w40_fsys_mount_mask; }
+
 int main(void) {
     /* 1. Pure-integer log2 Q12 & Gain-Map luminance math accuracy */
     CHECK(uhdr_log2_u32_q12(1u) == 0, "log2(1) == 0");
@@ -508,6 +535,34 @@ int main(void) {
             CHECK(strcmp(joined, "A:/DCIM/105UHDR/UHDR0001.JPG") == 0,
                   "Fsys_Rename dirname(old)+basename(dst) produces exact target path");
         }
+    }
+
+    /* 5c. Wave 40 (#339): Ver. 2.01 /dev/mmcaa MBR-SDHC/SDXC probe + 0-NAND fail-closed */
+    {
+        char drvs[8];
+        g_w40_fsys_scenario = 1; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = (1u << ('A' - 'A'));
+        u32 n1 = uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs);
+        CHECK(n1 == 1u && drvs[0] == 'A' && g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+              "W40 /dev/mmca==0 & /dev/mmcaa=='A' collects 'A' cleanly (0 NAND probes)");
+        u32 n1b = uhdr_collect_sd_drives(w40_mock_gdl, NULL, drvs);
+        CHECK(n1b == 1u && drvs[0] == 'A',
+              "W40 optional Fsys_GetMountDrives==NULL still collects /dev/mmcaa -> 'A'");
+        g_w40_fsys_mount_mask = (1u << ('B' - 'A'));
+        CHECK(uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs) == 0u,
+              "W40 cross-check rejects 'A' when Fsys_GetMountDrives bit 'A' is 0");
+
+        g_w40_fsys_scenario = 2; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = (1u << ('A' - 'A')) | (1u << ('B' - 'A'));
+        u32 n2 = uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs);
+        CHECK(n2 == 2u && drvs[0] == 'A' && drvs[1] == 'B' && g_w40_fsys_nand_probes == 0u,
+              "W40 dual-slot /dev/mmcaa ('a') + /dev/mmcba ('B') collects ['A','B']");
+
+        g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
+        g_w40_fsys_mount_mask = 0xFFFFFFFFu;
+        CHECK(uhdr_collect_sd_drives(w40_mock_gdl, w40_mock_gmd, drvs) == 0u &&
+              g_w40_fsys_probes == 14u && g_w40_fsys_nand_probes == 0u,
+              "W40 NAND-only (/dev/nflasha15 mounted) fails closed (0 drives, 0 NAND probes!)");
     }
 
     /* L38 Shutdown / Off teardown */

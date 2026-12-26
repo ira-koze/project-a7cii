@@ -1431,6 +1431,382 @@ static int test_sfx_hardware_gate_and_mute(void) {
     return 0;
 }
 
+/* =========================================================================
+ * Test 9: Wave 40 Non-DOOM Arcade Polish (Rain, Snake, Breakout + Unified SFX)
+ * ========================================================================= */
+static u32 count_active_sparks(const ar_spark_t *sp, u32 cap) {
+    u32 n = 0u;
+    for (u32 i = 0u; i < cap; i++) if (sp[i].life > 0u) n++;
+    return n;
+}
+
+static int test_all_games_polish_and_sfx(void) {
+    arcade_scratch_t sc;
+    arcade_input_t inp;
+
+    /* 9a. Digital Rain (Mode 2) & Rain Over LiveView (Mode 3): Surge, Palette, Sparks & Worker SFX */
+    reset_host_env();
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_RAIN_BLACK);
+    g_arcade_host_data.mode        = ARCADE_MODE_RAIN_BLACK;
+    g_arcade_host_data.phase       = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq   = 1u;
+    g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+    g_mock_sm = 2u; g_mock_sid = 0u; g_mock_rec = 0u;
+    g_mock_silent = AR_SILENT_OFF; g_mock_asig = AR_ASIG_ON;
+
+    /* Speed up -> KindID 4 (FOCUSLOCK) */
+    g_mock_inp.held = AR_BTN_UP; g_mock_inp.pressed = AR_BTN_UP;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.rain.speed_mul == 3u && g_mock_sfx_calls == 1u && g_mock_last_sfx_kind == 4u);
+
+    /* Wait out 4-tick SFX cooldown, then Data Surge -> KindID 2 (SHA) + wave + sparks! */
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+    for (u32 t = 0u; t < 5u; t++) CHECK(arcade_worker_step(&sc) == 1);
+    g_mock_inp.held = AR_BTN_ACTION; g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.rain.surge_ticks == 18u && sc.rain.surge_count == 1u && sc.rain.wave_y > 0);
+    CHECK(count_active_sparks(sc.rain.sparks, AR_MAX_SPARKS) >= 8u);
+    CHECK(g_mock_sfx_calls == 2u && g_mock_last_sfx_kind == 2u);
+
+    /* Wait out cooldown, then DISP palette cycle -> KindID 3 (KASHA) */
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+    for (u32 t = 0u; t < 5u; t++) CHECK(arcade_worker_step(&sc) == 1);
+    g_mock_inp.held = AR_BTN_MAP; g_mock_inp.pressed = AR_BTN_MAP;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.rain.palette == 1u && g_mock_sfx_calls == 3u && g_mock_last_sfx_kind == 3u);
+
+    /* Toggle Fn mute -> subsequent surge muted cleanly! */
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+    for (u32 t = 0u; t < 5u; t++) CHECK(arcade_worker_step(&sc) == 1);
+    g_mock_inp.held = AR_BTN_MUTE; g_mock_inp.pressed = AR_BTN_MUTE;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.rain.sfx_muted == 1u);
+    g_mock_inp.held = AR_BTN_ACTION; g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 3u && g_arcade_host_data.sfx_muted_skips == 1u);
+
+    /* Mode 3 Rain Over LiveView also dispatches worker SFX when unmuted */
+    g_arcade_host_data.mode = ARCADE_MODE_RAIN_LIVE;
+    sc.rain.sfx_muted = 0u;
+    g_arcade_host_data.sfx_cooldown = 0u;
+    g_mock_inp.held = AR_BTN_ACTION; g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 4u && g_mock_last_sfx_kind == 2u);
+
+    /* 9b. Cinema Snake (Mode 4): Combo, Golden Bonus Reel, CRT Toggle, Sparks, HUD & Worker SFX */
+    reset_host_env();
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_SNAKE);
+    g_arcade_host_data.mode        = ARCADE_MODE_SNAKE;
+    g_arcade_host_data.phase       = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq   = 1u;
+    g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+    g_mock_sm = 2u; g_mock_sid = 0u; g_mock_rec = 0u;
+    g_mock_silent = AR_SILENT_OFF; g_mock_asig = AR_ASIG_ON;
+
+    /* Eat 1st apple via worker -> +10, combo=1, KindID 4 (FOCUSLOCK), sparks! */
+    sc.snake.food_x = (u8)(sc.snake.body_x[0] + 1u);
+    sc.snake.food_y = sc.snake.body_y[0];
+    sc.snake.step_cnt = (u8)(sc.snake.step_div - 1u);
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.snake.score == 10u && sc.snake.combo == 1u && sc.snake.eat_flash_ticks > 0u);
+    CHECK(count_active_sparks(sc.snake.sparks, AR_MAX_SPARKS) >= 8u);
+    CHECK(g_mock_sfx_calls == 1u && g_mock_last_sfx_kind == 4u);
+
+    /* Wait cooldown & eat 2nd apple inside combo window -> +20 (score=30), SPEED UP -> KindID 5 (RECSTART)! */
+    for (u32 t = 0u; t < 4u; t++) {
+        sc.snake.step_cnt = 0u;
+        CHECK(arcade_worker_step(&sc) == 1);
+    }
+    sc.snake.food_x = (u8)(sc.snake.body_x[0] + 1u);
+    sc.snake.food_y = sc.snake.body_y[0];
+    sc.snake.step_cnt = (u8)(sc.snake.step_div - 1u);
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.snake.score == 30u && sc.snake.combo == 2u && sc.snake.step_div == 4u);
+    CHECK(sc.snake.msg_code == AR_BANNER_SPEED_UP);
+    CHECK(g_mock_sfx_calls == 2u && g_mock_last_sfx_kind == 5u);
+
+    /* Eat 3 more apples -> spawns Golden Bonus Reel on 5th apple! */
+    memset(&inp, 0, sizeof(inp));
+    for (u32 k = 0u; k < 3u; k++) {
+        sc.snake.food_x = (u8)(sc.snake.body_x[0] + 1u);
+        sc.snake.food_y = sc.snake.body_y[0];
+        sc.snake.step_cnt = (u8)(sc.snake.step_div - 1u);
+        arcade_scratch_step(&sc, ARCADE_MODE_SNAKE, &inp);
+    }
+    CHECK(sc.snake.apples_eaten == 5u && sc.snake.bonus_active == 1u && sc.snake.bonus_ticks == 150u);
+
+    /* Eat Golden Bonus Reel -> +50 pts, GOLD REEL banner, AR_SFX_KILL! */
+    u32 score_before_gold = sc.snake.score;
+    sc.snake.bonus_x = (u8)(sc.snake.body_x[0] + 1u);
+    sc.snake.bonus_y = sc.snake.body_y[0];
+    sc.snake.step_cnt = (u8)(sc.snake.step_div - 1u);
+    arcade_scratch_step(&sc, ARCADE_MODE_SNAKE, &inp);
+    CHECK(sc.snake.bonus_active == 0u && sc.snake.score == score_before_gold + 50u);
+    CHECK(sc.snake.msg_code == AR_BANNER_GOLD_REEL && sc.snake.sfx_pending == AR_SFX_KILL);
+
+    /* Render 640x480 RGBA4444 & 1024x768 ABGR8888 Snake with metallic STBAR + sparks + canary */
+    {
+        u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+        CHECK(fb != NULL);
+        CHECK(arcade_scratch_render(&sc, ARCADE_MODE_SNAKE, fb, 640u, 480u, 640u, 1u) == 1u);
+        CHECK(check_fb16_canary(fb, 640u, 480u) == 1);
+        u32 diffs = 0u;
+        for (u32 i = 1u; i < 640u * 480u; i++) if (fb[i] != fb[i - 1u]) diffs++;
+        CHECK(diffs > 1500u);
+        free_fb16(fb);
+
+        u32 *fb32 = alloc_fb32(1024u, 768u, 0u);
+        CHECK(fb32 != NULL);
+        CHECK(arcade_scratch_render(&sc, ARCADE_MODE_SNAKE, fb32, 1024u, 768u, 1024u, 2u) == 1u);
+        CHECK(check_fb32_canary(fb32, 1024u, 768u) == 1);
+        free_fb32(fb32);
+    }
+
+    /* Wall crash via worker -> KindID 6 (RECSTOP) + pain flash! */
+    sc.snake.body_x[0] = (u8)(AR_SNAKE_W - 1u);
+    sc.snake.dir = AR_SNAKE_DIR_RIGHT;
+    sc.snake.next_dir = AR_SNAKE_DIR_RIGHT;
+    sc.snake.step_cnt = (u8)(sc.snake.step_div - 1u);
+    g_arcade_host_data.sfx_cooldown = 0u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.snake.game_over == 1u && sc.snake.pain_ticks > 0u);
+    CHECK(g_mock_sfx_calls == 3u && g_mock_last_sfx_kind == 6u);
+
+    /* 9c. Lens Breakout (Mode 5): 2-Hit Titanium Armor Bricks, Power-Ups, Ball Trail & Worker SFX */
+    reset_host_env();
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_BREAKOUT);
+    g_arcade_host_data.mode        = ARCADE_MODE_BREAKOUT;
+    g_arcade_host_data.phase       = ARCADE_PHASE_ACTIVE;
+    g_arcade_host_data.ready_seq   = 1u;
+    g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+    g_mock_sm = 2u; g_mock_sid = 0u; g_mock_rec = 0u;
+    g_mock_silent = AR_SILENT_OFF; g_mock_asig = AR_ASIG_ON;
+
+    /* Stage 1 top row must be 2-hit titanium armor (hp==2), rows 1..5 glass (hp==1) */
+    for (u32 c = 0u; c < AR_BRK_COLS; c++) CHECK(sc.brk.bricks[c] == 2u);
+    for (u32 i = AR_BRK_COLS; i < AR_BRK_TOTAL; i++) CHECK(sc.brk.bricks[i] == 1u);
+
+    /* Launch ball -> KindID 2 (SHA) */
+    g_mock_inp.held = AR_BTN_ACTION; g_mock_inp.pressed = AR_BTN_ACTION;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.brk.serve_wait == 0u && g_mock_sfx_calls == 1u && g_mock_last_sfx_kind == 2u);
+    g_mock_inp.held = 0u; g_mock_inp.pressed = 0u;
+
+    /* Hit 2-hit armored brick[0] from open top corridor -> cracks 2->1, +20 pts, KindID 3 (KASHA)! */
+    sc.brk.ball_x_q8  = (10 + 27) << 8;
+    sc.brk.ball_y_q8  = 22 << 8;
+    sc.brk.ball_dx_q8 = 0;
+    sc.brk.ball_dy_q8 = 1024;
+    g_arcade_host_data.sfx_cooldown = 0u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.brk.bricks[0] == 1u && sc.brk.bricks_left == AR_BRK_TOTAL && sc.brk.score == 20u);
+    CHECK(sc.brk.msg_code == AR_BANNER_ARMOR_CRACK);
+    CHECK(g_mock_sfx_calls == 2u && g_mock_last_sfx_kind == 3u);
+    CHECK(count_active_sparks(sc.brk.sparks, AR_MAX_SPARKS) >= 6u);
+
+    /* Second hit shatters cracked brick[0] -> 1->0, +60 pts, bricks_left==59, KindID 4 (FOCUSLOCK)! */
+    sc.brk.ball_x_q8  = (10 + 27) << 8;
+    sc.brk.ball_y_q8  = 22 << 8;
+    sc.brk.ball_dx_q8 = 0;
+    sc.brk.ball_dy_q8 = 1024;
+    g_arcade_host_data.sfx_cooldown = 0u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.brk.bricks[0] == 0u && sc.brk.bricks_left == AR_BRK_TOTAL - 1u && sc.brk.score == 80u);
+    CHECK(g_mock_sfx_calls == 3u && g_mock_last_sfx_kind == 4u);
+
+    /* Falling WIDE power-up caught by paddle -> widens paddle +28 px + KindID 5 (RECSTART)! */
+    sc.brk.pups[0].active = 1u;
+    sc.brk.pups[0].kind   = AR_BRK_PUP_WIDE;
+    sc.brk.pups[0].x_q4   = (ar_i16)((sc.brk.pad_x + 40) << 4);
+    sc.brk.pups[0].y_q4   = (ar_i16)((AR_BRK_PAD_Y - 2) << 4);
+    g_arcade_host_data.sfx_cooldown = 0u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(sc.brk.pups[0].active == 0u && sc.brk.wide_ticks == 320u);
+    CHECK(ar_brk_cur_pad_w(&sc.brk) == AR_BRK_PAD_W + 28);
+    CHECK(g_mock_sfx_calls == 4u && g_mock_last_sfx_kind == 5u);
+
+    /* Render 640x480 RGBA4444 & 1024x768 ABGR8888 Breakout with metallic STBAR + armor + canary */
+    {
+        u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+        CHECK(fb != NULL);
+        CHECK(arcade_scratch_render(&sc, ARCADE_MODE_BREAKOUT, fb, 640u, 480u, 640u, 1u) == 1u);
+        CHECK(check_fb16_canary(fb, 640u, 480u) == 1);
+        u32 diffs = 0u;
+        for (u32 i = 1u; i < 640u * 480u; i++) if (fb[i] != fb[i - 1u]) diffs++;
+        CHECK(diffs > 2000u);
+        free_fb16(fb);
+
+        u32 *fb32 = alloc_fb32(1024u, 768u, 0u);
+        CHECK(fb32 != NULL);
+        CHECK(arcade_scratch_render(&sc, ARCADE_MODE_BREAKOUT, fb32, 1024u, 768u, 1024u, 2u) == 1u);
+        CHECK(check_fb32_canary(fb32, 1024u, 768u) == 1);
+        free_fb32(fb32);
+    }
+
+    /* Stage 2 spawns 2 rows of 2-hit metallic armor bricks! */
+    sc.brk.stage = 2u;
+    ar_brk_reset_bricks(&sc.brk);
+    for (u32 c = 0u; c < AR_BRK_COLS * 2u; c++) CHECK(sc.brk.bricks[c] == 2u);
+    for (u32 c = AR_BRK_COLS * 2u; c < AR_BRK_TOTAL; c++) CHECK(sc.brk.bricks[c] == 1u);
+
+    /* Silent Mode ON silences Breakout SFX cleanly! */
+    g_mock_silent = AR_SILENT_ON;
+    sc.brk.serve_wait = 0u;
+    sc.brk.ball_y_q8  = (AR_BRK_FIELD_H + AR_BRK_BALL_R) << 8;
+    sc.brk.ball_dy_q8 = 1024;
+    g_arcade_host_data.sfx_cooldown = 0u;
+    CHECK(arcade_worker_step(&sc) == 1);
+    CHECK(g_mock_sfx_calls == 4u && g_arcade_host_data.sfx_muted_skips == 1u);
+    return 0;
+}
+
+static int save_fb16_as_ppm(const u16 *fb, u32 w, u32 h, const char *path) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return 1;
+    fprintf(fp, "P6\n%u %u\n255\n", w, h);
+    for (u32 i = 0u; i < w * h; i++) {
+        u16 px = fb[i];
+        u8 rgb[3];
+        rgb[0] = (u8)(((px >> 12u) & 0xFu) * 17u);
+        rgb[1] = (u8)(((px >>  8u) & 0xFu) * 17u);
+        rgb[2] = (u8)(((px >>  4u) & 0xFu) * 17u);
+        if (fwrite(rgb, 1u, 3u, fp) != 3u) { fclose(fp); return 1; }
+    }
+    fclose(fp);
+    return 0;
+}
+
+static int write_rain_preview_ppm(const char *path) {
+    arcade_scratch_t sc;
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_RAIN_BLACK);
+    arcade_input_t inp;
+    memset(&inp, 0, sizeof(inp));
+    for (u32 t = 0u; t < 24u; t++) arcade_scratch_step(&sc, ARCADE_MODE_RAIN_BLACK, &inp);
+    inp.pressed = AR_BTN_UP | AR_BTN_ACTION;
+    arcade_scratch_step(&sc, ARCADE_MODE_RAIN_BLACK, &inp);
+    memset(&inp, 0, sizeof(inp));
+    for (u32 t = 0u; t < 6u; t++) arcade_scratch_step(&sc, ARCADE_MODE_RAIN_BLACK, &inp);
+
+    u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+    if (!fb) return 1;
+    int rc = 1;
+    if (arcade_scratch_render(&sc, ARCADE_MODE_RAIN_BLACK, fb, 640u, 480u, 640u, 1u) == 1u &&
+        check_fb16_canary(fb, 640u, 480u) == 1) {
+        rc = save_fb16_as_ppm(fb, 640u, 480u, path);
+    }
+    free_fb16(fb);
+    return rc;
+}
+
+static int write_snake_preview_ppm(const char *path) {
+    arcade_scratch_t sc;
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_SNAKE);
+    /* Stage iconic live Cinema Snake action frame: long coiled 3D-beveled emerald snake,
+     * directional eyes + flicking forked tongue approaching crimson apple, active Golden Reel,
+     * 3X COMBO flash banner, spark burst & live reactive Viper Mascot STBAR! */
+    static const u8 sx[14] = { 18,17,16,15,14,13,12,12,12,12,11,10,9,8 };
+    static const u8 sy[14] = {  9, 9, 9, 9, 9, 9, 9,10,11,12,12,12,12,12 };
+    sc.snake.len               = 14u;
+    sc.snake.dir               = AR_SNAKE_DIR_RIGHT;
+    sc.snake.next_dir          = AR_SNAKE_DIR_RIGHT;
+    for (u32 i = 0u; i < 14u; i++) { sc.snake.body_x[i] = sx[i]; sc.snake.body_y[i] = sy[i]; }
+    sc.snake.food_x            = 21u;
+    sc.snake.food_y            = 9u;
+    sc.snake.bonus_active      = 1u;
+    sc.snake.bonus_x           = 25u;
+    sc.snake.bonus_y           = 5u;
+    sc.snake.bonus_ticks       = 108u;
+    sc.snake.score             = 240u;
+    sc.snake.high_score        = 480u;
+    sc.snake.combo             = 3u;
+    sc.snake.combo_ticks       = 60u;
+    sc.snake.step_div          = 3u;
+    sc.snake.eat_flash_ticks   = 8u;
+    sc.snake.bonus_flash_ticks = 4u;
+    sc.snake.msg_code          = AR_BANNER_COMBO_3X;
+    sc.snake.msg_ticks         = 24u;
+    sc.snake.tick              = 16u;
+    ar_sparks_spawn(sc.snake.sparks, &sc.snake.rng, 21 * 18 + 9, 9 * 18 + 9, 12u, AR_PAIR16(0xFF7Fu, 0xF44Fu));
+    for (u32 st = 0u; st < 5u; st++) ar_sparks_step(sc.snake.sparks, 0);
+
+    u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+    if (!fb) return 1;
+    int rc = 1;
+    if (arcade_scratch_render(&sc, ARCADE_MODE_SNAKE, fb, 640u, 480u, 640u, 1u) == 1u &&
+        check_fb16_canary(fb, 640u, 480u) == 1) {
+        rc = save_fb16_as_ppm(fb, 640u, 480u, path);
+    }
+    free_fb16(fb);
+    return rc;
+}
+
+static int write_breakout_preview_ppm(const char *path) {
+    arcade_scratch_t sc;
+    memset(&sc, 0, sizeof(sc));
+    arcade_scratch_init_mode(&sc, ARCADE_MODE_BREAKOUT);
+    /* Stage iconic live Lens Breakout action frame: intact & cracked 2-hit titanium armor top row,
+     * carved neon brick field, blazing 3X combo plasma ball trail, shatter spark burst,
+     * falling WIDE power-up capsule, glowing knurled aperture paddle & live G-Master Iris STBAR! */
+    sc.brk.serve_wait      = 0u;
+    sc.brk.score           = 680u;
+    sc.brk.high_score      = 1240u;
+    sc.brk.stage           = 2u;
+    sc.brk.lives           = 3u;
+    sc.brk.combo           = 3u;
+    sc.brk.pad_x           = 254;
+    sc.brk.pad_flash_ticks = 6u;
+    sc.brk.msg_code        = AR_BANNER_COMBO_3X;
+    sc.brk.msg_ticks       = 24u;
+    sc.brk.tick            = 24u;
+    ar_brk_reset_bricks(&sc.brk);
+    /* Carve dynamic mid-game battle channel + show cracked armored bricks (hp==1 on armor rows)! */
+    sc.brk.bricks[0 * AR_BRK_COLS + 4] = 1u; /* cracked titanium */
+    sc.brk.bricks[0 * AR_BRK_COLS + 5] = 1u;
+    sc.brk.bricks[1 * AR_BRK_COLS + 4] = 1u;
+    sc.brk.bricks[1 * AR_BRK_COLS + 5] = 0u;
+    sc.brk.bricks[2 * AR_BRK_COLS + 4] = 0u;
+    sc.brk.bricks[2 * AR_BRK_COLS + 5] = 0u;
+    sc.brk.bricks[3 * AR_BRK_COLS + 3] = 0u;
+    sc.brk.bricks[3 * AR_BRK_COLS + 4] = 0u;
+    sc.brk.bricks[3 * AR_BRK_COLS + 5] = 0u;
+    sc.brk.bricks[4 * AR_BRK_COLS + 4] = 0u;
+    sc.brk.bricks[4 * AR_BRK_COLS + 5] = 0u;
+    sc.brk.bricks[4 * AR_BRK_COLS + 6] = 0u;
+    sc.brk.bricks[5 * AR_BRK_COLS + 4] = 0u;
+    sc.brk.bricks[5 * AR_BRK_COLS + 5] = 0u;
+    /* Ball arcing downward-right with fiery 3X trail */
+    sc.brk.ball_x_q8 = 312 << 8;
+    sc.brk.ball_y_q8 = 196 << 8;
+    sc.brk.trail_x[0] = 288; sc.brk.trail_y[0] = 152;
+    sc.brk.trail_x[1] = 296; sc.brk.trail_y[1] = 166;
+    sc.brk.trail_x[2] = 304; sc.brk.trail_y[2] = 180;
+    sc.brk.trail_x[3] = 310; sc.brk.trail_y[3] = 191;
+    sc.brk.trail_idx  = 0u;
+    /* Active falling WIDE & BONUS capsules */
+    sc.brk.pups[0].active = 1u; sc.brk.pups[0].kind = AR_BRK_PUP_WIDE;
+    sc.brk.pups[0].x_q4   = (ar_i16)(236 << 4); sc.brk.pups[0].y_q4 = (ar_i16)(262 << 4);
+    sc.brk.pups[1].active = 1u; sc.brk.pups[1].kind = AR_BRK_PUP_BONUS;
+    sc.brk.pups[1].x_q4   = (ar_i16)(392 << 4); sc.brk.pups[1].y_q4 = (ar_i16)(226 << 4);
+    /* Active brick shatter spark burst */
+    ar_sparks_spawn(sc.brk.sparks, &sc.brk.rng, 324, 96, 14u, AR_PAIR16(0xFE4Fu, 0xF34Fu));
+    for (u32 st = 0u; st < 5u; st++) ar_sparks_step(sc.brk.sparks, 2);
+
+    u16 *fb = alloc_fb16(640u, 480u, 0x0000u);
+    if (!fb) return 1;
+    int rc = 1;
+    if (arcade_scratch_render(&sc, ARCADE_MODE_BREAKOUT, fb, 640u, 480u, 640u, 1u) == 1u &&
+        check_fb16_canary(fb, 640u, 480u) == 1) {
+        rc = save_fb16_as_ppm(fb, 640u, 480u, path);
+    }
+    free_fb16(fb);
+    return rc;
+}
+
 static int write_doom_preview_ppm(const char *path) {
     arcade_scratch_t sc;
     memset(&sc, 0, sizeof(sc));
@@ -1498,18 +1874,34 @@ int main(int argc, char **argv) {
     if (test_key_guard_swallow_and_passthrough() != 0) return 1;
     if (test_cp_widget_hide_and_restore() != 0) return 1;
     if (test_sfx_hardware_gate_and_mute() != 0) return 1;
+    if (test_all_games_polish_and_sfx() != 0) return 1;
 #if defined(__aarch64__) && defined(__linux__) && defined(ARCD_HAS_CAVE_BYTES)
     if (run_real_aarch64_cave_exec_test() != 0) return 1;
 #endif
     for (int i = 1; i + 1 < argc; i++) {
         if (strcmp(argv[i], "--preview") == 0) {
             if (write_doom_preview_ppm(argv[i + 1]) != 0) {
-                fprintf(stderr, "FAIL: could not write preview PPM to %s\n", argv[i + 1]);
+                fprintf(stderr, "FAIL: could not write doom preview PPM to %s\n", argv[i + 1]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--preview-rain") == 0) {
+            if (write_rain_preview_ppm(argv[i + 1]) != 0) {
+                fprintf(stderr, "FAIL: could not write rain preview PPM to %s\n", argv[i + 1]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--preview-snake") == 0) {
+            if (write_snake_preview_ppm(argv[i + 1]) != 0) {
+                fprintf(stderr, "FAIL: could not write snake preview PPM to %s\n", argv[i + 1]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--preview-breakout") == 0) {
+            if (write_breakout_preview_ppm(argv[i + 1]) != 0) {
+                fprintf(stderr, "FAIL: could not write breakout preview PPM to %s\n", argv[i + 1]);
                 return 1;
             }
         }
     }
-    printf("ALL %d UNIT ASSERTIONS PASSED (Authentic E1M1 DOOM + Digital Rain + LiveView + Snake + Breakout + Key-Guard + CP Widget + Gated SFX + Auto-Exit)\n",
+    printf("ALL %d UNIT ASSERTIONS PASSED (Authentic E1M1 DOOM + Digital Rain CRT + LiveView + Cinema Snake + Lens Breakout + Unified Gated SFX + Key-Guard + CP Widget + Auto-Exit)\n",
            g_asserts);
     return 0;
 }

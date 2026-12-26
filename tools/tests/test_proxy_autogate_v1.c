@@ -9,7 +9,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 typedef uint8_t  u8;
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "proxy_autogate_cave_bytes.h"
 #endif
@@ -35,7 +35,7 @@ static int ref_proxy_policy(u32 w0, u32 w3, int has_ff60, u32 ff60_mode, int has
     return RES_PASS_ON;
 }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
 struct fake_ff60_hdr {
     u32 magic, version;
     u64 base;
@@ -298,7 +298,7 @@ int main(void) {
     CHK(ref_proxy_policy(0u, 7u, 0, 0u, 1) == RES_AUTO_MUTE, "Lab menus-only 60p auto-mutes");
     CHK(ref_proxy_policy(0u, 7u, 0, 0u, 0) == RES_PASS_ON,   "Plain menus-only stock 60p preserves Proxy");
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_cave();
 #endif
 

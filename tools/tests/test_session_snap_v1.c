@@ -97,7 +97,7 @@ static u32 g_rack_lim_lo    = 0u;
 static u32 g_rack_lim_hi    = 0u;
 
 /* Verify real AArch64 inline `svc #0` syscalls when compiled for ARM64 QEMU! */
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
 static inline long a64_sc1(long n, long a) {
     register long x8 __asm__("x8") = n, x0 __asm__("x0") = a;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
@@ -116,7 +116,7 @@ static inline long a64_sc4(long n, long a, long b, long c, long d) {
 #endif
 
 static void make_dir_portable(const char *path) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     (void)a64_sc3(SNAP_NR_MKDIRAT, SNAP_AT_FDCWD, (long)path, 0755L);
 #elif defined(_WIN32)
     (void)_mkdir(path);
@@ -126,7 +126,7 @@ static void make_dir_portable(const char *path) {
 }
 
 static int dir_exists_portable(const char *path) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     /* Prove exact AArch64 O_DIRECTORY = 0x4000 works on real Linux AArch64 kernel/QEMU! */
     long fd = a64_sc3(SNAP_NR_OPENAT, SNAP_AT_FDCWD, (long)path, SNAP_O_RDONLY | SNAP_O_DIRECTORY);
     if (fd >= 0) {
@@ -152,7 +152,7 @@ static int file_exists_portable(const char *path) {
 
 static int atomic_write_portable(const char *dir_path, const char *tmp_path, const char *dst_path,
                                  const void *buf, u32 len, u32 *out_err) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     long fd = a64_sc4(SNAP_NR_OPENAT, SNAP_AT_FDCWD, (long)tmp_path, SNAP_O_WR_NEW, 0644L);
     if (fd < 0) {
         if (out_err) *out_err = (u32)(-fd);
@@ -229,7 +229,7 @@ static int atomic_write_portable(const char *dir_path, const char *tmp_path, con
 }
 
 static int read_file_portable(const char *path, void *buf, u32 len, u32 *out_err) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     long fd = a64_sc3(SNAP_NR_OPENAT, SNAP_AT_FDCWD, (long)path, SNAP_O_RDONLY);
     if (fd < 0) {
         if (out_err) *out_err = (u32)(-fd);
@@ -267,7 +267,7 @@ static int read_file_portable(const char *path, void *buf, u32 len, u32 *out_err
 }
 
 static int unlink_portable(const char *path) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__linux__)
     long r = a64_sc3(SNAP_NR_UNLINKAT, SNAP_AT_FDCWD, (long)path, 0L);
     return (r == 0 || r == -2L) ? 1 : 0;
 #else

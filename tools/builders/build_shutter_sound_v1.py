@@ -113,8 +113,8 @@ ROW_LABELS   = [
     "Film SLR Mech",
     "Hasselblad Leaf",
     "Contax G2 Snick",
-    "Soft Studio Tick",
     "SD Custom WAV",
+    "Dial Switch SFX",
     "Preview Sound",
 ]
 
@@ -152,8 +152,20 @@ APPFW_AUDIO_VOL_OFF          = 0x07E73600
 APPFW_SET_AUDIO_SIGNALS_IPC  = 0x034C73D8
 APPFW_GETTER_SHUTTER_FIELD   = 0x028681AC
 APPFW_SHUTTER_FIELD_OFF      = 0x07E6F200
-APPFW_GETTER_STILL_STAT      = 0x0285F248  # PRM 0x0180 still_image_shooting_status (u8 @ 0x07E5D5F0)
+APPFW_GETTER_STILL_STAT      = 0x0285F248  # PRM 0x0180 Stills standby mode flag (u8 @ 0x07E5D5F0 -> Dial Switch SFX!)
 APPFW_STILL_STAT_OFF         = 0x07E5D5F0
+APPFW_GETTER_CAP_ACTIVE      = 0x0285E02C  # SID 0x10c REAL capture-in-progress flag (u32 @ 0x07E5BB38, 0x034a799c!)
+APPFW_CAP_ACTIVE_OFF         = 0x07E5BB38
+APPFW_GETTER_CAP_FLAG        = 0x02862D50  # SID 0x344 REAL capture-active byte (u8 @ 0x07E67ED8, 0x034a7a04!)
+APPFW_CAP_FLAG_OFF           = 0x07E67ED8
+APPFW_GETTER_BURST_REM       = 0x0287955C  # SID 0xf27 per-frame burst remaining count (u32 @ 0x07E81890, 0x034a2b64!)
+APPFW_BURST_REM_OFF          = 0x07E81890
+APPFW_GETTER_MEDIA_SLOTS     = 0x0285EF78  # exec_mount live media slots (3 x 0x70 B @ 0x07E5D0F8)
+APPFW_MEDIA_SLOTS_OFF        = 0x07E5D0F8
+APPFW_PLT_FSYS_GET_DRV       = 0x0165D660  # libInfraFsys.so Fsys_GetDriveLetter@plt
+APPFW_PLT_FSYS_OPEN          = 0x0165E3F0  # libInfraFsys.so Fsys_Open@plt
+APPFW_PLT_FSYS_READ          = 0x0165DCC0  # libInfraFsys.so Fsys_Read@plt
+APPFW_PLT_FSYS_CLOSE         = 0x0165FA20  # libInfraFsys.so Fsys_Close@plt
 APPFW_GETTER_SYSMODE         = 0x0285F040  # system_mode (u32 @ 0x07E5D428: 2=Stills, 3=Movie)
 APPFW_SYSMODE_OFF            = 0x07E5D428
 APPFW_GETTER_REC_STAT0       = 0x0285C1B8  # Movie REC status words (1..3 = active)
@@ -896,6 +908,10 @@ def build_pool_header(pool_h: Path):
     g_set_asig    = struct.unpack("<6I", appfw.at(APPFW_SET_AUDIO_SIGNALS_IPC, 24))
     g_sh_field    = struct.unpack("<5I", appfw.at(APPFW_GETTER_SHUTTER_FIELD, 20))
     g_still_stat  = struct.unpack("<5I", appfw.at(APPFW_GETTER_STILL_STAT, 20))
+    g_cap_active  = struct.unpack("<5I", appfw.at(APPFW_GETTER_CAP_ACTIVE, 20))
+    g_cap_flag    = struct.unpack("<5I", appfw.at(APPFW_GETTER_CAP_FLAG, 20))
+    g_burst_rem   = struct.unpack("<5I", appfw.at(APPFW_GETTER_BURST_REM, 20))
+    g_media_slots = struct.unpack("<5I", appfw.at(APPFW_GETTER_MEDIA_SLOTS, 20))
     g_sysmode     = struct.unpack("<5I", appfw.at(APPFW_GETTER_SYSMODE, 20))
     g_rec_stat0   = struct.unpack("<5I", appfw.at(APPFW_GETTER_REC_STAT0, 20))
     g_rec_stat1   = struct.unpack("<5I", appfw.at(APPFW_GETTER_REC_STAT1, 20))
@@ -908,8 +924,20 @@ def build_pool_header(pool_h: Path):
     assert g_asig[4]       == 0xD65F03C0
     assert g_avol[4]       == 0xD65F03C0
     assert g_sh_field[4]   == 0xD65F03C0
-    assert g_still_stat[4] == 0xD65F03C0
-    assert g_sysmode[4]    == 0xD65F03C0
+    assert g_still_stat[4]  == 0xD65F03C0
+    assert g_cap_active[4]  == 0xD65F03C0
+    assert g_cap_flag[4]    == 0xD65F03C0
+    assert g_burst_rem[4]   == 0xD65F03C0
+    assert g_media_slots[4] == 0xD65F03C0
+    assert g_sysmode[4]     == 0xD65F03C0
+    for pnm, pva in (
+        ("Fsys_GetDriveLetter", APPFW_PLT_FSYS_GET_DRV),
+        ("Fsys_Open",           APPFW_PLT_FSYS_OPEN),
+        ("Fsys_Read",           APPFW_PLT_FSYS_READ),
+        ("Fsys_Close",          APPFW_PLT_FSYS_CLOSE),
+    ):
+        pw = struct.unpack("<4I", appfw.at(pva, 16))
+        assert pw[3] == 0xD61F0220, f"PLT {pnm} @ 0x{pva:x} must end in br x17!"
     assert g_rec_stat0[4]  == 0xD65F03C0
     assert g_rec_stat1[4]  == 0xD65F03C0
     assert g_rec_stat2[4]  == 0xD65F03C0
@@ -1045,6 +1073,18 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_SHUTTER_FIELD_OFF      0x{APPFW_SHUTTER_FIELD_OFF:x}UL",
         f"#define APPFW_GETTER_STILL_STAT      0x{APPFW_GETTER_STILL_STAT:x}UL",
         f"#define APPFW_STILL_STAT_OFF         0x{APPFW_STILL_STAT_OFF:x}UL",
+        f"#define APPFW_GETTER_CAP_ACTIVE      0x{APPFW_GETTER_CAP_ACTIVE:x}UL",
+        f"#define APPFW_CAP_ACTIVE_OFF         0x{APPFW_CAP_ACTIVE_OFF:x}UL",
+        f"#define APPFW_GETTER_CAP_FLAG        0x{APPFW_GETTER_CAP_FLAG:x}UL",
+        f"#define APPFW_CAP_FLAG_OFF           0x{APPFW_CAP_FLAG_OFF:x}UL",
+        f"#define APPFW_GETTER_BURST_REM       0x{APPFW_GETTER_BURST_REM:x}UL",
+        f"#define APPFW_BURST_REM_OFF          0x{APPFW_BURST_REM_OFF:x}UL",
+        f"#define APPFW_GETTER_MEDIA_SLOTS     0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
+        f"#define APPFW_MEDIA_SLOTS_OFF        0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
+        f"#define APPFW_PLT_FSYS_GET_DRV       0x{APPFW_PLT_FSYS_GET_DRV:x}UL",
+        f"#define APPFW_PLT_FSYS_OPEN          0x{APPFW_PLT_FSYS_OPEN:x}UL",
+        f"#define APPFW_PLT_FSYS_READ          0x{APPFW_PLT_FSYS_READ:x}UL",
+        f"#define APPFW_PLT_FSYS_CLOSE         0x{APPFW_PLT_FSYS_CLOSE:x}UL",
         f"#define APPFW_GETTER_SYSMODE         0x{APPFW_GETTER_SYSMODE:x}UL",
         f"#define APPFW_SYSMODE_OFF            0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_GETTER_REC_STAT0       0x{APPFW_GETTER_REC_STAT0:x}UL",
@@ -1077,6 +1117,10 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_SET_AUDIO_SIG[6] = {{ {fmt_u32(g_set_asig)} }};",
         f"static const u32 G_SHUTTER_FIELD[5] = {{ {fmt_u32(g_sh_field)} }};",
         f"static const u32 G_STILL_STAT[5]    = {{ {fmt_u32(g_still_stat)} }};",
+        f"static const u32 G_CAP_ACTIVE[5]    = {{ {fmt_u32(g_cap_active)} }};",
+        f"static const u32 G_CAP_FLAG[5]      = {{ {fmt_u32(g_cap_flag)} }};",
+        f"static const u32 G_BURST_REM[5]     = {{ {fmt_u32(g_burst_rem)} }};",
+        f"static const u32 G_MEDIA_SLOTS[5]   = {{ {fmt_u32(g_media_slots)} }};",
         f"static const u32 G_SYSMODE[5]       = {{ {fmt_u32(g_sysmode)} }};",
         f"static const u32 G_REC_STAT0[5]     = {{ {fmt_u32(g_rec_stat0)} }};",
         f"static const u32 G_REC_STAT1[5]     = {{ {fmt_u32(g_rec_stat1)} }};",
@@ -1729,7 +1773,9 @@ def main():
             "appfw_audio_sig_ram": f"0x{APPFW_AUDIO_SIG_OFF:08x}",
             "appfw_audio_vol_ram": f"0x{APPFW_AUDIO_VOL_OFF:08x}",
             "active_shutter_kind_ids": [2, 3, 8, 10, 11, 12, 13, 14, 15],
-            "sd_wav_path": "/mnt/sd/PRIVATE/CINEMALAB/SHUTTER.WAV",
+            "sd_wav_path": "A:/PRIVATE/CINEMALAB/SHUTTER.WAV (libInfraFsys /dev/mmcaa, 0 NAND)",
+            "real_capture_trigger": "SID 0x10c (0x07E5BB38 u32) + SID 0x344 (0x07E67ED8 u8) + SID 0xf27 (0x07E81890 burst)",
+            "dial_switch_sfx_trigger": "sysmode 2<->3 (0x07E5D428) + PRM 0x0180 (0x07E5D5F0) toggle",
         },
         "pb_block_bytes": len(code_bytes),
         "pb_block_sha256": blk_sha,

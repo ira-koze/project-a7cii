@@ -17,6 +17,7 @@
 
 typedef unsigned char      ar_u8;
 typedef unsigned short     ar_u16;
+typedef short              ar_i16;
 typedef unsigned int       ar_u32;
 typedef int                ar_i32;
 #ifndef HOST_TEST
@@ -416,6 +417,31 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
 #define AR_RAIN_CELL_W           8u
 #define AR_RAIN_CELL_H           8u
 
+/* Shared Impact Particle Sparks & Power-Ups */
+#define AR_MAX_SPARKS            16u
+#define AR_BRK_MAX_PUPS          2u
+#define AR_BRK_PUP_NONE          0u
+#define AR_BRK_PUP_WIDE          1u
+#define AR_BRK_PUP_BONUS         2u
+#define AR_BRK_PUP_LIFE          3u
+
+/* Shared Non-DOOM Status / Combo Flash Banner Codes */
+#define AR_BANNER_NONE           0u
+#define AR_BANNER_SFX_MUTE       1u
+#define AR_BANNER_SFX_ON         2u
+#define AR_BANNER_COMBO_2X       3u
+#define AR_BANNER_COMBO_3X       4u
+#define AR_BANNER_COMBO_4X       5u
+#define AR_BANNER_GOLD_REEL      6u
+#define AR_BANNER_SPEED_UP       7u
+#define AR_BANNER_STAGE_CLEAR    8u
+#define AR_BANNER_ARMOR_CRACK    9u
+#define AR_BANNER_WIDE_PAD       10u
+#define AR_BANNER_EXTRA_LIFE     11u
+#define AR_BANNER_BONUS_100      12u
+#define AR_BANNER_SURGE          13u
+#define AR_BANNER_THEME          14u
+
 /* Cinema Snake constants (32x20 arena = 576x360 px @ 18px/cell) */
 #define AR_SNAKE_W               32u
 #define AR_SNAKE_H               20u
@@ -435,6 +461,25 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
 #define AR_BRK_PAD_H             12
 #define AR_BRK_PAD_Y             348
 #define AR_BRK_BALL_R            5
+
+/* Pure-integer Q4 impact spark particle (12 bytes) */
+typedef struct ar_spark {
+    ar_i16 x_q4;
+    ar_i16 y_q4;
+    ar_i16 dx_q4;
+    ar_i16 dy_q4;
+    ar_u16 col16;
+    ar_u8  life;
+    ar_u8  max_life;
+} ar_spark_t;
+
+typedef struct ar_brk_pup {
+    ar_i16 x_q4;
+    ar_i16 y_q4;
+    ar_u8  active;
+    ar_u8  kind; /* AR_BRK_PUP_* */
+    ar_u8  pad[2];
+} ar_brk_pup_t;
 
 /* =========================================================================
  * 2. Pure Integer State Structs (Total <= 8 KB in Lazy Scratch!)
@@ -531,9 +576,17 @@ typedef struct ar_rain_col {
 typedef struct ar_rain_state {
     ar_u32 tick;
     ar_u32 rng;
-    ar_u32 speed_mul; /* 1=half, 2=normal, 3=fast, 4=turbo */
+    ar_u32 speed_mul;   /* 1=half, 2=normal, 3=fast, 4=turbo */
     ar_u32 surge_ticks;
+    ar_u32 surge_count;
+    ar_u32 palette;     /* 0=Phosphor Green, 1=Amber CRT, 2=Cyber Cyan (Mode 2) */
+    ar_i32 wave_y;      /* Sweeping CRT surge scanbar Y (-1 = inactive) */
+    ar_u32 sfx_muted;
+    ar_u32 sfx_pending;
+    ar_u32 msg_code;
+    ar_u32 msg_ticks;
     ar_rain_col_t cols[AR_RAIN_MAX_COLS];
+    ar_spark_t    sparks[AR_MAX_SPARKS];
 } ar_rain_state_t;
 
 typedef struct ar_snake_state {
@@ -547,16 +600,33 @@ typedef struct ar_snake_state {
     ar_u8  step_div;
     ar_u8  step_cnt;
     ar_u8  over_lock;
+    ar_u8  bonus_active;
+    ar_u8  bonus_x;
+    ar_u8  bonus_y;
+    ar_u8  crt_grid;
+    ar_u16 bonus_ticks;
+    ar_u16 combo_ticks;
+    ar_u8  combo;
+    ar_u8  apples_eaten;
+    ar_u8  eat_flash_ticks;
+    ar_u8  pain_ticks;
+    ar_u8  bonus_flash_ticks;
+    ar_u8  msg_code;
+    ar_u8  msg_ticks;
+    ar_u8  pad_snk;
     ar_u32 score;
     ar_u32 high_score;
     ar_u32 tick;
     ar_u32 rng;
+    ar_u32 sfx_muted;
+    ar_u32 sfx_pending;
     ar_u8  body_x[AR_SNAKE_MAX_LEN];
     ar_u8  body_y[AR_SNAKE_MAX_LEN];
+    ar_spark_t sparks[AR_MAX_SPARKS];
 } ar_snake_state_t;
 
 typedef struct ar_breakout_state {
-    ar_i32 pad_x;        /* left edge of paddle in 0..(AR_BRK_FIELD_W - AR_BRK_PAD_W) */
+    ar_i32 pad_x;        /* left edge of paddle in 0..(AR_BRK_FIELD_W - cur_pad_w) */
     ar_i32 ball_x_q8;    /* Q8 coordinates inside playfield */
     ar_i32 ball_y_q8;
     ar_i32 ball_dx_q8;
@@ -571,7 +641,26 @@ typedef struct ar_breakout_state {
     ar_u32 over_lock;
     ar_u32 tick;
     ar_u32 combo;
-    ar_u8  bricks[AR_BRK_TOTAL]; /* 1 = active, 0 = cleared */
+    ar_u32 rng;
+    ar_u32 sfx_muted;
+    ar_u32 sfx_pending;
+    ar_u32 bricks_broken_stage;
+    ar_u16 wide_ticks;
+    ar_u8  pad_flash_ticks;
+    ar_u8  wall_flash_ticks;
+    ar_u8  wall_flash_mask;
+    ar_u8  pain_ticks;
+    ar_u8  bonus_ticks;
+    ar_u8  msg_code;
+    ar_u8  msg_ticks;
+    ar_u8  crt_grid;
+    ar_u8  trail_idx;
+    ar_u8  pad_brk;
+    ar_i16 trail_x[4];
+    ar_i16 trail_y[4];
+    ar_u8  bricks[AR_BRK_TOTAL]; /* 0 = cleared, 1 = glass brick, 2 = 2-hit armored titanium */
+    ar_brk_pup_t pups[AR_BRK_MAX_PUPS];
+    ar_spark_t   sparks[AR_MAX_SPARKS];
 } ar_breakout_state_t;
 
 typedef struct arcade_scratch {
@@ -713,8 +802,16 @@ static inline ar_u32 ar_font_index(char c) {
 }
 
 /* =========================================================================
- * 4. OffBitmap Pixel Primitives (RGBA4444 fmt=1 & ABGR8888 fmt=2, Strict Clamp)
+ * 4. Compact Register-Only OffBitmap Primitives (`ar_fb_t` -> 0 stack spills!)
  * ========================================================================= */
+typedef struct ar_fb {
+    void  *dst;
+    ar_u32 bw;
+    ar_u32 bh;
+    ar_u32 rowpx;
+    ar_u32 fmt;
+} ar_fb_t;
+
 static inline ar_u32 ar_rgba4444_to_abgr8888(ar_u16 px16) {
     ar_u32 r = ((ar_u32)((px16 >> 12u) & 0xFu)) * 17u;
     ar_u32 g = ((ar_u32)((px16 >>  8u) & 0xFu)) * 17u;
@@ -731,64 +828,102 @@ static inline ar_u16 ar_pack_rgba4444(ar_u32 r4, ar_u32 g4, ar_u32 b4, ar_u32 a4
     return (ar_u16)((r4 << 12u) | (g4 << 8u) | (b4 << 4u) | a4);
 }
 
-static inline void ar_put_px(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                             ar_i32 x, ar_i32 y, ar_u16 px16) {
-    if (!dst || x < 0 || y < 0 || (ar_u32)x >= bw || (ar_u32)y >= bh) return;
-    if (fmt == 1u) {
-        ((ar_u16 *)dst)[(ar_u32)y * rowpx + (ar_u32)x] = px16;
-    } else if (fmt == 2u) {
-        ((ar_u32 *)dst)[(ar_u32)y * rowpx + (ar_u32)x] = ar_rgba4444_to_abgr8888(px16);
+static inline ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
+    if (shade >= 16u) return px16;
+    ar_u32 r = (((ar_u32)((px16 >> 12u) & 0xFu)) * shade) >> 4u;
+    ar_u32 g = (((ar_u32)((px16 >>  8u) & 0xFu)) * shade) >> 4u;
+    ar_u32 b = (((ar_u32)((px16 >>  4u) & 0xFu)) * shade) >> 4u;
+    return (ar_u16)((r << 12u) | (g << 8u) | (b << 4u) | (px16 & 0xFu));
+}
+
+static inline ar_u16 ar_bright_px16(ar_u16 px16, ar_u32 boost) {
+    ar_u32 r = ((ar_u32)((px16 >> 12u) & 0xFu)) + boost;
+    ar_u32 g = ((ar_u32)((px16 >>  8u) & 0xFu)) + boost;
+    ar_u32 b = ((ar_u32)((px16 >>  4u) & 0xFu)) + boost;
+    return ar_pack_rgba4444(r, g, b, (ar_u32)(px16 & 0xFu));
+}
+
+static inline void ar_fb_px(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
+    if (!fb->dst || x < 0 || y < 0 || (ar_u32)x >= fb->bw || (ar_u32)y >= fb->bh) return;
+    if (fb->fmt == 1u) {
+        ((ar_u16 *)fb->dst)[(ar_u32)y * fb->rowpx + (ar_u32)x] = px16;
+    } else if (fb->fmt == 2u) {
+        ((ar_u32 *)fb->dst)[(ar_u32)y * fb->rowpx + (ar_u32)x] = ar_rgba4444_to_abgr8888(px16);
     }
 }
 
 /* Transparent-preserving pixel write for Rain Over LiveView (preserves opaque Sony HUD!) */
-static inline void ar_put_px_under_hud(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                       ar_i32 x, ar_i32 y, ar_u16 px16) {
-    if (!dst || x < 0 || y < 0 || (ar_u32)x >= bw || (ar_u32)y >= bh) return;
-    if (fmt == 1u) {
-        ar_u16 *p = (ar_u16 *)dst + (ar_u32)y * rowpx + (ar_u32)x;
+static inline void ar_fb_px_under_hud(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
+    if (!fb->dst || x < 0 || y < 0 || (ar_u32)x >= fb->bw || (ar_u32)y >= fb->bh) return;
+    if (fb->fmt == 1u) {
+        ar_u16 *p = (ar_u16 *)fb->dst + (ar_u32)y * fb->rowpx + (ar_u32)x;
         if ((*p & 0xFu) == 0u) *p = px16;
-    } else if (fmt == 2u) {
-        ar_u32 *p = (ar_u32 *)dst + (ar_u32)y * rowpx + (ar_u32)x;
+    } else if (fb->fmt == 2u) {
+        ar_u32 *p = (ar_u32 *)fb->dst + (ar_u32)y * fb->rowpx + (ar_u32)x;
         if (((*p >> 24u) & 0xFFu) == 0u) *p = ar_rgba4444_to_abgr8888(px16);
     }
 }
 
 AR_NOINLINE
-static void ar_fill_rect(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                ar_i32 x0, ar_i32 y0, ar_i32 w, ar_i32 h, ar_u16 px16) {
-    if (!dst || w <= 0 || h <= 0 || bw == 0u || bh == 0u) return;
+static void ar_fb_px2(const ar_fb_t *fb, ar_i32 sx, ar_i32 sy, ar_u16 px16) {
+    if (!fb->dst || sx < 0 || sy < 0 || (ar_u32)(sx + 1) >= fb->bw || (ar_u32)(sy + 1) >= fb->bh) return;
+    if (fb->fmt == 1u) {
+        ar_u16 *r0 = (ar_u16 *)fb->dst + (ar_u32)sy * fb->rowpx + (ar_u32)sx;
+        ar_u16 *r1 = r0 + fb->rowpx;
+        r0[0] = px16; r0[1] = px16;
+        r1[0] = px16; r1[1] = px16;
+    } else if (fb->fmt == 2u) {
+        ar_u32 px32 = ar_rgba4444_to_abgr8888(px16);
+        ar_u32 *r0 = (ar_u32 *)fb->dst + (ar_u32)sy * fb->rowpx + (ar_u32)sx;
+        ar_u32 *r1 = r0 + fb->rowpx;
+        r0[0] = px32; r0[1] = px32;
+        r1[0] = px32; r1[1] = px32;
+    }
+}
+
+AR_NOINLINE
+static void ar_fb_fill(const ar_fb_t *fb, ar_i32 x0, ar_i32 y0, ar_i32 w, ar_i32 h, ar_u16 px16) {
+    if (!fb->dst || w <= 0 || h <= 0 || fb->bw == 0u || fb->bh == 0u) return;
     ar_i32 x1 = x0 + w;
     ar_i32 y1 = y0 + h;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
-    if (x1 > (ar_i32)bw) x1 = (ar_i32)bw;
-    if (y1 > (ar_i32)bh) y1 = (ar_i32)bh;
+    if (x1 > (ar_i32)fb->bw) x1 = (ar_i32)fb->bw;
+    if (y1 > (ar_i32)fb->bh) y1 = (ar_i32)fb->bh;
     if (x0 >= x1 || y0 >= y1) return;
 
-    if (fmt == 1u) {
+    if (fb->fmt == 1u) {
         for (ar_i32 y = y0; y < y1; y++) {
-            ar_u16 *row = (ar_u16 *)dst + (ar_u32)y * rowpx;
+            ar_u16 *row = (ar_u16 *)fb->dst + (ar_u32)y * fb->rowpx;
             for (ar_i32 x = x0; x < x1; x++) row[x] = px16;
         }
-    } else if (fmt == 2u) {
+    } else if (fb->fmt == 2u) {
         ar_u32 px32 = ar_rgba4444_to_abgr8888(px16);
         for (ar_i32 y = y0; y < y1; y++) {
-            ar_u32 *row = (ar_u32 *)dst + (ar_u32)y * rowpx;
+            ar_u32 *row = (ar_u32 *)fb->dst + (ar_u32)y * fb->rowpx;
             for (ar_i32 x = x0; x < x1; x++) row[x] = px32;
         }
     }
 }
 
-/* Clean full-framebuffer transparent wipe (0x0000 / 0x00000000) */
-static inline void ar_wipe_offbitmap(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x0000u);
+/* Genuine 3D-lit beveled arcade block (cols_hishd=0 auto-computes top-left hi & bottom-right shd!) */
+AR_NOINLINE
+static void ar_fb_bevel(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_i32 w, ar_i32 h,
+                        ar_u16 col_core, ar_u32 cols_hishd, ar_i32 thick) {
+    if (w <= 0 || h <= 0) return;
+    ar_u16 col_hi  = cols_hishd ? (ar_u16)(cols_hishd >> 16u) : ar_bright_px16(col_core, 5u);
+    ar_u16 col_shd = cols_hishd ? (ar_u16)(cols_hishd & 0xFFFFu) : ar_shade_px16(col_core, 7u);
+    ar_fb_fill(fb, x, y, w, h, col_core);
+    if (thick <= 0 || w <= thick * 2 || h <= thick * 2) return;
+    ar_fb_fill(fb, x, y, w, thick, col_hi);
+    ar_fb_fill(fb, x, y, thick, h, col_hi);
+    ar_fb_fill(fb, x, y + h - thick, w, thick, col_shd);
+    ar_fb_fill(fb, x + w - thick, y + thick, thick, h - thick, col_shd);
 }
 
 AR_NOINLINE
-static void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                     ar_i32 x, ar_i32 y, ar_u32 gidx, ar_u16 fg,
-                                     ar_u32 scale, ar_u32 under_hud) {
+static void ar_fb_glyph(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u32 gidx, ar_u16 fg,
+                        ar_u32 scale, ar_u32 under_hud) {
     if (gidx >= 56u || scale == 0u) return;
     for (ar_u32 ry = 0u; ry < 7u; ry++) {
         ar_u8 bits = k_ar_font5x7[gidx][ry];
@@ -798,13 +933,13 @@ static void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_
                 ar_i32 px = x + (ar_i32)(rx * scale);
                 ar_i32 py = y + (ar_i32)(ry * scale);
                 if (scale == 1u) {
-                    if (under_hud) ar_put_px_under_hud(dst, bw, bh, rowpx, fmt, px, py, fg);
-                    else           ar_put_px(dst, bw, bh, rowpx, fmt, px, py, fg);
+                    if (under_hud) ar_fb_px_under_hud(fb, px, py, fg);
+                    else           ar_fb_px(fb, px, py, fg);
                 } else {
                     for (ar_u32 sy = 0u; sy < scale; sy++) {
                         for (ar_u32 sx = 0u; sx < scale; sx++) {
-                            if (under_hud) ar_put_px_under_hud(dst, bw, bh, rowpx, fmt, px + (ar_i32)sx, py + (ar_i32)sy, fg);
-                            else           ar_put_px(dst, bw, bh, rowpx, fmt, px + (ar_i32)sx, py + (ar_i32)sy, fg);
+                            if (under_hud) ar_fb_px_under_hud(fb, px + (ar_i32)sx, py + (ar_i32)sy, fg);
+                            else           ar_fb_px(fb, px + (ar_i32)sx, py + (ar_i32)sy, fg);
                         }
                     }
                 }
@@ -814,19 +949,19 @@ static void ar_draw_glyph_idx(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_
 }
 
 AR_NOINLINE
-static void ar_draw_text(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                ar_i32 x, ar_i32 y, const char *s, ar_u16 fg, ar_u32 scale) {
+static void ar_fb_text(const ar_fb_t *fb, ar_i32 x, ar_i32 y, const char *s, ar_u16 fg, ar_u32 scale) {
     if (!s || scale == 0u) return;
     ar_i32 cx = x;
     ar_i32 adv = (ar_i32)(6u * scale);
     while (*s) {
         ar_u32 gi = ar_font_index(*s++);
-        if (gi != 0u) ar_draw_glyph_idx(dst, bw, bh, rowpx, fmt, cx, y, gi, fg, scale, 0u);
+        if (gi != 0u) ar_fb_glyph(fb, cx, y, gi, fg, scale, 0u);
         cx += adv;
     }
 }
 
-static inline ar_u32 ar_fmt_u32(char *dst, ar_u32 pos, ar_u32 cap, ar_u32 v) {
+AR_NOINLINE
+static ar_u32 ar_fmt_u32(char *dst, ar_u32 pos, ar_u32 cap, ar_u32 v) {
     char tmp[12];
     ar_u32 n = 0u;
     if (v == 0u) {
@@ -842,10 +977,189 @@ static inline ar_u32 ar_fmt_u32(char *dst, ar_u32 pos, ar_u32 cap, ar_u32 v) {
     return pos;
 }
 
-static inline ar_u32 ar_fmt_str(char *dst, ar_u32 pos, ar_u32 cap, const char *s) {
+AR_NOINLINE
+static ar_u32 ar_fmt_str(char *dst, ar_u32 pos, ar_u32 cap, const char *s) {
     while (s && *s && pos + 1u < cap) dst[pos++] = *s++;
     if (cap > 0u) dst[pos] = '\0';
     return pos;
+}
+
+/* =========================================================================
+ * 4B. Shared Retro Arcade Cabinet Primitives (Sparks, SFX, Banners, STBAR)
+ * ========================================================================= */
+#define AR_PAIR16(hi, lo) ((((ar_u32)(hi)) << 16u) | ((ar_u32)(lo) & 0xFFFFu))
+
+static inline void ar_queue_sfx_u32(ar_u32 *pending, ar_u32 cue) {
+    if (!pending || cue == AR_SFX_NONE) return;
+    if (*pending == AR_SFX_NONE || cue >= *pending) {
+        *pending = cue;
+    }
+}
+
+AR_NOINLINE
+static void ar_sparks_spawn(ar_spark_t *sp, ar_u32 *rng,
+                            ar_i32 cx, ar_i32 cy, ar_u32 count, ar_u32 cols_ab) {
+    if (!sp || !rng || count == 0u) return;
+    ar_u16 col_a = (ar_u16)(cols_ab >> 16u);
+    ar_u16 col_b = (ar_u16)(cols_ab & 0xFFFFu);
+    ar_u32 step_ang = 256u / count;
+    if (step_ang == 0u) step_ang = 16u;
+    ar_u32 spawned = 0u;
+    for (ar_u32 i = 0u; i < AR_MAX_SPARKS && spawned < count; i++) {
+        if (sp[i].life != 0u) continue;
+        ar_u32 r = ar_xorshift32(rng);
+        ar_u32 ang = (spawned * step_ang + (r & 31u)) & 255u;
+        ar_i32 spd = 20 + (ar_i32)((r >> 6u) & 31u);
+        sp[i].x_q4     = (ar_i16)(cx << 4);
+        sp[i].y_q4     = (ar_i16)(cy << 4);
+        sp[i].dx_q4    = (ar_i16)((ar_sin256_q12((ang + 64u) & 255u) * spd) >> 12);
+        sp[i].dy_q4    = (ar_i16)((ar_sin256_q12(ang) * spd) >> 12);
+        sp[i].col16    = ((spawned & 1u) == 0u) ? col_a : col_b;
+        sp[i].max_life = (ar_u8)(10u + ((r >> 12u) & 7u));
+        sp[i].life     = sp[i].max_life;
+        spawned++;
+    }
+}
+
+AR_NOINLINE
+static void ar_sparks_step(ar_spark_t *sp, ar_i32 gravity_q4) {
+    for (ar_u32 i = 0u; i < AR_MAX_SPARKS; i++) {
+        if (sp[i].life == 0u) continue;
+        sp[i].x_q4  = (ar_i16)(sp[i].x_q4 + sp[i].dx_q4);
+        sp[i].y_q4  = (ar_i16)(sp[i].y_q4 + sp[i].dy_q4);
+        sp[i].dy_q4 = (ar_i16)(sp[i].dy_q4 + gravity_q4);
+        sp[i].dx_q4 = (ar_i16)(sp[i].dx_q4 - (sp[i].dx_q4 >> 4));
+        sp[i].life--;
+    }
+}
+
+AR_NOINLINE
+static void ar_fb_sparks(const ar_fb_t *fb, const ar_spark_t *sp,
+                         ar_i32 ox, ar_i32 oy, ar_i32 clip_w, ar_i32 clip_h, ar_u32 under_hud) {
+    for (ar_u32 i = 0u; i < AR_MAX_SPARKS; i++) {
+        if (sp[i].life == 0u) continue;
+        ar_i32 rx = (ar_i32)sp[i].x_q4 >> 4;
+        ar_i32 ry = (ar_i32)sp[i].y_q4 >> 4;
+        if (rx < 0 || ry < 0 || rx + 3 > clip_w || ry + 3 > clip_h) continue;
+        ar_i32 sx = ox + rx;
+        ar_i32 sy = oy + ry;
+        ar_u32 ml = sp[i].max_life ? (ar_u32)sp[i].max_life : 1u;
+        ar_u32 sz = ((ar_u32)sp[i].life * 3u > ml * 2u) ? 3u :
+                    (((ar_u32)sp[i].life * 3u > ml) ? 2u : 1u);
+        ar_u32 shade = 6u + (((ar_u32)sp[i].life * 10u) / ml);
+        ar_u16 c = ar_shade_px16(sp[i].col16, shade);
+        if (under_hud) {
+            if (((c >> 8u) & 0xFu) < 3u) c = (ar_u16)((c & 0xF0FFu) | (3u << 8u));
+            for (ar_u32 dy = 0u; dy < sz; dy++) {
+                for (ar_u32 dx = 0u; dx < sz; dx++) {
+                    ar_fb_px_under_hud(fb, sx + (ar_i32)dx, sy + (ar_i32)dy, c);
+                }
+            }
+        } else {
+            ar_fb_fill(fb, sx, sy, (ar_i32)sz, (ar_i32)sz, c);
+        }
+    }
+}
+
+AR_NOINLINE
+static void ar_fb_edge_flash(const ar_fb_t *fb, ar_i32 fx, ar_i32 fy, ar_i32 vp_h,
+                             ar_u32 pain_ticks, ar_u32 bonus_ticks) {
+    if (pain_ticks > 0u) {
+        ar_u16 pcol = (pain_ticks > 5u) ? 0xE21Fu : 0x911Fu;
+        ar_fb_fill(fb, fx,       fy,            640, 6, pcol);
+        ar_fb_fill(fb, fx,       fy + vp_h - 6, 640, 6, pcol);
+        ar_fb_fill(fb, fx,       fy,            6, vp_h, pcol);
+        ar_fb_fill(fb, fx + 634, fy,            6, vp_h, pcol);
+    } else if (bonus_ticks > 0u) {
+        ar_u16 bcol = (bonus_ticks > 3u) ? 0xFE5Fu : 0xC92Fu;
+        ar_fb_fill(fb, fx,       fy,            640, 4, bcol);
+        ar_fb_fill(fb, fx,       fy + vp_h - 4, 640, 4, bcol);
+        ar_fb_fill(fb, fx,       fy,            4, vp_h, bcol);
+        ar_fb_fill(fb, fx + 636, fy,            4, vp_h, bcol);
+    }
+}
+
+typedef struct ar_banner_def {
+    ar_u16 fg;
+    ar_u16 bd;
+    char   txt[20];
+} ar_banner_def_t;
+
+static const ar_banner_def_t k_ar_banners[14] = {
+    { 0xBBDFu, 0x668Fu, "SFX MUTED"        }, /*  1 */
+    { 0x4FFFu, 0x2A6Fu, "SFX ENABLED"      }, /*  2 */
+    { 0x5FFFu, 0x29DFu, "2X COMBO"         }, /*  3 */
+    { 0xFE4Fu, 0xD81Fu, "3X COMBO"         }, /*  4 */
+    { 0xF53Fu, 0xFE4Fu, "4X UNSTOPPABLE"   }, /*  5 */
+    { 0xFF7Fu, 0xEA1Fu, "GOLD REEL +50"    }, /*  6 */
+    { 0xFA3Fu, 0xE51Fu, "SPEED UP"         }, /*  7 */
+    { 0xFF8Fu, 0x3EFFu, "STAGE CLEAR +200" }, /*  8 */
+    { 0xEEFFu, 0x89BFu, "ARMOR CRACK +20"  }, /*  9 */
+    { 0x4FFFu, 0x28DFu, "WIDE APERTURE"    }, /* 10 */
+    { 0x4F7Fu, 0x2B4Fu, "EXTRA LIFE +1"    }, /* 11 */
+    { 0xFF7Fu, 0xE92Fu, "BONUS +100"       }, /* 12 */
+    { 0x8FFFu, 0x2E5Fu, "DATA SURGE"       }, /* 13 */
+    { 0xFE5Fu, 0x3DFFu, "CRT PHOSPHOR"     }, /* 14 */
+};
+
+AR_NOINLINE
+static void ar_fb_banner(const ar_fb_t *fb, ar_i32 cx, ar_i32 y, ar_u32 code, ar_u32 ticks) {
+    if (ticks == 0u || code == AR_BANNER_NONE || code > 14u) return;
+    const ar_banner_def_t *bd = &k_ar_banners[code - 1u];
+    ar_u32 slen = 0u;
+    while (bd->txt[slen]) slen++;
+    ar_i32 pw = (ar_i32)(slen * 12u) + 22;
+    ar_i32 bx = cx - (pw >> 1);
+    ar_u16 bg = ((ticks & 4u) != 0u) ? 0x112Fu : 0x223Fu;
+    ar_fb_bevel(fb, bx, y, pw, 22, bg, AR_PAIR16(bd->bd, 0x111Fu), 2);
+    ar_fb_text(fb, bx + 12, y + 4, bd->txt, bd->fg, 2u);
+}
+
+AR_NOINLINE
+static void ar_fb_gameover(const ar_fb_t *fb, ar_i32 fx, ar_i32 fy, ar_u32 score, ar_u32 hi) {
+    ar_fb_bevel(fb, fx + 128, fy + 132, 384, 148, 0x112Fu, AR_PAIR16(0xF43Fu, 0x301Fu), 3);
+    ar_fb_fill(fb, fx + 134, fy + 138, 372, 136, 0x001Fu);
+    ar_fb_fill(fb, fx + 134, fy + 138, 372,   3, 0xA22Fu);
+    ar_fb_text(fb, fx + 214, fy + 154, "GAME OVER", 0xF43Fu, 3u);
+    char sbuf[40];
+    ar_u32 p = 0u;
+    p = ar_fmt_str(sbuf, p, sizeof(sbuf), "SCORE:");
+    p = ar_fmt_u32(sbuf, p, sizeof(sbuf), score);
+    p = ar_fmt_str(sbuf, p, sizeof(sbuf), "  HI:");
+    p = ar_fmt_u32(sbuf, p, sizeof(sbuf), hi);
+    ar_fb_text(fb, fx + 178, fy + 198, sbuf, 0xFE5Fu, 2u);
+    ar_fb_text(fb, fx + 154, fy + 234, "CENTER:PLAY * MENU:EXIT", 0xEEFFu, 2u);
+}
+
+/* Shared 640x64 Metallic Arcade Cabinet STBAR Chassis (accent_col=0 -> bit-exact DOOM!) */
+AR_NOINLINE
+static void ar_fb_stbar_chassis(const ar_fb_t *fb, ar_i32 fx, ar_i32 sy, ar_u16 accent_col) {
+    ar_fb_fill(fb, fx, sy,      640, 64, 0x556Fu);
+    ar_fb_fill(fb, fx, sy,      640,  2, accent_col ? accent_col : 0x99AFu);
+    if (accent_col != 0u) {
+        ar_fb_fill(fb, fx, sy + 2, 640, 1, 0x99AFu);
+    }
+    ar_fb_fill(fb, fx, sy + 62, 640,  2, 0x223Fu);
+    for (ar_i32 rx = 8; rx < 632; rx += 16) {
+        ar_fb_fill(fb, fx + rx,     sy + 4, 2, 56, 0x445Fu);
+        ar_fb_fill(fb, fx + rx + 2, sy + 4, 1, 56, 0x667Fu);
+    }
+    static const ar_i32 k_wells[4][2] = {
+        {   8, 118 },
+        { 136, 136 },
+        { 368, 136 },
+        { 514, 118 },
+    };
+    for (ar_u32 i = 0u; i < 4u; i++) {
+        ar_i32 wx = fx + k_wells[i][0];
+        ar_i32 ww = k_wells[i][1];
+        ar_fb_fill(fb, wx,     sy + 6,  ww,     52, 0x223Fu);
+        ar_fb_fill(fb, wx + 2, sy + 8,  ww - 4, 48, 0x334Fu);
+        ar_fb_fill(fb, wx + 2, sy + 54, ww - 4,  2, 0x778Fu);
+    }
+    ar_fb_fill(fb, fx + 280, sy,     80, 64, 0x334Fu);
+    ar_fb_fill(fb, fx + 282, sy + 2, 76, 60, 0x112Fu);
+    ar_fb_fill(fb, fx + 284, sy + 4, 72, 56, 0x222Fu);
 }
 
 /* =========================================================================
@@ -1247,13 +1561,7 @@ static const ar_u8 k_ar_doom_digits[11][11] = {
 };
 
 
-static inline ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
-    if (shade >= 16u) return px16;
-    ar_u32 r = (((ar_u32)((px16 >> 12u) & 0xFu)) * shade) >> 4u;
-    ar_u32 g = (((ar_u32)((px16 >>  8u) & 0xFu)) * shade) >> 4u;
-    ar_u32 b = (((ar_u32)((px16 >>  4u) & 0xFu)) * shade) >> 4u;
-    return (ar_u16)((r << 12u) | (g << 8u) | (b << 4u) | (px16 & 0xFu));
-}
+/* (ar_shade_px16 & ar_put2x2 hoisted to Section 4B for shared use across all Arcade modes) */
 
 static inline ar_u32 ar_doom_dist_shade(ar_u32 perp_q12, ar_u32 side, ar_u32 flash_ticks) {
     /* Smooth exponential-like integer distance lighting (16=bright near -> 3=deep corridor fog) */
@@ -1268,23 +1576,6 @@ static inline ar_u32 ar_doom_dist_shade(ar_u32 perp_q12, ar_u32 side, ar_u32 fla
         if (shade < 2u) shade = 2u;
     }
     return shade;
-}
-
-static inline void ar_put2x2(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                             ar_i32 sx, ar_i32 sy, ar_u16 px16) {
-    if (!dst || sx < 0 || sy < 0 || (ar_u32)(sx + 1) >= bw || (ar_u32)(sy + 1) >= bh) return;
-    if (fmt == 1u) {
-        ar_u16 *r0 = (ar_u16 *)dst + (ar_u32)sy * rowpx + (ar_u32)sx;
-        ar_u16 *r1 = r0 + rowpx;
-        r0[0] = px16; r0[1] = px16;
-        r1[0] = px16; r1[1] = px16;
-    } else if (fmt == 2u) {
-        ar_u32 px32 = ar_rgba4444_to_abgr8888(px16);
-        ar_u32 *r0 = (ar_u32 *)dst + (ar_u32)sy * rowpx + (ar_u32)sx;
-        ar_u32 *r1 = r0 + rowpx;
-        r0[0] = px32; r0[1] = px32;
-        r1[0] = px32; r1[1] = px32;
-    }
 }
 
 static inline ar_u8 ar_doom_map_at(ar_i32 mx, ar_i32 my) {
@@ -1344,7 +1635,8 @@ static inline void ar_doom_set_msg(ar_doom_state_t *ds, ar_u32 code, ar_u32 tick
     ds->msg_ticks = ticks;
 }
 
-static inline void ar_doom_spawn_wave(ar_doom_state_t *ds) {
+AR_NOINLINE
+static void ar_doom_spawn_wave(ar_doom_state_t *ds) {
     ds->enemies_left   = AR_DOOM_MAX_ENEMIES;
     ds->exit_activated = 0u;
     for (ar_u32 i = 0u; i < AR_DOOM_MAX_DOORS; i++) {
@@ -1378,7 +1670,8 @@ static inline void ar_doom_spawn_wave(ar_doom_state_t *ds) {
     }
 }
 
-static inline void ar_doom_init(ar_doom_state_t *ds) {
+AR_NOINLINE
+static void ar_doom_init(ar_doom_state_t *ds) {
     ar_u32 keep_mute = ds->sfx_muted;
     ar_u8 *p = (ar_u8 *)ds;
     for (ar_u32 i = 0u; i < (ar_u32)sizeof(*ds); i++) p[i] = 0u;
@@ -1999,13 +2292,29 @@ static void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
     }
 }
 
-/* Draw chunky classic DOOM red beveled STBAR numeral (8x11 scaled 2x -> 16x22 px) */
+/* Shared chunky beveled arcade numeral themes (0=DOOM red, 1=DOOM warn, 2=Emerald, 3=Gold, 4=Cyan, 5=Amber) */
+#define AR_NUM_DOOM_RED   0u
+#define AR_NUM_DOOM_WARN  1u
+#define AR_NUM_EMERALD    2u
+#define AR_NUM_GOLD       3u
+#define AR_NUM_CYAN       4u
+#define AR_NUM_AMBER      5u
+#define AR_NUM_PCT_FLAG   0x80u
+
+static const ar_u16 k_ar_num_pal[6][4] = {
+    { 0xF43Fu, 0xC11Fu, 0x911Fu, 0x200Fu }, /* 0: DOOM blood-red */
+    { 0xFE4Fu, 0xF32Fu, 0xF32Fu, 0x200Fu }, /* 1: DOOM low-warn */
+    { 0x8FFFu, 0x2E8Fu, 0x185Fu, 0x021Fu }, /* 2: Emerald CRT */
+    { 0xFF8Fu, 0xFD3Fu, 0xC81Fu, 0x210Fu }, /* 3: Cabinet gold */
+    { 0x9FFFu, 0x3CEFu, 0x17AFu, 0x012Fu }, /* 4: Electric cyan */
+    { 0xFF8Fu, 0xFA2Fu, 0xA51Fu, 0x110Fu }, /* 5: Amber CRT */
+};
+
 AR_NOINLINE
-static void ar_doom_draw_stnum(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                               ar_i32 right_x, ar_i32 y, ar_u32 val, ar_u32 show_pct, ar_u32 low_warn) {
+static void ar_fb_num(const ar_fb_t *fb, ar_i32 right_x, ar_i32 y, ar_u32 val, ar_u32 theme_flags) {
     ar_u8 glyphs[6];
     ar_u32 ng = 0u;
-    if (show_pct) glyphs[ng++] = 10u; /* '%' */
+    if (theme_flags & AR_NUM_PCT_FLAG) glyphs[ng++] = 10u; /* '%' */
     if (val == 0u) {
         glyphs[ng++] = 0u;
     } else {
@@ -2015,6 +2324,14 @@ static void ar_doom_draw_stnum(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar
             v /= 10u;
         }
     }
+    ar_u32 ti = theme_flags & 0x7Fu;
+    if (ti >= 6u) ti = 0u;
+    ar_u16 c_top = k_ar_num_pal[ti][0];
+    ar_u16 c_mid = k_ar_num_pal[ti][1];
+    ar_u16 c_bot = k_ar_num_pal[ti][2];
+    ar_u16 c_shd = k_ar_num_pal[ti][3];
+    ar_u32 top_rows = (c_mid == c_bot) ? 4u : 3u;
+
     ar_i32 cx = right_x;
     for (ar_u32 g = 0u; g < ng; g++) {
         cx -= 18;
@@ -2022,15 +2339,13 @@ static void ar_doom_draw_stnum(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar
         for (ar_u32 ry = 0u; ry < 11u; ry++) {
             ar_u8 bits = k_ar_doom_digits[gi][ry];
             if (!bits) continue;
-            ar_u16 col = low_warn ? ((ry < 4u) ? 0xFE4Fu : 0xF32Fu)
-                                  : ((ry < 3u) ? 0xF43Fu : ((ry < 8u) ? 0xC11Fu : 0x911Fu));
+            ar_u16 col = (ry < top_rows) ? c_top : ((ry < 8u) ? c_mid : c_bot);
             for (ar_u32 rx = 0u; rx < 8u; rx++) {
                 if ((bits & (1u << (7u - rx))) != 0u) {
                     ar_i32 px = cx + (ar_i32)(rx * 2u);
                     ar_i32 py = y  + (ar_i32)(ry * 2u);
-                    /* Subtle drop shadow + bright beveled DOOM numeral */
-                    ar_put2x2(dst, bw, bh, rowpx, fmt, px + 2, py + 2, 0x200Fu);
-                    ar_put2x2(dst, bw, bh, rowpx, fmt, px,     py,     col);
+                    ar_fb_px2(fb, px + 2, py + 2, c_shd);
+                    ar_fb_px2(fb, px,     py,     col);
                 }
             }
         }
@@ -2039,14 +2354,7 @@ static void ar_doom_draw_stnum(void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar
 
 /* Render animated Doomguy STBAR mugshot (16x18 @ 3x = 48x54 px inside 80x64 recessed bay) */
 AR_NOINLINE
-static void ar_doom_draw_face(const ar_doom_state_t *ds, void *dst,
-                              ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                              ar_i32 bx, ar_i32 by) {
-    /* Recessed metallic portrait frame */
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx,     by,     80, 64, 0x334Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx + 2, by + 2, 76, 60, 0x112Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, bx + 4, by + 4, 72, 56, 0x222Fu);
-
+static void ar_doom_draw_face(const ar_doom_state_t *ds, const ar_fb_t *fb, ar_i32 bx, ar_i32 by) {
     ar_u32 fidx = 0u;
     if (ds->face_state == AR_FACE_GRIN)      fidx = 1u;
     else if (ds->face_state == AR_FACE_PAIN || ds->face_state == AR_FACE_DEAD) fidx = 2u;
@@ -2061,104 +2369,69 @@ static void ar_doom_draw_face(const ar_doom_state_t *ds, void *dst,
             ar_u8 packed = k_ar_face_tex[fidx][(ry << 3u) + (rx >> 1u)];
             ar_u32 pidx  = ((rx & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
 
-            /* Dynamic eye glance left/right on normal face! */
             if (fidx == 0u && ry == 7u) {
                 if (glance == AR_FACE_LEFT) {
-                    if (rx == 4u || rx == 9u)       pidx = 10u; /* iris shifted left */
+                    if (rx == 4u || rx == 9u)       pidx = 10u;
                     else if (rx == 5u || rx == 10u) pidx = 9u;
                     else if (rx == 6u || rx == 11u) pidx = 9u;
                 } else if (glance == AR_FACE_RIGHT) {
                     if (rx == 4u || rx == 9u)       pidx = 9u;
                     else if (rx == 5u || rx == 10u) pidx = 9u;
-                    else if (rx == 6u || rx == 11u) pidx = 10u; /* iris shifted right */
+                    else if (rx == 6u || rx == 11u) pidx = 10u;
                 }
             }
-            /* Bruised / bloodied overlays when low HP or dead */
             if (bruised && pidx >= 6u && pidx <= 8u) {
                 if ((rx == 4u && ry == 9u) || (rx == 5u && ry == 10u) || (rx == 11u && ry == 8u)) {
-                    pidx = 14u; /* Crimson blood trickle */
+                    pidx = 14u;
                 } else if ((rx == 10u && ry == 9u) || (rx == 11u && ry == 9u) || (rx == 5u && ry == 5u)) {
-                    pidx = 15u; /* Cheek / brow bruise */
+                    pidx = 15u;
                 }
             }
             if (ds->face_state == AR_FACE_DEAD && (ry == 6u || ry == 7u) &&
                 (rx == 4u || rx == 6u || rx == 9u || rx == 11u)) {
-                pidx = 14u; /* Red KO eyes */
+                pidx = 14u;
             }
-            ar_fill_rect(dst, bw, bh, rowpx, fmt,
-                         ox + (ar_i32)(rx * 3u), oy + (ar_i32)(ry * 3u), 3, 3,
-                         k_ar_face_pal[pidx]);
+            ar_fb_fill(fb, ox + (ar_i32)(rx * 3u), oy + (ar_i32)(ry * 3u), 3, 3, k_ar_face_pal[pidx]);
         }
     }
 }
 
 /* Render authentic 1993 DOOM metallic beveled STBAR (640x64 at bottom of viewport) */
 AR_NOINLINE
-static void ar_doom_draw_stbar(const ar_doom_state_t *ds, void *dst,
-                               ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                               ar_i32 fx, ar_i32 sy) {
-    /* Textured metallic gray beveled status bar backdrop */
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy,      640, 64, 0x556Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy,      640,  2, 0x99AFu); /* Top steel bevel */
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, sy + 62, 640,  2, 0x223Fu); /* Bottom shadow */
-    /* Subtle riveted steel vertical stripes & panel dividers */
-    for (ar_i32 rx = 8; rx < 632; rx += 16) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + rx, sy + 4,  2, 56, 0x445Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + rx + 2, sy + 4, 1, 56, 0x667Fu);
-    }
-    /* 4 recessed dark steel inset wells: AMMO, HEALTH, ARMOR, KILLS/WAVE */
-    static const ar_i32 k_wells[4][2] = {
-        {   8, 118 }, /* AMMO */
-        { 136, 136 }, /* HEALTH */
-        { 368, 136 }, /* ARMOR */
-        { 514, 118 }, /* WAVE / KILLS */
-    };
-    for (ar_u32 i = 0u; i < 4u; i++) {
-        ar_i32 wx = fx + k_wells[i][0];
-        ar_i32 ww = k_wells[i][1];
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx,     sy + 6, ww,     52, 0x223Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + 2, sy + 8, ww - 4, 48, 0x334Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + 2, sy + 54, ww - 4, 2, 0x778Fu);
-    }
+static void ar_doom_draw_stbar(const ar_doom_state_t *ds, const ar_fb_t *fb, ar_i32 fx, ar_i32 sy) {
+    ar_fb_stbar_chassis(fb, fx, sy, 0u);
 
-    /* 1. AMMO panel (left) */
-    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 104, sy + 12, ds->ammo, 0u, (ds->ammo == 0u) ? 1u : 0u);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 40, sy + 40,
-                 (ds->ammo > 0u) ? "AMMO" : "PISTOL", 0xDC8Fu, 2u);
+    ar_fb_num(fb, fx + 104, sy + 12, ds->ammo, (ds->ammo == 0u) ? AR_NUM_DOOM_WARN : AR_NUM_DOOM_RED);
+    ar_fb_text(fb, fx + 40, sy + 40, (ds->ammo > 0u) ? "AMMO" : "PISTOL", 0xDC8Fu, 2u);
 
-    /* 2. HEALTH panel */
-    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 258, sy + 12, ds->hp, 1u, (ds->hp <= 25u) ? 1u : 0u);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 168, sy + 40, "HEALTH", 0xDC8Fu, 2u);
+    ar_fb_num(fb, fx + 258, sy + 12, ds->hp,
+              AR_NUM_PCT_FLAG | ((ds->hp <= 25u) ? AR_NUM_DOOM_WARN : AR_NUM_DOOM_RED));
+    ar_fb_text(fb, fx + 168, sy + 40, "HEALTH", 0xDC8Fu, 2u);
 
-    /* 3. Center Animated Doomguy Mugshot (80x64 @ fx + 280) */
-    ar_doom_draw_face(ds, dst, bw, bh, rowpx, fmt, fx + 280, sy);
+    ar_doom_draw_face(ds, fb, fx + 280, sy);
 
-    /* 4. ARMOR panel */
-    ar_doom_draw_stnum(dst, bw, bh, rowpx, fmt, fx + 490, sy + 12, ds->armor, 1u, 0u);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 406, sy + 40, "ARMOR", 0xDC8Fu, 2u);
+    ar_fb_num(fb, fx + 490, sy + 12, ds->armor, AR_NUM_PCT_FLAG | AR_NUM_DOOM_RED);
+    ar_fb_text(fb, fx + 406, sy + 40, "ARMOR", 0xDC8Fu, 2u);
 
-    /* 5. KILLS / WAVE / SFX panel (right) */
     char buf[24];
     ar_u32 p = 0u;
     p = ar_fmt_str(buf, p, sizeof(buf), "E1M");
     p = ar_fmt_u32(buf, p, sizeof(buf), ds->wave);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 10, buf, 0xFE4Fu, 2u);
+    ar_fb_text(fb, fx + 524, sy + 10, buf, 0xFE4Fu, 2u);
 
     p = 0u;
     p = ar_fmt_str(buf, p, sizeof(buf), "K:");
     p = ar_fmt_u32(buf, p, sizeof(buf), ds->kills);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 24, buf, 0xF43Fu, 2u);
+    ar_fb_text(fb, fx + 524, sy + 24, buf, 0xF43Fu, 2u);
 
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 524, sy + 38,
-                 ds->sfx_muted ? "SFX:OFF" : (ds->automap_on ? "MAP:ON" : "SFX:ON"),
-                 ds->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
+    ar_fb_text(fb, fx + 524, sy + 38,
+               ds->sfx_muted ? "SFX:OFF" : (ds->automap_on ? "MAP:ON" : "SFX:ON"),
+               ds->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
 }
 
 /* Render Centered Animated First-Person DOOM Shotgun / Pistol + Muzzle Flash! */
 AR_NOINLINE
-static void ar_doom_draw_weapon(const ar_doom_state_t *ds, void *dst,
-                                ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                ar_i32 fx, ar_i32 vp_bot) {
+static void ar_doom_draw_weapon(const ar_doom_state_t *ds, const ar_fb_t *fb, ar_i32 fx, ar_i32 vp_bot) {
     ar_i32 amp   = (ar_i32)ds->bob_amp;
     ar_i32 bob_x = (ar_i32)(((ar_sin256_q12(ds->bob_phase * 4u) * amp) >> 12));
     ar_i32 bob_y = ar_abs_i32((ar_i32)(((ar_sin256_q12(ds->bob_phase * 8u) * amp) >> 13)));
@@ -2166,72 +2439,67 @@ static void ar_doom_draw_weapon(const ar_doom_state_t *ds, void *dst,
     ar_i32 recoil_y = 0;
     ar_i32 pump_x   = 0;
     if (ds->fire_ticks >= 11u) {
-        recoil_y = 8; /* Crisp kickback while keeping hands & wooden pump visible */
+        recoil_y = 8;
     } else if (ds->fire_ticks >= 5u) {
-        /* Pump-action cocking tilt */
         ar_i32 ph = (ar_i32)(ds->fire_ticks - 5u);
         recoil_y = 4 + (ph * 2);
         pump_x   = (ph & 1) ? 4 : -4;
     }
 
-    /* Jagged fiery 1993 DOOM shotgun muzzle flash starburst directly above barrel! */
     if (ds->flash_ticks > 0u) {
         ar_i32 mx = fx + 320 + bob_x;
         ar_i32 my = vp_bot - 104 + bob_y + recoil_y;
-        /* Jagged outer crimson-orange flame spikes */
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 4,  my - 52,  8, 18, 0xE41Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 38, my - 30, 14,  8, 0xF51Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx + 24, my - 30, 14,  8, 0xF51Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 46, my - 12, 92, 10, 0xE31Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 28, my - 36, 56, 30, 0xF61Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 14, my - 44, 28, 38, 0xF81Fu);
-        /* Mid blazing gold flame crown */
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 22, my - 26, 44, 22, 0xFD3Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 10, my - 38, 20, 34, 0xFE5Fu);
-        /* White-hot muzzle core + flying sparks */
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 10, my - 20, 20, 16, 0xFFDFu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx - 30, my - 42,  6,  6, 0xFD3Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, mx + 26, my - 40,  6,  6, 0xFD3Fu);
+        static const struct { ar_i16 dx, dy, w, h; ar_u16 col; } k_mflash[11] = {
+            {  -4, -52,  8, 18, 0xE41Fu },
+            { -38, -30, 14,  8, 0xF51Fu },
+            {  24, -30, 14,  8, 0xF51Fu },
+            { -46, -12, 92, 10, 0xE31Fu },
+            { -28, -36, 56, 30, 0xF61Fu },
+            { -14, -44, 28, 38, 0xF81Fu },
+            { -22, -26, 44, 22, 0xFD3Fu },
+            { -10, -38, 20, 34, 0xFE5Fu },
+            { -10, -20, 20, 16, 0xFFDFu },
+            { -30, -42,  6,  6, 0xFD3Fu },
+            {  26, -40,  6,  6, 0xFD3Fu },
+        };
+        for (ar_u32 i = 0u; i < 11u; i++) {
+            ar_fb_fill(fb, mx + k_mflash[i].dx, my + k_mflash[i].dy,
+                       k_mflash[i].w, k_mflash[i].h, k_mflash[i].col);
+        }
     }
 
-    /* Ejecting red/brass spent shotgun shell during pump cycle */
     if (ds->fire_ticks >= 6u && ds->fire_ticks <= 10u) {
         ar_i32 t  = (ar_i32)(10u - ds->fire_ticks);
         ar_i32 ex = fx + 344 + bob_x + t * 14;
         ar_i32 ey = vp_bot - 56 - t * 6 + t * t * 3;
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, ex,     ey, 10, 6, 0xE22Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, ex + 8, ey,  4, 6, 0xFE5Fu);
+        ar_fb_fill(fb, ex,     ey, 10, 6, 0xE22Fu);
+        ar_fb_fill(fb, ex + 8, ey,  4, 6, 0xFE5Fu);
     }
 
-    /* 32x26 Pixel-Art DOOM Pump-Action Shotgun upscaled crisp 4x (128x104 px) */
     ar_i32 wx = fx + 320 - 64 + bob_x + pump_x;
     ar_i32 wy = vp_bot - 108 + bob_y + recoil_y;
     ar_u32 shade = (ds->flash_ticks > 0u) ? 16u : 15u;
 
     for (ar_u32 ry = 0u; ry < 26u; ry++) {
         ar_i32 py = wy + (ar_i32)(ry * 4u);
-        if (py >= vp_bot) break; /* Clip cleanly at STBAR top seam! */
+        if (py >= vp_bot) break;
         ar_i32 rh = ((py + 4) > vp_bot) ? (vp_bot - py) : 4;
         for (ar_u32 rx = 0u; rx < 32u; rx++) {
             ar_u8 packed = k_ar_shotgun_tex[(ry << 4u) + (rx >> 1u)];
             ar_u32 pidx  = ((rx & 1u) == 0u) ? ((ar_u32)packed >> 4u) : ((ar_u32)packed & 0xFu);
             if (pidx == 0u) continue;
-            /* If out of shells (backup pistol), slim upper barrel silhouette cleanly */
             if (ds->ammo == 0u && ry < 14u && (rx < 13u || rx > 18u)) continue;
             ar_u16 px = ar_shade_px16(k_ar_shotgun_pal[pidx], shade);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, wx + (ar_i32)(rx * 4u), py, 4, rh, px);
+            ar_fb_fill(fb, wx + (ar_i32)(rx * 4u), py, 4, rh, px);
         }
     }
 }
 
 /* Render Toggleable Translucent Green Wireframe Automap Overlay (Classic 1993 DOOM TAB Map!) */
 AR_NOINLINE
-static void ar_doom_draw_automap(const ar_doom_state_t *ds, void *dst,
-                                 ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                 ar_i32 fx, ar_i32 fy) {
-    /* Subtle dark scanline tint across viewport so green wireframe pops cleanly over 3D world */
+static void ar_doom_draw_automap(const ar_doom_state_t *ds, const ar_fb_t *fb, ar_i32 fx, ar_i32 fy) {
     for (ar_i32 y = fy; y < fy + 416; y += 2) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx, y, 640, 1, 0x010Fu);
+        ar_fb_fill(fb, fx, y, 640, 1, 0x010Fu);
     }
 
     ar_i32 cell_px = 22;
@@ -2248,16 +2516,14 @@ static void ar_doom_draw_automap(const ar_doom_state_t *ds, void *dst,
                 ar_u16 wcol = (c == AR_WALL_DOOR) ? 0xFE2Fu :
                               (c == AR_WALL_EXIT) ? 0xF42Fu :
                               (c == AR_WALL_COMPUTER) ? 0x3DFFu : 0x2E4Fu;
-                /* Crisp green wireframe outline */
-                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy, cell_px, 2, wcol);
-                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy + cell_px - 2, cell_px, 2, wcol);
-                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx, cy, 2, cell_px, wcol);
-                ar_fill_rect(dst, bw, bh, rowpx, fmt, cx + cell_px - 2, cy, 2, cell_px, wcol);
+                ar_fb_fill(fb, cx, cy, cell_px, 2, wcol);
+                ar_fb_fill(fb, cx, cy + cell_px - 2, cell_px, 2, wcol);
+                ar_fb_fill(fb, cx, cy, 2, cell_px, wcol);
+                ar_fb_fill(fb, cx + cell_px - 2, cy, 2, cell_px, wcol);
             }
         }
     }
 
-    /* Pickups (cyan) & living enemies (red) inside explored cells */
     for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS; i++) {
         if (!ds->pickups[i].active) continue;
         ar_u32 pmx = (ar_u32)(ds->pickups[i].x_q12 >> 12);
@@ -2265,7 +2531,7 @@ static void ar_doom_draw_automap(const ar_doom_state_t *ds, void *dst,
         if (pmy < AR_MAP_H && (ds->explored[pmy] & (1u << pmx)) != 0u) {
             ar_i32 px = ox + ((ds->pickups[i].x_q12 * cell_px) >> 12);
             ar_i32 py = oy + ((ds->pickups[i].y_q12 * cell_px) >> 12);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, px - 2, py - 2, 5, 5, 0x3EFFu);
+            ar_fb_fill(fb, px - 2, py - 2, 5, 5, 0x3EFFu);
         }
     }
     for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES; i++) {
@@ -2275,21 +2541,19 @@ static void ar_doom_draw_automap(const ar_doom_state_t *ds, void *dst,
         if (emy < AR_MAP_H && (ds->explored[emy] & (1u << emx)) != 0u) {
             ar_i32 ex = ox + ((ds->enemies[i].x_q12 * cell_px) >> 12);
             ar_i32 ey = oy + ((ds->enemies[i].y_q12 * cell_px) >> 12);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, ex - 3, ey - 3, 6, 6, 0xF32Fu);
+            ar_fb_fill(fb, ex - 3, ey - 3, 6, 6, 0xF32Fu);
         }
     }
 
-    /* Player bright white directional arrow */
     ar_i32 px = ox + ((ds->px_q12 * cell_px) >> 12);
     ar_i32 py = oy + ((ds->py_q12 * cell_px) >> 12);
     ar_i32 dx = ar_cos1024_q12(ds->ang10);
     ar_i32 dy = ar_sin1024_q12(ds->ang10);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, px - 3, py - 3, 7, 7, 0xFFFFu);
+    ar_fb_fill(fb, px - 3, py - 3, 7, 7, 0xFFFFu);
     for (ar_i32 s = 2; s <= 12; s += 2) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt,
-                     px + ((dx * s) >> 12) - 1, py + ((dy * s) >> 12) - 1, 3, 3, 0xAFFFu);
+        ar_fb_fill(fb, px + ((dx * s) >> 12) - 1, py + ((dy * s) >> 12) - 1, 3, 3, 0xAFFFu);
     }
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 14, fy + 10, "E1M1 HANGAR * AUTOMAP (DISP TOGGLE)", 0x4F6Fu, 2u);
+    ar_fb_text(fb, fx + 14, fy + 10, "E1M1 HANGAR * AUTOMAP (DISP TOGGLE)", 0x4F6Fu, 2u);
 }
 
 /* Z-Buffered Billboard Entry for Back-to-Front Sorting */
@@ -2302,16 +2566,26 @@ typedef struct ar_billboard {
     ar_u8  flags; /* bit0=hurt_flash, bit1=corpse, bit2=fullbright */
 } ar_billboard_t;
 
+static const char k_ar_doom_msgs[8][36] = {
+    "PICKED UP A MEDIKIT.",
+    "PICKED UP 4 SHOTGUN SHELLS.",
+    "PICKED UP THE ARMOR.",
+    "BLAST DOOR OPENED.",
+    "E1M1 HANGAR CLEARED!",
+    "SPEAKER SFX MUTED.",
+    "SPEAKER SFX ENABLED.",
+    "YOU DIED * PRESS CENTER TO RESTART",
+};
+
 /* Render Full 640x480 Authentic 1993 DOOM E1M1 Frame (centered inside bw x bh) */
 AR_NOINLINE
-static void ar_doom_render(ar_doom_state_t *ds, void *dst,
-                           ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
-    ar_i32 fx = (bw >= 640u) ? (ar_i32)((bw - 640u) >> 1u) : 0;
-    ar_i32 fy = (bh >= 480u) ? (ar_i32)((bh - 480u) >> 1u) : 0;
-    ar_i32 vp_bot = fy + (ar_i32)(AR_DOOM_H * 2u); /* fy + 416 */
+static void ar_doom_render(ar_doom_state_t *ds, const ar_fb_t *fb) {
+    ar_i32 fx = (fb->bw >= 640u) ? (ar_i32)((fb->bw - 640u) >> 1u) : 0;
+    ar_i32 fy = (fb->bh >= 480u) ? (ar_i32)((fb->bh - 480u) >> 1u) : 0;
+    ar_i32 vp_bot = fy + (ar_i32)(AR_DOOM_H * 2u);
 
-    if (bw > 640u || bh > 480u) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x000Fu);
+    if (fb->bw > 640u || fb->bh > 480u) {
+        ar_fb_fill(fb, 0, 0, (ar_i32)fb->bw, (ar_i32)fb->bh, 0x000Fu);
     }
 
     ar_i32 dir_x   = ar_cos1024_q12(ds->ang10);
@@ -2319,10 +2593,7 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
     ar_i32 plane_x = (-dir_y * 2) / 3;
     ar_i32 plane_y = ( dir_x * 2) / 3;
 
-    /* ---------------------------------------------------------------------
-     * PASS 1: 320-Column Textured Wall & Parting Blast-Door Raycaster
-     *         Maintains 160-column zbuf[] (min depth per 2-col pair -> 0 bleed!)
-     * --------------------------------------------------------------------- */
+    /* PASS 1: 320-Column Textured Wall & Parting Blast-Door Raycaster */
     for (ar_u32 cx = 0u; cx < AR_DOOM_W; cx++) {
         ar_i32 cam_x = (((ar_i32)cx * 2 - 319) * AR_Q12) / (ar_i32)AR_DOOM_W;
         ar_i32 rdx   = dir_x + (ar_i32)(((ar_i64)plane_x * (ar_i64)cam_x) >> 12);
@@ -2348,7 +2619,7 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
 
         ar_u32 shade = ar_doom_dist_shade(rh.perp_q12, rh.side, ds->flash_ticks);
         ar_i32 sx = fx + (ar_i32)(cx * 2u);
-        if (sx < 0 || (ar_u32)(sx + 1) >= bw) continue;
+        if (sx < 0 || (ar_u32)(sx + 1) >= fb->bw) continue;
 
         ar_u32 step_v_q12 = (16u * (ar_u32)AR_Q12) / (ar_u32)line_h;
         ar_u32 tex_v_q12  = (ar_u32)(clip_start - draw_start) * step_v_q12;
@@ -2357,19 +2628,16 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             tex_v_q12 += step_v_q12;
             ar_u16 wpx = ar_doom_wall_texel_ex(rh.wall_type, rh.tex_u, tv, shade,
                                                rh.door_open, ds->exit_activated, ds->tick);
-            ar_put2x2(dst, bw, bh, rowpx, fmt, sx, fy + ry * 2, wpx);
+            ar_fb_px2(fb, sx, fy + ry * 2, wpx);
         }
     }
 
-    /* ---------------------------------------------------------------------
-     * PASS 2: Perspective Sector Floor, Recessed-Light Tech Ceiling & Phobos Skybox!
-     *         (1 integer division per scanline; skips occluded wall spans!)
-     * --------------------------------------------------------------------- */
+    /* PASS 2: Perspective Sector Floor, Recessed-Light Tech Ceiling & Phobos Skybox! */
     ar_i32 rdx0 = dir_x - plane_x;
     ar_i32 rdy0 = dir_y - plane_y;
     ar_i32 rdx1 = dir_x + plane_x;
     ar_i32 rdy1 = dir_y + plane_y;
-    ar_i32 half_h = (ar_i32)(AR_DOOM_H >> 1u); /* 104 */
+    ar_i32 half_h = (ar_i32)(AR_DOOM_H >> 1u);
     ar_u32 sky_base = ds->ang10 >> 2u;
 
     for (ar_i32 ry = 0; ry < (ar_i32)AR_DOOM_H; ry++) {
@@ -2402,22 +2670,19 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
                 } else {
                     px = ar_doom_ceil_px(tu, tv, row_shade);
                 }
-                ar_put2x2(dst, bw, bh, rowpx, fmt, fx + (ar_i32)(cx * 2u), sy, px);
+                ar_fb_px2(fb, fx + (ar_i32)(cx * 2u), sy, px);
             }
             cur_x_q16 += step_x_q16;
             cur_y_q16 += step_y_q16;
         }
     }
 
-    /* ---------------------------------------------------------------------
-     * PASS 3: Z-Buffered Sorted Billboards (Imps, Zombiemen, Fireballs, Pickups)
-     * --------------------------------------------------------------------- */
+    /* PASS 3: Z-Buffered Sorted Billboards (Imps, Zombiemen, Fireballs, Pickups) */
     ar_i64 det_q24 = (ar_i64)plane_x * (ar_i64)dir_y - (ar_i64)dir_x * (ar_i64)plane_y;
     if (det_q24 != 0) {
         ar_billboard_t bbs[24];
         ar_u32 nbb = 0u;
 
-        /* 3a. Enemies & Corpses */
         for (ar_u32 i = 0u; i < AR_DOOM_MAX_ENEMIES && nbb < 24u; i++) {
             const ar_doom_enemy_t *en = &ds->enemies[i];
             ar_i64 sx_q = (ar_i64)(en->x_q12 - ds->px_q12);
@@ -2436,7 +2701,6 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             nbb++;
         }
 
-        /* 3b. Collectible Pickups (Medkits, Shotgun Shells, Green Armor) */
         for (ar_u32 i = 0u; i < AR_DOOM_MAX_PICKUPS && nbb < 24u; i++) {
             const ar_doom_pickup_t *pk = &ds->pickups[i];
             if (!pk->active) continue;
@@ -2454,7 +2718,6 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             nbb++;
         }
 
-        /* 3c. Glowing Imp Plasma Fireballs & Zombie Bolts */
         for (ar_u32 i = 0u; i < AR_DOOM_MAX_PROJS && nbb < 24u; i++) {
             const ar_doom_proj_t *pr = &ds->projs[i];
             if (!pr->active) continue;
@@ -2468,11 +2731,10 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             bbs[nbb].cat    = 2u;
             bbs[nbb].sidx   = pr->kind;
             bbs[nbb].pidx   = 0u;
-            bbs[nbb].flags  = 4u; /* Fullbright glowing plasma! */
+            bbs[nbb].flags  = 4u;
             nbb++;
         }
 
-        /* Insertion sort back-to-front (largest ty_q12 drawn first) */
         for (ar_u32 i = 1u; i < nbb; i++) {
             ar_billboard_t key = bbs[i];
             ar_i32 j = (ar_i32)i - 1;
@@ -2483,7 +2745,6 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             bbs[j + 1] = key;
         }
 
-        /* Draw sorted billboards strictly clipped against zbuf[160] */
         for (ar_u32 i = 0u; i < nbb; i++) {
             const ar_billboard_t *bb = &bbs[i];
             ar_i32 wall_h = (ar_i32)(((ar_u64)AR_DOOM_H * (ar_u64)AR_Q12) / (ar_u64)bb->ty_q12);
@@ -2502,7 +2763,6 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
             ar_u32 shade = (bb->flags & 4u) ? 16u : ar_doom_dist_shade((ar_u32)bb->ty_q12, 0u, ds->flash_ticks);
 
             if (bb->cat == 2u) {
-                /* Glowing crackling Imp Plasma Fireball orb with jagged flame edge */
                 ar_i32 r_rad = spr_w >> 1;
                 if (r_rad < 2) r_rad = 2;
                 ar_i32 r2_max = r_rad * r_rad;
@@ -2515,20 +2775,18 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
                         if (ry < 0 || ry >= (ar_i32)AR_DOOM_H) continue;
                         ar_i32 dy = ry - cy_mid;
                         ar_i32 d2 = dx * dx + dy * dy;
-                        /* Organic flickering flame silhouette around outer rim */
                         ar_i32 flicker = (((ar_u32)(dx * 5 + dy * 7 + (ar_i32)ds->tick * 3)) & 3u) ? 0 : (r2_max >> 3);
                         if (d2 > r2_max - flicker) continue;
                         ar_u16 fcol = (d2 * 6 < r2_max) ? 0xFFDFu :
                                       (d2 * 3 < r2_max) ? 0xFD3Fu :
                                       (d2 * 3 < r2_max * 2) ? 0xF61Fu : 0xB11Fu;
                         if (bb->sidx != 0u && d2 * 2 >= r2_max) fcol = 0xFD4Fu;
-                        ar_put2x2(dst, bw, bh, rowpx, fmt, fx + cx * 2, fy + ry * 2, fcol);
+                        ar_fb_px2(fb, fx + cx * 2, fy + ry * 2, fcol);
                     }
                 }
                 continue;
             }
 
-            /* 16x16 Palette-Indexed Enemy / Pickup Sprite (strict < x1, < y1 -> 0 row wrap!) */
             for (ar_i32 cx = x0; cx < x1; cx++) {
                 if (cx < 0 || cx >= (ar_i32)AR_DOOM_W) continue;
                 if ((ar_u32)bb->ty_q12 >= ds->zbuf[(ar_u32)cx >> 1u]) continue;
@@ -2543,77 +2801,65 @@ static void ar_doom_render(ar_doom_state_t *ds, void *dst,
                     if (pidx == 0u) continue;
                     ar_u16 px;
                     if (bb->flags & 1u) {
-                        /* Red-white damage hit flash! */
                         px = (pidx >= 12u) ? 0xFFFFu : 0xF54Fu;
                     } else {
                         ar_u32 s = (bb->pidx == 0u && (pidx == 6u || pidx >= 14u)) ? 16u : shade;
                         px = ar_shade_px16(k_ar_spr_pal[bb->pidx][pidx], s);
                     }
-                    ar_put2x2(dst, bw, bh, rowpx, fmt, fx + cx * 2, fy + ry * 2, px);
+                    ar_fb_px2(fb, fx + cx * 2, fy + ry * 2, px);
                 }
             }
         }
     }
 
-    /* ---------------------------------------------------------------------
-     * PASS 4: Subtle Crosshair, First-Person Animated Shotgun, Pain/Bonus Flash,
-     *         Toggleable Automap, Classic Top-Left Message & Metallic STBAR HUD!
-     * --------------------------------------------------------------------- */
+    /* PASS 4: Crosshair, Shotgun, Automap, Edge Flash, Status Message & STBAR */
     if (!ds->automap_on) {
         ar_i32 rcx = fx + 320;
         ar_i32 rcy = fy + 208;
         ar_u16 rcol = (ds->hit_confirm_ticks > 0u) ? 0xF32Fu : 0xDC9Fu;
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 8, rcy - 1, 5, 2, rcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx + 3, rcy - 1, 5, 2, rcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy - 8, 2, 5, rcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, rcx - 1, rcy + 3, 2, 5, rcol);
+        ar_fb_fill(fb, rcx - 8, rcy - 1, 5, 2, rcol);
+        ar_fb_fill(fb, rcx + 3, rcy - 1, 5, 2, rcol);
+        ar_fb_fill(fb, rcx - 1, rcy - 8, 2, 5, rcol);
+        ar_fb_fill(fb, rcx - 1, rcy + 3, 2, 5, rcol);
     }
 
-    ar_doom_draw_weapon(ds, dst, bw, bh, rowpx, fmt, fx, vp_bot);
+    ar_doom_draw_weapon(ds, fb, fx, vp_bot);
 
     if (ds->automap_on) {
-        ar_doom_draw_automap(ds, dst, bw, bh, rowpx, fmt, fx, fy);
+        ar_doom_draw_automap(ds, fb, fx, fy);
     }
 
-    /* Red Damage Vignette / Golden Pickup Edge Flash (Classic DOOM PLAYPAL feedback!) */
     if (ds->pain_ticks > 0u) {
         ar_u16 pcol = (ds->pain_ticks > 5u) ? 0xE21Fu : 0x911Fu;
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       640, 8, pcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       vp_bot-8, 640, 8, pcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       8, 416, pcol);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 632, fy,       8, 416, pcol);
+        ar_fb_fill(fb, fx,       fy,       640, 8, pcol);
+        ar_fb_fill(fb, fx,       vp_bot-8, 640, 8, pcol);
+        ar_fb_fill(fb, fx,       fy,       8, 416, pcol);
+        ar_fb_fill(fb, fx + 632, fy,       8, 416, pcol);
     } else if (ds->bonus_ticks > 0u) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       640, 5, 0xFE5Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx,       fy,       5, 416, 0xFE5Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 635, fy,       5, 416, 0xFE5Fu);
+        ar_fb_fill(fb, fx,       fy,       640, 5, 0xFE5Fu);
+        ar_fb_fill(fb, fx,       fy,       5, 416, 0xFE5Fu);
+        ar_fb_fill(fb, fx + 635, fy,       5, 416, 0xFE5Fu);
     }
 
-    /* Classic DOOM Top-Left Status Message Banner (only when active) */
-    if (ds->msg_ticks > 0u && ds->msg_code != AR_MSG_NONE) {
-        const char *mtxt = "";
-        if      (ds->msg_code == AR_MSG_MEDKIT)     mtxt = "PICKED UP A MEDIKIT.";
-        else if (ds->msg_code == AR_MSG_SHELLS)     mtxt = "PICKED UP 4 SHOTGUN SHELLS.";
-        else if (ds->msg_code == AR_MSG_ARMOR)      mtxt = "PICKED UP THE ARMOR.";
-        else if (ds->msg_code == AR_MSG_DOOR)       mtxt = "BLAST DOOR OPENED.";
-        else if (ds->msg_code == AR_MSG_WAVE_CLEAR) mtxt = "E1M1 HANGAR CLEARED!";
-        else if (ds->msg_code == AR_MSG_SFX_MUTE)   mtxt = "SPEAKER SFX MUTED.";
-        else if (ds->msg_code == AR_MSG_SFX_ON)     mtxt = "SPEAKER SFX ENABLED.";
-        else if (ds->msg_code == AR_MSG_DEAD)       mtxt = "YOU DIED * PRESS CENTER TO RESTART";
-        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 14, fy + 10, mtxt, 0xF43Fu, 2u);
+    if (ds->msg_ticks > 0u && ds->msg_code >= 1u && ds->msg_code <= 8u) {
+        ar_fb_text(fb, fx + 14, fy + 10, k_ar_doom_msgs[ds->msg_code - 1u], 0xF43Fu, 2u);
     }
 
-    /* Classic 640x64 Metallic DOOM STBAR HUD */
-    ar_doom_draw_stbar(ds, dst, bw, bh, rowpx, fmt, fx, vp_bot);
+    ar_doom_draw_stbar(ds, fb, fx, vp_bot);
 }
 
 /* =========================================================================
- * 6. Modes 2 & 3: "Digital Rain" (Black) & "Rain Over LiveView" (alpha=0)
+ * 6. Modes 2 & 3: "Digital Rain" (CRT Cabinet) & "Rain Over LiveView" (alpha=0)
  * ========================================================================= */
-static inline void ar_rain_init(ar_rain_state_t *rs) {
-    rs->tick        = 0u;
+AR_NOINLINE
+static void ar_rain_init(ar_rain_state_t *rs) {
+    ar_u32 keep_mute = rs->sfx_muted;
+    ar_u8 *p = (ar_u8 *)rs;
+    for (ar_u32 i = 0u; i < (ar_u32)sizeof(*rs); i++) p[i] = 0u;
     rs->rng         = 0x7C220133u;
     rs->speed_mul   = 2u;
-    rs->surge_ticks = 0u;
+    rs->wave_y      = -1;
+    rs->sfx_muted   = keep_mute;
     for (ar_u32 c = 0u; c < AR_RAIN_MAX_COLS; c++) {
         ar_u32 r = ar_xorshift32(&rs->rng);
         ar_u8 depth = (ar_u8)(r % 3u);
@@ -2625,16 +2871,53 @@ static inline void ar_rain_init(ar_rain_state_t *rs) {
     }
 }
 
-static inline void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) {
+AR_NOINLINE
+static void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) {
     rs->tick++;
+    rs->sfx_pending = AR_SFX_NONE;
     if (rs->surge_ticks > 0u) rs->surge_ticks--;
+    if (rs->msg_ticks > 0u)   rs->msg_ticks--;
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+        rs->sfx_muted ^= 1u;
+        rs->msg_code  = rs->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON;
+        rs->msg_ticks = 45u;
+    }
+    if ((inp->pressed & AR_BTN_MAP) != 0u) {
+        rs->palette   = (rs->palette + 1u) % 3u;
+        rs->msg_code  = AR_BANNER_THEME;
+        rs->msg_ticks = 38u;
+        ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_DOOR);
+    }
     if ((inp->pressed & AR_BTN_UP) != 0u || inp->wheel_step > 0) {
-        if (rs->speed_mul < 4u) rs->speed_mul++;
+        if (rs->speed_mul < 4u) {
+            rs->speed_mul++;
+            ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_PICKUP);
+        }
     }
     if ((inp->pressed & AR_BTN_DOWN) != 0u || inp->wheel_step < 0) {
-        if (rs->speed_mul > 1u) rs->speed_mul--;
+        if (rs->speed_mul > 1u) {
+            rs->speed_mul--;
+            ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_PICKUP);
+        }
     }
-    if ((inp->pressed & AR_BTN_ACTION) != 0u) rs->surge_ticks = 18u;
+    if ((inp->pressed & AR_BTN_ACTION) != 0u) {
+        rs->surge_ticks = 18u;
+        rs->surge_count++;
+        rs->wave_y      = 0;
+        rs->msg_code    = AR_BANNER_SURGE;
+        rs->msg_ticks   = 32u;
+        ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_SHOT);
+        ar_u32 scols = (rs->palette == 1u) ? AR_PAIR16(0xFF8Fu, 0xFA2Fu)
+                     : ((rs->palette == 2u) ? AR_PAIR16(0x9FFFu, 0x3CEFu) : AR_PAIR16(0xBFFFu, 0x3E5Fu));
+        ar_sparks_spawn(rs->sparks, &rs->rng, 320, 190, 12u, scols);
+    }
+
+    if (rs->wave_y >= 0) {
+        rs->wave_y += 22;
+        if (rs->wave_y >= 416) rs->wave_y = -1;
+    }
+    ar_sparks_step(rs->sparks, 0);
 
     ar_u32 mult = rs->speed_mul + ((rs->surge_ticks > 0u) ? 2u : 0u);
     for (ar_u32 c = 0u; c < AR_RAIN_MAX_COLS; c++) {
@@ -2652,15 +2935,81 @@ static inline void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) 
 }
 
 AR_NOINLINE
-static void ar_rain_render(const ar_rain_state_t *rs, void *dst,
-                                  ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt,
-                                  ar_u32 transparent_liveview) {
-    if (!transparent_liveview) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x000Fu);
+static ar_u16 ar_rain_color(ar_u32 pal, ar_u32 fade, ar_u32 is_head, ar_u32 depth, ar_u32 a4) {
+    if (is_head) {
+        static const ar_u16 k_hd[3][3] = {
+            { 0x7CEFu, 0xBFEFu, 0xEFFFu },
+            { 0xCA4Fu, 0xFD8Fu, 0xFFDFu },
+            { 0x5CEFu, 0x9FFFu, 0xEFFFu },
+        };
+        ar_u16 c = k_hd[pal % 3u][depth < 3u ? depth : 2u];
+        return (ar_u16)((c & 0xFFF0u) | (a4 & 0xFu));
+    }
+    if (pal == 1u) {
+        return ar_pack_rgba4444(fade, (fade * 3u) >> 2u, (fade > 12u) ? (fade - 11u) : 0u, a4);
+    }
+    if (pal == 2u) {
+        return ar_pack_rgba4444((fade > 11u) ? (fade - 10u) : 0u, (fade * 7u) >> 3u, fade, a4);
+    }
+    return ar_pack_rgba4444((fade > 11u) ? (fade - 10u) : 0u, fade, fade >> 2u, a4);
+}
+
+AR_NOINLINE
+static void ar_rain_draw_stbar(const ar_rain_state_t *rs, const ar_fb_t *fb, ar_i32 fx, ar_i32 sy) {
+    ar_u32 pal = rs->palette % 3u;
+    static const ar_u16 k_acc[3]   = { 0x2E5Fu, 0xFA2Fu, 0x3DFFu };
+    static const ar_u8  k_nt[3]    = { AR_NUM_EMERALD, AR_NUM_AMBER, AR_NUM_CYAN };
+    static const char   k_lbl[3][8] = { "CRT:GRN", "CRT:AMB", "CRT:CYN" };
+    ar_u16 acc = k_acc[pal];
+    ar_u32 nth = k_nt[pal];
+
+    ar_fb_stbar_chassis(fb, fx, sy, acc);
+
+    ar_fb_num(fb, fx + 104, sy + 12, rs->speed_mul, nth);
+    ar_fb_text(fb, fx + 34, sy + 40, "SPEED", 0xDC8Fu, 2u);
+
+    ar_fb_num(fb, fx + 258, sy + 12, rs->surge_count, AR_NUM_GOLD);
+    ar_fb_text(fb, fx + 174, sy + 40, "SURGE", 0xDC8Fu, 2u);
+
+    /* Center 80x64 Bay: Live Animated Dual-Trace CRT Oscilloscope! */
+    ar_i32 bx = fx + 284;
+    ar_i32 by = sy + 4;
+    ar_fb_fill(fb, bx, by, 72, 56, 0x010Fu);
+    ar_fb_fill(fb, bx, by + 28, 72, 1, 0x031Fu);
+    ar_fb_fill(fb, bx + 36, by, 1, 56, 0x031Fu);
+    ar_u16 tr_hi = (rs->surge_ticks > 0u) ? 0xEFFFu : k_ar_num_pal[nth][0];
+    ar_u16 tr_lo = (rs->surge_ticks > 0u) ? k_ar_num_pal[nth][1] : k_ar_num_pal[nth][2];
+    ar_i32 amp = (rs->surge_ticks > 0u) ? 20 : 12;
+    for (ar_i32 x = 2; x < 70; x += 2) {
+        ar_i32 dy1 = (ar_sin256_q12(((ar_u32)x * 5u + rs->tick * (3u + rs->speed_mul)) & 255u) * amp) >> 12;
+        ar_i32 dy2 = (ar_sin256_q12(((ar_u32)x * 9u - rs->tick * 5u) & 255u) * (amp >> 1)) >> 12;
+        ar_fb_px2(fb, bx + x, by + 27 + dy2, tr_lo);
+        ar_fb_px2(fb, bx + x, by + 27 + dy1, tr_hi);
     }
 
-    ar_u32 ncols = bw / AR_RAIN_CELL_W;
-    ar_u32 nrows = bh / AR_RAIN_CELL_H;
+    ar_u32 baud = (rs->speed_mul + (rs->surge_ticks > 0u ? 2u : 0u)) * 30u;
+    ar_fb_num(fb, fx + 490, sy + 12, baud, nth);
+    ar_fb_text(fb, fx + 412, sy + 40, "BAUD", 0xDC8Fu, 2u);
+
+    ar_fb_text(fb, fx + 524, sy + 9,  k_lbl[pal], acc, 2u);
+    ar_fb_text(fb, fx + 524, sy + 24, (rs->surge_ticks > 0u) ? "PLS:MAX" : "CTR:PLS", 0xFE4Fu, 2u);
+    ar_fb_text(fb, fx + 524, sy + 39, rs->sfx_muted ? "SFX:OFF" : "SFX:ON",
+               rs->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
+}
+
+AR_NOINLINE
+static void ar_rain_render(const ar_rain_state_t *rs, const ar_fb_t *fb, ar_u32 transparent_liveview) {
+    ar_i32 fx = (fb->bw >= 640u) ? (ar_i32)((fb->bw - 640u) >> 1u) : 0;
+    ar_i32 fy = (fb->bh >= 480u) ? (ar_i32)((fb->bh - 480u) >> 1u) : 0;
+    ar_u32 pal = transparent_liveview ? 0u : (rs->palette % 3u);
+    ar_u32 rain_h = (!transparent_liveview && fb->bh >= 480u) ? (ar_u32)(fy + 416) : fb->bh;
+
+    if (!transparent_liveview) {
+        ar_fb_fill(fb, 0, 0, (ar_i32)fb->bw, (ar_i32)fb->bh, 0x000Fu);
+    }
+
+    ar_u32 ncols = fb->bw / AR_RAIN_CELL_W;
+    ar_u32 nrows = rain_h / AR_RAIN_CELL_H;
     if (ncols > AR_RAIN_MAX_COLS) ncols = AR_RAIN_MAX_COLS;
 
     for (ar_u32 c = 0u; c < ncols; c++) {
@@ -2677,90 +3026,158 @@ static void ar_rain_render(const ar_rain_state_t *rs, void *dst,
             ar_i32 age = head_r - r;
             ar_u32 h = ((ar_u32)col->seed * 37u) ^ ((ar_u32)r * 17u) ^ (c * 13u);
             if (age == 0) h ^= (rs->tick >> 1u);
-            ar_u32 gidx;
             ar_u32 sel = h % 28u;
-            if (sel < 12u)      gidx = 44u + sel;
-            else if (sel < 22u) gidx = 1u + (sel - 12u);
-            else                gidx = 11u + (sel - 22u);
+            ar_u32 gidx = (sel < 12u) ? (44u + sel) : ((sel < 22u) ? (1u + sel - 12u) : (11u + sel - 22u));
 
             ar_u16 col16;
             if (age == 0) {
-                col16 = (col->depth == 2u) ? 0xEFFFu : ((col->depth == 1u) ? 0xBFEFu : 0x7CEFu);
+                col16 = ar_rain_color(pal, 15u, 1u, col->depth, 15u);
+                if (!transparent_liveview && col->depth == 2u) {
+                    ar_fb_fill(fb, (ar_i32)(c * AR_RAIN_CELL_W), r * (ar_i32)AR_RAIN_CELL_H,
+                               7, 7, ar_rain_color(pal, 4u, 0u, 1u, 15u));
+                }
             } else {
                 ar_u32 fade = (ar_u32)((tail - age) * 15) / (ar_u32)(tail > 0 ? tail : 1);
                 if (col->depth == 0u) fade = (fade * 2u) / 3u;
                 else if (col->depth == 1u) fade = (fade * 5u) / 6u;
-                if (fade < 2u) fade = 2u;
-                ar_u32 g4 = fade;
-                ar_u32 r4 = (fade > 11u) ? (fade - 10u) : 0u;
-                ar_u32 b4 = fade >> 2u;
+                if (rs->surge_ticks > 0u && fade < 14u) fade += 2u;
+                if (fade > 15u) fade = 15u;
+                if (fade < 2u)  fade = 2u;
                 ar_u32 a4 = transparent_liveview ? ((fade < 5u) ? 5u : fade) : 15u;
-                col16 = ar_pack_rgba4444(r4, g4, b4, a4);
+                col16 = ar_rain_color(pal, fade, 0u, col->depth, a4);
             }
-            ar_draw_glyph_idx(dst, bw, bh, rowpx, fmt,
-                              (ar_i32)(c * AR_RAIN_CELL_W) + 1,
-                              r * (ar_i32)AR_RAIN_CELL_H,
-                              gidx, col16, 1u, transparent_liveview);
+            ar_fb_glyph(fb, (ar_i32)(c * AR_RAIN_CELL_W) + 1, r * (ar_i32)AR_RAIN_CELL_H,
+                        gidx, col16, 1u, transparent_liveview);
         }
+    }
+
+    if (rs->wave_y >= 0) {
+        ar_i32 wy = fy + rs->wave_y;
+        if (!transparent_liveview) {
+            if (wy >= fy && wy + 3 < fy + 416) {
+                ar_fb_fill(fb, fx, wy,     640, 2, ar_rain_color(pal, 14u, 0u, 2u, 15u));
+                ar_fb_fill(fb, fx, wy + 2, 640, 1, ar_rain_color(pal, 5u,  0u, 1u, 15u));
+            }
+        } else if (wy >= 0 && wy < (ar_i32)fb->bh - 28) {
+            for (ar_i32 sx = 0; sx < (ar_i32)fb->bw; sx += 6) {
+                ar_fb_px_under_hud(fb, sx,     wy, 0x4F6Fu);
+                ar_fb_px_under_hud(fb, sx + 1, wy, 0x4F6Fu);
+            }
+        }
+    }
+
+    if (!transparent_liveview) {
+        ar_fb_sparks(fb, rs->sparks, fx, fy, 640, 416, 0u);
+        ar_fb_banner(fb, fx + 320, fy + 10, rs->msg_code, rs->msg_ticks);
+        if (fb->bh >= 480u) ar_rain_draw_stbar(rs, fb, fx, fy + 416);
+    } else {
+        ar_fb_sparks(fb, rs->sparks, fx, fy, (ar_i32)fb->bw, (ar_i32)fb->bh - 28, 1u);
     }
 }
 
 /* =========================================================================
- * 7. Mode 4: "Cinema Snake" — Playable Neon Cinema-Clapper Snake
+ * 7. Mode 4: "Cinema Snake" — DOOM-Grade Emerald CRT Arcade Cabinet Snake
  * ========================================================================= */
-static inline void ar_snake_place_food(ar_snake_state_t *sk) {
+AR_NOINLINE
+static void ar_snake_find_free_cell(ar_snake_state_t *sk, ar_u8 *out_x, ar_u8 *out_y, ar_u32 avoid_food) {
     for (ar_u32 tries = 0u; tries < 96u; tries++) {
         ar_u32 r = ar_xorshift32(&sk->rng);
         ar_u8 fx = (ar_u8)(r % AR_SNAKE_W);
         ar_u8 fy = (ar_u8)((r >> 8u) % AR_SNAKE_H);
+        if (avoid_food && fx == sk->food_x && fy == sk->food_y) continue;
         ar_u32 hit = 0u;
         for (ar_u32 i = 0u; i < sk->len; i++) {
             if (sk->body_x[i] == fx && sk->body_y[i] == fy) { hit = 1u; break; }
         }
-        if (!hit) { sk->food_x = fx; sk->food_y = fy; return; }
+        if (!hit) { *out_x = fx; *out_y = fy; return; }
     }
     for (ar_u8 y = 0u; y < AR_SNAKE_H; y++) {
         for (ar_u8 x = 0u; x < AR_SNAKE_W; x++) {
+            if (avoid_food && x == sk->food_x && y == sk->food_y) continue;
             ar_u32 hit = 0u;
             for (ar_u32 i = 0u; i < sk->len; i++) {
                 if (sk->body_x[i] == x && sk->body_y[i] == y) { hit = 1u; break; }
             }
-            if (!hit) { sk->food_x = x; sk->food_y = y; return; }
+            if (!hit) { *out_x = x; *out_y = y; return; }
         }
     }
 }
 
-static inline void ar_snake_reset_round(ar_snake_state_t *sk) {
-    sk->len       = 5u;
-    sk->dir       = AR_SNAKE_DIR_RIGHT;
-    sk->next_dir  = AR_SNAKE_DIR_RIGHT;
-    sk->score     = 0u;
-    sk->game_over = 0u;
-    sk->step_div  = 5u;
-    sk->step_cnt  = 0u;
-    sk->over_lock = 0u;
+AR_NOINLINE
+static void ar_snake_reset_round(ar_snake_state_t *sk) {
+    sk->len               = 5u;
+    sk->dir               = AR_SNAKE_DIR_RIGHT;
+    sk->next_dir          = AR_SNAKE_DIR_RIGHT;
+    sk->score             = 0u;
+    sk->game_over         = 0u;
+    sk->step_div          = 5u;
+    sk->step_cnt          = 0u;
+    sk->over_lock         = 0u;
+    sk->bonus_active      = 0u;
+    sk->bonus_ticks       = 0u;
+    sk->combo_ticks       = 0u;
+    sk->combo             = 0u;
+    sk->apples_eaten      = 0u;
+    sk->eat_flash_ticks   = 0u;
+    sk->pain_ticks        = 0u;
+    sk->bonus_flash_ticks = 0u;
+    sk->msg_code          = AR_BANNER_NONE;
+    sk->msg_ticks         = 0u;
+    for (ar_u32 i = 0u; i < AR_MAX_SPARKS; i++) sk->sparks[i].life = 0u;
     for (ar_u32 i = 0u; i < sk->len; i++) {
         sk->body_x[i] = (ar_u8)(12u - i);
         sk->body_y[i] = 10u;
     }
-    ar_snake_place_food(sk);
+    ar_snake_find_free_cell(sk, &sk->food_x, &sk->food_y, 0u);
 }
 
-static inline void ar_snake_init(ar_snake_state_t *sk) {
-    ar_u32 prev_hi = sk->high_score;
+AR_NOINLINE
+static void ar_snake_init(ar_snake_state_t *sk) {
+    ar_u32 prev_hi   = sk->high_score;
+    ar_u32 keep_mute = sk->sfx_muted;
     ar_u8 *p = (ar_u8 *)sk;
     for (ar_u32 i = 0u; i < (ar_u32)sizeof(*sk); i++) p[i] = 0u;
     sk->high_score = prev_hi;
+    sk->sfx_muted  = keep_mute;
+    sk->crt_grid   = 1u;
     sk->rng        = 0x51A4E7C2u;
     ar_snake_reset_round(sk);
 }
 
-static inline void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp) {
+AR_NOINLINE
+static void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp) {
     sk->tick++;
+    sk->sfx_pending = AR_SFX_NONE;
+
+    if (sk->eat_flash_ticks > 0u)   sk->eat_flash_ticks--;
+    if (sk->pain_ticks > 0u)        sk->pain_ticks--;
+    if (sk->bonus_flash_ticks > 0u) sk->bonus_flash_ticks--;
+    if (sk->msg_ticks > 0u)         sk->msg_ticks--;
+    if (sk->combo_ticks > 0u) {
+        sk->combo_ticks--;
+        if (sk->combo_ticks == 0u) sk->combo = 0u;
+    }
+    if (sk->bonus_active) {
+        if (sk->bonus_ticks > 0u) sk->bonus_ticks--;
+        if (sk->bonus_ticks == 0u) sk->bonus_active = 0u;
+    }
+    ar_sparks_step(sk->sparks, 0);
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+        sk->sfx_muted ^= 1u;
+        sk->msg_code  = (ar_u8)(sk->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON);
+        sk->msg_ticks = 45u;
+    }
+    if ((inp->pressed & AR_BTN_MAP) != 0u) {
+        sk->crt_grid ^= 1u;
+        ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_DOOR);
+    }
+
     if (sk->game_over) {
         if (sk->over_lock > 0u) { sk->over_lock--; return; }
         if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_UP | AR_BTN_DOWN | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u) {
             ar_snake_reset_round(sk);
+            ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_DOOR);
         }
         return;
     }
@@ -2786,29 +3203,58 @@ static inline void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp
     else if (sk->dir == AR_SNAKE_DIR_DOWN)  ny++;
     else                                    ny--;
 
-    if (nx < 0 || ny < 0 || nx >= (ar_i32)AR_SNAKE_W || ny >= (ar_i32)AR_SNAKE_H) {
-        sk->game_over = 1u;
-        sk->over_lock = 8u;
+    ar_u32 crashed = (nx < 0 || ny < 0 || nx >= (ar_i32)AR_SNAKE_W || ny >= (ar_i32)AR_SNAKE_H) ? 1u : 0u;
+    ar_u32 ate = (!crashed && (ar_u8)nx == sk->food_x && (ar_u8)ny == sk->food_y) ? 1u : 0u;
+    if (!crashed) {
+        ar_u32 check_len = ate ? sk->len : (sk->len - 1u);
+        for (ar_u32 i = 0u; i < check_len; i++) {
+            if (sk->body_x[i] == (ar_u8)nx && sk->body_y[i] == (ar_u8)ny) { crashed = 1u; break; }
+        }
+    }
+    if (crashed) {
+        sk->game_over  = 1u;
+        sk->over_lock  = 8u;
+        sk->pain_ticks = 14u;
+        ar_sparks_spawn(sk->sparks, &sk->rng,
+                        (ar_i32)(sk->body_x[0] * 18u) + 9, (ar_i32)(sk->body_y[0] * 18u) + 9,
+                        16u, AR_PAIR16(0xF43Fu, 0xFE4Fu));
+        ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_HURT);
         return;
     }
 
-    ar_u32 ate = ((ar_u8)nx == sk->food_x && (ar_u8)ny == sk->food_y) ? 1u : 0u;
-    ar_u32 check_len = ate ? sk->len : (sk->len - 1u);
-    for (ar_u32 i = 0u; i < check_len; i++) {
-        if (sk->body_x[i] == (ar_u8)nx && sk->body_y[i] == (ar_u8)ny) {
-            sk->game_over = 1u;
-            sk->over_lock = 8u;
-            return;
-        }
-    }
-
     if (ate && sk->len < AR_SNAKE_MAX_LEN) {
+        ar_u8 prev_div = sk->step_div;
         sk->len++;
-        sk->score += 10u;
+        sk->apples_eaten++;
+        sk->combo = (sk->combo_ticks > 0u) ? (ar_u8)((sk->combo < 4u) ? (sk->combo + 1u) : 4u) : 1u;
+        sk->combo_ticks = 95u;
+        sk->score += 10u * (ar_u32)sk->combo;
         if (sk->score > sk->high_score) sk->high_score = sk->score;
         if (sk->score >= 120u)      sk->step_div = 2u;
         else if (sk->score >= 60u)  sk->step_div = 3u;
         else if (sk->score >= 20u)  sk->step_div = 4u;
+
+        sk->eat_flash_ticks   = 14u;
+        sk->bonus_flash_ticks = 6u;
+        ar_sparks_spawn(sk->sparks, &sk->rng, nx * 18 + 9, ny * 18 + 9, 10u, AR_PAIR16(0xFF7Fu, 0xF44Fu));
+
+        if (sk->step_div < prev_div) {
+            sk->msg_code  = AR_BANNER_SPEED_UP;
+            sk->msg_ticks = 45u;
+            ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_KILL);
+        } else if (sk->combo >= 2u) {
+            sk->msg_code  = (ar_u8)(AR_BANNER_COMBO_2X + (sk->combo - 2u));
+            sk->msg_ticks = 40u;
+            ar_queue_sfx_u32(&sk->sfx_pending, (sk->combo >= 4u) ? AR_SFX_KILL : AR_SFX_PICKUP);
+        } else {
+            ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_PICKUP);
+        }
+
+        if ((sk->apples_eaten % 5u) == 0u && !sk->bonus_active) {
+            ar_snake_find_free_cell(sk, &sk->bonus_x, &sk->bonus_y, 1u);
+            sk->bonus_active = 1u;
+            sk->bonus_ticks  = 150u;
+        }
     }
 
     for (ar_u32 i = sk->len - 1u; i > 0u; i--) {
@@ -2818,134 +3264,392 @@ static inline void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp
     sk->body_x[0] = (ar_u8)nx;
     sk->body_y[0] = (ar_u8)ny;
 
-    if (ate) ar_snake_place_food(sk);
+    if (sk->bonus_active && (ar_u8)nx == sk->bonus_x && (ar_u8)ny == sk->bonus_y) {
+        sk->bonus_active      = 0u;
+        sk->bonus_ticks       = 0u;
+        sk->score            += 50u;
+        if (sk->score > sk->high_score) sk->high_score = sk->score;
+        sk->eat_flash_ticks   = 18u;
+        sk->bonus_flash_ticks = 10u;
+        sk->msg_code          = AR_BANNER_GOLD_REEL;
+        sk->msg_ticks         = 50u;
+        ar_sparks_spawn(sk->sparks, &sk->rng, nx * 18 + 9, ny * 18 + 9, 14u, AR_PAIR16(0xFF8Fu, 0xFA2Fu));
+        ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_KILL);
+    }
+
+    if (ate) ar_snake_find_free_cell(sk, &sk->food_x, &sk->food_y, 0u);
+}
+
+/* Live Animated Emerald Viper Mascot inside Center 80x64 STBAR Bay! */
+AR_NOINLINE
+static void ar_snake_draw_mascot(const ar_snake_state_t *sk, const ar_fb_t *fb, ar_i32 bx, ar_i32 by) {
+    ar_fb_fill(fb, bx, by, 72, 56, 0x011Fu);
+    ar_u16 head_c = sk->game_over ? 0x676Fu : ((sk->combo >= 2u) ? 0x2F8Fu : 0x2D7Fu);
+
+    if (!sk->game_over && sk->combo >= 2u) {
+        ar_fb_fill(fb, bx + 10, by + 4, 52, 48, 0x541Fu);
+    }
+    ar_fb_bevel(fb, bx + 14, by + 8,  44, 34, head_c, 0u, 3);
+    ar_fb_bevel(fb, bx + 20, by + 40, 32, 10, head_c, 0u, 2);
+    for (ar_i32 k = 0; k < 3; k++) {
+        ar_fb_fill(fb, bx + 20 + k * 12, by + 11, 8, 4, 0xEEFFu);
+    }
+
+    if (sk->game_over) {
+        for (ar_i32 e = 0; e < 2; e++) {
+            ar_i32 ex = bx + 20 + e * 22;
+            ar_fb_fill(fb, ex,     by + 20, 3, 3, 0xF32Fu);
+            ar_fb_fill(fb, ex + 6, by + 20, 3, 3, 0xF32Fu);
+            ar_fb_fill(fb, ex + 3, by + 23, 3, 3, 0xF32Fu);
+            ar_fb_fill(fb, ex,     by + 26, 3, 3, 0xF32Fu);
+            ar_fb_fill(fb, ex + 6, by + 26, 3, 3, 0xF32Fu);
+        }
+        ar_fb_fill(fb, bx + 26, by + 39, 20, 4, 0x200Fu);
+    } else {
+        ar_i32 px_off = (sk->dir == AR_SNAKE_DIR_RIGHT) ? 4 : ((sk->dir == AR_SNAKE_DIR_LEFT) ? 0 : 2);
+        ar_i32 py_off = (sk->dir == AR_SNAKE_DIR_DOWN)  ? 4 : ((sk->dir == AR_SNAKE_DIR_UP)   ? 0 : 2);
+        ar_u16 eye_bg = (sk->eat_flash_ticks > 0u) ? 0xFF7Fu : 0xFFFFu;
+        for (ar_i32 e = 0; e < 2; e++) {
+            ar_i32 ex = bx + 20 + e * 22;
+            ar_fb_fill(fb, ex, by + 20, 9, 9, eye_bg);
+            ar_fb_fill(fb, ex + px_off, by + 20 + py_off, 5, 5, 0x111Fu);
+        }
+        if (sk->eat_flash_ticks > 0u) {
+            ar_fb_fill(fb, bx + 24, by + 35, 24, 9, 0x511Fu);
+            ar_fb_fill(fb, bx + 27, by + 35,  4, 4, 0xFFFFu);
+            ar_fb_fill(fb, bx + 41, by + 35,  4, 4, 0xFFFFu);
+        } else {
+            ar_fb_fill(fb, bx + 28, by + 38, 16, 3, 0x052Fu);
+            if (((sk->tick >> 3u) & 3u) == 0u) {
+                ar_fb_fill(fb, bx + 34, by + 41, 4, 8, 0xF33Fu);
+                ar_fb_fill(fb, bx + 31, by + 48, 3, 4, 0xF33Fu);
+                ar_fb_fill(fb, bx + 38, by + 48, 3, 4, 0xF33Fu);
+            }
+        }
+    }
 }
 
 AR_NOINLINE
-static void ar_snake_render(const ar_snake_state_t *sk, void *dst,
-                                   ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
-    ar_i32 fx = (bw >= 640u) ? (ar_i32)((bw - 640u) >> 1u) : 0;
-    ar_i32 fy = (bh >= 480u) ? (ar_i32)((bh - 480u) >> 1u) : 0;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x011Fu);
+static void ar_snake_draw_stbar(const ar_snake_state_t *sk, const ar_fb_t *fb, ar_i32 fx, ar_i32 sy) {
+    ar_fb_stbar_chassis(fb, fx, sy, 0x3FEFu);
+
+    ar_fb_num(fb, fx + 120, sy + 12, sk->score, AR_NUM_EMERALD);
+    ar_fb_text(fb, fx + 34, sy + 40, "SCORE", 0xDC8Fu, 2u);
+
+    ar_fb_num(fb, fx + 264, sy + 12, sk->high_score, AR_NUM_GOLD);
+    ar_fb_text(fb, fx + 158, sy + 40, "HI-SCORE", 0xDC8Fu, 2u);
+
+    ar_snake_draw_mascot(sk, fb, fx + 284, sy + 4);
+
+    ar_fb_num(fb, fx + 486, sy + 12, (ar_u32)sk->len, AR_NUM_CYAN);
+    ar_fb_text(fb, fx + 398, sy + 40, "LENGTH", 0xDC8Fu, 2u);
+
+    char buf[20];
+    ar_u32 lvl = (sk->step_div < 6u) ? (6u - (ar_u32)sk->step_div) : 1u;
+    ar_u32 p = ar_fmt_str(buf, 0u, sizeof(buf), "LVL:");
+    (void)ar_fmt_u32(buf, p, sizeof(buf), lvl);
+    ar_fb_text(fb, fx + 524, sy + 9, buf, 0xFE4Fu, 2u);
+
+    p = ar_fmt_str(buf, 0u, sizeof(buf), "CMB:");
+    p = ar_fmt_u32(buf, p, sizeof(buf), sk->combo ? (ar_u32)sk->combo : 1u);
+    (void)ar_fmt_str(buf, p, sizeof(buf), "X");
+    ar_fb_text(fb, fx + 524, sy + 24, buf, (sk->combo >= 2u) ? 0x5FFFu : 0xAABFu, 2u);
+
+    ar_fb_text(fb, fx + 524, sy + 39, sk->sfx_muted ? "SFX:OFF" : "SFX:ON",
+               sk->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
+}
+
+AR_NOINLINE
+static void ar_snake_render(const ar_snake_state_t *sk, const ar_fb_t *fb) {
+    ar_i32 fx = (fb->bw >= 640u) ? (ar_i32)((fb->bw - 640u) >> 1u) : 0;
+    ar_i32 fy = (fb->bh >= 480u) ? (ar_i32)((fb->bh - 480u) >> 1u) : 0;
+    ar_fb_fill(fb, 0, 0, (ar_i32)fb->bw, (ar_i32)fb->bh, 0x011Fu);
+
+    for (ar_i32 y = fy; y < fy + 416; y += 4) {
+        ar_fb_fill(fb, fx, y, 640, 1, 0x022Fu);
+    }
 
     ar_i32 gx = fx + 32;
-    ar_i32 gy = fy + 64;
+    ar_i32 gy = fy + 32;
     ar_i32 gw = (ar_i32)(AR_SNAKE_W * 18u);
     ar_i32 gh = (ar_i32)(AR_SNAKE_H * 18u);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx - 4, gy - 4, gw + 8, gh + 8, 0x2CEFu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx - 2, gy - 2, gw + 4, gh + 4, 0x011Fu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, gx, gy, gw, gh, 0x001Fu);
 
-    for (ar_u32 y = 0u; y < AR_SNAKE_H; y += 2u) {
-        for (ar_u32 x = 0u; x < AR_SNAKE_W; x += 2u) {
-            ar_put_px(dst, bw, bh, rowpx, fmt, gx + (ar_i32)(x * 18u) + 9, gy + (ar_i32)(y * 18u) + 9, 0x123Fu);
+    ar_u16 fr_hi = (sk->bonus_active || sk->combo >= 2u) ? 0xFE5Fu : 0x4FFFu;
+    ar_fb_bevel(fb, gx - 6, gy - 6, gw + 12, gh + 12, 0x154Fu, AR_PAIR16(fr_hi, 0x032Fu), 2);
+    ar_fb_fill(fb, gx - 2, gy - 2, gw + 4, gh + 4, 0x011Fu);
+    ar_fb_fill(fb, gx,     gy,     gw,     gh,     0x001Fu);
+
+    ar_fb_fill(fb, gx - 16,      gy - 4,      6, 6, 0x387Fu);
+    ar_fb_fill(fb, gx + gw + 10, gy - 4,      6, 6, 0x387Fu);
+    ar_fb_fill(fb, gx - 16,      gy + gh - 2, 6, 6, 0x387Fu);
+    ar_fb_fill(fb, gx + gw + 10, gy + gh - 2, 6, 6, 0x387Fu);
+
+    if (sk->crt_grid) {
+        for (ar_i32 sy = 0; sy < gh; sy += 3) {
+            ar_fb_fill(fb, gx, gy + sy, gw, 1, 0x011Fu);
+        }
+        for (ar_u32 y = 1u; y < AR_SNAKE_H; y++) {
+            for (ar_u32 x = 1u; x < AR_SNAKE_W; x++) {
+                ar_fb_px(fb, gx + (ar_i32)(x * 18u), gy + (ar_i32)(y * 18u), 0x133Fu);
+            }
         }
     }
 
-    ar_i32 food_px = gx + (ar_i32)(sk->food_x * 18u);
-    ar_i32 food_py = gy + (ar_i32)(sk->food_y * 18u);
-    ar_u16 food_c  = ((sk->tick & 4u) != 0u) ? 0xFE3Fu : 0xFA1Fu;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, food_px + 2, food_py + 2, 14, 14, food_c);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, food_px + 6, food_py + 6,  6,  6, 0xFFFFu);
+    /* Animated Pulsing Cinema Apple */
+    {
+        ar_i32 ax = gx + (ar_i32)(sk->food_x * 18u);
+        ar_i32 ay = gy + (ar_i32)(sk->food_y * 18u);
+        ar_u32 pulse = (sk->tick >> 2u) & 3u;
+        ar_fb_fill(fb, ax + 1, ay + 1, 16, 16, (pulse == 0u) ? 0x611Fu : ((pulse == 2u) ? 0x411Fu : 0x511Fu));
+        ar_fb_bevel(fb, ax + 3, ay + 4, 12, 12, (pulse == 0u) ? 0xF34Fu : 0xE23Fu, AR_PAIR16(0xF88Fu, 0x811Fu), 2);
+        ar_fb_fill(fb, ax + 5, ay + 6, 3, 3, 0xFFFFu);
+        ar_fb_fill(fb, ax + 8, ay + 1, 4, 3, 0x3F6Fu);
+    }
 
+    /* Timed Golden Film Reel Bonus Pickup */
+    if (sk->bonus_active) {
+        ar_i32 rx = gx + (ar_i32)(sk->bonus_x * 18u);
+        ar_i32 ry = gy + (ar_i32)(sk->bonus_y * 18u);
+        ar_fb_fill(fb, rx + 1, ry + 1, 16, 16, ((sk->tick & 4u) != 0u) ? 0x861Fu : 0x541Fu);
+        ar_fb_bevel(fb, rx + 2, ry + 2, 14, 14, 0xFD2Fu, AR_PAIR16(0xFFBFu, 0x951Fu), 2);
+        ar_fb_fill(fb, rx + 7, ry + 7, 4, 4, 0x320Fu);
+        ar_u32 sp = (sk->tick >> 2u) & 1u;
+        ar_fb_px(fb, rx + (sp ? 5 : 9),  ry + (sp ? 5 : 4),  0xFFFFu);
+        ar_fb_px(fb, rx + (sp ? 12 : 9), ry + (sp ? 12 : 13), 0xFFFFu);
+    }
+
+    /* 3D-Lit Beveled Glowing Snake with Directional Eyes & Forked Tongue */
     for (ar_u32 i = sk->len; i > 0u; i--) {
         ar_u32 idx = i - 1u;
         ar_i32 sx = gx + (ar_i32)(sk->body_x[idx] * 18u);
         ar_i32 sy = gy + (ar_i32)(sk->body_y[idx] * 18u);
         if (idx == 0u) {
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 1, sy + 1, 16, 16, 0x2FFFu);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 1, sy + 1, 16,  5, 0xFFFFu);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 4, sy + 1,  3,  5, 0x111Fu);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 11, sy + 1, 3,  5, 0x111Fu);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 4, sy + 9,  3,  3, 0x000Fu);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 11, sy + 9, 3,  3, 0x000Fu);
+            ar_i32 df = ar_abs_i32((ar_i32)sk->body_x[0] - (ar_i32)sk->food_x) +
+                        ar_abs_i32((ar_i32)sk->body_y[0] - (ar_i32)sk->food_y);
+            if (!sk->game_over && (df <= 3 || ((sk->tick >> 2u) & 3u) == 0u)) {
+                if (sk->dir == AR_SNAKE_DIR_RIGHT && sk->body_x[0] + 1u < AR_SNAKE_W) {
+                    ar_fb_fill(fb, sx + 17, sy + 8, 4, 2, 0xF33Fu);
+                    ar_fb_px(fb, sx + 21, sy + 7, 0xF33Fu); ar_fb_px(fb, sx + 21, sy + 10, 0xF33Fu);
+                } else if (sk->dir == AR_SNAKE_DIR_LEFT && sk->body_x[0] > 0u) {
+                    ar_fb_fill(fb, sx - 3, sy + 8, 4, 2, 0xF33Fu);
+                    ar_fb_px(fb, sx - 4, sy + 7, 0xF33Fu); ar_fb_px(fb, sx - 4, sy + 10, 0xF33Fu);
+                } else if (sk->dir == AR_SNAKE_DIR_DOWN && sk->body_y[0] + 1u < AR_SNAKE_H) {
+                    ar_fb_fill(fb, sx + 8, sy + 17, 2, 4, 0xF33Fu);
+                    ar_fb_px(fb, sx + 7, sy + 21, 0xF33Fu); ar_fb_px(fb, sx + 10, sy + 21, 0xF33Fu);
+                } else if (sk->dir == AR_SNAKE_DIR_UP && sk->body_y[0] > 0u) {
+                    ar_fb_fill(fb, sx + 8, sy - 3, 2, 4, 0xF33Fu);
+                    ar_fb_px(fb, sx + 7, sy - 4, 0xF33Fu); ar_fb_px(fb, sx + 10, sy - 4, 0xF33Fu);
+                }
+            }
+            ar_fb_bevel(fb, sx + 1, sy + 1, 16, 16, sk->eat_flash_ticks ? 0x6FFFu : 0x2FFFu,
+                        AR_PAIR16(0xCFFFu, 0x087Fu), 2);
+            static const ar_u8 k_eye[4][6] = {
+                { 10, 3, 10, 11, 2, 1 }, /* RIGHT */
+                {  3, 10, 11, 10, 1, 2 }, /* DOWN */
+                {  3, 3,  3, 11, 0, 1 }, /* LEFT */
+                {  3, 3, 11,  3, 1, 0 }, /* UP */
+            };
+            const ar_u8 *ep = k_eye[sk->dir & 3u];
+            ar_fb_fill(fb, sx + ep[0], sy + ep[1], 4, 4, 0xFFFFu);
+            ar_fb_fill(fb, sx + ep[2], sy + ep[3], 4, 4, 0xFFFFu);
+            ar_fb_fill(fb, sx + ep[0] + ep[4], sy + ep[1] + ep[5], 2, 2, 0x000Fu);
+            ar_fb_fill(fb, sx + ep[2] + ep[4], sy + ep[3] + ep[5], 2, 2, 0x000Fu);
+        } else if (idx == (ar_u32)(sk->len - 1u)) {
+            ar_fb_bevel(fb, sx + 3, sy + 3, 12, 12, 0x198Fu, AR_PAIR16(0x3BDFu, 0x054Fu), 2);
         } else {
-            ar_u16 seg_col = ((idx & 1u) == 0u) ? 0x1DCFu : 0x19BFu;
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, sx + 2, sy + 2, 14, 14, seg_col);
+            ar_u32 gold_wave = (sk->eat_flash_ticks > 0u && (((idx + sk->tick) & 3u) == 0u)) ? 1u : 0u;
+            ar_u16 sc_core = gold_wave ? 0xFE5Fu : (((idx & 1u) == 0u) ? 0x1DCFu : 0x1A9Fu);
+            ar_fb_bevel(fb, sx + 1, sy + 1, 16, 16, sc_core, 0u, 2);
+            ar_fb_fill(fb, sx + 7, sy + 7, 4, 4, gold_wave ? 0xFFFFu : ar_bright_px16(sc_core, 4u));
         }
     }
 
-    char hdr[64];
-    ar_u32 p = 0u;
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "CINEMA SNAKE  SCORE:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), sk->score);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "  HI:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), sk->high_score);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 32, fy + 24, hdr, 0xFFFFu, 2u);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 32, fy + 444,
-                 "DPAD / WHEEL STEER * MENU EXIT", 0x8BAFu, 2u);
+    ar_fb_sparks(fb, sk->sparks, gx, gy, gw, gh, 0u);
 
-    if (sk->game_over) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 140, fy + 180, 360, 120, 0x201Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 144, fy + 184, 352, 112, 0x101Fu);
-        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 216, fy + 204, "GAME OVER", 0xF44Fu, 3u);
-        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 178, fy + 252, "PRESS CENTER TO RESTART", 0xFFFFu, 2u);
+    ar_fb_text(fb, fx + 32, fy + 8, "CINEMA SNAKE", 0x4FFFu, 2u);
+    if (sk->bonus_active) {
+        ar_fb_text(fb, fx + 312, fy + 8, "GOLD REEL", 0xFE5Fu, 2u);
+        ar_i32 bw_fill = (ar_i32)(((ar_u32)sk->bonus_ticks * 160u) / 150u);
+        if (bw_fill > 160) bw_fill = 160;
+        ar_fb_bevel(fb, fx + 444, fy + 9, 164, 12, 0x111Fu, AR_PAIR16(0x778Fu, 0x222Fu), 1);
+        if (bw_fill > 0) ar_fb_fill(fb, fx + 446, fy + 11, bw_fill, 8, 0xFE4Fu);
+    } else {
+        ar_fb_text(fb, fx + 272, fy + 8, "DPAD/WHEEL * DISP:CRT * FN:SFX", 0x7A9Fu, 2u);
     }
+
+    ar_fb_banner(fb, fx + 320, gy + 8, sk->msg_code, sk->msg_ticks);
+    ar_fb_edge_flash(fb, fx, fy, 416, sk->pain_ticks, sk->bonus_flash_ticks);
+    if (sk->game_over) ar_fb_gameover(fb, fx, fy, sk->score, sk->high_score);
+    ar_snake_draw_stbar(sk, fb, fx, fy + 416);
 }
 
 /* =========================================================================
- * 8. Mode 5: "Lens Breakout" — Aperture-Ring Retro Brick Breaker
+ * 8. Mode 5: "Lens Breakout" — DOOM-Grade Metallic Aperture Brick Breaker
  * ========================================================================= */
-static inline void ar_brk_reset_bricks(ar_breakout_state_t *bk) {
-    for (ar_u32 i = 0u; i < AR_BRK_TOTAL; i++) bk->bricks[i] = 1u;
-    bk->bricks_left = AR_BRK_TOTAL;
+static inline ar_i32 ar_brk_cur_pad_w(const ar_breakout_state_t *bk) {
+    return (bk->wide_ticks > 0u) ? (AR_BRK_PAD_W + 28) : AR_BRK_PAD_W;
 }
 
-static inline void ar_brk_serve_ball(ar_breakout_state_t *bk) {
+AR_NOINLINE
+static void ar_brk_reset_bricks(ar_breakout_state_t *bk) {
+    ar_u32 armor_rows = (bk->stage >= 2u) ? 2u : 1u;
+    for (ar_u32 r = 0u; r < AR_BRK_ROWS; r++) {
+        ar_u8 hp = (r < armor_rows) ? 2u : 1u;
+        for (ar_u32 c = 0u; c < AR_BRK_COLS; c++) {
+            bk->bricks[r * AR_BRK_COLS + c] = hp;
+        }
+    }
+    bk->bricks_left         = AR_BRK_TOTAL;
+    bk->bricks_broken_stage = 0u;
+}
+
+AR_NOINLINE
+static void ar_brk_serve_ball(ar_breakout_state_t *bk) {
     ar_i32 spd_boost = (ar_i32)((bk->stage > 1u ? (bk->stage - 1u) : 0u) * 80u);
     if (spd_boost > 320) spd_boost = 320;
-    bk->ball_x_q8  = (bk->pad_x + (AR_BRK_PAD_W / 2)) << 8;
+    ar_i32 cur_w = ar_brk_cur_pad_w(bk);
+    bk->ball_x_q8  = (bk->pad_x + (cur_w / 2)) << 8;
     bk->ball_y_q8  = (AR_BRK_PAD_Y - AR_BRK_BALL_R - 2) << 8;
     bk->ball_dx_q8 = ((bk->tick & 1u) ? 768 : -768) + ((bk->tick & 1u) ? spd_boost : -spd_boost);
     bk->ball_dy_q8 = -(1024 + spd_boost);
     bk->serve_wait = 18u;
     bk->combo      = 0u;
+    for (ar_u32 i = 0u; i < 4u; i++) {
+        bk->trail_x[i] = (ar_i16)(bk->ball_x_q8 >> 8);
+        bk->trail_y[i] = (ar_i16)(bk->ball_y_q8 >> 8);
+    }
 }
 
-static inline void ar_brk_reset_game(ar_breakout_state_t *bk) {
-    bk->pad_x      = (AR_BRK_FIELD_W - AR_BRK_PAD_W) / 2;
-    bk->score      = 0u;
-    bk->lives      = 3u;
-    bk->stage      = 1u;
-    bk->game_over  = 0u;
-    bk->over_lock  = 0u;
+AR_NOINLINE
+static void ar_brk_reset_game(ar_breakout_state_t *bk) {
+    bk->pad_x            = (AR_BRK_FIELD_W - AR_BRK_PAD_W) / 2;
+    bk->score            = 0u;
+    bk->lives            = 3u;
+    bk->stage            = 1u;
+    bk->game_over        = 0u;
+    bk->over_lock        = 0u;
+    bk->wide_ticks       = 0u;
+    bk->pad_flash_ticks  = 0u;
+    bk->wall_flash_ticks = 0u;
+    bk->wall_flash_mask  = 0u;
+    bk->pain_ticks       = 0u;
+    bk->bonus_ticks      = 0u;
+    bk->msg_code         = AR_BANNER_NONE;
+    bk->msg_ticks        = 0u;
+    for (ar_u32 i = 0u; i < AR_BRK_MAX_PUPS; i++) bk->pups[i].active = 0u;
+    for (ar_u32 i = 0u; i < AR_MAX_SPARKS; i++)   bk->sparks[i].life = 0u;
     ar_brk_reset_bricks(bk);
     ar_brk_serve_ball(bk);
 }
 
-static inline void ar_brk_init(ar_breakout_state_t *bk) {
-    ar_u32 prev_hi = bk->high_score;
+AR_NOINLINE
+static void ar_brk_init(ar_breakout_state_t *bk) {
+    ar_u32 prev_hi   = bk->high_score;
+    ar_u32 keep_mute = bk->sfx_muted;
     ar_u8 *p = (ar_u8 *)bk;
     for (ar_u32 i = 0u; i < (ar_u32)sizeof(*bk); i++) p[i] = 0u;
     bk->high_score = prev_hi;
+    bk->sfx_muted  = keep_mute;
+    bk->crt_grid   = 1u;
+    bk->rng        = 0xB8E4A7C2u;
     ar_brk_reset_game(bk);
 }
 
-static inline void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
+static const ar_u16 k_ar_brk_row_col[AR_BRK_ROWS] = {
+    0xF34Fu, 0xFA2Fu, 0xFD3Fu, 0x2E8Fu, 0x3BFFu, 0x76FFu,
+};
+
+AR_NOINLINE
+static void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
     bk->tick++;
+    bk->sfx_pending = AR_SFX_NONE;
+
+    if (bk->wide_ticks > 0u)       bk->wide_ticks--;
+    if (bk->pad_flash_ticks > 0u)  bk->pad_flash_ticks--;
+    if (bk->wall_flash_ticks > 0u) {
+        bk->wall_flash_ticks--;
+        if (bk->wall_flash_ticks == 0u) bk->wall_flash_mask = 0u;
+    }
+    if (bk->pain_ticks > 0u)       bk->pain_ticks--;
+    if (bk->bonus_ticks > 0u)      bk->bonus_ticks--;
+    if (bk->msg_ticks > 0u)        bk->msg_ticks--;
+    ar_sparks_step(bk->sparks, 2);
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+        bk->sfx_muted ^= 1u;
+        bk->msg_code  = (ar_u8)(bk->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON);
+        bk->msg_ticks = 45u;
+    }
+    if ((inp->pressed & AR_BTN_MAP) != 0u) {
+        bk->crt_grid ^= 1u;
+        ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_DOOR);
+    }
+
     if (bk->game_over) {
         if (bk->over_lock > 0u) { bk->over_lock--; return; }
         if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u) {
             ar_brk_reset_game(bk);
+            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_DOOR);
         }
         return;
     }
 
+    ar_i32 cur_w = ar_brk_cur_pad_w(bk);
     ar_i32 move = 0;
     if (inp->held & AR_BTN_LEFT)  move -= 10;
     if (inp->held & AR_BTN_RIGHT) move += 10;
     if (inp->wheel_step != 0)     move += inp->wheel_step * 22;
     bk->pad_x += move;
     if (bk->pad_x < 4) bk->pad_x = 4;
-    if (bk->pad_x > AR_BRK_FIELD_W - AR_BRK_PAD_W - 4) bk->pad_x = AR_BRK_FIELD_W - AR_BRK_PAD_W - 4;
+    if (bk->pad_x > AR_BRK_FIELD_W - cur_w - 4) bk->pad_x = AR_BRK_FIELD_W - cur_w - 4;
+
+    for (ar_u32 i = 0u; i < AR_BRK_MAX_PUPS; i++) {
+        ar_brk_pup_t *pu = &bk->pups[i];
+        if (!pu->active) continue;
+        pu->y_q4 = (ar_i16)(pu->y_q4 + 44);
+        ar_i32 px = (ar_i32)pu->x_q4 >> 4;
+        ar_i32 py = (ar_i32)pu->y_q4 >> 4;
+        if (py + 6 >= AR_BRK_PAD_Y && py - 6 <= AR_BRK_PAD_Y + AR_BRK_PAD_H &&
+            px + 12 >= bk->pad_x && px - 12 <= bk->pad_x + cur_w) {
+            pu->active      = 0u;
+            bk->bonus_ticks = 8u;
+            ar_u32 pcols = AR_PAIR16(0xFF7Fu, 0xFA2Fu);
+            if (pu->kind == AR_BRK_PUP_WIDE) {
+                bk->wide_ticks = 320u;
+                bk->msg_code   = AR_BANNER_WIDE_PAD;
+                pcols          = AR_PAIR16(0x4FFFu, 0xFFFFu);
+            } else if (pu->kind == AR_BRK_PUP_LIFE && bk->lives < 5u) {
+                bk->lives++;
+                bk->msg_code   = AR_BANNER_EXTRA_LIFE;
+                pcols          = AR_PAIR16(0x4F7Fu, 0xFFFFu);
+            } else {
+                bk->score     += 100u;
+                if (bk->score > bk->high_score) bk->high_score = bk->score;
+                bk->msg_code   = AR_BANNER_BONUS_100;
+            }
+            ar_sparks_spawn(bk->sparks, &bk->rng, px, AR_BRK_PAD_Y, 10u, pcols);
+            bk->msg_ticks = 45u;
+            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_KILL);
+        } else if (py > AR_BRK_FIELD_H + 10) {
+            pu->active = 0u;
+        }
+    }
 
     if (bk->serve_wait > 0u) {
-        bk->ball_x_q8 = (bk->pad_x + (AR_BRK_PAD_W / 2)) << 8;
+        bk->ball_x_q8 = (bk->pad_x + (cur_w / 2)) << 8;
         bk->ball_y_q8 = (AR_BRK_PAD_Y - AR_BRK_BALL_R - 2) << 8;
-        if (inp->pressed & AR_BTN_ACTION) bk->serve_wait = 0u;
-        else bk->serve_wait--;
+        if (inp->pressed & AR_BTN_ACTION) {
+            bk->serve_wait = 0u;
+            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_SHOT);
+        } else {
+            bk->serve_wait--;
+        }
         return;
     }
+
+    bk->trail_x[bk->trail_idx & 3u] = (ar_i16)(bk->ball_x_q8 >> 8);
+    bk->trail_y[bk->trail_idx & 3u] = (ar_i16)(bk->ball_y_q8 >> 8);
+    bk->trail_idx = (ar_u8)((bk->trail_idx + 1u) & 3u);
 
     for (ar_u32 sub = 0u; sub < 2u; sub++) {
         ar_i32 prev_x = bk->ball_x_q8 >> 8;
@@ -2955,34 +3659,48 @@ static inline void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *in
 
         ar_i32 bx = bk->ball_x_q8 >> 8;
         ar_i32 by = bk->ball_y_q8 >> 8;
+        ar_u8 wmask = 0u;
 
         if (bx < AR_BRK_BALL_R) {
             bk->ball_x_q8 = AR_BRK_BALL_R << 8;
             if (bk->ball_dx_q8 < 0) bk->ball_dx_q8 = -bk->ball_dx_q8;
             bx = AR_BRK_BALL_R;
+            wmask |= 1u;
         } else if (bx > AR_BRK_FIELD_W - AR_BRK_BALL_R) {
             bk->ball_x_q8 = (AR_BRK_FIELD_W - AR_BRK_BALL_R) << 8;
             if (bk->ball_dx_q8 > 0) bk->ball_dx_q8 = -bk->ball_dx_q8;
             bx = AR_BRK_FIELD_W - AR_BRK_BALL_R;
+            wmask |= 2u;
         }
         if (by < AR_BRK_BALL_R) {
             bk->ball_y_q8 = AR_BRK_BALL_R << 8;
             if (bk->ball_dy_q8 < 0) bk->ball_dy_q8 = -bk->ball_dy_q8;
             by = AR_BRK_BALL_R;
+            wmask |= 4u;
+        }
+        if (wmask) {
+            bk->wall_flash_ticks = 5u;
+            bk->wall_flash_mask |= wmask;
+            ar_sparks_spawn(bk->sparks, &bk->rng, bx, by, 4u, AR_PAIR16(0x5FFFu, 0xFFFFu));
         }
 
         if (bk->ball_dy_q8 > 0 &&
             by + AR_BRK_BALL_R >= AR_BRK_PAD_Y &&
             by - AR_BRK_BALL_R <= AR_BRK_PAD_Y + AR_BRK_PAD_H &&
             bx + AR_BRK_BALL_R >= bk->pad_x &&
-            bx - AR_BRK_BALL_R <= bk->pad_x + AR_BRK_PAD_W) {
+            bx - AR_BRK_BALL_R <= bk->pad_x + cur_w) {
             bk->ball_y_q8 = (AR_BRK_PAD_Y - AR_BRK_BALL_R) << 8;
-            ar_i32 rel = bx - (bk->pad_x + (AR_BRK_PAD_W / 2));
+            ar_i32 rel = bx - (bk->pad_x + (cur_w / 2));
             ar_i32 new_dx = rel * 28;
+            if (new_dx > 1344)  new_dx = 1344;
+            if (new_dx < -1344) new_dx = -1344;
             if (new_dx > -220 && new_dx < 220) new_dx = (new_dx < 0) ? -256 : 256;
-            bk->ball_dx_q8 = new_dx;
-            bk->ball_dy_q8 = -ar_abs_i32(bk->ball_dy_q8);
-            bk->combo      = 0u;
+            bk->ball_dx_q8      = new_dx;
+            bk->ball_dy_q8      = -ar_abs_i32(bk->ball_dy_q8);
+            bk->combo           = 0u;
+            bk->pad_flash_ticks = 8u;
+            ar_sparks_spawn(bk->sparks, &bk->rng, bx, AR_BRK_PAD_Y, 6u, AR_PAIR16(0x4FFFu, 0xFFFFu));
+            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_DOOR);
         }
 
         if (by - AR_BRK_BALL_R < 28 + (ar_i32)(AR_BRK_ROWS * 20u) && by + AR_BRK_BALL_R >= 28) {
@@ -2996,27 +3714,92 @@ static inline void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *in
                     ar_i32 rx0 = 10 + (ar_i32)(c * 58u);
                     ar_i32 rx1 = rx0 + 54;
                     if (bx + AR_BRK_BALL_R >= rx0 && bx - AR_BRK_BALL_R <= rx1) {
-                        bk->bricks[idx] = 0u;
-                        bk->combo++;
-                        ar_u32 pts = (AR_BRK_ROWS - r) * 10u;
-                        bk->score += pts;
-                        if (bk->score > bk->high_score) bk->high_score = bk->score;
-                        if (bk->bricks_left > 0u) bk->bricks_left--;
+                        ar_i32 b_cx = rx0 + 27;
+                        ar_i32 b_cy = ry0 + 8;
+                        ar_u32 hit_horiz = 0u;
                         if (prev_y + AR_BRK_BALL_R < ry0 || prev_y - AR_BRK_BALL_R > ry1) {
                             bk->ball_dy_q8 = -bk->ball_dy_q8;
                         } else if (prev_x + AR_BRK_BALL_R < rx0 || prev_x - AR_BRK_BALL_R > rx1) {
                             bk->ball_dx_q8 = -bk->ball_dx_q8;
+                            hit_horiz = 1u;
                         } else {
                             bk->ball_dy_q8 = -bk->ball_dy_q8;
                         }
+
+                        if (bk->bricks[idx] > 1u) {
+                            bk->bricks[idx]--;
+                            bk->score += 20u;
+                            if (bk->score > bk->high_score) bk->high_score = bk->score;
+                            if (hit_horiz) {
+                                bk->ball_x_q8 = ((bk->ball_dx_q8 > 0) ? (rx1 + AR_BRK_BALL_R + 1)
+                                                                      : (rx0 - AR_BRK_BALL_R - 1)) << 8;
+                            } else {
+                                bk->ball_y_q8 = ((bk->ball_dy_q8 > 0) ? (ry1 + AR_BRK_BALL_R + 1)
+                                                                      : (ry0 - AR_BRK_BALL_R - 1)) << 8;
+                            }
+                            ar_sparks_spawn(bk->sparks, &bk->rng, b_cx, b_cy, 8u, AR_PAIR16(0xEEFFu, 0xFE5Fu));
+                            if (bk->msg_ticks < 10u) {
+                                bk->msg_code  = AR_BANNER_ARMOR_CRACK;
+                                bk->msg_ticks = 30u;
+                            }
+                            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_DOOR);
+                            return;
+                        }
+
+                        bk->bricks[idx] = 0u;
+                        bk->combo++;
+                        bk->bricks_broken_stage++;
+                        ar_u32 c_bonus = (bk->combo > 1u) ? (((bk->combo > 5u) ? 4u : (bk->combo - 1u)) * 5u) : 0u;
+                        bk->score += (AR_BRK_ROWS - r) * 10u + c_bonus;
+                        if (bk->score > bk->high_score) bk->high_score = bk->score;
+                        if (bk->bricks_left > 0u) bk->bricks_left--;
+
+                        ar_sparks_spawn(bk->sparks, &bk->rng, b_cx, b_cy, 10u,
+                                        AR_PAIR16(k_ar_brk_row_col[r], 0xFFFFu));
+
+                        if ((bk->bricks_broken_stage % 12u) == 0u) {
+                            ar_i32 ady = ar_abs_i32(bk->ball_dy_q8);
+                            if (ady < 1480) {
+                                ady += 72;
+                                bk->ball_dy_q8 = (bk->ball_dy_q8 < 0) ? -ady : ady;
+                                bk->msg_code   = AR_BANNER_SPEED_UP;
+                                bk->msg_ticks  = 38u;
+                            }
+                        } else if (bk->combo >= 2u) {
+                            bk->msg_code  = (ar_u8)((bk->combo >= 4u) ? AR_BANNER_COMBO_4X
+                                          : ((bk->combo == 3u) ? AR_BANNER_COMBO_3X : AR_BANNER_COMBO_2X));
+                            bk->msg_ticks = 34u;
+                        }
+
+                        if (bk->bricks_left > 0u && (ar_xorshift32(&bk->rng) % 6u) == 0u) {
+                            for (ar_u32 pi = 0u; pi < AR_BRK_MAX_PUPS; pi++) {
+                                if (!bk->pups[pi].active) {
+                                    ar_u32 pr = ar_xorshift32(&bk->rng) % 5u;
+                                    bk->pups[pi].x_q4   = (ar_i16)(b_cx << 4);
+                                    bk->pups[pi].y_q4   = (ar_i16)(b_cy << 4);
+                                    bk->pups[pi].kind   = (pr == 0u && bk->lives < 3u) ? AR_BRK_PUP_LIFE
+                                                        : ((pr <= 2u) ? AR_BRK_PUP_WIDE : AR_BRK_PUP_BONUS);
+                                    bk->pups[pi].active = 1u;
+                                    break;
+                                }
+                            }
+                        }
+
                         if (bk->bricks_left == 0u) {
                             bk->stage++;
-                            bk->score += 200u;
+                            bk->score       += 200u;
                             if (bk->score > bk->high_score) bk->high_score = bk->score;
+                            bk->bonus_ticks  = 12u;
+                            bk->msg_code     = AR_BANNER_STAGE_CLEAR;
+                            bk->msg_ticks    = 60u;
+                            for (ar_u32 pi = 0u; pi < AR_BRK_MAX_PUPS; pi++) bk->pups[pi].active = 0u;
+                            ar_sparks_spawn(bk->sparks, &bk->rng, 300, 140, 16u, AR_PAIR16(0xFF8Fu, 0x4FFFu));
+                            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_KILL);
                             ar_brk_reset_bricks(bk);
                             ar_brk_serve_ball(bk);
                             return;
                         }
+                        ar_queue_sfx_u32(&bk->sfx_pending, (bk->combo >= 4u) ? AR_SFX_KILL : AR_SFX_PICKUP);
                         goto brk_hit_done;
                     }
                 }
@@ -3024,8 +3807,12 @@ static inline void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *in
         }
 brk_hit_done:
         if (by > AR_BRK_FIELD_H + AR_BRK_BALL_R) {
+            bk->pain_ticks = 12u;
+            ar_sparks_spawn(bk->sparks, &bk->rng, bx, AR_BRK_FIELD_H - 6, 14u, AR_PAIR16(0xF33Fu, 0xFA2Fu));
+            ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_HURT);
             if (bk->lives > 1u) {
                 bk->lives--;
+                bk->wide_ticks = 0u;
                 ar_brk_serve_ball(bk);
             } else {
                 bk->lives     = 0u;
@@ -3037,70 +3824,189 @@ brk_hit_done:
     }
 }
 
+/* Live Reactive G-Master Lens Aperture Diaphragm Emblem inside Center 80x64 STBAR Bay! */
 AR_NOINLINE
-static void ar_brk_render(const ar_breakout_state_t *bk, void *dst,
-                                 ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
-    static const ar_u16 k_row_col[AR_BRK_ROWS] = {
-        0xF34Fu, 0xFA2Fu, 0xFD3Fu, 0x2E8Fu, 0x3BFFu, 0x57FFu,
-    };
-    ar_i32 fx = (bw >= 640u) ? (ar_i32)((bw - 640u) >> 1u) : 0;
-    ar_i32 fy = (bh >= 480u) ? (ar_i32)((bh - 480u) >> 1u) : 0;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x012Fu);
+static void ar_brk_draw_emblem(const ar_breakout_state_t *bk, const ar_fb_t *fb, ar_i32 bx, ar_i32 by) {
+    ar_fb_fill(fb, bx, by, 72, 56, 0x012Fu);
+    ar_i32 cx = bx + 36;
+    ar_i32 cy = by + 28;
+    ar_u16 ring_c = (bk->pain_ticks > 0u || bk->game_over) ? 0xF32Fu
+                  : ((bk->combo >= 3u) ? 0xFD3Fu
+                  : ((bk->pad_flash_ticks > 0u) ? 0x8FFFu : 0x3BFFu));
+    ar_u16 glass  = (bk->pain_ticks > 0u || bk->game_over) ? 0x711Fu
+                  : ((bk->combo >= 3u) ? 0xA61Fu : 0x158Fu);
+    ar_i32 iris_r2 = (bk->pad_flash_ticks > 0u) ? 81 : ((bk->combo >= 3u) ? 144 : 100);
+
+    for (ar_i32 dy = -23; dy <= 23; dy++) {
+        for (ar_i32 dx = -23; dx <= 23; dx++) {
+            ar_i32 d2 = dx * dx + dy * dy;
+            if (d2 > 529) continue;
+            ar_u16 c;
+            if (d2 > 420)      c = (((dx + dy) & 3) == 0) ? 0x9ABFu : 0x456Fu;
+            else if (d2 > 340) c = ring_c;
+            else if (d2 > iris_r2) c = ((((dx * 2 + dy) ^ (dx - dy * 2)) & 7) < 2) ? 0x334Fu : 0x223Fu;
+            else if (dx >= -5 && dx <= -1 && dy >= -5 && dy <= -1) c = 0xEEFFu;
+            else c = (d2 < 25) ? ar_bright_px16(glass, 4u) : glass;
+            ar_fb_px(fb, cx + dx, cy + dy, c);
+        }
+    }
+}
+
+AR_NOINLINE
+static void ar_brk_draw_stbar(const ar_breakout_state_t *bk, const ar_fb_t *fb, ar_i32 fx, ar_i32 sy) {
+    ar_fb_stbar_chassis(fb, fx, sy, 0x3DFFu);
+
+    ar_fb_num(fb, fx + 120, sy + 12, bk->score, AR_NUM_CYAN);
+    ar_fb_text(fb, fx + 34, sy + 40, "SCORE", 0xDC8Fu, 2u);
+
+    ar_fb_num(fb, fx + 264, sy + 12, bk->high_score, AR_NUM_GOLD);
+    ar_fb_text(fb, fx + 158, sy + 40, "HI-SCORE", 0xDC8Fu, 2u);
+
+    ar_brk_draw_emblem(bk, fb, fx + 284, sy + 4);
+
+    for (ar_u32 l = 0u; l < 5u; l++) {
+        ar_i32 lx = fx + 382 + (ar_i32)(l * 22u);
+        if (l < bk->lives) {
+            ar_fb_bevel(fb, lx, sy + 16, 16, 16, 0x4FFFu, AR_PAIR16(0xFFFFu, 0x17AFu), 2);
+            ar_fb_fill(fb, lx + 4, sy + 20, 4, 4, 0xFFFFu);
+        } else {
+            ar_fb_bevel(fb, lx, sy + 16, 16, 16, 0x223Fu, AR_PAIR16(0x334Fu, 0x112Fu), 1);
+        }
+    }
+    ar_fb_text(fb, fx + 404, sy + 40, "LIVES", 0xDC8Fu, 2u);
+
+    char buf[20];
+    ar_u32 p = ar_fmt_str(buf, 0u, sizeof(buf), "STG:");
+    (void)ar_fmt_u32(buf, p, sizeof(buf), bk->stage);
+    ar_fb_text(fb, fx + 524, sy + 9, buf, 0xFE4Fu, 2u);
+
+    if (bk->wide_ticks > 0u) {
+        ar_fb_text(fb, fx + 524, sy + 24, "WIDE:ON", 0x4FFFu, 2u);
+    } else {
+        p = ar_fmt_str(buf, 0u, sizeof(buf), "CMB:");
+        p = ar_fmt_u32(buf, p, sizeof(buf), bk->combo ? bk->combo : 1u);
+        (void)ar_fmt_str(buf, p, sizeof(buf), "X");
+        ar_fb_text(fb, fx + 524, sy + 24, buf, (bk->combo >= 3u) ? 0xFD3Fu : 0xAABFu, 2u);
+    }
+    ar_fb_text(fb, fx + 524, sy + 39, bk->sfx_muted ? "SFX:OFF" : "SFX:ON",
+               bk->sfx_muted ? 0x889Fu : 0x4F7Fu, 2u);
+}
+
+AR_NOINLINE
+static void ar_brk_render(const ar_breakout_state_t *bk, const ar_fb_t *fb) {
+    ar_i32 fx = (fb->bw >= 640u) ? (ar_i32)((fb->bw - 640u) >> 1u) : 0;
+    ar_i32 fy = (fb->bh >= 480u) ? (ar_i32)((fb->bh - 480u) >> 1u) : 0;
+    ar_fb_fill(fb, 0, 0, (ar_i32)fb->bw, (ar_i32)fb->bh, 0x012Fu);
 
     ar_i32 ax = fx + 20;
-    ar_i32 ay = fy + 56;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, ax - 3, ay - 3, AR_BRK_FIELD_W + 6, AR_BRK_FIELD_H + 6, 0x48CFu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, ax,     ay,     AR_BRK_FIELD_W,     AR_BRK_FIELD_H,     0x001Fu);
+    ar_i32 ay = fy + 28;
 
-    for (ar_u32 r = 0u; r < AR_BRK_ROWS; r++) {
-        ar_u16 bc = k_row_col[r];
-        for (ar_u32 c = 0u; c < AR_BRK_COLS; c++) {
-            if (!bk->bricks[r * AR_BRK_COLS + c]) continue;
-            ar_i32 bx = ax + 10 + (ar_i32)(c * 58u);
-            ar_i32 by = ay + 28 + (ar_i32)(r * 20u);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, bx, by, 54, 16, bc);
-            ar_fill_rect(dst, bw, bh, rowpx, fmt, bx, by, 54,  2, 0xFFFFu);
+    ar_fb_fill(fb, ax - 4, ay - 4, AR_BRK_FIELD_W + 8, 4,
+               (bk->wall_flash_ticks && (bk->wall_flash_mask & 4u)) ? 0x9FFFu : 0x49DFu);
+    ar_fb_fill(fb, ax - 4, ay,     4, AR_BRK_FIELD_H + 4,
+               (bk->wall_flash_ticks && (bk->wall_flash_mask & 1u)) ? 0x9FFFu : 0x49DFu);
+    ar_fb_fill(fb, ax + AR_BRK_FIELD_W, ay, 4, AR_BRK_FIELD_H + 4,
+               (bk->wall_flash_ticks && (bk->wall_flash_mask & 2u)) ? 0x9FFFu : 0x49DFu);
+    ar_fb_fill(fb, ax - 4, ay + AR_BRK_FIELD_H, AR_BRK_FIELD_W + 8, 4, 0x224Fu);
+
+    ar_fb_fill(fb, ax, ay,       AR_BRK_FIELD_W, 140, 0x001Fu);
+    ar_fb_fill(fb, ax, ay + 140, AR_BRK_FIELD_W, 130, 0x002Fu);
+    ar_fb_fill(fb, ax, ay + 270, AR_BRK_FIELD_W, 110, 0x013Fu);
+    if (bk->crt_grid) {
+        for (ar_i32 gy = 24; gy < AR_BRK_FIELD_H; gy += 28) {
+            ar_fb_fill(fb, ax, ay + gy, AR_BRK_FIELD_W, 1, (gy > 260) ? 0x125Fu : 0x114Fu);
+        }
+        for (ar_i32 gx = 60; gx < AR_BRK_FIELD_W; gx += 60) {
+            ar_fb_fill(fb, ax + gx, ay, 1, AR_BRK_FIELD_H, 0x113Fu);
         }
     }
 
-    ar_i32 px = ax + bk->pad_x;
-    ar_i32 py = ay + AR_BRK_PAD_Y;
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, px, py, AR_BRK_PAD_W, AR_BRK_PAD_H, 0x9ABFu);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt, px + 30, py, 24, AR_BRK_PAD_H, 0x3DFFu);
-    for (ar_i32 k = 4; k < AR_BRK_PAD_W - 4; k += 8) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, px + k, py + 2, 2, AR_BRK_PAD_H - 4, 0x223Fu);
+    ar_u32 armor_rows = (bk->stage >= 2u) ? 2u : 1u;
+    for (ar_u32 r = 0u; r < AR_BRK_ROWS; r++) {
+        ar_u16 bc  = k_ar_brk_row_col[(r + bk->stage - 1u) % AR_BRK_ROWS];
+        ar_u16 bhi = ar_bright_px16(bc, 5u);
+        for (ar_u32 c = 0u; c < AR_BRK_COLS; c++) {
+            ar_u8 hp = bk->bricks[r * AR_BRK_COLS + c];
+            if (hp == 0u) continue;
+            ar_i32 bx = ax + 10 + (ar_i32)(c * 58u);
+            ar_i32 by = ay + 28 + (ar_i32)(r * 20u);
+            if (hp >= 2u) {
+                ar_fb_bevel(fb, bx, by, 54, 16, 0x9ABFu, AR_PAIR16(0xEEFFu, 0x446Fu), 2);
+                ar_fb_fill(fb, bx + 4,  by + 4,  46, 2, 0xDDEFu);
+                ar_fb_fill(fb, bx + 4,  by + 10,  4, 3, 0x223Fu);
+                ar_fb_fill(fb, bx + 46, by + 10,  4, 3, 0x223Fu);
+                ar_fb_fill(fb, bx + 22, by + 6,  10, 4, 0xFE4Fu);
+            } else {
+                ar_fb_bevel(fb, bx, by, 54, 16, bc, 0u, 2);
+                ar_fb_fill(fb, bx + 5, by + 3, 44, 2, bhi);
+                if (r < armor_rows) {
+                    ar_fb_fill(fb, bx + 16, by + 2, 2, 7, 0x112Fu);
+                    ar_fb_fill(fb, bx + 18, by + 7, 6, 2, 0x112Fu);
+                    ar_fb_fill(fb, bx + 36, by + 4, 2, 9, 0x112Fu);
+                }
+            }
+        }
     }
 
-    ar_i32 ballx = ax + (bk->ball_x_q8 >> 8);
-    ar_i32 bally = ay + (bk->ball_y_q8 >> 8);
-    ar_fill_rect(dst, bw, bh, rowpx, fmt,
-                 ballx - AR_BRK_BALL_R, bally - AR_BRK_BALL_R,
-                 AR_BRK_BALL_R * 2 + 1, AR_BRK_BALL_R * 2 + 1, 0xFFFFu);
-
-    char hdr[64];
-    ar_u32 p = 0u;
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "LENS BREAKOUT  SCORE:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), bk->score);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "  STG:");
-    p = ar_fmt_u32(hdr, p, sizeof(hdr), bk->stage);
-    p = ar_fmt_str(hdr, p, sizeof(hdr), "  ");
-    for (ar_u32 l = 0u; l < bk->lives && l < 5u; l++) p = ar_fmt_str(hdr, p, sizeof(hdr), "#");
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 20, fy + 20, hdr, 0xFFFFu, 2u);
-    ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 20, fy + 448,
-                 "WHEEL / L-R PADDLE * CTR SERVE * MENU EXIT", 0x8BAFu, 2u);
-
-    if (bk->game_over) {
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 140, fy + 180, 360, 120, 0x201Fu);
-        ar_fill_rect(dst, bw, bh, rowpx, fmt, fx + 144, fy + 184, 352, 112, 0x101Fu);
-        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 216, fy + 204, "GAME OVER", 0xF44Fu, 3u);
-        ar_draw_text(dst, bw, bh, rowpx, fmt, fx + 178, fy + 252, "PRESS CENTER TO RESTART", 0xFFFFu, 2u);
+    for (ar_u32 i = 0u; i < AR_BRK_MAX_PUPS; i++) {
+        const ar_brk_pup_t *pu = &bk->pups[i];
+        if (!pu->active) continue;
+        ar_i32 px = ax + ((ar_i32)pu->x_q4 >> 4) - 12;
+        ar_i32 py = ay + ((ar_i32)pu->y_q4 >> 4) - 6;
+        ar_u16 pc = (pu->kind == AR_BRK_PUP_WIDE) ? 0x3BFFu : ((pu->kind == AR_BRK_PUP_LIFE) ? 0x2E7Fu : 0xFD3Fu);
+        ar_fb_bevel(fb, px, py, 24, 12, pc, 0u, 2);
+        ar_fb_glyph(fb, px + 9, py + 2,
+                    ar_font_index((pu->kind == AR_BRK_PUP_WIDE) ? 'W' : ((pu->kind == AR_BRK_PUP_LIFE) ? '#' : '+')),
+                    0xFFFFu, 1u, 0u);
     }
+
+    {
+        ar_i32 cur_w = ar_brk_cur_pad_w(bk);
+        ar_i32 px = ax + bk->pad_x;
+        ar_i32 py = ay + AR_BRK_PAD_Y;
+        ar_u16 p_led = (bk->wide_ticks > 0u) ? 0xFE5Fu : ((bk->pad_flash_ticks > 0u) ? 0xFFFFu : 0x3DFFu);
+        ar_fb_bevel(fb, px, py, cur_w, AR_BRK_PAD_H, (bk->pad_flash_ticks > 0u) ? 0xCCEFu : 0x89AFu,
+                    AR_PAIR16(0xEEFFu, 0x334Fu), 2);
+        ar_i32 mid_w = cur_w / 3;
+        ar_i32 mid_x = px + (cur_w - mid_w) / 2;
+        ar_fb_fill(fb, mid_x, py + 2, mid_w, AR_BRK_PAD_H - 4, p_led);
+        for (ar_i32 k = 6; k < cur_w - 6; k += 8) {
+            if (px + k >= mid_x - 2 && px + k <= mid_x + mid_w + 2) continue;
+            ar_fb_fill(fb, px + k, py + 3, 2, AR_BRK_PAD_H - 6, 0x223Fu);
+        }
+    }
+
+    {
+        ar_u16 tr_base = (bk->combo >= 3u) ? 0xFA2Fu : 0x3BFFu;
+        for (ar_u32 i = 0u; i < 4u; i++) {
+            ar_u32 ti = (bk->trail_idx + i) & 3u;
+            ar_i32 tr = 2 + (ar_i32)(i >> 1u);
+            ar_fb_fill(fb, ax + (ar_i32)bk->trail_x[ti] - tr, ay + (ar_i32)bk->trail_y[ti] - tr,
+                       tr * 2 + 1, tr * 2 + 1, ar_shade_px16(tr_base, 4u + i * 3u));
+        }
+        ar_i32 ballx = ax + (bk->ball_x_q8 >> 8);
+        ar_i32 bally = ay + (bk->ball_y_q8 >> 8);
+        ar_u16 b_rim = (bk->combo >= 3u) ? 0xFE4Fu : 0x6FFFu;
+        ar_fb_fill(fb, ballx - 4, bally - 5, 9, 11, b_rim);
+        ar_fb_fill(fb, ballx - 5, bally - 4, 11, 9, b_rim);
+        ar_fb_fill(fb, ballx - 3, bally - 3, 7, 7, 0xEEFFu);
+        ar_fb_fill(fb, ballx - 2, bally - 2, 3, 3, 0xFFFFu);
+    }
+
+    ar_fb_sparks(fb, bk->sparks, ax, ay, AR_BRK_FIELD_W, AR_BRK_FIELD_H, 0u);
+    ar_fb_text(fb, fx + 20,  fy + 6, "LENS BREAKOUT", 0x4FFFu, 2u);
+    ar_fb_text(fb, fx + 250, fy + 6, "WHEEL/L-R * CTR:SERVE * FN:SFX", 0x7A9Fu, 2u);
+    ar_fb_banner(fb, fx + 320, ay + 4, bk->msg_code, bk->msg_ticks);
+    ar_fb_edge_flash(fb, fx, fy, 416, bk->pain_ticks, bk->bonus_ticks);
+    if (bk->game_over) ar_fb_gameover(fb, fx, fy, bk->score, bk->high_score);
+    ar_brk_draw_stbar(bk, fb, fx, fy + 416);
 }
 
 /* =========================================================================
  * 9. Unified Mode Dispatch & Clean 2-Frame Exit Wipe Engine
  * ========================================================================= */
-static inline void arcade_scratch_init_mode(arcade_scratch_t *sc, ar_u32 mode) {
+AR_NOINLINE
+static void arcade_scratch_init_mode(arcade_scratch_t *sc, ar_u32 mode) {
     if (!sc) return;
     sc->active_mode      = mode;
     sc->initialized_mode = mode;
@@ -3123,22 +4029,24 @@ static inline void arcade_scratch_step(arcade_scratch_t *sc, ar_u32 mode, const 
     else if (mode == ARCADE_MODE_BREAKOUT)   ar_brk_step(&sc->brk, inp);
 }
 
-static inline ar_u32 arcade_scratch_render(arcade_scratch_t *sc, ar_u32 mode,
-                                           void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
+AR_NOINLINE
+static ar_u32 arcade_scratch_render(arcade_scratch_t *sc, ar_u32 mode,
+                                    void *dst, ar_u32 bw, ar_u32 bh, ar_u32 rowpx, ar_u32 fmt) {
     if (!sc || !dst || bw < 320u || bh < 240u || rowpx < bw || (fmt != 1u && fmt != 2u)) return 0u;
+    ar_fb_t fb = { dst, bw, bh, rowpx, fmt };
     if (sc->wipe_frames_left > 0u) {
-        ar_wipe_offbitmap(dst, bw, bh, rowpx, fmt);
+        ar_fb_fill(&fb, 0, 0, (ar_i32)bw, (ar_i32)bh, 0x0000u);
         sc->wipe_frames_left--;
         return 1u;
     }
     if (mode == ARCADE_MODE_OFF || mode >= ARCADE_NROWS) return 0u;
     if (sc->initialized_mode != mode) arcade_scratch_init_mode(sc, mode);
 
-    if      (mode == ARCADE_MODE_DOOM3D)     ar_doom_render(&sc->doom, dst, bw, bh, rowpx, fmt);
-    else if (mode == ARCADE_MODE_RAIN_BLACK) ar_rain_render(&sc->rain, dst, bw, bh, rowpx, fmt, 0u);
-    else if (mode == ARCADE_MODE_RAIN_LIVE)  ar_rain_render(&sc->rain, dst, bw, bh, rowpx, fmt, 1u);
-    else if (mode == ARCADE_MODE_SNAKE)      ar_snake_render(&sc->snake, dst, bw, bh, rowpx, fmt);
-    else if (mode == ARCADE_MODE_BREAKOUT)   ar_brk_render(&sc->brk, dst, bw, bh, rowpx, fmt);
+    if      (mode == ARCADE_MODE_DOOM3D)     ar_doom_render(&sc->doom, &fb);
+    else if (mode == ARCADE_MODE_RAIN_BLACK) ar_rain_render(&sc->rain, &fb, 0u);
+    else if (mode == ARCADE_MODE_RAIN_LIVE)  ar_rain_render(&sc->rain, &fb, 1u);
+    else if (mode == ARCADE_MODE_SNAKE)      ar_snake_render(&sc->snake, &fb);
+    else if (mode == ARCADE_MODE_BREAKOUT)   ar_brk_render(&sc->brk, &fb);
     else return 0u;
     return 1u;
 }

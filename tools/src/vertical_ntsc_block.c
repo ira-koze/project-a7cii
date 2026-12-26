@@ -45,7 +45,11 @@ _Static_assert(sizeof(struct vntsc_hdr) == 0x40u, "vntsc_hdr must be 64 bytes");
 _Static_assert(__builtin_offsetof(struct vntsc_hdr, e_avail)      == 0x18u, "e_avail");
 _Static_assert(__builtin_offsetof(struct vntsc_hdr, e_notify_sid) == 0x30u, "e_notify_sid");
 
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.0hdr"), used))
+#else
+__attribute__((used))
+#endif
 static const volatile struct vntsc_hdr H = {
     VNTSC_MAGIC, VNTSC_VERSION, 0ULL, 0ULL,
     0x40u, 0u, 0u, 0u, 0u, VNTSC_NROWS, 0u, { 0u, 0u, 0u }
@@ -125,7 +129,11 @@ u32 vntsc_notify_live(void) {
 }
 
 /* LEAF +0xA8: avail() — pinned at offset 0x40; returns 0 (enabled) or 1 (inhibited if TC/U-Bit active) */
+#if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.1avail"), used))
+#else
+__attribute__((used))
+#endif
 u32 vntsc_avail(void) {
     volatile struct vertical_ntsc_data *d = DATA();
     u32 tc_act = vn_is_tc_ub_active(read_tc_ub_setting());

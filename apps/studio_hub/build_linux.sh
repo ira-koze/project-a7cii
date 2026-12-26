@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v38.0 into a standalone Linux x64 binary via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v40.0 into a standalone Linux x64 binary via PyInstaller.
 #
 # Prerequisites (Ubuntu / Debian / Fedora / Arch):
 #   python3 -m pip install pyinstaller
