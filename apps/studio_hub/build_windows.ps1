@@ -66,6 +66,7 @@ try {
         --hidden-import "spectral_bw_zone_luts" `
         --hidden-import "clean_media_organizer" `
         --hidden-import "sooc_recipe_studio" `
+        --hidden-import "qr_labs_gen" `
         --add-data "${StaticDir};static" `
         --add-data "$(Join-Path $ToolsDir 'forensics_analyzer.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'lut_lab_generator.py');tools" `
@@ -78,6 +79,7 @@ try {
         --add-data "$(Join-Path $ToolsDir 'spectral_bw_zone_luts.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'clean_media_organizer.py');tools" `
         --add-data "$(Join-Path $ToolsDir 'sooc_recipe_studio.py');tools" `
+        --add-data "$(Join-Path $ToolsDir 'qr_labs_gen.py');tools" `
         (Join-Path $HubDir "launcher.py")
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller build failed with exit code $LASTEXITCODE"

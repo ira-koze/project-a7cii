@@ -71,6 +71,7 @@ cd "$SCRIPT_DIR"
     --hidden-import "spectral_bw_zone_luts" \
     --hidden-import "clean_media_organizer" \
     --hidden-import "sooc_recipe_studio" \
+    --hidden-import "qr_labs_gen" \
     --add-data "${SCRIPT_DIR}/static:static" \
     --add-data "${TOOLS_DIR}/forensics_analyzer.py:tools" \
     --add-data "${TOOLS_DIR}/lut_lab_generator.py:tools" \
@@ -83,6 +84,7 @@ cd "$SCRIPT_DIR"
     --add-data "${TOOLS_DIR}/spectral_bw_zone_luts.py:tools" \
     --add-data "${TOOLS_DIR}/clean_media_organizer.py:tools" \
     --add-data "${TOOLS_DIR}/sooc_recipe_studio.py:tools" \
+    --add-data "${TOOLS_DIR}/qr_labs_gen.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
 
 if command -v sha256sum >/dev/null 2>&1; then

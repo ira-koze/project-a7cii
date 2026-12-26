@@ -71,6 +71,7 @@ jobs:
           try {
             $pyCode = @(
               'import io, json, re, time, urllib.request, zipfile'
+              'last_err = None'
               'for _ in range(40):'
               '    try:'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
@@ -110,7 +111,7 @@ jobs:
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
               '            assert "v40.0" in html'
-              '            m_tok = re.search(r"hub-session-token\"\\s+content=\"([^\"]+)\"", html)'
+              '            m_tok = re.search(r''hub-session-token"\s+content="([^"]+)"'', html)'
               '            assert m_tok, "missing hub-session-token"'
               '            req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})'
               '            with urllib.request.urlopen(req_qr, timeout=2) as rqr:'
@@ -119,10 +120,11 @@ jobs:
               '                assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd'
               '        print("Live smoke test OK: v40.0")'
               '        break'
-              '    except Exception:'
+              '    except Exception as exc:'
+              '        last_err = exc'
               '        time.sleep(0.25)'
               'else:'
-              '    raise SystemExit("Timed out waiting for Studio Hub HTTP endpoint")'
+              '    raise SystemExit(f"Timed out waiting for Studio Hub HTTP endpoint (last_err={last_err!r})")'
             ) -join "`n"
             $pyCode | python -B -
             if ($LASTEXITCODE -ne 0) { throw "Windows live smoke test failed" }

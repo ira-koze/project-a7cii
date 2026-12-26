@@ -15,6 +15,9 @@ SPDX-License-Identifier: GPL-3.0-only
 """
 from __future__ import annotations
 
+import importlib.util
+import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -235,12 +238,24 @@ int main(int argc, char **argv) {
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             src_p = td_p / "xdec.c"
-            exe_p = td_p / "xdec.exe"
+            exe_p = td_p / ("xdec.exe" if os.name == "nt" else "xdec")
             bin_p = td_p / "frame.raw"
             src_p.write_text(harness_c, encoding="ascii")
             bin_p.write_bytes(bytes(luma))
+            cc_cmd: list[str] | None = None
+            for candidate in ("gcc", "cc", "clang"):
+                found = shutil.which(candidate)
+                if found:
+                    cc_cmd = [found]
+                    break
+            if cc_cmd is None and importlib.util.find_spec("ziglang") is not None:
+                cc_cmd = [sys.executable, "-B", "-m", "ziglang", "cc"]
+            elif cc_cmd is None and shutil.which("zig"):
+                cc_cmd = [shutil.which("zig") or "zig", "cc"]
+            if cc_cmd is None:
+                self.skipTest("No host C compiler (gcc/cc/clang/ziglang) available")
             comp = subprocess.run(
-                [sys.executable, "-B", "-m", "ziglang", "cc", "-O2", "-std=gnu11",
+                [*cc_cmd, "-O2", "-std=gnu11",
                  f"-I{c_hdr.parent}", str(src_p), "-o", str(exe_p)],
                 capture_output=True, text=True,
             )
