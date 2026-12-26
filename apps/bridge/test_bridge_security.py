@@ -159,7 +159,13 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             elif isinstance(body, bytes):
                 payload = body
                 hdrs.setdefault("Content-Type", "application/json")
-            conn.request(method, path, body=payload, headers=hdrs)
+            try:
+                conn.request(method, path, body=payload, headers=hdrs)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                # The server may reject an oversized body and close the socket
+                # before the client finishes writing it. The HTTP response is
+                # still available on the connection and is checked below.
+                pass
             resp = conn.getresponse()
             raw = resp.read()
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
