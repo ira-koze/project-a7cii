@@ -701,10 +701,18 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
         )
     if design == "precap_timeshift_c2_v1" and 7 in dw:
         pm = dw.get(7, 0)
+        df = dw.get(21, 0)
+        qs = dw.get(22, 0)
+        qt = dw.get(23, 0)
         notes.append(
             f"decoded precap_timeshift: mode={pm} ({PRECAP_MODE_NAMES.get(pm, '?')}), "
-            f"ok={dw.get(8, 0)}, fail={dw.get(9, 0)}, snap_valid={dw.get(10, 0)}, "
-            f"active_packed=0x{dw.get(12, 0):08x}, toasts={dw.get(14, 0)}"
+            f"ok={dw.get(8, 0)}, fail={dw.get(9, 0)}, snap_valid={dw.get(10, 0)}, cp_armed={(df >> 6) & 1}, "
+            f"active_packed=0x{dw.get(12, 0):08x}, cp_live=0x{dw.get(20, 0):08x}, "
+            f"gate94=0x{(df >> 24) & 0xFF:02x} (saved=0x{(qt >> 24) & 0xFF:02x}, probe_ok={(df >> 16) & 1}), "
+            f"s1_edges={dw.get(16, 0)}, s2_edges={dw.get(17, 0)}, afon_edges={dw.get(18, 0)}, "
+            f"still_wr_edges={dw.get(19, 0)}, still_stat={(df >> 8) & 0xFF}, "
+            f"ts_q(cnt={qs & 0xFFFF}, peak={qt & 0xFFFF}, fsm={(qs >> 16) & 0xFF}, s2rec={(qs >> 24) & 0xFF}, rst={(qt >> 16) & 0xFF}), "
+            f"esh={(df >> 4) & 1}, cont={(df >> 5) & 1}, toasts={dw.get(14, 0)}"
         )
     if design == "evf_auto_debounce_c2_v1" and 8 in dw:
         em = dw.get(8, 0)

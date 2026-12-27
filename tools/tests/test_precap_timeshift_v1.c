@@ -18,7 +18,8 @@ static const unsigned int PRECAP_ALIASES[5] = { 2726u, 2727u, 2728u, 2729u, 2730
 static struct ux_toast_bus g_bus;
 static unsigned int g_h_sm = 2u, g_h_rec = 0u, g_h_sid = 0u;
 static unsigned int g_h_esh = 1u, g_h_cont = 1u;
-static unsigned int g_h_key_s1 = 0u, g_h_key_afon = 0u, g_h_redraws = 0u;
+static unsigned int g_h_key_s1 = 0u, g_h_key_s2 = 0u, g_h_key_afon = 0u, g_h_still_wr = 0u, g_h_still_stat = 0u, g_h_redraws = 0u;
+static unsigned int g_h_cp_probe_val = 0x54012101u;
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
     return &g_bus;
@@ -31,10 +32,26 @@ u32  precap_host_rec_active(void) { return g_h_rec; }
 u32  precap_host_active_sid(void) { return g_h_sid; }
 u32  precap_host_eshutter(void) { return g_h_esh; }
 u32  precap_host_cont_drive(void) { return g_h_cont; }
+u32  precap_host_still_writing(void) { return g_h_still_wr; }
+u32  precap_host_still_stat(void) { return g_h_still_stat; }
 u32  precap_host_key_held(u32 kc) {
     if (kc == PHY_KEY_TACT_LOCK) return g_h_key_s1;
+    if (kc == PHY_KEY_TACT_RELEASE) return g_h_key_s2;
     if (kc == PHY_KEY_TACT_AFON) return g_h_key_afon;
     return 0u;
+}
+static unsigned int g_h_sync_calls = 0u, g_h_last_sync_mode = 99u;
+void precap_host_probe_cp(volatile struct data *d) {
+    d->cp_live_packed = g_h_cp_probe_val;
+    d->cp_live_94 = d->cp_armed ? 0x10u : 0x00u;
+    d->cp_probe_ok = 1u;
+}
+u32 precap_host_sync_cp(volatile struct data *d, u32 hw_mode) {
+    g_h_sync_calls++;
+    g_h_last_sync_mode = hw_mode;
+    d->cp_armed = (hw_mode != 0u) ? 1u : 0u;
+    d->cp_live_94 = d->cp_armed ? 0x10u : 0x00u;
+    return PRECAP_ERR_OK;
 }
 void precap_host_redraw(void) { g_h_redraws++; }
 void precap_host_sleep_ms(u32 ms) { (void)ms; }
@@ -84,7 +101,7 @@ int main(void) {
     }
     /* Stock Ver. 2.01 values */
     cp.line_en[CP_LINE_EN_OFF] = 0x00u;
-    cp.line_cfg[0x14]          = 0x5Au; /* 0x01a53494 debug byte MUST stay untouched! */
+    cp.line_cfg[0x14]          = 0x04u; /* stock 0x01a53494: bit 4=0, other bits MUST be preserved! */
     cp.line_cfg[0x15]          = 0x02u; /* arbitrary stock snapshot value */
     cp.line_cfg[0x16]          = 0x03u;
     cp.line_cfg[0x17]          = 0x04u;
@@ -111,7 +128,7 @@ int main(void) {
     CHK(cp.write_order[0] == CP_LINE_CFG_ADDR && cp.write_order[1] == CP_LINE_EN_ADDR && cp.write_order[2] == CP_SHADOW_ADDR,
         "ARM write order is CFG -> EN -> SHADOW");
     CHK(cp.line_en[CP_LINE_EN_OFF] == 1u, "0x01a5317c == 1");
-    CHK(cp.line_cfg[0x14] == 0x5Au, "0x01a53494 debug byte preserved");
+    CHK(cp.line_cfg[0x14] == 0x14u && d.saved_gate_94 == 0x04u, "0x01a53494 sets ONLY bit 4 (0x10) while preserving stock bits");
     CHK(cp.line_cfg[0x15] == 0x11u, "0x01a53495 == 0x11 (enable|S1)");
     CHK(cp.line_cfg[0x16] == 0x01u, "0x01a53496 == 1 (time mode)");
     CHK(cp.line_cfg[0x17] == 50u,   "0x01a53497 == 50 (500 ms)");
@@ -138,7 +155,7 @@ int main(void) {
     CHK(cp.write_order[0] == CP_LINE_EN_ADDR && cp.write_order[1] == CP_LINE_CFG_ADDR && cp.write_order[2] == CP_SHADOW_ADDR,
         "DISARM write order is EN -> CFG -> SHADOW");
     CHK(cp.line_en[CP_LINE_EN_OFF] == 0x00u, "0x01a5317c restored bit-exact");
-    CHK(cp.line_cfg[0x14] == 0x5Au, "0x01a53494 still untouched");
+    CHK(cp.line_cfg[0x14] == 0x04u, "0x01a53494 restored bit-exact on Off");
     CHK(cp.line_cfg[0x15] == 0x02u && cp.line_cfg[0x16] == 0x03u && cp.line_cfg[0x17] == 0x04u, "0x01a53495..97 restored bit-exact");
     CHK(sh[0] == 0u && sh[1] == 0u, "shadow reg cleared on Off");
 
@@ -247,6 +264,25 @@ int main(void) {
         g_h_key_s1 = 0u; g_h_key_afon = 1u;
         CHK(precap_worker_step(&wd) == 1 && wd.buf_toast_cnt == 3u, "AF-ON triggers buffering toast");
         CHK(strcmp(g_bus.slots[0].text, "PRE-CAP BUFFERING 0.5s") == 0, "AF-ON buffering text");
+
+        /* Issue #17: S1/S2/AF-ON/Still-Write edge counters + CP probe + diag_flags */
+        g_h_key_afon = 0u; g_h_key_s2 = 1u; g_h_still_wr = 1u; g_h_still_stat = 3u;
+        g_h_cp_probe_val = precap_pack4(1u, 0x21u, 1u, 50u);
+        CHK(precap_worker_step(&wd) == 1, "S2 + still_wr edge step");
+        CHK(wd.s1_edges == 4u && wd.s2_edges == 1u && wd.afon_edges == 1u && wd.still_wr_edges == 1u,
+            "S1/S2/AF-ON/still_wr rising-edge counts exact");
+        CHK(wd.cp_live_packed == precap_pack4(1u, 0x21u, 1u, 50u), "live CP packed probe updated");
+        CHK((wd.diag_flags & 0xFFu) == (2u | 8u | 16u | 32u | 64u), "diag_flags low bits exact (incl cp_armed)");
+        CHK(((wd.diag_flags >> 8u) & 0xFFu) == 3u && ((wd.diag_flags >> 16u) & 1u) == 1u && ((wd.diag_flags >> 24u) & 0xFFu) == 0x10u,
+            "diag_flags still_stat, cp_probe_ok, and cp_live_94 exact");
+        /* Issue #17 safety gate: Single Shooting (cont=0) auto-disarms CP so S1/AF-ON never fires a photo! */
+        g_h_cont = 0u;
+        CHK(precap_worker_step(&wd) == 1 && wd.cp_armed == 0u && g_h_last_sync_mode == 0u,
+            "Single Shooting auto-disarms CP Timeshift");
+        g_h_cont = 1u;
+        CHK(precap_worker_step(&wd) == 1 && wd.cp_armed == 1u && g_h_last_sync_mode == 4u,
+            "Returning to Continuous E-Shutter auto-rearms CP Timeshift");
+        g_h_key_s2 = 0u; g_h_still_wr = 0u; g_h_still_stat = 0u;
 
         /* L38 shutdown == 1 exits worker immediately! */
         wd.shutdown = 1u;

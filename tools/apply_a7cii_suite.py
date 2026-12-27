@@ -343,9 +343,9 @@ CUSTOM_PINS = {
     (19, "sd_speed_unlock_c2_v1"):       "404105c9776d334b4f7f929f9ff72a19b4ee9175155631cdd016b73f3e105ad6",
     (20, "sd_speed_unlock_c2_v1"):       "52e48f4e713174953ceafd1788547675a6881e0ad2bc7f9d3c89d0bcd4a73e09",
     # Wave 34.0 Reclaim: Pre-Capture Timeshift (Slot #18, 0x29A — Drive Mode check + lazy S1/AF-ON live buffering cue), EVF Auto:1/Auto:2 + 500ms Debounce (Slot #19, 0x02B), & Opt-In Custom Spot AF Size (Slot #20, 0x43F)
-    (36, "precap_timeshift_c2_v1"):      "aecdc5ae25b4070f311927b5b85b412465a324be69084792afac67c43fdf4c39",
-    (37, "precap_timeshift_c2_v1"):      "d8762fb8504a75ca3b8dfe79407b0aa8fa6f7a3d7b883fd41b137b51cea95bb2",
-    (38, "precap_timeshift_c2_v1"):      "3622feaa03e4da641ca8d4011846b8d955fdf55958da6b9f8ac7da5c74c6f806",
+    (36, "precap_timeshift_c2_v1"):      "8ec9506c2e510f9b8813e67e4b5994013a16f806726f2a6ec0e19ef58cc1c59d",
+    (37, "precap_timeshift_c2_v1"):      "018fac12245613c57a0be69ab76c9f805ccfd772350b950fb181e3dcb000668f",
+    (38, "precap_timeshift_c2_v1"):      "98b0b5e3a9e3d80ef6b44df285c7049f8db09fe81c2ef1805d321bbeefa2b099",
     (18, "evf_auto_debounce_cave_c2_v1"): "0df14e07bfcf65f34bfd9dc1803fc4a988e93f17c360837372e02d5329edd0a1",
     (19, "evf_auto_debounce_cave_c2_v1"): "ca77323144ac080779c9a64673cc7871d8e7f8c403e453f32a119b86bb81c25f",
     (20, "evf_auto_debounce_cave_c2_v1"): "75d10441c107c5481429b3ec066a04a1a09070a2ea30ab8a30de8d7fa0fdbc55",
