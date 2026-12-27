@@ -71,6 +71,9 @@ def main() -> int:
     # Register our read-only Level 31 probe in memory only (0 edits to c2_level_run.py / ct6_level1_run.py)
     C2.PINS[(PROBE_LEVEL, PROBE_DESIGN)] = PROBE_SHA256
     C2.install()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, C2.c)
 
     # Build exact argv for ct6_level1_run.main()
     argv = [

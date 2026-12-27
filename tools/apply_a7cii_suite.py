@@ -1660,6 +1660,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                     help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 57 Wave 43.0 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--putback", action="store_true", help="Best-effort reverse-order RAM put-back (L38 -> L20 -> L17 -> L14 -> L6) restoring stock bytes in ONE USB session (continues past non-hard mailbox/DMM refusals; hard-stops on undo_incomplete)")
+    ap.add_argument("--probe-identity", action="store_true",
+                    help="100%% read-only pre-staging ILCE-7CM2 Ver. 2.01 identity gate check (0 staging, 0 writes, 0 deletes)")
     ap.add_argument("--putback-last", action="store_true", help="Reverse-order RAM put-back using the exact step list saved in camera_private/last_applied_suite.json from the last successful --go apply")
     ap.add_argument("--go", action="store_true", help="Send to live camera over USB (non-interactive)")
     return ap
@@ -2501,8 +2503,36 @@ def _clear_last_applied_suite(OG) -> None:
         pass
 
 
-def _run_putback_one_session(steps, firmware, family, clear, OG, P) -> tuple[int, list[tuple[int, str, str]]]:
-    """Run reverse put-back in ONE USB session, continuing best-effort past non-hard step refusals."""
+def _install_identity_gate_into_kit(P, OG):
+    """Install mandatory ILCE-7CM2 Ver. 2.01 pre-staging/pre-cleanup identity gate onto CT1/CT6."""
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(P.R, P.c)
+    if not getattr(OG, "_a7cii_orig_one_session_modules", None):
+        _orig_osm = OG.one_session_modules
+        def _gated_one_session_modules():
+            _c, _R, _osn = _orig_osm()
+            _cig.install_identity_gate(_R, _c)
+            return _c, _R, _osn
+        OG._a7cii_orig_one_session_modules = _orig_osm
+        OG.one_session_modules = _gated_one_session_modules
+    return _cig
+
+
+def _pick_putback_l36_check_step(steps, pins_dict):
+    """Pick a read-only Level 36 stock-check step matching a put-back L38 menu module (if any)."""
+    for lv, design, _sha, _facts, _what in steps:
+        if lv == 38:
+            l36_sha = CUSTOM_PINS.get((36, design)) or pins_dict.get((36, design))
+            if l36_sha:
+                return (36, design, l36_sha, "level3638", f"Fresh L36 stock readback: {design}")
+    return None
+
+
+def _run_putback_one_session(
+    steps, firmware, family, clear, OG, P, *, applied_session_matched: bool = False
+) -> tuple[int, list[tuple[int, str, str]], dict]:
+    """Run reverse put-back in ONE USB session + mandatory two-pass verified stock readback."""
+    import camera_identity_gate as _cig
     try:
         ready = OG.wait_for_drive(first=True)
     except KeyboardInterrupt:
@@ -2511,17 +2541,112 @@ def _run_putback_one_session(steps, firmware, family, clear, OG, P) -> tuple[int
         raise SystemExit("STOPPED: the camera did not show as a USB drive. Nothing was sent.")
 
     c, R, osn = OG.one_session_modules()
+    _cig.install_identity_gate(R, c)
     # Mark all put-back steps as `soft` so one_session.py continues on non-hard refusals
     # while STILL hard-stopping immediately if `undo_incomplete` (hard=True) ever occurs!
     all_keys = tuple(design for _, design, *_ in steps)
     ad = osn.DesignAdapter(R, c, soft=all_keys, name=f"putback_{len(steps)}steps")
     libs = osn.libraries(steps, ad)
 
-    res = osn.run_live(
-        steps, libs, ad, firmware,
-        first_clear=clear,
-        record={"which": "putback_one_session", "family": family, "model": P.MODEL},
-    )
+    # Optional read-only Level 36 step for fresh two-pass stock readback inside the same session
+    l36_step = _pick_putback_l36_check_step(steps, P.PINS)
+    l36_lib = None
+    if l36_step is not None:
+        try:
+            ensure_custom_copied([(36, l36_step[1])])
+            l36_lib = ad.prepare(l36_step)
+        except Exception:
+            l36_step = None
+            l36_lib = None
+
+    if firmware != c.EXPECTED_FIRMWARE:
+        raise SystemExit(f"This is only for firmware {c.EXPECTED_FIRMWARE}. Nothing was sent.")
+    for step in steps:
+        ad.prepare(step)
+        ad.offline_checks(step, libs[ad.key(step)])
+    good, bad = osn.selftest(steps, libs, ad)
+    if bad:
+        raise SystemExit("The one-session self-test failed (%s). Nothing was sent." % "; ".join(bad))
+
+    import ct1_stage2_service as service
+    _cig.install_identity_gate(R, c, service)
+    ad.prepare(steps[0])
+    known_before = dict(R.KNOWN_LIBS) if hasattr(R, "KNOWN_LIBS") else None
+    if known_before is not None:
+        R.KNOWN_LIBS.update(osn.known_libs(steps, ad))
+        if l36_step is not None:
+            R.KNOWN_LIBS[l36_step[2]] = l36_step[1]
+
+    recovery_ver: dict = {
+        "status": "unverified",
+        "verified": False,
+        "reason": "put-back session did not reach two-pass verification",
+    }
+    try:
+        with c.Session(ad.name, test="CT6") as session:
+            session.results.update(
+                firmware_shown_on_camera=firmware,
+                plan=[ad.key(s) for s in steps],
+                libraries={ad.key(s): ad.pin(s) for s in steps},
+                which="putback_one_session",
+                family=family,
+                model=P.MODEL,
+            )
+            try:
+                inner = service.connect(session)
+            except c.StopTest as exc:
+                session.results["one_session_stop"] = f"before the first step: {exc}"
+                raise
+            def _pb_body(cam):
+                nonlocal recovery_ver
+                osn.body(session, cam, steps, libs, ad, first_clear=clear)
+                rec_inner = session.results.get("one_session") or {}
+                steps_rec = rec_inner.get("steps") or []
+                all_ok = (len(steps_rec) == len(steps)) and all(bool(e.get("ok")) for e in steps_rec) and not rec_inner.get("stopped_at")
+                last_res_sha = steps_rec[-1].get("result_sha256") if steps_rec else clear
+                def _fresh_readback(pass_idx: int) -> tuple[bool, str]:
+                    nonlocal last_res_sha
+                    if l36_step is not None and l36_lib is not None:
+                        ad.prepare(l36_step)
+                        osn.point_at(R, l36_lib, None)
+                        R.CLEAR_SHA = last_res_sha
+                        ss = osn.StepSession(session, f"verify_r{pass_idx}_{l36_step[1]}")
+                        R.body_run(ss, cam, l36_lib)
+                        ct6 = ss.results.get("ct6") or {}
+                        res_f = ct6.get("result") or {}
+                        if res_f.get("sha256"):
+                            last_res_sha = res_f["sha256"]
+                        if ct6.get("library_on_camera_after") is not False:
+                            return False, "L36 readback helper was not confirmed removed"
+                        f36 = res_f.get("level3638") or {}
+                        verdict = f36.get("verdict")
+                        sites = f36.get("sites") or {}
+                        guards = f36.get("guards") or {}
+                        if verdict == "READY" and sites.get("target", 1) == 0 and sites.get("other", 1) == 0 and guards.get("differs", 1) == 0:
+                            return True, f"L36 {l36_step[1]} verdict=READY (stock={sites.get('stock', 0)}, target=0, other=0)"
+                        return False, f"L36 {l36_step[1]} verdict={verdict!r} sites={sites} guards={guards}"
+                    # Non-L38 put-back plans: verify every restored step confirmed readback & no residual helper
+                    return all_ok, f"pass {pass_idx}: all {len(steps)} put-back steps reported stock readback"
+                recovery_ver = _cig.verify_two_pass_recovery(
+                    session, cam, R.read, R.LIB_PATH, _fresh_readback, c.StopTest,
+                    applied_session_matched=applied_session_matched,
+                    all_putback_steps_ok=all_ok,
+                )
+            try:
+                R.service_session(session, inner, _pb_body, libs[ad.key(steps[0])])
+            except c.StopTest as exc:
+                session.results["one_session_stop"] = str(exc)
+                raise
+            finally:
+                import time as _t
+                _t.sleep(3)
+                c.print_pnp(session, "after the stop request")
+            res = dict(session.results)
+    finally:
+        if known_before is not None:
+            R.KNOWN_LIBS.clear()
+            R.KNOWN_LIBS.update(known_before)
+
     rec = res.get("one_session") or {}
     done_cnt = int(rec.get("done", 0))
     refused: list[tuple[int, str, str]] = []
@@ -2532,7 +2657,7 @@ def _run_putback_one_session(steps, firmware, family, clear, OG, P) -> tuple[int
             refused.append((n, str(entry.get("step")), str(st_txt)))
     if rec.get("stopped_at") and not refused:
         raise SystemExit(f"PUT-BACK HARD STOPPED at step {rec['stopped_at']}: {res.get('one_session_stop')}")
-    return done_cnt, refused
+    return done_cnt, refused, recovery_ver
 
 
 def _run_telemetry_all(args, P, OG) -> None:
@@ -2697,9 +2822,11 @@ def main():
         raise SystemExit(1)
 
     sys.path.insert(0, str(KIT_CT6))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     os.chdir(str(KIT_CT6.parents[1]))
     import c2_level_run as P
     import open_gate_apply_c2 as OG
+    _cig = _install_identity_gate_into_kit(P, OG)
     if args.remove_library:
         OG.REMOVE_LIBRARY = args.remove_library.lower()
 
@@ -2707,6 +2834,25 @@ def main():
         P.PINS[k] = sha
 
     strict_pins = bool(getattr(args, "strict_pins", False)) and not bool(getattr(args, "allow_local_builds", False))
+
+    if getattr(args, "probe_identity", False):
+        P.install()
+        P.c.use_pmca()
+        _cig.install_identity_gate(P.R, P.c)
+        if args.selftest or not args.go:
+            sim = P.R.make_sim(b"\x00" * 16)
+            with P.c.Session("identity_probe_sim", write=False, test="CT6") as sess:
+                P.R.service_session(sess, sim, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_sim"), b"\x00" * 16)
+            print("PASS  ILCE-7CM2 Ver. 2.01 5-partition pre-staging identity gate verified offline (0 writes).")
+            return
+        if not OG.wait_for_drive(first=True):
+            raise SystemExit("STOPPED: camera not detected in Mass Storage mode. Nothing was sent.")
+        import ct1_stage2_service as _svc
+        _cig.install_identity_gate(P.R, P.c, _svc)
+        with P.c.Session("identity_probe_ro", test="CT6") as sess:
+            inner = _svc.connect(sess)
+            P.R.service_session(sess, inner, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live"), b"\x00" * 16)
+        return
 
     if args.telemetry:
         if args.telemetry == "all":
@@ -2730,6 +2876,7 @@ def main():
         P.PINS[(36, args.telemetry)] = tele_sha
         # Level 36 = read-only check of one applied Level 37 block (verdict + dw[] telemetry); writes nothing to camera RAM.
         P.install()
+        _cig.install_identity_gate(P.R, P.c)
         argv = ["c2_level_run.py"]
         if args.go:
             clear = args.clear_result or OG.last_result_sha()
@@ -2755,6 +2902,7 @@ def main():
     is_putback = bool(getattr(args, "putback", False)) or is_putback_last
     family = "PAL" if (args.pal or args.mode in PAL_ONLY_MODES) else "NTSC"
     plan_mode = args.mode
+    applied_session_matched = False
 
     if is_putback_last:
         saved = _load_last_applied_suite(OG)
@@ -2769,6 +2917,7 @@ def main():
             (int(lv), str(des), CUSTOM_PINS.get((int(lv), str(des))) or P.PINS.get((int(lv), str(des)), ""), _PUTBACK_FACTS_MAP.get(int(lv), "level1920"), str(des))
             for lv, des in saved["steps"]
         ]
+        applied_session_matched = True
         steps = build_putback_plan(apply_steps, P.PINS)
     else:
         apply_steps = build_plan(args, OG)
@@ -2777,7 +2926,9 @@ def main():
             if saved and isinstance(saved.get("steps"), list):
                 saved_pairs = [(int(lv), str(des)) for lv, des in saved["steps"]]
                 cur_pairs = [(int(lv), str(des)) for lv, des, *_ in apply_steps]
-                if saved_pairs != cur_pairs:
+                if saved_pairs == cur_pairs:
+                    applied_session_matched = True
+                else:
                     saved_set = {des for _, des in saved_pairs}
                     cur_set = {des for _, des in cur_pairs}
                     missing_from_pb = sorted(saved_set - cur_set)
@@ -2898,10 +3049,14 @@ def main():
 
     pb_done = 0
     pb_refused: list[tuple[int, str, str]] = []
+    pb_recovery: dict = {"status": "unverified", "verified": False, "reason": "not run"}
     for _attempt in range(2):
         try:
             if is_putback:
-                pb_done, pb_refused = _run_putback_one_session(steps, P.FIRMWARE, family, clear, OG, P)
+                pb_done, pb_refused, pb_recovery = _run_putback_one_session(
+                    steps, P.FIRMWARE, family, clear, OG, P,
+                    applied_session_matched=applied_session_matched,
+                )
             else:
                 OG.one_session_apply(steps, P.FIRMWARE, family, clear)
             break
@@ -2927,15 +3082,17 @@ def main():
             raise
     print("\n" + "=" * 78)
     if is_putback:
-        if len(pb_refused) == 0:
+        if len(pb_refused) == 0 and pb_recovery.get("verified"):
             _clear_last_applied_suite(OG)
             print(f"ALL {len(steps)} STEPS PUT BACK TO STOCK CLEANLY IN ONE USB SESSION!")
+            print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_recovery.get('reason', 'verified')})")
         else:
-            print(f"PUT-BACK FINISHED BEST-EFFORT: {pb_done}/{len(steps)} modules WERE cleanly restored to stock ({len(pb_refused)} refused):")
+            why = pb_recovery.get("reason") or f"{len(pb_refused)} put-back step(s) refused"
+            print(f"PUT-BACK RECOVERY UNVERIFIED: {pb_done}/{len(steps)} steps ok ({len(pb_refused)} refused) — {why}")
             for step_idx, step_des, step_why in pb_refused:
                 print(f"  [REFUSED] Step {step_idx:2d} ({step_des}): {step_why}")
-            print("Pull the NP-FZ100 battery for 10 seconds to return remaining volatile RAM state")
-            print("(e.g. Movie-mode DMM division or non-Off FF60p/De-Squeeze mailbox) to 100% stock (0 NAND touched).")
+            print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} ({why})")
+            print("Pull the NP-FZ100 battery for 10-15 seconds to return volatile RAM to 100% stock (0 NAND touched).")
             print("=" * 78)
             raise SystemExit(1)
     else:

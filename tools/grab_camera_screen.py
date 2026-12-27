@@ -483,6 +483,9 @@ def main() -> int:
 
     C2.PINS[(PROBE_LEVEL, PROBE_DESIGN)] = actual_sha
     C2.install()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, C2.c)
 
     argv = ["c2_level_run.py", "--level", str(PROBE_LEVEL), "--design", PROBE_DESIGN]
     if args.selftest:

@@ -3233,6 +3233,122 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertEqual(args_alias.port, 18766)
         self.assertTrue(args_alias.no_open)
 
+    def test_putback_recovery_unverified_vs_restored_gates(self) -> None:
+        """Nelson private safety report Finding #1: live putback MUST stay 'Recovery unverified'
+        whenever suite_script is missing, lacks --putback, or a runner exits 0 without verified
+        two-pass stock readback + helper absence + applied-session match; 'Restored' is reserved
+        strictly for verified recovery proofs."""
+        import http.client
+        import json as _json
+
+        def _run_putback_http(tools_override: dict, custom_runner=None) -> tuple[dict, str]:
+            state = S.StudioHubRuntime(
+                usb_detector=lambda: [],
+                custom_runner=custom_runner,
+            )
+            state.tools.update(tools_override)
+            srv, _ = S.create_server("127.0.0.1", 0, runtime=state)
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                payload = _json.dumps({
+                    "kind": "putback",
+                    "config": {"mode": "shutter-only", "pal": False},
+                }).encode("utf-8")
+                conn.request(
+                    "POST", "/api/jobs", body=payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Hub-Token": state.token,
+                        "Origin": f"http://127.0.0.1:{port}",
+                    },
+                )
+                resp = conn.getresponse()
+                body = _json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 202, body)
+                jid = body["job_id"]
+                deadline = time.time() + 5.0
+                snap = body
+                while time.time() < deadline:
+                    conn.request("GET", f"/api/jobs/{jid}")
+                    r2 = conn.getresponse()
+                    snap = _json.loads(r2.read().decode("utf-8"))
+                    if snap["status"] != "running":
+                        break
+                    time.sleep(0.03)
+                # Read SSE backlog (now finished) to inspect done event payload
+                conn.request("GET", f"/api/jobs/{jid}/stream")
+                r_sse = conn.getresponse()
+                sse_raw = r_sse.read().decode("utf-8", "replace")
+                conn.close()
+                return snap, sse_raw
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        # Case A: No suite_script -> MUST NOT return 0 / "succeeded" / "Passed"!
+        snap_a, sse_a = _run_putback_http({"suite_script": None})
+        self.assertEqual(snap_a["status"], "failed")
+        self.assertNotEqual(snap_a["exit_code"], 0)
+        self.assertEqual(snap_a["recovery_status"], "unverified")
+        self.assertEqual(snap_a["recovery_label"], "Recovery unverified")
+        self.assertIn("RECOVERY_STATUS: UNVERIFIED", "\n".join(snap_a["lines"]))
+        self.assertIn('"recovery_label":"Recovery unverified"', sse_a)
+
+        # Case B: Stub suite_script WITHOUT --putback support -> MUST stay "Recovery unverified"
+        with tempfile.TemporaryDirectory(prefix="a7cii_nopb_script_") as td_s:
+            stub_script = Path(td_s) / "apply_a7cii_suite.py"
+            stub_script.write_text("# legacy script without putback flag\nprint('ok')\n", encoding="utf-8")
+            snap_b, _ = _run_putback_http({"suite_script": stub_script})
+            self.assertEqual(snap_b["status"], "failed")
+            self.assertEqual(snap_b["exit_code"], 2)
+            self.assertEqual(snap_b["recovery_status"], "unverified")
+            self.assertEqual(snap_b["recovery_label"], "Recovery unverified")
+
+        # Case C: Stubbed custom_runner returning 0 WITHOUT RECOVERY_VERIFIED proof -> MUST stay "Recovery unverified"
+        def _unverified_stub(_kind, _argv, job):
+            job.emit_line("INFO  Printed reset guidance and reverse plan only.")
+            return 0
+
+        snap_c, _ = _run_putback_http({"suite_script": None}, custom_runner=_unverified_stub)
+        self.assertEqual(snap_c["status"], "failed")
+        self.assertEqual(snap_c["exit_code"], 2)
+        self.assertEqual(snap_c["recovery_status"], "unverified")
+        self.assertEqual(snap_c["recovery_label"], "Recovery unverified")
+
+        # Case D: Contradictory tokens (both RESTORED and UNVERIFIED) -> fail-closed "Recovery unverified"
+        def _mixed_stub(_kind, _argv, job):
+            job.emit_line(S.RECOVERY_TOKEN_RESTORED)
+            job.emit_line(S.RECOVERY_TOKEN_UNVERIFIED + " (drift)")
+            return 0
+
+        snap_d, _ = _run_putback_http({"suite_script": None}, custom_runner=_mixed_stub)
+        self.assertEqual(snap_d["status"], "failed")
+        self.assertEqual(snap_d["recovery_status"], "unverified")
+
+        # Case E: Verified live put-back emitting RECOVERY_VERIFIED: RESTORED + exit 0 -> "Restored"
+        def _verified_stub(_kind, _argv, job):
+            job.emit_line("Put-Back Step  1/1: shutter_dial_c2_v22 -> done")
+            job.emit_line(S.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)")
+            return 0
+
+        snap_e, sse_e = _run_putback_http({"suite_script": None}, custom_runner=_verified_stub)
+        self.assertEqual(snap_e["status"], "succeeded")
+        self.assertEqual(snap_e["exit_code"], 0)
+        self.assertEqual(snap_e["recovery_status"], "restored")
+        self.assertEqual(snap_e["recovery_label"], "Restored")
+        self.assertIn('"recovery_label":"Restored"', sse_e)
+
+        # Case F: Frontend app.js explicitly gates live putback UI label on recovery_status === "restored"
+        app_js = (HERE / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('if (finishedKind === "putback")', app_js)
+        self.assertIn('d.recovery_status === "restored"', app_js)
+        self.assertIn('"Recovery unverified"', app_js)
+        self.assertIn('"Restored"', app_js)
+
+
     def test_clean_room_zero_leak_audit(self) -> None:
         """Scan every file in studio_hub/ for forbidden strings, private paths, external CDNs, and binary blobs."""
         forbidden_tokens = [

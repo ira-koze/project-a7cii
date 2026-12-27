@@ -51,6 +51,9 @@ jobs:
       - name: Verify Wave 31 Camera-to-Timeline Post Bridge (CSV/ALE/EDL/FCPXML/Gyroflow)
         run: python3 -B tools/tests/test_cinema_post_bridge.py
 
+      - name: Verify Pre-Staging ILCE-7CM2 2.01 Identity Gate & Two-Pass Recovery Suite
+        run: python3 -B tools/tests/test_camera_identity_gate.py
+
       - name: Verify Wave 28 Volatile SD Profile Sync & USB Auto-Restore Watch
         run: python3 -B tools/tests/test_sd_profile_sync.py
 

@@ -1699,6 +1699,23 @@ class SubprocessJobHandle(JobHandle):
             pass
 
 
+RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
+RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
+
+
+def has_verified_putback_proof(lines: Sequence[str]) -> bool:
+    """Return True ONLY when live put-back emitted verified two-pass stock readback,
+    confirmed /tmp/jiritsu/libJit.so absence, and exact match to the applied session.
+    """
+    saw_restored = False
+    for ln in lines:
+        if RECOVERY_TOKEN_UNVERIFIED in ln:
+            return False
+        if RECOVERY_TOKEN_RESTORED in ln:
+            saw_restored = True
+    return saw_restored
+
+
 @dataclass
 class JobState:
     job_id: str
@@ -1722,6 +1739,8 @@ class JobState:
     needs_macos_admin: bool = False
     macos_usb_error_kind: str | None = None
     macos_usb_elevation_used: str | None = None
+    recovery_status: str | None = None  # None | "restored" | "unverified"
+    recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1754,6 +1773,8 @@ class JobState:
                 "needs_macos_admin": self.needs_macos_admin,
                 "macos_usb_error_kind": self.macos_usb_error_kind,
                 "macos_usb_elevation_used": self.macos_usb_elevation_used,
+                "recovery_status": self.recovery_status,
+                "recovery_label": self.recovery_label,
             }
 
     def subscribe(
@@ -1782,6 +1803,8 @@ class JobState:
                         "needs_macos_admin": self.needs_macos_admin,
                         "macos_usb_error_kind": self.macos_usb_error_kind,
                         "macos_usb_elevation_used": self.macos_usb_elevation_used,
+                        "recovery_status": self.recovery_status,
+                        "recovery_label": self.recovery_label,
                     },
                 ))
                 return backlog, None
@@ -1843,15 +1866,50 @@ class JobState:
 
     def finish(self, exit_code: int, error: str | None = None, artifact_url: str | None = None) -> None:
         with self._lock:
+            eff_error = error or self.error
             self.exit_code = exit_code
             self.finished_at = time.time()
             if artifact_url:
                 self.artifact_url = artifact_url
             if self._cancelled:
                 self.status = "cancelled"
-                self.current_label = "Cancelled by operator."
+                if self.kind == "putback":
+                    self.recovery_status = "unverified"
+                    self.recovery_label = "Recovery unverified"
+                    self.current_label = "Cancelled — Recovery unverified."
+                else:
+                    self.current_label = "Cancelled by operator."
                 self.error = None
-            elif exit_code == 0 and not error:
+            elif self.kind == "putback":
+                # Strictly reserve "succeeded" + "Restored" for verified stock readback,
+                # confirmed helper absence, and exact match to the applied session.
+                if exit_code == 0 and not eff_error and self.recovery_status == "restored":
+                    self.status = "succeeded"
+                    self.recovery_label = "Restored"
+                    self.step = self.total_steps
+                    self.current_label = "Restored (verified stock readback, helper absent, session matched)."
+                    self.error = None
+                else:
+                    self.status = "failed"
+                    if self.exit_code == 0:
+                        self.exit_code = 2
+                    self.recovery_status = "unverified"
+                    self.recovery_label = "Recovery unverified"
+                    err_kind, raw_err, friendly = classify_macos_usb_error(
+                        self.lines, elevation_method=self.macos_usb_elevation_used
+                    )
+                    self.macos_usb_error_kind = err_kind
+                    if err_kind == "needs_driver_detach_admin":
+                        self.needs_macos_admin = True
+                        self.error = eff_error or friendly
+                    elif err_kind is not None and friendly:
+                        self.error = eff_error or friendly
+                    elif raw_err:
+                        self.error = eff_error or f"Recovery unverified (exit {self.exit_code}): {raw_err}"
+                    else:
+                        self.error = eff_error or "Recovery unverified — pull the battery for 10–15 seconds to restore stock."
+                    self.current_label = "Recovery unverified"
+            elif exit_code == 0 and not eff_error:
                 self.status = "succeeded"
                 self.step = self.total_steps
                 self.current_label = "Completed cleanly (0 NAND writes)."
@@ -1864,13 +1922,13 @@ class JobState:
                 self.macos_usb_error_kind = err_kind
                 if err_kind == "needs_driver_detach_admin":
                     self.needs_macos_admin = True
-                    self.error = error or friendly
+                    self.error = eff_error or friendly
                 elif err_kind is not None and friendly:
-                    self.error = error or friendly
+                    self.error = eff_error or friendly
                 elif raw_err:
-                    self.error = error or f"Process exited with code {exit_code}: {raw_err}"
+                    self.error = eff_error or f"Process exited with code {exit_code}: {raw_err}"
                 else:
-                    self.error = error or f"Process exited with code {exit_code}."
+                    self.error = eff_error or f"Process exited with code {exit_code}."
                 self.current_label = self.error
             self._fanout_locked([
                 (
@@ -1893,6 +1951,8 @@ class JobState:
                         "needs_macos_admin": self.needs_macos_admin,
                         "macos_usb_error_kind": self.macos_usb_error_kind,
                         "macos_usb_elevation_used": self.macos_usb_elevation_used,
+                        "recovery_status": self.recovery_status,
+                        "recovery_label": self.recovery_label,
                     },
                 ),
             ])
@@ -3915,11 +3975,29 @@ class StudioHubRuntime:
         elevate_macos_usb: bool = False,
         macos_elevation_mode: str = "auto",
     ) -> tuple[int, str | None]:
-        if self.custom_runner is not None:
-            return self.custom_runner("putback", M.format_cli_commands(cfg, action="putback")["argv"], job), None
-
         rev_map = {37: 38, 19: 20, 16: 17, 13: 14, 5: 6}
         rev_steps = list(reversed(steps))
+
+        if self.custom_runner is not None:
+            rc = int(self.custom_runner("putback" if live else "putback_selftest", M.format_cli_commands(cfg, action="putback")["argv"], job))
+            if not live:
+                return rc, None
+            if rc == 0 and has_verified_putback_proof(job.lines):
+                job.recovery_status = "restored"
+                job.recovery_label = "Restored"
+                return 0, None
+            job.recovery_status = "unverified"
+            job.recovery_label = "Recovery unverified"
+            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+                job.emit_line(
+                    f"{RECOVERY_TOKEN_UNVERIFIED} (runner did not prove fresh stock readback, helper absence, and applied-session match)"
+                )
+            job.error = (
+                "Recovery unverified: live put-back did not confirm fresh stock readback, "
+                "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+            )
+            return (rc if rc != 0 else 2), None
+
         job.emit_line(
             f"Safe Put-Back reverse sequence ({cfg.mode}, {cfg.effective_family()}): {len(rev_steps)} steps (0 NAND writes)"
         )
@@ -3949,8 +4027,29 @@ class StudioHubRuntime:
                 script_path=suite_script,
                 script_argv=argv,
             )
-            return rc, None
+            if rc == 0 and has_verified_putback_proof(job.lines):
+                job.recovery_status = "restored"
+                job.recovery_label = "Restored"
+                return 0, None
+            job.recovery_status = "unverified"
+            job.recovery_label = "Recovery unverified"
+            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+                job.emit_line(
+                    f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified two-pass stock readback)"
+                )
+            job.error = (
+                "Recovery unverified: put-back did not confirm fresh stock readback, "
+                "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+            )
+            return (rc if rc != 0 else 2), None
 
+        # Fail-closed fallback: no live --putback runner available. Print reset guidance and
+        # reverse plan, mark recovery explicitly UNVERIFIED, and return non-zero (NEVER 0/Passed).
+        job.recovery_status = "unverified"
+        job.recovery_label = "Recovery unverified"
+        job.emit_line(
+            "WARN  No live --putback runner is available in this workspace — NO USB recovery was performed."
+        )
         job.emit_line(
             "INFO  Instant zero-USB stock restoration: power camera OFF and pull the battery for 10–15 seconds."
         )
@@ -3961,7 +4060,12 @@ class StudioHubRuntime:
             pb_lv = rev_map.get(st.level, st.level + 1)
             job.emit_line(f"PLAN  Reverse step {idx}: L{pb_lv} {st.design}")
         job.emit_line(f"PLAN  ... ({len(rev_steps)} total reverse levels queued; use battery-pull 10-15s for fastest 100% stock reset).")
-        return 0, None
+        job.emit_line(f"{RECOVERY_TOKEN_UNVERIFIED} (no live --putback runner available; no USB recovery executed)")
+        job.error = (
+            "Recovery unverified: live --putback runner unavailable (no USB recovery ran). "
+            "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+        )
+        return 2, None
 
     def _exec_screen_grab(
         self,

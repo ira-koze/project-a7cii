@@ -1934,6 +1934,9 @@ def _run_bonobo_probe_cli(args, here_dir: Path) -> None:
     import open_gate_apply_c2 as OG
 
     c, R, osn = OG.one_session_modules()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, c)
     R.DESIGN_LIBS.setdefault(BONOBO_PROBE_DESIGN, {})[BONOBO_PROBE_LEVEL] = (str(so_p.resolve()), sha)
     R.KNOWN_LIBS[sha] = f"read-only Bonobo BIS/PSMS probe ({BONOBO_PROBE_DESIGN})"
     steps = [(
@@ -2485,6 +2488,9 @@ def _run_fsys_probe_cli(args, here_dir: Path) -> None:
     import open_gate_apply_c2 as OG
 
     c, R, osn = OG.one_session_modules()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, c)
     R.DESIGN_LIBS.setdefault(FSYS_PROBE_DESIGN, {})[FSYS_PROBE_LEVEL] = (str(so_p.resolve()), sha)
     R.KNOWN_LIBS[sha] = f"read-only Fsys/media_slots SD probe ({FSYS_PROBE_DESIGN})"
     steps = [(
@@ -2618,6 +2624,9 @@ def main() -> None:
         print(f"  {i:2d}. L{lv} {d:22s} [{sha[:12]}...] - {what}")
 
     c, R, osn = OG.one_session_modules()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, c)
     ad = make_telemetry_adapter(osn, R, c, name=f"telemetry_{family.lower()}_{len(steps)}checks")
     libs = osn.libraries(steps, ad)
 

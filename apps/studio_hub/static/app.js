@@ -2166,7 +2166,18 @@
       state.activeJobKind = null;
       try {
         const d = JSON.parse(ev.data);
-        if (d.status === "succeeded") {
+        if (finishedKind === "putback") {
+          if (d.status === "succeeded" && d.recovery_status === "restored") {
+            setJobStateUi("passed", d.recovery_label || "Restored");
+            showToast("Restored — verified fresh stock readback, helper absent, and session matched.");
+          } else if (d.status === "cancelled") {
+            setJobStateUi("neutral", d.recovery_label || "Recovery unverified");
+            showToast("Put-Back cancelled — recovery unverified. Pull battery 10–15 s for stock reset.");
+          } else {
+            setJobStateUi("failed", d.recovery_label || "Recovery unverified");
+            showToast(d.error || "Recovery unverified — pull battery 10–15 s to restore stock.");
+          }
+        } else if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
           showToast(
             finishedKind === "workspace_setup_run"
@@ -2179,7 +2190,7 @@
         } else if (d.status === "cancelled") {
           setJobStateUi("neutral", "Cancelled");
         } else {
-          setJobStateUi("failed", "Failed");
+          setJobStateUi("failed", d.recovery_label || "Failed");
           if (d.macos_usb_error_kind === "tcc_interface_denied") {
             showToast(d.error || "macOS TCC denied IOUSBHostInterface after osascript detach — launch Studio Hub from Terminal (sudo -k -H) or run the single sudo command in Terminal.");
           } else if (d.macos_usb_error_kind === "admin_cancelled") {
