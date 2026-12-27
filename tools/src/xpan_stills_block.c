@@ -559,12 +559,19 @@ struct xpan_cinema_telem {
     u16 aperture_x10;     /* f-number * 10 (5..640 valid, 0 = unavailable) */
     u16 apsc_mode;        /* 0 = FF (30um CoC), 1 = APS-C (19um CoC) */
     u32 focus_dist_mm;    /* Focus distance mm (50..0x7ffffffe finite, 0x7fffffff=INF, 0=unavail) */
-    int imager_temp_c;    /* CMOS sensor temp deg C (1..149 valid, <=0 or >=150 unavail) */
-    int board_temp_c;     /* BIONZ XR board temp deg C (1..149 valid) */
-    u32 temp_warn;        /* Non-zero if Sony thermal warning active */
+    int imager_temp_c;    /* CMOS sensor temp deg C (1..95 valid, <=0 or >95 unavail) */
+    int board_temp_c;     /* BIONZ XR board temp deg C (1..95 valid) */
+    u32 temp_warn;        /* Decoded Sony alert level: 0=OK/NORMAL, 1=PREHIGH, 2=NEARHIGH, 3=HIGH */
     u32 batt_mv;          /* Battery voltage in mV (3000..25000 valid, 0=unavail) */
     u32 disp_mode;        /* Active Sony PRM_disp_mode_* (1=NO_INFO, 6=MONITOR_OFF) */
 };
+
+__attribute__((noinline)) static int xpan_peak_temp_c(const struct xpan_cinema_telem *t) {
+    int hot_c = 0;
+    if (t->imager_temp_c > 0 && t->imager_temp_c <= 95) hot_c = t->imager_temp_c;
+    if (t->board_temp_c  > 0 && t->board_temp_c  <= 95 && t->board_temp_c > hot_c) hot_c = t->board_temp_c;
+    return hot_c;
+}
 
 /* Wave 40 (#339): Verified Ver. 2.01 libInfraFsys.so removable-SD-only probe (0 NAND!).
  * MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT superfloppy /dev/mmca (dev_idx 11). */
@@ -1380,9 +1387,7 @@ static void xpan_paint_telem_pro_strip(void *dst_virt, u32 bmp_w, u32 bmp_h, u32
     lbuf[lp] = '\0';
 
     char rbuf[24]; u32 rp = 0u;
-    int hot_c = 0;
-    if (t->imager_temp_c > 0 && t->imager_temp_c < 150 && t->imager_temp_c > hot_c) hot_c = t->imager_temp_c;
-    if (t->board_temp_c  > 0 && t->board_temp_c  < 150 && t->board_temp_c  > hot_c) hot_c = t->board_temp_c;
+    int hot_c = xpan_peak_temp_c(t);
     int batt_ok = (t->batt_mv >= 3000u && t->batt_mv <= 25000u);
     int warn = (t->temp_warn != 0u || hot_c >= 63 || (batt_ok && t->batt_mv < 6800u));
     if (!warn && ettr && ettr->active != 0u) {
@@ -1393,6 +1398,8 @@ static void xpan_paint_telem_pro_strip(void *dst_virt, u32 bmp_w, u32 bmp_h, u32
             rp = xp_sb_u32(rbuf, rp, sizeof(rbuf), (u32)hot_c);
             rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), (char)0xB0u);
             rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), 'C');
+        } else if (t->temp_warn != 0u) {
+            rp = xpan_xmp_put(rbuf, rp, sizeof(rbuf), (t->temp_warn >= 2u) ? "HOT?!" : "HEAT?", 0);
         }
         if (batt_ok) {
             if (rp > 0u) rp = xp_sb_ch(rbuf, rp, sizeof(rbuf), ' ');
@@ -1670,6 +1677,16 @@ int xpan_calc_dof_mm(u32 focal_mm, u16 aperture_x10, u32 focus_dist_mm, u32 coc_
         if (out_far_mm) *out_far_mm = (far_v >= (u64)XPAN_DIST_INF_MM) ? XPAN_DIST_INF_MM : (u32)far_v;
     }
     return 1;
+}
+
+/* Binary-verified Ver. 2.01 PRM_temperature_state_box (0x07E73728) & PRM_temperature_state_battery
+ * (0x07E73750) decoder (appFw.so heat_alert_notify_cb @ 0x0359b690, LUT @ 0x04c9bc28 = [1,2,3,4]):
+ *   0=UNKNOWN, 1=NORMAL (cool standby!), 2=PREHIGH, 3=NEARHIGH, 4=HIGH.
+ * Returns 0 (cool/normal/unknown), 1 (PREHIGH), 2 (NEARHIGH), or 3 (HIGH). */
+static inline u32 xpan_decode_sony_temp_warn_201(u32 box_state, u32 batt_state) {
+    u32 b_lvl = (box_state  >= 2u && box_state  <= 4u) ? (box_state  - 1u) : 0u;
+    u32 t_lvl = (batt_state >= 2u && batt_state <= 4u) ? (batt_state - 1u) : 0u;
+    return (b_lvl >= t_lvl) ? b_lvl : t_lvl;
 }
 
 /* =========================================================================
@@ -1982,8 +1999,12 @@ __attribute__((noinline)) static void read_cinema_telemetry_direct(u32 sm, u32 p
     if (prologue_ok(H.base, CHP_GETTER_IMAGER_TEMP_C, G_CHP_TEMP, 5u)) {
         out->imager_temp_c = *(const volatile int *)(H.base + CHP_OFF_IMAGER_TEMP_C);
         out->board_temp_c  = *(const volatile int *)(H.base + CHP_OFF_BOARD_TEMP_C);
-        out->temp_warn     = *(const volatile u32 *)(H.base + CHP_OFF_TEMP_STATE_BOX) |
-                             *(const volatile u32 *)(H.base + CHP_OFF_TEMP_WARN_MAIN);
+    }
+    if (prologue_ok(H.base, CHP_GETTER_TEMP_STATE_BOX,  G_CHP_TEMP_BOX,  5u) &&
+        prologue_ok(H.base, CHP_GETTER_TEMP_STATE_BATT, G_CHP_TEMP_BATT, 5u)) {
+        u32 box_st  = *(const volatile u32 *)(H.base + CHP_OFF_TEMP_STATE_BOX);
+        u32 batt_st = *(const volatile u32 *)(H.base + CHP_OFF_TEMP_STATE_BATT);
+        out->temp_warn = xpan_decode_sony_temp_warn_201(box_st, batt_st);
     }
     if (prologue_ok(H.base, CHP_GETTER_BATT_VOLT_MV, G_CHP_BATT, 5u)) {
         out->batt_mv = *(const volatile u32 *)(H.base + CHP_OFF_BATT_VOLT_MV);
@@ -3038,16 +3059,16 @@ __attribute__((noinline)) static void xpan_append_cinema_telem(char *out_buf, u3
         xpan_append_tag(out_buf, cap, pos, obuf);
     }
 
-    int hot_c = 0;
-    if (t->imager_temp_c > 0 && t->imager_temp_c < 150 && t->imager_temp_c > hot_c) hot_c = t->imager_temp_c;
-    if (t->board_temp_c  > 0 && t->board_temp_c  < 150 && t->board_temp_c  > hot_c) hot_c = t->board_temp_c;
+    int hot_c = xpan_peak_temp_c(t);
     int batt_ok = (t->batt_mv >= 3000u && t->batt_mv <= 25000u);
-    if (hot_c > 0 || batt_ok) {
+    if (hot_c > 0 || t->temp_warn != 0u || batt_ok) {
         char tbuf[20];
         u32 tp = 0u;
         if (hot_c > 0) {
             tp = xp_sb_u32(tbuf, tp, sizeof(tbuf), (u32)hot_c);
             tp = xp_sb_ch(tbuf, tp, sizeof(tbuf), 'C');
+        } else if (t->temp_warn != 0u) {
+            tp = xpan_xmp_put(tbuf, tp, sizeof(tbuf), (t->temp_warn >= 2u) ? "HOT?!" : "HEAT?", 0);
         }
         if (batt_ok) {
             if (tp > 0u) tp = xp_sb_ch(tbuf, tp, sizeof(tbuf), ' ');
@@ -3131,18 +3152,18 @@ u32 xpan_build_status_pill_v3(u32 sm, u32 hud_mode, u32 cur_xpan, u32 og_mode, u
         if (!wh_pending) *out_accent = XPAN_ACCENT_TEAL;
     }
 
-    /* Priority 2: Critical Thermal >=63C or Battery <6.8V alert (always surfaced, incl. Clean-View!) */
+    /* Priority 2: Critical Thermal >=63C or genuine Sony PREHIGH/NEARHIGH/HIGH alert (always surfaced, incl. Clean-View!).
+     * Issue #11: When Sony thermal warn is active without a valid numeric reading, mark uncertainty explicitly (HEAT? / HOT?!). */
     if (telem && (hud_mode == XPAN_HUD_ACTIVE_MODS || clean_view)) {
-        int hot_c = 0;
-        if (telem->imager_temp_c > 0 && telem->imager_temp_c < 150 && telem->imager_temp_c > hot_c) hot_c = telem->imager_temp_c;
-        if (telem->board_temp_c  > 0 && telem->board_temp_c  < 150 && telem->board_temp_c  > hot_c) hot_c = telem->board_temp_c;
+        int hot_c = xpan_peak_temp_c(telem);
         if (telem->temp_warn != 0u || hot_c >= 63) {
-            char wb[10]; u32 wp = 0u;
-            if (hot_c > 0) { wp = xp_sb_u32(wb, wp, sizeof(wb), (u32)hot_c); wp = xp_sb_ch(wb, wp, sizeof(wb), 'C'); }
-            else { wb[wp++] = 'H'; wb[wp++] = 'O'; wb[wp++] = 'T'; }
-            wp = xp_sb_ch(wb, wp, sizeof(wb), '!');
-            wb[wp] = '\0';
-            xp_tag72(out_buf, &pos, wb);
+            if (hot_c > 0) {
+                char wb[10]; u32 wp = xp_sb_u32(wb, 0u, sizeof(wb), (u32)hot_c);
+                wb[wp++] = 'C'; wb[wp++] = '!'; wb[wp] = '\0';
+                xp_tag72(out_buf, &pos, wb);
+            } else {
+                xp_tag72(out_buf, &pos, (telem->temp_warn >= 2u) ? "HOT?!" : "HEAT?");
+            }
             has_warn = 1;
         }
         if (telem->batt_mv >= 3000u && telem->batt_mv < 6800u) {

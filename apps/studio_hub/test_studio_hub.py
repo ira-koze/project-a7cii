@@ -72,7 +72,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "43.0")
+        self.assertEqual(M.APP_VERSION, "43.1")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -663,7 +663,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v43.0", html)
+        self.assertIn("v43.1", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -823,7 +823,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "43.0")
+        self.assertEqual(presets["app_version"], "43.1")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1108,7 +1108,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "43.0")
+            self.assertEqual(data["app_version"], "43.1")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1518,7 +1518,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "43.0")
+            self.assertEqual(pdata["app_version"], "43.1")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1931,7 +1931,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "43.0")
+        self.assertEqual(presets["app_version"], "43.1")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2511,11 +2511,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "43.0")
+            self.assertEqual(manifest["app_version"], "43.1")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "43.0")
+            self.assertEqual(env_sum["app_version"], "43.1")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
@@ -3002,7 +3002,198 @@ class TestMacosLeastPrivilegeUsbAndVenv(unittest.TestCase):
         job.finish(1)
         snap = job.snapshot()
         self.assertTrue(snap["needs_macos_admin"])
+        self.assertEqual(snap["macos_usb_error_kind"], "needs_driver_detach_admin")
         self.assertIn("Authorize macOS USB driver detach", snap["error"])
+
+    def test_macos_tty_detection_and_elevation_mode_resolution(self) -> None:
+        self.assertFalse(S.macos_has_controlling_tty(platform_name="win32"))
+        self.assertFalse(S.macos_has_controlling_tty(platform_name="linux"))
+        self.assertTrue(S.macos_has_controlling_tty(platform_name="darwin", tty_open_fn=lambda: -1))
+        def _deny() -> int:
+            raise OSError("Device not configured")
+        self.assertFalse(S.macos_has_controlling_tty(platform_name="darwin", tty_open_fn=_deny))
+
+        self.assertEqual(S.resolve_macos_usb_elevation_mode("auto", has_tty=True), "tty_sudo")
+        self.assertEqual(S.resolve_macos_usb_elevation_mode("auto", has_tty=False), "osascript")
+        self.assertEqual(S.resolve_macos_usb_elevation_mode("tty_sudo", has_tty=False), "tty_sudo")
+        self.assertEqual(S.resolve_macos_usb_elevation_mode("osascript", has_tty=True), "osascript")
+        with self.assertRaises(ValueError):
+            S.resolve_macos_usb_elevation_mode("root_shell", has_tty=True)
+
+    def test_build_macos_tty_sudo_usb_command_strict_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="a7cii_mac_tty_sudo_") as td_s:
+            td = Path(td_s)
+            suite = td / "apply_a7cii_suite.py"
+            suite.write_text("# stub\n", encoding="utf-8")
+            other = td / "evil.py"
+            other.write_text("# stub\n", encoding="utf-8")
+            py_p = td / "python3"
+            py_p.write_text("", encoding="utf-8")
+
+            cmd = S.build_macos_tty_sudo_usb_command(
+                py_exe=py_p,
+                script_path=suite,
+                argv=["--mode", "multi", "--go"],
+                cwd=td,
+                allowed_scripts=[suite],
+            )
+            self.assertEqual(cmd[:3], ["/usr/bin/sudo", "-k", "-H"])
+            self.assertIn("--", cmd)
+            self.assertIn("/usr/bin/env", cmd)
+            self.assertIn("PYTHONDONTWRITEBYTECODE=1", cmd)
+            self.assertIn("PYTHONUNBUFFERED=1", cmd)
+            self.assertIn("--go", cmd)
+
+            # Reject non-allowlisted script
+            with self.assertRaises(ValueError):
+                S.build_macos_tty_sudo_usb_command(
+                    py_exe=py_p, script_path=other, argv=["--go"], cwd=td, allowed_scripts=[suite, other]
+                )
+            # Reject offline selftest (must require --go or --usb-send)
+            with self.assertRaises(ValueError):
+                S.build_macos_tty_sudo_usb_command(
+                    py_exe=py_p, script_path=suite, argv=["--selftest"], cwd=td, allowed_scripts=[suite]
+                )
+            # Reject control-char injection
+            with self.assertRaises(ValueError):
+                S.build_macos_tty_sudo_usb_command(
+                    py_exe=py_p, script_path=suite, argv=["--go", "x\nid"], cwd=td, allowed_scripts=[suite]
+                )
+
+    def test_classify_macos_usb_errors_and_preserve_raw_usb_error(self) -> None:
+        # 1. Issue #13 post-detach TCC denial under osascript must NOT be masked as "macOS authorization error"
+        job_tcc = S.JobState(
+            job_id="1111111111111111",
+            kind="apply",
+            title="Apply",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--mode", "multi", "--go"],
+        )
+        job_tcc.macos_usb_elevation_used = "osascript"
+        job_tcc.emit_line("Sony DSC is a camera in mass storage mode (054c:0e8a)")
+        job_tcc.emit_line("Switching to service mode")
+        job_tcc.emit_line("Stage one_session_69steps: failed (GenericUsbException: Access denied)")
+        job_tcc.finish(1)
+        snap_tcc = job_tcc.snapshot()
+        self.assertEqual(snap_tcc["macos_usb_error_kind"], "tcc_interface_denied")
+        self.assertFalse(snap_tcc["needs_macos_admin"])
+        self.assertIn("GenericUsbException", snap_tcc["error"])
+        self.assertIn("sudo -k -H", snap_tcc["error"])
+        self.assertNotIn("macOS authorization error", snap_tcc["error"])
+
+        # 2. Explicit IOKit/TCC denial string
+        kind, raw_err, friendly = S.classify_macos_usb_error([
+            "tccd: kTCCServiceSystemPolicyRemovableVolumes denied iokit-open-service IOUSBHostInterface"
+        ])
+        self.assertEqual(kind, "tcc_interface_denied")
+        self.assertIsNotNone(raw_err)
+        self.assertIn("IOUSBHostInterface", friendly or "")
+
+        # 3. User cancelled admin prompt
+        kind_c, _, msg_c = S.classify_macos_usb_error([
+            "execution error: User canceled. (-128)"
+        ], elevation_method="osascript")
+        self.assertEqual(kind_c, "admin_cancelled")
+        self.assertIn("cancelled", (msg_c or "").lower())
+
+        # 4. USB timeout / no answer
+        kind_t, raw_t, msg_t = S.classify_macos_usb_error([
+            "Stage one_session_69steps: stopped (StopTest: the write got no answer; the result is not read)"
+        ], elevation_method="tty_sudo")
+        self.assertEqual(kind_t, "usb_timeout")
+        self.assertIn("no answer", (raw_t or "").lower())
+        self.assertIn("timed out", (msg_t or "").lower())
+
+    def test_status_exposes_macos_tty_and_jobs_validates_elevation_mode(self) -> None:
+        rt = S.StudioHubRuntime(require_token=False, custom_runner=lambda _k, _a, _j: 0)
+        st = rt.status_payload()
+        self.assertIn("macos_has_tty", st)
+        self.assertIn("macos_usb_elevation_mode", st)
+        self.assertIn(st["macos_usb_elevation_mode"], ("tty_sudo", "osascript", "none"))
+
+        code_bad, resp_bad = rt.start_suite_job({
+            "kind": "selftest",
+            "config": {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True},
+            "macos_elevation_mode": "invalid_mode",
+        })
+        self.assertEqual(code_bad, 400)
+        self.assertIn("Invalid macos_elevation_mode", resp_bad["error"])
+
+        code_ok, resp_ok = rt.start_suite_job({
+            "kind": "selftest",
+            "config": {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True},
+            "macos_elevation_mode": "tty_sudo",
+        })
+        self.assertEqual(code_ok, 202)
+        self.assertIn("job_id", resp_ok)
+
+    def test_windows_no_window_kwargs_and_hidden_powershell_flag(self) -> None:
+        seen_cmds: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], **_kw: Any) -> Any:
+            seen_cmds.append(list(cmd))
+            class _R:
+                stdout = "[]"
+            return _R()
+
+        cams, err = M.detect_usb_cameras(platform_name="win32", runner=fake_runner)
+        self.assertIsNone(err)
+        self.assertEqual(cams, [])
+        self.assertEqual(len(seen_cmds), 1)
+        self.assertIn("-WindowStyle", seen_cmds[0])
+        self.assertIn("Hidden", seen_cmds[0])
+
+        # POSIX always returns empty dict; Windows returns CREATE_NO_WINDOW + SW_HIDE
+        self.assertEqual(M.win_no_window_subprocess_kwargs("darwin"), {})
+        self.assertEqual(M.win_no_window_subprocess_kwargs("linux"), {})
+        if os.name == "nt":
+            import subprocess as _sp
+            kw = M.win_no_window_subprocess_kwargs("win32")
+            self.assertEqual(kw.get("creationflags"), getattr(_sp, "CREATE_NO_WINDOW", 0))
+            self.assertIn("startupinfo", kw)
+
+    def test_pilot_ap_server_enforced_two_step_double_confirmation_gate(self) -> None:
+        rt = S.StudioHubRuntime(require_token=False, custom_runner=lambda _k, _a, _j: 0)
+        st0 = rt.pilot_ap_status_payload()
+        self.assertFalse(st0["unlocked"])
+        self.assertEqual(st0["readiness"]["cp_nand_writes"], 0)
+
+        # Locked -> action strictly rejected with 403
+        code_locked, resp_locked = rt.start_pilot_ap_action_job({"action": "build_package"})
+        self.assertEqual(code_locked, 403)
+        self.assertIn("locked", resp_locked["error"].lower())
+
+        # Missing Step 2 -> rejected with 400, remains locked
+        c1, _ = rt.unlock_pilot_ap_payload({"confirm_step_1": True, "confirm_step_2": False, "ack_phrase": M.PILOT_AP_ACK_PHRASE})
+        self.assertEqual(c1, 400)
+        self.assertFalse(rt.pilot_ap_status_payload()["unlocked"])
+
+        # Wrong phrase -> rejected with 400, remains locked
+        c2, _ = rt.unlock_pilot_ap_payload({"confirm_step_1": True, "confirm_step_2": True, "ack_phrase": "sure"})
+        self.assertEqual(c2, 400)
+        self.assertFalse(rt.pilot_ap_status_payload()["unlocked"])
+
+        # Both confirmations + exact phrase -> unlocked for session
+        c3, st3 = rt.unlock_pilot_ap_payload({"confirm_step_1": True, "confirm_step_2": True, "ack_phrase": M.PILOT_AP_ACK_PHRASE})
+        self.assertEqual(c3, 200)
+        self.assertTrue(st3["unlocked"])
+
+        # Reject non-offline live install action even when unlocked
+        c_bad, _ = rt.start_pilot_ap_action_job({"action": "install"})
+        self.assertEqual(c_bad, 400)
+
+        # Allow offline allowlisted action when unlocked
+        c_ok, job_ok = rt.start_pilot_ap_action_job({"action": "stage_sd", "profile": "flagship-ntsc"})
+        self.assertEqual(c_ok, 202)
+        self.assertIn("job_id", job_ok)
+
+        # Re-locking immediately blocks actions again
+        c_lock, st_lock = rt.lock_pilot_ap_payload()
+        self.assertEqual(c_lock, 200)
+        self.assertFalse(st_lock["unlocked"])
+        c_after, _ = rt.start_pilot_ap_action_job({"action": "run_tests"})
+        self.assertEqual(c_after, 403)
 
     def test_resolve_tool_python_preserves_venv_path(self) -> None:
         with tempfile.TemporaryDirectory(prefix="a7cii_venv_test_") as td_s:

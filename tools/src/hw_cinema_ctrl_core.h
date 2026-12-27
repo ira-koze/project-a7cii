@@ -148,7 +148,7 @@ typedef long long          hw_i64;
 #define HWCTRL_THERM_ON_DC            480 /* 48.0 C engage threshold */
 #define HWCTRL_THERM_OFF_DC          450 /* 45.0 C release threshold (3.0 C hysteresis) */
 #define HWCTRL_TEMP_MIN_VALID_DC    (-200)
-#define HWCTRL_TEMP_MAX_VALID_DC     1200
+#define HWCTRL_TEMP_MAX_VALID_DC     950
 #define HWCTRL_TEMP_INVALID_DC      (-32768)
 
 /* Feature 4: Force 120 Hz EVF Lock (PID 0x40D4 + PID 0x40B8) */
@@ -412,16 +412,24 @@ static inline hw_i32 hwctrl_sysfs_temp_to_dc(hw_i32 raw_val) {
     return dc;
 }
 
+/* Binary-verified Ver. 2.01 PRM_temperature_state_box (0x07E73728) & PRM_temperature_state_battery (0x07E73750):
+ *   0=UNKNOWN, 1=NORMAL (cool standby!), 2=PREHIGH, 3=NEARHIGH, 4=HIGH. */
+static inline hw_u32 hwctrl_decode_sony_temp_warn_201(hw_u32 box_state, hw_u32 batt_state) {
+    hw_u32 b_lvl = (box_state  >= 2u && box_state  <= 4u) ? (box_state  - 1u) : 0u;
+    hw_u32 t_lvl = (batt_state >= 2u && batt_state <= 4u) ? (batt_state - 1u) : 0u;
+    return (b_lvl >= t_lvl) ? b_lvl : t_lvl;
+}
+
 static inline hw_i32 hwctrl_fuse_temp_dc(hw_i32 sysfs_dc, hw_i32 cmos_c, hw_i32 board_c) {
     hw_i32 best = HWCTRL_TEMP_INVALID_DC;
     if (sysfs_dc >= HWCTRL_TEMP_MIN_VALID_DC && sysfs_dc <= HWCTRL_TEMP_MAX_VALID_DC) {
         best = sysfs_dc;
     }
-    if (cmos_c > 0 && cmos_c <= 120) {
+    if (cmos_c > 0 && cmos_c <= 95) {
         hw_i32 cd = cmos_c * 10;
         if (best == HWCTRL_TEMP_INVALID_DC || cd > best) best = cd;
     }
-    if (board_c > 0 && board_c <= 120) {
+    if (board_c > 0 && board_c <= 95) {
         hw_i32 bd = board_c * 10;
         if (best == HWCTRL_TEMP_INVALID_DC || bd > best) best = bd;
     }

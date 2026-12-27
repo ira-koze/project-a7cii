@@ -2635,8 +2635,8 @@ html:has(.modal-backdrop[data-open="true"]) { overflow: hidden; }
 
 .modal-admin-opt {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
   margin-bottom: 12px;
   border-radius: var(--radius-sm);
@@ -2645,12 +2645,28 @@ html:has(.modal-backdrop[data-open="true"]) { overflow: hidden; }
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink);
+}
+
+.modal-admin-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   cursor: pointer;
 }
 
 .modal-admin-opt input[type="checkbox"] {
   margin-top: 2px;
   flex-shrink: 0;
+}
+
+.modal-admin-opt select {
+  width: 100%;
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid var(--border);
+  background: var(--panel, #15181e);
+  color: var(--ink);
 }
 
 .modal-admin-sub {
@@ -4215,4 +4231,122 @@ details.modal-cli-details:not([open])::details-content {
   .melanin-mst-btn:active {
     transform: none !important;
   }
+}
+
+/* Quiet Hidden Pilot-AP Advanced Vault (inside Safety & Disclaimer only) */
+.pilot-vault {
+  margin-top: 14px;
+  padding: 0;
+  border-style: dashed;
+  border-color: rgba(255, 165, 80, 0.28);
+}
+
+.pilot-vault-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.pilot-vault-summary::-webkit-details-marker { display: none; }
+
+.pilot-vault-title {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-subtle);
+}
+
+.pilot-vault[open] .pilot-vault-title { color: var(--ink); }
+
+.pilot-vault-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-muted, var(--ink-subtle));
+  margin-top: 2px;
+}
+
+.pilot-vault-body {
+  padding: 0 16px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.pilot-copy,
+.pilot-copy-sm {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-subtle);
+  margin: 12px 0;
+}
+
+.pilot-copy-sm {
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.pilot-lock-actions,
+.pilot-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pilot-unlocked-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pilot-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.pilot-meta-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border: 1px solid var(--border);
+}
+
+.pilot-meta-k {
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-subtle);
+  margin-bottom: 3px;
+}
+
+.pilot-stage-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pilot-stage-group select {
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--ink);
+}
+
+.pilot-cli-box {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.pilot-risk-list {
+  margin: 10px 0 14px;
+  font-size: 12.5px;
 }

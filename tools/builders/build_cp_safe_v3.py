@@ -338,7 +338,7 @@ def build_cp_variant(design: str, target_fr: int, mod_w: int, mod_h: int,
     ]
     if need_big_yc:
         guards.extend([
-            (0x01a533ac, b"\x00" * 16),                                   # Stock 0x1a533b4==0
+            (0x01a533b4, b"\x00"),                                        # Stock 0x1a533b4==0 ONLY (BKID 0x00030072 NVRAM; #14)
             (0x025b8668, bytes.fromhex("4504000068a65b02")),              # DMM row 240
             (0x025b8748, bytes.fromhex("9804000048a75b02")),              # DMM row 0x498
             (0x025ba748, bytes.fromhex("f2050000ffffffff")),              # Key list 0x5f2

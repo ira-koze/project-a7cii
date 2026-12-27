@@ -24,7 +24,7 @@
             </svg>
           </span>
           <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v43.0</span>
+          <span class="brand-ver">v43.1</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
@@ -434,7 +434,7 @@
                     <div id="install-job-fill" class="progress-fill"></div>
                   </div>
                   <div id="activity-log" class="terminal terminal-compact">
-                    <div class="log-line muted">Studio Hub v43.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                    <div class="log-line muted">Studio Hub v43.1 ready. All operations run strictly in volatile RAM (0 NAND).</div>
                   </div>
                   <div class="activity-actions">
                     <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
@@ -1247,7 +1247,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v43.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v43.1 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -1302,6 +1302,81 @@
             <p class="card-sub">Built on open-source research published by the Sony camera community.</p>
             <div id="safety-credits" class="credits-grid"></div>
           </div>
+
+          <!-- Quietly tucked at the bottom of Safety & Disclaimer: Opt-In Advanced Pilot-AP Vault -->
+          <details id="pilot-ap-vault" class="surface-card pilot-vault">
+            <summary class="pilot-vault-summary">
+              <span>
+                <strong class="pilot-vault-title">Advanced · Experimental: Pilot-AP Persistent Boot (Internal NAND)</strong>
+                <span class="pilot-vault-sub">Optional SD-card cold-boot loader across battery pulls. High brick risk — off by default.</span>
+              </span>
+              <span id="pilot-ap-state-pill" class="status-tag neutral">Locked · Opt-In</span>
+            </summary>
+
+            <div class="pilot-vault-body">
+              <div id="pilot-ap-locked-pane">
+                <p class="pilot-copy">
+                  <strong>Nothing is 100% safe.</strong> Project a7C II&rsquo;s default suite stays purely in temporary RAM so a 10-second battery pull always returns your camera to stock.
+                  <strong>Pilot-AP</strong> (<code>pilot-ap/</code>) is a separate, optional AP-only NAND bootstrap (<code>nflasha15:/lib/appFw.so</code>, <code>/usr/lib/pilot.so</code>, and <code>nflasha5</code> WBI2 header — <strong>0 CP NAND writes</strong>) that reloads SD-card modules automatically across battery pulls.
+                  Pulling the SD card or creating <code>/pilot/disable</code> skips SD modules on next boot, but <strong>cannot recover</strong> a corrupted <code>appFw.so</code> or power loss mid-flash.
+                </p>
+                <div class="pilot-lock-actions">
+                  <button type="button" id="pilot-ap-begin-unlock" class="btn-secondary btn-sm">
+                    Inspect Pilot-AP Risk &amp; Unlock (2 Confirmations Required)
+                  </button>
+                </div>
+              </div>
+
+              <div id="pilot-ap-unlocked-pane" class="hidden">
+                <div class="pilot-unlocked-head">
+                  <div>
+                    <p class="disclaimer-eyebrow">Session-Only Unlock · Sony ILCE-7CM2 Ver. 2.01 ONLY</p>
+                    <p id="pilot-ap-readiness-line" class="pilot-copy-sm">Checking local pilot-ap/ workspace…</p>
+                  </div>
+                  <button type="button" id="pilot-ap-lock-btn" class="btn-ghost btn-sm">Lock &amp; Hide</button>
+                </div>
+
+                <div class="pilot-meta-grid">
+                  <div class="pilot-meta-item">
+                    <span class="pilot-meta-k">Stock Ver. 2.01 appFw.so</span>
+                    <code id="pilot-ap-stock-sha" class="mono-quiet">2ea02f7e…df539b</code>
+                  </div>
+                  <div class="pilot-meta-item">
+                    <span class="pilot-meta-k">CP NAND Writes</span>
+                    <code class="mono-quiet">0 bytes (strictly excluded)</code>
+                  </div>
+                  <div class="pilot-meta-item">
+                    <span class="pilot-meta-k">SD Kill-Switch</span>
+                    <code class="mono-quiet">Remove SD or add /pilot/disable</code>
+                  </div>
+                </div>
+
+                <div class="pilot-action-row">
+                  <button type="button" id="pilot-ap-build-btn" class="btn-secondary btn-sm">
+                    1. Build Offline AP Package (0 USB)
+                  </button>
+                  <button type="button" id="pilot-ap-tests-btn" class="btn-secondary btn-sm">
+                    2. Run Offline Safety Tests (0 USB)
+                  </button>
+                  <div class="pilot-stage-group">
+                    <select id="pilot-ap-profile-select" aria-label="Pilot-AP SD Card Profile">
+                      <option value="flagship-ntsc">flagship-ntsc</option>
+                      <option value="flagship-pal">flagship-pal</option>
+                      <option value="ap-only">ap-only (minimal)</option>
+                    </select>
+                    <button type="button" id="pilot-ap-stage-btn" class="btn-secondary btn-sm">
+                      3. Stage Verified SD Card (0 USB)
+                    </button>
+                  </div>
+                </div>
+
+                <details class="modal-cli-details pilot-cli-box">
+                  <summary>Manual Terminal CLI for Live Preflight, NAND Install &amp; Stock Rollback (Windows requires WinUSB on 054C:0336)</summary>
+                  <pre class="modal-cli-pre"><code id="pilot-ap-cli-block"></code></pre>
+                </details>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -1338,13 +1413,20 @@
           <strong>Use At Your Own Risk:</strong> Using this software is entirely your own choice and at your own risk. Authors are not responsible or liable for anything that happens to your camera, lens, media, footage, or warranty.
         </div>
 
-        <label id="confirm-macos-admin-wrap" class="modal-admin-opt hidden">
-          <input type="checkbox" id="confirm-macos-admin" checked />
-          <span>
-            <strong>Authorize macOS USB driver detach</strong>
-            <span class="modal-admin-sub">Prompts once via macOS Admin dialog for this USB command only. Studio Hub stays unprivileged.</span>
-          </span>
-        </label>
+        <div id="confirm-macos-admin-wrap" class="modal-admin-opt hidden">
+          <label class="modal-admin-check">
+            <input type="checkbox" id="confirm-macos-admin" checked />
+            <span>
+              <strong id="confirm-macos-admin-title">Authorize macOS USB driver detach</strong>
+              <span id="confirm-macos-admin-sub" class="modal-admin-sub">Prompts once in the launching Terminal (`sudo -k -H`) to preserve macOS TCC USB access. Studio Hub stays unprivileged.</span>
+            </span>
+          </label>
+          <select id="confirm-macos-elev-mode" class="select-sm" aria-label="macOS USB authorization method">
+            <option value="auto">Auto (Terminal sudo -k -H when available)</option>
+            <option value="tty_sudo">Terminal sudo -k -H (preserves macOS TCC)</option>
+            <option value="osascript">macOS Admin Dialog (osascript fallback)</option>
+          </select>
+        </div>
 
         <details class="modal-cli-details">
           <summary>Inspect command</summary>
@@ -1378,6 +1460,57 @@
     </div>
   </div>
 
+
+  <!-- 2-Step Double-Confirmation Modal for Optional Pilot-AP (Internal NAND) -->
+  <div id="pilot-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pilot-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <p id="pilot-modal-eyebrow" class="modal-eyebrow">Warning — Step 1 of 2</p>
+          <h3 id="pilot-modal-title" class="modal-title">Pilot-AP Writes to Internal Camera NAND</h3>
+        </div>
+        <button type="button" id="pilot-modal-close" class="modal-close" aria-label="Close">×</button>
+      </div>
+
+      <div id="pilot-step1-body">
+        <div class="modal-disclaimer" role="note">
+          <strong>High Brick Risk — Nothing Is 100% Safe:</strong> Unlike the default 0-NAND volatile RAM suite, installing Pilot-AP performs a one-time boot-critical write to internal NAND (<code>nflasha15:/lib/appFw.so</code>, <code>/usr/lib/pilot.so</code>, and <code>/dev/nflasha5</code> WBI2 header).
+        </div>
+        <ul class="plain-steps pilot-risk-list">
+          <li><strong>Real Brick Risk:</strong> If power drops mid-write or the patched <code>appFw.so</code> fails to boot USB service mode, recovery requires a hardware USB-C/UART debrick rig.</li>
+          <li><strong>What SD Removal Covers (and Does Not):</strong> Removing the SD card or adding <code>/pilot/disable</code> skips SD modules on next boot, but cannot undo a damaged resident <code>appFw.so</code>.</li>
+          <li><strong>Strictly Ver. 2.01 AP-Only:</strong> CP NAND (<code>cpapp-b.bin</code> / <code>nflasha8</code>) is never touched. Always run <code>--preflight-only</code> first and safeguard your verified host stock backup.</li>
+          <li><strong>Your Responsibility:</strong> Proceeding is entirely your own choice and strictly at your own risk.</li>
+        </ul>
+        <div class="modal-actions">
+          <button type="button" id="pilot-step1-cancel" class="btn-ghost btn-sm">Cancel — Stay on 0-NAND RAM</button>
+          <button type="button" id="pilot-step1-next" class="btn-primary btn-sm">I Understand — Continue to Final Check (1/2)</button>
+        </div>
+      </div>
+
+      <div id="pilot-step2-body" class="hidden">
+        <div class="modal-disclaimer" role="note">
+          <strong>Final Confirmation — Step 2 of 2:</strong> Please confirm one more time before unlocking Pilot-AP tools for this Studio Hub session.
+        </div>
+        <p class="modal-copy">
+          Studio Hub will unlock the offline Pilot-AP package builder, safety test runner, SD card stager, and manual flash/rollback CLI guide for this session only (re-locks automatically when Studio Hub closes).
+        </p>
+        <label class="modal-admin-opt">
+          <span class="modal-admin-check">
+            <input type="checkbox" id="pilot-step2-check" />
+            <span>
+              <strong>I confirm a second time: nothing is 100% safe</strong>
+              <span class="modal-admin-sub">I accept full responsibility for any internal NAND modification or brick risk and want to unlock Pilot-AP in this session.</span>
+            </span>
+          </span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="pilot-step2-back" class="btn-ghost btn-sm">Back</button>
+          <button type="button" id="pilot-step2-confirm" class="btn-primary btn-sm" disabled>Yes — Unlock Pilot-AP Tools (2/2)</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="/lut_lab_panel.js" defer></script>

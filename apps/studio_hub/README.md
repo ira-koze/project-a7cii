@@ -39,7 +39,7 @@ Use `python` on Windows. Keep the terminal open while working. The app listens o
 - `--no-open` or `--no-browser` starts the server without opening a window.
 - `A7CII_MOD_ROOT` selects the local project workspace.
 
-On macOS, launch as your regular user. Selected live operations can request separate authorization. Keep the entire interface unprivileged.
+On macOS, launch as your regular user (never with `sudo`). When launched from Terminal, live USB actions can elevate via controlling-TTY `sudo -k -H` to preserve macOS TCC USB access while keeping Studio Hub unprivileged; without a TTY (for example, a standalone `.app`), Studio Hub falls back to `osascript` and provides Terminal guidance if macOS TCC blocks interface access.
 
 The server checks the session token and loopback origin for sensitive requests. Never share tokens, USB identifiers or paths from session logs.
 
@@ -68,6 +68,7 @@ The server checks the session token and loopback origin for sensitive requests. 
 | `/api/qr/generate` | `POST` | Zero-dependency ISO/IEC 18004 QR SVG generator for Optical QR Sync (`!T` timecode, `!S` slate, `!C` preset; `X-Hub-Token`) |
 | `/api/jobs`, `/api/jobs/<id>`, `/api/jobs/<id>/stream` | `POST` / `GET` | Starts jobs (`X-Hub-Token`), inspects snapshots, and streams live SSE (`log`, `progress`, `done`) |
 | `/api/screen-grab/latest`, `/api/screen-grab/meta` | `GET` | Latest captured `640x480` PNG frame & metadata |
+| `/api/pilot-ap/status`, `/unlock`, `/lock`, `/action` | `GET` / `POST` | Optional Pilot-AP vault inside Safety & Disclaimer (2-step risk confirmation; offline build, tests and SD staging only) |
 
 </details>
 

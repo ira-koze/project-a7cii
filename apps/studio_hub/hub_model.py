@@ -29,13 +29,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "43.0"
+APP_VERSION = "43.1"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 385  # Wave 43.0 unified pin set (385 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 385  # Wave 43.1 unified pin set (385 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 243
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -2487,12 +2487,14 @@ def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
         wake_flag = "--no-wake-heal"
     posix_cmd = f"python3 -B tools/apply_a7cii_suite.py {sh_joined}"
     posix_sudo = f"sudo {posix_cmd}" if action in ("go", "telemetry", "putback") else None
+    posix_sudo_tty = f"sudo -k -H {posix_cmd}" if action in ("go", "telemetry", "putback") else None
     return {
         "action": action,
         "argv": argv,
         "powershell": f"python -B tools/apply_a7cii_suite.py {ps_joined}",
         "posix": posix_cmd,
         "posix_sudo": posix_sudo,
+        "posix_sudo_tty": posix_sudo_tty,
         "wake_heal_flag": wake_flag,
     }
 
@@ -2890,6 +2892,24 @@ def _detect_linux_sysfs(sysfs_usb: Path = Path("/sys/bus/usb/devices")) -> list[
     return found
 
 
+def win_no_window_subprocess_kwargs(platform_name: str | None = None) -> dict[str, Any]:
+    """Suppress flashing console windows when windowed Windows .exe spawns background tools."""
+    plat = platform_name if platform_name is not None else sys.platform
+    if plat != "win32" or os.name != "nt":
+        return {}
+    kwargs: dict[str, Any] = {}
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if create_no_window:
+        kwargs["creationflags"] = create_no_window
+    si_cls = getattr(subprocess, "STARTUPINFO", None)
+    if si_cls is not None:
+        si = si_cls()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
 def detect_usb_cameras(
     platform_name: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
@@ -2903,6 +2923,8 @@ def detect_usb_cameras(
                 "powershell",
                 "-NoProfile",
                 "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
                 "-Command",
                 (
                     "Get-CimInstance Win32_PnPEntity | "
@@ -2910,7 +2932,8 @@ def detect_usb_cameras(
                     "Select-Object PNPDeviceID, Name, Service | ConvertTo-Json -Compress"
                 ),
             ]
-            res = run(cmd, capture_output=True, text=True, timeout=10)
+            extra = win_no_window_subprocess_kwargs(plat) if runner is None else {}
+            res = run(cmd, capture_output=True, text=True, timeout=10, **extra)
             return parse_windows_pnp_json(res.stdout or ""), None
         if plat == "darwin":
             res = run(["ioreg", "-a", "-r", "-c", "IOUSBHostDevice", "-l"], capture_output=True, timeout=10)
@@ -3239,6 +3262,66 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
             ("tools", "setup_workspace.py"),
             ("sony-a7cii-feature-research", "tools", "setup_workspace.py"),
         )),
+        "pilot_build_script": find_first((
+            ("pilot-ap", "tools", "build_ap_package.py"),
+            ("sony-a7cii-feature-research", "pilot-ap", "tools", "build_ap_package.py"),
+        )),
+        "pilot_stage_script": find_first((
+            ("pilot-ap", "tools", "stage_sd_cinemalab.py"),
+            ("sony-a7cii-feature-research", "pilot-ap", "tools", "stage_sd_cinemalab.py"),
+        )),
+        "pilot_flasher_script": find_first((
+            ("pilot-ap", "tools", "pilot_ap_flasher.py"),
+            ("sony-a7cii-feature-research", "pilot-ap", "tools", "pilot_ap_flasher.py"),
+        )),
+        "pilot_tests_script": find_first((
+            ("pilot-ap", "tests", "run_all_tests.py"),
+            ("sony-a7cii-feature-research", "pilot-ap", "tests", "run_all_tests.py"),
+        )),
+    }
+
+
+PILOT_AP_STOCK_APPFW_SHA256 = "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
+PILOT_AP_PATCHED_APPFW_SHA256 = "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b"
+PILOT_AP_ACK_PHRASE = "I ACCEPT NAND BRICK RISK"
+PILOT_AP_PROFILES: tuple[str, ...] = ("ap-only", "flagship-ntsc", "flagship-pal")
+
+
+def inspect_pilot_ap_readiness(tools: Mapping[str, Path | None]) -> dict[str, Any]:
+    """Path-free status summary for the optional advanced Pilot-AP NAND workspace."""
+    build_p = tools.get("pilot_build_script")
+    stage_p = tools.get("pilot_stage_script")
+    flash_p = tools.get("pilot_flasher_script")
+    tests_p = tools.get("pilot_tests_script")
+    pilot_root = build_p.parent.parent if (isinstance(build_p, Path) and build_p.is_file()) else None
+    pkg_dir = (pilot_root / "dist" / "a7c2-pilot-ap-pkg") if pilot_root else None
+    pkg_built = bool(
+        pkg_dir
+        and (pkg_dir / "pilot_a7c2.so").is_file()
+        and (pkg_dir / "pilot_ap_flash_a7c2.so").is_file()
+        and (pkg_dir / "project_a7cii_bridge.so").is_file()
+    )
+    return {
+        "available": bool(pilot_root is not None),
+        "build_script_available": bool(isinstance(build_p, Path) and build_p.is_file()),
+        "stage_script_available": bool(isinstance(stage_p, Path) and stage_p.is_file()),
+        "flasher_script_available": bool(isinstance(flash_p, Path) and flash_p.is_file()),
+        "tests_script_available": bool(isinstance(tests_p, Path) and tests_p.is_file()),
+        "package_built": pkg_built,
+        "target_model": TARGET_MODEL,
+        "target_firmware": TARGET_FIRMWARE,
+        "stock_appfw_sha256": PILOT_AP_STOCK_APPFW_SHA256,
+        "patched_appfw_sha256": PILOT_AP_PATCHED_APPFW_SHA256,
+        "cp_nand_writes": 0,
+        "profiles": list(PILOT_AP_PROFILES),
+        "commands": {
+            "build_offline": "python -B pilot-ap/tools/build_ap_package.py",
+            "run_tests": "python -B pilot-ap/tests/run_all_tests.py",
+            "stage_sd": "python -B pilot-ap/tools/stage_sd_cinemalab.py --profile flagship-ntsc",
+            "preflight_readonly": "python -B pilot-ap/tools/pilot_ap_flasher.py --preflight-only --strategy 2stage-barrier --backup-dir ./pilot-backup --pilot-cli <path/to/pilot.py>",
+            "install_nand": "python -B pilot-ap/tools/pilot_ap_flasher.py --install --yes --strategy 2stage-barrier --backup-dir ./pilot-backup --pilot-cli <path/to/pilot.py>",
+            "rollback_stock": "python -B pilot-ap/tools/pilot_ap_flasher.py --rollback --yes --strategy 2stage-barrier --backup-dir ./pilot-backup --pilot-cli <path/to/pilot.py>",
+        },
     }
 
 
@@ -3459,8 +3542,8 @@ def platform_driver_notice(platform_name: str | None = None) -> dict[str, Any]:
             "steps": [
                 "Install libusb once: brew install libusb (or pip install libusb-package inside .venv).",
                 "Close Photos and Image Capture before applying.",
-                "Keep Studio Hub running as your regular user (never start the web server with sudo). Live USB actions prompt once via macOS Administrator authorization to detach Apple's mass-storage driver from 054C:0E8A for that single command only.",
-                "Prefer Terminal? Copy the sudo command from Inspect command to run only the single USB session elevated.",
+                "Keep Studio Hub running as your regular user (never start the web server with sudo). Launch Studio Hub from Terminal so live USB actions use controlling-TTY `sudo -k -H` for that single command only — detaching Apple's mass-storage driver from 054C:0E8A while preserving Terminal's macOS TCC USB interface access.",
+                "Note on macOS Sequoia/Tahoe TCC: osascript Admin dialogs can detach 054C:0E8A and then hit an IOUSBHostInterface TCC denial. If launched without a Terminal (.app), copy the single `sudo -k -H` command from Inspect command and run it in Terminal.",
             ],
         }
     if plat == "win32":

@@ -3444,6 +3444,30 @@ int main(int argc, char **argv) {
               "W40 NAND-only (/dev/nflasha15 mounted) probes all 17 SD devs and fails closed (drv==0, 0 NAND!)");
     }
 
+    /* Issue #11 regressions: 1-based Ver. 2.01 PRM_temperature_state_box/battery + explicit uncertain-temp HUD warning */
+    {
+        CHECK(xpan_decode_sony_temp_warn_201(0u, 0u) == 0u, "Issue #11: UNKNOWN(0) -> no warn");
+        CHECK(xpan_decode_sony_temp_warn_201(1u, 1u) == 0u, "Issue #11: NORMAL(1) in cool standby -> NO HOT!");
+        CHECK(xpan_decode_sony_temp_warn_201(2u, 1u) == 1u, "Issue #11: PREHIGH(2) -> warn 1");
+        CHECK(xpan_decode_sony_temp_warn_201(1u, 3u) == 2u, "Issue #11: NEARHIGH(3) -> warn 2");
+        CHECK(xpan_decode_sony_temp_warn_201(4u, 1u) == 3u, "Issue #11: HIGH(4) -> warn 3");
+        struct xpan_cinema_telem tt;
+        memset(&tt, 0, sizeof(tt));
+        tt.imager_temp_c = XPAN_TEMP_INVALID; tt.board_temp_c = XPAN_TEMP_INVALID; tt.temp_warn = 0u;
+        char pbuf[72]; u32 acc = 0u;
+        (void)xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, NULL, NULL, &tt, pbuf, &acc);
+        CHECK(strstr(pbuf, "HOT") == NULL && strstr(pbuf, "HEAT") == NULL, "Issue #11: cool standby pill has NO HOT!/HEAT?");
+        tt.temp_warn = 1u;
+        (void)xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, NULL, NULL, &tt, pbuf, &acc);
+        CHECK(strstr(pbuf, "HEAT?") != NULL, "Issue #11: PREHIGH with unavail temp shows HEAT?");
+        tt.temp_warn = 2u;
+        (void)xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, NULL, NULL, &tt, pbuf, &acc);
+        CHECK(strstr(pbuf, "HOT?!") != NULL, "Issue #11: NEARHIGH with unavail temp shows HOT?!");
+        tt.imager_temp_c = 65;
+        (void)xpan_build_status_pill_v3(3u, XPAN_HUD_ACTIVE_MODS, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, NULL, NULL, &tt, pbuf, &acc);
+        CHECK(strstr(pbuf, "65C!") != NULL, "Issue #11: valid 65C reading shows 65C!");
+    }
+
     printf("ALL %u HOST ASSERTIONS PASSED (test_xpan_stills_v1)\n", g_asserts_passed);
     free(stock_cp);
     free(g_appfw_img);

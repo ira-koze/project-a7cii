@@ -83,12 +83,40 @@ ALLOWED_MACOS_USB_SCRIPT_NAMES: frozenset[str] = frozenset({
     "grab_camera_screen.py",
 })
 
+MACOS_USB_ELEVATION_MODES: tuple[str, ...] = ("auto", "tty_sudo", "osascript")
+
 MACOS_USB_PERMISSION_MARKERS: tuple[str, ...] = (
     "mass-storage driver",
     "taking it over needs admin",
     "needs admin rights",
     "run the launchers in the macos folder",
     "insufficient permissions",
+    "could not claim interface",
+    "libusb_detach_kernel_driver",
+)
+
+MACOS_USB_TCC_DENIED_MARKERS: tuple[str, ...] = (
+    "ktccservicesystempolicyremovablevolumes",
+    "iokit-open-service",
+    "iousbhostinterface",
+    "libusb_error_access",
+    "access denied (insufficient permissions)",
+    "not permitted to open usb",
+)
+
+MACOS_USB_ADMIN_CANCEL_MARKERS: tuple[str, ...] = (
+    "user canceled",
+    "(-128)",
+    "authorization was cancelled",
+    "sudo: a password is required",
+    "incorrect password attempts",
+)
+
+MACOS_USB_TIMEOUT_MARKERS: tuple[str, ...] = (
+    "operation timed out",
+    "timed out waiting",
+    "the write got no answer",
+    "service answer header is 0 bytes",
 )
 
 
@@ -192,12 +220,202 @@ def macos_usb_needs_admin(platform_name: str | None = None, euid: int | None = N
     return False
 
 
+def macos_has_controlling_tty(
+    platform_name: str | None = None,
+    tty_open_fn: Callable[[], int] | None = None,
+) -> bool:
+    """True on macOS when Studio Hub has a controlling Terminal (/dev/tty) for TCC-preserving sudo -k -H."""
+    plat = platform_name if platform_name is not None else sys.platform
+    if plat != "darwin":
+        return False
+    if tty_open_fn is not None:
+        try:
+            fd = tty_open_fn()
+            if isinstance(fd, int) and fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            return True
+        except OSError:
+            return False
+    try:
+        flags = os.O_RDWR | getattr(os, "O_NOCTTY", 0)
+        fd = os.open("/dev/tty", flags)
+        os.close(fd)
+        return True
+    except OSError:
+        return False
+
+
+def resolve_macos_usb_elevation_mode(requested_mode: str | None, *, has_tty: bool) -> str:
+    """Resolve effective macOS elevation path: prefer Terminal controlling-TTY sudo -k -H over osascript."""
+    mode = str(requested_mode or "auto").strip().lower()
+    if mode not in MACOS_USB_ELEVATION_MODES:
+        raise ValueError(f"Unsupported macOS elevation mode: {requested_mode!r}")
+    if mode == "auto":
+        return "tty_sudo" if has_tty else "osascript"
+    return mode
+
+
 def is_macos_usb_permission_error(lines: Sequence[str]) -> bool:
     for line in lines:
         low = str(line or "").lower()
         if any(marker in low for marker in MACOS_USB_PERMISSION_MARKERS):
             return True
     return False
+
+
+def extract_underlying_usb_error(lines: Sequence[str]) -> str | None:
+    """Extract the most specific underlying USB / StopTest error line verbatim (path-redacted)."""
+    priority_patterns = (
+        "genericusbexception",
+        "usb.core.usberror",
+        "usberror:",
+        "iokit-open-service",
+        "ktccservicesystempolicyremovablevolumes",
+        "stoptest:",
+        "stage ",
+        "fail  ",
+    )
+    for pat in priority_patterns:
+        for raw in reversed(lines):
+            s = str(raw or "").strip()
+            low = s.lower()
+            if not s or "macos authorization error" in low:
+                continue
+            if pat == "stage " and (": failed (" not in low and ": stopped (" not in low):
+                continue
+            if pat in low:
+                return _redact_error_paths(s)[:280]
+    return None
+
+
+def classify_macos_usb_error(
+    lines: Sequence[str],
+    *,
+    elevation_method: str | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """Classify macOS USB failure distinctly while preserving the underlying USB error.
+
+    Returns (error_kind, raw_error, friendly_message) where error_kind is one of:
+      - "admin_cancelled"
+      - "tcc_interface_denied"
+      - "needs_driver_detach_admin"
+      - "usb_timeout"
+      - None
+    """
+    joined = "\n".join(str(x or "") for x in lines)
+    low = joined.lower()
+    raw_err = extract_underlying_usb_error(lines)
+
+    if any(m in low for m in MACOS_USB_ADMIN_CANCEL_MARKERS):
+        return (
+            "admin_cancelled",
+            raw_err,
+            "macOS administrator authorization was cancelled — zero USB changes were made.",
+        )
+
+    has_explicit_tcc = any(m in low for m in MACOS_USB_TCC_DENIED_MARKERS)
+    has_generic_usb = ("genericusbexception" in low or "usb.core.usberror" in low or "usberror:" in low)
+    switched_or_detached = (
+        "switching to service mode" in low
+        or "054c:0336" in low
+        or "found a camera in service mode" in low
+        or "mass storage mode (054c:0e8a)" in low
+        or "usb/driver" in low
+    )
+    if has_explicit_tcc or (elevation_method == "osascript" and has_generic_usb and switched_or_detached):
+        detail = f" ({raw_err})" if raw_err else ""
+        return (
+            "tcc_interface_denied",
+            raw_err,
+            "macOS TCC denied USB interface open (IOUSBHostInterface) after osascript detached the mass-storage driver"
+            f"{detail}. Launch Studio Hub from Terminal so it can use controlling-TTY `sudo -k -H` "
+            "(preserving Terminal's TCC Removable Volumes grant while keeping Studio Hub unprivileged), "
+            "or run the single `sudo -k -H` command from Inspect command in Terminal.",
+        )
+
+    if is_macos_usb_permission_error(lines):
+        detail = f" ({raw_err})" if raw_err else ""
+        return (
+            "needs_driver_detach_admin",
+            raw_err,
+            "macOS held the camera with its mass-storage driver"
+            f"{detail}. Retry with 'Authorize macOS USB driver detach' checked "
+            "(uses Terminal sudo -k -H when launched from Terminal, or copy the single sudo command); "
+            "do not run Studio Hub itself as root.",
+        )
+
+    if any(m in low for m in MACOS_USB_TIMEOUT_MARKERS):
+        detail = f" ({raw_err})" if raw_err else ""
+        return (
+            "usb_timeout",
+            raw_err,
+            f"Camera USB handshake timed out or stopped responding{detail}. "
+            "Unplug USB-C, confirm Mass Storage (MSC) on the camera LCD, and retry.",
+        )
+
+    return None, raw_err, None
+
+
+def _validate_macos_usb_elevation_target(
+    py_exe: Path | str,
+    script_path: Path,
+    argv: Sequence[str],
+    cwd: Path,
+    allowed_scripts: Sequence[Path],
+    extra_tokens: Sequence[str] = (),
+) -> tuple[str, Path, str, list[str]]:
+    resolved = script_path.resolve()
+    allowed_resolved = {p.resolve() for p in allowed_scripts if isinstance(p, Path) and p.is_file()}
+    if not resolved.is_file() or resolved not in allowed_resolved or resolved.name not in ALLOWED_MACOS_USB_SCRIPT_NAMES:
+        raise ValueError("Refused macOS elevation: target script is not an allowlisted live USB tool.")
+    arg_list = [str(a) for a in argv]
+    if "--go" not in arg_list and "--usb-send" not in arg_list:
+        raise ValueError("Refused macOS elevation: only live USB commands (--go / --usb-send) may request admin access.")
+    py_str = str(_norm_exe_path(py_exe))
+    cwd_str = str(cwd.resolve())
+    for tok in (py_str, str(resolved), cwd_str, *extra_tokens, *arg_list):
+        if any(bad in tok for bad in ("\x00", "\r", "\n")):
+            raise ValueError("Refused macOS elevation: control character in command token.")
+    return py_str, resolved, cwd_str, arg_list
+
+
+def build_macos_tty_sudo_usb_command(
+    py_exe: Path | str,
+    script_path: Path,
+    argv: Sequence[str],
+    cwd: Path,
+    allowed_scripts: Sequence[Path],
+) -> list[str]:
+    """Construct a strictly allowlisted controlling-TTY `sudo -k -H` command for one live USB session.
+
+    Preserves the launching Terminal's macOS TCC responsible-process attribution (so
+    `IOUSBHostInterface` / `kTCCServiceSystemPolicyRemovableVolumes` succeeds after driver detach)
+    while keeping the Studio Hub HTTP server completely unprivileged.
+    """
+    py_str, resolved, _cwd_str, arg_list = _validate_macos_usb_elevation_target(
+        py_exe=py_exe,
+        script_path=script_path,
+        argv=argv,
+        cwd=cwd,
+        allowed_scripts=allowed_scripts,
+    )
+    return [
+        "/usr/bin/sudo",
+        "-k",
+        "-H",
+        "-p", "[Project a7C II] macOS admin password for this single USB session: ",
+        "--",
+        "/usr/bin/env",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONUNBUFFERED=1",
+        py_str,
+        "-B",
+        str(resolved),
+        *arg_list,
+    ]
 
 
 def build_macos_privileged_usb_command(
@@ -216,21 +434,15 @@ def build_macos_privileged_usb_command(
       - Zero AppleScript string interpolation: the shell command is passed as argv[1] to `on run argv`.
       - Every POSIX shell token is strictly shlex.quote()'d with zero NUL/CR/LF bytes.
     """
-    resolved = script_path.resolve()
-    allowed_resolved = {p.resolve() for p in allowed_scripts if isinstance(p, Path) and p.is_file()}
-    if not resolved.is_file() or resolved not in allowed_resolved or resolved.name not in ALLOWED_MACOS_USB_SCRIPT_NAMES:
-        raise ValueError("Refused macOS elevation: target script is not an allowlisted live USB tool.")
-    arg_list = [str(a) for a in argv]
-    if "--go" not in arg_list and "--usb-send" not in arg_list:
-        raise ValueError("Refused macOS elevation: only live USB commands (--go / --usb-send) may request admin access.")
-
-    py_str = str(_norm_exe_path(py_exe))
-    cwd_str = str(cwd.resolve())
     log_str = str(log_file.resolve())
-    for tok in (py_str, str(resolved), cwd_str, log_str, *arg_list):
-        if any(bad in tok for bad in ("\x00", "\r", "\n")):
-            raise ValueError("Refused macOS elevation: control character in command token.")
-
+    py_str, resolved, cwd_str, arg_list = _validate_macos_usb_elevation_target(
+        py_exe=py_exe,
+        script_path=script_path,
+        argv=argv,
+        cwd=cwd,
+        allowed_scripts=allowed_scripts,
+        extra_tokens=(log_str,),
+    )
     quoted_tokens = " ".join(shlex.quote(tok) for tok in (py_str, "-B", str(resolved), *arg_list))
     shell_cmd = (
         f"cd {shlex.quote(cwd_str)} && "
@@ -1508,6 +1720,8 @@ class JobState:
     telemetry_rows: list[dict[str, str]] = field(default_factory=list)
     artifact_url: str | None = None
     needs_macos_admin: bool = False
+    macos_usb_error_kind: str | None = None
+    macos_usb_elevation_used: str | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1538,6 +1752,8 @@ class JobState:
                 "telemetry_rows": list(self.telemetry_rows),
                 "artifact_url": self.artifact_url,
                 "needs_macos_admin": self.needs_macos_admin,
+                "macos_usb_error_kind": self.macos_usb_error_kind,
+                "macos_usb_elevation_used": self.macos_usb_elevation_used,
             }
 
     def subscribe(
@@ -1564,6 +1780,8 @@ class JobState:
                         "artifact_url": self.artifact_url,
                         "telemetry_rows": list(self.telemetry_rows),
                         "needs_macos_admin": self.needs_macos_admin,
+                        "macos_usb_error_kind": self.macos_usb_error_kind,
+                        "macos_usb_elevation_used": self.macos_usb_elevation_used,
                     },
                 ))
                 return backlog, None
@@ -1640,13 +1858,17 @@ class JobState:
                 self.error = None
             else:
                 self.status = "failed"
-                if is_macos_usb_permission_error(self.lines):
+                err_kind, raw_err, friendly = classify_macos_usb_error(
+                    self.lines, elevation_method=self.macos_usb_elevation_used
+                )
+                self.macos_usb_error_kind = err_kind
+                if err_kind == "needs_driver_detach_admin":
                     self.needs_macos_admin = True
-                    self.error = error or (
-                        "macOS held the camera with its mass-storage driver. "
-                        "Retry with 'Authorize macOS USB driver detach' checked (or run the single sudo command in Terminal); "
-                        "do not run Studio Hub itself as root."
-                    )
+                    self.error = error or friendly
+                elif err_kind is not None and friendly:
+                    self.error = error or friendly
+                elif raw_err:
+                    self.error = error or f"Process exited with code {exit_code}: {raw_err}"
                 else:
                     self.error = error or f"Process exited with code {exit_code}."
                 self.current_label = self.error
@@ -1669,6 +1891,8 @@ class JobState:
                         "artifact_url": self.artifact_url,
                         "telemetry_rows": list(self.telemetry_rows),
                         "needs_macos_admin": self.needs_macos_admin,
+                        "macos_usb_error_kind": self.macos_usb_error_kind,
+                        "macos_usb_elevation_used": self.macos_usb_elevation_used,
                     },
                 ),
             ])
@@ -1777,6 +2001,7 @@ class StudioHubRuntime:
         self._latest_doctor_report: dict[str, Any] | None = None
         self._latest_doctor_bundle: dict[str, Any] | None = None
         self._latest_thermal_report: dict[str, Any] | None = None
+        self._pilot_ap_unlocked: bool = False
 
     def verify_token(self, supplied: str | None) -> bool:
         if not self.require_token:
@@ -1814,6 +2039,8 @@ class StudioHubRuntime:
             "target_firmware": M.TARGET_FIRMWARE,
             "platform": sys.platform,
             "macos_usb_needs_admin": macos_usb_needs_admin(),
+            "macos_has_tty": macos_has_controlling_tty(),
+            "macos_usb_elevation_mode": resolve_macos_usb_elevation_mode("auto", has_tty=macos_has_controlling_tty()) if macos_usb_needs_admin() else "none",
             "running_as_root": bool(hasattr(os, "geteuid") and os.geteuid() == 0),
             "connection": conn,
             "cameras": [c.to_dict() for c in cams],
@@ -1955,6 +2182,62 @@ class StudioHubRuntime:
                 out.append(p)
         return out
 
+    def _run_macos_tty_sudo_subprocess(
+        self,
+        *,
+        py_exe: str,
+        script_path: Path,
+        argv: Sequence[str],
+        cwd: Path,
+        job: JobState,
+    ) -> int:
+        sudo_cmd = build_macos_tty_sudo_usb_command(
+            py_exe=py_exe,
+            script_path=script_path,
+            argv=argv,
+            cwd=cwd,
+            allowed_scripts=self._allowed_macos_usb_scripts(),
+        )
+        job.macos_usb_elevation_used = "tty_sudo"
+        try:
+            tty_fh = open("/dev/tty", "r+b", buffering=0)
+        except OSError:
+            job.emit_line(
+                "FAIL  No controlling Terminal (/dev/tty) is attached to Studio Hub for `sudo -k -H`. "
+                "Start Studio Hub from Terminal (`python3 -B apps/studio_hub/launcher.py`), or switch to osascript / copy the single sudo command."
+            )
+            return 1
+        try:
+            job.emit_line(
+                "INFO  Authorizing this single USB session via launching Terminal `sudo -k -H` "
+                "(preserves macOS TCC USB interface access; Studio Hub stays unprivileged). "
+                "Enter your macOS password in the Terminal window that launched Studio Hub..."
+            )
+            proc = subprocess.Popen(
+                sudo_cmd,
+                stdin=tty_fh,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(cwd),
+                shell=False,
+            )
+            job.set_handle(SubprocessJobHandle(proc))
+            try:
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    job.emit_line(raw.rstrip("\r\n"))
+                return proc.wait()
+            finally:
+                job.set_handle(None)
+        finally:
+            try:
+                tty_fh.close()
+            except OSError:
+                pass
+
     def _run_macos_privileged_subprocess(
         self,
         *,
@@ -1964,6 +2247,7 @@ class StudioHubRuntime:
         cwd: Path,
         job: JobState,
     ) -> int:
+        job.macos_usb_elevation_used = "osascript"
         tmp_dir = Path(tempfile.mkdtemp(prefix="a7cii_mac_usb_"))
         try:
             os.chmod(tmp_dir, 0o700)
@@ -1979,7 +2263,7 @@ class StudioHubRuntime:
                 allowed_scripts=self._allowed_macos_usb_scripts(),
             )
             job.emit_line(
-                "INFO  Requesting one-time macOS administrator authorization to detach USB Mass Storage "
+                "INFO  Requesting one-time macOS administrator authorization via osascript to detach USB Mass Storage "
                 "(Studio Hub stays unprivileged)..."
             )
             proc = subprocess.Popen(
@@ -1995,9 +2279,10 @@ class StudioHubRuntime:
             job.set_handle(SubprocessJobHandle(proc))
             pos = 0
             partial = ""
+            had_script_output = False
 
             def _drain_log() -> None:
-                nonlocal pos, partial
+                nonlocal pos, partial, had_script_output
                 try:
                     with log_path.open("r", encoding="utf-8", errors="replace") as fh:
                         fh.seek(pos)
@@ -2007,6 +2292,7 @@ class StudioHubRuntime:
                     return
                 if not chunk:
                     return
+                had_script_output = True
                 buf = partial + chunk
                 parts = buf.splitlines(keepends=True)
                 partial = ""
@@ -2029,8 +2315,15 @@ class StudioHubRuntime:
                     low = err_txt.lower()
                     if "user canceled" in low or "(-128)" in low:
                         job.emit_line("INFO  macOS administrator authorization was cancelled — zero USB changes were made.")
-                    else:
+                    elif not had_script_output:
+                        # Only attribute to authorization failure when osascript failed BEFORE starting the USB tool.
                         job.emit_line(f"FAIL  macOS authorization error: {_redact_error_paths(err_txt)}")
+                    else:
+                        job.emit_line(
+                            "INFO  Elevated USB helper exited non-zero after authorization succeeded; "
+                            "see the underlying USB error above (if macOS TCC blocked IOUSBHostInterface, "
+                            "launch Studio Hub from Terminal to use controlling-TTY `sudo -k -H`)."
+                        )
                 return rc
             finally:
                 job.set_handle(None)
@@ -2044,10 +2337,20 @@ class StudioHubRuntime:
         job: JobState,
         *,
         elevate_macos_usb: bool = False,
+        macos_elevation_mode: str = "auto",
         script_path: Path | None = None,
         script_argv: Sequence[str] | None = None,
     ) -> int:
         if elevate_macos_usb and macos_usb_needs_admin() and script_path is not None and script_argv is not None:
+            eff_mode = resolve_macos_usb_elevation_mode(macos_elevation_mode, has_tty=macos_has_controlling_tty())
+            if eff_mode == "tty_sudo":
+                return self._run_macos_tty_sudo_subprocess(
+                    py_exe=cmd[0],
+                    script_path=script_path,
+                    argv=script_argv,
+                    cwd=cwd,
+                    job=job,
+                )
             return self._run_macos_privileged_subprocess(
                 py_exe=cmd[0],
                 script_path=script_path,
@@ -2068,6 +2371,7 @@ class StudioHubRuntime:
             cwd=str(cwd),
             env=env,
             shell=False,
+            **M.win_no_window_subprocess_kwargs(),
         )
         job.set_handle(SubprocessJobHandle(proc))
         try:
@@ -2131,6 +2435,11 @@ class StudioHubRuntime:
         steps = M.build_plan_steps(cfg)
         warnings = M.plan_warnings(cfg)
         want_macos_admin = bool(body.get("elevate_macos_usb", False)) and macos_usb_needs_admin()
+        raw_elev_mode = str(body.get("macos_elevation_mode") or "auto").strip().lower()
+        if raw_elev_mode not in MACOS_USB_ELEVATION_MODES:
+            return HTTPStatus.BAD_REQUEST, {
+                "error": f"Invalid macos_elevation_mode {raw_elev_mode!r}. Expected one of {MACOS_USB_ELEVATION_MODES}."
+            }
 
         if kind in ("screen_grab", "screen_grab_selftest"):
             live = kind == "screen_grab"
@@ -2143,7 +2452,9 @@ class StudioHubRuntime:
                 cli_preview=cli_preview,
                 total_steps=3,
                 warnings=[],
-                worker_fn=lambda job: self._exec_screen_grab(job, live=live, elevate_macos_usb=live and want_macos_admin),
+                worker_fn=lambda job: self._exec_screen_grab(
+                    job, live=live, elevate_macos_usb=live and want_macos_admin, macos_elevation_mode=raw_elev_mode
+                ),
             )
 
         if kind in ("putback", "putback_selftest"):
@@ -2157,7 +2468,9 @@ class StudioHubRuntime:
                 cli_preview=cli_preview,
                 total_steps=len(steps),
                 warnings=warnings,
-                worker_fn=lambda job: self._exec_putback(job, cfg, steps, live=live, elevate_macos_usb=live and want_macos_admin),
+                worker_fn=lambda job: self._exec_putback(
+                    job, cfg, steps, live=live, elevate_macos_usb=live and want_macos_admin, macos_elevation_mode=raw_elev_mode
+                ),
             )
 
         if kind in ("telemetry", "telemetry_selftest"):
@@ -2171,7 +2484,9 @@ class StudioHubRuntime:
                 cli_preview=argv,
                 total_steps=47,
                 warnings=[],
-                worker_fn=lambda job: self._exec_suite(job, argv, cfg, elevate_macos_usb=live and want_macos_admin),
+                worker_fn=lambda job: self._exec_suite(
+                    job, argv, cfg, elevate_macos_usb=live and want_macos_admin, macos_elevation_mode=raw_elev_mode
+                ),
             )
 
         action_map = {"selftest": "selftest", "apply": "go", "dry_run": "dry-run"}
@@ -2190,7 +2505,119 @@ class StudioHubRuntime:
             cli_preview=cli_preview,
             total_steps=len(steps),
             warnings=warnings,
-            worker_fn=lambda job: self._exec_suite(job, cli_preview, cfg, elevate_macos_usb=(kind == "apply") and want_macos_admin),
+            worker_fn=lambda job: self._exec_suite(
+                job, cli_preview, cfg, elevate_macos_usb=(kind == "apply") and want_macos_admin, macos_elevation_mode=raw_elev_mode
+            ),
+        )
+
+
+    def pilot_ap_status_payload(self) -> dict[str, Any]:
+        with self._lock:
+            unlocked = bool(self._pilot_ap_unlocked)
+        return {
+            "unlocked": unlocked,
+            "ack_phrase": M.PILOT_AP_ACK_PHRASE,
+            "session_only": True,
+            "readiness": M.inspect_pilot_ap_readiness(self.tools),
+            "warnings": [
+                "Nothing is 100% safe. Pilot-AP installs a one-time boot-critical AP bootstrap to internal NAND (nflasha15:/lib/appFw.so, /usr/lib/pilot.so, and nflasha5 WBI2 header).",
+                "CP NAND firmware (cpapp-b.bin / nflasha8) is strictly excluded (0 CP NAND writes). All Cinema Lab feature modules remain on the SD card.",
+                "Pulling the SD card or creating /pilot/disable bypasses SD modules on next boot, but CANNOT recover a corrupted resident appFw.so or power-drop during NAND flash.",
+                "Studio Hub only runs offline Pilot-AP package build, test, and SD staging tools. Any live NAND --install or --rollback must be executed manually in Terminal after verified read-only preflight + host backup.",
+            ],
+        }
+
+    def unlock_pilot_ap_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"unlocked": False, "error": "JSON object expected."}
+        step1 = body.get("confirm_step_1") is True
+        step2 = body.get("confirm_step_2") is True
+        phrase = str(body.get("ack_phrase") or "").strip().upper()
+        if not step1:
+            return HTTPStatus.BAD_REQUEST, {
+                "unlocked": False,
+                "error": "Step 1 confirmation is required before unlocking Pilot-AP.",
+            }
+        if not step2:
+            return HTTPStatus.BAD_REQUEST, {
+                "unlocked": False,
+                "error": "Step 2 final confirmation is required before unlocking Pilot-AP.",
+            }
+        if phrase != M.PILOT_AP_ACK_PHRASE:
+            return HTTPStatus.BAD_REQUEST, {
+                "unlocked": False,
+                "error": f"Acknowledgement phrase mismatch. Expected exact confirmation '{M.PILOT_AP_ACK_PHRASE}'.",
+            }
+        with self._lock:
+            self._pilot_ap_unlocked = True
+        return HTTPStatus.OK, self.pilot_ap_status_payload()
+
+    def lock_pilot_ap_payload(self) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            self._pilot_ap_unlocked = False
+        return HTTPStatus.OK, self.pilot_ap_status_payload()
+
+    def start_pilot_ap_action_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "JSON object expected."}
+        with self._lock:
+            unlocked = bool(self._pilot_ap_unlocked)
+        if not unlocked:
+            return HTTPStatus.FORBIDDEN, {
+                "error": "Pilot-AP is locked. Complete both confirmation steps in Safety & Disclaimer -> Advanced Pilot-AP first.",
+            }
+        action = str(body.get("action") or "").strip().lower()
+        allowed_actions = ("build_package", "run_tests", "stage_sd")
+        if action not in allowed_actions:
+            return HTTPStatus.BAD_REQUEST, {
+                "error": f"Unsupported Pilot-AP action {action!r}. Studio Hub only runs offline actions {allowed_actions}; live NAND flash/rollback stays manual CLI.",
+            }
+        profile = str(body.get("profile") or "flagship-ntsc").strip().lower()
+        if profile not in M.PILOT_AP_PROFILES:
+            return HTTPStatus.BAD_REQUEST, {
+                "error": f"Invalid Pilot-AP SD profile {profile!r}. Expected one of {M.PILOT_AP_PROFILES}.",
+            }
+
+        if action == "build_package":
+            script = self.tools.get("pilot_build_script")
+            argv: list[str] = []
+            title = "Pilot-AP: Build Offline AP-Only Package (0 USB, 0 NAND)"
+            cli_preview = ["pilot-ap/tools/build_ap_package.py"]
+        elif action == "run_tests":
+            script = self.tools.get("pilot_tests_script")
+            argv = []
+            title = "Pilot-AP: Run Offline Verification Suite (0 USB, 0 NAND)"
+            cli_preview = ["pilot-ap/tests/run_all_tests.py"]
+        else:
+            script = self.tools.get("pilot_stage_script")
+            argv = ["--profile", profile]
+            title = f"Pilot-AP: Stage Verified SD Card ({profile}, 0 USB, 0 NAND)"
+            cli_preview = ["pilot-ap/tools/stage_sd_cinemalab.py", "--profile", profile]
+
+        def worker(job: JobState) -> tuple[int, str | None]:
+            if self.custom_runner is not None:
+                return self.custom_runner(f"pilot_ap_{action}", argv, job), None
+            if script is None or not script.is_file():
+                job.emit_line(
+                    "FAIL  pilot-ap/ workspace scripts not found next to Studio Hub. "
+                    "Clone project-a7cii locally and set A7CII_MOD_ROOT to your repo checkout."
+                )
+                return 1, None
+            py_exe = resolve_tool_python(self.tools)
+            cmd = [py_exe, "-B", str(script), *argv]
+            job.emit_line(f"INFO  Running offline Pilot-AP action '{action}' (0 USB, 0 NAND writes)...")
+            rc = self._run_subprocess(cmd, cwd=script.parent.parent, job=job)
+            return rc, None
+
+        return self._spawn_job(
+            kind=f"pilot_ap_{action}",
+            title=title,
+            mode=profile if action == "stage_sd" else "pilot-ap",
+            family="PILOT-AP",
+            cli_preview=cli_preview,
+            total_steps=3,
+            warnings=["Pilot-AP offline step only (0 USB, 0 NAND). Live NAND flash remains manual Terminal CLI."],
+            worker_fn=worker,
         )
 
     def _exec_workspace_setup(self, job: JobState, setup_args: list[str]) -> tuple[int, str | None]:
@@ -3427,7 +3854,13 @@ class StudioHubRuntime:
         }
 
     def _exec_suite(
-        self, job: JobState, argv: list[str], cfg: M.SuiteConfig, *, elevate_macos_usb: bool = False
+        self,
+        job: JobState,
+        argv: list[str],
+        cfg: M.SuiteConfig,
+        *,
+        elevate_macos_usb: bool = False,
+        macos_elevation_mode: str = "auto",
     ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             return self.custom_runner("suite", argv, job), None
@@ -3466,6 +3899,7 @@ class StudioHubRuntime:
             cwd=suite_script.parent,
             job=job,
             elevate_macos_usb=elevate_macos_usb and ("--go" in exec_argv),
+            macos_elevation_mode=macos_elevation_mode,
             script_path=suite_script,
             script_argv=exec_argv,
         )
@@ -3479,6 +3913,7 @@ class StudioHubRuntime:
         live: bool,
         *,
         elevate_macos_usb: bool = False,
+        macos_elevation_mode: str = "auto",
     ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             return self.custom_runner("putback", M.format_cli_commands(cfg, action="putback")["argv"], job), None
@@ -3510,6 +3945,7 @@ class StudioHubRuntime:
                 cwd=suite_script.parent,
                 job=job,
                 elevate_macos_usb=elevate_macos_usb,
+                macos_elevation_mode=macos_elevation_mode,
                 script_path=suite_script,
                 script_argv=argv,
             )
@@ -3528,7 +3964,12 @@ class StudioHubRuntime:
         return 0, None
 
     def _exec_screen_grab(
-        self, job: JobState, live: bool, *, elevate_macos_usb: bool = False
+        self,
+        job: JobState,
+        live: bool,
+        *,
+        elevate_macos_usb: bool = False,
+        macos_elevation_mode: str = "auto",
     ) -> tuple[int, str | None]:
         if self.custom_runner is not None:
             rc = self.custom_runner("screen_grab", ["--go" if live else "--selftest"], job)
@@ -3570,6 +4011,7 @@ class StudioHubRuntime:
             cwd=grabber.parent,
             job=job,
             elevate_macos_usb=elevate_macos_usb,
+            macos_elevation_mode=macos_elevation_mode,
             script_path=grabber,
             script_argv=["--go"],
         )
@@ -3616,6 +4058,11 @@ class StudioHubRuntime:
         disp_lut = bool(body.get("disp_lut", True))
         live_usb = bool(body.get("usb_send", False))
         elevate_macos_usb = bool(body.get("elevate_macos_usb", False)) and live_usb and macos_usb_needs_admin()
+        raw_elev_mode = str(body.get("macos_elevation_mode") or "auto").strip().lower()
+        if raw_elev_mode not in MACOS_USB_ELEVATION_MODES:
+            return HTTPStatus.BAD_REQUEST, {
+                "error": f"Invalid macos_elevation_mode {raw_elev_mode!r}. Expected one of {MACOS_USB_ELEVATION_MODES}."
+            }
 
         if not isinstance(cube_text, str) or not cube_text.strip():
             return HTTPStatus.BAD_REQUEST, {"error": "Provide a valid .cube file body in 'cube_text'."}
@@ -3687,6 +4134,7 @@ class StudioHubRuntime:
                     cwd=pusher.parent,
                     job=job,
                     elevate_macos_usb=elevate_macos_usb,
+                    macos_elevation_mode=raw_elev_mode,
                     script_path=pusher,
                     script_argv=mlut_argv,
                 )
@@ -3905,6 +4353,10 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
 
             if path == "/api/safety":
                 self._send_json(HTTPStatus.OK, M.safety_manifest())
+                return
+
+            if path == "/api/pilot-ap/status":
+                self._send_json(HTTPStatus.OK, runtime.pilot_ap_status_payload())
                 return
 
             if path == "/api/plan":
@@ -4298,6 +4750,35 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.qr_generate_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/pilot-ap/unlock":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"unlocked": False, "error": err})
+                    return
+                status, data = runtime.unlock_pilot_ap_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/pilot-ap/lock":
+                if not self._check_mutating_auth():
+                    return
+                status, data = runtime.lock_pilot_ap_payload()
+                self._send_json(status, data)
+                return
+
+            if path == "/api/pilot-ap/action":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                status, data = runtime.start_pilot_ap_action_job(body)
                 self._send_json(status, data)
                 return
 

@@ -655,9 +655,20 @@ def detect_sony_usb_devices() -> list[UsbCameraDevice]:
             "| Select-Object InstanceId, Status | ConvertTo-Json -Compress"
         )
         try:
+            win_kw: dict[str, Any] = {}
+            if os.name == "nt":
+                cnw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                if cnw:
+                    win_kw["creationflags"] = cnw
+                si_cls = getattr(subprocess, "STARTUPINFO", None)
+                if si_cls is not None:
+                    si = si_cls()
+                    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+                    si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+                    win_kw["startupinfo"] = si
             r = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_cmd],
-                capture_output=True, text=True, timeout=4.0, check=False,
+                ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+                capture_output=True, text=True, timeout=4.0, check=False, **win_kw,
             )
             return parse_windows_pnp_json(r.stdout)
         except OSError:
@@ -707,6 +718,11 @@ def make_default_suite_executor(suite_script: Path, timeout_sec: float = 120.0) 
         env["PYTHONUNBUFFERED"] = "1"
         cmd = [sys.executable, "-B", str(suite_script), *argv]
         try:
+            win_kw: dict[str, Any] = {}
+            if os.name == "nt":
+                cnw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                if cnw:
+                    win_kw["creationflags"] = cnw
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
@@ -716,6 +732,7 @@ def make_default_suite_executor(suite_script: Path, timeout_sec: float = 120.0) 
                 timeout=timeout_sec,
                 shell=False,
                 env=env,
+                **win_kw,
             )
             return proc.returncode, (proc.stdout + "\n" + proc.stderr).strip()
         except subprocess.TimeoutExpired:

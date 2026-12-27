@@ -347,6 +347,11 @@ static void test_packets_and_helpers(void) {
     CHECK(hwctrl_fuse_temp_dc(483, 46, 44) == 483);
     CHECK(hwctrl_fuse_temp_dc(HWCTRL_TEMP_INVALID_DC, 0, 49) == 490);
     CHECK(hwctrl_fuse_temp_dc(HWCTRL_TEMP_INVALID_DC, 0, 0)  == HWCTRL_TEMP_INVALID_DC);
+    CHECK(hwctrl_fuse_temp_dc(HWCTRL_TEMP_INVALID_DC, 104, 0) == HWCTRL_TEMP_INVALID_DC);
+    CHECK(hwctrl_decode_sony_temp_warn_201(0u, 0u) == 0u);
+    CHECK(hwctrl_decode_sony_temp_warn_201(1u, 1u) == 0u);
+    CHECK(hwctrl_decode_sony_temp_warn_201(2u, 1u) == 1u);
+    CHECK(hwctrl_decode_sony_temp_warn_201(1u, 4u) == 3u);
 
     /* ScreenManager z-order resolver & Focus Magnifier / EVF SID classifiers */
     u64 view9[9] = { 0 };

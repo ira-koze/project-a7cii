@@ -51,9 +51,22 @@ typedef long long          cv_i64;
 #define VITALS_CRIT_DC              520  /* 52.0 C crimson critical HUD accent */
 #define VITALS_WARN_CEIL_DC         540  /* 54.0 C Sony thermal warning ceiling for ETA */
 #define VITALS_TEMP_MIN_VALID_DC   (-200)
-#define VITALS_TEMP_MAX_VALID_DC    1200
+#define VITALS_TEMP_MAX_VALID_DC    950   /* 95.0 C physical upper bound (Sony TA_ALERT_OFF << 95 C) */
 #define VITALS_TEMP_INVALID_DC      (-32768)
 #define VITALS_ETA_NONE             0xFFFFu
+
+/* Thermal peak source IDs for diagnostics (VITALS_REPORT.JSON & L36 telemetry) */
+#define VITALS_TSRC_NONE            0u
+#define VITALS_TSRC_UPM_IMAGER      1u   /* upm.ko sub=0x25 dev_id=2  DEVICE_TEMP_ID_IMAGER */
+#define VITALS_TSRC_UPM_MAIN        2u   /* upm.ko sub=0x25 dev_id=17 DEVICE_TEMP_ID_MAIN_BOARD */
+#define VITALS_TSRC_UPM_BOARD0      3u   /* upm.ko sub=0x25 dev_id=13 DEVICE_TEMP_ID_BOARD_TEMP_0 */
+#define VITALS_TSRC_UPM_BOARD1      4u   /* upm.ko sub=0x25 dev_id=14 DEVICE_TEMP_ID_BOARD_TEMP_1 */
+#define VITALS_TSRC_UPM_PNL         5u   /* upm.ko sub=0x25 dev_id=16 DEVICE_TEMP_ID_PNL */
+#define VITALS_TSRC_UPM_SET         6u   /* upm.ko sub=0x25 dev_id=0  DEVICE_TEMP_ID_SET_TEMP */
+#define VITALS_TSRC_UPM_BOX         7u   /* upm.ko sub=0x1C box0 */
+#define VITALS_TSRC_APPFW_IMAGER    8u   /* appFw.so 0x07E82E90 */
+#define VITALS_TSRC_APPFW_BOARD     9u   /* appFw.so 0x07E82EB0 */
+#define VITALS_TSRC_SYSFS           10u  /* /sys/class/thermal/thermal_zone* */
 
 /* 2-Axis Cinema Level accuracy bands (tenths of a degree, ARRI/Leica True-Level Snap) */
 #define VITALS_LVL_LOCK_D10         10   /* |roll| <= 1.0 deg AND |pitch| <= 1.0 deg -> Emerald Green + end-cap ticks */
@@ -107,7 +120,7 @@ typedef struct {
     cv_i32 trend_dc_min;     /* rolling dT/dt in dC/min (e.g. +12 = +1.2 C/min) */
     cv_i32 trend_dir;        /* -1 cooling, 0 steady, +1 rising */
     cv_u32 eta_warn_min;     /* estimated minutes to 54.0 C ceiling (VITALS_ETA_NONE if steady/cooling) */
-    cv_u32 sony_temp_warn;   /* native Sony thermal warn bit (0x7E73728 | 0x7E5DF90) */
+    cv_u32 sony_temp_warn;   /* decoded Ver. 2.01 Sony alert level: 0=OK/NORMAL, 1=PREHIGH, 2=NEARHIGH, 3=HIGH */
     cv_u32 batt_mv;          /* live battery voltage mV (e.g. 7840 = 7.84 V) */
     cv_u32 batt_pct;         /* battery percentage 0..100 */
     cv_u32 batt_est_min;     /* estimated remaining runtime minutes */
@@ -119,6 +132,16 @@ typedef struct {
     cv_u32 shield_active;    /* 1 while Proactive Thermal Shield 48C is engaged */
     cv_u32 rec_active;       /* 1 while movie recording active */
     cv_u32 seq;              /* monotonic sample counter */
+    /* Issue #11 raw thermal diagnostics (0 PII, 0 serials — identifies exact peak source!) */
+    cv_u32 temp_src;         /* VITALS_TSRC_* winning peak source */
+    cv_u16 diag_upm_w1[6];   /* raw sub=0x25 dev_temp u16 for {2,17,13,14,16,0} (0xFFFF=unavail) */
+    cv_u16 diag_upm_box_raw; /* raw sub=0x1C box0 u16 (0xFFFF=unavail) */
+    cv_u8  diag_upm_alert_box;  /* raw sub=0x1B TA_ALERT_* box (0=OK,1=PRE,2=NEAR,3=OFF,0xFF=UNK) */
+    cv_u8  diag_upm_alert_batt; /* raw sub=0x1B TA_ALERT_* batt */
+    cv_u32 diag_appfw_box_state;  /* raw appFw PRM_temperature_state_box (0x07E73728) */
+    cv_u32 diag_appfw_batt_state; /* raw appFw PRM_temperature_state_battery (0x07E73750) */
+    cv_i32 diag_appfw_imager_raw; /* raw appFw 0x07E82E90 (0x7FFFFFFF=unavail) */
+    cv_i32 diag_appfw_board_raw;  /* raw appFw 0x07E82EB0 (0x7FFFFFFF=unavail) */
 } vitals_sample_t;
 
 /* Thermal rolling ring entry */
@@ -265,23 +288,46 @@ static inline cv_i32 vitals_sysfs_temp_to_dc(cv_i32 raw_val) {
     return dc;
 }
 
-/* Wave 33.2 Round 3B: Normalize Ver. 2.01 kernel upm.ko raw u16/i16 sensor temperature to decicelsius.
- * Rejects 0xFFFF / 0x7FFF / 0x8000 / 0 sentinels; handles centi-C (1500..12000), deci-C (130..1200),
- * and whole-C (-20..129) cleanly with 0 FP arithmetic! */
+/* Binary-verified Ver. 2.01 Sony appFw.so PRM_temperature_state_box (0x07E73728) &
+ * PRM_temperature_state_battery (0x07E73750) decoder (heat_alert_notify_cb @ 0x0359b690,
+ * LUT @ 0x04c9bc28 = [1, 2, 3, 4] mapping UPM TA_ALERT_OK/PRE/NEAR/OFF -> 1/2/3/4):
+ *   0 = TEMPERATURE_UNKNOWN, 1 = TEMPERATURE_NORMAL (cool standby!), 2 = PREHIGH,
+ *   3 = NEARHIGH, 4 = HIGH. Returns 0 (cool/normal/unknown), 1 (PREHIGH), 2 (NEARHIGH), 3 (HIGH). */
+static inline cv_u32 vitals_decode_sony_temp_warn_201(cv_u32 box_state, cv_u32 batt_state) {
+    cv_u32 b_lvl = (box_state  >= 2u && box_state  <= 4u) ? (box_state  - 1u) : 0u;
+    cv_u32 t_lvl = (batt_state >= 2u && batt_state <= 4u) ? (batt_state - 1u) : 0u;
+    return (b_lvl >= t_lvl) ? b_lvl : t_lvl;
+}
+
+/* Binary-verified Ver. 2.01 upm.ko sub=0x1B upm_senser_heat_alert decoder:
+ *   0=TA_ALERT_OK, 1=TA_ALERT_PRE, 2=TA_ALERT_NEAR, 3=TA_ALERT_OFF, 0xFF=TA_ALERT_UNKNOWN. */
+static inline cv_u32 vitals_decode_upm_heat_alert(cv_u8 box_ta, cv_u8 batt_ta) {
+    cv_u32 b_lvl = (box_ta  >= 1u && box_ta  <= 3u) ? (cv_u32)box_ta  : 0u;
+    cv_u32 t_lvl = (batt_ta >= 1u && batt_ta <= 3u) ? (cv_u32)batt_ta : 0u;
+    return (b_lvl >= t_lvl) ? b_lvl : t_lvl;
+}
+
+/* Normalize Ver. 2.01 kernel upm.ko raw u16/i16 sensor temperature to decicelsius.
+ * Rejects 0xFFFF / 0xFFFE / 0x7FFF / 0x8000 / 0 / -27315 (0x954D upm.ko sentinel) and any
+ * physically impossible operating value > 95.0 C (including raw 96..149 such as 104, or > 950 dC).
+ * Handles centi-C (1500..9500 / -2000..-1500), deci-C (150..950 / -200..-150), and whole-C (-20..95). */
 static inline cv_i32 vitals_upm_temp_to_dc(cv_u16 raw_u16) {
-    if (raw_u16 == 0xFFFFu || raw_u16 == 0x7FFFu || raw_u16 == 0x8000u || raw_u16 == 0u) {
+    if (raw_u16 == 0xFFFFu || raw_u16 == 0xFFFEu || raw_u16 == 0x7FFFu ||
+        raw_u16 == 0x8000u || raw_u16 == 0u || raw_u16 == 0x954Du) {
         return VITALS_TEMP_INVALID_DC;
     }
     cv_i32 v = (cv_i32)(cv_i16)raw_u16;
     cv_i32 dc = VITALS_TEMP_INVALID_DC;
-    if (v >= 1500 && v <= 12000) {
+    if (v >= 1500 && v <= 9500) {
         dc = (v + 5) / 10;
-    } else if (v >= 130 && v <= 1200) {
+    } else if (v <= -1500 && v >= -2000) {
+        dc = (v - 5) / 10;
+    } else if (v >= 150 && v <= 950) {
         dc = v;
-    } else if (v >= -20 && v < 130) {
+    } else if (v <= -150 && v >= -200) {
+        dc = v;
+    } else if (v >= -20 && v <= 95) {
         dc = v * 10;
-    } else if (v <= -130 && v >= -200) {
-        dc = v;
     }
     if (dc < VITALS_TEMP_MIN_VALID_DC || dc > VITALS_TEMP_MAX_VALID_DC) {
         return VITALS_TEMP_INVALID_DC;
@@ -298,19 +344,21 @@ static inline cv_u32 vitals_upm_volt_to_mv(cv_u16 raw_v) {
     return 0u;
 }
 
-/* Fuse peak valid temperature across Linux sysfs thermal zones (0.1 C precision)
- * and verified Ver. 2.01 Sony appFw CMOS imager & BIONZ XR board thermistors. */
-static inline cv_i32 vitals_fuse_temp_dc(cv_i32 sysfs_dc, cv_i32 cmos_c, cv_i32 board_c) {
+/* Fuse peak valid temperature across high-res (0.1 C) UPM/sysfs readings and independent
+ * Ver. 2.01 Sony appFw integer-C CMOS imager & BIONZ XR board thermistors.
+ * IMPORTANT: Callers must pass ONLY independent appFw integer-C readings into appfw_cmos_c /
+ * appfw_board_c (NEVER rounded-up UPM samples, so 47.5 C stays 475 dC, never 480 dC!). */
+static inline cv_i32 vitals_fuse_temp_dc(cv_i32 hi_res_dc, cv_i32 appfw_cmos_c, cv_i32 appfw_board_c) {
     cv_i32 best = VITALS_TEMP_INVALID_DC;
-    if (sysfs_dc >= VITALS_TEMP_MIN_VALID_DC && sysfs_dc <= VITALS_TEMP_MAX_VALID_DC) {
-        best = sysfs_dc;
+    if (hi_res_dc >= VITALS_TEMP_MIN_VALID_DC && hi_res_dc <= VITALS_TEMP_MAX_VALID_DC) {
+        best = hi_res_dc;
     }
-    if (cmos_c > 0 && cmos_c <= 120) {
-        cv_i32 cd = cmos_c * 10;
+    if (appfw_cmos_c > 0 && appfw_cmos_c <= 95) {
+        cv_i32 cd = appfw_cmos_c * 10;
         if (best == VITALS_TEMP_INVALID_DC || cd > best) best = cd;
     }
-    if (board_c > 0 && board_c <= 120) {
-        cv_i32 bd = board_c * 10;
+    if (appfw_board_c > 0 && appfw_board_c <= 95) {
+        cv_i32 bd = appfw_board_c * 10;
         if (best == VITALS_TEMP_INVALID_DC || bd > best) best = bd;
     }
     return best;
@@ -671,7 +719,26 @@ static inline cv_u32 vitals_format_report_json(char *out, cv_u32 cap,
     p = cv_append_i32(out, p, cap, last->roll_deg10);
     p = cv_append_str(out, p, cap, ",\n  \"last_pitch_deg10\": ");
     p = cv_append_i32(out, p, cap, last->pitch_deg10);
-    p = cv_append_str(out, p, cap, "\n}\n");
+    p = cv_append_str(out, p, cap, ",\n  \"thermal_diag\": {\n    \"temp_src\": ");
+    p = cv_append_u32(out, p, cap, last->temp_src);
+    p = cv_append_str(out, p, cap, ", \"sony_warn\": ");
+    p = cv_append_u32(out, p, cap, last->sony_temp_warn);
+    p = cv_append_str(out, p, cap, ", \"appfw_box_state\": ");
+    p = cv_append_u32(out, p, cap, last->diag_appfw_box_state);
+    p = cv_append_str(out, p, cap, ", \"appfw_batt_state\": ");
+    p = cv_append_u32(out, p, cap, last->diag_appfw_batt_state);
+    p = cv_append_str(out, p, cap, ", \"upm_box_raw\": ");
+    p = cv_append_u32(out, p, cap, (cv_u32)last->diag_upm_box_raw);
+    p = cv_append_str(out, p, cap, ", \"upm_alert_box\": ");
+    p = cv_append_u32(out, p, cap, (cv_u32)last->diag_upm_alert_box);
+    p = cv_append_str(out, p, cap, ", \"upm_alert_batt\": ");
+    p = cv_append_u32(out, p, cap, (cv_u32)last->diag_upm_alert_batt);
+    p = cv_append_str(out, p, cap, ", \"upm_w1\": [");
+    for (cv_u32 k = 0u; k < 6u; k++) {
+        if (k > 0u) p = cv_append_ch(out, p, cap, ',');
+        p = cv_append_u32(out, p, cap, (cv_u32)last->diag_upm_w1[k]);
+    }
+    p = cv_append_str(out, p, cap, "]\n  }\n}\n");
     return p;
 }
 
@@ -732,6 +799,8 @@ static inline cv_u32 vitals_format_hud_pill(char *out, cv_u32 cap, const vitals_
             p = cv_append_u32(out, p, cap, s->eta_warn_min);
             p = cv_append_ch(out, p, cap, 'M');
         }
+    } else if (s->sony_temp_warn != 0u) {
+        p = cv_append_str(out, p, cap, (s->sony_temp_warn >= 2u) ? "HOT?! --.-C" : "HEAT? --.-C");
     } else {
         p = cv_append_str(out, p, cap, "--.-C >");
     }
@@ -782,8 +851,8 @@ static inline cv_u32 vitals_format_level_text(char *out, cv_u32 cap, cv_i32 roll
 /* =========================================================================
  * 7. Compact 5x7 Font & Porter-Duff UNDER OffBitmap Renderer (0 FP!)
  * ========================================================================= */
-/* 51-glyph 5x7 font including degree ('`'), middle-dot ('*'), '@', arrows ('^' up, '>' right, '~' down) */
-static const cv_u8 k_vitals_font5x7[51][7] = {
+/* 52-glyph 5x7 font including degree ('`'), middle-dot ('*'), '@', arrows ('^' up, '>' right, '~' down), '?' */
+static const cv_u8 k_vitals_font5x7[52][7] = {
     { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /*  0: ' ' */
     { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E }, /*  1: '0' */
     { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E }, /*  2: '1' */
@@ -834,7 +903,8 @@ static const cv_u8 k_vitals_font5x7[51][7] = {
     { 0x04, 0x0E, 0x15, 0x04, 0x04, 0x04, 0x04 }, /* 47: '^' up arrow (rising) */
     { 0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00 }, /* 48: '>' right arrow (steady) */
     { 0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04 }, /* 49: '~' down arrow (cooling) */
-    { 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }  /* 50: '|' */
+    { 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, /* 50: '|' */
+    { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 }  /* 51: '?' */
 };
 
 static inline cv_u32 vitals_glyph_idx(char ch) {
@@ -856,6 +926,7 @@ static inline cv_u32 vitals_glyph_idx(char ch) {
     if (c == (cv_u8)'>') return 48u;
     if (c == (cv_u8)'~') return 49u;
     if (c == (cv_u8)'|') return 50u;
+    if (c == (cv_u8)'?') return 51u;
     return 0u;
 }
 
@@ -962,7 +1033,7 @@ static inline void vitals_draw_pill(void *dst, cv_u32 bw, cv_u32 bh, cv_u32 rowp
     while (ng < 80u) {
         cv_u32 gi = vitals_next_glyph(text, &pos);
         if (gi == 0xFFFFFFFFu) break;
-        g_idx[ng++] = (cv_u8)(gi < 51u ? gi : 0u);
+        g_idx[ng++] = (cv_u8)(gi < 52u ? gi : 0u);
     }
     if (ng == 0u) return;
 

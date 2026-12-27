@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v43.0 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v43.1 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -1920,6 +1920,8 @@
       const st = await apiGet("/api/status");
       state.status = st;
       state.macosUsbNeedsAdmin = Boolean(st.macos_usb_needs_admin);
+      state.macosHasTty = Boolean(st.macos_has_tty);
+      state.macosUsbElevationMode = st.macos_usb_elevation_mode || "auto";
       const conn = st.connection || {};
       const pill = $("conn-pill");
       pill.dataset.led = conn.led || "amber";
@@ -2178,8 +2180,12 @@
           setJobStateUi("neutral", "Cancelled");
         } else {
           setJobStateUi("failed", "Failed");
-          if (d.needs_macos_admin) {
-            showToast("macOS held USB Mass Storage — enable 'Authorize macOS USB driver detach' and retry (server stays unprivileged).");
+          if (d.macos_usb_error_kind === "tcc_interface_denied") {
+            showToast(d.error || "macOS TCC denied IOUSBHostInterface after osascript detach — launch Studio Hub from Terminal (sudo -k -H) or run the single sudo command in Terminal.");
+          } else if (d.macos_usb_error_kind === "admin_cancelled") {
+            showToast("macOS administrator authorization cancelled — zero USB changes were made.");
+          } else if (d.needs_macos_admin || d.macos_usb_error_kind === "needs_driver_detach_admin") {
+            showToast(d.error || "macOS held USB Mass Storage — enable 'Authorize macOS USB driver detach' and retry (server stays unprivileged).");
           } else {
             showToast(d.error || "Operation reported an error.");
           }
@@ -2212,12 +2218,16 @@
     const elevateMacosUsb = isLiveUsbKind
       ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
       : false;
+    const macosElevationMode = isLiveUsbKind
+      ? (options.macosElevationMode || $("confirm-macos-elev-mode")?.value || "auto")
+      : "auto";
     const res = await apiPost(
       "/api/jobs",
       {
         kind,
         config: cloneConfigForApi(kind === "apply" ? "go" : "selftest"),
         elevate_macos_usb: elevateMacosUsb,
+        macos_elevation_mode: macosElevationMode,
       },
       true
     );
@@ -2287,6 +2297,9 @@
     const elevateMacosUsb = liveUsb
       ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
       : false;
+    const macosElevationMode = liveUsb
+      ? (options.macosElevationMode || $("confirm-macos-elev-mode")?.value || "auto")
+      : "auto";
     const payload = {
       cube_text: state.mlut.cubeText,
       filename: state.mlut.filename || "custom.cube",
@@ -2296,6 +2309,7 @@
       disp_lut: $("mlut-disp-check").checked,
       usb_send: liveUsb,
       elevate_macos_usb: elevateMacosUsb,
+      macos_elevation_mode: macosElevationMode,
     };
     const res = await apiPost("/api/mlut/push", payload, true);
     if (!res.ok) {
@@ -2346,10 +2360,20 @@
 
     const macWrap = $("confirm-macos-admin-wrap");
     const macBox = $("confirm-macos-admin");
+    const macSub = $("confirm-macos-admin-sub");
+    const macModeSel = $("confirm-macos-elev-mode");
     if (macWrap && macBox) {
       const showMac = Boolean(state.macosUsbNeedsAdmin && opts.isLiveUsb !== false);
       macWrap.classList.toggle("hidden", !showMac);
       macBox.checked = showMac;
+      if (macSub) {
+        macSub.textContent = state.macosHasTty
+          ? "Prompts once in the launching Terminal (`sudo -k -H`) to preserve macOS TCC USB interface access. Studio Hub stays unprivileged."
+          : "No Terminal TTY detected (osascript fallback). On recent macOS releases TCC may block IOUSBHostInterface after detach — for 100% reliability, launch from Terminal or copy the single `sudo -k -H` command below.";
+      }
+      if (macModeSel) {
+        macModeSel.value = "auto";
+      }
     }
 
     $("modal-confirm-body").classList.remove("hidden");
@@ -2396,7 +2420,7 @@
   function openApplyModal() {
     const cmdObj = state.lastPlan?.command || {};
     const cli = state.macosUsbNeedsAdmin
-      ? (cmdObj.posix_sudo || cmdObj.posix || "")
+      ? (cmdObj.posix_sudo_tty || cmdObj.posix_sudo || cmdObj.posix || "")
       : (state.cliShell === "posix" ? (cmdObj.posix || "") : (cmdObj.powershell || ""));
     const steps = state.lastPlan?.total_steps || 0;
     openConfirmModal({
@@ -3841,7 +3865,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "43.0",
+    version: "43.1",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -3964,6 +3988,166 @@
       );
     }
 
+
+  /* ── OPTIONAL ADVANCED PILOT-AP VAULT (2-STEP DOUBLE CONFIRMATION) ──── */
+
+  let pilotAckPhrase = "I ACCEPT NAND BRICK RISK";
+
+  function renderPilotApState(data) {
+    if (!data) return;
+    if (data.ack_phrase) pilotAckPhrase = String(data.ack_phrase);
+    const unlocked = Boolean(data.unlocked);
+    const pill = $("pilot-ap-state-pill");
+    const lockedPane = $("pilot-ap-locked-pane");
+    const unlockedPane = $("pilot-ap-unlocked-pane");
+    if (pill) {
+      pill.textContent = unlocked ? "Unlocked (Session)" : "Locked · Opt-In";
+      pill.className = "status-tag " + (unlocked ? "running" : "neutral");
+    }
+    if (lockedPane) lockedPane.classList.toggle("hidden", unlocked);
+    if (unlockedPane) unlockedPane.classList.toggle("hidden", !unlocked);
+
+    const rd = data.readiness || {};
+    const rline = $("pilot-ap-readiness-line");
+    if (rline) {
+      rline.textContent = rd.available
+        ? (rd.package_built
+            ? "Local pilot-ap/ workspace detected · Offline AP package built (0 CP NAND writes)."
+            : "Local pilot-ap/ workspace detected · Build offline AP package first (0 USB, 0 NAND).")
+        : "Standalone mode: pilot-ap/ scripts not found next to Studio Hub. Clone project-a7cii or set A7CII_MOD_ROOT to run offline builders directly.";
+    }
+    const shaEl = $("pilot-ap-stock-sha");
+    if (shaEl && rd.stock_appfw_sha256) {
+      shaEl.textContent = `${rd.stock_appfw_sha256.slice(0, 12)}…${rd.stock_appfw_sha256.slice(-6)}`;
+    }
+    const buildBtn = $("pilot-ap-build-btn");
+    const testsBtn = $("pilot-ap-tests-btn");
+    const stageBtn = $("pilot-ap-stage-btn");
+    if (buildBtn) buildBtn.disabled = !rd.build_script_available;
+    if (testsBtn) testsBtn.disabled = !rd.tests_script_available;
+    if (stageBtn) stageBtn.disabled = !rd.stage_script_available;
+
+    const cliEl = $("pilot-ap-cli-block");
+    if (cliEl && rd.commands) {
+      cliEl.textContent = [
+        "# 1. Offline AP-only package build (0 USB, 0 NAND)",
+        rd.commands.build_offline,
+        "",
+        "# 2. Read-only camera preflight + verified stock backup (0 NAND writes)",
+        rd.commands.preflight_readonly,
+        "",
+        "# 3. One-time AP-only NAND install (manual Terminal only; requires backup + --yes)",
+        rd.commands.install_nand,
+        "",
+        "# 4. Verified 1-command stock rollback (restores stock appFw.so + WBI2)",
+        rd.commands.rollback_stock,
+      ].join("\\n");
+    }
+  }
+
+  async function refreshPilotApStatus() {
+    try {
+      const data = await apiGet("/api/pilot-ap/status");
+      renderPilotApState(data);
+    } catch {
+      /* keep locked */
+    }
+  }
+
+  function openPilotConfirmModal() {
+    const modal = $("pilot-confirm-modal");
+    if (!modal) return;
+    $("pilot-modal-eyebrow").textContent = "Warning — Step 1 of 2";
+    $("pilot-modal-title").textContent = "Pilot-AP Writes to Internal Camera NAND";
+    $("pilot-step1-body").classList.remove("hidden");
+    $("pilot-step2-body").classList.add("hidden");
+    const chk = $("pilot-step2-check");
+    if (chk) chk.checked = false;
+    const go2 = $("pilot-step2-confirm");
+    if (go2) go2.disabled = true;
+    modal.classList.remove("hidden");
+    if (prefersReduced) {
+      modal.setAttribute("data-open", "true");
+    } else {
+      modal.setAttribute("data-open", "false");
+      requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
+    }
+  }
+
+  function closePilotConfirmModal() {
+    const modal = $("pilot-confirm-modal");
+    if (!modal) return;
+    modal.setAttribute("data-open", "false");
+    if (prefersReduced) {
+      modal.classList.add("hidden");
+    } else {
+      setTimeout(() => modal.classList.add("hidden"), 180);
+    }
+  }
+
+  async function runPilotApAction(action) {
+    if (state.activeJobId) {
+      showToast("Another operation is currently running.");
+      return;
+    }
+    const profile = $("pilot-ap-profile-select")?.value || "flagship-ntsc";
+    const res = await apiPost("/api/pilot-ap/action", { action, profile }, true);
+    if (!res.ok) {
+      showToast(res.data?.error || "Pilot-AP action rejected.");
+      appendLog(`FAIL  Pilot-AP: ${res.data?.error || "Request rejected."}`);
+      return;
+    }
+    attachJobStream(res.data, true);
+  }
+
+  function bindPilotApVault() {
+    $("pilot-ap-begin-unlock")?.addEventListener("click", () => openPilotConfirmModal());
+    $("pilot-modal-close")?.addEventListener("click", () => closePilotConfirmModal());
+    $("pilot-step1-cancel")?.addEventListener("click", () => closePilotConfirmModal());
+    $("pilot-step1-next")?.addEventListener("click", () => {
+      $("pilot-modal-eyebrow").textContent = "Final Confirmation — Step 2 of 2";
+      $("pilot-modal-title").textContent = "Are You Completely Sure?";
+      $("pilot-step1-body").classList.add("hidden");
+      $("pilot-step2-body").classList.remove("hidden");
+    });
+    $("pilot-step2-back")?.addEventListener("click", () => {
+      $("pilot-modal-eyebrow").textContent = "Warning — Step 1 of 2";
+      $("pilot-modal-title").textContent = "Pilot-AP Writes to Internal Camera NAND";
+      $("pilot-step2-body").classList.add("hidden");
+      $("pilot-step1-body").classList.remove("hidden");
+    });
+    $("pilot-step2-check")?.addEventListener("change", (e) => {
+      const btn = $("pilot-step2-confirm");
+      if (btn) btn.disabled = !Boolean(e.target?.checked);
+    });
+    $("pilot-step2-confirm")?.addEventListener("click", async () => {
+      const chk = $("pilot-step2-check");
+      if (!chk || !chk.checked) return;
+      const res = await apiPost(
+        "/api/pilot-ap/unlock",
+        { confirm_step_1: true, confirm_step_2: true, ack_phrase: pilotAckPhrase },
+        true
+      );
+      if (!res.ok) {
+        showToast(res.data?.error || "Could not unlock Pilot-AP.");
+        return;
+      }
+      renderPilotApState(res.data);
+      closePilotConfirmModal();
+      showToast("Pilot-AP unlocked for this session only (offline tools + manual CLI).");
+    });
+    $("pilot-ap-lock-btn")?.addEventListener("click", async () => {
+      const res = await apiPost("/api/pilot-ap/lock", {}, true);
+      if (res.ok) {
+        renderPilotApState(res.data);
+        showToast("Pilot-AP locked.");
+      }
+    });
+    $("pilot-ap-build-btn")?.addEventListener("click", () => void runPilotApAction("build_package"));
+    $("pilot-ap-tests-btn")?.addEventListener("click", () => void runPilotApAction("run_tests"));
+    $("pilot-ap-stage-btn")?.addEventListener("click", () => void runPilotApAction("stage_sd"));
+  }
+    bindPilotApVault();
     renderMlutSlots();
 
     try {
@@ -3989,6 +4173,7 @@
       state.catalog = catalog;
       state.safety = safety;
       renderSafetyView();
+      void refreshPilotApStatus();
       applyPreset("flagship");
     } catch (err) {
       appendLog(`FAIL  Failed to initialize Studio Hub API: ${err.message}`);

@@ -49,7 +49,7 @@ LAN clients authenticate with a token. The browser keeps it in session storage. 
 | `GET /health` | None | Minimal liveness check (`ok`, `bridge_version`, `suite_version`) |
 | `GET /api/status` | Token | Bridge status + live USB camera list (`054C:0E8A` / `054C:0336`) |
 | `GET /api/modes` | Token | Mode & modular toggle catalog from `loader_model.py` |
-| `GET /api/remote/presets` | Token | Synced `v43.0` curated presets + full allowlisted flag & module catalog |
+| `GET /api/remote/presets` | Token | Synced `v43.1` curated presets + full allowlisted flag & module catalog |
 | `GET /api/remote/luts` | Token | 11 Spectral Cinema LUTs + HW slot `1..16` metadata |
 | `POST /api/remote/lut-push` | Token | Push stock LUT or uploaded `.cube` (`<= 2 MB`) to RAM slot `1..16` (`shell=False`) |
 | `GET /api/remote/vitals` | Token | Sanitized `VITALS_REPORT.JSON` / `THERMAL_LOG.CSV` summary or standby state (`0` PII) |
@@ -62,7 +62,7 @@ LAN clients authenticate with a token. The browser keeps it in session storage. 
 | `POST /api/remote/putback` | Token | Verify or run Safe Put-Back (`202 Accepted`) |
 | `GET / POST /api/auto-restore` | Token | Legacy iOS Companion auto-restore status / toggle |
 | `GET / POST /api/profile` | Token | Load or save SHA-256-verified volatile RAM `PROFILE.JSON` |
-| `POST /api/plan` | Token | Validate-only dry plan (`v43.0` modes, modules & Frontier flags) |
+| `POST /api/plan` | Token | Validate-only dry plan (`v43.1` modes, modules & Frontier flags) |
 | `POST /api/jobs` | Token | Validate & launch `selftest` / `go` / `dry-run` (`202` / `400` / `409`) |
 | `GET /api/jobs/<id>` | Token | Job snapshot (status, step, total_steps, exit_code, lines, warnings) |
 | `GET /api/jobs/<id>/events` | Token | Real-time SSE stream (`event: log`, `event: progress`, `event: done`) |

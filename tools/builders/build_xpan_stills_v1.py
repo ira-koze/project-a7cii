@@ -147,8 +147,10 @@ CHP_OFF_FOCUS_DIST_MM     = 0x7E829D8
 CHP_GETTER_IMAGER_TEMP_C  = 0x287AE30
 CHP_OFF_IMAGER_TEMP_C     = 0x7E82E90
 CHP_OFF_BOARD_TEMP_C      = 0x7E82EB0
-CHP_OFF_TEMP_STATE_BOX    = 0x7E73728
-CHP_OFF_TEMP_WARN_MAIN    = 0x7E5DF90
+CHP_GETTER_TEMP_STATE_BOX  = 0x286CF78  # PRM_temperature_state_box (1=NORMAL, 2..4=WARN)
+CHP_OFF_TEMP_STATE_BOX     = 0x7E73728
+CHP_GETTER_TEMP_STATE_BATT = 0x286CFA0  # PRM_temperature_state_battery (1=NORMAL, 2..4=WARN)
+CHP_OFF_TEMP_STATE_BATT    = 0x7E73750
 CHP_GETTER_BATT_VOLT_MV   = 0x2864EE4
 CHP_OFF_BATT_VOLT_MV      = 0x7E6B790
 CHP_OFF_DISPLAY_OUT       = 0x7EAF260
@@ -620,8 +622,10 @@ def make_pool_header_text():
     g_chp_focal  = struct.unpack("<5I", appfw.at(CHP_GETTER_FOCAL_MM, 20))
     g_chp_fno    = struct.unpack("<5I", appfw.at(CHP_GETTER_APERTURE_FNO, 20))
     g_chp_fdist  = struct.unpack("<5I", appfw.at(CHP_GETTER_FOCUS_DIST_MM, 20))
-    g_chp_temp   = struct.unpack("<5I", appfw.at(CHP_GETTER_IMAGER_TEMP_C, 20))
-    g_chp_batt   = struct.unpack("<5I", appfw.at(CHP_GETTER_BATT_VOLT_MV, 20))
+    g_chp_temp      = struct.unpack("<5I", appfw.at(CHP_GETTER_IMAGER_TEMP_C, 20))
+    g_chp_temp_box  = struct.unpack("<5I", appfw.at(CHP_GETTER_TEMP_STATE_BOX, 20))
+    g_chp_temp_batt = struct.unpack("<5I", appfw.at(CHP_GETTER_TEMP_STATE_BATT, 20))
+    g_chp_batt      = struct.unpack("<5I", appfw.at(CHP_GETTER_BATT_VOLT_MV, 20))
     g_chp_disp   = struct.unpack("<5I", appfw.at(CHP_GETTER_DISP_STILL_MON, 20))
     g_proxy_rec  = struct.unpack("<5I", appfw.at(APPFW_PROXY_REC_FN, 20))
     g_mov_fmt    = struct.unpack("<5I", appfw.at(APPFW_MOV_FMT_FN, 20))
@@ -633,7 +637,7 @@ def make_pool_header_text():
     g_imu_inv    = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMU_INV, 20))
     g_dlsym      = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
     assert g_dlsym[3] == 0xD61F0220, f"Unexpected dlsym PLT stub: {[hex(x) for x in g_dlsym]}"
-    for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_batt, g_chp_disp,
+    for _getter in (g_chp_focal, g_chp_fno, g_chp_fdist, g_chp_temp, g_chp_temp_box, g_chp_temp_batt, g_chp_batt, g_chp_disp,
                     g_proxy_rec, g_mov_fmt, g_fps_fmt5, g_rec_status, g_still_stat, g_roll, g_pitch, g_imu_inv):
         assert _getter[4] == 0xD65F03C0, f"Cinema telemetry getter must end in ret: {[hex(x) for x in _getter]}"
     # Decode exact ADRP+ADD target VAs for Roll/Pitch/IMU_INV getters to prove 0 address drift!
@@ -651,7 +655,9 @@ def make_pool_header_text():
         return va
     assert _dec_getter_va(APPFW_GETTER_ROLL,    g_roll)    == APPFW_ROLL_OFF
     assert _dec_getter_va(APPFW_GETTER_PITCH,   g_pitch)   == APPFW_PITCH_OFF
-    assert _dec_getter_va(APPFW_GETTER_IMU_INV, g_imu_inv) == APPFW_IMU_INV_OFF
+    assert _dec_getter_va(APPFW_GETTER_IMU_INV,       g_imu_inv)       == APPFW_IMU_INV_OFF
+    assert _dec_getter_va(CHP_GETTER_TEMP_STATE_BOX,  g_chp_temp_box)  == CHP_OFF_TEMP_STATE_BOX
+    assert _dec_getter_va(CHP_GETTER_TEMP_STATE_BATT, g_chp_temp_batt) == CHP_OFF_TEMP_STATE_BATT
     g_sc_al      = struct.unpack("<8I", libsc.at(sc_alloc, 32))
     g_sc_fr      = struct.unpack("<8I", libsc.at(sc_free, 32))
     g_sc_xf      = struct.unpack("<8I", libsc.at(sc_xfer, 32))
@@ -726,8 +732,10 @@ def make_pool_header_text():
         f"#define CHP_GETTER_IMAGER_TEMP_C 0x{CHP_GETTER_IMAGER_TEMP_C:x}UL",
         f"#define CHP_OFF_IMAGER_TEMP_C   0x{CHP_OFF_IMAGER_TEMP_C:x}UL",
         f"#define CHP_OFF_BOARD_TEMP_C    0x{CHP_OFF_BOARD_TEMP_C:x}UL",
-        f"#define CHP_OFF_TEMP_STATE_BOX  0x{CHP_OFF_TEMP_STATE_BOX:x}UL",
-        f"#define CHP_OFF_TEMP_WARN_MAIN  0x{CHP_OFF_TEMP_WARN_MAIN:x}UL",
+        f"#define CHP_GETTER_TEMP_STATE_BOX  0x{CHP_GETTER_TEMP_STATE_BOX:x}UL",
+        f"#define CHP_OFF_TEMP_STATE_BOX     0x{CHP_OFF_TEMP_STATE_BOX:x}UL",
+        f"#define CHP_GETTER_TEMP_STATE_BATT 0x{CHP_GETTER_TEMP_STATE_BATT:x}UL",
+        f"#define CHP_OFF_TEMP_STATE_BATT    0x{CHP_OFF_TEMP_STATE_BATT:x}UL",
         f"#define CHP_GETTER_BATT_VOLT_MV 0x{CHP_GETTER_BATT_VOLT_MV:x}UL",
         f"#define CHP_OFF_BATT_VOLT_MV    0x{CHP_OFF_BATT_VOLT_MV:x}UL",
         f"#define CHP_OFF_DISPLAY_OUT     0x{CHP_OFF_DISPLAY_OUT:x}UL",
@@ -809,8 +817,10 @@ def make_pool_header_text():
         f"static const u32 G_CHP_FOCAL[5]    = {{ {fmt_u32(g_chp_focal)} }};",
         f"static const u32 G_CHP_FNO[5]      = {{ {fmt_u32(g_chp_fno)} }};",
         f"static const u32 G_CHP_FDIST[5]    = {{ {fmt_u32(g_chp_fdist)} }};",
-        f"static const u32 G_CHP_TEMP[5]     = {{ {fmt_u32(g_chp_temp)} }};",
-        f"static const u32 G_CHP_BATT[5]     = {{ {fmt_u32(g_chp_batt)} }};",
+        f"static const u32 G_CHP_TEMP[5]      = {{ {fmt_u32(g_chp_temp)} }};",
+        f"static const u32 G_CHP_TEMP_BOX[5]  = {{ {fmt_u32(g_chp_temp_box)} }};",
+        f"static const u32 G_CHP_TEMP_BATT[5] = {{ {fmt_u32(g_chp_temp_batt)} }};",
+        f"static const u32 G_CHP_BATT[5]      = {{ {fmt_u32(g_chp_batt)} }};",
         f"static const u32 G_CHP_DISP_SM[5]  = {{ {fmt_u32(g_chp_disp)} }};",
         f"static const u32 G_PROXY_REC_FN[5] = {{ {fmt_u32(g_proxy_rec)} }};",
         f"static const u32 G_MOV_FMT_FN[5]   = {{ {fmt_u32(g_mov_fmt)} }};",

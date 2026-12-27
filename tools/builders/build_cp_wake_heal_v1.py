@@ -433,7 +433,7 @@ def validate_raw(raw: bytes) -> tuple[int, int]:
 
 def build_region(region: Region) -> None:
     dlsym, recstat = appfw_prologues()
-    og_pool = _paths.find_file(region.pool_name, extra_dirs=(MOD_ROOT, _paths.work_dir("build_og_menu_v1")))
+    og_pool = _paths.find_file(region.pool_name, extra_dirs=(_paths.work_dir("build_og_menu_v1"), HELPER, MOD_ROOT))
     lines = transform_og_pool(og_pool, region)
     lines += [
         "static const u32 G_DLSYM[4] = {" + fmt_u32(dlsym) + "};",

@@ -524,37 +524,61 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
 
     read_fast_imu_rec(out);
 
+    for (u32 k = 0u; k < 6u; k++) out->diag_upm_w1[k] = 0xFFFFu;
+    out->diag_upm_box_raw     = 0xFFFFu;
+    out->diag_upm_alert_box   = 0xFFu;
+    out->diag_upm_alert_batt  = 0xFFu;
+    out->diag_appfw_imager_raw = 0x7FFFFFFF;
+    out->diag_appfw_board_raw  = 0x7FFFFFFF;
+
     i32 peak_upm_dc = VITALS_TEMP_INVALID_DC;
-    i32 cmos_c = 0, board_c = 0;
+    u32 peak_src    = VITALS_TSRC_NONE;
+    i32 disp_cmos_c = 0, disp_board_c = 0;
+    i32 appfw_cmos_c = 0, appfw_board_c = 0;
     u32 sony_warn = 0u, batt_mv = 0u, batt_pct = 0u, batt_min_hw = 0u;
     u32 mov_fmt = 0u, fps_code = 0u;
 
     /* 1. Primary Ver. 2.01 kernel upm.ko live thermistors + InfoLITHIUM battery sensors */
     {
         u8 r[16];
-        /* Imager (dev_id=2), Main Board (17/16/12/13), Set Temp (0) via sub=0x25 upm_senser_heat_info */
-        static const u8 heat_devs[6] = { 2u, 17u, 16u, 12u, 13u, 0u };
+        /* Real a7C II thermistors via sub=0x25 upm_senser_heat_info (0xFFFF = invalid sentinel):
+         *   2=IMAGER, 17=MAIN_BOARD, 13=BOARD_TEMP_0, 14=BOARD_TEMP_1, 16=PNL, 0=SET_TEMP.
+         * (Dropped dev_id=12 DEVICE_TEMP_ID_CFEX2 — a7C II has no CFexpress slot 2!) */
+        static const u8 heat_devs[6] = { 2u, 17u, 13u, 14u, 16u, 0u };
         for (u32 i = 0u; i < 6u; i++) {
             if (upm_query(0x25u, heat_devs[i], r)) {
-                i32 dc = vitals_upm_temp_to_dc(cv_rd16_le(r + 2u));
+                u16 raw_w1 = cv_rd16_le(r + 2u);
+                out->diag_upm_w1[i] = raw_w1;
+                i32 dc = vitals_upm_temp_to_dc(raw_w1);
                 if (dc != VITALS_TEMP_INVALID_DC) {
-                    if (heat_devs[i] == 2u && cmos_c == 0) cmos_c = (dc + 5) / 10;
-                    else if (heat_devs[i] != 2u && board_c == 0) board_c = (dc + 5) / 10;
-                    if (peak_upm_dc == VITALS_TEMP_INVALID_DC || dc > peak_upm_dc) peak_upm_dc = dc;
+                    if (heat_devs[i] == 2u && disp_cmos_c == 0) disp_cmos_c = (dc + 5) / 10;
+                    else if (heat_devs[i] != 2u && disp_board_c == 0) disp_board_c = (dc + 5) / 10;
+                    if (peak_upm_dc == VITALS_TEMP_INVALID_DC || dc > peak_upm_dc) {
+                        peak_upm_dc = dc;
+                        peak_src    = VITALS_TSRC_UPM_IMAGER + i;
+                    }
                 }
             }
         }
-        /* Box temperature (sub=0x1C) & Battery temperature (sub=0x01) */
+        /* Box temperature (sub=0x1C upm_senser_box_temperature) */
         if (upm_query(0x1Cu, 0u, r)) {
-            i32 bdc = vitals_upm_temp_to_dc(cv_rd16_le(r));
+            u16 raw_box = cv_rd16_le(r);
+            out->diag_upm_box_raw = raw_box;
+            i32 bdc = vitals_upm_temp_to_dc(raw_box);
             if (bdc != VITALS_TEMP_INVALID_DC) {
-                if (board_c == 0) board_c = (bdc + 5) / 10;
-                if (peak_upm_dc == VITALS_TEMP_INVALID_DC || bdc > peak_upm_dc) peak_upm_dc = bdc;
+                if (disp_board_c == 0) disp_board_c = (bdc + 5) / 10;
+                if (peak_upm_dc == VITALS_TEMP_INVALID_DC || bdc > peak_upm_dc) {
+                    peak_upm_dc = bdc;
+                    peak_src    = VITALS_TSRC_UPM_BOX;
+                }
             }
         }
-        if (peak_upm_dc == VITALS_TEMP_INVALID_DC && upm_query(0x01u, 0u, r)) {
-            i32 bt = (i32)(cv_i8)r[0];
-            if (bt > 0 && bt <= 95) peak_upm_dc = bt * 10;
+        /* Heat alert state directly from kernel upm.ko (sub=0x1B: 0=OK,1=PRE,2=NEAR,3=OFF,0xFF=UNK) */
+        if (upm_query(0x1Bu, 0u, r)) {
+            out->diag_upm_alert_box  = r[0];
+            out->diag_upm_alert_batt = r[1];
+            u32 uw = vitals_decode_upm_heat_alert(r[0], r[1]);
+            if (uw > sony_warn) sony_warn = uw;
         }
         /* InfoLITHIUM battery voltage (sub=0x04), percentage (sub=0x19), remaining min (sub=0x18) */
         for (u8 slot = 0u; slot <= 1u && batt_mv == 0u; slot++) {
@@ -571,17 +595,34 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
         }
     }
 
-    /* 2. Verified Ver. 2.01 appFw.so thermal warn flags, movie format & PRM fallbacks */
+    /* 2. Verified Ver. 2.01 appFw.so thermal warn flags, movie format & PRM fallbacks.
+     *    PRM_temperature_state_box (0x07E73728) & PRM_temperature_state_battery (0x07E73750):
+     *      0=UNKNOWN, 1=NORMAL (cool standby!), 2=PREHIGH, 3=NEARHIGH, 4=HIGH. */
     if (H.base >= 0x10000ULL) {
         if (prologue_ok(H.base, APPFW_GETTER_IMAGER_TEMP, G_IMAGER_TEMP, 5u)) {
             i32 tc = *(const volatile i32 *)(H.base + APPFW_IMAGER_TEMP_OFF);
-            if (cmos_c == 0 && tc > 0 && tc <= 120) cmos_c = tc;
-            sony_warn = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BOX_OFF) |
-                        *(const volatile u32 *)(H.base + APPFW_TEMP_WARN_MAIN_OFF);
+            out->diag_appfw_imager_raw = tc;
+            if (tc > 0 && tc <= 95) {
+                appfw_cmos_c = tc;
+                if (disp_cmos_c == 0) disp_cmos_c = tc;
+            }
         }
-        if (board_c == 0 && prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
+        if (prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
             i32 bc = *(const volatile i32 *)(H.base + APPFW_BOARD_TEMP_OFF);
-            if (bc > 0 && bc <= 120) board_c = bc;
+            out->diag_appfw_board_raw = bc;
+            if (bc > 0 && bc <= 95) {
+                appfw_board_c = bc;
+                if (disp_board_c == 0) disp_board_c = bc;
+            }
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_TEMP_BOX,  G_TEMP_BOX,  5u) &&
+            prologue_ok(H.base, APPFW_GETTER_TEMP_BATT, G_TEMP_BATT, 5u)) {
+            u32 box_st  = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BOX_OFF);
+            u32 batt_st = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BATT_OFF);
+            out->diag_appfw_box_state  = box_st;
+            out->diag_appfw_batt_state = batt_st;
+            u32 aw = vitals_decode_sony_temp_warn_201(box_st, batt_st);
+            if (aw > sony_warn) sony_warn = aw;
         }
         if (batt_mv == 0u && prologue_ok(H.base, APPFW_GETTER_BATT_VOLT, G_BATT_VOLT, 5u)) {
             u32 mv = *(const volatile u32 *)(H.base + APPFW_BATT_VOLT_OFF);
@@ -607,6 +648,7 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
                 i32 dc = vitals_sysfs_temp_to_dc(raw_t);
                 if (dc != VITALS_TEMP_INVALID_DC && (max_sysfs_dc == VITALS_TEMP_INVALID_DC || dc > max_sysfs_dc)) {
                     max_sysfs_dc = dc;
+                    peak_src     = VITALS_TSRC_SYSFS;
                 }
             }
         }
@@ -628,11 +670,19 @@ static void read_hw_telemetry(vitals_sample_t *out, u32 elapsed_s, u32 seq) {
         batt_pct = vitals_batt_mv_to_pct(batt_mv);
     }
 
+    /* Issue #11 rounding fix: fuse ONLY independent appFw integer-C readings against hi-res UPM/sysfs,
+     * NEVER rounded-up UPM whole-C values (keeps 47.5 C exact as 475 dC instead of rounding to 480 dC!). */
+    i32 fused_dc = vitals_fuse_temp_dc(max_sysfs_dc, appfw_cmos_c, appfw_board_c);
+    if (fused_dc != VITALS_TEMP_INVALID_DC && fused_dc != max_sysfs_dc) {
+        if (appfw_cmos_c > 0 && appfw_cmos_c * 10 == fused_dc) peak_src = VITALS_TSRC_APPFW_IMAGER;
+        else if (appfw_board_c > 0 && appfw_board_c * 10 == fused_dc) peak_src = VITALS_TSRC_APPFW_BOARD;
+    }
     out->sysfs_dc       = max_sysfs_dc;
-    out->cmos_c         = cmos_c;
-    out->board_c        = board_c;
+    out->cmos_c         = disp_cmos_c;
+    out->board_c        = disp_board_c;
     out->sony_temp_warn = sony_warn;
-    out->temp_dc        = vitals_fuse_temp_dc(max_sysfs_dc, cmos_c, board_c);
+    out->temp_dc        = fused_dc;
+    out->temp_src       = (fused_dc == VITALS_TEMP_INVALID_DC) ? VITALS_TSRC_NONE : peak_src;
     out->batt_mv        = batt_mv;
     out->batt_pct       = batt_pct;
     out->batt_est_min   = batt_min_hw ? batt_min_hw : vitals_calc_batt_est_min(batt_mv, batt_pct, out->rec_active);

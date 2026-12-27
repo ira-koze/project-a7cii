@@ -6,12 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-26T11:30:00Z</updated>
+  <updated>2026-12-27T11:20:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v43.1</id>
+    <title>Project a7C II v43.1 — Thermal/HOT! Fix (#11), 385/385 Cross-OS Pins (#12), macOS TCC USB (#13), BKID 0x00030072 Guard (#14), Zero-Popup Windows Hub &amp; Opt-In Pilot-AP</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v43.1" rel="alternate" type="text/html"/>
+    <updated>2026-12-27T11:20:00Z</updated>
+    <published>2026-12-27T11:20:00Z</published>
+    <category term="release"/>
+    <category term="wave-43"/>
+    <summary type="text">Wave 43.1 field-hardening release (v43.1, 385/385 bit-exact cross-OS SHA-256 pins verified across Windows x86_64 and Apple Silicon arm64, 0 NAND writes in default volatile RAM tier): fixes false standby HOT! and 104 C readings in Cinema Vitals, XPAN status pill, and Hardware Controls (#11: Ver. 2.01 Sony temp-warning LUT 1-based decode + 47.5 C rounding fix + CFEX2 probe removal + sentinel cap); resolves all 16/385 cross-OS pin mismatches (#12: refreshed 10 stale CP pins and fixed build_cp_wake_heal_v1.py pool precedence); adds macOS controlling-TTY sudo -k -H elevation and raw USB error classification in Studio Hub (#13); narrows the over-wide 16-byte BKID 0x00030072 NVRAM mirror guard at 0x01a533ac to the exact 1-byte stock flag 0x01a533b4 across all safe/multi Open Gate CP modules so per-body NVRAM flags never trigger false Step 3 refusals (#14); eliminates flashing Windows console windows from the packaged Studio Hub .exe; and adds a quietly tucked-away, double-confirmed opt-in Pilot-AP vault inside Safety &amp; Disclaimer (offline build/test/SD staging only; live NAND commands remain explicit manual Terminal CLI).</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v43.0</id>

@@ -373,13 +373,17 @@ static void read_hw_sensors(hwctrl_sensors_t *out, i32 cached_sysfs_dc) {
         }
         if (prologue_ok(H.base, APPFW_GETTER_IMAGER_TEMP, G_IMAGER_TEMP, 5u)) {
             i32 tc = *(const volatile i32 *)(H.base + APPFW_IMAGER_TEMP_OFF);
-            if (tc > 0 && tc <= 120) cmos_c = tc;
-            sony_warn = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BOX_OFF) |
-                        *(const volatile u32 *)(H.base + APPFW_TEMP_WARN_MAIN_OFF);
+            if (tc > 0 && tc <= 95) cmos_c = tc;
+        }
+        if (prologue_ok(H.base, APPFW_GETTER_TEMP_BOX,  G_TEMP_BOX,  5u) &&
+            prologue_ok(H.base, APPFW_GETTER_TEMP_BATT, G_TEMP_BATT, 5u)) {
+            u32 box_st  = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BOX_OFF);
+            u32 batt_st = *(const volatile u32 *)(H.base + APPFW_TEMP_STATE_BATT_OFF);
+            sony_warn = hwctrl_decode_sony_temp_warn_201(box_st, batt_st);
         }
         if (prologue_ok(H.base, APPFW_GETTER_BOARD_TEMP, G_BOARD_TEMP, 5u)) {
             i32 bc = *(const volatile i32 *)(H.base + APPFW_BOARD_TEMP_OFF);
-            if (bc > 0 && bc <= 120) board_c = bc;
+            if (bc > 0 && bc <= 95) board_c = bc;
         }
         if (prologue_ok(H.base, APPFW_GETTER_FINDER_FR, G_FINDER_FR, 5u)) {
             u32 fr = *(const volatile u32 *)(H.base + APPFW_FINDER_FR_OFF);

@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 43.0 (`v43.0`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 385-PIN SUITE" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 43.1 (`v43.1`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 385-PIN SUITE" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 62 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 63 steps; Full Flagship + --imola-master --bt-mic, 66 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 57 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 58 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 56 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
@@ -121,8 +121,8 @@ TEST_C2 = _LEGACY_TEST_C2 if _LEGACY_TEST_C2.is_dir() else KIT_C2
 CUSTOM_PINS = {
     (16, "outsz2560_safe_c2_v3"):      "71fe34d10d204b1c1ae71c89b0b110d7b8f5b226dc1ce0607c03d161aa6cb92b",
     (17, "outsz2560_safe_c2_v3"):      "0a0a837bd85f3860dfecb65795624ad15a85cd6425f45bb3dac3d3e80d39726f",
-    (16, "outsz2560_safe_pal_c2_v3"):  "cc46be3326df5932aecdb60a7f0acab748a83c1f4db2c7be2ddd64597544477f",
-    (17, "outsz2560_safe_pal_c2_v3"):  "6e6efcfb4d2f2917ab447ae86c8bd6d1cc6ac3ad6e65dfccfd98ec3385d970af",
+    (16, "outsz2560_safe_pal_c2_v3"):  "a2de46819140cf5cbbfbd96ed60651ed4b631cd197b1534e9e8b5c3c0d687c8a",
+    (17, "outsz2560_safe_pal_c2_v3"):  "311154b5c1c4c1a612cbbe7ebc4cd61f8cf9eb941b640a22419394190cd25b63",
     (19, "ogfile2560_safe_c2_v3"):     "c8a09ba4c1fce1da9364228823555aab1f9cceab2cd1693df3af89aecc49d4e7",
     (20, "ogfile2560_safe_c2_v3"):     "baddb98791363f65e13cf4b21fd843bcd2cb295e2ebc56b256611dbf14fc68a8",
     (19, "ogfile2560_safe_pal_c2_v3"): "a20ea3843a095b051d93d9e448efa34d57c52534d81434d94038139279fb3784",
@@ -143,14 +143,14 @@ CUSTOM_PINS = {
     # Wave 14.1 (#278): Cave 2 0x09be00..0x09c090 cross-codec open_fmt/reopen_flag/reopen_open_pending (+0x459f28) + Hook #23 RecvCallbackDecOpenComplete (0x103740) + state-8 INTERNAL_PAUSE EOF reopen fix + 0x10c9a8 720p 24.00p sp=0x34->0x11 fix + zero-wedge No-Proxy recovery
     (19, "play57proxy_c2_v2"):         "5b869e7676550cdc01a218e5c966612c4778f453bd3ca33966effc278631c8b6",
     (20, "play57proxy_c2_v2"):         "7187eb7d09424d5152b9ef1d4574c9405b79ec6a14dd2d384b4ac091eeca17c3",
-    (16, "og57cp_safe_c2_v2"):           "e64ff3f1325fbdd77632afbf28ea7e72442956d54af56563b4f7f4252f5cf0cd",
-    (17, "og57cp_safe_c2_v2"):           "fd1f7ff86c76f70acfd0404d885dc2a76aaecd32312dd67b4e3f307973c8fdbd",
-    (16, "og57cp_safe_pal_c2_v2"):       "8381bf76132bd5f6aeec841157061d0f4b803301ade6fb45a6ef695bc8cc7b0a",
-    (17, "og57cp_safe_pal_c2_v2"):       "19a5267b25c0c0fe02d89a3a2a795cce79d65cc465f83149d39473529700e264",
-    (16, "ogan69cp_safe_c2_v2"):         "59957b33a893eaa13fa325bd9a9aad5ee613a47c4ee6bcfb12b7a0dd02f39c68",
-    (17, "ogan69cp_safe_c2_v2"):         "bd9c04175d73d67087088270ab08c79458c3f799b9cd95526d0eb305036d292a",
-    (16, "ogan69cp_safe_pal_c2_v2"):     "6b9061433fb975d2354ef0e200d1e31dca0bdfe580a5956e435e13cd52951973",
-    (17, "ogan69cp_safe_pal_c2_v2"):     "928b431320cb28b7f781e527a8ff7a417b04732c001c1825ee618e6bce6c4aca",
+    (16, "og57cp_safe_c2_v2"):           "f828d7a2b2bb6a2ffc6c7aee455f0b821edc800f9af48b93f94e1a75fe9164d5",
+    (17, "og57cp_safe_c2_v2"):           "ee0d7a45e2b30536c649c1c055e73db20330401ee6663cb32f6abab3d9b058bb",
+    (16, "og57cp_safe_pal_c2_v2"):       "3a7dd8ad5edc6f8a8852aa0c3cddc3adced12c2f93d67ebbedab0fd3ee3b3b74",
+    (17, "og57cp_safe_pal_c2_v2"):       "81c055fb26016cb353de67b85f7d0709de7bb2f05fbb544a4777857a368d5bb6",
+    (16, "ogan69cp_safe_c2_v2"):         "cedc20cdab1d966c570aec95f58ffa287320ef9bb33e938097ddc9a3555af982",
+    (17, "ogan69cp_safe_c2_v2"):         "7b45a3ff41fad77d0a1294ef398faa2202ff73a6e50b5df5e209f4238163d3a5",
+    (16, "ogan69cp_safe_pal_c2_v2"):     "358a7b6a1d38342439dc8a1e636a108a92afcc81c27108a040a981bb2454525c",
+    (17, "ogan69cp_safe_pal_c2_v2"):     "f07dbeff35b365f871a4537d290125d722d939c5d61084549919fc6badc18ba9",
     (19, "ogfile57_safe_c2_v2"):         "8faa1c62b8f2a9d116347aa7e823cf4a5c309deae9f36c910b9f137224e01440",
     (20, "ogfile57_safe_c2_v2"):         "2ffba8b891418eeb8986787f8f9d44d6763e75d0d01807d96cc7903ecc967ad1",
     (19, "ogfile57_safe_pal_c2_v2"):     "b1e70cf45cc4868adce0ace6d002fc024fb2b2c7e9b6237dc3eb1d9d9435025d",
@@ -177,8 +177,8 @@ CUSTOM_PINS = {
     # Wave 25 Track D [P3-02]: Big6 Home v2 (strictly gates big6_clr_home_state on Movie/Stills sm == 2 || sm == 3)
     (19, "big6_home_c2_v2"):             "dac1fab28a8d5579eb6ea354953f2be65b5f4b7231f7581a8c57f001426d308f",
     (20, "big6_home_c2_v2"):             "7894f6fe7f4b51a0419a4f11a97cd76ac8871f52721b2bee0391d6be81bbe424",
-    (16, "cineei_cp_c2_v1"):             "db4d711dea4993749640810919b2c83245e12bd63a07e54e8c7e3bfa38b2fc2c",
-    (17, "cineei_cp_c2_v1"):             "73ea607c10ca15700fbd4058830737d0c0fd8bd2a20c6b733a9ed2708fdbb6e8",
+    (16, "cineei_cp_c2_v1"):             "8b40802dbc8b35b7abc2123843260f5bd45ed4ee06936ba6f2e6ab5e876958f6",
+    (17, "cineei_cp_c2_v1"):             "cfd6ef66970321342e4a7eab14cf8b1b02f7a061037521680637e7473519ee9d",
     # Wave 25 Track D [P3-01]: Cine EI v4 (preserves full Focus Peaking at clean Low Base ISO 800 / ei_idx <= 7u)
     (19, "cineei_ui_c2_v4"):             "cd86c83e720c39ef841d0e6ea1ae7e530681bdf002d7965ea97be19a70c89a55",
     (20, "cineei_ui_c2_v4"):             "f3f3ee420c548bfe65afe609ac3b5fd4dff16557d253e22b029e40f49f44c648",
@@ -205,10 +205,10 @@ CUSTOM_PINS = {
     (19, "bitrate_4k_pro_c2_v1"):        "5669937106df0325c4ed9c36f779a282950dd0f1deca4adf5d2b615c2433724b",
     (20, "bitrate_4k_pro_c2_v1"):        "24380801addf748ee27d35931e0e363b97304cd560fca6c36ba90bdbbb4c3a4e",
     # Wave 12 Track 3 (#233): 6-Mode Live Open Gate + mode-independent 5.7K/6.9K MP4 parser + 0 runtime .text Line B writes
-    (16, "og_multi_cp_c2_v1"):           "7ea18a063b24f4c85608b03e5814ba95992aceb8e062491f4a41d0b1484d24e9",
-    (17, "og_multi_cp_c2_v1"):           "bb785356aff868dc9ad3252ed4c2f397a7ddd3526c50e16d7f22b8aebad9d3cc",
-    (16, "og_multi_cp_pal_c2_v1"):       "dfd84749c8c96adb9c0292d9f9f01ee4407bcf4ddfc93eaf1fb9cd5e13f4a269",
-    (17, "og_multi_cp_pal_c2_v1"):       "23fd4ab36d4084f86cd34a5980520782da6a00b177de9318e8b7f8ff8482bc8d",
+    (16, "og_multi_cp_c2_v1"):           "9039160d772501a23b7b543f9120b0792f7e732ce233f95008ba6adb0598ca0f",
+    (17, "og_multi_cp_c2_v1"):           "32aa850c7e550502277bff92a9c327f221025556616ade37cfaa09c545dd780b",
+    (16, "og_multi_cp_pal_c2_v1"):       "356ded9bbae2ece54fb62a55f309c3bb72cefb740328fefd3b896d9ee696ad45",
+    (17, "og_multi_cp_pal_c2_v1"):       "97f36822747aae8dc851faecd94a6f19e2733b5c27d061127d600b9e6b978f1c",
     (19, "og_multi_file_c2_v1"):         "de149a1e2ef9eb697cc75a117b8840f0bd83d2b2be48785839f41b74fe4adf48",
     (20, "og_multi_file_c2_v1"):         "925493df4ed83c226e833134b750aa2f732f88206a389531fd0309935965650e",
     (19, "og_multi_file_pal_c2_v1"):     "a45ecdf9b9cc48e6ccdc9bf0e160f589eb222bcb9859aeb97b872fd659c14c57",
@@ -239,17 +239,17 @@ CUSTOM_PINS = {
     # Wave 39 Cinema Craft (#315/#319): XPAN CP (untouched!) + 9-Ratio Custom Crop + Leica M11 Upright XMP + Unified UTF-8 Middot Typography & L37 Shrink (65,048 B) + HUD Compositor (UXMB@+0x38 preserved)
     (16, "xpan_cp_c2_v1"):               "37cdd18c743b9ff37fcdb590728a04d8839c0c884ad648c6b8d23ec598032411",
     (17, "xpan_cp_c2_v1"):               "246ce347228a74ff942b52078e88a64bb1ecf883a21418bae9e6bb77436fc4c9",
-    (36, "xpan_stills_c2_v1"):           "e4c0700c636448ce9493aaa2d131900da62367f358481ac18c26e91f87a2a8d9",
-    (37, "xpan_stills_c2_v1"):           "a4426c8558ec3158c3040f84547c19a720eeff4cf74676759e00a91e779123b9",
-    (38, "xpan_stills_c2_v1"):           "36440cda9607452adcf175a711b46796b159e43150216d5aed7cebc11ef19b21",
+    (36, "xpan_stills_c2_v1"):           "2e7820c8cb91a32791eac3c72c52dd019d506af36a724aa0346812718d8e5111",
+    (37, "xpan_stills_c2_v1"):           "e1fac8e60c062d607ab23998ef185d13804f1a08c713982f62a96db5d1640c17",
+    (38, "xpan_stills_c2_v1"):           "0ef150f94aa278b7fb8eda69f5b4c1df5f2141eb093234540c11397b18631f04",
     # Wave 42.0 (#393): RAM-only CP Wake-Heal after Suspend-to-RAM + persistent GOLD NATV pill ("WAKE * FLIP STILLS") + auto-clear + L38 teardown.
     # Regional pools target NTSC multi + Gate 2F and PAL default multi + Gate 1 base respectively.
-    (36, "cp_wake_heal_c2_v1"):           "0084056a4fc3d51e5c8c4294a870b3ddde212ded54d115dc2a8876dd0f796e3e",
-    (37, "cp_wake_heal_c2_v1"):           "b98fffd87fc1acedc7993406e75be3728339280286d36a1089c98c963a4d3756",
-    (38, "cp_wake_heal_c2_v1"):           "73719cb114408813e8c25dcd681003c0968203f0dc9d418566b67ca3bdef74d1",
-    (36, "cp_wake_heal_pal_c2_v1"):       "06128f180273646dd53eb7a98da2b17209e12111a00cd945c20db7fd1d877a46",
-    (37, "cp_wake_heal_pal_c2_v1"):       "e38cec69e3369c8b4052baecf36740379c36ebeb43dba01b326629521417d289",
-    (38, "cp_wake_heal_pal_c2_v1"):       "fe2f934e7a92f93b7cf3aa15249b911dd4daa6d769f103813d27328a1ae03911",
+    (36, "cp_wake_heal_c2_v1"):           "3f156b8fbfceb29b33465cf3ea9e28410203377866f842f29aededfac4d03970",
+    (37, "cp_wake_heal_c2_v1"):           "f4ed3140a929e65655a3dbb0c2a5b19f71a058e88c7d66f31476144474227d02",
+    (38, "cp_wake_heal_c2_v1"):           "c170aff741baef9c7f695d2b8a9b5f8032d510f07b0fe0ebaf4d5c966b3f900b",
+    (36, "cp_wake_heal_pal_c2_v1"):       "729a7a3656f44c39bcd25e05b9d99cf03147796a8515acf397d22b6a4da097f3",
+    (37, "cp_wake_heal_pal_c2_v1"):       "140749370f92957da81d85d70386c294419ca4e4eddd06790fe6b44a2ee72f30",
+    (38, "cp_wake_heal_pal_c2_v1"):       "9606ee53ab8ec6f4fbaffb350df231c3c8c2d72340622c0e06c6a20ea7ee2855",
     # Wave 25 Track D [P2-03]: 11-Row Accelerated Stills Film FX (250ms burst lock retry + deferred disarm_pending 0-leak drain + UXMB toasts + Grain 0..9 + /DCIM/101CLEAN/)
     (36, "stills_fx_c2_v1"):             "9a404bdf33d37fa90f53e1aca1463b45e99d141fa087f3edb10a3eb29259e26c",
     (37, "stills_fx_c2_v1"):             "74cd986a8de3fe86638b95ba2b939b67d13a01b8bbe829ef3c38c5fbc06ff323",
@@ -280,10 +280,10 @@ CUSTOM_PINS = {
     (37, "focus_rack_c2_v1"):            "323a2a70a8b3c097f5c7c7d44e64ddea1b0cd9e2c73c86026e2c75c7f7d79ea8",
     (38, "focus_rack_c2_v1"):            "429a75c4a6c697957189704e20a93b0b5743ef188b3239baaaef0b7f80eef39d",
     # Wave 15.1 Track D (#317): Strongly-Ordered RAM alignment fixed (-mno-unaligned-access) + DfeCoreCtrl (0x00873fb0/0x00874094) + 1080p HD 0x004c0e1a fix + stock 50p/60p 2160 parity + unified ff60p_og32_file
-    (16, "og_multi_cp_w15_c2_v1"):       "5e603863008ff2e9cea97e60f59a18adaa795b43b23ef7414aaf4ee61257f583",
-    (17, "og_multi_cp_w15_c2_v1"):       "0b3fce15aff7c3967b6c9867171b06b4b043d14af39946aa2f3703a8d6000d26",
-    (16, "og_multi_cp_pal_w15_c2_v1"):   "58c2c337cf64a90b9ea30cdb57ed599bc54d410d56b98223db8112494566fe12",
-    (17, "og_multi_cp_pal_w15_c2_v1"):   "e0a41b617d18e7400786125e01df5d2cc15683f85e4a3dbd684f7eef3de0bd47",
+    (16, "og_multi_cp_w15_c2_v1"):       "c64c49f015bdc596732a36e446c60eb2e25d80445bc88a4aa3947bef0b0f5512",
+    (17, "og_multi_cp_w15_c2_v1"):       "3715e90aa19bf70af9b881e6481841ddc74c0906cc7fdf9d4f6fcb92dee0c3de",
+    (16, "og_multi_cp_pal_w15_c2_v1"):   "3a06c8765417debfa259cdd5f18030513125ce142f1556bd7e0bb61209517eb9",
+    (17, "og_multi_cp_pal_w15_c2_v1"):   "c3a877ac625c301b54354f7098bbb21e192b4a3ba550a0520932493f54f6f620",
     (19, "og_multi_file_w15_c2_v1"):     "0ec3d5d9b214d65fb785332158d7f2564da9eb6c707db6fb1418c851e1f17b5f",
     (20, "og_multi_file_w15_c2_v1"):     "ae0fa91d0b8f33bb08a08c75304120046cb1161af61dd5983780cee7bc0dbad6",
     (19, "og_multi_file_pal_w15_c2_v1"): "5c05c69d7d377b98592c95342dbc1cccf18ec02bcbc3652478ce34c228df01c1",
@@ -323,8 +323,8 @@ CUSTOM_PINS = {
     # Wave 19e (#388): Native-0x0821 8-Lane Dual-Core Gate 2F FF 4K 60p (8-lane MODE_SEL=0x08 r0111=0/r0652=3/r07d9=0 + live same-mode 0x0821->0x0821 SPI+SLVS-EC toggle in MainTick; default-OFF 0x00117000=0x46460000)
     (16, "ff60p_2f_8lane_c2_v1"):        "6f6cf6c1cd82d24e5c44792318311bac909d657e97404f23510f2a643ba1f1bd",
     (17, "ff60p_2f_8lane_c2_v1"):        "3c362f3ea6a52c1c2549d5dd0755a44602779004d6f220c838382f27ee348eef",
-    (16, "precap_cp_c2_v1"):             "c986a0c3875e4090be55862cc602fac15ee817eafad5047990b447cfa19b0cce",
-    (17, "precap_cp_c2_v1"):             "f62a3b71c1e7b1b2dedcf4c835bc29080127a43987b37e32f848790969d6e507",
+    (16, "precap_cp_c2_v1"):             "678f78fe7e15876709caa6d84a0af74e07020e57dd977f3ffeeaf4ca694c2140",
+    (17, "precap_cp_c2_v1"):             "c57477704e2e32ad7afd9bbf5ede8e5bd18b3c094e3feb8a09a71fe1324f3991",
     (19, "precap_ui_c2_v1"):             "76a960b482ada19fad7752f9ae1ceaa5a2af760d9cdfb4b6951fe8778fdb1a87",
     (20, "precap_ui_c2_v1"):             "5ce06942fb35c44d323d68885e21cbd453324df0a72ba799badfbda98ff026a2",
     # Wave 22: Opt-In Lab R&D Non-Licensed 100.00% FF 2x2-Binned 2.40:1 CinemaScope @ 119.88p / 100.00p (Stock FREE XAVC S HD 120p/100p, 0 LICENSE_TYPE_4K120P)
@@ -439,9 +439,9 @@ CUSTOM_PINS = {
     (37, "pro_audio_lab_c2_v1"):          "b27b7e7a5870b8023fcdbf7655b8865ffb639993511d70593c9ac4fac1646332",
     (38, "pro_audio_lab_c2_v1"):          "5c2e0db8c764a9003ee2e56a2bb4637c4641aa7c3ded79e69a7b94094c5dacd0",
     # Wave 39 Cinema Craft (#315/#319): True-Level Emerald Snap Horizon (Ver. 2.01 PRM 0x0F92/0x0F93) + Smart REC Dim/Tuck + Zero-Overlap HUD Grid
-    (36, "cinema_vitals_c2_v1"):          "9461bb31e33fad7927efde26a4d1020cbbb5de2d550b2937393ade06e63cbb52",
-    (37, "cinema_vitals_c2_v1"):          "9c6ec14900f73c3eda849dfbbf56e57a755e37357882b43f211b9a53002c8b7e",
-    (38, "cinema_vitals_c2_v1"):          "c672dfc9d20828f8a11b25266397b8de642b15d496886607d22cac953777789d",
+    (36, "cinema_vitals_c2_v1"):          "cef999c9ded00f5505e0baebcd3e740b861ee4ae5147621745e68d002f1625fb",
+    (37, "cinema_vitals_c2_v1"):          "4c720581a525b7eae7b8cd411359bae5f5bf760b6157002a8195e0a2a461db2f",
+    (38, "cinema_vitals_c2_v1"):          "4b413d0b1bb5e3b6345c4fb19a34ab552392d837b1ed645dae64941ec20ef825",
     (36, "cine_fiz_cue_c2_v1"):           "3de1d94785f7ad805fdbfbeb225b0cca1727031ed29ed1baccd842b19a07c626",
     (37, "cine_fiz_cue_c2_v1"):           "6c1d673f15fbfac30bb69114c9d6ddbf5f2c250055cf12eea21d15cd7e2ffacc",
     (38, "cine_fiz_cue_c2_v1"):           "8431ee678b93574ea106fcaeeeeca96ab41fa6ca5c8ce68017b7b5a7ad0acab0",
@@ -455,9 +455,9 @@ CUSTOM_PINS = {
     (37, "session_snap_c2_v1"):           "d896f53dde0a7ba385c0e18bbac3fbf26e7f37ee5f2409589a0aa9a392541e3b",
     (38, "session_snap_c2_v1"):           "78ba10b090f162c57902a9cdbe01df6b784a9ae44ba7260e3b41c3bb88062a42",
     # Wave 32 (v32.0): Hardware Cinema Control (G01 #15, 0x05A19C10), Native Vertical Display + NTSC/PAL Wake-Resume Skip (Tab 7 G06, 0 NVRAM), True 239.76p 10x / 200p 8x V-ROI S&Q
-    (36, "hw_cinema_ctrl_c2_v1"):         "292a504325f2295c43487587497671c0cc396a7f8682fcdb8f3278bc1532ec9f",
-    (37, "hw_cinema_ctrl_c2_v1"):         "e3e84e79612b2f3e4e8a79b4424b63ad7dd83e12059b954d538c9b2d47953037",
-    (38, "hw_cinema_ctrl_c2_v1"):         "0f2de9d1f56774791c9bf36c5e3086510f94e265d8b2f4c20a6e1dc412b95782",
+    (36, "hw_cinema_ctrl_c2_v1"):         "24c338bd87eb4c415cee7c8981251c24fa1885652fa9e82ef6302981d560e11c",
+    (37, "hw_cinema_ctrl_c2_v1"):         "b23aaead0dfbde2ef4eba8dc4f0992c399d9d67df859cdbc7947ccb861f01310",
+    (38, "hw_cinema_ctrl_c2_v1"):         "19a5631f5cd8cfc241a8920ae768cd5d00322b80752354be9effc0d2ee8ff927",
     (36, "vertical_ntsc_c2_v1"):          "f214f5e5c73efc469d9b4289023bd76b53822008a834a393f32b9f7d39aab84f",
     (37, "vertical_ntsc_c2_v1"):          "1c7c010a4dc5a8577339675d6fd74dffb14ab1a3d0d12994c846e2b6f108c071",
     (38, "vertical_ntsc_c2_v1"):          "60efda6b7463f00154c6074e1cf6b4c973863339d1a0fa28adef2e8ba561383d",

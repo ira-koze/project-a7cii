@@ -160,8 +160,10 @@ APPFW_GETTER_FLASH_S2       = 0x0286F9A4
 APPFW_FLASH_S2_OFF          = 0x07E76E30
 APPFW_GETTER_IMAGER_TEMP    = 0x0287AE30
 APPFW_IMAGER_TEMP_OFF       = 0x07E82E90
+APPFW_GETTER_TEMP_BOX       = 0x0286CF78
 APPFW_TEMP_STATE_BOX_OFF    = 0x07E73728
-APPFW_TEMP_WARN_MAIN_OFF    = 0x07E5DF90
+APPFW_GETTER_TEMP_BATT      = 0x0286CFA0
+APPFW_TEMP_STATE_BATT_OFF   = 0x07E73750
 APPFW_GETTER_BOARD_TEMP     = 0x0287AE58
 APPFW_BOARD_TEMP_OFF        = 0x07E82EB0
 APPFW_GETTER_FINDER_FR      = 0x028666A4
@@ -384,6 +386,8 @@ def build_pool_header(pool_h: Path):
     g_strobe         = struct.unpack("<5I", appfw.at(APPFW_GETTER_STROBE, 20))
     g_flash_s2       = struct.unpack("<5I", appfw.at(APPFW_GETTER_FLASH_S2, 20))
     g_imager_temp    = struct.unpack("<5I", appfw.at(APPFW_GETTER_IMAGER_TEMP, 20))
+    g_temp_box       = struct.unpack("<5I", appfw.at(APPFW_GETTER_TEMP_BOX, 20))
+    g_temp_batt      = struct.unpack("<5I", appfw.at(APPFW_GETTER_TEMP_BATT, 20))
     g_board_temp     = struct.unpack("<5I", appfw.at(APPFW_GETTER_BOARD_TEMP, 20))
     g_finder_fr      = struct.unpack("<5I", appfw.at(APPFW_GETTER_FINDER_FR, 20))
     g_lcd_mode       = struct.unpack("<5I", appfw.at(APPFW_GETTER_LCD_MODE, 20))
@@ -405,6 +409,8 @@ def build_pool_header(pool_h: Path):
     assert g_strobe[4]         == 0xD65F03C0
     assert g_flash_s2[4]       == 0xD65F03C0
     assert g_imager_temp[4]    == 0xD65F03C0
+    assert g_temp_box[4]       == 0xD65F03C0
+    assert g_temp_batt[4]      == 0xD65F03C0
     assert g_board_temp[4]     == 0xD65F03C0
     assert g_finder_fr[4]      == 0xD65F03C0
     assert g_lcd_mode[4]       == 0xD65F03C0
@@ -551,8 +557,10 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_FLASH_S2_OFF          0x{APPFW_FLASH_S2_OFF:x}UL",
         f"#define APPFW_GETTER_IMAGER_TEMP    0x{APPFW_GETTER_IMAGER_TEMP:x}UL",
         f"#define APPFW_IMAGER_TEMP_OFF       0x{APPFW_IMAGER_TEMP_OFF:x}UL",
+        f"#define APPFW_GETTER_TEMP_BOX       0x{APPFW_GETTER_TEMP_BOX:x}UL",
         f"#define APPFW_TEMP_STATE_BOX_OFF    0x{APPFW_TEMP_STATE_BOX_OFF:x}UL",
-        f"#define APPFW_TEMP_WARN_MAIN_OFF    0x{APPFW_TEMP_WARN_MAIN_OFF:x}UL",
+        f"#define APPFW_GETTER_TEMP_BATT      0x{APPFW_GETTER_TEMP_BATT:x}UL",
+        f"#define APPFW_TEMP_STATE_BATT_OFF   0x{APPFW_TEMP_STATE_BATT_OFF:x}UL",
         f"#define APPFW_GETTER_BOARD_TEMP     0x{APPFW_GETTER_BOARD_TEMP:x}UL",
         f"#define APPFW_BOARD_TEMP_OFF        0x{APPFW_BOARD_TEMP_OFF:x}UL",
         f"#define APPFW_GETTER_FINDER_FR      0x{APPFW_GETTER_FINDER_FR:x}UL",
@@ -593,6 +601,8 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_STROBE[5]         = {{ {fmt_u32(g_strobe)} }};",
         f"static const u32 G_FLASH_S2[5]       = {{ {fmt_u32(g_flash_s2)} }};",
         f"static const u32 G_IMAGER_TEMP[5]    = {{ {fmt_u32(g_imager_temp)} }};",
+        f"static const u32 G_TEMP_BOX[5]       = {{ {fmt_u32(g_temp_box)} }};",
+        f"static const u32 G_TEMP_BATT[5]      = {{ {fmt_u32(g_temp_batt)} }};",
         f"static const u32 G_BOARD_TEMP[5]     = {{ {fmt_u32(g_board_temp)} }};",
         f"static const u32 G_FINDER_FR[5]      = {{ {fmt_u32(g_finder_fr)} }};",
         f"static const u32 G_LCD_MODE[5]       = {{ {fmt_u32(g_lcd_mode)} }};",

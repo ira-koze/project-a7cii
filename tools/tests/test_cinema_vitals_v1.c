@@ -281,6 +281,36 @@ static void test_sysfs_and_fusion(void) {
     CHECK(vitals_upm_temp_to_dc(42u)     == 420, "UPM whole-C 42 -> 420 dC (42.0 C)");
     CHECK(vitals_upm_temp_to_dc(394u)    == 394, "UPM deci-C 394 -> 394 dC (39.4 C)");
     CHECK(vitals_upm_temp_to_dc(4180u)   == 418, "UPM centi-C 4180 -> 418 dC (41.8 C)");
+    /* Issue #11 regressions: reject raw 104 / 1040 / -27315 / 0xFFFE, decode 1-based Sony thermal state, & keep 47.5 C exact */
+    CHECK(vitals_upm_temp_to_dc(104u)    == VITALS_TEMP_INVALID_DC, "Issue #11: raw 104 (>95C) rejected -> INVALID");
+    CHECK(vitals_upm_temp_to_dc(1040u)   == VITALS_TEMP_INVALID_DC, "Issue #11: raw 1040 (104.0C) rejected -> INVALID");
+    CHECK(vitals_upm_temp_to_dc(0x954Du) == VITALS_TEMP_INVALID_DC, "Issue #11: upm.ko -27315 sentinel rejected");
+    CHECK(vitals_upm_temp_to_dc(0xFFFEu) == VITALS_TEMP_INVALID_DC, "Issue #11: 0xFFFE sentinel rejected");
+    CHECK(vitals_upm_temp_to_dc(475u)    == 475, "Issue #11: UPM 47.5 C -> exact 475 dC");
+    CHECK(vitals_fuse_temp_dc(475, 0, 0) == 475, "Issue #11: single 47.5 C UPM sample stays 475 (never rounded to 480!)");
+    CHECK(vitals_decode_sony_temp_warn_201(0u, 0u) == 0u, "Issue #11: UNKNOWN(0) -> no warn");
+    CHECK(vitals_decode_sony_temp_warn_201(1u, 1u) == 0u, "Issue #11: NORMAL(1) in cool standby -> no warn");
+    CHECK(vitals_decode_sony_temp_warn_201(2u, 1u) == 1u, "Issue #11: PREHIGH(2) -> warn level 1");
+    CHECK(vitals_decode_sony_temp_warn_201(1u, 3u) == 2u, "Issue #11: NEARHIGH(3) -> warn level 2");
+    CHECK(vitals_decode_sony_temp_warn_201(4u, 1u) == 3u, "Issue #11: HIGH(4) -> warn level 3");
+    CHECK(vitals_decode_upm_heat_alert(0u, 0xFFu)  == 0u, "Issue #11: UPM TA_ALERT_OK/UNKNOWN -> no warn");
+    CHECK(vitals_decode_upm_heat_alert(1u, 0u)     == 1u, "Issue #11: UPM TA_ALERT_PRE -> warn level 1");
+    {
+        vitals_session_t s475;
+        vitals_session_reset(&s475);
+        vitals_sample_t sp475;
+        memset(&sp475, 0, sizeof(sp475));
+        sp475.valid = 1u; sp475.temp_dc = vitals_fuse_temp_dc(475, 0, 0); sp475.sony_temp_warn = 0u;
+        CHECK(vitals_session_push(&s475, &sp475, 1u) == VITALS_SHIELD_EVT_NONE && s475.shield_active == 0u,
+              "Issue #11: 47.5 C sample never triggers 48.0 C Thermal Shield early");
+        vitals_sample_t sp_unc;
+        memset(&sp_unc, 0, sizeof(sp_unc));
+        sp_unc.valid = 1u; sp_unc.temp_dc = VITALS_TEMP_INVALID_DC; sp_unc.sony_temp_warn = 1u;
+        char ubuf[84];
+        (void)vitals_format_hud_pill(ubuf, sizeof(ubuf), &sp_unc, 0u);
+        CHECK(strstr(ubuf, "HEAT? --.-C") != NULL, "Issue #11: Vitals pill marks warn-without-temp explicitly as HEAT? --.-C");
+        CHECK(vitals_glyph_idx('?') == 51u, "Issue #11: '?' glyph mapped in Vitals 5x7 font");
+    }
     CHECK(vitals_upm_volt_to_mv(7840u)   == 7840u, "UPM mV 7840 -> 7840 mV");
     CHECK(vitals_upm_volt_to_mv(784u)    == 7840u, "UPM cV 784 -> 7840 mV");
     CHECK(vitals_upm_volt_to_mv(78u)     == 7800u, "UPM dV 78 -> 7800 mV");
