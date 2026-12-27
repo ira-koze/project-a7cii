@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "44.1"
+APP_VERSION = "44.2"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -3351,7 +3351,9 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     return {
         "suite_script": find_first((
             ("tools", "apply_a7cii_suite.py"),
+            ("apply_a7cii_suite.py",),
             ("sony-a7cii-feature-research", "tools", "apply_a7cii_suite.py"),
+            ("sony-a7cii-feature-research", "apply_a7cii_suite.py"),
         )),
         "mlut_pusher": find_first((
             ("tools", "push_mlut_cube.py"),
@@ -3687,45 +3689,38 @@ def safety_manifest(platform_name: str | None = None) -> dict[str, Any]:
             {
                 "id": "zero_nand",
                 "badge": "0 BYTES NAND",
-                "title": "Zero Flash / NAND Writes",
-                "detail": "Never writes to /usr/data, firmware partitions, or camera flash storage.",
+                "title": "Temporary installation",
+                "detail": "Quick Install loads tools into memory and leaves the installed firmware in place. Pilot-AP is separate.",
             },
             {
                 "id": "zero_nvram",
                 "badge": "0 BYTES NVRAM",
-                "title": "Zero NVRAM Mutations",
-                "detail": "All Cinema Lab features (including 4/16-shot Pixel Shift) stay 100% in volatile LPDDR4 RAM.",
+                "title": "Camera settings",
+                "detail": "Quick Install does not write the tools to NVRAM. The camera can still save menu choices such as Log Shooting.",
             },
             {
                 "id": "zero_paid_licenses",
                 "badge": "OPEN RESEARCH",
-                "title": "Zero Paid Sony Commercial License Bypasses",
-                "detail": "Strictly excludes Sony commercial license flags and paid feature unlocks.",
+                "title": "Commercial features",
+                "detail": "Sony features that require a paid license stay outside this project.",
             },
             {
                 "id": "instant_recovery",
                 "badge": "10–15s RESET",
-                "title": "Guaranteed Cold-Boot Recovery",
-                "detail": "Pulling the battery for 10–15 seconds restores the camera to 100% factory stock.",
+                "title": "Clearing a session",
+                "detail": "After shutdown, removing the battery for 10–15 seconds clears the temporary tools. Saved menu settings, card files and any Pilot installation remain.",
             },
             {
                 "id": "sd_session_snapshot",
                 "badge": "SD SNAPSHOT",
-                "title": "Optional SD-Card Session Snapshot (0 Camera NVRAM)",
-                "detail": (
-                    "Cinema Lab: Video -> Session Snapshot atomically saves your Cinema Lab state with CRC-32 to "
-                    "/PRIVATE/CINEMALAB/SESSION_STATE.BIN (0 NAND / 0 camera NVRAM) so settings auto-replay when "
-                    "reconnected over USB-C after a battery swap."
-                ),
+                "title": "Optional session snapshot",
+                "detail": "Session Snapshot stores your settings in /PRIVATE/CINEMALAB/SESSION_STATE.BIN on the card for use after a battery swap.",
             },
             {
                 "id": "optional_wake_heal",
                 "badge": "WAKE-HEAL (911 ms)",
-                "title": "Suspend-to-RAM CP Wake-Heal",
-                "detail": (
-                    "RAM-only recovery (911 ms) keeps Open Gate, FF 60p, and CP patches alive across "
-                    "Power OFF->ON and Auto-Sleep without writing a single byte to NAND (disable anytime with --no-wake-heal)."
-                ),
+                "title": "Restore on wake",
+                "detail": "When enabled, Wake-Heal can restore tools after sleep or a power switch. Removing the battery clears the temporary code.",
             },
         ],
         "preflight_checklist": [

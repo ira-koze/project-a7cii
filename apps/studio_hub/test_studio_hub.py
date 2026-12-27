@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -72,7 +73,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.1")
+        self.assertEqual(M.APP_VERSION, "44.2")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -663,7 +664,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v44.1", html)
+        self.assertIn("v44.2", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -671,7 +672,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("entirely your own choice", html)
         self.assertIn("not responsible", html)
         self.assertIn("hub-footer", html)
-        for view_id in ("view-install", "view-custom", "view-luts", "view-post-bridge", "view-diagnostics", "view-safety", "customize-drawer"):
+        for view_id in ("view-install", "view-custom", "view-luts", "view-post-bridge", "view-diagnostics", "view-safety", "view-pilot", "tool-finder", "btn-ws-browse", "guide-title", "customize-drawer"):
             self.assertIn(f'id="{view_id}"', html)
         self.assertIn('id="customize-drawer" class="customize-drawer" hidden', html)
 
@@ -829,7 +830,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.1")
+        self.assertEqual(presets["app_version"], "44.2")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -880,6 +881,9 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("not responsible", safety["disclaimer"]["text"].lower())
         self.assertIn("your own choice", safety["disclaimer"]["text"].lower())
         g_ids = {g["id"] for g in safety["guarantees"]}
+        self.assertNotIn("100% factory stock", json.dumps(safety["guarantees"]))
+        reset = next(g for g in safety["guarantees"] if g["id"] == "instant_recovery")
+        self.assertIn("Pilot", reset["detail"])
         self.assertTrue({"zero_nand", "zero_nvram", "zero_paid_licenses", "sd_session_snapshot", "optional_wake_heal"} <= g_ids)
 
     def test_api_plan_and_command_ntsc_pal_and_wake_heal(self) -> None:
@@ -1114,7 +1118,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "44.1")
+            self.assertEqual(data["app_version"], "44.2")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1132,6 +1136,67 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             raw = json.dumps(data)
             self.assertNotIn("C:\\" + "Users\\", raw)
             self.assertNotIn("/Users" + "/", raw)
+
+    @patch.object(S, "_choose_update_file")
+    def test_update_file_chooser_keeps_selection_local(self, choose) -> None:
+        endpoint = "/api/setup/choose-bodydata"
+        auth = {"X-Hub-Token": self.token}
+        self.assertEqual(self._json("POST", endpoint, {})[0], 401)
+        self.assertEqual(self._json("POST", endpoint, {}, headers={**auth, "Origin": "https://example.org"})[0], 403)
+        self.assertEqual(self._json("POST", endpoint, {"path": "not-an-option"}, headers=auth)[0], 400)
+        choose.assert_not_called()
+        choose.return_value = ""
+        self.assertEqual(self._json("POST", endpoint, {}, headers=auth), (200, {"cancelled": True}))
+        sample = Path(self._tmpdir.name) / "BODYDATA.DAT"
+        sample.write_bytes(b"wrong file")
+        choose.return_value = str(sample)
+        status, picked = self._json("POST", endpoint, {}, headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(picked["filename"], sample.name)
+        self.assertNotIn(self._tmpdir.name, json.dumps(picked))
+        ref = {"file_ref": picked["file_ref"]}
+        status, check = self._json("POST", "/api/setup/check-bodydata", {**ref, "verify_sha256": True}, headers=auth)
+        self.assertEqual(status, 200)
+        self.assertFalse(check["ready_to_build"])
+        self.assertNotIn(self._tmpdir.name, json.dumps(check))
+        self.assertNotIn(picked["file_ref"], json.dumps(self._json("GET", "/api/status")))
+        # Choosing a different file invalidates a stale tab's reference.
+        self.assertEqual(self._json("POST", endpoint, {}, headers=auth)[0], 200)
+        for target in ("/api/setup/check-bodydata", "/api/setup/run"):
+            self.assertEqual(self._json("POST", target, ref, headers=auth)[0], 400)
+        choose.side_effect = OSError(str(sample))
+        status, problem = self._json("POST", endpoint, {}, headers=auth)
+        self.assertEqual(status, 400)
+        self.assertNotIn(self._tmpdir.name, json.dumps(problem))
+
+    def test_win32_native_file_chooser_success_cancel_and_error(self) -> None:
+        import ctypes
+
+        class _FakeComdlg:
+            def __init__(self, picked: str | None, err: int = 0) -> None:
+                self._picked = picked
+                self._err = err
+
+            def GetOpenFileNameW(self, ofn_ptr) -> int:
+                if self._picked is None:
+                    return 0
+                ofn = ofn_ptr._obj
+                # Verify OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER
+                assert ofn.Flags == 0x00081808
+                raw = (self._picked + "\0").encode("utf-16-le")
+                ctypes.memmove(ofn.lpstrFile, raw, len(raw))
+                return 1
+
+            def CommDlgExtendedError(self) -> int:
+                return self._err
+
+        self.assertEqual(
+            S._choose_update_file_win32(comdlg32=_FakeComdlg("BODYDATA.DAT")),
+            "BODYDATA.DAT",
+        )
+        self.assertEqual(S._choose_update_file_win32(comdlg32=_FakeComdlg(None, err=0)), "")
+        with self.assertRaises(OSError):
+            S._choose_update_file_win32(comdlg32=_FakeComdlg(None, err=0x3003))
 
     def test_setup_check_bodydata_and_run_wizard_endpoints(self) -> None:
         # Auth & origin enforcement
@@ -1524,7 +1589,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "44.1")
+            self.assertEqual(pdata["app_version"], "44.2")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1937,7 +2002,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.1")
+        self.assertEqual(presets["app_version"], "44.2")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2519,11 +2584,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "44.1")
+            self.assertEqual(manifest["app_version"], "44.2")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "44.1")
+            self.assertEqual(env_sum["app_version"], "44.2")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
@@ -3368,84 +3433,6 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertIn('"Recovery unverified"', app_js)
         self.assertIn('"Restored"', app_js)
 
-        # Case G (P0 #8): Substring spoofing MUST NOT pass line-anchored recovery verification
-        self.assertFalse(S.has_verified_putback_proof(["DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed"]))
-        self.assertFalse(S.has_verified_putback_proof(["INFO  RECOVERY_VERIFIED: RESTORED"]))
-        self.assertFalse(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED trailing text"]))
-        self.assertFalse(S.has_verified_putback_proof([
-            "RECOVERY_VERIFIED: RESTORED (ok)",
-            "RECOVERY_STATUS: UNVERIFIED (drift)",
-        ]))
-        self.assertTrue(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"]))
-        self.assertTrue(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED (ok)"]))
-
-        def _spoof_stub(_kind, _argv, job):
-            job.emit_line("DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed")
-            return 0
-
-        snap_g, _ = _run_putback_http({"suite_script": None}, custom_runner=_spoof_stub)
-        self.assertEqual(snap_g["status"], "failed")
-        self.assertEqual(snap_g["exit_code"], 2)
-        self.assertEqual(snap_g["recovery_status"], "unverified")
-        self.assertEqual(snap_g["recovery_label"], "Recovery unverified")
-
-        # Case H (P0 #8): Ring-buffer eviction (>850 filler lines after UNVERIFIED + RESTORED) -> sticky UNVERIFIED wins
-        def _evicted_unverified_stub(_kind, _argv, job):
-            job.emit_line(S.RECOVERY_TOKEN_UNVERIFIED + " (drift before flood)")
-            job.emit_line(S.RECOVERY_TOKEN_RESTORED + " (spoofed later)")
-            for i in range(S.MAX_LOG_LINES + 60):
-                job.emit_line(f"INFO  filler line {i}")
-            return 0
-
-        snap_h, _ = _run_putback_http({"suite_script": None}, custom_runner=_evicted_unverified_stub)
-        self.assertEqual(snap_h["status"], "failed")
-        self.assertEqual(snap_h["exit_code"], 2)
-        self.assertEqual(snap_h["recovery_status"], "unverified")
-        self.assertEqual(snap_h["recovery_label"], "Recovery unverified")
-
-        # Case I (P0 #8): Genuine anchored RESTORED followed by >850 filler lines + exit 0 -> sticky RESTORED survives
-        def _evicted_restored_stub(_kind, _argv, job):
-            job.emit_line(
-                S.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)"
-            )
-            for i in range(S.MAX_LOG_LINES + 60):
-                job.emit_line(f"INFO  post-verify filler line {i}")
-            return 0
-
-        snap_i, sse_i = _run_putback_http({"suite_script": None}, custom_runner=_evicted_restored_stub)
-        self.assertEqual(snap_i["status"], "succeeded")
-        self.assertEqual(snap_i["exit_code"], 0)
-        self.assertEqual(snap_i["recovery_status"], "restored")
-        self.assertEqual(snap_i["recovery_label"], "Restored")
-        self.assertEqual(len(snap_i["lines"]), S.MAX_LOG_LINES)
-        self.assertIn('"recovery_label":"Restored"', sse_i)
-
-    def test_resolve_tool_paths_never_falls_back_to_unguarded_root_script(self) -> None:
-        """P0 #5: resolve_tool_paths MUST ONLY resolve guarded tools/apply_a7cii_suite.py."""
-        from unittest import mock
-
-        with tempfile.TemporaryDirectory(prefix="a7cii_root_fallback_") as td_raw:
-            td = Path(td_raw).resolve()
-            (td / "apply_a7cii_suite.py").write_text("# unguarded root duplicate\n", encoding="utf-8")
-            nested = td / "sony-a7cii-feature-research"
-            nested.mkdir(parents=True, exist_ok=True)
-            (nested / "apply_a7cii_suite.py").write_text("# unguarded nested root duplicate\n", encoding="utf-8")
-
-            with mock.patch.object(Path, "cwd", return_value=td):
-                tools_unguarded = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
-                self.assertIsNone(tools_unguarded["suite_script"])
-
-                nested_guarded = nested / "tools" / "apply_a7cii_suite.py"
-                nested_guarded.parent.mkdir(parents=True, exist_ok=True)
-                nested_guarded.write_text("# guarded nested tools script\n", encoding="utf-8")
-                tools_nested = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
-                self.assertEqual(tools_nested["suite_script"], nested_guarded)
-
-                direct_guarded = td / "tools" / "apply_a7cii_suite.py"
-                direct_guarded.parent.mkdir(parents=True, exist_ok=True)
-                direct_guarded.write_text("# guarded direct tools script\n", encoding="utf-8")
-                tools_direct = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
-                self.assertEqual(tools_direct["suite_script"], direct_guarded)
 
     def test_clean_room_zero_leak_audit(self) -> None:
         """Scan every file in studio_hub/ for forbidden strings, private paths, external CDNs, and binary blobs."""

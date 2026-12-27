@@ -66,21 +66,21 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '44.1'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 388; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '44.2'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 388; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
           $proc = Start-Process -FilePath $exe -ArgumentList "--no-browser", "--port", "18766" -PassThru
           try {
             $pyCode = @(
-              'import io, json, re, time, urllib.request, zipfile'
+              'import io, json, re, time, urllib.error, urllib.request, zipfile'
               'last_err = None'
               'for _ in range(40):'
               '    try:'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "44.1", data'
+              '            assert data["app_version"] == "44.2", data'
               '            assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
               '            assert r3.status == 200'
@@ -105,7 +105,7 @@ jobs:
               '            zraw = rz.read()'
               '            with zipfile.ZipFile(io.BytesIO(zraw), "r") as zf:'
               '                zm = json.loads(zf.read("manifest.json").decode("utf-8"))'
-              '                assert zm.get("app_version") == "44.1" and zm.get("privacy_scrubbed") is True, zm'
+              '                assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm'
               '        with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:'
               '            assert r8.status == 200'
               '            sr = json.loads(r8.read().decode("utf-8"))'
@@ -113,7 +113,7 @@ jobs:
               '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
               '            assert r2.status == 200'
               '            html = r2.read().decode("utf-8")'
-              '            assert "v44.1" in html'
+              '            assert "v44.2" in html'
               '            m_tok = re.search(r''hub-session-token"\s+content="([^"]+)"'', html)'
               '            assert m_tok, "missing hub-session-token"'
               '            req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})'
@@ -124,7 +124,13 @@ jobs:
               '        for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):'
               '            with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:'
               '                assert ra.status == 200 and len(ra.read()) > 0, asset_path'
-              '        print("Live smoke test OK: v44.1")'
+              '        req_pick = urllib.request.Request("http://127.0.0.1:18766/api/setup/choose-bodydata", data=b"{}", headers={"Content-Type": "application/json"})'
+              '        try:'
+              '            urllib.request.urlopen(req_pick, timeout=2)'
+              '            raise AssertionError("choose-bodydata should require auth")'
+              '        except urllib.error.HTTPError as he:'
+              '            assert he.code == 401, he.code'
+              '        print("Live smoke test OK: v44.2")'
               '        break'
               '    except Exception as exc:'
               '        last_err = exc'
@@ -187,13 +193,13 @@ jobs:
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           python3 -B - <<'PY'
-          import io, json, re, time, urllib.request, zipfile
+          import io, json, re, time, urllib.error, urllib.request, zipfile
           for _ in range(40):
               try:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "44.1", data
+                      assert data["app_version"] == "44.2", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -217,7 +223,7 @@ jobs:
                       assert rz.status == 200
                       with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
                           zm = json.loads(zf.read("manifest.json").decode("utf-8"))
-                          assert zm.get("app_version") == "44.1" and zm.get("privacy_scrubbed") is True, zm
+                          assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
                       assert r8.status == 200
                       sr = json.loads(r8.read().decode("utf-8"))
@@ -225,7 +231,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
                       html = r2.read().decode("utf-8")
-                      assert "v44.1" in html
+                      assert "v44.2" in html
                       m_tok = re.search(r'hub-session-token"\s+content="([^"]+)"', html)
                       assert m_tok, "missing hub-session-token"
                       req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})
@@ -236,7 +242,13 @@ jobs:
                   for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):
                       with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:
                           assert ra.status == 200 and len(ra.read()) > 0, asset_path
-                  print("macOS live smoke test OK: v44.1")
+                  req_pick = urllib.request.Request("http://127.0.0.1:18766/api/setup/choose-bodydata", data=b"{}", headers={"Content-Type": "application/json"})
+                  try:
+                      urllib.request.urlopen(req_pick, timeout=2)
+                      raise AssertionError("choose-bodydata should require auth")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  print("macOS live smoke test OK: v44.2")
                   break
               except Exception:
                   time.sleep(0.25)
@@ -291,13 +303,13 @@ jobs:
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           python3 -B - <<'PY'
-          import io, json, re, time, urllib.request, zipfile
+          import io, json, re, time, urllib.error, urllib.request, zipfile
           for _ in range(40):
               try:
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
                       assert r.status == 200
                       data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "44.1", data
+                      assert data["app_version"] == "44.2", data
                       assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
                       assert r3.status == 200
@@ -321,7 +333,7 @@ jobs:
                       assert rz.status == 200
                       with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
                           zm = json.loads(zf.read("manifest.json").decode("utf-8"))
-                          assert zm.get("app_version") == "44.1" and zm.get("privacy_scrubbed") is True, zm
+                          assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm
                   with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
                       assert r8.status == 200
                       sr = json.loads(r8.read().decode("utf-8"))
@@ -329,7 +341,7 @@ jobs:
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
                       html = r2.read().decode("utf-8")
-                      assert "v44.1" in html
+                      assert "v44.2" in html
                       m_tok = re.search(r'hub-session-token"\s+content="([^"]+)"', html)
                       assert m_tok, "missing hub-session-token"
                       req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})
@@ -340,7 +352,13 @@ jobs:
                   for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):
                       with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:
                           assert ra.status == 200 and len(ra.read()) > 0, asset_path
-                  print("Linux live smoke test OK: v44.1")
+                  req_pick = urllib.request.Request("http://127.0.0.1:18766/api/setup/choose-bodydata", data=b"{}", headers={"Content-Type": "application/json"})
+                  try:
+                      urllib.request.urlopen(req_pick, timeout=2)
+                      raise AssertionError("choose-bodydata should require auth")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  print("Linux live smoke test OK: v44.2")
                   break
               except Exception:
                   time.sleep(0.25)

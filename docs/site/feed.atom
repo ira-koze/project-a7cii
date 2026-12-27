@@ -6,12 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-27T17:45:00Z</updated>
+  <updated>2026-12-27T23:25:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.2</id>
+    <title>Project a7C II v44.2 — Studio Hub Motion-Graphics Presets, Native Win32/macOS File Chooser &amp; Interactive Site Overview</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v44.2" rel="alternate" type="text/html"/>
+    <updated>2026-12-27T23:25:00Z</updated>
+    <published>2026-12-27T23:25:00Z</published>
+    <category term="release"/>
+    <category term="wave-44"/>
+    <summary type="text">v44.2 upgrades both Cinema Lab Studio Hub and the Project a7C II overview site with hardware-authentic motion graphics: Studio Hub adds animated Cinema Flagship Open Gate framing, grouped Film &amp; Stills photo prints, tactile Custom Pick module controls, an interactive 3:2 / 16:9 / 9:16 Open Gate framing lesson, a guided 3-step Setup/Verify/Camera stepper, and a native OS BODYDATA.DAT file chooser (Win32 comdlg32.GetOpenFileNameW + macOS osascript) that keeps local paths off the browser; the overview website adds an animated 3:2 / 16:9 / 2.40:1 viewfinder comparison, live Full-frame 4K 60p, Film looks wipe, and real pixel-computed Canvas luminance waveform cards, plus matching visual preset previews inside Try Studio Hub.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.1</id>

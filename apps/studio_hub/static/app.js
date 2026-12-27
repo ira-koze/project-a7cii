@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v44.1 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v44.2 Client
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -8,7 +8,7 @@
     (document.querySelector('meta[name="hub-session-token"]') || {}).content || "";
 
   const TOP_TAB_VIEWS = ["install", "custom", "luts", "post-bridge", "diagnostics"];
-  const ALL_VIEWS = [...TOP_TAB_VIEWS, "safety"];
+  const ALL_VIEWS = [...TOP_TAB_VIEWS, "safety", "pilot"];
 
   const LAB_WAKE_HEAL_ENGINES = new Set([
     "allfps",
@@ -22,8 +22,7 @@
     "gate3_pal50",
   ]);
 
-  const prefersReduced =
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
   const isFinePointer =
     window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
@@ -94,20 +93,17 @@
     {
       id: "flagship",
       label: "Cinema Flagship",
-      icon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M10 5l-3 5m9-5-3 5"/>',
-      desc: "Full-frame 4K and Open Gate",
+      desc: "Full-frame 4K video and Open Gate",
     },
     {
       id: "film_stills",
       label: "Film & Stills",
-      icon: '<path d="M7 7l2-3h6l2 3h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
-      desc: "Film looks, grain and panoramas",
+      desc: "Film looks and panoramas",
     },
     {
       id: "custom",
       label: "Custom Pick",
-      icon: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
-      desc: "Choose individual modules",
+      desc: "Choose your own tools",
     },
   ];
 
@@ -127,6 +123,7 @@
     customizeOpen: false,
     techDetails: false,
     activeQuickPick: null,
+    pickingCustom: false,
     activityExpanded: false,
     autoRestore: false,
     soocRecipes: [],
@@ -240,7 +237,7 @@
       indicator.style.opacity = "";
       if (!initialized) {
         initialized = true;
-        if (prefersReduced) {
+        if (motionPreference.matches) {
           container.classList.add("glide-ready");
         } else {
           requestAnimationFrame(() => {
@@ -273,59 +270,34 @@
   function setSmoothDrawerVisible(el, show) {
     if (!el) return;
     const prev = drawerAnims.get(el);
+    if (prev?.opening === show || (!prev && el.hidden === !show)) return;
+    // Reversing a selection mid-transition starts at the current size.
+    const start = el.getBoundingClientRect().height;
+    const opacity = el.hidden ? 0 : Number(getComputedStyle(el).opacity);
     if (prev) {
       prev.cancel();
       drawerAnims.delete(el);
-      el.style.overflow = "";
     }
-    if (prefersReduced || typeof el.animate !== "function") {
+    el.hidden = false;
+    el.style.overflow = "";
+    const end = show ? el.getBoundingClientRect().height : 0;
+    if (motionPreference.matches || !el.animate || start === end) {
       el.hidden = !show;
-      el.style.height = "";
-      el.style.overflow = "";
       return;
     }
-    if (show) {
-      if (!el.hidden) return;
-      el.hidden = false;
-      const targetH = el.scrollHeight;
-      if (targetH <= 0) return;
-      el.style.overflow = "hidden";
-      const anim = el.animate(
-        [
-          { height: "0px", opacity: 0 },
-          { height: `${targetH}px`, opacity: 1 },
-        ],
-        { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }
-      );
-      drawerAnims.set(el, anim);
-      anim.onfinish = () => {
-        el.style.height = "";
-        el.style.overflow = "";
-        drawerAnims.delete(el);
-      };
-    } else {
-      if (el.hidden) return;
-      const startH = el.offsetHeight;
-      if (startH <= 0) {
-        el.hidden = true;
-        return;
-      }
-      el.style.overflow = "hidden";
-      const anim = el.animate(
-        [
-          { height: `${startH}px`, opacity: 1 },
-          { height: "0px", opacity: 0 },
-        ],
-        { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
-      );
-      drawerAnims.set(el, anim);
-      anim.onfinish = () => {
-        el.hidden = true;
-        el.style.height = "";
-        el.style.overflow = "";
-        drawerAnims.delete(el);
-      };
-    }
+    el.style.overflow = "hidden";
+    const anim = el.animate(
+      [{ height: start + "px", opacity }, { height: end + "px", opacity: show ? 1 : 0 }],
+      { duration: show ? 430 : 260, easing: "cubic-bezier(.22, .82, .23, 1)" }
+    );
+    anim.opening = show;
+    drawerAnims.set(el, anim);
+    anim.onfinish = () => {
+      if (drawerAnims.get(el) !== anim) return;
+      el.hidden = !show;
+      el.style.overflow = "";
+      drawerAnims.delete(el);
+    };
   }
 
   let toastTimer = null;
@@ -337,7 +309,7 @@
     clearTimeout(toastHideTimer);
     el.textContent = msg;
     el.classList.remove("hidden");
-    if (prefersReduced) {
+    if (motionPreference.matches) {
       el.setAttribute("data-open", "true");
     } else {
       el.setAttribute("data-open", "false");
@@ -345,7 +317,7 @@
     }
     toastTimer = setTimeout(() => {
       el.setAttribute("data-open", "false");
-      if (prefersReduced) {
+      if (motionPreference.matches) {
         el.classList.add("hidden");
       } else {
         toastHideTimer = setTimeout(() => el.classList.add("hidden"), 200);
@@ -430,11 +402,18 @@
 
   /* ── VIEW NAVIGATION ────────────────────────────────────────────────── */
 
-  function switchView(viewId, shouldFocusTab = false) {
+  function switchView(viewId, shouldFocusTab = false, record = true) {
     if (!ALL_VIEWS.includes(viewId)) return;
     const changingView = viewId !== state.activeView;
+    if (record && changingView) {
+      // Arrowing through tabs should not add an entry for each key press.
+      const url = "#" + viewId;
+      if (shouldFocusTab) history.replaceState(null, "", url);
+      else history.pushState(null, "", url);
+    }
     state.activeView = viewId;
     $("safety-pill").setAttribute("aria-pressed", String(viewId === "safety"));
+    $("nav-pilot").setAttribute("aria-pressed", String(viewId === "pilot"));
     closeOverflowMenu();
 
     for (const id of ALL_VIEWS) {
@@ -452,7 +431,7 @@
       if (nav) {
         nav.classList.toggle("active", active);
         nav.setAttribute("aria-selected", String(active));
-        nav.tabIndex = active || (viewId === "safety" && id === "install") ? 0 : -1;
+        nav.tabIndex = active || (!TOP_TAB_VIEWS.includes(viewId) && id === "install") ? 0 : -1;
         if (active && shouldFocusTab) nav.focus({ preventScroll: true });
       }
     }
@@ -526,7 +505,7 @@
     if (cb) cb.checked = watching;
     if (badge) {
       badge.dataset.active = String(watching);
-      badge.setAttribute("aria-pressed", String(watching));
+      badge.setAttribute("aria-label", "Auto-Restore settings, " + (watching ? "on" : "off"));
     }
 
     if (pill) {
@@ -586,7 +565,7 @@
     if (cb) cb.checked = want;
     if (badge) {
       badge.dataset.active = String(want);
-      badge.setAttribute("aria-pressed", String(want));
+      badge.setAttribute("aria-label", "Auto-Restore settings, " + (want ? "on" : "off"));
     }
 
     if (!persist) return;
@@ -629,6 +608,7 @@
     const keepPal = Boolean(state.config.pal);
     const keepImola = Boolean(state.config.imola_master);
     state.activePreset = presetId;
+    state.pickingCustom = presetId === "custom";
 
     if (presetId === "film_stills") {
       const allKeys = (state.catalog?.modules || []).map((m) => m.key);
@@ -978,6 +958,7 @@
       updateInstallSubtitle(state.lastPlan);
       renderPreflightHints(state.lastPlan.preflight_hints, $("preflight-hints"), true);
     }
+    renderGuide();
     requestAnimationFrame(() => shellGlide.sync());
   }
 
@@ -1030,16 +1011,26 @@
       arcade: false,
       disabled_modules: [...(c.disabled_modules || [])],
     };
-    showToast(`Selected ${qp.label}.`);
-    syncAll();
+    syncAll(qp.id);
   }
 
   function renderCustomQuickPicks() {
     const bar = $("custom-pick-bar");
     const grid = $("custom-pick-grid");
     if (!bar || !grid) return;
-    const show = state.activePreset === "custom" || state.activePreset === "lab_silicon" || state.activePreset === "menus_only";
-    setSmoothDrawerVisible(bar, show);
+    if (!state.pickingCustom || state.activePreset !== "custom") {
+      setSmoothDrawerVisible(bar, false);
+      return;
+    }
+    const summaries = {
+      ff60p_minimal: ["Full-frame 4K", "Keep the standard 16:9 frame at 50p or 60p."],
+      ff60p_wake_heal: ["Full-frame 4K with wake recovery", "Restore the video tools when your camera wakes."],
+      allfps_og: ["Open Gate at multiple frame rates", "Keep the taller 3:2 frame when switching frame rates."],
+      menus_tools_only: ["Tools for standard video", "Keep the stock crop and add shutter angle, exposure scopes and film looks."],
+    };
+    $("quick-pick-hint").textContent = state.activeQuickPick
+      ? "Combination selected. Review the settings below or fine-tune individual tools."
+      : "Your current settings stay in place until you choose a combination.";
     const picks = state.catalog?.custom_quick_picks || [];
     const focused = grid.contains(document.activeElement) ? document.activeElement.dataset.quickPick : null;
     grid.innerHTML = "";
@@ -1050,47 +1041,85 @@
       btn.className = "quick-pick-card" + (isCur ? " active" : "");
       btn.dataset.quickPick = qp.id;
       btn.setAttribute("aria-pressed", String(isCur));
+      const [title, description] = !state.techDetails && summaries[qp.id] || [qp.label, qp.summary];
       btn.innerHTML = `
-        <div class="quick-pick-head">
-          <span class="quick-pick-title">${escapeHtml(qp.label)}</span>
-          <span class="preset-tag">${escapeHtml(qp.badge)}</span>
-        </div>
-        <span class="quick-pick-desc">${escapeHtml(qp.summary)}</span>
+        <span class="quick-pick-head">
+          <span class="quick-pick-title">${escapeHtml(title)}</span>
+          <span class="preset-tag tech-only-inline">${escapeHtml(qp.badge)}</span>
+        </span>
+        <span class="quick-pick-desc">${escapeHtml(description)}</span>
       `;
       btn.addEventListener("click", () => applyQuickPick(qp));
       grid.appendChild(btn);
       if (qp.id === focused) btn.focus({ preventScroll: true });
     }
+    setSmoothDrawerVisible(bar, true);
+  }
+
+  // Keep the illustrations mounted across settings changes. Each scene
+  // runs once on selection or deliberate hover and rests on its key frame.
+  function playScene(card) {
+    if (motionPreference.matches || document.hidden || state.activeView !== "install") return;
+    if (card.classList.contains("playing")) return;
+    card.classList.add("playing");
+  }
+
+  function makePresetCard(preset) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset-card";
+    button.setAttribute("role", "radio");
+    button.dataset.preset = preset.id;
+    button.append($("art-" + preset.id).content.cloneNode(true));
+    button.insertAdjacentHTML("beforeend", `
+      <span class="preset-caption">
+        <span class="preset-name">${escapeHtml(preset.label)}</span>
+        <span class="preset-desc">${escapeHtml(preset.desc)}</span>
+      </span>
+      <span class="preset-radio" aria-hidden="true"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 6"/></svg></span>
+    `);
+    let hoverTimer;
+    button.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") hoverTimer = setTimeout(() => playScene(button), 140);
+    });
+    button.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
+    button.addEventListener("animationend", event => {
+      if (["matte-bottom", "lift-print", "switch-on"].includes(event.animationName)) button.classList.remove("playing");
+    });
+    button.addEventListener("click", () => {
+      if (state.activePreset !== preset.id) return applyPreset(preset.id);
+      if (preset.id === "custom" && !state.pickingCustom) {
+        state.pickingCustom = true;
+        renderCustomQuickPicks();
+      }
+      playScene(button);
+    });
+    return button;
   }
 
   function renderPresets() {
     const grid = $("preset-grid");
-    const hadFocus = grid.contains(document.activeElement);
-    grid.replaceChildren();
-
-    for (const p of CURATED_PRESETS) {
-      const active =
-        state.activePreset === p.id ||
-        (p.id === "custom" && (state.activePreset === "lab_silicon" || state.activePreset === "menus_only"));
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "preset-card" + (active ? " active" : "");
-      btn.setAttribute("role", "radio");
-      btn.setAttribute("aria-checked", String(active));
-      btn.dataset.preset = p.id;
-      btn.tabIndex = active ? 0 : -1;
-      btn.innerHTML = `
-        <span class="preset-head-line">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg>
-          <span class="preset-radio" aria-hidden="true"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 6"/></svg></span>
-        </span>
-        <span class="preset-name">${escapeHtml(p.label)}</span>
-        <span class="preset-desc">${escapeHtml(p.desc)}</span>
-      `;
-      btn.addEventListener("click", () => applyPreset(p.id));
-      grid.appendChild(btn);
+    if (!grid.children.length) {
+      grid.append(...CURATED_PRESETS.map(makePresetCard));
+      // Stagger the first demonstration, then leave the cards still.
+      if (!motionPreference.matches) {
+        const [cinema, film, custom] = grid.children;
+        for (const [card, delay] of [[film, 780], [custom, 1710]]) {
+          setTimeout(() => {
+            if (cinema.classList.contains("active") && !grid.matches(":hover, :focus-within")) playScene(card);
+          }, delay);
+        }
+      }
     }
-    if (hadFocus) grid.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+    for (const card of grid.children) {
+      const active = card.dataset.preset === state.activePreset ||
+        (card.dataset.preset === "custom" && ["lab_silicon", "menus_only"].includes(state.activePreset));
+      if (active && !card.classList.contains("active")) playScene(card);
+      card.classList.toggle("active", active);
+      card.setAttribute("aria-checked", String(active));
+      card.tabIndex = active ? 0 : -1;
+    }
+    if (grid.contains(document.activeElement)) grid.querySelector(".active")?.focus({ preventScroll: true });
     $("custom-indicator").classList.toggle("hidden", state.activePreset !== "custom");
     const gains = $("camera-gains-strip");
     if (gains) {
@@ -1105,19 +1134,13 @@
   const filmSample = new Image();
   filmSample.addEventListener("load", drawFilmPreview);
 
-  function drawFilmPreview() {
-    if (!filmSample.src) {
-      filmSample.src = "/ridge.webp";
-      return;
-    }
-    if (!filmSample.complete || !filmSample.naturalWidth) return;
-    const { bank, selectedSlot } = state.filmStills;
-    const look = FILM_ROLL_BANKS[bank].find(item => item.slot === selectedSlot);
-    if (!look) return;
-    const canvas = $("fs-preview");
+  function paintLook(canvas, look) {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
-    ctx.drawImage(filmSample, 0, 0, canvas.width, canvas.height);
+    const scale = Math.max(canvas.width / filmSample.naturalWidth, canvas.height / filmSample.naturalHeight);
+    const width = filmSample.naturalWidth * scale;
+    const height = filmSample.naturalHeight * scale;
+    ctx.drawImage(filmSample, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
     const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const pixels = frame.data;
     const colors = look.stops.map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
@@ -1133,12 +1156,46 @@
     ctx.putImageData(frame, 0, 0);
   }
 
+  function drawFilmPreview() {
+    if (!filmSample.src) {
+      filmSample.src = "/ridge.webp";
+      return;
+    }
+    if (!filmSample.complete || !filmSample.naturalWidth) return;
+    const { bank, selectedSlot } = state.filmStills;
+    const looks = FILM_ROLL_BANKS[bank];
+    const look = looks?.find(item => item.slot === selectedSlot);
+    if (!look) return;
+    const canvas = $("fs-preview");
+    if (canvas.dataset.look !== look.name) {
+      if (canvas.dataset.look && !motionPreference.matches) {
+        const previous = canvas.cloneNode();
+        previous.removeAttribute("id");
+        previous.className = "fs-previous";
+        previous.getContext("2d").drawImage(canvas, 0, 0);
+        canvas.parentElement.querySelector(".fs-previous")?.remove();
+        canvas.after(previous);
+        previous.animate([{opacity: 1}, {opacity: 0}], {duration: 400, easing: "ease-out"})
+          .finished.then(() => previous.remove());
+      }
+      paintLook(canvas, look);
+      canvas.dataset.look = look.name;
+      $("fs-look-current").textContent = look.name;
+    }
+    const thumbs = $("fs-look-grid").querySelectorAll("canvas");
+    thumbs.forEach((thumb, i) => {
+      if (thumb.dataset.look !== looks[i].name) {
+        paintLook(thumb, looks[i]);
+        thumb.dataset.look = looks[i].name;
+      }
+    });
+  }
+
   function renderFilmStillsWorkbench() {
     const wb = $("film-stills-workbench");
     if (!wb) return;
     const active = state.activePreset === "film_stills";
-    setSmoothDrawerVisible(wb, active);
-    if (!active) return;
+    if (!active) return setSmoothDrawerVisible(wb, false);
 
     const bankKey = state.filmStills.bank;
     const bank = FILM_ROLL_BANKS[bankKey] || FILM_ROLL_BANKS.stock_sony;
@@ -1150,52 +1207,29 @@
     }
 
     const grid = $("fs-look-grid");
-    const focusSlot = grid.contains(document.activeElement);
-    grid.innerHTML = "";
-    for (const item of bank) {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.setAttribute("aria-pressed", String(state.filmStills.selectedSlot === item.slot));
-      card.className = "fs-look-card" + (state.filmStills.selectedSlot === item.slot ? " active" : "");
-      card.title = `${item.slot} · ${item.name}`;
-
-      const cv = document.createElement("canvas");
-      cv.className = "fs-look-canvas";
-      cv.width = 120;
-      cv.height = 44;
-      const ctx = cv.getContext("2d");
-      if (ctx) {
-        const g = ctx.createLinearGradient(0, 0, 120, 44);
-        g.addColorStop(0, item.stops[0]);
-        g.addColorStop(0.36, item.stops[1]);
-        g.addColorStop(0.72, item.stops[2]);
-        g.addColorStop(1, item.stops[3]);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 120, 44);
-        const sw = 18;
-        item.stops.forEach((col, i) => {
-          ctx.fillStyle = col;
-          ctx.fillRect(6 + i * (sw + 3), 29, sw, 9);
+    if (grid.dataset.bank !== bankKey) {
+      grid.dataset.bank = bankKey;
+      grid.replaceChildren();
+      for (const item of bank) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.dataset.slot = item.slot;
+        card.className = "fs-look-card";
+        card.title = item.slot + " · " + item.name;
+        card.innerHTML = `<canvas width="256" height="160" class="fs-look-canvas" aria-hidden="true"></canvas>
+          <span class="fs-look-slot">${escapeHtml(item.slot)}</span>
+          <span class="fs-look-name">${escapeHtml(item.name)}</span>`;
+        card.addEventListener("click", () => {
+          state.filmStills.selectedSlot = item.slot;
+          renderFilmStillsWorkbench();
         });
+        grid.append(card);
       }
-
-      const slotSpan = document.createElement("span");
-      slotSpan.className = "fs-look-slot";
-      slotSpan.textContent = item.slot;
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "fs-look-name";
-      nameSpan.textContent = item.name;
-
-      card.appendChild(cv);
-      card.appendChild(slotSpan);
-      card.appendChild(nameSpan);
-      card.addEventListener("click", () => {
-        state.filmStills.selectedSlot = item.slot;
-        renderFilmStillsWorkbench();
-        showToast(`Previewing ${item.name}`);
-      });
-      grid.appendChild(card);
-      if (focusSlot && state.filmStills.selectedSlot === item.slot) card.focus({ preventScroll: true });
+    }
+    for (const card of grid.children) {
+      const selected = state.filmStills.selectedSlot === card.dataset.slot;
+      card.classList.toggle("active", selected);
+      card.setAttribute("aria-pressed", String(selected));
     }
 
     const aspectKey = state.filmStills.aspect;
@@ -1216,7 +1250,7 @@
     $("fs-rolls-toggle").checked = !disabled.has("film_rolls") || !disabled.has("film_recipes");
     $("fs-halation-toggle").checked = !disabled.has("film_fx_live") || !disabled.has("stills_fx");
     $("fs-raw-toggle").checked = !disabled.has("pixel_shift") || !disabled.has("raw_stack");
-
+    setSmoothDrawerVisible(wb, true);
     requestAnimationFrame(() => {
       fsBankGlide.sync();
       fsAspectGlide.sync();
@@ -1268,7 +1302,8 @@
     const bar = $("wake-prereq-bar");
     if (missing.length > 0) {
       bar.classList.remove("hidden");
-      $("wake-prereq-text").textContent = `Requires ${missing.join(", ")}.`;
+      $("wake-prereq-text").textContent = state.techDetails
+        ? `Requires ${missing.join(", ")}.` : "This preset needs different video settings to restore on wake.";
     } else {
       bar.classList.add("hidden");
     }
@@ -1609,7 +1644,7 @@
     }
     const list = compactCalm ? all.filter(h => h.severity !== "warning") : all;
 
-    // The numbered steps already cover USB setup.
+    // The camera step already covers USB setup.
     if (compactCalm && !state.techDetails) {
       const auto = list.some((h) => h.id === "proxy_autogate_active");
       for (const h of list) {
@@ -1638,12 +1673,138 @@
     }
   }
 
+  // Only an offline check of the current plan counts. Never persist a pass
+  // across reloads or infer a USB connection from an earlier session.
+  const guide = {
+    verified: false, applied: false, failure: "", statusUnavailable: false,
+    planError: false, startPending: false, checkingFile: false, checkedFile: "",
+    choosingFile: false, manualPath: false,
+  };
+
+  function workspaceReady() {
+    const ws = state.status?.workspace;
+    return Boolean(ws && (typeof ws.needs_setup === "boolean" ? !ws.needs_setup : ws.ready));
+  }
+
   function showVerification(passed) {
-    $("verification-result").hidden = !passed;
-    for (const [id, primary] of [["btn-selftest", !passed], ["btn-apply", passed]]) {
-      $(id).classList.toggle("btn-primary", primary);
-      $(id).classList.toggle("btn-secondary", !primary);
+    guide.verified = passed;
+    guide.applied = false;
+    renderGuide();
+  }
+
+  function missingTools(ready) {
+    const tools = state.status?.tools;
+    return (ready ? tools?.suite_available : tools?.setup_available) === false;
+  }
+
+  function guideMessage(ready, verified, connected) {
+    if (!state.catalog || guide.statusUnavailable) return [
+      "Can’t reach Studio Hub", "Check that the local app is running, then retry.",
+    ];
+    if (!state.status) return ["Checking your workspace…", "Keep the camera unplugged for setup."];
+    if (guide.planError) return ["Check your selection", "Resolve the conflict below, then check your preset again."];
+    if (state.activeJobKind === "workspace_setup_run") return ["Preparing your workspace…", "Keep Studio Hub open. You can leave your camera unplugged."];
+    if (state.activeJobKind === "selftest") return ["Checking your preset…", "This simulation runs on your computer. Leave USB unplugged."];
+    if (state.activeJobKind === "apply") return ["Applying your session…", "Keep the camera powered on and the USB cable connected."];
+    if (guide.failure) return ["Check the session log", guide.failure];
+    if (missingTools(ready)) return [
+      ready ? "Session tools missing" : "Setup tools missing",
+      "Open Studio Hub from your Project a7C II folder. You can still explore the demo without a camera.",
+    ];
+    if (guide.choosingFile) return ["Choose BODYDATA.DAT", "Select the update in the file window, or cancel to return here."];
+    if (guide.checkingFile) return ["Checking your update…", "This check runs on your computer. Keep USB unplugged."];
+    if (!ready) return guide.checkedFile
+      ? ["Build your workspace", "This one-time setup uses your verified file. It may download build tools."]
+      : ["Set up this computer", "Choose BODYDATA.DAT from Sony’s 2.01 update. Studio Hub will check the file locally."];
+    if (!verified) return ["Check your preset offline", "Run a simulation on this computer with USB unplugged. Your camera won’t change."];
+    if (guide.applied) return ["Session applied", "Safely disconnect USB, open Cinema Lab in the camera menu and make a short test recording."];
+    if (connected) return ["Review before applying", "Check the firmware and charge the battery to at least 40%. You’ll confirm before anything is applied."];
+    if (state.lastConnMode === "stuck_service") return ["Reconnect the camera", "Unplug USB and wait three seconds before reconnecting."];
+    return ["Connect your camera", "Close other camera apps and check that the battery is at least 40% charged."];
+  }
+
+  function renderGuide() {
+    const ready = workspaceReady();
+    const verified = ready && guide.verified;
+    const connected = Boolean(state.status?.connection?.ready_for_usb) && !guide.statusUnavailable;
+    const busy = Boolean(state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile);
+    const offline = guide.statusUnavailable || !state.catalog;
+    const missing = !offline && missingTools(ready);
+    const unavailable = busy || offline || missing || !state.lastPlan;
+    const step = !ready ? 0 : !verified ? 1 : 2;
+    const done = verified && guide.applied;
+    const building = state.activeJobKind === "workspace_setup_run";
+    const showSetup = !ready && Boolean(state.status) && !offline && !missing && !guide.planError;
+    const canReview = verified && connected && !done && !missing && !guide.planError;
+    const [title, copy] = guideMessage(ready, verified, connected);
+    // A periodic USB status refresh must not repeat the live announcement.
+    if ($("guide-title").textContent !== title) {
+      $("guide-title").textContent = title;
+      if (!motionPreference.matches) {
+        $("guide-title").parentElement.animate(
+          [{ opacity: .35, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
+          { duration: 310, easing: "cubic-bezier(.19,1,.22,1)" }
+        );
+      }
     }
+    if ($("guide-copy").textContent !== copy) $("guide-copy").textContent = copy;
+    ["step-setup", "step-verify", "step-connect"].forEach((id, index) => {
+      const item = $(id);
+      const complete = index < step || done;
+      item.classList.toggle("complete", complete);
+      if (index === step && !done) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+      const label = complete ? "✓" : String(index + 1);
+      if (item.firstElementChild.textContent !== label) item.firstElementChild.textContent = label;
+    });
+    $("workspace-setup-card").classList.toggle("hidden", !showSetup);
+    $("workspace-setup").querySelector(".setup-file-label").hidden = building;
+    $("ws-bodydata-path").readOnly = building || guide.startPending || guide.choosingFile;
+    $("ws-path-row").hidden = building || !guide.manualPath;
+    const toggle = $("ws-toggle-path");
+    toggle.disabled = building || guide.startPending || guide.choosingFile;
+    toggle.setAttribute("aria-expanded", String(guide.manualPath));
+    const action = guide.manualPath ? "Use file chooser" : guide.checkedFile ? "Change file" : "Paste a file path";
+    if (toggle.textContent !== action) toggle.textContent = action;
+    $("btn-ws-browse").hidden = !showSetup || guide.manualPath || Boolean(guide.checkedFile);
+    $("btn-ws-browse").disabled = busy || offline;
+    $("btn-ws-browse").setAttribute("aria-busy", String(guide.choosingFile || guide.checkingFile));
+    $("btn-ws-check-file").hidden = !showSetup || !guide.manualPath || Boolean(guide.checkedFile);
+    $("btn-ws-run-build").hidden = !showSetup || !guide.checkedFile || building;
+    $("guide-demo").hidden = !missing;
+    for (const id of ["btn-ws-run-build", "btn-ws-check-file", "btn-ws-verify-sha", "btn-ws-check", "btn-ws-install-deps"]) {
+      $(id).disabled = busy || offline;
+    }
+    $("btn-guide-retry").hidden = !offline && !guide.planError && !missing;
+    $("btn-guide-retry").disabled = busy;
+    $("btn-guide-retry").textContent = offline ? "Retry connection" : missing ? "Check tools again" : "Check selection again";
+    $("verify-graphic").hidden = !ready || verified || offline || missing || Boolean(guide.failure) || guide.planError;
+    $("guide-log").hidden = !guide.failure;
+    $("camera-guide").hidden = !verified || connected || done || offline || missing || busy;
+    $("btn-rescan").hidden = $("camera-guide").hidden;
+    $("btn-rescan").disabled = busy;
+    $("verification-result").hidden = !verified;
+    $("plan-duration").parentElement.hidden = !verified || done;
+    $("btn-selftest").hidden = offline || missing || guide.planError || (!ready && !state.techDetails);
+    $("btn-selftest").disabled = unavailable;
+    $("btn-selftest").classList.toggle("btn-primary", ready && !verified);
+    $("btn-selftest").classList.toggle("btn-secondary", !ready || verified);
+    $("btn-selftest").textContent = state.activeJobKind === "selftest" ? "Checking…" : verified ? "Verify again" : "Verify Offline";
+    for (const id of ["btn-apply", "btn-custom-apply"]) {
+      $(id).hidden = !canReview;
+      $(id).disabled = !canReview || unavailable;
+    }
+    $("module-next").textContent = verified
+      ? "Offline check passed for these settings."
+      : ready ? "Check this selection offline before connecting." : "Prepare the workspace in Quick Install to check this selection.";
+    $("review-install").classList.toggle("btn-primary", !canReview);
+    $("review-install").classList.toggle("btn-secondary", canReview);
+    $("activity-drawer").hidden = !state.lastJobId && !state.techDetails && !$("activity-log").childElementCount;
+    const extras = [
+      ["quick-imola-toggle", "4K detail"], ["quick-force-en-toggle", "English menus"],
+      ["quick-autorestore-toggle", "Auto-Restore"],
+    ].filter(([id]) => $(id).checked).map(([, label]) => label);
+    $("extra-summary").textContent = extras.length ? extras.join(" · ") + " on" : "4K detail, menu language and Auto-Restore";
   }
 
   let planSequence = 0;
@@ -1651,6 +1812,8 @@
     // A late response from an earlier choice must not replace the current preview.
     const request = ++planSequence;
     state.lastPlan = null;
+    guide.planError = false;
+    guide.failure = "";
     showVerification(false);
     $("plan-duration").textContent = "—";
     $("plan-warnings").replaceChildren();
@@ -1673,10 +1836,8 @@
     if (!res.ok) {
       $("step-list").replaceChildren();
       $("step-accordion-count").textContent = "";
-      $("install-subtitle").textContent = "Review the settings below to resolve the conflict.";
-      $("btn-apply").disabled = true;
-      $("btn-selftest").disabled = true;
-      $("btn-custom-apply").disabled = true;
+      guide.planError = true;
+      renderGuide();
       errBox.textContent = res.data.errors?.join(" ") || res.data.error || "Review your selection.";
       errBox.classList.remove("hidden");
       customError.textContent = errBox.textContent;
@@ -1701,10 +1862,7 @@
       $("install-job-counter").textContent = `0 / ${plan.total_steps}`;
     }
 
-    const busy = Boolean(state.activeJobId);
-    $("btn-apply").disabled = busy;
-    $("btn-selftest").disabled = busy;
-    $("btn-custom-apply").disabled = busy;
+    renderGuide();
 
     renderPreflightHints(plan.preflight_hints || [], hintsWrap, true);
 
@@ -1733,7 +1891,7 @@
     const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
     $("install-subtitle").textContent = state.techDetails
       ? `${regionText} · ${plan.total_steps} volatile RAM steps · ~${plan.estimated_seconds}s · ${wakeText}`
-      : "Prepare a session before connecting your camera.";
+      : "Set up temporary tools for your Sony a7C II. Start with USB unplugged.";
   }
 
   function renderCliBox() {
@@ -1972,7 +2130,8 @@
     strip.classList.toggle("hidden", !list.childElementCount);
   }
 
-  function syncAll() {
+  function syncAll(quickPick = null) {
+    state.activeQuickPick = quickPick;
     renderPresets();
     renderRegionAndQuickSwitches();
     renderWakeHeal();
@@ -1984,10 +2143,20 @@
 
   /* ── CAMERA USB STATUS POLLING ──────────────────────────────────────── */
 
+  let statusSequence = 0;
   async function pollStatus() {
+    const request = ++statusSequence;
     try {
       const st = await apiGet("/api/status");
+      if (request !== statusSequence) return;
+      const wasReady = workspaceReady();
+      guide.statusUnavailable = false;
       state.status = st;
+      if (wasReady !== workspaceReady()) {
+        guide.verified = false;
+        guide.applied = false;
+        guide.checkedFile = "";
+      }
       state.macosUsbNeedsAdmin = Boolean(st.macos_usb_needs_admin);
       state.macosHasTty = Boolean(st.macos_has_tty);
       state.macosUsbElevationMode = st.macos_usb_elevation_mode || "auto";
@@ -2045,13 +2214,16 @@
         }
       }
 
+      renderGuide();
       await refreshWatchStatus();
     } catch {
+      if (request !== statusSequence) return;
+      guide.statusUnavailable = true;
       $("conn-pill").dataset.led = "crimson";
       $("conn-pill-text").textContent = "Disconnected";
+      renderGuide();
     }
   }
-
   /* ── LIVE JOB EXECUTION & SSE STREAMING ─────────────────────────────── */
 
   function classifyLogLine(line) {
@@ -2087,9 +2259,7 @@
 
   function setJobStateUi(statusKind, labelText) {
     const busy = statusKind === "running";
-    $("btn-apply").disabled = busy || !state.lastPlan;
-    $("btn-selftest").disabled = busy || !state.lastPlan;
-    $("btn-custom-apply").disabled = busy || !state.lastPlan;
+    renderGuide();
     $("btn-putback").disabled = busy;
     $("btn-cancel-job").classList.toggle("hidden", !busy);
     $("install-job-cancel").classList.toggle("hidden", !busy);
@@ -2115,9 +2285,7 @@
       f.classList.toggle("fail", statusKind === "failed");
     }
 
-    if ($("btn-ws-run-build")) {
-      $("btn-ws-run-build").disabled = busy;
-    }
+    $("ws-build-progress-wrap").classList.toggle("hidden", state.activeJobKind !== "workspace_setup_run");
 
     if (state.modalJobMode) {
       const ms = $("modal-prog-status");
@@ -2191,6 +2359,7 @@
   }
 
   function attachJobStream(job, expandDrawer = false, checkedPlan = null) {
+    guide.failure = "";
     state.activeJobId = job.job_id;
     state.activeJobKind = job.kind || null;
     state.lastJobId = job.job_id;
@@ -2245,6 +2414,13 @@
       state.activeJobKind = null;
       try {
         const d = JSON.parse(ev.data);
+        if (["workspace_setup_run", "selftest", "apply"].includes(finishedKind) && d.status !== "succeeded") {
+          guide.failure = finishedKind === "apply"
+            ? "The session didn’t finish. Stop and check recovery guidance before recording."
+            : "The check or setup didn’t finish. Review the error before trying again.";
+          guide.verified = false;
+          guide.applied = false;
+        }
         if (finishedKind === "putback") {
           if (d.status === "succeeded" && d.recovery_status === "restored") {
             setJobStateUi("passed", d.recovery_label || "Restored");
@@ -2259,11 +2435,11 @@
         } else if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
           if (finishedKind === "selftest" && checkedPlan === planSequence) showVerification(true);
-          showToast(
-            finishedKind === "workspace_setup_run"
-              ? "Local workspace built cleanly!"
-              : "Completed cleanly (0 NAND writes)."
-          );
+          if (finishedKind === "apply" && checkedPlan === planSequence) {
+            guide.applied = true;
+            renderGuide();
+          }
+          if (finishedKind !== "selftest") showToast(finishedKind === "workspace_setup_run" ? "Workspace build finished." : "Operation completed.");
           if (finishedKind === "workspace_setup_run" || finishedKind === "workspace_check") {
             void pollStatus();
           }
@@ -2294,19 +2470,25 @@
 
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED && state.activeJobId) {
-        state.activeJobId = null;
-        setJobStateUi("neutral", "Disconnected");
+          state.activeJobId = null;
+          state.activeJobKind = null;
+          guide.failure = "The connection was lost. Check the result before trying again.";
+          guide.verified = false;
+          setJobStateUi("neutral", "Disconnected");
       }
     };
   }
 
   async function launchJob(kind, options = {}) {
-    if (state.activeJobId) {
+    if (state.activeJobId || guide.startPending || guide.checkingFile) {
       showToast("An operation is already running.");
       return false;
     }
     const checkedPlan = planSequence;
+    guide.startPending = true;
+    guide.failure = "";
     if (kind === "selftest") showVerification(false);
+    else renderGuide();
     const isLiveUsbKind = kind === "apply" || kind === "telemetry" || kind === "putback" || kind === "screen_grab";
     const elevateMacosUsb = isLiveUsbKind
       ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
@@ -2323,9 +2505,12 @@
         macos_elevation_mode: macosElevationMode,
       },
       true
-    );
+    ).catch(() => ({ ok: false, data: { error: "Couldn’t reach Studio Hub. Check the local connection." } }));
+    guide.startPending = false;
     if (!res.ok) {
       appendLog(`FAIL  ${res.data.error || "Request rejected."}`);
+      if (kind === "selftest" || kind === "apply") guide.failure = res.data.error || "Could not start the session.";
+      renderGuide();
       showToast(res.data.error || "Could not start job.");
       return false;
     }
@@ -2427,7 +2612,7 @@
     $("hub-shell").inert = true;
     modal.querySelector(".modal-card").scrollTop = 0;
     $("confirm-close").focus({ preventScroll: true });
-    if (prefersReduced) {
+    if (motionPreference.matches) {
       modal.setAttribute("data-open", "true");
     } else {
       modal.setAttribute("data-open", "false");
@@ -2497,7 +2682,7 @@
     modalTrigger = null;
     state.modalJobMode = false;
     state.pendingConfirm = null;
-    if (prefersReduced) {
+    if (motionPreference.matches) {
       modal.classList.add("hidden");
     } else {
       modalCloseTimer = setTimeout(() => modal.classList.add("hidden"), 180);
@@ -2566,8 +2751,145 @@
     switchView("diagnostics");
   }
 
+  function revealTarget(target) {
+    if (!target) return;
+    if (!target.matches("button, input, select, summary, a[href]")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest", behavior: motionPreference.matches ? "instant" : "smooth" });
+  }
+
+  function showRestoreSettings() {
+    switchView("install");
+    $("extra-settings").open = true;
+    revealTarget($("quick-autorestore-toggle"));
+  }
+
+  function showReference(id) {
+    switchView("safety");
+    const panel = $(id);
+    panel.open = true;
+    revealTarget(panel.querySelector("summary"));
+  }
+
+  function showGuide() {
+    switchView("install");
+    revealTarget($("guide-title"));
+    document.querySelector(".review-card").scrollIntoView({ block: "nearest" });
+  }
+
+  // Finder entries navigate only. No entry starts a job or changes settings.
+  function bindFinder() {
+    const dialog = $("tool-finder");
+    const field = $("finder-query");
+    const results = $("finder-results");
+    const entries = [
+      ["Set up or verify a session", "install", "start firmware file bodydata.dat check offline usb", showGuide],
+      ["Find a module", "custom", "features video shutter search modes", () => { switchView("custom"); revealTarget($("mod-search")); }],
+      ["Compare a look", "luts", "lut film color demo still preview monitor"],
+      ["Copy photos and videos", "post-bridge", "card sd footage media backup organize clips", "media-organizer-card"],
+      ["Read a session log", "diagnostics", "doctor errors failed history output activity", "session-output"],
+      ["Safety & recovery", "safety", "reset restore stock battery end session help"],
+      ["About Pilot-AP", "pilot", "startup boot experimental persistent nand risks"],
+      ["Camera missing over USB", "safety", "connect connection cable offline driver trouble", () => showReference("safe-usb")],
+      ["Set video region", "install", "ntsc pal 25p 50p 60p", () => { switchView("install"); revealTarget($("quick-pal-toggle")); }],
+      ["Find Auto-Restore settings", "install", "wake sleep reload battery swap", showRestoreSettings],
+      ["End a temporary session", "safety", "remove reset battery stock", () => showReference("safe-reset")],
+      ["Build a timeline", "post-bridge", "export resolve fcpxml edit", "timeline-card"],
+      ["Export reports and VFX data", "post-bridge", "production report", "w32-prod-vfx-card"],
+      ["Work with CinemaDNG", "post-bridge", "validate raw burst package", "cdng-studio-card"],
+      ["Sync with QR codes", "post-bridge", "timecode clock", "drawer-qr-sync"],
+      ["Analyze a log file", "diagnostics", "doctor error crash report paste", "doctor-card"],
+      ["Check temperature and battery", "diagnostics", "thermal heat power csv", "thermal-chart-card"],
+      ["Read camera telemetry", "diagnostics", "active modules", "telemetry-card"],
+    ];
+    const normalize = (s) => s.toLowerCase().replace(/[-_.]/g, " ");
+    function renderResults() {
+      const query = normalize(field.value).trim().split(/\s+/);
+      const matches = entries.filter(([label, view, keywords]) => {
+        const names = normalize(label + " " + view + " " + keywords);
+        return query.every(term => names.includes(term));
+      });
+      results.replaceChildren();
+      $("finder-count").textContent = matches.length + " destinations";
+      if (!matches.length) {
+        const empty = document.createElement("p");
+        empty.textContent = "No matching tools. Try “camera”, “copy” or “Pilot”.";
+        results.append(empty);
+      }
+      for (const [label, view, , target] of matches) {
+        const nav = $(view === "safety" ? "safety-pill" : "nav-" + view);
+        const button = document.createElement("button");
+        button.type = "button";
+        const caption = document.createElement("small");
+        caption.textContent = document.querySelector("#view-" + view + " .view-title").textContent;
+        button.append(nav.querySelector("svg").cloneNode(true), document.createTextNode(label), caption);
+        button.addEventListener("click", () => {
+          dialog.close();
+          if (typeof target === "function") return target();
+          if (target) {
+            const group = document.querySelector("#view-" + view + " .task-switch");
+            if (!$(target)) return showToast("This tool is unavailable. Try reopening Studio Hub.");
+            selectTool(group, target);
+          }
+          switchView(view);
+          revealTarget(document.querySelector("#view-" + view + " .view-title"));
+          window.scrollTo(0, 0);
+        });
+        results.append(button);
+      }
+      results.scrollTop = 0;
+    }
+    function openFinder() {
+      if ($("hub-shell").inert || dialog.open) return;
+      field.value = "";
+      renderResults();
+      dialog.showModal();
+      field.focus();
+    }
+    if (/Mac/i.test(navigator.platform)) $("find-shortcut").textContent = "⌘ K";
+    for (const id of ["find-tool", "mobile-reference"]) $(id).addEventListener("click", openFinder);
+    $("finder-close").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
+    field.addEventListener("input", renderResults);
+    dialog.addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.target === field) {
+        e.preventDefault();
+        results.querySelector("button")?.click();
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const items = [field, ...results.querySelectorAll("button")];
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      const index = (items.indexOf(e.target) + delta + items.length) % items.length;
+      items[index].focus();
+    });
+    document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !e.altKey) {
+        e.preventDefault();
+        openFinder();
+      }
+    });
+  }
+
+  function routeFromLocation() {
+    const hash = location.hash.slice(1);
+    const view = hash === "pilot-ap" ? "pilot" : hash;
+    if ($("tool-finder").open) $("tool-finder").close();
+    if (!$("pilot-confirm-modal").classList.contains("hidden")) $("pilot-modal-close").click();
+    if (!$("confirm-modal").classList.contains("hidden")) {
+      if (state.modalJobMode) {
+        history.replaceState(null, "", "#" + state.activeView);
+        return;
+      }
+      closeConfirmModal();
+    }
+    switchView(ALL_VIEWS.includes(view) ? view : "install", false, false);
+  }
+
   function wireEvents() {
     initTools(document.querySelector("#doctor-root .task-switch"));
+    bindFinder();
+    window.addEventListener("hashchange", routeFromLocation);
     const narrow = window.matchMedia("(max-width: 900px)");
     function syncNavOrientation() {
       $("top-tablist").setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
@@ -2597,7 +2919,37 @@
     $("footer-safety-btn").addEventListener("click", () => switchView("safety"));
     $("safety-back-btn").addEventListener("click", () => switchView("install"));
     $("jump-custom-modules").addEventListener("click", () => switchView("custom"));
-    $("review-install").addEventListener("click", () => switchView("install"));
+    $("review-install").addEventListener("click", showGuide);
+    for (const id of ["nav-pilot", "footer-pilot-btn", "safety-pilot"]) {
+      $(id).addEventListener("click", () => switchView("pilot"));
+    }
+    $("pilot-back").addEventListener("click", () => switchView("install"));
+    $("guide-usb-help").addEventListener("click", () => showReference("safe-usb"));
+    $("guide-log").addEventListener("click", () => openDoctorTool("session-output"));
+    $("btn-guide-retry").addEventListener("click", async () => {
+      if (!state.catalog) return location.reload();
+      await pollStatus();
+      if (!guide.statusUnavailable && !state.lastPlan) await refreshPlanFromServer();
+    });
+    $("btn-rescan").addEventListener("click", async () => {
+      await pollStatus();
+      if (!guide.statusUnavailable && !state.status?.connection?.ready_for_usb) showToast("No camera found. Check USB setup.");
+    });
+    for (const button of document.querySelectorAll("[data-crop]")) {
+      button.addEventListener("click", () => {
+        const crop = button.dataset.crop;
+        $("demo-crop").dataset.shape = crop;
+        $("crop-result").textContent = {
+          open: "The full frame leaves room above and below your subject.",
+          wide: "A widescreen edit trims the top and bottom.",
+          tall: "A vertical edit keeps the center and trims both sides.",
+        }[crop];
+        for (const option of button.parentElement.children) option.setAttribute("aria-pressed", String(option === button));
+      });
+    }
+    motionPreference.addEventListener("change", () => {
+      for (const card of $("preset-grid").children) card.classList.remove("playing");
+    });
     $("preset-grid").addEventListener("keydown", (event) => {
       const index = CURATED_PRESETS.findIndex((item) => item.id === event.target.dataset.preset);
       if (index < 0 || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -2617,15 +2969,14 @@
       event.currentTarget.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
     });
 
-    $("conn-pill").addEventListener("click", () => {
-      void pollStatus();
-      showToast("Rescanned USB bus.");
+    $("conn-pill").addEventListener("click", async () => {
+      await pollStatus();
+      if (guide.statusUnavailable) return showToast("Couldn’t reach the local app.");
+      showToast(state.status?.connection?.ready_for_usb ? "Camera detected." : "No camera found. You can still work offline.");
     });
 
-    $("auto-restore-badge").addEventListener("click", () => {
-      const next = !state.autoRestore;
-      void setAutoRestore(next, true);
-    });
+    for (const id of ["film-continue", "pick-continue"]) $(id).addEventListener("click", showGuide);
+    $("auto-restore-badge").addEventListener("click", showRestoreSettings);
 
     // Quick Switches (Landing)
     $("wake-heal-toggle").addEventListener("change", (ev) => {
@@ -2734,7 +3085,10 @@
       e.stopPropagation();
       switchView("luts");
       const deck = document.getElementById("lab-forge-deck");
-      if (deck) deck.open = true;
+      if (deck) {
+        deck.open = true;
+        revealTarget(deck.querySelector("summary"));
+      }
     });
     fsCubeDrop.addEventListener("click", () => fsCubeInput.click());
     fsCubeInput.addEventListener("change", () => handleFsCubeFile(fsCubeInput.files?.[0]));
@@ -2961,61 +3315,148 @@
       syncAll();
     });
 
-    const runBodydataCheck = async (verifySha256) => {
-      const rawPath = ($("ws-bodydata-path").value || "").trim();
-      if (!rawPath) {
-        showToast("Enter the local path to Sony Ver. 2.01 BODYDATA.DAT first.");
-        return;
-      }
-      const fb = $("ws-file-feedback");
-      const badge = $("ws-file-badge");
-      const detail = $("ws-file-detail");
-      fb.classList.remove("hidden");
-      badge.className = "status-tag running";
-      badge.textContent = verifySha256 ? "Hashing SHA-256…" : "Checking…";
-      detail.textContent = verifySha256 ? "Streaming 4 MiB chunks…" : "Validating file path and size…";
+    const pathField = $("ws-bodydata-path");
+    const filePath = () => pathField.value.trim().replace(/^(["'])(.*)\1$/, "$2");
+    let fileRef = null;
+    const fileSource = () => fileRef ? { file_ref: fileRef } : { path: filePath() };
+    const platform = navigator.platform || "";
+    $("demo-action").textContent = /Win/i.test(platform) ? "Copy as path" : /Mac/i.test(platform) ? "⌥ ⌘ C" : "Copy path";
+    $("demo-path").textContent = /Win/i.test(platform) ? "…\\BODYDATA.DAT" : "…/BODYDATA.DAT";
+    $("ws-path-tip").textContent = /Win/i.test(platform)
+      ? "In File Explorer, right-click the file and choose Copy as path. Paste with Ctrl + V below."
+      : /Mac/i.test(platform)
+        ? "In Finder, select the file. Press Option + Command + C to copy its path, then Command + V below."
+        : "In your file manager, copy the full path including BODYDATA.DAT. Paste it below.";
+    $("ws-help-btn").addEventListener("click", () => {
+      const help = $("ws-file-help");
+      help.hidden = !help.hidden;
+      $("ws-help-btn").setAttribute("aria-expanded", String(!help.hidden));
+      if (!help.hidden) help.scrollIntoView({ block: "nearest" });
+    });
+    $("ws-try-monitor").addEventListener("click", () => switchView("luts"));
+    $("guide-demo").addEventListener("click", () => switchView("luts"));
+    $("ws-toggle-path").addEventListener("click", () => {
+      if (guide.checkedFile && !guide.manualPath) return browseForUpdate();
+      guide.manualPath = !guide.manualPath;
+      pathField.value = "";
+      pathField.dispatchEvent(new Event("input"));
+      if (guide.manualPath) pathField.focus();
+      else $("btn-ws-browse").focus();
+    });
+    let fileRequest = 0;
 
-      const res = await apiPost("/api/setup/check-bodydata", { path: rawPath, verify_sha256: Boolean(verifySha256) }, true);
-      if (!res.ok || !res.data.valid) {
-        badge.className = "status-tag failed";
-        badge.textContent = "Invalid";
-        detail.textContent = res.data.error || "File validation failed.";
+    function fileFeedback(status, badge, detail) {
+      $("ws-file-feedback").classList.remove("hidden");
+      $("ws-file-badge").className = "status-tag " + status;
+      $("ws-file-badge").textContent = badge;
+      $("ws-file-detail").textContent = detail;
+      pathField.setAttribute("aria-invalid", String(status === "failed"));
+    }
+    pathField.addEventListener("input", () => {
+      // A delayed response for another filename must never validate this one.
+      fileRequest++;
+      fileRef = null;
+      guide.checkedFile = "";
+      guide.checkingFile = false;
+      guide.failure = "";
+      $("ws-file-feedback").classList.add("hidden");
+      $("ws-file-detail").textContent = "";
+      pathField.removeAttribute("aria-invalid");
+      renderGuide();
+    });
+    async function browseForUpdate() {
+      if (guide.checkingFile || guide.choosingFile || guide.startPending || state.activeJobId) return;
+      const priorRequest = fileRequest;
+      guide.choosingFile = true;
+      renderGuide();
+      let picked;
+      try {
+        const {ok, data} = await apiPost("/api/setup/choose-bodydata", {}, true);
+        if (data.cancelled || priorRequest !== fileRequest) return;
+        if (!ok || !data.file_ref || !data.filename) throw new Error("Picker unavailable");
+        picked = data;
+      } catch {
+        if (priorRequest !== fileRequest) return;
+        guide.manualPath = true;
+        guide.checkedFile = "";
+        fileRef = null;
+        pathField.value = "";
+        fileFeedback("failed", "Paste the path", "Choose “How to find the file” for instructions.");
+        renderGuide();
+        pathField.focus();
         return;
+      } finally {
+        guide.choosingFile = false;
+        renderGuide();
       }
-      const d = res.data;
-      if (d.ready_to_build) {
-        badge.className = "status-tag passed";
-        badge.textContent = d.sha256_match ? "SHA-256 Verified" : "Size Verified";
-      } else {
-        badge.className = "status-tag warn";
-        badge.textContent = d.sha256_checked ? "SHA-256 Mismatch" : "Size Mismatch";
-      }
-      detail.textContent = d.message || `${d.filename} (${Number(d.size_bytes || 0).toLocaleString()} B)`;
-    };
+      fileRef = picked.file_ref;
+      pathField.value = picked.filename;
+      await runBodydataCheck();
+    }
 
-    $("btn-ws-check-file").addEventListener("click", () => void runBodydataCheck(false));
-    $("btn-ws-verify-sha").addEventListener("click", () => void runBodydataCheck(true));
+    async function runBodydataCheck() {
+      if (guide.checkingFile || guide.choosingFile || guide.startPending || state.activeJobId) return;
+      const path = filePath();
+      if (!path) return browseForUpdate();
+      const request = ++fileRequest;
+      guide.checkingFile = true;
+      guide.checkedFile = "";
+      guide.failure = "";
+      fileFeedback("running", "Checking…", "Comparing the file size and SHA-256 checksum on this computer.");
+      renderGuide();
+      try {
+        const {ok, data} = await apiPost("/api/setup/check-bodydata", { ...fileSource(), verify_sha256: true }, true);
+        if (request !== fileRequest || path !== filePath()) return;
+        if (!ok || !data.valid) {
+          const missing = /not found|does not exist/i.test(data.error || "");
+          fileFeedback("failed", "Check the path", missing
+            ? "File not found. Copy the path to BODYDATA.DAT itself, including the filename."
+            : data.error || "Choose the original update file and check again.");
+        } else if (!data.ready_to_build || data.sha256_match !== true || !data.size_match) {
+          fileFeedback("failed", "File mismatch", "This file doesn’t match Sony’s a7C II 2.01 update. Check the version and download.");
+        } else {
+          guide.checkedFile = path;
+          fileFeedback("passed", "File verified", fileRef ? path + " matches Sony’s update." : "The size and SHA-256 checksum match.");
+          $("ws-file-help").hidden = true;
+          $("ws-help-btn").setAttribute("aria-expanded", "false");
+        }
+      } catch {
+        if (request === fileRequest) fileFeedback("failed", "Check interrupted", "Make sure Studio Hub is running, then try again.");
+      } finally {
+        if (request === fileRequest) {
+          guide.checkingFile = false;
+          renderGuide();
+        }
+      }
+    }
+    $("btn-ws-browse").addEventListener("click", browseForUpdate);
+
+    pathField.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.isComposing && !guide.checkedFile) void runBodydataCheck();
+    });
+    $("btn-ws-check-file").addEventListener("click", runBodydataCheck);
+    $("btn-ws-verify-sha").addEventListener("click", runBodydataCheck);
     $("btn-ws-run-build").addEventListener("click", async () => {
-      if (state.activeJobId) {
-        showToast("An operation is already running.");
-        return;
+      if (state.activeJobId || guide.startPending || guide.checkingFile) return;
+      const path = filePath();
+      if (!path || path !== guide.checkedFile) return runBodydataCheck();
+      guide.startPending = true;
+      guide.failure = "";
+      renderGuide();
+      try {
+        const res = await apiPost("/api/setup/run", { ...fileSource(), profile: "all", jobs: 4 }, true);
+        if (!res.ok) {
+          fileFeedback("failed", "Setup didn’t start", res.data.error || "Check the file and try again.");
+          return;
+        }
+        $("ws-build-progress-wrap").classList.remove("hidden");
+        attachJobStream(res.data, false);
+      } catch {
+        fileFeedback("failed", "Connection lost", "Check the activity log before trying again.");
+      } finally {
+        guide.startPending = false;
+        renderGuide();
       }
-      const rawPath = ($("ws-bodydata-path").value || "").trim();
-      if (!rawPath) {
-        showToast("Enter the local path to Sony Ver. 2.01 BODYDATA.DAT first.");
-        return;
-      }
-      const res = await apiPost("/api/setup/run", { path: rawPath, profile: "all", jobs: 4 }, true);
-      if (!res.ok) {
-        $("ws-file-feedback").classList.remove("hidden");
-        $("ws-file-badge").className = "status-tag failed";
-        $("ws-file-badge").textContent = "Rejected";
-        $("ws-file-detail").textContent = res.data.error || "Could not start workspace build.";
-        showToast(res.data.error || "Workspace build rejected.");
-        return;
-      }
-      $("ws-build-progress-wrap").classList.remove("hidden");
-      attachJobStream(res.data, true);
     });
 
     $("btn-ws-install-deps").addEventListener("click", () =>
@@ -3026,8 +3467,7 @@
     );
     $("btn-ws-copy").addEventListener("click", async () => {
       const txt = $("ws-cli-snippet").textContent || "";
-      await navigator.clipboard?.writeText(txt).catch(() => {});
-      showToast("Copied workspace setup commands.");
+      await copyTextWithFeedback(txt, $("btn-ws-copy"), "Copied setup commands.");
     });
 
     $("mods-enable-all").addEventListener("click", () => {
@@ -3047,7 +3487,7 @@
     // Primary Actions
     $("btn-apply").addEventListener("click", openApplyModal);
     $("btn-custom-apply").addEventListener("click", openApplyModal);
-    $("btn-selftest").addEventListener("click", () => void launchJob("selftest", { expandDrawer: true }));
+    $("btn-selftest").addEventListener("click", () => void launchJob("selftest", { expandDrawer: state.techDetails }));
 
     $("btn-putback").addEventListener("click", () => {
       closeOverflowMenu();
@@ -3652,20 +4092,46 @@
       return `${v} B`;
     };
 
+    const orgInputs = Array.from($("media-organizer-card").querySelectorAll("input"));
+    const orgSource = $("org-source-path");
+    const orgDest = $("org-dest-path");
+    const orgHint = $("org-hint");
+    const orgStatus = $("org-status-chip");
+    let orgBusy = false;
+    function prioritizeCopy(ready) {
+      for (const [id, primary] of [["org-preview-btn", !ready], ["org-run-btn", ready]]) {
+        $(id).classList.toggle("btn-primary", primary);
+        $(id).classList.toggle("btn-secondary", !primary);
+      }
+    }
+    for (const input of orgInputs) input.addEventListener("input", () => {
+      input.removeAttribute("aria-invalid");
+      $("org-results").classList.add("hidden");
+      orgHint.textContent = orgSource.value.trim() ? "Preview before copying. The destination can wait." : "Enter the path to your memory card.";
+      orgStatus.textContent = "Ready to preview";
+      orgStatus.className = "status-tag neutral";
+      prioritizeCopy(false);
+    });
     const runMediaOrganizer = async (isPreview) => {
-      const src = ($("org-source-path").value || "").trim();
-      const dst = ($("org-dest-path").value || "").trim();
-      if (!src) {
-        showToast("Enter your Sony SD card folder path first.");
+      if (orgBusy) return;
+      const cleanPath = field => field.value.trim().replace(/^(["'])(.*)\1$/, "$2");
+      const src = cleanPath(orgSource);
+      const dst = cleanPath(orgDest);
+      if (!src || (!isPreview && !dst)) {
+        const field = src ? orgDest : orgSource;
+        orgHint.textContent = src ? "Choose a separate destination on this computer." : "Enter the card folder containing DCIM or PRIVATE.";
+        field.setAttribute("aria-invalid", "true");
+        field.setAttribute("aria-describedby", "org-hint");
+        field.focus();
         return;
       }
-      if (!isPreview && !dst) {
-        showToast("Enter a separate destination folder to organize Photos/ & Videos/.");
-        return;
-      }
-      const chip = $("org-status-chip");
-      chip.textContent = isPreview ? "Scanning…" : "Organizing…";
-      chip.className = "status-tag running";
+      orgBusy = true;
+      const controls = [...orgInputs, $("org-preview-btn"), $("org-run-btn")];
+      controls.forEach(control => control.disabled = true);
+      orgStatus.textContent = isPreview ? "Scanning…" : "Copying…";
+      orgStatus.className = "status-tag running";
+      orgHint.textContent = isPreview ? "Reading the card. No files will be copied." : "Leave the card connected until copying finishes.";
+      $("org-results").classList.add("hidden");
 
       const endpoint = isPreview
         ? "/api/post-bridge/media-organizer/preview"
@@ -3678,16 +4144,33 @@
         include_proxies: Boolean($("org-include-proxies").checked),
         include_logs: Boolean($("org-include-logs").checked),
       };
-      const res = await apiPost(endpoint, payload, true);
+      let res;
+      try {
+        res = await apiPost(endpoint, payload, true);
+      } catch {
+        orgStatus.textContent = "Connection lost";
+        orgStatus.className = "status-tag failed";
+        orgHint.textContent = "Check the connection and destination before trying again.";
+        return;
+      } finally {
+        orgBusy = false;
+        controls.forEach(control => control.disabled = false);
+      }
       if (!res.ok || !res.data?.valid) {
-        chip.textContent = "Error";
-        chip.className = "status-tag failed";
-        showToast(res.data?.error || "SD Organizer request failed.");
+        orgStatus.textContent = "Check folders";
+        orgStatus.className = "status-tag failed";
+        orgHint.textContent = res.data?.error || "Couldn’t read these folders. Check both paths.";
         return;
       }
       const d = res.data;
-      chip.textContent = d.dry_run ? "Preview Ready" : "Organized · Verified";
-      chip.className = "status-tag passed";
+      const hasFiles = d.scanned_files > 0;
+      prioritizeCopy(d.dry_run && hasFiles);
+      orgStatus.textContent = d.dry_run ? (hasFiles ? "Preview ready" : "No files found") : "Copy complete";
+      orgStatus.className = "status-tag " + (d.dry_run && !hasFiles ? "neutral" : "passed");
+      orgHint.textContent = !d.dry_run
+        ? "Verify the copies before reusing your card."
+        : !hasFiles ? "Choose the card folder that contains DCIM or PRIVATE."
+        : dst ? "Review the file list below before copying." : "Review the list below, then enter a destination.";
 
       const bytesDisp = fmtBytes(d.dry_run ? d.bytes_planned : d.bytes_transferred || d.bytes_planned);
       $("org-summary-text").textContent = d.dry_run
@@ -3726,7 +4209,7 @@
     void loadSoocRecipes();
 
     // Modal Controls
-    $("confirm-modal").addEventListener("keydown", (event) => {
+    for (const modal of [$("confirm-modal"), $("pilot-confirm-modal")]) modal.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
       const items = [...event.currentTarget.querySelectorAll("button:enabled, input:enabled, summary")]
         .filter((el) => el.getClientRects().length);
@@ -3938,6 +4421,11 @@
 
     // Global Keyboard Shortcuts: 1-5 switch main tabs; Esc closes open modal/drawers
     document.addEventListener("keydown", (e) => {
+      if ($("tool-finder").open) return;
+      if (!$("pilot-confirm-modal").classList.contains("hidden")) {
+        if (e.key === "Escape") $("pilot-modal-close").click();
+        return;
+      }
       if (e.key === "Escape") {
         closeOverflowMenu();
         if (!$("confirm-modal").classList.contains("hidden")) {
@@ -3995,7 +4483,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "44.1",
+    version: "44.2",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -4064,7 +4552,7 @@
     );
 
     // Fine-pointer top-edge architectural specular sheen on cards
-    if (isFinePointer && !prefersReduced) {
+    if (isFinePointer && !motionPreference.matches) {
       const sheenSel = ".surface-card, .preset-card, .fs-look-card";
       let sheenRaf = 0;
       let sheenCard = null;
@@ -4104,7 +4592,7 @@
     const lockedPane = $("pilot-ap-locked-pane");
     const unlockedPane = $("pilot-ap-unlocked-pane");
     if (pill) {
-      pill.textContent = unlocked ? "Unlocked (Session)" : "Locked · Opt-In";
+      pill.textContent = unlocked ? "Unlocked this session" : "Locked";
       pill.className = "status-tag " + (unlocked ? "running" : "neutral");
     }
     if (lockedPane) lockedPane.classList.toggle("hidden", unlocked);
@@ -4157,7 +4645,9 @@
     }
   }
 
+  let pilotCloseTimer;
   function openPilotConfirmModal() {
+    clearTimeout(pilotCloseTimer);
     const modal = $("pilot-confirm-modal");
     if (!modal) return;
     $("pilot-modal-eyebrow").textContent = "Warning — Step 1 of 2";
@@ -4169,23 +4659,28 @@
     const go2 = $("pilot-step2-confirm");
     if (go2) go2.disabled = true;
     modal.classList.remove("hidden");
-    if (prefersReduced) {
+    modal.inert = false;
+    $("hub-shell").inert = true;
+    modal.querySelector(".modal-card").scrollTop = 0;
+    $("pilot-modal-close").focus({ preventScroll: true });
+    if (motionPreference.matches) {
       modal.setAttribute("data-open", "true");
     } else {
       modal.setAttribute("data-open", "false");
-      requestAnimationFrame(() => modal.setAttribute("data-open", "true"));
+      requestAnimationFrame(() => { if (!modal.inert) modal.setAttribute("data-open", "true"); });
     }
   }
 
   function closePilotConfirmModal() {
     const modal = $("pilot-confirm-modal");
     if (!modal) return;
+    $("hub-shell").inert = false;
+    modal.inert = true;
     modal.setAttribute("data-open", "false");
-    if (prefersReduced) {
-      modal.classList.add("hidden");
-    } else {
-      setTimeout(() => modal.classList.add("hidden"), 180);
-    }
+    const trigger = $("pilot-ap-begin-unlock");
+    (trigger.getClientRects().length ? trigger : $("pilot-ap-vault").querySelector("summary")).focus({ preventScroll: true });
+    if (motionPreference.matches) modal.classList.add("hidden");
+    else pilotCloseTimer = setTimeout(() => modal.classList.add("hidden"), 180);
   }
 
   async function runPilotApAction(action) {
@@ -4209,15 +4704,19 @@
     $("pilot-step1-cancel")?.addEventListener("click", () => closePilotConfirmModal());
     $("pilot-step1-next")?.addEventListener("click", () => {
       $("pilot-modal-eyebrow").textContent = "Final Confirmation — Step 2 of 2";
-      $("pilot-modal-title").textContent = "Are You Completely Sure?";
+      $("pilot-modal-title").textContent = "Unlock tools for this session?";
       $("pilot-step1-body").classList.add("hidden");
       $("pilot-step2-body").classList.remove("hidden");
+      $("pilot-step2-check").focus();
     });
     $("pilot-step2-back")?.addEventListener("click", () => {
       $("pilot-modal-eyebrow").textContent = "Warning — Step 1 of 2";
       $("pilot-modal-title").textContent = "Pilot-AP Writes to Internal Camera NAND";
       $("pilot-step2-body").classList.add("hidden");
       $("pilot-step1-body").classList.remove("hidden");
+      $("pilot-step2-check").checked = false;
+      $("pilot-step2-confirm").disabled = true;
+      $("pilot-step1-cancel").focus();
     });
     $("pilot-step2-check")?.addEventListener("change", (e) => {
       const btn = $("pilot-step2-confirm");
@@ -4280,6 +4779,7 @@
       applyPreset("flagship");
     } catch (err) {
       appendLog(`FAIL  Failed to initialize Studio Hub API: ${err.message}`);
+      renderGuide();
     }
 
     await pollStatus();
@@ -4312,6 +4812,7 @@
 
     initTools(document.querySelector("#view-post-bridge .task-switch"));
 
+    if (location.hash) routeFromLocation();
     try {
       await refreshWatchStatus();
     } catch {

@@ -5,7 +5,8 @@
   const root = document.documentElement;
   const byId = (id) => document.getElementById(id);
   const all = (selector) => Array.from(document.querySelectorAll(selector));
-  const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let prefersReduced = motionPreference.matches;
   const defaultTitle = document.title;
   const main = byId("main-content");
   const header = byId("site-topbar");
@@ -55,22 +56,174 @@
   window.addEventListener("resize", updateProgress);
   if (window.ResizeObserver) new ResizeObserver(updateProgress).observe(main);
 
-  // Keep the width fixed so changing aspect ratio only crops the top and bottom.
+  // All three formats share the same photo, position and width. A selection
+  // always takes precedence over the short, one-time framing demonstration.
   const aspectRatios = {
-    open: ["3:2  OPEN GATE", "Open Gate uses the full height of the 3:2 frame."],
-    wide: ["16:9  STANDARD", "Standard video trims the top and bottom of the 3:2 frame."],
-    scope: ["2.40:1  SCOPE", "Scope keeps a narrower horizontal strip for a widescreen composition."]
+    open: ["3:2  OPEN GATE", "Open Gate keeps the full height of the shot."],
+    wide: ["16:9  STANDARD", "Standard trims the top and bottom for video."],
+    scope: ["2.40:1  SCOPE", "Scope leaves a narrow strip for widescreen."]
   };
+  const viewfinder = byId("framing-demo");
   const frameButtons = all("[data-ratio]");
-  frameButtons.forEach((button) => {
-    button.addEventListener("click", () => {
-      const key = button.dataset.ratio;
-      byId("framing-demo").dataset.frame = key;
-      byId("frame-label").textContent = aspectRatios[key][0];
-      byId("frame-description").textContent = aspectRatios[key][1];
-      frameButtons.forEach((other) => other.setAttribute("aria-pressed", String(button === other)));
+  const playFrame = byId("frame-play");
+  const frameDescription = byId("frame-description");
+  const frameClock = byId("frame-clock");
+  const cueTimes = [0, 640, 1980, 3370, 4820];
+  let frameRequest, clockStart, elapsed = 0, cue = -1, firstFormat = 0;
+  let introduced = false;
+  function setFraming(key) {
+    if (viewfinder.dataset.frame === key) return;
+    viewfinder.dataset.frame = key;
+    byId("frame-label").textContent = aspectRatios[key][0];
+    frameDescription.textContent = aspectRatios[key][1];
+    for (const b of frameButtons) b.setAttribute("aria-pressed", String(b.dataset.ratio === key));
+    if (!prefersReduced) {
+      frameDescription.animate([{ opacity: .5, transform: "translateY(3px)" }, { opacity: 1, transform: "none" }],
+        { duration: 360, easing: "cubic-bezier(.19,1,.22,1)" });
+    }
+  }
+  function frameControl(icon, label) {
+    playFrame.querySelector("use").setAttribute("href", "#" + icon + "-scene");
+    playFrame.title = label;
+    playFrame.setAttribute("aria-label", label);
+  }
+  function stopComparison(paused = false) {
+    cancelAnimationFrame(frameRequest);
+    frameRequest = null;
+    viewfinder.classList.remove("is-playing");
+    frameDescription.setAttribute("aria-live", "polite");
+    if (!paused) elapsed = 0;
+    if (elapsed) frameControl("play", "Resume framing comparison");
+    else frameControl("replay", "Replay framing comparison");
+  }
+  function playComparison() {
+    if (prefersReduced || frameRequest || document.hidden) return;
+    introduced = true;
+    if (!elapsed) {
+      firstFormat = frameButtons.findIndex(b => b.dataset.ratio === viewfinder.dataset.frame);
+      cue = -1;
+    }
+    viewfinder.classList.add("is-playing");
+    frameDescription.setAttribute("aria-live", "off");
+    frameControl("stop", "Pause framing comparison");
+    clockStart = performance.now() - elapsed;
+    function tick(time) {
+      elapsed = Math.max(0, time - clockStart);
+      if (elapsed >= cueTimes[4]) {
+        setFraming(frameButtons[firstFormat].dataset.ratio);
+        stopComparison();
+        return;
+      }
+      const step = cueTimes.findIndex(ms => ms > elapsed) - 1;
+      if (step !== cue) {
+        cue = step;
+        setFraming(frameButtons[(firstFormat + step) % frameButtons.length].dataset.ratio);
+      }
+      const second = Math.floor(elapsed / 1000);
+      const frame = Math.floor((elapsed % 1000) * 60 / 1000);
+      const clock = "00:00:0" + second + ":" + String(frame).padStart(2,"0");
+      if (frameClock.textContent !== clock) frameClock.textContent = clock;
+      frameRequest = requestAnimationFrame(tick);
+    }
+    frameRequest = requestAnimationFrame(tick);
+  }
+  frameButtons.forEach(button => button.addEventListener("click", () => {
+    introduced = true;
+    stopComparison();
+    setFraming(button.dataset.ratio);
+  }));
+  playFrame.addEventListener("click", () => frameRequest ? stopComparison(true) : playComparison());
+
+  // Draw the luminance distribution of the actual water photo, once.
+  // A waveform column corresponds to the same horizontal position in the shot.
+  function drawWaveform(image, target) {
+    const w = target.width, h = target.height;
+    const source = document.createElement("canvas");
+    source.width = w;
+    source.height = Math.round(image.naturalHeight * w / image.naturalWidth);
+    const ctx = source.getContext("2d");
+    ctx.drawImage(image, 0, 0, w, source.height);
+    const data = ctx.getImageData(0, 0, w, source.height).data;
+    const trace = target.getContext("2d");
+    trace.fillStyle = "#c6e2e844";
+    for (let i = 0; i <= 4; i++) {
+      trace.fillRect(0, Math.round((h - 1) * i / 4), w, 1);
+      trace.fillRect(Math.round((w - 1) * i / 4), 0, 1, h);
+    }
+    trace.fillStyle = "#8afde54d";
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = .2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2];
+      trace.fillRect((i / 4) % w, Math.round((1 - luma / 255) * (h - 2)), 1, 2);
+    }
+  }
+  const wave = byId("wave-source");
+  const paintTrace = () => {
+    try { drawWaveform(wave, byId("luma-trace")); }
+    catch { byId("luma-trace").parentElement.hidden = true; }
+  };
+  if (wave.complete && wave.naturalWidth) paintTrace();
+  else wave.addEventListener("load", paintTrace, { once: true });
+
+  // Each scene has a useful resting frame. Only play a scene the first
+  // time it enters view, or when someone deliberately asks for it again.
+  const highlights = all(".highlight");
+  const replayHighlights = byId("replay-highlights");
+  const played = new WeakSet();
+  function runScene(card) {
+    if (prefersReduced || document.hidden || card.classList.contains("demo-running")) return;
+    played.add(card);
+    card.classList.add("demo-running");
+  }
+  function stopScene(card) { card.classList.remove("demo-running"); }
+  for (const card of highlights) {
+    let hover;
+    card.addEventListener("animationend", e => {
+      if (["show-angle", "slide-grade", "spot-reading"].includes(e.animationName)) stopScene(card);
     });
+    card.addEventListener("pointerenter", e => {
+      if (e.pointerType === "mouse") hover = window.setTimeout(() => runScene(card), 160);
+    });
+    card.addEventListener("pointerleave", () => clearTimeout(hover));
+    card.addEventListener("focus", () => { if (card.matches(":focus-visible")) runScene(card); });
+  }
+  replayHighlights.addEventListener("click", () => {
+    for (const card of highlights) stopScene(card);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (const card of highlights) runScene(card);
+    }));
   });
+  function syncDemos() {
+    prefersReduced = motionPreference.matches;
+    playFrame.hidden = replayHighlights.hidden = prefersReduced;
+    if (prefersReduced || document.hidden) {
+      if (frameRequest || elapsed) stopComparison();
+      for (const card of highlights) stopScene(card);
+    }
+  }
+  syncDemos();
+  motionPreference.addEventListener("change", syncDemos);
+  document.addEventListener("visibilitychange", syncDemos);
+  if ("IntersectionObserver" in window) {
+    const scenes = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const target = entry.target;
+        if (entry.intersectionRatio >= .42) {
+          if (target === viewfinder) {
+            if (!introduced && !prefersReduced) playComparison();
+          } else if (!played.has(target)) runScene(target);
+        } else if (!entry.isIntersecting) {
+          if (target === viewfinder) {
+            if (frameRequest) {
+              stopComparison();
+              setFraming(frameButtons[firstFormat].dataset.ratio);
+            }
+          } else stopScene(target);
+        }
+      }
+    }, { threshold: [0, .42] });
+    scenes.observe(viewfinder);
+    highlights.forEach(card => scenes.observe(card));
+  }
 
   // Setup guide. Only parameters for the local preview change here.
   const onboardPaths = {
@@ -2060,9 +2213,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v44.1 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v44.2 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v44.1 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
+        "# Launch Project a7C II Studio Hub v44.2 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");

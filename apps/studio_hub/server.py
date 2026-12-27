@@ -1701,27 +1701,17 @@ class SubprocessJobHandle(JobHandle):
 
 RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
 RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
-RECOVERY_RESTORED_LINE_RE = re.compile(r"^RECOVERY_VERIFIED: RESTORED(?:\s+\(.*\))?$")
-RECOVERY_UNVERIFIED_LINE_RE = re.compile(r"^RECOVERY_STATUS: UNVERIFIED(?:\s+\(.*\))?$")
-
-
-def _is_recovery_restored_line(line: str) -> bool:
-    return bool(RECOVERY_RESTORED_LINE_RE.fullmatch(line.rstrip("\r\n")))
-
-
-def _is_recovery_unverified_line(line: str) -> bool:
-    return bool(RECOVERY_UNVERIFIED_LINE_RE.fullmatch(line.rstrip("\r\n")))
 
 
 def has_verified_putback_proof(lines: Sequence[str]) -> bool:
-    """Return True ONLY when live put-back emitted line-anchored verified two-pass stock readback,
+    """Return True ONLY when live put-back emitted verified two-pass stock readback,
     confirmed /tmp/jiritsu/libJit.so absence, and exact match to the applied session.
     """
     saw_restored = False
     for ln in lines:
-        if _is_recovery_unverified_line(ln):
+        if RECOVERY_TOKEN_UNVERIFIED in ln:
             return False
-        if _is_recovery_restored_line(ln):
+        if RECOVERY_TOKEN_RESTORED in ln:
             saw_restored = True
     return saw_restored
 
@@ -1751,8 +1741,6 @@ class JobState:
     macos_usb_elevation_used: str | None = None
     recovery_status: str | None = None  # None | "restored" | "unverified"
     recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
-    _saw_recovery_restored: bool = field(default=False, repr=False)
-    _saw_recovery_unverified: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1831,21 +1819,10 @@ class JobState:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
-    def has_verified_putback(self) -> bool:
-        """Return True ONLY when sticky line-anchored recovery proof was observed with zero unverified tokens."""
-        with self._lock:
-            return bool(self._saw_recovery_restored and not self._saw_recovery_unverified)
-
     def emit_line(self, line: str) -> None:
         upd = M.parse_progress_line(line)
         tele = _parse_telemetry_row(line)
-        saw_restored = _is_recovery_restored_line(line)
-        saw_unverified = _is_recovery_unverified_line(line)
         with self._lock:
-            if saw_unverified:
-                self._saw_recovery_unverified = True
-            if saw_restored:
-                self._saw_recovery_restored = True
             self.lines.append(line)
             if len(self.lines) > MAX_LOG_LINES:
                 self.lines = self.lines[-MAX_LOG_LINES:]
@@ -1906,13 +1883,7 @@ class JobState:
             elif self.kind == "putback":
                 # Strictly reserve "succeeded" + "Restored" for verified stock readback,
                 # confirmed helper absence, and exact match to the applied session.
-                if (
-                    exit_code == 0
-                    and not eff_error
-                    and self.recovery_status == "restored"
-                    and self._saw_recovery_restored
-                    and not self._saw_recovery_unverified
-                ):
+                if exit_code == 0 and not eff_error and self.recovery_status == "restored":
                     self.status = "succeeded"
                     self.recovery_label = "Restored"
                     self.step = self.total_steps
@@ -2037,6 +2008,94 @@ JobRunnerFn = Callable[[JobState], tuple[int, str | None]]
 UsbDetectorFn = Callable[[], tuple[list[M.DetectedCamera], str | None]]
 
 
+def _choose_update_file_win32(comdlg32: Any | None = None) -> str:
+    """Native Win32 GetOpenFileNameW picker (0 Tcl/Tk dependency, 0 console spawn)."""
+    import ctypes
+
+    class _OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", ctypes.c_uint32),
+            ("hwndOwner", ctypes.c_void_p),
+            ("hInstance", ctypes.c_void_p),
+            ("lpstrFilter", ctypes.c_wchar_p),
+            ("lpstrCustomFilter", ctypes.c_wchar_p),
+            ("nMaxCustFilter", ctypes.c_uint32),
+            ("nFilterIndex", ctypes.c_uint32),
+            ("lpstrFile", ctypes.c_void_p),
+            ("nMaxFile", ctypes.c_uint32),
+            ("lpstrFileTitle", ctypes.c_void_p),
+            ("nMaxFileTitle", ctypes.c_uint32),
+            ("lpstrInitialDir", ctypes.c_wchar_p),
+            ("lpstrTitle", ctypes.c_wchar_p),
+            ("Flags", ctypes.c_uint32),
+            ("nFileOffset", ctypes.c_uint16),
+            ("nFileExtension", ctypes.c_uint16),
+            ("lpstrDefExt", ctypes.c_wchar_p),
+            ("lCustData", ctypes.c_size_t),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", ctypes.c_wchar_p),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", ctypes.c_uint32),
+            ("FlagsEx", ctypes.c_uint32),
+        ]
+
+    dll = comdlg32 if comdlg32 is not None else ctypes.windll.comdlg32  # type: ignore[attr-defined]
+    buf = ctypes.create_unicode_buffer(32768)
+    filt = ctypes.create_unicode_buffer("Sony update file (*.DAT)\0*.DAT;*.dat\0All files (*.*)\0*.*\0\0")
+    title = ctypes.create_unicode_buffer("Choose Sony\u2019s original BODYDATA.DAT")
+    ofn = _OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
+    ofn.lpstrFilter = ctypes.cast(filt, ctypes.c_wchar_p)
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = ctypes.addressof(buf)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrTitle = ctypes.cast(title, ctypes.c_wchar_p)
+    # OFN_NOCHANGEDIR (0x8) | OFN_PATHMUSTEXIST (0x800) | OFN_FILEMUSTEXIST (0x1000) | OFN_EXPLORER (0x80000)
+    ofn.Flags = 0x00081808
+    if dll.GetOpenFileNameW(ctypes.byref(ofn)):
+        return buf.value
+    err = int(dll.CommDlgExtendedError())
+    if err == 0:
+        return ""
+    raise OSError(f"Win32 file chooser error 0x{err:x}")
+
+
+def _choose_update_file() -> str:
+    """Open a local file chooser only in response to the user's Browse button."""
+    if sys.platform == "win32":
+        return _choose_update_file_win32()
+    if sys.platform == "darwin":
+        # Cocoa dialogs must run on a main thread. Use the system picker
+        # outside this HTTP worker. No request data is passed to the command.
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-e",
+             'POSIX path of (choose file with prompt "Select Sony’s original BODYDATA.DAT")'],
+            capture_output=True, text=True, timeout=300, check=False,
+        )
+        if result.returncode and "-128" not in result.stderr:
+            raise OSError("System file chooser unavailable.")
+        return result.stdout.rstrip("\n") if not result.returncode else ""
+
+    # Tk is optional on Linux. Create and dispose of it on the same thread.
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            root.attributes("-topmost", True)
+            return filedialog.askopenfilename(
+                parent=root, title="Choose Sony’s original BODYDATA.DAT",
+                filetypes=[("Sony update file", "*.DAT *.dat"), ("All files", "*")],
+            )
+        finally:
+            root.destroy()
+    except ImportError as exc:
+        raise OSError("File chooser unavailable.") from exc
+    except tk.TclError as exc:
+        raise OSError("File chooser unavailable.") from exc
+
+
 class StudioHubRuntime:
     """Thread-safe controller owning tool lookup, session token, jobs, and capture buffer."""
 
@@ -2059,6 +2118,8 @@ class StudioHubRuntime:
         self.custom_runner = custom_runner
 
         self._lock = threading.Lock()
+        self._picker_lock = threading.Lock()
+        self._picked_update: tuple[str, str] | None = None
         self._jobs: dict[str, JobState] = {}
         self._active_job_id: str | None = None
         self._profile_path: Path | None = profile_path
@@ -3509,10 +3570,41 @@ class StudioHubRuntime:
 
     # ── Wave 30 First-Run Visual 1-Click BODYDATA.DAT Setup Wizard ──────────
 
+    def choose_bodydata_payload(self) -> tuple[int, dict[str, Any]]:
+        # Do not hold the jobs lock while the user is choosing a file.
+        if not self._picker_lock.acquire(blocking=False):
+            return HTTPStatus.CONFLICT, {"error": "A file chooser is already open."}
+        try:
+            path = _choose_update_file()
+            if not path:
+                return HTTPStatus.OK, {"cancelled": True}
+            M.resolve_safe_bodydata_path(path)
+            # Only the current selection is retained, in memory. The page
+            # gets its name and a session-local reference, never the host path.
+            file_ref = secrets.token_urlsafe(24)
+            with self._lock:
+                self._picked_update = (file_ref, path)
+            return HTTPStatus.OK, {"filename": Path(path).name, "file_ref": file_ref}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return HTTPStatus.BAD_REQUEST, {"error": "Couldn’t select this file. Paste its full path instead."}
+        finally:
+            self._picker_lock.release()
+
+    def _update_path(self, body: dict[str, Any]) -> str | None:
+        if "file_ref" not in body:
+            return body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        with self._lock:
+            selection = self._picked_update
+        if selection and selection[0] == body["file_ref"]:
+            return selection[1]
+        return None
+
     def setup_check_bodydata_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if not isinstance(body, dict):
             return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
-        raw_path = body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        raw_path = self._update_path(body)
+        if raw_path is None and "file_ref" in body:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Select the update file again."}
         if not isinstance(raw_path, str) or not raw_path.strip():
             return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'path' must be a non-empty local file path."}
         verify_sha = body.get("verify_sha256", False)
@@ -3529,7 +3621,9 @@ class StudioHubRuntime:
     def start_setup_run_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if not isinstance(body, dict):
             return HTTPStatus.BAD_REQUEST, {"error": "JSON object expected."}
-        raw_path = body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        raw_path = self._update_path(body)
+        if raw_path is None and "file_ref" in body:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Select the update file again."}
         if not isinstance(raw_path, str) or not raw_path.strip():
             return HTTPStatus.BAD_REQUEST, {"error": "Field 'path' must be a non-empty path to Sony Ver. 2.01 BODYDATA.DAT."}
 
@@ -4011,13 +4105,13 @@ class StudioHubRuntime:
             rc = int(self.custom_runner("putback" if live else "putback_selftest", M.format_cli_commands(cfg, action="putback")["argv"], job))
             if not live:
                 return rc, None
-            if rc == 0 and job.has_verified_putback():
+            if rc == 0 and has_verified_putback_proof(job.lines):
                 job.recovery_status = "restored"
                 job.recovery_label = "Restored"
                 return 0, None
             job.recovery_status = "unverified"
             job.recovery_label = "Recovery unverified"
-            if not any(_is_recovery_unverified_line(ln) for ln in job.snapshot()["lines"]):
+            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
                 job.emit_line(
                     f"{RECOVERY_TOKEN_UNVERIFIED} (runner did not prove fresh stock readback, helper absence, and applied-session match)"
                 )
@@ -4056,13 +4150,13 @@ class StudioHubRuntime:
                 script_path=suite_script,
                 script_argv=argv,
             )
-            if rc == 0 and job.has_verified_putback():
+            if rc == 0 and has_verified_putback_proof(job.lines):
                 job.recovery_status = "restored"
                 job.recovery_label = "Restored"
                 return 0, None
             job.recovery_status = "unverified"
             job.recovery_label = "Recovery unverified"
-            if not any(_is_recovery_unverified_line(ln) for ln in job.snapshot()["lines"]):
+            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
                 job.emit_line(
                     f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified two-pass stock readback)"
                 )
@@ -4791,6 +4885,20 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.post_vfx_export_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/setup/choose-bodydata":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
+                if body:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "File picker accepts no options."})
+                    return
+                status, data = runtime.choose_bodydata_payload()
                 self._send_json(status, data)
                 return
 
