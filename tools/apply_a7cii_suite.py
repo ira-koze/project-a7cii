@@ -2531,21 +2531,151 @@ def _install_identity_gate_into_kit(P, OG):
     return _cig
 
 
-def _pick_putback_l36_check_step(steps, pins_dict):
-    """Pick a read-only Level 36 stock-check step matching a put-back L38 menu module (if any)."""
+_FRESH_READBACK_ORIG_LEVEL = {36: 38, 18: 20}
+
+
+def _resolve_putback_fresh_readback_steps(steps, pins_dict) -> tuple[list[tuple], list[tuple[int, str]]]:
+    """Map EVERY put-back step to a dedicated read-only fresh stock readback check step.
+
+    Returns `(check_steps, uncovered_steps)`:
+      - L38 -> matching L36 (`level3638`) check step if pinned in CUSTOM_PINS or pins_dict
+      - L20 -> matching L18 (`level18`) check step if pinned in CUSTOM_PINS or pins_dict
+      - Any step without a pinned read-only stock check (including L6/L14/L17 or missing L36/L18 pin)
+        is appended to `uncovered_steps` so recovery fails closed (`unverified`).
+    """
+    pins = pins_dict or {}
+    check_steps: list[tuple] = []
+    uncovered_steps: list[tuple[int, str]] = []
     for lv, design, _sha, _facts, _what in steps:
         if lv == 38:
-            l36_sha = CUSTOM_PINS.get((36, design)) or pins_dict.get((36, design))
-            if l36_sha:
-                return (36, design, l36_sha, "level3638", f"Fresh L36 stock readback: {design}")
-    return None
+            sha36 = CUSTOM_PINS.get((36, design)) or pins.get((36, design))
+            if sha36:
+                check_steps.append((36, design, sha36, "level3638", f"Fresh L36 stock readback: {design}"))
+            else:
+                uncovered_steps.append((lv, design))
+        elif lv == 20:
+            sha18 = CUSTOM_PINS.get((18, design)) or pins.get((18, design))
+            if sha18:
+                check_steps.append((18, design, sha18, "level18", f"Fresh L18 stock readback: {design}"))
+            else:
+                uncovered_steps.append((lv, design))
+        else:
+            uncovered_steps.append((lv, design))
+    return check_steps, uncovered_steps
+
+
+def _verify_fresh_readback_result(chk_step, ct6) -> tuple[bool, str]:
+    """Strictly verify one fresh read-only L36 or L18 stock-site readback result."""
+    chk_lv, chk_des = chk_step[0], chk_step[1]
+    if not isinstance(ct6, dict):
+        return False, f"L{chk_lv} {chk_des} missing ct6 readback payload"
+    if ct6.get("library_on_camera_after") is not False:
+        return False, f"L{chk_lv} {chk_des} readback helper was not confirmed removed"
+    res_f = ct6.get("result") or {}
+    if not isinstance(res_f, dict):
+        return False, f"L{chk_lv} {chk_des} missing result facts"
+    if res_f.get("complete") is False:
+        return False, f"L{chk_lv} {chk_des} readback result incomplete"
+
+    if chk_lv == 36:
+        f36 = res_f.get("level3638") or {}
+        verdict = f36.get("verdict")
+        sites = f36.get("sites") or {}
+        guards = f36.get("guards") or {}
+        pointers = f36.get("pointers") or {}
+        trees = f36.get("trees") or []
+        labels = f36.get("labels") or {}
+        trees_ok = isinstance(trees, list) and all(
+            isinstance(t, dict) and t.get("state") == "STOCK" for t in trees
+        )
+        labels_ok = (
+            isinstance(labels, dict)
+            and labels.get("runtime", 0) == 0
+            and labels.get("other", 0) == 0
+        )
+        pointers_ok = (
+            isinstance(pointers, dict)
+            and pointers.get("target", 0) == 0
+            and pointers.get("other", 0) == 0
+        )
+        if (
+            verdict == "READY"
+            and sites.get("target", 1) == 0
+            and sites.get("other", 1) == 0
+            and guards.get("differs", 1) == 0
+            and pointers_ok
+            and not f36.get("problems")
+            and not f36.get("not_stock")
+            and not f36.get("block")
+            and trees_ok
+            and labels_ok
+        ):
+            return True, f"L36 {chk_des} verdict=READY (stock={sites.get('stock', 0)}, target=0, other=0)"
+        return False, (
+            f"L36 {chk_des} verdict={verdict!r} sites={sites} guards={guards} "
+            f"block={bool(f36.get('block'))} problems={f36.get('problems') or []}"
+        )
+
+    if chk_lv == 18:
+        f18 = res_f.get("level18") or {}
+        verdict = f18.get("verdict")
+        has_any_section = False
+        sections_ok = True
+        stock_total = 0
+        for sec_name in ("av_cam", "libmpr", "data_segment"):
+            sec = f18.get(sec_name)
+            if sec is None:
+                continue
+            has_any_section = True
+            if (
+                not isinstance(sec, dict)
+                or sec.get("target", 1) != 0
+                or sec.get("other", 1) != 0
+                or sec.get("differs", 0) != 0
+            ):
+                sections_ok = False
+                break
+            stock_total += int(sec.get("stock", 0))
+        if (
+            verdict == "READY"
+            and has_any_section
+            and sections_ok
+            and not f18.get("problems")
+            and not f18.get("not_stock")
+        ):
+            return True, f"L18 {chk_des} verdict=READY (stock={stock_total}, target=0, other=0)"
+        return False, (
+            f"L18 {chk_des} verdict={verdict!r} av_cam={f18.get('av_cam')} libmpr={f18.get('libmpr')} "
+            f"data_segment={f18.get('data_segment')} not_stock={f18.get('not_stock') or []} "
+            f"problems={f18.get('problems') or []}"
+        )
+
+    return False, f"unsupported fresh stock readback level L{chk_lv} for {chk_des}"
 
 
 def _run_putback_one_session(
     steps, firmware, family, clear, OG, P, *, applied_session_matched: bool = False
 ) -> tuple[int, list[tuple[int, str, str]], dict]:
-    """Run reverse put-back in ONE USB session + mandatory two-pass verified stock readback."""
+    """Run reverse put-back in ONE USB session + mandatory full-step two-pass verified stock readback."""
     import camera_identity_gate as _cig
+    if not steps:
+        return 0, [], {
+            "status": "unverified",
+            "verified": False,
+            "applied_session_matched": bool(applied_session_matched),
+            "all_putback_steps_ok": False,
+            "fresh_readback_covers_all_steps": False,
+            "uncovered_steps": [],
+            "fresh_stock_calls": 0,
+            "covered_steps": 0,
+            "total_steps": 0,
+            "helper_absent": False,
+            "identity_stable": False,
+            "stock_readback_ok": False,
+            "readings": [],
+            "reason": "empty put-back plan: no applied steps to restore or verify",
+        }
+
     try:
         ready = OG.wait_for_drive(first=True)
     except KeyboardInterrupt:
@@ -2561,16 +2691,19 @@ def _run_putback_one_session(
     ad = osn.DesignAdapter(R, c, soft=all_keys, name=f"putback_{len(steps)}steps")
     libs = osn.libraries(steps, ad)
 
-    # Optional read-only Level 36 step for fresh two-pass stock readback inside the same session
-    l36_step = _pick_putback_l36_check_step(steps, P.PINS)
-    l36_lib = None
-    if l36_step is not None:
+    # Resolve and prepare independent read-only stock readback checks covering EVERY applied step
+    check_steps, uncovered_steps = _resolve_putback_fresh_readback_steps(steps, P.PINS)
+    prepared_checks: list[tuple[tuple, bytes]] = []
+    for chk_step in check_steps:
+        chk_lv, chk_des = chk_step[0], chk_step[1]
         try:
-            ensure_custom_copied([(36, l36_step[1])])
-            l36_lib = ad.prepare(l36_step)
-        except Exception:
-            l36_step = None
-            l36_lib = None
+            ensure_custom_copied([(chk_lv, chk_des)])
+            chk_lib = ad.prepare(chk_step)
+        except (Exception, SystemExit):
+            orig_lv = _FRESH_READBACK_ORIG_LEVEL.get(chk_lv, chk_lv)
+            uncovered_steps.append((orig_lv, chk_des))
+        else:
+            prepared_checks.append((chk_step, chk_lib))
 
     if firmware != c.EXPECTED_FIRMWARE:
         raise SystemExit(f"This is only for firmware {c.EXPECTED_FIRMWARE}. Nothing was sent.")
@@ -2587,12 +2720,21 @@ def _run_putback_one_session(
     known_before = dict(R.KNOWN_LIBS) if hasattr(R, "KNOWN_LIBS") else None
     if known_before is not None:
         R.KNOWN_LIBS.update(osn.known_libs(steps, ad))
-        if l36_step is not None:
-            R.KNOWN_LIBS[l36_step[2]] = l36_step[1]
+        for chk_step, _chk_lib in prepared_checks:
+            R.KNOWN_LIBS[chk_step[2]] = chk_step[1]
+
+    uncovered_labels = [f"L{lv}:{des}" for lv, des in uncovered_steps]
+    if not uncovered_labels and len(prepared_checks) != len(steps):
+        uncovered_labels = [f"coverage_mismatch:{len(prepared_checks)}/{len(steps)}"]
 
     recovery_ver: dict = {
         "status": "unverified",
         "verified": False,
+        "fresh_readback_covers_all_steps": False,
+        "uncovered_steps": list(uncovered_labels),
+        "fresh_stock_calls": 0,
+        "covered_steps": len(prepared_checks),
+        "total_steps": len(steps),
         "reason": "put-back session did not reach two-pass verification",
     }
     try:
@@ -2616,35 +2758,48 @@ def _run_putback_one_session(
                 rec_inner = session.results.get("one_session") or {}
                 steps_rec = rec_inner.get("steps") or []
                 all_ok = (len(steps_rec) == len(steps)) and all(bool(e.get("ok")) for e in steps_rec) and not rec_inner.get("stopped_at")
-                last_res_sha = steps_rec[-1].get("result_sha256") if steps_rec else clear
+                last_res_sha = (
+                    ((steps_rec[-1].get("ct6") or {}).get("result") or {}).get("sha256")
+                    or steps_rec[-1].get("result_sha256")
+                    or ((session.results.get("ct6") or {}).get("result") or {}).get("sha256")
+                    or clear
+                ) if steps_rec else clear
+                fresh_stock_calls = 0
+
                 def _fresh_readback(pass_idx: int) -> tuple[bool, str]:
-                    nonlocal last_res_sha
-                    if l36_step is not None and l36_lib is not None:
-                        ad.prepare(l36_step)
-                        osn.point_at(R, l36_lib, None)
+                    nonlocal last_res_sha, fresh_stock_calls
+                    if uncovered_labels or len(prepared_checks) != len(steps) or len(steps) == 0:
+                        return False, "fresh stock readback does not cover every applied step"
+                    summaries: list[str] = []
+                    for chk_step, chk_lib in prepared_checks:
+                        chk_lv, chk_des = chk_step[0], chk_step[1]
+                        ad.prepare(chk_step)
+                        osn.point_at(R, chk_lib, None)
                         R.CLEAR_SHA = last_res_sha
-                        ss = osn.StepSession(session, f"verify_r{pass_idx}_{l36_step[1]}")
-                        R.body_run(ss, cam, l36_lib)
+                        ss = osn.StepSession(session, f"verify_r{pass_idx}_L{chk_lv}_{chk_des}")
+                        R.body_run(ss, cam, chk_lib)
+                        fresh_stock_calls += 1
                         ct6 = ss.results.get("ct6") or {}
                         res_f = ct6.get("result") or {}
                         if res_f.get("sha256"):
                             last_res_sha = res_f["sha256"]
-                        if ct6.get("library_on_camera_after") is not False:
-                            return False, "L36 readback helper was not confirmed removed"
-                        f36 = res_f.get("level3638") or {}
-                        verdict = f36.get("verdict")
-                        sites = f36.get("sites") or {}
-                        guards = f36.get("guards") or {}
-                        if verdict == "READY" and sites.get("target", 1) == 0 and sites.get("other", 1) == 0 and guards.get("differs", 1) == 0:
-                            return True, f"L36 {l36_step[1]} verdict=READY (stock={sites.get('stock', 0)}, target=0, other=0)"
-                        return False, f"L36 {l36_step[1]} verdict={verdict!r} sites={sites} guards={guards}"
-                    # Non-L38 put-back plans: verify every restored step confirmed readback & no residual helper
-                    return all_ok, f"pass {pass_idx}: all {len(steps)} put-back steps reported stock readback"
+                            session.results["ct6"] = ct6
+                        ok_chk, detail_chk = _verify_fresh_readback_result(chk_step, ct6)
+                        if not ok_chk:
+                            return False, f"pass {pass_idx}: {detail_chk}"
+                        summaries.append(detail_chk)
+                    return True, f"pass {pass_idx}: " + "; ".join(summaries)
+
                 recovery_ver = _cig.verify_two_pass_recovery(
                     session, cam, R.read, R.LIB_PATH, _fresh_readback, c.StopTest,
                     applied_session_matched=applied_session_matched,
                     all_putback_steps_ok=all_ok,
+                    expected_step_count=len(steps),
+                    uncovered_steps=uncovered_labels,
                 )
+                recovery_ver["fresh_stock_calls"] = fresh_stock_calls
+                recovery_ver["covered_steps"] = len(prepared_checks)
+                recovery_ver["total_steps"] = len(steps)
             try:
                 R.service_session(session, inner, _pb_body, libs[ad.key(steps[0])])
             except c.StopTest as exc:
@@ -2671,6 +2826,52 @@ def _run_putback_one_session(
     if rec.get("stopped_at") and not refused:
         raise SystemExit(f"PUT-BACK HARD STOPPED at step {rec['stopped_at']}: {res.get('one_session_stop')}")
     return done_cnt, refused, recovery_ver
+
+
+def _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig) -> int:
+    """Fail-closed put-back finalization: clear manifest and emit RESTORED only when every
+    applied step passed fresh two-pass stock readback (fresh_stock_calls >= 2 * len(steps))."""
+    pb_rec = pb_recovery if isinstance(pb_recovery, dict) else {}
+    try:
+        fresh_calls = int(pb_rec.get("fresh_stock_calls", 0))
+    except (TypeError, ValueError):
+        fresh_calls = 0
+    min_calls = 2 * len(steps)
+    is_restored = (
+        len(steps) > 0
+        and int(pb_done) == len(steps)
+        and len(pb_refused) == 0
+        and pb_rec.get("verified") is True
+        and pb_rec.get("status") == "restored"
+        and pb_rec.get("fresh_readback_covers_all_steps") is True
+        and not pb_rec.get("uncovered_steps")
+        and fresh_calls >= min_calls
+    )
+    if is_restored:
+        _clear_last_applied_suite(OG)
+        print(f"ALL {len(steps)} STEPS PUT BACK TO STOCK CLEANLY IN ONE USB SESSION!")
+        print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_rec.get('reason', 'verified')})")
+        return 0
+
+    why = pb_rec.get("reason")
+    if not why:
+        if len(pb_refused) > 0:
+            why = f"{len(pb_refused)} put-back step(s) refused"
+        elif len(steps) == 0:
+            why = "empty put-back plan"
+        elif pb_rec.get("fresh_readback_covers_all_steps") is not True:
+            why = "fresh stock readback does not cover every applied step"
+        elif fresh_calls < min_calls:
+            why = f"insufficient fresh stock readback calls ({fresh_calls} < {min_calls})"
+        else:
+            why = "two-pass stock recovery verification did not pass"
+    print(f"PUT-BACK RECOVERY UNVERIFIED: {pb_done}/{len(steps)} steps ok ({len(pb_refused)} refused) — {why}")
+    for step_idx, step_des, step_why in pb_refused:
+        print(f"  [REFUSED] Step {step_idx:2d} ({step_des}): {step_why}")
+    print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} ({why})")
+    print("Retaining last_applied_suite.json because recovery is unverified.")
+    print("Pull the NP-FZ100 battery for 10-15 seconds to return volatile RAM to 100% stock (0 NAND touched).")
+    return 1
 
 
 def _run_telemetry_all(args, P, OG) -> None:
@@ -3095,19 +3296,11 @@ def main():
             raise
     print("\n" + "=" * 78)
     if is_putback:
-        if len(pb_refused) == 0 and pb_recovery.get("verified"):
-            _clear_last_applied_suite(OG)
-            print(f"ALL {len(steps)} STEPS PUT BACK TO STOCK CLEANLY IN ONE USB SESSION!")
-            print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_recovery.get('reason', 'verified')})")
-        else:
-            why = pb_recovery.get("reason") or f"{len(pb_refused)} put-back step(s) refused"
-            print(f"PUT-BACK RECOVERY UNVERIFIED: {pb_done}/{len(steps)} steps ok ({len(pb_refused)} refused) — {why}")
-            for step_idx, step_des, step_why in pb_refused:
-                print(f"  [REFUSED] Step {step_idx:2d} ({step_des}): {step_why}")
-            print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} ({why})")
-            print("Pull the NP-FZ100 battery for 10-15 seconds to return volatile RAM to 100% stock (0 NAND touched).")
-            print("=" * 78)
-            raise SystemExit(1)
+        rc = _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig)
+        print("=" * 78)
+        if rc != 0:
+            raise SystemExit(rc)
+        return
     else:
         _save_last_applied_suite(OG, plan_mode, family, apply_steps)
         print(f"ALL {len(steps)} STEPS APPLIED CLEANLY IN ONE USB SESSION!")

@@ -21,12 +21,17 @@ and zero Sony binary blobs bundled:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import os
 import struct
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools"
@@ -422,8 +427,15 @@ class TestCameraIdentityGate(unittest.TestCase):
                 sess, cam, cam.read, _FakeStopTest,
                 probes=probes, tag="probe_live", collect_all=True,
             )
-        self.assertIn("IDENTITY REFUSED", str(ctx.exception))
-        self.assertIn("32014_05.2025092301", str(ctx.exception))
+        err_txt = str(ctx.exception)
+        self.assertIn("IDENTITY REFUSED", err_txt)
+        self.assertIn("32014_05.2025092301", err_txt)
+        self.assertIn("libmpr.so", err_txt)
+        self.assertIn("3,524,480 B", err_txt)
+        self.assertIn("0x35c140", err_txt)
+        self.assertIn("-4,096 B", err_txt)
+        self.assertIn("appFw.so", err_txt)
+        self.assertIn("Issue #15", err_txt)
         joined = "\n".join(sess.messages)
         self.assertIn("[MISMATCH] version.txt", joined)
         self.assertIn("[MATCH   ] LayoutMaster_Menu.uxc", joined)
@@ -612,6 +624,431 @@ class TestCameraIdentityGate(unittest.TestCase):
                     self.assertTrue(rec["masked_match"])
                     self.assertEqual(len(rec["stamps"]), len(bp.stamp_windows))
                     self.assertIn("32014_05.2025101101", rec["stamps"])
+
+
+
+    def test_putback_requires_fresh_stock_readback_for_every_applied_step(self) -> None:
+        """Regression suite for Nelson's v44.0 put-back verification findings (CI clean-room safe)."""
+        import apply_a7cii_suite as SUITE  # noqa: E402
+
+        synth_probes, synth_files = _make_synthetic_probes()
+        lib_path = b"/tmp/jiritsu/libJit.so"
+
+        def _l36_ready_ct6(res_sha: str, *, target_sites: int = 0) -> dict:
+            return {
+                "library_on_camera_after": False,
+                "result": {
+                    "complete": True,
+                    "sha256": res_sha,
+                    "level3638": {
+                        "verdict": "READY",
+                        "sites": {"stock": 3 - target_sites, "target": target_sites, "other": 0},
+                        "guards": {"same": 2, "differs": 0},
+                        "pointers": {"stock": 1, "target": 0, "other": 0},
+                        "trees": [{"container": "0x10", "key": 1, "node": "0x20", "value": 0, "state": "STOCK"}],
+                        "labels": {"file": 1, "runtime": 0, "other": 0},
+                        "block": None,
+                        "not_stock": [],
+                        "problems": [],
+                    },
+                },
+            }
+
+        def _l18_ready_ct6(res_sha: str) -> dict:
+            return {
+                "library_on_camera_after": False,
+                "result": {
+                    "complete": True,
+                    "sha256": res_sha,
+                    "level18": {
+                        "verdict": "READY",
+                        "av_cam": {"same": 1, "differs": 0, "stock": 2, "target": 0, "other": 0},
+                        "libmpr": {"same": 2, "differs": 0, "stock": 3, "target": 0, "other": 0},
+                        "data_segment": None,
+                        "not_stock": [],
+                        "problems": [],
+                    },
+                },
+            }
+
+        def _run_simulated_putback(
+            *,
+            pb_steps: list[tuple],
+            apply_steps: list[tuple],
+            pins: dict[tuple[int, str], str],
+            available_libs: dict[tuple[int, str], bytes],
+            readback_ct6_fn,
+        ) -> dict:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_path = Path(tmpdir)
+                cam = _FakeCameraFS(synth_files)
+                cam.getId = lambda: (0x054C, 0x0336)  # type: ignore[attr-defined]
+                fresh_call_log: list[tuple[int, str, str | None]] = []
+                sessions_seen: list[_FakeSession] = []
+
+                class _SessionCtx:
+                    def __init__(self, _name: str, test: str = "CT6") -> None:
+                        self._sess = _FakeSession()
+                        sessions_seen.append(self._sess)
+
+                    def __enter__(self) -> _FakeSession:
+                        return self._sess
+
+                    def __exit__(self, _et, _ev, _tb) -> bool:
+                        return False
+
+                fake_c = types.SimpleNamespace(
+                    EXPECTED_FIRMWARE="2.01",
+                    StopTest=_FakeStopTest,
+                    Session=_SessionCtx,
+                    print_pnp=lambda _s, _msg: None,
+                )
+
+                fake_R = types.SimpleNamespace(
+                    PATHS=(),
+                    LIB_PATH=lib_path,
+                    KNOWN_LIBS={"preexisting_sha": "preexisting_design"},
+                    CLEAR_SHA=None,
+                    LEVEL=0,
+                    DESIGN="",
+                    LIB_SHA256="",
+                    known_answer=lambda _s, _cam: None,
+                    read=cam.read,
+                )
+
+                def _body_run(ss, _cam, _lib) -> None:
+                    call_idx = len(fresh_call_log) + 1
+                    fresh_call_log.append((fake_R.LEVEL, fake_R.DESIGN, fake_R.CLEAR_SHA))
+                    ss.results["ct6"] = readback_ct6_fn(fake_R.LEVEL, fake_R.DESIGN, call_idx)
+
+                def _service_session(_session, inner, body_fn, _first_lib) -> None:
+                    body_fn(inner)
+
+                fake_R.body_run = _body_run
+                fake_R.service_session = _service_session
+
+                class _FakeAdapter:
+                    def __init__(self, R_mod, c_mod, soft=(), name="putback") -> None:
+                        self.R, self.c, self.soft, self.name = R_mod, c_mod, set(soft), name
+
+                    def key(self, step) -> str:
+                        return step[1]
+
+                    def pin(self, step) -> str:
+                        return step[2]
+
+                    def prepare(self, step) -> bytes:
+                        k = (step[0], step[1])
+                        if k not in available_libs:
+                            raise SystemExit(f"missing helper for {k}")
+                        self.R.LEVEL = step[0]
+                        self.R.DESIGN = step[1]
+                        self.R.LIB_SHA256 = step[2]
+                        return available_libs[k]
+
+                    def offline_checks(self, _step, _lib) -> None:
+                        return None
+
+                class _FakeStepSession:
+                    def __init__(self, parent, step_name: str) -> None:
+                        self.parent = parent
+                        self.step = step_name
+                        self.results: dict = {}
+
+                    def say(self, text: str) -> None:
+                        self.parent.say(text)
+
+                def _fake_osn_body(session, _cam, plan, _libs, ad, first_clear=None) -> None:
+                    rec_steps = []
+                    last_ct6 = None
+                    for idx, st in enumerate(plan, 1):
+                        ct6 = {"library_on_camera_after": False, "result": {"complete": True, "sha256": f"pb_res_{idx}"}}
+                        last_ct6 = ct6
+                        rec_steps.append({
+                            "step": ad.key(st),
+                            "ok": True,
+                            "text": "done",
+                            "ct6": ct6,
+                        })
+                    session.results["one_session"] = {
+                        "plan": [ad.key(s) for s in plan],
+                        "steps": rec_steps,
+                        "done": len(plan),
+                        "soft_refused": [],
+                        "stopped_at": None,
+                    }
+                    if last_ct6 is not None:
+                        session.results["ct6"] = last_ct6
+
+                fake_osn = types.SimpleNamespace(
+                    DesignAdapter=_FakeAdapter,
+                    StepSession=_FakeStepSession,
+                    libraries=lambda plan, ad: {ad.key(s): ad.prepare(s) for s in plan},
+                    selftest=lambda _plan, _libs, _ad: (["ok"], []),
+                    known_libs=lambda plan, ad: {ad.pin(s): ad.key(s) for s in plan},
+                    point_at=lambda _R, _lib, _sim=None: None,
+                    body=_fake_osn_body,
+                )
+
+                fake_OG = types.SimpleNamespace(
+                    PRIVATE=tmp_path,
+                    wait_for_drive=lambda first=True: True,
+                    one_session_modules=lambda: (fake_c, fake_R, fake_osn),
+                )
+                fake_P = types.SimpleNamespace(
+                    MODEL="ILCE-7CM2",
+                    FIRMWARE="2.01",
+                    PINS=dict(pins),
+                )
+                fake_service = types.SimpleNamespace(
+                    SENSER_PIDS=(0x0336,),
+                    libusb_devices=lambda: ([], [types.SimpleNamespace(idVendor=0x054C, idProduct=0x0336)]),
+                    connect=lambda _session: cam,
+                )
+
+                SUITE._save_last_applied_suite(fake_OG, "test_suite", "NTSC", apply_steps)
+                manifest_path = SUITE._last_applied_suite_path(fake_OG)
+                self.assertTrue(manifest_path.is_file())
+
+                buf = io.StringIO()
+                with (
+                    mock.patch.object(CIG, "IDENTITY_PROBES", synth_probes),
+                    mock.patch("time.sleep", lambda _s: None),
+                    mock.patch.dict(sys.modules, {"ct1_stage2_service": fake_service}),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    pb_done, pb_refused, pb_recovery = SUITE._run_putback_one_session(
+                        pb_steps, "2.01", "NTSC", None, fake_OG, fake_P,
+                        applied_session_matched=True,
+                    )
+                    rc = SUITE._finalize_putback_decision(
+                        fake_OG, pb_steps, pb_done, pb_refused, pb_recovery, CIG,
+                    )
+
+                self.assertEqual(fake_R.KNOWN_LIBS, {"preexisting_sha": "preexisting_design"})
+                return {
+                    "pb_done": pb_done,
+                    "pb_refused": pb_refused,
+                    "recovery": pb_recovery,
+                    "rc": rc,
+                    "stdout": buf.getvalue(),
+                    "manifest_exists": manifest_path.is_file(),
+                    "fresh_call_log": fresh_call_log,
+                    "cam_reads": list(cam.reads),
+                    "session_results": dict(sessions_seen[-1].results) if sessions_seen else {},
+                }
+
+        sha_l20_no18 = "1" * 64
+        sha_l38_no36 = "2" * 64
+        sha_l38_a = "3" * 64
+        sha_l36_a = "4" * 64
+        sha_l38_b = "5" * 64
+        sha_l36_b = "6" * 64
+        sha_l20_with18 = "7" * 64
+        sha_l18_with18 = "8" * 64
+
+        # 1. Nelson Case 1: L20 step (no L18 pin) and no L38 step -> 0 fresh calls, unverified, manifest RETAINED, exit 1
+        with self.subTest(case="nelson_case1_l20_no_l18_no_l38"):
+            step_l20 = (20, "mock_l20_no_l18", sha_l20_no18, "level1920", "Put back L20")
+            res = _run_simulated_putback(
+                pb_steps=[step_l20],
+                apply_steps=[(19, "mock_l20_no_l18", sha_l20_no18, "level1920", "Apply L19")],
+                pins={(20, "mock_l20_no_l18"): sha_l20_no18},
+                available_libs={(20, "mock_l20_no_l18"): b"L20_BYTES"},
+                readback_ct6_fn=lambda lv, des, idx: _l18_ready_ct6(f"sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 1)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 0)
+            self.assertEqual(len(res["fresh_call_log"]), 0)
+            self.assertEqual(res["recovery"]["status"], "unverified")
+            self.assertFalse(res["recovery"]["verified"])
+            self.assertFalse(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertEqual(res["recovery"]["uncovered_steps"], ["L20:mock_l20_no_l18"])
+            self.assertEqual(res["recovery"]["readings"], [])
+            self.assertIn("recovery_verification", res["session_results"])
+            self.assertEqual(res["session_results"]["recovery_verification"]["status"], "unverified")
+            self.assertTrue(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # 2. Nelson Case 2: L38 step without matching L36 pin -> 0 fresh calls, unverified, manifest RETAINED, exit 1
+        with self.subTest(case="nelson_case2_l38_without_l36_pin"):
+            step_l38 = (38, "mock_l38_no_l36", sha_l38_no36, "level3638", "Put back L38")
+            res = _run_simulated_putback(
+                pb_steps=[step_l38],
+                apply_steps=[(37, "mock_l38_no_l36", sha_l38_no36, "level3638", "Apply L37")],
+                pins={(38, "mock_l38_no_l36"): sha_l38_no36},
+                available_libs={(38, "mock_l38_no_l36"): b"L38_BYTES"},
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 1)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 0)
+            self.assertEqual(len(res["fresh_call_log"]), 0)
+            self.assertEqual(res["recovery"]["status"], "unverified")
+            self.assertFalse(res["recovery"]["verified"])
+            self.assertFalse(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertEqual(res["recovery"]["uncovered_steps"], ["L38:mock_l38_no_l36"])
+            self.assertTrue(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # 3. Partial coverage: 1 covered L38 + 1 uncovered L20 -> 0 fresh calls, unverified, manifest RETAINED, exit 1
+        with self.subTest(case="partial_coverage_l38_plus_uncovered_l20"):
+            st_a = (38, "mock_l38_a", sha_l38_a, "level3638", "Put back L38 A")
+            st_b = (20, "mock_l20_no_l18", sha_l20_no18, "level1920", "Put back L20")
+            res = _run_simulated_putback(
+                pb_steps=[st_a, st_b],
+                apply_steps=[(19, "mock_l20_no_l18", sha_l20_no18, "level1920", "A"), (37, "mock_l38_a", sha_l38_a, "level3638", "B")],
+                pins={(38, "mock_l38_a"): sha_l38_a, (36, "mock_l38_a"): sha_l36_a, (20, "mock_l20_no_l18"): sha_l20_no18},
+                available_libs={(38, "mock_l38_a"): b"L38A", (36, "mock_l38_a"): b"L36A", (20, "mock_l20_no_l18"): b"L20"},
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 1)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 0)
+            self.assertEqual(len(res["fresh_call_log"]), 0)
+            self.assertEqual(res["recovery"]["covered_steps"], 1)
+            self.assertEqual(res["recovery"]["total_steps"], 2)
+            self.assertEqual(res["recovery"]["status"], "unverified")
+            self.assertFalse(res["recovery"]["verified"])
+            self.assertFalse(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertEqual(res["recovery"]["uncovered_steps"], ["L20:mock_l20_no_l18"])
+            self.assertTrue(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # 4. Positive control: 1 covered L38 step with matching L36 pin -> 2 fresh calls, 2 readings, 4 identity/helper checks, RESTORED, cleared, exit 0
+        with self.subTest(case="positive_1x_l38_with_l36"):
+            st_a = (38, "mock_l38_a", sha_l38_a, "level3638", "Put back L38 A")
+            res = _run_simulated_putback(
+                pb_steps=[st_a],
+                apply_steps=[(37, "mock_l38_a", sha_l38_a, "level3638", "Apply L37 A")],
+                pins={(38, "mock_l38_a"): sha_l38_a, (36, "mock_l38_a"): sha_l36_a},
+                available_libs={(38, "mock_l38_a"): b"L38A", (36, "mock_l38_a"): b"L36A"},
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"l36_sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 0)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 2)
+            self.assertEqual(len(res["fresh_call_log"]), 2)
+            self.assertEqual(res["fresh_call_log"], [(36, "mock_l38_a", "pb_res_1"), (36, "mock_l38_a", "l36_sha_1")])
+            self.assertEqual(len(res["recovery"]["readings"]), 2)
+            self.assertEqual(res["cam_reads"].count(lib_path), 4)
+            self.assertEqual(res["cam_reads"].count(b"../../version.txt"), 4)
+            self.assertEqual(res["recovery"]["status"], "restored")
+            self.assertTrue(res["recovery"]["verified"])
+            self.assertTrue(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertFalse(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+
+        # 5. Positive control: 2 covered L38 steps with matching L36 pins -> 4 fresh calls, RESTORED, cleared, exit 0
+        with self.subTest(case="positive_2x_l38_with_l36"):
+            st_a = (38, "mock_l38_a", sha_l38_a, "level3638", "Put back L38 A")
+            st_b = (38, "mock_l38_b", sha_l38_b, "level3638", "Put back L38 B")
+            res = _run_simulated_putback(
+                pb_steps=[st_a, st_b],
+                apply_steps=[(37, "mock_l38_b", sha_l38_b, "level3638", "B"), (37, "mock_l38_a", sha_l38_a, "level3638", "A")],
+                pins={(38, "mock_l38_a"): sha_l38_a, (36, "mock_l38_a"): sha_l36_a, (38, "mock_l38_b"): sha_l38_b, (36, "mock_l38_b"): sha_l36_b},
+                available_libs={(38, "mock_l38_a"): b"L38A", (36, "mock_l38_a"): b"L36A", (38, "mock_l38_b"): b"L38B", (36, "mock_l38_b"): b"L36B"},
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"l36_sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 0)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 4)
+            self.assertEqual(res["recovery"]["covered_steps"], 2)
+            self.assertEqual(res["recovery"]["total_steps"], 2)
+            self.assertEqual(
+                res["fresh_call_log"],
+                [
+                    (36, "mock_l38_a", "pb_res_2"),
+                    (36, "mock_l38_b", "l36_sha_1"),
+                    (36, "mock_l38_a", "l36_sha_2"),
+                    (36, "mock_l38_b", "l36_sha_3"),
+                ],
+            )
+            self.assertEqual(res["cam_reads"].count(lib_path), 4)
+            self.assertEqual(res["recovery"]["status"], "restored")
+            self.assertTrue(res["recovery"]["verified"])
+            self.assertTrue(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertFalse(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # 6. Positive control: 1 covered L20 step with matching L18 pin -> 2 fresh calls, RESTORED, cleared, exit 0
+        with self.subTest(case="positive_1x_l20_with_l18"):
+            st_20 = (20, "mock_l20_with_l18", sha_l20_with18, "level1920", "Put back L20")
+            res = _run_simulated_putback(
+                pb_steps=[st_20],
+                apply_steps=[(19, "mock_l20_with_l18", sha_l20_with18, "level1920", "Apply L19")],
+                pins={(20, "mock_l20_with_l18"): sha_l20_with18, (18, "mock_l20_with_l18"): sha_l18_with18},
+                available_libs={(20, "mock_l20_with_l18"): b"L20", (18, "mock_l20_with_l18"): b"L18"},
+                readback_ct6_fn=lambda lv, des, idx: _l18_ready_ct6(f"l18_sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 0)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 2)
+            self.assertEqual(res["fresh_call_log"], [(18, "mock_l20_with_l18", "pb_res_1"), (18, "mock_l20_with_l18", "l18_sha_1")])
+            self.assertEqual(res["cam_reads"].count(lib_path), 4)
+            self.assertEqual(res["recovery"]["status"], "restored")
+            self.assertTrue(res["recovery"]["verified"])
+            self.assertTrue(res["recovery"]["fresh_readback_covers_all_steps"])
+            self.assertFalse(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # 7. Failed second readback: pass 1 READY, pass 2 sites.target == 1 -> 2 fresh calls, unverified, manifest RETAINED, exit 1
+        with self.subTest(case="failed_second_readback_sites_target_1"):
+            st_a = (38, "mock_l38_a", sha_l38_a, "level3638", "Put back L38 A")
+            res = _run_simulated_putback(
+                pb_steps=[st_a],
+                apply_steps=[(37, "mock_l38_a", sha_l38_a, "level3638", "Apply L37 A")],
+                pins={(38, "mock_l38_a"): sha_l38_a, (36, "mock_l38_a"): sha_l36_a},
+                available_libs={(38, "mock_l38_a"): b"L38A", (36, "mock_l38_a"): b"L36A"},
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"l36_sha_{idx}", target_sites=0 if idx == 1 else 1),
+            )
+            self.assertEqual(res["rc"], 1)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 2)
+            self.assertEqual(res["recovery"]["status"], "unverified")
+            self.assertFalse(res["recovery"]["verified"])
+            self.assertEqual(len(res["recovery"]["readings"]), 2)
+            self.assertTrue(res["recovery"]["readings"][0]["stock_readback_ok"])
+            self.assertFalse(res["recovery"]["readings"][1]["stock_readback_ok"])
+            self.assertTrue(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+
+        # Bonus edge checks: missing L36 helper on disk (prepare fails) & strict result validator rejections
+        with self.subTest(case="prepare_failure_marks_step_uncovered"):
+            st_a = (38, "mock_l38_a", sha_l38_a, "level3638", "Put back L38 A")
+            res = _run_simulated_putback(
+                pb_steps=[st_a],
+                apply_steps=[(37, "mock_l38_a", sha_l38_a, "level3638", "Apply L37 A")],
+                pins={(38, "mock_l38_a"): sha_l38_a, (36, "mock_l38_a"): sha_l36_a},
+                available_libs={(38, "mock_l38_a"): b"L38A"},  # L36 helper missing!
+                readback_ct6_fn=lambda lv, des, idx: _l36_ready_ct6(f"l36_sha_{idx}"),
+            )
+            self.assertEqual(res["rc"], 1)
+            self.assertEqual(res["recovery"]["fresh_stock_calls"], 0)
+            self.assertEqual(res["recovery"]["uncovered_steps"], ["L38:mock_l38_a"])
+            self.assertTrue(res["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+
+        with self.subTest(case="strict_readback_result_rejections"):
+            chk36 = (36, "mock_l38_a", sha_l36_a, "level3638", "Fresh L36")
+            chk18 = (18, "mock_l20_with_l18", sha_l18_with18, "level18", "Fresh L18")
+            bad_helper = _l36_ready_ct6("s")
+            bad_helper["library_on_camera_after"] = True
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk36, bad_helper)[0])
+            bad_block = _l36_ready_ct6("s")
+            bad_block["result"]["level3638"]["block"] = {"at": "0x1000"}
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk36, bad_block)[0])
+            bad_tree = _l36_ready_ct6("s")
+            bad_tree["result"]["level3638"]["trees"] = [{"state": "TARGET"}]
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk36, bad_tree)[0])
+            bad_label = _l36_ready_ct6("s")
+            bad_label["result"]["level3638"]["labels"]["runtime"] = 1
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk36, bad_label)[0])
+            bad_l18_ns = _l18_ready_ct6("s")
+            bad_l18_ns["result"]["level18"]["not_stock"] = ["av 0 site TARGET"]
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk18, bad_l18_ns)[0])
+            bad_l18_ds = _l18_ready_ct6("s")
+            bad_l18_ds["result"]["level18"]["data_segment"] = {"stock": 0, "target": 1, "other": 0}
+            self.assertFalse(SUITE._verify_fresh_readback_result(chk18, bad_l18_ds)[0])
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
 Start with the camera **disconnected**. Prepare the files and run a simulated session on your computer first. The steps below use the standard temporary USB workflow.
 
 > [!IMPORTANT]
-> Only the **Sony a7C II (ILCE-7CM2)** on official firmware **2.01** is supported. Check **Setup → Setup Option → Version** on the camera. Stop if either the model or the version differs. This guide does not install or downgrade firmware.
+> Only the **Sony a7C II (ILCE-7CM2)** on official public firmware **2.01** (build `32014_05.2025101101`) is supported. Check **Setup → Setup Option → Version** on the camera. Stop if either the model or the version differs. Some factory-shipped Ver. 2.01 bodies carry earlier build `32014_05.2025092301` and are [intentionally blocked before any write](TROUBLESHOOTING_AND_PERSISTENCE.md#identity-refused-on-firmware-201). This guide does not install or downgrade firmware.
 
 ## What you need
 

@@ -381,7 +381,7 @@ def verify_camera_identity(
     read_fn: Callable[[Any, bytes], tuple[bool, bytes]],
     stop_exc: type[Exception],
     *,
-    probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
+    probes: Sequence[IdentityProbe] | None = None,
     tag: str = "pre_stage",
     collect_all: bool = False,
     binary_probes: Sequence[BinaryFingerprintProbe] | None = None,
@@ -396,7 +396,8 @@ def verify_camera_identity(
     `tag != "probe_sim"`, or when `binary_probes` is explicitly provided), printing live
     zero-write, zero-PII diagnostics before failing closed on any mismatch.
     """
-    if not probes:
+    active_probes = IDENTITY_PROBES if probes is None else probes
+    if not active_probes:
         raise stop_exc("IDENTITY REFUSED (empty identity probe table): nothing was staged, written, or deleted.")
 
     records: list[dict[str, Any]] = []
@@ -404,7 +405,7 @@ def verify_camera_identity(
     seen_build = ""
     seen_chassis = ""
 
-    for probe in probes:
+    for probe in active_probes:
         try:
             there, data = read_fn(camera, probe.wire_path)
         except stop_exc as exc:
@@ -445,12 +446,19 @@ def verify_camera_identity(
         preview = raw[:48].decode("ascii", "replace").strip() if probe.expected_ascii is not None else None
         if len(raw) != probe.expected_len or got_sha != probe.expected_sha256:
             extra = f", got text={preview!r} vs expected={probe.expected_ascii!r}" if preview is not None else ""
+            known_note = ""
+            if probe.name == "version.txt" and preview == "32014_05.2025092301":
+                known_note = (
+                    " [Known earlier Ver. 2.01 build 32014_05.2025092301: libmpr.so "
+                    "(3,524,480 B, e_shoff=0x35c140, -4,096 B) and appFw.so differ from public "
+                    "32014_05.2025101101 and this build is intentionally blocked for safety — see Issue #15.]"
+                )
             msg = (
                 f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] mismatch — "
                 f"got {len(raw)} B sha256={got_sha[:16]}..., expected {probe.expected_len} B "
                 f"sha256={probe.expected_sha256[:16]}...{extra}; target is {EXPECTED_MODEL} "
                 f"Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
-                "nothing was staged, written, or deleted."
+                f"nothing was staged, written, or deleted.{known_note}"
             )
             if not collect_all:
                 raise stop_exc(msg)
@@ -494,7 +502,7 @@ def verify_camera_identity(
     if collect_all:
         if binary_probes is not None:
             active_binary_probes = binary_probes
-        elif probes is IDENTITY_PROBES and tag != "probe_sim":
+        elif active_probes is IDENTITY_PROBES and tag != "probe_sim":
             active_binary_probes = BINARY_FINGERPRINT_PROBES
 
     if collect_all and (failures or active_binary_probes):
@@ -619,7 +627,7 @@ def capture_recovery_state(
     lib_path: bytes,
     stop_exc: type[Exception],
     *,
-    probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
+    probes: Sequence[IdentityProbe] | None = None,
     tag: str = "recovery_state",
 ) -> dict[str, Any]:
     """Capture exact identity fingerprint + helper presence immediately before/after a recovery reading."""
@@ -662,19 +670,27 @@ def verify_two_pass_recovery(
     *,
     applied_session_matched: bool,
     all_putback_steps_ok: bool,
-    probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
+    probes: Sequence[IdentityProbe] | None = None,
+    expected_step_count: int | None = None,
+    uncovered_steps: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Reserve 'restored' strictly for fresh two-pass stock readback, confirmed helper absence,
-    stable identity before/after each reading, and exact match to the applied session.
+    """Reserve 'restored' strictly for fresh two-pass stock readback covering every applied step,
+    confirmed helper absence, stable identity before/after each reading, and exact session match.
 
-    `stock_readback_fn(pass_index)` (pass_index in {1, 2}) must execute a fresh read-only stock
-    verification and return `(ok: bool, detail: str)` without leaving `/tmp/jiritsu/libJit.so` behind.
+    `stock_readback_fn(pass_index)` (pass_index in {1, 2}) must execute fresh read-only stock
+    verification for every applied step and return `(ok: bool, detail: str)` without leaving
+    `/tmp/jiritsu/libJit.so` behind.
     """
+    uncovered_list = [str(s) for s in uncovered_steps]
+    zero_expected = expected_step_count is not None and int(expected_step_count) <= 0
+    covers_all = (len(uncovered_list) == 0) and (not zero_expected)
     result: dict[str, Any] = {
         "status": "unverified",
         "verified": False,
         "applied_session_matched": bool(applied_session_matched),
         "all_putback_steps_ok": bool(all_putback_steps_ok),
+        "fresh_readback_covers_all_steps": covers_all,
+        "uncovered_steps": uncovered_list,
         "helper_absent": False,
         "identity_stable": False,
         "stock_readback_ok": False,
@@ -682,68 +698,86 @@ def verify_two_pass_recovery(
         "reason": "",
     }
 
-    if not all_putback_steps_ok:
-        result["reason"] = "one or more reverse put-back steps did not complete cleanly"
-        return result
-
-    if not applied_session_matched:
-        result["reason"] = "no matching original applied-session manifest (last_applied_suite.json)"
-        return result
-
-    snapshots: list[dict[str, Any]] = []
     try:
-        for pass_idx in (1, 2):
-            pre = capture_recovery_state(
-                session, camera, read_fn, lib_path, stop_exc,
-                probes=probes, tag=f"recovery_r{pass_idx}_pre",
-            )
-            if pre["helper_present"]:
-                result["reason"] = f"helper /tmp/jiritsu/libJit.so still present before recovery reading {pass_idx}"
-                return result
-            if snapshots and not _states_match(snapshots[-1], pre):
-                result["reason"] = f"camera state drifted between recovery reading {pass_idx - 1} and reading {pass_idx}"
-                return result
+        if not all_putback_steps_ok:
+            result["reason"] = "one or more reverse put-back steps did not complete cleanly"
+            return result
 
-            ok_rb, detail_rb = stock_readback_fn(pass_idx)
+        if not applied_session_matched:
+            result["reason"] = "no matching original applied-session manifest (last_applied_suite.json)"
+            return result
 
-            post = capture_recovery_state(
-                session, camera, read_fn, lib_path, stop_exc,
-                probes=probes, tag=f"recovery_r{pass_idx}_post",
-            )
-            if post["helper_present"]:
-                result["reason"] = f"helper /tmp/jiritsu/libJit.so present after recovery reading {pass_idx}"
-                return result
-            if not _states_match(pre, post):
-                result["reason"] = f"camera identity or helper state changed during recovery reading {pass_idx}"
-                return result
+        if uncovered_list or zero_expected:
+            result["fresh_readback_covers_all_steps"] = False
+            if uncovered_list:
+                total_n = (
+                    int(expected_step_count)
+                    if (expected_step_count is not None and int(expected_step_count) > 0)
+                    else len(uncovered_list)
+                )
+                result["reason"] = (
+                    f"fresh stock readback does not cover {len(uncovered_list)}/{total_n} "
+                    f"applied step(s): {', '.join(uncovered_list)}"
+                )
+            else:
+                result["reason"] = "fresh stock readback cannot verify recovery: zero applied put-back steps"
+            return result
 
-            result["readings"].append({
-                "pass": pass_idx,
-                "stock_readback_ok": bool(ok_rb),
-                "detail": str(detail_rb),
-                "pre_post_equal": True,
-                "helper_absent": True,
-            })
-            snapshots.append(post)
-            if not ok_rb:
-                result["reason"] = f"fresh stock readback {pass_idx} did not confirm stock: {detail_rb}"
-                return result
-    except Exception as exc:
-        result["reason"] = f"recovery verification halted: {exc}"
+        snapshots: list[dict[str, Any]] = []
+        try:
+            for pass_idx in (1, 2):
+                pre = capture_recovery_state(
+                    session, camera, read_fn, lib_path, stop_exc,
+                    probes=probes, tag=f"recovery_r{pass_idx}_pre",
+                )
+                if pre["helper_present"]:
+                    result["reason"] = f"helper /tmp/jiritsu/libJit.so still present before recovery reading {pass_idx}"
+                    return result
+                if snapshots and not _states_match(snapshots[-1], pre):
+                    result["reason"] = f"camera state drifted between recovery reading {pass_idx - 1} and reading {pass_idx}"
+                    return result
+
+                ok_rb, detail_rb = stock_readback_fn(pass_idx)
+
+                post = capture_recovery_state(
+                    session, camera, read_fn, lib_path, stop_exc,
+                    probes=probes, tag=f"recovery_r{pass_idx}_post",
+                )
+                if post["helper_present"]:
+                    result["reason"] = f"helper /tmp/jiritsu/libJit.so present after recovery reading {pass_idx}"
+                    return result
+                if not _states_match(pre, post):
+                    result["reason"] = f"camera identity or helper state changed during recovery reading {pass_idx}"
+                    return result
+
+                result["readings"].append({
+                    "pass": pass_idx,
+                    "stock_readback_ok": bool(ok_rb),
+                    "detail": str(detail_rb),
+                    "pre_post_equal": True,
+                    "helper_absent": True,
+                })
+                snapshots.append(post)
+                if not ok_rb:
+                    result["reason"] = f"fresh stock readback {pass_idx} did not confirm stock: {detail_rb}"
+                    return result
+        except Exception as exc:
+            result["reason"] = f"recovery verification halted: {exc}"
+            return result
+
+        result["helper_absent"] = True
+        result["identity_stable"] = True
+        result["stock_readback_ok"] = True
+        result["verified"] = True
+        result["status"] = "restored"
+        result["reason"] = (
+            "verified fresh two-pass stock readback, stable ILCE-7CM2 2.01 identity before/after "
+            "both readings, confirmed /tmp/jiritsu/libJit.so absence, and exact session match"
+        )
         return result
-
-    result["helper_absent"] = True
-    result["identity_stable"] = True
-    result["stock_readback_ok"] = True
-    result["verified"] = True
-    result["status"] = "restored"
-    result["reason"] = (
-        "verified fresh two-pass stock readback, stable ILCE-7CM2 2.01 identity before/after "
-        "both readings, confirmed /tmp/jiritsu/libJit.so absence, and exact session match"
-    )
-    if session is not None and hasattr(session, "results") and isinstance(session.results, dict):
-        session.results["recovery_verification"] = result
-    return result
+    finally:
+        if session is not None and hasattr(session, "results") and isinstance(session.results, dict):
+            session.results["recovery_verification"] = result
 
 
 def _find_unpacked_root() -> Path | None:
