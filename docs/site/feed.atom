@@ -6,7 +6,7 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-27T11:20:00Z</updated>
+  <updated>2026-12-27T12:55:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
@@ -14,10 +14,21 @@
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
   <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v43.2</id>
+    <title>Project a7C II v43.2 — Pre-Staging ILCE-7CM2 2.01 Identity Gate, Verified Two-Pass Put-Back &amp; Zero-Subprocess Native Win32 USB Polling</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v43.2" rel="alternate" type="text/html"/>
+    <updated>2026-12-27T12:55:00Z</updated>
+    <published>2026-12-27T12:55:00Z</published>
+    <category term="release"/>
+    <category term="wave-43"/>
+    <summary type="text">Wave 43.2 safety and Windows UX hardening release (v43.2, 385/385 bit-exact cross-OS SHA-256 pins, 0 NAND writes in default volatile RAM tier): adds a mandatory pre-staging and pre-cleanup exact ILCE-7CM2 Ver. 2.01 identity gate (tools/camera_identity_gate.py: strict 054C:0E8A MSC &amp; 054C:0336 service PID checks plus 5 read-only GET_FILE2 fingerprints across nflasha7, nflasha15, and nflasha8 verified on live silicon with 0 writes before any SET_FILE2 staging or FILE_DELETE2 cleanup across all 5 USB entry tools); hardens Studio Hub Put-Back and CLI --putback to reserve Restored strictly for fresh two-pass pre/post verified stock readback, confirmed helper absence, and last_applied_suite.json match while marking unverified fallbacks Recovery unverified (never Passed); and replaces periodic Windows PowerShell USB polling in Studio Hub, Auto-Restore Watch, and Desktop Loader with pure stdlib ctypes Win32 setupapi.dll in-process enumeration (6 ms, 0 child processes, permanently eliminating every 3-second Windows console/terminal popup).</summary>
+  </entry>
+
+  <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v43.1</id>
     <title>Project a7C II v43.1 — Thermal/HOT! Fix (#11), 385/385 Cross-OS Pins (#12), macOS TCC USB (#13), BKID 0x00030072 Guard (#14), Zero-Popup Windows Hub &amp; Opt-In Pilot-AP</title>
     <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v43.1" rel="alternate" type="text/html"/>
-    <updated>2026-12-27T11:20:00Z</updated>
+    <updated>2026-12-27T12:55:00Z</updated>
     <published>2026-12-27T11:20:00Z</published>
     <category term="release"/>
     <category term="wave-43"/>

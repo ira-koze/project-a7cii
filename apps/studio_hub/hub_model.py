@@ -29,13 +29,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "43.1"
+APP_VERSION = "43.2"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 385  # Wave 43.1 unified pin set (385 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 385  # Wave 43.2 unified pin set (385 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 243
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -2771,12 +2771,7 @@ def classify_sony_pid(pid: int, name: str | None = None) -> tuple[str, str]:
     return "other_sony", f"Sony USB Device 054C:{pid:04X}{suffix}"
 
 
-def parse_windows_pnp_json(raw_json: str) -> list[DetectedCamera]:
-    text = raw_json.strip()
-    if not text:
-        return []
-    parsed = json.loads(text)
-    rows = [parsed] if isinstance(parsed, dict) else list(parsed)
+def _parse_windows_pnp_rows(rows: Sequence[Mapping[str, Any]]) -> list[DetectedCamera]:
     found: list[DetectedCamera] = []
     seen: set[tuple[int, str]] = set()
     for row in rows:
@@ -2802,6 +2797,15 @@ def parse_windows_pnp_json(raw_json: str) -> list[DetectedCamera]:
             )
         )
     return found
+
+
+def parse_windows_pnp_json(raw_json: str) -> list[DetectedCamera]:
+    text = raw_json.strip()
+    if not text:
+        return []
+    parsed = json.loads(text)
+    rows = [parsed] if isinstance(parsed, dict) else list(parsed)
+    return _parse_windows_pnp_rows(rows)
 
 
 def _walk_ioreg(node: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
@@ -2910,6 +2914,85 @@ def win_no_window_subprocess_kwargs(platform_name: str | None = None) -> dict[st
     return kwargs
 
 
+def _detect_windows_setupapi() -> list[DetectedCamera]:
+    """Zero-subprocess native Win32 SetupAPI USB enumeration (0 console/PowerShell spawns)."""
+    import ctypes
+    from ctypes import wintypes
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    DIGCF_PRESENT = 0x00000002
+    DIGCF_ALLCLASSES = 0x00000004
+    SPDRP_DEVICEDESC = 0x00000000
+    SPDRP_SERVICE = 0x00000004
+    SPDRP_FRIENDLYNAME = 0x0000000C
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class _SP_DEVINFO_DATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("ClassGuid", ctypes.c_byte * 16),
+            ("DevInst", wintypes.DWORD),
+            ("Reserved", ctypes.c_void_p),
+        ]
+
+    setupapi.SetupDiGetClassDevsW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.HWND, wintypes.DWORD]
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiEnumDeviceInfo.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_SP_DEVINFO_DATA)]
+    setupapi.SetupDiEnumDeviceInfo.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceInstanceIdW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_SP_DEVINFO_DATA),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    setupapi.SetupDiGetDeviceInstanceIdW.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceRegistryPropertyW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_SP_DEVINFO_DATA),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    setupapi.SetupDiGetDeviceRegistryPropertyW.restype = wintypes.BOOL
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.restype = wintypes.BOOL
+
+    def _get_prop(hdev: Any, devinfo: _SP_DEVINFO_DATA, prop: int) -> str:
+        buf = ctypes.create_unicode_buffer(512)
+        req = wintypes.DWORD(0)
+        if setupapi.SetupDiGetDeviceRegistryPropertyW(
+            hdev, ctypes.byref(devinfo), prop, None, buf, ctypes.sizeof(buf), ctypes.byref(req)
+        ):
+            return buf.value
+        return ""
+
+    hdev = setupapi.SetupDiGetClassDevsW(None, "USB", None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+    if not hdev or hdev == INVALID_HANDLE_VALUE:
+        raise OSError(f"SetupDiGetClassDevsW failed (err={ctypes.get_last_error()})")
+
+    rows: list[dict[str, str]] = []
+    try:
+        idx = 0
+        devinfo = _SP_DEVINFO_DATA()
+        devinfo.cbSize = ctypes.sizeof(_SP_DEVINFO_DATA)
+        id_buf = ctypes.create_unicode_buffer(512)
+        while setupapi.SetupDiEnumDeviceInfo(hdev, idx, ctypes.byref(devinfo)):
+            idx += 1
+            req = wintypes.DWORD(0)
+            if setupapi.SetupDiGetDeviceInstanceIdW(hdev, ctypes.byref(devinfo), id_buf, len(id_buf), ctypes.byref(req)):
+                inst = id_buf.value
+                if "VID_054C" in inst.upper():
+                    name = _get_prop(hdev, devinfo, SPDRP_FRIENDLYNAME) or _get_prop(hdev, devinfo, SPDRP_DEVICEDESC)
+                    svc = _get_prop(hdev, devinfo, SPDRP_SERVICE)
+                    rows.append({"PNPDeviceID": inst, "Name": name, "Service": svc})
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdev)
+    return _parse_windows_pnp_rows(rows)
+
+
 def detect_usb_cameras(
     platform_name: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
@@ -2919,6 +3002,11 @@ def detect_usb_cameras(
     run = runner or subprocess.run
     try:
         if plat == "win32":
+            if runner is None and os.name == "nt":
+                try:
+                    return _detect_windows_setupapi(), None
+                except Exception:
+                    pass
             cmd = [
                 "powershell",
                 "-NoProfile",

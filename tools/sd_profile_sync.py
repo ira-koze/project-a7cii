@@ -635,6 +635,61 @@ def parse_macos_ioreg_text(text: str) -> list[UsbCameraDevice]:
     return found
 
 
+def _detect_windows_setupapi_sony_devices() -> list[UsbCameraDevice]:
+    """Zero-subprocess native Win32 SetupAPI USB enumeration for Auto-Restore Watch."""
+    import ctypes
+    from ctypes import wintypes
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    DIGCF_PRESENT = 0x00000002
+    DIGCF_ALLCLASSES = 0x00000004
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class _SP_DEVINFO_DATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("ClassGuid", ctypes.c_byte * 16),
+            ("DevInst", wintypes.DWORD),
+            ("Reserved", ctypes.c_void_p),
+        ]
+
+    setupapi.SetupDiGetClassDevsW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.HWND, wintypes.DWORD]
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiEnumDeviceInfo.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_SP_DEVINFO_DATA)]
+    setupapi.SetupDiEnumDeviceInfo.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceInstanceIdW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_SP_DEVINFO_DATA),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    setupapi.SetupDiGetDeviceInstanceIdW.restype = wintypes.BOOL
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.restype = wintypes.BOOL
+
+    hdev = setupapi.SetupDiGetClassDevsW(None, "USB", None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+    if not hdev or hdev == INVALID_HANDLE_VALUE:
+        raise OSError(f"SetupDiGetClassDevsW failed (err={ctypes.get_last_error()})")
+
+    rows: list[dict[str, str]] = []
+    try:
+        idx = 0
+        devinfo = _SP_DEVINFO_DATA()
+        devinfo.cbSize = ctypes.sizeof(_SP_DEVINFO_DATA)
+        id_buf = ctypes.create_unicode_buffer(512)
+        while setupapi.SetupDiEnumDeviceInfo(hdev, idx, ctypes.byref(devinfo)):
+            idx += 1
+            req = wintypes.DWORD(0)
+            if setupapi.SetupDiGetDeviceInstanceIdW(hdev, ctypes.byref(devinfo), id_buf, len(id_buf), ctypes.byref(req)):
+                inst = id_buf.value
+                if "VID_054C" in inst.upper():
+                    rows.append({"InstanceId": inst, "Status": "OK"})
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdev)
+    return parse_windows_pnp_json(json.dumps(rows))
+
+
 def detect_sony_usb_devices() -> list[UsbCameraDevice]:
     """Read-only cross-platform Sony USB detector (zero serials returned)."""
     if sys.platform.startswith("linux"):
@@ -649,6 +704,11 @@ def detect_sony_usb_devices() -> list[UsbCameraDevice]:
         except OSError:
             return []
     if sys.platform == "win32":
+        if os.name == "nt":
+            try:
+                return _detect_windows_setupapi_sony_devices()
+            except Exception:
+                pass
         ps_cmd = (
             "Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue "
             "| Where-Object { $_.InstanceId -like '*VID_054C*' } "

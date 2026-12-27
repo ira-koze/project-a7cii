@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 43.1 (`v43.1`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 385-PIN SUITE" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 43.2 (`v43.2`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 385-PIN SUITE" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 62 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 63 steps; Full Flagship + --imola-master --bt-mic, 66 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 57 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 58 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 56 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):

@@ -2060,9 +2060,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v43.1 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v43.2 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v43.1 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
+        "# Launch Project a7C II Studio Hub v43.2 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");

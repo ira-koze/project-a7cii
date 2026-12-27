@@ -752,7 +752,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 53 v43.1 toggles)
+        # Feature Modules (scrollable 2-column grid for all 53 v43.2 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -1324,6 +1324,7 @@ class A7CIILoaderApp:
                     errors="replace",
                     cwd=str(self.suite_script.parent.parent),
                     env=env,
+                    **M.win_no_window_subprocess_kwargs(),
                 )
                 self._proc = proc
                 assert proc.stdout is not None

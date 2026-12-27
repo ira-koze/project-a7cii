@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "43.1"
+APP_VERSION = "43.2"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336, 0x02A9)
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v43.1 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v43.2 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -231,7 +231,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v43.1 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v43.2 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -563,7 +563,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v43.1 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v43.2 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -1328,6 +1328,103 @@ def parse_macos_ioreg_plist(raw_xml: bytes) -> list[DetectedCamera]:
     return found
 
 
+def win_no_window_subprocess_kwargs(platform_name: str | None = None) -> dict[str, Any]:
+    """Suppress flashing console windows when windowed Windows .exe spawns background tools."""
+    plat = platform_name if platform_name is not None else sys.platform
+    if plat != "win32" or os.name != "nt":
+        return {}
+    kwargs: dict[str, Any] = {}
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if create_no_window:
+        kwargs["creationflags"] = create_no_window
+    si_cls = getattr(subprocess, "STARTUPINFO", None)
+    if si_cls is not None:
+        si = si_cls()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
+def _detect_windows_setupapi() -> list[DetectedCamera]:
+    """Zero-subprocess native Win32 SetupAPI USB enumeration (0 console/PowerShell spawns)."""
+    import ctypes
+    from ctypes import wintypes
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    DIGCF_PRESENT = 0x00000002
+    DIGCF_ALLCLASSES = 0x00000004
+    SPDRP_DEVICEDESC = 0x00000000
+    SPDRP_SERVICE = 0x00000004
+    SPDRP_FRIENDLYNAME = 0x0000000C
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class _SP_DEVINFO_DATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("ClassGuid", ctypes.c_byte * 16),
+            ("DevInst", wintypes.DWORD),
+            ("Reserved", ctypes.c_void_p),
+        ]
+
+    setupapi.SetupDiGetClassDevsW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.HWND, wintypes.DWORD]
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiEnumDeviceInfo.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_SP_DEVINFO_DATA)]
+    setupapi.SetupDiEnumDeviceInfo.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceInstanceIdW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_SP_DEVINFO_DATA),
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    setupapi.SetupDiGetDeviceInstanceIdW.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceRegistryPropertyW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_SP_DEVINFO_DATA),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    setupapi.SetupDiGetDeviceRegistryPropertyW.restype = wintypes.BOOL
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.restype = wintypes.BOOL
+
+    def _get_prop(hdev: Any, devinfo: _SP_DEVINFO_DATA, prop: int) -> str:
+        buf = ctypes.create_unicode_buffer(512)
+        req = wintypes.DWORD(0)
+        if setupapi.SetupDiGetDeviceRegistryPropertyW(
+            hdev, ctypes.byref(devinfo), prop, None, buf, ctypes.sizeof(buf), ctypes.byref(req)
+        ):
+            return buf.value
+        return ""
+
+    hdev = setupapi.SetupDiGetClassDevsW(None, "USB", None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+    if not hdev or hdev == INVALID_HANDLE_VALUE:
+        raise OSError(f"SetupDiGetClassDevsW failed (err={ctypes.get_last_error()})")
+
+    rows: list[dict[str, str]] = []
+    try:
+        idx = 0
+        devinfo = _SP_DEVINFO_DATA()
+        devinfo.cbSize = ctypes.sizeof(_SP_DEVINFO_DATA)
+        id_buf = ctypes.create_unicode_buffer(512)
+        while setupapi.SetupDiEnumDeviceInfo(hdev, idx, ctypes.byref(devinfo)):
+            idx += 1
+            req = wintypes.DWORD(0)
+            if setupapi.SetupDiGetDeviceInstanceIdW(hdev, ctypes.byref(devinfo), id_buf, len(id_buf), ctypes.byref(req)):
+                inst = id_buf.value
+                if "VID_054C" in inst.upper():
+                    name = _get_prop(hdev, devinfo, SPDRP_FRIENDLYNAME) or _get_prop(hdev, devinfo, SPDRP_DEVICEDESC)
+                    svc = _get_prop(hdev, devinfo, SPDRP_SERVICE)
+                    rows.append({"PNPDeviceID": inst, "Name": name, "Service": svc})
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdev)
+    return parse_windows_pnp_json(json.dumps(rows))
+
+
 def detect_usb_cameras(
     platform_name: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
@@ -1338,10 +1435,17 @@ def detect_usb_cameras(
 
     try:
         if plat == "win32":
+            if runner is None and os.name == "nt":
+                try:
+                    return _detect_windows_setupapi(), None
+                except Exception:
+                    pass
             cmd = [
                 "powershell",
                 "-NoProfile",
                 "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
                 "-Command",
                 (
                     "Get-CimInstance Win32_PnPEntity | "
@@ -1349,7 +1453,8 @@ def detect_usb_cameras(
                     "Select-Object PNPDeviceID, Name, Service | ConvertTo-Json -Compress"
                 ),
             ]
-            res = run(cmd, capture_output=True, text=True, timeout=15)
+            extra = win_no_window_subprocess_kwargs(plat) if runner is None else {}
+            res = run(cmd, capture_output=True, text=True, timeout=15, **extra)
             return parse_windows_pnp_json(res.stdout or ""), None
 
         if plat == "darwin":

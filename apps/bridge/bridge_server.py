@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "43.1"
+SUITE_VERSION = "43.2"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -958,6 +958,7 @@ def _run_subprocess_streaming(cmd: list[str], cwd: Path, job: JobState) -> int:
         cwd=str(cwd),
         env=env,
         shell=False,
+        **M.win_no_window_subprocess_kwargs(),
     )
     job.set_handle(SubprocessJobHandle(proc))
     try:
