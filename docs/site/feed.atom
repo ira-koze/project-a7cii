@@ -6,12 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-27T12:55:00Z</updated>
+  <updated>2026-12-27T14:02:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.0</id>
+    <title>Project a7C II v44.0 — Direct Bluetooth Instax Link Instant Printer (--instax-print), Issue #16 FreeD Race Fix &amp; 5-Partition Identity Probe</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v44.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-27T14:02:00Z</updated>
+    <published>2026-12-27T14:02:00Z</published>
+    <category term="release"/>
+    <category term="wave-44"/>
+    <summary type="text">Wave 44 release (v44.0, 388/388 bit-exact cross-OS SHA-256 pins, 0 NAND writes in default volatile RAM tier): adds opt-in Direct Bluetooth Instax Link Instant Printer (instax_print_c2_v1, --instax-print) supporting Mini Link (600x800), Square Link (800x800), and Link Wide (1260x840) via zero-NAND libbsa.so BLE GATT and a pure-integer baseline JPEG encoder in Cinema Lab G04 #18 (0x02A8); fixes GitHub Issue #16 (macOS arm64 intermittent FreeD host test race at test_freed_vp_v1.c:618 via atomic publish ordering and locked bounded wait, 100/100 stress runs green); and upgrades --probe-identity (Issue #15) to report all 5 partition fingerprints while keeping pre-stage / apply strictly fail-closed.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v43.2</id>

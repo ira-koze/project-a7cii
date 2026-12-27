@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v43.2 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v44.0 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -3893,7 +3893,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "43.2",
+    version: "44.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
