@@ -1117,7 +1117,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 385)
+            self.assertEqual(ws["helpers_expected"], 388)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -2055,6 +2055,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             ("tc_jamsync", "--tc-jamsync", "tc_jamsync_c2_v1"),
             ("freed_vp", "--freed-vp", "freed_vp_c2_v1"),
             ("midi_fiz", "--midi-fiz", "midi_fiz_c2_v1"),
+            ("instax_print", "--instax-print", "instax_print_c2_v1"),
         ]
         for key, _flag, design in frontier_flags:
             self.assertNotIn(design, base_designs)
@@ -2075,7 +2076,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertIn(audio_design, umic_designs, msg=audio_key)
 
         # Opt-in --freed-vp and --midi-fiz add +1 step each standalone (69 -> 70)
-        for w43_key, w43_design in (("freed_vp", "freed_vp_c2_v1"), ("midi_fiz", "midi_fiz_c2_v1")):
+        for w43_key, w43_design in (("freed_vp", "freed_vp_c2_v1"), ("midi_fiz", "midi_fiz_c2_v1"), ("instax_print", "instax_print_c2_v1")):
             st_w43, plan_w43 = self._json(
                 "POST",
                 "/api/plan",
@@ -2108,11 +2109,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "tc_jamsync": True,
                 "freed_vp": True,
                 "midi_fiz": True,
+                "instax_print": True,
                 "arcade": True,
             },
         )
         self.assertEqual(st_max, 200, msg=plan_max)
-        self.assertEqual(plan_max["total_steps"], 87)
+        self.assertEqual(plan_max["total_steps"], 88)
         max_designs = [s["design"] for s in plan_max["steps"]]
         self.assertEqual(max_designs.count("avcam_bt_audio_c2_v1"), 1)
         for _key, flag, design in frontier_flags:

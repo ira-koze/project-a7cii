@@ -390,5 +390,25 @@ class TestCameraIdentityGate(unittest.TestCase):
             os.chdir(prev_cwd)
 
 
+    def test_probe_collect_all_reports_all_five_partitions_on_2025092301_mismatch(self) -> None:
+        probes, base_files = _make_synthetic_probes()
+        files = dict(base_files)
+        files[b"../../version.txt"] = b"32014_05.2025092301"
+        cam = _FakeCameraFS(files)
+        sess = _FakeSession()
+        with self.assertRaises(_FakeStopTest) as ctx:
+            CIG.verify_camera_identity(
+                sess, cam, cam.read, _FakeStopTest,
+                probes=probes, tag="probe_live", collect_all=True,
+            )
+        self.assertIn("IDENTITY REFUSED", str(ctx.exception))
+        self.assertIn("32014_05.2025092301", str(ctx.exception))
+        joined = "\n".join(sess.messages)
+        self.assertIn("[MISMATCH] version.txt", joined)
+        self.assertIn("[MATCH   ] LayoutMaster_Menu.uxc", joined)
+        self.assertIn("[MATCH   ] DmmCfg.bin", joined)
+        self.assertEqual(len(cam.reads), 5)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -395,6 +395,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             "--tc-jamsync",
             "--freed-vp",
             "--midi-fiz",
+            "--instax-print",
         ):
             self.assertIn(flag, data["supported_flags"])
 

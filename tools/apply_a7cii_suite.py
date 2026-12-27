@@ -258,11 +258,11 @@ CUSTOM_PINS = {
     (36, "film_recipes_c2_v1"):          "53f03e3011c8ce7b094f5aafb19ee761ee35ff2328b4f2d042fd1b776284b569",
     (37, "film_recipes_c2_v1"):          "f245a36485925f2ca78f75a4f6fcaa1ad73305d7073096a4fac869f54b933921",
     (38, "film_recipes_c2_v1"):          "0433c7a03f9c8ceec278a752aff567304899aa78377212f93985a61eac9c2d6e",
-    (19, "cinema_lab_c2_v1"):            "8bd6c1cb4d737186031e14491a5a3767046a7774d54c60db715ce3a3ca1c1808",
-    (20, "cinema_lab_c2_v1"):            "1fabfc93556514937695d64ff86bf65c9512b8e837266ded5812f0499756781c",
-    (36, "cinema_lab_label_c2_v1"):      "0218ceaa081e7a06f492c2454587bd3583727ab17f729a5df3b6919873efa4db",
-    (37, "cinema_lab_label_c2_v1"):      "bf032a0ae6505dc5b2d3509a50bd9caa3cdd76e06f8e09a72f8c1d525ff3a1f1",
-    (38, "cinema_lab_label_c2_v1"):      "430f0daf00a65c5e0b5b0c0cfa111e1c3b0b61e4c3cfbd2378d277e08591a05e",
+    (19, "cinema_lab_c2_v1"):            "05935e01fba6c7b187189b8e575729eb5391779df5b244f9d236160cd6924f66",
+    (20, "cinema_lab_c2_v1"):            "d0380f290c0b50d2a27cb49b792047817ddebb8019a7a315af8e078c8f8ca525",
+    (36, "cinema_lab_label_c2_v1"):      "d504d0c2bb1ed68afa7a79fa5c950346647011ad28c5973f93d478cc773f1e4c",
+    (37, "cinema_lab_label_c2_v1"):      "356ceb60ba450dc9b68a820265fa0d927cf7cc1895f6c690fe3676c969a465b5",
+    (38, "cinema_lab_label_c2_v1"):      "ec132ce5422bd34447662c66696e358e187ea99ee2eea2dc82e7fb8a8e8d7535",
     # Wave 42.0 (#393): Live FF 4K 60p Switcher — FF 60p 3:2 HEVC PredMode=1 MultiBuf fix, APS-C/XAVC S-I guards, seamless Movie reload + NATV/L38 teardown
     (36, "ff60p_menu_c2_v1"):            "1d9bc9dfb748110dfb5820b45d55b71b971dc6defdb5530348e2e0340d590d4f",
     (37, "ff60p_menu_c2_v1"):            "67d147110d4987de0a193b1c5fa7fe05b675449758308b7bc509ee5001700bfe",
@@ -560,12 +560,16 @@ CUSTOM_PINS = {
     (36, "tc_jamsync_c2_v1"):               "3d86276d02011bcec659b5eea649144fc12b1357d684e07cf6faf8e985dd0998",
     (37, "tc_jamsync_c2_v1"):               "27aa0e36bfbcd715a61224134868af393534bf1385a3cce91fcb1225f3abbe01",
     (38, "tc_jamsync_c2_v1"):               "007aa11ff2a1f77dfce84d95ff8e168fa49155dc2cccd3c4d915189007281d62",
-    (36, "freed_vp_c2_v1"):                 "f0c81b81690df3222c22079ccb85d473f012ac47e93f97081692bfa235d92612",
-    (37, "freed_vp_c2_v1"):                 "19a012301802c9be236ac12b969d3db0ba0c6b910553f976f064da708d666116",
-    (38, "freed_vp_c2_v1"):                 "8e4007c06a76a0ad8e685424bdf23bfd12d7347a419cbe92e2049ad048cb6f42",
+    (36, "freed_vp_c2_v1"):                 "65beedb7bfddecb1b6028311fd07ae8084557d36580e9d26258f1bd4489fa89d",
+    (37, "freed_vp_c2_v1"):                 "5df05bd1d2ef3683f06f00b23676b77eb9ccbf431ee2cfb1a7ea7eb1f0ff7be4",
+    (38, "freed_vp_c2_v1"):                 "3a811a1f4f866b148397eb2e23eb471f426f1f39481217a1066be46042b7d599",
     (36, "midi_fiz_c2_v1"):                 "de6e5698cb2ab216f4bd01978fc8846ad8d0897795bda26533664ef14945e142",
     (37, "midi_fiz_c2_v1"):                 "cb07409c03657462c31707713b8e78565bce562dfa679c16a2d90c939c51cdff",
     (38, "midi_fiz_c2_v1"):                 "5c9646af46e9d278f3aa3c51836642d55a969d245fd8df2e313c153cdd8e52b9",
+    # Wave 44.0: Opt-In Direct Bluetooth Instax Link Instant Printer (0x02A8 @ 0x05AD0970, G04 #18, libbsa.so BLE GATT Client + pure-integer JPEG, NATV_SRC=60)
+    (36, "instax_print_c2_v1"):             "a527b2fa48747cfa45d7aadd49f29c910f8107a17977969bb2f1042e77361da3",
+    (37, "instax_print_c2_v1"):             "8041579f540dad2985a4d92d67c44768408c8b376ff3ac92770cccabb5b77898",
+    (38, "instax_print_c2_v1"):             "d5a7f2485fb44b6ac4e55780f37e93272c81ab9f24ffe740845c9e51f20068ba",
 }
 
 
@@ -638,7 +642,8 @@ def build_telemetry_plan(family: str) -> list:
         ("tc_jamsync_c2_v1",         "Read-only L36 telemetry: Opt-In Wave 43.0 Dual-Mode Studio Timecode Jam-Sync (3.5mm LTC + UDP :9042 + TOD, G04 #15, 0x026C)"),
         ("freed_vp_c2_v1",           "Read-only L36 telemetry: Opt-In Wave 43.0 Native FreeD D1 60Hz VP Tracker + SMPTE RIS camdkit Logger (G04 #16, 0x03F9)"),
         ("midi_fiz_c2_v1",           "Read-only L36 telemetry: Opt-In Wave 43.0 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck (G04 #17, 0x0319)"),
-        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 43.0 4-Group Cinema Lab Hub (G01 Video 17 + G02 Tools 18 + G03 Pro Lab 8 + G04 Frontier 17 auto-hide, Cont008=18)"),
+        ("instax_print_c2_v1",       "Read-only L36 telemetry: Opt-In Wave 44.0 Direct Bluetooth Instax Link Instant Printer (G04 #18, 0x02A8, libbsa.so BLE GATT)"),
+        ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 44.0 4-Group Cinema Lab Hub (G01 Video 17 + G02 Tools 18 + G03 Pro Lab 8 + G04 Frontier 18 auto-hide, Cont008=18)"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
     return [(36, d, CUSTOM_PINS[(36, d)], "level3638", what) for d, what in order]
@@ -955,6 +960,8 @@ def validate_cli_args(args) -> None:
         raise SystemExit("--freed-vp is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "midi_fiz", False) and args.mode == "shutter-only":
         raise SystemExit("--midi-fiz is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "instax_print", False) and args.mode == "shutter-only":
+        raise SystemExit("--instax-print is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "unfilter_lens", False) and args.mode == "shutter-only":
         raise SystemExit("--unfilter-lens is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "arcade", False) and args.mode == "shutter-only":
@@ -1340,6 +1347,7 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "tc_jamsync", False)
         or getattr(args, "freed_vp", False)
         or getattr(args, "midi_fiz", False)
+        or getattr(args, "instax_print", False)
         or getattr(args, "af_spot", False)
         or getattr(args, "pro_bitrate", False)
         or getattr(args, "precap", False)
@@ -1620,7 +1628,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--anamorphic-ibis", action="store_true", help="Opt-in Wave 39 True Anamorphic IBIS Directional Scaling (1.33x-2.0x Yaw/Pitch 52 B volatile Thumb-2 CP hook @ 0x00115900) + 90deg Vertiscope Auto-Sync (anamorphic_ibis_c2_v1 L37 0x040D, 0 NAND, 0 NVRAM)")
     ap.add_argument("--tc-jamsync", action="store_true", help="Opt-in Wave 43 Dual-Mode Studio Timecode Jam-Sync: 3.5mm SMPTE 12M LTC (2s jam & unplug) + LAN UDP :9042 TCJ1 + 1-Tap TOD RTC + Drift Monitor (tc_jamsync_c2_v1 L37 0x026C + shared BTAB, G04 #15, 0 NAND, 0 NVRAM)")
     ap.add_argument("--freed-vp", action="store_true", help="Opt-in Wave 43 Native FreeD D1 60Hz Virtual Production Camera Tracker (LAN UDP :40000) + SMPTE RIS camdkit Lens Sidecar Logger (freed_vp_c2_v1 L37 0x026D, G04 #16, 0 NAND, 0 NVRAM)")
-    ap.add_argument("--midi-fiz", action="store_true", help="Opt-in Wave 43 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck: velocity-damped Focus/Iris/ISO/Shutter/WB/REC + A-B Hard Stops via Ver. 2.01 USB-MIDI kmods (midi_fiz_c2_v1 L37 0x0279, G04 #17, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--midi-fiz", action="store_true", help="Opt-in Wave 43 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck: velocity-damped Focus/Iris/ISO/Shutter/WB/REC + A-B Hard Stops via Ver. 2.01 USB-MIDI kmods (midi_fiz_c2_v1 L37 0x0319, G04 #17, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--instax-print", action="store_true", help="Opt-in Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide): native Ver. 2.01 libbsa.so BLE GATT Client + pure-integer .JPG/.ARW JPEG encoder + 0-film Dry-Run (instax_print_c2_v1 L37 0x02A8, G04 #18, 0 NAND, 0 NVRAM)")
     ap.add_argument("--no-wake-heal", action="store_true", help="Skip RAM-only CP Wake-Heal (Flagship cp_wake_heal[_pal]_c2_v1 OR Wave 30 Universal Lab cp_wake_heal_lab_c2_v1; required when combining --af-spot)")
     ap.add_argument("--lab-wake-heal", action="store_true", help="Explicit alias enabling Wave 30 Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1; default-ON on compatible --mode menus-only Lab modes unless --no-wake-heal is passed)")
     ap.add_argument("--af-spot", action="store_true", help="Opt-in Wave 24 Custom Spot AF Box XS/XL & Cinema Bars (af_spot_custom_{cp,reticle,menu}_c2_v1, Slot #20; pass --no-wake-heal on Flagship 2F/PAL or Lab modes)")
@@ -1972,6 +1981,8 @@ def build_plan(args, OG) -> list:
                      "Opt-In Wave 43.0 Native FreeD D1 60Hz VP Tracker + SMPTE RIS camdkit Sidecar Logger (G04 #16, 0x03F9/0x05ADA248, NATV_SRC=58, 0 B cave, 0 NAND/NVRAM)")
     MIDI_FIZ_STEP = (37, "midi_fiz_c2_v1", CUSTOM_PINS[(37, "midi_fiz_c2_v1")], "level3638",
                      "Opt-In Wave 43.0 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck + A-B Hard Stops (G04 #17, 0x0319/0x05A3C4B8, NATV_SRC=59, 0 B cave, 0 NAND/NVRAM)")
+    INSTAX_PRINT_STEP = (37, "instax_print_c2_v1", CUSTOM_PINS[(37, "instax_print_c2_v1")], "level3638",
+                         "Opt-In Wave 44.0 Direct Bluetooth Instax Link Instant Printer: Mini/Square/Wide via Ver. 2.01 libbsa.so BLE GATT Client + pure-integer JPEG (G04 #18, 0x02A8/0x05AD0970, NATV_SRC=60, 0 B cave, 0 NAND/NVRAM)")
 
     def wave15_cinema_lab_tail():
         """Exact Wave 27 safe apply order (exact reverse on Put-Back):
@@ -2131,6 +2142,8 @@ def build_plan(args, OG) -> list:
             out.append(FREED_VP_STEP)
         if getattr(args, "midi_fiz", False):
             out.append(MIDI_FIZ_STEP)
+        if getattr(args, "instax_print", False):
+            out.append(INSTAX_PRINT_STEP)
         if not getattr(args, "no_cinema_lab", False):
             out.append(CINEMA_LAB_LABEL_STEP)
         if not getattr(args, "no_film_recipes", False):
@@ -2842,7 +2855,7 @@ def main():
         if args.selftest or not args.go:
             sim = P.R.make_sim(b"\x00" * 16)
             with P.c.Session("identity_probe_sim", write=False, test="CT6") as sess:
-                P.R.service_session(sess, sim, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_sim"), b"\x00" * 16)
+                P.R.service_session(sess, sim, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_sim", collect_all=True), b"\x00" * 16)
             print("PASS  ILCE-7CM2 Ver. 2.01 5-partition pre-staging identity gate verified offline (0 writes).")
             return
         if not OG.wait_for_drive(first=True):
@@ -2851,7 +2864,7 @@ def main():
         _cig.install_identity_gate(P.R, P.c, _svc)
         with P.c.Session("identity_probe_ro", test="CT6") as sess:
             inner = _svc.connect(sess)
-            P.R.service_session(sess, inner, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live"), b"\x00" * 16)
+            P.R.service_session(sess, inner, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live", collect_all=True), b"\x00" * 16)
         return
 
     if args.telemetry:

@@ -319,13 +319,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                 "tc_jamsync": True,
                 "freed_vp": True,
                 "midi_fiz": True,
+                "instax_print": True,
                 "arcade": True,
                 "action": "go",
             },
         )
         self.assertEqual(st_max, 200)
-        self.assertEqual(b_max["total_steps"], 87)
-        for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--arcade"):
+        self.assertEqual(b_max["total_steps"], 88)
+        for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print", "--arcade"):
             self.assertIn(fl, b_max["cli_args"])
 
         st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_58k_50p": True, "action": "go"})

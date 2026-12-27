@@ -89,6 +89,7 @@ class A7CIILoaderApp:
         self.tc_jamsync_var = tk.BooleanVar(value=False)
         self.freed_vp_var = tk.BooleanVar(value=False)
         self.midi_fiz_var = tk.BooleanVar(value=False)
+        self.instax_print_var = tk.BooleanVar(value=False)
         self.af_spot_var = tk.BooleanVar(value=False)
         self.lab_allfps_var = tk.BooleanVar(value=False)
         self.lab_og30p_4k_var = tk.BooleanVar(value=False)
@@ -544,6 +545,15 @@ class A7CIILoaderApp:
         )
         self.midi_fiz_cb.pack(anchor="w", pady=1)
 
+        self.instax_print_cb = ttk.Checkbutton(
+            tv_card,
+            text="--instax-print  (Direct Bluetooth Instax Link Printer: Mini / Square / Wide via BLE GATT, 0 NAND)",
+            variable=self.instax_print_var,
+            style="Card.TCheckbutton",
+            command=self._refresh_plan_preview,
+        )
+        self.instax_print_cb.pack(anchor="w", pady=1)
+
         self.af_spot_cb = ttk.Checkbutton(
             tv_card,
             text="--af-spot  (Custom Spot AF XS/XL/Bars; auto-sets --no-wake-heal)",
@@ -929,6 +939,7 @@ class A7CIILoaderApp:
             tc_jamsync=bool(self.tc_jamsync_var.get()),
             freed_vp=bool(self.freed_vp_var.get()),
             midi_fiz=bool(self.midi_fiz_var.get()),
+            instax_print=bool(self.instax_print_var.get()),
             af_spot=bool(self.af_spot_var.get()),
             lab_ff60p_2f=bool(self.lab_ff60p_2f_var.get()),
             lab_allfps=bool(self.lab_allfps_var.get()),
@@ -1095,6 +1106,7 @@ class A7CIILoaderApp:
             self.tc_jamsync_var.set(False)
             self.freed_vp_var.set(False)
             self.midi_fiz_var.set(False)
+            self.instax_print_var.set(False)
             self.af_spot_var.set(False)
             self.unlock_lang_var.set(False)
             self.force_english_var.set(False)
@@ -1148,6 +1160,7 @@ class A7CIILoaderApp:
         self.tc_jamsync_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.freed_vp_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.midi_fiz_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
+        self.instax_print_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.af_spot_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.lab_ff60p_2f_cb.configure(state="normal" if spec.id in ("multi", "menus-only") else "disabled")
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")

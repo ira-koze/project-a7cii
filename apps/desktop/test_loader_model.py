@@ -264,6 +264,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         ("multi --lab-ff60p-2f --tc-jamsync", {"lab_ff60p_2f": True, "wake_heal": True, "tc_jamsync": True}, 71),
         ("multi --lab-ff60p-2f --freed-vp", {"lab_ff60p_2f": True, "wake_heal": True, "freed_vp": True}, 70),
         ("multi --lab-ff60p-2f --midi-fiz", {"lab_ff60p_2f": True, "wake_heal": True, "midi_fiz": True}, 70),
+        ("multi --lab-ff60p-2f --instax-print", {"lab_ff60p_2f": True, "wake_heal": True, "instax_print": True}, 70),
         ("multi --lab-ff60p-2f --imola-master --bt-mic", {"lab_ff60p_2f": True, "wake_heal": True, "imola_master": True, "bt_mic": True}, 72),
         ("multi --lab-ff60p-2f --af-spot --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False, "af_spot": True}, 71),
         # Flagship PAL (--mode multi --pal)
@@ -623,17 +624,18 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
                 "tc_jamsync": True,
                 "freed_vp": True,
                 "midi_fiz": True,
+                "instax_print": True,
                 "arcade": True,
                 "action": "go",
             }
         )
         self.assertEqual(errs_max, [])
         assert plan_max is not None
-        self.assertEqual(M.estimate_step_count(plan_max), 87)
+        self.assertEqual(M.estimate_step_count(plan_max), 88)
         max_argv = M.build_cli_args(plan_max, act_max or "go")
-        for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--arcade"):
+        for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print", "--arcade"):
             self.assertIn(flag, max_argv)
-        for key in ("bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs", "srt_monitor", "anamorphic_ibis", "tc_jamsync", "freed_vp", "midi_fiz"):
+        for key in ("bt_earbud_mic", "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo", "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs", "srt_monitor", "anamorphic_ibis", "tc_jamsync", "freed_vp", "midi_fiz", "instax_print"):
             self.assertTrue(M.validate_plan(M.SuitePlan(mode="shutter-only", **{key: True})), msg=key)
 
     def test_pro_bitrate_error_mentions_multi_native(self) -> None:

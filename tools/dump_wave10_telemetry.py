@@ -89,6 +89,7 @@ TELEMETRY_DESIGNS = [
     "tc_jamsync_c2_v1",
     "freed_vp_c2_v1",
     "midi_fiz_c2_v1",
+    "instax_print_c2_v1",
     "cinema_lab_label_c2_v1",
     "film_recipes_c2_v1",
 ]
@@ -1183,6 +1184,45 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"link={dw.get(11, 0)}, probe=0x{dw.get(12, 0):x}, card={dw.get(13, 0)}, "
             f"msgs={dw.get(14, 0)}, focus={dw.get(15, 0)}, ctrl={dw.get(16, 0)}, "
             f"rec={dw.get(17, 0)}, ab={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
+        )
+    if design == "instax_print_c2_v1" and 9 in dw:
+        ix_modes = {
+            0: "Off",
+            1: "Scan & Pair Instax",
+            2: "Print Latest (Mini)",
+            3: "Print Latest (Square)",
+            4: "Print Latest (Wide)",
+            5: "Dry-Run Test (0 Film)",
+        }
+        ix_models = {0: "Auto", 1: "Mini Link", 2: "Square Link", 3: "Link Wide"}
+        ix_errs = {
+            0: "INSTAX_ERR_NONE",
+            1: "INSTAX_ERR_NO_DLSYM",
+            2: "INSTAX_ERR_PTHREAD",
+            3: "INSTAX_ERR_MMAP",
+            4: "INSTAX_ERR_NO_BSA",
+            5: "INSTAX_ERR_BSA_OPEN",
+            6: "INSTAX_ERR_BLE_REG",
+            7: "INSTAX_ERR_NOT_FOUND",
+            8: "INSTAX_ERR_CONN_FAIL",
+            9: "INSTAX_ERR_NO_GATT",
+            10: "INSTAX_ERR_NO_SD",
+            11: "INSTAX_ERR_NO_PHOTO",
+            12: "INSTAX_ERR_JPEG_FAIL",
+            13: "INSTAX_ERR_OUT_OF_FILM",
+            14: "INSTAX_ERR_TX_FAIL",
+            15: "INSTAX_ERR_CANCELLED",
+        }
+        im = dw.get(10, dw.get(9, 0))
+        ie = dw.get(6, 0)
+        mdl = dw.get(14, 0)
+        notes.append(
+            f"decoded instax_print: mode={im} ({ix_modes.get(im, '?')}), "
+            f"err={ie} ({ix_errs.get(ie, '?')}), worker={dw.get(8, 0)}, "
+            f"link={dw.get(11, 0)}, bsa={dw.get(12, 0)}, ble_conn={dw.get(13, 0)}, "
+            f"model={mdl} ({ix_models.get(mdl, '?')}), bat={dw.get(15, 0)}%, "
+            f"film={dw.get(16, 0)}/10, prog={dw.get(17, 0)}%, "
+            f"prints={dw.get(18, 0)}, mmap_live={dw.get(19, 0)}"
         )
     return notes
 
@@ -2852,6 +2892,8 @@ def main() -> None:
         # Verify Wave 43 Track 4 decoders (midi_fiz_c2_v1 + read-only Bonobo BIS/Pixel Shift probe)
         mf_n = decode_telemetry_text("midi_fiz_c2_v1", "data words: 0x0 0x5 0x2 0x5ee 0x1 0x01000120 0x0 0x0 0x2 0x4 0x4 0x2 0x3f 0x1 0x2a 0x10 0x6 0x2 0x1 0x0")
         assert mf_n and "FIZ + A-B Hard Stops" in mf_n[0] and "MFIZ_ERR_OK" in mf_n[0] and "msgs=42" in mf_n[0] and "ab=1" in mf_n[0] and "mmap_live=0" in mf_n[0], f"mf_n={mf_n}"
+        ix_n = decode_telemetry_text("instax_print_c2_v1", "data words: 0x0 0x5 0x2 0x801 0x1 0x01000125 0x0 0x0 0x2 0x2 0x2 0x5 0x1 0x1 0x1 0x55 0x7 0x64 0x3 0x0")
+        assert ix_n and "Print Latest (Mini)" in ix_n[0] and "INSTAX_ERR_NONE" in ix_n[0] and "Mini Link" in ix_n[0] and "bat=85%" in ix_n[0] and "film=7/10" in ix_n[0] and "prints=3" in ix_n[0] and "mmap_live=0" in ix_n[0], f"ix_n={ix_n}"
         selftest_bonobo_decoders()
         bp_so, bp_sha = build_bonobo_probe_so()
         R.DESIGN_LIBS.setdefault(BONOBO_PROBE_DESIGN, {})[BONOBO_PROBE_LEVEL] = (str(bp_so.resolve()), bp_sha)

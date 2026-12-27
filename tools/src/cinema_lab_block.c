@@ -34,7 +34,7 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 #define CLAB_N_G01_ITEMS     17u
 #define CLAB_N_G02_ITEMS     18u
 #define CLAB_N_G03_ITEMS     8u
-#define CLAB_N_G04_ITEMS     17u
+#define CLAB_N_G04_ITEMS     18u
 #define CLAB_N_CONT_CHILDREN 18u
 #define CLAB_N_CHILDREN      (CLAB_N_G01_ITEMS + CLAB_N_G02_ITEMS + CLAB_N_G03_ITEMS + CLAB_N_G04_ITEMS)
 
@@ -50,7 +50,7 @@ struct clab_hdr {
     u64 base;                  /* +0x08: appFw.so load base */
     u64 data;                  /* +0x10: 4 KB RW anonymous data page */
     u32 e_cond;                /* +0x18: 0x40 (clab_cond) */
-    u32 n_children;            /* +0x1c: 60 total across G01 (17) + G02 (18) + G03 (8) + G04 (17) */
+    u32 n_children;            /* +0x1c: 61 total across G01 (17) + G02 (18) + G03 (8) + G04 (18) */
     u32 pad[8];                /* +0x20..+0x3f */
 };
 

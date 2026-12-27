@@ -93,6 +93,9 @@ jobs:
       - name: Verify Wave 43 FreeD D1 60Hz VP Receiver & camdkit Blender/UE5 Suite
         run: python3 -B tools/tests/test_freed_vp_receiver.py
 
+      - name: Verify Wave 44 Direct Bluetooth Instax Link BLE GATT Simulator Suite
+        run: python3 -B tools/tests/test_instax_ble_sim.py
+
       - name: Verify Wave 40 macOS Apple Silicon (aarch64-macos Mach-O) HOST_TEST guard
         run: python3 -B tools/tests/test_macos_macho_compile.py
 
@@ -644,6 +647,10 @@ jobs:
           compile_and_run test_midi_fiz_v1 \
             "${REPO_ROOT}/tools/tests/test_midi_fiz_v1.c"
 
+          # Wave 44 Native Clean-Room C Test Suite (+1 -> 52/52 total incl. 2 pilot-ap C suites)
+          compile_and_run test_instax_ble_v1 \
+            "${REPO_ROOT}/tools/tests/test_instax_ble_v1.c"
+
           # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
           gcc -std=c11 -O2 -Wall -Wextra -Werror \
             "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
@@ -677,7 +684,7 @@ jobs:
 
           python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
 
-          echo "ALL 51/51 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 52/52 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

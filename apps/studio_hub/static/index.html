@@ -90,7 +90,7 @@
                     Use Sony’s original <code>BODYDATA.DAT</code> for firmware 2.01. Studio Hub checks the file and builds the tools locally.
                   </p>
                 </div>
-                <span class="status-tag neutral tech-only-inline" id="ws-status-badge">0 / 385 built</span>
+                <span class="status-tag neutral tech-only-inline" id="ws-status-badge">0 / 388 built</span>
               </div>
 
               <div class="setup-input-row">
@@ -109,7 +109,7 @@
               <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
                 <div class="setup-build-head">
                   <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 385</span>
+                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 388</span>
                 </div>
                 <div class="progress-track">
                   <div id="ws-build-fill" class="progress-fill"></div>
@@ -629,6 +629,13 @@
                   <span>
                     <strong class="check-label">Zero-Motor USB-C MIDI / HID Cinema FIZ<span class="tech-only-inline"> (--midi-fiz)</span></strong>
                     <span class="check-sub">Motorless E-mount Focus, Iris, ISO, Shutter, A–B stops &amp; REC via USB-C MIDI + MIDI.CFG</span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-instax-print">
+                  <input type="checkbox" id="opt-instax-print" />
+                  <span>
+                    <strong class="check-label">Direct Bluetooth Instax Link Printer<span class="tech-only-inline"> (--instax-print)</span></strong>
+                    <span class="check-sub">Wireless BLE print straight from camera SD (.JPG/.ARW) to Instax Mini / Square / Wide Link</span>
                   </span>
                 </label>
                 <label class="check-row" for="opt-pro-bitrate">

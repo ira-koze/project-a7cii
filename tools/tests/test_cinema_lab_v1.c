@@ -172,6 +172,7 @@ static struct mock_leaf g_leaves[CLAB_N_CHILDREN] = {
     { 0x26cu, 0x05ae6c58u, 0u, 1, 1, "TC Jam-Sync" },         /* 57 */
     { 0x3f9u, 0x05ada248u, 0u, 1, 1, "FreeD VP Track" },      /* 58 */
     { 0x319u, 0x05a3c4b8u, 0u, 1, 1, "USB-C MIDI FIZ" },      /* 59 */
+    { 0x2a8u, 0x05ad0970u, 0u, 1, 1, "Instax BLE Print" },    /* 60 */
 };
 
 /* 18 primary live-shooting indices into g_leaves[] for Container cid=0x008 (<= 18!) */
@@ -375,9 +376,9 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
     CHECK(g01.n_items == 17u && g01.n_items <= 18u);
     CHECK(g02.n_items == 18u && g02.n_items <= 18u);
     CHECK(g03.n_items == 8u  && g03.n_items <= 18u);
-    CHECK(g04.n_items == 17u && g04.n_items <= 18u);
+    CHECK(g04.n_items == 18u && g04.n_items <= 18u);
     CHECK(c008.nk == 18u && c008.nk <= 18u);
-    CHECK(g01.n_items + g02.n_items + g03.n_items + g04.n_items == 60u);
+    CHECK(g01.n_items + g02.n_items + g03.n_items + g04.n_items == 61u);
     CHECK(cont_visible_and_enabled(&c008, 2u) == 1);
     CHECK(cont_visible_and_enabled(&c008, 3u) == 1);
     CHECK(c008.icon_id == 0x0200275au);
@@ -438,13 +439,13 @@ static void test_two_group_hub_apply_walker_and_putback(void) {
         g4_mv += (u32)leaf_visible(g04.items[i].leaf_va, 3u);
     }
     CHECK(g3_st == 8u  && g3_mv == 8u);  /* G03: 8 Wave 33 leaves */
-    CHECK(g4_st == 17u && g4_mv == 17u); /* G04: 17 Wave 40-43 Frontier leaves */
+    CHECK(g4_st == 18u && g4_mv == 18u); /* G04: 18 Wave 40-44 Frontier leaves */
     CHECK(c_st  == 15u && c_mv  == 15u); /* Cont008: 18 total */
-    CHECK(g1_st + g2_st + g3_st + g4_st == 57u && g1_mv + g2_mv + g3_mv + g4_mv == 55u);
+    CHECK(g1_st + g2_st + g3_st + g4_st == 58u && g1_mv + g2_mv + g3_mv + g4_mv == 56u);
     CHECK(g1_st <= 18u && g1_mv <= 18u && g2_st <= 18u && g2_mv <= 18u && g3_st <= 18u && g3_mv <= 18u && g4_st <= 18u && g4_mv <= 18u && c_st <= 18u && c_mv <= 18u);
 
     /* Subtest B1: Frontier OFF (default Flagship: all 17 G04 leaves en9==0) -> G04 auto-hidden (0 visible items!) */
-    for (u32 i = 43u; i < 60u; i++) g_leaves[i].en9 = 0u;
+    for (u32 i = 43u; i < 61u; i++) g_leaves[i].en9 = 0u;
     g4_st = g4_mv = 0u;
     for (u32 i = 0u; i < g04.n_items; i++) {
         g4_st += (u32)leaf_visible(g04.items[i].leaf_va, 2u);

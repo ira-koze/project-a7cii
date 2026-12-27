@@ -172,6 +172,7 @@ V31_SUPPORTED_FLAGS: tuple[str, ...] = (
     "--tc-jamsync",
     "--freed-vp",
     "--midi-fiz",
+    "--instax-print",
 )
 
 REMOTE_PRESETS: tuple[dict[str, Any], ...] = (

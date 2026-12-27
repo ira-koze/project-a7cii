@@ -35,7 +35,7 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 385  # Wave 43.2 unified pin set (385 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 388  # Wave 44 unified pin set (388 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 243
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -1192,6 +1192,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tc_jamsync": False,
             "freed_vp": False,
             "midi_fiz": False,
+            "instax_print": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1235,6 +1236,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tc_jamsync": False,
             "freed_vp": False,
             "midi_fiz": False,
+            "instax_print": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1278,6 +1280,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "tc_jamsync": False,
             "freed_vp": False,
             "midi_fiz": False,
+            "instax_print": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1400,6 +1403,7 @@ class SuiteConfig:
     tc_jamsync: bool = False
     freed_vp: bool = False
     midi_fiz: bool = False
+    instax_print: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1606,6 +1610,8 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--freed-vp is not valid with mode 'shutter-only'.")
     if cfg.midi_fiz and cfg.mode == "shutter-only":
         errors.append("--midi-fiz is not valid with mode 'shutter-only'.")
+    if cfg.instax_print and cfg.mode == "shutter-only":
+        errors.append("--instax-print is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1786,6 +1792,10 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.midi_fiz:
         warnings.append(
             "Opt-in Wave 43 --midi-fiz enables Zero-Motor USB-C MIDI / HID Cinema FIZ via signed Ver. 2.01 snd-usbmidi-lib.ko + usbhid.ko (Focus Pull, Iris, ISO, Shutter, A-B stops, REC + MIDI.CFG + RO Probe, G04 #17, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.instax_print:
+        warnings.append(
+            "Opt-in Wave 44 --instax-print enables Direct Bluetooth Instax Link Instant Printing (Mini / Square / Wide) via native Ver. 2.01 libbsa.so BLE GATT Client + pure-integer .JPG/.ARW encoder + 0-film Dry-Run (G04 #18, 0 NAND / 0 NVRAM)."
         )
     if cfg.force_english:
         warnings.append(
@@ -2336,6 +2346,8 @@ def _append_cinema_lab_tail(
         raw.append((37, "freed_vp_c2_v1", "AP", "sensor_video", "Opt-In Wave 43 Native FreeD D1 60 Hz Virtual Production & SMPTE RIS camdkit JSON (G04 #16)"))
     if cfg.midi_fiz:
         raw.append((37, "midi_fiz_c2_v1", "AP", "ergonomics", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ Deck (snd-usbmidi-lib + usbhid, G04 #17)"))
+    if cfg.instax_print:
+        raw.append((37, "instax_print_c2_v1", "AP", "color_stills", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
@@ -2432,6 +2444,8 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--freed-vp")
         if cfg.midi_fiz:
             argv.append("--midi-fiz")
+        if cfg.instax_print:
+            argv.append("--instax-print")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2536,6 +2550,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tc_jamsync",
         "freed_vp",
         "midi_fiz",
+        "instax_print",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2591,6 +2606,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "tc_jamsync": False,
         "freed_vp": False,
         "midi_fiz": False,
+        "instax_print": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2651,6 +2667,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         tc_jamsync=bool_vals["tc_jamsync"],
         freed_vp=bool_vals["freed_vp"],
         midi_fiz=bool_vals["midi_fiz"],
+        instax_print=bool_vals["instax_print"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

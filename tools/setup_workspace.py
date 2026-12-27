@@ -66,7 +66,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 111-builder DAG covering all 159 unique CUSTOM_PINS designs (385/385 pins).
+# Authoritative 112-builder DAG covering all 160 unique CUSTOM_PINS designs (388/388 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -208,6 +208,8 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_tc_jamsync_v1.py", ["tc_jamsync_c2_v1"]),
     (1, "build_freed_vp_v1.py", ["freed_vp_c2_v1"]),
     (1, "build_midi_fiz_v1.py", ["midi_fiz_c2_v1"]),
+    # Wave 44 — Opt-In Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide)
+    (1, "build_instax_print_v1.py", ["instax_print_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [

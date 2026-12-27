@@ -1303,9 +1303,9 @@ void *fvp_worker_main(void *arg) {
                 if (akey == NATV_KEY_CENTER) {
                     do_tare = 1;
                 } else if (akey == NATV_KEY_MENU) {
-                    d->natv_minimized = 1u;
                     (void)natv_clear_card(nb, NATV_SRC_FREED_VP);
                     fvp_natv_publish_pill(d, cur_mode, pose.rec_active);
+                    __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
                 }
             }
         }
@@ -1350,12 +1350,14 @@ void *fvp_worker_main(void *arg) {
                 fvp_copy(&sc->rec_meta, &pose, (u32)sizeof(pose));
                 fvp_copy(sc->rec_clip, clip_stem, FVP_CLIP_STEM_CAP);
                 /* Minimize modal card to REC-persistent pill automatically during REC */
-                if (!d->natv_minimized) {
+                if (!__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE)) {
                     volatile struct natv_bus *nb = fvp_natv_bus();
-                    d->natv_minimized = 1u;
                     if (nb) (void)natv_clear_card(nb, NATV_SRC_FREED_VP);
+                    fvp_natv_publish_pill(d, cur_mode, 1u);
+                    __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
+                } else {
+                    fvp_natv_publish_pill(d, cur_mode, 1u);
                 }
-                fvp_natv_publish_pill(d, cur_mode, 1u);
             }
             if (pose.rec_active && rec_was_on && rec_count < FVP_LOG_RING_CAP) {
                 struct fvp_log_sample *ls = &sc->samples[rec_count];

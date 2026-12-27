@@ -262,6 +262,7 @@ class SuitePlan:
     tc_jamsync: bool = False
     freed_vp: bool = False
     midi_fiz: bool = False
+    instax_print: bool = False
     af_spot: bool = False
     no_ff60p: bool = False
     highfps_scope: bool = False
@@ -451,6 +452,8 @@ def validate_plan(plan: SuitePlan) -> list[str]:
         errors.append("--freed-vp is not valid with mode 'shutter-only'.")
     if plan.midi_fiz and plan.mode == "shutter-only":
         errors.append("--midi-fiz is not valid with mode 'shutter-only'.")
+    if plan.instax_print and plan.mode == "shutter-only":
+        errors.append("--instax-print is not valid with mode 'shutter-only'.")
     if plan.unlock_lang and plan.force_english:
         errors.append("Choose either --unlock-lang (unlock all 34 languages) or --force-english (unlock all 34 languages + set English immediately), not both.")
     if (plan.unlock_lang or plan.force_english) and plan.mode == "shutter-only":
@@ -677,6 +680,8 @@ def estimate_step_count(plan: SuitePlan) -> int:
         count += 1
     if plan.midi_fiz:
         count += 1
+    if plan.instax_print:
+        count += 1
     if plan.unlock_lang or plan.force_english:
         count += 1
     if plan.unfilter_lens:
@@ -763,6 +768,8 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
         warnings.append("INFO: --freed-vp enables Native FreeD D1 60 Hz Virtual Production UDP stream (RFC1918 LAN; 2-axis 1-deg integer IMU + E-mount/vintage lens telemetry) + REC-stop SMPTE RIS camdkit JSON sidecars (0 NAND/NVRAM).")
     if plan.midi_fiz:
         warnings.append("INFO: --midi-fiz enables Zero-Motor USB-C MIDI / HID Cinema FIZ (on-demand signed Ver. 2.01 snd-usbmidi-lib.ko + usbhid.ko -> motorless E-mount Focus Pull, Iris, ISO, Shutter, A-B stops & REC, 0 NAND/NVRAM).")
+    if plan.instax_print:
+        warnings.append("INFO: --instax-print enables Direct Bluetooth Instax Link Instant Printing (Mini / Square / Wide) via native Ver. 2.01 libbsa.so BLE GATT Client + pure-integer .JPG/.ARW encoder + 0-film Dry-Run (0 NAND/NVRAM).")
     if plan.force_english:
         warnings.append(
             "INFO: --force-english unlocks all 34 built-in Ver. 2.01 UI languages & switches active UI to English strictly in volatile RAM (0 NAND/NVRAM)."
@@ -901,6 +908,8 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
             argv.append("--freed-vp")
         if plan.midi_fiz:
             argv.append("--midi-fiz")
+        if plan.instax_print:
+            argv.append("--instax-print")
         if plan.af_spot:
             argv.append("--af-spot")
         if plan.force_english:
@@ -962,6 +971,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "tc_jamsync",
         "freed_vp",
         "midi_fiz",
+        "instax_print",
         "af_spot",
         "no_ff60p",
         "highfps_scope",
@@ -1033,6 +1043,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         "tc_jamsync": False,
         "freed_vp": False,
         "midi_fiz": False,
+        "instax_print": False,
         "af_spot": False,
         "no_ff60p": False,
         "highfps_scope": False,
@@ -1109,6 +1120,7 @@ def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | 
         tc_jamsync=bool_vals["tc_jamsync"],
         freed_vp=bool_vals["freed_vp"],
         midi_fiz=bool_vals["midi_fiz"],
+        instax_print=bool_vals["instax_print"],
         af_spot=bool_vals["af_spot"],
         no_ff60p=bool_vals["no_ff60p"],
         highfps_scope=bool_vals["highfps_scope"],

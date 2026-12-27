@@ -163,6 +163,7 @@
       tc_jamsync: false,
       freed_vp: false,
       midi_fiz: false,
+      instax_print: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -417,6 +418,7 @@
       tc_jamsync: Boolean(state.config.tc_jamsync),
       freed_vp: Boolean(state.config.freed_vp),
       midi_fiz: Boolean(state.config.midi_fiz),
+      instax_print: Boolean(state.config.instax_print),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -663,6 +665,7 @@
         tc_jamsync: false,
         freed_vp: false,
         midi_fiz: false,
+        instax_print: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -706,6 +709,7 @@
         tc_jamsync: false,
         freed_vp: false,
         midi_fiz: false,
+        instax_print: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -757,6 +761,7 @@
         tc_jamsync: Boolean(c.tc_jamsync),
         freed_vp: Boolean(c.freed_vp),
         midi_fiz: Boolean(c.midi_fiz),
+        instax_print: Boolean(c.instax_print),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -906,6 +911,7 @@
       state.config.tc_jamsync = false;
       state.config.freed_vp = false;
       state.config.midi_fiz = false;
+      state.config.instax_print = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -1016,6 +1022,7 @@
       tc_jamsync: false,
       freed_vp: false,
       midi_fiz: false,
+      instax_print: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1360,6 +1367,8 @@
 
     $("opt-midi-fiz").disabled = state.config.mode === "shutter-only";
     $("opt-midi-fiz").checked = Boolean(state.config.midi_fiz);
+    $("opt-instax-print").disabled = state.config.mode === "shutter-only";
+    $("opt-instax-print").checked = Boolean(state.config.instax_print);
 
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
@@ -1874,6 +1883,13 @@
         text: "Run Probe USB-C MIDI first; customize CCs via /PRIVATE/CINEMALAB/MIDI.CFG",
       });
     }
+    if (!isShutterOnly && cfg.instax_print) {
+      hints.push({
+        badge: "Instax BLE Print",
+        tone: "info",
+        text: "Power on Instax Mini / Square / Wide Link -> Scan & Pair -> Print Latest or Dry-Run (0 Film)",
+      });
+    }
     return hints;
   }
 
@@ -1951,7 +1967,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 385);
+        const expected = Number(ws.helpers_expected || 388);
         if (!needsSetup) {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -2798,6 +2814,7 @@
       ["opt-tc-jamsync", "tc_jamsync"],
       ["opt-freed-vp", "freed_vp"],
       ["opt-midi-fiz", "midi_fiz"],
+      ["opt-instax-print", "instax_print"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;

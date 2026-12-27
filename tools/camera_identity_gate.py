@@ -161,6 +161,7 @@ def verify_camera_identity(
     *,
     probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
     tag: str = "pre_stage",
+    collect_all: bool = False,
 ) -> dict[str, Any]:
     """Read-only exact ILCE-7CM2 Ver. 2.01 build check across all firmware partitions.
 
@@ -171,6 +172,7 @@ def verify_camera_identity(
         raise stop_exc("IDENTITY REFUSED (empty identity probe table): nothing was staged, written, or deleted.")
 
     records: list[dict[str, Any]] = []
+    failures: list[str] = []
     seen_build = ""
     seen_chassis = ""
 
@@ -180,40 +182,64 @@ def verify_camera_identity(
         except stop_exc:
             raise
         except Exception as exc:
-            raise stop_exc(
+            msg = (
                 f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
                 f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
-            ) from exc
+            )
+            if not collect_all:
+                raise stop_exc(msg) from exc
+            failures.append(msg)
+            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": f"error: {type(exc).__name__}"})
+            continue
 
         if not there or not isinstance(data, (bytes, bytearray)) or len(data) == 0:
-            raise stop_exc(
+            msg = (
                 f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] missing or unreadable on camera; "
                 f"expected {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
                 "nothing was staged, written, or deleted."
             )
+            if not collect_all:
+                raise stop_exc(msg)
+            failures.append(msg)
+            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": "missing"})
+            continue
 
         raw = bytes(data)
         got_sha = _sha256(raw)
+        preview = raw[:48].decode("ascii", "replace").strip() if probe.expected_ascii is not None else None
         if len(raw) != probe.expected_len or got_sha != probe.expected_sha256:
-            extra = ""
-            if probe.expected_ascii is not None:
-                preview = raw[:48].decode("ascii", "replace").strip()
-                extra = f", got text={preview!r} vs expected={probe.expected_ascii!r}"
-            raise stop_exc(
+            extra = f", got text={preview!r} vs expected={probe.expected_ascii!r}" if preview is not None else ""
+            msg = (
                 f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] mismatch — "
                 f"got {len(raw)} B sha256={got_sha[:16]}..., expected {probe.expected_len} B "
                 f"sha256={probe.expected_sha256[:16]}...{extra}; target is {EXPECTED_MODEL} "
                 f"Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
                 "nothing was staged, written, or deleted."
             )
+            if not collect_all:
+                raise stop_exc(msg)
+            failures.append(msg)
+            records.append({
+                "name": probe.name, "partition": probe.partition, "bytes": len(raw),
+                "sha256": got_sha, "ok": False, "text": preview,
+            })
+            continue
 
         if probe.expected_ascii is not None:
             txt = raw.decode("ascii", "replace").strip()
             if txt != probe.expected_ascii:
-                raise stop_exc(
+                msg = (
                     f"IDENTITY REFUSED ({tag}: {probe.name} text {txt!r} != {probe.expected_ascii!r}): "
                     "nothing was staged, written, or deleted."
                 )
+                if not collect_all:
+                    raise stop_exc(msg)
+                failures.append(msg)
+                records.append({
+                    "name": probe.name, "partition": probe.partition, "bytes": len(raw),
+                    "sha256": got_sha, "ok": False, "text": txt,
+                })
+                continue
             if probe.name == "version.txt":
                 seen_build = txt
             elif probe.name == "chassis":
@@ -225,7 +251,18 @@ def verify_camera_identity(
             "bytes": len(raw),
             "sha256": got_sha,
             "ok": True,
+            "text": preview,
         })
+
+    if failures:
+        if session is not None and hasattr(session, "say"):
+            session.say(f"Identity probe diagnostic summary ({tag}, 0 writes, 0 PII):")
+            for rec in records:
+                st_s = "MATCH   " if rec["ok"] else "MISMATCH"
+                txt_s = f" text={rec['text']!r}" if rec.get("text") is not None else ""
+                sha_s = rec["sha256"][:16] + "..." if rec["sha256"] else rec.get("detail", "none")
+                session.say(f"  [{st_s}] {rec['name']:22s} ({rec['partition']:14s}) {rec['bytes']:6d} B sha256={sha_s}{txt_s}")
+        raise stop_exc(failures[0])
 
     summary = {
         "verified": True,

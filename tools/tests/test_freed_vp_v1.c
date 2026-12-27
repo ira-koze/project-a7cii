@@ -601,21 +601,38 @@ static void test_live_worker_loopback_and_lifecycle(void) {
     }
     CHECK(got_tared == 1, "Post-tare live UDP packets report exact (0, 0, 0)");
 
-    /* Test [MENU] Minimize to REC-persistent corner pill */
+    /* Test [MENU] Minimize to REC-persistent corner pill (synchronized under natv_bus_lock, Issue #16) */
+    u32 pre_pill_seq = __atomic_load_n(&g_test_natv_bus.pill_seq, __ATOMIC_ACQUIRE);
     (void)natv_push_action(&g_test_natv_bus, NATV_SRC_FREED_VP, NATV_KEY_MENU);
-    for (int w = 0; w < 80 && __atomic_load_n(&d.natv_minimized, __ATOMIC_ACQUIRE) == 0u; w++) {
+    int found_pill = 0;
+    u32 obs_card_seq = 1u;
+    struct natv_pill snap_pill;
+    memset(&snap_pill, 0, sizeof(snap_pill));
+    for (int w = 0; w < 120; w++) {
+        if (__atomic_load_n(&d.natv_minimized, __ATOMIC_ACQUIRE) != 0u && natv_bus_lock(&g_test_natv_bus)) {
+            obs_card_seq = g_test_natv_bus.card.seq;
+            for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
+                if (g_test_natv_bus.pills[i].seq > pre_pill_seq &&
+                    g_test_natv_bus.pills[i].src_id == NATV_SRC_FREED_VP) {
+                    snap_pill.seq    = g_test_natv_bus.pills[i].seq;
+                    snap_pill.src_id = g_test_natv_bus.pills[i].src_id;
+                    snap_pill.flags  = g_test_natv_bus.pills[i].flags;
+                    memcpy(snap_pill.text, (const void *)g_test_natv_bus.pills[i].text, sizeof(snap_pill.text));
+                    found_pill = 1;
+                    break;
+                }
+            }
+            natv_bus_unlock(&g_test_natv_bus);
+            if (found_pill && obs_card_seq == 0u) break;
+        }
         fvp_sleep_us(5000u);
     }
-    CHECK(d.natv_minimized == 1u && g_test_natv_bus.card.seq == 0u, "[MENU] cleared center card");
-    int found_pill = 0;
-    for (u32 i = 0u; i < NATV_MAX_PILLS; i++) {
-        if (g_test_natv_bus.pills[i].seq > 0u && g_test_natv_bus.pills[i].src_id == NATV_SRC_FREED_VP) {
-            CHECK((g_test_natv_bus.pills[i].flags & NATV_PF_SHOW_REC) != 0u, "Pill has NATV_PF_SHOW_REC");
-            CHECK(strstr((const char *)g_test_natv_bus.pills[i].text, "FREED 60HZ :") != NULL, "Pill text FREED 60HZ :port");
-            found_pill = 1;
-        }
-    }
+    CHECK(__atomic_load_n(&d.natv_minimized, __ATOMIC_ACQUIRE) == 1u && obs_card_seq == 0u, "[MENU] cleared center card");
     CHECK(found_pill == 1, "NATV corner pill published on [MENU] minimize");
+    if (found_pill) {
+        CHECK((snap_pill.flags & NATV_PF_SHOW_REC) != 0u, "Pill has NATV_PF_SHOW_REC");
+        CHECK(strstr(snap_pill.text, "FREED 60HZ :") != NULL, "Pill text FREED 60HZ :port");
+    }
 
     /* Simulate REC 0 -> 1 -> 0 -> verify camdkit JSON sidecar written! */
     g_sd_write_calls = 0; g_last_json_len = 0u;
