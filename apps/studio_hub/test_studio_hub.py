@@ -1183,8 +1183,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 ofn = ofn_ptr._obj
                 # Verify OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER
                 assert ofn.Flags == 0x00081808
-                raw = (self._picked + "\0").encode("utf-16-le")
-                ctypes.memmove(ofn.lpstrFile, raw, len(raw))
+                raw = ctypes.create_unicode_buffer(self._picked)
+                ctypes.memmove(ofn.lpstrFile, ctypes.addressof(raw), ctypes.sizeof(raw))
                 return 1
 
             def CommDlgExtendedError(self) -> int:
