@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v44.0 Client (5-View Interface)
+/* Project a7C II — Cinema Lab Studio Hub v44.1 Client (5-View Interface)
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -81,12 +81,12 @@
   };
 
   const FS_ASPECT_MAP = {
-    "3:2": { label: "3:2 Native", w: 54, h: 36 },
-    "65:24": { label: "65:24 XPAN", w: 58, h: 21 },
-    "2.35:1": { label: "2.35:1 Scope", w: 58, h: 25 },
-    "21:9": { label: "21:9 Cinema", w: 58, h: 25 },
-    "5:4": { label: "5:4 Large Format", w: 45, h: 36 },
-    "7:6": { label: "7:6 Medium Format", w: 42, h: 36 },
+    "3:2": { label: "3:2 Native", ratio: 3 / 2 },
+    "65:24": { label: "65:24 XPAN", ratio: 65 / 24 },
+    "2.35:1": { label: "2.35:1 Scope", ratio: 2.35 },
+    "21:9": { label: "21:9 Cinema", ratio: 21 / 9 },
+    "5:4": { label: "5:4 Large Format", ratio: 5 / 4 },
+    "7:6": { label: "7:6 Medium Format", ratio: 7 / 6 },
   };
 
   const MODULE_PAGE_SIZE = 8;
@@ -95,19 +95,19 @@
       id: "flagship",
       label: "Cinema Flagship",
       icon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M10 5l-3 5m9-5-3 5"/>',
-      desc: "Full-frame 4K, Open Gate, film looks and exposure tools.",
+      desc: "Full-frame 4K and Open Gate",
     },
     {
       id: "film_stills",
       label: "Film & Stills",
       icon: '<path d="M7 7l2-3h6l2 3h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
-      desc: "Film looks, grain and panoramas. Keep standard 16:9 video.",
+      desc: "Film looks, grain and panoramas",
     },
     {
       id: "custom",
       label: "Custom Pick",
       icon: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
-      desc: "Adjust your current setup or start with a smaller set of tools.",
+      desc: "Choose individual modules",
     },
   ];
 
@@ -263,7 +263,6 @@
   }
 
   let topNavPillGlide = { sync() {} };
-  let topNavLineGlide = { sync() {} };
   let regionGlide = { sync() {} };
   let shellGlide = { sync() {} };
   let catGlide = { sync() {} };
@@ -277,6 +276,7 @@
     if (prev) {
       prev.cancel();
       drawerAnims.delete(el);
+      el.style.overflow = "";
     }
     if (prefersReduced || typeof el.animate !== "function") {
       el.hidden = !show;
@@ -434,6 +434,7 @@
     if (!ALL_VIEWS.includes(viewId)) return;
     const changingView = viewId !== state.activeView;
     state.activeView = viewId;
+    $("safety-pill").setAttribute("aria-pressed", String(viewId === "safety"));
     closeOverflowMenu();
 
     for (const id of ALL_VIEWS) {
@@ -466,7 +467,6 @@
       }
     }
     topNavPillGlide.sync();
-    topNavLineGlide.sync();
     requestAnimationFrame(() => {
       regionGlide.sync();
       shellGlide.sync();
@@ -955,6 +955,7 @@
 
   function setTechDetails(enabled) {
     state.techDetails = Boolean(enabled);
+    if (!state.techDetails && state.customizeOpen) $("customize-toggle").click();
     const shell = $("hub-shell");
     if (shell) shell.dataset.techDetails = String(state.techDetails);
     for (const tid of ["tech-details-toggle", "custom-tech-toggle"]) {
@@ -1081,9 +1082,9 @@
       btn.innerHTML = `
         <span class="preset-head-line">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg>
-          <span class="preset-name">${escapeHtml(p.label)}</span>
-          <span class="preset-radio" aria-hidden="true"></span>
+          <span class="preset-radio" aria-hidden="true"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 6"/></svg></span>
         </span>
+        <span class="preset-name">${escapeHtml(p.label)}</span>
         <span class="preset-desc">${escapeHtml(p.desc)}</span>
       `;
       btn.addEventListener("click", () => applyPreset(p.id));
@@ -1097,6 +1098,39 @@
     }
     renderCustomQuickPicks();
     renderFilmStillsWorkbench();
+  }
+
+  // Illustrate the selected four-color palette on a local 3:2 sample.
+  // This preview is independent of the camera's color pipeline.
+  const filmSample = new Image();
+  filmSample.addEventListener("load", drawFilmPreview);
+
+  function drawFilmPreview() {
+    if (!filmSample.src) {
+      filmSample.src = "/ridge.webp";
+      return;
+    }
+    if (!filmSample.complete || !filmSample.naturalWidth) return;
+    const { bank, selectedSlot } = state.filmStills;
+    const look = FILM_ROLL_BANKS[bank].find(item => item.slot === selectedSlot);
+    if (!look) return;
+    const canvas = $("fs-preview");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(filmSample, 0, 0, canvas.width, canvas.height);
+    const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const pixels = frame.data;
+    const colors = look.stops.map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
+    for (let i = 0; i < pixels.length; i += 4) {
+      const tone = (pixels[i] * .213 + pixels[i + 1] * .715 + pixels[i + 2] * .072) / 85;
+      const lo = Math.min(2, Math.floor(tone));
+      const t = tone - lo;
+      for (let c = 0; c < 3; ++c) {
+        const tint = colors[lo][c] * (1 - t) + colors[lo + 1][c] * t;
+        pixels[i + c] = pixels[i + c] * .48 + tint * .52;
+      }
+    }
+    ctx.putImageData(frame, 0, 0);
   }
 
   function renderFilmStillsWorkbench() {
@@ -1158,7 +1192,7 @@
       card.addEventListener("click", () => {
         state.filmStills.selectedSlot = item.slot;
         renderFilmStillsWorkbench();
-        showToast(`Previewing ${item.slot} · ${item.name} (0 NAND writes).`);
+        showToast(`Previewing ${item.name}`);
       });
       grid.appendChild(card);
       if (focusSlot && state.filmStills.selectedSlot === item.slot) card.focus({ preventScroll: true });
@@ -1173,8 +1207,10 @@
     }
     $("fs-aspect-label").textContent = aspectSpec.label;
     const frame = $("fs-aspect-frame");
-    frame.style.width = `${aspectSpec.w}px`;
-    frame.style.height = `${aspectSpec.h}px`;
+    const relative = aspectSpec.ratio / (3 / 2);
+    frame.style.width = `${Math.min(relative, 1) * 100}%`;
+    frame.style.height = `${Math.min(1 / relative, 1) * 100}%`;
+    drawFilmPreview();
 
     const disabled = new Set(state.config.disabled_modules);
     $("fs-rolls-toggle").checked = !disabled.has("film_rolls") || !disabled.has("film_recipes");
@@ -1419,8 +1455,7 @@
     const totalCount = state.catalog.modules.length;
     const enabledCount = state.catalog.modules.filter(isEnabled).length;
 
-    $("customize-count").textContent =
-      enabledCount === totalCount ? String(totalCount) : `${enabledCount}/${totalCount}`;
+    $("customize-count").textContent = `${enabledCount} enabled`;
 
     const catTabs = $("category-tabs");
     const focusCategory = catTabs.contains(document.activeElement);
@@ -1567,11 +1602,15 @@
 
   function renderPreflightHints(hints, containerEl, compactCalm = false) {
     containerEl.innerHTML = "";
-    const list = hints || [];
-    const warnings = list.filter((h) => h.severity === "warning");
+    const all = hints || [];
+    if (compactCalm) {
+      // Keep warnings outside the collapsible camera notes.
+      renderPreflightHints(all.filter(h => h.severity === "warning"), $("plan-warnings"));
+    }
+    const list = compactCalm ? all.filter(h => h.severity !== "warning") : all;
 
-    // The numbered steps already cover USB setup. Keep warnings in full.
-    if (compactCalm && !warnings.length && !state.techDetails) {
+    // The numbered steps already cover USB setup.
+    if (compactCalm && !state.techDetails) {
       const auto = list.some((h) => h.id === "proxy_autogate_active");
       for (const h of list) {
         if (["usb_setup", "proxy_autogate_active", "wake_heal_active"].includes(h.id)) continue;
@@ -1599,11 +1638,23 @@
     }
   }
 
+  function showVerification(passed) {
+    $("verification-result").hidden = !passed;
+    for (const [id, primary] of [["btn-selftest", !passed], ["btn-apply", passed]]) {
+      $(id).classList.toggle("btn-primary", primary);
+      $(id).classList.toggle("btn-secondary", !primary);
+    }
+  }
+
   let planSequence = 0;
   async function refreshPlanFromServer() {
     // A late response from an earlier choice must not replace the current preview.
     const request = ++planSequence;
     state.lastPlan = null;
+    showVerification(false);
+    $("plan-duration").textContent = "—";
+    $("plan-warnings").replaceChildren();
+    $("preflight-hints").replaceChildren();
     for (const id of ["btn-apply", "btn-custom-apply", "btn-selftest", "btn-copy-cli", "btn-copy-quick-cli", "btn-copy-exact-cmd"]) {
       $(id).disabled = true;
     }
@@ -1677,11 +1728,12 @@
 
   function updateInstallSubtitle(plan) {
     if (!plan) return;
+    $("plan-duration").textContent = `~${plan.estimated_seconds}s to apply`;
     const regionText = plan.family === "PAL" ? "PAL 25p/50p" : "NTSC 24p/60p";
     const wakeText = plan.wake_heal.active ? "Wake-Heal on" : "Cold-boot reset";
     $("install-subtitle").textContent = state.techDetails
       ? `${regionText} · ${plan.total_steps} volatile RAM steps · ~${plan.estimated_seconds}s · ${wakeText}`
-      : `Check your setup before connecting your camera. Applying takes about ${plan.estimated_seconds} seconds.`;
+      : "Prepare a session before connecting your camera.";
   }
 
   function renderCliBox() {
@@ -1898,6 +1950,7 @@
     const list = $("context-preflight-list");
     if (!strip || !list) return;
     const hints = buildContextualPreflightHints();
+    $("context-warnings").replaceChildren();
     list.innerHTML = "";
     if (hints.length === 0) {
       strip.classList.add("hidden");
@@ -1914,9 +1967,9 @@
       msg.textContent = h.text;
       item.appendChild(badge);
       item.appendChild(msg);
-      list.appendChild(item);
+      (h.tone === "warn" ? $("context-warnings") : list).appendChild(item);
     }
-    strip.classList.remove("hidden");
+    strip.classList.toggle("hidden", !list.childElementCount);
   }
 
   function syncAll() {
@@ -2137,7 +2190,7 @@
     }
   }
 
-  function attachJobStream(job, expandDrawer = false) {
+  function attachJobStream(job, expandDrawer = false, checkedPlan = null) {
     state.activeJobId = job.job_id;
     state.activeJobKind = job.kind || null;
     state.lastJobId = job.job_id;
@@ -2146,6 +2199,16 @@
       setActivityExpanded(true);
     }
     setJobStateUi("running", "Running");
+    if (expandDrawer && state.activeView === "install" && !state.modalJobMode) {
+      const reveal = () => {
+        if (state.activeView === "install" && state.activityExpanded && !state.modalJobMode) {
+          $("activity-drawer").scrollIntoView({ block: "nearest" });
+        }
+      };
+      const opening = drawerAnims.get($("activity-body"));
+      if (opening) opening.addEventListener("finish", reveal, { once: true });
+      else reveal();
+    }
     updateProgress(job.step, job.total_steps, job.title);
     appendLog(`── ${job.title} ──`);
 
@@ -2195,6 +2258,7 @@
           }
         } else if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
+          if (finishedKind === "selftest" && checkedPlan === planSequence) showVerification(true);
           showToast(
             finishedKind === "workspace_setup_run"
               ? "Local workspace built cleanly!"
@@ -2241,6 +2305,8 @@
       showToast("An operation is already running.");
       return false;
     }
+    const checkedPlan = planSequence;
+    if (kind === "selftest") showVerification(false);
     const isLiveUsbKind = kind === "apply" || kind === "telemetry" || kind === "putback" || kind === "screen_grab";
     const elevateMacosUsb = isLiveUsbKind
       ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
@@ -2263,7 +2329,7 @@
       showToast(res.data.error || "Could not start job.");
       return false;
     }
-    attachJobStream(res.data, Boolean(options.expandDrawer));
+    attachJobStream(res.data, Boolean(options.expandDrawer), checkedPlan);
     return true;
   }
 
@@ -2473,15 +2539,51 @@
 
   /* ── EVENT WIRING ───────────────────────────────────────────────────── */
 
+  // Keep each tool mounted so changing tasks preserves files, filters and results.
+  function selectTool(group, id) {
+    for (const button of group.querySelectorAll("button")) {
+      const panel = $(button.getAttribute("aria-controls"));
+      if (!panel) continue;
+      const selected = panel.id === id;
+      button.setAttribute("aria-pressed", String(selected));
+      panel.hidden = !selected;
+      if (panel.tagName === "DETAILS") panel.open = selected;
+    }
+  }
+
+  function initTools(group) {
+    const buttons = Array.from(group.querySelectorAll("button"));
+    for (const button of buttons) {
+      const id = button.getAttribute("aria-controls");
+      button.hidden = !$(id);
+      button.addEventListener("click", () => selectTool(group, id));
+    }
+    selectTool(group, buttons[0].getAttribute("aria-controls"));
+  }
+
+  function openDoctorTool(id) {
+    selectTool(document.querySelector("#doctor-root .task-switch"), id);
+    switchView("diagnostics");
+  }
+
   function wireEvents() {
+    initTools(document.querySelector("#doctor-root .task-switch"));
+    const narrow = window.matchMedia("(max-width: 900px)");
+    function syncNavOrientation() {
+      $("top-tablist").setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
+    }
+    syncNavOrientation();
+    narrow.addEventListener("change", syncNavOrientation);
     const topTabs = Array.from(document.querySelectorAll("#top-tablist .top-tab"));
     topTabs.forEach((tab, idx) => {
       tab.tabIndex = idx === 0 ? 0 : -1;
+      tab.setAttribute("aria-keyshortcuts", String(idx + 1));
+      tab.title = `${tab.querySelector("span").textContent} (${idx + 1})`;
       tab.addEventListener("click", () => switchView(tab.dataset.view, false));
       tab.addEventListener("keydown", (e) => {
         let nextIdx = -1;
-        if (e.key === "ArrowRight") nextIdx = (idx + 1) % topTabs.length;
-        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + topTabs.length) % topTabs.length;
+        if (e.key === "ArrowRight" || (!narrow.matches && e.key === "ArrowDown")) nextIdx = (idx + 1) % topTabs.length;
+        else if (e.key === "ArrowLeft" || (!narrow.matches && e.key === "ArrowUp")) nextIdx = (idx - 1 + topTabs.length) % topTabs.length;
         else if (e.key === "Home") nextIdx = 0;
         else if (e.key === "End") nextIdx = topTabs.length - 1;
         if (nextIdx >= 0) {
@@ -2700,7 +2802,7 @@
     });
     $("overflow-telemetry").addEventListener("click", () => {
       closeOverflowMenu();
-      switchView("diagnostics");
+      openDoctorTool("telemetry-card");
       void launchJob("telemetry", { expandDrawer: true });
     });
     $("overflow-screen-grab").addEventListener("click", () => {
@@ -2978,7 +3080,7 @@
     });
 
     $("install-job-cancel").addEventListener("click", () => void cancelActiveJob());
-    $("install-job-openlog").addEventListener("click", () => switchView("diagnostics"));
+    $("install-job-openlog").addEventListener("click", () => openDoctorTool("session-output"));
 
     // Post Bridge default CLI copy
     $("post-bridge-copy-cli").addEventListener("click", async () => {
@@ -3649,7 +3751,7 @@
     $("modal-prog-cancel").addEventListener("click", () => void cancelActiveJob());
     $("modal-prog-log").addEventListener("click", () => {
       closeConfirmModal();
-      switchView("diagnostics");
+      openDoctorTool("session-output");
     });
     $("modal-prog-done").addEventListener("click", closeConfirmModal);
 
@@ -3893,7 +3995,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "44.0",
+    version: "44.1",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -3918,12 +4020,6 @@
       ".top-tab",
       (el) => el.getAttribute("aria-selected") === "true",
       "pill"
-    );
-    topNavLineGlide = attachGlidingIndicator(
-      $("top-tablist"),
-      ".top-tab",
-      (el) => el.getAttribute("aria-selected") === "true",
-      "underline"
     );
     regionGlide = attachGlidingIndicator(
       $("region-seg-group"),
@@ -3966,27 +4062,6 @@
       },
       { passive: true }
     );
-
-    // Scroll-activated sticky topbar elevation
-    const hubTopbar = $("hub-topbar");
-    if (hubTopbar) {
-      let scrollTicking = false;
-      const syncTopbar = () => {
-        hubTopbar.classList.toggle("is-scrolled", (window.scrollY || 0) > 8);
-        scrollTicking = false;
-      };
-      window.addEventListener(
-        "scroll",
-        () => {
-          if (!scrollTicking) {
-            scrollTicking = true;
-            requestAnimationFrame(syncTopbar);
-          }
-        },
-        { passive: true }
-      );
-      syncTopbar();
-    }
 
     // Fine-pointer top-edge architectural specular sheen on cards
     if (isFinePointer && !prefersReduced) {
@@ -4234,6 +4309,8 @@
         showToast,
       });
     }
+
+    initTools(document.querySelector("#view-post-bridge .task-switch"));
 
     try {
       await refreshWatchStatus();

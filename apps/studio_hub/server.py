@@ -4379,6 +4379,21 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html.encode("utf-8"))
                 return
 
+            # Serve only the bundled previews and typeface, never arbitrary paths.
+            media = {
+                "/studio.ico": "image/x-icon",
+                "/ridge.webp": "image/webp",
+                "/alpenglow.webp": "image/webp",
+                "/wave.webp": "image/webp",
+                "/valley.webp": "image/webp",
+                "/geist.woff2": "font/woff2",
+            }
+            if path in media:
+                asset = STATIC_DIR / path[1:]
+                if asset.is_file():
+                    self._send_bytes(HTTPStatus.OK, media[path], asset.read_bytes())
+                    return
+
             if path == "/styles.css":
                 css_file = STATIC_DIR / "styles.css"
                 if css_file.is_file():

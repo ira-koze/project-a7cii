@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Packages Project a7C II — Cinema Lab Studio Hub v44.0 into a standalone Windows .exe via PyInstaller.
+    Packages Project a7C II — Cinema Lab Studio Hub v44.1 into a standalone Windows .exe via PyInstaller.
 
 .DESCRIPTION
     Bundles launcher.py, server.py, hub_model.py, and static/ (HTML/CSS/JS) into
@@ -45,6 +45,7 @@ try {
         --clean `
         --onefile `
         --windowed `
+        --icon "$(Join-Path $StaticDir 'studio.ico')" `
         --name "$Name" `
         --distpath "$DistDir" `
         --workpath "$BuildDir" `

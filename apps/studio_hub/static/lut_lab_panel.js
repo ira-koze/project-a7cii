@@ -46,7 +46,7 @@
       label: "Open Filmic Rolloff",
       kind: "filmic",
       category: "Filmic & Neutral DRT",
-      tagline: "AgX/OpenDRT-inspired desaturating highlight rolloff · skin-tone hue locked to +6 EV",
+      tagline: "Soft highlights with natural skin tones",
       power: 1.42, mid_scale: 1.075, desat_knee: 0.34, desat_rate: 0.30, base_density: 0.06,
     },
     kodak_2383_neutral_print: {
@@ -1867,7 +1867,7 @@
       exportSize: 33,
       targetSlot: 1,
       wipeFrac: 0.50,
-      sourceMode: "procedural", // "procedural" | "custom" | "camera"
+      sourceMode: "sample", // "sample" | "procedural" | "custom" | "camera"
       scopeMode: "off",         // "off" | "waveform" | "parade" | "vectorscope" | "elzone"
       desqueeze: 1.0,           // 1.0 | 1.33 | 1.5 | 1.6 | 1.8 | 2.0
       ghostMode: "off",         // "off" | "onion" | "split" | "diff"
@@ -1943,10 +1943,11 @@
         <!-- ONE Minimal Primary Control Bar: Source · Scope · Look · Compact Drawer Toggles -->
         <div class="monitor-bar" role="toolbar" aria-label="Director's Monitor primary controls">
           <div class="monitor-bar-group">
-            <div class="lutlab-seg" role="radiogroup" aria-label="Video source">
-              <button type="button" class="lutlab-seg-btn active" data-src="procedural">Demo</button>
+            <div class="lutlab-seg" role="group" aria-label="Video source">
+              <button type="button" class="lutlab-seg-btn active" data-src="sample">Demo</button>
+              <button type="button" class="lutlab-seg-btn" data-src="procedural">Chart</button>
               <button type="button" class="lutlab-seg-btn" data-src="custom">Still</button>
-              <button type="button" class="lutlab-seg-btn" data-src="camera" id="lab-live-cam-btn">Connect Camera</button>
+              <button type="button" class="lutlab-seg-btn" data-src="camera" id="lab-live-cam-btn">Connect camera</button>
             </div>
             <select id="lab-cam-select" class="lutlab-cam-select hidden" aria-label="Select USB-C UVC or HDMI capture device"></select>
             <button type="button" id="lab-cam-stop-btn" class="btn-ghost btn-sm danger hidden">Stop Live</button>
@@ -1971,11 +1972,11 @@
           </div>
 
           <div class="monitor-bar-group" aria-label="Monitor tool drawers">
-            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-overlays-drawer" aria-expanded="false" aria-controls="lab-overlays-drawer">Overlays</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-overlays-drawer" aria-expanded="false" aria-controls="lab-overlays-drawer">Framing</button>
             <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-forge-deck" aria-expanded="false" aria-controls="lab-forge-deck">Look Forge</button>
-            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-still-cloner-deck" aria-expanded="false" aria-controls="lab-still-cloner-deck">Clone Still</button>
-            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-melanin-drawer" aria-expanded="false" aria-controls="lab-melanin-drawer">Melanin MST</button>
-            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="drawer-sooc-recipes" aria-expanded="false" aria-controls="drawer-sooc-recipes">SOOC Recipes</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-still-cloner-deck" aria-expanded="false" aria-controls="lab-still-cloner-deck">Match still</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="lab-melanin-drawer" aria-expanded="false" aria-controls="lab-melanin-drawer">Skin tones</button>
+            <button type="button" class="monitor-drawer-btn" data-drawer-toggle="drawer-sooc-recipes" aria-expanded="false" aria-controls="drawer-sooc-recipes">Film recipes</button>
           </div>
         </div>
 
@@ -1983,8 +1984,8 @@
         <details class="monitor-drawer" id="lab-overlays-drawer">
           <summary class="monitor-drawer-summary">
             <span class="monitor-drawer-title">
-              <span>Overlays, Framing &amp; Input</span>
-              <span class="monitor-drawer-sub">Anamorphic De-Squeeze · Continuity Ghost · Custom .cube</span>
+              <span>Framing and input</span>
+              <span class="monitor-drawer-sub">De-squeeze, reference frames and custom LUTs</span>
             </span>
             <span class="monitor-drawer-right">
               <span class="mono-quiet" id="lab-perf-badge">17³ Tetrahedral · 1.0× · 50% wipe</span>
@@ -2053,7 +2054,7 @@
               <span class="lutlab-forge-pill">${ENGINE_VERSION} · 33³ → 48,128 B IPSX</span>
             </span>
             <span class="monitor-drawer-right">
-              <span class="mono-quiet" id="lab-forge-summary-state">Grading Deck · Wratten B&amp;W · Hardware Push</span>
+              <span class="mono-quiet" id="lab-forge-summary-state">Grade, preview and export a look</span>
               <span class="monitor-drawer-chev" aria-hidden="true">›</span>
             </span>
           </summary>
@@ -2112,11 +2113,11 @@
         <details class="monitor-drawer lutlab-forge-deck" id="lab-still-cloner-deck">
           <summary class="lutlab-forge-summary">
             <span class="lutlab-forge-title">
-              <span>Movie-Still → 48 KB IPSX LUT Cloner</span>
+              <span>Create a LUT from a still</span>
               <span class="lutlab-forge-pill">OKLab · 123° Skin Protect</span>
             </span>
             <span class="monitor-drawer-right">
-              <span class="mono-quiet" id="lab-clone-summary">Upload any movie frame → 33³ .cube + 48,128 B IPSX</span>
+              <span class="mono-quiet" id="lab-clone-summary">Match colors from a reference frame</span>
               <span class="monitor-drawer-chev" aria-hidden="true">›</span>
             </span>
           </summary>
@@ -2156,8 +2157,8 @@
         <details class="monitor-drawer lutlab-melanin-drawer" id="lab-melanin-drawer">
           <summary class="monitor-drawer-summary">
             <span class="monitor-drawer-title">
-              <span>Real-Tone Melanin (MST 1–10) Exposure &amp; Look Preview</span>
-              <span class="monitor-drawer-sub">Monk Skin Tone Scale · Rec.709 / S-Log3 · False Color &amp; 4 Melanin LUTs</span>
+              <span title="Real-Tone Melanin (MST 1–10) Exposure &amp; Look Preview">Skin tone preview</span>
+              <span class="monitor-drawer-sub">Monk Skin Tone Scale, false color and looks</span>
             </span>
             <span class="monitor-drawer-right">
               <span class="mono-quiet tabular" id="lab-melanin-summary-badge">MST 8 · 22–38 IRE</span>
@@ -2420,11 +2421,12 @@
       for (const b of mount.querySelectorAll("[data-src]")) {
         const isCur = b.dataset.src === state.sourceMode;
         b.classList.toggle("active", isCur);
+        b.setAttribute("aria-pressed", String(isCur));
         if (b.dataset.src === "camera") {
           b.classList.toggle("live-on", Boolean(state.mediaStream));
         }
       }
-      srgbWrap.style.display = state.sourceMode === "procedural" ? "none" : "inline-flex";
+      srgbWrap.style.display = ["sample", "procedural"].includes(state.sourceMode) ? "none" : "inline-flex";
       camStopBtn.classList.toggle("hidden", !state.mediaStream);
       camSelect.classList.toggle("hidden", !state.mediaStream || camSelect.options.length === 0);
     }
@@ -2740,11 +2742,16 @@
           return;
         }
         stopLiveCamera();
-        if (nextSrc === "procedural") {
+        if (nextSrc === "sample") {
+          state.sourceMode = "sample";
+          state.slog3Source = demoFrame || generateProceduralCinemaFrame(FRAME_W, FRAME_H);
+          statusEl.textContent = demoFrame ? "Sample still" : "Loading sample…";
+          updateSourceButtons();
+          scheduleRender();
+        } else if (nextSrc === "procedural") {
           state.sourceMode = "procedural";
-          state.customRawRgba = null;
           state.slog3Source = generateProceduralCinemaFrame(FRAME_W, FRAME_H);
-          statusEl.textContent = "Procedural S-Log3 Cinema Test Chart active.";
+          statusEl.textContent = "S-Log3 test chart";
           updateSourceButtons();
           scheduleRender();
         } else if (nextSrc === "custom") {
@@ -2944,23 +2951,43 @@
       scheduleRender();
     }
 
+    function readFrame(img) {
+      const off = document.createElement("canvas");
+      off.width = FRAME_W;
+      off.height = FRAME_H;
+      const octx = off.getContext("2d");
+      const scale = Math.max(FRAME_W / img.width, FRAME_H / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      octx.fillStyle = "#090b10";
+      octx.fillRect(0, 0, FRAME_W, FRAME_H);
+      octx.drawImage(img, (FRAME_W - dw) * 0.5, (FRAME_H - dh) * 0.5, dw, dh);
+      return octx.getImageData(0, 0, FRAME_W, FRAME_H).data;
+    }
+
+    // The sample goes through the same LUT, split wipe and scopes as imported stills.
+    let demoFrame = null;
+    const sample = new Image();
+    sample.onload = () => {
+      demoFrame = convertSrgbBufferToSlog3(readFrame(sample));
+      if (state.sourceMode !== "sample") return;
+      state.slog3Source = demoFrame;
+      statusEl.textContent = "Sample still";
+      scheduleRender();
+    };
+    sample.onerror = () => {
+      if (state.sourceMode === "sample") mount.querySelector('[data-src="procedural"]').click();
+      mount.querySelector('[data-src="sample"]').disabled = true;
+    };
+    sample.src = "/valley.webp";
+
     function loadImageFile(file) {
       if (!file || !file.type.startsWith("image/")) return;
       stopLiveCamera();
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        const off = document.createElement("canvas");
-        off.width = FRAME_W;
-        off.height = FRAME_H;
-        const octx = off.getContext("2d");
-        const scale = Math.max(FRAME_W / img.width, FRAME_H / img.height);
-        const dw = img.width * scale;
-        const dh = img.height * scale;
-        octx.fillStyle = "#090b10";
-        octx.fillRect(0, 0, FRAME_W, FRAME_H);
-        octx.drawImage(img, (FRAME_W - dw) * 0.5, (FRAME_H - dh) * 0.5, dw, dh);
-        state.customRawRgba = octx.getImageData(0, 0, FRAME_W, FRAME_H).data;
+        state.customRawRgba = readFrame(img);
         state.sourceMode = "custom";
         updateSourceButtons();
         refreshCustomSource();

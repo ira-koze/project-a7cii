@@ -97,7 +97,7 @@
 
     mount.innerHTML = `
       <div class="pbridge-stack">
-        <div class="surface-card padded-card pbridge-shell">
+        <div class="surface-card padded-card pbridge-shell" id="timeline-card">
           <div class="card-head">
             <div>
               <h3 class="card-title">Prepare a timeline</h3>
@@ -108,10 +108,10 @@
 
           <div id="pb-dropzone" class="dropzone" role="group" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
             <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON" hidden />
-            <p class="dropzone-title">Drop <code>*_SLATE.JSON</code> &amp; Sony <code>*M01.XML</code> sidecars</p>
-            <p class="dropzone-sub">Add sidecar files, scan a mounted card or try a sample shoot.</p>
+            <p class="dropzone-title"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14a2 2 0 0 0 2-2v-4M3 14v4a2 2 0 0 0 2 2M12 15V3m-5 5 5-5 5 5"/></svg>Drop slate and clip metadata here</p>
+            <p class="dropzone-sub">Use <code>*_SLATE.JSON</code> and Sony <code>*M01.XML</code> sidecars.</p>
             <div class="dropzone-actions">
-              <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse Sidecars</button>
+              <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse files</button>
               <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Try demo files</button>
             </div>
           </div>
@@ -155,7 +155,7 @@
               <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-temp">—</span><span class="pbridge-metric-lbl">Peak Sensor °C</span></div>
             </div>
 
-            <div class="pbridge-table-wrap">
+            <div class="pbridge-table-wrap" tabindex="0" role="region" aria-label="Timeline clip details">
               <table class="pbridge-table">
                 <thead>
                   <tr>
@@ -184,6 +184,7 @@
           <div class="card-head">
             <div>
               <h3 class="card-title">Camera report and VFX tracks</h3>
+              <p class="card-sub" id="report-source">Demo clips selected. Scan files in Timeline to use your own footage.</p>
               <p class="card-sub">Save a shot list or export camera movement for Nuke, Houdini or Blender.</p>
             </div>
           </div>
@@ -201,7 +202,7 @@
             <button type="button" class="btn-secondary btn-sm w32-rep-btn" data-rep-fmt="csv">Shot Log .csv</button>
             <button type="button" class="btn-secondary btn-sm w32-vfx-btn" data-vfx-fmt="chan">Nuke / Houdini .chan</button>
             <button type="button" class="btn-secondary btn-sm w32-vfx-btn" data-vfx-fmt="blender_py">Blender 4.x .py</button>
-            <span class="pbridge-status" id="w32-pv-status">Uses active scan above (or Demo if empty)</span>
+            <span class="pbridge-status" id="w32-pv-status"></span>
           </div>
         </div>
 
@@ -221,7 +222,7 @@
           <!-- Sub-Panel 1: Validate CinemaDNG 1.4 Sequence -->
           <div id="cdng-pane-validate" style="display:flex;flex-direction:column;gap:12px;">
             <div class="pbridge-path-row">
-              <input type="text" id="cdng-val-dir" class="text-input" placeholder="CinemaDNG folder (e.g. E:\\DCIM\\104CDNG\\C0001 or /Volumes/SD/DCIM/104CDNG/C0001)" aria-label="CinemaDNG sequence directory" />
+              <input type="text" id="cdng-val-dir" class="text-input" placeholder="CinemaDNG folder" aria-label="CinemaDNG sequence directory" />
               <label class="mini-check" style="white-space:nowrap;">
                 <input type="checkbox" id="cdng-val-pixels" checked />
                 <span>Verify 14-bit pixels</span>
@@ -238,7 +239,7 @@
               </div>
               <ul id="cdng-val-errors" class="cdng-msg-list hidden"></ul>
               <ul id="cdng-val-warnings" class="cdng-msg-list warn hidden"></ul>
-              <div class="pbridge-table-wrap" id="cdng-val-table-wrap">
+              <div class="pbridge-table-wrap" id="cdng-val-table-wrap" tabindex="0" role="region" aria-label="CinemaDNG file checks">
                 <table class="pbridge-table">
                   <thead>
                     <tr><th>#</th><th>DNG File</th><th>IFD0 Tags</th><th>SMPTE Timecode</th><th>BCD Hex</th></tr>
@@ -381,6 +382,15 @@
 
     async function runScan() {
       if (!state.sourceKind) return;
+      mount.querySelector("#report-source").textContent = {
+        demo: "Demo clips selected. Scan files in Timeline to use your own footage.",
+        files: `Timeline source · ${state.files.length} selected sidecar files`,
+        sd_path: "Timeline source · SD card folder",
+      }[state.sourceKind];
+      pvStatus.textContent = "";
+      for (const id of ["clips", "tracks", "temp"]) {
+        mount.querySelector("#w32-pv-" + id).textContent = "—";
+      }
       try {
         if (state.sourceKind === "demo") {
           const res = await fetch("/api/post-bridge/demo", { cache: "no-store" });

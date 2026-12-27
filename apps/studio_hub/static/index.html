@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="dark" />
   <meta name="hub-session-token" content="__HUB_SESSION_TOKEN__" />
   <title>Project a7C II — Cinema Lab Studio Hub</title>
+  <link rel="icon" type="image/x-icon" href="/studio.ico" />
+  <link rel="preload" as="font" href="/geist.woff2" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -23,34 +25,65 @@
               <path transform="rotate(300 20 20)" d="M2.015 11.25A20 20 0 0 1 16.84 .251L23.19 11.25Z"/>
             </svg>
           </span>
-          <span class="brand-name">Project a7C II</span>
-          <span class="brand-ver">v44.0</span>
+          <span class="brand-name">Studio Hub</span>
+          <span class="brand-ver">v44.1</span>
         </div>
 
+        <span class="nav-caption">Workspace</span>
         <nav class="top-tabs" role="tablist" aria-label="Studio Hub views" id="top-tablist">
-          <button type="button" class="top-tab active" role="tab" id="nav-install" aria-controls="view-install" aria-selected="true" data-view="install"><span class="tab-long">Quick Install</span><span class="tab-short">Install</span></button>
-          <button type="button" class="top-tab" role="tab" id="nav-custom" aria-controls="view-custom" aria-selected="false" data-view="custom"><span class="tab-long">Custom Modules</span><span class="tab-short">Modules</span></button>
-          <button type="button" class="top-tab" role="tab" id="nav-luts" aria-controls="view-luts" aria-selected="false" data-view="luts"><span class="tab-long">Director's Monitor</span><span class="tab-short">Monitor</span></button>
-          <button type="button" class="top-tab" role="tab" id="nav-post-bridge" aria-controls="view-post-bridge" aria-selected="false" data-view="post-bridge"><span class="tab-long">Post Bridge</span><span class="tab-short">Post</span></button>
-          <button type="button" class="top-tab" role="tab" id="nav-diagnostics" aria-controls="view-diagnostics" aria-selected="false" data-view="diagnostics">
+          <button type="button" class="top-tab active" role="tab" id="nav-install" aria-controls="view-install" aria-selected="true" data-view="install"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h14a2 2 0 0 0 2-2v-3M3 14v3a2 2 0 0 0 2 2M12 3v11m-5-5 5 5 5-5"/></svg><span class="tab-long">Quick Install</span><span class="tab-short">Install</span></button>
+          <button type="button" class="top-tab" role="tab" id="nav-custom" aria-controls="view-custom" aria-selected="false" data-view="custom"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z"/></svg><span class="tab-long">Custom Modules</span><span class="tab-short">Modules</span></button>
+          <button type="button" class="top-tab" role="tab" id="nav-luts" aria-controls="view-luts" aria-selected="false" data-view="luts"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 17v4m-4 0h8"/></svg><span class="tab-long">Director’s Monitor</span><span class="tab-short">Monitor</span></button>
+          <button type="button" class="top-tab" role="tab" id="nav-post-bridge" aria-controls="view-post-bridge" aria-selected="false" data-view="post-bridge"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg><span class="tab-long">Post Bridge</span><span class="tab-short">Post</span></button>
+          <button type="button" class="top-tab" role="tab" id="nav-diagnostics" aria-controls="view-diagnostics" aria-selected="false" data-view="diagnostics"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
             <span>Doctor</span>
             <span id="nav-diag-dot" class="nav-dot hidden" aria-hidden="true"></span>
           </button>
         </nav>
 
         <div class="topbar-status">
-          <button type="button" id="conn-pill" class="conn-pill" data-led="amber" title="Click to rescan USB devices">
-            <span class="led" aria-hidden="true"></span>
-            <span id="conn-pill-text">Offline</span>
+          <button type="button" id="conn-pill" class="conn-pill" data-led="amber" title="Rescan USB devices">
+            <svg class="camera-body" aria-hidden="true" viewBox="0 0 170 102" fill="none">
+              <defs>
+                <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#85888e"/><stop offset=".25" stop-color="#5e6067"/><stop offset="1" stop-color="#393a40"/></linearGradient>
+                <linearGradient id="grip"><stop stop-color="#222327"/><stop offset=".28" stop-color="#38393e"/><stop offset="1" stop-color="#151619"/></linearGradient>
+                <radialGradient id="glass" cx=".42" cy=".28" r=".72"><stop stop-color="#546367"/><stop offset=".38" stop-color="#172125"/><stop offset=".61" stop-color="#0a0c0f"/><stop offset=".88" stop-color="#1f2529"/><stop offset="1" stop-color="#0b0c0e"/></radialGradient>
+              </defs>
+              <rect x="5" y="27" width="160" height="11" rx="3" stroke="#85868a" stroke-width="2"/>
+              <path d="M17 19v-5h22v5m6 0v-8h6v8m23 0v-6h26v6m28 0v-4h20v4" fill="url(#metal)" stroke="#63646b"/>
+              <rect x="10" y="18" width="150" height="72" rx="6" fill="#1e1f22" stroke="#626368"/>
+              <path d="M10 34V24q0-6 6-6h138q6 0 6 6v10Z" fill="url(#metal)"/>
+              <rect x="11" y="22" width="31" height="67" rx="6" fill="url(#grip)" stroke="#46474e"/>
+              <rect x="16" y="21" width="21" height="7" rx="3" fill="#191a1e" stroke="#74767c"/>
+              <circle cx="52" cy="32" r="4" fill="#101114" stroke="#85878b"/>
+              <path d="M43 85h111m-5-38v31" stroke="#353639"/>
+              <text x="133" y="30" fill="#f3f3f4" font-size="8" font-weight="600">α7C</text>
+              <g transform="translate(96 55)">
+                <circle r="40" fill="#111214" stroke="#88898c"/>
+                <circle r="38" stroke="#dc703d" stroke-width="2"/>
+                <circle r="36" fill="#242529" stroke="#55565b"/>
+                <circle r="33" stroke="#090a0c" stroke-width="5"/>
+                <circle r="33" stroke="#37383a" stroke-dasharray="1 1.7" stroke-width="4"/>
+                <circle r="29" fill="#121315" stroke="#595a5d"/>
+                <circle r="25" fill="#0b0c0e" stroke="#303136"/>
+                <circle r="22" fill="url(#glass)" stroke="#3e4246"/>
+                <circle r="13" stroke="#718486" opacity=".22"/>
+                <circle r="9" fill="#030508"/>
+                <path d="M-16-8Q-10-20 3-17" stroke="#c4d5e0" stroke-linecap="round" opacity=".4"/>
+                <ellipse cx="-5" cy="-8" rx="6" ry="3" fill="#d6eaf6" opacity=".16" transform="rotate(-30)"/>
+              </g>
+            </svg>
+            <span class="camera-copy">
+              <span class="camera-label">Sony a7C II</span>
+              <span class="device-state"><span class="led" aria-hidden="true"></span><span id="conn-pill-text">Offline</span></span>
+            </span>
+            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v5h5m13 9v-5h-5M3 10a9 9 0 0 1 16-4M5 18a9 9 0 0 0 16-4"/></svg><span class="sr-only">Rescan USB</span>
           </button>
-
-          <button type="button" id="auto-restore-badge" class="status-pill-btn" aria-pressed="false" data-active="false" title="Toggle Auto-Restore on USB plug-in">
-            <span class="mini-dot" aria-hidden="true"></span>
-            <span>Auto-Restore</span>
+          <button type="button" id="auto-restore-badge" aria-label="Auto-Restore" class="status-pill-btn" aria-pressed="false" data-active="false" title="Toggle Auto-Restore on USB plug-in">
+            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10A9 9 0 1 1 5 17M3 4v6h6M12 7v5l3 2"/></svg><span>Auto-Restore</span><span class="mini-dot" aria-hidden="true"></span>
           </button>
-
-          <button type="button" id="safety-pill" class="subtle-pill" title="Safety, recovery and credits · 0 NAND">
-            Safety
+          <button type="button" id="safety-pill" aria-label="Safety" class="subtle-pill" title="Safety, recovery and credits">
+            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v7c0 5 4 8 8 10 4-2 8-5 8-10V5ZM8.5 12l2.2 2.2 4.8-5"/></svg><span>Safety</span>
           </button>
         </div>
       </div>
@@ -73,82 +106,100 @@
                   <span id="workspace-ready-text">Workspace ready</span>
                 </span>
               </div>
-              <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
+              <button type="button" id="tech-details-toggle" class="tech-pill-btn" aria-pressed="false" title="Show or hide technical step counts, hardware tags, and CLI commands"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6 2 12l6 6m8-12 6 6-6 6M13.5 4l-3 16"/></svg>Technical details</button>
             </div>
-            <p class="view-sub" id="install-subtitle">Choose a preset and verify it before connecting your camera.</p>
+            <p class="view-sub" id="install-subtitle">Prepare a session before connecting your camera.</p>
           </div>
 
           <!-- First run only. -->
           <section id="workspace-setup-card" class="surface-card setup-banner hidden" aria-live="polite">
-            <div class="setup-wizard-body">
-              <div class="setup-wizard-head">
-                <div class="row-copy">
-                  <div class="row-title-line">
-                    <h2 class="row-title">Set up your workspace</h2>
-                  </div>
-                  <p class="row-desc">
-                    Use Sony’s original <code>BODYDATA.DAT</code> for firmware 2.01. Studio Hub checks the file and builds the tools locally.
-                  </p>
-                </div>
+            <details id="workspace-setup">
+              <summary class="setup-prompt">
+                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h12l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM14 3v6h6M8 14h8m-8 3h5"/></svg>
+                <span class="row-copy">
+                  <strong>Set up your workspace</strong>
+                  <span class="row-desc">You’ll need Sony’s original <code>BODYDATA.DAT</code> for firmware 2.01.</span>
+                </span>
                 <span class="status-tag neutral tech-only-inline" id="ws-status-badge">0 / 388 built</span>
-              </div>
-
-              <div class="setup-input-row">
-                <label for="ws-bodydata-path" class="sr-only">Local path to Sony Ver. 2.01 BODYDATA.DAT</label>
-                <input type="text" id="ws-bodydata-path" class="text-input setup-path-input" placeholder="Full path to BODYDATA.DAT" spellcheck="false" autocomplete="off" />
-                <button type="button" id="btn-ws-check-file" class="btn-secondary btn-sm">Check File</button>
-                <button type="button" id="btn-ws-verify-sha" class="btn-ghost btn-sm" title="Compute cryptographic SHA-256 of BODYDATA.DAT">Verify SHA-256</button>
-                <button type="button" id="btn-ws-run-build" class="btn-primary btn-sm">Build Local Workspace</button>
-              </div>
-
-              <div id="ws-file-feedback" class="setup-feedback hidden" aria-live="polite">
-                <span id="ws-file-badge" class="status-tag neutral">Pending</span>
-                <span id="ws-file-detail" class="setup-feedback-detail"></span>
-              </div>
-
-              <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
-                <div class="setup-build-head">
-                  <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
-                  <span id="ws-build-counter" class="mono-quiet tabular">0 / 388</span>
+                <span class="setup-action"><span>Set up</span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+              </summary>
+              <div class="setup-wizard-body">
+                <p class="row-desc">Enter the file path to check the update and build the tools on this computer.</p>
+                <div class="setup-input-row">
+                  <label for="ws-bodydata-path" class="sr-only">Local path to Sony Ver. 2.01 BODYDATA.DAT</label>
+                  <input type="text" id="ws-bodydata-path" class="text-input setup-path-input" placeholder="Full path to BODYDATA.DAT" spellcheck="false" autocomplete="off" />
+                  <button type="button" id="btn-ws-check-file" class="btn-secondary btn-sm">Check File</button>
+                  <button type="button" id="btn-ws-verify-sha" class="btn-ghost btn-sm" title="Compute cryptographic SHA-256 of BODYDATA.DAT">Verify SHA-256</button>
+                  <button type="button" id="btn-ws-run-build" class="btn-primary btn-sm">Build Local Workspace</button>
                 </div>
-                <div class="progress-track">
-                  <div id="ws-build-fill" class="progress-fill"></div>
-                </div>
-              </div>
 
-              <details class="setup-advanced-details">
-                <summary class="setup-advanced-summary">
-                  <span>Setup checklist and terminal commands</span>
-                  <span class="mono-quiet" id="ws-sha-hint">Expected SHA-256: eb4943e6…e1e31</span>
-                </summary>
-                <ul class="setup-checklist" id="ws-checklist">
-                  <li id="ws-chk-upstream">Upstream USB transport (<code>a7cii-open-gate-test</code>)</li>
-                  <li id="ws-chk-fw">Official Sony Ver. 2.01 firmware unpacked locally</li>
-                  <li id="ws-chk-helpers">Compiled local <code>helper_c2/*.so</code> modules</li>
-                </ul>
-                <pre class="cli-snippet" id="ws-cli-snippet"></pre>
-                <div class="setup-fallback-actions">
-                  <button type="button" id="btn-ws-copy" class="btn-secondary btn-sm">Copy Setup Command</button>
-                  <button type="button" id="btn-ws-install-deps" class="btn-ghost btn-sm">Install dependencies</button>
-                  <button type="button" id="btn-ws-check" class="btn-ghost btn-sm">Run Diagnostics</button>
+                <div id="ws-file-feedback" class="setup-feedback hidden" aria-live="polite">
+                  <span id="ws-file-badge" class="status-tag neutral">Pending</span>
+                  <span id="ws-file-detail" class="setup-feedback-detail"></span>
                 </div>
-              </details>
-            </div>
+
+                <div id="ws-build-progress-wrap" class="setup-build-progress hidden" aria-live="polite">
+                  <div class="setup-build-head">
+                    <span id="ws-build-label" class="setup-build-label">Building offline modules…</span>
+                    <span id="ws-build-counter" class="mono-quiet tabular">0 / 388</span>
+                  </div>
+                  <div class="progress-track">
+                    <div id="ws-build-fill" class="progress-fill"></div>
+                  </div>
+                </div>
+
+                <details class="setup-advanced-details">
+                  <summary class="setup-advanced-summary">
+                    <span>Setup checklist and terminal commands</span>
+                    <span class="mono-quiet" id="ws-sha-hint">Expected SHA-256: eb4943e6…e1e31</span>
+                  </summary>
+                  <ul class="setup-checklist" id="ws-checklist">
+                    <li id="ws-chk-upstream">Upstream USB transport (<code>a7cii-open-gate-test</code>)</li>
+                    <li id="ws-chk-fw">Official Sony Ver. 2.01 firmware unpacked locally</li>
+                    <li id="ws-chk-helpers">Compiled local <code>helper_c2/*.so</code> modules</li>
+                  </ul>
+                  <pre class="cli-snippet" id="ws-cli-snippet"></pre>
+                  <div class="setup-fallback-actions">
+                    <button type="button" id="btn-ws-copy" class="btn-secondary btn-sm">Copy Setup Command</button>
+                    <button type="button" id="btn-ws-install-deps" class="btn-ghost btn-sm">Install dependencies</button>
+                    <button type="button" id="btn-ws-check" class="btn-ghost btn-sm">Run Diagnostics</button>
+                  </div>
+                </details>
+              </div>
+            </details>
           </section>
 
-          <div class="section-block">
+          <div class="section-block preset-picker">
             <div class="block-label-row">
               <h2 class="block-label">Choose a preset</h2>
               <div class="block-label-actions">
                 <span id="custom-indicator" class="custom-indicator hidden">
-                  <button type="button" id="reset-preset-btn" class="link-btn">Reset to Flagship</button>
+                  <button type="button" id="reset-preset-btn" class="link-btn">Reset to Cinema Flagship</button>
                 </span>
-                <button type="button" id="tech-details-toggle" class="tech-pill-btn" aria-pressed="false" title="Show or hide technical step counts, hardware tags, and CLI commands">
-                  Technical details &amp; CLI
-                </button>
               </div>
             </div>
             <div id="preset-grid" class="preset-grid preset-grid-three" role="radiogroup" aria-label="Session presets"></div>
+            <details id="camera-gains-strip" class="preset-info">
+              <summary>What’s included? <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+              <div class="gains-grid">
+                <div class="gain-card">
+                  <span class="gain-title">Uncropped 4K 50p / 60p</span>
+                  <p class="gain-copy">Keep your lens’s full field of view. Check the proxy setting for your recording mode.</p>
+                </div>
+                <div class="gain-card">
+                  <span class="gain-title">True 3:2 Open Gate Video</span>
+                  <p class="gain-copy">Use the extra height to crop one take for wide and vertical edits.</p>
+                </div>
+                <div class="gain-card">
+                  <span class="gain-title">12 Film Rolls, Mist &amp; Ultra HDR</span>
+                  <p class="gain-copy">Try film looks, grain, mist effects and 65:24 panoramas.</p>
+                </div>
+                <div class="gain-card">
+                  <span class="gain-title">Cinema Tools &amp; Wake-Heal</span>
+                  <p class="gain-copy">Set a shutter angle, monitor exposure and restore tools after sleep.</p>
+                </div>
+              </div>
+            </details>
           </div>
 
           <section id="custom-pick-bar" class="surface-card padded-card custom-pick-card" aria-label="Custom presets" hidden>
@@ -162,28 +213,6 @@
             <div id="custom-pick-grid" class="quick-pick-grid" role="group" aria-label="Suggested combinations"></div>
           </section>
 
-          <details id="camera-gains-strip" class="preset-info">
-            <summary>What’s included in Cinema Flagship?</summary>
-            <div class="gains-grid">
-              <div class="gain-card">
-                <span class="gain-title">Uncropped 4K 50p / 60p</span>
-                <p class="gain-copy">Keep your lens’s full field of view. Check the proxy setting for your recording mode.</p>
-              </div>
-              <div class="gain-card">
-                <span class="gain-title">True 3:2 Open Gate Video</span>
-                <p class="gain-copy">Use the extra height to crop one take for wide and vertical edits.</p>
-              </div>
-              <div class="gain-card">
-                <span class="gain-title">12 Film Rolls, Mist &amp; Ultra HDR</span>
-                <p class="gain-copy">Try film looks, grain, mist effects and 65:24 panoramas.</p>
-              </div>
-              <div class="gain-card">
-                <span class="gain-title">Cinema Tools &amp; Wake-Heal</span>
-                <p class="gain-copy">Set a shutter angle, monitor exposure and restore tools after sleep.</p>
-              </div>
-            </div>
-          </details>
-
           <!-- 2B. Film & Stills Quick Workbench (Shown cleanly when Film & Stills preset is active) -->
           <section id="film-stills-workbench" class="surface-card fs-workbench" aria-label="Film and Stills Quick Mode workbench" hidden>
             <div class="fs-safety-line">
@@ -195,7 +224,7 @@
               <div class="fs-head">
                 <div class="row-copy">
                   <span class="row-title">Film looks</span>
-                  <p class="row-desc">Preview six Creative Look slots or load a custom <code>.cube</code> file.</p>
+                  <p class="row-desc">Compare sample palettes and crops. These previews are illustrative.</p>
                 </div>
                 <div class="segmented" id="fs-bank-group" role="group" aria-label="Film roll bank">
                   <button type="button" class="seg-btn active" data-fs-bank="stock_sony" aria-pressed="true">Stock Sony</button>
@@ -209,7 +238,7 @@
               <div class="fs-controls-row">
                 <div class="fs-aspect-box">
                   <div class="fs-aspect-head">
-                    <span class="block-label">Preview a crop</span>
+                    <span class="block-label">Framing preview</span>
                     <span id="fs-aspect-label" class="mono-quiet tabular">3:2 Native</span>
                   </div>
                   <div class="fs-aspect-main">
@@ -222,6 +251,7 @@
                       <button type="button" class="seg-btn" data-fs-aspect="7:6" aria-pressed="false">7:6</button>
                     </div>
                     <div class="fs-aspect-stage" aria-hidden="true">
+                      <canvas id="fs-preview" width="720" height="480"></canvas>
                       <div id="fs-aspect-frame" class="fs-aspect-frame"></div>
                     </div>
                   </div>
@@ -268,15 +298,19 @@
 
           <div class="session-layout">
             <section class="session-options" aria-labelledby="options-title">
-              <h2 id="options-title" class="block-label">Session settings</h2>
-              <div class="surface-card">
+              <div class="surface-card settings-card">
+                <div class="panel-heading">
+                  <h2 id="options-title" class="block-label">Session settings</h2>
+                  <span id="region-pill-quiet" class="mono-quiet">NTSC 24p/60p</span>
+                </div>
                 <div class="surface-row toggle-row">
+                  <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10m-5.6-7a9 9 0 1 0 11.2 0"/></svg>
                   <div class="row-copy">
                     <div class="row-title-line">
-                      <span class="row-title">Wake-Heal (911 ms)</span>
+                      <span class="row-title" title="Wake-Heal (911 ms)">Restore on wake<span class="tech-only-inline"> · 911 ms</span></span>
                       <span class="status-tag passed tech-only-inline">Proven</span>
                     </div>
-                    <p class="row-desc">Restore tools when the camera wakes.</p>
+                    <p class="row-desc">Reload tools after the camera sleeps.</p>
                     <div id="wake-prereq-bar" class="inline-prereq hidden">
                       <span id="wake-prereq-text"></span>
                       <button type="button" id="wake-align-btn" class="link-btn accent">Align prerequisites</button>
@@ -285,11 +319,12 @@
                   <label class="switch" for="wake-heal-toggle">
                     <input type="checkbox" id="wake-heal-toggle" class="switch-input" checked />
                     <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                    <span class="sr-only">Wake-Heal (911 ms)</span>
+                    <span class="sr-only">Restore on wake · Wake-Heal (911 ms)</span>
                   </label>
                 </div>
 
                 <div class="surface-row toggle-row">
+                  <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM2 12h20M12 2c5 5 5 15 0 20-5-5-5-15 0-20Z"/></svg>
                   <div class="row-copy">
                     <span class="row-title">PAL video</span>
                     <p class="row-desc">Use 25p and 50p in 50 Hz regions.</p>
@@ -302,9 +337,10 @@
                 </div>
 
                 <div class="surface-row toggle-row">
+                  <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"/></svg>
                   <div class="row-copy">
                     <div class="row-title-line">
-                      <span class="row-title">Cleaner 4K Detail</span>
+                      <span class="row-title">Cleaner 4K detail</span>
                       <span class="status-tag neutral tech-only-inline">Imola2 Cinema Master</span>
                     </div>
                     <p class="row-desc">Reduce smoothing to keep fine textures.</p>
@@ -317,27 +353,29 @@
                 </div>
 
                 <div class="surface-row toggle-row">
+                  <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M9 3v2m3 0c-1 6-5 10-9 11m2-8c1 3 3 5 6 6m0 7 5-12 5 12m-8.5-4h7"/></svg>
                   <div class="row-copy">
                     <div class="row-title-line">
-                      <span class="row-title">JP / KR / CN → English (34 Languages)</span>
+                      <span class="row-title" title="JP / KR / CN → English (34 Languages)">English menus</span>
                       <span class="status-tag neutral tech-only-inline">RAM Only</span>
                     </div>
-                    <p class="row-desc">Switch the menus to English for this session.</p>
+                    <p class="row-desc">Use English on JP, KR and CN cameras.</p>
                   </div>
                   <label class="switch" for="quick-force-en-toggle">
                     <input type="checkbox" id="quick-force-en-toggle" class="switch-input" />
                     <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                    <span class="sr-only">JP / KR / CN to English (34 Languages)</span>
+                    <span class="sr-only">English menus on JP / KR / CN cameras</span>
                   </label>
                 </div>
 
                 <div class="surface-row toggle-row watch-restore-row" id="watch-restore-card">
+                  <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10A9 9 0 1 1 5 17M3 4v6h6M12 7v5l3 2"/></svg>
                   <div class="row-copy">
                     <div class="row-title-line">
-                      <span class="row-title">Auto-Restore (4 s)</span>
+                      <span class="row-title" title="Auto-Restore (4 s)">Auto-Restore<span class="tech-only-inline"> · 4 s</span></span>
                       <span id="watch-status-pill" class="status-tag neutral">Standby</span>
                     </div>
-                    <p class="row-desc">Reload your session over USB after a battery swap.<span class="tech-only-inline"> Works with <code>SESSION_STATE.BIN</code> on the SD card.</span></p>
+                    <p class="row-desc">Restore over USB after a battery swap.<span class="tech-only-inline"> Works with <code>SESSION_STATE.BIN</code> on the SD card.</span></p>
                     <p id="watch-meta-line" class="watch-meta-line mono-quiet"></p>
                   </div>
                   <label class="switch" for="quick-autorestore-toggle">
@@ -349,37 +387,46 @@
 
                 <div class="surface-row">
                   <button type="button" id="jump-custom-modules" class="link-btn accent">
-                    Customize modules <span class="tabular">(<span id="customize-count"></span>)</span> →
+                    <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z"/></svg>Customize modules <span class="tabular" id="customize-count"></span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
                   </button>
                 </div>
               </div>
             </section>
 
             <section class="session-review" aria-labelledby="review-title">
-              <h2 class="block-label" id="review-title">Before you apply</h2>
               <div class="surface-card review-card">
+                <div class="panel-heading">
+                  <h2 class="block-label" id="review-title">Session review</h2>
+                  <span class="session-time" title="Estimated time to apply"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6.5V12l4 2"/></svg><span id="plan-duration">—</span></span>
+                </div>
                 <ol class="connection-steps">
-                  <li>Run <strong>Verify Offline</strong> with the camera disconnected. Stop if any check fails.</li>
-                  <li>Set the dial to <strong>Stills</strong> and USB mode to <strong>Mass Storage</strong>. Connect your a7C II over USB-C.</li>
+                  <li><strong>Verify offline</strong> with USB disconnected. Stop on any error.</li>
+                  <li>Choose <strong>Stills</strong> and <strong>USB Mass Storage</strong>. Connect via USB‑C.</li>
                 </ol>
 
-                <div class="surface-row context-preflight-row hidden" id="context-preflight-strip" role="note" aria-label="Active toggle pre-flight hints" aria-live="polite">
-                  <div id="context-preflight-list" class="context-preflight-list"></div>
-                </div>
+                <details class="session-notes" id="session-notes">
+                  <summary>Camera settings for this preset <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+                  <div class="surface-row context-preflight-row hidden" id="context-preflight-strip" role="note" aria-label="Active toggle pre-flight hints" aria-live="polite">
+                    <div id="context-preflight-list" class="context-preflight-list"></div>
+                  </div>
 
-                <div class="surface-row preflight-row" id="preflight-card" aria-live="polite">
-                  <div id="preflight-errors" class="preflight-error hidden" role="alert"></div>
-                  <div id="preflight-hints" class="preflight-list"></div>
-                </div>
+                  <div class="surface-row preflight-row" id="preflight-card" aria-live="polite">
+                    <div id="preflight-hints" class="preflight-list"></div>
+                  </div>
+                </details>
+                <div id="context-warnings" class="context-preflight-list" role="alert"></div>
+                <div id="plan-warnings" class="preflight-list" role="alert"></div>
+                <div id="preflight-errors" class="preflight-error hidden" role="alert"></div>
 
-                <p class="review-risk">Firmware 2.01 only. Back up your card and use at your own risk.</p>
+                <p class="review-risk"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5m0 3v.5M12 2 1.5 21h21Z"/></svg><span>Firmware 2.01 only. Back up your card and use at your own risk.</span></p>
 
+                <p id="verification-result" class="verification-result" role="status" hidden>Offline check passed for these settings.</p>
                 <div class="action-bar">
                   <div class="action-bar-primary">
-                    <button type="button" id="btn-selftest" disabled class="btn-secondary">
+                    <button type="button" id="btn-selftest" disabled class="btn-primary">
                       Verify Offline
                     </button>
-                    <button type="button" id="btn-apply" disabled class="btn-primary">
+                    <button type="button" id="btn-apply" disabled class="btn-secondary">
                       Apply to Camera
                     </button>
                   </div>
@@ -406,7 +453,7 @@
                   </div>
                 </div>
 
-                <div class="footer-link-actions">
+                <div class="footer-link-actions tech-only-flex">
                   <button type="button" id="customize-toggle" class="link-btn" aria-expanded="false" aria-controls="customize-drawer">View command</button>
                   <button type="button" id="btn-copy-exact-cmd" disabled class="link-btn copy-cmd-btn" title="Copy the complete terminal command">Copy command</button>
                 </div>
@@ -434,12 +481,12 @@
                     <div id="install-job-fill" class="progress-fill"></div>
                   </div>
                   <div id="activity-log" class="terminal terminal-compact">
-                    <div class="log-line muted">Studio Hub v44.0 ready. All operations run strictly in volatile RAM (0 NAND).</div>
+                    <div class="log-line muted">Studio Hub v44.1 ready. All operations run strictly in volatile RAM (0 NAND).</div>
                   </div>
                   <div class="activity-actions">
                     <button type="button" id="install-job-cancel" class="btn-ghost btn-sm danger hidden">Cancel</button>
                     <button type="button" id="activity-copy-log" class="btn-ghost btn-sm">Copy Log</button>
-                    <button type="button" id="install-job-openlog" class="link-btn">Open Doctor Console →</button>
+                    <button type="button" id="install-job-openlog" class="link-btn">Open session log →</button>
                   </div>
                 </div>
               </section>
@@ -457,9 +504,7 @@
             <div class="view-title-row">
               <h2 class="view-title">Custom Modules</h2>
               <div class="head-actions">
-                <button type="button" id="custom-tech-toggle" class="tech-pill-btn" aria-pressed="false">
-                  Technical details &amp; CLI
-                </button>
+                <button type="button" id="custom-tech-toggle" class="tech-pill-btn" aria-pressed="false"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6 2 12l6 6m8-12 6 6-6 6M13.5 4l-3 16"/></svg>Technical details</button>
                 <div class="segmented" id="region-seg-group" role="group" aria-label="Broadcast region">
                   <button type="button" id="region-ntsc" class="seg-btn active" data-region="NTSC" aria-pressed="true">NTSC</button>
                   <button type="button" id="region-pal" class="seg-btn" data-region="PAL" aria-pressed="false">PAL</button>
@@ -473,7 +518,7 @@
           <div class="surface-card padded-card">
             <div class="drawer-section">
               <div class="drawer-head">
-                <span class="drawer-label">Capture Mode</span>
+                <span class="drawer-label">Capture mode</span>
                 <span id="mode-raster-badge" class="mono-quiet"></span>
               </div>
               <div id="mode-pills" class="pill-wrap" role="group" aria-label="Capture mode"></div>
@@ -694,7 +739,7 @@
           <!-- Searchable 2-Column Module Grid -->
           <div class="surface-card padded-card">
             <div class="mod-toolbar">
-              <div class="mod-search-wrap">
+              <div class="mod-search-wrap"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg>
                 <label for="mod-search" class="sr-only">Search modules</label>
                 <input type="search" id="mod-search" class="text-input mod-search-input" placeholder="Search modules by name or function" autocomplete="off" />
               </div>
@@ -756,7 +801,7 @@
         <div class="wide-wrap">
           <div class="view-header">
             <h2 class="view-title">Director's Monitor</h2>
-            <p class="view-sub">Live USB-C/HDMI camera preview, scopes, and hardware 3D LUTs.</p>
+            <p class="view-sub">Drag the divider to compare a look. Drop in a still or connect a camera for a live preview.</p>
           </div>
 
           <!-- Dedicated LUT Lab Canvas Mount Root (hosts #lut-lab-mount for lut_lab_panel.js) -->
@@ -931,13 +976,20 @@
             <h2 class="view-title">Post Bridge</h2>
             <p class="view-sub">Copy clips from a card, prepare an edit or export camera data for VFX.</p>
           </div>
+          <div class="task-switch" role="group" aria-label="Post Bridge tools">
+            <button type="button" aria-controls="media-organizer-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>Copy media</button>
+            <button type="button" aria-controls="timeline-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v5H3zM3 14h7v5H3zM14 14h7v5h-7z"/></svg>Timeline</button>
+            <button type="button" aria-controls="w32-prod-vfx-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 16v-4m5 4V6m5 10V9"/></svg>Reports & VFX</button>
+            <button type="button" aria-controls="cdng-studio-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 16l5-5 5 5 3-3 5 5M16 8h.1"/></svg>CinemaDNG</button>
+            <button type="button" aria-controls="drawer-qr-sync"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z"/></svg>QR sync</button>
+          </div>
 
-          <!-- Wave 34 Clean Photos/ & Videos/ SD Organizer (Strictly Read-Only Source) -->
+          <!-- Wave 34 Clean Photos/ & Videos/ SD Organizer (Strictly Read-only source) -->
           <section class="surface-card padded-card organizer-card" id="media-organizer-card" aria-label="Clean Photos and Videos SD Organizer">
             <div class="card-head">
               <div>
                 <h3 class="card-title">Organize a memory card</h3>
-                <p class="card-sub">Copy originals to <code>Photos/</code> and <code>Videos/</code>. Preview the folders before copying. The source card stays read-only.</p>
+                <p class="card-sub">Preview the <code>Photos/</code> and <code>Videos/</code> folders before you copy.</p>
               </div>
               <span id="org-status-chip" class="status-tag passed">Read-Only Source</span>
             </div>
@@ -982,7 +1034,7 @@
           <details class="monitor-drawer qr-sync-drawer" id="drawer-qr-sync">
             <summary class="monitor-drawer-summary">
               <span class="monitor-drawer-title">
-                <span>Optical QR Sync Generator (QR Labs)</span>
+                <span>QR sync</span>
                 <span class="monitor-drawer-sub">Share timecode, a slate or a preset with the camera</span>
               </span>
               <span class="monitor-drawer-right">
@@ -1122,8 +1174,14 @@
       <section id="view-diagnostics" class="view-panel" role="tabpanel" aria-labelledby="nav-diagnostics" hidden>
         <div class="diag-wrap" id="doctor-root">
           <div class="view-header">
-            <h2 class="view-title">Doctor &amp; Telemetry</h2>
+            <h2 class="view-title">Doctor</h2>
             <p class="view-sub">Check a session, read camera status or inspect a log on this computer.</p>
+          </div>
+          <div class="task-switch" role="group" aria-label="Doctor tools">
+            <button type="button" aria-controls="doctor-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></svg>Analyze logs</button>
+            <button type="button" aria-controls="thermal-chart-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 13V5a3 3 0 1 0-6 0v8a5 5 0 1 0 6 0Zm-3-4v9m6-12h3m-3 4h2"/></svg>Temperature</button>
+            <button type="button" aria-controls="telemetry-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Telemetry</button>
+            <button type="button" aria-controls="session-output"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6 2 12l6 6m8-12 6 6-6 6M13.5 4l-3 16"/></svg>Session log</button>
           </div>
 
           <!-- Forensics Doctor (12+ Real Failure Signatures + Zero-PII Issue Bundle) -->
@@ -1135,15 +1193,15 @@
               </div>
               <div class="head-actions">
                 <span id="doctor-status-chip" class="status-tag neutral">Ready</span>
-                <button type="button" id="doctor-analyze-job-btn" class="btn-secondary btn-sm" disabled>Analyze Latest Session</button>
-                <button type="button" id="doctor-export-zip-btn" class="btn-primary btn-sm" title="Export privacy-scrubbed diagnostics ZIP bundle (0 PII)">Export Scrubbed ZIP</button>
+                <button type="button" id="doctor-analyze-job-btn" class="btn-secondary btn-sm" disabled>Analyze latest session</button>
+                <button type="button" id="doctor-export-zip-btn" class="btn-primary btn-sm" title="Export privacy-scrubbed diagnostics ZIP bundle (0 PII)">Export scrubbed ZIP</button>
               </div>
             </div>
 
             <div id="doctor-dropzone" class="dropzone" role="group" aria-label="Drop diagnostic logs or click to browse">
               <input type="file" id="doctor-file-input" multiple accept=".txt,.log,.json,.ulog" hidden />
-              <p class="dropzone-title">Drop camera logs, <code>readcheck_result.txt</code>, <code>AVCAM_ULOG</code>, or <code>_SLATE.JSON</code></p>
-              <p class="dropzone-sub">Local analysis removes recognized serial numbers and user paths.</p>
+              <p class="dropzone-title"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14a2 2 0 0 0 2-2v-4M3 14v4a2 2 0 0 0 2 2M12 15V3m-5 5 5-5 5 5"/></svg>Drop camera logs here</p>
+              <p class="dropzone-sub">TXT, LOG, JSON or ULOG · Recognized serial numbers and user paths are removed locally.</p>
               <div class="dropzone-actions">
                 <button type="button" id="doctor-browse-btn" class="btn-secondary btn-sm">Browse files</button>
                 <button type="button" id="doctor-paste-toggle" class="btn-ghost btn-sm">Paste log text</button>
@@ -1176,12 +1234,12 @@
           <div class="surface-card padded-card" id="thermal-chart-card">
             <div class="card-head">
               <div>
-                <h3 class="card-title">Thermal Black-Box &amp; Battery Voltage Chart</h3>
+                <h3 class="card-title">Temperature and battery <span class="tech-only-inline">· Thermal Black-Box</span></h3>
                 <p class="card-sub">Chart <code>/PRIVATE/CINEMALAB/THERMAL_LOG.CSV</code> against the 48 °C warning threshold.</p>
               </div>
               <div class="head-actions">
                 <span id="thermal-status-chip" class="status-tag neutral">Standby</span>
-                <button type="button" id="thermal-demo-btn" class="btn-secondary btn-sm">Load Demo Telemetry</button>
+                <button type="button" id="thermal-demo-btn" class="btn-secondary btn-sm">Load demo data</button>
               </div>
             </div>
 
@@ -1204,7 +1262,7 @@
             <div class="thermal-svg-wrap">
               <svg id="thermal-svg-chart" class="thermal-svg" viewBox="0 0 720 230" role="img" aria-label="Thermal temperature and battery voltage black-box timeline chart">
                 <rect x="0" y="0" width="720" height="230" fill="#090b10"></rect>
-                <text x="360" y="120" text-anchor="middle" fill="#788194" font-size="12" font-family="ui-monospace, monospace">Load Demo Telemetry or /PRIVATE/CINEMALAB/THERMAL_LOG.CSV to render chart</text>
+                <text x="360" y="120" text-anchor="middle" fill="#788194" font-size="12" font-family="ui-monospace, monospace">Open a CSV or try the demo</text>
               </svg>
             </div>
 
@@ -1217,10 +1275,10 @@
           </div>
 
           <!-- Read-Only Telemetry -->
-          <div class="surface-card padded-card">
+          <div id="telemetry-card" class="surface-card padded-card">
             <div class="card-head">
               <div>
-                <h3 class="card-title">Read-Only L36 Telemetry</h3>
+                <h3 class="card-title">Camera telemetry <span class="tech-only-inline">· L36</span></h3>
                 <p class="card-sub">Inspect active camera modules without writing to memory.</p>
               </div>
               <div class="head-actions">
@@ -1234,10 +1292,10 @@
           </div>
 
           <!-- Full Session Output Console -->
-          <div class="surface-card padded-card">
+          <div id="session-output" class="surface-card padded-card">
             <div class="card-head">
               <div>
-                <h3 class="card-title">Session Output</h3>
+                <h3 class="card-title">Session output</h3>
                 <p id="progress-label" class="card-sub">No job running.</p>
               </div>
               <div class="head-actions">
@@ -1254,7 +1312,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v44.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v44.1 ready.</div>
               <div class="log-line muted">All operations run strictly in volatile camera RAM (0 NAND, 0 NVRAM).</div>
             </div>
           </div>
@@ -1276,7 +1334,7 @@
 
           <div class="disclaimer-card" role="note" aria-label="Use at your own risk disclaimer">
             <p class="disclaimer-eyebrow">Use At Your Own Risk</p>
-            <h3 class="disclaimer-title">Your Choice, Your Risk — Not Responsible</h3>
+            <h3 class="disclaimer-title">Before you connect your camera</h3>
             <p id="safety-disclaimer-text" class="disclaimer-body">
               Project a7C II is an independent, unofficial open-source research project not affiliated with Sony.
               Using any tool, script, or runtime modification is <strong>entirely your own choice and strictly at your own risk</strong>.
@@ -1392,9 +1450,9 @@
     <!-- Quiet 1-Line Footer -->
     <footer class="hub-footer" role="contentinfo">
       <p class="footer-line">
-        <strong>Use At Your Own Risk</strong> · Independent of Sony. Use is entirely your own choice. Authors are not responsible for damage, data loss or warranty issues.
+        <strong>Use At Your Own Risk</strong> · Project a7C II is independent of Sony.
       </p>
-      <div style="display:flex;align-items:center;gap:14px;flex-shrink:0;">
+      <div class="footer-actions">
         <button type="button" id="footer-safety-btn" class="link-btn">Safety &amp; Disclaimer</button>
       </div>
     </footer>
