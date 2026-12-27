@@ -4,11 +4,15 @@ import org.a7ciiresearch.loader.model.ModuleToggle
 import org.a7ciiresearch.loader.model.SuiteMode
 import org.a7ciiresearch.loader.model.SuitePlan
 import org.a7ciiresearch.loader.model.TvFamily
+import org.a7ciiresearch.loader.usb.GuardRefusalException
+import org.a7ciiresearch.loader.usb.IdentityProbe
 import org.a7ciiresearch.loader.usb.SenserServiceClient
 import org.a7ciiresearch.loader.usb.SonyUsbConstants
+import org.a7ciiresearch.loader.usb.SonyUsbIdentityGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -79,6 +83,135 @@ class SonyUsbAndSuitePlanTest {
     fun usbTimeoutsProvideSafeHeadroomForSlowModules() {
         assertTrue(SonyUsbConstants.DEFAULT_TIMEOUT_MS >= 15_000)
         assertTrue(SonyUsbConstants.SET_FILE2_TIMEOUT_MS >= 30_000)
+    }
+
+    @Test
+    fun usbPidGatesEnforceExactA7ciiMscAndStrict0336ServiceMode() {
+        assertEquals(setOf(SonyUsbConstants.PID_SENSER_MODERN), SonyUsbConstants.SERVICE_PIDS)
+        assertFalse(SonyUsbConstants.PID_SENSER_LEGACY in SonyUsbConstants.SERVICE_PIDS)
+
+        // Exact ILCE-7CM2 MSC (054C:0E8A) and Service (054C:0336) pass
+        SonyUsbIdentityGate.verifyMscDeviceId(SonyUsbConstants.SONY_VID, SonyUsbConstants.PID_A7CII_MSC)
+        SonyUsbIdentityGate.verifyServiceDeviceId(SonyUsbConstants.SONY_VID, SonyUsbConstants.PID_SENSER_MODERN)
+        SonyUsbIdentityGate.verifyStartSenserDeviceId(SonyUsbConstants.SONY_VID, SonyUsbConstants.PID_A7CII_MSC)
+        SonyUsbIdentityGate.verifyStartSenserDeviceId(SonyUsbConstants.SONY_VID, SonyUsbConstants.PID_SENSER_MODERN)
+
+        // Wrong MSC VID:PID (A7 IV 0DF3, a7CR 0E8B, a6700 0E7B, FX3 0D9A, Service 0336, non-Sony) refused
+        for ((vid, pid) in listOf(
+            0x054C to 0x0DF3,
+            0x054C to 0x0E8B,
+            0x054C to 0x0E7B,
+            0x054C to 0x0D9A,
+            0x054C to 0x0336,
+            0x1234 to 0x0E8A,
+        )) {
+            try {
+                SonyUsbIdentityGate.verifyMscDeviceId(vid, pid)
+                fail("Expected MSC gate refusal for %04X:%04X".format(vid, pid))
+            } catch (e: GuardRefusalException) {
+                assertTrue(e.message!!.contains("IDENTITY REFUSED"))
+            }
+        }
+
+        // Legacy Service PID 0x02A9 and non-0336 devices refused
+        for ((vid, pid) in listOf(
+            0x054C to SonyUsbConstants.PID_SENSER_LEGACY,
+            0x054C to SonyUsbConstants.PID_A7CII_MSC,
+            0x054C to 0x096F,
+            0x1234 to SonyUsbConstants.PID_SENSER_MODERN,
+        )) {
+            try {
+                SonyUsbIdentityGate.verifyServiceDeviceId(vid, pid)
+                fail("Expected Service gate refusal for %04X:%04X".format(vid, pid))
+            } catch (e: GuardRefusalException) {
+                assertTrue(e.message!!.contains("IDENTITY REFUSED"))
+            }
+        }
+
+        try {
+            SonyUsbIdentityGate.verifyStartSenserDeviceId(0x054C, SonyUsbConstants.PID_SENSER_LEGACY)
+            fail("Expected START_SENSER refusal for legacy 0x02A9")
+        } catch (e: GuardRefusalException) {
+            assertTrue(e.message!!.contains("IDENTITY REFUSED"))
+        }
+    }
+
+    @Test
+    fun fivePartitionVer201IdentityGateMatchesExactPinsAndRefusesAnyMismatchOrMissingFile() {
+        // Verify all 5 Ver. 2.01 probes are present, pinned, and allowlisted read-only
+        assertEquals(5, SonyUsbIdentityGate.IDENTITY_PROBES.size)
+        assertEquals(
+            listOf(
+                SonyUsbConstants.PATH_DEVICE_INFO to 517,
+                SonyUsbConstants.PATH_VERSION_TXT to 19,
+                SonyUsbConstants.PATH_CHASSIS to 18,
+                SonyUsbConstants.PATH_LAYOUT_MENU to 3636,
+                SonyUsbConstants.PATH_DMM_CFG to 43508,
+            ),
+            SonyUsbIdentityGate.IDENTITY_PROBES.map { it.wirePath to it.expectedLen },
+        )
+        for (probe in SonyUsbIdentityGate.IDENTITY_PROBES) {
+            assertTrue(probe.wirePath in SonyUsbConstants.IDENTITY_PATHS)
+            assertTrue(probe.wirePath in SonyUsbConstants.ALLOWED_PATHS)
+        }
+
+        // Clean-room synthetic 5-partition fixture (zero Sony binary blobs)
+        val baseFiles = linkedMapOf(
+            SonyUsbConstants.PATH_DEVICE_INFO to "<plist>synthetic-shared-device-info</plist>".toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_VERSION_TXT to SonyUsbConstants.EXPECTED_BUILD_ID.toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_CHASSIS to "${SonyUsbConstants.EXPECTED_CHASSIS}\n".toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_LAYOUT_MENU to "SYNTH_N15_LAYOUT_201_".repeat(16).toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_DMM_CFG to "SYNTH_N8_DMMCFG_201__".repeat(32).toByteArray(Charsets.US_ASCII),
+        )
+        val synthProbes = SonyUsbIdentityGate.IDENTITY_PROBES.map { p ->
+            val data = baseFiles.getValue(p.wirePath)
+            IdentityProbe(
+                name = p.name,
+                wirePath = p.wirePath,
+                expectedLen = data.size,
+                expectedSha256 = SonyUsbIdentityGate.sha256Hex(data),
+                partition = p.partition,
+                expectedAscii = p.expectedAscii,
+            )
+        }
+
+        val okReport = SonyUsbIdentityGate.verifyAllPartitions(
+            readFile = { path -> baseFiles[path]?.let { true to it } ?: (false to ByteArray(0)) },
+            probes = synthProbes,
+        )
+        assertTrue(okReport.verified)
+        assertEquals(SonyUsbConstants.EXPECTED_MODEL, okReport.model)
+        assertEquals(SonyUsbConstants.EXPECTED_FIRMWARE, okReport.firmware)
+        assertEquals(SonyUsbConstants.EXPECTED_BUILD_ID, okReport.buildId)
+        assertEquals(SonyUsbConstants.EXPECTED_CHASSIS, okReport.chassis)
+        assertEquals(5, okReport.probes.size)
+
+        // Wrong or missing file on ANY partition must refuse even when DeviceInfo.xml matches
+        val badCases = listOf(
+            SonyUsbConstants.PATH_VERSION_TXT to "32014_04.2024090101".toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_VERSION_TXT to "32014_05.2025092301".toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_VERSION_TXT to null,
+            SonyUsbConstants.PATH_CHASSIS to "CXD90056+CXD90058\n".toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_CHASSIS to null,
+            SonyUsbConstants.PATH_LAYOUT_MENU to "OTHER_MODEL_LAYOUT".repeat(10).toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_LAYOUT_MENU to null,
+            SonyUsbConstants.PATH_DMM_CFG to "A7CR_61MP_DMMCFG__".repeat(32).toByteArray(Charsets.US_ASCII),
+            SonyUsbConstants.PATH_DMM_CFG to null,
+            SonyUsbConstants.PATH_DEVICE_INFO to null,
+        )
+        for ((badPath, badBytes) in badCases) {
+            val mutated = LinkedHashMap(baseFiles)
+            if (badBytes == null) mutated.remove(badPath) else mutated[badPath] = badBytes
+            try {
+                SonyUsbIdentityGate.verifyAllPartitions(
+                    readFile = { path -> mutated[path]?.let { true to it } ?: (false to ByteArray(0)) },
+                    probes = synthProbes,
+                )
+                fail("Expected 5-partition refusal when $badPath is mutated/missing")
+            } catch (e: GuardRefusalException) {
+                assertTrue(e.message!!.contains("IDENTITY REFUSED"))
+            }
+        }
     }
 
     @Test

@@ -20,6 +20,7 @@
     uploadedCube: null,
     selectedSlot: 1,
     activeJobId: null,
+    activeJobAction: null,
     sseAbort: null,
     vfObjectUrl: null,
     vfBlob: null,
@@ -369,12 +370,13 @@
     if (drawer) drawer.open = true;
   }
 
-  async function attachJobStream(jobId, onComplete) {
+  async function attachJobStream(jobId, onComplete, jobAction) {
     if (state.sseAbort) {
       state.sseAbort.abort();
       state.sseAbort = null;
     }
     state.activeJobId = jobId;
+    state.activeJobAction = jobAction || null;
     const ctrl = new AbortController();
     state.sseAbort = ctrl;
     openLogDrawer();
@@ -427,20 +429,53 @@
           if (currentEvent === "log" && payload.line) {
             appendLog(payload.line);
           } else if (currentEvent === "progress") {
+            if (payload.action) state.activeJobAction = payload.action;
+            const action = payload.action || state.activeJobAction;
+            const isPutback = action === "putback" || payload.recovery_status != null;
             const running = payload.status === "running";
-            const led =
-              payload.status === "succeeded"
-                ? "emerald"
-                : payload.status === "failed"
-                  ? "crimson"
-                  : "amber";
-            setJobUi(payload.label || "Running...", payload.step || 0, payload.total_steps || 1, led, running);
+            let led;
+            let label = payload.label || "Running...";
+            if (isPutback && !running) {
+              if (payload.status === "succeeded" && payload.recovery_status === "restored") {
+                led = "emerald";
+                label = payload.recovery_label || "Restored";
+              } else {
+                led = payload.status === "cancelled" ? "amber" : "crimson";
+                label = payload.recovery_label || "Recovery unverified";
+              }
+            } else {
+              led =
+                payload.status === "succeeded"
+                  ? "emerald"
+                  : payload.status === "failed"
+                    ? "crimson"
+                    : "amber";
+            }
+            setJobUi(label, payload.step || 0, payload.total_steps || 1, led, running);
           } else if (currentEvent === "done") {
-            const ok = payload.status === "succeeded";
-            const led = ok ? "emerald" : payload.status === "cancelled" ? "amber" : "crimson";
-            const msg = ok ? "Completed cleanly" : payload.error || `Finished (${payload.status})`;
+            const action = payload.action || state.activeJobAction;
+            const isPutback = action === "putback" || payload.recovery_status != null;
+            let led;
+            let msg;
+            if (isPutback) {
+              if (payload.status === "succeeded" && payload.recovery_status === "restored") {
+                led = "emerald";
+                msg = payload.recovery_label || "Restored";
+              } else if (payload.status === "cancelled") {
+                led = "amber";
+                msg = payload.recovery_label || "Recovery unverified";
+              } else {
+                led = "crimson";
+                msg = payload.recovery_label || "Recovery unverified";
+              }
+            } else {
+              const ok = payload.status === "succeeded";
+              led = ok ? "emerald" : payload.status === "cancelled" ? "amber" : "crimson";
+              msg = ok ? "Completed cleanly" : payload.error || `Finished (${payload.status})`;
+            }
             setJobUi(msg, 1, 1, led, false);
             state.activeJobId = null;
+            state.activeJobAction = null;
             if (typeof onComplete === "function") onComplete(payload);
           }
         }
@@ -448,8 +483,10 @@
     } catch (err) {
       if (err && err.name === "AbortError") return;
       appendLog(`WARN  Log stream interrupted: ${err.message}`);
-      setJobUi("Stream closed", 0, 1, "amber", false);
+      const interruptedLabel = state.activeJobAction === "putback" ? "Recovery unverified" : "Stream closed";
+      setJobUi(interruptedLabel, 0, 1, "amber", false);
       state.activeJobId = null;
+      state.activeJobAction = null;
     }
   }
 
@@ -873,10 +910,10 @@
         method: "POST",
         body: { mode, pal: Boolean(palEl && palEl.checked), live: Boolean(live) },
       });
-      await attachJobStream(job.job_id);
+      await attachJobStream(job.job_id, null, job.action || (live ? "putback" : "putback-selftest"));
     } catch (err) {
       appendLog(`FAIL  ${err.message}`);
-      setJobUi(err.message, 0, 1, "crimson", false);
+      setJobUi(live ? "Recovery unverified" : err.message, 0, 1, "crimson", false);
     }
   }
 

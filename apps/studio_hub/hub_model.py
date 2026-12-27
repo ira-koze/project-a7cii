@@ -3351,9 +3351,7 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     return {
         "suite_script": find_first((
             ("tools", "apply_a7cii_suite.py"),
-            ("apply_a7cii_suite.py",),
             ("sony-a7cii-feature-research", "tools", "apply_a7cii_suite.py"),
-            ("sony-a7cii-feature-research", "apply_a7cii_suite.py"),
         )),
         "mlut_pusher": find_first((
             ("tools", "push_mlut_cube.py"),

@@ -3,16 +3,19 @@
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) over Chrome / Edge / Android USB-C OTG
  *
  * Protocol framing matches the verified Sony PMCA-RE USB layer:
- *   - USB IDs: VID 0x054C, PID 0x0E8A (a7C II Mass Storage), PID 0x0336 (Service Mode, legacy 0x02A9)
+ *   - USB IDs: VID 0x054C, PID 0x0E8A (a7C II Mass Storage), PID 0x0336 (Service Mode ONLY; legacy 0x02A9 refused)
  *   - MSC Bulk-Only Transport (BBB): 31-byte CBW ("USBC") & 13-byte CSW ("USBS"), SCSI Inquiry / Sense / 0x7A ExtCmd
  *   - Senser Auth: Vendor control requests StartSenser (1, 0x37FF, 0xD7AA) / StopSenser (1, 0xC800, 0x2855)
  *     + 3-round 516-byte big-endian AuthPacket (SHA-1 faulty length-mask or SHA-256)
  *   - Service Packet: 12-byte little-endian SenserPacketHeader + AdjustControl (0x40) category 0x1001:
  *       SET_FILE_PATH (0x400F), SET_FILE2 (0x4010), GET_FILE2 (0x4011), FILE_DELETE2 (0x4012)
  *   - Strict Safety Guards:
+ *       * Enforces exact MSC VID:PID 0x054C:0x0E8A BEFORE START_SENSER and strict Service PID 0x0336 (refuses 0x02A9)
+ *       * Mandatory read-only 5-partition Ver. 2.01 (32014_05.2025101101) camera identity gate (exact length + SHA-256
+ *         across DeviceInfo.xml, version.txt, chassis, LayoutMaster_Menu.uxc, DmmCfg.bin) BEFORE ANY SET_FILE2/FILE_DELETE2
  *       * Verifies EVERY .so SHA-256 via WebCrypto (crypto.subtle.digest('SHA-256', ...)) against a user-loaded
  *         manifest BEFORE transmitting a single USB byte (refuses on mismatch, missing pin, or size > 65,520 B)
- *       * Strict 4-path allowlist; hard-refuses NVRAM backup writes (0x0603) and coprocessor NOR debug (0x060B)
+ *       * Strict read-only identity + volatile path allowlist; hard-refuses NVRAM writes (0x0603) & NOR debug (0x060B)
  *       * Unconditionally deletes /tmp/jiritsu/libJit.so after load and confirms ST_NO_FILE (0x10000006)
  *       * Unconditionally sends StopSenser in finally
  *
@@ -36,8 +39,13 @@
   const SONY_VID = 0x054c;
   const SONY_PID_A7CII_MSC = 0x0e8a;
   const SONY_PID_SENSER = 0x0336;
-  const SONY_PID_SENSER_LEGACY = 0x02a9;
-  const SONY_SENSER_PIDS = Object.freeze([SONY_PID_SENSER, SONY_PID_SENSER_LEGACY]);
+  const SONY_PID_SENSER_LEGACY = 0x02a9; // Deprecated legacy PID — strictly refused by service PID gate
+  const SONY_SENSER_PIDS = Object.freeze([SONY_PID_SENSER]);
+
+  const EXPECTED_MODEL = "ILCE-7CM2";
+  const EXPECTED_FIRMWARE = "2.01";
+  const EXPECTED_BUILD_ID = "32014_05.2025101101";
+  const EXPECTED_CHASSIS = "CXD90057+CXD90058";
 
   const LIB_MAX_BYTES = 65520; // Single-packet upload cap (Erlla / libsencore.so)
   const USB_PACKET_SIZE = 512;
@@ -71,13 +79,66 @@
   const CMD_GET_FILE2 = 0x4011;
   const CMD_FILE_DELETE2 = 0x4012;
 
+  // Read-only 5-partition Ver. 2.01 (32014_05.2025101101) identity paths (GET_FILE2 ONLY; never written/deleted)
   const PATH_DEVICE_INFO = "../../usr/share/pmbp/DeviceInfo.xml";
+  const PATH_VERSION_TXT = "../../version.txt";
+  const PATH_CHASSIS = "../../root/chassis";
+  const PATH_LAYOUT_MENU = "../../usr/share/app/LayoutMaster_Menu.uxc";
+  const PATH_DMM_CFG = "../../cp/DmmCfg.bin";
+
   const PATH_LIBJIT = "/tmp/jiritsu/libJit.so";
   const PATH_RESULT = "../../tmp_wbshd/readcheck_result.txt";
   const PATH_BUSY = "../../tmp/jbusy";
 
+  // Exact ILCE-7CM2 Ver. 2.01 fingerprints across nflasha7 (/), nflasha15 (/usr), and nflasha8 (/cp).
+  // Clean-room: lengths, SHA-256 digests, and short ASCII platform stamps only — zero Sony binary payloads bundled.
+  const IDENTITY_PROBES = Object.freeze([
+    Object.freeze({
+      name: "DeviceInfo.xml",
+      path: PATH_DEVICE_INFO,
+      expectedLen: 517,
+      expectedSha256: "e44713178fad970870ead845c93abdfcf150c418de11b306da91f2d09d67c1b7",
+      partition: "nflasha15:/usr",
+      expectedAscii: null,
+    }),
+    Object.freeze({
+      name: "version.txt",
+      path: PATH_VERSION_TXT,
+      expectedLen: 19,
+      expectedSha256: "78f5c0e07e722e356a744b12f439fb492daa286409f49d471a5ebf7fdbb196c7",
+      partition: "nflasha7:/",
+      expectedAscii: EXPECTED_BUILD_ID,
+    }),
+    Object.freeze({
+      name: "chassis",
+      path: PATH_CHASSIS,
+      expectedLen: 18,
+      expectedSha256: "7880368a5b3a8efe7e19337e225fc1248dca9e8f1f96eb111823eb66588417e1",
+      partition: "nflasha7:/",
+      expectedAscii: EXPECTED_CHASSIS,
+    }),
+    Object.freeze({
+      name: "LayoutMaster_Menu.uxc",
+      path: PATH_LAYOUT_MENU,
+      expectedLen: 3636,
+      expectedSha256: "281ea2348ba605ceb4807c013382b0c408155b31316fdad36e8e229b8a35ed44",
+      partition: "nflasha15:/usr",
+      expectedAscii: null,
+    }),
+    Object.freeze({
+      name: "DmmCfg.bin",
+      path: PATH_DMM_CFG,
+      expectedLen: 43508,
+      expectedSha256: "d3466cee62fd86d927236a2c6c37dd633f76cdc181b4ad07a9863696aab76660",
+      partition: "nflasha8:/cp",
+      expectedAscii: null,
+    }),
+  ]);
+
+  const IDENTITY_PATHS = Object.freeze(IDENTITY_PROBES.map((p) => p.path));
+
   const ALLOWED_PATHS = Object.freeze([
-    PATH_DEVICE_INFO,
+    ...IDENTITY_PATHS,
     PATH_LIBJIT,
     PATH_RESULT,
     PATH_BUSY,
@@ -212,6 +273,94 @@
     return typeof s === "string" && /^[0-9a-fA-F]{64}$/.test(s);
   }
 
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function _rotr32(n, b) {
+    return ((n >>> b) | (n << (32 - b))) >>> 0;
+  }
+
+  function sha256PureJs(data) {
+    const msg = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const padZeroLen = (56 - ((msg.length + 1) % 64) + 64) % 64;
+    const totalLen = msg.length + 1 + padZeroLen + 8;
+    const buf = new Uint8Array(totalLen);
+    buf.set(msg, 0);
+    buf[msg.length] = 0x80;
+
+    const dv = new DataView(buf.buffer);
+    const bitsHi = Math.floor((msg.length * 8) / 0x100000000) >>> 0;
+    const bitsLo = (msg.length * 8) >>> 0;
+    dv.setUint32(totalLen - 8, bitsHi, false);
+    dv.setUint32(totalLen - 4, bitsLo, false);
+
+    let h0 = 0x6a09e667;
+    let h1 = 0xbb67ae85;
+    let h2 = 0x3c6ef372;
+    let h3 = 0xa54ff53a;
+    let h4 = 0x510e527f;
+    let h5 = 0x9b05688c;
+    let h6 = 0x1f83d9ab;
+    let h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+
+    for (let off = 0; off < totalLen; off += 64) {
+      for (let i = 0; i < 16; i++) {
+        w[i] = dv.getUint32(off + i * 4, false);
+      }
+      for (let i = 16; i < 64; i++) {
+        const s0 = (_rotr32(w[i - 15], 7) ^ _rotr32(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+        const s1 = (_rotr32(w[i - 2], 17) ^ _rotr32(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = (_rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25)) >>> 0;
+        const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+        const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = (_rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22)) >>> 0;
+        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        const t2 = (S0 + maj) >>> 0;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + t1) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+      h5 = (h5 + f) >>> 0;
+      h6 = (h6 + g) >>> 0;
+      h7 = (h7 + h) >>> 0;
+    }
+
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    odv.setUint32(0, h0, false);
+    odv.setUint32(4, h1, false);
+    odv.setUint32(8, h2, false);
+    odv.setUint32(12, h3, false);
+    odv.setUint32(16, h4, false);
+    odv.setUint32(20, h5, false);
+    odv.setUint32(24, h6, false);
+    odv.setUint32(28, h7, false);
+    return out;
+  }
+
   function getSubtleCrypto() {
     const c = (typeof globalThis !== "undefined" && globalThis.crypto) ||
       (typeof window !== "undefined" && window.crypto);
@@ -225,19 +374,22 @@
           return nodeCrypto.webcrypto.subtle;
         }
       } catch (_e) {
-        // Fall through
+        // Fall through to pure-JS SHA-256 fallback
       }
     }
-    throw new ProtocolError("WebCrypto crypto.subtle.digest('SHA-256', ...) is unavailable in this context");
+    return null;
   }
 
   async function sha256Bytes(data) {
     const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
     const subtle = getSubtleCrypto();
-    // Copy into a cleanly bounded ArrayBuffer so subarrays hash strictly their own slice
-    const sliceBuf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-    const digest = await subtle.digest("SHA-256", sliceBuf);
-    return new Uint8Array(digest);
+    if (subtle) {
+      // Copy into a cleanly bounded ArrayBuffer so subarrays hash strictly their own slice
+      const sliceBuf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+      const digest = await subtle.digest("SHA-256", sliceBuf);
+      return new Uint8Array(digest);
+    }
+    return sha256PureJs(u8);
   }
 
   async function sha256Hex(data) {
@@ -530,6 +682,33 @@
   }
 
   // =========================================================================
+  // Mandatory USB VID:PID Gates (Exact ILCE-7CM2 MSC 054C:0E8A & Service 054C:0336)
+  // =========================================================================
+  function _fmtUsbId(v) {
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffff
+      ? v.toString(16).toUpperCase().padStart(4, "0")
+      : "????";
+  }
+
+  function verifyMscDeviceId(vendorId, productId) {
+    if (vendorId !== SONY_VID || productId !== SONY_PID_A7CII_MSC) {
+      throw new GuardRefusalError(
+        "IDENTITY REFUSED: expected " + EXPECTED_MODEL + " Mass Storage 054C:0E8A before START_SENSER, got " +
+        _fmtUsbId(vendorId) + ":" + _fmtUsbId(productId) + ". Nothing was switched, written, or deleted."
+      );
+    }
+  }
+
+  function verifyServiceDeviceId(vendorId, productId) {
+    if (vendorId !== SONY_VID || !SONY_SENSER_PIDS.includes(productId)) {
+      throw new GuardRefusalError(
+        "IDENTITY REFUSED: expected " + EXPECTED_MODEL + " Service Mode 054C:0336 (legacy 0x02A9 refused), got " +
+        _fmtUsbId(vendorId) + ":" + _fmtUsbId(productId) + ". Nothing was staged, written, or deleted."
+      );
+    }
+  }
+
+  // =========================================================================
   // Strict Allowlist Packet Guard (Mirrors ct6_level1_run.py Guard)
   // =========================================================================
   class ServicePacketGuard {
@@ -539,6 +718,22 @@
       this.selectedPath = null;
       this.writes = 0;
       this.allowResultDelete = false;
+      this.identityVerified = false;
+    }
+
+    markIdentityVerified(summary) {
+      const ok =
+        summary &&
+        summary.verified === true &&
+        Array.isArray(summary.probes) &&
+        summary.probes.length === IDENTITY_PROBES.length &&
+        summary.probes.every((rec, idx) => rec && rec.ok === true && rec.path === IDENTITY_PROBES[idx].path);
+      if (!ok) {
+        throw new GuardRefusalError(
+          "IDENTITY REFUSED: invalid 5-partition identity verification summary; write/delete remains blocked."
+        );
+      }
+      this.identityVerified = true;
     }
 
     assertVendorRequestAllowed(req) {
@@ -604,6 +799,11 @@
       }
 
       if (command === CMD_SET_FILE2) {
+        if (!this.identityVerified) {
+          throw new GuardRefusalError(
+            "IDENTITY REFUSED: 5-partition Ver. 2.01 camera identity gate has not passed; SET_FILE2 blocked."
+          );
+        }
         if (this.selectedPath !== PATH_LIBJIT) {
           throw new GuardRefusalError("Refused SET_FILE2 when selected path is not " + PATH_LIBJIT);
         }
@@ -628,6 +828,11 @@
       }
 
       if (command === CMD_FILE_DELETE2) {
+        if (!this.identityVerified) {
+          throw new GuardRefusalError(
+            "IDENTITY REFUSED: 5-partition Ver. 2.01 camera identity gate has not passed; FILE_DELETE2 blocked."
+          );
+        }
         if (body.length !== 2 || body[0] !== 0x00 || body[1] !== 0xff) {
           throw new GuardRefusalError("Malformed FILE_DELETE2 body");
         }
@@ -974,6 +1179,7 @@
     }
 
     async mscInquiry() {
+      verifyMscDeviceId(this.transport.vendorId, this.transport.productId);
       const probe = await this.mscCommandIn(buildInquiryCdb(36), 36);
       if (probe.csw.status !== 0) {
         const senseRes = await this.mscCommandIn(buildRequestSenseCdb(18), 18);
@@ -1008,7 +1214,18 @@
       );
     }
 
-    async authenticateSenser() {
+    async authenticateSenser(opts = {}) {
+      const allowMscSwitch = Boolean(opts && opts.allowMscSwitch);
+      if (allowMscSwitch) {
+        if (
+          this.transport.vendorId !== SONY_VID ||
+          (this.transport.productId !== SONY_PID_A7CII_MSC && !SONY_SENSER_PIDS.includes(this.transport.productId))
+        ) {
+          verifyMscDeviceId(this.transport.vendorId, this.transport.productId);
+        }
+      } else {
+        verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
+      }
       const isPid0336 = this.transport.productId === SONY_PID_SENSER;
       for (let i = 0; i < 3; i++) {
         const chall = await this._sendAuthPacket(1);
@@ -1032,15 +1249,17 @@
 
     // --- Phase A: Switch camera from Mass Storage (0x0E8A) to Service Mode (0x0336) ---
     async switchMscToServiceMode() {
+      // Mandatory pre-switch MSC USB VID:PID gate BEFORE START_SENSER (054C:0E8A ONLY)
+      verifyMscDeviceId(this.transport.vendorId, this.transport.productId);
       const guard = new ServicePacketGuard();
-      this.log("Sending StartSenser request on Mass Storage interface...");
+      this.log("Verified MSC 054C:0E8A (ILCE-7CM2). Sending StartSenser request on Mass Storage interface...");
       try {
         await this.startSenser(guard);
       } catch (_e) {
         // Camera may immediately drop off the bus to re-enumerate as 0x0336
       }
       try {
-        await this.authenticateSenser();
+        await this.authenticateSenser({ allowMscSwitch: true });
       } catch (_e) {
         this.log("Camera disconnected from Mass Storage to re-enumerate in Service Mode (0x0336).");
       }
@@ -1123,35 +1342,146 @@
     }
 
     /**
-     * Runs ONE verified volatile RAM-loader library in Service Mode (0x0336).
-     * Mirrors ct6_level1_run.py step-for-step:
-     *   1. Verify library SHA-256 against pinned hex BEFORE opening service flow.
+     * Mandatory read-only 5-partition Ver. 2.01 (32014_05.2025101101) camera identity gate.
+     * Reads all five allowlisted firmware identity files across nflasha7 (/), nflasha15 (/usr),
+     * and nflasha8 (/cp) via GET_FILE2 ONLY (0 writes, 0 deletes) and enforces exact byte length,
+     * constant-time SHA-256, and ASCII platform stamps before unlocking SET_FILE2 / FILE_DELETE2.
+     */
+    async verifyCameraIdentity(guard = null, opts = {}) {
+      verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
+      const probes = (opts && opts.probes) ? opts.probes : IDENTITY_PROBES;
+      if (
+        !Array.isArray(probes) ||
+        probes.length !== IDENTITY_PROBES.length ||
+        !probes.every((pr, idx) => pr && pr.path === IDENTITY_PROBES[idx].path)
+      ) {
+        throw new GuardRefusalError(
+          "IDENTITY REFUSED: invalid 5-partition probe list (must verify all 5 Ver. 2.01 paths)."
+        );
+      }
+
+      const activeGuard = guard || new ServicePacketGuard();
+      const records = [];
+      let seenBuild = EXPECTED_BUILD_ID;
+      let seenChassis = EXPECTED_CHASSIS;
+
+      this.log("Verifying 5-partition ILCE-7CM2 Ver. 2.01 (32014_05.2025101101) camera identity (read-only)...");
+      for (const probe of probes) {
+        if (
+          !IDENTITY_PATHS.includes(probe.path) ||
+          !Number.isInteger(probe.expectedLen) ||
+          probe.expectedLen <= 0 ||
+          !isValidSha256Hex(probe.expectedSha256)
+        ) {
+          throw new GuardRefusalError("IDENTITY REFUSED: malformed identity probe " + String(probe && probe.name));
+        }
+        let readRes;
+        try {
+          readRes = await this._readPath(activeGuard, probe.path);
+        } catch (err) {
+          if (err instanceof GuardRefusalError) throw err;
+          throw new VerificationError(
+            "IDENTITY REFUSED: unreadable " + probe.name + " [" + probe.partition + "] (" + err.message + "); " +
+            "nothing was staged, written, or deleted."
+          );
+        }
+        if (readRes.status !== ST_OK || !readRes.body || readRes.body.length === 0) {
+          throw new VerificationError(
+            "IDENTITY REFUSED: " + probe.name + " [" + probe.partition + "] missing or unreadable " +
+            "(status 0x" + readRes.status.toString(16) + "); expected " + EXPECTED_MODEL + " Ver. " +
+            EXPECTED_FIRMWARE + " build " + EXPECTED_BUILD_ID + ". Nothing was staged, written, or deleted."
+          );
+        }
+        const actualSha = await sha256Hex(readRes.body);
+        const preview = probe.expectedAscii !== null
+          ? bytesToAscii(readRes.body.subarray(0, Math.min(readRes.body.length, 48))).trim()
+          : null;
+        if (readRes.body.length !== probe.expectedLen || !constantTimeEqualHex(actualSha, probe.expectedSha256)) {
+          const extra = preview !== null ? (", got text='" + preview + "' vs expected='" + probe.expectedAscii + "'") : "";
+          const knownNote = probe.name === "version.txt" && preview === "32014_05.2025092301"
+            ? " [Known earlier Ver. 2.01 build 32014_05.2025092301 is intentionally blocked for safety — see Issue #15.]"
+            : "";
+          throw new VerificationError(
+            "IDENTITY REFUSED: " + probe.name + " [" + probe.partition + "] mismatch — got " + readRes.body.length +
+            " B sha256=" + actualSha.slice(0, 16) + "..., expected " + probe.expectedLen +
+            " B sha256=" + probe.expectedSha256.slice(0, 16) + "..." + extra + "; target is " + EXPECTED_MODEL +
+            " Ver. " + EXPECTED_FIRMWARE + " build " + EXPECTED_BUILD_ID + ". Nothing was staged, written, or deleted." +
+            knownNote
+          );
+        }
+        if (probe.expectedAscii !== null) {
+          const txt = bytesToAscii(readRes.body).trim();
+          if (txt !== probe.expectedAscii) {
+            throw new VerificationError(
+              "IDENTITY REFUSED: " + probe.name + " text '" + txt + "' != '" + probe.expectedAscii +
+              "'. Nothing was staged, written, or deleted."
+            );
+          }
+          if (probe.name === "version.txt") seenBuild = txt;
+          if (probe.name === "chassis") seenChassis = txt;
+        }
+        records.push({
+          name: probe.name,
+          path: probe.path,
+          partition: probe.partition,
+          bytes: readRes.body.length,
+          sha256: actualSha,
+          ok: true,
+        });
+      }
+
+      const summary = {
+        verified: true,
+        model: EXPECTED_MODEL,
+        firmware: EXPECTED_FIRMWARE,
+        buildId: seenBuild,
+        chassis: seenChassis,
+        probes: records,
+      };
+      activeGuard.markIdentityVerified(summary);
+      this.log(
+        "Identity gate PASS: " + summary.model + " Ver. " + summary.firmware +
+        " build=" + summary.buildId + " chassis=" + summary.chassis +
+        " (" + records.length + "/5 partition fingerprints matched, 0 writes)."
+      );
+      return summary;
+    }
+
+    /**
+     * Runs ONE verified volatile RAM-loader library in Service Mode (0x0336 ONLY).
+     * Mirrors ct6_level1_run.py + tools/camera_identity_gate.py step-for-step:
+     *   1. Enforce exact Service Mode VID:PID 0x054C:0x0336 (refuse 0x02A9) and verify library SHA-256.
      *   2. StartSenser + 3-round authenticate.
-     *   3. Read DeviceInfo.xml sanity check.
+     *   3. Mandatory read-only 5-partition Ver. 2.01 (32014_05.2025101101) camera identity gate BEFORE ANY write/delete.
      *   4. Ensure /tmp/jiritsu/libJit.so, readcheck_result.txt, and /tmp/jbusy are absent.
      *   5. Upload verified library to /tmp/jiritsu/libJit.so (camera runs constructor in RAM).
      *   6. Unconditionally delete /tmp/jiritsu/libJit.so and verify ST_NO_FILE (0x10000006).
      *   7. Read /tmp_wbshd/readcheck_result.txt, then clear it for subsequent modules.
      *   8. Unconditionally send StopSenser in finally.
      */
-    async runVerifiedLibrary({ name, bytes, expectedSha256, expectedDeviceInfoSha256 = null, clearResultAfter = true }) {
+    async runVerifiedLibrary({
+      name,
+      bytes,
+      expectedSha256,
+      expectedDeviceInfoSha256 = null,
+      clearResultAfter = true,
+      identityProbes = IDENTITY_PROBES,
+    }) {
+      verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
       const libPayload = await buildSetFile2Payload(bytes, expectedSha256);
       const guard = new ServicePacketGuard(expectedSha256, bytes.length);
       let resultText = "";
       let uploadStatus = ST_OK;
+      let identity = null;
 
       await this.startSenser(guard);
       try {
         await this.authenticateSenser();
 
-        // Step 1: DeviceInfo.xml read
-        this.log("Checking camera DeviceInfo.xml...");
-        const devInfo = await this._readPath(guard, PATH_DEVICE_INFO);
-        if (devInfo.status !== ST_OK || devInfo.body.length === 0) {
-          throw new ProtocolError("DeviceInfo.xml check failed (status 0x" + devInfo.status.toString(16) + ")");
-        }
+        // Step 1: Mandatory read-only 5-partition Ver. 2.01 camera identity gate (0 writes, 0 deletes)
+        identity = await this.verifyCameraIdentity(guard, { probes: identityProbes });
         if (expectedDeviceInfoSha256) {
-          const diHash = await sha256Hex(devInfo.body);
+          const diHash = identity.probes[0].sha256;
           if (!constantTimeEqualHex(diHash, expectedDeviceInfoSha256)) {
             throw new VerificationError("DeviceInfo.xml hash mismatch: " + diHash);
           }
@@ -1209,6 +1539,7 @@
         name,
         uploadStatus,
         resultText,
+        identity,
       };
     }
   }
@@ -1216,21 +1547,52 @@
   // =========================================================================
   // Hardware-Free Mock Transport & Complete In-Browser Dry-Run Self-Test
   // =========================================================================
+  async function createSyntheticIdentityFixture() {
+    // Pure clean-room synthetic 5-partition fixture (zero Sony binary blobs bundled)
+    const files = {
+      [PATH_DEVICE_INFO]: asciiToBytes("<plist>synthetic-shared-device-info</plist>"),
+      [PATH_VERSION_TXT]: asciiToBytes(EXPECTED_BUILD_ID),
+      [PATH_CHASSIS]: asciiToBytes(EXPECTED_CHASSIS + "\n"),
+      [PATH_LAYOUT_MENU]: asciiToBytes("SYNTH_N15_LAYOUT_201_".repeat(16)),
+      [PATH_DMM_CFG]: asciiToBytes("SYNTH_N8_DMMCFG_201__".repeat(32)),
+    };
+    const probes = [];
+    for (const base of IDENTITY_PROBES) {
+      const data = files[base.path];
+      probes.push(Object.freeze({
+        name: base.name,
+        path: base.path,
+        expectedLen: data.length,
+        expectedSha256: await sha256Hex(data),
+        partition: base.partition,
+        expectedAscii: base.expectedAscii,
+      }));
+    }
+    return { probes: Object.freeze(probes), files };
+  }
+
   class MockSonyCameraTransport {
-    constructor(mode = "senser") {
-      this.vendorId = SONY_VID;
-      this.productId = mode === "msc" ? SONY_PID_A7CII_MSC : SONY_PID_SENSER;
+    constructor(mode = "senser", opts = {}) {
+      this.vendorId = typeof opts.vendorId === "number" ? opts.vendorId : SONY_VID;
+      this.productId = typeof opts.productId === "number"
+        ? opts.productId
+        : (mode === "msc" ? SONY_PID_A7CII_MSC : SONY_PID_SENSER);
       this.mode = mode;
       this.started = false;
       this.stopped = false;
       this.authRound = 0;
       this.authenticated = false;
       this.selectedPath = null;
-      this.files = {
-        [PATH_DEVICE_INFO]: asciiToBytes("<DeviceInfo><Model>ILCE-7CM2</Model><Firmware>2.01</Firmware></DeviceInfo>"),
-      };
+      this.files = opts.files
+        ? Object.assign({}, opts.files)
+        : {
+          [PATH_DEVICE_INFO]: asciiToBytes("<DeviceInfo><Model>ILCE-7CM2</Model><Firmware>2.01</Firmware></DeviceInfo>"),
+        };
       this.rxQueue = [];
       this.vendorLog = [];
+      this.readPaths = [];
+      this.setFile2Count = 0;
+      this.deleteFile2Count = 0;
     }
 
     async vendorRequestOut(request, value, index) {
@@ -1316,6 +1678,7 @@
         this.selectedPath = bytesToAscii(body.subarray(1));
         rdv.setUint32(0, ST_OK, true);
       } else if (command === CMD_GET_FILE2) {
+        this.readPaths.push(this.selectedPath);
         if (this.selectedPath && this.files[this.selectedPath]) {
           const f = this.files[this.selectedPath];
           replyBody = new Uint8Array(4 + f.length);
@@ -1325,11 +1688,13 @@
           rdv.setUint32(0, ST_NO_FILE, true);
         }
       } else if (command === CMD_SET_FILE2) {
+        this.setFile2Count += 1;
         const lib = body.subarray(3);
         this.files[this.selectedPath] = lib.slice();
         this.files[PATH_RESULT] = asciiToBytes("DONE: simulated volatile RAM load (" + lib.length + " B)\n");
         rdv.setUint32(0, ST_OK, true);
       } else if (command === CMD_FILE_DELETE2) {
+        this.deleteFile2Count += 1;
         if (this.selectedPath && this.files[this.selectedPath]) {
           delete this.files[this.selectedPath];
           rdv.setUint32(0, ST_OK, true);
@@ -1419,18 +1784,70 @@
     catch (e) { blockedNor = e instanceof GuardRefusalError; }
     record("Packet Guard blocks NVRAM (0x0603) & NOR debug (0x060B)", blockedNvram && blockedNor);
 
-    // 6. Full end-to-end simulated Service Mode (0x0336) RAM load, delete, verify gone, StopSenser
-    const mockSenser = new MockSonyCameraTransport("senser");
+    // 6. Strict USB PID gates: refuse non-0E8A MSC before START_SENSER & refuse legacy 0x02A9 Service PID
+    const wrongMsc = new MockSonyCameraTransport("msc", { productId: 0x0df3 });
+    let blockedWrongMsc = false;
+    try {
+      await new SonyRamLoaderSession(wrongMsc).switchMscToServiceMode();
+    } catch (e) {
+      blockedWrongMsc = e instanceof GuardRefusalError && wrongMsc.vendorLog.length === 0;
+    }
+    record("MSC gate refuses non-0E8A PID before START_SENSER", blockedWrongMsc);
+
+    const legacySenser = new MockSonyCameraTransport("senser", { productId: SONY_PID_SENSER_LEGACY });
+    let blockedLegacyPid = false;
+    try {
+      await new SonyRamLoaderSession(legacySenser).runVerifiedLibrary({
+        name: "libJit_c2_level36_wifi_gallery_c2_v1.so",
+        bytes: fakeElf,
+        expectedSha256: goodPin,
+      });
+    } catch (e) {
+      blockedLegacyPid =
+        e instanceof GuardRefusalError &&
+        legacySenser.vendorLog.length === 0 &&
+        legacySenser.setFile2Count === 0 &&
+        legacySenser.deleteFile2Count === 0;
+    }
+    record("Service PID gate refuses legacy 0x02A9 before START_SENSER", blockedLegacyPid && SONY_SENSER_PIDS.length === 1 && SONY_SENSER_PIDS[0] === SONY_PID_SENSER);
+
+    // 7. 5-partition identity gate refuses mismatched firmware BEFORE SET_FILE2 / FILE_DELETE2
+    const synth = await createSyntheticIdentityFixture();
+    const badVerFiles = Object.assign({}, synth.files, { [PATH_VERSION_TXT]: asciiToBytes("32014_04.2024090101") });
+    const mockWrongCam = new MockSonyCameraTransport("senser", { files: badVerFiles });
+    let blockedWrongId = false;
+    try {
+      await new SonyRamLoaderSession(mockWrongCam).runVerifiedLibrary({
+        name: "libJit_c2_level36_wifi_gallery_c2_v1.so",
+        bytes: fakeElf,
+        expectedSha256: goodPin,
+        identityProbes: synth.probes,
+      });
+    } catch (e) {
+      blockedWrongId =
+        e instanceof VerificationError &&
+        mockWrongCam.setFile2Count === 0 &&
+        mockWrongCam.deleteFile2Count === 0 &&
+        mockWrongCam.stopped === true;
+    }
+    record("5-partition identity gate refuses wrong version.txt before SET_FILE2/FILE_DELETE2", blockedWrongId);
+
+    // 8. Full end-to-end simulated Service Mode (0x0336) 5-partition verify + RAM load + delete + StopSenser
+    const mockSenser = new MockSonyCameraTransport("senser", { files: synth.files });
     const sess = new SonyRamLoaderSession(mockSenser);
     const runRes = await sess.runVerifiedLibrary({
       name: "libJit_c2_level36_wifi_gallery_c2_v1.so",
       bytes: fakeElf,
       expectedSha256: goodPin,
+      identityProbes: synth.probes,
     });
     const cleanAfter = !(PATH_LIBJIT in mockSenser.files) && !(PATH_RESULT in mockSenser.files);
     record(
-      "Full simulated 0x0336 RAM load + delete + StopSenser",
+      "Full simulated 0x0336 5-partition gate + RAM load + delete + StopSenser",
       runRes.uploadStatus === ST_OK &&
+      runRes.identity &&
+      runRes.identity.verified === true &&
+      runRes.identity.probes.length === 5 &&
       runRes.resultText.includes("simulated volatile RAM load") &&
       cleanAfter &&
       mockSenser.stopped === true
@@ -1452,6 +1869,10 @@
     SONY_PID_SENSER,
     SONY_PID_SENSER_LEGACY,
     SONY_SENSER_PIDS,
+    EXPECTED_MODEL,
+    EXPECTED_FIRMWARE,
+    EXPECTED_BUILD_ID,
+    EXPECTED_CHASSIS,
     LIB_MAX_BYTES,
     CBW_SIGNATURE,
     CSW_SIGNATURE,
@@ -1475,9 +1896,15 @@
     CMD_GET_FILE2,
     CMD_FILE_DELETE2,
     PATH_DEVICE_INFO,
+    PATH_VERSION_TXT,
+    PATH_CHASSIS,
+    PATH_LAYOUT_MENU,
+    PATH_DMM_CFG,
     PATH_LIBJIT,
     PATH_RESULT,
     PATH_BUSY,
+    IDENTITY_PROBES,
+    IDENTITY_PATHS,
     ALLOWED_PATHS,
     ST_OK,
     ST_LOAD_FAILED,
@@ -1494,6 +1921,7 @@
     VerificationError,
 
     // Crypto & encoding
+    sha256PureJs,
     sha256Bytes,
     sha256Hex,
     sha1Faulty,
@@ -1523,12 +1951,15 @@
     buildSetFile2Payload,
     buildFileDelete2Payload,
 
-    // Guard, Manifest, Transport, Session, Dry-Run Self-Test
+    // Guard, Identity Gates, Manifest, Transport, Session, Dry-Run Self-Test
+    verifyMscDeviceId,
+    verifyServiceDeviceId,
     ServicePacketGuard,
     parseManifest,
     verifyPayloadManifest,
     WebUsbTransport,
     SonyRamLoaderSession,
+    createSyntheticIdentityFixture,
     MockSonyCameraTransport,
     runDryRunSelfTest,
   });

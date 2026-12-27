@@ -30,9 +30,14 @@ object SonyUsbConstants {
     const val SONY_VID = 0x054C
     const val PID_A7CII_MSC = 0x0E8A
     const val PID_SENSER_MODERN = 0x0336
-    const val PID_SENSER_LEGACY = 0x02A9
+    const val PID_SENSER_LEGACY = 0x02A9 // Deprecated legacy PID — strictly refused
 
-    val SERVICE_PIDS = setOf(PID_SENSER_MODERN, PID_SENSER_LEGACY)
+    val SERVICE_PIDS = setOf(PID_SENSER_MODERN)
+
+    const val EXPECTED_MODEL = "ILCE-7CM2"
+    const val EXPECTED_FIRMWARE = "2.01"
+    const val EXPECTED_BUILD_ID = "32014_05.2025101101"
+    const val EXPECTED_CHASSIS = "CXD90057+CXD90058"
 
     // USB Control Transfer: CTRL_OUT (0x00) | CTRL_TYPE_VENDOR (0x40) | CTRL_RECIPIENT_OTHER (0x03)
     const val BM_REQUEST_VENDOR_OTHER_OUT = 0x43
@@ -62,14 +67,32 @@ object SonyUsbConstants {
     const val ST_REMOVE_FAILED = 0x1000000B
     const val ST_BUSY = 0x10000011
 
-    // Strictly allowlisted paths (matches ct6_level1_run.py guard)
+    // Strictly allowlisted read-only 5-partition Ver. 2.01 identity paths (GET_FILE2 only)
     const val PATH_DEVICE_INFO = "../../usr/share/pmbp/DeviceInfo.xml"
+    const val PATH_VERSION_TXT = "../../version.txt"
+    const val PATH_CHASSIS = "../../root/chassis"
+    const val PATH_LAYOUT_MENU = "../../usr/share/app/LayoutMaster_Menu.uxc"
+    const val PATH_DMM_CFG = "../../cp/DmmCfg.bin"
+
+    // Strictly allowlisted volatile staging/result/busy paths
     const val PATH_LIB_JIT = "/tmp/jiritsu/libJit.so"
     const val PATH_RESULT = "../../tmp_wbshd/readcheck_result.txt"
     const val PATH_BUSY = "../../tmp/jbusy"
 
+    val IDENTITY_PATHS = setOf(
+        PATH_DEVICE_INFO,
+        PATH_VERSION_TXT,
+        PATH_CHASSIS,
+        PATH_LAYOUT_MENU,
+        PATH_DMM_CFG,
+    )
+
     val ALLOWED_PATHS = setOf(
         PATH_DEVICE_INFO,
+        PATH_VERSION_TXT,
+        PATH_CHASSIS,
+        PATH_LAYOUT_MENU,
+        PATH_DMM_CFG,
         PATH_LIB_JIT,
         PATH_RESULT,
         PATH_BUSY,
@@ -111,6 +134,230 @@ interface SenserKeyProvider {
 
 class GuardRefusalException(message: String) : IOException("USB Guard Refusal: $message")
 
+data class IdentityProbe(
+    val name: String,
+    val wirePath: String,
+    val expectedLen: Int,
+    val expectedSha256: String,
+    val partition: String,
+    val expectedAscii: String? = null,
+)
+
+data class IdentityProbeResult(
+    val name: String,
+    val wirePath: String,
+    val partition: String,
+    val bytes: Int,
+    val sha256: String,
+)
+
+data class CameraIdentityReport(
+    val verified: Boolean,
+    val model: String,
+    val firmware: String,
+    val buildId: String,
+    val chassis: String,
+    val probes: List<IdentityProbeResult>,
+)
+
+/**
+ * Mandatory ILCE-7CM2 Ver. 2.01 (32014_05.2025101101) USB VID:PID & 5-partition read-only
+ * identity gate mirroring tools/camera_identity_gate.py.
+ *
+ * Clean-room policy: stores ONLY expected byte lengths, SHA-256 digests, and short ASCII
+ * platform stamps — zero Sony binary payloads are bundled.
+ */
+object SonyUsbIdentityGate {
+    private const val HEX_CHARS = "0123456789abcdef"
+    private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
+
+    val IDENTITY_PROBES: List<IdentityProbe> = listOf(
+        IdentityProbe(
+            name = "DeviceInfo.xml",
+            wirePath = SonyUsbConstants.PATH_DEVICE_INFO,
+            expectedLen = 517,
+            expectedSha256 = "e44713178fad970870ead845c93abdfcf150c418de11b306da91f2d09d67c1b7",
+            partition = "nflasha15:/usr",
+        ),
+        IdentityProbe(
+            name = "version.txt",
+            wirePath = SonyUsbConstants.PATH_VERSION_TXT,
+            expectedLen = 19,
+            expectedSha256 = "78f5c0e07e722e356a744b12f439fb492daa286409f49d471a5ebf7fdbb196c7",
+            partition = "nflasha7:/",
+            expectedAscii = SonyUsbConstants.EXPECTED_BUILD_ID,
+        ),
+        IdentityProbe(
+            name = "chassis",
+            wirePath = SonyUsbConstants.PATH_CHASSIS,
+            expectedLen = 18,
+            expectedSha256 = "7880368a5b3a8efe7e19337e225fc1248dca9e8f1f96eb111823eb66588417e1",
+            partition = "nflasha7:/",
+            expectedAscii = SonyUsbConstants.EXPECTED_CHASSIS,
+        ),
+        IdentityProbe(
+            name = "LayoutMaster_Menu.uxc",
+            wirePath = SonyUsbConstants.PATH_LAYOUT_MENU,
+            expectedLen = 3636,
+            expectedSha256 = "281ea2348ba605ceb4807c013382b0c408155b31316fdad36e8e229b8a35ed44",
+            partition = "nflasha15:/usr",
+        ),
+        IdentityProbe(
+            name = "DmmCfg.bin",
+            wirePath = SonyUsbConstants.PATH_DMM_CFG,
+            expectedLen = 43508,
+            expectedSha256 = "d3466cee62fd86d927236a2c6c37dd633f76cdc181b4ad07a9863696aab76660",
+            partition = "nflasha8:/cp",
+        ),
+    )
+
+    fun sha256Hex(data: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(data)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX_CHARS[v ushr 4])
+            sb.append(HEX_CHARS[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private fun constantTimeEqualsLower(a: String, b: String): Boolean {
+        val la = a.lowercase()
+        val lb = b.lowercase()
+        if (la.length != lb.length || la.isEmpty()) return false
+        var diff = 0
+        for (i in la.indices) {
+            diff = diff or (la[i].code xor lb[i].code)
+        }
+        return diff == 0
+    }
+
+    fun verifyMscDeviceId(vendorId: Int, productId: Int) {
+        if (vendorId != SonyUsbConstants.SONY_VID || productId != SonyUsbConstants.PID_A7CII_MSC) {
+            val got = "%04X:%04X".format(vendorId, productId)
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: expected ${SonyUsbConstants.EXPECTED_MODEL} Mass Storage 054C:0E8A " +
+                    "before START_SENSER, got $got. Nothing was switched, written, or deleted."
+            )
+        }
+    }
+
+    fun verifyServiceDeviceId(vendorId: Int, productId: Int) {
+        if (vendorId != SonyUsbConstants.SONY_VID || productId !in SonyUsbConstants.SERVICE_PIDS) {
+            val got = "%04X:%04X".format(vendorId, productId)
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: expected ${SonyUsbConstants.EXPECTED_MODEL} Service Mode 054C:0336 " +
+                    "(legacy 0x02A9 refused), got $got. Nothing was staged, written, or deleted."
+            )
+        }
+    }
+
+    fun verifyStartSenserDeviceId(vendorId: Int, productId: Int) {
+        val okMsc = vendorId == SonyUsbConstants.SONY_VID && productId == SonyUsbConstants.PID_A7CII_MSC
+        val okSvc = vendorId == SonyUsbConstants.SONY_VID && productId in SonyUsbConstants.SERVICE_PIDS
+        if (!okMsc && !okSvc) {
+            val got = "%04X:%04X".format(vendorId, productId)
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: START_SENSER requires ${SonyUsbConstants.EXPECTED_MODEL} MSC 054C:0E8A " +
+                    "or Service 054C:0336, got $got. Nothing was switched, written, or deleted."
+            )
+        }
+    }
+
+    fun verifyAllPartitions(
+        readFile: (String) -> Pair<Boolean, ByteArray>,
+        probes: List<IdentityProbe> = IDENTITY_PROBES,
+    ): CameraIdentityReport {
+        if (probes.size != IDENTITY_PROBES.size ||
+            probes.map { it.wirePath } != IDENTITY_PROBES.map { it.wirePath }
+        ) {
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: invalid 5-partition identity probe list (must cover all 5 Ver. 2.01 paths)."
+            )
+        }
+        val results = ArrayList<IdentityProbeResult>(probes.size)
+        var seenBuild = SonyUsbConstants.EXPECTED_BUILD_ID
+        var seenChassis = SonyUsbConstants.EXPECTED_CHASSIS
+
+        for (probe in probes) {
+            if (probe.wirePath !in SonyUsbConstants.IDENTITY_PATHS ||
+                probe.expectedLen <= 0 ||
+                !HEX64.matches(probe.expectedSha256)
+            ) {
+                throw GuardRefusalException("IDENTITY REFUSED: malformed identity probe '${probe.name}'.")
+            }
+            val (present, raw) = try {
+                readFile(probe.wirePath)
+            } catch (e: GuardRefusalException) {
+                throw e
+            } catch (e: Exception) {
+                throw GuardRefusalException(
+                    "IDENTITY REFUSED: unreadable ${probe.name} [${probe.partition}] " +
+                        "(${e.javaClass.simpleName}: ${e.message}); nothing was staged, written, or deleted."
+                )
+            }
+            if (!present || raw.isEmpty()) {
+                throw GuardRefusalException(
+                    "IDENTITY REFUSED: ${probe.name} [${probe.partition}] missing or unreadable on camera; " +
+                        "expected ${SonyUsbConstants.EXPECTED_MODEL} Ver. ${SonyUsbConstants.EXPECTED_FIRMWARE} " +
+                        "build ${SonyUsbConstants.EXPECTED_BUILD_ID}. Nothing was staged, written, or deleted."
+                )
+            }
+            val actualSha = sha256Hex(raw)
+            val preview = if (probe.expectedAscii != null) {
+                String(raw, 0, minOf(raw.size, 48), Charsets.US_ASCII).trim()
+            } else {
+                null
+            }
+            if (raw.size != probe.expectedLen || !constantTimeEqualsLower(actualSha, probe.expectedSha256)) {
+                val extra = if (preview != null) ", got text='$preview' vs expected='${probe.expectedAscii}'" else ""
+                val knownNote = if (probe.name == "version.txt" && preview == "32014_05.2025092301") {
+                    " [Known earlier Ver. 2.01 build 32014_05.2025092301 is intentionally blocked for safety — see Issue #15.]"
+                } else {
+                    ""
+                }
+                throw GuardRefusalException(
+                    "IDENTITY REFUSED: ${probe.name} [${probe.partition}] mismatch — got ${raw.size} B " +
+                        "sha256=${actualSha.take(16)}..., expected ${probe.expectedLen} B " +
+                        "sha256=${probe.expectedSha256.take(16)}...$extra; target is ${SonyUsbConstants.EXPECTED_MODEL} " +
+                        "Ver. ${SonyUsbConstants.EXPECTED_FIRMWARE} build ${SonyUsbConstants.EXPECTED_BUILD_ID}. " +
+                        "Nothing was staged, written, or deleted.$knownNote"
+                )
+            }
+            if (probe.expectedAscii != null) {
+                val text = String(raw, Charsets.US_ASCII).trim()
+                if (text != probe.expectedAscii) {
+                    throw GuardRefusalException(
+                        "IDENTITY REFUSED: ${probe.name} text '$text' != '${probe.expectedAscii}'. " +
+                            "Nothing was staged, written, or deleted."
+                    )
+                }
+                if (probe.name == "version.txt") seenBuild = text
+                if (probe.name == "chassis") seenChassis = text
+            }
+            results.add(
+                IdentityProbeResult(
+                    name = probe.name,
+                    wirePath = probe.wirePath,
+                    partition = probe.partition,
+                    bytes = raw.size,
+                    sha256 = actualSha,
+                )
+            )
+        }
+
+        return CameraIdentityReport(
+            verified = true,
+            model = SonyUsbConstants.EXPECTED_MODEL,
+            firmware = SonyUsbConstants.EXPECTED_FIRMWARE,
+            buildId = seenBuild,
+            chassis = seenChassis,
+            probes = results,
+        )
+    }
+}
+
 class SonyUsbSessionHandle(
     val device: UsbDevice,
     val connection: UsbDeviceConnection,
@@ -146,17 +393,21 @@ class SonyUsbSessionHandle(
     }
 
     fun sendVendorControlOut(request: Int, value: Int, index: Int) {
-        val isAllowed =
-            (request == SonyUsbConstants.VENDOR_REQ_SENSER &&
+        val isStart =
+            request == SonyUsbConstants.VENDOR_REQ_SENSER &&
                 value == SonyUsbConstants.START_SENSER_VALUE &&
-                index == SonyUsbConstants.START_SENSER_INDEX) ||
-                (request == SonyUsbConstants.VENDOR_REQ_SENSER &&
-                    value == SonyUsbConstants.STOP_SENSER_VALUE &&
-                    index == SonyUsbConstants.STOP_SENSER_INDEX)
-        if (!isAllowed) {
+                index == SonyUsbConstants.START_SENSER_INDEX
+        val isStop =
+            request == SonyUsbConstants.VENDOR_REQ_SENSER &&
+                value == SonyUsbConstants.STOP_SENSER_VALUE &&
+                index == SonyUsbConstants.STOP_SENSER_INDEX
+        if (!isStart && !isStop) {
             throw GuardRefusalException(
                 "Vendor control transfer (req=$request, val=0x${value.toString(16)}, idx=0x${index.toString(16)}) blocked."
             )
+        }
+        if (isStart) {
+            SonyUsbIdentityGate.verifyStartSenserDeviceId(device.vendorId, device.productId)
         }
         val rc = connection.controlTransfer(
             SonyUsbConstants.BM_REQUEST_VENDOR_OTHER_OUT,
@@ -216,6 +467,10 @@ class SonyUsbSessionHandle(
  */
 class MscBulkTransport(private val handle: SonyUsbSessionHandle) {
     private var tagCounter = 1
+
+    init {
+        SonyUsbIdentityGate.verifyMscDeviceId(handle.device.vendorId, handle.device.productId)
+    }
 
     data class ScsiInquiry(
         val vendor: String,
@@ -303,7 +558,20 @@ class SenserAuthClient(
     private val handle: SonyUsbSessionHandle,
     private val keyProvider: SenserKeyProvider,
 ) {
+    fun startSenserFromMsc() {
+        SonyUsbIdentityGate.verifyMscDeviceId(handle.device.vendorId, handle.device.productId)
+        runCatching {
+            handle.sendVendorControlOut(
+                SonyUsbConstants.VENDOR_REQ_SENSER,
+                SonyUsbConstants.START_SENSER_VALUE,
+                SonyUsbConstants.START_SENSER_INDEX,
+            )
+        }
+    }
+
     fun startSenser() {
+        // Must validate VID:PID outside runCatching so GuardRefusalException always aborts!
+        SonyUsbIdentityGate.verifyStartSenserDeviceId(handle.device.vendorId, handle.device.productId)
         runCatching {
             handle.sendVendorControlOut(
                 SonyUsbConstants.VENDOR_REQ_SENSER,
@@ -343,6 +611,7 @@ class SenserAuthClient(
     }
 
     fun authenticate() {
+        SonyUsbIdentityGate.verifyStartSenserDeviceId(handle.device.vendorId, handle.device.productId)
         val pid = handle.device.productId
         for (round in 0 until 3) {
             val (ret, challenge) = sendAuthPacket(1)
@@ -372,6 +641,11 @@ class SenserAuthClient(
 class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
     private var sequence = 1
     private var selectedPath: String? = null
+    private var identityVerified = false
+
+    init {
+        SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
+    }
 
     data class JiritsuReply(
         val status: Int,
@@ -492,8 +766,9 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
     }
 
     fun selectPath(path: String) {
+        SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
         if (path !in SonyUsbConstants.ALLOWED_PATHS) {
-            throw GuardRefusalException("Path '$path' is outside the 4-path allowlist.")
+            throw GuardRefusalException("Path '$path' is outside the strict read-only identity + volatile path allowlist.")
         }
         val ascii = path.toByteArray(Charsets.US_ASCII)
         val body = ByteArray(1 + ascii.size)
@@ -517,7 +792,30 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
         }
     }
 
+    /**
+     * Mandatory read-only 5-partition ILCE-7CM2 Ver. 2.01 (32014_05.2025101101) identity gate.
+     * Must succeed before ANY SET_FILE2 staging or FILE_DELETE2 cleanup is permitted.
+     */
+    fun verifyCameraIdentity(
+        probes: List<IdentityProbe> = SonyUsbIdentityGate.IDENTITY_PROBES,
+    ): CameraIdentityReport {
+        SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
+        identityVerified = false
+        val report = SonyUsbIdentityGate.verifyAllPartitions(
+            readFile = { path -> getFile(path) },
+            probes = probes,
+        )
+        identityVerified = report.verified
+        return report
+    }
+
     fun deleteFile(path: String, allowResultDelete: Boolean = false) {
+        SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
+        if (!identityVerified) {
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: 5-partition Ver. 2.01 camera identity gate must pass before FILE_DELETE2 on '$path'."
+            )
+        }
         if (path != SonyUsbConstants.PATH_LIB_JIT && !(allowResultDelete && path == SonyUsbConstants.PATH_RESULT)) {
             throw GuardRefusalException("FILE_DELETE2 refused for path '$path'.")
         }
@@ -530,9 +828,16 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
     }
 
     /**
-     * Verifies SHA-256 + max size guard BEFORE transferring a pinned .so into /tmp/jiritsu/libJit.so.
+     * Verifies 5-partition camera identity + SHA-256 + max size guard BEFORE transferring
+     * a pinned .so into /tmp/jiritsu/libJit.so.
      */
     fun writePinnedLibrary(libBytes: ByteArray, expectedSha256: String): Int {
+        SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
+        if (!identityVerified) {
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: 5-partition Ver. 2.01 camera identity gate must pass before SET_FILE2."
+            )
+        }
         if (libBytes.isEmpty() || libBytes.size > SonyUsbConstants.MAX_LIBRARY_BYTES) {
             throw GuardRefusalException(
                 "Library size ${libBytes.size} outside 1..${SonyUsbConstants.MAX_LIBRARY_BYTES} bytes."
@@ -582,10 +887,15 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                 ?: throw GuardRefusalException("No SHA-256 pin in pins.json for ${step.pinKey}")
             val libBytes = loadBytes(step)
 
-            // 1. Known-answer DeviceInfo.xml check
-            val (hasInfo, infoBytes) = getFile(SonyUsbConstants.PATH_DEVICE_INFO)
-            if (!hasInfo || infoBytes.isEmpty()) {
-                throw IOException("DeviceInfo.xml missing or unreadable — stopping before write.")
+            // 1. Mandatory read-only 5-partition ILCE-7CM2 Ver. 2.01 (32014_05.2025101101) identity gate
+            //    Runs BEFORE any leftover libJit.so FILE_DELETE2, result FILE_DELETE2, or SET_FILE2.
+            val identity = verifyCameraIdentity()
+            if (stepNum == 1) {
+                onLog(
+                    "PASS  5-partition identity gate: ${identity.model} Ver. ${identity.firmware} " +
+                        "build=${identity.buildId} chassis=${identity.chassis} " +
+                        "(${identity.probes.size}/5 matched, 0 writes)."
+                )
             }
 
             // 2. Ensure /tmp/jiritsu/libJit.so is absent (or delete ONLY if hash is in known kit pins)

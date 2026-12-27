@@ -1701,17 +1701,27 @@ class SubprocessJobHandle(JobHandle):
 
 RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
 RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
+RECOVERY_RESTORED_LINE_RE = re.compile(r"^RECOVERY_VERIFIED: RESTORED(?:\s+\(.*\))?$")
+RECOVERY_UNVERIFIED_LINE_RE = re.compile(r"^RECOVERY_STATUS: UNVERIFIED(?:\s+\(.*\))?$")
+
+
+def _is_recovery_restored_line(line: str) -> bool:
+    return bool(RECOVERY_RESTORED_LINE_RE.fullmatch(line.rstrip("\r\n")))
+
+
+def _is_recovery_unverified_line(line: str) -> bool:
+    return bool(RECOVERY_UNVERIFIED_LINE_RE.fullmatch(line.rstrip("\r\n")))
 
 
 def has_verified_putback_proof(lines: Sequence[str]) -> bool:
-    """Return True ONLY when live put-back emitted verified two-pass stock readback,
+    """Return True ONLY when live put-back emitted line-anchored verified two-pass stock readback,
     confirmed /tmp/jiritsu/libJit.so absence, and exact match to the applied session.
     """
     saw_restored = False
     for ln in lines:
-        if RECOVERY_TOKEN_UNVERIFIED in ln:
+        if _is_recovery_unverified_line(ln):
             return False
-        if RECOVERY_TOKEN_RESTORED in ln:
+        if _is_recovery_restored_line(ln):
             saw_restored = True
     return saw_restored
 
@@ -1741,6 +1751,8 @@ class JobState:
     macos_usb_elevation_used: str | None = None
     recovery_status: str | None = None  # None | "restored" | "unverified"
     recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
+    _saw_recovery_restored: bool = field(default=False, repr=False)
+    _saw_recovery_unverified: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1819,10 +1831,21 @@ class JobState:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
+    def has_verified_putback(self) -> bool:
+        """Return True ONLY when sticky line-anchored recovery proof was observed with zero unverified tokens."""
+        with self._lock:
+            return bool(self._saw_recovery_restored and not self._saw_recovery_unverified)
+
     def emit_line(self, line: str) -> None:
         upd = M.parse_progress_line(line)
         tele = _parse_telemetry_row(line)
+        saw_restored = _is_recovery_restored_line(line)
+        saw_unverified = _is_recovery_unverified_line(line)
         with self._lock:
+            if saw_unverified:
+                self._saw_recovery_unverified = True
+            if saw_restored:
+                self._saw_recovery_restored = True
             self.lines.append(line)
             if len(self.lines) > MAX_LOG_LINES:
                 self.lines = self.lines[-MAX_LOG_LINES:]
@@ -1883,7 +1906,13 @@ class JobState:
             elif self.kind == "putback":
                 # Strictly reserve "succeeded" + "Restored" for verified stock readback,
                 # confirmed helper absence, and exact match to the applied session.
-                if exit_code == 0 and not eff_error and self.recovery_status == "restored":
+                if (
+                    exit_code == 0
+                    and not eff_error
+                    and self.recovery_status == "restored"
+                    and self._saw_recovery_restored
+                    and not self._saw_recovery_unverified
+                ):
                     self.status = "succeeded"
                     self.recovery_label = "Restored"
                     self.step = self.total_steps
@@ -3982,13 +4011,13 @@ class StudioHubRuntime:
             rc = int(self.custom_runner("putback" if live else "putback_selftest", M.format_cli_commands(cfg, action="putback")["argv"], job))
             if not live:
                 return rc, None
-            if rc == 0 and has_verified_putback_proof(job.lines):
+            if rc == 0 and job.has_verified_putback():
                 job.recovery_status = "restored"
                 job.recovery_label = "Restored"
                 return 0, None
             job.recovery_status = "unverified"
             job.recovery_label = "Recovery unverified"
-            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+            if not any(_is_recovery_unverified_line(ln) for ln in job.snapshot()["lines"]):
                 job.emit_line(
                     f"{RECOVERY_TOKEN_UNVERIFIED} (runner did not prove fresh stock readback, helper absence, and applied-session match)"
                 )
@@ -4027,13 +4056,13 @@ class StudioHubRuntime:
                 script_path=suite_script,
                 script_argv=argv,
             )
-            if rc == 0 and has_verified_putback_proof(job.lines):
+            if rc == 0 and job.has_verified_putback():
                 job.recovery_status = "restored"
                 job.recovery_label = "Restored"
                 return 0, None
             job.recovery_status = "unverified"
             job.recovery_label = "Recovery unverified"
-            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+            if not any(_is_recovery_unverified_line(ln) for ln in job.snapshot()["lines"]):
                 job.emit_line(
                     f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified two-pass stock readback)"
                 )

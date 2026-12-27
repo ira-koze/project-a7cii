@@ -139,10 +139,23 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
     P.parseManifest(JSON.stringify({ files: { "libJit_c2_level36_wifi_gallery_c2_v1.so": pin, "libJit_c2_level37_wifi_gallery_c2_v1.so": pin } })),
     { requireAllManifestFiles: true });
 
-  // Verify guard blocks double SET_FILE2 write in one step
+  // Verify guard blocks SET_FILE2 and FILE_DELETE2 BEFORE 5-partition identity verification,
+  // AND blocks double SET_FILE2 write after identity verification, AND keeps all 5 identity paths read-only.
   const guard = new P.ServicePacketGuard(pin, elf.length);
   const pPath = P.buildSetFilePathPayload(P.PATH_LIBJIT);
   const pWrite = await P.buildSetFile2Payload(elf, pin);
+  const pDel = P.buildFileDelete2Payload();
+  const infoPre = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pPath);
+  guard.recordSent(infoPre, 0);
+  let blockedWriteBeforeId = false;
+  try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite); } catch (e) { blockedWriteBeforeId = e instanceof P.GuardRefusalError; }
+  let blockedDeleteBeforeId = false;
+  try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pDel); } catch (e) { blockedDeleteBeforeId = e instanceof P.GuardRefusalError; }
+
+  guard.markIdentityVerified({
+    verified: true,
+    probes: P.IDENTITY_PROBES.map((pr) => ({ path: pr.path, ok: true })),
+  });
   const info1 = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pPath);
   guard.recordSent(info1, 0);
   const info2 = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite);
@@ -151,6 +164,31 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
   guard.recordSent(info3, 0);
   let blockedSecondWrite = false;
   try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite); } catch (e) { blockedSecondWrite = e instanceof P.GuardRefusalError; }
+
+  // All 5 identity paths must remain strictly read-only (refuse FILE_DELETE2 even when verified)
+  let allIdPathsDeleteRefused = true;
+  for (const idPath of P.IDENTITY_PATHS) {
+    const gRo = new P.ServicePacketGuard(pin, elf.length);
+    gRo.markIdentityVerified({
+      verified: true,
+      probes: P.IDENTITY_PROBES.map((pr) => ({ path: pr.path, ok: true })),
+    });
+    const sel = await gRo.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, P.buildSetFilePathPayload(idPath));
+    gRo.recordSent(sel, 0);
+    let refused = false;
+    try { await gRo.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pDel); } catch (e) { refused = e instanceof P.GuardRefusalError; }
+    if (!refused) allIdPathsDeleteRefused = false;
+  }
+
+  // Verify pure-JS SHA-256 fallback matches WebCrypto SHA-256 across edge lengths
+  let pureJsShaMatches = true;
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 128, 1024]) {
+    const sample = new Uint8Array(n);
+    for (let i = 0; i < n; i++) sample[i] = (i * 37 + 11) & 0xff;
+    const wHex = await P.sha256Hex(sample);
+    const pHex = P.bytesToHex(P.sha256PureJs(sample));
+    if (wHex !== pHex) pureJsShaMatches = false;
+  }
 
   const dryRun = await P.runDryRunSelfTest();
 
@@ -179,7 +217,13 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
     r_unlisted_ok: rUnlisted.ok,
     r_nonelf_ok: rNonElf.ok,
     r_missing_ok: rMissing.ok,
+    blocked_write_before_id: blockedWriteBeforeId,
+    blocked_delete_before_id: blockedDeleteBeforeId,
     blocked_second_write: blockedSecondWrite,
+    all_id_paths_delete_refused: allIdPathsDeleteRefused,
+    pure_js_sha_matches: pureJsShaMatches,
+    senser_pids: Array.from(P.SONY_SENSER_PIDS),
+    identity_probes: P.IDENTITY_PROBES,
     dry_run: dryRun,
   }));
 })();
@@ -209,11 +253,206 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
     assert res["r_unlisted_ok"] is False, "unlisted .so MUST be refused"
     assert res["r_nonelf_ok"] is False, "non-ELF .so MUST be refused"
     assert res["r_missing_ok"] is False, "missing required manifest file MUST be refused"
+    assert res["blocked_write_before_id"] is True, "SET_FILE2 before identity gate MUST be refused"
+    assert res["blocked_delete_before_id"] is True, "FILE_DELETE2 before identity gate MUST be refused"
     assert res["blocked_second_write"] is True, "second SET_FILE2 write in same step MUST be refused"
+    assert res["all_id_paths_delete_refused"] is True, "all 5 identity paths MUST stay read-only"
+    assert res["pure_js_sha_matches"] is True, "pure-JS SHA-256 fallback MUST match WebCrypto"
+    assert res["senser_pids"] == [0x0336], f"SONY_SENSER_PIDS must be strictly [0x0336], got {res['senser_pids']}"
     assert res["dry_run"]["ok"] is True and res["dry_run"]["passed"] == res["dry_run"]["total"], (
         f"Dry-run self-test failed: {res['dry_run']}"
     )
     print(f"  [PASS] Protocol/CBW/CSW/Senser/SHA-256/Guard parity + Dry-Run Self-Test ({res['dry_run']['passed']}/{res['dry_run']['total']} PASS)")
+
+
+def test_identity_gate_and_pid_enforcement():
+    # Cross-check exact 5 Ver. 2.01 probes against tools/camera_identity_gate.py
+    tools_dir = REPO / "tools"
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import camera_identity_gate as CIG  # noqa: E402
+
+    expected_probes = [
+        {
+            "name": pr.name,
+            "path": pr.wire_path.decode("ascii"),
+            "expectedLen": pr.expected_len,
+            "expectedSha256": pr.expected_sha256,
+            "partition": pr.partition,
+            "expectedAscii": pr.expected_ascii,
+        }
+        for pr in CIG.IDENTITY_PROBES
+    ]
+
+    js_script = r'''
+const P = require("./tools/webusb_loader/webusb_pmca.js");
+(async () => {
+  const elf = new Uint8Array(128);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  for (let i = 8; i < elf.length; i++) elf[i] = (i * 19 + 3) & 0xff;
+  const pin = await P.sha256Hex(elf);
+
+  // 1. MSC PID gate: exact 054C:0E8A required before START_SENSER
+  const wrongMscResults = [];
+  for (const [vid, pid, label] of [
+    [0x054c, 0x0df3, "A7 IV"],
+    [0x054c, 0x0e8b, "a7CR"],
+    [0x054c, 0x0e7b, "a6700"],
+    [0x054c, 0x0d9a, "FX3"],
+    [0x054c, 0x0336, "ServicePID_in_MSC"],
+    [0x1234, 0x0e8a, "nonSonyVID"],
+  ]) {
+    const tr = new P.MockSonyCameraTransport("msc", { vendorId: vid, productId: pid });
+    let refused = false;
+    try {
+      await new P.SonyRamLoaderSession(tr).switchMscToServiceMode();
+    } catch (e) {
+      refused = e instanceof P.GuardRefusalError && e.message.includes("IDENTITY REFUSED");
+    }
+    wrongMscResults.push({ label, refused, vendorPackets: tr.vendorLog.length });
+  }
+
+  // Valid 054C:0E8A MSC switch IS allowed to send START_SENSER
+  const okMsc = new P.MockSonyCameraTransport("msc", { vendorId: 0x054c, productId: 0x0e8a });
+  await new P.SonyRamLoaderSession(okMsc).switchMscToServiceMode();
+
+  // 2. Service PID gate: strictly 0x0336 (refuse legacy 0x02A9, 0x0E8A, wrong VID)
+  const wrongSvcResults = [];
+  for (const [vid, pid, label] of [
+    [0x054c, 0x02a9, "legacy_02A9"],
+    [0x054c, 0x0e8a, "msc_0E8A"],
+    [0x054c, 0x096f, "other_096F"],
+    [0x1234, 0x0336, "nonSonyVID"],
+  ]) {
+    const tr = new P.MockSonyCameraTransport("senser", { vendorId: vid, productId: pid });
+    let refused = false;
+    try {
+      await new P.SonyRamLoaderSession(tr).runVerifiedLibrary({
+        name: "libJit_test.so",
+        bytes: elf,
+        expectedSha256: pin,
+      });
+    } catch (e) {
+      refused = e instanceof P.GuardRefusalError && e.message.includes("IDENTITY REFUSED");
+    }
+    wrongSvcResults.push({
+      label,
+      refused,
+      vendorPackets: tr.vendorLog.length,
+      setFile2: tr.setFile2Count,
+      delFile2: tr.deleteFile2Count,
+    });
+  }
+
+  // 3. Default real Ver. 2.01 IDENTITY_PROBES refuse a mock camera BEFORE SET_FILE2/FILE_DELETE2
+  const mockDefault = new P.MockSonyCameraTransport("senser");
+  let defaultRefused = false;
+  try {
+    await new P.SonyRamLoaderSession(mockDefault).runVerifiedLibrary({
+      name: "libJit_test.so",
+      bytes: elf,
+      expectedSha256: pin,
+    });
+  } catch (e) {
+    defaultRefused = e instanceof P.VerificationError && e.message.includes("IDENTITY REFUSED");
+  }
+
+  // 4. Synthetic 5-partition matrix: wrong OR missing version.txt (incl. earlier 2.01 32014_05.2025092301),
+  //    chassis, LayoutMaster_Menu.uxc, DmmCfg.bin, or DeviceInfo.xml ALL refuse BEFORE SET_FILE2/FILE_DELETE2!
+  const synth = await P.createSyntheticIdentityFixture();
+  const cases = [
+    ["wrong_version_200", P.PATH_VERSION_TXT, P.asciiToBytes("32014_04.2024090101")],
+    ["earlier_version_201_issue15", P.PATH_VERSION_TXT, P.asciiToBytes("32014_05.2025092301")],
+    ["missing_version_txt", P.PATH_VERSION_TXT, null],
+    ["wrong_chassis", P.PATH_CHASSIS, P.asciiToBytes("CXD90056+CXD90058\n")],
+    ["missing_chassis", P.PATH_CHASSIS, null],
+    ["wrong_layout_menu", P.PATH_LAYOUT_MENU, P.asciiToBytes("OTHER_MODEL_LAYOUT".repeat(10))],
+    ["missing_layout_menu", P.PATH_LAYOUT_MENU, null],
+    ["wrong_dmm_cfg", P.PATH_DMM_CFG, P.asciiToBytes("A7CR_61MP_DMMCFG__".repeat(32))],
+    ["missing_dmm_cfg", P.PATH_DMM_CFG, null],
+    ["wrong_device_info", P.PATH_DEVICE_INFO, P.asciiToBytes("<plist>wrong-device</plist>")],
+    ["missing_device_info", P.PATH_DEVICE_INFO, null],
+  ];
+
+  const partitionResults = [];
+  for (const [label, targetPath, badVal] of cases) {
+    const files = Object.assign({}, synth.files);
+    if (badVal === null) {
+      delete files[targetPath];
+    } else {
+      files[targetPath] = badVal;
+    }
+    // Pre-plant a stale libJit.so and result file to prove even FILE_DELETE2 cleanup is refused!
+    files[P.PATH_LIBJIT] = elf.slice();
+    files[P.PATH_RESULT] = P.asciiToBytes("stale");
+
+    const tr = new P.MockSonyCameraTransport("senser", { files });
+    let refused = false;
+    let errMsg = "";
+    try {
+      await new P.SonyRamLoaderSession(tr).runVerifiedLibrary({
+        name: "libJit_test.so",
+        bytes: elf,
+        expectedSha256: pin,
+        identityProbes: synth.probes,
+      });
+    } catch (e) {
+      refused = e instanceof P.VerificationError && e.message.includes("IDENTITY REFUSED");
+      errMsg = e.message;
+    }
+    partitionResults.push({
+      label,
+      refused,
+      setFile2: tr.setFile2Count,
+      delFile2: tr.deleteFile2Count,
+      stopped: tr.stopped,
+      issue15Note: errMsg.includes("Issue #15"),
+    });
+  }
+
+  console.log(JSON.stringify({
+    probes: P.IDENTITY_PROBES,
+    wrong_msc: wrongMscResults,
+    ok_msc_started: okMsc.started,
+    wrong_svc: wrongSvcResults,
+    default_refused: defaultRefused,
+    default_writes: mockDefault.setFile2Count,
+    default_deletes: mockDefault.deleteFile2Count,
+    default_stopped: mockDefault.stopped,
+    partition_results: partitionResults,
+  }));
+})();
+'''
+    res = run_node_eval(js_script)
+    assert res["probes"] == expected_probes, (
+        f"webusb_pmca.js IDENTITY_PROBES drift vs camera_identity_gate.py!\n"
+        f"JS: {res['probes']}\nPY: {expected_probes}"
+    )
+    assert res["ok_msc_started"] is True
+    for row in res["wrong_msc"]:
+        assert row["refused"] is True and row["vendorPackets"] == 0, f"Wrong MSC not blocked cleanly: {row}"
+    for row in res["wrong_svc"]:
+        assert (
+            row["refused"] is True
+            and row["vendorPackets"] == 0
+            and row["setFile2"] == 0
+            and row["delFile2"] == 0
+        ), f"Wrong Service PID not blocked cleanly: {row}"
+    assert res["default_refused"] is True and res["default_writes"] == 0 and res["default_deletes"] == 0
+    assert res["default_stopped"] is True
+    for row in res["partition_results"]:
+        assert (
+            row["refused"] is True
+            and row["setFile2"] == 0
+            and row["delFile2"] == 0
+            and row["stopped"] is True
+        ), f"Partition mismatch/missing not blocked before SET_FILE2/FILE_DELETE2: {row}"
+        if row["label"] == "earlier_version_201_issue15":
+            assert row["issue15Note"] is True, "Missing Issue #15 advisory note on 32014_05.2025092301"
+    print(
+        f"  [PASS] 5-partition Ver. 2.01 identity gate + exact MSC 054C:0E8A & Service 054C:0336 gates "
+        f"({len(res['wrong_msc'])} MSC + {len(res['wrong_svc'])} Service + {len(res['partition_results'])} partition refusals verified)"
+    )
 
 
 # Hex-encoded forbidden clean-room & CDN tokens so this test file itself stays 100% clean-room grep-clean
@@ -263,6 +502,7 @@ def main():
     print("=== Testing tools/webusb_loader/ (Wave 36 Zero-Install WebUSB RAM Loader) ===")
     test_node_syntax()
     test_protocol_and_crypto_parity()
+    test_identity_gate_and_pid_enforcement()
     test_security_zero_cdn_zero_leak_audit()
     print("=== ALL WEBUSB LOADER TESTS PASSED ===")
 

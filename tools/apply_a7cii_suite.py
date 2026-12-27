@@ -578,7 +578,7 @@ PAL_ONLY_MODES = ("6.1k", "6.5k", "5.7k-4x3")
 HIGH_RES_MODES = ("multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3")
 PRO_BITRATE_MODES = ("4k", "menus-only")
 OPEN_GATE_MODES = ("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3")
-MODE_CHOICES = OPEN_GATE_MODES + ("shutter-only", "menus-only")
+MODE_CHOICES = OPEN_GATE_MODES + ("shutter-only", "menus-only", "verify-subset")
 TELEMETRY_DESIGNS = tuple(sorted(d for (lv, d) in CUSTOM_PINS if lv == 36))
 TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
@@ -759,6 +759,23 @@ def validate_cli_args(args) -> None:
         )
     if args.hevc25 and args.hevc30:
         raise SystemExit("Pass either --hevc25 (PAL 25p) or --hevc30 (NTSC 30p), not both. Nothing was sent.")
+    if args.mode == "verify-subset":
+        for bad_flag in (
+            "hevc25", "hevc30", "precap", "unlock_lang", "force_english",
+            "tune_grain", "imola_master", "bt_mic", "bt_a2dp", "bt_earbud_mic",
+            "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo",
+            "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs",
+            "srt_monitor", "anamorphic_ibis", "tc_jamsync", "freed_vp", "midi_fiz",
+            "instax_print", "unfilter_lens", "arcade", "af_spot",
+            "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
+            "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f",
+            "lab_ff60p_og32", "lab_ff60p_baseline", "lab_wake_heal",
+        ):
+            if getattr(args, bad_flag, False):
+                raise SystemExit(
+                    f"--{bad_flag.replace('_', '-')} is not valid with --mode verify-subset "
+                    "(2-step L18+L36 verification subset). Nothing was sent."
+                )
     if args.hevc25:
         if args.mode == "shutter-only":
             raise SystemExit("--hevc25 is not valid with --mode shutter-only. Nothing was sent.")
@@ -1327,6 +1344,8 @@ def _recommended_setup_profile(args) -> str:
         return "flagship"
     if mode == "shutter-only":
         return "shutter-only"
+    if mode == "verify-subset":
+        return "verify-subset"
     if (
         getattr(args, "tune_grain", False)
         or getattr(args, "imola_master", False)
@@ -2182,6 +2201,12 @@ def build_plan(args, OG) -> list:
     no_play_cinema = bool(getattr(args, "no_play_cinema", False))
 
     family = "PAL" if (args.pal or args.mode in ("6.1k", "6.5k", "5.7k-4x3")) else "NTSC"
+    if args.mode == "verify-subset":
+        # 100%-covered verbose L18+L36 two-pass verification subset:
+        # Apply [(37, scope_osd_c2_v1), (19, proxy_autogate_c2_v1)] ->
+        # Put-back [(20, proxy_autogate_c2_v1), (38, scope_osd_c2_v1)] ->
+        # Readback [(18, proxy_autogate_c2_v1), (36, scope_osd_c2_v1)].
+        return [SCOPE_OSD_STEP, PROXY_AUTOGATE_STEP]
     if args.mode == "shutter-only":
         steps = [SHUTTER_STEP]
     elif args.mode == "menus-only":
@@ -2477,43 +2502,121 @@ def _last_applied_suite_path(OG) -> Path:
     return Path(OG.PRIVATE) / "last_applied_suite.json"
 
 
-def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list) -> None:
-    """Persist last applied plan (mode, family, [[level, design], ...]; zero PII/paths) for --putback checks."""
+def _is_valid_sha256_hex(val) -> bool:
+    return isinstance(val, str) and bool(HEX64_RE.match(val))
+
+
+def _validate_manifest_payload(data) -> dict | None:
+    """Strictly validate last_applied_suite.json (mode, family, non-empty non-duplicate [lv, design, sha256])."""
+    if not isinstance(data, dict):
+        return None
+    mode = data.get("mode")
+    family = data.get("family")
+    raw_steps = data.get("steps")
+    if not isinstance(mode, str) or not mode.strip():
+        return None
+    if not isinstance(family, str) or family not in ("NTSC", "PAL"):
+        return None
+    if not isinstance(raw_steps, list) or len(raw_steps) == 0:
+        return None
+    norm_steps: list[tuple[int, str, str]] = []
+    seen_pairs: set[tuple[int, str]] = set()
+    seen_designs: set[str] = set()
+    for item in raw_steps:
+        if not isinstance(item, (list, tuple)) or len(item) != 3:
+            return None
+        lv, des, sha = item
+        if isinstance(lv, bool) or not isinstance(lv, int) or lv not in PUTBACK_LEVEL_MAP:
+            return None
+        if not isinstance(des, str) or not des.strip():
+            return None
+        if not _is_valid_sha256_hex(sha):
+            return None
+        pair = (lv, des)
+        if pair in seen_pairs or des in seen_designs:
+            return None
+        seen_pairs.add(pair)
+        seen_designs.add(des)
+        norm_steps.append((lv, des, sha.lower()))
+    return {"mode": mode.strip(), "family": family, "steps": norm_steps}
+
+
+def _match_last_applied_suite(saved: dict | None, mode: str, family: str, apply_steps: list) -> bool:
+    """Return True strictly when saved manifest matches mode, family, exact step order, and every SHA-256 pin."""
+    if not isinstance(saved, dict) or not apply_steps:
+        return False
+    if saved.get("mode") != str(mode) or saved.get("family") != str(family):
+        return False
+    cur_triples: list[tuple[int, str, str]] = []
+    seen_pairs: set[tuple[int, str]] = set()
+    for step in apply_steps:
+        if not isinstance(step, (list, tuple)) or len(step) < 3:
+            return False
+        lv, des, sha = step[0], step[1], step[2]
+        if isinstance(lv, bool) or not isinstance(lv, int) or not isinstance(des, str) or not _is_valid_sha256_hex(sha):
+            return False
+        pair = (lv, des)
+        if pair in seen_pairs:
+            return False
+        seen_pairs.add(pair)
+        cur_triples.append((lv, des, sha.lower()))
+    return saved.get("steps") == cur_triples
+
+
+def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list) -> bool:
+    """Atomically persist last applied plan (mode, family, [[level, design, sha256], ...]; zero PII/paths)."""
     p = _last_applied_suite_path(OG)
+    norm_steps: list[list] = []
+    seen_pairs: set[tuple[int, str]] = set()
+    for lv, design, sha, *_ in apply_steps:
+        pair = (int(lv), str(design))
+        if pair in seen_pairs or not _is_valid_sha256_hex(str(sha)):
+            raise ValueError(f"Refusing to persist invalid/duplicate applied step in manifest: {pair}")
+        seen_pairs.add(pair)
+        norm_steps.append([int(lv), str(design), str(sha).lower()])
     payload = {
         "mode": str(mode),
         "family": str(family),
-        "steps": [[int(lv), str(design)] for lv, design, *_ in apply_steps],
+        "steps": norm_steps,
     }
+    tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    except OSError:
-        pass
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+        return True
+    except OSError as exc:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        print(f"[WARN] Could not save {p.name}: {exc}")
+        return False
 
 
 def _load_last_applied_suite(OG) -> dict | None:
-    """Load camera_private/last_applied_suite.json if present and valid, else None."""
+    """Load and strictly validate camera_private/last_applied_suite.json; return None on any schema/IO error."""
     p = _last_applied_suite_path(OG)
     if not p.is_file():
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("steps"), list):
-            return data
     except Exception:
-        pass
-    return None
+        return None
+    return _validate_manifest_payload(data)
 
 
-def _clear_last_applied_suite(OG) -> None:
-    """Remove last_applied_suite.json after a clean stock put-back."""
+def _clear_last_applied_suite(OG) -> bool:
+    """Remove last_applied_suite.json after verified stock put-back; return False on unlink failure."""
     p = _last_applied_suite_path(OG)
     try:
         if p.is_file():
             p.unlink()
-    except OSError:
-        pass
+        return not p.exists()
+    except OSError as exc:
+        print(f"[WARN] Could not clear {p.name}: {exc}")
+        return False
 
 
 def _install_identity_gate_into_kit(P, OG):
@@ -2564,97 +2667,40 @@ def _resolve_putback_fresh_readback_steps(steps, pins_dict) -> tuple[list[tuple]
     return check_steps, uncovered_steps
 
 
-def _verify_fresh_readback_result(chk_step, ct6) -> tuple[bool, str]:
-    """Strictly verify one fresh read-only L36 or L18 stock-site readback result."""
+def _verify_fresh_readback_result(
+    chk_step, ct6, *, raw_result=None, expected_spec=None
+) -> tuple[bool, str]:
+    """Strictly verify one fresh read-only L36 or L18 stock-site & guard-identity readback result."""
+    import camera_identity_gate as _cig
+
     chk_lv, chk_des = chk_step[0], chk_step[1]
     if not isinstance(ct6, dict):
         return False, f"L{chk_lv} {chk_des} missing ct6 readback payload"
     if ct6.get("library_on_camera_after") is not False:
         return False, f"L{chk_lv} {chk_des} readback helper was not confirmed removed"
-    res_f = ct6.get("result") or {}
+    res_f = ct6.get("result")
     if not isinstance(res_f, dict):
         return False, f"L{chk_lv} {chk_des} missing result facts"
-    if res_f.get("complete") is False:
+    if res_f.get("complete") is not True:
         return False, f"L{chk_lv} {chk_des} readback result incomplete"
-
-    if chk_lv == 36:
-        f36 = res_f.get("level3638") or {}
-        verdict = f36.get("verdict")
-        sites = f36.get("sites") or {}
-        guards = f36.get("guards") or {}
-        pointers = f36.get("pointers") or {}
-        trees = f36.get("trees") or []
-        labels = f36.get("labels") or {}
-        trees_ok = isinstance(trees, list) and all(
-            isinstance(t, dict) and t.get("state") == "STOCK" for t in trees
-        )
-        labels_ok = (
-            isinstance(labels, dict)
-            and labels.get("runtime", 0) == 0
-            and labels.get("other", 0) == 0
-        )
-        pointers_ok = (
-            isinstance(pointers, dict)
-            and pointers.get("target", 0) == 0
-            and pointers.get("other", 0) == 0
-        )
-        if (
-            verdict == "READY"
-            and sites.get("target", 1) == 0
-            and sites.get("other", 1) == 0
-            and guards.get("differs", 1) == 0
-            and pointers_ok
-            and not f36.get("problems")
-            and not f36.get("not_stock")
-            and not f36.get("block")
-            and trees_ok
-            and labels_ok
-        ):
-            return True, f"L36 {chk_des} verdict=READY (stock={sites.get('stock', 0)}, target=0, other=0)"
-        return False, (
-            f"L36 {chk_des} verdict={verdict!r} sites={sites} guards={guards} "
-            f"block={bool(f36.get('block'))} problems={f36.get('problems') or []}"
-        )
-
-    if chk_lv == 18:
-        f18 = res_f.get("level18") or {}
-        verdict = f18.get("verdict")
-        has_any_section = False
-        sections_ok = True
-        stock_total = 0
-        for sec_name in ("av_cam", "libmpr", "data_segment"):
-            sec = f18.get(sec_name)
-            if sec is None:
-                continue
-            has_any_section = True
-            if (
-                not isinstance(sec, dict)
-                or sec.get("target", 1) != 0
-                or sec.get("other", 1) != 0
-                or sec.get("differs", 0) != 0
-            ):
-                sections_ok = False
-                break
-            stock_total += int(sec.get("stock", 0))
-        if (
-            verdict == "READY"
-            and has_any_section
-            and sections_ok
-            and not f18.get("problems")
-            and not f18.get("not_stock")
-        ):
-            return True, f"L18 {chk_des} verdict=READY (stock={stock_total}, target=0, other=0)"
-        return False, (
-            f"L18 {chk_des} verdict={verdict!r} av_cam={f18.get('av_cam')} libmpr={f18.get('libmpr')} "
-            f"data_segment={f18.get('data_segment')} not_stock={f18.get('not_stock') or []} "
-            f"problems={f18.get('problems') or []}"
-        )
-
-    return False, f"unsupported fresh stock readback level L{chk_lv} for {chk_des}"
+    if res_f.get("header_ok") is not True:
+        return False, f"L{chk_lv} {chk_des} readback result header_ok is not True"
+    raw_bytes = raw_result if raw_result is not None else ct6.get("raw_result_bytes")
+    return _cig.verify_raw_readback_guards_and_sites(
+        chk_lv, chk_des, raw_bytes, res_f, expected_spec,
+    )
 
 
 def _run_putback_one_session(
-    steps, firmware, family, clear, OG, P, *, applied_session_matched: bool = False
+    steps,
+    firmware,
+    family,
+    clear,
+    OG,
+    P,
+    *,
+    applied_session_matched: bool = False,
+    expected_readback_specs=None,
 ) -> tuple[int, list[tuple[int, str, str]], dict]:
     """Run reverse put-back in ONE USB session + mandatory full-step two-pass verified stock readback."""
     import camera_identity_gate as _cig
@@ -2676,6 +2722,30 @@ def _run_putback_one_session(
             "reason": "empty put-back plan: no applied steps to restore or verify",
         }
 
+    seen_pb_pairs: set[tuple[int, str]] = set()
+    seen_pb_designs: set[str] = set()
+    for st in steps:
+        pair = (int(st[0]), str(st[1]))
+        if pair in seen_pb_pairs or str(st[1]) in seen_pb_designs:
+            return 0, [], {
+                "status": "unverified",
+                "verified": False,
+                "applied_session_matched": bool(applied_session_matched),
+                "all_putback_steps_ok": False,
+                "fresh_readback_covers_all_steps": False,
+                "uncovered_steps": [f"duplicate:L{pair[0]}:{pair[1]}"],
+                "fresh_stock_calls": 0,
+                "covered_steps": 0,
+                "total_steps": len(steps),
+                "helper_absent": False,
+                "identity_stable": False,
+                "stock_readback_ok": False,
+                "readings": [],
+                "reason": f"duplicate step in put-back plan: L{pair[0]}:{pair[1]}",
+            }
+        seen_pb_pairs.add(pair)
+        seen_pb_designs.add(str(st[1]))
+
     try:
         ready = OG.wait_for_drive(first=True)
     except KeyboardInterrupt:
@@ -2691,19 +2761,32 @@ def _run_putback_one_session(
     ad = osn.DesignAdapter(R, c, soft=all_keys, name=f"putback_{len(steps)}steps")
     libs = osn.libraries(steps, ad)
 
+    # Load clean-room expected guard/site specifications for independent raw readback verification
+    if expected_readback_specs is not None:
+        readback_specs = dict(expected_readback_specs)
+    else:
+        try:
+            readback_specs = _cig.load_readback_expectations()
+        except Exception:
+            readback_specs = {}
+
     # Resolve and prepare independent read-only stock readback checks covering EVERY applied step
     check_steps, uncovered_steps = _resolve_putback_fresh_readback_steps(steps, P.PINS)
-    prepared_checks: list[tuple[tuple, bytes]] = []
+    prepared_checks: list[tuple[tuple, bytes, dict]] = []
     for chk_step in check_steps:
         chk_lv, chk_des = chk_step[0], chk_step[1]
+        orig_lv = _FRESH_READBACK_ORIG_LEVEL.get(chk_lv, chk_lv)
+        exp_spec = readback_specs.get((chk_lv, chk_des))
+        if exp_spec is None:
+            uncovered_steps.append((orig_lv, chk_des))
+            continue
         try:
             ensure_custom_copied([(chk_lv, chk_des)])
             chk_lib = ad.prepare(chk_step)
         except (Exception, SystemExit):
-            orig_lv = _FRESH_READBACK_ORIG_LEVEL.get(chk_lv, chk_lv)
             uncovered_steps.append((orig_lv, chk_des))
         else:
-            prepared_checks.append((chk_step, chk_lib))
+            prepared_checks.append((chk_step, chk_lib, exp_spec))
 
     if firmware != c.EXPECTED_FIRMWARE:
         raise SystemExit(f"This is only for firmware {c.EXPECTED_FIRMWARE}. Nothing was sent.")
@@ -2715,12 +2798,12 @@ def _run_putback_one_session(
         raise SystemExit("The one-session self-test failed (%s). Nothing was sent." % "; ".join(bad))
 
     import ct1_stage2_service as service
-    _cig.install_identity_gate(R, c, service)
+    _cig.install_identity_gate(R, c, service, service_required=True)
     ad.prepare(steps[0])
     known_before = dict(R.KNOWN_LIBS) if hasattr(R, "KNOWN_LIBS") else None
     if known_before is not None:
         R.KNOWN_LIBS.update(osn.known_libs(steps, ad))
-        for chk_step, _chk_lib in prepared_checks:
+        for chk_step, _chk_lib, _exp_spec in prepared_checks:
             R.KNOWN_LIBS[chk_step[2]] = chk_step[1]
 
     uncovered_labels = [f"L{lv}:{des}" for lv, des in uncovered_steps]
@@ -2771,12 +2854,23 @@ def _run_putback_one_session(
                     if uncovered_labels or len(prepared_checks) != len(steps) or len(steps) == 0:
                         return False, "fresh stock readback does not cover every applied step"
                     summaries: list[str] = []
-                    for chk_step, chk_lib in prepared_checks:
+                    for chk_step, chk_lib, exp_spec in prepared_checks:
                         chk_lv, chk_des = chk_step[0], chk_step[1]
                         ad.prepare(chk_step)
                         osn.point_at(R, chk_lib, None)
                         R.CLEAR_SHA = last_res_sha
                         ss = osn.StepSession(session, f"verify_r{pass_idx}_L{chk_lv}_{chk_des}")
+                        captured_raw: dict[str, bytes | None] = {"readcheck_result.txt": None}
+                        orig_save_bytes = getattr(ss, "save_bytes", None)
+
+                        def _capturing_save_bytes(name, data, _orig=orig_save_bytes, _cap=captured_raw):
+                            if name == "readcheck_result.txt" and isinstance(data, (bytes, bytearray)):
+                                _cap["readcheck_result.txt"] = bytes(data)
+                            if callable(_orig):
+                                return _orig(name, data)
+                            return None
+
+                        ss.save_bytes = _capturing_save_bytes
                         R.body_run(ss, cam, chk_lib)
                         fresh_stock_calls += 1
                         ct6 = ss.results.get("ct6") or {}
@@ -2784,7 +2878,12 @@ def _run_putback_one_session(
                         if res_f.get("sha256"):
                             last_res_sha = res_f["sha256"]
                             session.results["ct6"] = ct6
-                        ok_chk, detail_chk = _verify_fresh_readback_result(chk_step, ct6)
+                        raw_bytes = captured_raw["readcheck_result.txt"]
+                        if raw_bytes is None and isinstance(ct6, dict):
+                            raw_bytes = ct6.get("raw_result_bytes")
+                        ok_chk, detail_chk = _verify_fresh_readback_result(
+                            chk_step, ct6, raw_result=raw_bytes, expected_spec=exp_spec,
+                        )
                         if not ok_chk:
                             return False, f"pass {pass_idx}: {detail_chk}"
                         summaries.append(detail_chk)
@@ -2828,6 +2927,17 @@ def _run_putback_one_session(
     return done_cnt, refused, recovery_ver
 
 
+def _is_usb_handshake_exception(exc: BaseException) -> bool:
+    exc_name = type(exc).__name__
+    exc_msg = str(exc)
+    return exc_name in ("GenericUsbException", "USBError") or "libusb" in exc_msg.lower() or "usb" in exc_name.lower()
+
+
+def _should_retry_usb_handshake(exc: BaseException, attempt: int, step1_started: bool) -> bool:
+    """Only retry USB handshake errors before Step 1 starts (never retry mid-session after writes/reads began)."""
+    return (attempt == 0) and (not step1_started) and _is_usb_handshake_exception(exc)
+
+
 def _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig) -> int:
     """Fail-closed put-back finalization: clear manifest and emit RESTORED only when every
     applied step passed fresh two-pass stock readback (fresh_stock_calls >= 2 * len(steps))."""
@@ -2848,7 +2958,10 @@ def _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig
         and fresh_calls >= min_calls
     )
     if is_restored:
-        _clear_last_applied_suite(OG)
+        if not _clear_last_applied_suite(OG):
+            print(f"PUT-BACK RECOVERY UNVERIFIED: failed to clear {_last_applied_suite_path(OG).name}")
+            print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} (manifest could not be cleared)")
+            return 1
         print(f"ALL {len(steps)} STEPS PUT BACK TO STOCK CLEANLY IN ONE USB SESSION!")
         print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_rec.get('reason', 'verified')})")
         return 0
@@ -3062,7 +3175,7 @@ def main():
         if not OG.wait_for_drive(first=True):
             raise SystemExit("STOPPED: camera not detected in Mass Storage mode. Nothing was sent.")
         import ct1_stage2_service as _svc
-        _cig.install_identity_gate(P.R, P.c, _svc)
+        _cig.install_identity_gate(P.R, P.c, _svc, service_required=True)
         with P.c.Session("identity_probe_ro", test="CT6") as sess:
             inner = _svc.connect(sess)
             P.R.service_session(sess, inner, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live", collect_all=True), b"\x00" * 16)
@@ -3120,38 +3233,47 @@ def main():
 
     if is_putback_last:
         saved = _load_last_applied_suite(OG)
-        if not saved or not saved.get("steps"):
+        if not saved:
             raise SystemExit(
-                f"STOPPED: --putback-last requested, but no saved session was found at {_last_applied_suite_path(OG)}. "
+                f"STOPPED: --putback-last requested, but no valid saved session was found at {_last_applied_suite_path(OG)}. "
                 "Pass explicit --putback flags matching your applied suite (or pull the NP-FZ100 battery for 10s)."
             )
-        plan_mode = str(saved.get("mode", args.mode))
-        family = str(saved.get("family", family))
+        plan_mode = saved["mode"]
+        family = saved["family"]
         apply_steps = [
-            (int(lv), str(des), CUSTOM_PINS.get((int(lv), str(des))) or P.PINS.get((int(lv), str(des)), ""), _PUTBACK_FACTS_MAP.get(int(lv), "level1920"), str(des))
-            for lv, des in saved["steps"]
+            (lv, des, CUSTOM_PINS.get((lv, des)) or P.PINS.get((lv, des), ""), _PUTBACK_FACTS_MAP.get(lv, "level1920"), des)
+            for lv, des, _saved_sha in saved["steps"]
         ]
-        applied_session_matched = True
+        resolved_apply = _apply_local_pin_overrides(apply_steps, dict(P.PINS), strict_pins, args)
+        applied_session_matched = _match_last_applied_suite(saved, plan_mode, family, resolved_apply)
+        if not applied_session_matched:
+            print("!" * 78)
+            print(
+                "[PUT-BACK PIN MISMATCH WARNING] Saved last_applied_suite.json SHA-256 pins do not match "
+                "current resolved apply pins — recovery will remain UNVERIFIED unless pins match."
+            )
+            print("!" * 78)
         steps = build_putback_plan(apply_steps, P.PINS)
     else:
         apply_steps = build_plan(args, OG)
         if is_putback:
             saved = _load_last_applied_suite(OG)
-            if saved and isinstance(saved.get("steps"), list):
-                saved_pairs = [(int(lv), str(des)) for lv, des in saved["steps"]]
-                cur_pairs = [(int(lv), str(des)) for lv, des, *_ in apply_steps]
-                if saved_pairs == cur_pairs:
+            if saved:
+                resolved_apply = _apply_local_pin_overrides(apply_steps, dict(P.PINS), strict_pins, args)
+                if _match_last_applied_suite(saved, plan_mode, family, resolved_apply):
                     applied_session_matched = True
                 else:
+                    saved_pairs = [(lv, des) for lv, des, _s in saved["steps"]]
+                    cur_pairs = [(int(lv), str(des)) for lv, des, *_ in resolved_apply]
                     saved_set = {des for _, des in saved_pairs}
                     cur_set = {des for _, des in cur_pairs}
                     missing_from_pb = sorted(saved_set - cur_set)
                     extra_in_pb = sorted(cur_set - saved_set)
                     print("!" * 78)
                     print(
-                        f"[PUT-BACK FLAG MISMATCH WARNING] Last applied session was "
+                        f"[PUT-BACK FLAG/PIN MISMATCH WARNING] Last applied session was "
                         f"mode={saved.get('mode', '?')} ({saved.get('family', '?')}, {len(saved_pairs)} steps), "
-                        f"but current --putback flags plan {len(cur_pairs)} steps!"
+                        f"but current --putback flags plan mode={plan_mode} ({family}, {len(cur_pairs)} steps) or pins differ!"
                     )
                     if missing_from_pb:
                         print(f"  Applied earlier but NOT in current --putback ({len(missing_from_pb)}): {', '.join(missing_from_pb[:8])}" + (" ..." if len(missing_from_pb) > 8 else ""))
@@ -3216,7 +3338,7 @@ def main():
     if clear:
         print(f"Passing first_clear={clear[:16]}...")
     def _try_reset_stale_msc() -> bool:
-        """Reset a wedged Windows libusb0 MSC endpoint (054C:0E8A) and wait for clean re-enumeration."""
+        """Reset a single wedged Sony ILCE-7CM2 MSC endpoint (054C:0E8A); refuse if != 1 Sony USB device."""
         try:
             import struct as _st
             import time as _tm
@@ -3224,10 +3346,11 @@ def main():
             import usb.util as _uu
         except Exception:
             return False
-        dev = _uc.find(idVendor=0x054C, idProduct=0x0E8A)
-        if dev is None:
+        sony_devs = list(_uc.find(find_all=True, idVendor=0x054C) or ())
+        if len(sony_devs) != 1 or getattr(sony_devs[0], "idProduct", None) != 0x0E8A:
             return False
-        print("[USB AUTO-HEAL] Stale Mass Storage endpoint detected on 054C:0E8A — issuing clean USB port reset...")
+        dev = sony_devs[0]
+        print("[USB AUTO-HEAL] Stale Mass Storage endpoint detected on single 054C:0E8A — issuing clean USB port reset...")
         try:
             dev.reset()
         except Exception:
@@ -3239,9 +3362,10 @@ def main():
         deadline = _tm.monotonic() + 8.0
         while _tm.monotonic() < deadline:
             _tm.sleep(0.5)
-            d2 = _uc.find(idVendor=0x054C, idProduct=0x0E8A)
-            if d2 is None:
+            re_devs = list(_uc.find(find_all=True, idVendor=0x054C) or ())
+            if len(re_devs) != 1 or getattr(re_devs[0], "idProduct", None) != 0x0E8A:
                 continue
+            d2 = re_devs[0]
             try:
                 intf = d2.get_active_configuration()[(0, 0)]
                 ep_o = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_OUT)
@@ -3264,7 +3388,18 @@ def main():
     pb_done = 0
     pb_refused: list[tuple[int, str, str]] = []
     pb_recovery: dict = {"status": "unverified", "verified": False, "reason": "not run"}
+    step1_started = [False]
+    _c_track, _R_track, _osn_track = OG.one_session_modules()
+    _orig_track_body_run = getattr(_R_track, "body_run", None)
+
+    def _tracked_body_run(*b_args, **b_kwargs):
+        step1_started[0] = True
+        return _orig_track_body_run(*b_args, **b_kwargs)
+
     for _attempt in range(2):
+        step1_started[0] = False
+        if callable(_orig_track_body_run):
+            _R_track.body_run = _tracked_body_run
         try:
             if is_putback:
                 pb_done, pb_refused, pb_recovery = _run_putback_one_session(
@@ -3277,8 +3412,8 @@ def main():
         except Exception as exc:
             exc_name = type(exc).__name__
             exc_msg = str(exc)
-            is_usb = exc_name in ("GenericUsbException", "USBError") or "libusb" in exc_msg.lower() or "usb" in exc_name.lower()
-            if is_usb and _attempt == 0 and _try_reset_stale_msc():
+            is_usb = _is_usb_handshake_exception(exc)
+            if _should_retry_usb_handshake(exc, _attempt, step1_started[0]) and _try_reset_stale_msc():
                 continue
             if is_usb:
                 print("\n" + "!" * 78)
@@ -3294,6 +3429,9 @@ def main():
                 print("!" * 78)
                 raise SystemExit(2)
             raise
+        finally:
+            if callable(_orig_track_body_run):
+                _R_track.body_run = _orig_track_body_run
     print("\n" + "=" * 78)
     if is_putback:
         rc = _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig)
@@ -3302,7 +3440,7 @@ def main():
             raise SystemExit(rc)
         return
     else:
-        _save_last_applied_suite(OG, plan_mode, family, apply_steps)
+        _save_last_applied_suite(OG, plan_mode, family, steps)
         print(f"ALL {len(steps)} STEPS APPLIED CLEANLY IN ONE USB SESSION!")
         if not getattr(args, "no_proxy_autogate", False):
             print("[OK] Smart Proxy Auto-Gate + ExcMgr Resume Guard ACTIVE: Proxy is auto-muted on 100p/120p/240p/FF60p/Lab 2CORE while 24p/25p play57proxy stays ON.")

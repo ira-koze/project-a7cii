@@ -36,6 +36,7 @@ platform stamps — zero Sony binary payloads are bundled.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import posixpath
 import re
@@ -524,6 +525,7 @@ def verify_camera_identity(
             except stop_exc as exc:
                 if _is_guard_refusal(exc):
                     raise
+                err_s = str(exc)
                 rec = {
                     "name": bp.name,
                     "partition": bp.partition,
@@ -532,11 +534,17 @@ def verify_camera_identity(
                     "sha256": "",
                     "status": "unavail",
                     "ok": False,
-                    "detail": str(exc),
+                    "detail": err_s,
                 }
                 binary_records.append(rec)
                 if session is not None and hasattr(session, "say"):
                     session.say(_format_binary_fingerprint_line(rec))
+                # A real Ver. 2.01 camera may legitimately decline 100 MB GET_FILE2 (0x10000015 / no transfer buffer).
+                if "0x10000015" not in err_s.lower() and "no transfer buffer" not in err_s.lower():
+                    failures.append(
+                        f"IDENTITY REFUSED ({tag}: binary {bp.name} [{bp.partition}] unreadable — {err_s}): "
+                        "nothing was staged, written, or deleted."
+                    )
                 continue
             except Exception as exc:
                 rec = {
@@ -552,6 +560,10 @@ def verify_camera_identity(
                 binary_records.append(rec)
                 if session is not None and hasattr(session, "say"):
                     session.say(_format_binary_fingerprint_line(rec))
+                failures.append(
+                    f"IDENTITY REFUSED ({tag}: binary {bp.name} [{bp.partition}] transport error — "
+                    f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
+                )
                 # Stop further reads after a raw transport/timeout exception to avoid USB desync.
                 break
 
@@ -569,6 +581,10 @@ def verify_camera_identity(
                 binary_records.append(rec)
                 if session is not None and hasattr(session, "say"):
                     session.say(_format_binary_fingerprint_line(rec))
+                failures.append(
+                    f"IDENTITY REFUSED ({tag}: binary {bp.name} [{bp.partition}] missing or empty on camera): "
+                    "nothing was staged, written, or deleted."
+                )
                 continue
 
             rec = _fingerprint_binary(bp, bytes(data))
@@ -642,7 +658,20 @@ def capture_recovery_state(
             f"{type(exc).__name__}: {exc})"
         ) from exc
 
-    lib_sha = _sha256(bytes(lib_data)) if (lib_present and lib_data) else None
+    if not lib_present:
+        if isinstance(lib_data, (bytes, bytearray)) and len(lib_data) > 0:
+            raise stop_exc(
+                f"RECOVERY STATE PROTOCOL ANOMALY ({tag}: {lib_path.decode('ascii', 'replace')} "
+                f"reported absent with {len(lib_data)} bytes)"
+            )
+        lib_sha = None
+    else:
+        if not isinstance(lib_data, (bytes, bytearray)):
+            raise stop_exc(
+                f"RECOVERY STATE PROTOCOL ANOMALY ({tag}: {lib_path.decode('ascii', 'replace')} "
+                f"reported present with non-bytes payload)"
+            )
+        lib_sha = _sha256(bytes(lib_data))
     return {
         "tag": tag,
         "model": ident["model"],
@@ -780,6 +809,619 @@ def verify_two_pass_recovery(
             session.results["recovery_verification"] = result
 
 
+DEFAULT_READBACK_EXPECTATIONS_PATH = Path(__file__).resolve().parent / "readback_expectations.json"
+
+_RAW_DONE_TRAILER_RE = re.compile(rb"== done, bytes written before this line: (\d+)\n\Z")
+_RAW_PROBLEM_LINE_RE = re.compile(rb"^.*!! .*$", re.M)
+_RAW_LEVEL1_PROC_SYS_HEADER_RE = re.compile(rb"^== (?:file|dir) /(?:proc|sys)/\S+$")
+_RAW_LEVEL1_BENIGN_BANG_RE = re.compile(rb"^!! (?:read failed -\d+|open failed -\d+|truncated at \d+ bytes)$")
+_RAW_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_RAW_SMUGGLED_L1920_HEAD_RE = re.compile(rb"^== level (?:19|20):", re.M)
+_RAW_SMUGGLED_L3738_HEAD_RE = re.compile(rb"^== level (?:37|38):", re.M)
+_RAW_L18_HEAD_RE = re.compile(rb"^== level 18: the encoder-side sites of (\S+), read-only$", re.M)
+_RAW_L18_VERDICT_RE = re.compile(rb"^== level 18 verdict: (READY|APPLIED|NOT READY): ", re.M)
+_RAW_L18_ROW_RE = re.compile(
+    rb"^  (av|lm|ld) (\d+) (site|guard) (0x[0-9a-f]+) (\d+) (SAME|DIFFERS|STOCK|TARGET|OTHER) ([0-9a-f]*)$",
+    re.M,
+)
+_RAW_L18_CANDIDATE_LINE_RE = re.compile(rb"^  (?:av|lm|ld) .*$", re.M)
+_RAW_L36_HEAD_RE = re.compile(
+    rb"^== level 36: check \(read-only\) (?:the sites of )?(\S+) in (.+)$",
+    re.M,
+)
+_RAW_L36_VERDICT_RE = re.compile(rb"^== level 36 verdict: (READY|APPLIED|PARTLY APPLIED|NOT READY): ", re.M)
+_RAW_L36_ROW_RE = re.compile(
+    rb"^  (seg0|data) (site|guard) (0x[0-9a-f]+) (\d+) (SAME|DIFFERS|STOCK|TARGET|OTHER) ([0-9a-f]*)$",
+    re.M,
+)
+_RAW_L36_LABEL_RE = re.compile(
+    rb"^  (seg0|data) label (0x[0-9a-f]+) (\d+) (FILE|RUNTIME|OTHER) ([0-9a-f]*)$",
+    re.M,
+)
+_RAW_L36_PTR_RE = re.compile(
+    rb"^  ptr (0x[0-9a-f]+) (0x[0-9a-f]+) (STOCK|TARGET \(the block\)|OTHER)$",
+    re.M,
+)
+_RAW_L36_TREE_RE = re.compile(
+    rb"^  tree (0x[0-9a-f]+) key (\d+) node (0x[0-9a-f]+) value (-?\d+) (STOCK|TARGET|OTHER)$",
+    re.M,
+)
+_RAW_L36_CANDIDATE_LINE_RE = re.compile(rb"^  (?:(?:seg0|data) (?:site|guard|label) |ptr |tree ).*$", re.M)
+_RAW_L36_BLOCK_RE = re.compile(rb"^block (?:in place|made) at (0x[0-9a-f]+)", re.M)
+_RAW_L36_TERSE_ERR_RE = re.compile(
+    rb"^  (?:GUARD|SITE|LABEL|PTR|TREE|RELPTR|DATA MAP|PTR BLOCK) (?:MISMATCH|UNREAD)",
+    re.M,
+)
+
+
+def _parse_hex_offset(val: Any) -> int:
+    if isinstance(val, int) and not isinstance(val, bool):
+        if val < 0:
+            raise ValueError(f"negative offset: {val}")
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        if not s.lower().startswith("0x"):
+            raise ValueError(f"non-hex offset: {val!r}")
+        out = int(s, 16)
+        if out < 0:
+            raise ValueError(f"negative offset: {val!r}")
+        return out
+    raise ValueError(f"invalid offset value: {val!r}")
+
+
+def _fmt_l36_ident(ident: tuple[str, int, int]) -> str:
+    sec, off, ln = ident
+    return f"{sec}@0x{off:x}:{ln}"
+
+
+def _fmt_l18_ident(ident: tuple[str, int, int, int]) -> str:
+    tag, idx, off, ln = ident
+    return f"{tag}[{idx}]@0x{off:x}:{ln}"
+
+
+def _audit_pre_section_problems(pre_bytes: bytes) -> tuple[bool, int, str]:
+    """Verify pre-section raw output has ZERO problem (!!) lines except benign level1()
+    /proc or /sys copy_file/copy_dir read/open/truncation notices (e.g. /proc/driver/pcie/* -21 EISDIR)."""
+    in_proc_sys_block = False
+    benign_level1_bangs = 0
+    for line in pre_bytes.splitlines():
+        if _RAW_LEVEL1_PROC_SYS_HEADER_RE.match(line):
+            in_proc_sys_block = True
+            continue
+        if line.startswith(b"== "):
+            in_proc_sys_block = False
+            continue
+        if b"!! " in line:
+            if in_proc_sys_block and _RAW_LEVEL1_BENIGN_BANG_RE.match(line):
+                benign_level1_bangs += 1
+            else:
+                return False, benign_level1_bangs, line.decode("ascii", "replace")[:96]
+    return True, benign_level1_bangs, ""
+
+
+def load_readback_expectations(path: Path | None = None) -> dict[tuple[int, str], dict[str, Any]]:
+    """Load clean-room L18/L36 structural readback expectations keyed by (level, design)."""
+    src_path = Path(path) if path is not None else DEFAULT_READBACK_EXPECTATIONS_PATH
+    data = json.loads(src_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"readback expectations root must be a JSON object: {src_path}")
+    entries = data["entries"] if ("entries" in data and isinstance(data["entries"], dict)) else data
+    out: dict[tuple[int, str], dict[str, Any]] = {}
+    for key, spec in entries.items():
+        if not isinstance(key, str) or ":" not in key or not isinstance(spec, dict):
+            raise ValueError(f"malformed readback expectation key/entry: {key!r}")
+        lv_s, des = key.split(":", 1)
+        lv = int(lv_s)
+        if lv not in (18, 36):
+            raise ValueError(f"unsupported readback expectation level {lv} for {des!r}")
+        if spec.get("level") != lv or spec.get("design") != des:
+            raise ValueError(f"mismatched level/design in readback expectation entry {key!r}")
+        out[(lv, des)] = spec
+    return out
+
+
+def verify_raw_readback_guards_and_sites(
+    level: int,
+    design: str,
+    raw_bytes: bytes | None,
+    parsed_facts: dict[str, Any],
+    expected_spec: dict[str, Any] | None,
+) -> tuple[bool, str]:
+    """Independently verify raw readcheck_result.txt guard, site, label, pointer & tree identities (strict fail-closed).
+
+    Closes the upstream parser gap where omitting guard rows still yielded guards.differs == 0,
+    as well as pre-section problem injection, smuggled write-level headers, non-root euid,
+    missing/non-r-xp mappings, and fabricated/substituted pointer or tree rows.
+    """
+    if level not in (18, 36):
+        return False, f"unsupported readback verification level L{level} for {design}"
+    if not isinstance(design, str) or not design:
+        return False, f"L{level} missing design name for readback verification"
+    if expected_spec is None or not isinstance(expected_spec, dict):
+        return False, f"L{level} {design} missing expected readback guard/site specification"
+    if expected_spec.get("level") != level or expected_spec.get("design") != design:
+        return (
+            False,
+            f"L{level} {design} expected spec mismatch "
+            f"(got level={expected_spec.get('level')!r} design={expected_spec.get('design')!r})",
+        )
+    exp_lib = expected_spec.get("library")
+    if not isinstance(exp_lib, str) or not exp_lib.strip():
+        return False, f"L{level} {design} expected spec missing target library"
+    exp_lib = exp_lib.strip()
+
+    if not isinstance(raw_bytes, (bytes, bytearray)) or len(raw_bytes) == 0:
+        return False, f"L{level} {design} missing raw readcheck_result.txt bytes"
+    if not isinstance(parsed_facts, dict):
+        return False, f"L{level} {design} missing parsed result facts"
+    if parsed_facts.get("complete") is not True:
+        return False, f"L{level} {design} parsed result not marked complete"
+    if parsed_facts.get("header_ok") is not True:
+        return False, f"L{level} {design} parsed result header_ok is not True"
+    parsed_euid = parsed_facts.get("euid")
+    if isinstance(parsed_euid, bool) or parsed_euid != 0:
+        return False, f"L{level} {design} parsed euid={parsed_euid!r} != 0"
+
+    raw = bytes(raw_bytes)
+    parsed_sha = parsed_facts.get("sha256")
+    if not isinstance(parsed_sha, str) or not _RAW_HEX64_RE.match(parsed_sha.lower()):
+        return False, f"L{level} {design} missing or malformed parsed result sha256"
+    if parsed_sha.lower() != _sha256(raw):
+        return False, f"L{level} {design} raw readcheck_result.txt sha256 does not match parsed facts"
+
+    head_re = re.compile(rb"\Areadcheck 1 level %d\neuid 0\n" % level)
+    if not head_re.match(raw):
+        return False, f"L{level} {design} raw readcheck_result.txt header or euid != 0 mismatch"
+
+    done_m = _RAW_DONE_TRAILER_RE.search(raw)
+    if not done_m or int(done_m.group(1)) != done_m.start(1):
+        return False, f"L{level} {design} raw readcheck_result.txt missing or invalid completion trailer"
+
+    if level == 36:
+        if _RAW_SMUGGLED_L3738_HEAD_RE.search(raw):
+            return False, f"L36 {design} raw output contains smuggled level 37/38 section header"
+        heads = list(_RAW_L36_HEAD_RE.finditer(raw))
+        if len(heads) != 1:
+            return False, f"L36 {design} expected exactly 1 level 36 check header with library, found {len(heads)}"
+        raw_des = heads[0].group(1).decode("ascii", "replace")
+        raw_lib = heads[0].group(2).decode("ascii", "replace")
+        if raw_des != design:
+            return False, f"L36 {design} raw section design {raw_des!r} != expected {design!r}"
+        if raw_lib != exp_lib:
+            return False, f"L36 {design} raw section library {raw_lib!r} != expected {exp_lib!r}"
+
+        pre = raw[: heads[0].start()]
+        pre_ok, benign_pcie_eisdir, bad_pre_line = _audit_pre_section_problems(pre)
+        if not pre_ok:
+            return False, f"L36 {design} raw pre-section contains problem (!!) line: {bad_pre_line!r}"
+        parsed_problems = parsed_facts.get("problems")
+        if isinstance(parsed_problems, bool) or not isinstance(parsed_problems, int) or parsed_problems != benign_pcie_eisdir:
+            return (
+                False,
+                f"L36 {design} parsed problems={parsed_problems!r} != expected {benign_pcie_eisdir}",
+            )
+
+        part = raw[heads[0].start() : done_m.start(0)]
+        if _RAW_PROBLEM_LINE_RE.search(part):
+            return False, f"L36 {design} raw output contains problem (!!) lines"
+        if _RAW_L36_TERSE_ERR_RE.search(part):
+            return False, f"L36 {design} raw output contains mismatch/unread lines"
+        if _RAW_L36_BLOCK_RE.search(part):
+            return False, f"L36 {design} raw output reports code block still in place"
+        verdicts = _RAW_L36_VERDICT_RE.findall(part)
+        if len(verdicts) != 1 or verdicts[0] != b"READY":
+            return False, f"L36 {design} raw verdict is not READY ({verdicts!r})"
+
+        primary_lib = exp_lib.split(" + ", 1)[0]
+        raw_map_re = re.compile(
+            rb"^" + re.escape(primary_lib.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp$",
+            re.M,
+        )
+        if not raw_map_re.search(part):
+            return False, f"L36 {design} raw output missing r-xp mapping line for {primary_lib}"
+
+        f36 = parsed_facts.get("level3638")
+        if not isinstance(f36, dict):
+            return False, f"L36 {design} missing parsed level3638 facts"
+        if f36.get("verb") != "check (read-only)":
+            return False, f"L36 {design} parsed verb {f36.get('verb')!r} != 'check (read-only)'"
+        if f36.get("design") != design:
+            return False, f"L36 {design} parsed design {f36.get('design')!r} != {design!r}"
+        if f36.get("library") != exp_lib:
+            return False, f"L36 {design} parsed library {f36.get('library')!r} != {exp_lib!r}"
+        f36_map = f36.get("mapping")
+        if (
+            not isinstance(f36_map, dict)
+            or f36_map.get("permissions") != "r-xp"
+            or not f36_map.get("start")
+            or not f36_map.get("end")
+        ):
+            return False, f"L36 {design} parsed mapping missing or non-r-xp: {f36_map!r}"
+        if f36.get("verdict") != "READY":
+            return False, f"L36 {design} parsed verdict {f36.get('verdict')!r} != 'READY'"
+        if f36.get("problems") or f36.get("not_stock") or f36.get("block"):
+            return False, f"L36 {design} parsed facts report problems/not_stock/block"
+
+        try:
+            exp_guards = [
+                (str(sec), _parse_hex_offset(off), int(ln))
+                for sec, off, ln in expected_spec["guards"]
+            ]
+            exp_sites = [
+                (str(sec), _parse_hex_offset(off), int(ln))
+                for sec, off, ln in expected_spec["sites"]
+            ]
+            exp_labels = [
+                (str(sec), _parse_hex_offset(off), int(ln))
+                for sec, off, ln in expected_spec.get("labels", [])
+            ]
+            if "pointers" not in expected_spec or not isinstance(expected_spec["pointers"], list):
+                raise ValueError("missing expected pointers list")
+            exp_ptrs = [_parse_hex_offset(va) for va in expected_spec["pointers"]]
+            if "trees" not in expected_spec or not isinstance(expected_spec["trees"], list):
+                raise ValueError("missing expected trees list")
+            exp_trees = [
+                (_parse_hex_offset(cont), int(key), int(old_val))
+                for cont, key, old_val in expected_spec["trees"]
+            ]
+            exp_ptr_count = int(expected_spec.get("pointer_count", len(exp_ptrs)))
+            exp_tree_count = int(expected_spec.get("tree_count", len(exp_trees)))
+        except Exception as exc:
+            return False, f"L36 {design} malformed expected spec: {exc}"
+
+        if len(exp_guards) == 0 or len(exp_guards) != len(set(exp_guards)):
+            return False, f"L36 {design} invalid expected guard spec (empty or duplicate)"
+        if len(exp_sites) != len(set(exp_sites)) or len(exp_labels) != len(set(exp_labels)):
+            return False, f"L36 {design} invalid expected site/label spec (duplicate entries)"
+        if len(exp_ptrs) != exp_ptr_count or len(exp_ptrs) != len(set(exp_ptrs)):
+            return False, f"L36 {design} invalid expected pointer spec (count or duplicate mismatch)"
+        exp_tree_keys = [(c, k) for c, k, _v in exp_trees]
+        if len(exp_trees) != exp_tree_count or len(exp_tree_keys) != len(set(exp_tree_keys)):
+            return False, f"L36 {design} invalid expected tree spec (count or duplicate mismatch)"
+
+        for cand_m in _RAW_L36_CANDIDATE_LINE_RE.finditer(part):
+            line = cand_m.group(0)
+            if not (
+                _RAW_L36_ROW_RE.fullmatch(line)
+                or _RAW_L36_LABEL_RE.fullmatch(line)
+                or _RAW_L36_PTR_RE.fullmatch(line)
+                or _RAW_L36_TREE_RE.fullmatch(line)
+            ):
+                return False, f"L36 {design} malformed raw readback row: {line.decode('ascii', 'replace')!r}"
+
+        seen_guards: set[tuple[str, int, int]] = set()
+        seen_sites: set[tuple[str, int, int]] = set()
+        for sec_b, kind_b, off_b, len_b, state_b, hex_b in _RAW_L36_ROW_RE.findall(part):
+            sec = sec_b.decode("ascii")
+            off = int(off_b, 16)
+            ln = int(len_b)
+            if len(hex_b) != 2 * ln:
+                return False, f"L36 {design} truncated hex payload on {sec} {kind_b.decode()} 0x{off:x}"
+            ident = (sec, off, ln)
+            if kind_b == b"guard":
+                if state_b != b"SAME":
+                    return False, f"L36 {design} guard {_fmt_l36_ident(ident)} state={state_b.decode()} != SAME"
+                if ident in seen_guards:
+                    return False, f"L36 {design} duplicate guard row {_fmt_l36_ident(ident)}"
+                seen_guards.add(ident)
+            else:
+                if state_b != b"STOCK":
+                    return False, f"L36 {design} site {_fmt_l36_ident(ident)} state={state_b.decode()} != STOCK"
+                if ident in seen_sites:
+                    return False, f"L36 {design} duplicate site row {_fmt_l36_ident(ident)}"
+                seen_sites.add(ident)
+
+        exp_guards_set = set(exp_guards)
+        missing_g = [g for g in exp_guards if g not in seen_guards]
+        extra_g = sorted(seen_guards - exp_guards_set)
+        if missing_g or extra_g or len(seen_guards) != len(exp_guards):
+            return (
+                False,
+                f"L36 {design} guard identity/count mismatch "
+                f"(seen={len(seen_guards)} expected={len(exp_guards)} "
+                f"missing={[_fmt_l36_ident(g) for g in missing_g[:4]]} "
+                f"extra={[_fmt_l36_ident(g) for g in extra_g[:4]]})",
+            )
+        parsed_guards = f36.get("guards")
+        if (
+            not isinstance(parsed_guards, dict)
+            or parsed_guards.get("same") != len(exp_guards)
+            or parsed_guards.get("differs") != 0
+        ):
+            return (
+                False,
+                f"L36 {design} parsed guard counts {parsed_guards!r} != expected same={len(exp_guards)}, differs=0",
+            )
+
+        exp_sites_set = set(exp_sites)
+        missing_s = [s for s in exp_sites if s not in seen_sites]
+        extra_s = sorted(seen_sites - exp_sites_set)
+        if missing_s or extra_s or len(seen_sites) != len(exp_sites):
+            return (
+                False,
+                f"L36 {design} site identity/count mismatch "
+                f"(seen={len(seen_sites)} expected={len(exp_sites)} "
+                f"missing={[_fmt_l36_ident(s) for s in missing_s[:4]]} "
+                f"extra={[_fmt_l36_ident(s) for s in extra_s[:4]]})",
+            )
+        parsed_sites = f36.get("sites")
+        if (
+            not isinstance(parsed_sites, dict)
+            or parsed_sites.get("stock") != len(exp_sites)
+            or parsed_sites.get("target") != 0
+            or parsed_sites.get("other") != 0
+        ):
+            return (
+                False,
+                f"L36 {design} parsed site counts {parsed_sites!r} != expected stock={len(exp_sites)}",
+            )
+
+        seen_labels: set[tuple[str, int, int]] = set()
+        for sec_b, off_b, len_b, state_b, hex_b in _RAW_L36_LABEL_RE.findall(part):
+            sec = sec_b.decode("ascii")
+            off = int(off_b, 16)
+            ln = int(len_b)
+            if len(hex_b) != 2 * ln:
+                return False, f"L36 {design} truncated hex payload on {sec} label 0x{off:x}"
+            if state_b != b"FILE":
+                return False, f"L36 {design} label {sec}@0x{off:x}:{ln} state={state_b.decode()} != FILE"
+            ident = (sec, off, ln)
+            if ident in seen_labels:
+                return False, f"L36 {design} duplicate label row {_fmt_l36_ident(ident)}"
+            seen_labels.add(ident)
+        exp_labels_set = set(exp_labels)
+        if seen_labels != exp_labels_set or len(seen_labels) != len(exp_labels):
+            return (
+                False,
+                f"L36 {design} label identity/count mismatch (seen={len(seen_labels)} expected={len(exp_labels)})",
+            )
+        parsed_labels = f36.get("labels")
+        if (
+            not isinstance(parsed_labels, dict)
+            or parsed_labels.get("file") != len(exp_labels)
+            or parsed_labels.get("runtime") != 0
+            or parsed_labels.get("other") != 0
+        ):
+            return False, f"L36 {design} parsed label counts {parsed_labels!r} != expected file={len(exp_labels)}"
+
+        seen_ptrs: set[int] = set()
+        for va_b, _val_b, state_b in _RAW_L36_PTR_RE.findall(part):
+            if state_b != b"STOCK":
+                return False, f"L36 {design} pointer {va_b.decode()} state={state_b.decode()} != STOCK"
+            va = int(va_b, 16)
+            if va in seen_ptrs:
+                return False, f"L36 {design} duplicate pointer row 0x{va:x}"
+            seen_ptrs.add(va)
+        exp_ptrs_set = set(exp_ptrs)
+        if seen_ptrs != exp_ptrs_set or len(seen_ptrs) != len(exp_ptrs):
+            missing_p = [f"0x{va:x}" for va in exp_ptrs if va not in seen_ptrs]
+            extra_p = [f"0x{va:x}" for va in sorted(seen_ptrs - exp_ptrs_set)]
+            return (
+                False,
+                f"L36 {design} pointer identity/count mismatch "
+                f"(seen={len(seen_ptrs)} expected={len(exp_ptrs)} missing={missing_p[:4]} extra={extra_p[:4]})",
+            )
+        parsed_ptrs = f36.get("pointers")
+        if (
+            not isinstance(parsed_ptrs, dict)
+            or parsed_ptrs.get("stock") != len(exp_ptrs)
+            or parsed_ptrs.get("target") != 0
+            or parsed_ptrs.get("other") != 0
+        ):
+            return False, f"L36 {design} parsed pointer counts {parsed_ptrs!r} != expected stock={len(exp_ptrs)}"
+
+        seen_tree_keys: set[tuple[int, int]] = set()
+        seen_trees: set[tuple[int, int, int]] = set()
+        for cont_b, key_b, _node_b, val_b, state_b in _RAW_L36_TREE_RE.findall(part):
+            if state_b != b"STOCK":
+                return False, f"L36 {design} tree {cont_b.decode()} key={key_b.decode()} state={state_b.decode()} != STOCK"
+            cont_i = int(cont_b, 16)
+            key_i = int(key_b)
+            val_i = int(val_b)
+            if (cont_i, key_i) in seen_tree_keys:
+                return False, f"L36 {design} duplicate tree row 0x{cont_i:x} key={key_i}"
+            seen_tree_keys.add((cont_i, key_i))
+            seen_trees.add((cont_i, key_i, val_i))
+        exp_trees_set = set(exp_trees)
+        if seen_trees != exp_trees_set or len(seen_trees) != len(exp_trees):
+            return (
+                False,
+                f"L36 {design} tree identity/value mismatch (seen={len(seen_trees)} expected={len(exp_trees)})",
+            )
+        parsed_trees = f36.get("trees")
+        if not isinstance(parsed_trees, list) or len(parsed_trees) != len(exp_trees):
+            return False, f"L36 {design} parsed trees count does not match expected {len(exp_trees)}"
+        try:
+            parsed_tree_triples = {
+                (_parse_hex_offset(t["container"]), int(t["key"]), int(t["value"]))
+                for t in parsed_trees
+                if isinstance(t, dict) and t.get("state") == "STOCK"
+            }
+        except Exception as exc:
+            return False, f"L36 {design} malformed parsed tree entry: {exc}"
+        if parsed_tree_triples != exp_trees_set:
+            return False, f"L36 {design} parsed trees do not match expected STOCK tree identities/values"
+
+        return (
+            True,
+            f"L36 {design} verdict=READY (guards={len(exp_guards)}/{len(exp_guards)}, "
+            f"sites={len(exp_sites)}/{len(exp_sites)}, labels={len(exp_labels)}, "
+            f"ptrs={len(exp_ptrs)}, trees={len(exp_trees)})",
+        )
+
+    # Level 18 exact verification
+    if _RAW_SMUGGLED_L1920_HEAD_RE.search(raw):
+        return False, f"L18 {design} raw output contains smuggled level 19/20 section header"
+    heads = list(_RAW_L18_HEAD_RE.finditer(raw))
+    if len(heads) != 1:
+        return False, f"L18 {design} expected exactly 1 level 18 header, found {len(heads)}"
+    raw_des = heads[0].group(1).decode("ascii", "replace")
+    if raw_des != design:
+        return False, f"L18 {design} raw section design {raw_des!r} != expected {design!r}"
+
+    pre = raw[: heads[0].start()]
+    pre_ok, benign_pcie_eisdir, bad_pre_line = _audit_pre_section_problems(pre)
+    if not pre_ok:
+        return False, f"L18 {design} raw pre-section contains problem (!!) line: {bad_pre_line!r}"
+    parsed_problems = parsed_facts.get("problems")
+    if isinstance(parsed_problems, bool) or not isinstance(parsed_problems, int) or parsed_problems != benign_pcie_eisdir:
+        return (
+            False,
+            f"L18 {design} parsed problems={parsed_problems!r} != expected {benign_pcie_eisdir}",
+        )
+
+    part = raw[heads[0].start() : done_m.start(0)]
+    if _RAW_PROBLEM_LINE_RE.search(part):
+        return False, f"L18 {design} raw output contains problem (!!) lines"
+    verdicts = _RAW_L18_VERDICT_RE.findall(part)
+    if len(verdicts) != 1 or verdicts[0] != b"READY":
+        return False, f"L18 {design} raw verdict is not READY ({verdicts!r})"
+
+    f18 = parsed_facts.get("level18")
+    if not isinstance(f18, dict):
+        return False, f"L18 {design} missing parsed level18 facts"
+    if f18.get("design") != design:
+        return False, f"L18 {design} parsed design {f18.get('design')!r} != {design!r}"
+    if f18.get("verdict") != "READY":
+        return False, f"L18 {design} parsed verdict {f18.get('verdict')!r} != 'READY'"
+    if f18.get("problems") or f18.get("not_stock"):
+        return False, f"L18 {design} parsed facts report problems/not_stock"
+    f18_map = f18.get("libmpr_mapping")
+    if (
+        not isinstance(f18_map, dict)
+        or f18_map.get("permissions") != "r-xp"
+        or not f18_map.get("start")
+        or not f18_map.get("end")
+    ):
+        return False, f"L18 {design} parsed libmpr_mapping missing or non-r-xp: {f18_map!r}"
+
+    try:
+        exp_guards_18 = [
+            (str(tag), int(idx), _parse_hex_offset(off), int(ln))
+            for tag, idx, off, ln in expected_spec["guards"]
+        ]
+        exp_sites_18 = [
+            (str(tag), int(idx), _parse_hex_offset(off), int(ln))
+            for tag, idx, off, ln in expected_spec["sites"]
+        ]
+        sec_counts = expected_spec["section_counts"]
+        if not isinstance(sec_counts, dict):
+            raise ValueError("section_counts must be a dict")
+    except Exception as exc:
+        return False, f"L18 {design} malformed expected spec: {exc}"
+
+    if len(exp_guards_18) == 0 or len(exp_guards_18) != len(set(exp_guards_18)):
+        return False, f"L18 {design} invalid expected guard spec (empty or duplicate)"
+    if len(exp_sites_18) != len(set(exp_sites_18)):
+        return False, f"L18 {design} invalid expected site spec (duplicate entries)"
+
+    lm_sec_exp = sec_counts.get("libmpr")
+    if not isinstance(lm_sec_exp, dict):
+        return False, f"L18 {design} missing libmpr section_counts in expected spec"
+    exp_lm_total = int(lm_sec_exp["guards"]) + int(lm_sec_exp["sites"])
+    raw_l18_map_re = re.compile(
+        rb"^" + re.escape(exp_lib.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp, (\d+) entries$",
+        re.M,
+    )
+    l18_map_m = raw_l18_map_re.search(part)
+    if not l18_map_m or int(l18_map_m.group(3)) != exp_lm_total:
+        return False, f"L18 {design} raw output missing matching r-xp mapping line for {exp_lib} ({exp_lm_total} entries)"
+
+    for cand_m in _RAW_L18_CANDIDATE_LINE_RE.finditer(part):
+        line = cand_m.group(0)
+        if not _RAW_L18_ROW_RE.fullmatch(line):
+            return False, f"L18 {design} malformed raw readback row: {line.decode('ascii', 'replace')!r}"
+
+    seen_guards_18: set[tuple[str, int, int, int]] = set()
+    seen_sites_18: set[tuple[str, int, int, int]] = set()
+    raw_tag_counts: dict[str, dict[str, int]] = {
+        "av": {"guards": 0, "sites": 0},
+        "lm": {"guards": 0, "sites": 0},
+        "ld": {"guards": 0, "sites": 0},
+    }
+    for tag_b, idx_b, kind_b, off_b, len_b, state_b, hex_b in _RAW_L18_ROW_RE.findall(part):
+        tag = tag_b.decode("ascii")
+        idx = int(idx_b)
+        off = int(off_b, 16)
+        ln = int(len_b)
+        if len(hex_b) != 2 * ln:
+            return False, f"L18 {design} truncated hex payload on {tag} {idx} {kind_b.decode()} 0x{off:x}"
+        ident = (tag, idx, off, ln)
+        if kind_b == b"guard":
+            if state_b != b"SAME":
+                return False, f"L18 {design} guard {_fmt_l18_ident(ident)} state={state_b.decode()} != SAME"
+            if ident in seen_guards_18:
+                return False, f"L18 {design} duplicate guard row {_fmt_l18_ident(ident)}"
+            seen_guards_18.add(ident)
+            raw_tag_counts[tag]["guards"] += 1
+        else:
+            if state_b != b"STOCK":
+                return False, f"L18 {design} site {_fmt_l18_ident(ident)} state={state_b.decode()} != STOCK"
+            if ident in seen_sites_18:
+                return False, f"L18 {design} duplicate site row {_fmt_l18_ident(ident)}"
+            seen_sites_18.add(ident)
+            raw_tag_counts[tag]["sites"] += 1
+
+    exp_guards_18_set = set(exp_guards_18)
+    missing_g18 = [g for g in exp_guards_18 if g not in seen_guards_18]
+    extra_g18 = sorted(seen_guards_18 - exp_guards_18_set)
+    if missing_g18 or extra_g18 or len(seen_guards_18) != len(exp_guards_18):
+        return (
+            False,
+            f"L18 {design} guard identity/count mismatch "
+            f"(seen={len(seen_guards_18)} expected={len(exp_guards_18)} "
+            f"missing={[_fmt_l18_ident(g) for g in missing_g18[:4]]} "
+            f"extra={[_fmt_l18_ident(g) for g in extra_g18[:4]]})",
+        )
+
+    exp_sites_18_set = set(exp_sites_18)
+    missing_s18 = [s for s in exp_sites_18 if s not in seen_sites_18]
+    extra_s18 = sorted(seen_sites_18 - exp_sites_18_set)
+    if missing_s18 or extra_s18 or len(seen_sites_18) != len(exp_sites_18):
+        return (
+            False,
+            f"L18 {design} site identity/count mismatch "
+            f"(seen={len(seen_sites_18)} expected={len(exp_sites_18)} "
+            f"missing={[_fmt_l18_ident(s) for s in missing_s18[:4]]} "
+            f"extra={[_fmt_l18_ident(s) for s in extra_s18[:4]]})",
+        )
+
+    for sec_name, tag in (("av_cam", "av"), ("libmpr", "lm"), ("data_segment", "ld")):
+        exp_sec = sec_counts.get(sec_name)
+        got_sec = f18.get(sec_name)
+        if exp_sec is None:
+            if got_sec is not None or raw_tag_counts[tag]["guards"] != 0 or raw_tag_counts[tag]["sites"] != 0:
+                return False, f"L18 {design} unexpected {sec_name} section data"
+            continue
+        if not isinstance(exp_sec, dict) or not isinstance(got_sec, dict):
+            return False, f"L18 {design} missing or malformed {sec_name} section counts"
+        exp_g = int(exp_sec["guards"])
+        exp_s = int(exp_sec["sites"])
+        if raw_tag_counts[tag]["guards"] != exp_g or raw_tag_counts[tag]["sites"] != exp_s:
+            return (
+                False,
+                f"L18 {design} {sec_name} raw counts {raw_tag_counts[tag]} != expected guards={exp_g}, sites={exp_s}",
+            )
+        if (
+            got_sec.get("same") != exp_g
+            or got_sec.get("differs") != 0
+            or got_sec.get("stock") != exp_s
+            or got_sec.get("target") != 0
+            or got_sec.get("other") != 0
+        ):
+            return (
+                False,
+                f"L18 {design} parsed {sec_name} counts {got_sec!r} != expected same={exp_g}, stock={exp_s}",
+            )
+
+    return (
+        True,
+        f"L18 {design} verdict=READY (guards={len(exp_guards_18)}/{len(exp_guards_18)}, "
+        f"sites={len(exp_sites_18)}/{len(exp_sites_18)})",
+    )
+
+
 def _find_unpacked_root() -> Path | None:
     """Locate local unpacked_201 firmware directory (for offline --selftest simulation only)."""
     env_u = os.environ.get("A7CII_UNPACKED_DIR", "").strip()
@@ -835,6 +1477,7 @@ def install_identity_gate(
     *,
     probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
     binary_probes: Sequence[BinaryFingerprintProbe] = BINARY_FINGERPRINT_PROBES,
+    service_required: bool = False,
 ) -> None:
     """Idempotently hook exact ILCE-7CM2 Ver. 2.01 pre-staging & pre-cleanup checks into CT6/CT1.
 
@@ -895,22 +1538,32 @@ def install_identity_gate(
     if service is None:
         try:
             import ct1_stage2_service as service  # type: ignore
-        except Exception:
+        except Exception as exc:
+            if service_required:
+                raise RuntimeError(
+                    "IDENTITY REFUSED: ct1_stage2_service unavailable; cannot install MSC/Service USB PID gate."
+                ) from exc
             service = None
     if service is not None and not getattr(service, "_a7cii_msc_pid_gate_installed", False):
         service.SENSER_PIDS = EXPECTED_SERVICE_PIDS
         orig_connect = getattr(service, "connect", None)
         if callable(orig_connect):
             def _gated_connect(session):
-                # Inspect USB VID:PID BEFORE phase_a (START_SENSER) is ever sent!
+                # Inspect USB VID:PID BEFORE phase_a (START_SENSER) is ever sent; fail closed on 0 or >=2 cameras!
                 msc, senser = service.libusb_devices()
-                if len(msc) == 1 and len(senser) == 0:
+                if len(msc) + len(senser) != 1:
+                    raise c.StopTest(
+                        f"IDENTITY REFUSED (ambiguous Sony USB device count: {len(msc)} MSC + {len(senser)} Service; "
+                        f"expected exactly 1 {EXPECTED_MODEL} device before service-mode switch): "
+                        "disconnect other Sony USB cameras and retry; nothing was staged or written."
+                    )
+                if len(msc) == 1:
                     verify_msc_device_id(
                         getattr(msc[0], "idVendor", None),
                         getattr(msc[0], "idProduct", None),
                         stop_exc=c.StopTest,
                     )
-                elif len(senser) == 1 and len(msc) == 0:
+                else:
                     verify_service_device_id(
                         getattr(senser[0], "idVendor", None),
                         getattr(senser[0], "idProduct", None),

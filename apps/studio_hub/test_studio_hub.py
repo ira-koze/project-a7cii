@@ -3368,6 +3368,84 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertIn('"Recovery unverified"', app_js)
         self.assertIn('"Restored"', app_js)
 
+        # Case G (P0 #8): Substring spoofing MUST NOT pass line-anchored recovery verification
+        self.assertFalse(S.has_verified_putback_proof(["DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed"]))
+        self.assertFalse(S.has_verified_putback_proof(["INFO  RECOVERY_VERIFIED: RESTORED"]))
+        self.assertFalse(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED trailing text"]))
+        self.assertFalse(S.has_verified_putback_proof([
+            "RECOVERY_VERIFIED: RESTORED (ok)",
+            "RECOVERY_STATUS: UNVERIFIED (drift)",
+        ]))
+        self.assertTrue(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"]))
+        self.assertTrue(S.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED (ok)"]))
+
+        def _spoof_stub(_kind, _argv, job):
+            job.emit_line("DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed")
+            return 0
+
+        snap_g, _ = _run_putback_http({"suite_script": None}, custom_runner=_spoof_stub)
+        self.assertEqual(snap_g["status"], "failed")
+        self.assertEqual(snap_g["exit_code"], 2)
+        self.assertEqual(snap_g["recovery_status"], "unverified")
+        self.assertEqual(snap_g["recovery_label"], "Recovery unverified")
+
+        # Case H (P0 #8): Ring-buffer eviction (>850 filler lines after UNVERIFIED + RESTORED) -> sticky UNVERIFIED wins
+        def _evicted_unverified_stub(_kind, _argv, job):
+            job.emit_line(S.RECOVERY_TOKEN_UNVERIFIED + " (drift before flood)")
+            job.emit_line(S.RECOVERY_TOKEN_RESTORED + " (spoofed later)")
+            for i in range(S.MAX_LOG_LINES + 60):
+                job.emit_line(f"INFO  filler line {i}")
+            return 0
+
+        snap_h, _ = _run_putback_http({"suite_script": None}, custom_runner=_evicted_unverified_stub)
+        self.assertEqual(snap_h["status"], "failed")
+        self.assertEqual(snap_h["exit_code"], 2)
+        self.assertEqual(snap_h["recovery_status"], "unverified")
+        self.assertEqual(snap_h["recovery_label"], "Recovery unverified")
+
+        # Case I (P0 #8): Genuine anchored RESTORED followed by >850 filler lines + exit 0 -> sticky RESTORED survives
+        def _evicted_restored_stub(_kind, _argv, job):
+            job.emit_line(
+                S.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)"
+            )
+            for i in range(S.MAX_LOG_LINES + 60):
+                job.emit_line(f"INFO  post-verify filler line {i}")
+            return 0
+
+        snap_i, sse_i = _run_putback_http({"suite_script": None}, custom_runner=_evicted_restored_stub)
+        self.assertEqual(snap_i["status"], "succeeded")
+        self.assertEqual(snap_i["exit_code"], 0)
+        self.assertEqual(snap_i["recovery_status"], "restored")
+        self.assertEqual(snap_i["recovery_label"], "Restored")
+        self.assertEqual(len(snap_i["lines"]), S.MAX_LOG_LINES)
+        self.assertIn('"recovery_label":"Restored"', sse_i)
+
+    def test_resolve_tool_paths_never_falls_back_to_unguarded_root_script(self) -> None:
+        """P0 #5: resolve_tool_paths MUST ONLY resolve guarded tools/apply_a7cii_suite.py."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix="a7cii_root_fallback_") as td_raw:
+            td = Path(td_raw).resolve()
+            (td / "apply_a7cii_suite.py").write_text("# unguarded root duplicate\n", encoding="utf-8")
+            nested = td / "sony-a7cii-feature-research"
+            nested.mkdir(parents=True, exist_ok=True)
+            (nested / "apply_a7cii_suite.py").write_text("# unguarded nested root duplicate\n", encoding="utf-8")
+
+            with mock.patch.object(Path, "cwd", return_value=td):
+                tools_unguarded = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
+                self.assertIsNone(tools_unguarded["suite_script"])
+
+                nested_guarded = nested / "tools" / "apply_a7cii_suite.py"
+                nested_guarded.parent.mkdir(parents=True, exist_ok=True)
+                nested_guarded.write_text("# guarded nested tools script\n", encoding="utf-8")
+                tools_nested = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
+                self.assertEqual(tools_nested["suite_script"], nested_guarded)
+
+                direct_guarded = td / "tools" / "apply_a7cii_suite.py"
+                direct_guarded.parent.mkdir(parents=True, exist_ok=True)
+                direct_guarded.write_text("# guarded direct tools script\n", encoding="utf-8")
+                tools_direct = M.resolve_tool_paths(start_dir=td, env={"A7CII_MOD_ROOT": str(td)})
+                self.assertEqual(tools_direct["suite_script"], direct_guarded)
 
     def test_clean_room_zero_leak_audit(self) -> None:
         """Scan every file in studio_hub/ for forbidden strings, private paths, external CDNs, and binary blobs."""

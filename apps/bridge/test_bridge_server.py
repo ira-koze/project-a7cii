@@ -697,6 +697,243 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(proc.terminated, 1)
         self.assertEqual(proc.killed, 1)
 
+    def test_putback_recovery_verification_and_remote_js_gates(self) -> None:
+        """P0 #7: Bridge live put-back MUST fail closed unless exit 0 + sticky line-anchored
+        RECOVERY_VERIFIED: RESTORED with zero RECOVERY_STATUS: UNVERIFIED; remote.js MUST gate
+        green 'Restored' strictly on status === 'succeeded' && recovery_status === 'restored'."""
+        # Direct unit checks on line-anchored recovery proof matcher
+        self.assertFalse(B.has_verified_putback_proof(["DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed"]))
+        self.assertFalse(B.has_verified_putback_proof(["INFO  RECOVERY_VERIFIED: RESTORED"]))
+        self.assertFalse(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED trailing text"]))
+        self.assertFalse(B.has_verified_putback_proof([
+            "RECOVERY_VERIFIED: RESTORED (ok)",
+            "RECOVERY_STATUS: UNVERIFIED (drift)",
+        ]))
+        self.assertTrue(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"]))
+        self.assertTrue(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED (ok)"]))
+
+        def _run_putback_case(
+            *,
+            suite_script: Path | None = None,
+            force_none_script: bool = False,
+            runner=None,
+            live: bool = True,
+            cancel_mid_run: bool = False,
+        ) -> tuple[dict, str]:
+            tok = "putback-test-token-value-1234567890"
+            with tempfile.TemporaryDirectory(prefix="a7cii_bridge_pb_") as td_rt:
+                rt = B.BridgeRuntime(
+                    token=tok,
+                    suite_script=suite_script,
+                    runner=runner,
+                    usb_detector=lambda: ([], None),
+                    profile_path=Path(td_rt) / "profile.json",
+                )
+                if force_none_script:
+                    rt.suite_script = None
+                srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=rt)
+                port = srv.server_address[1]
+                thr = threading.Thread(target=srv.serve_forever, daemon=True)
+                thr.start()
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    headers = {
+                        "Authorization": f"Bearer {tok}",
+                        "Content-Type": "application/json",
+                    }
+                    conn.request(
+                        "POST",
+                        "/api/remote/putback",
+                        body=json.dumps({"mode": "multi", "pal": False, "live": live}).encode("utf-8"),
+                        headers=headers,
+                    )
+                    resp = conn.getresponse()
+                    created = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(resp.status, 202, created)
+                    jid = created["job_id"]
+                    if cancel_mid_run:
+                        time.sleep(0.05)
+                        conn.request("POST", f"/api/jobs/{jid}/cancel", body=b"{}", headers=headers)
+                        rc_resp = conn.getresponse()
+                        rc_resp.read()
+                        self.assertEqual(rc_resp.status, 200)
+                    snap = created
+                    deadline = time.time() + 5.0
+                    while time.time() < deadline:
+                        conn.request("GET", f"/api/jobs/{jid}", headers={"Authorization": f"Bearer {tok}"})
+                        r2 = conn.getresponse()
+                        snap = json.loads(r2.read().decode("utf-8"))
+                        if snap["status"] != "running":
+                            break
+                        time.sleep(0.02)
+                    conn.request("GET", f"/api/jobs/{jid}/events", headers={"Authorization": f"Bearer {tok}"})
+                    r_sse = conn.getresponse()
+                    sse_raw = r_sse.read().decode("utf-8", "replace")
+                    conn.close()
+                    return snap, sse_raw
+                finally:
+                    rt.stop_auto_restore_loop()
+                    srv.shutdown()
+                    srv.server_close()
+                    thr.join(timeout=2)
+
+        # Case A: Missing suite_script (both nonexistent path and None) -> exit 2, "Recovery unverified"
+        with tempfile.TemporaryDirectory(prefix="a7cii_pb_missing_") as td_m:
+            missing = Path(td_m) / "tools" / "apply_a7cii_suite.py"
+            snap_a1, sse_a1 = _run_putback_case(suite_script=missing)
+            self.assertEqual(snap_a1["status"], "failed")
+            self.assertEqual(snap_a1["exit_code"], 2)
+            self.assertEqual(snap_a1["recovery_status"], "unverified")
+            self.assertEqual(snap_a1["recovery_label"], "Recovery unverified")
+            self.assertIn("RECOVERY_STATUS: UNVERIFIED", "\n".join(snap_a1["lines"]))
+            self.assertIn('"recovery_status":"unverified"', sse_a1)
+            self.assertIn('"recovery_label":"Recovery unverified"', sse_a1)
+
+        snap_a2, _ = _run_putback_case(force_none_script=True)
+        self.assertEqual(snap_a2["status"], "failed")
+        self.assertEqual(snap_a2["exit_code"], 2)
+        self.assertEqual(snap_a2["recovery_status"], "unverified")
+        self.assertEqual(snap_a2["recovery_label"], "Recovery unverified")
+
+        # Case B: Stub suite_script WITHOUT --putback support -> MUST NEVER return 0; "Recovery unverified"
+        with tempfile.TemporaryDirectory(prefix="a7cii_pb_nopb_") as td_b:
+            stub_nopb = Path(td_b) / "tools" / "apply_a7cii_suite.py"
+            stub_nopb.parent.mkdir(parents=True, exist_ok=True)
+            stub_nopb.write_text("# legacy script without putback flag\nprint('ok')\n", encoding="utf-8")
+            snap_b, sse_b = _run_putback_case(suite_script=stub_nopb)
+            self.assertEqual(snap_b["status"], "failed")
+            self.assertEqual(snap_b["exit_code"], 2)
+            self.assertEqual(snap_b["recovery_status"], "unverified")
+            self.assertEqual(snap_b["recovery_label"], "Recovery unverified")
+            self.assertIn("RECOVERY_STATUS: UNVERIFIED", "\n".join(snap_b["lines"]))
+            self.assertIn('"recovery_label":"Recovery unverified"', sse_b)
+
+        # Case C: Default subprocess runner WITH --putback flag that exits 0 WITHOUT proof -> "Recovery unverified"
+        with tempfile.TemporaryDirectory(prefix="a7cii_pb_noproof_") as td_c:
+            stub_noproof = Path(td_c) / "tools" / "apply_a7cii_suite.py"
+            stub_noproof.parent.mkdir(parents=True, exist_ok=True)
+            stub_noproof.write_text(
+                "import sys\n# supports '--putback'\nprint('INFO  finished without proof')\nsys.exit(0)\n",
+                encoding="utf-8",
+            )
+            snap_c, _ = _run_putback_case(suite_script=stub_noproof)
+            self.assertEqual(snap_c["status"], "failed")
+            self.assertEqual(snap_c["exit_code"], 2)
+            self.assertEqual(snap_c["recovery_status"], "unverified")
+            self.assertEqual(snap_c["recovery_label"], "Recovery unverified")
+
+        # Case D: Custom runner returning 0 WITHOUT RECOVERY_VERIFIED: RESTORED -> "Recovery unverified"
+        def _runner_no_proof(_args, job):
+            job.emit_line("INFO  Printed guidance only.")
+            return 0
+
+        snap_d, _ = _run_putback_case(runner=_runner_no_proof)
+        self.assertEqual(snap_d["status"], "failed")
+        self.assertEqual(snap_d["exit_code"], 2)
+        self.assertEqual(snap_d["recovery_status"], "unverified")
+        self.assertEqual(snap_d["recovery_label"], "Recovery unverified")
+
+        # Case E: Substring spoofing + exit 0 -> "Recovery unverified"
+        def _runner_spoof(_args, job):
+            job.emit_line("DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed")
+            return 0
+
+        snap_e, _ = _run_putback_case(runner=_runner_spoof)
+        self.assertEqual(snap_e["status"], "failed")
+        self.assertEqual(snap_e["exit_code"], 2)
+        self.assertEqual(snap_e["recovery_status"], "unverified")
+        self.assertEqual(snap_e["recovery_label"], "Recovery unverified")
+
+        # Case F: RECOVERY_STATUS: UNVERIFIED + RESTORED + ring-buffer eviction (>500 filler lines) -> sticky unverified wins
+        def _runner_unverified_evicted(_args, job):
+            job.emit_line(B.RECOVERY_TOKEN_UNVERIFIED + " (drift)")
+            job.emit_line(B.RECOVERY_TOKEN_RESTORED + " (spoof)")
+            for i in range(B.MAX_LOG_LINES + 60):
+                job.emit_line(f"INFO  filler {i}")
+            return 0
+
+        snap_f, _ = _run_putback_case(runner=_runner_unverified_evicted)
+        self.assertEqual(snap_f["status"], "failed")
+        self.assertEqual(snap_f["exit_code"], 2)
+        self.assertEqual(snap_f["recovery_status"], "unverified")
+        self.assertEqual(snap_f["recovery_label"], "Recovery unverified")
+
+        # Case G: Genuine anchored RECOVERY_VERIFIED: RESTORED + ring-buffer eviction + exit 0 -> "Restored"
+        def _runner_verified_evicted(_args, job):
+            job.emit_line(
+                B.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)"
+            )
+            for i in range(B.MAX_LOG_LINES + 60):
+                job.emit_line(f"INFO  post-verify filler {i}")
+            return 0
+
+        snap_g, sse_g = _run_putback_case(runner=_runner_verified_evicted)
+        self.assertEqual(snap_g["status"], "succeeded")
+        self.assertEqual(snap_g["exit_code"], 0)
+        self.assertEqual(snap_g["recovery_status"], "restored")
+        self.assertEqual(snap_g["recovery_label"], "Restored")
+        self.assertEqual(len(snap_g["lines"]), B.MAX_LOG_LINES)
+        self.assertIn('"recovery_status":"restored"', sse_g)
+        self.assertIn('"recovery_label":"Restored"', sse_g)
+
+        # Case H: Genuine RESTORED token but non-zero exit code -> fail closed "Recovery unverified"
+        def _runner_nonzero(_args, job):
+            job.emit_line(B.RECOVERY_TOKEN_RESTORED + " (ok)")
+            return 1
+
+        snap_h, _ = _run_putback_case(runner=_runner_nonzero)
+        self.assertEqual(snap_h["status"], "failed")
+        self.assertEqual(snap_h["exit_code"], 1)
+        self.assertEqual(snap_h["recovery_status"], "unverified")
+        self.assertEqual(snap_h["recovery_label"], "Recovery unverified")
+
+        # Case I: Cancelled live put-back -> "cancelled" + "Recovery unverified"
+        def _runner_cancellable(_args, job):
+            evt = threading.Event()
+
+            class _Handle(B.JobHandle):
+                def terminate(self) -> None:
+                    evt.set()
+
+            job.set_handle(_Handle())
+            evt.wait(timeout=2.0)
+            return 143
+
+        snap_i, sse_i = _run_putback_case(runner=_runner_cancellable, cancel_mid_run=True)
+        self.assertEqual(snap_i["status"], "cancelled")
+        self.assertEqual(snap_i["recovery_status"], "unverified")
+        self.assertEqual(snap_i["recovery_label"], "Recovery unverified")
+        self.assertIn('"recovery_status":"unverified"', sse_i)
+
+        # Case J: Bridge resolve_suite_script NEVER falls back to unguarded root apply_a7cii_suite.py
+        with tempfile.TemporaryDirectory(prefix="a7cii_bridge_root_") as td_r:
+            td_root = Path(td_r).resolve()
+            (td_root / "apply_a7cii_suite.py").write_text("# unguarded root\n", encoding="utf-8")
+            nested = td_root / "sony-a7cii-feature-research"
+            nested.mkdir(parents=True, exist_ok=True)
+            (nested / "apply_a7cii_suite.py").write_text("# unguarded nested root\n", encoding="utf-8")
+
+            resolved_missing = B.resolve_suite_script(
+                start_dir=td_root, env={"A7CII_MOD_ROOT": str(td_root)}, cwd=td_root
+            )
+            self.assertEqual(resolved_missing.parent.name, "tools")
+            self.assertFalse(resolved_missing.is_file())
+
+            guarded = td_root / "tools" / "apply_a7cii_suite.py"
+            guarded.parent.mkdir(parents=True, exist_ok=True)
+            guarded.write_text("# guarded tools script\n", encoding="utf-8")
+            resolved_ok = B.resolve_suite_script(
+                start_dir=td_root, env={"A7CII_MOD_ROOT": str(td_root)}, cwd=td_root
+            )
+            self.assertEqual(resolved_ok, guarded)
+
+        # Case K: remote.js strictly gates green 'Restored' on status === 'succeeded' && recovery_status === 'restored'
+        remote_js = (HERE / "static" / "remote.js").read_text(encoding="utf-8")
+        self.assertIn('payload.status === "succeeded" && payload.recovery_status === "restored"', remote_js)
+        self.assertIn('"Restored"', remote_js)
+        self.assertIn('"Recovery unverified"', remote_js)
+        self.assertIn('action === "putback"', remote_js)
+
 
 if __name__ == "__main__":
     unittest.main()
